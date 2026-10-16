@@ -7,6 +7,13 @@ import Transcriber
 struct VoiceOSApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // 必须在 SwiftUI 场景装配前切 accessory,否则 MenuBarExtra 状态项不创建
+        // (实测:didFinishLaunching 里切会导致零窗口、菜单栏无图标)。
+        // 此刻 NSApp 全局仍为 nil,用 .shared 按需创建(隐式解包 NSApp 会崩)
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+
     var body: some Scene {
         MenuBarExtra("VoiceOS", systemImage: "waveform.circle.fill") {
             AppMenu()
@@ -16,13 +23,11 @@ struct VoiceOSApp: App {
     }
 }
 
-/// app 级生命周期:菜单栏常驻(accessory,无 Dock 图标)、热键→会话路由、--selftest 入口
+/// app 级生命周期:热键→会话路由、--selftest 入口
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-
         if CommandLine.arguments.contains("--selftest") {
             runSelftest()
             return
