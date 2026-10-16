@@ -1,7 +1,7 @@
 import SwiftUI
 import Permissions
 
-/// 菜单栏菜单(M1:权限状态 + 退出;听写状态文案由 I7 接 Session 后联动)
+/// 菜单栏菜单(I7 联动:状态浮窗回写的 menuTitle、启动错误、权限红点)
 struct AppMenu: View {
     @EnvironmentObject private var env: AppEnvironment
     @State private var permissionReports: [PermissionReport] = []
@@ -18,15 +18,19 @@ struct AppMenu: View {
     }
 
     private var statusText: Text {
-        let missing = permissionReports.filter { $0.state != .ok }
-        return missing.isEmpty
-            ? Text("VoiceOS 就绪")
-            : Text("⚠️ 权限未齐(\(missing.count))")
+        if let err = env.startupError {
+            return Text("⚠️ \(err)")
+        }
+        let missing = permissionReports.filter { $0.state != .ok && $0.state != .needsManualCheck }
+        if !missing.isEmpty {
+            return Text("⚠️ 权限未齐(\(missing.count))")
+        }
+        return Text(env.menuTitle)
     }
 
     private func openPermissions() {
-        // I1 会提供 deepLink;M1 骨架先打开隐私设置主面板
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
+        // I1 提供 deepLink;菜单直达录屏锚点(最常缺项)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
         }
     }
