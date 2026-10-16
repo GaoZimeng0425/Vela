@@ -1,5 +1,6 @@
 /// TextInjector — 文本注入器。spec §4.5;ADR-0007。
-/// 真实现见工单 I5(三级回落:AX 直写 → ⌘V hidSystemState 配方 → 逐字符)。
+/// 真实现 = `TextInjector`(I5):三级回落 AX 直写(前后校验)→ ⌘V(hidSystemState
+/// 配方)→ 逐字符(0xCC),axHostile 跳过 AX、安全字段上报 skippedSecureField。
 public enum InjectionOutcome: Sendable, Equatable {
     case injectedAX
     case injectedPaste
