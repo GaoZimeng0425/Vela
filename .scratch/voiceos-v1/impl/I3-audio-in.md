@@ -1,7 +1,7 @@
 # I3 AudioIn 录音管道
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I0
 
 ## 任务

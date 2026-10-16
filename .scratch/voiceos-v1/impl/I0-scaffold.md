@@ -1,7 +1,7 @@
 # I0 应用脚手架(SwiftPM 多 target + AppShell 骨架)
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: (无,起点)
 
 ## 任务

@@ -1,7 +1,7 @@
 # I7 Session 听写编排 + M1 集成验收
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I1, I2, I3, I4, I5, I6
 
 ## 任务
