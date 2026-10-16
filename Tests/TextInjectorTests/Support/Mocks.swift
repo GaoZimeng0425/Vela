@@ -1,0 +1,278 @@
+import AppKit
+import Foundation
+@testable import TextInjector
+
+// MARK: - In-memory AX 元素(systemWide/focused 元素树的 mock 侧)
+
+/// 自建 in-memory AXElement:带光标/选区的文本字段模型。
+/// 行为开关模拟真机坑:`dropsSelectedTextWrites` = Electron 式假成功
+/// (ack .success 但不落地)、`*_Fails` = 拒写。
+final class MockAXElement: AXElementing, @unchecked Sendable {
+    private let lock = NSLock()
+
+    // 字段模型
+    var value: String?
+    /// UTF-16 光标偏移;nil = 末尾
+    var caret: Int?
+    /// 活动选区(UTF-16 区间)
+    var selectionRange: NSRange?
+    var subrole: String?
+
+    // 行为开关
+    var setSelectedTextFails = false
+    var dropsSelectedTextWrites = false
+    var setValueTextFails = false
+    var dropsValueWrites = false
+    var setSelectedTextRangeFails = false
+
+    // 调用轨迹
+    private(set) var operations: [String] = []
+
+    init(value: String? = "", subrole: String? = nil) {
+        self.value = value
+        self.subrole = subrole
+    }
+
+    // MARK: AXElementing
+
+    func valueText() -> String? {
+        lock.withLock {
+            operations.append("readValue")
+            return value
+        }
+    }
+
+    func selectedText() -> String? {
+        lock.withLock {
+            operations.append("readSelected")
+            guard let range = selectionRange, range.length > 0, let value else { return nil }
+            return Self.substring(of: value, range: range)
+        }
+    }
+
+    @discardableResult
+    func setSelectedText(_ text: String) -> Bool {
+        lock.withLock {
+            operations.append("writeSelected")
+            guard !setSelectedTextFails else { return false }
+            guard !dropsSelectedTextWrites else { return true } // 假成功:ack 但不落地
+            let v = value ?? ""
+            if let range = selectionRange, range.length > 0,
+               let clamped = Self.clamp(range, in: v) {
+                value = Self.replace(range: clamped, in: v, with: text)
+                selectionRange = nil
+                caret = clamped.location + text.utf16.count
+            } else {
+                let c = min(caret ?? v.utf16.count, v.utf16.count)
+                let units = Array(v.utf16)
+                let head = String(decoding: units[0..<c], as: UTF16.self)
+                let tail = String(decoding: units[c...], as: UTF16.self)
+                value = head + text + tail
+                caret = c + text.utf16.count
+            }
+            return true
+        }
+    }
+
+    @discardableResult
+    func setValueText(_ text: String) -> Bool {
+        lock.withLock {
+            operations.append("writeValue")
+            guard !setValueTextFails else { return false }
+            guard !dropsValueWrites else { return true }
+            value = text
+            caret = nil
+            selectionRange = nil
+            return true
+        }
+    }
+
+    @discardableResult
+    func setSelectedTextRange(_ range: NSRange) -> Bool {
+        lock.withLock {
+            operations.append("writeSelectedRange")
+            guard !setSelectedTextRangeFails else { return false }
+            selectionRange = range
+            return true
+        }
+    }
+
+    func subroleText() -> String? {
+        lock.withLock {
+            operations.append("readSubrole")
+            return subrole
+        }
+    }
+
+    @discardableResult
+    func press() -> Bool {
+        lock.withLock {
+            operations.append("press")
+            return true
+        }
+    }
+
+    // MARK: UTF-16 helpers
+
+    private static func clamp(_ range: NSRange, in s: String) -> NSRange? {
+        let len = s.utf16.count
+        guard range.location <= len else { return nil }
+        return NSRange(location: range.location, length: min(range.length, len - range.location))
+    }
+
+    private static func substring(of s: String, range r: NSRange) -> String? {
+        guard let c = clamp(r, in: s), c.length > 0 else { return nil }
+        let units = Array(s.utf16)
+        return String(decoding: units[c.location..<c.location + c.length], as: UTF16.self)
+    }
+
+    private static func replace(range r: NSRange, in s: String, with replacement: String) -> String {
+        let units = Array(s.utf16)
+        let head = String(decoding: units[0..<r.location], as: UTF16.self)
+        let tail = String(decoding: units[(r.location + r.length)...], as: UTF16.self)
+        return head + replacement + tail
+    }
+}
+
+// MARK: - 聚焦树 / 前台 app 的 mock
+
+final class MockAXSystem: AXSystemProviding, @unchecked Sendable {
+    private let lock = NSLock()
+
+    var appInfo: AXAppInfo
+    var focused: MockAXElement?
+    /// activateAndWaitFrontmost 的返回(false → not_frontmost 失败)
+    var activateResult = true
+    private(set) var activateWaitCalls: [pid_t] = []
+
+    init(appInfo: AXAppInfo = AXAppInfo(pid: 4242, bundleID: "com.apple.TextEdit", chromiumFramework: false),
+         focused: MockAXElement? = nil) {
+        self.appInfo = appInfo
+        self.focused = focused
+    }
+
+    func focusedElement() -> AXElementBox? {
+        lock.withLock { focused.map { AXElementBox($0) } }
+    }
+
+    func frontmostAppInfo() -> AXAppInfo? {
+        lock.withLock { appInfo }
+    }
+
+    func activateAndWaitFrontmost(pid: pid_t) async -> Bool {
+        lock.withLock { activateWaitCalls.append(pid) }
+        return activateResult
+    }
+}
+
+// MARK: - 事件合成 mock(单测只记录决策,不测事件效果)
+
+final class MockEventPoster: EventPosting, @unchecked Sendable {
+    private let lock = NSLock()
+    var canPostEvents = true
+    var cmdVResult = true
+
+    private(set) var cmdVCount = 0
+    private(set) var typedTexts: [String] = []
+    private(set) var backspacesPosted = 0
+
+    @discardableResult
+    func postCmdV() -> Bool {
+        lock.withLock {
+            cmdVCount += 1
+            return cmdVResult
+        }
+    }
+
+    func typeText(_ text: String) async {
+        lock.withLock { typedTexts.append(text) }
+    }
+
+    func postBackspaces(_ count: Int) async {
+        lock.withLock { backspacesPublished(count) }
+    }
+
+    private func backspacesPublished(_ count: Int) {
+        backspacesPosted += max(count, 0)
+    }
+}
+
+// MARK: - 剪贴板 mock
+
+final class MockPasteboard: Pasteboarding, @unchecked Sendable {
+    private let lock = NSLock()
+
+    private var current: [PasteboardEntry]
+    var writeShouldFail = false
+
+    private(set) var writeCalls: [String] = []
+    private(set) var snapshotCount = 0
+    private(set) var restored: [PasteboardSnapshot] = []
+    private(set) var lastDeclaredTypes: [String] = []
+
+    init(initial: [PasteboardEntry] = [
+        PasteboardEntry(type: "public.utf8-plain-text", data: Data("旧剪贴板内容".utf8)),
+    ]) {
+        current = initial
+    }
+
+    func snapshotAllTypes() -> PasteboardSnapshot {
+        lock.withLock {
+            snapshotCount += 1
+            return PasteboardSnapshot(entries: current)
+        }
+    }
+
+    @discardableResult
+    func writeConcealed(_ text: String) -> Bool {
+        lock.withLock {
+            writeCalls.append(text)
+            guard !writeShouldFail else { return false }
+            lastDeclaredTypes = [
+                NSPasteboard.PasteboardType.string.rawValue,
+                PasteboardMarkers.concealed,
+                PasteboardMarkers.transient,
+            ]
+            current = [PasteboardEntry(type: NSPasteboard.PasteboardType.string.rawValue, data: Data(text.utf8))]
+            return true
+        }
+    }
+
+    func restore(_ snapshot: PasteboardSnapshot) {
+        lock.withLock {
+            restored.append(snapshot)
+            current = snapshot.entries
+        }
+    }
+
+    var restoreCount: Int { lock.withLock { restored.count } }
+    var currentEntries: [PasteboardEntry] { lock.withLock { current } }
+}
+
+// MARK: - 测试用装配
+
+/// 快速装配一台注入器 + 全套 mock。timing 用 .fast 提速(配方常量不动,
+/// 只缩单测等待)。
+func makeInjector(
+    element: MockAXElement? = MockAXElement(),
+    appInfo: AXAppInfo = AXAppInfo(pid: 4242, bundleID: "com.apple.TextEdit", chromiumFramework: false)
+) -> (injector: TextInjector, element: MockAXElement?, system: MockAXSystem, pasteboard: MockPasteboard, poster: MockEventPoster) {
+    let system = MockAXSystem(appInfo: appInfo, focused: element)
+    let pasteboard = MockPasteboard()
+    let poster = MockEventPoster()
+    let injector = TextInjector(system: system,
+                                pasteboard: pasteboard,
+                                poster: poster,
+                                timing: .fast)
+    return (injector, element, system, pasteboard, poster)
+}
+
+/// 轮询等待异步恢复落地(restoreDelayMs 后触发)。
+func waitUntilRestore(_ pasteboard: MockPasteboard, timeoutMs: Int = 3_000) async -> Bool {
+    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+    while Date() < deadline {
+        if pasteboard.restoreCount > 0 { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return pasteboard.restoreCount > 0
+}
