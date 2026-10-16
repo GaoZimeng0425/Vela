@@ -1,0 +1,83 @@
+import Foundation
+
+/// StatusSurface 时间参数(全部相对秒;测试注入假时钟后不依赖真实时间)。
+struct SurfaceTiming: Equatable, Sendable {
+    /// idle 后多久开始淡出(spec §4.13:会话结束 5s 淡出)
+    var fadeDelay: TimeInterval = 5
+    /// 淡出动画时长(Core Animation opacity)
+    var fadeAnimationDuration: TimeInterval = 0.35
+    /// error 形态自动回 idle 的时长(工单 I6:10s)
+    var errorAutoResetDelay: TimeInterval = 10
+}
+
+/// phase 迁移决策表(纯逻辑,无 AppKit;单测即迁移表)。
+///
+/// 语义(spec §4.13 + CONTEXT.md「状态浮窗」):
+/// - 活跃形态(dictating/error)面板常驻、取消一切待发淡出;
+/// - dictating→idle 与 error→idle 都排定 `fadeDelay` 淡出;
+/// - error 排定 `errorAutoResetDelay` 自动回 idle;
+/// - idle→idle 不重复排定(已有淡出不受影响,面板已隐藏则无事可做)。
+struct TransitionPlan: Equatable, Sendable {
+    /// 是否需要面板重新呈现(进入活跃形态时;同形态的 partial 更新为 false,避免重排引起跳闪)
+    var presentPanel = false
+    /// 需要取消的待发任务
+    var cancelFade = false
+    var cancelErrorReset = false
+    /// 新排定的任务(相对秒;nil = 不排)
+    var fadeAfter: TimeInterval?
+    var errorResetAfter: TimeInterval?
+
+    static let none = TransitionPlan()
+}
+
+enum TransitionPlanner {
+    /// 带 payload 的 case 不可直接做值比较,先归一到形态标签
+    private enum Kind: Equatable {
+        case idle, dictating, error
+
+        init(_ phase: SessionPhase) {
+            switch phase {
+            case .idle: self = .idle
+            case .dictating(_): self = .dictating
+            case .error(_): self = .error
+            }
+        }
+    }
+
+    static func plan(from previous: SessionPhase, to next: SessionPhase, timing: SurfaceTiming = SurfaceTiming()) -> TransitionPlan {
+        let (prev, nextKind) = (Kind(previous), Kind(next))
+        switch nextKind {
+        case .dictating:
+            // 同形态 partial 更新不重新 present;从任何其他形态进入都要(取消挂起的淡出/错误复位)
+            return TransitionPlan(
+                presentPanel: prev != .dictating,
+                cancelFade: prev != .dictating,
+                cancelErrorReset: true
+            )
+        case .error:
+            return TransitionPlan(
+                presentPanel: prev != .error,
+                cancelFade: true,
+                cancelErrorReset: true,
+                errorResetAfter: timing.errorAutoResetDelay
+            )
+        case .idle:
+            guard prev != .idle else { return .none }
+            return TransitionPlan(
+                cancelErrorReset: true,
+                fadeAfter: timing.fadeDelay
+            )
+        }
+    }
+}
+
+/// 菜单栏联动文案映射(M1 子集:听写中菜单项文案变化;App 侧接线在 I7)。
+extension SessionPhase {
+    public var menuTitle: String {
+        switch self {
+        case .idle: "VoiceOS"
+        case .dictating(_): "VoiceOS(听写中…)"
+        case .error(_): "VoiceOS(出错)"
+        }
+    }
+}

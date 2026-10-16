@@ -16,7 +16,8 @@ public protocol StatusPresenting: AnyObject {
     func show(_ phase: SessionPhase)
 }
 
-/// 占位实现(I0);I6 替换。
+/// 无 UI 占位实现。真实现见 StatusPanelController(I6);
+/// 保留原因:VoiceOS 模块 AppEnvironment 的默认参数仍引用它,I7 组装时切换。
 @MainActor
 public final class NoopStatusPresenter: StatusPresenting {
     public init() {}
