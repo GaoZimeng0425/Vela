@@ -75,9 +75,9 @@ enum TransitionPlanner {
 extension SessionPhase {
     public var menuTitle: String {
         switch self {
-        case .idle: "VoiceOS"
-        case .dictating(_): "VoiceOS(听写中…)"
-        case .error(_): "VoiceOS(出错)"
+        case .idle: "Vela"
+        case .dictating(_): "Vela(听写中…)"
+        case .error(_): "Vela(出错)"
         }
     }
 }

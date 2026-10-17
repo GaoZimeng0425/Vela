@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "VoiceOS",
+    name: "Vela",
     platforms: [.macOS(.v27)],
     products: [
-        .executable(name: "VoiceOS", targets: ["VoiceOS"]),
+        .executable(name: "Vela", targets: ["Vela"]),
         .library(name: "HotkeyCenter", targets: ["HotkeyCenter"]),
         .library(name: "AudioIn", targets: ["AudioIn"]),
         .library(name: "Transcriber", targets: ["Transcriber"]),
@@ -18,7 +18,7 @@ let package = Package(
         .library(name: "ShortcutsBridge", targets: ["ShortcutsBridge"]),
     ],
     targets: [
-        .executableTarget(name: "VoiceOS", dependencies: [
+        .executableTarget(name: "Vela", dependencies: [
             "HotkeyCenter", "AudioIn", "Transcriber", "TextInjector",
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",

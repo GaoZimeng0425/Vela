@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 打包 VoiceOS.app 并用稳定身份签名(解决重编译丢 TCC 授权)
+# 打包 Vela.app 并用稳定身份签名(解决重编译丢 TCC 授权)
 # 用法: scripts/build-app.sh [配置]   配置=release(默认)|debug
 # 签名身份:默认 octok-dev(钥匙串里的自签 codesigning 证书);可用 VOICEOS_IDENTITY 覆盖
 set -euo pipefail
@@ -7,13 +7,13 @@ set -euo pipefail
 CONFIG="${1:-release}"
 IDENTITY="${VOICEOS_IDENTITY:-octok-dev}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/VoiceOS.app"
+APP="$ROOT/Vela.app"
 
 cd "$ROOT"
 echo "==> swift build -c $CONFIG"
 swift build -c "$CONFIG"
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
-BIN="$BIN_DIR/VoiceOS"
+BIN="$BIN_DIR/Vela"
 
 echo "==> 组装 $APP"
 rm -rf "$APP"
@@ -25,10 +25,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <plist version="1.0">
 <dict>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleName</key><string>VoiceOS</string>
-    <key>CFBundleDisplayName</key><string>VoiceOS</string>
-    <key>CFBundleExecutable</key><string>VoiceOS</string>
-    <key>CFBundleIdentifier</key><string>com.gaozimeng.voiceos</string>
+    <key>CFBundleName</key><string>Vela</string>
+    <key>CFBundleDisplayName</key><string>Vela</string>
+    <key>CFBundleExecutable</key><string>Vela</string>
+    <key>CFBundleIdentifier</key><string>com.gaozimeng.vela</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>LSMinimumSystemVersion</key><string>27.0</string>
@@ -38,7 +38,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-cp "$BIN" "$APP/Contents/MacOS/VoiceOS"
+cp "$BIN" "$APP/Contents/MacOS/Vela"
 
 echo "==> codesign($IDENTITY;钥匙串可能要你输密码放行一次)"
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP"

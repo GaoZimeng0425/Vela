@@ -238,7 +238,7 @@ import Testing
         let (source, _) = makeSource(format: TestFormats.mono16k, notificationCenter: center)
         let iterator = IteratorBox(source.interruptions.makeAsyncIterator())
 
-        center.post(name: Notification.Name("VoiceOS.bogus.for.test"), object: nil)
+        center.post(name: Notification.Name("Vela.bogus.for.test"), object: nil)
 
         let event = await withTimeout(nanoseconds: 150_000_000) { await iterator.next() }
         #expect(event == nil) // 名字过滤:无关通知不得产生事件

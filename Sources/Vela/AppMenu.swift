@@ -80,7 +80,7 @@ struct AppMenu: View {
     private var permissionButton: some View { Button("权限设置…") { openPermissions() } }
 
     private var quitButton: some View {
-        Button("退出 VoiceOS") { NSApp.terminate(nil) }
+        Button("退出 Vela") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 
