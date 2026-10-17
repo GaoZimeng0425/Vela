@@ -11,6 +11,6 @@ import Speaker
 
     @Test func enabledKeyStable() {
         // 开关键被 AppStorage 与 NSSoundFeedback 共用,改名会丢用户设置——锁定
-        #expect(NSSoundFeedback.enabledKey == "voiceos.soundFeedbackEnabled")
+        #expect(NSSoundFeedback.enabledKey == "tako.soundFeedbackEnabled")
     }
 }

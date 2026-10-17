@@ -18,9 +18,9 @@ public enum PermissionCopy {
         case .ok:
             return "已授权,无需处理。"
         case .undetermined:
-            return "尚未授权。点「去授权」会弹出系统确认框,同意后即可使用;也可直接打开系统设置为 VoiceOS 勾选。"
+            return "尚未授权。点「去授权」会弹出系统确认框,同意后即可使用;也可直接打开系统设置为 Tako 勾选。"
         case .denied:
-            return "此权限拒绝过不会再弹窗,需手动打开系统设置为 VoiceOS 勾选。"
+            return "此权限拒绝过不会再弹窗,需手动打开系统设置为 Tako 勾选。"
         case .needsManualCheck:
             return "无法自动检测:请打开 系统设置 → 键盘,确认「按下🌐键」选择「无操作」,否则按 fn 说话会触发输入法切换(ADR-0006)。"
         }

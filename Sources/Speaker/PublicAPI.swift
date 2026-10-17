@@ -33,7 +33,7 @@ public struct NSSoundFeedback: FeedbackSounding {
     }
 
     /// 菜单开关持久化键(默认开)
-    public static let enabledKey = "voiceos.soundFeedbackEnabled"
+    public static let enabledKey = "tako.soundFeedbackEnabled"
 }
 
 /// 占位实现(测试/未接线)。

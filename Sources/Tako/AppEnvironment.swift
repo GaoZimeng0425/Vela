@@ -16,7 +16,7 @@ final class AppEnvironment: ObservableObject {
     static let shared = AppEnvironment()
 
     /// 状态浮窗经 menuTitle 闭包回写的菜单文案
-    @Published var menuTitle: String = "VoiceOS 就绪"
+    @Published var menuTitle: String = "Tako 就绪"
     /// 启动期非致命错误(如热键 tap 装不上),菜单可见
     @Published var startupError: String?
     /// 快捷指令桥(菜单触发;M2 后同时作为 run_shortcut 工具底座)

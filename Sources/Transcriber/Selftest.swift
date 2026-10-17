@@ -2,7 +2,7 @@ import Foundation
 
 /// `--selftest asr` 词表自测(工单 I4;验收目标:首字 ≤300ms、终稿 ≤1s)。
 ///
-/// CLI 挂接说明:本票禁改 Package.swift 与 VoiceOS 壳,I7 集成票把 VoiceOS CLI 的
+/// CLI 挂接说明:本票禁改 Package.swift 与 Tako 壳,I7 集成票把 Tako CLI 的
 /// `--selftest asr` 参数接到本入口;当前可由宿主进程直接调用 `ASRSelftest.run()`。
 /// **不进单测**(需要语音资产/麦克风,属 CLI/真机验证路径)。
 ///
