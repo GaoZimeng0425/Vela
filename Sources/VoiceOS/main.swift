@@ -4,7 +4,7 @@ import Permissions
 import Transcriber
 
 @main
-struct TakoApp: App {
+struct VoiceOSApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
@@ -15,7 +15,7 @@ struct TakoApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Tako", systemImage: "waveform.circle.fill") {
+        MenuBarExtra("VoiceOS", systemImage: "waveform.circle.fill") {
             AppMenu()
                 .environmentObject(AppEnvironment.shared)
         }
@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runSelftest() {
         Task {
             let env = AppEnvironment.shared
-            print("== Tako M1 selftest ==")
+            print("== VoiceOS M1 selftest ==")
 
             // 权限快照
             let reports = await env.permissions.snapshot()

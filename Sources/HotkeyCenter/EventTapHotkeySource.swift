@@ -14,9 +14,9 @@ public enum HotkeyError: Error, Sendable, CustomStringConvertible {
         switch self {
         case .accessibilityNotTrusted:
             return """
-            Tako 需要辅助功能权限才能监听全局热键。\
+            VoiceOS 需要辅助功能权限才能监听全局热键。\
             请打开 系统设置 → 隐私与安全性 → 辅助功能,\
-            勾选 Tako 后重新启动。\
+            勾选 VoiceOS 后重新启动。\
             (fn 键若被系统占用为输入法切换,还需在 系统设置 → 键盘 → \
             「按下🌐键时」选「无操作」,见 ADR-0006。)
             """
@@ -184,7 +184,7 @@ public final class EventTapHotkeySource: HotkeySourcing, @unchecked Sendable {
         self.runLoopSource = source
 
         let thread = Thread { [weak self] in self?.runTapRunLoop() }
-        thread.name = "Tako.HotkeyCenter.tap"
+        thread.name = "VoiceOS.HotkeyCenter.tap"
         thread.start()
     }
 

@@ -1,4 +1,4 @@
-# Tako
+# VoiceOS
 
 ## Agent skills
 

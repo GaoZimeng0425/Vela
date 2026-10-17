@@ -300,6 +300,6 @@ struct StatusPanelControllerTests {
         controller.show(.dictating(partial: "hi"))
         controller.show(.idle)
 
-        #expect(titles.values == ["Tako(听写中…)", "Tako"])
+        #expect(titles.values == ["VoiceOS(听写中…)", "VoiceOS"])
     }
 }

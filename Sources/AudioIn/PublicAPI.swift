@@ -39,7 +39,7 @@ public enum AudioSourceError: Error, Sendable, CustomStringConvertible, Equatabl
         switch self {
         case .microphonePermissionDenied:
             "麦克风权限未授予。请打开 系统设置 > 隐私与安全性 > 麦克风,"
-                + "为 Tako(或启动它的终端/宿主 App)开启权限后再按住说话。"
+                + "为 VoiceOS(或启动它的终端/宿主 App)开启权限后再按住说话。"
         case .noInputDevice:
             "未检测到可用音频输入设备。请连接麦克风后在 系统设置 > 声音 > 输入 中选择输入源。"
         case .engineStartFailed(let underlying):

@@ -1,6 +1,6 @@
 # HotkeyCenter
 
-热键中心。spec §4.2;ADR-0006;工单 `.scratch/tako-v1/impl/I2-hotkey-center.md`。
+热键中心。spec §4.2;ADR-0006;工单 `.scratch/voiceos-v1/impl/I2-hotkey-center.md`。
 
 ## 分层
 

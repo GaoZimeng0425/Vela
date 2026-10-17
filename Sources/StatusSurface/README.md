@@ -1,6 +1,6 @@
 # StatusSurface
 
-状态浮窗。职责/接口/验收见 `.scratch/tako-v1/spec.md` §4.13。
+状态浮窗。职责/接口/验收见 `.scratch/voiceos-v1/spec.md` §4.13。
 
 M1(I6):`StatusPanelController` —— nonactivating NSPanel 浮窗听写形态
 (实时字幕、宽度稳定防跳闪、5s 淡出、error 10s 自动回 idle、菜单文案映射)。

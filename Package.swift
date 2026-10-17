@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "Tako",
+    name: "VoiceOS",
     platforms: [.macOS(.v27)],
     products: [
-        .executable(name: "Tako", targets: ["Tako"]),
+        .executable(name: "VoiceOS", targets: ["VoiceOS"]),
         .library(name: "HotkeyCenter", targets: ["HotkeyCenter"]),
         .library(name: "AudioIn", targets: ["AudioIn"]),
         .library(name: "Transcriber", targets: ["Transcriber"]),
@@ -18,7 +18,7 @@ let package = Package(
         .library(name: "ShortcutsBridge", targets: ["ShortcutsBridge"]),
     ],
     targets: [
-        .executableTarget(name: "Tako", dependencies: [
+        .executableTarget(name: "VoiceOS", dependencies: [
             "HotkeyCenter", "AudioIn", "Transcriber", "TextInjector",
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",

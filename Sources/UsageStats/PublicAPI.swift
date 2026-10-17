@@ -1,7 +1,7 @@
 import Foundation
 
 /// UsageStats — 用量统计(听写次数/字数,今日与累计)。
-/// 存储:JSON,默认 `~/Library/Application Support/Tako/usage-stats.json`。
+/// 存储:JSON,默认 `~/Library/Application Support/VoiceOS/usage-stats.json`。
 public struct DayStats: Codable, Equatable, Sendable {
     public var sessions: Int
     public var characters: Int
@@ -89,7 +89,7 @@ public actor JSONUsageStatsStore: UsageStatsRecording {
 
     static func defaultURL() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Tako/usage-stats.json")
+        return base.appendingPathComponent("VoiceOS/usage-stats.json")
     }
 
     /// 本地时区 yyyy-MM-dd

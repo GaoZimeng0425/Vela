@@ -5,7 +5,7 @@ import UsageStats
 @Suite struct UsageStatsTests {
     private func tempURL() -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tako-stats-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("voiceos-stats-\(UUID().uuidString)", isDirectory: true)
         return dir.appendingPathComponent("stats.json")
     }
 

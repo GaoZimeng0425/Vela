@@ -74,8 +74,8 @@ struct TransitionPlannerTests {
     // MARK: 菜单栏联动文案(M1)
 
     @Test func menuTitleReflectsPhase() {
-        #expect(SessionPhase.idle.menuTitle == "Tako")
-        #expect(SessionPhase.dictating(partial: "").menuTitle == "Tako(听写中…)")
-        #expect(SessionPhase.error("x").menuTitle == "Tako(出错)")
+        #expect(SessionPhase.idle.menuTitle == "VoiceOS")
+        #expect(SessionPhase.dictating(partial: "").menuTitle == "VoiceOS(听写中…)")
+        #expect(SessionPhase.error("x").menuTitle == "VoiceOS(出错)")
     }
 }

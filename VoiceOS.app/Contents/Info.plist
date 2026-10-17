@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleName</key><string>VoiceOS</string>
+    <key>CFBundleDisplayName</key><string>VoiceOS</string>
+    <key>CFBundleExecutable</key><string>VoiceOS</string>
+    <key>CFBundleIdentifier</key><string>com.gaozimeng.voiceos</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>LSMinimumSystemVersion</key><string>27.0</string>
+    <!-- 纯菜单栏 app:无 Dock 图标、不抢焦点(与代码里的 accessory 策略双保险) -->
+    <key>LSUIElement</key><true/>
+</dict>
+</plist>
