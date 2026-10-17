@@ -1,7 +1,5 @@
 # CONTEXT.md
 
-> 2026-10-17 更名:VoiceOS → **Tako**(目录 Sources/Tako,bundle id com.gaozimeng.tako);历史文档中 VoiceOS 均指本项目。
-
 本仓库的领域词汇表。仅收领域语言,不收实现细节;架构决策见 `docs/adr/`(由 `.scratch/voiceos-v1/` 决策图产出)。
 
 ## 词汇表
