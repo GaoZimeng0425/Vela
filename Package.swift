@@ -13,11 +13,15 @@ let package = Package(
         .library(name: "StatusSurface", targets: ["StatusSurface"]),
         .library(name: "Permissions", targets: ["Permissions"]),
         .library(name: "Session", targets: ["Session"]),
+        .library(name: "Speaker", targets: ["Speaker"]),
+        .library(name: "UsageStats", targets: ["UsageStats"]),
+        .library(name: "ShortcutsBridge", targets: ["ShortcutsBridge"]),
     ],
     targets: [
         .executableTarget(name: "VoiceOS", dependencies: [
             "HotkeyCenter", "AudioIn", "Transcriber", "TextInjector",
             "StatusSurface", "Permissions", "Session",
+            "Speaker", "UsageStats", "ShortcutsBridge",
         ]),
         .target(name: "HotkeyCenter"),
         .target(name: "AudioIn"),
@@ -27,8 +31,11 @@ let package = Package(
         .target(name: "Permissions"),
         .target(name: "Session", dependencies: [
             "HotkeyCenter", "AudioIn", "Transcriber", "TextInjector",
-            "StatusSurface", "Permissions",
+            "StatusSurface", "Permissions", "Speaker", "UsageStats",
         ]),
+        .target(name: "Speaker"),
+        .target(name: "UsageStats"),
+        .target(name: "ShortcutsBridge"),
         .testTarget(name: "HotkeyCenterTests", dependencies: ["HotkeyCenter"]),
         .testTarget(name: "AudioInTests", dependencies: ["AudioIn"]),
         .testTarget(name: "TranscriberTests", dependencies: ["Transcriber"]),
@@ -36,5 +43,8 @@ let package = Package(
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
         .testTarget(name: "SessionTests", dependencies: ["Session"]),
+        .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
+        .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
+        .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge"]),
     ]
 )

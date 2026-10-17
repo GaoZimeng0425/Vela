@@ -6,17 +6,22 @@ import TextInjector
 import StatusSurface
 import Permissions
 import Session
+import Speaker
+import UsageStats
+import ShortcutsBridge
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
-/// I7 起挂真实现;preview/测试仍可整体替换为假件。
 @MainActor
 final class AppEnvironment: ObservableObject {
     static let shared = AppEnvironment()
 
-    /// 状态浮窗经 menuTitle 闭包回写的菜单文案(I6 的 SessionPhase.menuTitle 映射)
+    /// 状态浮窗经 menuTitle 闭包回写的菜单文案
     @Published var menuTitle: String = "VoiceOS 就绪"
     /// 启动期非致命错误(如热键 tap 装不上),菜单可见
     @Published var startupError: String?
+    /// 快捷指令桥(菜单触发;M2 后同时作为 run_shortcut 工具底座)
+    @Published var shortcutNames: [String] = []
+    @Published var shortcutResult: String?
 
     let hotkeys: any HotkeySourcing
     let audio: any AudioSourcing
@@ -25,18 +30,24 @@ final class AppEnvironment: ObservableObject {
     let status: any StatusPresenting
     let permissions: any PermissionSourcing
     let session: any SessionControlling
+    let sound: any FeedbackSounding
+    let stats: any UsageStatsRecording
+    let shortcuts: any ShortcutsRunning
 
     init(
         hotkeys: (any HotkeySourcing)? = nil,
         audio: any AudioSourcing = AudioEngineSource(),
         transcriber: any Transcribing = HybridTranscriber(
             engine: SpeechAnalyzerEngine(input: .microphone, locale: Locale(identifier: "zh-CN")),
-            finalizer: StubWhisperFinalizer()   // whisper.cpp 依赖接入前为降级终稿(见 ADR-0005/工单 I4)
+            finalizer: StubWhisperFinalizer()   // whisper.cpp 依赖接入前为降级终稿
         ),
         injector: any TextInjecting = TextInjector(),
         status: (any StatusPresenting)? = nil,
         permissions: any PermissionSourcing = PermissionCenter(),
-        session: (any SessionControlling)? = nil
+        session: (any SessionControlling)? = nil,
+        sound: any FeedbackSounding = NSSoundFeedback(),
+        stats: any UsageStatsRecording = JSONUsageStatsStore(),
+        shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
     ) {
         // 热键 tap 装配失败(无 AX 权限等)不致命:降级 Noop 并记录给菜单
         let realHotkeys: any HotkeySourcing
@@ -50,8 +61,6 @@ final class AppEnvironment: ObservableObject {
         }
         self.hotkeys = realHotkeys
 
-        // M1 注:实时段引擎自持麦克风采集(SpeechAnalyzerEngine 注释),
-        // AudioIn 统一供流留 M2;audio 先挂真源供 selftest/后续使用。
         self.audio = audio
         self.transcriber = transcriber
         self.injector = injector
@@ -68,7 +77,40 @@ final class AppEnvironment: ObservableObject {
         self.status = presenter
         self.permissions = permissions
         self.session = session ?? DictationFlow(
-            transcriber: transcriber, injector: injector, status: presenter
+            transcriber: transcriber, injector: injector, status: presenter,
+            sound: sound, stats: stats
         )
+        self.sound = sound
+        self.stats = stats
+        self.shortcuts = shortcuts
+    }
+
+    // MARK: - 快捷指令
+
+    func refreshShortcuts() async {
+        do {
+            shortcutNames = try await shortcuts.listNames()
+        } catch {
+            shortcutNames = []
+            shortcutResult = "⚠️ \(describe(error))"
+        }
+    }
+
+    func runShortcut(_ name: String) async {
+        shortcutResult = "⏳ 正在运行「\(name)」…"
+        do {
+            let started = Date()
+            let output = try await shortcuts.run(name: name, input: nil)
+            let seconds = Int(Date().timeIntervalSince(started))
+            shortcutResult = output.isEmpty
+                ? "✓ 「\(name)」(\(seconds)s)"
+                : "✓ 「\(name)」(\(seconds)s):\(output.prefix(60))"
+        } catch {
+            shortcutResult = "⚠️ \(describe(error))"
+        }
+    }
+
+    private func describe(_ error: Error) -> String {
+        (error as? ShortcutsError)?.description ?? error.localizedDescription
     }
 }

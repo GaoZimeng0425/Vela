@@ -2,6 +2,8 @@ import Foundation
 import Transcriber
 import TextInjector
 import StatusSurface
+import Speaker
+import UsageStats
 
 /// 听写编排(spec §3.2 听写数据流;工单 I7)。
 /// 热键按下 → 转写 begin(部分结果流)→ partial 增量上屏;
@@ -14,6 +16,8 @@ public final class DictationFlow: SessionControlling {
     private let transcriber: any Transcribing
     private let injector: any TextInjecting
     private let status: any StatusPresenting
+    private let sound: any FeedbackSounding
+    private let stats: (any UsageStatsRecording)?
 
     private var partialTask: Task<Void, Never>?
     private var injectedText = ""
@@ -24,11 +28,15 @@ public final class DictationFlow: SessionControlling {
     public init(
         transcriber: any Transcribing,
         injector: any TextInjecting,
-        status: any StatusPresenting
+        status: any StatusPresenting,
+        sound: any FeedbackSounding = NoopSoundFeedback(),
+        stats: (any UsageStatsRecording)? = nil
     ) {
         self.transcriber = transcriber
         self.injector = injector
         self.status = status
+        self.sound = sound
+        self.stats = stats
     }
 
     // MARK: - SessionControlling
@@ -38,6 +46,7 @@ public final class DictationFlow: SessionControlling {
         injectedText = ""
         isFinishing = false
         status.show(.dictating(partial: ""))
+        sound.playStart()
         injector.captureTarget()
         do {
             let stream = try await transcriber.begin()
@@ -48,6 +57,7 @@ public final class DictationFlow: SessionControlling {
             }
         } catch {
             status.show(.error("听写启动失败:\(describe(error))"))
+            sound.playError()
         }
     }
 
@@ -59,8 +69,11 @@ public final class DictationFlow: SessionControlling {
             let final = try await transcriber.endAndFinalize()
             await syncToText(final)
             status.show(.idle)
+            sound.playSuccess()
+            if !final.isEmpty { await stats?.record(dictationFinal: final) }
         } catch {
             status.show(.error("终稿失败:\(describe(error))"))
+            sound.playError()
         }
         injectedText = ""
     }
@@ -81,6 +94,7 @@ public final class DictationFlow: SessionControlling {
             let outcome = await injector.inject(delta)
             if case .failed(let reason) = outcome {
                 status.show(.error("注入失败:\(reason)"))
+                sound.playError()
             } else {
                 injectedText = text
             }
@@ -88,6 +102,7 @@ public final class DictationFlow: SessionControlling {
             let outcome = await injector.replaceSinceCapture(with: text)
             if case .failed(let reason) = outcome {
                 status.show(.error("注入失败:\(reason)"))
+                sound.playError()
             } else {
                 injectedText = text
             }
