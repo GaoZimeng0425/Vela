@@ -67,11 +67,13 @@ public final class DictationFlow: SessionControlling {
         partialTask = nil
         do {
             let final = try await transcriber.endAndFinalize()
+            Self.dbg("finish 终稿=\(final.count)字")
             await syncToText(final)
             status.show(.idle)
             sound.playSuccess()
             if !final.isEmpty { await stats?.record(dictationFinal: final) }
         } catch {
+            Self.dbg("finish 抛错: \(error)")
             status.show(.error("终稿失败:\(describe(error))"))
             sound.playError()
         }
@@ -92,6 +94,7 @@ public final class DictationFlow: SessionControlling {
         if text.hasPrefix(injectedText) {
             let delta = String(text.dropFirst(injectedText.count))
             let outcome = await injector.inject(delta)
+            Self.dbg("inject 增量 \(delta.count)字 → \(outcome)")
             if case .failed(let reason) = outcome {
                 status.show(.error("注入失败:\(reason)"))
                 sound.playError()
@@ -100,12 +103,19 @@ public final class DictationFlow: SessionControlling {
             }
         } else {
             let outcome = await injector.replaceSinceCapture(with: text)
+            Self.dbg("replace 终稿 \(text.count)字 → \(outcome)")
             if case .failed(let reason) = outcome {
                 status.show(.error("注入失败:\(reason)"))
                 sound.playError()
             } else {
                 injectedText = text
             }
+        }
+    }
+
+    static func dbg(_ message: String) {
+        if ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" {
+            FileHandle.standardError.write("[vela-flow] \(message)\n".data(using: .utf8)!)
         }
     }
 
