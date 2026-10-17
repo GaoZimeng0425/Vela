@@ -33,9 +33,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         routeHotkeys()
+        runAgentDemoIfRequested()
     }
 
-    /// 热键事件 → 会话(M1:听写配对;toggleHandsFree 留 M2 Agent 模式)
+    /// `VELA_AGENT_DEMO=1`(可配 `VELA_AGENT_TRANSCRIPT`):跳过收音直接跑一遍
+    /// 大脑→工具全管道,真机 E2E 验证用(不需要麦克风)。
+    @MainActor
+    private func runAgentDemoIfRequested() {
+        guard ProcessInfo.processInfo.environment["VELA_AGENT_DEMO"] == "1" else { return }
+        let transcript = ProcessInfo.processInfo.environment["VELA_AGENT_TRANSCRIPT"] ?? "打开微信"
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
+            await AppEnvironment.shared.agent.run(transcript: transcript)
+        }
+    }
+
+    /// 热键事件 → 会话(M1:听写配对;M2 spike:⌃⌥ Agent 配对)
     @MainActor
     private func routeHotkeys() {
         let env = AppEnvironment.shared
@@ -45,7 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch event.kind {
                 case .dictateDown: await env.session.startDictation()
                 case .dictateUp: await env.session.finishDictation()
-                case .agentDown, .agentUp, .toggleHandsFree: break  // M2
+                case .agentDown: await env.agent.start()
+                case .agentUp: await env.agent.end()
+                case .toggleHandsFree: break  // M2 正票:免提模式
                 }
             }
         }

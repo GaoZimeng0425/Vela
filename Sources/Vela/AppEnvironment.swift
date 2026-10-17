@@ -9,6 +9,8 @@ import Session
 import Speaker
 import UsageStats
 import ShortcutsBridge
+import Brain
+import Tools
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -30,6 +32,7 @@ final class AppEnvironment: ObservableObject {
     let status: any StatusPresenting
     let permissions: any PermissionSourcing
     let session: any SessionControlling
+    let agent: AgentFlow
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -82,6 +85,19 @@ final class AppEnvironment: ObservableObject {
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
         )
+        // Agent 大脑(ADR-0004 直连 GLM):无 key 时装一个"开机即报错"的占位,
+        // 决策时面板会给出配置指引,而不是静默不可用
+        let brain: any Thinking
+        if let key = GLMThinking.resolveAPIKey() {
+            brain = GLMThinking(config: .init(apiKey: key), toolCatalog: ToolCatalog.description)
+        } else {
+            brain = MissingKeyThinking()
+        }
+        self.agent = AgentFlow(
+            transcriber: transcriber, brain: brain, tools: OpenAppExecutor(),
+            status: presenter, sound: sound,
+            contextProvider: { await ContextPackager.capture() }
+        )
         self.sound = sound
         self.stats = stats
         self.shortcuts = shortcuts
@@ -89,6 +105,13 @@ final class AppEnvironment: ObservableObject {
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住 fn 才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
     }
+
+/// 无 API key 的大脑占位:一用就报可读错误(不静默)。
+private struct MissingKeyThinking: Thinking {
+    func decide(transcript: String, context: ContextPack) async throws -> AgentDecision {
+        throw ThinkingError.noAPIKey
+    }
+}
 
     // MARK: - 快捷指令
 

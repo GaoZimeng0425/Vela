@@ -1,0 +1,84 @@
+import Foundation
+
+/// 上下文包 v0(M2 spike;完整版见 ADR-0001 上下文包:选中文本/光标/环境元数据逐步补)。
+/// 每轮决策前重采——工具执行后屏幕已变,上一轮的图不可复用(CONTEXT.md 语义)。
+public struct ContextPack: Sendable, Equatable {
+    /// 前台应用名(如 "微信")
+    public let frontmostApp: String
+    /// 前台窗口标题(读不到为空)
+    public let windowTitle: String
+    /// 整屏截图(JPEG 字节;nil = 无截图权限或采集失败,大脑降级为纯文本决策)
+    public let screenshotJPEG: Data?
+    /// 采集时间(unix 秒)
+    public let capturedAt: TimeInterval
+
+    public init(
+        frontmostApp: String,
+        windowTitle: String,
+        screenshotJPEG: Data? = nil,
+        capturedAt: TimeInterval = 0
+    ) {
+        self.frontmostApp = frontmostApp
+        self.windowTitle = windowTitle
+        self.screenshotJPEG = screenshotJPEG
+        self.capturedAt = capturedAt
+    }
+}
+
+/// 大脑决策(严格 JSON 契约的 Swift 投影)。
+/// `tool == nil` = 纯对话回复(只播报 `say` 不执行任何动作)。
+public struct AgentDecision: Sendable, Equatable {
+    /// 给用户的播报文案(一句人话)
+    public let say: String
+    /// 要执行的工具名(当前目录:open_app / nil)
+    public let tool: String?
+    /// 工具参数(值统一为字符串,工具自行解析)
+    public let args: [String: String]
+
+    public init(say: String, tool: String? = nil, args: [String: String] = [:]) {
+        self.say = say
+        self.tool = tool
+        self.args = args
+    }
+
+    /// 纯对话决策(无动作)
+    public static func talk(_ say: String) -> AgentDecision {
+        AgentDecision(say: say)
+    }
+}
+
+/// 大脑抽象(ADR-0001 铁律:能力 = 协议 + 可替换实现)。
+/// 真实现 `GLMThinking`(直连 GLM API,ADR-0004 LLM 原生回路);单测注入假实现。
+public protocol Thinking: Sendable {
+    /// 依据用户话语 + 上下文包做一次决策。
+    /// - Throws: `ThinkingError`
+    func decide(transcript: String, context: ContextPack) async throws -> AgentDecision
+}
+
+/// Brain 模块错误。description 面向用户可读(面板直接展示)。
+public enum ThinkingError: Error, Sendable, CustomStringConvertible, LocalizedError {
+    /// 没配 API key(env ZAI_API_KEY 或 ~/.zshrc 里的 export 都没有)
+    case noAPIKey
+    /// 网络/HTTP 层失败
+    case transportFailed(String)
+    /// API 返回了非 200
+    case http(Int, String)
+    /// 响应体解析失败(非 JSON / 结构不符)
+    case badResponse(String)
+
+    public var description: String {
+        switch self {
+        case .noAPIKey:
+            return "未配置 GLM API Key(需要环境变量 ZAI_API_KEY,或在 ~/.zshrc 里 export)"
+        case .transportFailed(let why):
+            return "连接 GLM 失败:\(why)"
+        case .http(let code, let body):
+            let brief = String(body.prefix(120)).replacingOccurrences(of: "\n", with: " ")
+            return "GLM 返回 HTTP \(code):\(brief)"
+        case .badResponse(let why):
+            return "GLM 响应无法解析:\(why)"
+        }
+    }
+
+    public var errorDescription: String? { description }
+}
