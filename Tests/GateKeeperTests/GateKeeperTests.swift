@@ -29,11 +29,23 @@ struct GateKeeperTests {
             == .confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?"))
     }
 
+    @Test("规则 3:run_shortcut 要 confirm(可含 Shell 动作)")
+    func runShortcutGated() {
+        let v = keeper.verdict(for: ("run_shortcut", ["name": "倒计时"]), frontmostBundleID: nil)
+        guard case .confirm(let ruleID, let reason) = v else {
+            Issue.record("run_shortcut 应触发 confirm")
+            return
+        }
+        #expect(ruleID == "run-shortcut")
+        #expect(reason.contains("倒计时"))
+    }
+
     @Test("delete_selection 与其他工具默认直通")
     func defaultPass() {
         #expect(keeper.verdict(for: ("delete_selection", [:]), frontmostBundleID: "com.apple.Terminal") == .pass)
         #expect(keeper.verdict(for: ("open_app", ["name": "微信"]), frontmostBundleID: nil) == .pass)
         #expect(keeper.verdict(for: ("type_text", ["text": "rm -rf"]), frontmostBundleID: "com.apple.Terminal") == .pass)
+        #expect(keeper.verdict(for: ("open_app", ["name": "微信"]), frontmostBundleID: nil) == .pass)
     }
 
     @Test("会话放行记忆:同类一次,reset 清空")

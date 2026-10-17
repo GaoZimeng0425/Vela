@@ -63,8 +63,12 @@ public final class DictationFlow: SessionControlling {
 
     public func finishDictation() async {
         isFinishing = true
-        partialTask?.cancel()
+        // 评审 F2:先 join 在途的 partial 消费(可能已过 isFinishing guard、
+        // 正挂在 injector.await 上),否则终稿替换与迟到增量并发交错,屏上残留片段
+        let inFlight = partialTask
         partialTask = nil
+        inFlight?.cancel()
+        await inFlight?.value
         do {
             let final = try await transcriber.endAndFinalize()
             Self.dbg("finish 终稿=\(final.count)字")

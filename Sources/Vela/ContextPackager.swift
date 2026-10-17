@@ -33,7 +33,10 @@ enum ContextPackager {
         return title as? String ?? ""
     }
 
-    /// 主屏截图 → JPEG(ScreenCaptureKit;长边 ≤1400、质量 0.4:视觉够用、payload 克制)。
+    /// 主屏截图 → JPEG(ScreenCaptureKit)。
+    /// **坐标契约**:图像像素 = 屏幕"点" 1:1(评审 F1:曾按 ≤1400 降采样,模型输出的
+    /// 图像坐标被直接当点坐标用,1512 点屏右下角系统性偏 ~114 点)。分辨率不缩,
+    /// 体积靠 JPEG 质量 0.35 压;模型输出的 (x,y) 可直接喂给 click。
     private static func screenshotJPEG() async -> Data? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -42,15 +45,13 @@ enum ContextPackager {
             }
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let config = SCStreamConfiguration()
-            let long = max(display.frame.width, display.frame.height)
-            let scale = min(1.0, 1400.0 / long)
-            config.width = Int(display.frame.width * scale)
-            config.height = Int(display.frame.height * scale)
+            config.width = Int(display.frame.width)   // 点分辨率,不降采样
+            config.height = Int(display.frame.height)
             config.showsCursor = true
             config.capturesAudio = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let rep = NSBitmapImageRep(cgImage: image)
-            return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.4])
+            return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.35])
         } catch {
             return nil  // 无录屏权限/系统拒绝:降级纯文本上下文
         }

@@ -13,6 +13,10 @@ public protocol SpeechSynthesizing: Sendable {
 
 /// AVSpeechSynthesizer 适配器。念中文(系统自动回落中文音色);
 /// rate 略快于默认,播报不拖节奏。
+///
+/// 并发安全(评审 F1):delegate 只 fire 一次(幂等),且只认**自己那次**
+/// utterance 的完成/取消——stop→speak 交叉时,旧 utterance 的迟到 didCancel
+/// 不会 resume 新 continuation,更不会 double-resume。
 @MainActor
 public final class AVSpeechSynthesizerAdapter: SpeechSynthesizing {
     private let synthesizer = AVSpeechSynthesizer()
@@ -35,7 +39,13 @@ public final class AVSpeechSynthesizerAdapter: SpeechSynthesizing {
         utterance.rate = rate
         utterance.volume = volume
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let delegate = CompletionDelegate { continuation.resume() }
+            let delegate = CompletionDelegate(utterance: utterance) { [weak self] in
+                Task { @MainActor in
+                    self?.activeDelegate = nil
+                    self?.synthesizer.delegate = nil
+                }
+            }
+            delegate.onFinished = { continuation.resume() }
             activeDelegate = delegate
             synthesizer.delegate = delegate
             synthesizer.speak(utterance)
@@ -47,20 +57,40 @@ public final class AVSpeechSynthesizerAdapter: SpeechSynthesizing {
     }
 }
 
-/// 说完/失败/取消都算「结束」的一次性 delegate(@Sendable 回调只 resume 一次)。
+/// 一次性 delegate:fire 恰好一次;只认自己那次 utterance 的完成/取消。
 private final class CompletionDelegate: NSObject, AVSpeechSynthesizerDelegate {
-    private let onDone: @Sendable () -> Void
+    private let ownedUtterance: AVSpeechUtterance
+    /// utterance 结束后的清理(synthesizer.delegate 置 nil 等)
+    private let cleanup: @Sendable () -> Void
+    /// resume continuation(构造后由 owner 注入;两次 speak 交叉时旧 delegate 可能从未被注入)
+    var onFinished: (@Sendable () -> Void)?
+    private let lock = NSLock()
+    private var fired = false
 
-    init(onDone: @escaping @Sendable () -> Void) {
-        self.onDone = onDone
+    init(utterance: AVSpeechUtterance, cleanup: @escaping @Sendable () -> Void) {
+        self.ownedUtterance = utterance
+        self.cleanup = cleanup
+    }
+
+    private func finishOnce() {
+        let already = lock.withLock {
+            if fired { return true }
+            fired = true
+            return false
+        }
+        guard !already else { return }
+        cleanup()
+        onFinished?()
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        onDone()
+        guard utterance === ownedUtterance else { return }
+        finishOnce()
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        onDone()
+        guard utterance === ownedUtterance else { return }
+        finishOnce()
     }
 }
 

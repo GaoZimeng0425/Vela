@@ -29,6 +29,8 @@ public final class AgentFlow {
     private let sessionGate = SessionGate()
     /// 挂起的门控等待(空 = 没在等)
     private var gateBoxes: [GateContinuationBox] = []
+    /// 会话运行标志(评审 I1:demo Task 与热键路由并发时,新会话先取消旧会话的门控等待)
+    private var isRunning = false
 
     public init(
         transcriber: any Transcribing,
@@ -59,6 +61,8 @@ public final class AgentFlow {
 
     /// ⌃⌥ 按下:开收音。
     public func start() async {
+        cancelPendingGates()  // 新会话:旧会话挂起的放行全部作废(评审 I1)
+        isRunning = false
         sessionGate.reset()
         status.show(.dictating(partial: "🎙 说指令…"))
         sound.playStart()
@@ -85,6 +89,16 @@ public final class AgentFlow {
 
     /// 全管道(VELA_AGENT_DEMO 调试入口/单测直入;跳过收音)。
     public func run(transcript: String) async {
+        // 评审 I1:重入守卫——上一会话还在跑(含挂起的门控等待)则先取消它
+        cancelPendingGates()
+        guard !isRunning else {
+            Self.dbg("重入拒绝:上一会话仍在运行")
+            status.show(.speaking(text: "上一条还在处理,先停了它"))
+            status.show(.idle)
+            return
+        }
+        isRunning = true
+        defer { isRunning = false }
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
@@ -163,7 +177,8 @@ public final class AgentFlow {
         let result: Bool = await withCheckedContinuation { continuation in
             box.continuation = continuation
             gateBoxes.append(box)
-            Task { [weak self, weak box] in
+            // 评审 I2:超时任务挂到 box 上,裁决先到则取消,不白挂 30s
+            box.timeoutTask = Task { [weak self, weak box] in
                 try? await Task.sleep(for: .seconds(timeoutSeconds))
                 self?.timedOutGate(box)
             }
@@ -186,6 +201,14 @@ public final class AgentFlow {
         box.fire(approved)
     }
 
+    /// 新会话开始:作废所有挂起的门控等待(fire false,不执行)。
+    private func cancelPendingGates() {
+        guard !gateBoxes.isEmpty else { return }
+        Self.dbg("新会话:作废 \(gateBoxes.count) 个挂起的放行等待")
+        for box in gateBoxes { box.fire(false) }
+        gateBoxes.removeAll()
+    }
+
     static func dbg(_ message: String) {
         if ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" {
             FileHandle.standardError.write("[vela-agent] \(message)\n".data(using: .utf8)!)
@@ -197,11 +220,14 @@ public final class AgentFlow {
 @MainActor
 final class GateContinuationBox {
     var continuation: CheckedContinuation<Bool, Never>?
+    /// 30s 超时任务(fire 时取消,评审 I2)
+    var timeoutTask: Task<Void, Never>?
     private var fired = false
 
     func fire(_ value: Bool) {
         guard !fired else { return }
         fired = true
+        timeoutTask?.cancel()
         continuation?.resume(returning: value)
         continuation = nil
     }

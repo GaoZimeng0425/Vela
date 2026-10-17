@@ -40,22 +40,28 @@ public struct GLMThinking: Thinking {
 
     public func decide(transcript: String, turns: [AgentTurn] = [], context: ContextPack) async throws -> AgentDecision {
         let request = try buildRequest(transcript: transcript, turns: turns, context: context, model: model(for: context))
-        let (data, response) = try await call(request)
+        // 传输失败/5xx 重试一次(评审 I6:网络抖动不该夭折多步任务)
+        let data: Data
+        do {
+            let (first, _) = try await call(request)
+            data = first
+        } catch {
+            let (second, _) = try await call(request)
+            data = second
+        }
         let decision = try Self.parse(data)
         // 视觉链路解析失败 → 纯文本重试一次(截图损坏/模型拒答等)
         if decision == nil, context.screenshotJPEG != nil {
             let fallback = try buildRequest(transcript: transcript, turns: turns, context: noScreenshot(context), model: config.textModel)
-            let (data2, response2) = try await call(fallback)
+            let (data2, _) = try await call(fallback)
             if let second = try Self.parse(data2) { return second }
-            _ = response2
         }
-        if let decision { return decision }
-
-        // 抽不出 JSON:把正文当纯话术播报(大脑仍可用,只是没走结构化)
-        if let text = Self.contentText(of: data), !text.isEmpty {
-            return AgentDecision(say: String(text.prefix(200)))
+        // 评审 F3:解析失败必须显式报错——绝不把闲话伪装成"收口成功"
+        guard let decision else {
+            let tail = Self.contentText(of: data).map { "(正文尾 60 字:\(String($0.suffix(60))))" } ?? "(无正文)"
+            throw ThinkingError.badResponse("决策 JSON 解析失败 \(tail)")
         }
-        throw ThinkingError.badResponse("正文为空或非 JSON")
+        return decision
     }
 
     // MARK: - 请求构造
@@ -134,7 +140,7 @@ public struct GLMThinking: Thinking {
             "model": model,
             "messages": messages,
             "temperature": 0.2,
-            "max_tokens": 1024,
+            "max_tokens": 2048,
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -162,7 +168,9 @@ public struct GLMThinking: Thinking {
               let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
         else { return nil }
         let say = (obj["say"] as? String) ?? ""
-        let tool = obj["tool"] as? String
+        // 评审 S2:模型偶发输出 "tool":"" —— 空串/空白一律归为 nil(不当真工具执行)
+        let rawTool = (obj["tool"] as? String)?.trimmingCharacters(in: .whitespaces)
+        let tool = (rawTool?.isEmpty ?? true) ? nil : rawTool
         let args = (obj["args"] as? [String: Any])?.compactMapValues { "\($0)" } ?? [:]
         if say.isEmpty && tool == nil { return nil }
         return AgentDecision(say: say.isEmpty ? "好的" : say, tool: tool, args: args)

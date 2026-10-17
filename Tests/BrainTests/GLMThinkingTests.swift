@@ -46,6 +46,47 @@ struct GLMThinkingTests {
         #expect(decision.args["name"] == "备忘录")
     }
 
+    @Test("tool 为空串归 null(不执行空工具)")
+    func parseEmptyToolString() throws {
+        let data = responseBody(content: #"{"say":"好的","tool":"","args":{}}"#)
+        let decision = try #require(try GLMThinking.parse(data))
+        #expect(decision.tool == nil)
+    }
+
+    @Test("决策链:正文非 JSON 显式抛错(不伪装收口)")
+    func decideGarbageThrows() async {
+        let thinking = GLMThinking(config: .init(apiKey: "k"), toolCatalog: "- open_app") { _ in
+            let obj: [String: Any] = ["choices": [["message": ["content": "我想想…再说"]]]]
+            return (try! JSONSerialization.data(withJSONObject: obj), HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        do {
+            _ = try await thinking.decide(transcript: "x", context: ContextPack(frontmostApp: "a"))
+            Issue.record("应当抛 badResponse")
+        } catch let error as ThinkingError {
+            guard case .badResponse = error else {
+                Issue.record("错误类型不对: \(error)")
+                return
+            }
+        } catch {
+            Issue.record("意外错误类型: \(error)")
+        }
+    }
+
+    @Test("决策链:传输失败重试一次后成功")
+    func transportRetry() async throws {
+        let counter = Counter()
+        let thinking = GLMThinking(config: .init(apiKey: "k"), toolCatalog: "- open_app") { _ in
+            if counter.next() == 1 {
+                throw URLError(.notConnectedToInternet)
+            }
+            let obj: [String: Any] = ["choices": [["message": ["content": #"{"say":"好了","tool":null}"#]]]]
+            return (try! JSONSerialization.data(withJSONObject: obj), HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let decision = try await thinking.decide(transcript: "x", context: ContextPack(frontmostApp: "a"))
+        #expect(decision.say == "好了")
+        #expect(counter.count == 2)
+    }
+
     @Test("tool 为 null 的纯对话")
     func parseTalkOnly() throws {
         let data = responseBody(content: #"{"say":"今天天气不错","tool":null,"args":{}}"#)

@@ -57,6 +57,13 @@ public struct RuleTableGateKeeper: GateKeeping {
            key == "cmd+q" {
             return .confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
         }
+        // 规则 3:run_shortcut(评审 I5:快捷指令可含"运行 Shell 脚本"动作,
+        // 能力等价执行命令——ADR-0009 连终端回车都要 confirm,这里不能直通;
+        // 会话内放行记忆兜底日常体验)
+        if action.tool == "run_shortcut" {
+            let name = action.args["name"] ?? "?"
+            return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
+        }
         return .pass
     }
 }
