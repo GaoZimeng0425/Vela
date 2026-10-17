@@ -15,8 +15,10 @@ public final class StatusPanelController: StatusPresenting {
     private let timing: SurfaceTiming
     private let request: PanelRequest
     private let menuTitleSink: (@MainActor (String) -> Void)?
+    public var onGateDecision: (@MainActor (Bool) -> Void)?
 
     private let model = CaptionModel()
+    /// 门控放行回调(AgentFlow 注入;面板「放行/取消」按钮触发)
     private var panel: SurfacePaneling?
     private var phase: SessionPhase = .idle
     private var fadeTask: DelayTask?
@@ -89,18 +91,49 @@ public final class StatusPanelController: StatusPresenting {
         case .dictating(let partial):
             if case .idle = previous {
                 // idle→dictating 视为新会话:清上一轮残留,宽度重新积累
-                model.beginDictation(partial: partial)
+                model.beginSession(text: partial)
             } else {
-                // dictating→dictating(partial 流式)/ error→dictating(同会话续听):不重置宽度
-                model.form = .dictation
+                // 同形态 partial 流式 / 续听:不重置宽度
                 model.text = partial
             }
+            model.form = .dictation
+            model.showGateButtons = false
+        case .thinking:
+            if case .idle = previous { model.beginSession(text: "思考中…") }
+            model.form = .thinking
+            model.text = "思考中…"
+            model.showGateButtons = false
+        case .executing(let label, let awaitingApproval):
+            model.form = .executing
+            model.text = awaitingApproval ? "⏸ \(label)" : label
+            model.showGateButtons = awaitingApproval
+            if awaitingApproval {
+                model.approveAction = { [weak self] in self?.gateDecided(true) }
+                model.denyAction = { [weak self] in self?.gateDecided(false) }
+            } else {
+                model.approveAction = nil
+                model.denyAction = nil
+            }
+        case .speaking(let text):
+            model.form = .speaking
+            model.text = text
+            model.showGateButtons = false
         case .error(let message):
             model.form = .error
             model.text = message
+            model.showGateButtons = false
         case .idle:
             break  // 淡出期间保留最后文案,给用户看终稿/错误信息
         }
+        // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)
+        panel?.setIgnoresMouseEvents(!model.showGateButtons)
+    }
+
+    /// 放行/取消:先撤按钮恢复穿透,再回调 AgentFlow。
+    private func gateDecided(_ approved: Bool) {
+        model.showGateButtons = false
+        panel?.setIgnoresMouseEvents(true)
+        onGateDecision?(approved)
     }
 
     // MARK: 面板

@@ -67,6 +67,7 @@ public struct GLMThinking: Thinking {
     private func noScreenshot(_ context: ContextPack) -> ContextPack {
         ContextPack(
             frontmostApp: context.frontmostApp,
+            frontmostBundleID: context.frontmostBundleID,
             windowTitle: context.windowTitle,
             screenshotJPEG: nil,
             capturedAt: context.capturedAt

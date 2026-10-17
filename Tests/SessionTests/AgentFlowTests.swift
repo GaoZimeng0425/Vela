@@ -2,6 +2,7 @@ import Testing
 @testable import Session
 @testable import Brain
 @testable import Tools
+@testable import GateKeeper
 import Transcriber
 import StatusSurface
 import Speaker
@@ -12,7 +13,6 @@ import Speaker
 struct AgentFlowTests {
     // MARK: - 测试替身
 
-    /// 假转写器:endAndFinalize 返回预置文本
     private final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
         let finalText: String
         init(_ finalText: String) { self.finalText = finalText }
@@ -20,7 +20,6 @@ struct AgentFlowTests {
         func endAndFinalize() async throws -> String { finalText }
     }
 
-    /// 假大脑:按脚本返回决策或抛错
     private struct ScriptedBrain: Thinking {
         let decision: AgentDecision?
         let error: Error?
@@ -30,7 +29,6 @@ struct AgentFlowTests {
         }
     }
 
-    /// 假工具:记录动作
     private final class RecordingTools: ToolExecuting, @unchecked Sendable {
         var actions: [AgentAction] = []
         let ok: Bool
@@ -43,13 +41,23 @@ struct AgentFlowTests {
 
     private final class PanelRecorder: StatusPresenting, @unchecked Sendable {
         var phases: [SessionPhase] = []
+        var onGateDecision: (@MainActor (Bool) -> Void)?
         func show(_ phase: SessionPhase) { phases.append(phase) }
+    }
+
+    /// 恒 confirm / 恒 pass 的假门控
+    private struct ScriptedGate: GateKeeping {
+        let alwaysConfirm: Bool
+        func verdict(for action: (tool: String, args: [String: String]), frontmostBundleID: String?) -> Verdict {
+            alwaysConfirm ? .confirm(ruleID: "test", reason: "测试拦截") : .pass
+        }
     }
 
     private static func makeFlow(
         transcript: String,
         brain: any Thinking,
-        tools: RecordingTools
+        tools: RecordingTools,
+        gate: any GateKeeping = ScriptedGate(alwaysConfirm: false)
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
@@ -58,16 +66,24 @@ struct AgentFlowTests {
             tools: tools,
             status: panel,
             sound: NoopSoundFeedback(),
-            contextProvider: { ContextPack(frontmostApp: "测试", windowTitle: "") }
+            tts: NoopSpeechSynthesizer(),
+            gate: gate,
+            contextProvider: { ContextPack(frontmostApp: "测试", frontmostBundleID: "com.test.app", windowTitle: "") }
         )
         return (flow, panel)
     }
 
+    /// phase → 可读文本(thinking/executing/speaking/dictating 的文案;idle/error 保留标签)
     private func texts(_ phases: [SessionPhase]) -> [String] {
         phases.map {
-            if case .dictating(let partial) = $0 { return partial }
-            if case .error(let message) = $0 { return "ERR:\(message)" }
-            return "idle"
+            switch $0 {
+            case .dictating(let partial): return partial
+            case .thinking: return "思考中…"
+            case .executing(let label, _): return label
+            case .speaking(let text): return text
+            case .error(let message): return "ERR:\(message)"
+            case .idle: return "idle"
+            }
         }
     }
 
@@ -84,10 +100,11 @@ struct AgentFlowTests {
         await flow.run(transcript: "打开微信")
         #expect(tools.actions.count == 1)
         #expect(tools.actions[0].tool == "open_app")
-        #expect(texts(panel.phases).contains("🤔 思考中…"))
-        #expect(texts(panel.phases).contains("⚙️ open_app…"))
-        #expect(texts(panel.phases).last(where: { $0 != "idle" })?.contains("好的") == true)
-        #expect(panel.phases.last == .idle)  // 最终收尾淡出
+        let text = texts(panel.phases)
+        #expect(text.contains("思考中…"))
+        #expect(text.contains { $0.contains("open_app") && $0.contains("微信") })
+        #expect(text.contains { $0.contains("好的") })  // speaking 播报
+        #expect(panel.phases.last == .idle)
     }
 
     @Test("纯对话:不执行任何工具")
@@ -128,6 +145,42 @@ struct AgentFlowTests {
         await flow.run(transcript: "   ")
         #expect(tools.actions.isEmpty)
         #expect(texts(panel.phases).contains("(没听到内容)"))
+    }
+
+    @Test("门控 confirm:面板待放行,点放行后执行")
+    func gateApprove() async {
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(
+            transcript: "回车",
+            brain: ScriptedBrain(decision: AgentDecision(say: "好", tool: "press_key", args: ["key": "enter"]), error: nil),
+            tools: tools,
+            gate: ScriptedGate(alwaysConfirm: true)
+        )
+        let task = Task { await flow.run(transcript: "回车") }
+        // 等 executing(awaitingApproval) 挂上,再模拟用户点「放行」
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
+        panel.onGateDecision?(true)
+        await task.value
+        #expect(tools.actions.count == 1)  // 放行后真的执行了
+        #expect(panel.phases.last == .idle)
+    }
+
+    @Test("门控 confirm:点取消不执行,播报已取消")
+    func gateDeny() async {
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(
+            transcript: "退出它",
+            brain: ScriptedBrain(decision: AgentDecision(say: "好", tool: "press_key", args: ["key": "cmd+q"]), error: nil),
+            tools: tools,
+            gate: ScriptedGate(alwaysConfirm: true)
+        )
+        let task = Task { await flow.run(transcript: "退出它") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel.onGateDecision?(false)
+        await task.value
+        #expect(tools.actions.isEmpty)  // 取消 = 没执行
+        #expect(texts(panel.phases).contains { $0.contains("已取消") })
     }
 }
 

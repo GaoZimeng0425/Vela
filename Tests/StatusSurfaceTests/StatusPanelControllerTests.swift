@@ -50,6 +50,7 @@ final class ManualScheduler: DelayScheduling {
 
 @MainActor
 final class FakePanel: SurfacePaneling {
+        var ignoredMouseEvents: [Bool] = []
     let configuration: PanelRequest
     var isVisible = false
     var alphaValue: CGFloat = 1
@@ -69,6 +70,7 @@ final class FakePanel: SurfacePaneling {
         orderFrontCount += 1
     }
 
+    func setIgnoresMouseEvents(_ ignores: Bool) { ignoredMouseEvents.append(ignores) }
     func orderOut() {
         isVisible = false
         orderOutCount += 1

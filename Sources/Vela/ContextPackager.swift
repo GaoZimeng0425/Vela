@@ -14,6 +14,7 @@ enum ContextPackager {
         let shot = await screenshotJPEG()
         return ContextPack(
             frontmostApp: frontmost?.localizedName ?? "(未知)",
+            frontmostBundleID: frontmost?.bundleIdentifier ?? "",
             windowTitle: title,
             screenshotJPEG: shot,
             capturedAt: Date().timeIntervalSince1970

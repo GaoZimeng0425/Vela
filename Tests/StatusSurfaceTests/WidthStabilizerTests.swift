@@ -40,10 +40,10 @@ struct CaptionModelTests {
         m.note(width: 300)
         m.form = .error
         m.text = "旧错误"
-        m.beginDictation(partial: "新")
+        m.beginSession(text: "新")
         #expect(m.text == "新")
         #expect(m.stableMinWidth == 0)
-        if case .dictation = m.form {} else { Issue.record("form 应回到 dictation") }
+        #expect(!m.showGateButtons)  // form 由控制器按形态设置,模型只清内容
     }
 
     @Test func noteOnlyRaisesStableWidth() {

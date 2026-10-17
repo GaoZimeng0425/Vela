@@ -25,6 +25,8 @@ protocol SurfacePaneling: AnyObject {
     var isVisible: Bool { get }
     /// 呈现:取消进行中的淡出、复位不透明度、置前(绝不 makeKey)
     func show()
+    /// 穿透开关(门控放行按钮期间要可点)
+    func setIgnoresMouseEvents(_ ignores: Bool)
     func orderOut()
     /// Core Animation opacity 淡出,完成后回调(已隐藏则立即回调)。
     /// 完成回调可能晚于下一次 show —— 调用方需自行做代际守卫。
@@ -57,6 +59,10 @@ extension NonActivatingPanel: SurfacePaneling {
             animator().alphaValue = 1
         }
         orderFrontRegardless()  // 只置前,不 makeKey、不激活 app
+    }
+
+    func setIgnoresMouseEvents(_ ignores: Bool) {
+        ignoresMouseEvents = ignores
     }
 
     func fadeOut(duration: TimeInterval, then completion: @escaping @MainActor @Sendable () -> Void) {

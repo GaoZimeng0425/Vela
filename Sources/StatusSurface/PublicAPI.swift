@@ -1,25 +1,39 @@
 /// StatusSurface — 状态浮窗与菜单联动。spec §4.13;票 07。
-/// 真实现见工单 I6(NSPanel nonactivating/floating 单窗多态)。
+/// M2:补 thinking/executing/speaking 三态(CONTEXT.md「状态浮窗」全集)。
 public enum SessionPhase: Sendable, Equatable {
     case idle
     case dictating(partial: String)
+    /// 大脑决策中(转写已结束)
+    case thinking
+    /// 工具执行中;`awaitingApproval` = 门控要求放行(面板出放行/取消按钮)
+    case executing(label: String, awaitingApproval: Bool)
+    /// 播报中(TTS 正在念/文字常驻展示)
+    case speaking(text: String)
     case error(String)
-    // M2 预留(spec §4.13),M1 骨架先占位:
-    // case thinking
-    // case executing(rows: [ToolRow])
-    // case speaking(text: String)
 }
 
 @MainActor
 public protocol StatusPresenting: AnyObject {
     /// 驱动浮窗形态;idle 触发 5s 淡出
     func show(_ phase: SessionPhase)
+    /// 门控放行回调(面板上「放行」true /「取消」false;nil = 清除按钮态)。
+    /// executing(awaitingApproval: true) 期间由 StatusPanelController 调用。
+    var onGateDecision: (@MainActor (Bool) -> Void)? { get set }
 }
 
 /// 无 UI 占位实现。真实现见 StatusPanelController(I6);
 /// 保留原因:Vela 模块 AppEnvironment 的默认参数仍引用它,I7 组装时切换。
 @MainActor
 public final class NoopStatusPresenter: StatusPresenting {
+    public var onGateDecision: (@MainActor (Bool) -> Void)?
     public init() {}
     public func show(_ phase: SessionPhase) {}
+}
+
+extension SessionPhase {
+    /// 门控放行挂起中(executing 带 awaitingApproval = true)。
+    public var isGatePending: Bool {
+        if case .executing(_, let waiting) = self { return waiting }
+        return false
+    }
 }

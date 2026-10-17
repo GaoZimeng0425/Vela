@@ -12,13 +12,14 @@ struct SurfaceTiming: Equatable, Sendable {
 
 /// phase 迁移决策表(纯逻辑,无 AppKit;单测即迁移表)。
 ///
-/// 语义(spec §4.13 + CONTEXT.md「状态浮窗」):
-/// - 活跃形态(dictating/error)面板常驻、取消一切待发淡出;
-/// - dictating→idle 与 error→idle 都排定 `fadeDelay` 淡出;
+/// 语义(spec §4.13 + CONTEXT.md「状态浮窗」,M2 全集):
+/// - 活跃形态(dictating/thinking/executing/speaking)面板常驻、取消一切待发淡出;
+/// - 同形态更新只刷内容不重排(避免跳闪);跨形态进入才 present;
+/// - 任意形态 → idle 排定 `fadeDelay` 淡出;
 /// - error 排定 `errorAutoResetDelay` 自动回 idle;
-/// - idle→idle 不重复排定(已有淡出不受影响,面板已隐藏则无事可做)。
+/// - idle→idle 不重复排定。
 struct TransitionPlan: Equatable, Sendable {
-    /// 是否需要面板重新呈现(进入活跃形态时;同形态的 partial 更新为 false,避免重排引起跳闪)
+    /// 是否需要面板重新呈现(进入活跃形态时;同形态更新为 false,避免重排引起跳闪)
     var presentPanel = false
     /// 需要取消的待发任务
     var cancelFade = false
@@ -33,12 +34,15 @@ struct TransitionPlan: Equatable, Sendable {
 enum TransitionPlanner {
     /// 带 payload 的 case 不可直接做值比较,先归一到形态标签
     private enum Kind: Equatable {
-        case idle, dictating, error
+        case idle, dictating, thinking, executing, speaking, error
 
         init(_ phase: SessionPhase) {
             switch phase {
             case .idle: self = .idle
             case .dictating(_): self = .dictating
+            case .thinking: self = .thinking
+            case .executing(_, _): self = .executing
+            case .speaking(_): self = .speaking
             case .error(_): self = .error
             }
         }
@@ -47,11 +51,11 @@ enum TransitionPlanner {
     static func plan(from previous: SessionPhase, to next: SessionPhase, timing: SurfaceTiming = SurfaceTiming()) -> TransitionPlan {
         let (prev, nextKind) = (Kind(previous), Kind(next))
         switch nextKind {
-        case .dictating:
-            // 同形态 partial 更新不重新 present;从任何其他形态进入都要(取消挂起的淡出/错误复位)
+        case .dictating, .thinking, .executing, .speaking:
+            // 活跃形态:跨形态进入才 present;同形态只刷内容。一律取消挂起的淡出/错误复位。
             return TransitionPlan(
-                presentPanel: prev != .dictating,
-                cancelFade: prev != .dictating,
+                presentPanel: prev != nextKind,
+                cancelFade: prev != nextKind,
                 cancelErrorReset: true
             )
         case .error:
@@ -71,12 +75,15 @@ enum TransitionPlanner {
     }
 }
 
-/// 菜单栏联动文案映射(M1 子集:听写中菜单项文案变化;App 侧接线在 I7)。
+/// 菜单栏联动文案映射(App 侧接线在 I7)。
 extension SessionPhase {
     public var menuTitle: String {
         switch self {
         case .idle: "Vela"
         case .dictating(_): "Vela(听写中…)"
+        case .thinking: "Vela(思考中…)"
+        case .executing(_, let awaitingApproval): awaitingApproval ? "Vela(待放行)" : "Vela(执行中)"
+        case .speaking(_): "Vela(播报中)"
         case .error(_): "Vela(出错)"
         }
     }

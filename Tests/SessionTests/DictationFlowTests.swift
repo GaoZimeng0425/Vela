@@ -66,7 +66,8 @@ final class RecordingInjector: TextInjecting, @unchecked Sendable {
 @MainActor
 final class RecordingStatus: StatusPresenting {
     var phases: [SessionPhase] = []
-    func show(_ phase: SessionPhase) { phases.append(phase) }
+    var onGateDecision: (@MainActor (Bool) -> Void)?
+        func show(_ phase: SessionPhase) { phases.append(phase) }
 }
 
 struct StubError: Error {}

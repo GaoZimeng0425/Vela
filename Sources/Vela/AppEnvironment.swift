@@ -11,6 +11,7 @@ import UsageStats
 import ShortcutsBridge
 import Brain
 import Tools
+import GateKeeper
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -81,6 +82,8 @@ final class AppEnvironment: ObservableObject {
         }
         self.status = presenter
         self.permissions = permissions
+        // 工具注册表(ADR-0010 九工具);打字走 TextInjector 三级回落
+        let toolRegistry = ToolRegistry(typing: TextInjectorTyping(injector: injector))
         self.session = session ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
@@ -89,13 +92,15 @@ final class AppEnvironment: ObservableObject {
         // 决策时面板会给出配置指引,而不是静默不可用
         let brain: any Thinking
         if let key = GLMThinking.resolveAPIKey() {
-            brain = GLMThinking(config: .init(apiKey: key), toolCatalog: ToolCatalog.description)
+            brain = GLMThinking(config: .init(apiKey: key), toolCatalog: toolRegistry.catalogDescription)
         } else {
             brain = MissingKeyThinking()
         }
         self.agent = AgentFlow(
-            transcriber: transcriber, brain: brain, tools: OpenAppExecutor(),
+            transcriber: transcriber, brain: brain, tools: toolRegistry,
             status: presenter, sound: sound,
+            tts: AVSpeechSynthesizerAdapter(),
+            gate: RuleTableGateKeeper(),
             contextProvider: { await ContextPackager.capture() }
         )
         self.sound = sound
