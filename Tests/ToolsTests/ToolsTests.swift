@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import ShortcutsBridge
 @testable import Tools
 
 /// 九工具与注册表:参数校验/分发/解析(输入合成全部注入假发射器,不发真事件)。
@@ -41,14 +42,41 @@ struct ToolsTests {
 
     // MARK: - 注册表
 
-    @Test("九工具全注册,目录文案覆盖每一个")
-    func nineToolsRegistered() {
+    @Test("十工具全注册,目录文案覆盖每一个")
+    func tenToolsRegistered() {
         let log = Recorder()
         let reg = registry(log: log)
-        #expect(reg.names.count == 9)
+        #expect(reg.names.count == 10)
         for name in reg.names {
             #expect(reg.catalogDescription.contains(name))
         }
+        #expect(reg.names.contains("run_shortcut"))
+    }
+
+    @Test("run_shortcut:分发到 runner,参数校验,错误可读")
+    func runShortcutTool() async {
+        final class FakeRunner: ShortcutsRunning, @unchecked Sendable {
+            private let lock = NSLock()
+            private var calls: [String] = []
+            func listNames() async throws -> [String] { [] }
+            func run(name: String, input: String?) async throws -> String {
+                lock.withLock { calls.append("\(name)|\(input ?? "-")") }
+                if name == "不存在" { throw ShortcutsError.runFailed(name: name, reason: "找不到快捷指令") }
+                return "done"
+            }
+            var recorded: [String] { lock.withLock { calls } }
+        }
+        let fake = FakeRunner()
+        let tool = RunShortcutTool(runner: fake)
+        let ok = await tool.execute(AgentAction(tool: "run_shortcut", args: ["name": "倒计时", "input": "5"]))
+        #expect(ok.ok && ok.detail.contains("倒计时"))
+        #expect(fake.recorded == ["倒计时|5"])
+
+        let empty = await tool.execute(AgentAction(tool: "run_shortcut", args: [:]))
+        #expect(!empty.ok)
+
+        let fail = await tool.execute(AgentAction(tool: "run_shortcut", args: ["name": "不存在"]))
+        #expect(!fail.ok && fail.detail.contains("失败"))
     }
 
     @Test("目录外工具被拒绝")

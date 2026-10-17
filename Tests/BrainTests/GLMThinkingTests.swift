@@ -129,6 +129,33 @@ struct GLMThinkingTests {
         }
     }
 
+    @Test("多轮:历史决策与工具结果按 role 交替进消息")
+    func multiTurnMessages() throws {
+        let thinking = GLMThinking(config: .init(apiKey: "k"), toolCatalog: "- open_app")
+        let turns: [AgentTurn] = [
+            .decision(AgentDecision(say: "好", tool: "open_app", args: ["name": "备忘录"])),
+            .toolResult(tool: "open_app", ok: true, detail: "已打开 备忘录"),
+        ]
+        let req = try thinking.buildRequest(transcript: "记一条", turns: turns, context: ContextPack(frontmostApp: "备忘录"), model: "glm-5.3")
+        let body = try #require(try JSONSerialization.jsonObject(with: req.httpBody ?? Data()) as? [String: Any])
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        #expect(messages.count == 4)  // system + user + assistant + user(工具结果)
+        #expect(messages[2]["role"] as? String == "assistant")
+        #expect((messages[2]["content"] as? String)?.contains("open_app") == true)
+        let feedback = try #require(messages[3]["content"] as? String)
+        #expect(feedback.contains("open_app 执行成功"))
+        #expect(feedback.contains("继续决定下一个动作"))
+    }
+
+    @Test("决策回放 JSON:参数排序稳定,tool=null 形状合法")
+    func decisionEncoding() throws {
+        let json = GLMThinking.encodeDecision(AgentDecision(say: "好", tool: nil, args: [:]))
+        let obj = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(obj["tool"] is NSNull)
+        let json2 = GLMThinking.encodeDecision(AgentDecision(say: "开", tool: "open_app", args: ["b": "2", "a": "1"]))
+        #expect(json2.contains("\"a\":\"1\""))  // 字典序
+    }
+
     // MARK: - API key 解析
 
     @Test("key 解析:环境变量优先,zshrc 兜底,均无则 nil")

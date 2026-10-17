@@ -1,4 +1,5 @@
 import Foundation
+import ShortcutsBridge
 
 // MARK: - 基本值类型
 
@@ -49,7 +50,7 @@ public protocol AgentTool: Sendable {
 
 // MARK: - 注册表
 
-/// v1 九工具注册表(ADR-0010):汇总 promptSpec 成目录、按名字分发执行。
+/// 工具注册表(ADR-0010 九件套 + run_shortcut 桥):汇总 promptSpec 成目录、按名字分发执行。
 /// 输入合成类工具共用 CGEvent 发射器;打字注入器经协议注入(依赖留在组装层)。
 public struct ToolRegistry: ToolExecuting {
     private let tools: [String: any AgentTool]
@@ -66,8 +67,12 @@ public struct ToolRegistry: ToolExecuting {
         self.tools = Dictionary(uniqueKeysWithValues: tools.map { ($0.name, $0) })
     }
 
-    /// 九工具全家桶(真机装配入口);打字器可注入(单测给假)。
-    public init(typing: TextTyping = RealKeyboardTyping(), poster: EventSynthesizing = CGEventPoster()) {
+    /// 全家桶(真机装配入口):九件套 + run_shortcut;打字器/快捷指令可注入(单测给假)。
+    public init(
+        typing: TextTyping = RealKeyboardTyping(),
+        poster: EventSynthesizing = CGEventPoster(),
+        shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
+    ) {
         let all: [any AgentTool] = [
             OpenAppTool(),
             TypeTextTool(typing: typing),
@@ -78,6 +83,7 @@ public struct ToolRegistry: ToolExecuting {
             SelectAllTool(poster: poster),
             DeleteSelectionTool(poster: poster),
             ReadWindowTextTool(),
+            RunShortcutTool(runner: shortcuts),
         ]
         self.init(tools: all)
     }

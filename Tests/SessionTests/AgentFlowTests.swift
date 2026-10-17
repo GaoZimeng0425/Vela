@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Session
 @testable import Brain
@@ -23,9 +24,38 @@ struct AgentFlowTests {
     private struct ScriptedBrain: Thinking {
         let decision: AgentDecision?
         let error: Error?
-        func decide(transcript: String, context: ContextPack) async throws -> AgentDecision {
+        func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision {
             if let error { throw error }
-            return decision ?? .talk("默认")
+            // 多步语义:首轮出剧本决策;工具结果回喂后收口
+            if turns.isEmpty { return decision ?? .talk("默认") }
+            return .talk("完成")
+        }
+    }
+
+    /// 按剧本逐轮出决策的多步假大脑(最后一轮永远收口)
+    private final class SequencedBrain: Thinking, @unchecked Sendable {
+        private let lock = NSLock()
+        private var steps: [AgentDecision]
+        private var seenTurnsCounts: [Int] = []
+        init(steps: [AgentDecision]) { self.steps = steps }
+        func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision {
+            lock.withLock {
+                seenTurnsCounts.append(turns.count)
+                if steps.count > 1 { return steps.removeFirst() }
+                return steps[0]
+            }
+        }
+        var turnCounts: [Int] { lock.withLock { seenTurnsCounts } }
+    }
+
+    /// 计数上下文采集次数(验证每轮重采)
+    private final class CountingProvider {
+        private let lock = NSLock()
+        private var count = 0
+        var calls: Int { lock.withLock { count } }
+        func next() -> ContextPack {
+            lock.withLock { count += 1 }
+            return ContextPack(frontmostApp: "测试", frontmostBundleID: "com.test.app")
         }
     }
 
@@ -103,7 +133,7 @@ struct AgentFlowTests {
         let text = texts(panel.phases)
         #expect(text.contains("思考中…"))
         #expect(text.contains { $0.contains("open_app") && $0.contains("微信") })
-        #expect(text.contains { $0.contains("好的") })  // speaking 播报
+        #expect(text.contains { $0.contains("好的") || $0.contains("完成") })  // 播报(首步 or 收口)
         #expect(panel.phases.last == .idle)
     }
 
@@ -145,6 +175,71 @@ struct AgentFlowTests {
         await flow.run(transcript: "   ")
         #expect(tools.actions.isEmpty)
         #expect(texts(panel.phases).contains("(没听到内容)"))
+    }
+
+    @Test("多步循环:工具结果回喂,每轮重采上下文,收口播报")
+    func multiStepLoop() async {
+        final class Tools2: ToolExecuting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var executed: [String] = []
+            func execute(_ action: AgentAction) async -> ToolResult {
+                lock.withLock { executed.append(action.tool) }
+                return .success("第\(lock.withLock { executed.count })步完成")
+            }
+            var done: [String] { lock.withLock { executed } }
+        }
+        let brain = SequencedBrain(steps: [
+            AgentDecision(say: "先打开", tool: "open_app", args: ["name": "备忘录"]),
+            AgentDecision(say: "再打字", tool: "type_text", args: ["text": "买咖啡"]),
+            AgentDecision(say: "都办好了", tool: nil),
+        ])
+        let counting = CountingProvider()
+        let panel = PanelRecorder()
+        let tools = Tools2()
+        let flow = AgentFlow(
+            transcriber: ScriptedTranscriber(""),
+            brain: brain,
+            tools: tools,
+            status: panel,
+            sound: NoopSoundFeedback(),
+            tts: NoopSpeechSynthesizer(),
+            contextProvider: { counting.next() }
+        )
+        await flow.run(transcript: "在备忘录记买咖啡")
+        #expect(tools.done == ["open_app", "type_text"])       // 两步都执行了
+        #expect(counting.calls == 3)                            // 每轮重采(3 次问脑)
+        #expect(brain.turnCounts == [0, 2, 4])                  // 历史正确累积(决策+结果各 1 条/步)
+        #expect(texts(panel.phases).contains("都办好了"))       // 收口播报
+        #expect(panel.phases.last == .idle)
+    }
+
+    @Test("步数上限:大脑一直要工具也只执行 maxSteps 步后强制收口")
+    func maxStepsCap() async {
+        let brain = SequencedBrain(steps: [AgentDecision(say: "再来", tool: "open_app", args: ["name": "备忘录"])])
+        let counting = CountingProvider()
+        let panel = PanelRecorder()
+        final class CountingTools: ToolExecuting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var n = 0
+            func execute(_ action: AgentAction) async -> ToolResult {
+                lock.withLock { n += 1 }
+                return .success("ok")
+            }
+            var count: Int { lock.withLock { n } }
+        }
+        let tools = CountingTools()
+        let flow = AgentFlow(
+            transcriber: ScriptedTranscriber(""),
+            brain: brain,
+            tools: tools,
+            status: panel,
+            maxSteps: 3,
+            contextProvider: { counting.next() }
+        )
+        await flow.run(transcript: "无限连环")
+        #expect(tools.count == 3)                               // 被上限截停
+        #expect(counting.calls == 3)
+        #expect(texts(panel.phases).contains { $0.contains("已执行 3 步") })
     }
 
     @Test("门控 confirm:面板待放行,点放行后执行")

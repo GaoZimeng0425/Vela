@@ -53,10 +53,36 @@ public struct AgentDecision: Sendable, Equatable {
 
 /// 大脑抽象(ADR-0001 铁律:能力 = 协议 + 可替换实现)。
 /// 真实现 `GLMThinking`(直连 GLM API,ADR-0004 LLM 原生回路);单测注入假实现。
+///
+/// 多步契约(M2 迭代):AgentFlow 维护 `turns`(已发生的决策与工具结果),
+/// 每轮带着完整历史 + **新鲜上下文包**(工具执行后屏幕已变,ADR-0010)来问;
+/// 返回 `tool == nil` 即任务收口(整段 loop 结束,`say` 为总结播报)。
 public protocol Thinking: Sendable {
-    /// 依据用户话语 + 上下文包做一次决策。
+    /// 依据用户话语 + 历史轮次 + 本轮上下文做决策。
+    /// - Parameters:
+    ///   - transcript: 用户原话(每轮都带,大脑锚点)
+    ///   - turns: 已发生的轮次(决策 + 工具结果),第一轮为空
+    ///   - context: 本轮新鲜上下文包
     /// - Throws: `ThinkingError`
-    func decide(transcript: String, context: ContextPack) async throws -> AgentDecision
+    func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision
+}
+
+/// 一轮已发生的交互(多步 loop 的历史单元)。
+public enum AgentTurn: Sendable, Equatable {
+    /// 大脑本做出的决策(assistant)
+    case decision(AgentDecision)
+    /// 该决策的工具执行结果(user 侧回喂)
+    case toolResult(tool: String, ok: Bool, detail: String)
+
+    /// 便捷:纯历史摘要(诊断/测试断言用)
+    public var summary: String {
+        switch self {
+        case .decision(let d):
+            return "decision(\(d.tool ?? "nil"):\(d.say.prefix(30)))"
+        case .toolResult(let tool, let ok, let detail):
+            return "result(\(tool) \(ok ? "ok" : "fail"):\(detail.prefix(40)))"
+        }
+    }
 }
 
 /// Brain 模块错误。description 面向用户可读(面板直接展示)。

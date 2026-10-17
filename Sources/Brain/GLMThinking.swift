@@ -38,13 +38,13 @@ public struct GLMThinking: Thinking {
         self.transport = transport
     }
 
-    public func decide(transcript: String, context: ContextPack) async throws -> AgentDecision {
-        let request = try buildRequest(transcript: transcript, context: context, model: model(for: context))
+    public func decide(transcript: String, turns: [AgentTurn] = [], context: ContextPack) async throws -> AgentDecision {
+        let request = try buildRequest(transcript: transcript, turns: turns, context: context, model: model(for: context))
         let (data, response) = try await call(request)
         let decision = try Self.parse(data)
         // 视觉链路解析失败 → 纯文本重试一次(截图损坏/模型拒答等)
         if decision == nil, context.screenshotJPEG != nil {
-            let fallback = try buildRequest(transcript: transcript, context: noScreenshot(context), model: config.textModel)
+            let fallback = try buildRequest(transcript: transcript, turns: turns, context: noScreenshot(context), model: config.textModel)
             let (data2, response2) = try await call(fallback)
             if let second = try Self.parse(data2) { return second }
             _ = response2
@@ -74,7 +74,7 @@ public struct GLMThinking: Thinking {
         )
     }
 
-    func buildRequest(transcript: String, context: ContextPack, model: String) throws -> URLRequest {
+    func buildRequest(transcript: String, turns: [AgentTurn] = [], context: ContextPack, model: String) throws -> URLRequest {
         var request = URLRequest(url: config.baseURL)
         request.httpMethod = "POST"
         request.timeoutInterval = config.timeout
@@ -92,11 +92,15 @@ public struct GLMThinking: Thinking {
         输出契约:只输出一个 JSON 对象,不要任何其他文字或代码围栏,形如:
         {"say":"给用户的一句播报","tool":"open_app","args":{"name":"微信"}}
         不需要动作用任何工具时,"tool" 设为 null。永远给用户一句简短 say(中文)。
+        多步任务:一次只决定**下一个**动作;工具结果会回喂给你,结合新屏幕继续决定;
+        全部做完后输出 tool=null 的收口播报。最多几步,能一步完成就不要拆。
         """
-        let user: [String: Any]
+        // 首条用户消息(带图/上下文);后续轮次 = assistant 决策 JSON + 工具结果回喂
+        var messages: [[String: Any]] = [["role": "system", "content": system]]
+        var firstUser: [String: Any]
         if let jpeg = context.screenshotJPEG {
             let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
-            user = [
+            firstUser = [
                 "role": "user",
                 "content": [
                     ["type": "image_url", "image_url": ["url": dataURL]],
@@ -104,14 +108,31 @@ public struct GLMThinking: Thinking {
                 ],
             ]
         } else {
-            user = [
+            firstUser = [
                 "role": "user",
                 "content": "上下文(实时采集,无截图权限):\(meta)\n\n用户说:「\(transcript)」",
             ]
         }
+        messages.append(firstUser)
+
+        // 历史轮次:assistant 的决策(原 JSON 形状回放)与工具结果交替
+        for turn in turns {
+            switch turn {
+            case .decision(let d):
+                let json = Self.encodeDecision(d)
+                messages.append(["role": "assistant", "content": json])
+            case .toolResult(let tool, let ok, let detail):
+                let outcome = ok ? "成功" : "失败"
+                messages.append([
+                    "role": "user",
+                    "content": "工具 \(tool) 执行\(outcome):\(detail)\n(屏幕已变化,以下是新上下文:\(meta)。继续决定下一个动作,或 tool=null 收口。)",
+                ])
+            }
+        }
+
         let body: [String: Any] = [
             "model": model,
-            "messages": [["role": "system", "content": system], user],
+            "messages": messages,
             "temperature": 0.2,
             "max_tokens": 1024,
         ]
@@ -211,6 +232,16 @@ public struct GLMThinking: Thinking {
             if !value.isEmpty { return value }
         }
         return nil
+    }
+
+    /// 决策 → 回放 JSON(多轮 assistant 消息;尽力还原,参数序稳定)。
+    static func encodeDecision(_ d: AgentDecision) -> String {
+        let args = d.args
+            .sorted { $0.key < $1.key }
+            .map { "\"\($0.key)\":\"\($0.value)\"" }
+            .joined(separator: ",")
+        let toolJSON = d.tool.map { "\"\($0)\"" } ?? "null"
+        return "{\"say\":\"\(d.say)\",\"tool\":\(toolJSON),\"args\":{\(args)}}"
     }
 
     /// URLSession 真传输。

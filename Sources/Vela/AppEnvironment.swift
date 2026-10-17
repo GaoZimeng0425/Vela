@@ -83,7 +83,7 @@ final class AppEnvironment: ObservableObject {
         self.status = presenter
         self.permissions = permissions
         // 工具注册表(ADR-0010 九工具);打字走 TextInjector 三级回落
-        let toolRegistry = ToolRegistry(typing: TextInjectorTyping(injector: injector))
+        let toolRegistry = ToolRegistry(typing: TextInjectorTyping(injector: injector), shortcuts: shortcuts)
         self.session = session ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
@@ -113,7 +113,7 @@ final class AppEnvironment: ObservableObject {
 
 /// 无 API key 的大脑占位:一用就报可读错误(不静默)。
 private struct MissingKeyThinking: Thinking {
-    func decide(transcript: String, context: ContextPack) async throws -> AgentDecision {
+    func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision {
         throw ThinkingError.noAPIKey
     }
 }

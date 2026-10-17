@@ -23,6 +23,8 @@ public final class AgentFlow {
     private let gate: any GateKeeping
     /// 上下文采集(截图+前台信息;组装层注入)
     private let contextProvider: @MainActor () async -> ContextPack
+    /// 多步上限(防大脑无限连环;到达即收口播报)
+    private let maxSteps: Int
     /// 会话内放行记忆(松开热键/新会话 reset)
     private let sessionGate = SessionGate()
     /// 挂起的门控等待(空 = 没在等)
@@ -36,6 +38,7 @@ public final class AgentFlow {
         sound: any FeedbackSounding = NoopSoundFeedback(),
         tts: any SpeechSynthesizing = NoopSpeechSynthesizer(),
         gate: any GateKeeping = RuleTableGateKeeper(),
+        maxSteps: Int = 5,
         contextProvider: @escaping @MainActor () async -> ContextPack
     ) {
         self.transcriber = transcriber
@@ -45,6 +48,7 @@ public final class AgentFlow {
         self.sound = sound
         self.tts = tts
         self.gate = gate
+        self.maxSteps = maxSteps
         self.contextProvider = contextProvider
         status.onGateDecision = { [weak self] approved in
             Task { await self?.resolvePendingGate(approved: approved) }
@@ -87,33 +91,41 @@ public final class AgentFlow {
             status.show(.idle)
             return
         }
-        status.show(.thinking)
-        let context = await contextProvider()
-        Self.dbg("上下文: app=\(context.frontmostApp) bundle=\(context.frontmostBundleID) 截图=\(context.screenshotJPEG?.count ?? 0)B")
+        var turns: [AgentTurn] = []
+        var finalSay = ""
+        var lastOk = true
 
-        let decision: AgentDecision
-        do {
-            decision = try await brain.decide(transcript: transcript, context: context)
-            Self.dbg("决策: say=\(decision.say) tool=\(decision.tool ?? "nil") args=\(decision.args)")
-        } catch {
-            Self.dbg("大脑出错: \(error)")
-            status.show(.error("大脑出错:\(error.localizedDescription)"))
-            sound.playError()
-            status.show(.idle)
-            return
-        }
+        loop: for step in 1...maxSteps {
+            status.show(.thinking)
+            let context = await contextProvider()
+            Self.dbg("[步\(step)] 上下文: app=\(context.frontmostApp) bundle=\(context.frontmostBundleID) 截图=\(context.screenshotJPEG?.count ?? 0)B")
 
-        var report = decision.say
-        if let tool = decision.tool {
-            let action = AgentAction(tool: tool, args: decision.args)
+            let decision: AgentDecision
+            do {
+                decision = try await brain.decide(transcript: transcript, turns: turns, context: context)
+                Self.dbg("[步\(step)] 决策: say=\(decision.say) tool=\(decision.tool ?? "nil") args=\(decision.args)")
+            } catch {
+                Self.dbg("[步\(step)] 大脑出错: \(error)")
+                status.show(.error("大脑出错:\(error.localizedDescription)"))
+                sound.playError()
+                status.show(.idle)
+                return
+            }
+
+            // tool == nil:任务收口
+            guard let tool = decision.tool else {
+                finalSay = decision.say
+                break loop
+            }
+
             // 门控裁决(ADR-0009:规则表优先;会话内同类已放行自动过)
             let verdict = gate.verdict(for: (tool, decision.args), frontmostBundleID: context.frontmostBundleID)
             if case .confirm(_, let reason) = verdict, !sessionGate.isGranted(verdict) {
                 status.show(.executing(label: reason, awaitingApproval: true))
-                Self.dbg("门控拦截 rule=\(verdict),等待放行…")
+                Self.dbg("[步\(step)] 门控拦截 rule=\(verdict),等待放行…")
                 let approved = await awaitGateDecision(timeoutSeconds: 30)
                 guard approved else {
-                    Self.dbg("门控被拒/超时,取消动作")
+                    Self.dbg("[步\(step)] 门控被拒/超时,取消整个任务")
                     status.show(.speaking(text: "已取消:\(reason)"))
                     sound.playError()
                     status.show(.idle)
@@ -121,20 +133,26 @@ public final class AgentFlow {
                 }
                 sessionGate.grant(verdict)
             }
+
             let argSummary = decision.args.values.sorted().joined(separator: " ")
-            status.show(.executing(label: "\(tool) \(argSummary)", awaitingApproval: false))
-            let result = await tools.execute(action)
-            Self.dbg("执行: \(result)")
-            report = result.ok
-                ? "\(decision.say)(\(result.detail))"
-                : "\(decision.say)\n⚠️ \(result.detail)"
-            if result.ok { sound.playSuccess() } else { sound.playError() }
-        } else {
-            sound.playSuccess()
+            status.show(.executing(label: "[\(step)/\(maxSteps)] \(tool) \(argSummary)", awaitingApproval: false))
+            let result = await tools.execute(AgentAction(tool: tool, args: decision.args))
+            Self.dbg("[步\(step)] 执行: \(result)")
+            lastOk = result.ok
+            turns.append(.decision(decision))
+            turns.append(.toolResult(tool: tool, ok: result.ok, detail: result.detail))
+
+            if step == maxSteps {
+                // 步数用尽:不再问大脑,按现状收口(防止无限连环)
+                Self.dbg("步数上限 \(maxSteps) 到达,强制收口")
+                finalSay = "已执行 \(maxSteps) 步:\(decision.say)"
+                break loop
+            }
         }
 
-        status.show(.speaking(text: report))
-        await tts.speak(report)
+        if lastOk { sound.playSuccess() } else { sound.playError() }
+        status.show(.speaking(text: finalSay.isEmpty ? "完成" : finalSay))
+        await tts.speak(finalSay.isEmpty ? "完成" : finalSay.replacingOccurrences(of: "\n", with: "。"))
         status.show(.idle)
     }
 

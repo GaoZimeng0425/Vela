@@ -41,7 +41,7 @@ let package = Package(
         .target(name: "UsageStats"),
         .target(name: "ShortcutsBridge"),
         .target(name: "Brain"),
-        .target(name: "Tools", dependencies: ["Brain"]),
+        .target(name: "Tools", dependencies: ["Brain", "ShortcutsBridge"]),
         .target(name: "GateKeeper"),
         .testTarget(name: "HotkeyCenterTests", dependencies: ["HotkeyCenter"]),
         .testTarget(name: "AudioInTests", dependencies: ["AudioIn"]),
