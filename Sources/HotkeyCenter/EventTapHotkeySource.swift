@@ -28,6 +28,9 @@ public enum HotkeyError: Error, Sendable, CustomStringConvertible {
 
 // MARK: - 回调收发箱
 
+/// VELA_DEBUG_EVENTS=1 时打印每个原始事件与判定结果(真机诊断用)。
+private let hotkeyDebugEvents = ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1"
+
 /// CGEventTap 回调线程的落点。所有可变状态在 lock 下访问(@unchecked Sendable 的全部理由)。
 /// CGEvent 只在回调期间有效:这里同步提取字段翻译成 `RawKeyEvent`,绝不把 CGEvent 带出回调。
 final class TapInbox: @unchecked Sendable {
@@ -50,11 +53,19 @@ final class TapInbox: @unchecked Sendable {
     /// CGEventTapCallBack 内同步调用(回调线程)。
     func handle(_ event: CGEvent) {
         guard let raw = Self.translate(event) else { return }
+        if hotkeyDebugEvents {
+            FileHandle.standardError.write("[vela-debug] raw=\(raw)\n".data(using: .utf8)!)
+        }
         var events: [HotkeyEvent] = []
         lock.lock()
         events = engine.feed(raw)
         lock.unlock()
-        for event in events { continuation.yield(event) }
+        for event in events {
+            if hotkeyDebugEvents {
+                FileHandle.standardError.write("[vela-debug] hotkey=\(event)\n".data(using: .utf8)!)
+            }
+            continuation.yield(event)
+        }
     }
 
     func tapWasDisabled() { onTapDisabled() }
@@ -177,8 +188,20 @@ public final class EventTapHotkeySource: HotkeySourcing, @unchecked Sendable {
         ))
 
         // 初次装 tap(同步,失败即抛,不静默);挂到后台线程 runloop 跑。
+        if hotkeyDebugEvents {
+            FileHandle.standardError.write(
+                "[vela-debug] init trusted=\(isTrusted())\n".data(using: .utf8)!)
+        }
         guard let (port, source) = Self.createTap(inbox: inbox) else {
+            if hotkeyDebugEvents {
+                FileHandle.standardError.write(
+                    "[vela-debug] tapCreate 返回 nil\n".data(using: .utf8)!)
+            }
             throw HotkeyError.tapCreationFailed
+        }
+        if hotkeyDebugEvents {
+            FileHandle.standardError.write(
+                "[vela-debug] tapCreate 成功 port=\(port)\n".data(using: .utf8)!)
         }
         self.machPort = port
         self.runLoopSource = source
@@ -227,6 +250,10 @@ public final class EventTapHotkeySource: HotkeySourcing, @unchecked Sendable {
 
     private func runTapRunLoop() {
         let cfRunLoop = RunLoop.current.getCFRunLoop()
+        if hotkeyDebugEvents {
+            FileHandle.standardError.write(
+                "[vela-debug] tap runloop 开始运行 source=\(runLoopSource != nil)\n".data(using: .utf8)!)
+        }
         lock.withLock { tapRunLoop = cfRunLoop }
         if let source = lock.withLock({ runLoopSource }) {
             CFRunLoopAddSource(cfRunLoop, source, .commonModes)

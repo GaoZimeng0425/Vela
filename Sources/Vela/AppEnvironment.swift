@@ -58,6 +58,8 @@ final class AppEnvironment: ObservableObject {
         } else {
             realHotkeys = NoopHotkeySource()
             startupError = "热键监听启动失败:请检查「设备控制和数据访问」权限后重启"
+            FileHandle.standardError.write(
+                "[vela-debug] EventTapHotkeySource 装配失败,已降级 Noop\n".data(using: .utf8)!)
         }
         self.hotkeys = realHotkeys
 
@@ -83,6 +85,9 @@ final class AppEnvironment: ObservableObject {
         self.sound = sound
         self.stats = stats
         self.shortcuts = shortcuts
+
+        // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住 fn 才发现没权限
+        Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
     }
 
     // MARK: - 快捷指令

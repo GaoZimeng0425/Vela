@@ -140,6 +140,18 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     // MARK: - 引擎装配
 
+    /// 麦克风授权:undetermined 时主动弹 TCC 询问(macOS 14+ AVAudioEngine 不会自动弹,
+    /// 未决状态下静默供零数据)。AppEnvironment 启动时预调一次,会话开始前再做硬闸。
+    public static func ensureMicPermission() async -> Bool {
+        let status = await AVAudioApplication.shared.recordPermission
+        switch status {
+        case .granted: return true
+        case .undetermined: return await AVAudioApplication.requestRecordPermission()
+        case .denied: return false
+        @unknown default: return false
+        }
+    }
+
     private func startEngine() async throws {
         pcm = []
         lockedSegments = [:]
@@ -158,6 +170,10 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
         switch input {
         case .microphone:
+            guard await Self.ensureMicPermission() else {
+                throw TranscriberError.speechEngineFailed(
+                    underlying: "麦克风权限被拒绝(系统设置 → 隐私与安全性 → 麦克风 → Vela)")
+            }
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             let (pcmStream, pcmContinuation) = AsyncStream<[Float]>.makeStream()
             try startMicFeed(into: pcmContinuation)

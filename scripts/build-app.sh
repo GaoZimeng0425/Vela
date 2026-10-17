@@ -34,6 +34,11 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <!-- 纯菜单栏 app:无 Dock 图标、不抢焦点(与代码里的 accessory 策略双保险) -->
     <key>LSUIElement</key><true/>
+    <!-- TCC 用法声明:缺任一项,首次启麦克风/语音识别直接崩溃 -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Vela 需要使用麦克风来听写你的语音。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Vela 使用系统语音识别把你说的话实时转成文字。</string>
 </dict>
 </plist>
 EOF

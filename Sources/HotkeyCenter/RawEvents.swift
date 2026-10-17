@@ -7,8 +7,8 @@ public struct RawEventFlags: OptionSet, Sendable, Hashable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
 
-    public static let alternate   = RawEventFlags(rawValue: 1 << 11) // kCGEventFlagMaskAlternate
-    public static let control     = RawEventFlags(rawValue: 1 << 12) // kCGEventFlagMaskControl
+    public static let alternate   = RawEventFlags(rawValue: 1 << 19) // kCGEventFlagMaskAlternate 0x80000
+    public static let control     = RawEventFlags(rawValue: 1 << 18) // kCGEventFlagMaskControl 0x40000
     public static let shift       = RawEventFlags(rawValue: 1 << 17) // kCGEventFlagMaskShift
     public static let command     = RawEventFlags(rawValue: 1 << 20) // kCGEventFlagMaskCommand
     public static let secondaryFn = RawEventFlags(rawValue: 1 << 23) // kCGEventFlagMaskSecondaryFn
