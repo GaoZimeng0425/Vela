@@ -4,6 +4,7 @@ import Testing
 @testable import Brain
 @testable import Tools
 @testable import GateKeeper
+import ScreenContext
 import Transcriber
 import StatusSurface
 import Speaker

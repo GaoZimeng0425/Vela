@@ -12,6 +12,7 @@ import ShortcutsBridge
 import Brain
 import Tools
 import GateKeeper
+import ScreenContext
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -82,6 +83,8 @@ final class AppEnvironment: ObservableObject {
         }
         self.status = presenter
         self.permissions = permissions
+        // 屏幕上下文采集(ScreenContext 模块;组装层只挑实现)
+        let contextCapturer: any ScreenContextCapturing = ScreenCaptureKitCapturer()
         // 工具注册表(ADR-0010 九工具);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(typing: TextInjectorTyping(injector: injector), shortcuts: shortcuts)
         self.session = session ?? DictationFlow(
@@ -105,7 +108,7 @@ final class AppEnvironment: ObservableObject {
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
-            contextProvider: { await ContextPackager.capture() }
+            contextProvider: { await contextCapturer.capture() }
         )
         self.sound = sound
         self.stats = stats

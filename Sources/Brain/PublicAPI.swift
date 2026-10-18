@@ -1,33 +1,5 @@
 import Foundation
-
-/// 上下文包 v0(M2 spike;完整版见 ADR-0001 上下文包:选中文本/光标/环境元数据逐步补)。
-/// 每轮决策前重采——工具执行后屏幕已变,上一轮的图不可复用(CONTEXT.md 语义)。
-public struct ContextPack: Sendable, Equatable {
-    /// 前台应用名(如 "微信")
-    public let frontmostApp: String
-    /// 前台应用 bundle id(GateKeeper 终端规则用;读不到为空)
-    public let frontmostBundleID: String
-    /// 前台窗口标题(读不到为空)
-    public let windowTitle: String
-    /// 整屏截图(JPEG 字节;nil = 无截图权限或采集失败,大脑降级为纯文本决策)
-    public let screenshotJPEG: Data?
-    /// 采集时间(unix 秒)
-    public let capturedAt: TimeInterval
-
-    public init(
-        frontmostApp: String,
-        frontmostBundleID: String = "",
-        windowTitle: String = "",
-        screenshotJPEG: Data? = nil,
-        capturedAt: TimeInterval = 0
-    ) {
-        self.frontmostApp = frontmostApp
-        self.frontmostBundleID = frontmostBundleID
-        self.windowTitle = windowTitle
-        self.screenshotJPEG = screenshotJPEG
-        self.capturedAt = capturedAt
-    }
-}
+import ScreenContext
 
 /// 大脑决策(原生 tool-use 的 Swift 投影)。
 /// `tool == nil` = 收口回复(只播报 `say` 不执行任何动作)。

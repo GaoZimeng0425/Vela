@@ -1,4 +1,5 @@
 import Foundation
+import ScreenContext
 
 /// GLM 直连大脑(ADR-0004 LLM 原生回路;**原生 tool-use**,ADR-0010 本意)。
 ///

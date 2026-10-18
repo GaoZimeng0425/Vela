@@ -1,6 +1,6 @@
 import AppKit
-import ApplicationServices
 import Foundation
+import ScreenContext
 
 // MARK: - 九工具各自实现(ADR-0010)
 
@@ -304,50 +304,13 @@ public struct ReadWindowTextTool: AgentTool {
     public init() {}
 
     public func execute(_ action: AgentAction) async -> ToolResult {
-        let text = Self.read(budget: 2000)
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            return .failure("读不到前台应用")
+        }
+        // AX 走读已收敛到 ScreenContext.AXTextReader(评审⑥:全仓唯一实现)
+        let text = AXTextReader.windowText(pid: pid, budget: 2000)
         return text.isEmpty
             ? .failure("前台窗口读不到文本(可能无辅助功能权限或窗口无文本)")
             : .success(text)
-    }
-
-    /// AX 走读:前台 app → focusedWindow → 递归收 AXStaticText/AXTextArea 值,
-    /// 预算内截断(Peekaboo 教训:AX 树批量读要设预算)。
-    static func read(budget: Int) -> String {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return "" }
-        return readWindowText(pid: pid, budget: budget)
-    }
-
-    static func readWindowText(pid: pid_t, budget: Int) -> String {
-        let appElement = AXUIElementCreateApplication(pid)
-        var window: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &window) == .success,
-              let focused = window
-        else { return "" }
-        var collected = ""
-        collectText(from: focused as! AXUIElement, budget: budget, into: &collected)
-        return collected
-    }
-
-    /// 深度/广度受限遍历:超预算即停。
-    private static func collectText(from element: AXUIElement, budget: Int, into output: inout String) {
-        guard output.count < budget else { return }
-        var role: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
-        let roleName = role as? String ?? ""
-        if roleName == "AXStaticText" || roleName == "AXTextArea" || roleName == "AXTextField" {
-            var value: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
-               let text = value as? String, !text.isEmpty {
-                output += text + "\n"
-            }
-        }
-        var children: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children) == .success,
-              let kids = children as? [AXUIElement]
-        else { return }
-        for kid in kids.prefix(60) {  // 每层最多 60 个子节点
-            collectText(from: kid, budget: budget, into: &output)
-            if output.count >= budget { return }
-        }
     }
 }

@@ -5,6 +5,7 @@ import Speaker
 import Brain
 import Tools
 import GateKeeper
+import ScreenContext
 
 /// Agent 会话编排(spec §3.3;M2 正票:五态面板 + 门控 + TTS 播报)。
 ///

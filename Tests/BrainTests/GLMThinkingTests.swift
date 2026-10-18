@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Brain
+import ScreenContext
 
 /// GLM 原生 tool-use:请求构造(tools 数组/多轮时序)、响应解析(tool_calls/收口)、
 /// 传输层注入固定应答,不打真网。
