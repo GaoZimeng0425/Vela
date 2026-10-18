@@ -6,10 +6,11 @@ import ShortcutsBridge
 public struct RunShortcutTool: AgentTool {
     public let name = "run_shortcut"
     public let risk = ToolRisk.safe
-    public let promptSpec = """
-    run_shortcut:运行一条 macOS 快捷指令(Shortcuts)。args:{"name": 快捷指令名(必须精确), "input": 可选输入文本} \
-    — 目录之外的指令名会失败;拿不准时先向用户确认名字
-    """
+    public let description = "运行一条 macOS 快捷指令(Shortcuts.app 里的)"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "string", name: "name", description: "快捷指令名(必须精确)"),
+        ToolParam(type: "string", name: "input", description: "可选输入文本", required: false),
+    ]
 
     private let runner: any ShortcutsRunning
 

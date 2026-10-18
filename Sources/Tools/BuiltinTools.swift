@@ -8,7 +8,10 @@ import Foundation
 public struct OpenAppTool: AgentTool {
     public let name = "open_app"
     public let risk = ToolRisk.safe
-    public let promptSpec = "open_app:打开 macOS 应用。args:{\"name\": 应用名,如 \"微信\"/\"Safari\"/\"备忘录\"}"
+    public let description = "打开 macOS 应用(支持中文名/英文名)"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "string", name: "name", description: "应用名,如 微信/Safari/备忘录"),
+    ]
 
     public init() {}
 
@@ -123,7 +126,10 @@ public struct OpenAppTool: AgentTool {
 public struct TypeTextTool: AgentTool {
     public let name = "type_text"
     public let risk = ToolRisk.safe
-    public let promptSpec = "type_text:向当前焦点的输入框打字。args:{\"text\": 要输入的文字}"
+    public let description = "向当前焦点的输入框打字(插入文字)"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "string", name: "text", description: "要输入的完整文字"),
+    ]
 
     private let typing: TextTyping
 
@@ -144,7 +150,10 @@ public struct TypeTextTool: AgentTool {
 public struct PressKeyTool: AgentTool {
     public let name = "press_key"
     public let risk = ToolRisk.safe  // 规则表负责高危组合;静态兜底保持直通(ADR-0009)
-    public let promptSpec = "press_key:按组合键。args:{\"key\": 键名,如 \"enter\"/\"cmd+c\"/\"cmd+q\"/\"ctrl+shift+tab\"/\"esc\"}"
+    public let description = "按组合键/热键(修饰键+主键)"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "string", name: "key", description: "键名,如 enter/esc/tab/delete/space/a-z/0-9/f1-f5 或组合 cmd+c、cmd+q、ctrl+shift+tab"),
+    ]
 
     private let poster: EventSynthesizing
 
@@ -169,7 +178,12 @@ public struct PressKeyTool: AgentTool {
 public struct ClickTool: AgentTool {
     public let name = "click"
     public let risk = ToolRisk.safe
-    public let promptSpec = "click:点击屏幕坐标(主屏左上为 0,0,点为单位)。args:{\"x\": 数字, \"y\": 数字, \"button\": \"left\"或\"right\"(可省)}"
+    public let description = "点击屏幕坐标(主屏左上为 0,0;截图像素坐标即屏幕点坐标,可直接用)"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "number", name: "x", description: "横坐标(点)"),
+        ToolParam(type: "number", name: "y", description: "纵坐标(点)"),
+        ToolParam(type: "string", name: "button", description: "left(默认)或 right", required: false),
+    ]
 
     private let poster: EventSynthesizing
 
@@ -193,7 +207,11 @@ public struct ClickTool: AgentTool {
 public struct MoveMouseTool: AgentTool {
     public let name = "move_mouse"
     public let risk = ToolRisk.safe
-    public let promptSpec = "move_mouse:移动鼠标到屏幕坐标。args:{\"x\": 数字, \"y\": 数字}"
+    public let description = "移动鼠标到屏幕坐标"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "number", name: "x", description: "横坐标(点)"),
+        ToolParam(type: "number", name: "y", description: "纵坐标(点)"),
+    ]
 
     private let poster: EventSynthesizing
 
@@ -215,7 +233,10 @@ public struct MoveMouseTool: AgentTool {
 public struct ScrollTool: AgentTool {
     public let name = "scroll"
     public let risk = ToolRisk.safe
-    public let promptSpec = "scroll:滚动当前光标处。args:{\"dy\": 行数,正=向上,负=向下}"
+    public let description = "在当前光标处滚动"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "number", name: "dy", description: "行数,正=向上滚,负=向下滚"),
+    ]
 
     private let poster: EventSynthesizing
 
@@ -237,7 +258,8 @@ public struct ScrollTool: AgentTool {
 public struct SelectAllTool: AgentTool {
     public let name = "select_all"
     public let risk = ToolRisk.safe
-    public let promptSpec = "select_all:全选当前输入框内容(⌘A)。args:{}"
+    public let description = "全选当前输入框内容(⌘A)"
+    public let parameters: [ToolParam] = []
 
     private let poster: EventSynthesizing
 
@@ -256,7 +278,8 @@ public struct SelectAllTool: AgentTool {
 public struct DeleteSelectionTool: AgentTool {
     public let name = "delete_selection"
     public let risk = ToolRisk.safe
-    public let promptSpec = "delete_selection:删除当前选中的内容(delete)。args:{}"
+    public let description = "删除当前选中的内容"
+    public let parameters: [ToolParam] = []
 
     private let poster: EventSynthesizing
 
@@ -275,7 +298,8 @@ public struct DeleteSelectionTool: AgentTool {
 public struct ReadWindowTextTool: AgentTool {
     public let name = "read_window_text"
     public let risk = ToolRisk.safe
-    public let promptSpec = "read_window_text:读当前前台窗口的可见文本(约 2000 字内)。args:{} — 用于了解窗口内容再决策"
+    public let description = "读当前前台窗口的可见文本(约 2000 字内),用于了解窗口内容再决策"
+    public let parameters: [ToolParam] = []
 
     public init() {}
 

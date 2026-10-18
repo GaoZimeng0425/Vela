@@ -42,15 +42,20 @@ struct ToolsTests {
 
     // MARK: - 注册表
 
-    @Test("十工具全注册,目录文案覆盖每一个")
+    @Test("十工具全注册,descriptors 带名字+描述+参数")
     func tenToolsRegistered() {
         let log = Recorder()
         let reg = registry(log: log)
         #expect(reg.names.count == 10)
-        for name in reg.names {
-            #expect(reg.catalogDescription.contains(name))
-        }
         #expect(reg.names.contains("run_shortcut"))
+        for d in reg.descriptors {
+            #expect(!d.description.isEmpty)
+        }
+        // 抽查 schema:click 有 x/y 数字参数,button 非必填
+        let click = reg.descriptors.first { $0.name == "click" }!
+        #expect(click.parameters.count == 3)
+        #expect(click.parameters[0].type == "number")
+        #expect(click.parameters.first { $0.name == "button" }?.required == false)
     }
 
     @Test("run_shortcut:分发到 runner,参数校验,错误可读")

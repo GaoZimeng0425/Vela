@@ -92,7 +92,11 @@ final class AppEnvironment: ObservableObject {
         // 决策时面板会给出配置指引,而不是静默不可用
         let brain: any Thinking
         if let key = GLMThinking.resolveAPIKey() {
-            brain = GLMThinking(config: .init(apiKey: key), toolCatalog: toolRegistry.catalogDescription)
+            let specs = toolRegistry.descriptors.map {
+                ToolSpec(name: $0.name, description: $0.description, parameters:
+                    $0.parameters.map { ToolSpec.Parameter(type: $0.type, name: $0.name, description: $0.description, required: $0.required) })
+            }
+            brain = GLMThinking(config: .init(apiKey: key), tools: specs)
         } else {
             brain = MissingKeyThinking()
         }

@@ -154,7 +154,7 @@ public final class AgentFlow {
             Self.dbg("[步\(step)] 执行: \(result)")
             lastOk = result.ok
             turns.append(.decision(decision))
-            turns.append(.toolResult(tool: tool, ok: result.ok, detail: result.detail))
+            turns.append(.toolResult(tool: tool, ok: result.ok, detail: result.detail, callID: decision.callID))
 
             if step == maxSteps {
                 // 步数用尽:不再问大脑,按现状收口(防止无限连环)

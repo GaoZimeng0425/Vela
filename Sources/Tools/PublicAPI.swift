@@ -37,30 +37,47 @@ public enum ToolRisk: Sendable, Equatable {
     case confirm
 }
 
-/// 一个本地工具。`promptSpec` 是喂大脑系统提示词的说明书(单一事实源,
-/// 注册表汇总成目录文案)。
+/// 工具参数声明(原生 tool-use 的 JSON Schema 投影;组装层映射给 Brain.ToolSpec)。
+public struct ToolParam: Sendable, Equatable {
+    /// "string" | "number"
+    public let type: String
+    public let name: String
+    public let description: String
+    public let required: Bool
+
+    public init(type: String, name: String, description: String, required: Bool = true) {
+        self.type = type
+        self.name = name
+        self.description = description
+        self.required = required
+    }
+}
+
+/// 一个本地工具:名字 + 描述 + 参数 schema(喂大脑原生 tool-use)+ 执行。
 public protocol AgentTool: Sendable {
     var name: String { get }
     var risk: ToolRisk { get }
-    /// 形如 `type_text: 输入文本。args:{"text":"要打的字"}` 的单行说明
-    var promptSpec: String { get }
+    /// 一句话说明(原生 tool-use 的 function description)
+    var description: String { get }
+    /// 参数声明(空数组 = 无参工具)
+    var parameters: [ToolParam] { get }
     /// 校验并执行;目录外参数返回 failure,绝不抛错(编排层好处理)。
     func execute(_ action: AgentAction) async -> ToolResult
 }
 
 // MARK: - 注册表
 
-/// 工具注册表(ADR-0010 九件套 + run_shortcut 桥):汇总 promptSpec 成目录、按名字分发执行。
+/// 工具注册表(ADR-0010 九件套 + run_shortcut 桥):按名字分发执行;
+/// `descriptors` 供组装层映射成大脑的 tools 目录。
 /// 输入合成类工具共用 CGEvent 发射器;打字注入器经协议注入(依赖留在组装层)。
 public struct ToolRegistry: ToolExecuting {
     private let tools: [String: any AgentTool]
 
-    /// 目录文案(喂 Brain 系统提示词;单一事实源,不再手写 ToolCatalog)。
-    public var catalogDescription: String {
+    /// 全部工具的名字+描述+参数(组装层转 Brain 侧的 tool-use schema 用)
+    public var descriptors: [(name: String, description: String, parameters: [ToolParam])] {
         tools
             .sorted { $0.key < $1.key }
-            .map { $0.value.promptSpec }
-            .joined(separator: "\n")
+            .map { (name: $0.key, description: $0.value.description, parameters: $0.value.parameters) }
     }
 
     public init(tools: [any AgentTool]) {

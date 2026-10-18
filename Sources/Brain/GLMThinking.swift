@@ -1,12 +1,11 @@
 import Foundation
 
-/// GLM 直连大脑(ADR-0004 LLM 原生回路;spike 版工具目录由 Tools 模块提供)。
+/// GLM 直连大脑(ADR-0004 LLM 原生回路;**原生 tool-use**,ADR-0010 本意)。
 ///
-/// 模型策略(docs/roadmap.md):带截图 → 视觉模型(glm-5.3-flash);
-/// 无截图/视觉失败一次 → 降级纯文本(glm-5.3)。
-/// GLM 是思考模型:正文在 `content`,`reasoning_content` 单独字段——**只取 content**,
-/// 再经 JSON 抽取(容错 ```json 围栏与前后闲话)落到 `AgentDecision`。
-///
+/// 模型策略:带截图 → 视觉模型(glm-5.3-flash);无截图 → 文本(glm-5.3)。
+/// 决策协议 = provider 原生 tool_calls(finish_reason=="tool_calls");
+/// 多轮回放 = assistant(tool_calls 原样) + tool(结果,带 tool_call_id),
+/// 最新截图挂**最后一条** user 消息(时序线性,评审 I2 修正)。
 /// 传输层 `Transporting` 可注入:真实现 URLSession,单测喂固定响应。
 public struct GLMThinking: Thinking {
     /// 一次 HTTP 往返的抽象(注入点)。
@@ -14,9 +13,7 @@ public struct GLMThinking: Thinking {
 
     public struct Config: Sendable {
         public let apiKey: String
-        /// 纯文本模型(无截图时)
         public var textModel: String = "glm-5.3"
-        /// 视觉模型(带截图时)
         public var visionModel: String = "glm-5.3-flash"
         public var baseURL: URL
         public var timeout: TimeInterval = 60
@@ -29,18 +26,18 @@ public struct GLMThinking: Thinking {
 
     private let config: Config
     private let transport: Transporting
-    /// 工具目录文案(系统提示词的一部分,来自 Tools 模块的单一事实源;spike 注入)
-    private let toolCatalog: String
+    /// 工具目录(原生 tools 数组的原料;组装层从 ToolRegistry 映射)
+    private let toolSpecs: [ToolSpec]
 
-    public init(config: Config, toolCatalog: String, transport: @escaping Transporting = Self.urlSessionTransport) {
+    public init(config: Config, tools: [ToolSpec], transport: @escaping Transporting = Self.urlSessionTransport) {
         self.config = config
-        self.toolCatalog = toolCatalog
+        self.toolSpecs = tools
         self.transport = transport
     }
 
     public func decide(transcript: String, turns: [AgentTurn] = [], context: ContextPack) async throws -> AgentDecision {
         let request = try buildRequest(transcript: transcript, turns: turns, context: context, model: model(for: context))
-        // 传输失败/5xx 重试一次(评审 I6:网络抖动不该夭折多步任务)
+        // 传输失败/5xx 重试一次(网络抖动不该夭折多步任务)
         let data: Data
         do {
             let (first, _) = try await call(request)
@@ -49,17 +46,9 @@ public struct GLMThinking: Thinking {
             let (second, _) = try await call(request)
             data = second
         }
-        let decision = try Self.parse(data)
-        // 视觉链路解析失败 → 纯文本重试一次(截图损坏/模型拒答等)
-        if decision == nil, context.screenshotJPEG != nil {
-            let fallback = try buildRequest(transcript: transcript, turns: turns, context: noScreenshot(context), model: config.textModel)
-            let (data2, _) = try await call(fallback)
-            if let second = try Self.parse(data2) { return second }
-        }
-        // 评审 F3:解析失败必须显式报错——绝不把闲话伪装成"收口成功"
-        guard let decision else {
+        guard let decision = try Self.parse(data) else {
             let tail = Self.contentText(of: data).map { "(正文尾 60 字:\(String($0.suffix(60))))" } ?? "(无正文)"
-            throw ThinkingError.badResponse("决策 JSON 解析失败 \(tail)")
+            throw ThinkingError.badResponse("决策解析失败 \(tail)")
         }
         return decision
     }
@@ -70,80 +59,112 @@ public struct GLMThinking: Thinking {
         context.screenshotJPEG == nil ? config.textModel : config.visionModel
     }
 
-    private func noScreenshot(_ context: ContextPack) -> ContextPack {
-        ContextPack(
-            frontmostApp: context.frontmostApp,
-            frontmostBundleID: context.frontmostBundleID,
-            windowTitle: context.windowTitle,
-            screenshotJPEG: nil,
-            capturedAt: context.capturedAt
-        )
-    }
-
-    func buildRequest(transcript: String, turns: [AgentTurn] = [], context: ContextPack, model: String) throws -> URLRequest {
+    func buildRequest(transcript: String, turns: [AgentTurn], context: ContextPack, model: String) throws -> URLRequest {
         var request = URLRequest(url: config.baseURL)
         request.httpMethod = "POST"
         request.timeoutInterval = config.timeout
         request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let meta = """
-        前台应用:\(context.frontmostApp);窗口标题:\(context.windowTitle.isEmpty ? "(无)" : context.windowTitle);\
-        时间戳:\(Int(context.capturedAt))
-        """
+        let meta = "前台应用:\(context.frontmostApp);窗口:\(context.windowTitle.isEmpty ? "(无)" : context.windowTitle)"
         let system = """
-        你是 macOS 语音助手 Vela 的大脑。用户对着麦克风说了一句话,你结合当前屏幕上下文做决策。
-        可用工具目录:
-        \(toolCatalog)
-        输出契约:只输出一个 JSON 对象,不要任何其他文字或代码围栏,形如:
-        {"say":"给用户的一句播报","tool":"open_app","args":{"name":"微信"}}
-        不需要动作用任何工具时,"tool" 设为 null。永远给用户一句简短 say(中文)。
-        多步任务:一次只决定**下一个**动作;工具结果会回喂给你,结合新屏幕继续决定;
-        全部做完后输出 tool=null 的收口播报。最多几步,能一步完成就不要拆。
+        你是 macOS 语音助手 Vela 的大脑。用户对着麦克风说了一句话,你通过调用工具操控电脑完成任务。
+        规则:每轮只决定**下一个**动作(返回一个工具调用);工具结果会回喂给你;
+        每轮收到最新屏幕截图——先对照它确认上一步是否达到预期,再决定下一步;
+        全部完成或无需工具时,直接用一句中文收口总结(不调用工具)。
+        能一步完成就不要拆成多步。
         """
-        // 首条用户消息(带图/上下文);后续轮次 = assistant 决策 JSON + 工具结果回喂
-        var messages: [[String: Any]] = [["role": "system", "content": system]]
-        var firstUser: [String: Any]
-        if let jpeg = context.screenshotJPEG {
-            let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
-            firstUser = [
-                "role": "user",
-                "content": [
-                    ["type": "image_url", "image_url": ["url": dataURL]],
-                    ["type": "text", "text": "当前屏幕截图与上下文(实时采集)。\n\(meta)\n\n用户说:「\(transcript)」"],
-                ],
-            ]
-        } else {
-            firstUser = [
-                "role": "user",
-                "content": "上下文(实时采集,无截图权限):\(meta)\n\n用户说:「\(transcript)」",
-            ]
-        }
-        messages.append(firstUser)
 
-        // 历史轮次:assistant 的决策(原 JSON 形状回放)与工具结果交替
-        for turn in turns {
-            switch turn {
-            case .decision(let d):
-                let json = Self.encodeDecision(d)
-                messages.append(["role": "assistant", "content": json])
-            case .toolResult(let tool, let ok, let detail):
-                let outcome = ok ? "成功" : "失败"
-                messages.append([
-                    "role": "user",
-                    "content": "工具 \(tool) 执行\(outcome):\(detail)\n(屏幕已变化,以下是新上下文:\(meta)。继续决定下一个动作,或 tool=null 收口。)",
-                ])
+        // 消息时序线性:首轮 user(指令) → 逐轮 assistant(tool_calls)+tool(结果)
+        // → 最后一条 user(最新截图+继续/收口提示)
+        var messages: [[String: Any]] = [["role": "system", "content": system]]
+        if turns.isEmpty {
+            messages.append(Self.userMessage(text: "用户说:「\(transcript)」\n\(meta)", jpeg: context.screenshotJPEG))
+        } else {
+            messages.append(["role": "user", "content": "用户说:「\(transcript)」"])
+            for turn in turns {
+                switch turn {
+                case .decision(let d):
+                    messages.append(Self.replayAssistant(d))
+                case .toolResult(let tool, let ok, let detail, let callID):
+                    let outcome = ok ? "成功" : "失败"
+                    messages.append([
+                        "role": "tool",
+                        "tool_call_id": callID ?? "",
+                        "content": "工具 \(tool) 执行\(outcome):\(detail)",
+                    ])
+                }
             }
+            messages.append(Self.userMessage(
+                text: "以上动作已执行,屏幕可能已变化。当前最新截图与上下文(\(meta))。继续决定下一个动作,或直接收口总结。",
+                jpeg: context.screenshotJPEG))
         }
 
         let body: [String: Any] = [
             "model": model,
             "messages": messages,
+            "tools": Self.toolsArray(toolSpecs),
             "temperature": 0.2,
             "max_tokens": 2048,
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
+    }
+
+    /// user 消息:有图 → content 数组(image_url + text);无图 → 纯文本。
+    static func userMessage(text: String, jpeg: Data?) -> [String: Any] {
+        guard let jpeg else { return ["role": "user", "content": text] }
+        return [
+            "role": "user",
+            "content": [
+                ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]],
+                ["type": "text", "text": text],
+            ],
+        ]
+    }
+
+    /// assistant 回放:原生形状(content + tool_calls 原样,带 id)。
+    static func replayAssistant(_ d: AgentDecision) -> [String: Any] {
+        guard let tool = d.tool else {
+            return ["role": "assistant", "content": d.say]
+        }
+        let argsJSON = Self.encodeArgs(d.args)
+        let call: [String: Any] = [
+            "id": d.callID ?? "",
+            "type": "function",
+            "function": ["name": tool, "arguments": argsJSON],
+        ]
+        return [
+            "role": "assistant",
+            "content": d.say.isEmpty ? nil : d.say,
+            "tool_calls": [call],
+        ]
+    }
+
+    /// 参数排序稳定的 JSON(回放/测试用)。
+    static func encodeArgs(_ args: [String: String]) -> String {
+        let pairs = args.sorted { $0.key < $1.key }.map { "\"\($0.key)\":\"\($0.value)\"" }
+        return "{\(pairs.joined(separator: ","))}"
+    }
+
+    /// [ToolSpec] → OpenAI 风格 tools 数组。
+    static func toolsArray(_ specs: [ToolSpec]) -> [[String: Any]] {
+        specs.map { spec in
+            var properties: [String: Any] = [:]
+            var required: [String] = []
+            for p in spec.parameters {
+                properties[p.name] = ["type": p.type, "description": p.description]
+                if p.required { required.append(p.name) }
+            }
+            return [
+                "type": "function",
+                "function": [
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": ["type": "object", "properties": properties, "required": required],
+                ] as [String: Any],
+            ]
+        }
     }
 
     private func call(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -161,62 +182,37 @@ public struct GLMThinking: Thinking {
 
     // MARK: - 响应解析(静态:单测直测)
 
-    /// 从完整响应体抽 `AgentDecision`;正文抽不出合法 JSON 返回 nil(调用方降级)。
+    /// 解析:tool_calls → 动作决策;否则 content → 收口对话。
     static func parse(_ data: Data) throws -> AgentDecision? {
-        guard let text = contentText(of: data) else { return nil }
-        guard let payload = extractJSONObject(from: text),
-              let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = obj["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any]
         else { return nil }
-        let say = (obj["say"] as? String) ?? ""
-        // 评审 S2:模型偶发输出 "tool":"" —— 空串/空白一律归为 nil(不当真工具执行)
-        let rawTool = (obj["tool"] as? String)?.trimmingCharacters(in: .whitespaces)
-        let tool = (rawTool?.isEmpty ?? true) ? nil : rawTool
-        let args = (obj["args"] as? [String: Any])?.compactMapValues { "\($0)" } ?? [:]
-        if say.isEmpty && tool == nil { return nil }
-        return AgentDecision(say: say.isEmpty ? "好的" : say, tool: tool, args: args)
+        let content = message["content"] as? String
+
+        if let calls = message["tool_calls"] as? [[String: Any]],
+           let first = calls.first,
+           let function = first["function"] as? [String: Any],
+           let name = function["name"] as? String {
+            let argumentsRaw = function["arguments"] as? String ?? "{}"
+            let args = (try? JSONSerialization.jsonObject(with: Data(argumentsRaw.utf8)) as? [String: Any])?
+                .compactMapValues { "\($0)" } ?? [:]
+            let id = first["id"] as? String
+            let say = (content?.isEmpty ?? true) ? "执行 \(name)" : (content ?? "")
+            return AgentDecision(say: say, tool: name, args: args, callID: id)
+        }
+
+        guard let content, !content.isEmpty else { return nil }
+        return AgentDecision(say: content)
     }
 
-    /// 取 `choices[0].message.content`(GLM 思考模型的正文;reasoning_content 不取)。
+    /// 取 `choices[0].message.content`(诊断用)。
     static func contentText(of data: Data) -> String? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = obj["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let content = message["content"] as? String
+              let message = choices.first?["message"] as? [String: Any]
         else { return nil }
-        return content
-    }
-
-    /// 从可能带围栏/前后闲话的文本里抠出第一个平衡的 {...} JSON 对象。
-    static func extractJSONObject(from text: String) -> String? {
-        guard let start = text.firstIndex(of: "{") else { return nil }
-        var depth = 0
-        var inString = false
-        var previous: Character = " "
-        var index = start
-        while index < text.endIndex {
-            let ch = text[index]
-            if inString {
-                if ch == "\\" {
-                    // 跳过转义字符:直接前进到下一个字符(循环自增后再越过一个)
-                    index = text.index(after: index)
-                    if index >= text.endIndex { break }
-                } else if ch == "\"" && previous != "\\" {
-                    inString = false
-                }
-            } else {
-                if ch == "\"" { inString = true }
-                else if ch == "{" { depth += 1 }
-                else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        return String(text[start...index])
-                    }
-                }
-            }
-            previous = ch
-            index = text.index(after: index)
-        }
-        return nil
+        return message["content"] as? String
     }
 
     // MARK: - API key 解析
@@ -232,7 +228,6 @@ public struct GLMThinking: Thinking {
         for line in content.split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("export"), trimmed.contains("ZAI_API_KEY") else { continue }
-            // export ZAI_API_KEY="sk-xxx" / export ZAI_API_KEY=sk-xxx
             let parts = trimmed.split(separator: "=", maxSplits: 1)
             guard parts.count == 2 else { continue }
             var value = parts[1].trimmingCharacters(in: .whitespaces)
@@ -240,16 +235,6 @@ public struct GLMThinking: Thinking {
             if !value.isEmpty { return value }
         }
         return nil
-    }
-
-    /// 决策 → 回放 JSON(多轮 assistant 消息;尽力还原,参数序稳定)。
-    static func encodeDecision(_ d: AgentDecision) -> String {
-        let args = d.args
-            .sorted { $0.key < $1.key }
-            .map { "\"\($0.key)\":\"\($0.value)\"" }
-            .joined(separator: ",")
-        let toolJSON = d.tool.map { "\"\($0)\"" } ?? "null"
-        return "{\"say\":\"\(d.say)\",\"tool\":\(toolJSON),\"args\":{\(args)}}"
     }
 
     /// URLSession 真传输。

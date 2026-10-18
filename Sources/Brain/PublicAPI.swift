@@ -29,25 +29,57 @@ public struct ContextPack: Sendable, Equatable {
     }
 }
 
-/// 大脑决策(严格 JSON 契约的 Swift 投影)。
-/// `tool == nil` = 纯对话回复(只播报 `say` 不执行任何动作)。
+/// 大脑决策(原生 tool-use 的 Swift 投影)。
+/// `tool == nil` = 收口回复(只播报 `say` 不执行任何动作)。
 public struct AgentDecision: Sendable, Equatable {
     /// 给用户的播报文案(一句人话)
     public let say: String
-    /// 要执行的工具名(当前目录:open_app / nil)
+    /// 要执行的工具名(nil = 收口)
     public let tool: String?
     /// 工具参数(值统一为字符串,工具自行解析)
     public let args: [String: String]
+    /// 原生 tool-use 的调用 id(多轮回放 assistant.tool_calls 时必须原样带回;
+    /// JSON 降级路径/单测可为 nil)
+    public let callID: String?
 
-    public init(say: String, tool: String? = nil, args: [String: String] = [:]) {
+    public init(say: String, tool: String? = nil, args: [String: String] = [:], callID: String? = nil) {
         self.say = say
         self.tool = tool
         self.args = args
+        self.callID = callID
     }
 
     /// 纯对话决策(无动作)
     public static func talk(_ say: String) -> AgentDecision {
         AgentDecision(say: say)
+    }
+}
+
+/// 大脑可见的工具说明(原生 tool-use 的 tools 数组原料;组装层从 ToolRegistry 映射)。
+public struct ToolSpec: Sendable, Equatable {
+    public let name: String
+    public let description: String
+    public let parameters: [Parameter]
+
+    public struct Parameter: Sendable, Equatable {
+        /// "string" | "number"
+        public let type: String
+        public let name: String
+        public let description: String
+        public let required: Bool
+
+        public init(type: String, name: String, description: String, required: Bool) {
+            self.type = type
+            self.name = name
+            self.description = description
+            self.required = required
+        }
+    }
+
+    public init(name: String, description: String, parameters: [Parameter]) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
     }
 }
 
@@ -71,15 +103,15 @@ public protocol Thinking: Sendable {
 public enum AgentTurn: Sendable, Equatable {
     /// 大脑本做出的决策(assistant)
     case decision(AgentDecision)
-    /// 该决策的工具执行结果(user 侧回喂)
-    case toolResult(tool: String, ok: Bool, detail: String)
+    /// 该决策的工具执行结果(原生 tool-use 的 tool 角色消息;callID 配对用)
+    case toolResult(tool: String, ok: Bool, detail: String, callID: String? = nil)
 
     /// 便捷:纯历史摘要(诊断/测试断言用)
     public var summary: String {
         switch self {
         case .decision(let d):
             return "decision(\(d.tool ?? "nil"):\(d.say.prefix(30)))"
-        case .toolResult(let tool, let ok, let detail):
+        case .toolResult(let tool, let ok, let detail, _):
             return "result(\(tool) \(ok ? "ok" : "fail"):\(detail.prefix(40)))"
         }
     }
