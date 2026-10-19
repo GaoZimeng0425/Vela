@@ -10,7 +10,7 @@ import Speaker
 /// 循环本身在 AgentCore.AgentLoop;门控是执行器中间件(GatedExecutor + PanelApprover),
 /// 每次 run 新建 = 会话内放行记忆天然按会话隔离(ADR-0008)。
 @MainActor
-public final class AgentFlow {
+public final class AgentFlow: SessionMode {
     private let transcriber: any Transcribing
     private let model: any LanguageModel
     private let tools: any ToolExecuting
@@ -24,7 +24,6 @@ public final class AgentFlow {
     private let frontmostBundleID: @Sendable () async -> String?
     /// 多步上限(防大脑无限连环;到达即收口播报)
     private let maxSteps: Int
-    private var isRunning = false
 
     public init(
         transcriber: any Transcribing,
@@ -52,11 +51,10 @@ public final class AgentFlow {
         self.maxSteps = maxSteps
     }
 
-    // MARK: - 热键配对入口
+    // MARK: - SessionMode
 
-    /// ⌃⌥ 按下:开收音。
-    public func start() async {
-        approver.cancelPending()
+    /// 按下开收音 → 松键出终稿 → 循环 → 播报。被抢占/打断:关麦、停循环、停播报。
+    public func run(until release: ReleaseSignal) async {
         status.show(.dictating(partial: "🎙 说指令…"))
         sound.playStart()
         do {
@@ -64,32 +62,27 @@ public final class AgentFlow {
         } catch {
             status.show(.error("Agent 启动失败:\(error.localizedDescription)"))
             sound.playError()
+            return
         }
-    }
-
-    /// ⌃⌥ 松开:终稿 → 循环 → 播报。
-    public func end() async {
+        await release.wait()
         let transcript: String
         do {
-            transcript = try await transcriber.endAndFinalize()
+            transcript = try await transcriber.endAndFinalize()  // 取消也要关麦,释放给下一个会话
         } catch {
             status.show(.error("Agent 收音失败:\(error.localizedDescription)"))
             sound.playError()
+            return
+        }
+        guard !Task.isCancelled else {
+            status.show(.idle)
             return
         }
         await run(transcript: transcript)
     }
 
     /// 全管道(VELA_AGENT_DEMO 调试入口/单测直入;跳过收音)。
+    /// 单会话由 SessionCoordinator 保证,这里不再自带重入守卫。
     public func run(transcript: String) async {
-        guard !isRunning else {
-            Self.dbg("重入拒绝:上一会话仍在运行")
-            status.show(.speaking(text: "上一条还在处理,先停了它"))
-            status.show(.idle)
-            return
-        }
-        isRunning = true
-        defer { isRunning = false }
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()

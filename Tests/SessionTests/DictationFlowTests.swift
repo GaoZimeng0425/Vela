@@ -162,4 +162,34 @@ struct DictationFlowTests {
         await flow.finishDictation()
         #expect(st.phases.last == .idle)
     }
+
+    // MARK: - SessionMode
+
+    @Test func runUntilReleaseFinalizes() async {
+        let t = ScriptedTranscriber()
+        t.finalText = "你好世界"
+        let injector = RecordingInjector()
+        let status = RecordingStatus()
+        let flow = DictationFlow(transcriber: t, injector: injector, status: status)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+        #expect(injector.calls.last == "inject(你好世界)")
+        #expect(status.phases.last == .idle)
+    }
+
+    @Test func cancelledSessionClosesMicWithoutFinalInjection() async {
+        let t = ScriptedTranscriber()
+        t.finalText = "不该出现"
+        let injector = RecordingInjector()
+        let status = RecordingStatus()
+        let flow = DictationFlow(transcriber: t, injector: injector, status: status)
+        let release = ReleaseSignal()
+        let task = Task { await flow.run(until: release) }
+        try? await Task.sleep(for: .milliseconds(30))
+        task.cancel()
+        await task.value
+        #expect(!injector.calls.contains { $0.contains("不该出现") })
+        #expect(status.phases.last == .idle)
+    }
 }

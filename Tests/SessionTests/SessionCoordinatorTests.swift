@@ -1,0 +1,150 @@
+import Foundation
+import Testing
+@testable import Session
+
+/// SessionCoordinator:同一时刻只有一个会话;新按下 = 取消旧会话并等它收尾;
+/// 松键只路由给当前同种会话;免提切换两次 = 开/收。
+@MainActor
+@Suite("SessionCoordinator")
+struct SessionCoordinatorTests {
+    /// 记录生命周期的假模式:等松键;取消时记 cancelled;松键后可模拟一段收尾工作。
+    @MainActor
+    final class FakeMode: SessionMode {
+        let name: String
+        let log: Log
+        let workAfterRelease: Duration
+        init(_ name: String, log: Log, workAfterRelease: Duration = .zero) {
+            self.name = name
+            self.log = log
+            self.workAfterRelease = workAfterRelease
+        }
+        func run(until release: ReleaseSignal) async {
+            log.add("\(name):start")
+            await release.wait()
+            guard !Task.isCancelled else { log.add("\(name):cancelled"); return }
+            log.add("\(name):released")
+            try? await Task.sleep(for: workAfterRelease)
+            log.add(Task.isCancelled ? "\(name):interrupted" : "\(name):done")
+        }
+    }
+
+    @MainActor
+    final class Log {
+        private(set) var entries: [String] = []
+        func add(_ entry: String) { entries.append(entry) }
+    }
+
+    private func makeCoordinator(log: Log, agentWork: Duration = .zero) -> SessionCoordinator {
+        SessionCoordinator(
+            dictation: FakeMode("dictation", log: log),
+            agent: FakeMode("agent", log: log, workAfterRelease: agentWork))
+    }
+
+    /// 让出主线程直到条件成立(最多 1s)。
+    private func settle(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test("按下 → 松开:模式收到松键并收尾")
+    func pressRelease() async {
+        let log = Log()
+        let c = makeCoordinator(log: log)
+        c.press(.dictation)
+        c.release(.dictation)
+        await c.waitForIdle()
+        #expect(log.entries == ["dictation:start", "dictation:released", "dictation:done"])
+    }
+
+    @Test("松键前就松开(快速点按):信号不丢")
+    func releaseBeforeRunStarts() async {
+        let log = Log()
+        let c = makeCoordinator(log: log)
+        c.press(.agent)
+        c.release(.agent)  // 此时 run 可能还没开始等
+        await c.waitForIdle()
+        #expect(log.entries.contains("agent:done"))
+    }
+
+    @Test("抢占:Agent 执行中按下听写 → Agent 被打断,听写在它收尾之后才开始")
+    func preemption() async {
+        let log = Log()
+        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.press(.dictation)
+        await settle { log.entries.contains("dictation:start") }
+        #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted", "dictation:start"])
+        c.release(.dictation)
+        await c.waitForIdle()
+    }
+
+    @Test("按住期间被抢占:旧会话以取消结束")
+    func preemptWhileHolding() async {
+        let log = Log()
+        let c = makeCoordinator(log: log)
+        c.press(.dictation)
+        await settle { log.entries.contains("dictation:start") }
+        c.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        #expect(log.entries == ["dictation:start", "dictation:cancelled", "agent:start"])
+        c.release(.agent)
+        await c.waitForIdle()
+    }
+
+    @Test("松键只认当前同种会话")
+    func releaseRoutesByKind() async {
+        let log = Log()
+        let c = makeCoordinator(log: log)
+        c.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        c.release(.dictation)  // 不相干的松键
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(!log.entries.contains("agent:released"))
+        c.release(.agent)
+        await c.waitForIdle()
+        #expect(log.entries.contains("agent:done"))
+    }
+
+    @Test("连按三次:被抢占的会话若还没开始就永不开始,只有最后一次真正运行")
+    func rapidPresses() async {
+        let log = Log()
+        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        c.press(.agent)
+        c.press(.dictation)
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        #expect(log.entries == ["agent:start", "agent:released"])
+        c.cancel()
+        await c.waitForIdle()
+    }
+
+    @Test("免提:切换一次开始收音,再切换一次 = 松键;⌃⌥ 的松开不影响免提会话")
+    func handsFreeToggle() async {
+        let log = Log()
+        let c = makeCoordinator(log: log)
+        c.toggleHandsFree()
+        await settle { log.entries.contains("agent:start") }
+        c.release(.agent)  // 不该收掉免提会话
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(!log.entries.contains("agent:released"))
+        c.toggleHandsFree()
+        await c.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:done"])
+    }
+
+    @Test("cancel:打断当前会话")
+    func explicitCancel() async {
+        let log = Log()
+        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.cancel()
+        await c.waitForIdle()
+        #expect(log.entries.last == "agent:interrupted")
+    }
+}

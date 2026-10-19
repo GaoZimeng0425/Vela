@@ -14,10 +14,41 @@ struct AgentFlowTests {
     // MARK: - 测试替身
 
     private final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
+        private let lock = NSLock()
+        private var ends = 0
         let finalText: String
         init(_ finalText: String) { self.finalText = finalText }
         func begin() async throws -> AsyncStream<PartialTranscript> { AsyncStream { $0.finish() } }
-        func endAndFinalize() async throws -> String { finalText }
+        func endAndFinalize() async throws -> String {
+            lock.withLock { ends += 1 }
+            return finalText
+        }
+        var endCalls: Int { lock.withLock { ends } }
+    }
+
+    /// 首轮给工具调用,之后挂起直到被取消(模拟慢网络)。
+    private final class HangingModel: LanguageModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls = 0
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            let n = lock.withLock { calls += 1; return calls }
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    if n == 1 {
+                        continuation.yield(.done(AgentFlowTests.tool("open_app", ["name": "微信"])))
+                        continuation.finish()
+                        return
+                    }
+                    do {
+                        try await Task.sleep(for: .seconds(30))
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        }
     }
 
     /// 按剧本逐轮回复的假模型(剧本耗尽后重复最后一条)。
@@ -68,20 +99,21 @@ struct AgentFlowTests {
         }
     }
 
-    private static func tool(_ name: String, _ args: [String: String]) -> AssistantMessage {
+    nonisolated private static func tool(_ name: String, _ args: [String: String]) -> AssistantMessage {
         AssistantMessage(text: "好的", calls: [ToolCall(id: "c-\(name)", name: name, args: args)])
     }
 
     private static func makeFlow(
         model: any LanguageModel,
         tools: RecordingTools,
+        transcriber: ScriptedTranscriber = ScriptedTranscriber(""),
         gate: any GateKeeping = ScriptedGate(alwaysConfirm: false),
         maxSteps: Int = 5,
         approvalTimeout: Duration = .seconds(30)
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
-            transcriber: ScriptedTranscriber(""),
+            transcriber: transcriber,
             model: model,
             tools: tools,
             sensors: FixedSensor(),
@@ -214,5 +246,52 @@ struct AgentFlowTests {
         await flow.run(transcript: "退出它")
         #expect(tools.executed.isEmpty)
         #expect(texts(panel.phases).contains { $0.contains("已取消") })
+    }
+
+    // MARK: - 会话生命周期(SessionMode)与取消
+
+    @Test("run(until:):松键 → 终稿作为指令执行")
+    func runUntilRelease() async {
+        let tools = RecordingTools()
+        let transcriber = ScriptedTranscriber("打开微信")
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"]), AssistantMessage(text: "好了")]),
+            tools: tools, transcriber: transcriber)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+        #expect(transcriber.endCalls == 1)
+        #expect(tools.executed.map(\.name) == ["open_app"])
+        #expect(panel.phases.last == .idle)
+    }
+
+    @Test("run(until:) 按住期间被取消:关麦,不跑循环")
+    func cancelWhileListening() async {
+        let tools = RecordingTools()
+        let transcriber = ScriptedTranscriber("打开微信")
+        let (flow, panel) = Self.makeFlow(model: ScriptedModel(), tools: tools, transcriber: transcriber)
+        let release = ReleaseSignal()
+        let task = Task { await flow.run(until: release) }
+        try? await Task.sleep(for: .milliseconds(30))
+        task.cancel()
+        await task.value
+        #expect(transcriber.endCalls == 1)
+        #expect(tools.executed.isEmpty)
+        #expect(panel.phases.last == .idle)
+    }
+
+    @Test("循环中被取消:已开始的工具做完,后续不再问模型,面板归 idle 且不报错")
+    func cancelMidLoop() async {
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(model: HangingModel(), tools: tools)
+        let task = Task { await flow.run(transcript: "打开微信") }
+        for _ in 0..<100 where tools.executed.isEmpty {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        task.cancel()
+        await task.value
+        #expect(tools.executed.count == 1)
+        #expect(panel.phases.last == .idle)
+        #expect(!panel.phases.contains { if case .error = $0 { return true }; return false })
     }
 }

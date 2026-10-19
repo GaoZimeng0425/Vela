@@ -5,7 +5,7 @@ import Foundation
 /// 会话播报用:决策文案念出来,面板同时显字。
 @MainActor
 public protocol SpeechSynthesizing: Sendable {
-    /// 念完一句(取消上一句;完成或被取消都返回)。
+    /// 念完一句(取消上一句;完成、被 stop 或所在任务被取消都返回)。
     func speak(_ text: String) async
     /// 立即闭嘴(会话打断)。
     func stop()
@@ -32,23 +32,28 @@ public final class AVSpeechSynthesizerAdapter: SpeechSynthesizing {
 
     public func speak(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !Task.isCancelled else { return }
         stop()
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         utterance.rate = rate
         utterance.volume = volume
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let delegate = CompletionDelegate(utterance: utterance) { [weak self] in
-                Task { @MainActor in
-                    self?.activeDelegate = nil
-                    self?.synthesizer.delegate = nil
+        // 任务取消(热键打断/新会话抢占)= 立即闭嘴;stop 触发 didCancel → continuation 恰好 resume 一次
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let delegate = CompletionDelegate(utterance: utterance) { [weak self] in
+                    Task { @MainActor in
+                        self?.activeDelegate = nil
+                        self?.synthesizer.delegate = nil
+                    }
                 }
+                delegate.onFinished = { continuation.resume() }
+                activeDelegate = delegate
+                synthesizer.delegate = delegate
+                synthesizer.speak(utterance)
             }
-            delegate.onFinished = { continuation.resume() }
-            activeDelegate = delegate
-            synthesizer.delegate = delegate
-            synthesizer.speak(utterance)
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.stop() }
         }
     }
 

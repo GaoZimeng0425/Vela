@@ -35,6 +35,7 @@ extension LanguageModel {
         for try await event in stream(request) {
             if case .done(let message) = event { return message }
         }
+        try Task.checkCancellation()  // 取消时流静默结束,如实报取消
         throw ModelStreamIncomplete()
     }
 }

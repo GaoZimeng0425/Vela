@@ -59,7 +59,9 @@ public struct ToolRegistry: ToolExecuting {
         guard let tool = tools[call.name] else {
             return .failure("未知工具:\(call.name)(目录:\(names.joined(separator: ",")))")
         }
-        return await tool.execute(call)
+        // 一旦开始就跑完:GUI 动作半途而废比做完更糟,且注入/按键的时序 sleep
+        // 在已取消任务里会变 no-op(⌘V 可能贴进旧剪贴板)。取消只在两步之间生效。
+        return await Task { await tool.execute(call) }.value
     }
 
     /// 已注册工具名(诊断/测试)。

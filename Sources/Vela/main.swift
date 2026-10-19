@@ -2,6 +2,7 @@ import SwiftUI
 import HotkeyCenter
 import Permissions
 import Transcriber
+import Session
 
 @main
 struct VelaApp: App {
@@ -44,23 +45,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let transcript = ProcessInfo.processInfo.environment["VELA_AGENT_TRANSCRIPT"] ?? "打开微信"
         Task {
             try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
-            await AppEnvironment.shared.agent.run(transcript: transcript)
+            let env = AppEnvironment.shared
+            env.coordinator.runAgent { await env.agent.run(transcript: transcript) }
         }
     }
 
-    /// 热键事件 → 会话(M1:听写配对;M2 spike:⌃⌥ Agent 配对)
+    /// 热键事件 → 会话协调器。**不 await 会话本身**:事件即时处理,
+    /// 执行中按键可打断(新按下 = 取消旧会话),不会排队后被陈旧回放。
     @MainActor
     private func routeHotkeys() {
         let env = AppEnvironment.shared
         hotkeyTask = Task { [weak env] in
             for await event in env?.hotkeys.events ?? AsyncStream.finished() {
-                guard let env else { break }
+                guard let coordinator = env?.coordinator else { break }
                 switch event.kind {
-                case .dictateDown: await env.session.startDictation()
-                case .dictateUp: await env.session.finishDictation()
-                case .agentDown: await env.agent.start()
-                case .agentUp: await env.agent.end()
-                case .toggleHandsFree: break  // M2 正票:免提模式
+                case .dictateDown: coordinator.press(.dictation)
+                case .dictateUp: coordinator.release(.dictation)
+                case .agentDown: coordinator.press(.agent)
+                case .agentUp: coordinator.release(.agent)
+                case .toggleHandsFree: coordinator.toggleHandsFree()
                 }
             }
         }

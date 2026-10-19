@@ -89,6 +89,8 @@ public struct AgentLoop: Sendable {
             case .done(let message): return message
             }
         }
+        // 消费方任务被取消时流会静默结束(next() 返回 nil)——那是取消,不是模型的错
+        try Task.checkCancellation()
         throw ModelStreamIncomplete()
     }
 }

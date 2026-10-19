@@ -33,7 +33,8 @@ final class AppEnvironment: ObservableObject {
     let injector: any TextInjecting
     let status: any StatusPresenting
     let permissions: any PermissionSourcing
-    let session: any SessionControlling
+    /// 会话协调器:热键 → 会话(同一时刻只有一个;新按下 = 打断旧的)
+    let coordinator: SessionCoordinator
     let agent: AgentFlow
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
@@ -49,7 +50,7 @@ final class AppEnvironment: ObservableObject {
         injector: any TextInjecting = TextInjector(),
         status: (any StatusPresenting)? = nil,
         permissions: any PermissionSourcing = PermissionCenter(),
-        session: (any SessionControlling)? = nil,
+        dictation: (any SessionMode)? = nil,
         sound: any FeedbackSounding = NSSoundFeedback(),
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
@@ -87,7 +88,7 @@ final class AppEnvironment: ObservableObject {
         let contextCapturer: any ScreenContextCapturing = ScreenCaptureKitCapturer()
         // 工具注册表(ADR-0010 九工具);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(typing: TextInjectorTyping(injector: injector), shortcuts: shortcuts)
-        self.session = session ?? DictationFlow(
+        let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
         )
@@ -103,6 +104,7 @@ final class AppEnvironment: ObservableObject {
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
         )
+        self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.sound = sound
         self.stats = stats
         self.shortcuts = shortcuts

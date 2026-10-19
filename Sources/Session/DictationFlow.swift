@@ -12,7 +12,7 @@ import UsageStats
 /// 增量策略:新 partial 以旧 partial 为前缀 → 只注入增量;否则整体替换
 /// (SpeechAnalyzer 的易变段回退会产生非前缀 partial)。
 @MainActor
-public final class DictationFlow: SessionControlling {
+public final class DictationFlow: SessionMode {
     private let transcriber: any Transcribing
     private let injector: any TextInjecting
     private let status: any StatusPresenting
@@ -39,7 +39,22 @@ public final class DictationFlow: SessionControlling {
         self.stats = stats
     }
 
-    // MARK: - SessionControlling
+    // MARK: - SessionMode
+
+    /// 按下开听;松键出终稿替换。被抢占/打断时只关麦,不再注入(已上屏的部分结果保留)。
+    /// 终稿段放进非结构化 Task:注入器的时序 sleep 在已取消任务里会变 no-op,
+    /// 半途被取消的 ⌘V 可能贴进旧剪贴板——一旦开始就跑完。
+    public func run(until release: ReleaseSignal) async {
+        await startDictation()
+        await release.wait()
+        if Task.isCancelled {
+            await abandon()
+        } else {
+            await Task { await self.finishDictation() }.value
+        }
+    }
+
+    // MARK: - 阶段
 
     public func startDictation() async {
         partialTask?.cancel()
@@ -82,6 +97,18 @@ public final class DictationFlow: SessionControlling {
             sound.playError()
         }
         injectedText = ""
+    }
+
+    /// 被打断:停止上屏,关掉转写会话(释放麦克风给下一个会话),丢弃终稿。
+    private func abandon() async {
+        isFinishing = true
+        let inFlight = partialTask
+        partialTask = nil
+        inFlight?.cancel()
+        await inFlight?.value
+        _ = try? await transcriber.endAndFinalize()
+        injectedText = ""
+        status.show(.idle)
     }
 
     // MARK: - 增量/替换

@@ -1,17 +1,51 @@
-/// Session — 会话编排。spec §3.2;工单 I7。
-/// M1 骨架只放协议占位;真实现 DictationFlow 由 I7 写。
+/// Session — 会话编排。spec §3.2/§3.3。
+///
+/// 骨架:热键 → `SessionCoordinator`(同一时刻只有一个会话 Task)→ `SessionMode.run(until:)`。
+/// 听写、Agent 以及后续的 Edit 等都是一种 SessionMode;打断/抢占/松键重置统一为 Task 取消。
+
+/// 一种会话模式:按下即 run,松键(或免提再次切换)时 `release` 被触发。
+/// 任务被取消(新会话抢占/显式打断)时须尽快收尾,并释放共享资源(麦克风/转写器)。
 @MainActor
-public protocol SessionControlling: AnyObject {
-    /// 热键按下(听写)
-    func startDictation() async
-    /// 热键松开(听写)
-    func finishDictation() async
+public protocol SessionMode: AnyObject {
+    func run(until release: ReleaseSignal) async
 }
 
-/// 占位实现(I0);I7 替换。
+/// 会话种类(热键路由键)。
+public enum SessionKind: Sendable, Equatable {
+    case dictation
+    case agent
+}
+
+/// 一次性「松键」信号:先 fire 后 wait 也不丢;所在任务被取消时 wait 立即返回。
 @MainActor
-public final class NoopSession: SessionControlling {
+public final class ReleaseSignal {
+    private var fired = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
     public init() {}
-    public func startDictation() async {}
-    public func finishDictation() async {}
+
+    public var isFired: Bool { fired }
+
+    public func fire() {
+        guard !fired else { return }
+        fired = true
+        waiter?.resume()
+        waiter = nil
+    }
+
+    /// 等松键;被取消也返回(调用方据 `Task.isCancelled` 区分)。
+    public func wait() async {
+        guard !fired else { return }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if fired || Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    waiter = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.fire() }
+        }
+    }
 }
