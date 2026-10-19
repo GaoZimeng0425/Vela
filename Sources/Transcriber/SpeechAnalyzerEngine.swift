@@ -2,6 +2,7 @@ import AudioIn
 import AVFoundation
 import Foundation
 import Speech
+import Synchronization
 
 /// 实时段:SpeechAnalyzer(Speech 框架新 API)zh-CN 流式部分结果。
 ///
@@ -65,6 +66,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     private var analyzer: SpeechAnalyzer?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzerConverter: PCM.SerialConverter? // 规范格式 → analyzer 格式(不同才建)
+    private var pcmContinuation: AsyncStream<[Float]>.Continuation? // 泵入口(mic tap / 合成输入写这里)
     private var pumpTask: Task<Void, Never>?            // 16k 采样流 → AnalyzerInput
     private var startTask: Task<Void, Never>?           // analyzer.start(inputSequence:)
     private var resultsTask: Task<Void, Never>?         // transcriber.results → 部分结果流
@@ -98,35 +100,26 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         guard active else { return RealtimeSessionResult(tail: "", samples: []) }
         active = false
 
-        // 1. 停采集(mic 模式),终结 analyzer 输入流
+        // 1. 停采集,泵里已采到的块全部入账并喂给 analyzer,再终结 analyzer 输入流
+        //    (冷启动 begin 慢,一返回就松键时块全排在泵里——不排空则整句丢失、analyzer 零输入)
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
             audioEngine = nil
         }
+        pcmContinuation?.finish()
+        pcmContinuation = nil
+        await pumpTask?.value
+        pumpTask = nil
         inputContinuation?.finish()
         inputContinuation = nil
 
-        // 2. 收尾:让 analyzer 定稿到输入末尾(失败只记录,不阻断终稿段)
-        do {
-            try await analyzer?.finalizeAndFinishThroughEndOfInput()
-        } catch {
-            lastEngineError = "finalizeAndFinishThroughEndOfInput: \(error)"
+        // 2. 定稿 + 等 results 排空;零输入(按住即松、设备没出声)跳过:那时 results 序列永不结束
+        if !pcm.isEmpty {
+            await finalizeResults()
         }
 
-        // 3. 有界等待 results 排空(1s 上限,超时强制取消——终稿段会替换,丢尾部可接受)
-        if let results = resultsTask {
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await results.value }
-                group.addTask { try? await Task.sleep(for: .seconds(1)) }
-                await group.next()
-                group.cancelAll()
-            }
-            results.cancel()
-            await results.value
-        }
-
-        // 4. 出末值并终结部分结果流(endSession 契约:beginSession 的流必终止)
+        // 3. 出末值并终结部分结果流(endSession 契约:beginSession 的流必终止)
         let tail = mergedText()
         partialContinuation?.finish()
         partialContinuation = nil
@@ -136,6 +129,19 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         )
         await teardown()
         return result
+    }
+
+    /// 让 analyzer 定稿到输入末尾(失败只记录,不阻断终稿段),再有界等待 results 排空
+    /// (1s 上限,超时不再等——终稿段会替换,丢尾部可接受;teardown 取消它)。
+    private func finalizeResults() async {
+        do {
+            try await analyzer?.finalizeAndFinishThroughEndOfInput()
+        } catch {
+            lastEngineError = "finalizeAndFinishThroughEndOfInput: \(error)"
+        }
+        if let results = resultsTask, !(await Self.completes(results, within: .seconds(1))) {
+            lastEngineError = "transcriber.results 1s 内未排空,已放弃等待"
+        }
     }
 
     // MARK: - 引擎装配
@@ -175,14 +181,10 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
                     underlying: "麦克风权限被拒绝(系统设置 → 隐私与安全性 → 麦克风 → Vela)")
             }
             let analyzer = SpeechAnalyzer(modules: [transcriber])
-            let (pcmStream, pcmContinuation) = AsyncStream<[Float]>.makeStream()
+            let (pcmStream, pcmContinuation) = openPCMFeed()
             try startMicFeed(into: pcmContinuation)
             try await startResultsPipeline(analyzer: analyzer, transcriber: transcriber)
-            pumpTask = Task { [weak self] in
-                for await chunk in pcmStream {
-                    await self?.ingest(chunk)
-                }
-            }
+            startPump(pcmStream)
 
         case .wavFile(let url):
             // 文件整段交给 analyzer(保持流式出部分结果,不 finishAfterFile);PCM 规范化后供终稿段
@@ -192,9 +194,27 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             try await startResultsPipeline(analyzer: analyzer, transcriber: transcriber)
 
         case .synthesizedPCM(let samples, let sampleRate):
+            // 与 mic 同路进泵:收尾时序与真机一致(begin 一返回就收尾 = 冷启动短按)
             let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let (pcmStream, pcmContinuation) = openPCMFeed()
+            Self.yieldChunked(PCM.resample(samples, from: sampleRate), into: pcmContinuation)
             try await startResultsPipeline(analyzer: analyzer, transcriber: transcriber)
-            feedChunked(PCM.resample(samples, from: sampleRate))
+            startPump(pcmStream)
+        }
+    }
+
+    /// 16k 采样泵入口:mic tap / 合成输入先写这里,泵再入账并喂 analyzer。
+    private func openPCMFeed() -> (AsyncStream<[Float]>, AsyncStream<[Float]>.Continuation) {
+        let (stream, continuation) = AsyncStream<[Float]>.makeStream()
+        pcmContinuation = continuation
+        return (stream, continuation)
+    }
+
+    private func startPump(_ pcmStream: AsyncStream<[Float]>) {
+        pumpTask = Task { [weak self] in
+            for await chunk in pcmStream {
+                await self?.ingest(chunk)
+            }
         }
     }
 
@@ -263,6 +283,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         resultsTask = Task { [weak self, transcriber] in
             do {
                 for try await result in transcriber.results {
+                    guard !Task.isCancelled else { break }  // 收尾超时被弃的旧会话:迟到结果不能写进下一会话
                     await self?.apply(result)
                 }
             } catch {
@@ -273,7 +294,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     // MARK: - 采样入账
 
-    /// 16k 块入账:累积整段 PCM(终稿段用)+ 喂 analyzer(mic 经 pumpTask,合成经 feedChunked)。
+    /// 16k 块入账(泵调用):累积整段 PCM(终稿段用)+ 喂 analyzer。
     private func ingest(_ chunk: [Float]) {
         pcm += chunk
         guard let continuation = inputContinuation else { return }
@@ -288,21 +309,10 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         }
     }
 
-    /// 整段(已规范化)采样分块喂入;同时入账整段 PCM。
-    private func feedChunked(_ samples: [Float]) {
-        pcm += samples
-        var index = samples.startIndex
-        while index < samples.endIndex {
-            let end = samples.index(index, offsetBy: 4096, limitedBy: samples.endIndex) ?? samples.endIndex
-            let chunk = Array(samples[index..<end])
-            if let converter = analyzerConverter,
-               let src = PCM.buffer(from: chunk, format: PCM.canonicalFormat()),
-               let out = converter.convert(src) {
-                inputContinuation?.yield(AnalyzerInput(buffer: out, bufferStartTime: nil))
-            } else if let buffer = PCM.buffer(from: chunk, format: PCM.canonicalFormat()) {
-                inputContinuation?.yield(AnalyzerInput(buffer: buffer, bufferStartTime: nil))
-            }
-            index = end
+    /// 整段(已规范化)采样按 4096 分块写入泵。
+    private static func yieldChunked(_ samples: [Float], into continuation: AsyncStream<[Float]>.Continuation) {
+        for start in stride(from: 0, to: samples.count, by: 4096) {
+            continuation.yield(Array(samples[start..<min(start + 4096, samples.count)]))
         }
     }
 
@@ -343,6 +353,8 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         inputContinuation?.finish()
         inputContinuation = nil
         analyzerConverter = nil
+        pcmContinuation?.finish()
+        pcmContinuation = nil
         pumpTask?.cancel()
         pumpTask = nil
         startTask?.cancel()
@@ -355,5 +367,41 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         analyzer = nil
         partialContinuation?.finish()
         partialContinuation = nil
+    }
+}
+
+// MARK: - 有界等待
+
+extension SpeechAnalyzerEngine {
+    /// `task` 在 `timeout` 内结束 → true;超时 → false,且不再等它。
+    ///
+    /// 不能用 TaskGroup 竞赛:组退出前必等全部子任务,而 `await task.value` 不响应取消,
+    /// 被等的任务永不结束时「上限」形同虚设(零输入会话的 results 序列即永不结束)。
+    private static func completes(_ task: Task<Void, Never>, within timeout: Duration) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            let timer = Task {
+                try? await Task.sleep(for: timeout)
+                once.resume(false)
+            }
+            Task {
+                await task.value
+                once.resume(true)
+                timer.cancel()
+            }
+        }
+    }
+}
+
+/// 只恢复一次的续体:先到者赢,后到者忽略。
+private final class ResumeOnce: Sendable {
+    private let continuation: Mutex<CheckedContinuation<Bool, Never>?>
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = Mutex(continuation)
+    }
+
+    func resume(_ value: Bool) {
+        continuation.withLock { $0.take() }?.resume(returning: value)
     }
 }
