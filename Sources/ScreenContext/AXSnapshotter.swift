@@ -4,6 +4,14 @@ import Foundation
 
 // MARK: - 元素句柄(工具按 ref 操作)
 
+/// AXPress 的结局。`uncertain` = 应用没及时回话(超时/cannotComplete),动作可能已入队执行——
+/// 调用方**不得**再补一次坐标点击(会双击:消息发两遍、复选框点回原状,评审 H2)。
+public enum PressOutcome: Sendable, Equatable {
+    case pressed
+    case unsupported
+    case uncertain
+}
+
 /// 快照里一个元素的活句柄(AXUIElement 不外泄;值语义描述 + 动作)。
 public protocol UIElementHandle: Sendable {
     /// 人读描述:"button「发送」"
@@ -11,9 +19,9 @@ public protocol UIElementHandle: Sendable {
     var isTextInput: Bool { get }
     /// 实时读 frame(元素可能已移动/消失;nil = 已失效)
     func currentFrame() -> CGRect?
-    /// AXPress(按钮/链接/菜单项);false = 不支持或失败
-    func press() -> Bool
-    /// 设为焦点(输入框「点进去」);false = 失败
+    /// AXPress(按钮/链接/菜单项)
+    func press() -> PressOutcome
+    /// 设为焦点并**核实**焦点真的过去了(输入框「点进去」);false = 没过去
     func focus() -> Bool
 }
 
@@ -30,6 +38,7 @@ public protocol ElementResolving: Sendable {
 public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private let lock = NSLock()
     private var table: [String: AXElementHandle] = [:]
+    private var refs = RefAllocator<AXUIElement>()
     private var primedPIDs: Set<pid_t> = []
     private let builder: SnapshotBuilder
     private let wallBudget: Duration
@@ -59,7 +68,14 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         }
 
         let deadline = ContinuousClock.now.advanced(by: wallBudget)
-        let result = builder.build(root: window, reader: LiveAXReader()) { ContinuousClock.now > deadline }
+        // 编号按元素身份跨快照稳定(CFEqual);capture 由会话串行调用,这里持锁只为与工具读表互斥
+        let result = lock.withLock {
+            defer { self.refs.commit() }
+            return builder.build(
+                root: window, reader: LiveAXReader(),
+                shouldStop: { ContinuousClock.now > deadline },
+                ref: { self.refs.ref(for: $0) })
+        }
         replaceTable(result.handles.reduce(into: [:]) { table, entry in
             let element = result.elements.first { $0.ref == entry.key }
             table[entry.key] = AXElementHandle(
@@ -131,20 +147,30 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
         LiveAXReader.frame(of: element)
     }
 
-    func press() -> Bool {
+    func press() -> PressOutcome {
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success,
               let actions = names as? [String], actions.contains(kAXPressAction as String)
-        else { return false }
-        return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        else { return .unsupported }
+        switch AXUIElementPerformAction(element, kAXPressAction as CFString) {
+        case .success: return .pressed
+        case .cannotComplete: return .uncertain  // 超时/应用忙(按钮里开了模态框等):可能已执行
+        default: return .unsupported
+        }
     }
 
     func focus() -> Bool {
-        if AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
-            return true
-        }
         let app = AXUIElementCreateApplication(pid)
-        return AXUIElementSetAttributeValue(app, kAXFocusedUIElementAttribute as CFString, element) == .success
+        // 设属性返回 success ≠ 焦点真过去了(窗口非 key、自定义编辑器):读回比对
+        _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if isFocused(in: app) { return true }
+        _ = AXUIElementSetAttributeValue(app, kAXFocusedUIElementAttribute as CFString, element)
+        return isFocused(in: app)
+    }
+
+    private func isFocused(in app: AXUIElement) -> Bool {
+        guard let focused = AXSnapshotter.copyElement(app, kAXFocusedUIElementAttribute) else { return false }
+        return CFEqual(focused, element)
     }
 }
 

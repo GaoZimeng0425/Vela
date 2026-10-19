@@ -134,12 +134,58 @@ struct SnapshotBuilderTests {
         #expect(!build(tree).truncated)
     }
 
+    @Test("元素预算满了仍继续收窗口文字(评审 M2:90 个导航链接不该吃掉正文)")
+    func textsSurviveElementBudget() {
+        let links = (0..<5).map { Self.node("l\($0)", "AXLink", title: "导航\($0)") }
+        let tree = Self.node("win", "AXWindow", children: links + [Self.node("s", "AXStaticText", value: "正文第一段")])
+        let result = build(tree, builder: SnapshotBuilder(nodeBudget: 100, elementBudget: 2))
+        #expect(result.elements.count == 2)
+        #expect(result.truncated)
+        #expect(result.texts == ["正文第一段"])
+    }
+
+    @Test("窗口外(滚出可视区)的元素不占名额")
+    func offscreenSkipped() {
+        let window = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let tree = Self.node("win", "AXWindow", frame: window, children: [
+            Self.node("in", "AXButton", title: "可见", frame: CGRect(x: 10, y: 10, width: 50, height: 20)),
+            Self.node("out", "AXButton", title: "滚走了", frame: CGRect(x: 10, y: 5000, width: 50, height: 20)),
+        ])
+        #expect(build(tree).elements.map(\.label) == ["可见"])
+    }
+
+    @Test("长输入框/文本区的内容进窗口文字(总结备忘录/邮件草稿用)")
+    func longTextInputValueBecomesText() {
+        let body = String(repeating: "备忘内容", count: 50)
+        let tree = Self.node("win", "AXWindow", children: [Self.node("t", "AXTextArea", value: body)])
+        let result = build(tree)
+        #expect(result.elements.count == 1)
+        #expect(result.texts.first?.hasPrefix("[e1] 内容:") == true)
+        #expect(result.texts.first?.contains(body) == true)
+    }
+
+    @Test("ref 由调用方分配(真实现按元素身份保持稳定编号)")
+    func customRefs() {
+        let tree = Self.node("win", "AXWindow", children: [Self.node("b", "AXButton", title: "x")])
+        let result = SnapshotBuilder().build(root: tree, reader: FakeReader(), ref: { "e\($0.id.count + 40)" })
+        #expect(result.elements.map(\.ref) == ["e41"])
+        #expect(result.handles["e41"]?.id == "b")
+    }
+
     @Test("截止条件(墙钟预算)触发即停")
     func deadline() {
         let tree = Self.node("win", "AXWindow", children: [Self.node("b", "AXButton", title: "x")])
         let result = SnapshotBuilder().build(root: tree, reader: FakeReader(), shouldStop: { true })
         #expect(result.elements.isEmpty)
         #expect(result.truncated)
+    }
+
+    @Test("RefAllocator:同一元素跨快照保持编号;新元素单调递增,绝不复用旧编号(评审 M4:旧 ref 不能悄悄指向别的元素)")
+    func refAllocator() {
+        var allocator = RefAllocator<String>()
+        #expect(allocator.refs(for: ["a", "b"]) == ["e1", "e2"])
+        #expect(allocator.refs(for: ["b", "c"]) == ["e2", "e3"])   // b 保号,c 新号
+        #expect(allocator.refs(for: ["a"]) == ["e4"])              // a 消失过一轮:不复活旧号
     }
 
     @Test("角色短名:AXButton → button,输入类统一 textfield")

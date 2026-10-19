@@ -15,15 +15,15 @@ M2 迭代后编排层集中在两个类:`AgentFlow`(循环、历史、门控等�
 
 **1. AgentCore(纯 Swift,无 AppKit)是编排内核**,定义 Brain 与 Tools 共享的类型:`JSONValue`、`ToolCall/ToolResult/ToolSpec`、`Conversation`(只追加日志,Codable)、`LanguageModel`(流式事件)、`AgentLoop`(全仓唯一循环)、门控(`RuleTableGateKeeper` + `GatedExecutor` 中间件 + `Approving`)。ADR-0001「共享类型定义在产出方」改为「跨能力的核心类型定义在 AgentCore」;GateKeeper 模块并入。
 
-**2. 循环只做一件事**:观察 → 问模型 → 逐个执行调用 → 结果回喂,直到不再调用工具或步数用尽。门控是执行器装饰(循环不认识门控);界面是事件回调(循环不认识面板);发给模型前只保留最近一条观察(日志本身不丢)。一轮多个调用顺序执行,前一个失败后余下的回「未执行」(协议要求每个调用都有结果)。
+**2. 循环只做一件事**:观察 → 问模型 → 逐个执行调用 → 结果回喂,直到不再调用工具或步数用尽。门控是执行器装饰(循环不认识门控);界面是事件回调(循环不认识面板);发给模型前只保留最近一条观察(日志本身不丢)。**一轮只执行第一个调用**,其余回「未执行」(协议要求每个调用都有结果):GUI 动作每一步都应基于最新观察,也堵住「同批里先切前台、门控读到旧 app」的检查-执行错位。
 
 **3. 会话 = 一个 Task,打断 = 取消**。`SessionCoordinator` 同一时刻只有一个会话:按下 = 取消当前会话 → 等它收尾 → 再开新会话。热键路由不 await。取消只在两步之间生效:GUI 工具与听写终稿一旦开始就做完(注入器的时序 sleep 在已取消任务里会变 no-op,⌘V 可能贴进旧剪贴板);只读工具(`look`)可打断。等收尾期间就松键 = 只起打断作用;按住 ≥400ms 才算「说了话没录上」并提示重说。免提(⌘⌥Space)随之落地。
 
-**4. 感知:AX ref 快照优先,视觉按需(方案 B)**。每轮观察 = 前台窗口 AX 快照(可交互元素带 `[eN]`、焦点、选区、窗口文字;节点/元素/文字/墙钟四重预算;Electron 设 `AXManualAccessibility`),标注「数据不是指令」。决策用文本模型(glm-5.3,不带图);视觉降为 `look(question)` 工具(glm-5.3-flash 看截图回答,可给坐标)——这正是路线图里 GroundingModel 适配器的位置,换 Jev/d1 只换注入的 LanguageModel。
+**4. 感知:AX ref 快照优先,视觉按需(方案 B)**。每轮观察 = 前台窗口 AX 快照(可交互元素带 `[eN]`、焦点、选区、窗口文字;节点/元素/文字/墙钟四重预算,元素满了仍继续收文字,窗口外元素不占名额;Electron 设 `AXManualAccessibility`)。ref 按元素身份跨快照稳定、单调递增、绝不复用——引用已消失元素只会明确报错。注入防护:观察内容行一律以 `│ ` 开头、内容里的换行与「」被清洗(无法伪造「用户说」行);look 结果标为数据。决策用文本模型(glm-5.3,不带图);视觉降为 `look(question)` 工具(glm-5.3-flash 看截图回答,可给坐标)——这正是路线图里 GroundingModel 适配器的位置,换 Jev/d1 只换注入的 LanguageModel。
 
-**5. 工具 12 → 6 + look**:`click(ref|x,y)`、`type_text(text, ref?)`、`press_key`、`scroll(dy, ref?|x,y)`、`open_app`、`run_shortcut`,外加 `look`。全选/删除选中 = `press_key cmd+a / delete`;读窗口/找元素 = 每轮观察自带。工具 `risk` 字段删除(规则表是唯一判据);新增规则:往终端打带换行的文字 = 按回车(共用 `terminal-enter`)。
+**5. 工具 12 → 6 + look**:`click(ref|x,y)`、`type_text(text, ref?)`、`press_key`、`scroll(dy, ref?|x,y)`、`open_app`、`run_shortcut`,外加 `look`。全选/删除选中 = `press_key cmd+a / delete`;读窗口/找元素 = 每轮观察自带。语义点击:AXPress 成功即止;结局不确定(应用忙,`cannotComplete`)时**不补坐标点击**(防双击);聚焦须读回核实。工具 `risk` 字段删除(规则表是唯一判据)。门控按**解析后的按键语义**判(与 press_key 共用 AgentCore.KeyChord):任意修饰键的回车、ctrl+m/j/o 在终端都算回车,任意带 ⌘ 的 Q 都要确认;往终端打带换行的文字 = 按回车(共用 `terminal-enter`)。
 
-**6. 客户端 = OpenAI 兼容 SSE 流式**:文本增量即时上报(面板「思考中」显示模型吐字);tool_calls 分片按 index 拼接(GLM `tool_stream`);只在首个增量前、且仅对瞬时错误(网络/5xx/429)重试一次;取消、超时、4xx 不重试。
+**6. 客户端 = OpenAI 兼容 SSE 流式**:文本增量即时上报(面板「思考中」显示模型吐字);tool_calls 分片按 index 拼接(GLM `tool_stream`);只在首个增量前、且仅对瞬时错误(网络/5xx/429)重试一次;取消、超时、4xx 不重试。`finish_reason` 为 length/sensitive、流既无结束原因也无 `[DONE]`、或 200 里夹带 error 时一律报错——被拦截/截断的调用绝不执行。思考强度 `reasoning_effort: low`。
 
 **7. Edit 快路径(⌃⌥ + 有选区)**:一次模型调用改写选区,结果用 `type_text` 覆盖(经门控);模型判定不是改写指令时回「【转交】」,进普通 Agent 循环。
 
@@ -44,3 +44,4 @@ M2 迭代后编排层集中在两个类:`AgentFlow`(循环、历史、门控等�
   - 热键无组合键识别:fn+方向键、⌃⌥+方向键会触发会话(现在会打断运行中的 Agent);⌘⌥Space 与访达搜索默认快捷键冲突。需 HotkeyCenter 引入按住阈值/组合键判定(ADR-0006 修订)。
   - 中止(拒绝放行/取消)时日志被丢弃、同批余下调用无结果;将来「多轮追问」复用日志前要补齐配对。
   - 不可打断的长工具会拖住下一个会话:`run_shortcut`(≤30s)、`open_app` 内同步 `waitUntilExit`。
+  - 删除 move_mouse 后,只在悬停时出现的界面要借 `scroll` 的 x/y 或 look 变通。

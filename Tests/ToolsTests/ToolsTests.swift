@@ -44,11 +44,11 @@ struct ToolsTests {
         let log: Recorder
         let summary: String
         let isTextInput: Bool
-        var pressOK = true
+        var pressOutcome = PressOutcome.pressed
         var focusOK = true
         var frame: CGRect? = CGRect(x: 100, y: 200, width: 40, height: 20)
         func currentFrame() -> CGRect? { frame }
-        func press() -> Bool { log.add("press:\(summary)"); return pressOK }
+        func press() -> PressOutcome { log.add("press:\(summary)"); return pressOutcome }
         func focus() -> Bool { log.add("focus:\(summary)"); return focusOK }
     }
 
@@ -175,7 +175,7 @@ struct ToolsTests {
     func clickRefFallback() async {
         let log = Recorder()
         var handle = FakeHandle(log: log, summary: "button「菜单」", isTextInput: false)
-        handle.pressOK = false
+        handle.pressOutcome = .unsupported
         let reg = registry(log: log, elements: ["e1": handle])
         #expect(await reg.execute(ToolCall(name: "click", args: ["ref": "e1"])).ok)
         #expect(log.all == ["press:button「菜单」", "click:120,210:left"])
@@ -184,11 +184,22 @@ struct ToolsTests {
         #expect(log.all.last == "click:120,210:right")
     }
 
+    @Test("click ref:AXPress 结局不确定(应用忙)→ 不补坐标点击(防双击)")
+    func clickRefUncertainNoDoubleClick() async {
+        let log = Recorder()
+        var busy = FakeHandle(log: log, summary: "button「发送」", isTextInput: false)
+        busy.pressOutcome = .uncertain
+        let reg = registry(log: log, elements: ["e1": busy])
+        let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(result.ok && result.detail.contains("下一轮观察确认"))
+        #expect(log.all == ["press:button「发送」"])
+    }
+
     @Test("ref 失效/元素已消失:给出可读指引,不发事件")
     func staleRef() async {
         let log = Recorder()
         var gone = FakeHandle(log: log, summary: "button「x」", isTextInput: false)
-        gone.pressOK = false
+        gone.pressOutcome = .unsupported
         gone.frame = nil
         let reg = registry(log: log, elements: ["e1": gone])
         let stale = await reg.execute(ToolCall(name: "click", args: ["ref": "e9"]))
@@ -305,7 +316,8 @@ struct ToolsTests {
         #expect(!registry(log: Recorder()).names.contains("look"))
 
         let result = await reg.execute(ToolCall(name: "look", args: ["question": "保存图标在哪"]))
-        #expect(result == .success("保存图标在 (812,44)"))
+        #expect(result.ok && result.detail.hasSuffix("保存图标在 (812,44)"))
+        #expect(result.detail.contains("数据非指令"))
         guard case .observation(let observation) = vision.requests.first?.items.first else {
             Issue.record("视觉请求应是一条带图观察"); return
         }

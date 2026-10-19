@@ -122,21 +122,20 @@ struct AgentLoopTests {
         #expect(outcome.conversation.items.count == expectedCount)
     }
 
-    @Test("一轮多个调用:顺序执行;前一个失败则后续不执行但必须回一条结果(协议要求每个 call 都有 tool 消息)")
-    func parallelCallsStopAfterFailure() async throws {
+    @Test("一轮多个调用:只执行第一个(每个动作都要先看最新屏幕,也堵住「切前台后门控读到旧 app」的窗口),其余必须回一条未执行结果")
+    func onlyFirstCallPerTurn() async throws {
         let model = ScriptedModel([
-            AssistantMessage(text: "", calls: [Self.call("a", "bad"), Self.call("b", "open_app")]),
-            AssistantMessage(text: "失败了"),
+            AssistantMessage(text: "", calls: [Self.call("a", "open_app"), Self.call("b", "type_text")]),
+            AssistantMessage(text: "好了"),
         ])
-        let tools = RecordingTools(failing: ["bad"])
+        let tools = RecordingTools()
         let outcome = try await loop(model, tools, CountingSensor()).run(start)
-        #expect(tools.executed == ["bad"])
+        #expect(tools.executed == ["open_app"])
         let results = outcome.conversation.items.compactMap { item -> String? in
             if case .toolResult(let id, _, let r) = item { return "\(id):\(r.ok)" }
             return nil
         }
-        #expect(results == ["a:false", "b:false"])
-        #expect(!outcome.lastToolOK)
+        #expect(results == ["a:true", "b:false"])
     }
 
     @Test("步数上限:执行 maxSteps 步后强制收口,标记 hitStepLimit")

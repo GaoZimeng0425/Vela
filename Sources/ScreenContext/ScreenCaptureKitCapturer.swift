@@ -24,6 +24,11 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
         )
     }
 
+    /// 只截图(look 用):不碰 AX——前台应用卡死时也不会在主线程上挂住(评审 L1)。
+    public func screenshot() async -> Data? {
+        await screenshotJPEG()
+    }
+
     /// 主屏(优先 origin==zero)截图 → JPEG;失败返回 nil(大脑降级纯文本)。
     private func screenshotJPEG() async -> Data? {
         do {

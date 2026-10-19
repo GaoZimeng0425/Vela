@@ -33,13 +33,20 @@ public struct AgentLoop: Sendable {
     private let sensors: any Sensing
     private let system: String
     private let maxSteps: Int
+    /// 一轮最多执行几个调用(默认 1):GUI 动作每一步都应基于最新观察;
+    /// 也堵住「同批里先切前台、门控读到的还是旧 app」的检查-执行错位(评审 H1)
+    private let maxCallsPerTurn: Int
 
-    public init(model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String, maxSteps: Int = 5) {
+    public init(
+        model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String,
+        maxSteps: Int = 5, maxCallsPerTurn: Int = 1
+    ) {
         self.model = model
         self.tools = tools
         self.sensors = sensors
         self.system = system
         self.maxSteps = max(1, maxSteps)
+        self.maxCallsPerTurn = max(1, maxCallsPerTurn)
     }
 
     /// - Throws: 模型错误、`CancellationError`、执行器的中止错误(如 `GateDenied`)
@@ -64,8 +71,13 @@ public struct AgentLoop: Sendable {
             }
 
             var blocked = false
-            for call in reply.calls {
-                // 协议要求每个调用都有结果;前一个失败后余下的不执行(GUI 动作有先后依赖)
+            for (index, call) in reply.calls.enumerated() {
+                // 协议要求每个调用都有结果;超出单轮上限或前一个失败的,回「未执行」
+                guard index < maxCallsPerTurn else {
+                    log.append(.toolResult(callID: call.id, name: call.name,
+                                           result: .failure("未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")))
+                    continue
+                }
                 guard !blocked else {
                     log.append(.toolResult(callID: call.id, name: call.name, result: .failure("未执行:前一个动作失败")))
                     continue

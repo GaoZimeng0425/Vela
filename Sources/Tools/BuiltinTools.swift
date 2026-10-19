@@ -219,7 +219,17 @@ public struct ClickTool: AgentTool {
             // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏)
             if button == "left", count == 1 {
                 if handle.isTextInput, handle.focus() { return .success("已聚焦 \(ref) \(handle.summary)") }
-                if !handle.isTextInput, handle.press() { return .success("已点击 \(ref) \(handle.summary)") }
+                if !handle.isTextInput {
+                    switch handle.press() {
+                    case .pressed:
+                        return .success("已点击 \(ref) \(handle.summary)")
+                    case .uncertain:
+                        // 绝不补坐标点击:动作可能已入队,补一次就是双击
+                        return .success("已触发 \(ref) \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+                    case .unsupported:
+                        break  // 落到坐标点击
+                    }
+                }
             }
             guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)

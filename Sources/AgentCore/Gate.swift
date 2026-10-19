@@ -27,24 +27,33 @@ public struct RuleTableGateKeeper: GateKeeping {
         "io.alacritty",
         "com.github.wez.wezterm",
         "co.zeit.hyper",
+        "com.mitchellh.ghostty",
         "com.microsoft.VSCode",
+        "com.todesktop.230313mzl4w4u92",  // Cursor(集成终端)
     ]
+
+    /// 回车键位:Return / 小键盘 Enter
+    static let returnKeyCodes: Set<UInt8> = [0x24, 0x4C]
+    /// 终端里等同回车的 ctrl 组合:ctrl+m(CR)、ctrl+j(LF)、ctrl+o(bash 执行并取下一行)
+    static let controlEnterKeyCodes: Set<UInt8> = [0x2E, 0x26, 0x1F]
 
     public init() {}
 
     public func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
-        let key = call.string("key")?.lowercased().replacingOccurrences(of: " ", with: "")
+        // 按键按**解析后的语义**判(与 press_key 发事件用同一个 KeyChord):
+        // 字符串比对会被修饰键/空白变体绕过(shift+enter、ctrl+m、"enter\t"…)
+        let chord = call.name == "press_key" ? call.string("key").flatMap(KeyChord.parse) : nil
         let inTerminal = frontmostBundleID.map(Self.terminalBundleIDs.contains) ?? false
-        // 规则 1:终端上的回车(替用户执行命令);
+        // 规则 1:终端上的回车(任意修饰键)或等效 ctrl 组合;
         // 规则 4:往终端打带换行的文字,效果同回车——共用一条规则,放行一次本会话都过
-        let pressesEnter = call.name == "press_key" && (key == "enter" || key == "return")
+        let pressesEnter = chord.map(Self.isEnterLike) ?? false
         let typesNewline = call.name == "type_text"
             && (call.string("text")?.contains(where: \.isNewline) ?? false)
         if inTerminal, pressesEnter || typesNewline {
             return .confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
         }
-        // 规则 2:任意 ⌘Q(退出应用动静太大)
-        if call.name == "press_key", key == "cmd+q" {
+        // 规则 2:任意带 ⌘ 的 Q(⌘Q 退出应用、⇧⌘Q 注销)
+        if let chord, chord.modifiers.contains(.command), chord.mainKeyCode == KeyChord.letterKeys["q"] {
             return .confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
         }
         // 规则 3:快捷指令可含「运行 Shell 脚本」,能力等价执行命令
@@ -53,6 +62,12 @@ public struct RuleTableGateKeeper: GateKeeping {
             return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
         }
         return .pass
+    }
+
+    static func isEnterLike(_ chord: KeyChord.Parsed) -> Bool {
+        guard let main = chord.mainKeyCode else { return false }
+        return returnKeyCodes.contains(main)
+            || (chord.modifiers.contains(.control) && controlEnterKeyCodes.contains(main))
     }
 }
 

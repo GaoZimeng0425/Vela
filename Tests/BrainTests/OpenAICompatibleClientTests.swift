@@ -114,6 +114,53 @@ struct OpenAICompatibleClientTests {
         #expect(message.calls.first?.arguments == .object([:]))
     }
 
+    @Test("finish_reason 异常:sensitive / length 抛错,绝不执行被拦截或截断的调用(评审 M1)")
+    func abnormalFinishReasons() async {
+        for reason in ["sensitive", "length"] {
+            let client = Self.client { _ in
+                Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: reason))
+            }
+            await #expect(throws: ModelError.self, "\(reason)") { _ = try await Self.collect(client) }
+        }
+    }
+
+    @Test("流既无 finish_reason 也无 [DONE] 就结束 = 中途断了,不能把半句当成最终回答")
+    func streamWithoutEndMarker() async {
+        let client = Self.client { _ in
+            let line = Self.sse([["content": "我先打开终"]], finish: nil)[0]
+            return Self.ok([line])
+        }
+        await #expect(throws: ModelError.self) { _ = try await Self.collect(client) }
+    }
+
+    @Test("200 里的错误 JSON:报出端点给的原因")
+    func errorPayloadIn200() async {
+        let client = Self.client { _ in
+            Self.ok([#"data: {"error":{"code":"1301","message":"内容不合规"}}"#, "data: [DONE]"])
+        }
+        do {
+            _ = try await Self.collect(client)
+            Issue.record("应当抛错")
+        } catch let error as ModelError {
+            #expect(error.description.contains("内容不合规"))
+        } catch {
+            Issue.record("意外错误类型 \(error)")
+        }
+    }
+
+    @Test("分片缺 index 但 id 变了:按新调用处理,不合并(评审 L2)")
+    func fragmentsWithoutIndex() async throws {
+        let events = try await Self.collect(Self.client { _ in
+            Self.ok(Self.sse([
+                ["tool_calls": [["id": "a", "function": ["name": "open_app", "arguments": #"{"name":"微信"}"#]]]],
+                ["tool_calls": [["id": "b", "function": ["name": "press_key", "arguments": #"{"key":"enter"}"#]]]],
+            ], finish: "tool_calls"))
+        })
+        guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
+        #expect(message.calls.map(\.id) == ["a", "b"])
+        #expect(message.calls[0].string("name") == "微信")
+    }
+
     @Test("空回复(无文本无调用)→ badResponse,不伪装收口")
     func emptyReplyThrows() async {
         await #expect(throws: ModelError.badResponse("既无文本也无工具调用")) {

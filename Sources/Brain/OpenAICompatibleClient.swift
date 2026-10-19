@@ -84,15 +84,27 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
 
         var accumulator = StreamAccumulator()
+        var sawDone = false
         do {
             for try await line in lines {
                 guard let payload = Self.payload(of: line) else { continue }
-                if payload == "[DONE]" { break }
+                if payload == "[DONE]" { sawDone = true; break }
                 let delta = accumulator.consume(payload)
                 if !delta.isEmpty { onText(delta) }
             }
         } catch {
             throw Self.translate(error)
+        }
+        if let endpointError = accumulator.endpointError {
+            throw ModelError.badResponse("端点报错:\(endpointError)")
+        }
+        // 结束原因异常的回复一律不用:被安全策略拦截/截断的调用绝不能拿去执行
+        switch accumulator.finishReason {
+        case "length": throw ModelError.badResponse("输出被截断(max_tokens 不够)")
+        case "sensitive": throw ModelError.badResponse("内容被模型安全策略拦截")
+        case "network_error": throw ModelError.transportFailed("模型推理中断")
+        case nil where !sawDone: throw ModelError.transportFailed("响应流意外结束")
+        default: break
         }
         guard let message = accumulator.message() else {
             throw ModelError.badResponse("既无文本也无工具调用")
@@ -247,20 +259,34 @@ public struct OpenAICompatibleClient: LanguageModel {
 /// SSE chunk 累加器(纯逻辑):文本增量直通,tool_calls 分片按 index 拼接。
 struct StreamAccumulator {
     private(set) var text = ""
+    private(set) var finishReason: String?
+    /// 200 响应里夹带的错误(GLM 会这样返回部分业务错误)
+    private(set) var endpointError: String?
     private var calls: [Int: (id: String, name: String, arguments: String)] = [:]
+    private var lastIndex = 0
 
     /// 消费一个 data 负载,返回本片文本增量(无则空串;思考文本 reasoning_content 不外泄)。
     mutating func consume(_ payload: String) -> String {
-        guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
-              let choice = (obj["choices"] as? [[String: Any]])?.first,
-              let delta = choice["delta"] as? [String: Any]
-        else { return "" }
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { return "" }
+        if let error = obj["error"] as? [String: Any] {
+            endpointError = (error["message"] as? String) ?? "\(error)"
+            return ""
+        }
+        guard let choice = (obj["choices"] as? [[String: Any]])?.first else { return "" }
+        if let reason = choice["finish_reason"] as? String { finishReason = reason }
+        guard let delta = choice["delta"] as? [String: Any] else { return "" }
 
         for raw in delta["tool_calls"] as? [[String: Any]] ?? [] {
-            let index = raw["index"] as? Int ?? 0
+            let id = raw["id"] as? String ?? ""
+            // 正常按 index 拼;缺 index 时:带了新 id = 新调用,否则续在上一个调用后面
+            var index = raw["index"] as? Int ?? lastIndex
+            if raw["index"] == nil, !id.isEmpty, let existing = calls[index], !existing.id.isEmpty, existing.id != id {
+                index = (calls.keys.max() ?? -1) + 1
+            }
+            lastIndex = index
             let function = raw["function"] as? [String: Any] ?? [:]
             var entry = calls[index] ?? (id: "", name: "", arguments: "")
-            if let id = raw["id"] as? String, !id.isEmpty { entry.id = id }
+            if !id.isEmpty { entry.id = id }
             if let name = function["name"] as? String, !name.isEmpty { entry.name = name }
             entry.arguments += function["arguments"] as? String ?? ""
             calls[index] = entry

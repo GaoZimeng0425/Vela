@@ -42,6 +42,26 @@ struct RuleTableGateKeeperTests {
         #expect(reason.contains("倒计时"))
     }
 
+    @Test("规则 1/2 按语义判定:带修饰键的回车、ctrl+m/j/o、各种空白写法都拦(评审 C1 绕过回归)")
+    func semanticKeyMatching() {
+        let enter = Verdict.confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
+        for key in ["shift+enter", "cmd+enter", "fn+return", "ctrl+m", "ctrl+j", "ctrl+o", "enter\t", "\u{3000}enter", "enter\u{00A0}"] {
+            #expect(verdict("press_key", ["key": key], "com.apple.Terminal") == enter, "\(key)")
+        }
+        let quit = Verdict.confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
+        for key in ["cmd+\tq", "cmd+\u{3000}q", "cmd+shift+q", "CMD+Q"] {
+            #expect(verdict("press_key", ["key": key], "com.apple.Safari") == quit, "\(key)")
+        }
+        #expect(verdict("press_key", ["key": "ctrl+m"], "com.apple.Safari") == .pass)  // 非终端不拦
+        #expect(verdict("press_key", ["key": "q"], "com.apple.Safari") == .pass)
+    }
+
+    @Test("终端名单含 Ghostty / Cursor")
+    func moreTerminals() {
+        #expect(verdict("press_key", ["key": "enter"], "com.mitchellh.ghostty") != .pass)
+        #expect(verdict("press_key", ["key": "enter"], "com.todesktop.230313mzl4w4u92") != .pass)
+    }
+
     @Test("规则 4:往终端打带换行的文字 = 按回车(共用 terminal-enter,放行一次同会话都过)")
     func terminalNewlineText() {
         let expected = Verdict.confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
