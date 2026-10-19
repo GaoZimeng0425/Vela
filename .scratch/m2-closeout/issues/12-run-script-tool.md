@@ -2,7 +2,7 @@
 
 **What to build:** Agent 可以用 run_script 在用户的 shell 里执行命令并读回输出。每条命令执行前状态浮窗显示完整命令、等用户放行,同一条命令本会话放行一次后不再问;超时终止;打断 Agent 时终止正在跑的脚本;输出只回读尾部。
 
-**Blocked by:** None (can start immediately)
+**Blocked by:** 20
 
 **Status:** ready-for-agent
 

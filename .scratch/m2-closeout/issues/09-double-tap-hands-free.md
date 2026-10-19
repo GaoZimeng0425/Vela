@@ -1,8 +1,8 @@
 # 09: 双击 ⌃⌥ 免提
 
-**What to build:** 双击 ⌃⌥(两次点按间隔 ≤400ms)开始免提 Agent 收音,再点一下结束收音并执行;⌘⌥Space 不再监听;🌐 键设置给出明确指引。
+**What to build:** 双击 Agent 热键(默认 ⌃⌥;工单 18 后为用户绑定的键,两次点按间隔 ≤400ms)开始免提 Agent 收音,再点一下结束收音并执行;⌘⌥Space 不再监听;🌐 键设置给出明确指引。
 
-**Blocked by:** 08
+**Blocked by:** 08, 18
 
 **Status:** ready-for-agent
 
