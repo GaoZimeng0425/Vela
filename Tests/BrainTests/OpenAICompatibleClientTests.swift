@@ -153,6 +153,15 @@ struct OpenAICompatibleClientTests {
         #expect(parts.last?["text"] as? String == "前台:Safari")
     }
 
+    @Test("思考强度:nil 不传;设了就带 reasoning_effort")
+    func reasoningEffort() throws {
+        let request = ModelRequest(system: "s", items: [.user("hi")])
+        #expect(try body(of: try OpenAICompatibleClient(config: .init(apiKey: "k")).buildRequest(request))["reasoning_effort"] == nil)
+        var config = OpenAICompatibleClient.Config(apiKey: "k")
+        config.reasoningEffort = "low"
+        #expect(try body(of: try OpenAICompatibleClient(config: config).buildRequest(request))["reasoning_effort"] as? String == "low")
+    }
+
     @Test("无图走文本模型;无工具不带 tools 字段")
     func textOnlyRequest() throws {
         let client = OpenAICompatibleClient(config: .init(apiKey: "k"))

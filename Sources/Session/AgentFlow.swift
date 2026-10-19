@@ -22,6 +22,8 @@ public final class AgentFlow: SessionMode {
     private let approver: PanelApprover
     /// 执行时刻的前台 bundle id(门控终端规则用;组装层注入)
     private let frontmostBundleID: @Sendable () async -> String?
+    /// 当前焦点的选中文字(非空 → 先试 Edit 快路径)
+    private let selectedText: @Sendable () async -> String
     /// 多步上限(防大脑无限连环;到达即收口播报)
     private let maxSteps: Int
     /// 本轮模型已流式吐出的文字(面板「思考中」形态实时显示)
@@ -38,7 +40,8 @@ public final class AgentFlow: SessionMode {
         gate: any GateKeeping = RuleTableGateKeeper(),
         maxSteps: Int = 5,
         approvalTimeout: Duration = .seconds(30),
-        frontmostBundleID: @escaping @Sendable () async -> String? = { nil }
+        frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
+        selectedText: @escaping @Sendable () async -> String = { "" }
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -50,6 +53,7 @@ public final class AgentFlow: SessionMode {
         self.gate = gate
         self.approver = PanelApprover(status: status, timeout: approvalTimeout)
         self.frontmostBundleID = frontmostBundleID
+        self.selectedText = selectedText
         self.maxSteps = maxSteps
     }
 
@@ -95,6 +99,7 @@ public final class AgentFlow: SessionMode {
         let executor = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID)
         let loop = AgentLoop(model: model, tools: executor, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps)
         do {
+            if try await rewriteSelection(transcript, executor: executor) { return }
             let outcome = try await loop.run(Conversation(items: [.user("用户说:「\(transcript)」")])) { [weak self] event in
                 await self?.present(event)
             }
@@ -114,6 +119,39 @@ public final class AgentFlow: SessionMode {
         }
     }
 
+    // MARK: - Edit 快路径
+
+    /// 有选区时先试改写:改写成功 → type_text 覆盖选区(经门控)并收尾,返回 true;
+    /// 无选区/选区过长/模型判定不是改写 → 返回 false,由调用方进 Agent 循环。
+    private func rewriteSelection(_ transcript: String, executor: GatedExecutor) async throws -> Bool {
+        let selection = await selectedText()
+        guard !selection.isEmpty, selection.count <= SelectionRewrite.maxSelection else { return false }
+        status.show(.thinking(detail: ""))
+        let rewriter = SelectionRewrite(model: model)
+        guard let text = try await rewriter.rewrite(selection: selection, instruction: transcript, onText: { [weak self] partial in
+            await self?.showDraft(partial)
+        }) else {
+            Self.dbg("Edit 快路径:不是改写指令,转交 Agent")
+            return false
+        }
+        try Task.checkCancellation()
+        status.show(.executing(label: "改写选中文字", awaitingApproval: false))
+        let result = try await executor.execute(ToolCall(id: "edit-selection", name: "type_text", args: ["text": text]))
+        if result.ok {
+            sound.playSuccess()
+            status.show(.speaking(text: "✓ 已改写选中文字"))
+        } else {
+            sound.playError()
+            status.show(.error("改写失败:\(result.detail)"))
+        }
+        status.show(.idle)
+        return true
+    }
+
+    private func showDraft(_ text: String) {
+        status.show(.thinking(detail: String(text.suffix(80))))
+    }
+
     // MARK: - 循环事件 → 面板
 
     private func present(_ event: LoopEvent) {
@@ -124,7 +162,7 @@ public final class AgentFlow: SessionMode {
             status.show(.thinking(detail: ""))
         case .textDelta(let text):
             streamedText += text
-            status.show(.thinking(detail: String(streamedText.suffix(80))))
+            showDraft(streamedText)
         case .executing(let step, let call):
             status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
         case .toolFinished(let call, let result):

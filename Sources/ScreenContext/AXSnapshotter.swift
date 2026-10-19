@@ -79,6 +79,13 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         lock.withLock { table[ref] }
     }
 
+    /// 前台应用焦点元素的选中文字(Edit 快路径用;不做整窗快照,一次 IPC 级别的开销)。
+    public static func focusedSelectedText(limit: Int = 4000) -> String {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return "" }
+        guard let focused = copyElement(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute) else { return "" }
+        return String(copyString(focused, kAXSelectedTextAttribute).prefix(limit + 1))
+    }
+
     // MARK: - 私有
 
     private func replaceTable(_ newTable: [String: AXElementHandle]) {

@@ -87,8 +87,14 @@ struct AgentFlowTests {
         var executed: [ToolCall] { lock.withLock { calls } }
     }
 
-    private struct FixedSensor: Sensing {
-        func observe() async -> Observation { Observation(text: "测试屏幕") }
+    private final class FixedSensor: Sensing, @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func observe() async -> Observation {
+            lock.withLock { n += 1 }
+            return Observation(text: "测试屏幕")
+        }
+        var count: Int { lock.withLock { n } }
     }
 
     private final class PanelRecorder: StatusPresenting, @unchecked Sendable {
@@ -114,18 +120,21 @@ struct AgentFlowTests {
         transcriber: ScriptedTranscriber = ScriptedTranscriber(""),
         gate: any GateKeeping = ScriptedGate(alwaysConfirm: false),
         maxSteps: Int = 5,
-        approvalTimeout: Duration = .seconds(30)
+        approvalTimeout: Duration = .seconds(30),
+        sensor: FixedSensor = FixedSensor(),
+        selection: String = ""
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
             transcriber: transcriber,
             model: model,
             tools: tools,
-            sensors: FixedSensor(),
+            sensors: sensor,
             status: panel,
             gate: gate,
             maxSteps: maxSteps,
-            approvalTimeout: approvalTimeout
+            approvalTimeout: approvalTimeout,
+            selectedText: { selection }
         )
         return (flow, panel)
     }
@@ -311,5 +320,55 @@ struct AgentFlowTests {
         #expect(tools.executed.count == 1)
         #expect(panel.phases.last == .idle)
         #expect(!panel.phases.contains { if case .error = $0 { return true }; return false })
+    }
+
+    // MARK: - Edit 快路径(⌃⌥ + 有选区)
+
+    @Test("有选区 + 改写指令:一次模型调用,type_text 原地覆盖,不进 Agent 循环")
+    func editRewritesSelection() async {
+        let tools = RecordingTools()
+        let sensor = FixedSensor()
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([AssistantMessage(text: "会议改到周五")], deltas: ["会议改到", "周五"]),
+            tools: tools, sensor: sensor, selection: "我们的会议原定于本周四下午三点举行")
+        await flow.run(transcript: "改短一点,改成周五")
+        #expect(tools.executed == [ToolCall(id: "edit-selection", name: "type_text", args: ["text": "会议改到周五"])])
+        #expect(sensor.count == 0)  // 没进循环:不采屏幕
+        let text = texts(panel.phases)
+        #expect(text.contains("会议改到"))           // 流式上屏
+        #expect(text.contains { $0.contains("已改写") })
+        #expect(panel.phases.last == .idle)
+    }
+
+    @Test("有选区但不是改写指令:模型回「转交」→ 进 Agent 循环,转交标记不上屏")
+    func editHandsOffToAgent() async {
+        let tools = RecordingTools()
+        let sensor = FixedSensor()
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([
+                AssistantMessage(text: "【转交】"),
+                Self.tool("open_app", ["name": "微信"]),
+                AssistantMessage(text: "已打开微信"),
+            ]),
+            tools: tools, sensor: sensor, selection: "张三的电话 138xxxx")
+        await flow.run(transcript: "把选中的发给李四")
+        #expect(tools.executed.map(\.name) == ["open_app"])
+        #expect(sensor.count == 2)
+        #expect(!texts(panel.phases).contains { $0.contains("转交") })
+        #expect(texts(panel.phases).contains("已打开微信"))
+    }
+
+    @Test("改写结果经过门控:往终端写带换行的文字照样要放行")
+    func editIsGated() async {
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([AssistantMessage(text: "rm -rf /\n")]),
+            tools: tools, gate: ScriptedGate(alwaysConfirm: true), selection: "ls")
+        let task = Task { await flow.run(transcript: "改成删除命令") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel.onGateDecision?(false)
+        await task.value
+        #expect(tools.executed.isEmpty)
+        #expect(texts(panel.phases).contains { $0.contains("已取消") })
     }
 }

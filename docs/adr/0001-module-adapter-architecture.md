@@ -1,6 +1,7 @@
 # ADR-0001:模块化适配器架构(架构铁律)
 
 - 状态:已接受(2026-10-16,决策图铺图会话用户拍板)
+- 部分被 ADR-0011 修订:跨能力的核心类型(ToolCall/Conversation/LanguageModel 等)定义在 AgentCore,不再「产出方定义」
 - 关联票:地图 Notes「架构铁律」;CONTEXT.md 词条「适配器(能力模块)」
 
 ## 背景

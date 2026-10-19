@@ -1,6 +1,7 @@
 # ADR-0010:工具协议 = provider 原生 tool-use,v1 九个本地工具,不引 MCP
 
 - 状态:已接受(2026-10-16,票 05)
+- 部分被 ADR-0011 取代:工具清单收敛为 click/type_text/press_key/scroll/open_app/run_shortcut + look,元素按 ref 定位
 - 关联:spike `spikes/agent-loop/`(ToolSchema/AgentTool/ToolRegistry 已落地);ADR-0004
 
 ## 背景

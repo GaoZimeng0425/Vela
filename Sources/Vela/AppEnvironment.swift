@@ -92,7 +92,9 @@ final class AppEnvironment: ObservableObject {
         let brainModel: any LanguageModel
         let visionModel: any LanguageModel
         if let key = APIKeys.resolveZAI() {
-            brainModel = OpenAICompatibleClient(config: .init(apiKey: key))
+            var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
+            brainConfig.reasoningEffort = "low"  // glm-5.x 不能关思考,只能调低;单步 GUI 决策够用(ADR-0011)
+            brainModel = OpenAICompatibleClient(config: brainConfig)
             var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
             visionConfig.model = "glm-5.3-flash"
             visionConfig.visionModel = nil
@@ -115,7 +117,8 @@ final class AppEnvironment: ObservableObject {
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
-            frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
+            frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } },
+            selectedText: { AXSnapshotter.focusedSelectedText() }  // ⌃⌥ + 有选区 → Edit 快路径
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         coordinator.onMissedUtterance = { [presenter, sound] in

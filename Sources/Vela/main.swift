@@ -3,6 +3,9 @@ import HotkeyCenter
 import Permissions
 import Transcriber
 import Session
+import AgentCore
+import Tools
+import Brain
 import ScreenContext
 
 @main
@@ -31,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--selftest") {
-            runSelftest()
+            if CommandLine.arguments.contains("llm") { runLLMSelftest() } else { runSelftest() }
             return
         }
         routeHotkeys()
@@ -97,6 +100,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("== selftest 完成 ==")
             NSApp.terminate(nil)
         }
+    }
+}
+
+// MARK: - `--selftest llm`:真端点冒烟(只发合成数据:不读屏、不执行任何动作)
+
+extension AppDelegate {
+    @MainActor
+    fileprivate func runLLMSelftest() {
+        Task {
+            print("== Vela LLM selftest(合成数据)==")
+            guard let key = APIKeys.resolveZAI() else {
+                print("llm: 未配置 ZAI_API_KEY")
+                NSApp.terminate(nil)
+                return
+            }
+            await Self.probeBrain(key: key, effort: "low")
+            await Self.probeVision(key: key)
+            print("== LLM selftest 完成 ==")
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// 文本模型 + 工具目录:验证流式文本增量与 tool_stream 分片拼接。
+    private static func probeBrain(key: String, effort: String?) async {
+        var config = OpenAICompatibleClient.Config(apiKey: key)
+        config.reasoningEffort = effort
+        let brain = OpenAICompatibleClient(config: config)
+        let request = ModelRequest(
+            system: "你是 macOS 语音助手的大脑,通过调用工具完成任务。每轮只调用一个工具。",
+            items: [
+                .user("用户说:「在搜索框里输入 hello」"),
+                .observation(Observation(text: "【屏幕观察】应用:Safari\n可操作元素:\n[e1] textfield「搜索」 @(400,60)\n[e2] button「前往」 @(700,60)")),
+            ],
+            tools: ToolRegistry().specs)
+        let started = ContinuousClock.now
+        var firstDelta: Duration?
+        do {
+            for try await event in brain.stream(request) {
+                switch event {
+                case .textDelta:
+                    if firstDelta == nil { firstDelta = ContinuousClock.now - started }
+                case .done(let message):
+                    print("brain(effort=\(effort ?? "默认")): 总耗时 \(ContinuousClock.now - started),首字 \(firstDelta.map { "\($0)" } ?? "无文本")")
+                    print("brain: text=「\(message.text)」")
+                    for call in message.calls { print("brain: call \(call.name) id=\(call.id) args=\(call.arguments.encoded())") }
+                }
+            }
+        } catch {
+            print("brain: 失败 \(error)")
+        }
+    }
+
+    /// 视觉模型(look 通道):白底 800×600,红方块中心 (300,200),问坐标。
+    private static func probeVision(key: String) async {
+        var config = OpenAICompatibleClient.Config(apiKey: key)
+        config.model = "glm-5.3-flash"
+        config.visionModel = nil
+        let look = LookTool(vision: OpenAICompatibleClient(config: config), screenshot: { Self.syntheticJPEG() })
+        let started = ContinuousClock.now
+        let result = await look.execute(ToolCall(name: "look", args: ["question": "红色方块的中心坐标是多少?"]))
+        print("vision: 耗时 \(ContinuousClock.now - started) 期望≈(300,200) → \(result)")
+    }
+
+    private static func syntheticJPEG() -> Data? {
+        let width = 800, height = 600
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(CGColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1))
+        // CG 原点在左下:顶部坐标 y=200 → 底部坐标 600-200
+        ctx.fill(CGRect(x: 300 - 40, y: Double(height) - 200 - 40, width: 80, height: 80))
+        guard let image = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8])
     }
 }
 

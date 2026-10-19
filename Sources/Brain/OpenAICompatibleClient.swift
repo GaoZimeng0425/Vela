@@ -25,6 +25,9 @@ public struct OpenAICompatibleClient: LanguageModel {
         public var maxTokens: Int = 2048
         /// GLM 特有:不开则流式下工具调用整段缓冲后一次下发;非 GLM 端点须关(未知字段会被拒)
         public var toolStream: Bool = true
+        /// 思考强度 "low" | "high" | "max"(nil = 不传,用端点默认)。
+        /// glm-5.x 始终思考、不能关(实测 HTTP 400 code 1210),只能调强度;语音 Agent 单步 GUI 决策用 low
+        public var reasoningEffort: String? = nil
 
         public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
             self.apiKey = apiKey
@@ -134,6 +137,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             body["tools"] = Self.toolsArray(request.tools)
             if config.toolStream { body["tool_stream"] = true }
         }
+        if let effort = config.reasoningEffort { body["reasoning_effort"] = effort }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest
     }
