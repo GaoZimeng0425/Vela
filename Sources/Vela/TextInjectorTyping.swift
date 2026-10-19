@@ -1,4 +1,5 @@
 import Foundation
+import AgentCore
 import TextInjector
 import Tools
 
@@ -7,7 +8,7 @@ import Tools
 struct TextInjectorTyping: TextTyping {
     let injector: any TextInjecting
 
-    func type(_ text: String) async -> Tools.ToolResult {
+    func type(_ text: String) async -> ToolResult {
         injector.captureTarget()
         let outcome = await injector.inject(text)
         switch outcome {

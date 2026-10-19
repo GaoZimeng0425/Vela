@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import AgentCore
 import ScreenContext
 
 // MARK: - AX 语义定位双工具(评审④:AX 优先,坐标点击降兜底)
@@ -30,7 +31,6 @@ public struct RealAXElementOperator: AXElementOperating {
 /// find_elements:列出前台窗口可交互元素(大脑先看有什么,再点)。
 public struct FindElementsTool: AgentTool {
     public let name = "find_elements"
-    public let risk = ToolRisk.safe
     public let description = "在前台窗口按条件找界面元素(按钮/输入框/链接等),返回元素清单(角色「名称」坐标)——点击前先用来定位"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "role", description: "元素角色,如 button/textfield/link/checkbox(可省)", required: false),
@@ -44,10 +44,10 @@ public struct FindElementsTool: AgentTool {
         self.axOperator = axOperator
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        let role = nonEmpty(action.args["role"])
-        let name = nonEmpty(action.args["name"])
-        let value = nonEmpty(action.args["value"])
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        let role = nonEmpty(call.string("role"))
+        let name = nonEmpty(call.string("name"))
+        let value = nonEmpty(call.string("value"))
         guard role != nil || name != nil || value != nil else {
             return .failure("find_elements 至少给一个条件(role/name/value)")
         }
@@ -65,7 +65,6 @@ public struct FindElementsTool: AgentTool {
 /// click_element:语义点击(AXPress/聚焦;比坐标点击稳)。
 public struct ClickElementTool: AgentTool {
     public let name = "click_element"
-    public let risk = ToolRisk.safe
     public let description = "按语义点击界面元素(优先用这个,比坐标稳):匹配前台窗口的按钮/输入框/链接并点击或聚焦"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "元素名称/文字,如 搜索/登录/发送(推荐)", required: false),
@@ -79,10 +78,10 @@ public struct ClickElementTool: AgentTool {
         self.axOperator = axOperator
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        let role = nonEmpty(action.args["role"])
-        let name = nonEmpty(action.args["name"])
-        let value = nonEmpty(action.args["value"])
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        let role = nonEmpty(call.string("role"))
+        let name = nonEmpty(call.string("name"))
+        let value = nonEmpty(call.string("value"))
         guard role != nil || name != nil || value != nil else {
             return .failure("click_element 至少给一个条件(name 或 role)")
         }

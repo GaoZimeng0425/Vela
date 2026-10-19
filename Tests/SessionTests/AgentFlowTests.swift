@@ -1,15 +1,13 @@
 import Foundation
 import Testing
+import AgentCore
 @testable import Session
-@testable import Brain
-@testable import Tools
-@testable import GateKeeper
-import ScreenContext
 import Transcriber
 import StatusSurface
 import Speaker
 
-/// AgentFlow 编排:假大脑/假工具/假面板断言状态机(不打网、不占麦)。
+/// AgentFlow 编排:假模型/假工具/假面板断言面板状态序列(不打网、不占麦)。
+/// 循环细节(回喂/压缩/多调用)由 AgentCoreTests 覆盖,这里只测会话层的输入输出。
 @MainActor
 @Suite("AgentFlow")
 struct AgentFlowTests {
@@ -22,52 +20,39 @@ struct AgentFlowTests {
         func endAndFinalize() async throws -> String { finalText }
     }
 
-    private struct ScriptedBrain: Thinking {
-        let decision: AgentDecision?
-        let error: Error?
-        func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision {
-            if let error { throw error }
-            // 多步语义:首轮出剧本决策;工具结果回喂后收口
-            if turns.isEmpty { return decision ?? .talk("默认") }
-            return .talk("完成")
-        }
-    }
-
-    /// 按剧本逐轮出决策的多步假大脑(最后一轮永远收口)
-    private final class SequencedBrain: Thinking, @unchecked Sendable {
+    /// 按剧本逐轮回复的假模型(剧本耗尽后重复最后一条)。
+    private final class ScriptedModel: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()
-        private var steps: [AgentDecision]
-        private var seenTurnsCounts: [Int] = []
-        init(steps: [AgentDecision]) { self.steps = steps }
-        func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision {
-            lock.withLock {
-                seenTurnsCounts.append(turns.count)
-                if steps.count > 1 { return steps.removeFirst() }
-                return steps[0]
+        private var replies: [AssistantMessage]
+        private let error: Error?
+        init(_ replies: [AssistantMessage] = [AssistantMessage(text: "默认")], error: Error? = nil) {
+            self.replies = replies
+            self.error = error
+        }
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            let reply = lock.withLock { replies.count > 1 ? replies.removeFirst() : replies[0] }
+            let error = self.error
+            return AsyncThrowingStream { continuation in
+                if let error { continuation.finish(throwing: error); return }
+                continuation.yield(.done(reply))
+                continuation.finish()
             }
-        }
-        var turnCounts: [Int] { lock.withLock { seenTurnsCounts } }
-    }
-
-    /// 计数上下文采集次数(验证每轮重采)
-    private final class CountingProvider {
-        private let lock = NSLock()
-        private var count = 0
-        var calls: Int { lock.withLock { count } }
-        func next() -> ContextPack {
-            lock.withLock { count += 1 }
-            return ContextPack(frontmostApp: "测试", frontmostBundleID: "com.test.app")
         }
     }
 
     private final class RecordingTools: ToolExecuting, @unchecked Sendable {
-        var actions: [AgentAction] = []
-        let ok: Bool
-        init(ok: Bool = true) { self.ok = ok }
-        func execute(_ action: AgentAction) async -> ToolResult {
-            actions.append(action)
-            return ok ? .success("干完了") : .failure("没干成")
+        private let lock = NSLock()
+        private var calls: [ToolCall] = []
+        let specs: [ToolSpec] = []
+        func execute(_ call: ToolCall) async throws -> ToolResult {
+            lock.withLock { calls.append(call) }
+            return .success("干完了")
         }
+        var executed: [ToolCall] { lock.withLock { calls } }
+    }
+
+    private struct FixedSensor: Sensing {
+        func observe() async -> Observation { Observation(text: "测试屏幕") }
     }
 
     private final class PanelRecorder: StatusPresenting, @unchecked Sendable {
@@ -76,35 +61,39 @@ struct AgentFlowTests {
         func show(_ phase: SessionPhase) { phases.append(phase) }
     }
 
-    /// 恒 confirm / 恒 pass 的假门控
     private struct ScriptedGate: GateKeeping {
         let alwaysConfirm: Bool
-        func verdict(for action: (tool: String, args: [String: String]), frontmostBundleID: String?) -> Verdict {
+        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
             alwaysConfirm ? .confirm(ruleID: "test", reason: "测试拦截") : .pass
         }
     }
 
+    private static func tool(_ name: String, _ args: [String: String]) -> AssistantMessage {
+        AssistantMessage(text: "好的", calls: [ToolCall(id: "c-\(name)", name: name, args: args)])
+    }
+
     private static func makeFlow(
-        transcript: String,
-        brain: any Thinking,
+        model: any LanguageModel,
         tools: RecordingTools,
-        gate: any GateKeeping = ScriptedGate(alwaysConfirm: false)
+        gate: any GateKeeping = ScriptedGate(alwaysConfirm: false),
+        maxSteps: Int = 5,
+        approvalTimeout: Duration = .seconds(30)
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
-            transcriber: ScriptedTranscriber(transcript),
-            brain: brain,
+            transcriber: ScriptedTranscriber(""),
+            model: model,
             tools: tools,
+            sensors: FixedSensor(),
             status: panel,
-            sound: NoopSoundFeedback(),
-            tts: NoopSpeechSynthesizer(),
             gate: gate,
-            contextProvider: { ContextPack(frontmostApp: "测试", frontmostBundleID: "com.test.app", windowTitle: "") }
+            maxSteps: maxSteps,
+            approvalTimeout: approvalTimeout
         )
         return (flow, panel)
     }
 
-    /// phase → 可读文本(thinking/executing/speaking/dictating 的文案;idle/error 保留标签)
+    /// phase → 可读文本(idle/error 保留标签)
     private func texts(_ phases: [SessionPhase]) -> [String] {
         phases.map {
             switch $0 {
@@ -124,43 +113,33 @@ struct AgentFlowTests {
     func toolPath() async {
         let tools = RecordingTools()
         let (flow, panel) = Self.makeFlow(
-            transcript: "打开微信",
-            brain: ScriptedBrain(decision: AgentDecision(say: "好的", tool: "open_app", args: ["name": "微信"]), error: nil),
-            tools: tools
-        )
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"]), AssistantMessage(text: "已打开微信")]),
+            tools: tools)
         await flow.run(transcript: "打开微信")
-        #expect(tools.actions.count == 1)
-        #expect(tools.actions[0].tool == "open_app")
+        #expect(tools.executed.map(\.name) == ["open_app"])
         let text = texts(panel.phases)
         #expect(text.contains("思考中…"))
         #expect(text.contains { $0.contains("open_app") && $0.contains("微信") })
-        #expect(text.contains { $0.contains("好的") || $0.contains("完成") })  // 播报(首步 or 收口)
+        #expect(text.contains("已打开微信"))
         #expect(panel.phases.last == .idle)
     }
 
     @Test("纯对话:不执行任何工具")
     func talkPath() async {
         let tools = RecordingTools()
-        let (flow, panel) = Self.makeFlow(
-            transcript: "今天几号",
-            brain: ScriptedBrain(decision: .talk("十月十七"), error: nil),
-            tools: tools
-        )
+        let (flow, panel) = Self.makeFlow(model: ScriptedModel([AssistantMessage(text: "十月十九")]), tools: tools)
         await flow.run(transcript: "今天几号")
-        #expect(tools.actions.isEmpty)
-        #expect(texts(panel.phases).contains("十月十七"))
+        #expect(tools.executed.isEmpty)
+        #expect(texts(panel.phases).contains("十月十九"))
     }
 
-    @Test("大脑抛错:错误形态 + 收尾")
-    func brainError() async {
+    @Test("模型抛错:错误形态 + 收尾")
+    func modelError() async {
+        struct Boom: Error {}
         let tools = RecordingTools()
-        let (flow, panel) = Self.makeFlow(
-            transcript: "x",
-            brain: ScriptedBrain(decision: nil, error: ThinkingError.noAPIKey),
-            tools: tools
-        )
+        let (flow, panel) = Self.makeFlow(model: ScriptedModel(error: Boom()), tools: tools)
         await flow.run(transcript: "x")
-        #expect(tools.actions.isEmpty)
+        #expect(tools.executed.isEmpty)
         #expect(texts(panel.phases).contains { $0.hasPrefix("ERR:大脑出错") })
         #expect(panel.phases.last == .idle)
     }
@@ -168,78 +147,32 @@ struct AgentFlowTests {
     @Test("空转写:提示没听到,直接收尾")
     func emptyTranscript() async {
         let tools = RecordingTools()
-        let (flow, panel) = Self.makeFlow(
-            transcript: "   ",
-            brain: ScriptedBrain(decision: nil, error: nil),
-            tools: tools
-        )
+        let (flow, panel) = Self.makeFlow(model: ScriptedModel(), tools: tools)
         await flow.run(transcript: "   ")
-        #expect(tools.actions.isEmpty)
+        #expect(tools.executed.isEmpty)
         #expect(texts(panel.phases).contains("(没听到内容)"))
     }
 
-    @Test("多步循环:工具结果回喂,每轮重采上下文,收口播报")
-    func multiStepLoop() async {
-        final class Tools2: ToolExecuting, @unchecked Sendable {
-            private let lock = NSLock()
-            private var executed: [String] = []
-            func execute(_ action: AgentAction) async -> ToolResult {
-                lock.withLock { executed.append(action.tool) }
-                return .success("第\(lock.withLock { executed.count })步完成")
-            }
-            var done: [String] { lock.withLock { executed } }
-        }
-        let brain = SequencedBrain(steps: [
-            AgentDecision(say: "先打开", tool: "open_app", args: ["name": "备忘录"]),
-            AgentDecision(say: "再打字", tool: "type_text", args: ["text": "买咖啡"]),
-            AgentDecision(say: "都办好了", tool: nil),
-        ])
-        let counting = CountingProvider()
-        let panel = PanelRecorder()
-        let tools = Tools2()
-        let flow = AgentFlow(
-            transcriber: ScriptedTranscriber(""),
-            brain: brain,
-            tools: tools,
-            status: panel,
-            sound: NoopSoundFeedback(),
-            tts: NoopSpeechSynthesizer(),
-            contextProvider: { counting.next() }
-        )
+    @Test("多步:依次执行后收口播报")
+    func multiStep() async {
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(model: ScriptedModel([
+            Self.tool("open_app", ["name": "备忘录"]),
+            Self.tool("type_text", ["text": "买咖啡"]),
+            AssistantMessage(text: "都办好了"),
+        ]), tools: tools)
         await flow.run(transcript: "在备忘录记买咖啡")
-        #expect(tools.done == ["open_app", "type_text"])       // 两步都执行了
-        #expect(counting.calls == 3)                            // 每轮重采(3 次问脑)
-        #expect(brain.turnCounts == [0, 2, 4])                  // 历史正确累积(决策+结果各 1 条/步)
-        #expect(texts(panel.phases).contains("都办好了"))       // 收口播报
+        #expect(tools.executed.map(\.name) == ["open_app", "type_text"])
+        #expect(texts(panel.phases).contains("都办好了"))
         #expect(panel.phases.last == .idle)
     }
 
-    @Test("步数上限:大脑一直要工具也只执行 maxSteps 步后强制收口")
+    @Test("步数上限:强制收口,播报带步数")
     func maxStepsCap() async {
-        let brain = SequencedBrain(steps: [AgentDecision(say: "再来", tool: "open_app", args: ["name": "备忘录"])])
-        let counting = CountingProvider()
-        let panel = PanelRecorder()
-        final class CountingTools: ToolExecuting, @unchecked Sendable {
-            private let lock = NSLock()
-            private var n = 0
-            func execute(_ action: AgentAction) async -> ToolResult {
-                lock.withLock { n += 1 }
-                return .success("ok")
-            }
-            var count: Int { lock.withLock { n } }
-        }
-        let tools = CountingTools()
-        let flow = AgentFlow(
-            transcriber: ScriptedTranscriber(""),
-            brain: brain,
-            tools: tools,
-            status: panel,
-            maxSteps: 3,
-            contextProvider: { counting.next() }
-        )
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(model: ScriptedModel([Self.tool("open_app", ["name": "备忘录"])]), tools: tools, maxSteps: 3)
         await flow.run(transcript: "无限连环")
-        #expect(tools.count == 3)                               // 被上限截停
-        #expect(counting.calls == 3)
+        #expect(tools.executed.count == 3)
         #expect(texts(panel.phases).contains { $0.contains("已执行 3 步") })
     }
 
@@ -247,18 +180,14 @@ struct AgentFlowTests {
     func gateApprove() async {
         let tools = RecordingTools()
         let (flow, panel) = Self.makeFlow(
-            transcript: "回车",
-            brain: ScriptedBrain(decision: AgentDecision(say: "好", tool: "press_key", args: ["key": "enter"]), error: nil),
-            tools: tools,
-            gate: ScriptedGate(alwaysConfirm: true)
-        )
+            model: ScriptedModel([Self.tool("press_key", ["key": "enter"]), AssistantMessage(text: "按了")]),
+            tools: tools, gate: ScriptedGate(alwaysConfirm: true))
         let task = Task { await flow.run(transcript: "回车") }
-        // 等 executing(awaitingApproval) 挂上,再模拟用户点「放行」
         try? await Task.sleep(for: .milliseconds(150))
         #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
         panel.onGateDecision?(true)
         await task.value
-        #expect(tools.actions.count == 1)  // 放行后真的执行了
+        #expect(tools.executed.count == 1)
         #expect(panel.phases.last == .idle)
     }
 
@@ -266,22 +195,24 @@ struct AgentFlowTests {
     func gateDeny() async {
         let tools = RecordingTools()
         let (flow, panel) = Self.makeFlow(
-            transcript: "退出它",
-            brain: ScriptedBrain(decision: AgentDecision(say: "好", tool: "press_key", args: ["key": "cmd+q"]), error: nil),
-            tools: tools,
-            gate: ScriptedGate(alwaysConfirm: true)
-        )
+            model: ScriptedModel([Self.tool("press_key", ["key": "cmd+q"])]),
+            tools: tools, gate: ScriptedGate(alwaysConfirm: true))
         let task = Task { await flow.run(transcript: "退出它") }
         try? await Task.sleep(for: .milliseconds(150))
         panel.onGateDecision?(false)
         await task.value
-        #expect(tools.actions.isEmpty)  // 取消 = 没执行
+        #expect(tools.executed.isEmpty)
         #expect(texts(panel.phases).contains { $0.contains("已取消") })
     }
-}
 
-extension Array {
-    fileprivate func contains(where predicate: (Element) -> Bool) -> Bool {
-        first(where: predicate) != nil
+    @Test("门控超时 = 取消")
+    func gateTimeout() async {
+        let tools = RecordingTools()
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("press_key", ["key": "cmd+q"])]),
+            tools: tools, gate: ScriptedGate(alwaysConfirm: true), approvalTimeout: .milliseconds(50))
+        await flow.run(transcript: "退出它")
+        #expect(tools.executed.isEmpty)
+        #expect(texts(panel.phases).contains { $0.contains("已取消") })
     }
 }

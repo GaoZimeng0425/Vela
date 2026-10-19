@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import AgentCore
 
 // MARK: - 输入合成抽象(注入点:单测记参数不发事件)
 

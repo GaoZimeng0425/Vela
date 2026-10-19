@@ -11,8 +11,8 @@ import UsageStats
 import ShortcutsBridge
 import Brain
 import Tools
-import GateKeeper
 import ScreenContext
+import AgentCore
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -91,24 +91,17 @@ final class AppEnvironment: ObservableObject {
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
         )
-        // Agent 大脑(ADR-0004 直连 GLM):无 key 时装一个"开机即报错"的占位,
+        // Agent 大脑(ADR-0004 直连 GLM):无 key 时装一个"一用就报错"的占位,
         // 决策时面板会给出配置指引,而不是静默不可用
-        let brain: any Thinking
-        if let key = GLMThinking.resolveAPIKey() {
-            let specs = toolRegistry.descriptors.map {
-                ToolSpec(name: $0.name, description: $0.description, parameters:
-                    $0.parameters.map { ToolSpec.Parameter(type: $0.type, name: $0.name, description: $0.description, required: $0.required) })
-            }
-            brain = GLMThinking(config: .init(apiKey: key), tools: specs)
-        } else {
-            brain = MissingKeyThinking()
-        }
+        let model: any LanguageModel = APIKeys.resolveZAI()
+            .map { OpenAICompatibleClient(config: .init(apiKey: $0)) } ?? UnconfiguredModel()
         self.agent = AgentFlow(
-            transcriber: transcriber, brain: brain, tools: toolRegistry,
+            transcriber: transcriber, model: model, tools: toolRegistry,
+            sensors: ContextPackSensor { await contextCapturer.capture() },
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
-            contextProvider: { await contextCapturer.capture() }
+            frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
         )
         self.sound = sound
         self.stats = stats
@@ -117,13 +110,6 @@ final class AppEnvironment: ObservableObject {
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住 fn 才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
     }
-
-/// 无 API key 的大脑占位:一用就报可读错误(不静默)。
-private struct MissingKeyThinking: Thinking {
-    func decide(transcript: String, turns: [AgentTurn], context: ContextPack) async throws -> AgentDecision {
-        throw ThinkingError.noAPIKey
-    }
-}
 
     // MARK: - 快捷指令
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import AgentCore
 import ScreenContext
 
 // MARK: - 九工具各自实现(ADR-0010)
@@ -7,7 +8,6 @@ import ScreenContext
 /// open_app:按名字(英文名/中文名/mdfind 兜底)打开应用。
 public struct OpenAppTool: AgentTool {
     public let name = "open_app"
-    public let risk = ToolRisk.safe
     public let description = "打开 macOS 应用(支持中文名/英文名)"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "应用名,如 微信/Safari/备忘录"),
@@ -15,8 +15,8 @@ public struct OpenAppTool: AgentTool {
 
     public init() {}
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let name = action.args["name"]?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let name = call.string("name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return .failure("open_app 缺少应用名")
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
@@ -125,7 +125,6 @@ public struct OpenAppTool: AgentTool {
 /// type_text:向当前焦点输入文字(注入器经协议注入,默认键盘兜底)。
 public struct TypeTextTool: AgentTool {
     public let name = "type_text"
-    public let risk = ToolRisk.safe
     public let description = "向当前焦点的输入框打字(插入文字)"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "text", description: "要输入的完整文字"),
@@ -137,8 +136,8 @@ public struct TypeTextTool: AgentTool {
         self.typing = typing
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let text = action.args["text"], !text.isEmpty else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let text = call.string("text"), !text.isEmpty else {
             return .failure("type_text 缺少文字")
         }
         guard text.count <= 3000 else { return .failure("文字太长(\(text.count) 字,上限 3000)") }
@@ -149,7 +148,6 @@ public struct TypeTextTool: AgentTool {
 /// press_key:按组合键(门控规则表盯 enter/⌘Q,见 GateKeeper)。
 public struct PressKeyTool: AgentTool {
     public let name = "press_key"
-    public let risk = ToolRisk.safe  // 规则表负责高危组合;静态兜底保持直通(ADR-0009)
     public let description = "按组合键/热键(修饰键+主键)"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "key", description: "键名,如 enter/esc/tab/delete/space/a-z/0-9/f1-f5 或组合 cmd+c、cmd+q、ctrl+shift+tab"),
@@ -161,8 +159,8 @@ public struct PressKeyTool: AgentTool {
         self.poster = poster
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let key = action.args["key"]?.trimmingCharacters(in: .whitespaces), !key.isEmpty else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let key = call.string("key")?.trimmingCharacters(in: .whitespaces), !key.isEmpty else {
             return .failure("press_key 缺少键名")
         }
         guard KeyChord.parse(key) != nil else {
@@ -177,7 +175,6 @@ public struct PressKeyTool: AgentTool {
 /// click:全局坐标点击(坐标来自大脑看截图;主屏左上为原点)。
 public struct ClickTool: AgentTool {
     public let name = "click"
-    public let risk = ToolRisk.safe
     public let description = "按坐标点击(兜底通道;优先用 click_element 语义定位)。主屏左上为 0,0,截图像素坐标即屏幕点坐标"
     public let parameters: [ToolParam] = [
         ToolParam(type: "number", name: "x", description: "横坐标(点)"),
@@ -191,11 +188,11 @@ public struct ClickTool: AgentTool {
         self.poster = poster
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let x = Double(action.args["x"] ?? ""), let y = Double(action.args["y"] ?? "") else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let x = call.number("x"), let y = call.number("y") else {
             return .failure("click 缺少合法坐标(需要数字 x/y)")
         }
-        let button = action.args["button"] ?? "left"
+        let button = call.string("button") ?? "left"
         guard button == "left" || button == "right" else { return .failure("button 只能 left/right") }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
         let ok = await poster.click(x: x, y: y, button: button, clickCount: 1)
@@ -206,7 +203,6 @@ public struct ClickTool: AgentTool {
 /// move_mouse:移动光标。
 public struct MoveMouseTool: AgentTool {
     public let name = "move_mouse"
-    public let risk = ToolRisk.safe
     public let description = "移动鼠标到屏幕坐标"
     public let parameters: [ToolParam] = [
         ToolParam(type: "number", name: "x", description: "横坐标(点)"),
@@ -219,8 +215,8 @@ public struct MoveMouseTool: AgentTool {
         self.poster = poster
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let x = Double(action.args["x"] ?? ""), let y = Double(action.args["y"] ?? "") else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let x = call.number("x"), let y = call.number("y") else {
             return .failure("move_mouse 缺少合法坐标")
         }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
@@ -232,7 +228,6 @@ public struct MoveMouseTool: AgentTool {
 /// scroll:竖向滚动。
 public struct ScrollTool: AgentTool {
     public let name = "scroll"
-    public let risk = ToolRisk.safe
     public let description = "在当前光标处滚动"
     public let parameters: [ToolParam] = [
         ToolParam(type: "number", name: "dy", description: "行数,正=向上滚,负=向下滚"),
@@ -244,8 +239,8 @@ public struct ScrollTool: AgentTool {
         self.poster = poster
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let dy = Double(action.args["dy"] ?? ""), abs(dy) <= 60 else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let dy = call.number("dy"), abs(dy) <= 60 else {
             return .failure("scroll 需要 dy 行数(±60 以内)")
         }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
@@ -257,7 +252,6 @@ public struct ScrollTool: AgentTool {
 /// select_all:⌘A 全选(编辑意图的第一步)。
 public struct SelectAllTool: AgentTool {
     public let name = "select_all"
-    public let risk = ToolRisk.safe
     public let description = "全选当前输入框内容(⌘A)"
     public let parameters: [ToolParam] = []
 
@@ -267,7 +261,7 @@ public struct SelectAllTool: AgentTool {
         self.poster = poster
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
+    public func execute(_ call: ToolCall) async -> ToolResult {
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
         let ok = await poster.pressKeyChord("cmd+a")
         return ok ? .success("已全选") : .failure("全选失败")
@@ -277,7 +271,6 @@ public struct SelectAllTool: AgentTool {
 /// delete_selection:删除选中内容(选择即显式意图,直通——ADR-0009)。
 public struct DeleteSelectionTool: AgentTool {
     public let name = "delete_selection"
-    public let risk = ToolRisk.safe
     public let description = "删除当前选中的内容"
     public let parameters: [ToolParam] = []
 
@@ -287,7 +280,7 @@ public struct DeleteSelectionTool: AgentTool {
         self.poster = poster
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
+    public func execute(_ call: ToolCall) async -> ToolResult {
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
         let ok = await poster.pressKeyChord("delete")
         return ok ? .success("已删除选中内容") : .failure("删除失败")
@@ -297,13 +290,12 @@ public struct DeleteSelectionTool: AgentTool {
 /// read_window_text:读前台窗口可见文本(AX,预算截断 ≤2K,回喂大脑)。
 public struct ReadWindowTextTool: AgentTool {
     public let name = "read_window_text"
-    public let risk = ToolRisk.safe
     public let description = "读当前前台窗口的可见文本(约 2000 字内),用于了解窗口内容再决策"
     public let parameters: [ToolParam] = []
 
     public init() {}
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
+    public func execute(_ call: ToolCall) async -> ToolResult {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
             return .failure("读不到前台应用")
         }

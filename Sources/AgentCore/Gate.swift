@@ -1,0 +1,101 @@
+import Foundation
+
+// MARK: - 规则表(ADR-0008:默认直通,前置规则表触发 confirm)
+
+/// 门控裁决。
+public enum Verdict: Sendable, Equatable {
+    case pass
+    /// 需要用户放行(reason 面板展示;ruleID 供会话内同类放行记忆)
+    case confirm(ruleID: String, reason: String)
+}
+
+/// 门控判定(纯函数,可单测)。
+public protocol GateKeeping: Sendable {
+    func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict
+}
+
+/// v1 规则表:终端回车 / 任意 ⌘Q / run_shortcut。
+public struct RuleTableGateKeeper: GateKeeping {
+    /// 终端类 bundle id(集成终端的编辑器也算)。
+    public static let terminalBundleIDs: Set<String> = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "com.todeskg.iterm2",
+        "dev.warp.Warp-Stable",
+        "dev.zap.Zap",
+        "net.kovidgoyal.kitty",
+        "io.alacritty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+        "com.microsoft.VSCode",
+    ]
+
+    public init() {}
+
+    public func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
+        let key = call.string("key")?.lowercased().replacingOccurrences(of: " ", with: "")
+        // 规则 1:终端上的回车(替用户执行命令)
+        if call.name == "press_key", key == "enter" || key == "return",
+           let bundle = frontmostBundleID, Self.terminalBundleIDs.contains(bundle) {
+            return .confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
+        }
+        // 规则 2:任意 ⌘Q(退出应用动静太大)
+        if call.name == "press_key", key == "cmd+q" {
+            return .confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
+        }
+        // 规则 3:快捷指令可含「运行 Shell 脚本」,能力等价执行命令
+        if call.name == "run_shortcut" {
+            let name = call.string("name") ?? "?"
+            return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
+        }
+        return .pass
+    }
+}
+
+// MARK: - 放行与中间件
+
+/// 向用户请求放行(面板按钮实现;false = 拒绝/超时/取消)。
+public protocol Approving: Sendable {
+    func approve(reason: String) async -> Bool
+}
+
+/// 用户拒绝放行:中止整个任务(不是普通工具失败)。
+public struct GateDenied: Error, Sendable, Equatable {
+    public let reason: String
+    public init(reason: String) { self.reason = reason }
+}
+
+/// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
+/// 一个实例 = 一个会话:同规则放行一次后本会话自动放行,新会话新建实例即重置。
+public actor GatedExecutor: ToolExecuting {
+    public nonisolated let specs: [ToolSpec]
+    private let inner: any ToolExecuting
+    private let gate: any GateKeeping
+    private let approver: any Approving
+    private let frontmostBundleID: @Sendable () async -> String?
+    private var grantedRuleIDs: Set<String> = []
+
+    public init(
+        inner: any ToolExecuting,
+        gate: any GateKeeping,
+        approver: any Approving,
+        frontmostBundleID: @escaping @Sendable () async -> String?
+    ) {
+        self.specs = inner.specs
+        self.inner = inner
+        self.gate = gate
+        self.approver = approver
+        self.frontmostBundleID = frontmostBundleID
+    }
+
+    public func execute(_ call: ToolCall) async throws -> ToolResult {
+        let verdict = gate.verdict(for: call, frontmostBundleID: await frontmostBundleID())
+        if case .confirm(let ruleID, let reason) = verdict, !grantedRuleIDs.contains(ruleID) {
+            let approved = await approver.approve(reason: reason)
+            try Task.checkCancellation()
+            guard approved else { throw GateDenied(reason: reason) }
+            grantedRuleIDs.insert(ruleID)
+        }
+        return try await inner.execute(call)
+    }
+}

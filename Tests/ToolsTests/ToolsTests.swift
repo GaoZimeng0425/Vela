@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import ScreenContext
 import ShortcutsBridge
+import AgentCore
 @testable import Tools
 
 /// 九工具与注册表:参数校验/分发/解析(输入合成全部注入假发射器,不发真事件)。
@@ -52,11 +53,11 @@ struct ToolsTests {
         #expect(reg.names.contains("run_shortcut"))
         #expect(reg.names.contains("click_element"))
         #expect(reg.names.contains("find_elements"))
-        for d in reg.descriptors {
+        for d in reg.specs {
             #expect(!d.description.isEmpty)
         }
         // 抽查 schema:click 有 x/y 数字参数,button 非必填
-        let click = reg.descriptors.first { $0.name == "click" }!
+        let click = reg.specs.first { $0.name == "click" }!
         #expect(click.parameters.count == 3)
         #expect(click.parameters[0].type == "number")
         #expect(click.parameters.first { $0.name == "button" }?.required == false)
@@ -77,21 +78,21 @@ struct ToolsTests {
         }
         let fake = FakeRunner()
         let tool = RunShortcutTool(runner: fake)
-        let ok = await tool.execute(AgentAction(tool: "run_shortcut", args: ["name": "倒计时", "input": "5"]))
+        let ok = await tool.execute(ToolCall(name: "run_shortcut", args: ["name": "倒计时", "input": "5"]))
         #expect(ok.ok && ok.detail.contains("倒计时"))
         #expect(fake.recorded == ["倒计时|5"])
 
-        let empty = await tool.execute(AgentAction(tool: "run_shortcut", args: [:]))
+        let empty = await tool.execute(ToolCall(name: "run_shortcut", args: [:]))
         #expect(!empty.ok)
 
-        let fail = await tool.execute(AgentAction(tool: "run_shortcut", args: ["name": "不存在"]))
+        let fail = await tool.execute(ToolCall(name: "run_shortcut", args: ["name": "不存在"]))
         #expect(!fail.ok && fail.detail.contains("失败"))
     }
 
     @Test("目录外工具被拒绝")
     func unknownToolRejected() async {
         let log = Recorder()
-        let result = await registry(log: log).execute(AgentAction(tool: "rm_rf", args: [:]))
+        let result = await registry(log: log).execute(ToolCall(name: "rm_rf", args: [:]))
         #expect(!result.ok)
         #expect(result.detail.contains("未知工具"))
     }
@@ -100,13 +101,13 @@ struct ToolsTests {
     func dispatch() async {
         let log = Recorder()
         let reg = registry(log: log)
-        _ = await reg.execute(AgentAction(tool: "type_text", args: ["text": "你好"]))
-        _ = await reg.execute(AgentAction(tool: "press_key", args: ["key": "cmd+a"]))
-        _ = await reg.execute(AgentAction(tool: "click", args: ["x": "100", "y": "200"]))
-        _ = await reg.execute(AgentAction(tool: "move_mouse", args: ["x": "1", "y": "2"]))
-        _ = await reg.execute(AgentAction(tool: "scroll", args: ["dy": "-3"]))
-        _ = await reg.execute(AgentAction(tool: "select_all", args: [:]))
-        _ = await reg.execute(AgentAction(tool: "delete_selection", args: [:]))
+        _ = await reg.execute(ToolCall(name: "type_text", args: ["text": "你好"]))
+        _ = await reg.execute(ToolCall(name: "press_key", args: ["key": "cmd+a"]))
+        _ = await reg.execute(ToolCall(name: "click", args: ["x": "100", "y": "200"]))
+        _ = await reg.execute(ToolCall(name: "move_mouse", args: ["x": "1", "y": "2"]))
+        _ = await reg.execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
+        _ = await reg.execute(ToolCall(name: "select_all", args: [:]))
+        _ = await reg.execute(ToolCall(name: "delete_selection", args: [:]))
         let calls = log.all.joined(separator: " ")
         #expect(calls.contains("type:你好"))
         #expect(calls.contains("key:cmd+a"))
@@ -121,15 +122,15 @@ struct ToolsTests {
     func invalidArgs() async {
         let log = Recorder()
         let reg = registry(log: log)
-        let bad: [AgentAction] = [
-            AgentAction(tool: "type_text", args: [:]),
-            AgentAction(tool: "type_text", args: ["text": ""]),
-            AgentAction(tool: "press_key", args: ["key": "not+a+key"]),
-            AgentAction(tool: "press_key", args: [:]),
-            AgentAction(tool: "click", args: ["x": "abc", "y": "1"]),
-            AgentAction(tool: "click", args: ["x": "1", "y": "2", "button": "middle"]),
-            AgentAction(tool: "scroll", args: ["dy": "999"]),
-            AgentAction(tool: "move_mouse", args: [:]),
+        let bad: [ToolCall] = [
+            ToolCall(name: "type_text", args: [:]),
+            ToolCall(name: "type_text", args: ["text": ""]),
+            ToolCall(name: "press_key", args: ["key": "not+a+key"]),
+            ToolCall(name: "press_key", args: [:]),
+            ToolCall(name: "click", args: ["x": "abc", "y": "1"]),
+            ToolCall(name: "click", args: ["x": "1", "y": "2", "button": "middle"]),
+            ToolCall(name: "scroll", args: ["dy": "999"]),
+            ToolCall(name: "move_mouse", args: [:]),
         ]
         for action in bad {
             let result = await reg.execute(action)
@@ -142,7 +143,7 @@ struct ToolsTests {
     func noPermission() async {
         let log = Recorder()
         let reg = registry(log: log, canPost: false)
-        let result = await reg.execute(AgentAction(tool: "press_key", args: ["key": "enter"]))
+        let result = await reg.execute(ToolCall(name: "press_key", args: ["key": "enter"]))
         #expect(!result.ok)
         #expect(log.isEmpty)
     }
@@ -219,14 +220,14 @@ struct AXElementToolsTests {
     @Test("find_elements:命中清单带序号;无条件拒绝;无命中给指引")
     func findBehavior() async {
         let tool = FindElementsTool(axOperator: FakeAX(elements: [sample]))
-        let ok = await tool.execute(AgentAction(tool: "find_elements", args: ["name": "搜"]))
+        let ok = await tool.execute(ToolCall(name: "find_elements", args: ["name": "搜"]))
         #expect(ok.ok)
         #expect(ok.detail.contains("Button「搜索」"))
 
-        let noCond = await tool.execute(AgentAction(tool: "find_elements", args: [:]))
+        let noCond = await tool.execute(ToolCall(name: "find_elements", args: [:]))
         #expect(!noCond.ok)
 
-        let none = await tool.execute(AgentAction(tool: "find_elements", args: ["name": "不存在"]))
+        let none = await tool.execute(ToolCall(name: "find_elements", args: ["name": "不存在"]))
         #expect(!none.ok && none.detail.contains("没找到"))
     }
 
@@ -235,17 +236,17 @@ struct AXElementToolsTests {
         var activated = FakeAX(elements: [sample])
         activated.activateResult = "已点击 Button「搜索」"
         let ok = await ClickElementTool(axOperator: activated).execute(
-            AgentAction(tool: "click_element", args: ["name": "搜索"]))
+            ToolCall(name: "click_element", args: ["name": "搜索"]))
         #expect(ok.ok)
 
         let notActivatable = FakeAX(elements: [sample])  // activate → nil
         let fallback = await ClickElementTool(axOperator: notActivatable).execute(
-            AgentAction(tool: "click_element", args: ["name": "搜索"]))
+            ToolCall(name: "click_element", args: ["name": "搜索"]))
         #expect(!fallback.ok)
         #expect(fallback.detail.contains("click(100,200)"))  // 给出坐标兜底建议
 
         let noCond = await ClickElementTool(axOperator: notActivatable).execute(
-            AgentAction(tool: "click_element", args: [:]))
+            ToolCall(name: "click_element", args: [:]))
         #expect(!noCond.ok)
     }
 }

@@ -1,11 +1,11 @@
 import Foundation
+import AgentCore
 import ShortcutsBridge
 
 /// run_shortcut:执行 macOS 快捷指令(ADR-0009 默认直通;快捷指令内容不可见,
 /// 由用户自建,信任其本人)。ShortcutsBridge 的 CLI 封装自带超时。
 public struct RunShortcutTool: AgentTool {
     public let name = "run_shortcut"
-    public let risk = ToolRisk.safe
     public let description = "运行一条 macOS 快捷指令(Shortcuts.app 里的)"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "快捷指令名(必须精确)"),
@@ -18,11 +18,11 @@ public struct RunShortcutTool: AgentTool {
         self.runner = runner
     }
 
-    public func execute(_ action: AgentAction) async -> ToolResult {
-        guard let shortcut = action.args["name"]?.trimmingCharacters(in: .whitespaces), !shortcut.isEmpty else {
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let shortcut = call.string("name")?.trimmingCharacters(in: .whitespaces), !shortcut.isEmpty else {
             return .failure("run_shortcut 缺少快捷指令名")
         }
-        let input = action.args["input"]?.isEmpty == true ? nil : action.args["input"]
+        let input = call.string("input")?.isEmpty == true ? nil : call.string("input")
         do {
             let output = try await runner.run(name: shortcut, input: input)
             let brief = output.isEmpty ? "" : ":\(String(output.prefix(80)))"
