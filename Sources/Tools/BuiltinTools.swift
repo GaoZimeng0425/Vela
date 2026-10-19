@@ -178,7 +178,7 @@ public struct PressKeyTool: AgentTool {
 public struct ClickTool: AgentTool {
     public let name = "click"
     public let risk = ToolRisk.safe
-    public let description = "点击屏幕坐标(主屏左上为 0,0;截图像素坐标即屏幕点坐标,可直接用)"
+    public let description = "按坐标点击(兜底通道;优先用 click_element 语义定位)。主屏左上为 0,0,截图像素坐标即屏幕点坐标"
     public let parameters: [ToolParam] = [
         ToolParam(type: "number", name: "x", description: "横坐标(点)"),
         ToolParam(type: "number", name: "y", description: "纵坐标(点)"),

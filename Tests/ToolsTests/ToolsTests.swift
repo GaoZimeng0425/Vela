@@ -1,5 +1,7 @@
+import CoreGraphics
 import Foundation
 import Testing
+import ScreenContext
 import ShortcutsBridge
 @testable import Tools
 
@@ -46,8 +48,10 @@ struct ToolsTests {
     func tenToolsRegistered() {
         let log = Recorder()
         let reg = registry(log: log)
-        #expect(reg.names.count == 10)
+        #expect(reg.names.count == 12)
         #expect(reg.names.contains("run_shortcut"))
+        #expect(reg.names.contains("click_element"))
+        #expect(reg.names.contains("find_elements"))
         for d in reg.descriptors {
             #expect(!d.description.isEmpty)
         }
@@ -188,5 +192,60 @@ struct ToolsTests {
         #expect(OpenAppTool.resolveAppPath(named: "微信", roots: [root])?.hasSuffix("/WeChat.app") == true)
         #expect(OpenAppTool.resolveAppPath(named: "wechat", roots: [root])?.hasSuffix("/WeChat.app") == true)
         #expect(OpenAppTool.resolveAppPath(named: "不存在", roots: [root]) == nil)
+    }
+}
+
+
+/// AX 语义定位双工具:假后端覆盖参数校验与兜底指引。
+@Suite("AXElementTools")
+struct AXElementToolsTests {
+    private struct FakeAX: AXElementOperating {
+        var elements: [AXElementQuery.ElementInfo] = []
+        var activateResult: String?
+
+        func find(role: String?, name: String?, value: String?) async -> [AXElementQuery.ElementInfo] {
+            elements.filter { AXElementQuery.matches($0, filter: .init(role: role, name: name, value: value)) }
+        }
+
+        func activate(role: String?, name: String?, value: String?) async -> String? {
+            activateResult
+        }
+    }
+
+    private let sample = AXElementQuery.ElementInfo(
+        role: "AXButton", title: "搜索", value: "",
+        center: CGPoint(x: 100, y: 200), frameText: "90,190 20x20")
+
+    @Test("find_elements:命中清单带序号;无条件拒绝;无命中给指引")
+    func findBehavior() async {
+        let tool = FindElementsTool(axOperator: FakeAX(elements: [sample]))
+        let ok = await tool.execute(AgentAction(tool: "find_elements", args: ["name": "搜"]))
+        #expect(ok.ok)
+        #expect(ok.detail.contains("Button「搜索」"))
+
+        let noCond = await tool.execute(AgentAction(tool: "find_elements", args: [:]))
+        #expect(!noCond.ok)
+
+        let none = await tool.execute(AgentAction(tool: "find_elements", args: ["name": "不存在"]))
+        #expect(!none.ok && none.detail.contains("没找到"))
+    }
+
+    @Test("click_element:激活成功;激活失败但有坐标兜底指引;无条件拒绝")
+    func clickBehavior() async {
+        var activated = FakeAX(elements: [sample])
+        activated.activateResult = "已点击 Button「搜索」"
+        let ok = await ClickElementTool(axOperator: activated).execute(
+            AgentAction(tool: "click_element", args: ["name": "搜索"]))
+        #expect(ok.ok)
+
+        let notActivatable = FakeAX(elements: [sample])  // activate → nil
+        let fallback = await ClickElementTool(axOperator: notActivatable).execute(
+            AgentAction(tool: "click_element", args: ["name": "搜索"]))
+        #expect(!fallback.ok)
+        #expect(fallback.detail.contains("click(100,200)"))  // 给出坐标兜底建议
+
+        let noCond = await ClickElementTool(axOperator: notActivatable).execute(
+            AgentAction(tool: "click_element", args: [:]))
+        #expect(!noCond.ok)
     }
 }

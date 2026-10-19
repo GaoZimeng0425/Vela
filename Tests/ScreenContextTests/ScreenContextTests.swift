@@ -27,3 +27,39 @@ struct ScreenContextTests {
         #expect(captured == pack)
     }
 }
+
+/// AX 元素查询纯逻辑:role 互认/过滤匹配/人读描述。
+@Suite("AXElementQuery")
+struct AXElementQueryTests {
+    private func info(role: String, title: String = "", value: String = "", x: Double = 0, y: Double = 0) -> AXElementQuery.ElementInfo {
+        AXElementQuery.ElementInfo(role: role, title: title, value: value,
+                                   center: CGPoint(x: x, y: y), frameText: "")
+    }
+
+    @Test("role 匹配:短名/全名/大小写互认")
+    func roleMatching() {
+        #expect(AXElementQuery.roleMatches(actual: "AXButton", wanted: "button"))
+        #expect(AXElementQuery.roleMatches(actual: "AXButton", wanted: "AXButton"))
+        #expect(AXElementQuery.roleMatches(actual: "axtextfield", wanted: "TextField"))
+        #expect(!AXElementQuery.roleMatches(actual: "AXButton", wanted: "textfield"))
+    }
+
+    @Test("过滤:name 匹配 title 或 value(contains,大小写不敏感)")
+    func filterMatching() {
+        let btn = info(role: "AXButton", title: "搜索")
+        #expect(AXElementQuery.matches(btn, filter: .init(name: "搜")))
+        #expect(AXElementQuery.matches(btn, filter: .init(role: "button", name: "搜索")))
+        #expect(!AXElementQuery.matches(btn, filter: .init(name: "设置")))
+
+        let field = info(role: "AXTextField", title: "", value: "hello World")
+        #expect(AXElementQuery.matches(field, filter: .init(name: "world")))   // 无 title 落到 value
+        #expect(AXElementQuery.matches(field, filter: .init(value: "hello")))
+        #expect(!AXElementQuery.matches(field, filter: .init(role: "button")))
+    }
+
+    @Test("describe:短角色+名称+坐标")
+    func describing() {
+        let btn = info(role: "AXButton", title: "登录", x: 100.6, y: 50.2)
+        #expect(AXElementQuery.describe(btn) == "Button「登录」(100,50)")
+    }
+}

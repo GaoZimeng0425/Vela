@@ -56,7 +56,7 @@ let package = Package(
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
         .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge"]),
         .testTarget(name: "BrainTests", dependencies: ["Brain", "ScreenContext"]),
-        .testTarget(name: "ToolsTests", dependencies: ["Tools"]),
+        .testTarget(name: "ToolsTests", dependencies: ["Tools", "ScreenContext"]),
         .testTarget(name: "GateKeeperTests", dependencies: ["GateKeeper"]),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext"]),
     ]

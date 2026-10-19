@@ -84,7 +84,7 @@ public struct ToolRegistry: ToolExecuting {
         self.tools = Dictionary(uniqueKeysWithValues: tools.map { ($0.name, $0) })
     }
 
-    /// 全家桶(真机装配入口):九件套 + run_shortcut;打字器/快捷指令可注入(单测给假)。
+    /// 全家桶(真机装配入口):十件套 + AX 语义定位双工具;打字器/快捷指令/AX 后端可注入。
     public init(
         typing: TextTyping = RealKeyboardTyping(),
         poster: EventSynthesizing = CGEventPoster(),
@@ -101,6 +101,8 @@ public struct ToolRegistry: ToolExecuting {
             DeleteSelectionTool(poster: poster),
             ReadWindowTextTool(),
             RunShortcutTool(runner: shortcuts),
+            FindElementsTool(),
+            ClickElementTool(),
         ]
         self.init(tools: all)
     }
