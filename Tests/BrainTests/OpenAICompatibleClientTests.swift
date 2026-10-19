@@ -1,0 +1,345 @@
+import Foundation
+import Testing
+import AgentCore
+@testable import Brain
+
+/// OpenAI 兼容客户端:中立会话 → 线上消息(时序/回放/转义)、响应解析、重试与取消,
+/// 传输层注入固定应答,不打真网。
+@Suite("OpenAICompatibleClient")
+struct OpenAICompatibleClientTests {
+    // MARK: - 工具
+
+    /// 一组 SSE chunk(choices[0].delta …)→ data: 行 + [DONE]。
+    private static func sse(_ deltas: [[String: Any]], finish: String? = "stop") -> [String] {
+        var lines = deltas.map { delta -> String in
+            let obj: [String: Any] = ["choices": [["index": 0, "delta": delta]]]
+            return "data: " + String(decoding: try! JSONSerialization.data(withJSONObject: obj), as: UTF8.self)
+        }
+        if let finish {
+            let obj: [String: Any] = ["choices": [["index": 0, "delta": [:], "finish_reason": finish]]]
+            lines.append("data: " + String(decoding: try! JSONSerialization.data(withJSONObject: obj), as: UTF8.self))
+        }
+        lines.append("data: [DONE]")
+        return lines
+    }
+
+    private static func callDelta(index: Int, id: String? = nil, name: String? = nil, arguments: String? = nil) -> [String: Any] {
+        var function: [String: Any] = [:]
+        if let name { function["name"] = name }
+        if let arguments { function["arguments"] = arguments }
+        var call: [String: Any] = ["index": index, "function": function]
+        if let id { call["id"] = id; call["type"] = "function" }
+        return ["tool_calls": [call]]
+    }
+
+    private static func lines(_ items: [String]) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            for item in items { continuation.yield(item) }
+            continuation.finish()
+        }
+    }
+
+    private static func ok(_ items: [String]) -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
+        (lines(items), HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+
+    private static func client(_ transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
+        OpenAICompatibleClient(config: .init(apiKey: "k"), transport: transport)
+    }
+
+    /// 收集一次 stream 的全部事件。
+    private static func collect(_ client: OpenAICompatibleClient) async throws -> [ModelEvent] {
+        var events: [ModelEvent] = []
+        for try await event in client.stream(ModelRequest(system: "s", items: [.user("x")])) {
+            events.append(event)
+        }
+        return events
+    }
+
+    private let specs: [ToolSpec] = [
+        ToolSpec(name: "open_app", description: "打开应用", parameters: [
+            ToolParam(type: "string", name: "name", description: "应用名"),
+        ]),
+        ToolSpec(name: "click", description: "点击坐标", parameters: [
+            ToolParam(type: "number", name: "x", description: "x"),
+            ToolParam(type: "number", name: "y", description: "y"),
+            ToolParam(type: "string", name: "button", description: "left/right", required: false),
+        ]),
+    ]
+
+    private func body(of request: URLRequest) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+    }
+
+    private static var httpOK: HTTPURLResponse {
+        HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    }
+
+    // MARK: - 流式解析
+
+    @Test("文本流:逐片 textDelta,最后 done 带完整文本;reasoning_content 不外泄")
+    func streamsText() async throws {
+        let events = try await Self.collect(Self.client { _ in
+            Self.ok(Self.sse([["reasoning_content": "想一想"], ["content": "都办"], ["content": "好了"]]))
+        })
+        #expect(events == [.textDelta("都办"), .textDelta("好了"), .done(AssistantMessage(text: "都办好了"))])
+    }
+
+    @Test("tool_calls 分片:按 index 拼接(首片带 id+name),多个调用都保留,参数类型保真")
+    func streamsToolCalls() async throws {
+        let events = try await Self.collect(Self.client { _ in
+            Self.ok(Self.sse([
+                ["content": "好的"],
+                Self.callDelta(index: 0, id: "a", name: "open_app", arguments: ""),
+                Self.callDelta(index: 0, arguments: #"{"name":"#),
+                Self.callDelta(index: 1, id: "b", name: "click"),
+                Self.callDelta(index: 0, arguments: #""微信"}"#),
+                Self.callDelta(index: 1, arguments: #"{"x":100,"y":200.5}"#),
+            ], finish: "tool_calls"))
+        })
+        guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
+        #expect(message.text == "好的")
+        #expect(message.calls.map(\.id) == ["a", "b"])
+        #expect(message.calls[0].string("name") == "微信")
+        #expect(message.calls[1].arguments["x"] == .number(100))
+        #expect(message.calls[1].number("y") == 200.5)
+    }
+
+    @Test("arguments 非法 JSON:降级为空对象(工具按缺参报错),不丢调用")
+    func badArguments() async throws {
+        let events = try await Self.collect(Self.client { _ in
+            Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "open_app", arguments: "{oops")], finish: "tool_calls"))
+        })
+        guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
+        #expect(message.calls.first?.arguments == .object([:]))
+    }
+
+    @Test("finish_reason 异常:sensitive / length 抛错,绝不执行被拦截或截断的调用(评审 M1)")
+    func abnormalFinishReasons() async {
+        for reason in ["sensitive", "length"] {
+            let client = Self.client { _ in
+                Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: reason))
+            }
+            await #expect(throws: ModelError.self, "\(reason)") { _ = try await Self.collect(client) }
+        }
+    }
+
+    @Test("流既无 finish_reason 也无 [DONE] 就结束 = 中途断了,不能把半句当成最终回答")
+    func streamWithoutEndMarker() async {
+        let client = Self.client { _ in
+            let line = Self.sse([["content": "我先打开终"]], finish: nil)[0]
+            return Self.ok([line])
+        }
+        await #expect(throws: ModelError.self) { _ = try await Self.collect(client) }
+    }
+
+    @Test("200 里的错误 JSON:报出端点给的原因")
+    func errorPayloadIn200() async {
+        let client = Self.client { _ in
+            Self.ok([#"data: {"error":{"code":"1301","message":"内容不合规"}}"#, "data: [DONE]"])
+        }
+        do {
+            _ = try await Self.collect(client)
+            Issue.record("应当抛错")
+        } catch let error as ModelError {
+            #expect(error.description.contains("内容不合规"))
+        } catch {
+            Issue.record("意外错误类型 \(error)")
+        }
+    }
+
+    @Test("分片缺 index 但 id 变了:按新调用处理,不合并(评审 L2)")
+    func fragmentsWithoutIndex() async throws {
+        let events = try await Self.collect(Self.client { _ in
+            Self.ok(Self.sse([
+                ["tool_calls": [["id": "a", "function": ["name": "open_app", "arguments": #"{"name":"微信"}"#]]]],
+                ["tool_calls": [["id": "b", "function": ["name": "press_key", "arguments": #"{"key":"enter"}"#]]]],
+            ], finish: "tool_calls"))
+        })
+        guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
+        #expect(message.calls.map(\.id) == ["a", "b"])
+        #expect(message.calls[0].string("name") == "微信")
+    }
+
+    @Test("空回复(无文本无调用)→ badResponse,不伪装收口")
+    func emptyReplyThrows() async {
+        await #expect(throws: ModelError.badResponse("既无文本也无工具调用")) {
+            _ = try await Self.collect(Self.client { _ in Self.ok(Self.sse([])) })
+        }
+    }
+
+    // MARK: - 请求构造
+
+    @Test("tools 数组:schema 完整(required 集合/类型)")
+    func toolsArrayShape() throws {
+        let array = OpenAICompatibleClient.toolsArray(specs)
+        #expect(array.count == 2)
+        let open = array[0]["function"] as! [String: Any]
+        #expect(open["name"] as? String == "open_app")
+        #expect(((open["parameters"] as! [String: Any])["required"] as? [String]) == ["name"])
+        let click = (array[1]["function"] as! [String: Any])["parameters"] as! [String: Any]
+        #expect((click["required"] as? [String]) == ["x", "y"])
+    }
+
+    @Test("首轮:system + user(指令) + user(观察,带图) ;tools 进请求体;有图走视觉模型")
+    func firstRoundRequest() throws {
+        let client = OpenAICompatibleClient(config: .init(apiKey: "k"))
+        let request = ModelRequest(system: "sys", items: [
+            .user("用户说:打开微信"),
+            .observation(Observation(text: "前台:Safari", imageJPEG: Data([1]))),
+        ], tools: specs)
+        let body = try body(of: try client.buildRequest(request))
+        #expect(body["model"] as? String == "glm-5.3-flash")
+        #expect(body["tools"] != nil)
+        #expect(body["stream"] as? Bool == true)
+        #expect(body["tool_stream"] as? Bool == true)  // GLM:流式分片下发工具调用
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        #expect(messages.map { $0["role"] as? String } == ["system", "user", "user"])
+        let parts = try #require(messages[2]["content"] as? [[String: Any]])
+        #expect(parts.first?["type"] as? String == "image_url")
+        #expect(parts.last?["text"] as? String == "前台:Safari")
+    }
+
+    @Test("思考强度:nil 不传;设了就带 reasoning_effort")
+    func reasoningEffort() throws {
+        let request = ModelRequest(system: "s", items: [.user("hi")])
+        #expect(try body(of: try OpenAICompatibleClient(config: .init(apiKey: "k")).buildRequest(request))["reasoning_effort"] == nil)
+        var config = OpenAICompatibleClient.Config(apiKey: "k")
+        config.reasoningEffort = "low"
+        #expect(try body(of: try OpenAICompatibleClient(config: config).buildRequest(request))["reasoning_effort"] as? String == "low")
+    }
+
+    @Test("无图走文本模型;无工具不带 tools 字段")
+    func textOnlyRequest() throws {
+        let client = OpenAICompatibleClient(config: .init(apiKey: "k"))
+        let body = try body(of: try client.buildRequest(ModelRequest(system: "s", items: [.user("hi")])))
+        #expect(body["model"] as? String == "glm-5.3")
+        #expect(body["tools"] == nil)
+    }
+
+    @Test("多轮回放:assistant(tool_calls 原样,arguments 合法 JSON 含引号换行)+ tool(带 id)")
+    func multiTurnReplay() throws {
+        let tricky = ToolCall(id: "call_9", name: "type_text", arguments: .object(["text": .string("他说\"你好\"\n换行")]))
+        let request = ModelRequest(system: "s", items: [
+            .user("记一条"),
+            .assistant(AssistantMessage(text: "", calls: [tricky])),
+            .toolResult(callID: "call_9", name: "type_text", result: .success("已输入")),
+            .observation(Observation(text: "最新屏幕")),
+        ])
+        let body = try body(of: try OpenAICompatibleClient(config: .init(apiKey: "k")).buildRequest(request))
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        #expect(messages.map { $0["role"] as? String } == ["system", "user", "assistant", "tool", "user"])
+
+        let assistant = messages[2]
+        #expect(assistant["content"] is NSNull)  // 空文本 → null(部分端点拒收空串)
+        let calls = try #require(assistant["tool_calls"] as? [[String: Any]])
+        #expect(calls[0]["id"] as? String == "call_9")
+        let arguments = try #require((calls[0]["function"] as? [String: Any])?["arguments"] as? String)
+        #expect(JSONValue.parse(arguments) == tricky.arguments)  // 旧 encodeArgs 在这里会产出非法 JSON
+
+        #expect(messages[3]["tool_call_id"] as? String == "call_9")
+        #expect((messages[3]["content"] as? String)?.contains("已输入") == true)
+        #expect(messages[4]["content"] as? String == "最新屏幕")
+    }
+
+    // MARK: - 全链(注入传输)
+
+    @Test("HTTP 非 200 重试一次后仍败 → 可读错误(带响应体)")
+    func httpErrorAfterRetry() async {
+        let counter = Counter()
+        let client = Self.client { _ in
+            _ = counter.next()
+            let bad = HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 500, httpVersion: nil, headerFields: nil)!
+            return (Self.lines(["boom"]), bad)
+        }
+        await #expect(throws: ModelError.http(500, "boom")) { _ = try await Self.collect(client) }
+        #expect(counter.count == 2)
+    }
+
+    @Test("传输失败重试一次后成功")
+    func transportRetry() async throws {
+        let counter = Counter()
+        let client = Self.client { _ in
+            if counter.next() == 1 { throw URLError(.notConnectedToInternet) }
+            return Self.ok(Self.sse([["content": "好了"]]))
+        }
+        let message = try await client.complete(ModelRequest(system: "s", items: [.user("x")]))
+        #expect(message.text == "好了")
+        #expect(counter.count == 2)
+    }
+
+    @Test("已吐出增量后中途断流:不重试(否则面板文字重复),直接报错")
+    func midStreamFailureNotRetried() async {
+        let counter = Counter()
+        let client = Self.client { _ in
+            _ = counter.next()
+            let stream = AsyncThrowingStream<String, Error> { continuation in
+                continuation.yield(Self.sse([["content": "一半"]], finish: nil)[0])
+                continuation.finish(throwing: URLError(.networkConnectionLost))
+            }
+            return (stream, HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await #expect(throws: ModelError.self) { _ = try await Self.collect(client) }
+        #expect(counter.count == 1)
+    }
+
+    @Test("4xx 与超时不重试;429 重试一次")
+    func retryPolicy() async {
+        for (code, expectedCalls) in [(401, 1), (400, 1), (429, 2)] {
+            let counter = Counter()
+            let client = Self.client { _ in
+                _ = counter.next()
+                let response = HTTPURLResponse(url: URL(string: "https://x")!, statusCode: code, httpVersion: nil, headerFields: nil)!
+                return (Self.lines(["err"]), response)
+            }
+            await #expect(throws: ModelError.http(code, "err")) { _ = try await Self.collect(client) }
+            #expect(counter.count == expectedCalls, "HTTP \(code)")
+        }
+        let counter = Counter()
+        let client = Self.client { _ in
+            _ = counter.next()
+            throw URLError(.timedOut)
+        }
+        await #expect(throws: ModelError.timedOut) { _ = try await Self.collect(client) }
+        #expect(counter.count == 1)
+    }
+
+    @Test("取消:不重试,直接冒泡 CancellationError")
+    func cancellationNotRetried() async {
+        let counter = Counter()
+        let client = Self.client { _ in
+            _ = counter.next()
+            throw CancellationError()
+        }
+        await #expect(throws: CancellationError.self) { _ = try await Self.collect(client) }
+        #expect(counter.count == 1)
+    }
+
+    @Test("未配置 key 的占位模型:一用就报可读错误")
+    func unconfigured() async {
+        await #expect(throws: ModelError.noAPIKey) {
+            _ = try await UnconfiguredModel().complete(ModelRequest(system: "s", items: []))
+        }
+    }
+
+    // MARK: - API key 解析
+
+    @Test("key 解析:环境变量优先,zshrc 兜底,均无则 nil")
+    func keyResolution() throws {
+        #expect(APIKeys.resolveZAI(environment: ["ZAI_API_KEY": "sk-env"], zshrcPath: "/nonexistent") == "sk-env")
+        #expect(APIKeys.resolveZAI(environment: [:], zshrcPath: "/nonexistent") == nil)
+
+        let zshrc = FileManager.default.temporaryDirectory.appendingPathComponent("vela-test-\(UUID().uuidString).zshrc")
+        try "export ZAI_API_KEY=\"sk-from-zshrc\"\n".write(to: zshrc, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: zshrc) }
+        #expect(APIKeys.resolveZAI(environment: [:], zshrcPath: zshrc.path) == "sk-from-zshrc")
+    }
+}
+
+/// @Sendable 闭包里可变的调用计数(Swift 6 不许闭包捕获 var)。
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
+    var count: Int { lock.withLock { value } }
+}

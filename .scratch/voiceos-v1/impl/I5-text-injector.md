@@ -1,7 +1,7 @@
 # I5 TextInjector 文本注入器
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I0
 
 ## 任务

@@ -1,0 +1,184 @@
+import SwiftUI
+import HotkeyCenter
+import Permissions
+import Transcriber
+import Session
+import AgentCore
+import Tools
+import Brain
+import ScreenContext
+
+@main
+struct VelaApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    init() {
+        // 必须在 SwiftUI 场景装配前切 accessory,否则 MenuBarExtra 状态项不创建
+        // (实测:didFinishLaunching 里切会导致零窗口、菜单栏无图标)。
+        // 此刻 NSApp 全局仍为 nil,用 .shared 按需创建(隐式解包 NSApp 会崩)
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+
+    var body: some Scene {
+        MenuBarExtra("Vela", systemImage: "waveform.circle.fill") {
+            AppMenu()
+                .environmentObject(AppEnvironment.shared)
+        }
+        .menuBarExtraStyle(.menu)
+    }
+}
+
+/// app 级生命周期:热键→会话路由、--selftest 入口
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var hotkeyTask: Task<Void, Never>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--selftest") {
+            if CommandLine.arguments.contains("llm") { runLLMSelftest() } else { runSelftest() }
+            return
+        }
+        routeHotkeys()
+        runAgentDemoIfRequested()
+    }
+
+    /// `VELA_AGENT_DEMO=1`(可配 `VELA_AGENT_TRANSCRIPT`):跳过收音直接跑一遍
+    /// 大脑→工具全管道,真机 E2E 验证用(不需要麦克风)。
+    @MainActor
+    private func runAgentDemoIfRequested() {
+        guard ProcessInfo.processInfo.environment["VELA_AGENT_DEMO"] == "1" else { return }
+        let transcript = ProcessInfo.processInfo.environment["VELA_AGENT_TRANSCRIPT"] ?? "打开微信"
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
+            let env = AppEnvironment.shared
+            env.coordinator.runAgent { await env.agent.run(transcript: transcript) }
+        }
+    }
+
+    /// 热键事件 → 会话协调器。**不 await 会话本身**:事件即时处理,
+    /// 执行中按键可打断(新按下 = 取消旧会话),不会排队后被陈旧回放。
+    @MainActor
+    private func routeHotkeys() {
+        let env = AppEnvironment.shared
+        hotkeyTask = Task { [weak env] in
+            for await event in env?.hotkeys.events ?? AsyncStream.finished() {
+                guard let coordinator = env?.coordinator else { break }
+                switch event.kind {
+                case .dictateDown: coordinator.press(.dictation)
+                case .dictateUp: coordinator.release(.dictation)
+                case .agentDown: coordinator.press(.agent)
+                case .agentUp: coordinator.release(.agent)
+                case .toggleHandsFree: coordinator.toggleHandsFree()
+                }
+            }
+        }
+    }
+
+    /// `--selftest m1`:不进 UI 的模块自检汇总,跑完退出
+    @MainActor
+    private func runSelftest() {
+        Task {
+            let env = AppEnvironment.shared
+            print("== Vela M1 selftest ==")
+
+            // 权限快照
+            let reports = await env.permissions.snapshot()
+            for r in reports { print("perm \(r.item.rawValue): \(String(describing: r.state))") }
+
+            // 转写管道自检(合成 PCM,不占麦克风;需语音识别权限)
+            await ASRSelftest.run()
+
+            // 注入:干跑捕获(不注入文字,仅报告目标判定)
+            env.injector.captureTarget()
+
+            // 屏幕观察:前台窗口 AX 快照(大脑每轮看到的就是这段)
+            let started = ContinuousClock.now
+            let snapshot = await Task.detached { AXSnapshotter().capture() }.value
+            print("snapshot: \(snapshot.elements.count) 元素 / \(snapshot.texts.count) 段文字,耗时 \(ContinuousClock.now - started)")
+            print(ScreenSensor.render(snapshot).split(separator: "\n").prefix(25).joined(separator: "\n"))
+
+            if let err = env.startupError { print("startupError: \(err)") }
+            print("== selftest 完成 ==")
+            NSApp.terminate(nil)
+        }
+    }
+}
+
+// MARK: - `--selftest llm`:真端点冒烟(只发合成数据:不读屏、不执行任何动作)
+
+extension AppDelegate {
+    @MainActor
+    fileprivate func runLLMSelftest() {
+        Task {
+            print("== Vela LLM selftest(合成数据)==")
+            guard let key = APIKeys.resolveZAI() else {
+                print("llm: 未配置 ZAI_API_KEY")
+                NSApp.terminate(nil)
+                return
+            }
+            await Self.probeBrain(key: key, effort: "low")
+            await Self.probeVision(key: key)
+            print("== LLM selftest 完成 ==")
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// 文本模型 + 工具目录:验证流式文本增量与 tool_stream 分片拼接。
+    private static func probeBrain(key: String, effort: String?) async {
+        var config = OpenAICompatibleClient.Config(apiKey: key)
+        config.reasoningEffort = effort
+        let brain = OpenAICompatibleClient(config: config)
+        let request = ModelRequest(
+            system: "你是 macOS 语音助手的大脑,通过调用工具完成任务。每轮只调用一个工具。",
+            items: [
+                .user("用户说:「在搜索框里输入 hello」"),
+                .observation(Observation(text: "【屏幕观察】应用:Safari\n可操作元素:\n[e1] textfield「搜索」 @(400,60)\n[e2] button「前往」 @(700,60)")),
+            ],
+            tools: ToolRegistry().specs)
+        let started = ContinuousClock.now
+        var firstDelta: Duration?
+        do {
+            for try await event in brain.stream(request) {
+                switch event {
+                case .textDelta:
+                    if firstDelta == nil { firstDelta = ContinuousClock.now - started }
+                case .done(let message):
+                    print("brain(effort=\(effort ?? "默认")): 总耗时 \(ContinuousClock.now - started),首字 \(firstDelta.map { "\($0)" } ?? "无文本")")
+                    print("brain: text=「\(message.text)」")
+                    for call in message.calls { print("brain: call \(call.name) id=\(call.id) args=\(call.arguments.encoded())") }
+                }
+            }
+        } catch {
+            print("brain: 失败 \(error)")
+        }
+    }
+
+    /// 视觉模型(look 通道):白底 800×600,红方块中心 (300,200),问坐标。
+    private static func probeVision(key: String) async {
+        var config = OpenAICompatibleClient.Config(apiKey: key)
+        config.model = "glm-5.3-flash"
+        config.visionModel = nil
+        let look = LookTool(vision: OpenAICompatibleClient(config: config), screenshot: { Self.syntheticJPEG() })
+        let started = ContinuousClock.now
+        let result = await look.execute(ToolCall(name: "look", args: ["question": "红色方块的中心坐标是多少?"]))
+        print("vision: 耗时 \(ContinuousClock.now - started) 期望≈(300,200) → \(result)")
+    }
+
+    private static func syntheticJPEG() -> Data? {
+        let width = 800, height = 600
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(CGColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1))
+        // CG 原点在左下:顶部坐标 y=200 → 底部坐标 600-200
+        ctx.fill(CGRect(x: 300 - 40, y: Double(height) - 200 - 40, width: 80, height: 80))
+        guard let image = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+    }
+}
+
+extension AsyncStream {
+    /// 空流便捷(热键缺位时路由自然结束)
+    static func finished() -> AsyncStream<Element> { AsyncStream { $0.finish() } }
+}

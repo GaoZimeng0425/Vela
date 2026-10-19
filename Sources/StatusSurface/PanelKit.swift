@@ -1,0 +1,132 @@
+import AppKit
+
+/// 面板配置请求(控制器 → 工厂)。测试用假工厂记录并断言这些参数。
+struct PanelRequest: Equatable, Sendable {
+    /// nonactivating:键盘焦点只留给活跃 app(ADR 来源票 07 的核心红线)
+    var styleMask: NSWindow.StyleMask = [.nonactivatingPanel, .borderless]
+    var level: NSWindow.Level = .floating  // spike 教训:screenSaver 不可取
+    var collectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    var isOpaque: Bool = false
+    var backgroundColorClear: Bool = true
+    /// M1 无交互形态:鼠标事件一律穿透
+    var ignoresMouseEvents: Bool = true
+    /// 锚主屏底部中央的底边距(约 48pt)
+    var bottomMargin: CGFloat = 48
+
+    /// 主屏口径(工单 I6):screens 中 origin==zero 者优先,回落 .main。
+    static func primaryScreen() -> NSScreen? {
+        NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main
+    }
+}
+
+/// 面板能力面:控制器只依赖此协议;测试注入假面板记录调用。
+@MainActor
+protocol SurfacePaneling: AnyObject {
+    var isVisible: Bool { get }
+    /// 呈现:取消进行中的淡出、复位不透明度、置前(绝不 makeKey)
+    func show()
+    /// 穿透开关(门控放行按钮期间要可点)
+    func setIgnoresMouseEvents(_ ignores: Bool)
+    func orderOut()
+    /// Core Animation opacity 淡出,完成后回调(已隐藏则立即回调)。
+    /// 完成回调可能晚于下一次 show —— 调用方需自行做代际守卫。
+    func fadeOut(duration: TimeInterval, then completion: @escaping @MainActor @Sendable () -> Void)
+}
+
+/// 面板工厂(注入点):真实现产 NonActivatingPanel,测试产假面板。
+@MainActor
+protocol PanelMaking: AnyObject {
+    func makePanel(request: PanelRequest, contentView: NSView) -> SurfacePaneling
+}
+
+/// 绝不夺焦的 NSPanel。已知坑(工单 I6 + spike 教训):
+/// NSPanel 的 canBecomeKey 即便 nonactivating + borderless 仍默认 true,
+/// 必须子类显式重写返回 false,否则会话期间可能抢走键盘焦点。
+@MainActor
+final class NonActivatingPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+extension NonActivatingPanel: SurfacePaneling {
+    func orderOut() { orderOut(nil) }  // NSWindow 只有 orderOut(_:);协议收窄为无参
+
+    func show() {
+        // 零时长动画包一层,强制终止可能仍在飞行中的淡出动画并复位
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            animator().alphaValue = 1
+        }
+        orderFrontRegardless()  // 只置前,不 makeKey、不激活 app
+    }
+
+    func setIgnoresMouseEvents(_ ignores: Bool) {
+        ignoresMouseEvents = ignores
+    }
+
+    func fadeOut(duration: TimeInterval, then completion: @escaping @MainActor @Sendable () -> Void) {
+        guard isVisible else {
+            Task { @MainActor in completion() }
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            animator().alphaValue = 0
+        }, completionHandler: {
+            // NSAnimationContext 回调非隔离,跳回 MainActor 再执行
+            Task { @MainActor in completion() }
+        })
+    }
+}
+
+/// 真面板工厂:按 request 一次性装配 NonActivatingPanel。
+@MainActor
+final class RealPanelFactory: PanelMaking {
+    func makePanel(request: PanelRequest, contentView: NSView) -> SurfacePaneling {
+        let panel = NonActivatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 64),
+            styleMask: request.styleMask,
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = request.level
+        panel.collectionBehavior = request.collectionBehavior
+        panel.isOpaque = request.isOpaque
+        panel.backgroundColor = request.backgroundColorClear ? .clear : .windowBackgroundColor
+        panel.hasShadow = false  // 阴影由 SwiftUI 字幕气泡自带,避免透明窗口的矩形影子
+        panel.ignoresMouseEvents = request.ignoresMouseEvents
+        panel.isReleasedWhenClosed = false
+        panel.contentView = contentView
+        panel.orderOut(nil)  // 创建即隐藏;呈现时机由 phase 驱动
+        return panel
+    }
+}
+
+/// 内容容器:宿主 NSHostingView 贴四边(尺寸=SwiftUI 内容 intrinsic),
+/// 每次布局后把窗口吸附到「主屏底部中央 + bottomMargin」——高度向上生长,
+/// 水平居中,实现窗口尺寸自适应字幕(工单 I6)。
+@MainActor
+final class PanelContentContainerView: NSView {
+    var anchorScreen: NSScreen?
+    var bottomMargin: CGFloat = 48
+
+    /// NSView 的约束布局钩子(注意:NSView 无 viewDidLayout,那是 ViewController 的)
+    override func layout() {
+        super.layout()
+        guard let window else { return }
+        let size = fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let screen = anchorScreen?.visibleFrame ?? PanelRequest.primaryScreen()?.visibleFrame
+        var origin = window.frame.origin
+        if let screen {
+            origin.x = screen.midX - size.width / 2
+            origin.y = screen.minY + bottomMargin  // visibleFrame 底(Dock 之上)
+        } else {
+            origin.y += window.frame.height - size.height  // 无屏信息时只贴底,不横移
+        }
+        let frame = NSRect(origin: origin, size: size)
+        guard window.frame != frame else { return }
+        window.setFrame(frame, display: false)
+    }
+}

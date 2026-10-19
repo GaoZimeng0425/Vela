@@ -1,7 +1,7 @@
 # I6 StatusSurface 状态浮窗(M1 听写形态)
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I0
 
 ## 任务

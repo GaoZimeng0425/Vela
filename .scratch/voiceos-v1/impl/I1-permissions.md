@@ -1,7 +1,7 @@
 # I1 Permissions 权限引导与巡检
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I0
 
 ## 任务

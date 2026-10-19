@@ -1,0 +1,108 @@
+import Foundation
+
+/// 传感器:每轮决策前产出一次新鲜观察(工具执行后屏幕已变,ADR-0010)。
+public protocol Sensing: Sendable {
+    func observe() async -> Observation
+}
+
+/// 循环进度事件(UI 订阅;循环本身不认识任何界面)。
+public enum LoopEvent: Sendable, Equatable {
+    case thinking(step: Int)
+    case textDelta(String)
+    case executing(step: Int, call: ToolCall)
+    case toolFinished(call: ToolCall, result: ToolResult)
+}
+
+/// 一次循环的结局。
+public struct LoopOutcome: Sendable, Equatable {
+    /// 完整日志(含全部观察)
+    public let conversation: Conversation
+    /// 收口文本(步数用尽时为最后一条回复的文本)
+    public let finalText: String
+    /// 最后一个工具是否成功(无工具 = true)
+    public let lastToolOK: Bool
+    /// 是否因步数上限被强制收口
+    public let hitStepLimit: Bool
+}
+
+/// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具或步数用尽。
+/// 门控、界面、模型选择都不在这里——分别由执行器装饰、事件回调、LanguageModel 实现承担。
+public struct AgentLoop: Sendable {
+    private let model: any LanguageModel
+    private let tools: any ToolExecuting
+    private let sensors: any Sensing
+    private let system: String
+    private let maxSteps: Int
+    /// 一轮最多执行几个调用(默认 1):GUI 动作每一步都应基于最新观察;
+    /// 也堵住「同批里先切前台、门控读到的还是旧 app」的检查-执行错位(评审 H1)
+    private let maxCallsPerTurn: Int
+
+    public init(
+        model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String,
+        maxSteps: Int = 5, maxCallsPerTurn: Int = 1
+    ) {
+        self.model = model
+        self.tools = tools
+        self.sensors = sensors
+        self.system = system
+        self.maxSteps = max(1, maxSteps)
+        self.maxCallsPerTurn = max(1, maxCallsPerTurn)
+    }
+
+    /// - Throws: 模型错误、`CancellationError`、执行器的中止错误(如 `GateDenied`)
+    public func run(
+        _ conversation: Conversation,
+        onEvent: @escaping @Sendable (LoopEvent) async -> Void = { _ in }
+    ) async throws -> LoopOutcome {
+        var log = conversation
+        var lastToolOK = true
+        var lastText = ""
+
+        for step in 1...maxSteps {
+            try Task.checkCancellation()
+            await onEvent(.thinking(step: step))
+            log.append(.observation(await sensors.observe()))
+
+            let reply = try await ask(ModelRequest(system: system, items: log.compactedForModel(), tools: tools.specs), onEvent)
+            log.append(.assistant(reply))
+            lastText = reply.text
+            guard !reply.calls.isEmpty else {
+                return LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false)
+            }
+
+            var blocked = false
+            for (index, call) in reply.calls.enumerated() {
+                // 协议要求每个调用都有结果;超出单轮上限或前一个失败的,回「未执行」
+                guard index < maxCallsPerTurn else {
+                    log.append(.toolResult(callID: call.id, name: call.name,
+                                           result: .failure("未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")))
+                    continue
+                }
+                guard !blocked else {
+                    log.append(.toolResult(callID: call.id, name: call.name, result: .failure("未执行:前一个动作失败")))
+                    continue
+                }
+                try Task.checkCancellation()
+                await onEvent(.executing(step: step, call: call))
+                let result = try await tools.execute(call)
+                await onEvent(.toolFinished(call: call, result: result))
+                log.append(.toolResult(callID: call.id, name: call.name, result: result))
+                lastToolOK = result.ok
+                blocked = !result.ok
+            }
+        }
+        return LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK, hitStepLimit: true)
+    }
+
+    private func ask(_ request: ModelRequest, _ onEvent: @Sendable (LoopEvent) async -> Void) async throws -> AssistantMessage {
+        for try await event in model.stream(request) {
+            switch event {
+            case .textDelta(let text): await onEvent(.textDelta(text))
+            case .done(let message): return message
+            }
+        }
+        // 消费方任务被取消时流会静默结束(next() 返回 nil)——那是取消,不是模型的错
+        try Task.checkCancellation()
+        throw ModelStreamIncomplete()
+    }
+}

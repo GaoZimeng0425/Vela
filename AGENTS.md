@@ -1,4 +1,4 @@
-# VoiceOS
+# Vela
 
 ## Agent skills
 

@@ -1,0 +1,262 @@
+import Foundation
+import Testing
+@testable import Transcriber
+
+// MARK: - 测试替身
+
+/// 假实时段:begin 后按脚本异步吐部分结果,end 时终结流并返回预设末值/PCM。
+actor FakeRealtimeEngine: RealtimeTranscribingEngine {
+    let script: [String]
+    let tail: String
+    let samples: [Float]
+    private(set) var beginCount = 0
+    private(set) var endCount = 0
+    private var continuation: AsyncStream<PartialTranscript>.Continuation?
+    private var emitTask: Task<Void, Never>?
+
+    init(script: [String], tail: String? = nil, samples: [Float]? = nil) {
+        self.script = script
+        self.tail = tail ?? script.last ?? ""
+        self.samples = samples ?? (script.isEmpty ? [] : [Float](repeating: 0.01, count: 1_600))
+    }
+
+    func beginSession() async throws -> AsyncStream<PartialTranscript> {
+        beginCount += 1
+        let (stream, continuation) = AsyncStream<PartialTranscript>.makeStream()
+        self.continuation = continuation
+        let script = script
+        emitTask = Task {
+            for text in script {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+                continuation.yield(PartialTranscript(text: text))
+            }
+            // 不 finish:真引擎语义 = 由 endSession 终结流
+        }
+        return stream
+    }
+
+    func endSession() async -> RealtimeSessionResult {
+        endCount += 1
+        emitTask?.cancel()
+        continuation?.finish() // 契约:endSession 保证 begin 流终止(缓冲值先排空再终止)
+        continuation = nil
+        return RealtimeSessionResult(tail: tail, samples: samples)
+    }
+}
+
+/// 收集器:并发安全地收集部分结果。
+actor PartialCollector {
+    private(set) var items: [PartialTranscript] = []
+    func add(_ item: PartialTranscript) { items.append(item) }
+    var texts: [String] { items.map(\.text) }
+}
+
+// MARK: - 工具
+
+func waitFor(
+    timeout: TimeInterval = 2,
+    _ condition: @escaping () async -> Bool
+) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    return await condition()
+}
+
+// MARK: - WhisperFinalizer 桩
+
+struct StubWhisperFinalizerTests {
+    @Test func stubReturnsTailAndMarksDegraded() async throws {
+        let stub = StubWhisperFinalizer()
+        let outcome = try await stub.finalize(
+            recording: .init(samples: [0.1, 0.2], sampleRate: 16_000),
+            realtimeTail: "打开备忘录"
+        )
+        #expect(outcome == FinalTranscript(text: "打开备忘录", degraded: true))
+    }
+
+    @Test func stubEmptyTailReturnsEmpty() async throws {
+        let stub = StubWhisperFinalizer()
+        let outcome = try await stub.finalize(recording: .init(samples: []), realtimeTail: "")
+        #expect(outcome.text.isEmpty)
+        #expect(outcome.degraded)
+    }
+}
+
+// MARK: - HybridTranscriber 编排语义
+
+struct HybridTranscriberTests {
+    // 替换语义:终稿 = finalizer 输出,整体替换全部部分结果(不是拼接/追加)
+    @Test func endAndFinalizeReplacesPartials() async throws {
+        let finalizerCalls = Calls()
+        let engine = FakeRealtimeEngine(script: ["打开", "打开备忘", "打开备忘录"])
+        let t = HybridTranscriber(engine: engine, finalizer: ClosureWhisperFinalizer { _, _, tail in
+            await finalizerCalls.record(tail: tail)
+            return FinalTranscript(text: "打开备忘录。", degraded: false)
+        })
+
+        let collector = PartialCollector()
+        let stream = try await t.begin()
+        let consumer = Task { for await p in stream { await collector.add(p) } }
+
+        #expect(await waitFor { await collector.texts.count >= 3 })
+        let final = try await t.endAndFinalize()
+        await consumer.value
+
+        #expect(final == "打开备忘录。")
+        #expect(await collector.texts == ["打开", "打开备忘", "打开备忘录"])
+        #expect(await finalizerCalls.tails == ["打开备忘录"]) // finalizer 收到实时末值
+        #expect(await t.lastFinal == FinalTranscript(text: "打开备忘录。", degraded: false))
+    }
+
+    // endAndFinalize 返回后,begin 流必已终止
+    @Test func beginStreamTerminatesAfterFinalize() async throws {
+        let engine = FakeRealtimeEngine(script: ["你好"])
+        let t = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+        let stream = try await t.begin()
+        _ = try await t.endAndFinalize()
+
+        var terminated = false
+        for await _ in stream { /* 排空(可能还有缓冲值);关键:循环必须退出 */ }
+        terminated = true
+        #expect(terminated)
+    }
+
+    // 消费者提前取消 begin 流,endAndFinalize 仍正常出终稿且不挂死
+    @Test func consumerCancellationDoesNotBreakFinalize() async throws {
+        let engine = FakeRealtimeEngine(script: ["第一句", "第二句", "第三句"])
+        let t = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+        let stream = try await t.begin()
+
+        let collector = PartialCollector()
+        let consumer = Task {
+            for await p in stream {
+                await collector.add(p)
+                break // 拿到第一个就离场 → 流取消
+            }
+        }
+        #expect(await waitFor { await collector.texts.count >= 1 })
+        consumer.cancel()
+        await consumer.value
+
+        let final = try await t.endAndFinalize()
+        #expect(final == "第三句") // 降级桩:终稿 = 实时末值
+        #expect(await t.lastFinal?.degraded == true)
+    }
+
+    // 空音频:endAndFinalize 返回 "" 不抛错,且不调用 finalizer
+    @Test func emptyAudioReturnsEmptyWithoutFinalizer() async throws {
+        let finalizerCalls = Calls()
+        let engine = FakeRealtimeEngine(script: [], tail: "", samples: [])
+        let t = HybridTranscriber(engine: engine, finalizer: ClosureWhisperFinalizer { _, _, _ in
+            await finalizerCalls.record(tail: "should-not-be-called")
+            return FinalTranscript(text: "不应出现", degraded: false)
+        })
+        let stream = try await t.begin()
+
+        let final = try await t.endAndFinalize()
+        #expect(final == "")
+        #expect(await finalizerCalls.count == 0)
+        #expect(await t.lastFinal == FinalTranscript(text: "", degraded: false))
+
+        for await _ in stream {}
+    }
+
+    // 降级标记:stub 路径的 lastFinal.degraded == true 且终稿 = 实时末值
+    @Test func degradedFlagFlowsToLastFinal() async throws {
+        let engine = FakeRealtimeEngine(script: ["重构一下"], tail: "重构一下 SwiftUI 视图")
+        let t = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+        _ = try await t.begin()
+        let final = try await t.endAndFinalize()
+        #expect(final == "重构一下 SwiftUI 视图")
+        let last = await t.lastFinal
+        #expect(last?.text == "重构一下 SwiftUI 视图")
+        #expect(last?.degraded == true)
+    }
+
+    // finalizer 收到整段 PCM(采样数与采样率透传)
+    @Test func finalizerReceivesRecordingPCM() async throws {
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            private var stored: (count: Int, rate: Double)?
+            var value: (count: Int, rate: Double)? {
+                get { lock.lock(); defer { lock.unlock() }; return stored }
+                set { lock.lock(); defer { lock.unlock() }; stored = newValue }
+            }
+        }
+        let engine = FakeRealtimeEngine(script: ["x"], tail: "t", samples: [0, 1, 2, 3, 4])
+        let received = Box()
+        let t = HybridTranscriber(engine: engine, finalizer: ClosureWhisperFinalizer { samples, rate, _ in
+            received.value = (samples.count, rate)
+            return FinalTranscript(text: "f", degraded: false)
+        })
+        _ = try await t.begin()
+        _ = try await t.endAndFinalize()
+        #expect(received.value?.count == 5)
+        #expect(received.value?.rate == 16_000)
+    }
+
+    // 会话内重复 begin 抛错
+    @Test func doubleBeginThrows() async throws {
+        let engine = FakeRealtimeEngine(script: ["a"])
+        let t = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+        _ = try await t.begin()
+        do {
+            _ = try await t.begin()
+            Issue.record("expected sessionAlreadyActive")
+        } catch let error as TranscriberError {
+            guard case .sessionAlreadyActive = error else {
+                Issue.record("unexpected error: \(error)")
+                return
+            }
+        }
+        _ = try await t.endAndFinalize()
+    }
+
+    // 未 begin 直接 end:按空会话处理,不抛错
+    @Test func endWithoutBeginReturnsEmpty() async throws {
+        let t = HybridTranscriber(engine: FakeRealtimeEngine(script: []), finalizer: StubWhisperFinalizer())
+        let final = try await t.endAndFinalize()
+        #expect(final == "")
+    }
+
+    // 终稿后可重入:begin/end 两次会话各自独立
+    @Test func newSessionAfterFinalize() async throws {
+        let engine = FakeRealtimeEngine(script: ["一"])
+        let t = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+
+        _ = try await t.begin()
+        let first = try await t.endAndFinalize()
+        #expect(first == "一")
+
+        _ = try await t.begin() // 不抛 sessionAlreadyActive
+        let second = try await t.endAndFinalize()
+        #expect(second == "一")
+        #expect(await engine.beginCount == 2)
+        #expect(await engine.endCount == 2)
+    }
+
+    // 部分结果按序转发
+    @Test func partialsRelayInOrder() async throws {
+        let script = (0..<10).map { "部分\($0)" }
+        let engine = FakeRealtimeEngine(script: script)
+        let t = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+        let collector = PartialCollector()
+        let stream = try await t.begin()
+        let consumer = Task { for await p in stream { await collector.add(p) } }
+        #expect(await waitFor { await collector.texts.count >= 10 })
+        _ = try await t.endAndFinalize()
+        await consumer.value
+        #expect(await collector.texts == script)
+    }
+}
+
+// MARK: - finalizer 调用记录
+
+actor Calls {
+    private(set) var tails: [String] = []
+    func record(tail: String) { tails.append(tail) }
+    var count: Int { tails.count }
+}

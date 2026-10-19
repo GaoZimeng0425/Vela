@@ -1,7 +1,7 @@
 # I4 Transcriber 混合转写
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I0, I3(协议上依赖 AudioIn 的 PCM 类型)
 
 ## 任务

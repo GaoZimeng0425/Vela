@@ -1,0 +1,307 @@
+import Testing
+import AppKit
+@testable import StatusSurface
+
+// MARK: - 假时钟
+
+/// 假时钟:advance 显式推进;action 内可再排新任务(errorReset→idle→fade 链)。
+@MainActor
+final class ManualScheduler: DelayScheduling {
+    final class Entry {
+        let fireAt: TimeInterval
+        let label: String
+        let action: @MainActor @Sendable () -> Void
+        var cancelled = false
+        init(fireAt: TimeInterval, label: String, action: @escaping @MainActor @Sendable () -> Void) {
+            self.fireAt = fireAt
+            self.label = label
+            self.action = action
+        }
+    }
+
+    private(set) var now: TimeInterval = 0
+    private(set) var entries: [Entry] = []
+
+    func after(_ delay: TimeInterval, label: String, _ action: @escaping @MainActor @Sendable () -> Void) -> DelayTask {
+        let entry = Entry(fireAt: now + delay, label: label, action: action)
+        entries.append(entry)
+        return DelayTask { [weak entry] in entry?.cancelled = true }
+    }
+
+    var pendingLabels: [String] {
+        entries.filter { !$0.cancelled }.map(\.label)
+    }
+
+    func advance(by seconds: TimeInterval) {
+        advance(to: now + seconds)
+    }
+
+    func advance(to deadline: TimeInterval) {
+        while let entry = entries.filter({ !$0.cancelled && $0.fireAt <= deadline }).min(by: { $0.fireAt < $1.fireAt }) {
+            entries.removeAll { $0 === entry }
+            now = max(now, entry.fireAt)
+            entry.action()
+        }
+        now = max(now, deadline)
+    }
+}
+
+// MARK: - 假面板(记录配置与调用)
+
+@MainActor
+final class FakePanel: SurfacePaneling {
+        var ignoredMouseEvents: [Bool] = []
+    let configuration: PanelRequest
+    var isVisible = false
+    var alphaValue: CGFloat = 1
+    private(set) var orderFrontCount = 0
+    private(set) var orderOutCount = 0
+    private(set) var fadeOutCount = 0
+    private(set) var fadeDurations: [TimeInterval] = []
+    private(set) var fadeCompletions: [@MainActor @Sendable () -> Void] = []
+
+    init(configuration: PanelRequest) {
+        self.configuration = configuration
+    }
+
+    func show() {
+        isVisible = true
+        alphaValue = 1
+        orderFrontCount += 1
+    }
+
+    func setIgnoresMouseEvents(_ ignores: Bool) { ignoredMouseEvents.append(ignores) }
+    func orderOut() {
+        isVisible = false
+        orderOutCount += 1
+    }
+
+    /// 淡出不自动完成——由测试显式 completeFades() 驱动,
+    /// 才能覆盖「淡出动画回调晚于下一次呈现」的打断场景。
+    /// alpha 只由 show() 驱动(=1):被打断的迟回调不应覆盖复位后的透明度。
+    func fadeOut(duration: TimeInterval, then completion: @escaping @MainActor @Sendable () -> Void) {
+        fadeOutCount += 1
+        fadeDurations.append(duration)
+        fadeCompletions.append(completion)
+    }
+
+    func completeFades() {
+        let completions = fadeCompletions
+        fadeCompletions.removeAll()
+        completions.forEach { $0() }
+    }
+}
+
+@MainActor
+final class FakePanelFactory: PanelMaking {
+    private(set) var requests: [PanelRequest] = []
+    private(set) var panels: [FakePanel] = []
+
+    func makePanel(request: PanelRequest, contentView: NSView) -> SurfacePaneling {
+        requests.append(request)
+        let panel = FakePanel(configuration: request)
+        panels.append(panel)
+        return panel
+    }
+}
+
+// MARK: - 控制器行为(工单 I6 验收:状态机驱动 + 淡出定时器)
+
+@MainActor
+struct StatusPanelControllerTests {
+    private func makeController(
+        scheduler: ManualScheduler = ManualScheduler(),
+        factory: FakePanelFactory = FakePanelFactory(),
+        menuTitles: ReferenceBox<[String]>? = nil
+    ) -> StatusPanelController {
+        StatusPanelController(
+            scheduler: scheduler,
+            factory: factory,
+            menuTitle: { title in menuTitles?.values.append(title) }
+        )
+    }
+
+    /// 测试侧引用盒子(closure sink 需要引用语义)
+    final class ReferenceBox<Value> {
+        var values: Value
+        init(_ values: Value) { self.values = values }
+    }
+
+    @Test func dictatingPresentsPanelWithoutTimers() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.dictating(partial: "你"))
+
+        #expect(factory.requests.count == 1)
+        let panel = factory.panels[0]
+        #expect(panel.isVisible)
+        #expect(panel.alphaValue == 1)
+        #expect(panel.orderFrontCount == 1)
+        #expect(scheduler.pendingLabels.isEmpty)
+    }
+
+    @Test func panelRequestCarriesNonActivatingConfiguration() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+
+        controller.show(.dictating(partial: "配置"))
+
+        let request = factory.requests[0]
+        #expect(request.styleMask == [.nonactivatingPanel, .borderless])
+        #expect(request.level == .floating)
+        #expect(request.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary])
+        #expect(request.isOpaque == false)
+        #expect(request.backgroundColorClear)
+        #expect(request.ignoresMouseEvents)
+        #expect(request.bottomMargin == 48)
+    }
+
+    @Test func partialStreamDoesNotRePresentPanel() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+
+        controller.show(.dictating(partial: "你"))
+        controller.show(.dictating(partial: "你好"))
+        controller.show(.dictating(partial: "你好 world"))
+
+        // 面板只 present 一次;partial 更新不重排(不跳闪的逻辑层保证)
+        #expect(factory.panels.count == 1)
+        #expect(factory.panels[0].orderFrontCount == 1)
+    }
+
+    @Test func idleSchedulesFadeAtExactlyFiveSeconds() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.dictating(partial: "话"))
+        controller.show(.idle)
+
+        #expect(scheduler.pendingLabels == ["fade"])
+        scheduler.advance(by: 4.9)
+        #expect(factory.panels[0].fadeOutCount == 0)
+        #expect(factory.panels[0].isVisible)
+        scheduler.advance(by: 0.1)
+        #expect(factory.panels[0].fadeOutCount == 1)
+        #expect(factory.panels[0].fadeDurations == [SurfaceTiming().fadeAnimationDuration])
+        // 淡出动画未完成前不 orderOut
+        #expect(factory.panels[0].orderOutCount == 0)
+    }
+
+    @Test func fadeCompletionOrdersOutPanel() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.dictating(partial: "结束"))
+        controller.show(.idle)
+        scheduler.advance(by: 5)
+        factory.panels[0].completeFades()
+
+        #expect(factory.panels[0].orderOutCount == 1)
+        #expect(!factory.panels[0].isVisible)
+    }
+
+    @Test func errorAutoResetsToIdleThenFadesOut() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.error("boom"))
+        #expect(scheduler.pendingLabels == ["errorReset"])
+        #expect(factory.panels[0].isVisible)
+
+        scheduler.advance(by: 10)  // 10s 自动回 idle → 排定淡出
+        #expect(scheduler.pendingLabels == ["fade"])
+        #expect(factory.panels[0].fadeOutCount == 0)
+        #expect(factory.panels[0].isVisible)
+
+        scheduler.advance(by: 5)   // 5s 后开始淡出
+        factory.panels[0].completeFades()
+        #expect(factory.panels[0].orderOutCount == 1)
+        #expect(scheduler.pendingLabels.isEmpty)
+    }
+
+    @Test func errorToDictatingCancelsAutoReset() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.error("boom"))
+        controller.show(.dictating(partial: "继续"))
+        scheduler.advance(by: 60)
+
+        #expect(factory.panels[0].isVisible)
+        #expect(factory.panels[0].orderOutCount == 0)
+        #expect(factory.panels[0].fadeOutCount == 0)
+        #expect(scheduler.pendingLabels.isEmpty)
+    }
+
+    @Test func dictatingDuringPendingFadeCancelsIt() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.dictating(partial: "一"))
+        controller.show(.idle)                    // 淡出挂起(5s 内)
+        controller.show(.dictating(partial: "二"))  // 热键重按,打断淡出
+        scheduler.advance(by: 60)
+
+        #expect(scheduler.pendingLabels.isEmpty)
+        #expect(factory.panels[0].fadeOutCount == 0)
+        #expect(factory.panels[0].isVisible)
+        #expect(factory.panels[0].alphaValue == 1)
+    }
+
+    @Test func lateFadeCompletionAfterInterruptionIsIgnored() {
+        // 淡出动画进行中来了新 dictating:迟到的完成回调不得把面板藏掉
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.dictating(partial: "一"))
+        controller.show(.idle)
+        scheduler.advance(by: 5)                  // 淡出已启动、未完成
+        #expect(factory.panels[0].fadeOutCount == 1)
+
+        controller.show(.dictating(partial: "二"))
+        factory.panels[0].completeFades()         // 迟到的完成回调
+
+        #expect(factory.panels[0].orderOutCount == 0)
+        #expect(factory.panels[0].isVisible)
+        #expect(factory.panels[0].alphaValue == 1)
+    }
+
+    @Test func repeatedIdleDoesNotDuplicateFade() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.dictating(partial: "x"))
+        controller.show(.idle)
+        controller.show(.idle)
+        #expect(scheduler.pendingLabels == ["fade"])
+    }
+
+    @Test func idleBeforeAnyPresentationDoesNothing() {
+        let scheduler = ManualScheduler()
+        let factory = FakePanelFactory()
+        let controller = makeController(scheduler: scheduler, factory: factory)
+
+        controller.show(.idle)
+        #expect(factory.requests.isEmpty)      // 面板未创建
+        #expect(scheduler.pendingLabels.isEmpty)  // 无定时器
+    }
+
+    @Test func menuTitleSinkReceivesPhaseTitles() {
+        let titles = ReferenceBox<[String]>([])
+        let controller = makeController(menuTitles: titles)
+
+        controller.show(.dictating(partial: "hi"))
+        controller.show(.idle)
+
+        #expect(titles.values == ["Vela(听写中…)", "Vela"])
+    }
+}

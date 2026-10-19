@@ -1,6 +1,7 @@
 # ADR-0004:LLM 大脑 = 原生 Swift agent loop 直连 API,手写薄客户端
 
 - 状态:已接受(2026-10-16,票 01)
+- 部分被 ADR-0011 取代:客户端改为中立 `LanguageModel` + OpenAI 兼容 SSE 流式实现;循环迁入 AgentCore.AgentLoop;决策用 glm-5.3 文本模型,视觉降为 look 工具
 - 关联:spike `spikes/agent-loop/`(5/5 测试,双端点真机验证)
 
 ## 背景

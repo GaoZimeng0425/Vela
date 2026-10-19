@@ -1,7 +1,7 @@
 # I2 HotkeyCenter 热键中心
 
 Type: implement
-Status: open
+Status: resolved
 Blocked by: I0
 
 ## 任务

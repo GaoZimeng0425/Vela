@@ -1,0 +1,120 @@
+import Foundation
+
+// MARK: - 规则表(ADR-0008:默认直通,前置规则表触发 confirm)
+
+/// 门控裁决。
+public enum Verdict: Sendable, Equatable {
+    case pass
+    /// 需要用户放行(reason 面板展示;ruleID 供会话内同类放行记忆)
+    case confirm(ruleID: String, reason: String)
+}
+
+/// 门控判定(纯函数,可单测)。
+public protocol GateKeeping: Sendable {
+    func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict
+}
+
+/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut。
+public struct RuleTableGateKeeper: GateKeeping {
+    /// 终端类 bundle id(集成终端的编辑器也算)。
+    public static let terminalBundleIDs: Set<String> = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "com.todeskg.iterm2",
+        "dev.warp.Warp-Stable",
+        "dev.zap.Zap",
+        "net.kovidgoyal.kitty",
+        "io.alacritty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+        "com.mitchellh.ghostty",
+        "com.microsoft.VSCode",
+        "com.todesktop.230313mzl4w4u92",  // Cursor(集成终端)
+    ]
+
+    /// 回车键位:Return / 小键盘 Enter
+    static let returnKeyCodes: Set<UInt8> = [0x24, 0x4C]
+    /// 终端里等同回车的 ctrl 组合:ctrl+m(CR)、ctrl+j(LF)、ctrl+o(bash 执行并取下一行)
+    static let controlEnterKeyCodes: Set<UInt8> = [0x2E, 0x26, 0x1F]
+
+    public init() {}
+
+    public func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
+        // 按键按**解析后的语义**判(与 press_key 发事件用同一个 KeyChord):
+        // 字符串比对会被修饰键/空白变体绕过(shift+enter、ctrl+m、"enter\t"…)
+        let chord = call.name == "press_key" ? call.string("key").flatMap(KeyChord.parse) : nil
+        let inTerminal = frontmostBundleID.map(Self.terminalBundleIDs.contains) ?? false
+        // 规则 1:终端上的回车(任意修饰键)或等效 ctrl 组合;
+        // 规则 4:往终端打带换行的文字,效果同回车——共用一条规则,放行一次本会话都过
+        let pressesEnter = chord.map(Self.isEnterLike) ?? false
+        let typesNewline = call.name == "type_text"
+            && (call.string("text")?.contains(where: \.isNewline) ?? false)
+        if inTerminal, pressesEnter || typesNewline {
+            return .confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
+        }
+        // 规则 2:任意带 ⌘ 的 Q(⌘Q 退出应用、⇧⌘Q 注销)
+        if let chord, chord.modifiers.contains(.command), chord.mainKeyCode == KeyChord.letterKeys["q"] {
+            return .confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
+        }
+        // 规则 3:快捷指令可含「运行 Shell 脚本」,能力等价执行命令
+        if call.name == "run_shortcut" {
+            let name = call.string("name") ?? "?"
+            return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
+        }
+        return .pass
+    }
+
+    static func isEnterLike(_ chord: KeyChord.Parsed) -> Bool {
+        guard let main = chord.mainKeyCode else { return false }
+        return returnKeyCodes.contains(main)
+            || (chord.modifiers.contains(.control) && controlEnterKeyCodes.contains(main))
+    }
+}
+
+// MARK: - 放行与中间件
+
+/// 向用户请求放行(面板按钮实现;false = 拒绝/超时/取消)。
+public protocol Approving: Sendable {
+    func approve(reason: String) async -> Bool
+}
+
+/// 用户拒绝放行:中止整个任务(不是普通工具失败)。
+public struct GateDenied: Error, Sendable, Equatable {
+    public let reason: String
+    public init(reason: String) { self.reason = reason }
+}
+
+/// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
+/// 一个实例 = 一个会话:同规则放行一次后本会话自动放行,新会话新建实例即重置。
+public actor GatedExecutor: ToolExecuting {
+    public nonisolated let specs: [ToolSpec]
+    private let inner: any ToolExecuting
+    private let gate: any GateKeeping
+    private let approver: any Approving
+    private let frontmostBundleID: @Sendable () async -> String?
+    private var grantedRuleIDs: Set<String> = []
+
+    public init(
+        inner: any ToolExecuting,
+        gate: any GateKeeping,
+        approver: any Approving,
+        frontmostBundleID: @escaping @Sendable () async -> String?
+    ) {
+        self.specs = inner.specs
+        self.inner = inner
+        self.gate = gate
+        self.approver = approver
+        self.frontmostBundleID = frontmostBundleID
+    }
+
+    public func execute(_ call: ToolCall) async throws -> ToolResult {
+        let verdict = gate.verdict(for: call, frontmostBundleID: await frontmostBundleID())
+        if case .confirm(let ruleID, let reason) = verdict, !grantedRuleIDs.contains(ruleID) {
+            let approved = await approver.approve(reason: reason)
+            try Task.checkCancellation()
+            guard approved else { throw GateDenied(reason: reason) }
+            grantedRuleIDs.insert(ruleID)
+        }
+        return try await inner.execute(call)
+    }
+}
