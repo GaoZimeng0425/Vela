@@ -14,7 +14,7 @@ public protocol GateKeeping: Sendable {
     func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict
 }
 
-/// v1 规则表:终端回车 / 任意 ⌘Q / run_shortcut。
+/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut。
 public struct RuleTableGateKeeper: GateKeeping {
     /// 终端类 bundle id(集成终端的编辑器也算)。
     public static let terminalBundleIDs: Set<String> = [
@@ -34,9 +34,13 @@ public struct RuleTableGateKeeper: GateKeeping {
 
     public func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
         let key = call.string("key")?.lowercased().replacingOccurrences(of: " ", with: "")
-        // 规则 1:终端上的回车(替用户执行命令)
-        if call.name == "press_key", key == "enter" || key == "return",
-           let bundle = frontmostBundleID, Self.terminalBundleIDs.contains(bundle) {
+        let inTerminal = frontmostBundleID.map(Self.terminalBundleIDs.contains) ?? false
+        // 规则 1:终端上的回车(替用户执行命令);
+        // 规则 4:往终端打带换行的文字,效果同回车——共用一条规则,放行一次本会话都过
+        let pressesEnter = call.name == "press_key" && (key == "enter" || key == "return")
+        let typesNewline = call.name == "type_text"
+            && (call.string("text")?.contains(where: \.isNewline) ?? false)
+        if inTerminal, pressesEnter || typesNewline {
             return .confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
         }
         // 规则 2:任意 ⌘Q(退出应用动静太大)

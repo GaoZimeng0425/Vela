@@ -3,6 +3,7 @@ import HotkeyCenter
 import Permissions
 import Transcriber
 import Session
+import ScreenContext
 
 @main
 struct VelaApp: App {
@@ -85,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             // 注入:干跑捕获(不注入文字,仅报告目标判定)
             env.injector.captureTarget()
+
+            // 屏幕观察:前台窗口 AX 快照(大脑每轮看到的就是这段)
+            let started = ContinuousClock.now
+            let snapshot = await Task.detached { AXSnapshotter().capture() }.value
+            print("snapshot: \(snapshot.elements.count) 元素 / \(snapshot.texts.count) 段文字,耗时 \(ContinuousClock.now - started)")
+            print(ScreenSensor.render(snapshot).split(separator: "\n").prefix(25).joined(separator: "\n"))
 
             if let err = env.startupError { print("startupError: \(err)") }
             print("== selftest 完成 ==")

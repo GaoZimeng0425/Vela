@@ -3,7 +3,7 @@ import Foundation
 import AgentCore
 import ScreenContext
 
-// MARK: - 九工具各自实现(ADR-0010)
+// MARK: - 六个工具(ADR-0011:ref 语义定位优先,坐标兜底)
 
 /// open_app:按名字(英文名/中文名/mdfind 兜底)打开应用。
 public struct OpenAppTool: AgentTool {
@@ -122,18 +122,23 @@ public struct OpenAppTool: AgentTool {
     }
 }
 
-/// type_text:向当前焦点输入文字(注入器经协议注入,默认键盘兜底)。
+/// type_text:打字。可带 ref 先把焦点移到那个输入框(AX 聚焦,不行就点它中心)。
 public struct TypeTextTool: AgentTool {
     public let name = "type_text"
-    public let description = "向当前焦点的输入框打字(插入文字)"
+    public let description = "打字(插入文字)。传 ref 会先聚焦该输入框;不传则输入到当前焦点。要替换原内容先 press_key cmd+a"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "text", description: "要输入的完整文字"),
+        ToolParam(type: "string", name: "ref", description: "目标输入框编号,如 e3(可省)", required: false),
     ]
 
     private let typing: TextTyping
+    private let elements: any ElementResolving
+    private let poster: EventSynthesizing
 
-    public init(typing: TextTyping) {
+    public init(typing: TextTyping, elements: any ElementResolving = EmptyElementTable(), poster: EventSynthesizing = CGEventPoster()) {
         self.typing = typing
+        self.elements = elements
+        self.poster = poster
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -141,14 +146,23 @@ public struct TypeTextTool: AgentTool {
             return .failure("type_text 缺少文字")
         }
         guard text.count <= 3000 else { return .failure("文字太长(\(text.count) 字,上限 3000)") }
+        if let ref = nonEmpty(call.string("ref")) {
+            guard let handle = elements.element(for: ref) else { return staleRef(ref) }
+            if !handle.focus() {
+                guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
+                guard poster.canPostEvents else { return .failure("没有设备控制权限") }
+                _ = await poster.click(x: frame.midX, y: frame.midY, button: "left", clickCount: 1)
+            }
+            try? await Task.sleep(for: .milliseconds(80))  // 等焦点落定再注入
+        }
         return await typing.type(text)
     }
 }
 
-/// press_key:按组合键(门控规则表盯 enter/⌘Q,见 GateKeeper)。
+/// press_key:按组合键(门控规则表盯终端 enter / ⌘Q,见 AgentCore.Gate)。
 public struct PressKeyTool: AgentTool {
     public let name = "press_key"
-    public let description = "按组合键/热键(修饰键+主键)"
+    public let description = "按组合键/热键(修饰键+主键),如 enter、cmd+a(全选)、delete(删除选中)、cmd+c"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "key", description: "键名,如 enter/esc/tab/delete/space/a-z/0-9/f1-f5 或组合 cmd+c、cmd+q、ctrl+shift+tab"),
     ]
@@ -160,7 +174,7 @@ public struct PressKeyTool: AgentTool {
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let key = call.string("key")?.trimmingCharacters(in: .whitespaces), !key.isEmpty else {
+        guard let key = nonEmpty(call.string("key")) else {
             return .failure("press_key 缺少键名")
         }
         guard KeyChord.parse(key) != nil else {
@@ -172,137 +186,105 @@ public struct PressKeyTool: AgentTool {
     }
 }
 
-/// click:全局坐标点击(坐标来自大脑看截图;主屏左上为原点)。
+/// click:优先按 ref 语义点击(AXPress / 输入框聚焦),失败或没 ref 才落到坐标点击。
 public struct ClickTool: AgentTool {
     public let name = "click"
-    public let description = "按坐标点击(兜底通道;优先用 click_element 语义定位)。主屏左上为 0,0,截图像素坐标即屏幕点坐标"
+    public let description = "点击界面元素。优先传 ref(屏幕观察里的 [eN] 编号);观察里没有合适元素时才用坐标 x,y(屏幕点,左上为 0,0)"
     public let parameters: [ToolParam] = [
-        ToolParam(type: "number", name: "x", description: "横坐标(点)"),
-        ToolParam(type: "number", name: "y", description: "纵坐标(点)"),
+        ToolParam(type: "string", name: "ref", description: "元素编号,如 e3(推荐)", required: false),
+        ToolParam(type: "number", name: "x", description: "横坐标(点;无 ref 时用)", required: false),
+        ToolParam(type: "number", name: "y", description: "纵坐标(点;无 ref 时用)", required: false),
         ToolParam(type: "string", name: "button", description: "left(默认)或 right", required: false),
+        ToolParam(type: "number", name: "count", description: "1=单击(默认) 2=双击", required: false),
     ]
 
     private let poster: EventSynthesizing
+    private let elements: any ElementResolving
 
-    public init(poster: EventSynthesizing) {
+    public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable()) {
         self.poster = poster
+        self.elements = elements
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let x = call.number("x"), let y = call.number("y") else {
-            return .failure("click 缺少合法坐标(需要数字 x/y)")
-        }
         let button = call.string("button") ?? "left"
         guard button == "left" || button == "right" else { return .failure("button 只能 left/right") }
-        guard poster.canPostEvents else { return .failure("没有设备控制权限") }
-        let ok = await poster.click(x: x, y: y, button: button, clickCount: 1)
-        return ok ? .success("已点击 (\(Int(x)),\(Int(y)))") : .failure("点击失败")
-    }
-}
+        let count = Int(call.number("count") ?? 1)
+        guard count == 1 || count == 2 else { return .failure("count 只能 1 或 2") }
 
-/// move_mouse:移动光标。
-public struct MoveMouseTool: AgentTool {
-    public let name = "move_mouse"
-    public let description = "移动鼠标到屏幕坐标"
-    public let parameters: [ToolParam] = [
-        ToolParam(type: "number", name: "x", description: "横坐标(点)"),
-        ToolParam(type: "number", name: "y", description: "纵坐标(点)"),
-    ]
-
-    private let poster: EventSynthesizing
-
-    public init(poster: EventSynthesizing) {
-        self.poster = poster
-    }
-
-    public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let x = call.number("x"), let y = call.number("y") else {
-            return .failure("move_mouse 缺少合法坐标")
+        let point: CGPoint
+        let target: String
+        if let ref = nonEmpty(call.string("ref")) {
+            guard let handle = elements.element(for: ref) else { return staleRef(ref) }
+            // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏)
+            if button == "left", count == 1 {
+                if handle.isTextInput, handle.focus() { return .success("已聚焦 \(ref) \(handle.summary)") }
+                if !handle.isTextInput, handle.press() { return .success("已点击 \(ref) \(handle.summary)") }
+            }
+            guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
+            point = CGPoint(x: frame.midX, y: frame.midY)
+            target = "\(ref) \(handle.summary)"
+        } else if let x = call.number("x"), let y = call.number("y") {
+            point = CGPoint(x: x, y: y)
+            target = "(\(Int(x)),\(Int(y)))"
+        } else {
+            return .failure("click 需要 ref,或数字坐标 x/y")
         }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
-        let ok = await poster.moveMouse(x: x, y: y)
-        return ok ? .success("已移动到 (\(Int(x)),\(Int(y)))") : .failure("移动失败")
+        let ok = await poster.click(x: point.x, y: point.y, button: button, clickCount: count)
+        return ok ? .success("已\(count == 2 ? "双击" : "点击") \(target)") : .failure("点击失败")
     }
 }
 
-/// scroll:竖向滚动。
+/// scroll:竖向滚动;传 ref 或 x/y 时先把鼠标移过去(滚的是鼠标下的区域)。
 public struct ScrollTool: AgentTool {
     public let name = "scroll"
-    public let description = "在当前光标处滚动"
+    public let description = "滚动。滚的是鼠标所在区域:传 ref 或 x/y 会先把鼠标移过去"
     public let parameters: [ToolParam] = [
-        ToolParam(type: "number", name: "dy", description: "行数,正=向上滚,负=向下滚"),
+        ToolParam(type: "number", name: "dy", description: "行数,正=向上滚,负=向下滚(±60 以内)"),
+        ToolParam(type: "string", name: "ref", description: "在哪个元素上滚(可省)", required: false),
+        ToolParam(type: "number", name: "x", description: "横坐标(可省)", required: false),
+        ToolParam(type: "number", name: "y", description: "纵坐标(可省)", required: false),
     ]
 
     private let poster: EventSynthesizing
+    private let elements: any ElementResolving
 
-    public init(poster: EventSynthesizing) {
+    public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable()) {
         self.poster = poster
+        self.elements = elements
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let dy = call.number("dy"), abs(dy) <= 60 else {
-            return .failure("scroll 需要 dy 行数(±60 以内)")
+        guard let dy = call.number("dy"), abs(dy) <= 60, dy != 0 else {
+            return .failure("scroll 需要 dy 行数(±60 以内,非 0)")
+        }
+        var point: CGPoint?
+        if let ref = nonEmpty(call.string("ref")) {
+            guard let handle = elements.element(for: ref) else { return staleRef(ref) }
+            guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
+            point = CGPoint(x: frame.midX, y: frame.midY)
+        } else if let x = call.number("x"), let y = call.number("y") {
+            point = CGPoint(x: x, y: y)
         }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
+        if let point {
+            _ = await poster.moveMouse(x: point.x, y: point.y)
+            try? await Task.sleep(for: .milliseconds(40))
+        }
         let ok = await poster.scroll(dyLines: dy)
         return ok ? .success("已滚动 \(Int(dy)) 行") : .failure("滚动失败")
     }
 }
 
-/// select_all:⌘A 全选(编辑意图的第一步)。
-public struct SelectAllTool: AgentTool {
-    public let name = "select_all"
-    public let description = "全选当前输入框内容(⌘A)"
-    public let parameters: [ToolParam] = []
+// MARK: - 共用
 
-    private let poster: EventSynthesizing
-
-    public init(poster: EventSynthesizing) {
-        self.poster = poster
-    }
-
-    public func execute(_ call: ToolCall) async -> ToolResult {
-        guard poster.canPostEvents else { return .failure("没有设备控制权限") }
-        let ok = await poster.pressKeyChord("cmd+a")
-        return ok ? .success("已全选") : .failure("全选失败")
-    }
+func nonEmpty(_ s: String?) -> String? {
+    guard let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+    return s
 }
 
-/// delete_selection:删除选中内容(选择即显式意图,直通——ADR-0009)。
-public struct DeleteSelectionTool: AgentTool {
-    public let name = "delete_selection"
-    public let description = "删除当前选中的内容"
-    public let parameters: [ToolParam] = []
-
-    private let poster: EventSynthesizing
-
-    public init(poster: EventSynthesizing) {
-        self.poster = poster
-    }
-
-    public func execute(_ call: ToolCall) async -> ToolResult {
-        guard poster.canPostEvents else { return .failure("没有设备控制权限") }
-        let ok = await poster.pressKeyChord("delete")
-        return ok ? .success("已删除选中内容") : .failure("删除失败")
-    }
-}
-
-/// read_window_text:读前台窗口可见文本(AX,预算截断 ≤2K,回喂大脑)。
-public struct ReadWindowTextTool: AgentTool {
-    public let name = "read_window_text"
-    public let description = "读当前前台窗口的可见文本(约 2000 字内),用于了解窗口内容再决策"
-    public let parameters: [ToolParam] = []
-
-    public init() {}
-
-    public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-            return .failure("读不到前台应用")
-        }
-        // AX 走读已收敛到 ScreenContext.AXTextReader(评审⑥:全仓唯一实现)
-        let text = AXTextReader.windowText(pid: pid, budget: 2000)
-        return text.isEmpty
-            ? .failure("前台窗口读不到文本(可能无辅助功能权限或窗口无文本)")
-            : .success(text)
-    }
+/// ref 查不到 = 屏幕已变、快照已换代。
+func staleRef(_ ref: String) -> ToolResult {
+    .failure("\(ref) 已失效(屏幕已变),请按最新屏幕观察里的编号重试")
 }

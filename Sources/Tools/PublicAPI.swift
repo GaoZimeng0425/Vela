@@ -1,5 +1,6 @@
 import Foundation
 import AgentCore
+import ScreenContext
 import ShortcutsBridge
 
 // MARK: - 工具协议(值类型 ToolCall/ToolResult/ToolParam 定义在 AgentCore)
@@ -33,25 +34,21 @@ public struct ToolRegistry: ToolExecuting {
         self.specs = tools.map(\.spec).sorted { $0.name < $1.name }
     }
 
-    /// 全家桶(真机装配入口);打字器/发射器/快捷指令可注入。
+    /// 全家桶(真机装配入口):六个工具。元素操作按 ref 走 `elements`(与传感器共享同一快照器)。
+    /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
     public init(
         typing: TextTyping = RealKeyboardTyping(),
         poster: EventSynthesizing = CGEventPoster(),
+        elements: any ElementResolving = EmptyElementTable(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
     ) {
         self.init(tools: [
-            OpenAppTool(),
-            TypeTextTool(typing: typing),
+            ClickTool(poster: poster, elements: elements),
+            TypeTextTool(typing: typing, elements: elements, poster: poster),
             PressKeyTool(poster: poster),
-            ClickTool(poster: poster),
-            MoveMouseTool(poster: poster),
-            ScrollTool(poster: poster),
-            SelectAllTool(poster: poster),
-            DeleteSelectionTool(poster: poster),
-            ReadWindowTextTool(),
+            ScrollTool(poster: poster, elements: elements),
+            OpenAppTool(),
             RunShortcutTool(runner: shortcuts),
-            FindElementsTool(),
-            ClickElementTool(),
         ])
     }
 

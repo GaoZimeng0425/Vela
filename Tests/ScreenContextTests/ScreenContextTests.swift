@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import ScreenContext
@@ -12,7 +13,6 @@ struct ScreenContextTests {
         let b = ContextPack(frontmostApp: "微信", frontmostBundleID: "com.tencent.xinWeChat",
                             windowTitle: "聊天", screenshotJPEG: Data([1]), capturedAt: 100)
         #expect(a == b)
-        // 默认参数:降级字段可省
         let minimal = ContextPack(frontmostApp: "X")
         #expect(minimal.frontmostBundleID == "")
         #expect(minimal.screenshotJPEG == nil)
@@ -22,44 +22,131 @@ struct ScreenContextTests {
     @MainActor
     func noopCapturer() async {
         let pack = ContextPack(frontmostApp: "测试", windowTitle: "标题")
-        let capturer = NoopContextCapturer(pack: pack)
-        let captured = await capturer.capture()
+        let captured = await NoopContextCapturer(pack: pack).capture()
         #expect(captured == pack)
     }
 }
 
-/// AX 元素查询纯逻辑:role 互认/过滤匹配/人读描述。
-@Suite("AXElementQuery")
-struct AXElementQueryTests {
-    private func info(role: String, title: String = "", value: String = "", x: Double = 0, y: Double = 0) -> AXElementQuery.ElementInfo {
-        AXElementQuery.ElementInfo(role: role, title: title, value: value,
-                                   center: CGPoint(x: x, y: y), frameText: "")
+/// 快照构建纯逻辑:假 AX 树(值类型节点)驱动 SnapshotBuilder。
+@Suite("SnapshotBuilder")
+struct SnapshotBuilderTests {
+    /// 内存里的 AX 树节点。
+    struct FakeNode {
+        var info: AXNodeInfo
+        var children: [FakeNode] = []
+        var id: String
     }
 
-    @Test("role 匹配:短名/全名/大小写互认")
-    func roleMatching() {
-        #expect(AXElementQuery.roleMatches(actual: "AXButton", wanted: "button"))
-        #expect(AXElementQuery.roleMatches(actual: "AXButton", wanted: "AXButton"))
-        #expect(AXElementQuery.roleMatches(actual: "axtextfield", wanted: "TextField"))
-        #expect(!AXElementQuery.roleMatches(actual: "AXButton", wanted: "textfield"))
+    struct FakeReader: AXTreeReading {
+        func read(_ node: FakeNode) -> (info: AXNodeInfo, children: [FakeNode]) { (node.info, node.children) }
     }
 
-    @Test("过滤:name 匹配 title 或 value(contains,大小写不敏感)")
-    func filterMatching() {
-        let btn = info(role: "AXButton", title: "搜索")
-        #expect(AXElementQuery.matches(btn, filter: .init(name: "搜")))
-        #expect(AXElementQuery.matches(btn, filter: .init(role: "button", name: "搜索")))
-        #expect(!AXElementQuery.matches(btn, filter: .init(name: "设置")))
-
-        let field = info(role: "AXTextField", title: "", value: "hello World")
-        #expect(AXElementQuery.matches(field, filter: .init(name: "world")))   // 无 title 落到 value
-        #expect(AXElementQuery.matches(field, filter: .init(value: "hello")))
-        #expect(!AXElementQuery.matches(field, filter: .init(role: "button")))
+    private static func node(
+        _ id: String, _ role: String, title: String = "", desc: String = "", value: String = "",
+        placeholder: String = "", focused: Bool = false, enabled: Bool = true, pressable: Bool = false,
+        frame: CGRect = CGRect(x: 10, y: 20, width: 100, height: 30),
+        children: [FakeNode] = []
+    ) -> FakeNode {
+        FakeNode(info: AXNodeInfo(role: role, title: title, desc: desc, value: value, placeholder: placeholder,
+                                  frame: frame, enabled: enabled, focused: focused, pressable: pressable),
+                 children: children, id: id)
     }
 
-    @Test("describe:短角色+名称+坐标")
-    func describing() {
-        let btn = info(role: "AXButton", title: "登录", x: 100.6, y: 50.2)
-        #expect(AXElementQuery.describe(btn) == "Button「登录」(100,50)")
+    private func build(_ root: FakeNode, builder: SnapshotBuilder = SnapshotBuilder()) -> SnapshotBuilder.Result<FakeNode> {
+        builder.build(root: root, reader: FakeReader())
+    }
+
+    @Test("可交互元素按 DFS 顺序编号 e1…;标签取 title → description → placeholder")
+    func refsAndLabels() {
+        let tree = Self.node("win", "AXWindow", children: [
+            Self.node("b1", "AXButton", title: "发送"),
+            Self.node("g", "AXGroup", children: [
+                Self.node("t1", "AXTextField", placeholder: "搜索"),
+                Self.node("b2", "AXButton", desc: "关闭"),
+            ]),
+        ])
+        let result = build(tree)
+        #expect(result.elements.map(\.ref) == ["e1", "e2", "e3"])
+        #expect(result.elements.map(\.label) == ["发送", "搜索", "关闭"])
+        #expect(result.handles["e2"]?.id == "t1")
+        #expect(result.elements[1].isTextInput)
+    }
+
+    @Test("过滤:无标签按钮、禁用、零尺寸都不进清单;无标签输入框保留")
+    func filtering() {
+        let tree = Self.node("win", "AXWindow", children: [
+            Self.node("b0", "AXButton"),                                   // 无标签
+            Self.node("b1", "AXButton", title: "灰的", enabled: false),     // 禁用
+            Self.node("b2", "AXButton", title: "隐形", frame: .zero),       // 零尺寸
+            Self.node("t0", "AXTextArea"),                                  // 无标签输入框:保留
+        ])
+        let result = build(tree)
+        #expect(result.elements.map(\.ref) == ["e1"])
+        #expect(result.handles["e1"]?.id == "t0")
+    }
+
+    @Test("可按的 group(网页可点 div)算可交互;不进按钮内部(避免标签文字重复)")
+    func pressableGroupsAndNoDescentIntoButtons() {
+        let tree = Self.node("win", "AXWindow", children: [
+            Self.node("b", "AXButton", title: "确定", children: [Self.node("s", "AXStaticText", value: "确定")]),
+            Self.node("g", "AXGroup", title: "卡片", pressable: true),
+        ])
+        let result = build(tree)
+        #expect(result.elements.map(\.label) == ["确定", "卡片"])
+        #expect(result.texts.isEmpty)
+    }
+
+    @Test("窗口文字:静态文本收集、连续去重、与元素标签重复的跳过")
+    func texts() {
+        let tree = Self.node("win", "AXWindow", children: [
+            Self.node("s1", "AXStaticText", value: "你好"),
+            Self.node("s2", "AXStaticText", value: "你好"),
+            Self.node("s3", "AXStaticText", value: "发送"),
+            Self.node("b", "AXButton", title: "发送"),
+            Self.node("h", "AXHeading", title: "标题"),
+        ])
+        #expect(build(tree).texts == ["你好", "标题"])
+    }
+
+    @Test("焦点元素标记;值随元素带出")
+    func focusAndValue() {
+        let tree = Self.node("win", "AXWindow", children: [
+            Self.node("t", "AXTextField", title: "收件人", value: "张三", focused: true),
+        ])
+        let element = build(tree).elements[0]
+        #expect(element.focused)
+        #expect(element.value == "张三")
+        #expect(element.center == CGPoint(x: 60, y: 35))
+    }
+
+    @Test("预算:元素数/节点数超限即停并标记 truncated")
+    func budgets() {
+        let many = (0..<10).map { Self.node("b\($0)", "AXButton", title: "按钮\($0)") }
+        let tree = Self.node("win", "AXWindow", children: many)
+        let byElements = build(tree, builder: SnapshotBuilder(nodeBudget: 100, elementBudget: 3))
+        #expect(byElements.elements.count == 3)
+        #expect(byElements.truncated)
+
+        let byNodes = build(tree, builder: SnapshotBuilder(nodeBudget: 4, elementBudget: 100))
+        #expect(byNodes.elements.count == 3)  // 窗口本身占一个节点
+        #expect(byNodes.truncated)
+
+        #expect(!build(tree).truncated)
+    }
+
+    @Test("截止条件(墙钟预算)触发即停")
+    func deadline() {
+        let tree = Self.node("win", "AXWindow", children: [Self.node("b", "AXButton", title: "x")])
+        let result = SnapshotBuilder().build(root: tree, reader: FakeReader(), shouldStop: { true })
+        #expect(result.elements.isEmpty)
+        #expect(result.truncated)
+    }
+
+    @Test("角色短名:AXButton → button,输入类统一 textfield")
+    func shortRoles() {
+        #expect(AXSnapshot.Element.shortRole("AXButton") == "button")
+        #expect(AXSnapshot.Element.shortRole("AXTextArea") == "textfield")
+        #expect(AXSnapshot.Element.shortRole("AXSearchField") == "textfield")
+        #expect(AXSnapshot.Element.shortRole("AXMenuItem") == "menuitem")
     }
 }

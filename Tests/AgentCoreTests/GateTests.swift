@@ -42,11 +42,19 @@ struct RuleTableGateKeeperTests {
         #expect(reason.contains("倒计时"))
     }
 
+    @Test("规则 4:往终端打带换行的文字 = 按回车(共用 terminal-enter,放行一次同会话都过)")
+    func terminalNewlineText() {
+        let expected = Verdict.confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
+        #expect(verdict("type_text", ["text": "ls -la\n"], "com.apple.Terminal") == expected)
+        #expect(verdict("type_text", ["text": "a\rb"], "net.kovidgoyal.kitty") == expected)
+        #expect(verdict("type_text", ["text": "第一行\n第二行"], "com.apple.Notes") == .pass)
+    }
+
     @Test("其他工具默认直通")
     func defaultPass() {
-        #expect(verdict("delete_selection", [:], "com.apple.Terminal") == .pass)
         #expect(verdict("open_app", ["name": "微信"], nil) == .pass)
-        #expect(verdict("type_text", ["text": "rm -rf"], "com.apple.Terminal") == .pass)
+        #expect(verdict("type_text", ["text": "rm -rf"], "com.apple.Terminal") == .pass)  // 没回车不执行
+        #expect(verdict("click", ["ref": "e1"], "com.apple.Terminal") == .pass)
     }
 }
 

@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import ApplicationServices
 import Foundation
 import ScreenCaptureKit
 
@@ -10,7 +11,9 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
 
     public func capture() async -> ContextPack {
         let frontmost = NSWorkspace.shared.frontmostApplication
-        let title = frontmost.map { AXTextReader.focusedWindowTitle(pid: $0.processIdentifier) } ?? ""
+        let title = frontmost
+            .flatMap { AXSnapshotter.copyElement(AXUIElementCreateApplication($0.processIdentifier), kAXFocusedWindowAttribute) }
+            .map { AXSnapshotter.copyString($0, kAXTitleAttribute) } ?? ""
         let shot = await screenshotJPEG()
         return ContextPack(
             frontmostApp: frontmost?.localizedName ?? "(未知)",

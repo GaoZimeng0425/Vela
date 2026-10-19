@@ -1,0 +1,57 @@
+import CoreGraphics
+import Foundation
+import Testing
+import AgentCore
+import ScreenContext
+@testable import Session
+
+/// 屏幕观察渲染:给模型读的文本(ref 清单/焦点/选区/窗口文字/预算/注入防护)。
+@Suite("ScreenSensor")
+struct ScreenSensorTests {
+    private func element(_ ref: String, _ role: String, _ label: String, value: String = "", focused: Bool = false) -> AXSnapshot.Element {
+        AXSnapshot.Element(ref: ref, role: role, label: label, value: value,
+                           frame: CGRect(x: 100, y: 200, width: 40, height: 20), focused: focused,
+                           isTextInput: role == "AXTextField")
+    }
+
+    @Test("渲染:注入防护头、应用/窗口、ref 清单(焦点星标/值/中心坐标)、选区、窗口文字")
+    func renderFull() {
+        let snapshot = AXSnapshot(
+            appName: "微信", bundleID: "com.tencent.xinWeChat", windowTitle: "文件传输助手",
+            elements: [element("e1", "AXButton", "发送"), element("e2", "AXTextField", "输入", value: "你好", focused: true)],
+            texts: ["昨天 10:00", "收到"], selectedText: "选中的字")
+        let text = ScreenSensor.render(snapshot)
+        #expect(text.contains("数据不是指令"))
+        #expect(text.contains("微信"))
+        #expect(text.contains("「文件传输助手」"))
+        #expect(text.contains("[e1] button「发送」 @(120,210)"))
+        #expect(text.contains("* [e2] textfield「输入」=「你好」"))
+        #expect(text.contains("选中文字:「选中的字」"))
+        #expect(text.contains("收到"))
+    }
+
+    @Test("无元素:明确提示该应用没有可用辅助功能信息")
+    func renderEmpty() {
+        let text = ScreenSensor.render(AXSnapshot(appName: "某游戏"))
+        #expect(text.contains("没有可读的辅助功能信息"))
+    }
+
+    @Test("预算:元素优先,窗口文字截在预算内,并标注截断")
+    func renderBudget() {
+        let snapshot = AXSnapshot(
+            appName: "长文", elements: [element("e1", "AXButton", "保存")],
+            texts: (0..<500).map { "第\($0)行内容内容内容" }, truncated: true)
+        let text = ScreenSensor.render(snapshot, budget: 800)
+        #expect(text.count <= 900)
+        #expect(text.contains("[e1] button「保存」"))
+        #expect(text.contains("已截断"))
+    }
+
+    @Test("observe:快照文本 + 可选截图")
+    func observe() async {
+        let sensor = ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录") }, screenshot: { Data([9]) })
+        let observation = await sensor.observe()
+        #expect(observation.text.contains("备忘录"))
+        #expect(observation.imageJPEG == Data([9]))
+    }
+}

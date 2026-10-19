@@ -1,8 +1,8 @@
 import Foundation
 
-/// ScreenContext — 屏幕上下文采集能力(ADR-0001 模块;评审②落位)。
-/// 归一三处重复:ContextPack 类型(原住在消费方 Brain)、截图采集(原长在组装根)、
-/// AX 走读(原散在 Tools/Vela/TextInjector)。M3 冻结帧管线将来也安家在此。
+/// ScreenContext — 屏幕上下文采集能力(ADR-0001 模块)。
+/// 两类产物:`AXSnapshot`(前台窗口语义快照,元素带 ref,`AXSnapshotter` 持有 ref → 元素表供工具操作)
+/// 与 `ContextPack`(截图 + 前台信息)。M3 冻结帧管线将来也安家在此。
 
 /// 上下文包(每轮决策前重采——工具执行后屏幕已变,ADR-0011)。
 public struct ContextPack: Sendable, Equatable {
@@ -49,4 +49,10 @@ public struct NoopContextCapturer: ScreenContextCapturing {
     }
 
     public func capture() async -> ContextPack { pack }
+}
+
+/// 空元素表(测试/无快照器装配时的默认值:任何 ref 都查不到)。
+public struct EmptyElementTable: ElementResolving {
+    public init() {}
+    public func element(for ref: String) -> (any UIElementHandle)? { nil }
 }

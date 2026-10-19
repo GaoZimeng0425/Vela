@@ -84,10 +84,12 @@ final class AppEnvironment: ObservableObject {
         }
         self.status = presenter
         self.permissions = permissions
-        // 屏幕上下文采集(ScreenContext 模块;组装层只挑实现)
+        // 屏幕上下文:AX 快照器由传感器(采快照、刷新 ref 表)与工具(按 ref 操作)共享同一实例
         let contextCapturer: any ScreenContextCapturing = ScreenCaptureKitCapturer()
-        // 工具注册表(ADR-0010 九工具);打字走 TextInjector 三级回落
-        let toolRegistry = ToolRegistry(typing: TextInjectorTyping(injector: injector), shortcuts: shortcuts)
+        let snapshotter = AXSnapshotter()
+        // 工具注册表(六工具);打字走 TextInjector 三级回落
+        let toolRegistry = ToolRegistry(
+            typing: TextInjectorTyping(injector: injector), elements: snapshotter, shortcuts: shortcuts)
         let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
@@ -98,7 +100,9 @@ final class AppEnvironment: ObservableObject {
             .map { OpenAICompatibleClient(config: .init(apiKey: $0)) } ?? UnconfiguredModel()
         self.agent = AgentFlow(
             transcriber: transcriber, model: model, tools: toolRegistry,
-            sensors: ContextPackSensor { await contextCapturer.capture() },
+            sensors: ScreenSensor(
+                snapshot: { snapshotter.capture() },
+                screenshot: { await contextCapturer.capture().screenshotJPEG }),
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),

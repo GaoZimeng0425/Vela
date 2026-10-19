@@ -6,7 +6,7 @@ import ShortcutsBridge
 import AgentCore
 @testable import Tools
 
-/// 九工具与注册表:参数校验/分发/解析(输入合成全部注入假发射器,不发真事件)。
+/// 六工具与注册表:参数校验/分发/ref 语义定位/解析(输入合成全部注入假发射器,不发真事件)。
 @Suite("ToolRegistry")
 struct ToolsTests {
     // MARK: - 测试替身
@@ -39,28 +39,42 @@ struct ToolsTests {
         }
     }
 
-    private func registry(log: Recorder, canPost: Bool = true) -> ToolRegistry {
-        ToolRegistry(typing: FakeTyping(log: log), poster: FakePoster(log: log, canPostEvents: canPost))
+    /// 假元素句柄:记录 press/focus;pressOK/focusOK 控制语义通道成败。
+    private struct FakeHandle: UIElementHandle {
+        let log: Recorder
+        let summary: String
+        let isTextInput: Bool
+        var pressOK = true
+        var focusOK = true
+        var frame: CGRect? = CGRect(x: 100, y: 200, width: 40, height: 20)
+        func currentFrame() -> CGRect? { frame }
+        func press() -> Bool { log.add("press:\(summary)"); return pressOK }
+        func focus() -> Bool { log.add("focus:\(summary)"); return focusOK }
+    }
+
+    private struct FakeElements: ElementResolving {
+        let table: [String: FakeHandle]
+        func element(for ref: String) -> (any UIElementHandle)? { table[ref] }
+    }
+
+    private func registry(log: Recorder, canPost: Bool = true, elements: [String: FakeHandle] = [:]) -> ToolRegistry {
+        ToolRegistry(typing: FakeTyping(log: log), poster: FakePoster(log: log, canPostEvents: canPost),
+                     elements: FakeElements(table: elements))
     }
 
     // MARK: - 注册表
 
-    @Test("十工具全注册,descriptors 带名字+描述+参数")
-    func tenToolsRegistered() {
-        let log = Recorder()
-        let reg = registry(log: log)
-        #expect(reg.names.count == 12)
-        #expect(reg.names.contains("run_shortcut"))
-        #expect(reg.names.contains("click_element"))
-        #expect(reg.names.contains("find_elements"))
-        for d in reg.specs {
-            #expect(!d.description.isEmpty)
+    @Test("六工具全注册,specs 带名字+描述+参数")
+    func sixToolsRegistered() {
+        let reg = registry(log: Recorder())
+        #expect(reg.names == ["click", "open_app", "press_key", "run_shortcut", "scroll", "type_text"])
+        for spec in reg.specs {
+            #expect(!spec.description.isEmpty)
         }
-        // 抽查 schema:click 有 x/y 数字参数,button 非必填
+        // click 的 ref/x/y 全可选(二选一由工具校验)
         let click = reg.specs.first { $0.name == "click" }!
-        #expect(click.parameters.count == 3)
-        #expect(click.parameters[0].type == "number")
-        #expect(click.parameters.first { $0.name == "button" }?.required == false)
+        #expect(click.parameters.allSatisfy { !$0.required })
+        #expect(click.parameters.first { $0.name == "x" }?.type == "number")
     }
 
     @Test("run_shortcut:分发到 runner,参数校验,错误可读")
@@ -103,16 +117,12 @@ struct ToolsTests {
         let reg = registry(log: log)
         _ = await reg.execute(ToolCall(name: "type_text", args: ["text": "你好"]))
         _ = await reg.execute(ToolCall(name: "press_key", args: ["key": "cmd+a"]))
-        _ = await reg.execute(ToolCall(name: "click", args: ["x": "100", "y": "200"]))
-        _ = await reg.execute(ToolCall(name: "move_mouse", args: ["x": "1", "y": "2"]))
+        _ = await reg.execute(ToolCall(id: "c", name: "click", arguments: .object(["x": .number(100), "y": .number(200)])))
         _ = await reg.execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
-        _ = await reg.execute(ToolCall(name: "select_all", args: [:]))
-        _ = await reg.execute(ToolCall(name: "delete_selection", args: [:]))
         let calls = log.all.joined(separator: " ")
         #expect(calls.contains("type:你好"))
         #expect(calls.contains("key:cmd+a"))
         #expect(calls.contains("click:100,200:left"))
-        #expect(calls.contains("move:1,2"))
         #expect(calls.contains("scroll:-3"))
     }
 
@@ -127,16 +137,88 @@ struct ToolsTests {
             ToolCall(name: "type_text", args: ["text": ""]),
             ToolCall(name: "press_key", args: ["key": "not+a+key"]),
             ToolCall(name: "press_key", args: [:]),
+            ToolCall(name: "click", args: [:]),
             ToolCall(name: "click", args: ["x": "abc", "y": "1"]),
             ToolCall(name: "click", args: ["x": "1", "y": "2", "button": "middle"]),
+            ToolCall(name: "click", args: ["x": "1", "y": "2", "count": "3"]),
             ToolCall(name: "scroll", args: ["dy": "999"]),
-            ToolCall(name: "move_mouse", args: [:]),
+            ToolCall(name: "scroll", args: ["dy": "0"]),
         ]
-        for action in bad {
-            let result = await reg.execute(action)
-            #expect(!result.ok, "\(action) 应失败")
+        for call in bad {
+            let result = await reg.execute(call)
+            #expect(!result.ok, "\(call) 应失败")
         }
         #expect(log.isEmpty)  // 全程没碰发射器
+    }
+
+    // MARK: - ref 语义定位
+
+    @Test("click ref:按钮走 AXPress,不动鼠标")
+    func clickRefPress() async {
+        let log = Recorder()
+        let reg = registry(log: log, elements: ["e1": FakeHandle(log: log, summary: "button「发送」", isTextInput: false)])
+        let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(result.ok && result.detail.contains("发送"))
+        #expect(log.all == ["press:button「发送」"])
+    }
+
+    @Test("click ref:输入框走聚焦")
+    func clickRefFocus() async {
+        let log = Recorder()
+        let reg = registry(log: log, elements: ["e2": FakeHandle(log: log, summary: "textfield「搜索」", isTextInput: true)])
+        let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e2"]))
+        #expect(result.ok && result.detail.contains("聚焦"))
+        #expect(log.all == ["focus:textfield「搜索」"])
+    }
+
+    @Test("click ref:AXPress 不支持 → 落到元素中心坐标点击;右键/双击直接坐标")
+    func clickRefFallback() async {
+        let log = Recorder()
+        var handle = FakeHandle(log: log, summary: "button「菜单」", isTextInput: false)
+        handle.pressOK = false
+        let reg = registry(log: log, elements: ["e1": handle])
+        #expect(await reg.execute(ToolCall(name: "click", args: ["ref": "e1"])).ok)
+        #expect(log.all == ["press:button「菜单」", "click:120,210:left"])
+
+        _ = await reg.execute(ToolCall(name: "click", args: ["ref": "e1", "button": "right"]))
+        #expect(log.all.last == "click:120,210:right")
+    }
+
+    @Test("ref 失效/元素已消失:给出可读指引,不发事件")
+    func staleRef() async {
+        let log = Recorder()
+        var gone = FakeHandle(log: log, summary: "button「x」", isTextInput: false)
+        gone.pressOK = false
+        gone.frame = nil
+        let reg = registry(log: log, elements: ["e1": gone])
+        let stale = await reg.execute(ToolCall(name: "click", args: ["ref": "e9"]))
+        #expect(!stale.ok && stale.detail.contains("已失效"))
+        let vanished = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(!vanished.ok && vanished.detail.contains("不在屏幕上"))
+        #expect(!log.all.contains { $0.hasPrefix("click:") })
+    }
+
+    @Test("type_text ref:先聚焦再打字;聚焦失败点中心再打")
+    func typeIntoRef() async {
+        let log = Recorder()
+        var stubborn = FakeHandle(log: log, summary: "textfield「b」", isTextInput: true)
+        stubborn.focusOK = false
+        let reg = registry(log: log, elements: [
+            "e1": FakeHandle(log: log, summary: "textfield「a」", isTextInput: true),
+            "e2": stubborn,
+        ])
+        _ = await reg.execute(ToolCall(name: "type_text", args: ["text": "你好", "ref": "e1"]))
+        #expect(log.all == ["focus:textfield「a」", "type:你好"])
+        _ = await reg.execute(ToolCall(name: "type_text", args: ["text": "再见", "ref": "e2"]))
+        #expect(Array(log.all.suffix(3)) == ["focus:textfield「b」", "click:120,210:left", "type:再见"])
+    }
+
+    @Test("scroll ref:先把鼠标移到元素中心再滚")
+    func scrollAtRef() async {
+        let log = Recorder()
+        let reg = registry(log: log, elements: ["e1": FakeHandle(log: log, summary: "list「消息」", isTextInput: false)])
+        _ = await reg.execute(ToolCall(name: "scroll", args: ["ref": "e1", "dy": "-5"]))
+        #expect(log.all == ["move:120,210", "scroll:-5"])
     }
 
     @Test("无设备控制权限:输入类工具失败且不发事件")
@@ -193,60 +275,5 @@ struct ToolsTests {
         #expect(OpenAppTool.resolveAppPath(named: "微信", roots: [root])?.hasSuffix("/WeChat.app") == true)
         #expect(OpenAppTool.resolveAppPath(named: "wechat", roots: [root])?.hasSuffix("/WeChat.app") == true)
         #expect(OpenAppTool.resolveAppPath(named: "不存在", roots: [root]) == nil)
-    }
-}
-
-
-/// AX 语义定位双工具:假后端覆盖参数校验与兜底指引。
-@Suite("AXElementTools")
-struct AXElementToolsTests {
-    private struct FakeAX: AXElementOperating {
-        var elements: [AXElementQuery.ElementInfo] = []
-        var activateResult: String?
-
-        func find(role: String?, name: String?, value: String?) async -> [AXElementQuery.ElementInfo] {
-            elements.filter { AXElementQuery.matches($0, filter: .init(role: role, name: name, value: value)) }
-        }
-
-        func activate(role: String?, name: String?, value: String?) async -> String? {
-            activateResult
-        }
-    }
-
-    private let sample = AXElementQuery.ElementInfo(
-        role: "AXButton", title: "搜索", value: "",
-        center: CGPoint(x: 100, y: 200), frameText: "90,190 20x20")
-
-    @Test("find_elements:命中清单带序号;无条件拒绝;无命中给指引")
-    func findBehavior() async {
-        let tool = FindElementsTool(axOperator: FakeAX(elements: [sample]))
-        let ok = await tool.execute(ToolCall(name: "find_elements", args: ["name": "搜"]))
-        #expect(ok.ok)
-        #expect(ok.detail.contains("Button「搜索」"))
-
-        let noCond = await tool.execute(ToolCall(name: "find_elements", args: [:]))
-        #expect(!noCond.ok)
-
-        let none = await tool.execute(ToolCall(name: "find_elements", args: ["name": "不存在"]))
-        #expect(!none.ok && none.detail.contains("没找到"))
-    }
-
-    @Test("click_element:激活成功;激活失败但有坐标兜底指引;无条件拒绝")
-    func clickBehavior() async {
-        var activated = FakeAX(elements: [sample])
-        activated.activateResult = "已点击 Button「搜索」"
-        let ok = await ClickElementTool(axOperator: activated).execute(
-            ToolCall(name: "click_element", args: ["name": "搜索"]))
-        #expect(ok.ok)
-
-        let notActivatable = FakeAX(elements: [sample])  // activate → nil
-        let fallback = await ClickElementTool(axOperator: notActivatable).execute(
-            ToolCall(name: "click_element", args: ["name": "搜索"]))
-        #expect(!fallback.ok)
-        #expect(fallback.detail.contains("click(100,200)"))  // 给出坐标兜底建议
-
-        let noCond = await ClickElementTool(axOperator: notActivatable).execute(
-            ToolCall(name: "click_element", args: [:]))
-        #expect(!noCond.ok)
     }
 }
