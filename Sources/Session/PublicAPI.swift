@@ -19,26 +19,27 @@ public enum SessionKind: Sendable, Equatable {
 /// 一次性「松键」信号:先 fire 后 wait 也不丢;所在任务被取消时 wait 立即返回。
 @MainActor
 public final class ReleaseSignal {
-    private var fired = false
     private var waiter: CheckedContinuation<Void, Never>?
+    /// 松键时刻(nil = 还没松)
+    public private(set) var firedAt: ContinuousClock.Instant?
 
     public init() {}
 
-    public var isFired: Bool { fired }
+    public var isFired: Bool { firedAt != nil }
 
     public func fire() {
-        guard !fired else { return }
-        fired = true
+        guard firedAt == nil else { return }
+        firedAt = .now
         waiter?.resume()
         waiter = nil
     }
 
     /// 等松键;被取消也返回(调用方据 `Task.isCancelled` 区分)。
     public func wait() async {
-        guard !fired else { return }
+        guard !isFired else { return }
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                if fired || Task.isCancelled {
+                if isFired || Task.isCancelled {
                     continuation.resume()
                 } else {
                     waiter = continuation

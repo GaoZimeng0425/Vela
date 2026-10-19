@@ -1,16 +1,18 @@
 import Foundation
 import AgentCore
 
-/// OpenAI 兼容 chat/completions 客户端(ADR-0004;GLM 等端点通用)。
+/// OpenAI 兼容 chat/completions 流式客户端(ADR-0004;GLM 等端点通用)。
 ///
 /// 只做「中立会话 ↔ 线上协议」翻译,不含任何提示词/业务策略:
 /// - `.user` / `.observation` → role:user(观察带图时为 content 数组)
 /// - `.assistant` → role:assistant + tool_calls(arguments 由 JSONEncoder 编码,转义正确)
 /// - `.toolResult` → role:tool(带 tool_call_id)
+/// 流式:SSE `data:` 行 → 文本增量即时上报;tool_calls 分片按 index 拼接,结束时一次给出。
 /// 模型路由:请求里有图 → `visionModel`,否则 `model`。
 public struct OpenAICompatibleClient: LanguageModel {
-    /// 一次 HTTP 往返(注入点:真实现 URLSession,单测喂固定响应)。
-    public typealias Transporting = @Sendable (_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// 一次流式 HTTP 往返:返回响应行流 + 响应头(注入点:真实现 URLSession.bytes,单测喂固定行)。
+    public typealias Transporting = @Sendable (_ request: URLRequest) async throws
+        -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse)
 
     public struct Config: Sendable {
         public let apiKey: String
@@ -21,6 +23,8 @@ public struct OpenAICompatibleClient: LanguageModel {
         public var timeout: TimeInterval = 60
         public var temperature: Double = 0.2
         public var maxTokens: Int = 2048
+        /// GLM 特有:不开则流式下工具调用整段缓冲后一次下发;非 GLM 端点须关(未知字段会被拒)
+        public var toolStream: Bool = true
 
         public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
             self.apiKey = apiKey
@@ -40,7 +44,17 @@ public struct OpenAICompatibleClient: LanguageModel {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    continuation.yield(.done(try await send(request)))
+                    let urlRequest = try buildRequest(request)
+                    // 首个增量之前的瞬时失败(网络/5xx/429)重试一次;已吐出增量后不重试(面板文字会重复);
+                    // 取消、超时、4xx 绝不重试
+                    var yielded = false
+                    let message: AssistantMessage
+                    do {
+                        message = try await attempt(urlRequest) { yielded = true; continuation.yield(.textDelta($0)) }
+                    } catch let error as ModelError where !yielded && error.isRetryable && !Task.isCancelled {
+                        message = try await attempt(urlRequest) { continuation.yield(.textDelta($0)) }
+                    }
+                    continuation.yield(.done(message))
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -52,37 +66,52 @@ public struct OpenAICompatibleClient: LanguageModel {
 
     // MARK: - 往返
 
-    private func send(_ request: ModelRequest) async throws -> AssistantMessage {
-        let urlRequest = try buildRequest(request)
-        // 传输失败/非 2xx 重试一次(网络抖动不该夭折多步任务);取消绝不重试
-        let data: Data
+    private func attempt(_ request: URLRequest, onText: (String) -> Void) async throws -> AssistantMessage {
+        let lines: AsyncThrowingStream<String, Error>
+        let response: HTTPURLResponse
         do {
-            data = try await call(urlRequest)
-        } catch where !(error is CancellationError) && !Task.isCancelled {
-            data = try await call(urlRequest)
+            (lines, response) = try await transport(request)
+        } catch {
+            throw Self.translate(error)
         }
-        guard let message = Self.parse(data) else {
-            let tail = Self.contentText(of: data).map { "(正文尾 60 字:\(String($0.suffix(60))))" } ?? "(无正文)"
-            throw ModelError.badResponse("既无文本也无工具调用 \(tail)")
+        guard (200..<300).contains(response.statusCode) else {
+            var body = ""
+            for try await line in lines.prefix(50) { body += line }
+            throw ModelError.http(response.statusCode, body)
+        }
+
+        var accumulator = StreamAccumulator()
+        do {
+            for try await line in lines {
+                guard let payload = Self.payload(of: line) else { continue }
+                if payload == "[DONE]" { break }
+                let delta = accumulator.consume(payload)
+                if !delta.isEmpty { onText(delta) }
+            }
+        } catch {
+            throw Self.translate(error)
+        }
+        guard let message = accumulator.message() else {
+            throw ModelError.badResponse("既无文本也无工具调用")
         }
         return message
     }
 
-    private func call(_ request: URLRequest) async throws -> Data {
-        let (data, response): (Data, HTTPURLResponse)
-        do {
-            (data, response) = try await transport(request)
-        } catch let error as CancellationError {
-            throw error
-        } catch let error as URLError where error.code == .cancelled {
-            throw CancellationError()
-        } catch {
-            throw ModelError.transportFailed(error.localizedDescription)
+    /// 取消如实报取消(URLSession 取消表现为 URLError.cancelled),其余归传输失败。
+    private static func translate(_ error: Error) -> Error {
+        if error is CancellationError || error is ModelError { return error }
+        if let urlError = error as? URLError {
+            if urlError.code == .cancelled { return CancellationError() }
+            if urlError.code == .timedOut { return ModelError.timedOut }
         }
-        guard (200..<300).contains(response.statusCode) else {
-            throw ModelError.http(response.statusCode, String(decoding: data, as: UTF8.self))
-        }
-        return data
+        return ModelError.transportFailed(error.localizedDescription)
+    }
+
+    /// SSE `data:` 行 → 负载(跳过 event:/注释/空行)。
+    static func payload(of line: String) -> String? {
+        guard line.hasPrefix("data:") else { return nil }
+        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        return payload.isEmpty ? nil : payload
     }
 
     // MARK: - 请求构造(内部可见,单测直测)
@@ -99,8 +128,12 @@ public struct OpenAICompatibleClient: LanguageModel {
             "messages": Self.messages(system: request.system, items: request.items),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
+            "stream": true,
         ]
-        if !request.tools.isEmpty { body["tools"] = Self.toolsArray(request.tools) }
+        if !request.tools.isEmpty {
+            body["tools"] = Self.toolsArray(request.tools)
+            if config.toolStream { body["tool_stream"] = true }
+        }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest
     }
@@ -185,40 +218,62 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
     }
 
-    // MARK: - 响应解析(静态:单测直测)
-
-    /// `choices[0].message` → 回复;既无文本也无调用 → nil(调用方报错)。
-    static func parse(_ data: Data) -> AssistantMessage? {
-        guard let message = firstMessage(data) else { return nil }
-        let text = message["content"] as? String ?? ""
-        let calls = (message["tool_calls"] as? [[String: Any]] ?? []).compactMap { raw -> ToolCall? in
-            guard let function = raw["function"] as? [String: Any],
-                  let name = function["name"] as? String else { return nil }
-            let arguments = (function["arguments"] as? String).flatMap(JSONValue.parse) ?? .object([:])
-            return ToolCall(id: raw["id"] as? String ?? "", name: name, arguments: arguments)
-        }
-        guard !text.isEmpty || !calls.isEmpty else { return nil }
-        return AssistantMessage(text: text, calls: calls)
-    }
-
-    /// 取 `choices[0].message.content`(诊断用)。
-    static func contentText(of data: Data) -> String? {
-        firstMessage(data)?["content"] as? String
-    }
-
-    private static func firstMessage(_ data: Data) -> [String: Any]? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = obj["choices"] as? [[String: Any]]
-        else { return nil }
-        return choices.first?["message"] as? [String: Any]
-    }
-
-    /// URLSession 真传输。
-    @Sendable public static func urlSessionTransport(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await URLSession.shared.data(for: request)
+    /// URLSession 真传输(逐行)。
+    @Sendable public static func urlSessionTransport(_ request: URLRequest) async throws
+        -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse) {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw ModelError.transportFailed("非 HTTP 响应")
         }
-        return (data, http)
+        let lines = AsyncThrowingStream<String, Error> { continuation in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        return (lines, http)
+    }
+}
+
+/// SSE chunk 累加器(纯逻辑):文本增量直通,tool_calls 分片按 index 拼接。
+struct StreamAccumulator {
+    private(set) var text = ""
+    private var calls: [Int: (id: String, name: String, arguments: String)] = [:]
+
+    /// 消费一个 data 负载,返回本片文本增量(无则空串;思考文本 reasoning_content 不外泄)。
+    mutating func consume(_ payload: String) -> String {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+              let choice = (obj["choices"] as? [[String: Any]])?.first,
+              let delta = choice["delta"] as? [String: Any]
+        else { return "" }
+
+        for raw in delta["tool_calls"] as? [[String: Any]] ?? [] {
+            let index = raw["index"] as? Int ?? 0
+            let function = raw["function"] as? [String: Any] ?? [:]
+            var entry = calls[index] ?? (id: "", name: "", arguments: "")
+            if let id = raw["id"] as? String, !id.isEmpty { entry.id = id }
+            if let name = function["name"] as? String, !name.isEmpty { entry.name = name }
+            entry.arguments += function["arguments"] as? String ?? ""
+            calls[index] = entry
+        }
+        let content = delta["content"] as? String ?? ""
+        text += content
+        return content
+    }
+
+    /// 汇总;既无文本也无调用 → nil。
+    func message() -> AssistantMessage? {
+        let assembled = calls.sorted { $0.key < $1.key }.compactMap { _, entry -> ToolCall? in
+            guard !entry.name.isEmpty else { return nil }
+            let arguments = JSONValue.parse(entry.arguments) ?? .object([:])
+            return ToolCall(id: entry.id.isEmpty ? "call_\(entry.name)" : entry.id, name: entry.name, arguments: arguments)
+        }
+        guard !text.isEmpty || !assembled.isEmpty else { return nil }
+        return AssistantMessage(text: text, calls: assembled)
     }
 }

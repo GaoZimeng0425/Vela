@@ -19,19 +19,27 @@ final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
     var finalText = ""
     var beginCalls: Int { beginCallsStorage }
 
+    private var continuation: AsyncStream<PartialTranscript>.Continuation?
+
     func begin() async throws -> AsyncStream<PartialTranscript> {
         beginCallsStorage += 1
         switch script {
         case .success(let parts):
-            return AsyncStream { continuation in
-                for p in parts { continuation.yield(PartialTranscript(text: p)) }
-            }
+            let (stream, continuation) = AsyncStream<PartialTranscript>.makeStream()
+            for p in parts { continuation.yield(PartialTranscript(text: p)) }
+            self.continuation = continuation
+            return stream
         case .failure(let error):
             throw error
         }
     }
 
-    func endAndFinalize() async throws -> String { finalText }
+    /// 遵守 Transcribing 契约:返回前终止部分结果流。
+    func endAndFinalize() async throws -> String {
+        continuation?.finish()
+        continuation = nil
+        return finalText
+    }
 }
 
 final class RecordingInjector: TextInjecting, @unchecked Sendable {

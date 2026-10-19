@@ -14,7 +14,7 @@ public final class PanelApprover: Approving {
     public init(status: any StatusPresenting, timeout: Duration = .seconds(30)) {
         self.status = status
         self.timeout = timeout
-        status.onGateDecision = { [weak self] approved in self?.resolve(approved) }
+        status.onGateDecision = { [weak self] approved in self?.userDecided(approved) }
     }
 
     public func approve(reason: String) async -> Bool {
@@ -35,9 +35,11 @@ public final class PanelApprover: Approving {
         }
     }
 
-    /// 作废挂起的等待(以「取消」返回)。
-    public func cancelPending() {
-        resolve(false)
+    /// 面板按钮:放行后立即把「待放行」换成执行中,别让面板停在 ⏸(工具执行期间可能要几秒)。
+    private func userDecided(_ approved: Bool) {
+        guard pending != nil else { return }
+        resolve(approved)
+        if approved { status.show(.executing(label: "已放行,执行中…", awaitingApproval: false)) }
     }
 
     private func resolve(_ approved: Bool) {

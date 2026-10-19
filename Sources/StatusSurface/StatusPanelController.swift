@@ -98,10 +98,11 @@ public final class StatusPanelController: StatusPresenting {
             }
             model.form = .dictation
             model.showGateButtons = false
-        case .thinking:
-            if case .idle = previous { model.beginSession(text: "思考中…") }
+        case .thinking(let detail):
+            let text = detail.isEmpty ? "思考中…" : detail
+            if case .idle = previous { model.beginSession(text: text) }
             model.form = .thinking
-            model.text = "思考中…"
+            model.text = text
             model.showGateButtons = false
         case .executing(let label, let awaitingApproval):
             model.form = .executing

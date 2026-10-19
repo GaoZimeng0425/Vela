@@ -56,15 +56,20 @@ struct AgentFlowTests {
         private let lock = NSLock()
         private var replies: [AssistantMessage]
         private let error: Error?
-        init(_ replies: [AssistantMessage] = [AssistantMessage(text: "默认")], error: Error? = nil) {
+        /// 每轮在 done 之前先流式吐的文字片段
+        private let deltas: [String]
+        init(_ replies: [AssistantMessage] = [AssistantMessage(text: "默认")], error: Error? = nil, deltas: [String] = []) {
             self.replies = replies
             self.error = error
+            self.deltas = deltas
         }
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             let reply = lock.withLock { replies.count > 1 ? replies.removeFirst() : replies[0] }
             let error = self.error
+            let deltas = self.deltas
             return AsyncThrowingStream { continuation in
                 if let error { continuation.finish(throwing: error); return }
+                for d in deltas { continuation.yield(.textDelta(d)) }
                 continuation.yield(.done(reply))
                 continuation.finish()
             }
@@ -130,7 +135,7 @@ struct AgentFlowTests {
         phases.map {
             switch $0 {
             case .dictating(let partial): return partial
-            case .thinking: return "思考中…"
+            case .thinking(let detail): return detail.isEmpty ? "思考中…" : detail
             case .executing(let label, _): return label
             case .speaking(let text): return text
             case .error(let message): return "ERR:\(message)"
@@ -154,6 +159,18 @@ struct AgentFlowTests {
         #expect(text.contains { $0.contains("open_app") && $0.contains("微信") })
         #expect(text.contains("已打开微信"))
         #expect(panel.phases.last == .idle)
+    }
+
+    @Test("流式:模型吐字实时进「思考中」形态(累积显示),新一轮清空")
+    func streamingTextOnPanel() async {
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([AssistantMessage(text: "我先打开")], deltas: ["我先", "打开"]), tools: RecordingTools())
+        await flow.run(transcript: "x")
+        let thinking = panel.phases.compactMap { phase -> String? in
+            if case .thinking(let detail) = phase { return detail }
+            return nil
+        }
+        #expect(thinking == ["", "我先", "我先打开"])
     }
 
     @Test("纯对话:不执行任何工具")
@@ -220,6 +237,7 @@ struct AgentFlowTests {
         panel.onGateDecision?(true)
         await task.value
         #expect(tools.executed.count == 1)
+        #expect(panel.phases.contains(.executing(label: "已放行,执行中…", awaitingApproval: false)))  // 不停在 ⏸
         #expect(panel.phases.last == .idle)
     }
 

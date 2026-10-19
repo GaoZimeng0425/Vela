@@ -87,28 +87,41 @@ final class AppEnvironment: ObservableObject {
         // 屏幕上下文:AX 快照器由传感器(采快照、刷新 ref 表)与工具(按 ref 操作)共享同一实例
         let contextCapturer: any ScreenContextCapturing = ScreenCaptureKitCapturer()
         let snapshotter = AXSnapshotter()
-        // 工具注册表(六工具);打字走 TextInjector 三级回落
+        // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
+        // 无 key 时装「一用就报错」的占位,面板给出配置指引,而不是静默不可用
+        let brainModel: any LanguageModel
+        let visionModel: any LanguageModel
+        if let key = APIKeys.resolveZAI() {
+            brainModel = OpenAICompatibleClient(config: .init(apiKey: key))
+            var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
+            visionConfig.model = "glm-5.3-flash"
+            visionConfig.visionModel = nil
+            visionModel = OpenAICompatibleClient(config: visionConfig)
+        } else {
+            brainModel = UnconfiguredModel()
+            visionModel = UnconfiguredModel()
+        }
+        // 工具注册表(六个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
-            typing: TextInjectorTyping(injector: injector), elements: snapshotter, shortcuts: shortcuts)
+            typing: TextInjectorTyping(injector: injector), elements: snapshotter, shortcuts: shortcuts,
+            vision: visionModel, screenshot: { await contextCapturer.capture().screenshotJPEG })
         let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats
         )
-        // Agent 大脑(ADR-0004 直连 GLM):无 key 时装一个"一用就报错"的占位,
-        // 决策时面板会给出配置指引,而不是静默不可用
-        let model: any LanguageModel = APIKeys.resolveZAI()
-            .map { OpenAICompatibleClient(config: .init(apiKey: $0)) } ?? UnconfiguredModel()
         self.agent = AgentFlow(
-            transcriber: transcriber, model: model, tools: toolRegistry,
-            sensors: ScreenSensor(
-                snapshot: { snapshotter.capture() },
-                screenshot: { await contextCapturer.capture().screenshotJPEG }),
+            transcriber: transcriber, model: brainModel, tools: toolRegistry,
+            sensors: ScreenSensor(snapshot: { snapshotter.capture() }),  // 文本优先:观察不带图
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } }
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
+        coordinator.onMissedUtterance = { [presenter, sound] in
+            presenter.show(.error("上一个任务刚在收尾,这句没录到,请再说一次"))
+            sound.playError()
+        }
         self.sound = sound
         self.stats = stats
         self.shortcuts = shortcuts

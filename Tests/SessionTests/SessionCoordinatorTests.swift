@@ -13,17 +13,26 @@ struct SessionCoordinatorTests {
         let name: String
         let log: Log
         let workAfterRelease: Duration
-        init(_ name: String, log: Log, workAfterRelease: Duration = .zero) {
+        /// 模拟「开麦失败立即返回」(不等松键)
+        let failsToStart: Bool
+        /// 模拟不可打断的收尾(在途 GUI 动作做完才返回)
+        let uncancellableWork: Duration
+        init(_ name: String, log: Log, workAfterRelease: Duration = .zero,
+             failsToStart: Bool = false, uncancellableWork: Duration = .zero) {
             self.name = name
             self.log = log
             self.workAfterRelease = workAfterRelease
+            self.failsToStart = failsToStart
+            self.uncancellableWork = uncancellableWork
         }
         func run(until release: ReleaseSignal) async {
             log.add("\(name):start")
+            guard !failsToStart else { log.add("\(name):failed"); return }
             await release.wait()
             guard !Task.isCancelled else { log.add("\(name):cancelled"); return }
             log.add("\(name):released")
             try? await Task.sleep(for: workAfterRelease)
+            await Task { try? await Task.sleep(for: self.uncancellableWork) }.value
             log.add(Task.isCancelled ? "\(name):interrupted" : "\(name):done")
         }
     }
@@ -34,10 +43,12 @@ struct SessionCoordinatorTests {
         func add(_ entry: String) { entries.append(entry) }
     }
 
-    private func makeCoordinator(log: Log, agentWork: Duration = .zero) -> SessionCoordinator {
+    private func makeCoordinator(log: Log, agentWork: Duration = .zero, agentUncancellable: Duration = .zero,
+                                 agentFailsToStart: Bool = false) -> SessionCoordinator {
         SessionCoordinator(
             dictation: FakeMode("dictation", log: log),
-            agent: FakeMode("agent", log: log, workAfterRelease: agentWork))
+            agent: FakeMode("agent", log: log, workAfterRelease: agentWork,
+                            failsToStart: agentFailsToStart, uncancellableWork: agentUncancellable))
     }
 
     /// 让出主线程直到条件成立(最多 1s)。
@@ -108,7 +119,7 @@ struct SessionCoordinatorTests {
         #expect(log.entries.contains("agent:done"))
     }
 
-    @Test("连按三次:被抢占的会话若还没开始就永不开始,只有最后一次真正运行")
+    @Test("连按:被抢占的会话还没开始就永不开始;排队中就松开的点按只起打断作用")
     func rapidPresses() async {
         let log = Log()
         let c = makeCoordinator(log: log, agentWork: .seconds(10))
@@ -116,10 +127,52 @@ struct SessionCoordinatorTests {
         c.press(.dictation)
         c.press(.agent)
         c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
-        #expect(log.entries == ["agent:start", "agent:released"])
-        c.cancel()
         await c.waitForIdle()
+        #expect(log.entries.isEmpty)
+    }
+
+    @Test("点按打断:Agent 在忙时快速点按 = 只打断,不开新会话,不提示")
+    func tapToInterrupt() async {
+        let log = Log()
+        var missed = 0
+        let c = makeCoordinator(log: log, agentWork: .seconds(10), agentUncancellable: .milliseconds(100))
+        c.onMissedUtterance = { missed += 1 }
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.press(.agent)
+        c.release(.agent)  // 立刻松开
+        await c.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted"])
+        #expect(missed == 0)
+    }
+
+    @Test("收尾期间按住说了话:不开空会话,回调提示重说")
+    func missedUtterance() async {
+        let log = Log()
+        var missed = 0
+        let c = makeCoordinator(log: log, agentUncancellable: .milliseconds(700))
+        c.onMissedUtterance = { missed += 1 }
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.press(.dictation)
+        try? await Task.sleep(for: .milliseconds(450))  // 按住说话,超过阈值
+        c.release(.dictation)
+        await c.waitForIdle()
+        #expect(!log.entries.contains("dictation:start"))
+        #expect(missed == 1)
+    }
+
+    @Test("免提会话提前结束(开麦失败)后,下一次切换能重新开始")
+    func handsFreeRestartsAfterEarlyExit() async {
+        let log = Log()
+        let c = makeCoordinator(log: log, agentFailsToStart: true)
+        c.toggleHandsFree()
+        await c.waitForIdle()
+        c.toggleHandsFree()
+        await c.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:failed", "agent:start", "agent:failed"])
     }
 
     @Test("免提:切换一次开始收音,再切换一次 = 松键;⌃⌥ 的松开不影响免提会话")

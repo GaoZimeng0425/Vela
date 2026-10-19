@@ -13,7 +13,8 @@ public struct PartialTranscript: Sendable, Equatable {
 public protocol Transcribing: Sendable {
     /// 按住期间调用;松手前持续产出部分结果(终稿语义 = 整体替换部分结果)
     func begin() async throws -> AsyncStream<PartialTranscript>
-    /// 松手调用:整段重解码出终稿(替换 begin 流的全部内容)
+    /// 松手调用:整段重解码出终稿(替换 begin 流的全部内容)。
+    /// 契约:正常返回前,begin 返回的部分结果流**必须已终止**(消费方据此 join,而不是 cancel)。
     func endAndFinalize() async throws -> String
 }
 

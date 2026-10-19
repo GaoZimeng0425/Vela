@@ -31,7 +31,7 @@ public struct ScreenSensor: Sensing {
             lines.append("选中文字:「\(s.selectedText.prefix(500))」")
         }
         if s.elements.isEmpty {
-            lines.append("(这个窗口没有可读的辅助功能信息:没有可用 ref,只能参考截图用坐标 click)")
+            lines.append("(这个窗口没有可读的辅助功能信息:没有可用 ref——用 look 看截图,再按它给的坐标 click)")
         } else {
             lines.append("可操作元素(click / type_text / scroll 用 ref 指定;* = 当前焦点):")
             lines += s.elements.map(Self.line)

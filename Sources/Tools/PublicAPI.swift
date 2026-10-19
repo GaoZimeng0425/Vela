@@ -15,10 +15,13 @@ public protocol AgentTool: Sendable {
     var parameters: [ToolParam] { get }
     /// 校验并执行;参数不合法返回 failure,绝不抛错(编排层好处理)。
     func execute(_ call: ToolCall) async -> ToolResult
+    /// 能否中途打断。默认 false:GUI 动作一旦开始就做完;只读的(如 look)可设 true。
+    var interruptible: Bool { get }
 }
 
 extension AgentTool {
     public var spec: ToolSpec { ToolSpec(name: name, description: description, parameters: parameters) }
+    public var interruptible: Bool { false }
 }
 
 // MARK: - 注册表
@@ -34,28 +37,33 @@ public struct ToolRegistry: ToolExecuting {
         self.specs = tools.map(\.spec).sorted { $0.name < $1.name }
     }
 
-    /// 全家桶(真机装配入口):六个工具。元素操作按 ref 走 `elements`(与传感器共享同一快照器)。
+    /// 全家桶(真机装配入口):六个动作工具 + 可选的 look(给了视觉模型才有)。
+    /// 元素操作按 ref 走 `elements`(与传感器共享同一快照器);
     /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
     public init(
         typing: TextTyping = RealKeyboardTyping(),
         poster: EventSynthesizing = CGEventPoster(),
         elements: any ElementResolving = EmptyElementTable(),
-        shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
+        shortcuts: any ShortcutsRunning = CLIShortcutsRunner(),
+        vision: (any LanguageModel)? = nil,
+        screenshot: @escaping @Sendable () async -> Data? = { nil }
     ) {
-        self.init(tools: [
+        let actions: [any AgentTool] = [
             ClickTool(poster: poster, elements: elements),
             TypeTextTool(typing: typing, elements: elements, poster: poster),
             PressKeyTool(poster: poster),
             ScrollTool(poster: poster, elements: elements),
             OpenAppTool(),
             RunShortcutTool(runner: shortcuts),
-        ])
+        ]
+        self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot)] } ?? []))
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
         guard let tool = tools[call.name] else {
             return .failure("未知工具:\(call.name)(目录:\(names.joined(separator: ",")))")
         }
+        guard !tool.interruptible else { return await tool.execute(call) }
         // 一旦开始就跑完:GUI 动作半途而废比做完更糟,且注入/按键的时序 sleep
         // 在已取消任务里会变 no-op(⌘V 可能贴进旧剪贴板)。取消只在两步之间生效。
         return await Task { await tool.execute(call) }.value

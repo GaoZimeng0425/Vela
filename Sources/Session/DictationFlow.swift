@@ -78,37 +78,55 @@ public final class DictationFlow: SessionMode {
 
     public func finishDictation() async {
         isFinishing = true
-        // 评审 F2:先 join 在途的 partial 消费(可能已过 isFinishing guard、
-        // 正挂在 injector.await 上),否则终稿替换与迟到增量并发交错,屏上残留片段
-        let inFlight = partialTask
-        partialTask = nil
-        inFlight?.cancel()
-        await inFlight?.value
+        // 评审 F2:终稿替换前必须 join 在途的 partial 消费(可能已过 isFinishing guard、
+        // 正挂在注入上),否则与迟到增量交错,屏上残留片段。
+        // 不 cancel 它:注入器的时序 sleep 在已取消任务里会变 no-op(⌘V 可能贴进旧剪贴板)。
+        // endAndFinalize 返回前会终止部分结果流 → 消费循环自然结束 → join 即可。
+        let final: String
         do {
-            let final = try await transcriber.endAndFinalize()
-            Self.dbg("finish 终稿=\(final.count)字")
-            await syncToText(final)
-            status.show(.idle)
-            sound.playSuccess()
-            if !final.isEmpty { await stats?.record(dictationFinal: final) }
+            final = try await transcriber.endAndFinalize()
         } catch {
             Self.dbg("finish 抛错: \(error)")
+            await stopPartials()
             status.show(.error("终稿失败:\(describe(error))"))
             sound.playError()
+            injectedText = ""
+            return
         }
+        await joinPartials()
+        Self.dbg("finish 终稿=\(final.count)字")
+        await syncToText(final)
+        status.show(.idle)
+        sound.playSuccess()
+        if !final.isEmpty { await stats?.record(dictationFinal: final) }
         injectedText = ""
     }
 
     /// 被打断:停止上屏,关掉转写会话(释放麦克风给下一个会话),丢弃终稿。
     private func abandon() async {
         isFinishing = true
+        if (try? await transcriber.endAndFinalize()) != nil {
+            await joinPartials()
+        } else {
+            await stopPartials()
+        }
+        injectedText = ""
+        status.show(.idle)
+    }
+
+    /// 等部分结果消费循环自然结束(流已由 endAndFinalize 终止;在途注入做完)。
+    private func joinPartials() async {
+        let inFlight = partialTask
+        partialTask = nil
+        await inFlight?.value
+    }
+
+    /// 转写器异常、流可能没终止时的兜底:只能取消(之后不再注入任何东西)。
+    private func stopPartials() async {
         let inFlight = partialTask
         partialTask = nil
         inFlight?.cancel()
         await inFlight?.value
-        _ = try? await transcriber.endAndFinalize()
-        injectedText = ""
-        status.show(.idle)
     }
 
     // MARK: - 增量/替换

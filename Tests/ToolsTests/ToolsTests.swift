@@ -276,4 +276,49 @@ struct ToolsTests {
         #expect(OpenAppTool.resolveAppPath(named: "wechat", roots: [root])?.hasSuffix("/WeChat.app") == true)
         #expect(OpenAppTool.resolveAppPath(named: "不存在", roots: [root]) == nil)
     }
+
+    // MARK: - look(视觉降为按需传感器)
+
+    /// 记录请求的假视觉模型。
+    private final class FakeVision: LanguageModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [ModelRequest] = []
+        let answer: String
+        init(answer: String) { self.answer = answer }
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            lock.withLock { seen.append(request) }
+            let answer = self.answer
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.done(AssistantMessage(text: answer)))
+                continuation.finish()
+            }
+        }
+        var requests: [ModelRequest] { lock.withLock { seen } }
+    }
+
+    @Test("look:截图+问题交给视觉模型,回答原样回喂;给了视觉模型才注册")
+    func lookAsksVision() async {
+        let vision = FakeVision(answer: "保存图标在 (812,44)")
+        let reg = ToolRegistry(typing: FakeTyping(log: Recorder()), poster: FakePoster(log: Recorder()),
+                               vision: vision, screenshot: { Data([7]) })
+        #expect(reg.names.contains("look"))
+        #expect(!registry(log: Recorder()).names.contains("look"))
+
+        let result = await reg.execute(ToolCall(name: "look", args: ["question": "保存图标在哪"]))
+        #expect(result == .success("保存图标在 (812,44)"))
+        guard case .observation(let observation) = vision.requests.first?.items.first else {
+            Issue.record("视觉请求应是一条带图观察"); return
+        }
+        #expect(observation.imageJPEG == Data([7]))
+        #expect(observation.text.contains("保存图标在哪"))
+    }
+
+    @Test("look:缺问题 / 截图失败 → 可读失败")
+    func lookFailures() async {
+        let noShot = ToolRegistry(typing: FakeTyping(log: Recorder()), poster: FakePoster(log: Recorder()),
+                                  vision: FakeVision(answer: "x"), screenshot: { nil })
+        #expect(!(await noShot.execute(ToolCall(name: "look", args: [:]))).ok)
+        let failed = await noShot.execute(ToolCall(name: "look", args: ["question": "q"]))
+        #expect(!failed.ok && failed.detail.contains("截图失败"))
+    }
 }

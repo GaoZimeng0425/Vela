@@ -3,8 +3,8 @@
 public enum SessionPhase: Sendable, Equatable {
     case idle
     case dictating(partial: String)
-    /// 大脑决策中(转写已结束)
-    case thinking
+    /// 大脑决策中(转写已结束);detail = 模型流式吐出的文字(空 = 显示「思考中…」)
+    case thinking(detail: String)
     /// 工具执行中;`awaitingApproval` = 门控要求放行(面板出放行/取消按钮)
     case executing(label: String, awaitingApproval: Bool)
     /// 播报中(TTS 正在念/文字常驻展示)
