@@ -3,6 +3,10 @@
 public enum HotkeyKind: Sendable, Equatable {
     case dictateDown, dictateUp
     case agentDown, agentUp
+    /// 点按(手势,非 CGEventTap):阈值内按下即松开、期间没按别的键(用来打断)
+    case dictateTap, agentTap
+    /// 作废:已确认按下后又按了普通键(其实是别的软件的组合键),本次会话放弃,之后不发 Up
+    case dictateAbort, agentAbort
     case toggleHandsFree
 }
 

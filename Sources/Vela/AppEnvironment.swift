@@ -59,7 +59,7 @@ final class AppEnvironment: ObservableObject {
         let realHotkeys: any HotkeySourcing
         if let hotkeys {
             realHotkeys = hotkeys
-        } else if let source = try? EventTapHotkeySource() {
+        } else if let source = try? EventTapHotkeySource(config: Self.hotkeyConfig()) {
             realHotkeys = source
         } else {
             realHotkeys = NoopHotkeySource()
@@ -131,6 +131,17 @@ final class AppEnvironment: ObservableObject {
 
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住 fn 才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
+    }
+
+    /// 确认式按下阈值的用户默认值键(毫秒;缺省 150,0 = 按下立即确认)。
+    static let hotkeyHoldThresholdKey = "vela.hotkeyHoldThresholdMs"
+
+    private static func hotkeyConfig() -> HotkeyEngine.Config {
+        var config = HotkeyEngine.Config()
+        if let ms = UserDefaults.standard.object(forKey: hotkeyHoldThresholdKey) as? Int, ms >= 0 {
+            config.holdThresholdMs = UInt64(ms)
+        }
+        return config
     }
 
     // MARK: - 快捷指令

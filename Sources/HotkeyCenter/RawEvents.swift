@@ -21,6 +21,9 @@ public enum RawEventChannel: Sendable, Hashable {
     case keyDown
     case keyUp
     case flagsChanged
+    /// 时钟 tick:不是键盘事件,只表达「时间走到了 timestampMs」。
+    /// 引擎保持无时钟依赖,确认式按下的截止由收发层按 `HotkeyEngine.nextDeadlineMs` 喂进来。
+    case tick
 }
 
 public struct RawKeyEvent: Sendable, Hashable {
@@ -54,6 +57,13 @@ public struct RawKeyEvent: Sendable, Hashable {
         self.isRepeat = isRepeat
         self.timestampMs = timestampMs
         self.senderPID = senderPID
+    }
+}
+
+extension RawKeyEvent {
+    /// 时钟 tick(时间戳须与键盘事件同一时钟:CLOCK_UPTIME_RAW 毫秒,实测与 CGEvent.timestamp 一致)。
+    public static func tick(at timestampMs: UInt64) -> RawKeyEvent {
+        RawKeyEvent(channel: .tick, keyCode: 0, pressed: false, timestampMs: timestampMs)
     }
 }
 

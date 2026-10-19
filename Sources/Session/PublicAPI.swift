@@ -20,16 +20,13 @@ public enum SessionKind: Sendable, Equatable {
 @MainActor
 public final class ReleaseSignal {
     private var waiter: CheckedContinuation<Void, Never>?
-    /// 松键时刻(nil = 还没松)
-    public private(set) var firedAt: ContinuousClock.Instant?
+    public private(set) var isFired = false
 
     public init() {}
 
-    public var isFired: Bool { firedAt != nil }
-
     public func fire() {
-        guard firedAt == nil else { return }
-        firedAt = .now
+        guard !isFired else { return }
+        isFired = true
         waiter?.resume()
         waiter = nil
     }

@@ -36,6 +36,8 @@ private let hotkeyDebugEvents = ProcessInfo.processInfo.environment["VELA_DEBUG_
 final class TapInbox: @unchecked Sendable {
     private let lock = NSLock()
     private var engine: HotkeyEngine
+    /// 已安排的确认截止(避免同一截止重复排定时器)
+    private var scheduledDeadlineMs: UInt64?
     private let continuation: AsyncStream<HotkeyEvent>.Continuation
     /// tap 被系统禁用(超时/Secure Input)时的急救钩子:立即 CGEventTapEnable。
     private let onTapDisabled: @Sendable () -> Void
@@ -54,18 +56,46 @@ final class TapInbox: @unchecked Sendable {
     func handle(_ event: CGEvent) {
         guard let raw = Self.translate(event) else { return }
         if hotkeyDebugEvents {
-            FileHandle.standardError.write("[vela-debug] raw=\(raw)\n".data(using: .utf8)!)
+            // skew = tick 时钟与事件时间戳之差;确认式按下假定二者同钟(实测 <1ms),真机验收据此复核
+            let skewMs = Int64(bitPattern: Self.nowMs()) - Int64(bitPattern: raw.timestampMs)
+            FileHandle.standardError.write("[vela-debug] raw=\(raw) skewMs=\(skewMs)\n".data(using: .utf8)!)
         }
-        var events: [HotkeyEvent] = []
+        process(raw)
+    }
+
+    /// 喂引擎 → 发事件 → 有待定按下就安排截止 tick。tap 回调线程与 tick 定时线程都会调。
+    /// 发事件放在锁内:两条线程并发时,先喂的先发(否则可能 Up 跑到 Down 前面)。
+    private func process(_ raw: RawKeyEvent) {
         lock.lock()
-        events = engine.feed(raw)
-        lock.unlock()
+        let events = engine.feed(raw)
         for event in events {
             if hotkeyDebugEvents {
                 FileHandle.standardError.write("[vela-debug] hotkey=\(event)\n".data(using: .utf8)!)
             }
             continuation.yield(event)
         }
+        // 新截止要排;tick 处理完截止仍在(早到被忽略)也要重排,否则要等到松键才确认
+        let deadline = engine.nextDeadlineMs
+        let needsTick = deadline != nil && (deadline != scheduledDeadlineMs || raw.channel == .tick)
+        scheduledDeadlineMs = deadline
+        lock.unlock()
+        if needsTick, let deadline { scheduleTick(at: deadline) }
+    }
+
+    /// 截止时刻喂一个时钟 tick(确认式按下,工单 08)。早到的 tick 引擎会忽略并在 `process` 里重排;
+    /// 迟到的由下一个键盘事件兜底(引擎按事件时间戳补确认)。
+    private func scheduleTick(at deadlineMs: UInt64) {
+        let now = Self.nowMs()
+        let delayMs = deadlineMs > now ? Int(deadlineMs - now) : 0
+        // +1ms 余量:让 tick 落在截止之后而不是恰好之前(早到要多排一轮)
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(delayMs + 1)) { [weak self] in
+            self?.process(.tick(at: Self.nowMs()))
+        }
+    }
+
+    /// 与 CGEvent.timestamp 同一时钟:CLOCK_UPTIME_RAW(实测偏差 <1ms),毫秒。
+    static func nowMs() -> UInt64 {
+        clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000
     }
 
     func tapWasDisabled() { onTapDisabled() }
@@ -153,7 +183,11 @@ public final class EventTapHotkeySource: HotkeySourcing, @unchecked Sendable {
     /// `isTrusted` 仅测试注入用(默认 AXIsProcessTrusted)。
     /// - Throws: `HotkeyError.accessibilityNotTrusted`(无权限,description 带指引)/
     ///   `HotkeyError.tapCreationFailed`(初次装 tap 失败)。都不静默。
-    public init(isTrusted: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() }) throws {
+    /// - Parameter config: 引擎配置(确认式按下阈值等;组装层注入)。
+    public init(
+        config: HotkeyEngine.Config = HotkeyEngine.Config(),
+        isTrusted: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() }
+    ) throws {
         // 权限检查前置:无辅助功能权限直接抛错(spec §4.2)。
         guard isTrusted() else { throw HotkeyError.accessibilityNotTrusted }
 
@@ -164,7 +198,7 @@ public final class EventTapHotkeySource: HotkeySourcing, @unchecked Sendable {
         // 至此 let 成员与带默认值的 var 均已初始化,可以安全捕获 self。
 
         let inbox = TapInbox(
-            engine: HotkeyEngine(ownPID: getpid()), // 防自环:engine 过滤本 pid 事件
+            engine: HotkeyEngine(config: config, ownPID: getpid()), // 防自环:engine 过滤本 pid 事件
             continuation: continuation,
             onTapDisabled: { [weak self] in _ = self?.emergencyReenable() }
         )

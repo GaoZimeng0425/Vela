@@ -119,45 +119,31 @@ struct SessionCoordinatorTests {
         #expect(log.entries.contains("agent:done"))
     }
 
-    @Test("连按:被抢占的会话还没开始就永不开始;排队中就松开的点按只起打断作用")
+    @Test("连按:被抢占的会话还没开始就永不开始;排队中就松开的那次提示重说")
     func rapidPresses() async {
         let log = Log()
+        var missed = 0
         let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        c.onMissedUtterance = { missed += 1 }
         c.press(.agent)
         c.press(.dictation)
         c.press(.agent)
         c.release(.agent)
         await c.waitForIdle()
         #expect(log.entries.isEmpty)
+        #expect(missed == 1)
     }
 
-    @Test("点按打断:Agent 在忙时快速点按 = 只打断,不开新会话,不提示")
-    func tapToInterrupt() async {
-        let log = Log()
-        var missed = 0
-        let c = makeCoordinator(log: log, agentWork: .seconds(10), agentUncancellable: .milliseconds(100))
-        c.onMissedUtterance = { missed += 1 }
-        c.press(.agent)
-        c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
-        c.press(.agent)
-        c.release(.agent)  // 立刻松开
-        await c.waitForIdle()
-        #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted"])
-        #expect(missed == 0)
-    }
-
-    @Test("收尾期间按住说了话:不开空会话,回调提示重说")
+    @Test("旧会话收尾期间按住说了话:不开空会话,回调提示重说(按下已是确认按下,无需再按时长猜)")
     func missedUtterance() async {
         let log = Log()
         var missed = 0
-        let c = makeCoordinator(log: log, agentUncancellable: .milliseconds(700))
+        let c = makeCoordinator(log: log, agentUncancellable: .milliseconds(300))
         c.onMissedUtterance = { missed += 1 }
         c.press(.agent)
         c.release(.agent)
         await settle { log.entries.contains("agent:released") }
         c.press(.dictation)
-        try? await Task.sleep(for: .milliseconds(450))  // 按住说话,超过阈值
         c.release(.dictation)
         await c.waitForIdle()
         #expect(!log.entries.contains("dictation:start"))
@@ -189,15 +175,74 @@ struct SessionCoordinatorTests {
         #expect(log.entries == ["agent:start", "agent:released", "agent:done"])
     }
 
-    @Test("cancel:打断当前会话")
+    @Test("interrupt:打断当前会话")
     func explicitCancel() async {
         let log = Log()
         let c = makeCoordinator(log: log, agentWork: .seconds(10))
         c.press(.agent)
         c.release(.agent)
         await settle { log.entries.contains("agent:released") }
-        c.cancel()
+        c.interrupt()
         await c.waitForIdle()
         #expect(log.entries.last == "agent:interrupted")
+    }
+
+    // MARK: - 工单 08:点按 / 作废
+
+    @Test("点按 = interrupt:有会话在跑 → 打断,不开新会话;空闲 → 什么都不发生")
+    func tapInterrupts() async {
+        let log = Log()
+        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        c.interrupt()                       // 空闲点按:无事
+        await c.waitForIdle()
+        #expect(log.entries.isEmpty)
+
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.interrupt()
+        await c.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted"])
+    }
+
+    @Test("作废:收音中的同种会话放弃;已进入执行阶段的不受影响;种类不同的忽略")
+    func abortOnlyWhileListening() async {
+        let log = Log()
+        let c = makeCoordinator(log: log, agentWork: .milliseconds(100))
+        c.press(.dictation)
+        await settle { log.entries.contains("dictation:start") }
+        c.abort(.agent)                         // 种类不同:忽略 → 听写照常走完
+        c.release(.dictation)
+        await c.waitForIdle()
+        #expect(log.entries == ["dictation:start", "dictation:released", "dictation:done"])
+
+        c.press(.dictation)
+        await settle { log.entries.filter { $0 == "dictation:start" }.count == 2 }
+        c.abort(.dictation)                     // 收音中:放弃
+        await c.waitForIdle()
+        #expect(log.entries.suffix(2) == ["dictation:start", "dictation:cancelled"])
+
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.abort(.agent)                         // 已在执行:不受影响
+        await c.waitForIdle()
+        #expect(log.entries.suffix(3) == ["agent:start", "agent:released", "agent:done"])
+    }
+
+    @Test("作废:排在旧会话收尾之后、还没开始的会话被作废 → 永不开始,也不提示重说")
+    func abortWhileQueued() async {
+        let log = Log()
+        var missed = 0
+        let c = makeCoordinator(log: log, agentUncancellable: .milliseconds(200))
+        c.onMissedUtterance = { missed += 1 }
+        c.press(.agent)
+        c.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        c.press(.dictation)                     // 排队等 Agent 收尾
+        c.abort(.dictation)
+        await c.waitForIdle()
+        #expect(!log.entries.contains("dictation:start"))
+        #expect(missed == 0)
     }
 }

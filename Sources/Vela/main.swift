@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .agentDown: coordinator.press(.agent)
                 case .agentUp: coordinator.release(.agent)
                 case .toggleHandsFree: coordinator.toggleHandsFree()
+                case .dictateTap, .agentTap: coordinator.interrupt()
+                case .dictateAbort: coordinator.abort(.dictation)
+                case .agentAbort: coordinator.abort(.agent)
                 }
             }
         }

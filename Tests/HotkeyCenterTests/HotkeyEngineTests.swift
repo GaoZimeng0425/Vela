@@ -9,11 +9,15 @@ struct HotkeyEngineTests {
     private let ownPID: Int32 = 42
     private let otherPID: Int32 = 1000
 
-    private func makeEngine(windowMs: UInt64 = 300) -> HotkeyEngine {
+    /// 去重/配对类用例默认阈值 0(按下立即确认),隔离测双路去重本身;确认式按下用例显式传阈值。
+    private func makeEngine(windowMs: UInt64 = 300, holdThresholdMs: UInt64 = 0) -> HotkeyEngine {
         var config = HotkeyEngine.Config()
         config.dualChannelWindowMs = windowMs
+        config.holdThresholdMs = holdThresholdMs
         return HotkeyEngine(config: config, ownPID: ownPID)
     }
+
+    private func tick(_ t: UInt64) -> RawKeyEvent { .tick(at: t) }
 
     // MARK: 合成事件工厂(t 毫秒)
 
@@ -43,6 +47,11 @@ struct HotkeyEngineTests {
             channel: .keyDown, keyCode: HotkeyCodes.space, pressed: true,
             flags: flags, isRepeat: `repeat`, timestampMs: t, senderPID: otherPID
         )
+    }
+
+    /// 普通键按下(方向键等;fn+方向键时系统会带上 fn/function 修饰位)。
+    private func keyDown(_ t: UInt64, code: UInt32, flags: RawEventFlags, pid: Int32? = nil) -> RawKeyEvent {
+        RawKeyEvent(channel: .keyDown, keyCode: code, pressed: true, flags: flags, timestampMs: t, senderPID: pid ?? otherPID)
     }
 
     private func kinds(_ events: [HotkeyEvent]) -> [HotkeyKind] {
@@ -143,8 +152,9 @@ struct HotkeyEngineTests {
     @Test func agentComboOneShotBothFlagsFiresDown() {
         var engine = makeEngine()
         #expect(kinds(engine.feed(modifierDown(0, keyCode: 58, flags: [.control, .alternate]))) == [.agentDown])
-        #expect(kinds(engine.feed(RawKeyEvent(channel: .keyDown, keyCode: 0, pressed: true, flags: [.control, .alternate], timestampMs: 100, senderPID: otherPID))) == [])
-        #expect(kinds(engine.feed(RawKeyEvent(channel: .keyUp, keyCode: 0, pressed: false, flags: [], timestampMs: 200, senderPID: otherPID))) == [.agentUp])
+        // 工单 08 改契约:⌃⌥ 按住时按了普通键 = 别的软件的组合键(⌃⌥A),会话作废,松开不再发 Up
+        #expect(kinds(engine.feed(RawKeyEvent(channel: .keyDown, keyCode: 0, pressed: true, flags: [.control, .alternate], timestampMs: 100, senderPID: otherPID))) == [.agentAbort])
+        #expect(kinds(engine.feed(RawKeyEvent(channel: .keyUp, keyCode: 0, pressed: false, flags: [], timestampMs: 200, senderPID: otherPID))) == [])
     }
 
     @Test func commandAlternateAloneDoesNotTriggerAgent() {
@@ -211,6 +221,85 @@ struct HotkeyEngineTests {
         ]
         for e in script { collected += kinds(engine.feed(e)) }
         #expect(collected == [.agentDown, .dictateDown, .dictateUp, .agentUp])
+    }
+
+    // MARK: - 确认式按下(工单 08)
+
+    @Test func holdBeyondThresholdConfirmsDownOnTick() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        #expect(kinds(engine.feed(fnFlags(0, pressed: true))) == [])          // 待定:先不发
+        #expect(kinds(engine.feed(tick(149))) == [])
+        #expect(kinds(engine.feed(tick(150))) == [.dictateDown])              // 到阈值才确认
+        #expect(kinds(engine.feed(fnFlags(400, pressed: false))) == [.dictateUp])
+    }
+
+    @Test func releaseBeforeThresholdIsTap() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        #expect(kinds(engine.feed(fnFlags(0, pressed: true))) == [])
+        #expect(kinds(engine.feed(fnFlags(80, pressed: false))) == [.dictateTap])   // 没开会话,只是点按
+        #expect(engine.nextDeadlineMs == nil)
+
+        #expect(kinds(engine.feed(modifierDown(1000, keyCode: 58, flags: [.control, .alternate]))) == [])
+        #expect(kinds(engine.feed(RawKeyEvent(channel: .flagsChanged, keyCode: 58, pressed: false,
+                                              flags: [.control], timestampMs: 1100, senderPID: otherPID))) == [.agentTap])
+    }
+
+
+    @Test func otherKeyWhilePendingIsAnotherAppsChord() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        // fn + ←(行首):待定期间按了方向键 → 这是系统组合键,全程什么都不发
+        #expect(kinds(engine.feed(fnFlags(0, pressed: true))) == [])
+        #expect(kinds(engine.feed(keyDown(60, code: 0x7B, flags: [.secondaryFn, .function]))) == [])
+        #expect(kinds(engine.feed(tick(150))) == [])
+        #expect(kinds(engine.feed(fnFlags(300, pressed: false))) == [])
+        #expect(engine.nextDeadlineMs == nil)
+
+        // ⌃⌥ + →(窗口工具挪窗口):同理
+        #expect(kinds(engine.feed(modifierDown(1000, keyCode: 58, flags: [.control, .alternate]))) == [])
+        #expect(kinds(engine.feed(keyDown(1040, code: 0x7C, flags: [.control, .alternate]))) == [])
+        #expect(kinds(engine.feed(RawKeyEvent(channel: .flagsChanged, keyCode: 58, pressed: false,
+                                              flags: [.control], timestampMs: 1600, senderPID: otherPID))) == [])
+    }
+
+    @Test func otherKeyAfterConfirmCancelsSession() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        // 按住 ⌃⌥ 够久(会话已开始收音),之后才按方向键 → 作废,松开不发 Up
+        #expect(kinds(engine.feed(modifierDown(0, keyCode: 58, flags: [.control, .alternate]))) == [])
+        #expect(kinds(engine.feed(tick(150))) == [.agentDown])
+        #expect(kinds(engine.feed(keyDown(400, code: 0x7C, flags: [.control, .alternate]))) == [.agentAbort])
+        #expect(kinds(engine.feed(RawKeyEvent(channel: .flagsChanged, keyCode: 58, pressed: false,
+                                              flags: [.control], timestampMs: 600, senderPID: otherPID))) == [])
+        // fn 同理
+        #expect(kinds(engine.feed(fnFlags(1000, pressed: true))) == [])
+        #expect(kinds(engine.feed(tick(1150))) == [.dictateDown])
+        #expect(kinds(engine.feed(keyDown(1300, code: 0x7B, flags: [.secondaryFn, .function]))) == [.dictateAbort])
+        #expect(kinds(engine.feed(fnFlags(1500, pressed: false))) == [])
+    }
+
+    @Test func dualChannelEchoStillDedupsWhilePending() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        #expect(kinds(engine.feed(fnFlags(0, pressed: true))) == [])
+        #expect(kinds(engine.feed(fnKeyDown(5, pressed: true))) == [])        // fn 自己的 keyDown 通道:回声,不算组合键
+        #expect(kinds(engine.feed(tick(150))) == [.dictateDown])
+        #expect(kinds(engine.feed(fnKeyDown(400, pressed: false))) == [.dictateUp])
+        #expect(kinds(engine.feed(fnFlags(405, pressed: false))) == [])
+    }
+
+    @Test func ownSynthesizedKeysAreNotAChord() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        // Vela 自己在注入文字时用户按住了 fn:自己发出的按键不能把热键当成组合键作废
+        #expect(kinds(engine.feed(fnFlags(0, pressed: true))) == [])
+        #expect(kinds(engine.feed(keyDown(50, code: 0x00, flags: [.secondaryFn], pid: ownPID))) == [])
+        #expect(kinds(engine.feed(tick(150))) == [.dictateDown])
+    }
+
+    @Test func lateTickReleaseConfirmsThenReleases() {
+        var engine = makeEngine(holdThresholdMs: 150)
+        // tick 迟到(收发层定时不准):松开时已过阈值 → 先补 Down 再 Up,不误判成点按
+        #expect(kinds(engine.feed(fnFlags(0, pressed: true))) == [])
+        #expect(engine.nextDeadlineMs == 150)
+        #expect(kinds(engine.feed(tick(100))) == [])                           // 早到的 tick 不确认
+        #expect(kinds(engine.feed(fnFlags(400, pressed: false))) == [.dictateDown, .dictateUp])
     }
 }
 
