@@ -51,3 +51,49 @@ public enum PermissionSummary {
         actionableMissing(in: reports).isEmpty
     }
 }
+
+/// 菜单里的一行权限状态(纯值;菜单只负责渲染与路由 action)。
+public struct PermissionMenuRow: Sendable, Equatable {
+    public enum Action: Sendable, Equatable {
+        /// 未决定:触发系统确认框
+        case requestAuthorization
+        /// 拒绝过 / 无法检测:只能去系统设置手动开
+        case openSettings
+    }
+
+    public let item: PermissionItem
+    public let title: String
+    /// nil = 已授权,不可点
+    public let action: Action?
+
+    public init(item: PermissionItem, title: String, action: Action?) {
+        self.item = item
+        self.title = title
+        self.action = action
+    }
+}
+
+extension PermissionCopy {
+    /// 菜单展示顺序:越靠前越关键(没有设备控制,热键整个不工作)。
+    static let menuOrder: [PermissionItem] = [.deviceControl, .microphone, .screenRecording, .globeKeyHint]
+
+    public static func menuRow(for report: PermissionReport) -> PermissionMenuRow {
+        let name = title(for: report.item)
+        switch report.state {
+        case .ok:
+            return PermissionMenuRow(item: report.item, title: "✅ \(name)", action: nil)
+        case .undetermined:
+            return PermissionMenuRow(item: report.item, title: "⚠️ \(name):未授权 — 点此授权", action: .requestAuthorization)
+        case .denied:
+            return PermissionMenuRow(item: report.item, title: "⛔️ \(name):已拒绝 — 去系统设置开启", action: .openSettings)
+        case .needsManualCheck:
+            return PermissionMenuRow(item: report.item, title: "ℹ️ \(name)— 去键盘设置确认", action: .openSettings)
+        }
+    }
+
+    public static func menuRows(for reports: [PermissionReport]) -> [PermissionMenuRow] {
+        reports
+            .sorted { (menuOrder.firstIndex(of: $0.item) ?? .max) < (menuOrder.firstIndex(of: $1.item) ?? .max) }
+            .map(menuRow(for:))
+    }
+}

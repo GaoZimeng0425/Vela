@@ -23,6 +23,8 @@ final class AppEnvironment: ObservableObject {
     @Published var menuTitle: String = "Vela 就绪"
     /// 启动期非致命错误(如热键 tap 装不上),菜单可见
     @Published var startupError: String?
+    /// 最新权限快照(巡检 + 授权后广播;菜单逐项渲染)
+    @Published var permissionReports: [PermissionReport] = []
     /// 快捷指令桥(菜单触发;M2 后同时作为 run_shortcut 工具底座)
     @Published var shortcutNames: [String] = []
     @Published var shortcutResult: String?
@@ -32,7 +34,9 @@ final class AppEnvironment: ObservableObject {
     let transcriber: any Transcribing
     let injector: any TextInjecting
     let status: any StatusPresenting
-    let permissions: any PermissionSourcing
+    let permissions: PermissionCenter
+    /// 启动时热键监听没装上(多半是缺「设备控制」);补开权限后要重启才生效
+    let hotkeysFailedAtLaunch: Bool
     /// 会话协调器:热键 → 会话(同一时刻只有一个;新按下 = 打断旧的)
     let coordinator: SessionCoordinator
     let agent: AgentFlow
@@ -49,7 +53,7 @@ final class AppEnvironment: ObservableObject {
         ),
         injector: any TextInjecting = TextInjector(),
         status: (any StatusPresenting)? = nil,
-        permissions: any PermissionSourcing = PermissionCenter(),
+        permissions: PermissionCenter = PermissionCenter(),
         dictation: (any SessionMode)? = nil,
         sound: any FeedbackSounding = NSSoundFeedback(),
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
@@ -59,10 +63,13 @@ final class AppEnvironment: ObservableObject {
         let realHotkeys: any HotkeySourcing
         if let hotkeys {
             realHotkeys = hotkeys
+            hotkeysFailedAtLaunch = false
         } else if let source = try? EventTapHotkeySource(config: Self.hotkeyConfig()) {
             realHotkeys = source
+            hotkeysFailedAtLaunch = false
         } else {
             realHotkeys = NoopHotkeySource()
+            hotkeysFailedAtLaunch = true
             startupError = "热键监听启动失败:请检查「设备控制和数据访问」权限后重启"
             FileHandle.standardError.write(
                 "[vela-debug] EventTapHotkeySource 装配失败,已降级 Noop\n".data(using: .utf8)!)
@@ -131,6 +138,30 @@ final class AppEnvironment: ObservableObject {
 
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住 fn 才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
+
+        // 权限:订阅状态流 + 5s 巡检——用户在系统设置里开启后,菜单无需重启自动变绿
+        Task { [weak self, permissions] in
+            for await reports in permissions.updates() {
+                self?.permissionReports = reports
+            }
+        }
+        permissions.startPatrol(every: .seconds(5))
+        Task { [permissions] in await permissions.refresh() }
+    }
+
+    /// 启动时热键没装上、而现在「设备控制」已授权 → 需要重启 Vela 才能启用热键。
+    var needsRestartForHotkeys: Bool {
+        hotkeysFailedAtLaunch
+            && permissionReports.contains { $0.item == .deviceControl && $0.state == .ok }
+    }
+
+    /// 重启自己(新开一个实例后退出当前实例)。
+    func relaunch() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
     }
 
     /// 确认式按下阈值的用户默认值键(毫秒;缺省 150,0 = 按下立即确认)。
