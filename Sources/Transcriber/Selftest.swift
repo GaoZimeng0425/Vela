@@ -24,7 +24,7 @@ public enum ASRSelftest {
             input = .synthesizedPCM(samples: synthesizedSamples(seconds: 1.0), sampleRate: 16_000)
         }
 
-        print("[asr-selftest] input=\(inputLabel(input)) locale=zh-CN finalizer=StubWhisperFinalizer(degraded)")
+        print("[asr-selftest] input=\(inputLabel(input)) locale=zh-CN finalizer=SystemFinalDraft(系统定稿直通)")
         if case .microphone = input {
             print("[asr-selftest] 按回车开始说话,再说一句,说完按回车出终稿。")
             _ = readLine()
@@ -33,7 +33,7 @@ public enum ASRSelftest {
         let clock = ContinuousClock()
         let metrics = Metrics()
         let engine = SpeechAnalyzerEngine(input: input)
-        let transcriber = HybridTranscriber(engine: engine, finalizer: StubWhisperFinalizer())
+        let transcriber = HybridTranscriber(engine: engine, finalizer: SystemFinalDraft())
 
         do {
             let beginAt = clock.now
@@ -63,7 +63,7 @@ public enum ASRSelftest {
             print("[asr-selftest] 终稿延迟: \(String(format: "%.0f", finalMs))ms(目标 ≤1000ms)")
             print("[asr-selftest] 终稿: \"\(finalText)\"")
             if let last = await transcriber.lastFinal {
-                print("[asr-selftest] degraded=\(last.degraded)(StubWhisperFinalizer:终稿=实时末值,whisper.cpp 未接入)")
+                print("[asr-selftest] degraded=\(last.degraded)(true = 引擎定稿失败,终稿回落未定稿文本)")
             }
             if let engineError = await engine.lastEngineError {
                 print("[asr-selftest] 引擎非致命错误: \(engineError)")

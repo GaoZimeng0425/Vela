@@ -11,7 +11,7 @@ struct SpeechAnalyzerEngineEndTests {
     /// 起一个真引擎会话;本机不支持 zh-CN 时返回 nil(调用方跳过)。
     private func begin(
         _ samples: [Float],
-        finalizer: any WhisperFinalizer = StubWhisperFinalizer()
+        finalizer: any FinalDraftTranscribing = SystemFinalDraft()
     ) async throws -> (HybridTranscriber, SpeechAnalyzerEngine)? {
         let engine = SpeechAnalyzerEngine(input: .synthesizedPCM(samples: samples, sampleRate: 16_000))
         let transcriber = HybridTranscriber(engine: engine, finalizer: finalizer)
@@ -42,7 +42,7 @@ struct SpeechAnalyzerEngineEndTests {
     @Test("begin 一返回就收尾(冷启动短按):已采到的音频一个不丢,全部进终稿段")
     func endRightAfterBeginKeepsCapturedAudio() async throws {
         let captured = Box<Int>()
-        let finalizer = ClosureWhisperFinalizer { samples, _, tail in
+        let finalizer = ClosureFinalDraft { samples, _, tail, _ in
             await captured.set(samples.count)
             return FinalTranscript(text: tail, degraded: false)
         }

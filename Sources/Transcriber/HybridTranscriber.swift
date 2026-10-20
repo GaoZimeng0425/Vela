@@ -27,11 +27,21 @@ public struct RealtimeSessionResult: Sendable {
     public let tail: String
     /// 本会话整段 PCM(16kHz 单声道 Float32,与 AudioIn 的 RecordingSession 约定一致)。
     public let recording: RecordingSession
+    /// 引擎在会话末的定稿结局(工单 03):finalized = tail 全部已定稿;
+    /// degraded = finalize 出错/超时,tail 含未定稿文本,直通终稿应标降级。
+    public let finalization: SystemFinalization
 
-    public init(tail: String, recording: RecordingSession) {
+    public init(tail: String, recording: RecordingSession, finalization: SystemFinalization = .finalized) {
         self.tail = tail
         self.recording = recording
+        self.finalization = finalization
     }
+}
+
+/// 实时段引擎定稿结局(工单 03):终稿段据此(在直通实现里)决定降级标记。
+public enum SystemFinalization: Sendable, Equatable {
+    case finalized
+    case degraded
 }
 
 /// 实时段引擎:SpeechAnalyzer(zh-CN)流式部分结果的抽象。
@@ -49,25 +59,29 @@ public protocol RealtimeTranscribingEngine: Sendable {
 
 public extension RealtimeSessionResult {
     /// 便捷构造(测试/组装用,直接给原始采样,不触 AudioIn 类型)。
-    init(tail: String, samples: [Float], sampleRate: Double = 16_000) {
-        self.init(tail: tail, recording: RecordingSession(samples: samples, sampleRate: sampleRate))
+    init(tail: String, samples: [Float], sampleRate: Double = 16_000,
+         finalization: SystemFinalization = .finalized) {
+        self.init(tail: tail, recording: RecordingSession(samples: samples, sampleRate: sampleRate),
+                  finalization: finalization)
     }
 }
 
 /// 混合两段式转写(spec §4.4;ADR-0005):
 /// 1. 按住期间:实时段引擎(SpeechAnalyzer zh-CN)流式吐 `PartialTranscript`;
-/// 2. 松手 `endAndFinalize`:停实时段,把**整段 PCM** 交给 `WhisperFinalizer` 重解码,
-///    终稿**整体替换**部分结果(替换语义由消费端执行:丢弃全部 partial,采用返回值)。
+/// 2. 松手 `endAndFinalize`:停实时段,把**整段 PCM + 实时末值 + 系统定稿状态**交给终稿段
+///    (`FinalDraftTranscribing`,第一版装 `SystemFinalDraft` 直通),终稿**整体替换**部分结果
+///    (替换语义由消费端执行:丢弃全部 partial,采用返回值)。
 ///
 /// 语义保证:
 /// - `endAndFinalize` 返回后 begin 流**必然已终止**(编排层 await 排空中继);
 /// - 消费者提前取消 begin 流不影响 `endAndFinalize` 正常出终稿;
 /// - 空音频(零采样)返回 `""` 不抛错,且不调用 finalizer(真 whisper 对空输入行为不定,
 ///   契约在编排层保证);
-/// - `lastFinal` 记录最近一次终稿结果,`degraded == true` 即走了 StubWhisperFinalizer 降级路径。
+/// - `lastFinal` 记录最近一次终稿结果;`degraded == true` = 终稿降级(工单 03:引擎定稿失败、
+///   回落未定稿文本——由终稿段实现如实标注)。
 public actor HybridTranscriber: Transcribing {
     private let engine: any RealtimeTranscribingEngine
-    private let finalizer: any WhisperFinalizer
+    private let finalizer: any FinalDraftTranscribing
 
     private var relayTask: Task<Void, Never>?
     private var inSession = false
@@ -75,7 +89,7 @@ public actor HybridTranscriber: Transcribing {
     /// 最近一次终稿(状态浮窗/测试观察 degraded 用)。
     public private(set) var lastFinal: FinalTranscript?
 
-    public init(engine: any RealtimeTranscribingEngine, finalizer: any WhisperFinalizer) {
+    public init(engine: any RealtimeTranscribingEngine, finalizer: any FinalDraftTranscribing) {
         self.engine = engine
         self.finalizer = finalizer
     }
@@ -122,8 +136,9 @@ public actor HybridTranscriber: Transcribing {
             return ""
         }
 
-        // 4. 终稿段:整段 PCM 重解码,整体替换部分结果
-        let outcome = try await finalizer.finalize(recording: ended.recording, realtimeTail: ended.tail)
+        // 4. 终稿段(直通/重解码由装配决定),整体替换部分结果
+        let outcome = try await finalizer.finalize(
+            recording: ended.recording, realtimeTail: ended.tail, systemFinalization: ended.finalization)
         lastFinal = outcome
         return outcome.text
     }

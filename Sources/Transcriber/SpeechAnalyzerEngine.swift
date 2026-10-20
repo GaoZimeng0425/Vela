@@ -98,6 +98,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     public func endSession() async -> RealtimeSessionResult {
         guard active else { return RealtimeSessionResult(tail: "", samples: []) }
+
         active = false
 
         // 1. 停采集,泵里已采到的块全部入账并喂给 analyzer,再终结 analyzer 输入流
@@ -115,8 +116,9 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         inputContinuation = nil
 
         // 2. 定稿 + 等 results 排空;零输入(按住即松、设备没出声)跳过:那时 results 序列永不结束
+        var finalization = SystemFinalization.finalized
         if !pcm.isEmpty {
-            await finalizeResults()
+            finalization = await finalizeResults()
         }
 
         // 3. 出末值并终结部分结果流(endSession 契约:beginSession 的流必终止)
@@ -125,23 +127,28 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         partialContinuation = nil
         let result = RealtimeSessionResult(
             tail: tail,
-            recording: RecordingSession(samples: pcm, sampleRate: PCM.canonicalSampleRate)
+            recording: RecordingSession(samples: pcm, sampleRate: PCM.canonicalSampleRate),
+            finalization: finalization
         )
         await teardown()
         return result
     }
 
-    /// 让 analyzer 定稿到输入末尾(失败只记录,不阻断终稿段),再有界等待 results 排空
+    /// 让 analyzer 定稿到输入末尾(失败只记录不抛,由返回值如实上报),再有界等待 results 排空
     /// (1s 上限,超时不再等——终稿段会替换,丢尾部可接受;teardown 取消它)。
-    private func finalizeResults() async {
+    /// 返回定稿结局:degraded = finalize 出错或超时,末值里可能含未定稿文本(工单 03)。
+    private func finalizeResults() async -> SystemFinalization {
         do {
             try await analyzer?.finalizeAndFinishThroughEndOfInput()
         } catch {
             lastEngineError = "finalizeAndFinishThroughEndOfInput: \(error)"
+            return .degraded
         }
         if let results = resultsTask, !(await Self.completes(results, within: .seconds(1))) {
             lastEngineError = "transcriber.results 1s 内未排空,已放弃等待"
+            return .degraded
         }
+        return .finalized
     }
 
     // MARK: - 引擎装配

@@ -52,7 +52,7 @@ final class AppEnvironment: ObservableObject {
         audio: any AudioSourcing = AudioEngineSource(),
         transcriber: any Transcribing = HybridTranscriber(
             engine: SpeechAnalyzerEngine(input: .microphone, locale: Locale(identifier: "zh-CN")),
-            finalizer: StubWhisperFinalizer()   // whisper.cpp 依赖接入前为降级终稿
+            finalizer: SystemFinalDraft()   // 工单 03:终稿=系统定稿直通;重解码后端(whisper/NemoNoise/云端)按票换入
         ),
         injector: any TextInjecting = TextInjector(),
         status: (any StatusPresenting)? = nil,
