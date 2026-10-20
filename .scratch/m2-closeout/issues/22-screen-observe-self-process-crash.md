@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] 硬护栏:`AXSnapshotter.capture()`、`focusedSelectedText()`、元素 `focus()` 等凡以 pid 建 AX 应用元素处,`pid == ProcessInfo.processInfo.processIdentifier` 一律短路(空快照 / 空串 / false),绝不向自身进程发 AX 请求。`ScreenCaptureKitCapturer.capture()` 读焦点窗口标题处同样跳过自身
 - [x] 有效前台应用:新增 MainActor 的前台跟踪(订阅 `NSWorkspace.didActivateApplicationNotification`,记住最近一个 pid ≠ 自身 的 `NSRunningApplication`);`AXSnapshotter`、`ScreenCaptureKitCapturer`、`AppEnvironment` 里 `frontmostBundleID` 闭包统一改从它取,前台是自己时用它回退,没有可回退的按「无前台应用」处理
 - [x] 可测:`AXSnapshotter` 的前台来源从写死的 `NSWorkspace.shared.frontmostApplication` 改为可注入闭包(默认仍是 NSWorkspace);单测:注入自身 pid → 返回空快照且 `AXTreeReading` 零调用;注入他人 pid → 照常走 reader
-- [ ] 真机:打开设置窗口(保持为 key window),按住 Agent 热键说一句、松开:不崩,观察到的是设置窗口之前的那个应用;`VELA_DEBUG_EVENTS=1` 日志里看得到观察目标
+- [x] 真机:打开设置窗口(保持为 key window),按住 Agent 热键说一句、松开:不崩,观察到的是设置窗口之前的那个应用;`VELA_DEBUG_EVENTS=1` 日志里看得到观察目标
 - [x] 全量测试连跑 3 轮全绿(320 tests / 46 suites,三轮零失败)
 - [ ] 可选:设置窗口是否应在 Agent 会话开始时主动让路(orderOut / resignKey),这是产品决定,做之前问用户;「有效前台应用」若成为跨模块概念,走 domain-modeling 进 CONTEXT.md
 
@@ -33,3 +33,5 @@
 - 测试:`Tests/ScreenContextTests/FrontmostTests.swift` 6 例——store 语义(自身不记/回退/种子)、capture 自身 pid 零 AX 读、无前台、focusSelectedText 自身零读、他应用身份透传(真窗口路径由 SnapshotBuilderTests + 真机覆盖,reader 经 `NodeRead` 闭包注入计数)。
 - 评审(双轴)后收敛:护栏判断收进 `FrontmostApp.isSelf`(原 5 处内联)、默认闭包提 `liveSource`(原两处逐字重复)、`NodeRead` 降 internal(测试 @testable 可见)。
 - 范围外记录:`TextInjector.captureTarget` 的注入目标仍直读前台(听写热键按下时前台是 Vela 自己的场景未处理),属注入目标概念,不在本票;如需要另立。
+
+2026-10-20 真机验证通过:装 `e5cf774` 构建(19:33 打包),设置窗口保持前台按住 Agent 热键说话、松开——不崩,会话正常走完。工单关闭。
