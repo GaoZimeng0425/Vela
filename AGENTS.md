@@ -19,3 +19,7 @@ Default five canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, 
 ### Domain docs
 
 Single-context: one `CONTEXT.md` plus `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Code intelligence: ripwire + ast-grep
+
+全局 `~/.zcode/AGENTS.md` 已把两工具固化为所有项目的强制反射（接手任务先 `ripwire .` + `--for`，改完 `--edit-check` → `--quality-delta` → `--test-gate`），本仓库照办，命令细节见全局文件，此处不重复。两工具已在此仓库实测可用：ripwire 索引 315 文件 / 3528 符号，ast-grep `--lang swift` 正常出匹配。
