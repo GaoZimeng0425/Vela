@@ -18,8 +18,15 @@ public struct ScreenSensor: Sensing {
 
     public func observe() async -> Observation {
         let snap = await snapshot()
+        Self.dbg("观察 应用=\(snap.appName) 元素=\(snap.elements.count)")  // 工单 22:日志可核观察目标
         let image = await screenshot?()
         return Observation(text: Self.render(snap), imageJPEG: image, capturedAt: Date().timeIntervalSince1970)
+    }
+
+    static func dbg(_ message: String) {
+        if ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" {
+            FileHandle.standardError.write("[vela-sensor] \(message)\n".data(using: .utf8)!)
+        }
     }
 
     /// 渲染:元素清单优先(决策刚需),窗口文字在剩余预算内,超出标注截断。

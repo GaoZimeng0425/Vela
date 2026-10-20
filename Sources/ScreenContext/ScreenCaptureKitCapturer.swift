@@ -7,17 +7,27 @@ import ScreenCaptureKit
 /// 截图**不降采样**(图像像素=屏幕点 1:1,坐标契约见 ContextPack);体积靠 JPEG 质量压。
 @MainActor
 public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
-    public init() {}
+    /// 前台来源(工单 22):装配层注入 FrontmostTracker——前台是 Vela 自身时回退最近他应用
+    private let frontmost: @Sendable () -> FrontmostApp?
+
+    public init(frontmost: (@Sendable () -> FrontmostApp?)? = nil) {
+        self.frontmost = frontmost ?? FrontmostApp.liveSource
+    }
 
     public func capture() async -> ContextPack {
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        let title = frontmost
-            .flatMap { AXSnapshotter.copyElement(AXUIElementCreateApplication($0.processIdentifier), kAXFocusedWindowAttribute) }
-            .map { AXSnapshotter.copyString($0, kAXTitleAttribute) } ?? ""
+        let app = frontmost()
+        // 护栏独立于来源:前台是自身时连窗口标题的 AX 读也不发(工单 22)
+        let title: String
+        if let app, !app.isSelf {
+            title = AXSnapshotter.copyElement(AXUIElementCreateApplication(app.pid), kAXFocusedWindowAttribute)
+                .map { AXSnapshotter.copyString($0, kAXTitleAttribute) } ?? ""
+        } else {
+            title = ""
+        }
         let shot = await screenshotJPEG()
         return ContextPack(
-            frontmostApp: frontmost?.localizedName ?? "(未知)",
-            frontmostBundleID: frontmost?.bundleIdentifier ?? "",
+            frontmostApp: app?.localizedName ?? "(未知)",
+            frontmostBundleID: app?.bundleID ?? "",
             windowTitle: title,
             screenshotJPEG: shot,
             capturedAt: Date().timeIntervalSince1970

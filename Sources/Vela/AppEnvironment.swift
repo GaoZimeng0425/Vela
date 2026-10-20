@@ -40,6 +40,8 @@ final class AppEnvironment: ObservableObject {
     let permissions: PermissionCenter
     /// 会话协调器:热键 → 会话(同一时刻只有一个;新按下 = 打断旧的)
     let coordinator: SessionCoordinator
+    /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
+    let frontmostTracker: FrontmostTracker
     let agent: AgentFlow
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
@@ -82,8 +84,12 @@ final class AppEnvironment: ObservableObject {
         self.status = presenter
         self.permissions = permissions
         // 屏幕上下文:AX 快照器由传感器(采快照、刷新 ref 表)与工具(按 ref 操作)共享同一实例
-        let screenCapturer = ScreenCaptureKitCapturer()
-        let snapshotter = AXSnapshotter()
+        // 有效前台应用(工单 22):前台是 Vela 自己(如设置窗口)时,观察 / 门控 / 截图
+        // 都回退到最近激活的他应用,且永不向自身进程发 AX 读——曾把 SwiftUI 拖下主线程崩溃
+        let frontmostTracker = FrontmostTracker()
+        self.frontmostTracker = frontmostTracker
+        let screenCapturer = ScreenCaptureKitCapturer(frontmost: frontmostTracker.effectiveFrontmost)
+        let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost)
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
         // 无 key 时装「一用就报错」的占位,面板给出配置指引,而不是静默不可用
         let brainModel: any LanguageModel
@@ -114,8 +120,8 @@ final class AppEnvironment: ObservableObject {
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
-            frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } },
-            selectedText: { AXSnapshotter.focusedSelectedText() }  // 按住 Agent 热键 + 有选区 → Edit 快路径
+            frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
+            selectedText: { snapshotter.focusedSelectedText() }  // 按住 Agent 热键 + 有选区 → Edit 快路径
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         coordinator.onMissedUtterance = { [presenter, sound] in

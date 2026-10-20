@@ -42,26 +42,43 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private var primedPIDs: Set<pid_t> = []
     private let builder: SnapshotBuilder
     private let wallBudget: Duration
+    private let reader: ClosureAXReader
+    private let frontmost: @Sendable () -> FrontmostApp?
 
-    public init(builder: SnapshotBuilder = SnapshotBuilder(), wallBudget: Duration = .milliseconds(600)) {
+    /// 单节点读取(测试注入点:护栏生效时应零调用)
+    typealias NodeRead = (AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement])
+
+    public init(
+        builder: SnapshotBuilder = SnapshotBuilder(),
+        wallBudget: Duration = .milliseconds(600),
+        frontmost: (@Sendable () -> FrontmostApp?)? = nil,
+        reader: ((AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement]))? = nil
+    ) {
         self.builder = builder
         self.wallBudget = wallBudget
+        self.reader = ClosureAXReader(body: reader ?? LiveAXReader().read)
+        self.frontmost = frontmost ?? FrontmostApp.liveSource
         // 全局 AX 消息超时:卡死的 app 最多拖 1s(默认 6s)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
 
     /// 采前台应用焦点窗口的快照;读不到窗口时返回只有应用名的空快照。
+    /// 前台是 Vela 自身或无前台:空快照、清 ref 表,绝不向自身进程发 AX(工单 22)。
     public func capture() -> AXSnapshot {
-        guard let app = NSWorkspace.shared.frontmostApplication else {
+        guard let app = frontmost() else {
             replaceTable([:])
             return AXSnapshot(appName: "(未知)")
         }
-        let pid = app.processIdentifier
+        guard !app.isSelf else {
+            replaceTable([:])
+            return AXSnapshot(appName: "(无有效前台应用)")
+        }
+        let pid = app.pid
         let appElement = AXUIElementCreateApplication(pid)
         primeChromiumIfNeeded(appElement, pid: pid)
 
         let appName = app.localizedName ?? "(未知)"
-        let bundleID = app.bundleIdentifier ?? ""
+        let bundleID = app.bundleID ?? ""
         guard let window = Self.copyElement(appElement, kAXFocusedWindowAttribute) else {
             replaceTable([:])
             return AXSnapshot(appName: appName, bundleID: bundleID)
@@ -72,7 +89,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         let result = lock.withLock {
             defer { self.refs.commit() }
             return builder.build(
-                root: window, reader: LiveAXReader(),
+                root: window, reader: reader,
                 shouldStop: { ContinuousClock.now > deadline },
                 ref: { self.refs.ref(for: $0) })
         }
@@ -96,10 +113,11 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     }
 
     /// 前台应用焦点元素的选中文字(Edit 快路径用;不做整窗快照,一次 IPC 级别的开销)。
-    public static func focusedSelectedText(limit: Int = 4000) -> String {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return "" }
-        guard let focused = copyElement(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute) else { return "" }
-        return String(copyString(focused, kAXSelectedTextAttribute).prefix(limit + 1))
+    /// 前台是 Vela 自身或无前台:返回空,不发 AX(工单 22)。
+    public func focusedSelectedText(limit: Int = 4000) -> String {
+        guard let app = frontmost(), !app.isSelf else { return "" }
+        guard let focused = Self.copyElement(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute) else { return "" }
+        return String(Self.copyString(focused, kAXSelectedTextAttribute).prefix(limit + 1))
     }
 
     // MARK: - 私有
@@ -160,6 +178,8 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     }
 
     func focus() -> Bool {
+        // 工单 22 护栏:句柄只能来自他应用的快照,这里再拦一道自身 pid
+        guard !FrontmostApp.isSelf(pid) else { return false }
         let app = AXUIElementCreateApplication(pid)
         // 设属性返回 success ≠ 焦点真过去了(窗口非 key、自定义编辑器):读回比对
         _ = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -172,6 +192,12 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
         guard let focused = AXSnapshotter.copyElement(app, kAXFocusedUIElementAttribute) else { return false }
         return CFEqual(focused, element)
     }
+}
+
+/// 擦除注入的读取闭包(SnapshotBuilder.build 的 R 要具体类型)。
+struct ClosureAXReader: AXTreeReading {
+    let body: AXSnapshotter.NodeRead
+    func read(_ node: AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement]) { body(node) }
 }
 
 /// 批量读属性(每节点一次 IPC:AXUIElementCopyMultipleAttributeValues)。
