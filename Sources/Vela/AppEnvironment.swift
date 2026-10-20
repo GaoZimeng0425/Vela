@@ -51,7 +51,13 @@ final class AppEnvironment: ObservableObject {
         hotkeys: (any HotkeySourcing)? = nil,
         audio: any AudioSourcing = AudioEngineSource(),
         transcriber: any Transcribing = HybridTranscriber(
-            engine: SpeechAnalyzerEngine(input: .microphone, locale: Locale(identifier: "zh-CN")),
+            engine: SpeechAnalyzerEngine(
+                input: .microphone,
+                locale: Locale(identifier: "zh-CN"),
+                // 工单 23:VELA_TRANSCRIBER_MODULE=dictation 实机试听写专用模块(默认通用,不改代码可切)
+                module: TranscriberModuleKind(
+                    rawValue: ProcessInfo.processInfo.environment["VELA_TRANSCRIBER_MODULE"] ?? "") ?? .generic
+            ),
             finalizer: SystemFinalDraft()   // 工单 03:终稿=系统定稿直通;重解码后端(whisper/NemoNoise/云端)按票换入
         ),
         injector: any TextInjecting = TextInjector(),

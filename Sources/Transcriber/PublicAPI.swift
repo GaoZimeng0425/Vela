@@ -24,3 +24,12 @@ public final class NoopTranscriber: Transcribing {
     public func begin() async throws -> AsyncStream<PartialTranscript> { AsyncStream { $0.finish() } }
     public func endAndFinalize() async throws -> String { "" }
 }
+
+/// 实时段转写模块种类(工单 23;工单 06 将升级为运行时配置)。
+/// rawValue 兼容环境变量 `VELA_TRANSCRIBER_MODULE` 取值。
+public enum TranscriberModuleKind: String, Sendable, Equatable {
+    /// 通用转写(SpeechTranscriber + volatileResults/fastResults,M1/M2 现状)
+    case generic
+    /// 听写专用模块(DictationTranscriber:shortForm + 标点 + volatileResults + frequentFinalization)
+    case dictation
+}

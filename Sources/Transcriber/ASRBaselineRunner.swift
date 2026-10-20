@@ -19,10 +19,13 @@ public enum ASRBaselineRunner {
         }
     }
 
-    /// 当前唯一模块:系统 SpeechAnalyzer 通用转写 + Stub 终稿(whisper.cpp 未接入,终稿=实时末值)。
+    /// 对照双模块(工单 23):同语料、同终稿段,只差实时段的系统转写模块。
     public static let defaultModules: [Module] = [
         Module(label: "SpeechAnalyzer(通用)+系统定稿直通") { wav in
-            HybridTranscriber(engine: SpeechAnalyzerEngine(input: .wavFile(wav)), finalizer: SystemFinalDraft())
+            HybridTranscriber(engine: SpeechAnalyzerEngine(input: .wavFile(wav), module: .generic), finalizer: SystemFinalDraft())
+        },
+        Module(label: "DictationTranscriber(听写专用)+系统定稿直通") { wav in
+            HybridTranscriber(engine: SpeechAnalyzerEngine(input: .wavFile(wav), module: .dictation), finalizer: SystemFinalDraft())
         }
     ]
 

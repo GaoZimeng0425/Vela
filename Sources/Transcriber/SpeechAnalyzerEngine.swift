@@ -59,6 +59,8 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     /// 规范格式 → SpeechAnalyzer.bestAvailableAudioFormat(通常即 16k/1ch/Float32,若不同再转一次)。
     private let input: Input
     private let locale: Locale
+    /// 转写模块种类(工单 23):generic = SpeechTranscriber 现状;dictation = 听写专用模块
+    public let moduleKind: TranscriberModuleKind
 
     // MARK: 会话状态(beginSession 建立,endSession 清空)
     private var active = false
@@ -77,9 +79,14 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     /// 引擎内部(非致命)错误,诊断用。
     public private(set) var lastEngineError: String?
 
-    public init(input: Input = .microphone, locale: Locale = Locale(identifier: "zh-CN")) {
+    public init(
+        input: Input = .microphone,
+        locale: Locale = Locale(identifier: "zh-CN"),
+        module: TranscriberModuleKind = .generic
+    ) {
         self.input = input
         self.locale = locale
+        self.moduleKind = module
     }
 
     public func beginSession() async throws -> AsyncStream<PartialTranscript> {
@@ -170,16 +177,34 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         lockedSegments = [:]
         volatileSegments = [:]
 
-        guard await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil else {
-            throw TranscriberError.localeUnsupported(locale.identifier)
+        let module: ModuleHandle
+        switch moduleKind {
+        case .generic:
+            guard await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil else {
+                throw TranscriberError.localeUnsupported(locale.identifier)
+            }
+            // volatileResults = 流式部分结果;fastResults = 低延迟优先
+            module = .generic(SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .fastResults],
+                attributeOptions: []
+            ))
+        case .dictation:
+            guard await DictationTranscriber.supportedLocale(equivalentTo: locale) != nil else {
+                throw TranscriberError.localeUnsupported(locale.identifier)
+            }
+            // 工单 23:听写专用模块,按住说话的短句场景——shortForm 提示 + 标点 +
+            // volatileResults 流式;frequentFinalization 对齐原 fastResults 的低延迟定位
+            // (DictationTranscriber 无 fastResults);定制词表(SFSpeechLanguageModel)留工单 07。
+            module = .dictation(DictationTranscriber(
+                locale: locale,
+                contentHints: [.shortForm],
+                transcriptionOptions: [.punctuation],
+                reportingOptions: [.volatileResults, .frequentFinalization],
+                attributeOptions: []
+            ))
         }
-        // volatileResults = 流式部分结果;fastResults = 低延迟优先
-        let transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            reportingOptions: [.volatileResults, .fastResults],
-            attributeOptions: []
-        )
 
         switch input {
         case .microphone:
@@ -187,25 +212,25 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
                 throw TranscriberError.speechEngineFailed(
                     underlying: "麦克风权限被拒绝(系统设置 → 隐私与安全性 → 麦克风 → Vela)")
             }
-            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let analyzer = SpeechAnalyzer(modules: [module.anyModule])
             let (pcmStream, pcmContinuation) = openPCMFeed()
             try startMicFeed(into: pcmContinuation)
-            try await startResultsPipeline(analyzer: analyzer, transcriber: transcriber)
+            try await startResultsPipeline(analyzer: analyzer, module: module)
             startPump(pcmStream)
 
         case .wavFile(let url):
             // 文件整段交给 analyzer(保持流式出部分结果,不 finishAfterFile);PCM 规范化后供终稿段
             let file = try AVAudioFile(forReading: url)
-            let analyzer = try await SpeechAnalyzer(inputAudioFile: file, modules: [transcriber], finishAfterFile: false)
+            let analyzer = try await SpeechAnalyzer(inputAudioFile: file, modules: [module.anyModule], finishAfterFile: false)
             pcm = try PCM.readCanonicalPCM(url: url)
-            try await startResultsPipeline(analyzer: analyzer, transcriber: transcriber)
+            try await startResultsPipeline(analyzer: analyzer, module: module)
 
         case .synthesizedPCM(let samples, let sampleRate):
             // 与 mic 同路进泵:收尾时序与真机一致(begin 一返回就收尾 = 冷启动短按)
-            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let analyzer = SpeechAnalyzer(modules: [module.anyModule])
             let (pcmStream, pcmContinuation) = openPCMFeed()
             Self.yieldChunked(PCM.resample(samples, from: sampleRate), into: pcmContinuation)
-            try await startResultsPipeline(analyzer: analyzer, transcriber: transcriber)
+            try await startResultsPipeline(analyzer: analyzer, module: module)
             startPump(pcmStream)
         }
     }
@@ -263,11 +288,11 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     }
 
     /// 装配 analyzer 输入流(mic/合成模式)与 results 消费(所有模式)。
-    private func startResultsPipeline(analyzer: SpeechAnalyzer, transcriber: SpeechTranscriber) async throws {
+    private func startResultsPipeline(analyzer: SpeechAnalyzer, module: ModuleHandle) async throws {
         self.analyzer = analyzer
 
         // analyzer 期望格式(通常即 16k/1ch/Float32;不同则建 规范→analyzer 转换器)
-        let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.anyModule])
             ?? PCM.canonicalFormat()
         if analyzerFormat != PCM.canonicalFormat() {
             analyzerConverter = PCM.SerialConverter(from: PCM.canonicalFormat(), to: analyzerFormat)
@@ -287,14 +312,47 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             }
         }
 
-        resultsTask = Task { [weak self, transcriber] in
+        resultsTask = Task { [weak self, module] in
             do {
-                for try await result in transcriber.results {
-                    guard !Task.isCancelled else { break }  // 收尾超时被弃的旧会话:迟到结果不能写进下一会话
-                    await self?.apply(result)
+                // 两模块的 Result 都满足 SpeechModuleResult(isFinal 来自协议扩展),但 text
+                // 在各自具体类型上、results 序列类型也不同——抽取闭包映射后走同一消费循环
+                switch module {
+                case .generic(let transcriber):
+                    try await self?.consume(transcriber.results) {
+                        (String($0.text.characters), $0.range, $0.isFinal)
+                    }
+                case .dictation(let transcriber):
+                    try await self?.consume(transcriber.results) {
+                        (String($0.text.characters), $0.range, $0.isFinal)
+                    }
                 }
             } catch {
                 await self?.recordEngineError("transcriber.results: \(error)")
+            }
+        }
+    }
+
+    /// results 序列 → 槽位逻辑;两模块共用(抽取闭包只留类型差异)。
+    private func consume<Results: AsyncSequence>(
+        _ results: Results,
+        extract: (Results.Element) -> (text: String, range: CMTimeRange, isFinal: Bool)
+    ) async throws {
+        for try await element in results {
+            guard !Task.isCancelled else { break }  // 收尾超时被弃的旧会话:迟到结果不能写进下一会话
+            let piece = extract(element)
+            apply(text: piece.text, range: piece.range, isFinal: piece.isFinal)
+        }
+    }
+
+    /// 模块句柄:持有本次会话的转写模块(SpeechModule 族,喂 analyzer / 查音频格式 / 读 results)。
+    private enum ModuleHandle {
+        case generic(SpeechTranscriber)
+        case dictation(DictationTranscriber)
+
+        var anyModule: any SpeechModule {
+            switch self {
+            case .generic(let transcriber): transcriber
+            case .dictation(let transcriber): transcriber
             }
         }
     }
@@ -325,10 +383,9 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     // MARK: - 部分结果合并
 
-    private func apply(_ result: SpeechTranscriber.Result) {
-        let text = String(result.text.characters)
-        let slot = result.range.start.seconds
-        if result.isFinal {
+    private func apply(text: String, range: CMTimeRange, isFinal: Bool) {
+        let slot = range.start.seconds
+        if isFinal {
             lockedSegments[slot] = text
             volatileSegments.removeValue(forKey: slot)
         } else if lockedSegments[slot] == nil {

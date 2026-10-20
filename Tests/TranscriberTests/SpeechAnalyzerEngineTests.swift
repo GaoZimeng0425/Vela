@@ -53,6 +53,54 @@ struct SpeechAnalyzerEngineEndTests {
     }
 }
 
+/// 工单 23:听写专用模块(DictationTranscriber)与通用模块同语义。
+/// 本机没装 zh-CN 听写资产则跳过(localeUnsupported)。
+@Suite("DictationTranscriber 模块")
+struct DictationModuleTests {
+    private func begin(
+        _ samples: [Float],
+        finalizer: any FinalDraftTranscribing = SystemFinalDraft()
+    ) async throws -> (HybridTranscriber, SpeechAnalyzerEngine)? {
+        let engine = SpeechAnalyzerEngine(
+            input: .synthesizedPCM(samples: samples, sampleRate: 16_000),
+            module: .dictation)
+        let transcriber = HybridTranscriber(engine: engine, finalizer: finalizer)
+        do {
+            _ = try await transcriber.begin()
+        } catch TranscriberError.localeUnsupported {
+            return nil
+        }
+        return (transcriber, engine)
+    }
+
+    @Test("零输入会话:dictation 模块同样有界返回空终稿,不挂起")
+    func zeroInputEndsPromptly() async throws {
+        guard let (transcriber, _) = try await begin([]) else { return }
+        let final = Box<String>()
+        Task { await final.set(try await transcriber.endAndFinalize()) }
+        #expect(await waitFor(timeout: 3) { await final.value != nil })
+        #expect(await final.value == "")
+    }
+
+    @Test("短按保音频:冷启动即松,已采音频一个不丢进终稿段")
+    func endRightAfterBeginKeepsCapturedAudio() async throws {
+        let captured = Box<Int>()
+        let finalizer = ClosureFinalDraft { samples, _, tail, _ in
+            await captured.set(samples.count)
+            return FinalTranscript(text: tail, degraded: false)
+        }
+        guard let (transcriber, _) = try await begin([Float](repeating: 0.01, count: 8_000), finalizer: finalizer) else { return }
+        _ = try await transcriber.endAndFinalize()
+        #expect(await captured.value == 8_000)
+    }
+
+    @Test("模块轴:默认 generic;kind 可查")
+    func moduleDefaultsToGeneric() async {
+        let engine = SpeechAnalyzerEngine(input: .synthesizedPCM(samples: [], sampleRate: 16_000))
+        #expect(await engine.moduleKind == .generic)
+    }
+}
+
 /// 并发安全的单值容器(收尾挂起时测试仍能按时判红,不拖住整个套件)。
 actor Box<Value: Sendable> {
     private(set) var value: Value?
