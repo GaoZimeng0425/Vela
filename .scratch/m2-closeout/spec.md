@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+> **2026-10-20 修订(热键部分被 ADR-0012 取代)**:热键改为用户在设置窗口录制的全局组合键(sindresorhus/KeyboardShortcuts,独占、无需权限、不设默认),按住听写 / 按住 Agent / 免提切换各一个。下文涉及 fn、⌃⌥、🌐 键、⌘⌥Space、双击 ⌃⌥ 免提、组合键作废的故事(4、5、7、8、9、12、13)与「热键」各条实现 / 测试决策以 ADR-0012 为准:确认式按下与点按打断保留;fn / ⌃⌥ 监听、作废、🌐 键检查项、CGEventTap 热键层已删除;双击免提见工单 09(待重新评估)。
+
 - 日期:2026-10-19(架构讨论会话 + ADR-0011 重构之后)
 - 前序:`.scratch/voiceos-v1/spec.md`(v1 规格,里程碑 M1 听写 → M2 Agent → M3 手势 → M4 打磨)、`docs/roadmap.md` §3
 - 决策依据:`docs/adr/0001–0011`;术语以 `CONTEXT.md` 为准
