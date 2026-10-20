@@ -64,10 +64,10 @@ struct ToolsTests {
 
     // MARK: - 注册表
 
-    @Test("六工具全注册,specs 带名字+描述+参数")
-    func sixToolsRegistered() {
+    @Test("七工具全注册,specs 带名字+描述+参数")
+    func sevenToolsRegistered() {
         let reg = registry(log: Recorder())
-        #expect(reg.names == ["click", "open_app", "press_key", "run_shortcut", "scroll", "type_text"])
+        #expect(reg.names == ["click", "open_app", "press_key", "run_script", "run_shortcut", "scroll", "type_text"])
         for spec in reg.specs {
             #expect(!spec.description.isEmpty)
         }

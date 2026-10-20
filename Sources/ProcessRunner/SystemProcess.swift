@@ -1,0 +1,101 @@
+import Foundation
+
+/// 真子进程(Foundation.Process),创建即启动。
+/// - stdout / stderr 并发读,任一管道写满都不会卡住另一个;`mergeOutput` 时 stderr 并进 stdout(按写入顺序)。
+/// - 每路只留尾部 `outputLimitBytes` 字节(回读只用尾部;`yes` 这类刷屏命令不会把内存吃光)。
+/// - 标准输入是空设备:读 stdin 的命令立即读到结束,不会挂住、也碰不到启动 Vela 的终端。
+/// - 终止发给整个进程组(Foundation 让子进程自成一组):shell 起的子孙进程一起收到;
+///   `killGrace` 后整组 SIGKILL,忽略 TERM 的也不留,占着输出管道的读线程随之结束。
+public final class SystemProcess: RunningProcess, @unchecked Sendable {
+    public static let defaultKillGrace: Duration = .seconds(1)
+    public static let defaultOutputLimitBytes = 1_000_000
+
+    private let process: Process
+    private let stdoutPipe: Pipe
+    /// 合并输出时为 nil(没交给子进程的管道写端留在本进程,读它永远等不到 EOF)
+    private let stderrPipe: Pipe?
+    /// 信号目标:自成一组 → 负的组号(整组);否则只发给它本身
+    private let signalTarget: pid_t
+    private let killGrace: Duration
+    private let outputLimitBytes: Int
+
+    public var processIdentifier: Int32 { process.processIdentifier }
+
+    public init(
+        executable: String,
+        arguments: [String],
+        currentDirectory: URL? = nil,
+        mergeOutput: Bool = false,
+        killGrace: Duration = SystemProcess.defaultKillGrace,
+        outputLimitBytes: Int = SystemProcess.defaultOutputLimitBytes
+    ) throws {
+        let process = Process()
+        let stdoutPipe = Pipe()
+        let stderrPipe = mergeOutput ? nil : Pipe()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.currentDirectoryURL = currentDirectory
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe ?? stdoutPipe
+        do {
+            try process.run()
+        } catch {
+            throw ProcessRunError.launchFailed("\(executable): \(error.localizedDescription)")
+        }
+        let pid = process.processIdentifier
+        self.process = process
+        self.stdoutPipe = stdoutPipe
+        self.stderrPipe = stderrPipe
+        self.signalTarget = getpgid(pid) == pid ? -pid : pid
+        self.killGrace = killGrace
+        self.outputLimitBytes = outputLimitBytes
+    }
+
+    public func waitForExit() async -> ProcessOutput {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { [process, stdoutPipe, stderrPipe, outputLimitBytes] in
+                let stderr = DataBox()
+                let group = DispatchGroup()
+                if let stderrPipe {
+                    DispatchQueue.global(qos: .utility).async(group: group) {
+                        stderr.data = Self.readTail(of: stderrPipe.fileHandleForReading, limit: outputLimitBytes)
+                    }
+                }
+                let stdout = Self.readTail(of: stdoutPipe.fileHandleForReading, limit: outputLimitBytes)
+                group.wait()
+                process.waitUntilExit()
+                continuation.resume(returning: ProcessOutput(
+                    exitCode: process.terminationStatus,
+                    stdout: String(decoding: stdout, as: UTF8.self),
+                    stderr: String(decoding: stderr.data, as: UTF8.self)
+                ))
+            }
+        }
+    }
+
+    /// 整组 SIGTERM;`killGrace` 后整组 SIGKILL(组里没人了就是空操作)。
+    public func terminate() {
+        let target = signalTarget
+        kill(target, SIGTERM)
+        let graceNanos = Int(killGrace / .nanoseconds(1))
+        DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(graceNanos)) {
+            kill(target, SIGKILL)
+        }
+    }
+
+    /// 读到 EOF,只留最后 `limit` 字节。
+    private static func readTail(of handle: FileHandle, limit: Int) -> Data {
+        var tail = Data()
+        while case let chunk = handle.availableData, !chunk.isEmpty {
+            tail.append(chunk)
+            if tail.count > limit { tail.removeFirst(tail.count - limit) }
+        }
+        return tail
+    }
+}
+
+/// 跨线程交接一段数据(写在 group 内、读在 group.wait() 之后,无并发访问)。
+private final class DataBox: @unchecked Sendable {
+    var data = Data()
+}

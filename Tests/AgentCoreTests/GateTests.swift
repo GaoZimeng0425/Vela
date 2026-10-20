@@ -42,6 +42,46 @@ struct RuleTableGateKeeperTests {
         #expect(reason.contains("倒计时"))
     }
 
+    @Test("规则 5:run_script 每条命令都要 confirm;放行记忆按命令原文;面板显示完整命令")
+    func runScriptGatedPerCommand() {
+        let first = verdict("run_script", ["command": "git status"], nil)
+        let again = verdict("run_script", ["command": "git status"], "com.apple.Safari")
+        let other = verdict("run_script", ["command": "rm -rf build"], nil)
+        guard case .confirm(let firstID, let firstReason) = first,
+              case .confirm(let againID, _) = again,
+              case .confirm(let otherID, let otherReason) = other else {
+            Issue.record("run_script 应一律 confirm")
+            return
+        }
+        #expect(firstID == againID)
+        #expect(firstID != otherID)
+        #expect(firstReason.contains("git status"))
+        #expect(otherReason.contains("rm -rf build"))
+    }
+
+    @Test("规则 5:放行面板没法完整如实展示的命令直接拒绝(空 / 超长 / 含不可见或双向控制字符),不弹放行",
+          arguments: ["   ", String(repeating: "x", count: 401), Array(repeating: "echo", count: 11).joined(separator: "\n"),
+                      "echo ok\u{202E}fdm- mr", "rm\u{200B} -rf ~"])
+    func runScriptRejectsUndisplayable(_ command: String) {
+        guard case .reject(let reason) = verdict("run_script", ["command": command], nil) else {
+            Issue.record("应直接拒绝:\(command.debugDescription)")
+            return
+        }
+        #expect(!reason.isEmpty)
+    }
+
+    @Test("规则 5:命令去首尾空白后再比对与展示(门控与工具同一套解析)")
+    func runScriptTrimsCommand() {
+        guard case .confirm(let paddedID, let reason) = verdict("run_script", ["command": "  ls -la \n"], nil),
+              case .confirm(let plainID, _) = verdict("run_script", ["command": "ls -la"], nil) else {
+            Issue.record("应 confirm")
+            return
+        }
+        #expect(paddedID == plainID)
+        #expect(reason.hasSuffix("\nls -la"))
+        #expect(ScriptCommand.text(of: ToolCall(name: "run_script", args: ["command": "  ls -la \n"])) == "ls -la")
+    }
+
     @Test("规则 1/2 按语义判定:带修饰键的回车、ctrl+m/j/o、各种空白写法都拦(评审 C1 绕过回归)")
     func semanticKeyMatching() {
         let enter = Verdict.confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
@@ -131,6 +171,31 @@ struct GatedExecutorTests {
         _ = try await gated.execute(call)
         #expect(inner.count == 2)
         #expect(approver.reasons == ["测试拦截"])
+    }
+
+    @Test("run_script:同一条命令本会话只问一次,换一条命令重问")
+    func runScriptApprovalPerCommand() async throws {
+        let inner = Inner()
+        let approver = ScriptedApprover(true)
+        let gated = GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver) { nil }
+        let ls = ToolCall(name: "run_script", args: ["command": "ls"])
+        let pwd = ToolCall(name: "run_script", args: ["command": "pwd"])
+        _ = try await gated.execute(ls)
+        _ = try await gated.execute(ls)
+        _ = try await gated.execute(pwd)
+        #expect(inner.count == 3)
+        #expect(approver.reasons.count == 2)
+    }
+
+    @Test("reject:不问用户、不执行,以失败结果回喂(大脑可以改道)")
+    func rejectWithoutAsking() async throws {
+        let inner = Inner()
+        let approver = ScriptedApprover(true)
+        let gated = GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver) { nil }
+        let result = try await gated.execute(ToolCall(name: "run_script", args: ["command": ""]))
+        #expect(!result.ok)
+        #expect(inner.count == 0)
+        #expect(approver.reasons.isEmpty)
     }
 
     @Test("confirm + 拒绝:抛 GateDenied,不执行")

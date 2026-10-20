@@ -187,4 +187,21 @@ struct AgentLoopTests {
         #expect(model.requests.isEmpty)
         #expect(tools.executed.isEmpty)
     }
+
+    /// 可打断的工具(run_script 等)被取消时以失败结果返回而不是抛错;循环要在工具返回后就认取消,
+    /// 否则最后一步被打断时会照常收口(放提示音、播报「已执行 N 步」)。
+    @Test("取消:最后一步执行中被打断 → 抛取消,不正常收口")
+    func cancelledDuringLastStep() async {
+        final class CancellingTools: ToolExecuting, @unchecked Sendable {
+            let specs = [ToolSpec(name: "run_script", description: "跑命令", parameters: [])]
+            func execute(_ call: ToolCall) async throws -> ToolResult {
+                withUnsafeCurrentTask { $0?.cancel() }  // 执行中用户打断
+                return .failure("已被打断,命令已终止")
+            }
+        }
+        let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("c", "run_script")])])
+        let agent = AgentLoop(model: model, tools: CancellingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
+        let start = self.start
+        await #expect(throws: CancellationError.self) { _ = try await agent.run(start) }
+    }
 }

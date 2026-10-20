@@ -85,6 +85,8 @@ public struct AgentLoop: Sendable {
                 try Task.checkCancellation()
                 await onEvent(.executing(step: step, call: call))
                 let result = try await tools.execute(call)
+                // 可打断的工具被取消时以失败结果返回(不抛);在这里认取消,最后一步被打断也不会照常收口
+                try Task.checkCancellation()
                 await onEvent(.toolFinished(call: call, result: result))
                 log.append(.toolResult(callID: call.id, name: call.name, result: result))
                 lastToolOK = result.ok

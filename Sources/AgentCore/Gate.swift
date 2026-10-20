@@ -7,6 +7,8 @@ public enum Verdict: Sendable, Equatable {
     case pass
     /// 需要用户放行(reason 面板展示;ruleID 供会话内同类放行记忆)
     case confirm(ruleID: String, reason: String)
+    /// 无法放行(比如面板没法如实展示的命令):不问用户,以失败结果回喂,大脑自行改道
+    case reject(reason: String)
 }
 
 /// 门控判定(纯函数,可单测)。
@@ -14,7 +16,7 @@ public protocol GateKeeping: Sendable {
     func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict
 }
 
-/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut。
+/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script。
 public struct RuleTableGateKeeper: GateKeeping {
     /// 终端类 bundle id(集成终端的编辑器也算)。
     public static let terminalBundleIDs: Set<String> = [
@@ -60,6 +62,13 @@ public struct RuleTableGateKeeper: GateKeeping {
         if call.name == "run_shortcut" {
             let name = call.string("name") ?? "?"
             return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
+        }
+        // 规则 5:shell 命令每条都要放行,面板展示完整命令;放行记忆按命令(同一条本会话只问一次,换一条重问)。
+        // 面板没法完整如实展示的命令(空 / 超长 / 含不可见字符)直接拒绝,不让用户对着看不全的命令点放行
+        if call.name == "run_script" {
+            guard let command = ScriptCommand.text(of: call) else { return .reject(reason: "run_script 缺少命令") }
+            if let problem = ScriptCommand.undisplayableReason(command) { return .reject(reason: problem) }
+            return .confirm(ruleID: "run-script:\(command)", reason: "执行命令?\n\(command)")
         }
         return .pass
     }
@@ -109,6 +118,7 @@ public actor GatedExecutor: ToolExecuting {
 
     public func execute(_ call: ToolCall) async throws -> ToolResult {
         let verdict = gate.verdict(for: call, frontmostBundleID: await frontmostBundleID())
+        if case .reject(let reason) = verdict { return .failure(reason) }
         if case .confirm(let ruleID, let reason) = verdict, !grantedRuleIDs.contains(ruleID) {
             let approved = await approver.approve(reason: reason)
             try Task.checkCancellation()

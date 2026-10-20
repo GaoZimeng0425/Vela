@@ -1,38 +1,67 @@
 import Foundation
 import Testing
+import ProcessRunner
 @testable import ShortcutsBridge
 
 @Suite struct ShortcutsBridgeTests {
-    /// 假执行器:按参数返回预设结果
-    final class FakeExecutor: @unchecked Sendable {
-        let handler: @Sendable ([String]) -> (Int32, String, String)
+    /// 假子进程:立即按预设退出;`hangs` = 永不退出且不理取消(只能靠有界等待脱身)。
+    final class FakeProcess: RunningProcess, @unchecked Sendable {
+        private let output: ProcessOutput?
         private let lock = NSLock()
-        private var callsStorage: [[String]] = []
-        init(_ handler: @escaping @Sendable ([String]) -> (Int32, String, String)) {
-            self.handler = handler
+        private var terminateCount = 0
+
+        init(_ output: ProcessOutput?) { self.output = output }
+
+        func waitForExit() async -> ProcessOutput {
+            if let output { return output }
+            while true { try? await Task.sleep(for: .seconds(1)) }
         }
-        func record(_ args: [String]) { lock.lock(); defer { lock.unlock() }; callsStorage.append(args) }
-        var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return callsStorage }
+
+        func terminate() { lock.withLock { terminateCount += 1 } }
+        var terminated: Int { lock.withLock { terminateCount } }
     }
 
-    private func makeRunner(fake: FakeExecutor) -> CLIShortcutsRunner {
-        CLIShortcutsRunner(executor: { args in
-            fake.record(args)
-            return fake.handler(args)
-        }, runTimeout: 2, listTimeout: 2)
+    /// 假启动器:记录每次的参数,按参数给出子进程
+    final class FakeLauncher: @unchecked Sendable {
+        private let make: @Sendable ([String]) -> FakeProcess
+        private let lock = NSLock()
+        private var callsStorage: [[String]] = []
+        private var processesStorage: [FakeProcess] = []
+
+        init(_ make: @escaping @Sendable ([String]) -> FakeProcess) { self.make = make }
+
+        func launch(_ args: [String]) -> FakeProcess {
+            let process = make(args)
+            lock.withLock {
+                callsStorage.append(args)
+                processesStorage.append(process)
+            }
+            return process
+        }
+
+        var calls: [[String]] { lock.withLock { callsStorage } }
+        var processes: [FakeProcess] { lock.withLock { processesStorage } }
+    }
+
+    private func makeRunner(_ launcher: FakeLauncher, timeout: Duration = .seconds(2)) -> CLIShortcutsRunner {
+        CLIShortcutsRunner(launch: { launcher.launch($0) }, runTimeout: timeout, listTimeout: timeout)
+    }
+
+    private func exits(_ code: Int32, _ stdout: String, _ stderr: String = "") -> FakeLauncher {
+        FakeLauncher { _ in FakeProcess(ProcessOutput(exitCode: code, stdout: stdout, stderr: stderr)) }
     }
 
     @Test func listParsesNamesPerLine() async throws {
-        let fake = FakeExecutor { _ in (0, "Open Spotify\n学习\n娱乐\n\n打开 Bilibili\n", "") }
-        let names = try await makeRunner(fake: fake).listNames()
+        let fake = exits(0, "Open Spotify\n学习\n娱乐\n\n打开 Bilibili\n")
+        let names = try await makeRunner(fake).listNames()
         #expect(names == ["Open Spotify", "学习", "娱乐", "打开 Bilibili"])
         #expect(fake.calls == [["list"]])
     }
 
     @Test func listFailureThrows() async {
-        let fake = FakeExecutor { _ in (1, "", "no shortcuts database") }
+        let fake = exits(1, "", "no shortcuts database")
         do {
-            _ = try await makeRunner(fake: fake).listNames()
+            _ = try await makeRunner(fake).listNames()
             Issue.record("expected listFailed")
         } catch let e as ShortcutsError {
             guard case .listFailed = e else { Issue.record("wrong error: \(e)"); return }
@@ -42,19 +71,19 @@ import Testing
     }
 
     @Test func runBuildsCommandWithInput() async throws {
-        let fake = FakeExecutor { _ in (0, "done\n", "") }
-        let out = try await makeRunner(fake: fake).run(name: "解除专注", input: nil)
+        let fake = exits(0, "done\n")
+        let out = try await makeRunner(fake).run(name: "解除专注", input: nil)
         #expect(out == "done")
         #expect(fake.calls == [["run", "解除专注"]])
 
-        _ = try await makeRunner(fake: fake).run(name: "学习", input: "swift")
+        _ = try await makeRunner(fake).run(name: "学习", input: "swift")
         #expect(fake.calls.last == ["run", "学习", "-i", "swift"])
     }
 
     @Test func runFailureCarriesStderr() async {
-        let fake = FakeExecutor { _ in (153, "", "Couldn't find shortcut") }
+        let fake = exits(153, "", "Couldn't find shortcut")
         do {
-            _ = try await makeRunner(fake: fake).run(name: "不存在", input: nil)
+            _ = try await makeRunner(fake).run(name: "不存在", input: nil)
             Issue.record("expected runFailed")
         } catch let e as ShortcutsError {
             guard case .runFailed(let name, let reason) = e else { Issue.record("wrong error"); return }
@@ -65,21 +94,36 @@ import Testing
         }
     }
 
-    @Test func runTimesOut() async {
-        // 执行器睡 3s,超时 0.2s → timedOut
-        let fake = FakeExecutor { _ in
-            Thread.sleep(forTimeInterval: 3)
-            return (0, "", "")
+    @Test("卡住的快捷指令:到点 1 秒内返回「超时」,并终止子进程")
+    func runTimesOutPromptlyAndTerminates() async {
+        let fake = FakeLauncher { _ in FakeProcess(nil) }
+        let start = ContinuousClock.now
+        await #expect(throws: ShortcutsError.timedOut(name: "慢")) {
+            try await makeRunner(fake, timeout: .milliseconds(200)).run(name: "慢", input: nil)
         }
-        let runner = CLIShortcutsRunner(executor: { args in try await fake.handler(args) },
-                                        runTimeout: 0.2, listTimeout: 0.2)
-        do {
-            _ = try await runner.run(name: "慢", input: nil)
-            Issue.record("expected timedOut")
-        } catch let e as ShortcutsError {
-            guard case .timedOut = e else { Issue.record("wrong error: \(e)"); return }
-        } catch {
-            Issue.record("unexpected error type: \(error)")
+        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(fake.processes.map(\.terminated) == [1])
+    }
+
+    @Test("列表卡住:到点返回列表失败,并终止子进程")
+    func listTimesOut() async {
+        let fake = FakeLauncher { _ in FakeProcess(nil) }
+        await #expect(throws: ShortcutsError.listFailed(reason: "超时")) {
+            try await makeRunner(fake, timeout: .milliseconds(100)).listNames()
         }
+        #expect(fake.processes.map(\.terminated) == [1])
+    }
+
+    @Test("会话被打断:正在跑的快捷指令立即结束,子进程被终止")
+    func interruptionTerminates() async {
+        let fake = FakeLauncher { _ in FakeProcess(nil) }
+        let runner = makeRunner(fake, timeout: .seconds(30))
+        let running = Task { try await runner.run(name: "长", input: nil) }
+        try? await Task.sleep(for: .milliseconds(50))
+        let start = ContinuousClock.now
+        running.cancel()
+        await #expect(throws: CancellationError.self) { try await running.value }
+        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(fake.processes.map(\.terminated) == [1])
     }
 }
