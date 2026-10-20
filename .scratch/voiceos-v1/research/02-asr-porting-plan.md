@@ -10,7 +10,8 @@ Type: research
 | 排序 | 路线 | 一句话理由 |
 |---|---|---|
 | **1** | **移植 NemoNoise 的 sherpa-onnx 管道,双段改双引擎:实时段 = Paraformer streaming 中英双语,终稿段 = SenseVoice(或 Qwen3-ASR)整段重解码** | 中英混合是 Paraformer-bilingual 的训练目标本身;全部 Swift 集成零件(含 xcframework、C-API wrapper、模型下载器)在 NemoNoise 已写好且经生产验证,契约与 Vela 几乎一一对应,2–3 人日可跑通 |
-| **2** | **低成本过渡:保留 SpeechAnalyzer 实时段,在终稿段缝(`FinalDraftTranscribing`,工单 03 已留位)装 SenseVoice 终稿(SherpaFinalizer)** | 0.5–1 人日,终稿混合质量立涨(待自测),实时段风险为零 |
+| **1-CML** | **CoreML 纯 Swift 栈(本地库补充考古后新增,终稿段并列首选):终稿 = Qwen3-ASR 0.6B/1.7B CoreML-INT8(HF 现成转换,tinycast 生产在用),零件参考 tinycast 四件套或 FluidAudio SwiftPM 包** | 零 C++/onnxruntime、SwiftPM 原生、可上 ANE;Qwen3 = 30 语言 + 22 方言 + prompt 式热词(工单 07 对口);模型经 HF API + LFS 校验和分发。实时段仍需流式方案(Paraformer 或 Apple)。AGPL/license 注意事项见 §⑦ | 
+| **2** | **低成本过渡:保留 SpeechAnalyzer 实时段,在终稿段缝(`FinalDraftTranscribing`,工单 03 已留位)装 SenseVoice 终稿(SherpaFinalizer)** | 0.5–1 人日,终稿混合质量立涨(待自测),实时段风险为零;与 1-CML 二选一(同一道缝,先到先用) |
 | 2.5 | **对照实验(与路线 1/2 并行):实时段换 Apple `DictationTranscriber`(听写专用模块,preset `.phrase`/`.progressiveShortDictation`)+ `SFSpeechLanguageModel` 定制词表** | SDK 27 一手源确认 API 存在;这是工单 06(模块择优)与工单 07(热词)的官方免费通道,半天到 1 天可出结论 |
 | **3** | whisper.cpp large-v3-turbo 终稿(10-16 文档原主推) | 引擎仍强,但相比 SenseVoice:模型 1.6GB vs 228MB、无真热词、中文标点/ITN 弱、Swift 无官方绑定(bindings 只有 go/java/js/ruby),集成成本反而最高 |
 | 4 | 云端实时 | 10-16 已排除(混合结构性短板),维持 |
@@ -144,3 +145,20 @@ Type: research
 ---
 
 **待办事实核查(归档时保留)**:① NemoNoise 的 ModelManager 标点模型体积标注(~70MB)与实际(281MB)不一致,移植时应修正;② Paraformer/SenseVoice/Qwen3 在 M 系芯片的 RTF 无任何书面数字,移植后第一件事就是用 `--selftest asr-baseline` 多模块注册跑同语料补齐。
+
+## ⑦ 本地开源库补充考古(2026-10-20 晚,用户指正后补)
+
+初版报告只考古了 NemoNoise,漏了 `~/Documents/Learn/macos/` 下的其他克隆仓。全目录扫描 ASR 痕迹(whisper/sherpa/Speech 框架/转写关键词)后,真正有语音管线的开源库如下;其余命中(DynamicNotch、Atoll、vorssaint-utils、tungsten-edge、NemoNotch)只是音量/路由/麦克风监听,非 ASR。
+
+| 仓库 | License | ASR 方案 | 对 Vela 的价值 |
+|---|---|---|---|
+| **tinycast**(abue-ammar/tinycast) | **AGPL-3.0** | **纯 CoreML + Swift,零第三方依赖**:Qwen3-ASR 0.6B/1.7B **CoreML-INT8**(HF `UniMocha/Qwen3-ASR-*-CoreML-INT8`)+ Parakeet Ultra/Redux CoreML(HF `FluidInference/*-coreml`);手写 BPE 分词器、Mel 频谱、KV-cache 解码循环(`DictationTensor/Mel/Tokenizer/QwenRecognizer`);采集走 AVCaptureAudioDataOutput,按住-松手**整段批处理**(15s/30s 窗口分块,无流式 partial);推理隔离在 Helper 子进程(`checkParent`);模型下载器走 HF tree API + LFS oid 校验和 + pin revision + 原子落盘 | **高**:证明 Qwen3-ASR 可以完全不碰 sherpa/onnxruntime/C++ 直接进 Swift 工程;四件套与下载器是现成参照;语言表含 zh/yue,`language` prompt 引导 |
+| **osaurus**(osaurus-ai/osaurus) | **MIT** | **FluidAudio SwiftPM 包**(`FluidInference/FluidAudio`,0.14.x)管 Parakeet CoreML 模型下载与识别 | 中:FluidAudio = 现成 SwiftPM 语音包路线,MIT 友好;若走 CoreML 路线,可评估直接依赖它而不是自写四件套(包的 license 与能力未深查) |
+| **FlowDown**(Lakr233/FlowDown) | AGPL-3.0 | `SFSpeechRecognizer`(Apple 旧 API,locale 单语) | 低:与我们现有引擎同族,无移植增量 |
+| **NemoNoise**(用户自有) | — | sherpa-onnx C API(§② 已详查) | 主推荐路线的零件来源 |
+
+**License 注意(重要)**:tinycast 与 FlowDown 均为 **AGPL-3.0**——Vela 目前单机自用不分发,义务不触发;但**直接拷贝其源文件会让 Vela 在未来开源/分发时染上 AGPL**。干净做法:tinycast 的 Tensor/Mel/Tokenizer/Recognizer 四件套**读思路自己写**(算法与架构不受版权保护,表达受),或改用 MIT 的 FluidAudio / 与 NemoNoise 同源的 sherpa 路线;模型仓 `UniMocha/*` 与 `FluidInference/*` 的模型 license 移植前另核。
+
+**对推荐的影响**:终稿段多了一条与 sherpa 路线**并列的 CoreML 路线**(1-CML)——不引 C++ 依赖、热词走 Qwen3 prompt、模型分发体验好;代价是 Qwen3 非实时(LLM 解码,只适合终稿段,实测延迟待跑分)且无公开 M 系 RTF 数字( tinycast 产品在用 = 可用性背书,数字仍需 `--selftest asr-baseline` 自测)。实时段结论不变:Paraformer 流式(sherpa)或 Apple DictationTranscriber(B' 实验)。两条终稿路线在同一道 `FinalDraftTranscribing` 缝上二选一,可各自注册进跑分器同语料对比后再定。
+
+**信源**:本地仓 `~/Documents/Learn/macos/`——tinycast:`Tinycast/Features/Dictation/{Helper/DictationTensor.swift, Helper/ParakeetRecognizer.swift, Helper/QwenRecognizer.swift, Helper/DictationTokenizer.swift, Helper/DictationMel.swift, Model/DictationModel.swift:80-100(仓库名/revision), Model/DictationLanguage.swift(含 zh/yue), Service/DictationModelDownloader.swift:17,75-100(HF API+校验和), Service/DictationCapture.swift(AVCapture 批采集)}`、README(AGPL/Swift 6/零依赖);osaurus:`Packages/OsaurusCore/Package.swift:305-458`、`Managers/Model/SpeechModelManager.swift`(FluidAudio);FlowDown:`Interface/RichEditor/SimpleSpeech/SimpleSpeechController+Task.swift:49-91`(SFSpeechRecognizer)。
