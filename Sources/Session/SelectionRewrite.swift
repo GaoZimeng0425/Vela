@@ -1,7 +1,7 @@
 import Foundation
 import AgentCore
 
-/// Edit 快路径(⌃⌥ + 有选区):一次模型调用改写选区,不进 Agent 循环。
+/// Edit 快路径(按住 Agent 热键 + 有选区):一次模型调用改写选区,不进 Agent 循环。
 /// Mode = 初始消息(选区 + 指令)+ 工具子集(无)+ 收尾方式(调用方用 type_text 覆盖选区)。
 /// 模型判断不是改写指令(要发送/搜索/操作电脑)时只回 `handOff`,调用方转交 Agent 循环。
 struct SelectionRewrite: Sendable {

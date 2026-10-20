@@ -1,0 +1,92 @@
+import SwiftUI
+
+/// 设置窗口的分页(侧栏顺序即声明顺序)。
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case hotkeys, permissions, general
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .hotkeys: "热键"
+        case .permissions: "权限"
+        case .general: "通用"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .hotkeys: "keyboard"
+        case .permissions: "lock.shield"
+        case .general: "gearshape"
+        }
+    }
+}
+
+/// 打开设置窗口(单例 Window 场景;已打开则前置)。
+/// 菜单栏(accessory)app 开窗口不会到前台、录制框也拿不到键盘:同 NemoNotch,窗口在时切 regular
+/// 并强制激活(Dock 里临时出现图标),关掉切回 accessory。
+enum SettingsWindow {
+    static let id = "settings"
+    /// 当前分页(@AppStorage 共享:从菜单跳到指定分页、重开窗口回到上次的分页)
+    static let pageKey = "vela.settings.selectedPage"
+
+    @MainActor
+    static func open(_ openWindow: OpenWindowAction, at page: SettingsPage? = nil) {
+        if let page { UserDefaults.standard.set(page.rawValue, forKey: pageKey) }
+        openWindow(id: id)
+        bringToFront()
+    }
+
+    /// 系统可能不批准激活(macOS 14 起的协作式激活:前台 app 不让位就不切),所以窗口本身也提到最上层;
+    /// 用户一点窗口(比如点录制框)就会激活,录制照常进行。
+    @MainActor
+    static func bringToFront() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async {
+            NSApp.windows.first { $0.identifier?.rawValue.contains(id) == true }?.orderFrontRegardless()
+        }
+    }
+
+    @MainActor
+    static func didClose() {
+        NSApp.setActivationPolicy(.accessory)
+    }
+}
+
+/// 设置窗口外壳:侧栏分页 + 详情(NemoNotch 同构的精简版)。
+struct SettingsView: View {
+    @AppStorage(SettingsWindow.pageKey) private var pageRaw = SettingsPage.hotkeys.rawValue
+
+    private var page: Binding<SettingsPage?> {
+        Binding(
+            get: { SettingsPage(rawValue: pageRaw) ?? .hotkeys },
+            set: { pageRaw = ($0 ?? .hotkeys).rawValue }
+        )
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(SettingsPage.allCases, selection: page) { page in
+                Label(page.title, systemImage: page.symbol).tag(page)
+            }
+            .navigationSplitViewColumnWidth(min: 140, ideal: 160, max: 200)
+        } detail: {
+            let current = page.wrappedValue ?? .hotkeys
+            detail(for: current)
+                .navigationTitle(current.title)
+        }
+        .onAppear { SettingsWindow.bringToFront() }
+        .onDisappear { SettingsWindow.didClose() }
+    }
+
+    @ViewBuilder
+    private func detail(for page: SettingsPage) -> some View {
+        switch page {
+        case .hotkeys: HotkeySettingsPage()
+        case .permissions: PermissionsSettingsPage()
+        case .general: GeneralSettingsPage()
+        }
+    }
+}

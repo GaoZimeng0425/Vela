@@ -322,7 +322,7 @@ struct AgentFlowTests {
         #expect(!panel.phases.contains { if case .error = $0 { return true }; return false })
     }
 
-    // MARK: - Edit 快路径(⌃⌥ + 有选区)
+    // MARK: - Edit 快路径(按住 Agent 热键 + 有选区)
 
     @Test("有选区 + 改写指令:一次模型调用,type_text 原地覆盖,不进 Agent 循环")
     func editRewritesSelection() async {

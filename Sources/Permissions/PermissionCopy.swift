@@ -52,8 +52,8 @@ public enum PermissionSummary {
     }
 }
 
-/// 菜单里的一行权限状态(纯值;菜单只负责渲染与路由 action)。
-public struct PermissionMenuRow: Sendable, Equatable {
+/// 一行权限状态(纯值;设置页只负责渲染与路由 action)。
+public struct PermissionRow: Sendable, Equatable {
     public enum Action: Sendable, Equatable {
         /// 未决定:触发系统确认框
         case requestAuthorization
@@ -74,26 +74,29 @@ public struct PermissionMenuRow: Sendable, Equatable {
 }
 
 extension PermissionCopy {
-    /// 菜单展示顺序:越靠前越关键(没有设备控制,热键整个不工作)。
-    static let menuOrder: [PermissionItem] = [.deviceControl, .microphone, .screenRecording, .globeKeyHint]
+    /// 展示顺序:越靠前越关键(没有设备控制,Agent 读不了屏幕也操作不了)。
+    /// 🌐键不再展示:热键改为 KeyboardShortcuts 组合键,不用 fn(ADR-0012)。
+    static let displayOrder: [PermissionItem] = [.deviceControl, .microphone, .screenRecording]
 
-    public static func menuRow(for report: PermissionReport) -> PermissionMenuRow {
+    public static func row(for report: PermissionReport) -> PermissionRow {
         let name = title(for: report.item)
         switch report.state {
         case .ok:
-            return PermissionMenuRow(item: report.item, title: "✅ \(name)", action: nil)
+            return PermissionRow(item: report.item, title: "✅ \(name)", action: nil)
         case .undetermined:
-            return PermissionMenuRow(item: report.item, title: "⚠️ \(name):未授权 — 点此授权", action: .requestAuthorization)
+            return PermissionRow(item: report.item, title: "⚠️ \(name):未授权 — 点此授权", action: .requestAuthorization)
         case .denied:
-            return PermissionMenuRow(item: report.item, title: "⛔️ \(name):已拒绝 — 去系统设置开启", action: .openSettings)
+            return PermissionRow(item: report.item, title: "⛔️ \(name):已拒绝 — 去系统设置开启", action: .openSettings)
         case .needsManualCheck:
-            return PermissionMenuRow(item: report.item, title: "ℹ️ \(name)— 去键盘设置确认", action: .openSettings)
+            return PermissionRow(item: report.item, title: "ℹ️ \(name)— 去键盘设置确认", action: .openSettings)
         }
     }
 
-    public static func menuRows(for reports: [PermissionReport]) -> [PermissionMenuRow] {
+    /// 只列 `displayOrder` 里的项,按其顺序。
+    public static func rows(for reports: [PermissionReport]) -> [PermissionRow] {
         reports
-            .sorted { (menuOrder.firstIndex(of: $0.item) ?? .max) < (menuOrder.firstIndex(of: $1.item) ?? .max) }
-            .map(menuRow(for:))
+            .filter { displayOrder.contains($0.item) }
+            .sorted { (displayOrder.firstIndex(of: $0.item) ?? .max) < (displayOrder.firstIndex(of: $1.item) ?? .max) }
+            .map(row(for:))
     }
 }

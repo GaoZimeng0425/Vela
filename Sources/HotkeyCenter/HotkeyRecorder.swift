@@ -1,0 +1,25 @@
+import KeyboardShortcuts
+import SwiftUI
+
+/// 录制一个热键的控件:KeyboardShortcuts.Recorder(它自己查系统快捷键、菜单冲突)
+/// + 三个热键不得重复的校验。组合一变(录了 / 清掉)就回调。
+public struct HotkeyRecorder: View {
+    private let action: HotkeyAction
+    private let onChange: () -> Void
+
+    public init(_ action: HotkeyAction, onChange: @escaping () -> Void) {
+        self.action = action
+        self.onChange = onChange
+    }
+
+    public var body: some View {
+        KeyboardShortcuts.Recorder(action.displayName, name: action.registrationName) { _ in
+            onChange()
+        }
+        .shortcutValidation { candidate in
+            let current = { (other: HotkeyAction) in KeyboardShortcuts.getShortcut(for: other.registrationName) }
+            guard let other = action.conflict(with: candidate, current: current) else { return .allow }
+            return .disallow(reason: "这个组合已用于「\(other.displayName)」,请换一个。")
+        }
+    }
+}

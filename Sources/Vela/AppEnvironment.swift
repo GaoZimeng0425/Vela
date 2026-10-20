@@ -21,13 +21,16 @@ final class AppEnvironment: ObservableObject {
 
     /// 状态浮窗经 menuTitle 闭包回写的菜单文案
     @Published var menuTitle: String = "Vela 就绪"
-    /// 启动期非致命错误(如热键 tap 装不上),菜单可见
-    @Published var startupError: String?
     /// 最新权限快照(巡检 + 授权后广播;菜单逐项渲染)
     @Published var permissionReports: [PermissionReport] = []
     /// 快捷指令桥(菜单触发;M2 后同时作为 run_shortcut 工具底座)
     @Published var shortcutNames: [String] = []
     @Published var shortcutResult: String?
+    /// 三个热键当前录制的组合(没设 = 不在字典里);设置里改完刷新,菜单展示
+    @Published private(set) var hotkeyLabels: [HotkeyAction: String] = [:]
+    /// 确认式按下阈值(毫秒;设置里调,即时生效)
+    @Published private(set) var holdThresholdMs: Int
+    private let hotkeyPrefs: HotkeyPreferences
 
     let hotkeys: any HotkeySourcing
     let audio: any AudioSourcing
@@ -35,8 +38,6 @@ final class AppEnvironment: ObservableObject {
     let injector: any TextInjecting
     let status: any StatusPresenting
     let permissions: PermissionCenter
-    /// 启动时热键监听没装上(多半是缺「设备控制」);补开权限后要重启才生效
-    let hotkeysFailedAtLaunch: Bool
     /// 会话协调器:热键 → 会话(同一时刻只有一个;新按下 = 打断旧的)
     let coordinator: SessionCoordinator
     let agent: AgentFlow
@@ -59,22 +60,11 @@ final class AppEnvironment: ObservableObject {
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
     ) {
-        // 热键 tap 装配失败(无 AX 权限等)不致命:降级 Noop 并记录给菜单
-        let realHotkeys: any HotkeySourcing
-        if let hotkeys {
-            realHotkeys = hotkeys
-            hotkeysFailedAtLaunch = false
-        } else if let source = try? EventTapHotkeySource(config: Self.hotkeyConfig()) {
-            realHotkeys = source
-            hotkeysFailedAtLaunch = false
-        } else {
-            realHotkeys = NoopHotkeySource()
-            hotkeysFailedAtLaunch = true
-            startupError = "热键监听启动失败:请检查「设备控制和数据访问」权限后重启"
-            FileHandle.standardError.write(
-                "[vela-debug] EventTapHotkeySource 装配失败,已降级 Noop\n".data(using: .utf8)!)
-        }
-        self.hotkeys = realHotkeys
+        // 全局热键:KeyboardShortcuts 注册用户在设置里录的组合(无需权限,ADR-0012)
+        let hotkeyPrefs = HotkeyPreferences()
+        self.hotkeyPrefs = hotkeyPrefs
+        holdThresholdMs = hotkeyPrefs.holdThresholdMs
+        self.hotkeys = hotkeys ?? GlobalHotkeySource(config: hotkeyPrefs.engineConfig())
 
         self.audio = audio
         self.transcriber = transcriber
@@ -125,7 +115,7 @@ final class AppEnvironment: ObservableObject {
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { await MainActor.run { NSWorkspace.shared.frontmostApplication?.bundleIdentifier } },
-            selectedText: { AXSnapshotter.focusedSelectedText() }  // ⌃⌥ + 有选区 → Edit 快路径
+            selectedText: { AXSnapshotter.focusedSelectedText() }  // 按住 Agent 热键 + 有选区 → Edit 快路径
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         coordinator.onMissedUtterance = { [presenter, sound] in
@@ -136,7 +126,7 @@ final class AppEnvironment: ObservableObject {
         self.stats = stats
         self.shortcuts = shortcuts
 
-        // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住 fn 才发现没权限
+        // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住热键才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
 
         // 权限:订阅状态流 + 5s 巡检——用户在系统设置里开启后,菜单无需重启自动变绿
@@ -147,32 +137,29 @@ final class AppEnvironment: ObservableObject {
         }
         permissions.startPatrol(every: .seconds(5))
         Task { [permissions] in await permissions.refresh() }
+        refreshHotkeyLabels()
     }
 
-    /// 启动时热键没装上、而现在「设备控制」已授权 → 需要重启 Vela 才能启用热键。
-    var needsRestartForHotkeys: Bool {
-        hotkeysFailedAtLaunch
-            && permissionReports.contains { $0.item == .deviceControl && $0.state == .ok }
+    // MARK: - 热键
+
+    /// 刷新菜单里展示的组合。
+    func refreshHotkeyLabels() {
+        hotkeyLabels = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.compactMap { action in
+            action.comboLabel.map { (action, $0) }
+        })
     }
 
-    /// 重启自己(新开一个实例后退出当前实例)。
-    func relaunch() {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in
-            Task { @MainActor in NSApp.terminate(nil) }
-        }
+    /// 设置里录了 / 清掉某个组合:旧组合的松开不会再来,先让进行中的按住收尾,再刷新展示。
+    func hotkeyComboChanged() {
+        hotkeys.releaseAll()
+        refreshHotkeyLabels()
     }
 
-    /// 确认式按下阈值的用户默认值键(毫秒;缺省 150,0 = 按下立即确认)。
-    static let hotkeyHoldThresholdKey = "vela.hotkeyHoldThresholdMs"
-
-    private static func hotkeyConfig() -> HotkeyEngine.Config {
-        var config = HotkeyEngine.Config()
-        if let ms = UserDefaults.standard.object(forKey: hotkeyHoldThresholdKey) as? Int, ms >= 0 {
-            config.holdThresholdMs = UInt64(ms)
-        }
-        return config
+    /// 设置里调确认阈值:保存并即时生效。
+    func setHoldThreshold(ms: Int) {
+        hotkeyPrefs.setHoldThresholdMs(ms)
+        holdThresholdMs = hotkeyPrefs.holdThresholdMs
+        hotkeys.reconfigure(hotkeyPrefs.engineConfig())
     }
 
     // MARK: - 快捷指令

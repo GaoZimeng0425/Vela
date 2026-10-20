@@ -5,7 +5,7 @@ import Foundation
 /// - 按下 = 取消当前会话 → 等它收尾(关麦、停播报、做完在途的 GUI 动作)→ 再开新会话(不抢共享的转写器);
 /// - 等收尾期间就松了键:按下已是热键层确认过的「按住」,说明用户说了话却没录上 → 不开空会话,
 ///   回调 `onMissedUtterance` 提示重说;
-/// - 点按(阈值内即松开)= `interrupt` 打断;作废(按住时又按了普通键)= `abort` 放弃仍在收音的同种会话;
+/// - 点按(阈值内即松开)= `interrupt` 打断;
 /// - 松键只路由给当前同种会话;免提会话只认再次切换;
 /// - 热键路由调用本类方法**不 await**:事件即时处理,不会排队后被陈旧回放。
 @MainActor
@@ -40,7 +40,7 @@ public final class SessionCoordinator {
         active.release.fire()
     }
 
-    /// 免提(⌘⌥Space):没在免提收音 → 开 Agent 会话;正在免提收音 → 等同松键。
+    /// 免提(免提切换热键):没在免提收音 → 开 Agent 会话;正在免提收音 → 等同松键。
     public func toggleHandsFree() {
         if let active, active.handsFree, !active.release.isFired {
             active.release.fire()
@@ -52,13 +52,6 @@ public final class SessionCoordinator {
     /// 打断当前会话,不开新会话(热键点按即此);空闲时什么都不发生。
     public func interrupt() {
         active?.task.cancel()
-    }
-
-    /// 作废(按住热键期间又按了普通键 = 其实是别的软件的组合键):
-    /// 同种会话还在收音 → 放弃(模式被取消:关麦、不出终稿、不注入、不执行);已进入执行阶段 → 不受影响。
-    public func abort(_ kind: SessionKind) {
-        guard let active, active.kind == kind, !active.release.isFired else { return }
-        active.task.cancel()
     }
 
     /// 跳过收音直接跑一段 Agent 流程(VELA_AGENT_DEMO 调试入口)。

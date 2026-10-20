@@ -25,6 +25,15 @@ struct VelaApp: App {
                 .environmentObject(AppEnvironment.shared)
         }
         .menuBarExtraStyle(.menu)
+
+        // 普通 Window 而非 Settings 场景(同 NemoNotch:Settings 场景强加偏好式工具栏、窗口不可缩放)。
+        // 只从菜单「设置…」打开,启动时不弹。
+        Window("Vela 设置", id: SettingsWindow.id) {
+            SettingsView()
+                .environmentObject(AppEnvironment.shared)
+        }
+        .defaultSize(width: 640, height: 460)
+        .defaultLaunchBehavior(.suppressed)
     }
 }
 
@@ -69,8 +78,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .agentUp: coordinator.release(.agent)
                 case .toggleHandsFree: coordinator.toggleHandsFree()
                 case .dictateTap, .agentTap: coordinator.interrupt()
-                case .dictateAbort: coordinator.abort(.dictation)
-                case .agentAbort: coordinator.abort(.agent)
                 }
             }
         }
@@ -99,7 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("snapshot: \(snapshot.elements.count) 元素 / \(snapshot.texts.count) 段文字,耗时 \(ContinuousClock.now - started)")
             print(ScreenSensor.render(snapshot).split(separator: "\n").prefix(25).joined(separator: "\n"))
 
-            if let err = env.startupError { print("startupError: \(err)") }
             print("== selftest 完成 ==")
             NSApp.terminate(nil)
         }

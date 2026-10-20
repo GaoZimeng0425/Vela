@@ -21,6 +21,10 @@ let package = Package(
         .library(name: "ScreenContext", targets: ["ScreenContext"]),
         .library(name: "AgentCore", targets: ["AgentCore"]),
     ],
+    dependencies: [
+        // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
+        .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
+    ],
     targets: [
         .executableTarget(name: "Vela", dependencies: [
             "HotkeyCenter", "AudioIn", "Transcriber", "TextInjector",
@@ -28,7 +32,7 @@ let package = Package(
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Brain", "Tools", "ScreenContext", "AgentCore",
         ]),
-        .target(name: "HotkeyCenter"),
+        .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),
         .target(name: "Transcriber", dependencies: ["AudioIn"]),
         .target(name: "TextInjector"),
@@ -45,7 +49,9 @@ let package = Package(
         .target(name: "Tools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext"]),
         .target(name: "ScreenContext"),
         .target(name: "AgentCore"),
-        .testTarget(name: "HotkeyCenterTests", dependencies: ["HotkeyCenter"]),
+        .testTarget(name: "HotkeyCenterTests", dependencies: [
+            "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+        ]),
         .testTarget(name: "AudioInTests", dependencies: ["AudioIn"]),
         .testTarget(name: "TranscriberTests", dependencies: ["Transcriber"]),
         .testTarget(name: "TextInjectorTests", dependencies: ["TextInjector"]),

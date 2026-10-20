@@ -44,6 +44,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 EOF
 
 cp "$BIN" "$APP/Contents/MacOS/Vela"
+# SwiftPM 资源包(KeyboardShortcuts 的本地化等):Bundle.module 在 .app 里从 Contents/Resources 找
+for bundle in "$BIN_DIR"/*.bundle(N); do
+  cp -R "$bundle" "$APP/Contents/Resources/"
+done
 
 echo "==> codesign($IDENTITY;钥匙串可能要你输密码放行一次)"
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP"

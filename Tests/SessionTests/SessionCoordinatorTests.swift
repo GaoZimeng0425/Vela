@@ -161,7 +161,7 @@ struct SessionCoordinatorTests {
         #expect(log.entries == ["agent:start", "agent:failed", "agent:start", "agent:failed"])
     }
 
-    @Test("免提:切换一次开始收音,再切换一次 = 松键;⌃⌥ 的松开不影响免提会话")
+    @Test("免提:切换一次开始收音,再切换一次 = 松键;Agent 热键的松开不影响免提会话")
     func handsFreeToggle() async {
         let log = Log()
         let c = makeCoordinator(log: log)
@@ -187,7 +187,7 @@ struct SessionCoordinatorTests {
         #expect(log.entries.last == "agent:interrupted")
     }
 
-    // MARK: - 工单 08:点按 / 作废
+    // MARK: - 工单 08:点按
 
     @Test("点按 = interrupt:有会话在跑 → 打断,不开新会话;空闲 → 什么都不发生")
     func tapInterrupts() async {
@@ -205,44 +205,4 @@ struct SessionCoordinatorTests {
         #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted"])
     }
 
-    @Test("作废:收音中的同种会话放弃;已进入执行阶段的不受影响;种类不同的忽略")
-    func abortOnlyWhileListening() async {
-        let log = Log()
-        let c = makeCoordinator(log: log, agentWork: .milliseconds(100))
-        c.press(.dictation)
-        await settle { log.entries.contains("dictation:start") }
-        c.abort(.agent)                         // 种类不同:忽略 → 听写照常走完
-        c.release(.dictation)
-        await c.waitForIdle()
-        #expect(log.entries == ["dictation:start", "dictation:released", "dictation:done"])
-
-        c.press(.dictation)
-        await settle { log.entries.filter { $0 == "dictation:start" }.count == 2 }
-        c.abort(.dictation)                     // 收音中:放弃
-        await c.waitForIdle()
-        #expect(log.entries.suffix(2) == ["dictation:start", "dictation:cancelled"])
-
-        c.press(.agent)
-        c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
-        c.abort(.agent)                         // 已在执行:不受影响
-        await c.waitForIdle()
-        #expect(log.entries.suffix(3) == ["agent:start", "agent:released", "agent:done"])
-    }
-
-    @Test("作废:排在旧会话收尾之后、还没开始的会话被作废 → 永不开始,也不提示重说")
-    func abortWhileQueued() async {
-        let log = Log()
-        var missed = 0
-        let c = makeCoordinator(log: log, agentUncancellable: .milliseconds(200))
-        c.onMissedUtterance = { missed += 1 }
-        c.press(.agent)
-        c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
-        c.press(.dictation)                     // 排队等 Agent 收尾
-        c.abort(.dictation)
-        await c.waitForIdle()
-        #expect(!log.entries.contains("dictation:start"))
-        #expect(missed == 0)
-    }
 }
