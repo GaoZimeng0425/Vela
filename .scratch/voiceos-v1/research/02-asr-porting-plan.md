@@ -153,7 +153,7 @@ Type: research
 | 仓库 | License | ASR 方案 | 对 Vela 的价值 |
 |---|---|---|---|
 | **tinycast**(abue-ammar/tinycast) | **AGPL-3.0** | **纯 CoreML + Swift,零第三方依赖**:Qwen3-ASR 0.6B/1.7B **CoreML-INT8**(HF `UniMocha/Qwen3-ASR-*-CoreML-INT8`)+ Parakeet Ultra/Redux CoreML(HF `FluidInference/*-coreml`);手写 BPE 分词器、Mel 频谱、KV-cache 解码循环(`DictationTensor/Mel/Tokenizer/QwenRecognizer`);采集走 AVCaptureAudioDataOutput,按住-松手**整段批处理**(15s/30s 窗口分块,无流式 partial);推理隔离在 Helper 子进程(`checkParent`);模型下载器走 HF tree API + LFS oid 校验和 + pin revision + 原子落盘 | **高**:证明 Qwen3-ASR 可以完全不碰 sherpa/onnxruntime/C++ 直接进 Swift 工程;四件套与下载器是现成参照;语言表含 zh/yue,`language` prompt 引导 |
-| **osaurus**(osaurus-ai/osaurus) | **MIT** | **FluidAudio SwiftPM 包**(`FluidInference/FluidAudio`,0.14.x)管 Parakeet CoreML 模型下载与识别 | 中:FluidAudio = 现成 SwiftPM 语音包路线,MIT 友好;若走 CoreML 路线,可评估直接依赖它而不是自写四件套(包的 license 与能力未深查) |
+| **osaurus**(osaurus-ai/osaurus) | **MIT** | **FluidAudio SwiftPM 包**(`FluidInference/FluidAudio`,0.14.x)管 Parakeet CoreML 模型下载与识别 | 中:**已核(2026-10-20 晚):Apache-2.0**,SwiftPM 包,CoreML/ANE——提供 SenseVoice/Paraformer(普通话)、Parakeet(25 欧洲语+日语)、`SlidingWindowAsrManager` 滑窗流式、Silero VAD、说话人分离、TTS、HF 模型自动下载 + ITN 后处理;**无单模型中英混合**(英文 Parakeet 与中文 SenseVoice/Paraformer 是不同模型)。**比 tinycast 更干净的 CoreML 集成路径**(无 AGPL、无自写四件套),但不含 Qwen3 |
 | **FlowDown**(Lakr233/FlowDown) | AGPL-3.0 | `SFSpeechRecognizer`(Apple 旧 API,locale 单语) | 低:与我们现有引擎同族,无移植增量 |
 | **NemoNoise**(用户自有) | — | sherpa-onnx C API(§② 已详查) | 主推荐路线的零件来源 |
 
