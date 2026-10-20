@@ -89,7 +89,7 @@ public enum ASRSelftest {
         }
     }
 
-    private static func elapsedMs(since instant: ContinuousClock.Instant) -> Double {
+    static func elapsedMs(since instant: ContinuousClock.Instant) -> Double {
         let duration = instant.duration(to: ContinuousClock.now)
         return Double(duration.components.seconds) * 1_000 + Double(duration.components.attoseconds) / 1e15
     }

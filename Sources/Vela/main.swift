@@ -43,11 +43,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--selftest") {
-            if CommandLine.arguments.contains("llm") { runLLMSelftest() } else { runSelftest() }
+            let args = CommandLine.arguments
+            if args.contains("llm") {
+                runLLMSelftest()
+            } else if args.contains("asr-baseline") {
+                runASRBaseline(dir: Self.optionValue(after: "asr-baseline", in: args))
+            } else if args.contains("asr-smoke") {
+                runASRSmoke(dir: Self.optionValue(after: "asr-smoke", in: args))
+            } else {
+                runSelftest()
+            }
             return
         }
         routeHotkeys()
         runAgentDemoIfRequested()
+    }
+
+    /// --selftest 的子命令词表(optionValue 据此不把另一个子命令误当目录值)。
+    static let selftestKeywords: Set<String> = ["llm", "asr-baseline", "asr-smoke"]
+
+    /// 子命令后跟的位置参数(目录等);不以 `-` 开头且不是另一个子命令才算值。
+    static func optionValue(after keyword: String, in args: [String]) -> String? {
+        guard let index = args.firstIndex(of: keyword), index + 1 < args.count else { return nil }
+        let next = args[index + 1]
+        return next.hasPrefix("-") || selftestKeywords.contains(next) ? nil : next
+    }
+
+    /// `--selftest asr-baseline [目录]`:语料逐条跑分(工单 04)。
+    @MainActor
+    fileprivate func runASRBaseline(dir: String?) {
+        Task {
+            await ASRBaselineRunner.run(dir: dir.map { URL(fileURLWithPath: $0) })
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// `--selftest asr-smoke [目录]`:一键生成 say 合成冒烟语料(工单 04)。
+    @MainActor
+    fileprivate func runASRSmoke(dir: String?) {
+        Task {
+            await ASRSmokeCorpus.generate(dir: dir.map { URL(fileURLWithPath: $0) })
+            NSApp.terminate(nil)
+        }
     }
 
     /// `VELA_AGENT_DEMO=1`(可配 `VELA_AGENT_TRANSCRIPT`):跳过收音直接跑一遍
