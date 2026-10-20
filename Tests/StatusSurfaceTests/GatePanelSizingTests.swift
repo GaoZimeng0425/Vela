@@ -1,0 +1,63 @@
+import Testing
+import AppKit
+@testable import StatusSurface
+
+/// 真面板 + 真 SwiftUI 的尺寸回归(放行面板看不全命令、看不到按钮):
+/// 1. 宿主按理想尺寸布局时长文本被压成一行加省略号;
+/// 2. 面板先以「思考中」小尺寸建好,之后内容变大窗口不跟着长,按钮被裁在窗口外;
+/// 3. 宿主约束钉边时 Auto Layout 与容器 setFrame 两头改窗口,由大变小后容器 bounds 与窗口对不上、内容错位。
+@MainActor
+struct GatePanelSizingTests {
+    /// 真工厂外包一层,拿到产出的 NSPanel 量尺寸
+    final class RecordingRealFactory: PanelMaking {
+        private(set) var panel: NSPanel?
+
+        func makePanel(request: PanelRequest, contentView: NSView) -> SurfacePaneling {
+            let made = RealPanelFactory().makePanel(request: request, contentView: contentView)
+            panel = made as? NSPanel
+            return made
+        }
+    }
+
+    private let longCommand = "find ~/Downloads -type f -mtime -7 -size +1M -print0 | xargs -0 stat -f '%z %Sm %N' "
+        + "-t '%Y-%m-%d %H:%M' | sort -rn | head -20 | awk '{ printf \"%.1f MB  %s %s  \", $1/1048576, $2, $3; "
+        + "for (i=4;i<=NF;i++) printf \"%s \", $i; print \"\" }'"
+
+    private func settle() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+
+    @Test func gatePanelAfterThinkingFitsWrappedCommandAndButtons() throws {
+        _ = NSApplication.shared
+        let factory = RecordingRealFactory()
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory)
+
+        controller.show(.thinking(detail: ""))
+        settle()
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        settle()
+        let panel = try #require(factory.panel)
+        defer { panel.orderOut(nil) }
+        let twoLines = try #require(panel.contentView?.subviews.first).fittingSize
+
+        controller.show(.executing(label: "执行命令?\n\(longCommand)", awaitingApproval: true))
+        settle()
+        let content = try #require(panel.contentView?.subviews.first).fittingSize
+
+        // 窗口跟上内容:按钮不被裁掉
+        #expect(panel.frame.size == content)
+        // 命令换行而非单行省略:单行宽远超上限,至少比「标题 + 一行命令」多出一行
+        let maxWidth = ((PanelRequest.primaryScreen()?.visibleFrame.width ?? 1280) * 0.6).rounded(.down)
+        #expect(content.width <= maxWidth)
+        #expect(content.height > twoLines.height + 20)
+
+        // 放行后切「执行中」(面板由大变小):窗口、容器、宿主三者尺寸一致,内容不错位裁切
+        controller.show(.executing(label: "已放行,执行中…", awaitingApproval: false))
+        settle()
+        let container = try #require(panel.contentView)
+        let hosting = try #require(container.subviews.first)
+        #expect(panel.frame.size == hosting.fittingSize)
+        #expect(container.bounds.size == panel.contentLayoutRect.size)
+        #expect(hosting.frame == container.bounds)
+    }
+}

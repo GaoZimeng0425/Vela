@@ -155,16 +155,9 @@ public final class StatusPanelController: StatusPresenting {
         container.anchorScreen = screen
         container.bottomMargin = request.bottomMargin
 
-        let hosting = NSHostingView(rootView: CaptionSurfaceView(model: model))
+        let hosting = SelfSizingHostingView(rootView: CaptionSurfaceView(model: model))
         hosting.sizingOptions = [.intrinsicContentSize]
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(hosting)
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            hosting.topAnchor.constraint(equalTo: container.topAnchor),
-            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
+        container.embed(hosting)
 
         let panel = factory.makePanel(request: request, contentView: container)
         self.panel = panel

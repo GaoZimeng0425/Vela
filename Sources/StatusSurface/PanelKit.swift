@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// 面板配置请求(控制器 → 工厂)。测试用假工厂记录并断言这些参数。
 struct PanelRequest: Equatable, Sendable {
@@ -103,20 +104,50 @@ final class RealPanelFactory: PanelMaking {
     }
 }
 
-/// 内容容器:宿主 NSHostingView 贴四边(尺寸=SwiftUI 内容 intrinsic),
-/// 每次布局后把窗口吸附到「主屏底部中央 + bottomMargin」——高度向上生长,
+/// 内容尺寸变了要通知容器重新吸附窗口:宿主走 frame 布局(见容器注释),
+/// SwiftUI 内容变化只会触发宿主自身的 layout(),不会让容器重新布局——
+/// 面板一旦以小尺寸建好(比如先出「思考中」),之后的长内容(放行面板的命令 + 按钮)就被裁掉。
+final class SelfSizingHostingView<Content: View>: NSHostingView<Content> {
+    override func layout() {
+        super.layout()
+        // 半点容差:窗口按整点取整,严格不等会每遍布局都判不一致、反复重排
+        let size = fittingSize
+        if abs(size.width - frame.width) > 0.5 || abs(size.height - frame.height) > 0.5 {
+            superview?.needsLayout = true
+        }
+    }
+}
+
+/// 内容容器:宿主 NSHostingView 铺满容器(尺寸=SwiftUI 内容理想尺寸),
+/// 每次布局把窗口吸附到「主屏底部中央 + bottomMargin」——高度向上生长,
 /// 水平居中,实现窗口尺寸自适应字幕(工单 I6)。
+///
+/// 宿主不用约束钉四边:那样 Auto Layout 会按宿主固有尺寸自己改窗口,和这里的 setFrame
+/// 两头写窗口尺寸,容器 bounds 与窗口对不上(真机:窗口 52 高、bounds 0 或 236),
+/// 内容错位裁切(点「放行」后「执行中…」只剩上半截)。窗口尺寸只由这里决定。
 @MainActor
 final class PanelContentContainerView: NSView {
     var anchorScreen: NSScreen?
     var bottomMargin: CGFloat = 48
 
-    /// NSView 的约束布局钩子(注意:NSView 无 viewDidLayout,那是 ViewController 的)
+    /// 装入宿主(frame 布局,不参与约束)
+    func embed(_ hosting: NSView) {
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        hosting.autoresizingMask = []
+        addSubview(hosting)
+        needsLayout = true
+    }
+
+    /// NSView 的布局钩子(注意:NSView 无 viewDidLayout,那是 ViewController 的)
     override func layout() {
         super.layout()
-        guard let window else { return }
-        let size = fittingSize
-        guard size.width > 0, size.height > 0 else { return }
+        guard let hosting = subviews.first else { return }
+        snapWindow(to: hosting.fittingSize)
+        hosting.frame = bounds
+    }
+
+    private func snapWindow(to size: CGSize) {
+        guard let window, size.width > 0, size.height > 0 else { return }
         let screen = anchorScreen?.visibleFrame ?? PanelRequest.primaryScreen()?.visibleFrame
         var origin = window.frame.origin
         if let screen {

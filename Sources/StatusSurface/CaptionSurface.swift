@@ -83,6 +83,7 @@ struct CaptionSurfaceView: View {
                     .multilineTextAlignment(.center)
                     .lineSpacing(6)
             }
+            .modifier(WrapWithin(maxWidth: model.maxWidth - 44))  // 44 = 两侧 padding
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -104,6 +105,31 @@ struct CaptionSurfaceView: View {
                 .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
+    }
+}
+
+/// 宿主按理想尺寸布局(sizingOptions = .intrinsicContentSize),理想尺寸提议里没有宽度:
+/// 外层 `.frame(maxWidth:)` 只会把单行理想宽裁窄,文字仍按一行算高、尾部省略号
+/// (放行面板里整条命令就这样看不到)。这里显式给子视图提议「min(单行宽, 上限)」再算高。
+private struct WrapWithin: ViewModifier {
+    let maxWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        WrapLayout(maxWidth: maxWidth) { content }
+    }
+}
+
+private struct WrapLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = min(child.sizeThatFits(.unspecified).width, maxWidth)
+        return child.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
