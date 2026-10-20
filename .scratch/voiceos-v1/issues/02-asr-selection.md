@@ -89,3 +89,7 @@ Status: resolved
 - [OpenAI Realtime Transcription 指南](https://developers.openai.com/api/docs/guides/realtime-transcription)
 - [AssemblyAI streaming 模型选择文档(原生混合 6 语种,无中文)](https://www.assemblyai.com/docs/streaming/select-the-speech-model)
 - [Soniox:为什么多数云端 ASR 在 code-switching 上失效](https://soniox.com/wiki/code-switching-speech-recognition)
+
+
+---
+**增量更新(2026-10-20)**:混合准确率已有本地实证(SpeechAnalyzer zh-CN 英文/混合句错率 22%–100%),sherpa-onnx 家族(NemoNoise 生产验证)成为新首选路线,whisper.cpp 集成成本上修,Apple 出 DictationTranscriber 听写专用模块。详见 [`research/02-asr-porting-plan.md`](../research/02-asr-porting-plan.md) §⑤。
