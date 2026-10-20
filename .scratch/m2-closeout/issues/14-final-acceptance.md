@@ -2,7 +2,7 @@
 
 **What to build:** 在真机上验证本次所有新行为,失败项落成新工单。
 
-**Blocked by:** 01, 07, 09, 10, 11, 12, 13
+**Blocked by:** 01, 07, 10, 11, 12, 13
 
 **Status:** ready-for-human
 
