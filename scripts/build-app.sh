@@ -1,13 +1,14 @@
 #!/bin/zsh
-# 打包 Vela.app 并用稳定身份签名(解决重编译丢 TCC 授权)
+# 打包 Vela.app、用稳定身份签名(解决重编译丢 TCC 授权),装到 /Applications 并重启
 # 用法: scripts/build-app.sh [配置]   配置=release(默认)|debug
-# 签名身份:默认 octok-dev(钥匙串里的自签 codesigning 证书);可用 VOICEOS_IDENTITY 覆盖
+# 签名身份:默认 VelaDev(登录钥匙串里的本机自签 codesigning 证书,非 Apple 签发);可用 VELA_IDENTITY 覆盖
 set -euo pipefail
 
 CONFIG="${1:-release}"
-IDENTITY="${VOICEOS_IDENTITY:-octok-dev}"
+IDENTITY="${VELA_IDENTITY:-VelaDev}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/Vela.app"
+INSTALL_PATH="/Applications/Vela.app"
 
 cd "$ROOT"
 echo "==> swift build -c $CONFIG"
@@ -54,4 +55,15 @@ codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
 
 echo "==> 验证"
 codesign -dv "$APP" 2>&1 | grep -E "Identifier|TeamIdentifier|CDHash" || true
-echo "完成: $APP(首次 open 会重新走一遍 TCC 授权,此后重编译不再丢)"
+echo "==> 退出正在运行的 Vela"
+osascript -e 'tell application id "com.gaozimeng.vela" to quit' 2>/dev/null || true
+sleep 1
+pkill -x Vela 2>/dev/null || true
+
+echo "==> 安装到 $INSTALL_PATH"
+rm -rf "$INSTALL_PATH"
+cp -R "$APP" "$INSTALL_PATH"
+
+echo "==> 启动"
+open "$INSTALL_PATH"
+echo "完成: $INSTALL_PATH(换签名身份后首次启动会重新走一遍 TCC 授权,此后重编译不再丢)"
