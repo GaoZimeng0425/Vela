@@ -14,7 +14,8 @@ enum PCM {
 
     /// 串行使用的转换器包装。SDK 签名(AVAudioConverter.h):
     ///   - (nullable instancetype)initWithFromFormat:toFormat:error:  → AVAudioConverter(from:to:) throws / Optional
-    ///   - (BOOL)convertToBuffer:fromBuffer:error:                    → convert(to:from:) throws -> Bool
+    ///   - convertToBuffer:error:withInputFromBlock:                  → convert(to:error:withInputFrom:)
+    ///     (convert(to:from:) 不做采样率转换:48k → 16k 抛 -50,故实时路径只能用 input block 形式)
     /// AVAudioConverter 本身 @unchecked Sendable(swiftinterface 声明),但仍须串行调用——
     /// tap 回调由 AVAudioEngine 单线程顺序派发,本类型即表达该串行契约。
     final class SerialConverter: @unchecked Sendable {
@@ -34,12 +35,21 @@ enum PCM {
             guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else {
                 return nil
             }
-            do {
-                _ = try converter.convert(to: output, from: input)
-            } catch {
-                return nil
+            // 按转换器每次请求的帧数切片供给,整块用完报 .noDataNow(不是 .endOfStream):
+            // 一次塞整块时超出请求的部分会被截掉;.noDataNow 让重采样器状态跨 tap 块连续
+            var offset: AVAudioFrameCount = 0
+            var conversionError: NSError?
+            _ = converter.convert(to: output, error: &conversionError) { requested, status in
+                let count = min(requested, input.frameLength - offset)
+                guard count > 0, let piece = PCM.slice(input, from: offset, count: count) else {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                offset += count
+                status.pointee = .haveData
+                return piece
             }
-            guard output.frameLength > 0 else { return nil }
+            guard conversionError == nil, output.frameLength > 0 else { return nil }
             return output
         }
 
@@ -54,6 +64,19 @@ enum PCM {
     static func floats(from buffer: AVAudioPCMBuffer) -> [Float] {
         guard let channel = buffer.floatChannelData?[0] else { return [] }
         return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    }
+
+    /// 取 [offset, offset+count) 帧的拷贝(Float32 非交错,全部声道)。
+    static func slice(_ buffer: AVAudioPCMBuffer, from offset: AVAudioFrameCount, count: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        guard offset + count <= buffer.frameLength,
+              let source = buffer.floatChannelData,
+              let piece = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: count),
+              let target = piece.floatChannelData else { return nil }
+        for channel in 0..<Int(buffer.format.channelCount) {
+            memcpy(target[channel], source[channel] + Int(offset), Int(count) * MemoryLayout<Float>.size)
+        }
+        piece.frameLength = count
+        return piece
     }
 
     /// 由 Float 数组构造指定格式的单声道缓冲。
