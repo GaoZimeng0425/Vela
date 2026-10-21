@@ -122,7 +122,12 @@ struct PermissionCenterTests {
     @Test func patrolLifecycleIsSafe() async throws {
         let center = PermissionCenter(detectors: .uniform(.ok), opener: { _ in true })
         center.startPatrol(every: .milliseconds(10))
-        try await Task.sleep(for: .milliseconds(50))
+        // 等条件成立(带超时),不靠固定睡眠:并发负载下巡检任务调度可能晚于任意固定时长(工单 02)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while center.latest.isEmpty {
+            if ContinuousClock.now > deadline { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
         center.stopPatrol()
         #expect(!center.latest.isEmpty) // 至少巡检过一轮;停表后不再崩溃/泄漏
     }

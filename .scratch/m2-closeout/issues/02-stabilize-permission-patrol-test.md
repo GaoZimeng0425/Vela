@@ -4,8 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 测试断言的语义不变:巡检至少跑过一轮,停止后安全
-- [ ] 不再依赖固定睡眠
-- [ ] 全量测试连跑 5 轮无失败
+- [x] 语义不变(等条件成立后仍断言 latest 非空 + stopPatrol 安全)
+- [x] 固定 50ms 睡眠改为轮询条件等待(5ms 步进,2s 超时)
+- [x] 全量测试连跑 5 轮无失败(335 tests × 5)
+
+2026-10-21 实现:`patrolLifecycleIsSafe` 改条件等待(带 2s 超时的轮询),不再赌调度时序;断言语义不变。
