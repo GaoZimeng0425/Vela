@@ -44,13 +44,28 @@ import Testing
         let input = makeConstantBuffer(format: TestFormats.stereo48k, frames: 4_800, amplitude: 0.5)
         let output = converter.convert(input)
 
-        #expect((1_200...1_700).contains(output.count)) // 名义 1600 ± 启动延迟/余量
+        // 工单 21:按请求帧数切片后,4800 帧(>4096 且非 4096 倍数)单块应约 1600 帧
+        // (旧「一次塞整块」写法只出 1365——超出的 704 帧被截掉,约丢 15%)
+        #expect((1_560...1_640).contains(output.count))
         let steadyTail = output.suffix(200)
         #expect(!steadyTail.isEmpty)
         if !steadyTail.isEmpty {
             let maxDeviation = steadyTail.map { abs($0 - 0.5) }.max() ?? 1
             #expect(maxDeviation < 0.01) // 稳态段:降采样/降混后幅值保持
         }
+    }
+
+    @Test func converterSlicesByRequestedFramesAcrossBlocks() throws {
+        // 工单 21:连续多块累计约等于块数 × 名义输出;块大小 >4096 且非 4096 整数倍
+        let converter = try #require(FormatConverter(inputFormat: TestFormats.stereo48k))
+        let blocks = 5
+        var total = 0
+        for _ in 0..<blocks {
+            let input = makeConstantBuffer(format: TestFormats.stereo48k, frames: 4_800, amplitude: 0.5)
+            total += converter.convert(input).count
+        }
+        // 名义 5 × 1600 = 8000;稳态后无截断,容差收 ±2%
+        #expect((7_840...8_160).contains(total))
     }
 
     @Test func converterRejectsDegenerateInputFormat() {

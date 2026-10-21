@@ -51,23 +51,42 @@ final class FormatConverter: @unchecked Sendable {
             return Array(UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength)))
         }
 
-        // 输出容量按帧率比上取整加余量;一次 convert 调用内由 input block 单发供给
+        // 输出容量按帧率比上取整加余量
         let ratio = AudioTarget.sampleRate / inputFormat.sampleRate
         let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
         guard let out = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return [] }
 
-        var supplied = false
+        // 按转换器每次请求的帧数切片供给,整块用完报 .noDataNow(工单 21,与
+        // Transcriber 的 PCM.SerialConverter 同一写法):一次塞整块时,超出单次
+        // 请求的部分会被截掉(48k 下 4800 帧的块只消费 4096,丢约 15%)
+        var offset: AVAudioFrameCount = 0
         var conversionError: NSError?
-        _ = underlying.convert(to: out, error: &conversionError) { _, status in
-            if supplied {
+        _ = underlying.convert(to: out, error: &conversionError) { requested, status in
+            let count = min(requested, buffer.frameLength - offset)
+            guard count > 0, let piece = Self.slice(buffer, from: offset, count: count) else {
                 status.pointee = .noDataNow
                 return nil
             }
-            supplied = true
+            offset += count
             status.pointee = .haveData
-            return buffer
+            return piece
         }
         guard conversionError == nil, out.frameLength > 0, let channels = out.floatChannelData else { return [] }
         return Array(UnsafeBufferPointer(start: channels[0], count: Int(out.frameLength)))
+    }
+
+    /// 取 [offset, offset+count) 帧的拷贝(Float32 非交错,全部声道)。
+    private static func slice(
+        _ buffer: AVAudioPCMBuffer, from offset: AVAudioFrameCount, count: AVAudioFrameCount
+    ) -> AVAudioPCMBuffer? {
+        guard offset + count <= buffer.frameLength,
+              let source = buffer.floatChannelData,
+              let piece = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: count),
+              let target = piece.floatChannelData else { return nil }
+        for channel in 0..<Int(buffer.format.channelCount) {
+            memcpy(target[channel], source[channel] + Int(offset), Int(count) * MemoryLayout<Float>.size)
+        }
+        piece.frameLength = count
+        return piece
     }
 }
