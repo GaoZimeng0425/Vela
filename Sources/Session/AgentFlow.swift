@@ -26,6 +26,9 @@ public final class AgentFlow: SessionMode {
     private let selectedText: @Sendable () async -> String
     /// 多步上限(防大脑无限连环;到达即收口播报)
     private let maxSteps: Int
+    /// 最近一次会话的完整日志(工单 13;收口/步尽=outcome.conversation,中止=LoopAborted.conversation)。
+    public private(set) var lastLog: Conversation?
+
     /// 本轮模型已流式吐出的文字(面板「思考中」形态实时显示)
     private var streamedText = ""
 
@@ -103,8 +106,21 @@ public final class AgentFlow: SessionMode {
             let outcome = try await loop.run(Conversation(items: [.user("用户说:「\(transcript)」")])) { [weak self] event in
                 await self?.present(event)
             }
+            lastLog = outcome.conversation
             await conclude(outcome)
+        } catch let aborted as LoopAborted {
+            // 工单 13:中止日志已配对,AgentFlow 持有(多轮追问复用的前提);面板行为与旧分流一致
+            lastLog = aborted.conversation
+            if let denied = aborted.underlying as? GateDenied {
+                Self.dbg("门控被拒/超时,取消整个任务")
+                status.show(.speaking(text: "已取消:\(denied.reason)"))
+                sound.playError()
+            } else {
+                Self.dbg("打断:\(aborted.reason);中止日志 \(aborted.conversation.items.count) 项已配对")
+            }
+            status.show(.idle)
         } catch let denied as GateDenied {
+            // 改写快路径等在循环外直调 executor 的门控拒绝(循环内的已由 LoopAborted 分流)
             Self.dbg("门控被拒/超时,取消整个任务")
             status.show(.speaking(text: "已取消:\(denied.reason)"))
             sound.playError()

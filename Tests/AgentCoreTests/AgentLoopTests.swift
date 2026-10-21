@@ -183,7 +183,15 @@ struct AgentLoopTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await agent.run(start)
         }
-        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        // 工单 13:取消现以 LoopAborted 交付(日志完整),underlying 保留取消语义
+        do {
+            _ = try await task.value
+            Issue.record("expected LoopAborted")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.underlying is CancellationError)
+        } catch {
+            Issue.record("unexpected: \(error)")
+        }
         #expect(model.requests.isEmpty)
         #expect(tools.executed.isEmpty)
     }
@@ -202,6 +210,44 @@ struct AgentLoopTests {
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("c", "run_script")])])
         let agent = AgentLoop(model: model, tools: CancellingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
         let start = self.start
-        await #expect(throws: CancellationError.self) { _ = try await agent.run(start) }
+        // 工单 13:打断以 LoopAborted 交付,工具结果已入账(真实结果保留),AgentFlow 拿得到完整日志
+        do {
+            _ = try await agent.run(start)
+            Issue.record("expected LoopAborted")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.underlying is CancellationError)
+            let results = aborted.conversation.items.compactMap { item -> String? in
+                if case .toolResult(let id, _, let result) = item, !result.ok { return "\(id)|\(result.detail)" } else { return nil }
+            }
+            #expect(results == ["c|已被打断,命令已终止"])  // 真实结果配对,不重复、不缺
+        } catch {
+            Issue.record("unexpected: \(error)")
+        }
+    }
+
+    // 工单 13:拒绝放行 → 被拒调用与同批余下调用都有配对结果,日志随 LoopAborted 交付
+    @Test func gateDeniedPairsAllCallsAndDeliversLog() async throws {
+        final class DenyingTools: ToolExecuting, @unchecked Sendable {
+            let specs = [ToolSpec(name: "press_key", description: "按键", parameters: [])]
+            func execute(_ call: ToolCall) async throws -> ToolResult {
+                throw GateDenied(reason: "终端里的回车需要放行")
+            }
+        }
+        let model = ScriptedModel([AssistantMessage(text: "", calls: [
+            Self.call("c1", "press_key"), Self.call("c2", "press_key"),
+        ])])
+        let agent = AgentLoop(model: model, tools: DenyingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
+        do {
+            _ = try await agent.run(start)
+            Issue.record("expected LoopAborted")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.underlying is GateDenied)
+            let texts = aborted.conversation.items.compactMap { item -> String? in
+                if case .toolResult(let id, _, let result) = item, !result.ok { return "\(id)|\(result.detail)" } else { return nil }
+            }
+            #expect(texts == ["c1|已取消:放行被拒——终端里的回车需要放行", "c2|已取消:会话被打断"])
+        } catch {
+            Issue.record("unexpected: \(error)")
+        }
     }
 }

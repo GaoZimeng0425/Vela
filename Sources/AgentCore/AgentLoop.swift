@@ -25,6 +25,21 @@ public struct LoopOutcome: Sendable, Equatable {
     public let hitStepLimit: Bool
 }
 
+/// 中止(打断 / 拒绝放行)的交付形态(工单 13):日志已配对(每个调用都有结果,
+/// 未执行的补「已取消:原因」),随错误完整交出;`underlying` 保留原语义供分流
+/// (CancellationError = 打断归 idle,GateDenied = 已取消播报)。
+public struct LoopAborted: Error {
+    public let conversation: Conversation
+    public let reason: String
+    public let underlying: Error
+
+    public init(conversation: Conversation, reason: String, underlying: Error) {
+        self.conversation = conversation
+        self.reason = reason
+        self.underlying = underlying
+    }
+}
+
 /// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具或步数用尽。
 /// 门控、界面、模型选择都不在这里——分别由执行器装饰、事件回调、LanguageModel 实现承担。
 public struct AgentLoop: Sendable {
@@ -59,11 +74,20 @@ public struct AgentLoop: Sendable {
         var lastText = ""
 
         for step in 1...maxSteps {
-            try Task.checkCancellation()
+            do {
+                try Task.checkCancellation()
+            } catch {
+                throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+            }
             await onEvent(.thinking(step: step))
             log.append(.observation(await sensors.observe()))
 
-            let reply = try await ask(ModelRequest(system: system, items: log.compactedForModel(), tools: tools.specs), onEvent)
+            let reply: AssistantMessage
+            do {
+                reply = try await ask(ModelRequest(system: system, items: log.compactedForModel(), tools: tools.specs), onEvent)
+            } catch is CancellationError {
+                throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+            }
             log.append(.assistant(reply))
             lastText = reply.text
             guard !reply.calls.isEmpty else {
@@ -82,18 +106,42 @@ public struct AgentLoop: Sendable {
                     log.append(.toolResult(callID: call.id, name: call.name, result: .failure("未执行:前一个动作失败")))
                     continue
                 }
-                try Task.checkCancellation()
-                await onEvent(.executing(step: step, call: call))
-                let result = try await tools.execute(call)
-                // 可打断的工具被取消时以失败结果返回(不抛);在这里认取消,最后一步被打断也不会照常收口
-                try Task.checkCancellation()
-                await onEvent(.toolFinished(call: call, result: result))
-                log.append(.toolResult(callID: call.id, name: call.name, result: result))
-                lastToolOK = result.ok
-                blocked = !result.ok
+                do {
+                    try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
+                    await onEvent(.executing(step: step, call: call))
+                    let result = try await tools.execute(call)
+                    await onEvent(.toolFinished(call: call, result: result))
+                    log.append(.toolResult(callID: call.id, name: call.name, result: result))
+                    lastToolOK = result.ok
+                    blocked = !result.ok
+                    // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
+                    if Task.isCancelled {
+                        Self.appendCancelled(&log, calls: reply.calls, after: index)
+                        throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                    }
+                } catch let denied as GateDenied {
+                    log.append(.toolResult(callID: call.id, name: call.name,
+                                           result: .failure("已取消:放行被拒——\(denied.reason)")))
+                    Self.appendCancelled(&log, calls: reply.calls, after: index)
+                    throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
+                } catch is CancellationError {
+                    // 执行中/执行前被打断(execute 抛出或执行前检查):结果必未入账(已入账路径
+                    // 走上面的 LoopAborted 直抛),补配对后交完整日志
+                    log.append(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
+                    Self.appendCancelled(&log, calls: reply.calls, after: index)
+                    throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                }
             }
         }
         return LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK, hitStepLimit: true)
+    }
+
+    /// 同批余下未执行的调用补配对「已取消:会话被打断」(工单 13)。
+    private static func appendCancelled(_ log: inout Conversation, calls: [ToolCall], after index: Int) {
+        guard index + 1 < calls.count else { return }
+        for call in calls[(index + 1)...] {
+            log.append(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
+        }
     }
 
     private func ask(_ request: ModelRequest, _ onEvent: @Sendable (LoopEvent) async -> Void) async throws -> AssistantMessage {
