@@ -9,9 +9,8 @@ enum ModelPreferences {
     static let multimodalKey = "vela.model.multimodal"
     static let visionKey = "vela.model.vision"
 
-    /// 默认按工单 10 基准选定(2026-10-21 两轮 45 次/模型:flashx 22/30 正确且最快 ~4.5s;
-    /// 5.3 20/30 ~4.8s;turbo 24/30 最准但最慢 ~5.2s)。设置页可改。
-    static let defaultBrain = "glm-5.3-flashx"
+    /// 用户拍板(2026-10-21):决策模型默认 glm-5.3-flash;设置页可改。
+    static let defaultBrain = "glm-5.3-flash"
     /// glm-5.x 不能关思考,只能调强度(实测 HTTP 400);low = 单步 GUI 决策够用
     static let defaultEffort = "low"
     static let defaultVision = "glm-5.3-flash"

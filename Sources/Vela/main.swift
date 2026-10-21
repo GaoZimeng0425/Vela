@@ -162,7 +162,7 @@ extension AppDelegate {
                 return
             }
             var rows = await LLMBenchmark.run(
-                candidates: ["glm-5.3", "glm-5.3-flashx", "glm-5-turbo"],
+                candidates: ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5-turbo"],
                 effort: "low", reps: 3, tools: ToolRegistry().specs, key: key)
             rows.sort { (Double($0.correct) / Double(max($0.total, 1)), $0.medianMs ?? .infinity)
                 < (Double($1.correct) / Double(max($1.total, 1)), $1.medianMs ?? .infinity) }
