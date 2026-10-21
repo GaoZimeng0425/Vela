@@ -4,16 +4,18 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] 启动后(麦克风授权到位时)后台预热:语言资产就绪、分析器格式与模型提前准备(SDK 已有 `prepareToAnalyze(in:)` 与模型常驻选项 `modelRetention: .processLifetime`,择优使用);预热**不开麦**
-- [ ] 预热不阻塞启动;预热失败不影响会话(会话照旧现做)
-- [ ] 预热未完成时按下:会话不重复准备、不冲突(等预热完成或接管)
-- [ ] 调试日志记录每个会话「按下 → 开麦」延迟,区分冷 / 热
+- [x] 启动后台预热:`makeModule()`(语言支持+模块构造)→ `SpeechAnalyzer.Options(priority: .utility, modelRetention: .processLifetime)` + `prepareToAnalyze(in: bestAvailableAudioFormat)`;持有 retentionAnalyzer 保常驻;不开麦
+- [x] 预热在后台 Task;失败静默(catch 空处理),会话照旧自建 analyzer 现做
+- [x] 竞态无害:会话自建 analyzer,预热只影响模型是否已在内存;prewarm 幂等(prewarmTask 守卫)
+- [x] mic 会话记「会话就绪 Xms(第 N 次按下)」`[vela-asr]`(VELA_DEBUG_EVENTS=1);冷/热按会话序号可辨
 - [ ] 真机:预热后首个会话的「按下 → 开麦」与之后的会话相当,测量写进 Comments
-- [ ] 06 切换转写模块后,预热对应模块
-- [ ] 全量测试连跑 3 轮全绿
+- [x] 预热复用 makeModule(),自动随 moduleKind(.generic/.dictation)
+- [x] 全量测试连跑 3 轮全绿(335 tests);prewarm 协议要求化(扩展方法静态分派假件收不到——红测试实证)
 
 ## Comments
 
 来源:98a0bb0 卡死诊断。修复后冷启动短按不再卡死,但开麦前的话仍录不到,本票解决这部分。
+
+2026-10-21 实现:`RealtimeTranscribingEngine` 增 `prewarm()` 协议要求(默认空实现,注:必须做成要求才有动态分派,协议扩展方法会被静态派到默认——红测试抓的);`HybridTranscriber.prewarm()` 透传;AppEnvironment 启动后台调。**坑**:协议扩展方法的分派语义。真机「按下→开麦」冷/热实测待用户(VELA_DEBUG_EVENTS=1 看 `[vela-asr] 会话就绪`)。

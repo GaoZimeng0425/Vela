@@ -140,6 +140,10 @@ final class AppEnvironment: ObservableObject {
 
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住热键才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
+        // 语音引擎预热(工单 19):模型常驻后台就绪,首个会话按下即开麦
+        if let hybrid = transcriber as? HybridTranscriber {
+            Task { await hybrid.prewarm() }
+        }
 
         // 权限:订阅状态流 + 5s 巡检——用户在系统设置里开启后,菜单无需重启自动变绿
         Task { [weak self, permissions] in

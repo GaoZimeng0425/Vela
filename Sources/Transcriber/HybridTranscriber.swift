@@ -55,6 +55,12 @@ public enum SystemFinalization: Sendable, Equatable {
 public protocol RealtimeTranscribingEngine: Sendable {
     func beginSession() async throws -> AsyncStream<PartialTranscript>
     func endSession() async -> RealtimeSessionResult
+    /// 启动后台预热(工单 19):必须是协议要求才有动态分派;默认无操作,真引擎覆盖(不占麦)。
+    func prewarm() async
+}
+
+public extension RealtimeTranscribingEngine {
+    func prewarm() async {}
 }
 
 public extension RealtimeSessionResult {
@@ -92,6 +98,11 @@ public actor HybridTranscriber: Transcribing {
     public init(engine: any RealtimeTranscribingEngine, finalizer: any FinalDraftTranscribing) {
         self.engine = engine
         self.finalizer = finalizer
+    }
+
+    /// 透传预热到引擎(工单 19):模型/语言资产后台就绪,会话按下即用。
+    public func prewarm() async {
+        await engine.prewarm()
     }
 
     public func begin() async throws -> AsyncStream<PartialTranscript> {

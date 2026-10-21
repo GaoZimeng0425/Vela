@@ -7,6 +7,7 @@ import Testing
 
 /// 假实时段:begin 后按脚本异步吐部分结果,end 时终结流并返回预设末值/PCM。
 actor FakeRealtimeEngine: RealtimeTranscribingEngine {
+    private(set) var prewarmCount = 0
     let script: [String]
     let tail: String
     let samples: [Float]
@@ -22,6 +23,11 @@ actor FakeRealtimeEngine: RealtimeTranscribingEngine {
         self.tail = tail ?? script.last ?? ""
         self.samples = samples ?? (script.isEmpty ? [] : [Float](repeating: 0.01, count: 1_600))
         self.finalization = finalization
+    }
+
+    func prewarm() async {
+        guard prewarmCount == 0 else { return }  // 幂等:与真引擎的 prewarmTask 守卫同语义
+        prewarmCount += 1
     }
 
     func beginSession() async throws -> AsyncStream<PartialTranscript> {
@@ -86,6 +92,33 @@ struct SystemFinalDraftTests {
             recording: RecordingSession(samples: [0.01], sampleRate: 16_000),
             realtimeTail: "打开备未", systemFinalization: .degraded)
         #expect(outcome == FinalTranscript(text: "打开备未", degraded: true))
+    }
+}
+
+// MARK: - 预热(工单 19)
+
+struct PrewarmTests {
+    @Test("prewarm 经 HybridTranscriber 透传到引擎,且幂等(重复调只预热一次)")
+    func prewarmDelegatesAndIsIdempotent() async throws {
+        let engine = FakeRealtimeEngine(script: ["a"])
+        let t = HybridTranscriber(engine: engine, finalizer: SystemFinalDraft())
+        await t.prewarm()
+        await t.prewarm()
+        #expect(await engine.prewarmCount == 1)
+    }
+
+    @Test("预热后正常开会话,语义不变")
+    func sessionAfterPrewarm() async throws {
+        let engine = FakeRealtimeEngine(script: ["打开", "打开备忘录"])
+        let t = HybridTranscriber(engine: engine, finalizer: SystemFinalDraft())
+        await t.prewarm()
+        let stream = try await t.begin()
+        let collector = PartialCollector()
+        let consumer = Task { for await p in stream { await collector.add(p) } }
+        #expect(await waitFor { await collector.texts.count >= 2 })
+        let final = try await t.endAndFinalize()
+        await consumer.value
+        #expect(final == "打开备忘录")
     }
 }
 

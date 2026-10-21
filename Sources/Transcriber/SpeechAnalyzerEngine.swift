@@ -91,12 +91,18 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     public func beginSession() async throws -> AsyncStream<PartialTranscript> {
         guard !active else { throw TranscriberError.sessionAlreadyActive }
+        let pressedAt = ContinuousClock.now
         do {
             try await startEngine()
             active = true
         } catch {
             await teardown() // 抛错不留半启动状态(协议契约)
             throw error
+        }
+        if case .microphone = input {
+            sessionCount += 1
+            let ms = Self.elapsedMs(since: pressedAt)
+            Self.dbg("会话就绪 \(String(format: "%.0f", ms))ms(第 \(sessionCount) 次按下;冷/热与预热效果对比用)")
         }
         let (stream, continuation) = AsyncStream<PartialTranscript>.makeStream()
         partialContinuation = continuation
@@ -177,34 +183,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         lockedSegments = [:]
         volatileSegments = [:]
 
-        let module: ModuleHandle
-        switch moduleKind {
-        case .generic:
-            guard await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil else {
-                throw TranscriberError.localeUnsupported(locale.identifier)
-            }
-            // volatileResults = 流式部分结果;fastResults = 低延迟优先
-            module = .generic(SpeechTranscriber(
-                locale: locale,
-                transcriptionOptions: [],
-                reportingOptions: [.volatileResults, .fastResults],
-                attributeOptions: []
-            ))
-        case .dictation:
-            guard await DictationTranscriber.supportedLocale(equivalentTo: locale) != nil else {
-                throw TranscriberError.localeUnsupported(locale.identifier)
-            }
-            // 工单 23:听写专用模块,按住说话的短句场景——shortForm 提示 + 标点 +
-            // volatileResults 流式;frequentFinalization 对齐原 fastResults 的低延迟定位
-            // (DictationTranscriber 无 fastResults);定制词表(SFSpeechLanguageModel)留工单 07。
-            module = .dictation(DictationTranscriber(
-                locale: locale,
-                contentHints: [.shortForm],
-                transcriptionOptions: [.punctuation],
-                reportingOptions: [.volatileResults, .frequentFinalization],
-                attributeOptions: []
-            ))
-        }
+        let module = try await makeModule()
 
         switch input {
         case .microphone:
@@ -232,6 +211,77 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             Self.yieldChunked(PCM.resample(samples, from: sampleRate), into: pcmContinuation)
             try await startResultsPipeline(analyzer: analyzer, module: module)
             startPump(pcmStream)
+        }
+    }
+
+    /// 按模块种类构造转写模块(会话与预热共用;预热自动对应 moduleKind,工单 19/06)。
+    private func makeModule() async throws -> ModuleHandle {
+        switch moduleKind {
+        case .generic:
+            guard await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil else {
+                throw TranscriberError.localeUnsupported(locale.identifier)
+            }
+            // volatileResults = 流式部分结果;fastResults = 低延迟优先
+            return .generic(SpeechTranscriber(
+                locale: locale,
+                transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .fastResults],
+                attributeOptions: []
+            ))
+        case .dictation:
+            guard await DictationTranscriber.supportedLocale(equivalentTo: locale) != nil else {
+                throw TranscriberError.localeUnsupported(locale.identifier)
+            }
+            // 工单 23:听写专用模块,按住说话的短句场景——shortForm 提示 + 标点 +
+            // volatileResults 流式;frequentFinalization 对齐原 fastResults 的低延迟定位
+            // (DictationTranscriber 无 fastResults);定制词表(SFSpeechLanguageModel)留工单 07。
+            return .dictation(DictationTranscriber(
+                locale: locale,
+                contentHints: [.shortForm],
+                transcriptionOptions: [.punctuation],
+                reportingOptions: [.volatileResults, .frequentFinalization],
+                attributeOptions: []
+            ))
+        }
+    }
+
+    // MARK: - 预热(工单 19)
+
+    private static func elapsedMs(since instant: ContinuousClock.Instant) -> Double {
+        let d = instant.duration(to: .now)
+        return Double(d.components.seconds) * 1_000 + Double(d.components.attoseconds) / 1e15
+    }
+
+    private static func dbg(_ message: String) {
+        if ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" {
+            FileHandle.standardError.write("[vela-asr] \(message)\n".data(using: .utf8)!)
+        }
+    }
+
+    private var prewarmTask: Task<Void, Never>?
+    /// 持有预热 analyzer 保模型常驻(modelRetention = .processLifetime;不占麦)。
+    private var retentionAnalyzer: SpeechAnalyzer?
+    private var sessionCount = 0
+
+    /// 启动后台预热:语言支持查询、模块构造(模型加载)、analyzer 预备(prepareToAnalyze)。
+    /// 不开麦、不阻塞、失败静默(会话照旧现做);幂等。预热与首个会话竞态无害——
+    /// 会话自建 analyzer,预热只影响「模型是否已在内存」。
+    public func prewarm() {
+        guard prewarmTask == nil else { return }
+        prewarmTask = Task {
+            guard await Self.ensureMicPermission() else { return }
+            do {
+                let module = try await makeModule()
+                let analyzer = SpeechAnalyzer(
+                    modules: [module.anyModule],
+                    options: SpeechAnalyzer.Options(priority: .utility, modelRetention: .processLifetime)
+                )
+                let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.anyModule])
+                try await analyzer.prepareToAnalyze(in: format)
+                retentionAnalyzer = analyzer
+            } catch {
+                // 预热失败不影响会话:下次会话现做全部准备
+            }
         }
     }
 
