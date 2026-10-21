@@ -97,20 +97,26 @@ final class AppEnvironment: ObservableObject {
         let screenCapturer = ScreenCaptureKitCapturer(frontmost: frontmostTracker.effectiveFrontmost)
         let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost)
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
-        // 无 key 时装「一用就报错」的占位,面板给出配置指引,而不是静默不可用
+        // 名称/强度/多模态开关来自设置(工单 10,ModelPreferences);无 key 装「一用就报错」占位;
+        // 多模态关 → vision 传 nil,look 从工具目录摘除(纯文本决策)。
         let brainModel: any LanguageModel
-        let visionModel: any LanguageModel
+        let visionModel: (any LanguageModel)?
         if let key = APIKeys.resolveZAI() {
             var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
-            brainConfig.reasoningEffort = "low"  // glm-5.x 不能关思考,只能调低;单步 GUI 决策够用(ADR-0011)
+            brainConfig.model = ModelPreferences.brainModel
+            brainConfig.reasoningEffort = ModelPreferences.reasoningEffort
             brainModel = OpenAICompatibleClient(config: brainConfig)
-            var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
-            visionConfig.model = "glm-5.3-flash"
-            visionConfig.visionModel = nil
-            visionModel = OpenAICompatibleClient(config: visionConfig)
+            if ModelPreferences.multimodal {
+                var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
+                visionConfig.model = ModelPreferences.visionModel
+                visionConfig.visionModel = nil
+                visionModel = OpenAICompatibleClient(config: visionConfig)
+            } else {
+                visionModel = nil
+            }
         } else {
             brainModel = UnconfiguredModel()
-            visionModel = UnconfiguredModel()
+            visionModel = nil
         }
         // 工具注册表(七个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(

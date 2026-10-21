@@ -161,7 +161,18 @@ extension AppDelegate {
                 NSApp.terminate(nil)
                 return
             }
-            await Self.probeBrain(key: key, effort: "low")
+            var rows = await LLMBenchmark.run(
+                candidates: ["glm-5.3", "glm-5.3-flashx", "glm-5-turbo"],
+                effort: "low", reps: 3, tools: ToolRegistry().specs, key: key)
+            rows.sort { (Double($0.correct) / Double(max($0.total, 1)), $0.medianMs ?? .infinity)
+                < (Double($1.correct) / Double(max($1.total, 1)), $1.medianMs ?? .infinity) }
+            print("== 决策模型基准(正确率优先,延迟看中位;判据见工单 10)==")
+            for row in rows {
+                let median = row.medianMs.map { String(format: "%.0fms", $0) } ?? "n/a"
+                let detail = LLMBenchmark.scenarios
+                    .map { "\($0.id)=\(row.perScenario[$0.id] ?? 0)/3" }.joined(separator: " ")
+                print("llm-bench \(row.candidate): \(row.correct)/\(row.total) 正确 | 中位 \(median) | 失败 \(row.failures) | \(detail)")
+            }
             await Self.probeVision(key: key)
             print("== LLM selftest 完成 ==")
             NSApp.terminate(nil)

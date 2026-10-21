@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, general
+    case hotkeys, permissions, models, general
 
     var id: String { rawValue }
 
@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .hotkeys: "热键"
         case .permissions: "权限"
+        case .models: "模型"
         case .general: "通用"
         }
     }
@@ -18,6 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .hotkeys: "keyboard"
         case .permissions: "lock.shield"
+        case .models: "brain"
         case .general: "gearshape"
         }
     }
@@ -86,6 +88,7 @@ struct SettingsView: View {
         switch page {
         case .hotkeys: HotkeySettingsPage()
         case .permissions: PermissionsSettingsPage()
+        case .models: ModelSettingsPage()
         case .general: GeneralSettingsPage()
         }
     }
