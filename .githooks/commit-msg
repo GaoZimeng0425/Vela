@@ -1,0 +1,46 @@
+#!/bin/sh
+# Vela repo guard (source of truth: .githooks/commit-msg)
+# Installed into the real hooks dir by .githooks/install.sh — DO NOT edit the
+# installed copy; edit this file and re-run install.sh.
+#
+# 合并来源校验的主战场。三处实测(2026-10-22):
+#   1. pre-merge-commit 时刻 MERGE_MSG/MERGE_HEAD 未落盘,那里解析永远拿空;
+#   2. 干净合并的自动提交不走 pre-commit(邪门探针 merge 直通实证);
+#   3. commit-msg 两种路径(自动合并 / 冲突后手动收尾)都会跑,且 $1 就是真实
+#      提交信息文件 —— 来源从这里读。
+# 规则:合并信息里 main 只许 develop;develop 只许 feature/*|hotfix/*|fix/*|feat/*
+# (含自我同步)。非合并信息、非 main/develop 分支(worktree 里的 feature/*)直接放行。
+
+first=$(head -1 "$1" 2>/dev/null)
+
+case "$first" in
+  "Merge branch"*|"Merge remote-tracking branch"*|"Merge feature/"*|"Merge hotfix/"*)
+    branch=$(git symbolic-ref --short HEAD 2>/dev/null)
+    src=$(printf '%s\n' "$first" | sed -n "s/^Merge \(remote-tracking \)*branch '\([^']*\)'.*/\2/p")
+    if [ -z "$src" ]; then
+      src=$(printf '%s\n' "$first" | sed -n "s/^Merge \(feature\/[^ ]*\).*/\1/p")
+    fi
+    src=${src#origin/}
+    case "$branch" in
+      main|master)
+        case "$src" in
+          develop) : ;;
+          *)
+            echo "" >&2
+            echo "✋ main 只能合并 develop(检测到来源: ${src:-未知})。" >&2
+            echo "   发布快照: git checkout main && git merge --no-ff develop" >&2
+            echo "   (应急绕过: git merge --no-verify)" >&2
+            exit 1 ;;
+        esac ;;
+      develop)
+        case "$src" in
+          ""|feature/*|hotfix/*|fix/*|feat/*|develop) : ;;
+          *)
+            echo "" >&2
+            echo "✋ 只能把 feature/* 或 hotfix/* 合并进 develop (检测到来源: $src)。" >&2
+            echo "   (应急绕过: git merge --no-verify)" >&2
+            exit 1 ;;
+        esac ;;
+    esac ;;
+esac
+exit 0
