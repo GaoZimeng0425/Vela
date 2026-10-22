@@ -33,9 +33,10 @@ git config alias.feat-list "worktree list"
 git config pull.ff only
 git config branch.develop.rebase true
 git config branch.develop.mergeoptions "--no-ff"
+git config branch.main.mergeoptions "--no-ff"
 
 echo "✅ Vela git guards installed"
 echo "   hooks   : $hooks/{pre-commit,pre-merge-commit,post-merge}"
 echo "   aliases : git feat <name> | git feat-done <name> | git feat-gc | git feat-list"
-echo "   config  : pull.ff=only · branch.develop.rebase=true · branch.develop.mergeoptions=--no-ff"
+echo "   config  : pull.ff=only · branch.develop.rebase=true · branch.develop.mergeoptions=--no-ff · branch.main.mergeoptions=--no-ff"
 echo "   主检出常驻 develop:git checkout develop(所有提交走 feature worktree)"

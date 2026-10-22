@@ -2,9 +2,10 @@
 # git feat-done <name> — merge feature/<name> back into develop (--no-ff) and
 # tear down its worktree. Run it from anywhere in the repo (只许从主检出跑).
 #
-# 流程:测试门禁(worktree 内跑 swift test,不过就中止)→ 自动 stash/恢复主检出的
-# 未提交改动 → checkout develop → merge(触发 post-merge 自动构建部署)→
-# stash pop → 拆 worktree。
+# 流程:测试门禁(worktree 内跑 swift test,不过就中止;分支没有 worktree 也中止,
+# 不静默放行)→ 自动 stash/恢复主检出的未提交改动 → checkout develop → merge
+# (触发 post-merge 自动构建)→ stash pop → 拆 worktree(拆不掉就降级为提示,
+# 不让收尾失败砸掉已完成的合并)。
 set -e
 
 name="$1"
@@ -42,8 +43,8 @@ wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
 
 # ── 测试门禁:merge 前在 feature worktree 里跑单元测试 ──
 # 合并=自动部署到 /Applications,测试必须在部署之前。无 Swift/Package 改动跳过
-# (SwiftPM 的构建面改动不止 *.swift,Package.swift 也在触发集里);
-# 逃生口:VELA_SKIP_TESTS=1(与 VELA_HOOK_DEBUG 同款应急约定)。
+# (SwiftPM 的构建面改动不止 *.swift,Package.swift 也在触发集里);分支没有
+# worktree 时没有地方跑测试 → 中止(fail-closed),应急走 VELA_SKIP_TESTS。
 if [ "${VELA_SKIP_TESTS:-0}" = "1" ]; then
   echo "⏭  VELA_SKIP_TESTS=1 — 跳过测试门禁" >&2
 elif [ -n "$wt" ]; then
@@ -66,7 +67,9 @@ elif [ -n "$wt" ]; then
     fi
   fi
 else
-  echo "⚠️  分支没有 worktree — 跳过测试门禁,请自行确保测试通过" >&2
+  echo "✋ 分支没有 worktree — 测试门禁没地方跑,中止。" >&2
+  echo "   正常流程: git feat <name> 在 worktree 里开发;应急: VELA_SKIP_TESTS=1 git feat-done $name" >&2
+  exit 1
 fi
 
 # ── 自动 stash 舞步:主检出脏了不挡路,合并完原样恢复 ──
@@ -102,19 +105,19 @@ if [ "$merge_ok" != 1 ]; then
   exit 1
 fi
 
-here=$(pwd -P)
+# ── 拆 worktree:拆不掉(通常是未提交残留)就降级为提示,不让收尾失败砸掉已完成的合并 ──
 if [ -n "$wt" ]; then
-  case "$here" in
-    "$wt"|"$wt"/*)
-      echo "⚠️  你正站在该 worktree 里,无法自删。请执行:" >&2
-      echo "    cd \"$main_wt\" && git worktree remove \"$wt\" && git branch -d $branch" >&2 ;;
-    *)
-      git worktree remove "$wt"
-      git -C "$main_wt" branch -d "$branch"
-      # The last feature leaves an empty .worktree/ behind; don't let it linger.
-      rmdir "$main_wt/.worktree" 2>/dev/null || true
-      echo "🧹 worktree 已移除,分支已删除" ;;
-  esac
+  if git worktree remove "$wt" 2>/dev/null; then
+    git -C "$main_wt" branch -d "$branch"
+    # The last feature leaves an empty .worktree/ behind; don't let it linger.
+    rmdir "$main_wt/.worktree" 2>/dev/null || true
+    echo "🧹 worktree 已移除,分支已删除"
+  else
+    echo "" >&2
+    echo "⚠️  worktree 拆不掉(通常是有未提交残留)— 合并已完成,残留原样保留:" >&2
+    echo "    查看: cd \"$wt\"(要抢救先抢救)" >&2
+    echo "    清理: git worktree remove --force \"$wt\" && git branch -D $branch" >&2
+  fi
 fi
 
 if git -C "$main_wt" remote get-url origin >/dev/null 2>&1; then

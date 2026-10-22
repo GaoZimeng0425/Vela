@@ -65,7 +65,7 @@ if [ "$merging" = 1 ]; then
     src=${src#origin/}
   fi
   case "$branch" in
-    main|master)
+    main)
       case "$src" in
         develop) : ;;
         *)
@@ -79,7 +79,7 @@ if [ "$merging" = 1 ]; then
         ""|feature/*|hotfix/*|fix/*|feat/*|develop) : ;;
         *)
           echo "" >&2
-          echo "✋ 只能把 feature/* 或 hotfix/* 合并进 develop (检测到来源: $src)。" >&2
+          echo "✋ 只能把 feature/* 或 hotfix/* 系(含 fix/*、feat/*)合并进 develop (检测到来源: $src)。" >&2
           echo "   (应急绕过: git commit --no-verify)" >&2
           exit 1 ;;
       esac ;;

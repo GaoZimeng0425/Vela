@@ -14,10 +14,21 @@
 #
 # 干跑:VELA_HOOK_DEBUG=1 只打印将执行的命令,不真构建 —— 用于测试 hook 触发。
 
+primary=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+
+# 已安装副本过期自检:部署钩子自己过期时不该继续跑(会静默跳过部署)。
+# 中止并给出手动路径 —— 合并已完成,重装后手动构建即可。
+if [ -f "$primary/.githooks/freshness.sh" ]; then
+  . "$primary/.githooks/freshness.sh"
+  vela_check_fresh "$primary" || {
+    echo "❌ 钩子已重装,本次自动构建跳过 — 手动跑: cd \"$primary\" && ./scripts/build-app.sh" >&2
+    exit 1
+  }
+fi
+
 branch=$(git symbolic-ref --short HEAD 2>/dev/null)
 [ "$branch" = "develop" ] || exit 0
 
-primary=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
 here=$(git rev-parse --show-toplevel)
 [ "$here" = "$primary" ] || exit 0
 

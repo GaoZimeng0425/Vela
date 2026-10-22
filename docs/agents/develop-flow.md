@@ -5,7 +5,7 @@
 ## 分支模型
 
 - **develop**:日常集成分支,主检出常驻,只接收合并 —— 合并即自动构建装 /Applications
-- **main**:发布快照分支,想留里程碑时 `git checkout main && git merge --no-ff develop`,不直提
+- **main**:发布快照分支,想留里程碑时 `git checkout main && git merge --no-ff develop`,不直提;main 的合并被强制 --no-ff(install.sh 配置),fast-forward 绕不过钩子校验
 
 ## 日常循环
 
