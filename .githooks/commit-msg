@@ -7,22 +7,39 @@
 #   1. pre-merge-commit 时刻 MERGE_MSG/MERGE_HEAD 未落盘,那里解析永远拿空;
 #   2. 干净合并的自动提交不走 pre-commit(邪门探针 merge 直通实证);
 #   3. commit-msg 两种路径(自动合并 / 冲突后手动收尾)都会跑,且 $1 就是真实
-#      提交信息文件 —— 来源从这里读。
-# 规则:合并信息里 main 只许 develop;develop 只许 feature/*|hotfix/*|fix/*|feat/*
-# (含自我同步)。非合并信息、非 main/develop 分支(worktree 里的 feature/*)直接放行。
+#      提交信息文件;此刻 MERGE_HEAD 也已落盘(探针实证)。
+# 来源判定:优先 MERGE_HEAD 精确匹配本地分支 tip(不受 -m 伪造信息影响);
+# 匹配不到(如 origin/develop 自我同步)再解析信息首行。
+# 规则:main 只许 develop;develop 只许 feature/*|hotfix/*|fix/*|feat/*(含自我同步)。
+# 非合并信息、非 main/develop 分支(worktree 里的 feature/*)直接放行。
+
+primary=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+if [ -f "$primary/.githooks/freshness.sh" ]; then
+  . "$primary/.githooks/freshness.sh"
+  vela_check_fresh "$primary" || exit 1
+fi
 
 first=$(head -1 "$1" 2>/dev/null)
 
 case "$first" in
   "Merge branch"*|"Merge remote-tracking branch"*|"Merge feature/"*|"Merge hotfix/"*)
     branch=$(git symbolic-ref --short HEAD 2>/dev/null)
-    src=$(printf '%s\n' "$first" | sed -n "s/^Merge \(remote-tracking \)*branch '\([^']*\)'.*/\2/p")
-    if [ -z "$src" ]; then
-      src=$(printf '%s\n' "$first" | sed -n "s/^Merge \(feature\/[^ ]*\).*/\1/p")
+    src=""
+    mh_file=$(git rev-parse --git-path MERGE_HEAD)
+    if [ -f "$mh_file" ]; then
+      mh=$(cat "$mh_file" 2>/dev/null)
+      [ -n "$mh" ] && src=$(git for-each-ref --format='%(objectname) %(refname:short)' refs/heads \
+        | awk -v h="$mh" '$1==h{print $2; exit}')
     fi
-    src=${src#origin/}
+    if [ -z "$src" ]; then
+      src=$(printf '%s\n' "$first" | sed -n "s/^Merge \(remote-tracking \)*branch '\([^']*\)'.*/\2/p")
+      if [ -z "$src" ]; then
+        src=$(printf '%s\n' "$first" | sed -n "s/^Merge \(feature\/[^ ]*\).*/\1/p")
+      fi
+      src=${src#origin/}
+    fi
     case "$branch" in
-      main|master)
+      main)
         case "$src" in
           develop) : ;;
           *)
@@ -37,7 +54,7 @@ case "$first" in
           ""|feature/*|hotfix/*|fix/*|feat/*|develop) : ;;
           *)
             echo "" >&2
-            echo "✋ 只能把 feature/* 或 hotfix/* 合并进 develop (检测到来源: $src)。" >&2
+            echo "✋ 只能把 feature/* 或 hotfix/* 系(含 fix/*、feat/*)合并进 develop (检测到来源: ${src:-未知})。" >&2
             echo "   (应急绕过: git merge --no-verify)" >&2
             exit 1 ;;
         esac ;;
