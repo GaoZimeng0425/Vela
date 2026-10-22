@@ -32,6 +32,7 @@ vela_check_fresh() {
       "pre-commit:hooks/pre-commit" \
       "pre-merge-commit:hooks/pre-merge-commit" \
       "post-merge:hooks/post-merge" \
+      "commit-msg:hooks/commit-msg" \
       "feat.sh:vela-bin/feat.sh" \
       "feat-done.sh:vela-bin/feat-done.sh" \
       "feat-gc.sh:vela-bin/feat-gc.sh"; do
