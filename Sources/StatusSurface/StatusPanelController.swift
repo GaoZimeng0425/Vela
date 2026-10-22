@@ -14,7 +14,7 @@ public final class StatusPanelController: StatusPresenting {
     private let factory: PanelMaking
     private let timing: SurfaceTiming
     private let request: PanelRequest
-    private let menuTitleSink: (@MainActor (String) -> Void)?
+    private let menuUpdateSink: (@MainActor (MenuBarUpdate) -> Void)?
     public var onGateDecision: (@MainActor (Bool) -> Void)?
 
     private let model = CaptionModel()
@@ -27,12 +27,12 @@ public final class StatusPanelController: StatusPresenting {
     private var fadeGeneration = 0
 
     /// 常规入口(App/I7 组装用):主队列时钟 + 真面板工厂。
-    /// `menuTitle`:菜单栏联动文案 sink(M1:听写中菜单项文案变化)。
-    public convenience init(menuTitle: (@MainActor (String) -> Void)? = nil) {
+    /// `menuUpdate`:菜单栏联动 sink(标题 + 随状态切换的图标)。
+    public convenience init(menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil) {
         self.init(
             scheduler: MainQueueDelayScheduler(),
             factory: RealPanelFactory(),
-            menuTitle: menuTitle
+            menuUpdate: menuUpdate
         )
     }
 
@@ -42,13 +42,13 @@ public final class StatusPanelController: StatusPresenting {
         factory: PanelMaking,
         timing: SurfaceTiming = SurfaceTiming(),
         request: PanelRequest = PanelRequest(),
-        menuTitle: (@MainActor (String) -> Void)? = nil
+        menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil
     ) {
         self.scheduler = scheduler
         self.factory = factory
         self.timing = timing
         self.request = request
-        self.menuTitleSink = menuTitle
+        self.menuUpdateSink = menuUpdate
     }
 
     // MARK: StatusPresenting
@@ -58,8 +58,8 @@ public final class StatusPanelController: StatusPresenting {
         let plan = TransitionPlanner.plan(from: previous, to: phase, timing: timing)
         self.phase = phase
 
-        // 菜单栏联动(M1;App 侧接线在 I7)
-        menuTitleSink?(phase.menuTitle)
+        // 菜单栏联动(App 侧接线在 I7)
+        menuUpdateSink?(phase.menuUpdate)
 
         if plan.cancelFade {
             fadeTask?.cancel()
@@ -106,12 +106,14 @@ public final class StatusPanelController: StatusPresenting {
             model.showGateButtons = false
         case .executing(let label, let awaitingApproval):
             model.form = .executing
-            model.text = awaitingApproval ? "⏸ \(label)" : label
+            model.text = label
             model.showGateButtons = awaitingApproval
             if awaitingApproval {
                 model.approveAction = { [weak self] in self?.gateDecided(true) }
                 model.denyAction = { [weak self] in self?.gateDecided(false) }
             } else {
+                // 工具滚动列表滚入当前条(最近 3 条;工单 07 拍板 #3)
+                model.pushToolLine(label)
                 model.approveAction = nil
                 model.denyAction = nil
             }
@@ -155,7 +157,11 @@ public final class StatusPanelController: StatusPresenting {
         container.anchorScreen = screen
         container.bottomMargin = request.bottomMargin
 
-        let hosting = SelfSizingHostingView(rootView: CaptionSurfaceView(model: model))
+        let hosting = SelfSizingHostingView(
+            rootView: CaptionSurfaceView(model: model)
+                // 墨玻璃口径:固定深色 scheme,材质不随系统外观漂
+                .environment(\.colorScheme, .dark)
+        )
         hosting.sizingOptions = [.intrinsicContentSize]
         container.embed(hosting)
 

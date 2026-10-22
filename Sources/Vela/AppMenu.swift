@@ -3,7 +3,8 @@ import HotkeyCenter
 import Permissions
 import UsageStats
 
-/// 菜单栏菜单:状态 / 热键 / 今日统计 + 快捷指令 + 设置… + 退出。配置都在设置窗口(工单 17)。
+/// 菜单栏菜单:状态 / 热键 / 今日统计 + 快捷指令 + 设置… + 退出。
+/// 图标统一 SF Symbols(图标语义 = 功能,状态语义 = 会话形态);配置都在设置窗口(工单 17)。
 struct AppMenu: View {
     @EnvironmentObject private var env: AppEnvironment
     @Environment(\.openWindow) private var openWindow
@@ -31,34 +32,51 @@ struct AppMenu: View {
 
     // MARK: - 各区块
 
-    /// 权限缺失时可点,直达设置的权限页。
+    /// 当前会话状态(图标随状态切换);权限缺失时可点,直达设置的权限页。
     @ViewBuilder
     private var statusRow: some View {
         let missing = PermissionSummary.actionableMissing(in: env.permissionReports)
         if missing.isEmpty {
-            Text(env.menuTitle)
+            Label(env.menuTitle, systemImage: env.menuIcon)
         } else {
-            Button("⚠️ 权限未齐(\(missing.count))— 去设置") { SettingsWindow.open(openWindow, at: .permissions) }
+            Button {
+                SettingsWindow.open(openWindow, at: .permissions)
+            } label: {
+                Label("权限未齐(\(missing.count))— 去设置", systemImage: "exclamationmark.triangle.fill")
+            }
         }
     }
 
     /// 三个热键的当前组合;可点,直达设置的热键页。一个都没录时直接提示去设置。
     private var hotkeyRow: some View {
-        let labels = HotkeyAction.allCases.map { "\($0.displayName) \(env.hotkeyLabels[$0] ?? "未设置")" }
-        let title = env.hotkeyLabels.isEmpty ? "⌨️ 还没设置热键 — 去设置" : "⌨️ " + labels.joined(separator: " · ")
-        return Button(title) { SettingsWindow.open(openWindow, at: .hotkeys) }
+        Button {
+            SettingsWindow.open(openWindow, at: .hotkeys)
+        } label: {
+            if env.hotkeyLabels.isEmpty {
+                Label("还没设置热键 — 去设置", systemImage: "keyboard")
+            } else {
+                let labels = HotkeyAction.allCases.map { "\($0.displayName) \(env.hotkeyLabels[$0] ?? "未设置")" }
+                Label(labels.joined(separator: " · "), systemImage: "keyboard")
+            }
+        }
     }
 
     private var settingsButton: some View {
-        Button("设置…") { SettingsWindow.open(openWindow) }
-            .keyboardShortcut(",")
+        Button {
+            SettingsWindow.open(openWindow)
+        } label: {
+            Label("设置…", systemImage: "gearshape")
+        }
+        .keyboardShortcut(",")
     }
 
-    private var statsText: Text? {
+    private var statsText: Label<Text, Image>? {
         guard totalStats.sessions > 0 else { return nil }
         let saved = env.stats.estimatedMinutesSaved(totalStats)
-        return Text("🎙 今日 \(todayStats.sessions) 次 · \(todayStats.characters) 字"
-            + "(累计 \(totalStats.characters) 字,省 ≈\(saved) 分钟)")
+        return Label(
+            "今日 \(todayStats.sessions) 次 · \(todayStats.characters) 字(累计 \(totalStats.characters) 字,省约 \(saved) 分钟)",
+            systemImage: "chart.bar.fill"
+        )
     }
 
     @ViewBuilder
@@ -66,20 +84,7 @@ struct AppMenu: View {
         if let result = env.shortcutResult {
             Text(result)
         }
-        if env.shortcutNames.isEmpty {
-            Menu("⚡️ 快捷指令") {
-                Text("(列表为空或加载失败)")
-                Button("刷新列表") { Task { await env.refreshShortcuts() } }
-            }
-        } else {
-            Menu("⚡️ 快捷指令(\(env.shortcutNames.count))") {
-                ForEach(env.shortcutNames, id: \.self) { name in
-                    Button(name) { Task { await env.runShortcut(name) } }
-                }
-                Divider()
-                Button("刷新列表") { Task { await env.refreshShortcuts() } }
-            }
-        }
+        ShortcutsSection()
     }
 
     private var quitButton: some View {
@@ -87,4 +92,38 @@ struct AppMenu: View {
             .keyboardShortcut("q")
     }
 
+}
+
+/// 快捷指令子菜单(有列表 = 高亮 bolt,空 = 灰 bolt + 引导文案)
+private struct ShortcutsSection: View {
+    @EnvironmentObject private var env: AppEnvironment
+
+    var body: some View {
+        if env.shortcutNames.isEmpty {
+            Menu {
+                Text("(列表为空或加载失败)")
+                refreshButton
+            } label: {
+                Label("快捷指令", systemImage: "bolt")
+            }
+        } else {
+            Menu {
+                ForEach(env.shortcutNames, id: \.self) { name in
+                    Button(name) { Task { await env.runShortcut(name) } }
+                }
+                Divider()
+                refreshButton
+            } label: {
+                Label("快捷指令(\(env.shortcutNames.count))", systemImage: "bolt.fill")
+            }
+        }
+    }
+
+    private var refreshButton: some View {
+        Button {
+            Task { await env.refreshShortcuts() }
+        } label: {
+            Label("刷新列表", systemImage: "arrow.clockwise")
+        }
+    }
 }

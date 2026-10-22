@@ -82,13 +82,13 @@ extension PermissionCopy {
         let name = title(for: report.item)
         switch report.state {
         case .ok:
-            return PermissionRow(item: report.item, title: "✅ \(name)", action: nil)
+            return PermissionRow(item: report.item, title: name, action: nil)
         case .undetermined:
-            return PermissionRow(item: report.item, title: "⚠️ \(name):未授权 — 点此授权", action: .requestAuthorization)
+            return PermissionRow(item: report.item, title: "\(name):未授权 — 点此授权", action: .requestAuthorization)
         case .denied:
-            return PermissionRow(item: report.item, title: "⛔️ \(name):已拒绝 — 去系统设置开启", action: .openSettings)
+            return PermissionRow(item: report.item, title: "\(name):已拒绝 — 去系统设置开启", action: .openSettings)
         case .needsManualCheck:
-            return PermissionRow(item: report.item, title: "ℹ️ \(name)— 去键盘设置确认", action: .openSettings)
+            return PermissionRow(item: report.item, title: "\(name)— 去键盘设置确认", action: .openSettings)
         }
     }
 

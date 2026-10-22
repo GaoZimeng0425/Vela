@@ -1,8 +1,9 @@
 import SwiftUI
+import StatusSurface
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, models, general
+    case hotkeys, permissions, models, preview, general
 
     var id: String { rawValue }
 
@@ -11,6 +12,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .hotkeys: "热键"
         case .permissions: "权限"
         case .models: "模型"
+        case .preview: "界面预览"
         case .general: "通用"
         }
     }
@@ -20,6 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .hotkeys: "keyboard"
         case .permissions: "lock.shield"
         case .models: "brain"
+        case .preview: "square.grid.2x2"
         case .general: "gearshape"
         }
     }
@@ -89,6 +92,7 @@ struct SettingsView: View {
         case .hotkeys: HotkeySettingsPage()
         case .permissions: PermissionsSettingsPage()
         case .models: ModelSettingsPage()
+        case .preview: CaptionStateGallery()
         case .general: GeneralSettingsPage()
         }
     }

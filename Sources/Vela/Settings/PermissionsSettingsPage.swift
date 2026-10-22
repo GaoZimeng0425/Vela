@@ -10,9 +10,15 @@ struct PermissionsSettingsPage: View {
             Section {
                 ForEach(PermissionCopy.rows(for: env.permissionReports), id: \.item) { row in
                     if let action = row.action {
-                        Button(row.title) { perform(action, for: row.item) }
+                        Button {
+                            perform(action, for: row.item)
+                        } label: {
+                            Label(row.title, systemImage: Self.stateIcon(for: action))
+                                .foregroundStyle(Self.stateTint(for: action))
+                        }
                     } else {
-                        Text(row.title)
+                        Label(row.title, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
                     }
                 }
             } footer: {
@@ -21,6 +27,21 @@ struct PermissionsSettingsPage: View {
         }
         .formStyle(.grouped)
         .task { await env.permissions.refresh() }
+    }
+
+    /// 状态由图标 + 颜色承担(标题文案不再携带 emoji)
+    private static func stateIcon(for action: PermissionRow.Action) -> String {
+        switch action {
+        case .requestAuthorization: "exclamationmark.triangle.fill"
+        case .openSettings: "xmark.octagon.fill"
+        }
+    }
+
+    private static func stateTint(for action: PermissionRow.Action) -> Color {
+        switch action {
+        case .requestAuthorization: .orange
+        case .openSettings: .red
+        }
     }
 
     private func perform(_ action: PermissionRow.Action, for item: PermissionItem) {
