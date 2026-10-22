@@ -19,8 +19,9 @@ import AgentCore
 final class AppEnvironment: ObservableObject {
     static let shared = AppEnvironment()
 
-    /// 状态浮窗经 menuTitle 闭包回写的菜单文案
+    /// 状态浮窗经 menuUpdate 闭包回写的菜单栏状态(标题文案 + 随状态切换的 SF Symbol)
     @Published var menuTitle: String = "Vela 就绪"
+    @Published var menuIcon: String = "waveform.circle"
     /// 最新权限快照(巡检 + 授权后广播;菜单逐项渲染)
     @Published var permissionReports: [PermissionReport] = []
     /// 快捷指令桥(菜单触发;M2 后同时作为 run_shortcut 工具底座)
@@ -83,8 +84,9 @@ final class AppEnvironment: ObservableObject {
             presenter = status
         } else {
             // 闭包体内取 shared(调用期求值,init 已完成;不得在捕获列表里求值,会递归)
-            presenter = StatusPanelController(menuTitle: { title in
-                AppEnvironment.shared.menuTitle = title
+            presenter = StatusPanelController(menuUpdate: { update in
+                AppEnvironment.shared.menuTitle = update.title
+                AppEnvironment.shared.menuIcon = update.icon
             })
         }
         self.status = presenter
@@ -191,21 +193,21 @@ final class AppEnvironment: ObservableObject {
             shortcutNames = try await shortcuts.listNames()
         } catch {
             shortcutNames = []
-            shortcutResult = "⚠️ \(describe(error))"
+            shortcutResult = "快捷指令加载失败:\(describe(error))"
         }
     }
 
     func runShortcut(_ name: String) async {
-        shortcutResult = "⏳ 正在运行「\(name)」…"
+        shortcutResult = "正在运行「\(name)」…"
         do {
             let started = Date()
             let output = try await shortcuts.run(name: name, input: nil)
             let seconds = Int(Date().timeIntervalSince(started))
             shortcutResult = output.isEmpty
-                ? "✓ 「\(name)」(\(seconds)s)"
-                : "✓ 「\(name)」(\(seconds)s):\(output.prefix(60))"
+                ? "「\(name)」完成(\(seconds)s)"
+                : "「\(name)」完成(\(seconds)s):\(output.prefix(60))"
         } catch {
-            shortcutResult = "⚠️ \(describe(error))"
+            shortcutResult = "「\(name)」失败:\(describe(error))"
         }
     }
 

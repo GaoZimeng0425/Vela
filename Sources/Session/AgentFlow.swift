@@ -64,7 +64,7 @@ public final class AgentFlow: SessionMode {
 
     /// 按下开收音 → 松键出终稿 → 循环 → 播报。被抢占/打断:关麦、停循环、停播报。
     public func run(until release: ReleaseSignal) async {
-        status.show(.dictating(partial: "🎙 说指令…"))
+        status.show(.dictating(partial: ""))   // 空 partial → 浮窗出「正在听…」占位
         sound.playStart()
         do {
             _ = try await transcriber.begin()
@@ -155,7 +155,7 @@ public final class AgentFlow: SessionMode {
         let result = try await executor.execute(ToolCall(id: "edit-selection", name: "type_text", args: ["text": text]))
         if result.ok {
             sound.playSuccess()
-            status.show(.speaking(text: "✓ 已改写选中文字"))
+            status.show(.speaking(text: "已改写选中文字"))
         } else {
             sound.playError()
             status.show(.error("改写失败:\(result.detail)"))
@@ -165,7 +165,9 @@ public final class AgentFlow: SessionMode {
     }
 
     private func showDraft(_ text: String) {
-        status.show(.thinking(detail: String(text.suffix(80))))
+        // 尾部 80 字符的流式思考;被截的前面补省略号,避免读起来像破句
+        let tail = text.suffix(80)
+        status.show(.thinking(detail: text.count > 80 ? "…\(tail)" : String(tail)))
     }
 
     // MARK: - 循环事件 → 面板

@@ -35,7 +35,7 @@ public final class PanelApprover: Approving {
         }
     }
 
-    /// 面板按钮:放行后立即把「待放行」换成执行中,别让面板停在 ⏸(工具执行期间可能要几秒)。
+    /// 面板按钮:放行后立即把「待放行」换成执行中,别让面板停在待放行态(工具执行期间可能要几秒)。
     private func userDecided(_ approved: Bool) {
         guard pending != nil else { return }
         resolve(approved)

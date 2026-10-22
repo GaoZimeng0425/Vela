@@ -95,7 +95,7 @@ final class RealPanelFactory: PanelMaking {
         panel.collectionBehavior = request.collectionBehavior
         panel.isOpaque = request.isOpaque
         panel.backgroundColor = request.backgroundColorClear ? .clear : .windowBackgroundColor
-        panel.hasShadow = false  // 阴影由 SwiftUI 字幕气泡自带,避免透明窗口的矩形影子
+        panel.hasShadow = false  // 阴影由 SwiftUI 玻璃卡自带(卡外留 bleed 出血),避免透明窗口的矩形影子
         panel.ignoresMouseEvents = request.ignoresMouseEvents
         panel.isReleasedWhenClosed = false
         panel.contentView = contentView

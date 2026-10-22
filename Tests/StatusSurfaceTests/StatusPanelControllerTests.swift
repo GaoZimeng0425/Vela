@@ -117,7 +117,7 @@ struct StatusPanelControllerTests {
         StatusPanelController(
             scheduler: scheduler,
             factory: factory,
-            menuTitle: { title in menuTitles?.values.append(title) }
+            menuUpdate: { update in menuTitles?.values.append(update.title) }
         )
     }
 

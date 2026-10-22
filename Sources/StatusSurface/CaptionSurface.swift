@@ -15,6 +15,8 @@ final class CaptionModel {
 
     var form: Form = .dictation
     var text: String = ""
+    /// 执行中的工具调用滚动(工单 07 拍板 #3:最近 3 条,末位最新)
+    private(set) var toolLines: [String] = []
     /// 门控放行按钮(executing 且 true 时显示;点击经 actionSink 回传)
     var showGateButtons = false
     var approveAction: (@MainActor () -> Void)?
@@ -32,11 +34,18 @@ final class CaptionModel {
         stableMinWidth = stabilizer.stableWidth
     }
 
+    /// 执行中滚入一条工具调用(含当前条);超过 3 条丢最旧
+    func pushToolLine(_ line: String) {
+        toolLines.append(line)
+        if toolLines.count > 3 { toolLines.removeFirst(toolLines.count - 3) }
+    }
+
     /// 新一轮会话(idle→活跃形态):清空上一轮残留(含形态),宽度重新积累
     func beginSession(text: String) {
         form = .dictation
         self.text = text
         showGateButtons = false
+        toolLines = []
         stabilizer.reset()
         stableMinWidth = 0
     }
@@ -46,6 +55,7 @@ final class CaptionModel {
         form = .dictation
         text = ""
         showGateButtons = false
+        toolLines = []
         approveAction = nil
         denyAction = nil
         stabilizer.reset()
@@ -53,60 +63,214 @@ final class CaptionModel {
     }
 }
 
-/// 字幕气泡视图:文本 + 状态图标 + 可选放行按钮。
+// MARK: - 浮窗视图
+
+/// 墨玻璃气泡:状态图标 + 文案(执行中为工具滚动列表),放行按钮收进同一张卡。
 struct CaptionSurfaceView: View {
     let model: CaptionModel
 
-    private var foreground: Color {
-        model.form == .error
-            ? Color(red: 1, green: 0.27, blue: 0.23)  // error 形态红色文案
-            : .white
+    /// 卡内左右留白(沿用旧版口径)
+    private static let innerPad: CGFloat = 22
+    /// 卡外阴影画布(窗口按内容理想尺寸建,投影需要自己的出血)
+    private static let bleed: CGFloat = 24
+    /// 卡内文案的换行上限(总宽 - 两侧出血 - 两侧内边距)
+    private var wrapMax: CGFloat { model.maxWidth - (Self.innerPad + Self.bleed) * 2 }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if model.showGateButtons {
+                GateCard(model: model)
+            } else {
+                bubbleContent
+            }
+        }
+        .modifier(WrapWithin(maxWidth: wrapMax))
+        .padding(.horizontal, Self.innerPad)
+        .padding(.vertical, model.showGateButtons ? 14 : 15)
+        .modifier(GlassCard())
+        .padding(Self.bleed)   // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
+        .frame(maxWidth: model.maxWidth)
+        .background(WidthReader(model: model))   // 量换行后的实际宽度
+        .frame(minWidth: model.stableMinWidth)   // 历史最大宽:终稿变短也不收缩
     }
 
-    private var icon: String {
+    // MARK: 常规形态(居中字幕)
+
+    @ViewBuilder
+    private var bubbleContent: some View {
         switch model.form {
-        case .dictation: "🎙"
-        case .thinking: "🤔"
-        case .executing: "⚙️"
-        case .speaking: "💬"
-        case .error: "⚠️"
+        case .executing:
+            ToolRoll(lines: model.toolLines.isEmpty ? [model.text] : model.toolLines)
+        case .dictation:
+            HStack(spacing: 10) {
+                StateIcon(form: model.form, gatePending: model.showGateButtons)
+                model.text.isEmpty ? caption("正在听…", opacity: 0.45) : caption(model.text)
+            }
+            .multilineTextAlignment(.center)
+        case .thinking:
+            HStack(spacing: 10) {
+                StateIcon(form: model.form, gatePending: model.showGateButtons)
+                caption(model.text.isEmpty ? "思考中…" : model.text)
+            }
+            .multilineTextAlignment(.center)
+        case .speaking:
+            HStack(spacing: 10) {
+                StateIcon(form: model.form, gatePending: model.showGateButtons)
+                caption(model.text)
+            }
+            .multilineTextAlignment(.center)
+        case .error:
+            HStack(spacing: 10) {
+                StateIcon(form: model.form, gatePending: model.showGateButtons)
+                caption(model.text)
+            }
+            .multilineTextAlignment(.center)
         }
     }
 
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Text(icon)
-                Text(model.text.isEmpty ? " " : model.text)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(foreground)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(6)
-            }
-            .modifier(WrapWithin(maxWidth: model.maxWidth - 44))  // 44 = 两侧 padding
-            .padding(.horizontal, 22)
-            .padding(.vertical, 12)
-            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .frame(maxWidth: model.maxWidth)
-            .background(WidthReader(model: model))   // 量换行后的实际宽度
-            .frame(minWidth: model.stableMinWidth)   // 历史最大宽:终稿变短也不收缩
+    /// 主文案排版(21pt medium;状态语义由图标与颜色承担,文案恒白)
+    private func caption(_ text: String, opacity: Double = 0.96) -> some View {
+        Text(text)
+            .font(.system(size: 21, weight: .medium))
+            .lineSpacing(5)
+            .foregroundStyle(.white.opacity(opacity))
+    }
+}
 
-            if model.showGateButtons {
-                HStack(spacing: 14) {
-                    Button("取消") { model.denyAction?() }
-                        .keyboardShortcut(.cancelAction)
-                    Button("放行") { model.approveAction?() }
-                        .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                }
-                .controlSize(.large)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
+// MARK: - 状态图标(SF Symbols + 纯渲染层动画:不碰布局,保尺寸回归)
+
+private struct StateIcon: View {
+    let form: CaptionModel.Form
+    let gatePending: Bool
+
+    var body: some View {
+        switch form {
+        case .dictation:
+            // 琥珀声纹逐条跳动:录音进行中的活性
+            Image(systemName: "waveform")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 26)   // 定宽:换形态时文字不横跳
+                .foregroundStyle(voiceAmber)
+                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: true)
+        case .thinking:
+            Image(systemName: "sparkles")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 26)
+                .foregroundStyle(voiceAmber)
+                .symbolEffect(.pulse, options: .repeating, isActive: true)
+        case .executing:
+            Image(systemName: gatePending ? "hand.raised.fill" : "gearshape.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(gatePending ? voiceAmber : .white.opacity(0.85))
+                .symbolEffect(.breathe, options: .repeating, isActive: !gatePending)
+        case .speaking:
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 26)
+                .foregroundStyle(.white.opacity(0.9))
+        case .error:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 26)
+                .foregroundStyle(alertRed)
         }
     }
 }
+
+// MARK: - 执行中:工具滚动列表(最近 3 条,越新越亮)
+
+private struct ToolRoll: View {
+    let lines: [String]
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            StateIcon(form: .executing, gatePending: false)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    let isCurrent = index == lines.count - 1
+                    Text(line)
+                        .font(.system(size: isCurrent ? 15 : 13, weight: isCurrent ? .medium : .regular))
+                        .foregroundStyle(.white.opacity(isCurrent ? 0.92 : index == lines.count - 2 ? 0.5 : 0.32))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: lines)
+        }
+    }
+}
+
+// MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 命令 + 按钮)
+
+private struct GateCard: View {
+    let model: CaptionModel
+
+    var body: some View {
+        VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    pendingBadge
+                    Spacer(minLength: 0)
+                }
+                Text(model.text)
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Rectangle()
+                .fill(.white.opacity(0.08))
+                .frame(height: 1)
+
+            HStack(spacing: 10) {
+                Button {
+                    model.denyAction?()
+                } label: {
+                    Label("取消", systemImage: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    model.approveAction?()
+                } label: {
+                    Label("放行", systemImage: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(red: 0.04, green: 0.16, blue: 0.07))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(approveGreen))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private var pendingBadge: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 10, weight: .bold))
+            Text("待放行")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(voiceAmber)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(voiceAmber.opacity(0.16), in: Capsule())
+    }
+}
+
+// MARK: - 尺寸机制(与旧版逐字节同构,勿动)
 
 /// 宿主按理想尺寸布局(sizingOptions = .intrinsicContentSize),理想尺寸提议里没有宽度:
 /// 外层 `.frame(maxWidth:)` 只会把单行理想宽裁窄,文字仍按一行算高、尾部省略号

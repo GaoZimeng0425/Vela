@@ -20,9 +20,12 @@ struct VelaApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Vela", systemImage: "waveform.circle.fill") {
+        MenuBarExtra {
             AppMenu()
                 .environmentObject(AppEnvironment.shared)
+        } label: {
+            // 菜单栏图标随会话状态切换(听写=波形/思考=星芒/执行=齿轮/待放行=举手/播报=喇叭/出错=警告)
+            MenuBarStatusIcon()
         }
         .menuBarExtraStyle(.menu)
 
@@ -34,6 +37,16 @@ struct VelaApp: App {
         }
         .defaultSize(width: 640, height: 460)
         .defaultLaunchBehavior(.suppressed)
+    }
+}
+
+/// 菜单栏状态图标:读 AppEnvironment.menuIcon(状态浮窗回写),观察变化即时换脸。
+private struct MenuBarStatusIcon: View {
+    @ObservedObject private var env = AppEnvironment.shared
+
+    var body: some View {
+        Image(systemName: env.menuIcon)
+            .accessibilityLabel(env.menuTitle)
     }
 }
 

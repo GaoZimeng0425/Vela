@@ -63,4 +63,25 @@ struct CaptionModelTests {
         #expect(m.text == "")
         #expect(m.stableMinWidth == 0)
     }
+
+    // MARK: 工具滚动列表(工单 07 拍板 #3:最近 3 条)
+
+    @Test func pushToolLineKeepsLastThree() {
+        let m = CaptionModel()
+        m.pushToolLine("1")
+        m.pushToolLine("2")
+        m.pushToolLine("3")
+        m.pushToolLine("4")
+        #expect(m.toolLines == ["2", "3", "4"])
+    }
+
+    @Test func sessionBoundaryClearsToolHistory() {
+        let m = CaptionModel()
+        m.pushToolLine("[1/2] look")
+        m.beginSession(text: "新会话")
+        #expect(m.toolLines.isEmpty)
+        m.pushToolLine("[1/2] look")
+        m.endSession()
+        #expect(m.toolLines.isEmpty)
+    }
 }

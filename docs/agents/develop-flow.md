@@ -1,0 +1,28 @@
+# develop 集成流程(worktree 功能流 + 合并即部署)
+
+2026-10-22 从 NemoNotch 移植。本文给人类读者速览;agent 版规则在 AGENTS.md,实现细节与逃生口在 `.githooks/` 各文件头注释。
+
+## 分支模型
+
+- **develop**:日常集成分支,主检出常驻,只接收合并 —— 合并即自动构建装 /Applications
+- **main**:发布快照分支,想留里程碑时 `git checkout main && git merge --no-ff develop`,不直提
+
+## 日常循环
+
+1. `git feat <name>` — 在 `.worktree/<name>` 建 `feature/<name>` 工作树(基于最新 develop)
+2. `cd .worktree/<name>` — 在里面开发、提交(主检出直提会被 pre-commit 拦)
+3. 回主检出 `git feat-done <name>`:
+   - 有 Swift/Package 改动 → 先在 worktree 跑 `swift test`,不过不合并
+   - 自动 stash/恢复主检出脏改动 → `merge --no-ff` 进 develop → 拆 worktree、删分支
+   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)
+
+## 逃生口(应急,别常用)
+
+- `VELA_HOOK_DEBUG=1` — post-merge 只打印将执行的命令,不真构建
+- `VELA_SKIP_TESTS=1` / `VELA_SKIP_FRESHNESS=1` — 跳过对应检查
+- `git commit --no-verify` / `git merge --no-verify`
+
+## 维护
+
+- 改了 `.githooks/` 任何文件后重跑 `sh .githooks/install.sh`(钩子自带副本一致性自检,过期会自动重装并中止当次命令)
+- `git feat-gc` 清理已合并的化石分支;`git feat-list` 列 worktree

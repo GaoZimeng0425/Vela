@@ -75,16 +75,33 @@ enum TransitionPlanner {
     }
 }
 
-/// 菜单栏联动文案映射(App 侧接线在 I7)。
+// MARK: - 菜单栏联动(标题 + 状态图标;App 侧接线在 I7)
+
+/// 菜单栏联动载荷:标题文案 + SF Symbol 名(图标随会话状态切换)。
+public struct MenuBarUpdate: Sendable, Equatable {
+    public let title: String
+    public let icon: String
+
+    public init(title: String, icon: String) {
+        self.title = title
+        self.icon = icon
+    }
+}
+
 extension SessionPhase {
-    public var menuTitle: String {
+    public var menuUpdate: MenuBarUpdate {
         switch self {
-        case .idle: "Vela"
-        case .dictating(_): "Vela(听写中…)"
-        case .thinking: "Vela(思考中…)"
-        case .executing(_, let awaitingApproval): awaitingApproval ? "Vela(待放行)" : "Vela(执行中)"
-        case .speaking(_): "Vela(播报中)"
-        case .error(_): "Vela(出错)"
+        case .idle: MenuBarUpdate(title: "Vela", icon: "waveform.circle")
+        case .dictating(_): MenuBarUpdate(title: "Vela(听写中…)", icon: "waveform")
+        case .thinking: MenuBarUpdate(title: "Vela(思考中…)", icon: "sparkles")
+        case .executing(_, let awaitingApproval):
+            awaitingApproval
+                ? MenuBarUpdate(title: "Vela(待放行)", icon: "hand.raised.fill")
+                : MenuBarUpdate(title: "Vela(执行中)", icon: "gearshape")
+        case .speaking(_): MenuBarUpdate(title: "Vela(播报中)", icon: "speaker.wave.2")
+        case .error(_): MenuBarUpdate(title: "Vela(出错)", icon: "exclamationmark.triangle")
         }
     }
+
+    public var menuTitle: String { menuUpdate.title }
 }
