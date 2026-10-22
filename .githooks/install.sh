@@ -19,10 +19,11 @@ mkdir -p "$hooks" "$bin"
 cp "$src/pre-commit"       "$hooks/pre-commit"
 cp "$src/pre-merge-commit" "$hooks/pre-merge-commit"
 cp "$src/post-merge"       "$hooks/post-merge"
+cp "$src/commit-msg"       "$hooks/commit-msg"
 cp "$src/feat.sh"          "$bin/feat.sh"
 cp "$src/feat-done.sh"     "$bin/feat-done.sh"
 cp "$src/feat-gc.sh"       "$bin/feat-gc.sh"
-chmod +x "$hooks/pre-commit" "$hooks/pre-merge-commit" "$hooks/post-merge" "$bin/feat.sh" "$bin/feat-done.sh" "$bin/feat-gc.sh"
+chmod +x "$hooks/pre-commit" "$hooks/pre-merge-commit" "$hooks/post-merge" "$hooks/commit-msg" "$bin/feat.sh" "$bin/feat-done.sh" "$bin/feat-gc.sh"
 # freshness.sh 刻意不复制:副本在启动时 source 主检出源目录里的它,检查器自身永不过期。
 
 git config alias.feat      "!sh \"$bin/feat.sh\""
