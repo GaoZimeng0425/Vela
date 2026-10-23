@@ -135,7 +135,8 @@ final class AppEnvironment: ObservableObject {
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
-            selectedText: { snapshotter.focusedSelectedText() }  // 按住 Agent 热键 + 有选区 → Edit 快路径
+            selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
+            sessionStore: Self.makeLastSessionStore()  // 会话延续落盘(ADR-0014)
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         coordinator.onMissedUtterance = { [presenter, sound] in
@@ -213,5 +214,14 @@ final class AppEnvironment: ObservableObject {
 
     private func describe(_ error: Error) -> String {
         (error as? ShortcutsError)?.description ?? error.localizedDescription
+    }
+
+    /// 上次会话落盘位置:~/Library/Application Support/Vela/last-session.json。
+    /// 目录拿不到(极罕见)就返回 nil = 本次运行不落盘,延续仅内存态。
+    private static func makeLastSessionStore() -> LastSessionStore? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return LastSessionStore(url: base.appendingPathComponent("Vela/last-session.json", isDirectory: false))
     }
 }

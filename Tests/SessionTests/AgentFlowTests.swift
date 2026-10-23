@@ -90,11 +90,38 @@ struct AgentFlowTests {
     private final class FixedSensor: Sensing, @unchecked Sendable {
         private let lock = NSLock()
         private var n = 0
+        var withImage = false
         func observe() async -> Observation {
             lock.withLock { n += 1 }
-            return Observation(text: "测试屏幕")
+            return Observation(text: "测试屏幕", imageJPEG: withImage ? Data([9]) : nil)
         }
         var count: Int { lock.withLock { n } }
+    }
+
+    /// 记录每次请求的 items/system 后回一条纯文本(不执行工具,单轮收口)。
+    private final class CaptureModel: LanguageModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests: [ModelRequest] = []
+        var reply = AssistantMessage(text: "好的")
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            lock.withLock { requests.append(request) }
+            let reply = self.reply
+            return AsyncThrowingStream {
+                $0.yield(.done(reply))
+                $0.finish()
+            }
+        }
+        var items: [[ConversationItem]] { lock.withLock { requests.map(\.items) } }
+        var systems: [String] { lock.withLock { requests.map(\.system) } }
+    }
+
+    /// 可拨的时钟(时间窗测试)。
+    final class TestClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var t: TimeInterval
+        init(_ t: TimeInterval = 1_000_000) { self.t = t }
+        var now: TimeInterval { lock.withLock { t } }
+        func advance(_ d: TimeInterval) { lock.withLock { t += d } }
     }
 
     private final class PanelRecorder: StatusPresenting, @unchecked Sendable {
@@ -122,7 +149,11 @@ struct AgentFlowTests {
         maxSteps: Int = 5,
         approvalTimeout: Duration = .seconds(30),
         sensor: FixedSensor = FixedSensor(),
-        selection: String = ""
+        selection: String = "",
+        clock: TestClock = TestClock(),
+        window: TimeInterval = 1_800,
+        budget: Int = 60,
+        store: LastSessionStore? = nil
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
@@ -134,7 +165,11 @@ struct AgentFlowTests {
             gate: gate,
             maxSteps: maxSteps,
             approvalTimeout: approvalTimeout,
-            selectedText: { selection }
+            selectedText: { selection },
+            continuationWindow: window,
+            continuationBudget: budget,
+            now: { clock.now },
+            sessionStore: store
         )
         return (flow, panel)
     }
@@ -370,5 +405,159 @@ struct AgentFlowTests {
         await task.value
         #expect(tools.executed.isEmpty)
         #expect(texts(panel.phases).contains { $0.contains("已取消") })
+    }
+
+    // MARK: - 会话延续(ADR-0014)
+
+    @Test("窗口内第二场:模型上下文带上第一场的用户话与收口文本,末尾是新指令")
+    func continuationSeedsLastLog() async {
+        let model = CaptureModel()
+        let clock = TestClock()
+        let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock)
+        await flow.run(transcript: "打开备忘录")
+        clock.advance(60)
+        await flow.run(transcript: "继续")
+        let second = try! #require(model.items.last)
+        #expect(second.contains(.user("用户说:「打开备忘录」")))
+        #expect(second.contains { if case .assistant(let m) = $0 { return m.text == "好的" } else { return false } })
+        #expect(second.contains(.user("用户说:「继续」")))
+    }
+
+    @Test("窗口外(>30min):全新开,不带任何旧条目")
+    func expiredWindowStartsFresh() async {
+        let model = CaptureModel()
+        let clock = TestClock()
+        let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock)
+        await flow.run(transcript: "打开备忘录")
+        clock.advance(1_801)
+        await flow.run(transcript: "继续")
+        let second = model.items.last ?? []
+        #expect(second.count == 2)  // 只有新指令 + 本场观察,无任何旧条目
+        #expect(second.first == .user("用户说:「继续」"))
+    }
+
+    @Test("链式:连续三场都接;超预算从最旧截断且带占位行")
+    func chainedAndBudgeted() async {
+        let model = CaptureModel()
+        let clock = TestClock()
+        // 第一场单轮收口 = 4 条(user/observation/assistant? 不——纯对话无观察?
+        // AgentLoop 每步都先采观察,单轮 = user+observation+assistant = 3 条)
+        let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock, budget: 7)
+        await flow.run(transcript: "一")
+        clock.advance(10)
+        await flow.run(transcript: "二")
+        clock.advance(10)
+        await flow.run(transcript: "三")
+        let third = try! #require(model.items.last)
+        #expect(third.contains(.user("用户说:「一」")))  // 链尾仍带着第一场
+        // 第二场 3+3=6 ≤7 全带;第三场种子 6+1(新指令)=7 恰好未超;观察已被 compact 丢弃
+        #expect(third.contains(.user("用户说:「三」")))
+        // 再来一场触发截断:9 条种子 > 7 → 占位(省 3)+ suffix(6)
+        clock.advance(10)
+        await flow.run(transcript: "四")
+        let fourth = try! #require(model.items.last)
+        #expect(fourth.first == .user("〔更早 3 条已省略〕"))
+    }
+
+    @Test("放行记忆:第一场放行过的规则,延续场不再弹;窗口外新开重新弹")
+    func approvalMemoryAcrossSessions() async {
+        let tools = RecordingTools()
+        let clock = TestClock()
+        let model = CaptureModel()
+        model.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
+        // 首轮给工具调用、第二轮纯文本收口——CaptureModel 固定回复会无限循环,改用剧本:
+        // 这里直接给 1 步上限 + 工具调用:执行后步尽收口,lastLog 仍有配对
+        let (flow, panel) = Self.makeFlow(model: model, tools: tools, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1, clock: clock)
+        let first = Task { await flow.run(transcript: "回车") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel.onGateDecision?(true)
+        await first.value
+        #expect(tools.executed.count == 1)
+        // 延续场:同规则不再弹放行(awaitingApproval=true 不再出现)
+        panel.phases.removeAll()
+        clock.advance(30)
+        let second = Task { await flow.run(transcript: "再来一次") }
+        try? await Task.sleep(for: .milliseconds(150))
+        await second.value
+        #expect(tools.executed.count == 2)
+        #expect(!panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
+        // 窗口外新开:重新弹
+        panel.phases.removeAll()
+        clock.advance(1_801)
+        let third = Task { await flow.run(transcript: "新任务") }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
+        panel.onGateDecision?(true)
+        await third.value
+    }
+
+    @Test("中止(放行被拒)后的日志也配对完整,窗口内照样可接")
+    func deniedThenContinue() async {
+        let tools = RecordingTools()
+        let clock = TestClock()
+        let model = CaptureModel()
+        model.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
+        let (flow, panel) = Self.makeFlow(model: model, tools: tools, gate: ScriptedGate(alwaysConfirm: true), clock: clock)
+        let first = Task { await flow.run(transcript: "回车") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel.onGateDecision?(false)
+        await first.value
+        #expect(flow.lastLog?.items.contains { if case .toolResult = $0 { return true }; return false } ?? false)
+        clock.advance(5)
+        await flow.run(transcript: "算了,打开备忘录")
+        let second = try! #require(model.items.last)
+        #expect(second.contains(.user("用户说:「回车」")))
+        #expect(second.contains(.user("用户说:「算了,打开备忘录」")))
+    }
+
+    @Test("落盘:会话结束写入(剥离截图字节);新 flow 同 store 读回可接,放行记忆同存")
+    func persistAcrossRestart() async {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-flowtest-\(UUID().uuidString)")
+        let store = LastSessionStore(url: dir.appendingPathComponent("last-session.json"))
+        let clock = TestClock()
+        let sensor = FixedSensor()
+        sensor.withImage = true
+
+        let model1 = CaptureModel()
+        let tools1 = RecordingTools()
+        let (flow1, panel1) = Self.makeFlow(
+            model: model1, tools: tools1, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
+            sensor: sensor, clock: clock, store: store)
+        model1.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
+        let first = Task { await flow1.run(transcript: "回车") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel1.onGateDecision?(true)
+        await first.value
+
+        // 已落盘:存在、无截图字节、放行记忆在内
+        let record = try! #require(store.load())
+        #expect(record.grantedRuleIDs == ["test"])
+        #expect(!record.conversation.items.contains {
+            if case .observation(let o) = $0 { return o.imageJPEG != nil }; return false
+        })
+
+        // 重启:新 flow 同 store,窗口内接上(含放行记忆 → 不再弹)
+        let model2 = CaptureModel()
+        let tools2 = RecordingTools()
+        let (flow2, panel2) = Self.makeFlow(
+            model: model2, tools: tools2, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
+            clock: clock, store: store)
+        model2.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
+        let second = Task { await flow2.run(transcript: "继续") }
+        try? await Task.sleep(for: .milliseconds(150))
+        await second.value
+        #expect(tools2.executed.count == 1)
+        #expect(!panel2.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
+        let request = try! #require(model2.items.last)
+        #expect(request.contains(.user("用户说:「回车」")))
+    }
+
+    @Test("system prompt 含延续指引(上文可能是上一场会话)")
+    func promptMentionsContinuation() async {
+        let model = CaptureModel()
+        let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools())
+        await flow.run(transcript: "hi")
+        #expect(model.systems.first?.contains("上一场") ?? false)
     }
 }
