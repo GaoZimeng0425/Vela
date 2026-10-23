@@ -21,6 +21,7 @@ let package = Package(
         .library(name: "Tools", targets: ["Tools"]),
         .library(name: "ScreenContext", targets: ["ScreenContext"]),
         .library(name: "AgentCore", targets: ["AgentCore"]),
+        .library(name: "EventCore", targets: ["EventCore"]),
     ],
     dependencies: [
         // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
@@ -31,7 +32,7 @@ let package = Package(
             "HotkeyCenter", "AudioIn", "Transcriber", "TextInjector",
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
-            "Brain", "Tools", "ScreenContext", "AgentCore",
+            "Brain", "Tools", "ScreenContext", "AgentCore", "EventCore",
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),
@@ -51,6 +52,7 @@ let package = Package(
         .target(name: "Tools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner"]),
         .target(name: "ScreenContext"),
         .target(name: "AgentCore"),
+        .target(name: "EventCore", dependencies: ["AgentCore"]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
@@ -68,5 +70,6 @@ let package = Package(
         .testTarget(name: "ToolsTests", dependencies: ["Tools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge"]),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),
+        .testTarget(name: "EventCoreTests", dependencies: ["EventCore"]),
     ]
 )

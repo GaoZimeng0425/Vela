@@ -13,6 +13,7 @@ import Brain
 import Tools
 import ScreenContext
 import AgentCore
+import EventCore
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -41,6 +42,8 @@ final class AppEnvironment: ObservableObject {
     let permissions: PermissionCenter
     /// 会话协调器:热键 → 会话(同一时刻只有一个;新按下 = 打断旧的)
     let coordinator: SessionCoordinator
+    /// 事件总线(M1 / ADR-0015):入向事实 → 去重 → 事件日志 → 订阅分发;无人认领只记录
+    let eventHub: EventHub
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
     let agent: AgentFlow
@@ -136,9 +139,22 @@ final class AppEnvironment: ObservableObject {
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
             selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
-            sessionStore: Self.makeLastSessionStore()  // 会话延续落盘(ADR-0014)
+            sessionStore: LastSessionStore(url: Self.appSupportURL("last-session.json"))  // 会话延续落盘(ADR-0014)
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
+        // 事件地基(M1):EventHub + 事件日志。VELA_EVENT_DEMO=1 时启动数秒后注入一个
+        // demo tick(无人认领 → 只记录不唤醒),验证 events.jsonl 管道;真实事件源(M2+ 按需)。
+        let eventLog = EventLog(url: Self.appSupportURL("events.jsonl"))
+        self.eventHub = EventHub(log: eventLog)
+        if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
+            let hub = eventHub
+            Task.detached {
+                try? await Task.sleep(for: .seconds(3))
+                let event = VelaEvent(source: "demo", type: "tick", fact: .object(["hello": .string("event-foundation")]))
+                await hub.receive(event)
+                AgentFlow.dbg("VELA_EVENT_DEMO tick 已投递(无人认领,仅记录):\(event.id)")
+            }
+        }
         coordinator.onMissedUtterance = { [presenter, sound] in
             presenter.show(.error("上一个任务刚在收尾,这句没录到,请再说一次"))
             sound.playError()
@@ -216,12 +232,10 @@ final class AppEnvironment: ObservableObject {
         (error as? ShortcutsError)?.description ?? error.localizedDescription
     }
 
-    /// 上次会话落盘位置:~/Library/Application Support/Vela/last-session.json。
-    /// 目录拿不到(极罕见)就返回 nil = 本次运行不落盘,延续仅内存态。
-    private static func makeLastSessionStore() -> LastSessionStore? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return LastSessionStore(url: base.appendingPathComponent("Vela/last-session.json", isDirectory: false))
+    /// Vela 的持久化根:~/Library/Application Support/Vela/(拿不到退临时目录=尽力而为)。
+    private static func appSupportURL(_ path: String) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Vela/\(path)", isDirectory: false)
     }
 }
