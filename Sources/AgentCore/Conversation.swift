@@ -66,4 +66,19 @@ public struct Conversation: Sendable, Equatable, Codable {
         let dropped = Set(observationIndices.dropLast(keep))
         return items.indices.filter { !dropped.contains($0) }.map { items[$0] }
     }
+
+    /// 延续种子(ADR-0014):超出预算从最旧丢弃,头部留一行占位,总条数 ≤ `maxItems`。
+    public func truncatedForContinuation(maxItems: Int) -> Conversation {
+        guard items.count > maxItems else { return self }
+        let dropped = items.count - maxItems + 1  // 占位占 1 条
+        return Conversation(items: [.user("〔更早 \(dropped) 条已省略〕")] + items.suffix(maxItems - 1))
+    }
+
+    /// 剥离观察里的截图字节,文本保留(落盘不存图;延续场会重新采观察)。
+    public func strippingImages() -> Conversation {
+        Conversation(items: items.map { item in
+            guard case .observation(let obs) = item, obs.imageJPEG != nil else { return item }
+            return .observation(Observation(text: obs.text, imageJPEG: nil, capturedAt: obs.capturedAt))
+        })
+    }
 }

@@ -93,37 +93,71 @@ public struct GateDenied: Error, Sendable, Equatable {
     public init(reason: String) { self.reason = reason }
 }
 
+/// 放行记忆(ADR-0014):放行过的规则集合,隔离单位是一条**延续链**——
+/// 会话延续时由编排层把同一个实例注入新执行器,开新对话时 reset。
+/// 锁保护的引用类型:编排层(init 同步恢复)与 actor 执行器都要同步读写。
+public final class ApprovalMemory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: Set<String> = []
+
+    public init() {}
+
+    public func grant(_ ruleID: String) {
+        lock.withLock { ids.insert(ruleID) }
+    }
+
+    public func hasGranted(_ ruleID: String) -> Bool {
+        lock.withLock { ids.contains(ruleID) }
+    }
+
+    /// 新对话开链:清空(时间窗外 / 首次会话)。
+    public func reset() {
+        lock.withLock { ids.removeAll() }
+    }
+
+    /// 落盘快照与启动恢复。
+    public var snapshot: Set<String> {
+        lock.withLock { ids }
+    }
+
+    public func replaceAll(_ newIDs: Set<String>) {
+        lock.withLock { ids = newIDs }
+    }
+}
+
 /// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
-/// 一个实例 = 一个会话:同规则放行一次后本会话自动放行,新会话新建实例即重置。
+/// 默认自带新记忆 = 独立会话(ADR-0008 原语义);编排层注入共享记忆即跨场延续(ADR-0014)。
 public actor GatedExecutor: ToolExecuting {
     public nonisolated let specs: [ToolSpec]
     private let inner: any ToolExecuting
     private let gate: any GateKeeping
     private let approver: any Approving
     private let frontmostBundleID: @Sendable () async -> String?
-    private var grantedRuleIDs: Set<String> = []
+    private let memory: ApprovalMemory
 
     public init(
         inner: any ToolExecuting,
         gate: any GateKeeping,
         approver: any Approving,
-        frontmostBundleID: @escaping @Sendable () async -> String?
+        frontmostBundleID: @escaping @Sendable () async -> String?,
+        memory: ApprovalMemory = ApprovalMemory()
     ) {
         self.specs = inner.specs
         self.inner = inner
         self.gate = gate
         self.approver = approver
         self.frontmostBundleID = frontmostBundleID
+        self.memory = memory
     }
 
     public func execute(_ call: ToolCall) async throws -> ToolResult {
         let verdict = gate.verdict(for: call, frontmostBundleID: await frontmostBundleID())
         if case .reject(let reason) = verdict { return .failure(reason) }
-        if case .confirm(let ruleID, let reason) = verdict, !grantedRuleIDs.contains(ruleID) {
+        if case .confirm(let ruleID, let reason) = verdict, !memory.hasGranted(ruleID) {
             let approved = await approver.approve(reason: reason)
             try Task.checkCancellation()
             guard approved else { throw GateDenied(reason: reason) }
-            grantedRuleIDs.insert(ruleID)
+            memory.grant(ruleID)
         }
         return try await inner.execute(call)
     }

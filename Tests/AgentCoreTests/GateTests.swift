@@ -214,4 +214,38 @@ struct GatedExecutorTests {
         _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver) { nil }.execute(call)
         #expect(approver.reasons.count == 2)
     }
+
+    // MARK: - 放行记忆跨场延续(ADR-0014:隔离单位从「一场会话」改为「一条延续链」)
+
+    @Test("共享记忆:延续链上的新执行器不再重复问已放行过的规则")
+    func sharedMemoryCarriesAcrossExecutors() async throws {
+        let approver = ScriptedApprover(true)
+        let inner = Inner()
+        let memory = ApprovalMemory()
+        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
+        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
+        #expect(inner.count == 2)
+        #expect(approver.reasons == ["测试拦截"])  // 只问了一次
+    }
+
+    @Test("reset:新对话清链后重新问")
+    func resetMakesItAskAgain() async throws {
+        let approver = ScriptedApprover(true)
+        let inner = Inner()
+        let memory = ApprovalMemory()
+        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
+        memory.reset()
+        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
+        #expect(approver.reasons.count == 2)
+    }
+
+    @Test("快照与恢复:落盘读回后记忆仍在(重启延续)")
+    func snapshotRestoreRoundTrip() async throws {
+        let memory = ApprovalMemory()
+        memory.grant("terminal-enter")
+        let snapshot = memory.snapshot
+        let restored = ApprovalMemory()
+        restored.replaceAll(snapshot)
+        #expect(restored.snapshot == ["terminal-enter"])
+    }
 }
