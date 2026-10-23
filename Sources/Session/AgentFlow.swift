@@ -285,8 +285,9 @@ public final class AgentFlow: SessionMode {
 - 全部完成或无需工具时,直接用一句中文收口总结(不调用工具)。能一步完成就不要拆成多步。
 """
 
-    /// nonisolated:落盘等后台路径也要打点(FileHandle.stderr 写是线程安全的)
-    nonisolated static func dbg(_ message: String) {
+    /// nonisolated:落盘等后台路径也要打点(FileHandle.stderr 写是线程安全的)。
+    /// public:组装层同款调试打点复用这一份(别再造 dbg 副本)。
+    public nonisolated static func dbg(_ message: String) {
         if ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" {
             FileHandle.standardError.write("[vela-agent] \(message)\n".data(using: .utf8)!)
         }

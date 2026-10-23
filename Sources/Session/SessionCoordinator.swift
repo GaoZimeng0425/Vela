@@ -16,6 +16,15 @@ public final class SessionCoordinator {
         let handsFree: Bool
         let release: ReleaseSignal
         let task: Task<Void, Never>
+        /// 会话从哪来(观测/事件日志用;仲裁不分流——语音永远最高优先级)
+        let origin: SessionOrigin
+    }
+
+    /// 会话入口来源(M1 / ADR-0015.4:热键与事件在会话层统一,各自标记)
+    public enum SessionOrigin: Sendable, Equatable {
+        case hotkey
+        case manual   // VELA_AGENT_DEMO 调试入口
+        case event    // EventHub 认领的事件
     }
 
     private let dictation: any SessionMode
@@ -32,7 +41,7 @@ public final class SessionCoordinator {
     }
 
     public func press(_ kind: SessionKind) {
-        begin(kind, handsFree: false) { mode, release in await mode.run(until: release) }
+        begin(kind, handsFree: false, origin: .hotkey) { mode, release in await mode.run(until: release) }
     }
 
     public func release(_ kind: SessionKind) {
@@ -45,7 +54,7 @@ public final class SessionCoordinator {
         if let active, active.handsFree, !active.release.isFired {
             active.release.fire()
         } else {
-            begin(.agent, handsFree: true) { mode, release in await mode.run(until: release) }
+            begin(.agent, handsFree: true, origin: .hotkey) { mode, release in await mode.run(until: release) }
         }
     }
 
@@ -56,7 +65,13 @@ public final class SessionCoordinator {
 
     /// 跳过收音直接跑一段 Agent 流程(VELA_AGENT_DEMO 调试入口)。
     public func runAgent(_ body: @escaping @MainActor () async -> Void) {
-        begin(.agent, handsFree: false) { _, _ in await body() }
+        begin(.agent, handsFree: false, origin: .manual) { _, _ in await body() }
+    }
+
+    /// 事件会话入口(M1 / ADR-0015.4 会话层统一):EventHub 认领的事件由此起会话。
+    /// 与热键入口同一仲裁:语音按下即打断本会话(begin 的既有抢占),语音永远最高优先级。
+    public func runEventAgent(_ body: @escaping @MainActor () async -> Void) {
+        begin(.agent, handsFree: false, origin: .event) { _, _ in await body() }
     }
 
     /// 等当前会话结束(测试/退出前收尾用)。
@@ -71,6 +86,7 @@ public final class SessionCoordinator {
     private func begin(
         _ kind: SessionKind,
         handsFree: Bool,
+        origin: SessionOrigin,
         body: @escaping @MainActor (any SessionMode, ReleaseSignal) async -> Void
     ) {
         let previous = active?.task
@@ -90,7 +106,7 @@ public final class SessionCoordinator {
             guard !Task.isCancelled else { return }  // 排队期间又被抢占:永不开始
             await body(mode, release)
         }
-        active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task)
+        active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)
     }
 
     private func finished(_ id: UUID) {

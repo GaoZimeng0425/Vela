@@ -206,3 +206,47 @@ struct SessionCoordinatorTests {
     }
 
 }
+
+// MARK: - 事件会话入口(M1 / ADR-0015.4 会话层统一)
+
+extension SessionCoordinatorTests {
+    @Test("事件会话:可独立起跑;语音按下即被打断")
+    func eventSessionInterruptedByVoice() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.runEventAgent {
+            log.add("event:started")
+            // 挂住模拟长任务,直到被取消
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            log.add("event:cancelled")
+        }
+        await settle { log.entries.contains("event:started") }
+        #expect(log.entries.contains("event:started"))
+
+        coordinator.press(.agent)  // 语音按下:事件会话必须让位
+        await settle { log.entries.contains("agent:start") }
+        #expect(log.entries.contains("event:cancelled"))  // 被打断且收尾
+        #expect(log.entries.contains("agent:start"))      // 语音会话接管
+
+        coordinator.release(.agent)
+        await coordinator.waitForIdle()
+    }
+
+    @Test("事件会话进行中再来的事件:同样排队等收尾(单会话仲裁不变)")
+    func eventSessionQueuesBehindActive() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.runEventAgent {
+            log.add("event:one")
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            log.add("event:one:cancelled")
+        }
+        await settle { log.entries.contains("event:one") }
+        coordinator.runEventAgent { log.add("event:two") }  // 前一个被打断
+        await coordinator.waitForIdle()
+        #expect(log.entries.contains("event:one:cancelled"))
+        #expect(log.entries.contains("event:two"))
+    }
+}
