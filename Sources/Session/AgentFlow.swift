@@ -72,7 +72,7 @@ public final class AgentFlow: SessionMode {
         self.selectedText = selectedText
         self.maxSteps = maxSteps
         self.continuationWindow = continuationWindow
-        self.continuationBudget = continuationBudget
+        self.continuationBudget = max(1, continuationBudget)  // suffix 防负;与 maxSteps 同款下界
         self.now = now
         self.sessionStore = sessionStore
         // 重启恢复:窗口内仍可延续(含放行记忆;ADR-0014)
