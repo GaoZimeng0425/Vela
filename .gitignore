@@ -5,3 +5,16 @@
 
 # feature worktrees (git feat)
 .worktree/
+
+# Ruflo local secrets and runtime data
+.env
+.env.local
+.env.*.local
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/
+
+# Ruflo runtime databases at repo root / swarm state / Claude Code local overrides
+ruvector.db
+.swarm/
+.claude/settings.local.json
