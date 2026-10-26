@@ -27,9 +27,20 @@ struct SpeechAnalyzerEngineEndTests {
     func zeroInputEndsPromptly() async throws {
         guard let (transcriber, _) = try await begin([]) else { return }
         let final = Box<String>()
-        Task { await final.set(try await transcriber.endAndFinalize()) }
+        Task { await final.set(try await transcriber.endAndFinalize().text) }
         #expect(await waitFor(timeout: 3) { await final.value != nil })
         #expect(await final.value == "")
+    }
+
+    @Test("真引擎终稿带片段:片段按时间序、起止有序、拼起来即终稿文本(ADR-0019 第 6 条)")
+    func finalCarriesOrderedSegments() async throws {
+        let speech = (0..<24_000).map { Float(sin(Double($0) * 0.08)) * 0.3 }
+        guard let (transcriber, _) = try await begin(speech) else { return }
+        let final = try await transcriber.endAndFinalize()
+        let segments = try #require(final.segments)
+        #expect(segments.map(\.text).joined() == final.text)
+        #expect(segments.allSatisfy { $0.start.isFinite && $0.end.isFinite && $0.start <= $0.end })
+        #expect(zip(segments, segments.dropFirst()).allSatisfy { $0.start <= $1.start })
     }
 
     @Test("零输入会话直接收尾:不等 results 排空(那条序列永不结束,等只会白耗上限)")
@@ -77,7 +88,7 @@ struct DictationModuleTests {
     func zeroInputEndsPromptly() async throws {
         guard let (transcriber, _) = try await begin([]) else { return }
         let final = Box<String>()
-        Task { await final.set(try await transcriber.endAndFinalize()) }
+        Task { await final.set(try await transcriber.endAndFinalize().text) }
         #expect(await waitFor(timeout: 3) { await final.value != nil })
         #expect(await final.value == "")
     }

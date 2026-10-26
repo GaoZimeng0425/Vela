@@ -11,7 +11,7 @@ import Foundation
 /// 2. 交互终端(TTY):麦克风实时说一句,回车结束;
 /// 3. 非交互且无 wav:运行时合成 1s PCM(仅验证管道接线与延迟,文本预期为空)。
 ///
-/// 输出:每个部分结果的到达延迟(首个即首字延迟)、终稿延迟、终稿文本、degraded 标记。
+/// 输出:每个部分结果的到达延迟(首个即首字延迟)、终稿延迟、终稿文本与片段时间、degraded 标记。
 public enum ASRSelftest {
     public static func run(wavPath: String? = nil) async {
         let path = wavPath ?? ProcessInfo.processInfo.environment["ASR_SELFTEST_WAV"]
@@ -54,7 +54,8 @@ public enum ASRSelftest {
             }
 
             let finalBeginAt = clock.now
-            let finalText = try await transcriber.endAndFinalize()
+            let final = try await transcriber.endAndFinalize()
+            let finalText = final.text
             let finalMs = elapsedMs(since: finalBeginAt)
             await consumer.value
 
@@ -62,6 +63,9 @@ public enum ASRSelftest {
             print("[asr-selftest] 首字延迟: \(first)ms(目标 ≤300ms;合成/无语音输入为 n/a)")
             print("[asr-selftest] 终稿延迟: \(String(format: "%.0f", finalMs))ms(目标 ≤1000ms)")
             print("[asr-selftest] 终稿: \"\(finalText)\"")
+            for segment in final.segments ?? [] {
+                print("[asr-selftest]   片段 \(String(format: "%.2f–%.2fs", segment.start, segment.end)): \(segment.text)")
+            }
             if let last = await transcriber.lastFinal {
                 print("[asr-selftest] degraded=\(last.degraded)(true = 引擎定稿失败,终稿回落未定稿文本)")
             }

@@ -84,7 +84,7 @@ public final class DictationFlow: SessionMode {
         // endAndFinalize 返回前会终止部分结果流 → 消费循环自然结束 → join 即可。
         let final: String
         do {
-            final = try await transcriber.endAndFinalize()
+            final = try await transcriber.endAndFinalize().text
         } catch {
             Self.dbg("finish 抛错: \(error)")
             await stopPartials()

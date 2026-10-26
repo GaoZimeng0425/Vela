@@ -12,13 +12,15 @@ actor FakeRealtimeEngine: RealtimeTranscribingEngine {
     let tail: String
     let samples: [Float]
     let finalization: SystemFinalization
+    let segments: [TranscriptSegment]
     private(set) var beginCount = 0
     private(set) var endCount = 0
     private var continuation: AsyncStream<PartialTranscript>.Continuation?
     private var emitTask: Task<Void, Never>?
 
     init(script: [String], tail: String? = nil, samples: [Float]? = nil,
-         finalization: SystemFinalization = .finalized) {
+         finalization: SystemFinalization = .finalized, segments: [TranscriptSegment] = []) {
+        self.segments = segments
         self.script = script
         self.tail = tail ?? script.last ?? ""
         self.samples = samples ?? (script.isEmpty ? [] : [Float](repeating: 0.01, count: 1_600))
@@ -50,7 +52,7 @@ actor FakeRealtimeEngine: RealtimeTranscribingEngine {
         emitTask?.cancel()
         continuation?.finish() // 契约:endSession 保证 begin 流终止(缓冲值先排空再终止)
         continuation = nil
-        return RealtimeSessionResult(tail: tail, samples: samples, finalization: finalization)
+        return RealtimeSessionResult(tail: tail, segments: segments, samples: samples, finalization: finalization)
     }
 }
 
@@ -82,16 +84,28 @@ struct SystemFinalDraftTests {
     func finalized() async throws {
         let outcome = try await SystemFinalDraft().finalize(
             recording: RecordingSession(samples: [0.01], sampleRate: 16_000),
-            realtimeTail: "打开备忘录", systemFinalization: .finalized)
-        #expect(outcome == FinalTranscript(text: "打开备忘录", degraded: false))
+            realtimeTail: "打开备忘录", realtimeSegments: [], systemFinalization: .finalized)
+        #expect(outcome == FinalTranscript(text: "打开备忘录", degraded: false, segments: []))
     }
 
     @Test("引擎定稿失败:终稿回落未定稿文本,如实标降级")
     func engineDegraded() async throws {
         let outcome = try await SystemFinalDraft().finalize(
             recording: RecordingSession(samples: [0.01], sampleRate: 16_000),
-            realtimeTail: "打开备未", systemFinalization: .degraded)
-        #expect(outcome == FinalTranscript(text: "打开备未", degraded: true))
+            realtimeTail: "打开备未", realtimeSegments: [], systemFinalization: .degraded)
+        #expect(outcome == FinalTranscript(text: "打开备未", degraded: true, segments: []))
+    }
+
+    @Test("片段时间原样带进终稿(ADR-0019 第 6 条)")
+    func segmentsPassThrough() async throws {
+        let segments = [
+            TranscriptSegment(text: "把这个", start: 0.2, end: 0.9),
+            TranscriptSegment(text: "删掉", start: 1.4, end: 1.8),
+        ]
+        let outcome = try await SystemFinalDraft().finalize(
+            recording: RecordingSession(samples: [0.01], sampleRate: 16_000),
+            realtimeTail: "把这个删掉", realtimeSegments: segments, systemFinalization: .finalized)
+        #expect(outcome.segments == segments)
     }
 }
 
@@ -116,7 +130,7 @@ struct PrewarmTests {
         let collector = PartialCollector()
         let consumer = Task { for await p in stream { await collector.add(p) } }
         #expect(await waitFor { await collector.texts.count >= 2 })
-        let final = try await t.endAndFinalize()
+        let final = try await t.endAndFinalize().text
         await consumer.value
         #expect(final == "打开备忘录")
     }
@@ -139,7 +153,7 @@ struct HybridTranscriberTests {
         let consumer = Task { for await p in stream { await collector.add(p) } }
 
         #expect(await waitFor { await collector.texts.count >= 3 })
-        let final = try await t.endAndFinalize()
+        let final = try await t.endAndFinalize().text
         await consumer.value
 
         #expect(final == "打开备忘录。")
@@ -178,7 +192,7 @@ struct HybridTranscriberTests {
         consumer.cancel()
         await consumer.value
 
-        let final = try await t.endAndFinalize()
+        let final = try await t.endAndFinalize().text
         #expect(final == "第三句") // 直通终稿 = 实时末值(引擎定稿成功,不降级)
         #expect(await t.lastFinal?.degraded == false)
     }
@@ -193,12 +207,36 @@ struct HybridTranscriberTests {
         })
         let stream = try await t.begin()
 
-        let final = try await t.endAndFinalize()
+        let final = try await t.endAndFinalize().text
         #expect(final == "")
         #expect(await finalizerCalls.count == 0)
-        #expect(await t.lastFinal == FinalTranscript(text: "", degraded: false))
+        #expect(await t.lastFinal == FinalTranscript(text: "", degraded: false, segments: []))
 
         for await _ in stream {}
+    }
+
+    // 片段时间(ADR-0019 第 6 条):引擎片段经直通终稿到达 endAndFinalize 返回值
+    @Test func segmentsFlowFromEngineToFinal() async throws {
+        let segments = [
+            TranscriptSegment(text: "把这个", start: 0.2, end: 0.9),
+            TranscriptSegment(text: "删掉", start: 1.4, end: 1.8),
+        ]
+        let engine = FakeRealtimeEngine(script: ["把这个"], tail: "把这个删掉", segments: segments)
+        let t = HybridTranscriber(engine: engine, finalizer: SystemFinalDraft())
+        let stream = try await t.begin()
+
+        let final = try await t.endAndFinalize()
+        #expect(final == FinalTranscript(text: "把这个删掉", degraded: false, segments: segments))
+        #expect(await t.lastFinal == final)
+
+        for await _ in stream {}
+    }
+
+    // 未 begin 就 end:空终稿,片段为空(不是 nil——空会话的时间信息是「无片段」而非「不提供」)
+    @Test func endWithoutBeginGivesEmptySegments() async throws {
+        let t = HybridTranscriber(engine: FakeRealtimeEngine(script: []), finalizer: SystemFinalDraft())
+        #expect(try await t.endAndFinalize() == .empty)
+        #expect(FinalTranscript.empty.segments == [])
     }
 
     // 降级标记:引擎定稿失败 → 直通终稿如实标降级(工单 03:回落未定稿文本)
@@ -207,7 +245,7 @@ struct HybridTranscriberTests {
                                         finalization: .degraded)
         let t = HybridTranscriber(engine: engine, finalizer: SystemFinalDraft())
         _ = try await t.begin()
-        let final = try await t.endAndFinalize()
+        let final = try await t.endAndFinalize().text
         #expect(final == "重构一下 SwiftUI 视图")
         let last = await t.lastFinal
         #expect(last?.text == "重构一下 SwiftUI 视图")
@@ -256,7 +294,7 @@ struct HybridTranscriberTests {
     // 未 begin 直接 end:按空会话处理,不抛错
     @Test func endWithoutBeginReturnsEmpty() async throws {
         let t = HybridTranscriber(engine: FakeRealtimeEngine(script: []), finalizer: SystemFinalDraft())
-        let final = try await t.endAndFinalize()
+        let final = try await t.endAndFinalize().text
         #expect(final == "")
     }
 
@@ -266,11 +304,11 @@ struct HybridTranscriberTests {
         let t = HybridTranscriber(engine: engine, finalizer: SystemFinalDraft())
 
         _ = try await t.begin()
-        let first = try await t.endAndFinalize()
+        let first = try await t.endAndFinalize().text
         #expect(first == "一")
 
         _ = try await t.begin() // 不抛 sessionAlreadyActive
-        let second = try await t.endAndFinalize()
+        let second = try await t.endAndFinalize().text
         #expect(second == "一")
         #expect(await engine.beginCount == 2)
         #expect(await engine.endCount == 2)
