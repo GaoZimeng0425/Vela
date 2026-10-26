@@ -33,6 +33,11 @@ struct PointingTests {
         let nodes: [String: (info: PointNodeInfo, parent: String?)]
         private(set) var reads: [String] = []
         init(_ nodes: [String: (info: PointNodeInfo, parent: String?)]) { self.nodes = nodes }
+        private(set) var roleReads = 0
+        /// 读满这么多次后让 shouldStop 生效(模拟慢应用耗尽预算)
+        var budget = Int.max
+        var exhausted: Bool { roleReads + reads.count >= budget }
+        func role(_ node: String) -> String? { roleReads += 1; return nodes[node]?.info.role }
         func info(_ node: String) -> PointNodeInfo? { reads.append(node); return nodes[node]?.info }
         func parent(_ node: String) -> String? { nodes[node]?.parent }
     }
@@ -82,6 +87,33 @@ struct PointingTests {
         ])
         #expect(PointResolver.control(from: "link", reader: tree)?.node == "link")
         #expect(tree.reads == ["link"])
+    }
+
+    @Test("隐私:落在富文本编辑器深处的文字上 → 指的是该输入框,绝不读出里面打的字")
+    func textInsideEditorResolvesToEditor() {
+        let tree = FakeTree([
+            "draft": (node("AXStaticText", "我正在写的草稿"), "g1"),
+            "g1": (node("AXGroup"), "g2"),
+            "g2": (node("AXGroup"), "g3"),
+            "g3": (node("AXGroup"), "editor"),
+            "editor": (node("AXTextArea", "消息"), "window"),
+            "window": (node("AXWindow"), nil),
+        ])
+        let hit = PointResolver.control(from: "draft", reader: tree)
+        #expect(hit?.node == "editor")
+        #expect(hit?.info.label == "消息")
+        #expect(!tree.reads.contains("draft"))  // 草稿节点的文字一次都没读
+    }
+
+    @Test("超预算:向上找的途中耗尽 → 无结果")
+    func budgetExhaustedMidClimb() {
+        let tree = FakeTree([
+            "text": (node("AXStaticText", "x"), "g1"),
+            "g1": (node("AXGroup"), "g2"),
+            "g2": (node("AXGroup"), nil),
+        ])
+        tree.budget = 2
+        #expect(PointResolver.control(from: "text", reader: tree, shouldStop: { tree.exhausted }) == nil)
     }
 
     @Test("落在窗口/应用本体上:无结果(交给坐标兜底)")

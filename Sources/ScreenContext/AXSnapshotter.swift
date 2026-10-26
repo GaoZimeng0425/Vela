@@ -134,10 +134,14 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         let expired = { ContinuousClock.now > deadline }
         guard let pid = LivePointHitTest.topmostForeignPID(at: point), !expired(),
               let hit = LivePointHitTest.element(at: point, pid: pid),
-              let (element, info) = PointResolver.control(from: hit, reader: LivePointReader(), shouldStop: expired)
+              let (element, info) = PointResolver.control(
+                  from: hit, reader: LivePointReader(expired: expired), shouldStop: expired)
         else { return nil }
         let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
-        return lock.withLock {
+        // 快照遍历期间持锁(最长墙钟预算):等锁也计入指点预算,等不到按无结果处理
+        guard lock.lock(before: Date().addingTimeInterval(Self.seconds(until: deadline))) else { return nil }
+        defer { lock.unlock() }
+        do {
             guard generation == pointingGeneration else { return nil }
             let ref = refs.pin(element)
             let entry = PinnedEntry(
@@ -150,6 +154,11 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             table[ref] = entry.handle  // 立即可用,不等下一次快照
             return PointedElement(ref: ref, role: info.role, label: info.label, appName: appName)
         }
+    }
+
+    private static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+        let left = ContinuousClock.now.duration(to: deadline)
+        return max(0, Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18)
     }
 
     /// 会话结束:解除全部钉住、作废排队中的查找(ADR-0019:指点只活在会话期内)。

@@ -113,15 +113,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
             let env = AppEnvironment.shared
             let snapshotter = env.snapshotter
-            let generation = snapshotter.currentPointingGeneration
-            let pointed = await Task.detached {  // AX hit-test 是同步 IPC:不上主线程
-                points.map { point in
-                    PointingInput(tool: .pin, point: point,
-                                  target: snapshotter.resolvePoint(point, generation: generation))
+            // 在新会话里查找并钉住:旧会话收尾时的解钉不会误伤本场的指点
+            env.coordinator.runAgent {
+                let generation = snapshotter.currentPointingGeneration
+                let pointed = await Task.detached {  // AX hit-test 是同步 IPC:不上主线程
+                    points.map { point in
+                        PointingInput(tool: .pin, point: point,
+                                      target: snapshotter.resolvePoint(point, generation: generation))
+                    }
+                }.value
+                for input in pointed {
+                    AgentFlow.dbg("demo 指点 \(input.point) → \(input.target.map { "[\($0.ref)] \($0.role)「\($0.label)」@\($0.appName)" } ?? "没认出")")
                 }
-            }.value
-            for input in pointed { AgentFlow.dbg("demo 指点 \(input.point) → \(input.target.map { "[\($0.ref)] \($0.role)「\($0.label)」@\($0.appName)" } ?? "没认出")") }
-            env.coordinator.runAgent { await env.agent.run(transcript: transcript, pointed: pointed) }
+                await env.agent.run(transcript: transcript, pointed: pointed)
+            }
         }
     }
 

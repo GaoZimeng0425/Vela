@@ -67,7 +67,7 @@ public struct ScreenSensor: Sensing {
         let marker = e.focused ? "* " : ""
         let value = e.value.isEmpty ? "" : "=「\(clean(String(e.value.prefix(80))))」"
         // 不写坐标(ADR-0019 第 5 条):有 ref 就用 ref;坐标只在没有合适元素时经 look 拿
-        return "\(marker)[\(e.ref)] \(AXSnapshot.Element.shortRole(e.role))「\(clean(e.label))」\(value)"
+        return "\(marker)[\(e.ref)] \(clean(AXSnapshot.Element.shortRole(e.role)))「\(clean(e.label))」\(value)"
     }
 
     /// 屏幕内容清洗:换行折成空格,「」换成『』(无法闭合我们的引号)。

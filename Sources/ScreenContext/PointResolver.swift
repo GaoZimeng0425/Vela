@@ -66,6 +66,8 @@ enum PointLabel {
 /// 指点用的 AX 树读取抽象:只读升级判定要的信息,不做整窗遍历。
 public protocol PointTreeReading {
     associatedtype Node
+    /// 只读角色(一次 IPC;向上找输入框用,不读任何文字)
+    func role(_ node: Node) -> String?
     func info(_ node: Node) -> PointNodeInfo?
     func parent(_ node: Node) -> Node?
 }
@@ -75,6 +77,8 @@ enum PointResolver {
     static let partRoles: Set<String> = ["AXStaticText", "AXImage", "AXGroup", "AXUnknown"]
     static let controlRoles: Set<String> = SnapshotBuilder.interactiveRoles.union(["AXCell", "AXRow"])
     static let maxClimb = 2
+    /// 向上找输入框的深度:网页富文本编辑器的文字节点可在输入框下好几层
+    static let inputSearchDepth = 6
     /// 命中这些等于没指到具体元素
     static let containerRoles: Set<String> = ["AXWindow", "AXApplication"]
 
@@ -82,12 +86,25 @@ enum PointResolver {
         controlRoles.contains(info.role) || info.pressable
     }
 
-    /// 命中节点 → 控件:命中的是部件则向上最多两级找控件,找不到留在命中点;
+    /// 命中节点 → 控件:命中的是部件则先看它是否在输入框里(是 → 指的就是该输入框,
+    /// 按输入框规则读标签,绝不读出里面打的字);否则向上最多两级找控件,找不到留在命中点。
     /// 命中窗口/应用本体或超预算 → nil(由调用方按坐标兜底)。
     static func control<R: PointTreeReading>(
         from hit: R.Node, reader: R, shouldStop: () -> Bool = { false }
     ) -> (node: R.Node, info: PointNodeInfo)? {
-        guard !shouldStop(), let hitInfo = reader.info(hit), !containerRoles.contains(hitInfo.role) else { return nil }
+        guard !shouldStop(), let hitRole = reader.role(hit), !containerRoles.contains(hitRole) else { return nil }
+        if partRoles.contains(hitRole) {
+            switch enclosingTextInput(of: hit, reader: reader, shouldStop: shouldStop) {
+            case .outOfBudget:
+                return nil
+            case .found(let input):
+                guard !shouldStop(), let info = reader.info(input) else { return nil }
+                return (input, info)
+            case .notInInput:
+                break
+            }
+        }
+        guard !shouldStop(), let hitInfo = reader.info(hit) else { return nil }
         guard partRoles.contains(hitInfo.role), !isControl(hitInfo) else { return (hit, hitInfo) }
         var node = hit
         for _ in 0..<maxClimb {
@@ -96,7 +113,27 @@ enum PointResolver {
             if isControl(info) { return (up, info) }
             node = up
         }
-        return (hit, hitInfo)
+        return shouldStop() ? nil : (hit, hitInfo)
+    }
+
+    private enum InputSearch<Node> {
+        case found(Node)
+        case notInInput
+        case outOfBudget
+    }
+
+    /// 向上找包住它的输入框(只读角色,不读任何文字)。
+    private static func enclosingTextInput<R: PointTreeReading>(
+        of node: R.Node, reader: R, shouldStop: () -> Bool
+    ) -> InputSearch<R.Node> {
+        var current = node
+        for _ in 0..<inputSearchDepth {
+            guard !shouldStop() else { return .outOfBudget }
+            guard let up = reader.parent(current), let role = reader.role(up), !containerRoles.contains(role) else { break }
+            if SnapshotBuilder.textInputRoles.contains(role) { return .found(up) }
+            current = up
+        }
+        return .notInInput
     }
 }
 
@@ -112,7 +149,9 @@ enum LivePointHitTest {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
         for window in windows {  // 前到后
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
+            // 只认普通窗口层(0):菜单栏、Dock、录屏边框/光标高亮这类悬浮覆盖层不挡指点(它们走坐标兜底)
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
@@ -131,15 +170,28 @@ enum LivePointHitTest {
     }
 }
 
-/// AX 读取:只读标签所需属性(隐私规则见 `PointNodeInfo.labelAttributes`),每个元素都设短超时。
+/// AX 读取:只读标签所需属性(隐私规则见 `PointNodeInfo.labelAttributes`),每个元素都设短超时;
+/// 每次 IPC 前查预算(卡死的应用每次 IPC 最多拖 0.1s,预算到即停)。
 struct LivePointReader: PointTreeReading {
-    func info(_ node: AXUIElement) -> PointNodeInfo? {
+    let expired: () -> Bool
+
+    func role(_ node: AXUIElement) -> String? {
+        guard !expired() else { return nil }
         AXUIElementSetMessagingTimeout(node, LivePointHitTest.messagingTimeout)
         let role = AXSnapshotter.copyString(node, kAXRoleAttribute)
-        guard !role.isEmpty else { return nil }
-        let label = PointLabel.first(of: PointNodeInfo.labelAttributes(forRole: role).map { Self.string(node, $0) })
+        return role.isEmpty ? nil : role
+    }
+
+    func info(_ node: AXUIElement) -> PointNodeInfo? {
+        guard let role = role(node) else { return nil }
+        var texts: [String] = []
+        for attribute in PointNodeInfo.labelAttributes(forRole: role) {
+            guard !expired() else { return nil }
+            texts.append(Self.string(node, attribute))
+        }
+        let label = PointLabel.first(of: texts)
         var pressable = false
-        if PointResolver.partRoles.contains(role) {
+        if PointResolver.partRoles.contains(role), !expired() {
             var names: CFArray?
             pressable = AXUIElementCopyActionNames(node, &names) == .success
                 && ((names as? [String])?.contains(kAXPressAction as String) ?? false)
@@ -148,7 +200,9 @@ struct LivePointReader: PointTreeReading {
     }
 
     func parent(_ node: AXUIElement) -> AXUIElement? {
-        AXSnapshotter.copyElement(node, kAXParentAttribute)
+        guard !expired() else { return nil }
+        AXUIElementSetMessagingTimeout(node, LivePointHitTest.messagingTimeout)
+        return AXSnapshotter.copyElement(node, kAXParentAttribute)
     }
 
     /// 字符串或数字(滑块/复选框的值是数字)
