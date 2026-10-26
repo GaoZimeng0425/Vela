@@ -102,14 +102,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// `VELA_AGENT_DEMO=1`(可配 `VELA_AGENT_TRANSCRIPT`):跳过收音直接跑一遍
     /// 大脑→工具全管道,真机 E2E 验证用(不需要麦克风)。
+    /// `VELA_AGENT_POINTS="x,y;x,y"`:注入假指点(图钉,屏幕点),验证模型是否直接 `click(ref:)`(ADR-0019 P1)。
     @MainActor
     private func runAgentDemoIfRequested() {
-        guard ProcessInfo.processInfo.environment["VELA_AGENT_DEMO"] == "1" else { return }
-        let transcript = ProcessInfo.processInfo.environment["VELA_AGENT_TRANSCRIPT"] ?? "打开微信"
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["VELA_AGENT_DEMO"] == "1" else { return }
+        let transcript = environment["VELA_AGENT_TRANSCRIPT"] ?? "打开微信"
+        let points = Self.parsePoints(environment["VELA_AGENT_POINTS"] ?? "")
         Task {
             try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
             let env = AppEnvironment.shared
-            env.coordinator.runAgent { await env.agent.run(transcript: transcript) }
+            let snapshotter = env.snapshotter
+            let generation = snapshotter.currentPointingGeneration
+            let pointed = await Task.detached {  // AX hit-test 是同步 IPC:不上主线程
+                points.map { point in
+                    PointingInput(tool: .pin, point: point,
+                                  target: snapshotter.resolvePoint(point, generation: generation))
+                }
+            }.value
+            for input in pointed { AgentFlow.dbg("demo 指点 \(input.point) → \(input.target.map { "[\($0.ref)] \($0.role)「\($0.label)」@\($0.appName)" } ?? "没认出")") }
+            env.coordinator.runAgent { await env.agent.run(transcript: transcript, pointed: pointed) }
+        }
+    }
+
+    /// "x,y;x,y" → 屏幕点;格式不对的项跳过。
+    static func parsePoints(_ raw: String) -> [CGPoint] {
+        raw.split(separator: ";").compactMap { pair in
+            let parts = pair.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            return parts.count == 2 ? CGPoint(x: parts[0], y: parts[1]) : nil
         }
     }
 

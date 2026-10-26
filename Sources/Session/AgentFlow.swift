@@ -31,6 +31,8 @@ public final class AgentFlow: SessionMode {
     private let continuationBudget: Int
     private let now: @Sendable () -> TimeInterval
     private let sessionStore: LastSessionStore?
+    /// 会话结束时解除指点钉住的元素(ADR-0019;组装层接 AXSnapshotter.releasePointing)
+    private let releasePointing: @Sendable () -> Void
     /// 延续链的放行记忆(ADR-0008 修订:隔离单位 = 一条延续链,不是一场会话)
     private let approvalMemory = ApprovalMemory()
     /// 上次会话结束时刻(时间窗计时基准;从落盘记录恢复)
@@ -57,7 +59,8 @@ public final class AgentFlow: SessionMode {
         continuationWindow: TimeInterval = 1_800,
         continuationBudget: Int = 60,
         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
-        sessionStore: LastSessionStore? = nil
+        sessionStore: LastSessionStore? = nil,
+        releasePointing: @escaping @Sendable () -> Void = {}
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -75,6 +78,7 @@ public final class AgentFlow: SessionMode {
         self.continuationBudget = max(1, continuationBudget)  // suffix 防负;与 maxSteps 同款下界
         self.now = now
         self.sessionStore = sessionStore
+        self.releasePointing = releasePointing
         // 重启恢复:窗口内仍可延续(含放行记忆;ADR-0014)
         if let record = sessionStore?.load() {
             lastLog = record.conversation
@@ -87,6 +91,7 @@ public final class AgentFlow: SessionMode {
 
     /// 按下开收音 → 松键出终稿 → 循环 → 播报。被抢占/打断:关麦、停循环、停播报。
     public func run(until release: ReleaseSignal) async {
+        defer { releasePointing() }  // 收音期就被打断/出错也必卸指点(ADR-0019 不变量;重复解除无害)
         status.show(.dictating(partial: ""))   // 空 partial → 浮窗出「正在听…」占位
         sound.playStart()
         do {
@@ -114,7 +119,9 @@ public final class AgentFlow: SessionMode {
 
     /// 全管道(VELA_AGENT_DEMO 调试入口/单测直入;跳过收音)。
     /// 单会话由 SessionCoordinator 保证,这里不再自带重入守卫。
-    public func run(transcript: String) async {
+    /// `pointed`:本次会话的指点(ADR-0019),话级对齐——整句配全部;会话结束(含任何提前返回)解除钉住。
+    public func run(transcript: String, pointed: [PointingInput] = []) async {
+        defer { releasePointing() }
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
@@ -124,7 +131,7 @@ public final class AgentFlow: SessionMode {
 
         // 延续判定先于执行器:新对话的 reset 不能误清本场(Edit 快路径)的放行(ADR-0014)
         let (conversation, continuing) = Self.makeConversation(
-            transcript: transcript, lastLog: lastLog, lastEndedAt: lastEndedAt,
+            transcript: transcript, pointed: pointed, lastLog: lastLog, lastEndedAt: lastEndedAt,
             now: now(), window: continuationWindow, budget: continuationBudget)
         if continuing {
             Self.dbg("会话延续:种子 \(max(0, conversation.items.count - 1)) 条上文")
@@ -176,18 +183,20 @@ public final class AgentFlow: SessionMode {
     /// 「是追问还是全新任务」不在此判定——带上去由模型结合新指令自行分辨(与原版 VoiceOS 同语义)。
     static func makeConversation(
         transcript: String,
+        pointed: [PointingInput] = [],
         lastLog: Conversation?,
         lastEndedAt: TimeInterval?,
         now: TimeInterval,
         window: TimeInterval,
         budget: Int
     ) -> (conversation: Conversation, continuing: Bool) {
-        let fresh = Conversation(items: [.user("用户说:「\(transcript)」")])
+        let said = PointingMessage.render(transcript: transcript, pointed: pointed)
+        let fresh = Conversation(items: [.user(said)])
         guard let lastLog, !lastLog.items.isEmpty,
               let endedAt = lastEndedAt, now - endedAt <= window else {
             return (fresh, false)
         }
-        return (lastLog.truncatedForContinuation(maxItems: budget).appending(.user("用户说:「\(transcript)」")), true)
+        return (lastLog.truncatedForContinuation(maxItems: budget).appending(.user(said)), true)
     }
 
     /// 会话结束(收口/步尽/中止)后落盘:剥离截图字节 + 放行记忆 + 结束时刻。
@@ -274,6 +283,8 @@ public final class AgentFlow: SessionMode {
     - 每轮只决定**下一个**动作(一个工具调用);工具结果会回喂给你。
     - 每轮末尾附有最新【屏幕观察】:可操作元素带编号 [eN]。点击/输入/滚动优先用 ref 指定元素;
       编号每轮重排,只用最新一轮的。观察里找不到合适元素时才用坐标。
+    - 「用户说」下面若有「用户指了」:那是用户说话时用鼠标指的元素,「这个 / 那里」先对应它们;
+      带 [eN] 的直接按 ref 操作,不必先 look。只有「没认出元素」时才按它给的坐标或用 look 确认。
     - 观察里信息不够(图标、图片、画布类界面、没有 ref 的应用)时,用 look 看截图提问;拿到坐标再用 click 的 x/y。
     - 查文件、跑 git / 构建 / 脚本这类命令行的事,用 run_script(每条命令用户都要放行,命令保持简短);
       不要在终端里打字再按回车来代替它。

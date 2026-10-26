@@ -95,16 +95,18 @@ public struct AXSnapshot: Sendable, Equatable {
 
 /// ref 分配器:同一元素跨快照保持编号;新元素单调递增,**绝不复用**旧编号——
 /// 模型若引用上一轮已消失元素的 ref,只会查不到(明确报错),不会悄悄落到别的元素上。
+/// 用户指点到的元素被**钉住**(ADR-0019):不在本轮 DFS 里也保号,直到 `unpinAll()`(会话结束)。
 public struct RefAllocator<Key: Hashable> {
     private var current: [Key: String] = [:]
     private var pending: [Key: String] = [:]
+    private var pinned: [Key: String] = [:]
     private var counter = 0
 
     public init() {}
 
     /// 本轮遇到一个元素:已有编号则沿用,否则发新号。
     public mutating func ref(for key: Key) -> String {
-        if let existing = pending[key] ?? current[key] {
+        if let existing = pending[key] ?? current[key] ?? pinned[key] {
             pending[key] = existing
             return existing
         }
@@ -114,7 +116,24 @@ public struct RefAllocator<Key: Hashable> {
         return ref
     }
 
-    /// 本轮结束:只有本轮出现的元素保留编号。
+    /// 钉住一个元素:已有编号沿用,否则发新号;此后跨 commit 保号。
+    public mutating func pin(_ key: Key) -> String {
+        if let existing = pinned[key] ?? pending[key] ?? current[key] {
+            pinned[key] = existing
+            return existing
+        }
+        counter += 1
+        let ref = "e\(counter)"
+        pinned[key] = ref
+        return ref
+    }
+
+    /// 会话结束:解除全部钉住(不在屏上的从此查不到;编号照旧不复用)。
+    public mutating func unpinAll() {
+        pinned = [:]
+    }
+
+    /// 本轮结束:只有本轮出现的元素(及钉住的)保留编号。
     public mutating func commit() {
         current = pending
         pending = [:]

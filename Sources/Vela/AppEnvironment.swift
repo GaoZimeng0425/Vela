@@ -46,6 +46,8 @@ final class AppEnvironment: ObservableObject {
     let eventHub: EventHub
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
+    /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
+    let snapshotter: AXSnapshotter
     let agent: AgentFlow
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
@@ -101,6 +103,7 @@ final class AppEnvironment: ObservableObject {
         self.frontmostTracker = frontmostTracker
         let screenCapturer = ScreenCaptureKitCapturer(frontmost: frontmostTracker.effectiveFrontmost)
         let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost)
+        self.snapshotter = snapshotter
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
         // 名称/强度/多模态开关来自设置(工单 10,ModelPreferences);无 key 装「一用就报错」占位;
         // 多模态关 → vision 传 nil,look 从工具目录摘除(纯文本决策)。
@@ -139,7 +142,8 @@ final class AppEnvironment: ObservableObject {
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
             selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
-            sessionStore: LastSessionStore(url: Self.appSupportURL("last-session.json"))  // 会话延续落盘(ADR-0014)
+            sessionStore: LastSessionStore(url: Self.appSupportURL("last-session.json")),  // 会话延续落盘(ADR-0014)
+            releasePointing: { snapshotter.releasePointing() }  // 会话结束解除指点钉住(ADR-0019)
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         // 事件地基(M1):EventHub + 事件日志。VELA_EVENT_DEMO=1 时启动数秒后注入一个
