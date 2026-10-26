@@ -35,10 +35,10 @@ final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
     }
 
     /// 遵守 Transcribing 契约:返回前终止部分结果流。
-    func endAndFinalize() async throws -> String {
+    func endAndFinalize() async throws -> FinalTranscript {
         continuation?.finish()
         continuation = nil
-        return finalText
+        return FinalTranscript(text: finalText, degraded: false)
     }
 }
 

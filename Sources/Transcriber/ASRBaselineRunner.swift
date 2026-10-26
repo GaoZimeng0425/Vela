@@ -110,7 +110,7 @@ public enum ASRBaselineRunner {
         // 与 --selftest asr 同拍:给实时段出部分结果的时间(文件模式音频已绑定)
         try? await Task.sleep(for: .milliseconds(1_500))
         let finalBeginAt = clock.now
-        let finalText = try await transcriber.endAndFinalize()
+        let finalText = try await transcriber.endAndFinalize().text
         let finalMs = ASRSelftest.elapsedMs(since: finalBeginAt)
         await consumer.value
         return (

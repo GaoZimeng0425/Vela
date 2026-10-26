@@ -19,9 +19,9 @@ struct AgentFlowTests {
         let finalText: String
         init(_ finalText: String) { self.finalText = finalText }
         func begin() async throws -> AsyncStream<PartialTranscript> { AsyncStream { $0.finish() } }
-        func endAndFinalize() async throws -> String {
+        func endAndFinalize() async throws -> FinalTranscript {
             lock.withLock { ends += 1 }
-            return finalText
+            return FinalTranscript(text: finalText, degraded: false)
         }
         var endCalls: Int { lock.withLock { ends } }
     }

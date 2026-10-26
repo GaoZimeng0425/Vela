@@ -27,9 +27,35 @@ struct SpeechAnalyzerEngineEndTests {
     func zeroInputEndsPromptly() async throws {
         guard let (transcriber, _) = try await begin([]) else { return }
         let final = Box<String>()
-        Task { await final.set(try await transcriber.endAndFinalize()) }
+        Task { await final.set(try await transcriber.endAndFinalize().text) }
         #expect(await waitFor(timeout: 3) { await final.value != nil })
         #expect(await final.value == "")
+    }
+
+    @Test("真引擎终稿带字级片段:非空、按时间序、起止有序、拼起来即终稿文本(ADR-0019 第 6 条)")
+    func finalCarriesOrderedSegments() async throws {
+        guard let speech = try Self.sayChinese("把这个删掉"),
+              let (transcriber, _) = try await begin(speech) else { return }
+        let final = try await transcriber.endAndFinalize()
+        let segments = try #require(final.segments)
+        #expect(segments.count >= 3)  // 字级:五个字至少切出三段(整句一段即退回了段级)
+        #expect(segments.map(\.text).joined() == final.text)
+        #expect(segments.allSatisfy { $0.start.isFinite && $0.end.isFinite && $0.start <= $0.end })
+        #expect(zip(segments, segments.dropFirst()).allSatisfy { $0.start <= $1.start })
+    }
+
+    /// 系统 `say` 合成一句中文 → 16k 规范采样;本机合成失败返回 nil(调用方跳过)。
+    static func sayChinese(_ text: String) throws -> [Float]? {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-say-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-v", "Tingting", "-o", url.path, "--data-format=LEI16@16000", text]
+        guard (try? say.run()) != nil else { return nil }
+        say.waitUntilExit()
+        guard say.terminationStatus == 0 else { return nil }
+        return try PCM.readCanonicalPCM(url: url)
     }
 
     @Test("零输入会话直接收尾:不等 results 排空(那条序列永不结束,等只会白耗上限)")
@@ -77,7 +103,7 @@ struct DictationModuleTests {
     func zeroInputEndsPromptly() async throws {
         guard let (transcriber, _) = try await begin([]) else { return }
         let final = Box<String>()
-        Task { await final.set(try await transcriber.endAndFinalize()) }
+        Task { await final.set(try await transcriber.endAndFinalize().text) }
         #expect(await waitFor(timeout: 3) { await final.value != nil })
         #expect(await final.value == "")
     }

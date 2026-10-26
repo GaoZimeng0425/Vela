@@ -48,6 +48,8 @@ import Synchronization
 ///
 /// 部分结果合并:按 `range.start` 分槽——已定稿(isFinal)片段锁定,未定稿(volatile)片段
 /// 被随后到同槽的定稿结果覆盖;呈现文本 = 全部槽位按时间序拼接(即"实时末值")。
+/// 每槽存成带时间的片段(模块开 `.audioTimeRange`,中文一字一段;见 `SegmentTiming`),
+/// 会话末随末值交出(ADR-0019 第 6 条)。
 public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     public enum Input: Sendable {
         case microphone
@@ -74,8 +76,8 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     private var resultsTask: Task<Void, Never>?         // transcriber.results → 部分结果流
     private var partialContinuation: AsyncStream<PartialTranscript>.Continuation?
     private var pcm: [Float] = []
-    private var lockedSegments: [Double: String] = [:]  // key = range.start.seconds
-    private var volatileSegments: [Double: String] = [:]
+    private var lockedSegments: [Double: [TranscriptSegment]] = [:]  // key = range.start.seconds
+    private var volatileSegments: [Double: [TranscriptSegment]] = [:]
     /// 引擎内部(非致命)错误,诊断用。
     public private(set) var lastEngineError: String?
 
@@ -135,11 +137,12 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         }
 
         // 3. 出末值并终结部分结果流(endSession 契约:beginSession 的流必终止)
-        let tail = mergedText()
+        let segments = mergedSegments()
         partialContinuation?.finish()
         partialContinuation = nil
         let result = RealtimeSessionResult(
-            tail: tail,
+            tail: segments.map(\.text).joined(),
+            segments: segments,
             recording: RecordingSession(samples: pcm, sampleRate: PCM.canonicalSampleRate),
             finalization: finalization
         )
@@ -221,12 +224,12 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             guard await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil else {
                 throw TranscriberError.localeUnsupported(locale.identifier)
             }
-            // volatileResults = 流式部分结果;fastResults = 低延迟优先
+            // volatileResults = 流式部分结果;fastResults = 低延迟优先;audioTimeRange = 字级时间(ADR-0019)
             return .generic(SpeechTranscriber(
                 locale: locale,
                 transcriptionOptions: [],
                 reportingOptions: [.volatileResults, .fastResults],
-                attributeOptions: []
+                attributeOptions: [.audioTimeRange]
             ))
         case .dictation:
             guard await DictationTranscriber.supportedLocale(equivalentTo: locale) != nil else {
@@ -240,7 +243,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
                 contentHints: [.shortForm],
                 transcriptionOptions: [.punctuation],
                 reportingOptions: [.volatileResults, .frequentFinalization],
-                attributeOptions: []
+                attributeOptions: [.audioTimeRange]
             ))
         }
     }
@@ -368,13 +371,9 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
                 // 在各自具体类型上、results 序列类型也不同——抽取闭包映射后走同一消费循环
                 switch module {
                 case .generic(let transcriber):
-                    try await self?.consume(transcriber.results) {
-                        (String($0.text.characters), $0.range, $0.isFinal)
-                    }
+                    try await self?.consume(transcriber.results) { ($0.text, $0.range, $0.isFinal) }
                 case .dictation(let transcriber):
-                    try await self?.consume(transcriber.results) {
-                        (String($0.text.characters), $0.range, $0.isFinal)
-                    }
+                    try await self?.consume(transcriber.results) { ($0.text, $0.range, $0.isFinal) }
                 }
             } catch {
                 await self?.recordEngineError("transcriber.results: \(error)")
@@ -385,7 +384,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     /// results 序列 → 槽位逻辑;两模块共用(抽取闭包只留类型差异)。
     private func consume<Results: AsyncSequence>(
         _ results: Results,
-        extract: (Results.Element) -> (text: String, range: CMTimeRange, isFinal: Bool)
+        extract: (Results.Element) -> (text: AttributedString, range: CMTimeRange, isFinal: Bool)
     ) async throws {
         for try await element in results {
             guard !Task.isCancelled else { break }  // 收尾超时被弃的旧会话:迟到结果不能写进下一会话
@@ -433,23 +432,28 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     // MARK: - 部分结果合并
 
-    private func apply(text: String, range: CMTimeRange, isFinal: Bool) {
+    private func apply(text: AttributedString, range: CMTimeRange, isFinal: Bool) {
         let slot = range.start.seconds
+        let segments = SegmentTiming.segments(of: text, in: range)
         if isFinal {
-            lockedSegments[slot] = text
+            lockedSegments[slot] = segments
             volatileSegments.removeValue(forKey: slot)
         } else if lockedSegments[slot] == nil {
-            volatileSegments[slot] = text // 已定稿槽位不被易变结果回退
+            volatileSegments[slot] = segments // 已定稿槽位不被易变结果回退
         }
         partialContinuation?.yield(PartialTranscript(text: mergedText(), isFinal: false))
     }
 
-    /// 实时末值 = 全部槽位(定稿优先)按音频时间序拼接。
-    private func mergedText() -> String {
+    /// 全部槽位(定稿优先)按音频时间序排列的片段。
+    private func mergedSegments() -> [TranscriptSegment] {
         Set(lockedSegments.keys).union(volatileSegments.keys)
             .sorted()
-            .compactMap { lockedSegments[$0] ?? volatileSegments[$0] }
-            .joined()
+            .flatMap { lockedSegments[$0] ?? volatileSegments[$0] ?? [] }
+    }
+
+    /// 实时末值 = 全部片段按时间序拼接。
+    private func mergedText() -> String {
+        mergedSegments().map(\.text).joined()
     }
 
     // MARK: - 清理

@@ -99,7 +99,7 @@ public final class AgentFlow: SessionMode {
         await release.wait()
         let transcript: String
         do {
-            transcript = try await transcriber.endAndFinalize()  // 取消也要关麦,释放给下一个会话
+            transcript = try await transcriber.endAndFinalize().text  // 取消也要关麦,释放给下一个会话
         } catch {
             status.show(.error("Agent 收音失败:\(error.localizedDescription)"))
             sound.playError()
