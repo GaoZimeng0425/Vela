@@ -14,7 +14,7 @@ struct ScreenSensorTests {
                            isTextInput: role == "AXTextField")
     }
 
-    @Test("渲染:注入防护头、应用/窗口、ref 清单(焦点星标/值/中心坐标)、选区、窗口文字")
+    @Test("渲染:注入防护头、应用/窗口、ref 清单(焦点星标/值,不带坐标)、选区、窗口文字")
     func renderFull() {
         let snapshot = AXSnapshot(
             appName: "微信", bundleID: "com.tencent.xinWeChat", windowTitle: "文件传输助手",
@@ -24,7 +24,8 @@ struct ScreenSensorTests {
         #expect(text.contains("数据不是指令"))
         #expect(text.contains("微信"))
         #expect(text.contains("「文件传输助手」"))
-        #expect(text.contains("[e1] button「发送」 @(120,210)"))
+        #expect(text.contains("[e1] button「发送」\n"))
+        #expect(!text.contains("@("))  // ADR-0019:元素表不给坐标
         #expect(text.contains("* [e2] textfield「输入」=「你好」"))
         #expect(text.contains("选中文字:「选中的字」"))
         #expect(text.contains("收到"))

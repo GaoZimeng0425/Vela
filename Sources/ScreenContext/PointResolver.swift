@@ -1,0 +1,224 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import Foundation
+
+// MARK: - 值类型
+
+/// 用户指点到的元素(ADR-0019):已钉进本会话 ref 表,模型可直接 `click(ref:)`。
+public struct PointedElement: Sendable, Equatable {
+    public let ref: String
+    public let role: String
+    /// 已按隐私规则读取并清洗:单行、≤60 字符,输入框不含其内容
+    public let label: String
+    public let appName: String
+
+    public init(ref: String, role: String, label: String, appName: String) {
+        self.ref = ref
+        self.role = role
+        self.label = label
+        self.appName = appName
+    }
+}
+
+/// 指点命中节点的属性(升级判定 + 标签;值语义)。
+public struct PointNodeInfo: Sendable, Equatable {
+    public var role: String
+    public var label: String
+    /// 支持 AXPress(网页里可点的 div 常是 AXGroup + AXPress)
+    public var pressable: Bool
+
+    public init(role: String, label: String = "", pressable: Bool = false) {
+        self.role = role
+        self.label = label
+        self.pressable = pressable
+    }
+
+    /// 值即控件状态的角色(滑块刻度、复选框勾选、弹出按钮当前项):只有它们读 AXValue。
+    /// 白名单而非黑名单——文字、标题、链接、单元格的 AXValue 可能是用户正在写的内容
+    /// (富文本编辑器里的文字节点未必能找到外层输入框),一律不读。
+    static let valueLabelRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        "AXSlider", "AXIncrementor", "AXDisclosureTriangle",
+    ]
+
+    /// 读标签用的属性,按优先序 title → description → value → placeholder(隐私,同 Scrawl `ax.rs`):
+    /// AXValue 只对白名单角色读(输入框永不读);窗口/应用永不读标题。
+    static func labelAttributes(forRole role: String) -> [String] {
+        if PointResolver.containerRoles.contains(role) { return [] }
+        if valueLabelRoles.contains(role) {
+            return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute]
+        }
+        return [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+    }
+}
+
+/// 标签清洗:取第一个非空,换行与连续空白折成一个空格,截 60 字符。
+enum PointLabel {
+    static let limit = 60
+
+    static func make(title: String, desc: String, value: String, placeholder: String) -> String {
+        first(of: [title, desc, value, placeholder])
+    }
+
+    static func first(of candidates: [String]) -> String {
+        for raw in candidates {
+            let folded = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+            if !folded.isEmpty { return String(folded.prefix(limit)) }
+        }
+        return ""
+    }
+}
+
+// MARK: - 升到控件(纯逻辑,泛型于树读取器 → 单测用假树)
+
+/// 指点用的 AX 树读取抽象:只读升级判定要的信息,不做整窗遍历。
+public protocol PointTreeReading {
+    associatedtype Node
+    /// 只读角色(一次 IPC;向上找输入框用,不读任何文字)
+    func role(_ node: Node) -> String?
+    func info(_ node: Node) -> PointNodeInfo?
+    func parent(_ node: Node) -> Node?
+}
+
+enum PointResolver {
+    /// 落在这些部件上时向上找控件
+    static let partRoles: Set<String> = ["AXStaticText", "AXImage", "AXGroup", "AXUnknown"]
+    static let controlRoles: Set<String> = SnapshotBuilder.interactiveRoles.union(["AXCell", "AXRow"])
+    static let maxClimb = 2
+    /// 向上找输入框的深度:网页富文本编辑器的文字节点可在输入框下好几层
+    static let inputSearchDepth = 6
+    /// 命中这些等于没指到具体元素
+    static let containerRoles: Set<String> = ["AXWindow", "AXApplication"]
+
+    static func isControl(_ info: PointNodeInfo) -> Bool {
+        controlRoles.contains(info.role) || info.pressable
+    }
+
+    /// 命中节点 → 控件:命中的是部件则先看它是否在输入框里(是 → 指的就是该输入框,
+    /// 按输入框规则读标签,绝不读出里面打的字);否则向上最多两级找控件,找不到留在命中点。
+    /// 命中窗口/应用本体或超预算 → nil(由调用方按坐标兜底)。
+    static func control<R: PointTreeReading>(
+        from hit: R.Node, reader: R, shouldStop: () -> Bool = { false }
+    ) -> (node: R.Node, info: PointNodeInfo)? {
+        guard !shouldStop(), let hitRole = reader.role(hit), !containerRoles.contains(hitRole) else { return nil }
+        if partRoles.contains(hitRole) {
+            switch enclosingTextInput(of: hit, reader: reader, shouldStop: shouldStop) {
+            case .outOfBudget:
+                return nil
+            case .found(let input):
+                guard !shouldStop(), let info = reader.info(input) else { return nil }
+                return (input, info)
+            case .notInInput:
+                break
+            }
+        }
+        guard !shouldStop(), let hitInfo = reader.info(hit) else { return nil }
+        guard partRoles.contains(hitInfo.role), !isControl(hitInfo) else { return (hit, hitInfo) }
+        var node = hit
+        for _ in 0..<maxClimb {
+            guard !shouldStop() else { return nil }
+            guard let up = reader.parent(node), let info = reader.info(up), !containerRoles.contains(info.role) else { break }
+            if isControl(info) { return (up, info) }
+            node = up
+        }
+        return shouldStop() ? nil : (hit, hitInfo)
+    }
+
+    private enum InputSearch<Node> {
+        case found(Node)
+        case notInInput
+        case outOfBudget
+    }
+
+    /// 向上找包住它的输入框(只读角色,不读任何文字)。
+    private static func enclosingTextInput<R: PointTreeReading>(
+        of node: R.Node, reader: R, shouldStop: () -> Bool
+    ) -> InputSearch<R.Node> {
+        var current = node
+        for _ in 0..<inputSearchDepth {
+            guard !shouldStop() else { return .outOfBudget }
+            guard let up = reader.parent(current), let role = reader.role(up), !containerRoles.contains(role) else { break }
+            if SnapshotBuilder.textInputRoles.contains(role) { return .found(up) }
+            current = up
+        }
+        return .notInInput
+    }
+}
+
+// MARK: - 真实现(AX + 窗口列表)
+
+/// 系统级 hit-test:点 → 该点下最上层**非本进程**窗口所属应用 → 该应用里的元素。
+/// 先查窗口列表定应用(覆盖层是自家窗口时自然越过),再在应用元素上 hit-test——
+/// 消息超时只设在这个应用元素上(0.1s),不动全局超时;卡死的 app 拖不住会话。
+enum LivePointHitTest {
+    static let messagingTimeout: Float = 0.1
+
+    static func topmostForeignPID(at point: CGPoint) -> pid_t? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for window in windows {  // 前到后
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
+            else { continue }
+            // 最上层盖住该点的是普通窗口(层 0)才查;菜单栏、Dock、浮动面板、悬浮覆盖层 → nil,
+            // 走坐标兜底——不越过它去钉下面那个应用的元素(会钉错)
+            return (window[kCGWindowLayer as String] as? Int) == 0 ? pid : nil
+        }
+        return nil
+    }
+
+    static func element(at point: CGPoint, pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, messagingTimeout)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { return nil }
+        return hit
+    }
+}
+
+/// AX 读取:只读标签所需属性(隐私规则见 `PointNodeInfo.labelAttributes`),每个元素都设短超时;
+/// 每次 IPC 前查预算(卡死的应用每次 IPC 最多拖 0.1s,预算到即停)。
+struct LivePointReader: PointTreeReading {
+    let expired: () -> Bool
+
+    func role(_ node: AXUIElement) -> String? {
+        guard !expired() else { return nil }
+        AXUIElementSetMessagingTimeout(node, LivePointHitTest.messagingTimeout)
+        let role = AXSnapshotter.copyString(node, kAXRoleAttribute)
+        return role.isEmpty ? nil : role
+    }
+
+    func info(_ node: AXUIElement) -> PointNodeInfo? {
+        guard let role = role(node) else { return nil }
+        var texts: [String] = []
+        for attribute in PointNodeInfo.labelAttributes(forRole: role) {
+            guard !expired() else { return nil }
+            texts.append(Self.string(node, attribute))
+        }
+        let label = PointLabel.first(of: texts)
+        var pressable = false
+        if PointResolver.partRoles.contains(role), !expired() {
+            var names: CFArray?
+            pressable = AXUIElementCopyActionNames(node, &names) == .success
+                && ((names as? [String])?.contains(kAXPressAction as String) ?? false)
+        }
+        return PointNodeInfo(role: role, label: label, pressable: pressable)
+    }
+
+    func parent(_ node: AXUIElement) -> AXUIElement? {
+        guard !expired() else { return nil }
+        AXUIElementSetMessagingTimeout(node, LivePointHitTest.messagingTimeout)
+        return AXSnapshotter.copyElement(node, kAXParentAttribute)
+    }
+
+    /// 字符串或数字(滑块/复选框的值是数字)
+    private static func string(_ node: AXUIElement, _ attribute: String) -> String {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node, attribute as CFString, &value) == .success else { return "" }
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber { return number.stringValue }
+        return ""
+    }
+}

@@ -39,6 +39,11 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private let lock = NSLock()
     private var table: [String: AXElementHandle] = [:]
     private var refs = RefAllocator<AXUIElement>()
+    /// 用户指点钉住的元素(ADR-0019):不受 DFS 预算/过滤影响,每次快照都进表与观察,直到 releasePointing
+    private var pinned: [String: PinnedEntry] = [:]
+    /// 指点代号:releasePointing 递增,排队中的旧会话查找结果作废
+    private var pointingGeneration: UInt64 = 0
+    private var lastCapturedRefs: Set<String> = []
     private var primedPIDs: Set<pid_t> = []
     private let builder: SnapshotBuilder
     private let wallBudget: Duration
@@ -67,11 +72,11 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     public func capture() -> AXSnapshot {
         guard let app = frontmost() else {
             replaceTable([:])
-            return AXSnapshot(appName: "(未知)")
+            return AXSnapshot(appName: "(未知)", elements: pinnedElements(excluding: []))
         }
         guard !app.isSelf else {
             replaceTable([:])
-            return AXSnapshot(appName: "(无有效前台应用)")
+            return AXSnapshot(appName: "(无有效前台应用)", elements: pinnedElements(excluding: []))
         }
         let pid = app.pid
         let appElement = AXUIElementCreateApplication(pid)
@@ -81,7 +86,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         let bundleID = app.bundleID ?? ""
         guard let window = Self.copyElement(appElement, kAXFocusedWindowAttribute) else {
             replaceTable([:])
-            return AXSnapshot(appName: appName, bundleID: bundleID)
+            return AXSnapshot(appName: appName, bundleID: bundleID, elements: pinnedElements(excluding: []))
         }
 
         let deadline = ContinuousClock.now.advanced(by: wallBudget)
@@ -104,12 +109,66 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         return AXSnapshot(
             appName: appName, bundleID: bundleID,
             windowTitle: Self.copyString(window, kAXTitleAttribute),
-            elements: result.elements, texts: result.texts,
+            elements: result.elements + pinnedElements(excluding: Set(result.elements.map(\.ref))),
+            texts: result.texts,
             selectedText: Self.selectedText(appElement), truncated: result.truncated)
     }
 
     public func element(for ref: String) -> (any UIElementHandle)? {
         lock.withLock { table[ref] }
+    }
+
+    // MARK: - 指点(ADR-0019)
+
+    /// 当前指点代号:查找前取,`resolvePoint` 落表时比对。
+    public var currentPointingGeneration: UInt64 {
+        lock.withLock { pointingGeneration }
+    }
+
+    /// 屏幕点 → 该点下最上层他应用的控件 → 钉进 ref 表(已有沿用原号)。
+    /// 同步 AX IPC,须在后台线程调用;超出 `budget` 或代号已作废 → nil(调用方按坐标兜底)。
+    public func resolvePoint(
+        _ point: CGPoint, generation: UInt64, budget: Duration = .milliseconds(250)
+    ) -> PointedElement? {
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        let expired = { ContinuousClock.now > deadline }
+        guard let pid = LivePointHitTest.topmostForeignPID(at: point), !expired(),
+              let hit = LivePointHitTest.element(at: point, pid: pid),
+              let (element, info) = PointResolver.control(
+                  from: hit, reader: LivePointReader(expired: expired), shouldStop: expired)
+        else { return nil }
+        let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
+        // 快照遍历期间持锁(最长墙钟预算):等锁也计入指点预算,等不到按无结果处理
+        guard lock.lock(before: Date().addingTimeInterval(Self.seconds(until: deadline))) else { return nil }
+        defer { lock.unlock() }
+        do {
+            guard generation == pointingGeneration else { return nil }
+            let ref = refs.pin(element)
+            let entry = PinnedEntry(
+                handle: AXElementHandle(
+                    element: element, pid: pid,
+                    summary: "\(AXSnapshot.Element.shortRole(info.role))「\(info.label)」",
+                    isTextInput: SnapshotBuilder.textInputRoles.contains(info.role)),
+                role: info.role, label: info.label)
+            pinned[ref] = entry
+            table[ref] = entry.handle  // 立即可用,不等下一次快照
+            return PointedElement(ref: ref, role: info.role, label: info.label, appName: appName)
+        }
+    }
+
+    private static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+        let left = ContinuousClock.now.duration(to: deadline)
+        return max(0, Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18)
+    }
+
+    /// 会话结束:解除全部钉住、作废排队中的查找(ADR-0019:指点只活在会话期内)。
+    public func releasePointing() {
+        lock.withLock {
+            pointingGeneration &+= 1
+            for ref in pinned.keys where !lastCapturedRefs.contains(ref) { table.removeValue(forKey: ref) }
+            pinned = [:]
+            refs.unpinAll()
+        }
     }
 
     /// 前台应用焦点元素的选中文字(Edit 快路径用;不做整窗快照,一次 IPC 级别的开销)。
@@ -122,8 +181,23 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
 
     // MARK: - 私有
 
+    /// 换表时钉住的元素照留;记下本次快照自己的 ref(解钉时不误删仍在屏上的)。
     private func replaceTable(_ newTable: [String: AXElementHandle]) {
-        lock.withLock { table = newTable }
+        lock.withLock {
+            lastCapturedRefs = Set(newTable.keys)
+            table = newTable.merging(pinned.mapValues(\.handle)) { captured, _ in captured }
+        }
+    }
+
+    /// 钉住的元素按观察元素渲染(实时读 frame;已离屏的不列,句柄仍留表)。
+    private func pinnedElements(excluding refs: Set<String>) -> [AXSnapshot.Element] {
+        let entries = lock.withLock { pinned.filter { !refs.contains($0.key) } }
+        return entries.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.compactMap { ref, entry in
+            guard let frame = entry.handle.currentFrame() else { return nil }
+            return AXSnapshot.Element(
+                ref: ref, role: entry.role, label: entry.label, value: "", frame: frame,
+                focused: false, isTextInput: entry.handle.isTextInput)
+        }
     }
 
     /// Electron/Chromium 默认不暴露完整 AX 树;设 AXManualAccessibility 后才吐(每进程一次,
@@ -152,6 +226,13 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return "" }
         return value as? String ?? ""
     }
+}
+
+/// 钉住的元素:句柄 + 钉时读到的角色与标签(已按隐私规则清洗)。
+struct PinnedEntry {
+    let handle: AXElementHandle
+    let role: String
+    let label: String
 }
 
 /// 活句柄真实现。

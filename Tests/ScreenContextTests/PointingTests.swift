@@ -1,0 +1,151 @@
+import CoreGraphics
+import Testing
+@testable import ScreenContext
+
+/// 指点(ADR-0019):屏幕点 → 控件 → 钉进本会话的 ref 表。
+@Suite("Pointing")
+struct PointingTests {
+    // MARK: - 钉住的 ref
+
+    @Test("pin:表里已有沿用原号,表外发新号;钉住的跨 commit 保号")
+    func pinKeepsRefAcrossCommits() {
+        var allocator = RefAllocator<String>()
+        #expect(allocator.refs(for: ["a", "b"]) == ["e1", "e2"])
+        #expect(allocator.pin("b") == "e2")
+        #expect(allocator.pin("z") == "e3")
+        #expect(allocator.refs(for: ["a"]) == ["e1"])  // 本轮 b、z 都不在 DFS 里
+        #expect(allocator.refs(for: ["b", "z"]) == ["e2", "e3"])  // 没被淘汰
+    }
+
+    @Test("unpinAll:不在屏上的不再保号,也不复活旧号")
+    func unpinNeverReusesRefs() {
+        var allocator = RefAllocator<String>()
+        #expect(allocator.pin("z") == "e1")
+        #expect(allocator.refs(for: []) == [])
+        allocator.unpinAll()
+        #expect(allocator.refs(for: ["z"]) == ["e2"])
+    }
+
+    // MARK: - 升到控件
+
+    /// 内存树:id → (节点信息, 父节点 id)。记录读过哪些节点。
+    final class FakeTree: PointTreeReading {
+        let nodes: [String: (info: PointNodeInfo, parent: String?)]
+        private(set) var reads: [String] = []
+        init(_ nodes: [String: (info: PointNodeInfo, parent: String?)]) { self.nodes = nodes }
+        private(set) var roleReads = 0
+        /// 读满这么多次后让 shouldStop 生效(模拟慢应用耗尽预算)
+        var budget = Int.max
+        var exhausted: Bool { roleReads + reads.count >= budget }
+        func role(_ node: String) -> String? { roleReads += 1; return nodes[node]?.info.role }
+        func info(_ node: String) -> PointNodeInfo? { reads.append(node); return nodes[node]?.info }
+        func parent(_ node: String) -> String? { nodes[node]?.parent }
+    }
+
+    private func node(_ role: String, _ label: String = "", pressable: Bool = false) -> PointNodeInfo {
+        PointNodeInfo(role: role, label: label, pressable: pressable)
+    }
+
+    @Test("落在按钮里的文字上:升到按钮")
+    func climbsFromTextToButton() {
+        let tree = FakeTree([
+            "text": (node("AXStaticText", "删除"), "button"),
+            "button": (node("AXButton", "删除"), "window"),
+            "window": (node("AXWindow"), nil),
+        ])
+        let hit = PointResolver.control(from: "text", reader: tree)
+        #expect(hit?.node == "button")
+        #expect(hit?.info.role == "AXButton")
+    }
+
+    @Test("网页可点 div(可按的 group)算控件")
+    func pressableGroupIsControl() {
+        let tree = FakeTree([
+            "img": (node("AXImage"), "div"),
+            "div": (node("AXGroup", "打开会话", pressable: true), nil),
+        ])
+        #expect(PointResolver.control(from: "img", reader: tree)?.node == "div")
+    }
+
+    @Test("最多升两级:三级外才有控件则留在命中点")
+    func climbsAtMostTwoLevels() {
+        let tree = FakeTree([
+            "text": (node("AXStaticText", "标题"), "g1"),
+            "g1": (node("AXGroup"), "g2"),
+            "g2": (node("AXGroup"), "button"),
+            "button": (node("AXButton", "卡片"), nil),
+        ])
+        #expect(PointResolver.control(from: "text", reader: tree)?.node == "text")
+        #expect(!tree.reads.contains("button"))
+    }
+
+    @Test("命中的本就是控件:不读父节点")
+    func controlHitStays() {
+        let tree = FakeTree([
+            "link": (node("AXLink", "文档"), "group"),
+            "group": (node("AXGroup"), nil),
+        ])
+        #expect(PointResolver.control(from: "link", reader: tree)?.node == "link")
+        #expect(tree.reads == ["link"])
+    }
+
+    @Test("隐私:落在富文本编辑器深处的文字上 → 指的是该输入框,绝不读出里面打的字")
+    func textInsideEditorResolvesToEditor() {
+        let tree = FakeTree([
+            "draft": (node("AXStaticText", "我正在写的草稿"), "g1"),
+            "g1": (node("AXGroup"), "g2"),
+            "g2": (node("AXGroup"), "g3"),
+            "g3": (node("AXGroup"), "editor"),
+            "editor": (node("AXTextArea", "消息"), "window"),
+            "window": (node("AXWindow"), nil),
+        ])
+        let hit = PointResolver.control(from: "draft", reader: tree)
+        #expect(hit?.node == "editor")
+        #expect(hit?.info.label == "消息")
+        #expect(!tree.reads.contains("draft"))  // 草稿节点的文字一次都没读
+    }
+
+    @Test("超预算:向上找的途中耗尽 → 无结果")
+    func budgetExhaustedMidClimb() {
+        let tree = FakeTree([
+            "text": (node("AXStaticText", "x"), "g1"),
+            "g1": (node("AXGroup"), "g2"),
+            "g2": (node("AXGroup"), nil),
+        ])
+        tree.budget = 2
+        #expect(PointResolver.control(from: "text", reader: tree, shouldStop: { tree.exhausted }) == nil)
+    }
+
+    @Test("落在窗口/应用本体上:无结果(交给坐标兜底)")
+    func windowIsUnresolved() {
+        let tree = FakeTree(["window": (node("AXWindow"), nil)])
+        #expect(PointResolver.control(from: "window", reader: tree) == nil)
+    }
+
+    @Test("超预算:无结果")
+    func budgetExceeded() {
+        let tree = FakeTree(["text": (node("AXStaticText", "x"), "button"), "button": (node("AXButton", "x"), nil)])
+        #expect(PointResolver.control(from: "text", reader: tree, shouldStop: { true }) == nil)
+    }
+
+    // MARK: - 标签与隐私
+
+    @Test("标签:title → description → value → placeholder,折成单行,截 60 字符")
+    func labelOrderAndCleanup() {
+        #expect(PointLabel.make(title: "", desc: "删除\n这条", value: "v", placeholder: "p") == "删除 这条")
+        #expect(PointLabel.make(title: "", desc: "", value: "", placeholder: "搜索") == "搜索")
+        #expect(PointLabel.make(title: String(repeating: "长", count: 100), desc: "", value: "", placeholder: "").count == 60)
+    }
+
+    @Test("隐私:AXValue 只对值即状态的控件读;输入框、文字、标题、链接、单元格都不读;窗口不读标题")
+    func privacyAttributes() {
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
+                     "AXStaticText", "AXHeading", "AXLink", "AXCell", "AXGroup", "AXUnknown", "AXFooCustom"] {
+            #expect(!PointNodeInfo.labelAttributes(forRole: role).contains("AXValue"), "\(role)")
+        }
+        for role in ["AXSlider", "AXCheckBox", "AXPopUpButton"] {
+            #expect(PointNodeInfo.labelAttributes(forRole: role).contains("AXValue"), "\(role)")
+        }
+        #expect(PointNodeInfo.labelAttributes(forRole: "AXWindow").isEmpty)
+    }
+}

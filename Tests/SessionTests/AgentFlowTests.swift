@@ -5,6 +5,7 @@ import AgentCore
 import Transcriber
 import StatusSurface
 import Speaker
+import ScreenContext
 
 /// AgentFlow 编排:假模型/假工具/假面板断言面板状态序列(不打网、不占麦)。
 /// 循环细节(回喂/压缩/多调用)由 AgentCoreTests 覆盖,这里只测会话层的输入输出。
@@ -153,7 +154,8 @@ struct AgentFlowTests {
         clock: TestClock = TestClock(),
         window: TimeInterval = 1_800,
         budget: Int = 60,
-        store: LastSessionStore? = nil
+        store: LastSessionStore? = nil,
+        releasePointing: @escaping @Sendable () -> Void = {}
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
@@ -169,7 +171,8 @@ struct AgentFlowTests {
             continuationWindow: window,
             continuationBudget: budget,
             now: { clock.now },
-            sessionStore: store
+            sessionStore: store,
+            releasePointing: releasePointing
         )
         return (flow, panel)
     }
@@ -235,6 +238,31 @@ struct AgentFlowTests {
         #expect(tools.executed.isEmpty)
         #expect(texts(panel.phases).contains { $0.hasPrefix("ERR:大脑出错") })
         #expect(panel.phases.last == .idle)
+    }
+
+    @Test("指点(ADR-0019):「用户指了」随用户话进日志;会话结束解除钉住")
+    func pointingGoesIntoUserMessageAndIsReleased() async {
+        let released = Counter()
+        let (flow, _) = Self.makeFlow(model: ScriptedModel(), tools: RecordingTools(),
+                                      releasePointing: { released.increment() })
+        let target = PointedElement(ref: "e12", role: "AXButton", label: "删除", appName: "备忘录")
+        await flow.run(transcript: "把这个删掉", pointed: [PointingInput(tool: .pin, point: .zero, target: target)])
+        guard case .user(let said)? = flow.lastLog?.items.first else {
+            Issue.record("日志首项应是用户话")
+            return
+        }
+        #expect(said.hasPrefix("用户说:「把这个删掉」\n用户指了"))
+        #expect(said.contains("- [e12] button「删除」(图钉)"))
+        #expect(released.value == 1)
+    }
+
+    @Test("指点:空转写提前返回也解除钉住")
+    func pointingReleasedOnEarlyReturn() async {
+        let released = Counter()
+        let (flow, _) = Self.makeFlow(model: ScriptedModel(), tools: RecordingTools(),
+                                      releasePointing: { released.increment() })
+        await flow.run(transcript: "  ", pointed: [PointingInput(tool: .pin, point: .zero, target: nil)])
+        #expect(released.value == 1)
     }
 
     @Test("空转写:提示没听到,直接收尾")
@@ -560,4 +588,12 @@ struct AgentFlowTests {
         await flow.run(transcript: "hi")
         #expect(model.systems.first?.contains("上一场") ?? false)
     }
+}
+
+/// 线程安全计数(@Sendable 闭包里累加)。
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }
