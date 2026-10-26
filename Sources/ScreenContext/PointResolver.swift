@@ -33,14 +33,22 @@ public struct PointNodeInfo: Sendable, Equatable {
         self.pressable = pressable
     }
 
-    /// 读标签用的属性,按优先序(隐私,同 Scrawl `ax.rs`):
-    /// 输入框永不读 AXValue(用户在里面打的字);窗口/应用永不读标题。
+    /// 值即控件状态的角色(滑块刻度、复选框勾选、弹出按钮当前项):只有它们读 AXValue。
+    /// 白名单而非黑名单——文字、标题、链接、单元格的 AXValue 可能是用户正在写的内容
+    /// (富文本编辑器里的文字节点未必能找到外层输入框),一律不读。
+    static let valueLabelRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        "AXSlider", "AXIncrementor", "AXDisclosureTriangle",
+    ]
+
+    /// 读标签用的属性,按优先序 title → description → value → placeholder(隐私,同 Scrawl `ax.rs`):
+    /// AXValue 只对白名单角色读(输入框永不读);窗口/应用永不读标题。
     static func labelAttributes(forRole role: String) -> [String] {
-        if role == "AXWindow" || role == "AXApplication" { return [] }
-        if SnapshotBuilder.textInputRoles.contains(role) {
-            return [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+        if PointResolver.containerRoles.contains(role) { return [] }
+        if valueLabelRoles.contains(role) {
+            return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute]
         }
-        return [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXPlaceholderValueAttribute]
+        return [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
     }
 }
 
@@ -149,14 +157,14 @@ enum LivePointHitTest {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
         for window in windows {  // 前到后
-            // 只认普通窗口层(0):菜单栏、Dock、录屏边框/光标高亮这类悬浮覆盖层不挡指点(它们走坐标兜底)
-            guard (window[kCGWindowLayer as String] as? Int) == 0,
-                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
             else { continue }
-            return pid
+            // 最上层盖住该点的是普通窗口(层 0)才查;菜单栏、Dock、浮动面板、悬浮覆盖层 → nil,
+            // 走坐标兜底——不越过它去钉下面那个应用的元素(会钉错)
+            return (window[kCGWindowLayer as String] as? Int) == 0 ? pid : nil
         }
         return nil
     }

@@ -137,12 +137,15 @@ struct PointingTests {
         #expect(PointLabel.make(title: String(repeating: "长", count: 100), desc: "", value: "", placeholder: "").count == 60)
     }
 
-    @Test("隐私:输入框不读 AXValue,窗口不读标题")
+    @Test("隐私:AXValue 只对值即状态的控件读;输入框、文字、标题、链接、单元格都不读;窗口不读标题")
     func privacyAttributes() {
-        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] {
-            #expect(!PointNodeInfo.labelAttributes(forRole: role).contains("AXValue"))
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
+                     "AXStaticText", "AXHeading", "AXLink", "AXCell", "AXGroup", "AXUnknown", "AXFooCustom"] {
+            #expect(!PointNodeInfo.labelAttributes(forRole: role).contains("AXValue"), "\(role)")
         }
-        #expect(PointNodeInfo.labelAttributes(forRole: "AXButton").contains("AXValue"))
+        for role in ["AXSlider", "AXCheckBox", "AXPopUpButton"] {
+            #expect(PointNodeInfo.labelAttributes(forRole: role).contains("AXValue"), "\(role)")
+        }
         #expect(PointNodeInfo.labelAttributes(forRole: "AXWindow").isEmpty)
     }
 }
