@@ -175,11 +175,16 @@ final class MockEventPoster: EventPosting, @unchecked Sendable {
     private(set) var cmdVCount = 0
     private(set) var typedTexts: [String] = []
     private(set) var backspacesPosted = 0
+    /// 接上剪贴板 mock 后,记下每次 ⌘V 那一刻剪贴板里的文字(= 真正粘出去的内容)
+    var pasteSource: MockPasteboard?
+    private(set) var pastedTexts: [String] = []
 
     @discardableResult
     func postCmdV() -> Bool {
-        lock.withLock {
+        let pasted = pasteSource?.currentText
+        return lock.withLock {
             cmdVCount += 1
+            if let pasted { pastedTexts.append(pasted) }
             return cmdVResult
         }
     }
@@ -203,6 +208,7 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
     private let lock = NSLock()
 
     private var current: [PasteboardEntry]
+    private var changes = 0
     var writeShouldFail = false
 
     private(set) var writeCalls: [String] = []
@@ -234,6 +240,7 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
                 PasteboardMarkers.transient,
             ]
             current = [PasteboardEntry(type: NSPasteboard.PasteboardType.string.rawValue, data: Data(text.utf8))]
+            changes += 1
             return true
         }
     }
@@ -242,10 +249,24 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
         lock.withLock {
             restored.append(snapshot)
             current = snapshot.entries
+            changes += 1
+        }
+    }
+
+    var changeCount: Int { lock.withLock { changes } }
+
+    /// 模拟用户自己复制了一段文字
+    func userCopies(_ text: String) {
+        lock.withLock {
+            current = [PasteboardEntry(type: "public.utf8-plain-text", data: Data(text.utf8))]
+            changes += 1
         }
     }
 
     var restoreCount: Int { lock.withLock { restored.count } }
+    var currentText: String {
+        lock.withLock { current.first { $0.type == "public.utf8-plain-text" }?.data.flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+    }
     var currentEntries: [PasteboardEntry] { lock.withLock { current } }
 }
 

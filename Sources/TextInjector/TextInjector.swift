@@ -19,6 +19,8 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
 
     private let lock = NSLock()
     private var captured: Captured?
+    /// 跨注入共享:连续粘贴只暂存一次原件、最后一次后才还原
+    private let pasteLease = PasteboardLease()
 
     private struct Captured {
         let appPID: pid_t?
@@ -162,6 +164,7 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
         channels.append(PasteChannel(appPID: cap.appPID,
                                      box: cap.box,
                                      pasteboard: pasteboard,
+                                     lease: pasteLease,
                                      poster: poster,
                                      system: system,
                                      timing: timing))
