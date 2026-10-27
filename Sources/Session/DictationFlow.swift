@@ -153,35 +153,37 @@ public final class DictationFlow: SessionMode {
         if landed {
             injectedText = text
         } else {
-            isLive = false // 屏上停在 injectedText,终稿时由 syncToText 一次补齐
+            isLive = false // 屏上停在 injectedText,终稿时一次补齐
         }
     }
 
     /// 终稿:把屏幕上的文字同步到 `text`(完整回落链):前缀延伸 → 注入增量;否则整体替换。
-    /// 返回 false = 注入失败(已显示错误形态)。
+    /// 返回 false = 没输入进去(已显示错误形态)。
     private func syncToText(_ text: String) async -> Bool {
         if text == injectedText { return true }
-        if text.hasPrefix(injectedText) {
+        // 实时上屏中途失败过:目标里的选区/光标可能已不在原处,终稿不接续增量,
+        // 一律按账本整体替换(规划器会读实况选区)
+        let canAppend = isLive || injectedText.isEmpty
+        let outcome: InjectionOutcome
+        if canAppend, text.hasPrefix(injectedText) {
             let delta = String(text.dropFirst(injectedText.count))
-            let outcome = await injector.inject(delta)
+            outcome = await injector.inject(delta)
             Self.dbg("inject 增量 \(delta.count)字 → \(outcome)")
-            if case .failed(let reason) = outcome {
-                status.show(.error("注入失败:\(reason)"))
-                sound.playError()
-                return false
-            }
-            injectedText = text
-            return true
         } else {
-            let outcome = await injector.replaceSinceCapture(with: text)
+            outcome = await injector.replaceSinceCapture(with: text)
             Self.dbg("replace 终稿 \(text.count)字 → \(outcome)")
-            if case .failed(let reason) = outcome {
-                status.show(.error("注入失败:\(reason)"))
-                sound.playError()
-                return false
-            }
+        }
+        switch outcome {
+        case .injectedAX, .injectedPaste, .injectedKeystroke:
             injectedText = text
             return true
+        case .skippedSecureField:
+            status.show(.error("密码输入框,不自动输入"))
+            return false
+        case .failed(let reason):
+            status.show(.error("注入失败:\(reason)"))
+            sound.playError()
+            return false
         }
     }
 

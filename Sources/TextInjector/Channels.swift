@@ -64,9 +64,20 @@ internal actor AXChannel: InjectionChannel {
             let length = value.utf16.count
             guard count > 0, count <= length else { return false }
             let tail = NSRange(location: length - count, length: count)
-            guard element.setSelectedTextRange(tail), element.setSelectedText(text) else { return false }
+            guard element.setSelectedTextRange(tail) else { return false }
+            guard element.setSelectedText(text) else {
+                collapseSelection(atEndOf: value)
+                return false
+            }
         }
-        return AXVerification.axWriteChanged(beforeValue: before, afterValue: element.valueText()) ?? true
+        let changed = AXVerification.axWriteChanged(beforeValue: before, afterValue: element.valueText()) ?? true
+        if !changed, case .deleteTail = plan, let value = before { collapseSelection(atEndOf: value) }
+        return changed
+    }
+
+    /// 选尾后写入失败:别把已上屏的字留在选中态(下一次写入会把它盖掉),光标收回末尾
+    private func collapseSelection(atEndOf value: String) {
+        element.setSelectedTextRange(NSRange(location: value.utf16.count, length: 0))
     }
 }
 
