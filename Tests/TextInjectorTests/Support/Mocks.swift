@@ -175,11 +175,16 @@ final class MockEventPoster: EventPosting, @unchecked Sendable {
     private(set) var cmdVCount = 0
     private(set) var typedTexts: [String] = []
     private(set) var backspacesPosted = 0
+    /// 接上剪贴板 mock 后,记下每次 ⌘V 那一刻剪贴板里的文字(= 真正粘出去的内容)
+    var pasteSource: MockPasteboard?
+    private(set) var pastedTexts: [String] = []
 
     @discardableResult
     func postCmdV() -> Bool {
-        lock.withLock {
+        let pasted = pasteSource?.currentText
+        return lock.withLock {
             cmdVCount += 1
+            if let pasted { pastedTexts.append(pasted) }
             return cmdVResult
         }
     }
@@ -246,6 +251,9 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
     }
 
     var restoreCount: Int { lock.withLock { restored.count } }
+    var currentText: String {
+        lock.withLock { current.first { $0.type == "public.utf8-plain-text" }?.data.flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+    }
     var currentEntries: [PasteboardEntry] { lock.withLock { current } }
 }
 

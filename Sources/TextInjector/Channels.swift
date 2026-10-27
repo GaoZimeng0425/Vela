@@ -88,12 +88,13 @@ internal struct PasteTiming: Sendable {
                                   refocusSettleMs: 1)
 }
 
-/// ⌘V 通道:暂存剪贴板 → 激活目标 → AXPress 重聚焦 → 写剪贴板(带隐私标记)
-/// → 合成 ⌘V → 异步延迟恢复剪贴板。
+/// ⌘V 通道:激活目标 → AXPress 重聚焦 → 占用剪贴板租约(无租约才暂存原件)
+/// → 写剪贴板(带隐私标记)→ 合成 ⌘V → 顺延还原(最后一次粘贴后才还原原件)。
 internal actor PasteChannel: InjectionChannel {
     private let appPID: pid_t?
     private let box: AXElementBox?
     private let pasteboard: any Pasteboarding
+    private let lease: PasteboardLease
     private let poster: any EventPosting
     private let system: any AXSystemProviding
     private let timing: PasteTiming
@@ -101,12 +102,14 @@ internal actor PasteChannel: InjectionChannel {
     init(appPID: pid_t?,
          box: AXElementBox?,
          pasteboard: any Pasteboarding,
+         lease: PasteboardLease,
          poster: any EventPosting,
          system: any AXSystemProviding,
          timing: PasteTiming) {
         self.appPID = appPID
         self.box = box
         self.pasteboard = pasteboard
+        self.lease = lease
         self.poster = poster
         self.system = system
         self.timing = timing
@@ -128,25 +131,15 @@ internal actor PasteChannel: InjectionChannel {
             try? await Task.sleep(for: .milliseconds(timing.refocusSettleMs))
         }
 
-        let snapshot = pasteboard.snapshotAllTypes()
-        // 只要动过剪贴板(写失败也可能已 clearContents),都要安排恢复
-        defer { scheduleRestore(snapshot) }
+        lease.acquire(pasteboard)
+        // 只要动过剪贴板(写失败也可能已 clearContents),都要安排还原
+        defer { lease.scheduleRelease(pasteboard, after: timing.restoreDelayMs) }
 
         guard pasteboard.writeConcealed(text) else { return nil } // 写失败 → 回落逐字符
         try? await Task.sleep(for: .milliseconds(timing.writeSettleMs))
         guard poster.postCmdV() else { return nil } // 事件构造失败 → 回落逐字符
         try? await Task.sleep(for: .milliseconds(timing.pasteSettleMs))
         return .injectedPaste
-    }
-
-    /// 延迟异步恢复:给目标 app 留出消费 ⌘V 的时间,不阻塞 inject 返回。
-    private func scheduleRestore(_ snapshot: PasteboardSnapshot) {
-        let pasteboard = self.pasteboard
-        let delay = timing.restoreDelayMs
-        Task.detached(priority: .utility) {
-            try? await Task.sleep(for: .milliseconds(max(delay, 1)))
-            pasteboard.restore(snapshot)
-        }
     }
 }
 

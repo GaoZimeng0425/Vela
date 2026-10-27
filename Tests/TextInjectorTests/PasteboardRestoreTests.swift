@@ -98,4 +98,30 @@ struct PasteboardRestoreTests {
         #expect(restoredInTime)
         #expect(pasteboard.restored.first?.entries.isEmpty == true)
     }
+
+    /// 回归(用户真机报告:听写在 Electron/微信里出现两段不同文字 + 夹带剪贴板旧内容)。
+    /// 流式上屏每段增量都走粘贴;上一次粘贴的延迟恢复若落在下一次「写剪贴板 → ⌘V」之间,
+    /// ⌘V 粘出的就是用户原来的剪贴板,账本又按增量记,终稿删不干净。
+    /// 时序按生产配方的比例缩小:恢复延迟 < 写入后等待。
+    @Test func consecutivePastes_neverPasteRestoredClipboard_andRestoreOriginalOnce() async {
+        let original = [PasteboardEntry(type: "public.utf8-plain-text", data: Data("用户原来的剪贴板".utf8))]
+        let system = MockAXSystem(appInfo: .init(pid: 9, bundleID: "com.tencent.xinWeChat", chromiumFramework: false),
+                                  focused: nil)
+        let pasteboard = MockPasteboard(initial: original)
+        let poster = MockEventPoster()
+        poster.pasteSource = pasteboard
+        let timing = PasteTiming(writeSettleMs: 30, pasteSettleMs: 1, restoreDelayMs: 10, refocusSettleMs: 1)
+        let injector = TextInjector(system: system, pasteboard: pasteboard, poster: poster, timing: timing)
+        injector.captureTarget()
+
+        for delta in ["把这个", "删掉", "吧"] {
+            #expect(await injector.inject(delta) == .injectedPaste)
+        }
+
+        #expect(poster.pastedTexts == ["把这个", "删掉", "吧"])
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(pasteboard.currentEntries == original)  // 最终还原成用户原来的剪贴板,而不是某段中间文字
+        #expect(pasteboard.snapshotCount == 1)  // 一轮连续粘贴只暂存一次原件
+    }
 }
+
