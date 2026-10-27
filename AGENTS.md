@@ -6,16 +6,16 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(16
 
 ## 开发流程:Ruflo(2026-10-25 起)
 
-开发流程由 Ruflo 承担。Claude Code 是主宿主,ZCode 是辅宿主。
+开发流程由 Ruflo 承担,只在 Claude Code 里运行;ZCode 不参与 Ruflo 流程。
 
 - **Claude Code**:按 `CLAUDE.md`(Ruflo 生成的协调协议)工作。hooks、89 个 agent、31 个 skill、命令组,以及 SPARC / DDD / ADR / 测试生成 / 安全审计 / 文档 / 成本追踪 / AgentDB 记忆 / swarm / mods / console 共 11 个插件,都在 `.claude/` 与 `.claude/settings.json`(项目作用域,首次可信启动时自动从 `ruvnet/ruflo` 市场安装)。MCP server 由项目级 `.mcp.json` 注册,锁 `ruflo@3.63.0`。
-- **ZCode**:同一个 Ruflo MCP server 由 `.zcode/config.json` 工作区级注册,工具以 `mcp__ruflo__*` 出现;`.zcode/skills` 是指向 `.claude/skills` 的符号链接,两宿主读同一套 skills。ZCode 没有 Ruflo 的 hooks 与自动路由:重流程(规格 → 架构 → 实现 → 测试 → 评审)在 Claude Code 跑;ZCode 侧做阅读、问答、小修,以及用 Ruflo 记忆工具(`memory_*` / `agentdb_*`)读写跨会话记忆。
+- **ZCode**:不接 Ruflo——不注册它的 MCP server,也不共享它的 skills(`.zcode/` 下没有工作区级配置,ZCode 在本仓库只用全局 skill 与插件)。ZCode 侧只做阅读、问答、小修;所有流程性工作(规格 → 架构 → 实现 → 测试 → 评审)在 Claude Code 跑。
 - **需求进入方式不变**:用户只说人话提事;agent 负责路由与落地,用户不碰 git。
 - **CLI 用 npm 全局安装并锁版本**(Ruflo 官方安装方式;试过 bun,钩子查找与安装脚本处理都不如 npm 顺):`npm install -g ruflo@<ver> --allow-scripts=agentdb,agentic-flow,better-sqlite3,argon2,hnswlib-node,onnxruntime-node,protobufjs,@google/genai,sharp,tldjs,@claude-flow/cli`——新版 npm 默认拦依赖的安装脚本(SQLite 原生模块等),一次性放行,不改 npm 全局配置;依赖清单变了以 npm 的 `allow-scripts` 警告为准。全局包跟随 fnm 当前 Node 版本,换 Node 大版本后重装。`.claude/helpers/` 的钩子经 npm 全局前缀找到这份;没有它时退回不锁版本的 `npx`(状态栏脚本不认嵌套布局,始终走 `npx --prefer-offline @claude-flow/cli`,只影响显示)。手动调 CLI 一律用 `ruflo …`,不照 `CLAUDE.md` 示例里的 `npx …@latest`。
 - **Ruflo 的 Claude 配置只放项目级**:钩子、插件、MCP、状态栏都在本仓库 `.claude/` 与 `.mcp.json`,不进 `~/.claude/`——其他项目用别的工作流。`ruflo init` 曾往全局 `~/.claude/CLAUDE.md` 写入下面这段,已移到这里:
   - 多文件任务或复杂功能时,用 ToolSearch 找并调用 Ruflo 的 MCP 工具;常用 `memory_store`、`memory_search`、`hooks_route`、`swarm_init`、`agent_spawn`。
   - 开工前看 system-reminder 里的 `[INTELLIGENCE]` 模式建议。
-- **升级 Ruflo**:同时改 `.mcp.json` 与 `.zcode/config.json` 里的版本号,按上面的命令全局装新版本,再在仓库根跑 `ruflo init upgrade`;升级后检查 `CLAUDE.md` 顶部的 `@AGENTS.md` 仍在、`~/.claude/` 没被写入 Ruflo 内容。Ruflo 近乎每日发版,只用锁定版本。
+- **升级 Ruflo**:改 `.mcp.json` 里的版本号,按上面的命令全局装新版本,再在仓库根跑 `ruflo init upgrade`;升级后检查 `CLAUDE.md` 顶部的 `@AGENTS.md` 仍在、`~/.claude/` 没被写入 Ruflo 内容。Ruflo 近乎每日发版,只用锁定版本。
 - **运行时数据已 gitignore**:`.claude-flow/data|logs|sessions/`、`.swarm/`、仓库根的 `ruvector.db`、`.claude/settings.local.json`。随仓库提交的是 `CLAUDE.md`、`.mcp.json`、`.claude/`、`.claude-flow/config.yaml` 与 `CAPABILITIES.md`。
 - 不接 Ruflo 的云端服务(flow-nexus / ruOS / Managed Agents);相关 skill 已移除,本地能力足够。
 
