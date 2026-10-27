@@ -1,6 +1,6 @@
 # AgentProfile:多 agent 的定义、配给与声明式订阅
 
-2026-10-23(决策票 `.scratch/event-driven-agents/issues/02`)。
+2026-10-23(决策票 `.scratch/event-driven-agents/issues/02`(目录已于 ab0dd99 删除,见 git 历史))。实施状态(2026-10-27 盘点):未实施。第 4 条「无人认领落通用助手」已被 ADR-0015 第 4b 条推翻——无人认领的事件只记录不唤醒。
 
 ## 决策
 

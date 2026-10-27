@@ -1,6 +1,6 @@
 # MCP 桥接:swift-sdk + 自管进程 + 纯装饰器入注册表
 
-2026-10-23(调研 `.scratch/event-driven-agents/research/03-mcp-ecosystem.md` + 决策票 05)。v1 时期「不引 MCP」(ADR-0009)就此退役。
+2026-10-23(调研 `.scratch/event-driven-agents/research/03-mcp-ecosystem.md`(目录已于 ab0dd99 删除,见 git 历史) + 决策票 05)。v1 时期「不引 MCP」(ADR-0009)就此退役。实施状态(2026-10-27 盘点):未实施。
 
 ## 决策
 

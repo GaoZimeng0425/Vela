@@ -1,6 +1,6 @@
 # 无人值守:三级动作制与生命周期
 
-2026-10-23(决策票 `.scratch/event-driven-agents/issues/04` 与 `05`)。
+2026-10-23(决策票 `.scratch/event-driven-agents/issues/04`(目录已于 ab0dd99 删除,见 git 历史) 与 `05`)。实施状态(2026-10-27 盘点):未实施。
 
 ## 决策
 
