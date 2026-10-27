@@ -1,6 +1,6 @@
 # 事件总线:入向事实 + AX 并行/键鼠令牌 + 热键统一
 
-2026-10-23(决策票 `.scratch/event-driven-agents/issues/01`,ZCode CUA 调研 `~/Documents/Learn/macos/computer-use-架构设计-2026-10-19.md` 支撑)。外部 AI 的 Event Hub 服务端方案(Redis/Kafka/worker 池)被裁掉:多用户平台的病,单进程没有。
+2026-10-23(决策票 `.scratch/event-driven-agents/issues/01`(目录已于 ab0dd99 删除,见 git 历史),ZCode CUA 调研 `~/Documents/Learn/macos/computer-use-架构设计-2026-10-19.md` 支撑)。实施状态(2026-10-27 盘点):EventCore(事件/源协议/总线/JSONL 日志)已落地并在组装层实例化,但尚无订阅者、无真实事件源(仅 `VELA_EVENT_DEMO` 示例事件),`SessionCoordinator.runEventAgent` 无调用方;HandToken 未接线。外部 AI 的 Event Hub 服务端方案(Redis/Kafka/worker 池)被裁掉:多用户平台的病,单进程没有。
 
 ## 决策
 

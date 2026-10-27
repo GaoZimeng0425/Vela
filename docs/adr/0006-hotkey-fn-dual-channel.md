@@ -1,7 +1,7 @@
 # ADR-0006:热键 = fn 双路监听 + ⌃⌥ 兜底 + ⌘⌥Space 免提,CGEventTap 自建
 
 - 状态:已被 ADR-0012 取代(2026-10-20):热键改为用户在设置里录制的 KeyboardShortcuts 组合键,CGEventTap 热键层删除
-- 关联:逆向报告 fn 机制;调研 `.scratch/voiceos-v1/research/`(热键票)
+- 关联:逆向报告 fn 机制;调研 `.scratch/voiceos-v1/research/`(目录已于 ab0dd99 删除,见 git 历史)(热键票)
 
 ## 背景
 

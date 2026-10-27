@@ -1,7 +1,7 @@
 # ADR-0005:ASR = 本地混合(SpeechAnalyzer 实时上屏 + whisper.cpp 终稿重解码)
 
 - 状态:已接受(2026-10-16,票 02);2026-10-20 修订(工单 03,见文末)
-- 关联:调研 `.scratch/voiceos-v1/research/`(ASR 候选矩阵)
+- 关联:调研 `.scratch/voiceos-v1/research/`(目录已于 ab0dd99 删除,见 git 历史)(ASR 候选矩阵)
 
 ## 背景
 
