@@ -129,11 +129,12 @@ struct StubError: Error {}
 
 /// 等部分结果消费到指定那条(全量并跑时固定 sleep 不够,松手会抢在消费完之前)
 @MainActor
-func waitUntilShown(_ partial: String, in status: RecordingStatus, timeoutMs: Int = 3_000) async {
+func waitUntilShown(_ partial: String, in status: RecordingStatus, timeoutMs: Int = 3_000) async -> Bool {
     let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
     while Date() < deadline, !status.phases.contains(.dictating(partial: partial)) {
         try? await Task.sleep(for: .milliseconds(5))
     }
+    return status.phases.contains(.dictating(partial: partial))
 }
 
 // MARK: - 用例
@@ -150,7 +151,7 @@ struct DictationFlowTests {
 
         await flow.startDictation()
         // 等 partialTask 消费完脚本
-        await waitUntilShown("你好 world 重构", in: st)
+        #expect(await waitUntilShown("你好 world 重构", in: st))
         await flow.finishDictation()
 
         #expect(inj.captures == 1)
@@ -172,7 +173,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        await waitUntilShown("重构这个视图", in: st)
+        #expect(await waitUntilShown("重构这个视图", in: st))
         await flow.finishDictation()
 
         // 第二条不以第一条为前缀 → 中途就走 AX 整体替换;终稿与屏上一致,不再写
@@ -190,7 +191,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        await waitUntilShown("把这个删掉吧", in: st)
+        #expect(await waitUntilShown("把这个删掉吧", in: st))
         await flow.finishDictation()
 
         // 只试一次实时上屏,失败后不再尝试;终稿整句注入一次
@@ -199,7 +200,7 @@ struct DictationFlowTests {
         #expect(st.phases.last == .idle)
     }
 
-    @Test func liveTypingFailsMidway_finalCompletesFromWhatLanded() async {
+    @Test func liveTypingFailsMidway_finalReplacesWhole() async {
         let t = ScriptedTranscriber()
         t.script = .success(["你好", "你好世界"])
         t.finalText = "你好世界!"
@@ -208,7 +209,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        await waitUntilShown("你好世界", in: st)
+        #expect(await waitUntilShown("你好世界", in: st))
         await flow.finishDictation()
 
         // 「你好」已上屏;第二条写失败 → 终稿不接续增量,按账本整体替换一次
@@ -226,7 +227,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        await waitUntilShown("Ice cream", in: st)
+        #expect(await waitUntilShown("Ice cream", in: st))
         await flow.finishDictation()
 
         #expect(inj.calls == ["live(I scream)", "liveReplace(Ice cream)✗", "replace(I scream for ice cream)"])
@@ -244,7 +245,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st, sound: sound)
 
         await flow.startDictation()
-        await waitUntilShown("密码", in: st)
+        #expect(await waitUntilShown("密码", in: st))
         await flow.finishDictation()
 
         guard case .error = st.phases.last else {
@@ -280,7 +281,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st, sound: sound)
 
         await flow.startDictation()
-        await waitUntilShown("你好", in: st)
+        #expect(await waitUntilShown("你好", in: st))
         await flow.finishDictation()
         guard case .error(let msg) = st.phases.last else {
             Issue.record("expected .error")
