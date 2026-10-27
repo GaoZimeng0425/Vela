@@ -3,6 +3,7 @@ import Testing
 import Transcriber
 import TextInjector
 import StatusSurface
+import Speaker
 @testable import Session
 
 // MARK: - 测试假件
@@ -48,6 +49,8 @@ final class RecordingInjector: TextInjecting, @unchecked Sendable {
     private var _captures = 0
     var injectOutcome: InjectionOutcome = .injectedAX
     var replaceOutcome: InjectionOutcome = .injectedAX
+    /// false = 模拟不能 AX 直写的目标(微信/Slack 等),部分结果不上屏
+    var liveAccepted = true
 
     var calls: [String] {
         lock.lock(); defer { lock.unlock() }; return _calls
@@ -69,6 +72,50 @@ final class RecordingInjector: TextInjecting, @unchecked Sendable {
     func replaceSinceCapture(with text: String) async -> InjectionOutcome {
         record("replace(\(text))"); return replaceOutcome
     }
+    func injectLive(_ text: String) async -> Bool {
+        record("live(\(text))\(liveAccepted ? "" : "✗")"); return liveAccepted
+    }
+    func replaceLiveSinceCapture(with text: String) async -> Bool {
+        record("liveReplace(\(text))\(liveAccepted ? "" : "✗")"); return liveAccepted
+    }
+}
+
+/// 实时上屏只成功第一次的注入器(模拟中途 AX 写失败)
+final class LiveOnceInjector: TextInjecting, @unchecked Sendable {
+    private let inner = RecordingInjector()
+    private let lock = NSLock()
+    private var liveCount = 0
+    var calls: [String] { inner.calls }
+
+    private func nextLiveAccepted() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        liveCount += 1
+        return liveCount == 1
+    }
+
+    func captureTarget() { inner.captureTarget() }
+    func inject(_ text: String) async -> InjectionOutcome { await inner.inject(text) }
+    func replaceSinceCapture(with text: String) async -> InjectionOutcome {
+        await inner.replaceSinceCapture(with: text)
+    }
+    func injectLive(_ text: String) async -> Bool {
+        inner.liveAccepted = nextLiveAccepted()
+        return await inner.injectLive(text)
+    }
+    func replaceLiveSinceCapture(with text: String) async -> Bool {
+        inner.liveAccepted = nextLiveAccepted()
+        return await inner.replaceLiveSinceCapture(with: text)
+    }
+}
+
+final class RecordingSound: FeedbackSounding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _played: [String] = []
+    var played: [String] { lock.lock(); defer { lock.unlock() }; return _played }
+    private func record(_ s: String) { lock.lock(); defer { lock.unlock() }; _played.append(s) }
+    func playStart() { record("start") }
+    func playSuccess() { record("success") }
+    func playError() { record("error") }
 }
 
 @MainActor
@@ -79,6 +126,16 @@ final class RecordingStatus: StatusPresenting {
 }
 
 struct StubError: Error {}
+
+/// 等部分结果消费到指定那条(全量并跑时固定 sleep 不够,松手会抢在消费完之前)
+@MainActor
+func waitUntilShown(_ partial: String, in status: RecordingStatus, timeoutMs: Int = 3_000) async -> Bool {
+    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+    while Date() < deadline, !status.phases.contains(.dictating(partial: partial)) {
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return status.phases.contains(.dictating(partial: partial))
+}
 
 // MARK: - 用例
 
@@ -94,16 +151,13 @@ struct DictationFlowTests {
 
         await flow.startDictation()
         // 等 partialTask 消费完脚本
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await waitUntilShown("你好 world 重构", in: st))
         await flow.finishDictation()
 
         #expect(inj.captures == 1)
-        // 前缀链:首条(旧文本为空)注入全文,后续各注入增量;
-        // 终稿是第三条 partial 的前缀延伸 → 仍走增量(屏上文字等价,少一次替换)
-        #expect(inj.calls.contains("inject(你好)"))
-        #expect(inj.calls.contains("inject( world)"))
-        #expect(inj.calls.contains("inject( 重构)"))
-        #expect(inj.calls.last == "inject(一下)")
+        // 前缀链:部分结果走 AX 实时上屏,首条注入全文、后续各注入增量;
+        // 终稿是第三条 partial 的前缀延伸 → 完整回落链只补增量
+        #expect(inj.calls == ["live(你好)", "live( world)", "live( 重构)", "inject(一下)"])
         #expect(!inj.calls.contains { $0.hasPrefix("replace(") })
         #expect(st.phases.first == .dictating(partial: ""))
         #expect(st.phases.contains(.dictating(partial: "你好 world 重构")))
@@ -115,15 +169,90 @@ struct DictationFlowTests {
         t.script = .success(["重构一下", "重构这个视图"])
         t.finalText = "重构这个视图"
         let inj = RecordingInjector()
-        let flow = DictationFlow(transcriber: t, injector: inj, status: RecordingStatus())
+        let st = RecordingStatus()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await waitUntilShown("重构这个视图", in: st))
         await flow.finishDictation()
 
-        // 第二条不以第一条为前缀 → 中途就走整体替换
-        #expect(inj.calls.contains("inject(重构一下)"))
-        #expect(inj.calls.contains("replace(重构这个视图)"))
+        // 第二条不以第一条为前缀 → 中途就走 AX 整体替换;终稿与屏上一致,不再写
+        #expect(inj.calls == ["live(重构一下)", "liveReplace(重构这个视图)"])
+    }
+
+    @Test func targetWithoutLiveTyping_holdsPartials_injectsFinalOnce() async {
+        // 微信/Slack 式目标:AX 写不进去 → 部分结果只在胶囊里显示,松手一次输入
+        let t = ScriptedTranscriber()
+        t.script = .success(["把这个", "把这个删掉", "把这个删掉吧"])
+        t.finalText = "把这个删掉吧。"
+        let inj = RecordingInjector()
+        inj.liveAccepted = false
+        let st = RecordingStatus()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: st)
+
+        await flow.startDictation()
+        #expect(await waitUntilShown("把这个删掉吧", in: st))
+        await flow.finishDictation()
+
+        // 只试一次实时上屏,失败后不再尝试;终稿整句注入一次
+        #expect(inj.calls == ["live(把这个)✗", "inject(把这个删掉吧。)"])
+        #expect(st.phases.contains(.dictating(partial: "把这个删掉吧")))
+        #expect(st.phases.last == .idle)
+    }
+
+    @Test func liveTypingFailsMidway_finalReplacesWhole() async {
+        let t = ScriptedTranscriber()
+        t.script = .success(["你好", "你好世界"])
+        t.finalText = "你好世界!"
+        let inj = LiveOnceInjector()
+        let st = RecordingStatus()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: st)
+
+        await flow.startDictation()
+        #expect(await waitUntilShown("你好世界", in: st))
+        await flow.finishDictation()
+
+        // 「你好」已上屏;第二条写失败 → 终稿不接续增量,按账本整体替换一次
+        #expect(inj.calls == ["live(你好)", "live(世界)✗", "replace(你好世界!)"])
+    }
+
+    @Test func liveReplaceFails_prefixFinalStillReplacesWhole() async {
+        // 评审 HIGH:实时整体替换半途失败可能把已上屏的字留在选中态,
+        // 终稿若接续增量会把它盖掉 → 必须整体替换
+        let t = ScriptedTranscriber()
+        t.script = .success(["I scream", "Ice cream"])
+        t.finalText = "I scream for ice cream"
+        let inj = LiveOnceInjector()
+        let st = RecordingStatus()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: st)
+
+        await flow.startDictation()
+        #expect(await waitUntilShown("Ice cream", in: st))
+        await flow.finishDictation()
+
+        #expect(inj.calls == ["live(I scream)", "liveReplace(Ice cream)✗", "replace(I scream for ice cream)"])
+    }
+
+    @Test func secureFieldFinal_showsNotice_noSuccessSound() async {
+        let t = ScriptedTranscriber()
+        t.script = .success(["密码"])
+        t.finalText = "密码"
+        let inj = RecordingInjector()
+        inj.liveAccepted = false
+        inj.injectOutcome = .skippedSecureField
+        let st = RecordingStatus()
+        let sound = RecordingSound()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: st, sound: sound)
+
+        await flow.startDictation()
+        #expect(await waitUntilShown("密码", in: st))
+        await flow.finishDictation()
+
+        guard case .error = st.phases.last else {
+            Issue.record("expected .error, got \(String(describing: st.phases.last))")
+            return
+        }
+        #expect(!sound.played.contains("success"))
     }
 
     @Test func beginFailureShowsError() async {
@@ -145,17 +274,21 @@ struct DictationFlowTests {
         t.script = .success(["你好"])
         t.finalText = "你好"
         let inj = RecordingInjector()
+        inj.liveAccepted = false
         inj.injectOutcome = .failed(reason: "secure field")
         let st = RecordingStatus()
-        let flow = DictationFlow(transcriber: t, injector: inj, status: st)
+        let sound = RecordingSound()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: st, sound: sound)
 
         await flow.startDictation()
-        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await waitUntilShown("你好", in: st))
+        await flow.finishDictation()
         guard case .error(let msg) = st.phases.last else {
             Issue.record("expected .error")
             return
         }
         #expect(msg.contains("secure field"))
+        #expect(sound.played == ["start", "error"]) // 失败不播成功音
     }
 
     @Test func emptyFinalStillEndsIdle() async {

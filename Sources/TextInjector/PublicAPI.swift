@@ -16,6 +16,12 @@ public protocol TextInjecting: Sendable {
     func inject(_ text: String) async -> InjectionOutcome
     /// 听写终稿:删除 captureTarget 以来的注入内容并写入终稿
     func replaceSinceCapture(with text: String) async -> InjectionOutcome
+    /// 听写中途上屏:只走 AX 直写(不碰剪贴板、不发键盘事件)。
+    /// false = 这个目标不能实时上屏(没有可写元素 / AX 不可信 / 写入失败),
+    /// 调用方应改为松手后用 `replaceSinceCapture` 一次输入
+    func injectLive(_ text: String) async -> Bool
+    /// 同 `injectLive`,但删除 capture 以来的注入内容后写入(部分结果回退时用)
+    func replaceLiveSinceCapture(with text: String) async -> Bool
 }
 
 /// 占位实现(I0);I5 替换。
@@ -24,4 +30,6 @@ public struct NoopInjector: TextInjecting {
     public func captureTarget() {}
     public func inject(_ text: String) async -> InjectionOutcome { .failed(reason: "I5 未接线") }
     public func replaceSinceCapture(with text: String) async -> InjectionOutcome { .failed(reason: "I5 未接线") }
+    public func injectLive(_ text: String) async -> Bool { false }
+    public func replaceLiveSinceCapture(with text: String) async -> Bool { false }
 }
