@@ -28,6 +28,8 @@ internal protocol Pasteboarding: AnyObject, Sendable {
     func writeConcealed(_ text: String) -> Bool
     /// 恢复到快照内容
     func restore(_ snapshot: PasteboardSnapshot)
+    /// 剪贴板变更计数(每次写入 +1;用来判断用户是否在我们粘贴后自己复制过)
+    var changeCount: Int { get }
 }
 
 /// 剪贴板租约:一轮连续粘贴只暂存一次用户原件,最后一次粘贴后延迟还原一次。
@@ -42,12 +44,14 @@ internal final class PasteboardLease: @unchecked Sendable {
     private var original: PasteboardSnapshot?
     /// 每次占用/顺延都递增,过期的还原任务据此作废
     private var generation = 0
+    /// 我们最后一次写完后的变更计数;剪贴板计数与它不同 = 用户在那之后自己复制过
+    private var lastWrittenCount: Int?
 
-    /// 粘贴前调用:作废尚未执行的还原;无租约时才暂存原件。
+    /// 粘贴前调用:作废尚未执行的还原;无租约、或用户在租约期间自己复制过时,暂存当前内容为原件。
     func acquire(_ pasteboard: any Pasteboarding) {
         lock.withLock {
             generation += 1
-            if original == nil { original = pasteboard.snapshotAllTypes() }
+            if original == nil || userChanged(pasteboard) { original = pasteboard.snapshotAllTypes() }
         }
     }
 
@@ -55,6 +59,7 @@ internal final class PasteboardLease: @unchecked Sendable {
     func scheduleRelease(_ pasteboard: any Pasteboarding, after delay: UInt64) {
         let ticket = lock.withLock { () -> Int in
             generation += 1
+            lastWrittenCount = pasteboard.changeCount
             return generation
         }
         Task.detached(priority: .utility) { [self] in
@@ -64,12 +69,19 @@ internal final class PasteboardLease: @unchecked Sendable {
     }
 
     /// 还原在锁内完成:与下一次 acquire 互斥,不会被它暂存成「原件」。
+    /// 用户在最后一次粘贴后自己复制过:以用户的新内容为准,不还原。
     private func release(_ ticket: Int, _ pasteboard: any Pasteboarding) {
         lock.withLock {
             guard ticket == generation, let snapshot = original else { return }
-            pasteboard.restore(snapshot)
+            if !userChanged(pasteboard) { pasteboard.restore(snapshot) }
             original = nil
+            lastWrittenCount = nil
         }
+    }
+
+    private func userChanged(_ pasteboard: any Pasteboarding) -> Bool {
+        guard let lastWrittenCount else { return false }
+        return pasteboard.changeCount != lastWrittenCount
     }
 }
 
@@ -98,6 +110,8 @@ internal final class SystemPasteboard: Pasteboarding, @unchecked Sendable {
         for t in types.dropFirst() { _ = pb.setString("", forType: t) }
         return true
     }
+
+    var changeCount: Int { NSPasteboard.general.changeCount }
 
     func restore(_ snapshot: PasteboardSnapshot) {
         let pb = NSPasteboard.general

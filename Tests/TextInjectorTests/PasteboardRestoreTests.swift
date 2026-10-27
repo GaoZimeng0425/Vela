@@ -119,9 +119,53 @@ struct PasteboardRestoreTests {
         }
 
         #expect(poster.pastedTexts == ["把这个", "删掉", "吧"])
-        try? await Task.sleep(for: .milliseconds(80))
+        #expect(await waitUntilRestore(pasteboard))
         #expect(pasteboard.currentEntries == original)  // 最终还原成用户原来的剪贴板,而不是某段中间文字
         #expect(pasteboard.snapshotCount == 1)  // 一轮连续粘贴只暂存一次原件
+        #expect(pasteboard.restoreCount == 1)
+    }
+
+    @Test func pastesFartherApartThanRestoreDelay_restoreThenResnapshot() async {
+        let original = [PasteboardEntry(type: "public.utf8-plain-text", data: Data("原件".utf8))]
+        let pasteboard = MockPasteboard(initial: original)
+        let injector = TextInjector(
+            system: MockAXSystem(appInfo: .init(pid: 9, bundleID: "app", chromiumFramework: false), focused: nil),
+            pasteboard: pasteboard, poster: MockEventPoster(), timing: .fast)
+        injector.captureTarget()
+
+        _ = await injector.inject("一")
+        #expect(await waitUntilRestore(pasteboard))
+        _ = await injector.inject("二")
+        let deadline = Date().addingTimeInterval(3)
+        while pasteboard.restoreCount < 2, Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+
+        #expect(pasteboard.snapshotCount == 2)
+        #expect(pasteboard.restoreCount == 2)
+        #expect(pasteboard.currentEntries == original)
+    }
+
+    @Test func userCopiesDuringDictation_userContentWins() async {
+        let pasteboard = MockPasteboard()
+        let poster = MockEventPoster()
+        poster.pasteSource = pasteboard
+        let timing = PasteTiming(writeSettleMs: 1, pasteSettleMs: 1, restoreDelayMs: 200, refocusSettleMs: 1)
+        let injector = TextInjector(
+            system: MockAXSystem(appInfo: .init(pid: 9, bundleID: "app", chromiumFramework: false), focused: nil),
+            pasteboard: pasteboard, poster: poster, timing: timing)
+        injector.captureTarget()
+
+        _ = await injector.inject("前半句")
+        pasteboard.userCopies("用户刚复制的")      // 还原之前用户自己复制
+        _ = await injector.inject("后半句")         // 下一段粘贴:以用户新内容为原件
+        #expect(poster.pastedTexts == ["前半句", "后半句"])
+        #expect(await waitUntilRestore(pasteboard))
+        #expect(pasteboard.currentText == "用户刚复制的")
+
+        _ = await injector.inject("再来一句")
+        try? await Task.sleep(for: .milliseconds(20))
+        pasteboard.userCopies("最后复制的")          // 最后一次粘贴之后复制:不还原,用户内容为准
+        try? await Task.sleep(for: .milliseconds(400))
+        #expect(pasteboard.currentText == "最后复制的")
     }
 }
 
