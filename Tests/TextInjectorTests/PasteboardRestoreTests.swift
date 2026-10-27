@@ -164,8 +164,9 @@ struct PasteboardRestoreTests {
         _ = await injector.inject("再来一句")
         try? await Task.sleep(for: .milliseconds(20))
         pasteboard.userCopies("最后复制的")          // 最后一次粘贴之后复制:不还原,用户内容为准
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(400))  // 远超 200ms 还原延迟:还原任务已跑过并主动跳过
         #expect(pasteboard.currentText == "最后复制的")
+        #expect(pasteboard.restoreCount == 1)  // 只有第一轮那次还原
     }
 }
 

@@ -135,7 +135,9 @@ internal actor PasteChannel: InjectionChannel {
         // 只要动过剪贴板(写失败也可能已 clearContents),都要安排还原
         defer { lease.scheduleRelease(pasteboard, after: timing.restoreDelayMs) }
 
-        guard pasteboard.writeConcealed(text) else { return nil } // 写失败 → 回落逐字符
+        let written = pasteboard.writeConcealed(text)
+        lease.markWritten(pasteboard)
+        guard written else { return nil } // 写失败 → 回落逐字符
         try? await Task.sleep(for: .milliseconds(timing.writeSettleMs))
         guard poster.postCmdV() else { return nil } // 事件构造失败 → 回落逐字符
         try? await Task.sleep(for: .milliseconds(timing.pasteSettleMs))

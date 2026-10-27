@@ -55,11 +55,16 @@ internal final class PasteboardLease: @unchecked Sendable {
         }
     }
 
+    /// 写剪贴板后**立即**调用(写失败也调:clearContents 可能已改计数):记下我们这次写入后的计数。
+    /// 不能等到 ⌘V 之后再记——那段约 130ms 里用户的复制会被误认成我们的写入。
+    func markWritten(_ pasteboard: any Pasteboarding) {
+        lock.withLock { lastWrittenCount = pasteboard.changeCount }
+    }
+
     /// 粘贴后调用:`delay` 后还原原件——期间若再有粘贴,这次还原作废、顺延到那次之后。
     func scheduleRelease(_ pasteboard: any Pasteboarding, after delay: UInt64) {
         let ticket = lock.withLock { () -> Int in
             generation += 1
-            lastWrittenCount = pasteboard.changeCount
             return generation
         }
         Task.detached(priority: .utility) { [self] in
