@@ -11,6 +11,10 @@ import UsageStats
 ///
 /// 增量策略:新 partial 以旧 partial 为前缀 → 只注入增量;否则整体替换
 /// (SpeechAnalyzer 的易变段回退会产生非前缀 partial)。
+///
+/// 实时上屏只走 AX 直写;目标不支持(微信/Slack 等只能粘贴的应用)或中途写失败,
+/// 本轮余下的部分结果只在胶囊里显示,松手后一次输入终稿——
+/// 一轮听写最多动一次剪贴板,结构上消除连续粘贴与剪贴板还原的交错。
 @MainActor
 public final class DictationFlow: SessionMode {
     private let transcriber: any Transcribing
@@ -24,6 +28,8 @@ public final class DictationFlow: SessionMode {
     /// finishDictation 已开始的标志:拦下取消后在途的 applyPartial,
     /// 防止其插到终稿同步之后(MainActor 无数据竞争,但 await 点可交错)
     private var isFinishing = false
+    /// 本轮还在实时上屏;AX 写不进去时关掉,改为松手后一次输入
+    private var isLive = true
 
     public init(
         transcriber: any Transcribing,
@@ -60,6 +66,7 @@ public final class DictationFlow: SessionMode {
         partialTask?.cancel()
         injectedText = ""
         isFinishing = false
+        isLive = true
         status.show(.dictating(partial: ""))
         sound.playStart()
         injector.captureTarget()
@@ -95,11 +102,12 @@ public final class DictationFlow: SessionMode {
         }
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
-        await syncToText(final)
+        let landed = await syncToText(final)
+        injectedText = ""
+        guard landed else { return } // 失败形态留在胶囊上,不被 .idle 盖掉
         status.show(.idle)
         sound.playSuccess()
         if !final.isEmpty { await stats?.record(dictationFinal: final) }
-        injectedText = ""
     }
 
     /// 被打断:停止上屏,关掉转写会话(释放麦克风给下一个会话),丢弃终稿。
@@ -134,12 +142,25 @@ public final class DictationFlow: SessionMode {
     private func applyPartial(_ text: String) async {
         guard !isFinishing else { return }
         status.show(.dictating(partial: text))
-        await syncToText(text)
+        guard isLive, text != injectedText else { return }
+        let landed: Bool
+        if text.hasPrefix(injectedText) {
+            landed = await injector.injectLive(String(text.dropFirst(injectedText.count)))
+        } else {
+            landed = await injector.replaceLiveSinceCapture(with: text)
+        }
+        Self.dbg("live \(text.count)字 → \(landed)")
+        if landed {
+            injectedText = text
+        } else {
+            isLive = false // 屏上停在 injectedText,终稿时由 syncToText 一次补齐
+        }
     }
 
-    /// 把屏幕上的文字同步到 `text`:前缀延伸 → 注入增量;否则整体替换。
-    private func syncToText(_ text: String) async {
-        if text == injectedText { return }
+    /// 终稿:把屏幕上的文字同步到 `text`(完整回落链):前缀延伸 → 注入增量;否则整体替换。
+    /// 返回 false = 注入失败(已显示错误形态)。
+    private func syncToText(_ text: String) async -> Bool {
+        if text == injectedText { return true }
         if text.hasPrefix(injectedText) {
             let delta = String(text.dropFirst(injectedText.count))
             let outcome = await injector.inject(delta)
@@ -147,18 +168,20 @@ public final class DictationFlow: SessionMode {
             if case .failed(let reason) = outcome {
                 status.show(.error("注入失败:\(reason)"))
                 sound.playError()
-            } else {
-                injectedText = text
+                return false
             }
+            injectedText = text
+            return true
         } else {
             let outcome = await injector.replaceSinceCapture(with: text)
             Self.dbg("replace 终稿 \(text.count)字 → \(outcome)")
             if case .failed(let reason) = outcome {
                 status.show(.error("注入失败:\(reason)"))
                 sound.playError()
-            } else {
-                injectedText = text
+                return false
             }
+            injectedText = text
+            return true
         }
     }
 

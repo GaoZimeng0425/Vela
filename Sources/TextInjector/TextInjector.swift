@@ -6,6 +6,8 @@ import Foundation
 /// AX 直写(前后校验)→ ⌘V(hidSystemState 配方)→ 逐字符(0xCC)。
 /// axHostile(Electron/微信)前置跳过 AX;安全字段跳过并上报 `skippedSecureField`;
 /// 粘贴通道动过剪贴板后异步延迟恢复。
+/// 听写中途的部分结果只走 AX(`injectLive`/`replaceLiveSinceCapture`);
+/// 不能 AX 直写的目标改为松手后一次输入,一轮听写最多动一次剪贴板。
 ///
 /// 并发:captureTarget 是同步协议要求(真 AX/NSWorkspace 调用本就是同步 C API),
 /// 因此捕获态用锁保护;AX 元素句柄只在通道 actor 内被访问(串行)。
@@ -152,6 +154,41 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
             storeBookkeeping(cap)
         }
         return outcome
+    }
+
+    // MARK: - 听写中途上屏(仅 AX)
+
+    public func injectLive(_ text: String) async -> Bool {
+        guard text.count <= maxTextLength, var cap = copyCaptured(),
+              let box = liveBox(cap) else { return false }
+        guard await AXChannel(box: box).inject(text) == .injectedAX else { return false }
+        cap.injectedUTF16Count += text.utf16.count
+        storeBookkeeping(cap)
+        return true
+    }
+
+    public func replaceLiveSinceCapture(with text: String) async -> Bool {
+        guard text.count <= maxTextLength, var cap = copyCaptured(),
+              let box = liveBox(cap) else { return false }
+        let plan = ReplacementPlanner.plan(injectedUTF16Count: cap.injectedUTF16Count,
+                                           currentValue: box.element.valueText(),
+                                           selectedText: box.element.selectedText())
+        let landed: Bool
+        if plan == .insertOnly {
+            landed = await AXChannel(box: box).inject(text) == .injectedAX
+        } else {
+            landed = await AXChannel(box: box).replace(text, plan: plan)
+        }
+        guard landed else { return false }
+        cap.injectedUTF16Count = text.utf16.count
+        storeBookkeeping(cap)
+        return true
+    }
+
+    /// 能实时上屏的目标:有可写元素、AX 可信、非安全字段
+    private func liveBox(_ cap: Captured) -> AXElementBox? {
+        guard !cap.secure, !cap.hostileToAX else { return nil }
+        return cap.box
     }
 
     // MARK: - 回落链
