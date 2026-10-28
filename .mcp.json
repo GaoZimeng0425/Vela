@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "ruflo@3.63.0",
+        "ruflo@3.63.6",
         "mcp",
         "start"
       ],
