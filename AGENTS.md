@@ -19,6 +19,19 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(16
 - **运行时数据已 gitignore**:`.claude-flow/data|logs|sessions/`、`.swarm/`、仓库根的 `ruvector.db`、`.claude/settings.local.json`。随仓库提交的是 `CLAUDE.md`、`.mcp.json`、`.claude/`、`.claude-flow/config.yaml` 与 `CAPABILITIES.md`。
 - 不接 Ruflo 的云端服务(flow-nexus / ruOS / Managed Agents);相关 skill 已移除,本地能力足够。
 
+### 任务分级(2026-10-28 定)
+
+按 `CLAUDE.md` 的「When to Swarm」分级执行,不是每个任务都跑满 12 步。
+
+| 级别 | 判定 | 做法 |
+|---|---|---|
+| 所有任务 | — | 开工前查记忆(`memory_search`,带任务关键词);完工后把非显而易见的结论写回(`memory_store`,namespace `patterns`,key 用 `<领域>/<主题>`,带 `--provenance agent_output`)。纯问答且没有新结论的不写回 |
+| 组队 | 新功能、改 3 个以上文件、跨模块重构、安全或性能相关 | 架构 → 编码 → 测试 → 评审流水线(角色见 `CLAUDE.md` 的 Agent Routing);写代码的代理各占一个 `git feat` worktree、文件范围不重叠;最后由主会话经 `git feat-done` 合并 |
+| 小修 | 1–2 个文件、文档、配置、问答 | 直接改,改完交一个评审代理(「每个改动都要评审」照旧) |
+
+- **记忆库按当前目录定位**(`<cwd>/.swarm/memory.db`):在 `.worktree/<name>` 里直接跑 `ruflo memory …` 会另开一个空库。优先用 MCP 工具(server 在仓库根启动);要用 CLI 就回主检出跑,或加 `--path <仓库根>/.swarm/memory.db`。
+- **`CLAUDE.md` 是 Ruflo 的通用模板,与本仓库不符处以这里为准**:构建测试用 `swift build` / `swift test`(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
+
 ## Git 流程:develop 集成 + worktree 功能流(合并即部署)
 
 搬自 NemoNotch(2026-10-22),细节与逃生口见 `.githooks/` 各文件头注释与 `docs/agents/develop-flow.md`。**Agent 改完代码不要在主检出直接 commit —— pre-commit 会拦。**
