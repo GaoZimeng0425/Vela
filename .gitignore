@@ -18,3 +18,8 @@
 ruvector.db
 .swarm/
 .claude/settings.local.json
+.claude/proven-config.json
+.claude/.proven-config-version
+.claude-flow/policy/
+.claude-flow/harness-active-policy.json
+.claude-flow/mods/session.json

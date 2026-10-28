@@ -8,15 +8,15 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(16
 
 开发流程由 Ruflo 承担,只在 Claude Code 里运行;ZCode 不参与 Ruflo 流程。
 
-- **Claude Code**:按 `CLAUDE.md`(Ruflo 生成的协调协议)工作。hooks、89 个 agent、31 个 skill、命令组,以及 SPARC / DDD / ADR / 测试生成 / 安全审计 / 文档 / 成本追踪 / AgentDB 记忆 / swarm / mods / console 共 11 个插件,都在 `.claude/` 与 `.claude/settings.json`(项目作用域,首次可信启动时自动从 `ruvnet/ruflo` 市场安装)。MCP server 由项目级 `.mcp.json` 注册,锁 `ruflo@3.63.0`。
+- **Claude Code**:按 `CLAUDE.md`(Ruflo 生成的协调协议)工作。hooks、89 个 agent、31 个 skill、命令组,以及 SPARC / DDD / ADR / 测试生成 / 安全审计 / 文档 / 成本追踪 / AgentDB 记忆 / swarm / mods / console 共 11 个插件,都在 `.claude/` 与 `.claude/settings.json`(项目作用域,首次可信启动时自动从 `ruvnet/ruflo` 市场安装)。MCP server 由项目级 `.mcp.json` 注册,锁 `ruflo@3.63.6`。
 - **ZCode**:不接 Ruflo——不注册它的 MCP server,也不共享它的 skills(`.zcode/` 下没有工作区级配置,ZCode 在本仓库只用全局 skill 与插件)。ZCode 侧只做阅读、问答、小修;所有流程性工作(规格 → 架构 → 实现 → 测试 → 评审)在 Claude Code 跑。
 - **需求进入方式不变**:用户只说人话提事;agent 负责路由与落地,用户不碰 git。
 - **CLI 用 bun 全局安装并锁版本**:`bun add -g ruflo@<ver>`。依赖的安装脚本(better-sqlite3 等原生模块)靠 `~/.bun/install/global/package.json` 的 `trustedDependencies` 放行,已列好 `@claude-flow/cli`、`agentdb`、`agentic-flow`、`better-sqlite3`、`argon2`、`hnswlib-node`、`onnxruntime-node`、`protobufjs`、`@google/genai`、`sharp`、`tldjs`;装完用 `bun pm -g untrusted` 确认为 0。bun 的全局目录不随 fnm 切换的 Node 版本走(2026-10-27 从 npm 换来,起因:默认 Node 换版本后 npm 全局那份找不到,钩子悄悄退回不锁版本的 `npx`);但 better-sqlite3 等原生模块按安装时的 Node 现场编译、只认那个 ABI——钩子用 Claude Code 自己的 node 跑 CLI,换 Node 大版本(如 fnm 切到 v26)后命令能启动但读写记忆会失败,必须重装。`.claude/helpers/` 的钩子先查 npm 全局前缀,再经 PATH 上 `~/.bun/bin/ruflo` 的符号链接找到这份;都没有时退回不锁版本的 `npx`。状态栏脚本不探测 bun 全局目录,走 `npx --prefer-offline @claude-flow/cli`(只影响显示)。手动调 CLI 一律用 `ruflo …`,不照 `CLAUDE.md` 示例里的 `npx …@latest`。
 - **Ruflo 的 Claude 配置只放项目级**:钩子、插件、MCP、状态栏都在本仓库 `.claude/` 与 `.mcp.json`,不进 `~/.claude/`——其他项目用别的工作流。`ruflo init` 曾往全局 `~/.claude/CLAUDE.md` 写入下面这段,已移到这里:
   - 多文件任务或复杂功能时,用 ToolSearch 找并调用 Ruflo 的 MCP 工具;常用 `memory_store`、`memory_search`、`hooks_route`、`swarm_init`、`agent_spawn`。
   - 开工前看 system-reminder 里的 `[INTELLIGENCE]` 模式建议。
-- **升级 Ruflo**:改 `.mcp.json` 里的版本号,按上面的命令用 bun 全局装新版本,再在仓库根跑 `ruflo init upgrade`;升级后检查 `CLAUDE.md` 顶部的 `@AGENTS.md` 仍在、`~/.claude/` 没被写入 Ruflo 内容。Ruflo 近乎每日发版,只用锁定版本。
-- **运行时数据已 gitignore**:`.claude-flow/data|logs|sessions/`、`.swarm/`、仓库根的 `ruvector.db`、`.claude/settings.local.json`。随仓库提交的是 `CLAUDE.md`、`.mcp.json`、`.claude/`、`.claude-flow/config.yaml` 与 `CAPABILITIES.md`。
+- **升级 Ruflo**:改 `.mcp.json` 里的版本号,按上面的命令用 bun 全局装新版本,再在 feature worktree 里跑 `ruflo init upgrade`;升级后检查 `CLAUDE.md` 顶部的 `@AGENTS.md` 仍在、`~/.claude/` 没被写入 Ruflo 内容,并把 `.claude/helpers/` 逐个与包内自带的 `~/.bun/install/global/node_modules/@claude-flow/cli/.claude/helpers/` 比对——3.63.6 的 `init upgrade` 会用 CLI 内置生成器强制重写 `session.cjs`、`memory.cjs`,而生成器没跟上包内副本:`session.cjs` 丢掉会话文件损坏自愈与 `get` 命令(`memory.cjs` 仅注释不同),以包内版本为准。`statusline.cjs` 等 5 个关键 helper 必须与包内原样一致:CLI 每次启动按包内签名清单校验,不一致就换回包内版本(`init upgrade` 本身也会把 `statusline.cjs` 改写成写死本机路径的版本,升级后同样要换回包内原版)。Ruflo 近乎每日发版,只用锁定版本。
+- **运行时数据已 gitignore**:`.claude-flow/data|logs|sessions/`、`.swarm/`、仓库根的 `ruvector.db`、`.claude/settings.local.json`,以及 3.63.6 起 CLI 运行时生成的策略状态(`.claude-flow/policy/`、`.claude-flow/harness-active-policy.json`、`.claude-flow/mods/session.json`、`.claude/proven-config.json`、`.claude/.proven-config-version`)。随仓库提交的是 `CLAUDE.md`、`.mcp.json`、`.claude/`、`.claude-flow/config.yaml` 与 `CAPABILITIES.md`。
 - 不接 Ruflo 的云端服务(flow-nexus / ruOS / Managed Agents);相关 skill 已移除,本地能力足够。
 
 ### 任务分级(2026-10-28 定)
