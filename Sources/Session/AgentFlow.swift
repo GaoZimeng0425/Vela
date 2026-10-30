@@ -47,9 +47,6 @@ public final class AgentFlow: SessionMode {
 
     /// 本轮模型已流式吐出的文字(面板「思考中」形态实时显示)
     private var streamedText = ""
-    /// 当前会话的记录写入端与计时(循环事件 → 记录行)
-    private var tape: SessionTape?
-    private var timing = StepTiming()
 
     public init(
         transcriber: any Transcribing,
@@ -106,13 +103,18 @@ public final class AgentFlow: SessionMode {
         let started = ContinuousClock.now
         status.show(.dictating(partial: ""))   // 空 partial → 浮窗出「正在听…」占位
         sound.playStart()
-        let tape = await openTape()
+        let beginError: Error?
         do {
-            _ = try await transcriber.begin()
+            _ = try await transcriber.begin()  // 先开麦,再写记录:记录的磁盘 I/O 不挡第一个字
+            beginError = nil
         } catch {
-            status.show(.error("Agent 启动失败:\(error.localizedDescription)"))
+            beginError = error
+        }
+        let recorder = await openRecorder(started: started)
+        if let beginError {
+            status.show(.error("Agent 启动失败:\(beginError.localizedDescription)"))
             sound.playError()
-            await Self.end(tape, .failed, reason: "启动失败:\(error.localizedDescription)", since: started)
+            await recorder.end(.failed, reason: "启动失败:\(beginError.localizedDescription)")
             return
         }
         await release.wait()
@@ -123,36 +125,34 @@ public final class AgentFlow: SessionMode {
         } catch {
             status.show(.error("Agent 收音失败:\(error.localizedDescription)"))
             sound.playError()
-            await Self.end(tape, .failed, reason: "收音失败:\(error.localizedDescription)", since: started)
+            await recorder.end(.failed, reason: "收音失败:\(error.localizedDescription)")
             return
         }
-        await tape?.record(.utterance(.init(
+        await recorder.record(.utterance(.init(
             text: final.text, degraded: final.degraded, segments: final.segments,
             holdMs: started.duration(to: released).milliseconds, finalizeMs: released.duration(to: .now).milliseconds)))
         guard !Task.isCancelled else {
             status.show(.idle)
-            await Self.end(tape, .interrupted, since: started)
+            await recorder.end(.interrupted)
             return
         }
-        await perform(transcript: final.text, pointed: [], tape: tape, started: started)
+        await perform(transcript: final.text, pointed: [], recorder: recorder)
     }
 
     /// 全管道(VELA_AGENT_DEMO 调试入口/单测直入;跳过收音)。
     /// 单会话由 SessionCoordinator 保证,这里不再自带重入守卫。
     /// `pointed`:本次会话的指点(ADR-0019),话级对齐——整句配全部;会话结束(含任何提前返回)解除钉住。
     public func run(transcript: String, pointed: [PointingInput] = []) async {
-        await perform(transcript: transcript, pointed: pointed, tape: await openTape(), started: .now)
+        await perform(transcript: transcript, pointed: pointed, recorder: await openRecorder(started: .now))
     }
 
-    private func perform(transcript: String, pointed: [PointingInput], tape: SessionTape?, started: ContinuousClock.Instant) async {
+    private func perform(transcript: String, pointed: [PointingInput], recorder: AgentRecorder) async {
         defer { releasePointing() }
-        self.tape = tape
-        defer { self.tape = nil }
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
             status.show(.idle)
-            await Self.end(tape, .empty, since: started)
+            await recorder.end(.empty)
             return
         }
 
@@ -163,7 +163,7 @@ public final class AgentFlow: SessionMode {
         if continuing {
             Self.dbg("会话延续:种子 \(max(0, conversation.items.count - 1)) 条上文")
             if let from = lastSessionID {
-                await tape?.record(.continuation(.init(from: from, seedItems: conversation.items.count - 1)))
+                await recorder.record(.continuation(.init(from: from, seedItems: conversation.items.count - 1)))
             }
         } else {
             approvalMemory.reset()  // 新对话开新链
@@ -171,33 +171,34 @@ public final class AgentFlow: SessionMode {
         }
         let executor = GatedExecutor(
             inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID, memory: approvalMemory,
-            onDecision: { [tape] decision in await tape?.record(.gate(decision)) })
+            onDecision: { decision in await recorder.gate(decision) })
         let loop = AgentLoop(model: model, tools: executor, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps)
-        let (outcome, reason) = await drive(transcript: transcript, conversation: conversation, executor: executor, loop: loop)
-        await Self.end(tape, outcome, reason: reason, rules: approvalMemory.snapshot, since: started)
+        let (outcome, reason) = await drive(
+            transcript: transcript, conversation: conversation, executor: executor, loop: loop, recorder: recorder)
+        await recorder.end(outcome, reason: reason, rules: approvalMemory.snapshot)
     }
 
     /// 改写快路径 → 循环 → 收口;返回本场结局(记进 session-end)。
     private func drive(
-        transcript: String, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop
+        transcript: String, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop, recorder: AgentRecorder
     ) async -> (JournalEntry.SessionEnd.Outcome, String?) {
         do {
-            if try await rewriteSelection(transcript, executor: executor) { return (.rewritten, nil) }
-            if case .user = conversation.items.last {
-                await tape?.record(.item(.init(item: conversation.items[conversation.items.count - 1])))
+            if try await rewriteSelection(transcript, executor: executor, recorder: recorder) { return (.rewritten, nil) }
+            if let said = conversation.items.last, case .user = said {
+                await recorder.record(.item(.init(item: said)))
             }
-            timing = StepTiming()
             let outcome = try await loop.run(conversation) { [weak self] event in
                 await self?.present(event)
+                await recorder.observe(event)
             }
             lastLog = outcome.conversation
-            persist()
+            persist(recorder.sessionID)
             await conclude(outcome)
             return (outcome.hitStepLimit ? .stepLimit : .done, nil)
         } catch let aborted as LoopAborted {
             // 工单 13:中止日志已配对,AgentFlow 持有(多轮追问复用的前提);面板行为与旧分流一致
             lastLog = aborted.conversation
-            persist()
+            persist(recorder.sessionID)
             if let denied = aborted.underlying as? GateDenied {
                 Self.dbg("门控被拒/超时,取消整个任务")
                 status.show(.speaking(text: "已取消:\(denied.reason)"))
@@ -250,31 +251,23 @@ public final class AgentFlow: SessionMode {
     }
 
     /// 会话结束(收口/步尽/中止)时记下延续基准;日志本身已逐条进会话记录(ADR-0020)。
-    private func persist() {
+    private func persist(_ sessionID: String?) {
         lastEndedAt = now()
-        lastSessionID = tape?.id
+        lastSessionID = sessionID
     }
 
     // MARK: - 会话记录(ADR-0020)
 
-    private func openTape() async -> SessionTape? {
-        guard let journal else { return nil }
-        return await journal.open(.init(kind: .agent, frontApp: await frontmostBundleID(), model: modelName))
-    }
-
-    private static func end(
-        _ tape: SessionTape?, _ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil,
-        rules: Set<String> = [], since started: ContinuousClock.Instant
-    ) async {
-        await tape?.record(.sessionEnd(.init(
-            outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds)))
+    private func openRecorder(started: ContinuousClock.Instant) async -> AgentRecorder {
+        let tape = await journal?.open(.init(kind: .agent, frontApp: await frontmostBundleID(), model: modelName))
+        return AgentRecorder(tape: tape, model: modelName, started: started)
     }
 
     // MARK: - Edit 快路径
 
     /// 有选区时先试改写:改写成功 → type_text 覆盖选区(经门控)并收尾,返回 true;
     /// 无选区/选区过长/模型判定不是改写 → 返回 false,由调用方进 Agent 循环。
-    private func rewriteSelection(_ transcript: String, executor: GatedExecutor) async throws -> Bool {
+    private func rewriteSelection(_ transcript: String, executor: GatedExecutor, recorder: AgentRecorder) async throws -> Bool {
         let selection = await selectedText()
         guard !selection.isEmpty, selection.count <= SelectionRewrite.maxSelection else { return false }
         status.show(.thinking(detail: ""))
@@ -283,13 +276,13 @@ public final class AgentFlow: SessionMode {
             await self?.showDraft(partial)
         }) else {
             Self.dbg("Edit 快路径:不是改写指令,转交 Agent")
-            await tape?.record(.rewrite(.init(selection: selection, instruction: transcript, output: nil, ok: nil)))
+            await recorder.record(.rewrite(.init(selection: selection, instruction: transcript, output: nil, ok: nil)))
             return false
         }
         try Task.checkCancellation()
         status.show(.executing(label: "改写选中文字", awaitingApproval: false))
         let result = try await executor.execute(ToolCall(id: "edit-selection", name: "type_text", args: ["text": text]))
-        await tape?.record(.rewrite(.init(selection: selection, instruction: transcript, output: text, ok: result.ok)))
+        await recorder.record(.rewrite(.init(selection: selection, instruction: transcript, output: text, ok: result.ok)))
         if result.ok {
             sound.playSuccess()
             status.show(.speaking(text: "已改写选中文字"))
@@ -309,24 +302,21 @@ public final class AgentFlow: SessionMode {
 
     // MARK: - 循环事件 → 面板
 
-    private func present(_ event: LoopEvent) async {
+    private func present(_ event: LoopEvent) {
         switch event {
         case .thinking(let step):
             Self.dbg("[步\(step)] 思考")
             streamedText = ""
-            timing.stepStarted = .now
             status.show(.thinking(detail: ""))
         case .textDelta(let text):
-            if timing.firstText == nil { timing.firstText = .now }
             streamedText += text
             showDraft(streamedText)
         case .executing(let step, let call):
-            timing.toolStarted = .now
             status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
         case .toolFinished(let call, let result):
             Self.dbg("执行 \(call.name): \(result)")
-        case .appended(let item):
-            await tape?.record(.item(timing.record(item, model: modelName)))
+        case .appended:
+            break
         }
     }
 
@@ -341,34 +331,6 @@ public final class AgentFlow: SessionMode {
         status.show(.speaking(text: say))
         await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
         status.show(.idle)
-    }
-
-    /// 循环事件之间的计时(会话记录的 ms 字段)。
-    struct StepTiming {
-        var stepStarted: ContinuousClock.Instant?
-        var requestStarted: ContinuousClock.Instant?
-        var firstText: ContinuousClock.Instant?
-        var toolStarted: ContinuousClock.Instant?
-
-        /// 按条目种类取耗时并推进计时基准:观察 = 采集;回复 = 请求到完整回复(另记首字);工具结果 = 执行。
-        mutating func record(_ item: ConversationItem, model: String?) -> ItemRecord {
-            let now = ContinuousClock.now
-            switch item {
-            case .observation:
-                defer { requestStarted = now; firstText = nil }
-                return ItemRecord(item: item, ms: stepStarted.map { $0.duration(to: now).milliseconds })
-            case .assistant:
-                var firstTextMs: Int?
-                if let requestStarted, let firstText { firstTextMs = requestStarted.duration(to: firstText).milliseconds }
-                return ItemRecord(item: item, model: model, ms: requestStarted.map { $0.duration(to: now).milliseconds },
-                                  firstTextMs: firstTextMs)
-            case .toolResult:
-                defer { toolStarted = nil }  // 未执行的(补配对)没有执行耗时
-                return ItemRecord(item: item, ms: toolStarted.map { $0.duration(to: now).milliseconds })
-            case .user:
-                return ItemRecord(item: item)
-            }
-        }
     }
 
     static let systemPrompt = """

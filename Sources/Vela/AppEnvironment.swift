@@ -18,11 +18,8 @@ import EventCore
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
 final class AppEnvironment: ObservableObject {
-    /// 先把旧数据搬进 ~/.vela,再组装(用量统计等默认参数在 init 之前就会读盘;ADR-0020)
-    static let shared: AppEnvironment = {
-        VelaHome.migrateLegacy()
-        return AppEnvironment()
-    }()
+    /// 数据根目录与旧数据搬迁在 `VelaApp.init` 里先做(用量统计等默认参数在 init 之前就会读盘;ADR-0020)
+    static let shared = AppEnvironment()
 
     /// 状态浮窗经 menuUpdate 闭包回写的菜单栏状态(标题文案 + 随状态切换的 SF Symbol)
     @Published var menuTitle: String = "Vela 就绪"

@@ -23,12 +23,20 @@ public struct SessionJournal: Sendable {
         return tape
     }
 
-    /// 本地时间前缀 + 6 位随机十六进制:按文件名排序即时间序。
+    /// UTC 时间前缀 + 6 位随机十六进制:按文件名排序即时间序(夏令时回拨、改时区都不乱序)。
     static func makeID(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         return "\(formatter.string(from: date))-\(String(format: "%06x", UInt32.random(in: 0...0xFFFFFF)))"
+    }
+
+    /// 记录含原话、屏幕内容与截图:目录 0700(已存在的也收紧),本机其他账户不可读。
+    static func makePrivateDirectory(_ url: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
     // MARK: - 清理
@@ -59,7 +67,8 @@ public struct SessionJournal: Sendable {
         return text.split(separator: "\n").compactMap { try? decoder.decode(JournalLine.self, from: Data($0.utf8)) }
     }
 
-    /// 重启后的延续种子:最新一场有日志条目的 Agent 会话 + 沿 continuation 往前拼到 `budget` 条。
+    /// 重启后的延续种子:最新一场有日志条目、且不是出错收尾的 Agent 会话 + 沿 continuation 往前拼到 `budget` 条。
+    /// 与运行期一致:出错(failed)不更新上次日志,所以不当起点。
     public func lastAgentChain(budget: Int, maxDepth: Int = 50) -> ContinuationSeed? {
         let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
@@ -67,7 +76,7 @@ public struct SessionJournal: Sendable {
             .sorted(by: >)
         for id in ids {
             guard let lines = try? Self.readLines(fileURL(for: id)), let session = Self.parse(lines),
-                  session.kind == .agent, !session.items.isEmpty else { continue }
+                  session.kind == .agent, !session.items.isEmpty, session.end?.outcome != .failed else { continue }
             var items = session.items
             var previous = session.continues
             var depth = 0
@@ -91,7 +100,7 @@ public struct SessionJournal: Sendable {
         var kind: SessionKind?
         var continues: String?
         var items: [ConversationItem] = []
-        var end: (timestamp: Date, grantedRules: [String])?
+        var end: (timestamp: Date, grantedRules: [String], outcome: JournalEntry.SessionEnd.Outcome)?
     }
 
     private static func parse(_ lines: [JournalLine]) -> Parsed? {
@@ -102,11 +111,29 @@ public struct SessionJournal: Sendable {
             case .sessionStart(let start): parsed.kind = start.kind
             case .continuation(let c): parsed.continues = c.from
             case .item(let record): parsed.items.append(record.item)
-            case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules)
+            case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)
             default: break
             }
         }
+        parsed.items += danglingResults(parsed.items)
         return parsed
+    }
+
+    /// 中途退出可能卡在工具调用与结果之间:给没有结果的调用补「已取消」(工单 13 同款配对),
+    /// 否则带着它续接,模型接口会拒收孤立的工具调用。
+    private static func danglingResults(_ items: [ConversationItem]) -> [ConversationItem] {
+        var answered = Set<String>()
+        var pending: [ToolCall] = []
+        for item in items {
+            switch item {
+            case .assistant(let message): pending += message.calls
+            case .toolResult(let callID, _, _): answered.insert(callID)
+            default: break
+            }
+        }
+        return pending.filter { !answered.contains($0.id) }.map {
+            .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出"))
+        }
     }
 }
 
@@ -139,12 +166,7 @@ public actor SessionTape {
         let current = seq
         seq += 1
         var entry = entry
-        if case .item(var record) = entry, case .observation(let obs) = record.item, let jpeg = obs.imageJPEG {
-            record.image = saveImage(jpeg, seq: current)
-            record = ItemRecord(item: .observation(Observation(text: obs.text, capturedAt: obs.capturedAt)),
-                                image: record.image, model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
-            entry = .item(record)
-        }
+        if case .item(let record) = entry { entry = .item(detachImage(record, seq: current)) }
         do {
             var data = try encoder.encode(JournalLine(sessionId: id, seq: current, timestamp: now(), entry: entry))
             data.append(0x0A)
@@ -154,15 +176,33 @@ public actor SessionTape {
         }
     }
 
+    /// 截图字节另存为文件,条目里只留文件名(观察 = obs-<seq>.jpg,工具结果 = tool-<seq>.jpg)。
+    private func detachImage(_ record: ItemRecord, seq: Int) -> ItemRecord {
+        switch record.item {
+        case .observation(let obs) where obs.imageJPEG != nil:
+            return ItemRecord(item: .observation(Observation(text: obs.text, capturedAt: obs.capturedAt)),
+                              image: saveImage(obs.imageJPEG!, name: "obs-\(seq).jpg"),
+                              model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
+        case .toolResult(let callID, let name, let result) where result.image != nil:
+            return ItemRecord(item: .toolResult(callID: callID, name: name, result: ToolResult(ok: result.ok, detail: result.detail)),
+                              image: saveImage(result.image!, name: "tool-\(seq).jpg"),
+                              model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
+        default:
+            return record
+        }
+    }
+
     private func append(_ data: Data) throws {
         let fm = FileManager.default
         let url = journal.fileURL(for: id)
         if !directoryReady {
-            try fm.createDirectory(at: journal.directory, withIntermediateDirectories: true)
+            try SessionJournal.makePrivateDirectory(journal.directory)
             directoryReady = true
         }
         guard fm.fileExists(atPath: url.path) else {
-            try data.write(to: url)
+            guard fm.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
             return
         }
         let handle = try FileHandle(forWritingTo: url)
@@ -171,13 +211,16 @@ public actor SessionTape {
         try handle.write(contentsOf: data)
     }
 
-    /// 截图存 `<id>/obs-<seq>.jpg`;失败返回 nil(行照写,只是没有图)。
-    private func saveImage(_ jpeg: Data, seq: Int) -> String? {
-        let name = "obs-\(seq).jpg"
+    /// 截图存 `<id>/<name>`;失败返回 nil(行照写,只是没有图)。
+    private func saveImage(_ jpeg: Data, name: String) -> String? {
         let dir = journal.directory.appendingPathComponent(id)
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try jpeg.write(to: dir.appendingPathComponent(name))
+            try SessionJournal.makePrivateDirectory(journal.directory)
+            try SessionJournal.makePrivateDirectory(dir)
+            guard FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: jpeg,
+                                                 attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
             return name
         } catch {
             AgentFlow.dbg("会话截图写入失败: \(error.localizedDescription)")

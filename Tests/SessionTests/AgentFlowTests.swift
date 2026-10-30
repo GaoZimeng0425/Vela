@@ -618,6 +618,79 @@ struct AgentFlowTests {
         #expect(links.first.map { "\($0.from).jsonl" } == firstID)
     }
 
+    private static func outcomes(_ journal: SessionJournal) throws -> [JournalEntry.SessionEnd.Outcome] {
+        try entries(journal).compactMap { if case .sessionEnd(let end) = $0 { return end.outcome } else { return nil } }
+    }
+
+    /// begin / endAndFinalize 可脚本化失败的转写器(按住说话路径)。
+    private final class FailingTranscriber: Transcribing, @unchecked Sendable {
+        struct Boom: Error {}
+        let failBegin: Bool
+        init(failBegin: Bool) { self.failBegin = failBegin }
+        func begin() async throws -> AsyncStream<PartialTranscript> {
+            if failBegin { throw Boom() }
+            return AsyncStream { $0.finish() }
+        }
+        func endAndFinalize() async throws -> FinalTranscript { throw Boom() }
+    }
+
+    @Test("会话记录·按住说话:开场在前、终稿带按住与出稿耗时,随后用户话进日志")
+    func journalHoldToTalk() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (flow, _) = Self.makeFlow(
+            model: CaptureModel(), tools: RecordingTools(), transcriber: ScriptedTranscriber("打开微信"),
+            clock: clock, journal: journal)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+        let all = try Self.entries(journal)
+        #expect(Array(all.map(\.type).prefix(3)) == ["session-start", "utterance", "item"])
+        guard case .utterance(let said) = all[1] else { Issue.record("缺 utterance"); return }
+        #expect(said.text == "打开微信" && said.holdMs != nil && said.finalizeMs != nil)
+        #expect(try Self.outcomes(journal) == [.done])
+    }
+
+    @Test("会话记录·各种结局:开麦失败 / 收音失败 → failed;模型出错 → failed;步数用尽 → step-limit;改写 → rewritten")
+    func journalOutcomesAcrossPaths() async throws {
+        for (failBegin, expected) in [(true, "启动失败"), (false, "收音失败")] {
+            let journal = Self.tempJournal(TestClock())
+            let flow = AgentFlow(
+                transcriber: FailingTranscriber(failBegin: failBegin), model: CaptureModel(), tools: RecordingTools(),
+                sensors: FixedSensor(), status: PanelRecorder(), journal: journal)
+            let release = ReleaseSignal()
+            release.fire()
+            await flow.run(until: release)
+            let all = try Self.entries(journal)
+            #expect(all.map(\.type) == ["session-start", "session-end"])
+            if case .sessionEnd(let end) = all.last { #expect(end.outcome == .failed && end.reason?.hasPrefix(expected) == true) }
+        }
+
+        struct Boom: Error {}
+        let clock = TestClock()
+        let errored = Self.tempJournal(clock)
+        let (flow1, _) = Self.makeFlow(model: ScriptedModel(error: Boom()), tools: RecordingTools(), clock: clock, journal: errored)
+        await flow1.run(transcript: "打开微信")
+        #expect(try Self.outcomes(errored) == [.failed])
+
+        let limited = Self.tempJournal(clock)
+        let (flow2, _) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"])]), tools: RecordingTools(), maxSteps: 1,
+            clock: clock, journal: limited)
+        await flow2.run(transcript: "打开微信")
+        #expect(try Self.outcomes(limited) == [.stepLimit])
+
+        let rewrote = Self.tempJournal(clock)
+        let (flow3, _) = Self.makeFlow(
+            model: ScriptedModel([AssistantMessage(text: "会议改到周五")]), tools: RecordingTools(),
+            selection: "会议在周四", clock: clock, journal: rewrote)
+        await flow3.run(transcript: "改成周五")
+        let all = try Self.entries(rewrote)
+        #expect(all.map(\.type) == ["session-start", "rewrite", "session-end"])
+        if case .rewrite(let r) = all[1] { #expect(r.selection == "会议在周四" && r.output == "会议改到周五" && r.ok == true) }
+        #expect(try Self.outcomes(rewrote) == [.rewritten])
+    }
+
     @Test("重启:新 flow 同一份记录,窗口内接上(含放行记忆)")
     func persistAcrossRestart() async throws {
         let clock = TestClock()

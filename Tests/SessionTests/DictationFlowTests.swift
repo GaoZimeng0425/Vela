@@ -377,8 +377,22 @@ struct DictationFlowTests {
         await task.value
 
         let all = try journalEntries(journal)
-        #expect(all.map(\.type) == ["session-start", "session-end"])
+        #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])  // 被打断也留下原话,但不输入
+        if case .utterance(let said) = all[1] { #expect(said.text == "不该出现") }
         if case .sessionEnd(let end) = all.last { #expect(end.outcome == .interrupted) }
+    }
+
+    @Test func journalRecordsEmptyDictation() async throws {
+        let t = ScriptedTranscriber()
+        t.finalText = ""
+        let journal = tempJournal()
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+        let all = try journalEntries(journal)
+        #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])
+        if case .sessionEnd(let end) = all.last { #expect(end.outcome == .empty) }
     }
 
     @Test func journalRecordsInjectionFailure() async throws {

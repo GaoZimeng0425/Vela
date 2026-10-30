@@ -63,8 +63,8 @@ public final class DictationFlow: SessionMode {
     public func run(until release: ReleaseSignal) async {
         let started = ContinuousClock.now
         outcome = (.done, nil)
+        await startDictation()  // 先开麦,再写记录:记录的磁盘 I/O 不挡第一个字
         tape = await journal?.open(.init(kind: .dictation))
-        await startDictation()
         await release.wait()
         releasedAt = .now
         holdMs = started.duration(to: .now).milliseconds
@@ -130,13 +130,12 @@ public final class DictationFlow: SessionMode {
             return
         }
         let final = transcript.text
-        await tape?.record(.utterance(.init(
-            text: final, degraded: transcript.degraded, segments: transcript.segments,
-            holdMs: holdMs, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })))
+        await recordUtterance(transcript)
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
+        if final.isEmpty, injectedText.isEmpty { fail(.empty) }  // 没听到内容:没有要输入的,不记输入方式
         let (landed, route) = await syncToText(final)
-        await tape?.record(.injection(.init(route: route, live: isLive, ok: landed)))
+        if outcome.0 != .empty { await tape?.record(.injection(.init(route: route, live: isLive, ok: landed))) }
         injectedText = ""
         guard landed else { return } // 失败形态留在胶囊上,不被 .idle 盖掉
         status.show(.idle)
@@ -147,13 +146,20 @@ public final class DictationFlow: SessionMode {
     /// 被打断:停止上屏,关掉转写会话(释放麦克风给下一个会话),丢弃终稿。
     private func abandon() async {
         isFinishing = true
-        if (try? await transcriber.endAndFinalize()) != nil {
+        if let transcript = try? await transcriber.endAndFinalize() {
+            await recordUtterance(transcript)  // 被打断也留下说了什么(不输入)
             await joinPartials()
         } else {
             await stopPartials()
         }
         injectedText = ""
         status.show(.idle)
+    }
+
+    private func recordUtterance(_ transcript: FinalTranscript) async {
+        await tape?.record(.utterance(.init(
+            text: transcript.text, degraded: transcript.degraded, segments: transcript.segments,
+            holdMs: holdMs, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })))
     }
 
     /// 等部分结果消费循环自然结束(流已由 endAndFinalize 终止;在途注入做完)。

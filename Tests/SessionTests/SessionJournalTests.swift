@@ -155,7 +155,7 @@ struct SessionJournalTests {
         #expect(fm.fileExists(atPath: journal.fileURL(for: fresh.id).path))
     }
 
-    @Test("会话 id:本地时间前缀,按文件名排序即时间序")
+    @Test("会话 id:UTC 时间前缀,按文件名排序即时间序(不受夏令时与改时区影响)")
     func sortableIDs() async {
         let clock = Clock()
         let journal = makeJournal(clock)
@@ -164,5 +164,88 @@ struct SessionJournalTests {
         let b = await journal.open(.init(kind: .agent))
         #expect(a.id < b.id)
         #expect(a.id.range(of: #"^\d{8}-\d{6}-[0-9a-f]{6}$"#, options: .regularExpression) != nil)
+    }
+
+    @Test("中途退出卡在工具调用与结果之间:恢复时补配对「已取消:会话中途退出」,模型不会因孤立调用拒收")
+    func danglingCallsPaired() async throws {
+        let clock = Clock()
+        let journal = makeJournal(clock)
+        let first = await journal.open(.init(kind: .agent))
+        await first.record(.item(.init(item: .user("用户说:「一」"))))
+        await first.record(.item(.init(item: .assistant(AssistantMessage(text: "", calls: [Self.call])))))
+        clock.advance(1)
+        let second = await journal.open(.init(kind: .agent))
+        await second.record(.continuation(.init(from: first.id, seedItems: 2)))
+        await second.record(.item(.init(item: .user("用户说:「二」"))))
+        await second.record(.sessionEnd(.init(outcome: .done, totalMs: 1)))
+
+        let seed = try #require(journal.lastAgentChain(budget: 60))
+        #expect(seed.conversation.items == [
+            .user("用户说:「一」"),
+            .assistant(AssistantMessage(text: "", calls: [Self.call])),
+            .toolResult(callID: "c1", name: "open_app", result: .failure("已取消:会话中途退出")),
+            .user("用户说:「二」"),
+        ])
+    }
+
+    @Test("出错收尾(failed)的会话不当延续起点,与运行期一致(出错不更新上次日志)")
+    func failedSessionSkipped() async throws {
+        let clock = Clock()
+        let journal = makeJournal(clock)
+        let good = await journal.open(.init(kind: .agent))
+        await good.record(.item(.init(item: .user("用户说:「好」"))))
+        await good.record(.sessionEnd(.init(outcome: .done, totalMs: 1)))
+        clock.advance(1)
+        let bad = await journal.open(.init(kind: .agent))
+        await bad.record(.item(.init(item: .user("用户说:「坏」"))))
+        await bad.record(.sessionEnd(.init(outcome: .failed, reason: "大脑出错", totalMs: 1)))
+
+        let seed = try #require(journal.lastAgentChain(budget: 60))
+        #expect(seed.sessionId == good.id)
+        #expect(seed.conversation.items == [.user("用户说:「好」")])
+    }
+
+    @Test("链长超预算即停止往前拼")
+    func chainStopsAtBudget() async throws {
+        let clock = Clock()
+        let journal = makeJournal(clock)
+        let a = await journal.open(.init(kind: .agent))
+        await a.record(.item(.init(item: .user("用户说:「a」"))))
+        clock.advance(1)
+        let b = await journal.open(.init(kind: .agent))
+        await b.record(.continuation(.init(from: a.id, seedItems: 1)))
+        await b.record(.item(.init(item: .user("用户说:「b1」"))))
+        await b.record(.item(.init(item: .user("用户说:「b2」"))))
+        #expect(journal.lastAgentChain(budget: 2)?.conversation.items == [.user("用户说:「b1」"), .user("用户说:「b2」")])
+        #expect(journal.lastAgentChain(budget: 3)?.conversation.items.count == 3)
+    }
+
+    @Test("目录 0700:记录含原话与屏幕内容,本机其他账户不可读")
+    func privateDirectories() async throws {
+        let journal = makeJournal()
+        let tape = await journal.open(.init(kind: .agent))
+        await tape.record(.item(.init(item: .observation(Observation(text: "s", imageJPEG: Data([1]))))))
+        for url in [journal.directory, journal.directory.appendingPathComponent(tape.id)] {
+            let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+            #expect(mode == 0o700)
+        }
+        let fileMode = try FileManager.default.attributesOfItem(atPath: journal.fileURL(for: tape.id).path)[.posixPermissions] as? Int
+        #expect(fileMode == 0o600)
+    }
+
+    @Test("工具结果带的截图(look)同样另存,行内只记文件名")
+    func toolImageStoredBeside() async throws {
+        let journal = makeJournal()
+        let tape = await journal.open(.init(kind: .agent))
+        let shot = ToolResult(ok: true, detail: "看到了", image: Data([7, 7]))
+        await tape.record(.item(.init(item: .toolResult(callID: "c", name: "look", result: shot))))
+        let line = try #require(try SessionJournal.readLines(journal.fileURL(for: tape.id)).last)
+        guard case .item(let record) = line.entry, case .toolResult(_, _, let result) = record.item else {
+            Issue.record("expected tool result"); return
+        }
+        #expect(result.image == nil && result.detail == "看到了")
+        #expect(record.image == "tool-1.jpg")
+        let stored = journal.directory.appendingPathComponent(tape.id).appendingPathComponent("tool-1.jpg")
+        #expect(try Data(contentsOf: stored) == Data([7, 7]))
     }
 }

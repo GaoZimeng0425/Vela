@@ -130,8 +130,10 @@ public struct GateDecision: Sendable, Equatable, Codable {
     public enum Outcome: String, Sendable, Equatable, Codable {
         /// 用户点了放行
         case approved
-        /// 用户拒绝 / 超时 / 取消
+        /// 用户拒绝 / 超时
         case denied
+        /// 等放行时会话被打断
+        case cancelled
         /// 本链已放行过同一规则,直通
         case remembered
         /// 规则表直接拒(不问用户,失败结果回喂)
@@ -199,7 +201,7 @@ public actor GatedExecutor: ToolExecuting {
             let asked = ContinuousClock.now
             let approved = await approver.approve(reason: reason)
             await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
-                                          outcome: approved ? .approved : .denied, waitMs: asked.duration(to: .now).milliseconds))
+                                          outcome: approved ? .approved : Task.isCancelled ? .cancelled : .denied, waitMs: asked.duration(to: .now).milliseconds))
             try Task.checkCancellation()
             guard approved else { throw GateDenied(reason: reason) }
             memory.grant(ruleID)
