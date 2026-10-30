@@ -139,7 +139,14 @@ final class AppEnvironment: ObservableObject {
             vision: visionModel, screenshot: { await screenCapturer.screenshot() })
         // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天、原始录音只留 7 天(启动时清旧的)
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        Task.detached { journal.prune(keepingDays: 30, audioKeepingDays: 7) }
+        // 启动即清一次,之后每天一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
+        Task.detached {
+            journal.excludeFromBackup()
+            while !Task.isCancelled {
+                journal.prune(keepingDays: 30, audioKeepingDays: 7)
+                try? await Task.sleep(for: .seconds(86_400))
+            }
+        }
         let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats, journal: journal

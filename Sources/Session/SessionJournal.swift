@@ -40,6 +40,15 @@ public struct SessionJournal: Sendable {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
+    /// 不进 Time Machine 备份:保留期(录音 7 天、记录 30 天)管不到备份里的副本。
+    public func excludeFromBackup() {
+        var url = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? Self.makePrivateDirectory(directory)
+        try? url.setResourceValues(values)
+    }
+
     // MARK: - 清理
 
     /// 记录与本场附件目录保留 `keepingDays` 天;其中的原始录音只留 `audioKeepingDays` 天(人声更敏感、体积大)。
@@ -64,6 +73,8 @@ public struct SessionJournal: Sendable {
                 if let date = modified(url), date < cutoff { remove(url) }
                 continue
             }
+            // 只进真目录(不跟随符号链接到别处删文件)
+            guard (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
             let owner = fileURL(for: name)
             guard let age = modified(owner) ?? modified(url) else { continue }
             if age < cutoff {

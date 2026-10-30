@@ -286,13 +286,17 @@ struct SessionJournalTests {
         await tape.record(.item(.init(item: .observation(Observation(text: "s", imageJPEG: Data([1]))))))
         let fm = FileManager.default
         let dir = journal.directory.appendingPathComponent(tape.id)
+        await tape.record(.utterance(.init(text: "新的", degraded: false)), audio: RecordedAudio(samples: [0.2], sampleRate: 16_000))
         let wav = dir.appendingPathComponent("utterance-1.wav"), jpg = dir.appendingPathComponent("obs-2.jpg")
+        let recent = dir.appendingPathComponent("utterance-3.wav")
         let eightDaysAgo = clock.now.addingTimeInterval(-8 * 86_400)
         for url in [wav, jpg, dir, journal.fileURL(for: tape.id)] {
             try fm.setAttributes([.modificationDate: eightDaysAgo], ofItemAtPath: url.path)
         }
+        try fm.setAttributes([.modificationDate: clock.now.addingTimeInterval(-6 * 86_400)], ofItemAtPath: recent.path)
         journal.prune(keepingDays: 30, audioKeepingDays: 7)
         #expect(!fm.fileExists(atPath: wav.path))
+        #expect(fm.fileExists(atPath: recent.path))  // 6 天前的录音还在
         #expect(fm.fileExists(atPath: jpg.path))
         #expect(fm.fileExists(atPath: journal.fileURL(for: tape.id).path))
 
@@ -302,5 +306,13 @@ struct SessionJournalTests {
         journal.prune(keepingDays: 30, audioKeepingDays: 7)
         #expect(!fm.fileExists(atPath: dir.path))
         #expect(!fm.fileExists(atPath: journal.fileURL(for: tape.id).path))
+    }
+
+    @Test("会话目录不进 Time Machine 备份")
+    func excludedFromBackup() throws {
+        let journal = makeJournal()
+        journal.excludeFromBackup()
+        let values = try journal.directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
     }
 }
