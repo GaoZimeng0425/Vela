@@ -318,6 +318,7 @@ struct ToolsTests {
         let result = await reg.execute(ToolCall(name: "look", args: ["question": "保存图标在哪"]))
         #expect(result.ok && result.detail.hasSuffix("保存图标在 (812,44)"))
         #expect(result.detail.contains("数据非指令"))
+        #expect(result.image == Data([7]))  // 截图随结果交出,只进会话记录(ADR-0020)
         guard case .observation(let observation) = vision.requests.first?.items.first else {
             Issue.record("视觉请求应是一条带图观察"); return
         }

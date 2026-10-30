@@ -125,6 +125,40 @@ public final class ApprovalMemory: @unchecked Sendable {
     }
 }
 
+/// 一次非直通的门控裁决(上报给会话记录,ADR-0020;pass 不报)。
+public struct GateDecision: Sendable, Equatable, Codable {
+    public enum Outcome: String, Sendable, Equatable, Codable {
+        /// 用户点了放行
+        case approved
+        /// 用户拒绝 / 超时
+        case denied
+        /// 等放行时会话被打断
+        case cancelled
+        /// 本链已放行过同一规则,直通
+        case remembered
+        /// 规则表直接拒(不问用户,失败结果回喂)
+        case rejected
+    }
+
+    public let callID: String
+    public let tool: String
+    /// 触发的规则(rejected 没有规则 id)
+    public let ruleID: String?
+    public let reason: String
+    public let outcome: Outcome
+    /// 等用户决定的毫秒数(只有真的弹了放行才有)
+    public let waitMs: Int?
+
+    public init(callID: String, tool: String, ruleID: String?, reason: String, outcome: Outcome, waitMs: Int? = nil) {
+        self.callID = callID
+        self.tool = tool
+        self.ruleID = ruleID
+        self.reason = reason
+        self.outcome = outcome
+        self.waitMs = waitMs
+    }
+}
+
 /// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
 /// 默认自带新记忆 = 独立会话(ADR-0008 原语义);编排层注入共享记忆即跨场延续(ADR-0014)。
 public actor GatedExecutor: ToolExecuting {
@@ -134,13 +168,15 @@ public actor GatedExecutor: ToolExecuting {
     private let approver: any Approving
     private let frontmostBundleID: @Sendable () async -> String?
     private let memory: ApprovalMemory
+    private let onDecision: @Sendable (GateDecision) async -> Void
 
     public init(
         inner: any ToolExecuting,
         gate: any GateKeeping,
         approver: any Approving,
         frontmostBundleID: @escaping @Sendable () async -> String?,
-        memory: ApprovalMemory = ApprovalMemory()
+        memory: ApprovalMemory = ApprovalMemory(),
+        onDecision: @escaping @Sendable (GateDecision) async -> Void = { _ in }
     ) {
         self.specs = inner.specs
         self.inner = inner
@@ -148,17 +184,35 @@ public actor GatedExecutor: ToolExecuting {
         self.approver = approver
         self.frontmostBundleID = frontmostBundleID
         self.memory = memory
+        self.onDecision = onDecision
     }
 
     public func execute(_ call: ToolCall) async throws -> ToolResult {
         let verdict = gate.verdict(for: call, frontmostBundleID: await frontmostBundleID())
-        if case .reject(let reason) = verdict { return .failure(reason) }
-        if case .confirm(let ruleID, let reason) = verdict, !memory.hasGranted(ruleID) {
+        switch verdict {
+        case .pass:
+            break
+        case .reject(let reason):
+            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: nil, reason: reason, outcome: .rejected))
+            return .failure(reason)
+        case .confirm(let ruleID, let reason) where memory.hasGranted(ruleID):
+            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason, outcome: .remembered))
+        case .confirm(let ruleID, let reason):
+            let asked = ContinuousClock.now
             let approved = await approver.approve(reason: reason)
+            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
+                                          outcome: approved ? .approved : Task.isCancelled ? .cancelled : .denied, waitMs: asked.duration(to: .now).milliseconds))
             try Task.checkCancellation()
             guard approved else { throw GateDenied(reason: reason) }
             memory.grant(ruleID)
         }
         return try await inner.execute(call)
+    }
+}
+
+extension Duration {
+    /// 整毫秒(会话记录的计时字段统一用毫秒整数)。
+    public var milliseconds: Int {
+        Int(components.seconds) * 1_000 + Int(components.attoseconds / 1_000_000_000_000_000)
     }
 }

@@ -154,7 +154,7 @@ struct AgentFlowTests {
         clock: TestClock = TestClock(),
         window: TimeInterval = 1_800,
         budget: Int = 60,
-        store: LastSessionStore? = nil,
+        journal: SessionJournal? = nil,
         releasePointing: @escaping @Sendable () -> Void = {}
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
@@ -171,10 +171,20 @@ struct AgentFlowTests {
             continuationWindow: window,
             continuationBudget: budget,
             now: { clock.now },
-            sessionStore: store,
+            journal: journal,
+            modelName: "test-model",
             releasePointing: releasePointing
         )
         return (flow, panel)
+    }
+
+    /// 等面板进入「待放行」再点:固定睡眠在高负载下会早于放行请求,点击被丢(PanelApprover 无待放行时忽略)。
+    private static func waitForApprovalPrompt(_ panel: PanelRecorder, timeout: Duration = .seconds(5)) async {
+        let deadline = ContinuousClock.now + timeout
+        while !panel.phases.contains(where: { if case .executing(_, true) = $0 { return true }; return false }),
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     /// phase → 可读文本(idle/error 保留标签)
@@ -304,7 +314,7 @@ struct AgentFlowTests {
             model: ScriptedModel([Self.tool("press_key", ["key": "enter"]), AssistantMessage(text: "按了")]),
             tools: tools, gate: ScriptedGate(alwaysConfirm: true))
         let task = Task { await flow.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
         panel.onGateDecision?(true)
         await task.value
@@ -320,7 +330,7 @@ struct AgentFlowTests {
             model: ScriptedModel([Self.tool("press_key", ["key": "cmd+q"])]),
             tools: tools, gate: ScriptedGate(alwaysConfirm: true))
         let task = Task { await flow.run(transcript: "退出它") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await task.value
         #expect(tools.executed.isEmpty)
@@ -428,7 +438,7 @@ struct AgentFlowTests {
             model: ScriptedModel([AssistantMessage(text: "rm -rf /\n")]),
             tools: tools, gate: ScriptedGate(alwaysConfirm: true), selection: "ls")
         let task = Task { await flow.run(transcript: "改成删除命令") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await task.value
         #expect(tools.executed.isEmpty)
@@ -497,7 +507,7 @@ struct AgentFlowTests {
         // 这里直接给 1 步上限 + 工具调用:执行后步尽收口,lastLog 仍有配对
         let (flow, panel) = Self.makeFlow(model: model, tools: tools, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1, clock: clock)
         let first = Task { await flow.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(true)
         await first.value
         #expect(tools.executed.count == 1)
@@ -513,7 +523,7 @@ struct AgentFlowTests {
         panel.phases.removeAll()
         clock.advance(1_801)
         let third = Task { await flow.run(transcript: "新任务") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
         panel.onGateDecision?(true)
         await third.value
@@ -527,7 +537,7 @@ struct AgentFlowTests {
         model.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let (flow, panel) = Self.makeFlow(model: model, tools: tools, gate: ScriptedGate(alwaysConfirm: true), clock: clock)
         let first = Task { await flow.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await first.value
         #expect(flow.lastLog?.items.contains { if case .toolResult = $0 { return true }; return false } ?? false)
@@ -538,46 +548,188 @@ struct AgentFlowTests {
         #expect(second.contains(.user("用户说:「算了,打开备忘录」")))
     }
 
-    @Test("落盘:会话结束写入(剥离截图字节);新 flow 同 store 读回可接,放行记忆同存")
-    func persistAcrossRestart() async {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vela-flowtest-\(UUID().uuidString)")
-        let store = LastSessionStore(url: dir.appendingPathComponent("last-session.json"))
+    private static func tempJournal(_ clock: TestClock) -> SessionJournal {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-flowtest-\(UUID().uuidString)")
+        return SessionJournal(directory: dir, now: { Date(timeIntervalSince1970: clock.now) })
+    }
+
+    private static func entries(_ journal: SessionJournal) throws -> [JournalEntry] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).filter { $0.hasSuffix(".jsonl") }.sorted()
+        return try names.flatMap { try SessionJournal.readLines(journal.directory.appendingPathComponent($0)).map(\.entry) }
+    }
+
+    @Test("会话记录:一场 Agent 会话原样落盘——开场、用户话、观察、回复(带模型与耗时)、门控、工具结果、收尾")
+    func journalRecordsAgentSession() async throws {
         let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let sensor = FixedSensor()
+        sensor.withImage = true
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"]), AssistantMessage(text: "已打开微信")]),
+            tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), sensor: sensor, clock: clock, journal: journal)
+        let run = Task { await flow.run(transcript: "打开微信") }
+        await Self.waitForApprovalPrompt(panel)
+        panel.onGateDecision?(true)
+        await run.value
+
+        let all = try Self.entries(journal)
+        let types = all.map(\.type)
+        #expect(types == ["session-start", "item", "item", "item", "gate", "item", "item", "item", "session-end"])
+        guard case .sessionStart(let start) = all[0], case .item(let user) = all[1], case .item(let obs) = all[2],
+              case .item(let reply) = all[3], case .gate(let gate) = all[4], case .item(let result) = all[5],
+              case .sessionEnd(let end) = all.last else {
+            Issue.record("记录形状不对:\(types)"); return
+        }
+        #expect(start.kind == .agent && start.model == "test-model")
+        #expect(user.item == .user("用户说:「打开微信」"))
+        #expect(obs.image != nil && obs.ms != nil)
+        #expect(reply.model == "test-model" && reply.ms != nil)
+        #expect(gate.outcome == .approved && gate.callID == "c-open_app")
+        #expect(result.item == .toolResult(callID: "c-open_app", name: "open_app", result: .success("干完了")))
+        #expect(result.ms != nil)
+        #expect(end.outcome == .done && end.grantedRules == ["test"])
+    }
+
+    @Test("会话记录:拒绝放行 → 收尾 denied;没听到内容 → empty")
+    func journalOutcomes() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"])]),
+            tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), clock: clock, journal: journal)
+        let run = Task { await flow.run(transcript: "打开微信") }
+        await Self.waitForApprovalPrompt(panel)
+        panel.onGateDecision?(false)
+        await run.value
+        clock.advance(1)
+        await flow.run(transcript: "  ")
+
+        let ends = try Self.entries(journal).compactMap { entry -> JournalEntry.SessionEnd.Outcome? in
+            if case .sessionEnd(let end) = entry { return end.outcome } else { return nil }
+        }
+        #expect(ends == [.denied, .empty])
+    }
+
+    @Test("会话记录:延续场写 continuation 指向上一场")
+    func journalRecordsContinuation() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (flow, _) = Self.makeFlow(model: CaptureModel(), tools: RecordingTools(), clock: clock, journal: journal)
+        await flow.run(transcript: "一")
+        clock.advance(5)
+        await flow.run(transcript: "二")
+        let all = try Self.entries(journal)
+        let firstID = try #require(try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).sorted().first)
+        let links = all.compactMap { entry -> JournalEntry.Continuation? in
+            if case .continuation(let c) = entry { return c } else { return nil }
+        }
+        #expect(links.count == 1)
+        #expect(links.first.map { "\($0.from).jsonl" } == firstID)
+    }
+
+    private static func outcomes(_ journal: SessionJournal) throws -> [JournalEntry.SessionEnd.Outcome] {
+        try entries(journal).compactMap { if case .sessionEnd(let end) = $0 { return end.outcome } else { return nil } }
+    }
+
+    /// begin / endAndFinalize 可脚本化失败的转写器(按住说话路径)。
+    private final class FailingTranscriber: Transcribing, @unchecked Sendable {
+        struct Boom: Error {}
+        let failBegin: Bool
+        init(failBegin: Bool) { self.failBegin = failBegin }
+        func begin() async throws -> AsyncStream<PartialTranscript> {
+            if failBegin { throw Boom() }
+            return AsyncStream { $0.finish() }
+        }
+        func endAndFinalize() async throws -> FinalTranscript { throw Boom() }
+    }
+
+    @Test("会话记录·按住说话:开场在前、终稿带按住与出稿耗时,随后用户话进日志")
+    func journalHoldToTalk() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (flow, _) = Self.makeFlow(
+            model: CaptureModel(), tools: RecordingTools(), transcriber: ScriptedTranscriber("打开微信"),
+            clock: clock, journal: journal)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+        let all = try Self.entries(journal)
+        #expect(Array(all.map(\.type).prefix(3)) == ["session-start", "utterance", "item"])
+        guard case .utterance(let said) = all[1] else { Issue.record("缺 utterance"); return }
+        #expect(said.text == "打开微信" && said.holdMs != nil && said.finalizeMs != nil)
+        #expect(try Self.outcomes(journal) == [.done])
+    }
+
+    @Test("会话记录·各种结局:开麦失败 / 收音失败 → failed;模型出错 → failed;步数用尽 → step-limit;改写 → rewritten")
+    func journalOutcomesAcrossPaths() async throws {
+        for (failBegin, expected) in [(true, "启动失败"), (false, "收音失败")] {
+            let journal = Self.tempJournal(TestClock())
+            let flow = AgentFlow(
+                transcriber: FailingTranscriber(failBegin: failBegin), model: CaptureModel(), tools: RecordingTools(),
+                sensors: FixedSensor(), status: PanelRecorder(), journal: journal)
+            let release = ReleaseSignal()
+            release.fire()
+            await flow.run(until: release)
+            let all = try Self.entries(journal)
+            #expect(all.map(\.type) == ["session-start", "session-end"])
+            if case .sessionEnd(let end) = all.last { #expect(end.outcome == .failed && end.reason?.hasPrefix(expected) == true) }
+        }
+
+        struct Boom: Error {}
+        let clock = TestClock()
+        let errored = Self.tempJournal(clock)
+        let (flow1, _) = Self.makeFlow(model: ScriptedModel(error: Boom()), tools: RecordingTools(), clock: clock, journal: errored)
+        await flow1.run(transcript: "打开微信")
+        #expect(try Self.outcomes(errored) == [.failed])
+
+        let limited = Self.tempJournal(clock)
+        let (flow2, _) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"])]), tools: RecordingTools(), maxSteps: 1,
+            clock: clock, journal: limited)
+        await flow2.run(transcript: "打开微信")
+        #expect(try Self.outcomes(limited) == [.stepLimit])
+
+        let rewrote = Self.tempJournal(clock)
+        let (flow3, _) = Self.makeFlow(
+            model: ScriptedModel([AssistantMessage(text: "会议改到周五")]), tools: RecordingTools(),
+            selection: "会议在周四", clock: clock, journal: rewrote)
+        await flow3.run(transcript: "改成周五")
+        let all = try Self.entries(rewrote)
+        #expect(all.map(\.type) == ["session-start", "rewrite", "session-end"])
+        if case .rewrite(let r) = all[1] { #expect(r.selection == "会议在周四" && r.output == "会议改到周五" && r.ok == true) }
+        #expect(try Self.outcomes(rewrote) == [.rewritten])
+    }
+
+    @Test("重启:新 flow 同一份记录,窗口内接上(含放行记忆)")
+    func persistAcrossRestart() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
         let sensor = FixedSensor()
         sensor.withImage = true
 
         let model1 = CaptureModel()
-        let tools1 = RecordingTools()
         let (flow1, panel1) = Self.makeFlow(
-            model: model1, tools: tools1, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
-            sensor: sensor, clock: clock, store: store)
+            model: model1, tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
+            sensor: sensor, clock: clock, journal: journal)
         model1.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let first = Task { await flow1.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel1)
         panel1.onGateDecision?(true)
         await first.value
 
-        // 已落盘:存在、无截图字节、放行记忆在内
-        let record = try! #require(store.load())
-        #expect(record.grantedRuleIDs == ["test"])
-        #expect(!record.conversation.items.contains {
-            if case .observation(let o) = $0 { return o.imageJPEG != nil }; return false
-        })
-
-        // 重启:新 flow 同 store,窗口内接上(含放行记忆 → 不再弹)
+        // 重启:新 flow 同一份记录,窗口内接上(含放行记忆 → 不再弹)
         let model2 = CaptureModel()
         let tools2 = RecordingTools()
         let (flow2, panel2) = Self.makeFlow(
             model: model2, tools: tools2, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
-            clock: clock, store: store)
+            clock: clock, journal: journal)
         model2.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let second = Task { await flow2.run(transcript: "继续") }
         try? await Task.sleep(for: .milliseconds(150))
         await second.value
         #expect(tools2.executed.count == 1)
         #expect(!panel2.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
-        let request = try! #require(model2.items.last)
+        let request = try #require(model2.items.last)
         #expect(request.contains(.user("用户说:「回车」")))
     }
 

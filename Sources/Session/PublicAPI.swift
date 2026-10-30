@@ -11,7 +11,7 @@ public protocol SessionMode: AnyObject {
 }
 
 /// 会话种类(热键路由键)。
-public enum SessionKind: Sendable, Equatable {
+public enum SessionKind: String, Sendable, Equatable, Codable {
     case dictation
     case agent
 }

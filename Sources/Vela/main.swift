@@ -17,6 +17,8 @@ struct VelaApp: App {
         // (实测:didFinishLaunching 里切会导致零窗口、菜单栏无图标)。
         // 此刻 NSApp 全局仍为 nil,用 .shared 按需创建(隐式解包 NSApp 会崩)
         NSApplication.shared.setActivationPolicy(.accessory)
+        // 数据根目录先就位(含旧数据搬迁),再碰任何读写数据的组件——selftest 入口同样依赖(ADR-0020)
+        VelaHome.prepare()
     }
 
     var body: some Scene {

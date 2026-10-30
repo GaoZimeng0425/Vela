@@ -158,12 +158,13 @@ struct AgentLoopTests {
         let log = EventLog()
         _ = try await loop(model, RecordingTools(), CountingSensor()).run(start) { log.add($0) }
         let call = Self.call("c1", "open_app")
+        let progress = log.all.filter { if case .appended = $0 { return false }; return true }
         let expected: [LoopEvent] = [
             .thinking(step: 1), .textDelta("开"),
             .executing(step: 1, call: call), .toolFinished(call: call, result: .success("open_app 完成")),
             .thinking(step: 2), .textDelta("开"),
         ]
-        #expect(log.all == expected)
+        #expect(progress == expected)
     }
 
     @Test("模型抛错:原样冒泡")
@@ -248,6 +249,42 @@ struct AgentLoopTests {
             #expect(texts == ["c1|已取消:放行被拒——终端里的回车需要放行", "c2|已取消:会话被打断"])
         } catch {
             Issue.record("unexpected: \(error)")
+        }
+    }
+
+    // MARK: - appended(ADR-0020:会话记录逐条落盘的来源)
+
+    private static func appended(_ events: [LoopEvent]) -> [ConversationItem] {
+        events.compactMap { if case .appended(let item) = $0 { return item } else { return nil } }
+    }
+
+    @Test("appended:每次追加日志都上报,起始条目 + 上报条目 = 最终日志")
+    func appendedMirrorsLog() async throws {
+        let model = ScriptedModel([
+            AssistantMessage(text: "先打开", calls: [Self.call("c1", "open_app"), Self.call("c2", "open_app")]),
+            AssistantMessage(text: "都办好了"),
+        ])
+        let log = EventLog()
+        let outcome = try await loop(model, RecordingTools(), CountingSensor()).run(start) { log.add($0) }
+        #expect(start.items + Self.appended(log.all) == outcome.conversation.items)
+    }
+
+    @Test("appended:中止路径(拒绝放行)补配对的条目也上报,与交付的日志一致")
+    func appendedMirrorsAbortedLog() async throws {
+        final class DenyingTools: ToolExecuting, @unchecked Sendable {
+            let specs = [ToolSpec(name: "press_key", description: "按键", parameters: [])]
+            func execute(_ call: ToolCall) async throws -> ToolResult { throw GateDenied(reason: "不放行") }
+        }
+        let model = ScriptedModel([AssistantMessage(text: "", calls: [
+            Self.call("c1", "press_key"), Self.call("c2", "press_key"),
+        ])])
+        let log = EventLog()
+        let agent = AgentLoop(model: model, tools: DenyingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
+        do {
+            _ = try await agent.run(start) { log.add($0) }
+            Issue.record("expected LoopAborted")
+        } catch let aborted as LoopAborted {
+            #expect(start.items + Self.appended(log.all) == aborted.conversation.items)
         }
     }
 }

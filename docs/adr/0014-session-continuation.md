@@ -7,7 +7,7 @@
 1. **触发:窗口内每次都接,不做指涉词检测。** 距上次会话结束 ≤30 分钟的新会话默认携带上次日志;「是追问/纠正还是全新任务」由模型在上下文里结合新指令自行分辨(system prompt 明示)。与原版 VoiceOS 同语义(逆向实证:`ChatFollowUpRequestSchema` 全量携带 conversationHistory,配新屏幕上下文;prompt 措辞「may receive a follow-up. Dispatch genuinely NEW work as a new task」)。否掉的备选:指涉词表检测(漏接才是体验断裂,误接代价低——模型多看一份旧日志,新指令优先)、显式命令入口(语音交互多一步,不顺手)。
 2. **预算:全带 + 硬上限。** 旧观察已被 `compactedForModel` 淘汰(不重复烧图);其余条目全带,超 `continuationBudget`(60)从最旧丢弃并留「已省略」占位行。否掉的备选:只带结论(丢过程信息)、模型摘要压缩(每次延续多一跳延迟+费用,进雾区)。
 3. **放行记忆跨场延续(修订 ADR-0008)。** 隔离单位从「一场会话」改为「一条延续链」:`GatedExecutor` 的放行记忆提出为 `ApprovalMemory`,编排层持有并注入每场执行器;开新对话(窗口外/首次)时 reset。run_script 按命令粒度的记忆随链延续。延续判定先于执行器构造,新对话的 reset 不误清本场 Edit 快路径的放行。
-4. **落盘保留。** `lastLog`(剥离观察截图字节)+ 结束时刻 + 放行记忆序列化到 `~/Library/Application Support/Vela/last-session.json`(原子写,损坏/缺失静默全新开始),启动读回——重启/闪退后窗口内仍可接,并为将来的历史回顾界面(原版 voice_sessions 表对位)打地基。
+4. **落盘保留。**(2026-10-30 被 ADR-0020 修订:`last-session.json` 退役,改从 `~/.vela/sessions/` 的会话记录回读。) `lastLog`(剥离观察截图字节)+ 结束时刻 + 放行记忆序列化到 `~/Library/Application Support/Vela/last-session.json`(原子写,损坏/缺失静默全新开始),启动读回——重启/闪退后窗口内仍可接,并为将来的历史回顾界面(原版 voice_sessions 表对位)打地基。
 5. **不看上次会话的结束方式。** 打断、放行被拒、正常收口,窗口内一律可接;被拒后的新任务靠模型自判消化旧上下文。中止路径日志配对完整(工单 13)是前提。
 
 ## Consequences

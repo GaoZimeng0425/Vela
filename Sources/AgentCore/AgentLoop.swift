@@ -11,6 +11,8 @@ public enum LoopEvent: Sendable, Equatable {
     case textDelta(String)
     case executing(step: Int, call: ToolCall)
     case toolFinished(call: ToolCall, result: ToolResult)
+    /// 日志刚追加了一条(每次追加都报,含中止补配对;会话记录逐条落盘的来源,ADR-0020)
+    case appended(ConversationItem)
 }
 
 /// 一次循环的结局。
@@ -72,6 +74,17 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
+        func record(_ item: ConversationItem) async {
+            log.append(item)
+            await onEvent(.appended(item))
+        }
+        /// 同批余下未执行的调用补配对「已取消:会话被打断」(工单 13)。
+        func recordCancelled(_ calls: [ToolCall], after index: Int) async {
+            guard index + 1 < calls.count else { return }
+            for call in calls[(index + 1)...] {
+                await record(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
+            }
+        }
 
         for step in 1...maxSteps {
             do {
@@ -80,7 +93,7 @@ public struct AgentLoop: Sendable {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             }
             await onEvent(.thinking(step: step))
-            log.append(.observation(await sensors.observe()))
+            await record(.observation(await sensors.observe()))
 
             let reply: AssistantMessage
             do {
@@ -88,7 +101,7 @@ public struct AgentLoop: Sendable {
             } catch is CancellationError {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             }
-            log.append(.assistant(reply))
+            await record(.assistant(reply))
             lastText = reply.text
             guard !reply.calls.isEmpty else {
                 return LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false)
@@ -98,12 +111,12 @@ public struct AgentLoop: Sendable {
             for (index, call) in reply.calls.enumerated() {
                 // 协议要求每个调用都有结果;超出单轮上限或前一个失败的,回「未执行」
                 guard index < maxCallsPerTurn else {
-                    log.append(.toolResult(callID: call.id, name: call.name,
+                    await record(.toolResult(callID: call.id, name: call.name,
                                            result: .failure("未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")))
                     continue
                 }
                 guard !blocked else {
-                    log.append(.toolResult(callID: call.id, name: call.name, result: .failure("未执行:前一个动作失败")))
+                    await record(.toolResult(callID: call.id, name: call.name, result: .failure("未执行:前一个动作失败")))
                     continue
                 }
                 do {
@@ -111,37 +124,29 @@ public struct AgentLoop: Sendable {
                     await onEvent(.executing(step: step, call: call))
                     let result = try await tools.execute(call)
                     await onEvent(.toolFinished(call: call, result: result))
-                    log.append(.toolResult(callID: call.id, name: call.name, result: result))
+                    await record(.toolResult(callID: call.id, name: call.name, result: result))
                     lastToolOK = result.ok
                     blocked = !result.ok
                     // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
                     if Task.isCancelled {
-                        Self.appendCancelled(&log, calls: reply.calls, after: index)
+                        await recordCancelled(reply.calls, after: index)
                         throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                     }
                 } catch let denied as GateDenied {
-                    log.append(.toolResult(callID: call.id, name: call.name,
+                    await record(.toolResult(callID: call.id, name: call.name,
                                            result: .failure("已取消:放行被拒——\(denied.reason)")))
-                    Self.appendCancelled(&log, calls: reply.calls, after: index)
+                    await recordCancelled(reply.calls, after: index)
                     throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
                 } catch is CancellationError {
                     // 执行中/执行前被打断(execute 抛出或执行前检查):结果必未入账(已入账路径
                     // 走上面的 LoopAborted 直抛),补配对后交完整日志
-                    log.append(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
-                    Self.appendCancelled(&log, calls: reply.calls, after: index)
+                    await record(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
+                    await recordCancelled(reply.calls, after: index)
                     throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                 }
             }
         }
         return LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK, hitStepLimit: true)
-    }
-
-    /// 同批余下未执行的调用补配对「已取消:会话被打断」(工单 13)。
-    private static func appendCancelled(_ log: inout Conversation, calls: [ToolCall], after index: Int) {
-        guard index + 1 < calls.count else { return }
-        for call in calls[(index + 1)...] {
-            log.append(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
-        }
     }
 
     private func ask(_ request: ModelRequest, _ onEvent: @Sendable (LoopEvent) async -> Void) async throws -> AssistantMessage {

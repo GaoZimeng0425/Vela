@@ -2,7 +2,7 @@ import AudioIn
 
 /// 带时间的转写片段(ADR-0019 第 6 条):指点手势按时间与话语对齐用。
 /// 时间单位秒,原点 = 本会话录音的第一个采样(与 `RecordingSession.samples` 同一时间轴)。
-public struct TranscriptSegment: Sendable, Equatable {
+public struct TranscriptSegment: Sendable, Equatable, Codable {
     public let text: String
     public let start: Double
     public let end: Double

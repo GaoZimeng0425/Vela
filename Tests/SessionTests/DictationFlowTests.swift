@@ -333,4 +333,85 @@ struct DictationFlowTests {
         #expect(!injector.calls.contains { $0.contains("不该出现") })
         #expect(status.phases.last == .idle)
     }
+
+    // MARK: - 会话记录(ADR-0020)
+
+    private func journalEntries(_ journal: SessionJournal) throws -> [JournalEntry] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).filter { $0.hasSuffix(".jsonl") }
+        return try names.sorted().flatMap { try SessionJournal.readLines(journal.directory.appendingPathComponent($0)).map(\.entry) }
+    }
+
+    private func tempJournal() -> SessionJournal {
+        SessionJournal(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-dict-\(UUID().uuidString)"))
+    }
+
+    @Test func journalRecordsDictation() async throws {
+        let t = ScriptedTranscriber()
+        t.finalText = "你好世界"
+        let journal = tempJournal()
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+
+        let all = try journalEntries(journal)
+        #expect(all.map(\.type) == ["session-start", "utterance", "injection", "session-end"])
+        guard case .sessionStart(let start) = all[0], case .utterance(let said) = all[1],
+              case .injection(let injection) = all[2], case .sessionEnd(let end) = all[3] else {
+            Issue.record("记录形状不对"); return
+        }
+        #expect(start.kind == .dictation)
+        #expect(said.text == "你好世界" && said.holdMs != nil && said.finalizeMs != nil)
+        #expect(injection.ok && injection.live && injection.route == "ax")
+        #expect(end.outcome == .done)
+    }
+
+    @Test func journalRecordsInterruptedDictation() async throws {
+        let t = ScriptedTranscriber()
+        t.finalText = "不该出现"
+        let journal = tempJournal()
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let task = Task { await flow.run(until: ReleaseSignal()) }
+        try? await Task.sleep(for: .milliseconds(30))
+        task.cancel()
+        await task.value
+
+        let all = try journalEntries(journal)
+        #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])  // 被打断也留下原话,但不输入
+        if case .utterance(let said) = all[1] { #expect(said.text == "不该出现") }
+        if case .sessionEnd(let end) = all.last { #expect(end.outcome == .interrupted) }
+    }
+
+    @Test func journalRecordsEmptyDictation() async throws {
+        let t = ScriptedTranscriber()
+        t.finalText = ""
+        let journal = tempJournal()
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+        let all = try journalEntries(journal)
+        #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])
+        if case .sessionEnd(let end) = all.last { #expect(end.outcome == .empty) }
+    }
+
+    @Test func journalRecordsInjectionFailure() async throws {
+        let t = ScriptedTranscriber()
+        t.finalText = "写不进去"
+        let inj = RecordingInjector()
+        inj.injectOutcome = .failed(reason: "目标拒收")
+        let journal = tempJournal()
+        let flow = DictationFlow(transcriber: t, injector: inj, status: RecordingStatus(), journal: journal)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+
+        let all = try journalEntries(journal)
+        guard case .injection(let injection) = all.first(where: { $0.type == "injection" }),
+              case .sessionEnd(let end) = all.last else {
+            Issue.record("缺 injection / session-end"); return
+        }
+        #expect(!injection.ok && injection.route == "failed")
+        #expect(end.outcome == .failed && end.reason == "目标拒收")
+    }
 }

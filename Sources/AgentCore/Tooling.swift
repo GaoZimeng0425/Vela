@@ -68,10 +68,13 @@ public struct ToolCall: Sendable, Equatable, Codable {
 public struct ToolResult: Sendable, Equatable, Codable {
     public let ok: Bool
     public let detail: String
+    /// 工具看过的截图(look;JPEG)。只进会话记录(ADR-0020),不回喂模型
+    public let image: Data?
 
-    public init(ok: Bool, detail: String) {
+    public init(ok: Bool, detail: String, image: Data? = nil) {
         self.ok = ok
         self.detail = detail
+        self.image = image
     }
 
     public static func success(_ detail: String) -> ToolResult { ToolResult(ok: true, detail: detail) }
