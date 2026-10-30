@@ -178,6 +178,15 @@ struct AgentFlowTests {
         return (flow, panel)
     }
 
+    /// 等面板进入「待放行」再点:固定睡眠在高负载下会早于放行请求,点击被丢(PanelApprover 无待放行时忽略)。
+    private static func waitForApprovalPrompt(_ panel: PanelRecorder, timeout: Duration = .seconds(5)) async {
+        let deadline = ContinuousClock.now + timeout
+        while !panel.phases.contains(where: { if case .executing(_, true) = $0 { return true }; return false }),
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     /// phase → 可读文本(idle/error 保留标签)
     private func texts(_ phases: [SessionPhase]) -> [String] {
         phases.map {
@@ -305,7 +314,7 @@ struct AgentFlowTests {
             model: ScriptedModel([Self.tool("press_key", ["key": "enter"]), AssistantMessage(text: "按了")]),
             tools: tools, gate: ScriptedGate(alwaysConfirm: true))
         let task = Task { await flow.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
         panel.onGateDecision?(true)
         await task.value
@@ -321,7 +330,7 @@ struct AgentFlowTests {
             model: ScriptedModel([Self.tool("press_key", ["key": "cmd+q"])]),
             tools: tools, gate: ScriptedGate(alwaysConfirm: true))
         let task = Task { await flow.run(transcript: "退出它") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await task.value
         #expect(tools.executed.isEmpty)
@@ -429,7 +438,7 @@ struct AgentFlowTests {
             model: ScriptedModel([AssistantMessage(text: "rm -rf /\n")]),
             tools: tools, gate: ScriptedGate(alwaysConfirm: true), selection: "ls")
         let task = Task { await flow.run(transcript: "改成删除命令") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await task.value
         #expect(tools.executed.isEmpty)
@@ -498,7 +507,7 @@ struct AgentFlowTests {
         // 这里直接给 1 步上限 + 工具调用:执行后步尽收口,lastLog 仍有配对
         let (flow, panel) = Self.makeFlow(model: model, tools: tools, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1, clock: clock)
         let first = Task { await flow.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(true)
         await first.value
         #expect(tools.executed.count == 1)
@@ -514,7 +523,7 @@ struct AgentFlowTests {
         panel.phases.removeAll()
         clock.advance(1_801)
         let third = Task { await flow.run(transcript: "新任务") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         #expect(panel.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
         panel.onGateDecision?(true)
         await third.value
@@ -528,7 +537,7 @@ struct AgentFlowTests {
         model.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let (flow, panel) = Self.makeFlow(model: model, tools: tools, gate: ScriptedGate(alwaysConfirm: true), clock: clock)
         let first = Task { await flow.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await first.value
         #expect(flow.lastLog?.items.contains { if case .toolResult = $0 { return true }; return false } ?? false)
@@ -559,7 +568,7 @@ struct AgentFlowTests {
             model: ScriptedModel([Self.tool("open_app", ["name": "微信"]), AssistantMessage(text: "已打开微信")]),
             tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), sensor: sensor, clock: clock, journal: journal)
         let run = Task { await flow.run(transcript: "打开微信") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(true)
         await run.value
 
@@ -589,7 +598,7 @@ struct AgentFlowTests {
             model: ScriptedModel([Self.tool("open_app", ["name": "微信"])]),
             tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), clock: clock, journal: journal)
         let run = Task { await flow.run(transcript: "打开微信") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel)
         panel.onGateDecision?(false)
         await run.value
         clock.advance(1)
@@ -704,7 +713,7 @@ struct AgentFlowTests {
             sensor: sensor, clock: clock, journal: journal)
         model1.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let first = Task { await flow1.run(transcript: "回车") }
-        try? await Task.sleep(for: .milliseconds(150))
+        await Self.waitForApprovalPrompt(panel1)
         panel1.onGateDecision?(true)
         await first.value
 
