@@ -252,9 +252,9 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         return Double(d.components.seconds) * 1_000 + Double(d.components.attoseconds) / 1e15
     }
 
-    private static func dbg(_ message: String) {
+    private static func dbg(_ message: @autoclosure () -> String) {
         if ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" {
-            FileHandle.standardError.write("[vela-asr] \(message)\n".data(using: .utf8)!)
+            FileHandle.standardError.write("[vela-asr] \(message())\n".data(using: .utf8)!)
         }
     }
 

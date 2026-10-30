@@ -100,4 +100,35 @@ struct TranscriptMergerTests {
         #expect(merger.segments.map(\.text).joined() == merger.text)
         #expect(merger.text == "先然后")
     }
+
+    @Test("两份都是定稿:先到无字级时间的整句(0–4s)、后到逐字(0.78–4s)——只留一份;反过来到达也只留一份")
+    func twoFinalsSameSentenceEitherOrder() {
+        let sentence = "我现在都不用我去了。"
+        var a = TranscriptMerger()
+        a.apply([TranscriptSegment(text: sentence, start: 0, end: 4.0)], start: 0, end: 4.0, isFinal: true)
+        a.apply(Self.chars(sentence, from: 0.78, step: 0.32), start: 0.78, end: 4.0, isFinal: true)
+        #expect(a.text == sentence)
+        var b = TranscriptMerger()
+        b.apply(Self.chars(sentence, from: 0.78, step: 0.32), start: 0.78, end: 4.0, isFinal: true)
+        b.apply([TranscriptSegment(text: sentence, start: 0, end: 4.0)], start: 0, end: 4.0, isFinal: true)
+        #expect(b.text == sentence)
+    }
+
+    @Test("紧贴定稿末尾的短字(计时抖动落在边界外一点)不被当成已定稿删掉")
+    func shortWordJustAfterLockedKept() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("打开微信", from: 0, step: 0.25), start: 0, end: 1.0, isFinal: true)
+        let tail = [TranscriptSegment(text: "了", start: 0.98, end: 1.06), TranscriptSegment(text: "吧", start: 1.06, end: 1.3)]
+        merger.apply(tail, start: 0.98, end: 1.3, isFinal: false)
+        #expect(merger.text == "打开微信了吧")
+    }
+
+    @Test("易变的字落在两块定稿之间的空隙里:按时间序输出,不排到后面")
+    func volatileInGapStaysInOrder() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("甲乙", from: 0, step: 0.3), start: 0, end: 0.6, isFinal: true)
+        merger.apply(Self.chars("丙丁", from: 2.0, step: 0.3), start: 2.0, end: 2.6, isFinal: true)
+        merger.apply([TranscriptSegment(text: "中", start: 1.0, end: 1.3)], start: 1.0, end: 1.3, isFinal: false)
+        #expect(merger.text == "甲乙中丙丁")
+    }
 }
