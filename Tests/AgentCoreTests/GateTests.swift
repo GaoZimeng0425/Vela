@@ -287,4 +287,22 @@ struct GatedExecutorTests {
         #expect(log.all.map(\.outcome) == [.denied])
         #expect(log.all.first?.reason == "测试拦截")
     }
+
+    // MARK: - quit_app(关应用要放行;同一应用一条延续链只问一次)
+
+    @Test("quit_app:按应用名要放行,规则 id 带名字;缺名字或名字带换行直接拒")
+    func quitAppRule() {
+        let gate = RuleTableGateKeeper()
+        let quit = ToolCall(name: "quit_app", args: ["name": " WeChat "])
+        guard case .confirm(let ruleID, let reason) = gate.verdict(for: quit, frontmostBundleID: nil) else {
+            Issue.record("quit_app 应要求放行"); return
+        }
+        #expect(ruleID == "quit-app:wechat")
+        #expect(reason.contains("WeChat"))
+        #expect(gate.verdict(for: ToolCall(name: "quit_app", args: [:]), frontmostBundleID: nil) == .reject(reason: "quit_app 缺少应用名"))
+        if case .reject = gate.verdict(for: ToolCall(name: "quit_app", args: ["name": "a\nb"]), frontmostBundleID: nil) {} else {
+            Issue.record("带换行的名字应直接拒")
+        }
+        #expect(gate.verdict(for: ToolCall(name: "list_apps", args: [:]), frontmostBundleID: nil) == .pass)
+    }
 }

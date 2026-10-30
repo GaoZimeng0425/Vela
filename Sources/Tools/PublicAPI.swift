@@ -37,7 +37,7 @@ public struct ToolRegistry: ToolExecuting {
         self.specs = tools.map(\.spec).sorted { $0.name < $1.name }
     }
 
-    /// 全家桶(真机装配入口):七个动作工具 + 可选的 look(给了视觉模型才有)。
+    /// 全家桶(真机装配入口):九个动作工具 + 可选的 look(给了视觉模型才有)。
     /// 元素操作按 ref 走 `elements`(与传感器共享同一快照器);
     /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
     public init(
@@ -46,6 +46,7 @@ public struct ToolRegistry: ToolExecuting {
         elements: any ElementResolving = EmptyElementTable(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner(),
         scripts: any ScriptRunning = ShellScriptRunner(),
+        apps: any AppCataloging = SystemAppCatalog(),
         vision: (any LanguageModel)? = nil,
         screenshot: @escaping @Sendable () async -> Data? = { nil }
     ) {
@@ -55,6 +56,8 @@ public struct ToolRegistry: ToolExecuting {
             PressKeyTool(poster: poster),
             ScrollTool(poster: poster, elements: elements),
             OpenAppTool(),
+            ListAppsTool(catalog: apps),
+            QuitAppTool(catalog: apps),
             RunShortcutTool(runner: shortcuts),
             RunScriptTool(runner: scripts),
         ]

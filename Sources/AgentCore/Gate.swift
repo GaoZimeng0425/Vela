@@ -16,7 +16,7 @@ public protocol GateKeeping: Sendable {
     func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict
 }
 
-/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script。
+/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script / quit_app。
 public struct RuleTableGateKeeper: GateKeeping {
     /// 终端类 bundle id(集成终端的编辑器也算)。
     public static let terminalBundleIDs: Set<String> = [
@@ -62,6 +62,19 @@ public struct RuleTableGateKeeper: GateKeeping {
         if call.name == "run_shortcut" {
             let name = call.string("name") ?? "?"
             return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
+        }
+        // 规则 6:退出应用(与 ⌘Q 同理);放行记忆按应用名(同一应用本链只问一次,换一个重问)。
+        // 名字进面板与规则 id:缺名字、过长、带换行/不可见字符的直接拒,不让用户对着看不全的名字点放行
+        if call.name == "quit_app" {
+            guard let name = call.string("name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
+                return .reject(reason: "quit_app 缺少应用名")
+            }
+            let hidden = name.unicodeScalars.contains {
+                [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+            }
+            guard !hidden else { return .reject(reason: "应用名里有换行或不可见字符,面板无法如实展示,已拒绝") }
+            guard name.count <= 80 else { return .reject(reason: "quit_app 应用名过长") }
+            return .confirm(ruleID: "quit-app:\(name.lowercased())", reason: "退出「\(name)」?有未保存内容时应用会自己提示保存")
         }
         // 规则 5:shell 命令每条都要放行,面板展示完整命令;放行记忆按命令(同一条本会话只问一次,换一条重问)。
         // 面板没法完整如实展示的命令(空 / 超长 / 含不可见字符)直接拒绝,不让用户对着看不全的命令点放行
