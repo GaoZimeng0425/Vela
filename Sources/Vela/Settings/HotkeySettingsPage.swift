@@ -24,6 +24,13 @@ struct HotkeySettingsPage: View {
                 Text("按一下开始 Agent 免提收音,再按一下结束。")
             }
             Section {
+                ChatWindowHotkeyRecorder { env.refreshHotkeyLabels() }
+            } header: {
+                Text("对话窗口")
+            } footer: {
+                Text("按一下打开文字对话窗口,再按一下收起。")
+            }
+            Section {
                 thresholdSlider
             } header: {
                 Text("按住多久才算")

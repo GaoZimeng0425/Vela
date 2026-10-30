@@ -26,6 +26,8 @@ let package = Package(
     dependencies: [
         // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
+        // 对话窗口里回复的 markdown 渲染(列表 / 标题 / 代码块 / 表格;ADR-0021)
+        .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
     ],
     targets: [
         .executableTarget(name: "Vela", dependencies: [
@@ -33,6 +35,7 @@ let package = Package(
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Brain", "Tools", "ScreenContext", "AgentCore", "EventCore",
+            .product(name: "MarkdownUI", package: "swift-markdown-ui"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),

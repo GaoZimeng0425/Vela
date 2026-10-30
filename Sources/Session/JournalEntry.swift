@@ -37,11 +37,14 @@ public enum JournalEntry: Sendable, Equatable {
         public let frontApp: String?
         /// 决策模型名(Agent 才有)
         public let model: String?
+        /// 输入方式:voice / text(对话窗口打字,ADR-0021);旧记录无此字段
+        public let input: String?
 
-        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil) {
+        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil, input: String? = nil) {
             self.kind = kind
             self.frontApp = frontApp
             self.model = model
+            self.input = input
         }
     }
 
