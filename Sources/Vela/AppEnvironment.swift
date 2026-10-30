@@ -127,7 +127,7 @@ final class AppEnvironment: ObservableObject {
             brainModel = UnconfiguredModel()
             visionModel = nil
         }
-        // 工具注册表(七个动作工具 + look);打字走 TextInjector 三级回落
+        // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector), elements: snapshotter, shortcuts: shortcuts,
             vision: visionModel, screenshot: { await screenCapturer.screenshot() })
