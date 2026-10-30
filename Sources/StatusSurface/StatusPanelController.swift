@@ -89,6 +89,10 @@ public final class StatusPanelController: StatusPresenting {
         }
     }
 
+    public func showHeard(_ text: String?) {
+        model.heard = text
+    }
+
     // MARK: 内容形态
 
     /// 会话边界:从空闲进入任意可见形态;或上一场停在「出错」(10s 自动复位前)时又开始收音/思考。

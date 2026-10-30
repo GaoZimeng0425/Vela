@@ -109,12 +109,20 @@ public final class AgentFlow: SessionMode {
         status.show(.dictating(partial: ""))   // 空 partial → 浮窗出「正在听…」占位
         sound.playStart()
         let beginError: Error?
+        var partials: Task<Void, Never>?
         do {
-            _ = try await transcriber.begin()  // 先开麦,再写记录:记录的磁盘 I/O 不挡第一个字
+            let stream = try await transcriber.begin()  // 先开麦,再写记录:记录的磁盘 I/O 不挡第一个字
+            // 按住期间实时显示识别到的字(与听写同款),说错了能马上看出来
+            partials = Task { [status] in
+                for await partial in stream where !partial.text.isEmpty {
+                    status.show(.dictating(partial: partial.text))
+                }
+            }
             beginError = nil
         } catch {
             beginError = error
         }
+        defer { partials?.cancel() }
         let recorder = await openRecorder(started: started)
         if let beginError {
             status.show(.error("Agent 启动失败:\(beginError.localizedDescription)"))
@@ -123,7 +131,10 @@ public final class AgentFlow: SessionMode {
             return
         }
         await release.wait()
-        guard let transcript = await finalizeUtterance(recorder: recorder, started: started) else { return }
+        let transcript = await finalizeUtterance(recorder: recorder, started: started)
+        await partials?.value  // 终稿出来前流已终止:排空,免得迟到的部分结果盖掉后面的形态
+        guard let transcript else { return }
+        status.showHeard(transcript)  // 松手后原话常驻浮窗顶部(Esc 可随时打断)
         guard !Task.isCancelled else {
             status.show(.idle)
             await recorder.end(.interrupted)

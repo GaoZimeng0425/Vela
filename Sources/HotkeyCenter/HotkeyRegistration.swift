@@ -5,6 +5,8 @@ extension KeyboardShortcuts.Name {
     static let velaDictation = Self("velaDictation")
     static let velaAgent = Self("velaAgent")
     static let velaHandsFree = Self("velaHandsFree")
+    /// 会话期打断键(Esc,无修饰):只在会话进行中启用,平时停用、Esc 照常给其他应用
+    static let velaSessionEscape = Self("velaSessionEscape", initial: .init(.escape))
     /// 对话窗口开 / 关(ADR-0021):按下即切换,不走按住判定;同样不设初始组合
     public static let velaChatWindow = Self("velaChatWindow")
 }
@@ -55,5 +57,26 @@ public enum ChatWindowHotkey {
     @MainActor
     static func conflict(with candidate: KeyboardShortcuts.Shortcut) -> HotkeyAction? {
         HotkeyAction.allCases.first { KeyboardShortcuts.getShortcut(for: $0.registrationName) == candidate }
+    }
+}
+
+/// 会话期 Esc 打断:Carbon 全局热键注册 Esc,只在会话进行中启用(期间别的应用收不到 Esc),
+/// 会话一结束立即停用。
+public enum SessionEscape {
+    @MainActor
+    public static func install(onPress action: @escaping @MainActor () -> Void) {
+        KeyboardShortcuts.onKeyDown(for: .velaSessionEscape) {
+            MainActor.assumeIsolated { action() }
+        }
+        KeyboardShortcuts.disable(.velaSessionEscape)
+    }
+
+    @MainActor
+    public static func setActive(_ active: Bool) {
+        if active {
+            KeyboardShortcuts.enable(.velaSessionEscape)
+        } else {
+            KeyboardShortcuts.disable(.velaSessionEscape)
+        }
     }
 }

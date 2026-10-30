@@ -267,4 +267,19 @@ extension SessionCoordinatorTests {
         #expect(log.entries.contains("typed:B"))
         #expect(coordinator.sessionCount == 3)
     }
+
+    @Test("会话忙闲通知:开始报 true、全部结束报 false;抢占接力期间不误报空闲")
+    func activityChanges() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        var changes: [Bool] = []
+        coordinator.onActivityChanged = { changes.append($0) }
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        coordinator.press(.dictation)  // 抢占:旧的收尾、新的接上
+        await settle { log.entries.contains("dictation:start") }
+        coordinator.release(.dictation)
+        await coordinator.waitForIdle()
+        #expect(changes == [true, false])
+    }
 }
