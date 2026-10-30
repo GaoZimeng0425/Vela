@@ -30,7 +30,9 @@ struct GatePanelSizingTests {
     @Test func gatePanelAfterThinkingFitsWrappedCommandAndButtons() throws {
         _ = NSApplication.shared
         let factory = RecordingRealFactory()
-        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory)
+        // 显式锚主屏:默认取鼠标所在屏,鼠标停在更宽的外接屏上时下面按主屏算的上限会对不上
+        let controller = StatusPanelController(
+            scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
 
         controller.show(.thinking(detail: ""))
         settle()

@@ -79,7 +79,7 @@ public final class StatusPanelController: StatusPresenting {
         apply(phase, previous: previous)
 
         if plan.presentPanel {
-            presentPanel(newSession: previous == .idle)
+            presentPanel(newSession: Self.startsSession(previous, phase))
         }
         if let errorResetAfter = plan.errorResetAfter {
             scheduleErrorReset(after: errorResetAfter)
@@ -91,10 +91,20 @@ public final class StatusPanelController: StatusPresenting {
 
     // MARK: 内容形态
 
+    /// 会话边界:从空闲进入任意可见形态;或上一场停在「出错」(10s 自动复位前)时又开始收音/思考。
+    /// 新会话清场并按鼠标所在屏重新锚定。
+    static func startsSession(_ previous: SessionPhase, _ next: SessionPhase) -> Bool {
+        switch (previous, next) {
+        case (.idle, _): true
+        case (.error, .dictating), (.error, .thinking): true
+        default: false
+        }
+    }
+
     private func apply(_ phase: SessionPhase, previous: SessionPhase) {
         switch phase {
         case .dictating(let partial):
-            if case .idle = previous {
+            if Self.startsSession(previous, phase) {
                 // idle→dictating 视为新会话:清上一轮残留,宽度重新积累
                 model.beginSession(text: partial)
             } else {
@@ -105,7 +115,7 @@ public final class StatusPanelController: StatusPresenting {
             model.showGateButtons = false
         case .thinking(let detail):
             let text = detail.isEmpty ? "思考中…" : detail
-            if case .idle = previous { model.beginSession(text: text) }
+            if Self.startsSession(previous, phase) { model.beginSession(text: text) }
             model.form = .thinking
             model.text = text
             model.showGateButtons = false
@@ -158,9 +168,10 @@ public final class StatusPanelController: StatusPresenting {
     /// 锚到某块屏的可用区域:字幕换行宽度按该屏算,下一次布局吸附到该屏底部中央。
     private func anchor(to frame: NSRect?) {
         let frame = frame ?? PanelRequest.primaryScreen()?.visibleFrame
-        model.maxWidth = ((frame?.width ?? 1280) * 0.6).rounded(.down)
+        model.fit(maxWidth: ((frame?.width ?? 1280) * 0.6).rounded(.down))
         container?.anchorFrame = frame
         container?.needsLayout = true
+        container?.layoutSubtreeIfNeeded()  // 立即吸附到新屏:隐藏中的窗口 show 时不在旧屏闪一帧
     }
 
     private func ensurePanel() -> SurfacePaneling {

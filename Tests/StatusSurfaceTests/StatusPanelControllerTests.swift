@@ -336,4 +336,34 @@ struct StatusPanelControllerTests {
         #expect(container.anchorFrame == b)
         #expect(factory.panels.count == 1)  // 仍是同一个面板,只换锚点
     }
+
+    @Test func errorThenNewSessionReanchorsAndClears() throws {
+        let factory = FakePanelFactory()
+        let a = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let b = NSRect(x: -2000, y: 0, width: 2000, height: 1000)
+        var target = a
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { target })
+        controller.show(.dictating(partial: ""))
+        controller.show(.error("注入失败"))  // 听写失败只发 error,10s 后才自动回 idle
+        target = b
+        controller.show(.dictating(partial: ""))  // 10s 内在另一块屏重说:算新会话
+        let container = try #require(factory.contentViews.first as? PanelContentContainerView)
+        #expect(container.anchorFrame == b)
+    }
+
+    @Test func sessionBoundaryRule() {
+        #expect(StatusPanelController.startsSession(.idle, .speaking(text: "x")))
+        #expect(StatusPanelController.startsSession(.error("e"), .thinking(detail: "")))
+        #expect(!StatusPanelController.startsSession(.error("e"), .error("f")))
+        #expect(!StatusPanelController.startsSession(.thinking(detail: ""), .executing(label: "x", awaitingApproval: true)))
+    }
+
+    @Test func narrowerScreenRestartsWidthFloor() {
+        let model = CaptionModel()
+        model.fit(maxWidth: 1500)
+        model.note(width: 1200)
+        model.fit(maxWidth: 600)
+        #expect(model.maxWidth == 600)
+        #expect(model.stableMinWidth <= 600)
+    }
 }

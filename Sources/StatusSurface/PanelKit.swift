@@ -26,7 +26,7 @@ struct PanelRequest: Equatable, Sendable {
             ?? primaryScreen()?.visibleFrame
     }
 
-    /// 纯函数:点落在哪块屏的 frame 里,返回那块屏的 visibleFrame(含右/上边缘)。
+    /// 纯函数:点落在哪块屏的 frame 里,返回那块屏的 visibleFrame(含左/上边缘,不含右/下——相邻两屏交界只归一块)。
     static func visibleFrame(containing point: NSPoint, among screens: [(frame: NSRect, visible: NSRect)]) -> NSRect? {
         screens.first { NSMouseInRect(point, $0.frame, false) }?.visible
     }
