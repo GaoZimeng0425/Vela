@@ -15,6 +15,8 @@ final class CaptionModel {
 
     var form: Form = .dictation
     var text: String = ""
+    /// Agent 会话里用户这句话(松手后常驻顶部;听写形态不显示,字幕本身就是它)
+    var heard: String?
     /// 执行中的工具调用滚动(工单 07 拍板 #3:最近 3 条,末位最新)
     private(set) var toolLines: [String] = []
     /// 门控放行按钮(executing 且 true 时显示;点击经 actionSink 回传)
@@ -44,6 +46,7 @@ final class CaptionModel {
     func beginSession(text: String) {
         form = .dictation
         self.text = text
+        heard = nil
         showGateButtons = false
         toolLines = []
         stabilizer.reset()
@@ -62,6 +65,7 @@ final class CaptionModel {
     func endSession() {
         form = .dictation
         text = ""
+        heard = nil
         showGateButtons = false
         toolLines = []
         approveAction = nil
@@ -86,6 +90,13 @@ struct CaptionSurfaceView: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            if let heard = model.heard, !heard.isEmpty, model.form != .dictation {
+                Text("你说:「\(heard)」")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
             if model.showGateButtons {
                 GateCard(model: model)
             } else {

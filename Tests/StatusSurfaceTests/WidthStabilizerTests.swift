@@ -84,4 +84,14 @@ struct CaptionModelTests {
         m.endSession()
         #expect(m.toolLines.isEmpty)
     }
+
+    @Test func heardClearedOnNewSessionAndEnd() {
+        let m = CaptionModel()
+        m.heard = "打开微信"
+        m.beginSession(text: "")
+        #expect(m.heard == nil)
+        m.heard = "再来"
+        m.endSession()
+        #expect(m.heard == nil)
+    }
 }

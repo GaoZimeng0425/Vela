@@ -267,4 +267,37 @@ extension SessionCoordinatorTests {
         #expect(log.entries.contains("typed:B"))
         #expect(coordinator.sessionCount == 3)
     }
+
+    @Test("会话忙闲通知:开始报 true、全部结束报 false;抢占接力期间不误报空闲")
+    func activityChanges() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        var changes: [Bool] = []
+        coordinator.onActivityChanged = { changes.append($0) }
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        coordinator.press(.dictation)  // 抢占:旧的收尾、新的接上
+        await settle { log.entries.contains("dictation:start") }
+        coordinator.release(.dictation)
+        await coordinator.waitForIdle()
+        #expect(changes == [true, false])
+    }
+
+    @Test("打断后卡住的判定:同一场还在才算;打断后马上开了新会话不算")
+    func stuckOnlyForSameSession() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        let count = coordinator.sessionCount
+        #expect(coordinator.isStuck(since: count))  // 打断前:同一场还在
+        coordinator.interrupt()
+        await coordinator.waitForIdle()
+        #expect(!coordinator.isStuck(since: count))  // 已收尾
+        coordinator.press(.agent)  // 马上重说
+        await settle { log.entries.filter { $0 == "agent:start" }.count == 2 }
+        #expect(!coordinator.isStuck(since: count))  // 新会话,不算卡住
+        coordinator.release(.agent)
+        await coordinator.waitForIdle()
+    }
 }

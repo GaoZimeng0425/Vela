@@ -127,8 +127,25 @@ struct AgentFlowTests {
 
     private final class PanelRecorder: StatusPresenting, @unchecked Sendable {
         var phases: [SessionPhase] = []
+        var heard: [String?] = []
         var onGateDecision: (@MainActor (Bool) -> Void)?
         func show(_ phase: SessionPhase) { phases.append(phase) }
+        func showHeard(_ text: String?) { heard.append(text) }
+    }
+
+    /// 按住期间吐部分结果的转写器(Agent 收音实时显示)。
+    private final class PartialTranscriber: Transcribing, @unchecked Sendable {
+        let partials: [String]
+        let finalText: String
+        init(partials: [String], final: String) { self.partials = partials; self.finalText = final }
+        func begin() async throws -> AsyncStream<PartialTranscript> {
+            let parts = partials
+            return AsyncStream { continuation in
+                for p in parts { continuation.yield(PartialTranscript(text: p)) }
+                continuation.finish()
+            }
+        }
+        func endAndFinalize() async throws -> FinalTranscript { FinalTranscript(text: finalText, degraded: false) }
     }
 
     private struct ScriptedGate: GateKeeping {
@@ -777,6 +794,46 @@ struct AgentFlowTests {
         let feed = ChatFeed()
         _ = Self.makeFlow(model: CaptureModel(), tools: RecordingTools(), clock: clock, journal: journal, feed: feed)
         #expect(feed.messages.map(\.kind) == [.user("记一下", .voice), .assistant("好的")])
+    }
+
+    @Test("按住说话:浮窗实时显示部分结果;松手后原话交给浮窗常驻显示")
+    func holdShowsPartialsAndHeard() async {
+        let panel = PanelRecorder()
+        let flow = AgentFlow(
+            transcriber: PartialTranscriber(partials: ["打开", "打开微信"], final: "打开微信。"),
+            model: ScriptedModel([AssistantMessage(text: "好的")]), tools: RecordingTools(),
+            sensors: FixedSensor(), status: panel)
+        let release = ReleaseSignal()
+        let run = Task { await flow.run(until: release) }
+        try? await Task.sleep(for: .milliseconds(80))
+        release.fire()
+        await run.value
+        #expect(panel.phases.contains(.dictating(partial: "打开微信")))
+        #expect(panel.heard.first == "打开微信。")
+    }
+
+    /// 部分结果流永不结束、终稿抛错的转写器(接口只保证正常返回时流已终止)。
+    private final class HangingStreamTranscriber: Transcribing, @unchecked Sendable {
+        struct Boom: Error {}
+        func begin() async throws -> AsyncStream<PartialTranscript> {
+            AsyncStream { $0.yield(PartialTranscript(text: "打")) }  // 不 finish
+        }
+        func endAndFinalize() async throws -> FinalTranscript { throw Boom() }
+    }
+
+    @Test("终稿抛错且部分结果流没结束:会话照样收尾(不卡住,否则 Esc 会一直被占)")
+    func finalizeErrorDoesNotHang() async {
+        let panel = PanelRecorder()
+        let flow = AgentFlow(
+            transcriber: HangingStreamTranscriber(), model: CaptureModel(), tools: RecordingTools(),
+            sensors: FixedSensor(), status: panel)
+        let release = ReleaseSignal()
+        release.fire()
+        let done = Counter()
+        Task { await flow.run(until: release); done.increment() }
+        for _ in 0..<200 where done.value == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(done.value == 1)
+        if case .error = panel.phases.last {} else { Issue.record("最后应是出错形态,实际 \(String(describing: panel.phases.last))") }
     }
 
     @Test("system prompt 含延续指引(上文可能是上一场会话)")
