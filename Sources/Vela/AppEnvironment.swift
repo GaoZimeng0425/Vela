@@ -207,15 +207,16 @@ final class AppEnvironment: ObservableObject {
     /// 等焦点期间有别的会话插进来(比如按住了语音热键),也不开,免得把那场打断。没发出去的文字还回输入框。
     func sendTyped(_ text: String) {
         let countAtSend = coordinator.sessionCount
+        let shown = text.count > 20 ? String(text.prefix(20)) + "…" : text  // 提示里只引开头,原文已还回输入框
         Task { @MainActor in
             let focused = await returnFocusToForeignApp()
             guard focused, coordinator.sessionCount == countAtSend else {
-                chatFeed.addNotice(focused ? "「\(text)」没发出去:期间开始了别的会话" : "「\(text)」没发出去:没能切回原来的应用")
+                chatFeed.addNotice(focused ? "「\(shown)」没发出去:期间开始了别的会话" : "「\(shown)」没发出去:没能切回原来的应用")
                 chatWindow.restoreDraft(text)
                 return
             }
             coordinator.runTyped({ [agent] in await agent.run(typed: text) }, onSkipped: { [weak self] in
-                self?.chatFeed.addNotice("「\(text)」没发出去:被新的会话抢先")
+                self?.chatFeed.addNotice("「\(shown)」没发出去:被新的会话抢先")
                 self?.chatWindow.restoreDraft(text)
             })
         }

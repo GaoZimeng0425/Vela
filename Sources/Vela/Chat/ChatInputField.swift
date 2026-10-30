@@ -48,7 +48,7 @@ struct ChatInputField: NSViewRepresentable {
         guard let textView = coordinator.textView else { return }
         if textView.string != text, !textView.hasMarkedText() {
             textView.string = text
-            coordinator.recalculateHeight()
+            DispatchQueue.main.async { coordinator.recalculateHeight() }  // 不在视图更新中改高度状态
         }
         if coordinator.lastFocusToken != focusToken {
             coordinator.lastFocusToken = focusToken
