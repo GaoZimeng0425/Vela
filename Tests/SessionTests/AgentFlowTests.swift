@@ -155,7 +155,9 @@ struct AgentFlowTests {
         window: TimeInterval = 1_800,
         budget: Int = 60,
         journal: SessionJournal? = nil,
-        releasePointing: @escaping @Sendable () -> Void = {}
+        releasePointing: @escaping @Sendable () -> Void = {},
+        feed: ChatFeed? = nil,
+        tts: any SpeechSynthesizing = NoopSpeechSynthesizer()
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
         let flow = AgentFlow(
@@ -164,6 +166,7 @@ struct AgentFlowTests {
             tools: tools,
             sensors: sensor,
             status: panel,
+            tts: tts,
             gate: gate,
             maxSteps: maxSteps,
             approvalTimeout: approvalTimeout,
@@ -173,7 +176,8 @@ struct AgentFlowTests {
             now: { clock.now },
             journal: journal,
             modelName: "test-model",
-            releasePointing: releasePointing
+            releasePointing: releasePointing,
+            feed: feed
         )
         return (flow, panel)
     }
@@ -731,6 +735,48 @@ struct AgentFlowTests {
         #expect(!panel2.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
         let request = try #require(model2.items.last)
         #expect(request.contains(.user("用户说:「回车」")))
+    }
+
+    /// 记下播报内容的语音替身。
+    private final class SpokenRecorder: SpeechSynthesizing, @unchecked Sendable {
+        private let lock = NSLock()
+        private var said: [String] = []
+        func speak(_ text: String) async { lock.withLock { said.append(text) } }
+        func stop() {}
+        var spoken: [String] { lock.withLock { said } }
+    }
+
+    @Test("对话窗口打字:进消息列表(标文字来源)、不播报;语音照常播报;两者同一条对话")
+    func typedTurnFeedAndNoSpeech() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let feed = ChatFeed()
+        let tts = SpokenRecorder()
+        let (flow, _) = Self.makeFlow(
+            model: ScriptedModel([AssistantMessage(text: "**好的**")]), tools: RecordingTools(),
+            clock: clock, journal: journal, feed: feed, tts: tts)
+        await flow.run(typed: "打开微信")
+        #expect(tts.spoken.isEmpty)
+        clock.advance(5)
+        await flow.run(transcript: "再说一遍")
+        #expect(tts.spoken == ["**好的**"])
+        #expect(feed.messages.map(\.kind) == [
+            .user("打开微信", .text), .assistant("**好的**"),
+            .user("再说一遍", .voice), .assistant("**好的**"),
+        ])
+        let inputs = try Self.entries(journal).compactMap { if case .sessionStart(let s) = $0 { return s.input } else { return nil } }
+        #expect(inputs == ["text", "voice"])
+    }
+
+    @Test("重启回读的上一条链进消息列表")
+    func feedSeededFromJournal() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (first, _) = Self.makeFlow(model: CaptureModel(), tools: RecordingTools(), clock: clock, journal: journal)
+        await first.run(transcript: "记一下")
+        let feed = ChatFeed()
+        _ = Self.makeFlow(model: CaptureModel(), tools: RecordingTools(), clock: clock, journal: journal, feed: feed)
+        #expect(feed.messages.map(\.kind) == [.user("记一下", .voice), .assistant("好的")])
     }
 
     @Test("system prompt 含延续指引(上文可能是上一场会话)")

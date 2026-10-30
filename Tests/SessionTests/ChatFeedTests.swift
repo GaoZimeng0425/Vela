@@ -1,0 +1,94 @@
+import Foundation
+import Testing
+import AgentCore
+@testable import Session
+
+/// 对话窗口的消息列表(ADR-0021):会话层只产出纯数据,渲染在组装层。
+@MainActor
+@Suite("ChatFeed")
+struct ChatFeedTests {
+    private static let call = ToolCall(id: "c1", name: "open_app", args: ["name": "微信"])
+
+    private func kinds(_ feed: ChatFeed) -> [ChatFeed.Kind] { feed.messages.map(\.kind) }
+
+    @Test("一轮:用户话 → 流式回复草稿 → 工具行(执行中 → 成功)→ 最终回复替换草稿")
+    func turnFlow() {
+        let feed = ChatFeed()
+        feed.startTurn("打开微信", source: .voice, newChain: true)
+        #expect(feed.isRunning)
+        feed.handle(.thinking(step: 1))
+        feed.handle(.textDelta("好的,"))
+        feed.handle(.textDelta("打开"))
+        #expect(kinds(feed).last == .assistant("好的,打开"))
+        feed.handle(.appended(.assistant(AssistantMessage(text: "好的,打开微信", calls: [Self.call]))))
+        feed.handle(.appended(.toolResult(callID: "c1", name: "open_app", result: .success("已打开 微信"))))
+        feed.handle(.thinking(step: 2))
+        feed.handle(.textDelta("已"))
+        feed.handle(.appended(.assistant(AssistantMessage(text: "已打开微信"))))
+        feed.endTurn(.done, reason: nil)
+        #expect(!feed.isRunning)
+        #expect(kinds(feed) == [
+            .user("打开微信", .voice),
+            .assistant("好的,打开微信"),
+            .tool(callID: "c1", name: "open_app", summary: "微信", status: .ok("已打开 微信")),
+            .assistant("已打开微信"),
+        ])
+    }
+
+    @Test("只调工具不说话的回复:草稿收掉,只留工具行;观察不进列表")
+    func toolOnlyReply() {
+        let feed = ChatFeed()
+        feed.startTurn("打开微信", source: .text, newChain: true)
+        feed.handle(.thinking(step: 1))
+        feed.handle(.appended(.observation(Observation(text: "屏幕"))))
+        feed.handle(.appended(.assistant(AssistantMessage(text: "", calls: [Self.call]))))
+        #expect(kinds(feed) == [
+            .user("打开微信", .text),
+            .tool(callID: "c1", name: "open_app", summary: "微信", status: .running),
+        ])
+    }
+
+    @Test("结局:拒绝 / 失败 / 打断出提示行;完成、改写不额外出提示")
+    func outcomes() {
+        let feed = ChatFeed()
+        feed.startTurn("回车", source: .voice, newChain: true)
+        feed.endTurn(.denied, reason: "终端里按回车会执行命令")
+        feed.startTurn("再试", source: .voice, newChain: false)
+        feed.endTurn(.failed, reason: "大脑出错:超时")
+        feed.startTurn("停", source: .voice, newChain: false)
+        feed.endTurn(.interrupted, reason: nil)
+        let notices = feed.messages.compactMap { if case .notice(let t) = $0.kind { return t } else { return nil } }
+        #expect(notices == ["已取消:终端里按回车会执行命令", "出错:大脑出错:超时", "已打断"])
+    }
+
+    @Test("新链开始插「新对话」分隔(列表非空时);延续不插")
+    func chainSeparator() {
+        let feed = ChatFeed()
+        feed.startTurn("一", source: .voice, newChain: true)
+        feed.endTurn(.done, reason: nil)
+        feed.startTurn("二", source: .voice, newChain: false)
+        feed.endTurn(.done, reason: nil)
+        feed.startTurn("三", source: .text, newChain: true)
+        #expect(kinds(feed) == [.user("一", .voice), .user("二", .voice), .notice("新对话"), .user("三", .text)])
+    }
+
+    @Test("从会话日志回读:「用户说」取原话、省略占位成提示、工具与结果配对,观察跳过")
+    func seedFromConversation() {
+        let feed = ChatFeed()
+        feed.seed(Conversation(items: [
+            .user("〔更早 3 条已省略〕"),
+            .user("用户说:「打开微信」\n用户指了(按先后):\n- [e1] button「x」(图钉)"),
+            .observation(Observation(text: "屏幕")),
+            .assistant(AssistantMessage(text: "", calls: [Self.call])),
+            .toolResult(callID: "c1", name: "open_app", result: .failure("找不到应用")),
+            .assistant(AssistantMessage(text: "没找到微信")),
+        ]))
+        #expect(kinds(feed) == [
+            .notice("更早 3 条已省略"),
+            .user("打开微信", .voice),
+            .tool(callID: "c1", name: "open_app", summary: "微信", status: .failed("找不到应用")),
+            .assistant("没找到微信"),
+        ])
+        #expect(!feed.isRunning)
+    }
+}

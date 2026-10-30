@@ -36,6 +36,8 @@ public final class AgentFlow: SessionMode {
     private let modelName: String?
     /// 会话结束时解除指点钉住的元素(ADR-0019;组装层接 AXSnapshotter.releasePointing)
     private let releasePointing: @Sendable () -> Void
+    /// 对话窗口的消息列表(ADR-0021;nil = 没有窗口,单测默认)
+    private let feed: ChatFeed?
     /// 延续链的放行记忆(ADR-0008 修订:隔离单位 = 一条延续链,不是一场会话)
     private let approvalMemory = ApprovalMemory()
     /// 上次会话结束时刻(时间窗计时基准;从会话记录恢复)
@@ -66,7 +68,8 @@ public final class AgentFlow: SessionMode {
         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
         journal: SessionJournal? = nil,
         modelName: String? = nil,
-        releasePointing: @escaping @Sendable () -> Void = {}
+        releasePointing: @escaping @Sendable () -> Void = {},
+        feed: ChatFeed? = nil
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -86,12 +89,14 @@ public final class AgentFlow: SessionMode {
         self.journal = journal
         self.modelName = modelName
         self.releasePointing = releasePointing
+        self.feed = feed
         // 重启恢复:从会话记录回读上一场,窗口内仍可延续(含放行记忆;ADR-0014 / ADR-0020)
         if let seed = journal?.lastAgentChain(budget: self.continuationBudget) {
             lastLog = seed.conversation
             lastEndedAt = seed.endedAt
             lastSessionID = seed.sessionId
             approvalMemory.replaceAll(seed.grantedRuleIDs)
+            feed?.seed(seed.conversation)  // 对话窗口显示上一条链(ADR-0021)
         }
     }
 
@@ -124,7 +129,7 @@ public final class AgentFlow: SessionMode {
             await recorder.end(.interrupted)
             return
         }
-        await perform(transcript: transcript, pointed: [], recorder: recorder)
+        await perform(transcript: transcript, pointed: [], recorder: recorder, source: .voice)
     }
 
     /// 松键出终稿并记进会话记录(含录音),只交回文字——录音不随会话带进 Agent 循环。
@@ -151,10 +156,15 @@ public final class AgentFlow: SessionMode {
     /// 单会话由 SessionCoordinator 保证,这里不再自带重入守卫。
     /// `pointed`:本次会话的指点(ADR-0019),话级对齐——整句配全部;会话结束(含任何提前返回)解除钉住。
     public func run(transcript: String, pointed: [PointingInput] = []) async {
-        await perform(transcript: transcript, pointed: pointed, recorder: await openRecorder(started: .now))
+        await perform(transcript: transcript, pointed: pointed, recorder: await openRecorder(started: .now), source: .voice)
     }
 
-    private func perform(transcript: String, pointed: [PointingInput], recorder: AgentRecorder) async {
+    /// 对话窗口发来的文字(ADR-0021):与语音同一条对话、同一套延续;回复已在窗口里,不语音播报。
+    public func run(typed text: String) async {
+        await perform(transcript: text, pointed: [], recorder: await openRecorder(started: .now, input: .text), source: .text)
+    }
+
+    private func perform(transcript: String, pointed: [PointingInput], recorder: AgentRecorder, source: ChatFeed.Source) async {
         defer { releasePointing() }
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
@@ -177,18 +187,22 @@ public final class AgentFlow: SessionMode {
             approvalMemory.reset()  // 新对话开新链
             Self.dbg("新对话(无上文或已超 \(Int(continuationWindow / 60)) 分钟窗)")
         }
+        feed?.startTurn(transcript, source: source, newChain: !continuing)
         let executor = GatedExecutor(
             inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID, memory: approvalMemory,
             onDecision: { decision in await recorder.gate(decision) })
         let loop = AgentLoop(model: model, tools: executor, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps)
         let (outcome, reason) = await drive(
-            transcript: transcript, conversation: conversation, executor: executor, loop: loop, recorder: recorder)
+            transcript: transcript, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
+            speaks: source == .voice)
+        feed?.endTurn(outcome, reason: reason)
         await recorder.end(outcome, reason: reason, rules: approvalMemory.snapshot)
     }
 
     /// 改写快路径 → 循环 → 收口;返回本场结局(记进 session-end)。
     private func drive(
-        transcript: String, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop, recorder: AgentRecorder
+        transcript: String, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop, recorder: AgentRecorder,
+        speaks: Bool
     ) async -> (JournalEntry.SessionEnd.Outcome, String?) {
         do {
             if try await rewriteSelection(transcript, executor: executor, recorder: recorder) { return (.rewritten, nil) }
@@ -197,11 +211,12 @@ public final class AgentFlow: SessionMode {
             }
             let outcome = try await loop.run(conversation) { [weak self] event in
                 await self?.present(event)
+                await self?.feed?.handle(event)
                 await recorder.observe(event)
             }
             lastLog = outcome.conversation
             persist(recorder.sessionID)
-            await conclude(outcome)
+            await conclude(outcome, speaks: speaks)
             return (outcome.hitStepLimit ? .stepLimit : .done, nil)
         } catch let aborted as LoopAborted {
             // 工单 13:中止日志已配对,AgentFlow 持有(多轮追问复用的前提);面板行为与旧分流一致
@@ -266,8 +281,8 @@ public final class AgentFlow: SessionMode {
 
     // MARK: - 会话记录(ADR-0020)
 
-    private func openRecorder(started: ContinuousClock.Instant) async -> AgentRecorder {
-        let tape = await journal?.open(.init(kind: .agent, frontApp: await frontmostBundleID(), model: modelName))
+    private func openRecorder(started: ContinuousClock.Instant, input: ChatFeed.Source = .voice) async -> AgentRecorder {
+        let tape = await journal?.open(.init(kind: .agent, frontApp: await frontmostBundleID(), model: modelName, input: input.rawValue))
         return AgentRecorder(tape: tape, model: modelName, started: started)
     }
 
@@ -328,7 +343,7 @@ public final class AgentFlow: SessionMode {
         }
     }
 
-    private func conclude(_ outcome: LoopOutcome) async {
+    private func conclude(_ outcome: LoopOutcome, speaks: Bool) async {
         let say: String
         if outcome.hitStepLimit {
             say = outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步,还没做完" : "已执行 \(maxSteps) 步:\(outcome.finalText)"
@@ -337,7 +352,7 @@ public final class AgentFlow: SessionMode {
         }
         if outcome.lastToolOK { sound.playSuccess() } else { sound.playError() }
         status.show(.speaking(text: say))
-        await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
+        if speaks { await tts.speak(say.replacingOccurrences(of: "\n", with: "。")) }
         status.show(.idle)
     }
 

@@ -54,9 +54,10 @@ enum SettingsWindow {
         }
     }
 
+    /// 对话窗口还开着就保持普通应用(`AppWindows`,ADR-0021)。
     @MainActor
     static func didClose() {
-        NSApp.setActivationPolicy(.accessory)
+        AppWindows.restoreAccessoryIfNoWindows()
     }
 }
 

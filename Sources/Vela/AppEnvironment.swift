@@ -14,6 +14,7 @@ import Tools
 import ScreenContext
 import AgentCore
 import EventCore
+import KeyboardShortcuts
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -50,6 +51,10 @@ final class AppEnvironment: ObservableObject {
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
     let snapshotter: AXSnapshotter
     let agent: AgentFlow
+    /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
+    let chatFeed: ChatFeed
+    /// 对话窗口(菜单栏项与全局热键开关)
+    lazy var chatWindow = ChatWindowController(feed: chatFeed) { [weak self] text in self?.sendTyped(text) }
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -138,6 +143,8 @@ final class AppEnvironment: ObservableObject {
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats, journal: journal
         )
+        let chatFeed = ChatFeed()
+        self.chatFeed = chatFeed
         self.agent = AgentFlow(
             transcriber: transcriber, model: brainModel, tools: toolRegistry,
             sensors: ScreenSensor(snapshot: { snapshotter.capture() }),  // 文本优先:观察不带图
@@ -148,7 +155,8 @@ final class AppEnvironment: ObservableObject {
             selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
             journal: journal,  // 会话记录;重启后的会话延续也从这里回读(ADR-0020)
             modelName: ModelPreferences.brainModel,
-            releasePointing: { snapshotter.releasePointing() }  // 会话结束解除指点钉住(ADR-0019)
+            releasePointing: { snapshotter.releasePointing() },  // 会话结束解除指点钉住(ADR-0019)
+            feed: chatFeed
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         // 事件地基(M1):EventHub + 事件日志。VELA_EVENT_DEMO=1 时启动数秒后注入一个
@@ -188,6 +196,34 @@ final class AppEnvironment: ObservableObject {
         permissions.startPatrol(every: .seconds(5))
         Task { [permissions] in await permissions.refresh() }
         refreshHotkeyLabels()
+        // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
+        KeyboardShortcuts.onKeyUp(for: .velaChatWindow) { [weak self] in
+            MainActor.assumeIsolated { self?.chatWindow.toggle() }
+        }
+    }
+
+    // MARK: - 对话窗口
+
+    /// 对话窗口发来的文字:先把焦点还给原来在用的应用(Agent 的点击 / 按键发往前台,
+    /// 窗口占着前台会落进窗口自己),再按热键同一套仲裁开一轮。
+    func sendTyped(_ text: String) {
+        Task { @MainActor in
+            await returnFocusToForeignApp()
+            coordinator.runTyped { [agent] in await agent.run(typed: text) }
+        }
+    }
+
+    /// 激活最近一个非 Vela 的前台应用,等它真到前台(上限 500ms;系统可能不批准切换,超时照常继续)。
+    private func returnFocusToForeignApp() async {
+        guard let target = frontmostTracker.effectiveFrontmost(),
+              let app = NSRunningApplication(processIdentifier: target.pid),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate()
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     // MARK: - 热键

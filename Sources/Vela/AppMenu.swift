@@ -19,6 +19,7 @@ struct AppMenu: View {
             Divider()
             shortcutsMenu
             Divider()
+            chatButton
             settingsButton
             quitButton
         }
@@ -58,6 +59,16 @@ struct AppMenu: View {
                 let labels = HotkeyAction.allCases.map { "\($0.displayName) \(env.hotkeyLabels[$0] ?? "未设置")" }
                 Label(labels.joined(separator: " · "), systemImage: "keyboard")
             }
+        }
+    }
+
+    /// 对话窗口(ADR-0021);录了热键就在标题里标出。
+    private var chatButton: some View {
+        Button {
+            env.chatWindow.show()
+        } label: {
+            let combo = ChatWindowHotkey.comboLabel.map { "  \($0)" } ?? ""
+            Label("对话窗口" + combo, systemImage: "bubble.left.and.text.bubble.right")
         }
     }
 

@@ -136,10 +136,10 @@ struct CaptionSurfaceView: View {
         }
     }
 
-    /// 主文案排版(21pt medium;状态语义由图标与颜色承担,文案恒白)
+    /// 主文案排版(16pt medium;浮窗只作一句话提示,完整内容看对话窗口——ADR-0021;状态语义由图标与颜色承担,文案恒白)
     private func caption(_ text: String, opacity: Double = 0.96) -> some View {
         Text(text)
-            .font(.system(size: 21, weight: .medium))
+            .font(.system(size: 16, weight: .medium))
             .lineSpacing(5)
             .foregroundStyle(.white.opacity(opacity))
     }

@@ -18,7 +18,31 @@ public struct HotkeyRecorder: View {
         }
         .shortcutValidation { candidate in
             let current = { (other: HotkeyAction) in KeyboardShortcuts.getShortcut(for: other.registrationName) }
-            guard let other = action.conflict(with: candidate, current: current) else { return .allow }
+            if let other = action.conflict(with: candidate, current: current) {
+                return .disallow(reason: "这个组合已用于「\(other.displayName)」,请换一个。")
+            }
+            if KeyboardShortcuts.getShortcut(for: .velaChatWindow) == candidate {
+                return .disallow(reason: "这个组合已用于「\(ChatWindowHotkey.displayName)」,请换一个。")
+            }
+            return .allow
+        }
+    }
+}
+
+/// 录制对话窗口热键(ADR-0021):不得与三个主热键重复。
+public struct ChatWindowHotkeyRecorder: View {
+    private let onChange: () -> Void
+
+    public init(onChange: @escaping () -> Void) {
+        self.onChange = onChange
+    }
+
+    public var body: some View {
+        KeyboardShortcuts.Recorder(ChatWindowHotkey.displayName, name: .velaChatWindow) { _ in
+            onChange()
+        }
+        .shortcutValidation { candidate in
+            guard let other = ChatWindowHotkey.conflict(with: candidate) else { return .allow }
             return .disallow(reason: "这个组合已用于「\(other.displayName)」,请换一个。")
         }
     }

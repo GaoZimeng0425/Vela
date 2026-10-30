@@ -24,6 +24,7 @@ public final class SessionCoordinator {
     public enum SessionOrigin: Sendable, Equatable {
         case hotkey
         case manual   // VELA_AGENT_DEMO 调试入口
+        case text     // 对话窗口打字(ADR-0021)
         case event    // EventHub 认领的事件
     }
 
@@ -66,6 +67,11 @@ public final class SessionCoordinator {
     /// 跳过收音直接跑一段 Agent 流程(VELA_AGENT_DEMO 调试入口)。
     public func runAgent(_ body: @escaping @MainActor () async -> Void) {
         begin(.agent, handsFree: false, origin: .manual) { _, _ in await body() }
+    }
+
+    /// 对话窗口发来的文字(ADR-0021):与热键同一套仲裁——正在进行的会话先打断、收尾,再开这一轮。
+    public func runTyped(_ body: @escaping @MainActor () async -> Void) {
+        begin(.agent, handsFree: false, origin: .text) { _, _ in await body() }
     }
 
     /// 事件会话入口(M1 / ADR-0015.4 会话层统一):EventHub 认领的事件由此起会话。

@@ -5,6 +5,8 @@ extension KeyboardShortcuts.Name {
     static let velaDictation = Self("velaDictation")
     static let velaAgent = Self("velaAgent")
     static let velaHandsFree = Self("velaHandsFree")
+    /// 对话窗口开 / 关(ADR-0021):按下即切换,不走按住判定;同样不设初始组合
+    public static let velaChatWindow = Self("velaChatWindow")
 }
 
 extension HotkeyAction {
@@ -29,5 +31,21 @@ extension HotkeyAction {
         current: (HotkeyAction) -> KeyboardShortcuts.Shortcut?
     ) -> HotkeyAction? {
         Self.allCases.first { $0 != self && current($0) == candidate }
+    }
+}
+
+/// 对话窗口热键的显示名与冲突校验(与三个主热键互不重复)。
+public enum ChatWindowHotkey {
+    public static let displayName = "对话窗口"
+
+    @MainActor
+    public static var comboLabel: String? {
+        KeyboardShortcuts.getShortcut(for: .velaChatWindow)?.description
+    }
+
+    /// `candidate` 已是某个主热键的组合 → 返回那个热键。
+    @MainActor
+    static func conflict(with candidate: KeyboardShortcuts.Shortcut) -> HotkeyAction? {
+        HotkeyAction.allCases.first { KeyboardShortcuts.getShortcut(for: $0.registrationName) == candidate }
     }
 }
