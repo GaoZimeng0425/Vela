@@ -248,4 +248,32 @@ struct SessionJournalTests {
         let stored = journal.directory.appendingPathComponent(tape.id).appendingPathComponent("tool-1.jpg")
         #expect(try Data(contentsOf: stored) == Data([7, 7]))
     }
+
+    @Test("终稿带录音:存成 <id>/utterance-<seq>.wav(16-bit 单声道,0600),行内只记文件名")
+    func utteranceAudioStoredAsWav() async throws {
+        let journal = makeJournal()
+        let tape = await journal.open(.init(kind: .dictation))
+        let samples: [Float] = [0, 0.5, -0.5, 1.5]
+        await tape.record(.utterance(.init(text: "你好", degraded: false)), audio: RecordedAudio(samples: samples, sampleRate: 16_000))
+        let line = try #require(try SessionJournal.readLines(journal.fileURL(for: tape.id)).last)
+        guard case .utterance(let said) = line.entry else { Issue.record("expected utterance"); return }
+        let name = try #require(said.audio)
+        #expect(name == "utterance-1.wav")
+        let url = journal.directory.appendingPathComponent(tape.id).appendingPathComponent(name)
+        let wav = try Data(contentsOf: url)
+        #expect(wav.count == 44 + samples.count * 2)
+        #expect(wav.prefix(4) == Data("RIFF".utf8) && wav[8..<12] == Data("WAVE".utf8))
+        #expect(wav.subdata(in: 24..<28).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } == 16_000)
+        #expect(wav.subdata(in: 50..<52).withUnsafeBytes { $0.loadUnaligned(as: Int16.self) } == Int16.max)  // 1.5 截到 1
+        #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+    }
+
+    @Test("没有录音或录音为空:不写文件,audio 为空")
+    func noAudioNoFile() async throws {
+        let journal = makeJournal()
+        let tape = await journal.open(.init(kind: .dictation))
+        await tape.record(.utterance(.init(text: "", degraded: false)), audio: RecordedAudio(samples: [], sampleRate: 16_000))
+        let line = try #require(try SessionJournal.readLines(journal.fileURL(for: tape.id)).last)
+        if case .utterance(let said) = line.entry { #expect(said.audio == nil) }
+    }
 }

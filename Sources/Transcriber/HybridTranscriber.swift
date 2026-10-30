@@ -158,7 +158,8 @@ public actor HybridTranscriber: Transcribing {
         let outcome = try await finalizer.finalize(
             recording: ended.recording, realtimeTail: ended.tail, realtimeSegments: ended.segments,
             systemFinalization: ended.finalization)
-        lastFinal = outcome
+            .with(audio: RecordedAudio(samples: ended.recording.samples, sampleRate: ended.recording.sampleRate))
+        lastFinal = FinalTranscript(text: outcome.text, degraded: outcome.degraded, segments: outcome.segments)  // 不长期持有录音
         return outcome
     }
 }

@@ -14,6 +14,18 @@ public struct TranscriptSegment: Sendable, Equatable, Codable {
     }
 }
 
+/// 一句话的原始录音(会话记录存档用,ADR-0020)。
+public struct RecordedAudio: Sendable {
+    /// 单声道 Float32 采样
+    public let samples: [Float]
+    public let sampleRate: Double
+
+    public init(samples: [Float], sampleRate: Double) {
+        self.samples = samples
+        self.sampleRate = sampleRate
+    }
+}
+
 /// 终稿段结果(ADR-0005 两段式第二段)。
 public struct FinalTranscript: Sendable, Equatable {
     public let text: String
@@ -23,11 +35,23 @@ public struct FinalTranscript: Sendable, Equatable {
     /// 按时间序的片段(ADR-0019 第 6 条);nil = 该终稿实现不提供时间。
     /// 直通实现填系统识别段的时间;重解码实现可填词级。
     public let segments: [TranscriptSegment]?
+    /// 这句话的原始录音(编排层附上,供会话记录存档);不参与相等比较
+    public let audio: RecordedAudio?
 
-    public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil) {
+    public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil, audio: RecordedAudio? = nil) {
         self.text = text
         self.degraded = degraded
         self.segments = segments
+        self.audio = audio
+    }
+
+    /// 附上录音(终稿段实现不必关心录音,由编排层统一附加)。
+    public func with(audio: RecordedAudio) -> FinalTranscript {
+        FinalTranscript(text: text, degraded: degraded, segments: segments, audio: audio)
+    }
+
+    public static func == (lhs: FinalTranscript, rhs: FinalTranscript) -> Bool {
+        lhs.text == rhs.text && lhs.degraded == rhs.degraded && lhs.segments == rhs.segments
     }
 
     /// 空终稿(空音频/未开会话)。

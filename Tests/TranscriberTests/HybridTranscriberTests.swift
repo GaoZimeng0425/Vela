@@ -162,6 +162,21 @@ struct HybridTranscriberTests {
         #expect(await t.lastFinal == FinalTranscript(text: "打开备忘录。", degraded: false))
     }
 
+    // 终稿附上整段录音(会话记录存档用,ADR-0020);录音不参与终稿相等比较
+    @Test func endAndFinalizeAttachesRecording() async throws {
+        let engine = FakeRealtimeEngine(script: ["好"], samples: [0.01, -0.02])
+        let t = HybridTranscriber(engine: engine, finalizer: ClosureFinalDraft { _, _, tail, _ in
+            FinalTranscript(text: tail, degraded: false)
+        })
+        let stream = try await t.begin()
+        let consumer = Task { for await _ in stream {} }
+        let final = try await t.endAndFinalize()
+        await consumer.value
+        #expect(final.audio?.samples == [0.01, -0.02])
+        #expect(final.audio?.sampleRate == 16_000)
+        #expect(final == FinalTranscript(text: final.text, degraded: false))
+    }
+
     // endAndFinalize 返回后,begin 流必已终止
     @Test func beginStreamTerminatesAfterFinalize() async throws {
         let engine = FakeRealtimeEngine(script: ["你好"])

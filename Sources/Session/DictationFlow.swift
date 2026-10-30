@@ -130,11 +130,13 @@ public final class DictationFlow: SessionMode {
             return
         }
         let final = transcript.text
-        await recordUtterance(transcript)
+        let finalizeMs = releasedAt.map { $0.duration(to: .now).milliseconds }
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
         if final.isEmpty, injectedText.isEmpty { fail(.empty) }  // 没听到内容:没有要输入的,不记输入方式
         let (landed, route) = await syncToText(final)
+        // 先出字再写记录(含录音落盘):记录的 I/O 不挡输入
+        await recordUtterance(transcript, finalizeMs: finalizeMs)
         if outcome.0 != .empty { await tape?.record(.injection(.init(route: route, live: isLive, ok: landed))) }
         injectedText = ""
         guard landed else { return } // 失败形态留在胶囊上,不被 .idle 盖掉
@@ -147,7 +149,7 @@ public final class DictationFlow: SessionMode {
     private func abandon() async {
         isFinishing = true
         if let transcript = try? await transcriber.endAndFinalize() {
-            await recordUtterance(transcript)  // 被打断也留下说了什么(不输入)
+            await recordUtterance(transcript, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })  // 被打断也留下说了什么(不输入)
             await joinPartials()
         } else {
             await stopPartials()
@@ -156,10 +158,11 @@ public final class DictationFlow: SessionMode {
         status.show(.idle)
     }
 
-    private func recordUtterance(_ transcript: FinalTranscript) async {
+    private func recordUtterance(_ transcript: FinalTranscript, finalizeMs: Int?) async {
         await tape?.record(.utterance(.init(
             text: transcript.text, degraded: transcript.degraded, segments: transcript.segments,
-            holdMs: holdMs, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })))
+            holdMs: holdMs, finalizeMs: finalizeMs)),
+            audio: transcript.audio)
     }
 
     /// 等部分结果消费循环自然结束(流已由 endAndFinalize 终止;在途注入做完)。

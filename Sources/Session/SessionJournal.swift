@@ -1,5 +1,6 @@
 import Foundation
 import AgentCore
+import Transcriber
 
 /// 会话记录(ADR-0020):`<directory>/<id>.jsonl` 一场一个文件、只追加;观察截图存 `<directory>/<id>/obs-<seq>.jpg`。
 /// 写入尽力而为——失败只打调试日志,不影响会话。
@@ -162,11 +163,15 @@ public actor SessionTape {
         encoder.outputFormatting = [.withoutEscapingSlashes]
     }
 
-    public func record(_ entry: JournalEntry) {
+    public func record(_ entry: JournalEntry, audio: RecordedAudio? = nil) {
         let current = seq
         seq += 1
         var entry = entry
         if case .item(let record) = entry { entry = .item(detachImage(record, seq: current)) }
+        if case .utterance(var said) = entry, let audio, !audio.samples.isEmpty {
+            said.audio = saveFile(Self.wav(audio), name: "utterance-\(current).wav")
+            entry = .utterance(said)
+        }
         do {
             var data = try encoder.encode(JournalLine(sessionId: id, seq: current, timestamp: now(), entry: entry))
             data.append(0x0A)
@@ -213,18 +218,40 @@ public actor SessionTape {
 
     /// 截图存 `<id>/<name>`;失败返回 nil(行照写,只是没有图)。
     private func saveImage(_ jpeg: Data, name: String) -> String? {
+        saveFile(jpeg, name: name)
+    }
+
+    /// 存本场附件 `<id>/<name>`(0700 目录、0600 文件);失败返回 nil(行照写,只是没有附件)。
+    private func saveFile(_ data: Data, name: String) -> String? {
         let dir = journal.directory.appendingPathComponent(id)
         do {
             try SessionJournal.makePrivateDirectory(journal.directory)
             try SessionJournal.makePrivateDirectory(dir)
-            guard FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: jpeg,
+            guard FileManager.default.createFile(atPath: dir.appendingPathComponent(name).path, contents: data,
                                                  attributes: [.posixPermissions: 0o600]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             return name
         } catch {
-            AgentFlow.dbg("会话截图写入失败: \(error.localizedDescription)")
+            AgentFlow.dbg("会话附件写入失败 \(name): \(error.localizedDescription)")
             return nil
         }
+    }
+
+    /// 单声道 16-bit PCM WAV(录音存档;Float 截到 ±1)。
+    static func wav(_ audio: RecordedAudio) -> Data {
+        let rate = UInt32(audio.sampleRate.rounded())
+        let dataBytes = UInt32(audio.samples.count * 2)
+        var data = Data(capacity: 44 + Int(dataBytes))
+        func put<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); put(36 + dataBytes)
+        data.append(contentsOf: Array("WAVE".utf8))
+        data.append(contentsOf: Array("fmt ".utf8)); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
+        put(rate); put(rate * 2); put(UInt16(2)); put(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); put(dataBytes)
+        // 一次转换、一次追加(长录音也不逐采样追加);NaN 记为静音
+        let pcm = audio.samples.map { $0.isNaN ? 0 : Int16((max(-1, min(1, $0)) * Float(Int16.max)).rounded()).littleEndian }
+        pcm.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
     }
 }

@@ -54,13 +54,17 @@ public enum JournalEntry: Sendable, Equatable {
         public let holdMs: Int?
         /// 松键 → 出终稿
         public let finalizeMs: Int?
+        /// 原始录音文件名(相对本场目录,16-bit WAV;写入端存档后填)
+        public var audio: String?
 
-        public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil, holdMs: Int? = nil, finalizeMs: Int? = nil) {
+        public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil, holdMs: Int? = nil,
+                    finalizeMs: Int? = nil, audio: String? = nil) {
             self.text = text
             self.degraded = degraded
             self.segments = segments
             self.holdMs = holdMs
             self.finalizeMs = finalizeMs
+            self.audio = audio
         }
     }
 
