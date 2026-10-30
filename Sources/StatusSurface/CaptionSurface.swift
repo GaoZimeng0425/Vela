@@ -50,6 +50,14 @@ final class CaptionModel {
         stableMinWidth = 0
     }
 
+    /// 换屏:按新屏设宽度上限;已积累的宽度下限超过新上限就重新积累(宽屏 → 窄屏不撑出卡片)。
+    func fit(maxWidth: CGFloat) {
+        self.maxWidth = maxWidth
+        guard stableMinWidth > maxWidth else { return }
+        stabilizer.reset()
+        stableMinWidth = 0
+    }
+
     /// 淡出收尾:清场
     func endSession() {
         form = .dictation

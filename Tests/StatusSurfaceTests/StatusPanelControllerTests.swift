@@ -96,9 +96,11 @@ final class FakePanel: SurfacePaneling {
 final class FakePanelFactory: PanelMaking {
     private(set) var requests: [PanelRequest] = []
     private(set) var panels: [FakePanel] = []
+    private(set) var contentViews: [NSView] = []
 
     func makePanel(request: PanelRequest, contentView: NSView) -> SurfacePaneling {
         requests.append(request)
+        contentViews.append(contentView)
         let panel = FakePanel(configuration: request)
         panels.append(panel)
         return panel
@@ -303,5 +305,65 @@ struct StatusPanelControllerTests {
         controller.show(.idle)
 
         #expect(titles.values == ["Vela(听写中…)", "Vela"])
+    }
+
+    // MARK: - 显示在鼠标所在屏幕
+
+    @Test func screenChoiceFollowsMouse() {
+        let left = (frame: NSRect(x: -1920, y: 0, width: 1920, height: 1080), visible: NSRect(x: -1920, y: 0, width: 1920, height: 1050))
+        let main = (frame: NSRect(x: 0, y: 0, width: 1512, height: 982), visible: NSRect(x: 0, y: 70, width: 1512, height: 880))
+        #expect(PanelRequest.visibleFrame(containing: NSPoint(x: -500, y: 300), among: [main, left]) == left.visible)
+        #expect(PanelRequest.visibleFrame(containing: NSPoint(x: 700, y: 981), among: [main, left]) == main.visible)
+        #expect(PanelRequest.visibleFrame(containing: NSPoint(x: 5000, y: 5000), among: [main, left]) == nil)
+    }
+
+    @Test func newSessionAnchorsToMouseScreenAndStaysDuringSession() throws {
+        let factory = FakePanelFactory()
+        let a = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let b = NSRect(x: -2000, y: 0, width: 2000, height: 1000)
+        var target = a
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { target })
+        controller.show(.dictating(partial: ""))
+        let container = try #require(factory.contentViews.first as? PanelContentContainerView)
+        #expect(container.anchorFrame == a)
+
+        target = b
+        controller.show(.thinking(detail: ""))  // 会话进行中:鼠标换屏也不跟着跳
+        #expect(container.anchorFrame == a)
+
+        controller.show(.idle)
+        controller.show(.dictating(partial: ""))  // 新会话:到鼠标所在屏
+        #expect(container.anchorFrame == b)
+        #expect(factory.panels.count == 1)  // 仍是同一个面板,只换锚点
+    }
+
+    @Test func errorThenNewSessionReanchorsAndClears() throws {
+        let factory = FakePanelFactory()
+        let a = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let b = NSRect(x: -2000, y: 0, width: 2000, height: 1000)
+        var target = a
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { target })
+        controller.show(.dictating(partial: ""))
+        controller.show(.error("注入失败"))  // 听写失败只发 error,10s 后才自动回 idle
+        target = b
+        controller.show(.dictating(partial: ""))  // 10s 内在另一块屏重说:算新会话
+        let container = try #require(factory.contentViews.first as? PanelContentContainerView)
+        #expect(container.anchorFrame == b)
+    }
+
+    @Test func sessionBoundaryRule() {
+        #expect(StatusPanelController.startsSession(.idle, .speaking(text: "x")))
+        #expect(StatusPanelController.startsSession(.error("e"), .thinking(detail: "")))
+        #expect(!StatusPanelController.startsSession(.error("e"), .error("f")))
+        #expect(!StatusPanelController.startsSession(.thinking(detail: ""), .executing(label: "x", awaitingApproval: true)))
+    }
+
+    @Test func narrowerScreenRestartsWidthFloor() {
+        let model = CaptionModel()
+        model.fit(maxWidth: 1500)
+        model.note(width: 1200)
+        model.fit(maxWidth: 600)
+        #expect(model.maxWidth == 600)
+        #expect(model.stableMinWidth <= 600)
     }
 }
