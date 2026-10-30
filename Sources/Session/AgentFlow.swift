@@ -118,6 +118,18 @@ public final class AgentFlow: SessionMode {
             return
         }
         await release.wait()
+        guard let transcript = await finalizeUtterance(recorder: recorder, started: started) else { return }
+        guard !Task.isCancelled else {
+            status.show(.idle)
+            await recorder.end(.interrupted)
+            return
+        }
+        await perform(transcript: transcript, pointed: [], recorder: recorder)
+    }
+
+    /// 松键出终稿并记进会话记录(含录音),只交回文字——录音不随会话带进 Agent 循环。
+    /// 失败时已写收尾并提示,返回 nil。
+    private func finalizeUtterance(recorder: AgentRecorder, started: ContinuousClock.Instant) async -> String? {
         let released = ContinuousClock.now
         let final: FinalTranscript
         do {
@@ -126,18 +138,13 @@ public final class AgentFlow: SessionMode {
             status.show(.error("Agent 收音失败:\(error.localizedDescription)"))
             sound.playError()
             await recorder.end(.failed, reason: "收音失败:\(error.localizedDescription)")
-            return
+            return nil
         }
         await recorder.record(.utterance(.init(
             text: final.text, degraded: final.degraded, segments: final.segments,
             holdMs: started.duration(to: released).milliseconds, finalizeMs: released.duration(to: .now).milliseconds)),
             audio: final.audio)
-        guard !Task.isCancelled else {
-            status.show(.idle)
-            await recorder.end(.interrupted)
-            return
-        }
-        await perform(transcript: final.text, pointed: [], recorder: recorder)
+        return final.text
     }
 
     /// 全管道(VELA_AGENT_DEMO 调试入口/单测直入;跳过收音)。

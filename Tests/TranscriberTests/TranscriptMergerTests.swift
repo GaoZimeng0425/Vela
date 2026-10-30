@@ -19,12 +19,48 @@ struct TranscriptMergerTests {
         #expect(merger.text == sentence)
     }
 
-    @Test("两份定稿覆盖同一段音频:后到的顶替先到的(无论谁带字级时间)")
-    func laterFinalSupersedesOverlappingFinal() {
+    @Test("定稿整体包含旧定稿:旧的让位(同一段话的两份定稿不重复)")
+    func containingFinalReplacesContainedFinal() {
         var merger = TranscriptMerger()
         merger.apply(Self.chars("我的任心。", from: 0.5), start: 0.5, end: 2.0, isFinal: true)
         merger.apply([TranscriptSegment(text: "我的任务。", start: 0, end: 2.0)], start: 0, end: 2.0, isFinal: true)
         #expect(merger.text == "我的任务。")
+    }
+
+    @Test("反例:两份定稿只部分重叠——两份都留,不丢前半句")
+    func partiallyOverlappingFinalsBothKept() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("今天天气很好", from: 0, step: 0.3), start: 0, end: 1.8, isFinal: true)
+        merger.apply(Self.chars("我们出去玩", from: 1.6, step: 0.3), start: 1.6, end: 3.1, isFinal: true)
+        #expect(merger.text == "今天天气很好我们出去玩")
+    }
+
+    @Test("反例:易变结果起点落在定稿区间内但带着新词——只去掉落在定稿里的字,新词保留")
+    func volatileStraddlingLockedKeepsNewWords() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("打开微信", from: 0, step: 0.25), start: 0, end: 1.0, isFinal: true)
+        let tail = [TranscriptSegment(text: "信", start: 0.9, end: 1.0)] + Self.chars("然后发消息", from: 1.0, step: 0.22)
+        merger.apply(tail, start: 0.9, end: 2.1, isFinal: false)
+        #expect(merger.text == "打开微信然后发消息")
+    }
+
+    @Test("反例:前面已有一块定稿,再来一条从 0 起的整句易变——不丢、不重复前面的定稿(整句易变在定稿出来前只作实时显示)")
+    func wholeSentenceVolatileAfterPartialFinal() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("我现在", from: 0.78, step: 0.3), start: 0.78, end: 1.7, isFinal: true)
+        merger.apply([TranscriptSegment(text: "我现在都不用我去了。", start: 0, end: 4.0)], start: 0, end: 4.0, isFinal: false)
+        // 整句片段中点 2.0s 不在已定稿 0.78–1.7 内:实时显示两份并存(宁重复不丢字),定稿到来后收敛
+        #expect(merger.text.contains("我现在都不用我去了。"))
+        merger.apply(Self.chars("都不用我去了。", from: 1.7, step: 0.33), start: 1.7, end: 4.0, isFinal: true)
+        #expect(merger.text == "我现在都不用我去了。")
+    }
+
+    @Test("区间时间无效(NaN / 无穷):不崩、按起点相接处理,不留下永远顶替不掉的条目")
+    func invalidRangesHandled() {
+        var merger = TranscriptMerger()
+        merger.apply([TranscriptSegment(text: "甲", start: .nan, end: .nan)], start: .nan, end: .nan, isFinal: false)
+        merger.apply([TranscriptSegment(text: "乙", start: .nan, end: .nan)], start: .nan, end: .nan, isFinal: false)
+        #expect(merger.text == "乙")
     }
 
     @Test("前后两句不重叠:按时间序拼接;只在边界相接不算重叠")

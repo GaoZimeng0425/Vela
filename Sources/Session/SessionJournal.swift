@@ -242,14 +242,16 @@ public actor SessionTape {
     static func wav(_ audio: RecordedAudio) -> Data {
         let rate = UInt32(audio.sampleRate.rounded())
         let dataBytes = UInt32(audio.samples.count * 2)
-        var data = Data()
+        var data = Data(capacity: 44 + Int(dataBytes))
         func put<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
         data.append(contentsOf: Array("RIFF".utf8)); put(36 + dataBytes)
         data.append(contentsOf: Array("WAVE".utf8))
         data.append(contentsOf: Array("fmt ".utf8)); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
         put(rate); put(rate * 2); put(UInt16(2)); put(UInt16(16))
         data.append(contentsOf: Array("data".utf8)); put(dataBytes)
-        for sample in audio.samples { put(Int16(max(-1, min(1, sample)) * Float(Int16.max))) }
+        // 一次转换、一次追加(长录音也不逐采样追加);NaN 记为静音
+        let pcm = audio.samples.map { $0.isNaN ? 0 : Int16((max(-1, min(1, $0)) * Float(Int16.max)).rounded()).littleEndian }
+        pcm.withUnsafeBytes { data.append(contentsOf: $0) }
         return data
     }
 }

@@ -378,7 +378,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         }
     }
 
-    /// results 序列 → 槽位逻辑;两模块共用(抽取闭包只留类型差异)。
+    /// results 序列 → 合并器;两模块共用(抽取闭包只留类型差异)。
     private func consume<Results: AsyncSequence>(
         _ results: Results,
         extract: (Results.Element) -> (text: AttributedString, range: CMTimeRange, isFinal: Bool)
@@ -430,8 +430,12 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     // MARK: - 部分结果合并
 
     private func apply(text: AttributedString, range: CMTimeRange, isFinal: Bool) {
-        merger.apply(SegmentTiming.segments(of: text, in: range),
-                     start: range.start.seconds, end: range.end.seconds, isFinal: isFinal)
+        let segments = SegmentTiming.segments(of: text, in: range)
+        // 原始结果形态(定稿?区间?带不带字级时间?)是合并规则的依据,调试时逐条打出来
+        Self.dbg(String(format: "result final=%@ range=%.2f–%.2f timed=%@ text=%@",
+                        isFinal ? "y" : "n", range.start.seconds, range.end.seconds,
+                        text.runs.contains { $0.audioTimeRange != nil } ? "y" : "n", String(text.characters)))
+        merger.apply(segments, start: range.start.seconds, end: range.end.seconds, isFinal: isFinal)
         partialContinuation?.yield(PartialTranscript(text: merger.text, isFinal: false))
     }
 
