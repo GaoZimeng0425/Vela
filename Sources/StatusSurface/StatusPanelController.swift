@@ -15,11 +15,14 @@ public final class StatusPanelController: StatusPresenting {
     private let timing: SurfaceTiming
     private let request: PanelRequest
     private let menuUpdateSink: (@MainActor (MenuBarUpdate) -> Void)?
+    /// 新会话开场时浮窗落在哪块屏(可用区域);默认取鼠标所在屏
+    private let targetFrame: @MainActor () -> NSRect?
     public var onGateDecision: (@MainActor (Bool) -> Void)?
 
     private let model = CaptionModel()
     /// 门控放行回调(AgentFlow 注入;面板「放行/取消」按钮触发)
     private var panel: SurfacePaneling?
+    private var container: PanelContentContainerView?
     private var phase: SessionPhase = .idle
     private var fadeTask: DelayTask?
     private var errorResetTask: DelayTask?
@@ -42,13 +45,15 @@ public final class StatusPanelController: StatusPresenting {
         factory: PanelMaking,
         timing: SurfaceTiming = SurfaceTiming(),
         request: PanelRequest = PanelRequest(),
-        menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil
+        menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil,
+        targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame
     ) {
         self.scheduler = scheduler
         self.factory = factory
         self.timing = timing
         self.request = request
         self.menuUpdateSink = menuUpdate
+        self.targetFrame = targetFrame
     }
 
     // MARK: StatusPresenting
@@ -74,7 +79,7 @@ public final class StatusPanelController: StatusPresenting {
         apply(phase, previous: previous)
 
         if plan.presentPanel {
-            presentPanel()
+            presentPanel(newSession: previous == .idle)
         }
         if let errorResetAfter = plan.errorResetAfter {
             scheduleErrorReset(after: errorResetAfter)
@@ -141,21 +146,30 @@ public final class StatusPanelController: StatusPresenting {
 
     // MARK: 面板
 
-    private func presentPanel() {
+    private func presentPanel(newSession: Bool) {
         // 使可能在飞行中的淡出完成回调失效(回调里检查代际)
         fadeGeneration += 1
-        ensurePanel().show()
+        let panel = ensurePanel()
+        // 新会话开场才换屏:会话进行中鼠标移到别的屏也不跟着跳(放行按钮不挪位)
+        if newSession { anchor(to: targetFrame()) }
+        panel.show()
+    }
+
+    /// 锚到某块屏的可用区域:字幕换行宽度按该屏算,下一次布局吸附到该屏底部中央。
+    private func anchor(to frame: NSRect?) {
+        let frame = frame ?? PanelRequest.primaryScreen()?.visibleFrame
+        model.maxWidth = ((frame?.width ?? 1280) * 0.6).rounded(.down)
+        container?.anchorFrame = frame
+        container?.needsLayout = true
     }
 
     private func ensurePanel() -> SurfacePaneling {
         if let panel { return panel }
 
-        let screen = PanelRequest.primaryScreen()
-        model.maxWidth = ((screen?.visibleFrame.width ?? 1280) * 0.6).rounded(.down)
-
         let container = PanelContentContainerView()
-        container.anchorScreen = screen
         container.bottomMargin = request.bottomMargin
+        self.container = container
+        anchor(to: targetFrame())
 
         let hosting = SelfSizingHostingView(
             rootView: CaptionSurfaceView(model: model)

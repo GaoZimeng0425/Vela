@@ -18,6 +18,18 @@ struct PanelRequest: Equatable, Sendable {
     static func primaryScreen() -> NSScreen? {
         NSScreen.screens.first { $0.frame.origin == .zero } ?? NSScreen.main
     }
+
+    /// 鼠标所在屏的可用区域(会话开场时取;鼠标不在任何屏上则回落主屏)。
+    @MainActor
+    static func mouseScreenVisibleFrame() -> NSRect? {
+        visibleFrame(containing: NSEvent.mouseLocation, among: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
+            ?? primaryScreen()?.visibleFrame
+    }
+
+    /// 纯函数:点落在哪块屏的 frame 里,返回那块屏的 visibleFrame(含右/上边缘)。
+    static func visibleFrame(containing point: NSPoint, among screens: [(frame: NSRect, visible: NSRect)]) -> NSRect? {
+        screens.first { NSMouseInRect(point, $0.frame, false) }?.visible
+    }
 }
 
 /// 面板能力面:控制器只依赖此协议;测试注入假面板记录调用。
@@ -119,7 +131,7 @@ final class SelfSizingHostingView<Content: View>: NSHostingView<Content> {
 }
 
 /// 内容容器:宿主 NSHostingView 铺满容器(尺寸=SwiftUI 内容理想尺寸),
-/// 每次布局把窗口吸附到「主屏底部中央 + bottomMargin」——高度向上生长,
+/// 每次布局把窗口吸附到「锚定屏(会话开场时鼠标所在屏)底部中央 + bottomMargin」——高度向上生长,
 /// 水平居中,实现窗口尺寸自适应字幕(工单 I6)。
 ///
 /// 宿主不用约束钉四边:那样 Auto Layout 会按宿主固有尺寸自己改窗口,和这里的 setFrame
@@ -127,7 +139,8 @@ final class SelfSizingHostingView<Content: View>: NSHostingView<Content> {
 /// 内容错位裁切(点「放行」后「执行中…」只剩上半截)。窗口尺寸只由这里决定。
 @MainActor
 final class PanelContentContainerView: NSView {
-    var anchorScreen: NSScreen?
+    /// 锚定屏的可用区域(nil = 主屏)
+    var anchorFrame: NSRect?
     var bottomMargin: CGFloat = 48
 
     /// 装入宿主(frame 布局,不参与约束)
@@ -148,7 +161,7 @@ final class PanelContentContainerView: NSView {
 
     private func snapWindow(to size: CGSize) {
         guard let window, size.width > 0, size.height > 0 else { return }
-        let screen = anchorScreen?.visibleFrame ?? PanelRequest.primaryScreen()?.visibleFrame
+        let screen = anchorFrame ?? PanelRequest.primaryScreen()?.visibleFrame
         var origin = window.frame.origin
         if let screen {
             origin.x = screen.midX - size.width / 2
