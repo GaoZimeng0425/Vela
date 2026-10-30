@@ -137,9 +137,9 @@ final class AppEnvironment: ObservableObject {
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
             vision: visionModel, screenshot: { await screenCapturer.screenshot() })
-        // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天(启动时清旧的)
+        // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天、原始录音只留 7 天(启动时清旧的)
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        Task.detached { journal.prune(keepingDays: 30) }
+        Task.detached { journal.prune(keepingDays: 30, audioKeepingDays: 7) }
         let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats, journal: journal
