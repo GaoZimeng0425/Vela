@@ -812,6 +812,30 @@ struct AgentFlowTests {
         #expect(panel.heard.first == "打开微信。")
     }
 
+    /// 部分结果流永不结束、终稿抛错的转写器(接口只保证正常返回时流已终止)。
+    private final class HangingStreamTranscriber: Transcribing, @unchecked Sendable {
+        struct Boom: Error {}
+        func begin() async throws -> AsyncStream<PartialTranscript> {
+            AsyncStream { $0.yield(PartialTranscript(text: "打")) }  // 不 finish
+        }
+        func endAndFinalize() async throws -> FinalTranscript { throw Boom() }
+    }
+
+    @Test("终稿抛错且部分结果流没结束:会话照样收尾(不卡住,否则 Esc 会一直被占)")
+    func finalizeErrorDoesNotHang() async {
+        let panel = PanelRecorder()
+        let flow = AgentFlow(
+            transcriber: HangingStreamTranscriber(), model: CaptureModel(), tools: RecordingTools(),
+            sensors: FixedSensor(), status: panel)
+        let release = ReleaseSignal()
+        release.fire()
+        let done = Counter()
+        Task { await flow.run(until: release); done.increment() }
+        for _ in 0..<200 where done.value == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(done.value == 1)
+        if case .error = panel.phases.last {} else { Issue.record("最后应是出错形态,实际 \(String(describing: panel.phases.last))") }
+    }
+
     @Test("system prompt 含延续指引(上文可能是上一场会话)")
     func promptMentionsContinuation() async {
         let model = CaptureModel()

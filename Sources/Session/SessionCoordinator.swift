@@ -32,6 +32,9 @@ public final class SessionCoordinator {
     private let agent: any SessionMode
     /// 进行中的会话(结束即清空)
     private var active: Active?
+    /// 有会话在进行(含排队中、收尾中)
+    public var isActive: Bool { active != nil }
+
     /// 忙闲变化:有会话在进行 true、全部结束 false(组装层据此在会话期占用 Esc 当打断键)
     public var onActivityChanged: (@MainActor (Bool) -> Void)?
 

@@ -133,7 +133,9 @@ final class AppEnvironment: ObservableObject {
         }
         // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
-            typing: TextInjectorTyping(injector: injector), elements: snapshotter, shortcuts: shortcuts,
+            typing: TextInjectorTyping(injector: injector),
+            poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
+            elements: snapshotter, shortcuts: shortcuts,
             vision: visionModel, screenshot: { await screenCapturer.screenshot() })
         // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天(启动时清旧的)
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
@@ -160,7 +162,14 @@ final class AppEnvironment: ObservableObject {
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.coordinator = coordinator
         // 会话进行中按 Esc = 打断(只在会话期占用 Esc,结束即释放)
-        SessionEscape.install { coordinator.interrupt() }
+        SessionEscape.install {
+            coordinator.interrupt()
+            // 兜底:2s 内会话还没收尾(某步不响应取消)就先释放 Esc,不让它在全系统失灵
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                if coordinator.isActive { SessionEscape.setActive(false) }
+            }
+        }
         coordinator.onActivityChanged = { SessionEscape.setActive($0) }
         // 事件地基(M1):EventHub + 事件日志。VELA_EVENT_DEMO=1 时启动数秒后注入一个
         // demo tick(无人认领 → 只记录不唤醒),验证 events.jsonl 管道;真实事件源(M2+ 按需)。

@@ -131,9 +131,7 @@ public final class AgentFlow: SessionMode {
             return
         }
         await release.wait()
-        let transcript = await finalizeUtterance(recorder: recorder, started: started)
-        await partials?.value  // 终稿出来前流已终止:排空,免得迟到的部分结果盖掉后面的形态
-        guard let transcript else { return }
+        guard let transcript = await finalizeUtterance(recorder: recorder, started: started, partials: partials) else { return }
         status.showHeard(transcript)  // 松手后原话常驻浮窗顶部(Esc 可随时打断)
         guard !Task.isCancelled else {
             status.show(.idle)
@@ -145,12 +143,19 @@ public final class AgentFlow: SessionMode {
 
     /// 松键出终稿并记进会话记录(含录音),只交回文字——录音不随会话带进 Agent 循环。
     /// 失败时已写收尾并提示,返回 nil。
-    private func finalizeUtterance(recorder: AgentRecorder, started: ContinuousClock.Instant) async -> String? {
+    /// `partials`:按住期间显示部分结果的任务——成功时排空(终稿返回前流已终止,免得迟到的部分结果
+    /// 盖掉后面的形态);失败时直接停掉(接口不保证抛错时流已终止,等它会卡住整场)。都在显示结果之前。
+    private func finalizeUtterance(
+        recorder: AgentRecorder, started: ContinuousClock.Instant, partials: Task<Void, Never>?
+    ) async -> String? {
         let released = ContinuousClock.now
         let final: FinalTranscript
         do {
             final = try await transcriber.endAndFinalize()  // 取消也要关麦,释放给下一个会话
+            await partials?.value
         } catch {
+            partials?.cancel()
+            await partials?.value
             status.show(.error("Agent 收音失败:\(error.localizedDescription)"))
             sound.playError()
             await recorder.end(.failed, reason: "收音失败:\(error.localizedDescription)")

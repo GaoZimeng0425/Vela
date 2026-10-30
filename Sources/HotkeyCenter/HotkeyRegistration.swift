@@ -60,20 +60,49 @@ public enum ChatWindowHotkey {
     }
 }
 
+/// 会话期 Esc 的开关状态(纯逻辑,可单测):会话进行中且没被让出才占用。
+struct EscapeGate: Equatable {
+    var wanted = false
+    /// 让出计数(Agent 自己按 Esc 期间)
+    var yielded = 0
+    var enabled: Bool { wanted && yielded == 0 }
+}
+
 /// 会话期 Esc 打断:Carbon 全局热键注册 Esc,只在会话进行中启用(期间别的应用收不到 Esc),
-/// 会话一结束立即停用。
+/// 会话一结束立即停用。Agent 自己按 Esc 时经 `yieldDuring` 临时让出,否则被截走还会打断本场。
+/// 注册名的组合经 `initial:` 存进用户默认值(库的机制);设置里没有它的录制控件,改默认组合需同时清那条默认值。
 public enum SessionEscape {
+    @MainActor private static var gate = EscapeGate()
+
     @MainActor
     public static func install(onPress action: @escaping @MainActor () -> Void) {
         KeyboardShortcuts.onKeyDown(for: .velaSessionEscape) {
             MainActor.assumeIsolated { action() }
         }
-        KeyboardShortcuts.disable(.velaSessionEscape)
+        apply()
     }
 
     @MainActor
     public static func setActive(_ active: Bool) {
-        if active {
+        gate.wanted = active
+        apply()
+    }
+
+    /// 执行 `body` 期间让出 Esc(给目标应用);合成事件异步送达,发完再等一小段才收回。
+    @MainActor
+    public static func yieldDuring<T: Sendable>(_ body: @Sendable () async -> T) async -> T {
+        gate.yielded += 1
+        apply()
+        let result = await body()
+        try? await Task.sleep(for: .milliseconds(80))
+        gate.yielded -= 1
+        apply()
+        return result
+    }
+
+    @MainActor
+    private static func apply() {
+        if gate.enabled {
             KeyboardShortcuts.enable(.velaSessionEscape)
         } else {
             KeyboardShortcuts.disable(.velaSessionEscape)
