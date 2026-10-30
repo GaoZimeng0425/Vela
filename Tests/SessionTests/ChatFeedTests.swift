@@ -91,4 +91,32 @@ struct ChatFeedTests {
         ])
         #expect(!feed.isRunning)
     }
+
+    @Test("回读多行文字消息(⇧回车换行):整段是用户原话,不当成提示行;「用户指了」段落去掉")
+    func seedMultilineUserMessage() {
+        let feed = ChatFeed()
+        feed.seed(Conversation(items: [
+            .user("用户说:「第一行\n第二行」"),
+            .user("用户说:「删掉\n这个」\n用户指了(按先后):\n- [e1] button「x」(图钉)"),
+        ]))
+        #expect(kinds(feed) == [.user("第一行\n第二行", .voice), .user("删掉\n这个", .voice)])
+    }
+
+    @Test("流式草稿有标记,完整回复到来后清掉")
+    func draftMarked() {
+        let feed = ChatFeed()
+        feed.startTurn("hi", source: .text, newChain: true)
+        feed.handle(.thinking(step: 1))
+        feed.handle(.textDelta("你"))
+        #expect(feed.draftID == feed.messages.last?.id)
+        feed.handle(.appended(.assistant(AssistantMessage(text: "你好"))))
+        #expect(feed.draftID == nil)
+    }
+
+    @Test("提示行:外部可加(没发出去的文字消息)")
+    func externalNotice() {
+        let feed = ChatFeed()
+        feed.addNotice("「打开微信」没发出去")
+        #expect(kinds(feed) == [.notice("「打开微信」没发出去")])
+    }
 }

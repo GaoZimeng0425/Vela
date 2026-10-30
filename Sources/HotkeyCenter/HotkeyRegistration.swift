@@ -43,6 +43,14 @@ public enum ChatWindowHotkey {
         KeyboardShortcuts.getShortcut(for: .velaChatWindow)?.description
     }
 
+    /// 热键松开时调用 `action`(切换对话窗口;不走按住判定,松开触发免按住连发)。
+    @MainActor
+    public static func onToggle(_ action: @escaping @MainActor () -> Void) {
+        KeyboardShortcuts.onKeyUp(for: .velaChatWindow) {
+            MainActor.assumeIsolated { action() }
+        }
+    }
+
     /// `candidate` 已是某个主热键的组合 → 返回那个热键。
     @MainActor
     static func conflict(with candidate: KeyboardShortcuts.Shortcut) -> HotkeyAction? {

@@ -9,6 +9,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private let feed: ChatFeed
     private let onSend: (String) -> Void
     private var window: NSWindow?
+    /// 草稿(发送失败时还回输入框)
+    let input = ChatInputModel()
 
     init(feed: ChatFeed, onSend: @escaping (String) -> Void) {
         self.feed = feed
@@ -32,16 +34,24 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // 系统可能不批准激活(协作式激活):窗口本身也提到最上层,用户一点就拿到键盘(同设置窗口)
+        window.orderFrontRegardless()
+        input.focusToken += 1
+    }
+
+    /// 没发出去的文字还回输入框(输入框已有新内容就接在后面)。
+    func restoreDraft(_ text: String) {
+        input.draft = input.draft.isEmpty ? text : text + "\n" + input.draft
     }
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .resizable],  // 不可最小化:最小化后不算「开着」,可能被切回菜单栏应用后找不回
             backing: .buffered, defer: false)
         window.title = "Vela 对话"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ChatView(feed: feed, onSend: onSend))
+        window.contentView = NSHostingView(rootView: ChatView(feed: feed, input: input, onSend: onSend))
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)

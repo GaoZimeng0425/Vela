@@ -32,6 +32,8 @@ public final class SessionCoordinator {
     private let agent: any SessionMode
     /// 进行中的会话(结束即清空)
     private var active: Active?
+    /// 已开过多少次会话(含排队中被抢占的):调用方据此判断「等待期间有没有别的会话插进来」
+    public private(set) var sessionCount = 0
 
     /// 等上一个会话收尾期间按住说了话、却没录上时回调(组装层接面板提示)。
     public var onMissedUtterance: (@MainActor () -> Void)?
@@ -70,8 +72,9 @@ public final class SessionCoordinator {
     }
 
     /// 对话窗口发来的文字(ADR-0021):与热键同一套仲裁——正在进行的会话先打断、收尾,再开这一轮。
-    public func runTyped(_ body: @escaping @MainActor () async -> Void) {
-        begin(.agent, handsFree: false, origin: .text) { _, _ in await body() }
+    /// `onSkipped`:排队期间被新会话抢占、这一轮没开始时回调(文字已从输入框清掉,要让用户知道)。
+    public func runTyped(_ body: @escaping @MainActor () async -> Void, onSkipped: @escaping @MainActor () -> Void = {}) {
+        begin(.agent, handsFree: false, origin: .text, onSkipped: onSkipped) { _, _ in await body() }
     }
 
     /// 事件会话入口(M1 / ADR-0015.4 会话层统一):EventHub 认领的事件由此起会话。
@@ -93,8 +96,10 @@ public final class SessionCoordinator {
         _ kind: SessionKind,
         handsFree: Bool,
         origin: SessionOrigin,
+        onSkipped: @escaping @MainActor () -> Void = {},
         body: @escaping @MainActor (any SessionMode, ReleaseSignal) async -> Void
     ) {
+        sessionCount += 1
         let previous = active?.task
         previous?.cancel()
         let id = UUID()
@@ -109,7 +114,10 @@ public final class SessionCoordinator {
                     return
                 }
             }
-            guard !Task.isCancelled else { return }  // 排队期间又被抢占:永不开始
+            guard !Task.isCancelled else {  // 排队期间又被抢占:永不开始
+                onSkipped()
+                return
+            }
             await body(mode, release)
         }
         active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)

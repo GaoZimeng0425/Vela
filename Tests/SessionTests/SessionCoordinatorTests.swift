@@ -249,4 +249,22 @@ extension SessionCoordinatorTests {
         #expect(log.entries.contains("event:one:cancelled"))
         #expect(log.entries.contains("event:two"))
     }
+
+    @Test("文字消息排队时被新会话抢占:这一轮不开始,回调告知;后来者照常跑;会话计数含被抢占的")
+    func typedQueuedThenPreemptedReportsSkip() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log, agentUncancellable: .milliseconds(150))
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        coordinator.release(.agent)
+        await settle { log.entries.contains("agent:released") }  // 旧会话在不可打断的收尾里
+        var skipped = false
+        coordinator.runTyped({ log.add("typed:A") }, onSkipped: { skipped = true })
+        coordinator.runTyped({ log.add("typed:B") })
+        await coordinator.waitForIdle()
+        #expect(skipped)
+        #expect(!log.entries.contains("typed:A"))
+        #expect(log.entries.contains("typed:B"))
+        #expect(coordinator.sessionCount == 3)
+    }
 }

@@ -14,7 +14,6 @@ import Tools
 import ScreenContext
 import AgentCore
 import EventCore
-import KeyboardShortcuts
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -197,33 +196,47 @@ final class AppEnvironment: ObservableObject {
         Task { [permissions] in await permissions.refresh() }
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
-        KeyboardShortcuts.onKeyUp(for: .velaChatWindow) { [weak self] in
-            MainActor.assumeIsolated { self?.chatWindow.toggle() }
-        }
+        ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
     }
 
     // MARK: - 对话窗口
 
     /// 对话窗口发来的文字:先把焦点还给原来在用的应用(Agent 的点击 / 按键发往前台,
     /// 窗口占着前台会落进窗口自己),再按热键同一套仲裁开一轮。
+    /// 切不回去(原应用已退、系统不批准)就不开这一轮——否则观察读的是那个应用、按键却落进窗口自己;
+    /// 等焦点期间有别的会话插进来(比如按住了语音热键),也不开,免得把那场打断。没发出去的文字还回输入框。
     func sendTyped(_ text: String) {
+        let countAtSend = coordinator.sessionCount
         Task { @MainActor in
-            await returnFocusToForeignApp()
-            coordinator.runTyped { [agent] in await agent.run(typed: text) }
+            let focused = await returnFocusToForeignApp()
+            guard focused, coordinator.sessionCount == countAtSend else {
+                chatFeed.addNotice(focused ? "「\(text)」没发出去:期间开始了别的会话" : "「\(text)」没发出去:没能切回原来的应用")
+                chatWindow.restoreDraft(text)
+                return
+            }
+            coordinator.runTyped({ [agent] in await agent.run(typed: text) }, onSkipped: { [weak self] in
+                self?.chatFeed.addNotice("「\(text)」没发出去:被新的会话抢先")
+                self?.chatWindow.restoreDraft(text)
+            })
         }
     }
 
-    /// 激活最近一个非 Vela 的前台应用,等它真到前台(上限 500ms;系统可能不批准切换,超时照常继续)。
-    private func returnFocusToForeignApp() async {
-        guard let target = frontmostTracker.effectiveFrontmost(),
-              let app = NSRunningApplication(processIdentifier: target.pid),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid else { return }
-        NSApp.yieldActivation(to: app)
-        app.activate()
+    /// 让 Vela 离开前台、把前台交还最近一个非 Vela 应用;返回前台是否已不是 Vela(上限 500ms)。
+    private func returnFocusToForeignApp() async -> Bool {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != ownPID { return true }
+        if let target = frontmostTracker.effectiveFrontmost(), target.pid != ownPID,
+           let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated {
+            NSApp.yieldActivation(to: app)
+            app.activate()
+        } else {
+            NSApp.deactivate()  // 不知道交给谁:让系统决定下一个前台
+        }
         let deadline = ContinuousClock.now + .milliseconds(500)
-        while NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid, ContinuousClock.now < deadline {
+        while NSWorkspace.shared.frontmostApplication?.processIdentifier == ownPID, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier != ownPID
     }
 
     // MARK: - 热键

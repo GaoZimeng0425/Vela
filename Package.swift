@@ -36,7 +36,6 @@ let package = Package(
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Brain", "Tools", "ScreenContext", "AgentCore", "EventCore",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
-            .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),

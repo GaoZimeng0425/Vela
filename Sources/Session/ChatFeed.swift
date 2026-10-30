@@ -34,9 +34,14 @@ public final class ChatFeed: ObservableObject {
     /// 有一轮正在进行(窗口显示进行中、发送即打断重开)
     @Published public private(set) var isRunning = false
 
+    /// 正在流式写入的回复草稿(界面可先用轻量排版,完整回复到来再按 markdown 渲染)
+    @Published public private(set) var draftID: Int?
+
     private var nextID = 0
     /// 本步流式回复草稿所在的位置(收到完整回复时替换)
-    private var draftIndex: Int?
+    private var draftIndex: Int? {
+        didSet { draftID = draftIndex.map { messages[$0].id } }
+    }
 
     public init() {}
 
@@ -80,6 +85,11 @@ public final class ChatFeed: ObservableObject {
         isRunning = false
     }
 
+    /// 外部提示行(如文字消息没发出去)。
+    public func addNotice(_ text: String) {
+        add(.notice(text))
+    }
+
     // MARK: - 回读
 
     /// 用会话日志填充(启动时回读上一条延续链)。
@@ -120,12 +130,12 @@ public final class ChatFeed: ObservableObject {
         }
     }
 
-    /// 「用户说:「…」」消息里的原话(首行);不是这种格式返回 nil。
+    /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
     static func said(in text: String) -> String? {
-        let firstLine = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? text
+        let body = text.range(of: "\n用户指了").map { String(text[..<$0.lowerBound]) } ?? text
         let prefix = "用户说:「", suffix = "」"
-        guard firstLine.hasPrefix(prefix), firstLine.hasSuffix(suffix), firstLine.count >= prefix.count + suffix.count else { return nil }
-        return String(firstLine.dropFirst(prefix.count).dropLast(suffix.count))
+        guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
+        return String(body.dropFirst(prefix.count).dropLast(suffix.count))
     }
 
     private func add(_ kind: Kind) {

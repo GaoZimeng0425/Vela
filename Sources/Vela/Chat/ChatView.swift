@@ -5,10 +5,10 @@ import SwiftUI
 /// 对话窗口内容(ADR-0021):上方消息列表,下方输入框(回车发送、⇧回车换行)。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
+    @ObservedObject var input: ChatInputModel
     let onSend: (String) -> Void
 
-    @State private var draft = ""
-    @FocusState private var inputFocused: Bool
+    @State private var inputHeight: CGFloat = 26
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,7 +17,6 @@ struct ChatView: View {
             inputBar
         }
         .frame(minWidth: 360, minHeight: 320)
-        .onAppear { inputFocused = true }
     }
 
     // MARK: - 消息列表
@@ -34,7 +33,7 @@ struct ChatView: View {
                             .padding(.top, 40)
                     }
                     ForEach(feed.messages) { message in
-                        ChatRow(kind: message.kind).id(message.id)
+                        ChatRow(kind: message.kind, isDraft: message.id == feed.draftID).id(message.id)
                     }
                     if feed.isRunning {
                         HStack(spacing: 6) {
@@ -57,24 +56,25 @@ struct ChatView: View {
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         let target = feed.isRunning ? Self.runningID : feed.messages.last?.id
         guard let target else { return }
-        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(target, anchor: .bottom) }
+        proxy.scrollTo(target, anchor: .bottom)  // 不加动画:流式每个增量都滚,动画会抖
     }
 
     // MARK: - 输入框
 
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("给 Vela 发消息(回车发送,⇧回车换行)", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...6)
-                .focused($inputFocused)
-                .onKeyPress(.return, phases: .down) { press in
-                    if press.modifiers.contains(.shift) {
-                        draft += "\n"
-                        return .handled
+            ChatInputField(
+                text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight)
+                .frame(height: inputHeight)
+                .overlay(alignment: .topLeading) {
+                    if input.draft.isEmpty {
+                        Text("给 Vela 发消息(回车发送,⇧回车换行)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 5)
+                            .padding(.top, 4)
+                            .allowsHitTesting(false)
                     }
-                    send()
-                    return .handled
                 }
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill").font(.title2)
@@ -83,18 +83,19 @@ struct ChatView: View {
             .foregroundStyle(canSend ? Color.accentColor : Color.secondary)
             .disabled(!canSend)
             .help(feed.isRunning ? "发送会打断当前这一轮" : "发送")
+            .accessibilityLabel("发送")
         }
         .padding(12)
     }
 
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        draft = ""
+        input.draft = ""
         onSend(text)
     }
 }
@@ -102,6 +103,8 @@ struct ChatView: View {
 /// 一条消息的排版。
 private struct ChatRow: View {
     let kind: ChatFeed.Kind
+    /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
+    var isDraft = false
 
     var body: some View {
         switch kind {
@@ -118,10 +121,22 @@ private struct ChatRow: View {
                 .padding(.vertical, 7)
                 .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
             }
+        case .assistant(let text) where isDraft:
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .assistant(let text):
             Markdown(text)
                 .markdownTheme(.gitHub)
-                .markdownTextStyle { FontSize(13) }
+                // 替换主题自带的正文样式(GitHub 主题正文 16pt 且带整块底色)
+                .markdownTextStyle(\.text) {
+                    ForegroundColor(.primary)
+                    FontSize(13)
+                }
+                // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
+                .markdownImageProvider(NoImageProvider())
+                .markdownInlineImageProvider(NoInlineImageProvider())
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .tool(_, let name, let summary, let status):
@@ -166,4 +181,14 @@ private struct ToolLine: View {
         case .failed: Image(systemName: "xmark").foregroundStyle(.red)
         }
     }
+}
+
+/// 不加载图片(块级):不联网。
+private struct NoImageProvider: ImageProvider {
+    func makeImage(url: URL?) -> some View { EmptyView() }
+}
+
+/// 不加载图片(行内):不联网。
+private struct NoInlineImageProvider: InlineImageProvider {
+    func image(with url: URL, label: String) async throws -> Image { throw CancellationError() }
 }
