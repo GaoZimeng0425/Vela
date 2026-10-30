@@ -131,4 +131,36 @@ struct TranscriptMergerTests {
         merger.apply([TranscriptSegment(text: "中", start: 1.0, end: 1.3)], start: 1.0, end: 1.3, isFinal: false)
         #expect(merger.text == "甲乙中丙丁")
     }
+
+    @Test("反例 E:两份定稿部分重叠都保留时,各自整段输出,不逐字交错")
+    func partialOverlapKeepsBlocksIntact() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("今天天气很好", from: 0, step: 0.3), start: 0, end: 1.8, isFinal: true)
+        merger.apply(Self.chars("我们出去玩", from: 1.2, step: 0.3), start: 1.2, end: 2.7, isFinal: true)
+        #expect(merger.text == "今天天气很好我们出去玩")
+    }
+
+    @Test("反例 F:新定稿不带字级时间、区间从 0 起但只有新说的话(字更少)——前句不丢")
+    func wideUntimedFinalDoesNotSwallowEarlier() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("今天天气很好", from: 0, step: 0.3), start: 0, end: 1.8, isFinal: true)
+        merger.apply([TranscriptSegment(text: "我们出去玩", start: 0, end: 3.1)], start: 0, end: 3.1, isFinal: true)
+        #expect(merger.text.contains("今天天气很好") && merger.text.contains("我们出去玩"))
+    }
+
+    @Test("反例 G:新定稿带字级时间但结果区间从 0 起——按字的实际时间判定,前句不丢")
+    func wideTimedFinalUsesCharacterSpan() {
+        var merger = TranscriptMerger()
+        merger.apply(Self.chars("今天天气很好", from: 0, step: 0.3), start: 0, end: 1.8, isFinal: true)
+        merger.apply(Self.chars("我们出去玩", from: 1.8, step: 0.26), start: 0, end: 3.1, isFinal: true)
+        #expect(merger.text == "今天天气很好我们出去玩")
+    }
+
+    @Test("反例 H:同一份定稿内两个字时间重叠——保持识别给出的字序")
+    func innerOrderPreserved() {
+        var merger = TranscriptMerger()
+        let segs = [TranscriptSegment(text: "十二", start: 0, end: 1.0), TranscriptSegment(text: "点半", start: 0.2, end: 0.6)]
+        merger.apply(segs, start: 0, end: 1.0, isFinal: true)
+        #expect(merger.text == "十二点半")
+    }
 }
