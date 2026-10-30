@@ -248,4 +248,43 @@ struct GatedExecutorTests {
         restored.replaceAll(snapshot)
         #expect(restored.snapshot == ["terminal-enter"])
     }
+
+    // MARK: - 裁决上报(ADR-0020:会话记录的 gate 行)
+
+    final class DecisionLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [GateDecision] = []
+        func add(_ d: GateDecision) { lock.withLock { items.append(d) } }
+        var all: [GateDecision] { lock.withLock { items } }
+    }
+
+    @Test("上报:放行 → 记忆直通 → 直接拒;pass 不上报")
+    func reportsDecisions() async throws {
+        let log = DecisionLog()
+        let approver = ScriptedApprover(true)
+        let gated = GatedExecutor(
+            inner: Inner(), gate: RuleTableGateKeeper(), approver: approver,
+            frontmostBundleID: { nil }, onDecision: { log.add($0) })
+        let ls = ToolCall(id: "a", name: "run_script", args: ["command": "ls"])
+        _ = try await gated.execute(ls)
+        _ = try await gated.execute(ls)
+        _ = try await gated.execute(ToolCall(id: "b", name: "run_script", args: ["command": ""]))
+        _ = try await gated.execute(ToolCall(id: "c", name: "open_app", args: ["name": "备忘录"]))
+        #expect(log.all.map(\.callID) == ["a", "a", "b"])
+        #expect(log.all.map(\.outcome) == [.approved, .remembered, .rejected])
+        #expect(log.all[0].ruleID == "run-script:ls")
+        #expect(log.all[2].ruleID == nil)
+        #expect(log.all[0].waitMs != nil && log.all[1].waitMs == nil)
+    }
+
+    @Test("上报:拒绝放行也上报,随后照常抛 GateDenied")
+    func reportsDenial() async {
+        let log = DecisionLog()
+        let gated = GatedExecutor(
+            inner: Inner(), gate: AlwaysConfirm(), approver: ScriptedApprover(false),
+            frontmostBundleID: { nil }, onDecision: { log.add($0) })
+        await #expect(throws: GateDenied.self) { _ = try await gated.execute(call) }
+        #expect(log.all.map(\.outcome) == [.denied])
+        #expect(log.all.first?.reason == "测试拦截")
+    }
 }

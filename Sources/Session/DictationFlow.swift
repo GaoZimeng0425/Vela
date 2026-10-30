@@ -22,6 +22,8 @@ public final class DictationFlow: SessionMode {
     private let status: any StatusPresenting
     private let sound: any FeedbackSounding
     private let stats: (any UsageStatsRecording)?
+    /// 会话记录(ADR-0020;nil = 不记)
+    private let journal: SessionJournal?
 
     private var partialTask: Task<Void, Never>?
     private var injectedText = ""
@@ -30,19 +32,27 @@ public final class DictationFlow: SessionMode {
     private var isFinishing = false
     /// 本轮还在实时上屏;AX 写不进去时关掉,改为松手后一次输入
     private var isLive = true
+    /// 本场记录写入端、松键时刻与按住时长(run(until:) 期间有值)
+    private var tape: SessionTape?
+    private var releasedAt: ContinuousClock.Instant?
+    private var holdMs: Int?
+    /// 本场结局(先失败者为准)
+    private var outcome: (JournalEntry.SessionEnd.Outcome, String?) = (.done, nil)
 
     public init(
         transcriber: any Transcribing,
         injector: any TextInjecting,
         status: any StatusPresenting,
         sound: any FeedbackSounding = NoopSoundFeedback(),
-        stats: (any UsageStatsRecording)? = nil
+        stats: (any UsageStatsRecording)? = nil,
+        journal: SessionJournal? = nil
     ) {
         self.transcriber = transcriber
         self.injector = injector
         self.status = status
         self.sound = sound
         self.stats = stats
+        self.journal = journal
     }
 
     // MARK: - SessionMode
@@ -51,13 +61,30 @@ public final class DictationFlow: SessionMode {
     /// 终稿段放进非结构化 Task:注入器的时序 sleep 在已取消任务里会变 no-op,
     /// 半途被取消的 ⌘V 可能贴进旧剪贴板——一旦开始就跑完。
     public func run(until release: ReleaseSignal) async {
+        let started = ContinuousClock.now
+        outcome = (.done, nil)
+        tape = await journal?.open(.init(kind: .dictation))
         await startDictation()
         await release.wait()
+        releasedAt = .now
+        holdMs = started.duration(to: .now).milliseconds
         if Task.isCancelled {
             await abandon()
+            fail(.interrupted)
         } else {
             await Task { await self.finishDictation() }.value
         }
+        let (result, reason) = outcome
+        await tape?.record(.sessionEnd(.init(outcome: result, reason: reason, totalMs: started.duration(to: .now).milliseconds)))
+        tape = nil
+        releasedAt = nil
+        holdMs = nil
+    }
+
+    /// 记下本场失败(已有失败则保留先到的)。
+    private func fail(_ result: JournalEntry.SessionEnd.Outcome, _ reason: String? = nil) {
+        guard outcome.0 == .done else { return }
+        outcome = (result, reason)
     }
 
     // MARK: - 阶段
@@ -80,6 +107,7 @@ public final class DictationFlow: SessionMode {
         } catch {
             status.show(.error("听写启动失败:\(describe(error))"))
             sound.playError()
+            fail(.failed, "启动失败:\(describe(error))")
         }
     }
 
@@ -89,20 +117,26 @@ public final class DictationFlow: SessionMode {
         // 正挂在注入上),否则与迟到增量交错,屏上残留片段。
         // 不 cancel 它:注入器的时序 sleep 在已取消任务里会变 no-op(⌘V 可能贴进旧剪贴板)。
         // endAndFinalize 返回前会终止部分结果流 → 消费循环自然结束 → join 即可。
-        let final: String
+        let transcript: FinalTranscript
         do {
-            final = try await transcriber.endAndFinalize().text
+            transcript = try await transcriber.endAndFinalize()
         } catch {
             Self.dbg("finish 抛错: \(error)")
             await stopPartials()
             status.show(.error("终稿失败:\(describe(error))"))
             sound.playError()
             injectedText = ""
+            fail(.failed, "终稿失败:\(describe(error))")
             return
         }
+        let final = transcript.text
+        await tape?.record(.utterance(.init(
+            text: final, degraded: transcript.degraded, segments: transcript.segments,
+            holdMs: holdMs, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })))
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
-        let landed = await syncToText(final)
+        let (landed, route) = await syncToText(final)
+        await tape?.record(.injection(.init(route: route, live: isLive, ok: landed)))
         injectedText = ""
         guard landed else { return } // 失败形态留在胶囊上,不被 .idle 盖掉
         status.show(.idle)
@@ -158,9 +192,9 @@ public final class DictationFlow: SessionMode {
     }
 
     /// 终稿:把屏幕上的文字同步到 `text`(完整回落链):前缀延伸 → 注入增量;否则整体替换。
-    /// 返回 false = 没输入进去(已显示错误形态)。
-    private func syncToText(_ text: String) async -> Bool {
-        if text == injectedText { return true }
+    /// 返回 landed = false 表示没输入进去(已显示错误形态);route 记进会话记录。
+    private func syncToText(_ text: String) async -> (landed: Bool, route: String) {
+        if text == injectedText { return (true, "live") }
         // 实时上屏中途失败过:目标里的选区/光标可能已不在原处,终稿不接续增量,
         // 一律按账本整体替换(规划器会读实况选区)
         let canAppend = isLive || injectedText.isEmpty
@@ -174,16 +208,24 @@ public final class DictationFlow: SessionMode {
             Self.dbg("replace 终稿 \(text.count)字 → \(outcome)")
         }
         switch outcome {
-        case .injectedAX, .injectedPaste, .injectedKeystroke:
+        case .injectedAX:
             injectedText = text
-            return true
+            return (true, "ax")
+        case .injectedPaste:
+            injectedText = text
+            return (true, "paste")
+        case .injectedKeystroke:
+            injectedText = text
+            return (true, "keystroke")
         case .skippedSecureField:
             status.show(.error("密码输入框,不自动输入"))
-            return false
+            fail(.failed, "密码输入框")
+            return (false, "secure")
         case .failed(let reason):
             status.show(.error("注入失败:\(reason)"))
             sound.playError()
-            return false
+            fail(.failed, reason)
+            return (false, "failed")
         }
     }
 

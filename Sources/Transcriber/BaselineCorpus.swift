@@ -1,7 +1,7 @@
 import Foundation
 
 /// 基线语料目录(工单 04):同名 `.wav`(录音)+ `.txt`(UTF-8 参考文本)配对,按文件名排序。
-/// 放本机数据目录(默认 `~/Library/Application Support/Vela/asr-corpus`),不进代码仓库。
+/// 放本机数据目录(默认 `~/.vela/asr-corpus`,ADR-0020),不进代码仓库。
 public enum BaselineCorpus {
     /// 参考文本读不出(编码/权限):如实失败,不冒充空参考。
     public struct ReferenceReadError: LocalizedError {
@@ -9,8 +9,7 @@ public enum BaselineCorpus {
         public var errorDescription: String? { "参考文本读不出:\(file)" }
     }
     public static var defaultDir: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appending(path: "Vela/asr-corpus")
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: ".vela/asr-corpus")
     }
 
     public struct Item: Sendable, Equatable {

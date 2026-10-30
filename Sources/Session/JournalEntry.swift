@@ -1,0 +1,263 @@
+import Foundation
+import AgentCore
+import Transcriber
+
+/// 会话记录的一条(ADR-0020)。落盘时与公共字段平铺在同一个 JSON 对象里,`type` 区分种类。
+public enum JournalEntry: Sendable, Equatable {
+    case sessionStart(SessionStart)
+    /// 用户这句话的终稿(听写与 Agent 都有)
+    case utterance(Utterance)
+    /// 本场接续了哪一场(会话延续,ADR-0014)
+    case continuation(Continuation)
+    /// 会话日志的一条,原样 + 计时
+    case item(ItemRecord)
+    case gate(GateDecision)
+    /// 改写快路径(有选区先试原地改写)
+    case rewrite(Rewrite)
+    /// 听写终稿怎么输进去的
+    case injection(Injection)
+    case sessionEnd(SessionEnd)
+
+    var type: String {
+        switch self {
+        case .sessionStart: "session-start"
+        case .utterance: "utterance"
+        case .continuation: "continuation"
+        case .item: "item"
+        case .gate: "gate"
+        case .rewrite: "rewrite"
+        case .injection: "injection"
+        case .sessionEnd: "session-end"
+        }
+    }
+
+    public struct SessionStart: Sendable, Equatable, Codable {
+        public let kind: SessionKind
+        /// 开场时的前台应用 bundle id
+        public let frontApp: String?
+        /// 决策模型名(Agent 才有)
+        public let model: String?
+
+        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil) {
+            self.kind = kind
+            self.frontApp = frontApp
+            self.model = model
+        }
+    }
+
+    public struct Utterance: Sendable, Equatable, Codable {
+        public let text: String
+        /// true = 引擎定稿失败,终稿回落为未定稿文本
+        public let degraded: Bool
+        public let segments: [TranscriptSegment]?
+        /// 按住时长(按下 → 松键)
+        public let holdMs: Int?
+        /// 松键 → 出终稿
+        public let finalizeMs: Int?
+
+        public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil, holdMs: Int? = nil, finalizeMs: Int? = nil) {
+            self.text = text
+            self.degraded = degraded
+            self.segments = segments
+            self.holdMs = holdMs
+            self.finalizeMs = finalizeMs
+        }
+    }
+
+    public struct Continuation: Sendable, Equatable, Codable {
+        /// 上一场的会话 id
+        public let from: String
+        /// 带进本场的上文条数(含「已省略」占位)
+        public let seedItems: Int
+
+        public init(from: String, seedItems: Int) {
+            self.from = from
+            self.seedItems = seedItems
+        }
+    }
+
+    public struct Rewrite: Sendable, Equatable, Codable {
+        public let selection: String
+        public let instruction: String
+        /// nil = 模型判定不是改写指令,转交 Agent
+        public let output: String?
+        public let ok: Bool?
+
+        public init(selection: String, instruction: String, output: String?, ok: Bool?) {
+            self.selection = selection
+            self.instruction = instruction
+            self.output = output
+            self.ok = ok
+        }
+    }
+
+    public struct Injection: Sendable, Equatable, Codable {
+        /// ax / paste / keystroke / live(实时上屏已到位)/ secure(密码框跳过)/ failed
+        public let route: String
+        /// 全程实时上屏(false = 中途改为松手后一次输入)
+        public let live: Bool
+        public let ok: Bool
+
+        public init(route: String, live: Bool, ok: Bool) {
+            self.route = route
+            self.live = live
+            self.ok = ok
+        }
+    }
+
+    public struct SessionEnd: Sendable, Equatable, Codable {
+        public enum Outcome: String, Sendable, Equatable, Codable {
+            case done
+            case stepLimit = "step-limit"
+            case interrupted
+            case denied
+            case failed
+            /// 没听到内容
+            case empty
+            case rewritten
+        }
+
+        public let outcome: Outcome
+        public let reason: String?
+        /// 结束时本链的放行记忆(延续时恢复)
+        public let grantedRules: [String]
+        /// 开场 → 收尾
+        public let totalMs: Int
+
+        public init(outcome: Outcome, reason: String? = nil, grantedRules: [String] = [], totalMs: Int) {
+            self.outcome = outcome
+            self.reason = reason
+            self.grantedRules = grantedRules
+            self.totalMs = totalMs
+        }
+    }
+}
+
+/// 会话日志条目的落盘形态:角色平铺(user / observation / assistant / tool-result),截图另存只记文件名。
+public struct ItemRecord: Sendable, Equatable {
+    /// 条目本身(观察的截图字节已剥离)
+    public let item: ConversationItem
+    /// 截图文件名(相对本场截图目录)
+    public var image: String?
+    /// 回复它的模型(assistant)
+    public let model: String?
+    /// 耗时:观察 = 采集;回复 = 请求到完整回复;工具结果 = 执行(未执行的为 nil)
+    public let ms: Int?
+    /// 回复的首字延迟
+    public let firstTextMs: Int?
+
+    public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil) {
+        self.item = item
+        self.image = image
+        self.model = model
+        self.ms = ms
+        self.firstTextMs = firstTextMs
+    }
+}
+
+extension ItemRecord: Codable {
+    private enum Keys: String, CodingKey {
+        case role, text, calls, capturedAt, callId, name, ok, detail, image, model, ms, firstTextMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        switch try c.decode(String.self, forKey: .role) {
+        case "user":
+            item = .user(try c.decode(String.self, forKey: .text))
+        case "observation":
+            item = .observation(Observation(text: try c.decode(String.self, forKey: .text),
+                                            capturedAt: try c.decodeIfPresent(TimeInterval.self, forKey: .capturedAt) ?? 0))
+        case "assistant":
+            item = .assistant(AssistantMessage(text: try c.decode(String.self, forKey: .text),
+                                               calls: try c.decodeIfPresent([ToolCall].self, forKey: .calls) ?? []))
+        case "tool-result":
+            item = .toolResult(callID: try c.decode(String.self, forKey: .callId), name: try c.decode(String.self, forKey: .name),
+                               result: ToolResult(ok: try c.decode(Bool.self, forKey: .ok), detail: try c.decode(String.self, forKey: .detail)))
+        case let role:
+            throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "未知角色 \(role)")
+        }
+        image = try c.decodeIfPresent(String.self, forKey: .image)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        ms = try c.decodeIfPresent(Int.self, forKey: .ms)
+        firstTextMs = try c.decodeIfPresent(Int.self, forKey: .firstTextMs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch item {
+        case .user(let text):
+            try c.encode("user", forKey: .role)
+            try c.encode(text, forKey: .text)
+        case .observation(let obs):
+            try c.encode("observation", forKey: .role)
+            try c.encode(obs.text, forKey: .text)
+            try c.encode(obs.capturedAt, forKey: .capturedAt)
+        case .assistant(let message):
+            try c.encode("assistant", forKey: .role)
+            try c.encode(message.text, forKey: .text)
+            if !message.calls.isEmpty { try c.encode(message.calls, forKey: .calls) }
+        case .toolResult(let callID, let name, let result):
+            try c.encode("tool-result", forKey: .role)
+            try c.encode(callID, forKey: .callId)
+            try c.encode(name, forKey: .name)
+            try c.encode(result.ok, forKey: .ok)
+            try c.encode(result.detail, forKey: .detail)
+        }
+        try c.encodeIfPresent(image, forKey: .image)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(ms, forKey: .ms)
+        try c.encodeIfPresent(firstTextMs, forKey: .firstTextMs)
+    }
+}
+
+/// 落盘的一行:公共字段 + 条目(平铺)。
+public struct JournalLine: Sendable, Equatable {
+    public let sessionId: String
+    public let seq: Int
+    public let timestamp: Date
+    public let entry: JournalEntry
+}
+
+extension JournalLine: Codable {
+    private enum Keys: String, CodingKey { case sessionId, seq, timestamp, type }
+
+    /// ISO-8601 带毫秒、UTC(与 Claude Code 会话记录同款)
+    static let timeFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        seq = try c.decode(Int.self, forKey: .seq)
+        timestamp = try Self.timeFormat.parse(try c.decode(String.self, forKey: .timestamp))
+        switch try c.decode(String.self, forKey: .type) {
+        case "session-start": entry = .sessionStart(try .init(from: decoder))
+        case "utterance": entry = .utterance(try .init(from: decoder))
+        case "continuation": entry = .continuation(try .init(from: decoder))
+        case "item": entry = .item(try .init(from: decoder))
+        case "gate": entry = .gate(try .init(from: decoder))
+        case "rewrite": entry = .rewrite(try .init(from: decoder))
+        case "injection": entry = .injection(try .init(from: decoder))
+        case "session-end": entry = .sessionEnd(try .init(from: decoder))
+        case let type: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知类型 \(type)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(sessionId, forKey: .sessionId)
+        try c.encode(seq, forKey: .seq)
+        try c.encode(Self.timeFormat.format(timestamp), forKey: .timestamp)
+        try c.encode(entry.type, forKey: .type)
+        switch entry {  // 条目字段写进同一个对象(平铺)
+        case .sessionStart(let p): try p.encode(to: encoder)
+        case .utterance(let p): try p.encode(to: encoder)
+        case .continuation(let p): try p.encode(to: encoder)
+        case .item(let p): try p.encode(to: encoder)
+        case .gate(let p): try p.encode(to: encoder)
+        case .rewrite(let p): try p.encode(to: encoder)
+        case .injection(let p): try p.encode(to: encoder)
+        case .sessionEnd(let p): try p.encode(to: encoder)
+        }
+    }
+}

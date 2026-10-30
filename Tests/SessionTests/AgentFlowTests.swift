@@ -154,7 +154,7 @@ struct AgentFlowTests {
         clock: TestClock = TestClock(),
         window: TimeInterval = 1_800,
         budget: Int = 60,
-        store: LastSessionStore? = nil,
+        journal: SessionJournal? = nil,
         releasePointing: @escaping @Sendable () -> Void = {}
     ) -> (AgentFlow, PanelRecorder) {
         let panel = PanelRecorder()
@@ -171,7 +171,8 @@ struct AgentFlowTests {
             continuationWindow: window,
             continuationBudget: budget,
             now: { clock.now },
-            sessionStore: store,
+            journal: journal,
+            modelName: "test-model",
             releasePointing: releasePointing
         )
         return (flow, panel)
@@ -538,46 +539,115 @@ struct AgentFlowTests {
         #expect(second.contains(.user("用户说:「算了,打开备忘录」")))
     }
 
-    @Test("落盘:会话结束写入(剥离截图字节);新 flow 同 store 读回可接,放行记忆同存")
-    func persistAcrossRestart() async {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vela-flowtest-\(UUID().uuidString)")
-        let store = LastSessionStore(url: dir.appendingPathComponent("last-session.json"))
+    private static func tempJournal(_ clock: TestClock) -> SessionJournal {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-flowtest-\(UUID().uuidString)")
+        return SessionJournal(directory: dir, now: { Date(timeIntervalSince1970: clock.now) })
+    }
+
+    private static func entries(_ journal: SessionJournal) throws -> [JournalEntry] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).filter { $0.hasSuffix(".jsonl") }.sorted()
+        return try names.flatMap { try SessionJournal.readLines(journal.directory.appendingPathComponent($0)).map(\.entry) }
+    }
+
+    @Test("会话记录:一场 Agent 会话原样落盘——开场、用户话、观察、回复(带模型与耗时)、门控、工具结果、收尾")
+    func journalRecordsAgentSession() async throws {
         let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let sensor = FixedSensor()
+        sensor.withImage = true
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"]), AssistantMessage(text: "已打开微信")]),
+            tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), sensor: sensor, clock: clock, journal: journal)
+        let run = Task { await flow.run(transcript: "打开微信") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel.onGateDecision?(true)
+        await run.value
+
+        let all = try Self.entries(journal)
+        let types = all.map(\.type)
+        #expect(types == ["session-start", "item", "item", "item", "gate", "item", "item", "item", "session-end"])
+        guard case .sessionStart(let start) = all[0], case .item(let user) = all[1], case .item(let obs) = all[2],
+              case .item(let reply) = all[3], case .gate(let gate) = all[4], case .item(let result) = all[5],
+              case .sessionEnd(let end) = all.last else {
+            Issue.record("记录形状不对:\(types)"); return
+        }
+        #expect(start.kind == .agent && start.model == "test-model")
+        #expect(user.item == .user("用户说:「打开微信」"))
+        #expect(obs.image != nil && obs.ms != nil)
+        #expect(reply.model == "test-model" && reply.ms != nil)
+        #expect(gate.outcome == .approved && gate.callID == "c-open_app")
+        #expect(result.item == .toolResult(callID: "c-open_app", name: "open_app", result: .success("干完了")))
+        #expect(result.ms != nil)
+        #expect(end.outcome == .done && end.grantedRules == ["test"])
+    }
+
+    @Test("会话记录:拒绝放行 → 收尾 denied;没听到内容 → empty")
+    func journalOutcomes() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (flow, panel) = Self.makeFlow(
+            model: ScriptedModel([Self.tool("open_app", ["name": "微信"])]),
+            tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), clock: clock, journal: journal)
+        let run = Task { await flow.run(transcript: "打开微信") }
+        try? await Task.sleep(for: .milliseconds(150))
+        panel.onGateDecision?(false)
+        await run.value
+        clock.advance(1)
+        await flow.run(transcript: "  ")
+
+        let ends = try Self.entries(journal).compactMap { entry -> JournalEntry.SessionEnd.Outcome? in
+            if case .sessionEnd(let end) = entry { return end.outcome } else { return nil }
+        }
+        #expect(ends == [.denied, .empty])
+    }
+
+    @Test("会话记录:延续场写 continuation 指向上一场")
+    func journalRecordsContinuation() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
+        let (flow, _) = Self.makeFlow(model: CaptureModel(), tools: RecordingTools(), clock: clock, journal: journal)
+        await flow.run(transcript: "一")
+        clock.advance(5)
+        await flow.run(transcript: "二")
+        let all = try Self.entries(journal)
+        let firstID = try #require(try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).sorted().first)
+        let links = all.compactMap { entry -> JournalEntry.Continuation? in
+            if case .continuation(let c) = entry { return c } else { return nil }
+        }
+        #expect(links.count == 1)
+        #expect(links.first.map { "\($0.from).jsonl" } == firstID)
+    }
+
+    @Test("重启:新 flow 同一份记录,窗口内接上(含放行记忆)")
+    func persistAcrossRestart() async throws {
+        let clock = TestClock()
+        let journal = Self.tempJournal(clock)
         let sensor = FixedSensor()
         sensor.withImage = true
 
         let model1 = CaptureModel()
-        let tools1 = RecordingTools()
         let (flow1, panel1) = Self.makeFlow(
-            model: model1, tools: tools1, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
-            sensor: sensor, clock: clock, store: store)
+            model: model1, tools: RecordingTools(), gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
+            sensor: sensor, clock: clock, journal: journal)
         model1.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let first = Task { await flow1.run(transcript: "回车") }
         try? await Task.sleep(for: .milliseconds(150))
         panel1.onGateDecision?(true)
         await first.value
 
-        // 已落盘:存在、无截图字节、放行记忆在内
-        let record = try! #require(store.load())
-        #expect(record.grantedRuleIDs == ["test"])
-        #expect(!record.conversation.items.contains {
-            if case .observation(let o) = $0 { return o.imageJPEG != nil }; return false
-        })
-
-        // 重启:新 flow 同 store,窗口内接上(含放行记忆 → 不再弹)
+        // 重启:新 flow 同一份记录,窗口内接上(含放行记忆 → 不再弹)
         let model2 = CaptureModel()
         let tools2 = RecordingTools()
         let (flow2, panel2) = Self.makeFlow(
             model: model2, tools: tools2, gate: ScriptedGate(alwaysConfirm: true), maxSteps: 1,
-            clock: clock, store: store)
+            clock: clock, journal: journal)
         model2.reply = AssistantMessage(text: "好的", calls: [ToolCall(id: "c", name: "press_key", args: ["key": "enter"])])
         let second = Task { await flow2.run(transcript: "继续") }
         try? await Task.sleep(for: .milliseconds(150))
         await second.value
         #expect(tools2.executed.count == 1)
         #expect(!panel2.phases.contains { if case .executing(_, true) = $0 { return true }; return false })
-        let request = try! #require(model2.items.last)
+        let request = try #require(model2.items.last)
         #expect(request.contains(.user("用户说:「回车」")))
     }
 

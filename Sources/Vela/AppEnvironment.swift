@@ -18,7 +18,11 @@ import EventCore
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
 final class AppEnvironment: ObservableObject {
-    static let shared = AppEnvironment()
+    /// 先把旧数据搬进 ~/.vela,再组装(用量统计等默认参数在 init 之前就会读盘;ADR-0020)
+    static let shared: AppEnvironment = {
+        VelaHome.migrateLegacy()
+        return AppEnvironment()
+    }()
 
     /// 状态浮窗经 menuUpdate 闭包回写的菜单栏状态(标题文案 + 随状态切换的 SF Symbol)
     @Published var menuTitle: String = "Vela 就绪"
@@ -130,9 +134,12 @@ final class AppEnvironment: ObservableObject {
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector), elements: snapshotter, shortcuts: shortcuts,
             vision: visionModel, screenshot: { await screenCapturer.screenshot() })
+        // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天(启动时清旧的)
+        let journal = SessionJournal(directory: VelaHome.url("sessions"))
+        Task.detached { journal.prune(keepingDays: 30) }
         let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: presenter,
-            sound: sound, stats: stats
+            sound: sound, stats: stats, journal: journal
         )
         self.agent = AgentFlow(
             transcriber: transcriber, model: brainModel, tools: toolRegistry,
@@ -142,13 +149,14 @@ final class AppEnvironment: ObservableObject {
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
             selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
-            sessionStore: LastSessionStore(url: Self.appSupportURL("last-session.json")),  // 会话延续落盘(ADR-0014)
+            journal: journal,  // 会话记录;重启后的会话延续也从这里回读(ADR-0020)
+            modelName: ModelPreferences.brainModel,
             releasePointing: { snapshotter.releasePointing() }  // 会话结束解除指点钉住(ADR-0019)
         )
         self.coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         // 事件地基(M1):EventHub + 事件日志。VELA_EVENT_DEMO=1 时启动数秒后注入一个
         // demo tick(无人认领 → 只记录不唤醒),验证 events.jsonl 管道;真实事件源(M2+ 按需)。
-        let eventLog = EventLog(url: Self.appSupportURL("events.jsonl"))
+        let eventLog = EventLog(url: VelaHome.url("events.jsonl"))
         self.eventHub = EventHub(log: eventLog)
         if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
             let hub = eventHub
@@ -236,10 +244,4 @@ final class AppEnvironment: ObservableObject {
         (error as? ShortcutsError)?.description ?? error.localizedDescription
     }
 
-    /// Vela 的持久化根:~/Library/Application Support/Vela/(拿不到退临时目录=尽力而为)。
-    private static func appSupportURL(_ path: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("Vela/\(path)", isDirectory: false)
-    }
 }
