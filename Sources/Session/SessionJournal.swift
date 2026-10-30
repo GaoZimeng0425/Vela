@@ -40,21 +40,50 @@ public struct SessionJournal: Sendable {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
+    /// 不进 Time Machine 备份:保留期(录音 7 天、记录 30 天)管不到备份里的副本。
+    public func excludeFromBackup() {
+        var url = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? Self.makePrivateDirectory(directory)
+        try? url.setResourceValues(values)
+    }
+
     // MARK: - 清理
 
-    /// 删除修改时间早于 `keepingDays` 天的记录与截图目录。
-    public func prune(keepingDays days: Int = 30) {
+    /// 记录与本场附件目录保留 `keepingDays` 天;其中的原始录音只留 `audioKeepingDays` 天(人声更敏感、体积大)。
+    /// 附件目录的年龄看同名记录文件——删录音会刷新目录的修改时间,不能让它推迟整场的清理。
+    public func prune(keepingDays days: Int = 30, audioKeepingDays audioDays: Int = 7) {
         let fm = FileManager.default
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
+        let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
-        for name in names {
-            let url = directory.appendingPathComponent(name)
-            guard let modified = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
-                  modified < cutoff else { continue }
+        func modified(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        func remove(_ url: URL) {
             do {
                 try fm.removeItem(at: url)
             } catch {
-                AgentFlow.dbg("会话记录清理失败 \(name): \(error.localizedDescription)")
+                AgentFlow.dbg("会话记录清理失败 \(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        // 先处理附件目录(年龄要看同名记录文件,记录文件得还在),再处理记录文件
+        for name in names.sorted(by: { !$0.hasSuffix(".jsonl") && $1.hasSuffix(".jsonl") }) {
+            let url = directory.appendingPathComponent(name)
+            if name.hasSuffix(".jsonl") {
+                if let date = modified(url), date < cutoff { remove(url) }
+                continue
+            }
+            // 只进真目录(不跟随符号链接到别处删文件)
+            guard (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
+            let owner = fileURL(for: name)
+            guard let age = modified(owner) ?? modified(url) else { continue }
+            if age < cutoff {
+                remove(url)
+                continue
+            }
+            for file in (try? fm.contentsOfDirectory(atPath: url.path)) ?? [] where file.hasPrefix("utterance-") && file.hasSuffix(".wav") {
+                let audio = url.appendingPathComponent(file)
+                if let date = modified(audio), date < audioCutoff { remove(audio) }
             }
         }
     }
