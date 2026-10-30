@@ -35,6 +35,12 @@ public final class SessionCoordinator {
     /// 有会话在进行(含排队中、收尾中)
     public var isActive: Bool { active != nil }
 
+    /// 打断后还卡着:记下打断时的 `sessionCount`,之后仍有会话在进行且没开过新的,才算同一场卡住
+    /// (打断后马上重说开了新会话,不算——不能把新会话的 Esc 也释放掉)。
+    public func isStuck(since countAtInterrupt: Int) -> Bool {
+        isActive && sessionCount == countAtInterrupt
+    }
+
     /// 忙闲变化:有会话在进行 true、全部结束 false(组装层据此在会话期占用 Esc 当打断键)
     public var onActivityChanged: (@MainActor (Bool) -> Void)?
 
