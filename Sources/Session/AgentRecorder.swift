@@ -1,5 +1,6 @@
 import Foundation
 import AgentCore
+import Transcriber
 
 /// 一场 Agent 会话的记录端(ADR-0020):写入端 + 循环事件之间的计时。
 /// 每场新建、作为参数一路传下去——不挂在 AgentFlow 实例上,记录不会串到别的会话。
@@ -24,8 +25,8 @@ final class AgentRecorder {
 
     var sessionID: String? { tape?.id }
 
-    func record(_ entry: JournalEntry) async {
-        await tape?.record(entry)
+    func record(_ entry: JournalEntry, audio: RecordedAudio? = nil) async {
+        await tape?.record(entry, audio: audio)
     }
 
     func gate(_ decision: GateDecision) async {

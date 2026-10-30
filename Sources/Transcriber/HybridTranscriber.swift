@@ -158,6 +158,7 @@ public actor HybridTranscriber: Transcribing {
         let outcome = try await finalizer.finalize(
             recording: ended.recording, realtimeTail: ended.tail, realtimeSegments: ended.segments,
             systemFinalization: ended.finalization)
+            .with(audio: RecordedAudio(samples: ended.recording.samples, sampleRate: ended.recording.sampleRate))
         lastFinal = outcome
         return outcome
     }

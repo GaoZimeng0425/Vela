@@ -159,7 +159,8 @@ public final class DictationFlow: SessionMode {
     private func recordUtterance(_ transcript: FinalTranscript) async {
         await tape?.record(.utterance(.init(
             text: transcript.text, degraded: transcript.degraded, segments: transcript.segments,
-            holdMs: holdMs, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })))
+            holdMs: holdMs, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })),
+            audio: transcript.audio)
     }
 
     /// 等部分结果消费循环自然结束(流已由 endAndFinalize 终止;在途注入做完)。

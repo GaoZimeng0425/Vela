@@ -46,10 +46,9 @@ import Synchronization
 /// 音频来源三选一:`.microphone`(AVAudioEngine 输入 tap;I3/I7 落地后改由 AudioIn 统一供流)、
 /// `.wavFile`(`--selftest asr` 预录词表)、`.synthesizedPCM`(运行时合成,无麦克风环境的管道自测)。
 ///
-/// 部分结果合并:按 `range.start` 分槽——已定稿(isFinal)片段锁定,未定稿(volatile)片段
-/// 被随后到同槽的定稿结果覆盖;呈现文本 = 全部槽位按时间序拼接(即"实时末值")。
-/// 每槽存成带时间的片段(模块开 `.audioTimeRange`,中文一字一段;见 `SegmentTiming`),
-/// 会话末随末值交出(ADR-0019 第 6 条)。
+/// 部分结果合并见 `TranscriptMerger`:同一段音频的结果按时间区间重叠互相顶替(定稿锁定、
+/// 易变被覆盖),呈现文本 = 全部段按时间序拼接(即"实时末值")。每段存成带时间的片段
+/// (模块开 `.audioTimeRange`,中文一字一段;见 `SegmentTiming`),会话末随末值交出(ADR-0019 第 6 条)。
 public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     public enum Input: Sendable {
         case microphone
@@ -76,8 +75,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     private var resultsTask: Task<Void, Never>?         // transcriber.results → 部分结果流
     private var partialContinuation: AsyncStream<PartialTranscript>.Continuation?
     private var pcm: [Float] = []
-    private var lockedSegments: [Double: [TranscriptSegment]] = [:]  // key = range.start.seconds
-    private var volatileSegments: [Double: [TranscriptSegment]] = [:]
+    private var merger = TranscriptMerger()
     /// 引擎内部(非致命)错误,诊断用。
     public private(set) var lastEngineError: String?
 
@@ -183,8 +181,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     private func startEngine() async throws {
         pcm = []
-        lockedSegments = [:]
-        volatileSegments = [:]
+        merger = TranscriptMerger()
 
         let module = try await makeModule()
 
@@ -433,27 +430,14 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     // MARK: - 部分结果合并
 
     private func apply(text: AttributedString, range: CMTimeRange, isFinal: Bool) {
-        let slot = range.start.seconds
-        let segments = SegmentTiming.segments(of: text, in: range)
-        if isFinal {
-            lockedSegments[slot] = segments
-            volatileSegments.removeValue(forKey: slot)
-        } else if lockedSegments[slot] == nil {
-            volatileSegments[slot] = segments // 已定稿槽位不被易变结果回退
-        }
-        partialContinuation?.yield(PartialTranscript(text: mergedText(), isFinal: false))
+        merger.apply(SegmentTiming.segments(of: text, in: range),
+                     start: range.start.seconds, end: range.end.seconds, isFinal: isFinal)
+        partialContinuation?.yield(PartialTranscript(text: merger.text, isFinal: false))
     }
 
-    /// 全部槽位(定稿优先)按音频时间序排列的片段。
+    /// 全部段按音频时间序排列的片段。
     private func mergedSegments() -> [TranscriptSegment] {
-        Set(lockedSegments.keys).union(volatileSegments.keys)
-            .sorted()
-            .flatMap { lockedSegments[$0] ?? volatileSegments[$0] ?? [] }
-    }
-
-    /// 实时末值 = 全部片段按时间序拼接。
-    private func mergedText() -> String {
-        mergedSegments().map(\.text).joined()
+        merger.segments
     }
 
     // MARK: - 清理

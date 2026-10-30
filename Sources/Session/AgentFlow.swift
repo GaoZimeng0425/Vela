@@ -130,7 +130,8 @@ public final class AgentFlow: SessionMode {
         }
         await recorder.record(.utterance(.init(
             text: final.text, degraded: final.degraded, segments: final.segments,
-            holdMs: started.duration(to: released).milliseconds, finalizeMs: released.duration(to: .now).milliseconds)))
+            holdMs: started.duration(to: released).milliseconds, finalizeMs: released.duration(to: .now).milliseconds)),
+            audio: final.audio)
         guard !Task.isCancelled else {
             status.show(.idle)
             await recorder.end(.interrupted)
