@@ -87,6 +87,12 @@ enum PointResolver {
     static let maxClimb = 2
     /// 向上找输入框的深度:网页富文本编辑器的文字节点可在输入框下好几层
     static let inputSearchDepth = 6
+    /// 坐标点击可改走 AXPress 的角色:按下与「在落点真点一下」等价。画布式 AXGroup、行、单元格、滑块不在内——
+    /// AXPress 不带落点位置,行/单元格的 AXPress 在部分应用里是「打开」而非「选中」
+    static let coordinatePressRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        "AXLink", "AXMenuItem", "AXTab", "AXDisclosureTriangle",
+    ]
     /// 命中这些等于没指到具体元素
     static let containerRoles: Set<String> = ["AXWindow", "AXApplication"]
 
