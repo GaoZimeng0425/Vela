@@ -28,6 +28,13 @@ public protocol UIElementHandle: Sendable {
 /// 按 ref 取最近一次快照里的元素。
 public protocol ElementResolving: Sendable {
     func element(for ref: String) -> (any UIElementHandle)?
+    /// 屏幕点下最上层他应用的控件(坐标点击改走语义点击用;不钉、不进 ref 表)。
+    /// 同步 AX IPC,有预算;查不到 / 该点被自家窗口盖住 → nil(调用方按坐标点)。
+    func element(at point: CGPoint) -> (any UIElementHandle)?
+}
+
+extension ElementResolving {
+    public func element(at point: CGPoint) -> (any UIElementHandle)? { nil }
 }
 
 // MARK: - 真实现
@@ -116,6 +123,26 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
 
     public func element(for ref: String) -> (any UIElementHandle)? {
         lock.withLock { table[ref] }
+    }
+
+    /// 坐标 → 该点下的控件(同指点的 hit-test 与升到控件规则)。与指点不同:自家窗口盖住该点时
+    /// 不越过它(真点击会落在自家窗口上,按下面的应用就点错了对象),也不钉进 ref 表。
+    public func element(at point: CGPoint) -> (any UIElementHandle)? {
+        element(at: point, budget: .milliseconds(250))
+    }
+
+    func element(at point: CGPoint, budget: Duration) -> (any UIElementHandle)? {
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        let expired = { ContinuousClock.now > deadline }
+        guard let pid = LivePointHitTest.topmostForeignPID(at: point, selfWindowBlocks: true), !expired(),
+              let hit = LivePointHitTest.element(at: point, pid: pid),
+              let (element, info) = PointResolver.control(
+                  from: hit, reader: LivePointReader(expired: expired), shouldStop: expired)
+        else { return nil }
+        return AXElementHandle(
+            element: element, pid: pid,
+            summary: "\(AXSnapshot.Element.shortRole(info.role))「\(info.label)」",
+            isTextInput: SnapshotBuilder.textInputRoles.contains(info.role))
     }
 
     // MARK: - 指点(ADR-0019)

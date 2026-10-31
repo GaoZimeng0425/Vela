@@ -153,15 +153,20 @@ enum PointResolver {
 enum LivePointHitTest {
     static let messagingTimeout: Float = 0.1
 
-    static func topmostForeignPID(at point: CGPoint) -> pid_t? {
+    /// `selfWindowBlocks`:自家窗口盖住该点时返回 nil(坐标点击用);默认越过(指点的覆盖层就是自家窗口)。
+    static func topmostForeignPID(at point: CGPoint, selfWindowBlocks: Bool = false) -> pid_t? {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
         for window in windows {  // 前到后
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
             else { continue }
+            if FrontmostApp.isSelf(pid) {
+                if selfWindowBlocks { return nil }
+                continue
+            }
             // 最上层盖住该点的是普通窗口(层 0)才查;菜单栏、Dock、浮动面板、悬浮覆盖层 → nil,
             // 走坐标兜底——不越过它去钉下面那个应用的元素(会钉错)
             return (window[kCGWindowLayer as String] as? Int) == 0 ? pid : nil

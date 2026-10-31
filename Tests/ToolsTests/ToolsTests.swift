@@ -54,12 +54,17 @@ struct ToolsTests {
 
     private struct FakeElements: ElementResolving {
         let table: [String: FakeHandle]
+        /// 坐标 hit-test 命中的元素(nil = 查不到)
+        var atPoint: FakeHandle?
         func element(for ref: String) -> (any UIElementHandle)? { table[ref] }
+        func element(at point: CGPoint) -> (any UIElementHandle)? { atPoint }
     }
 
-    private func registry(log: Recorder, canPost: Bool = true, elements: [String: FakeHandle] = [:]) -> ToolRegistry {
+    private func registry(
+        log: Recorder, canPost: Bool = true, elements: [String: FakeHandle] = [:], atPoint: FakeHandle? = nil
+    ) -> ToolRegistry {
         ToolRegistry(typing: FakeTyping(log: log), poster: FakePoster(log: log, canPostEvents: canPost),
-                     elements: FakeElements(table: elements))
+                     elements: FakeElements(table: elements, atPoint: atPoint))
     }
 
     // MARK: - 注册表
@@ -193,6 +198,50 @@ struct ToolsTests {
         let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
         #expect(result.ok && result.detail.contains("下一轮观察确认"))
         #expect(log.all == ["press:button「发送」"])
+    }
+
+    // MARK: - 坐标点击先 hit-test
+
+    @Test("click x/y:落点命中按钮 → 改走 AXPress,不动鼠标")
+    func clickPointPress() async {
+        let log = Recorder()
+        let reg = registry(log: log, atPoint: FakeHandle(log: log, summary: "button「保存」", isTextInput: false))
+        let result = await reg.execute(ToolCall(name: "click", args: ["x": "300", "y": "400"]))
+        #expect(result.ok && result.detail.contains("保存"))
+        #expect(log.all == ["press:button「保存」"])
+    }
+
+    @Test("click x/y:命中输入框 / 查不到 / AXPress 不支持 → 照原坐标点")
+    func clickPointFallback() async {
+        let log = Recorder()
+        let input = FakeHandle(log: log, summary: "textfield「搜索」", isTextInput: true)
+        #expect(await registry(log: log, atPoint: input).execute(ToolCall(name: "click", args: ["x": "300", "y": "400"])).ok)
+        #expect(log.all == ["click:300,400:left"])  // 输入框不聚焦:落点决定光标位置
+
+        let none = Recorder()
+        #expect(await registry(log: none).execute(ToolCall(name: "click", args: ["x": "1", "y": "2"])).ok)
+        #expect(none.all == ["click:1,2:left"])
+
+        let flat = Recorder()
+        var canvas = FakeHandle(log: flat, summary: "group「」", isTextInput: false)
+        canvas.pressOutcome = .unsupported
+        #expect(await registry(log: flat, atPoint: canvas).execute(ToolCall(name: "click", args: ["x": "5", "y": "6"])).ok)
+        #expect(flat.all == ["press:group「」", "click:5,6:left"])
+    }
+
+    @Test("click x/y:AXPress 结局不确定 → 不补坐标点击;右键/双击不查 hit-test")
+    func clickPointUncertainAndOtherButtons() async {
+        let log = Recorder()
+        var busy = FakeHandle(log: log, summary: "button「发送」", isTextInput: false)
+        busy.pressOutcome = .uncertain
+        let reg = registry(log: log, atPoint: busy)
+        let result = await reg.execute(ToolCall(name: "click", args: ["x": "300", "y": "400"]))
+        #expect(result.ok && result.detail.contains("下一轮观察确认"))
+        #expect(log.all == ["press:button「发送」"])
+
+        _ = await reg.execute(ToolCall(name: "click", args: ["x": "300", "y": "400", "button": "right"]))
+        _ = await reg.execute(ToolCall(name: "click", args: ["x": "300", "y": "400", "count": "2"]))
+        #expect(Array(log.all.dropFirst()) == ["click:300,400:right", "click:300,400:left"])
     }
 
     @Test("ref 失效/元素已消失:给出可读指引,不发事件")
