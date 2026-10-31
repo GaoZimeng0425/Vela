@@ -186,7 +186,8 @@ public struct PressKeyTool: AgentTool {
     }
 }
 
-/// click:优先按 ref 语义点击(AXPress / 输入框聚焦),失败或没 ref 才落到坐标点击。
+/// click:优先按 ref 语义点击(AXPress / 输入框聚焦),失败或没 ref 才落到坐标点击;
+/// 坐标点击也先 hit-test,落点是能按的控件就改走 AXPress。
 public struct ClickTool: AgentTool {
     public let name = "click"
     public let description = "点击界面元素。优先传 ref(屏幕观察里的 [eN] 编号);观察里没有合适元素时才用坐标 x,y(屏幕点,左上为 0,0)"
@@ -237,6 +238,18 @@ public struct ClickTool: AgentTool {
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
             target = "(\(Int(x)),\(Int(y)))"
+            // 落点 hit-test 命中能按的控件 → 改走 AXPress(不动鼠标,截图坐标偏几像素也点得中)。
+            // 输入框不改道:点进输入框的位置决定光标落点,聚焦会丢掉它
+            if button == "left", count == 1, let handle = elements.element(at: point), !handle.isTextInput {
+                switch handle.press() {
+                case .pressed:
+                    return .success("已点击 \(target) 处的 \(handle.summary)")
+                case .uncertain:
+                    return .success("已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+                case .unsupported:
+                    break  // 照原坐标点
+                }
+            }
         } else {
             return .failure("click 需要 ref,或数字坐标 x/y")
         }

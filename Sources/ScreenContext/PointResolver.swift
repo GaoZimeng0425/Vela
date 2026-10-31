@@ -87,6 +87,12 @@ enum PointResolver {
     static let maxClimb = 2
     /// 向上找输入框的深度:网页富文本编辑器的文字节点可在输入框下好几层
     static let inputSearchDepth = 6
+    /// 坐标点击可改走 AXPress 的角色:按下与「在落点真点一下」等价。画布式 AXGroup、行、单元格、滑块不在内——
+    /// AXPress 不带落点位置,行/单元格的 AXPress 在部分应用里是「打开」而非「选中」
+    static let coordinatePressRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        "AXLink", "AXMenuItem", "AXTab", "AXDisclosureTriangle",
+    ]
     /// 命中这些等于没指到具体元素
     static let containerRoles: Set<String> = ["AXWindow", "AXApplication"]
 
@@ -153,15 +159,20 @@ enum PointResolver {
 enum LivePointHitTest {
     static let messagingTimeout: Float = 0.1
 
-    static func topmostForeignPID(at point: CGPoint) -> pid_t? {
+    /// `selfWindowBlocks`:自家窗口盖住该点时返回 nil(坐标点击用);默认越过(指点的覆盖层就是自家窗口)。
+    static func topmostForeignPID(at point: CGPoint, selfWindowBlocks: Bool = false) -> pid_t? {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
         for window in windows {  // 前到后
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, !FrontmostApp.isSelf(pid),
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
             else { continue }
+            if FrontmostApp.isSelf(pid) {
+                if selfWindowBlocks { return nil }
+                continue
+            }
             // 最上层盖住该点的是普通窗口(层 0)才查;菜单栏、Dock、浮动面板、悬浮覆盖层 → nil,
             // 走坐标兜底——不越过它去钉下面那个应用的元素(会钉错)
             return (window[kCGWindowLayer as String] as? Int) == 0 ? pid : nil

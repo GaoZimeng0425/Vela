@@ -79,6 +79,17 @@ struct PointingTests {
         #expect(!tree.reads.contains("button"))
     }
 
+    @Test("坐标点击改走 AXPress 只认按下即等价的角色:画布、行、单元格、滑块、输入框交回真点击")
+    func coordinatePressRolesAreNarrow() {
+        for role in ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXTab"] {
+            #expect(PointResolver.coordinatePressRoles.contains(role))
+        }
+        let positional = ["AXGroup", "AXImage", "AXStaticText", "AXRow", "AXCell", "AXSlider"]
+        for role in positional + Array(SnapshotBuilder.textInputRoles) {
+            #expect(!PointResolver.coordinatePressRoles.contains(role))
+        }
+    }
+
     @Test("命中的本就是控件:不读父节点")
     func controlHitStays() {
         let tree = FakeTree([
