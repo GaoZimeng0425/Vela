@@ -137,7 +137,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         let deadline = ContinuousClock.now.advanced(by: budget)
         let expired = { ContinuousClock.now > deadline }
         guard let pid = LivePointHitTest.topmostForeignPID(at: point, selfWindowBlocks: true),
-              pid == frontmost()?.pid, !expired(),
+              // frontmost() 跳过 Vela 自身(对话窗口在前时仍报上一个应用),再问系统它此刻是否真在前台
+              pid == frontmost()?.pid, NSRunningApplication(processIdentifier: pid)?.isActive == true, !expired(),
               let hit = LivePointHitTest.element(at: point, pid: pid),
               let (element, info) = PointResolver.control(
                   from: hit, reader: LivePointReader(expired: expired), shouldStop: expired),
