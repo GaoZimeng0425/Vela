@@ -24,9 +24,9 @@ public final class AgentFlow: SessionMode {
     private let frontmostBundleID: @Sendable () async -> String?
     /// 当前焦点的选中文字(非空 → 先试 Edit 快路径)
     private let selectedText: @Sendable () async -> String
-    /// 多步上限(防大脑无限连环;到达即收口播报)
+    /// 多步上限(防大脑无限连环;到达即收口播报)。2026-11-05 由 5 调到 30:每步只放一个动作,5 步实际只够 3-4 个动作
     private let maxSteps: Int
-    /// 会话延续(ADR-0014):时间窗与预算;now 注入便于测试
+    /// 会话延续(ADR-0014):时间窗与预算(预算按日志条数计,默认 ≈4× 单场满跑);now 注入便于测试
     private let continuationWindow: TimeInterval
     private let continuationBudget: Int
     private let now: @Sendable () -> TimeInterval
@@ -59,12 +59,12 @@ public final class AgentFlow: SessionMode {
         sound: any FeedbackSounding = NoopSoundFeedback(),
         tts: any SpeechSynthesizing = NoopSpeechSynthesizer(),
         gate: any GateKeeping = RuleTableGateKeeper(),
-        maxSteps: Int = 5,
+        maxSteps: Int = 30,
         approvalTimeout: Duration = .seconds(30),
         frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
         selectedText: @escaping @Sendable () async -> String = { "" },
         continuationWindow: TimeInterval = 1_800,
-        continuationBudget: Int = 60,
+        continuationBudget: Int = 120,
         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
         journal: SessionJournal? = nil,
         modelName: String? = nil,

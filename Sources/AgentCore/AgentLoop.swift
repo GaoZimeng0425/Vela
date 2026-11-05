@@ -49,6 +49,8 @@ public struct AgentLoop: Sendable {
     private let tools: any ToolExecuting
     private let sensors: any Sensing
     private let system: String
+    /// 循环步数上限(默认 30,2026-11-05 由 5 调大:每步只放一个动作,5 步不够真实任务;
+    /// 收口以打断+门控为主,墙只作保险丝)
     private let maxSteps: Int
     /// 一轮最多执行几个调用(默认 1):GUI 动作每一步都应基于最新观察;
     /// 也堵住「同批里先切前台、门控读到的还是旧 app」的检查-执行错位(评审 H1)
@@ -56,7 +58,7 @@ public struct AgentLoop: Sendable {
 
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String,
-        maxSteps: Int = 5, maxCallsPerTurn: Int = 1
+        maxSteps: Int = 30, maxCallsPerTurn: Int = 1
     ) {
         self.model = model
         self.tools = tools
