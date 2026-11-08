@@ -35,10 +35,11 @@ public struct RealKeyboardTyping: TextTyping {
     }
 
     public func type(_ text: String) async -> ToolResult {
-        guard poster.canPostEvents else { return .failure("没有设备控制权限,打不了字") }
+        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限,打不了字") }
         let ok = await Self.typeUnicode(text, poster: poster)
-        // CGEvent 无回执(A-2 再诚实化)→ delivered
-        return ok ? ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字") : .failure("键盘输入失败")
+        // CGEvent 无回执 → delivered;多段中途失败可能已部分上屏 → uncertain(评审 A-2 P2-2)
+        return ok ? ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字")
+                  : ToolResult(ok: false, detail: "键盘输入失败", effect: .uncertain)
     }
 
     /// 分批 0xCC:一次挂全串对部分 app 不可靠,按 ≤32 字符分段发。
@@ -75,13 +76,16 @@ public struct CGEventPoster: EventSynthesizing {
         // 修饰键按下(flagsChanged 或带 flags 的空转 keyDown 均可;此处用
         // 修饰键 keycode 的 keyDown 事件——系统会合成 flagsChanged)
         let source = CGEventSource(stateID: .hidSystemState)
+        var ok = true
         for mod in chord.modifiers {
             guard let keyCode = Self.modifierKeyCode(mod) else { continue }
-            let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: true)
-            down?.post(tap: .cghidEventTap)
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: true) else {
+                ok = false
+                continue
+            }
+            down.post(tap: .cghidEventTap)
             try? await Task.sleep(for: .milliseconds(20))
         }
-        var ok = true
         if let main = chord.mainKeyCode {
             let flags = chord.modifiers.reduce(CGEventFlags()) { $0.union(Self.flags(for: $1)) }
             let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(main), keyDown: true)
@@ -91,12 +95,15 @@ public struct CGEventPoster: EventSynthesizing {
             down?.post(tap: .cghidEventTap)
             try? await Task.sleep(for: .milliseconds(30))
             up?.post(tap: .cghidEventTap)
-            ok = down != nil && up != nil
+            ok = ok && down != nil && up != nil
         }
         for mod in chord.modifiers.reversed() {
             guard let keyCode = Self.modifierKeyCode(mod) else { continue }
-            let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: false)
-            up?.post(tap: .cghidEventTap)
+            guard let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: false) else {
+                ok = false
+                continue
+            }
+            up.post(tap: .cghidEventTap)
             try? await Task.sleep(for: .milliseconds(20))
         }
         return ok
@@ -110,33 +117,43 @@ public struct CGEventPoster: EventSynthesizing {
             : [.leftMouseDown, .leftMouseUp]
         let source = CGEventSource(stateID: .hidSystemState)
         let position = CGPoint(x: x, y: y)
+        var posted = true
         // 先移动到位(点击事件自带坐标,但移动让 hover 状态正确)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: mouseButton)?
-            .post(tap: .cghidEventTap)
+        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: mouseButton) {
+            move.post(tap: .cghidEventTap)
+        } else {
+            posted = false
+        }
         try? await Task.sleep(for: .milliseconds(40))
         for (round, type) in (0..<max(1, clickCount)).flatMap { r in types.enumerated().map { (r, $0.element) } } {
             _ = round
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: mouseButton)
-            event?.post(tap: .cghidEventTap)
+            if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: mouseButton) {
+                event.post(tap: .cghidEventTap)
+            } else {
+                posted = false
+            }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return true
+        return posted  // 票 A-2:事件构造失败不再谎报成功
     }
 
     public func moveMouse(x: Double, y: Double) async -> Bool {
         guard canPostEvents else { return false }
-        CGEvent(
+        guard let event = CGEvent(
             mouseEventSource: CGEventSource(stateID: .hidSystemState),
             mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left
-        )?.post(tap: .cghidEventTap)
+        ) else { return false }  // 票 A-2:构造失败不再谎报成功
+        event.post(tap: .cghidEventTap)
         return true
     }
 
     public func scroll(dyLines: Double) async -> Bool {
         guard canPostEvents else { return false }
         // 离散滚轮;dy1 正=向上(Cocoa 惯例)
-        let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState), units: .line, wheelCount: 1, wheel1: Int32(dyLines), wheel2: 0, wheel3: 0)
-        event?.post(tap: .cghidEventTap)
+        guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState), units: .line, wheelCount: 1, wheel1: Int32(dyLines), wheel2: 0, wheel3: 0) else {
+            return false  // 票 A-2:构造失败不再谎报成功
+        }
+        event.post(tap: .cghidEventTap)
         return true
     }
 
@@ -146,17 +163,21 @@ public struct CGEventPoster: EventSynthesizing {
         let source = CGEventSource(stateID: .hidSystemState)
         // UniChar(UInt16)数组:keyboardSetUnicodeString 要 UTF-16 码元
         let units = Array(text.utf16)
+        var ok = true
         for keyDown in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else {
+                ok = false  // 票 A-2:构造失败不再谎报成功
+                continue
+            }
             units.withUnsafeBufferPointer { buffer in
-                event?.keyboardSetUnicodeString(
+                event.keyboardSetUnicodeString(
                     stringLength: buffer.count,
                     unicodeString: buffer.baseAddress)
             }
-            event?.post(tap: .cghidEventTap)
+            event.post(tap: .cghidEventTap)
             try? await Task.sleep(for: .milliseconds(8))
         }
-        return true
+        return ok
     }
 
     // MARK: 修饰键/flags 映射

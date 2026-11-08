@@ -24,6 +24,8 @@ final class MockAXElement: AXElementing, @unchecked Sendable {
     var setValueTextFails = false
     var dropsValueWrites = false
     var setSelectedTextRangeFails = false
+    /// 读回永远读不到(模拟 AX 值不可读)→ 写 ack 但验证拿不到值 = 未验证档
+    var valueReadsNil = false
 
     // 调用轨迹
     private(set) var operations: [String] = []
@@ -38,7 +40,7 @@ final class MockAXElement: AXElementing, @unchecked Sendable {
     func valueText() -> String? {
         lock.withLock {
             operations.append("readValue")
-            return value
+            return valueReadsNil ? nil : value
         }
     }
 

@@ -44,6 +44,17 @@ public enum ActionEffect: Sendable, Equatable, Codable {
     case uncertain
     /// 投递前拒绝或确定未投递——可换法安全重试
     case rejected
+
+    /// 回喂模型的效果标签(票 A-2:重试语义直接说给模型听)。
+    /// confirmed 不标——detail 本身就是成功陈述,不烧 token。
+    public var modelTag: String? {
+        switch self {
+        case .confirmed: return nil
+        case .delivered: return "[已发送·无回执:下一轮观察确认后再决定,重复会双击/双插]"
+        case .uncertain: return "[可能已生效:勿盲目重试,先看下一轮观察,重复有双击/双插风险]"
+        case .rejected: return "[未投递:可换法重试]"
+        }
+    }
 }
 
 /// 模型发起的一次工具调用(原生 tool-use 的中立投影;id 回放时必须原样带回)。

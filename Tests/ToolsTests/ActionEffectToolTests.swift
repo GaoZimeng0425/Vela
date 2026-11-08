@@ -150,4 +150,50 @@ struct ActionEffectToolTests {
         let uncertain = await ClickTool(poster: poster, elements: elements).execute(call)
         #expect(uncertain.effect == .uncertain && uncertain.ok)
     }
+
+    // MARK: - 失败出口(票 A-2:P2-2 补 rejected)
+
+    @Test("ref 失效(快照已换代)→ rejected:换法重试安全")
+    func staleRefIsRejected() async {
+        let poster = StubPoster()
+        let empty = StubElements()  // 表里没有 e1 → staleRef
+        let result = await ClickTool(poster: poster, elements: empty).execute(
+            ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(result.effect == .rejected && !result.ok)
+    }
+
+    @Test("press_key 序列中途失败 → uncertain(修饰键可能已按下,禁盲重试)")
+    func pressKeyMidSequenceFailureUncertain() async {
+        var poster = StubPoster()
+        poster.chordOK = false
+        let result = await PressKeyTool(poster: poster).execute(
+            ToolCall(name: "press_key", args: ["key": "cmd+c"]))
+        #expect(result.effect == .uncertain && !result.ok)
+    }
+
+    @Test("无权限 → rejected(前置判定,未投递)")
+    func noPermissionRejected() async {
+        var poster = StubPoster()
+        poster.canPost = false
+        let result = await PressKeyTool(poster: poster).execute(
+            ToolCall(name: "press_key", args: ["key": "enter"]))
+        #expect(result.effect == .rejected && !result.ok)
+    }
+
+    @Test("quit_app 名字解析失败(没在运行/多个匹配)→ rejected,可换法")
+    func quitMatchFailuresRejected() async {
+        let catalog = StubCatalog()
+        catalog.running = []  // 没在运行
+        var result = await QuitAppTool(catalog: catalog).execute(
+            ToolCall(name: "quit_app", args: ["name": "微信"]))
+        #expect(result.effect == .rejected && !result.ok)
+
+        catalog.running = [  // 两个不同 app 都叫得上来 → 多匹配
+            RunningApp(pid: 1, name: "微信", aliases: ["chat"], isActive: false),
+            RunningApp(pid: 2, name: "ChatApp", aliases: ["chat"], isActive: false),
+        ]
+        result = await QuitAppTool(catalog: catalog).execute(
+            ToolCall(name: "quit_app", args: ["name": "chat"]))
+        #expect(result.effect == .rejected && !result.ok)
+    }
 }

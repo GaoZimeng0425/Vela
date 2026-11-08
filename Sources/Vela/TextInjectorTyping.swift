@@ -12,7 +12,7 @@ struct TextInjectorTyping: TextTyping {
         injector.captureTarget()
         let outcome = await injector.inject(text)
         switch outcome {
-        case .injectedAX, .injectedPaste, .injectedKeystroke:
+        case .injectedAX, .injectedAXUnverified, .injectedPaste, .injectedKeystroke:
             return ToolResult(effect: outcome.actionEffect, detail: "已输入 \(text.count) 字")
         case .skippedSecureField:
             return ToolResult(effect: .rejected, detail: "目标看起来是密码框,拒绝输入")

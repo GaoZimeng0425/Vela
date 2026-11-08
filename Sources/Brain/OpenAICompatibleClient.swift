@@ -173,10 +173,12 @@ public struct OpenAICompatibleClient: LanguageModel {
             case .assistant(let reply):
                 messages.append(assistantMessage(reply))
             case .toolResult(let callID, let name, let result):
+                // 票 A-2:效果分档说给模型听(重试语义);nil(只读工具/参数校验)不加标签
+                let tag = result.effect?.modelTag.map { "\n\($0)" } ?? ""
                 messages.append([
                     "role": "tool",
                     "tool_call_id": callID,
-                    "content": "工具 \(name) 执行\(result.ok ? "成功" : "失败"):\(result.detail)",
+                    "content": "工具 \(name) 执行\(result.ok ? "成功" : "失败"):\(result.detail)\(tag)",
                 ])
             }
         }

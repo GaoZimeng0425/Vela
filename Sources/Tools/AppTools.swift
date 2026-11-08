@@ -219,13 +219,14 @@ public struct QuitAppTool: AgentTool {
         case .one(let found):
             app = found
         case .none(let similar) where !similar.isEmpty:
-            return .failure("没有名字正好是「\(name)」的运行中应用;名字里含它的有:\(similar.map(\.name).joined(separator: "、")),请用完整名字")
+            // 目标解析失败 = 未投递 → rejected(票 A-2)
+            return ToolResult(effect: .rejected, detail: "没有名字正好是「\(name)」的运行中应用;名字里含它的有:\(similar.map(\.name).joined(separator: "、")),请用完整名字")
         case .none:
-            return .failure("「\(name)」没有在运行(可用 list_apps 看正在运行的应用)")
+            return ToolResult(effect: .rejected, detail: "「\(name)」没有在运行(可用 list_apps 看正在运行的应用)")
         case .many(let candidates) where Set(candidates.map(\.name)).count == 1:
-            return .failure("「\(name)」有 \(candidates.count) 个同名实例在运行,分不清关哪个,请让用户自己关")
+            return ToolResult(effect: .rejected, detail: "「\(name)」有 \(candidates.count) 个同名实例在运行,分不清关哪个,请让用户自己关")
         case .many(let candidates):
-            return .failure("「\(name)」对应多个运行中的应用:\(candidates.map(\.name).joined(separator: "、")),请用完整名字")
+            return ToolResult(effect: .rejected, detail: "「\(name)」对应多个运行中的应用:\(candidates.map(\.name).joined(separator: "、")),请用完整名字")
         }
         switch await catalog.quit(app) {
         case .quit: return ToolResult(effect: .confirmed, detail: "已退出 \(app.name)")  // 轮询核实过 isTerminated

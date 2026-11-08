@@ -78,14 +78,14 @@ struct FallbackChainTests {
 
     @Test func axUnreadableValue_trustsSuccess() async {
         // 写前后值都读不到(nil/nil)→ 结果未知 → 信任 .success
-        // (NemoNoise 语义:此时回落会有双插风险)
+        // (NemoNoise 语义:此时回落会有双插风险;票 A-2 起拆成未验证档)
         let (injector, element, _, pasteboard, _) = makeInjector(element: MockAXElement(value: nil))
         element?.dropsSelectedTextWrites = true // 写 ack 但值仍读不到
         injector.captureTarget()
 
         let outcome = await injector.inject("opaque")
 
-        #expect(outcome == .injectedAX)
+        #expect(outcome == .injectedAXUnverified)
         #expect(pasteboard.writeCalls.isEmpty)
     }
 

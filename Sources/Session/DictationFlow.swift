@@ -217,7 +217,7 @@ public final class DictationFlow: SessionMode {
             Self.dbg("replace 终稿 \(text.count)字 → \(outcome)")
         }
         switch outcome {
-        case .injectedAX:
+        case .injectedAX, .injectedAXUnverified:
             injectedText = text
             return (true, "ax")
         case .injectedPaste:

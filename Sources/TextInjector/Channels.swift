@@ -34,18 +34,20 @@ internal actor AXChannel: InjectionChannel {
         // 路径 A:kAXSelectedText —— 光标处插入/替换选区(NemoNoise 主路线)
         let beforeA = element.valueText()
         if element.setSelectedText(text) {
-            if AXVerification.axWriteChanged(beforeValue: beforeA, afterValue: element.valueText()) == false {
+            let changedA = AXVerification.axWriteChanged(beforeValue: beforeA, afterValue: element.valueText())
+            if changedA == false {
                 return nil // 假成功:.success 但值未变 → 回落 paste
             }
-            return .injectedAX
+            return changedA == true ? .injectedAX : .injectedAXUnverified  // 读不回值 = 信任成功
         }
         // 路径 B:空字段 kAXValue 全量写 —— 只在字段为空时,不覆写用户草稿
         let beforeB = element.valueText()
         if beforeB?.isEmpty == true, element.setValueText(text) {
-            if AXVerification.axWriteChanged(beforeValue: beforeB, afterValue: element.valueText()) == false {
+            let changedB = AXVerification.axWriteChanged(beforeValue: beforeB, afterValue: element.valueText())
+            if changedB == false {
                 return nil
             }
-            return .injectedAX
+            return changedB == true ? .injectedAX : .injectedAXUnverified
         }
         return nil
     }

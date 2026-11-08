@@ -164,7 +164,7 @@ public struct ItemRecord: Sendable, Equatable {
 
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
-        case role, text, calls, capturedAt, callId, name, ok, detail, image, model, ms, firstTextMs
+        case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -180,7 +180,8 @@ extension ItemRecord: Codable {
                                                calls: try c.decodeIfPresent([ToolCall].self, forKey: .calls) ?? []))
         case "tool-result":
             item = .toolResult(callID: try c.decode(String.self, forKey: .callId), name: try c.decode(String.self, forKey: .name),
-                               result: ToolResult(ok: try c.decode(Bool.self, forKey: .ok), detail: try c.decode(String.self, forKey: .detail)))
+                               result: ToolResult(ok: try c.decode(Bool.self, forKey: .ok), detail: try c.decode(String.self, forKey: .detail),
+                                                  effect: try c.decodeIfPresent(ActionEffect.self, forKey: .effect)))
         case let role:
             throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "未知角色 \(role)")
         }
@@ -210,6 +211,7 @@ extension ItemRecord: Codable {
             try c.encode(name, forKey: .name)
             try c.encode(result.ok, forKey: .ok)
             try c.encode(result.detail, forKey: .detail)
+            try c.encodeIfPresent(result.effect, forKey: .effect)
         }
         try c.encodeIfPresent(image, forKey: .image)
         try c.encodeIfPresent(model, forKey: .model)

@@ -21,8 +21,10 @@ public struct OpenAppTool: AgentTool {
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
         let launched = await Self.open(name)
-        // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered
-        return launched ? ToolResult(effect: .delivered, detail: "已打开 \(name)") : .failure("找不到应用「\(name)」")
+        // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
+        // 找不到应用 = 目标解析失败,未投递 → rejected
+        return launched ? ToolResult(effect: .delivered, detail: "已打开 \(name)")
+                        : ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
     }
 
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
@@ -150,8 +152,8 @@ public struct TypeTextTool: AgentTool {
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
             if !handle.focus() {
-                guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
-                guard poster.canPostEvents else { return .failure("没有设备控制权限") }
+                guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
+                guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
                 _ = await poster.click(x: frame.midX, y: frame.midY, button: "left", clickCount: 1)
             }
             try? await Task.sleep(for: .milliseconds(80))  // 等焦点落定再注入
@@ -181,10 +183,11 @@ public struct PressKeyTool: AgentTool {
         guard KeyChord.parse(key) != nil else {
             return .failure("键名不认识:\(key)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
         }
-        guard poster.canPostEvents else { return .failure("没有设备控制权限") }
+        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         let ok = await poster.pressKeyChord(key)
-        // CGEvent 无回执(A-2 再诚实化)→ delivered
-        return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)") : .failure("按键发送失败:\(key)")
+        // CGEvent 无回执 → delivered;序列中途失败(修饰键已按下等)可能已部分上屏 → uncertain(评审 A-2 P2-2)
+        return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)")
+                  : ToolResult(ok: false, detail: "按键发送失败:\(key)", effect: .uncertain)
     }
 }
 
@@ -234,7 +237,7 @@ public struct ClickTool: AgentTool {
                     }
                 }
             }
-            guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
+            guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
             target = "\(ref) \(handle.summary)"
         } else if let x = call.number("x"), let y = call.number("y") {
@@ -255,10 +258,11 @@ public struct ClickTool: AgentTool {
         } else {
             return .failure("click 需要 ref,或数字坐标 x/y")
         }
-        guard poster.canPostEvents else { return .failure("没有设备控制权限") }
+        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         let ok = await poster.click(x: point.x, y: point.y, button: button, clickCount: count)
-        // CGEvent 无回执(A-2 再诚实化)→ delivered
-        return ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)") : .failure("点击失败")
+        // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected
+        return ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)")
+                  : ToolResult(effect: .rejected, detail: "点击失败")
     }
 }
 
@@ -288,19 +292,20 @@ public struct ScrollTool: AgentTool {
         var point: CGPoint?
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
-            guard let frame = handle.currentFrame() else { return .failure("\(ref) 已不在屏幕上") }
+            guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
         }
-        guard poster.canPostEvents else { return .failure("没有设备控制权限") }
+        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         if let point {
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
         }
         let ok = await poster.scroll(dyLines: dy)
-        // CGEvent 无回执(A-2 再诚实化)→ delivered
-        return ok ? ToolResult(effect: .delivered, detail: "已滚动 \(Int(dy)) 行") : .failure("滚动失败")
+        // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected
+        return ok ? ToolResult(effect: .delivered, detail: "已滚动 \(Int(dy)) 行")
+                  : ToolResult(effect: .rejected, detail: "滚动失败")
     }
 }
 
@@ -311,7 +316,7 @@ func nonEmpty(_ s: String?) -> String? {
     return s
 }
 
-/// ref 查不到 = 屏幕已变、快照已换代。
+/// ref 查不到 = 屏幕已变、快照已换代(未投递,换法重试安全)。
 func staleRef(_ ref: String) -> ToolResult {
-    .failure("\(ref) 已失效(屏幕已变),请按最新屏幕观察里的编号重试")
+    ToolResult(effect: .rejected, detail: "\(ref) 已失效(屏幕已变),请按最新屏幕观察里的编号重试")
 }
