@@ -125,9 +125,8 @@ public struct CGEventPoster: EventSynthesizing {
             posted = false
         }
         try? await Task.sleep(for: .milliseconds(40))
-        for (round, type) in (0..<max(1, clickCount)).flatMap { r in types.enumerated().map { (r, $0.element) } } {
-            _ = round
-            if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: mouseButton) {
+        for pair in Self.clickSequence(types: types, clickCount: clickCount) {
+            if let event = Self.makeClickEvent(source: source, type: pair.type, position: position, button: mouseButton, clickState: pair.clickState) {
                 event.post(tap: .cghidEventTap)
             } else {
                 posted = false
@@ -135,6 +134,26 @@ public struct CGEventPoster: EventSynthesizing {
             try? await Task.sleep(for: .milliseconds(50))
         }
         return posted  // 票 A-2:事件构造失败不再谎报成功
+    }
+
+    /// 击数 → (事件类型, clickState) 序列:单击 = down/up(1);双击 = down/up(1), down/up(2)。
+    /// 抽纯函数便于断言配对(评审 E 票 P1)。
+    static func clickSequence(types: [CGEventType], clickCount: Int) -> [(type: CGEventType, clickState: Int)] {
+        (0..<max(1, clickCount)).flatMap { round in
+            types.map { (type: $0, clickState: round + 1) }
+        }
+    }
+
+    /// 构造一次鼠标事件并盖上 click state(票 E2:macOS 靠 mouseEventClickState 字段
+    /// 把连续点击判成双击/三击,缺了它双击=两次独立单击)。抽出便于单测断言字段。
+    static func makeClickEvent(
+        source: CGEventSource?, type: CGEventType, position: CGPoint, button: CGMouseButton, clickState: Int
+    ) -> CGEvent? {
+        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: button) else {
+            return nil
+        }
+        event.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
+        return event
     }
 
     public func moveMouse(x: Double, y: Double) async -> Bool {
@@ -165,7 +184,7 @@ public struct CGEventPoster: EventSynthesizing {
         let units = Array(text.utf16)
         var ok = true
         for keyDown in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else {
+            guard let event = Self.makeTypeEvent(source: source, keyDown: keyDown) else {
                 ok = false  // 票 A-2:构造失败不再谎报成功
                 continue
             }
@@ -178,6 +197,17 @@ public struct CGEventPoster: EventSynthesizing {
             try? await Task.sleep(for: .milliseconds(8))
         }
         return ok
+    }
+
+    /// 构造 unicode 直插的键事件(票 E3:显式清空 flags——HIDSystemState 源会继承
+    /// 用户物理按住的修饰键,不清则打字变快捷键;与 TextInjector 的 RealEventPoster
+    /// 配方对齐)。抽出便于单测断言 flags。
+    static func makeTypeEvent(source: CGEventSource?, keyDown: Bool) -> CGEvent? {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else {
+            return nil
+        }
+        event.flags = []
+        return event
     }
 
     // MARK: 修饰键/flags 映射
