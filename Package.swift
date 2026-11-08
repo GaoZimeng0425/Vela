@@ -40,7 +40,7 @@ let package = Package(
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),
         .target(name: "Transcriber", dependencies: ["AudioIn"]),
-        .target(name: "TextInjector"),
+        .target(name: "TextInjector", dependencies: ["AgentCore"]),
         .target(name: "StatusSurface"),
         .target(name: "Permissions"),
         .target(name: "Session", dependencies: [
@@ -53,7 +53,7 @@ let package = Package(
         .target(name: "ProcessRunner"),
         .target(name: "Brain", dependencies: ["AgentCore"]),
         .target(name: "Tools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner"]),
-        .target(name: "ScreenContext"),
+        .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         .target(name: "AgentCore"),
         .target(name: "EventCore", dependencies: ["AgentCore"]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
@@ -61,7 +61,7 @@ let package = Package(
         ]),
         .testTarget(name: "AudioInTests", dependencies: ["AudioIn"]),
         .testTarget(name: "TranscriberTests", dependencies: ["Transcriber"]),
-        .testTarget(name: "TextInjectorTests", dependencies: ["TextInjector"]),
+        .testTarget(name: "TextInjectorTests", dependencies: ["TextInjector", "AgentCore"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
         .testTarget(name: "SessionTests", dependencies: ["Session", "ScreenContext", "AgentCore"]),
@@ -71,7 +71,7 @@ let package = Package(
         .testTarget(name: "ProcessRunnerTests", dependencies: ["ProcessRunner"]),
         .testTarget(name: "BrainTests", dependencies: ["Brain", "AgentCore"]),
         .testTarget(name: "ToolsTests", dependencies: ["Tools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge"]),
-        .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext"]),
+        .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore"]),
     ]

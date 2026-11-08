@@ -75,15 +75,18 @@ public struct RunScriptTool: AgentTool {
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
         do {
             let result = try await runner.run(command: command, timeout: .seconds(seconds))
-            return .success("退出码 \(result.exitCode)\n\(Self.tail(of: result.output))")
+            // 退出码 + 输出即证据 → confirmed
+            return ToolResult(effect: .confirmed, detail: "退出码 \(result.exitCode)\n\(Self.tail(of: result.output))")
         } catch ProcessRunError.timedOut {
-            return .failure("超时:\(Int(seconds))s 内没结束,已终止")
+            // 命令跑了一段才被杀:可能已做事 → uncertain(照旧报失败)
+            return ToolResult(ok: false, detail: "超时:\(Int(seconds))s 内没结束,已终止", effect: .uncertain)
         } catch ProcessRunError.launchFailed(let reason) {
-            return .failure("启动 shell 失败:\(reason)")
+            return ToolResult(effect: .rejected, detail: "启动 shell 失败:\(reason)")
         } catch is CancellationError {
-            return .failure("已被打断,命令已终止")
+            // 打断前命令在跑:效果未知 → uncertain(照旧报失败)
+            return ToolResult(ok: false, detail: "已被打断,命令已终止", effect: .uncertain)
         } catch {
-            return .failure("执行失败:\(error.localizedDescription)")
+            return ToolResult(effect: .rejected, detail: "执行失败:\(error.localizedDescription)")
         }
     }
 

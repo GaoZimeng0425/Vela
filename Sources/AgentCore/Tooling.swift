@@ -33,6 +33,19 @@ public struct ToolSpec: Sendable, Equatable {
 
 // MARK: - 调用与结果
 
+/// 动作效果分档(统一效果词表,票 A-1):重试语义只活在这一处。
+/// 各模块的结果枚举在边界上映射进来;`ToolResult.ok` 与之保持一致。
+public enum ActionEffect: Sendable, Equatable, Codable {
+    /// 已验证生效(读回比对 / 焦点核实 / 退出码确认)
+    case confirmed
+    /// 已投递未验证(API 成功但无回执)——不可当作失败盲目重试
+    case delivered
+    /// 结果未知,动作可能已入队——禁止盲目重试(补一次 = 双击/双插)
+    case uncertain
+    /// 投递前拒绝或确定未投递——可换法安全重试
+    case rejected
+}
+
 /// 模型发起的一次工具调用(原生 tool-use 的中立投影;id 回放时必须原样带回)。
 public struct ToolCall: Sendable, Equatable, Codable {
     public let id: String
@@ -70,15 +83,49 @@ public struct ToolResult: Sendable, Equatable, Codable {
     public let detail: String
     /// 工具看过的截图(look;JPEG)。只进会话记录(ADR-0020),不回喂模型
     public let image: Data?
+    /// 动作效果分档(票 A-1):动过手的动作路径必填;只读工具(list_apps/look)与
+    /// 参数校验失败(没有投递语义)为 nil。A-1 纯结构重构:ok 与 detail 的既有语义不变。
+    public let effect: ActionEffect?
 
-    public init(ok: Bool, detail: String, image: Data? = nil) {
+    public init(ok: Bool, detail: String, image: Data? = nil, effect: ActionEffect? = nil) {
         self.ok = ok
         self.detail = detail
         self.image = image
+        self.effect = effect
+    }
+
+    /// 效果版构造(票 A-1 起动作路径用它):ok 由效果派生——
+    /// rejected = 失败;confirmed/delivered/uncertain 视为成功
+    /// (uncertain 照旧报成功:「已触发,看下一轮观察」,免得模型误重试)。
+    /// 个别既有路径 ok 语义不同(如打字 all_channels_failed 报失败)的,
+    /// 用完整 init 显式传 ok。
+    public init(effect: ActionEffect, detail: String, image: Data? = nil) {
+        self.init(ok: effect != .rejected, detail: detail, image: image, effect: effect)
     }
 
     public static func success(_ detail: String) -> ToolResult { ToolResult(ok: true, detail: detail) }
     public static func failure(_ detail: String) -> ToolResult { ToolResult(ok: false, detail: detail) }
+}
+
+extension ToolResult {
+    private enum CodingKeys: String, CodingKey { case ok, detail, image, effect }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // effect 是 A-1 新增键:旧会话日志里没有,缺省 nil
+        ok = try container.decode(Bool.self, forKey: .ok)
+        detail = try container.decode(String.self, forKey: .detail)
+        image = try container.decodeIfPresent(Data.self, forKey: .image)
+        effect = try container.decodeIfPresent(ActionEffect.self, forKey: .effect)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(ok, forKey: .ok)
+        try container.encode(detail, forKey: .detail)
+        try container.encodeIfPresent(image, forKey: .image)
+        try container.encodeIfPresent(effect, forKey: .effect)
+    }
 }
 
 extension ToolResult: CustomStringConvertible {

@@ -228,9 +228,9 @@ public struct QuitAppTool: AgentTool {
             return .failure("「\(name)」对应多个运行中的应用:\(candidates.map(\.name).joined(separator: "、")),请用完整名字")
         }
         switch await catalog.quit(app) {
-        case .quit: return .success("已退出 \(app.name)")
-        case .pending: return .success("已请求退出 \(app.name),但它还没退出——可能在等你确认是否保存;下一轮观察可确认")
-        case .notSent: return .failure("\(app.name) 没接受退出请求(可能已在退出中)")
+        case .quit: return ToolResult(effect: .confirmed, detail: "已退出 \(app.name)")  // 轮询核实过 isTerminated
+        case .pending: return ToolResult(effect: .delivered, detail: "已请求退出 \(app.name),但它还没退出——可能在等你确认是否保存;下一轮观察可确认")
+        case .notSent: return ToolResult(effect: .rejected, detail: "\(app.name) 没接受退出请求(可能已在退出中)")
         }
     }
 

@@ -37,7 +37,8 @@ public struct RealKeyboardTyping: TextTyping {
     public func type(_ text: String) async -> ToolResult {
         guard poster.canPostEvents else { return .failure("没有设备控制权限,打不了字") }
         let ok = await Self.typeUnicode(text, poster: poster)
-        return ok ? .success("已输入 \(text.count) 字") : .failure("键盘输入失败")
+        // CGEvent 无回执(A-2 再诚实化)→ delivered
+        return ok ? ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字") : .failure("键盘输入失败")
     }
 
     /// 分批 0xCC:一次挂全串对部分 app 不可靠,按 ≤32 字符分段发。
