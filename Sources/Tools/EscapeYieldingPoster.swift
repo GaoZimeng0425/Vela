@@ -32,5 +32,12 @@ public struct EscapeYieldingPoster: EventSynthesizing {
 
     public func scroll(dyLines: Double) async -> Bool { await inner.scroll(dyLines: dyLines) }
 
+    // 票 A-3:转发新档位(Esc 让出逻辑只关乎键盘,定投/Secure Input 直通内层)
+    public var secureInputActive: Bool { inner.secureInputActive }
+
+    public func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
+        await inner.targetedClick(pid: pid, x: x, y: y, button: button, clickCount: clickCount)
+    }
+
     static let escapeKeyCode: UInt8 = 0x35
 }

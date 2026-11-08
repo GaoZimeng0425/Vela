@@ -4,7 +4,7 @@ import Foundation
 
 /// 工具参数声明(原生 tool-use JSON Schema 的投影)。
 public struct ToolParam: Sendable, Equatable {
-    /// "string" | "number"
+    /// "string" | "number" | "boolean"(A-3 起 move_cursor 用 boolean)
     public let type: String
     public let name: String
     public let description: String

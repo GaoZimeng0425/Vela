@@ -1,4 +1,5 @@
 import ApplicationServices
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import AgentCore
@@ -18,6 +19,22 @@ public protocol EventSynthesizing: Sendable {
     func moveMouse(x: Double, y: Double) async -> Bool
     /// 滚轮:dy 正=向上滚(内容上移视角按 macOS 惯例,负=下滚)。
     func scroll(dyLines: Double) async -> Bool
+    /// 票 A-3:定向投递点击(postToPid)——事件直接进目标进程队列,不动物理光标、
+    /// 不抢全局焦点。AppKit 应用有效;Chromium 系可能静默忽略,调用方按 delivered
+    /// (无回执)回报。必须是 requirement 才有动态派发(踩坑记录:只放 extension
+    /// 时所有调用静默走默认实现,真实现/假件全都不生效)。
+    func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool
+    /// 票 A-3:系统 Secure Input 开启中(某处密码框持焦点)——合成键盘事件会被
+    /// 系统静默丢弃,发布前必须检测并诚实回报。
+    var secureInputActive: Bool { get }
+}
+
+extension EventSynthesizing {
+    /// 默认实现:不支持定向投递(调用方回落全局路径)
+    public func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool { false }
+
+    /// 默认实现:未开启(真实现查 Carbon IsSecureEventInputEnabled)
+    public var secureInputActive: Bool { false }
 }
 
 /// 打字注入抽象:真实现走 TextInjector 三级回落(组装层注入),单测给假。
@@ -36,6 +53,9 @@ public struct RealKeyboardTyping: TextTyping {
 
     public func type(_ text: String) async -> ToolResult {
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限,打不了字") }
+        guard !poster.secureInputActive else {
+            return ToolResult(effect: .rejected, detail: "系统安全输入开启中(可能有密码框持有焦点),键盘输入会被丢弃")
+        }
         let ok = await Self.typeUnicode(text, poster: poster)
         // CGEvent 无回执 → delivered;多段中途失败可能已部分上屏 → uncertain(评审 A-2 P2-2)
         return ok ? ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字")
@@ -64,6 +84,39 @@ public struct CGEventPoster: EventSynthesizing {
     public init() {}
 
     public var canPostEvents: Bool { AXIsProcessTrustedWithOptions(nil) }
+
+    /// 票 A-3:系统 Secure Input(密码框持焦点时开启)——合成键盘事件会被系统丢弃
+    public var secureInputActive: Bool { IsSecureEventInputEnabled() }
+
+    /// 票 A-3:定向投递点击(postToPid)——不动物理光标、不抢全局焦点。
+    /// 配方与全局路径同源(hidSystemState)同字段(clickState 递增,票 E2),
+    /// 仅投递口从 cghidEventTap 换成 postToPid。
+    public func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
+        guard canPostEvents else { return false }
+        let mouseButton: CGMouseButton = button == "right" ? .right : .left
+        let types: [CGEventType] = mouseButton == .right
+            ? [.rightMouseDown, .rightMouseUp]
+            : [.leftMouseDown, .leftMouseUp]
+        let source = CGEventSource(stateID: .hidSystemState)
+        let position = CGPoint(x: x, y: y)
+        var posted = true
+        // 与全局路径同款:先移动(hover 语义),再点击
+        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: mouseButton) {
+            move.postToPid(pid)
+        } else {
+            posted = false
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        for pair in Self.clickSequence(types: types, clickCount: clickCount) {
+            if let event = Self.makeClickEvent(source: source, type: pair.type, position: position, button: mouseButton, clickState: pair.clickState) {
+                event.postToPid(pid)
+            } else {
+                posted = false
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return posted
+    }
 
     public func pressKeyChord(_ key: String) async -> Bool {
         guard canPostEvents else { return false }

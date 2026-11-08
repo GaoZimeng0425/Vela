@@ -184,6 +184,10 @@ public struct PressKeyTool: AgentTool {
             return .failure("键名不认识:\(key)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        guard !poster.secureInputActive else {
+            // 票 A-3:Secure Input 期间合成键盘被系统丢弃,诚实拒绝(这类输入请用户自己来)
+            return ToolResult(effect: .rejected, detail: "系统安全输入开启中(可能有密码框持有焦点),按键会被系统丢弃;这类输入请让用户自己来")
+        }
         let ok = await poster.pressKeyChord(key)
         // CGEvent 无回执 → delivered;序列中途失败(修饰键已按下等)可能已部分上屏 → uncertain(评审 A-2 P2-2)
         return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)")
@@ -195,21 +199,29 @@ public struct PressKeyTool: AgentTool {
 /// 坐标点击也先 hit-test,落点是能按的控件就改走 AXPress。
 public struct ClickTool: AgentTool {
     public let name = "click"
-    public let description = "点击界面元素。优先传 ref(屏幕观察里的 [eN] 编号);观察里没有合适元素时才用坐标 x,y(屏幕点,左上为 0,0)"
+    public let description = "点击界面元素。优先传 ref(屏幕观察里的 [eN] 编号);观察里没有合适元素时才用坐标 x,y(屏幕点,左上为 0,0)。坐标默认定向投递不动鼠标;网页/画布/游戏类应用定向无效或需要悬停时传 move_cursor"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "ref", description: "元素编号,如 e3(推荐)", required: false),
         ToolParam(type: "number", name: "x", description: "横坐标(点;无 ref 时用)", required: false),
         ToolParam(type: "number", name: "y", description: "纵坐标(点;无 ref 时用)", required: false),
         ToolParam(type: "string", name: "button", description: "left(默认)或 right", required: false),
         ToolParam(type: "number", name: "count", description: "1=单击(默认) 2=双击", required: false),
+        ToolParam(type: "boolean", name: "move_cursor", description: "true=移动真实鼠标点击。默认定向投递不动鼠标(只发给前台应用,点别的应用的可见窗口时无效);定向对部分应用(网页/画布/游戏)也可能无效——下一轮观察确认无效再用这个", required: false),
     ]
 
     private let poster: EventSynthesizing
     private let elements: any ElementResolving
+    /// 定向投递的目标进程(注入点;默认=动作时刻的前台他应用)
+    private let frontmostPID: @Sendable () async -> pid_t?
 
-    public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable()) {
+    public init(
+        poster: EventSynthesizing,
+        elements: any ElementResolving = EmptyElementTable(),
+        frontmostPID: (@Sendable () async -> pid_t?)? = nil
+    ) {
         self.poster = poster
         self.elements = elements
+        self.frontmostPID = frontmostPID ?? Self.frontmostForeignPID
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -259,11 +271,71 @@ public struct ClickTool: AgentTool {
             return .failure("click 需要 ref,或数字坐标 x/y")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        // 票 A-3 点击阶梯:hit-test 改道(上方)→ 定向投递(不动鼠标)→ 物理点击(显式)。
+        // 阶梯间绝不自动连发:定向投递无回执,补一次物理点击就是双击——
+        // 模型看下一轮观察,必要时带着 move_cursor 重来(词表 delivered 标签即此指引)。
+        let wantPhysical = nonEmpty(call.string("move_cursor")) == "true"
+        let expectedEvents = 1 + Int64(max(1, count)) * 2  // move + 每击 down/up(竞争检测扣除自报数)
+        let inputBefore = PhysicalInput.counter()
+        if !wantPhysical, let pid = await frontmostPID(),
+           await poster.targetedClick(pid: pid, x: point.x, y: point.y, button: button, clickCount: count) {
+            return Self.notingPhysicalInput(
+                ToolResult(effect: .delivered,
+                           detail: "已\(count == 2 ? "双击" : "点击") \(target)(定向投递未动鼠标;网页/画布类若无效,改传 move_cursor)"),
+                since: inputBefore, expectedEvents: expectedEvents)
+        }
         let ok = await poster.click(x: point.x, y: point.y, button: button, clickCount: count)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected
-        return ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)")
-                  : ToolResult(effect: .rejected, detail: "点击失败")
+        let result = ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)")
+                        : ToolResult(effect: .rejected, detail: "点击失败")
+        return Self.notingPhysicalInput(result, since: inputBefore, expectedEvents: expectedEvents)
     }
+
+    /// 动作期间检测到真人鼠标输入(计数增量减去自报事件数)→ 追加警示;
+    /// 只诚实回报,不中断序列(票 A-3:竞争检测)。
+    static func notingPhysicalInput(_ result: ToolResult, since inputBefore: Int64, expectedEvents: Int64) -> ToolResult {
+        guard PhysicalInput.counter() - inputBefore - expectedEvents > 0 else { return result }
+        return ToolResult(ok: result.ok,
+                          detail: result.detail + "(注意:执行期间检测到你的鼠标活动,结果可能受影响)",
+                          image: result.image, effect: result.effect)
+    }
+
+    /// 前台他应用 pid(定向投递目标;前台是 Vela 自身 → nil)。
+    /// NSWorkspace 直读:Vela 是带 runloop 的 app,不踩 daemon 冻结坑(cua #5045)。
+    static let frontmostForeignPID: @Sendable () async -> pid_t? = {
+        let own = ProcessInfo.processInfo.processIdentifier
+        return await MainActor.run {
+            NSWorkspace.shared.frontmostApplication
+                .flatMap { $0.processIdentifier != own ? $0.processIdentifier : nil }
+        }
+    }
+}
+
+/// 用户物理输入竞争检测(票 A-3,Peekaboo 同思路):比对动作前后 HID 状态的
+/// 鼠标事件计数,减去我们自己投递的事件数——余量为正 = 执行期间有真人鼠标输入。
+/// 计数器可注入(单测;Swift 6 下全局可变状态装进 let 锁盒)。
+enum PhysicalInput {
+    /// 真实现:mouseMoved + 左/右 mouseDown 计数之和(与用户物理输入同源的状态)
+    static let liveCounter: @Sendable () -> Int64 = {
+        [.mouseMoved, .leftMouseDown, .rightMouseDown].reduce(Int64(0)) {
+            $0 + Int64(CGEventSource.counterForEventType(.hidSystemState, eventType: $1))
+        }
+    }
+
+    private static let box = LockedBox<@Sendable () -> Int64>(liveCounter)
+
+    /// 当前计数器(默认 liveCounter;测试可替换)
+    static var counter: @Sendable () -> Int64 { box.get }
+    static func setCounter(_ body: @escaping @Sendable () -> Int64) { box.set(body) }
+}
+
+/// Swift 6 并发安全的可变盒。
+final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ value: T) { self.value = value }
+    var get: T { lock.withLock { value } }
+    func set(_ newValue: T) { lock.withLock { value = newValue } }
 }
 
 /// scroll:竖向滚动;传 ref 或 x/y 时先把鼠标移过去(滚的是鼠标下的区域)。
