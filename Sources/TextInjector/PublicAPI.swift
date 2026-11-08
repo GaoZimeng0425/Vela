@@ -5,6 +5,8 @@ import AgentCore
 /// 配方)→ 逐字符(0xCC),axHostile 跳过 AX、安全字段上报 skippedSecureField。
 public enum InjectionOutcome: Sendable, Equatable {
     case injectedAX
+    /// AX 直写成功但读回值读不到(信任成功,未验证;票 A-2 拆档)
+    case injectedAXUnverified
     case injectedPaste
     case injectedKeystroke
     case skippedSecureField
@@ -13,18 +15,18 @@ public enum InjectionOutcome: Sendable, Equatable {
 
 extension InjectionOutcome {
     /// 统一效果词表映射(票 A-1)。failed 按投递阶段:
-    /// 预检类失败(没目标/无权限/超长)未投递 → rejected;
-    /// 通道全败可能已部分上屏 → uncertain(禁盲重试,A-2 再细化)。
+    /// 预检类失败(没目标/无权限/超长/没激活到前台)未投递 → rejected;
+    /// 通道全败可能已部分上屏 → uncertain(禁盲重试)。
     public var actionEffect: ActionEffect {
         switch self {
-        case .injectedAX: return .confirmed  // AX 直写带读回校验,假成功已降级;
-                                              // 「读不到值」的子集是信任成功(未验证),枚举不分档,A-2 可细化
+        case .injectedAX: return .confirmed  // AX 直写带读回校验,假成功已降级
+        case .injectedAXUnverified: return .delivered  // 写 ack 但读不回值,信任成功
         case .injectedPaste, .injectedKeystroke: return .delivered
         case .skippedSecureField: return .rejected
         case .failed(let reason):
             switch reason {
-            case "no_target", "input_access_denied":
-                return .rejected
+            case "no_target", "input_access_denied", "not_frontmost_after_300ms":
+                return .rejected  // 激活失败在写剪贴板/发 ⌘V 之前返回,确定未投递
             case let r where r.hasPrefix("text_too_long"):
                 return .rejected
             default:

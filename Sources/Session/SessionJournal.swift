@@ -218,7 +218,8 @@ public actor SessionTape {
                               image: saveImage(obs.imageJPEG!, name: "obs-\(seq).jpg"),
                               model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
         case .toolResult(let callID, let name, let result) where result.image != nil:
-            return ItemRecord(item: .toolResult(callID: callID, name: name, result: ToolResult(ok: result.ok, detail: result.detail)),
+            // 票 A-2:重建时带上 effect,快照分档不丢(截图字节照旧剥离到文件)
+            return ItemRecord(item: .toolResult(callID: callID, name: name, result: ToolResult(ok: result.ok, detail: result.detail, effect: result.effect)),
                               image: saveImage(result.image!, name: "tool-\(seq).jpg"),
                               model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
         default:

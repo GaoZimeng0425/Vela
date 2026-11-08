@@ -132,6 +132,8 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
             if await axChannel.replace(text, plan: plan) {
                 cap.injectedUTF16Count = text.utf16.count
                 storeBookkeeping(cap)
+                // replace 的读回在 Channels 里「读不到值 ?? true」信任成功(未拆验证档,
+                // 与 inject 路径不对称;评审 A-2 P2-1 留档,只被听写终稿消费,不进模型)
                 return .injectedAX
             }
         }
@@ -161,7 +163,7 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
     public func injectLive(_ text: String) async -> Bool {
         guard text.count <= maxTextLength, var cap = copyCaptured(),
               let box = liveBox(cap) else { return false }
-        guard await AXChannel(box: box).inject(text) == .injectedAX else { return false }
+        guard await AXChannel(box: box).inject(text)?.isAXLanded == true else { return false }
         cap.injectedUTF16Count += text.utf16.count
         storeBookkeeping(cap)
         return true
@@ -175,7 +177,7 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
                                            selectedText: box.element.selectedText())
         let landed: Bool
         if plan == .insertOnly {
-            landed = await AXChannel(box: box).inject(text) == .injectedAX
+            landed = await AXChannel(box: box).inject(text)?.isAXLanded ?? false
         } else {
             landed = await AXChannel(box: box).replace(text, plan: plan)
         }
@@ -224,8 +226,13 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
 
     private static func isInjected(_ outcome: InjectionOutcome) -> Bool {
         switch outcome {
-        case .injectedAX, .injectedPaste, .injectedKeystroke: return true
+        case .injectedAX, .injectedAXUnverified, .injectedPaste, .injectedKeystroke: return true
         case .skippedSecureField, .failed: return false
         }
     }
+}
+
+extension InjectionOutcome {
+    /// AX 通道落地(验证与否都算:live 上屏信任写成功,与拆档前行为一致)
+    var isAXLanded: Bool { self == .injectedAX || self == .injectedAXUnverified }
 }
