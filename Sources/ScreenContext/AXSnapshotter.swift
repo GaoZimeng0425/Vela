@@ -1,3 +1,4 @@
+import AgentCore
 import AppKit
 @preconcurrency import ApplicationServices
 import Foundation
@@ -10,6 +11,18 @@ public enum PressOutcome: Sendable, Equatable {
     case pressed
     case unsupported
     case uncertain
+}
+
+extension PressOutcome {
+    /// 统一效果词表映射(票 A-1):AX API 无回执 → delivered;
+    /// 可能已入队 → uncertain(禁盲重试);不支持 → rejected(可换法)。
+    public var actionEffect: ActionEffect {
+        switch self {
+        case .pressed: return .delivered
+        case .uncertain: return .uncertain
+        case .unsupported: return .rejected
+        }
+    }
 }
 
 /// 快照里一个元素的活句柄(AXUIElement 不外泄;值语义描述 + 动作)。

@@ -1,0 +1,153 @@
+import Foundation
+import Testing
+import AgentCore
+import ProcessRunner
+import ScreenContext
+import ShortcutsBridge
+@testable import Tools
+
+/// 动作工具的效果分档接线(票 A-1):只断言 ToolResult.effect;
+/// ok 与 detail 的行为由既有测试钉住,这里不重复。
+@Suite("动作效果接线")
+struct ActionEffectToolTests {
+    // MARK: - 假件
+
+    final class StubCatalog: AppCataloging, @unchecked Sendable {
+        var running: [RunningApp] = []
+        var quitResult: QuitOutcome = .quit
+        func installedApps() async -> [InstalledApp] { [] }
+        func runningApps() async -> [RunningApp] { running }
+        func quit(_ app: RunningApp) async -> QuitOutcome { quitResult }
+    }
+
+    struct StubPoster: EventSynthesizing {
+        var canPost = true
+        var chordOK = true
+        var canPostEvents: Bool { canPost }
+        func pressKeyChord(_ key: String) async -> Bool { chordOK }
+        func click(x: Double, y: Double, button: String, clickCount: Int) async -> Bool { true }
+        func moveMouse(x: Double, y: Double) async -> Bool { true }
+        func scroll(dyLines: Double) async -> Bool { true }
+    }
+
+    final class StubRunner: ScriptRunning, @unchecked Sendable {
+        var result = ScriptResult(exitCode: 0, output: "")
+        var error: (any Error)?
+        func run(command: String, timeout: Duration) async throws -> ScriptResult {
+            if let error { throw error }
+            return result
+        }
+    }
+
+    private static func app(_ name: String) -> RunningApp {
+        RunningApp(pid: 1, name: name, aliases: [name.lowercased()], isActive: false)
+    }
+
+    // MARK: - quit_app
+
+    @Test("quit_app:quit=confirmed(轮询核实)pending=delivered notSent=rejected")
+    func quitEffects() async {
+        for (outcome, effect) in [(QuitOutcome.quit, ActionEffect.confirmed), (.pending, .delivered), (.notSent, .rejected)] {
+            let catalog = StubCatalog()
+            catalog.running = [Self.app("备忘录")]
+            catalog.quitResult = outcome
+            let result = await QuitAppTool(catalog: catalog).execute(
+                ToolCall(name: "quit_app", args: ["name": "备忘录"]))
+            #expect(result.effect == effect, "\(outcome) 应映射 \(effect),实际 \(String(describing: result.effect))")
+        }
+    }
+
+    // MARK: - press_key / type_text(键盘兜底)
+
+    @Test("press_key 与键盘兜底打字:CGEvent 无回执 → delivered")
+    func syntheticPathsDelivered() async {
+        let poster = StubPoster()
+        let key = await PressKeyTool(poster: poster).execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        #expect(key.effect == .delivered)
+
+        let typing = await RealKeyboardTyping(poster: poster).type("你好")
+        #expect(typing.effect == .delivered)
+    }
+
+    final class StubShortcutRunner: ShortcutsRunning, @unchecked Sendable {
+        var output = ""
+        var error: (any Error)?
+        func listNames() async throws -> [String] { [] }
+        func run(name: String, input: String?) async throws -> String {
+            if let error { throw error }
+            return output
+        }
+    }
+
+    @Test("run_shortcut:跑完=confirmed;超时/运行失败=uncertain(已投递可能部分执行,禁盲重试);打断=uncertain")
+    func runShortcutEffects() async {
+        let runner = StubShortcutRunner()
+        let tool = RunShortcutTool(runner: runner)
+        let call = ToolCall(name: "run_shortcut", args: ["name": "整理桌面"])
+
+        runner.error = nil
+        #expect(await tool.execute(call).effect == .confirmed)
+
+        runner.error = ShortcutsError.timedOut(name: "整理桌面")
+        #expect(await tool.execute(call).effect == .uncertain)
+
+        // runFailed 混装「启动失败」与「退出码非 0」:保守 uncertain(评审 P1-1)
+        runner.error = ShortcutsError.runFailed(name: "整理桌面", reason: "exit 1")
+        #expect(await tool.execute(call).effect == .uncertain)
+
+        runner.error = CancellationError()
+        #expect(await tool.execute(call).effect == .uncertain)
+    }
+
+    // MARK: - run_script
+
+    @Test("run_script:跑完=confirmed(退出码即证据);超时/打断=uncertain;启动失败=rejected")
+    func runScriptEffects() async {
+        let runner = StubRunner()
+        let tool = RunScriptTool(runner: runner)
+        let call = ToolCall(name: "run_script", args: ["command": "ls"])
+
+        runner.error = nil
+        #expect(await tool.execute(call).effect == .confirmed)
+
+        runner.error = ProcessRunError.timedOut
+        #expect(await tool.execute(call).effect == .uncertain)
+
+        runner.error = CancellationError()
+        #expect(await tool.execute(call).effect == .uncertain)
+
+        runner.error = ProcessRunError.launchFailed("no shell")
+        #expect(await tool.execute(call).effect == .rejected)
+    }
+
+    // MARK: - click 语义通道(P2-5:最微妙的 ok=true+uncertain 组合补断言)
+
+    struct StubHandle: UIElementHandle {
+        var pressOutcome: PressOutcome
+        var summary: String { "button「测试」" }
+        var isTextInput: Bool { false }
+        func currentFrame() -> CGRect? { CGRect(x: 10, y: 10, width: 20, height: 20) }
+        func press() -> PressOutcome { pressOutcome }
+        func focus() -> Bool { false }
+    }
+
+    struct StubElements: ElementResolving {
+        var handle: StubHandle?
+        func element(for ref: String) -> (any UIElementHandle)? { handle }
+    }
+
+    @Test("click ref 语义通道:pressed→delivered;uncertain→uncertain 且 ok=true(照旧报成功防误重试)")
+    func clickSemanticEffects() async {
+        let poster = StubPoster()
+        let call = ToolCall(name: "click", args: ["ref": "e1"])
+
+        var elements = StubElements()
+        elements.handle = StubHandle(pressOutcome: .pressed)
+        let pressed = await ClickTool(poster: poster, elements: elements).execute(call)
+        #expect(pressed.effect == .delivered && pressed.ok)
+
+        elements.handle = StubHandle(pressOutcome: .uncertain)
+        let uncertain = await ClickTool(poster: poster, elements: elements).execute(call)
+        #expect(uncertain.effect == .uncertain && uncertain.ok)
+    }
+}

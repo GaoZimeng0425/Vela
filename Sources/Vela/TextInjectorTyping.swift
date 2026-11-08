@@ -13,11 +13,12 @@ struct TextInjectorTyping: TextTyping {
         let outcome = await injector.inject(text)
         switch outcome {
         case .injectedAX, .injectedPaste, .injectedKeystroke:
-            return .success("已输入 \(text.count) 字")
+            return ToolResult(effect: outcome.actionEffect, detail: "已输入 \(text.count) 字")
         case .skippedSecureField:
-            return .failure("目标看起来是密码框,拒绝输入")
+            return ToolResult(effect: .rejected, detail: "目标看起来是密码框,拒绝输入")
         case .failed(let reason):
-            return .failure("打字失败:\(reason)")
+            // 通道全败可能已部分上屏 → uncertain;照旧报失败(既有行为,A-1 不改)
+            return ToolResult(ok: false, detail: "打字失败:\(reason)", effect: outcome.actionEffect)
         }
     }
 }

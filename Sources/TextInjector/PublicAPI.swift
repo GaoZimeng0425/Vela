@@ -1,3 +1,5 @@
+import AgentCore
+
 /// TextInjector — 文本注入器。spec §4.5;ADR-0007。
 /// 真实现 = `TextInjector`(I5):三级回落 AX 直写(前后校验)→ ⌘V(hidSystemState
 /// 配方)→ 逐字符(0xCC),axHostile 跳过 AX、安全字段上报 skippedSecureField。
@@ -7,6 +9,29 @@ public enum InjectionOutcome: Sendable, Equatable {
     case injectedKeystroke
     case skippedSecureField
     case failed(reason: String)
+}
+
+extension InjectionOutcome {
+    /// 统一效果词表映射(票 A-1)。failed 按投递阶段:
+    /// 预检类失败(没目标/无权限/超长)未投递 → rejected;
+    /// 通道全败可能已部分上屏 → uncertain(禁盲重试,A-2 再细化)。
+    public var actionEffect: ActionEffect {
+        switch self {
+        case .injectedAX: return .confirmed  // AX 直写带读回校验,假成功已降级;
+                                              // 「读不到值」的子集是信任成功(未验证),枚举不分档,A-2 可细化
+        case .injectedPaste, .injectedKeystroke: return .delivered
+        case .skippedSecureField: return .rejected
+        case .failed(let reason):
+            switch reason {
+            case "no_target", "input_access_denied":
+                return .rejected
+            case let r where r.hasPrefix("text_too_long"):
+                return .rejected
+            default:
+                return .uncertain
+            }
+        }
+    }
 }
 
 public protocol TextInjecting: Sendable {

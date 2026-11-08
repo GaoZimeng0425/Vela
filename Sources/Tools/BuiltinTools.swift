@@ -21,7 +21,8 @@ public struct OpenAppTool: AgentTool {
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
         let launched = await Self.open(name)
-        return launched ? .success("已打开 \(name)") : .failure("找不到应用「\(name)」")
+        // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered
+        return launched ? ToolResult(effect: .delivered, detail: "已打开 \(name)") : .failure("找不到应用「\(name)」")
     }
 
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
@@ -182,7 +183,8 @@ public struct PressKeyTool: AgentTool {
         }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
         let ok = await poster.pressKeyChord(key)
-        return ok ? .success("已按 \(key)") : .failure("按键发送失败:\(key)")
+        // CGEvent 无回执(A-2 再诚实化)→ delivered
+        return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)") : .failure("按键发送失败:\(key)")
     }
 }
 
@@ -219,14 +221,14 @@ public struct ClickTool: AgentTool {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
             // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏)
             if button == "left", count == 1 {
-                if handle.isTextInput, handle.focus() { return .success("已聚焦 \(ref) \(handle.summary)") }
+                if handle.isTextInput, handle.focus() { return ToolResult(effect: .confirmed, detail: "已聚焦 \(ref) \(handle.summary)") }
                 if !handle.isTextInput {
                     switch handle.press() {
                     case .pressed:
-                        return .success("已点击 \(ref) \(handle.summary)")
+                        return ToolResult(effect: .delivered, detail: "已点击 \(ref) \(handle.summary)")
                     case .uncertain:
                         // 绝不补坐标点击:动作可能已入队,补一次就是双击
-                        return .success("已触发 \(ref) \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+                        return ToolResult(effect: .uncertain, detail: "已触发 \(ref) \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
                     case .unsupported:
                         break  // 落到坐标点击
                     }
@@ -243,9 +245,9 @@ public struct ClickTool: AgentTool {
             if button == "left", count == 1, let handle = elements.element(at: point), !handle.isTextInput {
                 switch handle.press() {
                 case .pressed:
-                    return .success("已点击 \(target) 处的 \(handle.summary)")
+                    return ToolResult(effect: .delivered, detail: "已点击 \(target) 处的 \(handle.summary)")
                 case .uncertain:
-                    return .success("已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+                    return ToolResult(effect: .uncertain, detail: "已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
                 case .unsupported:
                     break  // 照原坐标点
                 }
@@ -255,7 +257,8 @@ public struct ClickTool: AgentTool {
         }
         guard poster.canPostEvents else { return .failure("没有设备控制权限") }
         let ok = await poster.click(x: point.x, y: point.y, button: button, clickCount: count)
-        return ok ? .success("已\(count == 2 ? "双击" : "点击") \(target)") : .failure("点击失败")
+        // CGEvent 无回执(A-2 再诚实化)→ delivered
+        return ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)") : .failure("点击失败")
     }
 }
 
@@ -296,7 +299,8 @@ public struct ScrollTool: AgentTool {
             try? await Task.sleep(for: .milliseconds(40))
         }
         let ok = await poster.scroll(dyLines: dy)
-        return ok ? .success("已滚动 \(Int(dy)) 行") : .failure("滚动失败")
+        // CGEvent 无回执(A-2 再诚实化)→ delivered
+        return ok ? ToolResult(effect: .delivered, detail: "已滚动 \(Int(dy)) 行") : .failure("滚动失败")
     }
 }
 

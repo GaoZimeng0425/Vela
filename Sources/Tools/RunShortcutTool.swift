@@ -28,13 +28,18 @@ public struct RunShortcutTool: AgentTool {
         do {
             let output = try await runner.run(name: shortcut, input: input)
             let brief = output.isEmpty ? "" : ":\(String(output.prefix(80)))"
-            return .success("已运行「\(shortcut)」\(brief)")
+            // 快捷指令跑完带回输出 → confirmed
+            return ToolResult(effect: .confirmed, detail: "已运行「\(shortcut)」\(brief)")
         } catch let error as ShortcutsError {
-            return .failure("「\(shortcut)」失败:\(error.description)")
+            // timedOut = 跑了一段被杀;runFailed 混装「启动失败」与「退出码非 0」
+            // (后者已投递执行过)→ 一律保守 uncertain,禁盲重试;照旧报失败。
+            // 与 run_script 的同类情形同映射(评审 P1-1)。
+            return ToolResult(ok: false, detail: "「\(shortcut)」失败:\(error.description)", effect: .uncertain)
         } catch is CancellationError {
-            return .failure("「\(shortcut)」已被打断,已终止")
+            // 打断前快捷指令在跑:效果未知 → uncertain(照旧报失败)
+            return ToolResult(ok: false, detail: "「\(shortcut)」已被打断,已终止", effect: .uncertain)
         } catch {
-            return .failure("「\(shortcut)」失败:\(error.localizedDescription)")
+            return ToolResult(effect: .rejected, detail: "「\(shortcut)」失败:\(error.localizedDescription)")
         }
     }
 }
