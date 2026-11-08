@@ -69,6 +69,11 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private let wallBudget: Duration
     private let reader: ClosureAXReader
     private let frontmost: @Sendable () -> FrontmostApp?
+    /// 票 B2:Chromium AX 开关设置器(测试注入点)。默认设 Manual + Enhanced 两个属性,
+    /// 任一 set 成功 = 该 app 认了开关(原生 app 拒绝这两个属性,零副作用)。
+    private let chromiumPrimer: @Sendable (AXUIElement) -> Bool
+    /// 票 B2:物化等待预算(测试可调小)
+    private let chromiumSettleBudget: Duration
 
     /// 单节点读取(测试注入点:护栏生效时应零调用)
     typealias NodeRead = (AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement])
@@ -77,19 +82,29 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         builder: SnapshotBuilder = SnapshotBuilder(),
         wallBudget: Duration = .milliseconds(600),
         frontmost: (@Sendable () -> FrontmostApp?)? = nil,
-        reader: ((AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement]))? = nil
+        reader: ((AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement]))? = nil,
+        chromiumPrimer: (@Sendable (AXUIElement) -> Bool)? = nil,
+        chromiumSettleBudget: Duration = .seconds(2)
     ) {
         self.builder = builder
         self.wallBudget = wallBudget
         self.reader = ClosureAXReader(body: reader ?? LiveAXReader().read)
         self.frontmost = frontmost ?? FrontmostApp.liveSource
+        self.chromiumPrimer = chromiumPrimer ?? { element in
+            // ocu 两个属性都设:部分 Chromium 版本只认 AXEnhancedUserInterface
+            let manual = AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            let enhanced = AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            return manual == .success || enhanced == .success
+        }
+        self.chromiumSettleBudget = chromiumSettleBudget
         // 全局 AX 消息超时:卡死的 app 最多拖 1s(默认 6s)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
 
     /// 采前台应用焦点窗口的快照;读不到窗口时返回只有应用名的空快照。
     /// 前台是 Vela 自身或无前台:空快照、清 ref 表,绝不向自身进程发 AX(工单 22)。
-    public func capture() -> AXSnapshot {
+    /// async(票 B2):首遇 Chromium 系 app 设完 AX 开关后树要异步物化,空树时轮询重采 ≤2s。
+    public func capture() async -> AXSnapshot {
         guard let app = frontmost() else {
             replaceTable([:])
             return AXSnapshot(appName: "(未知)", elements: pinnedElements(excluding: []))
@@ -100,7 +115,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         }
         let pid = app.pid
         let appElement = AXUIElementCreateApplication(pid)
-        primeChromiumIfNeeded(appElement, pid: pid)
+        let needsSettle = primeChromiumIfNeeded(appElement, pid: pid)
 
         let appName = app.localizedName ?? "(未知)"
         let bundleID = app.bundleID ?? ""
@@ -109,14 +124,52 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             return AXSnapshot(appName: appName, bundleID: bundleID, elements: pinnedElements(excluding: []))
         }
 
-        let deadline = ContinuousClock.now.advanced(by: wallBudget)
+        var result = buildAndSwap(window, pid: pid)
+        // 票 B2(T2.5 两阶段物化):set 成功 ≠ 树就绪,Chromium 的 AX 树是异步长出的,
+        // 首轮常是空树。刚 prime 过且空 → 轮询重采(ocu 30×0.1s / agent-desktop 2s / cua 4s,取 2s)。
+        let settleDeadline = ContinuousClock.now.advanced(by: chromiumSettleBudget)
+        if Self.needsMaterializeSettle(
+            primerSucceeded: needsSettle,
+            hasElements: !result.elements.isEmpty, hasTexts: !result.texts.isEmpty) {
+            await Self.settleLoop(
+                budget: chromiumSettleBudget,
+                isEmpty: { result.elements.isEmpty && result.texts.isEmpty },
+                rebuild: { [self] in
+                    // 重建墙钟 = min(常规预算, settle 剩余):不然 20 次 × 600ms 的构造性
+                    // 最坏要 12s(评审 P2-4)
+                    let remaining = ContinuousClock.now.duration(to: settleDeadline)
+                    result = buildAndSwap(window, pid: pid, wall: min(wallBudget, max(remaining, .zero)))
+                })
+        }
+
+        return AXSnapshot(
+            appName: appName, bundleID: bundleID,
+            windowTitle: Self.copyString(window, kAXTitleAttribute),
+            elements: result.elements + pinnedElements(excluding: Set(result.elements.map(\.ref))),
+            texts: result.texts,
+            selectedText: Self.selectedText(appElement), truncated: result.truncated)
+    }
+
+    /// 票 B2:物化等待触发条件(纯谓词,组合单测):刚 prime 且 Chromium 认了开关 + 树全空。
+    /// 原生 app 两个 set 都被拒 → false,不等待。
+    static func needsMaterializeSettle(primerSucceeded: Bool, hasElements: Bool, hasTexts: Bool) -> Bool {
+        primerSucceeded && !hasElements && !hasTexts
+    }
+
+    /// 一次整窗构建 + 换 ref 表(首采与 B2 settle 轮询共用;wall = 本次墙钟覆盖,settle 用)。
+    private func buildAndSwap(_ window: AXUIElement, pid: pid_t, wall: Duration? = nil) -> SnapshotBuilder.Result<AXUIElement> {
+        let deadline = ContinuousClock.now.advanced(by: wall ?? wallBudget)
         // 编号按元素身份跨快照稳定(CFEqual);capture 由会话串行调用,这里持锁只为与工具读表互斥
         let result = lock.withLock {
             defer { self.refs.commit() }
             return builder.build(
                 root: window, reader: reader,
                 shouldStop: { ContinuousClock.now > deadline },
-                ref: { self.refs.ref(for: $0) })
+                ref: { self.refs.ref(for: $0) },
+                // 票 B1 环检测:同一元素会以不同 CF 包装对象从不同父节点回来,身份必须与
+                // CFEqual 同源 → CFHash 当集合键(等价于 agent-desktop 的指针集合);
+                // CFHashCode 是 64 位无符号,bitPattern 转换防高位陷阱(评审 P1-1)
+                identity: { Int(bitPattern: CFHash($0)) })
         }
         replaceTable(result.handles.reduce(into: [:]) { table, entry in
             let element = result.elements.first { $0.ref == entry.key }
@@ -125,13 +178,20 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
                 summary: element.map { "\(AXSnapshot.Element.shortRole($0.role))「\($0.label)」" } ?? entry.key,
                 isTextInput: element?.isTextInput ?? false)
         })
+        return result
+    }
 
-        return AXSnapshot(
-            appName: appName, bundleID: bundleID,
-            windowTitle: Self.copyString(window, kAXTitleAttribute),
-            elements: result.elements + pinnedElements(excluding: Set(result.elements.map(\.ref))),
-            texts: result.texts,
-            selectedText: Self.selectedText(appElement), truncated: result.truncated)
+    /// 票 B2:物化等待——还空就睡 100ms 重建,拿到内容或预算耗尽为止;任务取消立即退出。
+    static func settleLoop(
+        budget: Duration, poll: Duration = .milliseconds(100),
+        isEmpty: () -> Bool, rebuild: () -> Void
+    ) async {
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        while ContinuousClock.now < deadline, isEmpty() {
+            try? await Task.sleep(for: poll)
+            if Task.isCancelled { return }
+            rebuild()
+        }
     }
 
     public func element(for ref: String) -> (any UIElementHandle)? {
@@ -247,12 +307,19 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         }
     }
 
-    /// Electron/Chromium 默认不暴露完整 AX 树;设 AXManualAccessibility 后才吐(每进程一次,
-    /// 首轮可能还没生效,下一轮就有)。原生 app 不认这个属性,设了无副作用。
-    private func primeChromiumIfNeeded(_ appElement: AXUIElement, pid: pid_t) {
+    /// Electron/Chromium 默认不暴露完整 AX 树,设开关后才吐(每进程一次)。
+    /// 返回是否需要物化等待:首次设开关**且 app 认了**(任一属性 set 成功——
+    /// 原生 app 拒绝这两个属性,自然不会触发等待)。
+    private func primeChromiumIfNeeded(_ appElement: AXUIElement, pid: pid_t) -> Bool {
         let isNew = lock.withLock { primedPIDs.insert(pid).inserted }
-        guard isNew else { return }
-        AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard isNew else { return false }
+        let accepted = chromiumPrimer(appElement)
+        if !accepted {
+            // set 没被认可能只是 app 启动忙(cannotComplete):回滚记账,下次 capture 重试,
+            // 别把该 pid 整个会话判死(评审 P2-3)。原生 app 每次多两个被拒的 set,IPC 级代价
+            lock.withLock { _ = primedPIDs.remove(pid) }
+        }
+        return accepted
     }
 
     private static func selectedText(_ appElement: AXUIElement) -> String {
@@ -340,11 +407,16 @@ struct ClosureAXReader: AXTreeReading {
 
 /// 批量读属性(每节点一次 IPC:AXUIElementCopyMultipleAttributeValues)。
 struct LiveAXReader: AXTreeReading {
-    private static let attributes: [String] = [
+    /// internal:单测锁定顺序(read() 的下标提取与这份顺序严格耦合,评审 P2-5)
+    static let attributes: [String] = [
         kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
         kAXPlaceholderValueAttribute, kAXPositionAttribute, kAXSizeAttribute,
         kAXEnabledAttribute, kAXFocusedAttribute, kAXChildrenAttribute,
         kAXSubroleAttribute,  // 票 E4:密码框识别(网页密码框常是 AXTextField + secure subrole)
+        kAXSelectedAttribute,        // 票 B3:菜单栏折叠判定
+        kAXVisibleChildrenAttribute, // 票 B4:子节点回退链(大列表只吐可见行)
+        kAXRowsAttribute,            // 票 B4:Outline/Table 的行常挂这里而不是 AXChildren
+        kAXContentsAttribute,        // 票 B4:滚动区内容
     ]
     /// 只对这些「可能可点」的容器角色额外查 action(每查一次多一次 IPC)
     private static let pressProbeRoles: Set<String> = ["AXGroup", "AXImage", "AXCell", "AXRow", "AXStaticText"]
@@ -377,10 +449,51 @@ struct LiveAXReader: AXTreeReading {
             info.pressable = AXUIElementCopyActionNames(node, &names) == .success
                 && ((names as? [String])?.contains(kAXPressAction as String) ?? false)
         }
-        let children = (values[9] as? [AnyObject])?.compactMap { child -> AXUIElement? in
-            CFGetTypeID(child) == AXUIElementGetTypeID() ? (child as! AXUIElement) : nil
-        } ?? []
+        // 票 B3:未选中的菜单栏项在此截断——展开的菜单一项能吃掉九成节点预算(cua tree.rs 同款);
+        // 选中(菜单已点开)才展开,点菜单栏项天然两段式
+        let children: [AXUIElement]
+        if Self.truncatesChildren(role: role, selected: bool(11, default: false)) {
+            children = []
+        } else {
+            children = Self.mergedChildren(
+                children: values[9], visibleChildren: values[12], rows: values[13], contents: values[14]
+            ).compactMap { child -> AXUIElement? in
+                CFGetTypeID(child) == AXUIElementGetTypeID() ? (child as! AXUIElement) : nil
+            }
+        }
         return (info, children)
+    }
+
+    /// 票 B3:菜单栏折叠判定(纯函数,单测覆盖)。
+    static func truncatesChildren(role: String, selected: Bool) -> Bool {
+        role == "AXMenuBarItem" && !selected
+    }
+
+    /// 票 B4:子节点回退链(ocu AccessibilitySnapshot 同款,纯函数,单测覆盖)。
+    /// AXVisibleChildren 优先且非空才用(大列表只吐可见行,天然省预算);
+    /// AXChildren 明确是**空数组** = 确无子,直接返回空——不得再接 AXContents
+    /// (agent-desktop:空 ≠ 缺,别把别人的子接上);其余按 AXChildren → AXRows → AXContents
+    /// 依序合并、CFEqual 去重(表格行常同时挂在 Children 与 Rows 两处)。
+    /// 批量读里缺失的属性以 AXValue(axError) 哨兵返回,`as? [AnyObject]` 自然为 nil =「缺」。
+    static func mergedChildren(
+        children: AnyObject?, visibleChildren: AnyObject?, rows: AnyObject?, contents: AnyObject?
+    ) -> [AnyObject] {
+        func elementArray(_ value: AnyObject?) -> [AnyObject]? { value as? [AnyObject] }
+        if let visible = elementArray(visibleChildren), !visible.isEmpty { return visible }
+        if let kids = elementArray(children), kids.isEmpty { return [] }
+        // CFHash 分桶 + 桶内 CFEqual 确认(CF 契约:相等 ⇒ 哈希相等,去重语义与线性扫描
+        // 完全一致)但 O(n)——大表格几千子时线性版是不可中断的 O(n²),会拖死整树采(评审 P0-1)
+        var buckets: [Int: [AnyObject]] = [:]
+        var merged: [AnyObject] = []
+        for group in [elementArray(children), elementArray(rows), elementArray(contents)].compactMap({ $0 }) {
+            for item in group {
+                let hash = Int(bitPattern: CFHash(item))
+                if buckets[hash]?.contains(where: { CFEqual($0, item) }) == true { continue }
+                buckets[hash, default: []].append(item)
+                merged.append(item)
+            }
+        }
+        return merged
     }
 
     /// 票 E4:密码框判定——role 或 subrole 任一是 AXSecureTextField 即算

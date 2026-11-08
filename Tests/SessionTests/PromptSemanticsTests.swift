@@ -1,0 +1,16 @@
+import Testing
+@testable import Session
+
+/// 票 B7:提示词必须与实现同真。ref 编号是跨快照稳定、绝不复用(AXSnapshot.RefAllocator),
+/// 提示词曾谎称「编号每轮重排」——诱导模型每轮重找元素、不敢跨轮复用 ref,
+/// 白白丢掉稳定编号这个比 cua snapshot_id 还强的设计优势。
+@Suite("提示词语义与实现一致")
+struct PromptSemanticsTests {
+    @Test("ref 稳定语义:不再宣称每轮重排,教模型跨轮复用、元素消失会报错")
+    @MainActor
+    func refStabilityTruth() {
+        #expect(!AgentFlow.systemPrompt.contains("编号每轮重排"))
+        #expect(AgentFlow.systemPrompt.contains("编号跨轮稳定"))
+        #expect(AgentFlow.systemPrompt.contains("报错"))
+    }
+}

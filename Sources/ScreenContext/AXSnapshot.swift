@@ -36,7 +36,8 @@ public struct AXNodeInfo: Sendable, Equatable {
 }
 
 /// 前台窗口的语义快照:可交互元素(带 ref)+ 窗口文字 + 焦点/选区。
-/// ref 只在本次快照内有效;下一次快照会重新编号(屏幕已变)。
+/// ref 跨快照稳定且绝不复用(RefAllocator):元素还在就沿用原号,可跨轮引用;
+/// 元素消失后按旧号操作会明确报错(票 B7:提示词同语义,不再宣称每轮重排)。
 public struct AXSnapshot: Sendable, Equatable {
     public struct Element: Sendable, Equatable {
         public let ref: String
@@ -46,8 +47,11 @@ public struct AXSnapshot: Sendable, Equatable {
         public let frame: CGRect
         public let focused: Bool
         public let isTextInput: Bool
+        /// 票 B6:支持 AXPress 且角色本身看不出可点(网页可点 div=AXGroup 之类)——渲染进 [eN] 表,
+        /// 模型一眼知道能不能点(cua treeMarkdown 的 [actions=[press]] 同款广告)。
+        public let pressable: Bool
 
-        public init(ref: String, role: String, label: String, value: String, frame: CGRect, focused: Bool, isTextInput: Bool) {
+        public init(ref: String, role: String, label: String, value: String, frame: CGRect, focused: Bool, isTextInput: Bool, pressable: Bool = false) {
             self.ref = ref
             self.role = role
             self.label = label
@@ -55,6 +59,7 @@ public struct AXSnapshot: Sendable, Equatable {
             self.frame = frame
             self.focused = focused
             self.isTextInput = isTextInput
+            self.pressable = pressable
         }
 
         public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
@@ -155,7 +160,8 @@ public protocol AXTreeReading {
     func read(_ node: Node) -> (info: AXNodeInfo, children: [Node])
 }
 
-/// 预算式 DFS:收可交互元素(编号)与静态文字,绝不让大窗口拖死(节点/元素/文字/墙钟四重预算)。
+/// 预算式 DFS:收可交互元素(编号)与静态文字,绝不让大窗口拖死
+/// (节点/元素/文字/墙钟/深度/单节点子数六重预算 + 环检测)。
 public struct SnapshotBuilder: Sendable {
     public struct Result<Node> {
         public let elements: [AXSnapshot.Element]
@@ -163,6 +169,8 @@ public struct SnapshotBuilder: Sendable {
         /// ref → 原始节点(真实现里是 AXUIElement,工具按 ref 操作它)
         public let handles: [String: Node]
         public let truncated: Bool
+        /// 票 B1:因身份重复被跳过的节点数(AX 树有环与 DAG 共享子树;agent-desktop traversal.rs 同款身份集合)
+        public let cyclesSkipped: Int
     }
 
     static let textInputRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
@@ -177,29 +185,59 @@ public struct SnapshotBuilder: Sendable {
     public var nodeBudget: Int
     public var elementBudget: Int
     public var textBudget: Int
+    /// 票 B5:最大深度(根 = 0);更深的节点不再读,标记 truncated(cua 默认 25,Peekaboo 12)。
+    /// 实际先到的往往是墙钟/节点预算,这道只拦病态深链。
+    public var maxDepth: Int
+    /// 票 B5:单节点子节点上限(agent-desktop 分页 128/页);超出取前缀,标记 truncated。
+    public var childCap: Int
 
-    public init(nodeBudget: Int = 1500, elementBudget: Int = 80, textBudget: Int = 3500) {
+    public init(
+        nodeBudget: Int = 1500, elementBudget: Int = 80, textBudget: Int = 3500,
+        maxDepth: Int = 25, childCap: Int = 128
+    ) {
         self.nodeBudget = nodeBudget
         self.elementBudget = elementBudget
         self.textBudget = textBudget
+        self.maxDepth = maxDepth
+        self.childCap = childCap
     }
 
     /// - Parameters:
     ///   - shouldStop: 墙钟预算(真实现传截止时间判断)
     ///   - ref: 给可交互元素分配编号(nil = 本次快照内顺序 e1…;真实现按元素身份保持稳定)
+    ///   - identity: 节点身份(票 B1 环检测;nil = 不检测——值类型假树无环)。
+    ///     同一元素可能以不同的 CF 包装对象从不同父节点出现,身份判定必须与 CFEqual 同源
+    ///     (真实现传 CFHash;agent-desktop 用指针集合,等价物)
     public func build<R: AXTreeReading>(
-        root: R.Node, reader: R, shouldStop: () -> Bool = { false }, ref: ((R.Node) -> String)? = nil
+        root: R.Node, reader: R, shouldStop: () -> Bool = { false },
+        ref: ((R.Node) -> String)? = nil, identity: ((R.Node) -> Int)? = nil
     ) -> Result<R.Node> {
         var elements: [AXSnapshot.Element] = []
         var handles: [String: R.Node] = [:]
         var texts: [String] = []
         var textSize = 0
         var visited = 0
+        var cyclesSkipped = 0
         var truncated = false
         var window: CGRect?
-        var stack: [R.Node] = [root]
+        var seen: Set<Int> = []
+        var stack: [(node: R.Node, depth: Int)] = [(root, 0)]
 
-        while let node = stack.popLast() {
+        while let (node, depth) = stack.popLast() {
+            // 票 B1:身份重复(环回边/共享子树)直接跳过——没有它,环会把预算耗在重复子树上,
+            // 大窗口的真内容被静默挤掉
+            if let id = identity?(node) {
+                if seen.contains(id) {
+                    cyclesSkipped += 1
+                    continue
+                }
+                seen.insert(id)
+            }
+            // 票 B5:病态深链在此截断
+            if depth > maxDepth {
+                truncated = true
+                continue
+            }
             guard visited < nodeBudget, !shouldStop() else {
                 truncated = true
                 break
@@ -236,11 +274,14 @@ public struct SnapshotBuilder: Sendable {
                 break
             }
             if !Self.leafRoles.contains(info.role) {
-                stack.append(contentsOf: children.reversed())  // 逆序压栈 = 正序访问
+                if children.count > childCap { truncated = true }  // 票 B5:超子上限,诚实标注
+                stack.append(contentsOf: children.prefix(childCap).reversed().map { ($0, depth + 1) })  // 逆序压栈 = 正序访问
             }
         }
         let labels = Set(elements.map(\.label))
-        return Result(elements: elements, texts: texts.filter { !labels.contains($0) }, handles: handles, truncated: truncated)
+        return Result(
+            elements: elements, texts: texts.filter { !labels.contains($0) }, handles: handles,
+            truncated: truncated, cyclesSkipped: cyclesSkipped)
     }
 
     /// 可交互且在窗口可视区内(滚出窗口的不占名额)。
@@ -260,7 +301,7 @@ public struct SnapshotBuilder: Sendable {
         guard !label.isEmpty || isTextInput else { return nil }
         return AXSnapshot.Element(
             ref: ref, role: info.role, label: label, value: isTextInput ? String(info.value.prefix(200)) : "",
-            frame: info.frame, focused: info.focused, isTextInput: isTextInput)
+            frame: info.frame, focused: info.focused, isTextInput: isTextInput, pressable: info.pressable)
     }
 
     static func text(from info: AXNodeInfo) -> String? {

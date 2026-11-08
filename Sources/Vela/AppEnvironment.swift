@@ -155,7 +155,7 @@ final class AppEnvironment: ObservableObject {
         self.chatFeed = chatFeed
         self.agent = AgentFlow(
             transcriber: transcriber, model: brainModel, tools: toolRegistry,
-            sensors: ScreenSensor(snapshot: { snapshotter.capture() }),  // 文本优先:观察不带图
+            sensors: ScreenSensor(snapshot: { await snapshotter.capture() }),  // 文本优先:观察不带图
             status: presenter, sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             gate: RuleTableGateKeeper(),
