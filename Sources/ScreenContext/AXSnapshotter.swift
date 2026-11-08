@@ -64,7 +64,10 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     /// 指点代号:releasePointing 递增,排队中的旧会话查找结果作废
     private var pointingGeneration: UInt64 = 0
     private var lastCapturedRefs: Set<String> = []
-    private var primedPIDs: Set<pid_t> = []
+    /// 票 C5:pid → 启动代;同 pid 不同代 = 回收,视为没 prime 过(值是 Optional:记录时
+    /// 进程已死存 nil,读不到代的死 pid 保持旧语义「每 pid 一次」)
+    private var primedPIDs: [pid_t: UInt64?] = [:]
+    private let processToken: @Sendable (pid_t) -> UInt64?
     private let builder: SnapshotBuilder
     private let wallBudget: Duration
     private let reader: ClosureAXReader
@@ -84,7 +87,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         frontmost: (@Sendable () -> FrontmostApp?)? = nil,
         reader: ((AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement]))? = nil,
         chromiumPrimer: (@Sendable (AXUIElement) -> Bool)? = nil,
-        chromiumSettleBudget: Duration = .seconds(2)
+        chromiumSettleBudget: Duration = .seconds(2),
+        processToken: (@Sendable (pid_t) -> UInt64?)? = nil
     ) {
         self.builder = builder
         self.wallBudget = wallBudget
@@ -97,6 +101,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             return manual == .success || enhanced == .success
         }
         self.chromiumSettleBudget = chromiumSettleBudget
+        self.processToken = processToken ?? ProcessIdentity.startToken
         // 全局 AX 消息超时:卡死的 app 最多拖 1s(默认 6s)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
@@ -311,13 +316,20 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     /// 返回是否需要物化等待:首次设开关**且 app 认了**(任一属性 set 成功——
     /// 原生 app 拒绝这两个属性,自然不会触发等待)。
     private func primeChromiumIfNeeded(_ appElement: AXUIElement, pid: pid_t) -> Bool {
-        let isNew = lock.withLock { primedPIDs.insert(pid).inserted }
+        // 票 C5:pid 被回收(同 pid 不同启动代)视为没 prime 过,重新 prime 新进程;
+        // pid 已死(读不到代)保持旧语义——每个 pid 只试一次,失败的 set 反正也到不了谁
+        let token = processToken(pid)
+        let isNew: Bool = lock.withLock {
+            if let known = primedPIDs[pid], known == token || token == nil { return false }
+            primedPIDs[pid] = token
+            return true
+        }
         guard isNew else { return false }
         let accepted = chromiumPrimer(appElement)
         if !accepted {
             // set 没被认可能只是 app 启动忙(cannotComplete):回滚记账,下次 capture 重试,
             // 别把该 pid 整个会话判死(评审 P2-3)。原生 app 每次多两个被拒的 set,IPC 级代价
-            lock.withLock { _ = primedPIDs.remove(pid) }
+            lock.withLock { primedPIDs.removeValue(forKey: pid) }
         }
         return accepted
     }

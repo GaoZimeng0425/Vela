@@ -55,7 +55,8 @@ struct InputSafetyTests {
     }
 
     private func clickTool(poster: RecordingPoster, frontmost: pid_t?) -> ClickTool {
-        ClickTool(poster: poster, elements: EmptyElementTable(), frontmostPID: { frontmost })
+        // 属主解析注入 nil:测试里别真查屏幕窗口(结果随桌面状态漂移),走前台回退路径
+        ClickTool(poster: poster, elements: EmptyElementTable(), frontmostPID: { frontmost }, pointOwnerPID: { _ in nil })
     }
 
     private static let coordArgs: [String: String] = ["x": "100", "y": "200"]

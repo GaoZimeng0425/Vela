@@ -233,3 +233,13 @@ struct LivePointReader: PointTreeReading {
         return ""
     }
 }
+
+/// 票 C4(属主校验):坐标的属主 = 最上层盖住该点的普通(layer 0)他应用窗口的 pid。
+/// 坐标点击的定向投递用它当目标,而不是盲目发前台——模型给的坐标可能来自截图里
+/// **非前台**的可见窗口;发到前台进程 = 发错对象。自家窗口盖住该点 / 属主是菜单栏、
+/// Dock 之类的浮动层 → nil(调用方回退前台目标)。
+public enum CoordinateOwnership {
+    public static func ownerPID(at point: CGPoint) -> pid_t? {
+        LivePointHitTest.topmostForeignPID(at: point, selfWindowBlocks: true)
+    }
+}
