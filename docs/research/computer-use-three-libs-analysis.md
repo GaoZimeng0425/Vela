@@ -263,3 +263,55 @@ enum ActionEffect {
 - 三仓深读报告(2026-11-08,本会话三份并行代理,关键结论 file:line 已inline 在上);Vela 手线 20 项审计(同日,代理实读 Sources/)。
 - **二轮细节考古(2026-11-08,§九)**:三仓 156 条微观细节三份并行代理报告 + Vela 侧 AXSnapshot.swift / AXSnapshotter.swift(LiveAXReader、AXElementHandle.press) / TextInjector/EventPoster.swift 实读核实。
 - 前序:10-17 Peekaboo/OpenClaw 调研、10-21 ZCode CUA 逆向文档比对(`docs/research/voiceos-analysis.md` 相关条目与记忆)。
+
+## 十、第三轮考古:系统真相因果图(2026-11-08,「找到原因」)
+
+> 方法:三仓各挖「为什么」——agent-desktop 的 probe 语料(FINDINGS.md 带编号实测)、ocu 的逆向文档与实测基准、cua 的 blog(inside-macos-window-internals.md)与 issue 注释。共 67 条带出处真相;此处按**因果层次**组织,每层 = 一条系统机制 + 它解释的一簇实现细节 + 对 Vela 的意义。置信度以「实测/逆向/推断」标注。
+
+### Layer 0:AX API 是同步 mach IPC,且 responder 会双向说谎(最深地基)
+
+**T0.1 每个 AX 调用都是对目标进程的同步阻塞 mach 消息;目标忙则无限期悬挂——超时必须 per-element 安装(粘性属性),且读与 mutation 要用不同分片策略**(切断已发出的写无法撤销副作用,mutation 取半预算自留观察窗口)。〔实测;ad ax_ipc.rs〕Vela:全局 systemWide 1s 近似够用,但 per-call 分片是更精细的形态。
+
+**T0.2 responder 双向违约,返回码只能证明「消息到达」,不能证明「做了/没做」**:
+- 报成功没做:Finder 对 AXConfirm 返回 success 什么都不干;非 key window 的 grid 对 AXPress 回 success 不选中;`AXReplaceRangeWithText` 原生路径经 current input context——非 key 窗口时 context 为 nil,返回 success 文本不动(所以**不可用作生产写路径**);Chromium/Electron 的 AX 桥会把写「回声」出来而 renderer 从未收到(echo 假象)。
+- 做了却报错:Finder 工具栏切换器执行后抛错(#3835);AXShowMenu 进 modal menu tracking 菜单已开却回 cannotComplete。
+- 推论:**错误码分三类**——「可能已执行」(failure/attributeUnsupported/actionUnsupported)、「请求未到达」(cannotComplete=传输非答案、invalidUIElement、apiDisabled)、「终局缺失」(noValue/attributeUnsupported 于读取=settled absence,重试即烧 deadline)。〔全部实测,四独立来源〕Vela:票 E1 已按此修正 press 分类;「每轮重采」的设计天然是正确答案(循环即验证)。
+
+**T0.3 AX 引用每次读都返回新指针、已释放地址会复用给别的元素——CFEqual 是框架定义的同一性;私有 remote token(20 字节, pid+tag+元素 id)才是跨进程持久地址:元素删除即死(-25202)、进程重启即死(-25204)、绝不落位到移位后的邻居;token 是地址不是 capability(未授权进程使用时每次被 TCC 以 -25211 拒)。**〔实测 M1 系列 probe〕Vela:RefAllocator 按 CFEqual/Hash 身份保号,方向正确。
+
+**T0.4 AppKit 的状态发布是异步的:写后立即读会读到瞬态过渡(选中/焦点/值);连「属性的 count」都可以在值可读时仍应答失败(Xcode AXWindows)。**〔实测〕Vela:AXVerification 一次读回在多数场景够,轮询+稳定期(cua:200ms settle+25ms poll+250ms stability)是完整形态,归票 D 的 actionability。
+
+**T0.5 属性边角:Xcode 空搜索框的 AXValue 返回 -25212(无值)而非空串——「空」的唯一安全证据是 AXNumberOfCharacters 成功读回 0;AXTopLevelUIElement 对菜单内容解析为 29 点高的 menu bar(不能当 AXWindow 替身做视口裁剪);AXValue 只对白名单角色读取才安全(hang 风险)。**〔实测〕Vela:批量读槽位的 isAXValue 处理 ≈ 等价;不读 AXTopLevelUIElement ✓。
+
+### Layer 1:WindowServer 与 AX 是两本账,身份与生命周期都有缝隙
+
+**T1.1 CG 窗口账本与 AX 窗口树独立、无事务:CG 有记录而 AX 未发布/单 ID 查询返回多条/AX 窗口桥不出 CGWindowID 三种缝隙都真实;`_AXUIElementGetWindow` 对「没有 CGWindowID 的窗口」回 illegalArgument 是终局判定,当可重试会烧光预算。**〔实测〕Vela:动作时活体判定(z 序+pid+几何)避开缓存对账,方向安全。
+
+**T1.2 pid 会被回收;进程持久身份 = pid + proc_bsdinfo 启动时刻;NSWorkspace 对非自启进程报 launch date 零(缺失证据≠冲突证据);启动是三方竞态(WindowServer 对已退出/未注册进程都无记录,靠 libproc 裁决;文档类 app 被带到前台才开首窗;NSWorkspace open 会复用已运行实例)。**〔实测〕Vela:票 C 的进程代 token 依据在此;D+ 的 open_app 就绪等待依据也在此。
+
+**T1.3 NSWorkspace.frontmostApplication 是「本进程 run loop 已处理的激活通知」缓存——无 run loop 的 daemon 读到的是首读快照永不更新(#5045:WhatsApp 全前台实验 0 次转换)。**〔实测〕Vela 是有 runloop 的 app,不踩此坑;但 e2e 测试编排时要知道。
+
+**T1.4 沙盒 app 的 Open/Save 面板住在 com.apple.appkit.xpc.openAndSavePanelService 进程里——面板的窗口属主是该服务而非打开它的 app(#2237);坐标换算「没有窗口原点就没有可加的东西」,静默把窗口局部像素当屏幕坐标 = misclick 报成功。**〔实测〕Vela:PointResolver 的 topmostForeignPID 前台+属主判定与此一致。
+
+### Layer 2:输入合成的路由、手势状态机与焦点拓扑(三仓最深的痛,大部分 Vela 可豁免)
+
+**T2.1 Chromium 在 renderer-IPC 边界按「HID telemetry 指纹」过滤合成鼠标:普通 postToPid 的事件缺字段(subtype/clickState/窗口局部坐标戳)被静默丢弃;SLEventPostToPid 是信任通道;user-activation gate 需要一次「可信手势」,(-1,-1) 屏外 primer pair 用无窗口认领的假手势 tick 它。键盘无等价全局过滤(所以后台键盘只需 focus record)。**〔实测+Chromium 源码,cua blog 自述「耗时最长的发现」〕Vela:不做后台点击,豁免。
+
+**T2.2 「前台」是三层独立状态:WindowServer frontmost(z 序/Space)≠ AppKit active(事件路由)≠ key window+first responder(输入落点);激活两步可分离(yabai 模式:翻内部状态不抬窗);把窗口带前台这个动作本身会重装它记住的 first responder(CUA-1767:file://… 被打成 file://g);AppKit 只为 active app 分发菜单 key equivalent。**〔实测〕Vela:前台路线下这些状态天然对齐,但「press_key 前先核实目标仍在前台」的守卫有价值(A-3 候选)。
+
+**T2.3 事件字段语义:双击判定=mouseEventClickState 字段(票 E2 已修);macOS 26+ 合成拖拽必须共享 eventNumber+逐步 delta 字段(读 delta 不读绝对位置);「Unicode payload on key code 0」根本不是按键——\n/\t 必须发真实 Return/Tab(Chrome omnibox 实测忽略 payload 里的 \n);flags 会跨字符泄漏修饰键(Chrome 从 flags 推断,大写 E 的 Shift 泄漏到下一字符——flags 恒零,cua CDB-G04 与 Vela E3 同解);HIDSystemState 源会继承物理按住的修饰键。**〔实测〕Vela:E2/E3 已修;\n/\t 真键与拖拽字段暂不适用(无拖拽工具;TextInjector 走 AX 通道)。
+
+**T2.4 occlusion:app 自己不知道被遮挡,只收 WindowServer 通知;Chromium 收到后停止绘制+停止 AX 树更新(「其它 Space 拿不到树」的根因是 occlusion 不是 Space);AX observer 必须用私有 _AXObserverAddNotificationAndCheckRemote 才会被 Blink 当「remote-aware」而不冻结树;SLSHWCaptureWindowList 直读 GPU backing store 可截被遮挡/异 Space 窗口(SCK 对后者 -3811,HW 15-45ms vs SCK 87-155ms)。**〔实测+Chromium 源码〕Vela:前台路线豁免;若未来做窗口级截图,HW capture 是正解。
+
+**T2.5 Chromium AX 两阶段惰性物化:flip AXManualAccessibility 立即返回,树异步长出(原生 app 拒绝该属性零代价)——set 成功≠树就绪,必须轮询 ready(2-4s 窗口)。**〔实测,CUA-1766/#1616〕Vela:票 B+ 的 causal 依据。
+
+**T2.6 时序常量全部实测校准且跨版本漂移:sky recipe 零间隔在 macOS 26 丢键(18/20)各加 10ms 全过而 27 全过;scale=0 时 30 轮全败且毒化后续按键循环;跨通道(SkyLight record vs CGEvent)无顺序保证必须留缝。**〔实测矩阵〕Vela 的配方常量(ADR-0007)同样是实测锚定,纪律一致。
+
+### Layer 3:平台硬约束(不可绕过,只能结构化拒绝)
+
+- 合成右键被 Chromium 在非 HID 路径胁迫成左键;游戏引擎(Blender GHOST/Unity)只认 cghidEventTap+mouseMoved 前导;无图形会话的进程碰 NSApplication 直接 SIGABRT(先问 SessionGetInfo)。〔实测〕
+- 「宁可结构化拒绝,不可貌似成功」是三仓共同的元规律(cua window_scope 结构性不变量;ad Read Outcomes;Vela 的 PressOutcome/effect 词表同宗)。
+
+### 对 Vela 的定位结论
+
+三仓最深的痛(SkyLight 逆向、synthetic focus、occlusion keep-alive、后台键盘)全部服务于「后台/无人值守」场景——**Vela 的产品形态(用户在场、前台操作、AX 优先)天然豁免 Layer 2 深水区**。Vela 必须吃透的是 Layer 0(AX IPC 纪律与 responder 违约——A/E 票已吃下大半)和 Layer 1 浅层(pid 回收→票 C;启动竞态→D+;属主判定→已有)。这张图同时验证:Vela 的「每轮重采+效果词表」架构选择,恰是 Layer 0 真相(T0.2 responder 双向违约、投递由观察判定)的正面答案。

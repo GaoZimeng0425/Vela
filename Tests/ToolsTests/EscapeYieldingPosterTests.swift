@@ -13,11 +13,17 @@ struct EscapeYieldingPosterTests {
 
     struct Inner: EventSynthesizing {
         let log: Log
+        var secureActive = false
         var canPostEvents: Bool { true }
+        var secureInputActive: Bool { secureActive }
         func pressKeyChord(_ key: String) async -> Bool { log.add("press:\(key)"); return true }
         func click(x: Double, y: Double, button: String, clickCount: Int) async -> Bool { true }
         func moveMouse(x: Double, y: Double) async -> Bool { true }
         func scroll(dyLines: Double) async -> Bool { true }
+        func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
+            log.add("targeted:\(pid)")
+            return true
+        }
     }
 
     private func poster(_ log: Log) -> EscapeYieldingPoster {
@@ -41,5 +47,15 @@ struct EscapeYieldingPosterTests {
         _ = await p.pressKeyChord("enter")
         _ = await p.pressKeyChord("cmd+escape")
         #expect(log.all == ["press:enter", "press:cmd+escape"])
+    }
+
+    // 票 A-3 评审 P1-1:转发链锁死——丢掉转发会静默走协议默认(定向=不支持/
+    // Secure Input=未开启),全套件仍绿;此测试专逮这个坑复发。
+    @Test func forwardsTargetedClickAndSecureInput() async {
+        let log = Log()
+        let p = poster(log)
+        #expect(await p.targetedClick(pid: 4242, x: 1, y: 2, button: "left", clickCount: 1))
+        #expect(log.all == ["targeted:4242"])
+        #expect(p.secureInputActive == false)
     }
 }
