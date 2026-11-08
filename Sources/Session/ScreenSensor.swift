@@ -42,9 +42,10 @@ public struct ScreenSensor: Sensing {
         if s.elements.isEmpty {
             lines.append("(这个窗口没有可读的辅助功能信息:没有可用 ref——用 look 看截图,再按它给的坐标 click)")
         } else {
-            // 票 B6:表里有「看不出可点但支持 press」的区域时才解释 [可press] 标记
+            // 图例按需解释:票 B6 [可press] / 票 D3 ✓ 选中态(菜单项/标签页当前项、列表选中行)
             let pressLegend = s.elements.contains(where: \.pressable) ? ";[可press] = 该区域可点击" : ""
-            lines.append("可操作元素(click / type_text / scroll 用 ref 指定;* = 当前焦点\(pressLegend)):")
+            let selectedLegend = s.elements.contains(where: \.selected) ? ";✓ = 选中项" : ""
+            lines.append("可操作元素(click / type_text / scroll 用 ref 指定;* = 当前焦点\(pressLegend)\(selectedLegend)):")
             lines += s.elements.map(Self.line)
         }
 
@@ -66,7 +67,7 @@ public struct ScreenSensor: Sensing {
     }
 
     private static func line(_ e: AXSnapshot.Element) -> String {
-        let marker = e.focused ? "* " : ""
+        let marker = (e.focused ? "* " : "") + (e.selected ? "✓ " : "")
         let value = e.value.isEmpty ? "" : "=「\(clean(String(e.value.prefix(80))))」"
         // 票 B6:动作能力广告——角色看不出可点(网页可点 div=AXGroup)但探测到 AXPress 的,
         // 标出来模型才不用试错(cua [actions=[press]] 同款)

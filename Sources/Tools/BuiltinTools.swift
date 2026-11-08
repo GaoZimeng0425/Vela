@@ -8,23 +8,85 @@ import ScreenContext
 /// open_app:按名字(英文名/中文名/mdfind 兜底)打开应用。
 public struct OpenAppTool: AgentTool {
     public let name = "open_app"
-    public let description = "打开 macOS 应用(支持中文名/英文名)"
+    public let description = "打开 macOS 应用(支持中文名/英文名)。会等应用就绪再返回,打开后可直接操作"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "应用名,如 微信/Safari/备忘录"),
     ]
 
-    public init() {}
+    /// 票 D4:启动就绪结果。ready = isFinishedLaunching 且过了宽限;stillLaunching = 等满
+    /// 预算还没就绪(慢启动/首启动配目录);nil(识别不出目标)= 不等待(旧行为)。
+    public enum Readiness: Sendable, Equatable { case ready, stillLaunching }
+
+    /// 就绪等待(注入点;默认 waitForReadiness)
+    private let readiness: @Sendable (String, String?) async -> Readiness?
+    /// 启动动作(注入点;默认 open -a 阶梯)——测试不真启应用
+    private let launch: @Sendable (String) async -> Bool
+
+    public init(
+        readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
+        launch: (@Sendable (String) async -> Bool)? = nil
+    ) {
+        self.readiness = readiness ?? Self.waitForReadiness
+        self.launch = launch ?? Self.open
+    }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
         guard let name = call.string("name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return .failure("open_app 缺少应用名")
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
-        let launched = await Self.open(name)
+        // 先拿 bundleID 只为识别等待目标(解析不到不碍事,open -a 自己还认得更多名字)
+        let bundleID = Self.knownBundleID(named: name)
+        let launched = await launch(name)
         // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
         // 找不到应用 = 目标解析失败,未投递 → rejected
-        return launched ? ToolResult(effect: .delivered, detail: "已打开 \(name)")
-                        : ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
+        guard launched else { return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」") }
+        // 票 D4:open 退出码 0 ≠ 就绪——应用还在启动时下一个观察是空屏/启动画面,模型只能瞎猜。
+        // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
+        switch await readiness(name, bundleID) {
+        case .ready: return ToolResult(effect: .delivered, detail: "已打开 \(name)(已就绪)")
+        case .stillLaunching: return ToolResult(effect: .delivered, detail: "已打开 \(name)(还在启动,界面可能要再等一下)")
+        case nil: return ToolResult(effect: .delivered, detail: "已打开 \(name)")
+        }
+    }
+
+    /// 解析名字 → bundleID(路径解析 + Spotlight 显示名;只为识别等待目标)。
+    static func knownBundleID(named name: String) -> String? {
+        guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return nil }
+        return Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier
+    }
+
+    /// 默认就绪等待:先给系统一拍登记进程(200ms),轮询目标应用 isFinishedLaunching
+    /// (≤5s,100ms 步),就绪后再 1.5s 宽限让首屏/窗口搭起来(agent-desktop 同款);
+    /// 等满没就绪 → stillLaunching;始终认不出目标(bundleID 与名字都匹配不上)→ nil 不等。
+    static func waitForReadiness(name: String, bundleID: String?) async -> Readiness? {
+        let needle = name.lowercased()
+        try? await Task.sleep(for: .milliseconds(200))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        // 名字匹配的兜底:1.5s 内连候选都看不到就放弃等待(别为模糊名字白挂 5s)
+        let giveUpLooking = bundleID == nil ? ContinuousClock.now.advanced(by: .seconds(1.5)) : deadline
+        var sawCandidate = false
+        while ContinuousClock.now < deadline {
+            if Task.isCancelled { return nil }  // 取消后别空转到 deadline(评审 P2-3)
+            let found = await MainActor.run { () -> Bool? in
+                let app = NSWorkspace.shared.runningApplications.first {
+                    $0.activationPolicy == .regular && !$0.isTerminated &&
+                        (bundleID != nil ? $0.bundleIdentifier == bundleID : $0.localizedName?.lowercased() == needle)
+                }
+                return app.map { $0.isFinishedLaunching }  // nil = 没找到候选
+            }
+            if let found {
+                sawCandidate = true
+                if found {
+                    try? await Task.sleep(for: .milliseconds(1500))  // 宽限:窗口搭建
+                    return .ready
+                }
+            } else if ContinuousClock.now > giveUpLooking {
+                return nil
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return sawCandidate ? .stillLaunching : nil
     }
 
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
@@ -156,9 +218,63 @@ public struct TypeTextTool: AgentTool {
                 guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
                 _ = await poster.click(x: frame.midX, y: frame.midY, button: "left", clickCount: 1)
             }
-            try? await Task.sleep(for: .milliseconds(80))  // 等焦点落定再注入
+            // 票 D2(actionability 轮询代替固定睡):AX 聚焦对**后台窗口**的元素也报成功,
+            // 但打字进的是前台应用——轮询等属主真到前台(≤1s,50ms 步)再注入。
+            // 等不到也照打(打进当时的前台,属主没激活时可能打错地方——下一轮观察兜底;
+            // 注入通道的前台校验只认它捕获时的前台,不校验属主,别指望它兜这层)。属主未知保留 80ms 宽限。
+            if let pid = handle.ownerPID {
+                await Self.awaitFrontmost(pid: pid, timeout: .milliseconds(1000))
+            } else {
+                try? await Task.sleep(for: .milliseconds(80))
+            }
         }
         return await typing.type(text)
+    }
+
+    /// 轮询等 pid 成为前台他应用(50ms 步);到点/取消即返回,不阻塞流水线(票 D2)。
+    static func awaitFrontmost(pid: pid_t, timeout: Duration) async {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
+            if await ClickTool.frontmostForeignPID() == pid { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            if Task.isCancelled { return }  // 取消后别空转到 deadline(评审 P2-3)
+        }
+    }
+}
+
+/// find_control(票 D1):按文字搜可操作控件。屏幕观察每轮只装得下一部分,
+/// 大窗口(Xcode/浏览器)必然截断——与其让模型看全表,不如让它「搜」;命中带稳定 [eN]
+/// 编号,直接 click/type_text(ocu query 同思路,Vela 的稳定编号是额外加成)。
+public struct FindControlTool: AgentTool {
+    public let name = "find_control"
+    public let description = "按文字找屏幕上的可操作控件(屏幕观察被截断、控件没显示全时用)。返回带 [eN] 编号的控件,直接用编号 click/type_text。按钮文字/输入框提示语/输入框里的内容都搜得到;搜不到就换关键词"
+    public let parameters: [ToolParam] = [
+        ToolParam(type: "string", name: "query", description: "要找的文字,如 发送/搜索/收件人"),
+    ]
+
+    private let find: @Sendable (String) async -> ControlSearch
+
+    public init(find: @escaping @Sendable (String) async -> ControlSearch) {
+        self.find = find
+    }
+
+    public func execute(_ call: ToolCall) async -> ToolResult {
+        guard let query = nonEmpty(call.string("query")) else { return .failure("find_control 缺少关键词") }
+        let search = await find(query)
+        guard !search.elements.isEmpty else {
+            return .success("没搜到「\(query)」:换个关键词(按钮上的字/输入框提示),或它可能不在前台窗口(用 look 看截图确认)")
+        }
+        let lines = search.elements.map { hit in
+            let label = hit.label.replacingOccurrences(of: "\n", with: " ")
+            let value = hit.value.isEmpty ? "" : "=「\(hit.value.prefix(40).replacingOccurrences(of: "\n", with: " "))」"
+            let state = (hit.focused ? "* " : "") + (hit.selected ? "✓ " : "")  // 与 [eN] 表同款:标记在编号前(评审复验 P2)
+            let press = hit.pressable ? " [可press]" : ""
+            return "\(state)[\(hit.ref)] \(AXSnapshot.Element.shortRole(hit.role))「\(label)」\(value)\(press)"
+        }
+        // 截断如实标注(评审 P1-1):收满上限/预算到点都可能还有
+        let maybeMore = search.truncated ? "(可能不止这些——换更精确的关键词缩小范围)" : ""
+        return .success("找到 \(search.elements.count) 个含「\(query)」的控件:\n"
+            + lines.joined(separator: "\n") + maybeMore)
     }
 }
 

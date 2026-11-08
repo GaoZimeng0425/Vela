@@ -69,6 +69,27 @@ struct ScreenSensorTests {
         #expect(observation.imageJPEG == Data([9]))
     }
 
+    @Test("票 D3:选中态前缀 ✓ 并在表头解释;无选中不标;未知角色归 other 不外漏自由文本")
+    func renderSelectedAndClosedVocabulary() {
+        let snapshot = AXSnapshot(
+            appName: "设置",
+            elements: [
+                element("e1", "AXTab", "常规"),
+                AXSnapshot.Element(ref: "e2", role: "AXTab", label: "高级", value: "",
+                                   frame: CGRect(x: 1, y: 2, width: 40, height: 20), focused: false,
+                                   isTextInput: false, selected: true),
+                element("e3", "AXWikiEntry", "自造角色"),
+            ])
+        let text = ScreenSensor.render(snapshot)
+        #expect(text.contains("✓ [e2] tab「高级」"))
+        #expect(text.contains("✓ = 选中项"))
+        #expect(text.contains("[e1] tab「常规」"))
+        #expect(text.contains("[e3] other「自造角色」"))  // 封闭词表:未知角色归 other
+
+        let plain = ScreenSensor.render(AXSnapshot(appName: "设置", elements: [element("e1", "AXTab", "常规")]))
+        #expect(!plain.contains("✓"))
+    }
+
     @Test("票 B6:pressable 元素行尾标 [可press] 并在表头解释;普通元素与无 pressable 的快照不标")
     func renderPressableAdvertisement() {
         let snapshot = AXSnapshot(

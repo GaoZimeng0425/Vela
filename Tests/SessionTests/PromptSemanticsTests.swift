@@ -13,4 +13,11 @@ struct PromptSemanticsTests {
         #expect(AgentFlow.systemPrompt.contains("编号跨轮稳定"))
         #expect(AgentFlow.systemPrompt.contains("报错"))
     }
+
+    @Test("票 D1:提示词教模型「截断先搜后看图」(find_control 先于 look)")
+    @MainActor
+    func findControlGuidance() {
+        #expect(AgentFlow.systemPrompt.contains("find_control"))
+        #expect(AgentFlow.systemPrompt.contains("先用 find_control"))
+    }
 }
