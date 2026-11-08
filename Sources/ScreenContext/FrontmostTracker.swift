@@ -30,7 +30,7 @@ public struct FrontmostApp: Sendable, Equatable {
 
 /// 最近一个非自身前台应用的存储:MainActor 观察者写、任意线程读(工单 22)。
 /// 不跟踪应用退出:有效前台可能是已退出的陈旧 pid——AX 读会优雅失败返回空快照,
-/// 门控 bundleID 会短暂失真到下一次激活事件,均可接受。
+/// 门控 bundleID 会短暂失真到下一次激活事件,均可接受(票 C5 起回收子集除外,见 effective)。
 /// 自身的激活不记——对自身进程做 AX 读会被 AppKit 在调用线程上进程内应答(曾把
 /// SwiftUI 拖下主线程触发隔离断言崩溃);前台是 Vela 自己(如设置窗口)时,
 /// 观察 / 门控 / 截图标题都应回退到这里存的那个应用。
@@ -38,10 +38,21 @@ final class ForeignFrontmostStore: @unchecked Sendable {
     private let lock = NSLock()
     private var foreign: FrontmostApp?
     private let ownPID: pid_t
+    /// foreign.pid 的启动代;nil = 记录时进程已不在(旧语义:照常返回,AX 自己优雅失败)
+    private var generation: UInt64?
+    private let identity: @Sendable (pid_t) -> UInt64?
 
-    init(ownPID: pid_t = ProcessInfo.processInfo.processIdentifier, seed: FrontmostApp? = nil) {
+    init(
+        ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
+        seed: FrontmostApp? = nil,
+        identity: (@Sendable (pid_t) -> UInt64?)? = nil
+    ) {
         self.ownPID = ownPID
-        if let seed, seed.pid != ownPID { foreign = seed }
+        self.identity = identity ?? ProcessIdentity.startToken
+        if let seed, seed.pid != ownPID {
+            foreign = seed
+            generation = self.identity(seed.pid)
+        }
     }
 
     /// 激活事件进来:他应用就记住。返回更新后的有效前台。
@@ -50,11 +61,24 @@ final class ForeignFrontmostStore: @unchecked Sendable {
         guard let app, app.pid != ownPID else { return effective() }
         return lock.withLock {
             foreign = app
+            generation = identity(app.pid)
             return app
         }
     }
 
-    func effective() -> FrontmostApp? { lock.withLock { foreign } }
+    /// 票 C5:pid 回收是「陈旧 pid」里唯一危险的子集——同 pid 换了新进程时 AX 读
+    /// **不会**失败,会读到错的应用。三种「读不到代」各归各位:
+    /// 记录时代为空 + pid 一直没人用 → 旧语义;记录时为空 + pid 复活(评审 P1-1:防粘滞)→ 不认;
+    /// 查询时 pid 已死 → 旧语义(AX 优雅失败);活着且代变了 = 被回收 → 不认,等下一次激活。
+    func effective() -> FrontmostApp? {
+        lock.withLock {
+            guard let foreign else { return nil }
+            let current = identity(foreign.pid)
+            guard let generation else { return current == nil ? foreign : nil }
+            guard let current else { return foreign }
+            return current == generation ? foreign : nil
+        }
+    }
 }
 
 /// 有效前台应用跟踪:订阅 NSWorkspace 激活通知,排除 Vela 自身。

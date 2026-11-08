@@ -53,6 +53,8 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
             config.showsCursor = true
             config.capturesAudio = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            // 票 C1:锁屏/显示器切换瞬间的整幅同色假帧按采集失败处理,不喂给视觉模型
+            guard !FrameVitality.isUniformFrame(image) else { return nil }
             let rep = NSBitmapImageRep(cgImage: image)
             return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.35])
         } catch {

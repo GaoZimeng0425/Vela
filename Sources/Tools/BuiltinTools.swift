@@ -206,22 +206,26 @@ public struct ClickTool: AgentTool {
         ToolParam(type: "number", name: "y", description: "纵坐标(点;无 ref 时用)", required: false),
         ToolParam(type: "string", name: "button", description: "left(默认)或 right", required: false),
         ToolParam(type: "number", name: "count", description: "1=单击(默认) 2=双击", required: false),
-        ToolParam(type: "boolean", name: "move_cursor", description: "true=移动真实鼠标点击。默认定向投递不动鼠标(只发给前台应用,点别的应用的可见窗口时无效);定向对部分应用(网页/画布/游戏)也可能无效——下一轮观察确认无效再用这个", required: false),
+        ToolParam(type: "boolean", name: "move_cursor", description: "true=移动真实鼠标点击。默认定向投递不动鼠标,发给坐标所在窗口的属主应用(解析不出属主才发前台);定向对部分应用(网页/画布/游戏)也可能无效——下一轮观察确认无效再用这个", required: false),
     ]
 
     private let poster: EventSynthesizing
     private let elements: any ElementResolving
     /// 定向投递的目标进程(注入点;默认=动作时刻的前台他应用)
     private let frontmostPID: @Sendable () async -> pid_t?
+    /// 票 C4:坐标属主(注入点;默认=最上层盖住该点的普通窗口,前台作回退)
+    private let pointOwnerPID: @Sendable (CGPoint) -> pid_t?
 
     public init(
         poster: EventSynthesizing,
         elements: any ElementResolving = EmptyElementTable(),
-        frontmostPID: (@Sendable () async -> pid_t?)? = nil
+        frontmostPID: (@Sendable () async -> pid_t?)? = nil,
+        pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil
     ) {
         self.poster = poster
         self.elements = elements
         self.frontmostPID = frontmostPID ?? Self.frontmostForeignPID
+        self.pointOwnerPID = pointOwnerPID ?? CoordinateOwnership.ownerPID(at:)
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -270,14 +274,24 @@ public struct ClickTool: AgentTool {
         } else {
             return .failure("click 需要 ref,或数字坐标 x/y")
         }
+        // 票 C3:出了所有活动显示器的并集 = 坐标一定无效(旧布局截图的坐标/幻觉坐标),
+        // 诚实拒绝而不是点到屏幕外
+        let screens = ScreenGeometry.displayUnion()
+        if !screens.isInfinite, !screens.contains(point) {
+            return ToolResult(effect: .rejected, detail: "坐标 \(target) 在当前所有屏幕的范围之外(可能来自显示器布局已变的旧截图)——重新 look 或换个目标")
+        }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         // 票 A-3 点击阶梯:hit-test 改道(上方)→ 定向投递(不动鼠标)→ 物理点击(显式)。
         // 阶梯间绝不自动连发:定向投递无回执,补一次物理点击就是双击——
         // 模型看下一轮观察,必要时带着 move_cursor 重来(词表 delivered 标签即此指引)。
+        // 票 C4:定向目标优先取**该点的属主**(坐标可能属于截图里非前台的可见窗口),
+        // 解析不出(自家窗口盖住/浮动层)才回退前台。
         let wantPhysical = nonEmpty(call.string("move_cursor")) == "true"
         let expectedEvents = 1 + Int64(max(1, count)) * 2  // move + 每击 down/up(竞争检测扣除自报数)
         let inputBefore = PhysicalInput.counter()
-        if !wantPhysical, let pid = await frontmostPID(),
+        // await 不能进 ?? 的自动闭包:先取前台,再合成目标(属主优先,前台回退)
+        let frontmost = await frontmostPID()
+        if !wantPhysical, let pid = pointOwnerPID(point) ?? frontmost,
            await poster.targetedClick(pid: pid, x: point.x, y: point.y, button: button, clickCount: count) {
             return Self.notingPhysicalInput(
                 ToolResult(effect: .delivered,
@@ -309,6 +323,25 @@ public struct ClickTool: AgentTool {
                 .flatMap { $0.processIdentifier != own ? $0.processIdentifier : nil }
         }
     }
+}
+
+/// 票 C3(显示器拓扑):坐标只在采它时的显示器布局下有意义——拔/插显示器、改分辨率后,
+/// 旧截图的坐标可能整体错位。能**强制**的那部分是全局并集:出了并集一定无效;
+/// 并集内的错位无法免证检测,靠 look 结果的年龄标注 + 每轮重采兜底。
+/// 读不到显示器信息时返回 infinite(fail-open:拦不住比全拦死好)。
+enum ScreenGeometry {
+    static let liveUnion: @Sendable () -> CGRect = {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success, count > 0 else { return .infinite }
+        return ids.prefix(Int(count)).reduce(CGRect.null) { $0.union(CGDisplayBounds($1)) }
+    }
+
+    private static let box = LockedBox<@Sendable () -> CGRect>(liveUnion)
+
+    /// 当前活动显示器的全局并集(测试可注入)
+    static var displayUnion: @Sendable () -> CGRect { box.get }
+    static func setDisplayUnion(_ body: @escaping @Sendable () -> CGRect) { box.set(body) }
 }
 
 /// 用户物理输入竞争检测(票 A-3,Peekaboo 同思路):比对动作前后 HID 状态的
@@ -371,6 +404,11 @@ public struct ScrollTool: AgentTool {
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         if let point {
+            // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
+            let screens = ScreenGeometry.displayUnion()
+            if !screens.isInfinite, !screens.contains(point) {
+                return ToolResult(effect: .rejected, detail: "坐标 (\(Int(point.x)),\(Int(point.y))) 在当前所有屏幕的范围之外(显示器布局可能已变)——重新 look 或换个目标")
+            }
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
         }
