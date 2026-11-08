@@ -5,8 +5,8 @@ import Foundation
 
 // MARK: - 元素句柄(工具按 ref 操作)
 
-/// AXPress 的结局。`uncertain` = 应用没及时回话(超时/cannotComplete),动作可能已入队执行——
-/// 调用方**不得**再补一次坐标点击(会双击:消息发两遍、复选框点回原状,评审 H2)。
+/// AXPress 的结局。`uncertain` = 动作消息已发出但结果不确定(超时/应用忙/执行了仍报错)——
+/// 调用方**不得**再补一次坐标点击(会双击:消息发两遍、复选框点回原状,评审 H2;票 E1 起涵盖一切错误码)。
 public enum PressOutcome: Sendable, Equatable {
     case pressed
     case unsupported
@@ -282,6 +282,17 @@ struct PinnedEntry {
     let label: String
 }
 
+extension PressOutcome {
+    /// PerformAction 结果码分档(票 E1):**名单预查通过后**,任何错误码一律 uncertain——
+    /// cua 实测(Finder #3835):app 执行了 press 仍返回 failure/actionUnsupported;
+    /// agent-desktop 同判:Failure 的 disposition=uncertain,禁止回退链继续。
+    /// `unsupported` 的唯一来源是动作名单预查(名单里没有 press)——那是 ClickTool
+    /// 落坐标点击的合法前提;把「发出去过但报错」也当 unsupported 会双击。
+    static func from(performError error: AXError) -> PressOutcome {
+        error == .success ? .pressed : .uncertain
+    }
+}
+
 /// 活句柄真实现。
 struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     let element: AXUIElement
@@ -298,11 +309,10 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
         guard AXUIElementCopyActionNames(element, &names) == .success,
               let actions = names as? [String], actions.contains(kAXPressAction as String)
         else { return .unsupported }
-        switch AXUIElementPerformAction(element, kAXPressAction as CFString) {
-        case .success: return .pressed
-        case .cannotComplete: return .uncertain  // 超时/应用忙(按钮里开了模态框等):可能已执行
-        default: return .unsupported
-        }
+        // 票 E1:走到这里 = 名单已广告 press,动作消息已发出——之后的错误码
+        // (failure/actionUnsupported/cannotComplete…)都可能是「已执行但报错」,
+        // 一律 uncertain 禁止补坐标点击;不再当 unsupported。
+        return PressOutcome.from(performError: AXUIElementPerformAction(element, kAXPressAction as CFString))
     }
 
     func focus() -> Bool {
@@ -334,6 +344,7 @@ struct LiveAXReader: AXTreeReading {
         kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
         kAXPlaceholderValueAttribute, kAXPositionAttribute, kAXSizeAttribute,
         kAXEnabledAttribute, kAXFocusedAttribute, kAXChildrenAttribute,
+        kAXSubroleAttribute,  // 票 E4:密码框识别(网页密码框常是 AXTextField + secure subrole)
     ]
     /// 只对这些「可能可点」的容器角色额外查 action(每查一次多一次 IPC)
     private static let pressProbeRoles: Set<String> = ["AXGroup", "AXImage", "AXCell", "AXRow", "AXStaticText"]
@@ -353,8 +364,12 @@ struct LiveAXReader: AXTreeReading {
             (values[i] as? NSNumber)?.boolValue ?? fallback
         }
         let role = string(0)
+        let subrole = string(10)
+        // 票 E4:密码字段一律不读 value(agent-desktop 同款门禁),防密码字符进 [eN] 表
+        let secure = Self.isSecureTextField(role: role, subrole: subrole)
         var info = AXNodeInfo(
-            role: role, title: string(1), desc: string(2), value: Self.isAXValue(values[3]) ? "" : string(3),
+            role: role, title: string(1), desc: string(2),
+            value: secure || Self.isAXValue(values[3]) ? "" : string(3),
             placeholder: string(4), frame: Self.frame(position: values[5], size: values[6]),
             enabled: bool(7, default: true), focused: bool(8, default: false))
         if Self.pressProbeRoles.contains(role), !(info.title.isEmpty && info.desc.isEmpty) {
@@ -366,6 +381,12 @@ struct LiveAXReader: AXTreeReading {
             CFGetTypeID(child) == AXUIElementGetTypeID() ? (child as! AXUIElement) : nil
         } ?? []
         return (info, children)
+    }
+
+    /// 票 E4:密码框判定——role 或 subrole 任一是 AXSecureTextField 即算
+    /// (网页/Electron 的密码框常是 AXTextField + AXSecureTextField subrole)。
+    static func isSecureTextField(role: String, subrole: String) -> Bool {
+        role == "AXSecureTextField" || subrole == "AXSecureTextField"
     }
 
     static func frame(of element: AXUIElement) -> CGRect? {

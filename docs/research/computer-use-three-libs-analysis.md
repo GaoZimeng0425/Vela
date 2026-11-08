@@ -184,7 +184,82 @@ enum ActionEffect {
 
 **后续顺序**:A-1(本票)→ A-2(action_sent 诚实化+escalation 建议,改模型可见行为,单独票)→ A-3(postToPid 档位,依赖 A-1 形状)→ B → C → D。票 B 里修 AgentFlow.swift:380 提示词一行,可随任一票顺车。
 
+## 九、细节考古差集(2026-11-08 二轮,魔鬼都在细节里)
+
+> 方法:三仓各派「细节考古」代理(agent-desktop 58 条 / ocu 52 条 / cua 46 条,共 156 条微观细节:时序常量、调用顺序、回退链、边界案例),再对 Vela 手线逐条做差集;Vela 侧关键点(press 错误分类、批量读三态、frame NaN、EventPoster flags)已实读源码核实。Vela 行号基于 develop `d2390d9`(A-2 合并后)。
+
+### P0 正确性缺口(会做错事,四件套,建议成票 E「动作正确性批」)
+
+**E1. AXPress 错误分类把「可能已执行」当「不支持」→ 补坐标点击 = 双击**
+- Vela 现状:`AXElementHandle.press()`(AXSnapshotter.swift ~:296-306)对 `AXUIElementPerformAction` 的返回:`success→pressed`、`cannotComplete→uncertain`、**其余(failure/actionUnsupported/illegalArgument)一律 `unsupported`**;而 ClickTool 对 `.unsupported` 的处理是 `break 落到坐标点击`。
+- 三仓双证:cua(click.rs `press_error_may_have_acted` #3835 实例)——`kAXErrorFailure`/`kAXErrorActionUnsupported` 属于「app 执行了 press 仍返回错误」(Finder 工具栏视图切换器);agent-desktop(ax_mutation.rs)——`Failure` 的 disposition=**uncertain,禁止回退链继续**,`AttributeUnsupported|NoValue` 才是 Uninformative。
+- 修法:press() 错误三分类——`success→pressed`;`cannotComplete→uncertain`;`failure/actionUnsupported→uncertain`(可能已执行,禁补点);仅「actions 名单里没有 press」(CopyActionNames 阶段)才是 `unsupported` 可落坐标。名单预查 Vela 已有(未广告绝不 perform ✓),只是结果码分类错。
+
+**E2. 双击没有设置 click state 字段 → app 识别成两次单击**
+- Vela 现状:`CGEventPoster.click` 对 clickCount=2 只是循环发两对 down/up(间隔 50ms),**从不设置 `EventField.mouseEventClickState`**。
+- 来源:agent-desktop(mouse/mod.rs:146-172)——macOS 判定 double/triple click 靠递增的 `MOUSE_EVENT_CLICK_STATE`,同循环 `set_click_count(down/up, i)`,击内 10ms/击间 30ms;ocu 双击间 60-80ms 同理。
+- 修法:click 循环里给每对 down/up `event.setIntegerValueField(.mouseEventClickState, value: Int64(i+1))`;间隔对齐 10/30ms。
+
+**E3. Tools 侧打字不清 flags → 用户物理按住修饰键时,agent 打字变成快捷键**
+- Vela 现状:**TextInjector 的 EventPoster 已清**(`keyDown.flags = []` 注释「中和用户按住的修饰键」);但 Tools 的 `CGEventPoster.typeChunk`(RealKeyboardTyping 兜底通道)构造事件后**直接 keyboardSetUnicodeString,没清 flags**——同一个产品两套行为,又是「两套 CGEvent 机制」(ADR-0022 已立案)的病。
+- 来源:cua(keyboard.rs)——每次显式 `set_flags(CGEventFlagNull)`,理由:HIDSystemState 源会**继承物理按住的修饰键**;Peekaboo 清单第 3 条同款(10-17 就记过)。
+- 修法:typeChunk 两事件加 `flags = []`;顺带 A-2 加的 typeUnicode 路径同查。根治归 ADR-0022 的「统一 CGEvent 发布器」票。
+
+**E4. AXSecureTextField 的 value 无读取门禁 → 密码明文可能进 [eN] 表**
+- Vela 现状:`LiveAXReader.read` 无条件批量读 `kAXValueAttribute`,AXSecureTextField 不在 textInputRoles → 走「非 textInput 且 title 空 → label=value.prefix(40)」分支(AXSnapshot.swift element(from:))——若系统对该字段放行 value,密码字符就进了模型观察。
+- 来源:agent-desktop(node_attribute_names.rs `safe_attribute_mask`)——**SecureTextField 一律不读 VALUE,role/subrole 任一是即拒**;ocu 同款门禁。
+- 修法:LiveAXReader 里 role==AXSecureTextField 时 value 置空不渲染;一行。
+
+### P1 高价值缺口(并入既有票)
+
+**并入 B(观察批)**:
+- **B+ Chromium 设 AX 后无 materialize 等待**:Vela `primeChromiumIfNeeded` 设完立即 capture → 首轮常是空树。三仓全部有等待:ocu 30×0.1s 重走(被盖窗口不轮询)、agent-desktop 设 Enhanced 后固定 settle 2s、cua 4s 轮询+空 AXWebArea 不算内容+按 (pid,进程启动时刻) 缓存防 pid 复用。修法:设属性后若树为空且 app 是 Chromium 系,重走 ≤2s。
+- **B+ 菜单栏不折叠**:Vela `leafRoles` 把 AXMenuBarItem 排除在叶子外(=展开它的菜单),Chrome 一窗菜单项可吃掉九成节点预算。cua(tree.rs):未选中(`AXSelected != true`)的 AXMenuBarItem 在此截断,菜单栏行追加 `(menus collapsed)` 提示——选中即展开,点菜单栏项天然两段式。修法一行判定。
+- **B+ children 只读 AXChildren**:Vela LiveAXReader 只批量读 `kAXChildrenAttribute`,Outline/List/Table/Browser 的行在 AXRows/AXVisibleChildren 里时全漏。ocu:AXVisibleChildren 优先,否则 [AXChildren, AXRows, AXContents] 依序合并去重;agent-desktop:AXChildren 空且 Available 即停(**空数组=确无子,不得再读 AXContents 把别人的子接上**),分页 128/页。
+- **B+(已有)AXEnhancedUserInterface + 环检测 + 深度上限 + 提示词修正**不变。
+
+**并入 D(工具面)**:
+- **D+ open_app 无就绪等待**:Vela `open -a` 退出码 0 即报「已打开」,模型下一轮立刻点击常落空。agent-desktop(launch.rs):等 `NSRunningApplication.isFinishedLaunching` + 1.5s grace(窗口到 WindowServer 的间隙),轮询间隔 25ms→250ms 指数化;cua:50ms 轮询、`is_still_launching`、单次尝试不足即超时(不重复慢尝试)。修法:open 成功后轮询 isFinishedLaunching ≤1.5s 再返回(拿不到 NSRunningApplication 就退化为现状)。
+
+### P2 记录在案(低优先/顺车)
+
+- 点击前 approach(x-1→x,各 10ms)+ 100ms 内落点验证(0.5pt 容差,agent-desktop mouse_move.rs)——hover 依赖型控件才需要,Vela 坐标点击是兜底路径,收益中低。
+- 滚轮单事件 ≤10 行、块间 5ms(agent-desktop/cua 同款);Vela 一次 ±60 行单事件未分块。
+- AX 单属性读重试壳:3 次、仅 cannotComplete、1ms 间隔(agent-desktop read_recovery)。
+- 子节点分页读(AXUIElementCopyAttributeValues 128/页,agent-desktop)——万行表格不整拉;与票 D find_control 顺车。
+- frame NaN 显式 isFinite 防御:Vela 现在靠「NaN 与任何数比较=false」被 `width>=2`/`intersects` 侥幸过滤,建议 LiveAXReader.frame 加显式检查(ocu:Contacts 编辑态实测给 NaN frame;一条 NaN 崩过 ocu 的 helper)。
+- NSWorkspace 反诈:fresh launch 不得复用既有实例 token(agent-desktop launch.rs)——Vela open 语义宽松,低优。
+- 空 AXChildren=确无子的语义(agent-desktop child_source)——Vela 不回退 AXContents 本就没这个 bug,记录防将来加回退时踩。
+
+### Vela 已有/已侥幸防住(不用抄)
+
+- press 前查动作名单、未广告绝不 perform(Vela ✓ 与 agent-desktop「未广告绝不 perform」同款,防 responder 假 success);
+- focus 双写法(元素 kAXFocused → app FocusedUIElement)+ 读回核实(Vela ✓);
+- hidSystemState 源 + cghidEventTap(Vela ✓,理由与 ocu/cua 一致:Chromium 拒收其它源);
+- TextInjector 逐字素打字 + flags 清零 + down/up 同 flags 收尾(Vela ✓,EventPoster 配方);
+- label 链 title→desc→placeholder(Vela ✓ desc 补位,Calculator 数字键场景成立);
+- 批量读三态(value 槽 isAXValue 检查 + 类型转换,Vela 基本等价 absent/unknown);
+- echo 文本(labels 全等过滤,Vela 部分防住);
+- kAXErrorCannotComplete→uncertain 的 mutation 语义(Vela ✓,A-1/A-2 已成体系);
+- 像素=点 1:1(F1 契约,免掉 ocu 的 scale 换算全家)。
+
+### 明确不借(细节级新增)
+
+后台点击全家(sky_click 事件字段/primer/focus record/WindowServer 1002 记忆)、Locked Use IPC/audit token、NSWorkspace frontmost 冻结对策(Vela 是有 runloop 的 app,不适用 daemon 坑)、bring_to_front 三重验证(前台路径,A-3 时再评)、perception 坐标换算、capture_id/PNG 契约。
+
+### 票面影响汇总
+
+| 新账 | 归属 |
+|---|---|
+| E1-E4 四件套 | **新票 E「动作正确性批」**(press 分类/双击 clickState/typeChunk flags/secure value,全部小改,全在 AXSnapshotter+CGEventPoster+AXSnapshot) |
+| Chromium settle、菜单折叠、children 回退链 | 并入 B |
+| open_app 就绪等待 | 并入 D |
+| P2 各项 | 记录,顺车 |
+
+执行顺序建议:**E 提到最前**(正确性 > 一切;且 E3 与 ADR-0022 统一 CGEvent 票有联动),然后按既定 A-3→B→C→D。
+
 ## 来源
 
 - 三仓深读报告(2026-11-08,本会话三份并行代理,关键结论 file:line 已inline 在上);Vela 手线 20 项审计(同日,代理实读 Sources/)。
+- **二轮细节考古(2026-11-08,§九)**:三仓 156 条微观细节三份并行代理报告 + Vela 侧 AXSnapshot.swift / AXSnapshotter.swift(LiveAXReader、AXElementHandle.press) / TextInjector/EventPoster.swift 实读核实。
 - 前序:10-17 Peekaboo/OpenClaw 调研、10-21 ZCode CUA 逆向文档比对(`docs/research/voiceos-analysis.md` 相关条目与记忆)。
