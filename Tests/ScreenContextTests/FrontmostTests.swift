@@ -52,10 +52,10 @@ struct SelfProcessGuardTests {
     }
 
     @Test("前台是自身:capture 返回无有效前台空快照,零 AX 读,ref 表为空")
-    func captureSkipsSelf() {
+    func captureSkipsSelf() async {
         let reader = CountingReader()
         let snapshotter = AXSnapshotter(frontmost: Self.ownApp, reader: reader.read)
-        let snap = snapshotter.capture()
+        let snap = await snapshotter.capture()
         #expect(snap.appName == "(无有效前台应用)")
         #expect(snap.elements.isEmpty)
         #expect(reader.count == 0)
@@ -63,9 +63,9 @@ struct SelfProcessGuardTests {
     }
 
     @Test("无前台:沿用「(未知)」空快照,零 AX 读")
-    func captureNoFrontmost() {
+    func captureNoFrontmost() async {
         let reader = CountingReader()
-        let snap = AXSnapshotter(frontmost: { nil }, reader: reader.read).capture()
+        let snap = await AXSnapshotter(frontmost: { nil }, reader: reader.read).capture()
         #expect(snap.appName == "(未知)")
         #expect(reader.count == 0)
     }
@@ -79,11 +79,11 @@ struct SelfProcessGuardTests {
     }
 
     @Test("前台为他应用:身份如实透传,AX 读失败优雅降级为仅应用名(真窗口路径由 SnapshotBuilderTests 与真机覆盖)")
-    func captureForeignPropagates() {
+    func captureForeignPropagates() async {
         let reader = CountingReader()
         // 不存在的 pid:copyElement 失败 → 仅应用名快照,不崩、无残留 ref
         let foreign = FrontmostApp(pid: 999_999, localizedName: "幽灵应用", bundleID: "ghost.app")
-        let snap = AXSnapshotter(frontmost: { foreign }, reader: reader.read).capture()
+        let snap = await AXSnapshotter(frontmost: { foreign }, reader: reader.read).capture()
         #expect(snap.appName == "幽灵应用")
         #expect(snap.bundleID == "ghost.app")
         #expect(snap.elements.isEmpty)

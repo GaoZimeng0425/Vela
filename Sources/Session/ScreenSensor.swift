@@ -42,7 +42,9 @@ public struct ScreenSensor: Sensing {
         if s.elements.isEmpty {
             lines.append("(这个窗口没有可读的辅助功能信息:没有可用 ref——用 look 看截图,再按它给的坐标 click)")
         } else {
-            lines.append("可操作元素(click / type_text / scroll 用 ref 指定;* = 当前焦点):")
+            // 票 B6:表里有「看不出可点但支持 press」的区域时才解释 [可press] 标记
+            let pressLegend = s.elements.contains(where: \.pressable) ? ";[可press] = 该区域可点击" : ""
+            lines.append("可操作元素(click / type_text / scroll 用 ref 指定;* = 当前焦点\(pressLegend)):")
             lines += s.elements.map(Self.line)
         }
 
@@ -66,8 +68,11 @@ public struct ScreenSensor: Sensing {
     private static func line(_ e: AXSnapshot.Element) -> String {
         let marker = e.focused ? "* " : ""
         let value = e.value.isEmpty ? "" : "=「\(clean(String(e.value.prefix(80))))」"
+        // 票 B6:动作能力广告——角色看不出可点(网页可点 div=AXGroup)但探测到 AXPress 的,
+        // 标出来模型才不用试错(cua [actions=[press]] 同款)
+        let press = e.pressable ? " [可press]" : ""
         // 不写坐标(ADR-0019 第 5 条):有 ref 就用 ref;坐标只在没有合适元素时经 look 拿
-        return "\(marker)[\(e.ref)] \(clean(AXSnapshot.Element.shortRole(e.role)))「\(clean(e.label))」\(value)"
+        return "\(marker)[\(e.ref)] \(clean(AXSnapshot.Element.shortRole(e.role)))「\(clean(e.label))」\(value)\(press)"
     }
 
     /// 屏幕内容清洗:换行折成空格,「」换成『』(无法闭合我们的引号)。

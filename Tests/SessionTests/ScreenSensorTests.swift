@@ -8,10 +8,10 @@ import ScreenContext
 /// 屏幕观察渲染:给模型读的文本(ref 清单/焦点/选区/窗口文字/预算/注入防护)。
 @Suite("ScreenSensor")
 struct ScreenSensorTests {
-    private func element(_ ref: String, _ role: String, _ label: String, value: String = "", focused: Bool = false) -> AXSnapshot.Element {
+    private func element(_ ref: String, _ role: String, _ label: String, value: String = "", focused: Bool = false, pressable: Bool = false) -> AXSnapshot.Element {
         AXSnapshot.Element(ref: ref, role: role, label: label, value: value,
                            frame: CGRect(x: 100, y: 200, width: 40, height: 20), focused: focused,
-                           isTextInput: role == "AXTextField")
+                           isTextInput: role == "AXTextField", pressable: pressable)
     }
 
     @Test("渲染:注入防护头、应用/窗口、ref 清单(焦点星标/值,不带坐标)、选区、窗口文字")
@@ -67,5 +67,19 @@ struct ScreenSensorTests {
         let observation = await sensor.observe()
         #expect(observation.text.contains("备忘录"))
         #expect(observation.imageJPEG == Data([9]))
+    }
+
+    @Test("票 B6:pressable 元素行尾标 [可press] 并在表头解释;普通元素与无 pressable 的快照不标")
+    func renderPressableAdvertisement() {
+        let snapshot = AXSnapshot(
+            appName: "网页",
+            elements: [element("e1", "AXGroup", "卡片", pressable: true), element("e2", "AXButton", "发送")])
+        let text = ScreenSensor.render(snapshot)
+        #expect(text.contains("[e1] group「卡片」 [可press]"))
+        #expect(text.contains("[可press] = 该区域可点击"))  // 表头图例(只在有用到时出现)
+        #expect(!text.contains("[e2] button「发送」 [可press]"))
+
+        let plain = ScreenSensor.render(AXSnapshot(appName: "网页", elements: [element("e1", "AXButton", "发送")]))
+        #expect(!plain.contains("[可press]"))
     }
 }

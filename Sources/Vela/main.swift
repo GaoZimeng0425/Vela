@@ -179,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             // 屏幕观察:前台窗口 AX 快照(大脑每轮看到的就是这段)
             let started = ContinuousClock.now
-            let snapshot = await Task.detached { AXSnapshotter().capture() }.value
+            let snapshot = await Task.detached { await AXSnapshotter().capture() }.value
             print("snapshot: \(snapshot.elements.count) 元素 / \(snapshot.texts.count) 段文字,耗时 \(ContinuousClock.now - started)")
             print(ScreenSensor.render(snapshot).split(separator: "\n").prefix(25).joined(separator: "\n"))
 
