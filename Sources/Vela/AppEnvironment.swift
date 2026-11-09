@@ -14,6 +14,7 @@ import Tools
 import ScreenContext
 import AgentCore
 import EventCore
+import ComputerUse
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor

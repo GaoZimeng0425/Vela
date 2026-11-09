@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import AgentCore
 import ScreenContext
+@testable import ComputerUse
 @testable import Tools
 
 /// 票 C(旧账批)Tools 侧:帧龄标注 / 显示器越界拒收 / 坐标属主定向。

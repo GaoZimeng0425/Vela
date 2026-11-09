@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import AgentCore
 import ScreenContext
+import ComputerUse
 
 // MARK: - 六个工具(ADR-0011:ref 语义定位优先,坐标兜底)
 

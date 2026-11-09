@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import AgentCore
 import ScreenContext
+@testable import ComputerUse
 @testable import Tools
 
 /// 按序返回预设读数的计数器(竞争检测测试用)。

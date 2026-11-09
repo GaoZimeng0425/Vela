@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+@testable import ComputerUse
 @testable import Tools
 
 /// 票 E2/E3:CGEvent 字段正确性——双击 click state 与打字 flags 清空。
