@@ -331,17 +331,25 @@ public struct ClickTool: AgentTool {
     private let frontmostPID: @Sendable () async -> pid_t?
     /// 票 C4:坐标属主(注入点;默认=最上层盖住该点的普通窗口,前台作回退)
     private let pointOwnerPID: @Sendable (CGPoint) -> pid_t?
+    /// 票 C3:显示器并集(注入点;默认=活动显示器布局,越界拒收用)
+    private let screens: @Sendable () -> CGRect
+    /// 票 A-3:物理输入计数(注入点;默认=真人鼠标活动计数,竞争警示用)
+    private let physical: @Sendable () -> Int64
 
     public init(
         poster: EventSynthesizing,
         elements: any ElementResolving = EmptyElementTable(),
         frontmostPID: (@Sendable () async -> pid_t?)? = nil,
-        pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil
+        pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil,
+        screens: (@Sendable () -> CGRect)? = nil,
+        physical: (@Sendable () -> Int64)? = nil
     ) {
         self.poster = poster
         self.elements = elements
         self.frontmostPID = frontmostPID ?? Self.frontmostForeignPID
         self.pointOwnerPID = pointOwnerPID ?? CoordinateOwnership.ownerPID(at:)
+        self.screens = screens ?? ScreenGeometry.liveUnion
+        self.physical = physical ?? PhysicalInput.liveCounter
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -392,8 +400,8 @@ public struct ClickTool: AgentTool {
         }
         // 票 C3:出了所有活动显示器的并集 = 坐标一定无效(旧布局截图的坐标/幻觉坐标),
         // 诚实拒绝而不是点到屏幕外
-        let screens = ScreenGeometry.displayUnion()
-        if !screens.isInfinite, !screens.contains(point) {
+        let union = screens()
+        if !union.isInfinite, !union.contains(point) {
             return ToolResult(effect: .rejected, detail: "坐标 \(target) 在当前所有屏幕的范围之外(可能来自显示器布局已变的旧截图)——重新 look 或换个目标")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
@@ -404,7 +412,7 @@ public struct ClickTool: AgentTool {
         // 解析不出(自家窗口盖住/浮动层)才回退前台。
         let wantPhysical = nonEmpty(call.string("move_cursor")) == "true"
         let expectedEvents = 1 + Int64(max(1, count)) * 2  // move + 每击 down/up(竞争检测扣除自报数)
-        let inputBefore = PhysicalInput.counter()
+        let inputBefore = physical()
         // await 不能进 ?? 的自动闭包:先取前台,再合成目标(属主优先,前台回退)
         let frontmost = await frontmostPID()
         if !wantPhysical, let pid = pointOwnerPID(point) ?? frontmost,
@@ -412,19 +420,20 @@ public struct ClickTool: AgentTool {
             return Self.notingPhysicalInput(
                 ToolResult(effect: .delivered,
                            detail: "已\(count == 2 ? "双击" : "点击") \(target)(定向投递未动鼠标;网页/画布类若无效,改传 move_cursor)"),
-                since: inputBefore, expectedEvents: expectedEvents)
+                since: inputBefore, expectedEvents: expectedEvents, counter: physical)
         }
         let ok = await poster.click(x: point.x, y: point.y, button: button, clickCount: count)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected
         let result = ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)")
                         : ToolResult(effect: .rejected, detail: "点击失败")
-        return Self.notingPhysicalInput(result, since: inputBefore, expectedEvents: expectedEvents)
+        return Self.notingPhysicalInput(result, since: inputBefore, expectedEvents: expectedEvents, counter: physical)
     }
 
     /// 动作期间检测到真人鼠标输入(计数增量减去自报事件数)→ 追加警示;
-    /// 只诚实回报,不中断序列(票 A-3:竞争检测)。
-    static func notingPhysicalInput(_ result: ToolResult, since inputBefore: Int64, expectedEvents: Int64) -> ToolResult {
-        guard PhysicalInput.counter() - inputBefore - expectedEvents > 0 else { return result }
+    /// 只诚实回报,不中断序列(票 A-3:竞争检测)。计数器经参数注入。
+    static func notingPhysicalInput(_ result: ToolResult, since inputBefore: Int64, expectedEvents: Int64,
+                                    counter: @Sendable () -> Int64) -> ToolResult {
+        guard counter() - inputBefore - expectedEvents > 0 else { return result }
         return ToolResult(ok: result.ok,
                           detail: result.detail + "(注意:执行期间检测到你的鼠标活动,结果可能受影响)",
                           image: result.image, effect: result.effect)
@@ -445,6 +454,7 @@ public struct ClickTool: AgentTool {
 /// 旧截图的坐标可能整体错位。能**强制**的那部分是全局并集:出了并集一定无效;
 /// 并集内的错位无法免证检测,靠 look 结果的年龄标注 + 每轮重采兜底。
 /// 读不到显示器信息时返回 infinite(fail-open:拦不住比全拦死好)。
+/// 经工具参数注入(ClickTool/ScrollTool 的 screens),不做进程级可换状态。
 enum ScreenGeometry {
     static let liveUnion: @Sendable () -> CGRect = {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
@@ -452,17 +462,11 @@ enum ScreenGeometry {
         guard CGGetActiveDisplayList(16, &ids, &count) == .success, count > 0 else { return .infinite }
         return ids.prefix(Int(count)).reduce(CGRect.null) { $0.union(CGDisplayBounds($1)) }
     }
-
-    private static let box = LockedBox<@Sendable () -> CGRect>(liveUnion)
-
-    /// 当前活动显示器的全局并集(测试可注入)
-    static var displayUnion: @Sendable () -> CGRect { box.get }
-    static func setDisplayUnion(_ body: @escaping @Sendable () -> CGRect) { box.set(body) }
 }
 
 /// 用户物理输入竞争检测(票 A-3,Peekaboo 同思路):比对动作前后 HID 状态的
 /// 鼠标事件计数,减去我们自己投递的事件数——余量为正 = 执行期间有真人鼠标输入。
-/// 计数器可注入(单测;Swift 6 下全局可变状态装进 let 锁盒)。
+/// 经工具参数注入(ClickTool 的 physical),不做进程级可换状态。
 enum PhysicalInput {
     /// 真实现:mouseMoved + 左/右 mouseDown 计数之和(与用户物理输入同源的状态)
     static let liveCounter: @Sendable () -> Int64 = {
@@ -470,21 +474,6 @@ enum PhysicalInput {
             $0 + Int64(CGEventSource.counterForEventType(.hidSystemState, eventType: $1))
         }
     }
-
-    private static let box = LockedBox<@Sendable () -> Int64>(liveCounter)
-
-    /// 当前计数器(默认 liveCounter;测试可替换)
-    static var counter: @Sendable () -> Int64 { box.get }
-    static func setCounter(_ body: @escaping @Sendable () -> Int64) { box.set(body) }
-}
-
-/// Swift 6 并发安全的可变盒。
-final class LockedBox<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: T
-    init(_ value: T) { self.value = value }
-    var get: T { lock.withLock { value } }
-    func set(_ newValue: T) { lock.withLock { value = newValue } }
 }
 
 /// scroll:竖向滚动;传 ref 或 x/y 时先把鼠标移过去(滚的是鼠标下的区域)。
@@ -500,10 +489,14 @@ public struct ScrollTool: AgentTool {
 
     private let poster: EventSynthesizing
     private let elements: any ElementResolving
+    /// 票 C3:显示器并集(注入点;默认=活动显示器布局,越界拒收用)
+    private let screens: @Sendable () -> CGRect
 
-    public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable()) {
+    public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable(),
+                screens: (@Sendable () -> CGRect)? = nil) {
         self.poster = poster
         self.elements = elements
+        self.screens = screens ?? ScreenGeometry.liveUnion
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -521,8 +514,8 @@ public struct ScrollTool: AgentTool {
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         if let point {
             // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
-            let screens = ScreenGeometry.displayUnion()
-            if !screens.isInfinite, !screens.contains(point) {
+            let union = screens()
+            if !union.isInfinite, !union.contains(point) {
                 return ToolResult(effect: .rejected, detail: "坐标 (\(Int(point.x)),\(Int(point.y))) 在当前所有屏幕的范围之外(显示器布局可能已变)——重新 look 或换个目标")
             }
             _ = await poster.moveMouse(x: point.x, y: point.y)
