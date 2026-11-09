@@ -9,8 +9,8 @@ import Session
 import Speaker
 import UsageStats
 import ShortcutsBridge
-import Brain
-import Tools
+import Provider
+import CommonTools
 import ScreenContext
 import AgentCore
 import EventCore

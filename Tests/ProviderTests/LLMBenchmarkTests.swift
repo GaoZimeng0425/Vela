@@ -1,6 +1,6 @@
 import AgentCore
 import Testing
-@testable import Brain
+@testable import Provider
 
 /// 工单 10:基准判分纯逻辑。
 @Suite("LLM 基准判分")

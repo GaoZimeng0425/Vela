@@ -5,11 +5,11 @@ import ScreenContext
 import ShortcutsBridge
 import AgentCore
 @testable import ComputerUse
-@testable import Tools
+@testable import CommonTools
 
 /// 六工具与注册表:参数校验/分发/ref 语义定位/解析(输入合成全部注入假发射器,不发真事件)。
 @Suite("ToolRegistry")
-struct ToolsTests {
+struct CommonToolsTests {
     // MARK: - 测试替身
 
     private final class Recorder: @unchecked Sendable {

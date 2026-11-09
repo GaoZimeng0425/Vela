@@ -4,8 +4,8 @@ import Permissions
 import Transcriber
 import Session
 import AgentCore
-import Tools
-import Brain
+import CommonTools
+import Provider
 import ScreenContext
 
 @main

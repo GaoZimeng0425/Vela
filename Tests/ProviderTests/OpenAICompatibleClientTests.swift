@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import AgentCore
-@testable import Brain
+@testable import Provider
 
 /// OpenAI 兼容客户端:中立会话 → 线上消息(时序/回放/转义)、响应解析、重试与取消,
 /// 传输层注入固定应答,不打真网。

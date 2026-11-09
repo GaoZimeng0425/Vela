@@ -28,4 +28,6 @@
 
 ## 实施(2026-11-09)
 
-拆分票按上文迁移清单执行(分支 feature/computer-use-module):CGEventPoster.swift 与 EscapeYieldingPoster.swift 整文件迁入 `Sources/ComputerUse/`,4 个产品文件与 6 个测试文件加 `import ComputerUse`,Package.swift 四处(product / Vela deps / Tools deps / ToolsTests deps),AGENTS.md「16 个模块」→「17 个模块」。零行为变化,poster 测试暂留 ToolsTests(经 Tools 面测试,后续票再随模块归位)。A-1/A-2/A-3、B、C、D 六票已在旧归属完成并合并,搬家携带其全部新逻辑。
+拆分票按上文迁移清单执行(分支 feature/computer-use-module):CGEventPoster.swift 与 EscapeYieldingPoster.swift 整文件迁入 `Sources/ComputerUse/`,4 个产品文件与 6 个测试文件加 `import ComputerUse`,Package.swift 四处(product / Vela deps / Tools deps / ToolsTests deps),AGENTS.md「16 个模块」→「17 个模块」。零行为变化,poster 测试暂留 ToolsTests(经 Tools 面测试,后续票再随模块归位)。A-1/A-2/A-3、B、C、D 六票已在旧归属完成并合并,搬家携带其全部新逻辑。插队一张竞态修复票(feature/inject-tool-globals):A-3/C3 引入的进程级可换全局(PhysicalInput.counter / ScreenGeometry.displayUnion)与 Swift Testing 并行套件存在竞态、门禁随机失败,改为工具参数注入(ClickTool 的 screens/physical、ScrollTool 的 screens,默认真实现)并删除可换盒——结构性根除。
+
+改名票(分支 feature/module-renames,2026-11-09):Brain → Provider、Tools → CommonTools(目录、Package.swift product/target/testTarget、全部 import 与 @testable import、测试目录 BrainTests→ProviderTests 与 ToolsTests→CommonToolsTests)。纯改名,模块数不变(17)。

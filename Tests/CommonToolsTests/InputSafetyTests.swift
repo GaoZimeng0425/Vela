@@ -4,7 +4,7 @@ import Testing
 import AgentCore
 import ScreenContext
 @testable import ComputerUse
-@testable import Tools
+@testable import CommonTools
 
 /// 按序返回预设读数的计数器(竞争检测测试用)。
 final class SeqCounter: @unchecked Sendable {
