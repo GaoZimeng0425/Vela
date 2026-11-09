@@ -4,6 +4,7 @@ import AgentCore
 import ProcessRunner
 import ScreenContext
 import ShortcutsBridge
+@testable import ComputerUse
 @testable import Tools
 
 /// 动作工具的效果分档接线(票 A-1):只断言 ToolResult.effect;

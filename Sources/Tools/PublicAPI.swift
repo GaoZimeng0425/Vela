@@ -2,6 +2,7 @@ import Foundation
 import AgentCore
 import ScreenContext
 import ShortcutsBridge
+import ComputerUse
 
 // MARK: - 工具协议(值类型 ToolCall/ToolResult/ToolParam 定义在 AgentCore)
 
