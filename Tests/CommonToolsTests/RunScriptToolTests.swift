@@ -3,7 +3,7 @@ import Testing
 import AgentCore
 import ProcessRunner
 import ShortcutsBridge
-@testable import Tools
+@testable import CommonTools
 
 /// run_script(工单 12):在用户 shell 里跑命令,只回读尾部 + 退出码;超时有上限;被打断立即结束。
 struct RunScriptToolTests {

@@ -1,7 +1,7 @@
 import Foundation
 import AgentCore
 import TextInjector
-import Tools
+import CommonTools
 import ComputerUse
 
 /// type_text 的生产实现:走 TextInjector 三级回落(AX 直写 → ⌘V → 逐字符)。

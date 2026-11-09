@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import ComputerUse
-@testable import Tools
+@testable import CommonTools
 
 /// Agent 自己按无修饰的 Esc 时,先让出会话期的打断键(否则被 Vela 截走、还打断本场)。
 struct EscapeYieldingPosterTests {

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import AgentCore
-@testable import Brain
+@testable import Provider
 
 /// 票 A-2:工具结果回喂模型时带上效果标签(重试语义),一处渲染全工具受益。
 @Suite("工具结果效果标签渲染")

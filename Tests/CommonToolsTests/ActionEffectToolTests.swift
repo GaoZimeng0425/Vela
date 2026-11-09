@@ -5,7 +5,7 @@ import ProcessRunner
 import ScreenContext
 import ShortcutsBridge
 @testable import ComputerUse
-@testable import Tools
+@testable import CommonTools
 
 /// 动作工具的效果分档接线(票 A-1):只断言 ToolResult.effect;
 /// ok 与 detail 的行为由既有测试钉住,这里不重复。
