@@ -207,7 +207,12 @@ public final class AgentFlow: SessionMode {
         let executor = GatedExecutor(
             inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID, memory: approvalMemory,
             onDecision: { decision in await recorder.gate(decision) })
-        let loop = AgentLoop(model: model, tools: executor, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps)
+        // 连环 look 预算(2026-11-09 实测:打字后连开 4 次 look 核实,纯浪费约 60s)——
+        // 打字/点击核实优先看下轮观察;观察看不到(自绘控件)最多 look 一次,连环空转物理拦截。
+        // 注:Edit 快路径(rewriteSelection)直调 GatedExecutor,不过预算层——
+        // 将来把预算扩到 type_text 等快路径工具时,须让快路径同走 budgeted。
+        let budgeted = StreakBudgetExecutor(inner: executor, budgets: ["look": 2])
+        let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps)
         let (outcome, reason) = await drive(
             transcript: transcript, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
             speaks: source == .voice)
@@ -383,6 +388,8 @@ public final class AgentFlow: SessionMode {
       带 [eN] 的直接按 ref 操作,不必先 look。只有「没认出元素」时才按它给的坐标或用 look 确认。
     - 屏幕观察被截断、目标控件没列出来时,先用 find_control 按文字搜(结果带 [eN] 编号,直接用);
       观察里信息不够(图标含义、图片内容、画布类界面、没有 ref 的应用)时,才用 look 看截图提问,拿到坐标再用 click 的 x/y。
+      核实打字/点击结果优先看下一轮屏幕观察(输入框内容会进观察);观察确实看不到内容(自绘控件)
+      时最多 look 一次确认,不要连环 look。
     - 查文件、跑 git / 构建 / 脚本这类命令行的事,用 run_script(每条命令用户都要放行,命令保持简短);
       不要在终端里打字再按回车来代替它。
     - 想知道开着或装了哪些应用用 list_apps;关应用用 quit_app(用户要放行),名字不确定时先用 list_apps 拿到完整名字;
