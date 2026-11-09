@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import AgentCore
@@ -22,8 +23,8 @@ final class SeqCounter: @unchecked Sendable {
 }
 
 /// 票 A-3 输入安全批:定向投递阶梯、Secure Input 守卫、物理输入竞争警示。
-/// 串行:测试要临时替换 PhysicalInput.counter(进程级全局)。
-@Suite("输入安全", .serialized)
+/// 计数器/显示器并集经工具参数注入,不碰进程级状态(并行安全)。
+@Suite("输入安全")
 struct InputSafetyTests {
     // MARK: - 假件
 
@@ -55,9 +56,13 @@ struct InputSafetyTests {
         }
     }
 
-    private func clickTool(poster: RecordingPoster, frontmost: pid_t?) -> ClickTool {
-        // 属主解析注入 nil:测试里别真查屏幕窗口(结果随桌面状态漂移),走前台回退路径
-        ClickTool(poster: poster, elements: EmptyElementTable(), frontmostPID: { frontmost }, pointOwnerPID: { _ in nil })
+    private func clickTool(poster: RecordingPoster, frontmost: pid_t?,
+                           physical: @escaping @Sendable () -> Int64 = { 0 },
+                           screens: @escaping @Sendable () -> CGRect = { .infinite }) -> ClickTool {
+        // 属主解析注入 nil:测试里别真查屏幕窗口(结果随桌面状态漂移),走前台回退路径;
+        // physical 默认静音竞争检测,screens 默认 fail-open 不拦坐标
+        ClickTool(poster: poster, elements: EmptyElementTable(), frontmostPID: { frontmost },
+                  pointOwnerPID: { _ in nil }, screens: screens, physical: physical)
     }
 
     private static let coordArgs: [String: String] = ["x": "100", "y": "200"]
@@ -67,9 +72,6 @@ struct InputSafetyTests {
     @Test("坐标默认走定向投递:不动鼠标,带 move_cursor 升级指引,效果=delivered")
     func coordinateDefaultsToTargeted() async {
         let poster = RecordingPoster()
-        PhysicalInput.setCounter { 0 }  // 静音竞争检测
-        defer { PhysicalInput.setCounter(PhysicalInput.liveCounter) }
-
         let result = await clickTool(poster: poster, frontmost: 4242).execute(
             ToolCall(name: "click", args: Self.coordArgs))
 
@@ -85,9 +87,6 @@ struct InputSafetyTests {
 
     @Test("move_cursor=true 显式走物理点击(旧行为);无前台 pid / 定向构造失败也回落物理")
     func physicalPaths() async {
-        PhysicalInput.setCounter { 0 }
-        defer { PhysicalInput.setCounter(PhysicalInput.liveCounter) }
-
         // 显式 move_cursor
         let poster = RecordingPoster()
         _ = await clickTool(poster: poster, frontmost: 4242).execute(
@@ -135,17 +134,14 @@ struct InputSafetyTests {
     func physicalInputWarning() async {
         // 按序返回 [before, after]:after - before - 3(自报:move+down+up)= 7 次真人输入 → 警示
         let seq = SeqCounter([0, 10])
-        PhysicalInput.setCounter { seq() }
-        defer { PhysicalInput.setCounter(PhysicalInput.liveCounter) }
-
         let poster = RecordingPoster()
-        let warned = await clickTool(poster: poster, frontmost: nil).execute(  // 走物理路径
+        let warned = await clickTool(poster: poster, frontmost: nil, physical: { seq() }).execute(  // 走物理路径
             ToolCall(name: "click", args: Self.coordArgs))
         #expect(warned.detail.contains("检测到你的鼠标活动"))
 
         // 静音:计数无增量 → 无警示
         seq.reset([7, 7])
-        let quiet = await clickTool(poster: poster, frontmost: nil).execute(
+        let quiet = await clickTool(poster: poster, frontmost: nil, physical: { seq() }).execute(
             ToolCall(name: "click", args: Self.coordArgs))
         #expect(!quiet.detail.contains("检测到你的鼠标活动"))
     }
