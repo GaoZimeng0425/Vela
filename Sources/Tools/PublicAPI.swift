@@ -37,7 +37,7 @@ public struct ToolRegistry: ToolExecuting {
         self.specs = tools.map(\.spec).sorted { $0.name < $1.name }
     }
 
-    /// 全家桶(真机装配入口):九个动作工具 + 可选的 look(给了视觉模型才有)。
+    /// 全家桶(真机装配入口):九个动作工具 + 可选的 look(给了视觉模型才有)与 find_control(给了查询器才有)。
     /// 元素操作按 ref 走 `elements`(与传感器共享同一快照器);
     /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
     public init(
@@ -48,9 +48,10 @@ public struct ToolRegistry: ToolExecuting {
         scripts: any ScriptRunning = ShellScriptRunner(),
         apps: any AppCataloging = SystemAppCatalog(),
         vision: (any LanguageModel)? = nil,
-        screenshot: @escaping @Sendable () async -> Data? = { nil }
+        screenshot: @escaping @Sendable () async -> Data? = { nil },
+        finder: (@Sendable (String) async -> ControlSearch)? = nil
     ) {
-        let actions: [any AgentTool] = [
+        var actions: [any AgentTool] = [
             ClickTool(poster: poster, elements: elements),
             TypeTextTool(typing: typing, elements: elements, poster: poster),
             PressKeyTool(poster: poster),
@@ -61,6 +62,7 @@ public struct ToolRegistry: ToolExecuting {
             RunShortcutTool(runner: shortcuts),
             RunScriptTool(runner: scripts),
         ]
+        if let finder { actions.append(FindControlTool(find: finder)) }  // 票 D1:定向查询
         self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot)] } ?? []))
     }
 

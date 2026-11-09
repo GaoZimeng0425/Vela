@@ -36,6 +36,13 @@ public protocol UIElementHandle: Sendable {
     func press() -> PressOutcome
     /// 设为焦点并**核实**焦点真的过去了(输入框「点进去」);false = 没过去
     func focus() -> Bool
+    /// 票 D2:元素属主进程(type_text 聚焦后等它到前台再注入用);nil = 未知。
+    /// 必须是协议 requirement 才有动态派发(票 A-3 的静态派发坑)
+    var ownerPID: pid_t? { get }
+}
+
+extension UIElementHandle {
+    public var ownerPID: pid_t? { nil }
 }
 
 /// 按 ref 取最近一次快照里的元素。
@@ -48,6 +55,17 @@ public protocol ElementResolving: Sendable {
 
 extension ElementResolving {
     public func element(at point: CGPoint) -> (any UIElementHandle)? { nil }
+}
+
+/// 票 D1:定向查询结果——命中元素 + 「可能不全」标注(收满上限/预算截断,评审 P1-1)。
+public struct ControlSearch: Sendable, Equatable {
+    public let elements: [AXSnapshot.Element]
+    public let truncated: Bool
+
+    public init(elements: [AXSnapshot.Element], truncated: Bool) {
+        self.elements = elements
+        self.truncated = truncated
+    }
 }
 
 // MARK: - 真实现
@@ -64,6 +82,10 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     /// 指点代号:releasePointing 递增,排队中的旧会话查找结果作废
     private var pointingGeneration: UInt64 = 0
     private var lastCapturedRefs: Set<String> = []
+    /// 票 D1:搜索命中的句柄——换表保活(评审 P0-1:每步工具调用前都 observe→整表替换,
+    /// 搜索句柄活不过下一步 click 就是必败死循环);会话结束随 releasePointing 清空。
+    /// 上界:每次搜索 ≤10 条 × 步数上限。
+    private var searched: [String: AXElementHandle] = [:]
     /// 票 C5:pid → 启动代;同 pid 不同代 = 回收,视为没 prime 过(值是 Optional:记录时
     /// 进程已死存 nil,读不到代的死 pid 保持旧语义「每 pid 一次」)
     private var primedPIDs: [pid_t: UInt64?] = [:]
@@ -230,6 +252,43 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             isTextInput: SnapshotBuilder.textInputRoles.contains(info.role))
     }
 
+    /// 票 D1:定向查询(find_control 工具背后)——前台窗口树上按文字搜可操作元素,
+    /// 命中分得**稳定 ref**(与快照同源:同元素同号),可直接 click(ref:)。
+    /// 无前台 / 前台是自己 / 读不到窗口 → 空(与 capture 同护栏)。
+    /// 不 commit:搜索命中写进 pending,下一次 capture 的 commit 一并带走——编号稳定,
+    /// 且命中元素若下一轮快照还在,仍是同一个号。
+    public func findControls(matching query: String, budget: Duration = .seconds(2)) -> ControlSearch {
+        guard let app = frontmost(), !app.isSelf else { return ControlSearch(elements: [], truncated: false) }
+        let appElement = AXUIElementCreateApplication(app.pid)
+        guard let window = Self.copyElement(appElement, kAXFocusedWindowAttribute) else {
+            return ControlSearch(elements: [], truncated: false)
+        }
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        let result = lock.withLock {
+            builder.search(
+                root: window, reader: reader, query: query,
+                shouldStop: { ContinuousClock.now > deadline },
+                ref: { self.refs.ref(for: $0) },
+                identity: { Int(bitPattern: CFHash($0)) })
+        }
+        lock.withLock {
+            for (key, node) in result.handles {
+                if let existing = table[key] {
+                    searched[key] = existing  // 已有句柄照搬:保活过下一次整表替换(评审 P0-1)
+                } else {
+                    let element = result.elements.first { $0.ref == key }
+                    let handle = AXElementHandle(
+                        element: node, pid: app.pid,
+                        summary: element.map { "\(AXSnapshot.Element.shortRole($0.role))「\($0.label)」" } ?? key,
+                        isTextInput: element?.isTextInput ?? false)
+                    table[key] = handle
+                    searched[key] = handle
+                }
+            }
+        }
+        return ControlSearch(elements: result.elements, truncated: result.truncated)
+    }
+
     // MARK: - 指点(ADR-0019)
 
     /// 当前指点代号:查找前取,`resolvePoint` 落表时比对。
@@ -273,12 +332,14 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         return max(0, Double(left.components.seconds) + Double(left.components.attoseconds) / 1e18)
     }
 
-    /// 会话结束:解除全部钉住、作废排队中的查找(ADR-0019:指点只活在会话期内)。
+    /// 会话结束:解除全部钉住、清掉搜索句柄、作废排队中的查找(ADR-0019:指点只活在会话期内)。
     public func releasePointing() {
         lock.withLock {
             pointingGeneration &+= 1
             for ref in pinned.keys where !lastCapturedRefs.contains(ref) { table.removeValue(forKey: ref) }
             pinned = [:]
+            for ref in searched.keys where !lastCapturedRefs.contains(ref) { table.removeValue(forKey: ref) }
+            searched = [:]
             refs.unpinAll()
         }
     }
@@ -293,12 +354,20 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
 
     // MARK: - 私有
 
-    /// 换表时钉住的元素照留;记下本次快照自己的 ref(解钉时不误删仍在屏上的)。
+    /// 换表时钉住的元素与搜索命中的句柄照留;记下本次快照自己的 ref(解钉时不误删仍在屏上的)。
     private func replaceTable(_ newTable: [String: AXElementHandle]) {
         lock.withLock {
             lastCapturedRefs = Set(newTable.keys)
-            table = newTable.merging(pinned.mapValues(\.handle)) { captured, _ in captured }
+            table = Self.mergedTable(captured: newTable, pinned: pinned, searched: searched)
         }
+    }
+
+    /// 表外保活句柄的合并(钉住 + 搜索命中;捕获的优先)。纯函数,单测锁存活语义(评审 P2-8)。
+    static func mergedTable(
+        captured: [String: AXElementHandle], pinned: [String: PinnedEntry], searched: [String: AXElementHandle]
+    ) -> [String: AXElementHandle] {
+        captured.merging(pinned.mapValues(\.handle)) { captured, _ in captured }
+            .merging(searched) { captured, _ in captured }
     }
 
     /// 钉住的元素按观察元素渲染(实时读 frame;已离屏的不列,句柄仍留表)。
@@ -378,6 +447,7 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     let pid: pid_t
     let summary: String
     let isTextInput: Bool
+    var ownerPID: pid_t? { pid }
 
     func currentFrame() -> CGRect? {
         LiveAXReader.frame(of: element)
@@ -455,7 +525,8 @@ struct LiveAXReader: AXTreeReading {
             role: role, title: string(1), desc: string(2),
             value: secure || Self.isAXValue(values[3]) ? "" : string(3),
             placeholder: string(4), frame: Self.frame(position: values[5], size: values[6]),
-            enabled: bool(7, default: true), focused: bool(8, default: false))
+            enabled: bool(7, default: true), focused: bool(8, default: false),
+            selected: bool(11, default: false))  // 票 D3:选中态进表(菜单项/标签页当前项)
         if Self.pressProbeRoles.contains(role), !(info.title.isEmpty && info.desc.isEmpty) {
             var names: CFArray?
             info.pressable = AXUIElementCopyActionNames(node, &names) == .success

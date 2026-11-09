@@ -16,12 +16,15 @@ public struct AXNodeInfo: Sendable, Equatable {
     public var frame: CGRect
     public var enabled: Bool
     public var focused: Bool
+    /// 选中态(菜单项/标签页/列表行;票 D3 进 [eN] 表,B3 起批量读已带)
+    public var selected: Bool
     /// 支持 AXPress(网页里可点的 div 常是 AXGroup + AXPress)
     public var pressable: Bool
 
     public init(
         role: String, title: String = "", desc: String = "", value: String = "", placeholder: String = "",
-        frame: CGRect = .zero, enabled: Bool = true, focused: Bool = false, pressable: Bool = false
+        frame: CGRect = .zero, enabled: Bool = true, focused: Bool = false, selected: Bool = false,
+        pressable: Bool = false
     ) {
         self.role = role
         self.title = title
@@ -31,6 +34,7 @@ public struct AXNodeInfo: Sendable, Equatable {
         self.frame = frame
         self.enabled = enabled
         self.focused = focused
+        self.selected = selected
         self.pressable = pressable
     }
 }
@@ -46,29 +50,43 @@ public struct AXSnapshot: Sendable, Equatable {
         public let value: String
         public let frame: CGRect
         public let focused: Bool
+        /// 选中态(票 D3):菜单项/标签页当前项、列表选中行——模型判断「在哪一项上」的关键状态
+        public let selected: Bool
         public let isTextInput: Bool
         /// 票 B6:支持 AXPress 且角色本身看不出可点(网页可点 div=AXGroup 之类)——渲染进 [eN] 表,
         /// 模型一眼知道能不能点(cua treeMarkdown 的 [actions=[press]] 同款广告)。
         public let pressable: Bool
 
-        public init(ref: String, role: String, label: String, value: String, frame: CGRect, focused: Bool, isTextInput: Bool, pressable: Bool = false) {
+        public init(ref: String, role: String, label: String, value: String, frame: CGRect, focused: Bool, isTextInput: Bool, selected: Bool = false, pressable: Bool = false) {
             self.ref = ref
             self.role = role
             self.label = label
             self.value = value
             self.frame = frame
             self.focused = focused
+            self.selected = selected
             self.isTextInput = isTextInput
             self.pressable = pressable
         }
 
         public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 
-        /// AXButton → button;各种输入框统一 textfield(模型只需知道「能打字」)。
+        /// 票 D3:封闭角色词表——渲染给模型的角色名只有这一套(AXButton → button;各种输入框
+        /// 统一 textfield);app 自定义角色(AXWikiEntry 之类)一律归 "other",不再以自由文本
+        /// 漏给模型(agent-desktop 封闭词表同思路:跨 app 呈现稳定,屏幕内容也混不进角色位)。
+        public static let knownRoles: Set<String> = [
+            "window", "sheet", "drawer", "popover", "toolbar", "group", "button", "checkbox",
+            "radiobutton", "popupbutton", "menubutton", "link", "menuitem", "menubaritem",
+            "menubar", "menu", "slider", "disclosuretriangle", "incrementor", "tab", "tabgroup",
+            "textfield", "image", "statictext", "heading", "cell", "row", "column", "table",
+            "outline", "list", "scrollarea", "webarea", "splitgroup", "growarea",
+        ]
+
         public static func shortRole(_ role: String) -> String {
             if SnapshotBuilder.textInputRoles.contains(role) { return "textfield" }
             let bare = role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
-            return bare.lowercased()
+            let name = bare.lowercased()
+            return knownRoles.contains(name) ? name : "other"
         }
     }
 
@@ -284,6 +302,56 @@ public struct SnapshotBuilder: Sendable {
             truncated: truncated, cyclesSkipped: cyclesSkipped)
     }
 
+    /// 票 D1:定向查询——不渲染整树,DFS 只留命中(标签/提示/值 contains,大小写不敏感),
+    /// 与整窗快照共用同一套预算与护栏(节点/墙钟/深度/子上限/环检测/叶子不进)。
+    /// 命中元素照样经 `ref` 分得**稳定编号**(与快照同源:同元素同号),模型拿到即可
+    /// click(ref:)/type_text(ocu query 的「搜而不是看全表」+ Vela 稳定 ref 的加成)。
+    /// 不做窗口可视区裁剪:滚出可视区/后台窗口里的元素 AXPress 依然有效,搜索要找到它们。
+    public func search<R: AXTreeReading>(
+        root: R.Node, reader: R, query: String,
+        shouldStop: () -> Bool = { false },
+        ref: (R.Node) -> String,
+        identity: ((R.Node) -> Int)? = nil,
+        maxResults: Int = 10
+    ) -> Result<R.Node> {
+        let needle = query.lowercased()
+        var elements: [AXSnapshot.Element] = []
+        var handles: [String: R.Node] = [:]
+        var visited = 0
+        var cyclesSkipped = 0
+        var truncated = false
+        var seen: Set<Int> = []
+        var stack: [(node: R.Node, depth: Int)] = [(root, 0)]
+
+        while let (node, depth) = stack.popLast() {
+            if elements.count >= maxResults {
+                truncated = true  // 收满即停:可能还有,如实标注
+                break
+            }
+            if let id = identity?(node) {
+                if seen.contains(id) { cyclesSkipped += 1; continue }
+                seen.insert(id)
+            }
+            if depth > maxDepth { truncated = true; continue }
+            guard visited < nodeBudget, !shouldStop() else { truncated = true; break }
+            visited += 1
+            let (info, children) = reader.read(node)
+            if [info.title, info.desc, info.placeholder, info.value]
+                .contains(where: { $0.lowercased().contains(needle) }),
+               // 与 build 同款预验:先确认真能成为元素再占号(禁用/太小/无标签不白占号,评审 P2-1)
+               Self.element(from: info, ref: "") != nil,
+               let element = Self.element(from: info, ref: ref(node)) {
+                elements.append(element)
+                handles[element.ref] = node
+            }
+            if !Self.leafRoles.contains(info.role) {
+                if children.count > childCap { truncated = true }
+                stack.append(contentsOf: children.prefix(childCap).reversed().map { ($0, depth + 1) })
+            }
+        }
+        return Result(elements: elements, texts: [], handles: handles, truncated: truncated, cyclesSkipped: cyclesSkipped)
+    }
+
     /// 可交互且在窗口可视区内(滚出窗口的不占名额)。
     static func isElementCandidate(_ info: AXNodeInfo, within window: CGRect?) -> Bool {
         guard interactiveRoles.contains(info.role) || info.pressable else { return false }
@@ -301,7 +369,8 @@ public struct SnapshotBuilder: Sendable {
         guard !label.isEmpty || isTextInput else { return nil }
         return AXSnapshot.Element(
             ref: ref, role: info.role, label: label, value: isTextInput ? String(info.value.prefix(200)) : "",
-            frame: info.frame, focused: info.focused, isTextInput: isTextInput, pressable: info.pressable)
+            frame: info.frame, focused: info.focused, isTextInput: isTextInput,
+            selected: info.selected, pressable: info.pressable)
     }
 
     static func text(from info: AXNodeInfo) -> String? {
