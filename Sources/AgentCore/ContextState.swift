@@ -77,35 +77,46 @@ public actor ContextState {
 
     // MARK: - 渲染(每轮现画)
 
-    /// 渲染出口统一清洗(评审 P2-1):换行/回车→空格、剥尖括号(防破坏 <vela:ctx> 块结构)、截长。
+    /// 渲染出口统一清洗:换行/回车→空格 + 截长。**压平 = 块结构安全前提**(评审 F1):
+    /// JSON 转义不消除换行本身,数据里若带 `\n</vela:ctx>` 可终止块另起伪造行——
+    /// 压平保证 JSON 永远单行,行内字面 `</vela:ctx>` 被锁在字符串引号内;兼省 token。勿删。
     private static func sanitized(_ raw: String, limit: Int) -> String {
         let flat = raw
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "<", with: "‹")
-            .replacingOccurrences(of: ">", with: "›")
         return String(flat.prefix(limit))
     }
 
-    /// 渲染成 <vela:ctx> 块;什么都没有时返回空串(不拼)。
+    /// 渲染成 <vela:ctx> 包一行紧凑 JSON(用户拍板 2026-11-10:JSON=终局形态——LLM 语料海量、
+    /// 结构零歧义,读与将来的写回双向最稳;sortedKeys 保证逐轮渲染确定性,跨轮 diff 显著)。
+    /// 空字段不进字典;什么都没有时返回空串(不拼块)。
     public func render() -> String {
-        var lines: [String] = []
+        var payload: [String: Any] = [:]
         if let frontmost {
-            let changes = trace.map { "\(Self.sanitized($0.tool, limit: 20)) 时 \(Self.sanitized($0.from, limit: 40))→\(Self.sanitized($0.to, limit: 40))" }
-                .joined(separator: ";")
-            lines.append("前台: \(Self.sanitized(frontmost, limit: 40))" + (changes.isEmpty ? "" : "(近期变化: \(changes))"))
+            payload["frontmost"] = Self.sanitized(frontmost, limit: 40)
+            if !trace.isEmpty {
+                payload["changes"] = trace.map { [
+                    "tool": Self.sanitized($0.tool, limit: 20),
+                    "from": Self.sanitized($0.from, limit: 40),
+                    "to": Self.sanitized($0.to, limit: 40),
+                ] }
+            }
         }
         if !apps.isEmpty {
-            lines.append("已知应用: " + apps.map { Self.sanitized($0, limit: 40) }.joined(separator: "、"))
+            payload["apps"] = apps.map { Self.sanitized($0, limit: 40) }
         }
         if !refs.isEmpty {
-            let rendered = refs.map {
-                "\(Self.sanitized($0.ref, limit: 8))「\(Self.sanitized($0.label, limit: 24))」(搜「\(Self.sanitized($0.source, limit: 20))」)"
-            }.joined(separator: "、")
-            lines.append("已发现元素: " + rendered)
+            payload["refs"] = refs.map { [
+                "ref": Self.sanitized($0.ref, limit: 8),
+                "label": Self.sanitized($0.label, limit: 24),
+                "source": Self.sanitized($0.source, limit: 20),
+            ] }
         }
-        guard !lines.isEmpty else { return "" }
-        return "<vela:ctx>\n" + lines.joined(separator: "\n") + "\n</vela:ctx>"
+        guard !payload.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8)
+        else { return "" }
+        return "<vela:ctx>\n" + json + "\n</vela:ctx>"
     }
 }
 

@@ -24,7 +24,7 @@ struct ContextNotingTests {
         _ = await ListAppsTool(catalog: FakeCatalog(), context: state)
             .execute(ToolCall(id: "", name: "list_apps"))
         let rendered = await state.render()
-        #expect(rendered.contains("已知应用"))
+        #expect(rendered.contains(#""apps""#))
         #expect(rendered.contains("ZCode"))
         #expect(rendered.contains("微信"))
     }
@@ -59,7 +59,7 @@ struct ContextNotingTests {
             .execute(ToolCall(id: "", name: "find_control", args: ["query": "标签"]))
         let rendered = await state.render()
         #expect(rendered.contains("e9"))
-        #expect(rendered.contains("多行 标签"))  // 回执处换行→空格
-        #expect(rendered.contains("搜「标签」"))
+        #expect(rendered.contains("多行 标签"))            // 回执处换行→空格
+        #expect(rendered.contains(#""source":"标签""#))   // 来源=搜索词
     }
 }

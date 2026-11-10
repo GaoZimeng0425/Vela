@@ -20,7 +20,7 @@ struct ContextStateTests {
         await state.note(apps: ["ZCode", "微信"])
         await state.note(apps: ["ZCode", "Safari"])
         let rendered = await state.render()
-        #expect(rendered.contains("已知应用: ZCode、微信、Safari"))
+        #expect(rendered.contains(#""apps":["ZCode","微信","Safari"]"#))
     }
 
     @Test("前台与近期变化:变化记轨迹,不变只更新最新前台")
@@ -31,9 +31,9 @@ struct ContextStateTests {
         await state.note(trace: .init(tool: "type_text", from: "Herdr", to: "ZCode"))
         await state.note(frontmost: "ZCode")  // 不变:不新增轨迹
         let rendered = await state.render()
-        #expect(rendered.contains("前台: ZCode"))
-        #expect(rendered.contains("click 时 ZCode→Herdr"))
-        #expect(rendered.contains("type_text 时 Herdr→ZCode"))
+        #expect(rendered.contains(#""frontmost":"ZCode""#))
+        #expect(rendered.contains(#""from":"ZCode","to":"Herdr","tool":"click""#))       // sortedKeys 字母序
+        #expect(rendered.contains(#""from":"Herdr","to":"ZCode","tool":"type_text""#))
     }
 
     @Test("已发现元素:同 ref 后到覆盖,渲染带来源")
@@ -43,8 +43,8 @@ struct ContextStateTests {
         await state.note(refs: [.init(ref: "e280", label: "搜索框", source: "搜索")])  // 同 ref 覆盖
         await state.note(refs: [.init(ref: "e237", label: "后退", source: "问点什么")])
         let rendered = await state.render()
-        #expect(rendered.contains("e280「搜索框」(搜「搜索」)"))
-        #expect(rendered.contains("e237「后退」(搜「问点什么」)"))
+        #expect(rendered.contains(#""label":"搜索框","ref":"e280","source":"搜索""#))     // sortedKeys 字母序
+        #expect(rendered.contains(#""label":"后退","ref":"e237","source":"问点什么""#))
         #expect(!rendered.contains("输入框"))  // 旧标签被覆盖
     }
 
@@ -84,8 +84,8 @@ struct ContextStateTests {
             state: state, frontmostName: { front.value })
         _ = try await executor.execute(ToolCall(id: "", name: "click"))
         let rendered = await state.render()
-        #expect(rendered.contains("前台: Herdr"))
-        #expect(rendered.contains("click 时 ZCode→Herdr"))
+        #expect(rendered.contains(#""frontmost":"Herdr""#))
+        #expect(rendered.contains(#""from":"ZCode","to":"Herdr""#))
     }
 
     @Test("前台未变 → 更新最新前台但不记轨迹")
@@ -95,8 +95,8 @@ struct ContextStateTests {
         let executor = ContextTrackingExecutor(inner: OkInner(), state: state, frontmostName: { front.value })
         _ = try await executor.execute(ToolCall(id: "", name: "type_text"))
         let rendered = await state.render()
-        #expect(rendered.contains("前台: ZCode"))
-        #expect(!rendered.contains("→"))
+        #expect(rendered.contains(#""frontmost":"ZCode""#))
+        #expect(!rendered.contains("changes"))
     }
 
     @Test("前台读不到(nil)不清旧值")
@@ -105,7 +105,7 @@ struct ContextStateTests {
         await state.note(frontmost: "ZCode")
         await state.note(frontmost: nil)
         let rendered = await state.render()
-        #expect(rendered.contains("前台: ZCode"))
+        #expect(rendered.contains(#""frontmost":"ZCode""#))
     }
 
     @Test("新链重置任务态(轨迹/元素/前台),已知应用保留")
@@ -117,21 +117,30 @@ struct ContextStateTests {
         await state.note(refs: [.init(ref: "e1", label: "输入框", source: "输入框")])
         await state.beginNewConversation()
         let rendered = await state.render()
-        #expect(rendered.contains("已知应用: ZCode"))
-        #expect(!rendered.contains("前台"))
+        #expect(rendered.contains(#""apps":["ZCode"]"#))
+        #expect(!rendered.contains("frontmost"))
         #expect(!rendered.contains("e1"))
-        #expect(!rendered.contains("→"))
+        #expect(!rendered.contains("changes"))
     }
 
-    @Test("渲染出口清洗:数据里的换行压平、尖括号替换,不破坏块结构")
-    func renderSanitizes() async {
+    @Test("渲染是合法 JSON 且可解析回来:换行压平、引号正确转义")
+    func renderParsesBack() async throws {
         let state = ContextState()
         await state.note(frontmost: "A\nB")
-        await state.note(refs: [.init(ref: "e1", label: "<b>", source: "q")])
+        await state.note(refs: [.init(ref: "e1", label: "含\"引号\"的标签", source: "q")])
         let rendered = await state.render()
-        #expect(rendered.contains("前台: A B"))  // 换行→空格
-        #expect(rendered.contains("‹b›"))        // 尖括号→书名号
-        #expect(!rendered.contains("<b>"))
+        #expect(rendered.contains(#""frontmost":"A B""#))  // 换行→空格(省 token)
+        // 抽出标签之间的 JSON 并解析回来——终局形态的往返保障
+        let json = rendered
+            .replacingOccurrences(of: "<vela:ctx>\n", with: "")
+            .replacingOccurrences(of: "\n</vela:ctx>", with: "")
+        let object = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(object["frontmost"] as? String == "A B")
+        let refs = try #require(object["refs"] as? [[String: String]])
+        #expect(refs.first?["label"] == "含\"引号\"的标签")
+        // 单行不变量(评审 F1):块恰好三个换行段(标签行/单行 JSON/结束行),结束标记恰一次
+        #expect(rendered.components(separatedBy: "\n").count == 3)
+        #expect(rendered.components(separatedBy: "</vela:ctx>").count - 1 == 1)
     }
 
     @Test("应用清单截尾:超上限丢最老保最新")
@@ -140,9 +149,9 @@ struct ContextStateTests {
         await state.note(apps: (1...30).map { "app\($0)" })
         let rendered = await state.render()
         #expect(rendered.contains("app30"))
-        #expect(rendered.contains("app7、"))   // 保留最近 24 个(app7-app30)
-        #expect(!rendered.contains("app5"))    // 最老的被丢(app5/app6 不是任何保留名的子串)
-        #expect(!rendered.contains("app6、"))
+        #expect(rendered.contains("app7\""))    // 保留最近 24 个(app7-app30)
+        #expect(!rendered.contains("app5"))     // 最老的被丢(app5/app6 不是任何保留名的子串)
+        #expect(!rendered.contains("app6\""))
     }
 
     // MARK: - AgentLoop 注入
