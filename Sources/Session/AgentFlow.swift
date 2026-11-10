@@ -49,7 +49,7 @@ public final class AgentFlow: SessionMode {
 
     /// 本轮模型已流式吐出的文字(面板「思考中」形态实时显示)
     private var streamedText = ""
-    /// 会话级已知事实(状态块 v1):已知应用/前台轨迹/已发现元素;每轮现画 <vela:ctx> 进 system
+    /// 会话级已知事实(状态块 v1):已知应用/前台轨迹/已发现元素;每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部
     private let context: ContextState
     /// 前台应用名(状态块轨迹采样;组装层注入)
     private let frontmostName: @Sendable () -> String?

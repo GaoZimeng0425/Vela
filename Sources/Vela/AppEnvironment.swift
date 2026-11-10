@@ -133,7 +133,7 @@ final class AppEnvironment: ObservableObject {
             visionModel = nil
         }
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
-        // 工具回执写入、每轮现画 <vela:ctx> 拼进 system——与 AgentFlow、工具注册表共用同一份
+        // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——与 AgentFlow、工具注册表共用同一份
         let contextState = ContextState()
         // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(

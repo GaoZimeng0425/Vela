@@ -5,11 +5,16 @@ public struct ModelRequest: Sendable, Equatable {
     public let system: String
     public let items: [ConversationItem]
     public let tools: [ToolSpec]
+    /// 每轮刷新的运行时状态(状态块 <vela:ctx>;nil = 无)。渲染在请求**尾部**而非 system 里:
+    /// 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容放 system 会打断
+    /// 整个对话体的前缀命中;system/历史保持稳定,新鲜内容(观察+状态)沉到尾部。
+    public let runtimeContext: String?
 
-    public init(system: String, items: [ConversationItem], tools: [ToolSpec] = []) {
+    public init(system: String, items: [ConversationItem], tools: [ToolSpec] = [], runtimeContext: String? = nil) {
         self.system = system
         self.items = items
         self.tools = tools
+        self.runtimeContext = runtimeContext
     }
 }
 

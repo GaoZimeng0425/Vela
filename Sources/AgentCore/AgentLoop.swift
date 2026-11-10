@@ -55,7 +55,7 @@ public struct AgentLoop: Sendable {
     /// 一轮最多执行几个调用(默认 1):GUI 动作每一步都应基于最新观察;
     /// 也堵住「同批里先切前台、门控读到的还是旧 app」的检查-执行错位(评审 H1)
     private let maxCallsPerTurn: Int
-    /// 会话级已知事实(状态块):每轮现画 <vela:ctx> 拼进 system 尾部,不进历史;nil = 无状态块。
+    /// 会话级已知事实(状态块):每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部,不进历史;nil = 无状态块。
     private let context: ContextState?
 
     public init(
@@ -102,10 +102,11 @@ public struct AgentLoop: Sendable {
 
             let reply: AssistantMessage
             do {
-                // 状态块每轮现画(永远新鲜、永远一份),空时不拼
+                // 状态块每轮现画(永远新鲜、永远一份),经 runtimeContext 沉到请求尾部——
+                // 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容绝不进 system
                 let ctx = await context?.render() ?? ""
-                let systemNow = ctx.isEmpty ? system : system + "\n\n" + ctx
-                reply = try await ask(ModelRequest(system: systemNow, items: log.compactedForModel(), tools: tools.specs), onEvent)
+                reply = try await ask(ModelRequest(system: system, items: log.compactedForModel(), tools: tools.specs,
+                                                   runtimeContext: ctx.isEmpty ? nil : ctx), onEvent)
             } catch is CancellationError {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             }
