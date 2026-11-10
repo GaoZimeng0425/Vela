@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import ComputerUse
-@testable import CommonTools
 
 /// 票 E2/E3:CGEvent 字段正确性——双击 click state 与打字 flags 清空。
 /// 单测进程里合成事件会被系统静默丢弃,但事件构造与字段读取不受影响(不 post)。

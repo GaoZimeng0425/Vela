@@ -1,6 +1,6 @@
 @preconcurrency import ApplicationServices
 import Testing
-@testable import TextInjector
+@testable import ComputerUse
 
 /// axHostile 名单跳过与安全字段跳过。
 @Suite(.serialized)

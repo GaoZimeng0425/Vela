@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import TextInjector
+@testable import ComputerUse
 
 /// replaceSinceCapture:删除区间计算(纯函数)+ 端到端替换语义。
 @Suite(.serialized)

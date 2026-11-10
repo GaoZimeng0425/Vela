@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import TextInjector
+@testable import ComputerUse
 
 /// 听写中途上屏:只走 AX,不碰剪贴板、不发键盘事件;不能写时返回 false。
 @Suite(.serialized)

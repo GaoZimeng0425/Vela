@@ -1,7 +1,7 @@
 import AppKit
 @preconcurrency import ApplicationServices
 import Testing
-@testable import TextInjector
+@testable import ComputerUse
 
 /// 剪贴板恢复策略:注入前暂存全类型,注入完成后异步延迟恢复;
 /// 写入带 nspasteboard.org 隐私标记。

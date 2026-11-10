@@ -1,6 +1,6 @@
 import Foundation
 import Transcriber
-import TextInjector
+import ComputerUse
 import StatusSurface
 import Speaker
 import UsageStats
