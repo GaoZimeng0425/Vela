@@ -140,7 +140,7 @@ public struct OpenAICompatibleClient: LanguageModel {
 
         var body: [String: Any] = [
             "model": model(for: request),
-            "messages": Self.messages(system: request.system, items: request.items),
+            "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
             "stream": true,
@@ -162,7 +162,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         return hasImage ? (config.visionModel ?? config.model) : config.model
     }
 
-    static func messages(system: String, items: [ConversationItem]) -> [[String: Any]] {
+    static func messages(system: String, items: [ConversationItem], runtimeContext: String? = nil) -> [[String: Any]] {
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for item in items {
             switch item {
@@ -181,6 +181,10 @@ public struct OpenAICompatibleClient: LanguageModel {
                     "content": "工具 \(name) 执行\(result.ok ? "成功" : "失败"):\(result.detail)\(tag)",
                 ])
             }
+        }
+        // 状态块沉到请求尾部(前缀缓存友好):易变内容绝不进 system
+        if let runtimeContext {
+            messages.append(["role": "system", "content": runtimeContext])
         }
         return messages
     }

@@ -156,39 +156,40 @@ struct ContextStateTests {
 
     // MARK: - AgentLoop 注入
 
-    /// 记录每轮 system 的假模型(剧本:直接一句收口)。
-    private final class SystemCapturingModel: LanguageModel, @unchecked Sendable {
+    /// 记录每轮请求的假模型(剧本:直接一句收口)。
+    private final class RequestCapturingModel: LanguageModel, @unchecked Sendable {
+        struct Seen: Equatable { let system: String; let runtimeContext: String? }
         private let lock = NSLock()
-        private var systems: [String] = []
+        private var requests: [Seen] = []
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
-            lock.withLock { systems.append(request.system) }
+            lock.withLock { requests.append(.init(system: request.system, runtimeContext: request.runtimeContext)) }
             return AsyncThrowingStream { continuation in
                 continuation.yield(.done(AssistantMessage(text: "完成")))
                 continuation.finish()
             }
         }
-        var captured: [String] { lock.withLock { systems } }
+        var captured: [Seen] { lock.withLock { requests } }
     }
 
     private struct StaticSensor: Sensing {
         func observe() async -> Observation { Observation(text: "屏幕观察") }
     }
 
-    @Test("循环每轮把现画的 <vela:ctx> 拼进 system;无状态时原样")
+    @Test("状态块经 runtimeContext 出请求、不进 system;无状态时为 nil")
     func loopRendersContext() async throws {
         let state = ContextState()
         await state.note(apps: ["ZCode"])
-        let withCtx = SystemCapturingModel()
+        let withCtx = RequestCapturingModel()
         _ = try await AgentLoop(model: withCtx, tools: OkInner(), sensors: StaticSensor(),
                                 system: "提示词", context: state).run(Conversation())
         #expect(withCtx.captured.count == 1)
-        #expect(withCtx.captured[0].hasPrefix("提示词"))
-        #expect(withCtx.captured[0].contains("<vela:ctx>"))
-        #expect(withCtx.captured[0].contains("ZCode"))
+        #expect(withCtx.captured[0].system == "提示词")  // system 保持纯静态(前缀缓存友好)
+        #expect(withCtx.captured[0].runtimeContext?.contains("<vela:ctx>") == true)
+        #expect(withCtx.captured[0].runtimeContext?.contains("ZCode") == true)
 
-        let bare = SystemCapturingModel()
+        let bare = RequestCapturingModel()
         _ = try await AgentLoop(model: bare, tools: OkInner(), sensors: StaticSensor(),
                                 system: "提示词").run(Conversation())
-        #expect(bare.captured[0] == "提示词")  // 无状态块 = 原样
+        #expect(bare.captured[0].runtimeContext == nil)  // 无状态块 = 不带
     }
 }
