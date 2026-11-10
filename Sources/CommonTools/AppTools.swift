@@ -155,9 +155,12 @@ public struct ListAppsTool: AgentTool {
     static let limit = 200
 
     private let catalog: any AppCataloging
+    /// 状态块回执(状态块 v1):列过的应用名进 <vela:ctx>,这场不必再列
+    private let context: ContextState?
 
-    public init(catalog: any AppCataloging = SystemAppCatalog()) {
+    public init(catalog: any AppCataloging = SystemAppCatalog(), context: ContextState? = nil) {
         self.catalog = catalog
+        self.context = context
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -165,6 +168,7 @@ public struct ListAppsTool: AgentTool {
         let query = nonEmpty(call.string("query"))
         let needle = query?.lowercased()
         let running = await catalog.runningApps()
+        await context?.note(apps: running.map(\.name))  // 回执:运行中的应用(慢变事实)
         switch kind {
         case "running":
             let apps = running.filter { app in needle.map { n in app.aliases.contains { $0.contains(n) } } ?? true }

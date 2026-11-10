@@ -132,13 +132,17 @@ final class AppEnvironment: ObservableObject {
             brainModel = UnconfiguredModel()
             visionModel = nil
         }
+        // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
+        // 工具回执写入、每轮现画 <vela:ctx> 拼进 system——与 AgentFlow、工具注册表共用同一份
+        let contextState = ContextState()
         // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
-            finder: { await snapshotter.findControls(matching: $0) })  // 票 D1:定向查询
+            finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
+            context: contextState)
         // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天、原始录音只留 7 天(启动时清旧的)
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
         // 启动即清一次,之后每天一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
@@ -166,7 +170,9 @@ final class AppEnvironment: ObservableObject {
             journal: journal,  // 会话记录;重启后的会话延续也从这里回读(ADR-0020)
             modelName: ModelPreferences.brainModel,
             releasePointing: { snapshotter.releasePointing() },  // 会话结束解除指点钉住(ADR-0019)
-            feed: chatFeed
+            feed: chatFeed,
+            context: contextState,
+            frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName }  // 状态块前台轨迹采样
         )
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.coordinator = coordinator
