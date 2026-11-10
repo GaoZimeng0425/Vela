@@ -1,5 +1,5 @@
 import Testing
-@testable import TextInjector
+@testable import ComputerUse
 
 /// 三级回落顺序与各失败模式的终局判定(Mock AX 树 + mock 剪贴板/事件)。
 @Suite(.serialized)

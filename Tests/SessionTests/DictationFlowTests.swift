@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import Transcriber
-import TextInjector
+import ComputerUse
 import StatusSurface
 import Speaker
 @testable import Session

@@ -1,8 +1,7 @@
 import Foundation
 import AgentCore
-import TextInjector
-import CommonTools
 import ComputerUse
+import CommonTools
 
 /// type_text 的生产实现:走 TextInjector 三级回落(AX 直写 → ⌘V → 逐字符)。
 /// 每次打字前重新捕获焦点(agent 决策期间焦点可能已变)。

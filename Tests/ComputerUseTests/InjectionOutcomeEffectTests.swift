@@ -1,6 +1,6 @@
 import Testing
 import AgentCore
-import TextInjector
+import ComputerUse
 
 /// InjectionOutcome → ActionEffect 映射(票 A-1)。
 @Suite("InjectionOutcome 效果映射")

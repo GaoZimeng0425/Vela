@@ -1,5 +1,5 @@
 import Testing
-@testable import TextInjector
+@testable import ComputerUse
 
 /// 票 A-2:AX 直写「读不回值」拆未验证档——写 ack 但验证拿不到值时,
 /// 不再冒充已验证的 .injectedAX。

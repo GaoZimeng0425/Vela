@@ -2,7 +2,7 @@ import SwiftUI
 import HotkeyCenter
 import AudioIn
 import Transcriber
-import TextInjector
+import ComputerUse
 import StatusSurface
 import Permissions
 import Session

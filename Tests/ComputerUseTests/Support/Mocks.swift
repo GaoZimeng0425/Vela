@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-@testable import TextInjector
+@testable import ComputerUse
 
 // MARK: - In-memory AX 元素(systemWide/focused 元素树的 mock 侧)
 
