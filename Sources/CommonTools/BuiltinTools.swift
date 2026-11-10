@@ -22,13 +22,17 @@ public struct OpenAppTool: AgentTool {
     private let readiness: @Sendable (String, String?) async -> Readiness?
     /// 启动动作(注入点;默认 open -a 阶梯)——测试不真启应用
     private let launch: @Sendable (String) async -> Bool
+    /// 状态块回执(状态块 v1):打开过的应用名进 <vela:ctx>
+    private let context: ContextState?
 
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
-        launch: (@Sendable (String) async -> Bool)? = nil
+        launch: (@Sendable (String) async -> Bool)? = nil,
+        context: ContextState? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
         self.launch = launch ?? Self.open
+        self.context = context
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -39,6 +43,7 @@ public struct OpenAppTool: AgentTool {
         // 先拿 bundleID 只为识别等待目标(解析不到不碍事,open -a 自己还认得更多名字)
         let bundleID = Self.knownBundleID(named: name)
         let launched = await launch(name)
+        if launched { await context?.note(apps: [name]) }  // 回执:成功打开的应用
         // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
         // 找不到应用 = 目标解析失败,未投递 → rejected
         guard launched else { return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」") }
@@ -254,14 +259,22 @@ public struct FindControlTool: AgentTool {
     ]
 
     private let find: @Sendable (String) async -> ControlSearch
+    /// 状态块回执(状态块 v1):搜到的 ref 进 <vela:ctx>,后续轮直接引用(失效会报错)
+    private let context: ContextState?
 
-    public init(find: @escaping @Sendable (String) async -> ControlSearch) {
+    public init(find: @escaping @Sendable (String) async -> ControlSearch, context: ContextState? = nil) {
         self.find = find
+        self.context = context
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
         guard let query = nonEmpty(call.string("query")) else { return .failure("find_control 缺少关键词") }
         let search = await find(query)
+        await context?.note(refs: search.elements.map { hit in
+            ContextState.KnownRef(ref: hit.ref,
+                                   label: String(hit.label.replacingOccurrences(of: "\n", with: " ").prefix(20)),
+                                   source: query)
+        })
         guard !search.elements.isEmpty else {
             return .success("没搜到「\(query)」:换个关键词(按钮上的字/输入框提示),或它可能不在前台窗口(用 look 看截图确认)")
         }

@@ -50,20 +50,21 @@ public struct ToolRegistry: ToolExecuting {
         apps: any AppCataloging = SystemAppCatalog(),
         vision: (any LanguageModel)? = nil,
         screenshot: @escaping @Sendable () async -> Data? = { nil },
-        finder: (@Sendable (String) async -> ControlSearch)? = nil
+        finder: (@Sendable (String) async -> ControlSearch)? = nil,
+        context: ContextState? = nil
     ) {
         var actions: [any AgentTool] = [
             ClickTool(poster: poster, elements: elements),
             TypeTextTool(typing: typing, elements: elements, poster: poster),
             PressKeyTool(poster: poster),
             ScrollTool(poster: poster, elements: elements),
-            OpenAppTool(),
-            ListAppsTool(catalog: apps),
+            OpenAppTool(context: context),
+            ListAppsTool(catalog: apps, context: context),
             QuitAppTool(catalog: apps),
             RunShortcutTool(runner: shortcuts),
             RunScriptTool(runner: scripts),
         ]
-        if let finder { actions.append(FindControlTool(find: finder)) }  // 票 D1:定向查询
+        if let finder { actions.append(FindControlTool(find: finder, context: context)) }  // 票 D1:定向查询
         self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot)] } ?? []))
     }
 

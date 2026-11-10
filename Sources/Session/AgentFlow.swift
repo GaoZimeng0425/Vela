@@ -49,6 +49,10 @@ public final class AgentFlow: SessionMode {
 
     /// 本轮模型已流式吐出的文字(面板「思考中」形态实时显示)
     private var streamedText = ""
+    /// 会话级已知事实(状态块 v1):已知应用/前台轨迹/已发现元素;每轮现画 <vela:ctx> 进 system
+    private let context: ContextState
+    /// 前台应用名(状态块轨迹采样;组装层注入)
+    private let frontmostName: @Sendable () -> String?
 
     public init(
         transcriber: any Transcribing,
@@ -69,7 +73,9 @@ public final class AgentFlow: SessionMode {
         journal: SessionJournal? = nil,
         modelName: String? = nil,
         releasePointing: @escaping @Sendable () -> Void = {},
-        feed: ChatFeed? = nil
+        feed: ChatFeed? = nil,
+        context: ContextState = ContextState(),
+        frontmostName: @escaping @Sendable () -> String? = { nil }
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -90,6 +96,8 @@ public final class AgentFlow: SessionMode {
         self.modelName = modelName
         self.releasePointing = releasePointing
         self.feed = feed
+        self.context = context
+        self.frontmostName = frontmostName
         // 重启恢复:从会话记录回读上一场,窗口内仍可延续(含放行记忆;ADR-0014 / ADR-0020)
         if let seed = journal?.lastAgentChain(budget: self.continuationBudget) {
             lastLog = seed.conversation
@@ -201,6 +209,7 @@ public final class AgentFlow: SessionMode {
             }
         } else {
             approvalMemory.reset()  // 新对话开新链
+            await context.beginNewConversation()  // 状态块:任务态(轨迹/已发现元素/前台)随链丢弃,已知应用保留(机器事实)
             Self.dbg("新对话(无上文或已超 \(Int(continuationWindow / 60)) 分钟窗)")
         }
         feed?.startTurn(transcript, source: source, newChain: !continuing)
@@ -211,8 +220,12 @@ public final class AgentFlow: SessionMode {
         // 打字/点击核实优先看下轮观察;观察看不到(自绘控件)最多 look 一次,连环空转物理拦截。
         // 注:Edit 快路径(rewriteSelection)直调 GatedExecutor,不过预算层——
         // 将来把预算扩到 type_text 等快路径工具时,须让快路径同走 budgeted。
-        let budgeted = StreakBudgetExecutor(inner: executor, budgets: ["look": 2])
-        let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps)
+        // 状态块(2026-11-10):前台轨迹装饰器在每个工具前后采样前台,回执进 <vela:ctx>;
+        // 链序:budget(拦空转,不进 confirm)→ tracking(采样前台;被 gate 拒的调用也过采样,
+        // 只恒更新前台这一环境事实,不会误记轨迹)→ gate(安全门)→ 注册表。
+        let tracking = ContextTrackingExecutor(inner: executor, state: context, frontmostName: frontmostName)
+        let budgeted = StreakBudgetExecutor(inner: tracking, budgets: ["look": 2])
+        let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps, context: context)
         let (outcome, reason) = await drive(
             transcript: transcript, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
             speaks: source == .voice)
@@ -386,6 +399,9 @@ public final class AgentFlow: SessionMode {
       报错,那时再从最新观察里重找。观察里找不到合适元素时才用坐标。
     - 「用户说」下面若有「用户指了」:那是用户说话时用鼠标指的元素,「这个 / 那里」先对应它们;
       带 [eN] 的直接按 ref 操作,不必先 look。只有「没认出元素」时才按它给的坐标或用 look 确认。
+    - 请求里若带 <vela:ctx> 块:那是系统维护的当前状态(前台与近期变化/已知应用/已发现元素)。
+      已知应用直接引用(不必再 list_apps 对名字);已发现元素直接按 ref 用(元素没了会明确报错);
+      前台不是目标应用时,先想办法回到目标应用再操作。
     - 屏幕观察被截断、目标控件没列出来时,先用 find_control 按文字搜(结果带 [eN] 编号,直接用);
       观察里信息不够(图标含义、图片内容、画布类界面、没有 ref 的应用)时,才用 look 看截图提问,拿到坐标再用 click 的 x/y。
       核实打字/点击结果优先看下一轮屏幕观察(输入框内容会进观察);观察确实看不到内容(自绘控件)
