@@ -248,6 +248,7 @@ private struct ChatRow: View {
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(text)
                         .font(.system(size: ChatStyle.bodySize))
+                        .multilineTextAlignment(.trailing)  // 没有气泡框着,多行也逐行靠右
                         .textSelection(.enabled)
                     if source == .voice {
                         Label("语音", systemImage: "mic.fill")
