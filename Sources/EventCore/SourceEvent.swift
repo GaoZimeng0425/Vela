@@ -42,7 +42,7 @@ public struct SourceEvent: Sendable, Equatable, Codable {
 public typealias EventSink = @Sendable (SourceEvent) async -> Void
 
 /// 事件源:声明即插拔(spec §1.1)——源只报告事实,不解释、不路由。
-public protocol EventSource: Sendable {
+public protocol Source: Sendable {
     /// 稳定标识;hub 以它作为该源所有事件的 source 盖章
     var id: String { get }
     /// 启动监听,事实 → sink;要求幂等(重复 start 不重复监听)

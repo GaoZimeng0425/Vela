@@ -95,7 +95,7 @@ public actor EventHub {
     }
 
     /// 注册并启动一个事件源:它交出的事件一律盖上它的 id 作为来源。
-    public func attach(_ source: EventSource) async {
+    public func attach(_ source: Source) async {
         let sourceID = source.id
         await source.start(emitting: { [weak self] event in
             await self?.receive(event, from: sourceID)

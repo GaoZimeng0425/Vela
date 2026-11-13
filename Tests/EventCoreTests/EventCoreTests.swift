@@ -254,7 +254,7 @@ struct EventCoreTests {
 
 extension EventCoreTests {
     /// 最小假源:start 后异步吐一个事实;stop 停。
-    private struct OneShotSource: EventSource {
+    private struct OneShotSource: Source {
         let id = "oneshot"
         let event: SourceEvent
         private let stopped = LockFlag()
