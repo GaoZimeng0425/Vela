@@ -8,6 +8,7 @@ public actor EventHub {
     public static let maxHops = 8
 
     private struct Subscriber {
+        let token: UUID
         let agentID: String
         let matches: @Sendable (SubscriberEvent) -> Bool
         let continuation: AsyncStream<SubscriberEvent>.Continuation
@@ -41,11 +42,13 @@ public actor EventHub {
         }
         var continuation: AsyncStream<SubscriberEvent>.Continuation?
         let stream = AsyncStream(bufferingPolicy: .bufferingNewest(64)) { continuation = $0 }
-        // onTermination:消费侧丢弃订阅时从注册表移除,不留死 continuation
+        // onTermination:消费侧丢弃订阅时从注册表移除,不留死 continuation。
+        // 按 token 移除而非 agentID:替换旧流时旧流的回调晚到,不能误删新订阅
+        let token = UUID()
         continuation?.onTermination = { [weak self] _ in
-            Task { await self?.unsubscribe(agentID) }
+            Task { await self?.remove(token: token) }
         }
-        subscribers.append(Subscriber(agentID: agentID, matches: matching, continuation: continuation!))
+        subscribers.append(Subscriber(token: token, agentID: agentID, matches: matching, continuation: continuation!))
         return stream
     }
 
@@ -55,9 +58,15 @@ public actor EventHub {
         }
     }
 
+    private func remove(token: UUID) {
+        if let index = subscribers.firstIndex(where: { $0.token == token }) {
+            subscribers.remove(at: index).continuation.finish()
+        }
+    }
+
     /// 统一入口。source 由调用方声明(attach 自动绑定源 id);
     /// causedBy = 处理哪条事件时发出的,用于计算事件链深度。
-    /// 返回盖过章的事件;同 (来源, id) 已收过则返回 nil。
+    /// 返回盖过章的事件;同 (来源, id) 已收过、或没能落盘则返回 nil(没落盘的不派发,来源可重发)。
     @discardableResult
     public func receive(
         _ event: SourceEvent,
@@ -67,14 +76,18 @@ public actor EventHub {
         let key = Key(source: source, id: event.id)
         guard seen.insert(key).inserted else { return nil }  // 去重:来源重发直接丢弃
 
-        lastSeq += 1
-        let hops = parent.map { $0.hops + 1 } ?? 0
+        // 深度只增不减:负数的 parent.hops 按 0 算,防伪造的父事件绕过上限
+        let hops = parent.map { max(0, $0.hops) + 1 } ?? 0
         let stamped = SubscriberEvent(
-            event, source: source, seq: lastSeq,
+            event, source: source, seq: lastSeq + 1,
             recordedAt: Date().timeIntervalSince1970, hops: hops
         )
         let matched = hops > Self.maxHops ? [] : subscribers.filter { $0.matches(stamped) }
-        log.append(EventLogLine(event: stamped, routedTo: matched.map(\.agentID)))
+        guard log.append(EventLogLine(event: stamped, routedTo: matched.map(\.agentID))) else {
+            seen.remove(key)  // 没落盘:不占序号、不算收过、不派发
+            return nil
+        }
+        lastSeq += 1
         for subscriber in matched {
             subscriber.continuation.yield(stamped)
         }

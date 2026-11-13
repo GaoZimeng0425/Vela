@@ -27,11 +27,14 @@ public final class EventLog: Sendable, @unchecked Sendable {
         self.rotateBytes = max(1, rotateBytes)
     }
 
-    /// 追加一行(单次 write;并发由锁串行化)。
-    public func append(_ line: EventLogLine) {
-        guard var data = try? JSONEncoder().encode(line) else { return }  // 编码失败:静默丢弃
+    /// 追加一行(单次 write;并发由锁串行化)。返回是否落盘——日志是去重与序号的依据,
+    /// 没落盘的事件 hub 不派发(否则重启后会被当新事件再处理一次)。
+    /// 编码失败(如 body 里有 NaN/无穷大)或写盘失败返回 false。
+    @discardableResult
+    public func append(_ line: EventLogLine) -> Bool {
+        guard var data = try? JSONEncoder().encode(line) else { return false }
         data.append(0x0A)
-        lock.withLock {
+        return lock.withLock {
             let fm = FileManager.default
             try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
@@ -43,10 +46,17 @@ public final class EventLog: Sendable, @unchecked Sendable {
             if !fm.fileExists(atPath: url.path) {
                 fm.createFile(atPath: url.path, contents: nil)
             }
-            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            guard let handle = try? FileHandle(forUpdating: url) else { return false }
             defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
+            guard let end = try? handle.seekToEnd() else { return false }
+            // 上次崩溃可能留下没换行的半行:先补换行,免得新行粘上去一起读不出
+            var payload = data
+            if end > 0 {
+                try? handle.seek(toOffset: end - 1)
+                if (try? handle.read(upToCount: 1)) != Data([0x0A]) { payload.insert(0x0A, at: 0) }
+                _ = try? handle.seekToEnd()
+            }
+            return (try? handle.write(contentsOf: payload)) != nil
         }
     }
 

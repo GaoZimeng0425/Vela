@@ -147,20 +147,19 @@ struct EventCoreTests {
         let log = Self.freshLogFile()
         let hub = EventHub(log: log)
         let stream = await hub.subscribe("loop") { _ in true }
-        let recorder = Recorder()
-        let task = Task { for await e in stream { recorder.append(e.id) } }
-        try await shortSleep()
         var parent = try #require(await hub.receive(event("e0"), from: "agent"))
         for i in 1...(EventHub.maxHops + 1) {
             parent = try #require(await hub.receive(event("e\(i)"), from: "agent", causedBy: parent))
         }
-        try await shortSleep()
+        await hub.receive(event("end"), from: "agent")  // 哨兵:收到它说明前面的都已送达或被拦下
+        var received: [String] = []
+        for await e in stream {
+            if e.id == "end" { break }
+            received.append(e.id)
+        }
         #expect(parent.hops == EventHub.maxHops + 1)
-        #expect(!recorder.values.contains("e\(EventHub.maxHops + 1)"))
-        #expect(recorder.values.contains("e\(EventHub.maxHops)"))
-        #expect(log.readAll().last?.routedTo == [])
-        task.cancel()
-        _ = await task.result
+        #expect(received == (0...EventHub.maxHops).map { "e\($0)" })
+        #expect(log.readAll().first { $0.event.id == "e\(EventHub.maxHops + 1)" }?.routedTo == [])
     }
 
     @Test("EventHub 无人认领=只记录不唤醒(routedTo 空)")
@@ -299,20 +298,58 @@ extension EventCoreTests {
     /// 防的失败:有人为了借一个类型 import 业务模块,事件中心又耦合回去。
     @Test("EventCore 只 import Foundation")
     func standaloneImports() throws {
-        let dir = URL(fileURLWithPath: #filePath)
+        let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/EventCore")
-        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let dir = root.appendingPathComponent("Sources/EventCore")
+        let files = (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.allObjects ?? [])
+            .compactMap { $0 as? URL }
             .filter { $0.pathExtension == "swift" }
         #expect(!files.isEmpty)
+        // 认得 @testable/@_exported 等属性、public/package/internal 等访问级别、import struct X.Y 等形式
+        let importLine = /^(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/
         for file in files {
-            let imports = try String(contentsOf: file, encoding: .utf8)
-                .split(separator: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { $0.hasPrefix("import ") || $0.contains(" import ") && $0.hasPrefix("@") }
-            for line in imports {
-                #expect(line == "import Foundation", "\(file.lastPathComponent): \(line)")
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard let match = trimmed.firstMatch(of: importLine) else { continue }
+                #expect(match.1 == "Foundation", "\(file.lastPathComponent): \(trimmed)")
             }
         }
+        // Package.swift 里 EventCore target 不声明依赖
+        let manifest = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
+        #expect(manifest.contains(#".target(name: "EventCore"),"#))
+    }
+
+    @Test("EventHub 写盘失败的事件不派发、不算收过")
+    func hubSkipsUnloggedEvents() async throws {
+        let log = Self.freshLogFile()
+        let hub = EventHub(log: log)
+        let bad = SourceEvent(id: "nan", type: "test.tick", body: .number(.nan))  // JSONEncoder 拒绝 NaN
+        #expect(await hub.receive(bad, from: "timer") == nil)
+        #expect(log.readAll().isEmpty)
+        let good = await hub.receive(event("ok"), from: "timer")
+        #expect(good?.seq == 1)  // 序号没被失败的那条占掉
+    }
+
+    @Test("EventLog 崩溃留下的半行不会粘住下一行")
+    func logRepairsTornLine() throws {
+        let log = Self.freshLogFile()
+        log.append(EventLogLine(event: stamped("a"), routedTo: []))
+        let handle = try FileHandle(forWritingTo: log.url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(#"{"event":{"id":"torn""#.utf8))  // 模拟写到一半崩溃
+        try handle.close()
+        log.append(EventLogLine(event: stamped("b", seq: 2), routedTo: []))
+        #expect(log.readAll().map(\.event.id) == ["a", "b"])
+    }
+
+    @Test("EventHub 同 agentID 重新订阅:新订阅照常收到事件")
+    func hubResubscribeKeepsNewStream() async throws {
+        let hub = EventHub(log: Self.freshLogFile())
+        _ = await hub.subscribe("patrol") { _ in true }
+        let stream = await hub.subscribe("patrol") { _ in true }  // 替换旧流
+        try await shortSleep()  // 让旧流的终止回调跑完
+        await hub.receive(event("x"), from: "timer")
+        var iterator = stream.makeAsyncIterator()
+        #expect(await iterator.next()?.id == "x")
     }
 }
