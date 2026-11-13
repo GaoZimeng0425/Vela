@@ -76,6 +76,7 @@ public final class SessionCoordinator {
 
     /// 打断当前会话,不开新会话(热键点按即此);空闲时什么都不发生。
     public func interrupt() {
+        active?.release.abandon()  // 标明是用户作废(区别于被新会话抢占)
         active?.task.cancel()
     }
 
@@ -102,9 +103,10 @@ public final class SessionCoordinator {
     }
 
     /// 结束对话窗口的语音收音;当前不是语音按钮那一场就什么都不做。
-    public func finishChatVoice() {
+    /// `discard`:作废已录内容(关窗等),只关麦不出字。
+    public func finishChatVoice(discard: Bool = false) {
         guard let active, active.origin == .chatVoice else { return }
-        active.release.fire()
+        if discard { active.release.abandon() } else { active.release.fire() }
     }
 
     /// 事件会话入口(M1 / ADR-0015.4 会话层统一):EventHub 认领的事件由此起会话。
@@ -144,6 +146,10 @@ public final class SessionCoordinator {
             }
             if let previous {
                 await previous.value  // 旧会话先收尾
+                if release.isAbandoned {  // 排队期间被打断 / 作废:永不开始(不开麦)
+                    onSkipped()
+                    return
+                }
                 if release.isFired {
                     // 热键按住却没录上才提示重说;语音按钮在排队时就点了停,是用户自己收的
                     if origin != .chatVoice { self?.onMissedUtterance?() }

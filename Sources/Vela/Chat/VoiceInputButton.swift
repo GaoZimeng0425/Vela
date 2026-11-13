@@ -93,10 +93,13 @@ private final class LevelHistory: ObservableObject {
     func start(_ meter: AudioLevelMeter) {
         stop()
         levels = [Float](repeating: 0, count: Self.barCount)
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
             let level = meter.level
             MainActor.assumeIsolated { self?.push(level) }
         }
+        // common 模式:拖动窗口、打开菜单时(event-tracking)波形也不停
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     func stop() {

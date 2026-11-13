@@ -4,7 +4,8 @@ import Transcriber
 
 /// 对话窗口的语音输入按钮:点一下开录、再点一下停录并识别,识别出的文字交给输入框(不直接发送)。
 /// 收音走会话协调器(与热键同一套仲裁、同一个转写器):正在进行的会话先收尾再占麦;
-/// 按住语音热键会抢占这一场——已录到的话照样识别出来放进输入框,不丢。
+/// 按住语音热键会抢占这一场——已录到的话照样识别出来放进输入框,不丢;
+/// Esc / 点按打断 / 关窗是用户作废——只关麦,不出字。
 @MainActor
 public final class ChatVoiceInput: ObservableObject {
     public enum Phase: Sendable, Equatable {
@@ -54,6 +55,12 @@ public final class ChatVoiceInput: ObservableObject {
         }
     }
 
+    /// 作废进行中的收音(对话窗口关闭时):关麦,丢弃已录内容;识别中的照常出字。
+    public func discard() {
+        guard phase == .recording else { return }
+        coordinator.finishChatVoice(discard: true)
+    }
+
     // MARK: - 一场收音
 
     private func record(until release: ReleaseSignal) async {
@@ -61,7 +68,8 @@ public final class ChatVoiceInput: ObservableObject {
         do {
             partials = try await transcriber.begin()
         } catch {
-            onError("语音输入启动失败:\(error)")
+            // 开麦途中被抢占:不是故障,不报错
+            if !Task.isCancelled, !(error is CancellationError) { onError("语音输入启动失败:\(error)") }
             return
         }
         // 部分结果只需排空(输入框只放终稿);流由 endAndFinalize 终止
@@ -77,6 +85,7 @@ public final class ChatVoiceInput: ObservableObject {
             }
         }.value
         await drain.value
+        guard !release.isAbandoned else { return }  // 用户作废:麦已关,结果不要
         switch result {
         case .success(let transcript):
             let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)

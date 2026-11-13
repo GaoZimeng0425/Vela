@@ -21,8 +21,16 @@ public enum SessionKind: String, Sendable, Equatable, Codable {
 public final class ReleaseSignal {
     private var waiter: CheckedContinuation<Void, Never>?
     public private(set) var isFired = false
+    /// 用户明确作废(Esc / 点按打断 / 关窗):收尾时丢弃已录内容;被新会话抢占不算作废
+    public private(set) var isAbandoned = false
 
     public init() {}
+
+    /// 作废并结束等待。
+    public func abandon() {
+        isAbandoned = true
+        fire()
+    }
 
     public func fire() {
         guard !isFired else { return }

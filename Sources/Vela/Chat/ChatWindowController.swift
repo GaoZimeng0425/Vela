@@ -45,8 +45,16 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     /// 语音输入识别出的文字:接在草稿末尾,输入框拿回焦点(不自动发送,用户确认后再发)。
     func insertDictation(_ text: String) {
-        input.draft = input.draft.isEmpty ? text : input.draft + text
+        input.draft = Self.appending(text, to: input.draft)
         input.focusToken += 1
+    }
+
+    /// 接在草稿末尾;前后都是拉丁字母或数字时补一个空格(中文直接相接)。
+    static func appending(_ text: String, to draft: String) -> String {
+        guard let last = draft.last, let first = text.first else { return draft + text }
+        let needsSpace = !last.isWhitespace && last.isASCII && (last.isLetter || last.isNumber || last.isPunctuation)
+            && first.isASCII && (first.isLetter || first.isNumber)
+        return draft + (needsSpace ? " " : "") + text
     }
 
     /// 没发出去的文字还回输入框(输入框已有新内容就接在后面)。
@@ -85,6 +93,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private static let autosaveName = "VelaChatWindow"
 
     func windowWillClose(_ notification: Notification) {
+        voice.discard()  // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         AppWindows.restoreAccessoryIfNoWindows()
     }
 }
