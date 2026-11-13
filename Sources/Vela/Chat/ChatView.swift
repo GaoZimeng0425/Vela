@@ -2,21 +2,68 @@ import MarkdownUI
 import Session
 import SwiftUI
 
-/// 对话窗口内容(ADR-0021):上方消息列表,下方输入框(回车发送、⇧回车换行)。
+/// 对话窗口内容(ADR-0021):暖色半透明圆角卡片——顶部身份栏、中间气泡消息、底部圆角输入卡片。
+/// 回车发送、⇧回车换行。窗口本身透明无边框外观,卡片的底色与圆角都由这里画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
     @ObservedObject var input: ChatInputModel
     let onSend: (String) -> Void
+    let onClose: () -> Void
 
     @State private var inputHeight: CGFloat = 26
 
     var body: some View {
         VStack(spacing: 0) {
+            header
             messageList
-            Divider()
-            inputBar
+            inputCard
         }
-        .frame(minWidth: 360, minHeight: 320)
+        .background(ChatCardBackground())
+        .clipShape(RoundedRectangle(cornerRadius: ChatStyle.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: ChatStyle.cardRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+        )
+        .environment(\.colorScheme, .dark)
+        .frame(minWidth: 360, minHeight: 360)
+        .ignoresSafeArea()  // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
+    }
+
+    // MARK: - 顶部身份栏
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(
+                    LinearGradient(
+                        colors: [Color(red: 1.0, green: 0.62, blue: 0.45), Color(red: 0.95, green: 0.42, blue: 0.62)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "sparkles").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+            }
+            .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Vela").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
+                HStack(spacing: 6) {
+                    Circle().fill(feed.isRunning ? Color.orange : Color.green).frame(width: 7, height: 7)
+                    Text(feed.isRunning ? "正在处理…" : "在线")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("关闭")
+            .accessibilityLabel("关闭对话窗口")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
     }
 
     // MARK: - 消息列表
@@ -24,11 +71,12 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     if feed.messages.isEmpty {
-                        Text("在下面打字,或按住 Agent 热键说话。语音和文字在同一条对话里。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
+                            .font(.system(size: 13))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                     }
@@ -36,15 +84,13 @@ struct ChatView: View {
                         ChatRow(kind: message.kind, isDraft: message.id == feed.draftID).id(message.id)
                     }
                     if feed.isRunning {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("进行中…").font(.callout).foregroundStyle(.secondary)
-                        }
-                        .id(Self.runningID)
+                        TypingIndicator().id(Self.runningID)
                     }
                 }
-                .padding(14)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
             }
+            .scrollIndicators(.automatic)
             .onChange(of: feed.messages) { scrollToBottom(proxy) }
             .onChange(of: feed.isRunning) { scrollToBottom(proxy) }
             .onAppear { scrollToBottom(proxy) }
@@ -59,33 +105,64 @@ struct ChatView: View {
         proxy.scrollTo(target, anchor: .bottom)  // 不加动画:流式每个增量都滚,动画会抖
     }
 
-    // MARK: - 输入框
+    // MARK: - 输入卡片
 
-    private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+    private var inputCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             ChatInputField(
                 text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight)
                 .frame(height: inputHeight)
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
-                        Text("给 Vela 发消息(回车发送,⇧回车换行)")
-                            .font(.system(size: 13))
+                        Text("给 Vela 留言…")
+                            .font(.system(size: ChatInputField.font.pointSize))
                             .foregroundStyle(.tertiary)
                             .padding(.leading, 5)
                             .padding(.top, 4)
                             .allowsHitTesting(false)
                     }
                 }
-            Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill").font(.title2)
+            HStack(spacing: 14) {
+                Label("按住热键说话", systemImage: "waveform")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .help("按住 Agent 热键说话")
+                Text("⇧↩ 换行").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Spacer()
+                sendButton
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-            .disabled(!canSend)
-            .help(feed.isRunning ? "发送会打断当前这一轮" : "发送")
-            .accessibilityLabel("发送")
         }
-        .padding(12)
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .background(
+            RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
+                .fill(Color.white.opacity(0.09))
+                .overlay(
+                    RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        )
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+    }
+
+    private var sendButton: some View {
+        Button(action: send) {
+            HStack(spacing: 5) {
+                Text("发送").font(.system(size: 13, weight: .medium))
+                Image(systemName: "return").font(.system(size: 11, weight: .semibold))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Color.white.opacity(canSend ? 0.20 : 0.07)))
+            .foregroundStyle(canSend ? Color.primary : Color.secondary.opacity(0.6))
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .help(feed.isRunning ? "发送会打断当前这一轮" : "发送")
+        .accessibilityLabel("发送")
     }
 
     private var canSend: Bool {
@@ -100,7 +177,59 @@ struct ChatView: View {
     }
 }
 
-/// 一条消息的排版。
+/// 卡片样式常量。
+enum ChatStyle {
+    static let cardRadius: CGFloat = 30
+    static let inputRadius: CGFloat = 24
+    static let bubbleRadius: CGFloat = 20
+    static let bodySize: CGFloat = 15
+    /// 卡片暖棕底色(叠在毛玻璃上)
+    static let tint = Color(red: 0.30, green: 0.24, blue: 0.24)
+}
+
+/// 卡片底:窗口后方毛玻璃 + 暖棕叠色。
+private struct ChatCardBackground: View {
+    var body: some View {
+        ZStack {
+            BehindWindowBlur()
+            ChatStyle.tint.opacity(0.82)
+        }
+    }
+}
+
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// 进行中:三个跳动的小点,放在助手一侧。
+private struct TypingIndicator: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.15)) { context in
+            let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(Color.white.opacity(index == phase ? 0.75 : 0.30))
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(Capsule().fill(Color.white.opacity(0.07)))
+        }
+        .accessibilityLabel("进行中")
+    }
+}
+
+/// 一条消息的排版:用户气泡靠右,助手气泡靠左,工具与提示居中弱化。
 private struct ChatRow: View {
     let kind: ChatFeed.Kind
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
@@ -110,43 +239,68 @@ private struct ChatRow: View {
         switch kind {
         case .user(let text, let source):
             HStack(alignment: .top) {
-                Spacer(minLength: 40)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: source == .voice ? "mic.fill" : "keyboard")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(text).textSelection(.enabled)
+                Spacer(minLength: 48)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(text)
+                        .font(.system(size: ChatStyle.bodySize))
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(bubble(fill: 0.13))
+                    if source == .voice {
+                        Label("语音", systemImage: "mic.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .padding(.trailing, 8)
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
             }
         case .assistant(let text) where isDraft:
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            assistantBubble(
+                Text(text)
+                    .font(.system(size: ChatStyle.bodySize))
+                    .foregroundStyle(.secondary))
         case .assistant(let text):
-            Markdown(text)
-                .markdownTheme(.gitHub)
-                // 替换主题自带的正文样式(GitHub 主题正文 16pt 且带整块底色)
-                .markdownTextStyle(\.text) {
-                    ForegroundColor(.primary)
-                    FontSize(13)
-                }
-                // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
-                .markdownImageProvider(NoImageProvider())
-                .markdownInlineImageProvider(NoInlineImageProvider())
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            assistantBubble(
+                Markdown(text)
+                    .markdownTheme(.gitHub)
+                    // 替换主题自带的正文样式(GitHub 主题正文 16pt 且带整块底色)
+                    .markdownTextStyle(\.text) {
+                        ForegroundColor(.primary)
+                        FontSize(ChatStyle.bodySize)
+                    }
+                    // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
+                    .markdownImageProvider(NoImageProvider())
+                    .markdownInlineImageProvider(NoInlineImageProvider())
+                    .textSelection(.enabled))
         case .tool(_, let name, let summary, let status):
             ToolLine(name: name, summary: summary, status: status)
         case .notice(let text):
             Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
         }
+    }
+
+    private func assistantBubble(_ content: some View) -> some View {
+        HStack(alignment: .top) {
+            content
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(bubble(fill: 0.06))
+            Spacer(minLength: 32)
+        }
+    }
+
+    private func bubble(fill: Double) -> some View {
+        RoundedRectangle(cornerRadius: ChatStyle.bubbleRadius, style: .continuous)
+            .fill(Color.white.opacity(fill))
+            .overlay(
+                RoundedRectangle(cornerRadius: ChatStyle.bubbleRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
     }
 }
 
@@ -170,14 +324,15 @@ private struct ToolLine: View {
             }
         }
         .font(.system(size: 11.5, design: .monospaced))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.tertiary)
+        .padding(.horizontal, 6)
     }
 
     @ViewBuilder
     private var icon: some View {
         switch status {
         case .running: ProgressView().controlSize(.mini)
-        case .ok: Image(systemName: "checkmark").foregroundStyle(.green)
+        case .ok: Image(systemName: "checkmark").foregroundStyle(.green.opacity(0.8))
         case .failed: Image(systemName: "xmark").foregroundStyle(.red)
         }
     }
