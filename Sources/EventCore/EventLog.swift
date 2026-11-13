@@ -1,16 +1,15 @@
 import Foundation
 
-/// 事件日志一行:事件 + 分发去向(ADR-0015.3 JSONL 可回放)。
-/// 无人认领的事件 routedTo 为空——「错过了什么」躺在文件里可查。
+/// 事件日志一行:盖过章的事件 + 分发去向(ADR-0015.3 JSONL 可回放)。
+/// 日志也是去重与序号的来源:hub 启动时据此恢复。
+/// 无人认领或超过事件链深度的事件 routedTo 为空——「错过了什么」躺在文件里可查。
 public struct EventLogLine: Sendable, Equatable, Codable {
-    public let event: VelaEvent
+    public let event: SubscriberEvent
     public let routedTo: [String]
-    public let recordedAt: TimeInterval
 
-    public init(event: VelaEvent, routedTo: [String], recordedAt: TimeInterval = Date().timeIntervalSince1970) {
+    public init(event: SubscriberEvent, routedTo: [String]) {
         self.event = event
         self.routedTo = routedTo
-        self.recordedAt = recordedAt
     }
 }
 

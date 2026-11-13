@@ -197,8 +197,11 @@ final class AppEnvironment: ObservableObject {
             let hub = eventHub
             Task.detached {
                 try? await Task.sleep(for: .seconds(3))
-                let event = VelaEvent(source: "demo", type: "tick", fact: .object(["hello": .string("event-foundation")]))
-                await hub.receive(event)
+                let event = SourceEvent(
+                    id: "demo@\(Date().timeIntervalSince1970)", type: "demo.tick",
+                    summary: "事件管道演示", body: .object(["hello": .string("event-foundation")])
+                )
+                await hub.receive(event, from: "demo")
                 AgentFlow.dbg("VELA_EVENT_DEMO tick 已投递(无人认领,仅记录):\(event.id)")
             }
         }

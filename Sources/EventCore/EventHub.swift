@@ -1,33 +1,45 @@
 import Foundation
 
-/// 事件总线(ADR-0015):进程内枢纽——去重 → 记日志 → 按订阅分发。
-/// 不解释事件语义;无人认领 = 只记录不唤醒(准入标准见 ADR-0015.4b)。
+/// 事件中心(ADR-0015):进程内枢纽——去重 → 盖章 → 记日志 → 按订阅分发。
+/// 统一入口 SourceEvent,统一出口 SubscriberEvent;不解释事件语义。
+/// 无人认领 = 只记录不唤醒(准入标准见 ADR-0015.4b)。
 public actor EventHub {
+    /// 事件链深度上限:超过只记录不派发,防 agent 处理事件时再发事件、自己唤醒自己无限循环
+    public static let maxHops = 8
+
     private struct Subscriber {
         let agentID: String
-        let matches: @Sendable (VelaEvent) -> Bool
-        let continuation: AsyncStream<VelaEvent>.Continuation
+        let matches: @Sendable (SubscriberEvent) -> Bool
+        let continuation: AsyncStream<SubscriberEvent>.Continuation
+    }
+
+    private struct Key: Hashable {
+        let source: String
+        let id: String
     }
 
     private let log: EventLog
     private var subscribers: [Subscriber] = []
-    /// 近期已见事件 id(环形窗口,防源重推;不做全历史去重——事件日志才是全史)
-    private var recentIDs: [UUID] = []
-    private let recentCapacity = 256
+    /// 已收过的 (来源, id):启动时从日志恢复,重启后照样幂等
+    private var seen: Set<Key>
+    private var lastSeq: Int
 
     public init(log: EventLog) {
         self.log = log
+        let lines = log.readAll()
+        seen = Set(lines.map { Key(source: $0.event.source, id: $0.event.id) })
+        lastSeq = lines.map(\.event.seq).max() ?? 0
     }
 
     /// 订阅:匹配的事件经 AsyncStream 送达;同 agentID 重复订阅替换旧流(旧流 finish)。
     public func subscribe(
         _ agentID: String,
-        matching: @escaping @Sendable (VelaEvent) -> Bool
-    ) -> AsyncStream<VelaEvent> {
+        matching: @escaping @Sendable (SubscriberEvent) -> Bool
+    ) -> AsyncStream<SubscriberEvent> {
         if let old = subscribers.firstIndex(where: { $0.agentID == agentID }) {
             subscribers.remove(at: old).continuation.finish()
         }
-        var continuation: AsyncStream<VelaEvent>.Continuation?
+        var continuation: AsyncStream<SubscriberEvent>.Continuation?
         let stream = AsyncStream(bufferingPolicy: .bufferingNewest(64)) { continuation = $0 }
         // onTermination:消费侧丢弃订阅时从注册表移除,不留死 continuation
         continuation?.onTermination = { [weak self] _ in
@@ -43,23 +55,37 @@ public actor EventHub {
         }
     }
 
-    /// 源/调试入口:事件的统一进站口。
-    public func receive(_ event: VelaEvent) {
-        guard !recentIDs.contains(event.id) else { return }  // 去重:源重推直接丢弃
-        recentIDs.append(event.id)
-        if recentIDs.count > recentCapacity { recentIDs.removeFirst(recentIDs.count - recentCapacity) }
+    /// 统一入口。source 由调用方声明(attach 自动绑定源 id);
+    /// causedBy = 处理哪条事件时发出的,用于计算事件链深度。
+    /// 返回盖过章的事件;同 (来源, id) 已收过则返回 nil。
+    @discardableResult
+    public func receive(
+        _ event: SourceEvent,
+        from source: String,
+        causedBy parent: SubscriberEvent? = nil
+    ) -> SubscriberEvent? {
+        let key = Key(source: source, id: event.id)
+        guard seen.insert(key).inserted else { return nil }  // 去重:来源重发直接丢弃
 
-        let matched = subscribers.filter { $0.matches(event) }
-        log.append(EventLogLine(event: event, routedTo: matched.map(\.agentID)))
+        lastSeq += 1
+        let hops = parent.map { $0.hops + 1 } ?? 0
+        let stamped = SubscriberEvent(
+            event, source: source, seq: lastSeq,
+            recordedAt: Date().timeIntervalSince1970, hops: hops
+        )
+        let matched = hops > Self.maxHops ? [] : subscribers.filter { $0.matches(stamped) }
+        log.append(EventLogLine(event: stamped, routedTo: matched.map(\.agentID)))
         for subscriber in matched {
-            subscriber.continuation.yield(event)
+            subscriber.continuation.yield(stamped)
         }
+        return stamped
     }
 
-    /// 注册并启动一个事件源(源产出 → receive)。
+    /// 注册并启动一个事件源:它交出的事件一律盖上它的 id 作为来源。
     public func attach(_ source: EventSource) async {
+        let sourceID = source.id
         await source.start(emitting: { [weak self] event in
-            await self?.receive(event)
+            await self?.receive(event, from: sourceID)
         })
     }
 }

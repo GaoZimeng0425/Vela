@@ -55,7 +55,7 @@ let package = Package(
         .target(name: "ComputerUse", dependencies: ["AgentCore"]),
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         .target(name: "AgentCore"),
-        .target(name: "EventCore", dependencies: ["AgentCore"]),
+        .target(name: "EventCore"),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
