@@ -36,6 +36,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         // 系统可能不批准激活(协作式激活):窗口本身也提到最上层,用户一点就拿到键盘(同设置窗口)
         window.orderFrontRegardless()
+        // 透明窗口的阴影按已画出的像素算:等 SwiftUI 画完卡片再重算,否则首开可能是方的或没有
+        DispatchQueue.main.async { window.invalidateShadow() }
         input.focusToken += 1
     }
 
@@ -47,11 +49,25 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),
-            styleMask: [.titled, .closable, .resizable],  // 不可最小化:最小化后不算「开着」,可能被切回菜单栏应用后找不回
+            // 不可最小化:最小化后不算「开着」,可能被切回菜单栏应用后找不回
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "Vela 对话"
+        window.title = "Vela 对话"  // 标题栏隐藏,标题仍供窗口菜单与辅助功能使用
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(button)?.isHidden = true  // 关闭按钮由卡片右上角提供
+        }
+        window.standardWindowButton(.zoomButton)?.isEnabled = false  // 隐藏的标题栏区域双击不再铺满屏幕
+        // 透明窗口:圆角卡片与底色由 SwiftUI 画,阴影跟着卡片轮廓
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.isMovableByWindowBackground = true
+        window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ChatView(feed: feed, input: input, onSend: onSend))
+        let content = ChatView(feed: feed, input: input, onSend: onSend) { [weak window] in window?.performClose(nil) }
+        window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)
