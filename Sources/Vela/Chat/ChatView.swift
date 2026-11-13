@@ -199,14 +199,24 @@ private struct ChatCardBackground: View {
 
 private struct BehindWindowBlur: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
+        let view = DraggableEffectView()
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
+        // 窗口后方模糊由窗口服务器合成,外层 SwiftUI 裁剪管不到:圆角要设在模糊视图自己的层上
+        view.wantsLayer = true
+        view.layer?.cornerRadius = ChatStyle.cardRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// 卡片空白处按下可拖动窗口(配合窗口的 isMovableByWindowBackground)。
+private final class DraggableEffectView: NSVisualEffectView {
+    override var mouseDownCanMoveWindow: Bool { true }
 }
 
 /// 进行中:三个跳动的小点,放在助手一侧。
