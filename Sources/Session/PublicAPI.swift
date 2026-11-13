@@ -26,8 +26,9 @@ public final class ReleaseSignal {
 
     public init() {}
 
-    /// 作废并结束等待。
+    /// 作废并结束等待。只对还在等松键的生效:已松键(识别中、执行中)的不算作废,已识别的话照常出。
     public func abandon() {
+        guard !isFired else { return }
         isAbandoned = true
         fire()
     }

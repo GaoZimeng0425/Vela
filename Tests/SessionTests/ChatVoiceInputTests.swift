@@ -270,4 +270,34 @@ struct ChatVoiceInputTests {
         #expect(skipped == 1)
         #expect(missed == 0)
     }
+
+    @Test("识别中按 Esc(interrupt):已识别的话照常进输入框")
+    func interruptWhileTranscribingKeepsText() async {
+        let h = makeHarness(finalText: "已经说完")
+        h.transcriber.holdFinal = true
+        h.voice.toggle()
+        await settle { h.transcriber.beginCalls == 1 }
+        h.voice.toggle()
+        await settle { h.transcriber.isHoldingFinal }
+        h.coordinator.interrupt()
+        h.transcriber.releaseFinal()
+        await h.coordinator.waitForIdle()
+        #expect(h.texts.items == ["已经说完"])
+        #expect(h.voice.phase == .idle)
+    }
+
+    @Test("识别结果拼接:英文之间补空格,中文与符号直接相接", arguments: [
+        ("", "hello", "hello"),
+        ("你好", "世界", "你好世界"),
+        ("hello", "world", "hello world"),
+        ("Done.", "Next", "Done. Next"),
+        ("(", "hello", "(hello"),
+        ("https://", "example", "https://example"),
+        ("line\n", "next", "line\nnext"),
+        ("hello ", "world", "hello world"),
+        ("你好", "world", "你好world"),
+    ])
+    func appending(draft: String, text: String, expected: String) {
+        #expect(ChatVoiceInput.appending(text, to: draft) == expected)
+    }
 }

@@ -61,6 +61,14 @@ public final class ChatVoiceInput: ObservableObject {
         coordinator.finishChatVoice(discard: true)
     }
 
+    /// 识别结果接在草稿末尾:英文单词、句末标点或右括号后面接英文时补一个空格,中文直接相接。
+    public static func appending(_ text: String, to draft: String) -> String {
+        guard let last = draft.last, let first = text.first else { return draft + text }
+        let needsSpace = last.isASCII && (last.isLetter || last.isNumber || ".,;:!?)]}".contains(last))
+            && first.isASCII && (first.isLetter || first.isNumber)
+        return draft + (needsSpace ? " " : "") + text
+    }
+
     // MARK: - 一场收音
 
     private func record(until release: ReleaseSignal) async {
