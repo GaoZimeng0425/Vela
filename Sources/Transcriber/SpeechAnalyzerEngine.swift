@@ -62,6 +62,8 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     private let locale: Locale
     /// 转写模块种类(工单 23):generic = SpeechTranscriber 现状;dictation = 听写专用模块
     public let moduleKind: TranscriberModuleKind
+    /// 麦克风电平(界面画波形用;nil = 不测)
+    private let levelMeter: AudioLevelMeter?
 
     // MARK: 会话状态(beginSession 建立,endSession 清空)
     private var active = false
@@ -82,11 +84,13 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     public init(
         input: Input = .microphone,
         locale: Locale = Locale(identifier: "zh-CN"),
-        module: TranscriberModuleKind = .generic
+        module: TranscriberModuleKind = .generic,
+        levelMeter: AudioLevelMeter? = nil
     ) {
         self.input = input
         self.locale = locale
         self.moduleKind = module
+        self.levelMeter = levelMeter
     }
 
     public func beginSession() async throws -> AsyncStream<PartialTranscript> {
@@ -121,6 +125,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             engine.stop()
             audioEngine = nil
         }
+        levelMeter?.reset()
         pcmContinuation?.finish()
         pcmContinuation = nil
         await pumpTask?.value
@@ -318,9 +323,11 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         do {
             // macOS 27 新签名(installTapOnBus:bufferSize:format:error:block:,NS_REFINED_FOR_SWIFT):
             // throws + 尾随闭包;旧 installTap(onBus:bufferSize:format:block:) 已弃用
+            let meter = levelMeter
             try inputNode.installTap(onBus: 0, bufferSize: 2048, format: nativeFormat) { buffer, _ in
                 // tap 回调由引擎单线程顺序派发;转换后送 AsyncStream(保序、线程安全)
                 if let floats = toCanonical.floats(from: buffer) {
+                    meter?.record(floats)
                     pcmContinuation.yield(floats)
                 }
             }
@@ -456,6 +463,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             engine.stop()
         }
         audioEngine = nil
+        levelMeter?.reset()
         inputContinuation?.finish()
         inputContinuation = nil
         analyzerConverter = nil

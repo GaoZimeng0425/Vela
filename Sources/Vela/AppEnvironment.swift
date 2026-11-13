@@ -54,7 +54,12 @@ final class AppEnvironment: ObservableObject {
     /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
     let chatFeed: ChatFeed
     /// 对话窗口(菜单栏项与全局热键开关)
-    lazy var chatWindow = ChatWindowController(feed: chatFeed) { [weak self] text in self?.sendTyped(text) }
+    lazy var chatWindow: ChatWindowController = ChatWindowController(feed: chatFeed, voice: chatVoice) { [weak self] text in self?.sendTyped(text) }
+    /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
+    lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
+        transcriber: transcriber, coordinator: coordinator,
+        onText: { [weak self] text in self?.chatWindow.insertDictation(text) },
+        onError: { [weak self] message in self?.chatFeed.addNotice(message) })
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -68,7 +73,8 @@ final class AppEnvironment: ObservableObject {
                 locale: Locale(identifier: "zh-CN"),
                 // 工单 23:VELA_TRANSCRIBER_MODULE=dictation 实机试听写专用模块(默认通用,不改代码可切)
                 module: TranscriberModuleKind(
-                    rawValue: ProcessInfo.processInfo.environment["VELA_TRANSCRIBER_MODULE"] ?? "") ?? .generic
+                    rawValue: ProcessInfo.processInfo.environment["VELA_TRANSCRIBER_MODULE"] ?? "") ?? .generic,
+                levelMeter: .microphone  // 对话窗口语音按钮的波形读这里
             ),
             finalizer: SystemFinalDraft()   // 工单 03:终稿=系统定稿直通;重解码后端(whisper/NemoNoise/云端)按票换入
         ),
