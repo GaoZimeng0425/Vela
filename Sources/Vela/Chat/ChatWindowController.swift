@@ -8,12 +8,14 @@ import SwiftUI
 final class ChatWindowController: NSObject, NSWindowDelegate {
     private let feed: ChatFeed
     private let onSend: (String) -> Void
+    private let voice: ChatVoiceInput
     private var window: NSWindow?
     /// 草稿(发送失败时还回输入框)
     let input = ChatInputModel()
 
-    init(feed: ChatFeed, onSend: @escaping (String) -> Void) {
+    init(feed: ChatFeed, voice: ChatVoiceInput, onSend: @escaping (String) -> Void) {
         self.feed = feed
+        self.voice = voice
         self.onSend = onSend
     }
 
@@ -38,6 +40,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.orderFrontRegardless()
         // 透明窗口的阴影按已画出的像素算:等 SwiftUI 画完卡片再重算,否则首开可能是方的或没有
         DispatchQueue.main.async { window.invalidateShadow() }
+        input.focusToken += 1
+    }
+
+    /// 语音输入识别出的文字:接在草稿末尾,输入框拿回焦点(不自动发送,用户确认后再发)。
+    func insertDictation(_ text: String) {
+        input.draft = ChatVoiceInput.appending(text, to: input.draft)
         input.focusToken += 1
     }
 
@@ -66,7 +74,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        let content = ChatView(feed: feed, input: input, onSend: onSend) { [weak window] in window?.performClose(nil) }
+        let content = ChatView(feed: feed, input: input, voice: voice, onSend: onSend) { [weak window] in window?.performClose(nil) }
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
@@ -77,6 +85,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private static let autosaveName = "VelaChatWindow"
 
     func windowWillClose(_ notification: Notification) {
+        voice.discard()  // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         AppWindows.restoreAccessoryIfNoWindows()
     }
 }

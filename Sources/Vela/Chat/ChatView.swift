@@ -1,12 +1,14 @@
 import MarkdownUI
 import Session
 import SwiftUI
+import Transcriber
 
 /// 对话窗口内容(ADR-0021):暖色半透明圆角卡片——顶部身份栏、中间气泡消息、底部圆角输入卡片。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,卡片的底色与圆角都由这里画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
     @ObservedObject var input: ChatInputModel
+    let voice: ChatVoiceInput
     let onSend: (String) -> Void
     let onClose: () -> Void
 
@@ -123,11 +125,7 @@ struct ChatView: View {
                     }
                 }
             HStack(spacing: 14) {
-                Label("按住热键说话", systemImage: "waveform")
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-                    .help("按住 Agent 热键说话")
+                VoiceInputButton(voice: voice, meter: .microphone)
                 Text("⇧↩ 换行").font(.system(size: 11)).foregroundStyle(.tertiary)
                 Spacer()
                 sendButton
