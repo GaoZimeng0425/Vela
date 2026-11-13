@@ -179,8 +179,7 @@ struct ChatView: View {
 enum ChatStyle {
     static let cardRadius: CGFloat = 30
     static let inputRadius: CGFloat = 24
-    static let bubbleRadius: CGFloat = 20
-    static let bodySize: CGFloat = 15
+    static let bodySize: CGFloat = 13
     /// 卡片暖棕底色(叠在毛玻璃上)
     static let tint = Color(red: 0.30, green: 0.24, blue: 0.24)
 }
@@ -229,15 +228,13 @@ private struct TypingIndicator: View {
                         .frame(width: 6, height: 6)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .padding(.vertical, 4)
         }
         .accessibilityLabel("进行中")
     }
 }
 
-/// 一条消息的排版:用户气泡靠右,助手气泡靠左,工具与提示居中弱化。
+/// 一条消息的排版:无底色,用户的话靠右,助手回复靠左铺满,工具与提示弱化。
 private struct ChatRow: View {
     let kind: ChatFeed.Kind
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
@@ -252,24 +249,20 @@ private struct ChatRow: View {
                     Text(text)
                         .font(.system(size: ChatStyle.bodySize))
                         .textSelection(.enabled)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(bubble(fill: 0.13))
                     if source == .voice {
                         Label("语音", systemImage: "mic.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
-                            .padding(.trailing, 8)
                     }
                 }
             }
         case .assistant(let text) where isDraft:
-            assistantBubble(
+            assistantText(
                 Text(text)
                     .font(.system(size: ChatStyle.bodySize))
                     .foregroundStyle(.secondary))
         case .assistant(let text):
-            assistantBubble(
+            assistantText(
                 Markdown(text)
                     .markdownTheme(.gitHub)
                     // 替换主题自带的正文样式(GitHub 主题正文 16pt 且带整块底色)
@@ -292,23 +285,8 @@ private struct ChatRow: View {
         }
     }
 
-    private func assistantBubble(_ content: some View) -> some View {
-        HStack(alignment: .top) {
-            content
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(bubble(fill: 0.06))
-            Spacer(minLength: 32)
-        }
-    }
-
-    private func bubble(fill: Double) -> some View {
-        RoundedRectangle(cornerRadius: ChatStyle.bubbleRadius, style: .continuous)
-            .fill(Color.white.opacity(fill))
-            .overlay(
-                RoundedRectangle(cornerRadius: ChatStyle.bubbleRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+    private func assistantText(_ content: some View) -> some View {
+        content.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
