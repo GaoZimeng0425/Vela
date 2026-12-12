@@ -266,7 +266,7 @@ public final class AgentFlow: SessionMode {
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
         if Task.isCancelled {
-            feed?.markInputsUnprocessed(inbox.stop().map(\.id))
+            feed?.markInputsUnprocessed(inbox.discardAll().map(\.id))
         }
         return (worst.outcome, worst.reason)
     }

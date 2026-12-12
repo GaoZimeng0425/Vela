@@ -102,7 +102,7 @@ struct AgentInboxTests {
         #expect(inbox.takeNextTurn() == nil)
         #expect(!inbox.steer(Self.message("late", "晚到")))
         #expect(!inbox.followUp(Self.message("late2", "晚到")))
-        #expect(inbox.stop().isEmpty)
+        #expect(inbox.discardAll().isEmpty)
     }
 
     @Test("手动停止:关上、两格清空,交回作废的(先插队后排队)")
@@ -110,8 +110,8 @@ struct AgentInboxTests {
         let inbox = AgentInbox()
         inbox.followUp(Self.message("f", "排"))
         inbox.steer(Self.message("s", "插"))
-        #expect(inbox.stop().map(\.id) == ["s", "f"])
-        #expect(inbox.stop().isEmpty)
+        #expect(inbox.discardAll().map(\.id) == ["s", "f"])
+        #expect(inbox.discardAll().isEmpty)
         #expect(!inbox.steer(Self.message("after", "停止之后")))
     }
 
@@ -134,7 +134,7 @@ struct AgentInboxTests {
         inbox.steer(Self.message("s", "插"))
         inbox.close()
         #expect(!inbox.steer(Self.message("x", "被拒")))
-        #expect(inbox.stop().map(\.id) == ["s"])
+        #expect(inbox.discardAll().map(\.id) == ["s"])
     }
 
     // MARK: - 循环里的步边界

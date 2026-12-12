@@ -25,6 +25,9 @@ public enum InboxSlot: String, Sendable, Equatable, Codable {
 /// - 两格都先来后到。收件口关上之后(运行收尾或被手动停止)不再收,`steer` / `followUp` 返回 false,
 ///   调用方据此直接开新的运行(「agent 空闲时来的输入不进格」)。
 ///
+/// 命名约定:`Inbox` 指收件口与它的格子(`AgentInbox`、`InboxSlot`、`InboxMessage` 是格里的一条),
+/// `Input` 指用户的那句话本身(消息列表的 `InputMark`、`markInputsUnprocessed` 等)。
+///
 /// 生产者(主线程上的输入入口)与消费者(循环所在的任务)不同线程,所以用锁;锁只出现在同步方法里。
 public final class AgentInbox: @unchecked Sendable {
     private let lock = NSLock()
@@ -90,13 +93,13 @@ public final class AgentInbox: @unchecked Sendable {
         }
     }
 
-    /// 关上收件口,不再收新输入;格里已有的不动(被取消时先关,收尾时再 `stop` 清掉)。
+    /// 关上收件口,不再收新输入;格里已有的不动(被取消时先关,收尾时再 `discardAll` 清掉)。
     public func close() {
         lock.withLock { isOpen = false }
     }
 
     /// 手动停止(ADR-0024 4.4 第 6 条):关上并清空两格,交回作废的输入(先插队后排队)。
-    public func stop() -> [InboxMessage] {
+    public func discardAll() -> [InboxMessage] {
         lock.withLock {
             isOpen = false
             defer {
