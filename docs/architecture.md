@@ -2,7 +2,7 @@
 
 > 2026-11-17 整理。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
-> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0023`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
+> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0024`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
