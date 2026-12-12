@@ -139,7 +139,8 @@
     "ruflo-docs@ruflo": true,
     "ruflo-cost-tracker@ruflo": true,
     "ruflo-sparc@ruflo": true,
-    "ruflo-ddd@ruflo": true
+    "ruflo-ddd@ruflo": true,
+    "ruflo-protector@ruflo": true
   },
   "extraKnownMarketplaces": {
     "ruflo": {

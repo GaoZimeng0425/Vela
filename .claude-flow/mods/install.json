@@ -1,19 +1,21 @@
 {
   "version": 2,
-  "installedAt": "2026-10-25T15:24:00.170Z",
+  "installedAt": "2026-12-12T08:18:20.019Z",
   "files": {
     "/Users/aa00930/Documents/Learn/macos/Vela/.claude/settings.json": {
       "plugins": [
         "ruflo-mods@ruflo",
         "ruflo-swarm@ruflo",
-        "ruflo-console@ruflo"
+        "ruflo-console@ruflo",
+        "ruflo-protector@ruflo"
       ],
       "marketplace": true,
       "env": true,
       "claudeInstalled": [
         "ruflo-mods@ruflo",
         "ruflo-swarm@ruflo",
-        "ruflo-console@ruflo"
+        "ruflo-console@ruflo",
+        "ruflo-protector@ruflo"
       ]
     }
   }
