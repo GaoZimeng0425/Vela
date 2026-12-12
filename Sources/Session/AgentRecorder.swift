@@ -34,6 +34,16 @@ final class AgentRecorder {
         await tape?.record(.gate(decision))
     }
 
+    /// 输入进了收件口:记一条旁注(ADR-0024 4.4 第 9 条)。
+    func note(_ message: InboxMessage, slot: InboxSlot) async {
+        await tape?.record(.inboxNote(.init(id: message.id, slot: slot, text: message.text)))
+    }
+
+    /// 输入被读走、入账成 user 条目:记条目并带上事件 id(与旁注对上)。
+    func read(_ message: InboxMessage) async {
+        await tape?.record(.item(ItemRecord(item: .user(message.text), inboxId: message.id)))
+    }
+
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
         await tape?.record(.sessionEnd(.init(
             outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds)))
@@ -54,6 +64,8 @@ final class AgentRecorder {
             break
         case .appended(let item):
             await tape?.record(.item(timed(item, at: now)))
+        case .inputRead(let message):
+            await read(message)
         }
     }
 

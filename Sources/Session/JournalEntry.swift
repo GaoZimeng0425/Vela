@@ -16,6 +16,9 @@ public enum JournalEntry: Sendable, Equatable {
     case rewrite(Rewrite)
     /// 听写终稿怎么输进去的
     case injection(Injection)
+    /// 收件旁注(ADR-0024 4.4 第 9 条):输入进了收件口的哪一格;被读走时另记一条带同一 id 的 `item`。
+    /// 有旁注、没有条目,就是还没读——重启后标「未处理」,不自动跑
+    case inboxNote(InboxNote)
     case sessionEnd(SessionEnd)
 
     var type: String {
@@ -27,6 +30,7 @@ public enum JournalEntry: Sendable, Equatable {
         case .gate: "gate"
         case .rewrite: "rewrite"
         case .injection: "injection"
+        case .inboxNote: "inbox-note"
         case .sessionEnd: "session-end"
         }
     }
@@ -112,6 +116,20 @@ public enum JournalEntry: Sendable, Equatable {
         }
     }
 
+    public struct InboxNote: Sendable, Equatable, Codable {
+        /// 事件 id(与被读走后那条 `item` 的 `inboxId` 相同;同一事件只记一条旁注)
+        public let id: String
+        public let slot: InboxSlot
+        /// 入账时的原文(重启后据此显示「未处理」的那句话)
+        public let text: String
+
+        public init(id: String, slot: InboxSlot, text: String) {
+            self.id = id
+            self.slot = slot
+            self.text = text
+        }
+    }
+
     public struct SessionEnd: Sendable, Equatable, Codable {
         public enum Outcome: String, Sendable, Equatable, Codable {
             case done
@@ -152,19 +170,23 @@ public struct ItemRecord: Sendable, Equatable {
     public let ms: Int?
     /// 回复的首字延迟
     public let firstTextMs: Int?
+    /// 这条 user 条目从收件口读来:对应旁注的事件 id(ADR-0024 4.4 第 9 条);其余条目为 nil
+    public let inboxId: String?
 
-    public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil) {
+    public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil,
+                inboxId: String? = nil) {
         self.item = item
         self.image = image
         self.model = model
         self.ms = ms
         self.firstTextMs = firstTextMs
+        self.inboxId = inboxId
     }
 }
 
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
-        case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs
+        case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs, inboxId
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +211,7 @@ extension ItemRecord: Codable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         ms = try c.decodeIfPresent(Int.self, forKey: .ms)
         firstTextMs = try c.decodeIfPresent(Int.self, forKey: .firstTextMs)
+        inboxId = try c.decodeIfPresent(String.self, forKey: .inboxId)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -217,6 +240,7 @@ extension ItemRecord: Codable {
         try c.encodeIfPresent(model, forKey: .model)
         try c.encodeIfPresent(ms, forKey: .ms)
         try c.encodeIfPresent(firstTextMs, forKey: .firstTextMs)
+        try c.encodeIfPresent(inboxId, forKey: .inboxId)
     }
 }
 
@@ -247,6 +271,7 @@ extension JournalLine: Codable {
         case "gate": entry = .gate(try .init(from: decoder))
         case "rewrite": entry = .rewrite(try .init(from: decoder))
         case "injection": entry = .injection(try .init(from: decoder))
+        case "inbox-note": entry = .inboxNote(try .init(from: decoder))
         case "session-end": entry = .sessionEnd(try .init(from: decoder))
         case let type: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知类型 \(type)")
         }
@@ -266,6 +291,7 @@ extension JournalLine: Codable {
         case .gate(let p): try p.encode(to: encoder)
         case .rewrite(let p): try p.encode(to: encoder)
         case .injection(let p): try p.encode(to: encoder)
+        case .inboxNote(let p): try p.encode(to: encoder)
         case .sessionEnd(let p): try p.encode(to: encoder)
         }
     }

@@ -259,13 +259,96 @@ extension SessionCoordinatorTests {
         coordinator.release(.agent)
         await settle { log.entries.contains("agent:released") }  // 旧会话在不可打断的收尾里
         var skipped = false
-        coordinator.runTyped({ log.add("typed:A") }, onSkipped: { skipped = true })
-        coordinator.runTyped({ log.add("typed:B") })
+        coordinator.runTyped(steer: { false }, { log.add("typed:A") }, onSkipped: { skipped = true })
+        coordinator.press(.dictation)  // 按住听写:抢占排队中的文字消息
+        await settle { log.entries.contains("dictation:start") }
+        coordinator.release(.dictation)
         await coordinator.waitForIdle()
         #expect(skipped)
         #expect(!log.entries.contains("typed:A"))
-        #expect(log.entries.contains("typed:B"))
+        #expect(log.entries.contains("dictation:done"))
         #expect(coordinator.sessionCount == 3)
+    }
+
+    // MARK: - 插队(ADR-0024 4.4):打字不打断
+
+    @Test("Agent 在跑时打字:插进去,不开新会话、不打断")
+    func typedSteersIntoRunningAgent() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        var steered = 0
+        coordinator.runTyped(steer: { steered += 1; return true }, { log.add("typed:run") })
+        #expect(steered == 1)
+        #expect(coordinator.sessionCount == 1)
+        coordinator.release(.agent)
+        await coordinator.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:done"])
+    }
+
+    @Test("Agent 没接住(还在收音或正在收尾):排在它之后开一轮,不取消它")
+    func typedQueuesBehindAgentWithoutCancelling() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log, agentWork: .milliseconds(80))
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        coordinator.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        coordinator.runTyped(steer: { false }, { log.add("typed:run") })
+        await coordinator.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:done", "typed:run"])
+    }
+
+    @Test("听写进行中打字:不插队(不是 Agent)、不取消听写,等它结束再开一轮")
+    func typedWaitsForDictation() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.press(.dictation)
+        await settle { log.entries.contains("dictation:start") }
+        var steered = 0
+        coordinator.runTyped(steer: { steered += 1; return true }, { log.add("typed:run") })
+        #expect(steered == 0)
+        coordinator.release(.dictation)
+        await coordinator.waitForIdle()
+        #expect(log.entries == ["dictation:start", "dictation:released", "dictation:done", "typed:run"])
+    }
+
+    @Test("Agent 还在收音时打字(没插进去):排在后面,松键仍路由给收音的那一场")
+    func typedQueuedKeepsKeyRouting() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        coordinator.runTyped(steer: { false }, { log.add("typed:run") })
+        coordinator.release(.agent)
+        await coordinator.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:done", "typed:run"])
+    }
+
+    @Test("空闲时打字:直接开一轮")
+    func typedStartsWhenIdle() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.runTyped(steer: { Issue.record("空闲时不该插队"); return true }, { log.add("typed:run") })
+        await coordinator.waitForIdle()
+        #expect(log.entries == ["typed:run"])
+    }
+
+    @Test("排队中的文字消息被打断:连带停掉它前面那场,自己不开始")
+    func interruptQueuedTypedCascades() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log, agentWork: .seconds(10))
+        coordinator.press(.agent)
+        coordinator.release(.agent)
+        await settle { log.entries.contains("agent:released") }
+        var skipped = false
+        coordinator.runTyped(steer: { false }, { log.add("typed:run") }, onSkipped: { skipped = true })
+        coordinator.interrupt()
+        await coordinator.waitForIdle()
+        #expect(skipped)
+        #expect(log.entries.last == "agent:interrupted")
+        #expect(!log.entries.contains("typed:run"))
     }
 
     @Test("会话忙闲通知:开始报 true、全部结束报 false;抢占接力期间不误报空闲")

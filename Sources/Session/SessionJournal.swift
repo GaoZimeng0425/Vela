@@ -121,7 +121,8 @@ public struct SessionJournal: Sendable {
                 sessionId: id,
                 conversation: Conversation(items: items),
                 endedAt: ended.timeIntervalSince1970,
-                grantedRuleIDs: Set(session.end?.grantedRules ?? []))
+                grantedRuleIDs: Set(session.end?.grantedRules ?? []),
+                unreadInputs: session.unread)
         }
         return nil
     }
@@ -131,6 +132,16 @@ public struct SessionJournal: Sendable {
         var continues: String?
         var items: [ConversationItem] = []
         var end: (timestamp: Date, grantedRules: [String], outcome: JournalEntry.SessionEnd.Outcome)?
+        /// 收件旁注(按进格先后;同一 id 只算第一条)与被读走的 id
+        var notes: [JournalEntry.InboxNote] = []
+        var readInputIDs: Set<String> = []
+
+        /// 有旁注、没有条目:还没读(崩溃或被停止作废;ADR-0024 4.4 第 9 条)
+        var unread: [InboxMessage] {
+            var seen = Set<String>()
+            return notes.filter { !readInputIDs.contains($0.id) && seen.insert($0.id).inserted }
+                .map { InboxMessage(id: $0.id, text: $0.text) }
+        }
     }
 
     private static func parse(_ lines: [JournalLine]) -> Parsed? {
@@ -140,7 +151,10 @@ public struct SessionJournal: Sendable {
             switch line.entry {
             case .sessionStart(let start): parsed.kind = start.kind
             case .continuation(let c): parsed.continues = c.from
-            case .item(let record): parsed.items.append(record.item)
+            case .item(let record):
+                parsed.items.append(record.item)
+                if let id = record.inboxId { parsed.readInputIDs.insert(id) }
+            case .inboxNote(let note): parsed.notes.append(note)
             case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)
             default: break
             }
@@ -173,6 +187,8 @@ public struct ContinuationSeed: Sendable, Equatable {
     public let conversation: Conversation
     public let endedAt: TimeInterval
     public let grantedRuleIDs: Set<String>
+    /// 这一场里进了收件口却没被读走的输入(重启后标「未处理」,不自动跑;ADR-0024 4.4 第 9 条)
+    public let unreadInputs: [InboxMessage]
 }
 
 /// 一场会话的写入端:按序编号、逐行追加;观察截图另存。
