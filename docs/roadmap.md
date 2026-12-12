@@ -20,7 +20,7 @@
 | 设置与菜单 | 三个热键自录(无默认)、按住阈值、模型(默认 glm-5.3-flash,改后重启生效)、多模态开关、权限页;菜单栏快捷指令列表 |
 | 用量记录 | 按天记会话数与字数(JSON);菜单栏显示「今日 N 次 · N 字(累计…省约 N 分钟)」 |
 
-**有代码、未接线**:事件总线(无订阅者、无真实事件源,只有 `VELA_EVENT_DEMO` 示例事件;`runEventAgent` 无调用方);HandToken;指点(只在调试注入下可用:`VELA_AGENT_DEMO=1` 配 `VELA_AGENT_POINTS`)。
+**有代码、未接线**:事件总线(路由表与 SQLite 日志库已落地,生产路由表只接了任务看板一个节点;无真实事件源,只有 `VELA_EVENT_DEMO` 示例事件;`runEventAgent` 无调用方);HandToken;指点(只在调试注入下可用:`VELA_AGENT_DEMO=1` 配 `VELA_AGENT_POINTS`)。
 
 **只有 ADR、没有代码**:AgentProfile(ADR-0016)、无人值守三级制(ADR-0017)、MCP 桥(ADR-0018)。
 

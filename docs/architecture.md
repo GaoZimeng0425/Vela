@@ -1,12 +1,12 @@
 # Vela 架构总览
 
-> 2026-11-17 整理。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
+> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
 > 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0024`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
-单个菜单栏进程（ADR-0002），代码按「能力适配器」拆成 **16 个库 + 1 个可执行**（ADR-0001 / ADR-0022）：**组装根 → 会话编排层 → 能力模块 → 内核**，依赖单向；产品路径上只有 `AppEnvironment` 认识具体实现，只有 `AgentLoop` 跑决策循环，只有 `SessionCoordinator` 管并发。
+单个菜单栏进程（ADR-0002），代码按「能力适配器」拆成 **17 个库 + 1 个可执行**（ADR-0001 / ADR-0022）：**组装根 → 会话编排层 → 能力模块 → 内核**，依赖单向；产品路径上只有 `AppEnvironment` 认识具体实现，只有 `AgentLoop` 跑决策循环，只有 `SessionCoordinator` 管并发。
 
 ## 一、模块分层与依赖
 
@@ -25,8 +25,9 @@ flowchart TD
     end
 
     subgraph CORE["内核：纯 Swift，无 AppKit"]
-        AGENTCORE["AgentCore<br/>AgentLoop · Conversation · Gate<br/>LanguageModel · ToolSpec / ToolResult"]
-        EVENTCORE["EventCore<br/>EventHub · EventLog · HandToken<br/>（有代码，生产未接线）"]
+        AGENTCORE["AgentCore<br/>AgentLoop · Conversation（总账）· AgentInbox · Gate<br/>LanguageModel · ToolSpec / ToolResult · 瘦身"]
+        EVENTCORE["EventCore<br/>EventHub · EventStore（SQLite）· 路由表 · HandToken<br/>（生产只接了任务看板）"]
+        TASKBOARD["TaskBoard<br/>TaskLedger 任务看板<br/>状态由事件重放算出"]
     end
 
     subgraph CAP["能力适配器：换实现只动这里 + 组装根一行"]
@@ -46,6 +47,7 @@ flowchart TD
     VELA --> SESSION
     VELA --> AGENTCORE
     VELA --> EVENTCORE
+    VELA --> TASKBOARD
     VELA --> ASR
     VELA --> TTS
     VELA --> HOTKEY
@@ -77,18 +79,19 @@ flowchart TD
 
 读图的三个要点：
 
-- **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`Conversation`（只追加日志）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
+- **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`Conversation`（总账：带序号的只追加日志，原样与模型视图两种读法）、`AgentInbox`（插队格 / 排队格）、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
 - **`Session` 是唯一同时认识能力模块的编排层**：`AgentFlow` 把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入。
-- **`EventCore` 没有画错位置**：它有 hub、日志、来源与订阅协议，但生产代码里没有订阅者、没有真实事件源，`runEventAgent` 也没有调用方（ADR-0023 提议改为路由表 + 节点，尚待拍板）。
+- **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里只有任务看板一个业务节点；还没有真实事件源与 agent 节点，`runEventAgent` 也没有调用方。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。
 
 ### 模块清单
 
 | 模块 | 职责 | 内部依赖 | 关键实现 |
 |---|---|---|---|
-| `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest` | 全部 16 个库 | `AppEnvironment`、`main.swift` |
+| `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 全部 17 个库 | `AppEnvironment`、`main.swift` |
 | `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`AgentFlow`、`DictationFlow`、`SessionJournal` |
-| `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`RuleTableGateKeeper`、`ContextState` |
-| `EventCore` | 事件地基 | — | `EventHub`、`EventLog` |
+| `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState` |
+| `EventCore` | 事件地基：去重、盖章、落日志库、按路由表投递 | GRDB（外部） | `EventHub`、`EventStore`、`RouteTableLoader` |
+| `TaskBoard` | 任务看板 | —（只依赖 Foundation） | `TaskLedger` |
 | `Transcriber` | 语音识别（混合内核 + 终稿） | AudioIn | `HybridTranscriber`、`SpeechAnalyzerEngine` |
 | `AudioIn` | 麦克风采集与 PCM 组装 | — | `AudioEngineSource`、`PCMAssembler` |
 | `Speaker` | 语音播报 | — | `AVSpeechSynthesizerAdapter` |
@@ -103,7 +106,7 @@ flowchart TD
 | `ShortcutsBridge` | 快捷指令桥 | ProcessRunner | `CLIShortcutsRunner` |
 | `ProcessRunner` | 有界子进程 | — | `BoundedWait`、`SystemProcess` |
 
-外部依赖只有两个：`KeyboardShortcuts`（热键）与 `swift-markdown-ui`（对话窗口的 markdown 渲染）。
+外部依赖三个：`KeyboardShortcuts`（热键）、`swift-markdown-ui`（对话窗口的 markdown 渲染）与 `GRDB`（事件日志库，只有 `EventCore` 用）。
 
 ## 二、一次 Agent 会话的运行时序
 
@@ -140,6 +143,7 @@ sequenceDiagram
     else 普通 Agent 任务
         AF->>LOOP: run(conversation)
         loop 最多 30 步（每步只放一个调用）
+            LOOP->>LOOP: 步边界：收插队格 → 压缩检查（瘦身）
             LOOP->>TOOL: sensors.observe() 每轮重采 AX 快照
             LOOP->>LLM: stream(system + 日志 + 工具目录 + ctx)
             LLM-->>LOOP: textDelta / tool_calls
@@ -160,14 +164,14 @@ sequenceDiagram
 
 听写是这条链的缩短版：`begin → partial 上屏 → 终稿 → TextInjector 三级回落（AX 直写 → ⌘V → 逐字）`，不经过 `AgentLoop`，也不产生 `input.utterance` 事件（ADR-0023 边界）。
 
-对话窗口的字与语音走同一条 `AgentFlow` 与同一条延续链，只是 `source` 不同（文字发起不 TTS）。
+对话窗口的字与语音走同一条 `AgentFlow` 与同一条延续链，只是 `source` 不同（文字发起不 TTS）。Agent 正在跑时打的字不打断它：进插队格，下一个步边界收进账；没插进去（空闲、在收音或收尾）就排在当前会话之后开一轮（ADR-0024 4.4）。
 
 ## 三、贯穿全仓的不变量
 
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
 2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算、状态块都是 `ToolExecuting` 装饰器，循环不认识它们。
-3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一个会话 Task。热键、对话窗口打字、对话窗口语音、事件四个入口都收口到这里；**打断 = `Task.cancel()`**，新按下 = 取消旧会话并等它收尾。
-4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore` 同样在叶子。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
+3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一个会话 Task。热键、对话窗口打字、对话窗口语音、事件四个入口都收口到这里；**打断 = `Task.cancel()`**，新按下 = 取消旧会话并等它收尾；对话窗口打字例外，不取消进行中的会话（插队或排队，ADR-0024 4.4）。
+4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard` 同样在叶子（互不 import）。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
 6. **一切跨模块接线在组装根**：模块间共享的实例（`AXSnapshotter`、`ContextState`、`ToolRegistry`、门控实现、`ChatFeed`）都由 `AppEnvironment` 建好再注入，模块内部不自建依赖单例。唯一的进程级全局是 `HotkeyCenter.SessionEscape`（会话期 Esc 拦截），也由组装根 `install` 与开关。
 
@@ -185,14 +189,19 @@ sequenceDiagram
 | 改写快路径 | `AgentFlow.rewriteSelection` | 有选区先一次调用改写，否则转普通循环 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
 | 会话记录 | `Session.SessionJournal` | `~/.vela/sessions/` 一场一个 JSONL；保留 30 天，原始录音 7 天（ADR-0020） |
-| 事件总线 | `EventCore.EventHub` | 去重 → 盖章 → 落盘 → 按订阅分发；无人认领只记录不唤醒 |
+| 事件总线 | `EventCore.EventHub` + `EventStore` | 去重 → 盖章（来源、序号、深度、根事件序号 `rootSeq`）→ 一次事务写事件与投递 → 叫醒节点；无人接只记录不唤醒；没落盘不投递，写盘失败报错不静默；深度只记录不设上限 |
+| 投递与续读 | `EventStore` + `EventHub.connect` | 每次投递三态（待取 / 已取 / 出错）+ 每节点处理位置（cursor）；节点接上时 `.resume` 接着取待取的，或 `.replay(from:)` 从头重交；节点处理中产出的事件只经产出句柄 `EmitHandle` 交回 |
+| 路由表 | `EventCore.RouteTableLoader` + `Vela.BuiltinRoutes` | 内建默认表 + `~/.vela/routes.json`（存在就整份替换）；校验不过沿用上一份有效的表并提示；监视目录热重载 |
+| 任务看板 | `TaskBoard.TaskLedger` + `Vela.TaskBoardNode` | 收 `task.*` 建卡走列；启动先补发上次没跑完的任务的失败事件，再从 0 重放 |
+| 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（排队格机制已在，生产还没有写入方，任务结果等随第 6 步接入） |
+| 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上 |
 | UI 面 | `StatusSurface` / `Vela/Chat` / `Vela/Settings` | 状态浮窗是会话期临时面板；对话窗口常驻且可滚动；设置只在菜单里打开 |
 
-数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.jsonl`（事件日志）、用量统计；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
+数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
 
 ## 五、当前未接线 / 已立项未实施
 
-- **事件驱动线**：`EventHub` 有完整地基，但生产没有订阅者与真实事件源，只有 `VELA_EVENT_DEMO=1` 的示例 tick（只记录）。ADR-0023 提议把订阅闭包换成「路由表 + 节点 + 产出句柄 + 根事件序号」，尚待拍板。
+- **事件驱动线**：ADR-0023（路由表 + 节点 + 产出句柄 + 根事件序号 + SQLite 日志库）已落地；生产路由表里只有任务看板一个业务节点，没有真实事件源与 agent 节点，`VELA_EVENT_DEMO=1` 的示例 tick 无人接、只记录。主 Agent 与干活 Agent 拆分、摘要压缩、记忆、Webhook 与定时入口按 ADR-0024 第 6 节分步实施，尚未落地。
 - **只有 ADR、没有代码**：AgentProfile（ADR-0016）、无人值守三级制（ADR-0017）、MCP 桥（ADR-0018）。
 - **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。
 - 已有的调试入口：`VELA_AGENT_DEMO=1`（跳过收音跑全管道）、`VELA_AGENT_POINTS`（假指点）、`VELA_EVENT_DEMO=1`、`--selftest`。
