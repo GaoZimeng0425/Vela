@@ -1,6 +1,6 @@
 import Foundation
 
-/// 订阅者收到的事件:来源交来的内容原样保留,加上 hub 盖的章(ADR-0015)。
+/// 节点收到的事件(经投递):来源交来的内容原样保留,加上 hub 盖的章(ADR-0015 / ADR-0023)。
 /// 盖章字段只有 hub 能写——来源交的 SourceEvent 里没有它们,结构上填不了。
 public struct SubscriberEvent: Sendable, Equatable, Codable {
     // 来源说的

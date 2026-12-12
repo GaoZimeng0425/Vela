@@ -30,7 +30,7 @@ public final class SessionCoordinator {
         case manual   // VELA_AGENT_DEMO 调试入口
         case text     // 对话窗口打字(ADR-0021)
         case chatVoice  // 对话窗口的语音按钮:点一下开录、再点一下收,只认 `finishChatVoice`
-        case event    // EventHub 认领的事件
+        case event    // 路由表投给 agent 节点的事件(ADR-0023;现在还没有调用方)
     }
 
     private let dictation: any SessionMode
@@ -120,7 +120,7 @@ public final class SessionCoordinator {
         if discard { active.release.abandon() } else { active.release.fire() }
     }
 
-    /// 事件会话入口(M1 / ADR-0015.4 会话层统一):EventHub 认领的事件由此起会话。
+    /// 事件会话入口(M1 / ADR-0015.4 会话层统一):路由表投给 agent 节点的事件由此起会话(现在还没有调用方)。
     /// 与热键入口同一仲裁:语音按下即打断本会话(begin 的既有抢占),语音永远最高优先级。
     public func runEventAgent(_ body: @escaping @MainActor () async -> Void) {
         begin(.agent, handsFree: false, origin: .event) { _, _ in await body() }
