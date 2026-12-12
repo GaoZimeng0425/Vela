@@ -80,7 +80,8 @@ struct WorkerAgentPoolTests {
         await before(hub)
         let approvals = TaskCardApprover(timeout: approvalTimeout)
         let runners = AgentProfile.builtinWorkers.map { profile in
-            WorkerAgentRunner(profile: profile, model: model, tools: Tools(), sensors: Screen(), approvals: approvals)
+            WorkerAgentRunner(profile: profile, model: model, tools: Tools(), sensors: Screen(), approvals: approvals,
+                              frontmostBundleID: { nil })
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0)
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
@@ -219,6 +220,74 @@ struct WorkerAgentPoolTests {
         await dispatch(timing.hub, "t9")
         #expect(await eventuallyTrue { column(timing, "t9") == .failed })
         #expect(timing.board.card(taskID: "t9")?.failureReason == .approvalDenied)
+        #expect(timing.board.card(taskID: "t9")?.failureDetail?.contains("无人处理") == true)
+    }
+
+    @Test("等放行时被停止:卡进「已停止」(不是放行被拒),也不多发「没送到」")
+    func stopWhileAwaitingApproval() async throws {
+        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "ls"])])
+        let rig = await makeRig(Model([script, Self.say("不该到这")]))
+        await dispatch(rig.hub, "t1")
+        #expect(await eventuallyTrue { rig.approvals.pending.map(\.taskID) == ["t1"] })
+        await send(rig.hub, "task.desktop.stop", "t1")
+        #expect(await eventuallyTrue { column(rig, "t1") == .stopped })
+        await rig.pool.drainEmits()
+        #expect(rig.board.card(taskID: "t1")?.failureReason == .stopped)
+        #expect(rig.approvals.pending.isEmpty)
+        #expect(try rig.store.events(ofType: "task.undelivered").events.isEmpty)
+    }
+
+    @Test("收尾窗口(插队格已关、结果未发)到的捎话与停止:结果之后各回一条「没送到」")
+    func lateInClosingWindow() async throws {
+        let rig = await makeRig(Model([Self.say("做完了")]))
+        var inWindow = false
+        var open = false
+        rig.pool.afterRunReturned = { _ in
+            inWindow = true
+            while !open { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        await dispatch(rig.hub, "t1")
+        #expect(await eventuallyTrue { inWindow })
+        await send(rig.hub, "task.desktop.notice", "t1", text: "晚了")
+        await send(rig.hub, "task.desktop.stop", "t1")
+        // 两条都已被池子收下(投递取走),才开闸
+        #expect(await eventuallyTrue { (try? rig.store.deliveries(for: "desktop", states: [.taken]).count) == 3 })
+        open = true
+        #expect(await eventuallyTrue {
+            rig.board.card(taskID: "t1")?.handlings.filter { $0.action == .undelivered }.count == 2
+        })
+        await rig.pool.drainEmits()
+        #expect(column(rig, "t1") == .completed)
+        let events = try rig.store.events(in: 0...Int.max).events.filter { $0.subject == "t1" && $0.source == "desktop" }
+        let completedAt = try #require(events.firstIndex { $0.type == "task.completed" })
+        #expect(events[(completedAt + 1)...].map(\.type) == ["task.undelivered", "task.undelivered"])
+    }
+
+    @Test("同一任务号已在跑时再派:拒收,不起第二次运行")
+    func duplicateDispatchRejected() async throws {
+        let model = Model([Self.click, Self.say("好了")], holding: [1])
+        let rig = await makeRig(model)
+        await dispatch(rig.hub, "t1")
+        #expect(await eventuallyTrue { model.requests.count == 1 })
+        await rig.hub.receive(SourceEvent(id: "d-t1-again", type: "task.desktop", subject: "t1",
+                                          body: .object(["instruction": .string("再来")])), from: "main")
+        #expect(await eventuallyTrue { (try? rig.store.deliveries(for: "desktop", states: [.failed]).count) == 1 })
+        #expect(try rig.store.deliveries(for: "desktop", states: [.failed]).first?.reason?.contains("重复的派活") == true)
+        model.release(1)
+        #expect(await eventuallyTrue { column(rig, "t1") == .completed })
+        #expect(model.requests.count == 2)
+    }
+
+    @Test("套不上的派活(正文缺任务说明):交「出错」的失败,卡不停在「已派」")
+    func unreadableDispatchFails() async throws {
+        let model = Model([Self.say("不该跑")])
+        let rig = await makeRig(model)
+        await rig.hub.receive(SourceEvent(id: "d-bad", type: "task.desktop", subject: "bad", body: .object([:])), from: "main")
+        #expect(await eventuallyTrue { column(rig, "bad") == .failed })
+        await rig.pool.drainEmits()
+        #expect(rig.board.card(taskID: "bad")?.failureReason == .error)
+        #expect(rig.board.card(taskID: "bad")?.failureDetail?.contains("任务说明读不出") == true)
+        #expect(model.requests.isEmpty)
     }
 
     @Test("会动键鼠的活全机同一时刻只跑一件:改写排在电脑操作后面")

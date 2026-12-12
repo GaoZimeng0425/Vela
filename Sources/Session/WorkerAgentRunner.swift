@@ -94,10 +94,10 @@ public final class WorkerAgentRunner {
         tools: any ToolExecuting,
         sensors: (any Sensing)?,
         approvals: TaskCardApprover,
+        frontmostBundleID: @escaping @Sendable () async -> String?,
         gate: any GateKeeping = RuleTableGateKeeper(),
         journal: SessionJournal? = nil,
         modelName: String? = nil,
-        frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
         frontmostName: @escaping @Sendable () -> String? = { nil },
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
@@ -143,7 +143,7 @@ public final class WorkerAgentRunner {
             model: model, tools: executorChain(task, memory: memory, recorder: recorder, progress: progress),
             sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, context: context, inbox: inbox,
             compactor: compactor, modelName: modelName, runFirstSeq: firstSeq)
-        let outcome = await drive(loop, ledger, recorder: recorder, counter: counter, progress: progress)
+        let outcome = await drive(loop, ledger, taskID: task.taskID, recorder: recorder, counter: counter, progress: progress)
         let unread = inbox.discardAll()
         let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
                                       noticesRead: counter.read, noticesUnread: unread.count)
@@ -173,7 +173,7 @@ public final class WorkerAgentRunner {
         let reason: String?
     }
 
-    private func drive(_ loop: AgentLoop, _ ledger: Conversation, recorder: AgentRecorder, counter: NoticeCounter,
+    private func drive(_ loop: AgentLoop, _ ledger: Conversation, taskID: String, recorder: AgentRecorder, counter: NoticeCounter,
                        progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> Ending {
         do {
             let outcome = try await loop.run(ledger) { event in
@@ -192,11 +192,14 @@ public final class WorkerAgentRunner {
             let conclusion = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
             return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done, reason: nil)
         } catch let aborted as LoopAborted {
-            if let denied = aborted.underlying as? GateDenied {
-                return Ending(result: .failed(.approvalDenied, detail: denied.reason), journal: .denied, reason: denied.reason)
-            }
-            if aborted.underlying is CancellationError {
+            // 先看停止:等放行时被停止,放行以拒绝返回、循环报的是放行被拒,但这次运行是被停下的
+            if aborted.underlying is CancellationError || Task.isCancelled {
                 return Ending(result: .failed(.stopped, detail: nil), journal: .interrupted, reason: "已停止")
+            }
+            if let denied = aborted.underlying as? GateDenied {
+                let detail = approvals.takeTimedOut(taskID: taskID)
+                    ? "等 \(approvals.timeoutDescription)无人处理,按拒绝收尾:\(denied.reason)" : denied.reason
+                return Ending(result: .failed(.approvalDenied, detail: detail), journal: .denied, reason: detail)
             }
             let detail = "\(aborted.reason):\(aborted.underlying.localizedDescription)"
             return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail)

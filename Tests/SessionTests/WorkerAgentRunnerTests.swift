@@ -17,7 +17,7 @@ struct WorkerAgentRunnerTests {
                         approvals: TaskCardApprover = TaskCardApprover(), journal: SessionJournal? = nil,
                         maxSteps: Int = 30) -> WorkerAgentRunner {
         WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: BlankScreenSensor(), approvals: approvals,
-                          journal: journal, modelName: "m", maxSteps: maxSteps)
+                          frontmostBundleID: { nil }, journal: journal, modelName: "m", maxSteps: maxSteps)
     }
 
     /// 进度收集
@@ -28,6 +28,7 @@ struct WorkerAgentRunnerTests {
     @Test("一次运行:开工 → 每步一条进度 → 交结论;账上第一条是任务说明;会话记录种类是 task,开场与收尾带任务信息")
     func completes() async throws {
         let journal = tempJournal()
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
         let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.say("已新建一条备忘录")])
         let tools = FakeWorkerTools()
         let log = ProgressLog()
@@ -83,6 +84,7 @@ struct WorkerAgentRunnerTests {
     @Test("收尾时还在格里的捎话:计没读几条,原文记进收尾行")
     func unreadNoticeCounted() async throws {
         let journal = tempJournal()
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
         let model = ControlledModel([ControlledModel.say("完成")], holding: [1])
         let inbox = AgentInbox()
         let run = Task { await runner(model, journal: journal, maxSteps: 1).run(task, inbox: inbox) { _ in } }

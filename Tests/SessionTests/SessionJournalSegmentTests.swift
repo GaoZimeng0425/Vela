@@ -146,6 +146,25 @@ struct SessionJournalSegmentTests {
         #expect(fm.fileExists(atPath: attachments.path))
     }
 
+    @Test("目录里有更新的干活 Agent 记录(kind = task):读主链与清理都不受影响,它自己按 30 天留")
+    @MainActor
+    func newerTaskRecordIgnored() async throws {
+        let journal = tempLedgerJournal("segments-task")
+        let ids = try await writeChain(journal, twoCompactions(ages: [40, 10, 40, 40]))
+        let before = try #require(journal.loadMainLedger()).segments.map(\.id)
+        let runner = WorkerAgentRunner(profile: .desktop, model: ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")]),
+                                       tools: FakeWorkerTools(), sensors: BlankScreenSensor(), approvals: TaskCardApprover(),
+                                       frontmostBundleID: { nil }, journal: journal)
+        let result = await runner.run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1),
+                                      inbox: AgentInbox()) { _ in }
+        let taskID = try #require(result.journalID)
+        #expect(taskID > ids[3])
+        #expect(try #require(journal.loadMainLedger()).segments.map(\.id) == before)
+        journal.prune(keepingDays: 30)
+        #expect(ids.map { exists(journal, $0) } == [false, true, true, true])
+        #expect(exists(journal, taskID))
+    }
+
     @Test("重启只读要用的段:内存里的账从视图下界起,视图与读整本逐条相同;更早的段不解析")
     func restoreReadsOnlyNeededSegments() async throws {
         let journal = tempLedgerJournal("segments-needed")

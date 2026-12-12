@@ -25,6 +25,10 @@ public final class TaskCardApprover: ObservableObject {
     private let status: (any StatusPresenting)?
     private var waiters: [String: CheckedContinuation<Bool, Never>] = [:]
     private var timers: [String: Task<Void, Never>] = [:]
+    /// 等过时限按拒绝收尾的任务(运行器收尾时取走,写进失败说明)
+    private var timedOut: Set<String> = []
+    /// 浮窗上正显示着放行(按钮或「去卡上处理」的提示):归 0 时由这里收起
+    private var panelShowsApprovals = false
 
     /// status:给了就在恰好一件在等时让浮窗也出按钮;nil = 只在卡上(单测)
     public init(timeout: Duration = .seconds(1_800), status: (any StatusPresenting)? = nil) {
@@ -47,6 +51,17 @@ public final class TaskCardApprover: ObservableObject {
         resolve(taskID, approved)
     }
 
+    /// 这件任务上一次放行是不是等过时限、按拒绝收尾的(取走即清)
+    public func takeTimedOut(taskID: String) -> Bool {
+        timedOut.remove(taskID) != nil
+    }
+
+    /// 等多久没人处理就按拒绝收尾(写失败说明用)
+    public var timeoutDescription: String {
+        let seconds = Int(timeout.components.seconds)
+        return seconds >= 60 ? "\(seconds / 60) 分钟" : "\(seconds) 秒"
+    }
+
     // MARK: - 私有
 
     fileprivate func ask(_ taskID: String, reason: String) async -> Bool {
@@ -57,8 +72,9 @@ public final class TaskCardApprover: ObservableObject {
                 pending.append(Pending(taskID: taskID, reason: reason))
                 timers[taskID] = Task { [weak self, timeout] in
                     try? await Task.sleep(for: timeout)
-                    guard !Task.isCancelled else { return }
-                    self?.resolve(taskID, false)
+                    guard !Task.isCancelled, let self, self.waiters[taskID] != nil else { return }
+                    self.timedOut.insert(taskID)
+                    self.resolve(taskID, false)
                 }
                 panelChanged()
                 if Task.isCancelled { resolve(taskID, false) }
@@ -72,24 +88,29 @@ public final class TaskCardApprover: ObservableObject {
         guard let continuation = waiters.removeValue(forKey: taskID) else { return }
         timers.removeValue(forKey: taskID)?.cancel()
         pending.removeAll { $0.taskID == taskID }
-        panelChanged()
-        if approved { status?.show(.executing(label: "已放行,执行中…", awaitingApproval: false)) }
+        panelChanged(settled: approved)
         continuation.resume(returning: approved)
     }
 
-    /// 浮窗:恰好一件在等就出那一件的按钮;多件只提示去卡上处理;没有就收起按钮。
-    private func panelChanged() {
+    /// 浮窗:恰好一件在等就出那一件的按钮;多件只提示去卡上处理;归 0 时收起——
+    /// 刚放行的显示「已放行」,拒绝、超时、停止的直接淡出。还有别的在等时显示剩下的那件,不被「已放行」盖掉。
+    private func panelChanged(settled approved: Bool? = nil) {
         guard let status else { return }
         switch pending.count {
         case 0:
             status.onGateDecision = nil
+            guard panelShowsApprovals else { return }
+            panelShowsApprovals = false
+            status.show(approved == true ? .executing(label: "已放行,执行中…", awaitingApproval: false) : .idle)
         case 1:
             let only = pending[0]
             status.onGateDecision = { [weak self] approved in self?.decide(taskID: only.taskID, approved: approved) }
             status.show(.executing(label: only.reason, awaitingApproval: true))
+            panelShowsApprovals = true
         default:
             status.onGateDecision = nil
             status.show(.executing(label: "\(pending.count) 件任务在等放行:在对话窗口的任务卡上处理", awaitingApproval: false))
+            panelShowsApprovals = true
         }
     }
 }

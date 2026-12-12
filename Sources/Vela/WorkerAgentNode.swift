@@ -44,10 +44,13 @@ final class WorkerAgentPool {
         let profile: AgentProfile
         let inbox: AgentInbox
         var run: Task<Void, Never>?
-        /// 收到过停止(事件或卡片按钮)
-        var stopRequested = false
         /// 收尾时才到、等结果发出后再回「没送到」的捎话与停止
-        var late: [(handle: EmitHandle, of: String)] = []
+        var late: [(handle: EmitHandle, of: Undelivered)] = []
+    }
+
+    /// 没送到的是什么
+    enum Undelivered: String {
+        case notice, stop
     }
 
     private let runners: [String: WorkerAgentRunner]
@@ -59,6 +62,8 @@ final class WorkerAgentPool {
     private var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
     private var progressCounts: [String: Int] = [:]
+    /// 测试用闸门:一次运行交回结果之后、池子发结果之前调(插队格已关、结果还没发出的那一小段)
+    var afterRunReturned: (@MainActor (String) async -> Void)?
 
     init(runners: [WorkerAgentRunner], startupBoundary: Int) {
         self.runners = Dictionary(uniqueKeysWithValues: runners.map { ($0.profile.id, $0) })
@@ -79,9 +84,15 @@ final class WorkerAgentPool {
         }
         switch type {
         case .dispatch(let kind) where kind == node:
-            guard runners[kind] != nil else { throw WorkerDeliveryRejected(description: "没有 \(kind) 这种干活 Agent") }
+            guard waiting.allSatisfy({ $0.task.taskID != taskID }), running[taskID] == nil else {
+                throw WorkerDeliveryRejected(description: "任务号 \(taskID) 已在排队或在跑,重复的派活不收")
+            }
+            // 套不上的派活:任务号已知,交一条失败,卡不会停在「已派」
+            guard runners[kind] != nil else {
+                return try refuse(taskID, handle: emit, detail: "任务说明读不出:没有 \(kind) 这种干活 Agent")
+            }
             guard case .object(let body) = event.body, case .string(let instruction)? = body["instruction"] else {
-                throw WorkerDeliveryRejected(description: "任务 \(taskID) 的正文没有任务说明(instruction)")
+                return try refuse(taskID, handle: emit, detail: "任务说明读不出:正文没有 instruction")
             }
             let task = WorkerTask(taskID: taskID, kind: kind, instruction: instruction,
                                   triggerSeq: event.seq, rootSeq: event.rootSeq)
@@ -98,6 +109,13 @@ final class WorkerAgentPool {
         }
     }
 
+    /// 套不上的派活:交「出错」的失败,再把这条投递记「出错」
+    private func refuse(_ taskID: String, handle: EmitHandle, detail: String) throws {
+        emitResult(taskID, handle: handle, result: WorkerTaskResult(outcome: .failed(.error, detail: detail), journalID: nil,
+                                                                    noticesRead: 0, noticesUnread: 0))
+        throw WorkerDeliveryRejected(description: detail)
+    }
+
     /// 任务卡上的停止按钮(手动操作,不经事件,4.2 第 8 条):在跑的取消、排队中的拿掉并发「已停止」;已结束的什么都不做。
     func stopFromCard(taskID: String) {
         stop(taskID, handle: nil)
@@ -109,9 +127,9 @@ final class WorkerAgentPool {
         if let index = waiting.firstIndex(where: { $0.task.taskID == taskID }) {
             waiting[index].notices.append(message)
         } else if let run = running[taskID] {
-            if !run.inbox.steer(message) { running[taskID]?.late.append((handle, "notice")) }
+            if !run.inbox.steer(message) { running[taskID]?.late.append((handle, .notice)) }
         } else {
-            emitUndelivered(taskID, handle: handle, of: "notice")
+            emitUndelivered(taskID, handle: handle, of: .notice)
         }
     }
 
@@ -122,11 +140,10 @@ final class WorkerAgentPool {
                        result: WorkerTaskResult(outcome: .failed(.stopped, detail: "还没开工就被停止"), journalID: nil,
                                                 noticesRead: 0, noticesUnread: removed.notices.count))
         } else if running[taskID] != nil {
-            running[taskID]?.stopRequested = true
-            if let handle { running[taskID]?.late.append((handle, "stop")) }
+            if let handle { running[taskID]?.late.append((handle, .stop)) }
             running[taskID]?.run?.cancel()
         } else if let handle {
-            emitUndelivered(taskID, handle: handle, of: "stop")
+            emitUndelivered(taskID, handle: handle, of: .stop)
         }
     }
 
@@ -161,6 +178,7 @@ final class WorkerAgentPool {
             let result = await runner.run(item.task, inbox: inbox) { progress in
                 self?.emitProgress(taskID, progress, handle: item.dispatch)
             }
+            await self?.afterRunReturned?(taskID)
             self?.finish(taskID, result)
         }
     }
@@ -170,7 +188,7 @@ final class WorkerAgentPool {
         emitResult(taskID, handle: run.dispatch, result: result)
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
         let stopped = if case .failed(.stopped, _) = result.outcome { true } else { false }
-        for late in run.late where !(late.of == "stop" && stopped) {
+        for late in run.late where !(late.of == .stop && stopped) {
             emitUndelivered(taskID, handle: late.handle, of: late.of)
         }
         pump()
@@ -216,11 +234,11 @@ final class WorkerAgentPool {
         emitInOrder(taskID, handle: handle, event)
     }
 
-    private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: String) {
-        let summary = what == "stop" ? "停止没送到:任务已经结束" : "捎话没送到:任务已经结束"
+    private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered) {
+        let summary = what == .stop ? "停止没送到:任务已经结束" : "捎话没送到:任务已经结束"
         emitInOrder(taskID, handle: handle, SourceEvent(
             id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,
-            summary: summary, body: .object(["of": .string(what), "triggerSeq": .number(Double(handle.event.seq))])))
+            summary: summary, body: .object(["of": .string(what.rawValue), "triggerSeq": .number(Double(handle.event.seq))])))
     }
 
     /// 同一件任务的事件排在上一条之后交回(交回是异步的,不排队就可能乱序,看板会套不上)

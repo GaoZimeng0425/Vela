@@ -38,7 +38,8 @@ struct MainAgentNodeTests {
         let approvals = TaskCardApprover()
         let runners = AgentProfile.builtinWorkers.map {
             WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
-                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals)
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals,
+                              frontmostBundleID: { nil })
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary)
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }

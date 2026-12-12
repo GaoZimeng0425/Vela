@@ -232,8 +232,8 @@ final class AppEnvironment: ObservableObject {
         let workers = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(
                 profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
-                gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
                 frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
+                gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
                 frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)

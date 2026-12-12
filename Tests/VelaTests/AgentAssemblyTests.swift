@@ -56,7 +56,8 @@ struct AgentAssemblyTests {
         let approvals = TaskCardApprover()
         let workers = AgentProfile.builtinWorkers.map {
             WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
-                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals)
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals,
+                              frontmostBundleID: { nil })
         }
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
         let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal, feed: feed,
