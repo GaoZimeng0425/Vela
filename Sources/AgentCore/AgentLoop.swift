@@ -135,8 +135,8 @@ public struct AgentLoop: Sendable {
         /// 压缩检查口:接上交回的账,按序号报新入账的条目(替换条目不进原样投影,按条数比会漏报)。
         /// append 条目照常报 appended;替换条目与留底清单报 compactionAppended,免得被当成新消息上屏、
         /// 或作为普通条目记进会话记录。返回这次有没有追加东西。
-        func compact(_ trigger: CompactionTrigger, _ preamble: RequestPreamble) async -> Bool {
-            let compacted = await compactor.compact(log, preamble: preamble, trigger: trigger)
+        func compact(_ reason: CompactionReason, _ envelope: RequestEnvelope) async -> Bool {
+            let compacted = await compactor.compact(log, envelope: envelope, reason: reason)
             let firstNewSeq = log.nextSeq
             log = compacted
             for entry in compacted.entries where entry.seq >= firstNewSeq {
@@ -157,8 +157,8 @@ public struct AgentLoop: Sendable {
             // 状态块每步现画一次(永远新鲜、永远一份),记账与发请求用同一份;经 runtimeContext 沉到请求尾部——
             // 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容绝不进 system
             let ctx = await context?.render() ?? ""
-            let preamble = RequestPreamble(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx)
-            _ = await compact(.stepBoundary, preamble)
+            let envelope = RequestEnvelope(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx)
+            _ = await compact(.stepBoundary, envelope)
             try checkCancellation()
             await readSteer()
             await onEvent(.thinking(step: step))
@@ -168,14 +168,14 @@ public struct AgentLoop: Sendable {
             do {
                 func request() -> ModelRequest {
                     ModelRequest(system: system, items: log.compactedForModel(), tools: tools.specs,
-                                 runtimeContext: preamble.runtimeContext)
+                                 runtimeContext: envelope.runtimeContext)
                 }
                 do {
                     reply = try await ask(request(), onEvent)
                 } catch let overflow as ContextWindowExceeded {
                     // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次;
                     // 压不出东西就不白发,仍超长都落到下面按模型出错收尾
-                    guard await compact(.contextOverflow, preamble) else { throw overflow }
+                    guard await compact(.contextOverflow, envelope) else { throw overflow }
                     try Task.checkCancellation()
                     reply = try await ask(request(), onEvent)
                 }

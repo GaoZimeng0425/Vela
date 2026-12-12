@@ -25,13 +25,13 @@ public struct TokenEstimator: Sendable, Equatable {
     /// 不是视图里现有的那条。所以把视图里的观察换成一份余量:文本按账上最近一次观察的长度,
     /// 截图不论最近一次带没带都按 `imageTokens` 留(传感器下一步可能带图,宁可早触发)。
     /// 账上还没有观察时只留截图那份。强制压缩时(新观察已入账)同样以它为准,不重复计。
-    public func nextRequestTokens(_ ledger: Conversation, preamble: RequestPreamble) -> Int {
+    public func nextRequestTokens(_ ledger: Conversation, envelope: RequestEnvelope) -> Int {
         let withoutObservations = ledger.compactedForModel(keepingLatestObservations: 0)
-        return withoutObservations.reduce(tokens(of: preamble) + observationReserve(ledger)) { $0 + tokens(of: $1) }
+        return withoutObservations.reduce(tokens(of: envelope) + observationReserve(ledger)) { $0 + tokens(of: $1) }
     }
 
     /// 新观察的余量:最近一次观察的文本 + 一张截图 + 结构开销。
-    public func observationReserve(_ ledger: Conversation) -> Int {
+    func observationReserve(_ ledger: Conversation) -> Int {
         let latest = ledger.entries.reversed().lazy.compactMap { entry -> Observation? in
             guard case .item(.observation(let observation), _) = entry.kind else { return nil }
             return observation
@@ -39,10 +39,10 @@ public struct TokenEstimator: Sendable, Equatable {
         return tokens(of: latest?.text ?? "") + imageTokens + messageOverheadTokens
     }
 
-    public func tokens(of preamble: RequestPreamble) -> Int {
-        let head = tokens(of: preamble.system) + messageOverheadTokens
-        let tail = preamble.runtimeContext.map { tokens(of: $0) + messageOverheadTokens } ?? 0
-        return preamble.tools.reduce(head + tail) { sum, spec in
+    public func tokens(of envelope: RequestEnvelope) -> Int {
+        let head = tokens(of: envelope.system) + messageOverheadTokens
+        let tail = envelope.runtimeContext.map { tokens(of: $0) + messageOverheadTokens } ?? 0
+        return envelope.tools.reduce(head + tail) { sum, spec in
             let params = spec.parameters.reduce(0) { $0 + tokens(of: $1.type) + tokens(of: $1.name) + tokens(of: $1.description) }
             return sum + tokens(of: spec.name) + tokens(of: spec.description) + params + messageOverheadTokens
         }

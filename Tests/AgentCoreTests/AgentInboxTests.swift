@@ -59,7 +59,7 @@ struct AgentInboxTests {
         private var counts: [Int] = []
         let inbox: AgentInbox
         init(inbox: AgentInbox) { self.inbox = inbox }
-        func compact(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger) async -> Conversation {
+        func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
             let first = lock.withLock { counts.append(ledger.items.count); return counts.count == 1 }
             guard first else { return ledger }
             inbox.steer(InboxMessage(id: "during-compaction", text: "用户说:「压缩时说的」"))
@@ -266,7 +266,7 @@ struct AgentInboxTests {
     @Test("压缩检查期间被停止:不再收第二次插队格,以打断收尾")
     func cancelledDuringCompaction() async throws {
         final class CancellingCompactor: Compacting, @unchecked Sendable {
-            func compact(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger) async -> Conversation {
+            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
                 withUnsafeCurrentTask { $0?.cancel() }
                 return ledger
             }
@@ -292,7 +292,7 @@ struct AgentInboxTests {
         final class ReplacingCompactor: Compacting, @unchecked Sendable {
             private let lock = NSLock()
             private var done = false
-            func compact(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger) async -> Conversation {
+            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
                 guard lock.withLock({ defer { done = true }; return !done }) else { return ledger }
                 return (try? ledger.appendingReplacement(.user("〔短版〕"), covering: [1])) ?? ledger
             }

@@ -41,23 +41,23 @@ struct TokenEstimatorTests {
     func overhead() {
         let withOverhead = TokenEstimator(messageOverheadTokens: 4)
         #expect(withOverhead.tokens(of: .user("中")) == 5)
-        let preamble = RequestPreamble(system: "中", tools: [ToolSpec(name: "k", description: "", parameters: [])])
-        #expect(withOverhead.tokens(of: preamble) == (1 + 4) + (1 + 4))
-        let withContext = RequestPreamble(system: "中", tools: preamble.tools, runtimeContext: "状态")
-        #expect(withOverhead.tokens(of: withContext) == withOverhead.tokens(of: preamble) + 2 + 4)
+        let envelope = RequestEnvelope(system: "中", tools: [ToolSpec(name: "k", description: "", parameters: [])])
+        #expect(withOverhead.tokens(of: envelope) == (1 + 4) + (1 + 4))
+        let withContext = RequestEnvelope(system: "中", tools: envelope.tools, runtimeContext: "状态")
+        #expect(withOverhead.tokens(of: withContext) == withOverhead.tokens(of: envelope) + 2 + 4)
     }
 
     @Test("请求估算 = 账以外的部分 + 模型投影里观察以外的条目(替换后的短版)+ 新观察余量")
     func requestEstimate() throws {
-        let preamble = RequestPreamble(
+        let envelope = RequestEnvelope(
             system: "系统", tools: [ToolSpec(name: "look", description: "看", parameters: [ToolParam(type: "string", name: "q", description: "问")])],
             runtimeContext: "前台:备忘录")
         var ledger = Conversation(items: [.observation(Observation(text: "旧旧旧旧")), .user("一二三"), .observation(Observation(text: "新新"))])
         // 视图里那条观察不算,换成余量:最近一次观察的文本(2)+ 一张截图(100)
         #expect(estimator.observationReserve(ledger) == 2 + 100)
-        #expect(estimator.nextRequestTokens(ledger, preamble: preamble) == estimator.tokens(of: preamble) + 3 + 102)
+        #expect(estimator.nextRequestTokens(ledger, envelope: envelope) == estimator.tokens(of: envelope) + 3 + 102)
         try ledger.appendReplacement(.user("一"), covering: [2])
-        #expect(estimator.nextRequestTokens(ledger, preamble: preamble) == estimator.tokens(of: preamble) + 1 + 102)
+        #expect(estimator.nextRequestTokens(ledger, envelope: envelope) == estimator.tokens(of: envelope) + 1 + 102)
     }
 
     @Test("新观察余量:账上还没有观察时只留截图;最近一次观察被替换盖住也照样按它的文本留")
@@ -68,7 +68,7 @@ struct TokenEstimatorTests {
         #expect(estimator.observationReserve(ledger) == 4 + 100)
         // 不重复计:视图里有几条观察,估算都只含一份余量
         let two = Conversation(items: [.observation(Observation(text: "甲")), .observation(Observation(text: "乙"))])
-        #expect(estimator.nextRequestTokens(two, preamble: RequestPreamble(system: "")) == 0 + 1 + 100)
+        #expect(estimator.nextRequestTokens(two, envelope: RequestEnvelope(system: "")) == 0 + 1 + 100)
     }
 
     @Test("触发线:默认窗口的 80%,达到即触发;非法参数回落到下界与默认比例")

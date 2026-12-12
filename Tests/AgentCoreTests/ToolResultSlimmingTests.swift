@@ -6,7 +6,7 @@ import Testing
 /// 记账数字随之下降,原条目仍在账上)。
 @Suite("工具结果瘦身")
 struct ToolResultSlimmingTests {
-    private let preamble = RequestPreamble(system: "sys")
+    private let envelope = RequestEnvelope(system: "sys")
     private let rules = ToolResultSlimming.Rules(thresholdScalars: 100, headScalars: 20, tailScalars: 10)
 
     private func call(_ id: String) -> ConversationItem {
@@ -35,13 +35,14 @@ struct ToolResultSlimmingTests {
     func acceptance() async {
         let ledger = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
         let slimmer = slimming(window: 4_000)  // 触发线 3200:瘦前约 7000(含新观察余量 2000),瘦后约 2100
-        let report = slimmer.check(ledger, preamble: preamble)
+        let report = slimmer.check(ledger, envelope: envelope)
         #expect(report.triggered)
         #expect(report.slimmedSeqs == [3])
         #expect(report.tokensAfter < report.tokensBefore)
-        #expect(report.tokensAfter == TokenEstimator().nextRequestTokens(report.ledger, preamble: preamble))
+        #expect(report.tokensAfter == TokenEstimator().nextRequestTokens(report.ledger, envelope: envelope))
         #expect(!report.stillOverTrigger)
         #expect(report.failure == nil)
+        #expect(report.reason == .stepBoundary)
         // 原条目仍在账上;原样投影不变(短版不进原样投影)
         #expect(report.ledger.entries.prefix(4) == ledger.entries[...])
         #expect(report.ledger.items == ledger.items)
@@ -53,7 +54,7 @@ struct ToolResultSlimmingTests {
         #expect(view.count == 4)
         #expect(detail(view[2]) == Self.expectedShort(long(5_000), seq: 3))
         // compact 口交回同一本账
-        #expect(await slimmer.compact(ledger, preamble: preamble) == report.ledger)
+        #expect(await slimmer.compact(ledger, envelope: envelope) == report.ledger)
     }
 
     static func expectedShort(_ text: String, seq: Int) -> String {
@@ -64,7 +65,7 @@ struct ToolResultSlimmingTests {
     @Test("没到触发线:原样交回,什么也不追加")
     func belowTrigger() {
         let ledger = Conversation(items: [call("c1"), result("c1", long(500))])
-        let report = slimming(window: 1_000_000).check(ledger, preamble: preamble)
+        let report = slimming(window: 1_000_000).check(ledger, envelope: envelope)
         #expect(!report.triggered)
         #expect(report.ledger == ledger)
         #expect(report.slimmedSeqs.isEmpty)
@@ -77,7 +78,7 @@ struct ToolResultSlimmingTests {
             .user(long(5_000)), call("c1"), result("c1", long(100)), call("c2"), result("c2", long(101)),
             .observation(Observation(text: long(5_000))),
         ])
-        let report = slimming(window: 10).check(ledger, preamble: preamble)
+        let report = slimming(window: 10).check(ledger, envelope: envelope)
         #expect(report.slimmedSeqs == [5])
         #expect(report.stillOverTrigger)  // 还超:交给摘要(第 3 步)
     }
@@ -87,7 +88,7 @@ struct ToolResultSlimmingTests {
         let ledger = Conversation(items: [
             call("c1"), result("c1", long(300), effect: .uncertain), call("c2"), result("c2", long(400)),
         ])
-        let report = slimming(window: 10).check(ledger, preamble: preamble)
+        let report = slimming(window: 10).check(ledger, envelope: envelope)
         #expect(report.slimmedSeqs == [2, 4])
         let added = report.ledger.entries.suffix(2).map(\.kind)
         guard case .item(.toolResult(_, _, let first), .replace(2, 2, 2)) = added[0],
@@ -104,8 +105,8 @@ struct ToolResultSlimmingTests {
     func idempotent() {
         let ledger = Conversation(items: [call("c1"), result("c1", long(5_000))])
         let slimmer = slimming(window: 10)
-        let once = slimmer.check(ledger, preamble: preamble).ledger
-        let twice = slimmer.check(once, preamble: preamble)
+        let once = slimmer.check(ledger, envelope: envelope).ledger
+        let twice = slimmer.check(once, envelope: envelope)
         #expect(twice.triggered)
         #expect(twice.slimmedSeqs.isEmpty)
         #expect(twice.ledger == once)
@@ -115,7 +116,7 @@ struct ToolResultSlimmingTests {
     func coveredNotSlimmed() throws {
         var ledger = Conversation(items: [call("c1"), result("c1", long(5_000)), .user("尾")])
         try ledger.appendReplacement(.user("检查点"), covering: [1, 2])
-        let report = slimming(window: 1).check(ledger, preamble: preamble)
+        let report = slimming(window: 1).check(ledger, envelope: envelope)
         #expect(report.slimmedSeqs.isEmpty)
     }
 
@@ -154,9 +155,10 @@ struct ToolResultSlimmingTests {
     func overflowIgnoresTrigger() {
         let ledger = Conversation(items: [call("c1"), result("c1", long(500))])
         let slimmer = slimming(window: 1_000_000)
-        #expect(!slimmer.check(ledger, preamble: preamble).triggered)
-        let forced = slimmer.check(ledger, preamble: preamble, trigger: .contextOverflow)
+        #expect(!slimmer.check(ledger, envelope: envelope).triggered)
+        let forced = slimmer.check(ledger, envelope: envelope, reason: .contextOverflow)
         #expect(forced.triggered)
+        #expect(forced.reason == .contextOverflow)
         #expect(forced.slimmedSeqs == [2])
         #expect(!forced.stillOverTrigger)
     }
@@ -168,14 +170,14 @@ struct ToolResultSlimmingTests {
             .user("u"), call("c0"), result("c0", "小"), call("c1"), result("c1", big), .assistant(AssistantMessage(text: "好")),
         ])
         let slimmer = slimming(window: 4_000)
-        let first = slimmer.check(ledger, preamble: preamble)
+        let first = slimmer.check(ledger, envelope: envelope)
         #expect(first.slimmedSeqs == [5])
         #expect(detail(first.ledger.compactedForModel()[4]) == Self.expectedShort(big, seq: 5))
         // 延续截断基于原样投影、重新编号,替换条目一律不带:原文回到模型视图,落在新序号 #3 上
         let seeded = first.ledger.truncatedForContinuation(maxItems: 4).appending(.user("接着说"))
         #expect(seeded.entries.map(\.seq) == [1, 2, 3, 4, 5])
         #expect(seeded.compactedForModel()[2] == result("c1", big))
-        let second = slimmer.check(seeded, preamble: preamble)
+        let second = slimmer.check(seeded, envelope: envelope)
         #expect(second.slimmedSeqs == [3])
         #expect(detail(second.ledger.compactedForModel()[2]) == Self.expectedShort(big, seq: 3))
     }

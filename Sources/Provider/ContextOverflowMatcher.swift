@@ -9,13 +9,14 @@ import AgentCore
 ///   「Prompt 超长」一行,凭记忆录入、本次未能在线核实文档(实测命中时以实际错误体为准回头校准);
 /// - OpenAI 及兼容端点:HTTP 400,`error.code` 为 `context_length_exceeded`;
 /// - 其余兼容端点(DeepSeek、vLLM 等)只给文案,常见措辞「maximum context length」「context length」
-///   「prompt is too long」「context window」;中文端点「超长」「超过最大长度」「上下文长度」。
+///   「prompt is too long」「context window」;中文端点「上下文超长」「输入超长」「prompt 超长」「超过最大长度」「上下文长度」。
+///   不收单独的「超长」:别的参数超长(如某字段、文件名)也这么说,误判会白压一次。
 /// 只认 4xx(400 / 413 / 422 等):5xx 与 429 是另一回事,照旧走重试。
-enum ContextOverflow {
+enum ContextOverflowMatcher {
     static let codes: Set<String> = ["1261", "context_length_exceeded"]
     static let phrases = [
         "maximum context length", "context length", "context_length", "context window", "prompt is too long",
-        "too many tokens", "超长", "超过最大长度", "上下文长度",
+        "too many tokens", "上下文超长", "输入超长", "prompt 超长", "超过最大长度", "上下文长度",
     ]
 
     /// 非 2xx 响应:状态码 + 错误体。

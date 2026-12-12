@@ -8,7 +8,8 @@ enum ModelPreferences {
     static let effortKey = "vela.model.reasoningEffort"
     static let multimodalKey = "vela.model.multimodal"
     static let visionKey = "vela.model.vision"
-    /// 决策模型的上下文窗口(token);设置页暂不露出,需要时 `defaults write` 覆盖这个键
+    /// 决策模型的上下文窗口(token);设置页暂不露出,需要时 `defaults write` 覆盖这个键。
+    /// 只在启动时读一次(压缩器随 AppEnvironment 常驻):换决策模型或 defaults write 之后要重启 Vela 才生效
     static let contextWindowKey = "vela.model.contextWindow"
 
     /// 用户拍板(2026-10-21):决策模型默认 glm-5.3-flash;设置页可改。

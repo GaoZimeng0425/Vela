@@ -36,7 +36,10 @@ public struct ToolResultSlimming: Compacting {
         public let triggered: Bool
         /// 被短版盖住的原条目序号(按模型视图顺序)
         public let slimmedSeqs: [Int]
-        /// 瘦完仍达到触发线:该交给摘要了
+        /// 这次检查的原因(步边界例行 / 接口报超长)
+        public let reason: CompactionReason
+        /// 瘦完仍达到触发线:该交给摘要了。一律按估算与触发线算——`.contextOverflow` 时也一样:
+        /// 接口已经拒收过,估算却可能低于触发线(估算偏差),这时为 false 不代表下一次请求一定放得下
         public let stillOverTrigger: Bool
         /// 批量追加被拒的原因(账面有问题,这次没瘦,账不变);正常为 nil
         public let failure: LedgerReplacementError?
@@ -52,18 +55,24 @@ public struct ToolResultSlimming: Compacting {
         self.estimator = estimator
     }
 
-    public func compact(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger) async -> Conversation {
-        check(ledger, preamble: preamble, trigger: trigger).ledger
+    public func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+        check(ledger, envelope: envelope, reason: reason).ledger
     }
 
     /// 记账 → 例行检查没到触发线就原样交回;到了(或接口报超长)就瘦身、重新记账。
-    public func check(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger = .stepBoundary) -> Report {
-        let before = estimator.nextRequestTokens(ledger, preamble: preamble)
+    public func check(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason = .stepBoundary) -> Report {
+        let report = evaluate(ledger, envelope: envelope, reason: reason)
+        Self.debugLog(report, budget: budget)
+        return report
+    }
+
+    private func evaluate(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) -> Report {
+        let before = estimator.nextRequestTokens(ledger, envelope: envelope)
         func unchanged(triggered: Bool, failure: LedgerReplacementError? = nil) -> Report {
             Report(ledger: ledger, tokensBefore: before, tokensAfter: before, triggered: triggered, slimmedSeqs: [],
-                   stillOverTrigger: triggered && budget.reachesTrigger(before), failure: failure)
+                   reason: reason, stillOverTrigger: triggered && budget.reachesTrigger(before), failure: failure)
         }
-        guard trigger == .contextOverflow || budget.reachesTrigger(before) else { return unchanged(triggered: false) }
+        guard reason == .contextOverflow || budget.reachesTrigger(before) else { return unchanged(triggered: false) }
         let candidates = slimCandidates(in: ledger)
         guard !candidates.isEmpty else { return unchanged(triggered: true) }
         let slimmed: Conversation
@@ -73,9 +82,9 @@ public struct ToolResultSlimming: Compacting {
         } catch {
             return unchanged(triggered: true, failure: error)
         }
-        let after = estimator.nextRequestTokens(slimmed, preamble: preamble)
+        let after = estimator.nextRequestTokens(slimmed, envelope: envelope)
         return Report(ledger: slimmed, tokensBefore: before, tokensAfter: after, triggered: true,
-                      slimmedSeqs: candidates.map(\.covered), stillOverTrigger: budget.reachesTrigger(after), failure: nil)
+                      slimmedSeqs: candidates.map(\.covered), reason: reason, stillOverTrigger: budget.reachesTrigger(after), failure: nil)
     }
 
     /// 模型视图里该瘦的:append 起源的工具结果(短版本身不再瘦)、正文超阈值、短版确实更短。
@@ -104,6 +113,15 @@ public struct ToolResultSlimming: Compacting {
         let marker = "\n\n〔中间省略 \(omitted) 字,完整内容见 #\(seq)〕\n\n"
         let short = Self.text(scalars[..<head]) + marker + Self.text(scalars[(count - tail)...])
         return short.unicodeScalars.count < count ? short : nil
+    }
+
+    /// 调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `AgentFlow.dbg` 同一开关):每次检查的记账前后数字,
+    /// 用真会话看估算基线、校准系数。
+    private static func debugLog(_ report: Report, budget: ContextBudget) {
+        guard ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" else { return }
+        let line = "[vela-compact] \(report.reason) 估算 \(report.tokensBefore) → \(report.tokensAfter) / 触发线 \(budget.triggerTokens)"
+            + " 瘦 \(report.slimmedSeqs) 仍超 \(report.stillOverTrigger)" + (report.failure.map { " 失败 \($0)" } ?? "") + "\n"
+        FileHandle.standardError.write(Data(line.utf8))
     }
 
     private static func text(_ scalars: ArraySlice<Unicode.Scalar>) -> String {
