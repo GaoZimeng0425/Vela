@@ -117,10 +117,8 @@ public struct ToolResultSlimming: Compacting {
     /// 调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `AgentFlow.dbg` 同一开关):每次检查的记账前后数字,
     /// 用真会话看估算基线、校准系数。
     private static func debugLog(_ report: Report, budget: ContextBudget) {
-        guard ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" else { return }
-        let line = "[vela-compact] \(report.reason) 估算 \(report.tokensBefore) → \(report.tokensAfter) / 触发线 \(budget.triggerTokens)"
-            + " 瘦 \(report.slimmedSeqs) 仍超 \(report.stillOverTrigger)" + (report.failure.map { " 失败 \($0)" } ?? "") + "\n"
-        FileHandle.standardError.write(Data(line.utf8))
+        compactionDebugLog("\(report.reason) 估算 \(report.tokensBefore) → \(report.tokensAfter) / 触发线 \(budget.triggerTokens)"
+            + " 瘦 \(report.slimmedSeqs) 仍超 \(report.stillOverTrigger)" + (report.failure.map { " 失败 \($0)" } ?? ""))
     }
 
     private static func text(_ scalars: ArraySlice<Unicode.Scalar>) -> String {

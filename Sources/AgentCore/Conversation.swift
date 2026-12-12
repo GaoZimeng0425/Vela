@@ -88,8 +88,8 @@ public struct Conversation: Sendable, Equatable, Codable {
     }
 
     /// 追加一条替换:盖住 `covered` 里的序号(按模型视图顺序),本条在模型视图里顶替那一段。
-    /// 盖多条时先追加一条留底记录(`summary` 的来历 + 完整清单),再追加带 replace 标记、显式引用它的条目;
-    /// 只盖一条时标记本身就是清单(`summary` 不用)。
+    /// 盖多条、或给了 `summary`(摘要压缩)时,先追加一条留底记录(来历 + 完整清单),再追加带 replace 标记、
+    /// 显式引用它的条目;只盖一条又没给来历时标记本身就是清单(瘦身短版)。`summary` 里的清单不用,以 `covered` 为准。
     /// 只追加,被盖的条目仍在账上、仍在原样投影里。返回替换条目的序号。
     /// 本条在模型视图里的位置见 `LedgerFolding.model`(盖不连续的几条时落在第一条被盖条目处)。
     /// - Throws: `LedgerReplacementError`,账不变:清单为空(`emptyCover`)、有重复(`duplicateSeq`)、
@@ -102,7 +102,7 @@ public struct Conversation: Sendable, Equatable, Codable {
         let anchor = try LedgerFolding.anchorForCover(covered, in: entries)
         let first = covered[0], last = covered[covered.count - 1]
         var summarySeq: Int?
-        if covered.count > 1 {
+        if covered.count > 1 || summary != nil {
             let record = CompactionSummary(covered: covered, tokensBefore: summary?.tokensBefore,
                                            model: summary?.model, draft: summary?.draft)
             summarySeq = appendRecord(.compactionSummary(record))

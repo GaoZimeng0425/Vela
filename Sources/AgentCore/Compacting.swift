@@ -46,3 +46,10 @@ public struct NoCompaction: Compacting {
         ledger
     }
 }
+
+/// 压缩相关的调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `AgentFlow.dbg` 同一开关):
+/// 记账数字、摘要失败、账面警告都从这里出,不静默。
+func compactionDebugLog(_ line: String) {
+    guard ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" else { return }
+    FileHandle.standardError.write(Data(("[vela-compact] " + line + "\n").utf8))
+}

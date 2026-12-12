@@ -167,7 +167,12 @@ public struct AgentLoop: Sendable {
                 default: await onEvent(.compactionAppended(entry))
                 }
             }
-            return log.nextSeq > firstNewSeq
+            let appended = log.nextSeq > firstNewSeq
+            // 账面警告不静默(ADR-0024 4.8):压缩追加了东西之后折一遍,有问题就打调试日志
+            if appended, case let issues = log.foldIssues, !issues.isEmpty {
+                compactionDebugLog("账面警告:" + issues.map(\.description).joined(separator: ";"))
+            }
+            return appended
         }
 
         for step in 1...maxSteps {
