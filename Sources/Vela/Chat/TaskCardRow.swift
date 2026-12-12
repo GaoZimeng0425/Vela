@@ -8,14 +8,14 @@ struct ChatTaskActions {
     let approvals: TaskCardApprover?
     /// 卡上的停止按钮
     let stop: (@MainActor (String) -> Void)?
-    /// 读某次运行第 n 步的工具结果全文(会话记录 id、步骤序号);读不出为 nil
-    let stepDetail: @MainActor (String, Int) -> String?
+    /// 读某次运行某一步的工具结果全文(会话记录 id、调用 id);在后台读,读不出为 nil
+    let stepDetail: @Sendable (String, String) async -> String?
 
     @MainActor static let inert = ChatTaskActions(approvals: nil, stop: nil, stepDetail: { _, _ in nil })
 }
 
 /// 消息列表里的一张任务卡:默认收成一行(类型、一句话说明、在哪一列、谁在做);
-/// 点开是步骤列表,再点某一步读出它的工具结果全文。等放行时卡上出放行 / 拒绝;没结束时卡上有停止。
+/// 点开是步骤列表,再点某一步读出它的工具结果全文。等放行时卡上出放行 / 拒绝;没结束时收起的那一行上就有停止。
 struct TaskCardRow: View {
     let taskID: String
     let entry: ChatFeed.TaskEntry?
@@ -25,9 +25,12 @@ struct TaskCardRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { expanded.toggle() } label: { summaryLine }
-                .buttonStyle(.plain)
-                .accessibilityLabel("任务 \(taskID),\(entry?.stage.title ?? "状态未知")")
+            HStack(spacing: 6) {
+                Button { expanded.toggle() } label: { summaryLine }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("任务 \(taskID),\(entry?.stage.title ?? "状态未知")")
+                stopButton
+            }
             if let approvals = actions.approvals {
                 ApprovalBar(taskID: taskID, approvals: approvals)
             }
@@ -59,25 +62,31 @@ struct TaskCardRow: View {
         .contentShape(Rectangle())
     }
 
+    /// 收起行上的停止按钮(任务没结束、接了停止时才有)
+    @ViewBuilder
+    private var stopButton: some View {
+        if let stop = actions.stop, let entry, !entry.stage.isFinished {
+            Button { stop(taskID) } label: { Image(systemName: "stop.circle") }
+                .buttonStyle(.borderless)
+                .help("停止这件任务")
+                .accessibilityLabel("停止任务 \(taskID)")
+        }
+    }
+
     @ViewBuilder
     private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let instruction = entry?.instruction {
                 Text(instruction).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { index, step in
-                StepLine(index: index, step: step, journalID: entry?.journalID, load: actions.stepDetail)
+            ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { _, step in
+                StepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail)
             }
             if let conclusion = entry?.conclusion {
                 Text(conclusion).font(.system(size: 12)).foregroundStyle(.primary).textSelection(.enabled)
             }
             if let failure = entry?.failure {
                 Text(failure).font(.system(size: 12)).foregroundStyle(.red.opacity(0.85)).textSelection(.enabled)
-            }
-            if let stop = actions.stop, let entry, !entry.stage.isFinished {
-                Button("停止这件任务") { stop(taskID) }
-                    .controlSize(.small)
-                    .accessibilityLabel("停止任务 \(taskID)")
             }
         }
         .padding(.leading, 20)
@@ -119,33 +128,39 @@ private struct ApprovalBar: View {
                 Text(pending.reason).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2)
                 Spacer(minLength: 6)
                 Button("拒绝") { approvals.decide(taskID: taskID, approved: false) }.controlSize(.small)
+                // 不挂回车快捷键:输入框回车、输入法上屏可能误放行;两件在等时回车给谁也说不清
                 Button("放行") { approvals.decide(taskID: taskID, approved: true) }
                     .controlSize(.small)
-                    .keyboardShortcut(.defaultAction)
             }
             .padding(.leading, 20)
         }
     }
 }
 
-/// 一步:工具名 + 一句话;点开读工具结果全文
+/// 一步:工具名 + 一句话;点开在后台读工具结果全文(按调用 id 找)
 private struct StepLine: View {
-    let index: Int
     let step: ChatFeed.TaskEntry.Step
     let journalID: String?
-    let load: @MainActor (String, Int) -> String?
+    let load: @Sendable (String, String) async -> String?
 
     @State private var detail: String?
+    @State private var loading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
-                if detail != nil { detail = nil } else if let journalID { detail = load(journalID, index) ?? "读不出这一步的记录" }
+                if detail != nil { detail = nil; return }
+                guard let journalID, let callID = step.callID, !loading else { return }
+                loading = true
+                Task {
+                    detail = await load(journalID, callID) ?? "读不出这一步的记录"
+                    loading = false
+                }
             } label: {
                 Text("\(step.tool) \(step.note)").lineLimit(1).truncationMode(.middle)
             }
             .buttonStyle(.plain)
-            .disabled(journalID == nil)
+            .disabled(journalID == nil || step.callID == nil)
             if let detail {
                 Text(detail).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                     .padding(.leading, 12)

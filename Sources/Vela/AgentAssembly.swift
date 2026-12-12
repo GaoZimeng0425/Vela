@@ -109,9 +109,9 @@ final class AgentAssembly {
     /// 任务卡上的手动操作(放行、停止、读步骤全文)
     var taskActions: ChatTaskActions {
         ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in self?.pool?.stopFromCard(taskID: taskID) },
-                        stepDetail: { [journal] journalID, index in
-            guard let results = try? journal?.taskRunStepResults(journalID), results.indices.contains(index) else { return nil }
-            return results[index].detail
+                        stepDetail: { [journal] journalID, callID in
+            // 读文件放到后台,不卡界面
+            await Task.detached { try? journal?.taskRunStepResult(journalID, callID: callID)?.detail }.value
         })
     }
 }

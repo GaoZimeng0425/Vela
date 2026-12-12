@@ -28,13 +28,14 @@ struct WorkerAgentRunnerTests {
     @Test("一次运行:开工 → 每步一条进度 → 交结论;账上第一条是任务说明;会话记录种类是 task,开场与收尾带任务信息")
     func completes() async throws {
         let journal = tempJournal()
-        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("已新建一条备忘录")])
+        let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.say("已新建一条备忘录")])
         let tools = FakeWorkerTools()
         let log = ProgressLog()
         let result = await runner(model, tools: tools, journal: journal)
             .run(task, inbox: AgentInbox()) { log.all.append($0) }
         #expect(result.outcome == .completed(conclusion: "已新建一条备忘录"))
-        #expect(log.all == [.started, .step(tool: "click", note: "click 完成")])
+        #expect(log.all == [.started(journalID: result.journalID), .step(tool: "click", note: "click 完成", callID: "c1")])
+        #expect(result.journalID != nil)
         #expect(tools.executed == ["click"])
         guard case .user(let first)? = model.requests.first?.items.first else { Issue.record("第一条不是任务说明"); return }
         #expect(first == "〔任务 t-1 · desktop〕\n打开备忘录新建一条")
@@ -118,14 +119,15 @@ struct WorkerAgentRunnerTests {
     @Test("放行:挂在任务卡上,进出「等放行」各一条进度;放行后接着做")
     func approvalOnCard() async {
         let approvals = TaskCardApprover()
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"]), ControlledModel.say("列好了")])
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"], id: "c1"), ControlledModel.say("列好了")])
         let log = ProgressLog()
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { log.all.append($0) } }
         #expect(await waitUntil { approvals.pending.map(\.taskID) == ["t-1"] })
         approvals.decide(taskID: "t-1", approved: true)
         let result = await run.value
         #expect(result.outcome == .completed(conclusion: "列好了"))
-        #expect(log.all == [.started, .approvalPending, .approvalSettled, .step(tool: "run_script", note: "run_script 完成")])
+        #expect(log.all == [.started(journalID: nil), .approvalPending, .approvalSettled,
+                            .step(tool: "run_script", note: "run_script 完成", callID: "c1")])
     }
 
     @Test("放行被拒或等过时限:交「放行被拒」的失败")

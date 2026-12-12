@@ -85,8 +85,12 @@ struct ChatView: View {
                             .padding(.top, 40)
                     }
                     ForEach(feed.messages) { message in
-                        ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID,
-                                tasks: feed.tasks, taskActions: taskActions).id(message.id)
+                        // 任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
+                        if case .task(let taskID) = message.kind {
+                            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions).id(message.id)
+                        } else {
+                            ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+                        }
                     }
                     if feed.isRunning {
                         TypingIndicator().id(Self.runningID)
@@ -244,9 +248,6 @@ private struct ChatRow: View {
     var mark: ChatFeed.InputMark?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
-    /// 任务卡数据(按任务号)与卡上操作
-    var tasks: [String: ChatFeed.TaskEntry] = [:]
-    var taskActions: ChatTaskActions = .inert
 
     var body: some View {
         switch kind {
@@ -291,15 +292,22 @@ private struct ChatRow: View {
                     .textSelection(.enabled))
         case .tool(_, let name, let summary, let status):
             ToolLine(name: name, summary: summary, status: status)
-        case .task(let taskID):
-            TaskCardRow(taskID: taskID, entry: tasks[taskID], actions: taskActions)
+        case .task:
+            EmptyView()  // 任务卡在列表那一层直接画(见 messageList)
         case .eventLabel(let title, let source):
-            Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 2)
+            HStack(spacing: 8) {
+                Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if mark == .unprocessed {
+                    Label("未处理", systemImage: "exclamationmark.circle")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
         case .notice(let text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))

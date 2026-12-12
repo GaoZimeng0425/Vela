@@ -47,11 +47,13 @@ final class MainAgentTools: ToolExecuting {
         switch call.name {
         case TaskDispatchReceipt.toolName:
             if let taskID = Self.text(args, "task_id") {
+                guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
                 return await notice(taskID, text: Self.text(args, "notice"))
             }
             return await dispatch(kind: Self.text(args, "kind"), instruction: Self.text(args, "instruction"))
         case Self.stopToolName:
             guard let taskID = Self.text(args, "task_id") else { return .failure("缺 task_id") }
+            guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
             return await send(taskID, suffix: "stop", body: [:], done: "已发出停止:任务 \(taskID)")
         case Self.searchToolName:
             guard let query = Self.text(args, "query") else { return .failure("缺 query") }

@@ -20,9 +20,14 @@ final class TaskFeedBridge {
         for card in board.allCards { feed.updateTask(Self.entry(card)) }
         watching = Task { @MainActor [weak self] in
             for await card in changes {
-                self?.feed.updateTask(Self.entry(card))
+                guard let self else { break }
+                self.feed.updateTask(Self.entry(card))
             }
         }
+    }
+
+    isolated deinit {
+        watching?.cancel()
     }
 
     func stop() {
@@ -34,7 +39,7 @@ final class TaskFeedBridge {
     static func entry(_ card: TaskCard) -> ChatFeed.TaskEntry {
         ChatFeed.TaskEntry(
             taskID: card.taskID, kind: card.kind, instruction: card.instruction, stage: stage(card.column),
-            worker: card.worker, steps: card.steps.map { .init(tool: $0.tool, note: $0.note) },
+            worker: card.worker, steps: card.steps.map { .init(tool: $0.tool, note: $0.note, callID: $0.callID) },
             conclusion: card.conclusion, failure: failure(card), journalID: card.journalID)
     }
 

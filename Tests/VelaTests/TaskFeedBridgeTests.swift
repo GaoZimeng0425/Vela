@@ -31,9 +31,12 @@ struct TaskFeedBridgeTests {
         #expect(feed.tasks["t-1"]?.stage == .dispatched)
         #expect(feed.tasks["t-1"]?.instruction == "建备忘录")
 
-        try board.apply(event(2, "task.progress", "t-1", source: "desktop", body: #"{"phase":"start"}"#))
-        try board.apply(event(3, "task.progress", "t-1", source: "desktop", body: #"{"phase":"step","tool":"click","note":"点了"}"#))
-        #expect(await eventually { feed.tasks["t-1"]?.steps == [.init(tool: "click", note: "点了")] })
+        try board.apply(event(2, "task.progress", "t-1", source: "desktop", body: #"{"phase":"start","journalID":"j-0"}"#))
+        // 开工就带会话记录 id:运行中(以及崩溃后)就能点开步骤
+        #expect(await eventually { feed.tasks["t-1"]?.journalID == "j-0" })
+        try board.apply(event(3, "task.progress", "t-1", source: "desktop",
+                              body: #"{"phase":"step","tool":"click","note":"点了","callID":"c1"}"#))
+        #expect(await eventually { feed.tasks["t-1"]?.steps == [.init(tool: "click", note: "点了", callID: "c1")] })
         #expect(feed.tasks["t-1"]?.stage == .running)
         #expect(feed.tasks["t-1"]?.worker == "desktop")
 

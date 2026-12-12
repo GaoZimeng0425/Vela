@@ -168,8 +168,13 @@ public final class ChatFeed: ObservableObject {
         for item in conversation.items { append(item) }
         if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
         for note in unread {
-            let body = EventInputLabel.parse(note.text)?.body ?? note.text
-            add(.user(Self.said(in: body) ?? body, note.source), mark: .unprocessed)
+            let label = EventInputLabel.parse(note.text)
+            if let label, !label.source.isPerson {
+                add(.eventLabel(label.title, label.source), mark: .unprocessed)
+            } else {
+                let body = label?.body ?? note.text
+                add(.user(Self.said(in: body) ?? body, note.source.isPerson ? note.source : .text), mark: .unprocessed)
+            }
         }
         draftIndex = nil
     }

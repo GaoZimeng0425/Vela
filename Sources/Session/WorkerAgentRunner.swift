@@ -25,10 +25,10 @@ public struct WorkerTask: Sendable, Equatable {
 
 /// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
 public enum WorkerTaskProgress: Sendable, Equatable {
-    /// 开工
-    case started
-    /// 走了一步:工具名 + 一句话结果
-    case step(tool: String, note: String)
+    /// 开工;带这次运行的会话记录 id(运行中与崩溃后都能按它点开步骤)
+    case started(journalID: String?)
+    /// 走了一步:工具名 + 一句话结果 + 调用 id(按它在会话记录里找这一步的工具结果全文)
+    case step(tool: String, note: String, callID: String)
     /// 进入等放行
     case approvalPending
     /// 离开等放行(放行了,或被拒、超时、停止后接着收尾)
@@ -131,7 +131,7 @@ public final class WorkerAgentRunner {
             taskRun: .init(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq))
         let tape = await journal?.open(start)
         let recorder = AgentRecorder(tape: tape, model: modelName, started: .now)
-        progress(.started)
+        progress(.started(journalID: tape?.id))
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
         var ledger = Conversation()
@@ -181,7 +181,7 @@ public final class WorkerAgentRunner {
                 switch event {
                 case .inputRead: counter.noteRead()
                 case .toolFinished(let call, let result):
-                    await progress(.step(tool: call.name, note: Self.oneLine(result)))
+                    await progress(.step(tool: call.name, note: Self.oneLine(result), callID: call.id))
                 default: break
                 }
             }

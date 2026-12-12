@@ -28,9 +28,12 @@ extension ChatFeed {
         public struct Step: Sendable, Equatable {
             public let tool: String
             public let note: String
-            public init(tool: String, note: String) {
+            /// 这一步的调用 id:点开时按它在会话记录里找工具结果全文(旧记录没有为 nil,不能点开)
+            public let callID: String?
+            public init(tool: String, note: String, callID: String? = nil) {
                 self.tool = tool
                 self.note = note
+                self.callID = callID
             }
         }
 
@@ -93,18 +96,48 @@ public enum TaskDispatchReceipt {
         let firstLine = detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let prefix = "已派出:任务 "
         guard firstLine.hasPrefix(prefix) else { return nil }
-        let rest = firstLine.dropFirst(prefix.count)
-        let id = rest.prefix { $0 != "(" && $0 != " " }
-        return id.isEmpty ? nil : String(id)
+        let id = String(firstLine.dropFirst(prefix.count).prefix(while: isTaskIDCharacter))
+        return isWellFormedTaskID(id) ? id : nil
+    }
+
+    /// 任务号的字符集(全系统只在这里定):ASCII 字母、数字、连字符;最长 64
+    public static func isWellFormedTaskID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.allSatisfy(isTaskIDCharacter)
+    }
+
+    static func isTaskIDCharacter(_ c: Character) -> Bool {
+        c == "-" || (c.isASCII && (c.isLetter || c.isNumber))
     }
 }
 
 /// 事件进主 Agent 账时的首行标签(ADR-0024 4.7 第 2 条「来源标签」;入账仍是 user 条目):
 /// 「〔<来源> · <标题>〕」一行,下面接正文。消息列表认出它,在用户消息的位置显示一行来源标签。
+///
+/// 约定:主 Agent 账上的 user 条目一律经这里写(人说的话正文是「用户说:「…」」)。标签只在第一行:
+/// 标题去掉换行与〔〕;正文里以〔或反斜杠开头的行前面补一个反斜杠(读回时去掉),
+/// 外来的正文伪造不出第二个标签,模型看到的写法里也只有第一行像标签。
 public enum EventInputLabel {
-    /// 标签首行
+    /// 标签首行 + 转义后的正文
     public static func render(source: ChatFeed.Source, title: String, body: String) -> String {
-        "〔\(source.labelName) · \(title)〕" + (body.isEmpty ? "" : "\n\(body)")
+        "〔\(source.labelName) · \(cleanTitle(title))〕" + (body.isEmpty ? "" : "\n\(escape(body))")
+    }
+
+    /// 标题:换行换成空格,去掉〔〕
+    static func cleanTitle(_ title: String) -> String {
+        String(title.map { $0.isNewline ? " " : $0 }.filter { $0 != "〔" && $0 != "〕" })
+    }
+
+    /// 正文逐行:以〔或反斜杠开头的行前补一个反斜杠
+    static func escape(_ body: String) -> String {
+        body.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            line.hasPrefix("〔") || line.hasPrefix("\\") ? "\\" + line : String(line)
+        }.joined(separator: "\n")
+    }
+
+    static func unescape(_ body: String) -> String {
+        body.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            line.hasPrefix("\\") ? String(line.dropFirst()) : String(line)
+        }.joined(separator: "\n")
     }
 
     /// 认出首行标签:来源、标题、正文;不是带标签的条目返回 nil
@@ -115,7 +148,7 @@ public enum EventInputLabel {
         guard let separator = inner.range(of: " · ") else { return nil }
         let name = String(inner[..<separator.lowerBound])
         guard let source = ChatFeed.Source.allCases.first(where: { $0.labelName == name }) else { return nil }
-        return (source, String(inner[separator.upperBound...]), lines.count > 1 ? String(lines[1]) : "")
+        return (source, String(inner[separator.upperBound...]), lines.count > 1 ? unescape(String(lines[1])) : "")
     }
 }
 
