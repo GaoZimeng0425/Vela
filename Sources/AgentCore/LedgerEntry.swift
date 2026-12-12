@@ -78,6 +78,8 @@ public enum LedgerFoldIssue: Sendable, Equatable, CustomStringConvertible {
     case coverListOrphaned(coverListSeq: Int)
     /// replace 标记里的锚点晚于本条序号(锚点只能取自已入账的条目)
     case anchorAfterEntry(replaceSeq: Int, anchorSeq: Int)
+    /// replace 标记里的锚点小于 1(序号从 1 起)
+    case anchorNotPositive(replaceSeq: Int, anchorSeq: Int)
 
     public var description: String {
         switch self {
@@ -85,6 +87,7 @@ public enum LedgerFoldIssue: Sendable, Equatable, CustomStringConvertible {
         case .coverListMismatch(let seq, let list): "替换 #\(seq) 与留底清单 \(list) 首尾对不上,未折叠"
         case .coverListOrphaned(let seq): "留底清单 #\(seq) 后面没有替换条目"
         case .anchorAfterEntry(let seq, let anchor): "替换 #\(seq) 的锚点 #\(anchor) 晚于它自己,未折叠"
+        case .anchorNotPositive(let seq, let anchor): "替换 #\(seq) 的锚点 \(anchor) 小于 1,未折叠"
         }
     }
 }

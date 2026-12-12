@@ -174,7 +174,7 @@ struct ConversationLedgerFoldTests {
         #expect(log.foldIssues == [.coverListOrphaned(coverListSeq: 3)])
     }
 
-    @Test("锚点晚于本条序号:记账面问题,什么也不盖,以本条序号为锚点接在末尾")
+    @Test("锚点晚于本条序号或小于 1:记账面问题,什么也不盖,以本条序号为锚点接在末尾")
     func anchorAfterEntryReported() throws {
         let log = try Conversation(entries: [
             LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
@@ -184,6 +184,14 @@ struct ConversationLedgerFoldTests {
         ])
         #expect(log.compactedForModel() == [.user("u1"), .user("u2"), .user("短版"), .user("u4")])
         #expect(log.foldIssues == [.anchorAfterEntry(replaceSeq: 3, anchorSeq: 9)])
+
+        let nonPositive = try Conversation(entries: [
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.user("短版"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 0))),
+            LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
+        ])
+        #expect(nonPositive.compactedForModel() == [.user("u1"), .user("短版"), .user("u3")])
+        #expect(nonPositive.foldIssues == [.anchorNotPositive(replaceSeq: 2, anchorSeq: 0)])
     }
 
     // MARK: - 随机对照(固定种子)

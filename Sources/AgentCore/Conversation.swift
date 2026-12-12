@@ -91,7 +91,9 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 盖多条时先追加一条留底记录(完整清单),再追加带 replace 标记的条目;只盖一条时标记本身就是清单。
     /// 只追加,被盖的条目仍在账上、仍在原样投影里。返回替换条目的序号。
     /// 本条在模型视图里的位置见 `LedgerFolding.model`(盖不连续的几条时落在第一条被盖条目处)。
-    /// - Throws: 清单为空、有重复、序号不在账上或指向留底记录时抛错,账不变。
+    /// - Throws: `LedgerReplacementError`,账不变:清单为空(`emptyCover`)、有重复(`duplicateSeq`)、
+    ///   序号不在账上(`seqNotOnLedger`)、指向留底记录(`seqNotItem`)、已不在当前模型视图里(`seqNotInView`)、
+    ///   顺序与模型视图不一致(`coverOutOfViewOrder`)。
     @discardableResult
     public mutating func appendReplacement(
         _ item: ConversationItem, covering covered: [Int]
@@ -120,7 +122,8 @@ public struct Conversation: Sendable, Equatable, Codable {
         LedgerFolding.keepingLatestObservations(LedgerFolding.model(entries).view.map(\.item), keep: keep)
     }
 
-    /// 折叠模型投影时发现的账面问题(留底清单缺失、对不上、没有归属)。出问题的替换什么也不盖;
+    /// 折叠模型投影时发现的账面问题(留底清单缺失、对不上、没有归属;替换标记的锚点晚于本条或小于 1)。
+    /// 出问题的替换什么也不盖、以本条序号为锚点接在末尾;
     /// 调用方据此记警告(第 3 步接到 AgentLoop)。账正常时为空。
     public var foldIssues: [LedgerFoldIssue] { LedgerFolding.model(entries).issues }
 

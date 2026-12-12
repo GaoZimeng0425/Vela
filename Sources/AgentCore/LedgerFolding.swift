@@ -5,8 +5,13 @@ enum LedgerFolding {
     /// 模型视图里的一条:序号、锚点、内容。
     /// 锚点 = 它在原始时间线上的位置:append 条目是自己的序号;替换条目是标记里记下的 `anchorSeq`。
     /// 视图按锚点严格递增:append 序号递增;替换只能盖视图里现有的条目、按视图顺序(入账时校验),
-    /// 锚点取第一条被盖条目的锚点。折叠时一律先拿掉被盖条目、再按锚点插回,
-    /// 所以被盖条目缺一部分或全被清理掉,落点都与清理前相同。
+    /// 锚点取第一条被盖条目的锚点。折叠时一律先拿掉被盖条目、再按锚点插回。
+    ///
+    /// 清理(删掉已不在视图里的条目)前后落点相同,只在删除集合满足下面任一条时成立:
+    /// - 按序号前缀清理:只删序号小于某个界线、且已不在视图里的条目;
+    /// - 删除集合闭包:删一条替换,就连同它逐层盖住的条目一起删;留底清单只随自己那条替换删。
+    /// 任意挑着删(比如删掉替换却留着它盖住的旧条目)不保证。第 3 步按段清理必须从最旧的段删起,
+    /// 才落在第一种情形里。
     struct ViewSlot {
         let seq: Int
         let anchor: Int
@@ -48,9 +53,10 @@ enum LedgerFolding {
                 if let orphan = adjacent { issues.append(.coverListOrphaned(coverListSeq: orphan.seq)) }
                 view.append(ViewSlot(seq: entry.seq, anchor: entry.seq, item: item))
             case .replace(let first, let last, let anchor):
-                // 锚点不可能晚于本条(它取自已入账的条目);晚了说明账被改坏,与清单问题同样处理
-                let anchorOK = anchor <= entry.seq
-                if !anchorOK { issues.append(.anchorAfterEntry(replaceSeq: entry.seq, anchorSeq: anchor)) }
+                // 锚点取自已入账的条目,只能落在 1...本条序号;越界说明账被改坏,与清单问题同样处理
+                let anchorOK = anchor >= 1 && anchor <= entry.seq
+                if anchor > entry.seq { issues.append(.anchorAfterEntry(replaceSeq: entry.seq, anchorSeq: anchor)) }
+                if anchor < 1 { issues.append(.anchorNotPositive(replaceSeq: entry.seq, anchorSeq: anchor)) }
                 guard anchorOK, let covered = coveredSeqs(replaceSeq: entry.seq, first: first, last: last,
                                                           adjacent: adjacent?.list, issues: &issues) else {
                     // 账面有问题:什么也不盖,标记里的锚点也不信——以本条序号为锚点,接在末尾
