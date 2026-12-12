@@ -118,9 +118,16 @@ public actor EventHub {
     /// 接上一个节点:起它自己的取件循环,串行处理它的投递。同 id 再接替换旧的——
     /// 新循环先等旧循环结束(正在处理的那条交完或因取消放弃)再开始取,同一节点任何时刻至多处理一条。
     /// 日志库打不开时接不上(报错)。
-    public func connect(_ node: any EventNode, start: DeliveryStart = .resume) {
+    /// onReplayEnded:只对 .replay 有用——重放那一遍结束时调一次,正常走完是 .finished;
+    /// 中途停下(读投递记录失败、投递状态写不进、被断开取消)或根本没接上是 .interrupted。之后照常接着取待取的。
+    /// 「恰好一次」的前提是节点的 handle 会结束:handle 一直不返回(且不理会取消),这一遍就一直没结束、不回报。
+    /// 回调总在后台任务里调(接上与没接上两条路径一样),不在 connect 的调用栈上;回调里不要做重活,
+    /// 它占着的是这个节点的取件循环——要等结果的一方自己接过去再做。
+    public func connect(_ node: any EventNode, start: DeliveryStart = .resume,
+                        onReplayEnded: (@Sendable (ReplayEnding) -> Void)? = nil) {
         guard let store else {
             report(.error("事件日志打不开,节点 \(node.id) 接不上:\(unavailableReason ?? "")", area: .storage))
+            if let onReplayEnded { Task.detached { onReplayEnded(.interrupted) } }
             return
         }
         let previous = links[node.id]?.task
@@ -129,7 +136,7 @@ public actor EventHub {
         let runner = NodeRunner(node: node, store: store, hub: self, onProblem: onProblem)
         let task = Task.detached {
             await previous?.value
-            await runner.run(start: start, wakes: stream)
+            await runner.run(start: start, wakes: stream, onReplayEnded: onReplayEnded)
         }
         links[node.id] = NodeLink(wake: wake, task: task)
         wake.yield()  // 接上就先取一次:上次没取走的在等它
@@ -157,9 +164,10 @@ struct NodeRunner: Sendable {
     let hub: EventHub
     let onProblem: EventHub.ProblemHandler
 
-    func run(start: DeliveryStart, wakes: AsyncStream<Void>) async {
+    func run(start: DeliveryStart, wakes: AsyncStream<Void>, onReplayEnded: (@Sendable (ReplayEnding) -> Void)? = nil) async {
         if case .replay(let from) = start {
-            await pass(fromSeq: from, onlyPending: false)
+            let finished = await pass(fromSeq: from, onlyPending: false)
+            onReplayEnded?(finished ? .finished : .interrupted)
         }
         for await _ in wakes {
             guard !Task.isCancelled else { return }
@@ -168,8 +176,9 @@ struct NodeRunner: Sendable {
     }
 
     /// 从 fromSeq 起按序逐批交给节点。只取待取时,每批处理完的都已不再待取,下一批从头查即可;
-    /// 重放时游标往后推。
-    private func pass(fromSeq: Int, onlyPending: Bool) async {
+    /// 重放时游标往后推。返回 true = 取到没有为止(走完了);false = 中途停下(出错或被取消)。
+    @discardableResult
+    private func pass(fromSeq: Int, onlyPending: Bool) async -> Bool {
         var next = fromSeq
         while !Task.isCancelled {
             let batch: [(delivery: Delivery, event: Result<SubscriberEvent, UnreadableEventError>)]
@@ -178,16 +187,17 @@ struct NodeRunner: Sendable {
                                                 limit: EventHub.batchSize)
             } catch {
                 onProblem(.error("节点 \(node.id) 读投递记录失败,等下次叫醒再取:\(error)", area: .storage))
-                return
+                return false
             }
-            guard let last = batch.last else { return }
+            guard let last = batch.last else { return true }
             for item in batch {
                 // 逐条交付前查取消:重连时旧循环交完手上那条就停,不再接着交同批后面的
-                guard !Task.isCancelled else { return }
-                guard await deliver(item.delivery, item.event) else { return }
+                guard !Task.isCancelled else { return false }
+                guard await deliver(item.delivery, item.event) else { return false }
             }
             next = last.delivery.seq + 1
         }
+        return false
     }
 
     /// 交一条;返回 false = 该停下(被取消或日志库写不进)。

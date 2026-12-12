@@ -20,6 +20,14 @@ public enum DeliveryStart: Sendable, Equatable {
     case replay(from: Int)
 }
 
+/// 重放那一遍怎么结束的(connect 的 onReplayEnded 回报)
+public enum ReplayEnding: Sendable, Equatable {
+    /// 起点之后的投递全部重交了一遍
+    case finished
+    /// 中途停下:读投递记录失败、投递状态写不进、被断开取消,或日志库打不开根本没接上
+    case interrupted
+}
+
 /// 产出句柄(ADR-0023 第 5 条):绑定一次投递(节点 + 被投递的事件)。
 /// 经它交回的事件:来源 = 该节点、深度 = 被投递事件 + 1、根序号继承;类型须在节点声明的 produces 之内。
 /// 句柄不过期:几分钟后再产出,仍按原事件算。
