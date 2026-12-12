@@ -102,6 +102,16 @@ struct ChatFeedTests {
         #expect(kinds(feed) == [.user("第一行\n第二行", .voice), .user("删掉\n这个", .voice)])
     }
 
+    @Test("压缩口追加的替换条目(瘦身短版)不上屏:消息列表是原样投影")
+    func compactionEntryHidden() {
+        let feed = ChatFeed()
+        feed.startTurn("看日志", source: .text, newChain: true)
+        let before = kinds(feed)
+        let short = ConversationItem.toolResult(callID: "c1", name: "shell", result: .success("头…完整内容见 #3"))
+        feed.handle(.compactionAppended(LedgerEntry(seq: 5, kind: .item(short, .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))))
+        #expect(kinds(feed) == before)
+    }
+
     @Test("流式草稿有标记,完整回复到来后清掉")
     func draftMarked() {
         let feed = ChatFeed()

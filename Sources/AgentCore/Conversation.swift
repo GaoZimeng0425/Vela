@@ -116,6 +116,31 @@ public struct Conversation: Sendable, Equatable, Codable {
         return copy
     }
 
+    /// 批量追加只盖一条的替换(工具结果瘦身用,ADR-0024 4.8 第 4 条):整批只折一次模型视图,
+    /// 不像逐条 `appendReplacement` 那样每条重折一遍。每条盖的序号须互不相同、都在当前模型视图里;
+    /// 各条锚点取被盖条目的锚点。先整批校验、再追加——校验失败时账不变。
+    mutating func appendSingleReplacements(
+        _ replacements: [(covered: Int, item: ConversationItem)]
+    ) throws(LedgerReplacementError) {
+        let anchors = Dictionary(uniqueKeysWithValues: LedgerFolding.model(entries).view.map { ($0.seq, $0.anchor) })
+        var seen = Set<Int>()
+        for (seq, _) in replacements {
+            guard seen.insert(seq).inserted else { throw .duplicateSeq(seq) }
+            guard anchors[seq] != nil else { throw .seqNotInView(seq) }
+        }
+        for (seq, item) in replacements {
+            entries.append(LedgerEntry(seq: nextSeq, kind: .item(item, .replace(firstSeq: seq, lastSeq: seq, anchorSeq: anchors[seq]!))))
+        }
+    }
+
+    func appendingSingleReplacements(
+        _ replacements: [(covered: Int, item: ConversationItem)]
+    ) throws(LedgerReplacementError) -> Conversation {
+        var copy = self
+        try copy.appendSingleReplacements(replacements)
+        return copy
+    }
+
     /// 模型投影(发给模型的视图):折叠 replace,再套观察规则——只保留最近 `keep` 条观察,更早的丢弃
     /// (工具执行后屏幕已变,旧观察只会误导模型并烧 token;账本身不丢)。
     public func compactedForModel(keepingLatestObservations keep: Int = 1) -> [ConversationItem] {

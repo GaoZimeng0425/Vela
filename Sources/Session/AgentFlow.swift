@@ -58,6 +58,8 @@ public final class AgentFlow: SessionMode {
     private let context: ContextState
     /// 前台应用名(状态块轨迹采样;组装层注入)
     private let frontmostName: @Sendable () -> String?
+    /// 步边界上的压缩检查(ADR-0024 4.8;工具结果瘦身 `ToolResultSlimming`);默认不压缩,由组装根按模型窗口配置
+    private let compactor: any Compacting
 
     public init(
         transcriber: any Transcribing,
@@ -80,7 +82,8 @@ public final class AgentFlow: SessionMode {
         releasePointing: @escaping @Sendable () -> Void = {},
         feed: ChatFeed? = nil,
         context: ContextState = ContextState(),
-        frontmostName: @escaping @Sendable () -> String? = { nil }
+        frontmostName: @escaping @Sendable () -> String? = { nil },
+        compactor: any Compacting = NoCompaction()
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -103,6 +106,7 @@ public final class AgentFlow: SessionMode {
         self.feed = feed
         self.context = context
         self.frontmostName = frontmostName
+        self.compactor = compactor
         // 重启恢复:从会话记录回读上一场,窗口内仍可延续(含放行记忆;ADR-0014 / ADR-0020)
         if let seed = journal?.lastAgentChain(budget: self.continuationBudget) {
             lastLog = seed.conversation
@@ -308,7 +312,7 @@ public final class AgentFlow: SessionMode {
         let tracking = ContextTrackingExecutor(inner: executor, state: context, frontmostName: frontmostName)
         let budgeted = StreakBudgetExecutor(inner: tracking, budgets: ["look": 2])
         let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps,
-                             context: context, inbox: inbox)
+                             context: context, inbox: inbox, compactor: compactor)
         let turn = await drive(
             rewriting: opening?.text, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
             speaks: opening?.source == .voice)
@@ -464,7 +468,7 @@ public final class AgentFlow: SessionMode {
             status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
         case .toolFinished(let call, let result):
             Self.dbg("执行 \(call.name): \(result)")
-        case .appended, .inputRead:
+        case .appended, .inputRead, .compactionAppended:
             break
         }
     }

@@ -85,8 +85,8 @@ public final class ChatFeed: ObservableObject {
             } else {
                 append(.user(message.text))  // 不是从窗口进格的(没上过屏):照常上屏
             }
-        case .executing, .toolFinished:
-            break
+        case .executing, .toolFinished, .compactionAppended:
+            break  // 替换条目与留底清单不进给人看的原样投影
         }
     }
 

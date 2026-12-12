@@ -83,6 +83,10 @@ final class AgentRecorder {
             await record(.item(timed(item, at: now)))
         case .inputRead(let message):
             await read(message)
+        case .compactionAppended:
+            // 替换关系暂不落盘(第 3 步随账序号落盘、分段一起做):会话记录照旧只记原样投影;
+            // 重启 / 延续时账从原样投影重建,第一个步边界按同一套规则重新瘦身,效果不丢
+            break
         }
     }
 

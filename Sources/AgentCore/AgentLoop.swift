@@ -17,6 +17,10 @@ public enum LoopEvent: Sendable, Equatable {
     /// 步边界从插队格读走一条输入,已入账成 `.user(message.text)`(ADR-0024 4.4 第 9 条:
     /// 被读走的那一步才入账;带着事件 id,会话记录据此把条目与进格时的旁注对上)
     case inputRead(InboxMessage)
+    /// 压缩口在步边界追加了一条不进原样投影的账条目:替换条目(瘦身短版、检查点)或留底清单
+    /// (ADR-0024 4.8 第 1、2 条)。给人看的视图(消息列表、会话记录的条目流)不显示它;
+    /// 带着序号与标记,替换关系由订阅方自行落盘
+    case compactionAppended(LedgerEntry)
 }
 
 /// 一次循环的结局。
@@ -133,12 +137,17 @@ public struct AgentLoop: Sendable {
             // 步边界(ADR-0024 4.4 第 2 条):收插队格 → 压缩检查 → 发请求;
             // 压缩可能不快,压缩期间到的插话在发请求前再收一次(压缩期间被停止就不再收)
             await readSteer()
-            let compacted = await compactor.compact(log)
+            let compacted = await compactor.compact(log, preamble: RequestPreamble(system: system, tools: tools.specs))
             let firstNewSeq = log.nextSeq
             log = compacted
-            // 按序号认新入账的:替换条目不进原样投影(items),按条数比会漏报;留底记录不是会话条目,不报
+            // 按序号认新入账的(替换条目不进原样投影,按条数比会漏报):append 条目照常报 appended;
+            // 替换条目与留底清单报 compactionAppended,免得被当成新消息上屏、或作为普通条目记进会话记录
             for entry in compacted.entries where entry.seq >= firstNewSeq {
-                if case .item(let item, _) = entry.kind { await onEvent(.appended(item)) }
+                if case .item(let item, .append) = entry.kind {
+                    await onEvent(.appended(item))
+                } else {
+                    await onEvent(.compactionAppended(entry))
+                }
             }
             try checkCancellation()
             await readSteer()
