@@ -15,14 +15,17 @@ public struct SubscriberEvent: Sendable, Equatable, Codable {
     // hub 盖的章
     /// 哪个来源交的:attach 时绑定,事件自己报不了
     public let source: String
-    /// hub 的单调序号,订阅者可据此「从第 N 条接着读」
+    /// hub 的单调序号(日志库里的主键),节点的处理位置(cursor)就是它
     public let seq: Int
     /// hub 收到的时刻(可信,用于超时与排查)
     public let recordedAt: TimeInterval
-    /// 事件链深度:外部事实为 0,处理事件时再发的事件 = 触发者 + 1;超过上限只记录不派发
+    /// 事件链深度:入口事件为 0,经产出句柄派生的事件 = 被投递事件 + 1;只记录,不设上限(ADR-0023 第 5 条)
     public let hops: Int
+    /// 根事件序号:入口事件 = 自己的 seq,经产出句柄派生的事件继承触发事件的 rootSeq;
+    /// 按它一筛就是一次完整流转(ADR-0023 第 6 条)
+    public let rootSeq: Int
 
-    init(_ event: SourceEvent, source: String, seq: Int, recordedAt: TimeInterval, hops: Int) {
+    init(_ event: SourceEvent, source: String, seq: Int, recordedAt: TimeInterval, hops: Int, rootSeq: Int) {
         id = event.id
         type = event.type
         subject = event.subject
@@ -34,5 +37,6 @@ public struct SubscriberEvent: Sendable, Equatable, Codable {
         self.seq = seq
         self.recordedAt = recordedAt
         self.hops = hops
+        self.rootSeq = rootSeq
     }
 }

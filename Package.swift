@@ -28,6 +28,8 @@ let package = Package(
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
         // 对话窗口里回复的 markdown 渲染(列表 / 标题 / 代码块 / 表格;ADR-0021)
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
+        // 事件日志库(SQLite):EventCore 的投递记录、处理位置与查询导出(ADR-0023 第 10 节)
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
     ],
     targets: [
         .executableTarget(name: "Vela", dependencies: [
@@ -55,7 +57,7 @@ let package = Package(
         .target(name: "ComputerUse", dependencies: ["AgentCore"]),
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         .target(name: "AgentCore"),
-        .target(name: "EventCore"),
+        .target(name: "EventCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
@@ -73,6 +75,6 @@ let package = Package(
         .testTarget(name: "CommonToolsTests", dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse"]),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),
-        .testTarget(name: "EventCoreTests", dependencies: ["EventCore"]),
+        .testTarget(name: "EventCoreTests", dependencies: ["EventCore", .product(name: "GRDB", package: "GRDB.swift")]),
     ]
 )
