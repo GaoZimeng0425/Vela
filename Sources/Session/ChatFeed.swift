@@ -143,6 +143,15 @@ public final class ChatFeed: ObservableObject {
         unsentMessageIDs[id] = messages[messages.count - 1].id
     }
 
+    /// 攒着的话没发出去(启动超时、事件日志没收下):「待发送」改标「未处理」;没有这条返回 false
+    @discardableResult
+    public func markUnsentUnprocessed(id: String) -> Bool {
+        guard let messageID = unsentMessageIDs.removeValue(forKey: id),
+              let index = messages.firstIndex(where: { $0.id == messageID }) else { return false }
+        messages[index].mark = .unprocessed
+        return true
+    }
+
     /// 攒着的话发出去了:撤下「待发送」那条(主 Agent 收到后按插队或开轮重新上屏)
     public func removeUnsentInput(id: String) {
         guard let messageID = unsentMessageIDs.removeValue(forKey: id),

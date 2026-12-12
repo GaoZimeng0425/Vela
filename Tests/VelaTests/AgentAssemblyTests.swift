@@ -125,6 +125,55 @@ struct AgentAssemblyTests {
         #expect(text.contains("\n随便写的一段\n⟦"))
     }
 
+    @Test("选区超限从入口到入账:原话照交,账上写明选了多少字、没带上,选区原文不进账")
+    func oversizedSelectionEndToEnd() async throws {
+        let mainModel = Model([WorkerAgentPoolTests.say("好")])
+        let long = String(repeating: "字", count: UtteranceCapture.selectionLimit + 1)
+        let rig = await makeRig(store: .inMemory(), main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]),
+                                said: "改正式些", selection: long)
+        rig.coordinator.press(.agent)
+        rig.coordinator.release(.agent)
+        #expect(await eventually { mainModel.requests.count == 1 })
+        await rig.main.settle()
+        let text = try #require(userTexts(mainModel.requests[0]).last)
+        #expect(text.contains("用户说:「改正式些」"))
+        #expect(text.contains("选中了 \(long.count) 字,超过上限,没带上"))
+        #expect(!text.contains(long))
+    }
+
+    @Test("事件日志没收下:「待发送」改标「未处理」并提示;开着时没收下的也补一条「未处理」")
+    func rejectedByHubMarkedUnprocessed() async throws {
+        let hub = EventHub(unavailable: "测试", routes: BuiltinRoutes.table)
+        let feed = ChatFeed()
+        let entries = InputEntries(hub: hub, feed: feed)
+        entries.typed("攒着的")
+        entries.open()
+        #expect(await eventually { entries.isDrained })
+        entries.typed("开着时的")
+        #expect(await eventually { entries.isDrained && feed.messages.count == 4 })
+        #expect(feed.messages.map(\.mark) == [.unprocessed, nil, .unprocessed, nil])
+        #expect(feed.messages.first?.kind == .user("攒着的", .text))
+        #expect(feed.messages.dropFirst(2).first?.kind == .user("开着时的", .text))
+        #expect(feed.messages.contains { if case .notice(let n) = $0.kind { n.contains("攒着的") } else { false } })
+    }
+
+    @Test("启动超时还没开:攒着的标「未处理」并提示,之后开了也不再发")
+    func heldExpireOnStartupTimeout() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let feed = ChatFeed()
+        let entries = InputEntries(hub: hub, feed: feed)
+        entries.typed("一")
+        entries.expireHeld(after: .zero)
+        #expect(await eventually { entries.isDrained })
+        #expect(feed.messages.first?.mark == .unprocessed)
+        #expect(feed.messages.contains { if case .notice = $0.kind { true } else { false } })
+        entries.open()
+        entries.typed("二")
+        #expect(await eventually { (try? store.events(ofType: "input.typed").events.count) == 1 })
+        #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["二"])
+    }
+
     @Test("两类 Agent 接上之前入口不收:先攒着,开了按先后发出")
     func entriesHeldUntilOpen() async throws {
         let store = EventStore.inMemory()

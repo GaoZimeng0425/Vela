@@ -72,4 +72,58 @@ struct StatusArbiterTests {
         main.show(.error("大脑出错"))
         #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
     }
+
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
+    }
+
+    @Test("不属于任何一路的提示:有人在说话就不盖,那一路回空闲时补显示;都空闲时直接显示")
+    func noticeDeferred() {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel)
+        let approval = arbiter.presenter(for: .approval)
+        approval.onGateDecision = { _ in }
+        approval.show(.executing(label: "等放行", awaitingApproval: true))
+        arbiter.notice("路由表有错")
+        #expect(panel.shown == [.executing(label: "等放行", awaitingApproval: true)])
+        #expect(panel.onGateDecision != nil)
+        #expect(arbiter.pendingError == "路由表有错")
+        approval.show(.idle)
+        #expect(panel.shown.last == .error("路由表有错"))
+        #expect(arbiter.pendingError == nil)
+        arbiter.notice("又一条")
+        #expect(panel.shown.last == .error("又一条"))
+    }
+
+    @Test("被盖住的出错:前面那一路说完、轮到后面的那一路时补显示,过一会儿再重放后面那一路")
+    func coveredErrorShownLater() async {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel, errorHold: .zero)
+        let approval = arbiter.presenter(for: .approval)
+        let main = arbiter.presenter(for: .mainAgent)
+        approval.show(.executing(label: "等放行", awaitingApproval: true))
+        main.show(.thinking(detail: "想"))
+        arbiter.presenter(for: .capture).show(.error("收音失败"))
+        #expect(panel.shown == [.executing(label: "等放行", awaitingApproval: true)])
+        approval.show(.idle)
+        #expect(Array(panel.shown.suffix(2)) == [.thinking(detail: "想"), .error("收音失败")])
+        #expect(arbiter.pendingError == nil)
+        #expect(await eventually { panel.shown.last == .thinking(detail: "想") })
+    }
+
+    @Test("出错显示过后重放当前最前那一路的状态:浮窗不停在出错上")
+    func errorThenReplayLeader() async {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel, errorHold: .zero)
+        let main = arbiter.presenter(for: .mainAgent)
+        main.show(.thinking(detail: "想"))
+        arbiter.presenter(for: .capture).show(.error("收音失败"))
+        #expect(panel.shown.last == .error("收音失败"))
+        #expect(await eventually { panel.shown.last == .thinking(detail: "想") })
+    }
 }

@@ -100,6 +100,10 @@ public final class MainAgentRunner {
     private var chainTail: Task<Void, Never>?
     /// 进过格、还没开轮的输入(开轮时按它上屏、定播报)
     private var queued: [String: MainAgentInput] = [:]
+    /// 收下了、还没轮到的用户的话(进了格的,以及开新运行、还排在运行链上的开场那条):Esc 收下那一刻就占着
+    private var waitingPersonInputIDs: Set<String> = []
+    /// 当前这一轮在回应用户的话
+    private var turnAnswersPerson = false
     /// 本进程收过的输入 id:同一条事件只转述一轮
     private var receivedIDs: Set<String> = []
     /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
@@ -116,7 +120,8 @@ public final class MainAgentRunner {
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
     public var onInputsSettled: (@MainActor ([String]) -> Void)?
-    /// 当前这一轮在回应用户的话(这一轮读进账的输入里有语音或打字)。任务结果、Webhook、定时开的转述轮不算——
+    /// 在回应用户的话:当前这一轮读进账的输入里有语音或打字,或收下了还没轮到的用户的话(收下那一刻就算)。
+    /// 任务结果、Webhook、定时开的转述轮不算——
     /// 组装根只在这时占用 Esc 当停止键(ADR-0024 4.4)
     public private(set) var isAnsweringPerson = false
     /// `isAnsweringPerson` 变了
@@ -209,6 +214,7 @@ public final class MainAgentRunner {
         // 旁注与放进格在同一段主线程同步代码里:循环读走它的事件要回到主线程才入队,旁注一定先落盘
         let noted = run.recorder.note(message, slot: input.slot, source: input.source)
         queued[input.id] = input
+        if input.source.isPerson { waitingPersonInputIDs.insert(input.id); refreshAnsweringPerson() }
         if input.slot == .steer { feed?.addPendingInput(id: input.id, text: input.display, source: input.source) }
         return noted
     }
@@ -220,6 +226,7 @@ public final class MainAgentRunner {
         // 开场这条也排旁注:适配器等它落盘再回 hub,hub 记「已取」之后、开场条目入账之前退出,重启时它算没读
         let noted = run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
         active = run
+        if input.source.isPerson { waitingPersonInputIDs.insert(input.id); refreshAnsweringPerson() }
         startedRunCount += 1
         if !wasRunning { onRunningChanged?(true) }
         run.task = enqueue { [weak self] in await self?.perform(input, run: run) }
@@ -283,7 +290,8 @@ public final class MainAgentRunner {
             let discarded = run.inbox.discardAll()
             recorder.discard(discarded.map(\.id))
             feed?.markInputsUnprocessed(discarded.map(\.id))
-            for message in discarded { queued[message.id] = nil }
+            for message in discarded { queued[message.id] = nil; waitingPersonInputIDs.remove(message.id) }
+            refreshAnsweringPerson()
             onInputsSettled?(discarded.map(\.id))
         } else {
             // 最后一轮做完,双保险:收件口在上面取空的那一下(`takeNextTurn` 返回 nil)已在同一把锁里关上,
@@ -300,7 +308,9 @@ public final class MainAgentRunner {
         if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
         for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
         turnSpeaks = inputs.contains { $0.speaks }
-        setAnsweringPerson(inputs.contains { $0.source.isPerson })
+        for input in inputs { waitingPersonInputIDs.remove(input.id) }
+        turnAnswersPerson = inputs.contains { $0.source.isPerson }
+        refreshAnsweringPerson()
         turnInputIDs = inputs.map(\.id)
         currentInputID = inputs.last?.id
         streamedText = ""
@@ -343,7 +353,8 @@ public final class MainAgentRunner {
         // 到步数上限:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
         if turn.outcome == .stepLimit { inbox.moveSteerToFollowUp() }
         feed?.endTurn(turn.outcome, reason: turn.reason)
-        setAnsweringPerson(false)
+        turnAnswersPerson = false
+        refreshAnsweringPerson()
         onInputsSettled?(turnInputIDs)
         turnInputIDs = []
         return turn
@@ -363,7 +374,9 @@ public final class MainAgentRunner {
             turnInputIDs.append(message.id)
             let read = queued.removeValue(forKey: message.id)
             if read?.speaks == true { turnSpeaks = true }
-            if read?.source.isPerson == true { setAnsweringPerson(true) }
+            waitingPersonInputIDs.remove(message.id)
+            if read?.source.isPerson == true { turnAnswersPerson = true }
+            refreshAnsweringPerson()
         }
         feed?.handle(event)
         guard turnSpeaks else {
@@ -397,7 +410,9 @@ public final class MainAgentRunner {
         status.show(.idle)
     }
 
-    private func setAnsweringPerson(_ answering: Bool) {
+    /// 这一轮在回应用户的话,或还有收下了、没轮到的用户的话
+    private func refreshAnsweringPerson() {
+        let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty
         guard isAnsweringPerson != answering else { return }
         isAnsweringPerson = answering
         onAnsweringPersonChanged?(answering)

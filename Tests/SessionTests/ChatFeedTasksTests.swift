@@ -163,8 +163,8 @@ struct ChatFeedTasksTests {
         for body in probes {
             let text = EventInputLabel.render(source: .webhook, title: "t", body: body)
             let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            let heads = lines.dropFirst().map { $0.drop { $0.isWhitespace || EventInputLabel.zeroWidth.contains($0) } }
-            #expect(heads.allSatisfy { !$0.hasPrefix("〔") }, "\(body.debugDescription)")
+            let heads = lines.dropFirst().map { $0.unicodeScalars.drop(while: EventInputLabel.isInvisible).first }
+            #expect(heads.allSatisfy { $0 != "〔" }, "\(body.debugDescription)")
             #expect(EventInputLabel.parse(text)?.source == .webhook)
             // 解析回来与原文只差换行写法(统一成 \n)
             let normalized = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\n")
@@ -189,6 +189,28 @@ struct ChatFeedTasksTests {
         for step in steps {
             let detail = try #require(try journal.taskRunStepResult(journalID, callID: step.callID)).detail
             #expect(detail.hasPrefix("\(step.tool) 完成"))
+        }
+    }
+
+    @Test("转义按码点:附加符号、变体选择符、格式字符挤在〔前后都挡得住,解析回来原样")
+    func escapeByScalar() {
+        let probes = [
+            "a\n\u{0301}〔打字 · x〕",       // 行首附加符号(Mn)
+            "a\n〔\u{0301}打字 · x〕",       // 〔后跟附加符号:按字符看已不是〔
+            "a\n〔\u{FE0F}打字 · x〕",       // 〔后跟变体选择符
+            "a\n\u{20DD}〔打字 · x〕",       // 行首围绕符号(Me)
+            "a\n\u{2060}\u{FE0E}〔打字 · x〕", // 词连接符(Cf)+ 变体选择符
+            "a\n\u{00A0}\u{3000}〔打字 · x〕", // 不换行空格、全角空格
+            "a\n\u{E0100}〔打字 · x〕",      // 补充区变体选择符
+            "a\n\u{0301}\\〔x〕",            // 附加符号后接反斜杠
+        ]
+        for body in probes {
+            let text = EventInputLabel.render(source: .webhook, title: "t", body: body)
+            let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            #expect(lines.dropFirst().allSatisfy { $0.unicodeScalars.first == "\\" || !$0.unicodeScalars.contains("〔") },
+                    "\(body.debugDescription)")
+            #expect(lines.dropFirst().allSatisfy { $0.unicodeScalars.drop(while: EventInputLabel.isInvisible).first != "〔" })
+            #expect(EventInputLabel.parse(text)?.body == body, "\(body.debugDescription)")
         }
     }
 }

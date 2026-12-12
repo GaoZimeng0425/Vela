@@ -198,7 +198,7 @@ final class AppEnvironment: ObservableObject {
         // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let notice = EventProblemNotice { text in
-            Task { @MainActor in AppEnvironment.shared.status.show(.error(text)) }
+            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
         }
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
         let routeLoader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: VelaHome.url("routes.json"),
@@ -261,7 +261,8 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() }))
+            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() },
+            returnFocus: { await AppEnvironment.returnFocusToForeignApp(tracker: frontmostTracker) }))
         self.agents = agents
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, journal: journal,
@@ -272,8 +273,8 @@ final class AppEnvironment: ObservableObject {
         self.coordinator = coordinator
         Task { @MainActor [agents, taskBoardStartup] in await agents.start(after: taskBoardStartup) }
         let commands = AgentCommands(
-            coordinator: coordinator, main: main, status: presenter, feed: chatFeed, entries: agents.entries,
-            setEscape: { SessionEscape.setActive($0) }, returnFocus: { await AppEnvironment.returnFocusToForeignApp(tracker: frontmostTracker) })
+            coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
+            setEscape: { SessionEscape.setActive($0) })
         self.commands = commands
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
         SessionEscape.install { [weak commands] in commands?.interruptAll() }
@@ -302,8 +303,8 @@ final class AppEnvironment: ObservableObject {
                 DebugLog.write("VELA_EVENT_DEMO tick 已投递(无人接,仅记录):\(event.id)")
             }
         }
-        coordinator.onMissedUtterance = { [presenter, sound] in
-            presenter.show(.error("上一个任务刚在收尾,这句没录到,请再说一次"))
+        coordinator.onMissedUtterance = { [captureStatus, sound] in
+            captureStatus.show(.error("上一个任务刚在收尾,这句没录到,请再说一次"))
             sound.playError()
         }
         self.sound = sound
@@ -332,9 +333,9 @@ final class AppEnvironment: ObservableObject {
 
     // MARK: - 对话窗口
 
-    /// 对话窗口发来的文字(见 `AgentCommands.sendTyped`)
+    /// 对话窗口发来的文字(见 `InputEntries.sendTyped`)
     func sendTyped(_ text: String) {
-        commands.sendTyped(text)
+        agents.entries.sendTyped(text)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务

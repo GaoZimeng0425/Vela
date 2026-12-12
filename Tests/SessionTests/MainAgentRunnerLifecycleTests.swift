@@ -241,6 +241,28 @@ struct MainAgentRunnerLifecycleTests {
         #expect(changes == [true, false])
     }
 
+    @Test("收下用户的话那一刻就占 Esc:转述轮里插进来、还没读到也算;作废后放开")
+    func answeringFromAcceptance() async {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
+        let main = runner(model)
+        main.receive(Self.result(1))
+        #expect(await waitUntil { model.requests.count == 1 })
+        #expect(!main.isAnsweringPerson)
+        main.receive(Self.typed(2, "插一句"))
+        #expect(main.isAnsweringPerson)  // 同步:收下即占,不等循环读到
+        main.stop()
+        model.release(1)
+        await main.settle()
+        #expect(!main.isAnsweringPerson)
+    }
+
+    @Test("空闲时来的用户的话:开新运行那一刻就占(运行还排在运行链上)")
+    func answeringFromStart() {
+        let main = runner(ControlledModel([ControlledModel.say("好")]))
+        main.receive(Self.typed(1, "做点事"))
+        #expect(main.isAnsweringPerson)
+    }
+
     @Test("停止之后:开过几次运行照常计数(看门狗据此判断还在跑的是不是同一次)")
     func runCount() async {
         let main = runner(ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")]))

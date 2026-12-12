@@ -176,7 +176,9 @@ extension SessionJournal {
         return run.unread
     }
 
-    /// 中途退出可能卡在工具调用与结果之间,给没有结果的调用收口(工单 13 同款配对),否则模型接口会拒收孤立的工具调用:
+    /// 中途退出可能卡在工具调用与结果之间,给没有结果的调用收口(工单 13 同款配对),否则模型接口会拒收孤立的工具调用。
+    /// 「有没有结果」按位置判:只看紧跟这条回复的那一串工具结果——调用 id 不保证全局唯一(视图下界之前的旧调用
+    /// 不在去重的种子里,新调用可能与它同 id),按全局 id 判会把新的悬空调用当成已有结果:
     /// - 调用所在的回复后面只有工具结果(正常的中途退出):在账尾补「已取消」结果,紧跟着这一批结果;
     /// - 后面已经夹了别的条目(记录分叉、坏行):补在账尾就不紧跟调用了,照样被拒收——不补,改追加一条替换,
     ///   把这几个调用从模型视图里的那条回复上拿掉(原样投影不变),并打调试日志当账面警告;
@@ -188,16 +190,18 @@ extension SessionJournal {
             guard case .item(let item, .append) = entry.kind else { return nil }
             return (entry.seq, item)
         }
-        var answered = Set<String>()
-        for slot in appended { if case .toolResult(let callID, _, _) = slot.item { answered.insert(callID) } }
         let inView = Set(conversation.modelViewSeqs)
         var fillers: [ConversationItem] = []
         for (index, slot) in appended.enumerated() {
             guard case .assistant(let message) = slot.item else { continue }
+            let following = appended[(index + 1)...].prefix { if case .toolResult = $0.item { true } else { false } }
+            let answered = Set(following.compactMap { slot -> String? in
+                if case .toolResult(let callID, _, _) = slot.item { callID } else { nil }
+            })
             let dangling = message.calls.filter { !answered.contains($0.id) }
             // 回复已被检查点盖住:模型看不到这些调用,补结果反倒在视图里留下孤立的结果
             guard !dangling.isEmpty, inView.contains(slot.seq) else { continue }
-            let onlyResultsAfter = appended[(index + 1)...].allSatisfy { if case .toolResult = $0.item { true } else { false } }
+            let onlyResultsAfter = index + 1 + following.count == appended.count
             if onlyResultsAfter {
                 fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
             } else {

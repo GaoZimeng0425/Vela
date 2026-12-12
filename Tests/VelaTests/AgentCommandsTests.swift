@@ -45,6 +45,8 @@ struct AgentCommandsTests {
         let main: MainAgentRunner
         let coordinator: SessionCoordinator
         let commands: AgentCommands
+        /// 语音、打字两个入口(对话窗口发文字走 `sendTyped`)
+        let entries: InputEntries
         let escape: Escape
         let panel: Panel
     }
@@ -67,17 +69,18 @@ struct AgentCommandsTests {
         let main = MainAgentRunner(model: mainModel, tools: tools, status: panel, feed: feed,
                                    context: context ?? InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, journal: nil, releasePointing: {}))
+                                         approvals: approvals, journal: nil, releasePointing: {},
+                                         returnFocus: returnFocus))
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                              agent: AgentAssemblyTests.HoldingDictation())
         let escape = Escape()
-        let commands = AgentCommands(coordinator: coordinator, main: main, status: panel, feed: feed, entries: agents.entries,
-                                     setEscape: { escape.log.append($0) }, returnFocus: returnFocus, stuckTimeout: stuckTimeout)
+        let commands = AgentCommands(coordinator: coordinator, main: main, status: panel,
+                                     setEscape: { escape.log.append($0) }, stuckTimeout: stuckTimeout)
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
         await agents.start(after: startup)
         return Rig(store: store, board: board, feed: feed, main: main, coordinator: coordinator, commands: commands,
-                   escape: escape, panel: panel)
+                   entries: agents.entries, escape: escape, panel: panel)
     }
 
     private func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
@@ -96,7 +99,7 @@ struct AgentCommandsTests {
                               holding: [2])
         let worker = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: worker)
-        rig.commands.sendTyped("建备忘录")
+        rig.entries.sendTyped("建备忘录")
         #expect(await eventually { mainModel.requests.count == 2 && rig.board.allCards.first?.column == .running })
         rig.commands.interruptAll()
         await rig.main.settle()
@@ -111,7 +114,7 @@ struct AgentCommandsTests {
     func chatVoiceKeepsMain() async {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
         let rig = await makeRig(main: mainModel)
-        rig.commands.sendTyped("先做着")
+        rig.entries.sendTyped("先做着")
         #expect(await eventually { mainModel.requests.count == 1 })
         var ended = false
         rig.coordinator.runChatVoice({ release in await release.wait() }, onEnded: { ended = true })
@@ -129,7 +132,7 @@ struct AgentCommandsTests {
                                WorkerAgentPoolTests.say("建好了")])
         let worker = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: worker)
-        rig.commands.sendTyped("建备忘录")
+        rig.entries.sendTyped("建备忘录")
         #expect(await eventually { mainModel.requests.count == 2 })
         await rig.main.settle()
         #expect(rig.escape.log == [true, false])
@@ -148,7 +151,7 @@ struct AgentCommandsTests {
     func watchdogReleasesEscape() async {
         let stubborn = StubbornContext()
         let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), context: stubborn, stuckTimeout: .milliseconds(20))
-        rig.commands.sendTyped("做点事")
+        rig.entries.sendTyped("做点事")
         #expect(await eventually { stubborn.renders == 1 })
         #expect(rig.escape.log == [true])
         rig.commands.interruptAll()
@@ -162,7 +165,7 @@ struct AgentCommandsTests {
     func startOverBusy() async {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
         let rig = await makeRig(main: mainModel)
-        rig.commands.sendTyped("做着")
+        rig.entries.sendTyped("做着")
         #expect(await eventually { mainModel.requests.count == 1 })
         await rig.commands.startOver()
         #expect(rig.panel.shown.last == .error("正在进行中:先按 Esc 停下来,再重新开始"))
@@ -181,8 +184,8 @@ struct AgentCommandsTests {
             await gate.wait()  // 第一句切焦点切得慢
             return false
         })
-        rig.commands.sendTyped("一")
-        rig.commands.sendTyped("二")
+        rig.entries.sendTyped("一")
+        rig.entries.sendTyped("二")
         await gate.waitUntilWaiting()
         #expect(try rig.store.events(ofType: "input.typed").events.isEmpty)  // 第一句还在切焦点,第二句没越过它
         await gate.open()
