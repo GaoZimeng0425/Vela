@@ -5,7 +5,6 @@ import GRDB
 @testable import TaskBoard
 @testable import Vela
 
-/// 任务看板接进 EventHub(ADR-0024 第 6 节第 5 步验收):用测试直接发任务事件。
 /// 收集问题回调
 final class ProblemBox: @unchecked Sendable {
     private let lock = NSLock()
@@ -14,6 +13,7 @@ final class ProblemBox: @unchecked Sendable {
     var all: [EventCoreProblem] { lock.withLock { items } }
 }
 
+/// 任务看板接进 EventHub(ADR-0024 第 6 节第 5 步验收):用测试直接发任务事件。
 @Suite("TaskBoardNode")
 struct TaskBoardNodeTests {
     private func tempURL(_ ext: String) -> URL {

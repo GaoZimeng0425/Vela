@@ -120,11 +120,14 @@ public actor EventHub {
     /// 日志库打不开时接不上(报错)。
     /// onReplayEnded:只对 .replay 有用——重放那一遍结束时调一次,正常走完是 .finished;
     /// 中途停下(读投递记录失败、投递状态写不进、被断开取消)或根本没接上是 .interrupted。之后照常接着取待取的。
+    /// 「恰好一次」的前提是节点的 handle 会结束:handle 一直不返回(且不理会取消),这一遍就一直没结束、不回报。
+    /// 回调总在后台任务里调(接上与没接上两条路径一样),不在 connect 的调用栈上;回调里不要做重活,
+    /// 它占着的是这个节点的取件循环——要等结果的一方自己接过去再做。
     public func connect(_ node: any EventNode, start: DeliveryStart = .resume,
                         onReplayEnded: (@Sendable (ReplayEnding) -> Void)? = nil) {
         guard let store else {
             report(.error("事件日志打不开,节点 \(node.id) 接不上:\(unavailableReason ?? "")", area: .storage))
-            onReplayEnded?(.interrupted)
+            if let onReplayEnded { Task.detached { onReplayEnded(.interrupted) } }
             return
         }
         let previous = links[node.id]?.task

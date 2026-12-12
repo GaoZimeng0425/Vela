@@ -52,7 +52,26 @@ struct ReplayEndingTests {
         let hub = EventHub(unavailable: "坏了")
         let box = EndingBox()
         await hub.connect(RecordingNode("n"), start: .replay(from: 0), onReplayEnded: box.handler)
+        #expect(await eventually { box.all == [.interrupted] })  // 回调在后台任务里调
+    }
+
+    @Test("重放途中被断开:节点交完手上那条后回报 .interrupted,只一次")
+    func interruptedOnceWhenDisconnected() async throws {
+        let store = EventStore.inMemory()
+        let hub = hub(store)
+        for id in ["1", "2", "3"] { await hub.receive(sourceEvent(id), from: "timer") }
+        let gate = Gate()
+        let blocking = RecordingNode("n") { _, _ in await gate.waitIgnoringCancellation() }
+        let box = EndingBox()
+        await hub.connect(blocking, start: .replay(from: 0), onReplayEnded: box.handler)
+        #expect(await eventually { blocking.handled.count == 1 })
+        await hub.disconnect("n")
+        #expect(box.all.isEmpty)  // handle 还没结束:这一遍没结束,不回报
+        await gate.open()
+        #expect(await eventually { box.all == [.interrupted] })
+        try await Task.sleep(for: .milliseconds(100))
         #expect(box.all == [.interrupted])
+        #expect(blocking.handled.map(\.seq) == [1])
     }
 
     @Test("resume 不回报")
