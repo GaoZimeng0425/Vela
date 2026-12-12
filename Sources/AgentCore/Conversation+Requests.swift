@@ -68,6 +68,14 @@ extension Conversation {
         return nil
     }
 
+    /// 最近一条压缩结束记录(成功或失败);没有为 nil。
+    var latestCompactionEnd: (seq: Int, end: CompactionEnd)? {
+        for entry in entries.reversed() {
+            if case .compactionEnd(let end) = entry.kind { return (entry.seq, end) }
+        }
+        return nil
+    }
+
     /// 按序号取账条目(序号严格递增,二分查找)。
     func entry(at seq: Int) -> LedgerEntry? {
         LedgerFolding.entry(seq, in: entries)

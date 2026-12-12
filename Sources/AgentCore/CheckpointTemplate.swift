@@ -30,7 +30,16 @@ public enum CheckpointTemplate {
     }
 
     /// 八段标题是否都在(模型接口不回报截断,标题不全就当被截断处理)。
+    /// 宽容比对:每一行只留文字(去掉空白、标点、#、*、序号),与标题同样处理后整行相等就算这一段在——
+    /// 「## 1. 用户的请求与意图」「**一、用户的请求与意图:**」都认;正文里顺带提到标题的字不算。
     public static func hasAllSections(_ draft: String) -> Bool {
-        sections.allSatisfy { draft.contains($0) }
+        let headings = Set(draft.split(whereSeparator: \.isNewline).map { headingKey(String($0)) })
+        return sections.allSatisfy { headings.contains(headingKey($0)) }
+    }
+
+    /// 比对用的标题键:只留字母类字符(汉字也算),再去掉开头的中文序号(一、二……)。
+    static func headingKey(_ line: String) -> String {
+        let letters = String(String.UnicodeScalarView(line.unicodeScalars.filter { CharacterSet.letters.contains($0) }))
+        return String(letters.drop { "一二三四五六七八九十".contains($0) })
     }
 }

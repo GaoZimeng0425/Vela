@@ -316,4 +316,51 @@ struct SummaryCompactionTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(RequestStamp.self, from: Data(#"{"requestSeq":3,"sentSeqs":"5-2"}"#.utf8)) }
         #expect(RequestStamp.compress([]) == "" && RequestStamp.expand("") == [])
     }
+
+    @Test("八段标题宽容比对:序号、#、*、冒号、中文序号都认;只在正文里提到不算")
+    func tolerantHeadings() {
+        let loose = CheckpointTemplate.sections.enumerated().map { "**\($0.offset + 1)、\($0.element):**\n无" }.joined(separator: "\n")
+        #expect(CheckpointTemplate.hasAllSections(loose))
+        let chinese = CheckpointTemplate.sections.map { "### 一、 \($0)\n无" }.joined(separator: "\n")
+        #expect(CheckpointTemplate.hasAllSections(chinese))
+        let inline = "## 1. 用户的请求与意图\n正文提到关键概念、文件与代码、错误与修复、未完成的事、当前工作、下一步、关键背景"
+        #expect(!CheckpointTemplate.hasAllSections(inline))
+    }
+
+    @Test("摘要请求一直超长:对半再对半,直到半段为空判失败,不发空请求")
+    func overflowHalvesUntilEmpty() async throws {
+        let model = DraftModel([.failure(ContextWindowExceeded(detail: "too long"))])
+        let ledger = tenLongUsers()
+        let out = await compactor(model).compact(ledger, envelope: envelope)
+        #expect(model.requests.map(\.items.count) == [9, 5, 3, 2])
+        guard case .compactionEnd(let end) = out.entries.last?.kind else { Issue.record("没有失败警告"); return }
+        #expect(end.failure?.contains("对半到空") == true)
+    }
+
+    @Test("摘要请求超长两次后放得下:取放得下的那一半")
+    func overflowHalvesTwice() async throws {
+        let overflow = Result<String, Error>.failure(ContextWindowExceeded(detail: "too long"))
+        let model = DraftModel([overflow, overflow, .success(Self.goodDraft)])
+        let out = await compactor(model).compact(tenLongUsers(), envelope: envelope)
+        #expect(model.requests.map(\.items.count) == [9, 5, 3])
+        #expect(out.compactedForModel().count == 1 + 8)
+    }
+
+    @Test("失败退避:这次运行里账没再长够触发线的 10% 就不再调模型;长够了、或换了一次运行,再试")
+    func backoffAfterFailure() async throws {
+        let model = DraftModel([.success("")])
+        let compaction = compactor(model)
+        let failed = await compaction.compact(tenLongUsers(), envelope: envelope)
+        #expect(model.requests.count == 2)
+        let small = failed.appending(.user(Self.text(11, 100)))
+        _ = await compaction.compact(small, envelope: envelope)
+        _ = await compaction.compact(small, envelope: envelope, reason: .contextOverflow)
+        #expect(model.requests.count == 2)
+        let grown = failed.appending(.user(Self.text(11, 900)))
+        _ = await compaction.compact(grown, envelope: envelope)
+        #expect(model.requests.count == 4)
+        let nextRun = RequestEnvelope(system: envelope.system, tools: envelope.tools, runFirstSeq: small.nextSeq - 1)
+        _ = await compaction.compact(small, envelope: nextRun)
+        #expect(model.requests.count == 6)
+    }
 }

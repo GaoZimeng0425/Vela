@@ -22,6 +22,9 @@ public enum JournalEntry: Sendable, Equatable {
     /// 账上不是会话条目的一条(ADR-0024 4.8 第 6、9 条):压缩开始 / 留底 / 压缩结束 / 请求配置,带账序号。
     /// 会话条目(含替换条目)走 `item`
     case ledgerRecord(LedgerEntry)
+    /// 重新开始(ADR-0024 4.3 第 7 条):主 Agent 那一本账到此归档、另起一本;这个文件是新账的第一段,
+    /// 重启拼账沿 continuation 往前读到这里为止
+    case ledgerRestart(LedgerRestart)
     case sessionEnd(SessionEnd)
 
     var type: String {
@@ -35,6 +38,7 @@ public enum JournalEntry: Sendable, Equatable {
         case .injection: "injection"
         case .inboxNote: "inbox-note"
         case .ledgerRecord(let entry): Self.ledgerRecordType(entry.kind)
+        case .ledgerRestart: "ledger-restart"
         case .sessionEnd: "session-end"
         }
     }
@@ -53,6 +57,15 @@ public enum JournalEntry: Sendable, Equatable {
             self.frontApp = frontApp
             self.model = model
             self.input = input
+        }
+    }
+
+    public struct LedgerRestart: Sendable, Equatable, Codable {
+        /// 归档的旧账最新一段的会话 id(旧账从那里沿 continuation 往前;nil = 之前没有账)
+        public let archived: String?
+
+        public init(archived: String?) {
+            self.archived = archived
         }
     }
 
@@ -344,6 +357,7 @@ extension JournalLine: Codable {
         case "injection": entry = .injection(try .init(from: decoder))
         case "inbox-note": entry = .inboxNote(try .init(from: decoder))
         case "session-end": entry = .sessionEnd(try .init(from: decoder))
+        case "ledger-restart": entry = .ledgerRestart(try .init(from: decoder))
         case let type where JournalEntry.ledgerRecordTypes.contains(type):
             entry = .ledgerRecord(try JournalEntry.decodeLedgerRecord(type: type, from: decoder))
         case let type: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知类型 \(type)")
@@ -366,6 +380,7 @@ extension JournalLine: Codable {
         case .injection(let p): try p.encode(to: encoder)
         case .inboxNote(let p): try p.encode(to: encoder)
         case .ledgerRecord(let p): try JournalEntry.encodeLedgerRecord(p, to: encoder)
+        case .ledgerRestart(let p): try p.encode(to: encoder)
         case .sessionEnd(let p): try p.encode(to: encoder)
         }
     }

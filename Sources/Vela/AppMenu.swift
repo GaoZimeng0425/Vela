@@ -20,6 +20,7 @@ struct AppMenu: View {
             shortcutsMenu
             Divider()
             chatButton
+            startOverButton
             settingsButton
             quitButton
         }
@@ -69,6 +70,15 @@ struct AppMenu: View {
         } label: {
             let combo = ChatWindowHotkey.comboLabel.map { "  \($0)" } ?? ""
             Label("对话窗口" + combo, systemImage: "bubble.left.and.text.bubble.right")
+        }
+    }
+
+    /// 主 Agent 的长期会话跑偏了脱身用:当前这本账归档、另起一本(旧记录照常保留到期,记忆不动)。
+    private var startOverButton: some View {
+        Button {
+            env.startOverAgent()
+        } label: {
+            Label("重新开始对话", systemImage: "arrow.counterclockwise")
         }
     }
 

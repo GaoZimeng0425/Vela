@@ -8,8 +8,9 @@ import Foundation
 /// `compaction-start` → `compaction-summary`(留底)→ 检查点(user 角色,replace,显式引用留底)→ `compaction-end`。
 /// 摘要请求 = 系统提示词 + 工具定义 + 被压那段(与上一次请求同一份投影的前缀)+ 整理指令:前面逐字相同,命中前缀缓存。
 ///
-/// 失败(出错、输出为空、八段不全、不比被压的原文小)重试一次;摘要请求自身报超长时,重试只压前一半。
+/// 失败(出错、输出为空、八段不全、不比被压的原文小)重试一次;摘要请求自身报超长时对半再试,直到放得下或半段为空。
 /// 再失败就带着完整历史继续:账上只记开始与带原因的结束两条(警告),并打调试日志;任何情况下不偷偷丢历史。
+/// 失败之后退避(`backoff`):这次运行里账没再长够触发线的 10% 就不再试。
 public struct SummaryCompaction: Compacting {
     public let slimming: ToolResultSlimming
     /// 做摘要的模型(可单独配一个便宜的;组装根不配就用决策模型)
@@ -76,42 +77,69 @@ public struct SummaryCompaction: Compacting {
     }
 
     private func summarize(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+        if let wait = backoff(ledger, envelope: envelope) {
+            compactionDebugLog("摘要退避中,这次不试:\(wait)")
+            return ledger
+        }
         guard var region = region(of: ledger) else {
             compactionDebugLog("摘要:保留尾部之前没有可压的条目,带着完整历史继续")
             return ledger
         }
-        var outcome = await attempt(region, envelope: envelope)
-        if case .cancelled = outcome { return ledger }
-        if case .draft = outcome {} else {
-            if case .overflow = outcome, let half = self.region(of: ledger, limit: region.covered.count / 2) {
+        var retried = false
+        while true {
+            switch await attempt(region, envelope: envelope) {
+            case .cancelled:
+                return ledger
+            case .draft(let draft):
+                return succeeded(ledger, region: region, draft: draft, reason: reason)
+            case .overflow:
+                // 摘要请求自身超长:对半再试,直到放得下或半段为空(空就不白发,判失败);调用与结果不拆
+                guard let half = self.region(of: ledger, limit: region.covered.count / 2),
+                      half.covered.count < region.covered.count else {
+                    return failed(ledger, reason: reason, why: "摘要请求超出上下文窗口,对半到空仍放不下")
+                }
                 region = half
+            case .failed(let why):
+                if retried { return failed(ledger, reason: reason, why: why) }
+                retried = true
             }
-            outcome = await attempt(region, envelope: envelope)
-        }
-        switch outcome {
-        case .cancelled:
-            return ledger
-        case .draft(let draft):
-            var log = ledger
-            log.appendUnchecked(.compactionStart(CompactionStart(reason: reason)))
-            let tokens = region.sent.reduce(0) { $0 + slimming.estimator.tokens(of: $1) }
-            do {
-                try log.appendReplacement(.user(CheckpointTemplate.render(draft)), covering: region.covered,
-                                          summary: SummaryProvenance(tokensBefore: tokens, model: modelName, draft: draft))
-                log.appendUnchecked(.compactionEnd(CompactionEnd()))
-                compactionDebugLog("摘要:盖住 \(region.covered.count) 条(约 \(tokens) token)")
-                return log
-            } catch {
-                return failed(ledger, reason: reason, why: "检查点入账被拒:\(error)")
-            }
-        case .failed(let why):
-            return failed(ledger, reason: reason, why: why)
-        case .overflow:
-            return failed(ledger, reason: reason, why: "摘要请求超出上下文窗口")
         }
     }
 
-    /// 两次都失败:账上只记开始与带原因的结束(警告),带着完整历史继续。
+    /// 上次摘要失败后到账再增长多少(占触发线的比例)才再试。
+    public static let retryGrowthRatio = 0.1
+
+    /// 摘要失败退避(反复白调模型、也反复记警告):最近一次压缩是失败的,且它在这次运行之内、
+    /// 之后入账的条目不到触发线的 10%,就不再试——同一步里例行检查已失败、紧接着的超长强制压缩也不再试。
+    /// 返回不试的原因;该试返回 nil。
+    func backoff(_ ledger: Conversation, envelope: RequestEnvelope) -> String? {
+        guard let failure = ledger.latestCompactionEnd, failure.end.failure != nil else { return nil }
+        if let runFirstSeq = envelope.runFirstSeq, failure.seq < runFirstSeq { return nil }
+        let estimator = slimming.estimator
+        let growth = ledger.entries.reduce(0) { total, entry in
+            guard entry.seq > failure.seq, let item = entry.item else { return total }
+            return total + estimator.tokens(of: item)
+        }
+        let needed = Int(Double(slimming.budget.triggerTokens) * Self.retryGrowthRatio)
+        return growth >= needed ? nil : "上次失败(#\(failure.seq))之后只增长约 \(growth) token,不到 \(needed)"
+    }
+
+    private func succeeded(_ ledger: Conversation, region: Region, draft: String, reason: CompactionReason) -> Conversation {
+        var log = ledger
+        log.appendUnchecked(.compactionStart(CompactionStart(reason: reason)))
+        let tokens = region.sent.reduce(0) { $0 + slimming.estimator.tokens(of: $1) }
+        do {
+            try log.appendReplacement(.user(CheckpointTemplate.render(draft)), covering: region.covered,
+                                      summary: SummaryProvenance(tokensBefore: tokens, model: modelName, draft: draft))
+            log.appendUnchecked(.compactionEnd(CompactionEnd()))
+            compactionDebugLog("摘要:盖住 \(region.covered.count) 条(约 \(tokens) token)")
+            return log
+        } catch {
+            return failed(ledger, reason: reason, why: "检查点入账被拒:\(error)")
+        }
+    }
+
+    /// 失败(重试过一次,或超长对半到空):账上只记开始与带原因的结束(警告),带着完整历史继续。
     private func failed(_ ledger: Conversation, reason: CompactionReason, why: String) -> Conversation {
         compactionDebugLog("摘要失败(已重试一次),带着完整历史继续:\(why)")
         var log = ledger

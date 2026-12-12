@@ -311,6 +311,18 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
+    /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条):主 Agent 的账归档、另起一本。有会话在进行时不做,提示先停止。
+    func startOverAgent() {
+        Task { @MainActor in
+            guard !coordinator.isActive, await agent.startOver() else {
+                status.show(.error("正在进行中:先按 Esc 停下来,再重新开始"))
+                return
+            }
+            status.show(.speaking(text: "已重新开始:之前的对话已归档"))
+            status.show(.idle)
+        }
+    }
+
     /// 让 Vela 离开前台、把前台交还最近一个非 Vela 应用;返回前台是否已不是 Vela(上限 500ms)。
     private func returnFocusToForeignApp() async -> Bool {
         let ownPID = ProcessInfo.processInfo.processIdentifier

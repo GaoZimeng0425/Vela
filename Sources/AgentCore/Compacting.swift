@@ -8,11 +8,14 @@ public struct RequestEnvelope: Sendable, Equatable {
     public let tools: [ToolSpec]
     /// 这一步要带的状态块 <vela:ctx>(nil = 无),见 `ModelRequest.runtimeContext`
     public let runtimeContext: String?
+    /// 这次运行在账上的第一条序号(摘要失败退避用:上次失败早于它,这次运行就可以再试;nil = 不知道)
+    public let runFirstSeq: Int?
 
-    public init(system: String, tools: [ToolSpec] = [], runtimeContext: String? = nil) {
+    public init(system: String, tools: [ToolSpec] = [], runtimeContext: String? = nil, runFirstSeq: Int? = nil) {
         self.system = system
         self.tools = tools
         self.runtimeContext = runtimeContext
+        self.runFirstSeq = runFirstSeq
     }
 }
 

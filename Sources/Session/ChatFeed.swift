@@ -135,6 +135,14 @@ public final class ChatFeed: ObservableObject {
         }
     }
 
+    /// 重新开始(ADR-0024 4.3 第 7 条):旧账归档,列表清空,只留一行提示。
+    public func startOver() {
+        messages = []
+        inputMessageIDs = [:]
+        draftIndex = nil
+        add(.notice("已重新开始:之前的对话已归档"))
+    }
+
     /// 外部提示行(如文字消息没发出去)。
     public func addNotice(_ text: String) {
         add(.notice(text))

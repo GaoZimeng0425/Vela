@@ -31,9 +31,9 @@ public final class AgentFlow: SessionMode {
     let approvalAndTaskStateResetWindow: TimeInterval
     let now: @Sendable () -> TimeInterval
     /// 会话记录(ADR-0020;nil = 不记,单测默认)
-    private let journal: SessionJournal?
+    let journal: SessionJournal?
     /// 决策模型名(记进会话记录)
-    private let modelName: String?
+    let modelName: String?
     /// 会话结束时解除指点钉住的元素(ADR-0019;组装层接 AXSnapshotter.releasePointing)
     private let releasePointing: @Sendable () -> Void
     /// 对话窗口的消息列表(ADR-0021;nil = 没有窗口,单测默认)
@@ -45,12 +45,16 @@ public final class AgentFlow: SessionMode {
     /// 上次有日志的会话 id(延续时记进 continuation)
     var lastSessionID: String?
     /// 最近一次会话的完整日志(工单 13;收口/步尽=outcome.conversation,中止=LoopAborted.conversation)。
-    public private(set) var lastLog: Conversation?
+    public internal(set) var lastLog: Conversation?
+    /// 账上从最近一次压缩成功起连着失败了几次(达到阈值提示用户,`noteCompactionEnd`)
+    var summaryFailures = 0
     /// 账上已有、会话记录里还没有的条目(重启时给没有结果的工具调用补的「已取消」);下一次运行开头补记
     var unjournaledEntries: [LedgerEntry] = []
 
     /// 在跑的这次运行的收件口(ADR-0024 4.4;nil = 没有在跑的运行,来的话开新运行)
     private var inbox: AgentInbox?
+    /// 有运行在跑
+    public var isRunning: Bool { inbox != nil }
     /// 在跑的这次运行的记录端(收件旁注写到这里)
     private var activeRecorder: AgentRecorder?
 
@@ -114,6 +118,7 @@ public final class AgentFlow: SessionMode {
             lastEndedAt = seed.endedAt
             lastSessionID = seed.sessionId
             approvalMemory.replaceAll(seed.grantedRuleIDs)
+            summaryFailures = Self.trailingSummaryFailures(seed.conversation)
             feed?.seed(seed.conversation, unread: seed.unreadInputs)  // 对话窗口显示整本账的原样投影(ADR-0021);没读到的标「未处理」
             if case let issues = seed.conversation.foldIssues, !issues.isEmpty {
                 Self.dbg("账面警告(重启重建):" + issues.map(\.description).joined(separator: ";"))
@@ -415,7 +420,9 @@ public final class AgentFlow: SessionMode {
             status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
         case .toolFinished(let call, let result):
             Self.dbg("执行 \(call.name): \(result)")
-        case .appended, .inputRead, .compactionAppended, .requestAppended:
+        case .compactionAppended(let entry):
+            if case .compactionEnd(let end) = entry.kind { noteCompactionEnd(end) }
+        case .appended, .inputRead, .requestAppended:
             break
         }
     }

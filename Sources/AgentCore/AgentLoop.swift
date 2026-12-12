@@ -188,7 +188,8 @@ public struct AgentLoop: Sendable {
             // 状态块每步现画一次(永远新鲜、永远一份),记账与发请求用同一份;经 runtimeContext 沉到请求尾部——
             // 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容绝不进 system
             let ctx = await context?.render() ?? ""
-            let envelope = RequestEnvelope(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx)
+            let envelope = RequestEnvelope(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx,
+                                           runFirstSeq: runFirstSeq)
             _ = await compact(.stepBoundary, envelope)
             try checkCancellation()
             await readSteer()

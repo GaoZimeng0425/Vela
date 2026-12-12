@@ -50,10 +50,12 @@ extension SessionJournal {
             index += group.count
             let candidates = group.compactMap { id -> (lines: [JournalLine], parsed: ParsedSession)? in
                 guard let lines = try? Self.readLines(fileURL(for: id)), let parsed = Self.parse(lines, id: id),
-                      parsed.kind == .agent, parsed.hasLedger else { return nil }
+                      parsed.kind == .agent, parsed.hasLedger || parsed.restartsLedger else { return nil }
                 return (lines, parsed)
             }
-            guard let newest = candidates.max(by: {
+            // 被同组别的文件接上(continuation)或归档(重新开始)的那个更旧,先排除;剩下的取账序号最大的
+            let superseded = Set(candidates.flatMap { [$0.parsed.continues, $0.parsed.archived].compactMap { $0 } })
+            guard let newest = candidates.filter({ !superseded.contains($0.parsed.id) }).max(by: {
                 ($0.parsed.ledger.last?.seq ?? 0, $0.parsed.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.parsed.id)
             }) else { continue }
             return (newest.lines, agentChain(endingWith: newest.parsed, maxFiles: maxFiles))
@@ -66,7 +68,7 @@ extension SessionJournal {
         var chain = [newest]
         var visited = Set<String>()
         var previous = newest.continues
-        while let from = previous, chain.count < maxFiles, visited.insert(from).inserted,
+        while !chain[chain.count - 1].restartsLedger, let from = previous, chain.count < maxFiles, visited.insert(from).inserted,
               let earlier = (try? Self.readLines(fileURL(for: from))).flatMap({ Self.parse($0, id: from) }) {
             chain.append(earlier)
             previous = earlier.continues
@@ -127,6 +129,10 @@ extension SessionJournal {
     struct ParsedSession {
         var id = ""
         var kind: SessionKind?
+        /// 重新开始另起的新账第一段(拼账读到这里为止)
+        var restartsLedger = false
+        /// 重新开始时归档的旧账最新一段
+        var archived: String?
         var continues: String?
         /// 旧格式的条目(没有账序号)
         var legacyItems: [ConversationItem] = []
@@ -165,6 +171,9 @@ extension SessionJournal {
                 }
                 if let id = record.inboxId { parsed.readInputIDs.insert(id) }
             case .ledgerRecord(let entry): parsed.ledger.append(entry)
+            case .ledgerRestart(let restart):
+                parsed.restartsLedger = true
+                parsed.archived = restart.archived
             case .inboxNote(let note): parsed.notes.append(note)
             case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)
             default: break
