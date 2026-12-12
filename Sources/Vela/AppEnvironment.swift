@@ -207,7 +207,7 @@ final class AppEnvironment: ObservableObject {
         let routeLoader = RouteTableLoader(defaultTable: .empty, userTableURL: VelaHome.url("routes.json"))
         self.routeLoader = routeLoader
         let initialRoutes = routeLoader.reload()
-        initialRoutes.problems.forEach(reportEventProblem)
+        notice.reportLoad(initialRoutes.problems)
         do {
             let eventStore = try EventStore(url: VelaHome.url("events.sqlite"))
             self.eventHub = EventHub(store: eventStore, routes: initialRoutes.table, onProblem: reportEventProblem)
@@ -218,7 +218,7 @@ final class AppEnvironment: ObservableObject {
         }
         let hubForRoutes = eventHub
         routeLoader.startWatching { [weak routeLoader] load in
-            load.problems.forEach(reportEventProblem)
+            notice.reportLoad(load.problems)
             AgentFlow.dbg("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
             // 装的是加载器此刻的当前表,不是这次回调带来的那份:几次重载的 Task 乱序执行时,旧表也不会后装覆盖新表
             guard let routeLoader else { return }

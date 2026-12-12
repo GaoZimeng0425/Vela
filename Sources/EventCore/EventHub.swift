@@ -18,7 +18,8 @@ public actor EventHub {
         let task: Task<Void, Never>
     }
 
-    /// 日志库;打不开时为 nil,此时一切事件拒收(没落盘就不投递)
+    /// 日志库。nil 表示日志库不可用(打不开,由 init(unavailable:) 构造):此时一切事件拒收、
+    /// 节点接不上(没落盘就不投递),原因见 unavailableReason。
     public let store: EventStore?
     /// 日志库打不开的原因(store 为 nil 时有值)
     public let unavailableReason: String?
@@ -181,6 +182,8 @@ struct NodeRunner: Sendable {
             }
             guard let last = batch.last else { return }
             for item in batch {
+                // 逐条交付前查取消:重连时旧循环交完手上那条就停,不再接着交同批后面的
+                guard !Task.isCancelled else { return }
                 guard await deliver(item.delivery, item.event) else { return }
             }
             next = last.delivery.seq + 1

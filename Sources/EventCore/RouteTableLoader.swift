@@ -158,8 +158,14 @@ final class DirectoryWatcher: @unchecked Sendable {
     }
 
     func start() {
+        guard !lock.withLock({ stopped }) else { return }
         let directory = makeSource(path: file.deletingLastPathComponent().path, events: [.write, .rename, .delete])
-        lock.withLock { directorySource = directory }
+        let rejected = lock.withLock { () -> DispatchSourceFileSystemObject? in
+            guard !stopped else { return directory }  // start 途中被停:新建的也不要
+            directorySource = directory
+            return nil
+        }
+        rejected?.cancel()
         attachFileSource()
     }
 
@@ -208,6 +214,8 @@ final class DirectoryWatcher: @unchecked Sendable {
             }
             guard live else { return }
             self.attachFileSource()
+            // 挂文件监视期间可能被停:回调前再确认一次,停止后不再回调
+            guard !self.lock.withLock({ self.stopped }) else { return }
             self.onChange()
         }
     }

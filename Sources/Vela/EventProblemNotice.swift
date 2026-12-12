@@ -3,7 +3,8 @@ import EventCore
 import Session
 
 /// 事件地基的问题怎么告诉用户:一律记日志;只有路由表加载的错误与日志库读写错误弹浮窗,
-/// 警告只记日志。同类问题(严重度 + 首句)30 秒内只弹一次,下次弹时带上这期间压下的条数。
+/// 警告只记日志。同类问题(严重度 + 首句,数字串归一)30 秒内只弹一次,下次弹时带上这期间压下的条数。
+/// 一次路由表加载产生多条错误时合并成一条摘要弹出,全文照记日志。
 final class EventProblemNotice: @unchecked Sendable {
     static let window: TimeInterval = 30
 
@@ -20,8 +21,25 @@ final class EventProblemNotice: @unchecked Sendable {
 
     func report(_ problem: EventCoreProblem) {
         AgentFlow.dbg("EventCore \(problem.area.rawValue) \(problem)")
-        guard problem.severity == .error, problem.area == .routeTable || problem.area == .storage else { return }
-        let key = "\(problem.severity.rawValue)|\(Self.firstSentence(problem.message))"
+        guard Self.shouldShow(problem) else { return }
+        notify(problem)
+    }
+
+    /// 一次路由表加载 / 重载的全部问题:逐条记日志,要弹的错误合并成一条摘要
+    func reportLoad(_ problems: [EventCoreProblem]) {
+        problems.forEach { AgentFlow.dbg("EventCore \($0.area.rawValue) \($0)") }
+        let shown = problems.filter(Self.shouldShow)
+        guard let first = shown.first else { return }
+        notify(shown.count == 1 ? first
+               : .error("路由表有 \(shown.count) 处错误:\(first.message)(其余见日志)", area: first.area))
+    }
+
+    private static func shouldShow(_ problem: EventCoreProblem) -> Bool {
+        problem.severity == .error && (problem.area == .routeTable || problem.area == .storage)
+    }
+
+    private func notify(_ problem: EventCoreProblem) {
+        let key = "\(problem.severity.rawValue)|\(Self.throttleKey(problem.message))"
         let text: String? = lock.withLock {
             let time = now()
             if let last = lastShown[key], time.timeIntervalSince(last) < Self.window {
@@ -35,8 +53,10 @@ final class EventProblemNotice: @unchecked Sendable {
         if let text { show(text) }
     }
 
-    /// 首句:到第一个「,」「:」「(」「。」为止(后面通常是 id、序号这类每条都不同的细节)
-    static func firstSentence(_ message: String) -> Substring {
-        message.prefix { !",:(。".contains($0) }
+    /// 节流键:首句(到第一个「,」「:」「(」「。」为止,后面通常是 id、序号这类细节),
+    /// 其中的数字串归一成 #,带不同序号的同一类问题算同一类
+    static func throttleKey(_ message: String) -> String {
+        String(message.prefix { !",:(。".contains($0) })
+            .replacing(/[0-9]+/, with: "#")
     }
 }

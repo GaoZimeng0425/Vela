@@ -314,6 +314,24 @@ struct EventHubTests {
         #expect(try store.events(ofType: "input.*").events.isEmpty)
     }
 
+    @Test("同 id 重连:旧循环交完手上那条就停,同批后面的由新节点处理")
+    func reconnectStopsOldBatch() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: table([Route(from: "test.tick", to: "n")]))
+        for id in ["e1", "e2", "e3"] { await hub.receive(sourceEvent(id), from: "timer") }  // 同一批
+        let gate = Gate()
+        let first = RecordingNode("n") { _, _ in await gate.waitIgnoringCancellation() }
+        await hub.connect(first)
+        #expect(await eventually { first.handled.count == 1 })
+
+        let second = RecordingNode("n")
+        await hub.connect(second)  // 旧的卡在 e1 上,不理会取消
+        await gate.open()
+        #expect(await eventually { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
+        #expect(first.handled.map(\.seq) == [1])
+        #expect(second.handled.map(\.seq) == [2, 3])
+    }
+
     @Test("同 id 重连:新循环等旧的那条交完才开始,并发处理数始终 ≤ 1,同一事件不交两次")
     func reconnectWaitsForPrevious() async throws {
         let store = EventStore.inMemory()
