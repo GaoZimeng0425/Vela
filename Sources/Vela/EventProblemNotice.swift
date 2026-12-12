@@ -20,20 +20,20 @@ final class EventProblemNotice: @unchecked Sendable {
     }
 
     func report(_ problem: EventCoreProblem) {
-        AgentFlow.dbg("EventCore \(problem.area.rawValue) \(problem)")
+        DebugLog.write("EventCore \(problem.area.rawValue) \(problem)")
         guard Self.shouldShow(problem) else { return }
         notify(problem)
     }
 
     /// 不论哪一块的问题都弹(照样记日志、照样节流):给组装根自己汇总过的提示用,如启动时看板重放的跳过汇总
     func announce(_ problem: EventCoreProblem) {
-        AgentFlow.dbg("EventCore \(problem.area.rawValue) \(problem)")
+        DebugLog.write("EventCore \(problem.area.rawValue) \(problem)")
         notify(problem)
     }
 
     /// 一次路由表加载 / 重载的全部问题:逐条记日志,要弹的错误合并成一条摘要
     func reportLoad(_ problems: [EventCoreProblem]) {
-        problems.forEach { AgentFlow.dbg("EventCore \($0.area.rawValue) \($0)") }
+        problems.forEach { DebugLog.write("EventCore \($0.area.rawValue) \($0)") }
         let shown = problems.filter(Self.shouldShow)
         guard let first = shown.first else { return }
         notify(shown.count == 1 ? first

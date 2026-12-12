@@ -8,7 +8,7 @@ import AgentCore
 public struct RestoredLedger: Sendable, Equatable {
     /// 最新一段的会话 id(下一次运行的记录文件接在它之后)
     public let sessionId: String
-    /// 内存里的账:按账序号拼回,只留模型视图要用的那段(`AgentFlow.memoryLedger`:丢掉视图下界之前的前缀、剥离截图)。
+    /// 内存里的账:按账序号拼回,只留模型视图要用的那段(`MainAgentRunner.memoryLedger`:丢掉视图下界之前的前缀、剥离截图)。
     /// 更早的条目仍在会话记录里,按需读(`readWholeLedger`)
     public let conversation: Conversation
     public let endedAt: TimeInterval
@@ -35,7 +35,7 @@ extension SessionJournal {
         let ended = newest.end?.timestamp ?? load.newestLines.last?.timestamp ?? now()
         return RestoredLedger(
             sessionId: newest.id,
-            conversation: AgentFlow.memoryLedger(rebuilt.conversation),
+            conversation: MainAgentRunner.memoryLedger(rebuilt.conversation),
             endedAt: ended.timeIntervalSince1970,
             grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
             unreadInputs: Self.unreadInputs(of: chain),
@@ -59,7 +59,7 @@ extension SessionJournal {
         let recorded = chain[firstNew...].flatMap(\.ledger)
         let firstSeq = recorded.first?.seq ?? (legacy.count + 1)
         if firstSeq - legacy.count < 1 {
-            AgentFlow.dbg("旧格式记录 \(legacy.count) 条接不到账序号 #\(firstSeq) 之前,只留最近 \(firstSeq - 1) 条")
+            DebugLog.write("旧格式记录 \(legacy.count) 条接不到账序号 #\(firstSeq) 之前,只留最近 \(firstSeq - 1) 条")
             legacy = Array(legacy.suffix(max(0, firstSeq - 1)))
             // 截掉之后不以工具结果开头(它的调用被截掉了,孤立的结果模型接口会拒收)
             while case .toolResult = legacy.first { legacy.removeFirst() }
@@ -77,7 +77,7 @@ extension SessionJournal {
         for index in chain[firstNew...].indices {
             for entry in chain[index].ledger {
                 if let last = entries.last, entry.seq <= last.seq {
-                    AgentFlow.dbg("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
+                    DebugLog.write("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
                     continue
                 }
                 entries.append(entry)
@@ -194,14 +194,14 @@ extension SessionJournal {
             if onlyResultsAfter {
                 fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
             } else {
-                AgentFlow.dbg("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
+                DebugLog.write("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
                               + "不补结果,改由替换把它们从模型视图里拿掉")
                 let kept = message.calls.filter { answered.contains($0.id) }
                 let text = message.text.isEmpty ? "〔这里的工具调用因会话中途退出而作废〕" : message.text
                 do {
                     try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: kept)), covering: [slot.seq])
                 } catch {
-                    AgentFlow.dbg("账面警告:作废调用的替换入账被拒:\(error)")
+                    DebugLog.write("账面警告:作废调用的替换入账被拒:\(error)")
                 }
             }
         }

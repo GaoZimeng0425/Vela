@@ -67,7 +67,7 @@ public struct SessionJournal: Sendable {
             do {
                 try fm.removeItem(at: url)
             } catch {
-                AgentFlow.dbg("会话记录清理失败 \(url.lastPathComponent): \(error.localizedDescription)")
+                DebugLog.write("会话记录清理失败 \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
         // 先处理附件目录(年龄要看同名记录文件,记录文件得还在),再处理记录文件

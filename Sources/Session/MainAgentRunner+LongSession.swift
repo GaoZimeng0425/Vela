@@ -5,13 +5,57 @@ import AgentCore
 // 主 Agent 没有执行类工具,不再有放行记忆与状态块任务态,也就没有「隔 30 分钟清」的过渡(第 7 节)。
 
 extension MainAgentRunner {
+    /// 摘要连续失败几次提示用户一次(消息列表里一行系统提示;成功一次就重新数)。
+    public static let summaryFailureNoticeThreshold = 3
+
+    /// 「重新开始」的结果。
+    public enum StartOverOutcome: Sendable, Equatable {
+        /// 已归档旧账、另起一本
+        case done
+        /// 有运行在跑,没做(先停止再重新开始)
+        case busy
+        /// 新账的第一段没写进会话记录:什么都没清(否则重启又读回旧账,界面与账对不上)
+        case notSaved
+    }
+
+    /// 账上从最近一次压缩成功(或开头)起,连着失败了几次。
+    static func trailingSummaryFailures(_ ledger: Conversation) -> Int {
+        var count = 0
+        for entry in ledger.entries.reversed() {
+            guard case .compactionEnd(let end) = entry.kind else { continue }
+            if end.failure == nil { break }
+            count += 1
+        }
+        return count
+    }
+
+    /// 内存里的账只留模型视图要用的那段(ADR-0024 4.8):丢掉视图下界之前的前缀(丢掉后折叠出的视图逐条相同),
+    /// 并剥离截图字节。更早的条目仍在会话记录里,按需读。重启拼账与每轮收尾都过这一道。
+    nonisolated static func memoryLedger(_ ledger: Conversation) -> Conversation {
+        guard let floor = ledger.viewFloorSeq else { return ledger.strippingImages() }
+        return ledger.droppingEntries(before: floor).strippingImages()
+    }
+
+    /// 一场里几轮结局的轻重(session-end 记最重的那一轮;同样重取后来的)。
+    static func severity(_ outcome: JournalEntry.SessionEnd.Outcome) -> Int {
+        switch outcome {
+        case .empty: 0
+        case .rewritten: 1
+        case .done: 2
+        case .stepLimit: 3
+        case .denied: 4
+        case .failed: 5
+        case .interrupted: 6
+        }
+    }
+
     /// 拼回的账装进来。最近一次运行里没读到的输入:人说的标「未处理」、不自动跑;
     /// 任务结果、Webhook、定时是既成的事实,照常开一轮转述(4.4 第 9 条)。
     func apply(_ seed: RestoredLedger) {
         lastLog = seed.conversation
         unjournaledEntries = seed.unjournaledEntries
         lastSessionID = seed.sessionId
-        summaryFailures = AgentFlow.trailingSummaryFailures(seed.conversation)
+        summaryFailures = Self.trailingSummaryFailures(seed.conversation)
         let unread = seed.unreadInputs
         feed?.seed(seed.conversation, unread: unread.filter { $0.source.isPerson })
         for note in unread where !note.source.isPerson {
@@ -49,14 +93,15 @@ extension MainAgentRunner {
             return
         }
         summaryFailures += 1
-        if summaryFailures == AgentFlow.summaryFailureNoticeThreshold {
+        DebugLog.write("摘要失败(连续第 \(summaryFailures) 次):\(end.failure ?? "")")
+        if summaryFailures == Self.summaryFailureNoticeThreshold {
             feed?.addNotice("对话太长,已连续 \(summaryFailures) 次没能整理成检查点;上下文快满时请求可能失败。"
                             + "可以在菜单栏选「重新开始对话」另起一本(旧的归档,照常保留 30 天)")
         }
     }
 
     /// 重新开始(4.3 第 7 条):把当前这本账归档、另起一本;有运行在跑不做。
-    public func startOver() async -> AgentFlow.StartOverOutcome {
+    public func startOver() async -> StartOverOutcome {
         await awaitRestore()
         guard !isRunning else { return .busy }
         let archived = lastSessionID

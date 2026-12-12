@@ -16,8 +16,8 @@ final class MainAgentTools: ToolExecuting {
     private let kinds: [(id: String, summary: String)]
     private let board: TaskLedger
     private weak var port: MainAgentPort?
-    /// 在主 Agent 的账上按字面找(翻记录用;只查内存里那段,更早的在会话记录里)
-    private let ledgerSearch: @MainActor (String) -> [String]
+    /// 在主 Agent 的账上按字面找(翻记录用;只查内存里那段,更早的在会话记录里)。主 Agent 建好后由组装根接上
+    var ledgerSearch: @MainActor (String) -> [String]
     private let makeTaskID: @MainActor () -> String
     /// 本进程派出的任务的类型:看板要等 hub 投递才建卡,刚派出就捎话或停止时看板上可能还没有
     private var dispatchedKinds: [String: String] = [:]

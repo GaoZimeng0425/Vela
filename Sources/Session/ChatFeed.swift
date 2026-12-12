@@ -3,7 +3,7 @@ import Foundation
 import AgentCore
 
 /// 对话窗口的消息列表(ADR-0021):Agent 会话的完整视图,语音与文字发起的都在这里。
-/// 纯数据,会话层产出、组装层渲染;`AgentFlow` 往里推事件,不认识界面。
+/// 纯数据,会话层产出、组装层渲染;`MainAgentRunner` 往里推事件,不认识界面。
 /// 用 ObservableObject 而非 @Observable:AgentCore 的 `Observation` 类型会遮住同名系统模块。
 @MainActor
 public final class ChatFeed: ObservableObject {

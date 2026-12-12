@@ -59,11 +59,17 @@ final class AppEnvironment: ObservableObject {
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
     let snapshotter: AXSnapshotter
-    let agent: AgentFlow
+    /// 主 Agent(ADR-0024 4.3):全机一份长期会话,只派活、转述
+    let main: MainAgentRunner
+    /// 两类 Agent 的组装:干活 Agent 池、放行中心、入口、看板到消息列表的转交
+    let agents: AgentAssembly
+    /// 按住 Agent 热键:只管收音识别,说出的话作为事件进主 Agent
+    let capture: UtteranceCapture
     /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
     let chatFeed: ChatFeed
     /// 对话窗口(菜单栏项与全局热键开关)
-    lazy var chatWindow: ChatWindowController = ChatWindowController(feed: chatFeed, voice: chatVoice) { [weak self] text in self?.sendTyped(text) }
+    lazy var chatWindow: ChatWindowController = ChatWindowController(
+        feed: chatFeed, voice: chatVoice, taskActions: agents.taskActions) { [weak self] text in self?.sendTyped(text) }
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
@@ -148,7 +154,7 @@ final class AppEnvironment: ObservableObject {
             visionModel = nil
         }
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
-        // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——与 AgentFlow、工具注册表共用同一份
+        // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
         // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
@@ -161,7 +167,7 @@ final class AppEnvironment: ObservableObject {
         // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
         // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        // 启动时在后台读一遍主 Agent 的链:拼账交给 AgentFlow(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
+        // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
         // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
         let restoring = Task.detached { () -> RestoredLedger? in
             journal.excludeFromBackup()
@@ -181,46 +187,6 @@ final class AppEnvironment: ObservableObject {
             transcriber: transcriber, injector: injector, status: presenter,
             sound: sound, stats: stats, journal: journal
         )
-        let chatFeed = ChatFeed()
-        self.chatFeed = chatFeed
-        self.agent = AgentFlow(
-            transcriber: transcriber, model: brainModel, tools: toolRegistry,
-            sensors: ScreenSensor(snapshot: { await snapshotter.capture() }),  // 文本优先:观察不带图
-            status: presenter, sound: sound,
-            tts: AVSpeechSynthesizerAdapter(),
-            gate: RuleTableGateKeeper(),
-            frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
-            selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
-            journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
-            modelName: ModelPreferences.brainModel,
-            releasePointing: { snapshotter.releasePointing() },  // 会话结束解除指点钉住(ADR-0019)
-            feed: chatFeed,
-            context: contextState,
-            frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 状态块前台轨迹采样
-            // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
-            // (摘要模型先用决策模型;单独配便宜模型时换掉 model/modelName 即可)
-            compactor: SummaryCompaction(
-                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
-                model: brainModel, modelName: ModelPreferences.brainModel),
-            restoring: restoring
-        )
-        let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
-        self.coordinator = coordinator
-        // 拼账一好就装进来:对话窗口回填消息、放行记忆同时恢复(不等第一次运行;运行开头等的是同一个任务)
-        Task { @MainActor [agent] in await agent.awaitRestore() }
-        // 会话进行中按 Esc = 打断(只在会话期占用 Esc,结束即释放)
-        SessionEscape.install {
-            let countAtInterrupt = coordinator.sessionCount
-            coordinator.interrupt()
-            // 兜底:2s 内同一场还没收尾(某步不响应取消)就先释放 Esc,不让它在全系统失灵
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                if coordinator.isStuck(since: countAtInterrupt) { SessionEscape.setActive(false) }
-            }
-        }
-        // 只在「空闲 → 忙」时占用 Esc:旧会话卡住时新按的会话排在它后面开不了,
-        // 不再重报忙——否则会把看门狗刚释放的 Esc 又占给一条卡死的链
-        coordinator.onActivityChanged = { SessionEscape.setActive($0) }
         // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。内建默认表见 BuiltinRoutes;加载时按任务协议的规则校验(TaskRouteRules)。
         // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
@@ -257,9 +223,60 @@ final class AppEnvironment: ObservableObject {
             defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
             return outcome
         }
+        // 两类 Agent(ADR-0024 第 6 节第 6 步):主 Agent 只派活、转述;干活 Agent 一次性、执行类工具只在它们手里。
+        // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
+        let chatFeed = ChatFeed()
+        self.chatFeed = chatFeed
+        let approvals = TaskCardApprover(status: presenter)  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
+        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })  // 文本优先:观察不带图
+        let workers = AgentProfile.builtinWorkers.map { profile in
+            WorkerAgentRunner(
+                profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
+                gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
+                frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
+                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },
+                context: contextState,
+                // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
+                compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
+        }
+        let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard)
+        let main = MainAgentRunner(
+            model: brainModel, tools: mainTools, status: presenter, sound: sound, tts: AVSpeechSynthesizerAdapter(),
+            journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
+            modelName: ModelPreferences.brainModel, feed: chatFeed,
+            context: InFlightTasksContext(board: taskBoard),  // 请求尾部现画在途任务(4.3 第 6 条)
+            // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
+            compactor: SummaryCompaction(
+                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
+                model: brainModel, modelName: ModelPreferences.brainModel),
+            restoring: restoring)
+        self.main = main
+        let agents = AgentAssembly(.init(
+            hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
+            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() }))
+        self.agents = agents
+        let capture = UtteranceCapture(
+            transcriber: transcriber, status: presenter, sound: sound, journal: journal,
+            selectedText: { snapshotter.focusedSelectedText() },  // 选区随这句话带走,改写类的活要用
+            onUtterance: { [agents] captured in agents.utterance(captured) })
+        self.capture = capture
+        let coordinator = SessionCoordinator(dictation: dictationMode, agent: capture)
+        self.coordinator = coordinator
+        Task { @MainActor [agents, taskBoardStartup] in await agents.start(after: taskBoardStartup) }
+        // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
+        SessionEscape.install { [weak coordinator, weak main] in
+            guard let coordinator, let main else { return }
+            Self.interrupt(coordinator: coordinator, main: main)
+        }
+        // 只在「空闲 → 忙」时占用 Esc:会话协调器或主 Agent 有一个在忙就占着
+        coordinator.onActivityChanged = { [weak main] busy in SessionEscape.setActive(busy || main?.isRunning == true) }
+        main.onRunningChanged = { [weak coordinator, weak agents] running in
+            SessionEscape.setActive(running || coordinator?.isActive == true)
+            if !running { agents?.settlePointing() }
+        }
         routeLoader.startWatching { [weak routeLoader] load in
             notice.reportLoad(load.problems)
-            AgentFlow.dbg("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
+            DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
             // 装的是加载器此刻的当前表,不是这次回调带来的那份:几次重载的 Task 乱序执行时,旧表也不会后装覆盖新表
             guard let routeLoader else { return }
             Task { await hubForRoutes.install(routeLoader.current) }
@@ -273,7 +290,7 @@ final class AppEnvironment: ObservableObject {
                     summary: "事件管道演示", body: .object(["hello": .string("event-foundation")])
                 )
                 await hub.receive(event, from: "demo")
-                AgentFlow.dbg("VELA_EVENT_DEMO tick 已投递(无人接,仅记录):\(event.id)")
+                DebugLog.write("VELA_EVENT_DEMO tick 已投递(无人接,仅记录):\(event.id)")
             }
         }
         coordinator.onMissedUtterance = { [presenter, sound] in
@@ -316,29 +333,38 @@ final class AppEnvironment: ObservableObject {
             if !(await returnFocusToForeignApp()) {
                 chatFeed.addNotice("没能切回原来的应用:「\(shown)」照常发出,前台仍是对话窗口")
             }
-            coordinator.runTyped(steer: { [agent] in agent.steer(typed: text) }, { [agent] in await agent.run(typed: text) },
-                                 onSkipped: { [chatFeed, chatWindow] in
-                chatFeed.addNotice("「\(shown)」没发出去:被打断或被新的会话抢先")
-                chatWindow.restoreDraft(text)
-            })
+            agents.entries.typed(text)  // 打字入口:一条 input.typed 事件,主 Agent 在跑就插队,否则开一轮
         }
     }
 
-    /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条):主 Agent 的账归档、另起一本。有会话在进行时不做,提示先停止。
-    /// 经会话协调器排成一场会话:与运行串行,做的过程中打的字排在它之后、接的是新账。
+    /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务
+    func interruptAll() {
+        Self.interrupt(coordinator: coordinator, main: main)
+    }
+
+    private static func interrupt(coordinator: SessionCoordinator, main: MainAgentRunner) {
+        let countAtInterrupt = coordinator.sessionCount
+        coordinator.interrupt()
+        main.stop()
+        // 兜底:2s 内同一场还没收尾(某步不响应取消)就先释放 Esc,不让它在全系统失灵
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            if coordinator.isStuck(since: countAtInterrupt) { SessionEscape.setActive(false) }
+        }
+    }
+
+    /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条):主 Agent 的账归档、另起一本。主 Agent 在跑时不做,提示先停止。
     func startOverAgent() {
-        let busy = "正在进行中:先按 Esc 停下来,再重新开始"
-        let started = coordinator.runWhenIdle { [agent, status] in
-            switch await agent.startOver() {
+        Task { @MainActor [main, status] in
+            switch await main.startOver() {
             case .done:
                 break  // 消息列表里已有「已重新开始」的提示,浮窗不再闪一下
             case .busy:
-                status.show(.error(busy))
+                status.show(.error("正在进行中:先按 Esc 停下来,再重新开始"))
             case .notSaved:
                 status.show(.error("没能写入会话记录,没有重新开始"))
             }
         }
-        if !started { status.show(.error(busy)) }
     }
 
     /// 让 Vela 离开前台、把前台交还最近一个非 Vela 应用;返回前台是否已不是 Vela(上限 500ms)。

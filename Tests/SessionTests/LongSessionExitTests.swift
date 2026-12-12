@@ -8,9 +8,8 @@ import AgentCore
 @Suite("长期会话·出口")
 struct LongSessionExitTests {
     private static func makeFlow(_ model: LedgerScriptedModel, journal: SessionJournal, feed: ChatFeed = ChatFeed(),
-                                 compactor: any Compacting = NoCompaction()) -> AgentFlow {
-        AgentFlow(transcriber: LedgerSilentTranscriber(), model: model, tools: LedgerQuickTools(), sensors: LedgerQuietSensor(),
-                  status: LedgerSilentPanel(), journal: journal, modelName: "glm", feed: feed, compactor: compactor)
+                                 compactor: any Compacting = NoCompaction()) -> MainAgentRunner {
+        makeMainRunner(model, journal: journal, feed: feed, compactor: compactor)
     }
 
     private static func notices(_ feed: ChatFeed) -> [String] {
@@ -28,7 +27,7 @@ struct LongSessionExitTests {
         var failures = 0
         for n in 1...8 {
             await flow.run(typed: "第\(n)句" + long)
-            failures = AgentFlow.trailingSummaryFailures(try #require(flow.lastLog))
+            failures = MainAgentRunner.trailingSummaryFailures(try #require(flow.lastLog))
             // 到阈值之前不提示;到了之后只提示过一次(只在正好到阈值那一次)
             let shown = Self.notices(feed).filter { $0.contains("没能整理成检查点") }.count
             #expect(shown == (failures >= 3 ? 1 : 0), "第 \(n) 次运行,连续失败 \(failures)")
@@ -51,9 +50,7 @@ struct LongSessionExitTests {
             .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「旧的事」"), .append))),
         ])
         let model = LedgerScriptedModel([AssistantMessage(text: "好")])
-        let flow = AgentFlow(transcriber: LedgerSilentTranscriber(), model: model, tools: LedgerQuickTools(),
-                             sensors: LedgerQuietSensor(), status: LedgerSilentPanel(), journal: journal,
-                             restoring: Task.detached { journal.restoreLedger() })
+        let flow = makeMainRunner(model, journal: journal, restoring: Task.detached { journal.restoreLedger() })
         await flow.run(typed: "新的事")
         #expect(model.requests.first?.items.first == .user("用户说:「旧的事」"))
         #expect(flow.lastLog?.entries.first?.seq == 1)
@@ -76,35 +73,25 @@ struct LongSessionExitTests {
 
         await flow.run(typed: "新的事")
         let first = try #require(model.requests.last)
-        #expect(first.items.first == .user("用户说:「新的事」"))
-        #expect(!first.items.contains(.user("用户说:「旧的事」")))
+        #expect(first.items.first == typedEntry("新的事"))
+        #expect(!first.items.contains(typedEntry("旧的事")))
         let restarted = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
         #expect(restarted.lastLog == flow.lastLog)
         #expect(restarted.lastLog?.entries.first?.seq == 1)
         for name in oldFiles { #expect(FileManager.default.fileExists(atPath: journal.directory.appendingPathComponent(name).path)) }
     }
 
-    @Test("重新开始经协调器排成一场会话:让出之后打的字排在它之后,接的是新账;进行中再点不开")
-    func startOverSerializedWithTypedRun() async throws {
-        let journal = tempLedgerJournal("start-over-race")
-        let feed = ChatFeed()
-        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
-        let flow = Self.makeFlow(model, journal: journal, feed: feed)
-        await flow.run(typed: "旧的事")
-        let coordinator = SessionCoordinator(dictation: flow, agent: flow)
-        var outcome: AgentFlow.StartOverOutcome?
-        #expect(coordinator.runWhenIdle { outcome = await flow.startOver() })
-        await Task.yield()
-        #expect(!coordinator.runWhenIdle {})  // 进行中:不开第二场
-        coordinator.runTyped(steer: { flow.steer(typed: "新的事") }, { await flow.run(typed: "新的事") })
-        await coordinator.waitForIdle()
-        #expect(outcome == .done)
-        let request = try #require(model.requests.last)
-        #expect(request.items.first == .user("用户说:「新的事」"))
-        #expect(!request.items.contains(.user("用户说:「旧的事」")))
-        let restarted = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
-        #expect(restarted.lastLog == flow.lastLog)
-        #expect(restarted.lastLog?.items.first == .user("用户说:「新的事」"))
+    @Test("主 Agent 在跑时不重新开始:返回 busy,账与界面不动")
+    func startOverRefusedWhileRunning() async throws {
+        let journal = tempLedgerJournal("start-over-busy")
+        let model = ControlledModel([ControlledModel.say("好")], holding: [1])
+        let flow = makeMainRunner(model, journal: journal)
+        flow.receive(.person(id: "typed:旧的事", source: .text, transcript: "旧的事"))
+        #expect(await waitUntil { model.requests.count == 1 })
+        #expect(await flow.startOver() == .busy)
+        model.release(1)
+        await flow.settle()
+        #expect(flow.lastLog?.items.first == typedEntry("旧的事"))
     }
 
     @Test("拼账还没装好时两处同时等:都等到装好才往下走(不会有一处先清任务、另一处拿到空账)")
@@ -114,12 +101,11 @@ struct LongSessionExitTests {
             .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「旧的事」"), .append))),
         ])
         let (gate, open) = AsyncStream<Void>.makeStream()
-        let flow = AgentFlow(transcriber: LedgerSilentTranscriber(), model: LedgerScriptedModel([AssistantMessage(text: "好")]),
-                             tools: LedgerQuickTools(), sensors: LedgerQuietSensor(), status: LedgerSilentPanel(), journal: journal,
-                             restoring: Task.detached {
-                                 for await _ in gate { break }
-                                 return journal.restoreLedger()
-                             })
+        let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal,
+                                  restoring: Task.detached {
+                                      for await _ in gate { break }
+                                      return journal.restoreLedger()
+                                  })
         let first = Task { @MainActor in await flow.awaitRestore(); return flow.lastLog?.entries.first?.seq }
         let second = Task { @MainActor in await flow.awaitRestore(); return flow.lastLog?.entries.first?.seq }
         await Task.yield()
@@ -139,7 +125,7 @@ struct LongSessionExitTests {
         await flow.run(typed: "旧的事")
         let before = feed.messages.count
         #expect(await flow.startOver() == .notSaved)
-        #expect(flow.lastLog?.items.first == .user("用户说:「旧的事」"))
+        #expect(flow.lastLog?.items.first == typedEntry("旧的事"))
         #expect(feed.messages.count == before + 1)
         #expect(Self.notices(feed).last == "没能写入会话记录,没有重新开始:对话照旧接着")
     }

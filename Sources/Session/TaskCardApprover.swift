@@ -7,7 +7,7 @@ import StatusSurface
 /// 按钮出在各自的卡上;等 30 分钟(取 ADR-0017 挂起队列的默认值)没人点按拒绝收尾,这个任务失败。
 /// 同时只有一件在等时,状态浮窗也出按钮(语音用户不必开窗口),时限同卡片。
 /// 运行被停止(卡片停止按钮、停止任务)时,它在等的放行立即以拒绝返回,不白挂。
-/// 与 `PanelApprover`(浮窗上同时一个、30 秒)成对:拆分之后执行类工具只在干活 Agent 手里,放行都走这里。
+/// 拆分之后执行类工具只在干活 Agent 手里,放行都走这里(原来主 Agent 浮窗上的 30 秒放行随之退役)。
 @MainActor
 public final class TaskCardApprover: ObservableObject {
     /// 一件在等放行的任务

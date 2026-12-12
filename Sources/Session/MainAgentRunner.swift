@@ -85,6 +85,8 @@ public final class MainAgentRunner {
     public private(set) var currentInputID: String?
     /// 有运行在跑
     public var isRunning: Bool { inbox != nil }
+    /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
+    public var onRunningChanged: (@MainActor (Bool) -> Void)?
 
     public init(
         model: any LanguageModel,
@@ -152,7 +154,10 @@ public final class MainAgentRunner {
 
     private func start(_ input: MainAgentInput) {
         let inbox = AgentInbox()  // 当场开好:运行真正开始前来的输入也进格,不会另开一次运行
+        let wasRunning = isRunning
         self.inbox = inbox
+        activeRecorder = nil  // 上一次运行还在收尾时,这次的旁注不能记到它的文件里:先攒着,开好记录端再补记
+        if !wasRunning { onRunningChanged?(true) }
         let previous = run
         let task = Task { @MainActor [weak self] in
             await previous?.value
@@ -172,6 +177,7 @@ public final class MainAgentRunner {
             if self.inbox === inbox {
                 self.inbox = nil
                 activeRecorder = nil
+                onRunningChanged?(false)
             }
         }
         await awaitRestore()
@@ -201,7 +207,7 @@ public final class MainAgentRunner {
             for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
             beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
             turn = await runTurn(ledger, inbox: inbox, recorder: recorder, runFirstSeq: runFirstSeq)
-            if AgentFlow.severity(turn.outcome) >= AgentFlow.severity(worst.outcome) { worst = turn }
+            if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
         if Task.isCancelled {
             let discarded = inbox.discardAll()
@@ -263,7 +269,7 @@ public final class MainAgentRunner {
 
     private func finish(_ outcome: JournalEntry.SessionEnd.Outcome, _ reason: String?, _ ledger: Conversation,
                         _ recorder: AgentRecorder) -> TurnResult {
-        lastLog = AgentFlow.memoryLedger(ledger)
+        lastLog = Self.memoryLedger(ledger)
         lastSessionID = recorder.sessionID ?? lastSessionID
         return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
     }

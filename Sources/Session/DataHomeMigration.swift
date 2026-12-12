@@ -27,7 +27,7 @@ public enum DataHomeMigration {
         do {
             try body()
         } catch {
-            AgentFlow.dbg("迁移到 ~/.vela:\(step)失败: \(error.localizedDescription)")
+            DebugLog.write("迁移到 ~/.vela:\(step)失败: \(error.localizedDescription)")
         }
     }
 

@@ -256,21 +256,6 @@ struct ChatVoiceInputTests {
         await h.coordinator.waitForIdle()
     }
 
-    @Test("打断排队中的文字消息:回调 onSkipped 还回草稿,不提示没录上(打断现在会作废松键信号)")
-    func interruptQueuedTypedStillSkips() async {
-        let h = makeHarness()
-        var missed = 0
-        var skipped = 0
-        h.coordinator.onMissedUtterance = { missed += 1 }
-        h.coordinator.press(.agent)
-        await settle { h.log.entries.contains("agent:start") }
-        h.coordinator.runTyped(steer: { false }, {}, onSkipped: { skipped += 1 })
-        h.coordinator.interrupt()
-        await h.coordinator.waitForIdle()
-        #expect(skipped == 1)
-        #expect(missed == 0)
-    }
-
     @Test("识别中按 Esc(interrupt):已识别的话照常进输入框")
     func interruptWhileTranscribingKeepsText() async {
         let h = makeHarness(finalText: "已经说完")

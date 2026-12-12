@@ -33,7 +33,7 @@ struct SessionJournalLedgerTests {
         #expect(journal.readWholeLedger() == whole)
         // 内存里的账只留模型视图要用的那段:视图逐条相同
         let seed = try #require(journal.restoreLedger())
-        #expect(seed.conversation == AgentFlow.memoryLedger(whole))
+        #expect(seed.conversation == MainAgentRunner.memoryLedger(whole))
         #expect(seed.conversation.compactedForModel() == whole.compactedForModel())
         #expect(seed.unjournaledEntries.isEmpty)
     }

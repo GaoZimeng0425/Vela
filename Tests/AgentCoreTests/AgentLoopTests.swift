@@ -245,7 +245,7 @@ struct AgentLoopTests {
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("c", "run_script")])])
         let agent = AgentLoop(model: model, tools: CancellingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
         let start = self.start
-        // 工单 13:打断以 LoopAborted 交付,工具结果已入账(真实结果保留),AgentFlow 拿得到完整日志
+        // 工单 13:打断以 LoopAborted 交付,工具结果已入账(真实结果保留),运行器拿得到完整日志
         do {
             _ = try await agent.run(start)
             Issue.record("expected LoopAborted")

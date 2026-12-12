@@ -68,3 +68,25 @@ func writeAgentSession(_ journal: SessionJournal, id: String, continues: String?
     for entry in entries { await tape.record(entry) }
     return id
 }
+
+/// 主 Agent 的长期会话(测试用):剧本模型、立即成功的工具、静默浮窗。
+@MainActor
+func makeMainRunner(_ model: any LanguageModel, journal: SessionJournal?, feed: ChatFeed = ChatFeed(),
+                    tools: LedgerQuickTools = LedgerQuickTools(), compactor: any Compacting = NoCompaction(),
+                    restoring: Task<RestoredLedger?, Never>? = nil) -> MainAgentRunner {
+    MainAgentRunner(model: model, tools: tools, status: LedgerSilentPanel(), journal: journal, modelName: "glm", feed: feed,
+                    compactor: compactor, restoring: restoring)
+}
+
+/// 打一句字的账上写法(id 按原话定,测试里可预知)
+func typedEntry(_ text: String) -> ConversationItem {
+    .user(EventInputLabel.render(source: .text, title: "typed:\(text)", body: "用户说:「\(text)」"))
+}
+
+extension MainAgentRunner {
+    /// 打一句字并等这次运行收尾
+    func run(typed text: String) async {
+        receive(.person(id: "typed:\(text)", source: .text, transcript: text))
+        await settle()
+    }
+}

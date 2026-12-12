@@ -3,14 +3,13 @@ import Testing
 import AgentCore
 @testable import Session
 
-/// 长期会话落在现有的单 agent 上(ADR-0024 第 6 节第 3 步):账按序号接着记、重启原样重建。
+/// 主 Agent 的长期会话(ADR-0024 4.3、4.8):账按序号接着记、重启原样重建。
 @MainActor
 @Suite("长期会话")
 struct LongSessionFlowTests {
     private static func makeFlow(_ model: LedgerScriptedModel, journal: SessionJournal, tools: LedgerQuickTools = LedgerQuickTools(),
-                                 compactor: any Compacting = NoCompaction(), now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }) -> AgentFlow {
-        AgentFlow(transcriber: LedgerSilentTranscriber(), model: model, tools: tools, sensors: LedgerQuietSensor(),
-                  status: LedgerSilentPanel(), now: now, journal: journal, modelName: "glm", feed: ChatFeed(), compactor: compactor)
+                                 compactor: any Compacting = NoCompaction()) -> MainAgentRunner {
+        makeMainRunner(model, journal: journal, tools: tools, compactor: compactor)
     }
 
     @Test("重启时补的「已取消」结果随下一次运行补记进会话记录;再重启只有这一条,不重复补")
@@ -72,7 +71,7 @@ struct LongSessionFlowTests {
         #expect(Array(types.prefix(2)) == ["session-start", "continuation"])
         #expect(startIndex == 2)
         #expect(Array(types[startIndex..<(startIndex + 4)]) == ["compaction-start", "compaction-summary", "item", "compaction-end"], "\(types)")
-        // 压缩之后的第一次请求重记请求配置,落在新段里、排在这一段的第一条回复之前(中间是这一步的新观察)
+        // 压缩之后的第一次请求重记请求配置,落在新段里、排在这一段的第一条回复之前
         let requestIndex = try #require(types.firstIndex(of: "request"))
         let firstReply = segment.firstIndex { if case .item(let r) = $0, case .assistant = r.item { return true } else { return false } }
         #expect(requestIndex < (firstReply ?? .max))
@@ -81,7 +80,7 @@ struct LongSessionFlowTests {
         #expect(restarted.lastLog == flow.lastLog)
         await restarted.run(typed: "还在吗")
         #expect(restarted.lastLog?.foldIssues.isEmpty == true)
-        #expect(restarted.lastLog?.items.count == ledger.items.count + 3)  // 用户话、观察、回复
+        #expect(restarted.lastLog?.items.count == ledger.items.count + 2)  // 用户话、回复(主 Agent 不观察屏幕)
     }
 
     /// 最新的那个含有某种行的记录文件(按文件名排序)。

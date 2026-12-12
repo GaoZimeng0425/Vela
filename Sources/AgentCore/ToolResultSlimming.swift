@@ -114,7 +114,7 @@ public struct ToolResultSlimming: Compacting {
         return short.unicodeScalars.count < count ? short : nil
     }
 
-    /// 调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `AgentFlow.dbg` 同一开关):每次检查的记账前后数字,
+    /// 调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `DebugLog.write` 同一开关):每次检查的记账前后数字,
     /// 用真会话看估算基线、校准系数。
     private static func debugLog(_ report: Report, budget: ContextBudget) {
         compactionDebugLog("\(report.reason) 估算 \(report.tokensBefore) → \(report.tokensAfter) / 触发线 \(budget.triggerTokens)"
