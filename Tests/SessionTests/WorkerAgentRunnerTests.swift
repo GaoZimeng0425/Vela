@@ -154,4 +154,18 @@ struct WorkerAgentRunnerTests {
         })
         #expect(model.requests[0].system == AgentProfile.rewrite.systemPrompt)
     }
+
+    @Test("停止路径也清掉「等过时限」的记号,不留给同号的下一次")
+    func stopClearsTimedOut() async {
+        let approvals = TaskCardApprover(timeout: .milliseconds(10))
+        // 同号任务上一次放行等过时限,记号没被取走
+        #expect(await approvals.approver(for: "t-1").approve(reason: "r") == false)
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])])
+        let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { _ in } }
+        #expect(await waitUntil { model.requests.count == 1 })
+        run.cancel()
+        let result = await run.value
+        #expect(result.outcome == .failed(.stopped, detail: nil))
+        #expect(!approvals.takeTimedOut(taskID: "t-1"))
+    }
 }

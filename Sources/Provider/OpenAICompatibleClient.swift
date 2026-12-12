@@ -312,7 +312,9 @@ struct StreamAccumulator {
         let assembled = calls.sorted { $0.key < $1.key }.compactMap { _, entry -> ToolCall? in
             guard !entry.name.isEmpty else { return nil }
             let arguments = JSONValue.parse(entry.arguments) ?? .object([:])
-            return ToolCall(id: entry.id.isEmpty ? "call_\(entry.name)" : entry.id, name: entry.name, arguments: arguments)
+            // 接口没给 id:兜底带一段随机串,连续两步调同一个工具也不撞(任务卡按调用 id 对步)
+            let id = entry.id.isEmpty ? "call_\(entry.name)_\(UUID().uuidString.prefix(8).lowercased())" : entry.id
+            return ToolCall(id: id, name: entry.name, arguments: arguments)
         }
         guard !text.isEmpty || !assembled.isEmpty else { return nil }
         return AssistantMessage(text: text, calls: assembled)

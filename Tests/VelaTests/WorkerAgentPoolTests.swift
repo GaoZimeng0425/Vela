@@ -72,7 +72,8 @@ struct WorkerAgentPoolTests {
     }
 
     private func makeRig(_ model: Model, approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
-                     before: (EventHub) async -> Void = { _ in }) async -> Rig {
+                     before: (EventHub) async -> Void = { _ in },
+                     afterRunReturned: (@MainActor (String) async -> Void)? = nil) async -> Rig {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -83,7 +84,7 @@ struct WorkerAgentPoolTests {
             WorkerAgentRunner(profile: profile, model: model, tools: Tools(), sensors: Screen(), approvals: approvals,
                               frontmostBundleID: { nil })
         }
-        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0)
+        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, afterRunReturned: afterRunReturned)
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
         return Rig(store: store, hub: hub, board: board, pool: pool, approvals: approvals)
     }
@@ -239,20 +240,15 @@ struct WorkerAgentPoolTests {
 
     @Test("收尾窗口(插队格已关、结果未发)到的捎话与停止:结果之后各回一条「没送到」")
     func lateInClosingWindow() async throws {
-        let rig = await makeRig(Model([Self.say("做完了")]))
-        var inWindow = false
-        var open = false
-        rig.pool.afterRunReturned = { _ in
-            inWindow = true
-            while !open { try? await Task.sleep(for: .milliseconds(5)) }
-        }
+        let gate = TestGate()
+        let rig = await makeRig(Model([Self.say("做完了")]), afterRunReturned: { _ in await gate.wait() })
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { inWindow })
+        await gate.waitUntilWaiting()
         await send(rig.hub, "task.desktop.notice", "t1", text: "晚了")
         await send(rig.hub, "task.desktop.stop", "t1")
         // 两条都已被池子收下(投递取走),才开闸
         #expect(await eventuallyTrue { (try? rig.store.deliveries(for: "desktop", states: [.taken]).count) == 3 })
-        open = true
+        await gate.open()
         #expect(await eventuallyTrue {
             rig.board.card(taskID: "t1")?.handlings.filter { $0.action == .undelivered }.count == 2
         })

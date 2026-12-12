@@ -321,4 +321,17 @@ struct AgentLoopTests {
             #expect(start.items + Self.appended(log.all) == aborted.conversation.items)
         }
     }
+
+    @Test("同次运行里调用 id 重复(账上已有、或同一步里两个):改写成「原 id_序号」,各不相同")
+    func duplicateCallIDsRewritten() {
+        var used: Set<String> = ["call_click"]
+        let reply = AssistantMessage(text: "", calls: [ToolCall(id: "call_click", name: "click", args: [:]),
+                                                      ToolCall(id: "call_click", name: "click", args: [:]),
+                                                      ToolCall(id: "fresh", name: "press_key", args: [:])])
+        let unique = AgentLoop.uniquingCallIDs(reply, used: &used)
+        #expect(unique.calls.map(\.id) == ["call_click_2", "call_click_3", "fresh"])
+        #expect(unique.calls.map(\.name) == ["click", "click", "press_key"])
+        let untouched = AssistantMessage(text: "x", calls: [ToolCall(id: "other", name: "click", args: [:])])
+        #expect(AgentLoop.uniquingCallIDs(untouched, used: &used) == untouched)
+    }
 }

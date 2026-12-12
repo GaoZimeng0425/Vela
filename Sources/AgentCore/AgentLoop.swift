@@ -118,6 +118,10 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
+        /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
+        var usedCallIDs = Set(conversation.items.flatMap { item -> [String] in
+            if case .assistant(let message) = item { message.calls.map(\.id) } else { [] }
+        })
         func record(_ item: ConversationItem, stamp: RequestStamp? = nil) async {
             log.appendUnchecked(.item(item, .append), requestStamp: stamp)
             await onEvent(.appended(log.entries[log.entries.count - 1]))
@@ -198,7 +202,7 @@ public struct AgentLoop: Sendable {
             await onEvent(.thinking(step: step))
             if let sensors { await record(.observation(await sensors.observe())) }
 
-            let reply: AssistantMessage
+            var reply: AssistantMessage
             var stamp: RequestStamp?
             do {
                 /// 拼请求并记下请求戳:条目连同序号取自同一份模型投影,复原时逐字相同
@@ -224,6 +228,7 @@ public struct AgentLoop: Sendable {
             } catch {
                 throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
             }
+            reply = Self.uniquingCallIDs(reply, used: &usedCallIDs)
             await record(.assistant(reply), stamp: stamp)
             lastText = reply.text
             guard !reply.calls.isEmpty else {
@@ -291,5 +296,23 @@ public struct AgentLoop: Sendable {
         // 消费方任务被取消时流会静默结束(next() 返回 nil)——那是取消,不是模型的错
         try Task.checkCancellation()
         throw ModelStreamIncomplete()
+    }
+
+    /// 这一步的调用 id 与账上已有的(或同一步里前面的)重复:改写成「原 id_序号」,保证一次运行里各不相同
+    static func uniquingCallIDs(_ reply: AssistantMessage, used: inout Set<String>) -> AssistantMessage {
+        var changed = false
+        let calls = reply.calls.map { call -> ToolCall in
+            guard used.contains(call.id) else {
+                used.insert(call.id)
+                return call
+            }
+            var n = 2
+            while used.contains("\(call.id)_\(n)") { n += 1 }
+            let id = "\(call.id)_\(n)"
+            used.insert(id)
+            changed = true
+            return ToolCall(id: id, name: call.name, arguments: call.arguments)
+        }
+        return changed ? AssistantMessage(text: reply.text, calls: calls) : reply
     }
 }

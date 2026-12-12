@@ -8,7 +8,10 @@ extension SessionJournal {
     public func taskRunStepResult(_ id: String, callID: String) throws -> ToolResult? {
         guard Self.isWellFormedID(id) else { throw MalformedJournalID(id: id) }
         let text = try String(contentsOf: fileURL(for: id), encoding: .utf8)
-        let needle = try String(decoding: JSONEncoder().encode(callID), as: UTF8.self)
+        // 查找串与写记录用同一种编码(不转义斜杠),id 里带 / 也对得上
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let needle = try String(decoding: encoder.encode(callID), as: UTF8.self)
         let decoder = JSONDecoder()
         for raw in text.split(separator: "\n") where raw.contains(needle) {
             guard let line = try? decoder.decode(JournalLine.self, from: Data(raw.utf8)),

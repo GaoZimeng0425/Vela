@@ -194,6 +194,7 @@ public final class WorkerAgentRunner {
         } catch let aborted as LoopAborted {
             // 先看停止:等放行时被停止,放行以拒绝返回、循环报的是放行被拒,但这次运行是被停下的
             if aborted.underlying is CancellationError || Task.isCancelled {
+                _ = approvals.takeTimedOut(taskID: taskID)  // 等过时限后又被停止:记号也清掉,不留给同号的下一次
                 return Ending(result: .failed(.stopped, detail: nil), journal: .interrupted, reason: "已停止")
             }
             if let denied = aborted.underlying as? GateDenied {

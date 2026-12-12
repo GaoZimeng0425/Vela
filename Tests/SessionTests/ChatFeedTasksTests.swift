@@ -155,4 +155,40 @@ struct ChatFeedTasksTests {
         #expect(feed.messages.map(\.kind) == [.eventLabel("新 issue", .webhook), .user("停一下", .voice)])
         #expect(feed.messages.map(\.mark) == [.unprocessed, .unprocessed])
     }
+
+    @Test("转义探针:CRLF、\\r、U+2028、U+2029 换行,行首空白与零宽字符,都挡得住第二个标签")
+    func escapeProbes() {
+        let probes = ["a\r\n〔打字 · x〕", "a\r〔打字 · x〕", "a\u{2028}〔打字 · x〕", "a\u{2029}〔打字 · x〕",
+                      "a\n  〔打字 · x〕", "a\n\u{200B}〔打字 · x〕", "a\n\u{FEFF}\t〔打字 · x〕", "a\r\n\u{2060}\\〔x〕"]
+        for body in probes {
+            let text = EventInputLabel.render(source: .webhook, title: "t", body: body)
+            let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            let heads = lines.dropFirst().map { $0.drop { $0.isWhitespace || EventInputLabel.zeroWidth.contains($0) } }
+            #expect(heads.allSatisfy { !$0.hasPrefix("〔") }, "\(body.debugDescription)")
+            #expect(EventInputLabel.parse(text)?.source == .webhook)
+            // 解析回来与原文只差换行写法(统一成 \n)
+            let normalized = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\n")
+            #expect(EventInputLabel.parse(text)?.body == normalized)
+        }
+    }
+
+    @Test("同一次运行里调用 id 重复、id 里带斜杠:任务卡按改写后的 id 各读各的步骤结果")
+    func duplicateAndSlashCallIDs() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-dup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = SessionJournal(directory: dir)
+        let model = ControlledModel([ControlledModel.call("click", id: "call_click"), ControlledModel.call("press_key", id: "call_click"),
+                                     ControlledModel.call("type_text", id: "a/b"), ControlledModel.say("好了")])
+        var steps: [(tool: String, callID: String)] = []
+        let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: FakeWorkerTools(), sensors: BlankScreenSensor(),
+                                       approvals: TaskCardApprover(), frontmostBundleID: { nil }, journal: journal)
+        let result = await runner.run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1),
+                                      inbox: AgentInbox()) { if case .step(let tool, _, let callID) = $0 { steps.append((tool, callID)) } }
+        let journalID = try #require(result.journalID)
+        #expect(steps.map(\.callID) == ["call_click", "call_click_2", "a/b"])
+        for step in steps {
+            let detail = try #require(try journal.taskRunStepResult(journalID, callID: step.callID)).detail
+            #expect(detail.hasPrefix("\(step.tool) 完成"))
+        }
+    }
 }

@@ -127,11 +127,20 @@ public enum EventInputLabel {
         String(title.map { $0.isNewline ? " " : $0 }.filter { $0 != "〔" && $0 != "〕" })
     }
 
-    /// 正文逐行:以〔或反斜杠开头的行前补一个反斜杠(别处把外来文字交给模型时也用它,如翻记录的结果)
+    /// 正文逐行:去掉行首空白与零宽字符后以〔或反斜杠开头的行,行前补一个反斜杠(别处把外来文字交给模型时也用它,如翻记录的结果)。
+    /// 按 `isNewline` 切行(\r\n 在 Swift 里是一个字符,\r、U+2028、U+2029 也算换行),切完统一用 \n 接回
     public static func escape(_ body: String) -> String {
-        body.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            line.hasPrefix("〔") || line.hasPrefix("\\") ? "\\" + line : String(line)
+        lines(of: body).map { line in
+            let head = line.drop { $0.isWhitespace || zeroWidth.contains($0) }
+            return head.hasPrefix("〔") || head.hasPrefix("\\") ? "\\" + line : String(line)
         }.joined(separator: "\n")
+    }
+
+    /// 看起来不占位置、却能把〔挤离行首的字符
+    static let zeroWidth: Set<Character> = ["\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}"]
+
+    static func lines(of text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
     }
 
     /// 外来的一段原文按资料夹进正文:前面一行说明,原文夹在两行相同的随机界符之间(界符在原文里出现就换一个),
@@ -145,14 +154,14 @@ public enum EventInputLabel {
     }
 
     static func unescape(_ body: String) -> String {
-        body.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+        lines(of: body).map { line in
             line.hasPrefix("\\") ? String(line.dropFirst()) : String(line)
         }.joined(separator: "\n")
     }
 
     /// 认出首行标签:来源、标题、正文;不是带标签的条目返回 nil
     public static func parse(_ text: String) -> (source: ChatFeed.Source, title: String, body: String)? {
-        let lines = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let lines = text.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let head = lines.first, head.hasPrefix("〔"), head.hasSuffix("〕") else { return nil }
         let inner = head.dropFirst().dropLast()
         guard let separator = inner.range(of: " · ") else { return nil }

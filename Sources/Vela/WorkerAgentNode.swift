@@ -63,11 +63,13 @@ final class WorkerAgentPool {
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
     private var progressCounts: [String: Int] = [:]
     /// 测试用闸门:一次运行交回结果之后、池子发结果之前调(插队格已关、结果还没发出的那一小段)
-    var afterRunReturned: (@MainActor (String) async -> Void)?
+    private let afterRunReturned: (@MainActor (String) async -> Void)?
 
-    init(runners: [WorkerAgentRunner], startupBoundary: Int) {
+    init(runners: [WorkerAgentRunner], startupBoundary: Int,
+         afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
         self.runners = Dictionary(uniqueKeysWithValues: runners.map { ($0.profile.id, $0) })
         self.startupBoundary = startupBoundary
+        self.afterRunReturned = afterRunReturned
     }
 
     /// 在跑的任务号(观测与测试用)
