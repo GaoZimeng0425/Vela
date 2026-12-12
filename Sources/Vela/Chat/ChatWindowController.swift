@@ -13,9 +13,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 草稿(发送失败时还回输入框)
     let input = ChatInputModel()
 
-    init(feed: ChatFeed, voice: ChatVoiceInput, onSend: @escaping (String) -> Void) {
+    private let taskActions: ChatTaskActions
+
+    init(feed: ChatFeed, voice: ChatVoiceInput, taskActions: ChatTaskActions = .inert, onSend: @escaping (String) -> Void) {
         self.feed = feed
         self.voice = voice
+        self.taskActions = taskActions
         self.onSend = onSend
     }
 
@@ -74,7 +77,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        let content = ChatView(feed: feed, input: input, voice: voice, onSend: onSend) { [weak window] in window?.performClose(nil) }
+        let content = ChatView(feed: feed, input: input, voice: voice, onSend: onSend,
+                               onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions)
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }

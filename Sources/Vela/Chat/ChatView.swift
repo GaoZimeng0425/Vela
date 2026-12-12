@@ -11,6 +11,8 @@ struct ChatView: View {
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
     let onClose: () -> Void
+    /// 任务卡上的放行、停止与读步骤全文(组装根接线;默认不出按钮)
+    var taskActions: ChatTaskActions = .inert
 
     @State private var inputHeight: CGFloat = 26
 
@@ -83,7 +85,8 @@ struct ChatView: View {
                             .padding(.top, 40)
                     }
                     ForEach(feed.messages) { message in
-                        ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+                        ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID,
+                                tasks: feed.tasks, taskActions: taskActions).id(message.id)
                     }
                     if feed.isRunning {
                         TypingIndicator().id(Self.runningID)
@@ -241,6 +244,9 @@ private struct ChatRow: View {
     var mark: ChatFeed.InputMark?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
+    /// 任务卡数据(按任务号)与卡上操作
+    var tasks: [String: ChatFeed.TaskEntry] = [:]
+    var taskActions: ChatTaskActions = .inert
 
     var body: some View {
         switch kind {
@@ -285,12 +291,31 @@ private struct ChatRow: View {
                     .textSelection(.enabled))
         case .tool(_, let name, let summary, let status):
             ToolLine(name: name, summary: summary, status: status)
+        case .task(let taskID):
+            TaskCardRow(taskID: taskID, entry: tasks[taskID], actions: taskActions)
+        case .eventLabel(let title, let source):
+            Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
         case .notice(let text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
+        }
+    }
+
+    private static func icon(for source: ChatFeed.Source) -> String {
+        switch source {
+        case .voice: "mic.fill"
+        case .text: "keyboard"
+        case .webhook: "link"
+        case .schedule: "clock"
+        case .task: "checklist"
         }
     }
 

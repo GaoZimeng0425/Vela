@@ -7,8 +7,9 @@ import AgentCore
 /// 用 ObservableObject 而非 @Observable:AgentCore 的 `Observation` 类型会遮住同名系统模块。
 @MainActor
 public final class ChatFeed: ObservableObject {
-    public enum Source: String, Sendable, Equatable, Codable {
-        case voice, text
+    /// 一轮输入从哪来(ADR-0024 4.7 第 2 条):语音、打字两种人说的,外加 Webhook、定时、任务结果三种事件
+    public enum Source: String, Sendable, Equatable, Codable, CaseIterable {
+        case voice, text, webhook, schedule, task
     }
 
     public enum ToolStatus: Sendable, Equatable {
@@ -23,6 +24,10 @@ public final class ChatFeed: ObservableObject {
         case tool(callID: String, name: String, summary: String, status: ToolStatus)
         /// 提示行:已取消、出错、打断
         case notice(String)
+        /// 事件来源标签:Webhook、定时触发的那一轮、任务结果回来时,在用户消息的位置显示一行(标题)
+        case eventLabel(String, Source)
+        /// 任务卡:数据在 `tasks` 里按任务号取,跟任务看板走
+        case task(taskID: String)
     }
 
     /// 插队标记(ADR-0024 4.7 第 2 条):插队的话发出即上屏标「待处理」,被读走后去掉;
@@ -39,12 +44,16 @@ public final class ChatFeed: ObservableObject {
         public var mark: InputMark?
     }
 
-    @Published public private(set) var messages: [Message] = []
+    /// internal(set):任务卡扩展(ChatFeed+Tasks)要把派活那一行换成卡
+    @Published public internal(set) var messages: [Message] = []
     /// 有一轮正在进行(窗口显示进行中;这时发送的话插队,不打断这一轮)
     @Published public private(set) var isRunning = false
 
     /// 正在流式写入的回复草稿(界面可先用轻量排版,完整回复到来再按 markdown 渲染)
     @Published public private(set) var draftID: Int?
+
+    /// 任务卡的数据,按任务号(看板转交来的最新状态)
+    @Published public internal(set) var tasks: [String: TaskEntry] = [:]
 
     private var nextID = 0
     /// 收件口里还没读的用户话:事件 id → 消息 id
@@ -170,6 +179,12 @@ public final class ChatFeed: ObservableObject {
         case .user(let text):
             if let said = Self.said(in: text) {
                 add(.user(said, .voice))
+            } else if let label = EventInputLabel.parse(text) {
+                if label.source == .voice || label.source == .text {
+                    add(.user(label.body, label.source))
+                } else {
+                    add(.eventLabel(label.title, label.source))
+                }
             } else {
                 add(.notice(text.trimmingCharacters(in: CharacterSet(charactersIn: "〔〕"))))
             }
@@ -186,7 +201,8 @@ public final class ChatFeed: ObservableObject {
             for call in message.calls {
                 add(.tool(callID: call.id, name: call.name, summary: call.argumentSummary, status: .running))
             }
-        case .toolResult(let callID, _, let result):
+        case .toolResult(let callID, let name, let result):
+            if name == TaskDispatchReceipt.toolName, placeTaskCard(callID: callID, result: result) { return }
             guard let index = messages.lastIndex(where: {
                 if case .tool(let id, _, _, _) = $0.kind { return id == callID } else { return false }
             }), case .tool(let id, let name, let summary, _) = messages[index].kind else { return }
