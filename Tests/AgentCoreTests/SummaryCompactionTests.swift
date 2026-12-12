@@ -374,4 +374,21 @@ struct SummaryCompactionTests {
         _ = await compaction.compact(small, envelope: nextRun)
         #expect(model.requests.count == 6)
     }
+
+    @Test("例行那次是请求出错:紧接着的超长强制压缩放行一次;那次也失败,再来的照常退避")
+    func overflowRetriesOnceAfterRequestError() async throws {
+        let model = DraftModel([.failure(Boom())])
+        let compaction = compactor(model)
+        let failed = await compaction.compact(tenLongUsers(), envelope: envelope)
+        #expect(model.requests.count == 2)
+        let forced = await compaction.compact(failed, envelope: envelope, reason: .contextOverflow)
+        #expect(model.requests.count == 4)
+        _ = await compaction.compact(forced, envelope: envelope, reason: .contextOverflow)
+        #expect(model.requests.count == 4)
+        // 例行那次是内容问题(输出为空):超长强制压缩照常退避
+        let empty = DraftModel([.success("")])
+        let emptyFailed = await compactor(empty).compact(tenLongUsers(), envelope: envelope)
+        _ = await compactor(empty).compact(emptyFailed, envelope: envelope, reason: .contextOverflow)
+        #expect(empty.requests.count == 2)
+    }
 }
