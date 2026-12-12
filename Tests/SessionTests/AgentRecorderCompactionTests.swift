@@ -27,7 +27,7 @@ struct AgentRecorderCompactionTests {
 
         let lines = try SessionJournal.readLines(journal.fileURL(for: tape.id))
         #expect(lines.filter { if case .item = $0.entry { return true }; return false }.count == 5)
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         let results = seed.conversation.items.filter { if case .toolResult("c1", _, _) = $0 { return true }; return false }
         #expect(results == [full])
         #expect(seed.conversation.compactedForModel().contains(short))

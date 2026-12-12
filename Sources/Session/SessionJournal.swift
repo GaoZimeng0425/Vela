@@ -40,7 +40,7 @@ public struct SessionJournal: Sendable {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
-    /// 不进 Time Machine 备份:保留期(录音 7 天、记录 30 天)管不到备份里的副本。
+    /// 不进 Time Machine 备份:保留期(录音 7 天;记录 30 天,主 Agent 链上仍要用的段留得更久,见 `prune`)管不到备份里的副本。
     public func excludeFromBackup() {
         var url = directory
         var values = URLResourceValues()
@@ -91,6 +91,11 @@ public struct SessionJournal: Sendable {
         }
     }
 
+    /// 写盘失败:不看调试开关,一律写 stderr(长期会话的账靠这些行重建,丢行要能被看见)。
+    static func reportWriteFailure(_ message: String) {
+        FileHandle.standardError.write(Data("[vela-journal] \(message)\n".utf8))
+    }
+
     // MARK: - 读回
 
     /// 读一场的全部行;坏行跳过。
@@ -132,7 +137,7 @@ public actor SessionTape {
             data.append(0x0A)
             try append(data)
         } catch {
-            AgentFlow.dbg("会话记录写入失败: \(error.localizedDescription)")
+            SessionJournal.reportWriteFailure("会话记录 \(id) 写入失败(这一行丢了,重启重建会少它): \(error.localizedDescription)")
         }
     }
 
@@ -191,7 +196,7 @@ public actor SessionTape {
             }
             return name
         } catch {
-            AgentFlow.dbg("会话附件写入失败 \(name): \(error.localizedDescription)")
+            SessionJournal.reportWriteFailure("会话附件 \(id)/\(name) 写入失败: \(error.localizedDescription)")
             return nil
         }
     }

@@ -253,7 +253,7 @@ struct AgentFlowSteerTests {
         }
         let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: tools, sensors: QuietSensor(),
                              status: ApprovingPanel(), gate: ConfirmAll(), maxSteps: 5,
-                             approvalAndContextResetWindow: -1,  // 跨运行一律清放行:第二轮若走这道判定就会清掉放行记忆
+                             approvalAndTaskStateResetWindow: -1,  // 跨运行一律清放行:第二轮若走这道判定就会清掉放行记忆
                              journal: journal, feed: feed)
         flowRef = flow
         let run = Task { await flow.run(typed: "打开微信") }
@@ -273,7 +273,7 @@ struct AgentFlowSteerTests {
         #expect(end.outcome == .failed)  // 记这一场里最重的那一轮
         #expect(end.grantedRules == ["test"])  // 放行记忆没被清掉
         // 重启:出错收尾的这一场照样当延续起点
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation.items.contains(.user("用户说:「插话二」")))
     }
 

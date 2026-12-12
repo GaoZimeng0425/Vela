@@ -18,7 +18,7 @@ public enum LoopEvent: Sendable, Equatable {
     /// 步边界从插队格读走一条输入,已入账成 `.user(message.text)`,账序号 `seq`(ADR-0024 4.4 第 9 条:
     /// 被读走的那一步才入账;带着事件 id,会话记录据此把条目与进格时的旁注对上)
     case inputRead(InboxMessage, seq: Int)
-    /// 发请求前追加了一条请求配置(ADR-0024 4.8 第 9 条):每轮第一次请求、配置变了、压缩之后各记一条。
+    /// 发请求前追加了一条请求配置(ADR-0024 4.8 第 9 条):每个记录文件段的第一次请求、配置变了、压缩成功之后各记一条。
     /// 不进任何投影,只给会话记录落盘
     case requestAppended(LedgerEntry)
     /// 压缩口在步边界追加了一条不进原样投影的账条目:替换条目(瘦身短版、检查点)或压缩记录
@@ -80,11 +80,15 @@ public struct AgentLoop: Sendable {
     private let compactor: any Compacting
     /// 模型名(记进请求配置;nil = 不记)
     private let modelName: String?
+    /// 这次运行(运行器的一次 serve,可含多轮)在账上的第一条序号:请求配置按「每个记录文件段的第一次请求」记,
+    /// 文件段随运行开、随压缩换,所以早于它或早于最近一次压缩成功的那条配置不算数。nil = 只按「变了、压缩后」记
+    private let runFirstSeq: Int?
 
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String,
         maxSteps: Int = 30, maxCallsPerTurn: Int = 1, context: ContextState? = nil,
-        inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(), modelName: String? = nil
+        inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(), modelName: String? = nil,
+        runFirstSeq: Int? = nil
     ) {
         self.model = model
         self.tools = tools
@@ -96,6 +100,7 @@ public struct AgentLoop: Sendable {
         self.inbox = inbox
         self.compactor = compactor
         self.modelName = modelName
+        self.runFirstSeq = runFirstSeq
     }
 
     /// 一轮:步边界(收插队格 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
@@ -112,22 +117,20 @@ public struct AgentLoop: Sendable {
         var lastToolOK = true
         var lastText = ""
         func record(_ item: ConversationItem, stamp: RequestStamp? = nil) async {
-            log.appendRecord(.item(item, .append), requestStamp: stamp)
+            log.appendUnchecked(.item(item, .append), requestStamp: stamp)
             await onEvent(.appended(log.entries[log.entries.count - 1]))
         }
-        /// 发请求前记请求配置(ADR-0024 4.8 第 9 条):这次运行的第一次请求、配置变了、最近一次压缩成功之后,各记一条。
-        /// 每次运行各记一条,会话记录的每个文件段里都有它自己引用的那条,删旧段不断链。返回这次请求引用的序号。
-        var requestRecordedThisRun = false
-        func currentRequestSeq() async -> Int {
+        /// 发请求前取请求配置(ADR-0024 4.8 第 9 条):每个记录文件段的第一次请求、配置变了、最近一次压缩成功之后,
+        /// 各记一条——会话记录的每个文件段里都有它自己引用的那条,删旧段不断链。返回引用的序号与配置本身。
+        func currentRequest() async -> (seq: Int, config: RequestConfig) {
             let config = RequestConfig(system: system, tools: tools.specs, model: modelName)
-            if requestRecordedThisRun, let latest = log.latestRequest, latest.config == config,
-               latest.seq > (log.latestCompactionSeq ?? 0) {
-                return latest.seq
+            let segmentFloor = max(runFirstSeq ?? 0, (log.latestCompactionSeq ?? 0) + 1)
+            if let latest = log.latestRequest, latest.config == config, latest.seq >= segmentFloor {
+                return (latest.seq, config)
             }
-            requestRecordedThisRun = true
-            let seq = log.appendRecord(.request(config))
+            let seq = log.appendUnchecked(.request(config))
             await onEvent(.requestAppended(log.entries[log.entries.count - 1]))
-            return seq
+            return (seq, config)
         }
         /// 收插队格:攒下的几句一次全收,按先后各入账一条 user 条目。
         /// 只在步边界调用——上一步的工具结果都已入账,插话不会隔开调用与它的结果。
@@ -155,8 +158,10 @@ public struct AgentLoop: Sendable {
 
         /// 压缩检查口:接上交回的账,按序号报新入账的条目(替换条目不进原样投影,按条数比会漏报)。
         /// append 条目照常报 appended;替换条目与留底清单报 compactionAppended,免得被当成新消息上屏、
-        /// 或作为普通条目记进会话记录。返回这次有没有追加东西。
+        /// 或作为普通条目记进会话记录。返回模型视图有没有变——只记了失败警告(开始 + 带原因的结束)不算,
+        /// 超长重发时视图没变就不白发。
         func compact(_ reason: CompactionReason, _ envelope: RequestEnvelope) async -> Bool {
+            let viewBefore = log.modelViewSeqs
             let compacted = await compactor.compact(log, envelope: envelope, reason: reason)
             let firstNewSeq = log.nextSeq
             log = compacted
@@ -167,12 +172,12 @@ public struct AgentLoop: Sendable {
                 default: await onEvent(.compactionAppended(entry))
                 }
             }
-            let appended = log.nextSeq > firstNewSeq
+            guard log.nextSeq > firstNewSeq else { return false }
             // 账面警告不静默(ADR-0024 4.8):压缩追加了东西之后折一遍,有问题就打调试日志
-            if appended, case let issues = log.foldIssues, !issues.isEmpty {
+            if case let issues = log.foldIssues, !issues.isEmpty {
                 compactionDebugLog("账面警告:" + issues.map(\.description).joined(separator: ";"))
             }
-            return appended
+            return log.modelViewSeqs != viewBefore
         }
 
         for step in 1...maxSteps {
@@ -195,18 +200,18 @@ public struct AgentLoop: Sendable {
             do {
                 /// 拼请求并记下请求戳:条目连同序号取自同一份模型投影,复原时逐字相同
                 func request() async -> ModelRequest {
-                    let requestSeq = await currentRequestSeq()
+                    let current = await currentRequest()
                     let projection = log.modelProjection()
-                    stamp = RequestStamp(requestSeq: requestSeq, sentSeqs: projection.map(\.seq),
+                    stamp = RequestStamp(requestSeq: current.seq, sentSeqs: projection.map(\.seq),
                                          runtimeContext: envelope.runtimeContext)
-                    return ModelRequest(system: system, items: projection.map(\.item), tools: tools.specs,
-                                        runtimeContext: envelope.runtimeContext)
+                    return ModelRequest(system: current.config.system, items: projection.map(\.item),
+                                        tools: current.config.tools, runtimeContext: envelope.runtimeContext)
                 }
                 do {
                     reply = try await ask(await request(), onEvent)
                 } catch let overflow as ContextWindowExceeded {
                     // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次;
-                    // 压不出东西就不白发,仍超长都落到下面按模型出错收尾
+                    // 模型视图没变(压不出东西、或摘要在退避中)就不白发,仍超长都落到下面按模型出错收尾
                     guard await compact(.contextOverflow, envelope) else { throw overflow }
                     try Task.checkCancellation()
                     reply = try await ask(await request(), onEvent)

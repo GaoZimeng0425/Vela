@@ -32,6 +32,22 @@ public struct CompactionSummary: Sendable, Equatable, Codable {
     }
 }
 
+/// 摘要的来历(追加检查点时交给 `Conversation.appendReplacement`,与被盖清单一起记进留底)。
+public struct SummaryProvenance: Sendable, Equatable {
+    /// 盖住前那段的估算 token
+    public let tokensBefore: Int?
+    /// 做摘要用的模型
+    public let model: String?
+    /// 摘要原稿(模型原样输出)
+    public let draft: String?
+
+    public init(tokensBefore: Int? = nil, model: String? = nil, draft: String? = nil) {
+        self.tokensBefore = tokensBefore
+        self.model = model
+        self.draft = draft
+    }
+}
+
 /// 压缩结束(解锁)。摘要失败时只记开始与结束两条,结束带失败原因——即账上的警告。
 public struct CompactionEnd: Sendable, Equatable, Codable {
     /// 失败原因;成功为 nil
@@ -68,5 +84,65 @@ public struct RequestStamp: Sendable, Equatable, Codable {
         self.requestSeq = requestSeq
         self.sentSeqs = sentSeqs
         self.runtimeContext = runtimeContext
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case requestSeq, sentSeqs, runtimeContext
+    }
+
+    /// 发出的序号清单落盘压成区间串(「1-40,43,45-60」):长期会话每条回复都带整份清单,逐个写会随账长线性变大。
+    /// 读的时候两种都认(早先写的是整数数组)。
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        requestSeq = try container.decode(Int.self, forKey: .requestSeq)
+        runtimeContext = try container.decodeIfPresent(String.self, forKey: .runtimeContext)
+        if let ranges = try? container.decode(String.self, forKey: .sentSeqs) {
+            guard let seqs = Self.expand(ranges) else {
+                throw DecodingError.dataCorruptedError(forKey: .sentSeqs, in: container, debugDescription: "区间串坏了:\(ranges)")
+            }
+            sentSeqs = seqs
+        } else {
+            sentSeqs = try container.decode([Int].self, forKey: .sentSeqs)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(requestSeq, forKey: .requestSeq)
+        try container.encode(Self.compress(sentSeqs), forKey: .sentSeqs)
+        try container.encodeIfPresent(runtimeContext, forKey: .runtimeContext)
+    }
+
+    /// 按顺序把连续递增 1 的一串并成「首-尾」;顺序原样保留(不排序、不去重)。
+    static func compress(_ seqs: [Int]) -> String {
+        var parts: [String] = []
+        var index = seqs.startIndex
+        while index < seqs.endIndex {
+            var end = index
+            while end + 1 < seqs.endIndex, seqs[end + 1] == seqs[end] + 1 { end += 1 }
+            parts.append(end == index ? "\(seqs[index])" : "\(seqs[index])-\(seqs[end])")
+            index = end + 1
+        }
+        return parts.joined(separator: ",")
+    }
+
+    /// `compress` 的逆;格式不对返回 nil。
+    static func expand(_ text: String) -> [Int]? {
+        guard !text.isEmpty else { return [] }
+        var seqs: [Int] = []
+        for part in text.split(separator: ",", omittingEmptySubsequences: false) {
+            let bounds = part.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+            switch bounds.count {
+            case 1:
+                guard let seq = bounds[0] else { return nil }
+                seqs.append(seq)
+            case 2:
+                guard let low = bounds[0], let high = bounds[1], low <= high else { return nil }
+                seqs.append(contentsOf: low...high)
+            default:
+                return nil
+            }
+        }
+        return seqs
     }
 }

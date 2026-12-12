@@ -10,6 +10,27 @@ extension AgentFlow {
         return now - lastEndedAt > window
     }
 
+    /// 开场那一轮的账:接着这本长期会话往下记(ADR-0024 4.3 第 1 条:没有时间窗、没有条数截断)。
+    /// 距上次运行结束超过 `approvalAndTaskStateResetWindow` 只清放行记忆与状态块任务态,账照旧接着;
+    /// 清理先于执行器:不能误清本场(Edit 快路径)的放行。
+    func openingConversation(_ opening: OpeningInput, recorder: AgentRecorder) async -> Conversation {
+        var conversation = lastLog ?? Conversation()
+        // 重启时补的「已取消」结果已在账上,随这次运行补记进会话记录
+        for entry in unjournaledEntries { await recorder.record(ledger: entry) }
+        unjournaledEntries = []
+        if let from = lastSessionID {
+            await recorder.record(.continuation(.init(from: from, ledgerItems: conversation.items.count)))
+        }
+        if Self.isStale(lastEndedAt: lastEndedAt, now: now(), window: approvalAndTaskStateResetWindow) {
+            approvalMemory.reset()
+            await context.beginNewConversation()  // 状态块:任务态(轨迹/已发现元素/前台)丢弃,已知应用保留(机器事实)
+            Self.dbg("距上次运行超过 \(Int(approvalAndTaskStateResetWindow / 60)) 分钟:清放行记忆与状态块任务态,账照旧接着")
+        }
+        conversation.append(.user(opening.said))
+        feed?.startTurn(opening.text, source: opening.source)
+        return conversation
+    }
+
     // MARK: - 一场的结局
 
     /// 一场里几轮结局的轻重(session-end 记最重的那一轮;同样重取后来的)。

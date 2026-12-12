@@ -97,7 +97,7 @@ public struct Conversation: Sendable, Equatable, Codable {
     ///   顺序与模型视图不一致(`coverOutOfViewOrder`)。
     @discardableResult
     public mutating func appendReplacement(
-        _ item: ConversationItem, covering covered: [Int], summary: CompactionSummary? = nil
+        _ item: ConversationItem, covering covered: [Int], summary: SummaryProvenance? = nil
     ) throws(LedgerReplacementError) -> Int {
         let anchor = try LedgerFolding.anchorForCover(covered, in: entries)
         let first = covered[0], last = covered[covered.count - 1]
@@ -105,7 +105,7 @@ public struct Conversation: Sendable, Equatable, Codable {
         if covered.count > 1 || summary != nil {
             let record = CompactionSummary(covered: covered, tokensBefore: summary?.tokensBefore,
                                            model: summary?.model, draft: summary?.draft)
-            summarySeq = appendRecord(.compactionSummary(record))
+            summarySeq = appendUnchecked(.compactionSummary(record))
         }
         let seq = nextSeq
         entries.append(LedgerEntry(seq: seq, kind: .item(item, .replace(firstSeq: first, lastSeq: last, anchorSeq: anchor,
@@ -114,7 +114,7 @@ public struct Conversation: Sendable, Equatable, Codable {
     }
 
     public func appendingReplacement(
-        _ item: ConversationItem, covering covered: [Int], summary: CompactionSummary? = nil
+        _ item: ConversationItem, covering covered: [Int], summary: SummaryProvenance? = nil
     ) throws(LedgerReplacementError) -> Conversation {
         var copy = self
         try copy.appendReplacement(item, covering: covered, summary: summary)
@@ -124,7 +124,7 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 追加一条不经替换校验的账条目(压缩开始 / 结束、请求配置;带请求戳的模型回复),返回序号。
     /// 只给本模块的循环与压缩器用:替换必须走 `appendReplacement` 校验。
     @discardableResult
-    mutating func appendRecord(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil) -> Int {
+    mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil) -> Int {
         let seq = nextSeq
         entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp))
         return seq

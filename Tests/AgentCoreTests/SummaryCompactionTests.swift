@@ -11,8 +11,13 @@ struct SummaryCompactionTests {
         private let lock = NSLock()
         private var script: [Result<String, Error>]
         private var seen: [ModelRequest] = []
-        init(_ script: [Result<String, Error>]) { self.script = script }
+        private let timeline: Timeline?
+        init(_ script: [Result<String, Error>], timeline: Timeline? = nil) {
+            self.script = script
+            self.timeline = timeline
+        }
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            timeline?.note("summary")
             let next = lock.withLock {
                 seen.append(request)
                 return script.count > 1 ? script.removeFirst() : script[0]
@@ -28,6 +33,14 @@ struct SummaryCompactionTests {
     }
 
     struct Boom: Error {}
+
+    /// 两个模型共用的调用先后(摘要请求排在第几次决策请求之后)。
+    final class Timeline: @unchecked Sendable {
+        private let lock = NSLock()
+        private var events: [String] = []
+        func note(_ event: String) { lock.withLock { events.append(event) } }
+        var all: [String] { lock.withLock { events } }
+    }
 
     static let goodDraft = CheckpointTemplate.sections.enumerated().map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
     private let envelope = RequestEnvelope(system: "sys", tools: [ToolSpec(name: "shell", description: "跑", parameters: [])])
@@ -182,8 +195,13 @@ struct SummaryCompactionTests {
         private var step = 0
         private let toolSteps: Int
         private var seen: [ModelRequest] = []
-        init(toolSteps: Int) { self.toolSteps = toolSteps }
+        private let timeline: Timeline?
+        init(toolSteps: Int, timeline: Timeline? = nil) {
+            self.toolSteps = toolSteps
+            self.timeline = timeline
+        }
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            timeline?.note("decide")
             let reply: AssistantMessage = lock.withLock {
                 seen.append(request)
                 step += 1
@@ -207,8 +225,9 @@ struct SummaryCompactionTests {
 
     @Test("接进循环:摘要请求与上一次决策请求前缀逐字相同;按账复原的每次决策请求与当时发出的逐字相同;压缩后重记请求配置")
     func wiredIntoLoop() async throws {
-        let decide = StepModel(toolSteps: 4)
-        let summarize = DraftModel([.success(Self.goodDraft)])
+        let timeline = Timeline()
+        let decide = StepModel(toolSteps: 4, timeline: timeline)
+        let summarize = DraftModel([.success(Self.goodDraft)], timeline: timeline)
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 6_000)), model: summarize)
         let loop = AgentLoop(model: decide, tools: WordyTools(), sensors: Quiet(), system: "sys",
                              context: nil, compactor: compaction, modelName: "glm")
@@ -216,9 +235,13 @@ struct SummaryCompactionTests {
         let ledger = outcome.conversation
         #expect(outcome.finalText == "完成")
         let summaryRequest = try #require(summarize.requests.first)
-        // 摘要发生在第 k 次决策请求之前:被压那段是第 k-1 次请求条目的前缀,系统提示词与工具定义相同
-        let previous = try #require(decide.requests.last { $0.items.count >= summaryRequest.items.count - 1 && $0.items.starts(with: summaryRequest.items.dropLast()) })
+        // 摘要请求与它之前的最后一次决策请求比:系统提示词、工具定义相同,被压那段是那次请求条目的前缀(命中前缀缓存)。
+        // 注:这一步若先瘦过身(短版换掉了某条工具结果),前缀在那条处就不同了,这一次不命中缓存——本测试的工具结果不到瘦身阈值
+        let decidesBefore = try #require(timeline.all.firstIndex(of: "summary"))
+        #expect(decidesBefore >= 1)
+        let previous = decide.requests[decidesBefore - 1]
         #expect(previous.system == summaryRequest.system && previous.tools == summaryRequest.tools)
+        #expect(previous.items.starts(with: summaryRequest.items.dropLast()))
         // 每条带请求戳的回复都能从账上逐字复原
         let replies = ledger.entries.filter { $0.requestStamp != nil }
         #expect(replies.count == decide.requests.count)
@@ -234,5 +257,63 @@ struct SummaryCompactionTests {
         let firstReplyAfter = try #require(ledger.entries[(startIndex + 4)...].first { $0.requestStamp != nil })
         #expect(firstReplyAfter.requestStamp?.requestSeq == requestsAfter.first?.seq)
         #expect(ledger.foldIssues.isEmpty)
+    }
+
+    @Test("接口报超长、摘要也失败:模型视图没变就不白发,按模型出错收尾;账上留着失败警告")
+    func overflowWithoutGainDoesNotResend() async throws {
+        let decide = OverflowModel()
+        let summarize = DraftModel([.failure(Boom())])
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 6_000)), model: summarize)
+        let loop = AgentLoop(model: decide, tools: WordyTools(), sensors: Quiet(), system: "sys", compactor: compaction)
+        let ledger = Conversation(items: (1...4).map { .user(Self.text($0, 600)) })
+        do {
+            _ = try await loop.run(ledger)
+            Issue.record("应当按模型出错收尾")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == LoopAborted.modelErrorReason)
+            #expect(decide.calls == 1)
+            #expect(aborted.conversation.entries.contains { if case .compactionEnd(let end) = $0.kind { return end.failure != nil } else { return false } })
+        }
+    }
+
+    /// 每次都报上下文超长,记下被调了几次。
+    final class OverflowModel: LanguageModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            lock.withLock { count += 1 }
+            return AsyncThrowingStream { $0.finish(throwing: ContextWindowExceeded(detail: "too long")) }
+        }
+        var calls: Int { lock.withLock { count } }
+    }
+
+    @Test("请求配置按记录文件段记:同一次运行的几轮只记一条;新的一次运行、压缩成功之后各重记")
+    func requestConfigPerSegment() async throws {
+        func run(_ ledger: Conversation, runFirstSeq: Int) async throws -> Conversation {
+            let loop = AgentLoop(model: StepModel(toolSteps: 0), tools: WordyTools(), sensors: Quiet(), system: "sys",
+                                 runFirstSeq: runFirstSeq)
+            return try await loop.run(ledger).conversation
+        }
+        func requests(_ log: Conversation) -> Int {
+            log.entries.filter { if case .request = $0.kind { return true } else { return false } }.count
+        }
+        let first = try await run(Conversation(items: [.user("一")]), runFirstSeq: 1)
+        let sameRun = try await run(first.appending(.user("二")), runFirstSeq: 1)
+        #expect(requests(sameRun) == 1)
+        let nextRun = sameRun.appending(.user("三"))
+        let next = try await run(nextRun, runFirstSeq: nextRun.nextSeq - 1)
+        #expect(requests(next) == 2)
+    }
+
+    @Test("请求戳落盘:发出序号压成区间串,读回逐个相同;早先的整数数组也认")
+    func stampRangeEncoding() throws {
+        let stamp = RequestStamp(requestSeq: 3, sentSeqs: [9, 1, 2, 3, 5, 7, 8], runtimeContext: nil)
+        let data = try JSONEncoder().encode(stamp)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""sentSeqs":"9,1-3,5,7-8""#))
+        #expect(try JSONDecoder().decode(RequestStamp.self, from: data) == stamp)
+        let legacy = Data(#"{"requestSeq":3,"sentSeqs":[1,2,4]}"#.utf8)
+        #expect(try JSONDecoder().decode(RequestStamp.self, from: legacy).sentSeqs == [1, 2, 4])
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(RequestStamp.self, from: Data(#"{"requestSeq":3,"sentSeqs":"5-2"}"#.utf8)) }
+        #expect(RequestStamp.compress([]) == "" && RequestStamp.expand("") == [])
     }
 }

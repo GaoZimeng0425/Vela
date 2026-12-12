@@ -9,8 +9,8 @@ struct LedgerRecordsTests {
 
     private func ledgerWithReply() -> Conversation {
         var log = Conversation(items: [.user("u1"), .observation(Observation(text: "o2"))])
-        let request = log.appendRecord(.request(RequestConfig(system: "sys", tools: [spec], model: "glm")))
-        log.appendRecord(.item(.assistant(AssistantMessage(text: "好")), .append),
+        let request = log.appendUnchecked(.request(RequestConfig(system: "sys", tools: [spec], model: "glm")))
+        log.appendUnchecked(.item(.assistant(AssistantMessage(text: "好")), .append),
                          requestStamp: RequestStamp(requestSeq: request, sentSeqs: [1, 2], runtimeContext: "<vela:ctx>x</vela:ctx>"))
         return log
     }
@@ -18,11 +18,11 @@ struct LedgerRecordsTests {
     @Test("各类记录与请求戳编解码往返不变")
     func codableRoundTrip() throws {
         var log = ledgerWithReply()
-        log.appendRecord(.compactionStart(CompactionStart(reason: .contextOverflow)))
+        log.appendUnchecked(.compactionStart(CompactionStart(reason: .contextOverflow)))
         try log.appendReplacement(.user("检查点"), covering: [1, 2],
-                                  summary: CompactionSummary(covered: [], tokensBefore: 99, model: "m", draft: "稿"))
-        log.appendRecord(.compactionEnd(CompactionEnd(failure: nil)))
-        log.appendRecord(.compactionEnd(CompactionEnd(failure: "输出为空")))
+                                  summary: SummaryProvenance(tokensBefore: 99, model: "m", draft: "稿"))
+        log.appendUnchecked(.compactionEnd(CompactionEnd(failure: nil)))
+        log.appendUnchecked(.compactionEnd(CompactionEnd(failure: "输出为空")))
         let decoded = try JSONDecoder().decode(Conversation.self, from: JSONEncoder().encode(log))
         #expect(decoded == log)
     }
@@ -30,10 +30,10 @@ struct LedgerRecordsTests {
     @Test("盖多条:留底带上摘要来历,清单以实际被盖序号为准;压缩记录与请求配置不进两个投影")
     func summaryCarriesProvenance() throws {
         var log = ledgerWithReply()
-        let start = log.appendRecord(.compactionStart(CompactionStart(reason: .stepBoundary)))
+        let start = log.appendUnchecked(.compactionStart(CompactionStart(reason: .stepBoundary)))
         let checkpoint = try log.appendReplacement(.user("检查点"), covering: [1, 2, 4],
-                                                   summary: CompactionSummary(covered: [7], tokensBefore: 10, model: "m", draft: "稿"))
-        log.appendRecord(.compactionEnd(CompactionEnd()))
+                                                   summary: SummaryProvenance(tokensBefore: 10, model: "m", draft: "稿"))
+        log.appendUnchecked(.compactionEnd(CompactionEnd()))
         #expect(log.entry(at: start + 1)?.kind
                 == .compactionSummary(CompactionSummary(covered: [1, 2, 4], tokensBefore: 10, model: "m", draft: "稿")))
         #expect(log.entry(at: checkpoint)?.kind

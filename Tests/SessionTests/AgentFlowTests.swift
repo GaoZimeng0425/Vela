@@ -187,7 +187,7 @@ struct AgentFlowTests {
             maxSteps: maxSteps,
             approvalTimeout: approvalTimeout,
             selectedText: { selection },
-            approvalAndContextResetWindow: window,
+            approvalAndTaskStateResetWindow: window,
             now: { clock.now },
             journal: journal,
             modelName: "test-model",

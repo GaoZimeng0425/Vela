@@ -64,7 +64,7 @@ func tempLedgerJournal(_ name: String = "ledger") -> SessionJournal {
 func writeAgentSession(_ journal: SessionJournal, id: String, continues: String? = nil, _ entries: [JournalEntry]) async -> String {
     let tape = SessionTape(id: id, journal: journal, now: Date.init)
     await tape.record(.sessionStart(.init(kind: .agent)))
-    if let continues { await tape.record(.continuation(.init(from: continues, seedItems: 0))) }
+    if let continues { await tape.record(.continuation(.init(from: continues, ledgerItems: 0))) }
     for entry in entries { await tape.record(entry) }
     return id
 }

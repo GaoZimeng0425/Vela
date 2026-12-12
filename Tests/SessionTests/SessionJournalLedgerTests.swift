@@ -29,7 +29,7 @@ struct SessionJournalLedgerTests {
     func roundTripsEveryKind() async throws {
         let journal = tempLedgerJournal()
         _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", (Self.base + Self.compaction).map(JournalEntry.ledger))
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation == (try Conversation(entries: Self.base + Self.compaction)))
         #expect(seed.unjournaledEntries.isEmpty)
     }
@@ -42,7 +42,7 @@ struct SessionJournalLedgerTests {
                 let kept = Self.base + Self.compaction.prefix(written)
                 let id = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", kept.map(JournalEntry.ledger))
                 if halfLine { try appendRaw(#"{"sessionId":"x","seq":99,"type":"compaction-"#, to: journal.fileURL(for: id)) }
-                let seed = try #require(journal.lastAgentChain())
+                let seed = try #require(journal.restoreLedger())
                 var log = seed.conversation
                 #expect(log.entries.map(\.seq) == kept.map(\.seq), "写了 \(written) 条")
                 #expect(log.foldIssues.isEmpty)
@@ -74,11 +74,11 @@ struct SessionJournalLedgerTests {
             .ledger(LedgerEntry(seq: 4, kind: .item(Self.user("c4"), .append))),
             .ledger(LedgerEntry(seq: 5, kind: .item(Self.user("c5"), .append))),
         ])
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation.entries.map(\.seq) == [1, 2, 3, 4, 5])
         #expect(seed.conversation.items == ["a1", "b1", "b2", "c4", "c5"].map(Self.user))
         try FileManager.default.removeItem(at: journal.fileURL(for: a))
-        let pruned = try #require(journal.lastAgentChain())
+        let pruned = try #require(journal.restoreLedger())
         #expect(pruned.conversation.entries.map(\.seq) == [2, 3, 4, 5])
         #expect(pruned.conversation.items == ["b1", "b2", "c4", "c5"].map(Self.user))
     }
@@ -91,9 +91,24 @@ struct SessionJournalLedgerTests {
         _ = await writeAgentSession(journal, id: "20261213-100000-cccccc", continues: a, [
             .ledger(LedgerEntry(seq: 2, kind: .item(Self.user("c2"), .append))),
         ])
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation.entries.map(\.seq) == [1, 2])
         #expect(seed.conversation.items == ["a3", "c2"].map(Self.user))
+    }
+
+    @Test("倒数兜底截掉之后不以工具结果开头:调用被截掉的那条结果一并丢弃")
+    func legacyFallbackDropsOrphanResult() async throws {
+        let journal = tempLedgerJournal("legacy-orphan")
+        let call = ToolCall(id: "c1", name: "shell", args: [:])
+        let a = await writeAgentSession(journal, id: "20261201-100000-aaaaaa", [
+            .item(.init(item: Self.user("a1"))), .item(.init(item: .assistant(AssistantMessage(text: "", calls: [call])))),
+            .item(.init(item: .toolResult(callID: "c1", name: "shell", result: .success("ok")))),
+        ])
+        _ = await writeAgentSession(journal, id: "20261213-100000-cccccc", continues: a, [
+            .ledger(LedgerEntry(seq: 2, kind: .item(Self.user("c2"), .append))),
+        ])
+        let seed = try #require(journal.restoreLedger())
+        #expect(seed.conversation.items == [Self.user("c2")])
     }
 
     @Test("整条链都是旧格式:从 1 编起,每场各补「已取消」配对,与升级前读法一致")
@@ -103,7 +118,7 @@ struct SessionJournalLedgerTests {
         _ = await writeAgentSession(journal, id: "20261201-100000-aaaaaa", [
             .item(.init(item: Self.user("a1"))), .item(.init(item: .assistant(AssistantMessage(text: "", calls: [call])))),
         ])
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation.entries.map(\.seq) == [1, 2, 3])
         #expect(seed.unjournaledEntries.isEmpty)  // 旧格式的配对在读的时候补,不另记
     }
@@ -117,7 +132,7 @@ struct SessionJournalLedgerTests {
         _ = await writeAgentSession(journal, id: "20261213-100000-000000", continues: older, [
             .ledger(LedgerEntry(seq: 2, kind: .item(Self.user("二"), .append))),
         ])
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.sessionId == "20261213-100000-000000")
         #expect(seed.conversation.items == ["一", "二"].map(Self.user))
     }
@@ -131,7 +146,7 @@ struct SessionJournalLedgerTests {
             .ledger(LedgerEntry(seq: 2, kind: .item(Self.user("重号"), .append))),
             .ledger(LedgerEntry(seq: 3, kind: .item(Self.user("三"), .append))),
         ])
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation.items == ["一", "二", "三"].map(Self.user))
     }
 
@@ -143,7 +158,7 @@ struct SessionJournalLedgerTests {
             .ledger(LedgerEntry(seq: 1, kind: .item(Self.user("一"), .append))),
             .ledger(LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "", calls: [call])), .append))),
         ])
-        let seed = try #require(journal.lastAgentChain())
+        let seed = try #require(journal.restoreLedger())
         let filler = LedgerEntry(seq: 3, kind: .item(.toolResult(callID: "c1", name: "shell", result: .failure("已取消:会话中途退出")), .append))
         #expect(seed.unjournaledEntries == [filler])
         #expect(seed.conversation.entries.last == filler)

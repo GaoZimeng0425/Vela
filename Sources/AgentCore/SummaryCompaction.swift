@@ -55,7 +55,9 @@ public struct SummaryCompaction: Compacting {
         cut = Self.pairBoundary(cut, viewSeqs: viewSeqs, ledger: ledger)
         guard cut > 0 else { return nil }
         let covered = Array(viewSeqs[..<cut])
-        return Region(covered: covered, sent: covered.compactMap { sentItems[$0] })
+        let sent = covered.compactMap { sentItems[$0] }
+        // 被压段里全是被观察规则挡在请求外的旧观察:发出去模型什么也看不到,不白发
+        return sent.isEmpty ? nil : Region(covered: covered, sent: sent)
     }
 
     /// 切点往前挪到不以工具结果开头:工具调用与它的结果不拆到两侧。
@@ -91,12 +93,12 @@ public struct SummaryCompaction: Compacting {
             return ledger
         case .draft(let draft):
             var log = ledger
-            log.appendRecord(.compactionStart(CompactionStart(reason: reason)))
+            log.appendUnchecked(.compactionStart(CompactionStart(reason: reason)))
             let tokens = region.sent.reduce(0) { $0 + slimming.estimator.tokens(of: $1) }
             do {
                 try log.appendReplacement(.user(CheckpointTemplate.render(draft)), covering: region.covered,
-                                          summary: CompactionSummary(covered: [], tokensBefore: tokens, model: modelName, draft: draft))
-                log.appendRecord(.compactionEnd(CompactionEnd()))
+                                          summary: SummaryProvenance(tokensBefore: tokens, model: modelName, draft: draft))
+                log.appendUnchecked(.compactionEnd(CompactionEnd()))
                 compactionDebugLog("摘要:盖住 \(region.covered.count) 条(约 \(tokens) token)")
                 return log
             } catch {
@@ -113,8 +115,8 @@ public struct SummaryCompaction: Compacting {
     private func failed(_ ledger: Conversation, reason: CompactionReason, why: String) -> Conversation {
         compactionDebugLog("摘要失败(已重试一次),带着完整历史继续:\(why)")
         var log = ledger
-        log.appendRecord(.compactionStart(CompactionStart(reason: reason)))
-        log.appendRecord(.compactionEnd(CompactionEnd(failure: why)))
+        log.appendUnchecked(.compactionStart(CompactionStart(reason: reason)))
+        log.appendUnchecked(.compactionEnd(CompactionEnd(failure: why)))
         return log
     }
 

@@ -4,8 +4,9 @@ import AgentCore
 // 重启重建主 Agent 的账(ADR-0024 4.8;修订 ADR-0020 第 3 条):沿 `continuation` 把一条链上的记录文件读全,
 // 按落盘的账序号原样拼回,不重新编号——短版里的「完整内容见 #N」跨重启有效。
 
-/// 重启恢复用的上一场(ADR-0014 经 ADR-0020 修订:从会话记录回读)。
-public struct ContinuationSeed: Sendable, Equatable {
+/// 重启时从会话记录拼回的主 Agent 那一本长期会话(ADR-0024 4.3、4.8;修订 ADR-0020 第 3 条)。
+public struct RestoredLedger: Sendable, Equatable {
+    /// 最新一段的会话 id(下一次运行的记录文件接在它之后)
     public let sessionId: String
     /// 整条链拼回的账(按账序号;旧格式的记录按位置补编号)
     public let conversation: Conversation
@@ -19,20 +20,20 @@ public struct ContinuationSeed: Sendable, Equatable {
 }
 
 extension SessionJournal {
-    /// 重启后的种子:最新一场有日志条目的 Agent 会话 + 沿 continuation 往前拼到链头(或已被清理的那一场)。
+    /// 重启拼回整本账:最新一段有账的 Agent 记录 + 沿 continuation 往前拼到链头(或已被清理的那一段)。
     /// 与运行期一致:一场里各轮(含出错、被拒、打断的那一轮)已入账的部分都在账上,所以不按收尾结局挑。
     /// 没有日志条目的(开麦失败、收音失败、没听到内容)照旧跳过。
-    public func lastAgentChain(maxFiles: Int = 100_000) -> ContinuationSeed? {
+    public func restoreLedger(maxFiles: Int = 100_000) -> RestoredLedger? {
         guard let (lines, chain) = mainAgentChain(maxFiles: maxFiles), let newest = chain.last else { return nil }
         let rebuilt = Self.rebuild(chain)
         let ended = newest.end?.timestamp ?? lines.last?.timestamp ?? now()
-        return ContinuationSeed(
+        return RestoredLedger(
             sessionId: newest.id,
             conversation: rebuilt.conversation,
             endedAt: ended.timeIntervalSince1970,
             grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
             unreadInputs: newest.unread,
-            unjournaledEntries: rebuilt.fillers)
+            unjournaledEntries: rebuilt.unjournaledEntries)
     }
 
     /// 主 Agent 的那条链(从旧到新)与最新一场的全部行:最新一场有账的 Agent 会话,沿 continuation 往前读到头。
@@ -79,7 +80,7 @@ extension SessionJournal {
     /// - 旧格式(第 3 步之前,没有账序号)的条目接在第一份新格式记录之前,按「它的首个账序号 − 1」往回倒数编号——
     ///   与升级那次运行期的编号一致,旧文件被清掉一部分也不错位。倒数到小于 1(记录被改过、对不上)时,
     ///   只留能编上号的最近那些,更早的丢弃并打调试日志。整条链都是旧格式时从 1 编起。
-    static func rebuild(_ chain: [ParsedSession]) -> RebuiltLedger {
+    static func rebuild(_ chain: [ParsedSession]) -> ChainRebuild {
         let firstNew = chain.firstIndex { !$0.ledger.isEmpty } ?? chain.endIndex
         var legacy = chain[..<firstNew].flatMap { $0.legacyItems + danglingResults($0.legacyItems) }
         let recorded = chain[firstNew...].flatMap(\.ledger)
@@ -87,6 +88,8 @@ extension SessionJournal {
         if firstSeq - legacy.count < 1 {
             AgentFlow.dbg("旧格式记录 \(legacy.count) 条接不到账序号 #\(firstSeq) 之前,只留最近 \(firstSeq - 1) 条")
             legacy = Array(legacy.suffix(max(0, firstSeq - 1)))
+            // 截掉之后不以工具结果开头(它的调用被截掉了,孤立的结果模型接口会拒收)
+            while case .toolResult = legacy.first { legacy.removeFirst() }
         }
         let start = firstSeq - legacy.count
         var entries = legacy.enumerated().map { LedgerEntry(seq: start + $0.offset, kind: .item($0.element, .append)) }
@@ -110,13 +113,13 @@ extension SessionJournal {
         }
         var conversation = (try? Conversation(entries: entries)) ?? Conversation()
         let added = danglingResults(conversation.items).map { conversation.append($0) }.count
-        return RebuiltLedger(conversation: conversation, fillers: Array(conversation.entries.suffix(added)), seqsByFile: seqsByFile)
+        return ChainRebuild(conversation: conversation, unjournaledEntries: Array(conversation.entries.suffix(added)), seqsByFile: seqsByFile)
     }
 
     /// 拼回的账:账本身、补的「已取消」结果(已接在账尾)、链上每个文件各占哪些账序号(与链同序)。
-    struct RebuiltLedger {
+    struct ChainRebuild {
         let conversation: Conversation
-        let fillers: [LedgerEntry]
+        let unjournaledEntries: [LedgerEntry]
         let seqsByFile: [[Int]]
     }
 

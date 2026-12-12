@@ -102,7 +102,7 @@ final class AgentRecorder {
         let next = await journal.open(segmentStart)
         tape = next
         lastWrite = nil
-        await record(.continuation(.init(from: previous, seedItems: 0)))
+        await record(.continuation(.init(from: previous, ledgerItems: 0)))
     }
 
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {

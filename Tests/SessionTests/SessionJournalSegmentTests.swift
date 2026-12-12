@@ -60,10 +60,10 @@ struct SessionJournalSegmentTests {
     func prunesCoveredPrefix() async throws {
         let journal = tempLedgerJournal("segments")
         let ids = try await writeChain(journal, twoCompactions(ages: [40, 40, 40, 40]))
-        let before = try #require(journal.lastAgentChain()).conversation
+        let before = try #require(journal.restoreLedger()).conversation
         journal.prune(keepingDays: 30)
         #expect(ids.map { exists(journal, $0) } == [false, false, false, true])
-        let after = try #require(journal.lastAgentChain()).conversation
+        let after = try #require(journal.restoreLedger()).conversation
         #expect(after.compactedForModel() == before.compactedForModel())
         #expect(after.foldIssues.isEmpty)
         #expect(try after.restoredRequest(forReplySeq: 20) == before.restoredRequest(forReplySeq: 20))
@@ -75,10 +75,10 @@ struct SessionJournalSegmentTests {
         // 只有第一次压缩:B 里的 #5、#6 还在模型视图里
         let segments = Array(twoCompactions(ages: [40, 40, 40, 40]).prefix(3))
         let ids = try await writeChain(journal, segments)
-        let before = try #require(journal.lastAgentChain()).conversation
+        let before = try #require(journal.restoreLedger()).conversation
         journal.prune(keepingDays: 30)
         #expect(ids.map { exists(journal, $0) } == [false, true, true])
-        let after = try #require(journal.lastAgentChain()).conversation
+        let after = try #require(journal.restoreLedger()).conversation
         #expect(after.compactedForModel() == before.compactedForModel())
         #expect(try after.restoredRequest(forReplySeq: 12) == before.restoredRequest(forReplySeq: 12))
     }
@@ -105,7 +105,7 @@ struct SessionJournalSegmentTests {
         // C 还在 30 天内:A、B 删掉,C 留着;C 里的回复 #12 当时发出过 B 的 #5、#6
         _ = try await writeChain(journal, twoCompactions(ages: [40, 40, 10, 10]))
         journal.prune(keepingDays: 30)
-        let after = try #require(journal.lastAgentChain()).conversation
+        let after = try #require(journal.restoreLedger()).conversation
         #expect(throws: RequestRestoreError.itemMissing(seq: 5)) { try after.restoredRequest(forReplySeq: 12) }
         #expect(throws: Never.self) { try after.restoredRequest(forReplySeq: 20) }
     }

@@ -79,15 +79,40 @@ public enum JournalEntry: Sendable, Equatable {
         }
     }
 
+    /// 接上一段:这个记录文件接在哪个文件之后(主 Agent 那一本长期会话的分段链,ADR-0024 4.8 第 8 条)。
     public struct Continuation: Sendable, Equatable, Codable {
-        /// 上一场的会话 id
+        /// 上一段的会话 id
         public let from: String
-        /// 带进本场的上文条数(原样投影的条数;长期会话里就是整本账,不截断)
-        public let seedItems: Int
+        /// 接上时账的原样投影有多少条(只作排查参考;压缩换段时记 0)
+        public let ledgerItems: Int
+        /// 同一次运行里压缩换的段(上一段与本段是同一次运行;重启算「未处理」时把这几段的旁注合在一起看)
+        public let sameRun: Bool
 
-        public init(from: String, seedItems: Int) {
+        public init(from: String, ledgerItems: Int, sameRun: Bool = false) {
             self.from = from
-            self.seedItems = seedItems
+            self.ledgerItems = ledgerItems
+            self.sameRun = sameRun
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case from, ledgerItems, sameRun
+            /// 第 3 步之前的写法(那时叫「带进本场的上文条数」)
+            case legacyItems = "seedItems"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            from = try container.decode(String.self, forKey: .from)
+            ledgerItems = try container.decodeIfPresent(Int.self, forKey: .ledgerItems)
+                ?? container.decodeIfPresent(Int.self, forKey: .legacyItems) ?? 0
+            sameRun = try container.decodeIfPresent(Bool.self, forKey: .sameRun) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(from, forKey: .from)
+            try container.encode(ledgerItems, forKey: .ledgerItems)
+            if sameRun { try container.encode(true, forKey: .sameRun) }
         }
     }
 
