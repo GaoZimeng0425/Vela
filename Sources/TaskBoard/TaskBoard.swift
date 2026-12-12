@@ -1,0 +1,233 @@
+import Foundation
+
+/// 一条事件套不上看板(读不出、没有对应的卡、走列不合规矩):带序号报出,看板跳过这一条(ADR-0024 4.6 第 9 条)
+public struct TaskBoardRejection: Error, Sendable, Equatable, CustomStringConvertible {
+    public let seq: Int
+    public let reason: String
+
+    public var description: String { "第 \(seq) 条:\(reason)" }
+}
+
+/// 任务看板(ADR-0024 4.6):每件任务一张卡,卡在几列之间往前走,谁推的、什么时候推的都记在卡上。
+/// 状态全由事件算出:平时来事件与启动时重放走的是同一个 apply,处理时不看时钟、不取随机数,
+/// 卡上的时刻一律取事件上 hub 盖的收到时刻;不另存第二份状态。
+/// 对外两个口:订阅状态变化(cardChanges)、按任务号查(card(taskID:))。
+public final class TaskBoard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cardsByID: [String: TaskCard] = [:]
+    /// 建卡先后(按任务号),allCards 按它排
+    private var order: [String] = []
+    private var rejected: [TaskBoardRejection] = []
+    private var subscribers: [Int: AsyncStream<TaskCard>.Continuation] = [:]
+    private var nextSubscriberID = 0
+
+    public init() {}
+
+    // MARK: - 对外两个口
+
+    /// 按任务号查
+    public func card(taskID: String) -> TaskCard? {
+        lock.withLock { cardsByID[taskID] }
+    }
+
+    /// 全部卡,按建卡先后
+    public var allCards: [TaskCard] {
+        lock.withLock { order.compactMap { cardsByID[$0] } }
+    }
+
+    /// 套不上而被跳过的事件(按处理先后)
+    public var rejections: [TaskBoardRejection] {
+        lock.withLock { rejected }
+    }
+
+    /// 订阅状态变化:每次某张卡变了,推一份它的新状态(重放时同样会推)。不缓冲上限,订阅方慢也不丢。
+    public func cardChanges() -> AsyncStream<TaskCard> {
+        let (stream, continuation) = AsyncStream<TaskCard>.makeStream(bufferingPolicy: .unbounded)
+        let id = lock.withLock { () -> Int in
+            defer { nextSubscriberID += 1 }
+            subscribers[nextSubscriberID] = continuation
+            return nextSubscriberID
+        }
+        continuation.onTermination = { [weak self] _ in
+            guard let self else { return }
+            _ = self.lock.withLock { self.subscribers.removeValue(forKey: id) }
+        }
+        return stream
+    }
+
+    // MARK: - 处理事件
+
+    /// 处理一条事件,返回它推动后的那张卡;套不上抛 TaskBoardRejection(同时记进 rejections),看板不变。
+    @discardableResult
+    public func apply(_ event: TaskBoardEvent) throws -> TaskCard {
+        let outcome: Result<TaskCard, TaskBoardRejection> = lock.withLock {
+            let existing = event.subject.flatMap { cardsByID[$0] }
+            let result = Result { try TaskCardTransition.next(existing, for: event) }
+                .mapError { TaskBoardRejection(seq: event.seq, reason: "\($0)") }
+            switch result {
+            case .success(let card):
+                if cardsByID[card.taskID] == nil { order.append(card.taskID) }
+                cardsByID[card.taskID] = card
+            case .failure(let rejection):
+                rejected.append(rejection)
+            }
+            return result
+        }
+        let card = try outcome.get()
+        let listeners = lock.withLock { Array(subscribers.values) }
+        listeners.forEach { $0.yield(card) }
+        return card
+    }
+
+    /// 按序喂一段事件(重放、测试复现用);套不上的跳过,照常处理其余的。返回这一段里被跳过的。
+    @discardableResult
+    public func replay(_ events: [TaskBoardEvent]) -> [TaskBoardRejection] {
+        events.compactMap { event in
+            do {
+                try apply(event)
+                return nil
+            } catch let rejection as TaskBoardRejection {
+                return rejection
+            } catch {
+                return TaskBoardRejection(seq: event.seq, reason: "\(error)")
+            }
+        }
+    }
+}
+
+/// 套不上的原因(转成 TaskBoardRejection 前的内部错误)
+struct TaskCardMismatch: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+
+/// 一条事件把一张卡推成什么样(纯函数:同样的卡 + 同样的事件,结果永远相同)
+enum TaskCardTransition {
+    static func next(_ card: TaskCard?, for event: TaskBoardEvent) throws -> TaskCard {
+        guard let type = TaskEventType(event.type) else {
+            throw TaskCardMismatch("「\(event.type)」不是看板认得的任务事件")
+        }
+        guard let taskID = event.subject, !taskID.isEmpty else {
+            throw TaskCardMismatch("「\(event.type)」没有任务号(subject)")
+        }
+        switch type {
+        case .dispatch(let kind):
+            guard card == nil else { throw TaskCardMismatch("任务号 \(taskID) 已经有卡,重复的派活") }
+            let body = try decode(TaskEventBody.Dispatch.self, event)
+            var created = TaskCard(taskID: taskID, kind: kind, instruction: body.instruction,
+                                   column: .dispatched, dispatchedAt: event.recordedAt)
+            created.handlings.append(handling(event, .moved(to: .dispatched)))
+            return created
+        case .notice(let kind), .stop(let kind):
+            var current = try existing(card, taskID, event)
+            if let cardKind = current.kind, cardKind != kind {
+                throw TaskCardMismatch("任务 \(taskID) 是 \(cardKind) 类型,对不上「\(event.type)」")
+            }
+            if case .notice = type { _ = try decode(TaskEventBody.Notice.self, event) }
+            current.handlings.append(handling(event, type == .stop(kind: kind) ? .stop : .notice))
+            return current
+        case .undelivered:
+            var current = try existing(card, taskID, event)
+            current.handlings.append(handling(event, .undelivered))
+            return current
+        case .progress:
+            return try progress(try unfinished(card, taskID, event), event)
+        case .completed:
+            let body = try decode(TaskEventBody.Completed.self, event)
+            var current = try card.map { try unfinished($0, taskID, event) } ?? orphan(taskID)
+            current.conclusion = body.conclusion
+            current.journalID = body.journalID ?? current.journalID
+            current.noticesRead = body.noticesRead
+            current.noticesUnread = body.noticesUnread
+            return finish(current, .completed, event, worker: event.source)
+        case .failed:
+            let body = try decode(TaskEventBody.Failed.self, event)
+            var current = try card.map { try unfinished($0, taskID, event) } ?? orphan(taskID)
+            let reason = TaskFailureReason(rawValue: body.reason)
+            current.failureReason = reason
+            current.failureDetail = body.detail
+            current.journalID = body.journalID ?? current.journalID
+            current.noticesRead = body.noticesRead
+            current.noticesUnread = body.noticesUnread
+            // 组装根补发的「进程重启」失败不是干活 Agent 推的,不改「谁在做」
+            let worker = reason == .processRestart ? current.worker : event.source
+            return finish(current, reason == .stopped ? .stopped : .failed, event, worker: worker)
+        }
+    }
+
+    private static func progress(_ card: TaskCard, _ event: TaskBoardEvent) throws -> TaskCard {
+        let body = try decode(TaskEventBody.Progress.self, event)
+        var current = card
+        current.worker = event.source
+        switch body.phase {
+        case .start:
+            try require(current, in: .dispatched, event)
+            current.startedAt = event.recordedAt
+            return moved(current, .running, event)
+        case .approvalPending:
+            try require(current, in: .running, event)
+            return moved(current, .awaitingApproval, event)
+        case .approvalSettled:
+            try require(current, in: .awaitingApproval, event)
+            return moved(current, .running, event)
+        case .step:
+            guard let tool = body.tool, !tool.isEmpty else {
+                throw TaskCardMismatch("任务 \(card.taskID) 的步骤没有工具名")
+            }
+            current.steps.append(TaskStep(seq: event.seq, tool: tool, note: body.note ?? "", at: event.recordedAt))
+            current.handlings.append(handling(event, .stepped))
+            return current
+        }
+    }
+
+    /// 结果事件来了却没有卡:照样建一张,任务说明写「读不出」(4.6 第 9 条)
+    private static func orphan(_ taskID: String) -> TaskCard {
+        TaskCard(taskID: taskID, kind: nil, instruction: TaskCard.unreadableInstruction,
+                 column: .dispatched, dispatchedAt: nil)
+    }
+
+    private static func finish(_ card: TaskCard, _ column: TaskColumn, _ event: TaskBoardEvent, worker: String?) -> TaskCard {
+        var current = card
+        current.endedAt = event.recordedAt
+        current.worker = worker
+        return moved(current, column, event)
+    }
+
+    private static func moved(_ card: TaskCard, _ column: TaskColumn, _ event: TaskBoardEvent) -> TaskCard {
+        var current = card
+        current.column = column
+        current.handlings.append(handling(event, .moved(to: column)))
+        return current
+    }
+
+    private static func handling(_ event: TaskBoardEvent, _ action: TaskHandlingAction) -> TaskHandling {
+        TaskHandling(seq: event.seq, actor: event.source, at: event.recordedAt, action: action)
+    }
+
+    private static func existing(_ card: TaskCard?, _ taskID: String, _ event: TaskBoardEvent) throws -> TaskCard {
+        guard let card else { throw TaskCardMismatch("任务 \(taskID) 没有卡,「\(event.type)」套不上") }
+        return card
+    }
+
+    private static func unfinished(_ card: TaskCard?, _ taskID: String, _ event: TaskBoardEvent) throws -> TaskCard {
+        let current = try existing(card, taskID, event)
+        guard !current.column.isFinished else {
+            throw TaskCardMismatch("任务 \(taskID) 已经结束(\(current.column.rawValue)),「\(event.type)」套不上")
+        }
+        return current
+    }
+
+    private static func require(_ card: TaskCard, in column: TaskColumn, _ event: TaskBoardEvent) throws {
+        guard card.column == column else {
+            throw TaskCardMismatch("任务 \(card.taskID) 在 \(card.column.rawValue),「\(event.type)」要求它在 \(column.rawValue)")
+        }
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ event: TaskBoardEvent) throws -> T {
+        do {
+            return try TaskEventBody.decode(type, from: event.body)
+        } catch {
+            throw TaskCardMismatch("「\(event.type)」的正文读不出")
+        }
+    }
+}

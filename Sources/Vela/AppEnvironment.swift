@@ -14,6 +14,7 @@ import CommonTools
 import ScreenContext
 import AgentCore
 import EventCore
+import TaskBoard
 import ComputerUse
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
@@ -48,6 +49,8 @@ final class AppEnvironment: ObservableObject {
     let eventHub: EventHub
     /// 路由表加载器:内建默认表 + ~/.vela/routes.json(存在就整份替换),监视热重载
     let routeLoader: RouteTableLoader
+    /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
+    let taskBoard: TaskBoard
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
@@ -197,14 +200,14 @@ final class AppEnvironment: ObservableObject {
         // 只在「空闲 → 忙」时占用 Esc:旧会话卡住时新按的会话排在它后面开不了,
         // 不再重报忙——否则会把看门狗刚释放的 Esc 又占给一条卡死的链
         coordinator.onActivityChanged = { SessionEscape.setActive($0) }
-        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。此步还没有业务节点,内建默认表为空表。
+        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。内建默认表里现在只有任务看板一个业务节点(BuiltinRoutes)。
         // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let notice = EventProblemNotice { text in
             Task { @MainActor in AppEnvironment.shared.status.show(.error(text)) }
         }
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
-        let routeLoader = RouteTableLoader(defaultTable: .empty, userTableURL: VelaHome.url("routes.json"))
+        let routeLoader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: VelaHome.url("routes.json"))
         self.routeLoader = routeLoader
         let initialRoutes = routeLoader.reload()
         notice.reportLoad(initialRoutes.problems)
@@ -217,6 +220,12 @@ final class AppEnvironment: ObservableObject {
             self.eventHub = EventHub(unavailable: "\(error)", routes: initialRoutes.table, onProblem: reportEventProblem)
         }
         let hubForRoutes = eventHub
+        // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
+        let taskBoard = TaskBoard()
+        self.taskBoard = taskBoard
+        Task.detached { [eventHub] in
+            await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)
+        }
         routeLoader.startWatching { [weak routeLoader] load in
             notice.reportLoad(load.problems)
             AgentFlow.dbg("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")

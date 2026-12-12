@@ -22,6 +22,7 @@ let package = Package(
         .library(name: "ScreenContext", targets: ["ScreenContext"]),
         .library(name: "AgentCore", targets: ["AgentCore"]),
         .library(name: "EventCore", targets: ["EventCore"]),
+        .library(name: "TaskBoard", targets: ["TaskBoard"]),
     ],
     dependencies: [
         // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
@@ -36,7 +37,7 @@ let package = Package(
             "HotkeyCenter", "AudioIn", "Transcriber",
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
-            "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore",
+            "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
@@ -58,6 +59,8 @@ let package = Package(
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         .target(name: "AgentCore"),
         .target(name: "EventCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
+        // 任务看板(ADR-0024 4.6):叶子,只依赖 Foundation;事件以自己的值类型进来,节点适配器在组装根
+        .target(name: "TaskBoard"),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
@@ -76,5 +79,8 @@ let package = Package(
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard"]),
+        // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放)
+        .testTarget(name: "VelaTests", dependencies: ["Vela", "EventCore", "TaskBoard"]),
     ]
 )
