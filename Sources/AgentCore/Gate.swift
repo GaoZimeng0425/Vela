@@ -106,8 +106,8 @@ public struct GateDenied: Error, Sendable, Equatable {
     public init(reason: String) { self.reason = reason }
 }
 
-/// 放行记忆(ADR-0014):放行过的规则集合,隔离单位是一条**延续链**——
-/// 会话延续时由编排层把同一个实例注入新执行器,开新对话时 reset。
+/// 放行记忆:放行过的规则集合。编排层把同一个实例注入每次新建的执行器,跨运行保留;
+/// 主 Agent 距上次运行结束超过清理窗口、或「重新开始」时 reset(ADR-0024 第 7 节;原 ADR-0014 的延续链已退役)。
 /// 锁保护的引用类型:编排层(init 同步恢复)与 actor 执行器都要同步读写。
 public final class ApprovalMemory: @unchecked Sendable {
     private let lock = NSLock()
@@ -123,7 +123,7 @@ public final class ApprovalMemory: @unchecked Sendable {
         lock.withLock { ids.contains(ruleID) }
     }
 
-    /// 新对话开链:清空(时间窗外 / 首次会话)。
+    /// 清空(超过清理窗口 / 首次运行 / 重新开始)。
     public func reset() {
         lock.withLock { ids.removeAll() }
     }
@@ -173,7 +173,7 @@ public struct GateDecision: Sendable, Equatable, Codable {
 }
 
 /// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
-/// 默认自带新记忆 = 独立会话(ADR-0008 原语义);编排层注入共享记忆即跨场延续(ADR-0014)。
+/// 默认自带新记忆 = 独立会话(ADR-0008 原语义);编排层注入共享记忆即跨运行保留放行。
 public actor GatedExecutor: ToolExecuting {
     public nonisolated let specs: [ToolSpec]
     private let inner: any ToolExecuting

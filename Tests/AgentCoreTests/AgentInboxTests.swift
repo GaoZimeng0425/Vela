@@ -219,9 +219,9 @@ struct AgentInboxTests {
         let i1 = try #require(second.firstIndex(of: Self.said("一")))
         let i2 = try #require(second.firstIndex(of: Self.said("二")))
         #expect(i1 + 1 == i2)
-        let read = events.all.compactMap { if case .inputRead(let m) = $0 { return m.id } else { return nil } }
+        let read = events.all.compactMap { if case .inputRead(let m, _) = $0 { return m.id } else { return nil } }
         #expect(read == ["e1", "e2"])
-        let appendedUsers = events.all.filter { if case .appended(.user) = $0 { return true }; return false }
+        let appendedUsers = events.all.filter { if case .appended(let entry) = $0, case .user? = entry.item { return true }; return false }
         #expect(appendedUsers.isEmpty)
     }
 
@@ -302,7 +302,7 @@ struct AgentInboxTests {
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
                              compactor: ReplacingCompactor())
         let outcome = try await loop.run(start) { events.add($0) }
-        let appended = events.all.compactMap { if case .appended(let item) = $0 { return item } else { return nil } }
+        let appended = events.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
         #expect(!appended.contains(.user("〔短版〕")))
         let replaced = events.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
         #expect(replaced == [LedgerEntry(seq: 2, kind: .item(.user("〔短版〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)))])

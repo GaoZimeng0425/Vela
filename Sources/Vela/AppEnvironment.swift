@@ -158,14 +158,23 @@ final class AppEnvironment: ObservableObject {
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
             context: contextState)
-        // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天、原始录音只留 7 天(启动时清旧的)
+        // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
+        // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        // 启动即清一次,之后每天一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
-        Task.detached {
+        // 启动时在后台读一遍主 Agent 的链:拼账交给 AgentFlow(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
+        // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
+        let restoring = Task.detached { () -> RestoredLedger? in
             journal.excludeFromBackup()
+            let load = journal.loadMainLedger()
+            let restored = load.map { journal.restoreLedger(from: $0) }
+            // 启动清理用这份解析,做完就放掉(单独一个任务,别让每日循环一直攥着它)
+            Task.detached { journal.prune(keepingDays: 30, audioKeepingDays: 7, mainLedger: load) }
+            return restored
+        }
+        Task.detached {
             while !Task.isCancelled {
-                journal.prune(keepingDays: 30, audioKeepingDays: 7)
                 try? await Task.sleep(for: .seconds(86_400))
+                journal.prune(keepingDays: 30, audioKeepingDays: 7)
             }
         }
         let dictationMode = dictation ?? DictationFlow(
@@ -182,17 +191,23 @@ final class AppEnvironment: ObservableObject {
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
             selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
-            journal: journal,  // 会话记录;重启后的会话延续也从这里回读(ADR-0020)
+            journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
             modelName: ModelPreferences.brainModel,
             releasePointing: { snapshotter.releasePointing() },  // 会话结束解除指点钉住(ADR-0019)
             feed: chatFeed,
             context: contextState,
             frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 状态块前台轨迹采样
-            // 步边界记账 + 工具结果瘦身(ADR-0024 4.8):估算达到窗口 80% 时把超长工具结果换成短版
-            compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow))
+            // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
+            // (摘要模型先用决策模型;单独配便宜模型时换掉 model/modelName 即可)
+            compactor: SummaryCompaction(
+                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
+                model: brainModel, modelName: ModelPreferences.brainModel),
+            restoring: restoring
         )
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.coordinator = coordinator
+        // 拼账一好就装进来:对话窗口回填消息、放行记忆同时恢复(不等第一次运行;运行开头等的是同一个任务)
+        Task { @MainActor [agent] in await agent.awaitRestore() }
         // 会话进行中按 Esc = 打断(只在会话期占用 Esc,结束即释放)
         SessionEscape.install {
             let countAtInterrupt = coordinator.sessionCount
@@ -306,6 +321,23 @@ final class AppEnvironment: ObservableObject {
                 chatWindow.restoreDraft(text)
             })
         }
+    }
+
+    /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条):主 Agent 的账归档、另起一本。有会话在进行时不做,提示先停止。
+    /// 经会话协调器排成一场会话:与运行串行,做的过程中打的字排在它之后、接的是新账。
+    func startOverAgent() {
+        let busy = "正在进行中:先按 Esc 停下来,再重新开始"
+        let started = coordinator.runWhenIdle { [agent, status] in
+            switch await agent.startOver() {
+            case .done:
+                break  // 消息列表里已有「已重新开始」的提示,浮窗不再闪一下
+            case .busy:
+                status.show(.error(busy))
+            case .notSaved:
+                status.show(.error("没能写入会话记录,没有重新开始"))
+            }
+        }
+        if !started { status.show(.error(busy)) }
     }
 
     /// 让 Vela 离开前台、把前台交还最近一个非 Vela 应用;返回前台是否已不是 Vela(上限 500ms)。

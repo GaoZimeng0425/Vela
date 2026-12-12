@@ -3,7 +3,7 @@ import Foundation
 // MARK: - 工具目录(大脑可见的 schema)
 
 /// 工具参数声明(原生 tool-use JSON Schema 的投影)。
-public struct ToolParam: Sendable, Equatable {
+public struct ToolParam: Sendable, Equatable, Codable {
     /// "string" | "number" | "boolean"(A-3 起 move_cursor 用 boolean)
     public let type: String
     public let name: String
@@ -19,7 +19,7 @@ public struct ToolParam: Sendable, Equatable {
 }
 
 /// 一个工具的对外说明(LLM 客户端据此生成 tools 数组)。
-public struct ToolSpec: Sendable, Equatable {
+public struct ToolSpec: Sendable, Equatable, Codable {
     public let name: String
     public let description: String
     public let parameters: [ToolParam]

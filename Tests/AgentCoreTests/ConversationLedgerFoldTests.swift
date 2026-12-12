@@ -14,7 +14,7 @@ struct ConversationLedgerFoldTests {
             return !visible.contains(entry.seq)
         }.map(\.seq))
         return try Conversation(entries: log.entries.filter { entry in
-            if case .coverList = entry.kind { return !dropped.contains(entry.seq + 1) }
+            if case .compactionSummary = entry.kind { return !dropped.contains(entry.seq + 1) }
             return !dropped.contains(entry.seq)
         })
     }
@@ -27,8 +27,8 @@ struct ConversationLedgerFoldTests {
         let log = try Conversation(entries: [
             LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
             LedgerEntry(seq: 4, kind: .item(.user("u4"), .append)),
-            LedgerEntry(seq: 5, kind: .coverList([1, 2, 3])),
-            LedgerEntry(seq: 6, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1))),
+            LedgerEntry(seq: 5, kind: .compactionSummary(CompactionSummary(covered: [1, 2, 3]))),
+            LedgerEntry(seq: 6, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1, summarySeq: 5))),
         ])
         #expect(log.compactedForModel() == [.user("检查点"), .user("u4")])
         #expect(log.items == [.user("u3"), .user("u4")])
@@ -88,15 +88,15 @@ struct ConversationLedgerFoldTests {
         }
         #expect(log == before)
         #expect(try log.appendReplacement(.user("R6"), covering: [5, 3]) == 7)
-        #expect(log.entries.last?.kind == .item(.user("R6"), .replace(firstSeq: 5, lastSeq: 3, anchorSeq: 1)))
+        #expect(log.entries.last?.kind == .item(.user("R6"), .replace(firstSeq: 5, lastSeq: 3, anchorSeq: 1, summarySeq: 6)))
     }
 
     @Test("清单全部不在账上:按锚点插回,不排到后面的条目之后")
     func allCoveredMissingUsesAnchor() throws {
         let log = try Conversation(entries: [
             LedgerEntry(seq: 7, kind: .item(.user("尾"), .append)),
-            LedgerEntry(seq: 8, kind: .coverList([1, 2])),
-            LedgerEntry(seq: 9, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 2, anchorSeq: 1))),
+            LedgerEntry(seq: 8, kind: .compactionSummary(CompactionSummary(covered: [1, 2]))),
+            LedgerEntry(seq: 9, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 2, anchorSeq: 1, summarySeq: 8))),
             LedgerEntry(seq: 10, kind: .item(.user("新"), .append)),
         ])
         #expect(log.compactedForModel() == [.user("检查点"), .user("尾"), .user("新")])
@@ -119,7 +119,7 @@ struct ConversationLedgerFoldTests {
         let log = try Conversation(items: (1...49).map { ConversationItem.user("u\($0)") })
             .appendingReplacement(.user("短版"), covering: [10])
             .appendingReplacement(.user("合并"), covering: [50, 49])
-        #expect(log.entries.last?.kind == .item(.user("合并"), .replace(firstSeq: 50, lastSeq: 49, anchorSeq: 10)))
+        #expect(log.entries.last?.kind == .item(.user("合并"), .replace(firstSeq: 50, lastSeq: 49, anchorSeq: 10, summarySeq: 51)))
         let before = log.compactedForModel()
         #expect(before[9] == .user("合并"))
         #expect(before[10] == .user("u11"))
@@ -143,35 +143,47 @@ struct ConversationLedgerFoldTests {
         let mismatched = try Conversation(entries: [
             LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
             LedgerEntry(seq: 2, kind: .item(.user("u2"), .append)),
-            LedgerEntry(seq: 3, kind: .coverList([1, 2])),
-            LedgerEntry(seq: 4, kind: .item(.user("检查点"), .replace(firstSeq: 2, lastSeq: 2, anchorSeq: 2))),
+            LedgerEntry(seq: 3, kind: .compactionSummary(CompactionSummary(covered: [1, 2]))),
+            LedgerEntry(seq: 4, kind: .item(.user("检查点"), .replace(firstSeq: 2, lastSeq: 2, anchorSeq: 2, summarySeq: 3))),
         ])
         #expect(mismatched.compactedForModel() == [.user("u1"), .user("u2"), .user("检查点")])
         #expect(mismatched.foldIssues == [.coverListMismatch(replaceSeq: 4, coverList: [1, 2])])
     }
 
-    @Test("留底清单后面不是替换条目:给出诊断,视图照常")
-    func orphanedCoverListReported() throws {
+    @Test("引用的留底不在本条之前、或不是留底记录:记清单缺失,什么也不盖")
+    func summaryReferenceMustPointBackToSummary() throws {
         let log = try Conversation(entries: [
             LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
-            LedgerEntry(seq: 2, kind: .coverList([1])),
-            LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
-            LedgerEntry(seq: 4, kind: .coverList([1])),
+            LedgerEntry(seq: 2, kind: .item(.user("u2"), .append)),
+            LedgerEntry(seq: 3, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 2, anchorSeq: 1, summarySeq: 2))),
         ])
-        #expect(log.compactedForModel() == [.user("u1"), .user("u3")])
-        #expect(log.foldIssues == [.coverListOrphaned(coverListSeq: 2), .coverListOrphaned(coverListSeq: 4)])
+        #expect(log.compactedForModel() == [.user("u1"), .user("u2"), .user("检查点")])
+        #expect(log.foldIssues == [.coverListMissing(replaceSeq: 3)])
     }
 
-    @Test("替换条目被清理后,它的留底清单不错挂到后面的替换上")
-    func strandedCoverListNotReattached() throws {
-        // #3L[1,2] 的替换 #4 已清理;#6 只盖 #5——清单不紧挨 #6,不能拿来用
+    @Test("没有替换引用的留底(崩溃落在留底与检查点之间)不起作用,也不算账面问题")
+    func orphanedSummaryIsInert() throws {
         let log = try Conversation(entries: [
-            LedgerEntry(seq: 3, kind: .coverList([1, 2])),
-            LedgerEntry(seq: 5, kind: .item(.user("u5"), .append)),
-            LedgerEntry(seq: 6, kind: .item(.user("短版"), .replace(firstSeq: 5, lastSeq: 5, anchorSeq: 5))),
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .compactionSummary(CompactionSummary(covered: [1]))),
+            LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
+            LedgerEntry(seq: 4, kind: .compactionSummary(CompactionSummary(covered: [1]))),
         ])
-        #expect(log.compactedForModel() == [.user("短版")])
-        #expect(log.foldIssues == [.coverListOrphaned(coverListSeq: 3)])
+        #expect(log.compactedForModel() == [.user("u1"), .user("u3")])
+        #expect(log.foldIssues.isEmpty)
+    }
+
+    @Test("孤立留底后面紧跟一条只盖一条的替换:照常折叠,不被误配成首尾对不上")
+    func orphanedSummaryNotMisattributed() throws {
+        // 崩溃留下 #3 留底[1,2](检查点没写成);重启后 #4 是瘦身短版,只盖 #2——按「紧挨」认会被误配
+        let log = try Conversation(entries: [
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.user("u2"), .append)),
+            LedgerEntry(seq: 3, kind: .compactionSummary(CompactionSummary(covered: [1, 2]))),
+            LedgerEntry(seq: 4, kind: .item(.user("短版"), .replace(firstSeq: 2, lastSeq: 2, anchorSeq: 2))),
+        ])
+        #expect(log.compactedForModel() == [.user("u1"), .user("短版")])
+        #expect(log.foldIssues.isEmpty)
     }
 
     @Test("锚点晚于本条序号或小于 1:记账面问题,什么也不盖,以本条序号为锚点接在末尾")
@@ -247,6 +259,13 @@ struct ConversationLedgerFoldTests {
             #expect(try pruned(log).compactedForModel() == expected, "\(describeFold(log))")
             #expect(try pruned(log, below: cut).compactedForModel() == expected, "前缀 <\(cut) \(describeFold(log))")
             #expect(try pruned(log, below: cut).foldIssues.isEmpty)
+            // 内存里只留视图下界起的那段:模型视图与投影逐条相同
+            if let floor = log.viewFloorSeq {
+                let dropped = log.droppingEntries(before: floor)
+                #expect(dropped.modelViewSeqs == log.modelViewSeqs, "下界 \(floor) \(describeFold(log))")
+                #expect(dropped.compactedForModel() == expected)
+                #expect(dropped.foldIssues.isEmpty)
+            }
         }
     }
 
@@ -301,8 +320,8 @@ struct ConversationLedgerFoldTests {
         let p = (try? pruned(log)).map { LedgerFolding.model($0.entries).view.map { "\($0.seq)@\($0.anchor)" }.joined(separator: " ") } ?? ""
         let marks = log.entries.compactMap { e -> String? in
             switch e.kind {
-            case .coverList(let l): return "#\(e.seq)L\(l)"
-            case .item(_, .replace(_, _, let a)): return "#\(e.seq)R@\(a)"
+            case .compactionSummary(let s): return "#\(e.seq)L\(s.covered)"
+            case .item(_, .replace(_, _, let a, _)): return "#\(e.seq)R@\(a)"
             default: return nil
             }
         }.joined(separator: " ")

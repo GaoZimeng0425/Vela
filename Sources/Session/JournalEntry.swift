@@ -7,7 +7,7 @@ public enum JournalEntry: Sendable, Equatable {
     case sessionStart(SessionStart)
     /// 用户这句话的终稿(听写与 Agent 都有)
     case utterance(Utterance)
-    /// 本场接续了哪一场(会话延续,ADR-0014)
+    /// 这个文件接在哪个文件之后(主 Agent 长期会话的分段链,ADR-0024 4.8 第 8 条)
     case continuation(Continuation)
     /// 会话日志的一条,原样 + 计时
     case item(ItemRecord)
@@ -19,6 +19,12 @@ public enum JournalEntry: Sendable, Equatable {
     /// 收件旁注(ADR-0024 4.4 第 9 条):输入进了收件口的哪一格;被读走时另记一条带同一 id 的 `item`。
     /// 有旁注、没有条目,就是还没读——重启后标「未处理」,不自动跑
     case inboxNote(InboxNote)
+    /// 账上不是会话条目的一条(ADR-0024 4.8 第 6、9 条):压缩开始 / 留底 / 压缩结束 / 请求配置,带账序号。
+    /// 会话条目(含替换条目)走 `item`
+    case ledgerRecord(LedgerEntry)
+    /// 重新开始(ADR-0024 4.3 第 7 条):主 Agent 那一本账到此归档、另起一本;这个文件是新账的第一段,
+    /// 重启拼账沿 continuation 往前读到这里为止
+    case ledgerRestart(LedgerRestart)
     case sessionEnd(SessionEnd)
 
     var type: String {
@@ -31,6 +37,8 @@ public enum JournalEntry: Sendable, Equatable {
         case .rewrite: "rewrite"
         case .injection: "injection"
         case .inboxNote: "inbox-note"
+        case .ledgerRecord(let entry): Self.ledgerRecordType(entry.kind)
+        case .ledgerRestart: "ledger-restart"
         case .sessionEnd: "session-end"
         }
     }
@@ -49,6 +57,15 @@ public enum JournalEntry: Sendable, Equatable {
             self.frontApp = frontApp
             self.model = model
             self.input = input
+        }
+    }
+
+    public struct LedgerRestart: Sendable, Equatable, Codable {
+        /// 归档的旧账最新一段的会话 id(旧账从那里沿 continuation 往前;nil = 之前没有账)
+        public let archived: String?
+
+        public init(archived: String?) {
+            self.archived = archived
         }
     }
 
@@ -75,15 +92,40 @@ public enum JournalEntry: Sendable, Equatable {
         }
     }
 
+    /// 接上一段:这个记录文件接在哪个文件之后(主 Agent 那一本长期会话的分段链,ADR-0024 4.8 第 8 条)。
     public struct Continuation: Sendable, Equatable, Codable {
-        /// 上一场的会话 id
+        /// 上一段的会话 id
         public let from: String
-        /// 带进本场的上文条数(含「已省略」占位)
-        public let seedItems: Int
+        /// 接上时账的原样投影有多少条(只作排查参考;压缩换段时记 0)
+        public let ledgerItems: Int
+        /// 同一次运行里压缩换的段(上一段与本段是同一次运行;重启算「未处理」时把这几段的旁注合在一起看)
+        public let sameRun: Bool
 
-        public init(from: String, seedItems: Int) {
+        public init(from: String, ledgerItems: Int, sameRun: Bool = false) {
             self.from = from
-            self.seedItems = seedItems
+            self.ledgerItems = ledgerItems
+            self.sameRun = sameRun
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case from, ledgerItems, sameRun
+            /// 第 3 步之前的写法(那时叫「带进本场的上文条数」)
+            case legacyItems = "seedItems"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            from = try container.decode(String.self, forKey: .from)
+            ledgerItems = try container.decodeIfPresent(Int.self, forKey: .ledgerItems)
+                ?? container.decodeIfPresent(Int.self, forKey: .legacyItems) ?? 0
+            sameRun = try container.decodeIfPresent(Bool.self, forKey: .sameRun) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(from, forKey: .from)
+            try container.encode(ledgerItems, forKey: .ledgerItems)
+            if sameRun { try container.encode(true, forKey: .sameRun) }
         }
     }
 
@@ -165,7 +207,7 @@ public enum JournalEntry: Sendable, Equatable {
 
         public let outcome: Outcome
         public let reason: String?
-        /// 结束时本链的放行记忆(延续时恢复)
+        /// 结束时的放行记忆(重启时恢复)
         public let grantedRules: [String]
         /// 开场 → 收尾
         public let totalMs: Int
@@ -182,7 +224,7 @@ public enum JournalEntry: Sendable, Equatable {
 /// 会话日志条目的落盘形态:角色平铺(user / observation / assistant / tool-result),截图另存只记文件名。
 public struct ItemRecord: Sendable, Equatable {
     /// 条目本身(观察的截图字节已剥离)
-    public let item: ConversationItem
+    public var item: ConversationItem
     /// 截图文件名(相对本场截图目录)
     public var image: String?
     /// 回复它的模型(assistant)
@@ -193,21 +235,36 @@ public struct ItemRecord: Sendable, Equatable {
     public let firstTextMs: Int?
     /// 这条 user 条目从收件口读来:对应旁注的事件 id(ADR-0024 4.4 第 9 条);其余条目为 nil
     public let inboxId: String?
+    /// 账序号(ADR-0024 4.8:重启按它原样重建,不重新编号);第 3 步之前的旧记录没有
+    public var ledgerSeq: Int?
+    /// 加入模型视图的标记;nil = append(旧记录一律是 append)
+    public var mark: ModelViewMark?
+    /// 模型回复的请求戳(ADR-0024 4.8 第 9 条)
+    public var requestStamp: RequestStamp?
 
     public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil,
-                inboxId: String? = nil) {
+                inboxId: String? = nil, ledgerSeq: Int? = nil, mark: ModelViewMark? = nil, requestStamp: RequestStamp? = nil) {
         self.item = item
         self.image = image
         self.model = model
         self.ms = ms
         self.firstTextMs = firstTextMs
         self.inboxId = inboxId
+        self.ledgerSeq = ledgerSeq
+        self.mark = mark
+        self.requestStamp = requestStamp
+    }
+
+    /// 带账序号与标记的一条(账上的形态);旧记录(没有账序号)为 nil。
+    public var ledgerEntry: LedgerEntry? {
+        ledgerSeq.map { LedgerEntry(seq: $0, kind: .item(item, mark ?? .append), requestStamp: requestStamp) }
     }
 }
 
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
         case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs, inboxId
+        case ledgerSeq, mark, requestStamp
     }
 
     public init(from decoder: Decoder) throws {
@@ -233,6 +290,9 @@ extension ItemRecord: Codable {
         ms = try c.decodeIfPresent(Int.self, forKey: .ms)
         firstTextMs = try c.decodeIfPresent(Int.self, forKey: .firstTextMs)
         inboxId = try c.decodeIfPresent(String.self, forKey: .inboxId)
+        ledgerSeq = try c.decodeIfPresent(Int.self, forKey: .ledgerSeq)
+        mark = try c.decodeIfPresent(ModelViewMark.self, forKey: .mark)
+        requestStamp = try c.decodeIfPresent(RequestStamp.self, forKey: .requestStamp)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -262,6 +322,9 @@ extension ItemRecord: Codable {
         try c.encodeIfPresent(ms, forKey: .ms)
         try c.encodeIfPresent(firstTextMs, forKey: .firstTextMs)
         try c.encodeIfPresent(inboxId, forKey: .inboxId)
+        try c.encodeIfPresent(ledgerSeq, forKey: .ledgerSeq)
+        if let mark, mark != .append { try c.encode(mark, forKey: .mark) }
+        try c.encodeIfPresent(requestStamp, forKey: .requestStamp)
     }
 }
 
@@ -294,6 +357,9 @@ extension JournalLine: Codable {
         case "injection": entry = .injection(try .init(from: decoder))
         case "inbox-note": entry = .inboxNote(try .init(from: decoder))
         case "session-end": entry = .sessionEnd(try .init(from: decoder))
+        case "ledger-restart": entry = .ledgerRestart(try .init(from: decoder))
+        case let type where JournalEntry.ledgerRecordTypes.contains(type):
+            entry = .ledgerRecord(try JournalEntry.decodeLedgerRecord(type: type, from: decoder))
         case let type: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知类型 \(type)")
         }
     }
@@ -313,6 +379,8 @@ extension JournalLine: Codable {
         case .rewrite(let p): try p.encode(to: encoder)
         case .injection(let p): try p.encode(to: encoder)
         case .inboxNote(let p): try p.encode(to: encoder)
+        case .ledgerRecord(let p): try JournalEntry.encodeLedgerRecord(p, to: encoder)
+        case .ledgerRestart(let p): try p.encode(to: encoder)
         case .sessionEnd(let p): try p.encode(to: encoder)
         }
     }

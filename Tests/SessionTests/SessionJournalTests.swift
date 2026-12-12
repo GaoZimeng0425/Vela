@@ -35,7 +35,7 @@ struct SessionJournalTests {
         let entries: [JournalEntry] = [
             .utterance(.init(text: "打开备忘录", degraded: false,
                              segments: [TranscriptSegment(text: "打", start: 0, end: 0.2)], holdMs: 1200, finalizeMs: 300)),
-            .continuation(.init(from: "20260101-000000-aaaaaa", seedItems: 4)),
+            .continuation(.init(from: "20260101-000000-aaaaaa", ledgerItems: 4)),
             .item(.init(item: .user("用户说:「打开备忘录」"))),
             .item(.init(item: .observation(Observation(text: "│ [e1] button「新建」", capturedAt: 5)), ms: 80)),
             .item(.init(item: .assistant(AssistantMessage(text: "好", calls: [Self.call])), model: "glm", ms: 4200, firstTextMs: 900)),
@@ -91,7 +91,7 @@ struct SessionJournalTests {
         await first.record(.sessionEnd(.init(outcome: .done, grantedRules: ["a"], totalMs: 1)))
         clock.advance(60)
         let second = await journal.open(.init(kind: .agent))
-        await second.record(.continuation(.init(from: first.id, seedItems: 2)))
+        await second.record(.continuation(.init(from: first.id, ledgerItems: 2)))
         await second.record(.item(.init(item: .user("用户说:「二」"))))
         await second.record(.sessionEnd(.init(outcome: .done, grantedRules: ["a", "b"], totalMs: 1)))
         let endedAt = clock.now.timeIntervalSince1970
@@ -103,7 +103,7 @@ struct SessionJournalTests {
         let rewrite = await journal.open(.init(kind: .agent))
         await rewrite.record(.rewrite(.init(selection: "x", instruction: "y", output: "z", ok: true)))
 
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.sessionId == second.id)
         #expect(seed.conversation.items == [
             .user("用户说:「一」"), .assistant(AssistantMessage(text: "好的一")), .user("用户说:「二」"),
@@ -119,7 +119,7 @@ struct SessionJournalTests {
         let tape = await journal.open(.init(kind: .agent))
         clock.advance(5)
         await tape.record(.item(.init(item: .user("用户说:「半截」"))))
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.endedAt == clock.now.timeIntervalSince1970)
         #expect(seed.grantedRuleIDs.isEmpty)
     }
@@ -127,21 +127,22 @@ struct SessionJournalTests {
     @Test("坏行跳过,其余照读;没有记录时返回 nil")
     func corruptLineSkipped() async throws {
         let journal = makeJournal()
-        #expect(journal.lastAgentChain(budget: 60) == nil)
+        #expect(journal.restoreLedger() == nil)
         let tape = await journal.open(.init(kind: .agent))
         let handle = try FileHandle(forWritingTo: journal.fileURL(for: tape.id))
         try handle.seekToEnd()
         try handle.write(contentsOf: Data("{不是 json\n".utf8))
         try handle.close()
         await tape.record(.item(.init(item: .user("用户说:「好行」"))))
-        #expect(journal.lastAgentChain(budget: 60)?.conversation.items == [.user("用户说:「好行」")])
+        #expect(journal.restoreLedger()?.conversation.items == [.user("用户说:「好行」")])
     }
 
     @Test("清理:修改时间早于保留期的记录与截图目录删除,新的保留")
     func prune() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
-        let old = await journal.open(.init(kind: .agent))
+        // 听写记录按 30 天清;主 Agent 链上的段另有条件(最新一段永远留,见 SessionJournalSegmentTests)
+        let old = await journal.open(.init(kind: .dictation))
         await old.record(.item(.init(item: .observation(Observation(text: "s", imageJPEG: Data([1]))))))
         let fresh = await journal.open(.init(kind: .dictation))
         let oldDate = clock.now.addingTimeInterval(-31 * 86_400)
@@ -175,11 +176,11 @@ struct SessionJournalTests {
         await first.record(.item(.init(item: .assistant(AssistantMessage(text: "", calls: [Self.call])))))
         clock.advance(1)
         let second = await journal.open(.init(kind: .agent))
-        await second.record(.continuation(.init(from: first.id, seedItems: 2)))
+        await second.record(.continuation(.init(from: first.id, ledgerItems: 2)))
         await second.record(.item(.init(item: .user("用户说:「二」"))))
         await second.record(.sessionEnd(.init(outcome: .done, totalMs: 1)))
 
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.conversation.items == [
             .user("用户说:「一」"),
             .assistant(AssistantMessage(text: "", calls: [Self.call])),
@@ -204,7 +205,7 @@ struct SessionJournalTests {
         let empty = await journal.open(.init(kind: .agent))  // 开麦失败:没有条目,照旧跳过
         await empty.record(.sessionEnd(.init(outcome: .failed, reason: "启动失败", totalMs: 1)))
 
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.sessionId == bad.id)
         #expect(seed.conversation.items == [.user("用户说:「坏」")])
         #expect(seed.unreadInputs.map(\.id) == ["e1"])
@@ -242,23 +243,22 @@ struct SessionJournalTests {
         await tape.record(.inboxNote(.init(id: "e1", slot: .followUp, text: "用户说:「一」")))
         await tape.record(.inboxNote(.init(id: "e2", slot: .steer, text: "用户说:「二」")))
         await tape.record(.item(ItemRecord(item: .user("用户说:「二」"), inboxId: "e2")))
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.restoreLedger())
         #expect(seed.unreadInputs.map(\.id) == ["e1"])
     }
 
-    @Test("链长超预算即停止往前拼")
-    func chainStopsAtBudget() async throws {
+    @Test("整条链拼回,不再按条数截断")
+    func chainReadsWhole() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
         let a = await journal.open(.init(kind: .agent))
         await a.record(.item(.init(item: .user("用户说:「a」"))))
         clock.advance(1)
         let b = await journal.open(.init(kind: .agent))
-        await b.record(.continuation(.init(from: a.id, seedItems: 1)))
+        await b.record(.continuation(.init(from: a.id, ledgerItems: 1)))
         await b.record(.item(.init(item: .user("用户说:「b1」"))))
         await b.record(.item(.init(item: .user("用户说:「b2」"))))
-        #expect(journal.lastAgentChain(budget: 2)?.conversation.items == [.user("用户说:「b1」"), .user("用户说:「b2」")])
-        #expect(journal.lastAgentChain(budget: 3)?.conversation.items.count == 3)
+        #expect(journal.restoreLedger()?.conversation.items == [.user("用户说:「a」"), .user("用户说:「b1」"), .user("用户说:「b2」")])
     }
 
     @Test("目录 0700:记录含原话与屏幕内容,本机其他账户不可读")
@@ -322,7 +322,7 @@ struct SessionJournalTests {
     func audioPrunedAfterSevenDays() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
-        let tape = await journal.open(.init(kind: .agent))
+        let tape = await journal.open(.init(kind: .dictation))
         await tape.record(.utterance(.init(text: "你好", degraded: false)), audio: RecordedAudio(samples: [0.1], sampleRate: 16_000))
         await tape.record(.item(.init(item: .observation(Observation(text: "s", imageJPEG: Data([1]))))))
         let fm = FileManager.default

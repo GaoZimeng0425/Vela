@@ -8,54 +8,62 @@ import Speaker
 ///
 /// 本类只管「这次会话的输入输出」:用户原话进日志、循环事件映射到面板、收口播报。
 /// 循环本身在 AgentCore.AgentLoop;门控是执行器中间件(GatedExecutor + PanelApprover),
-/// 每次 run 新建 = 会话内放行记忆天然按会话隔离(ADR-0008)。
+/// 每轮新建、共用同一份放行记忆(跨运行保留,按清理窗口清)。主 Agent 是一本长期会话(ADR-0024 4.3)。
 @MainActor
 public final class AgentFlow: SessionMode {
-    private let transcriber: any Transcribing
-    private let model: any LanguageModel
+    let transcriber: any Transcribing
+    let model: any LanguageModel
     private let tools: any ToolExecuting
     private let sensors: any Sensing
-    private let status: any StatusPresenting
-    private let sound: any FeedbackSounding
+    let status: any StatusPresenting
+    let sound: any FeedbackSounding
     private let tts: any SpeechSynthesizing
     private let gate: any GateKeeping
     private let approver: PanelApprover
     /// 执行时刻的前台 bundle id(门控终端规则用;组装层注入)
     private let frontmostBundleID: @Sendable () async -> String?
     /// 当前焦点的选中文字(非空 → 先试 Edit 快路径)
-    private let selectedText: @Sendable () async -> String
+    let selectedText: @Sendable () async -> String
     /// 多步上限(防大脑无限连环;到达即收口播报)。2026-11-05 由 5 调到 30:每步只放一个动作,5 步实际只够 3-4 个动作
     private let maxSteps: Int
-    /// 会话延续(ADR-0014):时间窗与预算(预算按日志条数计,默认 ≈4× 单场满跑);now 注入便于测试
-    private let continuationWindow: TimeInterval
-    private let continuationBudget: Int
-    private let now: @Sendable () -> TimeInterval
+    /// 距上次运行结束超过它,清放行记忆与状态块的任务态(只管这两样,不再管账——账是一本长期会话,一直接着;
+    /// ADR-0024 4.3 第 1 条)。now 注入便于测试
+    let approvalAndTaskStateResetWindow: TimeInterval
+    let now: @Sendable () -> TimeInterval
     /// 会话记录(ADR-0020;nil = 不记,单测默认)
-    private let journal: SessionJournal?
+    let journal: SessionJournal?
     /// 决策模型名(记进会话记录)
-    private let modelName: String?
+    let modelName: String?
     /// 会话结束时解除指点钉住的元素(ADR-0019;组装层接 AXSnapshotter.releasePointing)
     private let releasePointing: @Sendable () -> Void
     /// 对话窗口的消息列表(ADR-0021;nil = 没有窗口,单测默认)
-    private let feed: ChatFeed?
-    /// 延续链的放行记忆(ADR-0008 修订:隔离单位 = 一条延续链,不是一场会话)
-    private let approvalMemory = ApprovalMemory()
-    /// 上次会话结束时刻(时间窗计时基准;从会话记录恢复)
-    private var lastEndedAt: TimeInterval?
-    /// 上次有日志的会话 id(延续时记进 continuation)
-    private var lastSessionID: String?
+    let feed: ChatFeed?
+    /// 放行记忆:跨运行保留,距上次运行结束超过 `approvalAndTaskStateResetWindow` 才清(ADR-0008;ADR-0024 第 7 节的过渡做法)
+    let approvalMemory = ApprovalMemory()
+    /// 上次运行结束时刻(放行记忆与状态块任务态的清理计时基准;从会话记录恢复)
+    var lastEndedAt: TimeInterval?
+    /// 下一次运行的记录文件接在哪个文件之后(记进 continuation;从会话记录恢复)
+    var lastSessionID: String?
     /// 最近一次会话的完整日志(工单 13;收口/步尽=outcome.conversation,中止=LoopAborted.conversation)。
-    public private(set) var lastLog: Conversation?
+    public internal(set) var lastLog: Conversation?
+    /// 后台拼账的任务(装进来之前不开运行)
+    var pendingRestore: Task<RestoredLedger?, Never>?
+    /// 账上从最近一次压缩成功起连着失败了几次(达到阈值提示用户,`noteCompactionEnd`)
+    var summaryFailures = 0
+    /// 账上已有、会话记录里还没有的条目(重启时给没有结果的工具调用补的「已取消」);下一次运行开头补记
+    var unjournaledEntries: [LedgerEntry] = []
 
     /// 在跑的这次运行的收件口(ADR-0024 4.4;nil = 没有在跑的运行,来的话开新运行)
     private var inbox: AgentInbox?
+    /// 有运行在跑
+    public var isRunning: Bool { inbox != nil }
     /// 在跑的这次运行的记录端(收件旁注写到这里)
     private var activeRecorder: AgentRecorder?
 
     /// 本轮模型已流式吐出的文字(面板「思考中」形态实时显示)
     private var streamedText = ""
     /// 会话级已知事实(状态块 v1):已知应用/前台轨迹/已发现元素;每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部
-    private let context: ContextState
+    let context: ContextState
     /// 前台应用名(状态块轨迹采样;组装层注入)
     private let frontmostName: @Sendable () -> String?
     /// 步边界上的压缩检查(ADR-0024 4.8;工具结果瘦身 `ToolResultSlimming`);默认不压缩,由组装根按模型窗口配置
@@ -74,8 +82,7 @@ public final class AgentFlow: SessionMode {
         approvalTimeout: Duration = .seconds(30),
         frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
         selectedText: @escaping @Sendable () async -> String = { "" },
-        continuationWindow: TimeInterval = 1_800,
-        continuationBudget: Int = 120,
+        approvalAndTaskStateResetWindow: TimeInterval = 1_800,
         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
         journal: SessionJournal? = nil,
         modelName: String? = nil,
@@ -83,7 +90,8 @@ public final class AgentFlow: SessionMode {
         feed: ChatFeed? = nil,
         context: ContextState = ContextState(),
         frontmostName: @escaping @Sendable () -> String? = { nil },
-        compactor: any Compacting = NoCompaction()
+        compactor: any Compacting = NoCompaction(),
+        restoring: Task<RestoredLedger?, Never>? = nil
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -97,8 +105,7 @@ public final class AgentFlow: SessionMode {
         self.frontmostBundleID = frontmostBundleID
         self.selectedText = selectedText
         self.maxSteps = maxSteps
-        self.continuationWindow = continuationWindow
-        self.continuationBudget = max(1, continuationBudget)  // suffix 防负;与 maxSteps 同款下界
+        self.approvalAndTaskStateResetWindow = approvalAndTaskStateResetWindow
         self.now = now
         self.journal = journal
         self.modelName = modelName
@@ -107,13 +114,12 @@ public final class AgentFlow: SessionMode {
         self.context = context
         self.frontmostName = frontmostName
         self.compactor = compactor
-        // 重启恢复:从会话记录回读上一场,窗口内仍可延续(含放行记忆;ADR-0014 / ADR-0020)
-        if let seed = journal?.lastAgentChain(budget: self.continuationBudget) {
-            lastLog = seed.conversation
-            lastEndedAt = seed.endedAt
-            lastSessionID = seed.sessionId
-            approvalMemory.replaceAll(seed.grantedRuleIDs)
-            feed?.seed(seed.conversation, unread: seed.unreadInputs)  // 对话窗口显示上一条链(ADR-0021);没读到的标「未处理」
+        // 重启恢复:从会话记录按账序号拼回账(含放行记忆;ADR-0024 4.8、ADR-0020)。
+        // 组装根交来后台拼账的任务时不占主线程,第一次运行开头等它;没交就在这里现拼(单测)
+        if let restoring {
+            pendingRestore = restoring
+        } else if let seed = journal?.restoreLedger() {
+            apply(seed)
         }
     }
 
@@ -192,7 +198,7 @@ public final class AgentFlow: SessionMode {
         await perform(transcript: transcript, pointed: pointed, recorder: await openRecorder(started: .now), source: .voice)
     }
 
-    /// 对话窗口发来的文字(ADR-0021):与语音同一条对话、同一套延续;回复已在窗口里,不语音播报。
+    /// 对话窗口发来的文字(ADR-0021):与语音同一本长期会话;回复已在窗口里,不语音播报。
     public func run(typed text: String) async {
         await perform(transcript: text, pointed: [], recorder: await openRecorder(started: .now, input: .text), source: .text)
     }
@@ -211,6 +217,7 @@ public final class AgentFlow: SessionMode {
 
     private func perform(transcript: String, pointed: [PointingInput], recorder: AgentRecorder, source: ChatFeed.Source) async {
         defer { releasePointing() }
+        await awaitRestore()
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
@@ -240,7 +247,7 @@ public final class AgentFlow: SessionMode {
     }
 
     /// 开场那一句:窗口里显示的原话、来源,以及入账的写法。
-    private struct OpeningInput {
+    struct OpeningInput {
         let text: String
         let source: ChatFeed.Source
         let said: String
@@ -254,19 +261,21 @@ public final class AgentFlow: SessionMode {
     }
 
     /// 首轮 → 收件口里的逐条各开一轮(ADR-0024 4.4 第 3 条)→ 返回这一场里最严重的一轮的结局(记进 session-end)。
-    /// 一次运行内各轮共用 serve 手里的这本账:不走跨会话的延续判定(不会因上一轮出错被当成新对话、清掉放行记忆)。
+    /// 一次运行内各轮共用 serve 手里的这本账:不走跨运行的放行清理判定(不会因上一轮出错清掉放行记忆)。
     /// 放行被拒、出错只结束那一轮,格里的照常处理;只有这次运行真被取消(手动停止)才作废两格、标「未处理」(第 6、8 条)——
     /// 模型或工具自己抛的取消不算。中间各轮的回答只进消息列表、不播报(语音只播开场那一轮)。
     private func serve(_ opening: OpeningInput, inbox: AgentInbox, recorder: AgentRecorder)
         async -> (JournalEntry.SessionEnd.Outcome, String?) {
         let start = await openingConversation(opening, recorder: recorder)
-        var turn = await runTurn(start, opening: opening, inbox: inbox, recorder: recorder)
+        // 这次运行在账上的第一条:开场那句(请求配置按记录文件段记,本次运行的文件段从它开始)
+        let runFirstSeq = start.nextSeq - 1
+        var turn = await runTurn(start, opening: opening, inbox: inbox, recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
         while !Task.isCancelled, let next = inbox.takeNextTurn() {
             feed?.startQueuedTurn(inputIDs: next.map(\.id))
-            for message in next { await recorder.read(message) }
-            let ledger = next.reduce(turn.ledger) { $0.appending(.user($1.text)) }
-            turn = await runTurn(ledger, opening: nil, inbox: inbox, recorder: recorder)
+            var ledger = turn.ledger
+            for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
+            turn = await runTurn(ledger, opening: nil, inbox: inbox, recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
         if Task.isCancelled {
@@ -275,30 +284,9 @@ public final class AgentFlow: SessionMode {
         return (worst.outcome, worst.reason)
     }
 
-    /// 开场那一轮的账:跨会话的延续判定只在这里做(ADR-0014)。
-    /// 延续判定先于执行器:新对话的 reset 不能误清本场(Edit 快路径)的放行。
-    private func openingConversation(_ opening: OpeningInput, recorder: AgentRecorder) async -> Conversation {
-        let (conversation, continuing) = Self.makeConversation(
-            said: [opening.said], lastLog: lastLog, lastEndedAt: lastEndedAt,
-            now: now(), window: continuationWindow, budget: continuationBudget)
-        if continuing {
-            let seedItems = conversation.items.count - 1
-            Self.dbg("会话延续:种子 \(max(0, seedItems)) 条上文")
-            if let from = lastSessionID {
-                await recorder.record(.continuation(.init(from: from, seedItems: seedItems)))
-            }
-        } else {
-            approvalMemory.reset()  // 新对话开新链
-            await context.beginNewConversation()  // 状态块:任务态(轨迹/已发现元素/前台)随链丢弃,已知应用保留(机器事实)
-            Self.dbg("新对话(无上文或已超 \(Int(continuationWindow / 60)) 分钟窗)")
-        }
-        feed?.startTurn(opening.text, source: opening.source, newChain: !continuing)
-        return conversation
-    }
-
     /// 一轮:执行器链 → 改写快路径(只开场那一轮)/ 循环 → 收口。`conversation` 已含这一轮新入账的 user 条目。
-    private func runTurn(_ conversation: Conversation, opening: OpeningInput?, inbox: AgentInbox, recorder: AgentRecorder)
-        async -> TurnResult {
+    private func runTurn(_ conversation: Conversation, opening: OpeningInput?, inbox: AgentInbox, recorder: AgentRecorder,
+                         runFirstSeq: Int) async -> TurnResult {
         let executor = GatedExecutor(
             inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID, memory: approvalMemory,
             onDecision: { decision in await recorder.gate(decision) })
@@ -312,7 +300,8 @@ public final class AgentFlow: SessionMode {
         let tracking = ContextTrackingExecutor(inner: executor, state: context, frontmostName: frontmostName)
         let budgeted = StreakBudgetExecutor(inner: tracking, budgets: ["look": 2])
         let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps,
-                             context: context, inbox: inbox, compactor: compactor)
+                             context: context, inbox: inbox, compactor: compactor, modelName: modelName,
+                             runFirstSeq: runFirstSeq)
         let turn = await drive(
             rewriting: opening?.text, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
             speaks: opening?.source == .voice)
@@ -322,14 +311,14 @@ public final class AgentFlow: SessionMode {
         return turn
     }
 
-    /// 改写快路径 → 循环 → 收口;返回这一轮的结局与做完之后的账(出错、中止也带回已入账的部分,并记下延续基准)。
+    /// 改写快路径 → 循环 → 收口;返回这一轮的结局与做完之后的账(出错、中止也带回已入账的部分,并记下接续基准)。
     /// `rewriting`:开场那句原话(只有开场那一轮试改写快路径,并在这里记它的 user 条目)。
     private func drive(
         rewriting transcript: String?, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop,
         recorder: AgentRecorder, speaks: Bool
     ) async -> TurnResult {
         func finish(_ outcome: JournalEntry.SessionEnd.Outcome, _ reason: String?, _ ledger: Conversation) -> TurnResult {
-            lastLog = ledger
+            lastLog = Self.memoryLedger(ledger)
             persist(recorder.sessionID)
             return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
         }
@@ -342,8 +331,8 @@ public final class AgentFlow: SessionMode {
                 if try await rewriteSelection(transcript, executor: executor, recorder: recorder) {
                     return TurnResult(outcome: .rewritten, reason: nil, ledger: beforeOpening)
                 }
-                if let said = conversation.items.last, case .user = said {
-                    await recorder.record(.item(.init(item: said)))
+                if let said = conversation.entries.last, case .item(.user, .append) = said.kind {
+                    await recorder.record(ledger: said)
                 }
             }
             let outcome = try await loop.run(conversation) { [weak self] event in
@@ -367,11 +356,8 @@ public final class AgentFlow: SessionMode {
                 return finish(.interrupted, aborted.reason, aborted.conversation)
             }
             let reason = showFailure(aborted.underlying)
-            if aborted.reason == LoopAborted.modelErrorReason {
-                // 模型请求出错:不存为上次对话(下一场从上次正常收尾处接);本次运行排队的下一轮仍接着这本账
-                Self.dbg("模型请求出错,本轮的账不存为上次对话(\(aborted.conversation.items.count) 项)")
-                return TurnResult(outcome: .failed, reason: reason, ledger: aborted.conversation)
-            }
+            // 模型请求出错也照样接着这本账(ADR-0024 4.8:只追加、不偷偷丢历史):已入账的条目都已带账序号落盘,
+            // 运行期回退到「上次正常收尾」会让下一场重用这些序号,与重启读回的账对不上
             return finish(.failed, reason, aborted.conversation)
         } catch let denied as GateDenied {
             // 改写快路径等在循环外直调 executor 的门控拒绝(循环内的已由 LoopAborted 分流)
@@ -401,10 +387,10 @@ public final class AgentFlow: SessionMode {
         return "大脑出错:\(error.localizedDescription)"
     }
 
-    // MARK: - 会话延续(ADR-0014)
+    // MARK: - 长期会话的接续基准
 
-    /// 会话结束(收口/步尽/中止)时记下延续基准;日志本身已逐条进会话记录(ADR-0020)。
-    private func persist(_ sessionID: String?) {
+    /// 一轮收尾(收口/步尽/中止)时记下接续基准:下一次运行接在哪个记录文件之后、放行清理从何时计时。
+    func persist(_ sessionID: String?) {
         lastEndedAt = now()
         lastSessionID = sessionID
     }
@@ -412,45 +398,9 @@ public final class AgentFlow: SessionMode {
     // MARK: - 会话记录(ADR-0020)
 
     private func openRecorder(started: ContinuousClock.Instant, input: ChatFeed.Source = .voice) async -> AgentRecorder {
-        let tape = await journal?.open(.init(kind: .agent, frontApp: await frontmostBundleID(), model: modelName, input: input.rawValue))
-        return AgentRecorder(tape: tape, model: modelName, started: started)
-    }
-
-    // MARK: - Edit 快路径
-
-    /// 有选区时先试改写:改写成功 → type_text 覆盖选区(经门控)并收尾,返回 true;
-    /// 无选区/选区过长/模型判定不是改写 → 返回 false,由调用方进 Agent 循环。
-    private func rewriteSelection(_ transcript: String, executor: GatedExecutor, recorder: AgentRecorder) async throws -> Bool {
-        let selection = await selectedText()
-        guard !selection.isEmpty, selection.count <= SelectionRewrite.maxSelection else { return false }
-        status.show(.thinking(detail: ""))
-        let rewriter = SelectionRewrite(model: model)
-        guard let text = try await rewriter.rewrite(selection: selection, instruction: transcript, onText: { [weak self] partial in
-            await self?.showDraft(partial)
-        }) else {
-            Self.dbg("Edit 快路径:不是改写指令,转交 Agent")
-            await recorder.record(.rewrite(.init(selection: selection, instruction: transcript, output: nil, ok: nil)))
-            return false
-        }
-        try Task.checkCancellation()
-        status.show(.executing(label: "改写选中文字", awaitingApproval: false))
-        let result = try await executor.execute(ToolCall(id: "edit-selection", name: "type_text", args: ["text": text]))
-        await recorder.record(.rewrite(.init(selection: selection, instruction: transcript, output: text, ok: result.ok)))
-        if result.ok {
-            sound.playSuccess()
-            status.show(.speaking(text: "已改写选中文字"))
-        } else {
-            sound.playError()
-            status.show(.error("改写失败:\(result.detail)"))
-        }
-        status.show(.idle)
-        return true
-    }
-
-    private func showDraft(_ text: String) {
-        // 尾部 80 字符的流式思考;被截的前面补省略号,避免读起来像破句
-        let tail = text.suffix(80)
-        status.show(.thinking(detail: text.count > 80 ? "…\(tail)" : String(tail)))
+        let start = JournalEntry.SessionStart(kind: .agent, frontApp: await frontmostBundleID(), model: modelName, input: input.rawValue)
+        let tape = await journal?.open(start)
+        return AgentRecorder(tape: tape, model: modelName, started: started, journal: journal, segmentStart: start)
     }
 
     // MARK: - 循环事件 → 面板
@@ -468,7 +418,9 @@ public final class AgentFlow: SessionMode {
             status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
         case .toolFinished(let call, let result):
             Self.dbg("执行 \(call.name): \(result)")
-        case .appended, .inputRead, .compactionAppended:
+        case .compactionAppended(let entry):
+            if case .compactionEnd(let end) = entry.kind { noteCompactionEnd(end) }
+        case .appended, .inputRead, .requestAppended:
             break
         }
     }

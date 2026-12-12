@@ -21,7 +21,7 @@ public final class ChatFeed: ObservableObject {
         case user(String, Source)
         case assistant(String)
         case tool(callID: String, name: String, summary: String, status: ToolStatus)
-        /// 提示行:新对话、已取消、出错、打断
+        /// 提示行:已取消、出错、打断
         case notice(String)
     }
 
@@ -58,8 +58,8 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 一轮
 
-    public func startTurn(_ text: String, source: Source, newChain: Bool) {
-        if newChain, !messages.isEmpty { add(.notice("新对话")) }
+    /// 开一轮:用户这句上屏。主 Agent 是一本长期会话,不再插「新对话」分隔(ADR-0024 第 7 节修订 ADR-0021)。
+    public func startTurn(_ text: String, source: Source) {
         add(.user(text, source))
         draftIndex = nil
         isRunning = true
@@ -77,16 +77,16 @@ public final class ChatFeed: ObservableObject {
                 add(.assistant(delta))
                 draftIndex = messages.count - 1
             }
-        case .appended(let item):
-            append(item)
-        case .inputRead(let message):
+        case .appended(let entry):
+            if let item = entry.item { append(item) }
+        case .inputRead(let message, _):
             if inputMessageIDs[message.id] != nil {
                 markInputsRead([message.id])
             } else {
                 append(.user(message.text))  // 不是从窗口进格的(没上过屏):照常上屏
             }
-        case .executing, .toolFinished, .compactionAppended:
-            break  // 替换条目与留底清单不进给人看的原样投影
+        case .executing, .toolFinished, .compactionAppended, .requestAppended:
+            break  // 替换条目、压缩记录与请求配置不进给人看的原样投影
         }
     }
 
@@ -135,6 +135,14 @@ public final class ChatFeed: ObservableObject {
         }
     }
 
+    /// 重新开始(ADR-0024 4.3 第 7 条):旧账归档,列表清空,只留一行提示。
+    public func startOver() {
+        messages = []
+        inputMessageIDs = [:]
+        draftIndex = nil
+        add(.notice("已重新开始:旧的归档,照常保留 30 天"))
+    }
+
     /// 外部提示行(如文字消息没发出去)。
     public func addNotice(_ text: String) {
         add(.notice(text))
@@ -142,9 +150,13 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 回读
 
-    /// 用会话日志填充(启动时回读上一条延续链);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
+    /// 启动回填最多上屏几条消息:长期会话的账很长,全上屏既慢又没人往回翻那么远;更早的在会话记录里
+    public static let seedMessageLimit = 200
+
+    /// 用会话日志填充(启动时回读整本长期会话的原样投影);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
     public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
         for item in conversation.items { append(item) }
+        if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
         for note in unread {
             add(.user(Self.said(in: note.text) ?? note.text, note.source), mark: .unprocessed)
         }

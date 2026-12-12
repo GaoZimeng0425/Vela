@@ -43,7 +43,7 @@ public enum ConversationItem: Sendable, Equatable, Codable {
 /// 每条带「怎么加入模型视图」的标记;同一本账有两种读法——
 /// 原样投影(`items`,给人看:会话记录、消息列表回填)与模型投影(`compactedForModel`,发给模型)。
 public struct Conversation: Sendable, Equatable, Codable {
-    public private(set) var entries: [LedgerEntry]
+    public internal(set) var entries: [LedgerEntry]
 
     /// 从一串条目新开一本账:全部 append,序号从 1 起连续。
     public init(items: [ConversationItem] = []) {
@@ -88,7 +88,8 @@ public struct Conversation: Sendable, Equatable, Codable {
     }
 
     /// 追加一条替换:盖住 `covered` 里的序号(按模型视图顺序),本条在模型视图里顶替那一段。
-    /// 盖多条时先追加一条留底记录(完整清单),再追加带 replace 标记的条目;只盖一条时标记本身就是清单。
+    /// 盖多条、或给了 `summary`(摘要压缩)时,先追加一条留底记录(来历 + 完整清单),再追加带 replace 标记、
+    /// 显式引用它的条目;只盖一条又没给来历时标记本身就是清单(瘦身短版)。`summary` 里的清单不用,以 `covered` 为准。
     /// 只追加,被盖的条目仍在账上、仍在原样投影里。返回替换条目的序号。
     /// 本条在模型视图里的位置见 `LedgerFolding.model`(盖不连续的几条时落在第一条被盖条目处)。
     /// - Throws: `LedgerReplacementError`,账不变:清单为空(`emptyCover`)、有重复(`duplicateSeq`)、
@@ -96,24 +97,37 @@ public struct Conversation: Sendable, Equatable, Codable {
     ///   顺序与模型视图不一致(`coverOutOfViewOrder`)。
     @discardableResult
     public mutating func appendReplacement(
-        _ item: ConversationItem, covering covered: [Int]
+        _ item: ConversationItem, covering covered: [Int], summary: SummaryProvenance? = nil
     ) throws(LedgerReplacementError) -> Int {
         let anchor = try LedgerFolding.anchorForCover(covered, in: entries)
         let first = covered[0], last = covered[covered.count - 1]
-        if covered.count > 1 {
-            entries.append(LedgerEntry(seq: nextSeq, kind: .coverList(covered)))
+        var summarySeq: Int?
+        if covered.count > 1 || summary != nil {
+            let record = CompactionSummary(covered: covered, tokensBefore: summary?.tokensBefore,
+                                           model: summary?.model, draft: summary?.draft)
+            summarySeq = appendUnchecked(.compactionSummary(record))
         }
         let seq = nextSeq
-        entries.append(LedgerEntry(seq: seq, kind: .item(item, .replace(firstSeq: first, lastSeq: last, anchorSeq: anchor))))
+        entries.append(LedgerEntry(seq: seq, kind: .item(item, .replace(firstSeq: first, lastSeq: last, anchorSeq: anchor,
+                                                                          summarySeq: summarySeq))))
         return seq
     }
 
     public func appendingReplacement(
-        _ item: ConversationItem, covering covered: [Int]
+        _ item: ConversationItem, covering covered: [Int], summary: SummaryProvenance? = nil
     ) throws(LedgerReplacementError) -> Conversation {
         var copy = self
-        try copy.appendReplacement(item, covering: covered)
+        try copy.appendReplacement(item, covering: covered, summary: summary)
         return copy
+    }
+
+    /// 追加一条不经替换校验的账条目(压缩开始 / 结束、请求配置;带请求戳的模型回复),返回序号。
+    /// 只给本模块的循环与压缩器用:替换必须走 `appendReplacement` 校验。
+    @discardableResult
+    mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil) -> Int {
+        let seq = nextSeq
+        entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp))
+        return seq
     }
 
     /// 批量追加只盖一条的替换(工具结果瘦身用,ADR-0024 4.8 第 4 条):整批只折一次模型视图,
@@ -144,7 +158,7 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 模型投影(发给模型的视图):折叠 replace,再套观察规则——只保留最近 `keep` 条观察,更早的丢弃
     /// (工具执行后屏幕已变,旧观察只会误导模型并烧 token;账本身不丢)。
     public func compactedForModel(keepingLatestObservations keep: Int = 1) -> [ConversationItem] {
-        LedgerFolding.keepingLatestObservations(LedgerFolding.model(entries).view.map(\.item), keep: keep)
+        modelProjection(keepingLatestObservations: keep).map(\.item)
     }
 
     /// 折叠模型投影时发现的账面问题(留底清单缺失、对不上、没有归属;替换标记的锚点晚于本条或小于 1)。
@@ -152,23 +166,13 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 调用方据此记警告(第 3 步接到 AgentLoop)。账正常时为空。
     public var foldIssues: [LedgerFoldIssue] { LedgerFolding.model(entries).issues }
 
-    /// 延续种子(ADR-0014):超出预算从最旧丢弃,头部留一行占位,总条数 ≤ `maxItems`。
-    /// 基于原样投影截断、重新编号,替换条目一律不带:第 2 步瘦身上线后到第 3 步本方法退役之间,
-    /// 延续场会把已被短版盖住的原文带回模型视图(已知窗口期)。
-    public func truncatedForContinuation(maxItems: Int) -> Conversation {
-        let items = self.items
-        guard items.count > maxItems else { return self }
-        let dropped = items.count - maxItems + 1  // 占位占 1 条
-        return Conversation(items: [.user("〔更早 \(dropped) 条已省略〕")] + items.suffix(maxItems - 1))
-    }
-
-    /// 剥离观察里的截图字节,文本保留(落盘不存图;延续场会重新采观察)。序号与标记不变。
+    /// 剥离观察里的截图字节,文本保留(会话记录里截图另存成文件、拼账读回的没有图;内存里的账同样剥离)。序号与标记不变。
     public func strippingImages() -> Conversation {
         var copy = self
         copy.entries = entries.map { entry in
             guard case .item(.observation(let obs), let mark) = entry.kind, obs.imageJPEG != nil else { return entry }
             let stripped = Observation(text: obs.text, imageJPEG: nil, capturedAt: obs.capturedAt)
-            return LedgerEntry(seq: entry.seq, kind: .item(.observation(stripped), mark))
+            return LedgerEntry(seq: entry.seq, kind: .item(.observation(stripped), mark), requestStamp: entry.requestStamp)
         }
         return copy
     }

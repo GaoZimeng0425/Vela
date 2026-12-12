@@ -170,7 +170,6 @@ struct AgentFlowTests {
         selection: String = "",
         clock: TestClock = TestClock(),
         window: TimeInterval = 1_800,
-        budget: Int = 60,
         journal: SessionJournal? = nil,
         releasePointing: @escaping @Sendable () -> Void = {},
         feed: ChatFeed? = nil,
@@ -188,8 +187,7 @@ struct AgentFlowTests {
             maxSteps: maxSteps,
             approvalTimeout: approvalTimeout,
             selectedText: { selection },
-            continuationWindow: window,
-            continuationBudget: budget,
+            approvalAndTaskStateResetWindow: window,
             now: { clock.now },
             journal: journal,
             modelName: "test-model",
@@ -482,26 +480,26 @@ struct AgentFlowTests {
         #expect(second.contains(.user("用户说:「继续」")))
     }
 
-    @Test("窗口外(>30min):全新开,不带任何旧条目")
-    func expiredWindowStartsFresh() async {
+    @Test("隔了 30 分钟以上:账照旧接着(长期会话,没有时间窗),只清放行记忆与状态块任务态")
+    func longGapStillContinues() async {
         let model = CaptureModel()
         let clock = TestClock()
         let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock)
         await flow.run(transcript: "打开备忘录")
-        clock.advance(1_801)
+        clock.advance(7_200)
         await flow.run(transcript: "继续")
         let second = model.items.last ?? []
-        #expect(second.count == 2)  // 只有新指令 + 本场观察,无任何旧条目
-        #expect(second.first == .user("用户说:「继续」"))
+        #expect(second.first == .user("用户说:「打开备忘录」"))
+        #expect(second.contains(.user("用户说:「继续」")))
     }
 
-    @Test("链式:连续三场都接;超预算从最旧截断且带占位行")
+    @Test("链式:连续四场都接,整本账带着,不截断、不加占位行")
     func chainedAndBudgeted() async {
         let model = CaptureModel()
         let clock = TestClock()
         // 第一场单轮收口 = 4 条(user/observation/assistant? 不——纯对话无观察?
         // AgentLoop 每步都先采观察,单轮 = user+observation+assistant = 3 条)
-        let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock, budget: 7)
+        let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock)
         await flow.run(transcript: "一")
         clock.advance(10)
         await flow.run(transcript: "二")
@@ -511,11 +509,11 @@ struct AgentFlowTests {
         #expect(third.contains(.user("用户说:「一」")))  // 链尾仍带着第一场
         // 第二场 3+3=6 ≤7 全带;第三场种子 6+1(新指令)=7 恰好未超;观察已被 compact 丢弃
         #expect(third.contains(.user("用户说:「三」")))
-        // 再来一场触发截断:9 条种子 > 7 → 占位(省 3)+ suffix(6)
         clock.advance(10)
         await flow.run(transcript: "四")
         let fourth = try! #require(model.items.last)
-        #expect(fourth.first == .user("〔更早 3 条已省略〕"))
+        #expect(fourth.first == .user("用户说:「一」"))
+        #expect(!fourth.contains { if case .user(let text) = $0 { return text.contains("已省略") } else { return false } })
     }
 
     @Test("放行记忆:第一场放行过的规则,延续场不再弹;窗口外新开重新弹")
@@ -595,9 +593,10 @@ struct AgentFlowTests {
 
         let all = try Self.entries(journal)
         let types = all.map(\.type)
-        #expect(types == ["session-start", "item", "item", "item", "gate", "item", "item", "item", "session-end"])
+        #expect(types == ["session-start", "item", "item", "request", "item", "gate", "item", "item", "item", "session-end"])
         guard case .sessionStart(let start) = all[0], case .item(let user) = all[1], case .item(let obs) = all[2],
-              case .item(let reply) = all[3], case .gate(let gate) = all[4], case .item(let result) = all[5],
+              case .ledgerRecord(let request) = all[3],
+              case .item(let reply) = all[4], case .gate(let gate) = all[5], case .item(let result) = all[6],
               case .sessionEnd(let end) = all.last else {
             Issue.record("记录形状不对:\(types)"); return
         }
@@ -605,6 +604,11 @@ struct AgentFlowTests {
         #expect(user.item == .user("用户说:「打开微信」"))
         #expect(obs.image != nil && obs.ms != nil)
         #expect(reply.model == "test-model" && reply.ms != nil)
+        // 账序号逐条落盘;请求配置记一条,回复的请求戳引用它、带着当时发出的条目序号
+        #expect([user.ledgerSeq, obs.ledgerSeq, request.seq, reply.ledgerSeq, result.ledgerSeq] == [1, 2, 3, 4, 5])
+        #expect(reply.requestStamp?.requestSeq == 3 && reply.requestStamp?.sentSeqs == [1, 2])
+        guard case .request(let config) = request.kind else { Issue.record("不是请求配置"); return }
+        #expect(config.model == "test-model" && !config.system.isEmpty)
         #expect(gate.outcome == .approved && gate.callID == "c-open_app")
         #expect(result.item == .toolResult(callID: "c-open_app", name: "open_app", result: .success("干完了")))
         #expect(result.ms != nil)

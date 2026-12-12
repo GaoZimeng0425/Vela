@@ -27,7 +27,7 @@ public final class SessionCoordinator {
     /// 会话入口来源(M1 / ADR-0015.4:热键与事件在会话层统一,各自标记)
     public enum SessionOrigin: Sendable, Equatable {
         case hotkey
-        case manual   // VELA_AGENT_DEMO 调试入口
+        case manual   // VELA_AGENT_DEMO 调试入口、菜单「重新开始对话」
         case text     // 对话窗口打字(ADR-0021)
         case chatVoice  // 对话窗口的语音按钮:点一下开录、再点一下收,只认 `finishChatVoice`
         case event    // 路由表投给 agent 节点的事件(ADR-0023;现在还没有调用方)
@@ -100,6 +100,15 @@ public final class SessionCoordinator {
     ) {
         if let active, active.kind == .agent, !active.waiting, steer() { return }
         begin(.agent, handsFree: false, origin: .text, preempts: false, onSkipped: onSkipped) { _, _ in await body() }
+    }
+
+    /// 空闲时才开的一场 Agent 会话(菜单「重新开始对话」):有会话在进行(含排队、收尾)就不开,返回 false。
+    /// 开了之后它就是当前会话:这期间打的字排在它之后,按热键照常抢占(等它收尾再开)——与运行天然串行。
+    @discardableResult
+    public func runWhenIdle(_ body: @escaping @MainActor () async -> Void) -> Bool {
+        guard active == nil else { return false }
+        begin(.agent, handsFree: false, origin: .manual) { _, _ in await body() }
+        return true
     }
 
     /// 对话窗口语音按钮:与热键同一套仲裁(先打断进行中的会话、等它收尾、再占麦)。

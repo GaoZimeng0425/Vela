@@ -7,7 +7,13 @@ import Transcriber
 /// 没有会话记录时(tape = nil)各方法都是空操作。
 @MainActor
 final class AgentRecorder {
-    private let tape: SessionTape?
+    private var tape: SessionTape?
+    /// 压缩时换新文件段用(ADR-0024 4.8 第 8 条);nil = 不分段(单测)
+    private let journal: SessionJournal?
+    /// 新文件段的开场行(与这次运行的开场同种类、同模型、同输入方式)
+    private let segmentStart: JournalEntry.SessionStart?
+    /// 收到压缩开始、还没看到下文:成功(下一条是留底)就换新段再落,失败(下一条是结束)就落在当前段
+    private var pendingCompactionStart: LedgerEntry?
     private let model: String?
     private let started: ContinuousClock.Instant
     private var stepStarted: ContinuousClock.Instant?
@@ -20,13 +26,18 @@ final class AgentRecorder {
     /// 紧接着排旁注(中间没有挂起点),循环读走它的事件要回到主线程才入队,所以旁注一定先于那条条目落盘
     private var lastWrite: Task<Void, Never>?
 
-    init(tape: SessionTape?, model: String?, started: ContinuousClock.Instant) {
+    init(tape: SessionTape?, model: String?, started: ContinuousClock.Instant,
+         journal: SessionJournal? = nil, segmentStart: JournalEntry.SessionStart? = nil) {
         self.tape = tape
+        self.journal = journal
+        self.segmentStart = segmentStart
         self.model = model
         self.started = started
     }
 
     var sessionID: String? { tape?.id }
+    /// 本次运行已往文件写过接续行或账条目(写过就算这个文件接上了链)
+    private(set) var hasWritten = false
 
     func record(_ entry: JournalEntry, audio: RecordedAudio? = nil) async {
         await enqueue(entry, audio: audio).value
@@ -35,6 +46,7 @@ final class AgentRecorder {
     /// 排进写入队尾,返回这一行的写入任务。
     @discardableResult
     private func enqueue(_ entry: JournalEntry, audio: RecordedAudio? = nil) -> Task<Void, Never> {
+        noteWritten(entry)
         let previous = lastWrite
         let tape = tape
         let task = Task {
@@ -56,9 +68,50 @@ final class AgentRecorder {
         enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
     }
 
-    /// 输入被读走、入账成 user 条目:记条目并带上事件 id(与旁注对上)。
-    func read(_ message: InboxMessage) async {
-        await record(.item(ItemRecord(item: .user(message.text), inboxId: message.id)))
+    /// 输入被读走、入账成 user 条目(账序号 `seq`):记条目并带上事件 id(与旁注对上)。
+    func read(_ message: InboxMessage, seq: Int) async {
+        await record(.item(ItemRecord(item: .user(message.text), inboxId: message.id, ledgerSeq: seq)))
+    }
+
+    /// 账上的一条原样落盘(带账序号;会话条目走 item 行,压缩记录与请求配置走各自的类型)。
+    func record(ledger entry: LedgerEntry) async {
+        await record(.ledger(entry))
+    }
+
+    private func noteWritten(_ entry: JournalEntry) {
+        switch entry {
+        case .continuation, .item, .ledgerRecord: hasWritten = hasWritten || tape != nil
+        default: break
+        }
+    }
+
+    /// 压缩记录落盘(ADR-0024 4.8 第 8 条):每次压缩成功从一个新文件段开始,新段开头是这次压缩的四条,
+    /// 之后循环重记的请求配置也落在新段;保留的尾部留在原来的段里。摘要失败只有开始与结束两条,留在当前段,不换段。
+    private func recordCompaction(_ entry: LedgerEntry) async {
+        switch entry.kind {
+        case .compactionStart:
+            if let stale = pendingCompactionStart { await record(ledger: stale) }
+            pendingCompactionStart = entry
+            return
+        case .compactionSummary:
+            await startSegment()
+        default:
+            break
+        }
+        if let start = pendingCompactionStart {
+            pendingCompactionStart = nil
+            await record(ledger: start)
+        }
+        await record(ledger: entry)
+    }
+
+    /// 换新文件段:开场行 + 接上一段(continuation,标明同一次运行),之后排队的行都写进新段。没有会话记录时什么也不做。
+    /// 写入队列不清空:换段前已排队的行照样落进旧段,换段后的接在它们之后(旁注不会因换段丢掉或排到前面去)。
+    private func startSegment() async {
+        guard let journal, let segmentStart, let previous = tape?.id else { return }
+        let next = await journal.open(segmentStart)
+        tape = next
+        await record(.continuation(.init(from: previous, ledgerItems: 0, sameRun: true)))
     }
 
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
@@ -79,14 +132,19 @@ final class AgentRecorder {
             approvalWaitMs = 0
         case .toolFinished:
             break
-        case .appended(let item):
-            await record(.item(timed(item, at: now)))
-        case .inputRead(let message):
-            await read(message)
-        case .compactionAppended:
-            // 替换关系暂不落盘(第 3 步随账序号落盘、分段一起做):会话记录照旧只记原样投影;
-            // 重启 / 延续时账从原样投影重建、重新编号,超线时按新序号重新瘦(短版里的「#序号」只在当前进程内有效)
-            break
+        case .appended(let entry):
+            guard let item = entry.item else { return }
+            var timedRecord = timed(item, at: now)
+            timedRecord.ledgerSeq = entry.seq
+            timedRecord.requestStamp = entry.requestStamp
+            await record(.item(timedRecord))
+        case .inputRead(let message, let seq):
+            await read(message, seq: seq)
+        case .compactionAppended(let entry):
+            // 替换条目带着标记落 item 行(原样投影不收它),压缩记录各落一行;重启按账序号原样重建
+            await recordCompaction(entry)
+        case .requestAppended(let entry):
+            await record(ledger: entry)
         }
     }
 

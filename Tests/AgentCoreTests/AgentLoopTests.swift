@@ -158,7 +158,12 @@ struct AgentLoopTests {
         let log = EventLog()
         _ = try await loop(model, RecordingTools(), CountingSensor()).run(start) { log.add($0) }
         let call = Self.call("c1", "open_app")
-        let progress = log.all.filter { if case .appended = $0 { return false }; return true }
+        let progress = log.all.filter {
+            switch $0 {
+            case .appended, .requestAppended: return false
+            default: return true
+            }
+        }
         let expected: [LoopEvent] = [
             .thinking(step: 1), .textDelta("开"),
             .executing(step: 1, call: call), .toolFinished(call: call, result: .success("open_app 完成")),
@@ -284,7 +289,7 @@ struct AgentLoopTests {
     // MARK: - appended(ADR-0020:会话记录逐条落盘的来源)
 
     private static func appended(_ events: [LoopEvent]) -> [ConversationItem] {
-        events.compactMap { if case .appended(let item) = $0 { return item } else { return nil } }
+        events.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
     }
 
     @Test("appended:每次追加日志都上报,起始条目 + 上报条目 = 最终日志")
