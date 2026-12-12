@@ -15,11 +15,16 @@ extension AgentFlow {
     /// 清理先于执行器:不能误清本场(Edit 快路径)的放行。
     func openingConversation(_ opening: OpeningInput, recorder: AgentRecorder) async -> Conversation {
         var conversation = lastLog ?? Conversation()
-        // 重启时补的「已取消」结果已在账上,随这次运行补记进会话记录
-        for entry in unjournaledEntries { await recorder.record(ledger: entry) }
-        unjournaledEntries = []
         if let from = lastSessionID {
             await recorder.record(.continuation(.init(from: from, ledgerItems: conversation.items.count)))
+        }
+        // 重启时补的「已取消」结果(或作废调用的替换)已在账上,随这次运行补记进会话记录
+        for entry in unjournaledEntries { await recorder.record(ledger: entry) }
+        unjournaledEntries = []
+        // 这个文件已经接上了链(写了 continuation 或账条目):下一次运行就接在它之后,不管这一轮怎么收尾——
+        // 改写快路径成功时不走循环收尾,若仍接在旧文件之后,链会在这里分叉,重启读到的账与运行期对不上
+        if let sessionID = recorder.sessionID, recorder.hasWritten {
+            lastSessionID = sessionID
         }
         if Self.isStale(lastEndedAt: lastEndedAt, now: now(), window: approvalAndTaskStateResetWindow) {
             approvalMemory.reset()

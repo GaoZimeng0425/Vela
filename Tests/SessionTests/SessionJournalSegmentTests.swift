@@ -99,15 +99,32 @@ struct SessionJournalSegmentTests {
         #expect(ids.map { exists(journal, $0) } == [true, true])
     }
 
-    @Test("ADR 疑点:尾部所在的段删掉后,下一段里当时发出过这些尾部条目的回复复原不了(如实报缺哪条)")
-    func tailPrunedBreaksOlderReplies() async throws {
-        let journal = tempLedgerJournal("segments-doubt")
-        // C 还在 30 天内:A、B 删掉,C 留着;C 里的回复 #12 当时发出过 B 的 #5、#6
-        _ = try await writeChain(journal, twoCompactions(ages: [40, 40, 10, 10]))
+    @Test("被保留段的回复引用着的尾部段不删:A 删、B 留(C 里的回复当时发出过 B 的条目),边界后的回复都能复原")
+    func referencedTailSegmentKept() async throws {
+        let journal = tempLedgerJournal("segments-referenced")
+        // C 还在 30 天内:A、B 本来都可删;C 里的回复 #12 当时发出过 B 的 #5、#6,所以 B 留下
+        let ids = try await writeChain(journal, twoCompactions(ages: [40, 40, 10, 10]))
+        let before = try #require(journal.restoreLedger()).conversation
         journal.prune(keepingDays: 30)
+        #expect(ids.map { exists(journal, $0) } == [false, true, true, true])
         let after = try #require(journal.restoreLedger()).conversation
-        #expect(throws: RequestRestoreError.itemMissing(seq: 5)) { try after.restoredRequest(forReplySeq: 12) }
-        #expect(throws: Never.self) { try after.restoredRequest(forReplySeq: 20) }
+        #expect(after.compactedForModel() == before.compactedForModel())
+        #expect(try after.restoredRequest(forReplySeq: 12) == before.restoredRequest(forReplySeq: 12))
+        #expect(try after.restoredRequest(forReplySeq: 20) == before.restoredRequest(forReplySeq: 20))
+    }
+
+    @Test("引用它的段也满 30 天(再一次压缩已把那段的条目盖住):尾部段跟着一起删")
+    func referencedTailPrunedWithReferrer() async throws {
+        let journal = tempLedgerJournal("segments-referrer")
+        let ids = try await writeChain(journal, twoCompactions(ages: [40, 40, 10, 10]))
+        journal.prune(keepingDays: 30)
+        #expect(ids.map { exists(journal, $0) } == [false, true, true, true])
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86_400)],
+                                              ofItemAtPath: journal.fileURL(for: ids[2]).path)
+        journal.prune(keepingDays: 30)
+        #expect(ids.map { exists(journal, $0) } == [false, false, false, true])
+        let after = try #require(journal.restoreLedger()).conversation
+        #expect(try after.restoredRequest(forReplySeq: 20).items.count == 2)
     }
 
     @Test("不在主链上的旧 Agent 记录与听写记录照旧按 30 天删;主链上留着的段,附件目录也留着")

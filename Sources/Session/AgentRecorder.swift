@@ -36,6 +36,8 @@ final class AgentRecorder {
     }
 
     var sessionID: String? { tape?.id }
+    /// 本次运行已往文件写过接续行或账条目(写过就算这个文件接上了链)
+    private(set) var hasWritten = false
 
     func record(_ entry: JournalEntry, audio: RecordedAudio? = nil) async {
         await enqueue(entry, audio: audio).value
@@ -44,6 +46,7 @@ final class AgentRecorder {
     /// 排进写入队尾,返回这一行的写入任务。
     @discardableResult
     private func enqueue(_ entry: JournalEntry, audio: RecordedAudio? = nil) -> Task<Void, Never> {
+        noteWritten(entry)
         let previous = lastWrite
         let tape = tape
         let task = Task {
@@ -75,6 +78,13 @@ final class AgentRecorder {
         await record(.ledger(entry))
     }
 
+    private func noteWritten(_ entry: JournalEntry) {
+        switch entry {
+        case .continuation, .item, .ledgerRecord: hasWritten = hasWritten || tape != nil
+        default: break
+        }
+    }
+
     /// 压缩记录落盘(ADR-0024 4.8 第 8 条):每次压缩成功从一个新文件段开始,新段开头是这次压缩的四条,
     /// 之后循环重记的请求配置也落在新段;保留的尾部留在原来的段里。摘要失败只有开始与结束两条,留在当前段,不换段。
     private func recordCompaction(_ entry: LedgerEntry) async {
@@ -95,14 +105,13 @@ final class AgentRecorder {
         await record(ledger: entry)
     }
 
-    /// 换新文件段:开场行 + 接上一段(continuation),之后的行都写进新段。没有会话记录时什么也不做。
+    /// 换新文件段:开场行 + 接上一段(continuation,标明同一次运行),之后排队的行都写进新段。没有会话记录时什么也不做。
+    /// 写入队列不清空:换段前已排队的行照样落进旧段,换段后的接在它们之后(旁注不会因换段丢掉或排到前面去)。
     private func startSegment() async {
         guard let journal, let segmentStart, let previous = tape?.id else { return }
-        await lastWrite?.value
         let next = await journal.open(segmentStart)
         tape = next
-        lastWrite = nil
-        await record(.continuation(.init(from: previous, ledgerItems: 0)))
+        await record(.continuation(.init(from: previous, ledgerItems: 0, sameRun: true)))
     }
 
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {

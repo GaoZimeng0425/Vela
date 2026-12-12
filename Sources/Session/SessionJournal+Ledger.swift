@@ -32,7 +32,7 @@ extension SessionJournal {
             conversation: rebuilt.conversation,
             endedAt: ended.timeIntervalSince1970,
             grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
-            unreadInputs: newest.unread,
+            unreadInputs: Self.unreadInputs(of: chain),
             unjournaledEntries: rebuilt.unjournaledEntries)
     }
 
@@ -114,8 +114,8 @@ extension SessionJournal {
             }
         }
         var conversation = (try? Conversation(entries: entries)) ?? Conversation()
-        let added = danglingResults(conversation.items).map { conversation.append($0) }.count
-        return ChainRebuild(conversation: conversation, unjournaledEntries: Array(conversation.entries.suffix(added)), seqsByFile: seqsByFile)
+        let closing = closeDanglingCalls(&conversation)
+        return ChainRebuild(conversation: conversation, unjournaledEntries: closing, seqsByFile: seqsByFile)
     }
 
     /// 拼回的账:账本身、补的「已取消」结果(已接在账尾)、链上每个文件各占哪些账序号(与链同序)。
@@ -133,6 +133,8 @@ extension SessionJournal {
         var restartsLedger = false
         /// 重新开始时归档的旧账最新一段
         var archived: String?
+        /// 接的上一段是同一次运行里压缩换段前的那段
+        var continuesSameRun = false
         var continues: String?
         /// 旧格式的条目(没有账序号)
         var legacyItems: [ConversationItem] = []
@@ -162,7 +164,9 @@ extension SessionJournal {
         for line in lines {
             switch line.entry {
             case .sessionStart(let start): parsed.kind = start.kind
-            case .continuation(let c): parsed.continues = c.from
+            case .continuation(let c):
+                parsed.continues = c.from
+                parsed.continuesSameRun = c.sameRun
             case .item(let record):
                 if let entry = record.ledgerEntry {
                     parsed.ledger.append(entry)
@@ -182,8 +186,58 @@ extension SessionJournal {
         return parsed
     }
 
-    /// 中途退出可能卡在工具调用与结果之间:给没有结果的调用补「已取消」(工单 13 同款配对),
-    /// 否则带着它续接,模型接口会拒收孤立的工具调用。
+    /// 最新一次运行里进了收件口却没被读走的输入:这次运行压缩换过段的话,几段的旁注与读走记录合在一起看。
+    static func unreadInputs(of chain: [ParsedSession]) -> [JournalEntry.InboxNote] {
+        guard var index = chain.indices.last else { return [] }
+        while index > chain.startIndex, chain[index].continuesSameRun { index -= 1 }
+        var run = ParsedSession()
+        for segment in chain[index...] {
+            run.notes += segment.notes
+            run.readInputIDs.formUnion(segment.readInputIDs)
+        }
+        return run.unread
+    }
+
+    /// 中途退出可能卡在工具调用与结果之间,给没有结果的调用收口(工单 13 同款配对),否则模型接口会拒收孤立的工具调用:
+    /// - 调用所在的回复后面只有工具结果(正常的中途退出):在账尾补「已取消」结果,紧跟着这一批结果;
+    /// - 后面已经夹了别的条目(记录分叉、坏行):补在账尾就不紧跟调用了,照样被拒收——不补,改追加一条替换,
+    ///   把这几个调用从模型视图里的那条回复上拿掉(原样投影不变),并打调试日志当账面警告;
+    /// - 回复已不在模型视图里(被检查点盖住):不用管。
+    /// 交回追加的条目(下一次运行开头补记进会话记录)。
+    static func closeDanglingCalls(_ conversation: inout Conversation) -> [LedgerEntry] {
+        let firstNew = conversation.nextSeq
+        let appended = conversation.entries.compactMap { entry -> (seq: Int, item: ConversationItem)? in
+            guard case .item(let item, .append) = entry.kind else { return nil }
+            return (entry.seq, item)
+        }
+        var answered = Set<String>()
+        for slot in appended { if case .toolResult(let callID, _, _) = slot.item { answered.insert(callID) } }
+        let inView = Set(conversation.modelViewSeqs)
+        var fillers: [ConversationItem] = []
+        for (index, slot) in appended.enumerated() {
+            guard case .assistant(let message) = slot.item else { continue }
+            let dangling = message.calls.filter { !answered.contains($0.id) }
+            guard !dangling.isEmpty else { continue }
+            let onlyResultsAfter = appended[(index + 1)...].allSatisfy { if case .toolResult = $0.item { true } else { false } }
+            if onlyResultsAfter {
+                fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
+            } else if inView.contains(slot.seq) {
+                AgentFlow.dbg("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
+                              + "不补结果,改由替换把它们从模型视图里拿掉")
+                let kept = message.calls.filter { answered.contains($0.id) }
+                let text = message.text.isEmpty ? "〔这里的工具调用因会话中途退出而作废〕" : message.text
+                do {
+                    try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: kept)), covering: [slot.seq])
+                } catch {
+                    AgentFlow.dbg("账面警告:作废调用的替换入账被拒:\(error)")
+                }
+            }
+        }
+        for filler in fillers { conversation.append(filler) }
+        return conversation.entries.filter { $0.seq >= firstNew }
+    }
+
+    /// 旧格式(没有账序号)的一场里没有结果的调用:补「已取消」结果(读的时候补,不另记)。
     static func danglingResults(_ items: [ConversationItem]) -> [ConversationItem] {
         var answered = Set<String>()
         var pending: [ToolCall] = []
