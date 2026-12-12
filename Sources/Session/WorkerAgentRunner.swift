@@ -1,0 +1,251 @@
+import Foundation
+import AgentCore
+
+/// 派给干活 Agent 的一件任务(ADR-0024 4.2):一条 task.<kind> 事件就是一次运行。
+public struct WorkerTask: Sendable, Equatable {
+    /// 任务号(事件的 subject)
+    public let taskID: String
+    /// 任务类型(= profile id)
+    public let kind: String
+    /// 任务说明(主 Agent 写的,必须自足,4.2 第 4 条)
+    public let instruction: String
+    /// 触发这次运行的事件序号
+    public let triggerSeq: Int
+    /// 根事件序号
+    public let rootSeq: Int
+
+    public init(taskID: String, kind: String, instruction: String, triggerSeq: Int, rootSeq: Int) {
+        self.taskID = taskID
+        self.kind = kind
+        self.instruction = instruction
+        self.triggerSeq = triggerSeq
+        self.rootSeq = rootSeq
+    }
+}
+
+/// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
+public enum WorkerTaskProgress: Sendable, Equatable {
+    /// 开工
+    case started
+    /// 走了一步:工具名 + 一句话结果
+    case step(tool: String, note: String)
+    /// 进入等放行
+    case approvalPending
+    /// 离开等放行(放行了,或被拒、超时、停止后接着收尾)
+    case approvalSettled
+}
+
+/// 失败的原因(写法与看板的 TaskFailureReason 一致)
+public enum WorkerTaskFailure: String, Sendable, Equatable {
+    case stepsExhausted
+    case approvalDenied
+    case error
+    case stopped
+}
+
+/// 一次运行交付的结果(节点适配器把它发成 task.completed / task.failed)
+public struct WorkerTaskResult: Sendable, Equatable {
+    public enum Outcome: Sendable, Equatable {
+        case completed(conclusion: String)
+        case failed(WorkerTaskFailure, detail: String?)
+    }
+
+    public let outcome: Outcome
+    /// 这次运行的会话记录 id(没有会话记录时为 nil)
+    public let journalID: String?
+    /// 捎话:读到几条、没读几条
+    public let noticesRead: Int
+    public let noticesUnread: Int
+
+    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int) {
+        self.outcome = outcome
+        self.journalID = journalID
+        self.noticesRead = noticesRead
+        self.noticesUnread = noticesUnread
+    }
+}
+
+/// 干活 Agent 的运行器(ADR-0024 4.2):一次性的——每次 run 新建一份空白账(第一条是任务说明)、新开一个会话记录文件、
+/// 新建执行器链与放行记忆,跑 AgentLoop,交一条结果就结束;不跨任务记忆。
+/// 捎话由节点适配器放进这次运行的收件口插队格(4.4 第 5 条),循环在下一个步边界读到;只交一条结果。
+/// 停止 = 取消跑 run 的那个任务(卡片停止按钮直接取消;停止任务事件由适配器转成取消),交「已停止」的失败。
+/// 与 `MainAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
+@MainActor
+public final class WorkerAgentRunner {
+    public let profile: AgentProfile
+    private let model: any LanguageModel
+    private let tools: any ToolExecuting
+    private let sensors: (any Sensing)?
+    private let gate: any GateKeeping
+    private let approvals: TaskCardApprover
+    private let journal: SessionJournal?
+    private let modelName: String?
+    private let frontmostBundleID: @Sendable () async -> String?
+    private let frontmostName: @Sendable () -> String?
+    /// 状态块(只给看屏幕的 profile;与工具注册表共用同一份,每次运行开头清掉任务态)
+    private let context: ContextState?
+    /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
+    private let compactor: any Compacting
+    private let maxSteps: Int
+
+    public init(
+        profile: AgentProfile,
+        model: any LanguageModel,
+        tools: any ToolExecuting,
+        sensors: (any Sensing)?,
+        approvals: TaskCardApprover,
+        gate: any GateKeeping = RuleTableGateKeeper(),
+        journal: SessionJournal? = nil,
+        modelName: String? = nil,
+        frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
+        frontmostName: @escaping @Sendable () -> String? = { nil },
+        context: ContextState? = nil,
+        compactor: any Compacting = NoCompaction(),
+        maxSteps: Int = 30
+    ) {
+        self.profile = profile
+        self.model = model
+        self.tools = profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
+        self.sensors = profile.observesScreen ? sensors : nil
+        self.gate = gate
+        self.approvals = approvals
+        self.journal = journal
+        self.modelName = modelName
+        self.frontmostBundleID = frontmostBundleID
+        self.frontmostName = frontmostName
+        self.context = profile.observesScreen ? context : nil
+        self.compactor = compactor
+        self.maxSteps = maxSteps
+    }
+
+    /// 捎话进插队格时的写法(id 用捎话事件的 id,会话记录据此把读走的条目对上事件)
+    public static func noticeMessage(id: String, text: String) -> InboxMessage {
+        InboxMessage(id: id, text: "〔主 Agent 捎话〕\n\(text)")
+    }
+
+    /// 跑一次。inbox 由调用方建好交进来(捎话放进它的插队格);返回前关上并清空,没读的捎话计数并记进收尾行。
+    public func run(_ task: WorkerTask, inbox: AgentInbox,
+                    progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
+        let start = JournalEntry.SessionStart(
+            kind: .task, frontApp: await frontmostBundleID(), model: modelName,
+            taskRun: .init(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq))
+        let tape = await journal?.open(start)
+        let recorder = AgentRecorder(tape: tape, model: modelName, started: .now)
+        progress(.started)
+        await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
+
+        var ledger = Conversation()
+        let firstSeq = ledger.append(.user(Self.render(task)))
+        await recorder.record(ledger: ledger.entries[ledger.entries.count - 1])
+        let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
+        let counter = NoticeCounter()
+        let loop = AgentLoop(
+            model: model, tools: executorChain(task, memory: memory, recorder: recorder, progress: progress),
+            sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, context: context, inbox: inbox,
+            compactor: compactor, modelName: modelName, runFirstSeq: firstSeq)
+        let outcome = await drive(loop, ledger, recorder: recorder, counter: counter, progress: progress)
+        let unread = inbox.discardAll()
+        let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
+                                      noticesRead: counter.read, noticesUnread: unread.count)
+        await recorder.end(outcome.journal, reason: outcome.reason, rules: memory.snapshot,
+                           taskRun: Self.runEnd(result, unread: unread))
+        return result
+    }
+
+    // MARK: - 私有
+
+    /// 执行器链:预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 门控(放行挂任务卡)→ 工具
+    private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, recorder: AgentRecorder,
+                               progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> any ToolExecuting {
+        let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
+                                          onSettled: { _ in progress(.approvalSettled) })
+        let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
+                                  memory: memory, onDecision: { decision in await recorder.gate(decision) })
+        let tracked: any ToolExecuting = context.map {
+            ContextTrackingExecutor(inner: gated, state: $0, frontmostName: frontmostName)
+        } ?? gated
+        return StreakBudgetExecutor(inner: tracked, budgets: ["look": 2])
+    }
+
+    private struct Ending {
+        let result: WorkerTaskResult.Outcome
+        let journal: JournalEntry.SessionEnd.Outcome
+        let reason: String?
+    }
+
+    private func drive(_ loop: AgentLoop, _ ledger: Conversation, recorder: AgentRecorder, counter: NoticeCounter,
+                       progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> Ending {
+        do {
+            let outcome = try await loop.run(ledger) { event in
+                await recorder.observe(event)
+                switch event {
+                case .inputRead: counter.noteRead()
+                case .toolFinished(let call, let result):
+                    await progress(.step(tool: call.name, note: Self.oneLine(result)))
+                default: break
+                }
+            }
+            if outcome.hitStepLimit {
+                let detail = "已执行 \(maxSteps) 步还没做完" + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
+                return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail)
+            }
+            let conclusion = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done, reason: nil)
+        } catch let aborted as LoopAborted {
+            if let denied = aborted.underlying as? GateDenied {
+                return Ending(result: .failed(.approvalDenied, detail: denied.reason), journal: .denied, reason: denied.reason)
+            }
+            if aborted.underlying is CancellationError {
+                return Ending(result: .failed(.stopped, detail: nil), journal: .interrupted, reason: "已停止")
+            }
+            let detail = "\(aborted.reason):\(aborted.underlying.localizedDescription)"
+            return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail)
+        } catch {
+            let detail = error.localizedDescription
+            return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail)
+        }
+    }
+
+    /// 账上第一条:任务说明(主 Agent 写的,作为这次运行的指令)
+    static func render(_ task: WorkerTask) -> String {
+        "〔任务 \(task.taskID) · \(task.kind)〕\n\(task.instruction)"
+    }
+
+    /// 一步的一句话结果:detail 的第一行,截到 80 字
+    static func oneLine(_ result: ToolResult) -> String {
+        let first = result.detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let line = first.count > 80 ? String(first.prefix(80)) + "…" : first
+        return result.ok ? line : "失败:\(line)"
+    }
+
+    static func runEnd(_ result: WorkerTaskResult, unread: [InboxMessage]) -> JournalEntry.TaskRunEnd {
+        switch result.outcome {
+        case .completed(let conclusion):
+            return .init(result: "completed", conclusion: conclusion, noticesRead: result.noticesRead,
+                         unreadNotices: unread.map(\.text))
+        case .failed(let failure, let detail):
+            return .init(result: "failed", failureReason: failure.rawValue, detail: detail, noticesRead: result.noticesRead,
+                         unreadNotices: unread.map(\.text))
+        }
+    }
+}
+
+/// 读走的捎话计数(循环事件回调在循环的任务里调;锁保护)
+private final class NoticeCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func noteRead() { lock.withLock { count += 1 } }
+    var read: Int { lock.withLock { count } }
+}
+
+/// 只放行 profile 列出的工具:目录只给这几个,别的调用以失败回喂(模型照目录调,通常碰不到)
+struct AllowlistedTools: ToolExecuting {
+    let inner: any ToolExecuting
+    let names: Set<String>
+    var specs: [ToolSpec] { inner.specs.filter { names.contains($0.name) } }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        guard names.contains(call.name) else { return .failure("这件任务用不了 \(call.name)") }
+        return try await inner.execute(call)
+    }
+}

@@ -114,9 +114,11 @@ final class AgentRecorder {
         await record(.continuation(.init(from: previous, ledgerItems: 0, sameRun: true)))
     }
 
-    func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
+    func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = [],
+             taskRun: JournalEntry.TaskRunEnd? = nil) async {
         await record(.sessionEnd(.init(
-            outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds)))
+            outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds,
+            taskRun: taskRun)))
     }
 
     /// 循环事件 → 计时;日志追加 → 记录行(按条目种类取耗时)。

@@ -10,10 +10,13 @@ public protocol SessionMode: AnyObject {
     func run(until release: ReleaseSignal) async
 }
 
-/// 会话种类(热键路由键)。
+/// 会话种类(热键路由键;会话记录的开场行也按它分)。
 public enum SessionKind: String, Sendable, Equatable, Codable {
     case dictation
     case agent
+    /// 干活 Agent 的一次运行(ADR-0024 4.2):只出现在会话记录里,不是热键路由键。
+    /// 与 agent 分开,读主 Agent 那条链时才不会把任务记录当成主链的一段
+    case task
 }
 
 /// 一次性「松键」信号:先 fire 后 wait 也不丢;所在任务被取消时 wait 立即返回。

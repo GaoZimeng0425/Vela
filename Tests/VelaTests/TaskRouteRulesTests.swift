@@ -49,12 +49,12 @@ struct TaskRouteRulesTests {
 
     @Test("能派的类型:逐字声明 task.<自己的 id> 的节点;看板吃 task.* 不算,保留后缀不算")
     func dispatchableKinds() {
-        #expect(TaskRouteRules.dispatchableKinds(in: BuiltinRoutes.table) == ["desktop"])
+        #expect(TaskRouteRules.dispatchableKinds(in: BuiltinRoutes.table) == ["desktop", "rewrite"])
         let withResearch = table { table in
             table.nodes["research"] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: "research"))
             table.nodes["progress"] = NodeDeclaration(consumes: ["task.progress"])
         }
-        #expect(TaskRouteRules.dispatchableKinds(in: withResearch) == ["desktop", "research"])
+        #expect(TaskRouteRules.dispatchableKinds(in: withResearch) == ["desktop", "research", "rewrite"])
     }
 
     @Test("漏掉结果回主 Agent 的路由:报错")
@@ -66,7 +66,7 @@ struct TaskRouteRulesTests {
     @Test("组装根补发的失败只路由到看板、不回主 Agent:报错")
     func restartFailureMustReachMain() {
         let problems = errors(table(removing: [Route(from: "task.failed", to: "main")]) { table in
-            table.routes.append(Route(from: "task.failed", to: "main", source: "desktop"))
+            for kind in BuiltinRoutes.workerKinds { table.routes.append(Route(from: "task.failed", to: "main", source: kind)) }
         })
         #expect(problems == ["app 发的「task.failed」回不到主 Agent:缺一条 task.failed → main 的路由"])
     }
@@ -108,7 +108,7 @@ struct TaskRouteRulesTests {
 
     @Test("配了的定时没有路由:报错(入口清单由 app 交来)")
     func deletedScheduleRoute() {
-        let withBrief = TaskRouteRules(workerKinds: ["desktop"],
+        let withBrief = TaskRouteRules(workerKinds: Set(BuiltinRoutes.workerKinds),
                                        entries: BuiltinRoutes.entries.merging(["brief": ["schedule.brief"]]) { $1 },
                                        appSource: "app")
         let routed = table { table in
@@ -131,7 +131,7 @@ struct TaskRouteRulesTests {
 
     @Test("干活 Agent 的类型占用保留后缀:报错")
     func reservedKind() {
-        let bad = TaskRouteRules(workerKinds: ["desktop", "stop"], entries: BuiltinRoutes.entries, appSource: "app")
+        let bad = TaskRouteRules(workerKinds: Set(BuiltinRoutes.workerKinds).union(["stop"]), entries: BuiltinRoutes.entries, appSource: "app")
         #expect(errors(BuiltinRoutes.table, rules: bad).contains { $0.contains("不能叫 stop") })
     }
 

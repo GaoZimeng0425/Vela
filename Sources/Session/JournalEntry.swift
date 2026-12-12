@@ -51,12 +51,16 @@ public enum JournalEntry: Sendable, Equatable {
         public let model: String?
         /// 输入方式:voice / text(对话窗口打字,ADR-0021);旧记录无此字段
         public let input: String?
+        /// 干活 Agent 的一次运行(kind = task):任务号、触发它的事件序号、根事件序号、profile(ADR-0024 4.2 第 1 条)
+        public let taskRun: TaskRunStart?
 
-        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil, input: String? = nil) {
+        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil, input: String? = nil,
+                    taskRun: TaskRunStart? = nil) {
             self.kind = kind
             self.frontApp = frontApp
             self.model = model
             self.input = input
+            self.taskRun = taskRun
         }
     }
 
@@ -211,12 +215,16 @@ public enum JournalEntry: Sendable, Equatable {
         public let grantedRules: [String]
         /// 开场 → 收尾
         public let totalMs: Int
+        /// 干活 Agent 交付的结果(ADR-0024 4.2 第 2 条:任务档案可以从它补出来)
+        public let taskRun: TaskRunEnd?
 
-        public init(outcome: Outcome, reason: String? = nil, grantedRules: [String] = [], totalMs: Int) {
+        public init(outcome: Outcome, reason: String? = nil, grantedRules: [String] = [], totalMs: Int,
+                    taskRun: TaskRunEnd? = nil) {
             self.outcome = outcome
             self.reason = reason
             self.grantedRules = grantedRules
             self.totalMs = totalMs
+            self.taskRun = taskRun
         }
     }
 }
