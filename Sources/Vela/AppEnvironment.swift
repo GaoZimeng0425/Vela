@@ -221,14 +221,15 @@ final class AppEnvironment: ObservableObject {
         // 只在「空闲 → 忙」时占用 Esc:旧会话卡住时新按的会话排在它后面开不了,
         // 不再重报忙——否则会把看门狗刚释放的 Esc 又占给一条卡死的链
         coordinator.onActivityChanged = { SessionEscape.setActive($0) }
-        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。内建默认表里现在只有任务看板一个业务节点(BuiltinRoutes)。
+        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。内建默认表见 BuiltinRoutes;加载时按任务协议的规则校验(TaskRouteRules)。
         // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let notice = EventProblemNotice { text in
             Task { @MainActor in AppEnvironment.shared.status.show(.error(text)) }
         }
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
-        let routeLoader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: VelaHome.url("routes.json"))
+        let routeLoader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: VelaHome.url("routes.json"),
+                                           rules: BuiltinRoutes.taskRules.all)
         self.routeLoader = routeLoader
         let initialRoutes = routeLoader.reload()
         notice.reportLoad(initialRoutes.problems)

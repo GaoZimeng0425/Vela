@@ -45,8 +45,8 @@ struct TaskBoardNodeTests {
     func builtinRoutesValidate() {
         let problems = RouteValidator.validate(BuiltinRoutes.table)
         #expect(problems.filter { $0.severity == .error }.isEmpty, "\(problems)")
-        #expect(BuiltinRoutes.table.targets(forType: "task.desktop.notice", source: "main") == ["board"])
-        #expect(BuiltinRoutes.table.targets(forType: "task.failed", source: "app") == ["board"])
+        #expect(BuiltinRoutes.table.targets(forType: "task.desktop.notice", source: "main").contains("board"))
+        #expect(BuiltinRoutes.table.targets(forType: "task.failed", source: "app").contains("board"))
     }
 
     @Test("经 EventHub 发任务事件:建卡、走列、添经手,经手与事件日志对得上")
@@ -292,7 +292,10 @@ struct TaskBoardNodeTests {
     @Test("没跑完的任务号:有 task.<kind>、没有完成或失败;没送到不算结果")
     func unfinishedTaskQuery() async throws {
         let store = EventStore.inMemory()
-        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        // 默认表只有 desktop 一种活:另加一种 research,主 Agent 的声明里也要能产出它
+        var routes = BuiltinRoutes.table
+        routes.nodes["main"]?.produces.append("task.research")
+        let hub = EventHub(store: store, routes: routes)
         await hub.receive(event("1", "task.desktop", "a", ["instruction": .string("x")]), from: "main")
         await hub.receive(event("2", "task.research", "b", ["instruction": .string("x")]), from: "main")
         await hub.receive(event("3", "task.desktop", "c", ["instruction": .string("x")]), from: "main")
