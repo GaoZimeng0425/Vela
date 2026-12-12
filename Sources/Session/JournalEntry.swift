@@ -7,7 +7,7 @@ public enum JournalEntry: Sendable, Equatable {
     case sessionStart(SessionStart)
     /// 用户这句话的终稿(听写与 Agent 都有)
     case utterance(Utterance)
-    /// 本场接续了哪一场(会话延续,ADR-0014)
+    /// 这个文件接在哪个文件之后(主 Agent 长期会话的分段链,ADR-0024 4.8 第 8 条)
     case continuation(Continuation)
     /// 会话日志的一条,原样 + 计时
     case item(ItemRecord)
@@ -207,7 +207,7 @@ public enum JournalEntry: Sendable, Equatable {
 
         public let outcome: Outcome
         public let reason: String?
-        /// 结束时本链的放行记忆(延续时恢复)
+        /// 结束时的放行记忆(重启时恢复)
         public let grantedRules: [String]
         /// 开场 → 收尾
         public let totalMs: Int

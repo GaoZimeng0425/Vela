@@ -158,7 +158,8 @@ final class AppEnvironment: ObservableObject {
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
             context: contextState)
-        // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天、原始录音只留 7 天(启动时清旧的)
+        // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
+        // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
         // 启动时在后台读一遍主 Agent 的链:拼账交给 AgentFlow(不占主线程,第一次运行开头等它),同一份解析接着做启动清理;
         // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
@@ -190,7 +191,7 @@ final class AppEnvironment: ObservableObject {
             gate: RuleTableGateKeeper(),
             frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
             selectedText: { snapshotter.focusedSelectedText() },  // 按住 Agent 热键 + 有选区 → Edit 快路径
-            journal: journal,  // 会话记录;重启后的会话延续也从这里回读(ADR-0020)
+            journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
             modelName: ModelPreferences.brainModel,
             releasePointing: { snapshotter.releasePointing() },  // 会话结束解除指点钉住(ADR-0019)
             feed: chatFeed,

@@ -2,7 +2,7 @@ import Foundation
 import AgentCore
 import Transcriber
 
-/// 会话记录(ADR-0020):`<directory>/<id>.jsonl` 一场一个文件、只追加;观察截图存 `<directory>/<id>/obs-<seq>.jpg`。
+/// 会话记录(ADR-0020):`<directory>/<id>.jsonl` 一场一个文件(主 Agent 是一本长期会话分段记,一段一个文件,ADR-0024 4.8 第 8 条)、只追加;观察截图存 `<directory>/<id>/obs-<seq>.jpg`。
 /// 写入尽力而为——失败只打调试日志,不影响会话。
 public struct SessionJournal: Sendable {
     public let directory: URL

@@ -166,7 +166,7 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 调用方据此记警告(第 3 步接到 AgentLoop)。账正常时为空。
     public var foldIssues: [LedgerFoldIssue] { LedgerFolding.model(entries).issues }
 
-    /// 剥离观察里的截图字节,文本保留(落盘不存图;延续场会重新采观察)。序号与标记不变。
+    /// 剥离观察里的截图字节,文本保留(会话记录里截图另存成文件、拼账读回的没有图;内存里的账同样剥离)。序号与标记不变。
     public func strippingImages() -> Conversation {
         var copy = self
         copy.entries = entries.map { entry in

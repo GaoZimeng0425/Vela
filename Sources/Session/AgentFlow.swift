@@ -8,7 +8,7 @@ import Speaker
 ///
 /// 本类只管「这次会话的输入输出」:用户原话进日志、循环事件映射到面板、收口播报。
 /// 循环本身在 AgentCore.AgentLoop;门控是执行器中间件(GatedExecutor + PanelApprover),
-/// 每次 run 新建 = 会话内放行记忆天然按会话隔离(ADR-0008)。
+/// 每轮新建、共用同一份放行记忆(跨运行保留,按清理窗口清)。主 Agent 是一本长期会话(ADR-0024 4.3)。
 @MainActor
 public final class AgentFlow: SessionMode {
     let transcriber: any Transcribing
@@ -38,11 +38,11 @@ public final class AgentFlow: SessionMode {
     private let releasePointing: @Sendable () -> Void
     /// 对话窗口的消息列表(ADR-0021;nil = 没有窗口,单测默认)
     let feed: ChatFeed?
-    /// 放行记忆:跨运行保留,距上次运行结束超过 `approvalAndTaskStateResetWindow` 才清(ADR-0008 / ADR-0014)
+    /// 放行记忆:跨运行保留,距上次运行结束超过 `approvalAndTaskStateResetWindow` 才清(ADR-0008;ADR-0024 第 7 节的过渡做法)
     let approvalMemory = ApprovalMemory()
-    /// 上次会话结束时刻(时间窗计时基准;从会话记录恢复)
+    /// 上次运行结束时刻(放行记忆与状态块任务态的清理计时基准;从会话记录恢复)
     var lastEndedAt: TimeInterval?
-    /// 上次有日志的会话 id(延续时记进 continuation)
+    /// 下一次运行的记录文件接在哪个文件之后(记进 continuation;从会话记录恢复)
     var lastSessionID: String?
     /// 最近一次会话的完整日志(工单 13;收口/步尽=outcome.conversation,中止=LoopAborted.conversation)。
     public internal(set) var lastLog: Conversation?
@@ -198,7 +198,7 @@ public final class AgentFlow: SessionMode {
         await perform(transcript: transcript, pointed: pointed, recorder: await openRecorder(started: .now), source: .voice)
     }
 
-    /// 对话窗口发来的文字(ADR-0021):与语音同一条对话、同一套延续;回复已在窗口里,不语音播报。
+    /// 对话窗口发来的文字(ADR-0021):与语音同一本长期会话;回复已在窗口里,不语音播报。
     public func run(typed text: String) async {
         await perform(transcript: text, pointed: [], recorder: await openRecorder(started: .now, input: .text), source: .text)
     }
@@ -311,7 +311,7 @@ public final class AgentFlow: SessionMode {
         return turn
     }
 
-    /// 改写快路径 → 循环 → 收口;返回这一轮的结局与做完之后的账(出错、中止也带回已入账的部分,并记下延续基准)。
+    /// 改写快路径 → 循环 → 收口;返回这一轮的结局与做完之后的账(出错、中止也带回已入账的部分,并记下接续基准)。
     /// `rewriting`:开场那句原话(只有开场那一轮试改写快路径,并在这里记它的 user 条目)。
     private func drive(
         rewriting transcript: String?, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop,
