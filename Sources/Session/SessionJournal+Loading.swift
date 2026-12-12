@@ -15,9 +15,9 @@ public struct MainLedgerSegments: Sendable {
 }
 
 extension SessionJournal {
-    /// 读主链:最新一段有账的 Agent 记录,沿 continuation 往前。`neededOnly` 时读到「要用的下界」所在的段为止:
-    /// 下界 = 最近一次压缩成功时记下的视图下界(`CompactionEnd.viewFloorSeq`),再并上要用的段里请求戳引用的序号,
-    /// 重复到不变(与清理保留的段一致)。没有压缩成功过(或记录里没有下界)就读到链头。
+    /// 读主链:最新一段有账的 Agent 记录,沿 continuation 往前。`neededOnly` 时读到保留下界所在的段为止
+    /// (`retentionFloor`:最近一次压缩成功时记下的视图下界,并上它之后的回复引用到的最小序号;单次计算,与清理保留的段一致);
+    /// 那段若是同一次运行里压缩换出来的,再往前读到这次运行的第一段。没有压缩成功过(或记录里没有下界)就读到链头。
     public func loadMainLedger(maxFiles: Int = 100_000, neededOnly: Bool = true) -> MainLedgerSegments? {
         guard let (lines, newest) = newestAgentSegment() else { return nil }
         var chain = [newest]  // 从新到旧

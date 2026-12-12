@@ -96,4 +96,25 @@ struct LongSessionRestartTests {
             #expect(restored.unreadInputs.map(\.id) == (sameRun ? ["x"] : []), "sameRun \(sameRun)")
         }
     }
+
+    @Test("只读要用的段时,下界所在那段是同一次运行里压缩换出来的:接着读到这次运行的第一段,旁注照样算全")
+    func partialLoadReadsWholeRunForUnread() async throws {
+        let journal = tempLedgerJournal("unread-partial")
+        let first = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
+            .inboxNote(.init(id: "x", slot: .steer, text: "用户说:「插话」")),
+            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「开场」"), .append))),
+        ])
+        let tape = SessionTape(id: "20200101-100001-bbbbbb", journal: journal, now: Date.init)
+        await tape.record(.sessionStart(.init(kind: .agent)))
+        await tape.record(.continuation(.init(from: first, ledgerItems: 0, sameRun: true)))
+        for entry in [
+            LedgerEntry(seq: 2, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
+            LedgerEntry(seq: 3, kind: .compactionSummary(CompactionSummary(covered: [1], model: "glm", draft: "稿"))),
+            LedgerEntry(seq: 4, kind: .item(.user("〔检查点〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1, summarySeq: 3))),
+            LedgerEntry(seq: 5, kind: .compactionEnd(CompactionEnd(viewFloorSeq: 3))),
+        ] { await tape.record(.ledger(entry)) }
+        let load = try #require(journal.loadMainLedger())
+        #expect(load.segments.map(\.id) == [first, tape.id])
+        #expect(journal.restoreLedger(from: load).unreadInputs.map(\.id) == ["x"])
+    }
 }
