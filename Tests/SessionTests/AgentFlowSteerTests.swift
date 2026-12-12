@@ -273,7 +273,7 @@ struct AgentFlowSteerTests {
         #expect(end.outcome == .failed)  // 记这一场里最重的那一轮
         #expect(end.grantedRules == ["test"])  // 放行记忆没被清掉
         // 重启:出错收尾的这一场照样当延续起点
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.lastAgentChain())
         #expect(seed.conversation.items.contains(.user("用户说:「插话二」")))
     }
 
@@ -317,15 +317,19 @@ struct AgentFlowSteerTests {
         #expect(!second.contains(.user("用户说:「改短一点」")))
     }
 
-    @Test("模型请求出错的那一场不存为上次对话:下一场不带它")
-    func modelErrorNotSavedAsLastLog() async throws {
+    @Test("模型请求出错的那一场照样留在账上:下一场接着它;重启读回的账与运行期逐条相同")
+    func modelErrorKeptOnLedger() async throws {
         let model = StepModel([.fail(Boom()), .reply(AssistantMessage(text: "好"))])
+        let journal = Self.tempJournal()
         let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: BlockingTools(), sensors: QuietSensor(),
-                             status: SilentPanel(), journal: Self.tempJournal(), feed: ChatFeed())
+                             status: SilentPanel(), journal: journal, feed: ChatFeed())
         await flow.run(typed: "坏的那句")
         await flow.run(typed: "好的那句")
         let second = try #require(model.requests.last)
         #expect(second.contains(.user("用户说:「好的那句」")))
-        #expect(!second.contains(.user("用户说:「坏的那句」")))
+        #expect(second.contains(.user("用户说:「坏的那句」")))
+        let restarted = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: BlockingTools(), sensors: QuietSensor(),
+                                  status: SilentPanel(), journal: journal, feed: ChatFeed())
+        #expect(restarted.lastLog == flow.lastLog, "\(String(describing: restarted.lastLog?.entries.map(\.seq))) vs \(String(describing: flow.lastLog?.entries.map(\.seq)))")
     }
 }

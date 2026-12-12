@@ -77,16 +77,16 @@ public final class ChatFeed: ObservableObject {
                 add(.assistant(delta))
                 draftIndex = messages.count - 1
             }
-        case .appended(let item):
-            append(item)
-        case .inputRead(let message):
+        case .appended(let entry):
+            if let item = entry.item { append(item) }
+        case .inputRead(let message, _):
             if inputMessageIDs[message.id] != nil {
                 markInputsRead([message.id])
             } else {
                 append(.user(message.text))  // 不是从窗口进格的(没上过屏):照常上屏
             }
-        case .executing, .toolFinished, .compactionAppended:
-            break  // 替换条目与留底清单不进给人看的原样投影
+        case .executing, .toolFinished, .compactionAppended, .requestAppended:
+            break  // 替换条目、压缩记录与请求配置不进给人看的原样投影
         }
     }
 

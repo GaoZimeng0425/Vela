@@ -32,6 +32,11 @@ extension Conversation {
         return view.filter { kept.contains($0.seq) }.map { ($0.seq, $0.item) }
     }
 
+    /// 模型视图里的条目序号(折叠 replace 之后、套观察规则之前,按视图顺序):压缩挑被盖的、清理判一段还有没有在用的条目,都按它。
+    public var modelViewSeqs: [Int] {
+        LedgerFolding.model(entries).view.map(\.seq)
+    }
+
     /// 复原第 `replySeq` 条模型回复当时发出的请求。条目按序号原样取(观察的截图字节若已剥离,复原出的也没有)。
     public func restoredRequest(forReplySeq replySeq: Int) throws(RequestRestoreError) -> ModelRequest {
         guard let reply = entry(at: replySeq), case .item(.assistant, _) = reply.kind else { throw .replyNotFound(replySeq) }
@@ -51,6 +56,14 @@ extension Conversation {
     var latestRequest: (seq: Int, config: RequestConfig)? {
         for entry in entries.reversed() {
             if case .request(let config) = entry.kind { return (entry.seq, config) }
+        }
+        return nil
+    }
+
+    /// 最近一次压缩成功(结束记录不带失败原因)的序号;没有为 nil。压缩之后的第一次请求要重记请求配置。
+    var latestCompactionSeq: Int? {
+        for entry in entries.reversed() {
+            if case .compactionEnd(let end) = entry.kind, end.failure == nil { return entry.seq }
         }
         return nil
     }

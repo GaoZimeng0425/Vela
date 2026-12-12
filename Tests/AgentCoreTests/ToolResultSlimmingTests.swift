@@ -163,8 +163,8 @@ struct ToolResultSlimmingTests {
         #expect(!forced.stillOverTrigger)
     }
 
-    @Test("瘦身 → 延续截断重编号 → 再瘦:短版指向新序号上的原文(#序号只在当前这本账里有效)")
-    func reslimAfterRenumbering() throws {
+    @Test("账按序号原样重建后接着记:短版仍指向原序号,原文不回到模型视图,不再重瘦")
+    func shortVersionSurvivesRebuild() throws {
         let big = long(5_000)
         let ledger = Conversation(items: [
             .user("u"), call("c0"), result("c0", "小"), call("c1"), result("c1", big), .assistant(AssistantMessage(text: "好")),
@@ -172,14 +172,9 @@ struct ToolResultSlimmingTests {
         let slimmer = slimming(window: 4_000)
         let first = slimmer.check(ledger, envelope: envelope)
         #expect(first.slimmedSeqs == [5])
-        #expect(detail(first.ledger.compactedForModel()[4]) == Self.expectedShort(big, seq: 5))
-        // 延续截断基于原样投影、重新编号,替换条目一律不带:原文回到模型视图,落在新序号 #3 上
-        let seeded = first.ledger.truncatedForContinuation(maxItems: 4).appending(.user("接着说"))
-        #expect(seeded.entries.map(\.seq) == [1, 2, 3, 4, 5])
-        #expect(seeded.compactedForModel()[2] == result("c1", big))
-        let second = slimmer.check(seeded, envelope: envelope)
-        #expect(second.slimmedSeqs == [3])
-        #expect(detail(second.ledger.compactedForModel()[2]) == Self.expectedShort(big, seq: 3))
+        let rebuilt = try Conversation(entries: first.ledger.entries).appending(.user("接着说"))
+        #expect(detail(rebuilt.compactedForModel()[4]) == Self.expectedShort(big, seq: 5))
+        #expect(slimmer.check(rebuilt, envelope: envelope).slimmedSeqs.isEmpty)
     }
 
     // MARK: - 接进循环
@@ -227,8 +222,8 @@ struct ToolResultSlimmingTests {
         #expect(model.requests.count == 2)
         #expect(detail(model.requests[0].last) == nil)  // 第一步还没有工具结果
         let secondResult = model.requests[1].first { if case .toolResult = $0 { return true }; return false }
-        #expect(detail(secondResult) == Self.expectedShort(big, seq: 4))  // #1 用户 #2 观察 #3 回复 #4 结果
-        let appended = events.all.compactMap { if case .appended(let item) = $0 { return item } else { return nil } }
+        #expect(detail(secondResult) == Self.expectedShort(big, seq: 5))  // #1 用户 #2 观察 #3 请求配置 #4 回复 #5 结果
+        let appended = events.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
         #expect(appended.contains(result("c1", big)))
         #expect(!appended.contains { detail($0)?.contains("完整内容见") == true })
         let replaced = events.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }

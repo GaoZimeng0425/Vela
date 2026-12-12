@@ -56,9 +56,14 @@ final class AgentRecorder {
         enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
     }
 
-    /// 输入被读走、入账成 user 条目:记条目并带上事件 id(与旁注对上)。
-    func read(_ message: InboxMessage) async {
-        await record(.item(ItemRecord(item: .user(message.text), inboxId: message.id)))
+    /// 输入被读走、入账成 user 条目(账序号 `seq`):记条目并带上事件 id(与旁注对上)。
+    func read(_ message: InboxMessage, seq: Int) async {
+        await record(.item(ItemRecord(item: .user(message.text), inboxId: message.id, ledgerSeq: seq)))
+    }
+
+    /// 账上的一条原样落盘(带账序号;会话条目走 item 行,压缩记录与请求配置走各自的类型)。
+    func record(ledger entry: LedgerEntry) async {
+        await record(.ledger(entry))
     }
 
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
@@ -79,14 +84,17 @@ final class AgentRecorder {
             approvalWaitMs = 0
         case .toolFinished:
             break
-        case .appended(let item):
-            await record(.item(timed(item, at: now)))
-        case .inputRead(let message):
-            await read(message)
-        case .compactionAppended:
-            // 替换关系暂不落盘(第 3 步随账序号落盘、分段一起做):会话记录照旧只记原样投影;
-            // 重启 / 延续时账从原样投影重建、重新编号,超线时按新序号重新瘦(短版里的「#序号」只在当前进程内有效)
-            break
+        case .appended(let entry):
+            guard let item = entry.item else { return }
+            var timedRecord = timed(item, at: now)
+            timedRecord.ledgerSeq = entry.seq
+            timedRecord.requestStamp = entry.requestStamp
+            await record(.item(timedRecord))
+        case .inputRead(let message, let seq):
+            await read(message, seq: seq)
+        case .compactionAppended(let entry), .requestAppended(let entry):
+            // 替换条目带着标记落 item 行(原样投影不收它),压缩记录与请求配置各落一行;重启按账序号原样重建
+            await record(ledger: entry)
         }
     }
 

@@ -166,16 +166,6 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 调用方据此记警告(第 3 步接到 AgentLoop)。账正常时为空。
     public var foldIssues: [LedgerFoldIssue] { LedgerFolding.model(entries).issues }
 
-    /// 延续种子(ADR-0014):超出预算从最旧丢弃,头部留一行占位,总条数 ≤ `maxItems`。
-    /// 基于原样投影截断、重新编号,替换条目一律不带:第 2 步瘦身上线后到第 3 步本方法退役之间,
-    /// 延续场会把已被短版盖住的原文带回模型视图(已知窗口期)。
-    public func truncatedForContinuation(maxItems: Int) -> Conversation {
-        let items = self.items
-        guard items.count > maxItems else { return self }
-        let dropped = items.count - maxItems + 1  // 占位占 1 条
-        return Conversation(items: [.user("〔更早 \(dropped) 条已省略〕")] + items.suffix(maxItems - 1))
-    }
-
     /// 剥离观察里的截图字节,文本保留(落盘不存图;延续场会重新采观察)。序号与标记不变。
     public func strippingImages() -> Conversation {
         var copy = self

@@ -1,0 +1,163 @@
+import Foundation
+import AgentCore
+
+// 重启重建主 Agent 的账(ADR-0024 4.8;修订 ADR-0020 第 3 条):沿 `continuation` 把一条链上的记录文件读全,
+// 按落盘的账序号原样拼回,不重新编号——短版里的「完整内容见 #N」跨重启有效。
+
+/// 重启恢复用的上一场(ADR-0014 经 ADR-0020 修订:从会话记录回读)。
+public struct ContinuationSeed: Sendable, Equatable {
+    public let sessionId: String
+    /// 整条链拼回的账(按账序号;旧格式的记录按位置补编号)
+    public let conversation: Conversation
+    public let endedAt: TimeInterval
+    public let grantedRuleIDs: Set<String>
+    /// 最新一场里进了收件口却没被读走的输入(重启后标「未处理」,不自动跑;ADR-0024 4.4 第 9 条)
+    public let unreadInputs: [JournalEntry.InboxNote]
+    /// 账上已有、会话记录里还没有的条目:中途退出时卡在工具调用与结果之间,重启给它补的「已取消」结果。
+    /// 已经接在 `conversation` 末尾;下一次运行开头补记进会话记录
+    public let unjournaledEntries: [LedgerEntry]
+}
+
+extension SessionJournal {
+    /// 重启后的种子:最新一场有日志条目的 Agent 会话 + 沿 continuation 往前拼到链头(或已被清理的那一场)。
+    /// 与运行期一致:一场里各轮(含出错、被拒、打断的那一轮)已入账的部分都在账上,所以不按收尾结局挑。
+    /// 没有日志条目的(开麦失败、收音失败、没听到内容)照旧跳过。
+    public func lastAgentChain(maxFiles: Int = 100_000) -> ContinuationSeed? {
+        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            .filter { $0.hasSuffix(".jsonl") }
+            .map { String($0.dropLast(".jsonl".count)) }
+            .sorted(by: >)
+        var index = 0
+        while index < ids.count {
+            // 同一秒里开的几场,文件名只差随机后缀、排不出先后:一起读,取账序号最大的那场(旧格式按文件名)
+            let second = ids[index].prefix(15)
+            let group = ids[index...].prefix { $0.prefix(15) == second }
+            index += group.count
+            let candidates = group.compactMap { id -> (id: String, lines: [JournalLine], parsed: ParsedSession)? in
+                guard let lines = try? Self.readLines(fileURL(for: id)), let parsed = Self.parse(lines),
+                      parsed.kind == .agent, parsed.hasItems else { return nil }
+                return (id, lines, parsed)
+            }
+            guard let (id, lines, newest) = candidates.max(by: {
+                ($0.parsed.ledger.last?.seq ?? 0, $0.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.id)
+            }) else { continue }
+            let chain = agentChain(endingWith: newest, maxFiles: maxFiles)
+            let (conversation, fillers) = Self.rebuild(chain)
+            let ended = newest.end?.timestamp ?? lines.last?.timestamp ?? now()
+            return ContinuationSeed(
+                sessionId: id,
+                conversation: conversation,
+                endedAt: ended.timeIntervalSince1970,
+                grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
+                unreadInputs: newest.unread,
+                unjournaledEntries: fillers)
+        }
+        return nil
+    }
+
+    /// 沿 continuation 往前读,交回从旧到新的一串(读不到的那一场即链头;防环)。
+    func agentChain(endingWith newest: ParsedSession, maxFiles: Int) -> [ParsedSession] {
+        var chain = [newest]
+        var visited = Set<String>()
+        var previous = newest.continues
+        while let from = previous, chain.count < maxFiles, visited.insert(from).inserted,
+              let earlier = (try? Self.readLines(fileURL(for: from))).flatMap(Self.parse) {
+            chain.append(earlier)
+            previous = earlier.continues
+        }
+        return chain.reversed()
+    }
+
+    /// 从旧到新的一串记录拼回账,交回账与补的「已取消」结果(已接在账尾)。
+    ///
+    /// - 新格式(带账序号)的条目按序号原样拼;序号不严格递增的(坏行)丢弃并打调试日志。
+    /// - 旧格式(第 3 步之前,没有账序号)的条目接在第一份新格式记录之前,按「它的首个账序号 − 1」往回倒数编号——
+    ///   与升级那次运行期的编号一致,旧文件被清掉一部分也不错位。倒数到小于 1(记录被改过、对不上)时,
+    ///   只留能编上号的最近那些,更早的丢弃并打调试日志。整条链都是旧格式时从 1 编起。
+    static func rebuild(_ chain: [ParsedSession]) -> (Conversation, [LedgerEntry]) {
+        let firstNew = chain.firstIndex { !$0.ledger.isEmpty } ?? chain.endIndex
+        var legacy = chain[..<firstNew].flatMap { $0.legacyItems + danglingResults($0.legacyItems) }
+        let recorded = chain[firstNew...].flatMap(\.ledger)
+        let firstSeq = recorded.first?.seq ?? (legacy.count + 1)
+        if firstSeq - legacy.count < 1 {
+            AgentFlow.dbg("旧格式记录 \(legacy.count) 条接不到账序号 #\(firstSeq) 之前,只留最近 \(firstSeq - 1) 条")
+            legacy = Array(legacy.suffix(max(0, firstSeq - 1)))
+        }
+        let start = firstSeq - legacy.count
+        var entries = legacy.enumerated().map { LedgerEntry(seq: start + $0.offset, kind: .item($0.element, .append)) }
+        for entry in recorded {
+            if let last = entries.last, entry.seq <= last.seq {
+                AgentFlow.dbg("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
+                continue
+            }
+            entries.append(entry)
+        }
+        var conversation = (try? Conversation(entries: entries)) ?? Conversation()
+        let added = danglingResults(conversation.items).map { conversation.append($0) }.count
+        return (conversation, Array(conversation.entries.suffix(added)))
+    }
+
+    /// 一场记录读出来的样子。
+    struct ParsedSession {
+        var kind: SessionKind?
+        var continues: String?
+        /// 旧格式的条目(没有账序号)
+        var legacyItems: [ConversationItem] = []
+        /// 新格式的账条目(带账序号,按落盘顺序)
+        var ledger: [LedgerEntry] = []
+        var end: (timestamp: Date, grantedRules: [String], outcome: JournalEntry.SessionEnd.Outcome)?
+        /// 收件旁注(按进格先后;同一 id 只算第一条)与被读走的 id
+        var notes: [JournalEntry.InboxNote] = []
+        var readInputIDs: Set<String> = []
+
+        var hasItems: Bool {
+            !legacyItems.isEmpty || ledger.contains { $0.item != nil }
+        }
+
+        /// 有旁注、没有条目:还没读(崩溃或被停止作废;ADR-0024 4.4 第 9 条)
+        var unread: [JournalEntry.InboxNote] {
+            var seen = Set<String>()
+            return notes.filter { !readInputIDs.contains($0.id) && seen.insert($0.id).inserted }
+        }
+    }
+
+    static func parse(_ lines: [JournalLine]) -> ParsedSession? {
+        guard !lines.isEmpty else { return nil }
+        var parsed = ParsedSession()
+        for line in lines {
+            switch line.entry {
+            case .sessionStart(let start): parsed.kind = start.kind
+            case .continuation(let c): parsed.continues = c.from
+            case .item(let record):
+                if let entry = record.ledgerEntry {
+                    parsed.ledger.append(entry)
+                } else {
+                    parsed.legacyItems.append(record.item)
+                }
+                if let id = record.inboxId { parsed.readInputIDs.insert(id) }
+            case .ledgerRecord(let entry): parsed.ledger.append(entry)
+            case .inboxNote(let note): parsed.notes.append(note)
+            case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)
+            default: break
+            }
+        }
+        return parsed
+    }
+
+    /// 中途退出可能卡在工具调用与结果之间:给没有结果的调用补「已取消」(工单 13 同款配对),
+    /// 否则带着它续接,模型接口会拒收孤立的工具调用。
+    static func danglingResults(_ items: [ConversationItem]) -> [ConversationItem] {
+        var answered = Set<String>()
+        var pending: [ToolCall] = []
+        for item in items {
+            switch item {
+            case .assistant(let message): pending += message.calls
+            case .toolResult(let callID, _, _): answered.insert(callID)
+            default: break
+            }
+        }
+        return pending.filter { !answered.contains($0.id) }.map {
+            .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出"))
+        }
+    }
+}

@@ -211,7 +211,7 @@ struct ContextOverflowLoopTests {
         }
         #expect(results(model.requests[1]) == [big])  // 被拒的那次带的是原文
         let resent = try #require(results(model.requests[2]).first)
-        #expect(resent.contains("完整内容见 #4"))  // #1 用户 #2 观察 #3 回复 #4 结果
+        #expect(resent.contains("完整内容见 #5"))  // #1 用户 #2 观察 #3 请求配置 #4 回复 #5 结果
         #expect(resent.unicodeScalars.count < 6_000)
         #expect(events.all.filter { if case .compactionAppended = $0 { return true }; return false }.count == 1)
         #expect(outcome.conversation.items.contains(.toolResult(callID: "c1", name: "shell", result: .success(big))))

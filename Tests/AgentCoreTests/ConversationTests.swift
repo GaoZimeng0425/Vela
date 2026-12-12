@@ -52,24 +52,6 @@ struct ConversationTests {
         #expect(try JSONDecoder().decode(Conversation.self, from: data) == log)
     }
 
-    // MARK: - 会话延续(ADR-0014)
-
-    @Test("延续截断:未超预算原样返回")
-    func truncatedWithinBudget() {
-        let log = Conversation(items: [.user("u1"), .assistant(AssistantMessage(text: "a1")), .user("u2")])
-        #expect(log.truncatedForContinuation(maxItems: 10) == log)
-    }
-
-    @Test("延续截断:超预算从最旧丢,头部留「已省略」占位,总数不超预算")
-    func truncatedOverBudget() {
-        let items = (1...10).map { ConversationItem.user("u\($0)") }
-        let truncated = Conversation(items: items).truncatedForContinuation(maxItems: 4)
-        #expect(truncated.items.count == 4)
-        #expect(truncated.items.first == .user("〔更早 7 条已省略〕"))
-        #expect(truncated.items.last == .user("u10"))
-        #expect(!truncated.items.contains(.user("u1")))
-    }
-
     @Test("剥离图片:观察的 imageJPEG 置空,文本保留(落盘不存截图字节)")
     func strippingImages() {
         let log = Conversation(items: [

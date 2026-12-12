@@ -6,7 +6,7 @@ import Transcriber
 /// 写入尽力而为——失败只打调试日志,不影响会话。
 public struct SessionJournal: Sendable {
     public let directory: URL
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
 
     public init(directory: URL, now: @escaping @Sendable () -> Date = Date.init) {
         self.directory = directory
@@ -96,100 +96,6 @@ public struct SessionJournal: Sendable {
         let decoder = JSONDecoder()
         return text.split(separator: "\n").compactMap { try? decoder.decode(JournalLine.self, from: Data($0.utf8)) }
     }
-
-    /// 重启后的延续种子:最新一场有日志条目的 Agent 会话 + 沿 continuation 往前拼到 `budget` 条。
-    /// 与运行期一致:一场里各轮(含出错、被拒、打断的那一轮)都把已入账的部分记作上次日志,所以不按收尾结局挑——
-    /// 一场有几轮时 session-end 只记最重的那一轮,按它跳过会丢掉前面做完的轮次和没读的输入。
-    /// 没有日志条目的(开麦失败、收音失败、没听到内容)照旧跳过。
-    public func lastAgentChain(budget: Int, maxDepth: Int = 50) -> ContinuationSeed? {
-        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
-            .filter { $0.hasSuffix(".jsonl") }
-            .map { String($0.dropLast(".jsonl".count)) }
-            .sorted(by: >)
-        for id in ids {
-            guard let lines = try? Self.readLines(fileURL(for: id)), let session = Self.parse(lines),
-                  session.kind == .agent, !session.items.isEmpty else { continue }
-            var items = session.items
-            var previous = session.continues
-            var depth = 0
-            while let from = previous, items.count < budget, depth < maxDepth,
-                  let earlier = (try? Self.readLines(fileURL(for: from))).flatMap(Self.parse) {
-                items = earlier.items + items
-                previous = earlier.continues
-                depth += 1
-            }
-            let ended = session.end?.timestamp ?? lines.last?.timestamp ?? now()
-            return ContinuationSeed(
-                sessionId: id,
-                conversation: Conversation(items: items),
-                endedAt: ended.timeIntervalSince1970,
-                grantedRuleIDs: Set(session.end?.grantedRules ?? []),
-                unreadInputs: session.unread)
-        }
-        return nil
-    }
-
-    private struct Parsed {
-        var kind: SessionKind?
-        var continues: String?
-        var items: [ConversationItem] = []
-        var end: (timestamp: Date, grantedRules: [String], outcome: JournalEntry.SessionEnd.Outcome)?
-        /// 收件旁注(按进格先后;同一 id 只算第一条)与被读走的 id
-        var notes: [JournalEntry.InboxNote] = []
-        var readInputIDs: Set<String> = []
-
-        /// 有旁注、没有条目:还没读(崩溃或被停止作废;ADR-0024 4.4 第 9 条)
-        var unread: [JournalEntry.InboxNote] {
-            var seen = Set<String>()
-            return notes.filter { !readInputIDs.contains($0.id) && seen.insert($0.id).inserted }
-        }
-    }
-
-    private static func parse(_ lines: [JournalLine]) -> Parsed? {
-        guard !lines.isEmpty else { return nil }
-        var parsed = Parsed()
-        for line in lines {
-            switch line.entry {
-            case .sessionStart(let start): parsed.kind = start.kind
-            case .continuation(let c): parsed.continues = c.from
-            case .item(let record):
-                parsed.items.append(record.item)
-                if let id = record.inboxId { parsed.readInputIDs.insert(id) }
-            case .inboxNote(let note): parsed.notes.append(note)
-            case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)
-            default: break
-            }
-        }
-        parsed.items += danglingResults(parsed.items)
-        return parsed
-    }
-
-    /// 中途退出可能卡在工具调用与结果之间:给没有结果的调用补「已取消」(工单 13 同款配对),
-    /// 否则带着它续接,模型接口会拒收孤立的工具调用。
-    private static func danglingResults(_ items: [ConversationItem]) -> [ConversationItem] {
-        var answered = Set<String>()
-        var pending: [ToolCall] = []
-        for item in items {
-            switch item {
-            case .assistant(let message): pending += message.calls
-            case .toolResult(let callID, _, _): answered.insert(callID)
-            default: break
-            }
-        }
-        return pending.filter { !answered.contains($0.id) }.map {
-            .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出"))
-        }
-    }
-}
-
-/// 重启恢复延续用的上一场(ADR-0014 经 ADR-0020 修订:从会话记录回读)。
-public struct ContinuationSeed: Sendable, Equatable {
-    public let sessionId: String
-    public let conversation: Conversation
-    public let endedAt: TimeInterval
-    public let grantedRuleIDs: Set<String>
-    /// 这一场里进了收件口却没被读走的输入(重启后标「未处理」,不自动跑;ADR-0024 4.4 第 9 条)
-    public let unreadInputs: [JournalEntry.InboxNote]
 }
 
 /// 一场会话的写入端:按序编号、逐行追加;观察截图另存。
@@ -231,14 +137,16 @@ public actor SessionTape {
     private func detachImage(_ record: ItemRecord, seq: Int) -> ItemRecord {
         switch record.item {
         case .observation(let obs) where obs.imageJPEG != nil:
-            return ItemRecord(item: .observation(Observation(text: obs.text, capturedAt: obs.capturedAt)),
-                              image: saveImage(obs.imageJPEG!, name: "obs-\(seq).jpg"),
-                              model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
+            var copy = record
+            copy.item = .observation(Observation(text: obs.text, capturedAt: obs.capturedAt))
+            copy.image = saveImage(obs.imageJPEG!, name: "obs-\(seq).jpg")
+            return copy
         case .toolResult(let callID, let name, let result) where result.image != nil:
             // 票 A-2:重建时带上 effect,快照分档不丢(截图字节照旧剥离到文件)
-            return ItemRecord(item: .toolResult(callID: callID, name: name, result: ToolResult(ok: result.ok, detail: result.detail, effect: result.effect)),
-                              image: saveImage(result.image!, name: "tool-\(seq).jpg"),
-                              model: record.model, ms: record.ms, firstTextMs: record.firstTextMs)
+            var copy = record
+            copy.item = .toolResult(callID: callID, name: name, result: ToolResult(ok: result.ok, detail: result.detail, effect: result.effect))
+            copy.image = saveImage(result.image!, name: "tool-\(seq).jpg")
+            return copy
         default:
             return record
         }

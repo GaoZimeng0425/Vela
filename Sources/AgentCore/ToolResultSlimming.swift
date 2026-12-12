@@ -6,8 +6,7 @@ import Foundation
 /// 一次把视图里所有超阈值的都瘦掉(DSH `ToolResultPruner.pruneSession` 同款),按视图顺序入账;
 /// 刚到、模型还没看过的那条也不例外——不瘦它,这一次请求就可能撑爆窗口。
 ///
-/// 「#序号」是当前这本账的序号,只在本进程内有效:会话记录还不落账序号,重启或延续时账从原样投影重建、
-/// 重新编号,超线时按新序号重新瘦(跨重启稳定的指向随第 3 步落盘账序号一起做)。
+/// 「#序号」是账序号:会话记录逐条落账序号,重启按序号原样重建(不重新编号),跨重启有效。
 public struct ToolResultSlimming: Compacting {
     /// 瘦身规则:按 Unicode 码点计数(不会切开代理对),默认值同 DSH(8192 / 4096 / 1024)。
     public struct Rules: Sendable, Equatable {

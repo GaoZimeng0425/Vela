@@ -26,9 +26,8 @@ public final class AgentFlow: SessionMode {
     private let selectedText: @Sendable () async -> String
     /// 多步上限(防大脑无限连环;到达即收口播报)。2026-11-05 由 5 调到 30:每步只放一个动作,5 步实际只够 3-4 个动作
     private let maxSteps: Int
-    /// 会话延续(ADR-0014):时间窗与预算(预算按日志条数计,默认 ≈4× 单场满跑);now 注入便于测试
+    /// 会话延续(ADR-0014):时间窗;now 注入便于测试
     private let continuationWindow: TimeInterval
-    private let continuationBudget: Int
     private let now: @Sendable () -> TimeInterval
     /// 会话记录(ADR-0020;nil = 不记,单测默认)
     private let journal: SessionJournal?
@@ -46,6 +45,8 @@ public final class AgentFlow: SessionMode {
     private var lastSessionID: String?
     /// 最近一次会话的完整日志(工单 13;收口/步尽=outcome.conversation,中止=LoopAborted.conversation)。
     public private(set) var lastLog: Conversation?
+    /// 账上已有、会话记录里还没有的条目(重启时给没有结果的工具调用补的「已取消」);下一次运行开头补记
+    private var unjournaledEntries: [LedgerEntry] = []
 
     /// 在跑的这次运行的收件口(ADR-0024 4.4;nil = 没有在跑的运行,来的话开新运行)
     private var inbox: AgentInbox?
@@ -75,7 +76,6 @@ public final class AgentFlow: SessionMode {
         frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
         selectedText: @escaping @Sendable () async -> String = { "" },
         continuationWindow: TimeInterval = 1_800,
-        continuationBudget: Int = 120,
         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
         journal: SessionJournal? = nil,
         modelName: String? = nil,
@@ -98,7 +98,6 @@ public final class AgentFlow: SessionMode {
         self.selectedText = selectedText
         self.maxSteps = maxSteps
         self.continuationWindow = continuationWindow
-        self.continuationBudget = max(1, continuationBudget)  // suffix 防负;与 maxSteps 同款下界
         self.now = now
         self.journal = journal
         self.modelName = modelName
@@ -108,8 +107,9 @@ public final class AgentFlow: SessionMode {
         self.frontmostName = frontmostName
         self.compactor = compactor
         // 重启恢复:从会话记录回读上一场,窗口内仍可延续(含放行记忆;ADR-0014 / ADR-0020)
-        if let seed = journal?.lastAgentChain(budget: self.continuationBudget) {
+        if let seed = journal?.lastAgentChain() {
             lastLog = seed.conversation
+            unjournaledEntries = seed.unjournaledEntries
             lastEndedAt = seed.endedAt
             lastSessionID = seed.sessionId
             approvalMemory.replaceAll(seed.grantedRuleIDs)
@@ -264,8 +264,8 @@ public final class AgentFlow: SessionMode {
         var worst = turn
         while !Task.isCancelled, let next = inbox.takeNextTurn() {
             feed?.startQueuedTurn(inputIDs: next.map(\.id))
-            for message in next { await recorder.read(message) }
-            let ledger = next.reduce(turn.ledger) { $0.appending(.user($1.text)) }
+            var ledger = turn.ledger
+            for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
             turn = await runTurn(ledger, opening: nil, inbox: inbox, recorder: recorder)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
@@ -280,7 +280,12 @@ public final class AgentFlow: SessionMode {
     private func openingConversation(_ opening: OpeningInput, recorder: AgentRecorder) async -> Conversation {
         let (conversation, continuing) = Self.makeConversation(
             said: [opening.said], lastLog: lastLog, lastEndedAt: lastEndedAt,
-            now: now(), window: continuationWindow, budget: continuationBudget)
+            now: now(), window: continuationWindow)
+        // 重启时补的「已取消」结果已在账上,随这次运行补记进会话记录(不接着这本账就随它丢弃)
+        if continuing {
+            for entry in unjournaledEntries { await recorder.record(ledger: entry) }
+        }
+        unjournaledEntries = []
         if continuing {
             let seedItems = conversation.items.count - 1
             Self.dbg("会话延续:种子 \(max(0, seedItems)) 条上文")
@@ -312,7 +317,7 @@ public final class AgentFlow: SessionMode {
         let tracking = ContextTrackingExecutor(inner: executor, state: context, frontmostName: frontmostName)
         let budgeted = StreakBudgetExecutor(inner: tracking, budgets: ["look": 2])
         let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps,
-                             context: context, inbox: inbox, compactor: compactor)
+                             context: context, inbox: inbox, compactor: compactor, modelName: modelName)
         let turn = await drive(
             rewriting: opening?.text, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
             speaks: opening?.source == .voice)
@@ -342,8 +347,8 @@ public final class AgentFlow: SessionMode {
                 if try await rewriteSelection(transcript, executor: executor, recorder: recorder) {
                     return TurnResult(outcome: .rewritten, reason: nil, ledger: beforeOpening)
                 }
-                if let said = conversation.items.last, case .user = said {
-                    await recorder.record(.item(.init(item: said)))
+                if let said = conversation.entries.last, case .item(.user, .append) = said.kind {
+                    await recorder.record(ledger: said)
                 }
             }
             let outcome = try await loop.run(conversation) { [weak self] event in
@@ -367,11 +372,8 @@ public final class AgentFlow: SessionMode {
                 return finish(.interrupted, aborted.reason, aborted.conversation)
             }
             let reason = showFailure(aborted.underlying)
-            if aborted.reason == LoopAborted.modelErrorReason {
-                // 模型请求出错:不存为上次对话(下一场从上次正常收尾处接);本次运行排队的下一轮仍接着这本账
-                Self.dbg("模型请求出错,本轮的账不存为上次对话(\(aborted.conversation.items.count) 项)")
-                return TurnResult(outcome: .failed, reason: reason, ledger: aborted.conversation)
-            }
+            // 模型请求出错也照样接着这本账(ADR-0024 4.8:只追加、不偷偷丢历史):已入账的条目都已带账序号落盘,
+            // 运行期回退到「上次正常收尾」会让下一场重用这些序号,与重启读回的账对不上
             return finish(.failed, reason, aborted.conversation)
         } catch let denied as GateDenied {
             // 改写快路径等在循环外直调 executor 的门控拒绝(循环内的已由 LoopAborted 分流)
@@ -468,7 +470,7 @@ public final class AgentFlow: SessionMode {
             status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
         case .toolFinished(let call, let result):
             Self.dbg("执行 \(call.name): \(result)")
-        case .appended, .inputRead, .compactionAppended:
+        case .appended, .inputRead, .compactionAppended, .requestAppended:
             break
         }
     }

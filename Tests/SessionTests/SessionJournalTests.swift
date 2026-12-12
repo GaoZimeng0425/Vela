@@ -103,7 +103,7 @@ struct SessionJournalTests {
         let rewrite = await journal.open(.init(kind: .agent))
         await rewrite.record(.rewrite(.init(selection: "x", instruction: "y", output: "z", ok: true)))
 
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.lastAgentChain())
         #expect(seed.sessionId == second.id)
         #expect(seed.conversation.items == [
             .user("用户说:「一」"), .assistant(AssistantMessage(text: "好的一")), .user("用户说:「二」"),
@@ -119,7 +119,7 @@ struct SessionJournalTests {
         let tape = await journal.open(.init(kind: .agent))
         clock.advance(5)
         await tape.record(.item(.init(item: .user("用户说:「半截」"))))
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.lastAgentChain())
         #expect(seed.endedAt == clock.now.timeIntervalSince1970)
         #expect(seed.grantedRuleIDs.isEmpty)
     }
@@ -127,14 +127,14 @@ struct SessionJournalTests {
     @Test("坏行跳过,其余照读;没有记录时返回 nil")
     func corruptLineSkipped() async throws {
         let journal = makeJournal()
-        #expect(journal.lastAgentChain(budget: 60) == nil)
+        #expect(journal.lastAgentChain() == nil)
         let tape = await journal.open(.init(kind: .agent))
         let handle = try FileHandle(forWritingTo: journal.fileURL(for: tape.id))
         try handle.seekToEnd()
         try handle.write(contentsOf: Data("{不是 json\n".utf8))
         try handle.close()
         await tape.record(.item(.init(item: .user("用户说:「好行」"))))
-        #expect(journal.lastAgentChain(budget: 60)?.conversation.items == [.user("用户说:「好行」")])
+        #expect(journal.lastAgentChain()?.conversation.items == [.user("用户说:「好行」")])
     }
 
     @Test("清理:修改时间早于保留期的记录与截图目录删除,新的保留")
@@ -179,7 +179,7 @@ struct SessionJournalTests {
         await second.record(.item(.init(item: .user("用户说:「二」"))))
         await second.record(.sessionEnd(.init(outcome: .done, totalMs: 1)))
 
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.lastAgentChain())
         #expect(seed.conversation.items == [
             .user("用户说:「一」"),
             .assistant(AssistantMessage(text: "", calls: [Self.call])),
@@ -204,7 +204,7 @@ struct SessionJournalTests {
         let empty = await journal.open(.init(kind: .agent))  // 开麦失败:没有条目,照旧跳过
         await empty.record(.sessionEnd(.init(outcome: .failed, reason: "启动失败", totalMs: 1)))
 
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.lastAgentChain())
         #expect(seed.sessionId == bad.id)
         #expect(seed.conversation.items == [.user("用户说:「坏」")])
         #expect(seed.unreadInputs.map(\.id) == ["e1"])
@@ -242,12 +242,12 @@ struct SessionJournalTests {
         await tape.record(.inboxNote(.init(id: "e1", slot: .followUp, text: "用户说:「一」")))
         await tape.record(.inboxNote(.init(id: "e2", slot: .steer, text: "用户说:「二」")))
         await tape.record(.item(ItemRecord(item: .user("用户说:「二」"), inboxId: "e2")))
-        let seed = try #require(journal.lastAgentChain(budget: 60))
+        let seed = try #require(journal.lastAgentChain())
         #expect(seed.unreadInputs.map(\.id) == ["e1"])
     }
 
-    @Test("链长超预算即停止往前拼")
-    func chainStopsAtBudget() async throws {
+    @Test("整条链拼回,不再按条数截断")
+    func chainReadsWhole() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
         let a = await journal.open(.init(kind: .agent))
@@ -257,8 +257,7 @@ struct SessionJournalTests {
         await b.record(.continuation(.init(from: a.id, seedItems: 1)))
         await b.record(.item(.init(item: .user("用户说:「b1」"))))
         await b.record(.item(.init(item: .user("用户说:「b2」"))))
-        #expect(journal.lastAgentChain(budget: 2)?.conversation.items == [.user("用户说:「b1」"), .user("用户说:「b2」")])
-        #expect(journal.lastAgentChain(budget: 3)?.conversation.items.count == 3)
+        #expect(journal.lastAgentChain()?.conversation.items == [.user("用户说:「a」"), .user("用户说:「b1」"), .user("用户说:「b2」")])
     }
 
     @Test("目录 0700:记录含原话与屏幕内容,本机其他账户不可读")

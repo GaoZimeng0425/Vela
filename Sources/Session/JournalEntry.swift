@@ -19,6 +19,9 @@ public enum JournalEntry: Sendable, Equatable {
     /// 收件旁注(ADR-0024 4.4 第 9 条):输入进了收件口的哪一格;被读走时另记一条带同一 id 的 `item`。
     /// 有旁注、没有条目,就是还没读——重启后标「未处理」,不自动跑
     case inboxNote(InboxNote)
+    /// 账上不是会话条目的一条(ADR-0024 4.8 第 6、9 条):压缩开始 / 留底 / 压缩结束 / 请求配置,带账序号。
+    /// 会话条目(含替换条目)走 `item`
+    case ledgerRecord(LedgerEntry)
     case sessionEnd(SessionEnd)
 
     var type: String {
@@ -31,6 +34,7 @@ public enum JournalEntry: Sendable, Equatable {
         case .rewrite: "rewrite"
         case .injection: "injection"
         case .inboxNote: "inbox-note"
+        case .ledgerRecord(let entry): Self.ledgerRecordType(entry.kind)
         case .sessionEnd: "session-end"
         }
     }
@@ -182,7 +186,7 @@ public enum JournalEntry: Sendable, Equatable {
 /// 会话日志条目的落盘形态:角色平铺(user / observation / assistant / tool-result),截图另存只记文件名。
 public struct ItemRecord: Sendable, Equatable {
     /// 条目本身(观察的截图字节已剥离)
-    public let item: ConversationItem
+    public var item: ConversationItem
     /// 截图文件名(相对本场截图目录)
     public var image: String?
     /// 回复它的模型(assistant)
@@ -193,21 +197,36 @@ public struct ItemRecord: Sendable, Equatable {
     public let firstTextMs: Int?
     /// 这条 user 条目从收件口读来:对应旁注的事件 id(ADR-0024 4.4 第 9 条);其余条目为 nil
     public let inboxId: String?
+    /// 账序号(ADR-0024 4.8:重启按它原样重建,不重新编号);第 3 步之前的旧记录没有
+    public var ledgerSeq: Int?
+    /// 加入模型视图的标记;nil = append(旧记录一律是 append)
+    public var mark: ModelViewMark?
+    /// 模型回复的请求戳(ADR-0024 4.8 第 9 条)
+    public var requestStamp: RequestStamp?
 
     public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil,
-                inboxId: String? = nil) {
+                inboxId: String? = nil, ledgerSeq: Int? = nil, mark: ModelViewMark? = nil, requestStamp: RequestStamp? = nil) {
         self.item = item
         self.image = image
         self.model = model
         self.ms = ms
         self.firstTextMs = firstTextMs
         self.inboxId = inboxId
+        self.ledgerSeq = ledgerSeq
+        self.mark = mark
+        self.requestStamp = requestStamp
+    }
+
+    /// 带账序号与标记的一条(账上的形态);旧记录(没有账序号)为 nil。
+    public var ledgerEntry: LedgerEntry? {
+        ledgerSeq.map { LedgerEntry(seq: $0, kind: .item(item, mark ?? .append), requestStamp: requestStamp) }
     }
 }
 
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
         case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs, inboxId
+        case ledgerSeq, mark, requestStamp
     }
 
     public init(from decoder: Decoder) throws {
@@ -233,6 +252,9 @@ extension ItemRecord: Codable {
         ms = try c.decodeIfPresent(Int.self, forKey: .ms)
         firstTextMs = try c.decodeIfPresent(Int.self, forKey: .firstTextMs)
         inboxId = try c.decodeIfPresent(String.self, forKey: .inboxId)
+        ledgerSeq = try c.decodeIfPresent(Int.self, forKey: .ledgerSeq)
+        mark = try c.decodeIfPresent(ModelViewMark.self, forKey: .mark)
+        requestStamp = try c.decodeIfPresent(RequestStamp.self, forKey: .requestStamp)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -262,6 +284,9 @@ extension ItemRecord: Codable {
         try c.encodeIfPresent(ms, forKey: .ms)
         try c.encodeIfPresent(firstTextMs, forKey: .firstTextMs)
         try c.encodeIfPresent(inboxId, forKey: .inboxId)
+        try c.encodeIfPresent(ledgerSeq, forKey: .ledgerSeq)
+        if let mark, mark != .append { try c.encode(mark, forKey: .mark) }
+        try c.encodeIfPresent(requestStamp, forKey: .requestStamp)
     }
 }
 
@@ -294,6 +319,8 @@ extension JournalLine: Codable {
         case "injection": entry = .injection(try .init(from: decoder))
         case "inbox-note": entry = .inboxNote(try .init(from: decoder))
         case "session-end": entry = .sessionEnd(try .init(from: decoder))
+        case let type where JournalEntry.ledgerRecordTypes.contains(type):
+            entry = .ledgerRecord(try JournalEntry.decodeLedgerRecord(type: type, from: decoder))
         case let type: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知类型 \(type)")
         }
     }
@@ -313,6 +340,7 @@ extension JournalLine: Codable {
         case .rewrite(let p): try p.encode(to: encoder)
         case .injection(let p): try p.encode(to: encoder)
         case .inboxNote(let p): try p.encode(to: encoder)
+        case .ledgerRecord(let p): try JournalEntry.encodeLedgerRecord(p, to: encoder)
         case .sessionEnd(let p): try p.encode(to: encoder)
         }
     }

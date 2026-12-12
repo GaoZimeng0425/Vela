@@ -11,14 +11,18 @@ public enum LoopEvent: Sendable, Equatable {
     case textDelta(String)
     case executing(step: Int, call: ToolCall)
     case toolFinished(call: ToolCall, result: ToolResult)
-    /// 日志刚追加了一条(每次追加都报,含中止补配对;会话记录逐条落盘的来源,ADR-0020)。
+    /// 日志刚追加了一条 append 条目(每次追加都报,含中止补配对;会话记录逐条落盘的来源,ADR-0020)。
+    /// 带着账序号(会话记录落账序号,重启按它原样重建)与模型回复的请求戳。
     /// 例外:从收件口读走的输入走 `inputRead`,不再重复报 `appended`
-    case appended(ConversationItem)
-    /// 步边界从插队格读走一条输入,已入账成 `.user(message.text)`(ADR-0024 4.4 第 9 条:
+    case appended(LedgerEntry)
+    /// 步边界从插队格读走一条输入,已入账成 `.user(message.text)`,账序号 `seq`(ADR-0024 4.4 第 9 条:
     /// 被读走的那一步才入账;带着事件 id,会话记录据此把条目与进格时的旁注对上)
-    case inputRead(InboxMessage)
-    /// 压缩口在步边界追加了一条不进原样投影的账条目:替换条目(瘦身短版、检查点)或留底清单
-    /// (ADR-0024 4.8 第 1、2 条)。给人看的视图(消息列表、会话记录的条目流)不显示它;
+    case inputRead(InboxMessage, seq: Int)
+    /// 发请求前追加了一条请求配置(ADR-0024 4.8 第 9 条):每轮第一次请求、配置变了、压缩之后各记一条。
+    /// 不进任何投影,只给会话记录落盘
+    case requestAppended(LedgerEntry)
+    /// 压缩口在步边界追加了一条不进原样投影的账条目:替换条目(瘦身短版、检查点)或压缩记录
+    /// (ADR-0024 4.8 第 1、2、6 条)。给人看的视图(消息列表、会话记录的条目流)不显示它;
     /// 带着序号与标记,替换关系由订阅方自行落盘
     case compactionAppended(LedgerEntry)
 }
@@ -74,11 +78,13 @@ public struct AgentLoop: Sendable {
     private let inbox: AgentInbox?
     /// 步边界上的压缩检查口(ADR-0024 4.8 第 3 条);默认不压缩
     private let compactor: any Compacting
+    /// 模型名(记进请求配置;nil = 不记)
+    private let modelName: String?
 
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String,
         maxSteps: Int = 30, maxCallsPerTurn: Int = 1, context: ContextState? = nil,
-        inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction()
+        inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(), modelName: String? = nil
     ) {
         self.model = model
         self.tools = tools
@@ -89,6 +95,7 @@ public struct AgentLoop: Sendable {
         self.context = context
         self.inbox = inbox
         self.compactor = compactor
+        self.modelName = modelName
     }
 
     /// 一轮:步边界(收插队格 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
@@ -104,16 +111,30 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
-        func record(_ item: ConversationItem) async {
-            log.append(item)
-            await onEvent(.appended(item))
+        func record(_ item: ConversationItem, stamp: RequestStamp? = nil) async {
+            log.appendRecord(.item(item, .append), requestStamp: stamp)
+            await onEvent(.appended(log.entries[log.entries.count - 1]))
+        }
+        /// 发请求前记请求配置(ADR-0024 4.8 第 9 条):这次运行的第一次请求、配置变了、最近一次压缩成功之后,各记一条。
+        /// 每次运行各记一条,会话记录的每个文件段里都有它自己引用的那条,删旧段不断链。返回这次请求引用的序号。
+        var requestRecordedThisRun = false
+        func currentRequestSeq() async -> Int {
+            let config = RequestConfig(system: system, tools: tools.specs, model: modelName)
+            if requestRecordedThisRun, let latest = log.latestRequest, latest.config == config,
+               latest.seq > (log.latestCompactionSeq ?? 0) {
+                return latest.seq
+            }
+            requestRecordedThisRun = true
+            let seq = log.appendRecord(.request(config))
+            await onEvent(.requestAppended(log.entries[log.entries.count - 1]))
+            return seq
         }
         /// 收插队格:攒下的几句一次全收,按先后各入账一条 user 条目。
         /// 只在步边界调用——上一步的工具结果都已入账,插话不会隔开调用与它的结果。
         func readSteer() async {
             for message in inbox?.takeSteer() ?? [] {
-                log.append(.user(message.text))
-                await onEvent(.inputRead(message))
+                let seq = log.append(.user(message.text))
+                await onEvent(.inputRead(message, seq: seq))
             }
         }
         /// 同批余下未执行的调用补配对(工单 13);`detail` 默认「已取消:会话被打断」。
@@ -140,10 +161,10 @@ public struct AgentLoop: Sendable {
             let firstNewSeq = log.nextSeq
             log = compacted
             for entry in compacted.entries where entry.seq >= firstNewSeq {
-                if case .item(let item, .append) = entry.kind {
-                    await onEvent(.appended(item))
-                } else {
-                    await onEvent(.compactionAppended(entry))
+                switch entry.kind {
+                case .item(_, .append): await onEvent(.appended(entry))
+                case .request: await onEvent(.requestAppended(entry))
+                default: await onEvent(.compactionAppended(entry))
                 }
             }
             return log.nextSeq > firstNewSeq
@@ -165,26 +186,32 @@ public struct AgentLoop: Sendable {
             await record(.observation(await sensors.observe()))
 
             let reply: AssistantMessage
+            var stamp: RequestStamp?
             do {
-                func request() -> ModelRequest {
-                    ModelRequest(system: system, items: log.compactedForModel(), tools: tools.specs,
-                                 runtimeContext: envelope.runtimeContext)
+                /// 拼请求并记下请求戳:条目连同序号取自同一份模型投影,复原时逐字相同
+                func request() async -> ModelRequest {
+                    let requestSeq = await currentRequestSeq()
+                    let projection = log.modelProjection()
+                    stamp = RequestStamp(requestSeq: requestSeq, sentSeqs: projection.map(\.seq),
+                                         runtimeContext: envelope.runtimeContext)
+                    return ModelRequest(system: system, items: projection.map(\.item), tools: tools.specs,
+                                        runtimeContext: envelope.runtimeContext)
                 }
                 do {
-                    reply = try await ask(request(), onEvent)
+                    reply = try await ask(await request(), onEvent)
                 } catch let overflow as ContextWindowExceeded {
                     // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次;
                     // 压不出东西就不白发,仍超长都落到下面按模型出错收尾
                     guard await compact(.contextOverflow, envelope) else { throw overflow }
                     try Task.checkCancellation()
-                    reply = try await ask(request(), onEvent)
+                    reply = try await ask(await request(), onEvent)
                 }
             } catch is CancellationError {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             } catch {
                 throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
             }
-            await record(.assistant(reply))
+            await record(.assistant(reply), stamp: stamp)
             lastText = reply.text
             guard !reply.calls.isEmpty else {
                 // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
