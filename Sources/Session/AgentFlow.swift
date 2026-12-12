@@ -199,8 +199,9 @@ public final class AgentFlow: SessionMode {
     public func steer(typed text: String) -> Bool {
         let message = InboxMessage(id: UUID().uuidString, text: PointingMessage.render(transcript: text, pointed: []))
         guard let inbox, inbox.steer(message) else { return false }
+        // 旁注与放进格在同一段主线程同步代码里:循环读走它的事件要回到主线程才入队,旁注一定先落盘
+        activeRecorder?.note(message, slot: .steer, source: .text)
         feed?.addPendingInput(id: message.id, text: text, source: .text)
-        if let recorder = activeRecorder { Task { await recorder.note(message, slot: .steer) } }
         return true
     }
 
@@ -241,34 +242,58 @@ public final class AgentFlow: SessionMode {
         let said: String
     }
 
-    /// 首轮 → 排队格逐条各开一轮(ADR-0024 4.4 第 3 条)→ 返回最后一轮的结局。
-    /// 放行被拒、出错只结束那一轮,格里的照常处理;只有手动停止(取消)才作废两格、标「未处理」(第 6、8 条)。
-    private func serve(_ opening: OpeningInput, inbox: AgentInbox, recorder: AgentRecorder)
-        async -> (JournalEntry.SessionEnd.Outcome, String?) {
-        var result = await runTurn(said: [opening.said], opening: opening, inbox: inbox, recorder: recorder)
-        while !Task.isCancelled, result.0 != .interrupted, let next = inbox.takeNextTurn() {
-            feed?.startQueuedTurn(inputIDs: next.map(\.id))
-            for message in next { await recorder.read(message) }
-            result = await runTurn(said: next.map(\.text), opening: nil, inbox: inbox, recorder: recorder)
-        }
-        if Task.isCancelled || result.0 == .interrupted {
-            feed?.markInputsUnprocessed(inbox.stop().map(\.id))
-        }
-        return result
+    /// 一轮的结局与做完之后的账(下一轮接着这本账往下记)。
+    private struct TurnResult {
+        let outcome: JournalEntry.SessionEnd.Outcome
+        let reason: String?
+        let ledger: Conversation
     }
 
-    /// 一轮:延续判定 → 执行器链 → 改写快路径(只开场那一轮)/ 循环 → 收口。
-    /// `said`:这一轮新入账的 user 条目(排队格取出的已记过条目,开场那句在 `drive` 里记)。
-    private func runTurn(said: [String], opening: OpeningInput?, inbox: AgentInbox, recorder: AgentRecorder)
+    /// 首轮 → 收件口里的逐条各开一轮(ADR-0024 4.4 第 3 条)→ 返回这一场里最严重的一轮的结局(记进 session-end)。
+    /// 一次运行内各轮共用 serve 手里的这本账:不走跨会话的延续判定(不会因上一轮出错被当成新对话、清掉放行记忆)。
+    /// 放行被拒、出错只结束那一轮,格里的照常处理;只有这次运行真被取消(手动停止)才作废两格、标「未处理」(第 6、8 条)——
+    /// 模型或工具自己抛的取消不算。中间各轮的回答只进消息列表、不播报(语音只播开场那一轮)。
+    private func serve(_ opening: OpeningInput, inbox: AgentInbox, recorder: AgentRecorder)
         async -> (JournalEntry.SessionEnd.Outcome, String?) {
-        // 延续判定先于执行器:新对话的 reset 不能误清本场(Edit 快路径)的放行(ADR-0014)
+        let start = await openingConversation(opening, recorder: recorder)
+        var turn = await runTurn(start, opening: opening, inbox: inbox, recorder: recorder)
+        var worst = turn
+        while !Task.isCancelled, let next = inbox.takeNextTurn() {
+            feed?.startQueuedTurn(inputIDs: next.map(\.id))
+            for message in next { await recorder.read(message) }
+            let ledger = next.reduce(turn.ledger) { $0.appending(.user($1.text)) }
+            turn = await runTurn(ledger, opening: nil, inbox: inbox, recorder: recorder)
+            if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
+        }
+        if Task.isCancelled {
+            feed?.markInputsUnprocessed(inbox.stop().map(\.id))
+        }
+        return (worst.outcome, worst.reason)
+    }
+
+    /// 一场里几轮结局的轻重(session-end 记最重的那一轮;同样重取后来的)。
+    private static func severity(_ outcome: JournalEntry.SessionEnd.Outcome) -> Int {
+        switch outcome {
+        case .empty: 0
+        case .rewritten: 1
+        case .done: 2
+        case .stepLimit: 3
+        case .denied: 4
+        case .failed: 5
+        case .interrupted: 6
+        }
+    }
+
+    /// 开场那一轮的账:跨会话的延续判定只在这里做(ADR-0014)。
+    /// 延续判定先于执行器:新对话的 reset 不能误清本场(Edit 快路径)的放行。
+    private func openingConversation(_ opening: OpeningInput, recorder: AgentRecorder) async -> Conversation {
         let (conversation, continuing) = Self.makeConversation(
-            said: said, lastLog: lastLog, lastEndedAt: lastEndedAt,
+            said: [opening.said], lastLog: lastLog, lastEndedAt: lastEndedAt,
             now: now(), window: continuationWindow, budget: continuationBudget)
         if continuing {
-            let seedItems = conversation.items.count - said.count
+            let seedItems = conversation.items.count - 1
             Self.dbg("会话延续:种子 \(max(0, seedItems)) 条上文")
-            if opening != nil, let from = lastSessionID {
+            if let from = lastSessionID {
                 await recorder.record(.continuation(.init(from: from, seedItems: seedItems)))
             }
         } else {
@@ -276,7 +301,13 @@ public final class AgentFlow: SessionMode {
             await context.beginNewConversation()  // 状态块:任务态(轨迹/已发现元素/前台)随链丢弃,已知应用保留(机器事实)
             Self.dbg("新对话(无上文或已超 \(Int(continuationWindow / 60)) 分钟窗)")
         }
-        if let opening { feed?.startTurn(opening.text, source: opening.source, newChain: !continuing) }
+        feed?.startTurn(opening.text, source: opening.source, newChain: !continuing)
+        return conversation
+    }
+
+    /// 一轮:执行器链 → 改写快路径(只开场那一轮)/ 循环 → 收口。`conversation` 已含这一轮新入账的 user 条目。
+    private func runTurn(_ conversation: Conversation, opening: OpeningInput?, inbox: AgentInbox, recorder: AgentRecorder)
+        async -> TurnResult {
         let executor = GatedExecutor(
             inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID, memory: approvalMemory,
             onDecision: { decision in await recorder.gate(decision) })
@@ -291,24 +322,31 @@ public final class AgentFlow: SessionMode {
         let budgeted = StreakBudgetExecutor(inner: tracking, budgets: ["look": 2])
         let loop = AgentLoop(model: model, tools: budgeted, sensors: sensors, system: Self.systemPrompt, maxSteps: maxSteps,
                              context: context, inbox: inbox)
-        let (outcome, reason) = await drive(
+        let turn = await drive(
             rewriting: opening?.text, conversation: conversation, executor: executor, loop: loop, recorder: recorder,
             speaks: opening?.source == .voice)
         // 到步数上限:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(ADR-0024 4.4 第 8 条)
-        if outcome == .stepLimit { inbox.moveSteerToFollowUp() }
-        feed?.endTurn(outcome, reason: reason)
-        return (outcome, reason)
+        if turn.outcome == .stepLimit { inbox.moveSteerToFollowUp() }
+        feed?.endTurn(turn.outcome, reason: turn.reason)
+        return turn
     }
 
-    /// 改写快路径 → 循环 → 收口;返回这一轮的结局(最后一轮的记进 session-end)。
+    /// 改写快路径 → 循环 → 收口;返回这一轮的结局与做完之后的账(出错、中止也带回已入账的部分,并记下延续基准)。
     /// `rewriting`:开场那句原话(只有开场那一轮试改写快路径,并在这里记它的 user 条目)。
     private func drive(
         rewriting transcript: String?, conversation: Conversation, executor: GatedExecutor, loop: AgentLoop,
         recorder: AgentRecorder, speaks: Bool
-    ) async -> (JournalEntry.SessionEnd.Outcome, String?) {
+    ) async -> TurnResult {
+        func finish(_ outcome: JournalEntry.SessionEnd.Outcome, _ reason: String?, _ ledger: Conversation) -> TurnResult {
+            lastLog = ledger
+            persist(recorder.sessionID)
+            return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
+        }
         do {
             if let transcript {
-                if try await rewriteSelection(transcript, executor: executor, recorder: recorder) { return (.rewritten, nil) }
+                if try await rewriteSelection(transcript, executor: executor, recorder: recorder) {
+                    return TurnResult(outcome: .rewritten, reason: nil, ledger: conversation)
+                }
                 if let said = conversation.items.last, case .user = said {
                     await recorder.record(.item(.init(item: said)))
                 }
@@ -318,71 +356,51 @@ public final class AgentFlow: SessionMode {
                 await self?.feed?.handle(event)
                 await recorder.observe(event)
             }
-            lastLog = outcome.conversation
-            persist(recorder.sessionID)
+            let turn = finish(outcome.hitStepLimit ? .stepLimit : .done, nil, outcome.conversation)
             await conclude(outcome, speaks: speaks)
-            return (outcome.hitStepLimit ? .stepLimit : .done, nil)
+            return turn
         } catch let aborted as LoopAborted {
             // 工单 13:中止日志已配对,AgentFlow 持有(多轮追问复用的前提);面板行为与旧分流一致
-            lastLog = aborted.conversation
-            persist(recorder.sessionID)
             if let denied = aborted.underlying as? GateDenied {
                 Self.dbg("门控被拒/超时,取消整个任务")
-                status.show(.speaking(text: "已取消:\(denied.reason)"))
-                sound.playError()
-                status.show(.idle)
-                return (.denied, denied.reason)
+                showDenied(denied)
+                return finish(.denied, denied.reason, aborted.conversation)
             }
-            Self.dbg("打断:\(aborted.reason);中止日志 \(aborted.conversation.items.count) 项已配对")
-            status.show(.idle)
-            return (.interrupted, aborted.reason)
+            if aborted.underlying is CancellationError {
+                Self.dbg("打断:\(aborted.reason);中止日志 \(aborted.conversation.items.count) 项已配对")
+                status.show(.idle)
+                return finish(.interrupted, aborted.reason, aborted.conversation)
+            }
+            return finish(.failed, showFailure(aborted.underlying), aborted.conversation)
         } catch let denied as GateDenied {
             // 改写快路径等在循环外直调 executor 的门控拒绝(循环内的已由 LoopAborted 分流)
             Self.dbg("门控被拒/超时,取消整个任务")
-            status.show(.speaking(text: "已取消:\(denied.reason)"))
-            sound.playError()
-            status.show(.idle)
-            return (.denied, denied.reason)
+            showDenied(denied)
+            return TurnResult(outcome: .denied, reason: denied.reason, ledger: conversation)
         } catch is CancellationError {
             status.show(.idle)
-            return (.interrupted, nil)
+            return TurnResult(outcome: .interrupted, reason: nil, ledger: conversation)
         } catch {
-            Self.dbg("大脑出错: \(error)")
-            status.show(.error("大脑出错:\(error.localizedDescription)"))
-            sound.playError()
-            status.show(.idle)
-            return (.failed, "大脑出错:\(error.localizedDescription)")
+            return finish(.failed, showFailure(error), conversation)
         }
+    }
+
+    private func showDenied(_ denied: GateDenied) {
+        status.show(.speaking(text: "已取消:\(denied.reason)"))
+        sound.playError()
+        status.show(.idle)
+    }
+
+    /// 出错提示;返回记进收尾的原因。
+    private func showFailure(_ error: Error) -> String {
+        Self.dbg("大脑出错: \(error)")
+        status.show(.error("大脑出错:\(error.localizedDescription)"))
+        sound.playError()
+        status.show(.idle)
+        return "大脑出错:\(error.localizedDescription)"
     }
 
     // MARK: - 会话延续(ADR-0014)
-
-    /// 延续种子构造(纯函数):时间窗内有上次日志 → 预算截断后追加新指令;否则全新开。
-    /// 「是追问还是全新任务」不在此判定——带上去由模型结合新指令自行分辨(与原版 VoiceOS 同语义)。
-    static func makeConversation(
-        transcript: String,
-        pointed: [PointingInput] = [],
-        lastLog: Conversation?,
-        lastEndedAt: TimeInterval?,
-        now: TimeInterval,
-        window: TimeInterval,
-        budget: Int
-    ) -> (conversation: Conversation, continuing: Bool) {
-        makeConversation(said: [PointingMessage.render(transcript: transcript, pointed: pointed)], lastLog: lastLog,
-                         lastEndedAt: lastEndedAt, now: now, window: window, budget: budget)
-    }
-
-    /// 同上,入参是已渲染好的 user 条目(排队格一条开一轮时可能是一批插话)。
-    static func makeConversation(
-        said: [String], lastLog: Conversation?, lastEndedAt: TimeInterval?, now: TimeInterval, window: TimeInterval, budget: Int
-    ) -> (conversation: Conversation, continuing: Bool) {
-        let added = said.map { ConversationItem.user($0) }
-        guard let lastLog, !lastLog.items.isEmpty,
-              let endedAt = lastEndedAt, now - endedAt <= window else {
-            return (Conversation(items: added), false)
-        }
-        return (added.reduce(lastLog.truncatedForContinuation(maxItems: budget)) { $0.appending($1) }, true)
-    }
 
     /// 会话结束(收口/步尽/中止)时记下延续基准;日志本身已逐条进会话记录(ADR-0020)。
     private func persist(_ sessionID: String?) {

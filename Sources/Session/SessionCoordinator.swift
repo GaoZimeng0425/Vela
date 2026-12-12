@@ -19,6 +19,9 @@ public final class SessionCoordinator {
         let task: Task<Void, Never>
         /// 会话从哪来(观测/事件日志用;仲裁不分流——语音永远最高优先级)
         let origin: SessionOrigin
+        /// 不抢占的排队者还没开始(按键仍路由给前面那一场):这时再来的打字也排在它后面,不插队——
+        /// 否则后打的字会插进前面那场、先于这句被处理
+        var waiting = false
     }
 
     /// 会话入口来源(M1 / ADR-0015.4:热键与事件在会话层统一,各自标记)
@@ -95,7 +98,7 @@ public final class SessionCoordinator {
         _ body: @escaping @MainActor () async -> Void,
         onSkipped: @escaping @MainActor () -> Void = {}
     ) {
-        if active?.kind == .agent, steer() { return }
+        if let active, active.kind == .agent, !active.waiting, steer() { return }
         begin(.agent, handsFree: false, origin: .text, preempts: false, onSkipped: onSkipped) { _, _ in await body() }
     }
 
@@ -179,7 +182,7 @@ public final class SessionCoordinator {
         }
         if let routedTo {
             active = Active(id: id, kind: routedTo.kind, handsFree: routedTo.handsFree, release: routedTo.release, task: task,
-                            origin: routedTo.origin)
+                            origin: routedTo.origin, waiting: true)
         } else {
             active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)
         }

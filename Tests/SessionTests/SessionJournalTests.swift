@@ -188,8 +188,8 @@ struct SessionJournalTests {
         ])
     }
 
-    @Test("出错收尾(failed)的会话不当延续起点,与运行期一致(出错不更新上次日志)")
-    func failedSessionSkipped() async throws {
+    @Test("出错收尾(failed)但有日志条目的会话照样当延续起点,与运行期一致(出错也记下已入账的部分);没读的照常带出")
+    func failedSessionStillSeeds() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
         let good = await journal.open(.init(kind: .agent))
@@ -198,11 +198,52 @@ struct SessionJournalTests {
         clock.advance(1)
         let bad = await journal.open(.init(kind: .agent))
         await bad.record(.item(.init(item: .user("用户说:「坏」"))))
+        await bad.record(.inboxNote(.init(id: "e1", slot: .steer, text: "用户说:「没读到」", source: .voice)))
         await bad.record(.sessionEnd(.init(outcome: .failed, reason: "大脑出错", totalMs: 1)))
+        clock.advance(1)
+        let empty = await journal.open(.init(kind: .agent))  // 开麦失败:没有条目,照旧跳过
+        await empty.record(.sessionEnd(.init(outcome: .failed, reason: "启动失败", totalMs: 1)))
 
         let seed = try #require(journal.lastAgentChain(budget: 60))
-        #expect(seed.sessionId == good.id)
-        #expect(seed.conversation.items == [.user("用户说:「好」")])
+        #expect(seed.sessionId == bad.id)
+        #expect(seed.conversation.items == [.user("用户说:「坏」")])
+        #expect(seed.unreadInputs.map(\.id) == ["e1"])
+        #expect(seed.unreadInputs.first?.source == .voice)
+    }
+
+    @Test("收件旁注:写出读回原样;旧记录没有 source 按打字算;旧的条目行没有 inboxId 照常解码")
+    func inboxNoteRoundTrip() async throws {
+        let journal = makeJournal()
+        let tape = await journal.open(.init(kind: .agent))
+        let note = JournalEntry.InboxNote(id: "e1", slot: .followUp, text: "用户说:「排着」", source: .voice)
+        await tape.record(.inboxNote(note))
+        await tape.record(.item(ItemRecord(item: .user("用户说:「排着」"), inboxId: "e1")))
+        let read = try SessionJournal.readLines(journal.fileURL(for: tape.id)).map(\.entry)
+        #expect(read == [.sessionStart(.init(kind: .agent)), .inboxNote(note),
+                         .item(ItemRecord(item: .user("用户说:「排着」"), inboxId: "e1"))])
+
+        let decoder = JSONDecoder()
+        let oldNote = #"{"sessionId":"s","seq":1,"timestamp":"2026-12-12T00:00:00.000Z","type":"inbox-note","id":"x","slot":"steer","text":"t"}"#
+        let decodedNote = try decoder.decode(JournalLine.self, from: Data(oldNote.utf8))
+        #expect(decodedNote.entry == .inboxNote(.init(id: "x", slot: .steer, text: "t", source: .text)))
+        let oldItem = #"{"sessionId":"s","seq":2,"timestamp":"2026-12-12T00:00:00.000Z","type":"item","role":"user","text":"用户说:「旧」"}"#
+        let decodedItem = try decoder.decode(JournalLine.self, from: Data(oldItem.utf8))
+        guard case .item(let record) = decodedItem.entry else { Issue.record("应是条目行"); return }
+        #expect(record.inboxId == nil)
+        #expect(record.item == .user("用户说:「旧」"))
+    }
+
+    @Test("同一事件两条旁注(挪格等)只算一条未读;被读走的不算")
+    func duplicateNotesCountOnce() async throws {
+        let journal = makeJournal()
+        let tape = await journal.open(.init(kind: .agent))
+        await tape.record(.item(.init(item: .user("用户说:「开场」"))))
+        await tape.record(.inboxNote(.init(id: "e1", slot: .steer, text: "用户说:「一」")))
+        await tape.record(.inboxNote(.init(id: "e1", slot: .followUp, text: "用户说:「一」")))
+        await tape.record(.inboxNote(.init(id: "e2", slot: .steer, text: "用户说:「二」")))
+        await tape.record(.item(ItemRecord(item: .user("用户说:「二」"), inboxId: "e2")))
+        let seed = try #require(journal.lastAgentChain(budget: 60))
+        #expect(seed.unreadInputs.map(\.id) == ["e1"])
     }
 
     @Test("链长超预算即停止往前拼")

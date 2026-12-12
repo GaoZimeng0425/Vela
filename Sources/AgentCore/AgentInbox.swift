@@ -59,11 +59,6 @@ public final class AgentInbox: @unchecked Sendable {
         lock.withLock { !steerSlot.isEmpty }
     }
 
-    /// 两格里还没读的全部输入(先插队后排队,各自先来后到)。
-    public var pending: [InboxMessage] {
-        lock.withLock { steerSlot + followUpSlot }
-    }
-
     /// 步边界:把插队格攒下的几句一次全收(按先后),格子清空。
     public func takeSteer() -> [InboxMessage] {
         lock.withLock {
@@ -111,17 +106,4 @@ public final class AgentInbox: @unchecked Sendable {
             return steerSlot + followUpSlot
         }
     }
-}
-
-/// 步边界上的压缩检查口(ADR-0024 4.4 第 2 条、4.8 第 3 条):循环本身不懂压缩,
-/// 同 `Sensing`、`ToolExecuting` 一样由外部注入。返回要追加进账的条目(压缩只追加,不删不改);
-/// 不需要压缩时返回空。本步只留口,实现随压缩那一步接上。
-public protocol Compacting: Sendable {
-    func compact(_ conversation: Conversation) async -> [ConversationItem]
-}
-
-/// 不压缩(默认):检查口什么都不追加。
-public struct NoCompaction: Compacting {
-    public init() {}
-    public func compact(_ conversation: Conversation) async -> [ConversationItem] { [] }
 }

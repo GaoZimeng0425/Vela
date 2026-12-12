@@ -97,8 +97,10 @@ public struct SessionJournal: Sendable {
         return text.split(separator: "\n").compactMap { try? decoder.decode(JournalLine.self, from: Data($0.utf8)) }
     }
 
-    /// 重启后的延续种子:最新一场有日志条目、且不是出错收尾的 Agent 会话 + 沿 continuation 往前拼到 `budget` 条。
-    /// 与运行期一致:出错(failed)不更新上次日志,所以不当起点。
+    /// 重启后的延续种子:最新一场有日志条目的 Agent 会话 + 沿 continuation 往前拼到 `budget` 条。
+    /// 与运行期一致:一场里各轮(含出错、被拒、打断的那一轮)都把已入账的部分记作上次日志,所以不按收尾结局挑——
+    /// 一场有几轮时 session-end 只记最重的那一轮,按它跳过会丢掉前面做完的轮次和没读的输入。
+    /// 没有日志条目的(开麦失败、收音失败、没听到内容)照旧跳过。
     public func lastAgentChain(budget: Int, maxDepth: Int = 50) -> ContinuationSeed? {
         let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
@@ -106,7 +108,7 @@ public struct SessionJournal: Sendable {
             .sorted(by: >)
         for id in ids {
             guard let lines = try? Self.readLines(fileURL(for: id)), let session = Self.parse(lines),
-                  session.kind == .agent, !session.items.isEmpty, session.end?.outcome != .failed else { continue }
+                  session.kind == .agent, !session.items.isEmpty else { continue }
             var items = session.items
             var previous = session.continues
             var depth = 0
@@ -137,10 +139,9 @@ public struct SessionJournal: Sendable {
         var readInputIDs: Set<String> = []
 
         /// 有旁注、没有条目:还没读(崩溃或被停止作废;ADR-0024 4.4 第 9 条)
-        var unread: [InboxMessage] {
+        var unread: [JournalEntry.InboxNote] {
             var seen = Set<String>()
             return notes.filter { !readInputIDs.contains($0.id) && seen.insert($0.id).inserted }
-                .map { InboxMessage(id: $0.id, text: $0.text) }
         }
     }
 
@@ -188,7 +189,7 @@ public struct ContinuationSeed: Sendable, Equatable {
     public let endedAt: TimeInterval
     public let grantedRuleIDs: Set<String>
     /// 这一场里进了收件口却没被读走的输入(重启后标「未处理」,不自动跑;ADR-0024 4.4 第 9 条)
-    public let unreadInputs: [InboxMessage]
+    public let unreadInputs: [JournalEntry.InboxNote]
 }
 
 /// 一场会话的写入端:按序编号、逐行追加;观察截图另存。

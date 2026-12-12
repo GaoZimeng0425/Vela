@@ -7,7 +7,7 @@ import AgentCore
 /// 用 ObservableObject 而非 @Observable:AgentCore 的 `Observation` 类型会遮住同名系统模块。
 @MainActor
 public final class ChatFeed: ObservableObject {
-    public enum Source: String, Sendable, Equatable {
+    public enum Source: String, Sendable, Equatable, Codable {
         case voice, text
     }
 
@@ -142,11 +142,11 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 回读
 
-    /// 用会话日志填充(启动时回读上一条延续链);`unread`:上次进了收件口却没读到的话,标「未处理」接在后面。
-    public func seed(_ conversation: Conversation, unread: [InboxMessage] = []) {
+    /// 用会话日志填充(启动时回读上一条延续链);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
+    public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
         for item in conversation.items { append(item) }
-        for message in unread {
-            add(.user(Self.said(in: message.text) ?? message.text, .voice), mark: .unprocessed)
+        for note in unread {
+            add(.user(Self.said(in: note.text) ?? note.text, note.source), mark: .unprocessed)
         }
         draftIndex = nil
     }

@@ -326,6 +326,23 @@ extension SessionCoordinatorTests {
         #expect(log.entries == ["agent:start", "agent:released", "agent:done", "typed:run"])
     }
 
+    @Test("有排队中的打字时,后来的打字也排队、不插队:先打的先处理")
+    func laterTypedQueuesBehindQueuedTyped() async {
+        let log = Log()
+        let coordinator = makeCoordinator(log: log)
+        coordinator.press(.agent)
+        await settle { log.entries.contains("agent:start") }
+        var inboxOpen = false  // A 来时 Agent 还在收音(收件口没开)
+        coordinator.runTyped(steer: { inboxOpen }, { log.add("typed:A") })
+        inboxOpen = true       // 之后收件口开了:B 若插队就会先于 A
+        var steeredB = false
+        coordinator.runTyped(steer: { steeredB = true; return inboxOpen }, { log.add("typed:B") })
+        #expect(!steeredB)
+        coordinator.release(.agent)
+        await coordinator.waitForIdle()
+        #expect(log.entries == ["agent:start", "agent:released", "agent:done", "typed:A", "typed:B"])
+    }
+
     @Test("空闲时打字:直接开一轮")
     func typedStartsWhenIdle() async {
         let log = Log()

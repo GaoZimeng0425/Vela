@@ -122,11 +122,32 @@ public enum JournalEntry: Sendable, Equatable {
         public let slot: InboxSlot
         /// 入账时的原文(重启后据此显示「未处理」的那句话)
         public let text: String
+        /// 从哪个入口来的(重启后按它显示);旧记录没有此字段,按打字算
+        public let source: ChatFeed.Source
 
-        public init(id: String, slot: InboxSlot, text: String) {
+        public init(id: String, slot: InboxSlot, text: String, source: ChatFeed.Source = .text) {
             self.id = id
             self.slot = slot
             self.text = text
+            self.source = source
+        }
+
+        private enum Keys: String, CodingKey { case id, slot, text, source }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            id = try c.decode(String.self, forKey: .id)
+            slot = try c.decode(InboxSlot.self, forKey: .slot)
+            text = try c.decode(String.self, forKey: .text)
+            source = try c.decodeIfPresent(ChatFeed.Source.self, forKey: .source) ?? .text
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: Keys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(slot, forKey: .slot)
+            try c.encode(text, forKey: .text)
+            try c.encode(source, forKey: .source)
         }
     }
 

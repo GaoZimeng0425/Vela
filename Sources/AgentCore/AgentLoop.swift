@@ -84,8 +84,10 @@ public struct AgentLoop: Sendable {
 
     /// 一轮:步边界(收插队格 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
     /// 模型这一步没有再调工具、插队格又是空的,这一轮结束(ADR-0024 4.4 第 3 条);排队格由运行器处理。
-    /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动。
-    /// - Throws: 模型错误、`CancellationError`、执行器的中止错误(如 `GateDenied`)
+    /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动;
+    /// 最后一步模型已收口、只是插队格里还有话时不算到上限(那批话由运行器另开一轮)。
+    /// - Throws: 一律是 `LoopAborted`(日志已配对、带回已入账的部分):打断(`CancellationError`)、
+    ///   放行被拒(`GateDenied`)、出错(模型或执行器抛的其他错误,reason「出错」)
     public func run(
         _ conversation: Conversation,
         onEvent: @escaping @Sendable (LoopEvent) async -> Void = { _ in }
@@ -113,16 +115,24 @@ public struct AgentLoop: Sendable {
             }
         }
 
-        for step in 1...maxSteps {
+        func checkCancellation() throws {
             do {
                 try Task.checkCancellation()
             } catch {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             }
+        }
+
+        for step in 1...maxSteps {
+            try checkCancellation()
             // 步边界(ADR-0024 4.4 第 2 条):收插队格 → 压缩检查 → 发请求;
-            // 压缩可能不快,压缩期间到的插话在发请求前再收一次
+            // 压缩可能不快,压缩期间到的插话在发请求前再收一次(压缩期间被停止就不再收)
             await readSteer()
-            for item in await compactor.compact(log) { await record(item) }
+            let compacted = await compactor.compact(log)
+            let before = log.items.count
+            log = compacted
+            for item in compacted.items.dropFirst(before) { await onEvent(.appended(item)) }
+            try checkCancellation()
             await readSteer()
             await onEvent(.thinking(step: step))
             await record(.observation(await sensors.observe()))
@@ -136,12 +146,15 @@ public struct AgentLoop: Sendable {
                                                    runtimeContext: ctx.isEmpty ? nil : ctx), onEvent)
             } catch is CancellationError {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+            } catch {
+                throw LoopAborted(conversation: log, reason: "出错", underlying: error)
             }
             await record(.assistant(reply))
             lastText = reply.text
             guard !reply.calls.isEmpty else {
-                // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数)
-                if inbox?.hasSteer == true { continue }
+                // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
+                // 已是最后一步就照常收口,那批话由运行器另开一轮
+                if step < maxSteps, inbox?.hasSteer == true { continue }
                 return LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false)
             }
 
@@ -181,6 +194,12 @@ public struct AgentLoop: Sendable {
                     await record(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
                     await recordCancelled(reply.calls, after: index)
                     throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                } catch let aborted as LoopAborted {
+                    throw aborted
+                } catch {
+                    await record(.toolResult(callID: call.id, name: call.name, result: .failure("出错:\(error.localizedDescription)")))
+                    await recordCancelled(reply.calls, after: index)
+                    throw LoopAborted(conversation: log, reason: "出错", underlying: error)
                 }
             }
         }

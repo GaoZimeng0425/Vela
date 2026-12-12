@@ -59,11 +59,11 @@ struct AgentInboxTests {
         private var counts: [Int] = []
         let inbox: AgentInbox
         init(inbox: AgentInbox) { self.inbox = inbox }
-        func compact(_ conversation: Conversation) async -> [ConversationItem] {
-            let first = lock.withLock { counts.append(conversation.items.count); return counts.count == 1 }
-            guard first else { return [] }
+        func compact(_ ledger: Conversation) async -> Conversation {
+            let first = lock.withLock { counts.append(ledger.items.count); return counts.count == 1 }
+            guard first else { return ledger }
             inbox.steer(InboxMessage(id: "during-compaction", text: "用户说:「压缩时说的」"))
-            return [.user("〔检查点占位〕")]
+            return ledger.appending(.user("〔检查点占位〕"))
         }
         var checks: [Int] { lock.withLock { counts } }
     }
@@ -102,7 +102,7 @@ struct AgentInboxTests {
         #expect(inbox.takeNextTurn() == nil)
         #expect(!inbox.steer(Self.message("late", "晚到")))
         #expect(!inbox.followUp(Self.message("late2", "晚到")))
-        #expect(inbox.pending.isEmpty)
+        #expect(inbox.stop().isEmpty)
     }
 
     @Test("手动停止:关上、两格清空,交回作废的(先插队后排队)")
@@ -111,7 +111,7 @@ struct AgentInboxTests {
         inbox.followUp(Self.message("f", "排"))
         inbox.steer(Self.message("s", "插"))
         #expect(inbox.stop().map(\.id) == ["s", "f"])
-        #expect(inbox.pending.isEmpty)
+        #expect(inbox.stop().isEmpty)
         #expect(!inbox.steer(Self.message("after", "停止之后")))
     }
 
@@ -123,7 +123,6 @@ struct AgentInboxTests {
         inbox.steer(Self.message("s2", "插二"))
         inbox.moveSteerToFollowUp()
         #expect(!inbox.hasSteer)
-        #expect(inbox.pending.map(\.id) == ["f", "s1", "s2"])
         #expect(inbox.takeNextTurn()?.map(\.id) == ["f"])
         #expect(inbox.takeNextTurn()?.map(\.id) == ["s1"])
         #expect(inbox.takeNextTurn()?.map(\.id) == ["s2"])
@@ -135,7 +134,7 @@ struct AgentInboxTests {
         inbox.steer(Self.message("s", "插"))
         inbox.close()
         #expect(!inbox.steer(Self.message("x", "被拒")))
-        #expect(inbox.pending.map(\.id) == ["s"])
+        #expect(inbox.stop().map(\.id) == ["s"])
     }
 
     // MARK: - 循环里的步边界
@@ -247,8 +246,45 @@ struct AgentInboxTests {
                              inbox: inbox, compactor: compactor)
         _ = try await loop.run(start)
         #expect(compactor.checks.count == 2)
+        #expect(compactor.checks[1] > compactor.checks[0])  // 第二次拿到的是追加后的账
         let first = try #require(model.requests.first)
         #expect(Array(first.prefix(3)) == [.user("用户说:「记一条」"), .user("〔检查点占位〕"), Self.said("压缩时说的")])
+    }
+
+    @Test("最后一步模型已收口、插队格里还有话:不算到步数上限,那批话留给运行器另开一轮")
+    func lastStepConcludedIsNotStepLimit() async throws {
+        let inbox = AgentInbox()
+        let model = HookedModel([AssistantMessage(text: "做完了")],
+                                onRequest: { _ in inbox.steer(Self.message("e1", "再说一句")) })
+        let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s", maxSteps: 1, inbox: inbox)
+        let outcome = try await loop.run(start)
+        #expect(!outcome.hitStepLimit)
+        #expect(outcome.finalText == "做完了")
+        #expect(inbox.takeNextTurn()?.map(\.id) == ["e1"])
+    }
+
+    @Test("压缩检查期间被停止:不再收第二次插队格,以打断收尾")
+    func cancelledDuringCompaction() async throws {
+        final class CancellingCompactor: Compacting, @unchecked Sendable {
+            func compact(_ ledger: Conversation) async -> Conversation {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return ledger
+            }
+        }
+        let inbox = AgentInbox()
+        let model = HookedModel([AssistantMessage(text: "好")])
+        let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
+                             inbox: inbox, compactor: CancellingCompactor())
+        inbox.steer(Self.message("e1", "先到的"))
+        let task = Task { try await loop.run(start) }
+        // 第一次收插队格在压缩前已读走 e1;压缩期间取消 → 不发请求
+        do {
+            _ = try await task.value
+            Issue.record("应当被打断")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.underlying is CancellationError)
+            #expect(model.requests.isEmpty)
+        }
     }
 
     @Test("没有收件口:行为与原来一致(默认不压缩、不读插话)")

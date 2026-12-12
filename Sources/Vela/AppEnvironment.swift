@@ -277,9 +277,9 @@ final class AppEnvironment: ObservableObject {
                 chatFeed.addNotice("没能切回原来的应用:「\(shown)」照常发出,前台仍是对话窗口")
             }
             coordinator.runTyped(steer: { [agent] in agent.steer(typed: text) }, { [agent] in await agent.run(typed: text) },
-                                 onSkipped: { [weak self] in
-                self?.chatFeed.addNotice("「\(shown)」没发出去:被打断或被新的会话抢先")
-                self?.chatWindow.restoreDraft(text)
+                                 onSkipped: { [chatFeed, chatWindow] in
+                chatFeed.addNotice("「\(shown)」没发出去:被打断或被新的会话抢先")
+                chatWindow.restoreDraft(text)
             })
         }
     }

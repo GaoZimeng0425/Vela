@@ -144,8 +144,9 @@ struct ChatFeedTests {
     @Test("回读时没读到的输入接在后面,标「未处理」")
     func seedUnread() {
         let feed = ChatFeed()
-        feed.seed(Conversation(items: [.user("用户说:「一」")]), unread: [InboxMessage(id: "e", text: "用户说:「二」")])
-        #expect(kinds(feed) == [.user("一", .voice), .user("二", .voice)])
+        feed.seed(Conversation(items: [.user("用户说:「一」")]),
+                  unread: [.init(id: "e", slot: .steer, text: "用户说:「二」", source: .text)])
+        #expect(kinds(feed) == [.user("一", .voice), .user("二", .text)])
         #expect(feed.messages.map(\.mark) == [nil, .unprocessed])
     }
 

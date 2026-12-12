@@ -176,7 +176,8 @@ struct AgentFlowSteerTests {
         await tape.record(.item(ItemRecord(item: .user("用户说:「打开微信」"))))
         await tape.record(.inboxNote(.init(id: "e1", slot: .steer, text: "用户说:「已经读到的」")))
         await tape.record(.item(ItemRecord(item: .user("用户说:「已经读到的」"), inboxId: "e1")))
-        await tape.record(.inboxNote(.init(id: "e2", slot: .steer, text: "用户说:「还没读到」")))
+        await tape.record(.inboxNote(.init(id: "e2", slot: .steer, text: "用户说:「还没读到」", source: .text)))
+        await tape.record(.inboxNote(.init(id: "e2", slot: .followUp, text: "用户说:「还没读到」", source: .text)))  // 同一事件只算一条
         await tape.record(.item(ItemRecord(item: .assistant(AssistantMessage(text: "在开")))))
         // 没有 session-end:进程在这里崩了
 
@@ -185,8 +186,111 @@ struct AgentFlowSteerTests {
         _ = Self.makeFlow(model: model, tools: BlockingTools(), journal: journal, feed: feed)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(model.requests.isEmpty)
-        #expect(feed.messages.map(\.kind).suffix(2) == [.assistant("在开"), .user("还没读到", .voice)])
+        #expect(feed.messages.map(\.kind).suffix(2) == [.assistant("在开"), .user("还没读到", .text)])
         #expect(feed.messages.last?.mark == .unprocessed)
         #expect(feed.messages.filter { $0.mark != nil }.count == 1)
+    }
+
+    // MARK: - 评审补充
+
+    /// 每次请求先在主线程跑一段钩子(可在这里插话),再按剧本回复或抛错。
+    private final class StepModel: LanguageModel, @unchecked Sendable {
+        enum Step { case reply(AssistantMessage), fail(Error) }
+        private let lock = NSLock()
+        private var steps: [Step]
+        private var seen: [[ConversationItem]] = []
+        private let hook: @MainActor @Sendable (Int) -> Void
+        init(_ steps: [Step], hook: @escaping @MainActor @Sendable (Int) -> Void = { _ in }) {
+            self.steps = steps
+            self.hook = hook
+        }
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            let (step, n): (Step, Int) = lock.withLock {
+                seen.append(request.items)
+                return (steps.count > 1 ? steps.removeFirst() : steps[0], seen.count)
+            }
+            let hook = self.hook
+            return AsyncThrowingStream { continuation in
+                Task {
+                    await hook(n)
+                    switch step {
+                    case .reply(let message):
+                        continuation.yield(.done(message))
+                        continuation.finish()
+                    case .fail(let error):
+                        continuation.finish(throwing: error)
+                    }
+                }
+            }
+        }
+        var requests: [[ConversationItem]] { lock.withLock { seen } }
+    }
+
+    /// 每个工具都要放行的门控。
+    private struct ConfirmAll: GateKeeping {
+        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict { .confirm(ruleID: "test", reason: "测试拦截") }
+    }
+
+    /// 一出待放行就自动点「放行」的面板。
+    private final class ApprovingPanel: StatusPresenting, @unchecked Sendable {
+        var onGateDecision: (@MainActor (Bool) -> Void)?
+        func show(_ phase: SessionPhase) {
+            if case .executing(_, true) = phase { Task { @MainActor in self.onGateDecision?(true) } }
+        }
+        func showHeard(_ text: String?) {}
+    }
+
+    private struct Boom: Error {}
+
+    @Test("出错的一轮之后,排队的那一轮接着这次运行的账:带着开场那句与已读的插话,不当新对话、不清放行记忆")
+    func failedTurnKeepsLedger() async throws {
+        let journal = Self.tempJournal()
+        let feed = ChatFeed()
+        let tools = BlockingTools()
+        var flowRef: AgentFlow?
+        let model = StepModel([.reply(Self.tool("c1")), .fail(Boom()), .reply(AssistantMessage(text: "接着做"))]) { n in
+            if n == 2 { _ = flowRef?.steer(typed: "插话二") }  // 第二次请求时插话,随后模型出错
+        }
+        let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: tools, sensors: QuietSensor(),
+                             status: ApprovingPanel(), gate: ConfirmAll(), maxSteps: 5,
+                             continuationWindow: -1,  // 跨会话一律不延续:第二轮若走延续判定就会丢上下文
+                             journal: journal, feed: feed)
+        flowRef = flow
+        let run = Task { await flow.run(typed: "打开微信") }
+        await Self.settle { tools.started == 1 }
+        #expect(flow.steer(typed: "插话一"))
+        tools.release()
+        await run.value
+
+        #expect(model.requests.count == 3)
+        let third = try #require(model.requests.last)
+        #expect(third.contains(.user("用户说:「打开微信」")))
+        #expect(third.contains(.user("用户说:「插话一」")))
+        #expect(third.contains(.user("用户说:「插话二」")))
+        #expect(feed.messages.last?.kind == .assistant("接着做"))
+        #expect(!feed.messages.contains { $0.kind == .notice("新对话") })
+        let end = try #require(try Self.entries(journal).compactMap { if case .sessionEnd(let e) = $0 { return e } else { return nil } }.last)
+        #expect(end.outcome == .failed)  // 记这一场里最重的那一轮
+        #expect(end.grantedRules == ["test"])  // 放行记忆没被清掉
+        // 重启:出错收尾的这一场照样当延续起点
+        let seed = try #require(journal.lastAgentChain(budget: 60))
+        #expect(seed.conversation.items.contains(.user("用户说:「插话二」")))
+    }
+
+    @Test("模型自己抛出的取消不算手动停止:格里的照常开下一轮")
+    func selfThrownCancellationDoesNotVoid() async throws {
+        let journal = Self.tempJournal()
+        let feed = ChatFeed()
+        var flowRef: AgentFlow?
+        let model = StepModel([.fail(CancellationError()), .reply(AssistantMessage(text: "好"))]) { n in
+            if n == 1 { _ = flowRef?.steer(typed: "还在吗") }
+        }
+        let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: BlockingTools(), sensors: QuietSensor(),
+                             status: SilentPanel(), journal: journal, feed: feed)
+        flowRef = flow
+        await flow.run(typed: "打开微信")
+        #expect(model.requests.count == 2)
+        #expect(model.requests[1].contains(.user("用户说:「还在吗」")))
+        #expect(Self.message(feed, "还在吗")?.mark == nil)
     }
 }
