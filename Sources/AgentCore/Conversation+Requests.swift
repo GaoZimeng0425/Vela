@@ -49,7 +49,10 @@ extension Conversation {
     }
 
     /// 只留序号不小于 `seq` 的条目(前缀丢弃;内存里只留模型视图要用的那段,账本身仍在会话记录里)。
+    /// 只该丢视图下界之前的(`seq` 不大于 `viewFloorSeq`);没有视图下界时什么都不该丢。
     public func droppingEntries(before seq: Int) -> Conversation {
+        assert(viewFloorSeq.map { seq <= $0 } ?? entries.allSatisfy { $0.seq >= seq },
+               "droppingEntries(before: \(seq)) 越过了视图下界 \(viewFloorSeq.map(String.init) ?? "无"),会改动模型视图")
         var copy = self
         copy.entries = entries.filter { $0.seq >= seq }
         return copy
@@ -79,7 +82,7 @@ extension Conversation {
     }
 
     /// 最近一次压缩成功(结束记录不带失败原因)的序号;没有为 nil。压缩之后的第一次请求要重记请求配置。
-    var latestCompactionSeq: Int? {
+    var latestSuccessfulCompactionSeq: Int? {
         for entry in entries.reversed() {
             if case .compactionEnd(let end) = entry.kind, end.failure == nil { return entry.seq }
         }

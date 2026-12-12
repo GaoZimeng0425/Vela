@@ -124,7 +124,7 @@ public struct AgentLoop: Sendable {
         /// 各记一条——会话记录的每个文件段里都有它自己引用的那条,删旧段不断链。返回引用的序号与配置本身。
         func currentRequest() async -> (seq: Int, config: RequestConfig) {
             let config = RequestConfig(system: system, tools: tools.specs, model: modelName)
-            let segmentFloor = max(runFirstSeq ?? 0, (log.latestCompactionSeq ?? 0) + 1)
+            let segmentFloor = max(runFirstSeq ?? 0, (log.latestSuccessfulCompactionSeq ?? 0) + 1)
             if let latest = log.latestRequest, latest.config == config, latest.seq >= segmentFloor {
                 return (latest.seq, config)
             }

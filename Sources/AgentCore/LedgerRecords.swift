@@ -13,7 +13,8 @@ public struct CompactionStart: Sendable, Equatable, Codable {
     }
 }
 
-/// 留底:被盖住哪些序号与摘要的来历。检查点经 `ModelViewMark.replace` 的 `summarySeq` 显式引用它。
+/// 留底:被盖住哪些序号与摘要的来历——由 `SummaryProvenance`(tokensBefore、model、draft)加上被盖清单 `covered` 组成,
+/// 落盘是这四个字段平铺。检查点经 `ModelViewMark.replace` 的 `summarySeq` 显式引用它。
 public struct CompactionSummary: Sendable, Equatable, Codable {
     /// 被盖序号(完整清单,按模型视图顺序)
     public let covered: [Int]
@@ -130,7 +131,11 @@ public struct RequestStamp: Sendable, Equatable, Codable {
         return parts.joined(separator: ",")
     }
 
-    /// `compress` 的逆;格式不对返回 nil。
+    /// 展开后的清单最多多少条。账序号连续、清单里的序号各不相同,合法的清单不会比账长;解码时不知道账多长,
+    /// 用这个远大于实际账长的数兜住坏数据(如「1-9999999999」)撑爆内存。
+    static let maxExpandedCount = 1 << 20
+
+    /// `compress` 的逆;格式不对、或展开后超过 `maxExpandedCount` 条,返回 nil。
     static func expand(_ text: String) -> [Int]? {
         guard !text.isEmpty else { return [] }
         var seqs: [Int] = []
@@ -138,10 +143,11 @@ public struct RequestStamp: Sendable, Equatable, Codable {
             let bounds = part.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
             switch bounds.count {
             case 1:
-                guard let seq = bounds[0] else { return nil }
+                guard let seq = bounds[0], seqs.count < maxExpandedCount else { return nil }
                 seqs.append(seq)
             case 2:
-                guard let low = bounds[0], let high = bounds[1], low <= high else { return nil }
+                guard let low = bounds[0], let high = bounds[1], low <= high,
+                      high - low < maxExpandedCount - seqs.count else { return nil }
                 seqs.append(contentsOf: low...high)
             default:
                 return nil

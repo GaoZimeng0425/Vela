@@ -259,6 +259,13 @@ struct ConversationLedgerFoldTests {
             #expect(try pruned(log).compactedForModel() == expected, "\(describeFold(log))")
             #expect(try pruned(log, below: cut).compactedForModel() == expected, "前缀 <\(cut) \(describeFold(log))")
             #expect(try pruned(log, below: cut).foldIssues.isEmpty)
+            // 内存里只留视图下界起的那段:模型视图与投影逐条相同
+            if let floor = log.viewFloorSeq {
+                let dropped = log.droppingEntries(before: floor)
+                #expect(dropped.modelViewSeqs == log.modelViewSeqs, "下界 \(floor) \(describeFold(log))")
+                #expect(dropped.compactedForModel() == expected)
+                #expect(dropped.foldIssues.isEmpty)
+            }
         }
     }
 

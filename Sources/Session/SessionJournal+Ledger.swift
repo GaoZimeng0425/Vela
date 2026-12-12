@@ -188,11 +188,12 @@ extension SessionJournal {
         for (index, slot) in appended.enumerated() {
             guard case .assistant(let message) = slot.item else { continue }
             let dangling = message.calls.filter { !answered.contains($0.id) }
-            guard !dangling.isEmpty else { continue }
+            // 回复已被检查点盖住:模型看不到这些调用,补结果反倒在视图里留下孤立的结果
+            guard !dangling.isEmpty, inView.contains(slot.seq) else { continue }
             let onlyResultsAfter = appended[(index + 1)...].allSatisfy { if case .toolResult = $0.item { true } else { false } }
             if onlyResultsAfter {
                 fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
-            } else if inView.contains(slot.seq) {
+            } else {
                 AgentFlow.dbg("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
                               + "不补结果,改由替换把它们从模型视图里拿掉")
                 let kept = message.calls.filter { answered.contains($0.id) }

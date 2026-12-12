@@ -168,6 +168,24 @@ struct SessionJournalLedgerTests {
         #expect(seed.conversation.entries.last == filler)
     }
 
+    @Test("没有结果的调用所在的回复已被检查点盖住:不补结果(补了反倒在视图里留下孤立的结果)")
+    func danglingCallUnderCheckpointLeftAlone() async throws {
+        let journal = tempLedgerJournal("dangling-covered")
+        let call = ToolCall(id: "c1", name: "shell", args: [:])
+        _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", [
+            LedgerEntry(seq: 1, kind: .item(Self.user("一"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "", calls: [call])), .append)),
+            LedgerEntry(seq: 3, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
+            LedgerEntry(seq: 4, kind: .compactionSummary(CompactionSummary(covered: [1, 2], model: "glm", draft: "稿"))),
+            LedgerEntry(seq: 5, kind: .item(.user("〔检查点〕"), .replace(firstSeq: 1, lastSeq: 2, anchorSeq: 1, summarySeq: 4))),
+            LedgerEntry(seq: 6, kind: .compactionEnd(CompactionEnd(viewFloorSeq: 4))),
+        ].map(JournalEntry.ledger))
+        let seed = try #require(journal.restoreLedger())
+        #expect(seed.unjournaledEntries.isEmpty)
+        #expect(seed.conversation.compactedForModel() == [.user("〔检查点〕")])
+        #expect(seed.conversation.foldIssues.isEmpty)
+    }
+
     private func appendRaw(_ text: String, to url: URL) throws {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }

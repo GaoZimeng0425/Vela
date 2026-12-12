@@ -315,6 +315,10 @@ struct SummaryCompactionTests {
         #expect(try JSONDecoder().decode(RequestStamp.self, from: legacy).sentSeqs == [1, 2, 4])
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(RequestStamp.self, from: Data(#"{"requestSeq":3,"sentSeqs":"5-2"}"#.utf8)) }
         #expect(RequestStamp.compress([]) == "" && RequestStamp.expand("") == [])
+        // 坏数据撑不爆内存:展开超过上限的区间串当坏行
+        #expect(RequestStamp.expand("1-9999999999") == nil)
+        #expect(RequestStamp.expand("1-\(RequestStamp.maxExpandedCount)") == [Int](1...RequestStamp.maxExpandedCount))
+        #expect(RequestStamp.expand("0,1-\(RequestStamp.maxExpandedCount)") == nil)
     }
 
     @Test("八段标题宽容比对:序号、#、*、冒号、中文序号都认;只在正文里提到不算")
