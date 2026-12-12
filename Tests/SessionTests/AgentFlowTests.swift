@@ -187,7 +187,7 @@ struct AgentFlowTests {
             maxSteps: maxSteps,
             approvalTimeout: approvalTimeout,
             selectedText: { selection },
-            continuationWindow: window,
+            approvalAndContextResetWindow: window,
             now: { clock.now },
             journal: journal,
             modelName: "test-model",
@@ -480,17 +480,17 @@ struct AgentFlowTests {
         #expect(second.contains(.user("用户说:「继续」")))
     }
 
-    @Test("窗口外(>30min):全新开,不带任何旧条目")
-    func expiredWindowStartsFresh() async {
+    @Test("隔了 30 分钟以上:账照旧接着(长期会话,没有时间窗),只清放行记忆与状态块任务态")
+    func longGapStillContinues() async {
         let model = CaptureModel()
         let clock = TestClock()
         let (flow, _) = Self.makeFlow(model: model, tools: RecordingTools(), clock: clock)
         await flow.run(transcript: "打开备忘录")
-        clock.advance(1_801)
+        clock.advance(7_200)
         await flow.run(transcript: "继续")
         let second = model.items.last ?? []
-        #expect(second.count == 2)  // 只有新指令 + 本场观察,无任何旧条目
-        #expect(second.first == .user("用户说:「继续」"))
+        #expect(second.first == .user("用户说:「打开备忘录」"))
+        #expect(second.contains(.user("用户说:「继续」")))
     }
 
     @Test("链式:连续四场都接,整本账带着,不截断、不加占位行")

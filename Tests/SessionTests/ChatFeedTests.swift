@@ -14,7 +14,7 @@ struct ChatFeedTests {
     @Test("一轮:用户话 → 流式回复草稿 → 工具行(执行中 → 成功)→ 最终回复替换草稿")
     func turnFlow() {
         let feed = ChatFeed()
-        feed.startTurn("打开微信", source: .voice, newChain: true)
+        feed.startTurn("打开微信", source: .voice)
         #expect(feed.isRunning)
         feed.handle(.thinking(step: 1))
         feed.handle(.textDelta("好的,"))
@@ -38,7 +38,7 @@ struct ChatFeedTests {
     @Test("只调工具不说话的回复:草稿收掉,只留工具行;观察不进列表")
     func toolOnlyReply() {
         let feed = ChatFeed()
-        feed.startTurn("打开微信", source: .text, newChain: true)
+        feed.startTurn("打开微信", source: .text)
         feed.handle(.thinking(step: 1))
         feed.handle(appendedEvent(.observation(Observation(text: "屏幕"))))
         feed.handle(appendedEvent(.assistant(AssistantMessage(text: "", calls: [Self.call]))))
@@ -51,25 +51,23 @@ struct ChatFeedTests {
     @Test("结局:拒绝 / 失败 / 打断出提示行;完成、改写不额外出提示")
     func outcomes() {
         let feed = ChatFeed()
-        feed.startTurn("回车", source: .voice, newChain: true)
+        feed.startTurn("回车", source: .voice)
         feed.endTurn(.denied, reason: "终端里按回车会执行命令")
-        feed.startTurn("再试", source: .voice, newChain: false)
+        feed.startTurn("再试", source: .voice)
         feed.endTurn(.failed, reason: "大脑出错:超时")
-        feed.startTurn("停", source: .voice, newChain: false)
+        feed.startTurn("停", source: .voice)
         feed.endTurn(.interrupted, reason: nil)
         let notices = feed.messages.compactMap { if case .notice(let t) = $0.kind { return t } else { return nil } }
         #expect(notices == ["已取消:终端里按回车会执行命令", "出错:大脑出错:超时", "已打断"])
     }
 
-    @Test("新链开始插「新对话」分隔(列表非空时);延续不插")
-    func chainSeparator() {
+    @Test("长期会话不插「新对话」分隔")
+    func noChainSeparator() {
         let feed = ChatFeed()
-        feed.startTurn("一", source: .voice, newChain: true)
+        feed.startTurn("一", source: .voice)
         feed.endTurn(.done, reason: nil)
-        feed.startTurn("二", source: .voice, newChain: false)
-        feed.endTurn(.done, reason: nil)
-        feed.startTurn("三", source: .text, newChain: true)
-        #expect(kinds(feed) == [.user("一", .voice), .user("二", .voice), .notice("新对话"), .user("三", .text)])
+        feed.startTurn("二", source: .text)
+        #expect(kinds(feed) == [.user("一", .voice), .user("二", .text)])
     }
 
     @Test("从会话日志回读:「用户说」取原话、省略占位成提示、工具与结果配对,观察跳过")
@@ -105,7 +103,7 @@ struct ChatFeedTests {
     @Test("压缩口追加的替换条目(瘦身短版)不上屏:消息列表是原样投影")
     func compactionEntryHidden() {
         let feed = ChatFeed()
-        feed.startTurn("看日志", source: .text, newChain: true)
+        feed.startTurn("看日志", source: .text)
         let before = kinds(feed)
         let short = ConversationItem.toolResult(callID: "c1", name: "shell", result: .success("头…完整内容见 #3"))
         feed.handle(.compactionAppended(LedgerEntry(seq: 5, kind: .item(short, .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))))
@@ -115,7 +113,7 @@ struct ChatFeedTests {
     @Test("流式草稿有标记,完整回复到来后清掉")
     func draftMarked() {
         let feed = ChatFeed()
-        feed.startTurn("hi", source: .text, newChain: true)
+        feed.startTurn("hi", source: .text)
         feed.handle(.thinking(step: 1))
         feed.handle(.textDelta("你"))
         #expect(feed.draftID == feed.messages.last?.id)
@@ -126,7 +124,7 @@ struct ChatFeedTests {
     @Test("插队标记:发出即上屏标「待处理」,被读走去掉;排队的开新一轮时去掉、不重复上屏;被停止的标「未处理」")
     func inputMarks() {
         let feed = ChatFeed()
-        feed.startTurn("打开微信", source: .text, newChain: true)
+        feed.startTurn("打开微信", source: .text)
         feed.addPendingInput(id: "e1", text: "顺便看消息", source: .text)
         feed.addPendingInput(id: "e2", text: "再记一条", source: .text)
         feed.addPendingInput(id: "e3", text: "算了", source: .text)

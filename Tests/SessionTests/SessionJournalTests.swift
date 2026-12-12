@@ -141,7 +141,8 @@ struct SessionJournalTests {
     func prune() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
-        let old = await journal.open(.init(kind: .agent))
+        // 听写记录按 30 天清;主 Agent 链上的段另有条件(最新一段永远留,见 SessionJournalSegmentTests)
+        let old = await journal.open(.init(kind: .dictation))
         await old.record(.item(.init(item: .observation(Observation(text: "s", imageJPEG: Data([1]))))))
         let fresh = await journal.open(.init(kind: .dictation))
         let oldDate = clock.now.addingTimeInterval(-31 * 86_400)
@@ -321,7 +322,7 @@ struct SessionJournalTests {
     func audioPrunedAfterSevenDays() async throws {
         let clock = Clock()
         let journal = makeJournal(clock)
-        let tape = await journal.open(.init(kind: .agent))
+        let tape = await journal.open(.init(kind: .dictation))
         await tape.record(.utterance(.init(text: "你好", degraded: false)), audio: RecordedAudio(samples: [0.1], sampleRate: 16_000))
         await tape.record(.item(.init(item: .observation(Observation(text: "s", imageJPEG: Data([1]))))))
         let fm = FileManager.default

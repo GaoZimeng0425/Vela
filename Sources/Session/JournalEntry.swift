@@ -82,7 +82,7 @@ public enum JournalEntry: Sendable, Equatable {
     public struct Continuation: Sendable, Equatable, Codable {
         /// 上一场的会话 id
         public let from: String
-        /// 带进本场的上文条数(含「已省略」占位)
+        /// 带进本场的上文条数(原样投影的条数;长期会话里就是整本账,不截断)
         public let seedItems: Int
 
         public init(from: String, seedItems: Int) {

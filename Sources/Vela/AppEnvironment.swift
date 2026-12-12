@@ -188,8 +188,11 @@ final class AppEnvironment: ObservableObject {
             feed: chatFeed,
             context: contextState,
             frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 状态块前台轨迹采样
-            // 步边界记账 + 工具结果瘦身(ADR-0024 4.8):估算达到窗口 80% 时把超长工具结果换成短版
-            compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow))
+            // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
+            // (摘要模型先用决策模型;单独配便宜模型时换掉 model/modelName 即可)
+            compactor: SummaryCompaction(
+                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
+                model: brainModel, modelName: ModelPreferences.brainModel)
         )
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.coordinator = coordinator

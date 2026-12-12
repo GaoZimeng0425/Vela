@@ -52,12 +52,15 @@ public struct SessionJournal: Sendable {
     // MARK: - 清理
 
     /// 记录与本场附件目录保留 `keepingDays` 天;其中的原始录音只留 `audioKeepingDays` 天(人声更敏感、体积大)。
+    /// 主 Agent 链上的段另有条件(`protectedAgentSegments`):段里还有在模型视图里的条目、或更旧的段还没删,就留着。
     /// 附件目录的年龄看同名记录文件——删录音会刷新目录的修改时间,不能让它推迟整场的清理。
     public func prune(keepingDays days: Int = 30, audioKeepingDays audioDays: Int = 7) {
         let fm = FileManager.default
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
         let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        // 主 Agent 链上还要留的段(连同附件目录)不按 30 天删:要等段里的条目都不在模型视图里、且从最旧删起
+        let protected = protectedAgentSegments(cutoff: cutoff)
         func modified(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
         func remove(_ url: URL) {
             do {
@@ -70,14 +73,14 @@ public struct SessionJournal: Sendable {
         for name in names.sorted(by: { !$0.hasSuffix(".jsonl") && $1.hasSuffix(".jsonl") }) {
             let url = directory.appendingPathComponent(name)
             if name.hasSuffix(".jsonl") {
-                if let date = modified(url), date < cutoff { remove(url) }
+                if !protected.contains(String(name.dropLast(".jsonl".count))), let date = modified(url), date < cutoff { remove(url) }
                 continue
             }
             // 只进真目录(不跟随符号链接到别处删文件)
             guard (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
             let owner = fileURL(for: name)
             guard let age = modified(owner) ?? modified(url) else { continue }
-            if age < cutoff {
+            if age < cutoff, !protected.contains(name) {
                 remove(url)
                 continue
             }

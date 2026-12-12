@@ -21,7 +21,7 @@ public final class ChatFeed: ObservableObject {
         case user(String, Source)
         case assistant(String)
         case tool(callID: String, name: String, summary: String, status: ToolStatus)
-        /// 提示行:新对话、已取消、出错、打断
+        /// 提示行:已取消、出错、打断
         case notice(String)
     }
 
@@ -58,8 +58,8 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 一轮
 
-    public func startTurn(_ text: String, source: Source, newChain: Bool) {
-        if newChain, !messages.isEmpty { add(.notice("新对话")) }
+    /// 开一轮:用户这句上屏。主 Agent 是一本长期会话,不再插「新对话」分隔(ADR-0024 第 7 节修订 ADR-0021)。
+    public func startTurn(_ text: String, source: Source) {
         add(.user(text, source))
         draftIndex = nil
         isRunning = true
@@ -142,7 +142,7 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 回读
 
-    /// 用会话日志填充(启动时回读上一条延续链);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
+    /// 用会话日志填充(启动时回读整本长期会话的原样投影);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
     public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
         for item in conversation.items { append(item) }
         for note in unread {

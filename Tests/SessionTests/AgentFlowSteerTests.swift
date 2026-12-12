@@ -253,7 +253,7 @@ struct AgentFlowSteerTests {
         }
         let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: tools, sensors: QuietSensor(),
                              status: ApprovingPanel(), gate: ConfirmAll(), maxSteps: 5,
-                             continuationWindow: -1,  // 跨会话一律不延续:第二轮若走延续判定就会丢上下文
+                             approvalAndContextResetWindow: -1,  // 跨运行一律清放行:第二轮若走这道判定就会清掉放行记忆
                              journal: journal, feed: feed)
         flowRef = flow
         let run = Task { await flow.run(typed: "打开微信") }

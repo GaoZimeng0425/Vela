@@ -7,7 +7,13 @@ import Transcriber
 /// 没有会话记录时(tape = nil)各方法都是空操作。
 @MainActor
 final class AgentRecorder {
-    private let tape: SessionTape?
+    private var tape: SessionTape?
+    /// 压缩时换新文件段用(ADR-0024 4.8 第 8 条);nil = 不分段(单测)
+    private let journal: SessionJournal?
+    /// 新文件段的开场行(与这次运行的开场同种类、同模型、同输入方式)
+    private let segmentStart: JournalEntry.SessionStart?
+    /// 收到压缩开始、还没看到下文:成功(下一条是留底)就换新段再落,失败(下一条是结束)就落在当前段
+    private var pendingCompactionStart: LedgerEntry?
     private let model: String?
     private let started: ContinuousClock.Instant
     private var stepStarted: ContinuousClock.Instant?
@@ -20,8 +26,11 @@ final class AgentRecorder {
     /// 紧接着排旁注(中间没有挂起点),循环读走它的事件要回到主线程才入队,所以旁注一定先于那条条目落盘
     private var lastWrite: Task<Void, Never>?
 
-    init(tape: SessionTape?, model: String?, started: ContinuousClock.Instant) {
+    init(tape: SessionTape?, model: String?, started: ContinuousClock.Instant,
+         journal: SessionJournal? = nil, segmentStart: JournalEntry.SessionStart? = nil) {
         self.tape = tape
+        self.journal = journal
+        self.segmentStart = segmentStart
         self.model = model
         self.started = started
     }
@@ -66,6 +75,36 @@ final class AgentRecorder {
         await record(.ledger(entry))
     }
 
+    /// 压缩记录落盘(ADR-0024 4.8 第 8 条):每次压缩成功从一个新文件段开始,新段开头是这次压缩的四条,
+    /// 之后循环重记的请求配置也落在新段;保留的尾部留在原来的段里。摘要失败只有开始与结束两条,留在当前段,不换段。
+    private func recordCompaction(_ entry: LedgerEntry) async {
+        switch entry.kind {
+        case .compactionStart:
+            if let stale = pendingCompactionStart { await record(ledger: stale) }
+            pendingCompactionStart = entry
+            return
+        case .compactionSummary:
+            await startSegment()
+        default:
+            break
+        }
+        if let start = pendingCompactionStart {
+            pendingCompactionStart = nil
+            await record(ledger: start)
+        }
+        await record(ledger: entry)
+    }
+
+    /// 换新文件段:开场行 + 接上一段(continuation),之后的行都写进新段。没有会话记录时什么也不做。
+    private func startSegment() async {
+        guard let journal, let segmentStart, let previous = tape?.id else { return }
+        await lastWrite?.value
+        let next = await journal.open(segmentStart)
+        tape = next
+        lastWrite = nil
+        await record(.continuation(.init(from: previous, seedItems: 0)))
+    }
+
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
         await record(.sessionEnd(.init(
             outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds)))
@@ -92,8 +131,10 @@ final class AgentRecorder {
             await record(.item(timedRecord))
         case .inputRead(let message, let seq):
             await read(message, seq: seq)
-        case .compactionAppended(let entry), .requestAppended(let entry):
-            // 替换条目带着标记落 item 行(原样投影不收它),压缩记录与请求配置各落一行;重启按账序号原样重建
+        case .compactionAppended(let entry):
+            // 替换条目带着标记落 item 行(原样投影不收它),压缩记录各落一行;重启按账序号原样重建
+            await recordCompaction(entry)
+        case .requestAppended(let entry):
             await record(ledger: entry)
         }
     }

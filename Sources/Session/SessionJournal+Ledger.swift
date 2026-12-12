@@ -23,6 +23,20 @@ extension SessionJournal {
     /// 与运行期一致:一场里各轮(含出错、被拒、打断的那一轮)已入账的部分都在账上,所以不按收尾结局挑。
     /// 没有日志条目的(开麦失败、收音失败、没听到内容)照旧跳过。
     public func lastAgentChain(maxFiles: Int = 100_000) -> ContinuationSeed? {
+        guard let (lines, chain) = mainAgentChain(maxFiles: maxFiles), let newest = chain.last else { return nil }
+        let rebuilt = Self.rebuild(chain)
+        let ended = newest.end?.timestamp ?? lines.last?.timestamp ?? now()
+        return ContinuationSeed(
+            sessionId: newest.id,
+            conversation: rebuilt.conversation,
+            endedAt: ended.timeIntervalSince1970,
+            grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
+            unreadInputs: newest.unread,
+            unjournaledEntries: rebuilt.fillers)
+    }
+
+    /// 主 Agent 的那条链(从旧到新)与最新一场的全部行:最新一场有账的 Agent 会话,沿 continuation 往前读到头。
+    func mainAgentChain(maxFiles: Int = 100_000) -> (newestLines: [JournalLine], chain: [ParsedSession])? {
         let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
             .map { String($0.dropLast(".jsonl".count)) }
@@ -33,24 +47,15 @@ extension SessionJournal {
             let second = ids[index].prefix(15)
             let group = ids[index...].prefix { $0.prefix(15) == second }
             index += group.count
-            let candidates = group.compactMap { id -> (id: String, lines: [JournalLine], parsed: ParsedSession)? in
-                guard let lines = try? Self.readLines(fileURL(for: id)), let parsed = Self.parse(lines),
-                      parsed.kind == .agent, parsed.hasItems else { return nil }
-                return (id, lines, parsed)
+            let candidates = group.compactMap { id -> (lines: [JournalLine], parsed: ParsedSession)? in
+                guard let lines = try? Self.readLines(fileURL(for: id)), let parsed = Self.parse(lines, id: id),
+                      parsed.kind == .agent, parsed.hasLedger else { return nil }
+                return (lines, parsed)
             }
-            guard let (id, lines, newest) = candidates.max(by: {
-                ($0.parsed.ledger.last?.seq ?? 0, $0.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.id)
+            guard let newest = candidates.max(by: {
+                ($0.parsed.ledger.last?.seq ?? 0, $0.parsed.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.parsed.id)
             }) else { continue }
-            let chain = agentChain(endingWith: newest, maxFiles: maxFiles)
-            let (conversation, fillers) = Self.rebuild(chain)
-            let ended = newest.end?.timestamp ?? lines.last?.timestamp ?? now()
-            return ContinuationSeed(
-                sessionId: id,
-                conversation: conversation,
-                endedAt: ended.timeIntervalSince1970,
-                grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
-                unreadInputs: newest.unread,
-                unjournaledEntries: fillers)
+            return (newest.lines, agentChain(endingWith: newest.parsed, maxFiles: maxFiles))
         }
         return nil
     }
@@ -61,7 +66,7 @@ extension SessionJournal {
         var visited = Set<String>()
         var previous = newest.continues
         while let from = previous, chain.count < maxFiles, visited.insert(from).inserted,
-              let earlier = (try? Self.readLines(fileURL(for: from))).flatMap(Self.parse) {
+              let earlier = (try? Self.readLines(fileURL(for: from))).flatMap({ Self.parse($0, id: from) }) {
             chain.append(earlier)
             previous = earlier.continues
         }
@@ -74,7 +79,7 @@ extension SessionJournal {
     /// - 旧格式(第 3 步之前,没有账序号)的条目接在第一份新格式记录之前,按「它的首个账序号 − 1」往回倒数编号——
     ///   与升级那次运行期的编号一致,旧文件被清掉一部分也不错位。倒数到小于 1(记录被改过、对不上)时,
     ///   只留能编上号的最近那些,更早的丢弃并打调试日志。整条链都是旧格式时从 1 编起。
-    static func rebuild(_ chain: [ParsedSession]) -> (Conversation, [LedgerEntry]) {
+    static func rebuild(_ chain: [ParsedSession]) -> RebuiltLedger {
         let firstNew = chain.firstIndex { !$0.ledger.isEmpty } ?? chain.endIndex
         var legacy = chain[..<firstNew].flatMap { $0.legacyItems + danglingResults($0.legacyItems) }
         let recorded = chain[firstNew...].flatMap(\.ledger)
@@ -85,20 +90,39 @@ extension SessionJournal {
         }
         let start = firstSeq - legacy.count
         var entries = legacy.enumerated().map { LedgerEntry(seq: start + $0.offset, kind: .item($0.element, .append)) }
-        for entry in recorded {
-            if let last = entries.last, entry.seq <= last.seq {
-                AgentFlow.dbg("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
-                continue
+        // 每个文件各占哪些账序号(清理按文件段判):旧格式按上面的编号从后往前分回各自的文件
+        var seqsByFile = chain.map { _ in [Int]() }
+        var legacyLeft = legacy.count
+        for index in chain[..<firstNew].indices.reversed() {
+            let count = min(legacyLeft, chain[index].legacyItems.count + danglingResults(chain[index].legacyItems).count)
+            legacyLeft -= count
+            seqsByFile[index] = Array((start + legacyLeft)..<(start + legacyLeft + count))
+        }
+        for index in chain[firstNew...].indices {
+            for entry in chain[index].ledger {
+                if let last = entries.last, entry.seq <= last.seq {
+                    AgentFlow.dbg("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
+                    continue
+                }
+                entries.append(entry)
+                seqsByFile[index].append(entry.seq)
             }
-            entries.append(entry)
         }
         var conversation = (try? Conversation(entries: entries)) ?? Conversation()
         let added = danglingResults(conversation.items).map { conversation.append($0) }.count
-        return (conversation, Array(conversation.entries.suffix(added)))
+        return RebuiltLedger(conversation: conversation, fillers: Array(conversation.entries.suffix(added)), seqsByFile: seqsByFile)
+    }
+
+    /// 拼回的账:账本身、补的「已取消」结果(已接在账尾)、链上每个文件各占哪些账序号(与链同序)。
+    struct RebuiltLedger {
+        let conversation: Conversation
+        let fillers: [LedgerEntry]
+        let seqsByFile: [[Int]]
     }
 
     /// 一场记录读出来的样子。
     struct ParsedSession {
+        var id = ""
         var kind: SessionKind?
         var continues: String?
         /// 旧格式的条目(没有账序号)
@@ -110,8 +134,9 @@ extension SessionJournal {
         var notes: [JournalEntry.InboxNote] = []
         var readInputIDs: Set<String> = []
 
-        var hasItems: Bool {
-            !legacyItems.isEmpty || ledger.contains { $0.item != nil }
+        /// 账上有东西(旧格式条目,或任何带账序号的一条——崩溃落在新段的压缩记录中间也算)
+        var hasLedger: Bool {
+            !legacyItems.isEmpty || !ledger.isEmpty
         }
 
         /// 有旁注、没有条目:还没读(崩溃或被停止作废;ADR-0024 4.4 第 9 条)
@@ -121,9 +146,10 @@ extension SessionJournal {
         }
     }
 
-    static func parse(_ lines: [JournalLine]) -> ParsedSession? {
+    static func parse(_ lines: [JournalLine], id: String = "") -> ParsedSession? {
         guard !lines.isEmpty else { return nil }
         var parsed = ParsedSession()
+        parsed.id = id
         for line in lines {
             switch line.entry {
             case .sessionStart(let start): parsed.kind = start.kind
