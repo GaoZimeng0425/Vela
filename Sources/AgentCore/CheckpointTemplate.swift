@@ -30,16 +30,26 @@ public enum CheckpointTemplate {
     }
 
     /// 八段标题是否都在(模型接口不回报截断,标题不全就当被截断处理)。
-    /// 宽容比对:每一行只留文字(去掉空白、标点、#、*、序号),与标题同样处理后整行相等就算这一段在——
-    /// 「## 1. 用户的请求与意图」「**一、用户的请求与意图:**」都认;正文里顺带提到标题的字不算。
+    /// 宽容比对:某一行去掉开头的标记(#、*、-、数字与中文序号、标点、空白)后以标题开头,且标题后(跳过收尾的 *)
+    /// 紧跟行尾或分隔符(:、:、(、(、—、空白、/)就算这一段在——「## 1. 用户的请求与意图」「**一、用户的请求与意图:**」
+    /// 「## 7. 下一步:无」「## 2. 关键概念 / Key concepts」都认;正文里顺带提到标题的字不算。
     public static func hasAllSections(_ draft: String) -> Bool {
-        let headings = Set(draft.split(whereSeparator: \.isNewline).map { headingKey(String($0)) })
-        return sections.allSatisfy { headings.contains(headingKey($0)) }
+        let lines = draft.split(whereSeparator: \.isNewline)
+        return sections.allSatisfy { title in lines.contains { isHeading($0, title) } }
     }
 
-    /// 比对用的标题键:只留字母类字符(汉字也算),再去掉开头的中文序号(一、二……)。
-    static func headingKey(_ line: String) -> String {
-        let letters = String(String.UnicodeScalarView(line.unicodeScalars.filter { CharacterSet.letters.contains($0) }))
-        return String(letters.drop { "一二三四五六七八九十".contains($0) })
+    /// 行首要去掉的标记:Markdown 标题与列表符、加粗、序号(阿拉伯数字与中文)及其后的点号顿号括号、空白。
+    static let leadingMarkers = CharacterSet(charactersIn: "#*-–—•·.、)）一二三四五六七八九十").union(.decimalDigits)
+        .union(.whitespaces)
+    /// 标题后可以紧跟的分隔符(另有行尾与空白)。
+    static let separators: Set<Character> = [":", "：", "(", "（", "—", "/"]
+
+    /// 这一行是不是 `title` 这一段的标题。
+    static func isHeading(_ line: Substring, _ title: String) -> Bool {
+        let body = line.drop { $0.unicodeScalars.allSatisfy(leadingMarkers.contains) }
+        guard body.hasPrefix(title) else { return false }
+        let rest = body.dropFirst(title.count).drop { $0 == "*" }
+        guard let next = rest.first else { return true }
+        return next.isWhitespace || separators.contains(next)
     }
 }

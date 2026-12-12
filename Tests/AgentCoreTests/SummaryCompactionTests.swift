@@ -325,6 +325,17 @@ struct SummaryCompactionTests {
         #expect(CheckpointTemplate.hasAllSections(chinese))
         let inline = "## 1. 用户的请求与意图\n正文提到关键概念、文件与代码、错误与修复、未完成的事、当前工作、下一步、关键背景"
         #expect(!CheckpointTemplate.hasAllSections(inline))
+        // 标题后紧跟正文或分隔符的写法:各自单认,也能凑齐八段
+        let accepted = ["## 7. 下一步:无", "### 4. 错误与修复 —— 无", "**用户的请求与意图**:见下", "## 2. 关键概念 / Key concepts",
+                        "- 文件与代码(无)", "5、未完成的事:无", "六、当前工作", "## 8. 关键背景"]
+        for (line, title) in zip(accepted, ["下一步", "错误与修复", "用户的请求与意图", "关键概念",
+                                            "文件与代码", "未完成的事", "当前工作", "关键背景"]) {
+            #expect(CheckpointTemplate.isHeading(Substring(line), title), "\(line)")
+        }
+        #expect(CheckpointTemplate.hasAllSections(accepted.joined(separator: "\n")))
+        // 标题只是更长的词的开头、或出现在句中:不认
+        #expect(!CheckpointTemplate.isHeading("## 下一步计划", "下一步"))
+        #expect(!CheckpointTemplate.isHeading("接下来是下一步:无", "下一步"))
     }
 
     @Test("摘要请求一直超长:对半再对半,直到半段为空判失败,不发空请求")
