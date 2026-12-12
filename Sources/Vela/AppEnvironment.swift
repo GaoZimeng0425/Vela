@@ -330,8 +330,7 @@ final class AppEnvironment: ObservableObject {
         let started = coordinator.runWhenIdle { [agent, status] in
             switch await agent.startOver() {
             case .done:
-                status.show(.speaking(text: "已重新开始:旧的归档,照常保留 30 天"))
-                status.show(.idle)
+                break  // 消息列表里已有「已重新开始」的提示,浮窗不再闪一下
             case .busy:
                 status.show(.error(busy))
             case .notSaved:

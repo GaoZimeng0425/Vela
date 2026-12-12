@@ -117,4 +117,29 @@ struct LongSessionRestartTests {
         #expect(load.segments.map(\.id) == [first, tape.id])
         #expect(journal.restoreLedger(from: load).unreadInputs.map(\.id) == ["x"])
     }
+
+    @Test("清理:最新一次运行压缩换过段、两段都满 30 天,第一段的条目已被盖住也留着,「未处理」的旁注照样在")
+    func pruneKeepsWholeLatestRun() async throws {
+        let journal = tempLedgerJournal("unread-prune")
+        let first = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
+            .inboxNote(.init(id: "x", slot: .steer, text: "用户说:「插话」")),
+            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「开场」"), .append))),
+        ])
+        let tape = SessionTape(id: "20200101-100001-bbbbbb", journal: journal, now: Date.init)
+        await tape.record(.sessionStart(.init(kind: .agent)))
+        await tape.record(.continuation(.init(from: first, ledgerItems: 0, sameRun: true)))
+        for entry in [
+            LedgerEntry(seq: 2, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
+            LedgerEntry(seq: 3, kind: .compactionSummary(CompactionSummary(covered: [1], model: "glm", draft: "稿"))),
+            LedgerEntry(seq: 4, kind: .item(.user("〔检查点〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1, summarySeq: 3))),
+            LedgerEntry(seq: 5, kind: .compactionEnd(CompactionEnd(viewFloorSeq: 3))),
+        ] { await tape.record(.ledger(entry)) }
+        for id in [first, tape.id] {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86_400)],
+                                                  ofItemAtPath: journal.fileURL(for: id).path)
+        }
+        journal.prune(keepingDays: 30)
+        #expect(FileManager.default.fileExists(atPath: journal.fileURL(for: first).path))
+        #expect(try #require(journal.restoreLedger()).unreadInputs.map(\.id) == ["x"])
+    }
 }

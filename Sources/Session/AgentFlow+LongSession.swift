@@ -47,6 +47,7 @@ extension AgentFlow {
     /// 记忆不动;放行记忆与状态块任务态一并清掉。会话记录里写一个新账的第一段(`ledger-restart`),重启拼账读到它为止。
     /// 与运行的串行由调用方保证:组装根经会话协调器把它排成一场会话(`SessionCoordinator.runWhenIdle`),
     /// 做的过程中来的话排在它之后;这里的 `isRunning` 只是兜底。
+    /// Esc / 点按热键不取消进行中的重新开始:这里不看取消,一旦开始就做完(只写一行、很快),之后才轮到别的会话。
     public func startOver() async -> StartOverOutcome {
         await awaitRestore()
         guard !isRunning else { return .busy }
