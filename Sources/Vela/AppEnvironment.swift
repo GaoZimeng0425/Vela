@@ -44,8 +44,10 @@ final class AppEnvironment: ObservableObject {
     let permissions: PermissionCenter
     /// 会话协调器:热键 → 会话(同一时刻只有一个;新按下 = 打断旧的)
     let coordinator: SessionCoordinator
-    /// 事件总线(M1 / ADR-0015):入向事实 → 去重 → 事件日志 → 订阅分发;无人认领只记录
+    /// 事件总线(ADR-0015 / ADR-0023):入向事实 → 去重 → 日志库(events.sqlite)→ 按路由表投给节点;无人接只记录
     let eventHub: EventHub
+    /// 路由表加载器:内建默认表 + ~/.vela/routes.json(存在就整份替换),监视热重载
+    let routeLoader: RouteTableLoader
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
@@ -195,10 +197,27 @@ final class AppEnvironment: ObservableObject {
         // 只在「空闲 → 忙」时占用 Esc:旧会话卡住时新按的会话排在它后面开不了,
         // 不再重报忙——否则会把看门狗刚释放的 Esc 又占给一条卡死的链
         coordinator.onActivityChanged = { SessionEscape.setActive($0) }
-        // 事件地基(M1):EventHub + 事件日志。VELA_EVENT_DEMO=1 时启动数秒后注入一个
-        // demo tick(无人认领 → 只记录不唤醒),验证 events.jsonl 管道;真实事件源(M2+ 按需)。
-        let eventLog = EventLog(url: VelaHome.url("events.jsonl"))
-        self.eventHub = EventHub(log: eventLog)
+        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。此步还没有业务节点,内建默认表为空表。
+        // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
+        let reportEventProblem = Self.reportEventProblem
+        let eventStore: EventStore
+        do {
+            eventStore = try EventStore(url: VelaHome.url("events.sqlite"))
+        } catch {
+            reportEventProblem(.error("事件日志库打不开,本次运行的事件只留在内存里:\(error)"))
+            eventStore = EventStore.inMemory()
+        }
+        let routeLoader = RouteTableLoader(defaultTable: .empty, userTableURL: VelaHome.url("routes.json"))
+        self.routeLoader = routeLoader
+        let initialRoutes = routeLoader.reload()
+        initialRoutes.problems.forEach(reportEventProblem)
+        self.eventHub = EventHub(store: eventStore, routes: initialRoutes.table, onProblem: reportEventProblem)
+        let hubForRoutes = eventHub
+        routeLoader.startWatching { load in
+            load.problems.forEach(reportEventProblem)
+            AgentFlow.dbg("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
+            Task { await hubForRoutes.install(load.table) }
+        }
         if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
             let hub = eventHub
             Task.detached {
@@ -325,6 +344,14 @@ final class AppEnvironment: ObservableObject {
         } catch {
             shortcutResult = "「\(name)」失败:\(describe(error))"
         }
+    }
+
+    /// 事件地基的问题(加载路由表、日志库写不进、节点处理出错等):记日志并用状态浮窗提示
+    /// 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
+    private nonisolated static let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { problem in
+        AgentFlow.dbg("EventCore \(problem)")
+        let text = problem.severity == .error ? problem.message : "提示:\(problem.message)"
+        Task { @MainActor in AppEnvironment.shared.status.show(.error(text)) }
     }
 
     private func describe(_ error: Error) -> String {

@@ -1,0 +1,238 @@
+import Foundation
+import Testing
+@testable import EventCore
+
+/// 路由表(ADR-0023 第 2、7、8 条):类型模式、JSON 形状、校验、加载器与热重载。
+@Suite("RouteTable")
+struct RouteTableTests {
+    // MARK: - 类型模式
+
+    @Test("类型模式:精确、通配跨段、不命中前缀本身")
+    func typePattern() {
+        #expect(TypePattern.matches("task.*", type: "task.desktop"))
+        #expect(TypePattern.matches("task.*", type: "task.desktop.notice"))
+        #expect(!TypePattern.matches("task.*", type: "task"))
+        #expect(!TypePattern.matches("task.*", type: "tasks.x"))
+        #expect(TypePattern.matches("input.typed", type: "input.typed"))
+        #expect(!TypePattern.matches("input.typed", type: "input.typed.x"))
+        #expect(TypePattern.overlaps("task.*", "task.desktop.*"))
+        #expect(TypePattern.overlaps("task.desktop", "task.*"))
+        #expect(!TypePattern.overlaps("task.*", "input.*"))
+        #expect(TypePattern.covers("task.*", "task.desktop.*"))
+        #expect(!TypePattern.covers("task.desktop.*", "task.*"))
+        #expect(!TypePattern.covers("task.desktop", "task.*"))
+        #expect(TypePattern.isValid("a.b") && TypePattern.isValid("a.*"))
+        #expect(!TypePattern.isValid("*") && !TypePattern.isValid("a.*.b") && !TypePattern.isValid("a..b") && !TypePattern.isValid("a*"))
+    }
+
+    @Test("JSON 形状:nodes / routes、consumes / produces、from / to / source;缺段按空")
+    func jsonShape() throws {
+        let json = #"""
+        {"nodes": {"keyboard": {"produces": ["input.typed"]}, "main": {"consumes": ["input.*"]}},
+         "routes": [{"from": "input.typed", "to": "main", "source": "keyboard"}]}
+        """#
+        let table = try JSONDecoder().decode(RouteTable.self, from: Data(json.utf8))
+        #expect(table.nodes["keyboard"] == NodeDeclaration(produces: ["input.typed"]))
+        #expect(table.nodes["main"]?.consumes == ["input.*"])
+        #expect(table.routes == [Route(from: "input.typed", to: "main", source: "keyboard")])
+        #expect(try JSONDecoder().decode(RouteTable.self, from: Data("{}".utf8)) == .empty)
+        #expect(table.targets(forType: "input.typed", source: "keyboard") == ["main"])
+        #expect(table.targets(forType: "input.typed", source: "voice").isEmpty)
+    }
+
+    // MARK: - 校验
+
+    /// 一份合法的小表:打字 → 主 Agent → 干活 → 结果回主 Agent(本身成环)
+    private var sample: RouteTable {
+        RouteTable(nodes: [
+            "keyboard": NodeDeclaration(produces: ["input.typed"]),
+            "main": NodeDeclaration(consumes: ["input.*", "task.completed"], produces: ["task.desktop"]),
+            "desktop": NodeDeclaration(consumes: ["task.desktop"], produces: ["task.completed"]),
+        ], routes: [
+            Route(from: "input.typed", to: "main"),
+            Route(from: "task.desktop", to: "desktop"),
+            Route(from: "task.completed", to: "main"),
+        ])
+    }
+
+    private func errors(_ table: RouteTable, rules: [RouteRule] = []) -> [String] {
+        RouteValidator.validate(table, rules: rules).filter { $0.severity == .error }.map(\.message)
+    }
+
+    @Test("合法表没有错误")
+    func validTable() {
+        #expect(errors(sample).isEmpty)
+    }
+
+    @Test("校验:from 没有节点产出 = 错误")
+    func fromNeedsProducer() {
+        var table = sample
+        table.routes.append(Route(from: "webhook.github", to: "main"))
+        table.nodes["main"]?.consumes.append("webhook.*")
+        #expect(errors(table).contains { $0.contains("没有任何节点的 produces 产出「webhook.github」") })
+    }
+
+    @Test("校验:to 节点未声明 = 错误;to 的 consumes 不覆盖 from = 错误")
+    func toMustExistAndConsume() {
+        var table = sample
+        table.routes.append(Route(from: "task.desktop", to: "desktip"))
+        table.routes.append(Route(from: "input.typed", to: "desktop"))
+        let found = errors(table)
+        #expect(found.contains { $0.contains("desktip 没有在 nodes 里声明") })
+        #expect(found.contains { $0.contains("desktop 的 consumes 没有声明吃「input.typed」") })
+    }
+
+    @Test("校验:通配 from 只能投给吃得下整个通配的节点")
+    func wildcardCoverage() {
+        var table = sample
+        table.routes.append(Route(from: "input.*", to: "desktop"))
+        #expect(errors(table).contains { $0.contains("desktop 的 consumes") })
+    }
+
+    @Test("校验:只有 voice、keyboard 可以产出 input.*(含通配交集)")
+    func onlyEntryNodesProduceInput() {
+        var table = sample
+        table.nodes["voice"] = NodeDeclaration(produces: ["input.utterance"])
+        #expect(errors(table).isEmpty)
+        table.nodes["main"]?.produces.append("input.typed")
+        table.nodes["rogue"] = NodeDeclaration(produces: ["input.*"])
+        let found = errors(table)
+        #expect(found.contains { $0.contains("节点 main") && $0.contains("input.*") })
+        #expect(found.contains { $0.contains("节点 rogue") })
+    }
+
+    @Test("校验:类型写法不对 = 错误")
+    func invalidPattern() {
+        var table = sample
+        table.nodes["main"]?.consumes.append("*")
+        #expect(errors(table).contains { $0.contains("写法不对的类型「*」") })
+    }
+
+    @Test("成环只警告:具体到哪几个节点、经哪几类事件")
+    func cycleWarning() {
+        let warnings = RouteValidator.validate(sample).filter { $0.severity == .warning }
+        #expect(warnings.count == 1)
+        let text = warnings.first?.message ?? ""
+        #expect(text.contains("desktop、main"))
+        #expect(text.contains("task.completed") && text.contains("task.desktop"))
+        #expect(text.contains("desktop → main") && text.contains("main → desktop"))
+        #expect(!text.contains("keyboard"))
+    }
+
+    @Test("自环也提示")
+    func selfLoopWarning() {
+        let table = RouteTable(nodes: ["relay": NodeDeclaration(consumes: ["chain.*"], produces: ["chain.step"])],
+                               routes: [Route(from: "chain.step", to: "relay")])
+        let warnings = RouteValidator.validate(table).filter { $0.severity == .warning }
+        #expect(warnings.count == 1)
+        #expect(warnings.first?.message.contains("relay → relay") == true)
+    }
+
+    @Test("app 交来的规则一并执行,结果并入")
+    func appRules() {
+        let rule: RouteRule = { table in
+            table.routes.contains { $0.from == "task.completed" && $0.to == "main" }
+                ? [] : [.error("结果要回主 Agent")]
+        }
+        #expect(errors(sample, rules: [rule]).isEmpty)
+        var table = sample
+        table.routes.removeAll { $0.from == "task.completed" }
+        table.nodes["desktop"]?.produces = []
+        #expect(errors(table, rules: [rule]) == ["结果要回主 Agent"])
+    }
+
+    // MARK: - 加载器
+
+    private func write(_ table: RouteTable, to url: URL) throws {
+        try JSONEncoder().encode(table).write(to: url, options: .atomic)
+    }
+
+    @Test("用户表不存在 → 默认表;存在且合法 → 整份替换")
+    func loaderDefaultAndUser() throws {
+        let url = tempURL("json")
+        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        let initial = loader.reload()
+        #expect(initial.origin == .builtin && initial.table == sample)
+        let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        try write(user, to: url)
+        let replaced = loader.reload()
+        #expect(replaced.origin == .user && replaced.table == user && loader.current == user)
+    }
+
+    @Test("用户表坏(读不出 / 校验不过)→ 默认表 + 问题说明")
+    func loaderBadUserTableFallsBack() throws {
+        let url = tempURL("json")
+        try Data("{ not json".utf8).write(to: url)
+        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        let broken = loader.reload()
+        #expect(broken.origin == .previous && broken.table == sample)
+        #expect(broken.problems.contains { $0.severity == .error && $0.message.contains("读不出") })
+
+        var invalid = sample
+        invalid.routes.append(Route(from: "task.desktop", to: "desktip"))
+        try write(invalid, to: url)
+        let rejected = loader.reload()
+        #expect(rejected.table == sample)
+        #expect(rejected.problems.contains { $0.message.contains("desktip") })
+        #expect(rejected.problems.contains { $0.message.contains("继续用上一份有效的路由表") })
+    }
+
+    @Test("热重载失败保留上一份有效的表(不是退回默认表);删掉用户表回到默认表")
+    func reloadKeepsLastValid() throws {
+        let url = tempURL("json")
+        var good = sample
+        good.nodes["voice"] = NodeDeclaration(produces: ["input.utterance"])
+        try write(good, to: url)
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        #expect(loader.reload().table == good)
+        try Data("[]".utf8).write(to: url)
+        let failed = loader.reload()
+        #expect(failed.origin == .previous && failed.table == good && loader.current == good)
+        try FileManager.default.removeItem(at: url)
+        #expect(loader.reload().table == .empty)
+    }
+
+    @Test("app 规则不过:用户表被拒,用默认表")
+    func loaderAppliesRules() throws {
+        let url = tempURL("json")
+        try write(RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: []), to: url)
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url,
+                                      rules: [{ $0.nodes["main"] == nil ? [.error("缺主 Agent")] : [] }])
+        let load = loader.reload()
+        #expect(load.origin == .previous && load.table == .empty)
+        #expect(load.problems.contains { $0.message == "缺主 Agent" })
+    }
+
+    @Test("目录监视:用户表被新建、替换都会触发重载;无关文件不触发")
+    func watcherTriggersReload() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("routes.json")
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        loader.reload()
+        let seen = LoadSink()
+        loader.startWatching { seen.append($0) }
+        defer { loader.stopWatching() }
+
+        try Data("x".utf8).write(to: dir.appendingPathComponent("other.txt"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(seen.all.isEmpty)
+
+        let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        try write(user, to: url)  // 新建
+        #expect(await eventually { seen.all.last?.table == user })
+
+        let second = RouteTable(nodes: user.nodes.merging(["voice": NodeDeclaration(produces: ["input.utterance"])]) { a, _ in a },
+                                routes: [])
+        try write(second, to: url)  // 原子替换
+        #expect(await eventually { seen.all.last?.table == second })
+        #expect(loader.current == second)
+    }
+}
+
+private final class LoadSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [RouteTableLoad] = []
+    func append(_ load: RouteTableLoad) { lock.withLock { items.append(load) } }
+    var all: [RouteTableLoad] { lock.withLock { items } }
+}

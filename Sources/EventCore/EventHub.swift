@@ -1,96 +1,71 @@
 import Foundation
 
-/// 事件中心(ADR-0015):进程内枢纽——去重 → 盖章 → 记日志 → 按订阅分发。
-/// 统一入口 SourceEvent,统一出口 SubscriberEvent;不解释事件语义。
-/// 无人认领 = 只记录不唤醒(准入标准见 ADR-0015.4b)。
+/// 事件中心(ADR-0015 / ADR-0023 第 4 条):去重 → 盖章 → 一次事务落日志库(事件 + 投递)→ 叫醒目标节点。
+/// 不解释事件语义,不认识任何节点是什么;无人接的事件只记录、不唤醒。
+/// 投递不丢:节点没取走的记录一直在日志库里等(ADR-0023 第 10 节)。
 public actor EventHub {
-    /// 事件链深度上限:超过只记录不派发,防 agent 处理事件时再发事件、自己唤醒自己无限循环
-    public static let maxHops = 8
+    /// 问题回调:错误(没能落盘等)与警告(声明外产出、节点处理出错等)都经它交给组装根
+    public typealias ProblemHandler = @Sendable (EventCoreProblem) -> Void
 
-    private struct Subscriber {
-        let token: UUID
-        let agentID: String
-        let matches: @Sendable (SubscriberEvent) -> Bool
-        let continuation: AsyncStream<SubscriberEvent>.Continuation
+    /// 每个节点一次读出的投递条数上限(取完再读下一批)
+    static let batchSize = 64
+
+    private struct NodeLink {
+        let wake: AsyncStream<Void>.Continuation
+        let task: Task<Void, Never>
     }
 
-    private struct Key: Hashable {
-        let source: String
-        let id: String
+    public let store: EventStore
+    public private(set) var routes: RouteTable
+    private let onProblem: ProblemHandler
+    private var links: [String: NodeLink] = [:]
+
+    public init(store: EventStore, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in }) {
+        self.store = store
+        self.routes = routes
+        self.onProblem = onProblem
     }
 
-    private let log: EventLog
-    private var subscribers: [Subscriber] = []
-    /// 已收过的 (来源, id):启动时从日志恢复,重启后照样幂等
-    private var seen: Set<Key>
-    private var lastSeq: Int
-
-    public init(log: EventLog) {
-        self.log = log
-        let lines = log.readAll()
-        seen = Set(lines.map { Key(source: $0.event.source, id: $0.event.id) })
-        lastSeq = lines.map(\.event.seq).max() ?? 0
+    /// 换路由表(热重载后由组装根调);只影响之后收到的事件
+    public func install(_ table: RouteTable) {
+        routes = table
     }
 
-    /// 订阅:匹配的事件经 AsyncStream 送达;同 agentID 重复订阅替换旧流(旧流 finish)。
-    public func subscribe(
-        _ agentID: String,
-        matching: @escaping @Sendable (SubscriberEvent) -> Bool
-    ) -> AsyncStream<SubscriberEvent> {
-        if let old = subscribers.firstIndex(where: { $0.agentID == agentID }) {
-            subscribers.remove(at: old).continuation.finish()
-        }
-        var continuation: AsyncStream<SubscriberEvent>.Continuation?
-        let stream = AsyncStream(bufferingPolicy: .bufferingNewest(64)) { continuation = $0 }
-        // onTermination:消费侧丢弃订阅时从注册表移除,不留死 continuation。
-        // 按 token 移除而非 agentID:替换旧流时旧流的回调晚到,不能误删新订阅
-        let token = UUID()
-        continuation?.onTermination = { [weak self] _ in
-            Task { await self?.remove(token: token) }
-        }
-        subscribers.append(Subscriber(token: token, agentID: agentID, matches: matching, continuation: continuation!))
-        return stream
-    }
+    // MARK: - 入口
 
-    public func unsubscribe(_ agentID: String) {
-        if let index = subscribers.firstIndex(where: { $0.agentID == agentID }) {
-            subscribers.remove(at: index).continuation.finish()
-        }
-    }
-
-    private func remove(token: UUID) {
-        if let index = subscribers.firstIndex(where: { $0.token == token }) {
-            subscribers.remove(at: index).continuation.finish()
-        }
-    }
-
-    /// 统一入口。source 由调用方声明(attach 自动绑定源 id);
-    /// causedBy = 处理哪条事件时发出的,用于计算事件链深度。
-    /// 返回盖过章的事件;同 (来源, id) 已收过、或没能落盘则返回 nil(没落盘的不派发,来源可重发)。
+    /// 外部入口:只给事件源与组装根用(节点只有产出句柄)。
+    /// 返回盖过章的事件;重复、被拒或没能落盘返回 nil(没落盘的不派发、不占序号,来源可重发)。
     @discardableResult
-    public func receive(
-        _ event: SourceEvent,
-        from source: String,
-        causedBy parent: SubscriberEvent? = nil
-    ) -> SubscriberEvent? {
-        let key = Key(source: source, id: event.id)
-        guard seen.insert(key).inserted else { return nil }  // 去重:来源重发直接丢弃
-
-        // 深度只增不减:负数的 parent.hops 按 0 算,防伪造的父事件绕过上限
-        let hops = parent.map { max(0, $0.hops) + 1 } ?? 0
-        let stamped = SubscriberEvent(
-            event, source: source, seq: lastSeq + 1,
-            recordedAt: Date().timeIntervalSince1970, hops: hops
-        )
-        let matched = hops > Self.maxHops ? [] : subscribers.filter { $0.matches(stamped) }
-        guard log.append(EventLogLine(event: stamped, routedTo: matched.map(\.agentID))) else {
-            seen.remove(key)  // 没落盘:不占序号、不算收过、不派发
+    public func receive(_ event: SourceEvent, from source: String) -> SubscriberEvent? {
+        if routes.declares(node: source, produces: event.type) == false {
+            report(.warning("入口 \(source) 交来的「\(event.type)」不在它声明的 produces 里,已拒收(id \(event.id))"))
             return nil
         }
-        lastSeq += 1
-        for subscriber in matched {
-            subscriber.continuation.yield(stamped)
+        return record(event, source: source, hops: 0, rootSeq: nil)
+    }
+
+    /// 产出句柄交回的事件:深度 +1、根序号继承、来源 = 节点;类型须在节点声明的 produces 之内
+    func emit(_ event: SourceEvent, from node: String, parent: SubscriberEvent) -> SubscriberEvent? {
+        guard routes.declares(node: node, produces: event.type) == true else {
+            let reason = routes.nodes[node] == nil ? "节点 \(node) 没有在路由表里声明" : "不在节点 \(node) 声明的 produces 里"
+            report(.warning("节点 \(node) 产出的「\(event.type)」没有收下:\(reason)(id \(event.id),触发事件 #\(parent.seq))"))
+            return nil
         }
+        return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq)
+    }
+
+    private func record(_ event: SourceEvent, source: String, hops: Int, rootSeq: Int?) -> SubscriberEvent? {
+        let targets = routes.targets(forType: event.type, source: source)
+        let stamped: SubscriberEvent?
+        do {
+            stamped = try store.append(event, source: source, hops: hops, rootSeq: rootSeq,
+                                       recordedAt: Date().timeIntervalSince1970, targets: targets)
+        } catch {
+            report(.error("事件没能写进日志库,没有投递(来源 \(source),类型 \(event.type),id \(event.id)):\(error)"))
+            return nil
+        }
+        guard let stamped else { return nil }  // 重复:来源重发直接丢弃
+        for node in targets { links[node]?.wake.yield() }
         return stamped
     }
 
@@ -100,5 +75,101 @@ public actor EventHub {
         await source.start(emitting: { [weak self] event in
             await self?.receive(event, from: sourceID)
         })
+    }
+
+    // MARK: - 节点
+
+    /// 接上一个节点:起它自己的取件循环,串行处理它的投递。同 id 再接替换旧的。
+    public func connect(_ node: any EventNode, start: DeliveryStart = .resume) {
+        disconnect(node.id)
+        let (stream, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let runner = NodeRunner(node: node, store: store, hub: self, onProblem: onProblem)
+        let task = Task.detached { await runner.run(start: start, wakes: stream) }
+        links[node.id] = NodeLink(wake: wake, task: task)
+        wake.yield()  // 接上就先取一次:上次没取走的在等它
+    }
+
+    /// 断开:停取件循环;正在处理的那条若因此被取消,保持「待取」
+    public func disconnect(_ nodeID: String) {
+        guard let link = links.removeValue(forKey: nodeID) else { return }
+        link.wake.finish()
+        link.task.cancel()
+    }
+
+    /// 已接上的节点 id(观测与测试用)
+    public var connectedNodes: [String] { links.keys.sorted() }
+
+    private func report(_ problem: EventCoreProblem) {
+        onProblem(problem)
+    }
+}
+
+/// 一个节点的取件循环。叫醒只是信号:每次醒来把自己全部「待取」取完,信号丢了也不丢事件。
+struct NodeRunner: Sendable {
+    let node: any EventNode
+    let store: EventStore
+    let hub: EventHub
+    let onProblem: EventHub.ProblemHandler
+
+    func run(start: DeliveryStart, wakes: AsyncStream<Void>) async {
+        if case .replay(let from) = start {
+            await pass(fromSeq: from, onlyPending: false)
+        }
+        for await _ in wakes {
+            guard !Task.isCancelled else { return }
+            await pass(fromSeq: 0, onlyPending: true)
+        }
+    }
+
+    /// 从 fromSeq 起按序逐批交给节点。只取待取时,每批处理完的都已不再待取,下一批从头查即可;
+    /// 重放时游标往后推。
+    private func pass(fromSeq: Int, onlyPending: Bool) async {
+        var next = fromSeq
+        while !Task.isCancelled {
+            let batch: [(delivery: Delivery, event: Result<SubscriberEvent, UnreadableEventError>)]
+            do {
+                batch = try store.deliveryBatch(for: node.id, fromSeq: next, onlyPending: onlyPending,
+                                                limit: EventHub.batchSize)
+            } catch {
+                onProblem(.error("节点 \(node.id) 读投递记录失败,等下次叫醒再取:\(error)"))
+                return
+            }
+            guard let last = batch.last else { return }
+            for item in batch {
+                guard await deliver(item.delivery, item.event) else { return }
+            }
+            next = last.delivery.seq + 1
+        }
+    }
+
+    /// 交一条;返回 false = 该停下(被取消或日志库写不进)
+    private func deliver(_ delivery: Delivery, _ event: Result<SubscriberEvent, UnreadableEventError>) async -> Bool {
+        let outcome: Result<Void, Error>
+        switch event {
+        case .failure(let unreadable):
+            onProblem(.error("节点 \(node.id) 的第 \(delivery.seq) 条投递读不出,已跳过:\(unreadable.reason)"))
+            outcome = .failure(unreadable)
+        case .success(let event):
+            do {
+                try await node.handle(event, emit: EmitHandle(nodeID: node.id, event: event, hub: hub))
+                outcome = .success(())
+            } catch {
+                if Task.isCancelled { return false }  // 断开时被取消:不记,仍是待取
+                onProblem(.warning("节点 \(node.id) 处理第 \(delivery.seq) 条(\(event.type))出错,已跳过:\(error)"))
+                outcome = .failure(error)
+            }
+        }
+        do {
+            switch outcome {
+            case .success: try store.markTaken(node: node.id, seq: delivery.seq)
+            case .failure(let error):
+                let reason = (error as? UnreadableEventError)?.reason ?? "\(error)"
+                try store.markFailed(node: node.id, seq: delivery.seq, reason: reason)
+            }
+            return true
+        } catch {
+            onProblem(.error("节点 \(node.id) 第 \(delivery.seq) 条的投递状态没能写进日志库,等下次叫醒再取:\(error)"))
+            return false
+        }
     }
 }
