@@ -1,0 +1,55 @@
+import Foundation
+
+/// 任务事件正文的字段(ADR-0024 4.5 第 4 条说「字段名实施时定」,这里定)。
+/// 看板只读自己用得到的字段;写事件的一方(主 Agent、干活 Agent、组装根)照这些名字写。
+/// 必填的缺了就算读不出——套不上,记错跳过(4.6 第 9 条)。
+enum TaskEventBody {
+    /// task.<kind>:{"instruction": 任务说明}
+    struct Dispatch: Decodable {
+        let instruction: String
+    }
+
+    /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "note": 一句话结果}
+    struct Progress: Decodable {
+        let phase: ProgressPhase
+        let tool: String?
+        let note: String?
+    }
+
+    enum ProgressPhase: String, Decodable {
+        /// 开工:已派 → 进行中
+        case start
+        /// 进入等放行:进行中 → 等放行
+        case approvalPending
+        /// 离开等放行(放行了,或被拒、超时后接着收尾):等放行 → 进行中
+        case approvalSettled
+        /// 走了一步:卡上添一行,不换列
+        case step
+    }
+
+    /// task.completed:{"conclusion", "journalID", "noticesRead", "noticesUnread"}
+    struct Completed: Decodable {
+        let conclusion: String?
+        let journalID: String?
+        let noticesRead: Int?
+        let noticesUnread: Int?
+    }
+
+    /// task.failed:{"reason": 见 TaskFailureReason, "detail", "journalID", "noticesRead", "noticesUnread"}
+    struct Failed: Decodable {
+        let reason: String
+        let detail: String?
+        let journalID: String?
+        let noticesRead: Int?
+        let noticesUnread: Int?
+    }
+
+    /// task.<kind>.notice:{"text": 要带的话};stop、undelivered 不读正文
+    struct Notice: Decodable {
+        let text: String?
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        try JSONDecoder().decode(type, from: data)
+    }
+}

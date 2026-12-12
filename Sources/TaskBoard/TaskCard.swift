@@ -1,0 +1,136 @@
+import Foundation
+
+/// 看板的列(ADR-0024 4.6 第 2 条):已派 → 进行中 ⇄ 等放行 → 完成 / 失败 / 已停止
+public enum TaskColumn: String, Sendable, Equatable, Codable, CaseIterable {
+    /// 已派:派出去了还没人开工(含排在后面等的)
+    case dispatched
+    /// 进行中
+    case running
+    /// 等放行
+    case awaitingApproval
+    /// 完成
+    case completed
+    /// 失败
+    case failed
+    /// 已停止
+    case stopped
+
+    /// 完成、失败、已停止三列:任务已结束,卡不再走列
+    public var isFinished: Bool {
+        switch self {
+        case .completed, .failed, .stopped: true
+        case .dispatched, .running, .awaitingApproval: false
+        }
+    }
+}
+
+/// 失败的原因(task.failed 的 reason)。认不得的原文照存在 other 里,卡照样进「失败」。
+public enum TaskFailureReason: Sendable, Equatable {
+    /// 步数用尽
+    case stepsExhausted
+    /// 放行被拒(含超时)
+    case approvalDenied
+    /// 出错
+    case error
+    /// 已停止:卡进「已停止」而不是「失败」
+    case stopped
+    /// 进程重启:组装根补发(4.6 第 6 条)
+    case processRestart
+    case other(String)
+
+    /// 正文里的写法
+    public init(rawValue: String) {
+        switch rawValue {
+        case "stepsExhausted": self = .stepsExhausted
+        case "approvalDenied": self = .approvalDenied
+        case "error": self = .error
+        case "stopped": self = .stopped
+        case "processRestart": self = .processRestart
+        default: self = .other(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .stepsExhausted: "stepsExhausted"
+        case .approvalDenied: "approvalDenied"
+        case .error: "error"
+        case .stopped: "stopped"
+        case .processRestart: "processRestart"
+        case .other(let raw): raw
+        }
+    }
+}
+
+/// 卡上的一个步骤:工具名 + 一句话结果;全文以干活 Agent 的会话记录为准(4.6 第 8 条)
+public struct TaskStep: Sendable, Equatable {
+    public let seq: Int
+    public let tool: String
+    public let note: String
+    public let at: TimeInterval
+}
+
+/// 一笔经手做了什么
+public enum TaskHandlingAction: Sendable, Equatable {
+    /// 推到哪一列(建卡也算:推进「已派」)
+    case moved(to: TaskColumn)
+    /// 走了一步(不换列;明细在 steps)
+    case stepped
+    /// 捎话(不换列)
+    case notice
+    /// 停止请求(不换列;卡由干活 Agent 随后的结果推进「已停止」)
+    case stop
+    /// 捎话或停止没送到(不换列)
+    case undelivered
+}
+
+/// 一笔经手:谁(事件来源)、何时(hub 收到的时刻)、做了什么;seq 对回事件日志里的那条事件
+public struct TaskHandling: Sendable, Equatable {
+    public let seq: Int
+    public let actor: String
+    public let at: TimeInterval
+    public let action: TaskHandlingAction
+}
+
+/// 一张任务卡(ADR-0024 4.6 第 3 条):状态全由事件算出,不另存。
+public struct TaskCard: Sendable, Equatable {
+    /// 任务卡上「任务说明」读不出时写的字(4.6 第 9 条)
+    public static let unreadableInstruction = "读不出"
+
+    public let taskID: String
+    /// 任务类型;结果事件先到、没有任务事件时为 nil(读不出)
+    public internal(set) var kind: String?
+    /// 任务说明;没有任务事件时为「读不出」
+    public internal(set) var instruction: String
+    public internal(set) var column: TaskColumn
+    /// 谁在做:最近一次推这张卡的干活 Agent(进度或结果的来源);还没人开工为 nil
+    public internal(set) var worker: String?
+    /// 派出的时刻(任务事件的收到时刻);没有任务事件时为 nil
+    public internal(set) var dispatchedAt: TimeInterval?
+    /// 开工的时刻
+    public internal(set) var startedAt: TimeInterval?
+    /// 结束的时刻(结果事件的收到时刻)
+    public internal(set) var endedAt: TimeInterval?
+    public internal(set) var steps: [TaskStep] = []
+    /// 结论(完成时)
+    public internal(set) var conclusion: String?
+    /// 失败或停止的原因
+    public internal(set) var failureReason: TaskFailureReason?
+    /// 失败的补充说明
+    public internal(set) var failureDetail: String?
+    /// 干活 Agent 的会话记录 id:展开历史任务时按它读全文
+    public internal(set) var journalID: String?
+    /// 捎话:读到几条、没读几条(结果事件里报的)
+    public internal(set) var noticesRead: Int?
+    public internal(set) var noticesUnread: Int?
+    /// 经手记录,按 seq 升序
+    public internal(set) var handlings: [TaskHandling] = []
+
+    init(taskID: String, kind: String?, instruction: String, column: TaskColumn, dispatchedAt: TimeInterval?) {
+        self.taskID = taskID
+        self.kind = kind
+        self.instruction = instruction
+        self.column = column
+        self.dispatchedAt = dispatchedAt
+    }
+}
