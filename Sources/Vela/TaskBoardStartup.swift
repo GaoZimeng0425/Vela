@@ -14,47 +14,41 @@ enum TaskBoardStartup {
         let reissued: [String]
         /// 重放时套不上、被跳过的事件(看板是新建的,这些都出自这一遍重放)
         let rejections: [TaskBoardRejection]
-        /// 重放等到的那一条序号(接上时看板最后一条读得出的投递;没有投递为 0)
-        let replayedThrough: Int
+        /// 重放那一遍走完了;false = 中途停下(读投递记录失败、投递状态写不进)或没接上,看板可能缺卡
+        let replayCompleted: Bool
+        /// 本次打开日志库时的启动界线(上次进程留下的最大序号)
+        let logBoundary: Int
     }
 
-    /// 按顺序:先补发上次没跑完的任务的失败事件,再把看板接上从 0 重放,等它处理到接上时的最后一条。
+    /// 按顺序:先补发上次没跑完的任务的失败事件,再把看板接上从 0 重放,等 EventCore 回报重放那一遍结束。
     /// 补发要在看板接上之前写进日志库——投递记录写库时就按路由生成,重放的那一遍才包含它们,
-    /// 卡停在「失败」,之前走过的步骤都还在。
+    /// 卡停在「失败」,之前走过的步骤都还在。重放中途停下时报一条错误,Outcome 标未完成。
     @discardableResult
     static func run(hub: EventHub, board: TaskBoard, onProblem: @escaping EventHub.ProblemHandler) async -> Outcome {
-        guard let store = await hub.store else {
-            await hub.connect(TaskBoardNode(board: board, progress: TaskBoardNodeProgress()), start: .replay(from: 0))
-            return Outcome(reissued: [], rejections: [], replayedThrough: 0)  // 接不上,hub 已报错
-        }
+        let store = await hub.store
         var reissued: [String] = []
-        do {
-            for taskID in try UnfinishedTasks.find(in: store, onProblem: onProblem)
-            where await hub.receive(restartFailure(taskID), from: BuiltinRoutes.appSource) != nil {
-                reissued.append(taskID)
+        if let store {
+            do {
+                for taskID in try UnfinishedTasks.find(in: store, onProblem: onProblem)
+                where await hub.receive(restartFailure(taskID), from: BuiltinRoutes.appSource) != nil {
+                    reissued.append(taskID)
+                }
+            } catch {
+                onProblem(.error("启动时查没跑完的任务失败,这次不补发失败事件:\(error)", area: .storage))
             }
-        } catch {
-            onProblem(.error("启动时查没跑完的任务失败,这次不补发失败事件:\(error)", area: .storage))
         }
-        let target = lastReadableDelivery(store, onProblem: onProblem)
-        let progress = TaskBoardNodeProgress()
-        await hub.connect(TaskBoardNode(board: board, progress: progress), start: .replay(from: 0))
-        await progress.waitUntilHandled(through: target)
-        return Outcome(reissued: reissued, rejections: board.rejections, replayedThrough: target)
-    }
-
-    /// 接上时看板最后一条读得出的投递的序号。读不出的事件取件循环不交给节点(hub 自己报错跳过),
-    /// 拿它当终点会一直等不到,所以从后往前找第一条读得出的。
-    private static func lastReadableDelivery(_ store: EventStore, onProblem: EventHub.ProblemHandler) -> Int {
-        do {
-            for delivery in try store.deliveries(for: TaskBoardNode.nodeID).reversed()
-            where try !store.events(in: delivery.seq...delivery.seq).events.isEmpty {
-                return delivery.seq
+        let ending = await withCheckedContinuation { (continuation: CheckedContinuation<ReplayEnding, Never>) in
+            Task {
+                // EventCore 保证 .replay 的回报恰好一次(走完、中途停下、没接上都算)
+                await hub.connect(TaskBoardNode(board: board), start: .replay(from: 0),
+                                  onReplayEnded: { continuation.resume(returning: $0) })
             }
-        } catch {
-            onProblem(.error("启动时读看板的投递记录失败,不等看板重放完成:\(error)", area: .storage))
         }
-        return 0
+        if ending == .interrupted, store != nil {
+            onProblem(.error("任务看板启动时没能重放完事件日志,看板上的任务可能不全;之后的事件照常接着收", area: .storage))
+        }
+        return Outcome(reissued: reissued, rejections: board.rejections, replayCompleted: ending == .finished,
+                       logBoundary: store?.startupBoundary ?? 0)
     }
 
     /// 一件没跑完的任务的补发失败事件。id 按任务号定:万一同一个任务号再补一次,hub 按 (来源, id) 去重
@@ -66,11 +60,11 @@ enum TaskBoardStartup {
 
     /// 重放时被跳过的事件怎么提示:每条在重放时已由 hub 记了警告日志;这里只把「上次提示过的序号」之后新出现的
     /// 汇总成一条错误,启动后弹一次——历史上的坏事件不会每次启动都弹。
-    /// notifiedThrough 大于这次重放到的序号,说明日志库换过(序号从头算),按没提示过处理。
-    /// 返回要弹的问题(没有新的为 nil)与新的「已提示到」序号。
-    static func rejectionSummary(_ rejections: [TaskBoardRejection], notifiedThrough: Int, replayedThrough: Int)
+    /// notifiedThrough 是上次进程记下的,应不大于本次的启动界线;大于说明日志库换过(序号从头算),按没提示过处理。
+    /// 返回要弹的问题(没有新的为 nil)与新的「已提示到」序号。只在重放走完时调用并保存,没走完的下次再算。
+    static func rejectionSummary(_ rejections: [TaskBoardRejection], notifiedThrough: Int, logBoundary: Int)
         -> (problem: EventCoreProblem?, notifiedThrough: Int) {
-        let floor = notifiedThrough > replayedThrough ? 0 : notifiedThrough
+        let floor = notifiedThrough > logBoundary ? 0 : notifiedThrough
         let fresh = rejections.filter { $0.seq > floor }.sorted { $0.seq < $1.seq }
         guard let last = fresh.last else { return (nil, floor) }
         let seqs = fresh.prefix(5).map { String($0.seq) }.joined(separator: "、") + (fresh.count > 5 ? "…" : "")

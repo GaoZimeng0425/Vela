@@ -10,43 +10,10 @@ struct TaskBoardNode: EventNode {
     static let nodeID = "board"
 
     let board: TaskBoard
-    /// 处理到第几条:启动时等「重放完成」用
-    let progress: TaskBoardNodeProgress
     var id: String { Self.nodeID }
 
     func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws {
-        defer { progress.markHandled(seq: event.seq) }  // 套不上也算处理过
         try board.apply(TaskBoardEvent(event))
-    }
-}
-
-/// 看板节点处理到的最大序号,以及「等它处理到某一条」。
-/// 取件循环按序号升序交付,所以处理到 N 就说明 N 之前该交的都交过了。
-final class TaskBoardNodeProgress: @unchecked Sendable {
-    private let lock = NSLock()
-    private var highest = 0
-    private var waiters: [(seq: Int, continuation: CheckedContinuation<Void, Never>)] = []
-
-    func markHandled(seq: Int) {
-        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            highest = max(highest, seq)
-            let (done, rest) = (waiters.filter { $0.seq <= highest }, waiters.filter { $0.seq > highest })
-            waiters = rest
-            return done.map(\.continuation)
-        }
-        ready.forEach { $0.resume() }
-    }
-
-    /// 等看板处理到 seq(含);已经处理过就立即返回
-    func waitUntilHandled(through seq: Int) async {
-        await withCheckedContinuation { continuation in
-            let done = lock.withLock { () -> Bool in
-                guard highest < seq else { return true }
-                waiters.append((seq, continuation))
-                return false
-            }
-            if done { continuation.resume() }
-        }
     }
 }
 

@@ -225,14 +225,16 @@ final class AppEnvironment: ObservableObject {
         }
         let hubForRoutes = eventHub
         // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
-        let taskBoard = TaskBoard()
+        let taskBoard = TaskBoard(appSource: BuiltinRoutes.appSource)
         self.taskBoard = taskBoard
         self.taskBoardStartup = Task.detached { [eventHub] in
             let outcome = await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)
+            // 重放没走完:跳过的事件不全,不汇总也不记「已提示到」,下次启动重放完再算(没走完本身已报错)
+            guard outcome.replayCompleted else { return outcome }
             let defaults = UserDefaults.standard
             let summary = TaskBoardStartup.rejectionSummary(
                 outcome.rejections, notifiedThrough: defaults.integer(forKey: AppEnvironment.notifiedRejectionKey),
-                replayedThrough: outcome.replayedThrough)
+                logBoundary: outcome.logBoundary)
             if let problem = summary.problem { notice.announce(problem) }
             defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
             return outcome

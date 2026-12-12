@@ -81,6 +81,6 @@ let package = Package(
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard"]),
         // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放)
-        .testTarget(name: "VelaTests", dependencies: ["Vela", "EventCore", "TaskBoard"]),
+        .testTarget(name: "VelaTests", dependencies: ["Vela", "EventCore", "TaskBoard", .product(name: "GRDB", package: "GRDB.swift")]),
     ]
 )
