@@ -120,6 +120,9 @@ public enum EventInputLabel {
 }
 
 extension ChatFeed.Source {
+    /// 人说的(语音、打字):主 Agent 运行中来的进插队格、上屏标「待处理」;其余是事件,进排队格、出来源标签
+    public var isPerson: Bool { self == .voice || self == .text }
+
     /// 来源标签上的名字
     public var labelName: String {
         switch self {

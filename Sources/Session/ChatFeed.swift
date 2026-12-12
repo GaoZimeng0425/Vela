@@ -68,8 +68,9 @@ public final class ChatFeed: ObservableObject {
     // MARK: - 一轮
 
     /// 开一轮:用户这句上屏。主 Agent 是一本长期会话,不再插「新对话」分隔(ADR-0024 第 7 节修订 ADR-0021)。
+    /// 事件开的一轮(Webhook、定时、任务结果):在用户消息的位置出一行来源标签,`text` 是标签标题。
     public func startTurn(_ text: String, source: Source) {
-        add(.user(text, source))
+        add(source.isPerson ? .user(text, source) : .eventLabel(text, source))
         draftIndex = nil
         isRunning = true
     }
@@ -167,7 +168,8 @@ public final class ChatFeed: ObservableObject {
         for item in conversation.items { append(item) }
         if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
         for note in unread {
-            add(.user(Self.said(in: note.text) ?? note.text, note.source), mark: .unprocessed)
+            let body = EventInputLabel.parse(note.text)?.body ?? note.text
+            add(.user(Self.said(in: body) ?? body, note.source), mark: .unprocessed)
         }
         draftIndex = nil
     }
@@ -180,8 +182,8 @@ public final class ChatFeed: ObservableObject {
             if let said = Self.said(in: text) {
                 add(.user(said, .voice))
             } else if let label = EventInputLabel.parse(text) {
-                if label.source == .voice || label.source == .text {
-                    add(.user(label.body, label.source))
+                if label.source.isPerson {
+                    add(.user(Self.said(in: label.body) ?? label.body, label.source))
                 } else {
                     add(.eventLabel(label.title, label.source))
                 }

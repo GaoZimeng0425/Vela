@@ -1,0 +1,193 @@
+import Foundation
+import Testing
+@testable import AgentCore
+@testable import EventCore
+@testable import Session
+import StatusSurface
+@testable import TaskBoard
+@testable import Vela
+
+/// 主 Agent 接进 EventHub(ADR-0024 第 6 节第 6 步验收里主 Agent 那几条):真日志库(内存)+ 看板 + 干活 Agent 池 + 主 Agent。
+@MainActor
+@Suite("MainAgentNode")
+struct MainAgentNodeTests {
+    typealias Model = WorkerAgentPoolTests.Model
+
+    final class Panel: StatusPresenting {
+        var onGateDecision: (@MainActor (Bool) -> Void)?
+        func show(_ phase: SessionPhase) {}
+        func showHeard(_ text: String?) {}
+    }
+
+    struct Rig {
+        let store: EventStore
+        let hub: EventHub
+        let board: TaskLedger
+        let pool: WorkerAgentPool
+        let main: MainAgentRunner
+        let tools: MainAgentTools
+    }
+
+    private func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
+                         before: (EventHub) async -> Void = { _ in }) async -> Rig {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
+        await before(hub)
+        let approvals = TaskCardApprover()
+        let runners = AgentProfile.builtinWorkers.map {
+            WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals)
+        }
+        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary)
+        for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
+        var counter = 0
+        let kinds = TaskRouteRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in
+            (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
+        }
+        let tools = MainAgentTools(kinds: kinds, board: board, port: nil, makeTaskID: { counter += 1; return "t-\(counter)" })
+        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), context: InFlightTasksContext(board: board))
+        let port = MainAgentPort(runner: main, startupBoundary: boundary) { seq in
+            try? store.events(in: seq...seq).events.first?.type
+        }
+        tools.attach(port)
+        await hub.connect(MainAgentNode(port: port))
+        return Rig(store: store, hub: hub, board: board, pool: pool, main: main, tools: tools)
+    }
+
+    private func type(_ hub: EventHub, _ text: String) async {
+        await hub.receive(SourceEvent(id: UUID().uuidString, type: "input.typed", body: .object(["text": .string(text)])),
+                          from: BuiltinRoutes.keyboardEntry)
+    }
+
+    static func dispatch(_ kind: String, _ instruction: String) -> AssistantMessage {
+        AssistantMessage(text: "", calls: [ToolCall(id: UUID().uuidString, name: TaskDispatchReceipt.toolName,
+                                                    args: ["kind": kind, "instruction": instruction])])
+    }
+
+    static func call(_ name: String, _ args: [String: String]) -> AssistantMessage {
+        AssistantMessage(text: "", calls: [ToolCall(id: UUID().uuidString, name: name, args: args)])
+    }
+
+    private func userTexts(_ request: ModelRequest) -> [String] {
+        request.items.compactMap { item -> String? in if case .user(let t) = item { t } else { nil } }
+    }
+
+    private func toolResults(_ request: ModelRequest) -> [ToolResult] {
+        request.items.compactMap { item -> ToolResult? in if case .toolResult(_, _, let r) = item { r } else { nil } }
+    }
+
+    private func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
+    }
+
+    @Test("主 Agent 的工具清单里没有任何执行类工具;能派的活来自路由表")
+    func noExecutionTools() async {
+        let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
+        #expect(rig.tools.specs.map(\.name) == ["dispatch_task", "stop_task", "search_history"])
+        #expect(rig.tools.specs[0].description.contains("desktop"))
+        #expect(rig.tools.specs[0].description.contains("rewrite"))
+    }
+
+    @Test("派两件、停一件:每张卡在哪一列与事件日志对得上;结果叫醒主 Agent,停掉的那件不叫醒")
+    func dispatchTwoStopOne() async throws {
+        let mainModel = Model([Self.dispatch("desktop", "建备忘录"), Self.dispatch("desktop", "建提醒"),
+                               Self.call("stop_task", ["task_id": "t-2"]), WorkerAgentPoolTests.say("派了两件,停了一件"),
+                               WorkerAgentPoolTests.say("t-1 做好了")])
+        let workerModel = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
+        let rig = await makeRig(main: mainModel, worker: workerModel)
+        await type(rig.hub, "建备忘录和提醒,提醒不要了")
+        #expect(await eventually { rig.board.card(taskID: "t-2")?.column == .stopped })
+        #expect(rig.board.card(taskID: "t-1")?.column == .running)
+        #expect(await eventually { mainModel.requests.count == 4 && !rig.main.isRunning })
+        workerModel.release(1)
+        #expect(await eventually { mainModel.requests.count == 5 })
+        await rig.main.settle()
+        #expect(userTexts(mainModel.requests[4]).last?.hasPrefix("〔任务结果 · 任务 t-1 完成〕") == true)
+        #expect(rig.board.card(taskID: "t-1")?.column == .completed)
+        // 第三次请求带着在途任务:t-1 进行中、t-2 已停止的不在里面
+        #expect(mainModel.requests[3].runtimeContext?.contains("t-1 desktop running") == true)
+        // 停掉的 t-2 没叫醒主 Agent:只多了 t-1 那一轮
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(mainModel.requests.count == 5)
+        let failed = try rig.store.events(ofType: "task.failed").events
+        #expect(failed.map(\.subject) == ["t-2"])
+    }
+
+    @Test("派一种路由表里没有的活:派活返回失败,看板上不出卡")
+    func unknownKind() async throws {
+        let mainModel = Model([Self.dispatch("research", "查资料"), WorkerAgentPoolTests.say("派不了")])
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]))
+        await type(rig.hub, "查资料")
+        #expect(await eventually { mainModel.requests.count == 2 })
+        await rig.main.settle()
+        #expect(toolResults(mainModel.requests[1]).first?.ok == false)
+        #expect(rig.board.allCards.isEmpty)
+    }
+
+    @Test("捎话到的时候任务已经结束:主 Agent 收到「没送到」")
+    func undeliveredWakesMain() async throws {
+        let mainModel = Model([Self.dispatch("desktop", "建备忘录"), WorkerAgentPoolTests.say("派了"),
+                               Self.call("dispatch_task", ["task_id": "t-1", "notice": "换个标题"]),
+                               WorkerAgentPoolTests.say("捎了"), WorkerAgentPoolTests.say("没送到,任务已经做完了")])
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("建好了")]))
+        await type(rig.hub, "建备忘录")
+        #expect(await eventually { rig.board.card(taskID: "t-1")?.column == .completed })
+        // t-1 的结果叫醒主 Agent(第 3 次请求),它捎话;捎话到时任务已结束 → 没送到 → 再叫醒一轮
+        #expect(await eventually { mainModel.requests.count == 5 })
+        await rig.main.settle()
+        #expect(userTexts(mainModel.requests[4]).last?.hasPrefix("〔任务结果 · 任务 t-1 捎话没送到〕") == true)
+    }
+
+    @Test("事件链不设上限:连派 5 轮照常进行,每条事件的深度递增、根序号都是那句打字")
+    func longChain() async throws {
+        var script: [AssistantMessage] = []
+        for round in 1...5 { script += [Self.dispatch("desktop", "第 \(round) 件"), WorkerAgentPoolTests.say("派了")] }
+        script.append(WorkerAgentPoolTests.say("全做完了"))
+        let mainModel = Model(script)
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("好了")]))
+        await type(rig.hub, "一件接一件做")
+        #expect(await eventually { mainModel.requests.count == 11 })
+        await rig.main.settle()
+        let input = try #require(try rig.store.events(ofType: "input.typed").events.first)
+        let dispatched = try rig.store.events(ofType: "task.desktop").events
+        #expect(dispatched.count == 5)
+        #expect(dispatched.allSatisfy { $0.rootSeq == input.seq })
+        #expect(dispatched.map(\.hops) == [1, 3, 5, 7, 9])
+        let all = try rig.store.events(in: 0...Int.max).events
+        #expect(all.allSatisfy { $0.rootSeq == input.seq })
+    }
+
+    @Test("Esc 只停主 Agent:这一轮停了,在跑的任务照常做完,结果回来照常开新一轮")
+    func escStopsOnlyMain() async throws {
+        let hold = AssistantMessage(text: "", calls: [])
+        let mainModel = Model([Self.dispatch("desktop", "建备忘录"), hold, WorkerAgentPoolTests.say("t-1 好了")], holding: [2])
+        let workerModel = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
+        let rig = await makeRig(main: mainModel, worker: workerModel)
+        await type(rig.hub, "建备忘录")
+        #expect(await eventually { mainModel.requests.count == 2 && rig.board.card(taskID: "t-1")?.column == .running })
+        rig.main.stop()
+        await rig.main.settle()
+        workerModel.release(1)
+        #expect(await eventually { rig.board.card(taskID: "t-1")?.column == .completed })
+        #expect(await eventually { mainModel.requests.count == 3 })
+        await rig.main.settle()
+    }
+
+    @Test("上次进程留下的用户的话不自动跑;任务结果照常转述")
+    func restartDeliveries() async throws {
+        let mainModel = Model([WorkerAgentPoolTests.say("上次的任务失败了")])
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]), boundary: 100) { hub in
+            await self.type(hub, "上次说的话")
+        }
+        #expect(await eventually { (try? rig.store.deliveries(for: "main", states: [.failed]).count) == 1 })
+        await rig.main.settle()
+        #expect(mainModel.requests.isEmpty)
+    }
+}
