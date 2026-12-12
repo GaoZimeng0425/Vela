@@ -130,7 +130,7 @@ struct MainAgentRunnerTests {
         #expect(!restarted.isRunning)  // 不从记录里读回来跑
         #expect(feed.messages.contains { $0.kind == .user("没来得及读", .text) && $0.mark == .unprocessed })
         // hub 重投:认出是上次没转述的,转述一轮;再投一次(读回 + 重投)也只一轮
-        #expect(restarted.takeUnreadEvent("event:3"))
+        #expect(restarted.claimUnreadEvent("event:3"))
         restarted.receive(Self.result(3))
         restarted.receive(Self.result(3))
         await restarted.settle()

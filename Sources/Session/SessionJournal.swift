@@ -186,6 +186,7 @@ public actor SessionTape {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seekToEnd()
+        // 不 fsync:写完交给系统缓存即算落盘。挡得住进程崩溃、被杀,挡不住断电或内核崩溃(那一级丢最后几行)
         try handle.write(contentsOf: data)
     }
 

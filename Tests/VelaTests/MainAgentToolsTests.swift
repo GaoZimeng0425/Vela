@@ -67,4 +67,17 @@ struct MainAgentToolsTests {
         #expect(lines.contains("另有 3 件"))
         #expect(text.components(separatedBy: "</vela:tasks>").count == 2)
     }
+
+    @Test("在途任务块:在跑的排前面,其次没开工的;各自最新派的在前")
+    func inFlightOrder() async throws {
+        let board = TaskLedger()
+        for n in 1...4 { try card(board, n, "t-\(n)", instruction: "第 \(n) 件") }
+        try board.apply(TaskBoardEvent(seq: 10, type: "task.progress", subject: "t-1", source: "desktop", recordedAt: 10,
+                                       body: try JSONEncoder().encode(["phase": "start"])))
+        try board.apply(TaskBoardEvent(seq: 11, type: "task.progress", subject: "t-2", source: "desktop", recordedAt: 11,
+                                       body: try JSONEncoder().encode(["phase": "start"])))
+        let text = await InFlightTasksContext(board: board).render()
+        let ids = text.split(separator: "\n").dropFirst().dropLast().map { String($0.split(separator: " ")[0]) }
+        #expect(ids == ["t-2", "t-1", "t-4", "t-3"])
+    }
 }

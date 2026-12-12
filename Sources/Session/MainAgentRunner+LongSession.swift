@@ -49,17 +49,17 @@ extension MainAgentRunner {
         }
     }
 
-    /// 拼回的账装进来。最近一次运行里没读到的输入:人说的标「未处理」、不自动跑;
-    /// 任务结果、Webhook、定时是既成的事实,照常开一轮转述(4.4 第 9 条)——但不从记录里读回来跑:
-    /// 由 hub 把它们重投一遍(组装根按 `unreadEventIDs` 认),这样有产出句柄、按根事件定播报,与运行期一样。
+    /// 拼回的账装进来。最近一次运行里没读到的输入(ADR-0024 4.4 第 9 条):人说的、Webhook、定时标「未处理」、不自动跑;
+    /// 只有任务结果三类是既成的事实,照常开一轮转述——但不从记录里读回来跑:由 hub 把它们重投一遍
+    /// (组装根按 `unreadEventIDs` 认),这样有产出句柄、按根事件定播报,与运行期一样。
     func apply(_ seed: RestoredLedger) {
         lastLog = seed.conversation
         unjournaledEntries = seed.unjournaledEntries
         lastSessionID = seed.sessionId
         summaryFailures = Self.trailingSummaryFailures(seed.conversation)
         let unread = seed.unreadInputs
-        feed?.seed(seed.conversation, unread: unread.filter { $0.source.isPerson })
-        unreadEventIDs = Set(unread.filter { !$0.source.isPerson }.map(\.id))
+        feed?.seed(seed.conversation, unread: unread.filter { $0.source != .task })
+        unreadEventIDs = Set(unread.filter { $0.source == .task }.map(\.id))
     }
 
     /// 后台拼账还没装进来就等它装好(几处同时等都等同一个任务,先醒的装账)。

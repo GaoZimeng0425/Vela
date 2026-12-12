@@ -18,9 +18,9 @@ struct MainAgentNode: EventNode {
 /// 主 Agent 的工具发事件时用当前这一轮最近读进账的那条输入的句柄,深度与根序号由 hub 按它推算。
 /// 句柄在那条输入的那一轮结束(或被手动停止作废)时放掉。
 ///
-/// 重启(启动界线以下的投递):用户的话不自动跑(待取的记「出错:进程重启时丢弃」,已取的跳过);
-/// 任务结果、Webhook、定时只接两种——上次还待取的,和上次收下了却没转述的(主 Agent 从会话记录读回的
-/// `unreadEventIDs`)。组装根让 hub 从这些里最早的一条起重放一遍,其余已处理过的跳过。
+/// 重启(启动界线以下的投递,ADR-0024 4.4 第 9 条):用户的话、Webhook、定时不自动跑(待取的上屏标「未处理」、
+/// 记「出错:进程重启时丢弃」,已取的跳过);任务结果三类只接两种——上次还待取的,和上次收下了却没转述的
+/// (主 Agent 从会话记录读回的 `unreadEventIDs`)。组装根让 hub 从这些里最早的一条起重放一遍,其余已处理过的跳过。
 @MainActor
 final class MainAgentPort {
     let runner: MainAgentRunner
@@ -75,20 +75,25 @@ final class MainAgentPort {
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
+        guard let input = try await input(for: event) else { return }
         if event.seq <= startupBoundary {
             let wasPending = pendingAtStartup.contains(event.seq)
-            // 上次进程留下的用户的话不自动跑(要用户重说);结果、Webhook、定时是既成的事实,照常转述(ADR-0023 第 10 节第 5 条)
-            if event.type.hasPrefix("input.") {
+            // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果三类是既成的事实,照常转述——上次待取的,
+            // 和上次收下了却没转述的(主 Agent 从会话记录认领);重放里已处理过的跳过。
+            // 用户的话、Webhook、定时不自动跑:上次待取的(从没进过收件口)在消息列表上补一行「未处理」,投递记出错;
+            // 进过收件口却没读的,主 Agent 回填时已标「未处理」
+            guard input.source == .task else {
                 guard wasPending else { return }
-                // 原话上屏标「未处理」,用户看得到哪句没被处理、要重说
-                if let input = try? await input(for: event) { runner.showDiscarded(input) }
+                runner.showDiscarded(input)
                 throw WorkerDeliveryRejected.discardedOnRestart
             }
-            guard wasPending || runner.takeUnreadEvent("event:\(event.seq)") else { return }  // 重放里已处理过的
+            guard wasPending || runner.claimUnreadEvent(input.id) else { return }
         }
-        guard let input = try await input(for: event) else { return }
+        // 放进格(或开新运行)是同步的;等这条的旁注写盘之后才回 hub——hub 一记「已取」,文件里已有旁注,
+        // 这之后进程退出,重启时它算没读
+        guard let noted = runner.receive(input) else { return }  // 同一条已收过:不登记句柄
         handles[input.id] = emit
-        runner.receive(input)
+        await noted.value
     }
 
     /// 事件 → 主 Agent 的输入;不该叫醒主 Agent 的(已停止的失败)返回 nil

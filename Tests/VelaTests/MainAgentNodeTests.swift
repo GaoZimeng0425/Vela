@@ -283,4 +283,73 @@ struct MainAgentNodeTests {
         #expect(userTexts(last).filter { $0.hasPrefix("〔任务结果 · 任务 t-9") }.count == 1)
         held.release(1)
     }
+
+    /// 目录里所有记录文件的旁注 id(当场同步读,不等)
+    private func notedIDs(in dir: URL) -> Set<String> {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return Set(files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
+            let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
+            return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
+        })
+    }
+
+    private func subscriberEvent(seq: Int, type: String, body: JSON, summary: String = "") -> SubscriberEvent {
+        SubscriberEvent(SourceEvent(id: "e\(seq)", type: type, summary: summary, body: body), source: "test", seq: seq,
+                        recordedAt: 0, hops: 0, rootSeq: seq)
+    }
+
+    @Test("适配器回 hub 之前旁注已落盘:空闲时开场那条、运行中插队那条都是")
+    func noteWrittenBeforeReturn() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-port-note-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gate = TestGate()
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
+                                   status: Panel(), journal: SessionJournal(directory: dir),
+                                   restoring: Task { await gate.wait(); return nil })  // 运行卡在装账上,不往下写
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let port = MainAgentPort(runner: main, startupBoundary: 0) { _ in nil }
+        for (seq, text) in [(1, "第一句"), (2, "插一句")] {
+            let event = subscriberEvent(seq: seq, type: "input.typed", body: .object(["text": .string(text)]))
+            try await port.receive(event, emit: EmitHandle(nodeID: "main", event: event, hub: hub))
+            #expect(notedIDs(in: dir).contains("event:\(seq)"))
+        }
+        main.stop()
+        await gate.open()
+        await main.settle()
+    }
+
+    @Test("上次进程留下、待取的 Webhook:不自动跑,消息列表补一行「未处理」的标签,投递记出错")
+    func pendingWebhookDiscarded() async throws {
+        let feed = ChatFeed()
+        let model = Model([WorkerAgentPoolTests.say("不该跑")])
+        let main = MainAgentRunner(model: model, tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
+                                   status: Panel(), feed: feed)
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let port = MainAgentPort(runner: main, startupBoundary: 10, pendingAtStartup: [5, 6]) { _ in nil }
+        let webhook = subscriberEvent(seq: 5, type: "webhook.github", body: .object([:]), summary: "新 issue")
+        await #expect(throws: WorkerDeliveryRejected.self) {
+            try await port.receive(webhook, emit: EmitHandle(nodeID: "main", event: webhook, hub: hub))
+        }
+        // 已取过、没在待取里的定时:直接跳过,不显示
+        let schedule = subscriberEvent(seq: 7, type: "schedule.morning", body: .object([:]), summary: "早报")
+        try await port.receive(schedule, emit: EmitHandle(nodeID: "main", event: schedule, hub: hub))
+        await main.settle()
+        #expect(model.requests.isEmpty)
+        #expect(feed.messages.map(\.kind) == [.eventLabel("新 issue", .webhook)])
+        #expect(feed.messages.first?.mark == .unprocessed)
+    }
+
+    @Test("同一条事件重投:第二次不登记句柄,这一轮结束后句柄全放掉")
+    func duplicateDeliveryHoldsNoHandle() async throws {
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
+                                   status: Panel())
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let port = MainAgentPort(runner: main, startupBoundary: 0) { _ in nil }
+        let event = subscriberEvent(seq: 3, type: "input.typed", body: .object(["text": .string("一")]))
+        try await port.receive(event, emit: EmitHandle(nodeID: "main", event: event, hub: hub))
+        await main.settle()
+        #expect(port.heldHandleCount == 0)
+        try await port.receive(event, emit: EmitHandle(nodeID: "main", event: event, hub: hub))
+        #expect(port.heldHandleCount == 0)
+    }
 }

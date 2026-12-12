@@ -259,4 +259,60 @@ struct MainAgentRunnerLifecycleTests {
         #expect(feed.messages.map(\.kind) == [.user("上次说的", .voice)])
         #expect(feed.messages.first?.mark == .unprocessed)
     }
+
+    @Test("装账卡住时 A → 停止 → B:收件口当场关上,B 不被作废、开新一轮")
+    func stopClosesInboxAtOnce() async throws {
+        let gate = TestGate()
+        let model = ControlledModel([ControlledModel.say("答 B")])
+        let main = runner(model, restoring: Task { await gate.wait(); return nil })
+        main.receive(Self.typed(1, "A"))
+        main.stop()
+        main.receive(Self.typed(2, "B"))
+        await gate.open()
+        await main.settle()
+        #expect(model.requests.count == 1)
+        let request = try #require(model.requests.first)
+        #expect(userTexts(request).last == "〔打字 · event:2〕\n用户说:「B」")
+    }
+
+    @Test("重启:没读的 Webhook、定时标「未处理」不重投;只有任务结果等 hub 重投转述")
+    func restartOnlyTaskResultsReplay() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = SessionJournal(directory: dir)
+        let model = ControlledModel([ControlledModel.call("click")], holding: [1])
+        let crashed = runner(model, journal: journal)
+        crashed.receive(Self.typed(1, "做点事"))
+        #expect(await waitUntil { model.requests.count == 1 })
+        crashed.receive(.event(id: "event:2", source: .webhook, title: "新 issue", body: "x", speaks: false))
+        crashed.receive(.event(id: "event:3", source: .schedule, title: "早报", body: "y", speaks: false))
+        crashed.receive(Self.result(4))
+        #expect(await waitForNotes(in: dir, ids: ["event:2", "event:3", "event:4"]))
+
+        let feed = ChatFeed()
+        let restarted = runner(ControlledModel([]), feed: feed, journal: journal)
+        #expect(restarted.unreadEventIDs == ["event:4"])
+        #expect(feed.messages.contains { $0.kind == .eventLabel("新 issue", .webhook) && $0.mark == .unprocessed })
+        #expect(feed.messages.contains { $0.kind == .eventLabel("早报", .schedule) && $0.mark == .unprocessed })
+        crashed.stop()
+        model.release(1)
+        await crashed.settle()
+    }
+
+    @Test("收过的 id 按序号修剪:只留最近一段,很早的会被忘掉")
+    func receivedIDsPruned() {
+        let main = runner(ControlledModel([]))
+        let limit = MainAgentRunner.receivedIDLimit
+        for n in 1...(limit * 2 + 1) { #expect(main.remember("event:\(n)")) }
+        #expect(!main.remember("event:\(limit * 2 + 1)"))  // 最近的仍认得
+        #expect(main.remember("event:1"))  // 很早的已修剪掉
+    }
+
+    @Test("同一 id 第二次收:返回 nil;第一次返回旁注的写盘任务")
+    func receiveReturnsNoteTask() async {
+        let main = runner(ControlledModel([ControlledModel.say("好")]))
+        #expect(main.receive(Self.typed(1, "一")) != nil)
+        #expect(main.receive(Self.typed(1, "一")) == nil)
+        await main.settle()
+    }
 }

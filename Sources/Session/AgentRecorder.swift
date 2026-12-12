@@ -70,9 +70,10 @@ final class AgentRecorder {
         await record(.gate(decision))
     }
 
-    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条)。调用方先放进格(放不进就不记,免得留下孤立旁注)、
-    /// 再在同一段同步代码里调这里。
-    func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) {
+    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条),返回它的写盘任务。调用方先放进格(放不进就不记,
+    /// 免得留下孤立旁注)、再在同一段同步代码里调这里;要「旁注落盘之后才算收下」的(节点适配器回 hub 之前)等这个任务。
+    @discardableResult
+    func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) -> Task<Void, Never> {
         enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
     }
 

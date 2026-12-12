@@ -83,7 +83,7 @@ public final class MainAgentRunner {
     var unjournaledEntries: [LedgerEntry] = []
     /// 上次进程留下、还没转述的事件类输入的 id(重启后由 hub 重投,组装根按它认出该接着转述的;取走即删)
     public internal(set) var unreadEventIDs: Set<String> = []
-    /// 「重新开始」已占位、还没做完(测试用)
+    /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」(测试也读它等占位)
     var startOverPending = false
 
     /// 一次运行:收件口与它自己的记录端成对
@@ -160,21 +160,41 @@ public final class MainAgentRunner {
 
     // MARK: - 收输入
 
-    /// 一条输入到了:有运行在跑就进它的收件口(不打断),否则开新的一次运行。
-    /// 同一 id 只收一次(hub 重投、重启后读回都不会叫醒两轮)。返回前旁注已排进记录端。
-    public func receive(_ input: MainAgentInput) {
-        guard receivedIDs.insert(input.id).inserted else { return }
-        if let active, put(input, into: active) { return }
-        start(input)
+    /// 一条输入到了:有运行在跑就进它的收件口(不打断),否则开新的一次运行。放进格在返回前同步做完。
+    /// 返回这条旁注的写盘任务(节点适配器等它写完再回 hub,hub 记「已取」时旁注已在文件里);
+    /// 同一 id 只收一次(hub 重投不会叫醒两轮),重复的返回 nil。
+    @discardableResult
+    public func receive(_ input: MainAgentInput) -> Task<Void, Never>? {
+        guard remember(input.id) else { return nil }
+        if let active, let noted = put(input, into: active) { return noted }
+        return start(input)
     }
 
-    /// 上次进程留下、还没转述的事件:是就取走(之后同一条不再认)
-    public func takeUnreadEvent(_ id: String) -> Bool {
+    /// 记下收过的 id;已收过返回 false。按序号修剪:只留最近 `receivedIDLimit` 个序号以内的(hub 的重投不会隔那么远)
+    func remember(_ id: String) -> Bool {
+        guard receivedIDs.insert(id).inserted else { return false }
+        if let seq = Self.seq(of: id), receivedIDs.count > Self.receivedIDLimit * 2 {
+            receivedIDs = receivedIDs.filter { Self.seq(of: $0).map { $0 > seq - Self.receivedIDLimit } ?? true }
+        }
+        return true
+    }
+
+    static let receivedIDLimit = 1_000
+
+    /// 输入 id(`event:<序号>`)里的序号
+    static func seq(of id: String) -> Int? {
+        id.hasPrefix("event:") ? Int(id.dropFirst("event:".count)) : nil
+    }
+
+    /// 上次进程留下、还没转述的任务结果:是就认领(之后同一条不再认)
+    public func claimUnreadEvent(_ id: String) -> Bool {
         unreadEventIDs.remove(id) != nil
     }
 
-    /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):取消当前这一轮、清空两格;在跑的任务不受影响。
+    /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场关上收件口、取消这次运行;在跑的任务不受影响。
+    /// 当场关上:运行还在等装账或排在运行链上时按停止,之后来的话也开新的一轮,不落进要作废的格子
     public func stop() {
+        active?.inbox.close()
         active?.task?.cancel()
     }
 
@@ -183,26 +203,27 @@ public final class MainAgentRunner {
         while let current = chainTail { await current.value; if chainTail == current { break } }
     }
 
-    private func put(_ input: MainAgentInput, into run: ActiveRun) -> Bool {
+    private func put(_ input: MainAgentInput, into run: ActiveRun) -> Task<Void, Never>? {
         let message = InboxMessage(id: input.id, text: input.text)
-        guard input.slot == .steer ? run.inbox.steer(message) : run.inbox.followUp(message) else { return false }
+        guard input.slot == .steer ? run.inbox.steer(message) : run.inbox.followUp(message) else { return nil }
         // 旁注与放进格在同一段主线程同步代码里:循环读走它的事件要回到主线程才入队,旁注一定先落盘
-        run.recorder.note(message, slot: input.slot, source: input.source)
+        let noted = run.recorder.note(message, slot: input.slot, source: input.source)
         queued[input.id] = input
         if input.slot == .steer { feed?.addPendingInput(id: input.id, text: input.display, source: input.source) }
-        return true
+        return noted
     }
 
-    private func start(_ input: MainAgentInput) {
+    private func start(_ input: MainAgentInput) -> Task<Void, Never> {
         let wasRunning = isRunning
         let run = ActiveRun(recorder: .opening(.init(kind: .agent, model: modelName, input: input.source.rawValue),
                                                journal: journal, model: modelName))
-        // 开场这条也先排旁注再返回:hub 记「已取」之后、开场条目入账之前退出,重启时它算没读
-        run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
+        // 开场这条也排旁注:适配器等它落盘再回 hub,hub 记「已取」之后、开场条目入账之前退出,重启时它算没读
+        let noted = run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
         active = run
         startedRunCount += 1
         if !wasRunning { onRunningChanged?(true) }
         run.task = enqueue { [weak self] in await self?.perform(input, run: run) }
+        return noted
     }
 
     /// 排进运行链:等前一件做完再做
@@ -265,8 +286,8 @@ public final class MainAgentRunner {
             for message in discarded { queued[message.id] = nil }
             onInputsSettled?(discarded.map(\.id))
         } else {
-            // 最后一轮做完:收件口在上面取空的那一下(`takeNextTurn` 返回 nil)已在同一把锁里关上,
-            // 之后来的输入一定被拒、开新运行,不会落进没人读的格子
+            // 最后一轮做完,双保险:收件口在上面取空的那一下(`takeNextTurn` 返回 nil)已在同一把锁里关上,
+            // 下面 retire 又在同一段同步代码里把 active 清掉——两道各自都挡得住,之后来的输入开新运行,不会落进没人读的格子
             if let afterLastTurn { await afterLastTurn() }
             retire(run)
         }
@@ -382,7 +403,7 @@ public final class MainAgentRunner {
         onAnsweringPersonChanged?(answering)
     }
 
-    /// 没进主 Agent 就被丢弃的用户的话(上次进程留下、还待取的):消息列表上出一条「未处理」的原话
+    /// 没进主 Agent 就被丢弃的输入(上次进程留下、还待取的用户的话、Webhook、定时):消息列表上出一条「未处理」
     public func showDiscarded(_ input: MainAgentInput) {
         feed?.addDiscardedInput(text: input.display, source: input.source)
     }

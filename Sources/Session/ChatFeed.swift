@@ -132,9 +132,9 @@ public final class ChatFeed: ObservableObject {
         isRunning = true
     }
 
-    /// 没进主 Agent 就被丢弃的用户的话(上次进程留下的):原话上屏,标「未处理」。
+    /// 没进主 Agent 就被丢弃的输入(上次进程留下的):人说的原话上屏、事件出来源标签,都标「未处理」。
     public func addDiscardedInput(text: String, source: Source) {
-        add(.user(text, source), mark: .unprocessed)
+        add(source.isPerson ? .user(text, source) : .eventLabel(text, source), mark: .unprocessed)
     }
 
     /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号

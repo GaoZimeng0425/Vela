@@ -179,7 +179,9 @@ struct InFlightTasksContext: RuntimeContextProviding {
     static let listLimit = 20
 
     func render() async -> String {
-        let cards = board.allCards.filter { !$0.column.isFinished }
+        // 在跑的(进行中、等放行)排前面,其次是还没开工的;各自最新派的在前。超过上限时截掉的是最旧、没开工的
+        let open = board.allCards.filter { !$0.column.isFinished }.reversed()
+        let cards = open.filter { $0.column != .dispatched } + open.filter { $0.column == .dispatched }
         guard !cards.isEmpty else { return "" }
         let lines = cards.prefix(Self.listLimit).map { card in
             "\(card.taskID) \(card.kind ?? "?") \(card.column.rawValue)" + (card.worker.map { " \($0)" } ?? "")
