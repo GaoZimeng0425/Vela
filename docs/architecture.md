@@ -149,7 +149,7 @@ sequenceDiagram
 
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
 2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算、状态块都是 `ToolExecuting` 装饰器，循环不认识它们。
-3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一个会话 Task。热键、对话窗口打字、对话窗口语音、事件四个入口都收口到这里；**打断 = `Task.cancel()`**，新按下 = 取消旧会话并等它收尾；对话窗口打字例外，不取消进行中的会话（插队或排队，ADR-0024 4.4）。
+3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一场收音会话（听写、Agent 热键、对话窗口语音按钮），新按下 = 取消旧的那场并等它收尾。主 Agent 的运行不在这里：说出的话、打的字、任务结果都作为事件经 `EventHub` 进主 Agent，它自己的运行链保证同一时刻只跑一次运行，运行中来的输入进插队格或排队格、不打断（ADR-0024 4.4）；**停止 = `Task.cancel()`**，只能手动。
 4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard` 同样在叶子（互不 import）。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
 6. **一切跨模块接线在组装根**：模块间共享的实例（`AXSnapshotter`、`ContextState`、`ToolRegistry`、门控实现、`ChatFeed`）都由 `AppEnvironment` 建好再注入，模块内部不自建依赖单例。唯一的进程级全局是 `HotkeyCenter.SessionEscape`（会话期 Esc 拦截），也由组装根 `install` 与开关。
@@ -159,7 +159,7 @@ sequenceDiagram
 | 机制 | 落点 | 要点 |
 |---|---|---|
 | 热键 → 会话 | `HotkeyCenter` + `main.swift routeHotkeys` | 事件不 await 会话；点按 = 打断，按住 = 会话，免提 = 切换 |
-| 打断 | `SessionCoordinator` + `SessionEscape` | Esc 只在会话期占用；2s 看门狗防某步不响应取消把 Esc 卡死 |
+| 打断 | `AgentCommands` + `SessionCoordinator` + `SessionEscape` | Esc / 点按只停收音与主 Agent 当前这一轮，不碰任务；Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话时占用（转述轮不占）；2s 看门狗防某步不响应取消把 Esc 卡死 |
 | 会话延续 | `MainAgentRunner` + `SessionJournal.restoreLedger` | 主 Agent 全机一本长期会话,重启从会话记录拼回(ADR-0024 4.3、4.8);干活 Agent 一次性,放行记忆按一次运行隔离 |
 | 决策模型 | `Provider.OpenAICompatibleClient` | OpenAI 兼容 SSE；大脑与视觉两个实例；状态块 `<vela:ctx>` 走 `runtimeContext` 沉到请求尾部（前缀缓存） |
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
