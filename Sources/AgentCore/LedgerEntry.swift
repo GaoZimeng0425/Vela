@@ -4,9 +4,12 @@ import Foundation
 public enum ModelViewMark: Sendable, Equatable, Codable {
     /// 接在模型视图后面(默认)
     case append
-    /// 把模型视图里被盖住的那段换成本条。只写首尾两条的序号;
-    /// 完整的被盖序号清单在紧挨着的留底记录里(`LedgerEntry.Kind.coverList`),折叠以清单为准
-    case replace(firstSeq: Int, lastSeq: Int)
+    /// 把模型视图里被盖住的那段换成本条。写首尾两条的序号;
+    /// 完整的被盖序号清单在紧挨着的留底记录里(`LedgerEntry.Kind.coverList`),折叠以清单为准。
+    /// `anchorSeq` 是本条在原始时间线上的位置(锚点):所盖条目锚点里最小的——append 条目的锚点是自己的序号,
+    /// 替换条目的锚点是它自己记下的这个值。入账时算好记下,被盖条目(连同中间的替换条目)随旧段清理掉之后,
+    /// 折叠仍靠它把本条放回原处
+    case replace(firstSeq: Int, lastSeq: Int, anchorSeq: Int)
 }
 
 /// 账上的一条:连续序号 + 内容。序号只增不减,不随清理、替换改变。
@@ -37,63 +40,42 @@ public struct LedgerOrderError: Error, Equatable, CustomStringConvertible {
     public var description: String { "账的序号必须严格递增:#\(seq) 排在 #\(previousSeq) 之后" }
 }
 
-// MARK: - 两个投影的折叠(纯函数)
+/// 追加替换时被盖清单不合法(`Conversation.appendReplacement`)。
+public enum LedgerReplacementError: Error, Equatable, CustomStringConvertible {
+    /// 清单为空:一条替换至少盖一条
+    case emptyCover
+    /// 序号不在账上(不小于下一条序号,或已随旧段清理)
+    case seqNotOnLedger(Int)
+    /// 序号在清单里出现了不止一次
+    case duplicateSeq(Int)
+    /// 序号指向的是留底记录,不是会话条目
+    case seqNotItem(Int)
 
-enum LedgerFolding {
-    /// 原样投影:所有 append 起源的条目按序号排,忽略 replace 与留底记录。
-    static func verbatim(_ entries: [LedgerEntry]) -> [ConversationItem] {
-        entries.compactMap { entry in
-            guard case .item(let item, .append) = entry.kind else { return nil }
-            return item
+    public var description: String {
+        switch self {
+        case .emptyCover: "替换的被盖清单为空"
+        case .seqNotOnLedger(let seq): "被盖序号 #\(seq) 不在账上"
+        case .duplicateSeq(let seq): "被盖序号 #\(seq) 重复"
+        case .seqNotItem(let seq): "被盖序号 #\(seq) 是留底记录,不是会话条目"
         }
     }
+}
 
-    /// 模型投影(未套观察规则):从头折到尾。
-    /// 遇到 replace:按清单把被盖的条目从视图里拿掉(已不在账上的序号直接跳过),本条放在被盖那段的位置。
-    static func model(_ entries: [LedgerEntry]) -> [(seq: Int, item: ConversationItem)] {
-        var view: [(seq: Int, item: ConversationItem)] = []
-        var lastCoverList: [Int]?
-        for entry in entries {
-            switch entry.kind {
-            case .coverList(let seqs):
-                lastCoverList = seqs
-            case .item(let item, .append):
-                view.append((entry.seq, item))
-                lastCoverList = nil
-            case .item(let item, .replace(let first, let last)):
-                let covered = coveredSeqs(first: first, last: last, adjacentList: lastCoverList)
-                lastCoverList = nil
-                let insertAt = view.firstIndex { covered.contains($0.seq) } ?? view.endIndex
-                let kept = view.enumerated().filter { !covered.contains($0.element.seq) }
-                let before = kept.filter { $0.offset < insertAt }.map(\.element)
-                let after = kept.filter { $0.offset > insertAt }.map(\.element)
-                view = before + [(entry.seq, item)] + after
-            }
-        }
-        return view
-    }
+/// 折叠模型投影时发现的账面问题。折叠照常完成(出问题的替换什么也不盖,宁可多留),
+/// 问题交给调用方记警告,不静默。
+public enum LedgerFoldIssue: Sendable, Equatable, CustomStringConvertible {
+    /// 盖多条的 replace 前面没有紧挨着的留底清单
+    case coverListMissing(replaceSeq: Int)
+    /// 紧挨着的留底清单首尾与 replace 标记对不上
+    case coverListMismatch(replaceSeq: Int, coverList: [Int])
+    /// 留底清单后面紧跟的不是 replace 条目,清单没有归属
+    case coverListOrphaned(coverListSeq: Int)
 
-    /// 被盖序号:紧挨着的留底清单首尾与标记对得上就用它;只盖一条时标记本身就是清单;
-    /// 都不满足(清单缺失或对不上)就什么也不盖——宁可多留,不偷偷丢历史。
-    private static func coveredSeqs(first: Int, last: Int, adjacentList: [Int]?) -> Set<Int> {
-        if let list = adjacentList, list.first == first, list.last == last { return Set(list) }
-        if first == last { return [first] }
-        return []
-    }
-
-    /// 观察规则:只保留最近 `keep` 条观察(ADR-0011 第 2 条)。
-    static func keepingLatestObservations(_ items: [ConversationItem], keep: Int) -> [ConversationItem] {
-        let observationIndices = items.indices.filter {
-            if case .observation = items[$0] { return true }
-            return false
-        }
-        let dropped = Set(observationIndices.dropLast(keep))
-        return items.indices.filter { !dropped.contains($0) }.map { items[$0] }
-    }
-
-    static func validateOrder(_ entries: [LedgerEntry]) throws(LedgerOrderError) {
-        for (previous, entry) in zip(entries, entries.dropFirst()) where entry.seq <= previous.seq {
-            throw LedgerOrderError(seq: entry.seq, previousSeq: previous.seq)
+    public var description: String {
+        switch self {
+        case .coverListMissing(let seq): "替换 #\(seq) 盖多条却没有留底清单,未折叠"
+        case .coverListMismatch(let seq, let list): "替换 #\(seq) 与留底清单 \(list) 首尾对不上,未折叠"
+        case .coverListOrphaned(let seq): "留底清单 #\(seq) 后面没有替换条目"
         }
     }
 }

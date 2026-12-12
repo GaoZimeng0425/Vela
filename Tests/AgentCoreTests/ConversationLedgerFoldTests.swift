@@ -1,0 +1,211 @@
+import Foundation
+import Testing
+@testable import AgentCore
+
+/// 总账的折叠:旧段清理前后不变、账面问题不静默、随机对照(ADR-0024 4.8 第 2、8 条)。
+@Suite("Conversation 总账·折叠")
+struct ConversationLedgerFoldTests {
+    /// 模拟旧段清理:删掉所有已不在模型视图里的会话条目;替换条目被删时,紧挨在它前面的留底清单一并删
+    /// (两者同在一段,随段一起清理)。返回清理后的账。
+    private func pruned(_ log: Conversation) throws -> Conversation {
+        let visible = Set(LedgerFolding.model(log.entries).view.map(\.seq))
+        let dropped = Set(log.entries.filter { entry in
+            guard case .item = entry.kind else { return false }
+            return !visible.contains(entry.seq)
+        }.map(\.seq))
+        return try Conversation(entries: log.entries.filter { entry in
+            if case .coverList = entry.kind { return !dropped.contains(entry.seq + 1) }
+            return !dropped.contains(entry.seq)
+        })
+    }
+
+    // MARK: - 被盖序号缺失
+
+    @Test("被盖序号部分不在账上时跳过,其余照盖")
+    func missingCoveredSeqsSkipped() throws {
+        // 模拟 #1、#2 随旧段删掉:账从 #3 开始,检查点清单仍列着 1、2、3
+        let log = try Conversation(entries: [
+            LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
+            LedgerEntry(seq: 4, kind: .item(.user("u4"), .append)),
+            LedgerEntry(seq: 5, kind: .coverList([1, 2, 3])),
+            LedgerEntry(seq: 6, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1))),
+        ])
+        #expect(log.compactedForModel() == [.user("检查点"), .user("u4")])
+        #expect(log.items == [.user("u3"), .user("u4")])
+        #expect(log.foldIssues.isEmpty)
+    }
+
+    @Test("事件正文 #10 被短版 #50 盖、#11–#49 在后:删掉 #10 前后模型视图逐条相同")
+    func prunedShortVersionKeepsPlace() throws {
+        let log = try Conversation(items: (1...49).map { ConversationItem.user("u\($0)") })
+            .appendingReplacement(.user("短版,完整见 #10"), covering: [10])
+        let before = log.compactedForModel()
+        #expect(before[9] == .user("短版,完整见 #10"))
+        #expect(before[10] == .user("u11"))
+        let after = try pruned(log)
+        #expect(!after.entries.contains { $0.seq == 10 })
+        #expect(after.compactedForModel() == before)
+    }
+
+    @Test("检查点盖住开头、保留尾部:删掉被盖的旧条目前后模型视图逐条相同")
+    func prunedCheckpointKeepsPlace() throws {
+        let log = try Conversation(items: (1...10).map { ConversationItem.user("u\($0)") })
+            .appendingReplacement(.user("检查点一"), covering: Array(1...6))
+            .appending(.user("u13"))
+            .appendingReplacement(.user("检查点二"), covering: [12, 7, 8])
+        let before = log.compactedForModel()
+        #expect(before == [.user("检查点二"), .user("u9"), .user("u10"), .user("u13")])
+        #expect(try pruned(log).compactedForModel() == before)
+    }
+
+    @Test("清单全部不在账上:按锚点插回,不排到后面的条目之后")
+    func allCoveredMissingUsesAnchor() throws {
+        let log = try Conversation(entries: [
+            LedgerEntry(seq: 7, kind: .item(.user("尾"), .append)),
+            LedgerEntry(seq: 8, kind: .coverList([1, 2])),
+            LedgerEntry(seq: 9, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 2, anchorSeq: 1))),
+            LedgerEntry(seq: 10, kind: .item(.user("新"), .append)),
+        ])
+        #expect(log.compactedForModel() == [.user("检查点"), .user("尾"), .user("新")])
+    }
+
+    @Test("锚点沿替换链传递:盖住一条替换条目时取它的锚点")
+    func anchorFollowsReplacementChain() throws {
+        // #6 盖 #2(锚点 2);#7 盖 #6 与 #3;删掉 #2、#3、#6 后 #7 仍落在 #1 之后、#4 之前
+        let log = try Conversation(items: [.user("u1"), .user("u2"), .user("u3"), .user("u4"), .user("u5")])
+            .appendingReplacement(.user("短二"), covering: [2])
+            .appendingReplacement(.user("合并"), covering: [6, 3])
+        let before = log.compactedForModel()
+        #expect(before == [.user("u1"), .user("合并"), .user("u4"), .user("u5")])
+        #expect(try pruned(log).compactedForModel() == before)
+    }
+
+    @Test("被删的替换条目再被盖:锚点取入账时记下的值,不按序号本身算")
+    func anchorSurvivesPrunedReplacement() throws {
+        // #50 盖 #10(锚点 10);#51 盖 [#50, #49](视图顺序)→ 落在原 #10 处、#11 之前
+        let log = try Conversation(items: (1...49).map { ConversationItem.user("u\($0)") })
+            .appendingReplacement(.user("短版"), covering: [10])
+            .appendingReplacement(.user("合并"), covering: [50, 49])
+        #expect(log.entries.last?.kind == .item(.user("合并"), .replace(firstSeq: 50, lastSeq: 49, anchorSeq: 10)))
+        let before = log.compactedForModel()
+        #expect(before[9] == .user("合并"))
+        #expect(before[10] == .user("u11"))
+        let after = try pruned(log)
+        #expect(!after.entries.contains { [10, 49, 50].contains($0.seq) })
+        #expect(after.compactedForModel() == before)
+    }
+
+    // MARK: - 账面问题不静默
+
+    @Test("清单缺失、首尾对不上:什么也不盖,并给出诊断")
+    func inconsistentCoverListReported() throws {
+        let noList = try Conversation(entries: [
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.user("u2"), .append)),
+            LedgerEntry(seq: 3, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 2, anchorSeq: 1))),
+        ])
+        #expect(noList.compactedForModel() == [.user("u1"), .user("u2"), .user("检查点")])
+        #expect(noList.foldIssues == [.coverListMissing(replaceSeq: 3)])
+
+        let mismatched = try Conversation(entries: [
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.user("u2"), .append)),
+            LedgerEntry(seq: 3, kind: .coverList([1, 2])),
+            LedgerEntry(seq: 4, kind: .item(.user("检查点"), .replace(firstSeq: 2, lastSeq: 2, anchorSeq: 2))),
+        ])
+        #expect(mismatched.compactedForModel() == [.user("u1"), .user("u2"), .user("检查点")])
+        #expect(mismatched.foldIssues == [.coverListMismatch(replaceSeq: 4, coverList: [1, 2])])
+    }
+
+    @Test("留底清单后面不是替换条目:给出诊断,视图照常")
+    func orphanedCoverListReported() throws {
+        let log = try Conversation(entries: [
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .coverList([1])),
+            LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
+            LedgerEntry(seq: 4, kind: .coverList([1])),
+        ])
+        #expect(log.compactedForModel() == [.user("u1"), .user("u3")])
+        #expect(log.foldIssues == [.coverListOrphaned(coverListSeq: 2), .coverListOrphaned(coverListSeq: 4)])
+    }
+
+    @Test("替换条目被清理后,它的留底清单不错挂到后面的替换上")
+    func strandedCoverListNotReattached() throws {
+        // #3L[1,2] 的替换 #4 已清理;#6 只盖 #5——清单不紧挨 #6,不能拿来用
+        let log = try Conversation(entries: [
+            LedgerEntry(seq: 3, kind: .coverList([1, 2])),
+            LedgerEntry(seq: 5, kind: .item(.user("u5"), .append)),
+            LedgerEntry(seq: 6, kind: .item(.user("短版"), .replace(firstSeq: 5, lastSeq: 5, anchorSeq: 5))),
+        ])
+        #expect(log.compactedForModel() == [.user("短版")])
+        #expect(log.foldIssues == [.coverListOrphaned(coverListSeq: 3)])
+    }
+
+    // MARK: - 随机对照(固定种子)
+
+    /// SplitMix64:固定种子,结果可复现。
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    private func randomItem(_ n: Int, using rng: inout SeededGenerator) -> ConversationItem {
+        switch Int.random(in: 0..<4, using: &rng) {
+        case 0: .user("u\(n)")
+        case 1: .observation(Observation(text: "o\(n)"))
+        case 2: .assistant(AssistantMessage(text: "a\(n)", calls: [ToolCall(id: "c\(n)", name: "k", args: [:])]))
+        default: .toolResult(callID: "c\(n)", name: "k", result: .success("r\(n)"))
+        }
+    }
+
+    @Test("随机对照:300 组只有 append 的账,模型投影与旧 compactedForModel 逐字相同")
+    func randomAppendOnlyMatchesLegacy() {
+        var rng = SeededGenerator(state: 20_261_212)
+        for _ in 0..<300 {
+            let items = (0..<Int.random(in: 0...40, using: &rng)).map { randomItem($0, using: &rng) }
+            let keep = Int.random(in: 0...3, using: &rng)
+            #expect(Conversation(items: items).compactedForModel(keepingLatestObservations: keep)
+                    == legacyCompacted(items, keep: keep))
+        }
+    }
+
+    @Test("随机对照:300 本带替换的账,清理被盖条目前后模型视图逐条相同,且无账面问题")
+    func randomPruneKeepsModelView() throws {
+        var rng = SeededGenerator(state: 42)
+        for _ in 0..<300 {
+            var log = Conversation()
+            for n in 0..<Int.random(in: 1...40, using: &rng) {
+                let view = LedgerFolding.model(log.entries).view.map(\.seq)
+                if !view.isEmpty, Int.random(in: 0..<4, using: &rng) == 0 {
+                    // 按视图顺序取一段子集(可不连续)
+                    let covered = view.filter { _ in Bool.random(using: &rng) }
+                    try log.appendReplacement(.user("r\(n)"), covering: covered.isEmpty ? [view[0]] : covered)
+                } else {
+                    log.append(randomItem(n, using: &rng))
+                }
+            }
+            #expect(log.foldIssues.isEmpty)
+            #expect(try pruned(log).compactedForModel() == log.compactedForModel(), "\(describeFold(log))")
+        }
+    }
+
+    /// 失败时打印两边的视图(序号@锚点)与替换标记,便于复现。
+    private func describeFold(_ log: Conversation) -> String {
+        let v = LedgerFolding.model(log.entries).view.map { "\($0.seq)@\($0.anchor)" }.joined(separator: " ")
+        let p = (try? pruned(log)).map { LedgerFolding.model($0.entries).view.map { "\($0.seq)@\($0.anchor)" }.joined(separator: " ") } ?? ""
+        let marks = log.entries.compactMap { e -> String? in
+            switch e.kind {
+            case .coverList(let l): return "#\(e.seq)L\(l)"
+            case .item(_, .replace(_, _, let a)): return "#\(e.seq)R@\(a)"
+            default: return nil
+            }
+        }.joined(separator: " ")
+        return "ORIG[\(v)] PRUNED[\(p)] MARKS[\(marks)]"
+    }
+}

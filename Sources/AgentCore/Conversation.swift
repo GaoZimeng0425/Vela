@@ -79,38 +79,54 @@ public struct Conversation: Sendable, Equatable, Codable {
         return copy
     }
 
-    public mutating func append(_ item: ConversationItem) {
-        entries.append(LedgerEntry(seq: nextSeq, kind: .item(item, .append)))
+    /// 追加一条 append 条目,返回它的序号。
+    @discardableResult
+    public mutating func append(_ item: ConversationItem) -> Int {
+        let seq = nextSeq
+        entries.append(LedgerEntry(seq: seq, kind: .item(item, .append)))
+        return seq
     }
 
     /// 追加一条替换:盖住 `covered` 里的序号(按模型视图顺序),本条在模型视图里顶替那一段。
     /// 盖多条时先追加一条留底记录(完整清单),再追加带 replace 标记的条目;只盖一条时标记本身就是清单。
-    /// 只追加,被盖的条目仍在账上、仍在原样投影里。`covered` 为空时不入账,返回 nil。
+    /// 只追加,被盖的条目仍在账上、仍在原样投影里。返回替换条目的序号。
+    /// 本条在模型视图里的位置见 `LedgerFolding.model`(盖不连续的几条时落在第一条被盖条目处)。
+    /// - Throws: 清单为空、有重复、序号不在账上或指向留底记录时抛错,账不变。
     @discardableResult
-    public mutating func appendReplacement(_ item: ConversationItem, covering covered: [Int]) -> Int? {
-        guard let first = covered.first, let last = covered.last else { return nil }
+    public mutating func appendReplacement(
+        _ item: ConversationItem, covering covered: [Int]
+    ) throws(LedgerReplacementError) -> Int {
+        let anchor = try LedgerFolding.anchorForCover(covered, in: entries)
+        let first = covered[0], last = covered[covered.count - 1]
         if covered.count > 1 {
             entries.append(LedgerEntry(seq: nextSeq, kind: .coverList(covered)))
         }
         let seq = nextSeq
-        entries.append(LedgerEntry(seq: seq, kind: .item(item, .replace(firstSeq: first, lastSeq: last))))
+        entries.append(LedgerEntry(seq: seq, kind: .item(item, .replace(firstSeq: first, lastSeq: last, anchorSeq: anchor))))
         return seq
     }
 
-    public func appendingReplacement(_ item: ConversationItem, covering covered: [Int]) -> Conversation {
+    public func appendingReplacement(
+        _ item: ConversationItem, covering covered: [Int]
+    ) throws(LedgerReplacementError) -> Conversation {
         var copy = self
-        copy.appendReplacement(item, covering: covered)
+        try copy.appendReplacement(item, covering: covered)
         return copy
     }
 
     /// 模型投影(发给模型的视图):折叠 replace,再套观察规则——只保留最近 `keep` 条观察,更早的丢弃
     /// (工具执行后屏幕已变,旧观察只会误导模型并烧 token;账本身不丢)。
     public func compactedForModel(keepingLatestObservations keep: Int = 1) -> [ConversationItem] {
-        LedgerFolding.keepingLatestObservations(LedgerFolding.model(entries).map(\.item), keep: keep)
+        LedgerFolding.keepingLatestObservations(LedgerFolding.model(entries).view.map(\.item), keep: keep)
     }
 
+    /// 折叠模型投影时发现的账面问题(留底清单缺失、对不上、没有归属)。出问题的替换什么也不盖;
+    /// 调用方据此记警告(第 3 步接到 AgentLoop)。账正常时为空。
+    public var foldIssues: [LedgerFoldIssue] { LedgerFolding.model(entries).issues }
+
     /// 延续种子(ADR-0014):超出预算从最旧丢弃,头部留一行占位,总条数 ≤ `maxItems`。
-    /// 按原样投影截断、重新编号(第 3 步随长期会话退役)。
+    /// 基于原样投影截断、重新编号,替换条目一律不带:第 2 步瘦身上线后到第 3 步本方法退役之间,
+    /// 延续场会把已被短版盖住的原文带回模型视图(已知窗口期)。
     public func truncatedForContinuation(maxItems: Int) -> Conversation {
         let items = self.items
         guard items.count > maxItems else { return self }
