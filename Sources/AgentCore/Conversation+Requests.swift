@@ -37,6 +37,24 @@ extension Conversation {
         LedgerFolding.model(entries).view.map(\.seq)
     }
 
+    /// 模型视图要用到的最小序号:视图里各条的序号,以及替换条目引用的留底记录序号,取最小;账上没有视图条目为 nil。
+    /// 序号小于它的条目都不影响模型视图——`droppingEntries(before:)` 丢掉它们,折叠出的视图逐条相同。
+    public var viewFloorSeq: Int? {
+        let view = LedgerFolding.model(entries).view
+        let summaries = view.compactMap { slot -> Int? in
+            guard case .item(_, .replace(_, _, _, let summarySeq))? = entry(at: slot.seq)?.kind else { return nil }
+            return summarySeq
+        }
+        return (view.map(\.seq) + summaries).min()
+    }
+
+    /// 只留序号不小于 `seq` 的条目(前缀丢弃;内存里只留模型视图要用的那段,账本身仍在会话记录里)。
+    public func droppingEntries(before seq: Int) -> Conversation {
+        var copy = self
+        copy.entries = entries.filter { $0.seq >= seq }
+        return copy
+    }
+
     /// 复原第 `replySeq` 条模型回复当时发出的请求。条目按序号原样取(观察的截图字节若已剥离,复原出的也没有)。
     public func restoredRequest(forReplySeq replySeq: Int) throws(RequestRestoreError) -> ModelRequest {
         guard let reply = entry(at: replySeq), case .item(.assistant, _) = reply.kind else { throw .replyNotFound(replySeq) }

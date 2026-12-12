@@ -29,8 +29,12 @@ struct SessionJournalLedgerTests {
     func roundTripsEveryKind() async throws {
         let journal = tempLedgerJournal()
         _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", (Self.base + Self.compaction).map(JournalEntry.ledger))
+        let whole = try Conversation(entries: Self.base + Self.compaction)
+        #expect(journal.readWholeLedger() == whole)
+        // 内存里的账只留模型视图要用的那段:视图逐条相同
         let seed = try #require(journal.restoreLedger())
-        #expect(seed.conversation == (try Conversation(entries: Self.base + Self.compaction)))
+        #expect(seed.conversation == AgentFlow.memoryLedger(whole))
+        #expect(seed.conversation.compactedForModel() == whole.compactedForModel())
         #expect(seed.unjournaledEntries.isEmpty)
     }
 
@@ -42,8 +46,8 @@ struct SessionJournalLedgerTests {
                 let kept = Self.base + Self.compaction.prefix(written)
                 let id = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", kept.map(JournalEntry.ledger))
                 if halfLine { try appendRaw(#"{"sessionId":"x","seq":99,"type":"compaction-"#, to: journal.fileURL(for: id)) }
-                let seed = try #require(journal.restoreLedger())
-                var log = seed.conversation
+                var log = try #require(journal.readWholeLedger())
+                #expect(try #require(journal.restoreLedger()).conversation.compactedForModel() == log.compactedForModel())
                 #expect(log.entries.map(\.seq) == kept.map(\.seq), "写了 \(written) 条")
                 #expect(log.foldIssues.isEmpty)
                 let checkpointLanded = written >= 3

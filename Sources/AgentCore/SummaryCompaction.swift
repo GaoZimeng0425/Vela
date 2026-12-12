@@ -131,7 +131,7 @@ public struct SummaryCompaction: Compacting {
         do {
             try log.appendReplacement(.user(CheckpointTemplate.render(draft)), covering: region.covered,
                                       summary: SummaryProvenance(tokensBefore: tokens, model: modelName, draft: draft))
-            log.appendUnchecked(.compactionEnd(CompactionEnd()))
+            log.appendUnchecked(.compactionEnd(CompactionEnd(viewFloorSeq: log.viewFloorSeq)))
             compactionDebugLog("摘要:盖住 \(region.covered.count) 条(约 \(tokens) token)")
             return log
         } catch {

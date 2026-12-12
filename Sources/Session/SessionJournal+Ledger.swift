@@ -8,72 +8,43 @@ import AgentCore
 public struct RestoredLedger: Sendable, Equatable {
     /// 最新一段的会话 id(下一次运行的记录文件接在它之后)
     public let sessionId: String
-    /// 整条链拼回的账(按账序号;旧格式的记录按位置补编号)
+    /// 内存里的账:按账序号拼回,只留模型视图要用的那段(`AgentFlow.memoryLedger`:丢掉视图下界之前的前缀、剥离截图)。
+    /// 更早的条目仍在会话记录里,按需读(`readWholeLedger`)
     public let conversation: Conversation
     public let endedAt: TimeInterval
     public let grantedRuleIDs: Set<String>
-    /// 最新一场里进了收件口却没被读走的输入(重启后标「未处理」,不自动跑;ADR-0024 4.4 第 9 条)
+    /// 最新一次运行里进了收件口却没被读走的输入(重启后标「未处理」,不自动跑;ADR-0024 4.4 第 9 条)
     public let unreadInputs: [JournalEntry.InboxNote]
-    /// 账上已有、会话记录里还没有的条目:中途退出时卡在工具调用与结果之间,重启给它补的「已取消」结果。
+    /// 账上已有、会话记录里还没有的条目:中途退出时卡在工具调用与结果之间,重启给它补的「已取消」结果(或作废调用的替换)。
     /// 已经接在 `conversation` 末尾;下一次运行开头补记进会话记录
     public let unjournaledEntries: [LedgerEntry]
 }
 
 extension SessionJournal {
-    /// 重启拼回整本账:最新一段有账的 Agent 记录 + 沿 continuation 往前拼到链头(或已被清理的那一段)。
-    /// 与运行期一致:一场里各轮(含出错、被拒、打断的那一轮)已入账的部分都在账上,所以不按收尾结局挑。
-    /// 没有日志条目的(开麦失败、收音失败、没听到内容)照旧跳过。
+    /// 重启拼回账(读一遍主链上要用的段,见 `loadMainLedger`)。
     public func restoreLedger(maxFiles: Int = 100_000) -> RestoredLedger? {
-        guard let (lines, chain) = mainAgentChain(maxFiles: maxFiles), let newest = chain.last else { return nil }
+        loadMainLedger(maxFiles: maxFiles).map(restoreLedger(from:))
+    }
+
+    /// 从读好的主链段拼回账。与运行期一致:一次运行里各轮(含出错、被拒、打断的那一轮)已入账的部分都在账上,
+    /// 所以不按收尾结局挑。
+    public func restoreLedger(from load: MainLedgerSegments) -> RestoredLedger {
+        let chain = load.segments
+        let newest = chain[chain.count - 1]
         let rebuilt = Self.rebuild(chain)
-        let ended = newest.end?.timestamp ?? lines.last?.timestamp ?? now()
+        let ended = newest.end?.timestamp ?? load.newestLines.last?.timestamp ?? now()
         return RestoredLedger(
             sessionId: newest.id,
-            conversation: rebuilt.conversation,
+            conversation: AgentFlow.memoryLedger(rebuilt.conversation),
             endedAt: ended.timeIntervalSince1970,
             grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
             unreadInputs: Self.unreadInputs(of: chain),
             unjournaledEntries: rebuilt.unjournaledEntries)
     }
 
-    /// 主 Agent 的那条链(从旧到新)与最新一场的全部行:最新一场有账的 Agent 会话,沿 continuation 往前读到头。
-    func mainAgentChain(maxFiles: Int = 100_000) -> (newestLines: [JournalLine], chain: [ParsedSession])? {
-        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
-            .filter { $0.hasSuffix(".jsonl") }
-            .map { String($0.dropLast(".jsonl".count)) }
-            .sorted(by: >)
-        var index = 0
-        while index < ids.count {
-            // 同一秒里开的几场,文件名只差随机后缀、排不出先后:一起读,取账序号最大的那场(旧格式按文件名)
-            let second = ids[index].prefix(15)
-            let group = ids[index...].prefix { $0.prefix(15) == second }
-            index += group.count
-            let candidates = group.compactMap { id -> (lines: [JournalLine], parsed: ParsedSession)? in
-                guard let lines = try? Self.readLines(fileURL(for: id)), let parsed = Self.parse(lines, id: id),
-                      parsed.kind == .agent, parsed.hasLedger || parsed.restartsLedger else { return nil }
-                return (lines, parsed)
-            }
-            // 被同组别的文件接上(continuation)或归档(重新开始)的那个更旧,先排除;剩下的取账序号最大的
-            let superseded = Set(candidates.flatMap { [$0.parsed.continues, $0.parsed.archived].compactMap { $0 } })
-            guard let newest = candidates.filter({ !superseded.contains($0.parsed.id) }).max(by: {
-                ($0.parsed.ledger.last?.seq ?? 0, $0.parsed.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.parsed.id)
-            }) else { continue }
-            return (newest.lines, agentChain(endingWith: newest.parsed, maxFiles: maxFiles))
-        }
-        return nil
-    }
-
-    /// 沿 continuation 往前读,交回从旧到新的一串(读不到的那一场即链头;防环)。
-    func agentChain(endingWith newest: ParsedSession, maxFiles: Int) -> [ParsedSession] {
-        var chain = [newest]
-        var visited = Set<String>()
-        var previous = newest.continues
-        while !chain[chain.count - 1].restartsLedger, let from = previous, chain.count < maxFiles, visited.insert(from).inserted,
-              let earlier = (try? Self.readLines(fileURL(for: from))).flatMap({ Self.parse($0, id: from) }) {
-            chain.append(earlier)
-            previous = earlier.continues
-        }
-        return chain.reversed()
+    /// 按需读整本账(复原早先的请求、翻记录):主链上还在盘上的段全读,不丢前缀。
+    public func readWholeLedger() -> Conversation? {
+        loadMainLedger(neededOnly: false).map { Self.rebuild($0.segments).conversation }
     }
 
     /// 从旧到新的一串记录拼回账,交回账与补的「已取消」结果(已接在账尾)。
@@ -126,7 +97,7 @@ extension SessionJournal {
     }
 
     /// 一场记录读出来的样子。
-    struct ParsedSession {
+    struct ParsedSession: Sendable {
         var id = ""
         var kind: SessionKind?
         /// 重新开始另起的新账第一段(拼账读到这里为止)

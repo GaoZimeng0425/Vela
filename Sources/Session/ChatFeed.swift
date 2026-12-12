@@ -150,9 +150,13 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 回读
 
+    /// 启动回填最多上屏几条消息:长期会话的账很长,全上屏既慢又没人往回翻那么远;更早的在会话记录里
+    public static let seedMessageLimit = 200
+
     /// 用会话日志填充(启动时回读整本长期会话的原样投影);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
     public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
         for item in conversation.items { append(item) }
+        if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
         for note in unread {
             add(.user(Self.said(in: note.text) ?? note.text, note.source), mark: .unprocessed)
         }

@@ -160,12 +160,20 @@ final class AppEnvironment: ObservableObject {
             context: contextState)
         // 会话记录(ADR-0020):一场一个 JSONL,保留 30 天、原始录音只留 7 天(启动时清旧的)
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        // 启动即清一次,之后每天一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
-        Task.detached {
+        // 启动时在后台读一遍主 Agent 的链:拼账交给 AgentFlow(不占主线程,第一次运行开头等它),同一份解析接着做启动清理;
+        // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
+        let restoring = Task.detached { () -> RestoredLedger? in
             journal.excludeFromBackup()
+            let load = journal.loadMainLedger()
+            let restored = load.map { journal.restoreLedger(from: $0) }
+            // 启动清理用这份解析,做完就放掉(单独一个任务,别让每日循环一直攥着它)
+            Task.detached { journal.prune(keepingDays: 30, audioKeepingDays: 7, mainLedger: load) }
+            return restored
+        }
+        Task.detached {
             while !Task.isCancelled {
-                journal.prune(keepingDays: 30, audioKeepingDays: 7)
                 try? await Task.sleep(for: .seconds(86_400))
+                journal.prune(keepingDays: 30, audioKeepingDays: 7)
             }
         }
         let dictationMode = dictation ?? DictationFlow(
@@ -192,7 +200,8 @@ final class AppEnvironment: ObservableObject {
             // (摘要模型先用决策模型;单独配便宜模型时换掉 model/modelName 即可)
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
-                model: brainModel, modelName: ModelPreferences.brainModel)
+                model: brainModel, modelName: ModelPreferences.brainModel),
+            restoring: restoring
         )
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.coordinator = coordinator

@@ -48,13 +48,17 @@ public struct SummaryProvenance: Sendable, Equatable {
     }
 }
 
-/// 压缩结束(解锁)。摘要失败时只记开始与结束两条,结束带失败原因——即账上的警告。
+/// 压缩结束。摘要失败时只记开始与结束两条,结束带失败原因——即账上的警告。
 public struct CompactionEnd: Sendable, Equatable, Codable {
     /// 失败原因;成功为 nil
     public let failure: String?
+    /// 成功时:这次压缩之后模型视图要用到的最小序号(`Conversation.viewFloorSeq`)。之后视图只会再盖掉条目,
+    /// 这个下界只升不降——重启拼账从含它的那段读起就够,更早的段按需再读
+    public let viewFloorSeq: Int?
 
-    public init(failure: String? = nil) {
+    public init(failure: String? = nil, viewFloorSeq: Int? = nil) {
         self.failure = failure
+        self.viewFloorSeq = viewFloorSeq
     }
 }
 

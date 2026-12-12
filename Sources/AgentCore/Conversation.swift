@@ -43,7 +43,7 @@ public enum ConversationItem: Sendable, Equatable, Codable {
 /// 每条带「怎么加入模型视图」的标记;同一本账有两种读法——
 /// 原样投影(`items`,给人看:会话记录、消息列表回填)与模型投影(`compactedForModel`,发给模型)。
 public struct Conversation: Sendable, Equatable, Codable {
-    public private(set) var entries: [LedgerEntry]
+    public internal(set) var entries: [LedgerEntry]
 
     /// 从一串条目新开一本账:全部 append,序号从 1 起连续。
     public init(items: [ConversationItem] = []) {

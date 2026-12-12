@@ -46,6 +46,8 @@ public final class AgentFlow: SessionMode {
     var lastSessionID: String?
     /// 最近一次会话的完整日志(工单 13;收口/步尽=outcome.conversation,中止=LoopAborted.conversation)。
     public internal(set) var lastLog: Conversation?
+    /// 后台拼账的任务(装进来之前不开运行)
+    var pendingRestore: Task<RestoredLedger?, Never>?
     /// 账上从最近一次压缩成功起连着失败了几次(达到阈值提示用户,`noteCompactionEnd`)
     var summaryFailures = 0
     /// 账上已有、会话记录里还没有的条目(重启时给没有结果的工具调用补的「已取消」);下一次运行开头补记
@@ -88,7 +90,8 @@ public final class AgentFlow: SessionMode {
         feed: ChatFeed? = nil,
         context: ContextState = ContextState(),
         frontmostName: @escaping @Sendable () -> String? = { nil },
-        compactor: any Compacting = NoCompaction()
+        compactor: any Compacting = NoCompaction(),
+        restoring: Task<RestoredLedger?, Never>? = nil
     ) {
         self.transcriber = transcriber
         self.model = model
@@ -111,18 +114,12 @@ public final class AgentFlow: SessionMode {
         self.context = context
         self.frontmostName = frontmostName
         self.compactor = compactor
-        // 重启恢复:从会话记录按账序号重建整本账(含放行记忆;ADR-0024 4.8、ADR-0020)
-        if let seed = journal?.restoreLedger() {
-            lastLog = seed.conversation
-            unjournaledEntries = seed.unjournaledEntries
-            lastEndedAt = seed.endedAt
-            lastSessionID = seed.sessionId
-            approvalMemory.replaceAll(seed.grantedRuleIDs)
-            summaryFailures = Self.trailingSummaryFailures(seed.conversation)
-            feed?.seed(seed.conversation, unread: seed.unreadInputs)  // 对话窗口显示整本账的原样投影(ADR-0021);没读到的标「未处理」
-            if case let issues = seed.conversation.foldIssues, !issues.isEmpty {
-                Self.dbg("账面警告(重启重建):" + issues.map(\.description).joined(separator: ";"))
-            }
+        // 重启恢复:从会话记录按账序号拼回账(含放行记忆;ADR-0024 4.8、ADR-0020)。
+        // 组装根交来后台拼账的任务时不占主线程,第一次运行开头等它;没交就在这里现拼(单测)
+        if let restoring {
+            pendingRestore = restoring
+        } else if let seed = journal?.restoreLedger() {
+            apply(seed)
         }
     }
 
@@ -220,6 +217,7 @@ public final class AgentFlow: SessionMode {
 
     private func perform(transcript: String, pointed: [PointingInput], recorder: AgentRecorder, source: ChatFeed.Source) async {
         defer { releasePointing() }
+        await awaitRestore()
         guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
@@ -320,7 +318,7 @@ public final class AgentFlow: SessionMode {
         recorder: AgentRecorder, speaks: Bool
     ) async -> TurnResult {
         func finish(_ outcome: JournalEntry.SessionEnd.Outcome, _ reason: String?, _ ledger: Conversation) -> TurnResult {
-            lastLog = ledger
+            lastLog = Self.memoryLedger(ledger)
             persist(recorder.sessionID)
             return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
         }

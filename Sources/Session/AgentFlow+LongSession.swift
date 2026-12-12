@@ -37,6 +37,7 @@ extension AgentFlow {
     /// 记忆不动;放行记忆与状态块任务态一并清掉。会话记录里写一个新账的第一段(`ledger-restart`),
     /// 重启拼账读到它为止。有运行在跑时不做,返回 false(先停止再重新开始)。
     public func startOver() async -> Bool {
+        await awaitRestore()
         guard !isRunning else { return false }
         let archived = lastSessionID
         if let journal {

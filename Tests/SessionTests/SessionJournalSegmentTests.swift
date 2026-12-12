@@ -10,14 +10,14 @@ struct SessionJournalSegmentTests {
     private static func user(_ n: Int) -> LedgerEntry { LedgerEntry(seq: n, kind: .item(.user("用户说:「\(n)」"), .append)) }
     private static let request = RequestConfig(system: "sys", tools: [], model: "glm")
 
-    private static func compaction(start: Int, covering covered: [Int]) -> [LedgerEntry] {
+    private static func compaction(start: Int, covering covered: [Int], floor: Int) -> [LedgerEntry] {
         [
             LedgerEntry(seq: start, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
             LedgerEntry(seq: start + 1, kind: .compactionSummary(CompactionSummary(covered: covered, model: "glm", draft: "稿"))),
             LedgerEntry(seq: start + 2, kind: .item(.user("〔检查点 \(start)〕"),
                                                     .replace(firstSeq: covered[0], lastSeq: covered[covered.count - 1],
                                                              anchorSeq: 1, summarySeq: start + 1))),
-            LedgerEntry(seq: start + 3, kind: .compactionEnd(CompactionEnd())),
+            LedgerEntry(seq: start + 3, kind: .compactionEnd(CompactionEnd(viewFloorSeq: floor))),
         ]
     }
 
@@ -48,10 +48,10 @@ struct SessionJournalSegmentTests {
     private func twoCompactions(ages: [Double]) -> [(entries: [LedgerEntry], ageDays: Double)] {
         let a = (1...4).map(Self.user)
         let b = [Self.user(5), Self.user(6)]
-        let c = Self.compaction(start: 7, covering: [1, 2, 3, 4])
+        let c = Self.compaction(start: 7, covering: [1, 2, 3, 4], floor: 5)
             + [LedgerEntry(seq: 11, kind: .request(Self.request))] + Self.reply(12, request: 11, sent: [9, 5, 6])
             + [Self.user(13)]
-        let d = Self.compaction(start: 14, covering: [9, 5, 6, 12, 13])
+        let d = Self.compaction(start: 14, covering: [9, 5, 6, 12, 13], floor: 15)
             + [LedgerEntry(seq: 18, kind: .request(Self.request)), Self.user(19)] + Self.reply(20, request: 18, sent: [16, 19])
         return zip([a, b, c, d], ages).map { ($0, $1) }
     }
@@ -60,10 +60,10 @@ struct SessionJournalSegmentTests {
     func prunesCoveredPrefix() async throws {
         let journal = tempLedgerJournal("segments")
         let ids = try await writeChain(journal, twoCompactions(ages: [40, 40, 40, 40]))
-        let before = try #require(journal.restoreLedger()).conversation
+        let before = try #require(journal.readWholeLedger())
         journal.prune(keepingDays: 30)
         #expect(ids.map { exists(journal, $0) } == [false, false, false, true])
-        let after = try #require(journal.restoreLedger()).conversation
+        let after = try #require(journal.readWholeLedger())
         #expect(after.compactedForModel() == before.compactedForModel())
         #expect(after.foldIssues.isEmpty)
         #expect(try after.restoredRequest(forReplySeq: 20) == before.restoredRequest(forReplySeq: 20))
@@ -75,10 +75,10 @@ struct SessionJournalSegmentTests {
         // 只有第一次压缩:B 里的 #5、#6 还在模型视图里
         let segments = Array(twoCompactions(ages: [40, 40, 40, 40]).prefix(3))
         let ids = try await writeChain(journal, segments)
-        let before = try #require(journal.restoreLedger()).conversation
+        let before = try #require(journal.readWholeLedger())
         journal.prune(keepingDays: 30)
         #expect(ids.map { exists(journal, $0) } == [false, true, true])
-        let after = try #require(journal.restoreLedger()).conversation
+        let after = try #require(journal.readWholeLedger())
         #expect(after.compactedForModel() == before.compactedForModel())
         #expect(try after.restoredRequest(forReplySeq: 12) == before.restoredRequest(forReplySeq: 12))
     }
@@ -104,10 +104,10 @@ struct SessionJournalSegmentTests {
         let journal = tempLedgerJournal("segments-referenced")
         // C 还在 30 天内:A、B 本来都可删;C 里的回复 #12 当时发出过 B 的 #5、#6,所以 B 留下
         let ids = try await writeChain(journal, twoCompactions(ages: [40, 40, 10, 10]))
-        let before = try #require(journal.restoreLedger()).conversation
+        let before = try #require(journal.readWholeLedger())
         journal.prune(keepingDays: 30)
         #expect(ids.map { exists(journal, $0) } == [false, true, true, true])
-        let after = try #require(journal.restoreLedger()).conversation
+        let after = try #require(journal.readWholeLedger())
         #expect(after.compactedForModel() == before.compactedForModel())
         #expect(try after.restoredRequest(forReplySeq: 12) == before.restoredRequest(forReplySeq: 12))
         #expect(try after.restoredRequest(forReplySeq: 20) == before.restoredRequest(forReplySeq: 20))
@@ -123,7 +123,7 @@ struct SessionJournalSegmentTests {
                                               ofItemAtPath: journal.fileURL(for: ids[2]).path)
         journal.prune(keepingDays: 30)
         #expect(ids.map { exists(journal, $0) } == [false, false, false, true])
-        let after = try #require(journal.restoreLedger()).conversation
+        let after = try #require(journal.readWholeLedger())
         #expect(try after.restoredRequest(forReplySeq: 20).items.count == 2)
     }
 
@@ -142,5 +142,26 @@ struct SessionJournalSegmentTests {
         #expect(!exists(journal, stray))
         #expect(exists(journal, ids[0]))
         #expect(fm.fileExists(atPath: attachments.path))
+    }
+
+    @Test("重启只读要用的段:内存里的账从视图下界起,视图与读整本逐条相同;更早的段不解析")
+    func restoreReadsOnlyNeededSegments() async throws {
+        let journal = tempLedgerJournal("segments-needed")
+        let ids = try await writeChain(journal, twoCompactions(ages: [1, 1, 1, 1]))
+        let load = try #require(journal.loadMainLedger())
+        #expect(load.segments.map(\.id) == [ids[3]])
+        #expect(load.olderHead == ids[2])
+        let restored = journal.restoreLedger(from: load)
+        let whole = try #require(journal.readWholeLedger())
+        #expect(restored.conversation.compactedForModel() == whole.compactedForModel())
+        #expect(restored.conversation.entries.first?.seq == 15)
+        #expect(restored.conversation.foldIssues.isEmpty)
+        // 只有第一次压缩时,下界在 B(保留尾部),并上 C 里回复引用的 #5:从 B 读起
+        let tail = tempLedgerJournal("segments-needed-tail")
+        let tailIDs = try await writeChain(tail, Array(twoCompactions(ages: [1, 1, 1, 1]).prefix(3)))
+        #expect(try #require(tail.loadMainLedger()).segments.map(\.id) == Array(tailIDs[1...]))
+        // 都在 30 天内:读了的段都留,更早没读的段也不删
+        journal.prune(keepingDays: 30, mainLedger: load)
+        #expect(ids.map { exists(journal, $0) } == [true, true, true, true])
     }
 }

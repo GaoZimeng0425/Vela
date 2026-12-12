@@ -39,6 +39,26 @@ struct LongSessionExitTests {
         #expect(restarted.summaryFailures == failures)
     }
 
+    @Test("启动回填只上屏最近 200 条;后台拼账交来的账在第一次运行开头装进来")
+    func seedLimitAndBackgroundRestore() async throws {
+        let feed = ChatFeed()
+        feed.seed(Conversation(items: (1...300).map { .user("用户说:「第\($0)句」") }))
+        #expect(feed.messages.count == ChatFeed.seedMessageLimit)
+        #expect(feed.messages.last?.kind == .user("第300句", .voice))
+
+        let journal = tempLedgerJournal("background-restore")
+        _ = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
+            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「旧的事」"), .append))),
+        ])
+        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
+        let flow = AgentFlow(transcriber: LedgerSilentTranscriber(), model: model, tools: LedgerQuickTools(),
+                             sensors: LedgerQuietSensor(), status: LedgerSilentPanel(), journal: journal,
+                             restoring: Task.detached { journal.restoreLedger() })
+        await flow.run(typed: "新的事")
+        #expect(model.requests.first?.items.first == .user("用户说:「旧的事」"))
+        #expect(flow.lastLog?.entries.first?.seq == 1)
+    }
+
     @Test("重新开始:旧账归档(文件还在、不在主链上),新的一轮从空账开始;重启读到的是新账")
     func startOverArchivesLedger() async throws {
         let journal = tempLedgerJournal("start-over")
