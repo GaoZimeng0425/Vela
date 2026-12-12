@@ -12,7 +12,8 @@ public protocol EventNode: Sendable {
 
 /// 节点接上时从哪取(ADR-0023 第 10 节第 4 条)
 public enum DeliveryStart: Sendable, Equatable {
-    /// 接着取:只取「待取」的记录(第一次接上处理位置视为 0)
+    /// 接着取:取该节点全部「待取」的记录,按 seq 升序。处理位置(cursor)只记录走到哪,
+    /// 不用来过滤——待取的记录总在 cursor 之后或就是没取走的那几条
     case resume
     /// 重放:先把 seq ≥ from 的全部投递(不论取没取过)按序重交一遍,再接着取「待取」。
     /// 只给「状态从头算」的节点用(如看板从 0 起)

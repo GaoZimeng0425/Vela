@@ -82,6 +82,23 @@ struct RouteTableTests {
         #expect(found.contains { $0.contains("desktop 的 consumes 没有声明吃「input.typed」") })
     }
 
+    @Test("校验:source 引用未声明节点 = 错误")
+    func sourceMustBeDeclared() {
+        var table = sample
+        table.routes.append(Route(from: "input.typed", to: "main", source: "keybaord"))
+        #expect(errors(table).contains { $0.contains("source 节点 keybaord 没有在 nodes 里声明") })
+    }
+
+    @Test("校验:写了 source 时,from 须由这个 source 节点产出(别的节点产出不算)")
+    func sourceMustProduceFrom() {
+        var table = sample
+        table.nodes["voice"] = NodeDeclaration(produces: ["input.utterance"])
+        table.routes.append(Route(from: "input.typed", to: "main", source: "keyboard"))
+        #expect(errors(table).isEmpty)
+        table.routes.append(Route(from: "input.typed", to: "main", source: "voice"))  // keyboard 产出,但 voice 不产出
+        #expect(errors(table).contains { $0.contains("source 节点 voice 的 produces 不产出「input.typed」") })
+    }
+
     @Test("校验:通配 from 只能投给吃得下整个通配的节点")
     func wildcardCoverage() {
         var table = sample

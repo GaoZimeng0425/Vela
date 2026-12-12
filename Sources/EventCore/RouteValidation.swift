@@ -8,16 +8,30 @@ public struct EventCoreProblem: Sendable, Equatable, CustomStringConvertible {
         case warning
     }
 
+    /// 问题出在哪一块:组装根据此决定弹给用户还是只记日志
+    public enum Area: String, Sendable, Equatable {
+        /// 路由表加载与校验(含 app 交来的规则)
+        case routeTable
+        /// 日志库打不开、读写失败
+        case storage
+        /// 入口或产出句柄交来的事件被拒收(信任边界、声明外类型)
+        case intake
+        /// 节点处理出错、投递的事件读不出
+        case node
+    }
+
     public let severity: Severity
+    public let area: Area
     public let message: String
 
-    public init(_ severity: Severity, _ message: String) {
+    public init(_ severity: Severity, _ message: String, area: Area = .routeTable) {
         self.severity = severity
+        self.area = area
         self.message = message
     }
 
-    public static func error(_ message: String) -> EventCoreProblem { .init(.error, message) }
-    public static func warning(_ message: String) -> EventCoreProblem { .init(.warning, message) }
+    public static func error(_ message: String, area: Area = .routeTable) -> EventCoreProblem { .init(.error, message, area: area) }
+    public static func warning(_ message: String, area: Area = .routeTable) -> EventCoreProblem { .init(.warning, message, area: area) }
 
     public var description: String { "[\(severity.rawValue)] \(message)" }
 }
@@ -31,6 +45,11 @@ public enum RouteValidator {
     /// 只有这两个入口节点可以产出与 input.* 有交集的类型(用户的话按来源认,第 7 条)
     public static let userInputNodes: Set<String> = ["voice", "keyboard"]
     static let userInputPattern = "input.*"
+
+    /// 信任边界(第 7 条):input.* 只能来自 voice、keyboard;hub 落库前按它硬拦
+    static func isTrustedInput(type: String, source: String) -> Bool {
+        !TypePattern.matches(userInputPattern, type: type) || userInputNodes.contains(source)
+    }
 
     public static func validate(_ table: RouteTable, rules: [RouteRule] = []) -> [EventCoreProblem] {
         var problems = patternProblems(table)
@@ -55,11 +74,20 @@ public enum RouteValidator {
         return problems
     }
 
-    /// 每条路由:to 节点已声明且吃得下 from;from 至少有一个节点产出
+    /// 每条路由:to 节点已声明且吃得下 from;from 有节点产出——写了 source 时,该 source 须是已声明的节点且它产出 from
     static func routeProblems(_ table: RouteTable) -> [EventCoreProblem] {
         var problems: [EventCoreProblem] = []
         for route in table.routes {
             let label = "路由 \(route.from) → \(route.to)"
+            if let source = route.source {
+                if let producer = table.nodes[source] {
+                    if !producer.produces.contains(where: { TypePattern.overlaps($0, route.from) }) {
+                        problems.append(.error("\(label):source 节点 \(source) 的 produces 不产出「\(route.from)」"))
+                    }
+                } else {
+                    problems.append(.error("\(label):source 节点 \(source) 没有在 nodes 里声明"))
+                }
+            }
             if let target = table.nodes[route.to] {
                 if !target.consumes.contains(where: { TypePattern.covers($0, route.from) }) {
                     problems.append(.error("\(label):节点 \(route.to) 的 consumes 没有声明吃「\(route.from)」"))
@@ -70,7 +98,7 @@ public enum RouteValidator {
             let produced = table.nodes.values.contains { node in
                 node.produces.contains { TypePattern.overlaps($0, route.from) }
             }
-            if !produced {
+            if route.source == nil, !produced {
                 problems.append(.error("\(label):没有任何节点的 produces 产出「\(route.from)」"))
             }
         }

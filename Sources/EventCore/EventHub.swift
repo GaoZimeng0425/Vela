@@ -3,6 +3,9 @@ import Foundation
 /// 事件中心(ADR-0015 / ADR-0023 第 4 条):去重 → 盖章 → 一次事务落日志库(事件 + 投递)→ 叫醒目标节点。
 /// 不解释事件语义,不认识任何节点是什么;无人接的事件只记录、不唤醒。
 /// 投递不丢:节点没取走的记录一直在日志库里等(ADR-0023 第 10 节)。
+///
+/// 引用环:hub → links → 取件任务 → NodeRunner → hub。节点接着时 hub 不会释放,
+/// 要放下 hub 先 disconnect 全部节点(进程内常驻,组装根一般不放)。
 public actor EventHub {
     /// 问题回调:错误(没能落盘等)与警告(声明外产出、节点处理出错等)都经它交给组装根
     public typealias ProblemHandler = @Sendable (EventCoreProblem) -> Void
@@ -15,13 +18,26 @@ public actor EventHub {
         let task: Task<Void, Never>
     }
 
-    public let store: EventStore
+    /// 日志库;打不开时为 nil,此时一切事件拒收(没落盘就不投递)
+    public let store: EventStore?
+    /// 日志库打不开的原因(store 为 nil 时有值)
+    public let unavailableReason: String?
     public private(set) var routes: RouteTable
     private let onProblem: ProblemHandler
     private var links: [String: NodeLink] = [:]
 
     public init(store: EventStore, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in }) {
         self.store = store
+        self.unavailableReason = nil
+        self.routes = routes
+        self.onProblem = onProblem
+    }
+
+    /// 日志库打不开时的 hub:照常构造,但所有事件拒收并报错,节点接不上——
+    /// 不拿内存库兜底,业务节点永远不会收到没落盘的事件。
+    public init(unavailable reason: String, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in }) {
+        self.store = nil
+        self.unavailableReason = reason
         self.routes = routes
         self.onProblem = onProblem
     }
@@ -37,8 +53,9 @@ public actor EventHub {
     /// 返回盖过章的事件;重复、被拒或没能落盘返回 nil(没落盘的不派发、不占序号,来源可重发)。
     @discardableResult
     public func receive(_ event: SourceEvent, from source: String) -> SubscriberEvent? {
+        guard admitsInput(event, from: source) else { return nil }
         if routes.declares(node: source, produces: event.type) == false {
-            report(.warning("入口 \(source) 交来的「\(event.type)」不在它声明的 produces 里,已拒收(id \(event.id))"))
+            report(.warning("入口 \(source) 交来的「\(event.type)」不在它声明的 produces 里,已拒收(id \(event.id))", area: .intake))
             return nil
         }
         return record(event, source: source, hops: 0, rootSeq: nil)
@@ -46,22 +63,40 @@ public actor EventHub {
 
     /// 产出句柄交回的事件:深度 +1、根序号继承、来源 = 节点;类型须在节点声明的 produces 之内
     func emit(_ event: SourceEvent, from node: String, parent: SubscriberEvent) -> SubscriberEvent? {
+        guard admitsInput(event, from: node) else { return nil }
         guard routes.declares(node: node, produces: event.type) == true else {
             let reason = routes.nodes[node] == nil ? "节点 \(node) 没有在路由表里声明" : "不在节点 \(node) 声明的 produces 里"
-            report(.warning("节点 \(node) 产出的「\(event.type)」没有收下:\(reason)(id \(event.id),触发事件 #\(parent.seq))"))
+            report(.warning("节点 \(node) 产出的「\(event.type)」没有收下:\(reason)(id \(event.id),触发事件 #\(parent.seq))", area: .intake))
             return nil
         }
         return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq)
     }
 
+    /// 信任边界(ADR-0023 第 7 条):input.* 只收 voice、keyboard 交来的;入口与产出句柄两条路都查,
+    /// 拒收 = 报错、不写库、不占序号
+    private func admitsInput(_ event: SourceEvent, from source: String) -> Bool {
+        guard RouteValidator.isTrustedInput(type: event.type, source: source) else {
+            report(.error("来源 \(source) 交来的「\(event.type)」已拒收:input.* 只能来自 voice、keyboard(id \(event.id))",
+                          area: .intake))
+            return false
+        }
+        return true
+    }
+
     private func record(_ event: SourceEvent, source: String, hops: Int, rootSeq: Int?) -> SubscriberEvent? {
+        guard let store else {
+            report(.error("事件日志打不开,事件不会被处理(来源 \(source),类型 \(event.type)):\(unavailableReason ?? "")",
+                          area: .storage))
+            return nil
+        }
         let targets = routes.targets(forType: event.type, source: source)
         let stamped: SubscriberEvent?
         do {
             stamped = try store.append(event, source: source, hops: hops, rootSeq: rootSeq,
                                        recordedAt: Date().timeIntervalSince1970, targets: targets)
         } catch {
-            report(.error("事件没能写进日志库,没有投递(来源 \(source),类型 \(event.type),id \(event.id)):\(error)"))
+            report(.error("事件没能写进日志库,没有投递(来源 \(source),类型 \(event.type),id \(event.id)):\(error)",
+                          area: .storage))
             return nil
         }
         guard let stamped else { return nil }  // 重复:来源重发直接丢弃
@@ -79,12 +114,22 @@ public actor EventHub {
 
     // MARK: - 节点
 
-    /// 接上一个节点:起它自己的取件循环,串行处理它的投递。同 id 再接替换旧的。
+    /// 接上一个节点:起它自己的取件循环,串行处理它的投递。同 id 再接替换旧的——
+    /// 新循环先等旧循环结束(正在处理的那条交完或因取消放弃)再开始取,同一节点任何时刻至多处理一条。
+    /// 日志库打不开时接不上(报错)。
     public func connect(_ node: any EventNode, start: DeliveryStart = .resume) {
+        guard let store else {
+            report(.error("事件日志打不开,节点 \(node.id) 接不上:\(unavailableReason ?? "")", area: .storage))
+            return
+        }
+        let previous = links[node.id]?.task
         disconnect(node.id)
         let (stream, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let runner = NodeRunner(node: node, store: store, hub: self, onProblem: onProblem)
-        let task = Task.detached { await runner.run(start: start, wakes: stream) }
+        let task = Task.detached {
+            await previous?.value
+            await runner.run(start: start, wakes: stream)
+        }
         links[node.id] = NodeLink(wake: wake, task: task)
         wake.yield()  // 接上就先取一次:上次没取走的在等它
     }
@@ -131,7 +176,7 @@ struct NodeRunner: Sendable {
                 batch = try store.deliveryBatch(for: node.id, fromSeq: next, onlyPending: onlyPending,
                                                 limit: EventHub.batchSize)
             } catch {
-                onProblem(.error("节点 \(node.id) 读投递记录失败,等下次叫醒再取:\(error)"))
+                onProblem(.error("节点 \(node.id) 读投递记录失败,等下次叫醒再取:\(error)", area: .storage))
                 return
             }
             guard let last = batch.last else { return }
@@ -142,12 +187,13 @@ struct NodeRunner: Sendable {
         }
     }
 
-    /// 交一条;返回 false = 该停下(被取消或日志库写不进)
+    /// 交一条;返回 false = 该停下(被取消或日志库写不进)。
+    /// 只给原本「待取」的记状态;重放重交的已取 / 出错记录不改写状态与原因(历史不被重放改写)。
     private func deliver(_ delivery: Delivery, _ event: Result<SubscriberEvent, UnreadableEventError>) async -> Bool {
         let outcome: Result<Void, Error>
         switch event {
         case .failure(let unreadable):
-            onProblem(.error("节点 \(node.id) 的第 \(delivery.seq) 条投递读不出,已跳过:\(unreadable.reason)"))
+            onProblem(.error("节点 \(node.id) 的第 \(delivery.seq) 条投递读不出,已跳过:\(unreadable.reason)", area: .node))
             outcome = .failure(unreadable)
         case .success(let event):
             do {
@@ -155,10 +201,11 @@ struct NodeRunner: Sendable {
                 outcome = .success(())
             } catch {
                 if Task.isCancelled { return false }  // 断开时被取消:不记,仍是待取
-                onProblem(.warning("节点 \(node.id) 处理第 \(delivery.seq) 条(\(event.type))出错,已跳过:\(error)"))
+                onProblem(.warning("节点 \(node.id) 处理第 \(delivery.seq) 条(\(event.type))出错,已跳过:\(error)", area: .node))
                 outcome = .failure(error)
             }
         }
+        guard delivery.state == .pending else { return true }
         do {
             switch outcome {
             case .success: try store.markTaken(node: node.id, seq: delivery.seq)
@@ -168,7 +215,8 @@ struct NodeRunner: Sendable {
             }
             return true
         } catch {
-            onProblem(.error("节点 \(node.id) 第 \(delivery.seq) 条的投递状态没能写进日志库,等下次叫醒再取:\(error)"))
+            onProblem(.error("节点 \(node.id) 第 \(delivery.seq) 条的投递状态没能写进日志库,等下次叫醒再取:\(error)",
+                             area: .storage))
             return false
         }
     }

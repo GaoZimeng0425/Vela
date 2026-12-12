@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import EventCore
 
@@ -165,9 +166,12 @@ struct EventHubTests {
         let replayed = RecordingNode("n")
         await hub.connect(replayed, start: .replay(from: 0))
         await hub.receive(sourceEvent("4"), from: "timer")
-        #expect(await eventually { replayed.handled.count == 4 })
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(await eventually { replayed.handled.count == 4 && (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
         #expect(replayed.handled.map(\.seq) == [1, 2, 3, 4])
+        // 重放不改写历史:原来出错的那条仍是出错、原因还在
+        let history = try store.deliveries(for: "n")
+        #expect(history.map(\.state) == [.taken, .failed, .taken, .taken])
+        #expect(history[1].reason == "x")
     }
 
     @Test("叫醒信号丢了也不丢事件:接上时把上次留下的待取一并取完")
@@ -185,7 +189,11 @@ struct EventHubTests {
     func stuckNodeLosesNothing() async throws {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: table([Route(from: "test.tick", to: "fast"), Route(from: "test.tick", to: "stuck")]))
-        let stuck = RecordingNode("stuck") { _, _ in try await Task.sleep(for: .seconds(3600)) }
+        let exited = Gate()
+        let stuck = RecordingNode("stuck") { _, _ in
+            defer { Task { await exited.open() } }
+            try await Task.sleep(for: .seconds(3600))
+        }
         let fast = RecordingNode("fast")
         await hub.connect(stuck)
         await hub.connect(fast)
@@ -195,7 +203,7 @@ struct EventHubTests {
         let pending = try store.deliveries(for: "stuck", states: [.pending])
         #expect(pending.map(\.seq) == Array(1...100))
         await hub.disconnect("stuck")
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(await eventually { await exited.isOpen })  // 被取消的 handle 已退出
         #expect(try store.deliveries(for: "stuck", states: [.pending]).count == 100)  // 断开取消的那条仍待取
     }
 
@@ -219,34 +227,118 @@ struct EventHubTests {
         #expect(reopened.startupBoundary == 6)
         #expect(try reopened.events(in: 1...6).events.map(\.id) == (1...6).map { "e\($0)" })
         #expect(try reopened.deliveries(for: "n", states: [.pending]).map(\.seq) == before)
+        let revived = RecordingNode("n")
+        await second.connect(revived)
+        #expect(await eventually { revived.handled.count == 3 })
+        #expect(revived.handled.map(\.seq) == [4, 5, 6])
         #expect(await second.receive(sourceEvent("e2"), from: "timer") == nil)
         #expect(await second.receive(sourceEvent("e7"), from: "timer")?.seq == 7)
         await first.disconnect("n")
     }
 
-    @Test("写盘失败(只读库):不派发、不占序号、问题回调收到错误,来源可重发")
+    @Test("写盘失败(事件写了、投递没写 → 整个事务回滚):不派发、不占序号、回调报错,修好后重发拿到原序号")
     func writeFailureReported() async throws {
         let url = tempURL()
-        let writable = EventHub(store: try EventStore(url: url), routes: table([Route(from: "test.tick", to: "n")]))
-        #expect(await writable.receive(sourceEvent("e1"), from: "timer")?.seq == 1)
-
+        let store = try EventStore(url: url)
         let sink = ProblemSink()
-        let broken = EventHub(store: try EventStore(url: url, readOnly: true),
-                              routes: table([Route(from: "test.tick", to: "n")]), onProblem: sink.handler)
-        let node = RecordingNode("n")
-        await broken.connect(node)
-        try await Task.sleep(for: .milliseconds(30))
-        let handledBefore = node.handled.count
-        #expect(await broken.receive(sourceEvent("e2"), from: "timer") == nil)
-        // 只读库里节点取走 e1 后也记不了「已取」,那条另报一个错;这里只看 e2 的
-        #expect(sink.errors.filter { $0.message.contains("id e2") }.count == 1)
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(node.handled.count == handledBefore)  // 没写进的不派发
+        let hub = EventHub(store: store, routes: table([Route(from: "test.tick", to: "n")]), onProblem: sink.handler)
+        #expect(await hub.receive(sourceEvent("e1"), from: "timer")?.seq == 1)
 
-        #expect(await writable.receive(sourceEvent("e2"), from: "timer")?.seq == 2)  // 重发:序号没被占
-        await broken.disconnect("n")
+        let raw = try DatabaseQueue(path: url.path)
+        try await raw.write {
+            try $0.execute(sql: "CREATE TRIGGER fail_delivery BEFORE INSERT ON delivery BEGIN SELECT RAISE(ABORT, 'injected'); END")
+        }
+        #expect(await hub.receive(sourceEvent("e2"), from: "timer") == nil)
+        #expect(sink.errors.count == 1)
+        #expect(sink.errors.first?.area == .storage)
+        #expect(sink.errors.first?.message.contains("id e2") == true)
+        #expect(try store.events(in: 1...10).events.map(\.id) == ["e1"])  // event 表里没有 e2
+        #expect(try store.deliveries(for: "n").map(\.seq) == [1])
+
+        try await raw.write { try $0.execute(sql: "DROP TRIGGER fail_delivery") }
+        #expect(await hub.receive(sourceEvent("e2"), from: "timer")?.seq == 2)  // 重发:序号没被占
     }
 
+    @Test("日志库打不开:所有事件拒收并报错,节点接不上")
+    func unavailableStoreRejectsEverything() async throws {
+        let sink = ProblemSink()
+        let hub = EventHub(unavailable: "磁盘满", routes: table([Route(from: "test.tick", to: "n")]), onProblem: sink.handler)
+        let node = RecordingNode("n")
+        await hub.connect(node)
+        #expect(await hub.receive(sourceEvent("e1"), from: "timer") == nil)
+        #expect(await hub.connectedNodes.isEmpty)
+        #expect(sink.errors.count == 2)
+        #expect(sink.errors.allSatisfy { $0.area == .storage && $0.message.contains("事件日志打不开") })
+        #expect(node.handled.isEmpty)
+    }
+
+    // MARK: - 信任边界
+
+    @Test("信任边界:未声明的来源交 input.typed 被拒——报错、不写库、无投递、不占序号")
+    func untrustedInputFromUndeclaredSource() async throws {
+        let store = EventStore.inMemory()
+        let sink = ProblemSink()
+        let hub = EventHub(store: store, routes: table([Route(from: "input.*", to: "main")]), onProblem: sink.handler)
+        #expect(await hub.receive(sourceEvent("1", "input.typed"), from: "webhook") == nil)
+        #expect(sink.errors.count == 1 && sink.errors.first?.area == .intake)
+        #expect(try store.events(in: 0...100).events.isEmpty)
+        #expect(try store.deliveries(for: "main").isEmpty)
+        #expect(await hub.receive(sourceEvent("2", "input.typed"), from: "keyboard")?.seq == 1)
+    }
+
+    @Test("信任边界:声明了、也声明产出 input.* 但不是 voice/keyboard 的入口同样被拒")
+    func untrustedInputFromDeclaredSource() async throws {
+        let store = EventStore.inMemory()
+        let sink = ProblemSink()
+        let routes = table([Route(from: "input.*", to: "main")],
+                           nodes: ["rogue": NodeDeclaration(produces: ["input.*"]), "voice": NodeDeclaration(produces: ["input.utterance"])])
+        let hub = EventHub(store: store, routes: routes, onProblem: sink.handler)
+        #expect(await hub.receive(sourceEvent("1", "input.typed"), from: "rogue") == nil)
+        #expect(sink.errors.count == 1)
+        #expect(try store.events(in: 0...100).events.isEmpty)
+        #expect(await hub.receive(sourceEvent("2", "input.utterance"), from: "voice")?.seq == 1)
+    }
+
+    @Test("信任边界:节点经产出句柄交 input.* 被拒(即使声明了),报错不写库")
+    func untrustedInputViaEmit() async throws {
+        let store = EventStore.inMemory()
+        let sink = ProblemSink()
+        let routes = table([Route(from: "test.tick", to: "agent")],
+                           nodes: ["agent": NodeDeclaration(consumes: ["test.tick"], produces: ["input.typed"])])
+        let hub = EventHub(store: store, routes: routes, onProblem: sink.handler)
+        let agent = RecordingNode("agent") { _, emit in await emit.emit(SourceEvent(id: "fake", type: "input.typed")) }
+        await hub.connect(agent)
+        await hub.receive(sourceEvent("1"), from: "timer")
+        #expect(await eventually { sink.errors.count == 1 })
+        #expect(sink.errors.first?.area == .intake)
+        #expect(try store.events(ofType: "input.*").events.isEmpty)
+    }
+
+    @Test("同 id 重连:新循环等旧的那条交完才开始,并发处理数始终 ≤ 1,同一事件不交两次")
+    func reconnectWaitsForPrevious() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: table([Route(from: "test.tick", to: "n")]))
+        let gate = Gate()
+        let meter = ConcurrencyMeter()
+        let behavior: RecordingNode.Behavior = { _, _ in
+            meter.enter()
+            defer { meter.leave() }
+            await gate.waitIgnoringCancellation()  // 卡在 handle 里,不理会取消
+        }
+        let first = RecordingNode("n", behavior: behavior)
+        await hub.connect(first)
+        await hub.receive(sourceEvent("e1"), from: "timer")
+        #expect(await eventually { first.handled.count == 1 })
+
+        let second = RecordingNode("n", behavior: behavior)
+        await hub.connect(second)  // 旧的还卡在 e1 上
+        await hub.receive(sourceEvent("e2"), from: "timer")
+        await gate.open()
+        #expect(await eventually { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
+        #expect(meter.peak == 1)
+        #expect((first.handled + second.handled).map(\.seq) == [1, 2])
+        #expect(second.handled.map(\.seq) == [2])
+    }
     @Test("事件编码失败(body 含 NaN):报错、不占序号")
     func encodingFailureReported() async throws {
         let sink = ProblemSink()

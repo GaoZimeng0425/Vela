@@ -101,6 +101,17 @@ struct EventStoreTests {
         #expect(try store.events(rootSeq: 1).events.map(\.seq) == [1, 2, 5])
     }
 
+    @Test("通配查询按字节区间:非 ASCII 前缀、相邻前缀都不串")
+    func wildcardQueryNonASCII() throws {
+        let store = EventStore.inMemory()
+        _ = try append(store, "1", type: "任务.桌面")
+        _ = try append(store, "2", type: "任务/x")
+        _ = try append(store, "3", type: "任务")
+        _ = try append(store, "4", type: "任务.桌面.捎话")
+        _ = try append(store, "5", type: "任务A.x")
+        #expect(try store.events(ofType: "任务.*").events.map(\.seq) == [1, 4])
+    }
+
     @Test("导出再读入逐项相等(按区间与按根序号)")
     func exportRoundTrip() throws {
         let store = EventStore.inMemory()
@@ -128,12 +139,12 @@ struct EventStoreTests {
         let url = tempURL("jsonl")
         try store.export(seqs: 1...1, to: url)
         var data = try Data(contentsOf: url)
-        data.append(Data("{garbage\n".utf8))
+        data.append(Data("\n{garbage\n".utf8))  // 空行也计行号
         try data.write(to: url)
         let read = try EventStore.readExport(url)
         #expect(read.events.map(\.id) == ["a"])
         #expect(read.unreadable.count == 1)
-        #expect(read.unreadable.first?.reason.contains("第 2 行") == true)
+        #expect(read.unreadable.first?.reason.contains("第 3 行") == true)
     }
 
     @Test("读不出的行(body 不是合法 JSON):带序号报出、跳过,其余照常")

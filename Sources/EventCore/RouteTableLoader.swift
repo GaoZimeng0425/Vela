@@ -24,8 +24,8 @@ public final class RouteTableLoader: @unchecked Sendable {
     private let rules: [RouteRule]
     private let lock = NSLock()
     private var lastValid: RouteTable
-    /// 监视器上次看到的用户表内容(nil = 文件不存在);内容没变的目录事件不触发重载
-    private var lastSeenContent: Data??
+    /// 监视器上次看到的用户表指纹(nil = 还没看过);指纹没变的目录事件不读文件
+    private var lastSeen: FileFingerprint?
     private var watcher: DirectoryWatcher?
 
     public init(defaultTable: RouteTable, userTableURL: URL?, rules: [RouteRule] = []) {
@@ -41,41 +41,42 @@ public final class RouteTableLoader: @unchecked Sendable {
     /// 重新读用户表并校验;失败保留上一份有效的表。启动时调一次就是初次加载。
     @discardableResult
     public func reload() -> RouteTableLoad {
-        let content = userTableURL.flatMap { try? Data(contentsOf: $0) }
-        return lock.withLock {
-            lastSeenContent = .some(content)
-            return apply(content)
+        lock.withLock {
+            lastSeen = FileFingerprint(userTableURL)
+            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
         }
     }
 
     /// 监视用户表所在目录:文件被新建、替换(原子写)、删除或原地改写都会触发重载;
-    /// 内容没变的目录事件(如同目录日志库的写入)忽略。回调在后台队列上。
+    /// 用户表的 mtime / inode / 大小都没变的事件(如同目录日志库的写入)忽略。回调在后台队列上。
     public func startWatching(onReload: @escaping @Sendable (RouteTableLoad) -> Void) {
         guard let url = userTableURL else { return }
         let watcher = DirectoryWatcher(file: url) { [weak self] in
             guard let self, let load = self.reloadIfChanged() else { return }
             onReload(load)
         }
-        lock.withLock {
-            self.watcher?.stop()
-            self.watcher = watcher
+        let old = lock.withLock { () -> DirectoryWatcher? in
+            defer { self.watcher = watcher }
+            return self.watcher
         }
+        old?.stop()  // 锁外停
         watcher.start()
     }
 
     public func stopWatching() {
-        lock.withLock {
-            watcher?.stop()
-            watcher = nil
+        let old = lock.withLock { () -> DirectoryWatcher? in
+            defer { watcher = nil }
+            return watcher
         }
+        old?.stop()
     }
 
     private func reloadIfChanged() -> RouteTableLoad? {
-        let content = userTableURL.flatMap { try? Data(contentsOf: $0) }
-        return lock.withLock {
-            if case .some(let seen) = lastSeenContent, seen == content { return nil }
-            lastSeenContent = .some(content)
-            return apply(content)
+        lock.withLock {
+            let fingerprint = FileFingerprint(userTableURL)
+            guard fingerprint != lastSeen else { return nil }
+            lastSeen = fingerprint
+            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
         }
     }
 
@@ -117,14 +118,33 @@ public final class RouteTableLoader: @unchecked Sendable {
     }
 }
 
+/// 用户表的指纹:存不存在、inode、大小、修改时刻;任一变了才去读内容
+struct FileFingerprint: Equatable {
+    let exists: Bool
+    let inode: Int?
+    let size: Int?
+    let modified: Date?
+
+    init(_ url: URL?) {
+        let attributes = url.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path) }
+        exists = attributes != nil
+        inode = (attributes?[.systemFileNumber] as? NSNumber)?.intValue
+        size = (attributes?[.size] as? NSNumber)?.intValue
+        modified = attributes?[.modificationDate] as? Date
+    }
+}
+
 /// 监视一个文件所在的目录(新建、改名替换、删除)和文件本身(原地改写),
 /// 有动静就在短暂合并后回调一次。目录事件后重新挂上文件监视(文件可能被换成了新的 inode)。
+/// 状态由自己的锁保护:stop 可在任意线程(含本队列)调用,不会自锁。
 final class DirectoryWatcher: @unchecked Sendable {
     private let file: URL
     private let onChange: @Sendable () -> Void
     private let queue = DispatchQueue(label: "vela.eventcore.routes-watch")
+    private let lock = NSLock()
     private var directorySource: DispatchSourceFileSystemObject?
     private var fileSource: DispatchSourceFileSystemObject?
+    private var stopped = false
     private var pending = false
 
     init(file: URL, onChange: @escaping @Sendable () -> Void) {
@@ -132,26 +152,34 @@ final class DirectoryWatcher: @unchecked Sendable {
         self.onChange = onChange
     }
 
+    deinit {
+        directorySource?.cancel()
+        fileSource?.cancel()
+    }
+
     func start() {
-        queue.sync {
-            directorySource = makeSource(path: file.deletingLastPathComponent().path, events: [.write, .rename, .delete])
-            attachFileSource()
-        }
+        let directory = makeSource(path: file.deletingLastPathComponent().path, events: [.write, .rename, .delete])
+        lock.withLock { directorySource = directory }
+        attachFileSource()
     }
 
     func stop() {
-        queue.sync {
-            directorySource?.cancel()
-            fileSource?.cancel()
-            directorySource = nil
-            fileSource = nil
+        let sources = lock.withLock { () -> [DispatchSourceFileSystemObject?] in
+            stopped = true
+            defer { directorySource = nil; fileSource = nil }
+            return [directorySource, fileSource]
         }
+        sources.forEach { $0?.cancel() }  // 取消处理器里关 fd
     }
 
-    /// 在 queue 上调用
     private func attachFileSource() {
-        fileSource?.cancel()
-        fileSource = makeSource(path: file.path, events: [.write, .extend, .rename, .delete])
+        let fresh = makeSource(path: file.path, events: [.write, .extend, .rename, .delete])
+        let old = lock.withLock { () -> DispatchSourceFileSystemObject? in
+            guard !stopped else { return fresh }  // 已停:新挂的这个也不要
+            defer { fileSource = fresh }
+            return fileSource
+        }
+        old?.cancel()
     }
 
     private func makeSource(path: String, events: DispatchSource.FileSystemEvent) -> DispatchSourceFileSystemObject? {
@@ -166,11 +194,19 @@ final class DirectoryWatcher: @unchecked Sendable {
 
     /// 在 queue 上调用:合并 50ms 内的连串事件
     private func changed() {
-        guard !pending else { return }
-        pending = true
+        let first = lock.withLock { () -> Bool in
+            guard !stopped, !pending else { return false }
+            pending = true
+            return true
+        }
+        guard first else { return }
         queue.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
-            guard let self, self.directorySource != nil else { return }
-            self.pending = false
+            guard let self else { return }
+            let live = self.lock.withLock { () -> Bool in
+                self.pending = false
+                return !self.stopped
+            }
+            guard live else { return }
             self.attachFileSource()
             self.onChange()
         }

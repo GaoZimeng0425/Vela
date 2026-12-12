@@ -51,6 +51,35 @@ final class RecordingNode: EventNode, @unchecked Sendable {
     }
 }
 
+/// 一次性闸门:open 之前等待者一直等(不理会取消)
+actor Gate {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    var isOpen: Bool { opened }
+
+    func open() {
+        opened = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+
+    func waitIgnoringCancellation() async {
+        guard !opened else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+}
+
+/// 记录同时在 handle 里的数量峰值
+final class ConcurrencyMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = 0
+    private var maximum = 0
+    func enter() { lock.withLock { current += 1; maximum = max(maximum, current) } }
+    func leave() { lock.withLock { current -= 1 } }
+    var peak: Int { lock.withLock { maximum } }
+}
+
 struct TestFailure: Error, CustomStringConvertible {
     let description: String
 }

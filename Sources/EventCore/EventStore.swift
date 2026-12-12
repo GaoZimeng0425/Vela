@@ -44,28 +44,31 @@ public final class EventStore: Sendable {
     /// 启动界线:打开库时库里最大的序号;不大于它的记录是上次进程留下的(第 10 节第 5 条)
     public let startupBoundary: Int
 
-    /// 打开(必要时新建)日志库文件;目录不存在会先建。readOnly 只用于排查与故障注入。
-    public convenience init(url: URL, readOnly: Bool = false) throws {
-        if !readOnly {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        }
+    /// 打开(必要时新建)日志库文件;目录不存在会先建。
+    /// WAL + synchronous=NORMAL:每次事务只追加 -wal,不再反复建删 -journal;忙时最多等 2 秒。
+    public convenience init(url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var configuration = Configuration()
-        configuration.readonly = readOnly
-        try self.init(queue: DatabaseQueue(path: url.path, configuration: configuration), migrate: !readOnly)
+        configuration.journalMode = .wal
+        configuration.busyMode = .timeout(2)
+        configuration.prepareDatabase { db in
+            try db.execute(sql: "PRAGMA synchronous = NORMAL")
+        }
+        try self.init(queue: DatabaseQueue(path: url.path, configuration: configuration))
     }
 
-    /// 内存库(测试与日志库打不开时的兜底;进程退出即丢)
+    /// 内存库(只给测试用;进程退出即丢,组装根不拿它兜底——没落盘就不投递)
     public static func inMemory() -> EventStore {
         do {
-            return try EventStore(queue: DatabaseQueue(), migrate: true)
+            return try EventStore(queue: DatabaseQueue())
         } catch {
             preconditionFailure("内存日志库打不开:\(error)")
         }
     }
 
-    private init(queue: DatabaseQueue, migrate: Bool) throws {
+    private init(queue: DatabaseQueue) throws {
         db = queue
-        if migrate { try Self.migrator.migrate(queue) }
+        try Self.migrator.migrate(queue)
         startupBoundary = try queue.read { try Self.maxSeq($0) }
     }
 
@@ -231,10 +234,13 @@ public final class EventStore: Sendable {
         try query("WHERE seq BETWEEN ? AND ?", [seqs.lowerBound, seqs.upperBound])
     }
 
-    /// 按类型(精确或「前缀.*」通配,与路由同一套规则)
+    /// 按类型(精确或「前缀.*」通配,与路由同一套规则)。
+    /// 通配写成区间条件(> "前缀." 且 < "前缀/",'/' 是 '.' 的下一个字符)以走 type 索引,
+    /// 按字节比较,不受字素计数影响。
     public func events(ofType pattern: String) throws -> EventQueryResult {
         if let prefix = TypePattern.wildcardPrefix(pattern) {
-            return try query("WHERE length(type) > ? AND substr(type, 1, ?) = ?", [prefix.count, prefix.count, prefix])
+            let upper = String(prefix.dropLast()) + "/"
+            return try query("WHERE type > ? AND type < ?", [prefix, upper])
         }
         return try query("WHERE type = ?", [pattern])
     }
@@ -258,7 +264,8 @@ public final class EventStore: Sendable {
         return EventQueryResult(events: events, unreadable: unreadable)
     }
 
-    /// 一行 → 事件;body 不是合法 JSON、link 不是合法 URL 等抛 UnreadableEventError
+    /// 一行 → 事件;body 不是合法 JSON、link 不是合法 URL 抛 UnreadableEventError。
+    /// 只覆盖这两处内容解码;列类型错位(如 seq 存成文本)不在范围内,GRDB 会直接判致命错误。
     static func event(_ row: Row) throws -> SubscriberEvent {
         let seq: Int = row["seq"]
         let bodyText: String = row["body"] ?? ""
@@ -312,7 +319,8 @@ public final class EventStore: Sendable {
         let decoder = JSONDecoder()
         var events: [SubscriberEvent] = []
         var unreadable: [UnreadableEvent] = []
-        for (index, line) in data.split(separator: 0x0A).enumerated() {
+        // 保留空行参与计数,报出的行号与文件里一致;空行本身跳过
+        for (index, line) in data.split(separator: 0x0A, omittingEmptySubsequences: false).enumerated() where !line.isEmpty {
             do {
                 events.append(try decoder.decode(SubscriberEvent.self, from: Data(line)))
             } catch {
