@@ -24,7 +24,9 @@ extension SessionJournal {
         var visited = Set<String>()
         while true {
             let oldest = chain[chain.count - 1]
-            if neededOnly, let floor = Self.neededFloor(newestFirst: chain), let first = oldest.ledger.first?.seq, first <= floor {
+            // 读到保留下界所在的段为止;那段若是同一次运行里压缩换出来的,接着读到这次运行的第一段(「未处理」要看全)
+            if neededOnly, !oldest.continuesSameRun, let floor = Self.neededFloor(newestFirst: chain),
+               let first = oldest.ledger.first?.seq, first <= floor {
                 return MainLedgerSegments(newestLines: lines, segments: chain.reversed(),
                                           olderHead: oldest.restartsLedger ? nil : oldest.continues)
             }
@@ -64,8 +66,8 @@ extension SessionJournal {
         return nil
     }
 
-    /// 已读的段(从新到旧)要用的下界:最近一次压缩成功记下的视图下界,并上「最后一条不低于下界的段」里请求戳引用的序号,
-    /// 重复到不变。没有可用的下界返回 nil(要读到链头)。
+    /// 已读的段(从新到旧)要用的下界:最近一次压缩成功记下的视图下界 F 所在的段读到之后,取保留下界
+    /// (`retentionFloor`);还没读到 F 所在的段、或没有可用的 F,返回 nil(接着读;没有 F 就读到链头)。
     static func neededFloor(newestFirst chain: [ParsedSession]) -> Int? {
         var viewFloor: Int??
         search: for segment in chain {
@@ -76,13 +78,18 @@ extension SessionJournal {
                 }
             }
         }
-        guard case .some(.some(var floor)) = viewFloor else { return nil }
-        while true {
-            let referenced = chain.filter { ($0.ledger.last?.seq ?? .min) >= floor }
-                .flatMap { $0.ledger.compactMap(\.requestStamp).flatMap { [$0.requestSeq] + $0.sentSeqs } }
-            guard let lowest = referenced.min(), lowest < floor else { return floor }
-            floor = lowest
-        }
+        guard case .some(.some(let floor)) = viewFloor,
+              let first = chain.last?.ledger.first?.seq, first <= floor else { return nil }
+        return retentionFloor(viewFloor: floor, entries: chain.flatMap(\.ledger))
+    }
+
+    /// 保留下界(单次计算,不迭代):视图下界,与「序号不小于视图下界的模型回复」的请求戳引用到的最小序号(请求配置、
+    /// 发出的条目),取小。保证的范围是「视图下界之后的回复能逐字复原」;更早的回复只剩检查点——
+    /// 若把更早回复的引用也算进来、再迭代,引用会一段接一段传到链头,什么都删不掉。
+    static func retentionFloor(viewFloor: Int, entries: [LedgerEntry]) -> Int {
+        let referenced = entries.lazy.filter { $0.seq >= viewFloor }.compactMap(\.requestStamp)
+            .flatMap { [$0.requestSeq] + $0.sentSeqs }
+        return min(viewFloor, referenced.min() ?? viewFloor)
     }
 
     /// 没读的更早的段(从新到旧):只看每段开头几行找 continuation(接续行写在条目之前),不解析整份记录。
@@ -90,8 +97,7 @@ extension SessionJournal {
         var ids: [String] = []
         var visited = Set<String>()
         var next = head
-        while let id = next, ids.count < maxFiles, visited.insert(id).inserted,
-              let text = try? String(contentsOf: fileURL(for: id), encoding: .utf8) {
+        while let id = next, ids.count < maxFiles, visited.insert(id).inserted, let text = Self.head(of: fileURL(for: id)) {
             ids.append(id)
             next = nil
             let decoder = JSONDecoder()
@@ -104,5 +110,18 @@ extension SessionJournal {
             }
         }
         return ids
+    }
+
+    /// 只读文件开头这么多字节找接续行(开场、语音终稿、接续几行之内;终稿带分段时也够)
+    static let headBytes = 64 * 1024
+
+    /// 文件开头 `headBytes` 字节(按行截齐,最后半行丢掉);读不了为 nil。
+    static func head(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: headBytes) else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        guard data.count == headBytes, let lastBreak = text.lastIndex(of: "\n") else { return text }
+        return String(text[..<lastBreak])
     }
 }
