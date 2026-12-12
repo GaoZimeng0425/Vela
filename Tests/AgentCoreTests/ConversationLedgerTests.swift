@@ -103,8 +103,8 @@ struct ConversationLedgerTests {
         let log = try Conversation(items: [.user("u1"), .user("u2"), .user("u3"), .user("u4")])
             .appendingReplacement(.user("检查点"), covering: [1, 2, 3])
         #expect(log.entries.suffix(2).map(\.kind) == [
-            .coverList([1, 2, 3]),
-            .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1)),
+            .compactionSummary(CompactionSummary(covered: [1, 2, 3])),
+            .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1, summarySeq: 5)),
         ])
         #expect(log.compactedForModel() == [.user("检查点"), .user("u4")])
         #expect(log.foldIssues.isEmpty)
@@ -169,8 +169,8 @@ struct ConversationLedgerTests {
         var log = try Conversation(entries: [
             LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
             LedgerEntry(seq: 3, kind: .item(.user("u3"), .append)),
-            LedgerEntry(seq: 4, kind: .coverList([1, 3])),
-            LedgerEntry(seq: 5, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1))),
+            LedgerEntry(seq: 4, kind: .compactionSummary(CompactionSummary(covered: [1, 3]))),
+            LedgerEntry(seq: 5, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1, summarySeq: 4))),
         ])
         let before = log
         #expect(throws: LedgerReplacementError.emptyCover) { try log.appendReplacement(.user("x"), covering: []) }

@@ -1,0 +1,62 @@
+import Foundation
+
+// 按账复原历史请求(ADR-0024 4.8 第 9、10 条):配置按序号取、条目按请求戳里的序号清单取、
+// 尾部状态块取请求戳里的原文——留存记录覆盖的时间内,任何一次请求都能从账上逐字复原。
+
+/// 复原历史请求失败的原因。
+public enum RequestRestoreError: Error, Equatable, CustomStringConvertible {
+    /// 序号不在账上,或指向的不是模型回复
+    case replyNotFound(Int)
+    /// 这条回复没有请求戳(第 3 步之前入账的)
+    case stampMissing(replySeq: Int)
+    /// 请求戳引用的请求配置不在账上(随旧段清理了)
+    case requestMissing(requestSeq: Int)
+    /// 发出的条目不在账上(随旧段清理了)
+    case itemMissing(seq: Int)
+
+    public var description: String {
+        switch self {
+        case .replyNotFound(let seq): "#\(seq) 不是账上的模型回复"
+        case .stampMissing(let seq): "回复 #\(seq) 没有请求戳"
+        case .requestMissing(let seq): "请求配置 #\(seq) 已不在账上"
+        case .itemMissing(let seq): "发出的条目 #\(seq) 已不在账上"
+        }
+    }
+}
+
+extension Conversation {
+    /// 模型投影连同序号:折叠 replace,再套观察规则(与 `compactedForModel` 同一份)。
+    func modelProjection(keepingLatestObservations keep: Int = 1) -> [(seq: Int, item: ConversationItem)] {
+        let view = LedgerFolding.model(entries).view
+        let kept = Set(LedgerFolding.keepingLatestObservations(view.map(\.seq), items: view.map(\.item), keep: keep))
+        return view.filter { kept.contains($0.seq) }.map { ($0.seq, $0.item) }
+    }
+
+    /// 复原第 `replySeq` 条模型回复当时发出的请求。条目按序号原样取(观察的截图字节若已剥离,复原出的也没有)。
+    public func restoredRequest(forReplySeq replySeq: Int) throws(RequestRestoreError) -> ModelRequest {
+        guard let reply = entry(at: replySeq), case .item(.assistant, _) = reply.kind else { throw .replyNotFound(replySeq) }
+        guard let stamp = reply.requestStamp else { throw .stampMissing(replySeq: replySeq) }
+        guard let request = entry(at: stamp.requestSeq), case .request(let config) = request.kind else {
+            throw .requestMissing(requestSeq: stamp.requestSeq)
+        }
+        var items: [ConversationItem] = []
+        for seq in stamp.sentSeqs {
+            guard let item = entry(at: seq)?.item else { throw .itemMissing(seq: seq) }
+            items.append(item)
+        }
+        return ModelRequest(system: config.system, items: items, tools: config.tools, runtimeContext: stamp.runtimeContext)
+    }
+
+    /// 最近一条请求配置(序号与内容);没有为 nil。
+    var latestRequest: (seq: Int, config: RequestConfig)? {
+        for entry in entries.reversed() {
+            if case .request(let config) = entry.kind { return (entry.seq, config) }
+        }
+        return nil
+    }
+
+    /// 按序号取账条目(序号严格递增,二分查找)。
+    func entry(at seq: Int) -> LedgerEntry? {
+        LedgerFolding.entry(seq, in: entries)
+    }
+}

@@ -17,11 +17,11 @@ public struct RequestEnvelope: Sendable, Equatable {
 }
 
 /// 为什么做这次压缩检查。
-public enum CompactionReason: Sendable, Equatable {
+public enum CompactionReason: String, Sendable, Equatable, Codable {
     /// 步边界例行检查:记账达到触发线才压
-    case stepBoundary
+    case stepBoundary = "step-boundary"
     /// 模型接口报「上下文超长」(`ContextWindowExceeded`):不看触发线,能压的都压(ADR-0024 4.8 第 3 条强制触发)
-    case contextOverflow
+    case contextOverflow = "context-overflow"
 }
 
 /// 步边界上的压缩检查口(ADR-0024 4.4 第 2 条、4.8 第 3 条):循环本身不懂压缩,

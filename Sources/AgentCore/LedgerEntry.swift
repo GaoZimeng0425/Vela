@@ -4,12 +4,13 @@ import Foundation
 public enum ModelViewMark: Sendable, Equatable, Codable {
     /// 接在模型视图后面(默认)
     case append
-    /// 把模型视图里被盖住的那段换成本条。写首尾两条的序号;
-    /// 完整的被盖序号清单在紧挨着的留底记录里(`LedgerEntry.Kind.coverList`),折叠以清单为准。
+    /// 把模型视图里被盖住的那段换成本条。写首尾两条的序号;盖多条时完整的被盖序号清单在留底记录里
+    /// (`LedgerEntry.Kind.compactionSummary`),`summarySeq` 显式写明是哪一条——不靠「紧挨着」认归属:
+    /// 崩溃落在留底与检查点之间会留下没有归属的留底,按位置认会被后来的替换误配。只盖一条时为 nil,标记本身就是清单。
     /// `anchorSeq` 是本条在原始时间线上的位置(锚点):所盖条目锚点里最小的——append 条目的锚点是自己的序号,
     /// 替换条目的锚点是它自己记下的这个值。入账时算好记下,被盖条目(连同中间的替换条目)随旧段清理掉之后,
     /// 折叠仍靠它把本条放回原处
-    case replace(firstSeq: Int, lastSeq: Int, anchorSeq: Int)
+    case replace(firstSeq: Int, lastSeq: Int, anchorSeq: Int, summarySeq: Int? = nil)
 }
 
 /// 账上的一条:连续序号 + 内容。序号只增不减,不随清理、替换改变。
@@ -17,17 +18,31 @@ public struct LedgerEntry: Sendable, Equatable, Codable {
     public enum Kind: Sendable, Equatable, Codable {
         /// 会话条目,带加入模型视图的标记
         case item(ConversationItem, ModelViewMark)
-        /// 留底记录:一次替换盖住哪些序号(完整清单,按模型视图顺序)。
-        /// 不进任何投影;第 3 步扩成 compaction-summary(token 数、模型、摘要原稿)
-        case coverList([Int])
+        /// 压缩开始(当锁,ADR-0024 4.8 第 6 条第 1 项);不进任何投影
+        case compactionStart(CompactionStart)
+        /// 留底(第 6 条第 2 项):一次替换盖住哪些序号(完整清单,按模型视图顺序)与摘要的来历;不进任何投影
+        case compactionSummary(CompactionSummary)
+        /// 压缩结束(解锁,第 6 条第 4 项;摘要失败时带原因);不进任何投影
+        case compactionEnd(CompactionEnd)
+        /// 请求配置(第 9 条):系统提示词、工具清单、模型;不进任何投影
+        case request(RequestConfig)
     }
 
     public let seq: Int
     public let kind: Kind
+    /// 模型回复才有:回应的是哪条请求配置、实际发出了哪些条目、尾部状态块原文(ADR-0024 4.8 第 9 条)
+    public let requestStamp: RequestStamp?
 
-    public init(seq: Int, kind: Kind) {
+    public init(seq: Int, kind: Kind, requestStamp: RequestStamp? = nil) {
         self.seq = seq
         self.kind = kind
+        self.requestStamp = requestStamp
+    }
+
+    /// 会话条目本身(其余种类为 nil)。
+    public var item: ConversationItem? {
+        if case .item(let item, _) = kind { return item }
+        return nil
     }
 }
 
@@ -48,7 +63,7 @@ public enum LedgerReplacementError: Error, Equatable, CustomStringConvertible {
     case seqNotOnLedger(Int)
     /// 序号在清单里出现了不止一次
     case duplicateSeq(Int)
-    /// 序号指向的是留底记录,不是会话条目
+    /// 序号指向的不是会话条目(压缩记录或请求配置)
     case seqNotItem(Int)
     /// 序号指向的条目已不在模型视图里(早被别的替换盖住了)
     case seqNotInView(Int)
@@ -60,7 +75,7 @@ public enum LedgerReplacementError: Error, Equatable, CustomStringConvertible {
         case .emptyCover: "替换的被盖清单为空"
         case .seqNotOnLedger(let seq): "被盖序号 #\(seq) 不在账上"
         case .duplicateSeq(let seq): "被盖序号 #\(seq) 重复"
-        case .seqNotItem(let seq): "被盖序号 #\(seq) 是留底记录,不是会话条目"
+        case .seqNotItem(let seq): "被盖序号 #\(seq) 不是会话条目"
         case .seqNotInView(let seq): "被盖序号 #\(seq) 已不在模型视图里"
         case .coverOutOfViewOrder(let seq): "被盖序号 #\(seq) 与模型视图顺序不一致"
         }
@@ -68,14 +83,12 @@ public enum LedgerReplacementError: Error, Equatable, CustomStringConvertible {
 }
 
 /// 折叠模型投影时发现的账面问题。折叠照常完成(出问题的替换什么也不盖,宁可多留),
-/// 问题交给调用方记警告,不静默。
+/// 问题交给调用方记警告,不静默。没有替换引用的留底(崩溃落在留底与检查点之间)不算问题:它不起作用。
 public enum LedgerFoldIssue: Sendable, Equatable, CustomStringConvertible {
-    /// 盖多条的 replace 前面没有紧挨着的留底清单
+    /// 盖多条的 replace 没写留底序号,或写的序号不是本条之前的留底记录
     case coverListMissing(replaceSeq: Int)
-    /// 紧挨着的留底清单首尾与 replace 标记对不上
+    /// 引用的留底清单首尾与 replace 标记对不上
     case coverListMismatch(replaceSeq: Int, coverList: [Int])
-    /// 留底清单后面紧跟的不是 replace 条目,清单没有归属
-    case coverListOrphaned(coverListSeq: Int)
     /// replace 标记里的锚点晚于本条序号(锚点只能取自已入账的条目)
     case anchorAfterEntry(replaceSeq: Int, anchorSeq: Int)
     /// replace 标记里的锚点小于 1(序号从 1 起)
@@ -83,9 +96,8 @@ public enum LedgerFoldIssue: Sendable, Equatable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .coverListMissing(let seq): "替换 #\(seq) 盖多条却没有留底清单,未折叠"
+        case .coverListMissing(let seq): "替换 #\(seq) 盖多条却找不到它的留底清单,未折叠"
         case .coverListMismatch(let seq, let list): "替换 #\(seq) 与留底清单 \(list) 首尾对不上,未折叠"
-        case .coverListOrphaned(let seq): "留底清单 #\(seq) 后面没有替换条目"
         case .anchorAfterEntry(let seq, let anchor): "替换 #\(seq) 的锚点 #\(anchor) 晚于它自己,未折叠"
         case .anchorNotPositive(let seq, let anchor): "替换 #\(seq) 的锚点 \(anchor) 小于 1,未折叠"
         }

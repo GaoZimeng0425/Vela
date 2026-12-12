@@ -91,8 +91,8 @@ struct ToolResultSlimmingTests {
         let report = slimming(window: 10).check(ledger, envelope: envelope)
         #expect(report.slimmedSeqs == [2, 4])
         let added = report.ledger.entries.suffix(2).map(\.kind)
-        guard case .item(.toolResult(_, _, let first), .replace(2, 2, 2)) = added[0],
-              case .item(.toolResult(_, _, let second), .replace(4, 4, 4)) = added[1] else {
+        guard case .item(.toolResult(_, _, let first), .replace(2, 2, 2, nil)) = added[0],
+              case .item(.toolResult(_, _, let second), .replace(4, 4, 4, nil)) = added[1] else {
             Issue.record("应按视图顺序各追加一条只盖一条的替换:\(added)")
             return
         }
