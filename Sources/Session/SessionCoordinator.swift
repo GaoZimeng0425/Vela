@@ -6,6 +6,7 @@ import Foundation
 /// - 等收尾期间就松了键:按下已是热键层确认过的「按住」,说明用户说了话却没录上 → 不开空会话,
 ///   回调 `onMissedUtterance` 提示重说;
 /// - 点按(阈值内即松开)= `interrupt` 打断;
+/// - 对话窗口打字不打断:Agent 在跑就插队,否则排在当前会话之后(ADR-0024 4.4,`runTyped`);
 /// - 松键只路由给当前同种会话;免提会话只认再次切换;
 /// - 热键路由调用本类方法**不 await**:事件即时处理,不会排队后被陈旧回放。
 @MainActor
@@ -18,6 +19,9 @@ public final class SessionCoordinator {
         let task: Task<Void, Never>
         /// 会话从哪来(观测/事件日志用;仲裁不分流——语音永远最高优先级)
         let origin: SessionOrigin
+        /// 不抢占的排队者还没开始(按键仍路由给前面那一场):这时再来的打字也排在它后面,不插队——
+        /// 否则后打的字会插进前面那场、先于这句被处理
+        var waiting = false
     }
 
     /// 会话入口来源(M1 / ADR-0015.4:热键与事件在会话层统一,各自标记)
@@ -85,10 +89,17 @@ public final class SessionCoordinator {
         begin(.agent, handsFree: false, origin: .manual) { _, _ in await body() }
     }
 
-    /// 对话窗口发来的文字(ADR-0021):与热键同一套仲裁——正在进行的会话先打断、收尾,再开这一轮。
-    /// `onSkipped`:排队期间被新会话抢占、这一轮没开始时回调(文字已从输入框清掉,要让用户知道)。
-    public func runTyped(_ body: @escaping @MainActor () async -> Void, onSkipped: @escaping @MainActor () -> Void = {}) {
-        begin(.agent, handsFree: false, origin: .text, onSkipped: onSkipped) { _, _ in await body() }
+    /// 对话窗口发来的文字(ADR-0024 4.4):不打断进行中的会话。
+    /// - `steer`:先试插队——Agent 正在跑就进它的插队格,返回 true 即完事;
+    /// - 没插进去(空闲、在听写、Agent 还在收音或正在收尾):排在当前会话之后开一轮,等它自己结束,不取消它。
+    /// `onSkipped`:排队期间被打断或被新会话抢占、这一轮没开始时回调(文字已从输入框清掉,要让用户知道)。
+    public func runTyped(
+        steer: @MainActor () -> Bool,
+        _ body: @escaping @MainActor () async -> Void,
+        onSkipped: @escaping @MainActor () -> Void = {}
+    ) {
+        if let active, active.kind == .agent, !active.waiting, steer() { return }
+        begin(.agent, handsFree: false, origin: .text, preempts: false, onSkipped: onSkipped) { _, _ in await body() }
     }
 
     /// 对话窗口语音按钮:与热键同一套仲裁(先打断进行中的会话、等它收尾、再占麦)。
@@ -128,6 +139,7 @@ public final class SessionCoordinator {
         _ kind: SessionKind,
         handsFree: Bool,
         origin: SessionOrigin,
+        preempts: Bool = true,
         onSkipped: @escaping @MainActor () -> Void = {},
         onEnded: @escaping @MainActor () -> Void = {},
         body: @escaping @MainActor (any SessionMode, ReleaseSignal) async -> Void
@@ -135,7 +147,9 @@ public final class SessionCoordinator {
         sessionCount += 1
         if active == nil { onActivityChanged?(true) }
         let previous = active?.task
-        previous?.cancel()
+        if preempts { previous?.cancel() }
+        // 不抢占的排队者(打字)在开始之前不接管按键:松键、免提切换、语音按钮的收音仍路由给正在进行的那一场
+        let routedTo = preempts ? nil : active
         let id = UUID()
         let release = ReleaseSignal()
         let mode = kind == .dictation ? dictation : agent
@@ -145,7 +159,8 @@ public final class SessionCoordinator {
                 onEnded()
             }
             if let previous {
-                await previous.value  // 旧会话先收尾
+                // 旧会话先收尾;排队期间自己被取消(打断 / 被抢占)时连带取消它——不抢占的排队者也不让旧会话躲过打断
+                await withTaskCancellationHandler { await previous.value } onCancel: { previous.cancel() }
                 if release.isAbandoned {  // 排队期间被打断 / 作废:永不开始(不开麦)
                     onSkipped()
                     return
@@ -160,9 +175,23 @@ public final class SessionCoordinator {
                 onSkipped()
                 return
             }
+            if routedTo != nil {  // 轮到自己了:接管按键与仲裁(此后打字可插进这一场)
+                self?.takeOverRouting(id, kind: kind, handsFree: handsFree, release: release, origin: origin)
+            }
             await body(mode, release)
         }
-        active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)
+        if let routedTo {
+            active = Active(id: id, kind: routedTo.kind, handsFree: routedTo.handsFree, release: routedTo.release, task: task,
+                            origin: routedTo.origin, waiting: true)
+        } else {
+            active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)
+        }
+    }
+
+    /// 排队者开始时换上自己的按键路由(任务句柄沿用原来的)。
+    private func takeOverRouting(_ id: UUID, kind: SessionKind, handsFree: Bool, release: ReleaseSignal, origin: SessionOrigin) {
+        guard let current = active, current.id == id else { return }
+        active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: current.task, origin: origin)
     }
 
     private func finished(_ id: UUID) {

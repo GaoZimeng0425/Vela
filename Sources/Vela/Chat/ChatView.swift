@@ -83,7 +83,7 @@ struct ChatView: View {
                             .padding(.top, 40)
                     }
                     ForEach(feed.messages) { message in
-                        ChatRow(kind: message.kind, isDraft: message.id == feed.draftID).id(message.id)
+                        ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
                     }
                     if feed.isRunning {
                         TypingIndicator().id(Self.runningID)
@@ -159,7 +159,7 @@ struct ChatView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
-        .help(feed.isRunning ? "发送会打断当前这一轮" : "发送")
+        .help(feed.isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送")
         .accessibilityLabel("发送")
     }
 
@@ -237,6 +237,8 @@ private struct TypingIndicator: View {
 /// 一条消息的排版:无底色,用户的话靠右,助手回复靠左铺满,工具与提示弱化。
 private struct ChatRow: View {
     let kind: ChatFeed.Kind
+    /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理
+    var mark: ChatFeed.InputMark?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
 
@@ -252,6 +254,12 @@ private struct ChatRow: View {
                         .textSelection(.enabled)
                     if source == .voice {
                         Label("语音", systemImage: "mic.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                    if let mark {
+                        Label(mark == .pending ? "待处理" : "未处理",
+                              systemImage: mark == .pending ? "clock" : "exclamationmark.circle")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }

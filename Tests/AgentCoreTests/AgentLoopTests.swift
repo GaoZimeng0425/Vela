@@ -167,10 +167,39 @@ struct AgentLoopTests {
         #expect(progress == expected)
     }
 
-    @Test("模型抛错:原样冒泡")
-    func modelErrorPropagates() async {
-        await #expect(throws: FailingModel.Boom.self) {
+    @Test("模型抛错:包成 LoopAborted(reason「出错」)带回已入账的部分,原错误在 underlying")
+    func modelErrorPropagates() async throws {
+        do {
             _ = try await loop(FailingModel(), RecordingTools(), CountingSensor()).run(start)
+            Issue.record("应当抛错")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == LoopAborted.modelErrorReason)
+            #expect(aborted.underlying is FailingModel.Boom)
+            #expect(aborted.conversation.items.first == .user("用户说:记一条"))
+            #expect(aborted.conversation.items.count == 2)  // user + 这一步的观察
+        }
+    }
+
+    @Test("工具抛出其他错误:这个调用与同批余下都配对,包成 LoopAborted「出错」")
+    func toolErrorIsPaired() async throws {
+        struct Broken: Error {}
+        final class ThrowingTools: ToolExecuting, @unchecked Sendable {
+            let specs: [ToolSpec] = []
+            func execute(_ call: ToolCall) async throws -> ToolResult { throw Broken() }
+        }
+        let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("a", "open_app"), Self.call("b", "open_app")])])
+        let loop = AgentLoop(model: model, tools: ThrowingTools(), sensors: CountingSensor(), system: "sys", maxCallsPerTurn: 2)
+        do {
+            _ = try await loop.run(start)
+            Issue.record("应当抛错")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == LoopAborted.toolErrorReason)
+            let results = aborted.conversation.items.compactMap { item -> String? in
+                if case .toolResult(let id, _, let result) = item { return "\(id):\(result.detail)" } else { return nil }
+            }
+            #expect(results.count == 2)
+            #expect(results.first?.hasPrefix("a:出错") == true)
+            #expect(results.last == "b:未执行:前一个动作出错")
         }
     }
 

@@ -264,7 +264,7 @@ struct ChatVoiceInputTests {
         h.coordinator.onMissedUtterance = { missed += 1 }
         h.coordinator.press(.agent)
         await settle { h.log.entries.contains("agent:start") }
-        h.coordinator.runTyped({}, onSkipped: { skipped += 1 })
+        h.coordinator.runTyped(steer: { false }, {}, onSkipped: { skipped += 1 })
         h.coordinator.interrupt()
         await h.coordinator.waitForIdle()
         #expect(skipped == 1)

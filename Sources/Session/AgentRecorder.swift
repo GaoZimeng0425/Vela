@@ -16,6 +16,9 @@ final class AgentRecorder {
     private var toolStarted: ContinuousClock.Instant?
     /// 本次工具调用里等用户放行的时长(从执行耗时里扣掉,避免与 gate 行的 waitMs 重复)
     private var approvalWaitMs = 0
+    /// 写入队尾:每一行都排在上一行之后落盘。入队是同步的:调用方在主线程同一段同步代码里先放进格、
+    /// 紧接着排旁注(中间没有挂起点),循环读走它的事件要回到主线程才入队,所以旁注一定先于那条条目落盘
+    private var lastWrite: Task<Void, Never>?
 
     init(tape: SessionTape?, model: String?, started: ContinuousClock.Instant) {
         self.tape = tape
@@ -26,16 +29,40 @@ final class AgentRecorder {
     var sessionID: String? { tape?.id }
 
     func record(_ entry: JournalEntry, audio: RecordedAudio? = nil) async {
-        await tape?.record(entry, audio: audio)
+        await enqueue(entry, audio: audio).value
+    }
+
+    /// 排进写入队尾,返回这一行的写入任务。
+    @discardableResult
+    private func enqueue(_ entry: JournalEntry, audio: RecordedAudio? = nil) -> Task<Void, Never> {
+        let previous = lastWrite
+        let tape = tape
+        let task = Task {
+            await previous?.value
+            await tape?.record(entry, audio: audio)
+        }
+        lastWrite = task
+        return task
     }
 
     func gate(_ decision: GateDecision) async {
         approvalWaitMs += decision.waitMs ?? 0
-        await tape?.record(.gate(decision))
+        await record(.gate(decision))
+    }
+
+    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条)。调用方先放进格(放不进就不记,免得留下孤立旁注)、
+    /// 再在同一段同步代码里调这里。
+    func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) {
+        enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
+    }
+
+    /// 输入被读走、入账成 user 条目:记条目并带上事件 id(与旁注对上)。
+    func read(_ message: InboxMessage) async {
+        await record(.item(ItemRecord(item: .user(message.text), inboxId: message.id)))
     }
 
     func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
-        await tape?.record(.sessionEnd(.init(
+        await record(.sessionEnd(.init(
             outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds)))
     }
 
@@ -53,7 +80,9 @@ final class AgentRecorder {
         case .toolFinished:
             break
         case .appended(let item):
-            await tape?.record(.item(timed(item, at: now)))
+            await record(.item(timed(item, at: now)))
+        case .inputRead(let message):
+            await read(message)
         }
     }
 

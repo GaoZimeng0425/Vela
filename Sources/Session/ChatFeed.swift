@@ -7,7 +7,7 @@ import AgentCore
 /// 用 ObservableObject 而非 @Observable:AgentCore 的 `Observation` 类型会遮住同名系统模块。
 @MainActor
 public final class ChatFeed: ObservableObject {
-    public enum Source: String, Sendable, Equatable {
+    public enum Source: String, Sendable, Equatable, Codable {
         case voice, text
     }
 
@@ -25,19 +25,30 @@ public final class ChatFeed: ObservableObject {
         case notice(String)
     }
 
+    /// 插队标记(ADR-0024 4.7 第 2 条):插队的话发出即上屏标「待处理」,被读走后去掉;
+    /// 被停止作废、或崩溃前没读到的标「未处理」(不会自动再跑,要用户重说)。
+    public enum InputMark: Sendable, Equatable {
+        case pending
+        case unprocessed
+    }
+
     public struct Message: Identifiable, Sendable, Equatable {
         public let id: Int
         public var kind: Kind
+        /// 只有进了收件口的用户话才有
+        public var mark: InputMark?
     }
 
     @Published public private(set) var messages: [Message] = []
-    /// 有一轮正在进行(窗口显示进行中、发送即打断重开)
+    /// 有一轮正在进行(窗口显示进行中;这时发送的话插队,不打断这一轮)
     @Published public private(set) var isRunning = false
 
     /// 正在流式写入的回复草稿(界面可先用轻量排版,完整回复到来再按 markdown 渲染)
     @Published public private(set) var draftID: Int?
 
     private var nextID = 0
+    /// 收件口里还没读的用户话:事件 id → 消息 id
+    private var inputMessageIDs: [String: Int] = [:]
     /// 本步流式回复草稿所在的位置(收到完整回复时替换)
     private var draftIndex: Int? {
         didSet { draftID = draftIndex.map { messages[$0].id } }
@@ -68,6 +79,12 @@ public final class ChatFeed: ObservableObject {
             }
         case .appended(let item):
             append(item)
+        case .inputRead(let message):
+            if inputMessageIDs[message.id] != nil {
+                markInputsRead([message.id])
+            } else {
+                append(.user(message.text))  // 不是从窗口进格的(没上过屏):照常上屏
+            }
         case .executing, .toolFinished:
             break
         }
@@ -79,10 +96,43 @@ public final class ChatFeed: ObservableObject {
         case .failed: add(.notice("出错" + (reason.map { ":\($0)" } ?? "")))
         case .interrupted: add(.notice("已打断"))
         case .rewritten: add(.notice("已改写选中文字"))
-        case .done, .stepLimit, .empty: break
+        case .stepLimit: add(.notice("到步数上限了"))
+        case .done, .empty: break
         }
         draftIndex = nil
         isRunning = false
+    }
+
+    // MARK: - 收件口(ADR-0024 4.4 / 4.7 第 2 条)
+
+    /// 插队的话发出即上屏,标「待处理」。
+    public func addPendingInput(id: String, text: String, source: Source) {
+        add(.user(text, source), mark: .pending)
+        inputMessageIDs[id] = messages[messages.count - 1].id
+    }
+
+    /// 排队格里的输入开新的一轮:它已在屏上,只去掉标记,不再上屏一次。
+    public func startQueuedTurn(inputIDs: [String]) {
+        markInputsRead(inputIDs)
+        draftIndex = nil
+        isRunning = true
+    }
+
+    /// 被停止作废:标「未处理」。
+    public func markInputsUnprocessed(_ ids: [String]) {
+        setMark(.unprocessed, for: ids)
+    }
+
+    private func markInputsRead(_ ids: [String]) {
+        setMark(nil, for: ids)
+    }
+
+    private func setMark(_ mark: InputMark?, for ids: [String]) {
+        for id in ids {
+            guard let messageID = inputMessageIDs.removeValue(forKey: id),
+                  let index = messages.firstIndex(where: { $0.id == messageID }) else { continue }
+            messages[index].mark = mark
+        }
     }
 
     /// 外部提示行(如文字消息没发出去)。
@@ -92,9 +142,12 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 回读
 
-    /// 用会话日志填充(启动时回读上一条延续链)。
-    public func seed(_ conversation: Conversation) {
+    /// 用会话日志填充(启动时回读上一条延续链);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
+    public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
         for item in conversation.items { append(item) }
+        for note in unread {
+            add(.user(Self.said(in: note.text) ?? note.text, note.source), mark: .unprocessed)
+        }
         draftIndex = nil
     }
 
@@ -138,8 +191,8 @@ public final class ChatFeed: ObservableObject {
         return String(body.dropFirst(prefix.count).dropLast(suffix.count))
     }
 
-    private func add(_ kind: Kind) {
-        messages.append(Message(id: nextID, kind: kind))
+    private func add(_ kind: Kind, mark: InputMark? = nil) {
+        messages.append(Message(id: nextID, kind: kind, mark: mark))
         nextID += 1
     }
 

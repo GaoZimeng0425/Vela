@@ -288,23 +288,20 @@ final class AppEnvironment: ObservableObject {
 
     // MARK: - 对话窗口
 
-    /// 对话窗口发来的文字:先把焦点还给原来在用的应用(Agent 的点击 / 按键发往前台,
-    /// 窗口占着前台会落进窗口自己),再按热键同一套仲裁开一轮。
-    /// 切不回去(原应用已退、系统不批准)就不开这一轮——否则观察读的是那个应用、按键却落进窗口自己;
-    /// 等焦点期间有别的会话插进来(比如按住了语音热键),也不开,免得把那场打断。没发出去的文字还回输入框。
+    /// 对话窗口发来的文字(ADR-0024 4.4 / 4.10 第 2 条):先把焦点还给原来在用的应用(Agent 的点击 / 按键发往前台,
+    /// 窗口占着前台会落进窗口自己;上限 500ms),再交给会话协调器——Agent 在跑就插队,否则开一轮;都不打断进行中的会话。
+    /// 切不回去(原应用已退、系统不批准)不再作废这句话:照发,只提示。
+    /// 排队等开始期间被打断或被新会话抢先,才算没发出去,文字还回输入框。
     func sendTyped(_ text: String) {
-        let countAtSend = coordinator.sessionCount
-        let shown = text.count > 20 ? String(text.prefix(20)) + "…" : text  // 提示里只引开头,原文已还回输入框
+        let shown = text.count > 20 ? String(text.prefix(20)) + "…" : text  // 提示里只引开头
         Task { @MainActor in
-            let focused = await returnFocusToForeignApp()
-            guard focused, coordinator.sessionCount == countAtSend else {
-                chatFeed.addNotice(focused ? "「\(shown)」没发出去:期间开始了别的会话" : "「\(shown)」没发出去:没能切回原来的应用")
-                chatWindow.restoreDraft(text)
-                return
+            if !(await returnFocusToForeignApp()) {
+                chatFeed.addNotice("没能切回原来的应用:「\(shown)」照常发出,前台仍是对话窗口")
             }
-            coordinator.runTyped({ [agent] in await agent.run(typed: text) }, onSkipped: { [weak self] in
-                self?.chatFeed.addNotice("「\(shown)」没发出去:被新的会话抢先")
-                self?.chatWindow.restoreDraft(text)
+            coordinator.runTyped(steer: { [agent] in agent.steer(typed: text) }, { [agent] in await agent.run(typed: text) },
+                                 onSkipped: { [chatFeed, chatWindow] in
+                chatFeed.addNotice("「\(shown)」没发出去:被打断或被新的会话抢先")
+                chatWindow.restoreDraft(text)
             })
         }
     }

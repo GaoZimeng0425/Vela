@@ -113,6 +113,43 @@ struct ChatFeedTests {
         #expect(feed.draftID == nil)
     }
 
+    @Test("插队标记:发出即上屏标「待处理」,被读走去掉;排队的开新一轮时去掉、不重复上屏;被停止的标「未处理」")
+    func inputMarks() {
+        let feed = ChatFeed()
+        feed.startTurn("打开微信", source: .text, newChain: true)
+        feed.addPendingInput(id: "e1", text: "顺便看消息", source: .text)
+        feed.addPendingInput(id: "e2", text: "再记一条", source: .text)
+        feed.addPendingInput(id: "e3", text: "算了", source: .text)
+        #expect(feed.messages.compactMap(\.mark) == [.pending, .pending, .pending])
+        feed.handle(.inputRead(InboxMessage(id: "e1", text: "用户说:「顺便看消息」")))
+        feed.endTurn(.stepLimit, reason: nil)
+        feed.startQueuedTurn(inputIDs: ["e2"])
+        #expect(feed.isRunning)
+        feed.markInputsUnprocessed(["e3"])
+        #expect(kinds(feed) == [
+            .user("打开微信", .text), .user("顺便看消息", .text), .user("再记一条", .text), .user("算了", .text),
+            .notice("到步数上限了"),
+        ])
+        #expect(feed.messages.map(\.mark) == [nil, nil, nil, .unprocessed, nil])
+    }
+
+    @Test("没上过屏的插话被读走:照常上屏")
+    func inputReadWithoutPending() {
+        let feed = ChatFeed()
+        feed.handle(.inputRead(InboxMessage(id: "x", text: "用户说:「别处来的」")))
+        #expect(kinds(feed) == [.user("别处来的", .voice)])
+        #expect(feed.messages.first?.mark == nil)
+    }
+
+    @Test("回读时没读到的输入接在后面,标「未处理」")
+    func seedUnread() {
+        let feed = ChatFeed()
+        feed.seed(Conversation(items: [.user("用户说:「一」")]),
+                  unread: [.init(id: "e", slot: .steer, text: "用户说:「二」", source: .text)])
+        #expect(kinds(feed) == [.user("一", .voice), .user("二", .text)])
+        #expect(feed.messages.map(\.mark) == [nil, .unprocessed])
+    }
+
     @Test("提示行:外部可加(没发出去的文字消息)")
     func externalNotice() {
         let feed = ChatFeed()
