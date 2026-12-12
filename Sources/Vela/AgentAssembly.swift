@@ -46,9 +46,12 @@ final class AgentAssembly {
         approvals = parts.approvals
         journal = parts.journal
         bridge = TaskFeedBridge(feed: parts.feed)
-        entries = InputEntries(hub: parts.hub)
+        entries = InputEntries(hub: parts.hub, feed: parts.feed)
         pins = PointingPins(release: parts.releasePointing)
         tools.ledgerSearch = { [weak main = parts.main] query in Self.search(main?.lastLog, for: query) }
+        entries.onDrained = { [weak self] in self?.settlePointing() }
+        // 拼账不等看板:装好就回填消息列表,启动期攒着的话(标「待发送」)排在历史之后
+        Task { @MainActor [main = parts.main] in await main.awaitRestore() }
     }
 
     /// 说出的一句话:钉住它带的指点,交给语音入口
@@ -57,9 +60,10 @@ final class AgentAssembly {
         entries.utterance(captured)
     }
 
-    /// 主 Agent 闲下来、看板上也没有在途任务:放掉指点钉住的元素
+    /// 主 Agent 闲下来、看板上没有在途任务、入口也没有还没交给 hub 的话:放掉指点钉住的元素
     func settlePointing() {
-        pins.releaseIfSettled(mainRunning: main.isRunning, tasksInFlight: board.allCards.contains { !$0.column.isFinished })
+        pins.releaseIfSettled(mainRunning: main.isRunning, tasksInFlight: board.allCards.contains { !$0.column.isFinished },
+                              entriesDrained: entries.isDrained)
     }
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)
@@ -116,51 +120,87 @@ final class AgentAssembly {
 }
 
 /// 语音、打字两个入口(ADR-0023 第 9 节第 1 条):说的话、打的字各发成一条事件进 EventHub,由路由表投给主 Agent。
-/// 两类 Agent 都接上之前不收(启动顺序的最后一步);这期间来的先攒着,开了按先后发出。
+/// 两类 Agent 都接上之前不收(启动顺序的最后一步):这期间来的先上屏标「待发送」攒着,开了按先后发出。
+/// 发往 hub 的都排在同一条队尾上(打字前切回原应用也排在里面),前一句没收下,后一句不会先到。
 @MainActor
 final class InputEntries {
-    private let hub: EventHub
-    private var isOpen = false
-    private var held: [(SourceEvent, String)] = []
-    /// 发往 hub 的队尾:按先后交,前一句没收下,后一句不会先到
-    private var tail: Task<Void, Never>?
-
-    init(hub: EventHub) {
-        self.hub = hub
+    private struct Outgoing {
+        let event: SourceEvent
+        let source: String
+        /// 交给 hub 之前先做的(打字:把焦点还给原来在用的应用)
+        let before: (@MainActor () async -> Void)?
     }
 
-    /// 按住 Agent 热键说的一句话 → input.utterance
+    private let hub: EventHub
+    private let feed: ChatFeed?
+    private var isOpen = false
+    private var held: [Outgoing] = []
+    private var tail: Task<Void, Never>?
+    /// 排上队尾、hub 还没收下的条数
+    private var inFlight = 0
+    /// 攒着的和在途的都交完了(指点据此判断这句话是否已交给主 Agent)
+    var onDrained: (@MainActor () -> Void)?
+
+    init(hub: EventHub, feed: ChatFeed? = nil) {
+        self.hub = hub
+        self.feed = feed
+    }
+
+    /// 没有攒着的、也没有排着还没交给 hub 的
+    var isDrained: Bool { held.isEmpty && inFlight == 0 }
+
+    /// 按住 Agent 热键说的一句话 → input.utterance(选区单独一个字段)
     func utterance(_ captured: CapturedUtterance) {
         var body: [String: JSON] = ["transcript": .string(captured.transcript), "said": .string(captured.said)]
         if !captured.selection.isEmpty { body["selection"] = .string(captured.selection) }
-        send(SourceEvent(id: UUID().uuidString, type: "input.utterance", summary: String(captured.transcript.prefix(80)),
-                         body: .object(body)), from: BuiltinRoutes.voiceEntry)
+        if captured.omittedSelectionLength > 0 { body["selectionOmitted"] = .number(Double(captured.omittedSelectionLength)) }
+        send(Outgoing(event: SourceEvent(id: UUID().uuidString, type: "input.utterance",
+                                         summary: String(captured.transcript.prefix(80)), body: .object(body)),
+                      source: BuiltinRoutes.voiceEntry, before: nil),
+             display: captured.transcript, as: .voice)
     }
 
-    /// 对话窗口打的字 → input.typed
-    func typed(_ text: String) {
-        send(SourceEvent(id: UUID().uuidString, type: "input.typed", summary: String(text.prefix(80)),
-                         body: .object(["text": .string(text)])), from: BuiltinRoutes.keyboardEntry)
+    /// 对话窗口打的字 → input.typed;`before` 在轮到它、交给 hub 之前做
+    func typed(_ text: String, before: (@MainActor () async -> Void)? = nil) {
+        send(Outgoing(event: SourceEvent(id: UUID().uuidString, type: "input.typed", summary: String(text.prefix(80)),
+                                         body: .object(["text": .string(text)])),
+                      source: BuiltinRoutes.keyboardEntry, before: before),
+             display: text, as: .text)
     }
 
     func open() {
         isOpen = true
         let pending = held
         held = []
-        for (event, source) in pending { send(event, from: source) }
+        for outgoing in pending { enqueue(outgoing) }
+        if pending.isEmpty { onDrained?() }
     }
 
-    private func send(_ event: SourceEvent, from source: String) {
+    private func send(_ outgoing: Outgoing, display: String, as source: ChatFeed.Source) {
         guard isOpen else {
-            held.append((event, source))
+            held.append(outgoing)
+            feed?.addUnsentInput(id: outgoing.event.id, text: display, source: source)
             return
         }
+        enqueue(outgoing)
+    }
+
+    private func enqueue(_ outgoing: Outgoing) {
         let hub = hub
         let previous = tail
-        tail = Task {
+        inFlight += 1
+        tail = Task { @MainActor [weak self] in
             await previous?.value
-            await hub.receive(event, from: source)
+            await outgoing.before?()
+            self?.feed?.removeUnsentInput(id: outgoing.event.id)
+            await hub.receive(outgoing.event, from: outgoing.source)
+            self?.delivered()
         }
+    }
+
+    private func delivered() {
+        inFlight -= 1
+        if isDrained { onDrained?() }
     }
 }
 
@@ -187,8 +227,9 @@ final class PointingPins {
         if pointedCount > 0 { holding = true }
     }
 
-    func releaseIfSettled(mainRunning: Bool, tasksInFlight: Bool) {
-        guard holding, !mainRunning, !tasksInFlight else { return }
+    /// 这件事做完了才放:主 Agent 闲着、没有在途任务、入口里也没有还没交给主 Agent 的话(带指点的那句可能还在队尾上)
+    func releaseIfSettled(mainRunning: Bool, tasksInFlight: Bool, entriesDrained: Bool) {
+        guard holding, !mainRunning, !tasksInFlight, entriesDrained else { return }
         holding = false
         release()
     }

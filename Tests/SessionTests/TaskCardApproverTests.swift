@@ -56,7 +56,8 @@ struct TaskCardApproverTests {
         #expect(panel.shown.last == .executing(label: "rb", awaitingApproval: true))
         panel.onGateDecision?(true)
         #expect(await b.value == true)
-        #expect(panel.shown.last == .executing(label: "已放行,执行中…", awaitingApproval: false))
+        // 先显示「已放行」,再交回空闲(浮窗淡出,不会一直挂着这句)
+        #expect(panel.shown.suffix(2) == [.executing(label: "已放行,执行中…", awaitingApproval: false), .idle])
     }
 
     @Test("在等的归 0(拒绝 / 超时 / 停止):收起浮窗上的放行按钮")

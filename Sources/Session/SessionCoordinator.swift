@@ -114,7 +114,7 @@ public final class SessionCoordinator {
         body: @escaping @MainActor (any SessionMode, ReleaseSignal) async -> Void
     ) {
         sessionCount += 1
-        if active == nil { onActivityChanged?(true) }
+        let wasIdle = active == nil
         let previous = active?.task
         previous?.cancel()
         let id = UUID()
@@ -139,6 +139,7 @@ public final class SessionCoordinator {
             await body(mode, release)
         }
         active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)
+        if wasIdle { onActivityChanged?(true) }  // 记好之后再回调:回调里读 isActive 已是 true
     }
 
     private func finished(_ id: UUID) {

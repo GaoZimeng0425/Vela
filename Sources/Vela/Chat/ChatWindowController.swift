@@ -52,11 +52,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.focusToken += 1
     }
 
-    /// 没发出去的文字还回输入框(输入框已有新内容就接在后面)。
-    func restoreDraft(_ text: String) {
-        input.draft = input.draft.isEmpty ? text : text + "\n" + input.draft
-    }
-
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),

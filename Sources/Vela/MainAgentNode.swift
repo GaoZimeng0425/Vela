@@ -79,8 +79,10 @@ final class MainAgentPort {
             let wasPending = pendingAtStartup.contains(event.seq)
             // 上次进程留下的用户的话不自动跑(要用户重说);结果、Webhook、定时是既成的事实,照常转述(ADR-0023 第 10 节第 5 条)
             if event.type.hasPrefix("input.") {
-                if wasPending { throw WorkerDeliveryRejected.discardedOnRestart }
-                return
+                guard wasPending else { return }
+                // 原话上屏标「未处理」,用户看得到哪句没被处理、要重说
+                if let input = try? await input(for: event) { runner.showDiscarded(input) }
+                throw WorkerDeliveryRejected.discardedOnRestart
             }
             guard wasPending || runner.takeUnreadEvent("event:\(event.seq)") else { return }  // 重放里已处理过的
         }
@@ -96,7 +98,10 @@ final class MainAgentPort {
         switch event.type {
         case "input.utterance":
             let transcript = body["transcript"] ?? event.summary
-            return .person(id: id, source: .voice, transcript: transcript, said: body["said"])
+            // 选区单独一个字段:按资料夹进账(随机界符围栏),不拼进「用户说」
+            return .person(id: id, source: .voice, transcript: transcript, said: body["said"],
+                           selection: body["selection"] ?? "",
+                           omittedSelectionLength: body["selectionOmitted"].flatMap { Int($0) } ?? 0)
         case "input.typed":
             return .person(id: id, source: .text, transcript: body["text"] ?? event.summary)
         case "task.completed", "task.failed", "task.undelivered":

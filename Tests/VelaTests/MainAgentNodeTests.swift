@@ -27,6 +27,7 @@ struct MainAgentNodeTests {
         let main: MainAgentRunner
         let tools: MainAgentTools
         let port: MainAgentPort
+        let feed: ChatFeed
     }
 
     private func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
@@ -49,13 +50,14 @@ struct MainAgentNodeTests {
             (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
         }
         let tools = MainAgentTools(kinds: kinds, board: board, port: nil, makeTaskID: { counter += 1; return "t-\(counter)" })
-        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal,
+        let feed = ChatFeed()
+        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal, feed: feed,
                                    context: InFlightTasksContext(board: board))
         await main.awaitRestore()
         let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: boundary)
         tools.attach(port)
         await hub.connect(MainAgentNode(port: port), start: start)
-        return Rig(store: store, hub: hub, board: board, pool: pool, main: main, tools: tools, port: port)
+        return Rig(store: store, hub: hub, board: board, pool: pool, main: main, tools: tools, port: port, feed: feed)
     }
 
     private func type(_ hub: EventHub, _ text: String) async {
@@ -183,7 +185,7 @@ struct MainAgentNodeTests {
         await rig.main.settle()
     }
 
-    @Test("上次进程留下的用户的话不自动跑;任务结果照常转述")
+    @Test("上次进程留下的用户的话不自动跑:消息列表上出原话标「未处理」,投递记失败")
     func restartDeliveries() async throws {
         let mainModel = Model([WorkerAgentPoolTests.say("上次的任务失败了")])
         let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]), boundary: 100) { hub in
@@ -192,6 +194,8 @@ struct MainAgentNodeTests {
         #expect(await eventually { (try? rig.store.deliveries(for: "main", states: [.failed]).count) == 1 })
         await rig.main.settle()
         #expect(mainModel.requests.isEmpty)
+        #expect(rig.feed.messages.map(\.kind) == [.user("上次说的话", .text)])
+        #expect(rig.feed.messages.first?.mark == .unprocessed)
     }
 
     /// 等会话记录里出现这些 id 的旁注(落盘是排队写的)

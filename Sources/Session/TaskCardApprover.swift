@@ -93,7 +93,8 @@ public final class TaskCardApprover: ObservableObject {
     }
 
     /// 浮窗:恰好一件在等就出那一件的按钮;多件只提示去卡上处理;归 0 时收起——
-    /// 刚放行的显示「已放行」,拒绝、超时、停止的直接淡出。还有别的在等时显示剩下的那件,不被「已放行」盖掉。
+    /// 刚放行的先显示「已放行」再交回空闲(淡出时还看得到这句;别的来源在说话就接着显示它的),拒绝、超时、停止的直接交回空闲。
+    /// 还有别的在等时显示剩下的那件,不被「已放行」盖掉。浮窗上谁先显示由 `StatusArbiter` 按来源排(放行排最前)。
     private func panelChanged(settled approved: Bool? = nil) {
         guard let status else { return }
         switch pending.count {
@@ -101,7 +102,8 @@ public final class TaskCardApprover: ObservableObject {
             status.onGateDecision = nil
             guard panelShowsApprovals else { return }
             panelShowsApprovals = false
-            status.show(approved == true ? .executing(label: "已放行,执行中…", awaitingApproval: false) : .idle)
+            if approved == true { status.show(.executing(label: "已放行,执行中…", awaitingApproval: false)) }
+            status.show(.idle)
         case 1:
             let only = pending[0]
             status.onGateDecision = { [weak self] approved in self?.decide(taskID: only.taskID, approved: approved) }

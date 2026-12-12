@@ -35,6 +35,8 @@ public final class ChatFeed: ObservableObject {
     public enum InputMark: Sendable, Equatable {
         case pending
         case unprocessed
+        /// 启动期两类 Agent 还没接上,入口先攒着(接上后发出,换成主 Agent 那边的显示)
+        case unsent
     }
 
     public struct Message: Identifiable, Sendable, Equatable {
@@ -58,6 +60,8 @@ public final class ChatFeed: ObservableObject {
     private var nextID = 0
     /// 收件口里还没读的用户话:事件 id → 消息 id
     private var inputMessageIDs: [String: Int] = [:]
+    /// 启动期入口攒着的话:入口编号 → 消息 id
+    private var unsentMessageIDs: [String: Int] = [:]
     /// 本步流式回复草稿所在的位置(收到完整回复时替换)
     private var draftIndex: Int? {
         didSet { draftID = draftIndex.map { messages[$0].id } }
@@ -126,6 +130,24 @@ public final class ChatFeed: ObservableObject {
         markInputsRead(inputIDs)
         draftIndex = nil
         isRunning = true
+    }
+
+    /// 没进主 Agent 就被丢弃的用户的话(上次进程留下的):原话上屏,标「未处理」。
+    public func addDiscardedInput(text: String, source: Source) {
+        add(.user(text, source), mark: .unprocessed)
+    }
+
+    /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号
+    public func addUnsentInput(id: String, text: String, source: Source) {
+        add(.user(text, source), mark: .unsent)
+        unsentMessageIDs[id] = messages[messages.count - 1].id
+    }
+
+    /// 攒着的话发出去了:撤下「待发送」那条(主 Agent 收到后按插队或开轮重新上屏)
+    public func removeUnsentInput(id: String) {
+        guard let messageID = unsentMessageIDs.removeValue(forKey: id),
+              let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        remove(at: index)
     }
 
     /// 被停止作废:标「未处理」。
@@ -225,7 +247,8 @@ public final class ChatFeed: ObservableObject {
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
     static func said(in text: String) -> String? {
-        let body = text.range(of: "\n用户指了").map { String(text[..<$0.lowerBound]) } ?? text
+        let cut = ["\n用户指了", "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
+        let body = cut.map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"
         guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
         return String(body.dropFirst(prefix.count).dropLast(suffix.count))

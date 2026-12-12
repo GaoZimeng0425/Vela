@@ -244,7 +244,7 @@ private struct TypingIndicator: View {
 /// 一条消息的排版:无底色,用户的话靠右,助手回复靠左铺满,工具与提示弱化。
 private struct ChatRow: View {
     let kind: ChatFeed.Kind
-    /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理
+    /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
     var mark: ChatFeed.InputMark?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
@@ -265,8 +265,7 @@ private struct ChatRow: View {
                             .foregroundStyle(.tertiary)
                     }
                     if let mark {
-                        Label(mark == .pending ? "待处理" : "未处理",
-                              systemImage: mark == .pending ? "clock" : "exclamationmark.circle")
+                        Label(Self.markText(mark), systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
@@ -314,6 +313,14 @@ private struct ChatRow: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
+        }
+    }
+
+    private static func markText(_ mark: ChatFeed.InputMark) -> String {
+        switch mark {
+        case .pending: "待处理"
+        case .unprocessed: "未处理"
+        case .unsent: "待发送"
         }
     }
 

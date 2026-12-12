@@ -185,4 +185,78 @@ struct MainAgentRunnerLifecycleTests {
         #expect(person.source == .voice)
         #expect(person.display == "你好")
     }
+
+    @Test("最后一轮做完、收件口关上后来的输入:不落进关上的收件口,开新运行读到")
+    func closedInboxRefusesLateInput() async {
+        let model = ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")])
+        let main = runner(model)
+        var injected = false
+        main.afterLastTurn = {
+            guard !injected else { return }
+            injected = true
+            main.receive(Self.typed(2, "关口上来的"))  // 这次运行还没退出(active 仍是它)
+        }
+        main.receive(Self.typed(1, "第一句"))
+        await main.settle()
+        #expect(model.requests.count == 2)
+        #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「关口上来的」")
+    }
+
+    @Test("Esc 占用跟着「这一轮在回应用户的话」:任务结果开的转述轮不占;转述中插进用户的话就占")
+    func answeringPerson() async {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好"),
+                                     ControlledModel.say("转述"), ControlledModel.say("答")], holding: [1])
+        let main = runner(model)
+        var changes: [Bool] = []
+        main.onAnsweringPersonChanged = { changes.append($0) }
+        main.receive(Self.typed(1, "做点事"))
+        #expect(await waitUntil { model.requests.count == 1 })
+        #expect(main.isAnsweringPerson)
+        model.release(1)
+        await main.settle()
+        #expect(!main.isAnsweringPerson)
+        #expect(changes == [true, false])
+        // 任务结果开的一轮:不占
+        main.receive(Self.result(3))
+        await main.settle()
+        #expect(model.requests.count == 3)
+        #expect(changes == [true, false])
+        main.receive(Self.typed(4, "再问一句"))
+        await main.settle()
+        #expect(changes == [true, false, true, false])
+    }
+
+    @Test("转述任务结果的一轮里读到插队的用户的话:从那一步起算在回应用户")
+    func steerMakesAnswering() async {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
+        let main = runner(model)
+        var changes: [Bool] = []
+        main.onAnsweringPersonChanged = { changes.append($0) }
+        main.receive(Self.result(1))
+        #expect(await waitUntil { model.requests.count == 1 })
+        #expect(!main.isAnsweringPerson)
+        main.receive(Self.typed(2, "插一句"))
+        model.release(1)
+        await main.settle()
+        #expect(changes == [true, false])
+    }
+
+    @Test("停止之后:开过几次运行照常计数(看门狗据此判断还在跑的是不是同一次)")
+    func runCount() async {
+        let main = runner(ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")]))
+        main.receive(Self.typed(1, "一"))
+        await main.settle()
+        main.receive(Self.typed(2, "二"))
+        await main.settle()
+        #expect(main.startedRunCount == 2)
+    }
+
+    @Test("没进主 Agent 就被丢弃的用户的话:原话上屏标「未处理」")
+    func discardedShown() {
+        let feed = ChatFeed()
+        let main = runner(ControlledModel([]), feed: feed)
+        main.showDiscarded(.person(id: "event:1", source: .voice, transcript: "上次说的"))
+        #expect(feed.messages.map(\.kind) == [.user("上次说的", .voice)])
+        #expect(feed.messages.first?.mark == .unprocessed)
+    }
 }

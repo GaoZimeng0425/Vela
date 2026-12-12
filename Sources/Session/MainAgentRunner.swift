@@ -27,12 +27,22 @@ public struct MainAgentInput: Sendable, Equatable {
     public var slot: InboxSlot { source.isPerson ? .steer : .followUp }
 
     /// 用户的话(语音或打字):入账写成「用户说」,`said` 是已带指点的写法(语音入口给;没有就只写原话)。
+    /// 说话时的选区按资料夹在后面(随机界符围栏,原文换行保留);选了却超过上限没带的,只记一句字数。
     /// 语音的回应念出来,打字的只上屏。
-    public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil) -> MainAgentInput {
-        let body = said ?? PointingMessage.render(transcript: transcript, pointed: [])
+    public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil,
+                              selection: String = "", omittedSelectionLength: Int = 0) -> MainAgentInput {
+        var body = said ?? PointingMessage.render(transcript: transcript, pointed: [])
+        if !selection.isEmpty {
+            body += "\n" + EventInputLabel.fenced(selection, header: selectionHeader)
+        } else if omittedSelectionLength > 0 {
+            body += "\n\(selectionHeader):选中了 \(omittedSelectionLength) 字,超过上限,没带上"
+        }
         return MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: id, body: body),
                               display: transcript, source: source, speaks: source == .voice)
     }
+
+    /// 选区那一段的开头(消息列表回填时按它切掉,只显示原话)
+    static let selectionHeader = "用户选中的文字"
 
     /// 事件(任务结果、Webhook、定时):入账写成来源标签 + 正文,是资料不是指令;消息列表出一行标签。
     public static func event(id: String, source: ChatFeed.Source, title: String, body: String, speaks: Bool) -> MainAgentInput {
@@ -106,6 +116,15 @@ public final class MainAgentRunner {
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
     public var onInputsSettled: (@MainActor ([String]) -> Void)?
+    /// 当前这一轮在回应用户的话(这一轮读进账的输入里有语音或打字)。任务结果、Webhook、定时开的转述轮不算——
+    /// 组装根只在这时占用 Esc 当停止键(ADR-0024 4.4)
+    public private(set) var isAnsweringPerson = false
+    /// `isAnsweringPerson` 变了
+    public var onAnsweringPersonChanged: (@MainActor (Bool) -> Void)?
+    /// 开过几次运行(看门狗据此判断停止之后还在跑的是不是同一次)
+    public private(set) var startedRunCount = 0
+    /// 最后一轮做完、收件口已关上、这次运行还没退出时等它(测试用的闸门:验证关上的收件口不再收输入)
+    var afterLastTurn: (@MainActor () async -> Void)?
 
     public init(
         model: any LanguageModel,
@@ -181,6 +200,7 @@ public final class MainAgentRunner {
         // 开场这条也先排旁注再返回:hub 记「已取」之后、开场条目入账之前退出,重启时它算没读
         run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
         active = run
+        startedRunCount += 1
         if !wasRunning { onRunningChanged?(true) }
         run.task = enqueue { [weak self] in await self?.perform(input, run: run) }
     }
@@ -245,8 +265,9 @@ public final class MainAgentRunner {
             for message in discarded { queued[message.id] = nil }
             onInputsSettled?(discarded.map(\.id))
         } else {
-            // 最后一轮做完:收件口当场关上(与上面取空在同一段同步代码里),之后来的输入开新运行,不会落进没人读的格子
-            run.inbox.close()
+            // 最后一轮做完:收件口在上面取空的那一下(`takeNextTurn` 返回 nil)已在同一把锁里关上,
+            // 之后来的输入一定被拒、开新运行,不会落进没人读的格子
+            if let afterLastTurn { await afterLastTurn() }
             retire(run)
         }
         return (worst.outcome, worst.reason)
@@ -258,6 +279,7 @@ public final class MainAgentRunner {
         if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
         for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
         turnSpeaks = inputs.contains { $0.speaks }
+        setAnsweringPerson(inputs.contains { $0.source.isPerson })
         turnInputIDs = inputs.map(\.id)
         currentInputID = inputs.last?.id
         streamedText = ""
@@ -300,6 +322,7 @@ public final class MainAgentRunner {
         // 到步数上限:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
         if turn.outcome == .stepLimit { inbox.moveSteerToFollowUp() }
         feed?.endTurn(turn.outcome, reason: turn.reason)
+        setAnsweringPerson(false)
         onInputsSettled?(turnInputIDs)
         turnInputIDs = []
         return turn
@@ -317,7 +340,9 @@ public final class MainAgentRunner {
         if case .inputRead(let message, _) = event {
             currentInputID = message.id
             turnInputIDs.append(message.id)
-            if queued.removeValue(forKey: message.id)?.speaks == true { turnSpeaks = true }
+            let read = queued.removeValue(forKey: message.id)
+            if read?.speaks == true { turnSpeaks = true }
+            if read?.source.isPerson == true { setAnsweringPerson(true) }
         }
         feed?.handle(event)
         guard turnSpeaks else {
@@ -349,6 +374,17 @@ public final class MainAgentRunner {
         status.show(.speaking(text: say))
         await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
         status.show(.idle)
+    }
+
+    private func setAnsweringPerson(_ answering: Bool) {
+        guard isAnsweringPerson != answering else { return }
+        isAnsweringPerson = answering
+        onAnsweringPersonChanged?(answering)
+    }
+
+    /// 没进主 Agent 就被丢弃的用户的话(上次进程留下、还待取的):消息列表上出一条「未处理」的原话
+    public func showDiscarded(_ input: MainAgentInput) {
+        feed?.addDiscardedInput(text: input.display, source: input.source)
     }
 
     /// 尾部 80 字的流式思考;被截的前面补省略号
