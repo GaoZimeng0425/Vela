@@ -330,7 +330,9 @@ public final class AgentFlow: SessionMode {
             return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
         }
         // 进循环前就结束(改写成功或改写阶段被拒/出错/打断):开场那句没被循环回答,交回的账去掉它
-        let beforeOpening = transcript == nil ? conversation : Conversation(items: Array(conversation.items.dropLast()))
+        // 按账条目去掉(开场那句是最后一条 append):保留序号与替换标记,不经原样投影重建
+        let beforeOpening = transcript == nil ? conversation
+            : (try? Conversation(entries: Array(conversation.entries.dropLast()))) ?? Conversation(items: Array(conversation.items.dropLast()))
         do {
             if let transcript {
                 if try await rewriteSelection(transcript, executor: executor, recorder: recorder) {

@@ -287,6 +287,27 @@ struct AgentInboxTests {
         }
     }
 
+    @Test("压缩口追加的替换条目也按序号报出(不进原样投影,不能按条数比)")
+    func compactionReplacementReported() async throws {
+        final class ReplacingCompactor: Compacting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func compact(_ ledger: Conversation) async -> Conversation {
+                guard lock.withLock({ defer { done = true }; return !done }) else { return ledger }
+                return (try? ledger.appendingReplacement(.user("〔短版〕"), covering: [1])) ?? ledger
+            }
+        }
+        let events = Events()
+        let model = HookedModel([AssistantMessage(text: "好")])
+        let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
+                             compactor: ReplacingCompactor())
+        let outcome = try await loop.run(start) { events.add($0) }
+        let appended = events.all.compactMap { if case .appended(let item) = $0 { return item } else { return nil } }
+        #expect(appended.first == .user("〔短版〕"))
+        #expect(model.requests.first?.first == .user("〔短版〕"))  // 模型视图里顶替了开场那句
+        #expect(outcome.conversation.items.first == .user("用户说:「记一条」"))  // 原样投影不变
+    }
+
     @Test("没有收件口:行为与原来一致(默认不压缩、不读插话)")
     func noInboxUnchanged() async throws {
         let model = HookedModel([AssistantMessage(text: "好")])

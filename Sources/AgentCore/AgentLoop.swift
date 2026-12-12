@@ -134,9 +134,12 @@ public struct AgentLoop: Sendable {
             // 压缩可能不快,压缩期间到的插话在发请求前再收一次(压缩期间被停止就不再收)
             await readSteer()
             let compacted = await compactor.compact(log)
-            let before = log.items.count
+            let firstNewSeq = log.nextSeq
             log = compacted
-            for item in compacted.items.dropFirst(before) { await onEvent(.appended(item)) }
+            // 按序号认新入账的:替换条目不进原样投影(items),按条数比会漏报;留底记录不是会话条目,不报
+            for entry in compacted.entries where entry.seq >= firstNewSeq {
+                if case .item(let item, _) = entry.kind { await onEvent(.appended(item)) }
+            }
             try checkCancellation()
             await readSteer()
             await onEvent(.thinking(step: step))
