@@ -1,6 +1,6 @@
 # Vela
 
-macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(16 个模块)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,调研笔记在 `docs/research/`。
+macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(17 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,调研笔记在 `docs/research/`。
 
 本文件是两个宿主共用的协作规则:ZCode 直接读它;Claude Code 经 `CLAUDE.md` 顶部的 `@AGENTS.md` 引入。产品代码不因开发流程变化而改动。
 
