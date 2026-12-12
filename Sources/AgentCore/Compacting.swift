@@ -1,15 +1,48 @@
 import Foundation
 
+/// 一次请求里账以外的部分(ADR-0024 4.8 第 3 条记账要算它们):开头的系统提示词与工具定义
+/// (第 3 步拼摘要请求时原样带上,命中供应商前缀缓存),以及沉在尾部、每步现画的状态块。
+/// 由循环在步边界交给压缩检查口。
+public struct RequestEnvelope: Sendable, Equatable {
+    public let system: String
+    public let tools: [ToolSpec]
+    /// 这一步要带的状态块 <vela:ctx>(nil = 无),见 `ModelRequest.runtimeContext`
+    public let runtimeContext: String?
+
+    public init(system: String, tools: [ToolSpec] = [], runtimeContext: String? = nil) {
+        self.system = system
+        self.tools = tools
+        self.runtimeContext = runtimeContext
+    }
+}
+
+/// 为什么做这次压缩检查。
+public enum CompactionReason: Sendable, Equatable {
+    /// 步边界例行检查:记账达到触发线才压
+    case stepBoundary
+    /// 模型接口报「上下文超长」(`ContextWindowExceeded`):不看触发线,能压的都压(ADR-0024 4.8 第 3 条强制触发)
+    case contextOverflow
+}
+
 /// 步边界上的压缩检查口(ADR-0024 4.4 第 2 条、4.8 第 3 条):循环本身不懂压缩,
-/// 同 `Sensing`、`ToolExecuting` 一样由外部注入。拿到当前的账,交回检查之后的账——
-/// 不需要压缩就原样交回;压缩只在账尾追加(瘦身短版、检查点等,替换关系由账自己的标记表达),
-/// 循环把多出来的条目逐条报 `LoopEvent.appended`。本步只留口,实现随压缩那一步接上。
+/// 同 `Sensing`、`ToolExecuting` 一样由外部注入。拿到当前的账与这次请求账以外的部分,交回检查之后的账——
+/// 不需要压缩就原样交回;压缩只在账尾追加(瘦身短版、检查点等,替换关系由账自己的标记表达)。
+/// 循环按序号认多出来的条目:append 条目报 `LoopEvent.appended`,替换条目与留底清单报 `LoopEvent.compactionAppended`。
 public protocol Compacting: Sendable {
-    func compact(_ ledger: Conversation) async -> Conversation
+    func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation
+}
+
+extension Compacting {
+    /// 步边界例行检查。
+    public func compact(_ ledger: Conversation, envelope: RequestEnvelope) async -> Conversation {
+        await compact(ledger, envelope: envelope, reason: .stepBoundary)
+    }
 }
 
 /// 不压缩(默认):原样交回。
 public struct NoCompaction: Compacting {
     public init() {}
-    public func compact(_ ledger: Conversation) async -> Conversation { ledger }
+    public func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+        ledger
+    }
 }

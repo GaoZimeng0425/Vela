@@ -80,22 +80,27 @@ public struct OpenAICompatibleClient: LanguageModel {
         guard (200..<300).contains(response.statusCode) else {
             var body = ""
             for try await line in lines.prefix(50) { body += line }
+            // 上下文超长单独报:循环据此强制压缩后重发(ADR-0024 4.8 第 3 条)
+            if ContextOverflowMatcher.matches(status: response.statusCode, body: body) { throw ContextWindowExceeded(detail: body) }
             throw ModelError.http(response.statusCode, body)
         }
 
         var accumulator = StreamAccumulator()
         var sawDone = false
+        var emittedText = false
         do {
             for try await line in lines {
                 guard let payload = Self.payload(of: line) else { continue }
                 if payload == "[DONE]" { sawDone = true; break }
                 let delta = accumulator.consume(payload)
-                if !delta.isEmpty { onText(delta) }
+                if !delta.isEmpty { emittedText = true; onText(delta) }
             }
         } catch {
             throw Self.translate(error)
         }
         if let endpointError = accumulator.endpointError {
+            // 只在还没推出任何文字增量时才认作超长:已经推出去的话,循环强制压缩后重发会让流式文字在面板上重复一遍
+            if !emittedText, ContextOverflowMatcher.matches(body: endpointError) { throw ContextWindowExceeded(detail: endpointError) }
             throw ModelError.badResponse("端点报错:\(endpointError)")
         }
         // 结束原因异常的回复一律不用:被安全策略拦截/截断的调用绝不能拿去执行
@@ -114,7 +119,7 @@ public struct OpenAICompatibleClient: LanguageModel {
 
     /// 取消如实报取消(URLSession 取消表现为 URLError.cancelled),其余归传输失败。
     private static func translate(_ error: Error) -> Error {
-        if error is CancellationError || error is ModelError { return error }
+        if error is CancellationError || error is ModelError || error is ContextWindowExceeded { return error }
         if let urlError = error as? URLError {
             if urlError.code == .cancelled { return CancellationError() }
             if urlError.code == .timedOut { return ModelError.timedOut }

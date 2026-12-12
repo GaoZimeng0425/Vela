@@ -29,6 +29,21 @@ public protocol LanguageModel: Sendable {
     func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error>
 }
 
+/// 模型接口拒收:请求超出模型的上下文窗口(各 provider 客户端按自己的错误码/文案识别后抛它)。
+/// 循环收到后强制压缩一次再重发(ADR-0024 4.8 第 3 条),仍超长才按模型出错收尾。
+public struct ContextWindowExceeded: Error, Sendable, Equatable, LocalizedError {
+    /// 端点原话(截短后给人看)
+    public let detail: String
+
+    public init(detail: String) {
+        self.detail = detail
+    }
+
+    public var errorDescription: String? {
+        "上下文超长:" + String(detail.prefix(120)).replacingOccurrences(of: "\n", with: " ")
+    }
+}
+
 /// 模型流没有给出 `done` 就结束了。
 public struct ModelStreamIncomplete: Error, Sendable, Equatable {
     public init() {}

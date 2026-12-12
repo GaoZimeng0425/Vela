@@ -59,7 +59,7 @@ struct AgentInboxTests {
         private var counts: [Int] = []
         let inbox: AgentInbox
         init(inbox: AgentInbox) { self.inbox = inbox }
-        func compact(_ ledger: Conversation) async -> Conversation {
+        func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
             let first = lock.withLock { counts.append(ledger.items.count); return counts.count == 1 }
             guard first else { return ledger }
             inbox.steer(InboxMessage(id: "during-compaction", text: "用户说:「压缩时说的」"))
@@ -266,7 +266,7 @@ struct AgentInboxTests {
     @Test("压缩检查期间被停止:不再收第二次插队格,以打断收尾")
     func cancelledDuringCompaction() async throws {
         final class CancellingCompactor: Compacting, @unchecked Sendable {
-            func compact(_ ledger: Conversation) async -> Conversation {
+            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
                 withUnsafeCurrentTask { $0?.cancel() }
                 return ledger
             }
@@ -287,12 +287,12 @@ struct AgentInboxTests {
         }
     }
 
-    @Test("压缩口追加的替换条目也按序号报出(不进原样投影,不能按条数比)")
+    @Test("压缩口追加的替换条目按序号报 compactionAppended(带标记,不当普通条目报),不进原样投影")
     func compactionReplacementReported() async throws {
         final class ReplacingCompactor: Compacting, @unchecked Sendable {
             private let lock = NSLock()
             private var done = false
-            func compact(_ ledger: Conversation) async -> Conversation {
+            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
                 guard lock.withLock({ defer { done = true }; return !done }) else { return ledger }
                 return (try? ledger.appendingReplacement(.user("〔短版〕"), covering: [1])) ?? ledger
             }
@@ -303,7 +303,10 @@ struct AgentInboxTests {
                              compactor: ReplacingCompactor())
         let outcome = try await loop.run(start) { events.add($0) }
         let appended = events.all.compactMap { if case .appended(let item) = $0 { return item } else { return nil } }
-        #expect(appended.first == .user("〔短版〕"))
+        #expect(!appended.contains(.user("〔短版〕")))
+        let replaced = events.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
+        #expect(replaced == [LedgerEntry(seq: 2, kind: .item(.user("〔短版〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)))])
+        #expect(model.requests.count == 1)
         #expect(model.requests.first?.first == .user("〔短版〕"))  // 模型视图里顶替了开场那句
         #expect(outcome.conversation.items.first == .user("用户说:「记一条」"))  // 原样投影不变
     }
