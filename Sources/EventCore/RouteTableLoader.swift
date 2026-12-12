@@ -66,13 +66,24 @@ public final class RouteTableLoader: @unchecked Sendable {
     /// 监视用户表,每次重载后把加载器此刻的当前表装进 hub:装的不是这次回调带来的那份——几次重载的 Task 乱序执行时
     /// 旧表不会后装覆盖新表;热重载读到坏表时当前表仍是改坏之前那份(不退回默认表)。`onReload` 在装表之前调。
     public func startWatching(installingInto hub: EventHub, onReload: @escaping @Sendable (RouteTableLoad) -> Void) {
-        startWatching { [weak self] load in
+        startWatching(onReload: installer(into: hub, schedule: { work in Task { await work() } }, onReload: onReload))
+    }
+
+    /// 重载回调:先报这次加载,再排一件装表的事——装表在那件事真正执行时才读 `current`,
+    /// 几件装表的事乱序执行时,后执行的那件装的也是最新的表
+    func installer(into hub: EventHub, schedule: @escaping @Sendable (@escaping @Sendable () async -> Void) -> Void,
+                   onReload: @escaping @Sendable (RouteTableLoad) -> Void) -> @Sendable (RouteTableLoad) -> Void {
+        { [weak self] load in
             onReload(load)
-            guard let self else { return }
-            let table = current
-            Task { await hub.install(table) }
+            schedule { [weak self] in
+                guard let self else { return }
+                await hub.install(current)
+            }
         }
     }
+
+    /// 用户表的文件名(提示里用)
+    public var userTableName: String { userTableURL?.lastPathComponent ?? "routes.json" }
 
     public func stopWatching() {
         let old = lock.withLock { () -> DirectoryWatcher? in
@@ -99,7 +110,7 @@ public final class RouteTableLoader: @unchecked Sendable {
             return RouteTableLoad(table: defaultTable, origin: .builtin,
                                   problems: RouteValidator.validate(defaultTable, rules: rules))
         }
-        let name = userTableURL?.lastPathComponent ?? "routes.json"
+        let name = userTableName
         let candidate: RouteTable
         do {
             candidate = try JSONDecoder().decode(RouteTable.self, from: content)

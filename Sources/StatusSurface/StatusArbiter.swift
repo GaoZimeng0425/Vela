@@ -4,7 +4,7 @@ import Foundation
 /// 每路各拿一个 `presenter(for:)`,只说自己的状态;浮窗显示排在最前、还没回空闲的那一路。
 /// 排在后面的一路说的话先记着,前面的回空闲时接着显示它;一路回空闲、后面也都空闲,浮窗才回空闲(淡出)。
 /// 出错提示不占位:排在前面的没在说话就显示,过 `errorHold` 再把当前最前那一路的状态重放回来(浮窗不会因出错丢掉它);
-/// 出错显示期间各路的新状态只记下、不上浮窗(不把出错立刻盖掉),到期由重放补上最新的那一帧;放行那一路例外,立即显示;
+/// 出错显示期间各路的新状态只记下、不上浮窗(不把出错立刻盖掉),到期由重放补上最新的那一帧;收音与放行两路例外,立即显示(主 Agent 的帧仍延后);
 /// 被前面那一路盖住的出错先记着,前面那一路回空闲时补显示。不属于任何一路的提示(事件地基的问题等)走 `notice(_:)`,
 /// 有人在说话就不盖,事后补显示。原话(`showHeard`)与放行按钮回调(`onGateDecision`)不分路,直接交给浮窗。
 @MainActor
@@ -75,8 +75,8 @@ public final class StatusArbiter {
             return
         }
         guard leader == source || leaderBefore == source, let current = phases[leader] else { return }
-        // 出错正显示着:只记下,到期重放。放行那一路例外——等放行的按钮不能被出错压着,立即结束出错显示
-        if holdingError, leader == .approval {
+        // 出错正显示着:只记下,到期重放。收音与放行例外——用户正在说话、等放行的按钮,都不能被出错压着,立即结束出错显示
+        if holdingError, leader >= .capture {
             holdingError = false
             errorShownCount += 1
         }

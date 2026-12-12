@@ -205,7 +205,7 @@ final class AppEnvironment: ObservableObject {
                                            rules: BuiltinRoutes.taskRules.all)
         self.routeLoader = routeLoader
         let initialRoutes = routeLoader.reload()
-        notice.reportLoad(initialRoutes)
+        notice.reportLoad(initialRoutes, tableName: routeLoader.userTableName)
         do {
             let eventStore = try EventStore(url: VelaHome.url("events.sqlite"))
             self.eventHub = EventHub(store: eventStore, routes: initialRoutes.table, onProblem: reportEventProblem)
@@ -284,8 +284,9 @@ final class AppEnvironment: ObservableObject {
         main.onRunningChanged = { [weak agents] running in
             if !running { agents?.settlePointing() }
         }
+        let routeTableName = routeLoader.userTableName
         routeLoader.startWatching(installingInto: hubForRoutes) { load in
-            notice.reportLoad(load)
+            notice.reportLoad(load, tableName: routeTableName)
             DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
         }
         if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {

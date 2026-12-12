@@ -272,6 +272,34 @@ extension RouteTableTests {
     }
 }
 
+extension RouteTableTests {
+    @Test("装表的事乱序执行:后执行的那件(哪怕是旧回调排的)装的也是最新的表")
+    func installOutOfOrderKeepsLatest() async throws {
+        let url = tempURL("json")
+        let first = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        let second = RouteTable(nodes: ["voice": NodeDeclaration(produces: ["input.utterance"])], routes: [])
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        let hub = EventHub(store: .inMemory(), routes: .empty)
+        let queued = WorkSink()
+        let handle = loader.installer(into: hub, schedule: { queued.append($0) }, onReload: { _ in })
+        try write(first, to: url)
+        handle(loader.reload())
+        try write(second, to: url)
+        handle(loader.reload())
+        let works = queued.all
+        #expect(works.count == 2)
+        for work in works.reversed() { await work() }  // 新的先执行,旧回调排的那件后执行
+        #expect(await hub.routes == second)
+    }
+}
+
+private final class WorkSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [@Sendable () async -> Void] = []
+    func append(_ work: @escaping @Sendable () async -> Void) { lock.withLock { items.append(work) } }
+    var all: [@Sendable () async -> Void] { lock.withLock { items } }
+}
+
 private final class LoadSink: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [RouteTableLoad] = []

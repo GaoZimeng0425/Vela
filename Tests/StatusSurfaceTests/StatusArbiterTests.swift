@@ -152,4 +152,35 @@ struct StatusArbiterTests {
         #expect(quick.shown.last == .error("收音失败"))
         #expect(await eventually { quick.shown.last == .thinking(detail: "最新") })
     }
+
+    @Test("出错显示期间:收音说话立即上浮窗;主 Agent 的帧仍延后")
+    func captureBreaksHold() {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel, errorHold: .seconds(3600))
+        let main = arbiter.presenter(for: .mainAgent)
+        main.show(.thinking(detail: "想"))
+        arbiter.notice("路由表有错")  // 有人在说话:先记着
+        main.show(.error("大脑出错"))  // 主 Agent 出错:不占位,显示并开始 hold
+        #expect(panel.shown.last == .error("大脑出错"))
+        main.show(.thinking(detail: "再想"))
+        #expect(panel.shown.last == .error("大脑出错"))
+        arbiter.presenter(for: .capture).show(.dictating(partial: "说"))
+        #expect(panel.shown.last == .dictating(partial: "说"))
+    }
+
+    @Test("放行例外结束出错显示后:被放行盖住的出错等放行回空闲才补显示")
+    func coveredByApprovalAfterBreak() {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel, errorHold: .seconds(3600))
+        let approval = arbiter.presenter(for: .approval)
+        arbiter.notice("先出一条")
+        approval.show(.executing(label: "等放行", awaitingApproval: true))
+        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+        arbiter.presenter(for: .mainAgent).show(.error("大脑出错"))
+        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+        #expect(arbiter.pendingError == "大脑出错")
+        approval.show(.idle)
+        #expect(panel.shown.last == .error("大脑出错"))
+        #expect(arbiter.pendingError == nil)
+    }
 }

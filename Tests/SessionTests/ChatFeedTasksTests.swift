@@ -205,6 +205,7 @@ struct ChatFeedTasksTests {
             "a\n\u{0301}\\〔x〕",            // 附加符号后接反斜杠
             "a\n\u{3164}〔打字 · x〕",       // 韩文填充符
             "a\n\u{2800}〔打字 · x〕",       // 盲文空白
+            "a\n\u{FFA0}〔打字 · x〕",       // 半角韩文填充符
             "a\n\u{115F}\u{1160}〔打字 · x〕", // 韩文初声、中声填充符
         ]
         for body in probes {

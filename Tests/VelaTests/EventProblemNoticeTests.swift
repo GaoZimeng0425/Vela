@@ -23,6 +23,16 @@ struct EventProblemNoticeTests {
         #expect(sink.all == ["routes.json 没采用(2 处错误,首条:to 节点 desktip 未声明),沿用上一份有效的表(启动时即默认表)"])
     }
 
+    @Test("摘要里的文件名用加载器那份用户表的文件名")
+    func summaryUsesTableName() {
+        let sink = Sink()
+        let notice = EventProblemNotice { sink.append($0) }
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: URL(fileURLWithPath: "/tmp/my-routes.json"))
+        notice.reportLoad(RouteTableLoad(table: .empty, origin: .previous, problems: [.error("坏")]),
+                          tableName: loader.userTableName)
+        #expect(sink.all.first?.hasPrefix("my-routes.json 没采用(1 处错误,首条:坏)") == true)
+    }
+
     @Test("采用了的表只有警告:不弹")
     func adoptedWarningsSilent() {
         let sink = Sink()
