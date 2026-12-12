@@ -63,6 +63,17 @@ public final class RouteTableLoader: @unchecked Sendable {
         watcher.start()
     }
 
+    /// 监视用户表,每次重载后把加载器此刻的当前表装进 hub:装的不是这次回调带来的那份——几次重载的 Task 乱序执行时
+    /// 旧表不会后装覆盖新表;热重载读到坏表时当前表仍是改坏之前那份(不退回默认表)。`onReload` 在装表之前调。
+    public func startWatching(installingInto hub: EventHub, onReload: @escaping @Sendable (RouteTableLoad) -> Void) {
+        startWatching { [weak self] load in
+            onReload(load)
+            guard let self else { return }
+            let table = current
+            Task { await hub.install(table) }
+        }
+    }
+
     public func stopWatching() {
         let old = lock.withLock { () -> DirectoryWatcher? in
             defer { watcher = nil }
@@ -94,14 +105,13 @@ public final class RouteTableLoader: @unchecked Sendable {
             candidate = try JSONDecoder().decode(RouteTable.self, from: content)
         } catch {
             return RouteTableLoad(table: lastValid, origin: .previous, problems: [
-                .error("用户路由表 \(name) 读不出(\(Self.describe(error))),继续用上一份有效的路由表"),
+                .error("用户路由表 \(name) 读不出(\(Self.describe(error)))"),
             ])
         }
         let problems = RouteValidator.validate(candidate, rules: rules)
         guard !problems.contains(where: { $0.severity == .error }) else {
-            return RouteTableLoad(table: lastValid, origin: .previous, problems: problems + [
-                .error("用户路由表 \(name) 校验没通过,继续用上一份有效的路由表"),
-            ])
+            // 「没采用、沿用上一份」由 origin == .previous 表达,提示文字由组装根按它拼
+            return RouteTableLoad(table: lastValid, origin: .previous, problems: problems)
         }
         lastValid = candidate
         return RouteTableLoad(table: candidate, origin: .user, problems: problems)

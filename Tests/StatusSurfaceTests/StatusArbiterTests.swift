@@ -126,4 +126,30 @@ struct StatusArbiterTests {
         #expect(panel.shown.last == .error("收音失败"))
         #expect(await eventually { panel.shown.last == .thinking(detail: "想") })
     }
+
+    @Test("出错显示期间有新帧:只记下不上浮窗(出错不被立刻盖掉),到期重放最新的那一帧")
+    func framesDuringHoldDeferred() async {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel, errorHold: .seconds(3600))
+        let main = arbiter.presenter(for: .mainAgent)
+        main.show(.thinking(detail: "想"))
+        arbiter.presenter(for: .capture).show(.error("收音失败"))
+        main.show(.thinking(detail: "还在想"))
+        main.show(.executing(label: "派活", awaitingApproval: false))
+        #expect(panel.shown == [.thinking(detail: "想"), .error("收音失败")])
+        main.show(.idle)  // 都空闲:不收起出错
+        #expect(panel.shown.last == .error("收音失败"))
+        // 放行例外:等放行的那屏立即上
+        arbiter.presenter(for: .approval).show(.executing(label: "等放行", awaitingApproval: true))
+        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+
+        let quick = Panel()
+        let short = StatusArbiter(panel: quick, errorHold: .zero)
+        let shortMain = short.presenter(for: .mainAgent)
+        shortMain.show(.thinking(detail: "想"))
+        short.presenter(for: .capture).show(.error("收音失败"))
+        shortMain.show(.thinking(detail: "最新"))
+        #expect(quick.shown.last == .error("收音失败"))
+        #expect(await eventually { quick.shown.last == .thinking(detail: "最新") })
+    }
 }

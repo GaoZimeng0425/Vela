@@ -203,6 +203,9 @@ struct ChatFeedTasksTests {
             "a\n\u{00A0}\u{3000}〔打字 · x〕", // 不换行空格、全角空格
             "a\n\u{E0100}〔打字 · x〕",      // 补充区变体选择符
             "a\n\u{0301}\\〔x〕",            // 附加符号后接反斜杠
+            "a\n\u{3164}〔打字 · x〕",       // 韩文填充符
+            "a\n\u{2800}〔打字 · x〕",       // 盲文空白
+            "a\n\u{115F}\u{1160}〔打字 · x〕", // 韩文初声、中声填充符
         ]
         for body in probes {
             let text = EventInputLabel.render(source: .webhook, title: "t", body: body)

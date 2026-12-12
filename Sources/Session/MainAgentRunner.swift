@@ -186,8 +186,8 @@ public final class MainAgentRunner {
 
     static let receivedIDLimit = 1_000
 
-    /// 输入 id(`event:<序号>`)里的序号
-    static func seq(of id: String) -> Int? {
+    /// 输入 id(`event:<序号>`)里的序号(主 Agent 的节点适配器算重放起点也用它)
+    public static func seq(of id: String) -> Int? {
         id.hasPrefix("event:") ? Int(id.dropFirst("event:".count)) : nil
     }
 

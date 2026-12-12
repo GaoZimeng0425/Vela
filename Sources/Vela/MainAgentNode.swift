@@ -57,13 +57,8 @@ final class MainAgentPort {
 
     /// 重启后要从哪条起重放(上次待取的、没转述的事件里最早的一条);没有就不重放
     static func replayStart(unreadEventIDs: Set<String>, pending: Set<Int>, boundary: Int) -> Int? {
-        let unread = unreadEventIDs.compactMap(Self.seq(ofInputID:))
+        let unread = unreadEventIDs.compactMap(MainAgentRunner.seq(of:))
         return (unread + pending.filter { $0 <= boundary }).min()
-    }
-
-    /// 输入 id(`event:<序号>`)里的序号
-    static func seq(ofInputID id: String) -> Int? {
-        id.hasPrefix("event:") ? Int(id.dropFirst("event:".count)) : nil
     }
 
     /// 还留着的句柄数(测试用)

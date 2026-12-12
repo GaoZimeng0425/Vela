@@ -72,8 +72,6 @@ final class WorkerAgentPool {
         self.afterRunReturned = afterRunReturned
     }
 
-    /// 在跑的任务号(观测与测试用)
-    var runningTaskIDs: [String] { running.keys.sorted() }
     /// 排队中的任务号,按先后
     var waitingTaskIDs: [String] { waiting.map(\.task.taskID) }
 

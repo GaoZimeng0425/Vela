@@ -127,6 +127,9 @@ public enum EventInputLabel {
         String(title.map { $0.isNewline ? " " : $0 }.filter { $0 != "〔" && $0 != "〕" })
     }
 
+    /// 显示为空白的字母 / 符号类码点:韩文初声、中声填充符,韩文填充符,盲文空白
+    static let blankLetters: Set<UInt32> = [0x115F, 0x1160, 0x3164, 0x2800]
+
     /// 正文逐行:跳过行首不占位置的码点(空白、格式字符 Cf、附加符号 Mn / Me、变体选择符)后,首个码点是〔或反斜杠的行,
     /// 行前补一个反斜杠(别处把外来文字交给模型时也用它,如翻记录的结果)。按码点判:〔后面跟附加符号时,
     /// 按字符(字素)看它已不是〔,按码点看仍是。按 `isNewline` 切行(\r\n 在 Swift 里是一个字符,\r、U+2028、U+2029 也算换行),
@@ -145,9 +148,10 @@ public enum EventInputLabel {
         }.joined(separator: "\n")
     }
 
-    /// 不占位置、却能把〔挤离行首的码点
+    /// 不占位置、却能把〔挤离行首的码点(另含几个显示为空白、却不算空白的字母类码点:韩文填充符、盲文空白)
     static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isWhitespace || scalar.properties.isVariationSelector { return true }
+        if blankLetters.contains(scalar.value) { return true }
         switch scalar.properties.generalCategory {
         case .format, .nonspacingMark, .enclosingMark: return true
         default: return false

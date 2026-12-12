@@ -191,7 +191,7 @@ struct RouteTableTests {
         let rejected = loader.reload()
         #expect(rejected.table == sample)
         #expect(rejected.problems.contains { $0.message.contains("desktip") })
-        #expect(rejected.problems.contains { $0.message.contains("继续用上一份有效的路由表") })
+        #expect(rejected.origin == .previous)
     }
 
     @Test("热重载失败保留上一份有效的表(不是退回默认表);删掉用户表回到默认表")
@@ -244,6 +244,31 @@ struct RouteTableTests {
         try write(second, to: url)  // 原子替换
         #expect(await eventually { seen.all.last?.table == second })
         #expect(loader.current == second)
+    }
+}
+
+extension RouteTableTests {
+    @Test("运行中热重载读到坏表:hub 装的是改坏之前那份用户表,不是默认表、也不是坏表")
+    func hotReloadBadTableKeepsPreviousInHub() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("routes.json")
+        let good = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        try write(good, to: url)
+        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        #expect(loader.reload().table == good)
+        let hub = EventHub(store: .inMemory(), routes: .empty)  // 起点故意不是 good:看重载后装进去的是哪份
+        let seen = LoadSink()
+        loader.startWatching(installingInto: hub) { seen.append($0) }
+        defer { loader.stopWatching() }
+        try Data("{ 坏了".utf8).write(to: url)
+        #expect(await eventually { seen.all.last?.origin == .previous })
+        var installed = await hub.routes
+        for _ in 0..<1000 where installed != good {
+            try await Task.sleep(for: .milliseconds(5))
+            installed = await hub.routes
+        }
+        #expect(installed == good)
     }
 }
 

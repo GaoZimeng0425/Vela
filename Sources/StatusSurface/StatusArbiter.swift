@@ -4,6 +4,7 @@ import Foundation
 /// 每路各拿一个 `presenter(for:)`,只说自己的状态;浮窗显示排在最前、还没回空闲的那一路。
 /// 排在后面的一路说的话先记着,前面的回空闲时接着显示它;一路回空闲、后面也都空闲,浮窗才回空闲(淡出)。
 /// 出错提示不占位:排在前面的没在说话就显示,过 `errorHold` 再把当前最前那一路的状态重放回来(浮窗不会因出错丢掉它);
+/// 出错显示期间各路的新状态只记下、不上浮窗(不把出错立刻盖掉),到期由重放补上最新的那一帧;放行那一路例外,立即显示;
 /// 被前面那一路盖住的出错先记着,前面那一路回空闲时补显示。不属于任何一路的提示(事件地基的问题等)走 `notice(_:)`,
 /// 有人在说话就不盖,事后补显示。原话(`showHeard`)与放行按钮回调(`onGateDecision`)不分路,直接交给浮窗。
 @MainActor
@@ -29,6 +30,8 @@ public final class StatusArbiter {
     private var deferredError: String?
     /// 第几次显示出错:重放只认最近那一次
     private var errorShownCount = 0
+    /// 出错正显示着(`errorHold` 还没到期)
+    private var holdingError = false
 
     public init(panel: any StatusPresenting, errorHold: Duration = .seconds(4)) {
         self.panel = panel
@@ -64,13 +67,23 @@ public final class StatusArbiter {
         let leaderBefore = leadingSource
         if phase == .idle { phases[source] = nil } else { phases[source] = phase }
         guard let leader = leadingSource else {
-            // 都空闲了:只有刚才在前面的那一路回空闲时才收起(后面那几路本来就没显示);有被盖住的出错就补显示
+            // 都空闲了:只有刚才在前面的那一路回空闲时才收起(后面那几路本来就没显示);有被盖住的出错就补显示。
+            // 出错正显示着就不收起(浮窗显示完出错自己回空闲)
             if leaderBefore == source {
-                if let deferredError { showError(deferredError) } else { panel.show(.idle) }
+                if let deferredError { showError(deferredError) } else if !holdingError { panel.show(.idle) }
             }
             return
         }
         guard leader == source || leaderBefore == source, let current = phases[leader] else { return }
+        // 出错正显示着:只记下,到期重放。放行那一路例外——等放行的按钮不能被出错压着,立即结束出错显示
+        if holdingError, leader == .approval {
+            holdingError = false
+            errorShownCount += 1
+        }
+        if holdingError {
+            if leaderBefore == source, leader < source, let deferredError { showError(deferredError) }
+            return
+        }
         panel.show(current)
         // 前面那一路刚说完、轮到后面的:被盖住的出错这时补显示(过一会儿再重放后面这一路)
         if leaderBefore == source, leader < source, let deferredError { showError(deferredError) }
@@ -82,10 +95,12 @@ public final class StatusArbiter {
         panel.show(.error(text))
         errorShownCount += 1
         let shown = errorShownCount
-        guard leadingSource != nil else { return }
+        holdingError = true
         Task { @MainActor [weak self, errorHold] in
             try? await Task.sleep(for: errorHold)
-            guard let self, shown == errorShownCount, let leader = leadingSource, let current = phases[leader] else { return }
+            guard let self, shown == errorShownCount else { return }
+            holdingError = false
+            guard let leader = leadingSource, let current = phases[leader] else { return }
             panel.show(current)
         }
     }
