@@ -173,7 +173,7 @@ struct AgentLoopTests {
             _ = try await loop(FailingModel(), RecordingTools(), CountingSensor()).run(start)
             Issue.record("应当抛错")
         } catch let aborted as LoopAborted {
-            #expect(aborted.reason == "出错")
+            #expect(aborted.reason == LoopAborted.modelErrorReason)
             #expect(aborted.underlying is FailingModel.Boom)
             #expect(aborted.conversation.items.first == .user("用户说:记一条"))
             #expect(aborted.conversation.items.count == 2)  // user + 这一步的观察
@@ -193,11 +193,13 @@ struct AgentLoopTests {
             _ = try await loop.run(start)
             Issue.record("应当抛错")
         } catch let aborted as LoopAborted {
-            #expect(aborted.reason == "出错")
+            #expect(aborted.reason == LoopAborted.toolErrorReason)
             let results = aborted.conversation.items.compactMap { item -> String? in
-                if case .toolResult(let id, _, _) = item { return id } else { return nil }
+                if case .toolResult(let id, _, let result) = item { return "\(id):\(result.detail)" } else { return nil }
             }
-            #expect(results == ["a", "b"])
+            #expect(results.count == 2)
+            #expect(results.first?.hasPrefix("a:出错") == true)
+            #expect(results.last == "b:未执行:前一个动作出错")
         }
     }
 

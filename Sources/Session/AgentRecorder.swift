@@ -16,8 +16,8 @@ final class AgentRecorder {
     private var toolStarted: ContinuousClock.Instant?
     /// 本次工具调用里等用户放行的时长(从执行耗时里扣掉,避免与 gate 行的 waitMs 重复)
     private var approvalWaitMs = 0
-    /// 写入队尾:每一行都排在上一行之后落盘。入队是同步的,所以「先排旁注、再放进格」就保证旁注
-    /// 先于它被读走的那条条目落盘(读走经循环事件回到主线程才入队,一定在后)
+    /// 写入队尾:每一行都排在上一行之后落盘。入队是同步的:调用方在主线程同一段同步代码里先放进格、
+    /// 紧接着排旁注(中间没有挂起点),循环读走它的事件要回到主线程才入队,所以旁注一定先于那条条目落盘
     private var lastWrite: Task<Void, Never>?
 
     init(tape: SessionTape?, model: String?, started: ContinuousClock.Instant) {
@@ -50,7 +50,8 @@ final class AgentRecorder {
         await record(.gate(decision))
     }
 
-    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条);调用方先排它、再把输入放进格。
+    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条)。调用方先放进格(放不进就不记,免得留下孤立旁注)、
+    /// 再在同一段同步代码里调这里。
     func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) {
         enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
     }

@@ -293,4 +293,39 @@ struct AgentFlowSteerTests {
         #expect(model.requests[1].contains(.user("用户说:「还在吗」")))
         #expect(Self.message(feed, "还在吗")?.mark == nil)
     }
+
+    private struct PassAll: GateKeeping {
+        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict { .pass }
+    }
+
+    @Test("开场走了改写快路径:排队那一轮的请求里不含那条改写指令(它没被循环回答)")
+    func rewriteDropsInstructionFromLedger() async throws {
+        let tools = BlockingTools()
+        let feed = ChatFeed()
+        let model = StepModel([.reply(AssistantMessage(text: "改好的文字")), .reply(AssistantMessage(text: "好"))])
+        let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: tools, sensors: QuietSensor(),
+                             status: SilentPanel(), gate: PassAll(), selectedText: { "原来的文字" },
+                             journal: Self.tempJournal(), feed: feed)
+        let run = Task { await flow.run(typed: "改短一点") }
+        await Self.settle { tools.started == 1 }  // 改写结果正在写回选区
+        #expect(flow.steer(typed: "再打开微信"))
+        tools.release()
+        await run.value
+        #expect(model.requests.count == 2)
+        let second = try #require(model.requests.last)
+        #expect(second.contains(.user("用户说:「再打开微信」")))
+        #expect(!second.contains(.user("用户说:「改短一点」")))
+    }
+
+    @Test("模型请求出错的那一场不存为上次对话:下一场不带它")
+    func modelErrorNotSavedAsLastLog() async throws {
+        let model = StepModel([.fail(Boom()), .reply(AssistantMessage(text: "好"))])
+        let flow = AgentFlow(transcriber: SilentTranscriber(), model: model, tools: BlockingTools(), sensors: QuietSensor(),
+                             status: SilentPanel(), journal: Self.tempJournal(), feed: ChatFeed())
+        await flow.run(typed: "坏的那句")
+        await flow.run(typed: "好的那句")
+        let second = try #require(model.requests.last)
+        #expect(second.contains(.user("用户说:「好的那句」")))
+        #expect(!second.contains(.user("用户说:「坏的那句」")))
+    }
 }

@@ -44,6 +44,11 @@ public struct LoopAborted: Error {
         self.reason = reason
         self.underlying = underlying
     }
+
+    /// 模型请求出错(账尾停在发请求之前,没有回复)
+    public static let modelErrorReason = "模型出错"
+    /// 执行器抛出放行被拒、取消以外的错误(这个调用与同批余下已配对)
+    public static let toolErrorReason = "工具出错"
 }
 
 /// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具或步数用尽。
@@ -87,7 +92,7 @@ public struct AgentLoop: Sendable {
     /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动;
     /// 最后一步模型已收口、只是插队格里还有话时不算到上限(那批话由运行器另开一轮)。
     /// - Throws: 一律是 `LoopAborted`(日志已配对、带回已入账的部分):打断(`CancellationError`)、
-    ///   放行被拒(`GateDenied`)、出错(模型或执行器抛的其他错误,reason「出错」)
+    ///   放行被拒(`GateDenied`)、出错(模型请求出错 reason `modelErrorReason`;执行器抛的其他错误 reason `toolErrorReason`)
     public func run(
         _ conversation: Conversation,
         onEvent: @escaping @Sendable (LoopEvent) async -> Void = { _ in }
@@ -107,11 +112,11 @@ public struct AgentLoop: Sendable {
                 await onEvent(.inputRead(message))
             }
         }
-        /// 同批余下未执行的调用补配对「已取消:会话被打断」(工单 13)。
-        func recordCancelled(_ calls: [ToolCall], after index: Int) async {
+        /// 同批余下未执行的调用补配对(工单 13);`detail` 默认「已取消:会话被打断」。
+        func recordCancelled(_ calls: [ToolCall], after index: Int, detail: String = "已取消:会话被打断") async {
             guard index + 1 < calls.count else { return }
             for call in calls[(index + 1)...] {
-                await record(.toolResult(callID: call.id, name: call.name, result: .failure("已取消:会话被打断")))
+                await record(.toolResult(callID: call.id, name: call.name, result: .failure(detail)))
             }
         }
 
@@ -147,7 +152,7 @@ public struct AgentLoop: Sendable {
             } catch is CancellationError {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             } catch {
-                throw LoopAborted(conversation: log, reason: "出错", underlying: error)
+                throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
             }
             await record(.assistant(reply))
             lastText = reply.text
@@ -198,8 +203,8 @@ public struct AgentLoop: Sendable {
                     throw aborted
                 } catch {
                     await record(.toolResult(callID: call.id, name: call.name, result: .failure("出错:\(error.localizedDescription)")))
-                    await recordCancelled(reply.calls, after: index)
-                    throw LoopAborted(conversation: log, reason: "出错", underlying: error)
+                    await recordCancelled(reply.calls, after: index, detail: "未执行:前一个动作出错")
+                    throw LoopAborted(conversation: log, reason: LoopAborted.toolErrorReason, underlying: error)
                 }
             }
         }

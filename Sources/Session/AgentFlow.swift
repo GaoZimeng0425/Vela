@@ -271,19 +271,6 @@ public final class AgentFlow: SessionMode {
         return (worst.outcome, worst.reason)
     }
 
-    /// 一场里几轮结局的轻重(session-end 记最重的那一轮;同样重取后来的)。
-    private static func severity(_ outcome: JournalEntry.SessionEnd.Outcome) -> Int {
-        switch outcome {
-        case .empty: 0
-        case .rewritten: 1
-        case .done: 2
-        case .stepLimit: 3
-        case .denied: 4
-        case .failed: 5
-        case .interrupted: 6
-        }
-    }
-
     /// 开场那一轮的账:跨会话的延续判定只在这里做(ADR-0014)。
     /// 延续判定先于执行器:新对话的 reset 不能误清本场(Edit 快路径)的放行。
     private func openingConversation(_ opening: OpeningInput, recorder: AgentRecorder) async -> Conversation {
@@ -342,10 +329,12 @@ public final class AgentFlow: SessionMode {
             persist(recorder.sessionID)
             return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
         }
+        // 进循环前就结束(改写成功或改写阶段被拒/出错/打断):开场那句没被循环回答,交回的账去掉它
+        let beforeOpening = transcript == nil ? conversation : Conversation(items: Array(conversation.items.dropLast()))
         do {
             if let transcript {
                 if try await rewriteSelection(transcript, executor: executor, recorder: recorder) {
-                    return TurnResult(outcome: .rewritten, reason: nil, ledger: conversation)
+                    return TurnResult(outcome: .rewritten, reason: nil, ledger: beforeOpening)
                 }
                 if let said = conversation.items.last, case .user = said {
                     await recorder.record(.item(.init(item: said)))
@@ -371,17 +360,23 @@ public final class AgentFlow: SessionMode {
                 status.show(.idle)
                 return finish(.interrupted, aborted.reason, aborted.conversation)
             }
-            return finish(.failed, showFailure(aborted.underlying), aborted.conversation)
+            let reason = showFailure(aborted.underlying)
+            if aborted.reason == LoopAborted.modelErrorReason {
+                // 模型请求出错:不存为上次对话(下一场从上次正常收尾处接);本次运行排队的下一轮仍接着这本账
+                Self.dbg("模型请求出错,本轮的账不存为上次对话(\(aborted.conversation.items.count) 项)")
+                return TurnResult(outcome: .failed, reason: reason, ledger: aborted.conversation)
+            }
+            return finish(.failed, reason, aborted.conversation)
         } catch let denied as GateDenied {
             // 改写快路径等在循环外直调 executor 的门控拒绝(循环内的已由 LoopAborted 分流)
             Self.dbg("门控被拒/超时,取消整个任务")
             showDenied(denied)
-            return TurnResult(outcome: .denied, reason: denied.reason, ledger: conversation)
+            return TurnResult(outcome: .denied, reason: denied.reason, ledger: beforeOpening)
         } catch is CancellationError {
             status.show(.idle)
-            return TurnResult(outcome: .interrupted, reason: nil, ledger: conversation)
-        } catch {
-            return finish(.failed, showFailure(error), conversation)
+            return TurnResult(outcome: .interrupted, reason: nil, ledger: beforeOpening)
+        } catch {  // 改写快路径的模型请求出错:同上,不存为上次对话
+            return TurnResult(outcome: .failed, reason: showFailure(error), ledger: beforeOpening)
         }
     }
 

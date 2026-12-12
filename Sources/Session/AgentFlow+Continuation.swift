@@ -30,4 +30,19 @@ extension AgentFlow {
         }
         return (added.reduce(lastLog.truncatedForContinuation(maxItems: budget)) { $0.appending($1) }, true)
     }
+
+    // MARK: - 一场的结局
+
+    /// 一场里几轮结局的轻重(session-end 记最重的那一轮;同样重取后来的)。
+    static func severity(_ outcome: JournalEntry.SessionEnd.Outcome) -> Int {
+        switch outcome {
+        case .empty: 0
+        case .rewritten: 1
+        case .done: 2
+        case .stepLimit: 3
+        case .denied: 4
+        case .failed: 5
+        case .interrupted: 6
+        }
+    }
 }
