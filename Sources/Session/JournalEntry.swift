@@ -19,6 +19,8 @@ public enum JournalEntry: Sendable, Equatable {
     /// 收件旁注(ADR-0024 4.4 第 9 条):输入进了收件口的哪一格;被读走时另记一条带同一 id 的 `item`。
     /// 有旁注、没有条目,就是还没读——重启后标「未处理」,不自动跑
     case inboxNote(InboxNote)
+    /// 收件口里作废的输入(手动停止清空两格,ADR-0024 4.4 第 7 条):与旁注同 id,重启后算已处理、不标「未处理」
+    case inboxDiscard(InboxDiscard)
     /// 账上不是会话条目的一条(ADR-0024 4.8 第 6、9 条):压缩开始 / 留底 / 压缩结束 / 请求配置,带账序号。
     /// 会话条目(含替换条目)走 `item`
     case ledgerRecord(LedgerEntry)
@@ -37,6 +39,7 @@ public enum JournalEntry: Sendable, Equatable {
         case .rewrite: "rewrite"
         case .injection: "injection"
         case .inboxNote: "inbox-note"
+        case .inboxDiscard: "inbox-discard"
         case .ledgerRecord(let entry): Self.ledgerRecordType(entry.kind)
         case .ledgerRestart: "ledger-restart"
         case .sessionEnd: "session-end"
@@ -51,12 +54,16 @@ public enum JournalEntry: Sendable, Equatable {
         public let model: String?
         /// 输入方式:voice / text(对话窗口打字,ADR-0021);旧记录无此字段
         public let input: String?
+        /// 干活 Agent 的一次运行(kind = task):任务号、触发它的事件序号、根事件序号、profile(ADR-0024 4.2 第 1 条)
+        public let taskRun: TaskRunStart?
 
-        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil, input: String? = nil) {
+        public init(kind: SessionKind, frontApp: String? = nil, model: String? = nil, input: String? = nil,
+                    taskRun: TaskRunStart? = nil) {
             self.kind = kind
             self.frontApp = frontApp
             self.model = model
             self.input = input
+            self.taskRun = taskRun
         }
     }
 
@@ -158,6 +165,12 @@ public enum JournalEntry: Sendable, Equatable {
         }
     }
 
+    public struct InboxDiscard: Sendable, Equatable, Codable {
+        /// 作废的那条输入的事件 id(与它的旁注相同)
+        public let id: String
+        public init(id: String) { self.id = id }
+    }
+
     public struct InboxNote: Sendable, Equatable, Codable {
         /// 事件 id(与被读走后那条 `item` 的 `inboxId` 相同;同一事件只记一条旁注)
         public let id: String
@@ -211,12 +224,16 @@ public enum JournalEntry: Sendable, Equatable {
         public let grantedRules: [String]
         /// 开场 → 收尾
         public let totalMs: Int
+        /// 干活 Agent 交付的结果(ADR-0024 4.2 第 2 条:任务档案可以从它补出来)
+        public let taskRun: TaskRunEnd?
 
-        public init(outcome: Outcome, reason: String? = nil, grantedRules: [String] = [], totalMs: Int) {
+        public init(outcome: Outcome, reason: String? = nil, grantedRules: [String] = [], totalMs: Int,
+                    taskRun: TaskRunEnd? = nil) {
             self.outcome = outcome
             self.reason = reason
             self.grantedRules = grantedRules
             self.totalMs = totalMs
+            self.taskRun = taskRun
         }
     }
 }
@@ -356,6 +373,7 @@ extension JournalLine: Codable {
         case "rewrite": entry = .rewrite(try .init(from: decoder))
         case "injection": entry = .injection(try .init(from: decoder))
         case "inbox-note": entry = .inboxNote(try .init(from: decoder))
+        case "inbox-discard": entry = .inboxDiscard(try .init(from: decoder))
         case "session-end": entry = .sessionEnd(try .init(from: decoder))
         case "ledger-restart": entry = .ledgerRestart(try .init(from: decoder))
         case let type where JournalEntry.ledgerRecordTypes.contains(type):
@@ -379,6 +397,7 @@ extension JournalLine: Codable {
         case .rewrite(let p): try p.encode(to: encoder)
         case .injection(let p): try p.encode(to: encoder)
         case .inboxNote(let p): try p.encode(to: encoder)
+        case .inboxDiscard(let p): try p.encode(to: encoder)
         case .ledgerRecord(let p): try JournalEntry.encodeLedgerRecord(p, to: encoder)
         case .ledgerRestart(let p): try p.encode(to: encoder)
         case .sessionEnd(let p): try p.encode(to: encoder)

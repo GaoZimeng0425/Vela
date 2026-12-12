@@ -25,9 +25,11 @@ public struct TokenEstimator: Sendable, Equatable {
     /// 不是视图里现有的那条。所以把视图里的观察换成一份余量:文本按账上最近一次观察的长度,
     /// 截图不论最近一次带没带都按 `imageTokens` 留(传感器下一步可能带图,宁可早触发)。
     /// 账上还没有观察时只留截图那份。强制压缩时(新观察已入账)同样以它为准,不重复计。
+    /// 不观察的运行(`RequestEnvelope.observes` 为 false,如主 Agent)不留余量:估算 = 账以外的部分 + 视图。
     public func nextRequestTokens(_ ledger: Conversation, envelope: RequestEnvelope) -> Int {
         let withoutObservations = ledger.compactedForModel(keepingLatestObservations: 0)
-        return withoutObservations.reduce(tokens(of: envelope) + observationReserve(ledger)) { $0 + tokens(of: $1) }
+        let reserve = envelope.observes ? observationReserve(ledger) : 0
+        return withoutObservations.reduce(tokens(of: envelope) + reserve) { $0 + tokens(of: $1) }
     }
 
     /// 新观察的余量:最近一次观察的文本 + 一张截图 + 结构开销。

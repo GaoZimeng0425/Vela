@@ -33,7 +33,7 @@ struct SessionJournalLedgerTests {
         #expect(journal.readWholeLedger() == whole)
         // 内存里的账只留模型视图要用的那段:视图逐条相同
         let seed = try #require(journal.restoreLedger())
-        #expect(seed.conversation == AgentFlow.memoryLedger(whole))
+        #expect(seed.conversation == MainAgentRunner.memoryLedger(whole))
         #expect(seed.conversation.compactedForModel() == whole.compactedForModel())
         #expect(seed.unjournaledEntries.isEmpty)
     }
@@ -166,6 +166,28 @@ struct SessionJournalLedgerTests {
         let filler = LedgerEntry(seq: 3, kind: .item(.toolResult(callID: "c1", name: "shell", result: .failure("已取消:会话中途退出")), .append))
         #expect(seed.unjournaledEntries == [filler])
         #expect(seed.conversation.entries.last == filler)
+    }
+
+    @Test("调用 id 与视图下界之前的旧调用相同(固定 call_0)、中途退出卡在新调用上:按位置判,照样补「已取消」")
+    func danglingCallSameIDAsOldOne() async throws {
+        let journal = tempLedgerJournal("dangling-same-id")
+        let call = ToolCall(id: "call_0", name: "shell", args: [:])
+        _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", [
+            LedgerEntry(seq: 1, kind: .item(Self.user("一"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "", calls: [call])), .append)),
+            LedgerEntry(seq: 3, kind: .item(.toolResult(callID: "call_0", name: "shell", result: .success("旧的")), .append)),
+            LedgerEntry(seq: 4, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
+            LedgerEntry(seq: 5, kind: .compactionSummary(CompactionSummary(covered: [1, 2, 3], model: "glm", draft: "稿"))),
+            LedgerEntry(seq: 6, kind: .item(.user("〔检查点〕"), .replace(firstSeq: 1, lastSeq: 3, anchorSeq: 1, summarySeq: 5))),
+            LedgerEntry(seq: 7, kind: .compactionEnd(CompactionEnd(viewFloorSeq: 5))),
+            LedgerEntry(seq: 8, kind: .item(Self.user("再来"), .append)),
+            LedgerEntry(seq: 9, kind: .item(.assistant(AssistantMessage(text: "", calls: [call])), .append)),
+        ].map(JournalEntry.ledger))
+        let seed = try #require(journal.restoreLedger())
+        let filler = ConversationItem.toolResult(callID: "call_0", name: "shell", result: .failure("已取消:会话中途退出"))
+        #expect(seed.unjournaledEntries.map(\.item) == [filler])
+        // 模型视图不以没有结果的调用结尾
+        #expect(seed.conversation.compactedForModel().last == filler)
     }
 
     @Test("没有结果的调用所在的回复已被检查点盖住:不补结果(补了反倒在视图里留下孤立的结果)")

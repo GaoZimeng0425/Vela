@@ -8,7 +8,7 @@ import AgentCore
 public struct RestoredLedger: Sendable, Equatable {
     /// 最新一段的会话 id(下一次运行的记录文件接在它之后)
     public let sessionId: String
-    /// 内存里的账:按账序号拼回,只留模型视图要用的那段(`AgentFlow.memoryLedger`:丢掉视图下界之前的前缀、剥离截图)。
+    /// 内存里的账:按账序号拼回,只留模型视图要用的那段(`MainAgentRunner.memoryLedger`:丢掉视图下界之前的前缀、剥离截图)。
     /// 更早的条目仍在会话记录里,按需读(`readWholeLedger`)
     public let conversation: Conversation
     public let endedAt: TimeInterval
@@ -35,10 +35,10 @@ extension SessionJournal {
         let ended = newest.end?.timestamp ?? load.newestLines.last?.timestamp ?? now()
         return RestoredLedger(
             sessionId: newest.id,
-            conversation: AgentFlow.memoryLedger(rebuilt.conversation),
+            conversation: MainAgentRunner.memoryLedger(rebuilt.conversation),
             endedAt: ended.timeIntervalSince1970,
             grantedRuleIDs: Set(newest.end?.grantedRules ?? []),
-            unreadInputs: Self.unreadInputs(of: chain),
+            unreadInputs: Self.merging(Self.unreadInputs(of: chain), load.orphanNotes),
             unjournaledEntries: rebuilt.unjournaledEntries)
     }
 
@@ -59,7 +59,7 @@ extension SessionJournal {
         let recorded = chain[firstNew...].flatMap(\.ledger)
         let firstSeq = recorded.first?.seq ?? (legacy.count + 1)
         if firstSeq - legacy.count < 1 {
-            AgentFlow.dbg("旧格式记录 \(legacy.count) 条接不到账序号 #\(firstSeq) 之前,只留最近 \(firstSeq - 1) 条")
+            DebugLog.write("旧格式记录 \(legacy.count) 条接不到账序号 #\(firstSeq) 之前,只留最近 \(firstSeq - 1) 条")
             legacy = Array(legacy.suffix(max(0, firstSeq - 1)))
             // 截掉之后不以工具结果开头(它的调用被截掉了,孤立的结果模型接口会拒收)
             while case .toolResult = legacy.first { legacy.removeFirst() }
@@ -77,7 +77,7 @@ extension SessionJournal {
         for index in chain[firstNew...].indices {
             for entry in chain[index].ledger {
                 if let last = entries.last, entry.seq <= last.seq {
-                    AgentFlow.dbg("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
+                    DebugLog.write("会话记录里账序号 #\(entry.seq) 不在 #\(last.seq) 之后,丢弃这一条")
                     continue
                 }
                 entries.append(entry)
@@ -112,7 +112,7 @@ extension SessionJournal {
         /// 新格式的账条目(带账序号,按落盘顺序)
         var ledger: [LedgerEntry] = []
         var end: (timestamp: Date, grantedRules: [String], outcome: JournalEntry.SessionEnd.Outcome)?
-        /// 收件旁注(按进格先后;同一 id 只算第一条)与被读走的 id
+        /// 收件旁注(按进格先后;同一 id 只算第一条)与被读走(或手动停止作废)的 id
         var notes: [JournalEntry.InboxNote] = []
         var readInputIDs: Set<String> = []
 
@@ -150,11 +150,18 @@ extension SessionJournal {
                 parsed.restartsLedger = true
                 parsed.archived = restart.archived
             case .inboxNote(let note): parsed.notes.append(note)
+            case .inboxDiscard(let discard): parsed.readInputIDs.insert(discard.id)
             case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)
             default: break
             }
         }
         return parsed
+    }
+
+    /// 两份未读合在一起(同一 id 只留先出现的)
+    static func merging(_ unread: [JournalEntry.InboxNote], _ more: [JournalEntry.InboxNote]) -> [JournalEntry.InboxNote] {
+        var seen = Set<String>()
+        return (unread + more).filter { seen.insert($0.id).inserted }
     }
 
     /// 最新一次运行里进了收件口却没被读走的输入:这次运行压缩换过段的话,几段的旁注与读走记录合在一起看。
@@ -169,7 +176,9 @@ extension SessionJournal {
         return run.unread
     }
 
-    /// 中途退出可能卡在工具调用与结果之间,给没有结果的调用收口(工单 13 同款配对),否则模型接口会拒收孤立的工具调用:
+    /// 中途退出可能卡在工具调用与结果之间,给没有结果的调用收口(工单 13 同款配对),否则模型接口会拒收孤立的工具调用。
+    /// 「有没有结果」按位置判:只看紧跟这条回复的那一串工具结果——调用 id 不保证全局唯一(视图下界之前的旧调用
+    /// 不在去重的种子里,新调用可能与它同 id),按全局 id 判会把新的悬空调用当成已有结果:
     /// - 调用所在的回复后面只有工具结果(正常的中途退出):在账尾补「已取消」结果,紧跟着这一批结果;
     /// - 后面已经夹了别的条目(记录分叉、坏行):补在账尾就不紧跟调用了,照样被拒收——不补,改追加一条替换,
     ///   把这几个调用从模型视图里的那条回复上拿掉(原样投影不变),并打调试日志当账面警告;
@@ -181,27 +190,29 @@ extension SessionJournal {
             guard case .item(let item, .append) = entry.kind else { return nil }
             return (entry.seq, item)
         }
-        var answered = Set<String>()
-        for slot in appended { if case .toolResult(let callID, _, _) = slot.item { answered.insert(callID) } }
         let inView = Set(conversation.modelViewSeqs)
         var fillers: [ConversationItem] = []
         for (index, slot) in appended.enumerated() {
             guard case .assistant(let message) = slot.item else { continue }
+            let following = appended[(index + 1)...].prefix { if case .toolResult = $0.item { true } else { false } }
+            let answered = Set(following.compactMap { slot -> String? in
+                if case .toolResult(let callID, _, _) = slot.item { callID } else { nil }
+            })
             let dangling = message.calls.filter { !answered.contains($0.id) }
             // 回复已被检查点盖住:模型看不到这些调用,补结果反倒在视图里留下孤立的结果
             guard !dangling.isEmpty, inView.contains(slot.seq) else { continue }
-            let onlyResultsAfter = appended[(index + 1)...].allSatisfy { if case .toolResult = $0.item { true } else { false } }
+            let onlyResultsAfter = index + 1 + following.count == appended.count
             if onlyResultsAfter {
                 fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
             } else {
-                AgentFlow.dbg("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
+                DebugLog.write("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
                               + "不补结果,改由替换把它们从模型视图里拿掉")
                 let kept = message.calls.filter { answered.contains($0.id) }
                 let text = message.text.isEmpty ? "〔这里的工具调用因会话中途退出而作废〕" : message.text
                 do {
                     try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: kept)), covering: [slot.seq])
                 } catch {
-                    AgentFlow.dbg("账面警告:作废调用的替换入账被拒:\(error)")
+                    DebugLog.write("账面警告:作废调用的替换入账被拒:\(error)")
                 }
             }
         }

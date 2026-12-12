@@ -11,6 +11,8 @@ struct ChatView: View {
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
     let onClose: () -> Void
+    /// 任务卡上的放行、停止与读步骤全文(组装根接线;默认不出按钮)
+    var taskActions: ChatTaskActions = .inert
 
     @State private var inputHeight: CGFloat = 26
 
@@ -83,7 +85,12 @@ struct ChatView: View {
                             .padding(.top, 40)
                     }
                     ForEach(feed.messages) { message in
-                        ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+                        // 任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
+                        if case .task(let taskID) = message.kind {
+                            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions).id(message.id)
+                        } else {
+                            ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+                        }
                     }
                     if feed.isRunning {
                         TypingIndicator().id(Self.runningID)
@@ -237,7 +244,7 @@ private struct TypingIndicator: View {
 /// 一条消息的排版:无底色,用户的话靠右,助手回复靠左铺满,工具与提示弱化。
 private struct ChatRow: View {
     let kind: ChatFeed.Kind
-    /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理
+    /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
     var mark: ChatFeed.InputMark?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
@@ -258,8 +265,7 @@ private struct ChatRow: View {
                             .foregroundStyle(.tertiary)
                     }
                     if let mark {
-                        Label(mark == .pending ? "待处理" : "未处理",
-                              systemImage: mark == .pending ? "clock" : "exclamationmark.circle")
+                        Label(Self.markText(mark), systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
@@ -285,12 +291,46 @@ private struct ChatRow: View {
                     .textSelection(.enabled))
         case .tool(_, let name, let summary, let status):
             ToolLine(name: name, summary: summary, status: status)
+        case .task:
+            EmptyView()  // 任务卡在列表那一层直接画(见 messageList)
+        case .eventLabel(let title, let source):
+            HStack(spacing: 8) {
+                Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if mark == .unprocessed {
+                    Label("未处理", systemImage: "exclamationmark.circle")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
         case .notice(let text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
+        }
+    }
+
+    private static func markText(_ mark: ChatFeed.InputMark) -> String {
+        switch mark {
+        case .pending: "待处理"
+        case .unprocessed: "未处理"
+        case .unsent: "待发送"
+        }
+    }
+
+    private static func icon(for source: ChatFeed.Source) -> String {
+        switch source {
+        case .voice: "mic.fill"
+        case .text: "keyboard"
+        case .webhook: "link"
+        case .schedule: "clock"
+        case .task: "checklist"
         }
     }
 

@@ -32,7 +32,7 @@ public struct RouteTable: Sendable, Equatable, Codable {
     }
 
     /// 节点声明的产出是否包含这类事件(声明里可以写通配);未声明的节点返回 nil
-    func declares(node: String, produces type: String) -> Bool? {
+    public func declares(node: String, produces type: String) -> Bool? {
         guard let declaration = nodes[node] else { return nil }
         return declaration.produces.contains { TypePattern.matches($0, type: type) }
     }

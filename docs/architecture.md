@@ -19,7 +19,7 @@ flowchart TD
     subgraph ORCH["编排层（Session）"]
         SESSION["SessionCoordinator<br/>同一时刻一个会话，新按下 = 打断"]
         DICT["DictationFlow<br/>听写：实时上屏 + 终稿"]
-        AGENT["AgentFlow<br/>收音 → 循环 → 播报<br/>延续链 · 会话记录 · 指点"]
+        AGENT["UtteranceCapture<br/>Agent 热键收音 → 一句话事件<br/>主 Agent / 干活 Agent 运行器 · 会话记录 · 指点"]
         SESSION --> DICT
         SESSION --> AGENT
     end
@@ -80,15 +80,15 @@ flowchart TD
 读图的三个要点：
 
 - **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`Conversation`（总账：带序号的只追加日志，原样与模型视图两种读法）、`AgentInbox`（插队格 / 排队格）、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
-- **`Session` 是唯一同时认识能力模块的编排层**：`AgentFlow` 把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入。
-- **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里只有任务看板一个业务节点；还没有真实事件源与 agent 节点，`runEventAgent` 也没有调用方。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。
+- **`Session` 是唯一同时认识能力模块的编排层**：`MainAgentRunner`(主 Agent,全机一本长期会话,只派活、转述)与 `WorkerAgentRunner`(干活 Agent,一次性运行、执行类工具只在它手里)把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入(两类 Agent 的接线在 `AgentAssembly`)。
+- **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里有任务看板、主 Agent、各干活 Agent 三类节点,语音、打字两个入口发 `input.*` 事件进主 Agent(ADR-0024 第 6 步)。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。
 
 ### 模块清单
 
 | 模块 | 职责 | 内部依赖 | 关键实现 |
 |---|---|---|---|
 | `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 全部 17 个库 | `AppEnvironment`、`main.swift` |
-| `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`AgentFlow`、`DictationFlow`、`SessionJournal` |
+| `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`DictationFlow`、`SessionJournal` |
 | `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState` |
 | `EventCore` | 事件地基：去重、盖章、落日志库、按路由表投递 | GRDB（外部） | `EventHub`、`EventStore`、`RouteTableLoader` |
 | `TaskBoard` | 任务看板 | —（只依赖 Foundation） | `TaskLedger` |
@@ -116,61 +116,40 @@ sequenceDiagram
     actor 用户
     participant HK as HotkeyCenter
     participant SC as SessionCoordinator
-    participant AF as AgentFlow
-    participant ASR as Transcriber
+    participant UC as UtteranceCapture
+    participant HUB as EventHub
+    participant MAIN as 主 Agent（MainAgentRunner）
+    participant W as 干活 Agent（WorkerAgentRunner）
     participant SP as StatusSurface
-    participant LOOP as AgentLoop
-    participant EXE as 执行器链
-    participant TOOL as 工具 / 能力模块
-    participant LLM as Provider
     participant J as SessionJournal
 
     用户->>HK: 按住 Agent 热键
     HK->>SC: press(.agent)
-    SC->>SC: 取消旧会话 → 等它收尾
-    SC->>AF: run(until: release)
-    AF->>ASR: begin()
-    ASR-->>SP: partial 流式字幕
+    SC->>UC: run(until: release)（只管收音，不取消主 Agent）
     用户->>HK: 松开
-    HK->>SC: release(.agent)
-    SC-->>AF: ReleaseSignal 触发
-    AF->>ASR: endAndFinalize() 终稿
-    AF->>J: utterance（含录音）
-    AF->>SP: showHeard + show(.thinking)
-
-    alt 有选区且是改写指令
-        AF->>EXE: type_text 覆盖选区（经门控）
-    else 普通 Agent 任务
-        AF->>LOOP: run(conversation)
-        loop 最多 30 步（每步只放一个调用）
-            LOOP->>LOOP: 步边界：收插队格 → 压缩检查（瘦身）
-            LOOP->>TOOL: sensors.observe() 每轮重采 AX 快照
-            LOOP->>LLM: stream(system + 日志 + 工具目录 + ctx)
-            LLM-->>LOOP: textDelta / tool_calls
-            LOOP->>EXE: execute(call)
-            EXE->>EXE: StreakBudget（拦连环 look）
-            EXE->>EXE: ContextTracking（采样前台）
-            EXE->>EXE: Gate（规则表 → 面板放行 / 拒绝）
-            EXE->>TOOL: 真执行（AX / CGEvent / 脚本 / 截图）
-            TOOL-->>LOOP: ToolResult（含 effect 分档）
-        end
-        LOOP-->>AF: LoopOutcome / LoopAborted
-    end
-
-    AF->>SP: show(.speaking) + TTS（仅语音发起）
-    AF->>J: session-end（结局 / 放行规则）
-    AF->>AF: 存 lastLog → 30 分钟窗内可延续
+    UC->>HUB: input.utterance（原话 + 指点 + 选区）
+    UC->>J: utterance（含录音）
+    HUB->>MAIN: 投递（在跑就进插队格，空闲就开一轮）
+    MAIN->>MAIN: AgentLoop（不观察屏幕；工具只有派活 / 停止任务 / 翻记录）
+    MAIN->>HUB: task.<kind>（经产出句柄，深度与根序号随输入）
+    HUB->>W: 投递（一件任务一次运行）
+    W->>W: AgentLoop（每步重采 AX 快照，执行类工具经门控）
+    W-->>SP: 等放行：任务卡与浮窗出按钮
+    W->>HUB: task.completed / task.failed
+    HUB->>MAIN: 投递结果（排队格，一条开一轮转述）
+    MAIN->>SP: show(.speaking) + TTS（根事件是语音才念）
+    MAIN->>J: 一本长期会话分段记
 ```
 
 听写是这条链的缩短版：`begin → partial 上屏 → 终稿 → TextInjector 三级回落（AX 直写 → ⌘V → 逐字）`，不经过 `AgentLoop`，也不产生 `input.utterance` 事件（ADR-0023 边界）。
 
-对话窗口的字与语音走同一条 `AgentFlow` 与同一条延续链，只是 `source` 不同（文字发起不 TTS）。Agent 正在跑时打的字不打断它：进插队格，下一个步边界收进账；没插进去（空闲、在收音或收尾）就排在当前会话之后开一轮（ADR-0024 4.4）。
+对话窗口的字与语音各发成一条事件(`input.typed` / `input.utterance`)进同一个主 Agent、同一本账，只是来源不同（打字的回应不念）。主 Agent 正在跑时来的话不打断它：进插队格，下一个步边界收进账；空闲时直接开一轮（ADR-0024 4.4）。
 
 ## 三、贯穿全仓的不变量
 
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
 2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算、状态块都是 `ToolExecuting` 装饰器，循环不认识它们。
-3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一个会话 Task。热键、对话窗口打字、对话窗口语音、事件四个入口都收口到这里；**打断 = `Task.cancel()`**，新按下 = 取消旧会话并等它收尾；对话窗口打字例外，不取消进行中的会话（插队或排队，ADR-0024 4.4）。
+3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一场收音会话（听写、Agent 热键、对话窗口语音按钮），新按下 = 取消旧的那场并等它收尾。主 Agent 的运行不在这里：说出的话、打的字、任务结果都作为事件经 `EventHub` 进主 Agent，它自己的运行链保证同一时刻只跑一次运行，运行中来的输入进插队格或排队格、不打断（ADR-0024 4.4）；**停止 = `Task.cancel()`**，只能手动。
 4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard` 同样在叶子（互不 import）。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
 6. **一切跨模块接线在组装根**：模块间共享的实例（`AXSnapshotter`、`ContextState`、`ToolRegistry`、门控实现、`ChatFeed`）都由 `AppEnvironment` 建好再注入，模块内部不自建依赖单例。唯一的进程级全局是 `HotkeyCenter.SessionEscape`（会话期 Esc 拦截），也由组装根 `install` 与开关。
@@ -180,13 +159,13 @@ sequenceDiagram
 | 机制 | 落点 | 要点 |
 |---|---|---|
 | 热键 → 会话 | `HotkeyCenter` + `main.swift routeHotkeys` | 事件不 await 会话；点按 = 打断，按住 = 会话，免提 = 切换 |
-| 打断 | `SessionCoordinator` + `SessionEscape` | Esc 只在会话期占用；2s 看门狗防某步不响应取消把 Esc 卡死 |
-| 会话延续 | `AgentFlow.makeConversation` | 30 分钟窗、预算 120 条；放行记忆与状态块按**延续链**隔离（ADR-0014） |
+| 打断 | `AgentCommands` + `SessionCoordinator` + `SessionEscape` | Esc / 点按只停收音与主 Agent 当前这一轮，不碰任务；Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话时占用（转述轮不占）；2s 看门狗防某步不响应取消把 Esc 卡死 |
+| 会话延续 | `MainAgentRunner` + `SessionJournal.restoreLedger` | 主 Agent 全机一本长期会话,重启从会话记录拼回(ADR-0024 4.3、4.8);干活 Agent 一次性,放行记忆按一次运行隔离 |
 | 决策模型 | `Provider.OpenAICompatibleClient` | OpenAI 兼容 SSE；大脑与视觉两个实例；状态块 `<vela:ctx>` 走 `runtimeContext` 沉到请求尾部（前缀缓存） |
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
 | 工具 | `CommonTools.ToolRegistry` | 9 个动作工具 + `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错 |
-| 门控 | `AgentCore.Gate` + `GatedExecutor` + `PanelApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script`；拒绝 = 中止整场 |
-| 改写快路径 | `AgentFlow.rewriteSelection` | 有选区先一次调用改写，否则转普通循环 |
+| 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script`；放行挂任务卡,恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
+| 改写选区 | `UtteranceCapture` + 干活 Agent `rewrite` | 选区随那句话作为资料(随机界符围栏)进主 Agent,由它派给 `rewrite`;原来的改写快路径随拆分退役 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
 | 会话记录 | `Session.SessionJournal` | `~/.vela/sessions/` 一场一个 JSONL；保留 30 天，原始录音 7 天（ADR-0020） |
 | 事件总线 | `EventCore.EventHub` + `EventStore` | 去重 → 盖章（来源、序号、深度、根事件序号 `rootSeq`）→ 一次事务写事件与投递 → 叫醒节点；无人接只记录不唤醒；没落盘不投递，写盘失败报错不静默；深度只记录不设上限 |

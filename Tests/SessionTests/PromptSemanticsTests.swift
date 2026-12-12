@@ -9,15 +9,15 @@ struct PromptSemanticsTests {
     @Test("ref 稳定语义:不再宣称每轮重排,教模型跨轮复用、元素消失会报错")
     @MainActor
     func refStabilityTruth() {
-        #expect(!AgentFlow.systemPrompt.contains("编号每轮重排"))
-        #expect(AgentFlow.systemPrompt.contains("编号跨轮稳定"))
-        #expect(AgentFlow.systemPrompt.contains("报错"))
+        #expect(!WorkerPrompts.desktop.contains("编号每轮重排"))
+        #expect(WorkerPrompts.desktop.contains("编号跨轮稳定"))
+        #expect(WorkerPrompts.desktop.contains("报错"))
     }
 
     @Test("票 D1:提示词教模型「截断先搜后看图」(find_control 先于 look)")
     @MainActor
     func findControlGuidance() {
-        #expect(AgentFlow.systemPrompt.contains("find_control"))
-        #expect(AgentFlow.systemPrompt.contains("先用 find_control"))
+        #expect(WorkerPrompts.desktop.contains("find_control"))
+        #expect(WorkerPrompts.desktop.contains("先用 find_control"))
     }
 }

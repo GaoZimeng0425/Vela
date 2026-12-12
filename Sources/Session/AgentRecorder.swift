@@ -3,7 +3,7 @@ import AgentCore
 import Transcriber
 
 /// 一场 Agent 会话的记录端(ADR-0020):写入端 + 循环事件之间的计时。
-/// 每场新建、作为参数一路传下去——不挂在 AgentFlow 实例上,记录不会串到别的会话。
+/// 每场新建、作为参数一路传下去——不挂在运行器实例上,记录不会串到别的会话。
 /// 没有会话记录时(tape = nil)各方法都是空操作。
 @MainActor
 final class AgentRecorder {
@@ -35,6 +35,14 @@ final class AgentRecorder {
         self.started = started
     }
 
+    /// 当场开一场主 Agent 的记录:发号、排开场行,之后排的行(旁注等)都接在它后面。不等落盘,所以可以在
+    /// 收下输入的同一段同步代码里开好并接着记旁注;没有会话记录时是空操作的记录端。
+    static func opening(_ start: JournalEntry.SessionStart, journal: SessionJournal?, model: String?) -> AgentRecorder {
+        let recorder = AgentRecorder(tape: journal?.makeTape(), model: model, started: .now, journal: journal, segmentStart: start)
+        recorder.enqueue(.sessionStart(start))
+        return recorder
+    }
+
     var sessionID: String? { tape?.id }
     /// 本次运行已往文件写过接续行或账条目(写过就算这个文件接上了链)
     private(set) var hasWritten = false
@@ -62,10 +70,21 @@ final class AgentRecorder {
         await record(.gate(decision))
     }
 
-    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条)。调用方先放进格(放不进就不记,免得留下孤立旁注)、
-    /// 再在同一段同步代码里调这里。
-    func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) {
+    /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条),返回它的写盘任务。调用方先放进格(放不进就不记,
+    /// 免得留下孤立旁注)、再在同一段同步代码里调这里;要「旁注落盘之后才算收下」的(节点适配器回 hub 之前)等这个任务。
+    @discardableResult
+    func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) -> Task<Void, Never> {
         enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
+    }
+
+    /// 手动停止作废的输入:按 id 各记一条(重启后算已处理,不标「未处理」)
+    func discard(_ ids: [String]) {
+        for id in ids { enqueue(.inboxDiscard(.init(id: id))) }
+    }
+
+    /// 等已排的行都落盘(测试与退出前用)
+    func flush() async {
+        await lastWrite?.value
     }
 
     /// 输入被读走、入账成 user 条目(账序号 `seq`):记条目并带上事件 id(与旁注对上)。
@@ -114,9 +133,11 @@ final class AgentRecorder {
         await record(.continuation(.init(from: previous, ledgerItems: 0, sameRun: true)))
     }
 
-    func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = []) async {
+    func end(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String? = nil, rules: Set<String> = [],
+             taskRun: JournalEntry.TaskRunEnd? = nil) async {
         await record(.sessionEnd(.init(
-            outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds)))
+            outcome: outcome, reason: reason, grantedRules: rules.sorted(), totalMs: started.duration(to: .now).milliseconds,
+            taskRun: taskRun)))
     }
 
     /// 循环事件 → 计时;日志追加 → 记录行(按条目种类取耗时)。

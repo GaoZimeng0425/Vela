@@ -3,12 +3,13 @@ import Foundation
 import AgentCore
 
 /// 对话窗口的消息列表(ADR-0021):Agent 会话的完整视图,语音与文字发起的都在这里。
-/// 纯数据,会话层产出、组装层渲染;`AgentFlow` 往里推事件,不认识界面。
+/// 纯数据,会话层产出、组装层渲染;`MainAgentRunner` 往里推事件,不认识界面。
 /// 用 ObservableObject 而非 @Observable:AgentCore 的 `Observation` 类型会遮住同名系统模块。
 @MainActor
 public final class ChatFeed: ObservableObject {
-    public enum Source: String, Sendable, Equatable, Codable {
-        case voice, text
+    /// 一轮输入从哪来(ADR-0024 4.7 第 2 条):语音、打字两种人说的,外加 Webhook、定时、任务结果三种事件
+    public enum Source: String, Sendable, Equatable, Codable, CaseIterable {
+        case voice, text, webhook, schedule, task
     }
 
     public enum ToolStatus: Sendable, Equatable {
@@ -23,6 +24,10 @@ public final class ChatFeed: ObservableObject {
         case tool(callID: String, name: String, summary: String, status: ToolStatus)
         /// 提示行:已取消、出错、打断
         case notice(String)
+        /// 事件来源标签:Webhook、定时触发的那一轮、任务结果回来时,在用户消息的位置显示一行(标题)
+        case eventLabel(String, Source)
+        /// 任务卡:数据在 `tasks` 里按任务号取,跟任务看板走
+        case task(taskID: String)
     }
 
     /// 插队标记(ADR-0024 4.7 第 2 条):插队的话发出即上屏标「待处理」,被读走后去掉;
@@ -30,6 +35,8 @@ public final class ChatFeed: ObservableObject {
     public enum InputMark: Sendable, Equatable {
         case pending
         case unprocessed
+        /// 启动期两类 Agent 还没接上,入口先攒着(接上后发出,换成主 Agent 那边的显示)
+        case unsent
     }
 
     public struct Message: Identifiable, Sendable, Equatable {
@@ -39,16 +46,22 @@ public final class ChatFeed: ObservableObject {
         public var mark: InputMark?
     }
 
-    @Published public private(set) var messages: [Message] = []
+    /// internal(set):任务卡扩展(ChatFeed+Tasks)要把派活那一行换成卡
+    @Published public internal(set) var messages: [Message] = []
     /// 有一轮正在进行(窗口显示进行中;这时发送的话插队,不打断这一轮)
     @Published public private(set) var isRunning = false
 
     /// 正在流式写入的回复草稿(界面可先用轻量排版,完整回复到来再按 markdown 渲染)
     @Published public private(set) var draftID: Int?
 
+    /// 任务卡的数据,按任务号(看板转交来的最新状态)
+    @Published public internal(set) var tasks: [String: TaskEntry] = [:]
+
     private var nextID = 0
     /// 收件口里还没读的用户话:事件 id → 消息 id
     private var inputMessageIDs: [String: Int] = [:]
+    /// 启动期入口攒着的话:入口编号 → 消息 id
+    private var unsentMessageIDs: [String: Int] = [:]
     /// 本步流式回复草稿所在的位置(收到完整回复时替换)
     private var draftIndex: Int? {
         didSet { draftID = draftIndex.map { messages[$0].id } }
@@ -59,8 +72,9 @@ public final class ChatFeed: ObservableObject {
     // MARK: - 一轮
 
     /// 开一轮:用户这句上屏。主 Agent 是一本长期会话,不再插「新对话」分隔(ADR-0024 第 7 节修订 ADR-0021)。
+    /// 事件开的一轮(Webhook、定时、任务结果):在用户消息的位置出一行来源标签,`text` 是标签标题。
     public func startTurn(_ text: String, source: Source) {
-        add(.user(text, source))
+        add(source.isPerson ? .user(text, source) : .eventLabel(text, source))
         draftIndex = nil
         isRunning = true
     }
@@ -118,6 +132,33 @@ public final class ChatFeed: ObservableObject {
         isRunning = true
     }
 
+    /// 没进主 Agent 就被丢弃的输入(上次进程留下的):人说的原话上屏、事件出来源标签,都标「未处理」。
+    public func addDiscardedInput(text: String, source: Source) {
+        add(source.isPerson ? .user(text, source) : .eventLabel(text, source), mark: .unprocessed)
+    }
+
+    /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号
+    public func addUnsentInput(id: String, text: String, source: Source) {
+        add(.user(text, source), mark: .unsent)
+        unsentMessageIDs[id] = messages[messages.count - 1].id
+    }
+
+    /// 攒着的话没发出去(启动超时、事件日志没收下):「待发送」改标「未处理」;没有这条返回 false
+    @discardableResult
+    public func markUnsentUnprocessed(id: String) -> Bool {
+        guard let messageID = unsentMessageIDs.removeValue(forKey: id),
+              let index = messages.firstIndex(where: { $0.id == messageID }) else { return false }
+        messages[index].mark = .unprocessed
+        return true
+    }
+
+    /// 攒着的话发出去了:撤下「待发送」那条(主 Agent 收到后按插队或开轮重新上屏)
+    public func removeUnsentInput(id: String) {
+        guard let messageID = unsentMessageIDs.removeValue(forKey: id),
+              let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        remove(at: index)
+    }
+
     /// 被停止作废:标「未处理」。
     public func markInputsUnprocessed(_ ids: [String]) {
         setMark(.unprocessed, for: ids)
@@ -154,12 +195,23 @@ public final class ChatFeed: ObservableObject {
     public static let seedMessageLimit = 200
 
     /// 用会话日志填充(启动时回读整本长期会话的原样投影);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
+    /// 回填前已经上屏的(拼账还在后台时就来了的输入)排在回填的历史之后。
     public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
+        let earlier = messages
+        messages = []
+        draftIndex = nil
         for item in conversation.items { append(item) }
         if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
         for note in unread {
-            add(.user(Self.said(in: note.text) ?? note.text, note.source), mark: .unprocessed)
+            let label = EventInputLabel.parse(note.text)
+            if let label, !label.source.isPerson {
+                add(.eventLabel(label.title, label.source), mark: .unprocessed)
+            } else {
+                let body = label?.body ?? note.text
+                add(.user(Self.said(in: body) ?? body, note.source.isPerson ? note.source : .text), mark: .unprocessed)
+            }
         }
+        messages += earlier
         draftIndex = nil
     }
 
@@ -170,6 +222,12 @@ public final class ChatFeed: ObservableObject {
         case .user(let text):
             if let said = Self.said(in: text) {
                 add(.user(said, .voice))
+            } else if let label = EventInputLabel.parse(text) {
+                if label.source.isPerson {
+                    add(.user(Self.said(in: label.body) ?? label.body, label.source))
+                } else {
+                    add(.eventLabel(label.title, label.source))
+                }
             } else {
                 add(.notice(text.trimmingCharacters(in: CharacterSet(charactersIn: "〔〕"))))
             }
@@ -186,7 +244,8 @@ public final class ChatFeed: ObservableObject {
             for call in message.calls {
                 add(.tool(callID: call.id, name: call.name, summary: call.argumentSummary, status: .running))
             }
-        case .toolResult(let callID, _, let result):
+        case .toolResult(let callID, let name, let result):
+            if name == TaskDispatchReceipt.toolName, placeTaskCard(callID: callID, result: result) { return }
             guard let index = messages.lastIndex(where: {
                 if case .tool(let id, _, _, _) = $0.kind { return id == callID } else { return false }
             }), case .tool(let id, let name, let summary, _) = messages[index].kind else { return }
@@ -197,7 +256,8 @@ public final class ChatFeed: ObservableObject {
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
     static func said(in text: String) -> String? {
-        let body = text.range(of: "\n用户指了").map { String(text[..<$0.lowerBound]) } ?? text
+        let cut = ["\n用户指了", "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
+        let body = cut.map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"
         guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
         return String(body.dropFirst(prefix.count).dropLast(suffix.count))

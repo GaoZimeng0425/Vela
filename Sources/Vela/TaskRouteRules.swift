@@ -1,0 +1,169 @@
+import EventCore
+import TaskBoard
+
+/// 任务协议对路由表的校验规则(ADR-0024 4.5 第 7 条):EventCore 不认识任务,这些规则由 app 交给加载器。
+/// 用户表不满足任一条就不采用,沿用上一份有效的表并提示(ADR-0023 第 8 条;启动时即默认表)。
+///
+/// 规则:
+/// 1. 表里的每个节点 app 都认得:主 Agent、看板、组装根、入口,或一种干活 Agent(内建 profile 的类型)——拼错的节点过不了;
+/// 2. 主 Agent 的 consumes 固定含 input.*、webhook.*、schedule.* 与结果三类(4.5 第 6 条);
+/// 3. 每个干活 Agent 的任务、捎话、停止三类事件都有路由投到它;
+/// 4. app 配置的每个入口都在表里声明了它产出的每类事件,且每类都有路由(按 app 的入口清单查,不按表里写了的节点查);
+/// 5. 结果三类都投到主 Agent;任务事件都投到看板;
+/// 6. 干活 Agent 的类型不得占用系统保留的后缀(progress、completed……);
+/// 7. 各发出方的 produces 声明了它要发的类型(hub 按 declares 拒收未声明的产出,拒收只记日志,不校验就会静默丢事件):
+///    主 Agent 对每种能派的活声明任务、捎话、停止三类;每个干活 Agent 声明进度与结果三类;组装根在表里时声明 task.failed。
+///    判定与 hub 同一套(`RouteTable.declares(node:produces:)`)。
+struct TaskRouteRules: Sendable {
+    /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)
+    static let mainNodeID = "main"
+    static let boardNodeID = "board"
+    /// 主 Agent 固定接收的类型(4.5 第 6 条):带通配的三类入口 + 结果三类
+    static let mainConsumes = ["input.*", "webhook.*", "schedule.*", "task.completed", "task.failed", "task.undelivered"]
+    /// 结果三类(4.5 第 7 条):都要回主 Agent
+    static let resultTypes = ["task.completed", "task.failed", "task.undelivered"]
+    /// 干活 Agent 产出的类型(进度 + 结果三类)
+    static let workerProduces = ["task.progress"] + resultTypes
+
+    /// app 认得的干活 Agent 类型(内建 profile;一个类型就是路由表里的一个节点 id)
+    let workerKinds: Set<String>
+    /// app 配置的入口:入口 id → 它产出的事件类型(语音、打字;定时、webhook 接入后同样列进来)
+    let entries: [String: [String]]
+    /// 组装根作为事件来源的 id(补发「进程重启」的失败事件)
+    let appSource: String
+
+    /// 交给加载器的规则
+    var all: [RouteRule] {
+        let rules = self
+        return [
+            { rules.unknownNodes($0) },
+            { rules.mainDeclaration($0) },
+            { rules.workerRoutes($0) },
+            { rules.entryRoutes($0) },
+            { rules.resultRoutes($0) },
+            { rules.boardRoutes($0) },
+            { rules.reservedKinds($0) },
+            { rules.producesDeclarations($0) },
+        ]
+    }
+
+    // MARK: - 能派的类型
+
+    /// 能派的类型(4.5 第 7 条第一道):app 认得的干活 Agent(`workerKinds`)里,consumes 逐字写着 task.<自己的 id> 的节点;
+    /// 通配不算,保留后缀不算,看板、主 Agent 等写了 task.<id> 也不算活。
+    /// 这份清单写进派活的工具定义;派活先核对类型在清单里。按 id 排序,结果稳定。
+    func dispatchableKinds(in table: RouteTable) -> [String] {
+        table.nodes.keys.sorted().filter { id in
+            workerKinds.contains(id)
+                && !TaskEventType.reservedSuffixes.contains(id)
+                && table.nodes[id]?.consumes.contains("task.\(id)") == true
+        }
+    }
+
+    /// 一种活的三类事件:任务、捎话、停止
+    static func taskTypes(of kind: String) -> [String] {
+        ["task.\(kind)", "task.\(kind).notice", "task.\(kind).stop"]
+    }
+
+    // MARK: - 规则
+
+    /// 规则 1:表里的节点 app 都认得
+    func unknownNodes(_ table: RouteTable) -> [EventCoreProblem] {
+        let known = workerKinds.union(entries.keys).union([Self.mainNodeID, Self.boardNodeID, appSource])
+        let mentioned = Set(table.nodes.keys).union(table.routes.map(\.to))
+        return mentioned.subtracting(known).sorted().map { id in
+            .error("节点 \(id) app 不认得:只能是 \(Self.mainNodeID)、\(Self.boardNodeID)、入口(\(entries.keys.sorted().joined(separator: "、")))"
+                   + "或一种干活 Agent(\(workerKinds.sorted().joined(separator: "、"))),检查是不是拼错了")
+        }
+    }
+
+    /// 规则 2:主 Agent 声明了,且固定接收的类型都在它的 consumes 里
+    func mainDeclaration(_ table: RouteTable) -> [EventCoreProblem] {
+        guard let main = table.nodes[Self.mainNodeID] else {
+            return [.error("路由表里没有主 Agent(\(Self.mainNodeID))节点")]
+        }
+        return Self.mainConsumes.filter { type in !main.consumes.contains(type) }.map { type in
+            .error("主 Agent(\(Self.mainNodeID))的 consumes 要逐字写上「\(type)」")
+        }
+    }
+
+    /// 规则 3:每个干活 Agent 的任务、捎话、停止都有路由投到它(主 Agent 发的)
+    func workerRoutes(_ table: RouteTable) -> [EventCoreProblem] {
+        dispatchableKinds(in: table).flatMap { kind in
+            Self.taskTypes(of: kind).filter { type in
+                !table.targets(forType: type, source: Self.mainNodeID).contains(kind)
+            }.map { type in
+                .error("干活 Agent \(kind) 收不到「\(type)」:缺一条 \(type) → \(kind) 的路由")
+            }
+        }
+    }
+
+    /// 规则 4:每个入口在表里声明了产出,且产出的每类事件都有去处
+    func entryRoutes(_ table: RouteTable) -> [EventCoreProblem] {
+        entries.keys.sorted().flatMap { id -> [EventCoreProblem] in
+            return (entries[id] ?? []).flatMap { type -> [EventCoreProblem] in
+                var problems: [EventCoreProblem] = []
+                if table.declares(node: id, produces: type) != true {
+                    problems.append(.error("入口 \(id) 没有在 nodes 里声明产出「\(type)」"))
+                }
+                if table.targets(forType: type, source: id).isEmpty {
+                    problems.append(.error("入口 \(id) 产出的「\(type)」没有路由,到了只会记一笔日志,谁也不会处理"))
+                }
+                return problems
+            }
+        }
+    }
+
+    /// 规则 5 前半:结果三类(各干活 Agent 发的,以及组装根补发的失败)都投到主 Agent
+    func resultRoutes(_ table: RouteTable) -> [EventCoreProblem] {
+        resultSenders(table).flatMap { sender, types in
+            types.filter { !table.targets(forType: $0, source: sender).contains(Self.mainNodeID) }.map { type in
+                .error("\(sender) 发的「\(type)」回不到主 Agent:缺一条 \(type) → \(Self.mainNodeID) 的路由")
+            }
+        }
+    }
+
+    /// 规则 5 后半:任务事件都投到看板
+    func boardRoutes(_ table: RouteTable) -> [EventCoreProblem] {
+        var expected: [(sender: String, type: String)] = []
+        for kind in dispatchableKinds(in: table) {
+            expected += Self.taskTypes(of: kind).map { (Self.mainNodeID, $0) }
+            expected += Self.workerProduces.map { (kind, $0) }
+        }
+        expected.append((appSource, "task.failed"))
+        let missing = expected.filter { !table.targets(forType: $0.type, source: $0.sender).contains(Self.boardNodeID) }
+        var seen = Set<String>()
+        return missing.map(\.type).filter { seen.insert($0).inserted }.map { type in
+            .error("任务事件「\(type)」到不了看板:缺一条 task.* → \(Self.boardNodeID) 的路由")
+        }
+    }
+
+    /// 规则 6:干活 Agent 的类型不得占用保留后缀(否则会和 task.progress 这类撞名)
+    func reservedKinds(_ table: RouteTable) -> [EventCoreProblem] {
+        let reserved = TaskEventType.reservedSuffixes
+        let claimed = table.nodes.keys.filter { id in
+            reserved.contains(id) && table.nodes[id]?.consumes.contains("task.\(id)") == true
+        }
+        return Set(claimed).union(workerKinds.intersection(reserved)).sorted().map { kind in
+            .error("干活 Agent 的类型不能叫 \(kind):progress、completed、failed、notice、stop、undelivered 留给系统")
+        }
+    }
+
+    /// 规则 7:各发出方在 produces 里声明了要发的类型(主 Agent 的三类、干活 Agent 的四类、组装根的 task.failed)
+    func producesDeclarations(_ table: RouteTable) -> [EventCoreProblem] {
+        let kinds = dispatchableKinds(in: table)
+        var expected: [(sender: String, types: [String])] = [(Self.mainNodeID, kinds.flatMap(Self.taskTypes(of:)))]
+        expected += kinds.map { ($0, Self.workerProduces) }
+        if table.nodes[appSource] != nil { expected.append((appSource, ["task.failed"])) }
+        return expected.flatMap { sender, types in
+            types.filter { table.nodes[sender] != nil && table.declares(node: sender, produces: $0) != true }.map { type in
+                .error("\(sender) 的 produces 没有声明「\(type)」:hub 会拒收它发的这类事件(只记一笔日志)")
+            }
+        }
+    }
+
+    /// 结果事件的发出方与各自发的类型:每个干活 Agent 发三类,组装根补发 task.failed
+    private func resultSenders(_ table: RouteTable) -> [(String, [String])] {
+        dispatchableKinds(in: table).map { ($0, Self.resultTypes) } + [(appSource, ["task.failed"])]
+    }
+}

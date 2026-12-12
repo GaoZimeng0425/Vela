@@ -19,9 +19,15 @@ public struct SessionJournal: Sendable {
 
     /// 开一场:发号并写 `session-start`。
     public func open(_ start: JournalEntry.SessionStart) async -> SessionTape {
-        let tape = SessionTape(id: Self.makeID(now()), journal: self, now: now)
+        let tape = makeTape()
         await tape.record(.sessionStart(start))
         return tape
+    }
+
+    /// 当场发号、还没写任何行的写入端(调用方接着记开场行)。文件名按发号时刻排序:
+    /// 主 Agent 在收下输入的那一刻就发号,文件序与输入先后一致
+    func makeTape() -> SessionTape {
+        SessionTape(id: Self.makeID(now()), journal: self, now: now)
     }
 
     /// UTC 时间前缀 + 6 位随机十六进制:按文件名排序即时间序(夏令时回拨、改时区都不乱序)。
@@ -67,7 +73,7 @@ public struct SessionJournal: Sendable {
             do {
                 try fm.removeItem(at: url)
             } catch {
-                AgentFlow.dbg("会话记录清理失败 \(url.lastPathComponent): \(error.localizedDescription)")
+                DebugLog.write("会话记录清理失败 \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
         // 先处理附件目录(年龄要看同名记录文件,记录文件得还在),再处理记录文件
@@ -180,6 +186,7 @@ public actor SessionTape {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seekToEnd()
+        // 不 fsync:写完交给系统缓存即算落盘。挡得住进程崩溃、被杀,挡不住断电或内核崩溃(那一级丢最后几行)
         try handle.write(contentsOf: data)
     }
 

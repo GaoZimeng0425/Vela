@@ -9,11 +9,14 @@ enum TaskEventBody {
         let instruction: String
     }
 
-    /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "note": 一句话结果}
+    /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "note": 一句话结果, "callID": 调用 id(step),
+    /// "journalID": 会话记录 id(start)}
     struct Progress: Decodable {
         let phase: ProgressPhase
         let tool: String?
         let note: String?
+        let callID: String?
+        let journalID: String?
     }
 
     enum ProgressPhase: String, Decodable {

@@ -102,8 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// `VELA_AGENT_DEMO=1`(可配 `VELA_AGENT_TRANSCRIPT`):跳过收音直接跑一遍
-    /// 大脑→工具全管道,真机 E2E 验证用(不需要麦克风)。
+    /// `VELA_AGENT_DEMO=1`(可配 `VELA_AGENT_TRANSCRIPT`):跳过收音直接交一句话给主 Agent,
+    /// 走派活 → 干活 Agent → 工具全管道,真机 E2E 验证用(不需要麦克风)。
     /// `VELA_AGENT_POINTS="x,y;x,y"`:注入假指点(图钉,屏幕点),验证模型是否直接 `click(ref:)`(ADR-0019 P1)。
     @MainActor
     private func runAgentDemoIfRequested() {
@@ -115,8 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
             let env = AppEnvironment.shared
             let snapshotter = env.snapshotter
-            // 在新会话里查找并钉住:旧会话收尾时的解钉不会误伤本场的指点
-            env.coordinator.runAgent {
+            // 先放掉上一句钉住的,再认这一句的指点(钉到下一句带指点的话或这件事做完)
+            env.agents.pins.replaceBeforeNewPointing()
+            do {
                 let generation = snapshotter.currentPointingGeneration
                 let pointed = await Task.detached {  // AX hit-test 是同步 IPC:不上主线程
                     points.map { point in
@@ -125,9 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }.value
                 for input in pointed {
-                    AgentFlow.dbg("demo 指点 \(input.point) → \(input.target.map { "[\($0.ref)] \($0.role)「\($0.label)」@\($0.appName)" } ?? "没认出")")
+                    DebugLog.write("demo 指点 \(input.point) → \(input.target.map { "[\($0.ref)] \($0.role)「\($0.label)」@\($0.appName)" } ?? "没认出")")
                 }
-                await env.agent.run(transcript: transcript, pointed: pointed)
+                await env.capture.submit(transcript: transcript, pointed: pointed)
             }
         }
     }
@@ -154,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .agentDown: coordinator.press(.agent)
                 case .agentUp: coordinator.release(.agent)
                 case .toggleHandsFree: coordinator.toggleHandsFree()
-                case .dictateTap, .agentTap: coordinator.interrupt()
+                case .dictateTap, .agentTap: env?.interruptAll()  // 点按 = 停:只停主 Agent 与收音,不碰任务
                 }
             }
         }

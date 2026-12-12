@@ -68,6 +68,8 @@ public struct TaskStep: Sendable, Equatable {
     public let tool: String
     public let note: String
     public let at: TimeInterval
+    /// 这一步的调用 id(按它在会话记录里找工具结果全文;早先的进度没有,为 nil)
+    public var callID: String? = nil
 }
 
 /// 一笔经手做了什么

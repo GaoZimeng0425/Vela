@@ -17,10 +17,10 @@ public final class StatusPanelController: StatusPresenting {
     private let menuUpdateSink: (@MainActor (MenuBarUpdate) -> Void)?
     /// 新会话开场时浮窗落在哪块屏(可用区域);默认取鼠标所在屏
     private let targetFrame: @MainActor () -> NSRect?
+    /// 门控放行回调(任务卡放行中心注入;面板「放行/取消」按钮触发)
     public var onGateDecision: (@MainActor (Bool) -> Void)?
 
     private let model = CaptionModel()
-    /// 门控放行回调(AgentFlow 注入;面板「放行/取消」按钮触发)
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
     private var phase: SessionPhase = .idle
@@ -151,7 +151,7 @@ public final class StatusPanelController: StatusPresenting {
         panel?.setIgnoresMouseEvents(!model.showGateButtons)
     }
 
-    /// 放行/取消:先撤按钮恢复穿透,再回调 AgentFlow。
+    /// 放行/取消:先撤按钮恢复穿透,再回调放行中心。
     private func gateDecided(_ approved: Bool) {
         model.showGateButtons = false
         panel?.setIgnoresMouseEvents(true)

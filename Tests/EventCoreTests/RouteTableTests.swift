@@ -191,7 +191,7 @@ struct RouteTableTests {
         let rejected = loader.reload()
         #expect(rejected.table == sample)
         #expect(rejected.problems.contains { $0.message.contains("desktip") })
-        #expect(rejected.problems.contains { $0.message.contains("继续用上一份有效的路由表") })
+        #expect(rejected.origin == .previous)
     }
 
     @Test("热重载失败保留上一份有效的表(不是退回默认表);删掉用户表回到默认表")
@@ -245,6 +245,59 @@ struct RouteTableTests {
         #expect(await eventually { seen.all.last?.table == second })
         #expect(loader.current == second)
     }
+}
+
+extension RouteTableTests {
+    @Test("运行中热重载读到坏表:hub 装的是改坏之前那份用户表,不是默认表、也不是坏表")
+    func hotReloadBadTableKeepsPreviousInHub() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("routes.json")
+        let good = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        try write(good, to: url)
+        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        #expect(loader.reload().table == good)
+        let hub = EventHub(store: .inMemory(), routes: .empty)  // 起点故意不是 good:看重载后装进去的是哪份
+        let seen = LoadSink()
+        loader.startWatching(installingInto: hub) { seen.append($0) }
+        defer { loader.stopWatching() }
+        try Data("{ 坏了".utf8).write(to: url)
+        #expect(await eventually { seen.all.last?.origin == .previous })
+        var installed = await hub.routes
+        for _ in 0..<1000 where installed != good {
+            try await Task.sleep(for: .milliseconds(5))
+            installed = await hub.routes
+        }
+        #expect(installed == good)
+    }
+}
+
+extension RouteTableTests {
+    @Test("装表的事乱序执行:后执行的那件(哪怕是旧回调排的)装的也是最新的表")
+    func installOutOfOrderKeepsLatest() async throws {
+        let url = tempURL("json")
+        let first = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        let second = RouteTable(nodes: ["voice": NodeDeclaration(produces: ["input.utterance"])], routes: [])
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        let hub = EventHub(store: .inMemory(), routes: .empty)
+        let queued = WorkSink()
+        let handle = loader.installer(into: hub, schedule: { queued.append($0) }, onReload: { _ in })
+        try write(first, to: url)
+        handle(loader.reload())
+        try write(second, to: url)
+        handle(loader.reload())
+        let works = queued.all
+        #expect(works.count == 2)
+        for work in works.reversed() { await work() }  // 新的先执行,旧回调排的那件后执行
+        #expect(await hub.routes == second)
+    }
+}
+
+private final class WorkSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [@Sendable () async -> Void] = []
+    func append(_ work: @escaping @Sendable () async -> Void) { lock.withLock { items.append(work) } }
+    var all: [@Sendable () async -> Void] { lock.withLock { items } }
 }
 
 private final class LoadSink: @unchecked Sendable {

@@ -20,21 +20,31 @@ final class EventProblemNotice: @unchecked Sendable {
     }
 
     func report(_ problem: EventCoreProblem) {
-        AgentFlow.dbg("EventCore \(problem.area.rawValue) \(problem)")
+        DebugLog.write("EventCore \(problem.area.rawValue) \(problem)")
         guard Self.shouldShow(problem) else { return }
         notify(problem)
     }
 
     /// 不论哪一块的问题都弹(照样记日志、照样节流):给组装根自己汇总过的提示用,如启动时看板重放的跳过汇总
     func announce(_ problem: EventCoreProblem) {
-        AgentFlow.dbg("EventCore \(problem.area.rawValue) \(problem)")
+        DebugLog.write("EventCore \(problem.area.rawValue) \(problem)")
         notify(problem)
     }
 
-    /// 一次路由表加载 / 重载的全部问题:逐条记日志,要弹的错误合并成一条摘要
-    func reportLoad(_ problems: [EventCoreProblem]) {
-        problems.forEach { AgentFlow.dbg("EventCore \($0.area.rawValue) \($0)") }
-        let shown = problems.filter(Self.shouldShow)
+    /// 一次路由表加载 / 重载的全部问题:逐条记日志,要弹的错误合并成一条摘要。
+    /// 用户表没采用(`origin == .previous`)时摘要写明没采用、沿用的是哪份
+    func reportLoad(_ load: RouteTableLoad, tableName: String = "routes.json") {
+        load.problems.forEach { DebugLog.write("EventCore \($0.area.rawValue) \($0)") }
+        let shown = load.problems.filter(Self.shouldShow)
+        if load.origin == .previous {
+            let first = shown.first?.message ?? "见日志"
+            let summary = EventCoreProblem.error(
+                "\(tableName) 没采用(\(max(shown.count, 1)) 处错误,首条:\(first)),沿用上一份有效的表(启动时即默认表)",
+                area: .routeTable)
+            DebugLog.write("EventCore \(summary.area.rawValue) \(summary)")
+            notify(summary)
+            return
+        }
         guard let first = shown.first else { return }
         notify(shown.count == 1 ? first
                : .error("路由表有 \(shown.count) 处错误:\(first.message)(其余见日志)", area: first.area))

@@ -64,7 +64,8 @@ public struct LoopAborted: Error {
 public struct AgentLoop: Sendable {
     private let model: any LanguageModel
     private let tools: any ToolExecuting
-    private let sensors: any Sensing
+    /// 每步发请求前的屏幕观察;nil = 不观察(主 Agent 只派活、不看屏幕,ADR-0024 第 6 节),这一步不追加观察条目
+    private let sensors: (any Sensing)?
     private let system: String
     /// 循环步数上限(默认 30,2026-11-05 由 5 调大:每步只放一个动作,5 步不够真实任务;
     /// 收口以打断+门控为主,墙只作保险丝)
@@ -72,8 +73,9 @@ public struct AgentLoop: Sendable {
     /// 一轮最多执行几个调用(默认 1):GUI 动作每一步都应基于最新观察;
     /// 也堵住「同批里先切前台、门控读到的还是旧 app」的检查-执行错位(评审 H1)
     private let maxCallsPerTurn: Int
-    /// 会话级已知事实(状态块):每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部,不进历史;nil = 无状态块。
-    private let context: ContextState?
+    /// 请求尾部的现画状态(状态块):每轮现画一份经 runtimeContext 沉到请求尾部,不进历史;nil = 无状态块。
+    /// 屏幕类 agent 传 ContextState,主 Agent 传在途任务表(RuntimeContextProviding)
+    private let context: (any RuntimeContextProviding)?
     /// 本次运行的收件口(ADR-0024 4.4);nil = 不收运行中的新输入
     private let inbox: AgentInbox?
     /// 步边界上的压缩检查口(ADR-0024 4.8 第 3 条);默认不压缩
@@ -85,8 +87,8 @@ public struct AgentLoop: Sendable {
     private let runFirstSeq: Int?
 
     public init(
-        model: any LanguageModel, tools: any ToolExecuting, sensors: any Sensing, system: String,
-        maxSteps: Int = 30, maxCallsPerTurn: Int = 1, context: ContextState? = nil,
+        model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
+        maxSteps: Int = 30, maxCallsPerTurn: Int = 1, context: (any RuntimeContextProviding)? = nil,
         inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(), modelName: String? = nil,
         runFirstSeq: Int? = nil
     ) {
@@ -116,6 +118,10 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
+        /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
+        var usedCallIDs = Set(conversation.items.flatMap { item -> [String] in
+            if case .assistant(let message) = item { message.calls.map(\.id) } else { [] }
+        })
         func record(_ item: ConversationItem, stamp: RequestStamp? = nil) async {
             log.appendUnchecked(.item(item, .append), requestStamp: stamp)
             await onEvent(.appended(log.entries[log.entries.count - 1]))
@@ -189,14 +195,14 @@ public struct AgentLoop: Sendable {
             // 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容绝不进 system
             let ctx = await context?.render() ?? ""
             let envelope = RequestEnvelope(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx,
-                                           runFirstSeq: runFirstSeq)
+                                           runFirstSeq: runFirstSeq, observes: sensors != nil)
             _ = await compact(.stepBoundary, envelope)
             try checkCancellation()
             await readSteer()
             await onEvent(.thinking(step: step))
-            await record(.observation(await sensors.observe()))
+            if let sensors { await record(.observation(await sensors.observe())) }
 
-            let reply: AssistantMessage
+            var reply: AssistantMessage
             var stamp: RequestStamp?
             do {
                 /// 拼请求并记下请求戳:条目连同序号取自同一份模型投影,复原时逐字相同
@@ -222,6 +228,7 @@ public struct AgentLoop: Sendable {
             } catch {
                 throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
             }
+            reply = Self.uniquingCallIDs(reply, used: &usedCallIDs)
             await record(.assistant(reply), stamp: stamp)
             lastText = reply.text
             guard !reply.calls.isEmpty else {
@@ -289,5 +296,23 @@ public struct AgentLoop: Sendable {
         // 消费方任务被取消时流会静默结束(next() 返回 nil)——那是取消,不是模型的错
         try Task.checkCancellation()
         throw ModelStreamIncomplete()
+    }
+
+    /// 这一步的调用 id 与账上已有的(或同一步里前面的)重复:改写成「原 id_序号」,保证一次运行里各不相同
+    static func uniquingCallIDs(_ reply: AssistantMessage, used: inout Set<String>) -> AssistantMessage {
+        var changed = false
+        let calls = reply.calls.map { call -> ToolCall in
+            guard used.contains(call.id) else {
+                used.insert(call.id)
+                return call
+            }
+            var n = 2
+            while used.contains("\(call.id)_\(n)") { n += 1 }
+            let id = "\(call.id)_\(n)"
+            used.insert(id)
+            changed = true
+            return ToolCall(id: id, name: call.name, arguments: call.arguments)
+        }
+        return changed ? AssistantMessage(text: reply.text, calls: calls) : reply
     }
 }

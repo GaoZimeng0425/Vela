@@ -245,7 +245,7 @@ struct AgentLoopTests {
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("c", "run_script")])])
         let agent = AgentLoop(model: model, tools: CancellingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
         let start = self.start
-        // 工单 13:打断以 LoopAborted 交付,工具结果已入账(真实结果保留),AgentFlow 拿得到完整日志
+        // 工单 13:打断以 LoopAborted 交付,工具结果已入账(真实结果保留),运行器拿得到完整日志
         do {
             _ = try await agent.run(start)
             Issue.record("expected LoopAborted")
@@ -320,5 +320,18 @@ struct AgentLoopTests {
         } catch let aborted as LoopAborted {
             #expect(start.items + Self.appended(log.all) == aborted.conversation.items)
         }
+    }
+
+    @Test("同次运行里调用 id 重复(账上已有、或同一步里两个):改写成「原 id_序号」,各不相同")
+    func duplicateCallIDsRewritten() {
+        var used: Set<String> = ["call_click"]
+        let reply = AssistantMessage(text: "", calls: [ToolCall(id: "call_click", name: "click", args: [:]),
+                                                      ToolCall(id: "call_click", name: "click", args: [:]),
+                                                      ToolCall(id: "fresh", name: "press_key", args: [:])])
+        let unique = AgentLoop.uniquingCallIDs(reply, used: &used)
+        #expect(unique.calls.map(\.id) == ["call_click_2", "call_click_3", "fresh"])
+        #expect(unique.calls.map(\.name) == ["click", "click", "press_key"])
+        let untouched = AssistantMessage(text: "x", calls: [ToolCall(id: "other", name: "click", args: [:])])
+        #expect(AgentLoop.uniquingCallIDs(untouched, used: &used) == untouched)
     }
 }

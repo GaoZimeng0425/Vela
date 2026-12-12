@@ -12,6 +12,9 @@ public struct MainLedgerSegments: Sendable {
     let segments: [SessionJournal.ParsedSession]
     /// 没读的更早那一段(最旧那段的 continuation;nil = 已读到链头)
     let olderHead: String?
+    /// 比最新一段还新、账上什么都没有的主 Agent 记录里的旁注:那次运行收下了输入(开场旁注已落盘),
+    /// 还没来得及写开场条目就退出了——这些输入也算没读
+    var orphanNotes: [JournalEntry.InboxNote] = []
 }
 
 extension SessionJournal {
@@ -19,7 +22,7 @@ extension SessionJournal {
     /// (`retentionFloor`:最近一次压缩成功时记下的视图下界,并上它之后的回复引用到的最小序号;单次计算,与清理保留的段一致);
     /// 那段若是同一次运行里压缩换出来的,再往前读到这次运行的第一段。没有压缩成功过(或记录里没有下界)就读到链头。
     public func loadMainLedger(maxFiles: Int = 100_000, neededOnly: Bool = true) -> MainLedgerSegments? {
-        guard let (lines, newest) = newestAgentSegment() else { return nil }
+        guard let (lines, newest, orphanNotes) = newestAgentSegment() else { return nil }
         var chain = [newest]  // 从新到旧
         var visited = Set<String>()
         while true {
@@ -28,18 +31,21 @@ extension SessionJournal {
             if neededOnly, !oldest.continuesSameRun, let floor = Self.neededFloor(newestFirst: chain),
                let first = oldest.ledger.first?.seq, first <= floor {
                 return MainLedgerSegments(newestLines: lines, segments: chain.reversed(),
-                                          olderHead: oldest.restartsLedger ? nil : oldest.continues)
+                                          olderHead: oldest.restartsLedger ? nil : oldest.continues, orphanNotes: orphanNotes)
             }
             guard !oldest.restartsLedger, let from = oldest.continues, chain.count < maxFiles, visited.insert(from).inserted,
                   let earlier = (try? Self.readLines(fileURL(for: from))).flatMap({ Self.parse($0, id: from) }) else {
-                return MainLedgerSegments(newestLines: lines, segments: chain.reversed(), olderHead: nil)
+                return MainLedgerSegments(newestLines: lines, segments: chain.reversed(), olderHead: nil,
+                                          orphanNotes: orphanNotes)
             }
             chain.append(earlier)
         }
     }
 
-    /// 最新一段有账的 Agent 记录(或「重新开始」写的新账第一段)与它的全部行。
-    func newestAgentSegment() -> (lines: [JournalLine], parsed: ParsedSession)? {
+    /// 最新一段有账的 Agent 记录(或「重新开始」写的新账第一段)与它的全部行;
+    /// 连同比它新、没有账却有旁注的 Agent 记录里的旁注(从旧到新)。
+    func newestAgentSegment() -> (lines: [JournalLine], parsed: ParsedSession, orphanNotes: [JournalEntry.InboxNote])? {
+        var orphans: [JournalEntry.InboxNote] = []
         let ids = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
             .map { String($0.dropLast(".jsonl".count)) }
@@ -50,17 +56,21 @@ extension SessionJournal {
             let second = ids[index].prefix(15)
             let group = ids[index...].prefix { $0.prefix(15) == second }
             index += group.count
-            let candidates = group.compactMap { id -> (lines: [JournalLine], parsed: ParsedSession)? in
+            let parsedGroup = group.compactMap { id -> (lines: [JournalLine], parsed: ParsedSession)? in
                 guard let lines = try? Self.readLines(fileURL(for: id)), let parsed = Self.parse(lines, id: id),
-                      parsed.kind == .agent, parsed.hasLedger || parsed.restartsLedger else { return nil }
+                      parsed.kind == .agent else { return nil }
                 return (lines, parsed)
             }
+            // 没有账、有旁注:收下输入后还没写开场条目就退出的那次运行
+            orphans = parsedGroup.filter { !$0.parsed.hasLedger && !$0.parsed.restartsLedger }
+                .sorted { $0.parsed.id < $1.parsed.id }.flatMap(\.parsed.unread) + orphans
+            let candidates = parsedGroup.filter { $0.parsed.hasLedger || $0.parsed.restartsLedger }
             // 被同组别的文件接上(continuation)或归档(重新开始)的那个更旧,先排除;剩下的取账序号最大的
             let superseded = Set(candidates.flatMap { [$0.parsed.continues, $0.parsed.archived].compactMap { $0 } })
             if let newest = candidates.filter({ !superseded.contains($0.parsed.id) }).max(by: {
                 ($0.parsed.ledger.last?.seq ?? 0, $0.parsed.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.parsed.id)
             }) {
-                return newest
+                return (newest.lines, newest.parsed, orphans)
             }
         }
         return nil

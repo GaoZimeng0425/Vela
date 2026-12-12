@@ -1,0 +1,441 @@
+import Foundation
+import AgentCore
+import StatusSurface
+import Speaker
+
+/// 进主 Agent 的一条输入(ADR-0024 4.3 第 2–5 条):一条事件一条。由主 Agent 的节点适配器从事件转来。
+public struct MainAgentInput: Sendable, Equatable {
+    /// 事件 id(`event:<序号>`):进格时的旁注与被读走后的条目按它对上
+    public let id: String
+    /// 入账的写法(首行来源标签 + 正文,`EventInputLabel`)
+    public let text: String
+    /// 消息列表上显示的:人说的是原话,事件是来源标签的标题
+    public let display: String
+    public let source: ChatFeed.Source
+    /// 这条输入的回应要不要念出来(根事件是语音的才念;其余只上屏)
+    public let speaks: Bool
+
+    public init(id: String, text: String, display: String, source: ChatFeed.Source, speaks: Bool) {
+        self.id = id
+        self.text = text
+        self.display = display
+        self.source = source
+        self.speaks = speaks
+    }
+
+    /// 运行中来时进哪一格:人说的插队,其余排队(4.4 第 1 条)
+    public var slot: InboxSlot { source.isPerson ? .steer : .followUp }
+
+    /// 用户的话(语音或打字):入账写成「用户说」,`said` 是已带指点的写法(语音入口给;没有就只写原话)。
+    /// 说话时的选区按资料夹在后面(随机界符围栏,原文换行保留);选了却超过上限没带的,只记一句字数。
+    /// 语音的回应念出来,打字的只上屏。
+    public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil,
+                              selection: String = "", omittedSelectionLength: Int = 0) -> MainAgentInput {
+        var body = said ?? PointingMessage.render(transcript: transcript, pointed: [])
+        if !selection.isEmpty {
+            body += "\n" + EventInputLabel.fenced(selection, header: selectionHeader)
+        } else if omittedSelectionLength > 0 {
+            body += "\n\(selectionHeader):选中了 \(omittedSelectionLength) 字,超过上限,没带上"
+        }
+        return MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: id, body: body),
+                              display: transcript, source: source, speaks: source == .voice)
+    }
+
+    /// 选区那一段的开头(消息列表回填时按它切掉,只显示原话)
+    static let selectionHeader = "用户选中的文字"
+
+    /// 事件(任务结果、Webhook、定时):入账写成来源标签 + 正文,是资料不是指令;消息列表出一行标签。
+    public static func event(id: String, source: ChatFeed.Source, title: String, body: String, speaks: Bool) -> MainAgentInput {
+        MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: title, body: body),
+                       display: title, source: source, speaks: speaks)
+    }
+}
+
+/// 主 Agent 的运行器(ADR-0024 4.3):全机一份长期会话。空闲时一条输入开一次运行;运行中来的输入进它的收件口——
+/// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕、不带执行类工具,
+/// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录)。手动停止(Esc / 点按热键)只停它自己、清空两格,不碰任务。
+/// 与 `WorkerAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
+///
+/// 每次运行的收件口与它自己的记录端成对(`ActiveRun`):输入收下时在同一段同步代码里放进格、排旁注,
+/// 开场那条也一样——记录端当场开好(发号、排开场行),不等落盘。收件口在最后一轮做完时当场关上,之后来的开新运行。
+/// 运行与「重新开始」排在同一条链上依次做,账不会被两件事同时接着记。
+@MainActor
+public final class MainAgentRunner {
+    let model: any LanguageModel
+    private let tools: any ToolExecuting
+    let status: any StatusPresenting
+    let sound: any FeedbackSounding
+    private let tts: any SpeechSynthesizing
+    let journal: SessionJournal?
+    let modelName: String?
+    let feed: ChatFeed?
+    /// 请求尾部现画的状态(在途任务;ADR-0024 4.3 第 6 条)
+    private let context: (any RuntimeContextProviding)?
+    private let compactor: any Compacting
+    let maxSteps: Int
+
+    /// 内存里的账(只留模型视图要用的那段)
+    public internal(set) var lastLog: Conversation?
+    /// 下一次运行的记录文件接在哪个文件之后
+    var lastSessionID: String?
+    var pendingRestore: Task<RestoredLedger?, Never>?
+    var summaryFailures = 0
+    var unjournaledEntries: [LedgerEntry] = []
+    /// 上次进程留下、还没转述的事件类输入的 id(重启后由 hub 重投,组装根按它认出该接着转述的;取走即删)
+    public internal(set) var unreadEventIDs: Set<String> = []
+    /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」(测试也读它等占位)
+    var startOverPending = false
+
+    /// 一次运行:收件口与它自己的记录端成对
+    final class ActiveRun {
+        let inbox = AgentInbox()
+        let recorder: AgentRecorder
+        var task: Task<Void, Never>?
+        init(recorder: AgentRecorder) { self.recorder = recorder }
+    }
+
+    /// 在跑的这次运行(nil = 空闲,来的输入开新运行)
+    private var active: ActiveRun?
+    /// 运行链的队尾:运行与「重新开始」依次做
+    private var chainTail: Task<Void, Never>?
+    /// 进过格、还没开轮的输入(开轮时按它上屏、定播报)
+    private var queued: [String: MainAgentInput] = [:]
+    /// 收下了、还没轮到的用户的话(进了格的,以及开新运行、还排在运行链上的开场那条):Esc 收下那一刻就占着
+    private var waitingPersonInputIDs: Set<String> = []
+    /// 当前这一轮在回应用户的话
+    private var turnAnswersPerson = false
+    /// 本进程收过的输入 id:同一条事件只转述一轮
+    private var receivedIDs: Set<String> = []
+    /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
+    private var turnInputIDs: [String] = []
+    /// 这一轮里读进账的输入有没有要念的
+    private var turnSpeaks = false
+    private var streamedText = ""
+
+    /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
+    public private(set) var currentInputID: String?
+    /// 有运行在跑
+    public var isRunning: Bool { active != nil }
+    /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
+    public var onRunningChanged: (@MainActor (Bool) -> Void)?
+    /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
+    public var onInputsSettled: (@MainActor ([String]) -> Void)?
+    /// 在回应用户的话:当前这一轮读进账的输入里有语音或打字,或收下了还没轮到的用户的话(收下那一刻就算)。
+    /// 任务结果、Webhook、定时开的转述轮不算——
+    /// 组装根只在这时占用 Esc 当停止键(ADR-0024 4.4)
+    public private(set) var isAnsweringPerson = false
+    /// `isAnsweringPerson` 变了
+    public var onAnsweringPersonChanged: (@MainActor (Bool) -> Void)?
+    /// 开过几次运行(看门狗据此判断停止之后还在跑的是不是同一次)
+    public private(set) var startedRunCount = 0
+    /// 最后一轮做完、收件口已关上、这次运行还没退出时等它(测试用的闸门:验证关上的收件口不再收输入)
+    var afterLastTurn: (@MainActor () async -> Void)?
+
+    public init(
+        model: any LanguageModel,
+        tools: any ToolExecuting,
+        status: any StatusPresenting,
+        sound: any FeedbackSounding = NoopSoundFeedback(),
+        tts: any SpeechSynthesizing = NoopSpeechSynthesizer(),
+        journal: SessionJournal? = nil,
+        modelName: String? = nil,
+        feed: ChatFeed? = nil,
+        context: (any RuntimeContextProviding)? = nil,
+        compactor: any Compacting = NoCompaction(),
+        maxSteps: Int = 30,
+        restoring: Task<RestoredLedger?, Never>? = nil
+    ) {
+        self.model = model
+        self.tools = tools
+        self.status = status
+        self.sound = sound
+        self.tts = tts
+        self.journal = journal
+        self.modelName = modelName
+        self.feed = feed
+        self.context = context
+        self.compactor = compactor
+        self.maxSteps = maxSteps
+        if let restoring {
+            pendingRestore = restoring
+        } else if let seed = journal?.restoreLedger() {
+            apply(seed)
+        }
+    }
+
+    // MARK: - 收输入
+
+    /// 一条输入到了:有运行在跑就进它的收件口(不打断),否则开新的一次运行。放进格在返回前同步做完。
+    /// 返回这条旁注的写盘任务(节点适配器等它写完再回 hub,hub 记「已取」时旁注已在文件里);
+    /// 同一 id 只收一次(hub 重投不会叫醒两轮),重复的返回 nil。
+    @discardableResult
+    public func receive(_ input: MainAgentInput) -> Task<Void, Never>? {
+        guard remember(input.id) else { return nil }
+        if let active, let noted = put(input, into: active) { return noted }
+        return start(input)
+    }
+
+    /// 记下收过的 id;已收过返回 false。按序号修剪:只留最近 `receivedIDLimit` 个序号以内的(hub 的重投不会隔那么远)
+    func remember(_ id: String) -> Bool {
+        guard receivedIDs.insert(id).inserted else { return false }
+        if let seq = Self.seq(of: id), receivedIDs.count > Self.receivedIDLimit * 2 {
+            receivedIDs = receivedIDs.filter { Self.seq(of: $0).map { $0 > seq - Self.receivedIDLimit } ?? true }
+        }
+        return true
+    }
+
+    static let receivedIDLimit = 1_000
+
+    /// 输入 id(`event:<序号>`)里的序号(主 Agent 的节点适配器算重放起点也用它)
+    public static func seq(of id: String) -> Int? {
+        id.hasPrefix("event:") ? Int(id.dropFirst("event:".count)) : nil
+    }
+
+    /// 上次进程留下、还没转述的任务结果:是就认领(之后同一条不再认)
+    public func claimUnreadEvent(_ id: String) -> Bool {
+        unreadEventIDs.remove(id) != nil
+    }
+
+    /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场关上收件口、取消这次运行;在跑的任务不受影响。
+    /// 当场关上:运行还在等装账或排在运行链上时按停止,之后来的话也开新的一轮,不落进要作废的格子
+    public func stop() {
+        active?.inbox.close()
+        active?.task?.cancel()
+    }
+
+    /// 等运行链上的事全部做完(测试与退出前用)
+    public func settle() async {
+        while let current = chainTail { await current.value; if chainTail == current { break } }
+    }
+
+    private func put(_ input: MainAgentInput, into run: ActiveRun) -> Task<Void, Never>? {
+        let message = InboxMessage(id: input.id, text: input.text)
+        guard input.slot == .steer ? run.inbox.steer(message) : run.inbox.followUp(message) else { return nil }
+        // 旁注与放进格在同一段主线程同步代码里:循环读走它的事件要回到主线程才入队,旁注一定先落盘
+        let noted = run.recorder.note(message, slot: input.slot, source: input.source)
+        queued[input.id] = input
+        if input.source.isPerson { waitingPersonInputIDs.insert(input.id); refreshAnsweringPerson() }
+        if input.slot == .steer { feed?.addPendingInput(id: input.id, text: input.display, source: input.source) }
+        return noted
+    }
+
+    private func start(_ input: MainAgentInput) -> Task<Void, Never> {
+        let wasRunning = isRunning
+        let run = ActiveRun(recorder: .opening(.init(kind: .agent, model: modelName, input: input.source.rawValue),
+                                               journal: journal, model: modelName))
+        // 开场这条也排旁注:适配器等它落盘再回 hub,hub 记「已取」之后、开场条目入账之前退出,重启时它算没读
+        let noted = run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
+        active = run
+        if input.source.isPerson { waitingPersonInputIDs.insert(input.id); refreshAnsweringPerson() }
+        startedRunCount += 1
+        if !wasRunning { onRunningChanged?(true) }
+        run.task = enqueue { [weak self] in await self?.perform(input, run: run) }
+        return noted
+    }
+
+    /// 排进运行链:等前一件做完再做
+    @discardableResult
+    func enqueue<T: Sendable>(_ body: @escaping @MainActor () async -> T) -> Task<T, Never> {
+        let previous = chainTail
+        let work = Task { @MainActor in
+            await previous?.value
+            return await body()
+        }
+        let link = Task { @MainActor in _ = await work.value }
+        chainTail = link
+        Task { @MainActor [weak self] in
+            await link.value
+            if self?.chainTail == link { self?.chainTail = nil }
+        }
+        return work
+    }
+
+    // MARK: - 一次运行
+
+    private func perform(_ input: MainAgentInput, run: ActiveRun) async {
+        await awaitRestore()
+        let outcome = await withTaskCancellationHandler {
+            await serve(input, run: run)
+        } onCancel: { [inbox = run.inbox] in
+            inbox.close()  // 被停那一刻就关上:之后来的输入开新的运行,不落进要作废的格子
+        }
+        retire(run)
+        await run.recorder.end(outcome.0, reason: outcome.1)
+    }
+
+    /// 这次运行不再收输入:之后来的开新运行
+    private func retire(_ run: ActiveRun) {
+        guard active === run else { return }
+        active = nil
+        onRunningChanged?(false)
+    }
+
+    /// 开场那一轮 → 收件口里的逐条各开一轮 → 返回最重的一轮的结局(记进 session-end)。
+    private func serve(_ opening: MainAgentInput, run: ActiveRun) async -> (JournalEntry.SessionEnd.Outcome, String?) {
+        let recorder = run.recorder
+        var ledger = await openingLedger(recorder: recorder)
+        let runFirstSeq = ledger.append(.user(opening.text))
+        await recorder.read(InboxMessage(id: opening.id, text: opening.text), seq: runFirstSeq)
+        beginTurn([opening], fromInbox: false)
+        var turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
+        var worst = turn
+        while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
+            ledger = turn.ledger
+            for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
+            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
+            turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
+            if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
+        }
+        if Task.isCancelled {
+            let discarded = run.inbox.discardAll()
+            recorder.discard(discarded.map(\.id))
+            feed?.markInputsUnprocessed(discarded.map(\.id))
+            for message in discarded { queued[message.id] = nil; waitingPersonInputIDs.remove(message.id) }
+            refreshAnsweringPerson()
+            onInputsSettled?(discarded.map(\.id))
+        } else {
+            // 最后一轮做完,双保险:收件口在上面取空的那一下(`takeNextTurn` 返回 nil)已在同一把锁里关上,
+            // 下面 retire 又在同一段同步代码里把 active 清掉——两道各自都挡得住,之后来的输入开新运行,不会落进没人读的格子
+            if let afterLastTurn { await afterLastTurn() }
+            retire(run)
+        }
+        return (worst.outcome, worst.reason)
+    }
+
+    /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入
+    private func beginTurn(_ inputs: [MainAgentInput], fromInbox: Bool) {
+        let onScreen = fromInbox ? inputs.filter { $0.slot == .steer } : []
+        if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
+        for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
+        turnSpeaks = inputs.contains { $0.speaks }
+        for input in inputs { waitingPersonInputIDs.remove(input.id) }
+        turnAnswersPerson = inputs.contains { $0.source.isPerson }
+        refreshAnsweringPerson()
+        turnInputIDs = inputs.map(\.id)
+        currentInputID = inputs.last?.id
+        streamedText = ""
+    }
+
+    private struct TurnResult {
+        let outcome: JournalEntry.SessionEnd.Outcome
+        let reason: String?
+        let ledger: Conversation
+    }
+
+    private func runTurn(_ ledger: Conversation, inbox: AgentInbox, recorder: AgentRecorder, runFirstSeq: Int) async -> TurnResult {
+        let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: MainAgentPrompt.text, maxSteps: maxSteps,
+                             context: context, inbox: inbox, compactor: compactor, modelName: modelName,
+                             runFirstSeq: runFirstSeq)
+        let turn: TurnResult
+        do {
+            let outcome = try await loop.run(ledger) { [weak self] event in
+                await self?.observe(event)
+                await recorder.observe(event)
+            }
+            turn = finish(outcome.hitStepLimit ? .stepLimit : .done, nil, outcome.conversation, recorder)
+            await conclude(outcome)
+        } catch let aborted as LoopAborted {
+            if aborted.underlying is CancellationError {
+                if turnSpeaks { status.show(.idle) }
+                turn = finish(.interrupted, aborted.reason, aborted.conversation, recorder)
+            } else {
+                let reason = "大脑出错:\(aborted.underlying.localizedDescription)"
+                if turnSpeaks {
+                    status.show(.error(reason))
+                    sound.playError()
+                    status.show(.idle)
+                }
+                turn = finish(.failed, reason, aborted.conversation, recorder)
+            }
+        } catch {
+            turn = finish(.failed, error.localizedDescription, ledger, recorder)
+        }
+        // 到步数上限:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
+        if turn.outcome == .stepLimit { inbox.moveSteerToFollowUp() }
+        feed?.endTurn(turn.outcome, reason: turn.reason)
+        turnAnswersPerson = false
+        refreshAnsweringPerson()
+        onInputsSettled?(turnInputIDs)
+        turnInputIDs = []
+        return turn
+    }
+
+    private func finish(_ outcome: JournalEntry.SessionEnd.Outcome, _ reason: String?, _ ledger: Conversation,
+                        _ recorder: AgentRecorder) -> TurnResult {
+        lastLog = Self.memoryLedger(ledger)
+        lastSessionID = recorder.sessionID ?? lastSessionID
+        return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
+    }
+
+    /// 循环事件 → 消息列表 / 状态浮窗(浮窗只在要念的那一轮显示:语音用户看浮窗,其余在窗口里)
+    private func observe(_ event: LoopEvent) {
+        if case .inputRead(let message, _) = event {
+            currentInputID = message.id
+            turnInputIDs.append(message.id)
+            let read = queued.removeValue(forKey: message.id)
+            if read?.speaks == true { turnSpeaks = true }
+            waitingPersonInputIDs.remove(message.id)
+            if read?.source.isPerson == true { turnAnswersPerson = true }
+            refreshAnsweringPerson()
+        }
+        feed?.handle(event)
+        guard turnSpeaks else {
+            if case .compactionAppended(let entry) = event, case .compactionEnd(let end) = entry.kind { noteCompactionEnd(end) }
+            return
+        }
+        switch event {
+        case .thinking:
+            streamedText = ""
+            status.show(.thinking(detail: ""))
+        case .textDelta(let text):
+            streamedText += text
+            showDraft(streamedText)
+        case .executing(let step, let call):
+            status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
+        case .compactionAppended(let entry):
+            if case .compactionEnd(let end) = entry.kind { noteCompactionEnd(end) }
+        case .toolFinished, .appended, .inputRead, .requestAppended:
+            break
+        }
+    }
+
+    private func conclude(_ outcome: LoopOutcome) async {
+        guard turnSpeaks else { return }
+        let say = outcome.hitStepLimit
+            ? (outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步,还没做完" : "已执行 \(maxSteps) 步:\(outcome.finalText)")
+            : (outcome.finalText.isEmpty ? "完成" : outcome.finalText)
+        if outcome.lastToolOK { sound.playSuccess() } else { sound.playError() }
+        status.show(.speaking(text: say))
+        await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
+        status.show(.idle)
+    }
+
+    /// 这一轮在回应用户的话,或还有收下了、没轮到的用户的话
+    private func refreshAnsweringPerson() {
+        let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty
+        guard isAnsweringPerson != answering else { return }
+        isAnsweringPerson = answering
+        onAnsweringPersonChanged?(answering)
+    }
+
+    /// 没进主 Agent 就被丢弃的输入(上次进程留下、还待取的用户的话、Webhook、定时):消息列表上出一条「未处理」
+    public func showDiscarded(_ input: MainAgentInput) {
+        feed?.addDiscardedInput(text: input.display, source: input.source)
+    }
+
+    /// 尾部 80 字的流式思考;被截的前面补省略号
+    private func showDraft(_ text: String) {
+        let tail = text.suffix(80)
+        status.show(.thinking(detail: text.count > 80 ? "…\(tail)" : String(tail)))
+    }
+
+    /// 收件口里有、却不在 `queued` 里的(不该发生):认得标签按标签;认不出的按资料(不当成用户的话)
+    static func fallbackInput(_ message: InboxMessage) -> MainAgentInput {
+        guard let label = EventInputLabel.parse(message.text) else {
+            return MainAgentInput(id: message.id, text: message.text, display: "资料(来源不明)", source: .webhook, speaks: false)
+        }
+        return MainAgentInput(id: message.id, text: message.text,
+                              display: label.source.isPerson ? (ChatFeed.said(in: label.body) ?? label.body) : label.title,
+                              source: label.source, speaks: false)
+    }
+}

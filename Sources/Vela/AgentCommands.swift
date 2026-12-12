@@ -1,0 +1,63 @@
+import Foundation
+import Session
+import StatusSurface
+
+/// 停止与 Esc(ADR-0024 4.4):Esc / 点按热键停止、Esc 什么时候占着,以及菜单「重新开始对话」(在跑时要先停)。
+/// 对话窗口发文字在入口那边(`InputEntries.sendTyped`,切焦点与发送排在同一条队尾上)。
+/// 只碰会话协调器(收音)与主 Agent;在跑的任务不受影响(停任务在任务卡上)。
+@MainActor
+final class AgentCommands {
+    private let coordinator: SessionCoordinator
+    private let main: MainAgentRunner
+    private let status: any StatusPresenting
+    /// 占用 / 释放 Esc(组装根接 `SessionEscape.setActive`)
+    private let setEscape: @MainActor (Bool) -> Void
+    /// 停止之后等多久还没收尾就先放掉 Esc
+    private let stuckTimeout: Duration
+
+    init(coordinator: SessionCoordinator, main: MainAgentRunner, status: any StatusPresenting,
+         setEscape: @escaping @MainActor (Bool) -> Void, stuckTimeout: Duration = .seconds(2)) {
+        self.coordinator = coordinator
+        self.main = main
+        self.status = status
+        self.setEscape = setEscape
+        self.stuckTimeout = stuckTimeout
+    }
+
+    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话。
+    /// 任务结果、Webhook、定时开的转述轮不占——用户没在等它,Esc 留给前台应用
+    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson }
+
+    /// 忙闲一变就重算一次 Esc 占不占
+    func refreshEscape() {
+        setEscape(claimsEscape)
+    }
+
+    /// Esc / 点按热键:收音中的会话作废,主 Agent 停当前这一轮、清空两格;不碰任务。
+    /// 兜底:过了 `stuckTimeout` 同一场收音还没收尾,或主 Agent 停了之后同一次运行还在跑(某步不响应取消),
+    /// 先释放 Esc,不让它在全系统失灵
+    func interruptAll() {
+        let sessionsAtInterrupt = coordinator.sessionCount
+        let runsAtInterrupt = main.startedRunCount
+        coordinator.interrupt()
+        main.stop()
+        Task { @MainActor [weak self, stuckTimeout] in
+            try? await Task.sleep(for: stuckTimeout)
+            guard let self else { return }
+            let mainStuck = main.isRunning && main.startedRunCount == runsAtInterrupt
+            if coordinator.isStuck(since: sessionsAtInterrupt) || mainStuck { setEscape(false) }
+        }
+    }
+
+    /// 菜单「重新开始对话」(4.3 第 7 条):主 Agent 的账归档、另起一本;在跑时不做,提示先停止
+    func startOver() async {
+        switch await main.startOver() {
+        case .done:
+            break  // 消息列表里已有「已重新开始」的提示,浮窗不再闪一下
+        case .busy:
+            status.show(.error("正在进行中:先按 Esc 停下来,再重新开始"))
+        case .notSaved:
+            status.show(.error("没能写入会话记录,没有重新开始"))
+        }
+    }
+}

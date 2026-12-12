@@ -334,9 +334,22 @@ struct OpenAICompatibleClientTests {
         defer { try? FileManager.default.removeItem(at: zshrc) }
         #expect(APIKeys.resolveZAI(environment: [:], zshrcPath: zshrc.path) == "sk-from-zshrc")
     }
+
+    @Test("接口没给调用 id:兜底 id 带随机串,同名的两个调用也不撞")
+    func fallbackCallIDsDiffer() async throws {
+        let events = try await Self.collect(Self.client { _ in
+            Self.ok(Self.sse([
+                Self.callDelta(index: 0, name: "click", arguments: "{}"),
+                Self.callDelta(index: 1, name: "click", arguments: "{}"),
+            ], finish: "tool_calls"))
+        })
+        guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
+        #expect(message.calls.count == 2)
+        #expect(message.calls.allSatisfy { $0.id.hasPrefix("call_click_") })
+        #expect(message.calls[0].id != message.calls[1].id)
+    }
 }
 
-/// @Sendable 闭包里可变的调用计数(Swift 6 不许闭包捕获 var)。
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0

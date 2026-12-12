@@ -178,6 +178,7 @@ enum TaskCardTransition {
         case .start:
             try require(current, in: .dispatched, event)
             current.startedAt = event.recordedAt
+            current.journalID = body.journalID ?? current.journalID
             return moved(current, .running, event)
         case .approvalPending:
             try require(current, in: .running, event)
@@ -192,7 +193,8 @@ enum TaskCardTransition {
             guard let tool = body.tool, !tool.isEmpty else {
                 throw TaskCardMismatch("任务 \(card.taskID) 的步骤没有工具名")
             }
-            current.steps.append(TaskStep(seq: event.seq, tool: tool, note: body.note ?? "", at: event.recordedAt))
+            current.steps.append(TaskStep(seq: event.seq, tool: tool, note: body.note ?? "", at: event.recordedAt,
+                                          callID: body.callID))
             current.handlings.append(handling(event, .stepped))
             return current
         }
