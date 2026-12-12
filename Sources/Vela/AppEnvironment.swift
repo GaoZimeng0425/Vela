@@ -51,6 +51,10 @@ final class AppEnvironment: ObservableObject {
     let routeLoader: RouteTableLoader
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskBoard
+    /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
+    let taskBoardStartup: Task<TaskBoardStartup.Outcome, Never>
+    /// 上次启动已提示过的「看板跳过的事件」序号(UserDefaults 键):历史坏事件不每次启动都弹
+    nonisolated private static let notifiedRejectionKey = "taskBoard.notifiedRejectionSeq"
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
@@ -223,8 +227,15 @@ final class AppEnvironment: ObservableObject {
         // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
         let taskBoard = TaskBoard()
         self.taskBoard = taskBoard
-        Task.detached { [eventHub] in
-            await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)
+        self.taskBoardStartup = Task.detached { [eventHub] in
+            let outcome = await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)
+            let defaults = UserDefaults.standard
+            let summary = TaskBoardStartup.rejectionSummary(
+                outcome.rejections, notifiedThrough: defaults.integer(forKey: AppEnvironment.notifiedRejectionKey),
+                replayedThrough: outcome.replayedThrough)
+            if let problem = summary.problem { notice.announce(problem) }
+            defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
+            return outcome
         }
         routeLoader.startWatching { [weak routeLoader] load in
             notice.reportLoad(load.problems)

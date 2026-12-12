@@ -104,8 +104,9 @@ struct TaskBoardNodeTests {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskBoard()
         let reissued = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
-        #expect(reissued == ["half"])
-        #expect(await eventually { board.card(taskID: "half")?.column == .failed })
+        #expect(reissued.reissued == ["half"])
+        // run 等到重放完成才返回:不用轮询,卡已经重建好
+        #expect(board.card(taskID: "half")?.column == .failed)
         let half = try #require(board.card(taskID: "half"))
         #expect(half.failureReason == .processRestart)
         #expect(half.steps.map(\.tool) == ["click"])
@@ -117,7 +118,7 @@ struct TaskBoardNodeTests {
         // 再启动一次:已有失败结果,不再补发
         let again = await TaskBoardStartup.run(hub: EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table),
                                                board: TaskBoard(), onProblem: { _ in })
-        #expect(again.isEmpty)
+        #expect(again.reissued.isEmpty)
     }
 
     @Test("导出一段事件成文件喂给新看板,卡上的状态与当时逐项相同")
@@ -141,6 +142,103 @@ struct TaskBoardNodeTests {
         let rejections = replayed.replay(exported.events.map(TaskBoardEvent.init))
         #expect(replayed.allCards == live.allCards)
         #expect(rejections == live.rejections)
+    }
+
+    /// 上一个进程:往文件日志库里写一段事件(看板不一定接着),然后放下
+    private func previousProcess(_ url: URL, connectBoard: Bool, _ body: (EventHub) async -> Void) async throws {
+        let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
+        if connectBoard { await TaskBoardStartup.run(hub: hub, board: TaskBoard(), onProblem: { _ in }) }
+        await body(hub)
+        await hub.disconnect(TaskBoardNode.nodeID)
+    }
+
+    @Test("只补发上次留下的:启动界线之后本次新写的派活不算没跑完")
+    func reissueOnlyBeforeStartupBoundary() async throws {
+        let url = tempURL("sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await previousProcess(url, connectBoard: false) { hub in
+            await hub.receive(event("old-d", "task.desktop", "old", ["instruction": .string("x")]), from: "main")
+        }
+        let store = try EventStore(url: url)
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let fresh = try #require(await hub.receive(event("new-d", "task.desktop", "new", ["instruction": .string("y")]), from: "main"))
+        #expect(fresh.seq > store.startupBoundary)
+        #expect(try UnfinishedTasks.find(in: store) == ["old"])
+        let board = TaskBoard()
+        let outcome = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
+        #expect(outcome.reissued == ["old"])
+        #expect(board.card(taskID: "old")?.column == .failed)
+        #expect(board.card(taskID: "new")?.column == .dispatched)
+    }
+
+    @Test("上次留下的待取投递:重放时只交一次,不重复建卡,交完记「已取」")
+    func pendingDeliveriesReplayedOnce() async throws {
+        let url = tempURL("sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await previousProcess(url, connectBoard: false) { hub in
+            await hub.receive(event("d", "task.desktop", "t1", ["instruction": .string("x")]), from: "main")
+            await hub.receive(event("c", "task.completed", "t1", ["conclusion": .string("好了")]), from: "desktop")
+        }
+        let store = try EventStore(url: url)
+        #expect(try store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).count == 2)
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let board = TaskBoard()
+        let outcome = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
+        #expect(outcome.reissued.isEmpty)
+        #expect(outcome.rejections.isEmpty)
+        #expect(board.allCards.count == 1)
+        #expect(board.card(taskID: "t1")?.handlings.count == 2)
+        #expect(await eventually { (try? store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).isEmpty) == true })
+        try? await Task.sleep(for: .milliseconds(50))  // 接着取那一轮也走完:仍然只有两笔经手
+        #expect(board.card(taskID: "t1")?.handlings.count == 2)
+        #expect(board.rejections.isEmpty)
+    }
+
+    @Test("重放途中有新事件写进来:新旧都只处理一次,不重复、不漏")
+    func newEventsDuringReplay() async throws {
+        let url = tempURL("sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let oldCount = 300
+        try await previousProcess(url, connectBoard: true) { hub in
+            for index in 0..<oldCount {
+                await hub.receive(event("o\(index)-d", "task.desktop", "o\(index)", ["instruction": .string("x")]), from: "main")
+                await hub.receive(event("o\(index)-c", "task.completed", "o\(index)"), from: "desktop")
+            }
+        }
+        let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
+        let board = TaskBoard()
+        async let startup = TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
+        let newCount = 50
+        for index in 0..<newCount {
+            await hub.receive(event("n\(index)-d", "task.desktop", "n\(index)", ["instruction": .string("y")]), from: "main")
+        }
+        let outcome = await startup
+        #expect(outcome.reissued.isEmpty)
+        #expect(await eventually { board.allCards.count == oldCount + newCount })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(board.rejections.isEmpty)
+        #expect(board.allCards.count == oldCount + newCount)
+        #expect(board.allCards.filter { $0.taskID.hasPrefix("o") }.allSatisfy { $0.column == .completed && $0.handlings.count == 2 })
+        #expect(board.allCards.filter { $0.taskID.hasPrefix("n") }.allSatisfy { $0.column == .dispatched && $0.handlings.count == 1 })
+    }
+
+    @Test("重放跳过的汇总:只弹上次提示过之后新出现的;日志库换过就从头算")
+    func rejectionSummaryOnlyFresh() {
+        let rejections = [3, 9, 12].map { TaskBoardRejection(seq: $0, reason: "x") }
+        let first = TaskBoardStartup.rejectionSummary(rejections, notifiedThrough: 0, replayedThrough: 20)
+        #expect(first.problem?.severity == .error)
+        #expect(first.problem?.message.contains("3 条") == true)
+        #expect(first.notifiedThrough == 12)
+        let again = TaskBoardStartup.rejectionSummary(rejections, notifiedThrough: 12, replayedThrough: 20)
+        #expect(again.problem == nil)
+        #expect(again.notifiedThrough == 12)
+        let later = TaskBoardStartup.rejectionSummary(rejections + [TaskBoardRejection(seq: 15, reason: "y")],
+                                                      notifiedThrough: 12, replayedThrough: 20)
+        #expect(later.problem?.message.contains("1 条") == true)
+        #expect(later.notifiedThrough == 15)
+        let reset = TaskBoardStartup.rejectionSummary([TaskBoardRejection(seq: 2, reason: "z")], notifiedThrough: 12, replayedThrough: 5)
+        #expect(reset.problem != nil)
+        #expect(reset.notifiedThrough == 2)
     }
 
     @Test("没跑完的任务号:有 task.<kind>、没有完成或失败;没送到不算结果")

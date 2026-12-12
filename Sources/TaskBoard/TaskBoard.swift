@@ -12,6 +12,8 @@ public struct TaskBoardRejection: Error, Sendable, Equatable, CustomStringConver
 /// 状态全由事件算出:平时来事件与启动时重放走的是同一个 apply,处理时不看时钟、不取随机数,
 /// 卡上的时刻一律取事件上 hub 盖的收到时刻;不另存第二份状态。
 /// 对外两个口:订阅状态变化(cardChanges)、按任务号查(card(taskID:))。
+/// 读(查卡、订阅)可以在任意线程并发;写(apply、replay)只能串行调用——事件的先后就是卡的走法,
+/// 并发喂进来先后不定,结果也就不定。节点适配器的取件循环天然串行。
 public final class TaskBoard: @unchecked Sendable {
     private let lock = NSLock()
     private var cardsByID: [String: TaskCard] = [:]
@@ -20,8 +22,13 @@ public final class TaskBoard: @unchecked Sendable {
     private var rejected: [TaskBoardRejection] = []
     private var subscribers: [Int: AsyncStream<TaskCard>.Continuation] = [:]
     private var nextSubscriberID = 0
+    /// 组装根作为事件来源时的 id:只有它交来的「进程重启」失败按补发处理(不改「谁在做」)
+    private let appSource: String
 
-    public init() {}
+    /// appSource:组装根在路由表里的来源 id(补发「进程重启」失败的那一方,ADR-0024 4.6 第 6 条)
+    public init(appSource: String = "app") {
+        self.appSource = appSource
+    }
 
     // MARK: - 对外两个口
 
@@ -41,6 +48,7 @@ public final class TaskBoard: @unchecked Sendable {
     }
 
     /// 订阅状态变化:每次某张卡变了,推一份它的新状态(重放时同样会推)。不缓冲上限,订阅方慢也不丢。
+    /// 要「现状 + 之后的变化」:先订阅、再读 allCards——两步之间的变化会在流里再推一遍,不会漏(重复推的以新为准)。
     public func cardChanges() -> AsyncStream<TaskCard> {
         let (stream, continuation) = AsyncStream<TaskCard>.makeStream(bufferingPolicy: .unbounded)
         let id = lock.withLock { () -> Int in
@@ -58,11 +66,12 @@ public final class TaskBoard: @unchecked Sendable {
     // MARK: - 处理事件
 
     /// 处理一条事件,返回它推动后的那张卡;套不上抛 TaskBoardRejection(同时记进 rejections),看板不变。
+    /// 只能串行调用(见类型说明)。
     @discardableResult
     public func apply(_ event: TaskBoardEvent) throws -> TaskCard {
         let outcome: Result<TaskCard, TaskBoardRejection> = lock.withLock {
             let existing = event.subject.flatMap { cardsByID[$0] }
-            let result = Result { try TaskCardTransition.next(existing, for: event) }
+            let result = Result { try TaskCardTransition.next(existing, for: event, appSource: appSource) }
                 .mapError { TaskBoardRejection(seq: event.seq, reason: "\($0)") }
             switch result {
             case .success(let card):
@@ -80,6 +89,7 @@ public final class TaskBoard: @unchecked Sendable {
     }
 
     /// 按序喂一段事件(重放、测试复现用);套不上的跳过,照常处理其余的。返回这一段里被跳过的。
+    /// 与 apply 同样只能串行调用。
     @discardableResult
     public func replay(_ events: [TaskBoardEvent]) -> [TaskBoardRejection] {
         events.compactMap { event in
@@ -103,7 +113,7 @@ struct TaskCardMismatch: Error, CustomStringConvertible {
 
 /// 一条事件把一张卡推成什么样(纯函数:同样的卡 + 同样的事件,结果永远相同)
 enum TaskCardTransition {
-    static func next(_ card: TaskCard?, for event: TaskBoardEvent) throws -> TaskCard {
+    static func next(_ card: TaskCard?, for event: TaskBoardEvent, appSource: String) throws -> TaskCard {
         guard let type = TaskEventType(event.type) else {
             throw TaskCardMismatch("「\(event.type)」不是看板认得的任务事件")
         }
@@ -127,7 +137,11 @@ enum TaskCardTransition {
             current.handlings.append(handling(event, type == .stop(kind: kind) ? .stop : .notice))
             return current
         case .undelivered:
+            // 没送到 = 捎话或停止到的时候任务已经结束(4.6 第 3 条):卡必须已在完成、失败、已停止三列之一
             var current = try existing(card, taskID, event)
+            guard current.column.isFinished else {
+                throw TaskCardMismatch("任务 \(taskID) 还没结束(\(current.column.rawValue)),「没送到」套不上")
+            }
             current.handlings.append(handling(event, .undelivered))
             return current
         case .progress:
@@ -149,8 +163,9 @@ enum TaskCardTransition {
             current.journalID = body.journalID ?? current.journalID
             current.noticesRead = body.noticesRead
             current.noticesUnread = body.noticesUnread
-            // 组装根补发的「进程重启」失败不是干活 Agent 推的,不改「谁在做」
-            let worker = reason == .processRestart ? current.worker : event.source
+            // 组装根补发的「进程重启」失败(来源是组装根、原因是进程重启)不是干活 Agent 推的,不改「谁在做」
+            let reissued = event.source == appSource && reason == .processRestart
+            let worker = reissued ? current.worker : event.source
             return finish(current, reason == .stopped ? .stopped : .failed, event, worker: worker)
         }
     }
@@ -171,6 +186,9 @@ enum TaskCardTransition {
             try require(current, in: .awaitingApproval, event)
             return moved(current, .running, event)
         case .step:
+            guard current.column == .running || current.column == .awaitingApproval else {
+                throw TaskCardMismatch("任务 \(card.taskID) 在 \(card.column.rawValue),步骤要在进行中或等放行时才走")
+            }
             guard let tool = body.tool, !tool.isEmpty else {
                 throw TaskCardMismatch("任务 \(card.taskID) 的步骤没有工具名")
             }

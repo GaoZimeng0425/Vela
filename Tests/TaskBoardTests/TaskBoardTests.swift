@@ -156,6 +156,41 @@ struct TaskBoardTests {
         #expect(board.allCards.map(\.taskID) == ["t1"])
     }
 
+    @Test("步骤要在进行中或等放行时才走;没送到要求任务已结束")
+    func stepAndUndeliveredNeedRightColumn() throws {
+        var script = EventScript()
+        script.dispatch("t1")
+        script.progress("t1", "step", tool: "click")          // 2 还没开工
+        script.add("task.undelivered", "t1", from: "desktop") // 3 还没结束
+        script.progress("t1", "start")
+        script.add("task.undelivered", "t1", from: "desktop") // 5 进行中
+        script.progress("t1", "approvalPending")
+        script.progress("t1", "step", tool: "look")           // 7 等放行时可以走
+        script.progress("t1", "approvalSettled")
+        script.completed("t1")
+        script.add("task.undelivered", "t1", from: "desktop") // 10 已结束:收下
+        let (board, rejections) = board(script)
+        #expect(rejections.map(\.seq) == [2, 3, 5])
+        let card = try #require(board.card(taskID: "t1"))
+        #expect(card.steps.map(\.tool) == ["look"])
+        #expect(card.handlings.last?.action == .undelivered)
+    }
+
+    @Test("补发的特殊处理只认组装根来源:别的来源报进程重启照常改「谁在做」")
+    func restartFailureOnlyFromAppSource() throws {
+        var script = EventScript()
+        script.dispatch("a")
+        script.progress("a", "start")
+        script.failed("a", reason: "processRestart", from: "desktop2")
+        script.dispatch("b")
+        script.progress("b", "start")
+        script.failed("b", reason: "processRestart", from: "vela")
+        let board = TaskBoard(appSource: "vela")
+        #expect(board.replay(script.events).isEmpty)
+        #expect(board.card(taskID: "a")?.worker == "desktop2")
+        #expect(board.card(taskID: "b")?.worker == "desktop")
+    }
+
     @Test("同一段事件喂两块新看板,卡逐项相同(不看时钟、不取随机数)")
     func replayIsDeterministic() {
         var script = EventScript()
