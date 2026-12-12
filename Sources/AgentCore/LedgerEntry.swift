@@ -50,6 +50,10 @@ public enum LedgerReplacementError: Error, Equatable, CustomStringConvertible {
     case duplicateSeq(Int)
     /// 序号指向的是留底记录,不是会话条目
     case seqNotItem(Int)
+    /// 序号指向的条目已不在模型视图里(早被别的替换盖住了)
+    case seqNotInView(Int)
+    /// 清单顺序与模型视图顺序不一致:这个序号在视图里排在清单里它前一个序号之前
+    case coverOutOfViewOrder(Int)
 
     public var description: String {
         switch self {
@@ -57,6 +61,8 @@ public enum LedgerReplacementError: Error, Equatable, CustomStringConvertible {
         case .seqNotOnLedger(let seq): "被盖序号 #\(seq) 不在账上"
         case .duplicateSeq(let seq): "被盖序号 #\(seq) 重复"
         case .seqNotItem(let seq): "被盖序号 #\(seq) 是留底记录,不是会话条目"
+        case .seqNotInView(let seq): "被盖序号 #\(seq) 已不在模型视图里"
+        case .coverOutOfViewOrder(let seq): "被盖序号 #\(seq) 与模型视图顺序不一致"
         }
     }
 }
@@ -70,12 +76,15 @@ public enum LedgerFoldIssue: Sendable, Equatable, CustomStringConvertible {
     case coverListMismatch(replaceSeq: Int, coverList: [Int])
     /// 留底清单后面紧跟的不是 replace 条目,清单没有归属
     case coverListOrphaned(coverListSeq: Int)
+    /// replace 标记里的锚点晚于本条序号(锚点只能取自已入账的条目)
+    case anchorAfterEntry(replaceSeq: Int, anchorSeq: Int)
 
     public var description: String {
         switch self {
         case .coverListMissing(let seq): "替换 #\(seq) 盖多条却没有留底清单,未折叠"
         case .coverListMismatch(let seq, let list): "替换 #\(seq) 与留底清单 \(list) 首尾对不上,未折叠"
         case .coverListOrphaned(let seq): "留底清单 #\(seq) 后面没有替换条目"
+        case .anchorAfterEntry(let seq, let anchor): "替换 #\(seq) 的锚点 #\(anchor) 晚于它自己,未折叠"
         }
     }
 }

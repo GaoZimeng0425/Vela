@@ -4,8 +4,9 @@ import Foundation
 enum LedgerFolding {
     /// 模型视图里的一条:序号、锚点、内容。
     /// 锚点 = 它在原始时间线上的位置:append 条目是自己的序号;替换条目是标记里记下的 `anchorSeq`。
-    /// 视图按锚点严格递增(append 序号递增;替换落在第一条被盖条目处、锚点取被盖的最小锚点),
-    /// 所以被盖条目全被清理掉时,按锚点插回的位置与清理前相同。
+    /// 视图按锚点严格递增:append 序号递增;替换只能盖视图里现有的条目、按视图顺序(入账时校验),
+    /// 锚点取第一条被盖条目的锚点。折叠时一律先拿掉被盖条目、再按锚点插回,
+    /// 所以被盖条目缺一部分或全被清理掉,落点都与清理前相同。
     struct ViewSlot {
         let seq: Int
         let anchor: Int
@@ -22,10 +23,9 @@ enum LedgerFolding {
 
     /// 模型投影(未套观察规则):从头折到尾,顺带收集账面问题。
     ///
-    /// 遇到 replace:按清单把被盖的条目从视图里拿掉(已不在账上的序号直接跳过),本条放在:
-    /// - 视图里还有被盖条目时:第一个仍在视图里的被盖条目的位置。被盖的不连续时(比如盖 #1、#3,#2 夹在中间),
-    ///   本条落在 #1 处,#2 留在它后面;
-    /// - 被盖条目全都不在了(旧段已清理):第一个锚点大于本条锚点的条目前面;没有就放末尾。
+    /// 遇到 replace:按清单把被盖的条目从视图里拿掉(已不在账上的序号直接跳过),
+    /// 再把本条插到第一个锚点大于它的条目前面(没有就放末尾)。
+    /// 被盖的不连续时(比如盖 #1、#3,#2 夹在中间),本条落在原 #1 处,#2 留在它后面。
     static func model(_ entries: [LedgerEntry]) -> (view: [ViewSlot], issues: [LedgerFoldIssue]) {
         var view: [ViewSlot] = []
         var issues: [LedgerFoldIssue] = []
@@ -48,13 +48,17 @@ enum LedgerFolding {
                 if let orphan = adjacent { issues.append(.coverListOrphaned(coverListSeq: orphan.seq)) }
                 view.append(ViewSlot(seq: entry.seq, anchor: entry.seq, item: item))
             case .replace(let first, let last, let anchor):
-                let slot = ViewSlot(seq: entry.seq, anchor: anchor, item: item)
-                guard let covered = coveredSeqs(replaceSeq: entry.seq, first: first, last: last,
-                                                adjacent: adjacent?.list, issues: &issues) else {
-                    view.append(slot)  // 账面有问题:什么也不盖,标记里的锚点也不信,接在末尾
+                // 锚点不可能晚于本条(它取自已入账的条目);晚了说明账被改坏,与清单问题同样处理
+                let anchorOK = anchor <= entry.seq
+                if !anchorOK { issues.append(.anchorAfterEntry(replaceSeq: entry.seq, anchorSeq: anchor)) }
+                guard anchorOK, let covered = coveredSeqs(replaceSeq: entry.seq, first: first, last: last,
+                                                          adjacent: adjacent?.list, issues: &issues) else {
+                    // 账面有问题:什么也不盖,标记里的锚点也不信——以本条序号为锚点,接在末尾
+                    view.append(ViewSlot(seq: entry.seq, anchor: entry.seq, item: item))
                     continue
                 }
-                view = replacing(covered: Set(covered), in: view, with: slot)
+                view = replacing(covered: Set(covered), in: view,
+                                 with: ViewSlot(seq: entry.seq, anchor: anchor, item: item))
             }
         }
         if let orphan = pendingList { issues.append(.coverListOrphaned(coverListSeq: orphan.seq)) }
@@ -79,12 +83,9 @@ enum LedgerFolding {
     }
 
     private static func replacing(covered: Set<Int>, in view: [ViewSlot], with slot: ViewSlot) -> [ViewSlot] {
-        let insertAt = view.firstIndex { covered.contains($0.seq) }
-            ?? view.firstIndex { $0.anchor > slot.anchor }
-            ?? view.endIndex
-        let before = view[..<insertAt].filter { !covered.contains($0.seq) }
-        let after = view[insertAt...].filter { !covered.contains($0.seq) }
-        return before + [slot] + after
+        var rest = view.filter { !covered.contains($0.seq) }
+        rest.insert(slot, at: rest.firstIndex { $0.anchor > slot.anchor } ?? rest.endIndex)
+        return rest
     }
 
     /// 观察规则:只保留最近 `keep` 条观察(ADR-0011 第 2 条)。
@@ -103,21 +104,26 @@ enum LedgerFolding {
         }
     }
 
-    /// 追加替换前校验被盖清单(非空、不重复、每个序号都在账上且指向会话条目),返回新替换条目的锚点。
+    /// 追加替换前校验被盖清单,返回新替换条目的锚点(第一条被盖条目的锚点)。
+    /// 清单要非空、不重复,每个序号都在账上、指向会话条目、仍在当前模型视图里,且顺序与视图一致
+    /// ——这样视图按锚点递增的不变式才保得住。
     static func anchorForCover(_ covered: [Int], in entries: [LedgerEntry]) throws(LedgerReplacementError) -> Int {
         guard !covered.isEmpty else { throw .emptyCover }
         var seen = Set<Int>()
-        var anchor = Int.max
         for seq in covered {
             guard seen.insert(seq).inserted else { throw .duplicateSeq(seq) }
             guard let entry = entry(seq, in: entries) else { throw .seqNotOnLedger(seq) }
-            switch entry.kind {
-            case .item(_, .append): anchor = min(anchor, seq)
-            case .item(_, .replace(_, _, let replacedAnchor)): anchor = min(anchor, replacedAnchor)
-            case .coverList: throw .seqNotItem(seq)
-            }
+            guard case .item = entry.kind else { throw .seqNotItem(seq) }
         }
-        return anchor
+        let view = model(entries).view
+        let positions = Dictionary(uniqueKeysWithValues: view.enumerated().map { ($0.element.seq, $0.offset) })
+        var previous = -1
+        for seq in covered {
+            guard let position = positions[seq] else { throw .seqNotInView(seq) }
+            guard position > previous else { throw .coverOutOfViewOrder(seq) }
+            previous = position
+        }
+        return view[positions[covered[0]]!].anchor
     }
 
     /// 按序号二分查找(账的序号严格递增)。

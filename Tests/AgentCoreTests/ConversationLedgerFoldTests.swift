@@ -5,12 +5,12 @@ import Testing
 /// 总账的折叠:旧段清理前后不变、账面问题不静默、随机对照(ADR-0024 4.8 第 2、8 条)。
 @Suite("Conversation 总账·折叠")
 struct ConversationLedgerFoldTests {
-    /// 模拟旧段清理:删掉所有已不在模型视图里的会话条目;替换条目被删时,紧挨在它前面的留底清单一并删
-    /// (两者同在一段,随段一起清理)。返回清理后的账。
-    private func pruned(_ log: Conversation) throws -> Conversation {
+    /// 模拟旧段清理:删掉序号小于 `below` 且已不在模型视图里的会话条目;替换条目被删时,
+    /// 紧挨在它前面的留底清单一并删(两者同在一段,随段一起清理)。返回清理后的账。
+    private func pruned(_ log: Conversation, below: Int = .max) throws -> Conversation {
         let visible = Set(LedgerFolding.model(log.entries).view.map(\.seq))
         let dropped = Set(log.entries.filter { entry in
-            guard case .item = entry.kind else { return false }
+            guard case .item = entry.kind, entry.seq < below else { return false }
             return !visible.contains(entry.seq)
         }.map(\.seq))
         return try Conversation(entries: log.entries.filter { entry in
@@ -56,6 +56,39 @@ struct ConversationLedgerFoldTests {
         let before = log.compactedForModel()
         #expect(before == [.user("检查点二"), .user("u9"), .user("u10"), .user("u13")])
         #expect(try pruned(log).compactedForModel() == before)
+    }
+
+    @Test("被盖条目只缺一部分:先拿掉被盖的再按锚点插回,落点与清理前相同")
+    func partiallyPrunedKeepsPlace() throws {
+        // u1,u2,u3;R 盖 [1,3] → [R, u2];删掉 #1(#3 还在)后仍是 [R, u2]
+        let log = try Conversation(items: [.user("u1"), .user("u2"), .user("u3")])
+            .appendingReplacement(.user("R"), covering: [1, 3])
+        let before = log.compactedForModel()
+        #expect(before == [.user("R"), .user("u2")])
+        let after = try Conversation(entries: log.entries.filter { $0.seq != 1 })
+        #expect(after.compactedForModel() == before)
+        #expect(after.foldIssues.isEmpty)
+    }
+
+    @Test("盖已不在视图里的序号、或顺序与视图不一致:入账时抛错,账不变")
+    func coverMustFollowView() throws {
+        // u1,u2,u3;R4 盖 [1];R5 盖 [4] → 视图 [R5, u2, u3];#4 已被盖,不能再盖
+        var log = try Conversation(items: [.user("u1"), .user("u2"), .user("u3")])
+            .appendingReplacement(.user("R4"), covering: [1])
+            .appendingReplacement(.user("R5"), covering: [4])
+        let before = log
+        #expect(throws: LedgerReplacementError.seqNotInView(4)) {
+            try log.appendReplacement(.user("R7"), covering: [4, 3])
+        }
+        #expect(throws: LedgerReplacementError.seqNotInView(1)) {
+            try log.appendReplacement(.user("R7"), covering: [1])
+        }
+        #expect(throws: LedgerReplacementError.coverOutOfViewOrder(2)) {
+            try log.appendReplacement(.user("R7"), covering: [3, 2])
+        }
+        #expect(log == before)
+        #expect(try log.appendReplacement(.user("R6"), covering: [5, 3]) == 7)
+        #expect(log.entries.last?.kind == .item(.user("R6"), .replace(firstSeq: 5, lastSeq: 3, anchorSeq: 1)))
     }
 
     @Test("清单全部不在账上:按锚点插回,不排到后面的条目之后")
@@ -141,6 +174,18 @@ struct ConversationLedgerFoldTests {
         #expect(log.foldIssues == [.coverListOrphaned(coverListSeq: 3)])
     }
 
+    @Test("锚点晚于本条序号:记账面问题,什么也不盖,以本条序号为锚点接在末尾")
+    func anchorAfterEntryReported() throws {
+        let log = try Conversation(entries: [
+            LedgerEntry(seq: 1, kind: .item(.user("u1"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.user("u2"), .append)),
+            LedgerEntry(seq: 3, kind: .item(.user("短版"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 9))),
+            LedgerEntry(seq: 4, kind: .item(.user("u4"), .append)),
+        ])
+        #expect(log.compactedForModel() == [.user("u1"), .user("u2"), .user("短版"), .user("u4")])
+        #expect(log.foldIssues == [.anchorAfterEntry(replaceSeq: 3, anchorSeq: 9)])
+    }
+
     // MARK: - 随机对照(固定种子)
 
     /// SplitMix64:固定种子,结果可复现。
@@ -175,7 +220,7 @@ struct ConversationLedgerFoldTests {
         }
     }
 
-    @Test("随机对照:300 本带替换的账,清理被盖条目前后模型视图逐条相同,且无账面问题")
+    @Test("随机对照:300 本带替换的账,全部清理与只清一段前缀,前后模型视图都逐条相同,且无账面问题")
     func randomPruneKeepsModelView() throws {
         var rng = SeededGenerator(state: 42)
         for _ in 0..<300 {
@@ -183,16 +228,38 @@ struct ConversationLedgerFoldTests {
             for n in 0..<Int.random(in: 1...40, using: &rng) {
                 let view = LedgerFolding.model(log.entries).view.map(\.seq)
                 if !view.isEmpty, Int.random(in: 0..<4, using: &rng) == 0 {
-                    // 按视图顺序取一段子集(可不连续)
-                    let covered = view.filter { _ in Bool.random(using: &rng) }
-                    try log.appendReplacement(.user("r\(n)"), covering: covered.isEmpty ? [view[0]] : covered)
+                    try appendRandomReplacement(&log, view: view, n: n, using: &rng)
                 } else {
                     log.append(randomItem(n, using: &rng))
                 }
             }
+            let expected = log.compactedForModel()
+            let cut = Int.random(in: 1...log.nextSeq, using: &rng)
             #expect(log.foldIssues.isEmpty)
-            #expect(try pruned(log).compactedForModel() == log.compactedForModel(), "\(describeFold(log))")
+            #expect(try pruned(log).compactedForModel() == expected, "\(describeFold(log))")
+            #expect(try pruned(log, below: cut).compactedForModel() == expected, "前缀 <\(cut) \(describeFold(log))")
+            #expect(try pruned(log, below: cut).foldIssues.isEmpty)
         }
+    }
+
+    /// 按视图顺序取一段子集(可不连续)入账;顺带随机试一次盖已被盖的序号,应抛错且账不变。
+    private func appendRandomReplacement(
+        _ log: inout Conversation, view: [Int], n: Int, using rng: inout SeededGenerator
+    ) throws {
+        let hidden = Set(log.entries.compactMap { entry -> Int? in
+            guard case .item = entry.kind else { return nil }
+            return entry.seq
+        }).subtracting(view)
+        if let stale = hidden.randomElement(using: &rng) {
+            let before = log
+            let attempt = (view.filter { _ in Bool.random(using: &rng) } + [stale])
+            #expect(throws: LedgerReplacementError.seqNotInView(stale)) {
+                try log.appendReplacement(.user("坏"), covering: attempt)
+            }
+            #expect(log == before)
+        }
+        let covered = view.filter { _ in Bool.random(using: &rng) }
+        try log.appendReplacement(.user("r\(n)"), covering: covered.isEmpty ? [view[0]] : covered)
     }
 
     /// 失败时打印两边的视图(序号@锚点)与替换标记,便于复现。

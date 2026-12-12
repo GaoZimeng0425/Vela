@@ -161,7 +161,7 @@ struct ConversationLedgerTests {
     func appendReplacementReturnsSeq() throws {
         var log = Conversation(items: [.user("u1"), .user("u2")])
         #expect(try log.appendReplacement(.user("检查点"), covering: [1, 2]) == 4)
-        #expect(try log.appendReplacement(.user("短版"), covering: [2]) == 5)
+        #expect(try log.appendReplacement(.user("短版"), covering: [4]) == 5)
     }
 
     @Test("appendReplacement:清单为空、超出账尾、落在缺口、重复、指向留底都抛错,账不变")
