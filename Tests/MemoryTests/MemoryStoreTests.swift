@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+@testable import Memory
+
+/// 记忆的存放(ADR-0024 4.9 第 1、2、4、13 条):三类的写法、读回、查重、删笔记、抹密钥。
+@Suite("MemoryStore")
+struct MemoryStoreTests {
+    @Test("任务档案按月追加,读回的字段与写下的一致(时刻到秒)")
+    func taskArchiveRoundTrip() throws {
+        let store = makeStore()
+        let archive = sampleArchive()
+        #expect(try store.archiveTask(archive) == .written(id: archive.taskID))
+        #expect(try store.archiveTask(sampleArchive("t-000000000002", day: 13)) == .written(id: "t-000000000002"))
+        let read = try #require(store.taskArchive(taskID: archive.taskID))
+        #expect(read == archive)
+        let file = store.tasksDirectory.appendingPathComponent("2026-12.md")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text.hasPrefix("## t-8f3a00000000 · 2026-12-12 14:04 · files\n说明:扫下载文件夹"))
+        #expect(text.contains("用时:1 分 39 秒,2 步"))
+        #expect(text.contains("原文:会话记录 20261212-140310-a1b2c3(留 30 天)"))
+        #expect(store.entries().map(\.id) == ["t-8f3a00000000", "t-000000000002"])
+    }
+
+    @Test("同一任务号只写一次")
+    func taskArchiveIdempotent() throws {
+        let store = makeStore()
+        try store.archiveTask(sampleArchive())
+        #expect(try store.archiveTask(sampleArchive()) == .alreadyArchived(id: "t-8f3a00000000"))
+        #expect(store.entries().count == 1)
+    }
+
+    @Test("说明与结论里的换行、行首的 ## 不会把档案切错;失败、停止、进程中断各自读得回")
+    func taskArchiveMultiline() throws {
+        let store = makeStore()
+        let tricky = TaskArchive(taskID: "t-000000000003", kind: nil, instruction: "第一行\n## 假标题\n- 假步骤",
+                                 outcome: .failed, failure: "出错:网络\n断了", dispatchedAt: at(), endedAt: at(5))
+        let stopped = TaskArchive(taskID: "t-000000000004", kind: "desktop", instruction: "停我", outcome: .stopped,
+                                  failure: "已停止", endedAt: at(6))
+        let crashed = TaskArchive(taskID: "t-000000000005", kind: "desktop", instruction: "崩了", outcome: .interrupted,
+                                  startedAt: at(7), journalID: "20261212-140317-000001")
+        for archive in [tricky, stopped, crashed] { try store.archiveTask(archive) }
+        #expect(store.taskArchive(taskID: tricky.taskID) == tricky)
+        #expect(store.taskArchive(taskID: stopped.taskID) == stopped)
+        #expect(store.taskArchive(taskID: crashed.taskID) == crashed)
+        #expect(store.entries().count == 3)
+    }
+
+    @Test("检查点一条一个文件,按出处查重;一行说明是日期加「当前工作」头一句")
+    func checkpoint() throws {
+        let store = makeStore(suffixes: ["00000a", "00000b"])
+        let archive = CheckpointArchive(text: sampleCheckpoint, journalID: "20261212-140310-a1b2c3", ledgerSeq: 42, recordedAt: at())
+        #expect(try store.saveCheckpoint(archive) == .written(id: "c-00000a"))
+        #expect(try store.saveCheckpoint(archive) == .alreadyArchived(id: "c-00000a"))
+        #expect(store.hasCheckpoint(journalID: "20261212-140310-a1b2c3", ledgerSeq: 42))
+        #expect(!store.hasCheckpoint(journalID: "20261212-140310-a1b2c3", ledgerSeq: 43))
+        let entry = try #require(store.entry(id: "c-00000a"))
+        #expect(entry.kind == .checkpointArchive)
+        #expect(entry.line == "2026-12-12 正在清理安装包。")
+        #expect(entry.body.contains(sampleCheckpoint))
+        #expect(entry.body.contains("出处:会话记录 20261212-140310-a1b2c3 #42"))
+    }
+
+    @Test("笔记照存原话与出处;删了就没了;只删笔记,编号写法不对的不碰")
+    func notes() throws {
+        let store = makeStore(suffixes: ["0000a1"])
+        let id = try store.saveNote(MemoryNote(text: "以后叫我老高。别用敬称", ledgerSeq: 12, inputID: "event:120", savedAt: at()))
+        #expect(id == "n-0000a1")
+        let entry = try #require(store.entry(id: id))
+        #expect(entry.line == "以后叫我老高。")
+        #expect(entry.body.hasSuffix("\n\n以后叫我老高。别用敬称"))
+        #expect(entry.body.contains("出处:账上 #12(输入 event:120)"))
+        #expect(try store.deleteNote(id: "../tasks/2026-12") == false)
+        #expect(try store.deleteNote(id: "c-0000a1") == false)
+        #expect(try store.deleteNote(id: id))
+        #expect(store.entry(id: id) == nil)
+        #expect(try store.deleteNote(id: id) == false)
+    }
+
+    @Test("三类都抹密钥,其余逐字照存;一行说明取自抹过的文本")
+    func redactsAllKinds() throws {
+        let store = makeStore(suffixes: ["0000c1", "0000d1"])
+        let key = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"
+        let mark = SecretRedactor.placeholder
+        try store.archiveTask(sampleArchive(instruction: "用 \(key) 调接口;只列不删"))
+        try store.saveCheckpoint(CheckpointArchive(text: sampleCheckpoint + "\n令牌:\(key)", journalID: nil, ledgerSeq: 1, recordedAt: at()))
+        try store.saveNote(MemoryNote(text: "我的 key 是 \(key)。记住", ledgerSeq: 3, inputID: nil, savedAt: at()))
+        let entries = store.entries()
+        #expect(entries.count == 3)
+        for entry in entries {
+            #expect(!entry.body.contains(key))
+            #expect(!entry.line.contains(key))
+        }
+        #expect(store.taskArchive(taskID: "t-8f3a00000000")?.instruction == "用 \(mark) 调接口;只列不删")
+        #expect(store.entry(id: "n-0000d1")?.line == "我的 key 是 \(mark)。")
+        #expect(store.entry(id: "c-0000c1")?.body.hasSuffix("令牌:\(mark)") == true)
+    }
+
+    @Test("用户手改了文件,下次读就是新的;坏节跳过不影响别的")
+    func readsManualEdits() throws {
+        let store = makeStore()
+        try store.archiveTask(sampleArchive())
+        let file = store.tasksDirectory.appendingPathComponent("2026-12.md")
+        var text = try String(contentsOf: file, encoding: .utf8)
+        text = text.replacingOccurrences(of: "扫下载文件夹", with: "扫桌面") + "\n## 坏的标题\n乱写一通\n"
+        try text.write(to: file, atomically: false, encoding: .utf8)
+        #expect(store.entries().count == 1)
+        #expect(store.taskArchive(taskID: "t-8f3a00000000")?.instruction.hasPrefix("扫桌面") == true)
+    }
+
+    @Test("目录与文件权限:0700 / 0600")
+    func permissions() throws {
+        let store = makeStore()
+        try store.saveNote(MemoryNote(text: "记住", ledgerSeq: nil, inputID: nil, savedAt: at()))
+        let fm = FileManager.default
+        let dirMode = try fm.attributesOfItem(atPath: store.directory.path)[.posixPermissions] as? Int
+        let files = try fm.contentsOfDirectory(atPath: store.notesDirectory.path)
+        let fileMode = try fm.attributesOfItem(atPath: store.notesDirectory.appendingPathComponent(files[0]).path)[.posixPermissions] as? Int
+        #expect(dirMode == 0o700)
+        #expect(fileMode == 0o600)
+    }
+}
