@@ -2,16 +2,24 @@ import Foundation
 import Testing
 @testable import AgentCore
 
-/// 记账(ADR-0024 4.8 第 3 条):按字符估算模型投影 + 系统提示词 + 工具定义;触发线 80%。
+/// 记账(ADR-0024 4.8 第 3 条):按字符估算模型投影 + 系统提示词 + 工具定义 + 状态块 + 新观察余量;触发线 80%。
 @Suite("记账")
 struct TokenEstimatorTests {
-    private let estimator = TokenEstimator(asciiCharsPerToken: 4, imageTokens: 100, messageOverheadTokens: 0)
+    private let estimator = TokenEstimator(asciiCharsPerToken: 3, imageTokens: 100, messageOverheadTokens: 0)
 
-    @Test("ASCII 四个码点算一个(向上取整),其余每个码点算一个")
+    @Test("默认系数:ASCII 三个码点算一个,截图 2000,结构开销 4")
+    func defaults() {
+        let standard = TokenEstimator()
+        #expect(standard.asciiCharsPerToken == 3)
+        #expect(standard.imageTokens == 2_000)
+        #expect(standard.messageOverheadTokens == 4)
+    }
+
+    @Test("ASCII 三个码点算一个(向上取整),其余每个码点算一个")
     func textEstimate() {
         #expect(estimator.tokens(of: "") == 0)
-        #expect(estimator.tokens(of: "abcd") == 1)
-        #expect(estimator.tokens(of: "abcde") == 2)
+        #expect(estimator.tokens(of: "abc") == 1)
+        #expect(estimator.tokens(of: "abcd") == 2)
         #expect(estimator.tokens(of: "中文") == 2)
         #expect(estimator.tokens(of: "ab中") == 2)
         #expect(estimator.tokens(of: "😀") == 1)  // 一个码点
@@ -35,16 +43,32 @@ struct TokenEstimatorTests {
         #expect(withOverhead.tokens(of: .user("中")) == 5)
         let preamble = RequestPreamble(system: "中", tools: [ToolSpec(name: "k", description: "", parameters: [])])
         #expect(withOverhead.tokens(of: preamble) == (1 + 4) + (1 + 4))
+        let withContext = RequestPreamble(system: "中", tools: preamble.tools, runtimeContext: "状态")
+        #expect(withOverhead.tokens(of: withContext) == withOverhead.tokens(of: preamble) + 2 + 4)
     }
 
-    @Test("请求估算 = 固定开头 + 模型投影(只算最新一条观察、替换后的短版)")
+    @Test("请求估算 = 账以外的部分 + 模型投影里观察以外的条目(替换后的短版)+ 新观察余量")
     func requestEstimate() throws {
         let preamble = RequestPreamble(
-            system: "系统", tools: [ToolSpec(name: "look", description: "看", parameters: [ToolParam(type: "string", name: "q", description: "问")])])
-        var ledger = Conversation(items: [.observation(Observation(text: "旧旧旧旧")), .user("一二三"), .observation(Observation(text: "新"))])
-        #expect(estimator.requestTokens(ledger, preamble: preamble) == estimator.tokens(of: preamble) + 3 + 1)
+            system: "系统", tools: [ToolSpec(name: "look", description: "看", parameters: [ToolParam(type: "string", name: "q", description: "问")])],
+            runtimeContext: "前台:备忘录")
+        var ledger = Conversation(items: [.observation(Observation(text: "旧旧旧旧")), .user("一二三"), .observation(Observation(text: "新新"))])
+        // 视图里那条观察不算,换成余量:最近一次观察的文本(2)+ 一张截图(100)
+        #expect(estimator.observationReserve(ledger) == 2 + 100)
+        #expect(estimator.nextRequestTokens(ledger, preamble: preamble) == estimator.tokens(of: preamble) + 3 + 102)
         try ledger.appendReplacement(.user("一"), covering: [2])
-        #expect(estimator.requestTokens(ledger, preamble: preamble) == estimator.tokens(of: preamble) + 1 + 1)
+        #expect(estimator.nextRequestTokens(ledger, preamble: preamble) == estimator.tokens(of: preamble) + 1 + 102)
+    }
+
+    @Test("新观察余量:账上还没有观察时只留截图;最近一次观察被替换盖住也照样按它的文本留")
+    func observationReserve() throws {
+        #expect(estimator.observationReserve(Conversation(items: [.user("u")])) == 100)
+        var ledger = Conversation(items: [.observation(Observation(text: "屏幕屏幕"))])
+        try ledger.appendReplacement(.user("盖"), covering: [1])
+        #expect(estimator.observationReserve(ledger) == 4 + 100)
+        // 不重复计:视图里有几条观察,估算都只含一份余量
+        let two = Conversation(items: [.observation(Observation(text: "甲")), .observation(Observation(text: "乙"))])
+        #expect(estimator.nextRequestTokens(two, preamble: RequestPreamble(system: "")) == 0 + 1 + 100)
     }
 
     @Test("触发线:默认窗口的 80%,达到即触发;非法参数回落到下界与默认比例")

@@ -5,20 +5,23 @@ import Foundation
 /// 只追加:原条目仍在账上、仍在原样投影里;重新记账后的数字在 `Report` 里,仍超触发线的交给摘要(第 3 步)。
 /// 一次把视图里所有超阈值的都瘦掉(DSH `ToolResultPruner.pruneSession` 同款),按视图顺序入账;
 /// 刚到、模型还没看过的那条也不例外——不瘦它,这一次请求就可能撑爆窗口。
+///
+/// 「#序号」是当前这本账的序号,只在本进程内有效:会话记录还不落账序号,重启或延续时账从原样投影重建、
+/// 重新编号,超线时按新序号重新瘦(跨重启稳定的指向随第 3 步落盘账序号一起做)。
 public struct ToolResultSlimming: Compacting {
     /// 瘦身规则:按 Unicode 码点计数(不会切开代理对),默认值同 DSH(8192 / 4096 / 1024)。
     public struct Rules: Sendable, Equatable {
         /// 工具结果正文超过这么多码点才瘦
-        public let thresholdChars: Int
+        public let thresholdScalars: Int
         /// 短版留开头多少码点
-        public let headChars: Int
+        public let headScalars: Int
         /// 短版留结尾多少码点
-        public let tailChars: Int
+        public let tailScalars: Int
 
-        public init(thresholdChars: Int = 8_192, headChars: Int = 4_096, tailChars: Int = 1_024) {
-            self.thresholdChars = max(1, thresholdChars)
-            self.headChars = max(0, headChars)
-            self.tailChars = max(0, tailChars)
+        public init(thresholdScalars: Int = 8_192, headScalars: Int = 4_096, tailScalars: Int = 1_024) {
+            self.thresholdScalars = max(1, thresholdScalars)
+            self.headScalars = max(0, headScalars)
+            self.tailScalars = max(0, tailScalars)
         }
     }
 
@@ -29,12 +32,14 @@ public struct ToolResultSlimming: Compacting {
         public let tokensBefore: Int
         /// 瘦身后重新记账(没瘦就等于 `tokensBefore`)
         public let tokensAfter: Int
-        /// 达到了触发线(没达到就什么也不做)
+        /// 做了瘦身检查:例行检查达到触发线,或模型接口报了上下文超长(没触发就什么也不做)
         public let triggered: Bool
         /// 被短版盖住的原条目序号(按模型视图顺序)
         public let slimmedSeqs: [Int]
         /// 瘦完仍达到触发线:该交给摘要了
         public let stillOverTrigger: Bool
+        /// 批量追加被拒的原因(账面有问题,这次没瘦,账不变);正常为 nil
+        public let failure: LedgerReplacementError?
     }
 
     public let budget: ContextBudget
@@ -47,26 +52,30 @@ public struct ToolResultSlimming: Compacting {
         self.estimator = estimator
     }
 
-    public func compact(_ ledger: Conversation, preamble: RequestPreamble) async -> Conversation {
-        check(ledger, preamble: preamble).ledger
+    public func compact(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger) async -> Conversation {
+        check(ledger, preamble: preamble, trigger: trigger).ledger
     }
 
-    /// 记账 → 没到触发线原样交回;到了就瘦身、重新记账。
-    public func check(_ ledger: Conversation, preamble: RequestPreamble) -> Report {
-        let before = estimator.requestTokens(ledger, preamble: preamble)
-        guard budget.reachesTrigger(before) else {
-            return Report(ledger: ledger, tokensBefore: before, tokensAfter: before, triggered: false,
-                          slimmedSeqs: [], stillOverTrigger: false)
+    /// 记账 → 例行检查没到触发线就原样交回;到了(或接口报超长)就瘦身、重新记账。
+    public func check(_ ledger: Conversation, preamble: RequestPreamble, trigger: CompactionTrigger = .stepBoundary) -> Report {
+        let before = estimator.nextRequestTokens(ledger, preamble: preamble)
+        func unchanged(triggered: Bool, failure: LedgerReplacementError? = nil) -> Report {
+            Report(ledger: ledger, tokensBefore: before, tokensAfter: before, triggered: triggered, slimmedSeqs: [],
+                   stillOverTrigger: triggered && budget.reachesTrigger(before), failure: failure)
         }
+        guard trigger == .contextOverflow || budget.reachesTrigger(before) else { return unchanged(triggered: false) }
         let candidates = slimCandidates(in: ledger)
-        // 候选都来自同一份视图、各盖一条且互不相同,批量追加不会失败;万一失败(账被改坏)宁可不瘦
-        guard !candidates.isEmpty, let slimmed = try? ledger.appendingSingleReplacements(candidates) else {
-            return Report(ledger: ledger, tokensBefore: before, tokensAfter: before, triggered: true,
-                          slimmedSeqs: [], stillOverTrigger: true)
+        guard !candidates.isEmpty else { return unchanged(triggered: true) }
+        let slimmed: Conversation
+        do {
+            // 候选都来自同一份视图、各盖一条且互不相同,正常不会被拒;被拒说明账被改坏,不瘦、把原因交出去
+            slimmed = try ledger.appendingSingleReplacements(candidates)
+        } catch {
+            return unchanged(triggered: true, failure: error)
         }
-        let after = estimator.requestTokens(slimmed, preamble: preamble)
+        let after = estimator.nextRequestTokens(slimmed, preamble: preamble)
         return Report(ledger: slimmed, tokensBefore: before, tokensAfter: after, triggered: true,
-                      slimmedSeqs: candidates.map(\.covered), stillOverTrigger: budget.reachesTrigger(after))
+                      slimmedSeqs: candidates.map(\.covered), stillOverTrigger: budget.reachesTrigger(after), failure: nil)
     }
 
     /// 模型视图里该瘦的:append 起源的工具结果(短版本身不再瘦)、正文超阈值、短版确实更短。
@@ -85,15 +94,16 @@ public struct ToolResultSlimming: Compacting {
 
     /// 短版正文:开头 + 「中间省略 N 字,完整内容见 #序号」+ 结尾。不超阈值、或短版不比原文短时返回 nil。
     func shortVersion(of detail: String, fullAt seq: Int) -> String? {
+        let count = detail.unicodeScalars.count  // 先数,超阈值才建数组(多数结果到这里就返回)
+        guard count > rules.thresholdScalars else { return nil }
         let scalars = Array(detail.unicodeScalars)
-        guard scalars.count > rules.thresholdChars else { return nil }
-        let head = min(rules.headChars, scalars.count)
-        let tail = min(rules.tailChars, scalars.count - head)
-        let omitted = scalars.count - head - tail
+        let head = min(rules.headScalars, count)
+        let tail = min(rules.tailScalars, count - head)
+        let omitted = count - head - tail
         guard omitted > 0 else { return nil }
         let marker = "\n\n〔中间省略 \(omitted) 字,完整内容见 #\(seq)〕\n\n"
-        let short = Self.text(scalars[..<head]) + marker + Self.text(scalars[(scalars.count - tail)...])
-        return short.unicodeScalars.count < scalars.count ? short : nil
+        let short = Self.text(scalars[..<head]) + marker + Self.text(scalars[(count - tail)...])
+        return short.unicodeScalars.count < count ? short : nil
     }
 
     private static func text(_ scalars: ArraySlice<Unicode.Scalar>) -> String {

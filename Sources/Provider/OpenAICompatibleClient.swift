@@ -80,6 +80,8 @@ public struct OpenAICompatibleClient: LanguageModel {
         guard (200..<300).contains(response.statusCode) else {
             var body = ""
             for try await line in lines.prefix(50) { body += line }
+            // 上下文超长单独报:循环据此强制压缩后重发(ADR-0024 4.8 第 3 条)
+            if ContextOverflow.matches(status: response.statusCode, body: body) { throw ContextWindowExceeded(detail: body) }
             throw ModelError.http(response.statusCode, body)
         }
 
@@ -96,6 +98,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             throw Self.translate(error)
         }
         if let endpointError = accumulator.endpointError {
+            if ContextOverflow.matches(body: endpointError) { throw ContextWindowExceeded(detail: endpointError) }
             throw ModelError.badResponse("端点报错:\(endpointError)")
         }
         // 结束原因异常的回复一律不用:被安全策略拦截/截断的调用绝不能拿去执行
@@ -114,7 +117,7 @@ public struct OpenAICompatibleClient: LanguageModel {
 
     /// 取消如实报取消(URLSession 取消表现为 URLError.cancelled),其余归传输失败。
     private static func translate(_ error: Error) -> Error {
-        if error is CancellationError || error is ModelError { return error }
+        if error is CancellationError || error is ModelError || error is ContextWindowExceeded { return error }
         if let urlError = error as? URLError {
             if urlError.code == .cancelled { return CancellationError() }
             if urlError.code == .timedOut { return ModelError.timedOut }

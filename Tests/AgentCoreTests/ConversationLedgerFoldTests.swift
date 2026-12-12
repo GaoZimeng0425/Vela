@@ -250,6 +250,31 @@ struct ConversationLedgerFoldTests {
         }
     }
 
+    @Test("随机对照:300 本带替换的账,批量单条替换与逐条 appendReplacement 折出的视图逐条相同、账面相同")
+    func randomBatchMatchesSequential() throws {
+        var rng = SeededGenerator(state: 2_026_1213)
+        for _ in 0..<300 {
+            var log = Conversation()
+            for n in 0..<Int.random(in: 1...40, using: &rng) {
+                let view = LedgerFolding.model(log.entries).view.map(\.seq)
+                if !view.isEmpty, Int.random(in: 0..<4, using: &rng) == 0 {
+                    try appendRandomReplacement(&log, view: view, n: n, using: &rng)
+                } else {
+                    log.append(randomItem(n, using: &rng))
+                }
+            }
+            // 视图里随机挑一组(按视图顺序),各配一条短版
+            let picks = LedgerFolding.model(log.entries).view.map(\.seq).filter { _ in Bool.random(using: &rng) }
+            let replacements = picks.map { (covered: $0, item: ConversationItem.user("短\($0)")) }
+            var sequential = log
+            for (seq, item) in replacements { try sequential.appendReplacement(item, covering: [seq]) }
+            let batched = try log.appendingSingleReplacements(replacements)
+            #expect(batched == sequential, "\(describeFold(log))")
+            #expect(batched.compactedForModel() == sequential.compactedForModel())
+            #expect(batched.foldIssues.isEmpty)
+        }
+    }
+
     /// 按视图顺序取一段子集(可不连续)入账;顺带随机试一次盖已被盖的序号,应抛错且账不变。
     private func appendRandomReplacement(
         _ log: inout Conversation, view: [Int], n: Int, using rng: inout SeededGenerator

@@ -7,7 +7,7 @@ import Testing
 @Suite("工具结果瘦身")
 struct ToolResultSlimmingTests {
     private let preamble = RequestPreamble(system: "sys")
-    private let rules = ToolResultSlimming.Rules(thresholdChars: 100, headChars: 20, tailChars: 10)
+    private let rules = ToolResultSlimming.Rules(thresholdScalars: 100, headScalars: 20, tailScalars: 10)
 
     private func call(_ id: String) -> ConversationItem {
         .assistant(AssistantMessage(text: "", calls: [ToolCall(id: id, name: "shell", args: [:])]))
@@ -34,13 +34,14 @@ struct ToolResultSlimmingTests {
     @Test("验收:超长工具结果瘦身后记账数字下降,原条目仍在账上、仍在原样投影里")
     func acceptance() async {
         let ledger = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
-        let slimmer = slimming(window: 1_000)
+        let slimmer = slimming(window: 4_000)  // 触发线 3200:瘦前约 7000(含新观察余量 2000),瘦后约 2100
         let report = slimmer.check(ledger, preamble: preamble)
         #expect(report.triggered)
         #expect(report.slimmedSeqs == [3])
         #expect(report.tokensAfter < report.tokensBefore)
-        #expect(report.tokensAfter == TokenEstimator().requestTokens(report.ledger, preamble: preamble))
+        #expect(report.tokensAfter == TokenEstimator().nextRequestTokens(report.ledger, preamble: preamble))
         #expect(!report.stillOverTrigger)
+        #expect(report.failure == nil)
         // 原条目仍在账上;原样投影不变(短版不进原样投影)
         #expect(report.ledger.entries.prefix(4) == ledger.entries[...])
         #expect(report.ledger.items == ledger.items)
@@ -126,7 +127,7 @@ struct ToolResultSlimmingTests {
         #expect(short?.hasSuffix(String(repeating: "😀", count: 10)) == true)
         #expect(short?.contains("完整内容见 #7") == true)
         let wide = ToolResultSlimming(budget: ContextBudget(windowTokens: 1),
-                                      rules: .init(thresholdChars: 10, headChars: 50, tailChars: 50))
+                                      rules: .init(thresholdScalars: 10, headScalars: 50, tailScalars: 50))
         #expect(wide.shortVersion(of: String(repeating: "a", count: 60), fullAt: 1) == nil)
         #expect(wide.shortVersion(of: String(repeating: "a", count: 10), fullAt: 1) == nil)  // 不超阈值
     }
@@ -147,6 +148,36 @@ struct ToolResultSlimmingTests {
         try ledger.appendSingleReplacements([(3, .user("再盖"))])
         #expect(ledger.entries.last?.kind == .item(.user("再盖"), .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 1)))
         #expect(ledger.compactedForModel() == [.user("再盖"), .user("b")])
+    }
+
+    @Test("接口报超长时不看触发线,超阈值的照样瘦")
+    func overflowIgnoresTrigger() {
+        let ledger = Conversation(items: [call("c1"), result("c1", long(500))])
+        let slimmer = slimming(window: 1_000_000)
+        #expect(!slimmer.check(ledger, preamble: preamble).triggered)
+        let forced = slimmer.check(ledger, preamble: preamble, trigger: .contextOverflow)
+        #expect(forced.triggered)
+        #expect(forced.slimmedSeqs == [2])
+        #expect(!forced.stillOverTrigger)
+    }
+
+    @Test("瘦身 → 延续截断重编号 → 再瘦:短版指向新序号上的原文(#序号只在当前这本账里有效)")
+    func reslimAfterRenumbering() throws {
+        let big = long(5_000)
+        let ledger = Conversation(items: [
+            .user("u"), call("c0"), result("c0", "小"), call("c1"), result("c1", big), .assistant(AssistantMessage(text: "好")),
+        ])
+        let slimmer = slimming(window: 4_000)
+        let first = slimmer.check(ledger, preamble: preamble)
+        #expect(first.slimmedSeqs == [5])
+        #expect(detail(first.ledger.compactedForModel()[4]) == Self.expectedShort(big, seq: 5))
+        // 延续截断基于原样投影、重新编号,替换条目一律不带:原文回到模型视图,落在新序号 #3 上
+        let seeded = first.ledger.truncatedForContinuation(maxItems: 4).appending(.user("接着说"))
+        #expect(seeded.entries.map(\.seq) == [1, 2, 3, 4, 5])
+        #expect(seeded.compactedForModel()[2] == result("c1", big))
+        let second = slimmer.check(seeded, preamble: preamble)
+        #expect(second.slimmedSeqs == [3])
+        #expect(detail(second.ledger.compactedForModel()[2]) == Self.expectedShort(big, seq: 3))
     }
 
     // MARK: - 接进循环
@@ -188,7 +219,7 @@ struct ToolResultSlimmingTests {
         ])
         let big = long(5_000)
         let loop = AgentLoop(model: model, tools: BigTools(output: big), sensors: Quiet(), system: "sys",
-                             compactor: slimming(window: 1_000))
+                             compactor: slimming(window: 4_000))
         let events = Events()
         let outcome = try await loop.run(Conversation(items: [.user("看日志")])) { events.add($0) }
         #expect(model.requests.count == 2)
