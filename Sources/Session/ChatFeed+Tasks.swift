@@ -127,8 +127,8 @@ public enum EventInputLabel {
         String(title.map { $0.isNewline ? " " : $0 }.filter { $0 != "〔" && $0 != "〕" })
     }
 
-    /// 正文逐行:以〔或反斜杠开头的行前补一个反斜杠
-    static func escape(_ body: String) -> String {
+    /// 正文逐行:以〔或反斜杠开头的行前补一个反斜杠(别处把外来文字交给模型时也用它,如翻记录的结果)
+    public static func escape(_ body: String) -> String {
         body.split(separator: "\n", omittingEmptySubsequences: false).map { line in
             line.hasPrefix("〔") || line.hasPrefix("\\") ? "\\" + line : String(line)
         }.joined(separator: "\n")

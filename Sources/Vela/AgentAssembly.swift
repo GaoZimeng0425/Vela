@@ -91,13 +91,12 @@ final class AgentAssembly {
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary)
         self.pool = pool
         for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }
-        let port = MainAgentPort(runner: main, startupBoundary: outcome.logBoundary) { [store = await hub.store] seq in
-            try? store?.events(in: seq...seq).events.first?.type
-        }
+        // 主 Agent 先装好账(知道上次收下了却没转述的事件),再按它与「待取」的投递定从哪条起重放
+        await main.awaitRestore()
+        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary)
         self.port = port
         tools.attach(port)
-        await main.awaitRestore()
-        await hub.connect(MainAgentNode(port: port))
+        await hub.connect(MainAgentNode(port: port), start: start)
         bridge.start(board: board)
         let changes = board.cardChanges()
         settling = Task { @MainActor [weak self] in

@@ -35,6 +35,14 @@ final class AgentRecorder {
         self.started = started
     }
 
+    /// 当场开一场主 Agent 的记录:发号、排开场行,之后排的行(旁注等)都接在它后面。不等落盘,所以可以在
+    /// 收下输入的同一段同步代码里开好并接着记旁注;没有会话记录时是空操作的记录端。
+    static func opening(_ start: JournalEntry.SessionStart, journal: SessionJournal?, model: String?) -> AgentRecorder {
+        let recorder = AgentRecorder(tape: journal?.makeTape(), model: model, started: .now, journal: journal, segmentStart: start)
+        recorder.enqueue(.sessionStart(start))
+        return recorder
+    }
+
     var sessionID: String? { tape?.id }
     /// 本次运行已往文件写过接续行或账条目(写过就算这个文件接上了链)
     private(set) var hasWritten = false
@@ -66,6 +74,16 @@ final class AgentRecorder {
     /// 再在同一段同步代码里调这里。
     func note(_ message: InboxMessage, slot: InboxSlot, source: ChatFeed.Source) {
         enqueue(.inboxNote(.init(id: message.id, slot: slot, text: message.text, source: source)))
+    }
+
+    /// 手动停止作废的输入:按 id 各记一条(重启后算已处理,不标「未处理」)
+    func discard(_ ids: [String]) {
+        for id in ids { enqueue(.inboxDiscard(.init(id: id))) }
+    }
+
+    /// 等已排的行都落盘(测试与退出前用)
+    func flush() async {
+        await lastWrite?.value
     }
 
     /// 输入被读走、入账成 user 条目(账序号 `seq`):记条目并带上事件 id(与旁注对上)。

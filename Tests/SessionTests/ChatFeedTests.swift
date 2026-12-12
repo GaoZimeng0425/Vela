@@ -164,4 +164,15 @@ struct ChatFeedTests {
         feed.addNotice("「打开微信」没发出去")
         #expect(kinds(feed) == [.notice("「打开微信」没发出去")])
     }
+
+    @Test("回填前已上屏的待处理输入(拼账还在后台时来的)排在回填的历史之后")
+    func seedKeepsEarlierAfterHistory() {
+        let feed = ChatFeed()
+        feed.addPendingInput(id: "e9", text: "刚说的", source: .voice)
+        feed.seed(Conversation(items: [.user("用户说:「以前的」"), .assistant(AssistantMessage(text: "以前的回答", calls: []))]))
+        #expect(feed.messages.map(\.kind) == [.user("以前的", .voice), .assistant("以前的回答"), .user("刚说的", .voice)])
+        #expect(feed.messages.last?.mark == .pending)
+        feed.startQueuedTurn(inputIDs: ["e9"])
+        #expect(feed.messages.last?.mark == nil)
+    }
 }

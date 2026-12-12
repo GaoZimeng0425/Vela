@@ -110,27 +110,47 @@ struct MainAgentRunnerTests {
         #expect(speech.spoken == ["语音的回答", "语音任务的结果"])
     }
 
-    @Test("重启:上次没读的任务结果照常开一轮转述;没读的用户的话标「未处理」、不自动跑")
+    @Test("重启:上次没读的任务结果记下、等 hub 重投时转述一轮(同一条只一轮);没读的用户的话标「未处理」、不自动跑")
     func restoreResumesResults() async throws {
-        let journal = SessionJournal(directory: FileManager.default.temporaryDirectory
-            .appendingPathComponent("vela-main-\(UUID().uuidString)"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-main-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let journal = SessionJournal(directory: dir)
         let first = ControlledModel([ControlledModel.call("click")], holding: [1])
         let crashed = runner(first, journal: journal)
         crashed.receive(Self.typed)
         #expect(await waitUntil { first.requests.count == 1 })
         crashed.receive(.person(id: "event:2", source: .text, transcript: "没来得及读"))
         crashed.receive(Self.result(3))
-        try await Task.sleep(for: .milliseconds(50))  // 旁注落盘
+        #expect(await waitForNotes(in: dir, ids: ["event:2", "event:3"]))
 
         let second = ControlledModel([ControlledModel.say("t-3 好了")])
         let feed = ChatFeed()
         let restarted = runner(second, feed: feed, journal: journal)
+        #expect(restarted.unreadEventIDs == ["event:3"])
+        #expect(!restarted.isRunning)  // 不从记录里读回来跑
+        #expect(feed.messages.contains { $0.kind == .user("没来得及读", .text) && $0.mark == .unprocessed })
+        // hub 重投:认出是上次没转述的,转述一轮;再投一次(读回 + 重投)也只一轮
+        #expect(restarted.takeUnreadEvent("event:3"))
+        restarted.receive(Self.result(3))
+        restarted.receive(Self.result(3))
         await restarted.settle()
         #expect(second.requests.count == 1)
         #expect(userTexts(second.requests[0]).last == "〔任务结果 · 任务 t-3 完成〕\n结论:好了")
-        #expect(feed.messages.contains { $0.kind == .user("没来得及读", .text) && $0.mark == .unprocessed })
         crashed.stop()
         first.release(1)
         await crashed.settle()
+    }
+}
+
+/// 等会话记录里出现这些 id 的旁注(落盘是排队写的)
+@MainActor
+func waitForNotes(in dir: URL, ids: Set<String>) async -> Bool {
+    await waitUntil {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let noted = files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
+            let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
+            return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
+        }
+        return ids.isSubset(of: Set(noted))
     }
 }

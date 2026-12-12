@@ -50,7 +50,8 @@ extension MainAgentRunner {
     }
 
     /// 拼回的账装进来。最近一次运行里没读到的输入:人说的标「未处理」、不自动跑;
-    /// 任务结果、Webhook、定时是既成的事实,照常开一轮转述(4.4 第 9 条)。
+    /// 任务结果、Webhook、定时是既成的事实,照常开一轮转述(4.4 第 9 条)——但不从记录里读回来跑:
+    /// 由 hub 把它们重投一遍(组装根按 `unreadEventIDs` 认),这样有产出句柄、按根事件定播报,与运行期一样。
     func apply(_ seed: RestoredLedger) {
         lastLog = seed.conversation
         unjournaledEntries = seed.unjournaledEntries
@@ -58,11 +59,7 @@ extension MainAgentRunner {
         summaryFailures = Self.trailingSummaryFailures(seed.conversation)
         let unread = seed.unreadInputs
         feed?.seed(seed.conversation, unread: unread.filter { $0.source.isPerson })
-        for note in unread where !note.source.isPerson {
-            let label = EventInputLabel.parse(note.text)
-            receive(MainAgentInput(id: note.id, text: note.text, display: label?.title ?? note.text,
-                                   source: note.source, speaks: false))
-        }
+        unreadEventIDs = Set(unread.filter { !$0.source.isPerson }.map(\.id))
     }
 
     /// 后台拼账还没装进来就等它装好(几处同时等都等同一个任务,先醒的装账)。
@@ -101,13 +98,26 @@ extension MainAgentRunner {
     }
 
     /// 重新开始(4.3 第 7 条):把当前这本账归档、另起一本;有运行在跑不做。
+    /// 判断之后当场占位:新账第一段当场发号(文件序在之后来的输入之前),整件事排进运行链——
+    /// 之后来的输入照常开运行,但排在它后面、接着新账做,重新开始不会被悄悄撤销。
     public func startOver() async -> StartOverOutcome {
         await awaitRestore()
-        guard !isRunning else { return .busy }
+        guard !isRunning, !startOverPending else { return .busy }
+        startOverPending = true
+        let tape = journal?.makeTape()
+        let work = enqueue { [weak self] () -> StartOverOutcome in
+            guard let self else { return .done }
+            defer { self.startOverPending = false }
+            return await self.restartLedger(tape)
+        }
+        return await work.value
+    }
+
+    private func restartLedger(_ tape: SessionTape?) async -> StartOverOutcome {
         let archived = lastSessionID
         var newHead: String?
-        if let journal {
-            let tape = await journal.open(.init(kind: .agent, model: modelName))
+        if let journal, let tape {
+            await tape.record(.sessionStart(.init(kind: .agent, model: modelName)))
             await tape.record(.ledgerRestart(.init(archived: archived)))
             guard await tape.failedWrites == 0 else {
                 try? FileManager.default.removeItem(at: journal.fileURL(for: tape.id))

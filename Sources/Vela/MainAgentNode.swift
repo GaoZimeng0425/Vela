@@ -16,23 +16,58 @@ struct MainAgentNode: EventNode {
 
 /// 主 Agent 与 EventHub 之间的口:把事件转成主 Agent 的输入,记下每条输入的产出句柄——
 /// 主 Agent 的工具发事件时用当前这一轮最近读进账的那条输入的句柄,深度与根序号由 hub 按它推算。
+/// 句柄在那条输入的那一轮结束(或被手动停止作废)时放掉。
+///
+/// 重启(启动界线以下的投递):用户的话不自动跑(待取的记「出错:进程重启时丢弃」,已取的跳过);
+/// 任务结果、Webhook、定时只接两种——上次还待取的,和上次收下了却没转述的(主 Agent 从会话记录读回的
+/// `unreadEventIDs`)。组装根让 hub 从这些里最早的一条起重放一遍,其余已处理过的跳过。
 @MainActor
 final class MainAgentPort {
     let runner: MainAgentRunner
     /// 本次打开日志库时的启动界线:不大于它的投递是上次进程留下的
     private let startupBoundary: Int
+    /// 启动时主 Agent 名下还「待取」的投递序号
+    private let pendingAtStartup: Set<Int>
     /// 按序号查事件类型(判断根事件是不是语音,定播报)
     private let typeOfEvent: @Sendable (Int) async -> String?
     private var handles: [String: EmitHandle] = [:]
-    private var handleOrder: [String] = []
-    /// 句柄最多留多少条(主 Agent 只用当前这一轮的;留宽一些给排队格)
-    private static let handleLimit = 500
 
-    init(runner: MainAgentRunner, startupBoundary: Int, typeOfEvent: @escaping @Sendable (Int) async -> String?) {
+    init(runner: MainAgentRunner, startupBoundary: Int, pendingAtStartup: Set<Int> = [],
+         typeOfEvent: @escaping @Sendable (Int) async -> String?) {
         self.runner = runner
         self.startupBoundary = startupBoundary
+        self.pendingAtStartup = pendingAtStartup
         self.typeOfEvent = typeOfEvent
+        runner.onInputsSettled = { [weak self] ids in
+            for id in ids { self?.handles[id] = nil }
+        }
     }
+
+    /// 建口并定接上的方式(主 Agent 已装好账之后调):查启动时主 Agent 名下还待取的投递,
+    /// 有上次待取或收下了却没转述的事件就从最早那条起重放,否则接着取
+    static func prepare(runner: MainAgentRunner, hub: EventHub, boundary: Int) async -> (port: MainAgentPort, start: DeliveryStart) {
+        let store = await hub.store
+        let pending = Set((try? store?.deliveries(for: TaskRouteRules.mainNodeID, states: [.pending]))?.map(\.seq) ?? [])
+        let port = MainAgentPort(runner: runner, startupBoundary: boundary, pendingAtStartup: pending) { seq in
+            try? store?.events(in: seq...seq).events.first?.type
+        }
+        let from = replayStart(unreadEventIDs: runner.unreadEventIDs, pending: pending, boundary: boundary)
+        return (port, from.map { .replay(from: $0) } ?? .resume)
+    }
+
+    /// 重启后要从哪条起重放(上次待取的、没转述的事件里最早的一条);没有就不重放
+    static func replayStart(unreadEventIDs: Set<String>, pending: Set<Int>, boundary: Int) -> Int? {
+        let unread = unreadEventIDs.compactMap(Self.seq(ofInputID:))
+        return (unread + pending.filter { $0 <= boundary }).min()
+    }
+
+    /// 输入 id(`event:<序号>`)里的序号
+    static func seq(ofInputID id: String) -> Int? {
+        id.hasPrefix("event:") ? Int(id.dropFirst("event:".count)) : nil
+    }
+
+    /// 还留着的句柄数(测试用)
+    var heldHandleCount: Int { handles.count }
 
     /// 当前这一轮的产出句柄(工具发事件用);还没有输入时为 nil
     var currentHandle: EmitHandle? {
@@ -40,18 +75,18 @@ final class MainAgentPort {
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
-        let isInput = event.type.hasPrefix("input.")
-        // 上次进程留下的用户的话不自动跑(要用户重说);结果、Webhook、定时是既成的事实,照常转述(ADR-0023 第 10 节第 5 条)
-        if isInput, event.seq <= startupBoundary { throw WorkerDeliveryRejected.discardedOnRestart }
+        if event.seq <= startupBoundary {
+            let wasPending = pendingAtStartup.contains(event.seq)
+            // 上次进程留下的用户的话不自动跑(要用户重说);结果、Webhook、定时是既成的事实,照常转述(ADR-0023 第 10 节第 5 条)
+            if event.type.hasPrefix("input.") {
+                if wasPending { throw WorkerDeliveryRejected.discardedOnRestart }
+                return
+            }
+            guard wasPending || runner.takeUnreadEvent("event:\(event.seq)") else { return }  // 重放里已处理过的
+        }
         guard let input = try await input(for: event) else { return }
-        remember(emit, for: input.id)
+        handles[input.id] = emit
         runner.receive(input)
-    }
-
-    private func remember(_ handle: EmitHandle, for id: String) {
-        handles[id] = handle
-        handleOrder.append(id)
-        if handleOrder.count > Self.handleLimit { handles[handleOrder.removeFirst()] = nil }
     }
 
     /// 事件 → 主 Agent 的输入;不该叫醒主 Agent 的(已停止的失败)返回 nil

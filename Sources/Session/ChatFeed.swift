@@ -164,7 +164,11 @@ public final class ChatFeed: ObservableObject {
     public static let seedMessageLimit = 200
 
     /// 用会话日志填充(启动时回读整本长期会话的原样投影);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
+    /// 回填前已经上屏的(拼账还在后台时就来了的输入)排在回填的历史之后。
     public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
+        let earlier = messages
+        messages = []
+        draftIndex = nil
         for item in conversation.items { append(item) }
         if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
         for note in unread {
@@ -176,6 +180,7 @@ public final class ChatFeed: ObservableObject {
                 add(.user(Self.said(in: body) ?? body, note.source.isPerson ? note.source : .text), mark: .unprocessed)
             }
         }
+        messages += earlier
         draftIndex = nil
     }
 

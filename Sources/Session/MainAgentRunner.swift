@@ -45,6 +45,10 @@ public struct MainAgentInput: Sendable, Equatable {
 /// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕、不带执行类工具,
 /// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录)。手动停止(Esc / 点按热键)只停它自己、清空两格,不碰任务。
 /// 与 `WorkerAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
+///
+/// 每次运行的收件口与它自己的记录端成对(`ActiveRun`):输入收下时在同一段同步代码里放进格、排旁注,
+/// 开场那条也一样——记录端当场开好(发号、排开场行),不等落盘。收件口在最后一轮做完时当场关上,之后来的开新运行。
+/// 运行与「重新开始」排在同一条链上依次做,账不会被两件事同时接着记。
 @MainActor
 public final class MainAgentRunner {
     let model: any LanguageModel
@@ -67,16 +71,29 @@ public final class MainAgentRunner {
     var pendingRestore: Task<RestoredLedger?, Never>?
     var summaryFailures = 0
     var unjournaledEntries: [LedgerEntry] = []
+    /// 上次进程留下、还没转述的事件类输入的 id(重启后由 hub 重投,组装根按它认出该接着转述的;取走即删)
+    public internal(set) var unreadEventIDs: Set<String> = []
+    /// 「重新开始」已占位、还没做完(测试用)
+    var startOverPending = false
 
-    /// 在跑的这次运行的收件口(nil = 空闲,来的输入开新运行)
-    private var inbox: AgentInbox?
-    /// 在跑(或排着要跑)的运行;新运行排在上一个收尾之后,账不会被两次运行同时接着记
-    private var run: Task<Void, Never>?
-    private var activeRecorder: AgentRecorder?
-    /// 记录端还没开好时进格的旁注(开好后补记)
-    private var pendingNotes: [(InboxMessage, InboxSlot, ChatFeed.Source)] = []
+    /// 一次运行:收件口与它自己的记录端成对
+    final class ActiveRun {
+        let inbox = AgentInbox()
+        let recorder: AgentRecorder
+        var task: Task<Void, Never>?
+        init(recorder: AgentRecorder) { self.recorder = recorder }
+    }
+
+    /// 在跑的这次运行(nil = 空闲,来的输入开新运行)
+    private var active: ActiveRun?
+    /// 运行链的队尾:运行与「重新开始」依次做
+    private var chainTail: Task<Void, Never>?
     /// 进过格、还没开轮的输入(开轮时按它上屏、定播报)
     private var queued: [String: MainAgentInput] = [:]
+    /// 本进程收过的输入 id:同一条事件只转述一轮
+    private var receivedIDs: Set<String> = []
+    /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
+    private var turnInputIDs: [String] = []
     /// 这一轮里读进账的输入有没有要念的
     private var turnSpeaks = false
     private var streamedText = ""
@@ -84,9 +101,11 @@ public final class MainAgentRunner {
     /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
     public private(set) var currentInputID: String?
     /// 有运行在跑
-    public var isRunning: Bool { inbox != nil }
+    public var isRunning: Bool { active != nil }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
+    /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
+    public var onInputsSettled: (@MainActor ([String]) -> Void)?
 
     public init(
         model: any LanguageModel,
@@ -123,96 +142,112 @@ public final class MainAgentRunner {
     // MARK: - 收输入
 
     /// 一条输入到了:有运行在跑就进它的收件口(不打断),否则开新的一次运行。
+    /// 同一 id 只收一次(hub 重投、重启后读回都不会叫醒两轮)。返回前旁注已排进记录端。
     public func receive(_ input: MainAgentInput) {
-        if let inbox, put(input, into: inbox) { return }
+        guard receivedIDs.insert(input.id).inserted else { return }
+        if let active, put(input, into: active) { return }
         start(input)
+    }
+
+    /// 上次进程留下、还没转述的事件:是就取走(之后同一条不再认)
+    public func takeUnreadEvent(_ id: String) -> Bool {
+        unreadEventIDs.remove(id) != nil
     }
 
     /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):取消当前这一轮、清空两格;在跑的任务不受影响。
     public func stop() {
-        run?.cancel()
+        active?.task?.cancel()
     }
 
-    /// 等在跑的运行全部收尾(测试与退出前用)
+    /// 等运行链上的事全部做完(测试与退出前用)
     public func settle() async {
-        while let current = run { await current.value; if run == current { break } }
+        while let current = chainTail { await current.value; if chainTail == current { break } }
     }
 
-    private func put(_ input: MainAgentInput, into inbox: AgentInbox) -> Bool {
+    private func put(_ input: MainAgentInput, into run: ActiveRun) -> Bool {
         let message = InboxMessage(id: input.id, text: input.text)
-        guard input.slot == .steer ? inbox.steer(message) : inbox.followUp(message) else { return false }
+        guard input.slot == .steer ? run.inbox.steer(message) : run.inbox.followUp(message) else { return false }
         // 旁注与放进格在同一段主线程同步代码里:循环读走它的事件要回到主线程才入队,旁注一定先落盘
-        if let activeRecorder {
-            activeRecorder.note(message, slot: input.slot, source: input.source)
-        } else {
-            pendingNotes.append((message, input.slot, input.source))
-        }
+        run.recorder.note(message, slot: input.slot, source: input.source)
         queued[input.id] = input
         if input.slot == .steer { feed?.addPendingInput(id: input.id, text: input.display, source: input.source) }
         return true
     }
 
     private func start(_ input: MainAgentInput) {
-        let inbox = AgentInbox()  // 当场开好:运行真正开始前来的输入也进格,不会另开一次运行
         let wasRunning = isRunning
-        self.inbox = inbox
-        activeRecorder = nil  // 上一次运行还在收尾时,这次的旁注不能记到它的文件里:先攒着,开好记录端再补记
+        let run = ActiveRun(recorder: .opening(.init(kind: .agent, model: modelName, input: input.source.rawValue),
+                                               journal: journal, model: modelName))
+        // 开场这条也先排旁注再返回:hub 记「已取」之后、开场条目入账之前退出,重启时它算没读
+        run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
+        active = run
         if !wasRunning { onRunningChanged?(true) }
-        let previous = run
-        let task = Task { @MainActor [weak self] in
+        run.task = enqueue { [weak self] in await self?.perform(input, run: run) }
+    }
+
+    /// 排进运行链:等前一件做完再做
+    @discardableResult
+    func enqueue<T: Sendable>(_ body: @escaping @MainActor () async -> T) -> Task<T, Never> {
+        let previous = chainTail
+        let work = Task { @MainActor in
             await previous?.value
-            await self?.perform(input, inbox: inbox)
+            return await body()
         }
-        run = task
+        let link = Task { @MainActor in _ = await work.value }
+        chainTail = link
         Task { @MainActor [weak self] in
-            await task.value
-            if self?.run == task { self?.run = nil }
+            await link.value
+            if self?.chainTail == link { self?.chainTail = nil }
         }
+        return work
     }
 
     // MARK: - 一次运行
 
-    private func perform(_ input: MainAgentInput, inbox: AgentInbox) async {
-        defer {
-            if self.inbox === inbox {
-                self.inbox = nil
-                activeRecorder = nil
-                onRunningChanged?(false)
-            }
-        }
+    private func perform(_ input: MainAgentInput, run: ActiveRun) async {
         await awaitRestore()
-        let recorder = await openRecorder(input.source)
-        activeRecorder = recorder
-        for (message, slot, source) in pendingNotes { recorder.note(message, slot: slot, source: source) }
-        pendingNotes = []
         let outcome = await withTaskCancellationHandler {
-            await serve(input, inbox: inbox, recorder: recorder)
-        } onCancel: {
+            await serve(input, run: run)
+        } onCancel: { [inbox = run.inbox] in
             inbox.close()  // 被停那一刻就关上:之后来的输入开新的运行,不落进要作废的格子
         }
-        await recorder.end(outcome.0, reason: outcome.1)
+        retire(run)
+        await run.recorder.end(outcome.0, reason: outcome.1)
+    }
+
+    /// 这次运行不再收输入:之后来的开新运行
+    private func retire(_ run: ActiveRun) {
+        guard active === run else { return }
+        active = nil
+        onRunningChanged?(false)
     }
 
     /// 开场那一轮 → 收件口里的逐条各开一轮 → 返回最重的一轮的结局(记进 session-end)。
-    private func serve(_ opening: MainAgentInput, inbox: AgentInbox, recorder: AgentRecorder)
-        async -> (JournalEntry.SessionEnd.Outcome, String?) {
+    private func serve(_ opening: MainAgentInput, run: ActiveRun) async -> (JournalEntry.SessionEnd.Outcome, String?) {
+        let recorder = run.recorder
         var ledger = await openingLedger(recorder: recorder)
         let runFirstSeq = ledger.append(.user(opening.text))
-        await recorder.record(ledger: ledger.entries[ledger.entries.count - 1])
+        await recorder.read(InboxMessage(id: opening.id, text: opening.text), seq: runFirstSeq)
         beginTurn([opening], fromInbox: false)
-        var turn = await runTurn(ledger, inbox: inbox, recorder: recorder, runFirstSeq: runFirstSeq)
+        var turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
-        while !Task.isCancelled, let next = inbox.takeNextTurn() {
+        while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
             ledger = turn.ledger
             for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
             beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
-            turn = await runTurn(ledger, inbox: inbox, recorder: recorder, runFirstSeq: runFirstSeq)
+            turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
         if Task.isCancelled {
-            let discarded = inbox.discardAll()
+            let discarded = run.inbox.discardAll()
+            recorder.discard(discarded.map(\.id))
             feed?.markInputsUnprocessed(discarded.map(\.id))
             for message in discarded { queued[message.id] = nil }
+            onInputsSettled?(discarded.map(\.id))
+        } else {
+            // 最后一轮做完:收件口当场关上(与上面取空在同一段同步代码里),之后来的输入开新运行,不会落进没人读的格子
+            run.inbox.close()
+            retire(run)
         }
         return (worst.outcome, worst.reason)
     }
@@ -223,6 +258,7 @@ public final class MainAgentRunner {
         if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
         for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
         turnSpeaks = inputs.contains { $0.speaks }
+        turnInputIDs = inputs.map(\.id)
         currentInputID = inputs.last?.id
         streamedText = ""
     }
@@ -264,6 +300,8 @@ public final class MainAgentRunner {
         // 到步数上限:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
         if turn.outcome == .stepLimit { inbox.moveSteerToFollowUp() }
         feed?.endTurn(turn.outcome, reason: turn.reason)
+        onInputsSettled?(turnInputIDs)
+        turnInputIDs = []
         return turn
     }
 
@@ -278,6 +316,7 @@ public final class MainAgentRunner {
     private func observe(_ event: LoopEvent) {
         if case .inputRead(let message, _) = event {
             currentInputID = message.id
+            turnInputIDs.append(message.id)
             if queued.removeValue(forKey: message.id)?.speaks == true { turnSpeaks = true }
         }
         feed?.handle(event)
@@ -318,18 +357,13 @@ public final class MainAgentRunner {
         status.show(.thinking(detail: text.count > 80 ? "…\(tail)" : String(tail)))
     }
 
-    private func openRecorder(_ source: ChatFeed.Source) async -> AgentRecorder {
-        let start = JournalEntry.SessionStart(kind: .agent, model: modelName, input: source.rawValue)
-        let tape = await journal?.open(start)
-        return AgentRecorder(tape: tape, model: modelName, started: .now, journal: journal, segmentStart: start)
-    }
-
-    /// 收件口里有、却不在 `queued` 里的(不该发生):按人说的兜底上屏
-    private static func fallbackInput(_ message: InboxMessage) -> MainAgentInput {
-        let label = EventInputLabel.parse(message.text)
-        let source = label?.source ?? .text
+    /// 收件口里有、却不在 `queued` 里的(不该发生):认得标签按标签;认不出的按资料(不当成用户的话)
+    static func fallbackInput(_ message: InboxMessage) -> MainAgentInput {
+        guard let label = EventInputLabel.parse(message.text) else {
+            return MainAgentInput(id: message.id, text: message.text, display: "资料(来源不明)", source: .webhook, speaks: false)
+        }
         return MainAgentInput(id: message.id, text: message.text,
-                              display: source.isPerson ? (label?.body ?? message.text) : (label?.title ?? message.text),
-                              source: source, speaks: false)
+                              display: label.source.isPerson ? (ChatFeed.said(in: label.body) ?? label.body) : label.title,
+                              source: label.source, speaks: false)
     }
 }

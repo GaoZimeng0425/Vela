@@ -19,9 +19,15 @@ public struct SessionJournal: Sendable {
 
     /// 开一场:发号并写 `session-start`。
     public func open(_ start: JournalEntry.SessionStart) async -> SessionTape {
-        let tape = SessionTape(id: Self.makeID(now()), journal: self, now: now)
+        let tape = makeTape()
         await tape.record(.sessionStart(start))
         return tape
+    }
+
+    /// 当场发号、还没写任何行的写入端(调用方接着记开场行)。文件名按发号时刻排序:
+    /// 主 Agent 在收下输入的那一刻就发号,文件序与输入先后一致
+    func makeTape() -> SessionTape {
+        SessionTape(id: Self.makeID(now()), journal: self, now: now)
     }
 
     /// UTC 时间前缀 + 6 位随机十六进制:按文件名排序即时间序(夏令时回拨、改时区都不乱序)。
