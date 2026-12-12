@@ -3,10 +3,10 @@ import Testing
 @testable import TaskBoard
 
 /// 任务看板(ADR-0024 4.6):一段事件进,断言卡上的状态。
-@Suite("TaskBoard")
+@Suite("TaskLedger")
 struct TaskBoardTests {
-    private func board(_ script: EventScript) -> (TaskBoard, [TaskBoardRejection]) {
-        let board = TaskBoard()
+    private func board(_ script: EventScript) -> (TaskLedger, [TaskBoardRejection]) {
+        let board = TaskLedger()
         let rejections = board.replay(script.events)
         return (board, rejections)
     }
@@ -185,7 +185,7 @@ struct TaskBoardTests {
         script.dispatch("b")
         script.progress("b", "start")
         script.failed("b", reason: "processRestart", from: "vela")
-        let board = TaskBoard(appSource: "vela")
+        let board = TaskLedger(appSource: "vela")
         #expect(board.replay(script.events).isEmpty)
         #expect(board.card(taskID: "a")?.worker == "desktop2")
         #expect(board.card(taskID: "b")?.worker == "desktop")
@@ -200,9 +200,9 @@ struct TaskBoardTests {
         script.progress("b", "start", from: "research")
         script.progress("a", "step", tool: "click", note: "点")
         script.failed("b", reason: "error", from: "research")
-        let first = TaskBoard()
+        let first = TaskLedger()
         first.replay(script.events)
-        let second = TaskBoard()
+        let second = TaskLedger()
         second.replay(script.events)
         #expect(first.allCards == second.allCards)
         #expect(first.allCards.map(\.taskID) == ["a", "b"])
@@ -210,7 +210,7 @@ struct TaskBoardTests {
 
     @Test("订阅状态变化:每次卡变了推一份新状态")
     func cardChangesStream() async throws {
-        let board = TaskBoard()
+        let board = TaskLedger()
         let changes = board.cardChanges()
         var script = EventScript()
         script.dispatch("t1")

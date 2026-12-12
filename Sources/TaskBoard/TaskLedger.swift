@@ -14,7 +14,7 @@ public struct TaskBoardRejection: Error, Sendable, Equatable, CustomStringConver
 /// 对外两个口:订阅状态变化(cardChanges)、按任务号查(card(taskID:))。
 /// 读(查卡、订阅)可以在任意线程并发;写(apply、replay)只能串行调用——事件的先后就是卡的走法,
 /// 并发喂进来先后不定,结果也就不定。节点适配器的取件循环天然串行。
-public final class TaskBoard: @unchecked Sendable {
+public final class TaskLedger: @unchecked Sendable {
     private let lock = NSLock()
     private var cardsByID: [String: TaskCard] = [:]
     /// 建卡先后(按任务号),allCards 按它排

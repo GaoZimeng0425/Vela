@@ -9,7 +9,7 @@ struct TaskBoardNode: EventNode {
     /// 看板在路由表里的 id(ADR-0023 第 9 节第 3 条)
     static let nodeID = "board"
 
-    let board: TaskBoard
+    let board: TaskLedger
     var id: String { Self.nodeID }
 
     func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws {

@@ -50,7 +50,7 @@ final class AppEnvironment: ObservableObject {
     /// 路由表加载器:内建默认表 + ~/.vela/routes.json(存在就整份替换),监视热重载
     let routeLoader: RouteTableLoader
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
-    let taskBoard: TaskBoard
+    let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
     let taskBoardStartup: Task<TaskBoardStartup.Outcome, Never>
     /// 上次启动已提示过的「看板跳过的事件」序号(UserDefaults 键):历史坏事件不每次启动都弹
@@ -225,7 +225,7 @@ final class AppEnvironment: ObservableObject {
         }
         let hubForRoutes = eventHub
         // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
-        let taskBoard = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
         self.taskBoard = taskBoard
         self.taskBoardStartup = Task.detached { [eventHub] in
             let outcome = await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)

@@ -24,7 +24,7 @@ enum TaskBoardStartup {
     /// 补发要在看板接上之前写进日志库——投递记录写库时就按路由生成,重放的那一遍才包含它们,
     /// 卡停在「失败」,之前走过的步骤都还在。重放中途停下时报一条错误,Outcome 标未完成。
     @discardableResult
-    static func run(hub: EventHub, board: TaskBoard, onProblem: @escaping EventHub.ProblemHandler) async -> Outcome {
+    static func run(hub: EventHub, board: TaskLedger, onProblem: @escaping EventHub.ProblemHandler) async -> Outcome {
         let store = await hub.store
         var reissued: [String] = []
         if let store {

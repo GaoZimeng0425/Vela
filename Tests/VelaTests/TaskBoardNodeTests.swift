@@ -53,7 +53,7 @@ struct TaskBoardNodeTests {
     func liveEventsDriveBoard() async throws {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         await sendHalfDone(hub, "t1")
         await hub.receive(event("n1", "task.desktop.notice", "t1", ["text": .string("顺便存一下")]), from: "main")
@@ -83,7 +83,7 @@ struct TaskBoardNodeTests {
     func mismatchMarksDeliveryFailed() async throws {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         let ghost = try #require(await hub.receive(event("g", "task.progress", "ghost", ["phase": .string("start")]), from: "desktop"))
         await hub.receive(event("d", "task.desktop", "t1", ["instruction": .string("x")]), from: "main")
@@ -100,7 +100,7 @@ struct TaskBoardNodeTests {
         // 上一个进程:两件任务,一件做完、一件做到一半就「崩」了
         do {
             let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
-            let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+            let board = TaskLedger(appSource: BuiltinRoutes.appSource)
             await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
             await hub.receive(event("done-d", "task.desktop", "done", ["instruction": .string("x")]), from: "main")
             await hub.receive(event("done-c", "task.completed", "done", ["conclusion": .string("好了")]), from: "desktop")
@@ -111,7 +111,7 @@ struct TaskBoardNodeTests {
         // 这一个进程:新的日志库连接、新的看板
         let store = try EventStore(url: url)
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let reissued = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         #expect(reissued.reissued == ["half"])
         // run 等到重放完成才返回:不用轮询,卡已经重建好
@@ -126,7 +126,7 @@ struct TaskBoardNodeTests {
         #expect(board.rejections.isEmpty)
         // 再启动一次:已有失败结果,不再补发
         let again = await TaskBoardStartup.run(hub: EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table),
-                                               board: TaskBoard(appSource: BuiltinRoutes.appSource), onProblem: { _ in })
+                                               board: TaskLedger(appSource: BuiltinRoutes.appSource), onProblem: { _ in })
         #expect(again.reissued.isEmpty)
     }
 
@@ -134,7 +134,7 @@ struct TaskBoardNodeTests {
     func exportedEventsReproduceBoard() async throws {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
-        let live = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let live = TaskLedger(appSource: BuiltinRoutes.appSource)
         await TaskBoardStartup.run(hub: hub, board: live, onProblem: { _ in })
         await sendHalfDone(hub, "a")
         await hub.receive(event("b-d", "task.desktop", "b", ["instruction": .string("y")]), from: "main")
@@ -145,7 +145,7 @@ struct TaskBoardNodeTests {
         let file = tempURL("jsonl")
         defer { try? FileManager.default.removeItem(at: file) }
         try store.export(seqs: 1...last, to: file)
-        let replayed = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let replayed = TaskLedger(appSource: BuiltinRoutes.appSource)
         let exported = try EventStore.readExport(file)
         #expect(exported.unreadable.isEmpty)
         let rejections = replayed.replay(exported.events.map(TaskBoardEvent.init))
@@ -156,7 +156,7 @@ struct TaskBoardNodeTests {
     /// 上一个进程:往文件日志库里写一段事件(看板不一定接着),然后放下
     private func previousProcess(_ url: URL, connectBoard: Bool, _ body: (EventHub) async -> Void) async throws {
         let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
-        if connectBoard { await TaskBoardStartup.run(hub: hub, board: TaskBoard(appSource: BuiltinRoutes.appSource), onProblem: { _ in }) }
+        if connectBoard { await TaskBoardStartup.run(hub: hub, board: TaskLedger(appSource: BuiltinRoutes.appSource), onProblem: { _ in }) }
         await body(hub)
         await hub.disconnect(TaskBoardNode.nodeID)
     }
@@ -173,7 +173,7 @@ struct TaskBoardNodeTests {
         let fresh = try #require(await hub.receive(event("new-d", "task.desktop", "new", ["instruction": .string("y")]), from: "main"))
         #expect(fresh.seq > store.startupBoundary)
         #expect(try UnfinishedTasks.find(in: store) == ["old"])
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let outcome = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         #expect(outcome.reissued == ["old"])
         #expect(board.card(taskID: "old")?.column == .failed)
@@ -191,7 +191,7 @@ struct TaskBoardNodeTests {
         let store = try EventStore(url: url)
         #expect(try store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).count == 2)
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let outcome = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         #expect(outcome.reissued.isEmpty)
         #expect(outcome.rejections.isEmpty)
@@ -215,7 +215,7 @@ struct TaskBoardNodeTests {
             }
         }
         let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         async let startup = TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         let newCount = 50
         for index in 0..<newCount {
@@ -245,7 +245,7 @@ struct TaskBoardNodeTests {
         }
         let problems = ProblemBox()
         let outcome = await TaskBoardStartup.run(hub: EventHub(store: store, routes: BuiltinRoutes.table),
-                                                 board: TaskBoard(appSource: BuiltinRoutes.appSource), onProblem: problems.handler)
+                                                 board: TaskLedger(appSource: BuiltinRoutes.appSource), onProblem: problems.handler)
         #expect(!outcome.replayCompleted)
         #expect(problems.all.contains { $0.severity == .error && $0.message.contains("没能重放完") })
     }
@@ -261,7 +261,7 @@ struct TaskBoardNodeTests {
         }
         let store = try EventStore(url: url)
         try await store.db.write { try $0.execute(sql: "UPDATE event SET body = '{' WHERE seq = 3") }
-        let board = TaskBoard(appSource: BuiltinRoutes.appSource)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let outcome = await TaskBoardStartup.run(hub: EventHub(store: store, routes: BuiltinRoutes.table),
                                                  board: board, onProblem: { _ in })
         #expect(outcome.replayCompleted)
