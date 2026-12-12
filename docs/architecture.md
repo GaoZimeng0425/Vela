@@ -193,11 +193,11 @@ sequenceDiagram
 | 投递与续读 | `EventStore` + `EventHub.connect` | 每次投递三态（待取 / 已取 / 出错）+ 每节点处理位置（cursor）；节点接上时 `.resume` 接着取待取的，或 `.replay(from:)` 从头重交；节点处理中产出的事件只经产出句柄 `EmitHandle` 交回 |
 | 路由表 | `EventCore.RouteTableLoader` + `Vela.BuiltinRoutes` | 内建默认表 + `~/.vela/routes.json`（存在就整份替换）；校验不过沿用上一份有效的表并提示；监视目录热重载 |
 | 任务看板 | `TaskBoard.TaskLedger` + `Vela.TaskBoardNode` | 收 `task.*` 建卡走列；启动先补发上次没跑完的任务的失败事件，再从 0 重放 |
-| 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮 |
+| 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（排队格机制已在，生产还没有写入方，任务结果等随第 6 步接入） |
 | 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上 |
 | UI 面 | `StatusSurface` / `Vela/Chat` / `Vela/Settings` | 状态浮窗是会话期临时面板；对话窗口常驻且可滚动；设置只在菜单里打开 |
 
-数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、用量统计；旧的 `events.jsonl` 不迁移、不读也不删（ADR-0023 第 10 节第 1 条）；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
+数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
 
 ## 五、当前未接线 / 已立项未实施
 

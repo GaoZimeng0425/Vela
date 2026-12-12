@@ -257,7 +257,7 @@ final class AppEnvironment: ObservableObject {
                     summary: "事件管道演示", body: .object(["hello": .string("event-foundation")])
                 )
                 await hub.receive(event, from: "demo")
-                AgentFlow.dbg("VELA_EVENT_DEMO tick 已投递(无人认领,仅记录):\(event.id)")
+                AgentFlow.dbg("VELA_EVENT_DEMO tick 已投递(无人接,仅记录):\(event.id)")
             }
         }
         coordinator.onMissedUtterance = { [presenter, sound] in
