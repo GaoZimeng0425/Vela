@@ -10,7 +10,10 @@ import TaskBoard
 /// 3. 每个干活 Agent 的任务、捎话、停止三类事件都有路由投到它;
 /// 4. app 配置的每个入口都在表里声明了它产出的每类事件,且每类都有路由(按 app 的入口清单查,不按表里写了的节点查);
 /// 5. 结果三类都投到主 Agent;任务事件都投到看板;
-/// 6. 干活 Agent 的类型不得占用系统保留的后缀(progress、completed……)。
+/// 6. 干活 Agent 的类型不得占用系统保留的后缀(progress、completed……);
+/// 7. 各发出方的 produces 声明了它要发的类型(hub 按 declares 拒收未声明的产出,拒收只记日志,不校验就会静默丢事件):
+///    主 Agent 对每种能派的活声明任务、捎话、停止三类;每个干活 Agent 声明进度与结果三类;组装根在表里时声明 task.failed。
+///    判定与 hub 同一套(`RouteTable.declares(node:produces:)`)。
 struct TaskRouteRules: Sendable {
     /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let mainNodeID = "main"
@@ -40,16 +43,19 @@ struct TaskRouteRules: Sendable {
             { rules.resultRoutes($0) },
             { rules.boardRoutes($0) },
             { rules.reservedKinds($0) },
+            { rules.producesDeclarations($0) },
         ]
     }
 
     // MARK: - 能派的类型
 
-    /// 能派的类型(4.5 第 7 条第一道):consumes 里逐字写着 task.<自己的 id> 的节点,通配不算,保留后缀不算。
+    /// 能派的类型(4.5 第 7 条第一道):app 认得的干活 Agent(`workerKinds`)里,consumes 逐字写着 task.<自己的 id> 的节点;
+    /// 通配不算,保留后缀不算,看板、主 Agent 等写了 task.<id> 也不算活。
     /// 这份清单写进派活的工具定义;派活先核对类型在清单里。按 id 排序,结果稳定。
-    static func dispatchableKinds(in table: RouteTable) -> [String] {
+    func dispatchableKinds(in table: RouteTable) -> [String] {
         table.nodes.keys.sorted().filter { id in
-            !TaskEventType.reservedSuffixes.contains(id)
+            workerKinds.contains(id)
+                && !TaskEventType.reservedSuffixes.contains(id)
                 && table.nodes[id]?.consumes.contains("task.\(id)") == true
         }
     }
@@ -83,7 +89,7 @@ struct TaskRouteRules: Sendable {
 
     /// 规则 3:每个干活 Agent 的任务、捎话、停止都有路由投到它(主 Agent 发的)
     func workerRoutes(_ table: RouteTable) -> [EventCoreProblem] {
-        Self.dispatchableKinds(in: table).flatMap { kind in
+        dispatchableKinds(in: table).flatMap { kind in
             Self.taskTypes(of: kind).filter { type in
                 !table.targets(forType: type, source: Self.mainNodeID).contains(kind)
             }.map { type in
@@ -95,10 +101,9 @@ struct TaskRouteRules: Sendable {
     /// 规则 4:每个入口在表里声明了产出,且产出的每类事件都有去处
     func entryRoutes(_ table: RouteTable) -> [EventCoreProblem] {
         entries.keys.sorted().flatMap { id -> [EventCoreProblem] in
-            let produces = table.nodes[id]?.produces ?? []
             return (entries[id] ?? []).flatMap { type -> [EventCoreProblem] in
                 var problems: [EventCoreProblem] = []
-                if !produces.contains(where: { TypeMatch.matches($0, type) }) {
+                if table.declares(node: id, produces: type) != true {
                     problems.append(.error("入口 \(id) 没有在 nodes 里声明产出「\(type)」"))
                 }
                 if table.targets(forType: type, source: id).isEmpty {
@@ -121,13 +126,14 @@ struct TaskRouteRules: Sendable {
     /// 规则 5 后半:任务事件都投到看板
     func boardRoutes(_ table: RouteTable) -> [EventCoreProblem] {
         var expected: [(sender: String, type: String)] = []
-        for kind in Self.dispatchableKinds(in: table) {
+        for kind in dispatchableKinds(in: table) {
             expected += Self.taskTypes(of: kind).map { (Self.mainNodeID, $0) }
             expected += Self.workerProduces.map { (kind, $0) }
         }
         expected.append((appSource, "task.failed"))
         let missing = expected.filter { !table.targets(forType: $0.type, source: $0.sender).contains(Self.boardNodeID) }
-        return missing.map(\.type).uniqued().map { type in
+        var seen = Set<String>()
+        return missing.map(\.type).filter { seen.insert($0).inserted }.map { type in
             .error("任务事件「\(type)」到不了看板:缺一条 task.* → \(Self.boardNodeID) 的路由")
         }
     }
@@ -143,26 +149,21 @@ struct TaskRouteRules: Sendable {
         }
     }
 
+    /// 规则 7:各发出方在 produces 里声明了要发的类型(主 Agent 的三类、干活 Agent 的四类、组装根的 task.failed)
+    func producesDeclarations(_ table: RouteTable) -> [EventCoreProblem] {
+        let kinds = dispatchableKinds(in: table)
+        var expected: [(sender: String, types: [String])] = [(Self.mainNodeID, kinds.flatMap(Self.taskTypes(of:)))]
+        expected += kinds.map { ($0, Self.workerProduces) }
+        if table.nodes[appSource] != nil { expected.append((appSource, ["task.failed"])) }
+        return expected.flatMap { sender, types in
+            types.filter { table.nodes[sender] != nil && table.declares(node: sender, produces: $0) != true }.map { type in
+                .error("\(sender) 的 produces 没有声明「\(type)」:hub 会拒收它发的这类事件(只记一笔日志)")
+            }
+        }
+    }
+
     /// 结果事件的发出方与各自发的类型:每个干活 Agent 发三类,组装根补发 task.failed
     private func resultSenders(_ table: RouteTable) -> [(String, [String])] {
-        Self.dispatchableKinds(in: table).map { ($0, Self.resultTypes) } + [(appSource, ["task.failed"])]
-    }
-}
-
-/// 节点声明里的类型模式(精确或「前缀.*」)是否命中一个具体类型;与 EventCore 的匹配规则一致
-enum TypeMatch {
-    static func matches(_ pattern: String, _ type: String) -> Bool {
-        if pattern.hasSuffix(".*") {
-            let prefix = String(pattern.dropLast())
-            return type.hasPrefix(prefix) && type.count > prefix.count
-        }
-        return pattern == type
-    }
-}
-
-private extension Array where Element: Hashable {
-    func uniqued() -> [Element] {
-        var seen = Set<Element>()
-        return filter { seen.insert($0).inserted }
+        dispatchableKinds(in: table).map { ($0, Self.resultTypes) } + [(appSource, ["task.failed"])]
     }
 }

@@ -43,7 +43,7 @@ struct MainAgentNodeTests {
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary)
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
         var counter = 0
-        let kinds = TaskRouteRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in
+        let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in
             (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
         }
         let tools = MainAgentTools(kinds: kinds, board: board, port: nil, makeTaskID: { counter += 1; return "t-\(counter)" })

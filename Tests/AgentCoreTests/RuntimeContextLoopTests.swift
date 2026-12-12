@@ -47,6 +47,17 @@ struct RuntimeContextLoopTests {
         func render() async -> String { "" }
     }
 
+    /// 记下每次压缩检查拿到的请求外壳,账原样交回
+    final class EnvelopeSpy: Compacting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [RequestEnvelope] = []
+        func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+            lock.withLock { seen.append(envelope) }
+            return ledger
+        }
+        var envelopes: [RequestEnvelope] { lock.withLock { seen } }
+    }
+
     @Test("不给传感器:每步不追加观察条目,请求里也没有观察")
     func noSensors() async throws {
         let model = CapturingModel()
@@ -58,6 +69,15 @@ struct RuntimeContextLoopTests {
             #expect(!request.items.contains { if case .observation = $0 { true } else { false } })
         }
         #expect(outcome.finalText == "好了")
+    }
+
+    @Test("不给传感器:压缩检查拿到的外壳标明不观察(记账不为截图留余量)")
+    func noSensorsEnvelopeNotObserving() async throws {
+        let spy = EnvelopeSpy()
+        _ = try await AgentLoop(model: CapturingModel(), tools: OkTools(), sensors: nil, system: "s", compactor: spy)
+            .run(Conversation(items: [.user("用户说:「扫一下下载」")]))
+        #expect(!spy.envelopes.isEmpty)
+        #expect(spy.envelopes.allSatisfy { !$0.observes })
     }
 
     @Test("注入的尾部状态每步现画一份,经 runtimeContext 出请求,不进账")

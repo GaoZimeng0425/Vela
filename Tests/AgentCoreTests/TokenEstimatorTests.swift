@@ -71,6 +71,17 @@ struct TokenEstimatorTests {
         #expect(estimator.nextRequestTokens(two, envelope: RequestEnvelope(system: "")) == 0 + 1 + 100)
     }
 
+    @Test("不观察的运行(主 Agent):不留截图与观察余量,估算 = 账以外的部分 + 视图")
+    func noObservationReserveWhenNotObserving() {
+        let ledger = Conversation(items: [.user("用户说:「好」"), .assistant(AssistantMessage(text: "嗯", calls: []))])
+        let envelope = RequestEnvelope(system: "系统", runtimeContext: "状态", observes: false)
+        let expected = ledger.compactedForModel(keepingLatestObservations: 0)
+            .reduce(estimator.tokens(of: envelope)) { $0 + estimator.tokens(of: $1) }
+        #expect(estimator.nextRequestTokens(ledger, envelope: envelope) == expected)
+        let observing = RequestEnvelope(system: "系统", runtimeContext: "状态")
+        #expect(estimator.nextRequestTokens(ledger, envelope: observing) == expected + 100)
+    }
+
     @Test("触发线:默认窗口的 80%,达到即触发;非法参数回落到下界与默认比例")
     func budget() {
         let budget = ContextBudget(windowTokens: 1_000)

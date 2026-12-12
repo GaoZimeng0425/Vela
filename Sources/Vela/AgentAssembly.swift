@@ -64,7 +64,7 @@ final class AgentAssembly {
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)
     static func mainTools(routes: RouteTable, board: TaskLedger) -> MainAgentTools {
-        let kinds = TaskRouteRules.dispatchableKinds(in: routes).map { kind in
+        let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
         }
         return MainAgentTools(kinds: kinds, board: board, port: nil)

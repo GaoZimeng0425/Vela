@@ -47,14 +47,61 @@ struct TaskRouteRulesTests {
         #expect(Set(table.targets(forType: "task.undelivered", source: "desktop")) == ["board", "main"])
     }
 
-    @Test("能派的类型:逐字声明 task.<自己的 id> 的节点;看板吃 task.* 不算,保留后缀不算")
+    @Test("能派的类型:app 认得的干活 Agent 里逐字声明 task.<自己的 id> 的;看板吃 task.* 不算,保留后缀不算")
     func dispatchableKinds() {
-        #expect(TaskRouteRules.dispatchableKinds(in: BuiltinRoutes.table) == ["desktop", "rewrite"])
+        #expect(rules.dispatchableKinds(in: BuiltinRoutes.table) == ["desktop", "rewrite"])
         let withResearch = table { table in
             table.nodes["research"] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: "research"))
             table.nodes["progress"] = NodeDeclaration(consumes: ["task.progress"])
         }
-        #expect(TaskRouteRules.dispatchableKinds(in: withResearch) == ["desktop", "research", "rewrite"])
+        let researchRules = TaskRouteRules(workerKinds: Set(BuiltinRoutes.workerKinds).union(["research"]),
+                                           entries: BuiltinRoutes.entries, appSource: "app")
+        #expect(researchRules.dispatchableKinds(in: withResearch) == ["desktop", "research", "rewrite"])
+        // app 不认得的 research 不算活
+        #expect(rules.dispatchableKinds(in: withResearch) == ["desktop", "rewrite"])
+    }
+
+    @Test("看板、主 Agent 逐字写了 task.board / task.main:不当成活")
+    func boardAndMainAreNotKinds() {
+        let claimed = table { table in
+            table.nodes["board"]?.consumes.append("task.board")
+            table.nodes["main"]?.consumes.append("task.main")
+        }
+        #expect(rules.dispatchableKinds(in: claimed) == ["desktop", "rewrite"])
+    }
+
+    @Test("干活 Agent 的 produces 去掉进度与失败:报错(hub 会拒收)")
+    func workerProducesMissing() {
+        let problems = errors(table { table in
+            table.nodes["desktop"]?.produces = ["task.completed", "task.undelivered"]
+        })
+        #expect(problems.contains { $0.contains("desktop 的 produces") && $0.contains("「task.progress」") })
+        #expect(problems.contains { $0.contains("desktop 的 produces") && $0.contains("「task.failed」") })
+    }
+
+    @Test("组装根的 produces 写错:报错")
+    func appProducesWrong() {
+        let problems = errors(table { table in
+            table.nodes["app"] = NodeDeclaration(produces: ["task.fail"])
+        })
+        #expect(problems == ["app 的 produces 没有声明「task.failed」:hub 会拒收它发的这类事件(只记一笔日志)"])
+    }
+
+    @Test("主 Agent 的 produces 去掉 task.desktop.stop:报错")
+    func mainProducesMissingStop() {
+        let problems = errors(table { table in
+            table.nodes["main"]?.produces.removeAll { $0 == "task.desktop.stop" }
+        })
+        #expect(problems.contains("main 的 produces 没有声明「task.desktop.stop」:hub 会拒收它发的这类事件(只记一笔日志)"))
+    }
+
+    @Test("produces 用通配声明也认(与 hub 同一套判定)")
+    func producesWildcardAccepted() {
+        let wild = table { table in
+            table.nodes["main"]?.produces = ["task.*"]
+            for kind in BuiltinRoutes.workerKinds { table.nodes[kind]?.produces = ["task.*"] }
+        }
+        #expect(errors(wild).isEmpty)
     }
 
     @Test("漏掉结果回主 Agent 的路由:报错")
@@ -148,6 +195,32 @@ struct TaskRouteRulesTests {
         #expect(load.table == BuiltinRoutes.table)
         #expect(load.problems.contains { $0.severity == .error && $0.message.contains("task.failed") })
         #expect(loader.current == BuiltinRoutes.table)
+    }
+
+    @Test("合格的用户表:按来源过滤的结果路由、通配入口路由、分开写的看板路由都能过")
+    func validUserTables() {
+        // 1. 结果按发出方逐条写(带 source),不用一条通配
+        let bySource = table(removing: BuiltinRoutes.table.routes.filter { $0.from.hasPrefix("task.") && $0.to == "main" }) { table in
+            for sender in BuiltinRoutes.workerKinds {
+                table.routes += TaskRouteRules.resultTypes.map { Route(from: $0, to: "main", source: sender) }
+            }
+            table.routes.append(Route(from: "task.failed", to: "main", source: "app"))
+        }
+        #expect(errors(bySource).isEmpty, "\(errors(bySource))")
+        // 2. 入口逐类写、主 Agent 的产出用通配
+        let perEntry = table(removing: [Route(from: "input.*", to: "main")]) { table in
+            table.routes += [Route(from: "input.utterance", to: "main", source: "voice"),
+                             Route(from: "input.typed", to: "main", source: "keyboard")]
+            table.nodes["main"]?.produces = ["task.*"]
+        }
+        #expect(errors(perEntry).isEmpty, "\(errors(perEntry))")
+        // 3. 看板不用 task.* 一条,按类分开写
+        let splitBoard = table(removing: [Route(from: "task.*", to: "board")]) { table in
+            table.routes += ["task.desktop.*", "task.rewrite.*", "task.desktop", "task.rewrite",
+                             "task.progress", "task.completed", "task.failed", "task.undelivered"]
+                .map { Route(from: $0, to: "board") }
+        }
+        #expect(errors(splitBoard).isEmpty, "\(errors(splitBoard))")
     }
 
     @Test("启动时用户表合格:整份采用")

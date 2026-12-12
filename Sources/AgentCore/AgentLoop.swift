@@ -191,7 +191,7 @@ public struct AgentLoop: Sendable {
             // 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容绝不进 system
             let ctx = await context?.render() ?? ""
             let envelope = RequestEnvelope(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx,
-                                           runFirstSeq: runFirstSeq)
+                                           runFirstSeq: runFirstSeq, observes: sensors != nil)
             _ = await compact(.stepBoundary, envelope)
             try checkCancellation()
             await readSteer()
