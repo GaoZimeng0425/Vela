@@ -29,24 +29,41 @@ extension AgentFlow {
         Self.dbg("摘要失败(连续第 \(summaryFailures) 次):\(failure)")
         if summaryFailures == Self.summaryFailureNoticeThreshold {
             feed?.addNotice("对话太长,已连续 \(summaryFailures) 次没能整理成检查点;上下文快满时请求可能失败。"
-                            + "可以在菜单栏选「重新开始对话」另起一本(旧的归档、不删)")
+                            + "可以在菜单栏选「重新开始对话」另起一本(旧的归档,照常保留 30 天)")
         }
     }
 
+    /// 「重新开始」的结果。
+    public enum StartOverOutcome: Sendable, Equatable {
+        /// 已归档旧账、另起一本
+        case done
+        /// 有运行在跑,没做(先停止再重新开始)
+        case busy
+        /// 新账的第一段没写进会话记录:什么都没清(否则重启又读回旧账,界面与账对不上)
+        case notSaved
+    }
+
     /// 重新开始(ADR-0024 4.3 第 7 条):把当前这本账归档、另起一本。旧记录照常保留到期(不再在主链上,按 30 天清),
-    /// 记忆不动;放行记忆与状态块任务态一并清掉。会话记录里写一个新账的第一段(`ledger-restart`),
-    /// 重启拼账读到它为止。有运行在跑时不做,返回 false(先停止再重新开始)。
-    public func startOver() async -> Bool {
+    /// 记忆不动;放行记忆与状态块任务态一并清掉。会话记录里写一个新账的第一段(`ledger-restart`),重启拼账读到它为止。
+    /// 与运行的串行由调用方保证:组装根经会话协调器把它排成一场会话(`SessionCoordinator.runWhenIdle`),
+    /// 做的过程中来的话排在它之后;这里的 `isRunning` 只是兜底。
+    public func startOver() async -> StartOverOutcome {
         await awaitRestore()
-        guard !isRunning else { return false }
+        guard !isRunning else { return .busy }
         let archived = lastSessionID
+        var newHead: String?
         if let journal {
             let tape = await journal.open(.init(kind: .agent, model: modelName))
             await tape.record(.ledgerRestart(.init(archived: archived)))
-            lastSessionID = tape.id
-        } else {
-            lastSessionID = nil
+            guard await tape.failedWrites == 0 else {
+                try? FileManager.default.removeItem(at: journal.fileURL(for: tape.id))  // 写了一半的不留,免得被当成新账
+                feed?.addNotice("没能写入会话记录,没有重新开始:对话照旧接着")
+                Self.dbg("重新开始失败:新账第一段写盘失败,旧账(最新一段 \(archived ?? "无"))照旧")
+                return .notSaved
+            }
+            newHead = tape.id
         }
+        lastSessionID = newHead
         lastLog = nil
         unjournaledEntries = []
         summaryFailures = 0
@@ -54,6 +71,6 @@ extension AgentFlow {
         await context.beginNewConversation()
         feed?.startOver()
         Self.dbg("重新开始:旧账(最新一段 \(archived ?? "无"))归档,另起一本")
-        return true
+        return .done
     }
 }

@@ -32,11 +32,14 @@ extension AgentFlow {
         }
     }
 
-    /// 后台拼账还没装进来就等它(只等一次)。
-    func awaitRestore() async {
+    /// 后台拼账还没装进来就等它装好。几处同时等(启动回填、第一次运行、重新开始)都等同一个任务;
+    /// 先醒的那个装账并清掉任务,其余醒来时账已装好、直接返回——不能有人先清任务、别人以为装好了就往下走。
+    public func awaitRestore() async {
         guard let pending = pendingRestore else { return }
+        let seed = await pending.value
+        guard pendingRestore == pending else { return }  // 别的等待者已经装好
         pendingRestore = nil
-        if let seed = await pending.value { apply(seed) }
+        if let seed { apply(seed) }
     }
 
     /// 开场那一轮的账:接着这本长期会话往下记(ADR-0024 4.3 第 1 条:没有时间窗、没有条数截断)。

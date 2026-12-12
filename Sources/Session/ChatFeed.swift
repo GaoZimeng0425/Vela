@@ -140,7 +140,7 @@ public final class ChatFeed: ObservableObject {
         messages = []
         inputMessageIDs = [:]
         draftIndex = nil
-        add(.notice("已重新开始:之前的对话已归档"))
+        add(.notice("已重新开始:旧的归档,照常保留 30 天"))
     }
 
     /// 外部提示行(如文字消息没发出去)。

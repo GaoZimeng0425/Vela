@@ -115,6 +115,8 @@ public actor SessionTape {
     private let encoder: JSONEncoder
     private var seq = 0
     private var directoryReady = false
+    /// 写盘失败了几行(调用方需要确认某行确实落盘时看它)
+    public private(set) var failedWrites = 0
 
     init(id: String, journal: SessionJournal, now: @escaping @Sendable () -> Date) {
         self.id = id
@@ -138,6 +140,7 @@ public actor SessionTape {
             data.append(0x0A)
             try append(data)
         } catch {
+            failedWrites += 1
             SessionJournal.reportWriteFailure("会话记录 \(id) 写入失败(这一行丢了,重启重建会少它): \(error.localizedDescription)")
         }
     }

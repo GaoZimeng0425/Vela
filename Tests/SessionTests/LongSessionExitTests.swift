@@ -67,9 +67,9 @@ struct LongSessionExitTests {
         let flow = Self.makeFlow(model, journal: journal, feed: feed)
         await flow.run(typed: "旧的事")
         let oldFiles = try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(await flow.startOver())
+        #expect(await flow.startOver() == .done)
         #expect(flow.lastLog == nil)
-        #expect(Self.notices(feed) == ["已重新开始:之前的对话已归档"])
+        #expect(Self.notices(feed) == ["已重新开始:旧的归档,照常保留 30 天"])
         // 什么也没说就重启:读到的是空的新账,不是旧账
         let idle = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
         #expect(idle.lastLog?.items.isEmpty == true)
@@ -82,5 +82,65 @@ struct LongSessionExitTests {
         #expect(restarted.lastLog == flow.lastLog)
         #expect(restarted.lastLog?.entries.first?.seq == 1)
         for name in oldFiles { #expect(FileManager.default.fileExists(atPath: journal.directory.appendingPathComponent(name).path)) }
+    }
+
+    @Test("重新开始经协调器排成一场会话:让出之后打的字排在它之后,接的是新账;进行中再点不开")
+    func startOverSerializedWithTypedRun() async throws {
+        let journal = tempLedgerJournal("start-over-race")
+        let feed = ChatFeed()
+        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
+        let flow = Self.makeFlow(model, journal: journal, feed: feed)
+        await flow.run(typed: "旧的事")
+        let coordinator = SessionCoordinator(dictation: flow, agent: flow)
+        var outcome: AgentFlow.StartOverOutcome?
+        #expect(coordinator.runWhenIdle { outcome = await flow.startOver() })
+        await Task.yield()
+        #expect(!coordinator.runWhenIdle {})  // 进行中:不开第二场
+        coordinator.runTyped(steer: { flow.steer(typed: "新的事") }, { await flow.run(typed: "新的事") })
+        await coordinator.waitForIdle()
+        #expect(outcome == .done)
+        let request = try #require(model.requests.last)
+        #expect(request.items.first == .user("用户说:「新的事」"))
+        #expect(!request.items.contains(.user("用户说:「旧的事」")))
+        let restarted = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
+        #expect(restarted.lastLog == flow.lastLog)
+        #expect(restarted.lastLog?.items.first == .user("用户说:「新的事」"))
+    }
+
+    @Test("拼账还没装好时两处同时等:都等到装好才往下走(不会有一处先清任务、另一处拿到空账)")
+    func concurrentWaitersShareRestore() async throws {
+        let journal = tempLedgerJournal("restore-waiters")
+        _ = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
+            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「旧的事」"), .append))),
+        ])
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let flow = AgentFlow(transcriber: LedgerSilentTranscriber(), model: LedgerScriptedModel([AssistantMessage(text: "好")]),
+                             tools: LedgerQuickTools(), sensors: LedgerQuietSensor(), status: LedgerSilentPanel(), journal: journal,
+                             restoring: Task.detached {
+                                 for await _ in gate { break }
+                                 return journal.restoreLedger()
+                             })
+        let first = Task { @MainActor in await flow.awaitRestore(); return flow.lastLog?.entries.first?.seq }
+        let second = Task { @MainActor in await flow.awaitRestore(); return flow.lastLog?.entries.first?.seq }
+        await Task.yield()
+        open.yield()
+        open.finish()
+        #expect(await first.value == 1)
+        #expect(await second.value == 1)
+    }
+
+    @Test("新账第一段写不进会话记录:不重新开始,账与界面都不清,提示用户")
+    func startOverWriteFailureKeepsLedger() async throws {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("vela-blocker-\(UUID().uuidString)")
+        try Data().write(to: blocker)  // 记录目录落在一个普通文件下面:建不了目录,一行也写不进
+        let journal = SessionJournal(directory: blocker.appendingPathComponent("sessions"))
+        let feed = ChatFeed()
+        let flow = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal, feed: feed)
+        await flow.run(typed: "旧的事")
+        let before = feed.messages.count
+        #expect(await flow.startOver() == .notSaved)
+        #expect(flow.lastLog?.items.first == .user("用户说:「旧的事」"))
+        #expect(feed.messages.count == before + 1)
+        #expect(Self.notices(feed).last == "没能写入会话记录,没有重新开始:对话照旧接着")
     }
 }

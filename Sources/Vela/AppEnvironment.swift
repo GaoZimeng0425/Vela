@@ -161,7 +161,7 @@ final class AppEnvironment: ObservableObject {
         // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
         // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        // 启动时在后台读一遍主 Agent 的链:拼账交给 AgentFlow(不占主线程,第一次运行开头等它),同一份解析接着做启动清理;
+        // 启动时在后台读一遍主 Agent 的链:拼账交给 AgentFlow(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
         // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
         let restoring = Task.detached { () -> RestoredLedger? in
             journal.excludeFromBackup()
@@ -206,6 +206,8 @@ final class AppEnvironment: ObservableObject {
         )
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: agent)
         self.coordinator = coordinator
+        // 拼账一好就装进来:对话窗口回填消息、放行记忆同时恢复(不等第一次运行;运行开头等的是同一个任务)
+        Task { @MainActor [agent] in await agent.awaitRestore() }
         // 会话进行中按 Esc = 打断(只在会话期占用 Esc,结束即释放)
         SessionEscape.install {
             let countAtInterrupt = coordinator.sessionCount
@@ -322,15 +324,21 @@ final class AppEnvironment: ObservableObject {
     }
 
     /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条):主 Agent 的账归档、另起一本。有会话在进行时不做,提示先停止。
+    /// 经会话协调器排成一场会话:与运行串行,做的过程中打的字排在它之后、接的是新账。
     func startOverAgent() {
-        Task { @MainActor in
-            guard !coordinator.isActive, await agent.startOver() else {
-                status.show(.error("正在进行中:先按 Esc 停下来,再重新开始"))
-                return
+        let busy = "正在进行中:先按 Esc 停下来,再重新开始"
+        let started = coordinator.runWhenIdle { [agent, status] in
+            switch await agent.startOver() {
+            case .done:
+                status.show(.speaking(text: "已重新开始:旧的归档,照常保留 30 天"))
+                status.show(.idle)
+            case .busy:
+                status.show(.error(busy))
+            case .notSaved:
+                status.show(.error("没能写入会话记录,没有重新开始"))
             }
-            status.show(.speaking(text: "已重新开始:之前的对话已归档"))
-            status.show(.idle)
         }
+        if !started { status.show(.error(busy)) }
     }
 
     /// 让 Vela 离开前台、把前台交还最近一个非 Vela 应用;返回前台是否已不是 Vela(上限 500ms)。
