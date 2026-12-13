@@ -91,6 +91,24 @@ public struct TaskArchive: Sendable, Equatable {
         self.noticesRead = noticesRead
         self.noticesUnread = noticesUnread
     }
+
+    /// 定日期的时刻:结束,没有取派出,再没有取开工;都没有为 nil(写入时用写下的时刻)
+    public var date: Date? { endedAt ?? dispatchedAt ?? startedAt }
+
+    /// 任务号的写法(与 Session 的 `TaskDispatchReceipt.isWellFormedTaskID` 同一条规矩;Memory 是叶子,自带一份):
+    /// ASCII 字母、数字、连字符,1–64 个。写法不对的档案拒写——它会进节标题和文件里
+    public static func isWellFormedTaskID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.allSatisfy { $0 == "-" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+    }
+
+    /// 逐字段抹过密钥的副本(先抹再拼 Markdown,抹除碰不到标题与字段名)
+    func redacted() -> TaskArchive {
+        TaskArchive(taskID: taskID, kind: kind.map(SecretRedactor.redact), instruction: SecretRedactor.redact(instruction),
+                    outcome: outcome, conclusion: conclusion.map(SecretRedactor.redact), failure: failure.map(SecretRedactor.redact),
+                    dispatchedAt: dispatchedAt, startedAt: startedAt, endedAt: endedAt,
+                    steps: steps.map { Step(tool: SecretRedactor.redact($0.tool), note: SecretRedactor.redact($0.note)) },
+                    journalID: journalID, noticesRead: noticesRead, noticesUnread: noticesUnread)
+    }
 }
 
 /// 一份检查点存档(4.9 第 1 条):检查点入账的同时由主 Agent 那一侧留一份;清理前对账时从旧段补。

@@ -44,21 +44,36 @@ enum MemoryMarkdown {
 
     /// 「键:值」一行;值里的换行写成续行(行首两个空格)
     static func field(_ key: String, _ value: String) -> String {
-        let lines = value.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = normalizingNewlines(value).split(separator: "\n", omittingEmptySubsequences: false)
         return ([key + ":" + (lines.first.map(String.init) ?? "")] + lines.dropFirst().map { "  " + $0 }).joined(separator: "\n")
     }
 
+    /// 读入先归一换行(CRLF、CR → LF):用户在别的编辑器里改过、存成 Windows 换行,也照样读
+    static func normalizingNewlines(_ text: String) -> String {
+        // "\r\n" 在 Swift 里是一个字符,按字符查 "\r" 查不到,按字节查
+        guard text.utf8.contains(UInt8(ascii: "\r")) else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+
     /// 把一段字段行读成 [键: 值](续行拼回换行);认不出的行跳过。键按出现先后,同键取第一次。
+    /// 值里的空行写下来是只有两个空格的续行;编辑器去掉行尾空白后它成了真空行——空行之后仍以两空格开头的照旧算续行
     static func fields(_ lines: [Substring]) -> [String: String] {
         var result: [String: String] = [:]
         var current: (key: String, value: String)?
+        var blanks = 0
         func flush() {
             if let current, result[current.key] == nil { result[current.key] = current.value }
             current = nil
+            blanks = 0
         }
         for line in lines {
             if line.hasPrefix("  "), current != nil {
-                current?.value += "\n" + line.dropFirst(2)
+                current?.value += String(repeating: "\n", count: blanks + 1) + line.dropFirst(2)
+                blanks = 0
+                continue
+            }
+            if line.isEmpty, current != nil {
+                blanks += 1
                 continue
             }
             flush()
@@ -76,9 +91,11 @@ enum MemoryMarkdown {
 
     // MARK: - 任务档案
 
-    static func render(_ archive: TaskArchive) -> String {
-        let date = archive.endedAt ?? archive.dispatchedAt ?? archive.startedAt ?? Date(timeIntervalSince1970: 0)
-        var lines = ["## \(archive.taskID) · \(minute(date)) · \(archive.kind ?? "?")"]
+    /// 一节任务档案(各字段已抹过密钥)。`archivedAt` 是写下的时刻,记成「记入」字段:三个时刻都没有时(读不出的卡)
+    /// 用它定日期,读回来同样定得出——不会写进去却读不回、查重失效
+    static func render(_ archive: TaskArchive, archivedAt: Date) -> String {
+        let date = archive.date ?? archivedAt
+        var lines = ["## \(archive.taskID) · \(minute(date)) · \(headerKind(archive.kind))"]
         lines.append(field("说明", archive.instruction))
         lines.append(field("结果", result(archive)))
         if let at = archive.dispatchedAt { lines.append(field("派出", timestamp(at))) }
@@ -90,8 +107,15 @@ enum MemoryMarkdown {
         }
         lines.append("步骤:")
         lines += archive.steps.map { "- \(flat($0.tool)):\(flat($0.note))" }
-        lines.append(field("原文", archive.journalID.map { "会话记录 \($0)(留 30 天)" } ?? "无"))
+        lines.append(field("记入", timestamp(archivedAt)))
+        lines.append(field("原文", archive.journalID.map { "会话记录 \(flat($0))(留 30 天)" } ?? "无"))
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// 标题里的类型:压成一行、去掉分隔用的 ·,空的写 ?(外来的类型名伪造不出第二个节标题或多一段标题)
+    static func headerKind(_ kind: String?) -> String {
+        let clean = flat(kind ?? "").filter { $0 != "·" }.trimmingCharacters(in: .whitespaces)
+        return clean.isEmpty ? "?" : clean
     }
 
     private static func result(_ archive: TaskArchive) -> String {
@@ -128,12 +152,23 @@ enum MemoryMarkdown {
         return sections
     }
 
-    /// 一节 → 任务档案;标题读不出返回 nil
+    /// 一节读回的样子:档案、定日期的时刻(结束 / 派出 / 开工 / 记入,依次取)、写全了没有(有「原文」一行才算写全)
+    struct ParsedTask {
+        let archive: TaskArchive
+        let date: Date?
+        let isComplete: Bool
+    }
+
+    /// 一节 → 任务档案;标题读不出、任务号写法不对返回 nil
     static func parseTask(_ section: Substring) -> TaskArchive? {
+        parseTaskSection(section)?.archive
+    }
+
+    static func parseTaskSection(_ section: Substring) -> ParsedTask? {
         let lines = section.split(separator: "\n", omittingEmptySubsequences: false)
         guard let header = lines.first, header.hasPrefix("## ") else { return nil }
         let parts = header.dropFirst(3).components(separatedBy: " · ")
-        guard parts.count >= 3, !parts[0].isEmpty, !parts[0].contains(" ") else { return nil }
+        guard parts.count == 3, TaskArchive.isWellFormedTaskID(parts[0]) else { return nil }
         let stepsAt = lines.firstIndex { $0 == "步骤:" }
         let fieldLines = Array(lines.dropFirst()).filter { !$0.hasPrefix("- ") }
         let values = fields(fieldLines)
@@ -150,12 +185,14 @@ enum MemoryMarkdown {
         let (outcome, conclusion, failure) = parseResult(values["结果"] ?? "")
         let notices = values["捎话"].map(parseNotices)
         let kind = parts[2].trimmingCharacters(in: .whitespaces)
-        return TaskArchive(
+        let archive = TaskArchive(
             taskID: parts[0], kind: kind == "?" ? nil : kind, instruction: values["说明"] ?? "",
             outcome: outcome, conclusion: conclusion, failure: failure,
             dispatchedAt: values["派出"].flatMap(parseTimestamp), startedAt: values["开工"].flatMap(parseTimestamp),
             endedAt: values["结束"].flatMap(parseTimestamp), steps: steps, journalID: values["原文"].flatMap(parseJournal),
             noticesRead: notices?.0, noticesUnread: notices?.1)
+        return ParsedTask(archive: archive, date: archive.date ?? values["记入"].flatMap(parseTimestamp),
+                          isComplete: values["原文"] != nil)
     }
 
     private static func parseResult(_ text: String) -> (TaskArchive.Outcome, String?, String?) {
@@ -183,7 +220,7 @@ enum MemoryMarkdown {
     // MARK: - 检查点与笔记(一条一个文件)
 
     static func render(_ checkpoint: CheckpointArchive, id: String) -> String {
-        let origin = "\(checkpoint.journalID.map { "会话记录 \($0) " } ?? "")#\(checkpoint.ledgerSeq)"
+        let origin = "\(checkpoint.journalID.map { "会话记录 \(flat($0)) " } ?? "")#\(checkpoint.ledgerSeq)"
         return [
             "# 检查点 \(id) · \(minute(checkpoint.recordedAt))",
             field("出处", origin),
@@ -195,7 +232,7 @@ enum MemoryMarkdown {
 
     static func render(_ note: MemoryNote, id: String) -> String {
         var origin = note.ledgerSeq.map { "账上 #\($0)" } ?? "账上(序号不明)"
-        if let input = note.inputID { origin += "(输入 \(input))" }
+        if let input = note.inputID { origin += "(输入 \(flat(input)))" }
         return [
             "# 笔记 \(id) · \(minute(note.savedAt))",
             field("出处", origin),

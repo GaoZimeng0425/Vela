@@ -33,7 +33,7 @@ public struct MemoryCatalog: Sendable, Equatable {
 
     /// 一行:编号 日期 类别:一行说明
     public static func row(_ entry: MemoryEntry) -> String {
-        "\(entry.id) \(MemoryMarkdown.day(entry.date)) \(entry.kind.label):\(clean(entry.line))"
+        "\(clean(entry.id)) \(MemoryMarkdown.day(entry.date)) \(entry.kind.label):\(clean(entry.line))"
     }
 
     static func clean(_ line: String) -> String {

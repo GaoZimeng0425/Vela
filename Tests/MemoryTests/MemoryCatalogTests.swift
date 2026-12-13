@@ -16,6 +16,7 @@ struct MemoryCatalogTests {
         #expect(text == "<vela:memory>\nt-1 2026-12-12 任务:扫下载文件夹\n</vela:memory>")
         #expect(!text.contains("秘密细节"))
         #expect(MemoryCatalog([]).render() == "")
+        #expect(MemoryCatalog.row(entry("t-<x>\ny", .taskArchive, 0)) == "t-x y 2026-12-12 任务:一行")
     }
 
     @Test("超过上限:笔记全在、检查点存档只剩最近一条,其余名额给最近的任务档案")

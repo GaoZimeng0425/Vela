@@ -45,7 +45,7 @@ struct MemoryStoreTests {
         #expect(store.entries().count == 3)
     }
 
-    @Test("检查点一条一个文件,按出处查重;一行说明是日期加「当前工作」头一句")
+    @Test("检查点一条一个文件,按出处查重;一行说明是「当前工作」头一句(日期由目录那一行带出)")
     func checkpoint() throws {
         let store = makeStore(suffixes: ["00000a", "00000b"])
         let archive = CheckpointArchive(text: sampleCheckpoint, journalID: "20261212-140310-a1b2c3", ledgerSeq: 42, recordedAt: at())
@@ -55,7 +55,7 @@ struct MemoryStoreTests {
         #expect(!store.hasCheckpoint(journalID: "20261212-140310-a1b2c3", ledgerSeq: 43))
         let entry = try #require(store.entry(id: "c-00000a"))
         #expect(entry.kind == .checkpointArchive)
-        #expect(entry.line == "2026-12-12 正在清理安装包。")
+        #expect(entry.line == "正在清理安装包。")
         #expect(entry.body.contains(sampleCheckpoint))
         #expect(entry.body.contains("出处:会话记录 20261212-140310-a1b2c3 #42"))
     }
@@ -118,4 +118,73 @@ struct MemoryStoreTests {
         #expect(dirMode == 0o700)
         #expect(fileMode == 0o600)
     }
+
+    @Test("外来的类型名伪造不出节标题;任务号写法不对拒写")
+    func headerCannotBeForged() throws {
+        let store = makeStore()
+        let forged = TaskArchive(taskID: "t-000000000006", kind: "files · x\n## t-evil · 2026-12-12 14:03 · y",
+                                 instruction: "正常\r\n## t-evil2 · 2026-12-12 14:03 · z",
+                                 outcome: .completed, endedAt: at())
+        try store.archiveTask(forged)
+        #expect(store.entries().map(\.id) == ["t-000000000006"])
+        #expect(store.taskArchive(taskID: "t-000000000006")?.kind == "files  x ## t-evil  2026-12-12 14:03  y")
+        #expect(throws: MemoryWriteFailed.self) {
+            try store.archiveTask(TaskArchive(taskID: "t-1 · 2026\n## t-2", kind: nil, instruction: "x", outcome: .completed, endedAt: at()))
+        }
+        #expect(store.entries().count == 1)
+    }
+
+    @Test("三个时刻都没有:用写下的时刻定日期,读得回、查重有效")
+    func archiveWithoutTimes() throws {
+        let store = MemoryStore(directory: makeStore().directory, now: { at(3_600) })
+        let bare = TaskArchive(taskID: "t-000000000007", kind: nil, instruction: TaskArchiveFixtures.unreadable, outcome: .failed,
+                               failure: "进程重启,没做完")
+        #expect(try store.archiveTask(bare) == .written(id: bare.taskID))
+        #expect(try store.archiveTask(bare) == .alreadyArchived(id: bare.taskID))
+        let entries = store.entries()
+        #expect(entries.map(\.id) == [bare.taskID])
+        #expect(entries.first?.date == at(3_600))
+        #expect(store.taskArchive(taskID: bare.taskID) == bare)
+        let text = try String(contentsOf: store.tasksDirectory.appendingPathComponent("2026-12.md"), encoding: .utf8)
+        #expect(text.components(separatedBy: "## t-000000000007").count == 2)
+    }
+
+    @Test("CRLF 换行、编辑器去掉行尾空白之后照样读全;查重与删除有效")
+    func toleratesEditorRewrites() throws {
+        let store = makeStore(suffixes: ["0000f1"])
+        let archive = TaskArchive(taskID: "t-000000000008", kind: "files", instruction: "第一段\n\n第二段", outcome: .completed,
+                                  conclusion: "好了", endedAt: at())
+        try store.archiveTask(archive)
+        let id = try store.saveNote(MemoryNote(text: "记住这件事", ledgerSeq: 2, inputID: nil, savedAt: at()))
+        let taskFile = store.tasksDirectory.appendingPathComponent("2026-12.md")
+        let noteFile = store.notesDirectory.appendingPathComponent(id + ".md")
+        for url in [taskFile, noteFile] {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let rewritten = text.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
+                .joined(separator: "\r\n")
+            try rewritten.write(to: url, atomically: false, encoding: .utf8)
+        }
+        #expect(store.taskArchive(taskID: archive.taskID) == archive)
+        #expect(try store.archiveTask(archive) == .alreadyArchived(id: archive.taskID))
+        #expect(store.entry(id: id)?.line == "记住这件事")
+        #expect(try store.deleteNote(id: id))
+        #expect(store.entries().map(\.id) == [archive.taskID])
+    }
+
+    @Test("同一任务号出现几节(写到一半又重写):取最后一节写全的")
+    func lastCompleteSectionWins() throws {
+        let store = makeStore()
+        let full = MemoryMarkdown.render(sampleArchive(), archivedAt: at())
+        let half = String(full.prefix { $0 != "步" })  // 截在「步骤」之前:没有「原文」一行
+        try FileManager.default.createDirectory(at: store.tasksDirectory, withIntermediateDirectories: true)
+        try (half + "\n" + full + "\n" + half).write(to: store.tasksDirectory.appendingPathComponent("2026-12.md"),
+                                                       atomically: false, encoding: .utf8)
+        #expect(store.entries().count == 1)
+        #expect(store.taskArchive(taskID: "t-8f3a00000000") == sampleArchive())
+    }
+}
+
+enum TaskArchiveFixtures {
+    static let unreadable = "读不出"
 }

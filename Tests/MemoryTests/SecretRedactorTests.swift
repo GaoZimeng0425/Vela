@@ -2,10 +2,10 @@ import Foundation
 import Testing
 @testable import Memory
 
-/// 写进记忆之前抹密钥(ADR-0024 4.9 第 13 条):像密钥的换成占位符,其余逐字相同。
+/// 写进记忆之前抹密钥(ADR-0024 4.9 第 13 条):像密钥的换成占位符,其余逐字相同;中文句子不误抹;任何输入线性耗时。
 @Suite("SecretRedactor")
 struct SecretRedactorTests {
-    private let mark = SecretRedactor.placeholder
+    private static let mark = SecretRedactor.placeholder
 
     @Test("各家带前缀的令牌换成占位符,前后文字逐字不变", arguments: [
         "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv",
@@ -14,33 +14,127 @@ struct SecretRedactorTests {
         "github_pat_11ABCDEFG0123456789_abcdef",
         "xoxb-1234567890-abcdefghij",
         "AKIAIOSFODNN7EXAMPLE",
+        "ASIAIOSFODNN7EXAMPLE",
         "AIzaSyA1234567890abcdefghijklmnopqrstu",
         "glpat-abcdefghij0123456789",
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        "0123456789abcdef0123456789abcdef.AbCdEfGh12345678",
+        "wJalrXUtnFEMI+K7MDENGbPxRfiCYEXAMPLEKEY1",
     ])
     func prefixedTokens(_ secret: String) {
-        #expect(SecretRedactor.redact("配置里写着 \(secret) 记得换掉") == "配置里写着 \(mark) 记得换掉")
+        #expect(SecretRedactor.redact("配置里写着 \(secret) 记得换掉") == "配置里写着 \(Self.mark) 记得换掉")
     }
 
-    @Test("键名后的值只换值,键名与分隔符保留")
-    func keyValue() {
-        #expect(SecretRedactor.redact("password=hunter2!x") == "password=\(mark)")
-        #expect(SecretRedactor.redact("api_key: \"abcd1234\"") == "api_key: \"\(mark)\"")
-        #expect(SecretRedactor.redact("我的密码是 Pa55word,别告诉别人") == "我的密码是 \(mark),别告诉别人")
-        #expect(SecretRedactor.redact("Authorization: Bearer abcdefghijklmnop123456") == "Authorization: Bearer \(mark)")
+    /// 键名、网址、中文说法:只换值,其余照留
+    @Test("键值、网址、中文说法只换值", arguments: [
+        ("DB_PASSWORD=Sup3rS3cret!", "DB_PASSWORD=\(mark)"),
+        ("OPENAI_API_KEY=abcd1234efgh", "OPENAI_API_KEY=\(mark)"),
+        ("export GITHUB_TOKEN=abcd1234efgh", "export GITHUB_TOKEN=\(mark)"),
+        ("{\"api_key\": \"abcd1234efgh\", \"user\": \"bob\"}", "{\"api_key\": \"\(mark)\", \"user\": \"bob\"}"),
+        ("{\"password\":\"hunter22\"}", "{\"password\":\"\(mark)\"}"),
+        ("clientSecret: abcd1234efgh", "clientSecret: \(mark)"),
+        ("password=hunter2!x", "password=\(mark)"),
+        ("aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_secret_access_key = \(mark)"),
+        ("user=bob&token=abc123xyz", "user=bob&token=\(mark)"),
+        ("打开 https://a.com/cb?token=abc123xyz&page=2 看看", "打开 https://a.com/cb?token=\(mark)&page=2 看看"),
+        ("postgres://admin:hunter22@db.local:5432/app", "postgres://admin:\(mark)@db.local:5432/app"),
+        ("https://user:p4ss@example.com/x", "https://user:\(mark)@example.com/x"),
+        ("推到 https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX 就行", "推到 https://hooks.slack.com/services/\(mark) 就行"),
+        ("Authorization: Bearer abcdefghijklmnop123456", "Authorization: Bearer \(mark)"),
+        ("我的密码是 Pa55word,别告诉别人", "我的密码是 \(mark),别告诉别人"),
+        ("密码 Pa55word9", "密码 \(mark)"),
+        ("令牌:abc123xyz", "令牌:\(mark)"),
+        ("API Key 是 abcd1234efgh", "API Key 是 \(mark)"),
+        ("Access Key: abcd1234efgh", "Access Key: \(mark)"),
+    ])
+    func keyValues(_ input: String, _ expected: String) {
+        #expect(SecretRedactor.redact(input) == expected)
     }
 
-    @Test("PEM 私钥块整块抹掉")
-    func pem() {
-        let text = "钥匙:\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAB3Nza\nC1yc2E=\n-----END OPENSSH PRIVATE KEY-----\n完"
-        #expect(SecretRedactor.redact(text) == "钥匙:\n\(mark)\n完")
+    @Test("私钥块整块抹掉(PEM、PGP);没有 END 的抹到文末;证书不动")
+    func privateKeyBlocks() {
+        let pem = "钥匙:\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAB3Nza\nC1yc2E=\n-----END OPENSSH PRIVATE KEY-----\n完"
+        #expect(SecretRedactor.redact(pem) == "钥匙:\n\(Self.mark)\n完")
+        let pgp = "a\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nb"
+        #expect(SecretRedactor.redact(pgp) == "a\n\(Self.mark)\nb")
+        #expect(SecretRedactor.redact("前\n-----BEGIN RSA PRIVATE KEY-----\nMIIE半截") == "前\n\(Self.mark)")
+        let cert = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+        #expect(SecretRedactor.redact(cert) == cert)
     }
 
-    @Test("32 位以上大小写数字混合的长串抹掉;短串、纯小写十六进制、任务号与会话记录 id 不动")
-    func longMixed() {
-        #expect(SecretRedactor.redact("token AbCdEfGh1234567890IjKlMnOp12345678 end") == "token \(mark) end")
-        let plain = "任务 t-8f3a12bc34de 会话记录 20261212-140310-a1b2c3,哈希 0123456789abcdef0123456789abcdef01234567"
-        #expect(SecretRedactor.redact(plain) == plain)
-        #expect(SecretRedactor.redact("扫下载文件夹,列出上个月的安装包和大小;只列不删") == "扫下载文件夹,列出上个月的安装包和大小;只列不删")
+    @Test("中文句子、普通字段、路径、任务号不误抹", arguments: [
+        "密码是什么?我忘了",
+        "我忘了密码,怎么重置",
+        "密码是 123",
+        "令牌过期了,重新登录一下",
+        "token 数量超了",
+        "这次用了 32 个 token",
+        "设置 password 字段的长度",
+        "API Key 在哪里设置",
+        "the token expired yesterday",
+        "max_tokens=4096",
+        "author=Alice",
+        "扫下载文件夹,列出上个月的安装包和大小;只列不删",
+        "/Users/aa00930/Documents/Learn/macos/Vela/Sources/AgentCore/LedgerRecords.swift",
+        "任务 t-8f3a12bc34de 会话记录 20261212-140310-a1b2c3,哈希 0123456789abcdef0123456789abcdef01234567",
+        "打开 https://example.com/a?page=2&sort=desc",
+    ])
+    func noFalsePositives(_ text: String) {
+        #expect(SecretRedactor.redact(text) == text)
+    }
+
+    @Test("长于一块的文本照样抹,块与块之间逐字接上")
+    func chunked() {
+        let filler = String(repeating: "正常的一行文字\n", count: 5_000)
+        let text = filler + "DB_PASSWORD=Sup3rS3cret!\n" + filler
+        #expect(text.utf16.count > SecretRedactor.chunkLimit)
+        #expect(SecretRedactor.redact(text) == filler + "DB_PASSWORD=\(Self.mark)\n" + filler)
+        let long = String(repeating: "长", count: SecretRedactor.chunkLimit * 2 + 7)
+        #expect(SecretRedactor.chunks(long).joined() == long)
+        #expect(SecretRedactor.redact(long) == long)
+    }
+}
+
+/// 病态输入的耗时(一条一条地跑:并行跑时互相抢 CPU,计时不准)
+@Suite("SecretRedactor 耗时", .serialized)
+struct SecretRedactorTimingTests {
+    /// 一组病态输入(说明 + 现造的 1MB 左右的串;参数里只放说明,日志不打出整串)
+    struct Pathological: Sendable, CustomTestStringConvertible {
+        let name: String
+        let make: @Sendable () -> String
+        var testDescription: String { name }
+    }
+
+    static let pathological: [Pathological] = [
+        .init(name: "私钥块没有 END") { "-----BEGIN RSA PRIVATE KEY-----" + String(repeating: "A", count: 1_000_000) },
+        .init(name: "一串 BEGIN") { String(repeating: "-----BEGIN ", count: 90_000) },
+        .init(name: "一串私钥 BEGIN 都没 END") { String(repeating: "-----BEGIN X PRIVATE KEY-----", count: 35_000) },
+        .init(name: "sk- 后长串") { "sk-" + String(repeating: "a", count: 1_000_000) },
+        .init(name: "一串 ghp_") { String(repeating: "ghp_", count: 250_000) },
+        .init(name: "一串 Slack 网址前段") { String(repeating: "https://hooks.slack.com/services/", count: 30_000) },
+        .init(name: "长十六进制") { String(repeating: "0", count: 1_000_000) },
+        .init(name: "eyJ 后长串") { "eyJ" + String(repeating: "a", count: 1_000_000) },
+        .init(name: "一串 JWT 段") { String(repeating: "eyJaaaaaaaa.", count: 85_000) },
+        .init(name: "网址没有 @") { "a://" + String(repeating: "b", count: 1_000_000) },
+        .init(name: "一串 a://b:") { String(repeating: "a://b:", count: 170_000) },
+        .init(name: "一串 bearer") { String(repeating: "bearer ", count: 140_000) },
+        .init(name: "一串 a=") { String(repeating: "a=", count: 500_000) },
+        .init(name: "一串 aaaa=") { String(repeating: "aaaa=", count: 200_000) },
+        .init(name: "一串 aaaa= 夹着 token") { "token " + String(repeating: "aaaa=", count: 200_000) },
+        .init(name: "一串 keyboard=") { String(repeating: "keyboard=", count: 110_000) },
+        .init(name: "一串 a:") { String(repeating: "a:", count: 500_000) },
+        .init(name: "键名后超长值") { "DB_PASSWORD=" + String(repeating: "x", count: 1_000_000) },
+        .init(name: "一串 密码") { String(repeating: "密码", count: 500_000) },
+        .init(name: "一串 API Key:") { String(repeating: "API Key: ", count: 110_000) },
+        .init(name: "大小写数字混合长串") { String(repeating: "Aa1", count: 350_000) },
+        .init(name: "长字母串") { String(repeating: "a", count: 1_000_000) },
+    ]
+
+    /// 每条规则的病态输入:一律 1 秒内做完(原先的私钥块正则在没有 END 时二次方回溯)
+    @Test("病态输入线性耗时", arguments: SecretRedactorTimingTests.pathological)
+    func linearTime(_ input: Pathological) {
+        let text = input.make()
+        let elapsed = ContinuousClock().measure { _ = SecretRedactor.redact(text) }
+        #expect(elapsed < .seconds(1), "耗时 \(elapsed)")
     }
 }

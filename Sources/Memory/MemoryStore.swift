@@ -23,23 +23,32 @@ public enum MemoryWriteOutcome: Sendable, Equatable {
 /// 检查点与笔记一条一个文件(`checkpoints/<编号>.md`、`notes/<编号>.md`)。不过期,要清由用户删;
 /// 目录 0700、文件 0600(同会话记录),不标「不进备份」——记忆是要长期留的。
 ///
-/// 写之前一律抹密钥(`SecretRedactor`)。读每次现扫目录,按文件的修改时间与大小缓存解析结果——用户手改了文件,下次读就是新的。
+/// 写之前逐字段抹密钥(`SecretRedactor`),再拼成 Markdown。读每次现扫目录,按文件的修改时间与大小缓存解析结果——用户手改了文件,下次读就是新的。
 /// 线程安全:读写都在一把锁里(只在同步函数里加锁)。
 public final class MemoryStore: @unchecked Sendable {
     public let directory: URL
     private let makeSuffix: @Sendable () -> String
+    private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var cache: [String: CachedFile] = [:]
 
     private struct CachedFile {
         let modified: Date?
         let size: Int?
-        let entries: [MemoryEntry]
+        let entries: [ParsedEntry]
     }
 
-    public init(directory: URL, makeSuffix: @escaping @Sendable () -> String = MemoryStore.randomSuffix) {
+    /// 读回的一条,带「写全了没有」:同一编号出现几次(追加写到一半又重写)时取最后一条写全的
+    struct ParsedEntry {
+        let entry: MemoryEntry
+        let isComplete: Bool
+    }
+
+    public init(directory: URL, makeSuffix: @escaping @Sendable () -> String = MemoryStore.randomSuffix,
+                now: @escaping @Sendable () -> Date = Date.init) {
         self.directory = directory
         self.makeSuffix = makeSuffix
+        self.now = now
     }
 
     /// 6 位小写十六进制
@@ -60,16 +69,19 @@ public final class MemoryStore: @unchecked Sendable {
 
     // MARK: - 写
 
-    /// 写一条任务档案(按月追加);同一任务号已有档案就不再写
+    /// 写一条任务档案(按月追加);同一任务号已有档案就不再写。任务号写法不对的拒写(它会进节标题)
     @discardableResult
     public func archiveTask(_ archive: TaskArchive) throws -> MemoryWriteOutcome {
-        try locked {
+        guard TaskArchive.isWellFormedTaskID(archive.taskID) else {
+            throw MemoryWriteFailed(path: tasksDirectory.path, reason: "任务号「\(MemoryMarkdown.flat(archive.taskID))」写法不对")
+        }
+        return try locked {
             guard !loadEntries().contains(where: { $0.kind == .taskArchive && $0.id == archive.taskID }) else {
                 return .alreadyArchived(id: archive.taskID)
             }
-            let date = archive.endedAt ?? archive.dispatchedAt ?? archive.startedAt ?? Date()
-            let url = tasksDirectory.appendingPathComponent(MemoryMarkdown.month(date) + ".md")
-            try append(SecretRedactor.redact(MemoryMarkdown.render(archive)), to: url)
+            let archivedAt = now()
+            let url = tasksDirectory.appendingPathComponent(MemoryMarkdown.month(archive.date ?? archivedAt) + ".md")
+            try append(MemoryMarkdown.render(archive.redacted(), archivedAt: archivedAt), to: url)
             return .written(id: archive.taskID)
         }
     }
@@ -82,7 +94,9 @@ public final class MemoryStore: @unchecked Sendable {
                 return .alreadyArchived(id: existing)
             }
             let id = try freshID(prefix: "c", in: checkpointsDirectory)
-            let text = SecretRedactor.redact(MemoryMarkdown.render(checkpoint, id: id))
+            let clean = CheckpointArchive(text: SecretRedactor.redact(checkpoint.text), journalID: checkpoint.journalID,
+                                          ledgerSeq: checkpoint.ledgerSeq, recordedAt: checkpoint.recordedAt)
+            let text = MemoryMarkdown.render(clean, id: id)
             try create(text, at: checkpointsDirectory.appendingPathComponent(id + ".md"))
             return .written(id: id)
         }
@@ -93,7 +107,9 @@ public final class MemoryStore: @unchecked Sendable {
     public func saveNote(_ note: MemoryNote) throws -> String {
         try locked {
             let id = try freshID(prefix: "n", in: notesDirectory)
-            try create(SecretRedactor.redact(MemoryMarkdown.render(note, id: id)), at: notesDirectory.appendingPathComponent(id + ".md"))
+            let clean = MemoryNote(text: SecretRedactor.redact(note.text), ledgerSeq: note.ledgerSeq, inputID: note.inputID,
+                                   savedAt: note.savedAt)
+            try create(MemoryMarkdown.render(clean, id: id), at: notesDirectory.appendingPathComponent(id + ".md"))
             return id
         }
     }
@@ -167,15 +183,24 @@ public final class MemoryStore: @unchecked Sendable {
         throw MemoryWriteFailed(path: folder.path, reason: "发不出不重复的编号")
     }
 
+    /// 全部记忆:同一编号只留一条——最后一条写全的,都没写全就取最后一条
     private func loadEntries() -> [MemoryEntry] {
-        var all: [MemoryEntry] = []
-        var seen = Set<String>()
+        var order: [String] = []
+        var chosen: [String: ParsedEntry] = [:]
         for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, .checkpointArchive),
                                (notesDirectory, .note)] {
             for url in markdownFiles(in: folder) {
-                for entry in entries(of: url, kind: kind) where seen.insert(entry.id).inserted { all.append(entry) }
+                for parsed in entries(of: url, kind: kind) {
+                    guard let existing = chosen[parsed.entry.id] else {
+                        order.append(parsed.entry.id)
+                        chosen[parsed.entry.id] = parsed
+                        continue
+                    }
+                    if parsed.isComplete || !existing.isComplete { chosen[parsed.entry.id] = parsed }
+                }
             }
         }
+        let all = order.compactMap { chosen[$0]?.entry }
         return all.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
     }
 
@@ -185,24 +210,27 @@ public final class MemoryStore: @unchecked Sendable {
     }
 
     /// 一个文件里的记忆(按修改时间与大小缓存)
-    private func entries(of url: URL, kind: MemoryKind) -> [MemoryEntry] {
+    private func entries(of url: URL, kind: MemoryKind) -> [ParsedEntry] {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let modified = attributes?[.modificationDate] as? Date
         let size = (attributes?[.size] as? NSNumber)?.intValue
         if let cached = cache[url.path], cached.modified == modified, cached.size == size { return cached.entries }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        let parsed = kind == .taskArchive ? Self.taskEntries(text) : Self.fileEntry(text, url: url, kind: kind).map { [$0] } ?? []
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        let text = MemoryMarkdown.normalizingNewlines(raw)
+        let parsed = kind == .taskArchive
+            ? Self.taskEntries(text)
+            : Self.fileEntry(text, url: url, kind: kind).map { [ParsedEntry(entry: $0, isComplete: true)] } ?? []
         cache[url.path] = CachedFile(modified: modified, size: size, entries: parsed)
         return parsed
     }
 
-    static func taskEntries(_ text: String) -> [MemoryEntry] {
+    static func taskEntries(_ text: String) -> [ParsedEntry] {
         MemoryMarkdown.taskSections(text).compactMap { section in
-            guard let archive = MemoryMarkdown.parseTask(section),
-                  let date = archive.endedAt ?? archive.dispatchedAt ?? archive.startedAt else { return nil }
+            guard let parsed = MemoryMarkdown.parseTaskSection(section), let date = parsed.date else { return nil }
             let body = section.trimmingCharacters(in: .whitespacesAndNewlines)
-            return MemoryEntry(id: archive.taskID, kind: .taskArchive, date: date,
-                               line: MemoryMarkdown.headSentence(archive.instruction), body: body)
+            let entry = MemoryEntry(id: parsed.archive.taskID, kind: .taskArchive, date: date,
+                                    line: MemoryMarkdown.headSentence(parsed.archive.instruction), body: body)
+            return ParsedEntry(entry: entry, isComplete: parsed.isComplete)
         }
     }
 
@@ -211,8 +239,9 @@ public final class MemoryStore: @unchecked Sendable {
         guard isWellFormedFileID(id) else { return nil }
         let (fields, body) = MemoryMarkdown.split(file: text)
         guard let date = fields["时间"].flatMap(MemoryMarkdown.parseTimestamp) else { return nil }
+        // 检查点的一行说明是「当前工作」头一句(日期由目录与候选清单那一行带出,不重复)
         let line = kind == .checkpointArchive
-            ? MemoryMarkdown.day(date) + " " + (MemoryMarkdown.currentWork(in: body) ?? MemoryMarkdown.headSentence(body))
+            ? MemoryMarkdown.currentWork(in: body) ?? MemoryMarkdown.headSentence(body)
             : MemoryMarkdown.headSentence(body)
         return MemoryEntry(id: id, kind: kind, date: date, line: line, body: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
@@ -249,7 +278,7 @@ public final class MemoryStore: @unchecked Sendable {
         }
     }
 
-    /// 追加一节:文件已有内容时先空一行
+    /// 追加一节:文件已有内容时先空一行。写失败先按原长度截回(不留半节)再重试;权限先收紧到 0600
     private func append(_ text: String, to url: URL) throws {
         try retrying(url) {
             try prepare(url.deletingLastPathComponent())
@@ -260,10 +289,16 @@ public final class MemoryStore: @unchecked Sendable {
                 }
                 return
             }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() }
             let end = try handle.seekToEnd()
-            try handle.write(contentsOf: Data(((end > 0 ? "\n" : "") + text).utf8))
+            do {
+                try handle.write(contentsOf: Data(((end > 0 ? "\n" : "") + text).utf8))
+            } catch {
+                try? handle.truncate(atOffset: end)
+                throw error
+            }
         }
     }
 }
