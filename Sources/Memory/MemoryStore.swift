@@ -76,7 +76,8 @@ public final class MemoryStore: @unchecked Sendable {
             throw MemoryWriteFailed(path: tasksDirectory.path, reason: "任务号「\(MemoryMarkdown.flat(archive.taskID))」写法不对")
         }
         return try locked {
-            guard !loadEntries().contains(where: { $0.kind == .taskArchive && $0.id == archive.taskID }) else {
+            // 只有写全的才算已有:写到一半的那节(崩溃、写失败没截干净)可以重写,读回取最后一条写全的
+            guard !loadParsed().contains(where: { $0.entry.kind == .taskArchive && $0.entry.id == archive.taskID && $0.isComplete }) else {
                 return .alreadyArchived(id: archive.taskID)
             }
             let archivedAt = now()
@@ -183,8 +184,12 @@ public final class MemoryStore: @unchecked Sendable {
         throw MemoryWriteFailed(path: folder.path, reason: "发不出不重复的编号")
     }
 
-    /// 全部记忆:同一编号只留一条——最后一条写全的,都没写全就取最后一条
     private func loadEntries() -> [MemoryEntry] {
+        loadParsed().map(\.entry)
+    }
+
+    /// 全部记忆:同一编号只留一条——最后一条写全的,都没写全就取最后一条
+    private func loadParsed() -> [ParsedEntry] {
         var order: [String] = []
         var chosen: [String: ParsedEntry] = [:]
         for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, .checkpointArchive),
@@ -200,8 +205,8 @@ public final class MemoryStore: @unchecked Sendable {
                 }
             }
         }
-        let all = order.compactMap { chosen[$0]?.entry }
-        return all.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+        let all = order.compactMap { chosen[$0] }
+        return all.enumerated().sorted { ($0.element.entry.date, $0.offset) < ($1.element.entry.date, $1.offset) }.map(\.element)
     }
 
     private func markdownFiles(in folder: URL) -> [URL] {

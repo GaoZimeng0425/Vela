@@ -183,6 +183,27 @@ struct MemoryStoreTests {
         #expect(store.entries().count == 1)
         #expect(store.taskArchive(taskID: "t-8f3a00000000") == sampleArchive())
     }
+
+    @Test("只有写全的才算已有:半节之后照样写进去,读回取写全的那节")
+    func halfSectionDoesNotBlockRewrite() throws {
+        let store = makeStore()
+        let full = MemoryMarkdown.render(sampleArchive(), archivedAt: at())
+        let half = String(full.prefix { $0 != "步" })
+        try FileManager.default.createDirectory(at: store.tasksDirectory, withIntermediateDirectories: true)
+        try half.write(to: store.tasksDirectory.appendingPathComponent("2026-12.md"), atomically: false, encoding: .utf8)
+        #expect(try store.archiveTask(sampleArchive()) == .written(id: "t-8f3a00000000"))
+        #expect(store.taskArchive(taskID: "t-8f3a00000000") == sampleArchive())
+        #expect(try store.archiveTask(sampleArchive()) == .alreadyArchived(id: "t-8f3a00000000"))
+    }
+
+    @Test("工具名带冒号、反斜杠也读得回")
+    func toolNamesWithColons() throws {
+        let store = makeStore()
+        let archive = TaskArchive(taskID: "t-000000000009", kind: "files", instruction: "x", outcome: .completed,
+                                  endedAt: at(), steps: [.init(tool: "mcp:files\\list", note: "列了:3 个"), .init(tool: "look", note: "")])
+        try store.archiveTask(archive)
+        #expect(store.taskArchive(taskID: archive.taskID)?.steps == archive.steps)
+    }
 }
 
 enum TaskArchiveFixtures {

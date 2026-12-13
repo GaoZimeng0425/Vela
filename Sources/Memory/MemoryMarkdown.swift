@@ -106,7 +106,7 @@ enum MemoryMarkdown {
             lines.append(field("捎话", "读到 \(archive.noticesRead ?? 0) 条,没读 \(archive.noticesUnread ?? 0) 条"))
         }
         lines.append("步骤:")
-        lines += archive.steps.map { "- \(flat($0.tool)):\(flat($0.note))" }
+        lines += archive.steps.map { "- \(escapeTool(flat($0.tool))):\(flat($0.note))" }
         lines.append(field("记入", timestamp(archivedAt)))
         lines.append(field("原文", archive.journalID.map { "会话记录 \(flat($0))(留 30 天)" } ?? "无"))
         return lines.joined(separator: "\n") + "\n"
@@ -176,10 +176,8 @@ enum MemoryMarkdown {
         if let stepsAt {
             for line in lines[(stepsAt + 1)...] {
                 guard line.hasPrefix("- ") else { break }
-                let body = line.dropFirst(2)
-                let colon = body.firstIndex(of: ":") ?? body.endIndex
-                steps.append(.init(tool: String(body[..<colon]),
-                                   note: colon < body.endIndex ? String(body[body.index(after: colon)...]) : ""))
+                let (tool, note) = splitStep(line.dropFirst(2))
+                steps.append(.init(tool: tool, note: note))
             }
         }
         let (outcome, conclusion, failure) = parseResult(values["结果"] ?? "")
@@ -193,6 +191,30 @@ enum MemoryMarkdown {
             noticesRead: notices?.0, noticesUnread: notices?.1)
         return ParsedTask(archive: archive, date: archive.date ?? values["记入"].flatMap(parseTimestamp),
                           isComplete: values["原文"] != nil)
+    }
+
+    /// 步骤行里的工具名:反斜杠与冒号前补反斜杠(MCP 一类的工具名带冒号),读回时认第一个没转义的冒号
+    static func escapeTool(_ tool: String) -> String {
+        tool.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ":", with: "\\:")
+    }
+
+    /// 一行步骤(去掉「- 」之后)→ 工具名、一句话结果
+    static func splitStep(_ body: Substring) -> (String, String) {
+        var tool = ""
+        var index = body.startIndex
+        while index < body.endIndex {
+            let character = body[index]
+            if character == "\\", body.index(after: index) < body.endIndex {
+                index = body.index(after: index)
+                tool.append(body[index])
+            } else if character == ":" {
+                return (tool, String(body[body.index(after: index)...]))
+            } else {
+                tool.append(character)
+            }
+            index = body.index(after: index)
+        }
+        return (tool, "")
     }
 
     private static func parseResult(_ text: String) -> (TaskArchive.Outcome, String?, String?) {

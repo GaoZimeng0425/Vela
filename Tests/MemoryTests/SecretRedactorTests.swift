@@ -46,6 +46,27 @@ struct SecretRedactorTests {
         ("令牌:abc123xyz", "令牌:\(mark)"),
         ("API Key 是 abcd1234efgh", "API Key 是 \(mark)"),
         ("Access Key: abcd1234efgh", "Access Key: \(mark)"),
+        // 复审补的:裸写的 AWS secret、Azure、引号与行尾、请求头与 Cookie、账号为空的网址、中文无分隔符、句子、中文引号
+        ("aws key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY ok", "aws key \(mark) ok"),
+        ("DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=abc123DEF456ghi789==;EndpointSuffix=core.windows.net",
+         "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=\(mark)"),
+        ("SharedAccessKey=abcDEF123456", "SharedAccessKey=\(mark)"),
+        ("SharedAccessSignature=sv=2020-08-04&ss=b&sig=abc%2Bdef", "SharedAccessSignature=\(mark)"),
+        ("PASSPHRASE=\"correct horse battery staple\"", "PASSPHRASE=\"\(mark)\""),
+        ("PASSPHRASE=correct horse battery staple", "PASSPHRASE=\(mark)"),
+        ("password=a;b:c&d=1", "password=\(mark)&d=1"),
+        ("db_password: ab:cd;ef", "db_password: \(mark)"),
+        ("token: 'abc def 123'", "token: '\(mark)'"),
+        ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "Authorization: Basic \(mark)"),
+        ("Authorization: Token abc123def456", "Authorization: Token \(mark)"),
+        ("Cookie: sessionid=abcdef123456; theme=dark", "Cookie: sessionid=\(mark); theme=dark"),
+        ("Set-Cookie: sid=Zx9abcdEFG12; Path=/", "Set-Cookie: sid=\(mark); Path=/"),
+        ("redis://:s3cretpass@cache:6379", "redis://:\(mark)@cache:6379"),
+        ("密钥 abcdefghijklmn", "密钥 \(mark)"),
+        ("the password is hunter22", "the password is \(mark)"),
+        ("密码:「Pa55word9」", "密码:「\(mark)」"),
+        ("密码是『Pa55word9』", "密码是『\(mark)』"),
+        ("password=12345678", "password=\(mark)"),
     ])
     func keyValues(_ input: String, _ expected: String) {
         #expect(SecretRedactor.redact(input) == expected)
@@ -58,6 +79,8 @@ struct SecretRedactorTests {
         let pgp = "a\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\nb"
         #expect(SecretRedactor.redact(pgp) == "a\n\(Self.mark)\nb")
         #expect(SecretRedactor.redact("前\n-----BEGIN RSA PRIVATE KEY-----\nMIIE半截") == "前\n\(Self.mark)")
+        let mismatched = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nb"
+        #expect(SecretRedactor.redact(mismatched) == "a\n\(Self.mark)\nb")
         let cert = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
         #expect(SecretRedactor.redact(cert) == cert)
     }
@@ -78,6 +101,18 @@ struct SecretRedactorTests {
         "/Users/aa00930/Documents/Learn/macos/Vela/Sources/AgentCore/LedgerRecords.swift",
         "任务 t-8f3a12bc34de 会话记录 20261212-140310-a1b2c3,哈希 0123456789abcdef0123456789abcdef01234567",
         "打开 https://example.com/a?page=2&sort=desc",
+        "密码 abcdef",
+        "the token is valid",
+        "password=true",
+        "password=1234",
+        "password_length=12",
+        "token_type=bearer",
+        "api_key_name=prod",
+        "enabled: true",
+        "user=bob password_hint=dog",
+        "Sources/AgentCore/LedgerRecords2.swift",
+        "/Users/aa00930/Documents/Learn/macos/Vela/Sources/AgentCore/Xy",
+        "session=short",
     ])
     func noFalsePositives(_ text: String) {
         #expect(SecretRedactor.redact(text) == text)
