@@ -35,8 +35,6 @@ final class AgentAssembly {
         let approvals: TaskCardApprover
         let journal: SessionJournal?
         let releasePointing: @MainActor () -> Void
-        /// 对话窗口发文字前把焦点还给原来在用的应用;返回前台是否已不是 Vela
-        var returnFocus: @MainActor () async -> Bool = { true }
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
     }
@@ -50,7 +48,7 @@ final class AgentAssembly {
         approvals = parts.approvals
         journal = parts.journal
         bridge = TaskFeedBridge(feed: parts.feed)
-        entries = InputEntries(hub: parts.hub, feed: parts.feed, returnFocus: parts.returnFocus)
+        entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
         tools.ledgerSearch = { [weak main = parts.main] query in Self.search(main?.lastLog, for: query) }

@@ -51,13 +51,16 @@ public struct ToolRegistry: ToolExecuting {
         vision: (any LanguageModel)? = nil,
         screenshot: @escaping @Sendable () async -> Data? = { nil },
         finder: (@Sendable (String) async -> ControlSearch)? = nil,
-        context: ContextState? = nil
+        context: ContextState? = nil,
+        foreground: ForegroundGuard = .inactive
     ) {
+        // 发往前台 / 截整屏的工具共用一个前台守卫(对话窗口在前时先切到目标应用);
+        // open_app 自己会激活、带 ref 的语义动作不经前台,不挂
         var actions: [any AgentTool] = [
-            ClickTool(poster: poster, elements: elements),
-            TypeTextTool(typing: typing, elements: elements, poster: poster),
-            PressKeyTool(poster: poster),
-            ScrollTool(poster: poster, elements: elements),
+            ClickTool(poster: poster, elements: elements, foreground: foreground),
+            TypeTextTool(typing: typing, elements: elements, poster: poster, foreground: foreground),
+            PressKeyTool(poster: poster, foreground: foreground),
+            ScrollTool(poster: poster, elements: elements, foreground: foreground),
             OpenAppTool(context: context),
             ListAppsTool(catalog: apps, context: context),
             QuitAppTool(catalog: apps),
@@ -65,7 +68,7 @@ public struct ToolRegistry: ToolExecuting {
             RunScriptTool(runner: scripts),
         ]
         if let finder { actions.append(FindControlTool(find: finder, context: context)) }  // 票 D1:定向查询
-        self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot)] } ?? []))
+        self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot, foreground: foreground)] } ?? []))
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {

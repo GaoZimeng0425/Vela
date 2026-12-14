@@ -205,11 +205,15 @@ public struct TypeTextTool: AgentTool {
     private let typing: TextTyping
     private let elements: any ElementResolving
     private let poster: EventSynthesizing
+    /// 打字落在前台:前台是 Vela(对话窗口)时先切到目标应用
+    private let foreground: ForegroundGuard
 
-    public init(typing: TextTyping, elements: any ElementResolving = EmptyElementTable(), poster: EventSynthesizing = CGEventPoster()) {
+    public init(typing: TextTyping, elements: any ElementResolving = EmptyElementTable(), poster: EventSynthesizing = CGEventPoster(),
+                foreground: ForegroundGuard = .inactive) {
         self.typing = typing
         self.elements = elements
         self.poster = poster
+        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -219,6 +223,8 @@ public struct TypeTextTool: AgentTool {
         guard text.count <= 3000 else { return .failure("文字太长(\(text.count) 字,上限 3000)") }
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
+            // 前台是 Vela 时先把输入框的属主切过来:AX 聚焦不激活应用,不切的话下面等属主到前台必然落空
+            if let refusal = await foreground.prepare(owner: handle.ownerPID) { return refusal }
             if !handle.focus() {
                 guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
                 guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
@@ -233,6 +239,8 @@ public struct TypeTextTool: AgentTool {
             } else {
                 try? await Task.sleep(for: .milliseconds(80))
             }
+        } else if let refusal = await foreground.prepare() {
+            return refusal  // 不带 ref 打进当前焦点:前台是 Vela 时先切到最近在用的应用
         }
         return await typing.type(text)
     }
@@ -301,9 +309,12 @@ public struct PressKeyTool: AgentTool {
     ]
 
     private let poster: EventSynthesizing
+    /// 按键发往前台:前台是 Vela(对话窗口)时先切到目标应用
+    private let foreground: ForegroundGuard
 
-    public init(poster: EventSynthesizing) {
+    public init(poster: EventSynthesizing, foreground: ForegroundGuard = .inactive) {
         self.poster = poster
+        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -314,6 +325,7 @@ public struct PressKeyTool: AgentTool {
             return .failure("键名不认识:\(key)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        if let refusal = await foreground.prepare() { return refusal }
         guard !poster.secureInputActive else {
             // 票 A-3:Secure Input 期间合成键盘被系统丢弃,诚实拒绝(这类输入请用户自己来)
             return ToolResult(effect: .rejected, detail: "系统安全输入开启中(可能有密码框持有焦点),按键会被系统丢弃;这类输入请让用户自己来")
@@ -349,6 +361,8 @@ public struct ClickTool: AgentTool {
     private let screens: @Sendable () -> CGRect
     /// 票 A-3:物理输入计数(注入点;默认=真人鼠标活动计数,竞争警示用)
     private let physical: @Sendable () -> Int64
+    /// 坐标点击落在屏幕最上层:前台是 Vela(对话窗口可能盖住落点)时先切到目标应用
+    private let foreground: ForegroundGuard
 
     public init(
         poster: EventSynthesizing,
@@ -356,8 +370,10 @@ public struct ClickTool: AgentTool {
         frontmostPID: (@Sendable () async -> pid_t?)? = nil,
         pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil,
         screens: (@Sendable () -> CGRect)? = nil,
-        physical: (@Sendable () -> Int64)? = nil
+        physical: (@Sendable () -> Int64)? = nil,
+        foreground: ForegroundGuard = .inactive
     ) {
+        self.foreground = foreground
         self.poster = poster
         self.elements = elements
         self.frontmostPID = frontmostPID ?? Self.frontmostForeignPID
@@ -391,12 +407,16 @@ public struct ClickTool: AgentTool {
                     }
                 }
             }
+            // 语义通道走不通、要按坐标点:先把属主切到前台(语义通道不经前台,不切)
+            if let refusal = await foreground.prepare(owner: handle.ownerPID) { return refusal }
             guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
             target = "\(ref) \(handle.summary)"
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
             target = "(\(Int(x)),\(Int(y)))"
+            // 先切前台再 hit-test:对话窗口盖住落点时查不到底下的控件
+            if let refusal = await foreground.prepare() { return refusal }
             // 落点 hit-test 命中能按的控件 → 改走 AXPress(不动鼠标,截图坐标偏几像素也点得中)。
             // 输入框不改道:点进输入框的位置决定光标落点,聚焦会丢掉它
             if button == "left", count == 1, let handle = elements.element(at: point), !handle.isTextInput {
@@ -505,12 +525,15 @@ public struct ScrollTool: AgentTool {
     private let elements: any ElementResolving
     /// 票 C3:显示器并集(注入点;默认=活动显示器布局,越界拒收用)
     private let screens: @Sendable () -> CGRect
+    /// 滚的是鼠标下的区域:前台是 Vela(对话窗口可能在鼠标下)时先切到目标应用
+    private let foreground: ForegroundGuard
 
     public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable(),
-                screens: (@Sendable () -> CGRect)? = nil) {
+                screens: (@Sendable () -> CGRect)? = nil, foreground: ForegroundGuard = .inactive) {
         self.poster = poster
         self.elements = elements
         self.screens = screens ?? ScreenGeometry.liveUnion
+        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -518,14 +541,17 @@ public struct ScrollTool: AgentTool {
             return .failure("scroll 需要 dy 行数(±60 以内,非 0)")
         }
         var point: CGPoint?
+        var owner: pid_t?
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
             guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
+            owner = handle.ownerPID
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        if let refusal = await foreground.prepare(owner: owner) { return refusal }
         if let point {
             // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
             let union = screens()
