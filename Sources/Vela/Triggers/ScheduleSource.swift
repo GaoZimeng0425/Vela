@@ -13,7 +13,8 @@ import Session
 /// 事件 id = `<名>@<点的 UTC 时刻>`:hub 按(来源, id)去重,同一个点无论看几遍、重启几次都只进一条。
 /// hub 收下或说重复都记已处理;拒收(日志库写不进等)不记,按项退避重试:60 秒、120 秒、240 秒……,
 /// 但不晚于这一项的下一个点(到那时最近的点已经换了,退避从头算);收下或重复后复位。
-/// 拒收的日志同一项同一个点只记第一次。
+/// 拒收的日志同一项同一个点只记第一次。重试记录每一遍重建,只留这一遍真被拒的项。
+/// 已知限制:日志库持续写不进时,hub 每次拒收都会经问题通道报一条 .error,按退避节奏重复出现(不在这里去重)。
 /// 状态文件里「已处理到」比现在晚出 6 小时以上(系统时间被往回拨过):当这一项刚第一次见到,重新起算,记日志。
 /// 事件正文带这一项的固定任务说明(instruction):先问主 Agent 时它是主 Agent 读到的「这件事要做什么」,
 /// 直通时适配器拿它当任务说明(4.10 第 6 条),不必回头查配置——配置在这之后改了也对得上当时的那一次。
@@ -91,6 +92,9 @@ final class ScheduleSource {
 
     private func evaluate() async {
         let time = now()
+        // 每一遍重建:只留这一遍真被拒的项,没走到交 hub 的(错过太久、状态重置、换了时间表)不留过时的重试
+        var stillRefused: [String: Retry] = [:]
+        var handedAny = false
         for item in items {
             // 前面几项交 hub 时配置可能换了:每项开头与交出后都核对它仍在当前配置里
             guard items.contains(item) else { continue }
@@ -105,36 +109,41 @@ final class ScheduleSource {
                 onMissed(Missed(trigger: item, slot: slot))
                 continue
             }
+            handedAny = true
             let outcome = await deliver(Self.event(item, slot: slot, late: delay > Self.lateAfter, calendar: calendar))
             guard items.contains(item) else { continue }
             switch outcome {
             case .recorded, .duplicate:
-                retries[item.name] = nil
                 state.markHandled(item.name, slot: slot)
             case .refused:
-                scheduleRetry(item, slot: slot)
+                let previous = retries[item.name].flatMap { $0.slot == slot ? $0 : nil }
+                if previous == nil {
+                    DebugLog.write("定时 \(item.name) 的 \(ISO8601DateFormatter().string(from: slot)) 那次没交进事件日志,稍后重试")
+                }
+                // 重试时刻按交完后的时刻算(交 hub 可能花了时间)
+                let after = now()
+                stillRefused[item.name] = Self.nextRetry(previous: previous, slot: slot, now: after,
+                                                         nextSlot: item.spec.nextSlot(after: after, calendar: calendar))
             }
         }
-        // 去掉的项不留重试;交 hub 可能花了时间,重试与下一个点都按交完后的时刻算
-        let current = Set(items.map(\.name))
-        retries = retries.filter { current.contains($0.key) }
-        let after = now()
-        let nextSlot = items.compactMap { $0.spec.nextSlot(after: after, calendar: calendar) }.min()
-        let next = ([nextSlot].compactMap { $0 } + retries.values.map(\.at)).min()
+        retries = stillRefused
+        // 下一个点按本遍开始的时刻算:交付期间越过的点(已不晚于现在)让闹钟立即再看一遍,照样补发
+        let nextSlot = items.compactMap { $0.spec.nextSlot(after: time, calendar: calendar) }.min()
+        var next = ([nextSlot].compactMap { $0 } + stillRefused.values.map(\.at)).min()
+        // 防线:闹钟不晚于本遍开始、这一遍又什么都没交出去——再看也还是这样,立即到点会空转;拨到一分钟后
+        if let at = next, at <= time, !handedAny {
+            DebugLog.write("定时的下一次看起来已经过了(\(ISO8601DateFormatter().string(from: at))),这一遍却没交出任何点:一分钟后再看")
+            next = now().addingTimeInterval(Self.retryAfter)
+        }
         timer.arm(at: next) { [weak self] in self?.refresh() }
     }
 
-    /// 拒收:同一个点接着翻倍等(封顶到这一项的下一个点),换了点从 60 秒起;日志同一项同一个点只记第一次
-    private func scheduleRetry(_ item: ScheduleTrigger, slot: Date) {
-        let previous = retries[item.name].flatMap { $0.slot == slot ? $0 : nil }
-        if previous == nil {
-            DebugLog.write("定时 \(item.name) 的 \(ISO8601DateFormatter().string(from: slot)) 那次没交进事件日志,稍后重试")
-        }
-        let wait = previous.map { $0.wait * 2 } ?? Self.retryAfter
-        let base = now()
-        var at = base.addingTimeInterval(wait)
-        if let next = item.spec.nextSlot(after: base, calendar: calendar) { at = min(at, next) }
-        retries[item.name] = Retry(slot: slot, wait: wait, at: at)
+    /// 拒收后的下一次重试(纯函数):同一个点接着翻倍等,换了点从 60 秒起;不晚于这一项的下一个点
+    private static func nextRetry(previous: Retry?, slot: Date, now: Date, nextSlot: Date?) -> Retry {
+        let wait = previous.map { $0.wait * 2 } ?? retryAfter
+        var at = now.addingTimeInterval(wait)
+        if let nextSlot { at = min(at, nextSlot) }
+        return Retry(slot: slot, wait: wait, at: at)
     }
 
     /// 一个点的事件

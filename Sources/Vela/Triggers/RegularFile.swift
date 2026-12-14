@@ -82,12 +82,15 @@ enum RegularFile {
         }
     }
 
-    /// 清掉同一文件上次写到一半留下的临时文件(进程在改名前被杀)
+    /// 清掉同一文件上次写到一半留下的临时文件(进程在改名前被杀):只认 write 起的名字——
+    /// 「.<文件名>.」+ 36 位 UUID + 「.tmp」,别的文件不碰
     static func removeLeftovers(of url: URL) {
         let directory = url.deletingLastPathComponent()
         let prefix = leftoverPrefix(of: url)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         for name in names where name.hasPrefix(prefix) && name.hasSuffix(".tmp") {
+            let middle = name.dropFirst(prefix.count).dropLast(".tmp".count)
+            guard middle.count == 36, UUID(uuidString: String(middle)) != nil else { continue }
             unlink(directory.appendingPathComponent(name).path)
         }
     }

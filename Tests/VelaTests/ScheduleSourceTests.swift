@@ -167,7 +167,7 @@ struct ScheduleSourceTests {
         await rig.source.refresh().value
         #expect(rig.timer.armedAt == date("2026-12-14T01:07:00Z"))  // 240 秒
         rig.answer = .recorded
-        rig.now = date("2026-12-14T01:01:00Z")
+        rig.now = date("2026-12-14T01:07:00Z")  // 时钟只往前走
         rig.timer.ring()
         await rig.source.refresh().value
         #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
@@ -180,6 +180,53 @@ struct ScheduleSourceTests {
         await dup.source.refresh().value
         #expect(dup.state.handledThrough("brief") == date("2026-12-14T01:00:00Z"))
         #expect(dup.timer.armedAt == date("2026-12-15T01:00:00Z"))
+    }
+
+    @Test("被拒后睡过 6 小时以上:错过的点作罢,过时的重试不留,闹钟不拨到过去")
+    func staleRetryAfterSleep() async {
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        rig.now = date("2026-12-14T01:00:00Z")
+        rig.answer = .refused
+        await rig.source.refresh().value
+        #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
+        rig.now = date("2026-12-14T08:00:00Z")
+        await rig.source.refresh().value
+        #expect(rig.missed.map(\.slot) == [date("2026-12-14T01:00:00Z")])
+        #expect(rig.timer.armedAt == date("2026-12-15T01:00:00Z"))
+        #expect(rig.timer.armedAt.map { $0 > rig.now } == true)
+    }
+
+    @Test("被拒后换了时间表(最近的点不晚于新的第一次见到):过时的重试不留,闹钟不拨到过去")
+    func staleRetryAfterSpecChange() async {
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        rig.now = date("2026-12-14T01:00:00Z")
+        rig.answer = .refused
+        await rig.source.refresh().value
+        rig.now = date("2026-12-14T01:05:00Z")
+        let earlier = ScheduleTrigger(name: "brief", title: "早报", instruction: "整理今天的日程",
+                                      spec: .daily(hour: 8, minute: 30, weekdays: []))
+        await rig.source.update([earlier]).value
+        #expect(rig.delivered.isEmpty)
+        #expect(rig.timer.armedAt == date("2026-12-15T00:30:00Z"))
+        #expect(rig.timer.armedAt.map { $0 > rig.now } == true)
+    }
+
+    @Test("交付期间越过一个点:闹钟按本遍开始算,越过的那个点照样补发")
+    func slotPassedDuringDelivery() async {
+        let minute = ScheduleTrigger(name: "tick", title: nil, instruction: "看一眼", spec: .every(minutes: 1))
+        let rig = Rig(now: date("2026-12-14T00:00:30Z"), calendar: calendar)
+        await rig.source.update([minute]).value
+        rig.now = date("2026-12-14T00:01:00Z")
+        rig.onDeliver = { [unowned rig] _ in rig.now = date("2026-12-14T00:02:30Z") }
+        await rig.source.refresh().value
+        #expect(rig.timer.armedAt == date("2026-12-14T00:02:00Z"))  // 已不晚于现在:立即再看
+        rig.onDeliver = nil
+        rig.timer.ring()
+        await rig.source.refresh().value
+        #expect(rig.delivered.map(\.id) == ["tick@2026-12-14T00:01:00Z", "tick@2026-12-14T00:02:00Z"])
+        #expect(rig.timer.armedAt == date("2026-12-14T00:03:00Z"))
     }
 
     @Test("退避封顶到下一个点;到了下一个点换成新的点、退避从 60 秒起;配置清空不拨重试")
@@ -284,10 +331,14 @@ struct ScheduleSourceTests {
             .filter { $0.hasPrefix(".\(url.lastPathComponent).") }
         #expect(leftovers.isEmpty)  // 临时文件改名后不留
         // 上次写到一半留下的临时文件:打开时清掉
-        let stale = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).dead.tmp")
+        let directory = url.deletingLastPathComponent()
+        let stale = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        let foreign = directory.appendingPathComponent(".\(url.lastPathComponent).mine.tmp")  // 不是 write 起的名字
         try Data("x".utf8).write(to: stale)
+        try Data("x".utf8).write(to: foreign)
         _ = ScheduleState(url: url)
         #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(FileManager.default.fileExists(atPath: foreign.path))
         // 重启:09:30 起来,09:00 晚于第一次见到,补
         let second = Rig(now: date("2026-12-14T01:30:00Z"), calendar: calendar, state: ScheduleState(url: url))
         await second.source.update([brief]).value
