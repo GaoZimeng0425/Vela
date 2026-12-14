@@ -115,12 +115,19 @@ extension TriggerConfig {
         return reader.problems.isEmpty ? .success(config) : .failure(TriggerConfigErrors(reader.problems))
     }
 
-    /// hosts 里一项的写法:主机名(ASCII 字母、数字、- 和 .,1–253 个字符,不以 . 开头或结尾、不含 ..),可带 :端口(1–65535)
+    /// hosts 里一项的写法:LDH 主机名——1–253 个字符,点分的每段 1–63 个 ASCII 字母、数字或 -,不以 - 开头或结尾;
+    /// 最后一段不能全是数字(纯数字主机名、IP 字面量都不收);可带 :端口(1–65535,不写前导零)
     static func isValidHost(_ entry: String) -> Bool {
-        guard let (host, port) = WebhookRequest.splitHost(entry) else { return false }
-        if let port, !(Int(port).map { (1...65535).contains($0) } ?? false) { return false }
-        guard (1...253).contains(host.count), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("..") else { return false }
-        return host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+        guard entry.allSatisfy(\.isASCII), let (host, port) = WebhookRequest.splitHost(entry) else { return false }
+        if port != nil, let colon = entry.lastIndex(of: ":"), entry[entry.index(after: colon)...].hasPrefix("0") { return false }
+        guard (1...253).contains(host.count) else { return false }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        let wellFormed = labels.allSatisfy { label in
+            (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
+                && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+        }
+        guard wellFormed, let last = labels.last, !last.allSatisfy(\.isNumber) else { return false }
+        return true
     }
 
     /// 名字的写法:1–32 个小写字母、数字、- 或 _,以字母或数字开头

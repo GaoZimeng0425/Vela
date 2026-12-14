@@ -71,13 +71,18 @@ public actor EventHub {
 
     /// 产出句柄交回的事件:深度 +1、根序号继承、来源 = 节点;类型须在节点声明的 produces 之内
     func emit(_ event: SourceEvent, from node: String, parent: SubscriberEvent) -> SubscriberEvent? {
-        guard admitsInput(event, from: node) else { return nil }
+        submitProduced(event, from: node, parent: parent).recorded
+    }
+
+    /// 同 emit,结果分三种(EmitHandle.submit 用)
+    func submitProduced(_ event: SourceEvent, from node: String, parent: SubscriberEvent) -> IntakeOutcome {
+        guard admitsInput(event, from: node) else { return .refused }
         guard routes.declares(node: node, produces: event.type) == true else {
             let reason = routes.nodes[node] == nil ? "节点 \(node) 没有在路由表里声明" : "不在节点 \(node) 声明的 produces 里"
             report(.warning("节点 \(node) 产出的「\(event.type)」没有收下:\(reason)(id \(event.id),触发事件 #\(parent.seq))", area: .intake))
-            return nil
+            return .refused
         }
-        return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq).recorded
+        return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq)
     }
 
     /// 信任边界(ADR-0023 第 7 条):input.* 只收 voice、keyboard 交来的;入口与产出句柄两条路都查,

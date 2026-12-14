@@ -287,6 +287,19 @@ struct EventHubTests {
         #expect(await hub.receive(sourceEvent("e1"), from: "timer") == nil)
     }
 
+    @Test("产出句柄的 submit 分三种:写进(深度 +1、根序号继承)、重复、声明外拒收")
+    func handleSubmitOutcomes() async throws {
+        let nodes = ["timer": NodeDeclaration(produces: ["test.*"]), "n": NodeDeclaration(produces: ["out.*"])]
+        let hub = EventHub(store: EventStore.inMemory(), routes: table([Route(from: "test.tick", to: "n")], nodes: nodes))
+        let parent = try #require(await hub.submit(sourceEvent("e1"), from: "timer").recorded)
+        let handle = EmitHandle(nodeID: "n", event: parent, hub: hub)
+        let first = await handle.submit(sourceEvent("o1", "out.done"))
+        #expect(first.recorded?.hops == parent.hops + 1 && first.recorded?.rootSeq == parent.rootSeq && first.recorded?.source == "n")
+        #expect(await handle.submit(sourceEvent("o1", "out.done")) == .duplicate)
+        #expect(await handle.submit(sourceEvent("o2", "test.tick")) == .refused)  // n 没声明产出 test.*
+        #expect(await handle.emit(sourceEvent("o1", "out.done")) == nil)  // emit 是薄包装
+    }
+
     @Test("日志库打不开:所有事件拒收并报错,节点接不上")
     func unavailableStoreRejectsEverything() async throws {
         let sink = ProblemSink()

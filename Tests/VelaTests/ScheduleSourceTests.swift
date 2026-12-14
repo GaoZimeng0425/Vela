@@ -72,6 +72,10 @@ struct ScheduleSourceTests {
         /// hub 怎么回:收下(记进 delivered)、重复、拒收
         var answer = Answer.recorded
         enum Answer { case recorded, duplicate, refused }
+        /// 按事件定 hub 怎么回(给了就不看 answer)
+        var answerFor: ((SourceEvent) -> Answer)?
+        /// 每次交 hub 的事件 id(不论 hub 怎么回)
+        var attempts: [String] = []
         /// 交出时顺手做的事(测试在交 hub 的当口换配置)
         var onDeliver: (@MainActor (SourceEvent) -> Void)?
         var missed: [ScheduleSource.Missed] = []
@@ -80,7 +84,8 @@ struct ScheduleSourceTests {
             state: state, calendar: calendar, now: { [unowned self] in self.now }, timer: timer,
             deliver: { [unowned self] event in
                 onDeliver?(event)
-                switch self.answer {
+                self.attempts.append(event.id)
+                switch self.answerFor?(event) ?? self.answer {
                 case .recorded:
                     self.delivered.append(event)
                     return .recorded(SubscriberEvent(event, source: "schedule", seq: self.delivered.count,
@@ -180,6 +185,29 @@ struct ScheduleSourceTests {
         await dup.source.refresh().value
         #expect(dup.state.handledThrough("brief") == date("2026-12-14T01:00:00Z"))
         #expect(dup.timer.armedAt == date("2026-12-15T01:00:00Z"))
+    }
+
+    @Test("退避独立:一项被拒、另一项照常到点,被拒的那项只在自己的重试时刻重交")
+    func backoffIndependent() async {
+        let inbox = ScheduleTrigger(name: "inbox", title: nil, instruction: "看收件箱", spec: .every(minutes: 5))
+        let rig = Rig(now: date("2026-12-14T00:58:00Z"), calendar: calendar)
+        rig.answerFor = { $0.type == "schedule.brief" ? .refused : .recorded }
+        await rig.source.update([brief, inbox]).value
+        rig.now = date("2026-12-14T01:00:00Z")
+        await rig.source.refresh().value                      // brief 被拒(重试 01:01),inbox 收下
+        #expect(rig.attempts == ["brief@2026-12-14T01:00:00Z", "inbox@2026-12-14T01:00:00Z"])
+        #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
+        rig.now = date("2026-12-14T01:00:30Z")
+        await rig.source.refresh().value                      // 别的原因叫醒:brief 没到重试时刻,不交
+        #expect(rig.attempts.count == 2)
+        #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
+        rig.now = date("2026-12-14T01:01:00Z")
+        await rig.source.refresh().value                      // 到了:重交,再等 120 秒
+        #expect(rig.attempts.count == 3 && rig.attempts.last == "brief@2026-12-14T01:00:00Z")
+        #expect(rig.timer.armedAt == date("2026-12-14T01:03:00Z"))
+        rig.now = date("2026-12-14T01:05:00Z")
+        await rig.source.refresh().value                      // inbox 到点;brief 的 01:03 已过,一起重交
+        #expect(rig.attempts.suffix(2) == ["brief@2026-12-14T01:00:00Z", "inbox@2026-12-14T01:05:00Z"])
     }
 
     @Test("被拒后睡过 6 小时以上:错过的点作罢,过时的重试不留,闹钟不拨到过去")

@@ -46,7 +46,15 @@ struct TriggerConfigTests {
         #expect(problems(#"{"hosts": "abc.ngrok.app"}"#) == ["hosts 要是字符串数组 […]"])
         let long = String(repeating: "a", count: 254)
         #expect(problems("{\"hosts\": [\"\(long)\"]}").count == 1)
-        #expect(TriggerConfig.isValidHost(String(repeating: "a", count: 253)))
+        // LDH:每段 1–63、不以 - 开头结尾;最后一段不能全是数字;端口不写前导零;不收非 ASCII
+        for good in ["a-b.example", "xn--abc.example", "host1", "x.example:8443", "a.b2"] {
+            #expect(TriggerConfig.isValidHost(good), "\(good)")
+        }
+        for bad in ["-a.example", "a-.example", "1.2.3.4", "12345", "x.example:080", "x.example:0", "例子.example",
+                    String(repeating: "a", count: 64) + ".example", "a_b.example"] {
+            #expect(!TriggerConfig.isValidHost(bad), "\(bad)")
+        }
+        #expect(TriggerConfig.isValidHost(String(repeating: "a", count: 63) + "." + String(repeating: "b", count: 63)))
     }
 
     @Test("错处一次报全;整份不采用")

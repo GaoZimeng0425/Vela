@@ -132,7 +132,10 @@ final class AgentAssembly {
         let outcome = await boardStartup.value
         // 看板重放完:先跟上看板写任务档案(扫一遍已结束的卡补缺),再接干活 Agent——之后结束的卡一张不漏
         archiving = archiver?.follow(board)
-        let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary)
+        let hub = self.hub
+        let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary, eventsUnderRoot: { root in
+            (try? await hub.store?.events(rootSeq: root).events) ?? []
+        })
         self.pool = pool
         for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }
         // 主 Agent 先装好账(知道上次收下了却没转述的事件),再按它与「待取」的投递定从哪条起重放

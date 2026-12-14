@@ -65,6 +65,16 @@ struct EntryEventTextTests {
                 == "任务说明:整理早报\n来历:定时 morning,计划时刻 2026-12-14T09:00:00+08:00,补发(错过了准点)")
     }
 
+    @Test("JSON 字符串里的 U+2028 / U+2029 写成 \\u2028 / \\u2029,不变成换行;来历里的名字换行变空格")
+    func lineSeparatorsAndName() throws {
+        let material = try #require(EntryEventText.material(webhook(.object(["k\u{2029}": .string("a\u{2028}b")]))))
+        let inside = try fencedLines(material).inside
+        #expect(inside == ["{", #"  "k\u2029" : "a\u2028b""#, "}"])
+        let named = SubscriberEvent(SourceEvent(id: "x", type: "webhook.ci", body: .object(["name": .string("a\nb\u{2028}c")])),
+                                    source: "webhook", seq: 1, recordedAt: 0, hops: 0, rootSeq: 1)
+        #expect(EntryEventText.origin(named).hasPrefix("来历:Webhook a b c,"))
+    }
+
     @Test("去掉控制字符与方向控制字符,换行、制表留下;U+2028 换成换行")
     func sanitize() {
         #expect(EntryEventText.sanitized("a\u{7}b\u{202E}c\u{2066}d\u{200F}e\tf\r\ng\u{2028}h\u{85}i") == "abcde\tf\ng\nhi")

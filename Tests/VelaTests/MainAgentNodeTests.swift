@@ -55,7 +55,7 @@ struct MainAgentNodeTests {
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals,
                               frontmostBundleID: { nil })
         }
-        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary)
+        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary, eventsUnderRoot: { _ in [] })
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
         var counter = 0
         let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in

@@ -109,6 +109,11 @@ final class ScheduleSource {
                 onMissed(Missed(trigger: item, slot: slot))
                 continue
             }
+            // 退避独立:这一项还在等自己的重试时刻(同一个点),别的项到点叫醒的这一遍不提前重交
+            if let pending = retries[item.name], pending.slot == slot, pending.at > time {
+                stillRefused[item.name] = pending
+                continue
+            }
             handedAny = true
             let outcome = await deliver(Self.event(item, slot: slot, late: delay > Self.lateAfter, calendar: calendar))
             guard items.contains(item) else { continue }
@@ -130,9 +135,11 @@ final class ScheduleSource {
         // 下一个点按本遍开始的时刻算:交付期间越过的点(已不晚于现在)让闹钟立即再看一遍,照样补发
         let nextSlot = items.compactMap { $0.spec.nextSlot(after: time, calendar: calendar) }.min()
         var next = ([nextSlot].compactMap { $0 } + stillRefused.values.map(\.at)).min()
-        // 防线:闹钟不晚于本遍开始、这一遍又什么都没交出去——再看也还是这样,立即到点会空转;拨到一分钟后
+        // 防线(正常不可达,只防 nextSlot 算错):闹钟不晚于本遍开始、这一遍又什么都没交出去——再看也还是这样,
+        // 立即到点会空转;拨到一分钟后
         if let at = next, at <= time, !handedAny {
-            DebugLog.write("定时的下一次看起来已经过了(\(ISO8601DateFormatter().string(from: at))),这一遍却没交出任何点:一分钟后再看")
+            DebugLog.write("定时算出的下一次(\(ISO8601DateFormatter().string(from: at)))不晚于现在、这一遍却没交出任何点:"
+                           + "正常不会发生,多半是下一个点算错了;一分钟后再看")
             next = now().addingTimeInterval(Self.retryAfter)
         }
         timer.arm(at: next) { [weak self] in self?.refresh() }

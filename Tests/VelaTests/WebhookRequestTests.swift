@@ -116,6 +116,10 @@ struct WebhookRequestTests {
         }
         #expect(allowed("abc.ngrok.app") && allowed("ABC.ngrok.APP:443") && allowed("pinned.example:8443"))
         #expect(!allowed("x.abc.ngrok.app") && !allowed("ngrok.app") && !allowed("pinned.example") && !allowed("pinned.example:80"))
+        // 端口按数字比;越界的端口不认
+        #expect(allowed("pinned.example:08443") && !allowed("abc.ngrok.app:0") && !allowed("localhost:65536"))
+        // 含非 ASCII 的不认(全角字母、开尔文符号 U+212A 小写后会变成 k)
+        #expect(!allowed("ａbc.ngrok.app") && !WebhookRequest.isAllowedHost("\u{212A}.example", hosts: ["k.example"]))
     }
 
     @Test("方法、路径、名字、长度、投递号、重复头:各回各的状态码")

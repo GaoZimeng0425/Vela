@@ -14,6 +14,8 @@ import Network
 /// 回包:收下 202、之前收过(同一投递号)200、事件日志没收下 503(对方可重发),检查不过按 WebhookRequest 的状态码。
 final class WebhookSource: @unchecked Sendable {
     static let maxConnections = 8
+    /// 交给 hub、hub 还没回的请求至多几条(含已按交付时限回过 503 的)
+    static let maxPendingHandOvers = 8
 
     private let queue = DispatchQueue(label: "vela.webhook")
     private let deliver: @Sendable (SourceEvent) async -> IntakeOutcome
@@ -26,6 +28,7 @@ final class WebhookSource: @unchecked Sendable {
     private var hosts: [String] = []
     private var listener: NWListener?
     private var exchanges: [ObjectIdentifier: Exchange] = [:]
+    private let pendingHandOvers = PendingCount()
 
     /// deliver:交给 hub(组装根传 `{ await hub.submit($0, from: TriggerConfig.webhookEntry) }`)。
     /// onBadSignature:某个 webhook 验签没过(只给名字,不带签名与正文)。在本队列上同步调:回调里只转投到别的队列,
@@ -48,7 +51,7 @@ final class WebhookSource: @unchecked Sendable {
 
     /// 换 webhook 清单与额外认的 Host(入口配置变了);进行中的请求按它读完请求头时的那份验。
     /// 内部 queue.sync:不可在主线程上调(组装根在热重载的串行队列上调)
-    func update(_ webhooks: [WebhookTrigger], hosts: [String] = []) {
+    func update(_ webhooks: [WebhookTrigger], hosts: [String]) {
         let table = Dictionary(webhooks.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         queue.sync {
             self.webhooks = table
@@ -171,6 +174,11 @@ final class WebhookSource: @unchecked Sendable {
             if response.status == 401 { onBadSignature(request.trigger.name) }
             exchange.close(response)
         case .success(let event):
+            // 交付时限到了回过 503 的请求,hub 那边可能还没回:这类交出未回的攒到上限就不再交,直接 503
+            guard pendingHandOvers.count < Self.maxPendingHandOvers else {
+                return exchange.close(WebhookResponse(status: 503, message: "事件日志积压了没回话的请求,稍后重发"))
+            }
+            pendingHandOvers.count += 1
             exchange.handedOver = true
             // 交出去之后读超时不管它;hub 迟迟不回(卡住)也不能一直占着连接名额:到时回 503。都在本队列上判
             queue.asyncAfter(deadline: .now() + handOverTimeout) { [weak exchange] in
@@ -178,13 +186,17 @@ final class WebhookSource: @unchecked Sendable {
             }
             let deliver = deliver
             let queue = queue
+            let pending = pendingHandOvers
             Task {
                 let response = switch await deliver(event) {
                 case .recorded: WebhookResponse.accepted
                 case .duplicate: WebhookResponse.duplicate
                 case .refused: WebhookResponse.unavailable
                 }
-                queue.async { exchange.close(response, force: true) }
+                queue.async {
+                    pending.count -= 1
+                    exchange.close(response, force: true)
+                }
             }
         }
     }
@@ -195,6 +207,11 @@ final class WebhookSource: @unchecked Sendable {
         let name = String(parsed.target.dropFirst("/webhook/".count))
         return known[name] == nil ? nil : name
     }
+}
+
+/// 交出未回的请求数:只在 WebhookSource 的 queue 上读写(hub 的结果经 queue.async 回来再减)
+private final class PendingCount: @unchecked Sendable {
+    var count = 0
 }
 
 /// 一个连接上的一次请求:结束(回过包或断开)后读与超时都不再动它。

@@ -48,4 +48,10 @@ public struct EmitHandle: Sendable {
     public func emit(_ produced: SourceEvent) async -> SubscriberEvent? {
         await hub.emit(produced, from: nodeID, parent: event)
     }
+
+    /// 交回一条产出事件,结果分三种(与 EventHub.submit 同义):写进了、重复、拒收
+    @discardableResult
+    public func submit(_ produced: SourceEvent) async -> IntakeOutcome {
+        await hub.submitProduced(produced, from: nodeID, parent: event)
+    }
 }

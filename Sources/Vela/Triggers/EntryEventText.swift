@@ -32,15 +32,15 @@ enum EntryEventText {
     /// 来历一行:Webhook 写名字与收到时刻,定时写名字、计划时刻、是否补发
     static func origin(_ event: SubscriberEvent) -> String {
         let fields = object(event.body)
-        let name = fields["name"].flatMap(string) ?? event.type
+        let name = oneLine(sanitized(fields["name"].flatMap(string) ?? event.type))
         if event.type.hasPrefix("schedule.") {
             let at = fields["scheduledAt"].flatMap(string).map { ",计划时刻 \(sanitized($0))" } ?? ""
             let late = fields["late"] == .bool(true) ? ",补发(错过了准点)" : ""
-            return "来历:定时 \(sanitized(name))\(at)\(late)"
+            return "来历:定时 \(name)\(at)\(late)"
         }
         let received = ISO8601DateFormatter.string(from: Date(timeIntervalSince1970: event.occurredAt),
                                                    timeZone: .current, formatOptions: [.withInternetDateTime])
-        return "来历:Webhook \(sanitized(name)),\(received) 收到"
+        return "来历:Webhook \(name),\(received) 收到"
     }
 
     /// Webhook 正文按资料夹好(没有正文返回 nil);截掉的在围栏外注明字节数
@@ -52,9 +52,14 @@ enum EntryEventText {
         } else {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            raw = (try? encoder.encode(payload)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            // 编出的 JSON 文本里,U+2028 / U+2029 只会出现在字符串(值与键)里:换成 JSON 转义 \u2028 / \u2029 的字面。
+            // 原样留着会在清洗时变成换行,改了 JSON 的意思;编码前改成反斜杠字面又会被再转义一次
+            raw = (try? encoder.encode(payload)).map { escapingLineSeparators(String(decoding: $0, as: UTF8.self)) } ?? ""
         }
         let (kept, omitted) = truncated(sanitized(raw), limit: materialLimit)
+        // 界符强度(复审 L6):8 位十六进制取自 UUID v4(32 位系统随机),在截断之后生成、与截断后的正文比对,
+        // 行首转义只补反斜杠、造不出以 ⟦ 开头的行——截断切不到界符,转义碰不到它。边角:String.contains 按字素比,
+        // 「界符 + 组合符」的行查不出、界符不会换,但得先猜中 32 位随机,可忽略;超长字素簇(如 4 万个组合符)截断时整个丢掉,行为正确
         let fenced = EventInputLabel.fenced(kept, header: "Webhook 送来的正文")
         return omitted > 0 ? fenced + "\n(正文还有 \(omitted) 字节超过上限,没带上)" : fenced
     }
@@ -66,7 +71,10 @@ enum EntryEventText {
     }
 
     /// 直通干活 Agent 时任务事件里的资料段:来历一行 + 夹好的正文。行首是〔或反斜杠的行补反斜杠,
-    /// 外来正文伪造不出干活 Agent 账上的「〔主 Agent 捎话〕」那种标签行
+    /// 外来正文伪造不出干活 Agent 账上的「〔主 Agent 捎话〕」那种标签行。
+    /// 边界(复审 L5):〔的全角形近字符(﹝ U+FE5D、︹ U+FE39、〘 U+3018)不在转义范围——显示侧按字符精确比较〔,
+    /// 伪造不出标签;模型会不会被形近字骗只能靠围栏与提示词。NFC / NFD 无影响(〔没有分解形式);
+    /// 挤在行首的零宽(Cf)、U+3000、韩文填充符、盲文空白、Mn / Me、变体选择符由 EventInputLabel.isInvisible 跳过后再判
     static func passThroughMaterial(_ event: SubscriberEvent) -> String {
         EventInputLabel.escape([origin(event), material(event)].compactMap { $0 }.joined(separator: "\n"))
     }
@@ -100,6 +108,16 @@ enum EntryEventText {
             used += size
         }
         return (kept, total - used)
+    }
+
+    /// 换行(含清洗后由 U+2028 / U+2029 变来的)换成空格:名字只占来历那一行
+    static func oneLine(_ text: String) -> String {
+        String(text.map { $0.isNewline ? " " : $0 })
+    }
+
+    /// 编好的 JSON 文本里的 U+2028 / U+2029 换成六个字符的 JSON 转义 \u2028 / \u2029(意思不变)
+    static func escapingLineSeparators(_ json: String) -> String {
+        json.replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
     private static func object(_ body: JSON) -> [String: JSON] {

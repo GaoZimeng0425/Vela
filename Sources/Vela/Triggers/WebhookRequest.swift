@@ -191,10 +191,11 @@ enum WebhookRequest {
     }
 
     /// Host 认 127.0.0.1、localhost,和入口配置 hosts 里列的域名(隧道用;大小写不敏感、精确匹配、不支持通配)。
-    /// 都可带 :端口:请求里的端口不论;hosts 里某项写了端口,就只认那个端口。
+    /// 都可带 :端口:请求里的端口不论;hosts 里某项写了端口,就只认那个端口(两边按数字比,1–65535)。
+    /// 含非 ASCII 的一律不认(先判,再转小写比:避免大小写折叠把别的字符折成 ASCII)。
     /// DNS 重绑定的网页会带自己的域名,不在清单里就在这里挡掉
     static func isAllowedHost(_ value: String, hosts: [String]) -> Bool {
-        guard let (host, port) = splitHost(value.lowercased()) else { return false }
+        guard value.allSatisfy(\.isASCII), let (host, port) = splitHost(value.lowercased()) else { return false }
         if host == "127.0.0.1" || host == "localhost" { return true }
         return hosts.contains { entry in
             guard let (allowedHost, allowedPort) = splitHost(entry.lowercased()) else { return false }
@@ -202,11 +203,12 @@ enum WebhookRequest {
         }
     }
 
-    /// 「主机[:端口]」拆开;端口要是 1–5 位数字,写了冒号就得有端口
-    static func splitHost(_ value: String) -> (host: String, port: String?)? {
+    /// 「主机[:端口]」拆开;端口是 1–5 位数字、值在 1–65535,写了冒号就得有端口
+    static func splitHost(_ value: String) -> (host: String, port: Int?)? {
         guard let colon = value.lastIndex(of: ":") else { return (value, nil) }
-        let port = String(value[value.index(after: colon)...])
-        guard !port.isEmpty, port.count <= 5, port.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        let digits = value[value.index(after: colon)...]
+        guard !digits.isEmpty, digits.count <= 5, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let port = Int(digits), (1...65535).contains(port) else { return nil }
         return (String(value[..<colon]), port)
     }
 

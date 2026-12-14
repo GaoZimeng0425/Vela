@@ -29,7 +29,7 @@ struct WebhookSourceTests {
         let source = WebhookSource(readTimeout: readTimeout, onBadSignature: onBadSignature) { event in
             await hub.submit(event, from: TriggerConfig.webhookEntry)
         }
-        source.update([WebhookRequestTests.github, WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: secret)])
+        source.update([WebhookRequestTests.github, WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: secret)], hosts: [])
         return source
     }
 
@@ -79,7 +79,7 @@ struct WebhookSourceTests {
         let source = makeSource(EventHub(store: store, routes: BuiltinRoutes.table))
         defer { source.stop() }
         let port = try await source.start(port: 0)
-        source.update([])
+        source.update([], hosts: [])
         #expect(try await post(port, body: Data("{}".utf8)).0 == 404)
         #expect(try store.events(ofType: "webhook.*").events.isEmpty)
     }
@@ -119,7 +119,7 @@ struct WebhookSourceTests {
     func handOverTimeoutAndStop() async throws {
         let gate = HubGate()
         let source = WebhookSource(handOverTimeout: 0.3) { _ in await gate.wait() }
-        source.update([WebhookRequestTests.github])
+        source.update([WebhookRequestTests.github], hosts: [])
         defer {
             source.stop()
             gate.open()
@@ -131,13 +131,37 @@ struct WebhookSourceTests {
         #expect(await slow.readAll().hasPrefix("HTTP/1.1 503 "))
 
         let stopped = WebhookSource(handOverTimeout: 30) { _ in await gate.wait() }
-        stopped.update([WebhookRequestTests.github])
+        stopped.update([WebhookRequestTests.github], hosts: [])
         let stoppedPort = try await stopped.start(port: 0)
         let client = try await RawClient.connect(stoppedPort)
         await client.send(rawHead(body) + body)
         await gate.untilWaiting(2)  // 第二个请求已交到 hub
         stopped.stop()
         #expect(await client.readAll().isEmpty)  // 断开,不回包
+    }
+
+    @Test("交出未回的请求攒到上限:新请求直接 503,不再交 hub")
+    func pendingHandOverLimit() async throws {
+        let gate = HubGate()
+        let source = WebhookSource(handOverTimeout: 0.05) { _ in await gate.wait() }
+        source.update([WebhookRequestTests.github], hosts: [])
+        defer {
+            source.stop()
+            gate.open()
+        }
+        let port = try await source.start(port: 0)
+        let body = Data("{}".utf8)
+        for _ in 0..<WebhookSource.maxPendingHandOvers {
+            let client = try await RawClient.connect(port)
+            await client.send(rawHead(body) + body)
+            #expect(await client.readAll().hasPrefix("HTTP/1.1 503 "))  // 交付时限到,hub 还挂着
+        }
+        await gate.untilWaiting(WebhookSource.maxPendingHandOvers)
+        let extra = try await RawClient.connect(port)
+        await extra.send(rawHead(body) + body)
+        let reply = await extra.readAll()
+        #expect(reply.hasPrefix("HTTP/1.1 503 ") && reply.contains("积压"))
+        #expect(gate.arrivedCount == WebhookSource.maxPendingHandOvers)
     }
 
     @Test("Expect: 100-continue:先回 100,收完正文再 202")
@@ -237,6 +261,7 @@ private final class HubGate: @unchecked Sendable {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var arrived = 0
     private var watchers: [(Int, CheckedContinuation<Void, Never>)] = []
+    private var cancelled = false
 
     func wait() async -> IntakeOutcome {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -254,14 +279,26 @@ private final class HubGate: @unchecked Sendable {
         return .refused
     }
 
+    var arrivedCount: Int { lock.withLock { arrived } }
+
+    /// 等到挂住的个数;被取消(超过套件时限)时立即返回
     func untilWaiting(_ count: Int) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let now = lock.withLock { () -> Bool in
-                if arrived >= count { return true }
-                watchers.append((count, continuation))
-                return false
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let now = lock.withLock { () -> Bool in
+                    if arrived >= count || cancelled { return true }
+                    watchers.append((count, continuation))
+                    return false
+                }
+                if now { continuation.resume() }
             }
-            if now { continuation.resume() }
+        } onCancel: {
+            let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                cancelled = true
+                defer { watchers = [] }
+                return watchers.map(\.1)
+            }
+            pending.forEach { $0.resume() }
         }
     }
 
