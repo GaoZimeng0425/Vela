@@ -11,8 +11,15 @@ extension SecretRedactor {
     /// 不相干的键(user=…)不会吞掉同一行后面的「键=值」
     static let keyPattern = #"(?<![A-Za-z0-9_.\-])["']?((?i:[A-Za-z0-9_.\-]{0,40}?(?:pass|pwd|secret|token|credential|api[_.\-]?key|access[_.\-]?key|private[_.\-]?key|account[_.\-]?key|shared[_.\-]?access)[A-Za-z0-9_.\-]{0,40}))["']?"#
 
-    /// 键与值之间:= : :,前后可有空白;冒号后紧跟 // 的是网址协议头,不算
-    static let separatorPattern = #"[ \t]{0,8}[:=：](?!//)[ \t]{0,8}"#
+    /// 键与值之间:= : : ＝,前后可有空白;冒号后紧跟 // 的是网址协议头,不算
+    static let separatorPattern = #"[ \t]{0,8}[:=：＝](?!//)[ \t]{0,8}"#
+
+    /// 句中不带引号的值的一个字符:可见 ASCII,到空白、引号、逗号、分号、竖线、& 为止(日志行、表格行、命令串里不吞后文)
+    static let inlineValueCharacter = #"[\x21\x23-\x25\x28-\x2B\x2D-\x3A\x3C-\x7B\x7D\x7E]"#
+
+    /// 行首不带引号的值(.env、YAML 行):可见 ASCII 起头,抹到行尾、行尾注释(空白 + #)或 & 之前;中间的空白后面
+    /// 若跟着下一个「键=」「键:」就停(一行里几对键值,不连后面的一起吞)。整段只认 ASCII,夹着中文的不按行首抹(交给句中规则)
+    static let lineValuePattern = #"[\x21\x23-\x25\x28-\x7E](?:[\x21-\x25\x27-\x7E]|[ \t]++(?![A-Za-z0-9_.\-]{1,40}[:=：＝])){0,511}?(?=[ \t]*+(?:$|&)|[ \t]++#)"#
 
     /// 成对的引号:值以开引号起头的,抹到配对的收引号为止(值里可以有空格、分号)
     static let quotePairs: [(open: String, close: String)] = [("\"", "\""), ("'", "'"), ("“", "”"), ("「", "」"), ("『", "』")]
@@ -36,13 +43,16 @@ extension SecretRedactor {
         rule(#"(?<![0-9A-Za-z])[0-9a-f]{32}\.[A-Za-z0-9]{16}(?![A-Za-z0-9])"#, requires: ["."]),
         // JWT 三段式
         rule(#"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"#, requires: ["eyj"]),
-        // 网址里的账号密码(postgres://u:p@、redis://:p@,账号可空):只换密码
-        rule(#"((?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://[^\s:/@]{0,256}:)[^\s/@]{1,256}(?=@)"#, keep: 1, requires: ["://"]),
+        // 网址里的账号密码(postgres://u:p@、redis://:p@,账号可空):只换密码;密码里带 @ 的抹到最后一个 @ 之前
+        rule(#"((?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://[^\s:/@]{0,256}:)[^\s/]{1,256}(?=@)"#, keep: 1, requires: ["://"]),
+        // 网址查询里的签名(?sig=、&sig=,Azure SAS 等):抹到 & 或空白
+        rule(#"([?&](?i:sig)=)[^&\s"'#]{1,512}"#, keep: 1, requires: ["sig="]),
     ]
 
     /// 请求头:Authorization(Bearer / Basic / Token / Digest)、单独的 Bearer、Cookie 里的会话号、Azure 的 SAS
     private static let headerRules: [Rule] = [
-        rule(#"((?i:\bauthorization)[ \t]*[:=][ \t]*(?i:(?:bearer|basic|token|digest)[ \t]+)?)[A-Za-z0-9._~+/\-=:]{8,}"#, keep: 1, requires: ["authorization"]),
+        rule(#"((?i:\bauthorization)[ \t]*[:=][ \t]*(?i:(?:bearer|basic|token|digest)[ \t]+)?)[A-Za-z0-9._~+/\-=:]{8,}"#, keep: 1,
+             requires: ["authorization"]) { text, match in isSecretValue(valueAfterKeep(text, match, keep: 1)) },
         rule(#"((?i:bearer)[ \t]{1,8})[A-Za-z0-9._~+/\-]{16,}=*"#, keep: 1, requires: ["bearer"]),
         rule(#"((?<![A-Za-z0-9_.\-])(?i:sessionid|session_id|session|sid|phpsessid|jsessionid|connect\.sid)=)[^;\s&"']{8,}"#, keep: 1, requires: ["sid=", "session"]),
         // SAS 本身带 &,整段抹到空白、引号或分号为止
@@ -50,7 +60,8 @@ extension SecretRedactor {
              requires: ["sharedaccesssignature"]),
     ]
 
-    /// 键名 = / : 后的值:.env、JSON、YAML、网址查询。带引号的抹到配对的收引号;不带引号的抹到行尾或 & 为止
+    /// 键名 = / : 后的值:.env、JSON、YAML、网址查询。带引号的抹到配对的收引号;不带引号的,键名在行首(.env、YAML 行)
+    /// 抹到行尾(见 `lineValuePattern`),在句中只抹到空白或 , | ; & 为止、只认可见 ASCII
     private static let keyValueRules: [Rule] = quotePairs.map { pair in
         let close = NSRegularExpression.escapedPattern(for: pair.close)
         let open = NSRegularExpression.escapedPattern(for: pair.open)
@@ -59,22 +70,29 @@ extension SecretRedactor {
             isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
         }
     } + [
-        rule("(" + keyPattern + separatorPattern + #")([^\s"'“「『&][^&\r\n]{0,511})"#, keep: 1, requires: keyWords) { text, match in
+        rule("(?m)(^[ \\t]{0,16}" + keyPattern + separatorPattern + ")(" + lineValuePattern + ")", keep: 1, requires: keyWords) { text, match in
+            isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
+        },
+        rule("(" + keyPattern + separatorPattern + ")(" + inlineValueCharacter + "{1,512})", keep: 1, requires: keyWords) { text, match in
             isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
         },
     ]
 
     /// 说出来的写法:带空格的英文键名(API Key: …)、句子(the password is …)、中文键名(密码是 …、密码 …)
     private static let sentenceRules: [Rule] = [
-        rule(#"((?i:\b(?:api|access|secret|private|account)[ _\-]key)[ \t]{0,4}(?:[:=：]|是|为)[ \t]{0,4}["'“「『]?)("# + valueCharacter + #"{6,512})"#,
-             keep: 1, requires: ["key"]) { text, match in hasAlphanumeric(text.substring(with: match.range(at: 2))) },
-        rule(#"((?i:\b(?:password|passphrase|passcode|token|secret|api key)[ \t]+(?:is|was)[ \t]+)["'“「『]?)("# + valueCharacter + #"{6,128})"#, keep: 1,
-             requires: [" is ", " was "]) { text, match in
+        rule(#"((?i:\b(?:api|access|secret|private|account)[ _\-]key)[ \t]{0,4}(?:(?:是|为)[ \t]{0,4}[:=：＝]?|[:=：＝])[ \t]{0,4}["'“「『]?)("# + valueCharacter + #"{6,512})"#,
+             keep: 1, requires: ["key"]) { text, match in
+            let value = text.substring(with: match.range(at: 2))
+            return hasAlphanumeric(value) && isSecretValue(value)
+        },
+        // 「the password is hunter22」「the password is: hunter22」(空白可以是制表符)
+        rule(#"((?i:\b(?:password|passphrase|passcode|token|secret|api key)[ \t]+(?:is|was))(?:[ \t]*[:：])?[ \t]+["'“「『]?)("# + valueCharacter + #"{6,128})"#, keep: 1,
+             requires: ["password", "passphrase", "passcode", "token", "secret", "api key"]) { text, match in
             looksLikeSecret(text.substring(with: match.range(at: 2)))
         },
-        // 中文键名:带分隔符(是、为、冒号、等号)的,值是 6 位以上、带字母或数字的 ASCII;
+        // 中文键名:带分隔符(是、为、冒号、等号,「是:」这样叠用也认)的,值是 6 位以上、带字母或数字的 ASCII;
         // 不带分隔符的,值要像密钥(字母数字混合,或 12 位以上)
-        rule(#"((?:密码|口令|令牌|密钥|秘钥|私钥)[ \t]{0,4}((?:[:=：]|是|为)?)[ \t]{0,4}["'“「『]?)("# + valueCharacter + #"{6,512})"#,
+        rule(#"((?:密码|口令|令牌|密钥|秘钥|私钥)[ \t]{0,4}((?:(?:是|为)[ \t]{0,4}[:=：＝]?|[:=：＝])?)[ \t]{0,4}["'“「『]?)("# + valueCharacter + #"{6,512})"#,
              keep: 1, requires: chineseKeys) { text, match in
             let value = text.substring(with: match.range(at: 3))
             return match.range(at: 2).length > 0 ? hasAlphanumeric(value) : looksLikeSecret(value)
@@ -103,8 +121,9 @@ extension SecretRedactor {
         guard let last = parts.last, !nonSecretTails.contains(last) else { return false }
         let single: Set<String> = ["password", "passwd", "pwd", "passcode", "passphrase", "secret", "token", "apikey",
                                    "accesskey", "secretkey", "privatekey", "accountkey", "credential", "credentials"]
+        // 驼峰或分隔切开的组合也认(PassWord、pass_phrase)
         let joined: Set<String> = ["apikey", "accesskey", "secretkey", "privatekey", "accountkey", "sharedaccesskey",
-                                   "sharedaccesssignature"]
+                                   "sharedaccesssignature", "password", "passcode", "passphrase"]
         if parts.contains(where: single.contains) { return true }
         let pairs = zip(parts, parts.dropFirst()).map { $0 + $1 }
         let triples = zip(pairs, parts.dropFirst(2)).map { $0 + $1 }
@@ -133,11 +152,15 @@ extension SecretRedactor {
         return parts.filter { !$0.isEmpty }.map { $0.lowercased() }
     }
 
-    /// 键值里的值像不像密钥:至少 4 个字;不是 true/false/null/none 这类;不是不到 8 位的纯数字;不是已经抹过的占位符
+    /// 不是值、是在说值的状态的词(API key: missing、Authorization: required)
+    static let notValues: Set<String> = ["true", "false", "null", "none", "nil", "undefined", "yes", "no", "missing", "required",
+                                         "optional", "invalid", "expired", "empty", "unset", "unknown", "redacted", "hidden"]
+
+    /// 键值里的值像不像密钥:至少 4 个字;不是 true/false/null/missing/required 这类;不是不到 8 位的纯数字;不是已经抹过的占位符
     static func isSecretValue(_ raw: String) -> Bool {
         let value = raw.trimmingCharacters(in: .whitespaces)
         guard value.count >= 4, !value.hasPrefix(placeholder) else { return false }
-        guard !["true", "false", "null", "none", "nil", "undefined", "yes", "no"].contains(value.lowercased()) else { return false }
+        guard !notValues.contains(value.lowercased()) else { return false }
         return !(value.count < 8 && value.allSatisfy(\.isASCIIDigitCharacter))
     }
 

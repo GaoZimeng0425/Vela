@@ -4,7 +4,8 @@ import AgentCore
 /// 一条检查点入账了(ADR-0024 4.8 第 6 条第 3 项):主 Agent 的运行器交给组装根,由它留一份进记忆(4.9 第 2 条)。
 /// Session 不认识记忆,只交出存档要的几样:出处(会话记录段 + 账序号)、原文、时刻。
 public struct CheckpointRecord: Sendable, Equatable {
-    /// 检查点那一行实际落进的会话记录段;没有会话记录时为 nil
+    /// 检查点那一行实际落进的会话记录段;没有会话记录时为 nil。注意:为 nil 时记忆按 (nil, 账序号) 查重,而没有会话记录时
+    /// 账序号每次启动从头编,新的检查点可能被当成已存过而不写——生产环境总有会话记录,只影响测试或异常配置
     public let journalID: String?
     /// 检查点条目的账序号
     public let ledgerSeq: Int

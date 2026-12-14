@@ -49,7 +49,7 @@ struct SecretRedactorTests {
         // 复审补的:裸写的 AWS secret、Azure、引号与行尾、请求头与 Cookie、账号为空的网址、中文无分隔符、句子、中文引号
         ("aws key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY ok", "aws key \(mark) ok"),
         ("DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=abc123DEF456ghi789==;EndpointSuffix=core.windows.net",
-         "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=\(mark)"),
+         "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=\(mark);EndpointSuffix=core.windows.net"),
         ("SharedAccessKey=abcDEF123456", "SharedAccessKey=\(mark)"),
         ("SharedAccessSignature=sv=2020-08-04&ss=b&sig=abc%2Bdef", "SharedAccessSignature=\(mark)"),
         ("PASSPHRASE=\"correct horse battery staple\"", "PASSPHRASE=\"\(mark)\""),
@@ -67,6 +67,33 @@ struct SecretRedactorTests {
         ("密码:「Pa55word9」", "密码:「\(mark)」"),
         ("密码是『Pa55word9』", "密码是『\(mark)』"),
         ("password=12345678", "password=\(mark)"),
+        // 第三轮复审:否掉的匹配不占住后面的密钥(N-1)
+        ("password_hint=dog password=Hunter22abc", "password_hint=dog password=\(mark)"),
+        ("secret_name=prod; db_password=Hunter22abc", "secret_name=prod; db_password=\(mark)"),
+        ("user=bob password_hint=dog secret=Zz9shortk", "user=bob password_hint=dog secret=\(mark)"),
+        ("Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=abcDEF123456xyz=",
+         "Endpoint=sb://x.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=\(mark)"),
+        // 句中的值不吞后文,只有键名在行首才抹到行尾(N-2)
+        ("password=xxx123 然后我们讨论一下部署", "password=\(mark) 然后我们讨论一下部署"),
+        ("| token: abc123xyz | 已配置 |", "| token: \(mark) | 已配置 |"),
+        ("2026-12-14 INFO token=abc123xyz user=bob", "2026-12-14 INFO token=\(mark) user=bob"),
+        ("token=abc123xyz user=bob", "token=\(mark) user=bob"),
+        ("export API_KEY=abcd1234efgh; npm run deploy", "export API_KEY=\(mark); npm run deploy"),
+        ("{\"user\": \"bob\", \"token\": abcd1234efgh, \"retry\": 3}", "{\"user\": \"bob\", \"token\": \(mark), \"retry\": 3}"),
+        ("  password: my long pass phrase  # 注释", "  password: \(mark)  # 注释"),
+        // 全角等号、中文分隔符叠用(N-4);驼峰的 PassWord(N-5);网址查询里的 sig(N-6)
+        ("password＝Hunter22abc", "password＝\(mark)"),
+        ("密码＝Pa55word9", "密码＝\(mark)"),
+        ("密码是:Pa55word9", "密码是:\(mark)"),
+        ("API Key 是:abcd1234efgh", "API Key 是:\(mark)"),
+        ("PassWord=Hunter22abc", "PassWord=\(mark)"),
+        ("myPassPhrase: abcd1234efgh", "myPassPhrase: \(mark)"),
+        ("下载 https://a.blob.core.windows.net/c/f?sv=2020&sig=abc%2Bdef123&se=2026 就好",
+         "下载 https://a.blob.core.windows.net/c/f?sv=2020&sig=\(mark)&se=2026 就好"),
+        // 句子带冒号、制表符;密码里带 @ 的网址(N-9)
+        ("the password is: hunter22", "the password is: \(mark)"),
+        ("the password\tis\thunter22", "the password\tis\t\(mark)"),
+        ("postgres://u:p@ss@host/db", "postgres://u:\(mark)@host/db"),
     ])
     func keyValues(_ input: String, _ expected: String) {
         #expect(SecretRedactor.redact(input) == expected)
@@ -81,6 +108,9 @@ struct SecretRedactorTests {
         #expect(SecretRedactor.redact("前\n-----BEGIN RSA PRIVATE KEY-----\nMIIE半截") == "前\n\(Self.mark)")
         let mismatched = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nb"
         #expect(SecretRedactor.redact(mismatched) == "a\n\(Self.mark)\nb")
+        // 往前扫到的第一个 END 标签不同也不带 PRIVATE KEY:跳过,接着找能配对的
+        let skipped = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END CERTIFICATE-----\nx\n-----END RSA PRIVATE KEY-----\nb"
+        #expect(SecretRedactor.redact(skipped) == "a\n\(Self.mark)\nb")
         let cert = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
         #expect(SecretRedactor.redact(cert) == cert)
     }
@@ -113,6 +143,12 @@ struct SecretRedactorTests {
         "Sources/AgentCore/LedgerRecords2.swift",
         "/Users/aa00930/Documents/Learn/macos/Vela/Sources/AgentCore/Xy",
         "session=short",
+        // 第三轮复审:句中的状态词不是值(N-8);句中冒号后的中文不抹(N-2)
+        "API key: missing",
+        "Authorization: required",
+        "API Key: required",
+        "token: 已过期,需要重新登录",
+        "| password | 在设置里改 |",
     ])
     func noFalsePositives(_ text: String) {
         #expect(SecretRedactor.redact(text) == text)
@@ -131,8 +167,9 @@ struct SecretRedactorTests {
 }
 
 /// 病态输入的耗时(一条一条地跑:并行跑时互相抢 CPU,计时不准)。
-/// 不比绝对时长(全量并行时整机忙,绝对时长会随机超):与同长度的普通文本比,病态输入的耗时不超过它的
-/// `ratioLimit` 倍(另给一个很小的绝对下限,免得普通文本快到几毫秒时倍数被噪声放大)。二次方回溯在 1MB 上是几个数量级的差距,
+/// 不卡紧的绝对时长(全量并行时整机忙,会随机超):与同长度的普通文本比,病态输入的耗时不超过它的
+/// `ratioLimit` 倍(另给一个很小的分母下限,免得普通文本快到几毫秒时倍数被噪声放大),且不超过宽松的绝对上限 `absoluteLimit`;
+/// 另有长度翻 4 倍的耗时比检测(`scalesLinearly`),直接抓二次方。二次方回溯在 1MB 上是几个数量级的差距,
 /// 这个比较照样抓得到;两次测量在同一个测试里先后做,机器忙闲对两边的影响相近
 @Suite("SecretRedactor 耗时", .serialized)
 struct SecretRedactorTimingTests {
@@ -166,10 +203,16 @@ struct SecretRedactorTimingTests {
         .init(name: "一串 API Key:") { String(repeating: "API Key: ", count: 110_000) },
         .init(name: "大小写数字混合长串") { String(repeating: "Aa1", count: 350_000) },
         .init(name: "长字母串") { String(repeating: "a", count: 1_000_000) },
+        .init(name: "PEM 首尾标签不一致") { String(repeating: "-----BEGIN A PRIVATE KEY-----x-----END B PRIVATE KEY-----", count: 18_000) },
+        .init(name: "一串被否掉的键值") { String(repeating: "password_hint=dog ", count: 55_000) },
+        .init(name: "一串行首键值") { String(repeating: "password=a b c d e f\n", count: 45_000) },
+        .init(name: "一串行首键值带空白") { "password=a" + String(repeating: " ", count: 1_000_000) + "\n" },
     ]
 
     /// 病态输入耗时 ≤ 同长度普通文本耗时 × 这个倍数
     static let ratioLimit = 20.0
+    /// 不论基线多慢,超过这个就算失败(机器再忙,1MB 线性也到不了;真二次方在 1MB 上远超)
+    static let absoluteLimit = Duration.seconds(5)
     /// 普通文本快到这个量级以下时按这个算(倍数的分母不让噪声放大)
     static let baselineFloor = Duration.milliseconds(50)
 
@@ -180,6 +223,34 @@ struct SecretRedactorTimingTests {
         return String(repeated.utf16.prefix(length))!
     }
 
+    /// 二次方检测:同一种病态输入在 64KB 与 256KB 两个尺寸上的耗时比。线性约 4 倍,二次方约 16 倍,取 < 8 为界
+    @Test("病态输入长度翻 4 倍,耗时比 < 8", arguments: SecretRedactorTimingTests.scaling)
+    func scalesLinearly(_ input: Scaling) {
+        let clock = ContinuousClock()
+        let small = input.make(64 * 1024)
+        let large = input.make(256 * 1024)
+        _ = SecretRedactor.redact(small)  // 预热(正则编译、缓存)
+        let smallTime = max(clock.measure { _ = SecretRedactor.redact(small) }, .milliseconds(5))
+        let largeTime = clock.measure { _ = SecretRedactor.redact(large) }
+        #expect(largeTime < smallTime * 8, "64KB \(smallTime),256KB \(largeTime)")
+    }
+
+    /// 按长度现造的病态输入
+    struct Scaling: Sendable, CustomTestStringConvertible {
+        let name: String
+        let make: @Sendable (Int) -> String
+        var testDescription: String { name }
+    }
+
+    static let scaling: [Scaling] = [
+        .init(name: "PEM 首尾标签不一致") { length in
+            let unit = "-----BEGIN A PRIVATE KEY-----x-----END B PRIVATE KEY-----"
+            return String(repeating: unit, count: length / unit.utf16.count)
+        },
+        .init(name: "一串被否掉的键值") { length in String(repeating: "password_hint=dog ", count: length / 18) },
+        .init(name: "私钥块没有 END") { length in "-----BEGIN RSA PRIVATE KEY-----" + String(repeating: "A", count: length) },
+    ]
+
     /// 每条规则的病态输入:耗时与同长度普通文本同一量级(原先的私钥块正则在没有 END 时二次方回溯)
     @Test("病态输入线性耗时", arguments: SecretRedactorTimingTests.pathological)
     func linearTime(_ input: Pathological) {
@@ -188,7 +259,7 @@ struct SecretRedactorTimingTests {
         let clock = ContinuousClock()
         let baseline = clock.measure { _ = SecretRedactor.redact(plain) }
         let elapsed = clock.measure { _ = SecretRedactor.redact(text) }
-        let limit = max(baseline, Self.baselineFloor) * Self.ratioLimit
+        let limit = min(max(baseline, Self.baselineFloor) * Self.ratioLimit, Self.absoluteLimit)
         #expect(elapsed <= limit, "耗时 \(elapsed),同长度普通文本 \(baseline),上限 \(limit)")
     }
 }

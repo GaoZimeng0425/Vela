@@ -87,7 +87,8 @@ public final class MemoryStore: @unchecked Sendable {
         }
     }
 
-    /// 存一份检查点;同一出处(会话记录段 + 账序号)已有存档就不再写
+    /// 存一份检查点;同一出处(会话记录段 + 账序号)已有存档就不再写。段为 nil 时按 (nil, 账序号) 认:没有会话记录时账序号
+    /// 每次启动从头编,新检查点可能被误判为已有而不写(生产环境总有会话记录,只影响测试或异常配置)
     @discardableResult
     public func saveCheckpoint(_ checkpoint: CheckpointArchive) throws -> MemoryWriteOutcome {
         try locked {

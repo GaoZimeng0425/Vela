@@ -57,9 +57,7 @@ public enum SecretRedactor {
             }
             let label = text[start.upperBound..<labelEnd.lowerBound]
             result += text[cursor..<start.lowerBound] + placeholder
-            // 先找同标签的 END;标签对不上(手抄、改过)就退而找任何一个 -----END …PRIVATE KEY…-----
-            if let end = text.range(of: "-----END \(label)-----", range: labelEnd.upperBound..<text.endIndex)
-                ?? anyPrivateKeyEnd(in: text, from: labelEnd.upperBound) {
+            if let end = privateKeyEnd(in: text, from: labelEnd.upperBound, label: label) {
                 cursor = end.upperBound
             } else {
                 return result
@@ -68,14 +66,15 @@ public enum SecretRedactor {
         return result + text[cursor...]
     }
 
-    /// 从 `from` 起第一个标签里带 PRIVATE KEY 的 -----END …-----
-    static func anyPrivateKeyEnd(in text: String, from: String.Index) -> Range<String.Index>? {
+    /// 从 `from` 起往后只扫一遍,取第一个能配对的 -----END …-----:标签与 BEGIN 相同,或标签里带 PRIVATE KEY
+    /// (手抄、改过的块首尾标签对不上)。只往前走、不回头重扫,配上之后调用方从它之后接着找——整段文本合起来只扫一遍
+    static func privateKeyEnd(in text: String, from: String.Index, label: Substring) -> Range<String.Index>? {
         var cursor = from
         while let start = text.range(of: "-----END ", range: cursor..<text.endIndex) {
             let limit = text.index(start.upperBound, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex
-            if let close = text.range(of: "-----", range: start.upperBound..<limit),
-               text[start.upperBound..<close.lowerBound].contains("PRIVATE KEY") {
-                return start.lowerBound..<close.upperBound
+            if let close = text.range(of: "-----", range: start.upperBound..<limit) {
+                let endLabel = text[start.upperBound..<close.lowerBound]
+                if endLabel == label || endLabel.contains("PRIVATE KEY") { return start.lowerBound..<close.upperBound }
             }
             cursor = start.upperBound
         }
@@ -86,7 +85,8 @@ public enum SecretRedactor {
 
     /// 一条规则:整段匹配换成占位符;`keep` 不为 nil 时保留这一组(键名、分隔符、网址前段),只换其后;
     /// `accept` 对匹配再核一遍(键名是不是密钥一类、值像不像密钥),不认的原样留着。
-    /// 一条规则一次扫完(`matches(in:)`),不逐个重起——重起一次的开销是常数,但「键=值」成串时会乘上成千上万次。
+    /// 匹配被 `accept` 否掉时,不让它占住整段:从保留组(键名 + 分隔符)之后接着找,值里若还有「键=值」照样抹
+    /// (`password_hint=dog password=…`);没有保留组的从匹配末尾接着找。
     /// 建好后只读(NSRegularExpression 匹配是线程安全的),所以可以跨线程共用。
     struct Rule: @unchecked Sendable {
         let regex: NSRegularExpression
@@ -121,21 +121,40 @@ public enum SecretRedactor {
             && scalars.contains { ("0"..."9").contains($0) }
     }
 
+    /// 逐个找(`firstMatch` 往后推进):接受的换成占位符,从匹配末尾接着找;否掉的从保留组之后(没有保留组从匹配末尾)接着找。
+    /// 透明边界、不锚定边界:从中间接着找时,前看后看与 ^ 都按整块文本判,不把起点当成行首或文本开头
     static func apply(_ rule: Rule, to text: String) -> String {
         let source = text as NSString
+        let length = source.length
         var result = ""
         var copied = 0
-        for match in rule.regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            if let accept = rule.accept, !accept(source, match) { continue }
+        var location = 0
+        while location < length, let match = rule.regex.firstMatch(
+            in: text, options: [.withTransparentBounds, .withoutAnchoringBounds],
+            range: NSRange(location: location, length: length - location)) {
+            let end = match.range.location + match.range.length
+            if let accept = rule.accept, !accept(source, match) {
+                let kept = rule.keep.map { match.range(at: $0) }.flatMap { $0.location == NSNotFound ? nil : $0.location + $0.length }
+                location = max(kept ?? end, match.range.location + 1)
+                continue
+            }
             result += source.substring(with: NSRange(location: copied, length: match.range.location - copied))
             if let keep = rule.keep, match.range(at: keep).location != NSNotFound {
                 result += source.substring(with: match.range(at: keep))
             }
             result += placeholder
-            copied = match.range.location + match.range.length
+            copied = end
+            location = max(end, match.range.location + 1)
         }
         guard copied > 0 else { return text }
         return result + source.substring(from: copied)
+    }
+
+    /// 保留组之后到匹配末尾的那段(值)
+    static func valueAfterKeep(_ text: NSString, _ match: NSTextCheckingResult, keep: Int) -> String {
+        let kept = match.range(at: keep)
+        let start = kept.location == NSNotFound ? match.range.location : kept.location + kept.length
+        return text.substring(with: NSRange(location: start, length: match.range.location + match.range.length - start))
     }
 
     /// 按行切块,一块不超过 `chunkLimit` 个 UTF-16 单元:窗口里最后一个换行之后切;窗口里没有换行(单行超长)就在
