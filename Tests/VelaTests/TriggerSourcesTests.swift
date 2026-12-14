@@ -87,8 +87,8 @@ struct TriggerSourcesTests {
     func hostsHotReload() async throws {
         let rig = try await makeRig(hosts: [])
         defer {
-            try? FileManager.default.removeItem(at: rig.dir)
             await rig.sources.stop()
+            try? FileManager.default.removeItem(at: rig.dir)
         }
         var applied = rig.applied.makeAsyncIterator()
         var listening = rig.listening.makeAsyncIterator()
@@ -113,8 +113,8 @@ struct TriggerSourcesTests {
         defer { occupant.stop() }
         let rig = try await makeRig(hosts: [], port: { _ in taken })
         defer {
-            try? FileManager.default.removeItem(at: rig.dir)
             await rig.sources.stop()
+            try? FileManager.default.removeItem(at: rig.dir)
         }
         var messages = rig.messages.makeAsyncIterator()
         rig.sources.start()
@@ -122,12 +122,14 @@ struct TriggerSourcesTests {
         #expect(text == "Webhook 端口 \(TriggerConfig.defaultPort) 被占用,改 triggers.json 的 port")
     }
 
-    @Test("同时改 routes.json(加声明与路由)和 triggers.json(加 webhook):新名字的第一个请求就按新表收下")
+    /// 等新入口生效靠观测点流;超时被取消时迭代器返回 nil、循环结束,随后的请求不会 202,记失败
+    @Test("同时改 routes.json(加声明与路由)和 triggers.json(加 webhook):新名字的第一个请求就按新表收下",
+          .timeLimit(.minutes(1)))
     func routesAndTriggersTogether() async throws {
         let rig = try await makeRig(hosts: [], routes: routesFor(["ci"]))
         defer {
-            try? FileManager.default.removeItem(at: rig.dir)
             await rig.sources.stop()
+            try? FileManager.default.removeItem(at: rig.dir)
         }
         var applied = rig.applied.makeAsyncIterator()
         var listening = rig.listening.makeAsyncIterator()

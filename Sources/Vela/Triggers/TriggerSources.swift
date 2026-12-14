@@ -128,31 +128,33 @@ final class TriggerSources: @unchecked Sendable {
     private func reloadIfChanged() {
         guard let outcome = reloader.reloadIfChanged() else { return }
         report(outcome)
+        // 路由表与入口配置成对拍快照:重载只经本队列发起(启动加载在监视器开之前),此刻两边是同一次重载后的组合;
+        // 串链里只用快照——连着两次重载时,前一次装表后不会换上后一次的入口配置(它依赖的表还没装)
+        chain(table: reloader.routes.current, config: reloader.triggers.current)
+    }
+
+    /// 在 queue 上调用:开入口排在在途装表之后,用的是此刻的入口配置快照
+    private func applyAfterInstall() {
+        chain(table: nil, config: reloader.triggers.current)
+    }
+
+    /// 在 queue 上调用:接在 installTail 之后——先装表(给了的话),装完回本队列、已开启才换入口。
+    /// 每一环的 queue.async 在下一环开始前就已排进队列,换入口按重载先后落地
+    private func chain(table: RouteTable?, config: TriggerConfig) {
         let previous = installTail
         let hub = hub
-        let routes = reloader.routes
-        // 装的是加载器此刻的当前表;装完再回本队列换入口(取那时的当前入口配置)
         installTail = Task { [self] in
             await previous?.value
-            await hub.install(routes.current)
+            if let table { await hub.install(table) }
             queue.async { [self] in
-                if started { apply(reloader.triggers.current) }
+                if started { apply(config) }
             }
         }
     }
 
-    /// 在 queue 上调用:等在途的装表做完再换入口(没有在途的就直接换)
-    private func applyAfterInstall() {
-        guard let pending = installTail else { return apply(reloader.triggers.current) }
-        Task { [self] in
-            await pending.value
-            queue.async { [self] in
-                if started { apply(reloader.triggers.current) }
-            }
-        }
-    }
-
-    /// 应用退出时(主线程上):停定时、停监视、断开 Webhook,最多等 timeout;返回是否在时限内停完
+    /// 应用退出时(主线程上):停定时、停监视、断开 Webhook,最多等 timeout。
+    /// 返回值不完全准:true 只说明这次 stop 在时限内做完;被取消的在途启停若已越过取消点,可能在那之后才收尾
+    /// (监听随进程退出一并关掉,不影响退出)
     @MainActor
     @discardableResult
     func stopForExit(timeout: TimeInterval = 1) -> Bool {
@@ -217,6 +219,8 @@ final class TriggerSources: @unchecked Sendable {
                 let actual = try await webhook.start(port: wanted)
                 DebugLog.write("Webhook 开始监听 127.0.0.1:\(actual)")
                 listened?(actual)
+            } catch is CancellationError {
+                return  // 被停掉(退出或换端口时取消):不算没开起来,不提示
             } catch {
                 // 没开起来:记成没在听,之后配置再变(哪怕端口没改)就再试一次
                 await withCheckedContinuation { continuation in
