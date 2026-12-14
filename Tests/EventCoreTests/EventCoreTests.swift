@@ -15,10 +15,6 @@ struct EventCoreTests {
         var isEmpty: Bool { lock.withLock { items.isEmpty } }
     }
 
-    private func shortSleep() async throws {
-        try await Task.sleep(for: .milliseconds(30))
-    }
-
     // MARK: - 事件
 
     @Test("SubscriberEvent Codable 往返(含 rootSeq)")
@@ -40,7 +36,7 @@ struct EventCoreTests {
         try await token.acquire(id: "a")
         let recorder = Recorder()
         let waiter = Task { try await token.acquire(id: "b"); recorder.append("b-got") }
-        try await shortSleep()
+        await token.waitForQueue { $0 == ["b"] }  // b 已在排队:没拿到号是被挡住,不是还没来
         let holder = await token.currentHolder
         #expect(holder == "a")
         #expect(recorder.isEmpty)
@@ -54,14 +50,15 @@ struct EventCoreTests {
         let token = HandToken()
         try await token.acquire(id: "a")
         let waiter = Task { try await token.acquire(id: "b") }
-        try await shortSleep()
+        await token.waitForQueue { $0 == ["b"] }  // 在排队中取消(不是还没入队就取消)
         waiter.cancel()
         do {
             _ = try await waiter.value
             Issue.record("应抛取消")
-        } catch is CancellationError {} catch HandToken.HandTokenError.cancelled {} catch {
-            Issue.record("意外的错误类型")
+        } catch HandToken.HandTokenError.cancelled {} catch {
+            Issue.record("意外的错误类型:应是排队中被取消")
         }
+        #expect(await token.queuedIDs.isEmpty)  // 取消即出队
         await token.release(id: "a")
         let holder = await token.currentHolder
         #expect(holder == nil)  // b 出队了,没拿到也没占位
@@ -77,13 +74,13 @@ struct EventCoreTests {
             recorder.append("bg")
             await token.release(id: "bg")
         }
-        try await shortSleep()
+        await token.waitForQueue { $0 == ["bg"] }
         let voice = Task {
             try await token.acquire(id: "voice", priority: .voice)
             recorder.append("voice")
             await token.release(id: "voice")
         }
-        try await shortSleep()
+        await token.waitForQueue { $0 == ["voice", "bg"] }  // 后来的 voice 排到了 bg 前面
         await token.release(id: "holder")
         _ = try? await bg.value
         _ = try? await voice.value

@@ -24,6 +24,8 @@ public actor HandToken {
 
     private var holderID: String?
     private var waiters: [Waiter] = []
+    /// 等排队状况的观测方(`waitForQueue`,测试用)
+    private var queueObservers: [(condition: @Sendable ([String]) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
 
     public init() {}
 
@@ -49,6 +51,15 @@ public actor HandToken {
     /// 当前持有者(无 = nil;测试/观测用)。
     public var currentHolder: String? { holderID }
 
+    /// 排队中的 id,按将拿到号的先后(测试/观测用,不对外)。
+    var queuedIDs: [String] { waiters.map(\.id) }
+
+    /// 等到排队状况满足条件(已满足立即返回):入队、轮到(出队拿号)、取消出队后都重查。测试用,不对外
+    func waitForQueue(_ condition: @escaping @Sendable ([String]) -> Bool) async {
+        if condition(queuedIDs) { return }
+        await withCheckedContinuation { queueObservers.append((condition, $0)) }
+    }
+
     // MARK: - 私有
 
     private func enqueue(_ waiter: Waiter) {
@@ -64,6 +75,7 @@ public actor HandToken {
         } else {
             waiters.append(waiter)
         }
+        queueChanged()
     }
 
     private func grantNext() {
@@ -71,12 +83,23 @@ public actor HandToken {
         let next = waiters.removeFirst()
         holderID = next.id
         next.continuation.resume()
+        queueChanged()
     }
 
     private func cancelWaiter(id: String) {
         if let index = waiters.firstIndex(where: { $0.id == id }) {
             let waiter = waiters.remove(at: index)
             waiter.continuation.resume(throwing: HandTokenError.cancelled)
+            queueChanged()
         }
+    }
+
+    /// 队列变了:放行条件已满足的观测方
+    private func queueChanged() {
+        guard !queueObservers.isEmpty else { return }
+        let ids = queuedIDs
+        let ready = queueObservers.filter { $0.condition(ids) }
+        queueObservers.removeAll { $0.condition(ids) }
+        ready.forEach { $0.continuation.resume() }
     }
 }

@@ -308,6 +308,27 @@ func makeInjector(
     return (injector, element, system, pasteboard, poster)
 }
 
+/// 手动的还原排期:注入器安排的「延迟后还原」先记着,测试调 `runAll()` 时才按安排顺序就地执行。
+/// 还原与跳过都在 runAll 返回前做完,不靠等时长
+final class ManualRestoreSchedule: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [@Sendable () -> Void] = []
+
+    var schedule: PasteboardLease.ReleaseScheduling {
+        { [self] _, work in lock.withLock { pending.append(work) } }
+    }
+
+    var pendingCount: Int { lock.withLock { pending.count } }
+
+    func runAll() {
+        let works = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { pending.removeAll() }
+            return pending
+        }
+        works.forEach { $0() }
+    }
+}
+
 /// 等异步还原落地(restoreDelayMs 后触发):等 mock 的还原信号,不设期限(等不到由套件时限判失败)。
 func waitUntilRestore(_ pasteboard: MockPasteboard, count: Int = 1) async {
     await pasteboard.waitForRestores(count)

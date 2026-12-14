@@ -15,7 +15,6 @@ import ProcessRunner
         private var finished = false
         private var exitWaiters: [CheckedContinuation<ProcessOutput, Never>] = []
         private var startWaiters: [CheckedContinuation<Void, Never>] = []
-        private var terminateWaiters: [CheckedContinuation<Void, Never>] = []
 
         init(_ output: ProcessOutput?) { self.output = output }
 
@@ -33,27 +32,7 @@ import ProcessRunner
             }
         }
 
-        func terminate() {
-            let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                terminateCount += 1
-                defer { terminateWaiters.removeAll() }
-                return terminateWaiters
-            }
-            waiters.forEach { $0.resume() }
-        }
-
-        /// 等到被终止过(已终止则立即返回)。有界等待先放调用方返回、再终止子进程(`FirstOutcome.settle` 先续体后终止),
-        /// 调用方拿到超时 / 取消时终止可能还差一步,所以等终止信号再数次数
-        func waitUntilTerminated() async {
-            await withCheckedContinuation { continuation in
-                let now = lock.withLock { () -> Bool in
-                    if terminateCount > 0 { return true }
-                    terminateWaiters.append(continuation)
-                    return false
-                }
-                if now { continuation.resume() }
-            }
-        }
+        func terminate() { lock.withLock { terminateCount += 1 } }
         var terminated: Int { lock.withLock { terminateCount } }
 
         /// 等到有界等待已经在等它退出(已在等则立即返回)
@@ -177,8 +156,6 @@ import ProcessRunner
         await #expect(throws: ShortcutsError.timedOut(name: "慢")) {
             try await makeRunner(fake, timeout: .milliseconds(200)).run(name: "慢", input: nil)
         }
-        for process in fake.processes { await process.waitUntilTerminated() }
-        for process in fake.processes { await process.waitUntilTerminated() }
         #expect(fake.processes.map(\.terminated) == [1])
     }
 
@@ -189,8 +166,6 @@ import ProcessRunner
         await #expect(throws: ShortcutsError.listFailed(reason: "超时")) {
             try await makeRunner(fake, timeout: .milliseconds(100)).listNames()
         }
-        for process in fake.processes { await process.waitUntilTerminated() }
-        for process in fake.processes { await process.waitUntilTerminated() }
         #expect(fake.processes.map(\.terminated) == [1])
     }
 
@@ -203,8 +178,6 @@ import ProcessRunner
         await fake.waitForLaunch().waitUntilWaiting()  // 子进程起来了、有界等待已经在等它退出,再打断
         running.cancel()
         await #expect(throws: CancellationError.self) { try await running.value }
-        for process in fake.processes { await process.waitUntilTerminated() }
-        for process in fake.processes { await process.waitUntilTerminated() }
         #expect(fake.processes.map(\.terminated) == [1])
     }
 }

@@ -39,13 +39,28 @@ internal protocol Pasteboarding: AnyObject, Sendable {
 /// (真机:两段不同文字 + 夹带旧剪贴板)。租约把还原变成「随最后一次粘贴顺延」,
 /// 竞态被结构性消除,而不是靠调时序。
 internal final class PasteboardLease: @unchecked Sendable {
+    /// 安排「`delayMs` 毫秒后做 `work`」。默认起后台任务真等;测试注入可控的版本,手动决定何时做
+    typealias ReleaseScheduling = @Sendable (_ delayMs: UInt64, _ work: @escaping @Sendable () -> Void) -> Void
+
+    static let sleepThenRun: ReleaseScheduling = { delayMs, work in
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .milliseconds(max(delayMs, 1)))
+            work()
+        }
+    }
+
     private let lock = NSLock()
+    private let schedule: ReleaseScheduling
     /// 用户原件;nil = 当前没有租约
     private var original: PasteboardSnapshot?
     /// 每次占用/顺延都递增,过期的还原任务据此作废
     private var generation = 0
     /// 我们最后一次写完后的变更计数;剪贴板计数与它不同 = 用户在那之后自己复制过
     private var lastWrittenCount: Int?
+
+    init(schedule: @escaping ReleaseScheduling = PasteboardLease.sleepThenRun) {
+        self.schedule = schedule
+    }
 
     /// 粘贴前调用:作废尚未执行的还原;无租约、或用户在租约期间自己复制过时,暂存当前内容为原件。
     func acquire(_ pasteboard: any Pasteboarding) {
@@ -67,10 +82,7 @@ internal final class PasteboardLease: @unchecked Sendable {
             generation += 1
             return generation
         }
-        Task.detached(priority: .utility) { [self] in
-            try? await Task.sleep(for: .milliseconds(max(delay, 1)))
-            release(ticket, pasteboard)
-        }
+        schedule(delay) { [self] in release(ticket, pasteboard) }
     }
 
     /// 还原在锁内完成:与下一次 acquire 互斥,不会被它暂存成「原件」。
