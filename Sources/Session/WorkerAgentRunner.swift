@@ -156,8 +156,9 @@ public final class WorkerAgentRunner {
 
     // MARK: - 私有
 
-    /// 看屏幕的 profile:这次运行记自己的目标(每次观察、open_app 成功时更新,前台守卫据此切前台);
-    /// 不看屏幕的(rewrite 等)不记,守卫退回 Vela 以外最近在前台的应用
+    /// 看屏幕的 profile:这次运行记自己的目标(目标为空时的那次观察、open_app 成功时更新;
+    /// 观察、find_control、门控、前台守卫、状态块经 ActionTarget 以它为准);
+    /// 不看屏幕的(rewrite 等)不记,一律退回 Vela 以外最近在前台的应用
     private func withTaskTarget<R>(_ body: () async -> R) async -> R {
         guard profile.observesScreen else { return await body() }
         return await TaskTarget.$current.withValue(TaskTarget()) { await body() }

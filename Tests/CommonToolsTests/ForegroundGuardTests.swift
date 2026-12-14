@@ -70,14 +70,20 @@ struct ForegroundGuardTests {
         func run(name: String, input: String?) async throws -> String { log.add("shortcut:\(name)"); return "" }
     }
 
-    /// 前台是 Vela 与否、最近在用的应用、激活成败都由参数定;激活写进同一条日志
-    private func foreground(log: Log, selfFront: Bool = true,
+    static let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    /// 此刻前台(默认 Vela 自己,即对话窗口在前)、最近在用的应用、哪些进程活着、激活成败都由参数定;激活写进同一条日志
+    private func foreground(log: Log, front: pid_t? = ownPID,
                             target: FrontmostApp? = FrontmostApp(pid: 77, localizedName: "备忘录"),
+                            exited: Set<pid_t> = [],
                             activates: Bool = true, keyboardQuiet: Bool = true,
                             pointerOverForeign: Bool = true) -> ForegroundGuard {
-        ForegroundGuard(selfIsFrontmost: { selfFront }, target: { target },
-                        activate: { pid in log.add("activate:\(pid)"); return activates },
-                        awaitQuietKeyboard: { keyboardQuiet }, pointerOverForeignApp: { pointerOverForeign })
+        let resolver = ActionTarget(recent: { target }, running: { pid in
+            exited.contains(pid) ? nil : FrontmostApp(pid: pid, localizedName: pid == target?.pid ? target?.localizedName : nil)
+        })
+        return ForegroundGuard(frontmostPID: { front }, target: resolver,
+                               activate: { pid in log.add("activate:\(pid)"); return activates },
+                               awaitQuietKeyboard: { keyboardQuiet }, pointerOverForeignApp: { pointerOverForeign })
     }
 
     private func click(_ log: Log, _ guardian: ForegroundGuard, elements: [String: Handle] = [:]) -> ClickTool {
@@ -234,23 +240,62 @@ struct ForegroundGuardTests {
         #expect(log.all == ["activate:66"])
     }
 
-    @Test("open_app 查不到进程:退回打开后的前台应用当目标")
-    func openAppFallsBackToFrontmost() async {
+    /// 前台序列:每读一次取下一个(launch 前一次、查不到进程时一次)
+    final class Fronts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var queue: [TaskTarget.App?]
+        init(_ queue: [TaskTarget.App?]) { self.queue = queue }
+        func next() -> TaskTarget.App? { lock.withLock { queue.isEmpty ? nil : queue.removeFirst() } }
+    }
+
+    @Test("open_app 查不到进程:退回打开后换上来的新前台当目标")
+    func openAppFallsBackToNewFrontmost() async {
         let target = TaskTarget()
-        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in true },
-                               runningApp: { _, _ in nil }, frontmostApp: { TaskTarget.App(pid: 44, name: "计算器") })
+        let fronts = Fronts([TaskTarget.App(pid: 10, name: "访达"), TaskTarget.App(pid: 44, name: "计算器")])
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) },
+                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() })
         _ = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator"]))
         }
         #expect(target.app == TaskTarget.App(pid: 44, name: "计算器"))
     }
 
+    @Test("open_app 查不到进程、前台也没换:不认旧前台,清掉目标等下一次观察重新记")
+    func openAppClearsTargetWhenUnrecognized() async {
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Safari")
+        let finder = TaskTarget.App(pid: 10, name: "访达")
+        let fronts = Fronts([finder, finder])
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) },
+                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() })
+        let result = await TaskTarget.$current.withValue(target) {
+            await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator"]))
+        }
+        #expect(result.ok)
+        #expect(target.app == nil)
+    }
+
+    @Test("open_app 带回 .app 路径:按路径取 bundleID 查进程")
+    func openAppUsesLaunchedPathBundleID() async {
+        let target = TaskTarget()
+        let tool = OpenAppTool(readiness: { _, _ in .ready },
+                               launch: { _ in .opened(appPath: "/System/Applications/Calculator.app") },
+                               runningApp: { _, bundleID in
+                                   bundleID == "com.apple.calculator" ? TaskTarget.App(pid: 45, name: "计算器") : nil
+                               },
+                               frontmostApp: { nil })
+        _ = await TaskTarget.$current.withValue(target) {
+            await tool.execute(ToolCall(name: "open_app", args: ["name": "计算机"]))
+        }
+        #expect(target.app == TaskTarget.App(pid: 45, name: "计算器"))
+    }
+
     @Test("open_app 成功:这件任务的目标改成打开的应用")
     func openAppRetargets() async {
         let target = TaskTarget()
         target.note(pid: 66, name: "Safari")
-        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in true },
-                               runningApp: { _, _ in TaskTarget.App(pid: 55, name: "备忘录") })
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) },
+                               runningApp: { _, _ in TaskTarget.App(pid: 55, name: "备忘录") }, frontmostApp: { nil })
         let result = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "备忘录"]))
         }
@@ -289,7 +334,7 @@ struct ForegroundGuardTests {
         let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, keyboardQuiet: false))
             .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
         #expect(result.effect == .rejected)
-        #expect(result.detail == "你还在对话窗口里打字,没有切走,这一步没有执行——停手后再试")
+        #expect(result.detail == "你还在打字,没有切到「备忘录」,这一步没有执行——停手后再试")
         #expect(log.all.isEmpty)
     }
 
@@ -300,16 +345,60 @@ struct ForegroundGuardTests {
                                         foreground: foreground(log: log, activates: false))
             .execute(ToolCall(name: "type_text", args: ["text": "x"]))
         #expect(!result.ok)
-        #expect(result.detail == "没能把「备忘录」切到前台(前台仍是 Vela 的对话窗口),这一步没有执行——可以先用 open_app 打开它再试")
+        #expect(result.detail == "没能把「备忘录」切到前台,这一步没有执行——可以先用 open_app 打开它再试")
         #expect(log.all == ["activate:77"])
     }
 
-    // MARK: - 前台不是 Vela:不动(语音路径、open_app 之后)
+    @Test("任务目标已退出:不切、不动手,提示 open_app 重新打开")
+    func exitedTargetRefuses() async {
+        let log = Log()
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Pages")
+        let result = await TaskTarget.$current.withValue(target) {
+            await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, exited: [66]))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        }
+        #expect(result.effect == .rejected)
+        #expect(result.detail == "要操作的「Pages」已经退出,这一步没有执行——先用 open_app 重新打开它")
+        #expect(log.all.isEmpty)
+    }
 
-    @Test("前台本来就不是 Vela:不激活,照常动手")
+    // MARK: - 用户自己切去了别的应用(前台不是 Vela)
+
+    @Test("有任务目标、用户切到了 Slack(前台不是 Vela):等停手后照样切回目标再动手")
+    func userSwitchedAwaySwitchesBackToTarget() async {
+        let log = Log()
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Pages")
+        let slack = FrontmostApp(pid: 99, localizedName: "Slack")
+        let result = await TaskTarget.$current.withValue(target) {
+            await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, front: 99, target: slack))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        }
+        #expect(result.ok)
+        #expect(log.all == ["activate:66", "key:enter"])
+    }
+
+    @Test("用户切到别处又在打字:等到上限仍没停,不切回目标、不动手")
+    func userTypingElsewhereRefuses() async {
+        let log = Log()
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Pages")
+        let result = await TaskTarget.$current.withValue(target) {
+            await PressKeyTool(poster: Poster(log: log),
+                               foreground: foreground(log: log, front: 99, keyboardQuiet: false))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        }
+        #expect(result.detail == "你还在打字,没有切到「Pages」,这一步没有执行——停手后再试")
+        #expect(log.all.isEmpty)
+    }
+
+    // MARK: - 前台已是动作目标:不动(语音路径、open_app 之后)
+
+    @Test("前台本来就是要操作的应用:不激活,照常动手")
     func notSelfFrontmostIsNoOp() async {
         let log = Log()
-        let guardian = foreground(log: log, selfFront: false)
+        let guardian = foreground(log: log, front: 77)
         _ = await PressKeyTool(poster: Poster(log: log), foreground: guardian)
             .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
         _ = await TypeTextTool(typing: Typing(log: log), poster: Poster(log: log), foreground: guardian)

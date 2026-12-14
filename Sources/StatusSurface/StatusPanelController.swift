@@ -24,8 +24,14 @@ public final class StatusPanelController: StatusPresenting {
     let model = CaptionModel()
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
-    /// 放行期间按指针位置切穿透(卡片里可点,卡外让点击落到底下的应用)
-    private let pointerWatcher: PointerWatching
+    /// 放行期间定时读指针位置切穿透(卡片里可点,卡外让点击落到底下的应用)
+    private let pointerPoller: PointerPolling
+    /// 指针的屏幕位置(测试注入)
+    private let pointerLocation: @MainActor () -> NSPoint
+    /// 屏幕点是否在玻璃卡里(nil = 不知道;默认问容器,测试注入)
+    private let cardHit: (@MainActor (NSPoint) -> Bool?)?
+    /// 上一拍是否在卡片里:值变了才改窗口穿透
+    private var pointerInsideCard: Bool?
     private var phase: SessionPhase = .idle
     private var fadeTask: DelayTask?
     private var errorResetTask: DelayTask?
@@ -50,15 +56,24 @@ public final class StatusPanelController: StatusPresenting {
         request: PanelRequest = PanelRequest(),
         menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil,
         targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame,
-        pointerWatcher: PointerWatching? = nil
+        pointerPoller: PointerPolling? = nil,
+        pointerLocation: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation },
+        cardHit: (@MainActor (NSPoint) -> Bool?)? = nil
     ) {
-        self.pointerWatcher = pointerWatcher ?? LivePointerWatcher()
+        self.pointerPoller = pointerPoller ?? LivePointerPoller()
+        self.pointerLocation = pointerLocation
+        self.cardHit = cardHit
         self.scheduler = scheduler
         self.factory = factory
         self.timing = timing
         self.request = request
         self.menuUpdateSink = menuUpdate
         self.targetFrame = targetFrame
+    }
+
+    /// 释放即停掉放行期间的定时读指针(定时器也随 poller 释放而停,这里显式再停一次)
+    isolated deinit {
+        pointerPoller.stop()
     }
 
     // MARK: StatusPresenting
@@ -162,21 +177,25 @@ public final class StatusPanelController: StatusPresenting {
         syncMousePassThrough()
     }
 
-    /// 穿透跟着放行按钮走:无按钮穿透、撤掉指针监视;有按钮先整块可点,指针一动按是否在卡片里细分
+    /// 穿透跟着放行按钮走:无按钮穿透、停掉定时读指针;有按钮先整块可点,之后每拍按指针是否在卡片里细分
     private func syncMousePassThrough() {
         guard model.showGateButtons else {
-            pointerWatcher.stop()
+            pointerPoller.stop()
+            pointerInsideCard = nil
             panel?.setIgnoresMouseEvents(true)
             return
         }
-        panel?.setIgnoresMouseEvents(false)
-        pointerWatcher.start { [weak self] in self?.trackPointer() }
+        if pointerInsideCard == nil { panel?.setIgnoresMouseEvents(false) }
+        pointerPoller.start { [weak self] in self?.trackPointer() }
     }
 
-    /// 指针在卡片里才拦点击;卡片位置不知道(刚换形状还没量到、没上窗口)按可点处理
+    /// 指针在卡片里才拦点击;卡片位置不知道(刚换形状还没量到、没上窗口)按可点处理。值变了才动窗口
     private func trackPointer() {
         guard model.showGateButtons else { return }
-        let inside = container?.cardContains(screenPoint: NSEvent.mouseLocation) ?? true
+        let point = pointerLocation()
+        let inside = (cardHit.map { $0(point) } ?? container?.cardContains(screenPoint: point)) ?? true
+        guard inside != pointerInsideCard else { return }
+        pointerInsideCard = inside
         panel?.setIgnoresMouseEvents(!inside)
     }
 

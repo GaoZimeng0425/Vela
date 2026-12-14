@@ -97,7 +97,9 @@ public struct RunScriptTool: AgentTool {
 
     /// 会不会对前台界面动手:命令里以独立命令词出现 osascript(AppleScript / JXA)、automator(工作流),
     /// 或 `shortcuts run`(快捷指令,与 run_shortcut 同理)——含路径前缀、管道或分号之后;
-    /// 或直接跑 .scpt / .scptd / .applescript 脚本文件。只认这些,普通命令不切前台
+    /// 或直接跑 .scpt / .scptd / .applescript 脚本文件。只认这些,普通命令不切前台。
+    /// 不认(已知漏网,模型要动界面应该用 run_shortcut / 按键等工具):`open x.workflow`、`open shortcuts://…`
+    /// 这类经 open 转手的——open 本身太常见,按它切前台会误伤普通命令
     static func drivesUI(_ command: String) -> Bool {
         let patterns = [
             #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,

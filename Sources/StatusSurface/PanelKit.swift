@@ -116,37 +116,38 @@ final class RealPanelFactory: PanelMaking {
     }
 }
 
-/// 指针移动监视(放行期间用):窗口不穿透时整块透明出血区都会吃掉点击,
-/// 只能按指针是否在卡片里随时切穿透。测试注入假件。
+/// 放行期间定时读指针位置(约 30Hz):窗口不穿透时整块透明出血区都会吃掉点击,
+/// 只能按指针是否在卡片里随时切穿透。不用 mouseMoved 监视:全局监视要辅助功能权限、
+/// 拖拽与按键中途收不全。只在放行形态运行,离开即停。测试注入假件手动走一拍。
 @MainActor
-protocol PointerWatching: AnyObject {
-    /// 开始监视(已在监视则不重复装);指针每动一下回调一次
-    func start(_ onMove: @escaping @MainActor () -> Void)
+protocol PointerPolling: AnyObject {
+    /// 开始定时回调(已在运行则不重复装)
+    func start(_ tick: @escaping @MainActor () -> Void)
     func stop()
 }
 
-/// 真实现:全局监视(指针在别的应用上方时)+ 本地监视(在 Vela 自己的窗口上方时)。
-/// 全局监视收不到本进程的事件,两个都要装。
+/// 真实现:主 runloop 上的 Timer(common 模式,菜单跟踪 / 拖拽时也走);随宿主释放而停
 @MainActor
-final class LivePointerWatcher: PointerWatching {
-    private var monitors: [Any] = []
+final class LivePointerPoller: PointerPolling {
+    static let interval: TimeInterval = 1.0 / 30
+    private var timer: Timer?
 
-    func start(_ onMove: @escaping @MainActor () -> Void) {
-        guard monitors.isEmpty else { return }
-        let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        let global = NSEvent.addGlobalMonitorForEvents(matching: kinds) { _ in
-            MainActor.assumeIsolated { onMove() }
+    func start(_ tick: @escaping @MainActor () -> Void) {
+        guard timer == nil else { return }
+        let timer = Timer(timeInterval: Self.interval, repeats: true) { _ in
+            MainActor.assumeIsolated { tick() }
         }
-        let local = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
-            MainActor.assumeIsolated { onMove() }
-            return event
-        }
-        monitors = [global, local].compactMap { $0 }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     func stop() {
-        monitors.forEach(NSEvent.removeMonitor)
-        monitors = []
+        timer?.invalidate()
+        timer = nil
+    }
+
+    isolated deinit {
+        timer?.invalidate()
     }
 }
 
@@ -191,7 +192,7 @@ final class PanelContentContainerView: NSView {
         needsLayout = true
     }
 
-    /// 双保险:窗口不穿透时卡外不认点击(真正让点击落到底下应用的是放行期间按指针位置切穿透,见 PointerWatching)
+    /// 双保险:窗口不穿透时卡外不认点击(真正让点击落到底下应用的是放行期间按指针位置切穿透,见 PointerPolling)
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let region = hitRegion?(), let hosting = subviews.first else { return super.hitTest(point) }
         return Self.card(region).contains(hosting.convert(point, from: superview)) ? super.hitTest(point) : nil

@@ -94,8 +94,10 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private let wallBudget: Duration
     private let reader: ClosureAXReader
     private let frontmost: @Sendable () -> FrontmostApp?
-    /// 按 pid 查运行中的应用(看指定目标用;已退出 = nil;测试注入点)
-    private let runningApp: @Sendable (pid_t) -> FrontmostApp?
+    /// 看谁:动作目标(任务目标优先,否则 Vela 以外最近在前台的应用;观察与 find_control 用)
+    private let target: ActionTarget
+    /// 应用的焦点窗口(测试注入点:核对 find_control 搜的是哪个进程)
+    private let focusedWindow: @Sendable (pid_t) -> AXUIElement?
     /// 票 B2:Chromium AX 开关设置器(测试注入点)。默认设 Manual + Enhanced 两个属性,
     /// 任一 set 成功 = 该 app 认了开关(原生 app 拒绝这两个属性,零副作用)。
     private let chromiumPrimer: @Sendable (AXUIElement) -> Bool
@@ -113,15 +115,16 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         chromiumPrimer: (@Sendable (AXUIElement) -> Bool)? = nil,
         chromiumSettleBudget: Duration = .seconds(2),
         processToken: (@Sendable (pid_t) -> UInt64?)? = nil,
-        runningApp: (@Sendable (pid_t) -> FrontmostApp?)? = nil
+        target: ActionTarget? = nil,
+        focusedWindow: (@Sendable (pid_t) -> AXUIElement?)? = nil
     ) {
-        self.runningApp = runningApp ?? { pid in
-            NSRunningApplication(processIdentifier: pid).flatMap { $0.isTerminated ? nil : FrontmostApp($0) }
-        }
+        let frontmost = frontmost ?? FrontmostApp.liveSource
+        self.target = target ?? ActionTarget(recent: frontmost)
+        self.focusedWindow = focusedWindow ?? { Self.copyElement(AXUIElementCreateApplication($0), kAXFocusedWindowAttribute) }
         self.builder = builder
         self.wallBudget = wallBudget
         self.reader = ClosureAXReader(body: reader ?? LiveAXReader().read)
-        self.frontmost = frontmost ?? FrontmostApp.liveSource
+        self.frontmost = frontmost
         self.chromiumPrimer = chromiumPrimer ?? { element in
             // ocu 两个属性都设:部分 Chromium 版本只认 AXEnhancedUserInterface
             let manual = AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
@@ -134,29 +137,25 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
 
-    /// 采前台应用焦点窗口的快照;读不到窗口时返回只有应用名的空快照。
-    /// 前台是 Vela 自身或无前台:空快照、清 ref 表,绝不向自身进程发 AX(工单 22)。
+    /// 采动作目标(`ActionTarget`:任务目标优先,否则 Vela 以外最近在前台的应用)焦点窗口的快照;
+    /// 读不到窗口时返回只有应用名的空快照。目标是 Vela 自身或取不到:空快照、清 ref 表,绝不向自身进程发 AX(工单 22)。
+    /// 任务目标已退出:空快照、清 ref 表,提示用 open_app 重新打开。
     /// async(票 B2):首遇 Chromium 系 app 设完 AX 开关后树要异步物化,空树时轮询重采 ≤2s。
     public func capture() async -> AXSnapshot {
-        await capture(frontmost())
-    }
-
-    /// 看指定应用(干活 Agent 这件任务的目标):对话窗口在前时观察不跟着「最近在前台的应用」跑,
-    /// 观察与动作对同一个应用。目标已退出:空快照、清 ref 表,提示用 open_app 重新打开。
-    public func capture(pid: pid_t, name: String?) async -> AXSnapshot {
-        guard let app = runningApp(pid) else {
+        switch target.resolve() {
+        case .app(let app):
+            return await capture(app)
+        case .exited(let name):
             replaceTable([:])
             return AXSnapshot(appName: "(这件任务的目标应用「\(name ?? "未知")」已退出——用 open_app 重新打开要操作的应用)",
                               elements: pinnedElements(excluding: []))
-        }
-        return await capture(app)
-    }
-
-    private func capture(_ candidate: FrontmostApp?) async -> AXSnapshot {
-        guard let app = candidate else {
+        case .none:
             replaceTable([:])
             return AXSnapshot(appName: "(未知)", elements: pinnedElements(excluding: []))
         }
+    }
+
+    private func capture(_ app: FrontmostApp) async -> AXSnapshot {
         guard !app.isSelf else {
             replaceTable([:])
             return AXSnapshot(appName: "(无有效前台应用)", elements: pinnedElements(excluding: []))
@@ -273,15 +272,19 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             isTextInput: SnapshotBuilder.textInputRoles.contains(info.role))
     }
 
-    /// 票 D1:定向查询(find_control 工具背后)——前台窗口树上按文字搜可操作元素,
-    /// 命中分得**稳定 ref**(与快照同源:同元素同号),可直接 click(ref:)。
-    /// 无前台 / 前台是自己 / 读不到窗口 → 空(与 capture 同护栏)。
+    /// 票 D1:定向查询(find_control 工具背后)——动作目标(与观察同一个应用,`ActionTarget`)的焦点窗口树上
+    /// 按文字搜可操作元素,命中分得**稳定 ref**(与快照同源:同元素同号),可直接 click(ref:)。
+    /// 取不到目标 / 目标是自己 / 读不到窗口 → 空(与 capture 同护栏)。
     /// 不 commit:搜索命中写进 pending,下一次 capture 的 commit 一并带走——编号稳定,
     /// 且命中元素若下一轮快照还在,仍是同一个号。
     public func findControls(matching query: String, budget: Duration = .seconds(2)) -> ControlSearch {
-        guard let app = frontmost(), !app.isSelf else { return ControlSearch(elements: [], truncated: false) }
-        let appElement = AXUIElementCreateApplication(app.pid)
-        guard let window = Self.copyElement(appElement, kAXFocusedWindowAttribute) else {
+        guard let app = target.resolve().app else { return ControlSearch(elements: [], truncated: false) }
+        return findControls(matching: query, pid: app.pid, budget: budget)
+    }
+
+    /// 在指定进程的焦点窗口里搜(pid 来自统一解析;自身进程不发 AX)
+    func findControls(matching query: String, pid: pid_t, budget: Duration) -> ControlSearch {
+        guard !FrontmostApp.isSelf(pid), let window = focusedWindow(pid) else {
             return ControlSearch(elements: [], truncated: false)
         }
         let deadline = ContinuousClock.now.advanced(by: budget)
@@ -299,7 +302,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
                 } else {
                     let element = result.elements.first { $0.ref == key }
                     let handle = AXElementHandle(
-                        element: node, pid: app.pid,
+                        element: node, pid: pid,
                         summary: element.map { "\(AXSnapshot.Element.shortRole($0.role))「\($0.label)」" } ?? key,
                         isTextInput: element?.isTextInput ?? false)
                     table[key] = handle

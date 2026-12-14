@@ -14,7 +14,8 @@ struct TaskTargetRunTests {
         private let lock = NSLock()
         private var seen: [TaskTarget.App?] = []
         var specs: [ToolSpec] { [ToolSpec(name: "click", description: "", parameters: []),
-                                 ToolSpec(name: "type_text", description: "", parameters: [])] }
+                                 ToolSpec(name: "type_text", description: "", parameters: []),
+                                 ToolSpec(name: "press_key", description: "", parameters: [])] }
         func execute(_ call: ToolCall) async throws -> ToolResult {
             let app = TaskTarget.current?.app
             lock.withLock { seen.append(app) }
@@ -40,20 +41,26 @@ struct TaskTargetRunTests {
         #expect(TaskTarget.current == nil)
     }
 
-    /// 场景:谁在前台、对话窗口在不在前(工具执行时切换,模拟用户中途点去别的应用)
+    /// 场景:Vela 以外最近在前台的应用(用户中途会切走);观察与门控都经同一个 ActionTarget 解析
     final class Scene: @unchecked Sendable {
         private let lock = NSLock()
-        private var front = AXSnapshot(appName: "备忘录", pid: 55)
-        private var velaFront = false
-        private var targeted: [pid_t] = []
-        func userSwitchesToChatThen(_ other: AXSnapshot) { lock.withLock { velaFront = true; front = other } }
-        var frontSnapshot: AXSnapshot { lock.withLock { front } }
-        var isVelaFront: Bool { lock.withLock { velaFront } }
-        func noteTargeted(_ pid: pid_t) { lock.withLock { targeted.append(pid) } }
-        var targetedCaptures: [pid_t] { lock.withLock { targeted } }
+        private var front: FrontmostApp
+        private let apps: [pid_t: FrontmostApp]
+        init(front: FrontmostApp, others: [FrontmostApp]) {
+            self.front = front
+            self.apps = Dictionary(uniqueKeysWithValues: ([front] + others).map { ($0.pid, $0) })
+        }
+        func userSwitches(to pid: pid_t) { lock.withLock { front = apps[pid]! } }
+        var recent: FrontmostApp { lock.withLock { front } }
+        var actionTarget: ActionTarget { ActionTarget(recent: { self.recent }, running: { self.apps[$0] }) }
+        /// 与真快照器同一种看法:按动作目标看
+        func snapshot() -> AXSnapshot {
+            let app = actionTarget.resolve().app
+            return AXSnapshot(appName: app?.localizedName ?? "(未知)", bundleID: app?.bundleID ?? "", pid: app?.pid)
+        }
     }
 
-    /// 第一步工具执行时:对话窗口到了前面,最近在前台的换成 Slack
+    /// 第一步工具执行时:用户切去了 Slack
     final class SwitchingProbe: ToolExecuting, @unchecked Sendable {
         let scene: Scene
         let inner = TargetProbe()
@@ -61,19 +68,16 @@ struct TaskTargetRunTests {
         var specs: [ToolSpec] { inner.specs }
         func execute(_ call: ToolCall) async throws -> ToolResult {
             let result = try await inner.execute(call)
-            scene.userSwitchesToChatThen(AXSnapshot(appName: "Slack", pid: 66))
+            scene.userSwitches(to: 66)
             return result
         }
     }
 
-    @Test("对话窗口在前、已有目标:观察直接看目标(不跟着最近前台换成 Slack),目标不变,工具读到的仍是它")
-    func chatInFrontKeepsObservingTarget() async {
-        let scene = Scene()
+    @Test("有目标后用户切去 Slack:观察仍看目标、目标不变,工具读到的仍是它")
+    func userSwitchKeepsObservingTarget() async {
+        let scene = Scene(front: FrontmostApp(pid: 55, localizedName: "备忘录"), others: [FrontmostApp(pid: 66, localizedName: "Slack")])
         let probe = SwitchingProbe(scene: scene)
-        let sensor = ScreenSensor(
-            snapshot: { scene.frontSnapshot },
-            targetSnapshot: { app in scene.noteTargeted(app.pid); return AXSnapshot(appName: app.name ?? "", pid: app.pid) },
-            selfIsFrontmost: { scene.isVelaFront })
+        let sensor = ScreenSensor(snapshot: { scene.snapshot() })
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.say("好了")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: probe, sensors: sensor,
                                        approvals: TaskCardApprover(), frontmostBundleID: { nil })
@@ -81,11 +85,36 @@ struct TaskTargetRunTests {
                              inbox: AgentInbox()) { _ in }
         let memo = TaskTarget.App(pid: 55, name: "备忘录")
         #expect(probe.inner.all == [memo, memo])          // 第二步仍是备忘录,不是 Slack
-        #expect(!scene.targetedCaptures.isEmpty && scene.targetedCaptures.allSatisfy { $0 == 55 })  // 之后的观察看的是目标
-        let observed = model.requests.dropFirst().compactMap { request in
+        let observed = model.requests.compactMap { request in
             request.items.compactMap { item -> String? in if case .observation(let o) = item { o.text } else { nil } }.last
         }
-        #expect(observed.allSatisfy { !$0.contains("Slack") })
+        #expect(observed.count >= 2)
+        #expect(observed.allSatisfy { $0.contains("备忘录") && !$0.contains("Slack") })
+    }
+
+    @Test("目标是终端、最近在前台的换成 Safari(对话窗口在前):press_key enter 照样弹确认")
+    func gateJudgesByTaskTarget() async {
+        let terminal = FrontmostApp(pid: 70, localizedName: "终端", bundleID: "com.apple.Terminal")
+        let safari = FrontmostApp(pid: 80, localizedName: "Safari", bundleID: "com.apple.Safari")
+        let scene = Scene(front: terminal, others: [safari])
+        // 第一次观察记下终端为目标,之后用户点了 Safari(Vela 以外最近在前台的变成它)
+        let sensor = ScreenSensor(snapshot: {
+            let snap = scene.snapshot()
+            scene.userSwitches(to: 80)
+            return snap
+        })
+        let approvals = TaskCardApprover()
+        let model = ControlledModel([ControlledModel.call("press_key", ["key": "enter"], id: "k1"), ControlledModel.say("好了")])
+        let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: TargetProbe(), sensors: sensor,
+                                       approvals: approvals, frontmostBundleID: { scene.actionTarget.bundleID })
+        let run = Task {
+            await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1),
+                             inbox: AgentInbox()) { _ in }
+        }
+        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-term"] }  // 弹了确认
+        approvals.decide(taskID: "t-term", approved: true)
+        _ = await run.value
+        #expect(scene.recent == safari)
     }
 
     @Test("不看屏幕的任务(rewrite):不记目标,工具里读到 nil")

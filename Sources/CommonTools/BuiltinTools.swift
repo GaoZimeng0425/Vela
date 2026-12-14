@@ -20,18 +20,21 @@ public struct OpenAppTool: AgentTool {
 
     /// 就绪等待(注入点;默认 waitForReadiness)
     private let readiness: @Sendable (String, String?) async -> Readiness?
+    /// 启动结果:找不到应用,或已打开(能定位到 .app 路径时带回,据它取 bundleID)
+    public enum Launch: Sendable, Equatable { case notFound, opened(appPath: String?) }
+
     /// 启动动作(注入点;默认 open -a 阶梯)——测试不真启应用
-    private let launch: @Sendable (String) async -> Bool
+    private let launch: @Sendable (String) async -> Launch
     /// 状态块回执(状态块 v1):打开过的应用名进 <vela:ctx>
     private let context: ContextState?
     /// 打开的应用是哪个进程(注入点;默认按 bundleID / 名字查运行中的应用)——记成这件任务的目标
     private let runningApp: @Sendable (String, String?) async -> TaskTarget.App?
-    /// 查不到进程时的退路:打开后此刻的前台应用(不是 Vela 自己才算;注入点)
+    /// 此刻的前台应用(不是 Vela 自己才算;注入点):launch 前记一次,查不到进程时只认换上来的新前台
     private let frontmostApp: @Sendable () async -> TaskTarget.App?
 
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
-        launch: (@Sendable (String) async -> Bool)? = nil,
+        launch: (@Sendable (String) async -> Launch)? = nil,
         context: ContextState? = nil,
         runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil,
         frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil
@@ -48,21 +51,25 @@ public struct OpenAppTool: AgentTool {
             return .failure("open_app 缺少应用名")
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
-        // 先拿 bundleID 只为识别等待目标(解析不到不碍事,open -a 自己还认得更多名字)
-        let bundleID = Self.knownBundleID(named: name)
-        let launched = await launch(name)
-        if launched { await context?.note(apps: [name]) }  // 回执:成功打开的应用
-        // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
+        // 打开前的前台(只有要记目标时才读):退路只认换上来的新前台
+        let before = TaskTarget.current == nil ? nil : await frontmostApp()
+        // 已打开 = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
         // 找不到应用 = 目标解析失败,未投递 → rejected
-        guard launched else { return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」") }
+        guard case .opened(let appPath) = await launch(name) else {
+            return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
+        }
+        await context?.note(apps: [name])  // 回执:成功打开的应用
+        // bundleID:打开时定位到的 .app 优先,否则按名字解析(解析不到不碍事,open -a 自己还认得更多名字)
+        let bundleID = appPath.flatMap(Self.bundleID(atPath:)) ?? Self.knownBundleID(named: name)
         // 票 D4:open 退出码 0 ≠ 就绪——应用还在启动时下一个观察是空屏/启动画面,模型只能瞎猜。
         // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
         let readied = await readiness(name, bundleID)
-        // 打开即重新指定这件任务的目标:按名字查运行中的进程,查不到退回打开后的前台应用(open 会把它带到前台)
+        // 打开即重新指定这件任务的目标:bundleID / 名字查运行中的进程;查不到退回打开后换上来的新前台
+        // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出就清掉目标,下一次观察重新记
         if let target = TaskTarget.current {
             var app = await runningApp(name, bundleID)
-            if app == nil { app = await frontmostApp() }
-            if let app { target.note(pid: app.pid, name: app.name) }
+            if app == nil, let now = await frontmostApp(), now.pid != before?.pid { app = now }
+            if let app { target.note(pid: app.pid, name: app.name) } else { target.clear() }
         }
         switch readied {
         case .ready: return ToolResult(effect: .delivered, detail: "已打开 \(name)(已就绪)")
@@ -93,7 +100,11 @@ public struct OpenAppTool: AgentTool {
     /// 解析名字 → bundleID(路径解析 + Spotlight 显示名;只为识别等待目标)。
     static func knownBundleID(named name: String) -> String? {
         guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return nil }
-        return Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier
+        return bundleID(atPath: path)
+    }
+
+    @Sendable static func bundleID(atPath path: String) -> String? {
+        Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier
     }
 
     /// 默认就绪等待:先给系统一拍登记进程(200ms),轮询目标应用 isFinishedLaunching
@@ -130,18 +141,17 @@ public struct OpenAppTool: AgentTool {
     }
 
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
-    static func open(_ name: String) async -> Bool {
+    static func open(_ name: String) async -> Launch {
         let first = Process()
         first.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         first.arguments = ["-a", name]
         do {
             try await first.run()
             first.waitUntilExit()
-            if first.terminationStatus == 0 { return true }
+            if first.terminationStatus == 0 { return .opened(appPath: nil) }  // open -a 自己认的名字:路径交给 knownBundleID
         } catch {}
-        if let path = resolveAppPath(named: name) { return await openPath(path) }
-        if let path = spotlightAppPath(named: name) { return await openPath(path) }
-        return false
+        guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return .notFound }
+        return await openPath(path) ? .opened(appPath: path) : .notFound
     }
 
     @Sendable static func openPath(_ path: String) async -> Bool {
@@ -260,7 +270,7 @@ public struct TypeTextTool: AgentTool {
         guard text.count <= 3000 else { return .failure("文字太长(\(text.count) 字,上限 3000)") }
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
-            // 前台是 Vela 时先把输入框的属主切过来:AX 聚焦不激活应用,不切的话下面等属主到前台必然落空
+            // 前台不是输入框的属主就先切过来:AX 聚焦不激活应用,不切的话下面等属主到前台必然落空
             if let refusal = await foreground.prepare(owner: handle.ownerPID) { return refusal }
             if !handle.focus() {
                 guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
@@ -277,7 +287,7 @@ public struct TypeTextTool: AgentTool {
                 try? await Task.sleep(for: .milliseconds(80))
             }
         } else if let refusal = await foreground.prepare() {
-            return refusal  // 不带 ref 打进当前焦点:前台是 Vela 时先切到最近在用的应用
+            return refusal  // 不带 ref 打进当前焦点:前台不是动作目标时先切过去
         }
         return await typing.type(text)
     }

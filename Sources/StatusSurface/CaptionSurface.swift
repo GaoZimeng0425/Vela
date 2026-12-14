@@ -115,7 +115,8 @@ struct CaptionSurfaceView: View {
         .padding(.horizontal, Self.innerPad)
         .padding(.vertical, model.showGateButtons ? 14 : 15)
         .modifier(GlassCard())
-        .background(CardFrameReader(model: model))   // 报卡片位置给容器做点击区域
+        // 报卡片位置给容器做点击区域;换出/撤掉放行按钮时重建读取器,置零后哪怕位置没变也重新量一次
+        .background(CardFrameReader(model: model).id(model.showGateButtons))
         .padding(Self.bleed)   // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
         .frame(maxWidth: model.maxWidth)
         .background(WidthReader(model: model))   // 量换行后的实际宽度

@@ -92,20 +92,26 @@ final class FakePanel: SurfacePaneling {
     }
 }
 
-/// 假指针监视:记开/停,测试手动触发一次移动
+/// 假定时器:记开/停,测试手动走一拍(代替 30Hz 时钟)
 @MainActor
-final class FakePointerWatcher: PointerWatching {
-    private(set) var isWatching = false
-    private var onMove: (@MainActor () -> Void)?
-    func start(_ onMove: @escaping @MainActor () -> Void) {
-        isWatching = true
-        self.onMove = onMove
+final class FakePointerPoller: PointerPolling {
+    private(set) var isRunning = false
+    private var onTick: (@MainActor () -> Void)?
+    func start(_ tick: @escaping @MainActor () -> Void) {
+        isRunning = true
+        onTick = tick
     }
     func stop() {
-        isWatching = false
-        onMove = nil
+        isRunning = false
+        onTick = nil
     }
-    func move() { onMove?() }
+    func tick() { onTick?() }
+}
+
+/// 假指针:测试改位置
+@MainActor
+final class FakePointer {
+    var location = NSPoint.zero
 }
 
 @MainActor
@@ -131,13 +137,17 @@ struct StatusPanelControllerTests {
         scheduler: ManualScheduler = ManualScheduler(),
         factory: FakePanelFactory = FakePanelFactory(),
         menuTitles: ReferenceBox<[String]>? = nil,
-        watcher: FakePointerWatcher = FakePointerWatcher()
+        poller: FakePointerPoller = FakePointerPoller(),
+        pointer: FakePointer = FakePointer(),
+        cardHit: (@MainActor (NSPoint) -> Bool?)? = nil
     ) -> StatusPanelController {
         StatusPanelController(
             scheduler: scheduler,
             factory: factory,
             menuUpdate: { update in menuTitles?.values.append(update.title) },
-            pointerWatcher: watcher
+            pointerPoller: poller,
+            pointerLocation: { pointer.location },
+            cardHit: cardHit
         )
     }
 
@@ -232,26 +242,59 @@ struct StatusPanelControllerTests {
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 
-    @Test func gateWatchesPointerOnlyWhileButtonsShown() {
+    @Test func gatePollsPointerOnlyWhileButtonsShown() {
         let factory = FakePanelFactory()
-        let watcher = FakePointerWatcher()
-        let controller = makeController(factory: factory, watcher: watcher)
+        let poller = FakePointerPoller()
+        let controller = makeController(factory: factory, poller: poller)
 
         controller.show(.thinking(detail: ""))
-        #expect(!watcher.isWatching)
+        #expect(!poller.isRunning)
         controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
-        #expect(watcher.isWatching)
+        #expect(poller.isRunning)
         // 卡片位置不知道(假面板没上窗口):按可点处理
-        watcher.move()
+        poller.tick()
         #expect(factory.panels[0].ignoredMouseEvents.last == false)
         controller.model.approveAction?()
-        #expect(!watcher.isWatching)
+        #expect(!poller.isRunning)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
 
         controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
-        #expect(watcher.isWatching)
+        #expect(poller.isRunning)
         controller.show(.idle)
-        #expect(!watcher.isWatching)
+        #expect(!poller.isRunning)
+    }
+
+    @Test func pointerMovingInAndOutOfCardTogglesPassThrough() {
+        let factory = FakePanelFactory()
+        let poller = FakePointerPoller()
+        let pointer = FakePointer()
+        let card = NSRect(x: 100, y: 100, width: 200, height: 80)
+        let controller = makeController(factory: factory, poller: poller, pointer: pointer,
+                                        cardHit: { card.contains($0) })
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        let panel = factory.panels[0]
+        #expect(panel.ignoredMouseEvents.last == false)  // 出按钮:先整块可点
+
+        pointer.location = NSPoint(x: 10, y: 10)  // 卡外(出血区):穿透,点击落到底下的应用
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.last == true)
+        let afterOut = panel.ignoredMouseEvents.count
+        poller.tick()                               // 没变:不重复设
+        #expect(panel.ignoredMouseEvents.count == afterOut)
+
+        pointer.location = NSPoint(x: 150, y: 120)  // 移进卡片:可点
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.last == false)
+        pointer.location = NSPoint(x: 400, y: 120)  // 再移出
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.last == true)
+
+        controller.model.denyAction?()              // 离开放行形态:停拍、整块穿透
+        #expect(!poller.isRunning)
+        let afterDeny = panel.ignoredMouseEvents.count
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.count == afterDeny)
+        #expect(panel.ignoredMouseEvents.last == true)
     }
 
     @Test func gateToggleForgetsCardFrame() {

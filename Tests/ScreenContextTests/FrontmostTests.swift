@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import Testing
+import AgentCore
 @testable import ScreenContext
 
 /// 工单 22:有效前台应用——排除 Vela 自身,自身前台时回退到最近激活的他应用。
@@ -62,28 +63,73 @@ struct SelfProcessGuardTests {
         #expect(snapshotter.element(for: "e1") == nil)
     }
 
-    @Test("看指定目标应用:目标已退出 → 空快照、不带 pid、提示 open_app,零 AX 读")
+    /// 只认 alive 里的进程活着(名字从表里取)
+    private static func target(recent: FrontmostApp?, alive: [pid_t: String]) -> ActionTarget {
+        ActionTarget(recent: { recent }, running: { pid in alive[pid].map { FrontmostApp(pid: pid, localizedName: $0) } })
+    }
+
+    private static func withTask<R>(_ pid: pid_t, _ name: String, _ body: () async -> R) async -> R {
+        let task = TaskTarget()
+        task.note(pid: pid, name: name)
+        return await TaskTarget.$current.withValue(task) { await body() }
+    }
+
+    @Test("任务目标已退出 → 空快照、不带 pid、提示 open_app,零 AX 读")
     func captureExitedTarget() async {
         let reader = CountingReader()
-        let snapshotter = AXSnapshotter(frontmost: { nil }, reader: reader.read, runningApp: { _ in nil })
-        let snap = await snapshotter.capture(pid: 4242, name: "备忘录")
+        let slack = FrontmostApp(pid: 66, localizedName: "Slack")
+        let snapshotter = AXSnapshotter(frontmost: { slack }, reader: reader.read,
+                                        target: Self.target(recent: slack, alive: [66: "Slack"]))
+        let snap = await Self.withTask(4242, "备忘录") { await snapshotter.capture() }
         #expect(snap.appName == "(这件任务的目标应用「备忘录」已退出——用 open_app 重新打开要操作的应用)")
         #expect(snap.pid == nil)
         #expect(snap.elements.isEmpty)
         #expect(reader.count == 0)
     }
 
-    @Test("看指定目标应用:目标是自身 → 照旧不向自身发 AX")
+    @Test("任务目标是自身 → 照旧不向自身发 AX")
     func captureTargetSelfSkipped() async {
         let reader = CountingReader()
-        let own = ProcessInfo.processInfo.processIdentifier
         let snapshotter = AXSnapshotter(frontmost: { nil }, reader: reader.read,
-                                        runningApp: { $0 == own ? Self.ownApp() : nil })  // 自身 pid 查得到自身
-        let snap = await snapshotter.capture(pid: own, name: "Vela")
+                                        target: Self.target(recent: nil, alive: [Self.own: "Vela"]))  // 自身 pid 查得到自身
+        let snap = await Self.withTask(Self.own, "Vela") { await snapshotter.capture() }
         #expect(snap.appName == "(无有效前台应用)")
         #expect(snap.pid == nil)
         #expect(reader.count == 0)
         #expect(snapshotter.element(for: "e1") == nil)
+    }
+
+    @Test("有任务目标、最近在前台的是 Slack:观察看的是目标")
+    func captureFollowsTaskTarget() async {
+        let slack = FrontmostApp(pid: 66, localizedName: "Slack")
+        let snapshotter = AXSnapshotter(frontmost: { slack }, reader: CountingReader().read,
+                                        chromiumPrimer: { _ in false },  // 不对真进程设 AX 开关
+                                        target: Self.target(recent: slack, alive: [66: "Slack", 999_999: "备忘录"]))
+        let snap = await Self.withTask(999_999, "备忘录") { await snapshotter.capture() }
+        #expect(snap.appName == "备忘录")
+        #expect(snap.pid == 999_999)
+    }
+
+    /// 记下 find_control 去哪个进程找焦点窗口(返回 nil:不发真 AX)
+    final class WindowProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pids: [pid_t] = []
+        func window(_ pid: pid_t) -> AXUIElement? { lock.withLock { pids.append(pid) }; return nil }
+        var asked: [pid_t] { lock.withLock { pids } }
+    }
+
+    @Test("find_control:有任务目标时搜目标,不搜最近在前台的 Slack;没有任务目标才搜 Slack")
+    func findControlsSearchesTaskTarget() async {
+        let probe = WindowProbe()
+        let slack = FrontmostApp(pid: 66, localizedName: "Slack")
+        let snapshotter = AXSnapshotter(frontmost: { slack }, reader: CountingReader().read,
+                                        target: Self.target(recent: slack, alive: [66: "Slack", 55: "备忘录"]),
+                                        focusedWindow: { probe.window($0) })
+        let found = await Self.withTask(55, "备忘录") { snapshotter.findControls(matching: "发送") }
+        #expect(found.elements.isEmpty)
+        #expect(probe.asked == [55])
+        _ = snapshotter.findControls(matching: "发送")
+        #expect(probe.asked == [55, 66])
     }
 
     @Test("无前台:沿用「(未知)」空快照,零 AX 读")
