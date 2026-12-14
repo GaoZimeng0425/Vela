@@ -72,6 +72,10 @@ struct MemoryHistoryToolsTests {
         let remembered = try await search(tools, ["task_id": "t-done"])
         #expect(remembered.hasPrefix("记忆 · 任务档案 t-done(会话记录已清)"))
         #expect(remembered.contains("结果:完成——建好了"))
+        // 文件还在却读不出(坏内容):照样给档案,但标「读不出」,不说已清
+        try Data("不是会话记录\n".utf8).write(to: journal.fileURL(for: journalID))
+        let unreadable = try await search(tools, ["task_id": "t-done"])
+        #expect(unreadable.hasPrefix("记忆 · 任务档案 t-done(会话记录读不出)"))
 
         #expect(try await search(tools, ["task_id": "t-none"]).hasPrefix("查无"))
         #expect(try await run(tools, MainAgentTools.searchToolName, ["task_id": "t/../x"]).ok == false)
@@ -201,7 +205,7 @@ struct MemoryHistoryToolsTests {
         let tools = makeTools(store: store)
         tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "password: Hunter22abc 别忘了改周报格式")] }
         let leaked = try await run(tools, MainAgentTools.saveToolName, ["text": "Hunter22abc 别忘了"])
-        #expect(!leaked.ok && leaked.detail.contains("密钥"))
+        #expect(!leaked.ok && leaked.detail.contains("密钥") && leaked.detail.contains("单独说一遍"))
         #expect(store.entries().isEmpty)
         #expect(store.catalog().render().contains("Hunter22abc") == false)
         let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "别忘了改周报格式"])
@@ -209,6 +213,27 @@ struct MemoryHistoryToolsTests {
         let note = try #require(store.entry(id: "n-abcdef"))
         #expect(note.line == "别忘了改周报格式")
         #expect(!note.body.contains("Hunter22abc") && note.body.contains("原话:password: "))
+    }
+
+    @Test("对得上的几句里,取最后一句抹过密钥后仍对得上的;都对不上才拒")
+    func saveNotePicksLastRedactableSource() async throws {
+        let store = MemoryStore(directory: temp("note-pick"), makeSuffix: { "abcdef" })
+        let tools = makeTools(store: store)
+        let older = TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "note: blue42 is the name of the meeting room")
+        let newer = TurnUserInput(ledgerSeq: 5, inputID: "event:5", said: "the password is blue42 is the name of the meeting room")
+        let needle = "blue42 is the name of the meeting room"
+        // 前提:新的那句抹过后摘录对不上(值被抹掉),旧的那句原样
+        #expect(!SecretRedactor.redact(newer.said).contains(needle))
+        #expect(SecretRedactor.redact(older.said) == older.said)
+        tools.userInputs = { [older, newer] }
+        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": needle])
+        #expect(saved.ok && saved.detail.contains("#3"))
+        let note = try #require(store.entry(id: "n-abcdef"))
+        #expect(note.line == needle && note.body.contains("原话:note: blue42"))
+        // 只剩新的那句:拒,提示单独说一遍
+        tools.userInputs = { [newer] }
+        let refused = try await run(tools, MainAgentTools.saveToolName, ["text": needle])
+        #expect(!refused.ok && refused.detail == "这段话和密钥连在一起(或被当成密钥),记不了;请用户把要记的内容单独说一遍")
     }
 
     @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")

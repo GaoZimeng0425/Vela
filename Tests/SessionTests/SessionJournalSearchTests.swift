@@ -68,13 +68,26 @@ struct SessionJournalSearchTests {
 }
 
 extension SessionJournalSearchTests {
-    @Test("链上更早的一段读不出(旧账文件没了):交回已找到的,标明不全")
+    @Test("链上更早的一段在盘上却读不出(空文件、坏内容):交回已找到的,标明不全")
     func missingSegmentMarksIncomplete() async throws {
+        let now = Date()
+        let range = DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now)
+        for broken in [Data(), Data("坏了,不是 JSON\n".utf8)] {  // 空文件、坏内容
+            let journal = await twoBooks(now)
+            try broken.write(to: journal.fileURL(for: "20261204-100000-aaaaaa"))
+            let result = journal.searchLedgers("清理", in: range)
+            #expect(result.incomplete)
+            #expect(result.hits.allSatisfy { $0.book == 0 } && !result.hits.isEmpty)
+        }
+    }
+
+    @Test("链上那段已按保留期清掉(文件不在):链到头,不算不全")
+    func prunedSegmentIsChainHead() async throws {
         let now = Date()
         let journal = await twoBooks(now)
         try FileManager.default.removeItem(at: journal.fileURL(for: "20261204-100000-aaaaaa"))
         let result = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now))
-        #expect(result.incomplete)
+        #expect(!result.incomplete)
         #expect(result.hits.allSatisfy { $0.book == 0 } && !result.hits.isEmpty)
     }
 }

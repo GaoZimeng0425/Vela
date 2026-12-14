@@ -27,7 +27,7 @@ public struct LedgerSearchResult: Sendable, Equatable {
     public let hits: [LedgerHit]
     /// 当前这本账在盘上的最大账序号(最新一段里的;盘上还没有为 nil)。内存里序号比它大的才是还没落盘的
     public let newestSeq: Int?
-    /// 有段读不出(坏文件、读的时候被删),结果可能不全
+    /// 链上有段在盘上却读不出(坏文件、空文件),结果可能不全。段不在了(按保留期清掉)不算:那就是链头
     public let incomplete: Bool
 
     public init(hits: [LedgerHit], newestSeq: Int?, incomplete: Bool) {
@@ -55,9 +55,11 @@ extension SessionJournal {
         while let current = next, visited.count < maxFiles, visited.insert(current.id).inserted, !isCancelled() {
             let (id, preloaded) = current
             next = nil
-            guard let lines = preloaded ?? (try? Self.readLines(fileURL(for: id))), let parsed = Self.parse(lines, id: id) else {
-                // 链上这段读不出(坏文件、读的时候到期被删):更早的接不上了,交回已找到的并标明不全
-                incomplete = true
+            let url = fileURL(for: id)
+            guard let lines = preloaded ?? (try? Self.readLines(url)), let parsed = Self.parse(lines, id: id) else {
+                // 段不在了:按保留期清掉的(或读的时候刚到期被删),链在这里到头,不算不全。
+                // 段在却读不出(坏文件、空文件):更早的接不上了,交回已找到的并标明不全
+                incomplete = preloaded != nil || FileManager.default.fileExists(atPath: url.path)
                 break
             }
             for line in lines where range.contains(line.timestamp) {

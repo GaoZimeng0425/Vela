@@ -101,6 +101,11 @@ extension SessionJournal {
         return ArchiveSources(taskRuns: runs, checkpoints: checkpoints, unreadable: unreadable)
     }
 
+    /// 这份会话记录的文件还在不在盘上(读不读得出另说):翻记录据此分「已清」与「读不出」
+    public func hasSegment(id: String) -> Bool {
+        FileManager.default.fileExists(atPath: fileURL(for: id).path)
+    }
+
     /// 一份干活 Agent 的会话记录(翻记录按任务号给原文用):还在盘上、读得出就交回,已清或不是干活 Agent 的为 nil
     public func taskRun(journalID: String) -> ArchiveSources.TaskRun? {
         guard let lines = try? Self.readLines(fileURL(for: journalID)) else { return nil }

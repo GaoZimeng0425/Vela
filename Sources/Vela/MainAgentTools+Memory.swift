@@ -64,10 +64,16 @@ extension MainAgentTools {
     /// 同上,记忆里的那条已经取好
     nonisolated static func task(_ taskID: String, card: TaskCard?, archived: MemoryEntry?, memory: MemoryAccess?) -> [String] {
         if let card, !card.column.isFinished { return boardLines(card) }
-        if let journalID = archived?.taskArchive?.journalID ?? card?.journalID, let run = memory?.journal?.taskRun(journalID: journalID) {
+        let journalID = archived?.taskArchive?.journalID ?? card?.journalID
+        if let journalID, let run = memory?.journal?.taskRun(journalID: journalID) {
             return journalLines(run)
         }
-        if let archived { return ["记忆 · 任务档案 \(taskID)(会话记录已清):"] + archived.body.components(separatedBy: "\n") }
+        if let archived {
+            // 会话记录还在盘上却没读出来(坏文件)与按保留期清掉分开说
+            let unreadable = journalID.map { memory?.journal?.hasSegment(id: $0) == true } ?? false
+            return ["记忆 · 任务档案 \(taskID)(\(unreadable ? "会话记录读不出" : "会话记录已清")):"]
+                + archived.body.components(separatedBy: "\n")
+        }
         if let card { return boardLines(card) }
         return ["查无:看板上、会话记录里、记忆里都没有任务 \(taskID)"]
     }
@@ -146,7 +152,8 @@ extension MainAgentTools {
     struct RangeError: Error, Equatable { let text: String }
 
     /// yyyy-MM-dd 的读写(公历、不宽松),时区随当前的 `Calendar.current`——每次现建一个,用户改了时区下次就跟上
-    /// (一次查询只建几个,不值得为它缓存)
+    /// (一次查询只建几个,不值得为它缓存)。写出的日期与记忆目录里的(`MemoryMarkdown.day`)同一写法、同取本地时区;
+    /// 这里另建一个是因为要解析模型给的日期,得不宽松(`2026-02-30` 不能滚成 3 月 2 日),盘上的写法不受它影响
     nonisolated static func dayFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -204,7 +211,7 @@ extension MainAgentTools {
     /// 记一条笔记(text:摘用户这一轮说的原话)或删一条(delete:笔记编号),二选一。
     /// 摘录可以是一句里的一段:存的是从用户原句里按对上的位置切出来的那段(不是模型带来的 text),
     /// 摘录短于整句时连同整句原话一起存作出处上下文——剪掉否定词(「不要把周报发给老板」→「把周报发给老板」)取回时看得出来。
-    /// 出处是对得上的那几句里最近读进账的一句
+    /// 出处是对得上的那几句里最近读进账、且抹过密钥后仍对得上的一句
     func saveNote(_ args: JSONValue) -> ToolResult {
         guard let memory else { return .failure("记忆没接上,记不了") }
         let text = Self.text(args, "text"), delete = Self.text(args, "delete")
@@ -222,14 +229,20 @@ extension MainAgentTools {
             guard needle.count >= Self.noteMinimumLength else {
                 return .failure("摘得太短:笔记至少摘 \(Self.noteMinimumLength) 个字(空白不算),摘能独立看懂的一段原话")
             }
-            guard let source = said.last(where: { Self.normalized($0.said).contains(needle) }) else {
+            let matching = said.filter { Self.normalized($0.said).contains(needle) }
+            guard !matching.isEmpty else {
                 return .failure("笔记要照抄用户这一轮说的原话;「\(text.prefix(40))」不在这一轮用户的话里")
             }
             // 先抹整句再切:摘录剪掉键名(「password: Hunter22abc 别忘了」只摘「Hunter22abc 别忘了」)时,单抹摘录认不出密钥。
-            // 抹过的整句里对不上摘录,说明摘录里有像密钥的字,不记
-            let redacted = SecretRedactor.redact(source.said)
-            guard let excerpt = Self.excerpt(needle, in: redacted) else {
-                return .failure("这段原话里有像密钥的字(密码、令牌等),记不了;请用户换个说法,别把密钥本身记下来")
+            // 对得上的几句从新到旧逐句试,取最后一句抹过后仍对得上的(同一段话另一句里挨着密钥、这一句里没有,照记);
+            // 都对不上,说明摘录挨着密钥或本身像密钥,不记
+            let candidates = matching.reversed().lazy.map { source in
+                (source: source, redacted: SecretRedactor.redact(source.said))
+            }
+            guard let (source, redacted, excerpt) = candidates.compactMap({ candidate in
+                Self.excerpt(needle, in: candidate.redacted).map { (candidate.source, candidate.redacted, $0) }
+            }).first else {
+                return .failure("这段话和密钥连在一起(或被当成密钥),记不了;请用户把要记的内容单独说一遍")
             }
             let whole = Self.normalized(redacted) == needle
             do {
