@@ -96,12 +96,13 @@ struct TriggerConfigTests {
     @Test("打印 webhook 项时密钥遮住")
     func secretNotPrinted() throws {
         let config = try parse(#"{"webhooks": [{"name": "gh", "instruction": "x", "secret": "TOPSECRET-0123456789"}]}"#).get()
+        #expect(config.webhooks[0].description == "WebhookTrigger(name: gh, title: nil, instruction: x, secret: 已遮住)")
         var dumped = ""
         dump(config, to: &dumped)
         let mirrored = Mirror(reflecting: config.webhooks[0]).children.map { "\($0.label ?? ""):\($0.value)" }.joined()
         for text in [String(describing: config), String(reflecting: config), "\(config.webhooks)",
                      String(reflecting: config.webhooks[0]), dumped, mirrored] {
-            #expect(!text.contains("TOPSECRET") && !text.contains("20"), "\(text)")
+            #expect(!text.contains("TOPSECRET") && !text.contains("个字符"), "\(text)")
             #expect(text.contains("已遮住"), "\(text)")
         }
     }

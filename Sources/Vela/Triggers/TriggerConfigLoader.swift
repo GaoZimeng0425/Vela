@@ -84,50 +84,26 @@ final class TriggerConfigLoader: @unchecked Sendable {
         case content(Data)
     }
 
-    /// 打开 → 对同一 fd 查类型、属主、权限、大小 → 从同一 fd 读
+    /// 打开 → 对同一 fd 查类型、属主、权限、大小 → 从同一 fd 读(RegularFile)
     private func read() -> ReadOutcome {
-        // O_NONBLOCK:路径上要是个 FIFO,open 不挂住;O_NOCTTY:是终端设备也不接管
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY)
-        guard fd >= 0 else {
-            let code = errno
-            if code == ENOENT {
-                // 符号链接还在、指向的文件没了:不当成「没有配置」(那会悄悄清掉全部入口),算读不出
-                var link = stat()
-                guard lstat(url.path, &link) == 0 else { return .missing }
-                return .rejected("\(fileName) 读不出(符号链接指向的文件不存在),沿用上一份有效的配置")
+        let result = RegularFile.read(url, maxBytes: Self.maxBytes) { [fileName, userID, url] info in
+            guard info.st_uid == userID else { return "\(fileName) 的属主不是当前用户,里面有 webhook 密钥,不采用" }
+            let mode = Int(info.st_mode) & 0o777
+            guard mode & 0o077 == 0 else {
+                return "\(fileName) 的权限是 \(String(mode, radix: 8)),里面有 webhook 密钥,要改成只有自己能读写:chmod 600 \(url.path)"
             }
-            return .rejected("\(fileName) 读不出(\(String(cString: strerror(code)))),沿用上一份有效的配置")
+            return nil
         }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        var info = stat()
-        guard fstat(fd, &info) == 0 else {
-            return .rejected("\(fileName) 读不出(\(String(cString: strerror(errno)))),沿用上一份有效的配置")
-        }
-        guard info.st_mode & S_IFMT == S_IFREG else {
-            return .rejected("\(fileName) 不是普通文件,不采用")
-        }
-        // 确认是普通文件后恢复阻塞读(O_NONBLOCK 只为 open 时不被 FIFO 挂住)
-        let flags = fcntl(fd, F_GETFL)
-        guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else {
-            return .rejected("\(fileName) 读不出(\(String(cString: strerror(errno)))),沿用上一份有效的配置")
-        }
-        guard info.st_uid == userID else {
-            return .rejected("\(fileName) 的属主不是当前用户,里面有 webhook 密钥,不采用")
-        }
-        let mode = Int(info.st_mode) & 0o777
-        guard mode & 0o077 == 0 else {
-            return .rejected("\(fileName) 的权限是 \(String(mode, radix: 8)),里面有 webhook 密钥,"
-                             + "要改成只有自己能读写:chmod 600 \(url.path)")
-        }
-        guard info.st_size <= Self.maxBytes else {
-            return .rejected("\(fileName) 超过 \(Self.maxBytes / 1024) KiB,不采用")
-        }
-        do {
-            let data = try handle.read(upToCount: Self.maxBytes + 1) ?? Data()
-            guard data.count <= Self.maxBytes else { return .rejected("\(fileName) 超过 \(Self.maxBytes / 1024) KiB,不采用") }
-            return .content(data)
-        } catch {
-            return .rejected("\(fileName) 读不出(\(error.localizedDescription)),沿用上一份有效的配置")
+        switch result {
+        case nil: return .missing
+        case .success(let data)?: return .content(data)
+        case .failure(let failure)?:
+            switch failure {
+            case .unreadable(let reason): return .rejected("\(fileName) 读不出(\(reason)),沿用上一份有效的配置")
+            case .notRegular: return .rejected("\(fileName) 不是普通文件,不采用")
+            case .tooLarge(let limit): return .rejected("\(fileName) 超过 \(limit / 1024) KiB,不采用")
+            case .refused(let text): return .rejected(text)
+            }
         }
     }
 

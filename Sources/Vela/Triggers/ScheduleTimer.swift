@@ -18,7 +18,8 @@ final class WallClockTimer: ScheduleTimer {
         source = nil
         guard let date else { return }
         let seconds = date.timeIntervalSince1970
-        let spec = timespec(tv_sec: Int(seconds.rounded(.down)), tv_nsec: Int((seconds - seconds.rounded(.down)) * 1_000_000_000))
+        let whole = seconds.rounded(.down)
+        let spec = timespec(tv_sec: Int(whole), tv_nsec: Int((seconds - whole) * 1_000_000_000))
         let timer = DispatchSource.makeTimerSource(queue: .main)
         // 已过的时刻一律按「现在」拨:墙上时间 0(1970-01-01)在 dispatch 里不会到点(实测),别的过去时刻才立即到
         let deadline = date <= Date() ? DispatchWallTime.now() : DispatchWallTime(timespec: spec)
@@ -51,5 +52,9 @@ final class ScheduleWakeSignals {
     func stop() {
         for (center, token) in tokens { center.removeObserver(token) }
         tokens = []
+    }
+
+    isolated deinit {
+        stop()
     }
 }

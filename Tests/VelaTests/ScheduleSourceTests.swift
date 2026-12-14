@@ -4,6 +4,32 @@ import Testing
 @testable import EventCore
 @testable import Vela
 
+/// 只恢复一次的 continuation(到点与取消两条路谁先到谁恢复)
+final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var resumed = false
+
+    func set(_ continuation: CheckedContinuation<Void, Never>) {
+        let early = lock.withLock { () -> Bool in
+            if resumed { return true }
+            self.continuation = continuation
+            return false
+        }
+        if early { continuation.resume() }
+    }
+
+    func resume() {
+        let pending = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            guard !resumed else { return nil }
+            resumed = true
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume()
+    }
+}
+
 /// 手拨的闹钟:记下拨到哪,测试自己决定什么时候「到点」
 @MainActor
 final class ManualTimer: ScheduleTimer {
@@ -43,15 +69,18 @@ struct ScheduleSourceTests {
         var now: Date
         let timer = ManualTimer()
         var delivered: [SourceEvent] = []
-        var accept = true
+        /// hub 怎么回:收下(记进 delivered)、重复、拒收
+        var answer = HandoffResult.accepted
+        /// 交出时顺手做的事(测试在交 hub 的当口换配置)
+        var onDeliver: (@MainActor (SourceEvent) -> Void)?
         var missed: [ScheduleSource.Missed] = []
         let state: ScheduleState
         lazy var source = ScheduleSource(
             state: state, calendar: calendar, now: { [unowned self] in self.now }, timer: timer,
             deliver: { [unowned self] event in
-                guard self.accept else { return false }
-                self.delivered.append(event)
-                return true
+                onDeliver?(event)
+                if self.answer == .accepted { self.delivered.append(event) }
+                return self.answer
             },
             onMissed: { [unowned self] in self.missed.append($0) })
         private let calendar: Calendar
@@ -115,17 +144,63 @@ struct ScheduleSourceTests {
         #expect(edge.delivered.count == 1 && edge.missed.isEmpty)
     }
 
-    @Test("hub 没收下:不记已处理,下一遍再发同一个点")
-    func retriesWhenNotAccepted() async {
+    @Test("hub 拒收:不记已处理,闹钟拨到 60 秒后重试;重复:记已处理,不再发")
+    func refusedAndDuplicate() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
         await rig.source.update([brief]).value
         rig.now = date("2026-12-14T01:00:00Z")
-        rig.accept = false
+        rig.answer = .refused
         await rig.source.refresh().value
         #expect(rig.delivered.isEmpty)
-        rig.accept = true
+        #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
+        rig.answer = .accepted
+        rig.now = date("2026-12-14T01:01:00Z")
+        rig.timer.ring()
         await rig.source.refresh().value
         #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
+        #expect(rig.timer.armedAt == date("2026-12-15T01:00:00Z"))
+
+        let dup = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await dup.source.update([brief]).value
+        dup.now = date("2026-12-14T01:00:00Z")
+        dup.answer = .duplicate
+        await dup.source.refresh().value
+        #expect(dup.state.handledThrough("brief") == date("2026-12-14T01:00:00Z"))
+        #expect(dup.timer.armedAt == date("2026-12-15T01:00:00Z"))
+    }
+
+    @Test("状态里「已处理到」比现在晚 6 小时以上(时间被往回拨):当刚第一次见到,不补,之后照常到点")
+    func stateAheadOfClock() async {
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        rig.state.markHandled("brief", slot: date("2026-12-20T01:00:00Z"))  // 往回拨之前记的
+        await rig.source.refresh().value
+        #expect(rig.state.entries["brief"]?.firstSeen == date("2026-12-14T00:00:00Z"))
+        #expect(rig.state.entries["brief"]?.lastFired == nil)
+        rig.now = date("2026-12-14T01:00:00Z")
+        await rig.source.refresh().value
+        #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
+        // 晚出不到 6 小时不动
+        let near = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await near.source.update([brief]).value
+        near.state.markHandled("brief", slot: date("2026-12-14T05:00:00Z"))
+        await near.source.refresh().value
+        #expect(near.state.entries["brief"]?.lastFired == date("2026-12-14T05:00:00Z"))
+    }
+
+    @Test("交 hub 的当口配置换了:不在当前配置里的项不再交、不记已处理")
+    func configChangedMidway() async {
+        let inbox = ScheduleTrigger(name: "inbox", title: nil, instruction: "看收件箱", spec: .every(minutes: 30))
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief, inbox]).value
+        rig.now = date("2026-12-14T01:00:00Z")
+        rig.onDeliver = { [unowned rig] _ in
+            rig.onDeliver = nil
+            rig.source.update([])
+        }
+        await rig.source.refresh().value
+        #expect(rig.delivered.count == 1)  // 第一项已交出;第二项不再交
+        #expect(rig.state.entries.isEmpty)
     }
 
     @Test("去掉某项撤掉它的闹钟;时间表改了当新的一项,不补改之前的点")
@@ -152,6 +227,9 @@ struct ScheduleSourceTests {
         await first.source.update([brief]).value
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o600)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            .filter { $0.hasPrefix(".\(url.lastPathComponent).") }
+        #expect(leftovers.isEmpty)  // 临时文件改名后不留
         // 重启:09:30 起来,09:00 晚于第一次见到,补
         let second = Rig(now: date("2026-12-14T01:30:00Z"), calendar: calendar, state: ScheduleState(url: url))
         await second.source.update([brief]).value
@@ -160,6 +238,17 @@ struct ScheduleSourceTests {
         let third = Rig(now: date("2026-12-14T01:40:00Z"), calendar: calendar, state: ScheduleState(url: url))
         await third.source.update([brief]).value
         #expect(third.delivered.isEmpty)
+    }
+
+    @Test("状态文件的位置上是目录或坏文件:当没有记录(各项从现在起算),不崩")
+    func unreadableState() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-schedule-dir-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(ScheduleState(url: dir).entries.isEmpty)
+        let garbage = dir.appendingPathComponent("state.json")
+        try Data("{ nope".utf8).write(to: garbage)
+        #expect(ScheduleState(url: garbage).entries.isEmpty)
     }
 
     @Test("同一个点交给 hub 两次(状态没来得及记就重启):日志库里只有一条")
@@ -173,16 +262,23 @@ struct ScheduleSourceTests {
         #expect(try store.events(ofType: "schedule.brief").events.first?.source == "schedule")
     }
 
-    @Test("墙上时间闹钟:拨到已过的时刻立即到点;重拨替换、拨 nil 撤掉")
+    @Test("墙上时间闹钟:拨到已过的时刻(含 1970 年)立即到点;重拨替换、拨 nil 撤掉")
     func wallClockTimer() async {
         let timer = WallClockTimer()
         var rang: [String] = []
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            timer.arm(at: Date.distantFuture) { rang.append("远处") }
-            timer.arm(at: Date(timeIntervalSince1970: 0)) {  // 替换掉上一个
-                rang.append("已过")
-                done.resume()
+        let once = ResumeOnce()
+        // 超时(.timeLimit)靠取消:取消时也恢复 continuation 并判失败,不会一直挂着
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                once.set(done)
+                timer.arm(at: Date.distantFuture) { rang.append("远处") }
+                timer.arm(at: Date(timeIntervalSince1970: 0)) {  // 替换掉上一个
+                    rang.append("已过")
+                    once.resume()
+                }
             }
+        } onCancel: {
+            once.resume()
         }
         timer.arm(at: nil) {}
         #expect(rang == ["已过"])

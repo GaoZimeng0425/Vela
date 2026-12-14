@@ -62,6 +62,17 @@ struct ScheduleSlotsTests {
         #expect(repeated.nextSlot(after: fall, calendar: cal)! == date("2026-11-02T06:30:00Z"))  // 第二次不算,到次日
     }
 
+    @Test("夏令时回拨日:往回找落在第二次 01:30 上也归一到第一次,不会算两个点")
+    func repeatedTimeLatest() {
+        let cal = calendar("America/New_York")
+        let repeated = ScheduleSpec.daily(hour: 1, minute: 30, weekdays: [])
+        for now in ["2026-11-01T06:15:00Z", "2026-11-01T06:45:00Z", "2026-11-01T09:00:00Z"] {
+            #expect(repeated.latestSlot(atOrBefore: date(now), calendar: cal) == date("2026-11-01T05:30:00Z"), "\(now)")
+        }
+        let weekday = ScheduleSpec.daily(hour: 1, minute: 30, weekdays: [7])  // 2026-11-01 是周日
+        #expect(weekday.latestSlot(atOrBefore: date("2026-11-01T06:45:00Z"), calendar: cal) == date("2026-11-01T05:30:00Z"))
+    }
+
     @Test("指纹:时间表一样指纹一样(星期顺序无关),改了就变")
     func fingerprint() {
         #expect(ScheduleSpec.daily(hour: 9, minute: 0, weekdays: [5, 1]).fingerprint == "at 09:00 on 1,5")

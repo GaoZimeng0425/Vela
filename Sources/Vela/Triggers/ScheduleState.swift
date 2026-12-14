@@ -5,6 +5,7 @@ import Session
 /// 每个定时项「第一次见到」的时刻(这之前的点不补)与最近一次发出(或因错过太久作罢)的点。
 /// 时间表改了(指纹变了)当新的一项重记「第一次见到」。配置里去掉的项一并删掉,再加回来也从那时起算。
 /// 文件读不出当没有记录:所有项从现在起算、不补以前的点(宁可少补,不乱补)。
+/// 读走 open + fstat(普通文件、不超过 1 MiB),写走同目录临时文件(创建即 600)再改名(RegularFile)。
 final class ScheduleState {
     struct Entry: Codable, Equatable {
         var spec: String
@@ -16,9 +17,26 @@ final class ScheduleState {
     private(set) var entries: [String: Entry]
 
     /// url 为 nil:只在内存里(测试)
+    static let maxBytes = 1024 * 1024
+
     init(url: URL?) {
         self.url = url
-        entries = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? Self.decoder.decode([String: Entry].self, from: $0) } ?? [:]
+        entries = url.map(Self.load) ?? [:]
+    }
+
+    private static func load(_ url: URL) -> [String: Entry] {
+        switch RegularFile.read(url, maxBytes: maxBytes) {
+        case nil: return [:]
+        case .failure(let failure)?:
+            DebugLog.write("定时状态 \(url.lastPathComponent) 读不出(\(failure)),各项从现在重新起算")
+            return [:]
+        case .success(let data)?:
+            guard let entries = try? decoder.decode([String: Entry].self, from: data) else {
+                DebugLog.write("定时状态 \(url.lastPathComponent) 解不开,各项从现在重新起算")
+                return [:]
+            }
+            return entries
+        }
     }
 
     /// 按当前配置对一遍:新的、时间表改了的记「第一次见到 = now」,去掉的删掉
@@ -43,6 +61,16 @@ final class ScheduleState {
         return max(entry.firstSeen, entry.lastFired ?? entry.firstSeen)
     }
 
+    /// 「已处理到」比 now 晚出 tolerance 以上(系统时间被往回拨过):当刚第一次见到,重新起算;返回是否重置了
+    func forgetIfAhead(_ name: String, now: Date, by tolerance: TimeInterval) -> Bool {
+        guard let entry = entries[name], let handled = handledThrough(name), handled > now.addingTimeInterval(tolerance) else {
+            return false
+        }
+        entries[name] = Entry(spec: entry.spec, firstSeen: now, lastFired: nil)
+        save()
+        return true
+    }
+
     func markHandled(_ name: String, slot: Date) {
         guard var entry = entries[name] else { return }
         entry.lastFired = max(entry.lastFired ?? slot, slot)
@@ -53,9 +81,7 @@ final class ScheduleState {
     private func save() {
         guard let url else { return }
         do {
-            let data = try Self.encoder.encode(entries)
-            try data.write(to: url, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try RegularFile.write(Self.encoder.encode(entries), to: url)
         } catch {
             DebugLog.write("定时状态写不进 \(url.lastPathComponent):\(error)")
         }

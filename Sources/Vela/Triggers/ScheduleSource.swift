@@ -1,5 +1,6 @@
 import EventCore
 import Foundation
+import Session
 
 /// 定时入口(ADR-0024 4.10 第 3 条;事件源,ADR-0015 第 1 条):按入口配置里的时间表到点发 `schedule.<名>`。
 ///
@@ -10,7 +11,8 @@ import Foundation
 /// 中间错过的更早的点不补(2026-12-14 拍板:只补最近一次)。然后把定时器拨到所有项里最早的下一个点。
 ///
 /// 事件 id = `<名>@<点的 UTC 时刻>`:hub 按(来源, id)去重,同一个点无论看几遍、重启几次都只进一条。
-/// hub 没收下(日志库写不进)不记已处理;下一次看时它若仍是最近的点就再发一次。
+/// hub 收下或说重复都记已处理;拒收(日志库写不进等)不记,这一遍把闹钟拨到 min(下一个点, 现在 + 60 秒) 重试。
+/// 状态文件里「已处理到」比现在晚出 6 小时以上(系统时间被往回拨过):当这一项刚第一次见到,重新起算,记日志。
 /// 事件正文带这一项的固定任务说明(instruction):先问主 Agent 时它是主 Agent 读到的「这件事要做什么」,
 /// 直通时适配器拿它当任务说明(4.10 第 6 条),不必回头查配置——配置在这之后改了也对得上当时的那一次。
 @MainActor
@@ -19,6 +21,8 @@ final class ScheduleSource {
     static let grace: TimeInterval = 6 * 3600
     /// 晚过多久算补发(定时器本身的毫秒级延迟不算)
     static let lateAfter: TimeInterval = 60
+    /// hub 拒收后多久重试
+    static let retryAfter: TimeInterval = 60
 
     /// 错过太久没补的一次
     struct Missed: Equatable {
@@ -30,15 +34,15 @@ final class ScheduleSource {
     private let calendar: Calendar
     private let now: @MainActor () -> Date
     private let timer: ScheduleTimer
-    private let deliver: @MainActor (SourceEvent) async -> Bool
+    private let deliver: @MainActor (SourceEvent) async -> HandoffResult
     private let onMissed: @MainActor (Missed) -> Void
     private var items: [ScheduleTrigger] = []
     /// 看一遍排成一串,前一遍没完后一遍不开始
     private var tail: Task<Void, Never>?
 
-    /// deliver:交给 hub,收下返回 true(组装根传 `{ await hub.receive($0, from: TriggerConfig.scheduleEntry) != nil }`)
+    /// deliver:交给 hub(组装根把 hub 的结果翻成 HandoffResult)
     init(state: ScheduleState, calendar: Calendar = .autoupdatingCurrent, now: @escaping @MainActor () -> Date = Date.init,
-         timer: ScheduleTimer, deliver: @escaping @MainActor (SourceEvent) async -> Bool,
+         timer: ScheduleTimer, deliver: @escaping @MainActor (SourceEvent) async -> HandoffResult,
          onMissed: @escaping @MainActor (Missed) -> Void) {
         self.state = state
         self.calendar = calendar
@@ -76,7 +80,13 @@ final class ScheduleSource {
 
     private func evaluate() async {
         let time = now()
+        var refused = false
         for item in items {
+            // 前面几项交 hub 时配置可能换了:每项开头与交出前都核对它仍在当前配置里
+            guard items.contains(item) else { continue }
+            if state.forgetIfAhead(item.name, now: time, by: Self.grace) {
+                DebugLog.write("定时 \(item.name) 的状态比现在晚 6 小时以上(系统时间被往回拨过?),从现在重新起算")
+            }
             guard let slot = item.spec.latestSlot(atOrBefore: time, calendar: calendar),
                   let handled = state.handledThrough(item.name), slot > handled else { continue }
             let delay = time.timeIntervalSince(slot)
@@ -85,11 +95,16 @@ final class ScheduleSource {
                 onMissed(Missed(trigger: item, slot: slot))
                 continue
             }
-            if await deliver(Self.event(item, slot: slot, late: delay > Self.lateAfter, calendar: calendar)) {
-                state.markHandled(item.name, slot: slot)
+            let event = Self.event(item, slot: slot, late: delay > Self.lateAfter, calendar: calendar)
+            switch await deliver(event) {
+            case .accepted, .duplicate:
+                if items.contains(item) { state.markHandled(item.name, slot: slot) }
+            case .refused:
+                refused = true
             }
         }
-        let next = items.compactMap { $0.spec.nextSlot(after: time, calendar: calendar) }.min()
+        var next = items.compactMap { $0.spec.nextSlot(after: time, calendar: calendar) }.min()
+        if refused { next = min(next ?? .distantFuture, time.addingTimeInterval(Self.retryAfter)) }
         timer.arm(at: next) { [weak self] in self?.refresh() }
     }
 
