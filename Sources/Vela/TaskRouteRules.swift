@@ -14,6 +14,8 @@ import TaskBoard
 /// 7. 各发出方的 produces 声明了它要发的类型(hub 按 declares 拒收未声明的产出,拒收只记日志,不校验就会静默丢事件):
 ///    主 Agent 对每种能派的活声明任务、捎话、停止三类;每个干活 Agent 声明进度与结果三类;组装根在表里时声明 task.failed。
 ///    判定与 hub 同一套(`RouteTable.declares(node:produces:)`)。
+/// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* 路由投到的干活 Agent,要逐字吃 task.<自己>、声明产出 task.<自己>,
+///    且它交回的 task.<自己> 有路由回到它自己与看板——它把入口事件包成这条任务事件交回,缺一样就到点只记一笔日志。
 struct TaskRouteRules: Sendable {
     /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let mainNodeID = "main"
@@ -27,7 +29,7 @@ struct TaskRouteRules: Sendable {
 
     /// app 认得的干活 Agent 类型(内建 profile;一个类型就是路由表里的一个节点 id)
     let workerKinds: Set<String>
-    /// app 配置的入口:入口 id → 它产出的事件类型(语音、打字;定时、webhook 接入后同样列进来)
+    /// app 配置的入口:入口 id → 它产出的事件类型(语音、打字,以及入口配置里的每个 webhook、定时)
     let entries: [String: [String]]
     /// 组装根作为事件来源的 id(补发「进程重启」的失败事件)
     let appSource: String
@@ -44,6 +46,7 @@ struct TaskRouteRules: Sendable {
             { rules.boardRoutes($0) },
             { rules.reservedKinds($0) },
             { rules.producesDeclarations($0) },
+            { rules.directWorkerProduces($0) },
         ]
     }
 
@@ -100,16 +103,36 @@ struct TaskRouteRules: Sendable {
 
     /// 规则 4:每个入口在表里声明了产出,且产出的每类事件都有去处
     func entryRoutes(_ table: RouteTable) -> [EventCoreProblem] {
-        entries.keys.sorted().flatMap { id -> [EventCoreProblem] in
-            return (entries[id] ?? []).flatMap { type -> [EventCoreProblem] in
-                var problems: [EventCoreProblem] = []
-                if table.declares(node: id, produces: type) != true {
-                    problems.append(.error("入口 \(id) 没有在 nodes 里声明产出「\(type)」"))
-                }
-                if table.targets(forType: type, source: id).isEmpty {
-                    problems.append(.error("入口 \(id) 产出的「\(type)」没有路由,到了只会记一笔日志,谁也不会处理"))
-                }
-                return problems
+        entryGaps(table).map { gap in
+            switch gap.missing {
+            case .declaration: .error("入口 \(gap.entry) 没有在 nodes 里声明产出「\(gap.type)」")
+            case .route: .error("入口 \(gap.entry) 产出的「\(gap.type)」没有路由,到了只会记一笔日志,谁也不会处理")
+            }
+        }
+    }
+
+    /// 入口产出缺的东西(规则 4 的判定;入口配置的「接不接得住」也用它,只换提示的说法)
+    struct EntryGap: Equatable {
+        enum Missing: Equatable {
+            /// 入口节点没在 nodes 里声明产出这类
+            case declaration
+            /// 这类没有路由
+            case route
+        }
+
+        let entry: String
+        let type: String
+        let missing: Missing
+    }
+
+    /// 按入口 id、再按清单里的先后;同一类先报声明、再报路由
+    func entryGaps(_ table: RouteTable) -> [EntryGap] {
+        entries.keys.sorted().flatMap { id in
+            (entries[id] ?? []).flatMap { type -> [EntryGap] in
+                var gaps: [EntryGap] = []
+                if table.declares(node: id, produces: type) != true { gaps.append(EntryGap(entry: id, type: type, missing: .declaration)) }
+                if table.targets(forType: type, source: id).isEmpty { gaps.append(EntryGap(entry: id, type: type, missing: .route)) }
+                return gaps
             }
         }
     }
@@ -159,6 +182,36 @@ struct TaskRouteRules: Sendable {
             types.filter { table.nodes[sender] != nil && table.declares(node: sender, produces: $0) != true }.map { type in
                 .error("\(sender) 的 produces 没有声明「\(type)」:hub 会拒收它发的这类事件(只记一笔日志)")
             }
+        }
+    }
+
+    /// 规则 8:收直通入口事件的干活 Agent 能把入口事件包成任务事件并接回来(4.10 第 6 条)——
+    /// 逐字声明吃 task.<自己>(否则不在可派类型里,规则 3、5 都不查它)、声明产出 task.<自己>(否则 hub 拒收),
+    /// 它自己交回的 task.<自己> 有路由回到它自己(才会开工)、也到看板(才会建卡)。缺哪样报哪样。
+    func directWorkerProduces(_ table: RouteTable) -> [EventCoreProblem] {
+        // 类型模式要么精确、要么「前缀.*」,与 webhook.* / schedule.* 有交集就是以这两个前缀开头
+        let direct = table.routes.filter { route in
+            workerKinds.contains(route.to) && ["webhook.", "schedule."].contains { route.from.hasPrefix($0) }
+        }
+        return Set(direct.map(\.to)).sorted().flatMap { kind -> [EventCoreProblem] in
+            guard let node = table.nodes[kind] else { return [] }  // 未声明的节点由通用校验报
+            let type = "task.\(kind)"
+            let lead = "干活 Agent \(kind) 有 webhook / 定时直通给它"
+            var problems: [EventCoreProblem] = []
+            if !node.consumes.contains(type) {
+                problems.append(.error("\(lead),但 consumes 没有逐字写「\(type)」:它包出来的任务没人接"))
+            }
+            if table.declares(node: kind, produces: type) != true {
+                problems.append(.error("\(lead),但 produces 没有声明「\(type)」:它包出来的任务事件会被 hub 拒收"))
+            }
+            let targets = table.targets(forType: type, source: kind)
+            if !targets.contains(kind) {
+                problems.append(.error("\(lead),但它交回的「\(type)」回不到它自己:缺一条 \(type) → \(kind) 的路由"))
+            }
+            if !targets.contains(Self.boardNodeID) {
+                problems.append(.error("\(lead),但它交回的「\(type)」到不了看板:缺一条 task.* → \(Self.boardNodeID) 的路由"))
+            }
+            return problems
         }
     }
 

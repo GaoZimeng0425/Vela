@@ -27,16 +27,16 @@ struct TaskFeedBridgeTests {
 
         try board.apply(event(2, "task.progress", "t-1", source: "desktop", body: #"{"phase":"start","journalID":"j-0"}"#))
         // 开工就带会话记录 id:运行中(以及崩溃后)就能点开步骤
-        await signal.until { feed.tasks["t-1"]?.journalID == "j-0" }
+        try await signal.until { feed.tasks["t-1"]?.journalID == "j-0" }
         try board.apply(event(3, "task.progress", "t-1", source: "desktop",
                               body: #"{"phase":"step","tool":"click","note":"点了","callID":"c1"}"#))
-        await signal.until { feed.tasks["t-1"]?.steps == [.init(tool: "click", note: "点了", callID: "c1")] }
+        try await signal.until { feed.tasks["t-1"]?.steps == [.init(tool: "click", note: "点了", callID: "c1")] }
         #expect(feed.tasks["t-1"]?.stage == .running)
         #expect(feed.tasks["t-1"]?.worker == "desktop")
 
         try board.apply(event(4, "task.completed", "t-1", source: "desktop",
                               body: #"{"conclusion":"建好了","journalID":"j-1","noticesRead":0,"noticesUnread":0}"#))
-        await signal.until { feed.tasks["t-1"]?.stage == .completed }
+        try await signal.until { feed.tasks["t-1"]?.stage == .completed }
         #expect(feed.tasks["t-1"]?.conclusion == "建好了")
         #expect(feed.tasks["t-1"]?.journalID == "j-1")
         bridge.stop()

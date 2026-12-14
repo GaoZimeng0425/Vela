@@ -220,6 +220,24 @@ struct RouteTableTests {
         #expect(load.problems.contains { $0.message == "缺主 Agent" })
     }
 
+    @Test("换规则:按新规则重新校验用户表;新规则下不合格就沿用上一份有效的表并报问题,合格的照常采用")
+    func replaceRulesRevalidates() throws {
+        let url = tempURL("json")
+        let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
+        try write(user, to: url)
+        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        #expect(loader.reload().origin == .user)
+        let strict = loader.replaceRules([{ $0.nodes["main"] == nil ? [.error("缺主 Agent")] : [] }])
+        #expect(strict.origin == .previous && strict.table == user && loader.current == user)
+        #expect(strict.problems.contains { $0.message == "缺主 Agent" })
+        let relaxed = loader.replaceRules([])
+        #expect(relaxed.origin == .user && relaxed.problems.isEmpty)
+        // 换了规则之后的普通重载也按新规则
+        _ = loader.replaceRules([{ _ in [.error("一律不过")] }])
+        #expect(loader.reload().problems.contains { $0.message == "一律不过" })
+        try FileManager.default.removeItem(at: url)
+    }
+
     @Test("目录监视:用户表被新建、替换都会触发重载;无关文件不触发")
     func watcherTriggersReload() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")

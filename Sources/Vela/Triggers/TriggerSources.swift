@@ -1,0 +1,252 @@
+import EventCore
+import Foundation
+import Network
+import Session
+
+/// 两个入口(Webhook、定时)在组装根的接线(ADR-0024 第 6 节第 8 步):
+/// - routes.json 与 triggers.json 的变动只经 `TriggerRouteReloader` 进来:监视它们所在的目录,两个文件的指纹真变了才重读
+///   (同目录写日志库、定时状态不触发);重读后把路由表此刻的当前表装进 hub,入口配置变了就换给两个入口源。
+/// - 换配置与 Webhook 监听的启停都在本类的串行队列上排,不在主线程上 queue.sync;定时源在主线程上,经主队列按先后换。
+/// - 例外只有启动时的首次加载(组装根直接调 `reloader.reloadRoutes()`):hub 要拿路由表构造,只能在主线程上同步读一次;
+///   那时监视器还没开、重载队列上没有别的活,等的只是读盘(与原先在主线程上直接读路由表一样)。
+/// - 两个入口源在 `start()` 之后才开:组装根在看板重放完、两类 Agent 接好之后调——早于启动界线交进日志的入口事件
+///   会被干活 Agent 当成上次留下的(报「未处理」)。
+/// - Webhook 只在配置里至少有一个 webhook 时监听;端口变了先停再按新端口开,端口被占不自动换,在消息列表提示改 port。
+final class TriggerSources: @unchecked Sendable {
+    /// 告诉用户的几条路
+    struct Notices: Sendable {
+        /// 路由表加载的结果(弹不弹按 EventProblemNotice.reportLoad 的口径)
+        let routeLoad: @Sendable (RouteTableLoad) -> Void
+        /// 要弹的问题(同类 30 秒内只弹一次,见 EventProblemNotice.announce)
+        let problem: @Sendable (EventCoreProblem) -> Void
+        /// 消息列表里的一行提示
+        let message: @MainActor @Sendable (String) -> Void
+    }
+
+    let reloader: TriggerRouteReloader
+    private let hub: EventHub
+    private let notices: Notices
+    private let webhook: WebhookSource
+    private let schedule: ScheduleSource
+    private let wake: ScheduleWakeSignals
+    private let port: @Sendable (TriggerConfig) -> UInt16
+    private let queue = DispatchQueue(label: "vela.triggers.apply")
+    private var watcher: ConfigFileWatcher?
+    // 以下只在 queue 上读写
+    private var started = false
+    private var applied: TriggerConfig?
+    /// 要监听的端口(nil = 不监听)
+    private var listening: UInt16?
+    /// Webhook 启停排成一串:前一次没完后一次不开始
+    private var webhookTail: Task<Void, Never>?
+    /// 装表与随后的换入口排成一串:新入口配置等它依赖的路由表装进 hub 之后才换给入口源
+    /// (同时改了 routes.json 与 triggers.json 时,新 webhook 的第一个请求就按新表收下)
+    private var installTail: Task<Void, Never>?
+
+    /// 测试观测点:换完一份入口配置(Webhook 清单与 hosts 已生效)后调,在本类队列上
+    private let onApplied: (@Sendable (TriggerConfig) -> Void)?
+    /// 测试观测点:Webhook 开始监听后调,带实际端口
+    private let onListening: (@Sendable (UInt16) -> Void)?
+
+    /// stateURL:定时的小状态文件;port:按配置取监听端口(测试给 0 让系统挑);onApplied / onListening:测试观测点
+    @MainActor
+    init(reloader: TriggerRouteReloader, hub: EventHub, notices: Notices, stateURL: URL?,
+         timer: ScheduleTimer = WallClockTimer(), port: @escaping @Sendable (TriggerConfig) -> UInt16 = { $0.port },
+         onApplied: (@Sendable (TriggerConfig) -> Void)? = nil, onListening: (@Sendable (UInt16) -> Void)? = nil) {
+        self.reloader = reloader
+        self.hub = hub
+        self.notices = notices
+        self.port = port
+        self.onApplied = onApplied
+        self.onListening = onListening
+        let queue = queue
+        webhook = WebhookSource(onBadSignature: { name in
+            // 在 Webhook 的队列上同步调:只转投,弹提示的节流交给问题通道(按名字归类,30 秒内一条)
+            queue.async {
+                notices.problem(.warning("Webhook \(name) 收到签名不对的请求,已拒绝(不产生事件)", area: .intake))
+            }
+        }, deliver: { event in await hub.submit(event, from: TriggerConfig.webhookEntry) })
+        let schedule = ScheduleSource(
+            state: ScheduleState(url: stateURL), timer: timer,
+            deliver: { event in await hub.submit(event, from: TriggerConfig.scheduleEntry) },
+            onMissed: { missed in notices.message(Self.missedText(missed)) })
+        self.schedule = schedule
+        wake = ScheduleWakeSignals { schedule.refresh() }
+    }
+
+    /// 开始监视两个配置文件(组装根在启动加载之后调;入口源要等 start)。
+    /// 挂上之后先按指纹看一遍:启动加载到挂上监视之间改的不漏。返回时监视已挂上(测试据此改文件)
+    func startWatching() async {
+        let watcher = ConfigFileWatcher(files: [reloader.routes.userTableURL, reloader.triggers.url].compactMap { $0 }) {
+            [weak self] in self?.queue.async { self?.reloadIfChanged() }
+        }
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                self.watcher = watcher
+                watcher.start()
+                reloadIfChanged()
+                continuation.resume()
+            }
+        }
+    }
+
+    /// 两个入口源按当前入口配置开起来(此后配置变了随之换)
+    func start() {
+        queue.async { [self] in
+            started = true
+            applyAfterInstall()
+        }
+    }
+
+    /// 停监视、停两个入口源(测试收尾)。等 Webhook 真停下再返回;应用退出用 `stopForExit`
+    func stop() async {
+        let tail: Task<Void, Never> = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                watcher?.stop()
+                watcher = nil
+                started = false
+                applied = nil
+                listening = nil
+                let previous = webhookTail
+                let webhook = webhook
+                let tail = Task.detached {
+                    await previous?.value
+                    webhook.stop()
+                }
+                webhookTail = tail
+                continuation.resume(returning: tail)
+            }
+        }
+        await tail.value
+        await MainActor.run {
+            schedule.stop()
+            wake.stop()
+        }
+    }
+
+    /// 在 queue 上调用:监视器有动静
+    private func reloadIfChanged() {
+        guard let outcome = reloader.reloadIfChanged() else { return }
+        report(outcome)
+        // 路由表与入口配置成对拍快照:重载只经本队列发起(启动加载在监视器开之前),此刻两边是同一次重载后的组合;
+        // 串链里只用快照——连着两次重载时,前一次装表后不会换上后一次的入口配置(它依赖的表还没装)
+        chain(table: reloader.routes.current, config: reloader.triggers.current)
+    }
+
+    /// 在 queue 上调用:开入口排在在途装表之后,用的是此刻的入口配置快照
+    private func applyAfterInstall() {
+        chain(table: nil, config: reloader.triggers.current)
+    }
+
+    /// 在 queue 上调用:接在 installTail 之后——先装表(给了的话),装完回本队列、已开启才换入口。
+    /// 每一环的 queue.async 在下一环开始前就已排进队列,换入口按重载先后落地
+    private func chain(table: RouteTable?, config: TriggerConfig) {
+        let previous = installTail
+        let hub = hub
+        installTail = Task { [self] in
+            await previous?.value
+            if let table { await hub.install(table) }
+            queue.async { [self] in
+                if started { apply(config) }
+            }
+        }
+    }
+
+    /// 应用退出时(主线程上):停定时、停监视、断开 Webhook,最多等 timeout。
+    /// 返回值不完全准:true 只说明这次 stop 在时限内做完;被取消的在途启停若已越过取消点,可能在那之后才收尾
+    /// (监听随进程退出一并关掉,不影响退出)
+    @MainActor
+    @discardableResult
+    func stopForExit(timeout: TimeInterval = 1) -> Bool {
+        schedule.stop()
+        wake.stop()
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            watcher?.stop()
+            watcher = nil
+            started = false
+            let previous = webhookTail
+            let webhook = webhook
+            // 不等在途的启停:开到一半的也一并停掉(stop 会取消正在起的监听)
+            previous?.cancel()
+            webhookTail = Task.detached {
+                webhook.stop()
+                done.signal()
+            }
+        }
+        return done.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// 一次重载的提示:路由表照路由表的口径;入口配置没采用的合成一条弹出,全文记日志
+    func report(_ outcome: TriggerRouteReloader.Outcome) {
+        if let routes = outcome.routes { notices.routeLoad(routes) }
+        guard let load = outcome.triggers else { return }
+        load.problems.forEach { DebugLog.write("入口配置:\($0)") }
+        guard load.origin == .previous, let first = load.problems.first else { return }
+        let rest = load.problems.count > 1 ? "(另有 \(load.problems.count - 1) 处,见日志)" : ""
+        notices.problem(.error("\(reloader.triggers.fileName) 没有采用,沿用上一份有效的配置:\(first)\(rest)", area: .routeTable))
+    }
+
+    /// 在 queue 上调用:把入口配置换给两个入口源
+    private func apply(_ config: TriggerConfig) {
+        guard config != applied else { return }
+        applied = config
+        webhook.update(config.webhooks, hosts: config.hosts)
+        let schedule = schedule
+        DispatchQueue.main.async { MainActor.assumeIsolated { _ = schedule.update(config.schedules) } }
+        let wanted: UInt16? = config.webhooks.isEmpty ? nil : port(config)
+        if wanted != listening {
+            listening = wanted
+            restartWebhook(on: wanted, configured: config.port)
+        }
+        onApplied?(config)
+    }
+
+    /// 在 queue 上调用:按顺序停掉旧的监听、开新的
+    private func restartWebhook(on wanted: UInt16?, configured: UInt16) {
+        let previous = webhookTail
+        let webhook = webhook
+        let notices = notices
+        let listened = onListening
+        let queue = queue
+        webhookTail = Task.detached { [self] in
+            await previous?.value
+            guard let wanted else {
+                webhook.stop()
+                return
+            }
+            do {
+                let actual = try await webhook.start(port: wanted)
+                DebugLog.write("Webhook 开始监听 127.0.0.1:\(actual)")
+                listened?(actual)
+            } catch is CancellationError {
+                return  // 被停掉(退出或换端口时取消):不算没开起来,不提示
+            } catch {
+                // 没开起来:记成没在听,之后配置再变(哪怕端口没改)就再试一次
+                await withCheckedContinuation { continuation in
+                    queue.async {
+                        if self.listening == wanted { self.listening = nil }
+                        continuation.resume()
+                    }
+                }
+                let text = Self.listenFailure(error, port: configured)
+                DebugLog.write(text)
+                await MainActor.run { notices.message(text) }
+            }
+        }
+    }
+
+    static func listenFailure(_ error: Error, port: UInt16) -> String {
+        if case NWError.posix(.EADDRINUSE) = error {
+            return "Webhook 端口 \(port) 被占用,改 triggers.json 的 port"
+        }
+        return "Webhook 监听没开起来(端口 \(port)):\(error)"
+    }
+
+    static func missedText(_ missed: ScheduleSource.Missed) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M 月 d 日 HH:mm"
+        let title = missed.trigger.title ?? missed.trigger.name
+        return "定时「\(title)」\(formatter.string(from: missed.slot)) 那次错过超过 6 小时,没有补"
+    }
+}

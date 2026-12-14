@@ -21,7 +21,8 @@ public struct RouteTableLoad: Sendable, Equatable {
 public final class RouteTableLoader: @unchecked Sendable {
     public let defaultTable: RouteTable
     public let userTableURL: URL?
-    private let rules: [RouteRule]
+    /// app 交来的规则(锁内读写;入口配置变了由 replaceRules 换)
+    private var rules: [RouteRule]
     private let lock = NSLock()
     private var lastValid: RouteTable
     /// 监视器上次看到的用户表指纹(nil = 还没看过);指纹没变的目录事件不读文件
@@ -42,6 +43,19 @@ public final class RouteTableLoader: @unchecked Sendable {
     @discardableResult
     public func reload() -> RouteTableLoad {
         lock.withLock {
+            lastSeen = FileFingerprint(userTableURL)
+            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
+        }
+    }
+
+    /// 换 app 交来的规则(入口配置变了,ADR-0024 4.5 第 7 条「入口配置或路由表变了就重新校验」),
+    /// 并按新规则重读用户表、重新校验——口径与 reload 相同:用户表合格就采用;不合格沿用上一份有效的表
+    /// (它在旧规则下合格,新规则下未必,问题照报);用户表不存在就是默认表。
+    /// 只换加载器里的表,装进 hub 由调用方做(`await hub.install(loader.current)`)。
+    @discardableResult
+    public func replaceRules(_ newRules: [RouteRule]) -> RouteTableLoad {
+        lock.withLock {
+            rules = newRules
             lastSeen = FileFingerprint(userTableURL)
             return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
         }

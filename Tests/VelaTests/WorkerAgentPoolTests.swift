@@ -101,14 +101,18 @@ struct WorkerAgentPoolTests {
         let nodes: [String: SignallingNode]
 
         /// 等到条件成立(见 `ChangeSignal`)
-        @MainActor func until(_ condition: () -> Bool) async { await signal.until(condition) }
+        @MainActor func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await signal.until(condition, sourceLocation: sourceLocation)
+        }
     }
 
-    private func makeRig(_ model: Model, approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
+    /// 直通的测试(WorkerPassThroughTests)也用它;store 不给就用内存库
+    func makeRig(_ model: Model, routes: RouteTable = BuiltinRoutes.table, store given: EventStore? = nil,
+                         approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
                      before: (EventHub) async -> Void = { _ in },
                      afterRunReturned: (@MainActor (String) async -> Void)? = nil) async -> Rig {
-        let store = EventStore.inMemory()
-        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let store = given ?? EventStore.inMemory()
+        let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
         signal.watch(board)
@@ -121,7 +125,9 @@ struct WorkerAgentPoolTests {
             WorkerAgentRunner(profile: profile, model: model, tools: Tools(), sensors: Screen(), approvals: approvals,
                               frontmostBundleID: { nil }, landing: { $0 })
         }
-        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, afterRunReturned: afterRunReturned)
+        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, eventsUnderRoot: { root in
+            (try? store.events(rootSeq: root).events) ?? []
+        }, afterRunReturned: afterRunReturned)
         var nodes: [String: SignallingNode] = [:]
         for kind in BuiltinRoutes.workerKinds {
             let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)
@@ -164,11 +170,11 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         await dispatch(rig.hub, "t2")
-        await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
+        try await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         await send(rig.hub, "task.desktop.stop", "t2")
-        await rig.until { column(rig, "t2") == .stopped }
+        try await rig.until { column(rig, "t2") == .stopped }
         model.release(1)
-        await rig.until { column(rig, "t1") == .completed }
+        try await rig.until { column(rig, "t1") == .completed }
         await rig.pool.drainEmits()
         #expect(model.requests.count == 2)  // t2 从没问过模型
         #expect(rig.board.card(taskID: "t1")?.conclusion == "建好了")
@@ -187,11 +193,11 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.click, Self.say("按新话做完了")], holding: [1])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        await rig.until { model.requests.count == 1 }
+        try await rig.until { model.requests.count == 1 }
         await send(rig.hub, "task.desktop.notice", "t1", text: "换成红色")
-        await rig.until { rig.board.card(taskID: "t1")?.handlings.contains { $0.action == .notice } == true }
+        try await rig.until { rig.board.card(taskID: "t1")?.handlings.contains { $0.action == .notice } == true }
         model.release(1)
-        await rig.until { column(rig, "t1") == .completed }
+        try await rig.until { column(rig, "t1") == .completed }
         #expect(model.lastUser(2) == "〔主 Agent 捎话〕\n换成红色")
         #expect(rig.board.card(taskID: "t1")?.steps.count == 1)
         #expect(rig.board.card(taskID: "t1")?.noticesRead == 1)
@@ -204,11 +210,11 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         await dispatch(rig.hub, "t2")
-        await rig.until { rig.pool.waitingTaskIDs == ["t2"] }
+        try await rig.until { rig.pool.waitingTaskIDs == ["t2"] }
         await send(rig.hub, "task.desktop.notice", "t2", text: "只看今天的")
-        await rig.until { rig.board.card(taskID: "t2")?.handlings.contains { $0.action == .notice } == true }
+        try await rig.until { rig.board.card(taskID: "t2")?.handlings.contains { $0.action == .notice } == true }
         model.release(1)
-        await rig.until { column(rig, "t2") == .completed }
+        try await rig.until { column(rig, "t2") == .completed }
         #expect(model.lastUser(2) == "〔主 Agent 捎话〕\n只看今天的")
         #expect(rig.board.card(taskID: "t2")?.noticesRead == 1)
     }
@@ -218,10 +224,10 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("做完了")])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        await rig.until { column(rig, "t1") == .completed }
+        try await rig.until { column(rig, "t1") == .completed }
         await send(rig.hub, "task.desktop.notice", "t1", text: "晚了")
         await send(rig.hub, "task.desktop.stop", "t1")
-        await rig.until {
+        try await rig.until {
             rig.board.card(taskID: "t1")?.handlings.filter { $0.action == .undelivered }.count == 2
         }
         let undelivered = try rig.store.events(ofType: "task.undelivered").events
@@ -234,13 +240,13 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.click], holding: [1, 2])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        await rig.until { model.requests.count == 1 }
+        try await rig.until { model.requests.count == 1 }
         await send(rig.hub, "task.desktop.stop", "t1")
-        await rig.until { column(rig, "t1") == .stopped }
+        try await rig.until { column(rig, "t1") == .stopped }
         await dispatch(rig.hub, "t2")
-        await rig.until { model.requests.count == 2 }
+        try await rig.until { model.requests.count == 2 }
         rig.pool.stopFromCard(taskID: "t2")
-        await rig.until { column(rig, "t2") == .stopped }
+        try await rig.until { column(rig, "t2") == .stopped }
         await rig.pool.drainEmits()
         // 停止生效了:没有多发「没送到」
         #expect(try rig.store.events(ofType: "task.undelivered").events.isEmpty)
@@ -253,16 +259,16 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         // 等放行登记到放行中心(卡上的按钮也按它出),不等看板列:列由进度事件推,可能先于登记一拍
-        await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] && column(rig, "t1") == .awaitingApproval }
+        try await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] && column(rig, "t1") == .awaitingApproval }
         rig.approvals.decide(taskID: "t1", approved: true)
-        await rig.until { column(rig, "t1") == .completed }
+        try await rig.until { column(rig, "t1") == .completed }
         let moves = rig.board.card(taskID: "t1")?.handlings.compactMap { if case .moved(let c) = $0.action { c } else { nil } }
         #expect(moves == [.dispatched, .running, .awaitingApproval, .running, .completed])
 
         let slow = Model([script])
         let timing = await makeRig(slow, approvalTimeout: .milliseconds(30))
         await dispatch(timing.hub, "t9")
-        await timing.until { column(timing, "t9") == .failed }
+        try await timing.until { column(timing, "t9") == .failed }
         #expect(timing.board.card(taskID: "t9")?.failureReason == .approvalDenied)
         #expect(timing.board.card(taskID: "t9")?.failureDetail?.contains("无人处理") == true)
     }
@@ -272,9 +278,9 @@ struct WorkerAgentPoolTests {
         let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "ls"])])
         let rig = await makeRig(Model([script, Self.say("不该到这")]))
         await dispatch(rig.hub, "t1")
-        await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] }
+        try await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] }
         await send(rig.hub, "task.desktop.stop", "t1")
-        await rig.until { column(rig, "t1") == .stopped }
+        try await rig.until { column(rig, "t1") == .stopped }
         await rig.pool.drainEmits()
         #expect(rig.board.card(taskID: "t1")?.failureReason == .stopped)
         #expect(rig.approvals.pending.isEmpty)
@@ -290,9 +296,9 @@ struct WorkerAgentPoolTests {
         await send(rig.hub, "task.desktop.notice", "t1", text: "晚了")
         await send(rig.hub, "task.desktop.stop", "t1")
         // 两条都已被池子收下(投递取走),才开闸
-        await rig.until { rig.nodes["desktop"]?.handledTypes.count == 3 }
+        try await rig.until { rig.nodes["desktop"]?.handledTypes.count == 3 }
         await gate.open()
-        await rig.until {
+        try await rig.until {
             rig.board.card(taskID: "t1")?.handlings.filter { $0.action == .undelivered }.count == 2
         }
         await rig.pool.drainEmits()
@@ -307,13 +313,13 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.click, Self.say("好了")], holding: [1])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        await rig.until { model.requests.count == 1 }
+        try await rig.until { model.requests.count == 1 }
         await rig.hub.receive(SourceEvent(id: "d-t1-again", type: "task.desktop", subject: "t1",
                                           body: .object(["instruction": .string("再来")])), from: "main")
-        await rig.until { rig.nodes["desktop"]?.failures.count == 1 }
+        try await rig.until { rig.nodes["desktop"]?.failures.count == 1 }
         #expect(rig.nodes["desktop"]?.failures.first?.contains("重复的派活") == true)
         model.release(1)
-        await rig.until { column(rig, "t1") == .completed }
+        try await rig.until { column(rig, "t1") == .completed }
         #expect(model.requests.count == 2)
     }
 
@@ -322,7 +328,7 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("不该跑")])
         let rig = await makeRig(model)
         await rig.hub.receive(SourceEvent(id: "d-bad", type: "task.desktop", subject: "bad", body: .object([:])), from: "main")
-        await rig.until { column(rig, "bad") == .failed }
+        try await rig.until { column(rig, "bad") == .failed }
         await rig.pool.drainEmits()
         #expect(rig.board.card(taskID: "bad")?.failureReason == .error)
         #expect(rig.board.card(taskID: "bad")?.failureDetail?.contains("任务说明读不出") == true)
@@ -335,9 +341,9 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         await dispatch(rig.hub, "t2", kind: "rewrite", "把选中的改正式些")
-        await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
+        try await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         model.release(1)
-        await rig.until { column(rig, "t2") == .completed }
+        try await rig.until { column(rig, "t2") == .completed }
         #expect(model.requests[1].tools.map(\.name) == ["type_text"])
     }
 
@@ -346,9 +352,8 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("不该跑")])
         let rig = await makeRig(model, boundary: 100) { hub in await self.dispatch(hub, "old") }
         await rig.pool.drainEmits()
-        await rig.until { rig.nodes["desktop"]?.failures.count == 1 }
+        try await rig.until { rig.nodes["desktop"]?.failures.count == 1 }
         #expect(rig.nodes["desktop"]?.failures == ["进程重启时丢弃"])
         #expect(model.requests.isEmpty)
     }
-
 }
