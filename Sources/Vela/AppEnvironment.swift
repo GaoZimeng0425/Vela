@@ -175,6 +175,12 @@ final class AppEnvironment: ObservableObject {
         // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
         // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
+        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话记录清理前先对一遍记忆(先补后删,4.9 第 9 条)
+        let memory = MemoryStore(directory: VelaHome.url("memory"))
+        let memoryArchiver = MemoryArchiver(store: memory)
+        // 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出;对账时据它分辨在跑的任务
+        let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let ensureArchived: @Sendable (ArchiveSources) -> Set<String> = { memoryArchiver.ensureArchived($0, board: taskBoard) }
         // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
         // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
         let restoring = Task.detached { () -> RestoredLedger? in
@@ -182,13 +188,16 @@ final class AppEnvironment: ObservableObject {
             let load = journal.loadMainLedger()
             let restored = load.map { journal.restoreLedger(from: $0) }
             // 启动清理用这份解析,做完就放掉(单独一个任务,别让每日循环一直攥着它)
-            Task.detached { journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: load) }
+            Task.detached {
+                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: load,
+                              ensureArchived: ensureArchived)
+            }
             return restored
         }
         Task.detached {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(86_400))
-                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7)
+                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, ensureArchived: ensureArchived)
             }
         }
         let dictationMode = dictation ?? DictationFlow(
@@ -217,7 +226,6 @@ final class AppEnvironment: ObservableObject {
         }
         let hubForRoutes = eventHub
         // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
-        let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
         self.taskBoard = taskBoard
         self.taskBoardStartup = Task.detached { [eventHub] in
             let outcome = await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)
@@ -248,8 +256,6 @@ final class AppEnvironment: ObservableObject {
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
         }
         let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard)
-        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期
-        let memory = MemoryStore(directory: VelaHome.url("memory"))
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
@@ -267,7 +273,7 @@ final class AppEnvironment: ObservableObject {
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() },
             returnFocus: { await AppEnvironment.returnFocusToForeignApp(tracker: frontmostTracker) },
-            archiver: MemoryArchiver(store: memory)))
+            archiver: memoryArchiver))
         self.agents = agents
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, journal: journal,

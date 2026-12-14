@@ -64,7 +64,12 @@ public struct SessionJournal: Sendable {
     /// 主 Agent 链上的段另有条件(`protectedAgentSegments`):段里还有在模型视图里的条目、或更旧的段还没删,就留着。
     /// 附件目录的年龄看同名记录文件——删录音会刷新目录的修改时间,不能让它推迟整场的清理。
     /// `mainLedger`:启动时拼账已读好的主链段(拼账与清理共用一次解析);nil = 这里现读。
-    public func prune(keepingDays days: Int = SessionJournal.retentionDays, audioKeepingDays audioDays: Int = 7, mainLedger: MainLedgerSegments? = nil) {
+    /// `ensureArchived`:动手删之前先对一遍记忆(ADR-0024 4.9 第 9 条「先补后删」)——交出还在盘上的每份干活 Agent 会话记录
+    /// 与要删的主 Agent 旧段里的每个检查点(`ArchiveSources`),由调用方把记忆里缺的补上,返回没能补进的那些会话记录 id:
+    /// 这些文件(连同附件目录)这次不删,下次清理再对。nil = 不对账(没接记忆)。
+    public func prune(keepingDays days: Int = SessionJournal.retentionDays, audioKeepingDays audioDays: Int = 7,
+                      mainLedger: MainLedgerSegments? = nil,
+                      ensureArchived: (@Sendable (ArchiveSources) -> Set<String>)? = nil) {
         let fm = FileManager.default
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
         let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)
@@ -72,6 +77,11 @@ public struct SessionJournal: Sendable {
         // 主 Agent 链上还要留的段(连同附件目录)不按 30 天删:要等段里的条目都不在模型视图里、且从最旧删起
         let protected = protectedAgentSegments(cutoff: cutoff, load: mainLedger ?? loadMainLedger())
         func modified(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        // 先补后删:这次要删的记录文件先交给记忆对一遍,补不进的留着
+        let deleting = Set(names.filter { $0.hasSuffix(".jsonl") }.map { String($0.dropLast(".jsonl".count)) }
+            .filter { !protected.contains($0) && (modified(fileURL(for: $0)).map { $0 < cutoff } ?? false) })
+        let unarchived = ensureArchived.map { $0(archiveSources(names: names, deleting: deleting)) } ?? []
+        let kept = protected.union(unarchived)
         func remove(_ url: URL) {
             do {
                 try fm.removeItem(at: url)
@@ -83,14 +93,16 @@ public struct SessionJournal: Sendable {
         for name in names.sorted(by: { !$0.hasSuffix(".jsonl") && $1.hasSuffix(".jsonl") }) {
             let url = directory.appendingPathComponent(name)
             if name.hasSuffix(".jsonl") {
-                if !protected.contains(String(name.dropLast(".jsonl".count))), let date = modified(url), date < cutoff { remove(url) }
+                if deleting.contains(String(name.dropLast(".jsonl".count))), !kept.contains(String(name.dropLast(".jsonl".count))) {
+                    remove(url)
+                }
                 continue
             }
             // 只进真目录(不跟随符号链接到别处删文件)
             guard (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
             let owner = fileURL(for: name)
             guard let age = modified(owner) ?? modified(url) else { continue }
-            if age < cutoff, !protected.contains(name) {
+            if age < cutoff, !kept.contains(name) {
                 remove(url)
                 continue
             }

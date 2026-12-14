@@ -81,6 +81,60 @@ final class MemoryArchiver: Sendable {
         }
     }
 
+    /// 清理前对账(ADR-0024 4.9 第 9 条「先补后删」;`SessionJournal.prune` 的 `ensureArchived`):
+    /// 每份干活 Agent 会话记录,记忆里没有它的档案就补——看板上这张卡已结束,照卡写(与平时同一份);看板上没有这张卡
+    /// (看板还没重放完,或事件已不在),照会话记录写(没有收尾行的写「无(进程中断)」);卡还没结束(任务在跑)不补,
+    /// 这份记录这次也不删。要删的旧段里的每个检查点,没有存档就补。返回没能补进的会话记录 id(这次不删)。
+    /// 在调用方的线程上同步做完(清理本来就在后台);与串行队列上的写并发也没关系——`MemoryStore` 自己加锁、按任务号与出处查重
+    func ensureArchived(_ sources: ArchiveSources, board: TaskLedger) -> Set<String> {
+        var unarchived = Set<String>()
+        for run in sources.taskRuns where store.taskArchive(taskID: run.taskID) == nil {
+            let written: Bool
+            if let card = board.card(taskID: run.taskID) {
+                written = card.column.isFinished && archive(card)
+            } else {
+                written = write(Self.taskArchive(run))
+            }
+            if !written { unarchived.insert(run.journalID) }
+        }
+        for checkpoint in sources.checkpoints where !saveCheckpoint(checkpoint) {
+            if let journalID = checkpoint.journalID { unarchived.insert(journalID) }
+        }
+        return unarchived
+    }
+
+    private func write(_ archive: TaskArchive) -> Bool {
+        do {
+            try store.archiveTask(archive)
+            return true
+        } catch {
+            warn("任务 \(archive.taskID) 的档案没从会话记录补进记忆(这次不删这份记录):\(error)")
+            return false
+        }
+    }
+
+    /// 一份干活 Agent 会话记录 → 任务档案(清理前对账补写用):结局与结论取收尾行,没有收尾行是「进程中断」;
+    /// 派出时刻会话记录里没有,开工取开场行、结束取收尾行
+    static func taskArchive(_ run: ArchiveSources.TaskRun) -> TaskArchive {
+        let outcome: TaskArchive.Outcome
+        var failure: String?
+        switch run.end {
+        case nil:
+            outcome = .interrupted
+        case let end? where end.result == "completed":
+            outcome = .completed
+        case let end?:
+            let reason = TaskFailureReason(rawValue: end.failureReason ?? "error")
+            outcome = reason == .stopped ? .stopped : .failed
+            failure = TaskFeedBridge.failure(reason, detail: end.detail)
+        }
+        return TaskArchive(
+            taskID: run.taskID, kind: run.kind, instruction: run.instruction ?? TaskCard.unreadableInstruction, outcome: outcome,
+            conclusion: run.end?.conclusion, failure: failure, startedAt: run.startedAt, endedAt: run.endedAt,
+            steps: run.steps.map { TaskArchive.Step(tool: $0.tool, note: $0.note) }, journalID: run.journalID,
+            noticesRead: run.end?.noticesRead, noticesUnread: run.end.map { $0.unreadNotices.count })
+    }
+
     /// 看板上一张已结束的卡 → 任务档案(字段逐项取自卡;步骤 = 卡上的工具名 + 一句话)。没结束的为 nil
     static func taskArchive(_ card: TaskCard) -> TaskArchive? {
         let outcome: TaskArchive.Outcome

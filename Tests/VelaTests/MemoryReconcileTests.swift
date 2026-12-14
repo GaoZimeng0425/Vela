@@ -1,0 +1,166 @@
+import AgentCore
+import Foundation
+import Testing
+@testable import Memory
+@testable import Session
+@testable import TaskBoard
+@testable import Vela
+
+/// 清理前对账的组装根一侧(ADR-0024 4.9 第 9 条;第 6 节第 7 步验收):手动删掉的档案、检查点存档先补回,旧记录才删;
+/// 补不进、任务还在跑的,这次不删。
+@Suite("记忆·清理前对账")
+struct MemoryReconcileTests {
+    private func makeStore() -> MemoryStore {
+        MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-\(UUID().uuidString)"))
+    }
+
+    private func makeJournal() -> SessionJournal {
+        SessionJournal(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-j-\(UUID().uuidString)"))
+    }
+
+    private func age(_ journal: SessionJournal, _ id: String, days: Double = 40) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-days * 86_400)],
+                                              ofItemAtPath: journal.fileURL(for: id).path)
+    }
+
+    private func exists(_ journal: SessionJournal, _ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: journal.fileURL(for: id).path)
+    }
+
+    /// 写一份 40 天前的干活 Agent 会话记录;`end` 为 nil = 没有收尾行(进程中途退出)
+    private func writeTaskRun(_ journal: SessionJournal, id: String, taskID: String, instruction: String = "扫下载文件夹",
+                              end: JournalEntry.TaskRunEnd?) async throws {
+        let tape = SessionTape(id: id, journal: journal, now: Date.init)
+        await tape.record(.sessionStart(.init(kind: .task, taskRun: .init(taskID: taskID, profile: "desktop", triggerSeq: 3, rootSeq: 1))))
+        await tape.record(.item(ItemRecord(item: .user("〔任务 \(taskID) · desktop〕\n\(instruction)"), ledgerSeq: 1)))
+        await tape.record(.item(ItemRecord(item: .toolResult(callID: "c1", name: "run_script", result: .success("列出了 7 个文件")),
+                                           ms: 50, ledgerSeq: 2)))
+        if let end { await tape.record(.sessionEnd(.init(outcome: .done, totalMs: 100, taskRun: end))) }
+        try age(journal, id)
+    }
+
+    private func finishedCard(_ board: TaskLedger, _ taskID: String) throws {
+        try board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: taskID, source: "main", recordedAt: Date().timeIntervalSince1970 - 60,
+                                       body: Data(#"{"instruction":"扫下载文件夹"}"#.utf8)))
+        try board.apply(TaskBoardEvent(seq: 2, type: "task.completed", subject: taskID, source: "desktop",
+                                       recordedAt: Date().timeIntervalSince1970, body: Data(#"{"conclusion":"7 个"}"#.utf8)))
+    }
+
+    @Test("手动删掉一条档案再触发清理:档案先补回(照看板上的卡),旧记录才删")
+    func deletedArchiveRestoredBeforePrune() async throws {
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        let board = TaskLedger()
+        try finishedCard(board, "t-1")
+        #expect(archiver.archive(try #require(board.card(taskID: "t-1"))))
+        // 用户手删了档案文件
+        try FileManager.default.removeItem(at: store.directory.appendingPathComponent("tasks"))
+        #expect(store.taskArchive(taskID: "t-1") == nil)
+        let journal = makeJournal()
+        let id = "20200101-100000-000001"
+        try await writeTaskRun(journal, id: id, taskID: "t-1", end: .init(result: "completed", conclusion: "7 个"))
+        let order = OrderProbe()
+        journal.prune(keepingDays: 30, ensureArchived: { sources in
+            let unarchived = archiver.ensureArchived(sources, board: board)
+            // 对完账、还没删:档案已补回,记录还在
+            order.note(archived: store.taskArchive(taskID: "t-1") != nil,
+                       stillOnDisk: FileManager.default.fileExists(atPath: journal.fileURL(for: id).path))
+            return unarchived
+        })
+        #expect(order.seen == [.init(archived: true, stillOnDisk: true)])
+        // 补回的是照卡写的那份(卡上有派出时刻,会话记录里没有)
+        #expect(store.taskArchive(taskID: "t-1")?.conclusion == "7 个")
+        #expect(store.taskArchive(taskID: "t-1")?.dispatchedAt != nil)
+        #expect(!exists(journal, id))
+    }
+
+    final class OrderProbe: @unchecked Sendable {
+        struct Seen: Equatable { let archived: Bool; let stillOnDisk: Bool }
+        private let lock = NSLock()
+        private var list: [Seen] = []
+        func note(archived: Bool, stillOnDisk: Bool) { lock.withLock { list.append(Seen(archived: archived, stillOnDisk: stillOnDisk)) } }
+        var seen: [Seen] { lock.withLock { list } }
+    }
+
+    @Test("看板上没有这张卡:照会话记录补——收尾行给结局与结论;没有收尾行的写「无(进程中断)」;密钥照样抹掉")
+    func restoredFromJournal() async throws {
+        let store = makeStore()
+        let journal = makeJournal()
+        try await writeTaskRun(journal, id: "20200101-100000-000001", taskID: "t-done",
+                               instruction: "用 sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 调接口",
+                               end: .init(result: "completed", conclusion: "调通了", noticesRead: 1, unreadNotices: ["x"]))
+        try await writeTaskRun(journal, id: "20200101-100000-000002", taskID: "t-crash", end: nil)
+        try await writeTaskRun(journal, id: "20200101-100000-000003", taskID: "t-stop",
+                               end: .init(result: "failed", failureReason: "stopped"))
+        let archiver = MemoryArchiver(store: store)
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger()) })
+        let done = try #require(store.taskArchive(taskID: "t-done"))
+        #expect(done.outcome == .completed && done.conclusion == "调通了" && done.kind == "desktop")
+        #expect(done.instruction == "用 〔已抹掉的密钥〕 调接口")
+        #expect(done.steps == [.init(tool: "run_script", note: "列出了 7 个文件")])
+        #expect(done.journalID == "20200101-100000-000001" && done.noticesRead == 1 && done.noticesUnread == 1)
+        let crash = try #require(store.taskArchive(taskID: "t-crash"))
+        #expect(crash.outcome == .interrupted && crash.endedAt == nil)
+        let crashEntry = try #require(store.entry(id: "t-crash"))
+        #expect(crashEntry.body.contains("无(进程中断)"))
+        #expect(store.taskArchive(taskID: "t-stop")?.outcome == .stopped)
+        #expect(store.taskArchive(taskID: "t-stop")?.failure == "已停止")
+        for n in 1...3 { #expect(!exists(journal, "20200101-100000-00000\(n)")) }
+    }
+
+    @Test("任务还在跑(看板上的卡没结束):不补「进程中断」,这份记录这次也不删;补不进记忆的同样不删")
+    func inFlightAndFailuresKept() async throws {
+        let journal = makeJournal()
+        try await writeTaskRun(journal, id: "20200101-100000-000001", taskID: "t-run", end: nil)
+        let board = TaskLedger()
+        try board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: "t-run", source: "main", recordedAt: 1,
+                                       body: Data(#"{"instruction":"还在跑"}"#.utf8)))
+        let store = makeStore()
+        journal.prune(keepingDays: 30, ensureArchived: { MemoryArchiver(store: store).ensureArchived($0, board: board) })
+        #expect(store.taskArchive(taskID: "t-run") == nil)
+        #expect(exists(journal, "20200101-100000-000001"))
+
+        // 记忆目录的位置被文件占着:补不进,不删
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-blocked-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: blocker)
+        let blocked = MemoryArchiver(store: MemoryStore(directory: blocker), warn: { _ in })
+        let journal2 = makeJournal()
+        try await writeTaskRun(journal2, id: "20200101-100000-000002", taskID: "t-2", end: .init(result: "completed"))
+        journal2.prune(keepingDays: 30, ensureArchived: { blocked.ensureArchived($0, board: TaskLedger()) })
+        #expect(exists(journal2, "20200101-100000-000002"))
+    }
+
+    @Test("手动删掉一份检查点存档再触发清理:要删的旧段里的检查点先补回,段才删")
+    func deletedCheckpointRestoredBeforePrune() async throws {
+        let journal = makeJournal()
+        func user(_ n: Int) -> LedgerEntry { LedgerEntry(seq: n, kind: .item(.user("用户说:「\(n)」"), .append)) }
+        func compaction(_ start: Int, _ covered: [Int], floor: Int) -> [LedgerEntry] {
+            [LedgerEntry(seq: start, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
+             LedgerEntry(seq: start + 1, kind: .compactionSummary(CompactionSummary(covered: covered, model: "glm", draft: "稿"))),
+             LedgerEntry(seq: start + 2, kind: .item(.user("〔检查点〕\n## 6. 当前工作\n第 \(start + 2) 号"),
+                                                     .replace(firstSeq: covered[0], lastSeq: covered.last!, anchorSeq: 1, summarySeq: start + 1))),
+             LedgerEntry(seq: start + 3, kind: .compactionEnd(CompactionEnd(viewFloorSeq: floor)))]
+        }
+        let segments = [(1...4).map(user), compaction(5, [1, 2, 3, 4], floor: 6) + [user(9)], compaction(10, [7, 9], floor: 11) + [user(14)]]
+        var ids: [String] = []
+        for (index, entries) in segments.enumerated() {
+            let id = String(format: "202001%02d-100000-cccccc", index + 1)
+            let tape = SessionTape(id: id, journal: journal, now: Date.init)
+            await tape.record(.sessionStart(.init(kind: .agent)))
+            if let previous = ids.last { await tape.record(.continuation(.init(from: previous, ledgerItems: 0))) }
+            for entry in entries { await tape.record(.ledger(entry)) }
+            try age(journal, id)
+            ids.append(id)
+        }
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        // 当时存过一份,用户手删了
+        #expect(archiver.saveCheckpoint(CheckpointRecord(journalID: ids[1], ledgerSeq: 7, text: "旧", recordedAt: Date())))
+        try FileManager.default.removeItem(at: store.directory.appendingPathComponent("checkpoints"))
+        #expect(!store.hasCheckpoint(journalID: ids[1], ledgerSeq: 7))
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger()) })
+        #expect(store.hasCheckpoint(journalID: ids[1], ledgerSeq: 7))
+        #expect(store.entries().first { $0.kind == .checkpointArchive }?.line == "第 7 号")
+        #expect(ids.map { exists(journal, $0) } == [false, false, true])
+    }
+}

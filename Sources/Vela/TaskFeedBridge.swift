@@ -56,7 +56,11 @@ final class TaskFeedBridge {
 
     /// 失败或停止的一句话:原因 + 补充说明(任务档案也用这一句,后台写记忆时调)
     nonisolated static func failure(_ card: TaskCard) -> String? {
-        guard let reason = card.failureReason else { return nil }
+        card.failureReason.map { failure($0, detail: card.failureDetail) }
+    }
+
+    /// 原因 + 补充说明的人话(清理前对账从会话记录的收尾行补档案也用这一句)
+    nonisolated static func failure(_ reason: TaskFailureReason, detail: String?) -> String {
         let title = switch reason {
         case .stepsExhausted: "步数用尽"
         case .approvalDenied: "放行被拒"
@@ -65,6 +69,6 @@ final class TaskFeedBridge {
         case .processRestart: "进程重启,没做完"
         case .other(let raw): raw
         }
-        return card.failureDetail.map { "\(title):\($0)" } ?? title
+        return detail.map { "\(title):\($0)" } ?? title
     }
 }

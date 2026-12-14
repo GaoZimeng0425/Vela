@@ -17,7 +17,7 @@ extension SessionJournal {
     /// 引用的条目,从最旧起按 30 天删,遇到第一个不满 30 天的就停。
     ///
     /// 一直不再压缩,保留尾部所在的旧段就一直在,这是有意的。
-    /// 「删前先对一遍记忆、缺的存档先补」等记忆模块(第 6 节第 7 步)落地后接在这里之前。
+    /// 「删前先对一遍记忆、缺的存档先补」在 `prune` 里、按这里算出的可删段做(`ensureArchived`)。
     func protectedAgentSegments(cutoff: Date, load: MainLedgerSegments?) -> Set<String> {
         guard let load else { return [] }
         let chain = load.segments
