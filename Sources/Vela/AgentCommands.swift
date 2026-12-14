@@ -3,7 +3,7 @@ import Session
 import StatusSurface
 
 /// 停止与 Esc(ADR-0024 4.4):Esc / 点按热键停止、Esc 什么时候占着,以及菜单「重新开始对话」(在跑时要先停)。
-/// 对话窗口发文字在入口那边(`InputEntries.sendTyped`,切焦点与发送排在同一条队尾上)。
+/// 对话窗口发文字在入口那边(`InputEntries.sendTyped`)。
 /// 只碰会话协调器(收音)与主 Agent;在跑的任务不受影响(停任务在任务卡上)。
 @MainActor
 final class AgentCommands {

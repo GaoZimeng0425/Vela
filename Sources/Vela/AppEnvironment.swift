@@ -170,7 +170,10 @@ final class AppEnvironment: ObservableObject {
             elements: snapshotter, shortcuts: shortcuts,
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
-            context: contextState)
+            context: contextState,
+            // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作与截屏前,
+            // 前台是 Vela 就先切到 Vela 以外最近在前台的应用
+            foreground: .live(target: frontmostTracker.effectiveFrontmost))
         // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
         // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
@@ -261,8 +264,7 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() },
-            returnFocus: { await AppEnvironment.returnFocusToForeignApp(tracker: frontmostTracker) }))
+            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() }))
         self.agents = agents
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, journal: journal,
@@ -344,24 +346,6 @@ final class AppEnvironment: ObservableObject {
     /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条)
     func startOverAgent() {
         Task { @MainActor [commands] in await commands.startOver() }
-    }
-
-    /// 让 Vela 离开前台、把前台交还最近一个非 Vela 应用;返回前台是否已不是 Vela(上限 500ms)。
-    private static func returnFocusToForeignApp(tracker: FrontmostTracker) async -> Bool {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != ownPID { return true }
-        if let target = tracker.effectiveFrontmost(), target.pid != ownPID,
-           let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated {
-            NSApp.yieldActivation(to: app)
-            app.activate()
-        } else {
-            NSApp.deactivate()  // 不知道交给谁:让系统决定下一个前台
-        }
-        let deadline = ContinuousClock.now + .milliseconds(500)
-        while NSWorkspace.shared.frontmostApplication?.processIdentifier == ownPID, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier != ownPID
     }
 
     // MARK: - 热键

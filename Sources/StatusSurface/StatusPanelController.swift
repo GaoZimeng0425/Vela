@@ -20,7 +20,8 @@ public final class StatusPanelController: StatusPresenting {
     /// 门控放行回调(任务卡放行中心注入;面板「放行/取消」按钮触发)
     public var onGateDecision: (@MainActor (Bool) -> Void)?
 
-    private let model = CaptionModel()
+    /// 浮窗内容模型(模块内可见:测试经它触发放行/取消按钮回调)
+    let model = CaptionModel()
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
     private var phase: SessionPhase = .idle
@@ -147,7 +148,13 @@ public final class StatusPanelController: StatusPresenting {
         case .idle:
             break  // 淡出期间保留最后文案,给用户看终稿/错误信息
         }
-        // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)
+        // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)。
+        // 首帧时面板还没建(panel 为 nil),由 ensurePanel 建好后按当前模型补设
+        syncMousePassThrough()
+    }
+
+    /// 穿透跟着放行按钮走:有按钮可点,无按钮穿透
+    private func syncMousePassThrough() {
         panel?.setIgnoresMouseEvents(!model.showGateButtons)
     }
 
@@ -182,7 +189,8 @@ public final class StatusPanelController: StatusPresenting {
         if let panel { return panel }
 
         let container = PanelContentContainerView()
-        container.bottomMargin = request.bottomMargin
+        // 卡外底部出血比四边对称口径多出的部分让窗口下移,卡片离屏幕底的距离不变
+        container.bottomMargin = request.bottomMargin - CaptionSurfaceView.bottomBleedGrowth
         self.container = container
         anchor(to: targetFrame())
 
@@ -196,6 +204,8 @@ public final class StatusPanelController: StatusPresenting {
 
         let panel = factory.makePanel(request: request, contentView: container)
         self.panel = panel
+        // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到
+        syncMousePassThrough()
         return panel
     }
 
