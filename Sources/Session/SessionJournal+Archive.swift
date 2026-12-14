@@ -101,6 +101,12 @@ extension SessionJournal {
         return ArchiveSources(taskRuns: runs, checkpoints: checkpoints, unreadable: unreadable)
     }
 
+    /// 一份干活 Agent 的会话记录(翻记录按任务号给原文用):还在盘上、读得出就交回,已清或不是干活 Agent 的为 nil
+    public func taskRun(journalID: String) -> ArchiveSources.TaskRun? {
+        guard let lines = try? Self.readLines(fileURL(for: journalID)) else { return nil }
+        return Self.taskRun(journalID, lines)
+    }
+
     /// 文件的第一行(开场行很短,只读开头一块,不把整份读进来;容错解码,同 `readLines`)
     static func firstLine(_ url: URL) -> JournalLine? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }

@@ -94,7 +94,7 @@ struct MainAgentNodeTests {
     @Test("主 Agent 的工具清单里没有任何执行类工具;能派的活来自路由表")
     func noExecutionTools() async {
         let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
-        #expect(rig.tools.specs.map(\.name) == ["dispatch_task", "stop_task", "search_history"])
+        #expect(rig.tools.specs.map(\.name) == ["dispatch_task", "stop_task", "search_history", "save_note"])
         #expect(rig.tools.specs[0].description.contains("desktop"))
         #expect(rig.tools.specs[0].description.contains("rewrite"))
     }

@@ -262,7 +262,9 @@ final class AppEnvironment: ObservableObject {
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
         }
-        let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard)
+        // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
+        let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard,
+                                                memory: MemoryAccess(store: memory, journal: journal))
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),

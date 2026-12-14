@@ -61,7 +61,12 @@ final class AgentAssembly {
         entries = InputEntries(hub: parts.hub, feed: parts.feed, returnFocus: parts.returnFocus)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
-        tools.ledgerSearch = { [weak main = parts.main] query in Self.search(main?.lastLog, for: query) }
+        // 翻记录查账:盘上整本账在后台读(主链上还在盘上的段),再并上内存里还没落盘的;按账序号去重
+        tools.ledgerSearch = { [weak main = parts.main, journal = parts.journal] query in
+            let whole = await Task.detached { journal?.readWholeLedger() }.value
+            return Self.search([whole, main?.lastLog], for: query)
+        }
+        tools.userInputs = { [weak main = parts.main] in main?.turnUserInputs ?? [] }
         if let archiver = parts.archiver {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
             parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
@@ -84,26 +89,30 @@ final class AgentAssembly {
     }
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)
-    static func mainTools(routes: RouteTable, board: TaskLedger) -> MainAgentTools {
+    static func mainTools(routes: RouteTable, board: TaskLedger, memory: MemoryAccess? = nil) -> MainAgentTools {
         let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
         }
-        return MainAgentTools(kinds: kinds, board: board, port: nil)
+        return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory)
     }
 
-    /// 在主 Agent 内存里那段账上按字面找(翻记录)
-    static func search(_ ledger: Conversation?, for query: String) -> [String] {
-        (ledger?.items ?? []).compactMap { item -> String? in
+    /// 在主 Agent 的账上按字面找(翻记录):原样投影里的条目(append 起源),每条「#序号 原文」;
+    /// 几份账按序号去重,取最近 10 条
+    static func search(_ ledgers: [Conversation?], for query: String) -> [String] {
+        var hits: [Int: String] = [:]
+        for entry in ledgers.compactMap({ $0 }).flatMap(\.entries) {
+            guard case .item(let item, .append) = entry.kind else { continue }
             let text: String
             switch item {
             case .user(let said): text = said
             case .assistant(let message): text = message.text
             case .toolResult(_, let name, let result): text = "\(name):\(result.detail)"
-            case .observation: return nil
+            case .observation: continue
             }
-            guard text.localizedCaseInsensitiveContains(query) else { return nil }
-            return String(text.prefix(200))
-        }.suffix(10)
+            guard text.localizedCaseInsensitiveContains(query) else { continue }
+            hits[entry.seq] = "#\(entry.seq) " + String(text.prefix(200))
+        }
+        return hits.keys.sorted().suffix(10).compactMap { hits[$0] }
     }
 
     /// 等看板启动流程走完再按顺序接上(在后台任务里跑,不挡启动)

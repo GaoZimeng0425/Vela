@@ -51,9 +51,22 @@ public struct MainAgentInput: Sendable, Equatable {
     }
 }
 
+/// 一轮里读进账的一条用户的话(语音或打字):账序号、输入 id、原话(不带指点、选区)
+public struct TurnUserInput: Sendable, Equatable {
+    public let ledgerSeq: Int
+    public let inputID: String
+    public let said: String
+
+    public init(ledgerSeq: Int, inputID: String, said: String) {
+        self.ledgerSeq = ledgerSeq
+        self.inputID = inputID
+        self.said = said
+    }
+}
+
 /// 主 Agent 的运行器(ADR-0024 4.3):全机一份长期会话。空闲时一条输入开一次运行;运行中来的输入进它的收件口——
 /// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕、不带执行类工具,
-/// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录)。手动停止(Esc / 点按热键)只停它自己、清空两格,不碰任务。
+/// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录 / 记下来)。手动停止(Esc / 点按热键)只停它自己、清空两格,不碰任务。
 /// 与 `WorkerAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
 ///
 /// 每次运行的收件口与它自己的记录端成对(`ActiveRun`):输入收下时在同一段同步代码里放进格、排旁注,
@@ -116,6 +129,8 @@ public final class MainAgentRunner {
 
     /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
     public private(set) var currentInputID: String?
+    /// 这一轮读进账的用户的话(语音或打字,按读进先后):记笔记时据此核对照抄、定出处(ADR-0024 4.9 第 2 条)
+    public private(set) var turnUserInputs: [TurnUserInput] = []
     /// 有运行在跑
     public var isRunning: Bool { active != nil }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
@@ -283,13 +298,18 @@ public final class MainAgentRunner {
         var ledger = await openingLedger(recorder: recorder)
         let runFirstSeq = ledger.append(.user(opening.text))
         await recorder.read(InboxMessage(id: opening.id, text: opening.text), seq: runFirstSeq)
-        beginTurn([opening], fromInbox: false)
+        beginTurn([opening], seqs: [opening.id: runFirstSeq], fromInbox: false)
         var turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
         while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
             ledger = turn.ledger
-            for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
-            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
+            var seqs: [String: Int] = [:]
+            for message in next {
+                let seq = ledger.append(.user(message.text))
+                seqs[message.id] = seq
+                await recorder.read(message, seq: seq)
+            }
+            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, seqs: seqs, fromInbox: true)
             turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
@@ -309,8 +329,9 @@ public final class MainAgentRunner {
         return (worst.outcome, worst.reason)
     }
 
-    /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入
-    private func beginTurn(_ inputs: [MainAgentInput], fromInbox: Bool) {
+    /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入。
+    /// `seqs`:各条输入入账的序号(按输入 id)
+    private func beginTurn(_ inputs: [MainAgentInput], seqs: [String: Int], fromInbox: Bool) {
         let onScreen = fromInbox ? inputs.filter { $0.slot == .steer } : []
         if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
         for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
@@ -319,6 +340,9 @@ public final class MainAgentRunner {
         turnAnswersPerson = inputs.contains { $0.source.isPerson }
         refreshAnsweringPerson()
         turnInputIDs = inputs.map(\.id)
+        turnUserInputs = inputs.compactMap { input in
+            seqs[input.id].flatMap { input.source.isPerson ? TurnUserInput(ledgerSeq: $0, inputID: input.id, said: input.display) : nil }
+        }
         currentInputID = inputs.last?.id
         streamedText = ""
     }
@@ -378,10 +402,13 @@ public final class MainAgentRunner {
 
     /// 循环事件 → 消息列表 / 状态浮窗(浮窗只在要念的那一轮显示:语音用户看浮窗,其余在窗口里)
     private func observe(_ event: LoopEvent) {
-        if case .inputRead(let message, _) = event {
+        if case .inputRead(let message, let seq) = event {
             currentInputID = message.id
             turnInputIDs.append(message.id)
             let read = queued.removeValue(forKey: message.id)
+            if let read, read.source.isPerson {
+                turnUserInputs.append(TurnUserInput(ledgerSeq: seq, inputID: message.id, said: read.display))
+            }
             if read?.speaks == true { turnSpeaks = true }
             waitingPersonInputIDs.remove(message.id)
             if read?.source.isPerson == true { turnAnswersPerson = true }
