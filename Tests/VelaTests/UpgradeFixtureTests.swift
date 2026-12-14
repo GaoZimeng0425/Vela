@@ -60,7 +60,7 @@ struct UpgradeFixtureTests {
         #expect(model.requests.count == 2)
         let first = try #require(model.requests.first)
         #expect(Set(first.tools.map(\.name)) == [TaskDispatchReceipt.toolName, MainAgentTools.stopToolName,
-                                                  MainAgentTools.searchToolName])
+                                                  MainAgentTools.searchToolName, MainAgentTools.saveToolName])
         for request in model.requests { Self.expectPaired(request.items) }
         // 旧记录确实进了视图(不是空账)
         #expect(first.items.contains { if case .toolResult(_, "click", _) = $0 { true } else { false } })

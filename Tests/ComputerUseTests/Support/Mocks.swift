@@ -217,6 +217,8 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
     private(set) var snapshotCount = 0
     private(set) var restored: [PasteboardSnapshot] = []
     private(set) var lastDeclaredTypes: [String] = []
+    /// 等还原次数到某个数的一方(`waitForRestores`)
+    private var restoreWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(initial: [PasteboardEntry] = [
         PasteboardEntry(type: "public.utf8-plain-text", data: Data("旧剪贴板内容".utf8)),
@@ -248,10 +250,26 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
     }
 
     func restore(_ snapshot: PasteboardSnapshot) {
-        lock.withLock {
+        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
             restored.append(snapshot)
             current = snapshot.entries
             changes += 1
+            let done = restoreWaiters.filter { $0.count <= restored.count }
+            restoreWaiters.removeAll { $0.count <= restored.count }
+            return done.map(\.continuation)
+        }
+        ready.forEach { $0.resume() }
+    }
+
+    /// 等到还原过 `count` 次(已到则立即返回);还原落地即放行,不按时长
+    func waitForRestores(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            let now = lock.withLock { () -> Bool in
+                if restored.count >= count { return true }
+                restoreWaiters.append((count, continuation))
+                return false
+            }
+            if now { continuation.resume() }
         }
     }
 
@@ -290,12 +308,28 @@ func makeInjector(
     return (injector, element, system, pasteboard, poster)
 }
 
-/// 轮询等待异步恢复落地(restoreDelayMs 后触发)。
-func waitUntilRestore(_ pasteboard: MockPasteboard, timeoutMs: Int = 3_000) async -> Bool {
-    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-    while Date() < deadline {
-        if pasteboard.restoreCount > 0 { return true }
-        try? await Task.sleep(for: .milliseconds(5))
+/// 手动的还原排期:注入器安排的「延迟后还原」先记着,测试调 `runAll()` 时才按安排顺序就地执行。
+/// 还原与跳过都在 runAll 返回前做完,不靠等时长
+final class ManualRestoreSchedule: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [@Sendable () -> Void] = []
+
+    var schedule: PasteboardLease.ReleaseScheduling {
+        { [self] _, work in lock.withLock { pending.append(work) } }
     }
-    return pasteboard.restoreCount > 0
+
+    var pendingCount: Int { lock.withLock { pending.count } }
+
+    func runAll() {
+        let works = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { pending.removeAll() }
+            return pending
+        }
+        works.forEach { $0() }
+    }
+}
+
+/// 等异步还原落地(restoreDelayMs 后触发):等 mock 的还原信号,不设期限(等不到由套件时限判失败)。
+func waitUntilRestore(_ pasteboard: MockPasteboard, count: Int = 1) async {
+    await pasteboard.waitForRestores(count)
 }

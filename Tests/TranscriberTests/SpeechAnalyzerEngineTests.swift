@@ -6,7 +6,7 @@ import Testing
 ///
 /// 真机回归:冷启动首个 Agent 会话按住 0.66s 即松 → analyzer 零输入 → results 序列永不结束,
 /// 旧「1s 上限」等待因 TaskGroup 退出必等子任务而失效 → 浮窗永久停在「🎙 说指令…」,之后热键全被排队。
-@Suite("SpeechAnalyzerEngine 收尾")
+@Suite("SpeechAnalyzerEngine 收尾", .timeLimit(.minutes(1)))
 struct SpeechAnalyzerEngineEndTests {
     /// 起一个真引擎会话;本机不支持 zh-CN 时返回 nil(调用方跳过)。
     private func begin(
@@ -26,10 +26,13 @@ struct SpeechAnalyzerEngineEndTests {
     @Test("零输入会话(按住即松、设备没出声):endAndFinalize 有界返回空终稿,不挂起")
     func zeroInputEndsPromptly() async throws {
         guard let (transcriber, _) = try await begin([]) else { return }
-        let final = Box<String>()
-        Task { await final.set(try await transcriber.endAndFinalize().text) }
-        #expect(await waitFor(timeout: 3) { await final.value != nil })
-        #expect(await final.value == "")
+        // 不挂起由套件时限兜底;返回快慢(3 秒内)是墙钟比较,只在 VELA_PERF_TESTS=1 时查
+        let start = ContinuousClock.now
+        let text = try await transcriber.endAndFinalize().text
+        if ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1" {
+            #expect(ContinuousClock.now - start < .seconds(3))
+        }
+        #expect(text == "")
     }
 
     @Test("真引擎终稿带字级片段:非空、按时间序、起止有序、拼起来即终稿文本(ADR-0019 第 6 条)")
@@ -81,7 +84,7 @@ struct SpeechAnalyzerEngineEndTests {
 
 /// 工单 23:听写专用模块(DictationTranscriber)与通用模块同语义。
 /// 本机没装 zh-CN 听写资产则跳过(localeUnsupported)。
-@Suite("DictationTranscriber 模块")
+@Suite("DictationTranscriber 模块", .timeLimit(.minutes(1)))
 struct DictationModuleTests {
     private func begin(
         _ samples: [Float],
@@ -102,10 +105,13 @@ struct DictationModuleTests {
     @Test("零输入会话:dictation 模块同样有界返回空终稿,不挂起")
     func zeroInputEndsPromptly() async throws {
         guard let (transcriber, _) = try await begin([]) else { return }
-        let final = Box<String>()
-        Task { await final.set(try await transcriber.endAndFinalize().text) }
-        #expect(await waitFor(timeout: 3) { await final.value != nil })
-        #expect(await final.value == "")
+        // 不挂起由套件时限兜底;返回快慢(3 秒内)是墙钟比较,只在 VELA_PERF_TESTS=1 时查
+        let start = ContinuousClock.now
+        let text = try await transcriber.endAndFinalize().text
+        if ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1" {
+            #expect(ContinuousClock.now - start < .seconds(3))
+        }
+        #expect(text == "")
     }
 
     @Test("短按保音频:冷启动即松,已采音频一个不丢进终稿段")

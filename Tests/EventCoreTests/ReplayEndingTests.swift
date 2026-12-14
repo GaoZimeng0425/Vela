@@ -4,13 +4,18 @@ import Testing
 @testable import EventCore
 
 /// connect(.replay) 的「重放那一遍结束」回报(onReplayEnded):走完、中途停下都回报一次。
-@Suite("ReplayEnding")
+@Suite("ReplayEnding", .timeLimit(.minutes(1)))
 struct ReplayEndingTests {
     /// 回报只收一次;等它到来
     final class EndingBox: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [ReplayEnding] = []
-        var handler: @Sendable (ReplayEnding) -> Void { { [self] ending in lock.withLock { items.append(ending) } } }
+        var handler: @Sendable (ReplayEnding) -> Void {
+            { [self] ending in
+                lock.withLock { items.append(ending) }
+                TestPulse.shared.fire()
+            }
+        }
         var all: [ReplayEnding] { lock.withLock { items } }
     }
 
@@ -27,7 +32,7 @@ struct ReplayEndingTests {
         let node = RecordingNode("n")
         let box = EndingBox()
         await hub.connect(node, start: .replay(from: 0), onReplayEnded: box.handler)
-        #expect(await eventually { box.all == [.finished] })
+        await until { box.all == [.finished] }
         #expect(node.handled.map(\.seq) == [1, 2])
     }
 
@@ -43,7 +48,7 @@ struct ReplayEndingTests {
         let failing = EventHub(store: store, routes: await hub.routes, onProblem: problems.handler)
         let box = EndingBox()
         await failing.connect(RecordingNode("n"), start: .replay(from: 0), onReplayEnded: box.handler)
-        #expect(await eventually { box.all == [.interrupted] })
+        await until { box.all == [.interrupted] }
         #expect(problems.errors.contains { $0.area == .storage })
     }
 
@@ -52,7 +57,7 @@ struct ReplayEndingTests {
         let hub = EventHub(unavailable: "坏了")
         let box = EndingBox()
         await hub.connect(RecordingNode("n"), start: .replay(from: 0), onReplayEnded: box.handler)
-        #expect(await eventually { box.all == [.interrupted] })  // 回调在后台任务里调
+        await until { box.all == [.interrupted] }  // 回调在后台任务里调
     }
 
     @Test("重放途中被断开:节点交完手上那条后回报 .interrupted,只一次")
@@ -64,14 +69,19 @@ struct ReplayEndingTests {
         let blocking = RecordingNode("n") { _, _ in await gate.waitIgnoringCancellation() }
         let box = EndingBox()
         await hub.connect(blocking, start: .replay(from: 0), onReplayEnded: box.handler)
-        #expect(await eventually { blocking.handled.count == 1 })
+        await until { blocking.handled.count == 1 }
         await hub.disconnect("n")
         #expect(box.all.isEmpty)  // handle 还没结束:这一遍没结束,不回报
         await gate.open()
-        #expect(await eventually { box.all == [.interrupted] })
-        try await Task.sleep(for: .milliseconds(100))
+        await until { box.all == [.interrupted] }
+        // 哨兵:同 id 重连的新循环要等旧循环整个退出才开始(见 EventHub 重连用例);新节点取完剩下两条时旧循环早已结束,
+        // 它若还会再回报,此刻已经回报了
+        let next = RecordingNode("n")
+        await hub.connect(next)
+        await until { next.handled.count == 2 }
         #expect(box.all == [.interrupted])
         #expect(blocking.handled.map(\.seq) == [1])
+        #expect(next.handled.map(\.seq) == [2, 3])
     }
 
     @Test("resume 不回报")
@@ -82,7 +92,7 @@ struct ReplayEndingTests {
         let node = RecordingNode("n")
         let box = EndingBox()
         await hub.connect(node, onReplayEnded: box.handler)
-        #expect(await eventually { node.handled.count == 1 })
+        await until { node.handled.count == 1 }
         #expect(box.all.isEmpty)
     }
 }

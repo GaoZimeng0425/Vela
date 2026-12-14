@@ -42,7 +42,7 @@ extension SessionJournal {
             unjournaledEntries: rebuilt.unjournaledEntries)
     }
 
-    /// 按需读整本账(复原早先的请求、翻记录):主链上还在盘上的段全读,不丢前缀。
+    /// 按需读整本账(复原早先的请求):主链上还在盘上的段全读,不丢前缀。翻记录查账不拼账,逐段扫(`searchLedgers`)
     public func readWholeLedger() -> Conversation? {
         loadMainLedger(neededOnly: false).map { Self.rebuild($0.segments).conversation }
     }
@@ -180,8 +180,9 @@ extension SessionJournal {
     /// 「有没有结果」按位置判:只看紧跟这条回复的那一串工具结果——调用 id 不保证全局唯一(视图下界之前的旧调用
     /// 不在去重的种子里,新调用可能与它同 id),按全局 id 判会把新的悬空调用当成已有结果:
     /// - 调用所在的回复后面只有工具结果(正常的中途退出):在账尾补「已取消」结果,紧跟着这一批结果;
-    /// - 后面已经夹了别的条目(记录分叉、坏行):补在账尾就不紧跟调用了,照样被拒收——不补,改追加一条替换,
-    ///   把这几个调用从模型视图里的那条回复上拿掉(原样投影不变),并打调试日志当账面警告;
+    /// - 后面已经夹了别的条目(记录分叉、坏行),或紧跟的结果里有不属于这条回复的(同样是分叉):补在账尾就不紧跟调用了
+    ///   (或接在孤立的结果后面),照样被拒收——不补,改追加一条替换,把这几个调用从模型视图里的那条回复上拿掉
+    ///   (原样投影不变),并打调试日志当账面警告;不属于它的结果由 `coverOrphanResults` 盖掉;
     /// - 回复已不在模型视图里(被检查点盖住):不用管。
     /// 交回追加的条目(下一次运行开头补记进会话记录)。
     static func closeDanglingCalls(_ conversation: inout Conversation) -> [LedgerEntry] {
@@ -202,7 +203,8 @@ extension SessionJournal {
             // 回复已被检查点盖住:模型看不到这些调用,补结果反倒在视图里留下孤立的结果
             guard !dangling.isEmpty, inView.contains(slot.seq) else { continue }
             let onlyResultsAfter = index + 1 + following.count == appended.count
-            if onlyResultsAfter {
+            let foreign = !answered.isSubset(of: message.calls.map(\.id))
+            if onlyResultsAfter, !foreign {
                 fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
             } else {
                 DebugLog.write("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
@@ -217,7 +219,72 @@ extension SessionJournal {
             }
         }
         for filler in fillers { conversation.append(filler) }
+        coverOrphanResults(&conversation)
         return conversation.entries.filter { $0.seq >= firstNew }
+    }
+
+    /// 与悬空调用对称:模型视图里前面找不到对应调用的工具结果(回复那行坏了、记录分叉),模型接口同样拒收。
+    /// 按位置判:一串工具结果属于它前面最近的那条回复(观察不打断这一串,用户输入打断);结果的调用 id 不在那条回复的
+    /// 调用里就是孤立的。孤立的结果各追加一条只盖它的替换(一句说明,原样投影不变),并打调试日志当账面警告。
+    /// 孤立结果夹在一串里时,这串里它之后的结果被说明隔开、也接不上回复了,一并盖掉;那条回复上没拿到结果的调用
+    /// 改追加替换拿掉(同悬空调用的第二种情况);没有可拿掉的调用(回复本来就没调用、或调用都拿到了结果)就不追加。
+    /// 前提:正常写账时一条回复的工具结果连着写完才轮到观察,观察不会夹在一串结果中间;所以这里把观察当透明的
+    /// (不打断、也不算孤立),`closeDanglingCalls` 则把夹了观察的当成「后面已有别的条目」走替换
+    static func coverOrphanResults(_ conversation: inout Conversation) {
+        var items: [Int: ConversationItem] = [:]
+        for entry in conversation.entries { if let item = entry.item { items[entry.seq] = item } }
+        var reply: (seq: Int, message: AssistantMessage)?
+        var answered = Set<String>()
+        var broken = false
+        var orphans: [Int] = []
+        var trimmed: [(seq: Int, message: AssistantMessage)] = []
+        func closeRun() {
+            if broken, let reply {
+                let kept = reply.message.calls.filter { answered.contains($0.id) }
+                if kept.count < reply.message.calls.count {
+                    trimmed.append((reply.seq, AssistantMessage(text: reply.message.text, calls: kept)))
+                }
+            }
+            reply = nil
+            answered = []
+            broken = false
+        }
+        for seq in conversation.modelViewSeqs {
+            switch items[seq] {
+            case .assistant(let message)?:
+                closeRun()
+                reply = (seq, message)
+            case .toolResult(let callID, _, _)?:
+                if !broken, let reply, reply.message.calls.contains(where: { $0.id == callID }) {
+                    answered.insert(callID)
+                } else {
+                    orphans.append(seq)
+                    if reply != nil { broken = true }
+                }
+            case .user?:
+                closeRun()
+            default:
+                break
+            }
+        }
+        closeRun()
+        guard !orphans.isEmpty else { return }
+        DebugLog.write("账面警告:工具结果 \(orphans.map { "#\($0)" }) 前面找不到对应的调用;改由替换把它们从模型视图里拿掉")
+        for (seq, message) in trimmed {
+            let text = message.text.isEmpty && message.calls.isEmpty ? "〔这里的工具调用因记录损坏而作废〕" : message.text
+            do {
+                try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: message.calls)), covering: [seq])
+            } catch {
+                DebugLog.write("账面警告:拿掉接不上结果的调用的替换入账被拒:\(error)")
+            }
+        }
+        for seq in orphans {
+            do {
+                try conversation.appendReplacement(.user("〔这里的一条工具结果找不到对应的调用(记录损坏),已作废〕"), covering: [seq])
+            } catch {
+                DebugLog.write("账面警告:孤立工具结果的替换入账被拒:\(error)")
+            }
+        }
     }
 
     /// 旧格式(没有账序号)的一场里没有结果的调用:补「已取消」结果(读的时候补,不另记)。

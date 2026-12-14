@@ -76,6 +76,9 @@ public struct AgentLoop: Sendable {
     /// 请求尾部的现画状态(状态块):每轮现画一份经 runtimeContext 沉到请求尾部,不进历史;nil = 无状态块。
     /// 屏幕类 agent 传 ContextState,主 Agent 传在途任务表(RuntimeContextProviding)
     private let context: (any RuntimeContextProviding)?
+    /// 记忆目录(ADR-0024 4.9 第 10 条):每步现画一份,接在状态块之后沉到请求尾部,不进历史;原文记进请求配置
+    /// (变了才重记一条),回复的请求戳经 requestSeq 指向它。nil = 不带(只有主 Agent 带)
+    private let memoryCatalog: (any RuntimeContextProviding)?
     /// 本次运行的收件口(ADR-0024 4.4);nil = 不收运行中的新输入
     private let inbox: AgentInbox?
     /// 步边界上的压缩检查口(ADR-0024 4.8 第 3 条);默认不压缩
@@ -90,7 +93,7 @@ public struct AgentLoop: Sendable {
         model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
         maxSteps: Int = 30, maxCallsPerTurn: Int = 1, context: (any RuntimeContextProviding)? = nil,
         inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(), modelName: String? = nil,
-        runFirstSeq: Int? = nil
+        runFirstSeq: Int? = nil, memoryCatalog: (any RuntimeContextProviding)? = nil
     ) {
         self.model = model
         self.tools = tools
@@ -103,6 +106,7 @@ public struct AgentLoop: Sendable {
         self.compactor = compactor
         self.modelName = modelName
         self.runFirstSeq = runFirstSeq
+        self.memoryCatalog = memoryCatalog
     }
 
     /// 一轮:步边界(收插队格 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
@@ -127,9 +131,10 @@ public struct AgentLoop: Sendable {
             await onEvent(.appended(log.entries[log.entries.count - 1]))
         }
         /// 发请求前取请求配置(ADR-0024 4.8 第 9 条):每个记录文件段的第一次请求、配置变了、最近一次压缩成功之后,
-        /// 各记一条——会话记录的每个文件段里都有它自己引用的那条,删旧段不断链。返回引用的序号与配置本身。
-        func currentRequest() async -> (seq: Int, config: RequestConfig) {
-            let config = RequestConfig(system: system, tools: tools.specs, model: modelName)
+        /// 各记一条——会话记录的每个文件段里都有它自己引用的那条,删旧段不断链。记忆目录是配置的一部分,目录变了也算配置变了。
+        /// 返回引用的序号与配置本身。
+        func currentRequest(catalog: String?) async -> (seq: Int, config: RequestConfig) {
+            let config = RequestConfig(system: system, tools: tools.specs, model: modelName, memoryCatalog: catalog)
             let segmentFloor = max(runFirstSeq ?? 0, (log.latestSuccessfulCompactionSeq ?? 0) + 1)
             if let latest = log.latestRequest, latest.config == config, latest.seq >= segmentFloor {
                 return (latest.seq, config)
@@ -193,8 +198,13 @@ public struct AgentLoop: Sendable {
             await readSteer()
             // 状态块每步现画一次(永远新鲜、永远一份),记账与发请求用同一份;经 runtimeContext 沉到请求尾部——
             // 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容绝不进 system
-            let ctx = await context?.render() ?? ""
-            let envelope = RequestEnvelope(system: system, tools: tools.specs, runtimeContext: ctx.isEmpty ? nil : ctx,
+            // 记忆目录同样每步现画一次;记账按拼好的整条尾部算
+            let ctxText = await context?.render() ?? ""
+            let ctx = ctxText.isEmpty ? nil : ctxText
+            let catalogText = await memoryCatalog?.render() ?? ""
+            let catalog = catalogText.isEmpty ? nil : catalogText
+            let envelope = RequestEnvelope(system: system, tools: tools.specs,
+                                           runtimeContext: RequestConfig.requestTail(runtimeContext: ctx, memoryCatalog: catalog),
                                            runFirstSeq: runFirstSeq, observes: sensors != nil)
             _ = await compact(.stepBoundary, envelope)
             try checkCancellation()
@@ -205,14 +215,13 @@ public struct AgentLoop: Sendable {
             var reply: AssistantMessage
             var stamp: RequestStamp?
             do {
-                /// 拼请求并记下请求戳:条目连同序号取自同一份模型投影,复原时逐字相同
+                /// 拼请求并记下请求戳:条目连同序号取自同一份模型投影,尾部经请求配置拼(状态块 + 记忆目录),复原时逐字相同
                 func request() async -> ModelRequest {
-                    let current = await currentRequest()
+                    let current = await currentRequest(catalog: catalog)
                     let projection = log.modelProjection()
-                    stamp = RequestStamp(requestSeq: current.seq, sentSeqs: projection.map(\.seq),
-                                         runtimeContext: envelope.runtimeContext)
+                    stamp = RequestStamp(requestSeq: current.seq, sentSeqs: projection.map(\.seq), runtimeContext: ctx)
                     return ModelRequest(system: current.config.system, items: projection.map(\.item),
-                                        tools: current.config.tools, runtimeContext: envelope.runtimeContext)
+                                        tools: current.config.tools, runtimeContext: current.config.requestTail(runtimeContext: ctx))
                 }
                 do {
                     reply = try await ask(await request(), onEvent)

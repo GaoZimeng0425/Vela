@@ -51,9 +51,22 @@ public struct MainAgentInput: Sendable, Equatable {
     }
 }
 
+/// 一轮里读进账的一条用户的话(语音或打字):账序号、输入 id、原话(不带指点、选区)
+public struct TurnUserInput: Sendable, Equatable {
+    public let ledgerSeq: Int
+    public let inputID: String
+    public let said: String
+
+    public init(ledgerSeq: Int, inputID: String, said: String) {
+        self.ledgerSeq = ledgerSeq
+        self.inputID = inputID
+        self.said = said
+    }
+}
+
 /// 主 Agent 的运行器(ADR-0024 4.3):全机一份长期会话。空闲时一条输入开一次运行;运行中来的输入进它的收件口——
 /// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕、不带执行类工具,
-/// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录)。手动停止(Esc / 点按热键)只停它自己、清空两格,不碰任务。
+/// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录 / 记下来)。手动停止(Esc / 点按热键)只停它自己、清空两格,不碰任务。
 /// 与 `WorkerAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
 ///
 /// 每次运行的收件口与它自己的记录端成对(`ActiveRun`):输入收下时在同一段同步代码里放进格、排旁注,
@@ -71,6 +84,8 @@ public final class MainAgentRunner {
     let feed: ChatFeed?
     /// 请求尾部现画的状态(在途任务;ADR-0024 4.3 第 6 条)
     private let context: (any RuntimeContextProviding)?
+    /// 请求尾部现画的记忆目录(ADR-0024 4.9 第 10 条),接在在途任务表之后;nil = 不带
+    private let memoryCatalog: (any RuntimeContextProviding)?
     private let compactor: any Compacting
     let maxSteps: Int
 
@@ -114,12 +129,17 @@ public final class MainAgentRunner {
 
     /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
     public private(set) var currentInputID: String?
+    /// 这一轮读进账的用户的话(语音或打字,按读进先后):记笔记时据此核对照抄、定出处(ADR-0024 4.9 第 2 条)
+    public private(set) var turnUserInputs: [TurnUserInput] = []
     /// 有运行在跑
     public var isRunning: Bool { active != nil }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
     public var onInputsSettled: (@MainActor ([String]) -> Void)?
+    /// 检查点入账、已交给会话记录之后(ADR-0024 4.8 第 6 条、4.9 第 2 条):组装根据此留一份进记忆。
+    /// 段 id 是检查点实际落进的那一段(压缩换段发生在留底那条,检查点落在新段)
+    public var onCheckpointRecorded: (@MainActor (CheckpointRecord) -> Void)?
     /// 在回应用户的话:当前这一轮读进账的输入里有语音或打字,或收下了还没轮到的用户的话(收下那一刻就算)。
     /// 任务结果、Webhook、定时开的转述轮不算——
     /// 组装根只在这时占用 Esc 当停止键(ADR-0024 4.4)
@@ -141,6 +161,7 @@ public final class MainAgentRunner {
         modelName: String? = nil,
         feed: ChatFeed? = nil,
         context: (any RuntimeContextProviding)? = nil,
+        memoryCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
         restoring: Task<RestoredLedger?, Never>? = nil
@@ -154,6 +175,7 @@ public final class MainAgentRunner {
         self.modelName = modelName
         self.feed = feed
         self.context = context
+        self.memoryCatalog = memoryCatalog
         self.compactor = compactor
         self.maxSteps = maxSteps
         if let restoring {
@@ -276,13 +298,18 @@ public final class MainAgentRunner {
         var ledger = await openingLedger(recorder: recorder)
         let runFirstSeq = ledger.append(.user(opening.text))
         await recorder.read(InboxMessage(id: opening.id, text: opening.text), seq: runFirstSeq)
-        beginTurn([opening], fromInbox: false)
+        beginTurn([opening], seqs: [opening.id: runFirstSeq], fromInbox: false)
         var turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
         while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
             ledger = turn.ledger
-            for message in next { await recorder.read(message, seq: ledger.append(.user(message.text))) }
-            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
+            var seqs: [String: Int] = [:]
+            for message in next {
+                let seq = ledger.append(.user(message.text))
+                seqs[message.id] = seq
+                await recorder.read(message, seq: seq)
+            }
+            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, seqs: seqs, fromInbox: true)
             turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
@@ -302,8 +329,9 @@ public final class MainAgentRunner {
         return (worst.outcome, worst.reason)
     }
 
-    /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入
-    private func beginTurn(_ inputs: [MainAgentInput], fromInbox: Bool) {
+    /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入。
+    /// `seqs`:各条输入入账的序号(按输入 id)
+    private func beginTurn(_ inputs: [MainAgentInput], seqs: [String: Int], fromInbox: Bool) {
         let onScreen = fromInbox ? inputs.filter { $0.slot == .steer } : []
         if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
         for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
@@ -312,6 +340,14 @@ public final class MainAgentRunner {
         turnAnswersPerson = inputs.contains { $0.source.isPerson }
         refreshAnsweringPerson()
         turnInputIDs = inputs.map(\.id)
+        turnUserInputs = inputs.compactMap { input in
+            guard let seq = seqs[input.id] else {
+                DebugLog.write("开轮的输入 \(input.id) 没有入账序号,不算进这一轮用户的话")
+                assertionFailure("开轮的输入 \(input.id) 没有入账序号")
+                return nil
+            }
+            return input.source.isPerson ? TurnUserInput(ledgerSeq: seq, inputID: input.id, said: input.display) : nil
+        }
         currentInputID = inputs.last?.id
         streamedText = ""
     }
@@ -325,12 +361,14 @@ public final class MainAgentRunner {
     private func runTurn(_ ledger: Conversation, inbox: AgentInbox, recorder: AgentRecorder, runFirstSeq: Int) async -> TurnResult {
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: MainAgentPrompt.text, maxSteps: maxSteps,
                              context: context, inbox: inbox, compactor: compactor, modelName: modelName,
-                             runFirstSeq: runFirstSeq)
+                             runFirstSeq: runFirstSeq, memoryCatalog: memoryCatalog)
         let turn: TurnResult
         do {
             let outcome = try await loop.run(ledger) { [weak self] event in
                 await self?.observe(event)
                 await recorder.observe(event)
+                // 记录端处理完这条才取段 id:检查点之前的留底已把记录换到新段
+                await self?.reportCheckpoint(event, recorder: recorder)
             }
             turn = finish(outcome.hitStepLimit ? .stepLimit : .done, nil, outcome.conversation, recorder)
             await conclude(outcome)
@@ -369,10 +407,13 @@ public final class MainAgentRunner {
 
     /// 循环事件 → 消息列表 / 状态浮窗(浮窗只在要念的那一轮显示:语音用户看浮窗,其余在窗口里)
     private func observe(_ event: LoopEvent) {
-        if case .inputRead(let message, _) = event {
+        if case .inputRead(let message, let seq) = event {
             currentInputID = message.id
             turnInputIDs.append(message.id)
             let read = queued.removeValue(forKey: message.id)
+            if let read, read.source.isPerson {
+                turnUserInputs.append(TurnUserInput(ledgerSeq: seq, inputID: message.id, said: read.display))
+            }
             if read?.speaks == true { turnSpeaks = true }
             waitingPersonInputIDs.remove(message.id)
             if read?.source.isPerson == true { turnAnswersPerson = true }
@@ -429,13 +470,15 @@ public final class MainAgentRunner {
         status.show(.thinking(detail: text.count > 80 ? "…\(tail)" : String(tail)))
     }
 
-    /// 收件口里有、却不在 `queued` 里的(不该发生):认得标签按标签;认不出的按资料(不当成用户的话)
+    /// 收件口里有、却不在 `queued` 里的(不该发生):认得标签按标签;认不出的按资料(不当成用户的话)。
+    /// 人的话要能从正文里取出原话(「用户说:「…」」)才算用户的话,取不出的同样按资料——记笔记只认原话
     static func fallbackInput(_ message: InboxMessage) -> MainAgentInput {
-        guard let label = EventInputLabel.parse(message.text) else {
-            return MainAgentInput(id: message.id, text: message.text, display: "资料(来源不明)", source: .webhook, speaks: false)
+        let unknown = MainAgentInput(id: message.id, text: message.text, display: "资料(来源不明)", source: .webhook, speaks: false)
+        guard let label = EventInputLabel.parse(message.text) else { return unknown }
+        guard label.source.isPerson else {
+            return MainAgentInput(id: message.id, text: message.text, display: label.title, source: label.source, speaks: false)
         }
-        return MainAgentInput(id: message.id, text: message.text,
-                              display: label.source.isPerson ? (ChatFeed.said(in: label.body) ?? label.body) : label.title,
-                              source: label.source, speaks: false)
+        guard let said = ChatFeed.said(in: label.body) else { return unknown }
+        return MainAgentInput(id: message.id, text: message.text, display: said, source: label.source, speaks: false)
     }
 }

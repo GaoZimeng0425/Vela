@@ -74,6 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runAgentDemoIfRequested()
     }
 
+    /// 退出前等记忆的后台写(检查点存档、任务档案)做完,最多 2 秒(ADR-0024 4.9 第 9 条:没写完的由清理前对账补)
+    @MainActor
+    func applicationWillTerminate(_ notification: Notification) {
+        guard !CommandLine.arguments.contains("--selftest") else { return }
+        AppEnvironment.shared.agents.waitForMemoryWrites(timeout: .seconds(2))
+    }
+
     /// --selftest 的子命令词表(optionValue 据此不把另一个子命令误当目录值)。
     static let selftestKeywords: Set<String> = ["llm", "asr-baseline", "asr-smoke"]
 

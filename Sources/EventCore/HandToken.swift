@@ -18,24 +18,29 @@ public actor HandToken {
 
     private struct Waiter {
         let id: String
+        /// 这一次排队的凭据:取消按它出队,迟到的取消不会误伤同 id 的下一次排队
+        let ticket: UUID
         let priority: Priority
         let continuation: CheckedContinuation<Void, Error>
     }
 
     private var holderID: String?
     private var waiters: [Waiter] = []
+    /// 等排队状况的观测方(`waitForQueue`,测试用)
+    private var queueObservers: [(condition: @Sendable ([String]) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
 
     public init() {}
 
     /// 拿号;持有期间其他人排队。等待可取消(取消=出队并抛错,不占位)。
     /// 持有者负责 release(含取消路径——接线方须以 defer/取消处理器保证,否则令牌泄漏)。
     public func acquire(id: String, priority: Priority = .background) async throws {
+        let ticket = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                self.enqueue(Waiter(id: id, priority: priority, continuation: continuation))
+                self.enqueueUnlessCancelled(Waiter(id: id, ticket: ticket, priority: priority, continuation: continuation))
             }
         } onCancel: {
-            Task { await self.cancelWaiter(id: id) }
+            Task { await self.cancelWaiter(ticket: ticket) }
         }
     }
 
@@ -49,7 +54,29 @@ public actor HandToken {
     /// 当前持有者(无 = nil;测试/观测用)。
     public var currentHolder: String? { holderID }
 
+    /// 排队中的 id,按将拿到号的先后(测试/观测用,不对外)。
+    var queuedIDs: [String] { waiters.map(\.id) }
+
+    /// 排队中各次排队的凭据,顺序同 `queuedIDs`(测试用,不对外)
+    var queuedTickets: [UUID] { waiters.map(\.ticket) }
+
+    /// 等到排队状况满足条件(已满足立即返回):入队、轮到(出队拿号)、取消出队后都重查。测试用,不对外
+    func waitForQueue(_ condition: @escaping @Sendable ([String]) -> Bool) async {
+        if condition(queuedIDs) { return }
+        await withCheckedContinuation { queueObservers.append((condition, $0)) }
+    }
+
     // MARK: - 私有
+
+    /// 进来时已取消:取消处理器已经跑过(它的 cancelWaiter 在这段之后才轮到,找不到人),不排队也不拿号。
+    /// 这段与入队在同一隔离域里一口气做完;之后才到的取消由 cancelWaiter 出队
+    private func enqueueUnlessCancelled(_ waiter: Waiter) {
+        guard !Task.isCancelled else {
+            waiter.continuation.resume(throwing: HandTokenError.cancelled)
+            return
+        }
+        enqueue(waiter)
+    }
 
     private func enqueue(_ waiter: Waiter) {
         if holderID == nil, waiters.isEmpty {
@@ -64,6 +91,7 @@ public actor HandToken {
         } else {
             waiters.append(waiter)
         }
+        queueChanged()
     }
 
     private func grantNext() {
@@ -71,12 +99,28 @@ public actor HandToken {
         let next = waiters.removeFirst()
         holderID = next.id
         next.continuation.resume()
+        queueChanged()
     }
 
-    private func cancelWaiter(id: String) {
-        if let index = waiters.firstIndex(where: { $0.id == id }) {
+    /// 按这一次排队的凭据出队;已拿到号或已出队的(迟到的取消)什么都不做。测试可直接调来模拟迟到
+    func cancelWaiter(ticket: UUID) {
+        if let index = waiters.firstIndex(where: { $0.ticket == ticket }) {
             let waiter = waiters.remove(at: index)
             waiter.continuation.resume(throwing: HandTokenError.cancelled)
+            queueChanged()
         }
+    }
+
+    /// 队列变了:放行条件已满足的观测方
+    private func queueChanged() {
+        guard !queueObservers.isEmpty else { return }
+        let ids = queuedIDs
+        var ready: [CheckedContinuation<Void, Never>] = []
+        var kept: [(condition: @Sendable ([String]) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
+        for observer in queueObservers {
+            if observer.condition(ids) { ready.append(observer.continuation) } else { kept.append(observer) }
+        }
+        queueObservers = kept
+        ready.forEach { $0.resume() }
     }
 }

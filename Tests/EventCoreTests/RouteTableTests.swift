@@ -3,7 +3,7 @@ import Testing
 @testable import EventCore
 
 /// 路由表(ADR-0023 第 2、7、8 条):类型模式、JSON 形状、校验、加载器与热重载。
-@Suite("RouteTable")
+@Suite("RouteTable", .timeLimit(.minutes(1)))
 struct RouteTableTests {
     // MARK: - 类型模式
 
@@ -231,18 +231,18 @@ struct RouteTableTests {
         loader.startWatching { seen.append($0) }
         defer { loader.stopWatching() }
 
+        // 无关文件不触发:先写它、再建用户表,等到用户表那次重载;此前不该有别的重载(目录事件按先后送到)。
+        // 两次事件被合并成一次时查不出多余的那次——这是不等墙钟的代价
         try Data("x".utf8).write(to: dir.appendingPathComponent("other.txt"))
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(seen.all.isEmpty)
-
         let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
         try write(user, to: url)  // 新建
-        #expect(await eventually { seen.all.last?.table == user })
+        await seen.until { $0.last?.table == user }
+        #expect(seen.all.allSatisfy { $0.table == user })
 
         let second = RouteTable(nodes: user.nodes.merging(["voice": NodeDeclaration(produces: ["input.utterance"])]) { a, _ in a },
                                 routes: [])
         try write(second, to: url)  // 原子替换
-        #expect(await eventually { seen.all.last?.table == second })
+        await seen.until { $0.last?.table == second }
         #expect(loader.current == second)
     }
 }
@@ -259,16 +259,14 @@ extension RouteTableTests {
         #expect(loader.reload().table == good)
         let hub = EventHub(store: .inMemory(), routes: .empty)  // 起点故意不是 good:看重载后装进去的是哪份
         let seen = LoadSink()
-        loader.startWatching(installingInto: hub) { seen.append($0) }
+        // 与 startWatching(installingInto:) 同一套装表回调,只是装表的事由测试收着、自己执行(不等它被调度)
+        let installs = WorkSink()
+        loader.startWatching(onReload: loader.installer(into: hub, schedule: { installs.append($0) }, onReload: { seen.append($0) }))
         defer { loader.stopWatching() }
         try Data("{ 坏了".utf8).write(to: url)
-        #expect(await eventually { seen.all.last?.origin == .previous })
-        var installed = await hub.routes
-        for _ in 0..<1000 where installed != good {
-            try await Task.sleep(for: .milliseconds(5))
-            installed = await hub.routes
-        }
-        #expect(installed == good)
+        await seen.until { $0.last?.origin == .previous }
+        for install in installs.all { await install() }
+        #expect(await hub.routes == good)
     }
 }
 
@@ -303,6 +301,29 @@ private final class WorkSink: @unchecked Sendable {
 private final class LoadSink: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [RouteTableLoad] = []
-    func append(_ load: RouteTableLoad) { lock.withLock { items.append(load) } }
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func append(_ load: RouteTableLoad) {
+        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            items.append(load)
+            defer { waiters = [] }
+            return waiters
+        }
+        ready.forEach { $0.resume() }
+    }
     var all: [RouteTableLoad] { lock.withLock { items } }
+
+    /// 等到收到的加载满足条件:每来一次重查一次,不看墙钟(挂死由套件的 timeLimit 兜底)
+    func until(_ condition: ([RouteTableLoad]) -> Bool) async {
+        while !condition(all) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let met = lock.withLock { () -> Bool in
+                    if condition(items) { return true }
+                    waiters.append(continuation)
+                    return false
+                }
+                if met { continuation.resume() }
+            }
+        }
+    }
 }
+

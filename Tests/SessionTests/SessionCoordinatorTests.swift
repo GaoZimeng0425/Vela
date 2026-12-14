@@ -5,57 +5,77 @@ import Testing
 /// SessionCoordinator:同一时刻只有一个会话;新按下 = 取消旧会话并等它收尾;
 /// 松键只路由给当前同种会话;免提切换两次 = 开/收。
 @MainActor
-@Suite("SessionCoordinator")
+@Suite("SessionCoordinator", .timeLimit(.minutes(1)))
 struct SessionCoordinatorTests {
     /// 记录生命周期的假模式:等松键;取消时记 cancelled;松键后可模拟一段收尾工作。
+    /// 收尾工作不按时长模拟:可打断的一直做到被取消,不可打断的等测试打开闸门——结果不随调度快慢变
     @MainActor
     final class FakeMode: SessionMode {
         let name: String
         let log: Log
-        let workAfterRelease: Duration
+        /// 松键后一直做到被打断(可取消)
+        let worksUntilInterrupted: Bool
         /// 模拟「开麦失败立即返回」(不等松键)
         let failsToStart: Bool
-        /// 模拟不可打断的收尾(在途 GUI 动作做完才返回)
-        let uncancellableWork: Duration
-        init(_ name: String, log: Log, workAfterRelease: Duration = .zero,
-             failsToStart: Bool = false, uncancellableWork: Duration = .zero) {
+        /// 模拟不可打断的收尾(在途 GUI 动作做完才返回):等这个闸门打开
+        let uncancellableWork: TestGate?
+        init(_ name: String, log: Log, worksUntilInterrupted: Bool = false,
+             failsToStart: Bool = false, uncancellableWork: TestGate? = nil) {
             self.name = name
             self.log = log
-            self.workAfterRelease = workAfterRelease
+            self.worksUntilInterrupted = worksUntilInterrupted
             self.failsToStart = failsToStart
             self.uncancellableWork = uncancellableWork
         }
         func run(until release: ReleaseSignal) async {
-            log.add("\(name):start")
+            log.add("\(name):start", release: release)
             guard !failsToStart else { log.add("\(name):failed"); return }
             await release.wait()
             guard !Task.isCancelled else { log.add("\(name):cancelled"); return }
             log.add("\(name):released")
-            try? await Task.sleep(for: workAfterRelease)
-            await Task { try? await Task.sleep(for: self.uncancellableWork) }.value
+            if worksUntilInterrupted {
+                let (never, continuation) = AsyncStream<Void>.makeStream()
+                for await _ in never {}  // 取消时结束
+                withExtendedLifetime(continuation) {}
+            }
+            if let gate = uncancellableWork { await Task { await gate.wait() }.value }
             log.add(Task.isCancelled ? "\(name):interrupted" : "\(name):done")
         }
     }
 
+    /// 生命周期记录;每记一条叫醒在等的(`until`)
     @MainActor
     final class Log {
         private(set) var entries: [String] = []
-        func add(_ entry: String) { entries.append(entry) }
+        /// 各模式最近一次开始时拿到的松键信号(查松键有没有送到)
+        private(set) var releases: [String: ReleaseSignal] = [:]
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        /// 每记一条另外通知(接进别的信号)
+        var onAdd: (() -> Void)?
+
+        func add(_ entry: String, release: ReleaseSignal? = nil) {
+            if let release, let name = entry.split(separator: ":").first { releases[String(name)] = release }
+            entries.append(entry)
+            onAdd?()
+            let ready = waiters
+            waiters = []
+            ready.forEach { $0.resume() }
+        }
+
+        /// 等到记录满足条件:每记一条重查一次,不看墙钟(挂死由套件的 timeLimit 兜底)
+        func until(_ condition: () -> Bool) async {
+            while !condition() {
+                await withCheckedContinuation { waiters.append($0) }
+            }
+        }
     }
 
-    private func makeCoordinator(log: Log, agentWork: Duration = .zero, agentUncancellable: Duration = .zero,
+    private func makeCoordinator(log: Log, agentWorksUntilInterrupted: Bool = false, agentUncancellable: TestGate? = nil,
                                  agentFailsToStart: Bool = false) -> SessionCoordinator {
         SessionCoordinator(
             dictation: FakeMode("dictation", log: log),
-            agent: FakeMode("agent", log: log, workAfterRelease: agentWork,
+            agent: FakeMode("agent", log: log, worksUntilInterrupted: agentWorksUntilInterrupted,
                             failsToStart: agentFailsToStart, uncancellableWork: agentUncancellable))
-    }
-
-    /// 让出主线程直到条件成立(最多 1s)。
-    private func settle(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
     }
 
     @Test("按下 → 松开:模式收到松键并收尾")
@@ -81,12 +101,12 @@ struct SessionCoordinatorTests {
     @Test("抢占:Agent 执行中按下听写 → Agent 被打断,听写在它收尾之后才开始")
     func preemption() async {
         let log = Log()
-        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        let c = makeCoordinator(log: log, agentWorksUntilInterrupted: true)
         c.press(.agent)
         c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
+        await log.until { log.entries.contains("agent:released") }
         c.press(.dictation)
-        await settle { log.entries.contains("dictation:start") }
+        await log.until { log.entries.contains("dictation:start") }
         #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted", "dictation:start"])
         c.release(.dictation)
         await c.waitForIdle()
@@ -97,9 +117,9 @@ struct SessionCoordinatorTests {
         let log = Log()
         let c = makeCoordinator(log: log)
         c.press(.dictation)
-        await settle { log.entries.contains("dictation:start") }
+        await log.until { log.entries.contains("dictation:start") }
         c.press(.agent)
-        await settle { log.entries.contains("agent:start") }
+        await log.until { log.entries.contains("agent:start") }
         #expect(log.entries == ["dictation:start", "dictation:cancelled", "agent:start"])
         c.release(.agent)
         await c.waitForIdle()
@@ -110,10 +130,9 @@ struct SessionCoordinatorTests {
         let log = Log()
         let c = makeCoordinator(log: log)
         c.press(.agent)
-        await settle { log.entries.contains("agent:start") }
-        c.release(.dictation)  // 不相干的松键
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(!log.entries.contains("agent:released"))
+        await log.until { log.entries.contains("agent:start") }
+        c.release(.dictation)  // 不相干的松键:松键是同步转给当前会话的,没转就是没送到
+        #expect(log.releases["agent"]?.isFired == false)
         c.release(.agent)
         await c.waitForIdle()
         #expect(log.entries.contains("agent:done"))
@@ -123,7 +142,7 @@ struct SessionCoordinatorTests {
     func rapidPresses() async {
         let log = Log()
         var missed = 0
-        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        let c = makeCoordinator(log: log, agentWorksUntilInterrupted: true)
         c.onMissedUtterance = { missed += 1 }
         c.press(.agent)
         c.press(.dictation)
@@ -138,16 +157,36 @@ struct SessionCoordinatorTests {
     func missedUtterance() async {
         let log = Log()
         var missed = 0
-        let c = makeCoordinator(log: log, agentUncancellable: .milliseconds(300))
+        let gate = TestGate()
+        let c = makeCoordinator(log: log, agentUncancellable: gate)
         c.onMissedUtterance = { missed += 1 }
         c.press(.agent)
         c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
+        await gate.waitUntilWaiting()  // 旧会话停在不可打断的收尾上
         c.press(.dictation)
         c.release(.dictation)
+        await gate.open()
         await c.waitForIdle()
         #expect(!log.entries.contains("dictation:start"))
         #expect(missed == 1)
+    }
+
+    @Test("听写热键的松开不结束语音按钮那一场:松键信号当场没被触发")
+    func hotkeyReleaseSkipsChatVoice() async {
+        let log = Log()
+        let c = makeCoordinator(log: log)
+        var release: ReleaseSignal?
+        c.runChatVoice({ signal in
+            release = signal
+            log.add("voice:start")
+            await signal.wait()
+        }, onEnded: {})
+        await log.until { log.entries.contains("voice:start") }
+        c.release(.dictation)
+        #expect(release?.isFired == false)
+        c.finishChatVoice()
+        #expect(release?.isFired == true)
+        await c.waitForIdle()
     }
 
     @Test("免提会话提前结束(开麦失败)后,下一次切换能重新开始")
@@ -166,10 +205,9 @@ struct SessionCoordinatorTests {
         let log = Log()
         let c = makeCoordinator(log: log)
         c.toggleHandsFree()
-        await settle { log.entries.contains("agent:start") }
-        c.release(.agent)  // 不该收掉免提会话
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(!log.entries.contains("agent:released"))
+        await log.until { log.entries.contains("agent:start") }
+        c.release(.agent)  // 不该收掉免提会话(松键同步转给当前会话)
+        #expect(log.releases["agent"]?.isFired == false)
         c.toggleHandsFree()
         await c.waitForIdle()
         #expect(log.entries == ["agent:start", "agent:released", "agent:done"])
@@ -178,10 +216,10 @@ struct SessionCoordinatorTests {
     @Test("interrupt:打断当前会话")
     func explicitCancel() async {
         let log = Log()
-        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        let c = makeCoordinator(log: log, agentWorksUntilInterrupted: true)
         c.press(.agent)
         c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
+        await log.until { log.entries.contains("agent:released") }
         c.interrupt()
         await c.waitForIdle()
         #expect(log.entries.last == "agent:interrupted")
@@ -192,14 +230,14 @@ struct SessionCoordinatorTests {
     @Test("点按 = interrupt:有会话在跑 → 打断,不开新会话;空闲 → 什么都不发生")
     func tapInterrupts() async {
         let log = Log()
-        let c = makeCoordinator(log: log, agentWork: .seconds(10))
+        let c = makeCoordinator(log: log, agentWorksUntilInterrupted: true)
         c.interrupt()                       // 空闲点按:无事
         await c.waitForIdle()
         #expect(log.entries.isEmpty)
 
         c.press(.agent)
         c.release(.agent)
-        await settle { log.entries.contains("agent:released") }
+        await log.until { log.entries.contains("agent:released") }
         c.interrupt()
         await c.waitForIdle()
         #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted"])
@@ -217,9 +255,9 @@ extension SessionCoordinatorTests {
         var changes: [Bool] = []
         coordinator.onActivityChanged = { changes.append($0) }
         coordinator.press(.agent)
-        await settle { log.entries.contains("agent:start") }
+        await log.until { log.entries.contains("agent:start") }
         coordinator.press(.dictation)  // 抢占:旧的收尾、新的接上
-        await settle { log.entries.contains("dictation:start") }
+        await log.until { log.entries.contains("dictation:start") }
         coordinator.release(.dictation)
         await coordinator.waitForIdle()
         #expect(changes == [true, false])
@@ -230,14 +268,14 @@ extension SessionCoordinatorTests {
         let log = Log()
         let coordinator = makeCoordinator(log: log)
         coordinator.press(.agent)
-        await settle { log.entries.contains("agent:start") }
+        await log.until { log.entries.contains("agent:start") }
         let count = coordinator.sessionCount
         #expect(coordinator.isStuck(since: count))  // 打断前:同一场还在
         coordinator.interrupt()
         await coordinator.waitForIdle()
         #expect(!coordinator.isStuck(since: count))  // 已收尾
         coordinator.press(.agent)  // 马上重说
-        await settle { log.entries.filter { $0 == "agent:start" }.count == 2 }
+        await log.until { log.entries.filter { $0 == "agent:start" }.count == 2 }
         #expect(!coordinator.isStuck(since: count))  // 新会话,不算卡住
         coordinator.release(.agent)
         await coordinator.waitForIdle()

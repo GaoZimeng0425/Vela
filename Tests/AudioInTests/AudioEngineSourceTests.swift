@@ -5,7 +5,7 @@ import Testing
 
 /// I3 验收:拼接完整性、重入 100 次、空按不抛错、幂等 start、
 /// 权限结构化错误、中断通知转发。真引擎层(SystemAudioEngine)为薄层不单测。
-@Suite struct AudioEngineSourceTests {
+@Suite(.timeLimit(.minutes(1))) struct AudioEngineSourceTests {
 
     // MARK: - 拼接纯逻辑(注入假 PCM 块)
 
@@ -250,13 +250,14 @@ import Testing
 
     @Test func unrelatedNotificationsDoNotEmitInterruption() async throws {
         let center = NotificationCenter()
-        let (source, _) = makeSource(format: TestFormats.mono16k, notificationCenter: center)
-        let iterator = IteratorBox(source.interruptions.makeAsyncIterator())
+        var source: AudioEngineSource? = makeSource(format: TestFormats.mono16k, notificationCenter: center).0
+        var iterator = try #require(source).interruptions.makeAsyncIterator()
 
         center.post(name: Notification.Name("Vela.bogus.for.test"), object: nil)
-
-        let event = await withTimeout(nanoseconds: 150_000_000) { await iterator.next() }
-        #expect(event == nil) // 名字过滤:无关通知不得产生事件
+        // 哨兵:放掉音源即结束流(deinit finish)。观察者在发帖线程同步 yield,无关通知若产生过事件,
+        // 此刻已在缓冲里、会先于结束被取到;取到的第一个就是结束,说明没产生
+        source = nil
+        #expect(await iterator.next() == nil) // 名字过滤:无关通知不得产生事件
     }
 
     // MARK: - 默认实现契约
@@ -268,30 +269,4 @@ import Testing
     }
 
     @Test func moduleLinks() {}
-}
-
-// MARK: - 超时与迭代器装箱助手
-
-/// AsyncStream.Iterator 是 mutating,进 @Sendable 闭包须装箱
-final class IteratorBox<T: Sendable>: @unchecked Sendable {
-    private var iterator: AsyncStream<T>.Iterator
-    init(_ iterator: AsyncStream<T>.Iterator) { self.iterator = iterator }
-    func next() async -> T? { await iterator.next() }
-}
-
-/// 竞速超时:到期返回 nil(用于断言「无事件」而不挂死测试)
-func withTimeout<T: Sendable>(
-    nanoseconds: UInt64,
-    _ operation: @escaping @Sendable () async -> T
-) async -> T? {
-    await withTaskGroup(of: T?.self) { group in
-        group.addTask { await operation() }
-        group.addTask {
-            try? await Task.sleep(nanoseconds: nanoseconds)
-            return nil
-        }
-        let result = await group.next() ?? nil
-        group.cancelAll()
-        return result
-    }
 }

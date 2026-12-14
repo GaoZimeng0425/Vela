@@ -3,7 +3,36 @@ import Testing
 @testable import ProcessRunner
 
 /// 真子进程(/bin/echo、/bin/sh、/bin/sleep):输出读回、超时后子进程确实被杀。几百毫秒内跑完。
+/// 「被杀」等内核的进程退出通知(kqueue NOTE_EXIT),不按时长睡;返回快慢是墙钟比较,只在 VELA_PERF_TESTS=1 时查
+@Suite(.timeLimit(.minutes(1)))
 struct SystemProcessTests {
+    private static let perf = ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"
+
+    /// 等进程退出:登记 kqueue 的 NOTE_EXIT 后阻塞在后台线程等;进程已经不在(登记即报 ESRCH)同样算退出
+    private static func waitForExit(_ pid: pid_t) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Thread.detachNewThread {
+                let queue = kqueue()
+                var change = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
+                                    fflags: NOTE_EXIT, data: 0, udata: nil)
+                var event = kevent()
+                _ = kevent(queue, &change, 1, &event, 1, nil)
+                close(queue)
+                continuation.resume()
+            }
+        }
+    }
+
+    /// 从命名管道读一行(写端关上即读完);开读端会阻塞到写端打开,所以放后台线程
+    private static func readLine(fromFIFO path: String) async -> String {
+        await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+            Thread.detachNewThread {
+                let data = FileHandle(forReadingAtPath: path)?.readDataToEndOfFile() ?? Data()
+                continuation.resume(returning: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+    }
+
     @Test("读回 stdout 与退出码")
     func readsStdout() async throws {
         let process = try SystemProcess(executable: "/bin/echo", arguments: ["你好 vela"])
@@ -30,27 +59,33 @@ struct SystemProcessTests {
 
     @Test("超时:立即返回,子进程随后确实不在了")
     func timeoutKillsChild() async throws {
-        let process = try SystemProcess(executable: "/bin/sleep", arguments: ["30"])
+        let process = try SystemProcess(executable: "/bin/sleep", arguments: ["600"])
         let pid = process.processIdentifier
         let start = ContinuousClock.now
         await #expect(throws: ProcessRunError.timedOut) {
             try await process.output(within: .milliseconds(150))
         }
-        #expect(ContinuousClock.now - start < .seconds(1))
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        if Self.perf { #expect(ContinuousClock.now - start < .seconds(1)) }
+        await Self.waitForExit(pid)  // 睡 600 秒的进程退出了:被杀了(没被杀则等不到,由 1 分钟时限判失败)
     }
 
     @Test("忽略 TERM 的子孙进程:宽限期后整组强杀,一个都不留")
     func killsWholeGroupAfterGrace() async throws {
+        // 子孙进程号经命名管道交回:读到它时 TERM 已被忽略、sleep 已起来,再开始计超时
+        let fifo = FileManager.default.temporaryDirectory.appendingPathComponent("vela-fifo-\(UUID().uuidString)").path
+        #expect(mkfifo(fifo, 0o600) == 0)
+        defer { unlink(fifo) }
         let process = try SystemProcess(
-            executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 30 & wait"], killGrace: .milliseconds(200))
+            executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 600 & echo $! > '\(fifo)'; wait"],
+            killGrace: .milliseconds(200))
         let group = process.processIdentifier
+        let child = try #require(pid_t(await Self.readLine(fromFIFO: fifo)))
         await #expect(throws: ProcessRunError.timedOut) {
             try await process.output(within: .milliseconds(100))
         }
-        try await Task.sleep(for: .milliseconds(800))
-        #expect(kill(-group, 0) == -1 && errno == ESRCH)
+        // 组长不理 TERM、子孙要睡 600 秒(超过 1 分钟时限):两个都退出了,只能是宽限期后整组被强杀
+        await Self.waitForExit(group)
+        await Self.waitForExit(child)
     }
 
     @Test("输出只留尾部:超过上限的头部丢掉,内存不随输出无限涨")

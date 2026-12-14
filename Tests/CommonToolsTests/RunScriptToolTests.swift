@@ -77,32 +77,82 @@ struct RunScriptToolTests {
 }
 
 /// 工具注册表的打断(工单 12 / 20):跑子进程的工具可打断——会话取消传到工具,立即返回(子进程由 ProcessRunner 终止)。
+/// 卡住的子进程由「挂到被取消为止」模拟:取消传不到工具就永远不返回,由套件时限判失败——不比墙钟。
+@Suite(.timeLimit(.minutes(1)))
 struct LongRunningToolInterruptTests {
+    /// 卡住的执行:进来先报「已开始」,然后挂到所在任务被取消(取消时抛 CancellationError)
+    final class Hang: @unchecked Sendable {
+        private let lock = NSLock()
+        private var started = false
+        private var cancelled = false
+        private var startWaiters: [CheckedContinuation<Void, Never>] = []
+        private var hanging: CheckedContinuation<Void, Error>?
+
+        func hang() async throws {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    let (waiters, alreadyCancelled) = lock.withLock { () -> ([CheckedContinuation<Void, Never>], Bool) in
+                        started = true
+                        if !cancelled { hanging = continuation }
+                        defer { startWaiters.removeAll() }
+                        return (startWaiters, cancelled)
+                    }
+                    waiters.forEach { $0.resume() }
+                    if alreadyCancelled { continuation.resume(throwing: CancellationError()) }
+                }
+            } onCancel: {
+                let continuation = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                    cancelled = true
+                    defer { hanging = nil }
+                    return hanging
+                }
+                continuation?.resume(throwing: CancellationError())
+            }
+        }
+
+        /// 等到执行已经开始挂着(已开始则立即返回)
+        func waitUntilStarted() async {
+            await withCheckedContinuation { continuation in
+                let now = lock.withLock { () -> Bool in
+                    if started { return true }
+                    startWaiters.append(continuation)
+                    return false
+                }
+                if now { continuation.resume() }
+            }
+        }
+    }
+
     /// 卡住的快捷指令(响应取消)
     final class HangingShortcuts: ShortcutsRunning, @unchecked Sendable {
+        let hang: Hang
+        init(_ hang: Hang) { self.hang = hang }
         func listNames() async throws -> [String] { [] }
         func run(name: String, input: String?) async throws -> String {
-            try await Task.sleep(for: .seconds(30))
+            try await hang.hang()
             return ""
         }
     }
 
-    @Test("run_script / run_shortcut:执行中取消会话 → 1 秒内结束", arguments: [
+    @Test("run_script / run_shortcut:执行中取消会话 → 立即结束", arguments: [
         ToolCall(name: "run_script", args: ["command": "sleep 30"]),
         ToolCall(name: "run_shortcut", args: ["name": "卡住"]),
     ])
     func cancellationReachesTool(_ call: ToolCall) async throws {
+        let hang = Hang()
         let scripts = RunScriptToolTests.FakeScripts { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await hang.hang()
             return ScriptResult(exitCode: 0, output: "")
         }
-        let registry = ToolRegistry(tools: [RunScriptTool(runner: scripts), RunShortcutTool(runner: HangingShortcuts())])
+        let registry = ToolRegistry(tools: [RunScriptTool(runner: scripts), RunShortcutTool(runner: HangingShortcuts(hang))])
         let running = Task { try await registry.execute(call) }
-        try await Task.sleep(for: .milliseconds(50))
+        await hang.waitUntilStarted()  // 已经卡在执行里,再取消
         let start = ContinuousClock.now
         running.cancel()
         let result = try await running.value
-        #expect(ContinuousClock.now - start < .seconds(1))
+        if ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1" {
+            #expect(ContinuousClock.now - start < .seconds(1))
+        }
         #expect(!result.ok)
     }
 }

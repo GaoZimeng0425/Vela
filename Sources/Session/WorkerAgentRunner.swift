@@ -215,8 +215,15 @@ public final class WorkerAgentRunner {
         "〔任务 \(task.taskID) · \(task.kind)〕\n\(task.instruction)"
     }
 
+    /// 首条任务说明 → 主 Agent 写的任务说明原文(`render` 的逆:去掉「〔任务 … · …〕」那一行);不是这个写法的原样返回
+    nonisolated static func instruction(fromOpening text: String) -> String {
+        guard text.hasPrefix("〔任务 "), let newline = text.firstIndex(of: "\n"),
+              text[..<newline].hasSuffix("〕") else { return text }
+        return String(text[text.index(after: newline)...])
+    }
+
     /// 一步的一句话结果:detail 的第一行,截到 80 字
-    static func oneLine(_ result: ToolResult) -> String {
+    nonisolated static func oneLine(_ result: ToolResult) -> String {
         let first = result.detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let line = first.count > 80 ? String(first.prefix(80)) + "…" : first
         return result.ok ? line : "失败:\(line)"

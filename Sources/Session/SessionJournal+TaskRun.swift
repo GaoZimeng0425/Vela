@@ -22,20 +22,18 @@ extension SessionJournal {
         return nil
     }
 
-    /// 会话记录 id 的写法(`makeID`):UTC「yyyyMMdd-HHmmss」+「-」+ 6 位小写十六进制。读文件前先核对,外来的 id 拼不出别的路径
+    /// 会话记录 id 的写法(`makeID`):UTC「yyyyMMdd-HHmmss」+「-」+ 6 位小写十六进制。读文件前先核对,外来的 id 拼不出别的路径。
+    /// 按 UTF-8 字节核对:按字符比会让「数字 + 组合附加符」这类字符落进 "0"..."9" 的区间
     public static func isWellFormedID(_ id: String) -> Bool {
-        let parts = id.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0].count == 8, parts[1].count == 6, parts[2].count == 6 else { return false }
-        return parts[0].allSatisfy(\.isASCIIDigit) && parts[1].allSatisfy(\.isASCIIDigit)
-            && parts[2].allSatisfy { $0.isASCIIDigit || ("a"..."f").contains($0) }
+        let bytes = Array(id.utf8)
+        guard bytes.count == 22, bytes[8] == UInt8(ascii: "-"), bytes[15] == UInt8(ascii: "-") else { return false }
+        let digit = { (byte: UInt8) in (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) }
+        let lowerHex = { (byte: UInt8) in digit(byte) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte) }
+        return bytes[0..<8].allSatisfy(digit) && bytes[9..<15].allSatisfy(digit) && bytes[16..<22].allSatisfy(lowerHex)
     }
 }
 
 /// 会话记录 id 不是 `SessionJournal.makeID` 的写法
 public struct MalformedJournalID: Error, Equatable {
     public let id: String
-}
-
-private extension Character {
-    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }
