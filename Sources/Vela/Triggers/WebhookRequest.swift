@@ -1,0 +1,184 @@
+import EventCore
+import Foundation
+
+/// Webhook 的一个回包(状态码 + 一句给调用方看的说明)。HTTP/1.1,每次回完就关连接。
+struct WebhookResponse: Error, Sendable, Equatable {
+    let status: Int
+    let message: String
+
+    static let accepted = WebhookResponse(status: 202, message: "已收下")
+    static let duplicate = WebhookResponse(status: 200, message: "这次投递之前已收下")
+    static let unavailable = WebhookResponse(status: 503, message: "事件日志没收下,稍后重发")
+    static let busy = WebhookResponse(status: 503, message: "同时连接太多,稍后重发")
+    static let continueBody = WebhookResponse(status: 100, message: "")
+
+    var reason: String {
+        switch status {
+        case 100: "Continue"
+        case 200: "OK"
+        case 202: "Accepted"
+        case 400: "Bad Request"
+        case 401: "Unauthorized"
+        case 404: "Not Found"
+        case 405: "Method Not Allowed"
+        case 408: "Request Timeout"
+        case 411: "Length Required"
+        case 413: "Content Too Large"
+        case 431: "Request Header Fields Too Large"
+        default: "Service Unavailable"
+        }
+    }
+
+    /// 写回连接的字节
+    var bytes: Data {
+        if status == 100 { return Data("HTTP/1.1 100 Continue\r\n\r\n".utf8) }
+        let body = Data((message + "\n").utf8)
+        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        return Data(head.utf8) + body
+    }
+}
+
+/// 请求头:请求行与头字段(名字小写;同名出现几次都留着,要唯一的字段由读取方判)
+struct WebhookHead: Sendable, Equatable {
+    let method: String
+    let target: String
+    let fields: [String: [String]]
+
+    /// 至多出现一次的字段:没有 = nil,重复 = 失败
+    func single(_ name: String) -> Result<String?, WebhookResponse> {
+        guard let values = fields[name] else { return .success(nil) }
+        guard values.count == 1 else { return .failure(WebhookResponse(status: 400, message: "请求头 \(name) 出现了不止一次")) }
+        return .success(values[0])
+    }
+}
+
+/// Webhook 请求的检查(纯函数,不碰网络;WebhookSource 按顺序调):
+/// 1. 读到空行为止的请求头不超过 16 KiB,能解析(431 / 400);
+/// 2. `prepare`:方法是 POST(405)、路径是 `/webhook/<名>` 且这个名字配了(404)、不收 chunked(400)、
+///    Content-Length 有且唯一且不超过 1 MiB(411 / 400 / 413)、投递号有(400)、签名头有且唯一(401 / 400);
+/// 3. 读满正文后 `event`:用这一项的密钥验 HMAC-SHA256(401),过了才产生事件。
+/// 不合格的请求不产生事件、不写日志库;提示里不回显密钥与签名。
+enum WebhookRequest {
+    static let maxHeaderBytes = 16 * 1024
+    static let maxBodyBytes = 1024 * 1024
+    /// 投递号的长度上限
+    static let maxDeliveryIDLength = 128
+
+    /// 头里认的投递号与签名字段(先看 Vela 自己的,再看 GitHub 的)
+    static let deliveryFields = ["x-vela-delivery", "x-github-delivery"]
+    static let signatureFields = ["x-vela-signature", "x-hub-signature-256"]
+
+    /// 过了正文之前那些检查的请求:该读多少正文、对着哪一项验签
+    struct Prepared: Sendable, Equatable {
+        let trigger: WebhookTrigger
+        let bodyLength: Int
+        let deliveryID: String
+        let signature: String
+        /// 对方在等「100 Continue」才发正文(curl 正文大于 1 KiB 时会这样)
+        let expectsContinue: Bool
+    }
+
+    /// 空行(\r\n\r\n)之后第一个字节的位置;还没读到空行返回 nil
+    static func headerEnd(in buffer: Data) -> Int? {
+        buffer.firstRange(of: Data("\r\n\r\n".utf8)).map(\.upperBound)
+    }
+
+    /// 解析请求行与头字段(不含空行之后的内容)
+    static func parseHead(_ data: Data) -> Result<WebhookHead, WebhookResponse> {
+        let bad = WebhookResponse(status: 400, message: "请求头读不懂")
+        guard let text = String(data: data, encoding: .utf8) else { return .failure(bad) }
+        var lines = text.components(separatedBy: "\r\n")
+        while lines.last == "" { lines.removeLast() }
+        guard let requestLine = lines.first else { return .failure(bad) }
+        let parts = requestLine.split(separator: " ", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[2] == "HTTP/1.1" || parts[2] == "HTTP/1.0" else { return .failure(bad) }
+        var fields: [String: [String]] = [:]
+        for line in lines.dropFirst() {
+            // 折行(以空白开头)与没有冒号的行都不收
+            guard let colon = line.firstIndex(of: ":"), let first = line.first, first != " ", first != "\t" else {
+                return .failure(bad)
+            }
+            let name = line[..<colon].lowercased()
+            guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) }) else {
+                return .failure(bad)
+            }
+            fields[name, default: []].append(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
+        }
+        return .success(WebhookHead(method: String(parts[0]), target: String(parts[1]), fields: fields))
+    }
+
+    /// 读正文之前的检查
+    static func prepare(_ head: WebhookHead, webhooks: [String: WebhookTrigger]) -> Result<Prepared, WebhookResponse> {
+        guard head.method == "POST" else { return .failure(WebhookResponse(status: 405, message: "只收 POST")) }
+        let prefix = "/webhook/"
+        guard head.target.hasPrefix(prefix), let trigger = webhooks[String(head.target.dropFirst(prefix.count))] else {
+            return .failure(WebhookResponse(status: 404, message: "没有这个 webhook"))
+        }
+        if head.fields["transfer-encoding"] != nil {
+            return .failure(WebhookResponse(status: 400, message: "不收 Transfer-Encoding,请带 Content-Length"))
+        }
+        let length: Int
+        switch head.single("content-length") {
+        case .failure(let response): return .failure(response)
+        case .success(nil): return .failure(WebhookResponse(status: 411, message: "要带 Content-Length"))
+        case .success(let text?):
+            guard !text.isEmpty, text.count <= 10, text.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Int(text) else {
+                return .failure(WebhookResponse(status: 400, message: "Content-Length 写法不对"))
+            }
+            guard value <= maxBodyBytes else {
+                return .failure(WebhookResponse(status: 413, message: "正文超过 \(maxBodyBytes / 1024) KiB"))
+            }
+            length = value
+        }
+        let deliveryID: String
+        switch firstOf(deliveryFields, in: head) {
+        case .failure(let response): return .failure(response)
+        case .success(nil): return .failure(WebhookResponse(status: 400, message: "要带投递号 X-Vela-Delivery(或 X-GitHub-Delivery)"))
+        case .success(let value?):
+            guard (1...maxDeliveryIDLength).contains(value.count),
+                  value.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }) else {
+                return .failure(WebhookResponse(status: 400, message: "投递号要是 1–\(maxDeliveryIDLength) 个可见 ASCII 字符"))
+            }
+            deliveryID = value
+        }
+        let signature: String
+        switch firstOf(signatureFields, in: head) {
+        case .failure(let response): return .failure(response)
+        case .success(nil): return .failure(WebhookResponse(status: 401, message: "要带签名 X-Vela-Signature(或 X-Hub-Signature-256)"))
+        case .success(let value?): signature = value
+        }
+        let expects = head.fields["expect"]?.contains { $0.lowercased() == "100-continue" } ?? false
+        return .success(Prepared(trigger: trigger, bodyLength: length, deliveryID: deliveryID, signature: signature,
+                                 expectsContinue: expects))
+    }
+
+    /// 读满正文后:验签,过了产生事件。正文是 JSON 就原样放进 payload,不是就当字符串;不放密钥与签名
+    static func event(_ prepared: Prepared, body: Data, now: Date) -> Result<SourceEvent, WebhookResponse> {
+        guard WebhookSignature.isValid(prepared.signature, body: body, secret: prepared.trigger.secret) else {
+            return .failure(WebhookResponse(status: 401, message: "签名不对"))
+        }
+        let trigger = prepared.trigger
+        let payload = (try? JSONDecoder().decode(JSON.self, from: body)) ?? .string(String(decoding: body, as: UTF8.self))
+        return .success(SourceEvent(
+            id: prepared.deliveryID, type: trigger.eventType, summary: trigger.title ?? trigger.name,
+            body: .object([
+                "name": .string(trigger.name),
+                "instruction": .string(trigger.instruction),
+                "payload": payload,
+            ]),
+            occurredAt: now.timeIntervalSince1970))
+    }
+
+    /// 几个同义字段里取第一个出现的;同一个字段出现多次算错
+    private static func firstOf(_ names: [String], in head: WebhookHead) -> Result<String?, WebhookResponse> {
+        for name in names {
+            switch head.single(name) {
+            case .failure(let response): return .failure(response)
+            case .success(let value?): return .success(value)
+            case .success(nil): continue
+            }
+        }
+        return .success(nil)
+    }
+}
