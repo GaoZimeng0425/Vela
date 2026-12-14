@@ -80,4 +80,24 @@ struct TriggerRouteReloaderTests {
         #expect(load.triggers?.origin == .file && load.routes?.origin == .builtin)
         #expect(reloader.unroutedProblems.isEmpty)
     }
+
+    @Test("监视器的动静按指纹判断:两份文件都没变(同目录别的文件写了)不重读;改了权限算变了;路由表变了顺带重读入口配置")
+    func reloadIfChanged() throws {
+        let (dir, reloader) = try setUp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeTriggers(brief, in: dir)
+        reloader.reloadRoutes()
+        try Data("x".utf8).write(to: dir.appendingPathComponent("events.sqlite-wal"))
+        #expect(reloader.reloadIfChanged() == nil)
+        let url = dir.appendingPathComponent("triggers.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        let loosened = try #require(reloader.reloadIfChanged())
+        #expect(loosened.routes == nil && loosened.triggers?.origin == .previous)
+        #expect(reloader.reloadIfChanged() == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        #expect(reloader.reloadIfChanged()?.triggers?.origin == .file)
+        try writeRoutes(BuiltinRoutes.table, in: dir)
+        let both = try #require(reloader.reloadIfChanged())
+        #expect(both.routes?.origin == .user && both.triggers?.origin == .file)
+    }
 }

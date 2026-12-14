@@ -50,6 +50,8 @@ final class AppEnvironment: ObservableObject {
     let eventHub: EventHub
     /// 路由表加载器:内建默认表 + ~/.vela/routes.json(存在就整份替换),监视热重载
     let routeLoader: RouteTableLoader
+    /// Webhook、定时两个入口与两份配置的热重载
+    let triggers: TriggerSources
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -216,17 +218,19 @@ final class AppEnvironment: ObservableObject {
         let routeLoader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: VelaHome.url("routes.json"),
                                            rules: BuiltinRoutes.taskRules.all)
         self.routeLoader = routeLoader
-        let initialRoutes = routeLoader.reload()
-        notice.reportLoad(initialRoutes, tableName: routeLoader.userTableName)
+        // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
+        // hub 要拿表构造,这一次在主线程上同步读,之后的变动都经监视器在后台队列上重读
+        let triggerReloader = TriggerRouteReloader.make(routes: routeLoader, triggersURL: VelaHome.url("triggers.json"))
+        let startupLoad = triggerReloader.reloadRoutes()
+        let initialTable = routeLoader.current
         do {
             let eventStore = try EventStore(url: VelaHome.url("events.sqlite"))
-            self.eventHub = EventHub(store: eventStore, routes: initialRoutes.table, onProblem: reportEventProblem)
+            self.eventHub = EventHub(store: eventStore, routes: initialTable, onProblem: reportEventProblem)
         } catch {
             // 不拿内存库兜底:没落盘就不投递。hub 照常构造,但所有事件拒收并报错
             reportEventProblem(.error("事件日志打不开,事件不会被处理:\(error)", area: .storage))
-            self.eventHub = EventHub(unavailable: "\(error)", routes: initialRoutes.table, onProblem: reportEventProblem)
+            self.eventHub = EventHub(unavailable: "\(error)", routes: initialTable, onProblem: reportEventProblem)
         }
-        let hubForRoutes = eventHub
         // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
         self.taskBoard = taskBoard
         self.taskBoardStartup = Task.detached { [eventHub] in
@@ -266,7 +270,7 @@ final class AppEnvironment: ObservableObject {
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
         }
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
-        let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard,
+        let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard,
                                                 memory: MemoryAccess(store: memory, journal: journal))
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
@@ -293,7 +297,22 @@ final class AppEnvironment: ObservableObject {
         self.capture = capture
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: capture)
         self.coordinator = coordinator
-        Task { @MainActor [agents, taskBoardStartup] in await agents.start(after: taskBoardStartup) }
+        // 两个入口(Webhook、定时)按入口配置开起来、随它热重载;入口源等两类 Agent 接好之后才开(TriggerSources)
+        let routeTableName = routeLoader.userTableName
+        let triggers = TriggerSources(
+            reloader: triggerReloader, hub: eventHub,
+            notices: .init(routeLoad: { load in
+                notice.reportLoad(load, tableName: routeTableName)
+                DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
+            }, problem: { notice.announce($0) }, message: { [chatFeed] text in chatFeed.addNotice(text) }),
+            stateURL: VelaHome.url("schedule-state.json"))
+        self.triggers = triggers
+        triggers.report(startupLoad)
+        Task { @MainActor [agents, taskBoardStartup] in
+            await triggers.startWatching()
+            await agents.start(after: taskBoardStartup)
+            triggers.start()
+        }
         let commands = AgentCommands(
             coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
             setEscape: { SessionEscape.setActive($0) })
@@ -305,11 +324,6 @@ final class AppEnvironment: ObservableObject {
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onRunningChanged = { [weak agents] running in
             if !running { agents?.settlePointing() }
-        }
-        let routeTableName = routeLoader.userTableName
-        routeLoader.startWatching(installingInto: hubForRoutes) { load in
-            notice.reportLoad(load, tableName: routeTableName)
-            DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
         }
         if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
             let hub = eventHub

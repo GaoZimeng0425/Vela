@@ -321,7 +321,7 @@ private final class NameLog: @unchecked Sendable {
 }
 
 /// 一次性结果:先到的那个恢复等待,只恢复一次(取消也走这里,不会挂住)
-private final class Once<Value: Sendable>: @unchecked Sendable {
+final class Once<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value, Never>?
     private var result: Value?
@@ -357,7 +357,7 @@ private final class Once<Value: Sendable>: @unchecked Sendable {
 }
 
 /// 原始 TCP 客户端:发字节、按块收,用来造 URLSession 造不出的请求
-private final class RawClient: @unchecked Sendable {
+final class RawClient: @unchecked Sendable {
     private let connection: NWConnection
     private var received = Data()
     private var closed = false

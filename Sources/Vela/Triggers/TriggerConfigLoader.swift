@@ -33,14 +33,17 @@ final class TriggerConfigLoader: @unchecked Sendable {
     static let maxBytes = 256 * 1024
 
     let url: URL
+    /// reload 只在这条队列上调(给了就断言;组装根给的是与路由表共用的重载队列,测试直接构造不给)
+    let queue: DispatchQueue?
     private let userID: uid_t
     private let lock = NSLock()
     private var lastValid = TriggerConfig.empty
 
     /// userID:文件属主必须是它(测试可注入别的 uid 模拟「不是自己的文件」)
-    init(url: URL, userID: uid_t = getuid()) {
+    init(url: URL, userID: uid_t = getuid(), queue: DispatchQueue? = nil) {
         self.url = url
         self.userID = userID
+        self.queue = queue
     }
 
     /// 现在生效的配置
@@ -54,6 +57,7 @@ final class TriggerConfigLoader: @unchecked Sendable {
     /// (回调里可以读本加载器的 `current`)。几次 reload 并发时以最后提交的为准——调用方照文档在串行队列上调。
     @discardableResult
     func reload(admitting: (TriggerConfig) -> [String]) -> TriggerConfigLoad {
+        if let queue { dispatchPrecondition(condition: .onQueue(queue)) }
         let parsed: Result<TriggerConfig, TriggerConfigErrors>?
         switch read() {
         case .missing: parsed = nil

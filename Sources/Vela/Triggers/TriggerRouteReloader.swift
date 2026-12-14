@@ -6,6 +6,8 @@ import Foundation
 /// - 读路由表:按当前入口清单校验;新表被采用后再读一次入口配置——此前因「接不住」没采用的那份,也许现在接得住了。
 /// - 「接不住」的提示只留最近一次的:之后采用了、或文件因别的原因没采用,都清掉。
 /// 换规则时入口清单用 `triggers.current` 现取,不拿回调里带来的那份。装进 hub 由调用方按返回后的 `routes.current` 做。
+/// 队列用入口配置加载器的那条(它的 reload 断言在这条队列上);监视器的动静经 `reloadIfChanged` 按两个文件的指纹判断真变了才重读。
+/// 各方法内部 queue.sync:不在主线程上调——唯一的例外是启动时的首次 `reloadRoutes`(见 TriggerSources)。
 final class TriggerRouteReloader: @unchecked Sendable {
     /// 一次重载的结果:哪边重读了就带哪边(路由表换了规则时带的是换规则那次的结果)
     struct Outcome: Sendable, Equatable {
@@ -15,13 +17,23 @@ final class TriggerRouteReloader: @unchecked Sendable {
 
     let routes: RouteTableLoader
     let triggers: TriggerConfigLoader
-    private let queue = DispatchQueue(label: "vela.triggers.reload")
+    private let queue: DispatchQueue
     /// 只在 queue 上读写
     private var unrouted: [String] = []
+    /// 两个文件上次读时的指纹(只在 queue 上读写;nil = 还没读过)
+    private var seen: (routes: ConfigFileFingerprint, triggers: ConfigFileFingerprint)?
 
+    /// 入口配置加载器没给队列(测试直接构造)时自建一条
     init(routes: RouteTableLoader, triggers: TriggerConfigLoader) {
         self.routes = routes
         self.triggers = triggers
+        self.queue = triggers.queue ?? DispatchQueue(label: "vela.triggers.reload")
+    }
+
+    /// 组装根用:入口配置加载器与重载共用一条新队列
+    static func make(routes: RouteTableLoader, triggersURL: URL) -> TriggerRouteReloader {
+        TriggerRouteReloader(routes: routes, triggers: TriggerConfigLoader(url: triggersURL,
+                                                                           queue: DispatchQueue(label: "vela.triggers.reload")))
     }
 
     /// 最近一次新入口配置因路由表接不住而没采用的提示;没有就是空
@@ -31,17 +43,45 @@ final class TriggerRouteReloader: @unchecked Sendable {
     @discardableResult
     func reloadRoutes() -> Outcome {
         queue.sync {
-            let routeLoad = routes.reload()
-            guard routeLoad.origin != .previous else { return Outcome(routes: routeLoad, triggers: nil) }
-            let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
-            return Outcome(routes: ruleLoad ?? routeLoad, triggers: triggerLoad)
+            markSeen()
+            return reloadRoutesOnQueue()
         }
+    }
+
+    /// 监视器有动静:哪个文件的指纹真变了才重读(路由表变了走 reloadRoutes 的路,它会顺带重读入口配置);
+    /// 都没变(同目录写日志库等)返回 nil
+    func reloadIfChanged() -> Outcome? {
+        queue.sync {
+            let before = seen
+            let now = markSeen()
+            if before?.routes != now.routes { return reloadRoutesOnQueue() }
+            guard before?.triggers != now.triggers else { return nil }
+            let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
+            return Outcome(routes: ruleLoad, triggers: triggerLoad)
+        }
+    }
+
+    /// 在 queue 上调用:先记指纹再读,读的途中又改了,下一次动静照样看得出变了
+    @discardableResult
+    private func markSeen() -> (routes: ConfigFileFingerprint, triggers: ConfigFileFingerprint) {
+        let now = (routes: ConfigFileFingerprint(routes.userTableURL), triggers: ConfigFileFingerprint(triggers.url))
+        seen = now
+        return now
+    }
+
+    /// 在 queue 上调用
+    private func reloadRoutesOnQueue() -> Outcome {
+        let routeLoad = routes.reload()
+        guard routeLoad.origin != .previous else { return Outcome(routes: routeLoad, triggers: nil) }
+        let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
+        return Outcome(routes: ruleLoad ?? routeLoad, triggers: triggerLoad)
     }
 
     /// triggers.json 变了
     @discardableResult
     func reloadTriggers() -> Outcome {
         queue.sync {
+            markSeen()
             let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
             return Outcome(routes: ruleLoad, triggers: triggerLoad)
         }

@@ -19,6 +19,7 @@ final class AgentAssembly {
     private let hub: EventHub
     private let board: TaskLedger
     private let journal: SessionJournal?
+    private let feed: ChatFeed
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
     let pins: PointingPins
     private var settling: Task<Void, Never>?
@@ -54,6 +55,7 @@ final class AgentAssembly {
         workers = parts.workers
         approvals = parts.approvals
         journal = parts.journal
+        feed = parts.feed
         archiver = parts.archiver
         bridge = TaskFeedBridge(feed: parts.feed)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
@@ -136,6 +138,10 @@ final class AgentAssembly {
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary, eventsUnderRoot: { root in
             (try? await hub.store?.events(rootSeq: root).events) ?? []
         })
+        // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
+        pool.onDiscardedEntry = { [feed] event in
+            feed.addDiscardedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook)
+        }
         self.pool = pool
         for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }
         // 主 Agent 先装好账(知道上次收下了却没转述的事件),再按它与「待取」的投递定从哪条起重放
