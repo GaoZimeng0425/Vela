@@ -11,8 +11,8 @@ import ScreenContext
 /// 会落进对话窗口自己。所以这些动作执行前先把目标应用切到前台、等它真到前台(有上限)再动手;
 /// 切不过去就让这一步失败并说明原因,不打进对话窗口。
 ///
-/// 目标 = 元素属主(带 ref 的动作);否则这件任务记下的应用(`TaskTarget`:最近一次观察或 open_app),
-/// 它与 Vela 以外最近在前台的应用(FrontmostTracker 记的)对不上就拒绝;没记过才用最近在前台的应用。
+/// 目标 = 元素属主(带 ref 的动作);否则这件任务记下的应用(`TaskTarget`:open_app 打开的,或对话窗口不在前时
+/// 观察到的前台应用);没记过(或不看屏幕的任务)才用 Vela 以外最近在前台的应用(FrontmostTracker 记的)。
 /// 前台本来就不是 Vela(语音路径、open_app 之后)时什么都不做,不重复激活。
 public struct ForegroundGuard: Sendable {
     /// 切前台等对方到前台的上限(激活等待统一用它)
@@ -59,12 +59,8 @@ public struct ForegroundGuard: Sendable {
         if let owner {
             pid = owner  // 元素属主:出自这件任务自己的观察
         } else if let task = TaskTarget.current?.app {
-            // 这件任务看过 / 打开过的应用与最近在前台的对不上(用户中途换了应用):不猜,让它重新指定
-            guard let recent, recent.pid == task.pid else {
-                return ToolResult(effect: .rejected,
-                                  detail: "这件任务刚才操作的是「\(task.name ?? "未知应用")」,现在最近在前台的是「\(recent?.localizedName ?? "未知应用")」,"
-                                      + "不确定要操作哪个,这一步没有执行——可以用 open_app 打开要操作的应用,重新指定")
-            }
+            // 这件任务的目标:对话窗口在前时观察也只看它(ScreenSensor),动作切到它,两者对同一个应用。
+            // 用户中途点到别的应用不改目标;改目标只靠 open_app
             pid = task.pid
         } else if let recent {
             pid = recent.pid  // 还没观察过,或不看屏幕的任务(rewrite 等)
@@ -78,7 +74,8 @@ public struct ForegroundGuard: Sendable {
                               detail: "你还在对话窗口里打字,没有切走,这一步没有执行——停手后再试")
         }
         guard await activate(pid) else {
-            let name = recent?.pid == pid ? recent?.localizedName : nil
+            let name = TaskTarget.current?.app.flatMap { $0.pid == pid ? $0.name : nil }
+                ?? (recent?.pid == pid ? recent?.localizedName : nil)
             return ToolResult(effect: .rejected,
                               detail: "没能把「\(name ?? "要操作的应用")」切到前台(前台仍是 Vela 的对话窗口),这一步没有执行——可以先用 open_app 打开它再试")
         }
@@ -111,8 +108,11 @@ extension ForegroundGuard {
             })
     }
 
-    /// 距最近一次按键不足静止间隔就睡到够为止,直到上限
+    /// 距最近一次按键不足静止间隔就睡到够为止,直到上限。
+    /// 降级(fail-open):没有「输入监控」权限时按键时间读不准,不等、直接放行切前台——
+    /// 宁可偶尔打断用户打字,也不让每一步都卡满上限再失败
     static func awaitQuietKeyboard(limit: Duration) async -> Bool {
+        guard listenEventAccess else { return true }
         let deadline = ContinuousClock.now + limit
         while true {
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
@@ -123,6 +123,15 @@ extension ForegroundGuard {
             if Task.isCancelled { return false }
         }
     }
+}
+
+extension ForegroundGuard {
+    /// 输入监控权限自检:进程内只查一次,结果记进标准错误(真机排查「打字中为什么没等」用)
+    static let listenEventAccess: Bool = {
+        let granted = CGPreflightListenEventAccess()
+        FileHandle.standardError.write(Data("[vela-tools] 输入监控权限:\(granted ? "有" : "无,打字静止检测降级为不等")\n".utf8))
+        return granted
+    }()
 }
 
 /// 协作式激活 + 等激活通知(上限内):Vela 在前台,先让出再请对方激活(只调 activate 系统可能不批准)。

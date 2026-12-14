@@ -6,23 +6,44 @@ import ScreenContext
 /// 渲染策略(给模型看什么、怎么措辞)属于 Agent 编排,所以住在 Session 而不是 ScreenContext。
 public struct ScreenSensor: Sensing {
     private let snapshot: @Sendable () async -> AXSnapshot
+    private let targetSnapshot: (@Sendable (TaskTarget.App) async -> AXSnapshot)?
+    private let selfIsFrontmost: @Sendable () async -> Bool
     private let screenshot: (@Sendable () async -> Data?)?
 
     /// - Parameters:
-    ///   - snapshot: AX 快照(真实现 `AXSnapshotter.capture`,同时刷新工具用的 ref 表)
+    ///   - snapshot: 前台快照(真实现 `AXSnapshotter.capture`,同时刷新工具用的 ref 表)
+    ///   - targetSnapshot: 看指定应用(真实现 `AXSnapshotter.capture(pid:name:)`);nil = 总是看前台
+    ///   - selfIsFrontmost: 此刻前台是不是 Vela 自己(对话窗口在前)
     ///   - screenshot: 截图(nil = 纯文本观察)
-    public init(snapshot: @escaping @Sendable () async -> AXSnapshot, screenshot: (@Sendable () async -> Data?)? = nil) {
+    public init(snapshot: @escaping @Sendable () async -> AXSnapshot,
+                targetSnapshot: (@Sendable (TaskTarget.App) async -> AXSnapshot)? = nil,
+                selfIsFrontmost: @escaping @Sendable () async -> Bool = { false },
+                screenshot: (@Sendable () async -> Data?)? = nil) {
         self.snapshot = snapshot
+        self.targetSnapshot = targetSnapshot
+        self.selfIsFrontmost = selfIsFrontmost
         self.screenshot = screenshot
     }
 
     public func observe() async -> Observation {
-        let snap = await snapshot()
-        // 这件任务看的是谁就记谁(前台守卫据此切前台;运行外 current 为 nil,不记)
-        if let pid = snap.pid { TaskTarget.current?.note(pid: pid, name: snap.appName) }
+        let snap = await capture()
         Self.dbg("观察 应用=\(snap.appName) 元素=\(snap.elements.count)")  // 工单 22:日志可核观察目标
         let image = await screenshot?()
         return Observation(text: Self.render(snap), imageJPEG: image, capturedAt: Date().timeIntervalSince1970)
+    }
+
+    /// 看谁(ADR-0021 第 4 条 2026-12-14 改正):
+    /// - 对话窗口在前、这件任务已有目标:直接看目标,目标不变——用户中途点到别的应用(最近在前台的换了)
+    ///   也不跟着跑,观察与动作(前台守卫切到目标)对同一个应用;改目标只靠 open_app。
+    /// - 否则(Vela 不在前台、还没有目标、不在干活 Agent 运行里):看前台,并把看到的记成目标。
+    private func capture() async -> AXSnapshot {
+        let task = TaskTarget.current
+        if let targetSnapshot, let app = task?.app, await selfIsFrontmost() {
+            return await targetSnapshot(app)
+        }
+        let snap = await snapshot()
+        if let pid = snap.pid { task?.note(pid: pid, name: snap.appName) }
+        return snap
     }
 
     static func dbg(_ message: String) {

@@ -116,6 +116,40 @@ final class RealPanelFactory: PanelMaking {
     }
 }
 
+/// 指针移动监视(放行期间用):窗口不穿透时整块透明出血区都会吃掉点击,
+/// 只能按指针是否在卡片里随时切穿透。测试注入假件。
+@MainActor
+protocol PointerWatching: AnyObject {
+    /// 开始监视(已在监视则不重复装);指针每动一下回调一次
+    func start(_ onMove: @escaping @MainActor () -> Void)
+    func stop()
+}
+
+/// 真实现:全局监视(指针在别的应用上方时)+ 本地监视(在 Vela 自己的窗口上方时)。
+/// 全局监视收不到本进程的事件,两个都要装。
+@MainActor
+final class LivePointerWatcher: PointerWatching {
+    private var monitors: [Any] = []
+
+    func start(_ onMove: @escaping @MainActor () -> Void) {
+        guard monitors.isEmpty else { return }
+        let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        let global = NSEvent.addGlobalMonitorForEvents(matching: kinds) { _ in
+            MainActor.assumeIsolated { onMove() }
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
+            MainActor.assumeIsolated { onMove() }
+            return event
+        }
+        monitors = [global, local].compactMap { $0 }
+    }
+
+    func stop() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+    }
+}
+
 /// 内容尺寸变了要通知容器重新吸附窗口:宿主走 frame 布局(见容器注释),
 /// SwiftUI 内容变化只会触发宿主自身的 layout(),不会让容器重新布局——
 /// 面板一旦以小尺寸建好(比如先出「思考中」),之后的长内容(放行面板的命令 + 按钮)就被裁掉。
@@ -157,11 +191,21 @@ final class PanelContentContainerView: NSView {
         needsLayout = true
     }
 
+    /// 双保险:窗口不穿透时卡外不认点击(真正让点击落到底下应用的是放行期间按指针位置切穿透,见 PointerWatching)
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let region = hitRegion?(), let hosting = subviews.first else { return super.hitTest(point) }
-        let local = hosting.convert(point, from: superview)
-        let card = NSBezierPath(roundedRect: region.rect, xRadius: region.cornerRadius, yRadius: region.cornerRadius)
-        return card.contains(local) ? super.hitTest(point) : nil
+        return Self.card(region).contains(hosting.convert(point, from: superview)) ? super.hitTest(point) : nil
+    }
+
+    /// 屏幕坐标的点是否落在玻璃卡里;不知道(还没上窗口、卡片位置没量到)= nil
+    func cardContains(screenPoint: NSPoint) -> Bool? {
+        guard let window, let region = hitRegion?(), let hosting = subviews.first else { return nil }
+        let local = hosting.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+        return Self.card(region).contains(local)
+    }
+
+    private static func card(_ region: (rect: CGRect, cornerRadius: CGFloat)) -> NSBezierPath {
+        NSBezierPath(roundedRect: region.rect, xRadius: region.cornerRadius, yRadius: region.cornerRadius)
     }
 
     /// NSView 的布局钩子(注意:NSView 无 viewDidLayout,那是 ViewController 的)

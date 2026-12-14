@@ -254,7 +254,15 @@ final class AppEnvironment: ObservableObject {
         let chatFeed = ChatFeed()
         self.chatFeed = chatFeed
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
-        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })  // 文本优先:观察不带图
+        // 文本优先:观察不带图。对话窗口在前、这件任务已有目标时只看目标(观察与动作对同一个应用,ADR-0021 第 4 条改正)
+        let workerSensors = ScreenSensor(
+            snapshot: { await snapshotter.capture() },
+            targetSnapshot: { await snapshotter.capture(pid: $0.pid, name: $0.name) },
+            selfIsFrontmost: {
+                await MainActor.run {
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                }
+            })
         let workers = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(
                 profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,

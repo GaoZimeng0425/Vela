@@ -62,6 +62,30 @@ struct SelfProcessGuardTests {
         #expect(snapshotter.element(for: "e1") == nil)
     }
 
+    @Test("看指定目标应用:目标已退出 → 空快照、不带 pid、提示 open_app,零 AX 读")
+    func captureExitedTarget() async {
+        let reader = CountingReader()
+        let snapshotter = AXSnapshotter(frontmost: { nil }, reader: reader.read, runningApp: { _ in nil })
+        let snap = await snapshotter.capture(pid: 4242, name: "备忘录")
+        #expect(snap.appName == "(这件任务的目标应用「备忘录」已退出——用 open_app 重新打开要操作的应用)")
+        #expect(snap.pid == nil)
+        #expect(snap.elements.isEmpty)
+        #expect(reader.count == 0)
+    }
+
+    @Test("看指定目标应用:目标是自身 → 照旧不向自身发 AX")
+    func captureTargetSelfSkipped() async {
+        let reader = CountingReader()
+        let own = ProcessInfo.processInfo.processIdentifier
+        let snapshotter = AXSnapshotter(frontmost: { nil }, reader: reader.read,
+                                        runningApp: { $0 == own ? Self.ownApp() : nil })  // 自身 pid 查得到自身
+        let snap = await snapshotter.capture(pid: own, name: "Vela")
+        #expect(snap.appName == "(无有效前台应用)")
+        #expect(snap.pid == nil)
+        #expect(reader.count == 0)
+        #expect(snapshotter.element(for: "e1") == nil)
+    }
+
     @Test("无前台:沿用「(未知)」空快照,零 AX 读")
     func captureNoFrontmost() async {
         let reader = CountingReader()

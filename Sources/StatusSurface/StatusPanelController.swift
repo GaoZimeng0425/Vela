@@ -24,6 +24,8 @@ public final class StatusPanelController: StatusPresenting {
     let model = CaptionModel()
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
+    /// 放行期间按指针位置切穿透(卡片里可点,卡外让点击落到底下的应用)
+    private let pointerWatcher: PointerWatching
     private var phase: SessionPhase = .idle
     private var fadeTask: DelayTask?
     private var errorResetTask: DelayTask?
@@ -47,8 +49,10 @@ public final class StatusPanelController: StatusPresenting {
         timing: SurfaceTiming = SurfaceTiming(),
         request: PanelRequest = PanelRequest(),
         menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil,
-        targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame
+        targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame,
+        pointerWatcher: PointerWatching? = nil
     ) {
+        self.pointerWatcher = pointerWatcher ?? LivePointerWatcher()
         self.scheduler = scheduler
         self.factory = factory
         self.timing = timing
@@ -158,9 +162,22 @@ public final class StatusPanelController: StatusPresenting {
         syncMousePassThrough()
     }
 
-    /// 穿透跟着放行按钮走:有按钮可点,无按钮穿透
+    /// 穿透跟着放行按钮走:无按钮穿透、撤掉指针监视;有按钮先整块可点,指针一动按是否在卡片里细分
     private func syncMousePassThrough() {
-        panel?.setIgnoresMouseEvents(!model.showGateButtons)
+        guard model.showGateButtons else {
+            pointerWatcher.stop()
+            panel?.setIgnoresMouseEvents(true)
+            return
+        }
+        panel?.setIgnoresMouseEvents(false)
+        pointerWatcher.start { [weak self] in self?.trackPointer() }
+    }
+
+    /// 指针在卡片里才拦点击;卡片位置不知道(刚换形状还没量到、没上窗口)按可点处理
+    private func trackPointer() {
+        guard model.showGateButtons else { return }
+        let inside = container?.cardContains(screenPoint: NSEvent.mouseLocation) ?? true
+        panel?.setIgnoresMouseEvents(!inside)
     }
 
     /// 放行/取消:先撤按钮恢复穿透,再回调放行中心。

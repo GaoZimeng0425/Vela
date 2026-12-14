@@ -94,6 +94,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private let wallBudget: Duration
     private let reader: ClosureAXReader
     private let frontmost: @Sendable () -> FrontmostApp?
+    /// 按 pid 查运行中的应用(看指定目标用;已退出 = nil;测试注入点)
+    private let runningApp: @Sendable (pid_t) -> FrontmostApp?
     /// 票 B2:Chromium AX 开关设置器(测试注入点)。默认设 Manual + Enhanced 两个属性,
     /// 任一 set 成功 = 该 app 认了开关(原生 app 拒绝这两个属性,零副作用)。
     private let chromiumPrimer: @Sendable (AXUIElement) -> Bool
@@ -110,8 +112,12 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         reader: ((AXUIElement) -> (info: AXNodeInfo, children: [AXUIElement]))? = nil,
         chromiumPrimer: (@Sendable (AXUIElement) -> Bool)? = nil,
         chromiumSettleBudget: Duration = .seconds(2),
-        processToken: (@Sendable (pid_t) -> UInt64?)? = nil
+        processToken: (@Sendable (pid_t) -> UInt64?)? = nil,
+        runningApp: (@Sendable (pid_t) -> FrontmostApp?)? = nil
     ) {
+        self.runningApp = runningApp ?? { pid in
+            NSRunningApplication(processIdentifier: pid).flatMap { $0.isTerminated ? nil : FrontmostApp($0) }
+        }
         self.builder = builder
         self.wallBudget = wallBudget
         self.reader = ClosureAXReader(body: reader ?? LiveAXReader().read)
@@ -132,7 +138,22 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     /// 前台是 Vela 自身或无前台:空快照、清 ref 表,绝不向自身进程发 AX(工单 22)。
     /// async(票 B2):首遇 Chromium 系 app 设完 AX 开关后树要异步物化,空树时轮询重采 ≤2s。
     public func capture() async -> AXSnapshot {
-        guard let app = frontmost() else {
+        await capture(frontmost())
+    }
+
+    /// 看指定应用(干活 Agent 这件任务的目标):对话窗口在前时观察不跟着「最近在前台的应用」跑,
+    /// 观察与动作对同一个应用。目标已退出:空快照、清 ref 表,提示用 open_app 重新打开。
+    public func capture(pid: pid_t, name: String?) async -> AXSnapshot {
+        guard let app = runningApp(pid) else {
+            replaceTable([:])
+            return AXSnapshot(appName: "(这件任务的目标应用「\(name ?? "未知")」已退出——用 open_app 重新打开要操作的应用)",
+                              elements: pinnedElements(excluding: []))
+        }
+        return await capture(app)
+    }
+
+    private func capture(_ candidate: FrontmostApp?) async -> AXSnapshot {
+        guard let app = candidate else {
             replaceTable([:])
             return AXSnapshot(appName: "(未知)", elements: pinnedElements(excluding: []))
         }

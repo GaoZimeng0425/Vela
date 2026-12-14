@@ -26,17 +26,21 @@ public struct OpenAppTool: AgentTool {
     private let context: ContextState?
     /// 打开的应用是哪个进程(注入点;默认按 bundleID / 名字查运行中的应用)——记成这件任务的目标
     private let runningApp: @Sendable (String, String?) async -> TaskTarget.App?
+    /// 查不到进程时的退路:打开后此刻的前台应用(不是 Vela 自己才算;注入点)
+    private let frontmostApp: @Sendable () async -> TaskTarget.App?
 
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
         launch: (@Sendable (String) async -> Bool)? = nil,
         context: ContextState? = nil,
-        runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil
+        runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil,
+        frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
         self.launch = launch ?? Self.open
         self.context = context
         self.runningApp = runningApp ?? Self.findRunningApp
+        self.frontmostApp = frontmostApp ?? Self.foreignFrontmostApp
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -54,9 +58,11 @@ public struct OpenAppTool: AgentTool {
         // 票 D4:open 退出码 0 ≠ 就绪——应用还在启动时下一个观察是空屏/启动画面,模型只能瞎猜。
         // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
         let readied = await readiness(name, bundleID)
-        // 打开即重新指定这件任务的目标(查不到进程就不记,下一次观察会补上)
-        if let target = TaskTarget.current, let app = await runningApp(name, bundleID) {
-            target.note(pid: app.pid, name: app.name)
+        // 打开即重新指定这件任务的目标:按名字查运行中的进程,查不到退回打开后的前台应用(open 会把它带到前台)
+        if let target = TaskTarget.current {
+            var app = await runningApp(name, bundleID)
+            if app == nil { app = await frontmostApp() }
+            if let app { target.note(pid: app.pid, name: app.name) }
         }
         switch readied {
         case .ready: return ToolResult(effect: .delivered, detail: "已打开 \(name)(已就绪)")
@@ -72,6 +78,15 @@ public struct OpenAppTool: AgentTool {
             let lowered = name.lowercased()
             let app = byBundle ?? NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == lowered }
             return app.map { TaskTarget.App(pid: $0.processIdentifier, name: $0.localizedName ?? name) }
+        }
+    }
+
+    /// 此刻的前台应用(是 Vela 自己就不算)
+    @Sendable static func foreignFrontmostApp() async -> TaskTarget.App? {
+        await MainActor.run {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+            return TaskTarget.App(pid: app.processIdentifier, name: app.localizedName)
         }
     }
 

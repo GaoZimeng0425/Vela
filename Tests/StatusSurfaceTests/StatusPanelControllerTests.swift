@@ -92,6 +92,22 @@ final class FakePanel: SurfacePaneling {
     }
 }
 
+/// 假指针监视:记开/停,测试手动触发一次移动
+@MainActor
+final class FakePointerWatcher: PointerWatching {
+    private(set) var isWatching = false
+    private var onMove: (@MainActor () -> Void)?
+    func start(_ onMove: @escaping @MainActor () -> Void) {
+        isWatching = true
+        self.onMove = onMove
+    }
+    func stop() {
+        isWatching = false
+        onMove = nil
+    }
+    func move() { onMove?() }
+}
+
 @MainActor
 final class FakePanelFactory: PanelMaking {
     private(set) var requests: [PanelRequest] = []
@@ -114,12 +130,14 @@ struct StatusPanelControllerTests {
     private func makeController(
         scheduler: ManualScheduler = ManualScheduler(),
         factory: FakePanelFactory = FakePanelFactory(),
-        menuTitles: ReferenceBox<[String]>? = nil
+        menuTitles: ReferenceBox<[String]>? = nil,
+        watcher: FakePointerWatcher = FakePointerWatcher()
     ) -> StatusPanelController {
         StatusPanelController(
             scheduler: scheduler,
             factory: factory,
-            menuUpdate: { update in menuTitles?.values.append(update.title) }
+            menuUpdate: { update in menuTitles?.values.append(update.title) },
+            pointerWatcher: watcher
         )
     }
 
@@ -212,6 +230,41 @@ struct StatusPanelControllerTests {
         #expect(controller.model.approveAction == nil)
         #expect(controller.model.denyAction == nil)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
+    }
+
+    @Test func gateWatchesPointerOnlyWhileButtonsShown() {
+        let factory = FakePanelFactory()
+        let watcher = FakePointerWatcher()
+        let controller = makeController(factory: factory, watcher: watcher)
+
+        controller.show(.thinking(detail: ""))
+        #expect(!watcher.isWatching)
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        #expect(watcher.isWatching)
+        // 卡片位置不知道(假面板没上窗口):按可点处理
+        watcher.move()
+        #expect(factory.panels[0].ignoredMouseEvents.last == false)
+        controller.model.approveAction?()
+        #expect(!watcher.isWatching)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        #expect(watcher.isWatching)
+        controller.show(.idle)
+        #expect(!watcher.isWatching)
+    }
+
+    @Test func gateToggleForgetsCardFrame() {
+        let model = CaptionModel()
+        let measured = CGRect(x: 1, y: 2, width: 3, height: 4)
+        model.cardFrame = measured
+        model.showGateButtons = true
+        #expect(model.cardFrame == .zero)  // 换形状:旧位置作废,量到前整块可点
+        model.cardFrame = measured
+        model.showGateButtons = true       // 值没变:不作废
+        #expect(model.cardFrame == measured)
+        model.showGateButtons = false
+        #expect(model.cardFrame == .zero)
     }
 
     // MARK: 只有玻璃卡可点

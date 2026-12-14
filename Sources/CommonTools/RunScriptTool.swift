@@ -95,11 +95,13 @@ public struct RunScriptTool: AgentTool {
         }
     }
 
-    /// 是不是 AppleScript / JXA:命令里以独立命令词出现 osascript(含 /usr/bin/osascript、管道或分号之后),
+    /// 会不会对前台界面动手:命令里以独立命令词出现 osascript(AppleScript / JXA)、automator(工作流),
+    /// 或 `shortcuts run`(快捷指令,与 run_shortcut 同理)——含路径前缀、管道或分号之后;
     /// 或直接跑 .scpt / .scptd / .applescript 脚本文件。只认这些,普通命令不切前台
     static func drivesUI(_ command: String) -> Bool {
         let patterns = [
-            #"(^|[\s;&|(`$/"'])osascript([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|(`$/"'])shortcuts\s+run([\s;&|)"'`]|$)"#,
             #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
         ]
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }

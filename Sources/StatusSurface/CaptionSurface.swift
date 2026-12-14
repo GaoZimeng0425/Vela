@@ -20,7 +20,10 @@ final class CaptionModel {
     /// 执行中的工具调用滚动(工单 07 拍板 #3:最近 3 条,末位最新)
     private(set) var toolLines: [String] = []
     /// 门控放行按钮(executing 且 true 时显示;点击经 actionSink 回传)
-    var showGateButtons = false
+    var showGateButtons = false {
+        // 卡片形状要变:旧位置作废,新位置量到之前整块可点(不至于按钮点不到)
+        didSet { if oldValue != showGateButtons { cardFrame = .zero } }
+    }
     var approveAction: (@MainActor () -> Void)?
     var denyAction: (@MainActor () -> Void)?
     /// 换行宽度上限(主屏 visibleFrame 宽的 60%,控制器注入)
