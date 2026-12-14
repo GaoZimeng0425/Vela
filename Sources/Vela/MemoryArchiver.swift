@@ -1,4 +1,5 @@
 import AgentCore
+import EventCore
 import Foundation
 import Memory
 import Session
@@ -13,6 +14,16 @@ final class MemoryArchiver: Sendable {
     private let warn: @Sendable (String) -> Void
     /// 后台写的串行队列:一次写一条,先来先写
     let queue = DispatchQueue(label: "vela.memory.archiver")
+    /// 后台写完一条的通知(见 `written()`)
+    private let writes = ChangeBroadcast<Written>()
+
+    /// 串行队列上做完的一条后台写
+    enum Written: Sendable, Equatable {
+        /// 一张卡的任务档案(写进、已有、写不进都算做完)
+        case task(String)
+        /// 一份检查点存档(出处:会话记录段、账序号)
+        case checkpoint(journalID: String?, ledgerSeq: Int)
+    }
 
     init(store: MemoryStore, warn: @escaping @Sendable (String) -> Void = { DebugLog.write($0) }) {
         self.store = store
@@ -20,29 +31,41 @@ final class MemoryArchiver: Sendable {
     }
 
     /// 跟着看板写任务档案:先订阅、再把已结束的卡扫一遍补缺(启动时看板重放完才调;上次没写进的、补发的「进程重启」失败卡都在里面),
-    /// 之后卡一进完成 / 失败 / 已停止就写。两步之间结束的卡会被写两次,第二次按任务号查重不再写。
+    /// 之后卡一进完成 / 失败 / 已停止就写:看板 apply 返回前就排进队列(同步观察),
+    /// 所以 `waitForPendingWrites` 盖得住调它之前已结束的卡。两步之间结束的卡会被写两次,第二次按任务号查重不再写。
     /// 补缺只补结束在会话记录保留期(`SessionJournal.retentionDays`)以内的卡:事件日志留得比会话记录久,
     /// 更早的卡若没有档案,多半是用户手删的,不补回;结束时刻读不出的照补。之后实时结束的卡不受这条限制。
-    /// 补缺的那一批在返回前就排进队列了;返回跟随的任务(一直跑;取消即停)
-    func follow(_ board: TaskLedger, now: Date = Date()) -> Task<Void, Never> {
-        let changes = board.cardChanges()
+    /// 补缺的那一批在返回前就排进队列了;返回这次跟随(`cancel()` 即停)
+    func follow(_ board: TaskLedger, now: Date = Date()) -> CardObservation {
+        let observation = board.observeCards { [self] card in
+            if card.column.isFinished { archiveLater(card) }
+        }
         let floor = now.addingTimeInterval(-Double(SessionJournal.retentionDays) * 86_400).timeIntervalSince1970
         for card in board.allCards where card.column.isFinished && (card.endedAt ?? floor) >= floor {
             archiveLater(card)
         }
-        return Task.detached { [self] in
-            for await card in changes where card.column.isFinished { archiveLater(card) }
-        }
+        return observation
+    }
+
+    /// 只读通知:串行队列上每做完一条后台写(任务档案、检查点存档)推一次。多个订阅方各自一条流;取消即注销
+    func written() -> AsyncStream<Written> {
+        writes.subscribe()
     }
 
     /// 排进串行队列写任务档案
     func archiveLater(_ card: TaskCard) {
-        queue.async { [self] in archive(card) }
+        queue.async { [self] in
+            archive(card)
+            writes.send(.task(card.taskID))
+        }
     }
 
     /// 排进串行队列存检查点(主 Agent 的检查点回调在主线程上,写盘放这里)
     func saveCheckpointLater(_ record: CheckpointRecord) {
-        queue.async { [self] in saveCheckpoint(record) }
+        queue.async { [self] in
+            saveCheckpoint(record)
+            writes.send(.checkpoint(journalID: record.journalID, ledgerSeq: record.ledgerSeq))
+        }
     }
 
     /// 等已排进队列的写都做完,最多等 `timeout`(应用退出时调,不让退出卡住)。做完了返回 true

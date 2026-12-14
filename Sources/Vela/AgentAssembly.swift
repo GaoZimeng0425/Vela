@@ -24,8 +24,8 @@ final class AgentAssembly {
     private var settling: Task<Void, Never>?
     /// 程序写的记忆(任务档案、检查点存档);nil = 不写记忆(测试)
     private let archiver: MemoryArchiver?
-    /// 跟着看板写任务档案的后台任务
-    private var archiving: Task<Void, Never>?
+    /// 跟着看板写任务档案(同步观察看板)
+    private var archiving: CardObservation?
     /// 看板重放完才知道启动界线,池子与主 Agent 的口在那之后建
     private(set) var pool: WorkerAgentPool?
     private var port: MainAgentPort?
@@ -81,7 +81,7 @@ final class AgentAssembly {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
             parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
         }
-        entries.onDrained = { [weak self] in self?.settlePointing() }
+        entries.onDrained { [weak self] in self?.settlePointing() }
         // 拼账不等看板:装好就回填消息列表,启动期攒着的话(标「待发送」)排在历史之后
         Task { @MainActor [main = parts.main] in await main.awaitRestore() }
     }

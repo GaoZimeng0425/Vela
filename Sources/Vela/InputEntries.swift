@@ -27,8 +27,8 @@ final class InputEntries {
     private var tail: Task<Void, Never>?
     /// 排上队尾、hub 还没收下的条数
     private var inFlight = 0
-    /// 攒着的和在途的都交完了(指点据此判断这句话是否已交给主 Agent)
-    var onDrained: (@MainActor () -> Void)?
+    /// 交完了的订阅方(见 `onDrained`),按登记先后
+    private var drainedHandlers: [@MainActor () -> Void] = []
 
     init(hub: EventHub, feed: ChatFeed? = nil, returnFocus: @escaping @MainActor () async -> Bool = { true }) {
         self.hub = hub
@@ -38,6 +38,16 @@ final class InputEntries {
 
     /// 没有攒着的、也没有排着还没交给 hub 的
     var isDrained: Bool { held.isEmpty && inFlight == 0 }
+
+    /// 订阅「攒着的和在途的都交完了」(指点据此判断这句话是否已交给主 Agent):多方各登记一个,
+    /// 每次交完按登记先后同步调用;只是通知,不改入口的行为
+    func onDrained(_ handler: @escaping @MainActor () -> Void) {
+        drainedHandlers.append(handler)
+    }
+
+    private func notifyDrained() {
+        drainedHandlers.forEach { $0() }
+    }
 
     /// 按住 Agent 热键说的一句话 → input.utterance(选区单独一个字段)
     func utterance(_ captured: CapturedUtterance) {
@@ -72,7 +82,7 @@ final class InputEntries {
         let pending = held
         held = []
         for outgoing in pending { enqueue(outgoing) }
-        if pending.isEmpty { onDrained?() }
+        if pending.isEmpty { notifyDrained() }
     }
 
     /// 启动时限:过了 `timeout` 还没开,攒着的标「未处理」并提示重说(不再发);之后来的照旧先攒着
@@ -84,7 +94,7 @@ final class InputEntries {
             held = []
             for outgoing in expired { feed?.markUnsentUnprocessed(id: outgoing.event.id) }
             feed?.addNotice("启动还没就绪,攒着的 \(expired.count) 句没发出去,请稍后再说一次")
-            if isDrained { onDrained?() }
+            if isDrained { notifyDrained() }
         }
     }
 
@@ -120,7 +130,7 @@ final class InputEntries {
             }
             feed?.addNotice("「\(Self.excerpt(outgoing.display))」没发出去(事件日志没收下),请再说一次")
         }
-        if isDrained { onDrained?() }
+        if isDrained { notifyDrained() }
     }
 
     /// 提示里只引开头

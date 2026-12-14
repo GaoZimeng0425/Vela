@@ -43,6 +43,8 @@ public final class EventStore: Sendable {
     let db: DatabaseQueue
     /// 启动界线:打开库时库里最大的序号;不大于它的记录是上次进程留下的(第 10 节第 5 条)
     public let startupBoundary: Int
+    /// 写入提交后的通知(见 `changes()`)
+    let writes = ChangeBroadcast<Void>()
 
     /// 打开(必要时新建)日志库文件;目录不存在会先建。
     /// WAL + synchronous=NORMAL:每次事务只追加 -wal,不再反复建删 -journal;忙时最多等 2 秒。
@@ -116,6 +118,12 @@ public final class EventStore: Sendable {
 
     // MARK: - 写入
 
+    /// 只读的变更通知:每次写入(收下事件、记已取 / 出错、批量记出错)提交之后推一次;没写东西(重复的事件、没有可改的)不推。
+    /// 多个订阅方各自一条流;取消订阅即注销;日志库释放时流结束。只是「变了」,现状由订阅方自己读
+    public func changes() -> AsyncStream<Void> {
+        writes.subscribe()
+    }
+
     /// 一次事务:去重 → 取序号 → 写 event + 它的全部 delivery(待取)。
     /// 返回盖过章的事件;同 (source, id) 已收过返回 nil(不占序号)。其他失败抛错,什么都没写。
     /// rootSeq 为 nil = 入口事件,根就是自己。
@@ -125,7 +133,7 @@ public final class EventStore: Sendable {
     ) throws -> SubscriberEvent? {
         let body = try String(decoding: JSONEncoder().encode(event.body), as: UTF8.self)
         do {
-            return try db.write { db -> SubscriberEvent? in
+            let stamped = try db.write { db -> SubscriberEvent? in
                 let duplicate = try Bool.fetchOne(db, sql: "SELECT 1 FROM event WHERE source = ? AND id = ?",
                                                   arguments: [source, event.id]) ?? false
                 guard !duplicate else { return nil }
@@ -145,6 +153,8 @@ public final class EventStore: Sendable {
                 }
                 return stamped
             }
+            if stamped != nil { writes.send(()) }
+            return stamped
         } catch let error as DatabaseError where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE {
             return nil  // 并发写入撞上唯一索引:同样算重复
         }
@@ -169,13 +179,14 @@ public final class EventStore: Sendable {
                 ON CONFLICT(node) DO UPDATE SET seq = MAX(seq, excluded.seq)
                 """, arguments: [node, seq])
         }
+        writes.send(())
     }
 
     /// 把某节点不大于 boundary 的「待取」全记「出错」(如「进程重启时丢弃」);返回改了几条。
     /// 处理位置走到其中最大的那条。
     @discardableResult
     public func failPending(node: String, upTo boundary: Int, reason: String) throws -> Int {
-        try db.write { db in
+        let changed = try db.write { db in
             let seqs = try Int.fetchAll(db, sql: "SELECT seq FROM delivery WHERE node = ? AND state = ? AND seq <= ?",
                                         arguments: [node, DeliveryState.pending.rawValue, boundary])
             guard let last = seqs.max() else { return 0 }
@@ -187,6 +198,8 @@ public final class EventStore: Sendable {
                 """, arguments: [node, last])
             return seqs.count
         }
+        if changed > 0 { writes.send(()) }
+        return changed
     }
 
     // MARK: - 读投递
