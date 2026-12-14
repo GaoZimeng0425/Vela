@@ -20,19 +20,30 @@ public struct OpenAppTool: AgentTool {
 
     /// 就绪等待(注入点;默认 waitForReadiness)
     private let readiness: @Sendable (String, String?) async -> Readiness?
+    /// 启动结果:找不到应用,或已打开(能定位到 .app 路径时带回,据它取 bundleID)
+    public enum Launch: Sendable, Equatable { case notFound, opened(appPath: String?) }
+
     /// 启动动作(注入点;默认 open -a 阶梯)——测试不真启应用
-    private let launch: @Sendable (String) async -> Bool
+    private let launch: @Sendable (String) async -> Launch
     /// 状态块回执(状态块 v1):打开过的应用名进 <vela:ctx>
     private let context: ContextState?
+    /// 打开的应用是哪个进程(注入点;默认按 bundleID / 名字查运行中的应用)——记成这件任务的目标
+    private let runningApp: @Sendable (String, String?) async -> TaskTarget.App?
+    /// 此刻的前台应用(不是 Vela 自己才算;注入点):launch 前记一次,查不到进程时只认换上来的新前台
+    private let frontmostApp: @Sendable () async -> TaskTarget.App?
 
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
-        launch: (@Sendable (String) async -> Bool)? = nil,
-        context: ContextState? = nil
+        launch: (@Sendable (String) async -> Launch)? = nil,
+        context: ContextState? = nil,
+        runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil,
+        frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
         self.launch = launch ?? Self.open
         self.context = context
+        self.runningApp = runningApp ?? Self.findRunningApp
+        self.frontmostApp = frontmostApp ?? Self.foreignFrontmostApp
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -40,26 +51,60 @@ public struct OpenAppTool: AgentTool {
             return .failure("open_app 缺少应用名")
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
-        // 先拿 bundleID 只为识别等待目标(解析不到不碍事,open -a 自己还认得更多名字)
-        let bundleID = Self.knownBundleID(named: name)
-        let launched = await launch(name)
-        if launched { await context?.note(apps: [name]) }  // 回执:成功打开的应用
-        // launched = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
+        // 打开前的前台(只有要记目标时才读):退路只认换上来的新前台
+        let before = TaskTarget.current == nil ? nil : await frontmostApp()
+        // 已打开 = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
         // 找不到应用 = 目标解析失败,未投递 → rejected
-        guard launched else { return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」") }
+        guard case .opened(let appPath) = await launch(name) else {
+            return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
+        }
+        await context?.note(apps: [name])  // 回执:成功打开的应用
+        // bundleID:打开时定位到的 .app 优先,否则按名字解析(解析不到不碍事,open -a 自己还认得更多名字)
+        let bundleID = appPath.flatMap(Self.bundleID(atPath:)) ?? Self.knownBundleID(named: name)
         // 票 D4:open 退出码 0 ≠ 就绪——应用还在启动时下一个观察是空屏/启动画面,模型只能瞎猜。
         // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
-        switch await readiness(name, bundleID) {
+        let readied = await readiness(name, bundleID)
+        // 打开即重新指定这件任务的目标:bundleID / 名字查运行中的进程;查不到退回打开后换上来的新前台
+        // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出就清掉目标,下一次观察重新记
+        if let target = TaskTarget.current {
+            var app = await runningApp(name, bundleID)
+            if app == nil, let now = await frontmostApp(), now.pid != before?.pid { app = now }
+            if let app { target.note(pid: app.pid, name: app.name) } else { target.clear() }
+        }
+        switch readied {
         case .ready: return ToolResult(effect: .delivered, detail: "已打开 \(name)(已就绪)")
         case .stillLaunching: return ToolResult(effect: .delivered, detail: "已打开 \(name)(还在启动,界面可能要再等一下)")
         case nil: return ToolResult(effect: .delivered, detail: "已打开 \(name)")
         }
     }
 
+    /// 运行中的应用:bundleID 优先,否则按显示名(不分大小写)
+    @Sendable static func findRunningApp(name: String, bundleID: String?) async -> TaskTarget.App? {
+        await MainActor.run {
+            let byBundle = bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+            let lowered = name.lowercased()
+            let app = byBundle ?? NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == lowered }
+            return app.map { TaskTarget.App(pid: $0.processIdentifier, name: $0.localizedName ?? name) }
+        }
+    }
+
+    /// 此刻的前台应用(是 Vela 自己就不算)
+    @Sendable static func foreignFrontmostApp() async -> TaskTarget.App? {
+        await MainActor.run {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+            return TaskTarget.App(pid: app.processIdentifier, name: app.localizedName)
+        }
+    }
+
     /// 解析名字 → bundleID(路径解析 + Spotlight 显示名;只为识别等待目标)。
     static func knownBundleID(named name: String) -> String? {
         guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return nil }
-        return Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier
+        return bundleID(atPath: path)
+    }
+
+    @Sendable static func bundleID(atPath path: String) -> String? {
+        Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier
     }
 
     /// 默认就绪等待:先给系统一拍登记进程(200ms),轮询目标应用 isFinishedLaunching
@@ -96,18 +141,17 @@ public struct OpenAppTool: AgentTool {
     }
 
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
-    static func open(_ name: String) async -> Bool {
+    static func open(_ name: String) async -> Launch {
         let first = Process()
         first.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         first.arguments = ["-a", name]
         do {
             try await first.run()
             first.waitUntilExit()
-            if first.terminationStatus == 0 { return true }
+            if first.terminationStatus == 0 { return .opened(appPath: nil) }  // open -a 自己认的名字:路径交给 knownBundleID
         } catch {}
-        if let path = resolveAppPath(named: name) { return await openPath(path) }
-        if let path = spotlightAppPath(named: name) { return await openPath(path) }
-        return false
+        guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return .notFound }
+        return await openPath(path) ? .opened(appPath: path) : .notFound
     }
 
     @Sendable static func openPath(_ path: String) async -> Bool {
@@ -207,13 +251,16 @@ public struct TypeTextTool: AgentTool {
     private let poster: EventSynthesizing
     /// 打字落在前台:前台是 Vela(对话窗口)时先切到目标应用
     private let foreground: ForegroundGuard
+    /// 前台他应用 pid(注入点;默认 NSWorkspace 直读,等属主到前台用)
+    private let frontmostPID: @Sendable () async -> pid_t?
 
     public init(typing: TextTyping, elements: any ElementResolving = EmptyElementTable(), poster: EventSynthesizing = CGEventPoster(),
-                foreground: ForegroundGuard = .inactive) {
+                foreground: ForegroundGuard = .inactive, frontmostPID: (@Sendable () async -> pid_t?)? = nil) {
         self.typing = typing
         self.elements = elements
         self.poster = poster
         self.foreground = foreground
+        self.frontmostPID = frontmostPID ?? ClickTool.frontmostForeignPID
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -223,7 +270,7 @@ public struct TypeTextTool: AgentTool {
         guard text.count <= 3000 else { return .failure("文字太长(\(text.count) 字,上限 3000)") }
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
-            // 前台是 Vela 时先把输入框的属主切过来:AX 聚焦不激活应用,不切的话下面等属主到前台必然落空
+            // 前台不是输入框的属主就先切过来:AX 聚焦不激活应用,不切的话下面等属主到前台必然落空
             if let refusal = await foreground.prepare(owner: handle.ownerPID) { return refusal }
             if !handle.focus() {
                 guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
@@ -235,21 +282,22 @@ public struct TypeTextTool: AgentTool {
             // 等不到也照打(打进当时的前台,属主没激活时可能打错地方——下一轮观察兜底;
             // 注入通道的前台校验只认它捕获时的前台,不校验属主,别指望它兜这层)。属主未知保留 80ms 宽限。
             if let pid = handle.ownerPID {
-                await Self.awaitFrontmost(pid: pid, timeout: .milliseconds(1000))
+                await Self.awaitFrontmost(pid: pid, timeout: .milliseconds(1000), frontmost: frontmostPID)
             } else {
                 try? await Task.sleep(for: .milliseconds(80))
             }
         } else if let refusal = await foreground.prepare() {
-            return refusal  // 不带 ref 打进当前焦点:前台是 Vela 时先切到最近在用的应用
+            return refusal  // 不带 ref 打进当前焦点:前台不是动作目标时先切过去
         }
         return await typing.type(text)
     }
 
     /// 轮询等 pid 成为前台他应用(50ms 步);到点/取消即返回,不阻塞流水线(票 D2)。
-    static func awaitFrontmost(pid: pid_t, timeout: Duration) async {
+    static func awaitFrontmost(pid: pid_t, timeout: Duration,
+                               frontmost: @Sendable () async -> pid_t? = ClickTool.frontmostForeignPID) async {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
-            if await ClickTool.frontmostForeignPID() == pid { return }
+            if await frontmost() == pid { return }
             try? await Task.sleep(for: .milliseconds(50))
             if Task.isCancelled { return }  // 取消后别空转到 deadline(评审 P2-3)
         }
@@ -325,11 +373,11 @@ public struct PressKeyTool: AgentTool {
             return .failure("键名不认识:\(key)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
-        if let refusal = await foreground.prepare() { return refusal }
         guard !poster.secureInputActive else {
             // 票 A-3:Secure Input 期间合成键盘被系统丢弃,诚实拒绝(这类输入请用户自己来)
             return ToolResult(effect: .rejected, detail: "系统安全输入开启中(可能有密码框持有焦点),按键会被系统丢弃;这类输入请让用户自己来")
         }
+        if let refusal = await foreground.prepare() { return refusal }  // 参数与权限都过了才切前台
         let ok = await poster.pressKeyChord(key)
         // CGEvent 无回执 → delivered;序列中途失败(修饰键已按下等)可能已部分上屏 → uncertain(评审 A-2 P2-2)
         return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)")
@@ -390,9 +438,10 @@ public struct ClickTool: AgentTool {
 
         let point: CGPoint
         let target: String
+        var owner: pid_t?
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
-            // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏)
+            // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏;不经前台,不切)
             if button == "left", count == 1 {
                 if handle.isTextInput, handle.focus() { return ToolResult(effect: .confirmed, detail: "已聚焦 \(ref) \(handle.summary)") }
                 if !handle.isTextInput {
@@ -407,28 +456,13 @@ public struct ClickTool: AgentTool {
                     }
                 }
             }
-            // 语义通道走不通、要按坐标点:先把属主切到前台(语义通道不经前台,不切)
-            if let refusal = await foreground.prepare(owner: handle.ownerPID) { return refusal }
             guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
             target = "\(ref) \(handle.summary)"
+            owner = handle.ownerPID  // 退回坐标点击:切到元素属主
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
             target = "(\(Int(x)),\(Int(y)))"
-            // 先切前台再 hit-test:对话窗口盖住落点时查不到底下的控件
-            if let refusal = await foreground.prepare() { return refusal }
-            // 落点 hit-test 命中能按的控件 → 改走 AXPress(不动鼠标,截图坐标偏几像素也点得中)。
-            // 输入框不改道:点进输入框的位置决定光标落点,聚焦会丢掉它
-            if button == "left", count == 1, let handle = elements.element(at: point), !handle.isTextInput {
-                switch handle.press() {
-                case .pressed:
-                    return ToolResult(effect: .delivered, detail: "已点击 \(target) 处的 \(handle.summary)")
-                case .uncertain:
-                    return ToolResult(effect: .uncertain, detail: "已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
-                case .unsupported:
-                    break  // 照原坐标点
-                }
-            }
         } else {
             return .failure("click 需要 ref,或数字坐标 x/y")
         }
@@ -439,6 +473,21 @@ public struct ClickTool: AgentTool {
             return ToolResult(effect: .rejected, detail: "坐标 \(target) 在当前所有屏幕的范围之外(可能来自显示器布局已变的旧截图)——重新 look 或换个目标")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        // 参数与权限都过了才切前台;先切再 hit-test:对话窗口盖住落点时查不到底下的控件
+        if let refusal = await foreground.prepare(owner: owner) { return refusal }
+        // 落点 hit-test 命中能按的控件 → 改走 AXPress(不动鼠标,截图坐标偏几像素也点得中)。
+        // 只对模型给的坐标做(ref 已试过语义通道);输入框不改道:点进输入框的位置决定光标落点,聚焦会丢掉它
+        if nonEmpty(call.string("ref")) == nil, button == "left", count == 1,
+           let handle = elements.element(at: point), !handle.isTextInput {
+            switch handle.press() {
+            case .pressed:
+                return ToolResult(effect: .delivered, detail: "已点击 \(target) 处的 \(handle.summary)")
+            case .uncertain:
+                return ToolResult(effect: .uncertain, detail: "已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+            case .unsupported:
+                break  // 照原坐标点
+            }
+        }
         // 票 A-3 点击阶梯:hit-test 改道(上方)→ 定向投递(不动鼠标)→ 物理点击(显式)。
         // 阶梯间绝不自动连发:定向投递无回执,补一次物理点击就是双击——
         // 模型看下一轮观察,必要时带着 move_cursor 重来(词表 delivered 标签即此指引)。
@@ -525,7 +574,7 @@ public struct ScrollTool: AgentTool {
     private let elements: any ElementResolving
     /// 票 C3:显示器并集(注入点;默认=活动显示器布局,越界拒收用)
     private let screens: @Sendable () -> CGRect
-    /// 滚的是鼠标下的区域:前台是 Vela(对话窗口可能在鼠标下)时先切到目标应用
+    /// 滚的是鼠标下的区域:前台不是落点应用时先切过去;不给位置时鼠标下必须是落点应用的窗口
     private let foreground: ForegroundGuard
 
     public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable(),
@@ -550,16 +599,20 @@ public struct ScrollTool: AgentTool {
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
         }
-        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
-        if let refusal = await foreground.prepare(owner: owner) { return refusal }
+        // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
         if let point {
-            // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
             let union = screens()
             if !union.isInfinite, !union.contains(point) {
                 return ToolResult(effect: .rejected, detail: "坐标 (\(Int(point.x)),\(Int(point.y))) 在当前所有屏幕的范围之外(显示器布局可能已变)——重新 look 或换个目标")
             }
+        }
+        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        if let refusal = await foreground.prepare(owner: owner) { return refusal }
+        if let point {
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
+        } else if let refusal = foreground.refuseIfPointerNotOverTarget() {
+            return refusal  // 没给位置、鼠标下不是落点应用的窗口:滚的会是别人
         }
         let ok = await poster.scroll(dyLines: dy)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected

@@ -54,8 +54,8 @@ public struct ToolRegistry: ToolExecuting {
         context: ContextState? = nil,
         foreground: ForegroundGuard = .inactive
     ) {
-        // 发往前台 / 截整屏的工具共用一个前台守卫(对话窗口在前时先切到目标应用);
-        // open_app 自己会激活、带 ref 的语义动作不经前台,不挂
+        // 作用在前台的工具共用一个前台守卫(对话窗口在前时先切到目标应用):点击、打字、按键、滚动、脚本、快捷指令;
+        // open_app 自己会激活、带 ref 的语义动作不经前台、look 的截图排除了 Vela 自己的窗口,都不挂
         var actions: [any AgentTool] = [
             ClickTool(poster: poster, elements: elements, foreground: foreground),
             TypeTextTool(typing: typing, elements: elements, poster: poster, foreground: foreground),
@@ -64,11 +64,11 @@ public struct ToolRegistry: ToolExecuting {
             OpenAppTool(context: context),
             ListAppsTool(catalog: apps, context: context),
             QuitAppTool(catalog: apps),
-            RunShortcutTool(runner: shortcuts),
-            RunScriptTool(runner: scripts),
+            RunShortcutTool(runner: shortcuts, foreground: foreground),
+            RunScriptTool(runner: scripts, foreground: foreground),
         ]
         if let finder { actions.append(FindControlTool(find: finder, context: context)) }  // 票 D1:定向查询
-        self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot, foreground: foreground)] } ?? []))
+        self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot)] } ?? []))
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {

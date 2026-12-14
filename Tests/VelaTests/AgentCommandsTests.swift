@@ -8,7 +8,7 @@ import StatusSurface
 @testable import Vela
 
 /// 用户对 Agent 的操作(ADR-0024 4.4):停止只停主 Agent 与收音、对话窗口语音按钮不取消主 Agent、Esc 什么时候占着、
-/// 重新开始在跑时提示、发文字切不回原应用照发、指点什么时候放。
+/// 重新开始在跑时提示、发文字不交还焦点、连发按序、指点什么时候放。
 @MainActor
 @Suite("AgentCommands", .timeLimit(.minutes(1)))
 struct AgentCommandsTests {
@@ -75,7 +75,7 @@ struct AgentCommandsTests {
         let approvals = TaskCardApprover()
         let workers = AgentProfile.builtinWorkers.map {
             WorkerAgentRunner(profile: $0, model: worker, tools: WorkerAgentPoolTests.Tools(),
-                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, frontmostBundleID: { nil })
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, frontmostBundleID: { nil }, landing: { $0 })
         }
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
         let panel = Panel()
@@ -95,7 +95,6 @@ struct AgentCommandsTests {
         return Rig(store: store, board: board, feed: feed, main: main, coordinator: coordinator, commands: commands,
                    entries: agents.entries, escape: escape, panel: panel, signal: signal)
     }
-
 
     @Test("Esc / 点按:停主 Agent 这一轮,在跑的任务照常做完,结果回来照常转述")
     func interruptAllKeepsTasks() async {
@@ -178,7 +177,7 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
-    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志")
+    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(1)))
     func sendTypedKeepsOrder() async throws {
         let store = EventStore.inMemory()
         let feed = ChatFeed()

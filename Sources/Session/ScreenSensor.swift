@@ -9,7 +9,7 @@ public struct ScreenSensor: Sensing {
     private let screenshot: (@Sendable () async -> Data?)?
 
     /// - Parameters:
-    ///   - snapshot: AX 快照(真实现 `AXSnapshotter.capture`,同时刷新工具用的 ref 表)
+    ///   - snapshot: AX 快照(真实现 `AXSnapshotter.capture`:看动作目标,同时刷新工具用的 ref 表)
     ///   - screenshot: 截图(nil = 纯文本观察)
     public init(snapshot: @escaping @Sendable () async -> AXSnapshot, screenshot: (@Sendable () async -> Data?)? = nil) {
         self.snapshot = snapshot
@@ -17,7 +17,11 @@ public struct ScreenSensor: Sensing {
     }
 
     public func observe() async -> Observation {
+        let task = TaskTarget.current
+        // 快照器经 ActionTarget 看:任务有目标就看目标(不管 Vela 在不在前台),没有才看最近在前台的应用
         let snap = await snapshot()
+        // 目标为空时才记(ADR-0021 第 4 条 2026-12-14 改正):之后只有 open_app 改目标,用户切走不带偏
+        if task?.app == nil, let pid = snap.pid { task?.note(pid: pid, name: snap.appName) }
         Self.dbg("观察 应用=\(snap.appName) 元素=\(snap.elements.count)")  // 工单 22:日志可核观察目标
         let image = await screenshot?()
         return Observation(text: Self.render(snap), imageJPEG: image, capturedAt: Date().timeIntervalSince1970)

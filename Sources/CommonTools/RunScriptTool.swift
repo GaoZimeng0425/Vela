@@ -62,9 +62,13 @@ public struct RunScriptTool: AgentTool {
     static let outputTailLimit = 2_000
 
     private let runner: any ScriptRunning
+    /// AppleScript / JXA 会对前台应用动手(按键、取选区):前台是 Vela(对话窗口)时先切到目标应用;
+    /// 普通 shell 命令不碰界面,不切
+    private let foreground: ForegroundGuard
 
-    public init(runner: any ScriptRunning = ShellScriptRunner()) {
+    public init(runner: any ScriptRunning = ShellScriptRunner(), foreground: ForegroundGuard = .inactive) {
         self.runner = runner
+        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -73,6 +77,7 @@ public struct RunScriptTool: AgentTool {
         }
         let requested = call.number("timeout_seconds") ?? Self.defaultTimeoutSeconds
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
+        if Self.drivesUI(command), let refusal = await foreground.prepare() { return refusal }
         do {
             let result = try await runner.run(command: command, timeout: .seconds(seconds))
             // 退出码 + 输出即证据 → confirmed
@@ -88,6 +93,20 @@ public struct RunScriptTool: AgentTool {
         } catch {
             return ToolResult(effect: .rejected, detail: "执行失败:\(error.localizedDescription)")
         }
+    }
+
+    /// 会不会对前台界面动手:命令里以独立命令词出现 osascript(AppleScript / JXA)、automator(工作流),
+    /// 或 `shortcuts run`(快捷指令,与 run_shortcut 同理)——含路径前缀、管道或分号之后;
+    /// 或直接跑 .scpt / .scptd / .applescript 脚本文件。只认这些,普通命令不切前台。
+    /// 不认(已知漏网,模型要动界面应该用 run_shortcut / 按键等工具):`open x.workflow`、`open shortcuts://…`
+    /// 这类经 open 转手的——open 本身太常见,按它切前台会误伤普通命令
+    static func drivesUI(_ command: String) -> Bool {
+        let patterns = [
+            #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|(`$/"'])shortcuts\s+run([\s;&|)"'`]|$)"#,
+            #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
+        ]
+        return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// 只回读尾部(报错和结论通常在最后),注明前面省略了多少。
