@@ -255,13 +255,10 @@ enum MemoryMarkdown {
     static func render(_ note: MemoryNote, id: String) -> String {
         var origin = note.ledgerSeq.map { "账上 #\($0)" } ?? "账上(序号不明)"
         if let input = note.inputID { origin += "(输入 \(flat(input)))" }
-        return [
-            "# 笔记 \(id) · \(minute(note.savedAt))",
-            field("出处", origin),
-            field("时间", timestamp(note.savedAt)),
-            "",
-            note.text,
-        ].joined(separator: "\n") + "\n"
+        var lines = ["# 笔记 \(id) · \(minute(note.savedAt))", field("出处", origin)]
+        if let context = note.context { lines.append(field("原话", context)) }
+        lines += [field("时间", timestamp(note.savedAt)), "", note.text]
+        return lines.joined(separator: "\n") + "\n"
     }
 
     /// 一条一个文件的记忆:头部字段与正文(第一个空行之后,原样;去掉文件末尾那个换行)

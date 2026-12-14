@@ -115,8 +115,8 @@ public final class MemoryStore: @unchecked Sendable {
     public func saveNote(_ note: MemoryNote) throws -> String {
         try locked {
             let id = try freshID(prefix: "n", in: notesDirectory)
-            let clean = MemoryNote(text: SecretRedactor.redact(note.text), ledgerSeq: note.ledgerSeq, inputID: note.inputID,
-                                   savedAt: note.savedAt)
+            let clean = MemoryNote(text: SecretRedactor.redact(note.text), context: note.context.map(SecretRedactor.redact),
+                                   ledgerSeq: note.ledgerSeq, inputID: note.inputID, savedAt: note.savedAt)
             try create(MemoryMarkdown.render(clean, id: id), at: notesDirectory.appendingPathComponent(id + ".md"))
             return id
         }
@@ -153,8 +153,7 @@ public final class MemoryStore: @unchecked Sendable {
 
     /// 按任务号取档案
     public func taskArchive(taskID: String) -> TaskArchive? {
-        guard let entry = entries().first(where: { $0.kind == .taskArchive && $0.id == taskID }) else { return nil }
-        return MemoryMarkdown.parseTask(Substring(entry.body))
+        entries().first { $0.kind == .taskArchive && $0.id == taskID }?.taskArchive
     }
 
     /// 这个出处的检查点有没有存档

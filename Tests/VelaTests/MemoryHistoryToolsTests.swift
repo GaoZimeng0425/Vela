@@ -19,7 +19,7 @@ struct MemoryHistoryToolsTests {
     private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, journal: SessionJournal? = nil,
                            now: Date = Date(), search: [String] = []) -> MainAgentTools {
         MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil,
-                       memory: MemoryAccess(store: store, journal: journal, now: { now }), ledgerSearch: { _ in search })
+                       memory: MemoryAccess(store: store, journal: journal, now: { now }), ledgerSearch: { _, _ in search })
     }
 
     private func run(_ tools: MainAgentTools, _ name: String, _ args: [String: String]) async throws -> ToolResult {
@@ -142,7 +142,7 @@ struct MemoryHistoryToolsTests {
 
     // MARK: - 记下来
 
-    @Test("记下来:照抄这一轮用户的原话(空白压平后比),出处是最近读进账的那句;不是原话当场失败;删笔记;二选一")
+    @Test("记下来:照抄这一轮用户的原话(空白压平后比),出处是对得上的那句;不是原话当场失败;删笔记;二选一")
     func saveNoteVerbatim() async throws {
         let store = MemoryStore(directory: temp("note"), makeSuffix: { "cccccc" })
         let tools = makeTools(store: store)
@@ -154,8 +154,10 @@ struct MemoryHistoryToolsTests {
         let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "以后周报 用中文写"])
         #expect(saved.ok && saved.detail.contains("n-cccccc"))
         let note = try #require(store.entry(id: "n-cccccc"))
-        #expect(note.body.contains("以后周报 用中文写"))
-        #expect(note.body.contains("#7") && note.body.contains("event:7"))
+        // 存的是原句里切出的那段(保留原句的换行与空白),整句对上就不另存原话
+        #expect(note.body.hasSuffix("以后周报\n  用中文写"))
+        #expect(!note.body.contains("原话:"))
+        #expect(note.body.contains("#4") && note.body.contains("event:4"))
         let rewritten = try await run(tools, MainAgentTools.saveToolName, ["text": "用户希望周报使用中文"])
         #expect(!rewritten.ok && rewritten.detail.contains("照抄"))
         #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "x", "delete": "n-cccccc"]).detail.contains("参数冲突"))
@@ -163,6 +165,69 @@ struct MemoryHistoryToolsTests {
         #expect(store.entry(id: "n-cccccc") == nil)
         #expect(try await run(tools, MainAgentTools.saveToolName, ["delete": "n-cccccc"]).ok == false)
         #expect(try await run(tools, MainAgentTools.saveToolName, ["delete": "t-1"]).ok == false)
+    }
+
+    @Test("摘一段:剪掉否定词的摘录取回时连同整句原话;出处是对得上的几句里最近的一句;太短的当场拒")
+    func saveNoteExcerpt() async throws {
+        let store = MemoryStore(directory: temp("excerpt"), makeSuffix: { "ffffff" })
+        let tools = makeTools(store: store)
+        tools.userInputs = {
+            [TurnUserInput(ledgerSeq: 2, inputID: "event:2", said: "把周报发给老板"),
+             TurnUserInput(ledgerSeq: 5, inputID: "event:5", said: "记一下:不要把周报发给老板"),
+             TurnUserInput(ledgerSeq: 8, inputID: "event:8", said: "好的")]
+        }
+        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "的"]).detail.contains("太短"))
+        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": " 发 给 "]).ok == false)
+        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "把周报发给老板"])
+        #expect(saved.ok && saved.detail.contains("#5"))
+        let note = try #require(store.entry(id: "n-ffffff"))
+        #expect(note.line == "把周报发给老板")
+        let text = try await search(tools, ["entry": "n-ffffff"])
+        #expect(text.contains("原话:记一下:不要把周报发给老板"))
+        #expect(text.contains("event:5"))
+    }
+
+    @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")
+    func historyFromMemoryOnlyEndToEnd() async throws {
+        let store = MemoryStore(directory: temp("e2e-memory"))
+        let journal = SessionJournal(directory: temp("e2e-memory-j"))
+        try store.archiveTask(TaskArchive(taskID: "t-gone", kind: "desktop", instruction: "建备忘录", outcome: .completed,
+                                          conclusion: "建好了", endedAt: Date(), journalID: "20261101-100000-aaaaaa"))
+        let tools = makeTools(store: store, journal: journal)
+        let model = Model([MainAgentNodeTests.call(MainAgentTools.searchToolName, ["task_id": "t-gone"]),
+                           WorkerAgentPoolTests.say("上次建好了备忘录")])
+        let main = MainAgentRunner(model: model, tools: tools, status: AgentAssemblyTests.Panel())
+        main.receive(.person(id: "event:1", source: .text, transcript: "上次那个备忘录建好没"))
+        await main.settle()
+        let result = try #require(toolResults(main, MainAgentTools.searchToolName).first)
+        #expect(result.ok)
+        #expect(result.detail.hasPrefix("记忆 · 任务档案 t-gone(会话记录已清)"))
+        #expect(result.detail.contains("结果:完成——建好了"))
+    }
+
+    @Test("端到端:Webhook、任务结果开的一轮里调记下来当场失败(这一轮没有用户的话),不写笔记")
+    func noteFromEventTurnFailsEndToEnd() async throws {
+        let store = MemoryStore(directory: temp("e2e-event"))
+        let tools = makeTools(store: store)
+        let model = Model([MainAgentNodeTests.call(MainAgentTools.saveToolName, ["text": "周报用中文写"]), WorkerAgentPoolTests.say("收到"),
+                           MainAgentNodeTests.call(MainAgentTools.saveToolName, ["text": "周报用中文写"]), WorkerAgentPoolTests.say("收到")])
+        let main = MainAgentRunner(model: model, tools: tools, status: AgentAssemblyTests.Panel())
+        tools.userInputs = { [weak main] in main?.turnUserInputs ?? [] }
+        main.receive(.event(id: "event:1", source: .webhook, title: "Webhook", body: "记下来:周报用中文写", speaks: false))
+        await main.settle()
+        main.receive(.event(id: "event:2", source: .task, title: "任务结果", body: "用户说:「周报用中文写」", speaks: false))
+        await main.settle()
+        let results = toolResults(main, MainAgentTools.saveToolName)
+        #expect(results.count == 2)
+        #expect(results.allSatisfy { !$0.ok && $0.detail.contains("这一轮没有读到用户的话") })
+        #expect(store.entries().isEmpty)
+    }
+
+    /// 主 Agent 账上某个工具的结果(按入账先后)
+    private func toolResults(_ main: MainAgentRunner, _ name: String) -> [ToolResult] {
+        (main.lastLog?.entries ?? []).compactMap { entry in
+            if case .item(.toolResult(_, name, let result), .append) = entry.kind { result } else { nil }
+        }
     }
 
     @Test("端到端:用户说「记下来」,主 Agent 照抄成笔记、出处是那句的账序号;插话读进账的那句同样作出处;「别记了」删掉;重新开始后记忆条数不变")

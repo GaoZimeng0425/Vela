@@ -1,0 +1,77 @@
+import Foundation
+import AgentCore
+
+// 翻记录查账(ADR-0024 4.9 第 3 条):按字面在主 Agent 的账上找。逐段流式扫、不拼账——从最新一段沿 continuation 往前,
+// 碰到「重新开始」的新账第一段就接着扫它归档的那本旧账;段按时间从新到旧,扫到整段早于时间范围就停。
+
+/// 账上字面对得上的一条
+public struct LedgerHit: Sendable, Equatable {
+    /// 第几本账:0 = 当前这本,1 = 最近一次「重新开始」归档的那本,依次往前
+    public let book: Int
+    public let seq: Int
+    /// 落盘时刻(内存里还没落盘的为 nil)
+    public let at: Date?
+    public let text: String
+
+    public init(book: Int, seq: Int, at: Date?, text: String) {
+        self.book = book
+        self.seq = seq
+        self.at = at
+        self.text = text
+    }
+}
+
+extension SessionJournal {
+    /// 账上字面对得上的条目:原样投影里的(append 起源)、时间在 `range` 内,跳过 `skippingTools` 这些工具的结果
+    /// (翻记录自己的结果,免得越翻越多)。取最新的 `limit` 条,按时间从旧到新。`isCancelled` 每读一段之前看一次,
+    /// 为真就停、交回已找到的
+    public func searchLedgers(_ query: String, in range: DateInterval, skippingTools: Set<String> = [], limit: Int = 10,
+                              maxFiles: Int = 100_000, isCancelled: () -> Bool = { false }) -> [LedgerHit] {
+        guard !query.isEmpty, let newest = newestAgentSegment() else { return [] }
+        var hits: [LedgerHit] = []
+        var seen = Set<[Int]>()
+        var visited = Set<String>()
+        var book = 0
+        var next: (id: String, lines: [JournalLine]?)? = (newest.parsed.id, newest.lines)
+        while let current = next, visited.count < maxFiles, visited.insert(current.id).inserted, !isCancelled() {
+            let (id, preloaded) = current
+            next = nil
+            guard let lines = preloaded ?? (try? Self.readLines(fileURL(for: id))), let parsed = Self.parse(lines, id: id) else { break }
+            for line in lines where range.contains(line.timestamp) {
+                guard let entry = Self.ledgerEntry(line), case .item(let item, .append) = entry.kind,
+                      let text = Self.searchableText(item, skipping: skippingTools),
+                      text.localizedCaseInsensitiveContains(query), seen.insert([book, entry.seq]).inserted else { continue }
+                hits.append(LedgerHit(book: book, seq: entry.seq, at: line.timestamp, text: text))
+            }
+            // 段按时间从新到旧:这段开头已早于范围,更早的段整段都在范围外
+            if let first = lines.first?.timestamp, first < range.start { break }
+            if parsed.restartsLedger, let archived = parsed.archived {
+                book += 1
+                next = (archived, nil)
+            } else if let from = parsed.continues {
+                next = (from, nil)
+            }
+        }
+        return Array(hits.sorted { ($0.at ?? .distantFuture, $0.book, $0.seq) < ($1.at ?? .distantFuture, $1.book, $1.seq) }
+            .suffix(limit))
+    }
+
+    /// 一行里的账条目(新格式的条目行与账记录行)
+    static func ledgerEntry(_ line: JournalLine) -> LedgerEntry? {
+        switch line.entry {
+        case .item(let record): record.ledgerEntry
+        case .ledgerRecord(let entry): entry
+        default: nil
+        }
+    }
+
+    /// 查账时一个条目的文字:用户的话、回复正文、「工具名:结果」;观察与 `skipping` 里的工具结果不算
+    public static func searchableText(_ item: ConversationItem, skipping: Set<String> = []) -> String? {
+        switch item {
+        case .user(let said): said
+        case .assistant(let message): message.text
+        case .toolResult(_, let name, let result): skipping.contains(name) ? nil : "\(name):\(result.detail)"
+        case .observation: nil
+        }
+    }
+}

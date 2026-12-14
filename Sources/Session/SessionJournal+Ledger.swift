@@ -42,7 +42,7 @@ extension SessionJournal {
             unjournaledEntries: rebuilt.unjournaledEntries)
     }
 
-    /// 按需读整本账(复原早先的请求、翻记录):主链上还在盘上的段全读,不丢前缀。
+    /// 按需读整本账(复原早先的请求):主链上还在盘上的段全读,不丢前缀。翻记录查账不拼账,逐段扫(`searchLedgers`)
     public func readWholeLedger() -> Conversation? {
         loadMainLedger(neededOnly: false).map { Self.rebuild($0.segments).conversation }
     }

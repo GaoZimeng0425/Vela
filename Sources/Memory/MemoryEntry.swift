@@ -32,6 +32,13 @@ public struct MemoryEntry: Sendable, Equatable {
     public let body: String
 }
 
+extension MemoryEntry {
+    /// 任务档案这一条解析回字段;不是任务档案(或读不出)为 nil
+    public var taskArchive: TaskArchive? {
+        kind == .taskArchive ? MemoryMarkdown.parseTask(Substring(body)) : nil
+    }
+}
+
 /// 一条任务档案(4.9 第 1、4 条):任务结束时由组装根照看板上这张卡写;清理前对账时从干活 Agent 的会话记录补。
 public struct TaskArchive: Sendable, Equatable {
     /// 任务怎么收的尾
@@ -133,16 +140,19 @@ public struct CheckpointArchive: Sendable, Equatable {
 
 /// 一条笔记(4.9 第 2 条):照抄用户原话,带上出处(账上序号与那条输入的事件 id)。
 public struct MemoryNote: Sendable, Equatable {
-    /// 用户原话
+    /// 用户原话(可以是一句里的一段)
     public let text: String
+    /// 摘录短于整句时,对上的那整句原话(出处上下文;按编号取正文时一并给出)
+    public let context: String?
     /// 原话在主 Agent 账上的序号
     public let ledgerSeq: Int?
     /// 原话那条输入的 id(`event:<序号>`)
     public let inputID: String?
     public let savedAt: Date
 
-    public init(text: String, ledgerSeq: Int?, inputID: String?, savedAt: Date) {
+    public init(text: String, context: String? = nil, ledgerSeq: Int?, inputID: String?, savedAt: Date) {
         self.text = text
+        self.context = context
         self.ledgerSeq = ledgerSeq
         self.inputID = inputID
         self.savedAt = savedAt

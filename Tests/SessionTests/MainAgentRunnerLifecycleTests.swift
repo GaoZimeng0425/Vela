@@ -184,6 +184,11 @@ struct MainAgentRunnerLifecycleTests {
             source: .voice, title: "y", body: "用户说:「你好」")))
         #expect(person.source == .voice)
         #expect(person.display == "你好")
+        // 人的标签、正文里取不出原话:同样按资料,不算用户的话(记笔记只认原话)
+        let garbled = MainAgentRunner.fallbackInput(InboxMessage(id: "z", text: EventInputLabel.render(
+            source: .text, title: "z", body: "不是「用户说」的写法")))
+        #expect(!garbled.source.isPerson)
+        #expect(garbled.display == "资料(来源不明)")
     }
 
     @Test("最后一轮做完、收件口关上后来的输入:不落进关上的收件口,开新运行读到")

@@ -1,0 +1,72 @@
+import Foundation
+import Testing
+import AgentCore
+@testable import Session
+
+/// 翻记录查账(ADR-0024 4.9 第 3 条):逐段扫当前这本与「重新开始」归档的旧账,按时间范围,跳过指定工具的结果,可中途停
+@Suite("会话记录·查账")
+struct SessionJournalSearchTests {
+    private static func user(_ text: String) -> ConversationItem { .user("用户说:「\(text)」") }
+
+    /// 旧账一段(10 天前)+「重新开始」的新账一段(1 天前)
+    private func twoBooks(_ now: Date) async -> SessionJournal {
+        let journal = tempLedgerJournal("search")
+        let old = SessionTape(id: "20261204-100000-aaaaaa", journal: journal, now: { now.addingTimeInterval(-10 * 86_400) })
+        await old.record(.sessionStart(.init(kind: .agent)))
+        await old.record(.ledger(LedgerEntry(seq: 1, kind: .item(Self.user("清理旧的"), .append))))
+        await old.record(.ledger(LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "好")), .append))))
+        let new = SessionTape(id: "20261213-100000-bbbbbb", journal: journal, now: { now.addingTimeInterval(-86_400) })
+        await new.record(.sessionStart(.init(kind: .agent)))
+        await new.record(.ledgerRestart(.init(archived: "20261204-100000-aaaaaa")))
+        await new.record(.ledger(LedgerEntry(seq: 1, kind: .item(Self.user("清理新的"), .append))))
+        await new.record(.ledger(LedgerEntry(seq: 2, kind: .item(.toolResult(callID: "c1", name: "search_history",
+                                                                             result: .success("清理 的上次结果")), .append))))
+        await new.record(.ledger(LedgerEntry(seq: 3, kind: .item(.observation(Observation(text: "清理")), .append))))
+        await new.record(.ledger(LedgerEntry(seq: 4, kind: .item(.toolResult(callID: "c2", name: "shell",
+                                                                             result: .success("清理完成")), .append))))
+        return journal
+    }
+
+    @Test("当前这本与「重新开始」归档的旧账都扫,旧账标书号;观察与跳过的工具结果不算;按时间从旧到新")
+    func searchesArchivedBooks() async {
+        let now = Date()
+        let journal = await twoBooks(now)
+        let hits = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now),
+                                         skippingTools: ["search_history"])
+        #expect(hits.map(\.book) == [1, 0, 0])
+        #expect(hits.map(\.seq) == [1, 1, 4])
+        #expect(hits.map(\.text) == [Self.user("清理旧的").text, Self.user("清理新的").text, "shell:清理完成"])
+        // 落盘时刻精确到毫秒
+        #expect(abs((hits.first?.at ?? .distantPast).timeIntervalSince(now.addingTimeInterval(-10 * 86_400))) < 0.01)
+    }
+
+    @Test("时间范围外的不算:只看最近 2 天就不进旧账")
+    func respectsRange() async {
+        let now = Date()
+        let journal = await twoBooks(now)
+        let hits = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-2 * 86_400), end: now))
+        #expect(hits.allSatisfy { $0.book == 0 })
+        #expect(hits.map(\.seq) == [1, 2, 4])
+        let early = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-11 * 86_400),
+                                                                 end: now.addingTimeInterval(-9 * 86_400)))
+        #expect(early.map(\.book) == [1])
+    }
+
+    @Test("停止了就不再往下读")
+    func stopsWhenCancelled() async {
+        let now = Date()
+        let journal = await twoBooks(now)
+        let range = DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now)
+        #expect(journal.searchLedgers("清理", in: range, isCancelled: { true }).isEmpty)
+        // 读完第一段才停:只有当前这本
+        var reads = 0
+        let partial = journal.searchLedgers("清理", in: range, isCancelled: { reads += 1; return reads > 1 })
+        #expect(!partial.isEmpty && partial.allSatisfy { $0.book == 0 })
+    }
+}
+
+private extension ConversationItem {
+    var text: String {
+        if case .user(let said) = self { said } else { "" }
+    }
+}

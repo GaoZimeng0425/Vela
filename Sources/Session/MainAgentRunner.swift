@@ -341,7 +341,11 @@ public final class MainAgentRunner {
         refreshAnsweringPerson()
         turnInputIDs = inputs.map(\.id)
         turnUserInputs = inputs.compactMap { input in
-            seqs[input.id].flatMap { input.source.isPerson ? TurnUserInput(ledgerSeq: $0, inputID: input.id, said: input.display) : nil }
+            guard let seq = seqs[input.id] else {
+                assertionFailure("开轮的输入 \(input.id) 没有入账序号")
+                return nil
+            }
+            return input.source.isPerson ? TurnUserInput(ledgerSeq: seq, inputID: input.id, said: input.display) : nil
         }
         currentInputID = inputs.last?.id
         streamedText = ""
@@ -465,13 +469,15 @@ public final class MainAgentRunner {
         status.show(.thinking(detail: text.count > 80 ? "…\(tail)" : String(tail)))
     }
 
-    /// 收件口里有、却不在 `queued` 里的(不该发生):认得标签按标签;认不出的按资料(不当成用户的话)
+    /// 收件口里有、却不在 `queued` 里的(不该发生):认得标签按标签;认不出的按资料(不当成用户的话)。
+    /// 人的话要能从正文里取出原话(「用户说:「…」」)才算用户的话,取不出的同样按资料——记笔记只认原话
     static func fallbackInput(_ message: InboxMessage) -> MainAgentInput {
-        guard let label = EventInputLabel.parse(message.text) else {
-            return MainAgentInput(id: message.id, text: message.text, display: "资料(来源不明)", source: .webhook, speaks: false)
+        let unknown = MainAgentInput(id: message.id, text: message.text, display: "资料(来源不明)", source: .webhook, speaks: false)
+        guard let label = EventInputLabel.parse(message.text) else { return unknown }
+        guard label.source.isPerson else {
+            return MainAgentInput(id: message.id, text: message.text, display: label.title, source: label.source, speaks: false)
         }
-        return MainAgentInput(id: message.id, text: message.text,
-                              display: label.source.isPerson ? (ChatFeed.said(in: label.body) ?? label.body) : label.title,
-                              source: label.source, speaks: false)
+        guard let said = ChatFeed.said(in: label.body) else { return unknown }
+        return MainAgentInput(id: message.id, text: message.text, display: said, source: label.source, speaks: false)
     }
 }

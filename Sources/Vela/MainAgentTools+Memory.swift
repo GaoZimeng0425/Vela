@@ -12,17 +12,25 @@ struct MemoryAccess: Sendable {
     var now: @Sendable () -> Date = Date.init
 }
 
+/// 跨线程的一次性停止标记(翻记录查账:这一轮被停止就不再往下读)
+final class StopFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+    var isSet: Bool { lock.withLock { raised } }
+    func set() { lock.withLock { raised = true } }
+}
+
 /// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条)。每行结果标明是「原文」(账上、看板上、会话记录里还在的)
 /// 还是「记忆」;读回来的都是资料:逐行压平、截长,行首的〔转义(与事件正文同一个数据边界)
 extension MainAgentTools {
     /// 候选清单默认往前看几天
-    static let candidateDays = 30
+    nonisolated static let candidateDays = 30
     /// 按编号取正文时整份最多几个字(检查点存档八段较长)
     static let entryTotalLimit = 8_000
 
     // MARK: - 翻记录
 
-    /// 按参数分三种问法:task_id、entry、query / from / to(只能选一种)
+    /// 按参数分三种问法:task_id、entry、query / from / to(只能选一种)。读记忆与会话记录都在后台做,不卡主线程
     func searchHistory(_ args: JSONValue) async -> ToolResult {
         let taskID = Self.text(args, "task_id"), entry = Self.text(args, "entry")
         let query = Self.text(args, "query"), from = Self.text(args, "from"), to = Self.text(args, "to")
@@ -30,47 +38,59 @@ extension MainAgentTools {
         guard [taskID != nil, entry != nil, ranged].filter({ $0 }).count == 1 else {
             return .failure("参数冲突:按任务号只填 task_id;按编号只填 entry;按关键词与时间范围填 query、from、to(可只填其中几个)")
         }
+        let memory = self.memory
         if let taskID {
             guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
-            return .success(Self.bounded(task(taskID), limit: Self.entryTotalLimit))
+            let card = board.card(taskID: taskID)
+            let lines = await Task.detached { Self.task(taskID, card: card, memory: memory) }.value
+            return .success(Self.bounded(lines, limit: Self.entryTotalLimit))
         }
-        if let entry { return .success(Self.bounded(self.entry(entry), limit: Self.entryTotalLimit)) }
+        if let entry {
+            let card = TaskDispatchReceipt.isWellFormedTaskID(entry) ? board.card(taskID: entry) : nil
+            let lines = await Task.detached { Self.entry(entry, card: card, memory: memory) }.value
+            return .success(Self.bounded(lines, limit: Self.entryTotalLimit))
+        }
         return await candidates(query: query, from: from, to: to)
     }
 
-    /// 按任务号:在跑的给看板上的状态;已结束的,会话记录还在给原文,已清给记忆里的档案;都没有答查无
-    func task(_ taskID: String) -> [String] {
-        let card = board.card(taskID: taskID)
-        if let card, !card.column.isFinished { return Self.boardLines(card) }
-        let archive = memory?.store.taskArchive(taskID: taskID)
-        if let journalID = archive?.journalID ?? card?.journalID, let run = memory?.journal?.taskRun(journalID: journalID) {
-            return Self.journalLines(run)
+    /// 按任务号:在跑的给看板上的状态;已结束的,会话记录还在给原文,已清给记忆里的档案;都没有答查无。
+    /// 记忆只读一遍(`card`:看板上这张卡,主线程上先取好)
+    nonisolated static func task(_ taskID: String, card: TaskCard?, memory: MemoryAccess?) -> [String] {
+        if let card, !card.column.isFinished { return boardLines(card) }
+        let found = memory?.store.entry(id: taskID).flatMap { $0.kind == .taskArchive ? $0 : nil }
+        return task(taskID, card: card, archived: found, memory: memory)
+    }
+
+    /// 同上,记忆里的那条已经取好
+    nonisolated static func task(_ taskID: String, card: TaskCard?, archived: MemoryEntry?, memory: MemoryAccess?) -> [String] {
+        if let card, !card.column.isFinished { return boardLines(card) }
+        if let journalID = archived?.taskArchive?.journalID ?? card?.journalID, let run = memory?.journal?.taskRun(journalID: journalID) {
+            return journalLines(run)
         }
-        if let body = memory?.store.entry(id: taskID).flatMap({ $0.kind == .taskArchive ? $0.body : nil }) {
-            return ["记忆 · 任务档案 \(taskID)(会话记录已清):"] + body.components(separatedBy: "\n")
-        }
-        if let card { return Self.boardLines(card) }
+        if let archived { return ["记忆 · 任务档案 \(taskID)(会话记录已清):"] + archived.body.components(separatedBy: "\n") }
+        if let card { return boardLines(card) }
         return ["查无:看板上、会话记录里、记忆里都没有任务 \(taskID)"]
     }
 
     /// 按编号取一条记忆的正文;是任务档案的照任务号的办法取(会话记录还在就给原文)
-    func entry(_ id: String) -> [String] {
+    nonisolated static func entry(_ id: String, card: TaskCard?, memory: MemoryAccess?) -> [String] {
         guard let found = memory?.store.entry(id: id) else { return ["查无:记忆里没有编号 \(id)"] }
-        if found.kind == .taskArchive { return task(id) }
-        return ["记忆 · \(found.kind.label) \(found.id)(\(Self.day(found.date))):"] + found.body.components(separatedBy: "\n")
+        if found.kind == .taskArchive { return task(id, card: card, archived: found, memory: memory) }
+        return ["记忆 · \(found.kind.label) \(found.id)(\(day(found.date))):"] + found.body.components(separatedBy: "\n")
     }
 
     /// 按关键词与时间范围:时间范围内每条记忆一行(字面对得上的在前,各自新到旧,截到上限),
-    /// 带关键词时再附上主 Agent 账上字面对得上的原文行
+    /// 带关键词时再附上主 Agent 账上同一时间范围里字面对得上的原文行(当前这本与「重新开始」归档的旧账)
     func candidates(query: String?, from: String?, to: String?) async -> ToolResult {
         let range: DateInterval
         switch Self.range(from: from, to: to, now: memory?.now() ?? Date()) {
         case .success(let value): range = value
         case .failure(let message): return .failure(message.text)
         }
-        let list = memory?.store.candidates(matching: query, in: range)
+        let memory = self.memory
+        let list = await Task.detached { memory?.store.candidates(matching: query, in: range) }.value
         var ledgerHits: [String] = []
-        if let query { ledgerHits = await ledgerSearch(query) }
+        if let query { ledgerHits = await ledgerSearch(query, range) }
         let days = "\(Self.day(range.start)) 至 \(Self.day(range.end))"
         guard !(list?.entries.isEmpty ?? true) || !ledgerHits.isEmpty else {
             return .success("查无:\(days) 的记忆里" + (query.map { "、账上的原文里都没有「\($0)」" } ?? "什么都没有"))
@@ -82,21 +102,18 @@ extension MainAgentTools {
             lines += list.entries.map { "记忆 · " + MemoryCatalog.row($0) }
             lines.append("按编号取正文:search_history 只填 entry")
         }
-        if !ledgerHits.isEmpty { lines += ["账上字面对得上的原文:"] + ledgerHits.map { "原文 · " + $0 } }
+        if !ledgerHits.isEmpty {
+            lines += ["账上字面对得上的原文(同一时间范围,含「重新开始」前的旧账;只看用户的话、回复与工具结果):"]
+                + ledgerHits.map { "原文 · " + $0 }
+        }
         return .success(Self.bounded(lines, limit: Self.searchTotalLimit))
     }
 
     /// 时间范围:yyyy-MM-dd(本地时间),to 含当天;不填 from 就从 to 往前 30 天,不填 to 就到现在
-    static func range(from: String?, to: String?, now: Date) -> Result<DateInterval, RangeError> {
+    nonisolated static func range(from: String?, to: String?, now: Date) -> Result<DateInterval, RangeError> {
         let calendar = Calendar.current
         func day(_ text: String, _ name: String) -> Result<Date, RangeError> {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.calendar = calendar
-            formatter.timeZone = calendar.timeZone
-            formatter.dateFormat = "yyyy-MM-dd"
-            formatter.isLenient = false
-            guard let date = formatter.date(from: text) else { return .failure(RangeError(text: "\(name)「\(text)」不是 yyyy-MM-dd")) }
+            guard let date = dayParser.date(from: text) else { return .failure(RangeError(text: "\(name)「\(text)」不是 yyyy-MM-dd")) }
             return .success(calendar.startOfDay(for: date))
         }
         var end = now
@@ -113,22 +130,31 @@ extension MainAgentTools {
             case .failure(let error): return .failure(error)
             }
         }
-        guard start <= end else { return .failure(RangeError(text: "from 晚于 to")) }
+        guard start <= end else {
+            return .failure(RangeError(text: to == nil ? "from「\(from ?? "")」晚于今天" : "from 晚于 to"))
+        }
         return .success(DateInterval(start: start, end: end))
     }
 
     struct RangeError: Error, Equatable { let text: String }
 
-    /// 本地日期 yyyy-MM-dd
-    static func day(_ date: Date) -> String {
+    /// yyyy-MM-dd 的读写(本地时区、公历;不宽松)。DateFormatter 是 Sendable(读写线程安全),只在这里建一次
+    nonisolated static let dayParser: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        formatter.isLenient = false
+        return formatter
+    }()
+
+    /// 本地日期 yyyy-MM-dd
+    nonisolated static func day(_ date: Date) -> String {
+        dayParser.string(from: date)
     }
 
     /// 看板上的一张卡(在跑的,或已结束却没有档案、没有会话记录的)
-    static func boardLines(_ card: TaskCard) -> [String] {
+    nonisolated static func boardLines(_ card: TaskCard) -> [String] {
         ["原文 · 看板上的任务 \(card.taskID)(\(card.kind ?? "?"),\(card.column.rawValue)):",
          "说明:" + card.instruction]
             + card.steps.suffix(10).map { "- \($0.tool):\($0.note)" }
@@ -136,7 +162,7 @@ extension MainAgentTools {
     }
 
     /// 干活 Agent 会话记录里的这次运行
-    static func journalLines(_ run: ArchiveSources.TaskRun) -> [String] {
+    nonisolated static func journalLines(_ run: ArchiveSources.TaskRun) -> [String] {
         let result: String
         switch run.end {
         case nil: result = "无(进程中断)"
@@ -163,7 +189,13 @@ extension MainAgentTools {
 
     // MARK: - 记下来
 
-    /// 记一条笔记(text:照抄用户这一轮的原话)或删一条(delete:笔记编号),二选一
+    /// 笔记至少摘几个字(空白压平后):太短的摘录(「的」「不要」)脱离原句就看不出说的是什么
+    static let noteMinimumLength = 4
+
+    /// 记一条笔记(text:摘用户这一轮说的原话)或删一条(delete:笔记编号),二选一。
+    /// 摘录可以是一句里的一段:存的是从用户原句里按对上的位置切出来的那段(不是模型带来的 text),
+    /// 摘录短于整句时连同整句原话一起存作出处上下文——剪掉否定词(「不要把周报发给老板」→「把周报发给老板」)取回时看得出来。
+    /// 出处是对得上的那几句里最近读进账的一句
     func saveNote(_ args: JSONValue) -> ToolResult {
         guard let memory else { return .failure("记忆没接上,记不了") }
         let text = Self.text(args, "text"), delete = Self.text(args, "delete")
@@ -176,14 +208,19 @@ extension MainAgentTools {
             }
         case (let text?, nil):
             let said = userInputs()
-            guard let source = said.last else { return .failure("这一轮没有读到用户的话,笔记只记用户说过的原话") }
+            guard !said.isEmpty else { return .failure("这一轮没有读到用户的话,笔记只记用户说过的原话") }
             let needle = Self.normalized(text)
-            guard said.contains(where: { Self.normalized($0.said).contains(needle) }) else {
+            guard needle.count >= Self.noteMinimumLength else {
+                return .failure("摘得太短:笔记至少摘 \(Self.noteMinimumLength) 个字(空白不算),摘能独立看懂的一段原话")
+            }
+            guard let source = said.last(where: { Self.normalized($0.said).contains(needle) }),
+                  let excerpt = Self.excerpt(needle, in: source.said) else {
                 return .failure("笔记要照抄用户这一轮说的原话;「\(text.prefix(40))」不在这一轮用户的话里")
             }
+            let whole = Self.normalized(source.said) == needle
             do {
-                let id = try memory.store.saveNote(MemoryNote(text: text, ledgerSeq: source.ledgerSeq, inputID: source.inputID,
-                                                              savedAt: memory.now()))
+                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : source.said,
+                                                              ledgerSeq: source.ledgerSeq, inputID: source.inputID, savedAt: memory.now()))
                 return .success("已记下:笔记 \(id)(出处:账上 #\(source.ledgerSeq))")
             } catch {
                 return .failure("笔记没记进去:\(error)")
@@ -194,7 +231,34 @@ extension MainAgentTools {
     }
 
     /// 比对照抄用:空白(含换行)压成一个空格、去首尾
-    static func normalized(_ text: String) -> String {
+    nonisolated static func normalized(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// 从原句里切出与 `needle`(已压平)对上的那段,保留原句里的空白与换行;对不上为 nil
+    nonisolated static func excerpt(_ needle: String, in original: String) -> String? {
+        let characters = Array(original)
+        var flat = ""
+        var origin: [Int] = []  // 压平后的第 i 个字符在原句里的位置
+        var gap = false
+        for (index, character) in characters.enumerated() {
+            if character.isWhitespace {
+                gap = !origin.isEmpty
+                continue
+            }
+            if gap {
+                flat.append(" ")
+                origin.append(index)
+                gap = false
+            }
+            flat.append(character)
+            origin.append(index)
+        }
+        let flatCharacters = Array(flat)
+        guard flatCharacters.count == origin.count, let range = flat.range(of: needle) else { return nil }
+        let lower = flat.distance(from: flat.startIndex, to: range.lowerBound)
+        let upper = flat.distance(from: flat.startIndex, to: range.upperBound) - 1
+        guard lower <= upper, upper < origin.count else { return nil }
+        return String(characters[origin[lower]...origin[upper]])
     }
 }
