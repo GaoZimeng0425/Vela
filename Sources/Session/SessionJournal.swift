@@ -57,11 +57,14 @@ public struct SessionJournal: Sendable {
 
     // MARK: - 清理
 
+    /// 会话记录的保留期(天,ADR-0020 第 4 条)。记忆启动补档案也按它:更早结束的任务不再补(用户手删的旧档案不会被补回)
+    public static let retentionDays = 30
+
     /// 记录与本场附件目录保留 `keepingDays` 天;其中的原始录音只留 `audioKeepingDays` 天(人声更敏感、体积大)。
     /// 主 Agent 链上的段另有条件(`protectedAgentSegments`):段里还有在模型视图里的条目、或更旧的段还没删,就留着。
     /// 附件目录的年龄看同名记录文件——删录音会刷新目录的修改时间,不能让它推迟整场的清理。
     /// `mainLedger`:启动时拼账已读好的主链段(拼账与清理共用一次解析);nil = 这里现读。
-    public func prune(keepingDays days: Int = 30, audioKeepingDays audioDays: Int = 7, mainLedger: MainLedgerSegments? = nil) {
+    public func prune(keepingDays days: Int = SessionJournal.retentionDays, audioKeepingDays audioDays: Int = 7, mainLedger: MainLedgerSegments? = nil) {
         let fm = FileManager.default
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
         let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)

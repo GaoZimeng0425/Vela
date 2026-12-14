@@ -64,7 +64,7 @@ final class AgentAssembly {
         tools.ledgerSearch = { [weak main = parts.main] query in Self.search(main?.lastLog, for: query) }
         if let archiver = parts.archiver {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
-            parts.main.onCheckpointRecorded = { record in Task.detached { archiver.saveCheckpoint(record) } }
+            parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
         }
         entries.onDrained = { [weak self] in self?.settlePointing() }
         // 拼账不等看板:装好就回填消息列表,启动期攒着的话(标「待发送」)排在历史之后
@@ -126,6 +126,12 @@ final class AgentAssembly {
             for await card in changes where card.column.isFinished { self?.settlePointing() }
         }
         entries.open()
+    }
+
+    /// 应用退出前:等记忆的后台写做完,最多等 `timeout`(没接记忆直接返回)
+    @discardableResult
+    func waitForMemoryWrites(timeout: Duration = .seconds(2)) -> Bool {
+        archiver?.waitForPendingWrites(timeout: timeout) ?? true
     }
 
     /// 任务卡上的手动操作(放行、停止、读步骤全文)

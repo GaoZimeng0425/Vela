@@ -9,12 +9,30 @@ import Testing
 /// 写不进记警告不挡运行;请求尾部的记忆目录。
 @Suite("MemoryArchiver")
 struct MemoryArchiverTests {
-    /// 整秒的时刻(档案读回到秒)
-    private static let base: TimeInterval = 1_765_500_000
+    /// 带小数的时刻(hub 盖章就是带小数的)。档案里的时刻只写到秒(截掉小数),读回后按到秒比
+    private static let base: TimeInterval = 1_765_500_000.375
+    /// 「现在」:最后一张卡结束后一天(补缺按会话记录保留期算,测试不随真实日期变)
+    private static let now = Date(timeIntervalSince1970: base + 86_400)
 
-    private func event(_ seq: Int, _ type: String, _ subject: String, source: String, body: String = "{}") -> TaskBoardEvent {
-        TaskBoardEvent(seq: seq, type: type, subject: subject, source: source, recordedAt: Self.base + Double(seq) * 7,
+    private func event(_ seq: Int, _ type: String, _ subject: String, source: String, body: String = "{}",
+                       at: TimeInterval? = nil) -> TaskBoardEvent {
+        TaskBoardEvent(seq: seq, type: type, subject: subject, source: source, recordedAt: at ?? Self.base + Double(seq) * 7.25,
                        body: Data(body.utf8))
+    }
+
+    /// 时刻截到秒(档案的写法)
+    private func toSecond(_ date: Date?) -> Date? {
+        date.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
+    }
+
+    /// 档案的各个时刻截到秒,其余照旧:与读回的档案比
+    private func bySecond(_ archive: TaskArchive?) -> TaskArchive? {
+        archive.map {
+            TaskArchive(taskID: $0.taskID, kind: $0.kind, instruction: $0.instruction, outcome: $0.outcome, conclusion: $0.conclusion,
+                        failure: $0.failure, dispatchedAt: toSecond($0.dispatchedAt), startedAt: toSecond($0.startedAt),
+                        endedAt: toSecond($0.endedAt), steps: $0.steps, journalID: $0.journalID, noticesRead: $0.noticesRead,
+                        noticesUnread: $0.noticesUnread)
+        }
     }
 
     private func makeStore() -> MemoryStore {
@@ -65,19 +83,20 @@ struct MemoryArchiverTests {
     func archivesWhenCardFinishes() async throws {
         let board = TaskLedger()
         let store = makeStore()
-        let follow = MemoryArchiver(store: store).follow(board)
+        let follow = MemoryArchiver(store: store).follow(board, now: Self.now)
         defer { follow.cancel() }
         try board.apply(event(1, "task.desktop", "t-run", source: "main", body: #"{"instruction":"还在跑"}"#))
         try runToCompletion(board, "t-done", from: 10)
         #expect(await eventually { store.taskArchive(taskID: "t-done") != nil })
         let done = try card(board, "t-done")
         let read = try #require(store.taskArchive(taskID: "t-done"))
-        #expect(read == MemoryArchiver.taskArchive(done))
+        #expect(done.endedAt.map { $0 != $0.rounded(.down) } == true)  // 卡上的时刻确实带小数
+        #expect(read == bySecond(MemoryArchiver.taskArchive(done)))
         #expect(read.kind == "desktop" && read.instruction == done.instruction && read.outcome == .completed)
         #expect(read.conclusion == done.conclusion && read.journalID == done.journalID)
         #expect(read.steps == done.steps.map { TaskArchive.Step(tool: $0.tool, note: $0.note) })
-        #expect(read.dispatchedAt == done.dispatchedAt.map(Date.init(timeIntervalSince1970:)))
-        #expect(read.endedAt == done.endedAt.map(Date.init(timeIntervalSince1970:)))
+        #expect(read.dispatchedAt == toSecond(done.dispatchedAt.map(Date.init(timeIntervalSince1970:))))
+        #expect(read.endedAt == toSecond(done.endedAt.map(Date.init(timeIntervalSince1970:))))
         #expect(store.taskArchive(taskID: "t-run") == nil)
         #expect(MemoryArchiver.taskArchive(try card(board, "t-run")) == nil)
     }
@@ -107,13 +126,54 @@ struct MemoryArchiverTests {
         // t-old 上次已写过:扫的时候不重写
         #expect(archiver.archive(try card(board, "t-old")))
         let before = try tasksText(store)
-        let follow = archiver.follow(board)
+        let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
-        #expect(await eventually { store.taskArchive(taskID: "t-crash") != nil })
+        // 补缺的那一批在 follow 返回前已排进队列:等队列写完即可断言
+        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
         #expect(store.taskArchive(taskID: "t-crash")?.failure == "进程重启,没做完")
         #expect(store.entries().filter { $0.id == "t-old" }.count == 1)
         let after = try tasksText(store)
         #expect(after.components(separatedBy: "## t-old").count == before.components(separatedBy: "## t-old").count)
+    }
+
+    @Test("启动补缺只补会话记录保留期以内结束的卡:更早的(用户手删了档案)不补回;之后实时结束的照写")
+    func sweepSkipsCardsBeyondRetention() async throws {
+        let board = TaskLedger()
+        let day: TimeInterval = 86_400
+        let old = Self.now.timeIntervalSince1970 - Double(SessionJournal.retentionDays + 1) * day
+        let recent = Self.now.timeIntervalSince1970 - Double(SessionJournal.retentionDays - 1) * day
+        try board.apply(event(1, "task.desktop", "t-old", source: "main", body: #"{"instruction":"很久以前"}"#, at: old - 60))
+        try board.apply(event(2, "task.completed", "t-old", source: "desktop", body: #"{"conclusion":"好"}"#, at: old))
+        try board.apply(event(3, "task.desktop", "t-recent", source: "main", body: #"{"instruction":"前些天"}"#, at: recent - 60))
+        try board.apply(event(4, "task.completed", "t-recent", source: "desktop", body: #"{"conclusion":"好"}"#, at: recent))
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        let follow = archiver.follow(board, now: Self.now)
+        defer { follow.cancel() }
+        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        #expect(store.taskArchive(taskID: "t-recent") != nil)
+        #expect(store.taskArchive(taskID: "t-old") == nil)
+        // 实时结束的卡不按保留期挡(哪怕事件时刻很旧)
+        try board.apply(event(5, "task.desktop", "t-live", source: "main", body: #"{"instruction":"现在"}"#, at: old))
+        try board.apply(event(6, "task.completed", "t-live", source: "desktop", body: #"{"conclusion":"好"}"#, at: old))
+        #expect(await eventually { store.taskArchive(taskID: "t-live") != nil })
+    }
+
+    @Test("退出前等后台写:排进队列的检查点等得到;队列被占住时按上限返回 false,不卡住")
+    func waitsForPendingWritesWithTimeout() throws {
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 5, text: "检查点", recordedAt: Self.now))
+        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 5))
+        // 用闸门占住队列:等不完就按上限返回
+        let gate = DispatchSemaphore(value: 0)
+        archiver.queue.async { gate.wait() }
+        archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 6, text: "检查点", recordedAt: Self.now))
+        #expect(!archiver.waitForPendingWrites(timeout: .milliseconds(50)))
+        gate.signal()
+        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 6))
     }
 
     @Test("写不进记忆:记警告、返回 false,不抛不挡")
@@ -137,7 +197,7 @@ struct MemoryArchiverTests {
         let store = makeStore()
         let archiver = MemoryArchiver(store: store)
         let record = CheckpointRecord(journalID: "20261212-140310-a1b2c3", ledgerSeq: 42, text: "## 6. 当前工作\n正在清理。",
-                                      recordedAt: Date(timeIntervalSince1970: Self.base))
+                                      recordedAt: Self.now)
         #expect(archiver.saveCheckpoint(record))
         #expect(archiver.saveCheckpoint(record))
         #expect(store.hasCheckpoint(journalID: "20261212-140310-a1b2c3", ledgerSeq: 42))

@@ -90,4 +90,40 @@ struct MainAgentMemoryHooksTests {
         let replies = log.entries.filter { $0.requestStamp != nil }
         #expect(try replies.map { try log.restoredRequest(forReplySeq: $0.seq) } == sent)
     }
+
+    /// 每次现画给出新的一版(带次数)
+    final class ChangingCatalog: RuntimeContextProviding, @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func render() async -> String {
+            let i = lock.withLock { () -> Int in
+                n += 1
+                return n
+            }
+            return "<vela:memory>\nn-00000\(i % 10) 2026-12-13 笔记:第 \(i) 版\n</vela:memory>"
+        }
+    }
+
+    @Test("压缩换段并重启后:压缩之后的回复按账复原(含目录)与当时发出的逐字相同")
+    func catalogRestoredAcrossCompactionAndRestart() async throws {
+        let journal = tempLedgerJournal("catalog-compaction")
+        let long = String(repeating: "话", count: 1_200)
+        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                                           model: LedgerScriptedModel([AssistantMessage(text: Self.goodDraft)]), modelName: "cheap")
+        let flow = MainAgentRunner(model: model, tools: LedgerQuickTools(), status: LedgerSilentPanel(), journal: journal,
+                                   modelName: "glm", feed: ChatFeed(), memoryCatalog: ChangingCatalog(), compactor: compaction)
+        for n in 1...7 { await flow.run(typed: "第\(n)句" + long) }
+        let sent = model.requests
+        #expect(sent.allSatisfy { $0.runtimeContext?.contains("<vela:memory>") == true })
+
+        let restarted = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
+        let log = try #require(restarted.lastLog)
+        let compactedAt = try #require(log.entries.last {
+            if case .compactionEnd(let end) = $0.kind { end.failure == nil } else { false }
+        }?.seq)
+        let replies = log.entries.filter { $0.seq > compactedAt && $0.requestStamp != nil }
+        #expect(!replies.isEmpty)
+        #expect(try replies.map { try log.restoredRequest(forReplySeq: $0.seq) } == Array(sent.suffix(replies.count)))
+    }
 }

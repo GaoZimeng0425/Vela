@@ -130,7 +130,10 @@ struct SecretRedactorTests {
     }
 }
 
-/// 病态输入的耗时(一条一条地跑:并行跑时互相抢 CPU,计时不准)
+/// 病态输入的耗时(一条一条地跑:并行跑时互相抢 CPU,计时不准)。
+/// 不比绝对时长(全量并行时整机忙,绝对时长会随机超):与同长度的普通文本比,病态输入的耗时不超过它的
+/// `ratioLimit` 倍(另给一个很小的绝对下限,免得普通文本快到几毫秒时倍数被噪声放大)。二次方回溯在 1MB 上是几个数量级的差距,
+/// 这个比较照样抓得到;两次测量在同一个测试里先后做,机器忙闲对两边的影响相近
 @Suite("SecretRedactor 耗时", .serialized)
 struct SecretRedactorTimingTests {
     /// 一组病态输入(说明 + 现造的 1MB 左右的串;参数里只放说明,日志不打出整串)
@@ -165,11 +168,27 @@ struct SecretRedactorTimingTests {
         .init(name: "长字母串") { String(repeating: "a", count: 1_000_000) },
     ]
 
-    /// 每条规则的病态输入:一律 1 秒内做完(原先的私钥块正则在没有 END 时二次方回溯)
+    /// 病态输入耗时 ≤ 同长度普通文本耗时 × 这个倍数
+    static let ratioLimit = 20.0
+    /// 普通文本快到这个量级以下时按这个算(倍数的分母不让噪声放大)
+    static let baselineFloor = Duration.milliseconds(50)
+
+    /// 与 `length` 个 UTF-16 码元等长的普通文本(中文夹英文与标点的日常句子,不像密钥)
+    static func plainText(length: Int) -> String {
+        let sentence = "今天下午三点开会,记得带上周报 and the slides. 下载文件夹里有七个安装包。"
+        let repeated = String(repeating: sentence, count: length / sentence.utf16.count + 1)
+        return String(repeated.utf16.prefix(length))!
+    }
+
+    /// 每条规则的病态输入:耗时与同长度普通文本同一量级(原先的私钥块正则在没有 END 时二次方回溯)
     @Test("病态输入线性耗时", arguments: SecretRedactorTimingTests.pathological)
     func linearTime(_ input: Pathological) {
         let text = input.make()
-        let elapsed = ContinuousClock().measure { _ = SecretRedactor.redact(text) }
-        #expect(elapsed < .seconds(1), "耗时 \(elapsed)")
+        let plain = Self.plainText(length: text.utf16.count)
+        let clock = ContinuousClock()
+        let baseline = clock.measure { _ = SecretRedactor.redact(plain) }
+        let elapsed = clock.measure { _ = SecretRedactor.redact(text) }
+        let limit = max(baseline, Self.baselineFloor) * Self.ratioLimit
+        #expect(elapsed <= limit, "耗时 \(elapsed),同长度普通文本 \(baseline),上限 \(limit)")
     }
 }

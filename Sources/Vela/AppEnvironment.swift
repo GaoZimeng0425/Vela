@@ -182,13 +182,13 @@ final class AppEnvironment: ObservableObject {
             let load = journal.loadMainLedger()
             let restored = load.map { journal.restoreLedger(from: $0) }
             // 启动清理用这份解析,做完就放掉(单独一个任务,别让每日循环一直攥着它)
-            Task.detached { journal.prune(keepingDays: 30, audioKeepingDays: 7, mainLedger: load) }
+            Task.detached { journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: load) }
             return restored
         }
         Task.detached {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(86_400))
-                journal.prune(keepingDays: 30, audioKeepingDays: 7)
+                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7)
             }
         }
         let dictationMode = dictation ?? DictationFlow(

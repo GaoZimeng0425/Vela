@@ -19,6 +19,38 @@ struct MemoryCatalogTailTests {
         }
     }
 
+    /// 数现画了几次;每次给出带次数的目录
+    final class CountingCatalog: RuntimeContextProviding, @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func render() async -> String {
+            let i = lock.withLock { () -> Int in
+                n += 1
+                return n
+            }
+            return "<vela:memory>\n第 \(i) 版\n</vela:memory>"
+        }
+        var renders: Int { lock.withLock { n } }
+    }
+
+    /// 第一次请求报上下文超长,之后回「好」;记下每次完整请求
+    final class OverflowOnceModel: LanguageModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [ModelRequest] = []
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            let first = lock.withLock { () -> Bool in
+                seen.append(request)
+                return seen.count == 1
+            }
+            return AsyncThrowingStream {
+                if first { $0.finish(throwing: ContextWindowExceeded(detail: "超长")); return }
+                $0.yield(.done(AssistantMessage(text: "好")))
+                $0.finish()
+            }
+        }
+        var requests: [ModelRequest] { lock.withLock { seen } }
+    }
+
     private func requestConfigs(_ log: Conversation) -> [RequestConfig] {
         log.entries.compactMap { if case .request(let config) = $0.kind { config } else { nil } }
     }
@@ -90,5 +122,33 @@ struct MemoryCatalogTailTests {
         #expect(try JSONDecoder().decode(RequestConfig.self, from: legacy) == plain)
         let withCatalog = RequestConfig(system: "sys", tools: [], model: "glm", memoryCatalog: "目录")
         #expect(try JSONDecoder().decode(RequestConfig.self, from: JSONEncoder().encode(withCatalog)) == withCatalog)
+    }
+
+    @Test("每步只现画一次目录:现画次数 = 步数 = 请求次数")
+    func rendersOncePerStep() async throws {
+        let model = CapturingModel()
+        let catalog = CountingCatalog()
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s", memoryCatalog: catalog)
+            .run(Conversation(items: [.user("用户说:「你好」")]))
+        #expect(model.requests.count == 2)
+        #expect(catalog.renders == 2)
+    }
+
+    @Test("超长强制压缩后重发:重发带的是这一步同一份目录(不再现画),回复按账复原与重发的那次逐字相同")
+    func overflowResendCarriesCatalog() async throws {
+        let model = OverflowOnceModel()
+        let catalog = CountingCatalog()
+        let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                          context: ScriptedTail(["状态"]),
+                                          compactor: ContextOverflowLoopTests.RecordingCompactor(), memoryCatalog: catalog)
+            .run(Conversation(items: [.user("很长的一段")]))
+        #expect(model.requests.count == 2)
+        #expect(catalog.renders == 1)
+        let expectedTail = "状态\n<vela:memory>\n第 1 版\n</vela:memory>"
+        #expect(model.requests.allSatisfy { $0.runtimeContext == expectedTail })
+        #expect(model.requests[1].items.first == .user("〔短〕"))
+        let log = outcome.conversation
+        let reply = try #require(log.entries.last { $0.requestStamp != nil })
+        #expect(try log.restoredRequest(forReplySeq: reply.seq) == model.requests[1])
     }
 }
