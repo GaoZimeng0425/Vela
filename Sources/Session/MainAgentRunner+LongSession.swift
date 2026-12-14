@@ -110,6 +110,7 @@ extension MainAgentRunner {
             defer { self.startOverPending = false }
             return await self.restartLedger(tape)
         }
+        onStartOverClaimed?()
         return await work.value
     }
 

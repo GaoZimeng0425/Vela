@@ -24,6 +24,14 @@ public final class StatusPanelController: StatusPresenting {
     let model = CaptionModel()
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
+    /// 放行期间定时读指针位置切穿透(卡片里可点,卡外让点击落到底下的应用)
+    private let pointerPoller: PointerPolling
+    /// 指针的屏幕位置(测试注入)
+    private let pointerLocation: @MainActor () -> NSPoint
+    /// 屏幕点是否在玻璃卡里(nil = 不知道;默认问容器,测试注入)
+    private let cardHit: (@MainActor (NSPoint) -> Bool?)?
+    /// 上一拍是否在卡片里:值变了才改窗口穿透
+    private var pointerInsideCard: Bool?
     private var phase: SessionPhase = .idle
     private var fadeTask: DelayTask?
     private var errorResetTask: DelayTask?
@@ -47,14 +55,25 @@ public final class StatusPanelController: StatusPresenting {
         timing: SurfaceTiming = SurfaceTiming(),
         request: PanelRequest = PanelRequest(),
         menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil,
-        targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame
+        targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame,
+        pointerPoller: PointerPolling? = nil,
+        pointerLocation: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation },
+        cardHit: (@MainActor (NSPoint) -> Bool?)? = nil
     ) {
+        self.pointerPoller = pointerPoller ?? LivePointerPoller()
+        self.pointerLocation = pointerLocation
+        self.cardHit = cardHit
         self.scheduler = scheduler
         self.factory = factory
         self.timing = timing
         self.request = request
         self.menuUpdateSink = menuUpdate
         self.targetFrame = targetFrame
+    }
+
+    /// 释放即停掉放行期间的定时读指针(定时器也随 poller 释放而停,这里显式再停一次)
+    isolated deinit {
+        pointerPoller.stop()
     }
 
     // MARK: StatusPresenting
@@ -146,22 +165,44 @@ public final class StatusPanelController: StatusPresenting {
             model.text = message
             model.showGateButtons = false
         case .idle:
-            break  // 淡出期间保留最后文案,给用户看终稿/错误信息
+            // 淡出期间保留最后文案,给用户看终稿/错误信息;放行按钮撤掉(没人在等了,按了也无效)
+            if model.showGateButtons {
+                model.showGateButtons = false
+                model.approveAction = nil
+                model.denyAction = nil
+            }
         }
         // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)。
         // 首帧时面板还没建(panel 为 nil),由 ensurePanel 建好后按当前模型补设
         syncMousePassThrough()
     }
 
-    /// 穿透跟着放行按钮走:有按钮可点,无按钮穿透
+    /// 穿透跟着放行按钮走:无按钮穿透、停掉定时读指针;有按钮先整块可点,之后每拍按指针是否在卡片里细分
     private func syncMousePassThrough() {
-        panel?.setIgnoresMouseEvents(!model.showGateButtons)
+        guard model.showGateButtons else {
+            pointerPoller.stop()
+            pointerInsideCard = nil
+            panel?.setIgnoresMouseEvents(true)
+            return
+        }
+        if pointerInsideCard == nil { panel?.setIgnoresMouseEvents(false) }
+        pointerPoller.start { [weak self] in self?.trackPointer() }
+    }
+
+    /// 指针在卡片里才拦点击;卡片位置不知道(刚换形状还没量到、没上窗口)按可点处理。值变了才动窗口
+    private func trackPointer() {
+        guard model.showGateButtons else { return }
+        let point = pointerLocation()
+        let inside = (cardHit.map { $0(point) } ?? container?.cardContains(screenPoint: point)) ?? true
+        guard inside != pointerInsideCard else { return }
+        pointerInsideCard = inside
+        panel?.setIgnoresMouseEvents(!inside)
     }
 
     /// 放行/取消:先撤按钮恢复穿透,再回调放行中心。
     private func gateDecided(_ approved: Bool) {
         model.showGateButtons = false
-        panel?.setIgnoresMouseEvents(true)
+        syncMousePassThrough()
         onGateDecision?(approved)
     }
 
@@ -191,6 +232,10 @@ public final class StatusPanelController: StatusPresenting {
         let container = PanelContentContainerView()
         // 卡外底部出血比四边对称口径多出的部分让窗口下移,卡片离屏幕底的距离不变
         container.bottomMargin = request.bottomMargin - CaptionSurfaceView.bottomBleedGrowth
+        // 只有玻璃卡可点:卡外出血区(投影画布)不拦点击
+        container.hitRegion = { [model] in
+            model.cardFrame.isEmpty ? nil : (model.cardFrame, GlassCard.radius)
+        }
         self.container = container
         anchor(to: targetFrame())
 
@@ -204,7 +249,9 @@ public final class StatusPanelController: StatusPresenting {
 
         let panel = factory.makePanel(request: request, contentView: container)
         self.panel = panel
-        // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到
+        // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到。
+        // 新窗口没有「上一拍」:忘掉旧的在卡片里与否,保证这次一定设一遍
+        pointerInsideCard = nil
         syncMousePassThrough()
         return panel
     }

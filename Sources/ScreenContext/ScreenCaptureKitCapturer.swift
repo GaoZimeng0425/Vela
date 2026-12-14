@@ -3,7 +3,7 @@ import AppKit
 import Foundation
 import ScreenCaptureKit
 
-/// 真实现:NSWorkspace 前台信息 + AX 窗口标题 + ScreenCaptureKit 整屏截图。
+/// 真实现:NSWorkspace 前台信息 + AX 窗口标题 + ScreenCaptureKit 整屏截图(不含 Vela 自己的窗口)。
 /// 截图**不降采样**(图像像素=屏幕点 1:1,坐标契约见 ContextPack);体积靠 JPEG 质量压。
 @MainActor
 public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
@@ -46,7 +46,10 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
             guard let display = content.displays.first(where: { $0.frame.origin == .zero }) ?? content.displays.first else {
                 return nil
             }
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            // 排除 Vela 自己(对话窗口、状态浮窗):对话窗口留在前面时截到的仍是底下要操作的应用
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let own = content.applications.filter { $0.processID == ownPID }
+            let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
             let config = SCStreamConfiguration()
             config.width = Int(display.frame.width)   // 点分辨率,不降采样
             config.height = Int(display.frame.height)

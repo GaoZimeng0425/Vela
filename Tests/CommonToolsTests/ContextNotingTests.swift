@@ -38,12 +38,12 @@ struct ContextNotingTests {
     @Test("open_app:成功打开的应用名进状态块;找不到不记")
     func openAppNotes() async {
         let state = ContextState()
-        let opened = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in true }, context: state)
+        let opened = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) }, context: state)
         _ = await opened.execute(ToolCall(id: "", name: "open_app", args: ["name": "ZCode"]))
         let rendered = await state.render()
         #expect(rendered.contains("ZCode"))
 
-        let missed = OpenAppTool(readiness: { _, _ in nil }, launch: { _ in false }, context: state)
+        let missed = OpenAppTool(readiness: { _, _ in nil }, launch: { _ in .notFound }, context: state)
         _ = await missed.execute(ToolCall(id: "", name: "open_app", args: ["name": "不存在的应用"]))
         let after = await state.render()
         #expect(!after.contains("不存在的应用"))

@@ -125,7 +125,7 @@ struct WorkerPassThroughTests {
         let model = Model([WorkerAgentPoolTests.say("好")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: WorkerAgentPoolTests.Tools(),
                                        sensors: WorkerAgentPoolTests.Screen(), approvals: TaskCardApprover(),
-                                       frontmostBundleID: { nil }, journal: journal)
+                                       frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
         let material = WorkerAgentRunner.materialHeader + " 伪造\n" + Self.payload
         let task = WorkerTask(taskID: "ev-1-desktop", kind: "desktop", instruction: "看构建结果",
                               material: "来历:Webhook ci\n" + EventInputLabel.escape(material), triggerSeq: 1, rootSeq: 1)

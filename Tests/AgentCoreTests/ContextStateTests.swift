@@ -99,6 +99,22 @@ struct ContextStateTests {
         #expect(!rendered.contains("changes"))
     }
 
+    @Test("动作目标另列 target:轨迹仍按系统真实前台记(前台被抢走的线索不丢)")
+    func targetSeparateFromFrontmostTrace() async throws {
+        let front = FlippableFrontmost("备忘录")
+        let state = ContextState()
+        let executor = ContextTrackingExecutor(
+            inner: FlippingInner(flip: { front.flip(to: "Slack") }),
+            state: state, frontmostName: { front.value }, targetName: { "备忘录" })
+        _ = try await executor.execute(ToolCall(id: "", name: "click"))
+        let rendered = await state.render()
+        #expect(rendered.contains(#""target":"备忘录""#))
+        #expect(rendered.contains(#""frontmost":"Slack""#))
+        #expect(rendered.contains(#""from":"备忘录","to":"Slack""#))
+        await state.beginNewConversation()
+        #expect(!(await state.render()).contains("target"))
+    }
+
     @Test("前台读不到(nil)不清旧值")
     func frontmostNilKeeps() async {
         let state = ContextState()

@@ -139,7 +139,10 @@ final class AppEnvironment: ObservableObject {
         let frontmostTracker = FrontmostTracker()
         self.frontmostTracker = frontmostTracker
         let screenCapturer = ScreenCaptureKitCapturer(frontmost: frontmostTracker.effectiveFrontmost)
-        let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost)
+        // 动作目标(ADR-0021 第 4 条 2026-12-14 改正):观察、find_control、确认门控、前台守卫、状态块里的前台
+        // 都经这一个解析——任务有目标就以它为准(不管 Vela 在不在前台),否则 Vela 以外最近在前台的应用
+        let actionTarget = ActionTarget(recent: frontmostTracker.effectiveFrontmost)
+        let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost, target: actionTarget)
         self.snapshotter = snapshotter
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
         // 名称/强度/多模态开关来自设置(工单 10,ModelPreferences);无 key 装「一用就报错」占位;
@@ -174,9 +177,9 @@ final class AppEnvironment: ObservableObject {
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
             context: contextState,
-            // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作与截屏前,
-            // 前台是 Vela 就先切到 Vela 以外最近在前台的应用
-            foreground: .live(target: frontmostTracker.effectiveFrontmost))
+            // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作之前,
+            // 前台不是动作目标就先等用户停手、把它切过来
+            foreground: .live(target: actionTarget))
         // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
         // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
@@ -219,7 +222,8 @@ final class AppEnvironment: ObservableObject {
                                            rules: BuiltinRoutes.taskRules.all)
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
-        // hub 要拿表构造,这一次在主线程上同步读,之后的变动都经监视器在后台队列上重读
+        // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
+        // 之后的变动都经监视器在后台队列上重读
         let triggerReloader = TriggerRouteReloader.make(routes: routeLoader, triggersURL: VelaHome.url("triggers.json"))
         let startupLoad = triggerReloader.reloadRoutes()
         let initialTable = routeLoader.current
@@ -258,13 +262,17 @@ final class AppEnvironment: ObservableObject {
         let chatFeed = ChatFeed()
         self.chatFeed = chatFeed
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
-        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })  // 文本优先:观察不带图
+        // 文本优先:观察不带图。快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
+        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })
         let workers = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(
                 profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
-                frontmostBundleID: { frontmostTracker.effectiveFrontmost()?.bundleID ?? "" },
+                // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
+                frontmostBundleID: { actionTarget.bundleID ?? "" },
+                landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
                 gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
-                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },
+                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 前台轨迹:系统真实前台(排除 Vela)
+                targetName: { actionTarget.name },  // 状态块另列动作目标
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))

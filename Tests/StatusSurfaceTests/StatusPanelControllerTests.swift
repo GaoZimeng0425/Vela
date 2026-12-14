@@ -92,6 +92,28 @@ final class FakePanel: SurfacePaneling {
     }
 }
 
+/// 假定时器:记开/停,测试手动走一拍(代替 30Hz 时钟)
+@MainActor
+final class FakePointerPoller: PointerPolling {
+    private(set) var isRunning = false
+    private var onTick: (@MainActor () -> Void)?
+    func start(_ tick: @escaping @MainActor () -> Void) {
+        isRunning = true
+        onTick = tick
+    }
+    func stop() {
+        isRunning = false
+        onTick = nil
+    }
+    func tick() { onTick?() }
+}
+
+/// 假指针:测试改位置
+@MainActor
+final class FakePointer {
+    var location = NSPoint.zero
+}
+
 @MainActor
 final class FakePanelFactory: PanelMaking {
     private(set) var requests: [PanelRequest] = []
@@ -114,12 +136,18 @@ struct StatusPanelControllerTests {
     private func makeController(
         scheduler: ManualScheduler = ManualScheduler(),
         factory: FakePanelFactory = FakePanelFactory(),
-        menuTitles: ReferenceBox<[String]>? = nil
+        menuTitles: ReferenceBox<[String]>? = nil,
+        poller: FakePointerPoller = FakePointerPoller(),
+        pointer: FakePointer = FakePointer(),
+        cardHit: (@MainActor (NSPoint) -> Bool?)? = nil
     ) -> StatusPanelController {
         StatusPanelController(
             scheduler: scheduler,
             factory: factory,
-            menuUpdate: { update in menuTitles?.values.append(update.title) }
+            menuUpdate: { update in menuTitles?.values.append(update.title) },
+            pointerPoller: poller,
+            pointerLocation: { pointer.location },
+            cardHit: cardHit
         )
     }
 
@@ -199,6 +227,113 @@ struct StatusPanelControllerTests {
 
         #expect(decisions == [false])
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
+    }
+
+    @Test func idleWithdrawsGateButtons() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.idle)
+
+        #expect(!controller.model.showGateButtons)
+        #expect(controller.model.approveAction == nil)
+        #expect(controller.model.denyAction == nil)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+    }
+
+    @Test func gatePollsPointerOnlyWhileButtonsShown() {
+        let factory = FakePanelFactory()
+        let poller = FakePointerPoller()
+        let controller = makeController(factory: factory, poller: poller)
+
+        controller.show(.thinking(detail: ""))
+        #expect(!poller.isRunning)
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        #expect(poller.isRunning)
+        // 卡片位置不知道(假面板没上窗口):按可点处理
+        poller.tick()
+        #expect(factory.panels[0].ignoredMouseEvents.last == false)
+        controller.model.approveAction?()
+        #expect(!poller.isRunning)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        #expect(poller.isRunning)
+        controller.show(.idle)
+        #expect(!poller.isRunning)
+    }
+
+    @Test func pointerMovingInAndOutOfCardTogglesPassThrough() {
+        let factory = FakePanelFactory()
+        let poller = FakePointerPoller()
+        let pointer = FakePointer()
+        let card = NSRect(x: 100, y: 100, width: 200, height: 80)
+        let controller = makeController(factory: factory, poller: poller, pointer: pointer,
+                                        cardHit: { card.contains($0) })
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        let panel = factory.panels[0]
+        #expect(panel.ignoredMouseEvents.last == false)  // 出按钮:先整块可点
+
+        pointer.location = NSPoint(x: 10, y: 10)  // 卡外(出血区):穿透,点击落到底下的应用
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.last == true)
+        let afterOut = panel.ignoredMouseEvents.count
+        poller.tick()                               // 没变:不重复设
+        #expect(panel.ignoredMouseEvents.count == afterOut)
+
+        pointer.location = NSPoint(x: 150, y: 120)  // 移进卡片:可点
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.last == false)
+        pointer.location = NSPoint(x: 400, y: 120)  // 再移出
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.last == true)
+
+        controller.model.denyAction?()              // 离开放行形态:停拍、整块穿透
+        #expect(!poller.isRunning)
+        let afterDeny = panel.ignoredMouseEvents.count
+        poller.tick()
+        #expect(panel.ignoredMouseEvents.count == afterDeny)
+        #expect(panel.ignoredMouseEvents.last == true)
+    }
+
+    @Test func gateToggleForgetsCardFrame() {
+        let model = CaptionModel()
+        let measured = CGRect(x: 1, y: 2, width: 3, height: 4)
+        model.cardFrame = measured
+        model.showGateButtons = true
+        #expect(model.cardFrame == .zero)  // 换形状:旧位置作废,量到前整块可点
+        model.cardFrame = measured
+        model.showGateButtons = true       // 值没变:不作废
+        #expect(model.cardFrame == measured)
+        model.showGateButtons = false
+        #expect(model.cardFrame == .zero)
+    }
+
+    // MARK: 只有玻璃卡可点
+
+    /// 宿主是左上原点(NSHostingView 同款);卡片区域按宿主坐标给
+    private final class FlippedView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    @Test func clicksOutsideCardFallThroughBleed() {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let container = PanelContentContainerView(frame: parent.bounds)
+        parent.addSubview(container)
+        let hosting = FlippedView(frame: container.bounds)
+        container.embed(hosting)
+        hosting.frame = container.bounds
+        container.hitRegion = { (CGRect(x: 30, y: 24, width: 140, height: 40), 10) }
+
+        // 父视图左下原点:卡片占 y 36...76(= 100 - 24 - 40 ... 100 - 24)
+        #expect(container.hitTest(NSPoint(x: 100, y: 56)) != nil)
+        #expect(container.hitTest(NSPoint(x: 5, y: 5)) == nil)      // 左下出血
+        #expect(container.hitTest(NSPoint(x: 100, y: 90)) == nil)   // 卡片上方出血
+        #expect(container.hitTest(NSPoint(x: 31, y: 37)) == nil)     // 圆角外的角落
+
+        container.hitRegion = nil  // 没报卡片位置:整块都可点
+        #expect(container.hitTest(NSPoint(x: 5, y: 5)) != nil)
     }
 
     // MARK: 卡外出血

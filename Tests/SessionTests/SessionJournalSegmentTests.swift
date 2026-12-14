@@ -154,7 +154,7 @@ struct SessionJournalSegmentTests {
         let before = try #require(journal.loadMainLedger()).segments.map(\.id)
         let runner = WorkerAgentRunner(profile: .desktop, model: ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")]),
                                        tools: FakeWorkerTools(), sensors: BlankScreenSensor(), approvals: TaskCardApprover(),
-                                       frontmostBundleID: { nil }, journal: journal)
+                                       frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
         let result = await runner.run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1),
                                       inbox: AgentInbox()) { _ in }
         let taskID = try #require(result.journalID)

@@ -20,13 +20,18 @@ final class CaptionModel {
     /// 执行中的工具调用滚动(工单 07 拍板 #3:最近 3 条,末位最新)
     private(set) var toolLines: [String] = []
     /// 门控放行按钮(executing 且 true 时显示;点击经 actionSink 回传)
-    var showGateButtons = false
+    var showGateButtons = false {
+        // 卡片形状要变:旧位置作废,新位置量到之前整块可点(不至于按钮点不到)
+        didSet { if oldValue != showGateButtons { cardFrame = .zero } }
+    }
     var approveAction: (@MainActor () -> Void)?
     var denyAction: (@MainActor () -> Void)?
     /// 换行宽度上限(主屏 visibleFrame 宽的 60%,控制器注入)
     var maxWidth: CGFloat = 800
     /// 历史最大文本宽度(防 partial→终稿收缩跳跳闪;会话边界重置)
     private(set) var stableMinWidth: CGFloat = 0
+    /// 玻璃卡在宿主里的位置(左上原点;容器 hitTest 只认卡片,卡外出血不拦点击)。不参与渲染,不触发重绘
+    @ObservationIgnored var cardFrame: CGRect = .zero
 
     private var stabilizer = WidthStabilizer()
 
@@ -110,11 +115,17 @@ struct CaptionSurfaceView: View {
         .padding(.horizontal, Self.innerPad)
         .padding(.vertical, model.showGateButtons ? 14 : 15)
         .modifier(GlassCard())
+        // 报卡片位置给容器做点击区域;换出/撤掉放行按钮时重建读取器,置零后哪怕位置没变也重新量一次
+        .background(CardFrameReader(model: model).id(model.showGateButtons))
         .padding(Self.bleed)   // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
         .frame(maxWidth: model.maxWidth)
         .background(WidthReader(model: model))   // 量换行后的实际宽度
         .frame(minWidth: model.stableMinWidth)   // 历史最大宽:终稿变短也不收缩
+        .coordinateSpace(.named(Self.rootSpace))
     }
+
+    /// 整棵视图的坐标系(= 宿主 bounds,左上原点)
+    static let rootSpace = "captionRoot"
 
     // MARK: 常规形态(居中字幕)
 
@@ -328,6 +339,20 @@ private struct WidthReader: View {
             Color.clear
                 .onAppear { model.note(width: geo.size.width) }
                 .onChange(of: geo.size.width) { _, new in model.note(width: new) }
+        }
+    }
+}
+
+/// 把玻璃卡在宿主坐标系里的位置写进模型(布局变了跟着更新)
+private struct CardFrameReader: View {
+    let model: CaptionModel
+
+    var body: some View {
+        GeometryReader { geo in
+            let frame = geo.frame(in: .named(CaptionSurfaceView.rootSpace))
+            Color.clear
+                .onAppear { model.cardFrame = frame }
+                .onChange(of: frame) { _, new in model.cardFrame = new }
         }
     }
 }
