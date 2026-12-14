@@ -1,0 +1,201 @@
+import AppKit
+import Foundation
+import Testing
+@testable import EventCore
+@testable import Vela
+
+/// 手拨的闹钟:记下拨到哪,测试自己决定什么时候「到点」
+@MainActor
+final class ManualTimer: ScheduleTimer {
+    private(set) var armedAt: Date?
+    private var fire: (@MainActor () -> Void)?
+
+    func arm(at date: Date?, fire: @escaping @MainActor () -> Void) {
+        armedAt = date
+        self.fire = date == nil ? nil : fire
+    }
+
+    func ring() {
+        fire?()
+    }
+}
+
+/// 定时入口(第 8 步 8b):到点发事件、只补最近一次、6 小时宽限、首次见到之前不补、靠事件 id 去重
+@MainActor
+@Suite("ScheduleSource", .timeLimit(.minutes(1)))
+struct ScheduleSourceTests {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        return calendar
+    }
+
+    private func date(_ text: String) -> Date {
+        ISO8601DateFormatter().date(from: text)!
+    }
+
+    private let brief = ScheduleTrigger(name: "brief", title: "早报", instruction: "整理今天的日程",
+                                        spec: .daily(hour: 9, minute: 0, weekdays: []))
+
+    /// 一套测试夹具:可拨的时钟、手拨闹钟、记录交出的事件(deliver 结果可控)、记录错过的
+    @MainActor
+    final class Rig {
+        var now: Date
+        let timer = ManualTimer()
+        var delivered: [SourceEvent] = []
+        var accept = true
+        var missed: [ScheduleSource.Missed] = []
+        let state: ScheduleState
+        lazy var source = ScheduleSource(
+            state: state, calendar: calendar, now: { [unowned self] in self.now }, timer: timer,
+            deliver: { [unowned self] event in
+                guard self.accept else { return false }
+                self.delivered.append(event)
+                return true
+            },
+            onMissed: { [unowned self] in self.missed.append($0) })
+        private let calendar: Calendar
+
+        init(now: Date, calendar: Calendar, state: ScheduleState = ScheduleState(url: nil)) {
+            self.now = now
+            self.calendar = calendar
+            self.state = state
+        }
+    }
+
+    @Test("第一次见到之前的点不补;拨到下一个点,到点发一条、不算补发,再拨到下一天")
+    func firesAtSlot() async {
+        let rig = Rig(now: date("2026-12-14T02:00:00Z"), calendar: calendar)  // 当地 10:00,今天 09:00 已过
+        await rig.source.update([brief]).value
+        #expect(rig.delivered.isEmpty && rig.missed.isEmpty)
+        #expect(rig.timer.armedAt == date("2026-12-15T01:00:00Z"))
+        rig.now = date("2026-12-15T01:00:00Z").addingTimeInterval(0.3)  // 闹钟毫秒级的晚
+        rig.timer.ring()
+        await rig.source.refresh().value  // 排在到点那一遍之后:等它做完
+        #expect(rig.delivered.count == 1)
+        let event = rig.delivered[0]
+        #expect(event.id == "brief@2026-12-15T01:00:00Z" && event.type == "schedule.brief" && event.summary == "早报")
+        #expect(event.occurredAt == date("2026-12-15T01:00:00Z").timeIntervalSince1970)
+        #expect(event.body == .object(["name": .string("brief"), "instruction": .string("整理今天的日程"),
+                                       "scheduledAt": .string("2026-12-15T09:00:00+08:00"), "late": .bool(false)]))
+        #expect(rig.timer.armedAt == date("2026-12-16T01:00:00Z"))
+        // 同一时刻再看一遍:已处理,不再发
+        await rig.source.refresh().value
+        #expect(rig.delivered.count == 1)
+    }
+
+    @Test("睡过了 09:00、10:00 醒来:补发一次(late、标题加补发);错过好几天也只补最近一次")
+    func catchesUpLatestOnly() async {
+        let rig = Rig(now: date("2026-12-10T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        #expect(rig.delivered.count == 0)
+        rig.now = date("2026-12-14T02:00:00Z")  // 中间错过 10 日到 14 日每天 09:00
+        await rig.source.refresh().value
+        #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
+        #expect(rig.delivered[0].summary == "早报(补发)")
+        if case .object(let body) = rig.delivered[0].body { #expect(body["late"] == .bool(true)) }
+        #expect(rig.missed.isEmpty)
+    }
+
+    @Test("晚了超过 6 小时:不补,交一条「错过」,只交一次")
+    func beyondGrace() async {
+        let rig = Rig(now: date("2026-12-13T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        rig.now = date("2026-12-14T07:00:01Z")  // 09:00 之后 6 小时又 1 秒
+        await rig.source.refresh().value
+        #expect(rig.delivered.isEmpty)
+        #expect(rig.missed == [ScheduleSource.Missed(trigger: brief, slot: date("2026-12-14T01:00:00Z"))])
+        await rig.source.refresh().value
+        #expect(rig.missed.count == 1)
+        // 恰好 6 小时还补
+        let edge = Rig(now: date("2026-12-13T00:00:00Z"), calendar: calendar)
+        await edge.source.update([brief]).value
+        edge.now = date("2026-12-14T07:00:00Z")
+        await edge.source.refresh().value
+        #expect(edge.delivered.count == 1 && edge.missed.isEmpty)
+    }
+
+    @Test("hub 没收下:不记已处理,下一遍再发同一个点")
+    func retriesWhenNotAccepted() async {
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        rig.now = date("2026-12-14T01:00:00Z")
+        rig.accept = false
+        await rig.source.refresh().value
+        #expect(rig.delivered.isEmpty)
+        rig.accept = true
+        await rig.source.refresh().value
+        #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
+    }
+
+    @Test("去掉某项撤掉它的闹钟;时间表改了当新的一项,不补改之前的点")
+    func configChanges() async {
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([brief]).value
+        #expect(rig.timer.armedAt == date("2026-12-14T01:00:00Z"))
+        await rig.source.update([]).value
+        #expect(rig.timer.armedAt == nil)
+        await rig.source.update([brief]).value
+        // 10:30 把时间改成 10:00:今天 10:00 在改之前,不补
+        rig.now = date("2026-12-14T02:30:00Z")
+        let moved = ScheduleTrigger(name: "brief", title: "早报", instruction: "整理今天的日程", spec: .daily(hour: 10, minute: 0, weekdays: []))
+        await rig.source.update([moved]).value
+        #expect(rig.delivered.isEmpty)
+        #expect(rig.timer.armedAt == date("2026-12-15T02:00:00Z"))
+    }
+
+    @Test("状态落盘:重新打开仍记得第一次见到;状态文件 600")
+    func statePersists() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vela-schedule-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar, state: ScheduleState(url: url))
+        await first.source.update([brief]).value
+        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o600)
+        // 重启:09:30 起来,09:00 晚于第一次见到,补
+        let second = Rig(now: date("2026-12-14T01:30:00Z"), calendar: calendar, state: ScheduleState(url: url))
+        await second.source.update([brief]).value
+        #expect(second.delivered.count == 1)
+        // 再重启:已处理记在文件里,不再发
+        let third = Rig(now: date("2026-12-14T01:40:00Z"), calendar: calendar, state: ScheduleState(url: url))
+        await third.source.update([brief]).value
+        #expect(third.delivered.isEmpty)
+    }
+
+    @Test("同一个点交给 hub 两次(状态没来得及记就重启):日志库里只有一条")
+    func hubDeduplicates() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let event = ScheduleSource.event(brief, slot: date("2026-12-14T01:00:00Z"), late: false, calendar: calendar)
+        #expect(await hub.receive(event, from: TriggerConfig.scheduleEntry) != nil)
+        #expect(await hub.receive(event, from: TriggerConfig.scheduleEntry) == nil)
+        #expect(try store.events(ofType: "schedule.brief").events.count == 1)
+        #expect(try store.events(ofType: "schedule.brief").events.first?.source == "schedule")
+    }
+
+    @Test("墙上时间闹钟:拨到已过的时刻立即到点;重拨替换、拨 nil 撤掉")
+    func wallClockTimer() async {
+        let timer = WallClockTimer()
+        var rang: [String] = []
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            timer.arm(at: Date.distantFuture) { rang.append("远处") }
+            timer.arm(at: Date(timeIntervalSince1970: 0)) {  // 替换掉上一个
+                rang.append("已过")
+                done.resume()
+            }
+        }
+        timer.arm(at: nil) {}
+        #expect(rang == ["已过"])
+    }
+
+    @Test("醒来、时钟改了、时区变了:都叫一次重看")
+    func wakeSignals() async {
+        var calls = 0
+        let signals = ScheduleWakeSignals { calls += 1 }
+        defer { signals.stop() }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        #expect(calls == 3)
+    }
+}
