@@ -64,6 +64,29 @@ struct EventCoreTests {
         #expect(holder == nil)  // b 出队了,没拿到也没占位
     }
 
+    @Test("HandToken 取消先于入队:不挂、得 cancelled、不排队也不占位")
+    func tokenCancelledBeforeEnqueue() async throws {
+        let token = HandToken()
+        try await token.acquire(id: "a")
+        // 进 acquire 之前任务就已取消:取消处理器在入队之前跑
+        let queued = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await token.acquire(id: "b")
+        }
+        await #expect(throws: HandToken.HandTokenError.cancelled) { try await queued.value }
+        #expect(await token.queuedIDs.isEmpty)
+        #expect(await token.currentHolder == "a")
+
+        // 令牌空着时同样:已取消的调用方不拿号
+        await token.release(id: "a")
+        let free = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await token.acquire(id: "c")
+        }
+        await #expect(throws: HandToken.HandTokenError.cancelled) { try await free.value }
+        #expect(await token.currentHolder == nil)
+    }
+
     @Test("HandToken 语音插队最前")
     func tokenVoicePriority() async throws {
         let token = HandToken()

@@ -34,7 +34,7 @@ public actor HandToken {
     public func acquire(id: String, priority: Priority = .background) async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                self.enqueue(Waiter(id: id, priority: priority, continuation: continuation))
+                self.enqueueUnlessCancelled(Waiter(id: id, priority: priority, continuation: continuation))
             }
         } onCancel: {
             Task { await self.cancelWaiter(id: id) }
@@ -61,6 +61,16 @@ public actor HandToken {
     }
 
     // MARK: - 私有
+
+    /// 进来时已取消:取消处理器已经跑过(它的 cancelWaiter 在这段之后才轮到,找不到人),不排队也不拿号。
+    /// 这段与入队在同一隔离域里一口气做完;之后才到的取消由 cancelWaiter 出队
+    private func enqueueUnlessCancelled(_ waiter: Waiter) {
+        guard !Task.isCancelled else {
+            waiter.continuation.resume(throwing: HandTokenError.cancelled)
+            return
+        }
+        enqueue(waiter)
+    }
 
     private func enqueue(_ waiter: Waiter) {
         if holderID == nil, waiters.isEmpty {
