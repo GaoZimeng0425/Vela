@@ -48,6 +48,9 @@ struct GatePanelSizingTests {
 
         // 窗口跟上内容:按钮不被裁掉
         #expect(panel.frame.size == content)
+        // 卡片底边离可用区底仍是 72(窗口底 48 + 原 24 出血):底部出血加大只下移窗口
+        let visible = try #require(PanelRequest.primaryScreen()?.visibleFrame)
+        #expect(panel.frame.minY + CaptionSurfaceView.bleed.bottom == visible.minY + 48 + 24)
         // 命令换行而非单行省略:单行宽远超上限,至少比「标题 + 一行命令」多出一行
         let maxWidth = ((PanelRequest.primaryScreen()?.visibleFrame.width ?? 1280) * 0.6).rounded(.down)
         #expect(content.width <= maxWidth)

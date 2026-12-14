@@ -120,6 +120,9 @@ final class RealPanelFactory: PanelMaking {
 /// SwiftUI 内容变化只会触发宿主自身的 layout(),不会让容器重新布局——
 /// 面板一旦以小尺寸建好(比如先出「思考中」),之后的长内容(放行面板的命令 + 按钮)就被裁掉。
 final class SelfSizingHostingView<Content: View>: NSHostingView<Content> {
+    /// 面板不激活 app、不成 key:不放行首击,第一下点击会被吞掉(放行按钮要点两次)
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func layout() {
         super.layout()
         // 半点容差:窗口按整点取整,严格不等会每遍布局都判不一致、反复重排

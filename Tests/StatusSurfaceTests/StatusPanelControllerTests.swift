@@ -160,6 +160,69 @@ struct StatusPanelControllerTests {
         #expect(request.bottomMargin == 48)
     }
 
+    // MARK: 放行卡可点(首帧即放行卡时穿透要关掉)
+
+    @Test func firstShowAwaitingApprovalMakesPanelClickable() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+
+        // 工厂按 request 建窗(默认穿透),建好后必须立即改成可点
+        #expect(factory.requests[0].ignoresMouseEvents)
+        #expect(factory.panels[0].ignoredMouseEvents.last == false)
+    }
+
+    @Test func approvingRestoresMousePassThrough() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+        var decisions: [Bool] = []
+        controller.onGateDecision = { decisions.append($0) }
+
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.model.approveAction?()
+
+        #expect(decisions == [true])
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+    }
+
+    @Test func denyingRestoresMousePassThrough() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+        var decisions: [Bool] = []
+        controller.onGateDecision = { decisions.append($0) }
+
+        controller.show(.thinking(detail: ""))
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        #expect(factory.panels[0].ignoredMouseEvents.last == false)
+        controller.model.denyAction?()
+
+        #expect(decisions == [false])
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+    }
+
+    // MARK: 卡外出血
+
+    @Test func bleedCoversDownwardShadow() {
+        let bleed = CaptionSurfaceView.bleed
+        #expect(bleed.bottom >= GlassCard.shadowRadius + GlassCard.shadowOffsetY)
+        #expect(bleed.leading >= GlassCard.shadowRadius)
+        #expect(bleed.trailing >= GlassCard.shadowRadius)
+        #expect(bleed.top >= GlassCard.shadowRadius - GlassCard.shadowOffsetY)
+    }
+
+    @Test func windowDropsByExtraBottomBleedSoCardStaysPut() throws {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+
+        controller.show(.dictating(partial: "位置"))
+
+        let container = try #require(factory.contentViews[0] as? PanelContentContainerView)
+        // 原四边 24 出血时窗口底距 48、卡片底距 72;底部出血加大后窗口下移同样多,卡片底距仍 72
+        let cardBottom: CGFloat = container.bottomMargin + CaptionSurfaceView.bleed.bottom
+        #expect(abs(cardBottom - 72) < 0.001)
+    }
+
     @Test func partialStreamDoesNotRePresentPanel() {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
