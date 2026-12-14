@@ -41,7 +41,7 @@
 命令头怎么取:
 
 - **多词命令**(git、gh、brew、npm、pnpm、yarn、cargo、go、pip、pip3、gem、composer、dotnet、docker、podman、kubectl、helm、swift、hub、svn、hg):程序名 + 紧跟其后的子命令;子命令之后的参数与选项不进命令头。`git status -s` 记成 `git status`。选项排在子命令前面的(`git -C dir status`)没有命令头。`uv`、`rustup` 不算多词命令:它们的 `run` 后面跟的是任意命令(`uv run python x.py`),按整条命令记。
-- **跑东西的子命令带上被跑的那一个词**:`npm run build`、`docker run ubuntu` 各记成自己——别的脚本、别的镜像不算,带路径的不算。
+- **跑东西的子命令带上被跑的那一个词**:`npm run build`、`docker run ubuntu` 各记成自己——别的脚本、别的镜像不算,带路径的不算,带 `@` 的也不算(`go run 模块@版本` 是从网上下载下来再跑)。
 - **再分一层的带上第三层**:`swift package build`、`docker compose up`、`dotnet tool list`,各子命令各记各的。
 - **其余程序**:整条命令(词与词之间压成一个空格)就是命令头。「允许一次 rm」不能变成「任何 rm 都不问」:`rm -rf build` 只管它自己。
 - **程序名带路径**(`./x.sh`、`/bin/bash`)没有命令头。
@@ -51,6 +51,7 @@
   - 下载下来就跑的(与 npx 同一件事)、调插件的:`npm x`、`npm exec`、`pnpm dlx`、`npm explore`、`swift package plugin`;
   - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`、`npm pkg`、`pnpm up`——装什么由参数定,装的东西当场跑安装脚本;改了配置或清单(`npm config set script-shell`、`npm pkg set scripts.preinstall=…`),之后别的命令也照着跑;
   - 起服务、开监听口的:`git daemon`、`kubectl proxy`、`gem server`;
+  - 这一层只是前缀、后面还能跟别的子命令的:`pnpm recursive`、`yarn workspace`、`composer global`;`pip wheel`(当场构建远程地址上的包);
   - 再分一层里面再起命令、装东西的:`docker compose exec`、`docker compose run`、`dotnet tool install`、`gh extension install`;
   - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`;`gh workflow`(免审触发远端流程)、`gh api`(拿着用户的令牌发任意请求);`go env`。
 
