@@ -264,10 +264,10 @@ final class AppEnvironment: ObservableObject {
                 profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
                 // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
+                landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
                 gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
                 frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 前台轨迹:系统真实前台(排除 Vela)
                 targetName: { actionTarget.name },  // 状态块另列动作目标
-                landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))

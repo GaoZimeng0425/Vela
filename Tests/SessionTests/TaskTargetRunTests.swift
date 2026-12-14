@@ -28,7 +28,7 @@ struct TaskTargetRunTests {
         let probe = TargetProbe()
         let sensor = ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", pid: 55) })
         let runner = WorkerAgentRunner(profile: profile, model: ControlledModel([ControlledModel.call(call), ControlledModel.say("好了")]),
-                                       tools: probe, sensors: sensor, approvals: TaskCardApprover(), frontmostBundleID: { nil })
+                                       tools: probe, sensors: sensor, approvals: TaskCardApprover(), frontmostBundleID: { nil }, landing: { $0 })
         let task = WorkerTask(taskID: "t-\(kind)", kind: kind, instruction: "做事", triggerSeq: 1, rootSeq: 1)
         _ = await runner.run(task, inbox: AgentInbox()) { _ in }
         return probe
@@ -80,7 +80,7 @@ struct TaskTargetRunTests {
         let sensor = ScreenSensor(snapshot: { scene.snapshot() })
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.say("好了")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: probe, sensors: sensor,
-                                       approvals: TaskCardApprover(), frontmostBundleID: { nil })
+                                       approvals: TaskCardApprover(), frontmostBundleID: { nil }, landing: { $0 })
         _ = await runner.run(WorkerTask(taskID: "t-h1", kind: "desktop", instruction: "做事", triggerSeq: 1, rootSeq: 1),
                              inbox: AgentInbox()) { _ in }
         let memo = TaskTarget.App(pid: 55, name: "备忘录")
@@ -106,7 +106,7 @@ struct TaskTargetRunTests {
         let approvals = TaskCardApprover()
         let model = ControlledModel([ControlledModel.call("press_key", ["key": "enter"], id: "k1"), ControlledModel.say("好了")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: TargetProbe(), sensors: sensor,
-                                       approvals: approvals, frontmostBundleID: { scene.actionTarget.bundleID })
+                                       approvals: approvals, frontmostBundleID: { scene.actionTarget.bundleID }, landing: { $0 })
         let run = Task {
             await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1),
                              inbox: AgentInbox()) { _ in }
@@ -115,6 +115,52 @@ struct TaskTargetRunTests {
         approvals.decide(taskID: "t-term", approved: true)
         _ = await run.value
         #expect(scene.recent == safari)
+    }
+
+    struct Field: UIElementHandle {
+        let ownerPID: pid_t?
+        var summary: String { "输入框" }
+        var isTextInput: Bool { true }
+        func currentFrame() -> CGRect? { CGRect(x: 0, y: 0, width: 10, height: 10) }
+        func press() -> PressOutcome { .unsupported }
+        func focus() -> Bool { true }
+    }
+
+    struct Fields: ElementResolving {
+        let table: [String: Field]
+        func element(for ref: String) -> (any UIElementHandle)? { table[ref] }
+    }
+
+    @Test("经执行器链:目标是备忘录,不带 ref 的换行不确认;带 ref(属主终端)的 type_text \"ls\\n\" 弹终端回车确认")
+    func landingThroughExecutorChain() async {
+        let notes = FrontmostApp(pid: 55, localizedName: "备忘录", bundleID: "com.apple.Notes")
+        let terminal = FrontmostApp(pid: 70, localizedName: "终端", bundleID: "com.apple.Terminal")
+        let apps: [pid_t: FrontmostApp] = [55: notes, 70: terminal]
+        let actionTarget = ActionTarget(recent: { notes }, running: { apps[$0] })
+        let fields = Fields(table: ["e3": Field(ownerPID: 70)])
+        let probe = TargetProbe()
+        let approvals = TaskCardApprover()
+        let model = ControlledModel([
+            ControlledModel.call("type_text", ["text": "ls\n"], id: "plain"),
+            ControlledModel.call("type_text", ["text": "ls\n", "ref": "e3"], id: "ref"),
+            ControlledModel.say("好了"),
+        ])
+        // 与真机同一种装配:门控按 actionTarget.bundleID 判,落点解析经 landing 包在门控外
+        let runner = WorkerAgentRunner(
+            profile: .desktop, model: model, tools: probe,
+            sensors: ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", bundleID: "com.apple.Notes", pid: 55) }),
+            approvals: approvals, frontmostBundleID: { actionTarget.bundleID },
+            landing: { LandingExecutor(inner: $0, target: actionTarget, elements: fields) })
+        let run = Task {
+            await runner.run(WorkerTask(taskID: "t-land", kind: "desktop", instruction: "跑命令", triggerSeq: 1, rootSeq: 1),
+                             inbox: AgentInbox()) { _ in }
+        }
+        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-land"] }
+        #expect(probe.all.count == 1)  // 第一步(落在备忘录)没问就执行了;第二步落在终端,停在确认上
+        #expect(approvals.pending.first?.reason.contains("终端") == true)
+        approvals.decide(taskID: "t-land", approved: true)
+        _ = await run.value
+        #expect(probe.all.count == 2)
     }
 
     @Test("不看屏幕的任务(rewrite):不记目标,工具里读到 nil")

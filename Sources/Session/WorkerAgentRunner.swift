@@ -86,8 +86,8 @@ public final class WorkerAgentRunner {
     /// 这件任务要操作的应用(状态块里单列,动作前会切过去)
     private let targetName: @Sendable () -> String?
     /// 落点解析(真机 = ScreenContext 的 LandingExecutor):包在门控外,每次工具调用算一次落点应用,
-    /// 门控与前台守卫读同一个结果;nil = 不包
-    private let landing: (@Sendable (any ToolExecuting) -> any ToolExecuting)?
+    /// 门控与前台守卫读同一个结果。必须传(防漏接);不需要的装配显式传 `{ $0 }`
+    private let landing: @Sendable (any ToolExecuting) -> any ToolExecuting
     /// 状态块(只给看屏幕的 profile;与工具注册表共用同一份,每次运行开头清掉任务态)
     private let context: ContextState?
     /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
@@ -101,12 +101,12 @@ public final class WorkerAgentRunner {
         sensors: (any Sensing)?,
         approvals: TaskCardApprover,
         frontmostBundleID: @escaping @Sendable () async -> String?,
+        landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting,
         gate: any GateKeeping = RuleTableGateKeeper(),
         journal: SessionJournal? = nil,
         modelName: String? = nil,
         frontmostName: @escaping @Sendable () -> String? = { nil },
         targetName: @escaping @Sendable () -> String? = { nil },
-        landing: (@Sendable (any ToolExecuting) -> any ToolExecuting)? = nil,
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30
@@ -181,7 +181,7 @@ public final class WorkerAgentRunner {
                                           onSettled: { _ in progress(.approvalSettled) })
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
                                   memory: memory, onDecision: { decision in await recorder.gate(decision) })
-        let landed = landing?(gated) ?? gated  // 门控按这次的落点应用判(带 ref 按元素属主)
+        let landed = landing(gated)  // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
             ContextTrackingExecutor(inner: landed, state: $0, frontmostName: frontmostName, targetName: targetName)
         } ?? landed

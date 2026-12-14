@@ -53,10 +53,10 @@ public actor ContextState {
         frontmost = name
     }
 
-    /// 这件任务要操作的应用(动作目标;nil = 读不到,不清旧值)。与 frontmost 分开:frontmost 是系统真实前台
+    /// 这件任务要操作的应用(动作目标)。与 frontmost 分开:frontmost 是系统真实前台。
+    /// nil / 空 = 现在没有可认的目标(目标退出、open_app 认不出后被清空):清掉旧值,不留过期的名字
     public func note(target name: String?) {
-        guard let name, !name.isEmpty else { return }
-        target = name
+        target = name.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     public func note(trace entry: Trace) {
@@ -75,7 +75,7 @@ public actor ContextState {
 
     // MARK: - 生命周期
 
-    /// 新对话开新链:任务态(前台轨迹/已发现元素/最新前台)丢弃;已知应用保留(机器事实,与任务无关)。
+    /// 新对话开新链:任务态(前台轨迹/已发现元素/最新前台/动作目标 target)丢弃;已知应用保留(机器事实,与任务无关)。
     public func beginNewConversation() {
         frontmost = nil
         target = nil

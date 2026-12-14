@@ -17,7 +17,7 @@ struct WorkerAgentRunnerTests {
                         approvals: TaskCardApprover = TaskCardApprover(), journal: SessionJournal? = nil,
                         maxSteps: Int = 30) -> WorkerAgentRunner {
         WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: BlankScreenSensor(), approvals: approvals,
-                          frontmostBundleID: { nil }, journal: journal, modelName: "m", maxSteps: maxSteps)
+                          frontmostBundleID: { nil }, landing: { $0 }, journal: journal, modelName: "m", maxSteps: maxSteps)
     }
 
     /// 进度收集
