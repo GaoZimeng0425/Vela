@@ -7,6 +7,7 @@ import Testing
 struct StatusArbiterTests {
     final class Panel: StatusPresenting {
         var onGateDecision: (@MainActor (Bool) -> Void)?
+        var onGateAlways: (@MainActor () -> Void)?
         var shown: [SessionPhase] = [] { didSet { wake() } }
         var heard: [String?] = []
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -49,13 +50,16 @@ struct StatusArbiterTests {
         let approval = arbiter.presenter(for: .approval)
         let capture = arbiter.presenter(for: .capture)
         approval.onGateDecision = { _ in }
+        approval.onGateAlways = {}
         approval.show(.executing(label: "执行命令?", awaitingApproval: true))
         capture.show(.dictating(partial: "说"))
         capture.show(.idle)
         #expect(panel.shown == [.executing(label: "执行命令?", awaitingApproval: true)])
         #expect(panel.onGateDecision != nil)
+        #expect(panel.onGateAlways != nil)
         capture.show(.dictating(partial: "又说"))
         approval.onGateDecision = nil
+        approval.onGateAlways = nil
         approval.show(.executing(label: "已放行,执行中…", awaitingApproval: false))
         approval.show(.idle)
         #expect(panel.shown.suffix(2) == [.executing(label: "已放行,执行中…", awaitingApproval: false), .dictating(partial: "又说")])

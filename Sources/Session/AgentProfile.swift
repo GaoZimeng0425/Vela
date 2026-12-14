@@ -53,3 +53,9 @@ extension AgentProfile {
         toolNames: ["type_text"],
         observesScreen: false)
 }
+
+extension AgentProfile {
+    /// 只读规划档留下的工具(ADR-0025):看屏、查控件、查应用、打开应用——打开只是把窗口换到前面,不改任何东西。
+    /// 没有沙箱,保证不了一条命令只读,所以 run_script 不在其中。其余工具这一档不给,连目录里都不出现
+    public static let planningTools: Set<String> = ["look", "find_control", "list_apps", "open_app"]
+}

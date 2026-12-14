@@ -14,6 +14,23 @@ public enum Verdict: Sendable, Equatable {
 /// 门控判定(纯函数,可单测)。
 public protocol GateKeeping: Sendable {
     func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict
+    /// 这条规则记进「始终允许」清单的样子(ADR-0025);nil = 这条规则不给「始终允许」,卡上不出这个按钮
+    func alwaysRule(for ruleID: String) -> AlwaysRule?
+    /// 这次调用对不对得上清单;对得上返回清单里那一条的键
+    func alwaysMatch(ruleID: String, allowed: Set<String>) -> String?
+}
+
+extension GateKeeping {
+    /// 默认按规则 id 原样记、原样比;规则表对 run_script 按命令头记(见 `RuleTableGateKeeper`)。
+    /// 这两个是协议的正式要求:执行器拿的是 `any GateKeeping`,写在扩展里不进协议的话不会动态派发,
+    /// 规则表自己的实现就永远不会被调到(2026-12-14 测试抓到过)
+    public func alwaysRule(for ruleID: String) -> AlwaysRule? {
+        AlwaysRule(key: ruleID, scope: ruleID)
+    }
+
+    public func alwaysMatch(ruleID: String, allowed: Set<String>) -> String? {
+        allowed.contains(ruleID) ? ruleID : nil
+    }
 }
 
 /// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script / quit_app。
@@ -58,10 +75,18 @@ public struct RuleTableGateKeeper: GateKeeping {
         if let chord, chord.modifiers.contains(.command), chord.mainKeyCode == KeyChord.letterKeys["q"] {
             return .confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
         }
-        // 规则 3:快捷指令可含「运行 Shell 脚本」,能力等价执行命令
+        // 规则 3:快捷指令可含「运行 Shell 脚本」,能力等价执行命令;规则 id 与放行记忆按快捷指令名(ADR-0025:
+        // 原先所有快捷指令共用一个 id,给一条点「始终允许」等于全部放开)。
+        // 名字进面板与规则 id:缺名字、过长、带换行/不可见字符的直接拒(与 quit_app 同理),不让用户对着看不全的名字点放行
         if call.name == "run_shortcut" {
-            let name = call.string("name") ?? "?"
-            return .confirm(ruleID: "run-shortcut", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
+            guard let name = call.string("name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
+                return .reject(reason: "run_shortcut 缺少快捷指令名")
+            }
+            guard !Self.hasHiddenCharacters(name) else {
+                return .reject(reason: "快捷指令名里有换行或不可见字符,面板无法如实展示,已拒绝")
+            }
+            guard name.count <= Self.maxNameLength else { return .reject(reason: "run_shortcut 快捷指令名过长") }
+            return .confirm(ruleID: "run-shortcut:\(name)", reason: "快捷指令「\(name)」可能包含 Shell 脚本等动作,放行执行?")
         }
         // 规则 6:退出应用(与 ⌘Q 同理);放行记忆按应用名(同一应用本链只问一次,换一个重问)。
         // 名字进面板与规则 id:缺名字、过长、带换行/不可见字符的直接拒,不让用户对着看不全的名字点放行
@@ -69,11 +94,8 @@ public struct RuleTableGateKeeper: GateKeeping {
             guard let name = call.string("name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
                 return .reject(reason: "quit_app 缺少应用名")
             }
-            let hidden = name.unicodeScalars.contains {
-                [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
-            }
-            guard !hidden else { return .reject(reason: "应用名里有换行或不可见字符,面板无法如实展示,已拒绝") }
-            guard name.count <= 80 else { return .reject(reason: "quit_app 应用名过长") }
+            guard !Self.hasHiddenCharacters(name) else { return .reject(reason: "应用名里有换行或不可见字符,面板无法如实展示,已拒绝") }
+            guard name.count <= Self.maxNameLength else { return .reject(reason: "quit_app 应用名过长") }
             return .confirm(ruleID: "quit-app:\(name.lowercased())", reason: "退出「\(name)」?有未保存内容时应用会自己提示保存")
         }
         // 规则 5:shell 命令每条都要放行,面板展示完整命令;放行记忆按命令(同一条本会话只问一次,换一条重问)。
@@ -81,7 +103,7 @@ public struct RuleTableGateKeeper: GateKeeping {
         if call.name == "run_script" {
             guard let command = ScriptCommand.text(of: call) else { return .reject(reason: "run_script 缺少命令") }
             if let problem = ScriptCommand.undisplayableReason(command) { return .reject(reason: problem) }
-            return .confirm(ruleID: "run-script:\(command)", reason: "执行命令?\n\(command)")
+            return .confirm(ruleID: "\(Self.scriptRulePrefix)\(command)", reason: "执行命令?\n\(command)")
         }
         return .pass
     }
@@ -91,13 +113,79 @@ public struct RuleTableGateKeeper: GateKeeping {
         return returnKeyCodes.contains(main)
             || (chord.modifiers.contains(.control) && controlEnterKeyCodes.contains(main))
     }
+
+    /// 名字长度上限(应用名、快捷指令名):面板一行放得下
+    static let maxNameLength = 80
+
+    /// 格式字符(零宽、双向覆盖等)与换行、段落分隔符:面板显示会与实际不一致
+    static func hasHiddenCharacters(_ name: String) -> Bool {
+        name.unicodeScalars.contains {
+            [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+        }
+    }
+}
+
+// MARK: - 始终允许(ADR-0025):规则表各条规则记成什么、怎么对
+
+extension RuleTableGateKeeper {
+    /// 规则表里 run_script 那条规则的 id 前缀;后面是命令原文(规则 id)或命令头(清单里的键)
+    static let scriptRulePrefix = "run-script:"
+
+    public func alwaysRule(for ruleID: String) -> AlwaysRule? {
+        if ruleID.hasPrefix(Self.scriptRulePrefix) {
+            return ScriptHead.rule(String(ruleID.dropFirst(Self.scriptRulePrefix.count)))
+        }
+        for (prefix, kind) in Self.namedRules where ruleID.hasPrefix(prefix) {
+            let name = String(ruleID.dropFirst(prefix.count))
+            return name.isEmpty ? nil : AlwaysRule(key: ruleID, scope: "\(kind)「\(name)」")
+        }
+        return Self.keyRules[ruleID].map { AlwaysRule(key: ruleID, scope: $0) }
+    }
+
+    public func alwaysMatch(ruleID: String, allowed: Set<String>) -> String? {
+        if ruleID.hasPrefix(Self.scriptRulePrefix) {
+            guard let rule = alwaysRule(for: ruleID), allowed.contains(rule.key) else { return nil }
+            return rule.key
+        }
+        return alwaysRule(for: ruleID) != nil && allowed.contains(ruleID) ? ruleID : nil
+    }
+
+    /// 不带参数的几条按键规则 → 「始终允许」管什么的说明
+    static let keyRules: [String: String] = [
+        "terminal-enter": "在终端里按回车",
+        "cmd-q": "⌘Q 退出应用",
+    ]
+
+    /// 带对象的两类规则:规则 id 前缀 → 种类(后面是应用名 / 快捷指令名)
+    static let namedRules = [("quit-app:", "退出应用"), ("run-shortcut:", "快捷指令")]
+
+    /// 清单里的键怎么给人看(审批卡与设置页共用):种类 + 对象。不认识的键原样给
+    public static func describe(_ key: String) -> AlwaysRuleLabel {
+        for (prefix, kind) in namedRules where key.hasPrefix(prefix) {
+            return AlwaysRuleLabel(kind: kind, target: String(key.dropFirst(prefix.count)))
+        }
+        if key.hasPrefix(scriptRulePrefix) { return AlwaysRuleLabel(kind: "脚本", target: String(key.dropFirst(scriptRulePrefix.count))) }
+        if let scope = keyRules[key] { return AlwaysRuleLabel(kind: "按键", target: scope) }
+        return AlwaysRuleLabel(kind: "其他", target: key)
+    }
 }
 
 // MARK: - 放行与中间件
 
-/// 向用户请求放行(面板按钮实现;false = 拒绝/超时/取消)。
+/// 用户对一次放行的回答(ADR-0025 起三态)。
+public enum Approval: Sendable, Equatable {
+    /// 拒绝 / 超时 / 运行被停止
+    case denied
+    /// 放行:这次运行内同一条规则不再问
+    case allowed
+    /// 始终允许:写进清单,以后对得上的调用都不再问
+    case always
+}
+
+/// 向用户请求放行(面板按钮实现)。
 public protocol Approving: Sendable {
-    func approve(reason: String) async -> Bool
+    /// alwaysRule:这条规则能「始终允许」时它记进清单的样子;nil = 卡上不出「始终允许」
+    func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval
 }
 
 /// 用户拒绝放行:中止整个任务(不是普通工具失败)。
@@ -106,9 +194,9 @@ public struct GateDenied: Error, Sendable, Equatable {
     public init(reason: String) { self.reason = reason }
 }
 
-/// 放行记忆:放行过的规则集合。编排层把同一个实例注入每次新建的执行器,跨运行保留;
-/// 主 Agent 距上次运行结束超过清理窗口、或「重新开始」时 reset(ADR-0024 第 7 节;原 ADR-0014 的延续链已退役)。
-/// 锁保护的引用类型:编排层(init 同步恢复)与 actor 执行器都要同步读写。
+/// 放行记忆:一次运行内放行过的规则集合(隔离单位是干活 Agent 的这次运行,ADR-0024 4.2 第 1 条;
+/// 原 ADR-0014 的延续链已退役)。每次运行新建一个,编排层注入这次运行的执行器。
+/// 锁保护的引用类型:编排层与 actor 执行器都要同步读写。
 public final class ApprovalMemory: @unchecked Sendable {
     private let lock = NSLock()
     private var ids: Set<String> = []
@@ -123,7 +211,7 @@ public final class ApprovalMemory: @unchecked Sendable {
         lock.withLock { ids.contains(ruleID) }
     }
 
-    /// 清空(超过清理窗口 / 首次运行 / 重新开始)。
+    /// 清空。
     public func reset() {
         lock.withLock { ids.removeAll() }
     }
@@ -141,39 +229,49 @@ public final class ApprovalMemory: @unchecked Sendable {
 /// 一次非直通的门控裁决(上报给会话记录,ADR-0020;pass 不报)。
 public struct GateDecision: Sendable, Equatable, Codable {
     public enum Outcome: String, Sendable, Equatable, Codable {
-        /// 用户点了放行
+        /// 用户点了放行(或始终允许,见 `always`)
         case approved
         /// 用户拒绝 / 超时
         case denied
         /// 等放行时会话被打断
         case cancelled
-        /// 本链已放行过同一规则,直通
+        /// 这次运行内放行过同一规则,直通
         case remembered
         /// 规则表直接拒(不问用户,失败结果回喂)
         case rejected
+        /// 权限档是「自动放行」:没问就过(ADR-0025)
+        case autoApproved
+        /// 对上了「始终允许」清单:没问就过(ADR-0025)
+        case alwaysAllowed
     }
 
     public let callID: String
     public let tool: String
-    /// 触发的规则(rejected 没有规则 id)
+    /// 触发的规则(rejected 没有规则 id;alwaysAllowed 是清单里那一条的键)
     public let ruleID: String?
     public let reason: String
     public let outcome: Outcome
     /// 等用户决定的毫秒数(只有真的弹了放行才有)
     public let waitMs: Int?
+    /// 用户点的是「始终允许」(只有 approved 时有;ADR-0025)
+    public let always: Bool?
 
-    public init(callID: String, tool: String, ruleID: String?, reason: String, outcome: Outcome, waitMs: Int? = nil) {
+    public init(callID: String, tool: String, ruleID: String?, reason: String, outcome: Outcome, waitMs: Int? = nil,
+                always: Bool? = nil) {
         self.callID = callID
         self.tool = tool
         self.ruleID = ruleID
         self.reason = reason
         self.outcome = outcome
         self.waitMs = waitMs
+        self.always = always
     }
 }
 
 /// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
 /// 默认自带新记忆 = 独立会话(ADR-0008 原语义);编排层注入共享记忆即跨运行保留放行。
+/// `permissions`(ADR-0025):权限档与「始终允许」清单,每次裁决现读;nil = 不按档位、不套清单
+/// (Webhook、定时起头的任务,与没接权限设置的装配)。
 public actor GatedExecutor: ToolExecuting {
     public nonisolated let specs: [ToolSpec]
     private let inner: any ToolExecuting
@@ -181,6 +279,7 @@ public actor GatedExecutor: ToolExecuting {
     private let approver: any Approving
     private let frontmostBundleID: @Sendable () async -> String?
     private let memory: ApprovalMemory
+    private let permissions: PermissionState?
     private let onDecision: @Sendable (GateDecision) async -> Void
 
     public init(
@@ -189,6 +288,7 @@ public actor GatedExecutor: ToolExecuting {
         approver: any Approving,
         frontmostBundleID: @escaping @Sendable () async -> String?,
         memory: ApprovalMemory = ApprovalMemory(),
+        permissions: PermissionState? = nil,
         onDecision: @escaping @Sendable (GateDecision) async -> Void = { _ in }
     ) {
         self.specs = inner.specs
@@ -197,6 +297,7 @@ public actor GatedExecutor: ToolExecuting {
         self.approver = approver
         self.frontmostBundleID = frontmostBundleID
         self.memory = memory
+        self.permissions = permissions
         self.onDecision = onDecision
     }
 
@@ -206,20 +307,42 @@ public actor GatedExecutor: ToolExecuting {
         case .pass:
             break
         case .reject(let reason):
-            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: nil, reason: reason, outcome: .rejected))
+            await report(call, ruleID: nil, reason: reason, outcome: .rejected)
             return .failure(reason)
-        case .confirm(let ruleID, let reason) where memory.hasGranted(ruleID):
-            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason, outcome: .remembered))
         case .confirm(let ruleID, let reason):
+            // 自动放行档、对上「始终允许」清单的:不问就过(各记一笔,会话记录里分得清是怎么过的)
+            if let permissions {
+                if permissions.mode == .autoApprove {
+                    await report(call, ruleID: ruleID, reason: reason, outcome: .autoApproved)
+                    break
+                }
+                if let matched = gate.alwaysMatch(ruleID: ruleID, allowed: permissions.alwaysRules) {
+                    await report(call, ruleID: matched, reason: reason, outcome: .alwaysAllowed)
+                    break
+                }
+            }
+            if memory.hasGranted(ruleID) {
+                await report(call, ruleID: ruleID, reason: reason, outcome: .remembered)
+                break
+            }
             let asked = ContinuousClock.now
-            let approved = await approver.approve(reason: reason)
+            // 这条规则不能始终允许、或这次运行不套清单的:卡上不出「始终允许」
+            let rule = permissions == nil ? nil : gate.alwaysRule(for: ruleID)
+            let answer = await approver.approve(reason: reason, alwaysRule: rule)
+            let always = answer == .always && rule != nil
             await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
-                                          outcome: approved ? .approved : Task.isCancelled ? .cancelled : .denied, waitMs: asked.duration(to: .now).milliseconds))
+                                          outcome: answer == .denied ? (Task.isCancelled ? .cancelled : .denied) : .approved,
+                                          waitMs: asked.duration(to: .now).milliseconds, always: always))
             try Task.checkCancellation()
-            guard approved else { throw GateDenied(reason: reason) }
+            guard answer != .denied else { throw GateDenied(reason: reason) }
             memory.grant(ruleID)
+            if always, let rule { permissions?.allowAlways(rule.key) }
         }
         return try await inner.execute(call)
+    }
+
+    private func report(_ call: ToolCall, ruleID: String?, reason: String, outcome: GateDecision.Outcome) async {
+        await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason, outcome: outcome))
     }
 }
 

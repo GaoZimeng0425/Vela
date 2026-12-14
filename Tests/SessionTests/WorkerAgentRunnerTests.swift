@@ -15,9 +15,10 @@ struct WorkerAgentRunnerTests {
 
     private func runner(_ model: ControlledModel, tools: FakeWorkerTools = FakeWorkerTools(), profile: AgentProfile = .desktop,
                         approvals: TaskCardApprover = TaskCardApprover(), journal: SessionJournal? = nil,
-                        maxSteps: Int = 30) -> WorkerAgentRunner {
+                        permissions: PermissionState = PermissionState(), maxSteps: Int = 30) -> WorkerAgentRunner {
         WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: BlankScreenSensor(), approvals: approvals,
-                          frontmostBundleID: { nil }, landing: { $0 }, journal: journal, modelName: "m", maxSteps: maxSteps)
+                          permissions: permissions, frontmostBundleID: { nil }, landing: { $0 }, journal: journal,
+                          modelName: "m", maxSteps: maxSteps)
     }
 
     /// 进度收集
@@ -159,7 +160,7 @@ struct WorkerAgentRunnerTests {
     func stopClearsTimedOut() async {
         let approvals = TaskCardApprover(timeout: .milliseconds(10))
         // 同号任务上一次放行等过时限,记号没被取走
-        #expect(await approvals.approver(for: "t-1").approve(reason: "r") == false)
+        #expect(await approvals.approver(for: "t-1").approve(reason: "r", alwaysRule: nil) == .denied)
         // 挂在模型那一步上停:不让这次运行走到放行、和 10ms 的放行时限赛跑
         let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])], holding: [1])
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { _ in } }
@@ -168,5 +169,115 @@ struct WorkerAgentRunnerTests {
         let result = await run.value
         #expect(result.outcome == .failed(.stopped, detail: nil))
         #expect(!approvals.takeTimedOut(taskID: "t-1"))
+    }
+
+    // MARK: - 权限档与「始终允许」(ADR-0025)
+
+    private func script(_ command: String, id: String = UUID().uuidString, then text: String = "好了") -> ControlledModel {
+        ControlledModel([ControlledModel.call("run_script", ["command": command], id: id), ControlledModel.say(text)])
+    }
+
+    @Test("当面来的任务按对话窗口上的档:自动放行不问;标准档下清单里有的也不问;撤销后照旧问")
+    func modesApplyToAttendedTasks() async {
+        let permissions = PermissionState(alwaysRules: ["run-script:brew list"])
+        permissions.setMode(.autoApprove)
+        let autoLog = ProgressLog()
+        let auto = await runner(script("rm -rf build"), permissions: permissions)
+            .run(task, inbox: AgentInbox(), origin: .person) { autoLog.all.append($0) }
+        #expect(auto.outcome == .completed(conclusion: "好了"))
+        #expect(!autoLog.all.contains { if case .approvalPending = $0 { true } else { false } })
+
+        permissions.setMode(.standard)
+        let listedLog = ProgressLog()
+        let listed = await runner(script("brew list"), permissions: permissions)
+            .run(task, inbox: AgentInbox(), origin: .person) { listedLog.all.append($0) }
+        #expect(listed.outcome == .completed(conclusion: "好了"))
+        #expect(!listedLog.all.contains { if case .approvalPending = $0 { true } else { false } })
+
+        permissions.replaceAlwaysRules([])
+        let approvals = TaskCardApprover()
+        let asked = Task { await runner(script("brew list"), approvals: approvals, permissions: permissions)
+            .run(task, inbox: AgentInbox(), origin: .person) { _ in } }
+        await firstValue(of: approvals.$pending) { $0.count == 1 }
+        approvals.decide(taskID: "t-1", approved: true)
+        #expect(await asked.value.outcome == .completed(conclusion: "好了"))
+    }
+
+    @Test("后台任务(Webhook、定时,以及没说来源的):不管档位与清单,照旧问,也不给「始终允许」")
+    func unattendedTasksStayStrict() async {
+        let permissions = PermissionState(alwaysRules: ["run-script:git status"])
+        permissions.setMode(.autoApprove)
+        for origin in [TaskOrigin.unattended, nil] {
+            let approvals = TaskCardApprover()
+            let run = Task {
+                let worker = runner(script("git status"), approvals: approvals, permissions: permissions)
+                if let origin { return await worker.run(task, inbox: AgentInbox(), origin: origin) { _ in } }
+                return await worker.run(task, inbox: AgentInbox()) { _ in }
+            }
+            await firstValue(of: approvals.$pending) { $0.count == 1 }
+            #expect(approvals.pending.first?.alwaysScope == nil)
+            approvals.decide(taskID: "t-1", approved: true)
+            #expect(await run.value.outcome == .completed(conclusion: "好了"))
+        }
+    }
+
+    @Test("点「始终允许」:规则进清单;会话记录里这一笔带「始终」,之后按清单过的另记一种")
+    func alwaysAnswerRecorded() async throws {
+        let journal = tempJournal()
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let permissions = PermissionState()
+        let approvals = TaskCardApprover()
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "git status"], id: "c1"),
+                                     ControlledModel.call("run_script", ["command": "git status -s"], id: "c2"),
+                                     ControlledModel.say("好")])
+        let run = Task { await runner(model, approvals: approvals, journal: journal, permissions: permissions)
+            .run(task, inbox: AgentInbox(), origin: .person) { _ in } }
+        await firstValue(of: approvals.$pending) { $0.count == 1 }
+        #expect(approvals.pending.first?.alwaysScope == "命令头「git status」")
+        approvals.alwaysAllow(taskID: "t-1")
+        let result = await run.value
+        #expect(result.outcome == .completed(conclusion: "好"))
+        let lines = try SessionJournal.readLines(journal.fileURL(for: try #require(result.journalID)))
+        let gates = lines.compactMap { line -> GateDecision? in if case .gate(let decision) = line.entry { return decision } else { return nil } }
+        #expect(gates.map(\.outcome) == [.approved, .alwaysAllowed])
+        #expect(gates.map(\.always) == [true, nil])
+        #expect(gates[1].ruleID == "run-script:git status")
+        #expect(permissions.alwaysRules == ["run-script:git status"])
+    }
+
+    @Test("只读规划:目录里只剩只看不动的工具;动手的调用以失败回喂,不到门控、不弹审批")
+    func planningMode() async {
+        struct Mixed: ToolExecuting {
+            let specs = ["click", "look", "list_apps", "run_script"].map { ToolSpec(name: $0, description: $0, parameters: []) }
+            func execute(_ call: ToolCall) async throws -> ToolResult { .success("\(call.name) 完成") }
+        }
+        let permissions = PermissionState()
+        permissions.setMode(.readOnly)
+        let approvals = TaskCardApprover()
+        let model = ControlledModel([ControlledModel.call("click", id: "c1"),
+                                     ControlledModel.call("run_script", ["command": "ls"], id: "c2"),
+                                     ControlledModel.call("look", id: "c3"), ControlledModel.say("只能看")])
+        let log = ProgressLog()
+        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: Mixed(), sensors: BlankScreenSensor(),
+                                       approvals: approvals, permissions: permissions, frontmostBundleID: { nil }, landing: { $0 },
+                                       modelName: "m", maxSteps: 30)
+        let result = await worker.run(task, inbox: AgentInbox(), origin: .person) { log.all.append($0) }
+        #expect(model.requests.allSatisfy { $0.tools.map(\.name) == ["look", "list_apps"] })
+        #expect(log.all.contains { if case .step(let tool, let note, _) = $0 { tool == "click" && note.contains("只读规划档") } else { false } })
+        #expect(log.all.contains { if case .step(let tool, let note, _) = $0 { tool == "run_script" && note.contains("只读规划档") } else { false } })
+        #expect(log.all.contains { if case .step(let tool, let note, _) = $0 { tool == "look" && note == "look 完成" } else { false } })
+        #expect(!log.all.contains { if case .approvalPending = $0 { true } else { false } })
+        #expect(result.outcome == .completed(conclusion: "只能看"))
+    }
+
+    @Test("只读规划只管当面来的任务:后台任务的目录与执行照旧")
+    func planningNotForUnattended() async {
+        let permissions = PermissionState()
+        permissions.setMode(.readOnly)
+        let approvals = TaskCardApprover()
+        let run = Task { await runner(script("ls"), approvals: approvals, permissions: permissions).run(task, inbox: AgentInbox()) { _ in } }
+        await firstValue(of: approvals.$pending) { $0.count == 1 }  // 后台任务照旧能跑脚本:弹了审批
+        approvals.decide(taskID: "t-1", approved: true)
+        #expect(await run.value.outcome == .completed(conclusion: "好了"))
     }
 }

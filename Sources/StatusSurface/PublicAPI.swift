@@ -19,6 +19,9 @@ public protocol StatusPresenting: AnyObject {
     /// 门控放行回调(面板上「放行」true /「取消」false;nil = 清除按钮态)。
     /// executing(awaitingApproval: true) 期间由 StatusPanelController 调用。
     var onGateDecision: (@MainActor (Bool) -> Void)? { get set }
+    /// 「始终允许」按钮(ADR-0025):放行卡上点了就调;nil = 这条规则不能始终允许,卡上不出这个按钮。
+    /// 与 `onGateDecision` 一样由放行中心在 `executing(awaitingApproval: true)` 之前设好
+    var onGateAlways: (@MainActor () -> Void)? { get set }
     /// Agent 会话里用户这句话的识别结果:松手后常驻浮窗顶部,便于核对说得对不对(nil = 不显示)。
     /// 新会话开场与淡出收尾时自动清掉。
     func showHeard(_ text: String?)
@@ -26,6 +29,11 @@ public protocol StatusPresenting: AnyObject {
 
 extension StatusPresenting {
     public func showHeard(_ text: String?) {}
+    /// 不关心它的实现(测试替身):没有这个按钮
+    public var onGateAlways: (@MainActor () -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 /// 无 UI 占位实现。真实现见 StatusPanelController(I6);

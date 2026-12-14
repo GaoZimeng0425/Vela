@@ -1,0 +1,71 @@
+import AppKit
+import AgentCore
+import SwiftUI
+import Testing
+@testable import Session
+@testable import Vela
+
+/// 新界面件的冒烟测试(ADR-0025):真 SwiftUI 布局一遍,不崩、量得出尺寸,该随内容变化的地方确实变了。
+/// 不比具体像素(字体与系统版本会变),只比「有没有」「谁比谁大」。
+@MainActor
+@Suite("权限档界面", .timeLimit(.minutes(1)))
+struct PermissionViewsTests {
+    /// 真布局一遍,返回理想尺寸。给了 `width` 就按这个宽度摆(自己会撑满的视图要用它),否则量自然尺寸
+    private func size<V: View>(_ view: V, width: CGFloat? = nil) -> CGSize {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark).frame(width: width))
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
+    }
+
+    @Test("对话窗口输入框下方的权限档菜单:三档都画得出来,档名长的更宽")
+    func menuRendersAllModes() {
+        var widths: [PermissionMode: CGFloat] = [:]
+        for mode in PermissionMode.allCases {
+            let state = PermissionState()
+            state.setMode(mode)
+            let options = PermissionOptions(state: state)  // 建的时候就读到这一档
+            let size = size(PermissionOptionsMenu(options: options))  // 自然尺寸:不套固定宽度的框
+            #expect(size.height > 8, "\(mode.rawValue):\(size)")
+            widths[mode] = size.width
+        }
+        #expect(widths[.standard, default: 0] > 20)
+        #expect(widths[.autoApprove, default: 0] > widths[.standard, default: 0])
+        #expect(widths[.readOnly, default: 0] > widths[.standard, default: 0])
+    }
+
+    @Test("对话窗口输入框下方的权限档菜单:换了档,胶囊上的档名跟着换")
+    func menuFollowsModeChanges() async throws {
+        let state = PermissionState()
+        let options = PermissionOptions(state: state)
+        let signal = ChangeSignal()
+        signal.watch(options.$mode)
+        let standard = size(PermissionOptionsMenu(options: options)).width
+        options.select(.autoApprove)
+        try await signal.until { options.mode == .autoApprove }
+        let auto = size(PermissionOptionsMenu(options: options)).width
+        #expect(auto > standard)
+    }
+
+    @Test("任务卡上的审批条:能「始终允许」的规则多一行范围说明和第三个按钮,卡片更高")
+    func approvalBarGrowsWithAlwaysOption() async throws {
+        let approvals = TaskCardApprover()
+        let signal = ChangeSignal()
+        signal.watch(approvals.$pending)
+        let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
+
+        func measure(alwaysRule: AlwaysRule?) async throws -> CGFloat {
+            let waiting = Task { await approvals.approver(for: "t1").approve(reason: "执行命令?\ngit status -s", alwaysRule: alwaysRule) }
+            try await signal.until { approvals.pending.count == 1 }
+            let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 400).height
+            approvals.decide(taskID: "t1", approved: false)
+            #expect(await waiting.value == .denied)
+            return height
+        }
+
+        let plain = try await measure(alwaysRule: nil)
+        let withAlways = try await measure(alwaysRule: AlwaysRule(key: "run-script:git status", scope: "命令头「git status」"))
+        #expect(plain > 20)
+        #expect(withAlways > plain)
+    }
+}

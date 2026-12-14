@@ -202,3 +202,31 @@ struct InFlightTasksContext: RuntimeContextProviding {
         String(instruction.map { $0.isNewline ? " " : $0 }.filter { $0 != "<" && $0 != ">" }.prefix(60))
     }
 }
+
+/// 在途任务表后面再带一句权限档(ADR-0025):主 Agent 自己没有执行类工具,但要知道现在的档——
+/// 只读规划时别派执行类的活(派了也做不了),先跟用户说清楚、出方案;自动放行时不必让用户「准备确认」。
+/// 标准档什么都不带(请求尾部与以前逐字相同);每次请求现画,切档下一步就生效
+struct PermissionAwareContext: RuntimeContextProviding {
+    let base: any RuntimeContextProviding
+    let permissions: PermissionState
+
+    func render() async -> String {
+        let text = await base.render()
+        guard let line = Self.line(for: permissions.mode) else { return text }
+        let block = ["<vela:permission>", line, "</vela:permission>"].joined(separator: "\n")
+        return text.isEmpty ? block : text + "\n" + block
+    }
+
+    static func line(for mode: PermissionMode) -> String? {
+        switch mode {
+        case .standard:
+            nil
+        case .autoApprove:
+            "权限档是「自动放行」:要确认的动作不问用户,直接做。"
+        case .readOnly:
+            "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
+                + "干活 Agent 手里只有看屏幕、查控件、查应用、打开应用。要动手的事不要派执行类的活;直接告诉用户现在是只读规划,"
+                + "可以先出方案。用户要动手,请他把对话窗口的权限档切回「标准」或「自动放行」。"
+        }
+    }
+}

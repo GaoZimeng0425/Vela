@@ -13,6 +13,8 @@ struct ChatView: View {
     let onClose: () -> Void
     /// 任务卡上的放行、停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
+    /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
+    var permissions: PermissionOptions? = nil
 
     @State private var inputHeight: CGFloat = 26
 
@@ -134,6 +136,7 @@ struct ChatView: View {
             HStack(spacing: 14) {
                 VoiceInputButton(voice: voice, meter: .microphone)
                 Text("⇧↩ 换行").font(.system(size: 11)).foregroundStyle(.tertiary)
+                if let permissions { PermissionOptionsMenu(options: permissions) }
                 Spacer()
                 sendButton
             }

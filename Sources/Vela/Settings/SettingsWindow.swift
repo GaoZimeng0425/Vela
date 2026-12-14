@@ -3,7 +3,7 @@ import StatusSurface
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, models, preview, general
+    case hotkeys, permissions, alwaysAllow, models, preview, general
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .hotkeys: "热键"
         case .permissions: "权限"
+        case .alwaysAllow: "始终允许"
         case .models: "模型"
         case .preview: "界面预览"
         case .general: "通用"
@@ -21,6 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .hotkeys: "keyboard"
         case .permissions: "lock.shield"
+        case .alwaysAllow: "checkmark.shield"
         case .models: "brain"
         case .preview: "square.grid.2x2"
         case .general: "gearshape"
@@ -92,6 +94,7 @@ struct SettingsView: View {
         switch page {
         case .hotkeys: HotkeySettingsPage()
         case .permissions: PermissionsSettingsPage()
+        case .alwaysAllow: AlwaysAllowSettingsPage()
         case .models: ModelSettingsPage()
         case .preview: CaptionStateGallery()
         case .general: GeneralSettingsPage()

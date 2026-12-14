@@ -54,7 +54,7 @@ struct MainAgentNodeTests {
         let approvals = TaskCardApprover()
         let runners = AgentProfile.builtinWorkers.map {
             WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
-                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals,
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 })
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary, eventsUnderRoot: { _ in [] })

@@ -1,0 +1,227 @@
+import Foundation
+import Testing
+@testable import AgentCore
+
+/// 权限档与「始终允许」清单的状态(ADR-0025):全机一份,变了通知订阅方。
+@Suite("PermissionState")
+struct PermissionStateTests {
+    /// 记下收到的变化(通知在改动的那条线程上同步调)
+    final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [PermissionState.Change] = []
+        func add(_ change: PermissionState.Change) { lock.withLock { items.append(change) } }
+        var all: [PermissionState.Change] { lock.withLock { items } }
+    }
+
+    @Test("启动即标准档;选档立刻读得到,选同一档不通知")
+    func mode() {
+        let state = PermissionState()
+        let recorder = Recorder()
+        state.onChange { recorder.add($0) }
+        #expect(state.mode == .standard)
+        state.setMode(.readOnly)
+        #expect(state.mode == .readOnly)
+        state.setMode(.readOnly)
+        state.setMode(.autoApprove)
+        #expect(state.mode == .autoApprove)
+        #expect(recorder.all == [.mode(.readOnly), .mode(.autoApprove)])
+    }
+
+    @Test("清单:启动灌入、加一条去重、撤销、清空;变了才通知,通知里带整份")
+    func rules() {
+        let state = PermissionState(alwaysRules: ["cmd-q"])
+        let recorder = Recorder()
+        state.onChange { recorder.add($0) }
+        #expect(state.alwaysRules == ["cmd-q"])
+        #expect(state.allowAlways("run-script:git status"))
+        #expect(!state.allowAlways("run-script:git status"))  // 已经在清单里:不重复、不通知
+        #expect(state.alwaysRules == ["cmd-q", "run-script:git status"])
+        state.replaceAlwaysRules(["cmd-q"])
+        state.replaceAlwaysRules(["cmd-q"])  // 没变:不通知
+        state.replaceAlwaysRules([])
+        #expect(state.alwaysRules.isEmpty)
+        #expect(recorder.all == [
+            .rules(["cmd-q", "run-script:git status"]),
+            .rules(["cmd-q"]),
+            .rules([]),
+        ])
+    }
+
+    @Test("退订之后不再通知")
+    func unsubscribe() {
+        let state = PermissionState()
+        let recorder = Recorder()
+        let token = state.onChange { recorder.add($0) }
+        state.setMode(.autoApprove)
+        state.removeListener(token)
+        state.setMode(.standard)
+        #expect(recorder.all == [.mode(.autoApprove)])
+    }
+}
+
+/// 门控中间件接上权限档与清单(ADR-0025):自动放行、对上清单的不问;规则表直接拒的照旧拒。
+@Suite("GatedExecutor 权限档")
+struct GatedPermissionsTests {
+    final class Inner: ToolExecuting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        let specs = [ToolSpec(name: "run_script", description: "跑命令", parameters: [])]
+        func execute(_ call: ToolCall) async throws -> ToolResult {
+            lock.withLock { n += 1 }
+            return .success("ok")
+        }
+        var count: Int { lock.withLock { n } }
+    }
+
+    /// 按剧本回答;记下每次被问时给的「始终允许」规则
+    final class Approver: Approving, @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [AlwaysRule?] = []
+        let answer: Approval
+        init(_ answer: Approval) { self.answer = answer }
+        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+            lock.withLock { asked.append(alwaysRule) }
+            return answer
+        }
+        var askedRules: [AlwaysRule?] { lock.withLock { asked } }
+    }
+
+    final class DecisionLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [GateDecision] = []
+        func add(_ d: GateDecision) { lock.withLock { items.append(d) } }
+        var all: [GateDecision] { lock.withLock { items } }
+    }
+
+    private func executor(_ inner: Inner, _ approver: Approver, _ permissions: PermissionState?, log: DecisionLog) -> GatedExecutor {
+        GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
+                      permissions: permissions, onDecision: { log.add($0) })
+    }
+
+    private func script(_ command: String, id: String = UUID().uuidString) -> ToolCall {
+        ToolCall(id: id, name: "run_script", args: ["command": command])
+    }
+
+    @Test("自动放行档:要确认的不问就过,记「自动放行」;规则表直接拒的照旧拒")
+    func autoApprove() async throws {
+        let inner = Inner()
+        let approver = Approver(.denied)  // 要是问了就会被拒
+        let log = DecisionLog()
+        let state = PermissionState()
+        state.setMode(.autoApprove)
+        let gated = executor(inner, approver, state, log: log)
+        #expect(try await gated.execute(script("rm -rf build")).ok)
+        #expect(try await gated.execute(ToolCall(id: "r", name: "run_script", args: ["command": ""])).ok == false)
+        #expect(inner.count == 1)
+        #expect(approver.askedRules.isEmpty)
+        #expect(log.all.map(\.outcome) == [.autoApproved, .rejected])
+        #expect(log.all[0].ruleID == "run-script:rm -rf build")
+    }
+
+    @Test("对上「始终允许」清单的:不问就过,记下清单里那一条")
+    func alwaysListPasses() async throws {
+        let inner = Inner()
+        let approver = Approver(.denied)
+        let log = DecisionLog()
+        let state = PermissionState(alwaysRules: ["run-script:git status"])
+        let gated = executor(inner, approver, state, log: log)
+        #expect(try await gated.execute(script("git status -s")).ok)  // 同命令头
+        #expect(approver.askedRules.isEmpty)
+        #expect(log.all.map(\.outcome) == [.alwaysAllowed])
+        #expect(log.all[0].ruleID == "run-script:git status")
+        #expect(log.all[0].always == nil)
+    }
+
+    @Test("点「始终允许」:规则写进清单,下次对得上的不再问;卡上给的规则带着范围")
+    func alwaysAnswerSavesRule() async throws {
+        let inner = Inner()
+        let approver = Approver(.always)
+        let log = DecisionLog()
+        let state = PermissionState()
+        let gated = executor(inner, approver, state, log: log)
+        #expect(try await gated.execute(script("git status", id: "a")).ok)
+        #expect(try await gated.execute(script("brew list", id: "b")).ok)
+        #expect(try await gated.execute(script("git status -s", id: "c")).ok)
+        #expect(approver.askedRules.map(\.?.scope) == ["命令头「git status」", "命令头「brew list」"])
+        #expect(state.alwaysRules == ["run-script:brew list", "run-script:git status"])
+        #expect(log.all.map(\.outcome) == [.approved, .approved, .alwaysAllowed])
+        #expect(log.all.map(\.always) == [true, true, nil])
+        // 在清单里的时候按清单过(排在运行内记忆前面);撤销了清单,同一条命令这次运行内还是不问——走的是运行内记忆
+        #expect(try await gated.execute(script("brew list", id: "d")).ok)
+        #expect(log.all.last?.outcome == .alwaysAllowed)
+        state.replaceAlwaysRules([])
+        #expect(try await gated.execute(script("brew list", id: "e")).ok)
+        #expect(log.all.last?.outcome == .remembered)
+        #expect(try await gated.execute(script("brew list --cask", id: "f")).ok)  // 清单已撤销、记忆里没有这一条:又问了
+        #expect(log.all.last?.outcome == .approved)
+        #expect(log.all.last?.always == true)
+        #expect(state.alwaysRules == ["run-script:brew list"])  // 重新记进去的只有命令头
+    }
+
+    @Test("点「放行」只记这次运行;清单不变")
+    func allowedAnswerDoesNotSave() async throws {
+        let inner = Inner()
+        let approver = Approver(.allowed)
+        let state = PermissionState()
+        let log = DecisionLog()
+        _ = try await executor(inner, approver, state, log: log).execute(script("git status", id: "a"))
+        #expect(state.alwaysRules.isEmpty)
+        #expect(log.all.map(\.always) == [false])
+    }
+
+    @Test("组合写法的命令、shell 与解释器:卡上不给「始终允许」;硬答「始终」也只当放行,不进清单")
+    func noAlwaysForCompound() async throws {
+        let inner = Inner()
+        let approver = Approver(.always)
+        let state = PermissionState()
+        let log = DecisionLog()
+        let gated = executor(inner, approver, state, log: log)
+        for (index, command) in ["git status; rm -rf ~", "bash x.sh", "git status > out"].enumerated() {
+            #expect(try await gated.execute(script(command, id: "c\(index)")).ok)
+        }
+        #expect(approver.askedRules == [nil, nil, nil])
+        #expect(state.alwaysRules.isEmpty)
+        #expect(log.all.map(\.always) == [false, false, false])
+    }
+
+    @Test("不套权限设置的运行(Webhook、定时起头的任务):档位与清单都不管用,照旧问;也不给「始终允许」")
+    func unattendedIgnoresSettings() async throws {
+        let inner = Inner()
+        let approver = Approver(.allowed)
+        let log = DecisionLog()
+        let state = PermissionState(alwaysRules: ["run-script:git status"])
+        state.setMode(.autoApprove)
+        let gated = executor(inner, approver, nil, log: log)
+        #expect(try await gated.execute(script("git status", id: "a")).ok)
+        #expect(try await gated.execute(script("git status", id: "b")).ok)  // 这次运行内记住,不问
+        #expect(approver.askedRules.count == 1)
+        #expect(approver.askedRules.first.flatMap { $0 } == nil)  // 被问的那一次:没给「始终允许」
+        #expect(log.all.map(\.outcome) == [.approved, .remembered])
+    }
+
+    @Test("自动放行档下撤销不了的:拒绝与超时照旧抛 GateDenied;清单在标准档才套")
+    func standardUsesListOnly() async throws {
+        let inner = Inner()
+        let approver = Approver(.denied)
+        let state = PermissionState(alwaysRules: ["cmd-q"])
+        let gated = executor(inner, approver, state, log: DecisionLog())
+        // 不在清单里的命令:问,被拒
+        await #expect(throws: GateDenied.self) { _ = try await gated.execute(script("git push")) }
+        #expect(inner.count == 0)
+    }
+
+    @Test("会话记录里的裁决:新结局、「始终」标记能存能读;旧记录(没有这些字段)照样读")
+    func decisionCoding() throws {
+        let decision = GateDecision(callID: "c", tool: "run_script", ruleID: "run-script:git status", reason: "r",
+                                    outcome: .approved, waitMs: 700, always: true)
+        let data = try JSONEncoder().encode(decision)
+        #expect(try JSONDecoder().decode(GateDecision.self, from: data) == decision)
+        let old = try JSONDecoder().decode(GateDecision.self, from: Data(
+            #"{"callID":"c","tool":"run_script","ruleID":"r","reason":"确认?","outcome":"approved","waitMs":700}"#.utf8))
+        #expect(old.always == nil)
+        for outcome in [GateDecision.Outcome.autoApproved, .alwaysAllowed] {
+            let encoded = try JSONEncoder().encode(GateDecision(callID: "c", tool: "t", ruleID: nil, reason: "", outcome: outcome))
+            #expect(try JSONDecoder().decode(GateDecision.self, from: encoded).outcome == outcome)
+        }
+    }
+}

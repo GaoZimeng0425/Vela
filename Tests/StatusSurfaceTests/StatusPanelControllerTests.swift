@@ -229,9 +229,27 @@ struct StatusPanelControllerTests {
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 
+    @Test func alwaysAllowsAndRestoresPassThrough() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+        var alwaysCount = 0
+        controller.onGateAlways = { alwaysCount += 1 }
+        controller.show(.executing(label: "执行命令?\ngit status", awaitingApproval: true))
+        #expect(controller.model.alwaysAction != nil)
+        controller.model.alwaysAction?()
+        #expect(alwaysCount == 1)
+        #expect(!controller.model.showGateButtons)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+        // 没有回调时按钮不出
+        controller.onGateAlways = nil
+        controller.show(.executing(label: "执行命令?\ngit status; rm -rf ~", awaitingApproval: true))
+        #expect(controller.model.alwaysAction == nil)
+    }
+
     @Test func idleWithdrawsGateButtons() {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
+        controller.onGateAlways = {}
 
         controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
         controller.show(.idle)
@@ -239,6 +257,7 @@ struct StatusPanelControllerTests {
         #expect(!controller.model.showGateButtons)
         #expect(controller.model.approveAction == nil)
         #expect(controller.model.denyAction == nil)
+        #expect(controller.model.alwaysAction == nil)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 

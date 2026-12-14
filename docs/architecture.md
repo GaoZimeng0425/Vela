@@ -2,7 +2,7 @@
 
 > 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
-> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0024`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
+> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0025`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
@@ -89,7 +89,7 @@ flowchart TD
 |---|---|---|---|
 | `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 全部 17 个库 | `AppEnvironment`、`main.swift` |
 | `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`DictationFlow`、`SessionJournal` |
-| `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState` |
+| `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState`、`PermissionState` |
 | `EventCore` | 事件地基：去重、盖章、落日志库、按路由表投递 | GRDB（外部） | `EventHub`、`EventStore`、`RouteTableLoader` |
 | `TaskBoard` | 任务看板 | —（只依赖 Foundation） | `TaskLedger` |
 | `Transcriber` | 语音识别（混合内核 + 终稿） | AudioIn | `HybridTranscriber`、`SpeechAnalyzerEngine` |
@@ -165,6 +165,7 @@ sequenceDiagram
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
 | 工具 | `CommonTools.ToolRegistry` | 9 个动作工具 + `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错 |
 | 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script`；放行挂任务卡,恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
+| 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
 | 改写选区 | `UtteranceCapture` + 干活 Agent `rewrite` | 选区随那句话作为资料(随机界符围栏)进主 Agent,由它派给 `rewrite`;原来的改写快路径随拆分退役 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
 | 会话记录 | `Session.SessionJournal` | `~/.vela/sessions/` 一场一个 JSONL；保留 30 天，原始录音 7 天（ADR-0020） |
@@ -176,7 +177,7 @@ sequenceDiagram
 | 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上 |
 | UI 面 | `StatusSurface` / `Vela/Chat` / `Vela/Settings` | 状态浮窗是会话期临时面板；对话窗口常驻且可滚动；设置只在菜单里打开 |
 
-数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
+数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、`always-allow.json`（「始终允许」清单，ADR-0025）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
 
 ## 五、当前未接线 / 已立项未实施
 

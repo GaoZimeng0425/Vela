@@ -76,4 +76,26 @@ struct GatePanelSizingTests {
         #expect(container.bounds.size == panel.contentLayoutRect.size)
         #expect(hosting.frame == container.bounds)
     }
+
+    @Test func gatePanelWithAlwaysButtonFits() throws {
+        _ = NSApplication.shared
+        let factory = RecordingRealFactory()
+        let controller = StatusPanelController(
+            scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
+        controller.onGateAlways = {}
+
+        controller.show(.thinking(detail: ""))
+        settle(factory)
+        controller.show(.executing(label: "执行命令?\ngit status -s", awaitingApproval: true))
+        settle(factory)
+        let panel = try #require(factory.panel)
+        defer { panel.orderOut(nil) }
+
+        // 第三个按钮(「始终允许」)出得来,窗口跟得上内容:不被裁掉
+        #expect(controller.model.alwaysAction != nil)
+        let content = try #require(panel.contentView?.subviews.first).fittingSize
+        #expect(panel.frame.size == content)
+        controller.model.alwaysAction?()
+        #expect(!controller.model.showGateButtons)
+    }
 }

@@ -6,7 +6,7 @@ import Foundation
 /// 出错提示不占位:排在前面的没在说话就显示,过 `errorHold` 再把当前最前那一路的状态重放回来(浮窗不会因出错丢掉它);
 /// 出错显示期间各路的新状态只记下、不上浮窗(不把出错立刻盖掉),到期由重放补上最新的那一帧;收音与放行两路例外,立即显示(主 Agent 的帧仍延后);
 /// 被前面那一路盖住的出错先记着,前面那一路回空闲时补显示。不属于任何一路的提示(事件地基的问题等)走 `notice(_:)`,
-/// 有人在说话就不盖,事后补显示。原话(`showHeard`)与放行按钮回调(`onGateDecision`)不分路,直接交给浮窗。
+/// 有人在说话就不盖,事后补显示。原话(`showHeard`)与放行按钮回调(`onGateDecision`、`onGateAlways`)不分路,直接交给浮窗。
 @MainActor
 public final class StatusArbiter {
     /// 来源,大的排前面
@@ -111,6 +111,11 @@ public final class StatusArbiter {
     }
 
     fileprivate func showHeard(_ text: String?) { panel.showHeard(text) }
+
+    fileprivate var gateAlways: (@MainActor () -> Void)? {
+        get { panel.onGateAlways }
+        set { panel.onGateAlways = newValue }
+    }
 }
 
 /// 一路来源手里的浮窗
@@ -132,4 +137,9 @@ private final class SourcePresenter: StatusPresenting {
     }
 
     func showHeard(_ text: String?) { arbiter?.showHeard(text) }
+
+    var onGateAlways: (@MainActor () -> Void)? {
+        get { arbiter?.gateAlways }
+        set { arbiter?.gateAlways = newValue }
+    }
 }

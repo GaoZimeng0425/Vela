@@ -28,7 +28,7 @@ struct TaskTargetRunTests {
         let probe = TargetProbe()
         let sensor = ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", pid: 55) })
         let runner = WorkerAgentRunner(profile: profile, model: ControlledModel([ControlledModel.call(call), ControlledModel.say("好了")]),
-                                       tools: probe, sensors: sensor, approvals: TaskCardApprover(), frontmostBundleID: { nil }, landing: { $0 })
+                                       tools: probe, sensors: sensor, approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 })
         let task = WorkerTask(taskID: "t-\(kind)", kind: kind, instruction: "做事", triggerSeq: 1, rootSeq: 1)
         _ = await runner.run(task, inbox: AgentInbox()) { _ in }
         return probe
@@ -80,7 +80,7 @@ struct TaskTargetRunTests {
         let sensor = ScreenSensor(snapshot: { scene.snapshot() })
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.say("好了")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: probe, sensors: sensor,
-                                       approvals: TaskCardApprover(), frontmostBundleID: { nil }, landing: { $0 })
+                                       approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 })
         _ = await runner.run(WorkerTask(taskID: "t-h1", kind: "desktop", instruction: "做事", triggerSeq: 1, rootSeq: 1),
                              inbox: AgentInbox()) { _ in }
         let memo = TaskTarget.App(pid: 55, name: "备忘录")
@@ -106,7 +106,7 @@ struct TaskTargetRunTests {
         let approvals = TaskCardApprover()
         let model = ControlledModel([ControlledModel.call("press_key", ["key": "enter"], id: "k1"), ControlledModel.say("好了")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: TargetProbe(), sensors: sensor,
-                                       approvals: approvals, frontmostBundleID: { scene.actionTarget.bundleID }, landing: { $0 })
+                                       approvals: approvals, permissions: PermissionState(), frontmostBundleID: { scene.actionTarget.bundleID }, landing: { $0 })
         let run = Task {
             await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1),
                              inbox: AgentInbox()) { _ in }
@@ -149,7 +149,7 @@ struct TaskTargetRunTests {
         let runner = WorkerAgentRunner(
             profile: .desktop, model: model, tools: probe,
             sensors: ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", bundleID: "com.apple.Notes", pid: 55) }),
-            approvals: approvals, frontmostBundleID: { actionTarget.bundleID },
+            approvals: approvals, permissions: PermissionState(), frontmostBundleID: { actionTarget.bundleID },
             landing: { LandingExecutor(inner: $0, target: actionTarget, elements: fields) })
         let run = Task {
             await runner.run(WorkerTask(taskID: "t-land", kind: "desktop", instruction: "跑命令", triggerSeq: 1, rootSeq: 1),

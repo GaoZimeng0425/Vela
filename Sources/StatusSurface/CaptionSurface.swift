@@ -26,6 +26,8 @@ final class CaptionModel {
     }
     var approveAction: (@MainActor () -> Void)?
     var denyAction: (@MainActor () -> Void)?
+    /// 「始终允许」(ADR-0025);nil = 这条规则不能始终允许,放行卡上不出这个按钮
+    var alwaysAction: (@MainActor () -> Void)?
     /// 换行宽度上限(主屏 visibleFrame 宽的 60%,控制器注入)
     var maxWidth: CGFloat = 800
     /// 历史最大文本宽度(防 partial→终稿收缩跳跳闪;会话边界重置)
@@ -75,6 +77,7 @@ final class CaptionModel {
         toolLines = []
         approveAction = nil
         denyAction = nil
+        alwaysAction = nil
         stabilizer.reset()
         stableMinWidth = 0
     }
@@ -271,6 +274,23 @@ private struct GateCard: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
+
+                // 「始终允许」(ADR-0025):能记的规则才出。不挂快捷键——回车是「放行」,误触不该记成永久的
+                if model.alwaysAction != nil {
+                    Spacer(minLength: 0)
+                    Button {
+                        model.alwaysAction?()
+                    } label: {
+                        Label("始终允许", systemImage: "checkmark.circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(voiceAmber)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Capsule().strokeBorder(voiceAmber.opacity(0.55), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
+                }
 
                 Button {
                     model.approveAction?()

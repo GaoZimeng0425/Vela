@@ -74,9 +74,13 @@ final class AppEnvironment: ObservableObject {
     let statusArbiter: StatusArbiter
     /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
     let chatFeed: ChatFeed
+    /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
+    let permissionOptions: PermissionOptions
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, taskActions: agents.taskActions) { [weak self] text in self?.sendTyped(text) }
+        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
+            self?.sendTyped(text)
+        }
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
@@ -262,11 +266,27 @@ final class AppEnvironment: ObservableObject {
         let chatFeed = ChatFeed()
         self.chatFeed = chatFeed
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
+        // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
+        // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
+        let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
+        let loadedRules = permissionStore.load()
+        let permissionState = PermissionState(alwaysRules: Set(loadedRules.rules))
+        let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
+        permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
+            chatFeed.addNotice(text)
+            Task { @MainActor [statusArbiter] in statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
+        }
+        self.permissionOptions = permissionOptions
+        if let problem = loadedRules.problem {
+            chatFeed.addNotice(problem)
+            notice.announce(.error(problem, area: .storage))
+        }
         // 文本优先:观察不带图。快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
         let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })
         let workers = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(
                 profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
+                permissions: permissionState,
                 // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
                 landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
@@ -285,7 +305,8 @@ final class AppEnvironment: ObservableObject {
             tts: AVSpeechSynthesizerAdapter(),
             journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
             modelName: ModelPreferences.brainModel, feed: chatFeed,
-            context: InFlightTasksContext(board: taskBoard),  // 请求尾部现画在途任务(4.3 第 6 条)
+            context: PermissionAwareContext(  // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
+                base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
             memoryCatalog: MemoryCatalogContext(store: memory),  // 接着带记忆目录(4.9 第 10 条)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
