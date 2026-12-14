@@ -47,11 +47,12 @@
 - **程序名带路径**(`./x.sh`、`/bin/bash`)没有命令头。
 - **本身就去执行别的代码或程序的不给**:shell(bash、zsh……)、解释器(python 按前缀认、node、perl、ruby、php、lua、osascript……)、再起别的程序的包装(env、xargs、eval、exec、nohup、time、nice、sudo、doas、open、launchctl……)、脚本宿主(shortcuts、automator)、下载下来就跑的包运行器(npx、uvx、pipx、bunx)。
 - **子命令本身就是去执行别的代码的也不给**(评审后补):命令头一旦免问,它后面的参数就没人看了。
-  - 解释器与再起别的程序的:`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`;
-  - 下载下来就跑的(与 npx 同一件事):`npm x`、`npm exec`、`pnpm dlx`、`npm explore`;
-  - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`——装什么由参数定,装的东西当场跑安装脚本;改了配置(`npm config set script-shell`),之后别的命令也照着跑;
-  - 再分一层里面再起命令、装东西的:`docker compose exec`、`docker compose run`、`dotnet tool install`、`helm plugin install`、`gh extension install`;
-  - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`、`git daemon`、`git shell`,`swift repl`,`go env`。
+  - 解释器与再起别的程序的:`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`,以及以别的程序的子命令出现的`dotnet fsi`、`brew irb`、`swift repl`、`docker attach`、`kubectl debug`;
+  - 下载下来就跑的(与 npx 同一件事)、调插件的:`npm x`、`npm exec`、`pnpm dlx`、`npm explore`、`swift package plugin`;
+  - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`、`npm pkg`、`pnpm up`——装什么由参数定,装的东西当场跑安装脚本;改了配置或清单(`npm config set script-shell`、`npm pkg set scripts.preinstall=…`),之后别的命令也照着跑;
+  - 起服务、开监听口的:`git daemon`、`kubectl proxy`、`gem server`;
+  - 再分一层里面再起命令、装东西的:`docker compose exec`、`docker compose run`、`dotnet tool install`、`gh extension install`;
+  - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`;`gh workflow`(免审触发远端流程)、`gh api`(拿着用户的令牌发任意请求);`go env`。
 
   这张表是整套启发式里最要维护的一处:划窄了会漏掉能起命令的子命令,划宽了只是让一些常用命令点不了「始终允许」(照旧弹审批卡),所以拿不准的往里划。`git add`、`git init`、`git push`、`kubectl create`、`helm install` 不在里面。
 - **带已知能把只读子命令变成执行命令、写文件的选项的没有命令头**:`--upload-pack`、`--receive-pack`、`--output`、`--open-files-in-pager`、`--ext-diff`、`--textconv`、`--exec`、`--execdir`、`-exec`、`-execdir`、`--extcmd`、`--call`、`-x`、`-toolexec`、`-delete`、`-ok`、`-okdir`、`-fprint` 系(多词命令的命令头不含选项,所以单独拦)。

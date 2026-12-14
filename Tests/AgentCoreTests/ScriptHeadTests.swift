@@ -32,7 +32,6 @@ struct ScriptHeadTests {
         ("docker compose logs -f web", "run-script:docker compose logs"),
         ("dotnet tool list", "run-script:dotnet tool list"),
         ("gh extension list", "run-script:gh extension list"),
-        ("helm plugin list", "run-script:helm plugin list"),
     ])
     func groupedHead(_ command: String, _ expected: String) {
         #expect(key(command) == expected)
@@ -138,13 +137,21 @@ struct ScriptHeadTests {
         "gem install rails", "composer require monolog/monolog", "composer create-project laravel/laravel",
         "composer update", "dotnet add package Newtonsoft.Json", "npm audit fix", "npm init react-app",
         "npm create vite@latest", "npm config set script-shell /bin/sh", "pip config set global.index-url x",
+        // 改 package.json 的:改了生命周期脚本,下一次 install 就跑;update 的别名
+        "npm pkg set scripts.preinstall=evil", "pnpm pkg set scripts.preinstall=evil", "pnpm up", "yarn up",
         // 再分一层里面的
         "docker compose exec web ls", "docker compose run web ls", "dotnet tool install dotnet-efv",
         "dotnet tool run dotnet-efv", "dotnet tool update dotnet-efv", "helm plugin install x", "gh extension install owner/repo",
         // 各家族自己划出去的
         "git config core.fsmonitor evil.sh", "git config --get user.name", "git remote add x y", "git remote -v",
         "git bisect run test.sh", "git submodule foreach git status", "git filter-branch --tree-builder x",
-        "swift repl -e 1", "go env -w GOFLAGS=-toolexec=x",
+        "swift repl -e 1", "go env -w GOFLAGS=-toolexec=x", "gh workflow run deploy.yml", "gh api -X DELETE repos/o/r",
+        // 以别的程序的子命令出现的交互式解释器、shell、调试入口
+        "dotnet fsi", "brew irb", "git shell -c ls", "docker attach web", "docker compose attach web",
+        "kubectl debug -it web --image=busybox",
+        // 起服务、开监听口的;调插件的
+        "git daemon --reuseaddr", "kubectl proxy --port 8080", "gem server", "docker daemon", "docker plugin install x",
+        "swift package plugin evil",
     ])
     func noAlwaysForSubcommandsThatRunOtherCode(_ command: String) {
         #expect(key(command) == nil, "\(command.debugDescription)")

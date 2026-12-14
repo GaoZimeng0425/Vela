@@ -97,8 +97,9 @@ enum ScriptHead {
         character.isLetter || character.isNumber || "-._/,:@+=".contains(character)
     }
 
-    /// 双引号里 shell 还会再解释的:变量与命令替换(`$`)、旧式命令替换(反引号)、转义、历史展开。
-    /// 登录 shell 实测 `echo "A[`whoami`]"` 会执行;单引号里全是字面,不用查
+    /// 双引号里 shell 还会再解释的:变量与命令替换(`$`)、旧式命令替换(反引号)、转义。登录 shell 实测
+    /// `echo "A[`whoami`]"` 会执行。`!` 的历史展开只在交互式 shell 里有,Vela 走的是非交互,本来是字面——
+    /// 一并拒是宁严勿漏。单引号里全是字面,不用查
     private static func isLiveInDoubleQuotes(_ character: Character) -> Bool {
         character == "$" || character == "`" || character == "\\" || character == "!"
     }
@@ -140,6 +141,8 @@ enum ScriptHead {
         // 解释器(python 按前缀认,python3、python3.12 都算)
         "perl", "ruby", "php", "lua", "luajit", "tclsh", "wish", "expect", "node", "nodejs", "deno", "bun",
         "julia", "rscript", "r", "gdb", "lldb", "awk", "gawk",
+        // 交互式解释器与 shell,常以别的程序的子命令出现:brew irb、dotnet fsi、swift repl、git shell、docker attach、kubectl debug
+        "irb", "fsi", "repl", "shell", "attach", "debug",
         // 脚本宿主
         "osascript", "shortcuts", "automator",
         // 再起别的程序的包装、下载下来就跑的包运行器
@@ -162,13 +165,14 @@ enum ScriptHead {
 
     /// 这一层子命令本身就是去执行别的代码的——命令头一旦免问,它后面的参数就没人看了,一律不给:
     /// - 解释器与再起别的程序的(`runners`):`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`;
-    /// - 下载下来就跑的(`downloadsAndRuns`):`npm x`、`pnpm dlx`、`npm explore`;
+    /// - 下载下来就跑的、调插件的(`downloadsAndRuns`):`npm x`、`pnpm dlx`、`npm explore`、`swift package plugin`;
+    /// - 起服务、开监听的(`serves`):`git daemon`、`kubectl proxy`、`gem server`;
     /// - 包管理器里装包、拉更新、改配置的(`packageManagerVerbs`):装什么由参数定,装的东西当场跑安装脚本;
-    ///   改了配置(`npm config set script-shell`),之后别的命令也照着跑;
+    ///   改了配置或清单(`npm config set script-shell`、`npm pkg set scripts.preinstall=…`),之后别的命令也照着跑;
     /// - 分组那一层里再起命令的(`docker compose run <服务> <命令>`),与各家族自己列的(`familyNever`)。
     private static func runsOtherCode(_ program: String, _ word: String, inGroup: Bool) -> Bool {
         let subcommand = word.lowercased()
-        if isRunner(subcommand) || downloadsAndRuns.contains(subcommand) { return true }
+        if isRunner(subcommand) || downloadsAndRuns.contains(subcommand) || serves.contains(subcommand) { return true }
         if inGroup && subcommand == "run" { return true }
         let installsPackages = packageManagers.contains(program) || inGroup
         if installsPackages && packageManagerVerbs.contains(where: { subcommand == $0 || subcommand.hasPrefix($0 + "-") }) {
@@ -177,34 +181,39 @@ enum ScriptHead {
         return familyNever[program]?.contains(subcommand) == true
     }
 
-    /// 下载下来就跑的子命令(与 npx 同一件事)
-    private static let downloadsAndRuns: Set<String> = ["x", "dlx", "bx", "explore"]
+    /// 下载下来就跑的子命令(与 npx 同一件事),与调插件的
+    private static let downloadsAndRuns: Set<String> = ["x", "dlx", "bx", "explore", "plugin"]
+
+    /// 起服务、开监听口的:和 shell 一样是常驻的、之后别的连接进来说了算
+    private static let serves: Set<String> = ["daemon", "server", "serve", "proxy"]
 
     /// 装包的:这些家族里 `packageManagerVerbs` 那些子命令不给
     private static let packageManagers: Set<String> = [
         "brew", "npm", "pnpm", "yarn", "cargo", "go", "pip", "pip3", "gem", "composer", "dotnet",
     ]
 
-    /// 装包、拉更新、改配置的子命令(连字符后的也算:`create-project`);分组那一层里哪个家族都认
+    /// 装包、拉更新、改配置的子命令(连字符后的也算:`create-project`);分组那一层里哪个家族都认。
+    /// `pkg` 是改 package.json 的:改了生命周期脚本,下一次 install 就跑
     private static let packageManagerVerbs: Set<String> = [
-        "install", "ci", "add", "i", "update", "upgrade", "init", "create", "config", "set", "require", "audit",
+        "install", "ci", "add", "i", "update", "upgrade", "init", "create", "config", "set", "require", "audit", "pkg",
     ]
 
     /// 这一层只是分组、后面还有一层子命令的(程序名 → 分组子命令):命令头带上第三层
     private static let groups: [String: String] = [
-        "swift": "package", "docker": "compose", "podman": "compose",
-        "dotnet": "tool", "helm": "plugin", "gh": "extension",
+        "swift": "package", "docker": "compose", "podman": "compose", "dotnet": "tool", "gh": "extension",
     ]
 
     /// 各家族自己要划出去的子命令
     private static let familyNever: [String: Set<String>] = [
-        // 去执行别的命令的(bisect run、submodule foreach、filter-branch 的各色 filter),起服务、开 shell 的,
+        // 去执行别的命令的(bisect run、submodule foreach、filter-branch 的各色 filter),起网页服务的,
         // 改了之后别的 git 命令会照着跑的(config 的 core.fsmonitor、core.pager;remote 的 ext:: 传输)
-        "git": ["bisect", "submodule", "filter-branch", "instaweb", "daemon", "shell", "config", "remote"],
-        // `swift repl -e` 当场跑代码
-        "swift": ["repl"],
+        "git": ["bisect", "submodule", "filter-branch", "instaweb", "config", "remote"],
+        // `gh workflow run` 免审触发远端流程;`gh api` 拿着用户的令牌发任意请求
+        "gh": ["workflow", "api"],
         // `go env -w` 改的设置,之后每次构建都读
         "go": ["env"],
+        // update / upgrade 的别名
+        "pnpm": ["up"], "yarn": ["up"],
     ]
 
     /// 选项里已知能把只读子命令变成执行命令、写文件的(按「=」前的名字比;`-fprint` 系按前缀)。
