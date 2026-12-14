@@ -5,7 +5,7 @@ import Transcriber
 
 /// 对话窗口语音按钮:点一下开录、再点一下停录识别、文字交给输入框;与热键同一套仲裁。
 @MainActor
-@Suite("ChatVoiceInput")
+@Suite("ChatVoiceInput", .timeLimit(.minutes(1)))
 struct ChatVoiceInputTests {
     typealias FakeMode = SessionCoordinatorTests.FakeMode
     typealias Log = SessionCoordinatorTests.Log
@@ -17,8 +17,10 @@ struct ChatVoiceInputTests {
         var beginError: (any Error)?
         /// true = endAndFinalize 挂住,直到 `releaseFinal()`
         var holdFinal = false
-        private(set) var beginCalls = 0
-        private(set) var endCalls = 0
+        /// 开录、收尾、终稿挂住时各发一次
+        let changes = ChangeSignal()
+        private(set) var beginCalls = 0 { didSet { changes.fire() } }
+        private(set) var endCalls = 0 { didSet { changes.fire() } }
         private var inSession = false
         private var continuation: AsyncStream<PartialTranscript>.Continuation?
         private var finalGate: CheckedContinuation<Void, Never>?
@@ -29,7 +31,14 @@ struct ChatVoiceInputTests {
 
         nonisolated func endAndFinalize() async throws -> FinalTranscript {
             let hold = await MainActor.run { self.endOnMain() }
-            if hold { await withCheckedContinuation { gate in Task { @MainActor in self.finalGate = gate } } }
+            if hold {
+                await withCheckedContinuation { gate in
+                    Task { @MainActor in
+                        self.finalGate = gate
+                        self.changes.fire()
+                    }
+                }
+            }
             return await MainActor.run { FinalTranscript(text: self.finalText, degraded: false) }
         }
 
@@ -67,6 +76,8 @@ struct ChatVoiceInputTests {
         let log: Log
         let texts: Box
         let errors: Box
+        /// 转写器、按钮状态、模式记录一变就发
+        let signal: ChangeSignal
     }
 
     @MainActor
@@ -85,13 +96,12 @@ struct ChatVoiceInputTests {
         let voice = ChatVoiceInput(
             transcriber: transcriber, coordinator: coordinator,
             onText: { texts.items.append($0) }, onError: { errors.items.append($0) })
-        return Harness(voice: voice, coordinator: coordinator, transcriber: transcriber, log: log, texts: texts, errors: errors)
-    }
-
-    private func settle(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        // 一个信号收三路:转写器自己发,按钮状态与模式记录接进来
+        let signal = transcriber.changes
+        signal.watch(voice.$phase)
+        log.onAdd = { signal.fire() }
+        return Harness(voice: voice, coordinator: coordinator, transcriber: transcriber, log: log, texts: texts, errors: errors,
+                       signal: signal)
     }
 
     @Test("点一下开录,再点一下识别,文字交给输入框,按钮回到麦克风")
@@ -99,12 +109,12 @@ struct ChatVoiceInputTests {
         let h = makeHarness(finalText: " 打开日历 ")
         h.voice.toggle()
         #expect(h.voice.phase == .recording)
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         #expect(h.transcriber.beginCalls == 1)
         #expect(h.coordinator.isActive)
 
         h.voice.toggle()
-        await settle { h.voice.phase == .idle }
+        await h.signal.until { h.voice.phase == .idle }
         #expect(h.voice.phase == .idle)
         #expect(h.texts.items == ["打开日历"])
         #expect(h.errors.items.isEmpty)
@@ -116,9 +126,9 @@ struct ChatVoiceInputTests {
     func emptyResultInsertsNothing() async {
         let h = makeHarness(finalText: "  ")
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.voice.toggle()
-        await settle { h.voice.phase == .idle }
+        await h.signal.until { h.voice.phase == .idle }
         #expect(h.texts.items.isEmpty)
     }
 
@@ -126,7 +136,7 @@ struct ChatVoiceInputTests {
     func beginFailureReportsAndResets() async {
         let h = makeHarness(beginFails: true)
         h.voice.toggle()
-        await settle { h.voice.phase == .idle }
+        await h.signal.until { h.voice.phase == .idle }
         #expect(h.voice.phase == .idle)
         #expect(h.errors.items.count == 1)
         #expect(h.texts.items.isEmpty)
@@ -136,9 +146,9 @@ struct ChatVoiceInputTests {
     func hotkeyPreemptsButKeepsText() async {
         let h = makeHarness(finalText: "说到一半")
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.coordinator.press(.dictation)
-        await settle { h.log.entries.contains("dictation:start") }
+        await h.signal.until { h.log.entries.contains("dictation:start") }
         #expect(h.texts.items == ["说到一半"])
         #expect(h.voice.phase == .idle)
         #expect(h.transcriber.endCalls == 1)
@@ -151,13 +161,12 @@ struct ChatVoiceInputTests {
     func hotkeyReleaseDoesNotFinishChatVoice() async {
         let h = makeHarness()
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
-        h.coordinator.release(.dictation)
-        try? await Task.sleep(for: .milliseconds(30))
+        await h.signal.until { h.transcriber.beginCalls == 1 }
+        h.coordinator.release(.dictation)  // 松键同步路由,当场就定了不转给语音按钮那一场(见 SessionCoordinatorTests)
         #expect(h.voice.phase == .recording)
         #expect(h.texts.items.isEmpty)
         h.voice.toggle()
-        await settle { h.voice.phase == .idle }
+        await h.signal.until { h.voice.phase == .idle }
         #expect(h.texts.items == ["你好"])
     }
 
@@ -167,7 +176,7 @@ struct ChatVoiceInputTests {
         var missed = 0
         h.coordinator.onMissedUtterance = { missed += 1 }
         h.coordinator.press(.agent)
-        await settle { h.log.entries.contains("agent:start") }
+        await h.signal.until { h.log.entries.contains("agent:start") }
         h.voice.toggle()   // 打断 agent,排队
         h.voice.toggle()   // 还没开录就停
         await h.coordinator.waitForIdle()
@@ -182,9 +191,9 @@ struct ChatVoiceInputTests {
         let h = makeHarness()
         h.transcriber.holdFinal = true
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.voice.toggle()
-        await settle { h.transcriber.isHoldingFinal }
+        await h.signal.until { h.transcriber.isHoldingFinal }
         #expect(h.voice.phase == .transcribing)
         h.voice.toggle()
         h.voice.toggle()
@@ -200,7 +209,7 @@ struct ChatVoiceInputTests {
     func interruptDiscards() async {
         let h = makeHarness()
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.coordinator.interrupt()
         await h.coordinator.waitForIdle()
         #expect(h.voice.phase == .idle)
@@ -213,7 +222,7 @@ struct ChatVoiceInputTests {
     func discardThenRecordAgain() async {
         let h = makeHarness()
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.voice.discard()
         await h.coordinator.waitForIdle()
         #expect(h.voice.phase == .idle)
@@ -221,7 +230,7 @@ struct ChatVoiceInputTests {
         #expect(h.texts.items.isEmpty)
 
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 2 }
+        await h.signal.until { h.transcriber.beginCalls == 2 }
         h.voice.toggle()
         await h.coordinator.waitForIdle()
         #expect(h.texts.items == ["你好"])
@@ -234,7 +243,7 @@ struct ChatVoiceInputTests {
         var missed = 0
         h.coordinator.onMissedUtterance = { missed += 1 }
         h.coordinator.press(.agent)
-        await settle { h.log.entries.contains("agent:start") }
+        await h.signal.until { h.log.entries.contains("agent:start") }
         h.voice.toggle()
         h.voice.discard()
         await h.coordinator.waitForIdle()
@@ -247,9 +256,9 @@ struct ChatVoiceInputTests {
     func handsFreeTogglePreemptsKeepingText() async {
         let h = makeHarness(finalText: "留着")
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.coordinator.toggleHandsFree()
-        await settle { h.log.entries.contains("agent:start") }
+        await h.signal.until { h.log.entries.contains("agent:start") }
         #expect(h.texts.items == ["留着"])
         #expect(h.voice.phase == .idle)
         h.coordinator.toggleHandsFree()
@@ -261,9 +270,9 @@ struct ChatVoiceInputTests {
         let h = makeHarness(finalText: "已经说完")
         h.transcriber.holdFinal = true
         h.voice.toggle()
-        await settle { h.transcriber.beginCalls == 1 }
+        await h.signal.until { h.transcriber.beginCalls == 1 }
         h.voice.toggle()
-        await settle { h.transcriber.isHoldingFinal }
+        await h.signal.until { h.transcriber.isHoldingFinal }
         h.coordinator.interrupt()
         h.transcriber.releaseFinal()
         await h.coordinator.waitForIdle()

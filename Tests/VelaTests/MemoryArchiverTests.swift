@@ -7,7 +7,7 @@ import Testing
 
 /// 程序写的两类记忆(ADR-0024 4.9 第 1、2、9 条;第 6 节第 7 步验收):任务结束写档案、启动时补缺、检查点存档、
 /// 写不进记警告不挡运行;请求尾部的记忆目录。
-@Suite("MemoryArchiver")
+@Suite("MemoryArchiver", .timeLimit(.minutes(1)))
 struct MemoryArchiverTests {
     /// 带小数的时刻(hub 盖章就是带小数的)。档案里的时刻只写到秒(截掉小数),读回后按到秒比
     private static let base: TimeInterval = 1_765_500_000.375
@@ -39,14 +39,6 @@ struct MemoryArchiverTests {
         MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-archiver-\(UUID().uuidString)"))
     }
 
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return condition()
-    }
 
     private func card(_ board: TaskLedger, _ taskID: String) throws -> TaskCard {
         try #require(board.card(taskID: taskID))
@@ -83,11 +75,13 @@ struct MemoryArchiverTests {
     func archivesWhenCardFinishes() async throws {
         let board = TaskLedger()
         let store = makeStore()
-        let follow = MemoryArchiver(store: store).follow(board, now: Self.now)
+        let archiver = MemoryArchiver(store: store)
+        let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
         try board.apply(event(1, "task.desktop", "t-run", source: "main", body: #"{"instruction":"还在跑"}"#))
         try runToCompletion(board, "t-done", from: 10)
-        #expect(await eventually { store.taskArchive(taskID: "t-done") != nil })
+        archiver.queue.sync {}  // 跟随看板同步排队:apply 返回时已排上
+        #expect(store.taskArchive(taskID: "t-done") != nil)
         let done = try card(board, "t-done")
         let read = try #require(store.taskArchive(taskID: "t-done"))
         #expect(done.endedAt.map { $0 != $0.rounded(.down) } == true)  // 卡上的时刻确实带小数
@@ -129,7 +123,7 @@ struct MemoryArchiverTests {
         let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
         // 补缺的那一批在 follow 返回前已排进队列:等队列写完即可断言
-        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        archiver.queue.sync {}  // 等已排的写做完(串行队列,不设时限)
         #expect(store.taskArchive(taskID: "t-crash")?.failure == "进程重启,没做完")
         #expect(store.entries().filter { $0.id == "t-old" }.count == 1)
         let after = try tasksText(store)
@@ -150,13 +144,14 @@ struct MemoryArchiverTests {
         let archiver = MemoryArchiver(store: store)
         let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
-        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        archiver.queue.sync {}  // 等已排的写做完(串行队列,不设时限)
         #expect(store.taskArchive(taskID: "t-recent") != nil)
         #expect(store.taskArchive(taskID: "t-old") == nil)
         // 实时结束的卡不按保留期挡(哪怕事件时刻很旧)
         try board.apply(event(5, "task.desktop", "t-live", source: "main", body: #"{"instruction":"现在"}"#, at: old))
         try board.apply(event(6, "task.completed", "t-live", source: "desktop", body: #"{"conclusion":"好"}"#, at: old))
-        #expect(await eventually { store.taskArchive(taskID: "t-live") != nil })
+        archiver.queue.sync {}
+        #expect(store.taskArchive(taskID: "t-live") != nil)
     }
 
     @Test("退出前等后台写:排进队列的检查点等得到;队列被占住时按上限返回 false,不卡住")
@@ -164,6 +159,7 @@ struct MemoryArchiverTests {
         let store = makeStore()
         let archiver = MemoryArchiver(store: store)
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 5, text: "检查点", recordedAt: Self.now))
+        archiver.queue.sync {}  // 先等写完,再看等待接口在队列空闲时返回 true
         #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 5))
         // 用闸门占住队列:等不完就按上限返回
@@ -172,7 +168,7 @@ struct MemoryArchiverTests {
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 6, text: "检查点", recordedAt: Self.now))
         #expect(!archiver.waitForPendingWrites(timeout: .milliseconds(50)))
         gate.signal()
-        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        archiver.queue.sync {}
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 6))
     }
 

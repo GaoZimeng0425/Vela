@@ -11,7 +11,7 @@ import Transcriber
 
 /// 接线切换后的整体行为(ADR-0024 第 6 节第 6 步验收):语音入口拆两段、热键与听写不取消主 Agent、启动顺序与重启。
 @MainActor
-@Suite("AgentAssembly")
+@Suite("AgentAssembly", .timeLimit(.minutes(1)))
 struct AgentAssemblyTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -31,7 +31,8 @@ struct AgentAssemblyTests {
 
     /// 听写的替身:按住期间一直占着会话位
     final class HoldingDictation: SessionMode {
-        var ran = false
+        var ran = false { didSet { onChange?() } }
+        var onChange: (() -> Void)?
         func run(until release: ReleaseSignal) async {
             ran = true
             await release.wait()
@@ -46,14 +47,24 @@ struct AgentAssemblyTests {
         let agents: AgentAssembly
         let coordinator: SessionCoordinator
         let dictation: HoldingDictation
+        /// 看板、消息列表、模型请求、听写替身一变就发
+        let signal: ChangeSignal
+
+        /// 等到条件成立(见 `ChangeSignal`)
+        @MainActor func until(_ condition: () -> Bool) async { await signal.until(condition) }
     }
 
     private func makeRig(store: EventStore, journal: SessionJournal? = nil, main mainModel: Model, worker workerModel: Model,
                          said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
+        mainModel.notify(signal)
+        workerModel.notify(signal)
         let startup = Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) }
         let feed = ChatFeed()
+        signal.watch(feed.objectWillChange)
         let approvals = TaskCardApprover()
         let workers = AgentProfile.builtinWorkers.map {
             WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
@@ -68,38 +79,42 @@ struct AgentAssemblyTests {
         let capture = UtteranceCapture(transcriber: Transcriber(said), status: Panel(), selectedText: { selection },
                                        onUtterance: { agents.utterance($0) })
         let dictation = HoldingDictation()
+        dictation.onChange = { signal.fire() }
         let coordinator = SessionCoordinator(dictation: dictation, agent: capture)
         await agents.start(after: startup)
-        return Rig(hub: hub, board: board, feed: feed, main: main, agents: agents, coordinator: coordinator, dictation: dictation)
+        return Rig(hub: hub, board: board, feed: feed, main: main, agents: agents, coordinator: coordinator, dictation: dictation,
+                   signal: signal)
     }
 
     private func userTexts(_ request: ModelRequest) -> [String] {
         request.items.compactMap { item -> String? in if case .user(let t) = item { t } else { nil } }
     }
 
-    private func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return condition()
+    /// 单独测入口时的信号:入口交完、消息列表变了就发(`onDrained` 多方订阅,测试另登记一条)
+    private func entrySignal(_ entries: InputEntries, _ feed: ChatFeed) -> ChangeSignal {
+        let signal = ChangeSignal()
+        signal.watch(feed.objectWillChange)
+        entries.onDrained { signal.fire() }
+        return signal
     }
 
     @Test("接上记忆:看板重放完开始跟着写任务档案,主 Agent 的检查点入账交给记忆存一份")
     func wiresMemoryArchiver() async throws {
         let memory = MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-assembly-memory-\(UUID().uuidString)"))
+        let archiver = MemoryArchiver(store: memory)
         let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好")]),
-                                worker: Model([WorkerAgentPoolTests.say("x")]), archiver: MemoryArchiver(store: memory))
+                                worker: Model([WorkerAgentPoolTests.say("x")]), archiver: archiver)
         let body = { (json: String) in Data(json.utf8) }
         try rig.board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: "t-1", source: "main", recordedAt: 1_765_500_000,
                                            body: body(#"{"instruction":"建备忘录"}"#)))
         try rig.board.apply(TaskBoardEvent(seq: 2, type: "task.completed", subject: "t-1", source: "desktop",
                                            recordedAt: 1_765_500_009, body: body(#"{"conclusion":"建好了"}"#)))
-        #expect(await eventually { memory.taskArchive(taskID: "t-1")?.conclusion == "建好了" })
+        archiver.queue.sync {}  // 跟随看板是同步排队的:apply 返回时已排上,等队列做完即可
+        #expect(memory.taskArchive(taskID: "t-1")?.conclusion == "建好了")
         let report = try #require(rig.main.onCheckpointRecorded)
         report(CheckpointRecord(journalID: "j-1", ledgerSeq: 7, text: "检查点", recordedAt: Date(timeIntervalSince1970: 1_765_500_000)))
-        #expect(await eventually { memory.hasCheckpoint(journalID: "j-1", ledgerSeq: 7) })
+        archiver.queue.sync {}  // 检查点回调当场排进队列
+        #expect(memory.hasCheckpoint(journalID: "j-1", ledgerSeq: 7))
     }
 
     @Test("按住热键说一句:作为事件进主 Agent 的插队格,不取消正在跑的运行;按住听写热键,主 Agent 照跑")
@@ -108,10 +123,10 @@ struct AgentAssemblyTests {
                               holding: [1])
         let rig = await makeRig(store: .inMemory(), main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]))
         rig.agents.entries.typed("先查查")
-        #expect(await eventually { mainModel.requests.count == 1 })
+        await rig.until { mainModel.requests.count == 1 }
         // 按住听写热键:会话协调器开听写,主 Agent 不受影响
         rig.coordinator.press(.dictation)
-        #expect(await eventually { rig.dictation.ran })
+        await rig.until { rig.dictation.ran }
         rig.coordinator.release(.dictation)
         await rig.coordinator.waitForIdle()
         #expect(rig.main.isRunning)
@@ -120,7 +135,7 @@ struct AgentAssemblyTests {
         rig.coordinator.release(.agent)
         await rig.coordinator.waitForIdle()
         #expect(rig.main.isRunning)
-        #expect(await eventually { rig.feed.messages.contains { $0.kind == .user("顺便看下天气", .voice) && $0.mark == .pending } })
+        await rig.until { rig.feed.messages.contains { $0.kind == .user("顺便看下天气", .voice) && $0.mark == .pending } }
         mainModel.release(1)
         await rig.main.settle()
         #expect(mainModel.requests.count == 2)
@@ -134,7 +149,7 @@ struct AgentAssemblyTests {
                                 said: "改正式些", selection: "随便写的一段")
         rig.coordinator.press(.agent)
         rig.coordinator.release(.agent)
-        #expect(await eventually { mainModel.requests.count == 1 })
+        await rig.until { mainModel.requests.count == 1 }
         await rig.main.settle()
         let text = try #require(userTexts(mainModel.requests[0]).last)
         #expect(text.hasPrefix("〔语音 · event:"))
@@ -150,7 +165,7 @@ struct AgentAssemblyTests {
                                 said: "改正式些", selection: long)
         rig.coordinator.press(.agent)
         rig.coordinator.release(.agent)
-        #expect(await eventually { mainModel.requests.count == 1 })
+        await rig.until { mainModel.requests.count == 1 }
         await rig.main.settle()
         let text = try #require(userTexts(mainModel.requests[0]).last)
         #expect(text.contains("用户说:「改正式些」"))
@@ -163,11 +178,12 @@ struct AgentAssemblyTests {
         let hub = EventHub(unavailable: "测试", routes: BuiltinRoutes.table)
         let feed = ChatFeed()
         let entries = InputEntries(hub: hub, feed: feed)
+        let signal = entrySignal(entries, feed)
         entries.typed("攒着的")
         entries.open()
-        #expect(await eventually { entries.isDrained })
+        await signal.until { entries.isDrained }
         entries.typed("开着时的")
-        #expect(await eventually { entries.isDrained && feed.messages.count == 4 })
+        await signal.until { entries.isDrained && feed.messages.count == 4 }
         #expect(feed.messages.map(\.mark) == [.unprocessed, nil, .unprocessed, nil])
         #expect(feed.messages.first?.kind == .user("攒着的", .text))
         #expect(feed.messages.dropFirst(2).first?.kind == .user("开着时的", .text))
@@ -180,14 +196,15 @@ struct AgentAssemblyTests {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let feed = ChatFeed()
         let entries = InputEntries(hub: hub, feed: feed)
+        let signal = entrySignal(entries, feed)
         entries.typed("一")
         entries.expireHeld(after: .zero)
-        #expect(await eventually { entries.isDrained })
+        await signal.until { entries.isDrained }
         #expect(feed.messages.first?.mark == .unprocessed)
         #expect(feed.messages.contains { if case .notice = $0.kind { true } else { false } })
         entries.open()
         entries.typed("二")
-        #expect(await eventually { (try? store.events(ofType: "input.typed").events.count) == 1 })
+        await signal.until { entries.isDrained }  // 交完 = hub 已收下(写进日志库)
         #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["二"])
     }
 
@@ -197,6 +214,7 @@ struct AgentAssemblyTests {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let feed = ChatFeed()
         let entries = InputEntries(hub: hub, feed: feed)
+        let signal = entrySignal(entries, feed)
         entries.typed("一")
         entries.typed("二")
         // 没开时连队尾都不排(同步判断),不用等一段时间证明「没发」
@@ -204,9 +222,8 @@ struct AgentAssemblyTests {
         #expect(try store.events(ofType: "input.typed").events.isEmpty)
         #expect(feed.messages.map(\.mark) == [.unsent, .unsent])
         entries.open()
-        #expect(await eventually { (try? store.events(ofType: "input.typed").events.count) == 2 })
+        await signal.until { entries.isDrained && feed.messages.isEmpty }  // 交完(hub 已收下);「待发送」那两条撤下
         #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["一", "二"])
-        #expect(await eventually { entries.isDrained && feed.messages.isEmpty })  // 「待发送」那两条撤下
     }
 
     @Test("重启:补发的失败事件叫醒主 Agent 如实转述;任务卡跟着重放出来的看板走,按任务号在账上对上派活的结果")
@@ -220,7 +237,7 @@ struct AgentAssemblyTests {
         let stuckWorker = Model([WorkerAgentPoolTests.say("x")], holding: [1])
         let first = await makeRig(store: try EventStore(url: url), journal: journal, main: firstMain, worker: stuckWorker)
         first.agents.entries.typed("建备忘录")
-        #expect(await eventually { first.board.allCards.first?.column == .running })
+        await first.until { first.board.allCards.first?.column == .running }
         await first.main.settle()
         let taskID = try #require(first.board.allCards.first?.taskID)
 
@@ -230,11 +247,11 @@ struct AgentAssemblyTests {
                                    worker: Model([WorkerAgentPoolTests.say("x")]))
         #expect(second.board.card(taskID: taskID)?.column == .failed)
         #expect(second.board.card(taskID: taskID)?.steps.isEmpty == true)
-        #expect(await eventually { secondMain.requests.count == 1 })
+        await second.until { secondMain.requests.count == 1 }
         #expect(userTexts(secondMain.requests[0]).last?.hasPrefix("〔任务结果 · 任务 \(taskID) 失败〕\n原因:进程重启") == true)
         await second.main.settle()
         #expect(second.feed.messages.contains { $0.kind == .task(taskID: taskID) })
-        #expect(await eventually { second.feed.tasks[taskID]?.stage == .failed })
+        await second.until { second.feed.tasks[taskID]?.stage == .failed }
         stuckWorker.release(1)
     }
 
@@ -257,7 +274,8 @@ struct AgentAssemblyTests {
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
                                          approvals: TaskCardApprover(), journal: journal, releasePointing: {}))
         agents.entries.typed("启动时说的")  // 看板还没启动,入口没开
-        #expect(await eventually { main.lastLog != nil })
+        await main.awaitRestore()
+        #expect(main.lastLog != nil)
         #expect(feed.messages.map(\.kind) == [.user("以前的话", .text), .assistant("以前的回答"), .user("启动时说的", .text)])
         #expect(feed.messages.last?.mark == .unsent)
     }

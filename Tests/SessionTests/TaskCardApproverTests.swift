@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 import AgentCore
@@ -6,11 +7,11 @@ import StatusSurface
 
 /// 放行挂任务卡(ADR-0024 4.2 第 6 条):多件各等各的;恰好一件在等时浮窗也出按钮。
 @MainActor
-@Suite("TaskCardApprover")
+@Suite("TaskCardApprover", .timeLimit(.minutes(1)))
 struct TaskCardApproverTests {
-    final class Panel: StatusPresenting {
+    final class Panel: StatusPresenting, ObservableObject {
         var onGateDecision: (@MainActor (Bool) -> Void)?
-        var shown: [SessionPhase] = []
+        @Published var shown: [SessionPhase] = []
         func show(_ phase: SessionPhase) { shown.append(phase) }
     }
 
@@ -19,7 +20,7 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover()
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?ls") }
         let b = Task { await center.approver(for: "b").approve(reason: "退出「备忘录」?") }
-        #expect(await waitUntil { center.pending.count == 2 })
+        await firstValue(of: center.$pending) { $0.count == 2 }
         center.decide(taskID: "b", approved: false)
         center.decide(taskID: "a", approved: true)
         #expect(await a.value == true)
@@ -36,7 +37,7 @@ struct TaskCardApproverTests {
         #expect(!center.takeTimedOut(taskID: "a"))
         let manual = TaskCardApprover()
         let b = Task { await manual.approver(for: "b").approve(reason: "r") }
-        #expect(await waitUntil { manual.pending.count == 1 })
+        await firstValue(of: manual.$pending) { $0.count == 1 }
         manual.decide(taskID: "b", approved: false)
         _ = await b.value
         #expect(!manual.takeTimedOut(taskID: "b"))
@@ -48,9 +49,9 @@ struct TaskCardApproverTests {
         let panel = Panel()
         let center = TaskCardApprover(status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "ra") }
-        #expect(await waitUntil { center.pending.count == 1 })
+        await firstValue(of: center.$pending) { $0.count == 1 }
         let b = Task { await center.approver(for: "b").approve(reason: "rb") }
-        #expect(await waitUntil { center.pending.count == 2 })
+        await firstValue(of: center.$pending) { $0.count == 2 }
         center.decide(taskID: "a", approved: true)
         #expect(await a.value == true)
         #expect(panel.shown.last == .executing(label: "rb", awaitingApproval: true))
@@ -70,10 +71,10 @@ struct TaskCardApproverTests {
         let stopped = Panel()
         let other = TaskCardApprover(status: stopped)
         let waiting = Task { await other.approver(for: "b").approve(reason: "r") }
-        #expect(await waitUntil { other.pending.count == 1 })
+        await firstValue(of: other.$pending) { $0.count == 1 }
         waiting.cancel()
         _ = await waiting.value
-        #expect(await waitUntil { stopped.shown.last == .idle })
+        await firstValue(of: stopped.$shown) { $0.last == .idle }
         #expect(stopped.onGateDecision == nil)
     }
 
@@ -81,10 +82,10 @@ struct TaskCardApproverTests {
     func cancelled() async {
         let center = TaskCardApprover()
         let waiting = Task { await center.approver(for: "a").approve(reason: "r") }
-        #expect(await waitUntil { center.pending.count == 1 })
+        await firstValue(of: center.$pending) { $0.count == 1 }
         waiting.cancel()
         #expect(await waiting.value == false)
-        #expect(await waitUntil { center.pending.isEmpty })
+        await firstValue(of: center.$pending) { $0.isEmpty }
     }
 
     @Test("恰好一件在等:浮窗出按钮,点了就是这一件;两件时浮窗只提示去卡上")
@@ -92,10 +93,10 @@ struct TaskCardApproverTests {
         let panel = Panel()
         let center = TaskCardApprover(status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?ls") }
-        #expect(await waitUntil { center.pending.count == 1 })
+        await firstValue(of: center.$pending) { $0.count == 1 }
         #expect(panel.shown.last == .executing(label: "执行命令?ls", awaitingApproval: true))
         let b = Task { await center.approver(for: "b").approve(reason: "r2") }
-        #expect(await waitUntil { center.pending.count == 2 })
+        await firstValue(of: center.$pending) { $0.count == 2 }
         #expect(panel.onGateDecision == nil)
         center.decide(taskID: "b", approved: false)
         _ = await b.value

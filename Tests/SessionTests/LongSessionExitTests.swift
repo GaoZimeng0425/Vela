@@ -5,7 +5,7 @@ import AgentCore
 
 /// 长期会话的出口(ADR-0024 4.3 第 7 条、4.8 第 7 条):摘要连续失败提示用户;「重新开始」归档旧账、另起一本。
 @MainActor
-@Suite("长期会话·出口")
+@Suite("长期会话·出口", .timeLimit(.minutes(1)))
 struct LongSessionExitTests {
     private static func makeFlow(_ model: LedgerScriptedModel, journal: SessionJournal, feed: ChatFeed = ChatFeed(),
                                  compactor: any Compacting = NoCompaction()) -> MainAgentRunner {
@@ -87,7 +87,7 @@ struct LongSessionExitTests {
         let model = ControlledModel([ControlledModel.say("好")], holding: [1])
         let flow = makeMainRunner(model, journal: journal)
         flow.receive(.person(id: "typed:旧的事", source: .text, transcript: "旧的事"))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         #expect(await flow.startOver() == .busy)
         model.release(1)
         await flow.settle()

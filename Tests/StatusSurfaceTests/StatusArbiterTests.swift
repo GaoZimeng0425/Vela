@@ -3,14 +3,28 @@ import Testing
 
 /// 浮窗按来源排先后:放行 > 收音 > 主 Agent > 空闲
 @MainActor
-@Suite("StatusArbiter")
+@Suite("StatusArbiter", .timeLimit(.minutes(1)))
 struct StatusArbiterTests {
     final class Panel: StatusPresenting {
         var onGateDecision: (@MainActor (Bool) -> Void)?
-        var shown: [SessionPhase] = []
+        var shown: [SessionPhase] = [] { didSet { wake() } }
         var heard: [String?] = []
+        private var waiters: [CheckedContinuation<Void, Never>] = []
         func show(_ phase: SessionPhase) { shown.append(phase) }
         func showHeard(_ text: String?) { heard.append(text) }
+
+        /// 等到浮窗上显示的满足条件:每上一帧重查一次,不看墙钟(挂死由套件的 timeLimit 兜底)
+        func until(_ condition: () -> Bool) async {
+            while !condition() {
+                await withCheckedContinuation { waiters.append($0) }
+            }
+        }
+
+        private func wake() {
+            let ready = waiters
+            waiters = []
+            ready.forEach { $0.resume() }
+        }
     }
 
     @Test("收音结束回空闲时主 Agent 在跑:浮窗接着显示主 Agent,不回空闲")
@@ -73,14 +87,6 @@ struct StatusArbiterTests {
         #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
     }
 
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return condition()
-    }
 
     @Test("不属于任何一路的提示:有人在说话就不盖,那一路回空闲时补显示;都空闲时直接显示")
     func noticeDeferred() {
@@ -113,7 +119,7 @@ struct StatusArbiterTests {
         approval.show(.idle)
         #expect(Array(panel.shown.suffix(2)) == [.thinking(detail: "想"), .error("收音失败")])
         #expect(arbiter.pendingError == nil)
-        #expect(await eventually { panel.shown.last == .thinking(detail: "想") })
+        await panel.until { panel.shown.last == .thinking(detail: "想") }
     }
 
     @Test("出错显示过后重放当前最前那一路的状态:浮窗不停在出错上")
@@ -124,7 +130,7 @@ struct StatusArbiterTests {
         main.show(.thinking(detail: "想"))
         arbiter.presenter(for: .capture).show(.error("收音失败"))
         #expect(panel.shown.last == .error("收音失败"))
-        #expect(await eventually { panel.shown.last == .thinking(detail: "想") })
+        await panel.until { panel.shown.last == .thinking(detail: "想") }
     }
 
     @Test("出错显示期间有新帧:只记下不上浮窗(出错不被立刻盖掉),到期重放最新的那一帧")
@@ -150,7 +156,7 @@ struct StatusArbiterTests {
         short.presenter(for: .capture).show(.error("收音失败"))
         shortMain.show(.thinking(detail: "最新"))
         #expect(quick.shown.last == .error("收音失败"))
-        #expect(await eventually { quick.shown.last == .thinking(detail: "最新") })
+        await quick.until { quick.shown.last == .thinking(detail: "最新") }
     }
 
     @Test("出错显示期间:收音说话立即上浮窗;主 Agent 的帧仍延后")

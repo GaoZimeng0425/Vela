@@ -7,7 +7,7 @@ import StatusSurface
 
 /// 主 Agent 的长期会话与收件口(ADR-0024 4.3、4.4):假模型,断言账、消息列表、播报。
 @MainActor
-@Suite("MainAgentRunner")
+@Suite("MainAgentRunner", .timeLimit(.minutes(1)))
 struct MainAgentRunnerTests {
     final class Panel: StatusPresenting {
         var onGateDecision: (@MainActor (Bool) -> Void)?
@@ -62,7 +62,7 @@ struct MainAgentRunnerTests {
         let feed = ChatFeed()
         let main = runner(model, feed: feed)
         main.receive(Self.typed)
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         main.receive(.person(id: "event:2", source: .text, transcript: "顺便"))
         main.receive(Self.result(3))
         #expect(feed.messages.last?.mark == .pending)
@@ -81,7 +81,7 @@ struct MainAgentRunnerTests {
         let feed = ChatFeed()
         let main = runner(model, feed: feed)
         main.receive(Self.typed)
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         main.receive(.person(id: "event:2", source: .text, transcript: "插一句"))
         main.receive(Self.result(3))
         main.stop()
@@ -118,10 +118,11 @@ struct MainAgentRunnerTests {
         let first = ControlledModel([ControlledModel.call("click")], holding: [1])
         let crashed = runner(first, journal: journal)
         crashed.receive(Self.typed)
-        #expect(await waitUntil { first.requests.count == 1 })
-        crashed.receive(.person(id: "event:2", source: .text, transcript: "没来得及读"))
-        crashed.receive(Self.result(3))
-        #expect(await waitForNotes(in: dir, ids: ["event:2", "event:3"]))
+        await first.waitForRequests(1)
+        let notes = [crashed.receive(.person(id: "event:2", source: .text, transcript: "没来得及读")),
+                     crashed.receive(Self.result(3))]
+        for note in notes { await note?.value }
+        #expect(notesWritten(in: dir, ids: ["event:2", "event:3"]))
 
         let second = ControlledModel([ControlledModel.say("t-3 好了")])
         let feed = ChatFeed()
@@ -142,15 +143,12 @@ struct MainAgentRunnerTests {
     }
 }
 
-/// 等会话记录里出现这些 id 的旁注(落盘是排队写的)
-@MainActor
-func waitForNotes(in dir: URL, ids: Set<String>) async -> Bool {
-    await waitUntil {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        let noted = files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
-            let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
-            return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
-        }
-        return ids.isSubset(of: Set(noted))
+/// 会话记录里有没有这些 id 的旁注。落盘是排队写的:调用前先等 `receive` 交回的写盘任务
+func notesWritten(in dir: URL, ids: Set<String>) -> Bool {
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+    let noted = files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
+        let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
+        return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
     }
+    return ids.isSubset(of: Set(noted))
 }

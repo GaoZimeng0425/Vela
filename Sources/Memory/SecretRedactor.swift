@@ -13,6 +13,25 @@ public enum SecretRedactor {
     /// 正则按块套用,一块最多这么多 UTF-16 单元(按行切;单行超长时硬切)
     static let chunkLimit = 16 * 1024
 
+    /// 工作量计数(只给测试看):每次查找记一次调用,并记这次查找至少扫过的 UTF-16 单元数——找到了记到匹配末尾,
+    /// 没找到记到查找范围末尾。默认测试集据此确定性地断言「工作量随输入长度线性」,不量墙钟。
+    /// 它是下界:量不到正则引擎在一次查找里的回溯(那部分由 `VELA_PERF_TESTS=1` 下的耗时套件管)
+    final class Workload: @unchecked Sendable {
+        private let lock = NSLock()
+        private var counts = (calls: 0, scanned: 0)
+        var calls: Int { lock.withLock { counts.calls } }
+        var scanned: Int { lock.withLock { counts.scanned } }
+        func record(scanned units: Int) {
+            lock.withLock {
+                counts.calls += 1
+                counts.scanned += units
+            }
+        }
+    }
+
+    /// 当前任务上的工作量计数;nil(平时)不记
+    @TaskLocal static var workload: Workload?
+
     /// 抹掉密钥后的文本;没有像密钥的就原样返回
     public static func redact(_ text: String) -> String {
         let withoutKeys = redactPrivateKeyBlocks(text)
@@ -49,6 +68,7 @@ public enum SecretRedactor {
         var result = ""
         var cursor = text.startIndex
         while let start = text.range(of: begin, range: cursor..<text.endIndex) {
+            workload?.record(scanned: text.utf16.distance(from: cursor, to: start.upperBound))
             let labelEnd = text.range(of: "-----", range: start.upperBound..<(text.index(start.upperBound, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex))
             guard let labelEnd, text[start.upperBound..<labelEnd.lowerBound].contains("PRIVATE KEY") else {
                 result += text[cursor..<start.upperBound]
@@ -63,6 +83,7 @@ public enum SecretRedactor {
                 return result
             }
         }
+        workload?.record(scanned: text.utf16.distance(from: cursor, to: text.endIndex))
         return result + text[cursor...]
     }
 
@@ -71,6 +92,7 @@ public enum SecretRedactor {
     static func privateKeyEnd(in text: String, from: String.Index, label: Substring) -> Range<String.Index>? {
         var cursor = from
         while let start = text.range(of: "-----END ", range: cursor..<text.endIndex) {
+            workload?.record(scanned: text.utf16.distance(from: cursor, to: start.upperBound))
             let limit = text.index(start.upperBound, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex
             if let close = text.range(of: "-----", range: start.upperBound..<limit) {
                 let endLabel = text[start.upperBound..<close.lowerBound]
@@ -78,6 +100,7 @@ public enum SecretRedactor {
             }
             cursor = start.upperBound
         }
+        workload?.record(scanned: text.utf16.distance(from: cursor, to: text.endIndex))
         return nil
     }
 
@@ -133,6 +156,7 @@ public enum SecretRedactor {
             in: text, options: [.withTransparentBounds, .withoutAnchoringBounds],
             range: NSRange(location: location, length: length - location)) {
             let end = match.range.location + match.range.length
+            workload?.record(scanned: end - location)
             if let accept = rule.accept, !accept(source, match) {
                 let kept = rule.keep.map { match.range(at: $0) }.flatMap { $0.location == NSNotFound ? nil : $0.location + $0.length }
                 location = max(kept ?? end, match.range.location + 1)
@@ -146,6 +170,8 @@ public enum SecretRedactor {
             copied = end
             location = max(end, match.range.location + 1)
         }
+        // 最后一次没找到:扫到了块尾
+        if location < length { workload?.record(scanned: length - location) }
         guard copied > 0 else { return text }
         return result + source.substring(from: copied)
     }

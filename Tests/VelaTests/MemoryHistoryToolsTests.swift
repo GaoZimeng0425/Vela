@@ -8,7 +8,7 @@ import Testing
 
 /// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条;第 6 节第 7 步验收)
 @MainActor
-@Suite("翻记录与记下来")
+@Suite("翻记录与记下来", .timeLimit(.minutes(1)))
 struct MemoryHistoryToolsTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -264,6 +264,8 @@ struct MemoryHistoryToolsTests {
                            WorkerAgentPoolTests.say("也记下了"),
                            MainAgentNodeTests.call(MainAgentTools.saveToolName, ["delete": "n-dddddd"]), WorkerAgentPoolTests.say("删了")],
                           holding: [3])
+        let signal = ChangeSignal()
+        model.notify(signal)
         let main = MainAgentRunner(model: model, tools: tools, status: AgentAssemblyTests.Panel())
         tools.userInputs = { [weak main] in main?.turnUserInputs ?? [] }
         main.receive(.person(id: "event:1", source: .voice, transcript: "记下来:周报用中文"))
@@ -273,7 +275,7 @@ struct MemoryHistoryToolsTests {
 
         // 第二轮:模型回话时插进一句,下一步读进账,照抄它记笔记——出处是插话入账的序号
         main.receive(.person(id: "event:2", source: .text, transcript: "再说一件"))
-        #expect(await eventually { model.requests.count == 3 })
+        await signal.until { model.requests.count == 3 }
         main.receive(.person(id: "event:3", source: .text, transcript: "会议纪要发群里,记一下"))
         model.release(3)
         await main.settle()
@@ -294,14 +296,6 @@ struct MemoryHistoryToolsTests {
         #expect(store.entries().count == count)
     }
 
-    private func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return condition()
-    }
 }
 
 /// 依次发的编号后缀

@@ -225,61 +225,103 @@ struct SecretRedactorTests {
     }
 }
 
-/// 病态输入的耗时(一条一条地跑:并行跑时互相抢 CPU,计时不准)。
-/// 不卡紧的绝对时长(全量并行时整机忙,会随机超):与同长度的普通文本比,病态输入的耗时不超过它的
-/// `ratioLimit` 倍(另给一个很小的分母下限,免得普通文本快到几毫秒时倍数被噪声放大),且不超过宽松的绝对上限 `absoluteLimit`;
-/// 另有长度翻 4 倍的耗时比检测(`scalesLinearly`),直接抓二次方。二次方回溯在 1MB 上是几个数量级的差距,
-/// 这个比较照样抓得到;两次测量在同一个测试里先后做,机器忙闲对两边的影响相近
-@Suite("SecretRedactor 耗时", .serialized)
-struct SecretRedactorTimingTests {
-    /// 一组病态输入(说明 + 现造的 1MB 左右的串;参数里只放说明,日志不打出整串)
-    struct Pathological: Sendable, CustomTestStringConvertible {
-        let name: String
-        let make: @Sendable () -> String
-        var testDescription: String { name }
+/// 一种病态输入:前缀 + 重复单元 + 后缀,按目标长度(UTF-16 单元)现造;参数里只放说明,日志不打出整串
+struct PathologicalInput: Sendable, CustomTestStringConvertible {
+    let name: String
+    let prefix: String
+    let unit: String
+    let suffix: String
+    var testDescription: String { name }
+
+    init(_ name: String, prefix: String = "", unit: String, suffix: String = "") {
+        self.name = name
+        self.prefix = prefix
+        self.unit = unit
+        self.suffix = suffix
     }
 
-    static let pathological: [Pathological] = [
-        .init(name: "私钥块没有 END") { "-----BEGIN RSA PRIVATE KEY-----" + String(repeating: "A", count: 1_000_000) },
-        .init(name: "一串 BEGIN") { String(repeating: "-----BEGIN ", count: 90_000) },
-        .init(name: "一串私钥 BEGIN 都没 END") { String(repeating: "-----BEGIN X PRIVATE KEY-----", count: 35_000) },
-        .init(name: "sk- 后长串") { "sk-" + String(repeating: "a", count: 1_000_000) },
-        .init(name: "一串 ghp_") { String(repeating: "ghp_", count: 250_000) },
-        .init(name: "一串 Slack 网址前段") { String(repeating: "https://hooks.slack.com/services/", count: 30_000) },
-        .init(name: "长十六进制") { String(repeating: "0", count: 1_000_000) },
-        .init(name: "eyJ 后长串") { "eyJ" + String(repeating: "a", count: 1_000_000) },
-        .init(name: "一串 JWT 段") { String(repeating: "eyJaaaaaaaa.", count: 85_000) },
-        .init(name: "网址没有 @") { "a://" + String(repeating: "b", count: 1_000_000) },
-        .init(name: "一串 a://b:") { String(repeating: "a://b:", count: 170_000) },
-        .init(name: "一串 bearer") { String(repeating: "bearer ", count: 140_000) },
-        .init(name: "一串 a=") { String(repeating: "a=", count: 500_000) },
-        .init(name: "一串 aaaa=") { String(repeating: "aaaa=", count: 200_000) },
-        .init(name: "一串 aaaa= 夹着 token") { "token " + String(repeating: "aaaa=", count: 200_000) },
-        .init(name: "一串 keyboard=") { String(repeating: "keyboard=", count: 110_000) },
-        .init(name: "一串 a:") { String(repeating: "a:", count: 500_000) },
-        .init(name: "键名后超长值") { "DB_PASSWORD=" + String(repeating: "x", count: 1_000_000) },
-        .init(name: "一串 密码") { String(repeating: "密码", count: 500_000) },
-        .init(name: "一串 API Key:") { String(repeating: "API Key: ", count: 110_000) },
-        .init(name: "大小写数字混合长串") { String(repeating: "Aa1", count: 350_000) },
-        .init(name: "长字母串") { String(repeating: "a", count: 1_000_000) },
-        .init(name: "PEM 首尾标签不一致") { String(repeating: "-----BEGIN A PRIVATE KEY-----x-----END B PRIVATE KEY-----", count: 18_000) },
-        .init(name: "一串被否掉的键值") { String(repeating: "password_hint=dog ", count: 55_000) },
-        .init(name: "一串行首键值") { String(repeating: "password=a b c d e f\n", count: 45_000) },
-        .init(name: "一串行首键值带空白") { "password=a" + String(repeating: " ", count: 1_000_000) + "\n" },
-        .init(name: "一串多行值键头") { String(repeating: "password: |\n", count: 80_000) },
-        .init(name: "多行值后很多缩进行") { "password: |\n" + String(repeating: "  ab\n", count: 200_000) },
-        .init(name: "多行值里一串空行") { "password: |\n  ab\n" + String(repeating: "\n", count: 1_000_000) },
-        .init(name: "多行值首行长空白后中文") { "password:\n  a" + String(repeating: " ", count: 1_000_000) + "中" },
-        .init(name: "一串带注释的块头") { String(repeating: "password: |2 # x\n", count: 60_000) },
-        .init(name: "一串竖线打头的值") { String(repeating: "password: |", count: 90_000) },
-        .init(name: "多行值缩进行夹中文") { "password:\n" + String(repeating: "  a中\n", count: 180_000) },
-        .init(name: "一串转义没收引号") { String(repeating: "token=\"\\\\", count: 110_000) },
-        .init(name: "一串没收尾的引号") { String(repeating: "password=\"ab ", count: 80_000) },
-    ]
+    func make(_ length: Int) -> String {
+        prefix + String(repeating: unit, count: max(1, (length - prefix.utf16.count - suffix.utf16.count) / unit.utf16.count)) + suffix
+    }
 
+    static let all: [PathologicalInput] = [
+        .init("私钥块没有 END", prefix: "-----BEGIN RSA PRIVATE KEY-----", unit: "A"),
+        .init("一串 BEGIN", unit: "-----BEGIN "),
+        .init("一串私钥 BEGIN 都没 END", unit: "-----BEGIN X PRIVATE KEY-----"),
+        .init("PEM 首尾标签不一致", unit: "-----BEGIN A PRIVATE KEY-----x-----END B PRIVATE KEY-----"),
+        .init("sk- 后长串", prefix: "sk-", unit: "a"),
+        .init("一串 ghp_", unit: "ghp_"),
+        .init("一串 Slack 网址前段", unit: "https://hooks.slack.com/services/"),
+        .init("长十六进制", unit: "0"),
+        .init("eyJ 后长串", prefix: "eyJ", unit: "a"),
+        .init("一串 JWT 段", unit: "eyJaaaaaaaa."),
+        .init("网址没有 @", prefix: "a://", unit: "b"),
+        .init("一串 a://b:", unit: "a://b:"),
+        .init("一串 bearer", unit: "bearer "),
+        .init("一串 a=", unit: "a="),
+        .init("一串 aaaa=", unit: "aaaa="),
+        .init("一串 aaaa= 夹着 token", prefix: "token ", unit: "aaaa="),
+        .init("一串 keyboard=", unit: "keyboard="),
+        .init("一串 a:", unit: "a:"),
+        .init("键名后超长值", prefix: "DB_PASSWORD=", unit: "x"),
+        .init("一串 密码", unit: "密码"),
+        .init("一串 API Key:", unit: "API Key: "),
+        .init("大小写数字混合长串", unit: "Aa1"),
+        .init("长字母串", unit: "a"),
+        .init("一串被否掉的键值", unit: "password_hint=dog "),
+        .init("一串行首键值", unit: "password=a b c d e f\n"),
+        .init("一串行首键值带空白", prefix: "password=a", unit: " ", suffix: "\n"),
+        .init("一串多行值键头", unit: "password: |\n"),
+        .init("多行值后很多缩进行", prefix: "password: |\n", unit: "  ab\n"),
+        .init("多行值里一串空行", prefix: "password: |\n  ab\n", unit: "\n"),
+        .init("多行值里空行与缩进行交替", prefix: "password: |\n", unit: "  ab\n\n"),
+        .init("多行值各行行尾长空白", prefix: "password: |\n", unit: "  ab" + String(repeating: " ", count: 60) + "\n"),
+        .init("多行值首行长空白后中文", prefix: "password:\n  a", unit: " ", suffix: "中"),
+        .init("一串带注释的块头", unit: "password: |2 # x\n"),
+        .init("一串竖线打头的值", unit: "password: |"),
+        .init("多行值缩进行夹中文", prefix: "password:\n", unit: "  a中\n"),
+        .init("一串转义没收引号", unit: "token=\"\\\\"),
+        .init("一串没收尾的引号", unit: "password=\"ab "),
+    ]
+}
+
+/// 线性的确定性检查(默认测试集):不量墙钟,数 `SecretRedactor.Workload`——每次查找至少扫过的长度与查找次数。
+/// 同一种病态输入长度翻 4 倍,两个计数都不超过 5 倍(线性约 4 倍;整段反复重扫、否掉的匹配不往前推这类二次方远超)。
+/// 计数是下界,量不到一次查找里正则引擎的回溯;那部分由下面只在 `VELA_PERF_TESTS=1` 时跑的耗时套件管
+@Suite("SecretRedactor 工作量")
+struct SecretRedactorWorkloadTests {
+    static func workload(_ text: String) -> SecretRedactor.Workload {
+        let counter = SecretRedactor.Workload()
+        SecretRedactor.$workload.withValue(counter) { _ = SecretRedactor.redact(text) }
+        return counter
+    }
+
+    @Test("病态输入长度翻 4 倍,扫过的长度与查找次数都不超过 5 倍", arguments: PathologicalInput.all)
+    func linearWorkload(_ input: PathologicalInput) {
+        let small = Self.workload(input.make(64 * 1024))
+        let large = Self.workload(input.make(256 * 1024))
+        #expect(small.calls > 0)
+        #expect(large.scanned <= small.scanned * 5, "扫过 64KB \(small.scanned),256KB \(large.scanned)")
+        #expect(large.calls <= small.calls * 5, "查找 64KB \(small.calls) 次,256KB \(large.calls) 次")
+    }
+
+    @Test("计数器只记在它所在的任务上:没挂计数器时不记")
+    func countsOnlyWhenAttached() {
+        let counter = Self.workload("password=Hunter22abc")
+        #expect(counter.calls > 0 && counter.scanned > 0)
+        _ = SecretRedactor.redact("password=Hunter22abc")
+        #expect(SecretRedactor.workload == nil)
+    }
+}
+
+/// 耗时套件:只在 `VELA_PERF_TESTS=1` 时跑(量墙钟,整机忙时会抖,不进默认测试集)。
+/// 与同长度的普通文本比,病态输入的耗时不超过它的 `ratioLimit` 倍,且不超过 `absoluteLimit`;
+/// 另有长度翻 4 倍的耗时比(`scalesLinearly`),抓工作量计数量不到的引擎内回溯。串行跑,免得用例之间抢 CPU
+@Suite("SecretRedactor 耗时", .serialized, .enabled(if: ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"))
+struct SecretRedactorTimingTests {
     /// 病态输入耗时 ≤ 同长度普通文本耗时 × 这个倍数
     static let ratioLimit = 20.0
-    /// 不论基线多慢,超过这个就算失败(机器再忙,1MB 线性也到不了;真二次方在 1MB 上远超)
+    /// 不论基线多慢,超过这个就算失败
     static let absoluteLimit = Duration.seconds(5)
     /// 普通文本快到这个量级以下时按这个算(倍数的分母不让噪声放大)
     static let baselineFloor = Duration.milliseconds(50)
@@ -291,9 +333,8 @@ struct SecretRedactorTimingTests {
         return String(repeated.utf16.prefix(length))!
     }
 
-    /// 二次方检测:同一种病态输入在 64KB 与 256KB 两个尺寸上的耗时比。线性约 4 倍,二次方约 16 倍,取 < 8 为界
-    @Test("病态输入长度翻 4 倍,耗时比 < 8", arguments: SecretRedactorTimingTests.scaling)
-    func scalesLinearly(_ input: Scaling) {
+    @Test("病态输入长度翻 4 倍,耗时比 < 8", arguments: PathologicalInput.all)
+    func scalesLinearly(_ input: PathologicalInput) {
         let clock = ContinuousClock()
         let small = input.make(64 * 1024)
         let large = input.make(256 * 1024)
@@ -303,29 +344,9 @@ struct SecretRedactorTimingTests {
         #expect(largeTime < smallTime * 8, "64KB \(smallTime),256KB \(largeTime)")
     }
 
-    /// 按长度现造的病态输入
-    struct Scaling: Sendable, CustomTestStringConvertible {
-        let name: String
-        let make: @Sendable (Int) -> String
-        var testDescription: String { name }
-    }
-
-    static let scaling: [Scaling] = [
-        .init(name: "PEM 首尾标签不一致") { length in
-            let unit = "-----BEGIN A PRIVATE KEY-----x-----END B PRIVATE KEY-----"
-            return String(repeating: unit, count: length / unit.utf16.count)
-        },
-        .init(name: "一串被否掉的键值") { length in String(repeating: "password_hint=dog ", count: length / 18) },
-        .init(name: "私钥块没有 END") { length in "-----BEGIN RSA PRIVATE KEY-----" + String(repeating: "A", count: length) },
-        .init(name: "多行值后很多缩进行") { length in "password: |\n" + String(repeating: "  ab\n", count: length / 5) },
-        .init(name: "多行值里空行与缩进行交替") { length in "password: |\n" + String(repeating: "  ab\n\n", count: length / 6) },
-        .init(name: "多行值各行行尾长空白") { length in "password: |\n" + String(repeating: "  ab" + String(repeating: " ", count: 60) + "\n", count: length / 65) },
-    ]
-
-    /// 每条规则的病态输入:耗时与同长度普通文本同一量级(原先的私钥块正则在没有 END 时二次方回溯)
-    @Test("病态输入线性耗时", arguments: SecretRedactorTimingTests.pathological)
-    func linearTime(_ input: Pathological) {
-        let text = input.make()
+    @Test("病态输入线性耗时(1MB 左右)", arguments: PathologicalInput.all)
+    func linearTime(_ input: PathologicalInput) {
+        let text = input.make(1_000_000)
         let plain = Self.plainText(length: text.utf16.count)
         let clock = ContinuousClock()
         let baseline = clock.measure { _ = SecretRedactor.redact(plain) }

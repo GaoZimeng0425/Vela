@@ -9,32 +9,43 @@ import Testing
 /// 干活 Agent 接进 EventHub(ADR-0024 4.2;第 6 节第 6 步验收里干活 Agent 那几条)。
 /// 用真日志库(内存)+ 看板 + 假模型;主 Agent 还没接,用测试直接以 main 的身份发任务事件。
 @MainActor
-@Suite("WorkerAgentPool")
+@Suite("WorkerAgentPool", .timeLimit(.minutes(1)))
 struct WorkerAgentPoolTests {
-    /// 假模型:按剧本逐次回复;指定的第几次请求挂住,等 release 放开
+    /// 假模型:按剧本逐次回复;指定的第几次请求挂住,等 release 放开(挂住靠 continuation,不轮询)。
+    /// 每收到一次请求就给接上的信号发一次(`notify`),测试据此等「问到第几次了」
     final class Model: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()
         private let replies: [AssistantMessage]
         private let holds: Set<Int>
         private var released: Set<Int> = []
+        private var holding: [Int: CheckedContinuation<Void, Never>] = [:]
         private var seen: [ModelRequest] = []
+        private var signals: [ChangeSignal] = []
         init(_ replies: [AssistantMessage], holding holds: Set<Int> = []) {
             self.replies = replies
             self.holds = holds
         }
         var requests: [ModelRequest] { lock.withLock { seen } }
-        func release(_ call: Int) { lock.withLock { _ = released.insert(call) } }
-        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
-            let (n, reply) = lock.withLock { () -> (Int, AssistantMessage) in
-                seen.append(request)
-                return (seen.count, replies[min(seen.count, replies.count) - 1])
+        /// 每收到一次请求、每放开一次都发信号
+        func notify(_ signal: ChangeSignal) { lock.withLock { signals.append(signal) } }
+        func release(_ call: Int) {
+            let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                released.insert(call)
+                return holding.removeValue(forKey: call)
             }
+            waiting?.resume()
+        }
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            let (n, reply, listeners) = lock.withLock { () -> (Int, AssistantMessage, [ChangeSignal]) in
+                seen.append(request)
+                return (seen.count, replies[min(seen.count, replies.count) - 1], signals)
+            }
+            listeners.forEach { $0.fire() }
             return AsyncThrowingStream { continuation in
                 let task = Task {
                     do {
-                        while holds.contains(n), !lock.withLock({ released.contains(n) }) {
-                            try await Task.sleep(for: .milliseconds(5))
-                        }
+                        if holds.contains(n) { await self.hold(n) }
+                        try Task.checkCancellation()
                         continuation.yield(.done(reply))
                         continuation.finish()
                     } catch {
@@ -42,6 +53,21 @@ struct WorkerAgentPoolTests {
                     }
                 }
                 continuation.onTermination = { _ in task.cancel() }
+            }
+        }
+        /// 挂住第 n 次请求,直到 release(n) 或被取消
+        private func hold(_ n: Int) async {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let go = lock.withLock { () -> Bool in
+                        if released.contains(n) || Task.isCancelled { return true }
+                        holding[n] = continuation
+                        return false
+                    }
+                    if go { continuation.resume() }
+                }
+            } onCancel: {
+                lock.withLock { holding.removeValue(forKey: n) }?.resume()
             }
         }
         /// 第 n 次请求里最后一条 user 条目
@@ -69,6 +95,13 @@ struct WorkerAgentPoolTests {
         let board: TaskLedger
         let pool: WorkerAgentPool
         let approvals: TaskCardApprover
+        /// 看板、放行、模型请求、干活 Agent 节点收下投递,一变就发
+        let signal: ChangeSignal
+        /// 各干活 Agent 节点(包了一层,记下收下了几条、抛过什么错)
+        let nodes: [String: SignallingNode]
+
+        /// 等到条件成立(见 `ChangeSignal`)
+        @MainActor func until(_ condition: () -> Bool) async { await signal.until(condition) }
     }
 
     private func makeRig(_ model: Model, approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
@@ -77,16 +110,25 @@ struct WorkerAgentPoolTests {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
+        model.notify(signal)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         await before(hub)
         let approvals = TaskCardApprover(timeout: approvalTimeout)
+        signal.watch(approvals.$pending)
         let runners = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(profile: profile, model: model, tools: Tools(), sensors: Screen(), approvals: approvals,
                               frontmostBundleID: { nil })
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, afterRunReturned: afterRunReturned)
-        for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
-        return Rig(store: store, hub: hub, board: board, pool: pool, approvals: approvals)
+        var nodes: [String: SignallingNode] = [:]
+        for kind in BuiltinRoutes.workerKinds {
+            let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)
+            nodes[kind] = node
+            await hub.connect(node)
+        }
+        return Rig(store: store, hub: hub, board: board, pool: pool, approvals: approvals, signal: signal, nodes: nodes)
     }
 
     private func dispatch(_ hub: EventHub, _ taskID: String, kind: String = "desktop", _ instruction: String = "打开备忘录") async {
@@ -122,11 +164,11 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         await dispatch(rig.hub, "t2")
-        #expect(await eventuallyTrue { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] })
+        await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         await send(rig.hub, "task.desktop.stop", "t2")
-        #expect(await eventuallyTrue { column(rig, "t2") == .stopped })
+        await rig.until { column(rig, "t2") == .stopped }
         model.release(1)
-        #expect(await eventuallyTrue { column(rig, "t1") == .completed })
+        await rig.until { column(rig, "t1") == .completed }
         await rig.pool.drainEmits()
         #expect(model.requests.count == 2)  // t2 从没问过模型
         #expect(rig.board.card(taskID: "t1")?.conclusion == "建好了")
@@ -145,11 +187,11 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.click, Self.say("按新话做完了")], holding: [1])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { model.requests.count == 1 })
+        await rig.until { model.requests.count == 1 }
         await send(rig.hub, "task.desktop.notice", "t1", text: "换成红色")
-        #expect(await eventuallyTrue { rig.board.card(taskID: "t1")?.handlings.contains { $0.action == .notice } == true })
+        await rig.until { rig.board.card(taskID: "t1")?.handlings.contains { $0.action == .notice } == true }
         model.release(1)
-        #expect(await eventuallyTrue { column(rig, "t1") == .completed })
+        await rig.until { column(rig, "t1") == .completed }
         #expect(model.lastUser(2) == "〔主 Agent 捎话〕\n换成红色")
         #expect(rig.board.card(taskID: "t1")?.steps.count == 1)
         #expect(rig.board.card(taskID: "t1")?.noticesRead == 1)
@@ -162,11 +204,11 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         await dispatch(rig.hub, "t2")
-        #expect(await eventuallyTrue { rig.pool.waitingTaskIDs == ["t2"] })
+        await rig.until { rig.pool.waitingTaskIDs == ["t2"] }
         await send(rig.hub, "task.desktop.notice", "t2", text: "只看今天的")
-        #expect(await eventuallyTrue { rig.board.card(taskID: "t2")?.handlings.contains { $0.action == .notice } == true })
+        await rig.until { rig.board.card(taskID: "t2")?.handlings.contains { $0.action == .notice } == true }
         model.release(1)
-        #expect(await eventuallyTrue { column(rig, "t2") == .completed })
+        await rig.until { column(rig, "t2") == .completed }
         #expect(model.lastUser(2) == "〔主 Agent 捎话〕\n只看今天的")
         #expect(rig.board.card(taskID: "t2")?.noticesRead == 1)
     }
@@ -176,12 +218,12 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("做完了")])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { column(rig, "t1") == .completed })
+        await rig.until { column(rig, "t1") == .completed }
         await send(rig.hub, "task.desktop.notice", "t1", text: "晚了")
         await send(rig.hub, "task.desktop.stop", "t1")
-        #expect(await eventuallyTrue {
+        await rig.until {
             rig.board.card(taskID: "t1")?.handlings.filter { $0.action == .undelivered }.count == 2
-        })
+        }
         let undelivered = try rig.store.events(ofType: "task.undelivered").events
         #expect(undelivered.map(\.source) == ["desktop", "desktop"])
         try handlingsMatchLog(rig)
@@ -192,13 +234,13 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.click], holding: [1, 2])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { model.requests.count == 1 })
+        await rig.until { model.requests.count == 1 }
         await send(rig.hub, "task.desktop.stop", "t1")
-        #expect(await eventuallyTrue { column(rig, "t1") == .stopped })
+        await rig.until { column(rig, "t1") == .stopped }
         await dispatch(rig.hub, "t2")
-        #expect(await eventuallyTrue { model.requests.count == 2 })
+        await rig.until { model.requests.count == 2 }
         rig.pool.stopFromCard(taskID: "t2")
-        #expect(await eventuallyTrue { column(rig, "t2") == .stopped })
+        await rig.until { column(rig, "t2") == .stopped }
         await rig.pool.drainEmits()
         // 停止生效了:没有多发「没送到」
         #expect(try rig.store.events(ofType: "task.undelivered").events.isEmpty)
@@ -210,16 +252,17 @@ struct WorkerAgentPoolTests {
         let model = Model([script, Self.say("列好了")])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { column(rig, "t1") == .awaitingApproval })
+        // 等放行登记到放行中心(卡上的按钮也按它出),不等看板列:列由进度事件推,可能先于登记一拍
+        await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] && column(rig, "t1") == .awaitingApproval }
         rig.approvals.decide(taskID: "t1", approved: true)
-        #expect(await eventuallyTrue { column(rig, "t1") == .completed })
+        await rig.until { column(rig, "t1") == .completed }
         let moves = rig.board.card(taskID: "t1")?.handlings.compactMap { if case .moved(let c) = $0.action { c } else { nil } }
         #expect(moves == [.dispatched, .running, .awaitingApproval, .running, .completed])
 
         let slow = Model([script])
         let timing = await makeRig(slow, approvalTimeout: .milliseconds(30))
         await dispatch(timing.hub, "t9")
-        #expect(await eventuallyTrue { column(timing, "t9") == .failed })
+        await timing.until { column(timing, "t9") == .failed }
         #expect(timing.board.card(taskID: "t9")?.failureReason == .approvalDenied)
         #expect(timing.board.card(taskID: "t9")?.failureDetail?.contains("无人处理") == true)
     }
@@ -229,9 +272,9 @@ struct WorkerAgentPoolTests {
         let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "ls"])])
         let rig = await makeRig(Model([script, Self.say("不该到这")]))
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { rig.approvals.pending.map(\.taskID) == ["t1"] })
+        await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] }
         await send(rig.hub, "task.desktop.stop", "t1")
-        #expect(await eventuallyTrue { column(rig, "t1") == .stopped })
+        await rig.until { column(rig, "t1") == .stopped }
         await rig.pool.drainEmits()
         #expect(rig.board.card(taskID: "t1")?.failureReason == .stopped)
         #expect(rig.approvals.pending.isEmpty)
@@ -247,11 +290,11 @@ struct WorkerAgentPoolTests {
         await send(rig.hub, "task.desktop.notice", "t1", text: "晚了")
         await send(rig.hub, "task.desktop.stop", "t1")
         // 两条都已被池子收下(投递取走),才开闸
-        #expect(await eventuallyTrue { (try? rig.store.deliveries(for: "desktop", states: [.taken]).count) == 3 })
+        await rig.until { rig.nodes["desktop"]?.handledTypes.count == 3 }
         await gate.open()
-        #expect(await eventuallyTrue {
+        await rig.until {
             rig.board.card(taskID: "t1")?.handlings.filter { $0.action == .undelivered }.count == 2
-        })
+        }
         await rig.pool.drainEmits()
         #expect(column(rig, "t1") == .completed)
         let events = try rig.store.events(in: 0...Int.max).events.filter { $0.subject == "t1" && $0.source == "desktop" }
@@ -264,13 +307,13 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.click, Self.say("好了")], holding: [1])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        #expect(await eventuallyTrue { model.requests.count == 1 })
+        await rig.until { model.requests.count == 1 }
         await rig.hub.receive(SourceEvent(id: "d-t1-again", type: "task.desktop", subject: "t1",
                                           body: .object(["instruction": .string("再来")])), from: "main")
-        #expect(await eventuallyTrue { (try? rig.store.deliveries(for: "desktop", states: [.failed]).count) == 1 })
-        #expect(try rig.store.deliveries(for: "desktop", states: [.failed]).first?.reason?.contains("重复的派活") == true)
+        await rig.until { rig.nodes["desktop"]?.failures.count == 1 }
+        #expect(rig.nodes["desktop"]?.failures.first?.contains("重复的派活") == true)
         model.release(1)
-        #expect(await eventuallyTrue { column(rig, "t1") == .completed })
+        await rig.until { column(rig, "t1") == .completed }
         #expect(model.requests.count == 2)
     }
 
@@ -279,7 +322,7 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("不该跑")])
         let rig = await makeRig(model)
         await rig.hub.receive(SourceEvent(id: "d-bad", type: "task.desktop", subject: "bad", body: .object([:])), from: "main")
-        #expect(await eventuallyTrue { column(rig, "bad") == .failed })
+        await rig.until { column(rig, "bad") == .failed }
         await rig.pool.drainEmits()
         #expect(rig.board.card(taskID: "bad")?.failureReason == .error)
         #expect(rig.board.card(taskID: "bad")?.failureDetail?.contains("任务说明读不出") == true)
@@ -292,9 +335,9 @@ struct WorkerAgentPoolTests {
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
         await dispatch(rig.hub, "t2", kind: "rewrite", "把选中的改正式些")
-        #expect(await eventuallyTrue { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] })
+        await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         model.release(1)
-        #expect(await eventuallyTrue { column(rig, "t2") == .completed })
+        await rig.until { column(rig, "t2") == .completed }
         #expect(model.requests[1].tools.map(\.name) == ["type_text"])
     }
 
@@ -303,20 +346,9 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("不该跑")])
         let rig = await makeRig(model, boundary: 100) { hub in await self.dispatch(hub, "old") }
         await rig.pool.drainEmits()
-        #expect(await eventuallyTrue {
-            (try? rig.store.deliveries(for: "desktop", states: [.failed]).count) == 1
-        })
-        let failed = try rig.store.deliveries(for: "desktop", states: [.failed])
-        #expect(failed.first?.reason == "进程重启时丢弃")
+        await rig.until { rig.nodes["desktop"]?.failures.count == 1 }
+        #expect(rig.nodes["desktop"]?.failures == ["进程重启时丢弃"])
         #expect(model.requests.isEmpty)
     }
 
-    private func eventuallyTrue(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return condition()
-    }
 }
