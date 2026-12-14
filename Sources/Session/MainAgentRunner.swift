@@ -98,7 +98,7 @@ public final class MainAgentRunner {
     var unjournaledEntries: [LedgerEntry] = []
     /// 上次进程留下、还没转述的事件类输入的 id(重启后由 hub 重投,组装根按它认出该接着转述的;取走即删)
     public internal(set) var unreadEventIDs: Set<String> = []
-    /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」(测试也读它等占位)
+    /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」
     var startOverPending = false
 
     /// 一次运行:收件口与它自己的记录端成对
@@ -150,6 +150,8 @@ public final class MainAgentRunner {
     public private(set) var startedRunCount = 0
     /// 最后一轮做完、收件口已关上、这次运行还没退出时等它(测试用的闸门:验证关上的收件口不再收输入)
     var afterLastTurn: (@MainActor () async -> Void)?
+    /// 「重新开始」刚占好位(已排进运行链、还没开始做)时同步调一次(测试用的闸门:在这一刻送进输入,验证它排在重新开始后面)
+    var onStartOverClaimed: (@MainActor () -> Void)?
 
     public init(
         model: any LanguageModel,
