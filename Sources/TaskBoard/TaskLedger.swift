@@ -22,6 +22,7 @@ public final class TaskLedger: @unchecked Sendable {
     private var rejected: [TaskBoardRejection] = []
     private var subscribers: [Int: AsyncStream<TaskCard>.Continuation] = [:]
     private var nextSubscriberID = 0
+    private var observers: [Int: @Sendable (TaskCard) -> Void] = [:]
     /// 组装根作为事件来源时的 id:只有它交来的「进程重启」失败按补发处理(不改「谁在做」)
     private let appSource: String
 
@@ -63,6 +64,22 @@ public final class TaskLedger: @unchecked Sendable {
         return stream
     }
 
+    /// 同步观察状态变化:每次某张卡变了,在 apply 的调用方线程上、apply 返回之前调一次(重放时同样会调)。
+    /// 只读通知,不改处理:给要「apply 返回时已经排上」的一方用(如记忆跟着看板写档案,退出前等写完才盖得住刚结束的卡)。
+    /// 回调要快、不能再调 apply。返回的观察 `cancel()` 即注销;多个观察方各自独立。
+    /// `cancel()` 与正在进行的 apply 并发时,这次 apply 可能还会再调一次(apply 先取好观察方名单再逐个调)
+    public func observeCards(_ handler: @escaping @Sendable (TaskCard) -> Void) -> CardObservation {
+        let id = lock.withLock { () -> Int in
+            defer { nextSubscriberID += 1 }
+            observers[nextSubscriberID] = handler
+            return nextSubscriberID
+        }
+        return CardObservation { [weak self] in
+            guard let self else { return }
+            _ = self.lock.withLock { self.observers.removeValue(forKey: id) }
+        }
+    }
+
     // MARK: - 处理事件
 
     /// 处理一条事件,返回它推动后的那张卡;套不上抛 TaskBoardRejection(同时记进 rejections),看板不变。
@@ -83,7 +100,8 @@ public final class TaskLedger: @unchecked Sendable {
             return result
         }
         let card = try outcome.get()
-        let listeners = lock.withLock { Array(subscribers.values) }
+        let (handlers, listeners) = lock.withLock { (Array(observers.values), Array(subscribers.values)) }
+        handlers.forEach { $0(card) }
         listeners.forEach { $0.yield(card) }
         return card
     }
@@ -102,6 +120,24 @@ public final class TaskLedger: @unchecked Sendable {
                 return TaskBoardRejection(seq: event.seq, reason: "\(error)")
             }
         }
+    }
+}
+
+/// 一个同步观察(`TaskLedger.observeCards`):`cancel()` 注销,重复调无害
+public final class CardObservation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var onCancel: (@Sendable () -> Void)?
+
+    init(onCancel: @escaping @Sendable () -> Void) {
+        self.onCancel = onCancel
+    }
+
+    public func cancel() {
+        let pending = lock.withLock { () -> (@Sendable () -> Void)? in
+            defer { onCancel = nil }
+            return onCancel
+        }
+        pending?()
     }
 }
 

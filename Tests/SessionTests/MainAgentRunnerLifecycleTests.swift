@@ -8,7 +8,7 @@ import StatusSurface
 /// 手动停止作废有记录、同一条输入只一轮、步数上限时插队格挪排队格。
 /// 崩溃用「新建运行器读同一份记录、旧运行器不再写」模拟;否定的结论不靠 sleep,靠闸门与回调。
 @MainActor
-@Suite("MainAgentRunner 生命周期")
+@Suite("MainAgentRunner 生命周期", .timeLimit(.minutes(1)))
 struct MainAgentRunnerLifecycleTests {
     private func tempDir() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("vela-main-life-\(UUID().uuidString)")
@@ -44,7 +44,10 @@ struct MainAgentRunnerLifecycleTests {
     /// 一个永远不放的拼账(旧运行器卡在装账上,不再往下写)
     private func stuckRestore() -> Task<RestoredLedger?, Never> {
         Task {
-            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            // 一个永不发值的流:任务被取消时迭代结束(不轮询)
+            let (never, continuation) = AsyncStream<Void>.makeStream()
+            for await _ in never {}
+            withExtendedLifetime(continuation) {}
             return nil
         }
     }
@@ -60,9 +63,10 @@ struct MainAgentRunnerLifecycleTests {
 
         let stuck = stuckRestore()
         let crashed = runner(ControlledModel([ControlledModel.say("不该到这")]), journal: journal, restoring: stuck)
-        crashed.receive(Self.result(5))  // 空闲:开新运行,卡在装账上
-        crashed.receive(Self.typed(6, "也没来得及"))  // 进同一次运行的格
-        #expect(await waitForNotes(in: dir, ids: ["event:5", "event:6"]))
+        let notes = [crashed.receive(Self.result(5)),  // 空闲:开新运行,卡在装账上
+                     crashed.receive(Self.typed(6, "也没来得及"))]  // 进同一次运行的格
+        for note in notes { await note?.value }
+        #expect(notesWritten(in: dir, ids: ["event:5", "event:6"]))
 
         let feed = ChatFeed()
         let restarted = runner(ControlledModel([]), feed: feed, journal: journal)
@@ -127,7 +131,7 @@ struct MainAgentRunnerLifecycleTests {
         let model = ControlledModel([ControlledModel.call("click")], holding: [1])
         let main = runner(model, journal: journal)
         main.receive(Self.typed(1, "做点事"))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         main.receive(Self.typed(2, "插一句"))
         main.receive(Self.result(3))
         main.stop()
@@ -153,7 +157,7 @@ struct MainAgentRunnerLifecycleTests {
         let feed = ChatFeed()
         let main = runner(model, feed: feed, maxSteps: 1)
         main.receive(Self.typed(1, "做一步"))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         main.receive(Self.typed(2, "插一句"))
         model.release(1)
         await main.settle()
@@ -169,7 +173,7 @@ struct MainAgentRunnerLifecycleTests {
         var settled: [[String]] = []
         main.onInputsSettled = { settled.append($0) }
         main.receive(Self.typed(1, "一"))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         main.receive(Self.typed(2, "二"))
         model.release(1)
         await main.settle()
@@ -184,6 +188,11 @@ struct MainAgentRunnerLifecycleTests {
             source: .voice, title: "y", body: "用户说:「你好」")))
         #expect(person.source == .voice)
         #expect(person.display == "你好")
+        // 人的标签、正文里取不出原话:同样按资料,不算用户的话(记笔记只认原话)
+        let garbled = MainAgentRunner.fallbackInput(InboxMessage(id: "z", text: EventInputLabel.render(
+            source: .text, title: "z", body: "不是「用户说」的写法")))
+        #expect(!garbled.source.isPerson)
+        #expect(garbled.display == "资料(来源不明)")
     }
 
     @Test("最后一轮做完、收件口关上后来的输入:不落进关上的收件口,开新运行读到")
@@ -210,7 +219,7 @@ struct MainAgentRunnerLifecycleTests {
         var changes: [Bool] = []
         main.onAnsweringPersonChanged = { changes.append($0) }
         main.receive(Self.typed(1, "做点事"))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         #expect(main.isAnsweringPerson)
         model.release(1)
         await main.settle()
@@ -233,7 +242,7 @@ struct MainAgentRunnerLifecycleTests {
         var changes: [Bool] = []
         main.onAnsweringPersonChanged = { changes.append($0) }
         main.receive(Self.result(1))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         #expect(!main.isAnsweringPerson)
         main.receive(Self.typed(2, "插一句"))
         model.release(1)
@@ -246,7 +255,7 @@ struct MainAgentRunnerLifecycleTests {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
         let main = runner(model)
         main.receive(Self.result(1))
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         #expect(!main.isAnsweringPerson)
         main.receive(Self.typed(2, "插一句"))
         #expect(main.isAnsweringPerson)  // 同步:收下即占,不等循环读到
@@ -305,11 +314,12 @@ struct MainAgentRunnerLifecycleTests {
         let model = ControlledModel([ControlledModel.call("click")], holding: [1])
         let crashed = runner(model, journal: journal)
         crashed.receive(Self.typed(1, "做点事"))
-        #expect(await waitUntil { model.requests.count == 1 })
-        crashed.receive(.event(id: "event:2", source: .webhook, title: "新 issue", body: "x", speaks: false))
-        crashed.receive(.event(id: "event:3", source: .schedule, title: "早报", body: "y", speaks: false))
-        crashed.receive(Self.result(4))
-        #expect(await waitForNotes(in: dir, ids: ["event:2", "event:3", "event:4"]))
+        await model.waitForRequests(1)
+        let notes = [crashed.receive(.event(id: "event:2", source: .webhook, title: "新 issue", body: "x", speaks: false)),
+                     crashed.receive(.event(id: "event:3", source: .schedule, title: "早报", body: "y", speaks: false)),
+                     crashed.receive(Self.result(4))]
+        for note in notes { await note?.value }
+        #expect(notesWritten(in: dir, ids: ["event:2", "event:3", "event:4"]))
 
         let feed = ChatFeed()
         let restarted = runner(ControlledModel([]), feed: feed, journal: journal)

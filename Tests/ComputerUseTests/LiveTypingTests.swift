@@ -3,7 +3,7 @@ import Testing
 @testable import ComputerUse
 
 /// 听写中途上屏:只走 AX,不碰剪贴板、不发键盘事件;不能写时返回 false。
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(1)))
 struct LiveTypingTests {
 
     @Test func axTarget_typesLive_andFinalReplacesIt() async {
@@ -40,7 +40,7 @@ struct LiveTypingTests {
         #expect(pasteboard.writeCalls == ["消息。"])
         #expect(poster.cmdVCount == 1)
         #expect(poster.backspacesPosted == 0)
-        #expect(await waitUntilRestore(pasteboard))
+        await waitUntilRestore(pasteboard)
         #expect(pasteboard.currentText == "旧剪贴板内容")
     }
 

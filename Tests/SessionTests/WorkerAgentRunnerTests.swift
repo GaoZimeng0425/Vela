@@ -5,7 +5,7 @@ import AgentCore
 
 /// 干活 Agent 的一次运行(ADR-0024 4.2):假模型 / 假工具,断言进度、结果、会话记录。
 @MainActor
-@Suite("WorkerAgentRunner")
+@Suite("WorkerAgentRunner", .timeLimit(.minutes(1)))
 struct WorkerAgentRunnerTests {
     private let task = WorkerTask(taskID: "t-1", kind: "desktop", instruction: "打开备忘录新建一条", triggerSeq: 7, rootSeq: 3)
 
@@ -70,7 +70,7 @@ struct WorkerAgentRunnerTests {
         let tools = FakeWorkerTools()
         let inbox = AgentInbox()
         let run = Task { await runner(model, tools: tools).run(task, inbox: inbox) { _ in } }
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         inbox.steer(WorkerAgentRunner.noticeMessage(id: "event:11", text: "换成红色"))
         model.release(1)
         let result = await run.value
@@ -88,7 +88,7 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel([ControlledModel.say("完成")], holding: [1])
         let inbox = AgentInbox()
         let run = Task { await runner(model, journal: journal, maxSteps: 1).run(task, inbox: inbox) { _ in } }
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         inbox.steer(WorkerAgentRunner.noticeMessage(id: "event:12", text: "来不及读的话"))
         model.release(1)
         let result = await run.value
@@ -104,7 +104,7 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel([ControlledModel.call("click")], holding: [1])
         let inbox = AgentInbox()
         let run = Task { await runner(model).run(task, inbox: inbox) { _ in } }
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         run.cancel()
         let result = await run.value
         #expect(result.outcome == .failed(.stopped, detail: nil))
@@ -124,7 +124,7 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"], id: "c1"), ControlledModel.say("列好了")])
         let log = ProgressLog()
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { log.all.append($0) } }
-        #expect(await waitUntil { approvals.pending.map(\.taskID) == ["t-1"] })
+        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-1"] }
         approvals.decide(taskID: "t-1", approved: true)
         let result = await run.value
         #expect(result.outcome == .completed(conclusion: "列好了"))
@@ -160,9 +160,10 @@ struct WorkerAgentRunnerTests {
         let approvals = TaskCardApprover(timeout: .milliseconds(10))
         // 同号任务上一次放行等过时限,记号没被取走
         #expect(await approvals.approver(for: "t-1").approve(reason: "r") == false)
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])])
+        // 挂在模型那一步上停:不让这次运行走到放行、和 10ms 的放行时限赛跑
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])], holding: [1])
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { _ in } }
-        #expect(await waitUntil { model.requests.count == 1 })
+        await model.waitForRequests(1)
         run.cancel()
         let result = await run.value
         #expect(result.outcome == .failed(.stopped, detail: nil))

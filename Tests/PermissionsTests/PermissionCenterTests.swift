@@ -45,6 +45,7 @@ func scriptedDetectors(_ script: Script) -> PermissionDetectors {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct PermissionCenterTests {
 
     @Test func snapshotRunsPreflightOnlyForEachItem() async {
@@ -121,13 +122,10 @@ struct PermissionCenterTests {
 
     @Test func patrolLifecycleIsSafe() async throws {
         let center = PermissionCenter(detectors: .uniform(.ok), opener: { _ in true })
+        // 先订阅广播再开巡检:等第一轮巡检的广播,不按时长(并发负载下巡检调度可能晚于任意固定时长,工单 02)
+        var updates = center.updates().makeAsyncIterator()
         center.startPatrol(every: .milliseconds(10))
-        // 等条件成立(带超时),不靠固定睡眠:并发负载下巡检任务调度可能晚于任意固定时长(工单 02)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while center.latest.isEmpty {
-            if ContinuousClock.now > deadline { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        _ = await updates.next()
         center.stopPatrol()
         #expect(!center.latest.isEmpty) // 至少巡检过一轮;停表后不再崩溃/泄漏
     }

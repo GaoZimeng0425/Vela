@@ -7,10 +7,17 @@ import Transcriber
 public struct SessionJournal: Sendable {
     public let directory: URL
     let now: @Sendable () -> Date
+    /// 本进程发过号的记录 id(拷贝共用一份):清理前对账据此分辨「本进程开的运行」,不比墙钟(时钟回调也不错判)
+    private let issued = IssuedIDs()
 
     public init(directory: URL, now: @escaping @Sendable () -> Date = Date.init) {
         self.directory = directory
         self.now = now
+    }
+
+    /// 这份记录是不是本进程(这个 `SessionJournal` 及其拷贝)开的
+    public func isOpenedHere(_ id: String) -> Bool {
+        issued.contains(id)
     }
 
     public func fileURL(for id: String) -> URL {
@@ -27,7 +34,9 @@ public struct SessionJournal: Sendable {
     /// 当场发号、还没写任何行的写入端(调用方接着记开场行)。文件名按发号时刻排序:
     /// 主 Agent 在收下输入的那一刻就发号,文件序与输入先后一致
     func makeTape() -> SessionTape {
-        SessionTape(id: Self.makeID(now()), journal: self, now: now)
+        let id = Self.makeID(now())
+        issued.insert(id)
+        return SessionTape(id: id, journal: self, now: now)
     }
 
     /// UTC 时间前缀 + 6 位随机十六进制:按文件名排序即时间序(夏令时回拨、改时区都不乱序)。
@@ -57,11 +66,22 @@ public struct SessionJournal: Sendable {
 
     // MARK: - 清理
 
+    /// 会话记录的保留期(天,ADR-0020 第 4 条)。记忆启动补档案也按它:更早结束的任务不再补(用户手删的旧档案不会被补回)
+    public static let retentionDays = 30
+
     /// 记录与本场附件目录保留 `keepingDays` 天;其中的原始录音只留 `audioKeepingDays` 天(人声更敏感、体积大)。
     /// 主 Agent 链上的段另有条件(`protectedAgentSegments`):段里还有在模型视图里的条目、或更旧的段还没删,就留着。
     /// 附件目录的年龄看同名记录文件——删录音会刷新目录的修改时间,不能让它推迟整场的清理。
     /// `mainLedger`:启动时拼账已读好的主链段(拼账与清理共用一次解析);nil = 这里现读。
-    public func prune(keepingDays days: Int = 30, audioKeepingDays audioDays: Int = 7, mainLedger: MainLedgerSegments? = nil) {
+    /// `ensureArchived`:动手删之前先对一遍记忆(ADR-0024 4.9 第 9 条「先补后删」)——经 `ArchiveCollector` 交出还在盘上、
+    /// 调用方还要的干活 Agent 会话记录与要删的主 Agent 旧段里的每个检查点(`ArchiveSources`),由调用方把记忆里缺的补上,
+    /// 返回没能补进的那些会话记录 id:这些文件(连同附件目录)这次不删,下次清理再对。要删却读不出原料的(`unreadable`)同样留着,
+    /// 超过两倍保留期才放弃(记警告后照删)。nil = 不对账(没接记忆)。
+    /// 主链上的段补不进时只留那一段:比它更旧、已补进的段照删,它就成了接不上前一段的孤段——这是有意的:读链读到它为止
+    /// (前一段读不出即到链头),下次清理补进后照常删;不为一段补不进把更早的段全扣住。
+    public func prune(keepingDays days: Int = SessionJournal.retentionDays, audioKeepingDays audioDays: Int = 7,
+                      mainLedger: MainLedgerSegments? = nil,
+                      ensureArchived: (@Sendable (ArchiveCollector) -> Set<String>)? = nil) {
         let fm = FileManager.default
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
         let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)
@@ -69,6 +89,25 @@ public struct SessionJournal: Sendable {
         // 主 Agent 链上还要留的段(连同附件目录)不按 30 天删:要等段里的条目都不在模型视图里、且从最旧删起
         let protected = protectedAgentSegments(cutoff: cutoff, load: mainLedger ?? loadMainLedger())
         func modified(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        // 先补后删:这次要删的记录文件先交给记忆对一遍,补不进的留着
+        let deleting = Set(names.filter { $0.hasSuffix(".jsonl") }.map { String($0.dropLast(".jsonl".count)) }
+            .filter { !protected.contains($0) && (modified(fileURL(for: $0)).map { $0 < cutoff } ?? false) })
+        var unreadable = Set<String>()
+        let unarchived = ensureArchived.map { ensure in
+            ensure { needsTask in
+                let sources = archiveSources(names: names, deleting: deleting, needsTask: needsTask)
+                unreadable = sources.unreadable
+                return sources
+            }
+        } ?? []
+        // 读不出原料的留着等下次;超过两倍保留期还读不出,放弃(记一笔)
+        let giveUp = now().addingTimeInterval(-Double(days) * 2 * 86_400)
+        let held = unreadable.filter { id in
+            guard let date = modified(fileURL(for: id)), date < giveUp else { return true }
+            DebugLog.write("会话记录 \(id) 读不出、没法对账,已超过 \(days * 2) 天,放弃对账照删")
+            return false
+        }
+        let kept = protected.union(unarchived).union(held)
         func remove(_ url: URL) {
             do {
                 try fm.removeItem(at: url)
@@ -80,14 +119,16 @@ public struct SessionJournal: Sendable {
         for name in names.sorted(by: { !$0.hasSuffix(".jsonl") && $1.hasSuffix(".jsonl") }) {
             let url = directory.appendingPathComponent(name)
             if name.hasSuffix(".jsonl") {
-                if !protected.contains(String(name.dropLast(".jsonl".count))), let date = modified(url), date < cutoff { remove(url) }
+                if deleting.contains(String(name.dropLast(".jsonl".count))), !kept.contains(String(name.dropLast(".jsonl".count))) {
+                    remove(url)
+                }
                 continue
             }
             // 只进真目录(不跟随符号链接到别处删文件)
             guard (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
             let owner = fileURL(for: name)
             guard let age = modified(owner) ?? modified(url) else { continue }
-            if age < cutoff, !protected.contains(name) {
+            if age < cutoff, !kept.contains(name) {
                 remove(url)
                 continue
             }
@@ -106,11 +147,21 @@ public struct SessionJournal: Sendable {
     // MARK: - 读回
 
     /// 读一场的全部行;坏行跳过。
+    /// 容错解码:非法 UTF-8(如进程退出时尾部只写了半个字符)换成替换字符,只坏那一行,不让整份读不出。
     public static func readLines(_ url: URL) throws -> [JournalLine] {
-        let text = try String(contentsOf: url, encoding: .utf8)
+        let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
         let decoder = JSONDecoder()
         return text.split(separator: "\n").compactMap { try? decoder.decode(JournalLine.self, from: Data($0.utf8)) }
     }
+}
+
+/// 本进程发过号的记录 id(加锁的集合)
+final class IssuedIDs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids = Set<String>()
+
+    func insert(_ id: String) { lock.withLock { _ = ids.insert(id) } }
+    func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
 }
 
 /// 一场会话的写入端:按序编号、逐行追加;观察截图另存。

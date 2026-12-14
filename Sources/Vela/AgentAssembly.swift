@@ -1,6 +1,7 @@
 import AgentCore
 import EventCore
 import Foundation
+import Memory
 import Session
 import TaskBoard
 
@@ -21,6 +22,10 @@ final class AgentAssembly {
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
     let pins: PointingPins
     private var settling: Task<Void, Never>?
+    /// 程序写的记忆(任务档案、检查点存档);nil = 不写记忆(测试)
+    private let archiver: MemoryArchiver?
+    /// 跟着看板写任务档案(同步观察看板)
+    private var archiving: CardObservation?
     /// 看板重放完才知道启动界线,池子与主 Agent 的口在那之后建
     private(set) var pool: WorkerAgentPool?
     private var port: MainAgentPort?
@@ -37,6 +42,8 @@ final class AgentAssembly {
         let releasePointing: @MainActor () -> Void
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
+        /// 程序写的记忆(ADR-0024 4.9 第 2 条):任务结束写档案、检查点入账留存档;nil = 不写
+        var archiver: MemoryArchiver?
     }
 
     init(_ parts: Parts) {
@@ -47,12 +54,32 @@ final class AgentAssembly {
         workers = parts.workers
         approvals = parts.approvals
         journal = parts.journal
+        archiver = parts.archiver
         bridge = TaskFeedBridge(feed: parts.feed)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
-        tools.ledgerSearch = { [weak main = parts.main] query in Self.search(main?.lastLog, for: query) }
-        entries.onDrained = { [weak self] in self?.settlePointing() }
+        // 翻记录查账:盘上的段在后台逐段扫(当前这本与「重新开始」归档的旧账,按时间范围),再并上内存里还没落盘的
+        // (序号比盘上最大的还大的那些);这一轮被停止(Esc)就不再往下读
+        tools.ledgerSearch = { [weak main = parts.main, journal = parts.journal] query, range in
+            let pending = main?.lastLog
+            let stop = StopFlag()
+            let disk = await withTaskCancellationHandler {
+                await Task.detached {
+                    journal?.searchLedgers(query, in: range, skippingTools: [MainAgentTools.searchToolName],
+                                           isCancelled: { stop.isSet })
+                }.value
+            } onCancel: {
+                stop.set()
+            }
+            return Self.search(disk: disk, pending: pending, for: query, in: range, now: Date())
+        }
+        tools.userInputs = { [weak main = parts.main] in main?.turnUserInputs ?? [] }
+        if let archiver = parts.archiver {
+            // 检查点入账的同时留一份(写盘放后台,不卡主线程)
+            parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
+        }
+        entries.onDrained { [weak self] in self?.settlePointing() }
         // 拼账不等看板:装好就回填消息列表,启动期攒着的话(标「待发送」)排在历史之后
         Task { @MainActor [main = parts.main] in await main.awaitRestore() }
     }
@@ -70,31 +97,41 @@ final class AgentAssembly {
     }
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)
-    static func mainTools(routes: RouteTable, board: TaskLedger) -> MainAgentTools {
+    static func mainTools(routes: RouteTable, board: TaskLedger, memory: MemoryAccess? = nil) -> MainAgentTools {
         let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
         }
-        return MainAgentTools(kinds: kinds, board: board, port: nil)
+        return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory)
     }
 
-    /// 在主 Agent 内存里那段账上按字面找(翻记录)
-    static func search(_ ledger: Conversation?, for query: String) -> [String] {
-        (ledger?.items ?? []).compactMap { item -> String? in
-            let text: String
-            switch item {
-            case .user(let said): text = said
-            case .assistant(let message): text = message.text
-            case .toolResult(_, let name, let result): text = "\(name):\(result.detail)"
-            case .observation: return nil
+    /// 翻记录查账的结果行:盘上找到的,并上内存里当前这本账真正还没落盘的——序号比盘上最大的(`newestSeq`)还大的
+    /// (没有时刻,算「现在」:时间范围到现在才算进来)。没接会话记录(`disk` 为 nil)时内存里的都算没落盘。
+    /// 取最近 10 条,每条「#序号 日期 原文」,旧账的标「旧账 #序号」;盘上有段读不出时 `incomplete`
+    static func search(disk: LedgerSearchResult?, pending: Conversation?, for query: String, in range: DateInterval,
+                       now: Date) -> (rows: [String], incomplete: Bool) {
+        var hits = disk?.hits ?? []
+        if let pending, range.end.addingTimeInterval(1) >= now {
+            // 已知局限:最新一段只有旧格式条目时 newestSeq 为空(旧格式不带账序号),内存里的旧格式条目全按「现在」并入、
+            // 日期显示今天。只在升级后还没跑过新一轮时出现,跑过一轮最新一段就有新格式条目了;不为它另读旧格式
+            let floor = disk?.newestSeq ?? 0
+            for entry in pending.entries where entry.seq > floor {
+                guard case .item(let item, .append) = entry.kind,
+                      let text = SessionJournal.searchableText(item, skipping: [MainAgentTools.searchToolName]),
+                      text.localizedCaseInsensitiveContains(query) else { continue }
+                hits.append(LedgerHit(book: 0, seq: entry.seq, at: nil, text: text))
             }
-            guard text.localizedCaseInsensitiveContains(query) else { return nil }
-            return String(text.prefix(200))
-        }.suffix(10)
+        }
+        let rows = hits.suffix(10).map { hit in
+            (hit.book == 0 ? "" : "旧账 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at ?? now) + " " + String(hit.text.prefix(200))
+        }
+        return (rows, disk?.incomplete ?? false)
     }
 
     /// 等看板启动流程走完再按顺序接上(在后台任务里跑,不挡启动)
     func start(after boardStartup: Task<TaskBoardStartup.Outcome, Never>) async {
         let outcome = await boardStartup.value
+        // 看板重放完:先跟上看板写任务档案(扫一遍已结束的卡补缺),再接干活 Agent——之后结束的卡一张不漏
+        archiving = archiver?.follow(board)
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary)
         self.pool = pool
         for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }
@@ -110,6 +147,12 @@ final class AgentAssembly {
             for await card in changes where card.column.isFinished { self?.settlePointing() }
         }
         entries.open()
+    }
+
+    /// 应用退出前:等记忆的后台写做完,最多等 `timeout`(没接记忆直接返回)
+    @discardableResult
+    func waitForMemoryWrites(timeout: Duration = .seconds(2)) -> Bool {
+        archiver?.waitForPendingWrites(timeout: timeout) ?? true
     }
 
     /// 任务卡上的手动操作(放行、停止、读步骤全文)

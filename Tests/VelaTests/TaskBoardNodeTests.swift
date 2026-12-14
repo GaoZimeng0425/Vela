@@ -14,19 +14,16 @@ final class ProblemBox: @unchecked Sendable {
 }
 
 /// 任务看板接进 EventHub(ADR-0024 第 6 节第 5 步验收):用测试直接发任务事件。
-@Suite("TaskBoardNode")
+@MainActor
+@Suite("TaskBoardNode", .timeLimit(.minutes(1)))
 struct TaskBoardNodeTests {
     private func tempURL(_ ext: String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("vela-taskboard-\(UUID().uuidString).\(ext)")
     }
 
-    private func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return condition()
+    /// 哨兵:一条新派活(任务号 sentinel)。看板节点的投递按序号逐条交,它建了卡就说明它之前的都处理完了
+    private func sendSentinel(_ hub: EventHub) async {
+        await hub.receive(event("sentinel-d", "task.desktop", "sentinel", ["instruction": .string("哨兵")]), from: "main")
     }
 
     private func event(_ id: String, _ type: String, _ taskID: String, _ body: [String: JSON] = [:]) -> SourceEvent {
@@ -54,6 +51,8 @@ struct TaskBoardNodeTests {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         await sendHalfDone(hub, "t1")
         await hub.receive(event("n1", "task.desktop.notice", "t1", ["text": .string("顺便存一下")]), from: "main")
@@ -63,7 +62,7 @@ struct TaskBoardNodeTests {
                           from: "desktop")
         await hub.receive(event("s1", "task.desktop.stop", "t1"), from: "main")
         await hub.receive(event("u1", "task.undelivered", "t1"), from: "desktop")
-        #expect(await eventually { board.card(taskID: "t1")?.handlings.count == 9 })
+        await signal.until { board.card(taskID: "t1")?.handlings.count == 9 }
         let final = try #require(board.card(taskID: "t1"))
         #expect(final.column == .completed)
         #expect(final.handlings.first == TaskHandling(seq: 1, actor: "main", at: final.dispatchedAt!, action: .moved(to: .dispatched)))
@@ -84,13 +83,14 @@ struct TaskBoardNodeTests {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
+        signal.watch(store)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         let ghost = try #require(await hub.receive(event("g", "task.progress", "ghost", ["phase": .string("start")]), from: "desktop"))
         await hub.receive(event("d", "task.desktop", "t1", ["instruction": .string("x")]), from: "main")
-        #expect(await eventually { board.card(taskID: "t1") != nil })
-        #expect(await eventually {
-            (try? store.deliveries(for: "board", states: [.failed]).map(\.seq)) == [ghost.seq]
-        })
+        await signal.until { board.card(taskID: "t1") != nil }
+        await signal.until { (try? store.deliveries(for: "board", states: [.failed]).map(\.seq)) == [ghost.seq] }
     }
 
     @Test("重启:补发没跑完的任务的失败事件,看板从头重放——卡留着已走的步骤,进「失败」")
@@ -101,11 +101,13 @@ struct TaskBoardNodeTests {
         do {
             let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
             let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+            let signal = ChangeSignal()
+            signal.watch(board)
             await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
             await hub.receive(event("done-d", "task.desktop", "done", ["instruction": .string("x")]), from: "main")
             await hub.receive(event("done-c", "task.completed", "done", ["conclusion": .string("好了")]), from: "desktop")
             await sendHalfDone(hub, "half")
-            #expect(await eventually { board.card(taskID: "half")?.steps.count == 1 })
+            await signal.until { board.card(taskID: "half")?.steps.count == 1 }
             await hub.disconnect(TaskBoardNode.nodeID)
         }
         // 这一个进程:新的日志库连接、新的看板
@@ -135,13 +137,16 @@ struct TaskBoardNodeTests {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let live = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(live)
+        signal.watch(store)  // 套不上的那条不推卡,但随后记「出错」会推日志库的通知
         await TaskBoardStartup.run(hub: hub, board: live, onProblem: { _ in })
         await sendHalfDone(hub, "a")
         await hub.receive(event("b-d", "task.desktop", "b", ["instruction": .string("y")]), from: "main")
         await hub.receive(event("b-f", "task.failed", "b", ["reason": .string("stopped")]), from: "desktop")
         await hub.receive(event("x", "task.progress", "nobody", ["phase": .string("start")]), from: "desktop")
         let last = try #require(try store.events(ofType: "task.*").events.last?.seq)
-        #expect(await eventually { live.rejections.count == 1 && live.card(taskID: "b")?.column == .stopped })
+        await signal.until { live.rejections.count == 1 && live.card(taskID: "b")?.column == .stopped }
         let file = tempURL("jsonl")
         defer { try? FileManager.default.removeItem(at: file) }
         try store.export(seqs: 1...last, to: file)
@@ -192,13 +197,18 @@ struct TaskBoardNodeTests {
         #expect(try store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).count == 2)
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
+        signal.watch(store)
         let outcome = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         #expect(outcome.reissued.isEmpty)
         #expect(outcome.rejections.isEmpty)
         #expect(board.allCards.count == 1)
         #expect(board.card(taskID: "t1")?.handlings.count == 2)
-        #expect(await eventually { (try? store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).isEmpty) == true })
-        try? await Task.sleep(for: .milliseconds(50))  // 接着取那一轮也走完:仍然只有两笔经手
+        await signal.until { (try? store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).isEmpty) == true }
+        // 接着取那一轮也走完:送一条哨兵,投递按先后逐条交,哨兵建了卡,它之前的都已处理完——仍然只有两笔经手
+        await sendSentinel(hub)
+        await signal.until { board.card(taskID: "sentinel") != nil }
         #expect(board.card(taskID: "t1")?.handlings.count == 2)
         #expect(board.rejections.isEmpty)
     }
@@ -216,6 +226,8 @@ struct TaskBoardNodeTests {
         }
         let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
         async let startup = TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         let newCount = 50
         for index in 0..<newCount {
@@ -223,10 +235,11 @@ struct TaskBoardNodeTests {
         }
         let outcome = await startup
         #expect(outcome.reissued.isEmpty)
-        #expect(await eventually { board.allCards.count == oldCount + newCount })
-        try? await Task.sleep(for: .milliseconds(50))
+        // 哨兵排在新旧事件之后:它建了卡,之前的都已处理完,再断言没有重复、没有多出的
+        await sendSentinel(hub)
+        await signal.until { board.card(taskID: "sentinel") != nil }
         #expect(board.rejections.isEmpty)
-        #expect(board.allCards.count == oldCount + newCount)
+        #expect(board.allCards.count == oldCount + newCount + 1)
         #expect(board.allCards.filter { $0.taskID.hasPrefix("o") }.allSatisfy { $0.column == .completed && $0.handlings.count == 2 })
         #expect(board.allCards.filter { $0.taskID.hasPrefix("n") }.allSatisfy { $0.column == .dispatched && $0.handlings.count == 1 })
     }

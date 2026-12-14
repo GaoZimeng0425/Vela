@@ -10,21 +10,64 @@ func sourceEvent(_ id: String = UUID().uuidString, _ type: String = "test.tick",
     SourceEvent(id: id, type: type, body: body)
 }
 
-/// 轮询直到条件成立或超时(异步投递的断言用)
-func eventually(timeout: Duration = .seconds(5), _ condition: @Sendable () async throws -> Bool) async rethrows -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if try await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+/// 测试里「有东西变了」的信号:测试节点处理、问题回调、闸门打开、回报落地都推一次;
+/// 等待方每来一次信号重查条件(见 `until`)。进程内共用一个:并行的用例互相叫醒只多查几次,不影响结论
+final class TestPulse: @unchecked Sendable {
+    static let shared = TestPulse()
+    private let lock = NSLock()
+    private var generation = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func fire() {
+        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            generation += 1
+            defer { waiters.removeAll() }
+            return waiters
+        }
+        ready.forEach { $0.resume() }
     }
-    return try await condition()
+
+    var current: Int { lock.withLock { generation } }
+
+    /// 等到信号代数超过 `seen`(已超过则立即返回)
+    func wait(after seen: Int) async {
+        await withCheckedContinuation { continuation in
+            let now = lock.withLock { () -> Bool in
+                if generation > seen { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+}
+
+/// 等到条件成立:先查一次,不成立就等下一个信号再查。不设期限——永远等不到由套件的时限兜底判失败。
+/// 传了日志库就同时把它的写入通知(`changes()`)当信号:投递状态(已取 / 出错)在节点返回之后才写
+func until(_ store: EventStore? = nil, _ condition: () async throws -> Bool) async rethrows {
+    let pulse = TestPulse.shared
+    let forwarding = store.map { store in
+        let changes = store.changes()  // 先订阅再查条件:查完之后的写入一定叫得醒
+        return Task { for await _ in changes { pulse.fire() } }
+    }
+    defer { forwarding?.cancel() }
+    while true {
+        let seen = pulse.current
+        if try await condition() { return }
+        await pulse.wait(after: seen)
+    }
 }
 
 /// 收集问题回调
 final class ProblemSink: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [EventCoreProblem] = []
-    var handler: EventHub.ProblemHandler { { [self] problem in lock.withLock { items.append(problem) } } }
+    var handler: EventHub.ProblemHandler {
+        { [self] problem in
+            lock.withLock { items.append(problem) }
+            TestPulse.shared.fire()
+        }
+    }
     var all: [EventCoreProblem] { lock.withLock { items } }
     var errors: [EventCoreProblem] { all.filter { $0.severity == .error } }
     var warnings: [EventCoreProblem] { all.filter { $0.severity == .warning } }
@@ -47,6 +90,8 @@ final class RecordingNode: EventNode, @unchecked Sendable {
 
     func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws {
         lock.withLock { items.append(event) }
+        TestPulse.shared.fire()
+        defer { TestPulse.shared.fire() }
         try await behavior(event, emit)
     }
 }
@@ -62,6 +107,7 @@ actor Gate {
         opened = true
         waiters.forEach { $0.resume() }
         waiters.removeAll()
+        TestPulse.shared.fire()
     }
 
     func waitIgnoringCancellation() async {

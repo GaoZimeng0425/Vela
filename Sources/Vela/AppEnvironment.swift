@@ -15,6 +15,7 @@ import ScreenContext
 import AgentCore
 import EventCore
 import TaskBoard
+import Memory
 import ComputerUse
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
@@ -177,20 +178,28 @@ final class AppEnvironment: ObservableObject {
         // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
         // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
         let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
-        // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
-        let restoring = Task.detached { () -> RestoredLedger? in
+        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话记录清理前先对一遍记忆(先补后删,4.9 第 9 条)
+        let memory = MemoryStore(directory: VelaHome.url("memory"))
+        let memoryArchiver = MemoryArchiver(store: memory)
+        // 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出;对账时据它分辨在跑的任务
+        let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
+        // 对账按「本进程开的运行」分辨在跑的任务:本进程发过号的记录 id(journal 自己记),不比墙钟
+        let ensureArchived: @Sendable (ArchiveCollector) -> Set<String> = {
+            memoryArchiver.ensureArchived($0, board: taskBoard, openedHere: journal.isOpenedHere)
+        }
+        // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析留给启动清理
+        // (看板重放完才清,见下);之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
+        let loading = Task.detached { () -> MainLedgerSegments? in
             journal.excludeFromBackup()
-            let load = journal.loadMainLedger()
-            let restored = load.map { journal.restoreLedger(from: $0) }
-            // 启动清理用这份解析,做完就放掉(单独一个任务,别让每日循环一直攥着它)
-            Task.detached { journal.prune(keepingDays: 30, audioKeepingDays: 7, mainLedger: load) }
-            return restored
+            return journal.loadMainLedger()
+        }
+        let restoring = Task.detached { () -> RestoredLedger? in
+            await loading.value.map { journal.restoreLedger(from: $0) }
         }
         Task.detached {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(86_400))
-                journal.prune(keepingDays: 30, audioKeepingDays: 7)
+                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, ensureArchived: ensureArchived)
             }
         }
         let dictationMode = dictation ?? DictationFlow(
@@ -219,7 +228,6 @@ final class AppEnvironment: ObservableObject {
         }
         let hubForRoutes = eventHub
         // 任务看板:补发上次没跑完的任务的失败事件 → 看板从头重放(ADR-0024 4.6 第 6 条)
-        let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
         self.taskBoard = taskBoard
         self.taskBoardStartup = Task.detached { [eventHub] in
             let outcome = await TaskBoardStartup.run(hub: eventHub, board: taskBoard, onProblem: reportEventProblem)
@@ -232,6 +240,14 @@ final class AppEnvironment: ObservableObject {
             if let problem = summary.problem { notice.announce(problem) }
             defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
             return outcome
+        }
+        // 启动清理等看板重放完再对账(重放到一半的卡看着像没结束,会被当成在跑或照记录补);用拼账那份解析,做完就放掉。
+        // taskBoardStartup 挂住(事件日志读不完)时启动清理不跑,loading 的那份解析也一直留在内存里(这个任务攥着它);
+        // 每日清理照常跑(自己现读主链,不等看板)
+        Task.detached { [taskBoardStartup] in
+            _ = await taskBoardStartup.value
+            journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: await loading.value,
+                          ensureArchived: ensureArchived)
         }
         // 两类 Agent(ADR-0024 第 6 节第 6 步):主 Agent 只派活、转述;干活 Agent 一次性、执行类工具只在它们手里。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
@@ -249,13 +265,16 @@ final class AppEnvironment: ObservableObject {
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
         }
-        let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard)
+        // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
+        let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard,
+                                                memory: MemoryAccess(store: memory, journal: journal))
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
             modelName: ModelPreferences.brainModel, feed: chatFeed,
             context: InFlightTasksContext(board: taskBoard),  // 请求尾部现画在途任务(4.3 第 6 条)
+            memoryCatalog: MemoryCatalogContext(store: memory),  // 接着带记忆目录(4.9 第 10 条)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
@@ -264,7 +283,8 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() }))
+            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() },
+            archiver: memoryArchiver))
         self.agents = agents
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, journal: journal,

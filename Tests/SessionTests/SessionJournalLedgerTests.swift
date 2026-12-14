@@ -208,6 +208,93 @@ struct SessionJournalLedgerTests {
         #expect(seed.conversation.foldIssues.isEmpty)
     }
 
+    /// 把记录文件第 `index` 行(从 0 数,第 0 行是开场)换成坏行
+    private func corruptLine(_ index: Int, in url: URL) throws {
+        var lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
+        lines[index] = "{\"broken"
+        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    @Test("回复那行坏了、后面的工具结果还在:孤立的结果追加替换盖掉(原样投影不变),交给下一次运行补记")
+    func orphanResultCovered() async throws {
+        let journal = tempLedgerJournal("orphan-result")
+        let call = ToolCall(id: "c1", name: "shell", args: [:])
+        let id = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", [
+            LedgerEntry(seq: 1, kind: .item(Self.user("一"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "", calls: [call])), .append)),
+            LedgerEntry(seq: 3, kind: .item(.toolResult(callID: "c1", name: "shell", result: .success("好了")), .append)),
+            LedgerEntry(seq: 4, kind: .item(Self.user("二"), .append)),
+        ].map(JournalEntry.ledger))
+        try corruptLine(2, in: journal.fileURL(for: id))
+        let seed = try #require(journal.restoreLedger())
+        let note = ConversationItem.user("〔这里的一条工具结果找不到对应的调用(记录损坏),已作废〕")
+        #expect(seed.unjournaledEntries.map(\.item) == [note])
+        #expect(seed.conversation.compactedForModel() == [Self.user("一"), note, Self.user("二")])
+        #expect(seed.conversation.items.contains(.toolResult(callID: "c1", name: "shell", result: .success("好了"))))
+        #expect(seed.conversation.foldIssues.isEmpty)
+    }
+
+    @Test("孤立的结果夹在一串里:它之后的结果一并盖掉,回复上没拿到结果的调用拿掉")
+    func orphanInsideRun() async throws {
+        let journal = tempLedgerJournal("orphan-run")
+        let calls = [ToolCall(id: "c1", name: "shell", args: [:]), ToolCall(id: "c2", name: "look", args: [:])]
+        _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", [
+            LedgerEntry(seq: 1, kind: .item(Self.user("一"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "看看", calls: calls)), .append)),
+            LedgerEntry(seq: 3, kind: .item(.toolResult(callID: "c1", name: "shell", result: .success("1")), .append)),
+            LedgerEntry(seq: 4, kind: .item(.toolResult(callID: "c9", name: "shell", result: .success("分叉")), .append)),
+            LedgerEntry(seq: 5, kind: .item(.toolResult(callID: "c2", name: "look", result: .success("2")), .append)),
+            LedgerEntry(seq: 6, kind: .item(Self.user("二"), .append)),
+        ].map(JournalEntry.ledger))
+        let seed = try #require(journal.restoreLedger())
+        let note = ConversationItem.user("〔这里的一条工具结果找不到对应的调用(记录损坏),已作废〕")
+        #expect(seed.conversation.compactedForModel() == [
+            Self.user("一"), .assistant(AssistantMessage(text: "看看", calls: [calls[0]])),
+            .toolResult(callID: "c1", name: "shell", result: .success("1")), note, note, Self.user("二"),
+        ])
+        #expect(seed.conversation.foldIssues.isEmpty)
+    }
+
+    @Test("孤立的结果跟在没有调用、或调用都拿到了结果的回复后面:只盖结果,不给回复追加多余的替换", arguments: [
+        [ToolCall](),
+        [ToolCall(id: "c1", name: "shell", args: [:])],
+    ])
+    func orphanAfterSettledReply(_ calls: [ToolCall]) async throws {
+        let journal = tempLedgerJournal("orphan-settled-\(calls.count)")
+        let reply = ConversationItem.assistant(AssistantMessage(text: "好", calls: calls))
+        let answers = calls.map { ConversationItem.toolResult(callID: $0.id, name: $0.name, result: .success("1")) }
+        let items = [Self.user("一"), reply] + answers
+            + [.toolResult(callID: "c9", name: "shell", result: .success("分叉")), Self.user("二")]
+        _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", items.enumerated().map {
+            JournalEntry.ledger(LedgerEntry(seq: $0.offset + 1, kind: .item($0.element, .append)))
+        })
+        let seed = try #require(journal.restoreLedger())
+        let note = ConversationItem.user("〔这里的一条工具结果找不到对应的调用(记录损坏),已作废〕")
+        #expect(seed.unjournaledEntries.map(\.item) == [note])
+        #expect(seed.conversation.compactedForModel() == [Self.user("一"), reply] + answers + [note, Self.user("二")])
+        #expect(seed.conversation.foldIssues.isEmpty)
+    }
+
+    @Test("中途退出卡在调用上、紧跟的结果里有不属于这条回复的:不补「已取消」,走替换拿掉没结果的调用、盖掉孤立的结果")
+    func danglingWithForeignResult() async throws {
+        let journal = tempLedgerJournal("dangling-foreign")
+        let calls = [ToolCall(id: "c1", name: "shell", args: [:]), ToolCall(id: "c2", name: "look", args: [:])]
+        _ = await writeAgentSession(journal, id: "20261213-100000-aaaaaa", [
+            LedgerEntry(seq: 1, kind: .item(Self.user("一"), .append)),
+            LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "看看", calls: calls)), .append)),
+            LedgerEntry(seq: 3, kind: .item(.toolResult(callID: "c1", name: "shell", result: .success("1")), .append)),
+            LedgerEntry(seq: 4, kind: .item(.toolResult(callID: "c9", name: "shell", result: .success("分叉")), .append)),
+        ].map(JournalEntry.ledger))
+        let seed = try #require(journal.restoreLedger())
+        let note = ConversationItem.user("〔这里的一条工具结果找不到对应的调用(记录损坏),已作废〕")
+        let trimmed = ConversationItem.assistant(AssistantMessage(text: "看看", calls: [calls[0]]))
+        #expect(seed.unjournaledEntries.map(\.item) == [trimmed, note])
+        #expect(seed.conversation.compactedForModel() == [
+            Self.user("一"), trimmed, .toolResult(callID: "c1", name: "shell", result: .success("1")), note,
+        ])
+        #expect(seed.conversation.foldIssues.isEmpty)
+    }
+
     private func appendRaw(_ text: String, to url: URL) throws {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }

@@ -6,7 +6,7 @@ import ScreenContext
 @testable import CommonTools
 
 /// 票 D(工具面批)Tools 侧:find_control 渲染 / open_app 就绪等待 / 前台轮询有界。
-@Suite("工具面批 D:工具")
+@Suite("工具面批 D:工具", .timeLimit(.minutes(1)))
 struct ToolBatchToolTests {
     // MARK: - D1 find_control
 
@@ -89,9 +89,11 @@ struct ToolBatchToolTests {
 
     @Test("awaitFrontmost:等不到也在超时内返回(不挂流水线)")
     func awaitFrontmostBounded() async {
+        // 能返回即有界(挂住由套件时限判失败);返回快慢是墙钟比较,只在 VELA_PERF_TESTS=1 时查
         let started = ContinuousClock.now
         await TypeTextTool.awaitFrontmost(pid: -1, timeout: .milliseconds(150))
-        let elapsed = ContinuousClock.now - started
-        #expect(elapsed < .milliseconds(1500))  // 150ms 预算,宽松上界防 CI 抖动
+        if ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1" {
+            #expect(ContinuousClock.now - started < .milliseconds(1500))
+        }
     }
 }

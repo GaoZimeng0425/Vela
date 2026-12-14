@@ -63,16 +63,32 @@ public struct CompactionEnd: Sendable, Equatable, Codable {
     }
 }
 
-/// 请求配置:系统提示词、工具清单、模型。模型回复的请求戳按序号引用它。
+/// 请求配置:系统提示词、工具清单、模型,以及这次用的记忆目录。模型回复的请求戳按序号引用它。
 public struct RequestConfig: Sendable, Equatable, Codable {
     public let system: String
     public let tools: [ToolSpec]
     public let model: String?
+    /// 记忆目录原文(ADR-0024 4.9 第 10 条):每次请求现画、放在请求尾部,不进历史。目录变了就随「配置变了」重记一条,
+    /// 回复的请求戳经 `requestSeq` 指向它——每一版目录在账上留一份原文,按账复原时拼回尾部。nil = 这次没带(没有记忆,
+    /// 或不是主 Agent);落盘时不写这个字段,与早先的记录同一个样子
+    public let memoryCatalog: String?
 
-    public init(system: String, tools: [ToolSpec], model: String?) {
+    public init(system: String, tools: [ToolSpec], model: String?, memoryCatalog: String? = nil) {
         self.system = system
         self.tools = tools
         self.model = model
+        self.memoryCatalog = memoryCatalog
+    }
+
+    /// 请求尾部(`ModelRequest.runtimeContext`):现画的状态块在前、记忆目录在后,中间换一行;都没有为 nil。
+    /// 发请求与按账复原都经这一处拼,两边逐字相同
+    func requestTail(runtimeContext: String?) -> String? {
+        Self.requestTail(runtimeContext: runtimeContext, memoryCatalog: memoryCatalog)
+    }
+
+    static func requestTail(runtimeContext: String?, memoryCatalog: String?) -> String? {
+        let parts = [runtimeContext, memoryCatalog].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 }
 
@@ -82,7 +98,7 @@ public struct RequestStamp: Sendable, Equatable, Codable {
     public let requestSeq: Int
     /// 这次请求实际发出的条目序号(按发出顺序;有清单才核对得了折出来的对不对)
     public let sentSeqs: [Int]
-    /// 当时尾部现画的状态块原文(不进历史,只记在这里)
+    /// 当时尾部现画的状态块原文(不进历史,只记在这里)。记忆目录不在这里,在引用的请求配置里
     public let runtimeContext: String?
 
     public init(requestSeq: Int, sentSeqs: [Int], runtimeContext: String?) {
