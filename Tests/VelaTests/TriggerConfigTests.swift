@@ -36,6 +36,19 @@ struct TriggerConfigTests {
         #expect(daily.schedules.first?.spec == .daily(hour: 23, minute: 59, weekdays: []))
     }
 
+    @Test("hosts:可省;主机名可带端口、转小写;写法错的一次报全(只报位置)")
+    func hosts() throws {
+        #expect(try parse("{}").get().hosts.isEmpty)
+        let config = try parse(#"{"hosts": ["Abc.NGROK.app", "tunnel.example.com:8443", "localhost"]}"#).get()
+        #expect(config.hosts == ["abc.ngrok.app", "tunnel.example.com:8443", "localhost"])
+        let found = problems(#"{"hosts": ["ok.example", "a/b", "has space", "x.example:", "x.example:99999", ".lead", "a..b", 3, ""]}"#)
+        #expect(found == [1, 2, 3, 4, 5, 6, 7, 8].map { "hosts[\($0)] 要是主机名(ASCII 字母、数字、- 和 .,最长 253),可带 :端口,不含 /、空白" })
+        #expect(problems(#"{"hosts": "abc.ngrok.app"}"#) == ["hosts 要是字符串数组 […]"])
+        let long = String(repeating: "a", count: 254)
+        #expect(problems("{\"hosts\": [\"\(long)\"]}").count == 1)
+        #expect(TriggerConfig.isValidHost(String(repeating: "a", count: 253)))
+    }
+
     @Test("错处一次报全;整份不采用")
     func reportsAllProblems() {
         let found = problems(#"""

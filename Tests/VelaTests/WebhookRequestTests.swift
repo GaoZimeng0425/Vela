@@ -94,7 +94,7 @@ struct WebhookRequestTests {
         #expect(status(head(ok + ["X-Note: a\tb"])) == nil)
     }
 
-    @Test("Host 只认 127.0.0.1 / localhost(可带端口):缺了 400,别的 421")
+    @Test("Host 认 127.0.0.1 / localhost(可带端口)与配置 hosts 里的域名:缺了 400,别的 421 且不回显")
     func hostHeader() {
         let rest = signedLines(Data("{}".utf8)).filter { !$0.hasPrefix("Host") }
         for host in ["127.0.0.1", "127.0.0.1:47800", "localhost", "LOCALHOST:1"] {
@@ -105,6 +105,17 @@ struct WebhookRequestTests {
         }
         #expect(status(head(rest)) == 400)
         #expect(status(head(rest + ["Host: localhost", "Host: localhost"])) == 400)
+        #expect(!WebhookRequest.misdirected.message.contains("evil"))
+
+        let hosts = ["abc.ngrok.app", "pinned.example:8443"]
+        func allowed(_ host: String) -> Bool {
+            let parsed = WebhookRequest.parseHead(head(rest + ["Host: \(host)"]))
+                .flatMap { WebhookRequest.prepare($0, webhooks: webhooks, hosts: hosts) }
+            if case .success = parsed { return true }
+            return false
+        }
+        #expect(allowed("abc.ngrok.app") && allowed("ABC.ngrok.APP:443") && allowed("pinned.example:8443"))
+        #expect(!allowed("x.abc.ngrok.app") && !allowed("ngrok.app") && !allowed("pinned.example") && !allowed("pinned.example:80"))
     }
 
     @Test("方法、路径、名字、长度、投递号、重复头:各回各的状态码")

@@ -56,7 +56,7 @@ struct WebhookHead: Sendable, Equatable {
 
 /// Webhook 请求的检查(纯函数,不碰网络;WebhookSource 按顺序调):
 /// 1. 读到空行为止的请求头不超过 16 KiB,能解析、不含裸 CR / LF 与 HTAB 以外的控制字符(431 / 400);
-/// 2. `prepare`:方法是 POST(405)、Host 是 127.0.0.1 或 localhost(可带端口;缺 400,别的 421)、
+/// 2. `prepare`:方法是 POST(405)、Host 是 127.0.0.1、localhost 或配置 hosts 里的(可带端口;缺 400,别的 421)、
 ///    路径是 `/webhook/<名>` 且这个名字配了(404)、不收 chunked(400)、
 ///    Content-Length 有且唯一且不超过 1 MiB(411 / 400 / 413)、投递号有(400)、
 ///    签名头有且唯一且是 `sha256=<64 位十六进制>`(401 / 400)——签名头不合格不读正文;
@@ -94,7 +94,8 @@ enum WebhookRequest {
         guard let text = String(data: data, encoding: .utf8) else { return .failure(bad) }
         var lines = text.components(separatedBy: "\r\n")
         while lines.last == "" { lines.removeLast() }
-        // 按 CRLF 切完还剩的 CR / LF 是裸的;HTAB 以外的控制字符(含 DEL)也不收
+        // 按 CRLF 切完还剩的 CR / LF 是裸的;HTAB 以外的控制字符(含 DEL)也不收。
+        // C1 控制字符(U+0080–U+009F)不拦:头字段只拿来比对(方法、路径、长度、投递号限可见 ASCII、签名限十六进制),不进事件
         let control = lines.contains { line in
             line.unicodeScalars.contains { ($0.value < 0x20 && $0 != "\t") || $0.value == 0x7F }
         }
@@ -118,13 +119,15 @@ enum WebhookRequest {
     }
 
     /// 读正文之前的检查
-    static func prepare(_ head: WebhookHead, webhooks: [String: WebhookTrigger]) -> Result<Prepared, WebhookResponse> {
+    static func prepare(_ head: WebhookHead, webhooks: [String: WebhookTrigger],
+                        hosts: [String] = []) -> Result<Prepared, WebhookResponse> {
         guard head.method == "POST" else { return .failure(WebhookResponse(status: 405, message: "只收 POST")) }
         switch head.single("host") {
         case .failure(let response): return .failure(response)
         case .success(nil): return .failure(WebhookResponse(status: 400, message: "要带 Host"))
         case .success(let host?):
-            guard isLocalHost(host) else { return .failure(WebhookResponse(status: 421, message: "只收发给 127.0.0.1 或 localhost 的请求")) }
+            // 提示里不回显请求的 Host
+            guard isAllowedHost(host, hosts: hosts) else { return .failure(misdirected) }
         }
         let prefix = "/webhook/"
         guard head.target.hasPrefix(prefix), let trigger = webhooks[String(head.target.dropFirst(prefix.count))] else {
@@ -187,16 +190,28 @@ enum WebhookRequest {
             occurredAt: now.timeIntervalSince1970))
     }
 
-    /// Host 只认 127.0.0.1 与 localhost,可带 :端口(DNS 重绑定的网页会带自己的域名,在这里挡掉)
-    static func isLocalHost(_ value: String) -> Bool {
-        var host = Substring(value.lowercased())
-        if let colon = host.lastIndex(of: ":") {
-            let port = host[host.index(after: colon)...]
-            guard !port.isEmpty, port.count <= 5, port.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
-            host = host[..<colon]
+    /// Host 认 127.0.0.1、localhost,和入口配置 hosts 里列的域名(隧道用;大小写不敏感、精确匹配、不支持通配)。
+    /// 都可带 :端口:请求里的端口不论;hosts 里某项写了端口,就只认那个端口。
+    /// DNS 重绑定的网页会带自己的域名,不在清单里就在这里挡掉
+    static func isAllowedHost(_ value: String, hosts: [String]) -> Bool {
+        guard let (host, port) = splitHost(value.lowercased()) else { return false }
+        if host == "127.0.0.1" || host == "localhost" { return true }
+        return hosts.contains { entry in
+            guard let (allowedHost, allowedPort) = splitHost(entry.lowercased()) else { return false }
+            return allowedHost == host && (allowedPort == nil || allowedPort == port)
         }
-        return host == "127.0.0.1" || host == "localhost"
     }
+
+    /// 「主机[:端口]」拆开;端口要是 1–5 位数字,写了冒号就得有端口
+    static func splitHost(_ value: String) -> (host: String, port: String?)? {
+        guard let colon = value.lastIndex(of: ":") else { return (value, nil) }
+        let port = String(value[value.index(after: colon)...])
+        guard !port.isEmpty, port.count <= 5, port.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return (String(value[..<colon]), port)
+    }
+
+    static let misdirected = WebhookResponse(
+        status: 421, message: "Host 不是本机:隧道请把 Host 改写成 localhost,或把这个域名加进 triggers.json 的 hosts")
 
     /// 几个同义字段里取第一个出现的;同一个字段出现多次算错
     private static func firstOf(_ names: [String], in head: WebhookHead) -> Result<String?, WebhookResponse> {

@@ -8,6 +8,7 @@ import Foundation
 /// ```jsonc
 /// {
 ///   "port": 47800,                       // 可省;Webhook 只监听 127.0.0.1 的这个端口
+///   "hosts": ["xxx.ngrok.app"],          // 可省;隧道转来的请求 Host 是这些域名时也认(默认只认 127.0.0.1、localhost)
 ///   "webhooks": [
 ///     { "name": "github", "title": "GitHub", "instruction": "看看这次推送要不要处理", "secret": "至少 16 个字符" }
 ///   ],
@@ -26,6 +27,8 @@ struct TriggerConfig: Sendable, Equatable {
     static let scheduleEntry = "schedule"
 
     var port: UInt16 = defaultPort
+    /// 额外认的 Host(主机名,可带 :端口;已转小写)
+    var hosts: [String] = []
     var webhooks: [WebhookTrigger] = []
     var schedules: [ScheduleTrigger] = []
 
@@ -86,7 +89,7 @@ extension TriggerConfig {
         }
         guard case .object(let object) = root else { return .failure(TriggerConfigErrors(["最外层要是一个对象 {…}"])) }
         var reader = FieldReader()
-        reader.unknownKeys(object, allowed: ["port", "webhooks", "schedules"], at: "最外层")
+        reader.unknownKeys(object, allowed: ["port", "hosts", "webhooks", "schedules"], at: "最外层")
         var config = TriggerConfig()
         if let port = object["port"] {
             if case .number(let value) = port, value == value.rounded(), (1024...65535).contains(value) {
@@ -95,6 +98,7 @@ extension TriggerConfig {
                 reader.problems.append("port 要是 1024–65535 之间的整数")
             }
         }
+        config.hosts = reader.hosts(object["hosts"])
         config.webhooks = reader.items(object["webhooks"], key: "webhooks", allowed: ["name", "title", "instruction", "secret"]) { item, at, reader in
             let common = reader.common(item, at: at)
             let secret = reader.secret(item["secret"], at: at)
@@ -109,6 +113,14 @@ extension TriggerConfig {
             return ScheduleTrigger(name: common.name, title: common.title, instruction: common.instruction, spec: spec)
         }
         return reader.problems.isEmpty ? .success(config) : .failure(TriggerConfigErrors(reader.problems))
+    }
+
+    /// hosts 里一项的写法:主机名(ASCII 字母、数字、- 和 .,1–253 个字符,不以 . 开头或结尾、不含 ..),可带 :端口(1–65535)
+    static func isValidHost(_ entry: String) -> Bool {
+        guard let (host, port) = WebhookRequest.splitHost(entry) else { return false }
+        if let port, !(Int(port).map { (1...65535).contains($0) } ?? false) { return false }
+        guard (1...253).contains(host.count), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains("..") else { return false }
+        return host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
     }
 
     /// 名字的写法:1–32 个小写字母、数字、- 或 _,以字母或数字开头
@@ -161,6 +173,24 @@ private struct FieldReader {
             }
             unknownKeys(item, allowed: allowed, at: at)
             if let parsed = read(item, at, &self) { result.append(parsed) }
+        }
+        return result
+    }
+
+    /// hosts:可省;写了是主机名字符串的数组,每项各查各的(错的只报位置,不回显内容)
+    mutating func hosts(_ value: JSON?) -> [String] {
+        guard let value else { return [] }
+        guard case .array(let array) = value else {
+            problems.append("hosts 要是字符串数组 […]")
+            return []
+        }
+        var result: [String] = []
+        for (index, element) in array.enumerated() {
+            if case .string(let text) = element, TriggerConfig.isValidHost(text) {
+                result.append(text.lowercased())
+            } else {
+                problems.append("hosts[\(index)] 要是主机名(ASCII 字母、数字、- 和 .,最长 253),可带 :端口,不含 /、空白")
+            }
         }
         return result
     }

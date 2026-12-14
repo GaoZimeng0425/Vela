@@ -7,7 +7,9 @@ import Network
 /// 安全(2026-12-14 拍板):
 /// - 只绑 127.0.0.1(本机进程才连得上;没有绑局域网的开关),端口取入口配置(默认 47800);
 /// - 每个 webhook 一把密钥,HMAC-SHA256 签正文,签名不对的请求不产生事件、不写日志库;
-/// - 正文上限 1 MiB、请求头上限 16 KiB、同时至多 8 个连接、一个请求 10 秒内读不完就断;
+/// - Host 只认 127.0.0.1、localhost 与入口配置 hosts 里列的域名(隧道用),别的回 421;
+/// - 正文上限 1 MiB、请求头上限 16 KiB、同时至多 8 个连接、一个请求 10 秒内读不完回 408;
+///   读完交给 hub 后 30 秒还没结果回 503(对方可重发;hub 之后收下的那条仍按投递号去重)。
 /// - 来源由 hub 按入口 id(`webhook`)盖章,请求里写什么都改不了;正文对主 Agent 是资料,不是指令。
 /// 回包:收下 202、之前收过(同一投递号)200、事件日志没收下 503(对方可重发),检查不过按 WebhookRequest 的状态码。
 final class WebhookSource: @unchecked Sendable {
@@ -18,18 +20,22 @@ final class WebhookSource: @unchecked Sendable {
     private let onBadSignature: @Sendable (String) -> Void
     private let now: @Sendable () -> Date
     private let readTimeout: TimeInterval
+    private let handOverTimeout: TimeInterval
     // 以下只在 queue 上读写
     private var webhooks: [String: WebhookTrigger] = [:]
+    private var hosts: [String] = []
     private var listener: NWListener?
     private var exchanges: [ObjectIdentifier: Exchange] = [:]
 
     /// deliver:交给 hub(组装根传 `{ await hub.submit($0, from: TriggerConfig.webhookEntry) }`)。
-    /// onBadSignature:某个 webhook 验签没过(只给名字,不带签名与正文;组装根限流后发问题提示)。
-    /// readTimeout:一个请求多少秒内要读完(测试调小)
-    init(readTimeout: TimeInterval = 10, now: @escaping @Sendable () -> Date = Date.init,
+    /// onBadSignature:某个 webhook 验签没过(只给名字,不带签名与正文)。在本队列上同步调:回调里只转投到别的队列,
+    /// 不做重活(组装根转到主线程限流后发问题提示)。
+    /// readTimeout:一个请求多少秒内要读完;handOverTimeout:交给 hub 后最多等多久(测试调小)
+    init(readTimeout: TimeInterval = 10, handOverTimeout: TimeInterval = 30, now: @escaping @Sendable () -> Date = Date.init,
          onBadSignature: @escaping @Sendable (String) -> Void = { _ in },
          deliver: @escaping @Sendable (SourceEvent) async -> IntakeOutcome) {
         self.readTimeout = readTimeout
+        self.handOverTimeout = handOverTimeout
         self.now = now
         self.onBadSignature = onBadSignature
         self.deliver = deliver
@@ -40,11 +46,14 @@ final class WebhookSource: @unchecked Sendable {
         for exchange in exchanges.values { exchange.connection.cancel() }
     }
 
-    /// 换 webhook 清单(入口配置变了);进行中的请求按它开始时的那份验。
+    /// 换 webhook 清单与额外认的 Host(入口配置变了);进行中的请求按它读完请求头时的那份验。
     /// 内部 queue.sync:不可在主线程上调(组装根在热重载的串行队列上调)
-    func update(_ webhooks: [WebhookTrigger]) {
+    func update(_ webhooks: [WebhookTrigger], hosts: [String] = []) {
         let table = Dictionary(webhooks.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        queue.sync { self.webhooks = table }
+        queue.sync {
+            self.webhooks = table
+            self.hosts = hosts
+        }
     }
 
     /// 开始监听 127.0.0.1:port(0 = 由系统挑,测试用);返回实际端口。已在监听的先停掉。
@@ -81,7 +90,7 @@ final class WebhookSource: @unchecked Sendable {
         queue.sync {
             listener?.cancel()
             listener = nil
-            for exchange in exchanges.values { exchange.close(nil) }
+            for exchange in exchanges.values { exchange.close(nil, force: true) }  // 已交 hub 的也断
             exchanges = [:]
         }
     }
@@ -123,7 +132,7 @@ final class WebhookSource: @unchecked Sendable {
             }
             guard end <= WebhookRequest.maxHeaderBytes else { return exchange.close(tooLarge) }
             let prepared = WebhookRequest.parseHead(buffer.prefix(end))
-                .flatMap { WebhookRequest.prepare($0, webhooks: webhooks) }
+                .flatMap { WebhookRequest.prepare($0, webhooks: webhooks, hosts: hosts) }
             switch prepared {
             case .failure(let response):
                 if response.status == 401, let name = Self.webhookName(in: buffer.prefix(end), known: webhooks) {
@@ -154,7 +163,7 @@ final class WebhookSource: @unchecked Sendable {
         }
     }
 
-    /// 验签,过了交给 hub,按结果回包。交出去之后不再受读超时管(只管读)
+    /// 验签,过了交给 hub,按结果回包。交出去之后读超时不再管它,改由 hub 的结果、交付时限(503)或 stop 结束
     private func handOver(_ exchange: Exchange, _ request: WebhookRequest.Prepared, body: Data) {
         guard !exchange.closed else { return }
         switch WebhookRequest.event(request, body: Data(body), now: now()) {
@@ -163,6 +172,10 @@ final class WebhookSource: @unchecked Sendable {
             exchange.close(response)
         case .success(let event):
             exchange.handedOver = true
+            // 交出去之后读超时不管它;hub 迟迟不回(卡住)也不能一直占着连接名额:到时回 503。都在本队列上判
+            queue.asyncAfter(deadline: .now() + handOverTimeout) { [weak exchange] in
+                exchange?.close(WebhookResponse(status: 503, message: "事件日志迟迟没回话,稍后重发"), force: true)
+            }
             let deliver = deliver
             let queue = queue
             Task {
@@ -196,7 +209,7 @@ private final class Exchange: @unchecked Sendable {
         self.connection = connection
     }
 
-    /// 回包(有的话)并关连接;只生效一次。force:hub 的结果(交出去之后只有它能结束)
+    /// 回包(有的话)并关连接;只生效一次。已交 hub 的只有 force 能结束:hub 的结果、交付时限、stop
     func close(_ response: WebhookResponse?, force: Bool = false) {
         guard !closed, force || !handedOver else { return }
         closed = true

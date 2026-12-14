@@ -34,8 +34,8 @@ struct WebhookSourceTests {
     }
 
     /// 签好名的原始请求头(正文另发)
-    private func rawHead(_ body: Data, length: Int? = nil, extra: [String] = []) -> Data {
-        let lines = ["POST /webhook/github HTTP/1.1", "Host: 127.0.0.1", "Content-Length: \(length ?? body.count)",
+    private func rawHead(_ body: Data, length: Int? = nil, host: String = "127.0.0.1", extra: [String] = []) -> Data {
+        let lines = ["POST /webhook/github HTTP/1.1", "Host: \(host)", "Content-Length: \(length ?? body.count)",
                      "X-Vela-Delivery: \(UUID().uuidString)",
                      "X-Vela-Signature: \(WebhookSignature.header(body: body, secret: secret))"] + extra
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
@@ -95,6 +95,49 @@ struct WebhookSourceTests {
         await client.send(rawHead(body))  // 正文一直不发
         #expect(await client.readAll().hasPrefix("HTTP/1.1 408 "))
         #expect(try store.events(ofType: "webhook.*").events.isEmpty)
+    }
+
+    @Test("配置 hosts 里的隧道域名 202;没配的 421;热重载换 hosts 后生效")
+    func tunnelHosts() async throws {
+        let source = makeSource(EventHub(store: EventStore.inMemory(), routes: BuiltinRoutes.table))
+        defer { source.stop() }
+        let port = try await source.start(port: 0)
+        let body = Data("{}".utf8)
+        func send(_ host: String) async throws -> String {
+            let client = try await RawClient.connect(port)
+            await client.send(rawHead(body, host: host) + body)
+            return await client.readAll()
+        }
+        #expect(try await send("abc.ngrok.app").hasPrefix("HTTP/1.1 421 "))
+        source.update([WebhookRequestTests.github], hosts: ["abc.ngrok.app"])
+        #expect(try await send("abc.ngrok.app").hasPrefix("HTTP/1.1 202 "))
+        let refused = try await send("other.ngrok.app")
+        #expect(refused.hasPrefix("HTTP/1.1 421 ") && !refused.contains("other.ngrok.app"))
+    }
+
+    @Test("交给 hub 后迟迟没结果:到时限回 503;stop 断开已交 hub 的连接")
+    func handOverTimeoutAndStop() async throws {
+        let gate = HubGate()
+        let source = WebhookSource(handOverTimeout: 0.3) { _ in await gate.wait() }
+        source.update([WebhookRequestTests.github])
+        defer {
+            source.stop()
+            gate.open()
+        }
+        let port = try await source.start(port: 0)
+        let body = Data("{}".utf8)
+        let slow = try await RawClient.connect(port)
+        await slow.send(rawHead(body) + body)
+        #expect(await slow.readAll().hasPrefix("HTTP/1.1 503 "))
+
+        let stopped = WebhookSource(handOverTimeout: 30) { _ in await gate.wait() }
+        stopped.update([WebhookRequestTests.github])
+        let stoppedPort = try await stopped.start(port: 0)
+        let client = try await RawClient.connect(stoppedPort)
+        await client.send(rawHead(body) + body)
+        await gate.untilWaiting(2)  // 第二个请求已交到 hub
+        stopped.stop()
+        #expect(await client.readAll().isEmpty)  // 断开,不回包
     }
 
     @Test("Expect: 100-continue:先回 100,收完正文再 202")
@@ -184,6 +227,51 @@ struct WebhookSourceTests {
             return String(cString: host)
         }
         return nil
+    }
+}
+
+/// 假 hub:交进来的都挂住,open 后一起放;untilWaiting 等到挂住的个数(确定信号,不轮询)
+private final class HubGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var arrived = 0
+    private var watchers: [(Int, CheckedContinuation<Void, Never>)] = []
+
+    func wait() async -> IntakeOutcome {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let (resumeNow, ready) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+                arrived += 1
+                let ready = watchers.filter { $0.0 <= arrived }.map(\.1)
+                watchers.removeAll { $0.0 <= arrived }
+                if opened { return (true, ready) }
+                waiting.append(continuation)
+                return (false, ready)
+            }
+            ready.forEach { $0.resume() }
+            if resumeNow { continuation.resume() }
+        }
+        return .refused
+    }
+
+    func untilWaiting(_ count: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let now = lock.withLock { () -> Bool in
+                if arrived >= count { return true }
+                watchers.append((count, continuation))
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            opened = true
+            defer { waiting = [] }
+            return waiting
+        }
+        pending.forEach { $0.resume() }
     }
 }
 
