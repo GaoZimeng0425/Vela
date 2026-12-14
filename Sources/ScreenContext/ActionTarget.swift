@@ -3,7 +3,9 @@ import Foundation
 import AgentCore
 
 /// 动作目标(ADR-0021 第 4 条 2026-12-14 改正):这件任务要操作的应用,全进程唯一的解析处。
-/// 观察(`AXSnapshotter.capture`)、find_control、确认门控、前台守卫、状态块里的前台五处都调它,不各算各的。
+/// 观察(`AXSnapshotter.capture`)、find_control、确认门控、前台守卫、状态块里的动作目标都调它,不各算各的。
+/// 每次工具调用的「落点应用」(带 ref 按元素属主)由 `LandingExecutor` 只算一次、绑进 `ActionTarget.landing`,
+/// 门控与前台守卫读同一个结果——门控判的就是动作真正落下的应用。
 ///
 /// 顺序:元素属主(带 ref 的动作)→ 这件任务的目标(`TaskTarget`)→ Vela 以外最近在前台的应用。
 /// 任务一旦有目标,不管 Vela 在不在前台、用户自己切去了哪个应用,都以它为准;
@@ -41,12 +43,47 @@ public struct ActionTarget: Sendable {
         return recent().map(Resolution.app) ?? .none
     }
 
-    /// 确认门控用(终端回车等规则按它判)
-    public var bundleID: String? { resolve().app?.bundleID }
-    /// 状态块里的前台用
+    /// 这一次工具调用的落点应用(LandingExecutor 绑定;调用之外为 nil)
+    @TaskLocal public static var landing: Resolution?
+
+    /// 此刻该按谁判:在一次工具调用里 = 这次的落点应用;调用之外 = 动作目标
+    public func current() -> Resolution { Self.landing ?? resolve() }
+
+    /// 确认门控用(终端回车等规则按它判;调用里就是落点应用)
+    public var bundleID: String? { current().app?.bundleID }
+    /// 状态块里的动作目标用
     public var name: String? { resolve().app?.localizedName }
+
+    /// 一次工具调用的落点应用:带 ref 的按元素属主,否则动作目标
+    public func resolve(for call: ToolCall, elements: any ElementResolving) -> Resolution {
+        let ref = call.string("ref")?.trimmingCharacters(in: .whitespaces)
+        let owner = ref.flatMap { $0.isEmpty ? nil : elements.element(for: $0)?.ownerPID }
+        return resolve(owner: owner)
+    }
 
     @Sendable static func liveRunning(_ pid: pid_t) -> FrontmostApp? {
         NSRunningApplication(processIdentifier: pid).flatMap { $0.isTerminated ? nil : FrontmostApp($0) }
+    }
+}
+
+/// 落点解析:每次工具调用算一次落点应用(`ActionTarget.resolve(for:elements:)`),绑进 `ActionTarget.landing`
+/// 再交给内层——门控(GatedExecutor 的 frontmostBundleID)与工具里的前台守卫读同一个结果,不各算各的。
+/// 必须包在门控外面。
+public struct LandingExecutor: ToolExecuting {
+    public let specs: [ToolSpec]
+    private let inner: any ToolExecuting
+    private let target: ActionTarget
+    private let elements: any ElementResolving
+
+    public init(inner: any ToolExecuting, target: ActionTarget, elements: any ElementResolving) {
+        self.specs = inner.specs
+        self.inner = inner
+        self.target = target
+        self.elements = elements
+    }
+
+    public func execute(_ call: ToolCall) async throws -> ToolResult {
+        let landing = target.resolve(for: call, elements: elements)
+        return try await ActionTarget.$landing.withValue(landing) { try await inner.execute(call) }
     }
 }

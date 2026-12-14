@@ -249,6 +249,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     /// 不越过它(真点击会落在自家窗口上,按下面的应用就点错了对象),也不钉进 ref 表。
     /// 只认前台应用里、AXPress 与真点击等价的控件角色——其余(画布、行、单元格、非前台窗口)交回真点击:
     /// AXPress 不带落点位置,也不会把后台应用切到前台。
+    /// 刻意不走 ActionTarget:这里问的是「这个屏幕点下面实际是谁、它此刻是否真在前台」——AXPress 只有在点下就是
+    /// 真在前台的应用时才与真点击等价。调用前前台守卫已把落点应用切到前台,两者对得上才走语义通道,对不上交回真点击。
     public func element(at point: CGPoint) -> (any UIElementHandle)? {
         element(at: point, budget: .milliseconds(250))
     }
@@ -370,6 +372,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
 
     /// 前台应用焦点元素的选中文字(Edit 快路径用;不做整窗快照,一次 IPC 级别的开销)。
     /// 前台是 Vela 自身或无前台:返回空,不发 AX(工单 22)。
+    /// 刻意不走 ActionTarget:选区在用户说话那一刻随这句话带走(语音入口,还没有任务,也就没有任务目标),
+    /// 用户指的就是他眼前那个应用里选中的字——取 Vela 以外最近在前台的应用。
     public func focusedSelectedText(limit: Int = 4000) -> String {
         guard let app = frontmost(), !app.isSelf else { return "" }
         guard let focused = Self.copyElement(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute) else { return "" }

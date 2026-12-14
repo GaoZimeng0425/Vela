@@ -27,6 +27,7 @@ public actor ContextState {
 
     private var apps: [String] = []
     private var frontmost: String?
+    private var target: String?
     private var trace: [Trace] = []
     private var refs: [KnownRef] = []
 
@@ -52,6 +53,12 @@ public actor ContextState {
         frontmost = name
     }
 
+    /// 这件任务要操作的应用(动作目标;nil = 读不到,不清旧值)。与 frontmost 分开:frontmost 是系统真实前台
+    public func note(target name: String?) {
+        guard let name, !name.isEmpty else { return }
+        target = name
+    }
+
     public func note(trace entry: Trace) {
         trace.append(entry)
         if trace.count > maxTrace { trace.removeFirst(trace.count - maxTrace) }
@@ -71,6 +78,7 @@ public actor ContextState {
     /// 新对话开新链:任务态(前台轨迹/已发现元素/最新前台)丢弃;已知应用保留(机器事实,与任务无关)。
     public func beginNewConversation() {
         frontmost = nil
+        target = nil
         trace.removeAll()
         refs.removeAll()
     }
@@ -102,6 +110,9 @@ public actor ContextState {
                 ] }
             }
         }
+        if let target {
+            payload["target"] = Self.sanitized(target, limit: 40)
+        }
         if !apps.isEmpty {
             payload["apps"] = apps.map { Self.sanitized($0, limit: 40) }
         }
@@ -120,20 +131,24 @@ public actor ContextState {
     }
 }
 
-/// 前台轨迹装饰器:每个工具调用前后各采一次前台名,变化记进 ContextState,
+/// 前台轨迹装饰器:每个工具调用前后各采一次前台名(系统真实前台,排除 Vela),变化记进 ContextState,
 /// 最新前台(即使没变)也更新——模型每轮都能看到「上一个动作后前台是谁」。
 /// 前台被浮窗/覆盖层抢走时(如 Herdr 盖在点击点上),这条轨迹是模型唯一的即时线索。
+/// 动作目标(这件任务要操作的应用)另记一栏 target,不混进轨迹。
 public actor ContextTrackingExecutor: ToolExecuting {
     public nonisolated let specs: [ToolSpec]
     private let inner: any ToolExecuting
     private let state: ContextState
     private let frontmostName: @Sendable () -> String?
+    private let targetName: @Sendable () -> String?
 
-    public init(inner: any ToolExecuting, state: ContextState, frontmostName: @escaping @Sendable () -> String?) {
+    public init(inner: any ToolExecuting, state: ContextState, frontmostName: @escaping @Sendable () -> String?,
+                targetName: @escaping @Sendable () -> String? = { nil }) {
         self.specs = inner.specs
         self.inner = inner
         self.state = state
         self.frontmostName = frontmostName
+        self.targetName = targetName
     }
 
     public func execute(_ call: ToolCall) async throws -> ToolResult {
@@ -141,6 +156,7 @@ public actor ContextTrackingExecutor: ToolExecuting {
         let result = try await inner.execute(call)
         let after = frontmostName()
         await state.note(frontmost: after)
+        await state.note(target: targetName())
         if let before, let after, before != after {
             await state.note(trace: .init(tool: call.name, from: before, to: after))
         }

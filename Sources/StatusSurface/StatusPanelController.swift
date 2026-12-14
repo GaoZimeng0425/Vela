@@ -249,7 +249,9 @@ public final class StatusPanelController: StatusPresenting {
 
         let panel = factory.makePanel(request: request, contentView: container)
         self.panel = panel
-        // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到
+        // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到。
+        // 新窗口没有「上一拍」:忘掉旧的在卡片里与否,保证这次一定设一遍
+        pointerInsideCard = nil
         syncMousePassThrough()
         return panel
     }

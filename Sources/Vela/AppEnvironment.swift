@@ -262,9 +262,12 @@ final class AppEnvironment: ObservableObject {
         let workers = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(
                 profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
-                frontmostBundleID: { actionTarget.bundleID ?? "" },  // 门控按动作目标判(终端回车等)
+                // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
+                frontmostBundleID: { actionTarget.bundleID ?? "" },
                 gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
-                frontmostName: { actionTarget.name },  // 状态块里的前台 = 动作目标
+                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 前台轨迹:系统真实前台(排除 Vela)
+                targetName: { actionTarget.name },  // 状态块另列动作目标
+                landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))

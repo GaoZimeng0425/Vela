@@ -574,7 +574,7 @@ public struct ScrollTool: AgentTool {
     private let elements: any ElementResolving
     /// 票 C3:显示器并集(注入点;默认=活动显示器布局,越界拒收用)
     private let screens: @Sendable () -> CGRect
-    /// 滚的是鼠标下的区域:前台是 Vela(对话窗口可能在鼠标下)时先切到目标应用
+    /// 滚的是鼠标下的区域:前台不是落点应用时先切过去;不给位置时鼠标下必须是落点应用的窗口
     private let foreground: ForegroundGuard
 
     public init(poster: EventSynthesizing, elements: any ElementResolving = EmptyElementTable(),
@@ -611,8 +611,8 @@ public struct ScrollTool: AgentTool {
         if let point {
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
-        } else if let refusal = foreground.refuseIfPointerOverSelf() {
-            return refusal  // 没给位置、鼠标停在 Vela 自己的窗口上:滚的会是那个窗口
+        } else if let refusal = foreground.refuseIfPointerNotOverTarget() {
+            return refusal  // 没给位置、鼠标下不是落点应用的窗口:滚的会是别人
         }
         let ok = await poster.scroll(dyLines: dy)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected

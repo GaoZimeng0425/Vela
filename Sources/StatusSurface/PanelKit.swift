@@ -137,6 +137,7 @@ final class LivePointerPoller: PointerPolling {
         let timer = Timer(timeInterval: Self.interval, repeats: true) { _ in
             MainActor.assumeIsolated { tick() }
         }
+        timer.tolerance = Self.interval / 2  // 允许系统合并唤醒,省电;半拍误差看不出
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

@@ -81,7 +81,13 @@ public final class WorkerAgentRunner {
     private let journal: SessionJournal?
     private let modelName: String?
     private let frontmostBundleID: @Sendable () async -> String?
+    /// Vela 以外的系统真实前台(状态块的前台轨迹;前台被抢走的线索)
     private let frontmostName: @Sendable () -> String?
+    /// 这件任务要操作的应用(状态块里单列,动作前会切过去)
+    private let targetName: @Sendable () -> String?
+    /// 落点解析(真机 = ScreenContext 的 LandingExecutor):包在门控外,每次工具调用算一次落点应用,
+    /// 门控与前台守卫读同一个结果;nil = 不包
+    private let landing: (@Sendable (any ToolExecuting) -> any ToolExecuting)?
     /// 状态块(只给看屏幕的 profile;与工具注册表共用同一份,每次运行开头清掉任务态)
     private let context: ContextState?
     /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
@@ -99,6 +105,8 @@ public final class WorkerAgentRunner {
         journal: SessionJournal? = nil,
         modelName: String? = nil,
         frontmostName: @escaping @Sendable () -> String? = { nil },
+        targetName: @escaping @Sendable () -> String? = { nil },
+        landing: (@Sendable (any ToolExecuting) -> any ToolExecuting)? = nil,
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30
@@ -113,6 +121,8 @@ public final class WorkerAgentRunner {
         self.modelName = modelName
         self.frontmostBundleID = frontmostBundleID
         self.frontmostName = frontmostName
+        self.targetName = targetName
+        self.landing = landing
         self.context = profile.observesScreen ? context : nil
         self.compactor = compactor
         self.maxSteps = maxSteps
@@ -164,16 +174,17 @@ public final class WorkerAgentRunner {
         return await TaskTarget.$current.withValue(TaskTarget()) { await body() }
     }
 
-    /// 执行器链:预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 门控(放行挂任务卡)→ 工具
+    /// 执行器链:预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 门控(放行挂任务卡)→ 工具
     private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, recorder: AgentRecorder,
                                progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> any ToolExecuting {
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
                                           onSettled: { _ in progress(.approvalSettled) })
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
                                   memory: memory, onDecision: { decision in await recorder.gate(decision) })
+        let landed = landing?(gated) ?? gated  // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
-            ContextTrackingExecutor(inner: gated, state: $0, frontmostName: frontmostName)
-        } ?? gated
+            ContextTrackingExecutor(inner: landed, state: $0, frontmostName: frontmostName, targetName: targetName)
+        } ?? landed
         return StreakBudgetExecutor(inner: tracked, budgets: ["look": 2])
     }
 
