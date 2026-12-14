@@ -237,4 +237,20 @@ struct SessionJournalArchiveTests {
         #expect(!journal.isOpenedHere("20200101-100000-000001"))
         #expect(!SessionJournal(directory: journal.directory).isOpenedHere(tape.id))
     }
+
+    @Test("外来的 id(../../x 这类)不读盘:按任务号取记录为 nil、记录状况当作不在——哪怕那条路径上真有一份读得出的记录")
+    func malformedIDNotRead() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-archive-id-\(UUID().uuidString)")
+        let journal = SessionJournal(directory: root.appendingPathComponent("a/b"))
+        try await writeTaskRun(journal, id: "20261201-100000-aaaaaa", taskID: "t-1", ended: true, ageDays: 0)
+        #expect(journal.taskRun(journalID: "20261201-100000-aaaaaa") != nil)  // 对照:正常 id 读得出
+        #expect(journal.segmentState(id: "20261201-100000-aaaaaa") == .readable)
+
+        // 把同一份记录放到 a/b/../../x.jsonl(= 根下 x.jsonl)上
+        let outside = journal.fileURL(for: "../../x").standardizedFileURL
+        #expect(outside == root.appendingPathComponent("x.jsonl").standardizedFileURL)
+        try FileManager.default.copyItem(at: journal.fileURL(for: "20261201-100000-aaaaaa"), to: outside)
+        #expect(journal.taskRun(journalID: "../../x") == nil)
+        #expect(journal.segmentState(id: "../../x") == .missing)
+    }
 }

@@ -18,6 +18,8 @@ public actor HandToken {
 
     private struct Waiter {
         let id: String
+        /// 这一次排队的凭据:取消按它出队,迟到的取消不会误伤同 id 的下一次排队
+        let ticket: UUID
         let priority: Priority
         let continuation: CheckedContinuation<Void, Error>
     }
@@ -32,12 +34,13 @@ public actor HandToken {
     /// 拿号;持有期间其他人排队。等待可取消(取消=出队并抛错,不占位)。
     /// 持有者负责 release(含取消路径——接线方须以 defer/取消处理器保证,否则令牌泄漏)。
     public func acquire(id: String, priority: Priority = .background) async throws {
+        let ticket = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                self.enqueueUnlessCancelled(Waiter(id: id, priority: priority, continuation: continuation))
+                self.enqueueUnlessCancelled(Waiter(id: id, ticket: ticket, priority: priority, continuation: continuation))
             }
         } onCancel: {
-            Task { await self.cancelWaiter(id: id) }
+            Task { await self.cancelWaiter(ticket: ticket) }
         }
     }
 
@@ -53,6 +56,9 @@ public actor HandToken {
 
     /// 排队中的 id,按将拿到号的先后(测试/观测用,不对外)。
     var queuedIDs: [String] { waiters.map(\.id) }
+
+    /// 排队中各次排队的凭据,顺序同 `queuedIDs`(测试用,不对外)
+    var queuedTickets: [UUID] { waiters.map(\.ticket) }
 
     /// 等到排队状况满足条件(已满足立即返回):入队、轮到(出队拿号)、取消出队后都重查。测试用,不对外
     func waitForQueue(_ condition: @escaping @Sendable ([String]) -> Bool) async {
@@ -96,8 +102,9 @@ public actor HandToken {
         queueChanged()
     }
 
-    private func cancelWaiter(id: String) {
-        if let index = waiters.firstIndex(where: { $0.id == id }) {
+    /// 按这一次排队的凭据出队;已拿到号或已出队的(迟到的取消)什么都不做。测试可直接调来模拟迟到
+    func cancelWaiter(ticket: UUID) {
+        if let index = waiters.firstIndex(where: { $0.ticket == ticket }) {
             let waiter = waiters.remove(at: index)
             waiter.continuation.resume(throwing: HandTokenError.cancelled)
             queueChanged()
@@ -108,8 +115,12 @@ public actor HandToken {
     private func queueChanged() {
         guard !queueObservers.isEmpty else { return }
         let ids = queuedIDs
-        let ready = queueObservers.filter { $0.condition(ids) }
-        queueObservers.removeAll { $0.condition(ids) }
-        ready.forEach { $0.continuation.resume() }
+        var ready: [CheckedContinuation<Void, Never>] = []
+        var kept: [(condition: @Sendable ([String]) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
+        for observer in queueObservers {
+            if observer.condition(ids) { ready.append(observer.continuation) } else { kept.append(observer) }
+        }
+        queueObservers = kept
+        ready.forEach { $0.resume() }
     }
 }

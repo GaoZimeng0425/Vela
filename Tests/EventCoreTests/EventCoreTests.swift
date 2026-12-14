@@ -87,6 +87,27 @@ struct EventCoreTests {
         #expect(await token.currentHolder == nil)
     }
 
+    @Test("HandToken 迟到的取消按那次排队的凭据出队,不误伤同 id 的下一次排队")
+    func tokenLateCancelSparesNextQueue() async throws {
+        let token = HandToken()
+        try await token.acquire(id: "a")
+        let first = Task { try await token.acquire(id: "b") }
+        await token.waitForQueue { $0 == ["b"] }
+        let firstTicket = try #require(await token.queuedTickets.first)
+        await token.release(id: "a")
+        try await first.value  // 第一次排队的 b 拿到号
+        await token.release(id: "b")
+
+        try await token.acquire(id: "a")
+        let second = Task { try await token.acquire(id: "b") }
+        await token.waitForQueue { $0 == ["b"] }
+        await token.cancelWaiter(ticket: firstTicket)  // 第一次排队的取消迟到了:那次早已拿到号
+        #expect(await token.queuedIDs == ["b"])  // 第二次排队还在
+        await token.release(id: "a")
+        try await second.value
+        #expect(await token.currentHolder == "b")
+    }
+
     @Test("HandToken 语音插队最前")
     func tokenVoicePriority() async throws {
         let token = HandToken()

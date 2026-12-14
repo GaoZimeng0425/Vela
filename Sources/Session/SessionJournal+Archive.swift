@@ -111,7 +111,9 @@ extension SessionJournal {
         case readable
     }
 
+    /// 外来的 id(写法不对,如 `../../x`)不读盘,当作不在
     public func segmentState(id: String) -> SegmentState {
+        guard Self.isWellFormedID(id) else { return .missing }
         let url = fileURL(for: id)
         guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
         guard let lines = try? Self.readLines(url), Self.parse(lines, id: id) != nil else { return .unreadable }
@@ -119,8 +121,9 @@ extension SessionJournal {
     }
 
     /// 一份干活 Agent 的会话记录(翻记录按任务号给原文用):还在盘上、读得出就交回,已清或不是干活 Agent 的为 nil
+    /// 外来的 id(写法不对)不读盘,为 nil
     public func taskRun(journalID: String) -> ArchiveSources.TaskRun? {
-        guard let lines = try? Self.readLines(fileURL(for: journalID)) else { return nil }
+        guard Self.isWellFormedID(journalID), let lines = try? Self.readLines(fileURL(for: journalID)) else { return nil }
         return Self.taskRun(journalID, lines)
     }
 

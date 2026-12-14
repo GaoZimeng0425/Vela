@@ -85,13 +85,16 @@ extension SessionJournal {
 
     /// 盘上有没有文件名排在 `id` 之前(开场更早)、最后一行不早于 `start` 的主 Agent 账段。
     /// 从紧挨着它的往前找,遇到第一份主 Agent 账段就定(再早的结束得更早);干活 Agent 的记录只读开场行就跳过
+    /// 最多看 `olderSegmentProbeLimit` 份(紧挨着的那些):再往前还没遇到主 Agent 账段就当没有;这一轮被停止也不再往下看
     func hasOlderAgentSegment(than id: String, endingAfter start: Date) -> Bool {
         let older = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
             .map { String($0.dropLast(".jsonl".count)) }
             .filter { $0 < id }
             .sorted(by: >)
+            .prefix(Self.olderSegmentProbeLimit)
         for candidate in older {
+            guard !Task.isCancelled else { return false }
             let url = fileURL(for: candidate)
             guard let first = Self.firstLine(url), case .sessionStart(let opening) = first.entry, opening.kind == .agent,
                   let lines = try? Self.readLines(url), let parsed = Self.parse(lines, id: candidate),
@@ -100,6 +103,9 @@ extension SessionJournal {
         }
         return false
     }
+
+    /// 断链判断往前找主 Agent 账段时最多看几份(干活 Agent 的记录只读开场行,一份很快)
+    static let olderSegmentProbeLimit = 200
 
     /// 一行里的账条目(新格式的条目行与账记录行)
     static func ledgerEntry(_ line: JournalLine) -> LedgerEntry? {

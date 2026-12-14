@@ -82,7 +82,7 @@ struct MemoryHistoryToolsTests {
         await agent.record(.sessionStart(.init(kind: .agent)))
         await agent.record(.ledger(LedgerEntry(seq: 1, kind: .item(.user("别的"), .append))))
         let other = try await search(tools, ["task_id": "t-done"])
-        #expect(other.hasPrefix("记忆 · 任务档案 t-done(会话记录不是这件任务的)"))
+        #expect(other.hasPrefix("记忆 · 任务档案 t-done(会话记录不是干活 Agent 的)"))
 
         #expect(try await search(tools, ["task_id": "t-none"]).hasPrefix("查无"))
         #expect(try await run(tools, MainAgentTools.searchToolName, ["task_id": "t/../x"]).ok == false)
