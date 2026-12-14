@@ -103,16 +103,36 @@ struct TaskRouteRules: Sendable {
 
     /// 规则 4:每个入口在表里声明了产出,且产出的每类事件都有去处
     func entryRoutes(_ table: RouteTable) -> [EventCoreProblem] {
-        entries.keys.sorted().flatMap { id -> [EventCoreProblem] in
-            return (entries[id] ?? []).flatMap { type -> [EventCoreProblem] in
-                var problems: [EventCoreProblem] = []
-                if table.declares(node: id, produces: type) != true {
-                    problems.append(.error("入口 \(id) 没有在 nodes 里声明产出「\(type)」"))
-                }
-                if table.targets(forType: type, source: id).isEmpty {
-                    problems.append(.error("入口 \(id) 产出的「\(type)」没有路由,到了只会记一笔日志,谁也不会处理"))
-                }
-                return problems
+        entryGaps(table).map { gap in
+            switch gap.missing {
+            case .declaration: .error("入口 \(gap.entry) 没有在 nodes 里声明产出「\(gap.type)」")
+            case .route: .error("入口 \(gap.entry) 产出的「\(gap.type)」没有路由,到了只会记一笔日志,谁也不会处理")
+            }
+        }
+    }
+
+    /// 入口产出缺的东西(规则 4 的判定;入口配置的「接不接得住」也用它,只换提示的说法)
+    struct EntryGap: Equatable {
+        enum Missing: Equatable {
+            /// 入口节点没在 nodes 里声明产出这类
+            case declaration
+            /// 这类没有路由
+            case route
+        }
+
+        let entry: String
+        let type: String
+        let missing: Missing
+    }
+
+    /// 按入口 id、再按清单里的先后;同一类先报声明、再报路由
+    func entryGaps(_ table: RouteTable) -> [EntryGap] {
+        entries.keys.sorted().flatMap { id in
+            (entries[id] ?? []).flatMap { type -> [EntryGap] in
+                var gaps: [EntryGap] = []
+                if table.declares(node: id, produces: type) != true { gaps.append(EntryGap(entry: id, type: type, missing: .declaration)) }
+                if table.targets(forType: type, source: id).isEmpty { gaps.append(EntryGap(entry: id, type: type, missing: .route)) }
+                return gaps
             }
         }
     }

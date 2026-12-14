@@ -40,8 +40,8 @@ struct TriggerConfig: Sendable, Equatable {
 }
 
 /// 一个 webhook:`POST /webhook/<名>`,正文用 secret 做 HMAC-SHA256 验签。
-/// 打印(日志、测试失败信息、调试器)时密钥一律遮住
-struct WebhookTrigger: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+/// 打印(日志、测试失败信息、调试器、反射)时密钥一律遮住,长度也不露
+struct WebhookTrigger: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let name: String
     let title: String?
     let instruction: String
@@ -50,10 +50,15 @@ struct WebhookTrigger: Sendable, Equatable, CustomStringConvertible, CustomDebug
     var eventType: String { "webhook.\(name)" }
 
     var description: String {
-        "WebhookTrigger(name: \(name), title: \(title ?? "nil"), instruction: \(instruction), secret: <\(secret.count) 个字符,已遮住>)"
+        "WebhookTrigger(name: \(name), title: \(title ?? "nil"), instruction: \(instruction), secret: 已遮住)"
     }
 
     var debugDescription: String { description }
+
+    var customMirror: Mirror {
+        Mirror(self, children: ["name": name, "title": title as Any, "instruction": instruction, "secret": "已遮住"],
+               displayStyle: .struct)
+    }
 }
 
 /// 一个定时项
@@ -242,9 +247,12 @@ private struct FieldReader {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// 文件里的字进提示前:去控制字符(含换行、方向控制等格式字符),最多 32 个字符
+    /// 文件里的字进提示前:去控制字符(含换行、方向控制等格式字符、行与段分隔符 U+2028/U+2029),最多 32 个字符
     static func printable(_ text: String) -> String {
-        let kept = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0.properties.generalCategory != .format }
+        let dropped: Set<Unicode.GeneralCategory> = [.format, .lineSeparator, .paragraphSeparator]
+        let kept = text.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && !dropped.contains($0.properties.generalCategory)
+        }
         let cleaned = String(String.UnicodeScalarView(kept))
         return cleaned.count > 32 ? String(cleaned.prefix(32)) + "…" : cleaned
     }

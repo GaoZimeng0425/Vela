@@ -250,7 +250,7 @@ struct TaskRouteRulesTests {
         let noSchedule = table(removing: [Route(from: "schedule.*", to: "main")]) { $0.nodes["webhook"] = nil }
         #expect(config.routeGaps(in: noSchedule, tableName: "routes.json") == [
             "新入口 schedule.brief 在你的 routes.json 里没有去处,先给它加路由",
-            "新入口 webhook.github 在你的 routes.json 里没有入口节点:先在 nodes 里给 webhook 声明产出它、再加路由",
+            "新入口 webhook.github 在你的 routes.json 里没有入口节点:先在 nodes 里给 webhook 声明产出它",
         ])
     }
 

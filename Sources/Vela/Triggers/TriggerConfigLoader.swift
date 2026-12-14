@@ -50,28 +50,30 @@ final class TriggerConfigLoader: @unchecked Sendable {
     var fileName: String { url.lastPathComponent }
 
     /// 重新读配置文件;失败保留上一份有效的。启动时调一次就是初次加载。
-    /// admitting:新配置能否采用,返回问题(空 = 能);只对读出且校验通过的新配置调用
+    /// admitting:新配置能否采用,返回问题(空 = 能);只对读出且校验通过的新配置调用,在锁外调用
+    /// (回调里可以读本加载器的 `current`)。几次 reload 并发时以最后提交的为准——调用方照文档在串行队列上调。
     @discardableResult
-    func reload(admitting: (TriggerConfig) -> [String] = { _ in [] }) -> TriggerConfigLoad {
-        lock.withLock {
-            let data: Data
-            switch read() {
-            case .missing:
+    func reload(admitting: (TriggerConfig) -> [String]) -> TriggerConfigLoad {
+        let parsed: Result<TriggerConfig, TriggerConfigErrors>?
+        switch read() {
+        case .missing: parsed = nil
+        case .rejected(let problem): parsed = .failure(TriggerConfigErrors([problem]))
+        case .content(let data):
+            parsed = TriggerConfig.parse(data).mapError { errors in TriggerConfigErrors(errors.problems.map { "\(fileName):\($0)" }) }
+        }
+        var refused: [String] = []
+        if case .success(let config)? = parsed { refused = admitting(config) }
+        return lock.withLock {
+            switch parsed {
+            case nil:
                 lastValid = .empty
                 return TriggerConfigLoad(config: .empty, origin: .none, problems: [])
-            case .rejected(let problem):
-                return rejected([problem])
-            case .content(let content):
-                data = content
-            }
-            switch TriggerConfig.parse(data) {
-            case .success(let config):
-                let refused = admitting(config)
+            case .failure(let errors)?:
+                return rejected(errors.problems)
+            case .success(let config)?:
                 guard refused.isEmpty else { return rejected(refused) }
                 lastValid = config
                 return TriggerConfigLoad(config: config, origin: .file, problems: [])
-            case .failure(let errors):
-                return rejected(errors.problems.map { "\(fileName):\($0)" })
             }
         }
     }
@@ -88,7 +90,12 @@ final class TriggerConfigLoader: @unchecked Sendable {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY)
         guard fd >= 0 else {
             let code = errno
-            if code == ENOENT { return .missing }
+            if code == ENOENT {
+                // 符号链接还在、指向的文件没了:不当成「没有配置」(那会悄悄清掉全部入口),算读不出
+                var link = stat()
+                guard lstat(url.path, &link) == 0 else { return .missing }
+                return .rejected("\(fileName) 读不出(符号链接指向的文件不存在),沿用上一份有效的配置")
+            }
             return .rejected("\(fileName) 读不出(\(String(cString: strerror(code)))),沿用上一份有效的配置")
         }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -98,6 +105,11 @@ final class TriggerConfigLoader: @unchecked Sendable {
         }
         guard info.st_mode & S_IFMT == S_IFREG else {
             return .rejected("\(fileName) 不是普通文件,不采用")
+        }
+        // 确认是普通文件后恢复阻塞读(O_NONBLOCK 只为 open 时不被 FIFO 挂住)
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0 else {
+            return .rejected("\(fileName) 读不出(\(String(cString: strerror(errno)))),沿用上一份有效的配置")
         }
         guard info.st_uid == userID else {
             return .rejected("\(fileName) 的属主不是当前用户,里面有 webhook 密钥,不采用")

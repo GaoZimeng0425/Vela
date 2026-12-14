@@ -81,7 +81,7 @@ struct TriggerConfigTests {
     func keepsCheckingAndSanitizes() {
         let found = problems(#"""
         {"schedules": [{"name": "Bad\nName", "title": "", "at": "9", "weekdays": [9]}],
-         "webhooks": [{"name": "ok", "instruction": "x", "secret": "0123456789abcdef", "evil\u0007\u202ekey_that_is_far_too_long_to_show_in_full": 1}]}
+         "webhooks": [{"name": "ok", "instruction": "x", "secret": "0123456789abcdef", "evil\u0007\u202e\u2028\u2029key_that_is_far_too_long_to_show_in_full": 1}]}
         """#)
         #expect(found.contains("schedules[0] 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头"))
         #expect(found.contains("schedules[0] 的 title 要是非空字符串"))
@@ -96,8 +96,30 @@ struct TriggerConfigTests {
     @Test("打印 webhook 项时密钥遮住")
     func secretNotPrinted() throws {
         let config = try parse(#"{"webhooks": [{"name": "gh", "instruction": "x", "secret": "TOPSECRET-0123456789"}]}"#).get()
-        for text in [String(describing: config), String(reflecting: config), "\(config.webhooks)", String(reflecting: config.webhooks[0])] {
-            #expect(!text.contains("TOPSECRET"), "\(text)")
+        var dumped = ""
+        dump(config, to: &dumped)
+        let mirrored = Mirror(reflecting: config.webhooks[0]).children.map { "\($0.label ?? ""):\($0.value)" }.joined()
+        for text in [String(describing: config), String(reflecting: config), "\(config.webhooks)",
+                     String(reflecting: config.webhooks[0]), dumped, mirrored] {
+            #expect(!text.contains("TOPSECRET") && !text.contains("20"), "\(text)")
+            #expect(text.contains("已遮住"), "\(text)")
+        }
+    }
+
+    @Test("端口与间隔的边界(经 parse)")
+    func boundaries() {
+        for port in [1024, 65535] {
+            #expect((try? parse("{\"port\": \(port)}").get())?.port == UInt16(port))
+        }
+        for port in ["1023", "65536", "47800.5"] {
+            #expect(problems("{\"port\": \(port)}") == ["port 要是 1024–65535 之间的整数"], "\(port)")
+        }
+        let schedule = { (every: String) in #"{"schedules": [{"name": "a", "instruction": "x", "every": "\#(every)"}]}"# }
+        #expect((try? parse(schedule("5m")).get())?.schedules.first?.spec == .every(minutes: 5))
+        #expect((try? parse(schedule("24h")).get())?.schedules.first?.spec == .every(minutes: 1440))
+        #expect((try? parse(schedule("1440m")).get())?.schedules.first?.spec == .every(minutes: 1440))
+        for bad in ["4m", "1441m", "25h", "0m"] {
+            #expect(problems(schedule(bad)).count == 1, "\(bad)")
         }
     }
 
@@ -128,6 +150,8 @@ struct TriggerConfigTests {
         return url
     }
 
+    private let admitAll: (TriggerConfig) -> [String] = { _ in [] }
+
     private let valid = #"{"schedules": [{"name": "brief", "instruction": "整理日程", "at": "09:00"}]}"#
 
     @Test("没有文件 = 空配置;合格的整份采用")
@@ -135,10 +159,10 @@ struct TriggerConfigTests {
         let url = try tempFile(nil)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let loader = TriggerConfigLoader(url: url)
-        #expect(loader.reload() == TriggerConfigLoad(config: .empty, origin: .none, problems: []))
+        #expect(loader.reload(admitting: admitAll) == TriggerConfigLoad(config: .empty, origin: .none, problems: []))
         try Data(valid.utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        let load = loader.reload()
+        let load = loader.reload(admitting: admitAll)
         #expect(load.origin == .file && load.config.schedules.map(\.name) == ["brief"] && loader.current == load.config)
     }
 
@@ -147,11 +171,11 @@ struct TriggerConfigTests {
         let url = try tempFile(valid, mode: 0o644)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let loader = TriggerConfigLoader(url: url)
-        let load = loader.reload()
+        let load = loader.reload(admitting: admitAll)
         #expect(load.origin == .previous && load.config == .empty)
         #expect(load.problems.count == 1 && load.problems[0].contains("644") && load.problems[0].contains("chmod 600"))
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        #expect(loader.reload().origin == .file)
+        #expect(loader.reload(admitting: admitAll).origin == .file)
     }
 
     @Test("改坏了:沿用上一份有效的配置,问题带文件名;删掉文件回到空配置")
@@ -159,13 +183,13 @@ struct TriggerConfigTests {
         let url = try tempFile(valid)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let loader = TriggerConfigLoader(url: url)
-        let good = loader.reload().config
+        let good = loader.reload(admitting: admitAll).config
         try Data(#"{"schedules": [{"name": "brief"}]}"#.utf8).write(to: url)
-        let broken = loader.reload()
+        let broken = loader.reload(admitting: admitAll)
         #expect(broken.origin == .previous && broken.config == good && loader.current == good)
         #expect(broken.problems.allSatisfy { $0.hasPrefix("triggers.json:") } && !broken.problems.isEmpty)
         try FileManager.default.removeItem(at: url)
-        #expect(loader.reload().origin == .none && loader.current == .empty)
+        #expect(loader.reload(admitting: admitAll).origin == .none && loader.current == .empty)
     }
 
     @Test("符号链接按目标判:链到 600 的可用;链接本身 600、目标 644 拒")
@@ -174,10 +198,24 @@ struct TriggerConfigTests {
         defer { try? FileManager.default.removeItem(at: target.deletingLastPathComponent()) }
         let link = target.deletingLastPathComponent().appendingPathComponent("link.json")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-        #expect(TriggerConfigLoader(url: link).reload().origin == .file)
+        #expect(TriggerConfigLoader(url: link).reload(admitting: admitAll).origin == .file)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
-        let load = TriggerConfigLoader(url: link).reload()
+        let load = TriggerConfigLoader(url: link).reload(admitting: admitAll)
         #expect(load.origin == .previous && load.problems.first?.contains("644") == true)
+    }
+
+    @Test("断开的符号链接:不当成没有配置,算读不出、沿用上一份")
+    func danglingSymlink() throws {
+        let target = try tempFile(valid)
+        let dir = target.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let link = dir.appendingPathComponent("link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let loader = TriggerConfigLoader(url: link)
+        let good = loader.reload(admitting: admitAll).config
+        try FileManager.default.removeItem(at: target)
+        let load = loader.reload(admitting: admitAll)
+        #expect(load.origin == .previous && load.config == good && load.problems.first?.contains("符号链接") == true)
     }
 
     @Test("不是普通文件(目录、FIFO)、属主不是自己、超大小上限:都不采用")
@@ -186,16 +224,16 @@ struct TriggerConfigTests {
         let dir = url.deletingLastPathComponent()
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-        #expect(TriggerConfigLoader(url: url).reload().problems.first?.contains("不是普通文件") == true)
+        #expect(TriggerConfigLoader(url: url).reload(admitting: admitAll).problems.first?.contains("不是普通文件") == true)
         try FileManager.default.removeItem(at: url)
         #expect(mkfifo(url.path, 0o600) == 0)
-        #expect(TriggerConfigLoader(url: url).reload().problems.first?.contains("不是普通文件") == true)  // 不挂住
+        #expect(TriggerConfigLoader(url: url).reload(admitting: admitAll).problems.first?.contains("不是普通文件") == true)  // 不挂住
         try FileManager.default.removeItem(at: url)
         try Data(valid.utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        #expect(TriggerConfigLoader(url: url, userID: getuid() &+ 1).reload().problems.first?.contains("属主") == true)
+        #expect(TriggerConfigLoader(url: url, userID: getuid() &+ 1).reload(admitting: admitAll).problems.first?.contains("属主") == true)
         try Data(repeating: 0x20, count: TriggerConfigLoader.maxBytes + 1).write(to: url)
-        #expect(TriggerConfigLoader(url: url).reload().problems.first?.contains("KiB") == true)
+        #expect(TriggerConfigLoader(url: url).reload(admitting: admitAll).problems.first?.contains("KiB") == true)
     }
 
     @Test("打不开但不是不存在(没权限):算读不出,沿用上一份并提示,不当成没有配置")
@@ -203,10 +241,10 @@ struct TriggerConfigTests {
         let url = try tempFile(valid)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let loader = TriggerConfigLoader(url: url)
-        let good = loader.reload().config
+        let good = loader.reload(admitting: admitAll).config
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
-        let load = loader.reload()
+        let load = loader.reload(admitting: admitAll)
         #expect(load.origin == .previous && load.config == good && load.problems.first?.contains("读不出") == true)
     }
 
@@ -215,10 +253,12 @@ struct TriggerConfigTests {
         let url = try tempFile(valid)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let loader = TriggerConfigLoader(url: url)
-        #expect(loader.reload().origin == .file)
+        #expect(loader.reload(admitting: admitAll).origin == .file)
         try Data(#"{"schedules": [{"name": "other", "instruction": "x", "every": "1h"}]}"#.utf8).write(to: url)
         let load = loader.reload { config in config.schedules.map { "新入口 \($0.eventType) 没有去处" } }
         #expect(load.origin == .previous && load.problems == ["新入口 schedule.other 没有去处"])
         #expect(loader.current.schedules.map(\.name) == ["brief"])
+        // 回调在锁外:里面读 current 不会自锁
+        #expect(loader.reload { _ in loader.current.schedules.isEmpty ? ["空"] : [] }.origin == .file)
     }
 }
