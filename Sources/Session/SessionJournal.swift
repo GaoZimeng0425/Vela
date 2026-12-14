@@ -7,10 +7,17 @@ import Transcriber
 public struct SessionJournal: Sendable {
     public let directory: URL
     let now: @Sendable () -> Date
+    /// 本进程发过号的记录 id(拷贝共用一份):清理前对账据此分辨「本进程开的运行」,不比墙钟(时钟回调也不错判)
+    private let issued = IssuedIDs()
 
     public init(directory: URL, now: @escaping @Sendable () -> Date = Date.init) {
         self.directory = directory
         self.now = now
+    }
+
+    /// 这份记录是不是本进程(这个 `SessionJournal` 及其拷贝)开的
+    public func isOpenedHere(_ id: String) -> Bool {
+        issued.contains(id)
     }
 
     public func fileURL(for id: String) -> URL {
@@ -27,7 +34,9 @@ public struct SessionJournal: Sendable {
     /// 当场发号、还没写任何行的写入端(调用方接着记开场行)。文件名按发号时刻排序:
     /// 主 Agent 在收下输入的那一刻就发号,文件序与输入先后一致
     func makeTape() -> SessionTape {
-        SessionTape(id: Self.makeID(now()), journal: self, now: now)
+        let id = Self.makeID(now())
+        issued.insert(id)
+        return SessionTape(id: id, journal: self, now: now)
     }
 
     /// UTC 时间前缀 + 6 位随机十六进制:按文件名排序即时间序(夏令时回拨、改时区都不乱序)。
@@ -144,6 +153,15 @@ public struct SessionJournal: Sendable {
         let decoder = JSONDecoder()
         return text.split(separator: "\n").compactMap { try? decoder.decode(JournalLine.self, from: Data($0.utf8)) }
     }
+}
+
+/// 本进程发过号的记录 id(加锁的集合)
+final class IssuedIDs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids = Set<String>()
+
+    func insert(_ id: String) { lock.withLock { _ = ids.insert(id) } }
+    func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
 }
 
 /// 一场会话的写入端:按序编号、逐行追加;观察截图另存。

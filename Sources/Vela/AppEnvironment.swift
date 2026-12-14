@@ -180,10 +180,9 @@ final class AppEnvironment: ObservableObject {
         let memoryArchiver = MemoryArchiver(store: memory)
         // 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出;对账时据它分辨在跑的任务
         let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
-        // 本进程的启动时刻:对账时开场早于它、又没有收尾行的运行是上次进程中途退出的(补「进程中断」),晚于它的当在跑
-        let launchedAt = Date()
+        // 对账按「本进程开的运行」分辨在跑的任务:本进程发过号的记录 id(journal 自己记),不比墙钟
         let ensureArchived: @Sendable (ArchiveCollector) -> Set<String> = {
-            memoryArchiver.ensureArchived($0, board: taskBoard, launchedAt: launchedAt)
+            memoryArchiver.ensureArchived($0, board: taskBoard, openedHere: journal.isOpenedHere)
         }
         // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析留给启动清理
         // (看板重放完才清,见下);之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
@@ -239,7 +238,9 @@ final class AppEnvironment: ObservableObject {
             defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
             return outcome
         }
-        // 启动清理等看板重放完再对账(重放到一半的卡看着像没结束,会被当成在跑或照记录补);用拼账那份解析,做完就放掉
+        // 启动清理等看板重放完再对账(重放到一半的卡看着像没结束,会被当成在跑或照记录补);用拼账那份解析,做完就放掉。
+        // taskBoardStartup 挂住(事件日志读不完)时启动清理不跑,loading 的那份解析也一直留在内存里(这个任务攥着它);
+        // 每日清理照常跑(自己现读主链,不等看板)
         Task.detached { [taskBoardStartup] in
             _ = await taskBoardStartup.value
             journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: await loading.value,

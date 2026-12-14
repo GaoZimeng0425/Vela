@@ -227,4 +227,14 @@ struct SessionJournalArchiveTests {
         #expect(collector.sources.first?.checkpoints.map(\.ledgerSeq) == [7])
         #expect(ids.map { exists(journal, $0) } == [false, false, true])
     }
+
+    @Test("本进程开的记录:journal 发过号的(拷贝共用),外来的、上次进程的不算")
+    func openedHere() async {
+        let journal = tempLedgerJournal("opened-here")
+        let copy = journal
+        let tape = await journal.open(.init(kind: .task))
+        #expect(copy.isOpenedHere(tape.id))
+        #expect(!journal.isOpenedHere("20200101-100000-000001"))
+        #expect(!SessionJournal(directory: journal.directory).isOpenedHere(tape.id))
+    }
 }

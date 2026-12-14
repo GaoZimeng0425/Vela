@@ -204,6 +204,29 @@ struct MemoryStoreTests {
         try store.archiveTask(archive)
         #expect(store.taskArchive(taskID: archive.taskID)?.steps == archive.steps)
     }
+
+    @Test("刷盘只碰写过的任务档案、检查点存档与所在目录(新建目录连同父目录);笔记不算;刷完清空")
+    func flushOnlyDirty() throws {
+        let store = makeStore()
+        try store.saveNote(MemoryNote(text: "记一下", ledgerSeq: 1, inputID: "i-1", savedAt: at()))
+        let parent = store.directory.deletingLastPathComponent().path
+        #expect(store.pendingFlush.files.isEmpty)
+        try store.archiveTask(sampleArchive())
+        try store.saveCheckpoint(CheckpointArchive(text: sampleCheckpoint, journalID: "20261212-140310-a1b2c3", ledgerSeq: 7,
+                                                   recordedAt: at()))
+        let pending = store.pendingFlush
+        #expect(pending.files.count == 2)
+        #expect(pending.files.contains(store.tasksDirectory.appendingPathComponent("2026-12.md").path))
+        #expect(pending.files.allSatisfy { !$0.contains("/notes/") })
+        // 新建的记忆目录在父目录里多了一项:父目录、记忆目录、两个子目录都待刷(笔记先建的记忆目录也算)
+        #expect(pending.directories.isSuperset(of: [parent, store.directory.path, store.tasksDirectory.path,
+                                                    store.checkpointsDirectory.path]))
+        store.flushToDisk()
+        #expect(store.pendingFlush.files.isEmpty && store.pendingFlush.directories.isEmpty)
+        // 已有的不再写:没有新的待刷
+        try store.archiveTask(sampleArchive())
+        #expect(store.pendingFlush.files.isEmpty)
+    }
 }
 
 enum TaskArchiveFixtures {

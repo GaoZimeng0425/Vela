@@ -217,7 +217,66 @@ extension SessionJournal {
             }
         }
         for filler in fillers { conversation.append(filler) }
+        coverOrphanResults(&conversation)
         return conversation.entries.filter { $0.seq >= firstNew }
+    }
+
+    /// 与悬空调用对称:模型视图里前面找不到对应调用的工具结果(回复那行坏了、记录分叉),模型接口同样拒收。
+    /// 按位置判:一串工具结果属于它前面最近的那条回复(观察不打断这一串,用户输入打断);结果的调用 id 不在那条回复的
+    /// 调用里就是孤立的。孤立的结果各追加一条只盖它的替换(一句说明,原样投影不变),并打调试日志当账面警告。
+    /// 孤立结果夹在一串里时,这串里它之后的结果被说明隔开、也接不上回复了,一并盖掉;那条回复上没拿到结果的调用
+    /// 改追加替换拿掉(同悬空调用的第二种情况)
+    static func coverOrphanResults(_ conversation: inout Conversation) {
+        var items: [Int: ConversationItem] = [:]
+        for entry in conversation.entries { if let item = entry.item { items[entry.seq] = item } }
+        var reply: (seq: Int, message: AssistantMessage)?
+        var answered = Set<String>()
+        var broken = false
+        var orphans: [Int] = []
+        var trimmed: [(seq: Int, message: AssistantMessage)] = []
+        func closeRun() {
+            if broken, let reply { trimmed.append((reply.seq, AssistantMessage(text: reply.message.text,
+                                                                              calls: reply.message.calls.filter { answered.contains($0.id) }))) }
+            reply = nil
+            answered = []
+            broken = false
+        }
+        for seq in conversation.modelViewSeqs {
+            switch items[seq] {
+            case .assistant(let message)?:
+                closeRun()
+                reply = (seq, message)
+            case .toolResult(let callID, _, _)?:
+                if !broken, let reply, reply.message.calls.contains(where: { $0.id == callID }) {
+                    answered.insert(callID)
+                } else {
+                    orphans.append(seq)
+                    if reply != nil { broken = true }
+                }
+            case .user?:
+                closeRun()
+            default:
+                break
+            }
+        }
+        closeRun()
+        guard !orphans.isEmpty else { return }
+        DebugLog.write("账面警告:工具结果 \(orphans.map { "#\($0)" }) 前面找不到对应的调用;改由替换把它们从模型视图里拿掉")
+        for (seq, message) in trimmed {
+            let text = message.text.isEmpty && message.calls.isEmpty ? "〔这里的工具调用因记录损坏而作废〕" : message.text
+            do {
+                try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: message.calls)), covering: [seq])
+            } catch {
+                DebugLog.write("账面警告:拿掉接不上结果的调用的替换入账被拒:\(error)")
+            }
+        }
+        for seq in orphans {
+            do {
+                try conversation.appendReplacement(.user("〔这里的一条工具结果找不到对应的调用(记录损坏),已作废〕"), covering: [seq])
+            } catch {
+                DebugLog.write("账面警告:孤立工具结果的替换入账被拒:\(error)")
+            }
+        }
     }
 
     /// 旧格式(没有账序号)的一场里没有结果的调用:补「已取消」结果(读的时候补,不另记)。

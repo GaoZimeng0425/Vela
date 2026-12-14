@@ -10,10 +10,10 @@ import Testing
 /// 补不进、任务还在跑的,这次不删。
 @Suite("记忆·清理前对账")
 struct MemoryReconcileTests {
-    /// 本进程在测试写记录之前启动(记录都是本进程开的)
-    static let launched = Date().addingTimeInterval(-3_600)
-    /// 本进程在记录写下之后才启动(记录都是上次进程开的)
-    static let relaunched = Date().addingTimeInterval(3_600)
+    /// 记录都是本进程开的
+    static let ownRuns: @Sendable (String) -> Bool = { _ in true }
+    /// 记录都是上次进程开的
+    static let earlierRuns: @Sendable (String) -> Bool = { _ in false }
 
     private func makeStore() -> MemoryStore {
         MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-\(UUID().uuidString)"))
@@ -66,7 +66,7 @@ struct MemoryReconcileTests {
         try await writeTaskRun(journal, id: id, taskID: "t-1", end: .init(result: "completed", conclusion: "7 个"))
         let order = OrderProbe()
         journal.prune(keepingDays: 30, ensureArchived: { collect in
-            let unarchived = archiver.ensureArchived(collect, board: board, launchedAt: Self.launched)
+            let unarchived = archiver.ensureArchived(collect, board: board, openedHere: Self.ownRuns)
             // 对完账、还没删:档案已补回,记录还在
             order.note(archived: store.taskArchive(taskID: "t-1") != nil,
                        stillOnDisk: FileManager.default.fileExists(atPath: journal.fileURL(for: id).path))
@@ -98,7 +98,7 @@ struct MemoryReconcileTests {
         try await writeTaskRun(journal, id: "20200101-100000-000003", taskID: "t-stop",
                                end: .init(result: "failed", failureReason: "stopped"))
         let archiver = MemoryArchiver(store: store)
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.relaunched) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), openedHere: Self.earlierRuns) })
         let done = try #require(store.taskArchive(taskID: "t-done"))
         #expect(done.outcome == .completed && done.conclusion == "调通了" && done.kind == "desktop")
         #expect(done.instruction == "用 〔已抹掉的密钥〕 调接口")
@@ -121,7 +121,7 @@ struct MemoryReconcileTests {
         try board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: "t-run", source: "main", recordedAt: 1,
                                        body: Data(#"{"instruction":"还在跑"}"#.utf8)))
         let store = makeStore()
-        journal.prune(keepingDays: 30, ensureArchived: { MemoryArchiver(store: store).ensureArchived($0, board: board, launchedAt: Self.launched) })
+        journal.prune(keepingDays: 30, ensureArchived: { MemoryArchiver(store: store).ensureArchived($0, board: board, openedHere: Self.ownRuns) })
         #expect(store.taskArchive(taskID: "t-run") == nil)
         #expect(exists(journal, "20200101-100000-000001"))
 
@@ -131,7 +131,7 @@ struct MemoryReconcileTests {
         let blocked = MemoryArchiver(store: MemoryStore(directory: blocker), warn: { _ in })
         let journal2 = makeJournal()
         try await writeTaskRun(journal2, id: "20200101-100000-000002", taskID: "t-2", end: .init(result: "completed"))
-        journal2.prune(keepingDays: 30, ensureArchived: { blocked.ensureArchived($0, board: TaskLedger(), launchedAt: Self.launched) })
+        journal2.prune(keepingDays: 30, ensureArchived: { blocked.ensureArchived($0, board: TaskLedger(), openedHere: Self.earlierRuns) })
         #expect(exists(journal2, "20200101-100000-000002"))
     }
 
@@ -163,7 +163,7 @@ struct MemoryReconcileTests {
         #expect(archiver.saveCheckpoint(CheckpointRecord(journalID: ids[1], ledgerSeq: 7, text: "旧", recordedAt: Date())))
         try FileManager.default.removeItem(at: store.directory.appendingPathComponent("checkpoints"))
         #expect(!store.hasCheckpoint(journalID: ids[1], ledgerSeq: 7))
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.launched) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), openedHere: Self.ownRuns) })
         #expect(store.hasCheckpoint(journalID: ids[1], ledgerSeq: 7))
         #expect(store.entries().first { $0.kind == .checkpointArchive }?.line == "第 7 号")
         #expect(ids.map { exists(journal, $0) } == [false, false, true])
@@ -188,7 +188,7 @@ struct MemoryReconcileTests {
         try await writeTaskRun(journal, id: id, taskID: "t-1", end: .init(result: "completed", conclusion: "7 个"))
         let order = OrderProbe()
         journal.prune(keepingDays: 30, ensureArchived: { collect in
-            let unarchived = archiver.ensureArchived(collect, board: board, launchedAt: Self.launched)
+            let unarchived = archiver.ensureArchived(collect, board: board, openedHere: Self.ownRuns)
             order.note(archived: store.hasCompleteTaskArchive(taskID: "t-1"),
                        stillOnDisk: FileManager.default.fileExists(atPath: journal.fileURL(for: id).path))
             return unarchived
@@ -206,10 +206,10 @@ struct MemoryReconcileTests {
         try await writeTaskRun(journal, id: id, taskID: "t-new", end: nil)
         let store = makeStore()
         let archiver = MemoryArchiver(store: store)
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.launched) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), openedHere: Self.ownRuns) })
         #expect(store.taskArchive(taskID: "t-new") == nil)
         #expect(exists(journal, id))
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.relaunched) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), openedHere: Self.earlierRuns) })
         #expect(store.taskArchive(taskID: "t-new")?.outcome == .interrupted)
         #expect(!exists(journal, id))
     }
@@ -226,10 +226,24 @@ struct MemoryReconcileTests {
         }
         let store = makeStore()
         let archiver = MemoryArchiver(store: store)
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: board, launchedAt: Self.relaunched) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: board, openedHere: Self.earlierRuns) })
         #expect(store.taskArchive(taskID: "t-ended")?.conclusion == "做完了")
         #expect(store.taskArchive(taskID: "t-old")?.outcome == .interrupted)
         #expect(!exists(journal, "20200101-100000-000001") && !exists(journal, "20200101-100000-000002"))
+    }
+
+    @Test("卡没结束、运行是本进程开的:有收尾行也当在跑,不补不删(卡随后走到结束,由跟随看板那条路写)")
+    func ownRunWithEndLeftAlone() async throws {
+        let journal = makeJournal()
+        let id = "20200101-100000-000001"
+        try await writeTaskRun(journal, id: id, taskID: "t-own", end: .init(result: "completed", conclusion: "做完了"))
+        let board = TaskLedger()
+        try board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: "t-own", source: "main", recordedAt: 1,
+                                       body: Data(#"{"instruction":"还在跑"}"#.utf8)))
+        let store = makeStore()
+        journal.prune(keepingDays: 30, ensureArchived: { MemoryArchiver(store: store).ensureArchived($0, board: board, openedHere: { $0 == id }) })
+        #expect(store.taskArchive(taskID: "t-own") == nil)
+        #expect(exists(journal, id))
     }
 
     @Test("检查点出处没有会话记录段:记警告,照样存")
@@ -239,7 +253,7 @@ struct MemoryReconcileTests {
         let archiver = MemoryArchiver(store: store, warn: { warnings.add($0) })
         let unarchived = archiver.ensureArchived({ _ in
             ArchiveSources(taskRuns: [], checkpoints: [CheckpointRecord(journalID: nil, ledgerSeq: 7, text: "x", recordedAt: Date())])
-        }, board: TaskLedger(), launchedAt: Self.launched)
+        }, board: TaskLedger(), openedHere: Self.ownRuns)
         #expect(unarchived.isEmpty)
         #expect(store.hasCheckpoint(journalID: nil, ledgerSeq: 7))
         #expect(warnings.all.count == 1 && warnings.all.first?.contains("#7") == true)

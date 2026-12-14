@@ -31,6 +31,9 @@ public final class MemoryStore: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var cache: [String: CachedFile] = [:]
+    /// 写过、还没刷到盘上的任务档案与检查点存档文件,及其所在目录(新建了目录的连同父目录),见 `flushToDisk`
+    private var dirtyFiles = Set<String>()
+    private var dirtyDirectories = Set<String>()
 
     private struct CachedFile {
         let modified: Date?
@@ -83,6 +86,7 @@ public final class MemoryStore: @unchecked Sendable {
             let archivedAt = now()
             let url = tasksDirectory.appendingPathComponent(MemoryMarkdown.month(archive.date ?? archivedAt) + ".md")
             try append(MemoryMarkdown.render(archive.redacted(), archivedAt: archivedAt), to: url)
+            markDirty(url)
             return .written(id: archive.taskID)
         }
     }
@@ -99,7 +103,9 @@ public final class MemoryStore: @unchecked Sendable {
             let clean = CheckpointArchive(text: SecretRedactor.redact(checkpoint.text), journalID: checkpoint.journalID,
                                           ledgerSeq: checkpoint.ledgerSeq, recordedAt: checkpoint.recordedAt)
             let text = MemoryMarkdown.render(clean, id: id)
-            try create(text, at: checkpointsDirectory.appendingPathComponent(id + ".md"))
+            let url = checkpointsDirectory.appendingPathComponent(id + ".md")
+            try create(text, at: url)
+            markDirty(url)
             return .written(id: id)
         }
     }
@@ -190,21 +196,36 @@ public final class MemoryStore: @unchecked Sendable {
         }
     }
 
-    /// 把任务档案与检查点存档两个目录刷到盘上:清理前对账写完、删会话记录之前调一次,免得断电后记录删了、补的档案却没落盘。
-    /// 目录里的文件逐个 fsync(干净的文件几乎不花时间),再对目录 F_FULLFSYNC 一次(让盘把缓存也写下去;不支持时退回 fsync)
+    /// 把上次刷盘以来写过的任务档案、检查点存档刷到盘上:清理前对账写完、删会话记录之前调一次,免得断电后记录删了、
+    /// 补的档案却没落盘。只碰写过的文件与它们所在的目录(新建了目录的连同父目录):逐个 fsync,最后一个改用 F_FULLFSYNC
+    /// (让盘把缓存也写下去,整盘一次就够;不支持时退回 fsync)。没写过什么就什么都不做
     public func flushToDisk() {
-        for folder in [tasksDirectory, checkpointsDirectory] {
-            for url in markdownFiles(in: folder) {
-                let file = open(url.path, O_RDONLY)
-                guard file >= 0 else { continue }
-                _ = fsync(file)
-                close(file)
+        let paths = locked { () -> [String] in
+            defer {
+                dirtyFiles.removeAll()
+                dirtyDirectories.removeAll()
             }
-            let fd = open(folder.path, O_RDONLY)
+            // 先文件、后目录;目录由深到浅
+            return dirtyFiles.sorted() + dirtyDirectories.sorted { $0.count > $1.count }
+        }
+        for (index, path) in paths.enumerated() {
+            let fd = open(path, O_RDONLY)
             guard fd >= 0 else { continue }
             defer { close(fd) }
-            if fcntl(fd, F_FULLFSYNC) != 0 { _ = fsync(fd) }
+            if index == paths.count - 1, fcntl(fd, F_FULLFSYNC) == 0 { continue }
+            _ = fsync(fd)
         }
+    }
+
+    /// 待刷的文件与目录(测试看)
+    var pendingFlush: (files: Set<String>, directories: Set<String>) {
+        locked { (dirtyFiles, dirtyDirectories) }
+    }
+
+    /// 写过这个文件:它与所在目录待刷(锁里调)
+    private func markDirty(_ url: URL) {
+        dirtyFiles.insert(url.path)
+        dirtyDirectories.insert(url.deletingLastPathComponent().path)
     }
 
     // MARK: - 内部
@@ -308,6 +329,8 @@ public final class MemoryStore: @unchecked Sendable {
     private func prepare(_ folder: URL) throws {
         let fm = FileManager.default
         for url in [directory, folder] {
+            // 新建的目录:父目录里多了一项,一并待刷
+            if !fm.fileExists(atPath: url.path) { dirtyDirectories.insert(url.deletingLastPathComponent().path) }
             try fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
