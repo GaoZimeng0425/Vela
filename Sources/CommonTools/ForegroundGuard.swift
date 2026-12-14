@@ -11,7 +11,8 @@ import ScreenContext
 /// 会落进对话窗口自己。所以这些动作执行前先把目标应用切到前台、等它真到前台(有上限)再动手;
 /// 切不过去就让这一步失败并说明原因,不打进对话窗口。
 ///
-/// 目标 = 元素属主(带 ref 的动作)或 Vela 以外最近在前台的应用(FrontmostTracker 记的)。
+/// 目标 = 元素属主(带 ref 的动作);否则这件任务记下的应用(`TaskTarget`:最近一次观察或 open_app),
+/// 它与 Vela 以外最近在前台的应用(FrontmostTracker 记的)对不上就拒绝;没记过才用最近在前台的应用。
 /// 前台本来就不是 Vela(语音路径、open_app 之后)时什么都不做,不重复激活。
 public struct ForegroundGuard: Sendable {
     /// 切前台等对方到前台的上限(激活等待统一用它)
@@ -54,7 +55,20 @@ public struct ForegroundGuard: Sendable {
     public func prepare(owner: pid_t? = nil) async -> ToolResult? {
         guard await selfIsFrontmost() else { return nil }
         let recent = target()
-        guard let pid = owner ?? recent?.pid else {
+        let pid: pid_t
+        if let owner {
+            pid = owner  // 元素属主:出自这件任务自己的观察
+        } else if let task = TaskTarget.current?.app {
+            // 这件任务看过 / 打开过的应用与最近在前台的对不上(用户中途换了应用):不猜,让它重新指定
+            guard let recent, recent.pid == task.pid else {
+                return ToolResult(effect: .rejected,
+                                  detail: "这件任务刚才操作的是「\(task.name ?? "未知应用")」,现在最近在前台的是「\(recent?.localizedName ?? "未知应用")」,"
+                                      + "不确定要操作哪个,这一步没有执行——可以用 open_app 打开要操作的应用,重新指定")
+            }
+            pid = task.pid
+        } else if let recent {
+            pid = recent.pid  // 还没观察过,或不看屏幕的任务(rewrite 等)
+        } else {
             return ToolResult(effect: .rejected,
                               detail: "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
         }

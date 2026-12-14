@@ -24,15 +24,19 @@ public struct OpenAppTool: AgentTool {
     private let launch: @Sendable (String) async -> Bool
     /// 状态块回执(状态块 v1):打开过的应用名进 <vela:ctx>
     private let context: ContextState?
+    /// 打开的应用是哪个进程(注入点;默认按 bundleID / 名字查运行中的应用)——记成这件任务的目标
+    private let runningApp: @Sendable (String, String?) async -> TaskTarget.App?
 
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
         launch: (@Sendable (String) async -> Bool)? = nil,
-        context: ContextState? = nil
+        context: ContextState? = nil,
+        runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
         self.launch = launch ?? Self.open
         self.context = context
+        self.runningApp = runningApp ?? Self.findRunningApp
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -49,10 +53,25 @@ public struct OpenAppTool: AgentTool {
         guard launched else { return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」") }
         // 票 D4:open 退出码 0 ≠ 就绪——应用还在启动时下一个观察是空屏/启动画面,模型只能瞎猜。
         // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
-        switch await readiness(name, bundleID) {
+        let readied = await readiness(name, bundleID)
+        // 打开即重新指定这件任务的目标(查不到进程就不记,下一次观察会补上)
+        if let target = TaskTarget.current, let app = await runningApp(name, bundleID) {
+            target.note(pid: app.pid, name: app.name)
+        }
+        switch readied {
         case .ready: return ToolResult(effect: .delivered, detail: "已打开 \(name)(已就绪)")
         case .stillLaunching: return ToolResult(effect: .delivered, detail: "已打开 \(name)(还在启动,界面可能要再等一下)")
         case nil: return ToolResult(effect: .delivered, detail: "已打开 \(name)")
+        }
+    }
+
+    /// 运行中的应用:bundleID 优先,否则按显示名(不分大小写)
+    @Sendable static func findRunningApp(name: String, bundleID: String?) async -> TaskTarget.App? {
+        await MainActor.run {
+            let byBundle = bundleID.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+            let lowered = name.lowercased()
+            let app = byBundle ?? NSWorkspace.shared.runningApplications.first { $0.localizedName?.lowercased() == lowered }
+            return app.map { TaskTarget.App(pid: $0.processIdentifier, name: $0.localizedName ?? name) }
         }
     }
 

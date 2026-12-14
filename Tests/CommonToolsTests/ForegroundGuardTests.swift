@@ -170,15 +170,67 @@ struct ForegroundGuardTests {
         #expect(!log.all.contains { $0.hasPrefix("scroll") })
     }
 
-    @Test("run_script / run_shortcut:先激活再跑")
-    func scriptsActivateFirst() async {
+    @Test("run_script:只有 AppleScript / JXA 先切前台,普通命令不切;run_shortcut 照旧切")
+    func scriptsActivateOnlyForAppleScript() async {
         let log = Log()
         let guardian = foreground(log: log)
-        _ = await RunScriptTool(runner: Scripts(log: log), foreground: guardian)
-            .execute(ToolCall(name: "run_script", args: ["command": "ls"]))
+        let script = RunScriptTool(runner: Scripts(log: log), foreground: guardian)
+        _ = await script.execute(ToolCall(name: "run_script", args: ["command": "git status"]))
+        _ = await script.execute(ToolCall(name: "run_script", args: ["command": "osascript -e 'beep'"]))
         _ = await RunShortcutTool(runner: Shortcuts(log: log), foreground: guardian)
             .execute(ToolCall(name: "run_shortcut", args: ["name": "整理"]))
-        #expect(log.all == ["activate:77", "script:ls", "activate:77", "shortcut:整理"])
+        #expect(log.all == ["script:git status", "activate:77", "script:osascript -e 'beep'", "activate:77", "shortcut:整理"])
+    }
+
+    @Test("AppleScript / JXA 的认法:独立命令词 osascript(含路径、管道与分号之后)或 .scpt/.applescript 文件")
+    func appleScriptDetection() {
+        let yes = ["osascript -e 'tell app \"Notes\" to activate'", "/usr/bin/osascript -l JavaScript x.js",
+                   "echo hi | osascript", "cd ~; osascript run.scpt", "osascript", "./fix.applescript", "open x && OSASCRIPT -e 1"]
+        let no = ["git status", "ls ~/osascript-notes", "grep osascripts log.txt", "cat my.scpt.bak", "echo myosascript"]
+        for command in yes { #expect(RunScriptTool.drivesUI(command), "应认作 AppleScript:\(command)") }
+        for command in no { #expect(!RunScriptTool.drivesUI(command), "不应认作 AppleScript:\(command)") }
+    }
+
+    // MARK: - 这件任务的目标(TaskTarget)
+
+    @Test("任务目标与最近在前台的一致:切到它")
+    func taskTargetMatches() async {
+        let log = Log()
+        let target = TaskTarget()
+        target.note(pid: 77, name: "备忘录")
+        let result = await TaskTarget.$current.withValue(target) {
+            await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        }
+        #expect(result.ok)
+        #expect(log.all == ["activate:77", "key:enter"])
+    }
+
+    @Test("任务目标与最近在前台的不一致:不猜、不切,提示用 open_app 重新指定;经注册表(Task 继承)也一样")
+    func taskTargetMismatchRefuses() async {
+        let log = Log()
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Safari")
+        let registry = ToolRegistry(tools: [PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log))])
+        let result = await TaskTarget.$current.withValue(target) {
+            await registry.execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        }
+        #expect(result.effect == .rejected)
+        #expect(result.detail == "这件任务刚才操作的是「Safari」,现在最近在前台的是「备忘录」,不确定要操作哪个,这一步没有执行——可以用 open_app 打开要操作的应用,重新指定")
+        #expect(log.all.isEmpty)
+    }
+
+    @Test("open_app 成功:这件任务的目标改成打开的应用")
+    func openAppRetargets() async {
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Safari")
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in true },
+                               runningApp: { _, _ in TaskTarget.App(pid: 55, name: "备忘录") })
+        let result = await TaskTarget.$current.withValue(target) {
+            await tool.execute(ToolCall(name: "open_app", args: ["name": "备忘录"]))
+        }
+        #expect(result.ok)
+        #expect(target.app == TaskTarget.App(pid: 55, name: "备忘录"))
     }
 
     @Test("参数或权限不过:不切前台")

@@ -143,7 +143,9 @@ public final class WorkerAgentRunner {
             model: model, tools: executorChain(task, memory: memory, recorder: recorder, progress: progress),
             sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, context: context, inbox: inbox,
             compactor: compactor, modelName: modelName, runFirstSeq: firstSeq)
-        let outcome = await drive(loop, ledger, taskID: task.taskID, recorder: recorder, counter: counter, progress: progress)
+        let outcome = await withTaskTarget {
+            await drive(loop, ledger, taskID: task.taskID, recorder: recorder, counter: counter, progress: progress)
+        }
         let unread = inbox.discardAll()
         let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
                                       noticesRead: counter.read, noticesUnread: unread.count)
@@ -153,6 +155,13 @@ public final class WorkerAgentRunner {
     }
 
     // MARK: - 私有
+
+    /// 看屏幕的 profile:这次运行记自己的目标(每次观察、open_app 成功时更新,前台守卫据此切前台);
+    /// 不看屏幕的(rewrite 等)不记,守卫退回 Vela 以外最近在前台的应用
+    private func withTaskTarget<R>(_ body: () async -> R) async -> R {
+        guard profile.observesScreen else { return await body() }
+        return await TaskTarget.$current.withValue(TaskTarget()) { await body() }
+    }
 
     /// 执行器链:预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 门控(放行挂任务卡)→ 工具
     private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, recorder: AgentRecorder,

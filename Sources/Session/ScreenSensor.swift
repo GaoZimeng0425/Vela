@@ -18,6 +18,8 @@ public struct ScreenSensor: Sensing {
 
     public func observe() async -> Observation {
         let snap = await snapshot()
+        // 这件任务看的是谁就记谁(前台守卫据此切前台;运行外 current 为 nil,不记)
+        if let pid = snap.pid { TaskTarget.current?.note(pid: pid, name: snap.appName) }
         Self.dbg("观察 应用=\(snap.appName) 元素=\(snap.elements.count)")  // 工单 22:日志可核观察目标
         let image = await screenshot?()
         return Observation(text: Self.render(snap), imageJPEG: image, capturedAt: Date().timeIntervalSince1970)

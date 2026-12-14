@@ -148,7 +148,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         let bundleID = app.bundleID ?? ""
         guard let window = Self.copyElement(appElement, kAXFocusedWindowAttribute) else {
             replaceTable([:])
-            return AXSnapshot(appName: appName, bundleID: bundleID, elements: pinnedElements(excluding: []))
+            return AXSnapshot(appName: appName, bundleID: bundleID, elements: pinnedElements(excluding: []), pid: pid)
         }
 
         var result = buildAndSwap(window, pid: pid)
@@ -174,7 +174,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             windowTitle: Self.copyString(window, kAXTitleAttribute),
             elements: result.elements + pinnedElements(excluding: Set(result.elements.map(\.ref))),
             texts: result.texts,
-            selectedText: Self.selectedText(appElement), truncated: result.truncated)
+            selectedText: Self.selectedText(appElement), truncated: result.truncated, pid: pid)
     }
 
     /// 票 B2:物化等待触发条件(纯谓词,组合单测):刚 prime 且 Chromium 认了开关 + 树全空。

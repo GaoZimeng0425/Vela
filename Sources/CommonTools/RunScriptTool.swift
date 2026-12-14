@@ -62,7 +62,8 @@ public struct RunScriptTool: AgentTool {
     static let outputTailLimit = 2_000
 
     private let runner: any ScriptRunning
-    /// 命令可能对前台应用动手(osascript 按键之类):前台是 Vela(对话窗口)时先切到目标应用
+    /// AppleScript / JXA 会对前台应用动手(按键、取选区):前台是 Vela(对话窗口)时先切到目标应用;
+    /// 普通 shell 命令不碰界面,不切
     private let foreground: ForegroundGuard
 
     public init(runner: any ScriptRunning = ShellScriptRunner(), foreground: ForegroundGuard = .inactive) {
@@ -76,7 +77,7 @@ public struct RunScriptTool: AgentTool {
         }
         let requested = call.number("timeout_seconds") ?? Self.defaultTimeoutSeconds
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
-        if let refusal = await foreground.prepare() { return refusal }
+        if Self.drivesUI(command), let refusal = await foreground.prepare() { return refusal }
         do {
             let result = try await runner.run(command: command, timeout: .seconds(seconds))
             // 退出码 + 输出即证据 → confirmed
@@ -92,6 +93,16 @@ public struct RunScriptTool: AgentTool {
         } catch {
             return ToolResult(effect: .rejected, detail: "执行失败:\(error.localizedDescription)")
         }
+    }
+
+    /// 是不是 AppleScript / JXA:命令里以独立命令词出现 osascript(含 /usr/bin/osascript、管道或分号之后),
+    /// 或直接跑 .scpt / .scptd / .applescript 脚本文件。只认这些,普通命令不切前台
+    static func drivesUI(_ command: String) -> Bool {
+        let patterns = [
+            #"(^|[\s;&|(`$/"'])osascript([\s;&|)"'`]|$)"#,
+            #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
+        ]
+        return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// 只回读尾部(报错和结论通常在最后),注明前面省略了多少。

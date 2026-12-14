@@ -99,10 +99,12 @@ public struct AXSnapshot: Sendable, Equatable {
     public let selectedText: String
     /// 遍历因预算提前结束
     public let truncated: Bool
+    /// 被观察应用的进程(干活 Agent 据此记下这件任务的目标);nil = 不知道(无前台、前台是自己、旧调用方)
+    public let pid: pid_t?
 
     public init(
         appName: String, bundleID: String = "", windowTitle: String = "", elements: [Element] = [],
-        texts: [String] = [], selectedText: String = "", truncated: Bool = false
+        texts: [String] = [], selectedText: String = "", truncated: Bool = false, pid: pid_t? = nil
     ) {
         self.appName = appName
         self.bundleID = bundleID
@@ -111,6 +113,7 @@ public struct AXSnapshot: Sendable, Equatable {
         self.texts = texts
         self.selectedText = selectedText
         self.truncated = truncated
+        self.pid = pid
     }
 }
 
