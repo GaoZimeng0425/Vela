@@ -12,10 +12,15 @@ import Foundation
 /// - 指纹:每次写完把文件内容的哈希记进 UserDefaults(和清单不在一处)。启动时对不上、或根本没有指纹的,整份不加载、
 ///   原文件改名留着并提示——在 Vela 之外改过(手改、别的程序改、从别处拷来)的清单不静默采用。
 ///
+/// 有问题分两种收法:**读得了但不采用的**(指纹对不上、格式读不出)原文件改名留着,只提示这一次——不留在原处,
+/// 等下一次写盘悄悄盖掉;**不敢读的**(属主不是自己、权限过宽、不是普通文件、太大)不碰,每次启动都提示,到用户处理为止。
+///
 /// 只在启动时读一次:运行中文件被改不生效;下一次 app 自己写清单,按内存里的整份覆盖回去,被改的部分就没了。
 /// 已知局限:同一个用户身份下的进程知道这个做法的话,清单和指纹都能伪造。这道关挡的是手改与不懂行的注入,
 /// 真正的边界要等沙箱(ADR-0025 第 6 节)。
-struct AlwaysAllowStore {
+///
+/// 可以拿到后台线程写盘:`UserDefaults` 自身线程安全,只是 SDK 没标;这里对它的读写各是一句独立调用,没有跨调用的中间状态
+struct AlwaysAllowStore: @unchecked Sendable {
     /// 清单文件的大小上限:几百条规则也远不到这么大,超了多半是放错了文件
     static let maxBytes = 64 * 1024
     /// 指纹在 UserDefaults 里的键(内容哈希)
@@ -65,20 +70,42 @@ struct AlwaysAllowStore {
         case .success(let bytes): data = bytes
         }
 
+        // 读得了但不采用:与指纹对不上同样收——原文件改名留着(用户想看还看得到,不删),只提示这一次
         guard let file = try? JSONDecoder().decode(File.self, from: data) else {
-            return Loaded(problem: refused(nil, because: "\(name) 不是 Vela 写的清单格式,读不出"))
+            return Loaded(problem: refused(setAside(), because: "\(name) 不是 Vela 写的清单格式,读不出"))
         }
-        let digest = Self.fingerprint(of: data)
-        guard defaults.string(forKey: Self.fingerprintKey) == digest else {
-            // 对不上、或没记过指纹:不是 Vela 最后写下的那一份。原文件改名留着(用户想看还看得到),不删
-            let stamp = Int(Date().timeIntervalSince1970)
-            let aside = url.deletingLastPathComponent().appendingPathComponent("always-allow.rejected-\(stamp).json")
-            let moved = (try? FileManager.default.moveItem(at: url, to: aside)) != nil
+        guard defaults.string(forKey: Self.fingerprintKey) == Self.fingerprint(of: data) else {
+            // 对不上、或没记过指纹:不是 Vela 最后写下的那一份
+            let keptAs = setAside()
             defaults.removeObject(forKey: Self.fingerprintKey)
-            return Loaded(problem: refused(moved ? aside.lastPathComponent : nil,
+            return Loaded(problem: refused(keptAs,
                                            because: "和 Vela 最后一次写下的不一致(在 Vela 之外改过,或不是这台机器上 Vela 写的)"))
         }
         return Loaded(rules: Set(file.rules).sorted())
+    }
+
+    /// 留底最多留这么多份:再多的删掉最旧的
+    static let keptRejectedCopies = 5
+    private static let rejectedPrefix = "always-allow.rejected-"
+
+    /// 把不采用的那份挪开:改名成 `always-allow.rejected-<毫秒时间>-<随机后缀>.json`(时间在前,按文件名排就是按先后;
+    /// 同一毫秒里挪两份靠随机后缀不撞名)。返回新文件名;挪不动返回 nil(文件留在原处,下次启动还会报)
+    private func setAside() -> String? {
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        let aside = url.deletingLastPathComponent().appendingPathComponent(
+            "\(Self.rejectedPrefix)\(stamp)-\(UUID().uuidString.prefix(8).lowercased()).json")
+        guard (try? FileManager.default.moveItem(at: url, to: aside)) != nil else { return nil }
+        Self.pruneRejectedCopies(in: aside.deletingLastPathComponent())
+        return aside.lastPathComponent
+    }
+
+    /// 留底按文件名排(时间在前),只留最近几份
+    private static func pruneRejectedCopies(in directory: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let copies = names.filter { $0.hasPrefix(rejectedPrefix) && $0.hasSuffix(".json") }.sorted(by: >)
+        for stale in copies.dropFirst(keptRejectedCopies) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(stale))
+        }
     }
 
     /// 整份写入(原子替换)并记下指纹
@@ -174,16 +201,21 @@ final class PermissionOptions: ObservableObject {
 
     private func persist() {
         guard let store else { return }
-        let snapshot = state.alwaysRules
+        let snapshot = Array(state.alwaysRules)
         let previous = writes
-        writes = Task { [weak self] in
+        // 落盘带 fsync,挪出主线程;仍排成一条队,后一次写排在后一次之后,最后落盘的是最后的状态
+        writes = Task.detached(priority: .utility) { [weak self] in
             await previous?.value
             do {
-                try store.save(Array(snapshot))
+                try store.save(snapshot)
             } catch {
-                self?.onProblem?("「始终允许」清单没能存盘,这次运行内照常生效、重启后会丢:\(error.localizedDescription)")
+                await self?.reportSaveFailure(error)
             }
         }
+    }
+
+    private func reportSaveFailure(_ error: any Error) {
+        onProblem?("「始终允许」清单没能存盘,这次运行内照常生效、重启后会丢:\(error.localizedDescription)")
     }
 
     /// 等已排的落盘做完(测试与退出前用)

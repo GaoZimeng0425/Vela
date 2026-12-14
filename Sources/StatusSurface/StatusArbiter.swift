@@ -112,7 +112,7 @@ public final class StatusArbiter {
 
     fileprivate func showHeard(_ text: String?) { panel.showHeard(text) }
 
-    fileprivate var gateAlways: (@MainActor () -> Void)? {
+    fileprivate var gateAlways: GateAlwaysOption? {
         get { panel.onGateAlways }
         set { panel.onGateAlways = newValue }
     }
@@ -138,7 +138,7 @@ private final class SourcePresenter: StatusPresenting {
 
     func showHeard(_ text: String?) { arbiter?.showHeard(text) }
 
-    var onGateAlways: (@MainActor () -> Void)? {
+    var onGateAlways: GateAlwaysOption? {
         get { arbiter?.gateAlways }
         set { arbiter?.gateAlways = newValue }
     }

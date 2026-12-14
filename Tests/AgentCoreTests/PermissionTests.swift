@@ -57,6 +57,15 @@ struct PermissionStateTests {
         state.setMode(.standard)
         #expect(recorder.all == [.mode(.autoApprove)])
     }
+
+    @Test("一次拿齐档位与清单:拿到的永远是同一时刻的那一对")
+    func snapshot() {
+        let state = PermissionState(alwaysRules: ["cmd-q"])
+        #expect(state.snapshot() == .init(mode: .standard, rules: ["cmd-q"]))
+        state.setMode(.autoApprove)
+        state.allowAlways("run-script:git status")
+        #expect(state.snapshot() == .init(mode: .autoApprove, rules: ["cmd-q", "run-script:git status"]))
+    }
 }
 
 /// 门控中间件接上权限档与清单(ADR-0025):自动放行、对上清单的不问;规则表直接拒的照旧拒。
@@ -93,9 +102,10 @@ struct GatedPermissionsTests {
         var all: [GateDecision] { lock.withLock { items } }
     }
 
-    private func executor(_ inner: Inner, _ approver: Approver, _ permissions: PermissionState?, log: DecisionLog) -> GatedExecutor {
+    private func executor(_ inner: Inner, _ approver: Approving, _ permissions: PermissionState?, log: DecisionLog,
+                          memory: ApprovalMemory = ApprovalMemory()) -> GatedExecutor {
         GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
-                      permissions: permissions, onDecision: { log.add($0) })
+                      memory: memory, permissions: permissions, onDecision: { log.add($0) })
     }
 
     private func script(_ command: String, id: String = UUID().uuidString) -> ToolCall {
@@ -167,6 +177,40 @@ struct GatedPermissionsTests {
         _ = try await executor(inner, approver, state, log: log).execute(script("git status", id: "a"))
         #expect(state.alwaysRules.isEmpty)
         #expect(log.all.map(\.always) == [false])
+    }
+
+    /// 等到运行被停,才回答「始终允许」(用户刚点、同一刻按了停止)
+    final class AnswersAfterStop: Approving, @unchecked Sendable {
+        private let lock = NSLock()
+        private var entered = false
+        var isWaiting: Bool { lock.withLock { entered } }
+        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+            lock.withLock { entered = true }
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            return .always
+        }
+    }
+
+    @Test("等放行时运行被停:记「已取消」,用户点的那下不作数——不写清单、不记运行内记忆,会话记录不说「已始终允许」")
+    func stoppedWhileWaitingDoesNotRemember() async throws {
+        let inner = Inner()
+        let approver = AnswersAfterStop()
+        let log = DecisionLog()
+        let state = PermissionState()
+        let memory = ApprovalMemory()  // 两次执行共用:记没记进运行内记忆看得出来
+        let gated = executor(inner, approver, state, log: log, memory: memory)
+        let run = Task { try await gated.execute(script("git status", id: "a")) }
+        while !approver.isWaiting { await Task.yield() }
+        run.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await run.value }
+        #expect(inner.count == 0)
+        #expect(state.alwaysRules.isEmpty)
+        #expect(log.all.map(\.outcome) == [.cancelled])
+        #expect(log.all.first?.always == nil)
+        // 同一条命令再来(换一个会拒绝的审批人):清单里没有、运行内记忆里也没有,重新问了,问到就被拒
+        let again = executor(inner, Approver(.denied), state, log: log, memory: memory)
+        await #expect(throws: GateDenied.self) { _ = try await again.execute(script("git status", id: "b")) }
+        #expect(log.all.last?.outcome == .denied)
     }
 
     @Test("组合写法的命令、shell 与解释器:卡上不给「始终允许」;硬答「始终」也只当放行,不进清单")

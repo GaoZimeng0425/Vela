@@ -117,7 +117,8 @@ private struct StageBadge: View {
     }
 }
 
-/// 等放行:原因 + 拒绝 / 放行 / 始终允许(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)
+/// 等放行:原因 + 拒绝 / 始终允许 / 放行(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
+/// 三个按钮的次序与状态浮窗上那张卡一致:拒绝在最左,放行在最右
 private struct ApprovalBar: View {
     let taskID: String
     @ObservedObject var approvals: TaskCardApprover
@@ -132,14 +133,14 @@ private struct ApprovalBar: View {
                         Text("「始终允许」会记住:\(scope)").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(2)
                     }
                     Spacer(minLength: 6)
-                    Button("拒绝") { approvals.decide(taskID: taskID, approved: false) }.controlSize(.small)
                     // 不挂回车快捷键:输入框回车、输入法上屏可能误放行;两件在等时回车给谁也说不清
-                    Button("放行") { approvals.decide(taskID: taskID, approved: true) }.controlSize(.small)
+                    Button("拒绝") { approvals.decide(taskID: taskID, approved: false) }.controlSize(.small)
                     if pending.alwaysScope != nil {
                         Button("始终允许") { approvals.alwaysAllow(taskID: taskID) }
                             .controlSize(.small)
                             .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
                     }
+                    Button("放行") { approvals.decide(taskID: taskID, approved: true) }.controlSize(.small)
                 }
             }
             .padding(.leading, 20)

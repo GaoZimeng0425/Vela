@@ -310,13 +310,15 @@ public actor GatedExecutor: ToolExecuting {
             await report(call, ruleID: nil, reason: reason, outcome: .rejected)
             return .failure(reason)
         case .confirm(let ruleID, let reason):
-            // 自动放行档、对上「始终允许」清单的:不问就过(各记一笔,会话记录里分得清是怎么过的)
+            // 自动放行档、对上「始终允许」清单的:不问就过(各记一笔,会话记录里分得清是怎么过的)。
+            // 档位与清单一次拿齐:分两次拿,中间被改了就对不上是按哪一份放的行
             if let permissions {
-                if permissions.mode == .autoApprove {
+                let settings = permissions.snapshot()
+                if settings.mode == .autoApprove {
                     await report(call, ruleID: ruleID, reason: reason, outcome: .autoApproved)
                     break
                 }
-                if let matched = gate.alwaysMatch(ruleID: ruleID, allowed: permissions.alwaysRules) {
+                if let matched = gate.alwaysMatch(ruleID: ruleID, allowed: settings.rules) {
                     await report(call, ruleID: matched, reason: reason, outcome: .alwaysAllowed)
                     break
                 }
@@ -329,14 +331,25 @@ public actor GatedExecutor: ToolExecuting {
             // 这条规则不能始终允许、或这次运行不套清单的:卡上不出「始终允许」
             let rule = permissions == nil ? nil : gate.alwaysRule(for: ruleID)
             let answer = await approver.approve(reason: reason, alwaysRule: rule)
-            let always = answer == .always && rule != nil
-            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
-                                          outcome: answer == .denied ? (Task.isCancelled ? .cancelled : .denied) : .approved,
-                                          waitMs: asked.duration(to: .now).milliseconds, always: always))
-            try Task.checkCancellation()
-            guard answer != .denied else { throw GateDenied(reason: reason) }
+            let waitMs = asked.duration(to: .now).milliseconds
+            // 等放行的时候运行被停了:记一笔就收尾。用户点的那下不作数——不记进运行内记忆,也不写清单,
+            // 免得会话记录说「已始终允许」、清单里却没有
+            if Task.isCancelled {
+                await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
+                                              outcome: .cancelled, waitMs: waitMs))
+                throw CancellationError()
+            }
+            guard answer != .denied else {
+                await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
+                                              outcome: .denied, waitMs: waitMs))
+                throw GateDenied(reason: reason)
+            }
+            // 记下了再说「始终」:清单写进去之后才上报
             memory.grant(ruleID)
+            let always = answer == .always && rule != nil
             if always, let rule { permissions?.allowAlways(rule.key) }
+            await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
+                                          outcome: .approved, waitMs: waitMs, always: always))
         }
         return try await inner.execute(call)
     }

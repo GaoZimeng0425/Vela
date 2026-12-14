@@ -165,7 +165,7 @@ sequenceDiagram
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
 | 工具 | `CommonTools.ToolRegistry` | 9 个动作工具 + `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错 |
 | 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script`；放行挂任务卡,恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
-| 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
+| 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法与会去拿代码来跑的子命令不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
 | 改写选区 | `UtteranceCapture` + 干活 Agent `rewrite` | 选区随那句话作为资料(随机界符围栏)进主 Agent,由它派给 `rewrite`;原来的改写快路径随拆分退役 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
 | 会话记录 | `Session.SessionJournal` | `~/.vela/sessions/` 一场一个 JSONL；保留 30 天，原始录音 7 天（ADR-0020） |

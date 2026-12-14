@@ -118,10 +118,9 @@ public final class TaskCardApprover: ObservableObject {
         case 1:
             let only = pending[0]
             status.onGateDecision = { [weak self] approved in self?.decide(taskID: only.taskID, approved: approved) }
-            if only.alwaysScope == nil {
-                status.onGateAlways = nil
-            } else {
-                status.onGateAlways = { [weak self] in self?.alwaysAllow(taskID: only.taskID) }
+            // 范围说明跟着按钮一起交给浮窗:浮窗上显示的是整条命令,记住的可能只是命令头
+            status.onGateAlways = only.alwaysScope.map { scope in
+                GateAlwaysOption(scope: scope) { [weak self] in self?.alwaysAllow(taskID: only.taskID) }
             }
             status.show(.executing(label: only.reason, awaitingApproval: true))
             panelShowsApprovals = true

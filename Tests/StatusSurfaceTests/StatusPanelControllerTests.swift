@@ -233,23 +233,25 @@ struct StatusPanelControllerTests {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
         var alwaysCount = 0
-        controller.onGateAlways = { alwaysCount += 1 }
-        controller.show(.executing(label: "执行命令?\ngit status", awaitingApproval: true))
-        #expect(controller.model.alwaysAction != nil)
-        controller.model.alwaysAction?()
+        controller.onGateAlways = GateAlwaysOption(scope: "命令头「git status」") { alwaysCount += 1 }
+        controller.show(.executing(label: "执行命令?\ngit status -s", awaitingApproval: true))
+        // 范围说明跟着按钮到了浮窗上:显示的是整条命令,记住的只是命令头
+        #expect(controller.model.alwaysOption?.scope == "命令头「git status」")
+        controller.model.alwaysOption?.choose()
         #expect(alwaysCount == 1)
+        // 点过先收起按钮(范围说明不再显示);这一项本身等放行中心回话时才清,与放行/取消按钮一个节奏
         #expect(!controller.model.showGateButtons)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
-        // 没有回调时按钮不出
+        // 没有这一项时按钮与范围说明都不出
         controller.onGateAlways = nil
         controller.show(.executing(label: "执行命令?\ngit status; rm -rf ~", awaitingApproval: true))
-        #expect(controller.model.alwaysAction == nil)
+        #expect(controller.model.alwaysOption == nil)
     }
 
     @Test func idleWithdrawsGateButtons() {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
-        controller.onGateAlways = {}
+        controller.onGateAlways = GateAlwaysOption(scope: "快捷指令「倒计时」") {}
 
         controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
         controller.show(.idle)
@@ -257,7 +259,7 @@ struct StatusPanelControllerTests {
         #expect(!controller.model.showGateButtons)
         #expect(controller.model.approveAction == nil)
         #expect(controller.model.denyAction == nil)
-        #expect(controller.model.alwaysAction == nil)
+        #expect(controller.model.alwaysOption == nil)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 

@@ -13,6 +13,8 @@
 
 执行中按默认处理、没有再问的几条(都在下文写明,用户看过要点):「放行」保持原来的含义(这次运行内同一条规则不再问);组合写法的命令、shell 与解释器不给「始终允许」;只读规划里跑脚本整个不可用;自动放行保留规则表的直接拒与密码框不输入;档位每次裁决现读,已经弹出的卡不自动放行。
 
+独立评审之后按默认处理、补上的两条(2026-12-14,详见第 3 节与第 2 节):会去拿别的代码来跑的子命令(装包、下载下来就跑、进容器执行、改全局配置)不给「始终允许」;等放行的时候运行被停,用户刚点的那下不作数。
+
 ## 2. 「始终允许」记什么、怎么用
 
 **按规则记,一条规则一个键**。键就是规则 id 的写法,清单是键的集合:
@@ -27,34 +29,46 @@
 
 - **跑快捷指令的规则 id 拆开**(修正):原先所有快捷指令共用写死的 `run-shortcut`,给一条点「始终允许」等于全部放开。现在按名字记;缺名字、名字带换行或不可见字符、过长的直接拒(与退出应用同一条理由:不让用户对着看不全的名字点放行)。
 - **「放行」不变**:这次运行内同一条规则不再问(`ApprovalMemory`,隔离单位是一次运行)。「始终允许」多做的事只有一件:把这一条写进全机一份的清单。
-- **卡上写明范围**:审批卡(任务卡上的那一条,与恰好一件在等时状态浮窗的那一张)多一个按钮「始终允许」,按钮旁边写着它管什么(「命令头「git status」」「快捷指令「倒计时」」),点之前看得到。说不清范围的规则不出这个按钮。浮窗上这个按钮不挂快捷键(回车是「放行」)。
+- **卡上写明范围**:审批卡(任务卡上的那一条,与恰好一件在等时状态浮窗的那一张)多一个按钮「始终允许」,按钮旁边写着它管什么(「命令头「git status」」「快捷指令「倒计时」」),点之前看得到。说不清范围的规则不出这个按钮。浮窗上这个按钮不挂快捷键(回车是「放行」)。浮窗上显示的是整条命令、记住的可能只是命令头,所以范围说明单独一行写在按钮上方。按钮的次序两张卡一致:拒绝在最左(浮窗上叫「取消」),放行在最右,「始终允许」夹在中间。
 - **门控的顺序**(每次裁决):规则表直接拒 → 自动放行档直接过 → 对上清单直接过 → 这次运行内放行过直接过 → 问用户。三样「没问就过」在会话记录的 gate 行里各记各的(`autoApproved`、`alwaysAllowed`、`remembered`);用户点的是「始终允许」的那一笔,`approved` 行上带 `always: true`。旧记录没有这些字段,照样读。
+- **等放行的时候运行被停**:记一笔「已取消」就收尾,用户刚点的那下不作数——不记进运行内记忆、不写清单。会话记录里不会出现「已始终允许」而清单里没有这一条。
 - **撤销立刻生效**:设置页「始终允许」里撤销一条或全部撤销,下一次对得上的调用照旧弹审批卡。
 
 ## 3. 命令头(跑脚本的「始终允许」按什么记)
 
-一条命令先切成词。**不是「一条简单命令」的没有命令头**——不套用清单,也不给「始终允许」:拆开、转写之后就是另一条命令,面板上看到的管不住它。不算简单命令的有:管道与串联(`|` `&` `;` 换行)、重定向、各种展开(`$`、反引号、反斜杠、`*` `?` `[ ]` `{ }` `~`、命令替换)、括号、注释、排在最前面的变量赋值;引号里只许字面内容(双引号里不许 `$` 与反斜杠)。词里不经引号也照字面算的只有文字、数字与 `-._/,:@+=`,别的(`%` `!` `^` `#`……)一律当作 shell 会再解释——宁可少给,不可错给。
+一条命令先切成词。**不是「一条简单命令」的没有命令头**——不套用清单,也不给「始终允许」:拆开、转写之后就是另一条命令,面板上看到的管不住它。不算简单命令的有:管道与串联(`|` `&` `;` 换行)、重定向、各种展开(`$`、反引号、反斜杠、`*` `?` `[ ]` `{ }` `~`、命令替换)、括号、注释、排在最前面的变量赋值;引号里只许字面内容:单引号里全是字面;双引号里 shell 还会再解释 `$`、反引号、反斜杠、`!`,带这些的不算(登录 shell 实测 ``echo "A[`whoami`]"`` 会执行——评审抓到的漏洞:只拦 `$` 的时候,`git status "`…`"` 会被当成命令头 `git status`)。词里不经引号也照字面算的只有文字、数字与 `-._/,:@+=`,别的(`%` `!` `^` `#`……)一律当作 shell 会再解释——宁可少给,不可错给。
 
 命令头怎么取:
 
-- **多词命令**(git、gh、brew、npm、pnpm、yarn、cargo、go、rustup、pip、pip3、uv、gem、composer、dotnet、docker、podman、kubectl、helm、swift、hub、svn、hg):程序名 + 紧跟其后的子命令;子命令之后的参数与选项不进命令头。`git status -s` 记成 `git status`。选项排在子命令前面的(`git -C dir status`)没有命令头。跑脚本、子包的子命令再带上那一个词:`npm run build`、`pnpm dlx cowsay`、`swift package build`。
+- **多词命令**(git、gh、brew、npm、pnpm、yarn、cargo、go、pip、pip3、gem、composer、dotnet、docker、podman、kubectl、helm、swift、hub、svn、hg):程序名 + 紧跟其后的子命令;子命令之后的参数与选项不进命令头。`git status -s` 记成 `git status`。选项排在子命令前面的(`git -C dir status`)没有命令头。`uv`、`rustup` 不算多词命令:它们的 `run` 后面跟的是任意命令(`uv run python x.py`),按整条命令记。
+- **跑东西的子命令带上被跑的那一个词**:`npm run build`、`docker run ubuntu` 各记成自己——别的脚本、别的镜像不算,带路径的不算。
+- **再分一层的带上第三层**:`swift package build`、`docker compose up`、`dotnet tool list`,各子命令各记各的。
 - **其余程序**:整条命令(词与词之间压成一个空格)就是命令头。「允许一次 rm」不能变成「任何 rm 都不问」:`rm -rf build` 只管它自己。
 - **程序名带路径**(`./x.sh`、`/bin/bash`)没有命令头。
 - **本身就去执行别的代码或程序的不给**:shell(bash、zsh……)、解释器(python 按前缀认、node、perl、ruby、php、lua、osascript……)、再起别的程序的包装(env、xargs、eval、exec、nohup、time、nice、sudo、doas、open、launchctl……)、脚本宿主(shortcuts、automator)、下载下来就跑的包运行器(npx、uvx、pipx、bunx)。
-- **带已知能把只读子命令变成执行命令、写文件的选项的没有命令头**:`--upload-pack`、`--output`、`--open-files-in-pager`、`--ext-diff`、`--textconv`、`--exec`、`--execdir`、`-delete`、`-ok`、`-fprint` 系(多词命令的命令头不含选项,所以单独拦)。
+- **子命令本身就是去执行别的代码的也不给**(评审后补):命令头一旦免问,它后面的参数就没人看了。
+  - 解释器与再起别的程序的:`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`;
+  - 下载下来就跑的(与 npx 同一件事):`npm x`、`npm exec`、`pnpm dlx`、`npm explore`;
+  - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`——装什么由参数定,装的东西当场跑安装脚本;改了配置(`npm config set script-shell`),之后别的命令也照着跑;
+  - 再分一层里面再起命令、装东西的:`docker compose exec`、`docker compose run`、`dotnet tool install`、`helm plugin install`、`gh extension install`;
+  - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`、`git daemon`、`git shell`,`swift repl`,`go env`。
+
+  这张表是整套启发式里最要维护的一处:划窄了会漏掉能起命令的子命令,划宽了只是让一些常用命令点不了「始终允许」(照旧弹审批卡),所以拿不准的往里划。`git add`、`git init`、`git push`、`kubectl create`、`helm install` 不在里面。
+- **带已知能把只读子命令变成执行命令、写文件的选项的没有命令头**:`--upload-pack`、`--receive-pack`、`--output`、`--open-files-in-pager`、`--ext-diff`、`--textconv`、`--exec`、`--execdir`、`-exec`、`-execdir`、`--extcmd`、`--call`、`-x`、`-toolexec`、`-delete`、`-ok`、`-okdir`、`-fprint` 系(多词命令的命令头不含选项,所以单独拦)。
 
 匹配的时候从**这次要执行的命令**重新取命令头再比,不存命令正文、不做前缀字符串匹配:`git status; rm -rf ~`、`git status > ~/.zshrc` 都不是简单命令,清单里有 `git status` 也不放。
 
-这是一套启发式:多词命令表与危险选项表要维护;表里没有的多词命令按整条命令记(偏严)。它挡的是拼接与转写,不是完整的 shell 语义分析——真正的边界要等沙箱(第 6 节)。
+这是一套启发式:多词命令表、不给的子命令表与危险选项表要维护;表里没有的多词命令按整条命令记(偏严)。它挡的是拼接与转写,不是完整的 shell 语义分析——真正的边界要等沙箱(第 6 节)。
 
 ## 4. 清单的落盘与校验
 
 - **文件**:`~/.vela/always-allow.json`(`{"version": 1, "rules": […]}`),app 自己写,原子替换,权限 600。只在启动时读一次;运行中文件被改不生效,下一次 app 自己写清单时按内存里的整份覆盖回去。
 - **读的时候两道关**:
   1. 文件那一道,口径同 `triggers.json`:打开后对同一个 fd 查——普通文件、属主是自己、权限只有自己能读写(mode & 077 == 0)、不超过大小上限——再从这个 fd 读。
-  2. **指纹**:每次写完把文件内容的 SHA-256 记进 UserDefaults(键 `vela.alwaysAllow.fingerprint`,和清单不在一处)。启动时对不上、或根本没有指纹的,整份不加载、原文件改名成 `always-allow.rejected-<时间戳>.json` 留着、提示用户;要恢复哪条,在审批卡上重新点。
-- **有问题就是空清单 + 提示**(读不出、权限过宽、属主不对、格式不对),不拿半份,也不删用户的文件。
+  2. **指纹**:每次写完把文件内容的 SHA-256 记进 UserDefaults(键 `vela.alwaysAllow.fingerprint`,和清单不在一处)。启动时对不上、或根本没有指纹的,整份不加载、原文件改名成 `always-allow.rejected-<毫秒时间>-<随机后缀>.json` 留着、提示用户(提示里带新文件名);留底最多留 5 份,多的删最旧的。
+- **有问题就是空清单 + 提示**,不拿半份。分两种收法:**读得了但不采用的**(指纹对不上、格式读不出)原文件改名留着,只提示这一次——不留在原处等下一次写盘悄悄盖掉;**不敢读的**(读不出、权限过宽、属主不对、不是普通文件、太大)不碰文件,每次启动都提示,到用户处理为止。
 - **存不了盘**:这次运行内照常生效,提示用户重启后会丢。
+- **落盘不在主线程**:写文件带 fsync,挪到后台排成一条队;后一次写排在后一次之后,最后落盘的是最后的状态。
 - **入口只有一个**:规则只能从审批卡上点「始终允许」进来(对着那一次动作点,看得到范围);设置页只读、只能撤销。
 
 **已知局限**:没有沙箱,一条 `run_script` 就改得了这个文件;同一个用户身份下的进程知道这个做法的话,清单和指纹都能伪造(`defaults write`)。这道关挡的是手改与不懂行的注入,不是安全边界。
@@ -99,5 +113,5 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 ## Consequences
 
 - 正面:重复性的审批不再打断;放宽是用户当场选的、看得见范围、随时能撤;后台任务与清单文件各有一道校验。
-- 负面:多一份要维护的表(多词命令、危险选项);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
-- 实现落点:`AgentCore`——`Gate.swift`(`Approval` 三态、`GateDecision` 新结局、`GatedExecutor` 的档位与清单、`RuleTableGateKeeper` 的规则 id 与 `alwaysRule` / `alwaysMatch`)、`ScriptHead.swift`(命令头)、`PermissionState.swift`(档位与清单)、`AlwaysRule.swift`;`Session`——`TaskCardApprover`(三态、卡上的范围说明)、`WorkerAgentRunner`(`TaskOrigin`、`PlanningLimitedTools`、执行器链接线)、`AgentProfile.planningTools`;`StatusSurface`——`onGateAlways` 与放行卡第三个按钮;`Vela`——`PermissionOptions.swift`(`AlwaysAllowStore` 落盘与指纹、对话窗口与设置页共用的模型)、`Chat/PermissionOptionsMenu.swift`、`Settings/AlwaysAllowSettingsPage.swift`、`WorkerAgentPool` 认来源、`PermissionAwareContext`、`AppEnvironment` 接线。
+- 负面:多一份要维护的表(多词命令、不给的子命令、危险选项);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
+- 实现落点:`AgentCore`——`Gate.swift`(`Approval` 三态、`GateDecision` 新结局、`GatedExecutor` 的档位与清单、`RuleTableGateKeeper` 的规则 id 与 `alwaysRule` / `alwaysMatch`)、`ScriptHead.swift`(命令头)、`PermissionState.swift`(档位与清单)、`AlwaysRule.swift`;`Session`——`TaskCardApprover`(三态、卡上的范围说明)、`WorkerAgentRunner`(`TaskOrigin`、`PlanningLimitedTools`、执行器链接线)、`AgentProfile.planningTools`;`StatusSurface`——`GateAlwaysOption`(`onGateAlways`:范围说明与回调)、放行卡上的范围说明与第三个按钮;`Vela`——`PermissionOptions.swift`(`AlwaysAllowStore` 落盘与指纹、对话窗口与设置页共用的模型)、`Chat/PermissionOptionsMenu.swift`、`Settings/AlwaysAllowSettingsPage.swift`、`WorkerAgentPool` 认来源、`PermissionAwareContext`、`AppEnvironment` 接线。

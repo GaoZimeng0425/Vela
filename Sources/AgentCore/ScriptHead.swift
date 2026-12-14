@@ -5,16 +5,17 @@ import Foundation
 ///
 /// 简单命令 = 一条命令,没有拼接与动态写法:只有词与空白,词里不带 shell 会再解释的东西——管道与串联
 /// (`|` `&` `;` 换行)、重定向、各种展开(`$` 反引号 反斜杠 `*` `?` `[ ]` `{ }` `~` 命令替换)、括号、注释、
-/// 排在最前面的变量赋值(`NAME=value cmd`)都不算;引号里只许字面内容(双引号里不许 `$` 与反斜杠)。
+/// 排在最前面的变量赋值(`NAME=value cmd`)都不算;引号里只许字面内容(单引号里全是字面;双引号里 shell 还会再解释
+/// `$`、反引号、反斜杠、`!`,带这些的不算)。
 /// 不是简单命令的没有命令头:不套用清单,也不给「始终允许」——拆开、转写之后就是另一条命令,面板上看到的管不住它。
 ///
 /// 命令头:
-/// - 多词命令(`families`:git、brew、npm……):程序名 + 紧跟其后的子命令,子命令之后的参数与选项不进命令头
-///   (跑脚本、子包的子命令再带上那一个词:`npm run build`、`swift package build`);
-///   带已知能执行命令或写文件的选项(`dangerousOptions`)的没有命令头;
+/// - 多词命令(`families`:git、brew、npm……):程序名 + 紧跟其后的子命令,子命令之后的参数与选项不进命令头。
+///   跑东西的子命令带上被跑的那一个词(`npm run build`、`docker run ubuntu`);再分一层的带上第三层(`swift package build`);
 /// - 其余程序:整条命令(词与词之间压成一个空格)就是命令头——「允许一次 rm」不能变成「任何 rm 都不问」;
 /// - 程序名带路径(`./x.sh`、`/bin/bash`)、选项排在子命令前面(`git -C dir status`)的没有命令头;
-/// - `runners`(shell、解释器、再起别的程序的包装、脚本宿主)不给:它们本身就是去执行别的代码的。
+/// - 命令头不含参数,所以本身就是去执行别的代码的子命令不给(`runners`,以及 `runsOtherCode` 认的那几类);
+/// - 带已知能把只读子命令变成执行命令、写文件的选项(`dangerousOptions`)的没有命令头。
 enum ScriptHead {
     /// 切词:词与词之间只有空格、制表,引号里的空白不分词,引号本身留在词里(整条原样还原)。不是简单命令返回 nil
     static func words(in command: String) -> [String]? {
@@ -34,7 +35,7 @@ enum ScriptHead {
             if let mark = quote {
                 if character == mark {
                     quote = nil
-                } else if mark == "\"" && (character == "$" || character == "\\") {
+                } else if mark == "\"" && isLiveInDoubleQuotes(character) {
                     return nil  // 双引号里 shell 还会再解释
                 } else if character.isNewline || isInvisible(character) {
                     return nil
@@ -71,15 +72,18 @@ enum ScriptHead {
             let whole = words.joined(separator: " ")
             return AlwaysRule(key: prefix + whole, scope: scope("这一条命令", whole))
         }
-        guard words.count >= 2, isSubcommand(words[1]) else { return nil }
-        var head = [program, words[1]]
-        if takesTarget(words[1]) {
+        guard words.count >= 2, isSubcommand(words[1]), !runsOtherCode(program, words[1], inGroup: false) else { return nil }
+        let subcommand = words[1].lowercased()
+        var head = [program, subcommand]
+        if subcommand == "run" {
+            // 被跑的那一个词(脚本的包、镜像、产品)进命令头:别的脚本、别的镜像不算;带路径的、选项不算
             guard words.count >= 3, isTarget(words[2]) else { return nil }
             head.append(words[2])
-        } else if program == "swift", words[1] == "package" {
-            // package 的子命令各记各的:不带第三个词的 package 子命令会去运行插件
-            guard words.count >= 3, isSubcommand(words[2]) else { return nil }
-            head.append(words[2])
+        } else if groups[program] == subcommand {
+            // 这一层只是分组(swift package、docker compose、dotnet tool):各子命令各记各的。
+            // 不带第三个词的不给——`swift package <地址>` 会去装插件,`docker compose` 会进交互
+            guard words.count >= 3, isSubcommand(words[2]), !runsOtherCode(program, words[2], inGroup: true) else { return nil }
+            head.append(words[2].lowercased())
         }
         guard !words.dropFirst(head.count).contains(where: isDangerousOption) else { return nil }
         return AlwaysRule(key: prefix + head.joined(separator: " "), scope: scope("命令头", head.joined(separator: " ")))
@@ -91,6 +95,12 @@ enum ScriptHead {
     /// 一律当作 shell 会再解释:宁可少给,不可错给
     private static func isPlain(_ character: Character) -> Bool {
         character.isLetter || character.isNumber || "-._/,:@+=".contains(character)
+    }
+
+    /// 双引号里 shell 还会再解释的:变量与命令替换(`$`)、旧式命令替换(反引号)、转义、历史展开。
+    /// 登录 shell 实测 `echo "A[`whoami`]"` 会执行;单引号里全是字面,不用查
+    private static func isLiveInDoubleQuotes(_ character: Character) -> Bool {
+        character == "$" || character == "`" || character == "\\" || character == "!"
     }
 
     private static func isInvisible(_ character: Character) -> Bool {
@@ -118,14 +128,9 @@ enum ScriptHead {
         word.range(of: #"^[A-Za-z][A-Za-z0-9-]*$"#, options: .regularExpression) != nil
     }
 
-    /// 被跑的那一个词(脚本的包、npm 的脚本名):不许带路径,不许是选项
+    /// 被跑的那一个词(脚本的包、镜像、产品):不许带路径,不许是选项
     private static func isTarget(_ word: String) -> Bool {
         word.range(of: #"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"#, options: .regularExpression) != nil
-    }
-
-    /// 子命令后面的那个词是「跑什么」
-    private static func takesTarget(_ subcommand: String) -> Bool {
-        ["run", "x", "exec", "dlx", "bx"].contains(subcommand)
     }
 
     /// 本身就去执行别的代码或程序的:给它们「始终允许」等于放开所有脚本与命令,一律不给
@@ -147,18 +152,67 @@ enum ScriptHead {
         return program.hasPrefix("python") || runners.contains(program)
     }
 
-    /// 子命令有意义的多词命令:命令头 = 程序名 + 子命令
+    /// 子命令有意义的多词命令:命令头 = 程序名 + 子命令。
+    /// `uv`、`rustup` 不在里面:它们的 `run` 后面跟的是任意命令(`uv run python x.py`),按整条命令记
     static let families: Set<String> = [
         "git", "gh", "hub", "svn", "hg", "brew", "npm", "pnpm", "yarn",
-        "cargo", "go", "rustup", "pip", "pip3", "uv", "gem", "composer", "dotnet",
+        "cargo", "go", "pip", "pip3", "gem", "composer", "dotnet",
         "docker", "podman", "kubectl", "helm", "swift",
+    ]
+
+    /// 这一层子命令本身就是去执行别的代码的——命令头一旦免问,它后面的参数就没人看了,一律不给:
+    /// - 解释器与再起别的程序的(`runners`):`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`;
+    /// - 下载下来就跑的(`downloadsAndRuns`):`npm x`、`pnpm dlx`、`npm explore`;
+    /// - 包管理器里装包、拉更新、改配置的(`packageManagerVerbs`):装什么由参数定,装的东西当场跑安装脚本;
+    ///   改了配置(`npm config set script-shell`),之后别的命令也照着跑;
+    /// - 分组那一层里再起命令的(`docker compose run <服务> <命令>`),与各家族自己列的(`familyNever`)。
+    private static func runsOtherCode(_ program: String, _ word: String, inGroup: Bool) -> Bool {
+        let subcommand = word.lowercased()
+        if isRunner(subcommand) || downloadsAndRuns.contains(subcommand) { return true }
+        if inGroup && subcommand == "run" { return true }
+        let installsPackages = packageManagers.contains(program) || inGroup
+        if installsPackages && packageManagerVerbs.contains(where: { subcommand == $0 || subcommand.hasPrefix($0 + "-") }) {
+            return true
+        }
+        return familyNever[program]?.contains(subcommand) == true
+    }
+
+    /// 下载下来就跑的子命令(与 npx 同一件事)
+    private static let downloadsAndRuns: Set<String> = ["x", "dlx", "bx", "explore"]
+
+    /// 装包的:这些家族里 `packageManagerVerbs` 那些子命令不给
+    private static let packageManagers: Set<String> = [
+        "brew", "npm", "pnpm", "yarn", "cargo", "go", "pip", "pip3", "gem", "composer", "dotnet",
+    ]
+
+    /// 装包、拉更新、改配置的子命令(连字符后的也算:`create-project`);分组那一层里哪个家族都认
+    private static let packageManagerVerbs: Set<String> = [
+        "install", "ci", "add", "i", "update", "upgrade", "init", "create", "config", "set", "require", "audit",
+    ]
+
+    /// 这一层只是分组、后面还有一层子命令的(程序名 → 分组子命令):命令头带上第三层
+    private static let groups: [String: String] = [
+        "swift": "package", "docker": "compose", "podman": "compose",
+        "dotnet": "tool", "helm": "plugin", "gh": "extension",
+    ]
+
+    /// 各家族自己要划出去的子命令
+    private static let familyNever: [String: Set<String>] = [
+        // 去执行别的命令的(bisect run、submodule foreach、filter-branch 的各色 filter),起服务、开 shell 的,
+        // 改了之后别的 git 命令会照着跑的(config 的 core.fsmonitor、core.pager;remote 的 ext:: 传输)
+        "git": ["bisect", "submodule", "filter-branch", "instaweb", "daemon", "shell", "config", "remote"],
+        // `swift repl -e` 当场跑代码
+        "swift": ["repl"],
+        // `go env -w` 改的设置,之后每次构建都读
+        "go": ["env"],
     ]
 
     /// 选项里已知能把只读子命令变成执行命令、写文件的(按「=」前的名字比;`-fprint` 系按前缀)。
     /// 多词命令的命令头不含选项,带这些选项的就不给命令头
     static let dangerousOptions: Set<String> = [
-        "--upload-pack", "--output", "--open-files-in-pager", "--ext-diff", "--textconv",
+        "--upload-pack", "--receive-pack", "--output", "--open-files-in-pager", "--ext-diff", "--textconv",
         "--exec", "--execdir", "-exec", "-execdir", "-delete", "-ok", "-okdir",
+        "--extcmd", "--call", "-x", "-toolexec",
     ]
 
     private static func isDangerousOption(_ word: String) -> Bool {

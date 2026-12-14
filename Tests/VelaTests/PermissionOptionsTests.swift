@@ -22,6 +22,12 @@ struct AlwaysAllowStoreTests {
         box.defaults.removePersistentDomain(forName: box.suite)
     }
 
+    /// 目录里改名留底的清单(文件名)
+    private func rejectedCopies(in dir: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix("always-allow.rejected-") }
+    }
+
     @Test("没有文件 = 空清单,没有问题;存盘 600、读回还原且去重排序")
     func saveAndLoad() throws {
         let box = sandbox()
@@ -73,34 +79,72 @@ struct AlwaysAllowStoreTests {
         #expect(loaded.problem != nil)
     }
 
-    @Test("权限过宽、属主不是自己、不是普通文件、JSON 坏掉:整份不加载并说明原因")
+    @Test("权限过宽、属主不是自己、不是普通文件、JSON 坏掉:整份不加载并说明原因;读不了的那份与指纹对不上同样改名留着")
     func fileChecks() throws {
         let box = sandbox()
         defer { clean(box) }
         let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
         try store.save(["cmd-q"])
 
+        // 不敢读的不碰:文件留在原处,每次启动都提示,到用户处理为止
         chmod(box.url.path, 0o644)
         let wide = store.load()
         #expect(wide.rules.isEmpty)
         #expect(wide.problem?.contains("644") == true)
+        #expect(FileManager.default.fileExists(atPath: box.url.path))
         chmod(box.url.path, 0o600)
 
         let otherUser = AlwaysAllowStore(url: box.url, userID: getuid() + 1, defaults: box.defaults).load()
         #expect(otherUser.rules.isEmpty)
         #expect(otherUser.problem?.contains("属主") == true)
+        #expect(rejectedCopies(in: box.dir).isEmpty)
 
+        // 读得了但不是清单格式:改名留着、提示里带新文件名;不在原处等下一次写盘悄悄盖掉,下次启动不再报
         try "不是 JSON".write(to: box.url, atomically: true, encoding: .utf8)
         chmod(box.url.path, 0o600)
         let broken = store.load()
         #expect(broken.rules.isEmpty)
         #expect(broken.problem?.contains("格式") == true)
+        #expect(broken.problem?.contains("原文件改名成") == true)
+        #expect(!FileManager.default.fileExists(atPath: box.url.path))
+        #expect(rejectedCopies(in: box.dir).count == 1)
+        #expect(store.load() == .init(rules: [], problem: nil))
 
-        try FileManager.default.removeItem(at: box.url)
         try FileManager.default.createDirectory(at: box.url, withIntermediateDirectories: true)
         let dir = store.load()
         #expect(dir.rules.isEmpty)
         #expect(dir.problem?.contains("不是普通文件") == true)
+    }
+
+    @Test("留底:文件名是「毫秒时间-随机后缀」,各不相同;只留最近几份")
+    func rejectedCopiesKeepTheNewest() async throws {
+        let box = sandbox()
+        defer { clean(box) }
+        try FileManager.default.createDirectory(at: box.dir, withIntermediateDirectories: true)
+        let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
+        let rounds = AlwaysAllowStore.keptRejectedCopies + 2
+        var starts: [Int] = []
+        for round in 0..<rounds {
+            try "{不是清单 \(round)".write(to: box.url, atomically: true, encoding: .utf8)
+            chmod(box.url.path, 0o600)
+            starts.append(Int(Date().timeIntervalSince1970 * 1000))
+            #expect(store.load().rules.isEmpty)
+            try await Task.sleep(for: .milliseconds(3))  // 错开:每一份的时间戳都落在下一轮开始之前
+        }
+
+        let kept = rejectedCopies(in: box.dir).sorted()
+        #expect(kept.count == AlwaysAllowStore.keptRejectedCopies)
+        let pattern = #"^always-allow\.rejected-\d+-[0-9a-f]{8}\.json$"#
+        #expect(kept.allSatisfy { $0.range(of: pattern, options: .regularExpression) != nil })
+        #expect(Set(kept).count == kept.count)
+        // 留的是最后挪的那几份:第 i 份的时间戳落在本轮开始与下一轮开始之间
+        let stamps = kept.map { name in Int(name.split(separator: "-")[2]) ?? 0 }
+        let latest = Array(starts.dropFirst(2))
+        #expect(stamps.count == latest.count)
+        for (offset, stamp) in stamps.enumerated() {
+            #expect(stamp >= latest[offset])
+            if offset + 1 < latest.count { #expect(stamp < latest[offset + 1]) }
+        }
     }
 }
 

@@ -49,6 +49,17 @@ public final class PermissionState: @unchecked Sendable {
 
     public var mode: PermissionMode { lock.withLock { current } }
 
+    /// 一次拿齐的档位与清单(裁决时用:分两次拿,中间被改了就对不上是按哪一份放的行)
+    public struct Snapshot: Sendable, Equatable {
+        public let mode: PermissionMode
+        /// 「始终允许」清单的键(规则 id 的写法)
+        public let rules: Set<String>
+    }
+
+    public func snapshot() -> Snapshot {
+        lock.withLock { Snapshot(mode: current, rules: rules) }
+    }
+
     public func setMode(_ mode: PermissionMode) {
         let changed = lock.withLock {
             guard current != mode else { return false }

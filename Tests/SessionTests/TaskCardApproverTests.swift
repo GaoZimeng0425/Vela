@@ -12,7 +12,7 @@ import StatusSurface
 struct TaskCardApproverTests {
     final class Panel: StatusPresenting, ObservableObject {
         var onGateDecision: (@MainActor (Bool) -> Void)?
-        var onGateAlways: (@MainActor () -> Void)?
+        var onGateAlways: GateAlwaysOption?
         @Published var shown: [SessionPhase] = []
         func show(_ phase: SessionPhase) { shown.append(phase) }
     }
@@ -114,15 +114,16 @@ struct TaskCardApproverTests {
 
     // MARK: - 始终允许(ADR-0025)
 
-    @Test("浮窗上点「始终允许»:按放行处理、回答带「始终」;卡上带着范围说明;浮窗先显示「已始终允许」")
+    @Test("浮窗上点「始终允许»:按放行处理、回答带「始终」;卡上与浮窗上都带着范围说明;浮窗先显示「已始终允许」")
     func alwaysFromPanel() async {
         let panel = Panel()
         let center = TaskCardApprover(status: panel)
-        let a = Task { await center.approver(for: "a").approve(reason: "执行命令?\ngit status", alwaysRule: Self.always) }
+        let a = Task { await center.approver(for: "a").approve(reason: "执行命令?\ngit status -s", alwaysRule: Self.always) }
         await firstValue(of: center.$pending) { $0.count == 1 }
         #expect(center.pending.first?.alwaysScope == "命令头「git status」")
-        #expect(panel.onGateAlways != nil)
-        panel.onGateAlways?()
+        // 浮窗上显示的是整条命令;交给它的范围说明说的是记住的那一条
+        #expect(panel.onGateAlways?.scope == "命令头「git status」")
+        panel.onGateAlways?.choose()
         #expect(await a.value == .always)
         #expect(center.pending.isEmpty)
         #expect(panel.onGateAlways == nil)
@@ -165,7 +166,7 @@ struct TaskCardApproverTests {
         center.decide(taskID: "compound", approved: false)
         #expect(await compound.value == .denied)
         #expect(panel.onGateAlways != nil)  // 只剩能始终允许的那件
-        panel.onGateAlways?()
+        panel.onGateAlways?.choose()
         #expect(await listed.value == .always)
         // 反过来:剩下的是不能始终允许的那件,按钮收起
         let plain = Task { await center.approver(for: "plain").approve(reason: "rp", alwaysRule: nil) }
