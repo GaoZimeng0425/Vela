@@ -241,7 +241,7 @@ struct ForegroundGuardTests {
 
     struct Approve: Approving {
         let log: Log
-        func approve(reason: String) async -> Bool { log.add("approve?"); return true }
+        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval { log.add("approve?"); return .allowed }
     }
 
     @Test("任务目标是备忘录、ref 属主是终端:type_text 带换行弹终端回车确认,守卫切去的也是终端")

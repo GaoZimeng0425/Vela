@@ -27,6 +27,20 @@ public struct WorkerTask: Sendable, Equatable {
     }
 }
 
+/// 这件任务是谁起的(ADR-0025):决定对话窗口上的权限档与「始终允许」清单管不管它。
+/// 按事件链根事件的类型认:打字、语音 → 当面;其余(Webhook、定时,以及认不出的)→ 无人值守。
+/// 认不出的从严:查不到根事件就按无人值守,宁可多问,不替用户放宽。
+public enum TaskOrigin: Sendable, Equatable {
+    /// 当面:用户说的话、打的字
+    case person
+    /// 无人值守:Webhook、定时
+    case unattended
+
+    public init(rootEventType: String?) {
+        self = ["input.typed", "input.utterance"].contains(rootEventType ?? "") ? .person : .unattended
+    }
+}
+
 /// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
 public enum WorkerTaskProgress: Sendable, Equatable {
     /// 开工;带这次运行的会话记录 id(运行中与崩溃后都能按它点开步骤)
@@ -82,6 +96,8 @@ public final class WorkerAgentRunner {
     private let sensors: (any Sensing)?
     private let gate: any GateKeeping
     private let approvals: TaskCardApprover
+    /// 权限档与「始终允许」清单(ADR-0025):只套在当面来的任务上
+    private let permissions: PermissionState
     private let journal: SessionJournal?
     private let modelName: String?
     private let frontmostBundleID: @Sendable () async -> String?
@@ -104,6 +120,7 @@ public final class WorkerAgentRunner {
         tools: any ToolExecuting,
         sensors: (any Sensing)?,
         approvals: TaskCardApprover,
+        permissions: PermissionState,
         frontmostBundleID: @escaping @Sendable () async -> String?,
         landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting,
         gate: any GateKeeping = RuleTableGateKeeper(),
@@ -121,6 +138,7 @@ public final class WorkerAgentRunner {
         self.sensors = profile.observesScreen ? sensors : nil
         self.gate = gate
         self.approvals = approvals
+        self.permissions = permissions
         self.journal = journal
         self.modelName = modelName
         self.frontmostBundleID = frontmostBundleID
@@ -138,7 +156,9 @@ public final class WorkerAgentRunner {
     }
 
     /// 跑一次。inbox 由调用方建好交进来(捎话放进它的插队格);返回前关上并清空,没读的捎话计数并记进收尾行。
-    public func run(_ task: WorkerTask, inbox: AgentInbox,
+    /// origin:这件任务是谁起的(ADR-0025)——只有当面来的才按对话窗口上的权限档、才套「始终允许」清单;
+    /// 默认按无人值守(从严):调用方不说来源的,不替用户放宽。
+    public func run(_ task: WorkerTask, inbox: AgentInbox, origin: TaskOrigin = .unattended,
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
         let start = JournalEntry.SessionStart(
             kind: .task, frontApp: await frontmostBundleID(), model: modelName,
@@ -154,7 +174,7 @@ public final class WorkerAgentRunner {
         let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         let counter = NoticeCounter()
         let loop = AgentLoop(
-            model: model, tools: executorChain(task, memory: memory, recorder: recorder, progress: progress),
+            model: model, tools: executorChain(task, memory: memory, origin: origin, recorder: recorder, progress: progress),
             sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, context: context, inbox: inbox,
             compactor: compactor, modelName: modelName, runFirstSeq: firstSeq)
         let outcome = await withTaskTarget {
@@ -178,18 +198,20 @@ public final class WorkerAgentRunner {
         return await TaskTarget.$current.withValue(TaskTarget()) { await body() }
     }
 
-    /// 执行器链:预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 门控(放行挂任务卡)→ 工具
-    private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, recorder: AgentRecorder,
+    /// 执行器链:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 门控(放行挂任务卡)→ 工具
+    private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, origin: TaskOrigin, recorder: AgentRecorder,
                                progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> any ToolExecuting {
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
                                           onSettled: { _ in progress(.approvalSettled) })
+        // Webhook、定时起头的任务一律按「标准」、不套「始终允许」清单(ADR-0025):面板上的档位是用户当面选的,管不到后台
+        let live = origin == .person ? permissions : nil
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
-                                  memory: memory, onDecision: { decision in await recorder.gate(decision) })
+                                  memory: memory, permissions: live, onDecision: { decision in await recorder.gate(decision) })
         let landed = landing(gated)  // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
             ContextTrackingExecutor(inner: landed, state: $0, frontmostName: frontmostName, targetName: targetName)
         } ?? landed
-        return StreakBudgetExecutor(inner: tracked, budgets: ["look": 2])
+        return PlanningLimitedTools(inner: StreakBudgetExecutor(inner: tracked, budgets: ["look": 2]), permissions: live)
     }
 
     private struct Ending {
@@ -297,4 +319,22 @@ struct AllowlistedTools: ToolExecuting {
         guard names.contains(call.name) else { return .failure("这件任务用不了 \(call.name)") }
         return try await inner.execute(call)
     }
+}
+
+/// 只读规划档(ADR-0025):目录只留只看不动的工具,别的调用以失败回喂;其余档位原样透传。
+/// 包在门控外面:被它挡下的调用到不了门控,不会为一个做不了的动作弹审批。
+struct PlanningLimitedTools: ToolExecuting {
+    let inner: any ToolExecuting
+    let permissions: PermissionState?
+
+    var specs: [ToolSpec] {
+        limiting ? inner.specs.filter { AgentProfile.planningTools.contains($0.name) } : inner.specs
+    }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        guard limiting, !AgentProfile.planningTools.contains(call.name) else { return try await inner.execute(call) }
+        return .failure("现在是只读规划档,做不了 \(call.name):只能看屏幕、查控件、查应用、打开应用")
+    }
+
+    private var limiting: Bool { permissions?.mode == .readOnly }
 }

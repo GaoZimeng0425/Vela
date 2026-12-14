@@ -1,0 +1,65 @@
+import AgentCore
+import SwiftUI
+
+/// 「始终允许」页(ADR-0025):清单逐条撤销、全部撤销,顺带说明权限档在哪切、管到哪。
+/// 这里只读不添:规则只能从审批卡上点「始终允许」进来(对着那一次动作点,看得到范围)。
+struct AlwaysAllowSettingsPage: View {
+    @EnvironmentObject private var env: AppEnvironment
+
+    var body: some View {
+        Form {
+            Section {
+                Text("权限档在对话窗口输入框下方切换:标准(要确认的动作弹审批卡)、自动放行(要确认的也不问)、"
+                     + "只读规划(只留看屏、查控件、查应用、打开应用)。每次启动回到「标准」;"
+                     + "定时与 Webhook 起头的任务始终按「标准」,也不套用下面的清单。")
+                    .font(.callout)
+            } header: {
+                Text("权限档")
+            }
+
+            // 清单单独一个视图、直接观察 PermissionOptions:它的变化不经过 AppEnvironment
+            RulesSection(options: env.permissionOptions)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// 清单:每行一条,带撤销
+private struct RulesSection: View {
+    @ObservedObject var options: PermissionOptions
+
+    var body: some View {
+        Section {
+            if options.rules.isEmpty {
+                Text("还没有始终允许的规则。")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(options.rules) { rule in
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.shield")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(rule.label.kind).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(rule.label.target)
+                            .font(.system(size: 12, design: .monospaced))
+                            .lineLimit(3)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: 8)
+                    Button("撤销") { options.revoke(rule.key) }
+                        .controlSize(.small)
+                        .help("撤销后,这类动作下一次照旧弹审批卡")
+                }
+            }
+            if !options.rules.isEmpty {
+                Button("全部撤销", role: .destructive) { options.revokeAll() }
+            }
+        } header: {
+            Text("始终允许的规则")
+        } footer: {
+            Text("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后对得上的动作不再问。"
+                 + "撤销后这类动作下一次照旧弹审批卡。清单存在 ~/.vela/always-allow.json;"
+                 + "在 Vela 之外改过的不加载。")
+        }
+    }
+}

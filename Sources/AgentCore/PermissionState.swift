@@ -1,0 +1,109 @@
+import Foundation
+
+/// 权限档(ADR-0025):干活 Agent 的调用按哪一档把关。用户在对话窗口上现选,每次启动回到「标准」;
+/// 只管当面来的任务(语音、打字),Webhook、定时起头的一律按「标准」。
+public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
+    /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
+    case standard
+    /// 自动放行:规则表要确认的也不问(规则表直接拒的照旧拒)
+    case autoApprove
+    /// 只读规划:只留只看不动的工具,其余不给——没有沙箱,保证不了一条命令只读,跑脚本整个不可用
+    case readOnly
+
+    public var title: String {
+        switch self {
+        case .standard: "标准"
+        case .autoApprove: "自动放行"
+        case .readOnly: "只读规划"
+        }
+    }
+
+    /// 一句话说明(对话窗口的选择菜单、设置页、给主 Agent 的请求尾部共用)
+    public var detail: String {
+        switch self {
+        case .standard: "要确认的动作弹审批卡,其余直接做"
+        case .autoApprove: "要确认的动作也不问,直接做"
+        case .readOnly: "只看屏幕、查控件、查应用、打开应用,别的都不做"
+        }
+    }
+}
+
+/// 全机一份的权限设置:当前权限档 + 「始终允许」清单。
+/// 干活 Agent 每次门控裁决现读(锁保护:actor 与主线程都能同步读);档位只在内存里(启动即「标准」),
+/// 清单由组装根启动时读盘灌进来,变了之后由组装根落盘(`onChange`)。
+public final class PermissionState: @unchecked Sendable {
+    public enum Change: Sendable, Equatable {
+        case mode(PermissionMode)
+        /// 整份清单(加一条、撤销、整份替换都是它)
+        case rules(Set<String>)
+    }
+
+    private let lock = NSLock()
+    private var current: PermissionMode = .standard
+    private var rules: Set<String>
+    private var listeners: [UUID: @Sendable (Change) -> Void] = [:]
+
+    public init(alwaysRules: Set<String> = []) {
+        rules = alwaysRules
+    }
+
+    public var mode: PermissionMode { lock.withLock { current } }
+
+    /// 一次拿齐的档位与清单(裁决时用:分两次拿,中间被改了就对不上是按哪一份放的行)
+    public struct Snapshot: Sendable, Equatable {
+        public let mode: PermissionMode
+        /// 「始终允许」清单的键(规则 id 的写法)
+        public let rules: Set<String>
+    }
+
+    public func snapshot() -> Snapshot {
+        lock.withLock { Snapshot(mode: current, rules: rules) }
+    }
+
+    public func setMode(_ mode: PermissionMode) {
+        let changed = lock.withLock {
+            guard current != mode else { return false }
+            current = mode
+            return true
+        }
+        if changed { notify(.mode(mode)) }
+    }
+
+    /// 「始终允许」清单的键(规则 id 的写法)
+    public var alwaysRules: Set<String> { lock.withLock { rules } }
+
+    /// 整份替换(启动读盘、设置页撤销与清空)
+    public func replaceAlwaysRules(_ newRules: Set<String>) {
+        let changed = lock.withLock {
+            guard rules != newRules else { return false }
+            rules = newRules
+            return true
+        }
+        if changed { notify(.rules(newRules)) }
+    }
+
+    /// 加一条;已经在清单里返回 false、不通知
+    @discardableResult
+    public func allowAlways(_ key: String) -> Bool {
+        let (added, snapshot) = lock.withLock { (rules.insert(key).inserted, rules) }
+        if added { notify(.rules(snapshot)) }
+        return added
+    }
+
+    /// 订阅变化(变了就同步调,调用方自己转到自己的线程);返回退订令牌
+    @discardableResult
+    public func onChange(_ listener: @escaping @Sendable (Change) -> Void) -> UUID {
+        let token = UUID()
+        lock.withLock { listeners[token] = listener }
+        return token
+    }
+
+    public func removeListener(_ token: UUID) {
+        _ = lock.withLock { listeners.removeValue(forKey: token) }
+    }
+
+    private func notify(_ change: Change) {
+        let handlers = lock.withLock { Array(listeners.values) }
+        handlers.forEach { $0(change) }
+    }
+}

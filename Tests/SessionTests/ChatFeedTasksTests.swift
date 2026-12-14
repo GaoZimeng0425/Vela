@@ -86,7 +86,7 @@ struct ChatFeedTasksTests {
         let model = ControlledModel([twoCalls, ControlledModel.call("press_key", id: "c3"), ControlledModel.say("好了")])
         var steps: [(tool: String, callID: String)] = []
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: FakeWorkerTools(), sensors: BlankScreenSensor(),
-                                       approvals: TaskCardApprover(), frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
+                                       approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
         let result = await runner.run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1),
                                       inbox: AgentInbox()) { if case .step(let tool, _, let callID) = $0 { steps.append((tool, callID)) } }
         let journalID = try #require(result.journalID)
@@ -188,7 +188,7 @@ struct ChatFeedTasksTests {
                                      ControlledModel.call("type_text", id: "a/b"), ControlledModel.say("好了")])
         var steps: [(tool: String, callID: String)] = []
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: FakeWorkerTools(), sensors: BlankScreenSensor(),
-                                       approvals: TaskCardApprover(), frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
+                                       approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
         let result = await runner.run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1),
                                       inbox: AgentInbox()) { if case .step(let tool, _, let callID) = $0 { steps.append((tool, callID)) } }
         let journalID = try #require(result.journalID)

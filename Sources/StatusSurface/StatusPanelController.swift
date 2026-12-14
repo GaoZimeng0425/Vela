@@ -19,6 +19,8 @@ public final class StatusPanelController: StatusPresenting {
     private let targetFrame: @MainActor () -> NSRect?
     /// 门控放行回调(任务卡放行中心注入;面板「放行/取消」按钮触发)
     public var onGateDecision: (@MainActor (Bool) -> Void)?
+    /// 放行卡「始终允许」这一项(放行中心注入;nil = 这条规则不能始终允许,卡上不出这个按钮,ADR-0025)
+    public var onGateAlways: GateAlwaysOption?
 
     /// 浮窗内容模型(模块内可见:测试经它触发放行/取消按钮回调)
     let model = CaptionModel()
@@ -150,11 +152,21 @@ public final class StatusPanelController: StatusPresenting {
             if awaitingApproval {
                 model.approveAction = { [weak self] in self?.gateDecided(true) }
                 model.denyAction = { [weak self] in self?.gateDecided(false) }
+                // 范围说明与回调一起给浮窗:卡上写了范围就一定有按钮
+                if let option = onGateAlways {
+                    model.alwaysOption = GateAlwaysOption(scope: option.scope) { [weak self] in
+                        self?.gateSettled()
+                        option.choose()
+                    }
+                } else {
+                    model.alwaysOption = nil
+                }
             } else {
                 // 工具滚动列表滚入当前条(最近 3 条;工单 07 拍板 #3)
                 model.pushToolLine(label)
                 model.approveAction = nil
                 model.denyAction = nil
+                model.alwaysOption = nil
             }
         case .speaking(let text):
             model.form = .speaking
@@ -170,6 +182,7 @@ public final class StatusPanelController: StatusPresenting {
                 model.showGateButtons = false
                 model.approveAction = nil
                 model.denyAction = nil
+                model.alwaysOption = nil
             }
         }
         // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)。
@@ -201,9 +214,14 @@ public final class StatusPanelController: StatusPresenting {
 
     /// 放行/取消:先撤按钮恢复穿透,再回调放行中心。
     private func gateDecided(_ approved: Bool) {
+        gateSettled()
+        onGateDecision?(approved)
+    }
+
+    /// 放行卡上的按钮按过:先撤按钮恢复穿透(不回调放行中心的是「始终允许」,它有自己的回调)
+    private func gateSettled() {
         model.showGateButtons = false
         syncMousePassThrough()
-        onGateDecision?(approved)
     }
 
     // MARK: 面板

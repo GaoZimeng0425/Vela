@@ -26,6 +26,11 @@ final class CaptionModel {
     }
     var approveAction: (@MainActor () -> Void)?
     var denyAction: (@MainActor () -> Void)?
+    /// 「始终允许」这一项(ADR-0025);nil = 这条规则不能始终允许,放行卡上不出这一项
+    var alwaysOption: GateAlwaysOption? {
+        // 多了、少了范围说明这一行:卡片形状要变,旧位置作废,新位置量到之前整块可点
+        didSet { if oldValue?.scope != alwaysOption?.scope { cardFrame = .zero } }
+    }
     /// 换行宽度上限(主屏 visibleFrame 宽的 60%,控制器注入)
     var maxWidth: CGFloat = 800
     /// 历史最大文本宽度(防 partial→终稿收缩跳跳闪;会话边界重置)
@@ -75,6 +80,7 @@ final class CaptionModel {
         toolLines = []
         approveAction = nil
         denyAction = nil
+        alwaysOption = nil
         stabilizer.reset()
         stableMinWidth = 0
     }
@@ -258,6 +264,15 @@ private struct GateCard: View {
                 .fill(.white.opacity(0.08))
                 .frame(height: 1)
 
+            // 点之前说清「始终允许」管多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
+            if let option = model.alwaysOption {
+                Text("「始终允许」会记住:\(option.scope)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack(spacing: 10) {
                 Button {
                     model.denyAction?()
@@ -271,6 +286,23 @@ private struct GateCard: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
+
+                // 「始终允许」(ADR-0025):说得清范围的规则才出。不挂快捷键——回车是「放行」,误触不该记成永久的
+                if let option = model.alwaysOption {
+                    Spacer(minLength: 0)
+                    Button {
+                        option.choose()
+                    } label: {
+                        Label("始终允许", systemImage: "checkmark.circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(voiceAmber)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Capsule().strokeBorder(voiceAmber.opacity(0.55), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
+                }
 
                 Button {
                     model.approveAction?()

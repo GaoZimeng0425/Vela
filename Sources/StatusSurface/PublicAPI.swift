@@ -12,6 +12,18 @@ public enum SessionPhase: Sendable, Equatable {
     case error(String)
 }
 
+/// 放行卡上「始终允许」这一项(ADR-0025):`scope` 是它管什么(写在按钮旁,点之前看得到),`choose` 是点了之后调。
+/// 两样捆在一起给:卡上写了范围就一定有对应的行为,不会出现「写了范围却没有按钮」或者反过来
+public struct GateAlwaysOption: Sendable {
+    public let scope: String
+    public let choose: @MainActor () -> Void
+
+    public init(scope: String, choose: @escaping @MainActor () -> Void) {
+        self.scope = scope
+        self.choose = choose
+    }
+}
+
 @MainActor
 public protocol StatusPresenting: AnyObject {
     /// 驱动浮窗形态;idle 触发 5s 淡出
@@ -19,6 +31,9 @@ public protocol StatusPresenting: AnyObject {
     /// 门控放行回调(面板上「放行」true /「取消」false;nil = 清除按钮态)。
     /// executing(awaitingApproval: true) 期间由 StatusPanelController 调用。
     var onGateDecision: (@MainActor (Bool) -> Void)? { get set }
+    /// 「始终允许」这一项(ADR-0025):放行卡上点了就调 `choose`,`scope` 写在按钮旁;nil = 这条规则不能始终允许,卡上不出这个按钮。
+    /// 与 `onGateDecision` 一样由放行中心在 `executing(awaitingApproval: true)` 之前设好
+    var onGateAlways: GateAlwaysOption? { get set }
     /// Agent 会话里用户这句话的识别结果:松手后常驻浮窗顶部,便于核对说得对不对(nil = 不显示)。
     /// 新会话开场与淡出收尾时自动清掉。
     func showHeard(_ text: String?)
@@ -26,6 +41,11 @@ public protocol StatusPresenting: AnyObject {
 
 extension StatusPresenting {
     public func showHeard(_ text: String?) {}
+    /// 不关心它的实现(测试替身):没有这个按钮
+    public var onGateAlways: GateAlwaysOption? {
+        get { nil }
+        set {}
+    }
 }
 
 /// 无 UI 占位实现。真实现见 StatusPanelController(I6);

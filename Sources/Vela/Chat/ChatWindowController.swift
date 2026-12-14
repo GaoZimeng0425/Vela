@@ -14,10 +14,14 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let input = ChatInputModel()
 
     private let taskActions: ChatTaskActions
+    /// 输入框下方的权限档菜单(ADR-0025);nil = 不出
+    private let permissions: PermissionOptions?
 
-    init(feed: ChatFeed, voice: ChatVoiceInput, taskActions: ChatTaskActions = .inert, onSend: @escaping (String) -> Void) {
+    init(feed: ChatFeed, voice: ChatVoiceInput, permissions: PermissionOptions? = nil,
+         taskActions: ChatTaskActions = .inert, onSend: @escaping (String) -> Void) {
         self.feed = feed
         self.voice = voice
+        self.permissions = permissions
         self.taskActions = taskActions
         self.onSend = onSend
     }
@@ -73,7 +77,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, voice: voice, onSend: onSend,
-                               onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions)
+                               onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions,
+                               permissions: permissions)
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }

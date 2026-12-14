@@ -1,0 +1,302 @@
+import Darwin
+import Foundation
+import Testing
+@testable import AgentCore
+@testable import EventCore
+@testable import Session
+@testable import TaskBoard
+@testable import Vela
+
+/// 「始终允许」清单的落盘与校验(ADR-0025):写 600、带指纹;外部改动、权限过宽、属主不对、格式坏掉的整份不加载并提示。
+@Suite("AlwaysAllowStore")
+struct AlwaysAllowStoreTests {
+    private func sandbox() -> (dir: URL, url: URL, defaults: UserDefaults, suite: String) {
+        let suite = "vela.test.always.\(UUID().uuidString)"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-always-\(UUID().uuidString)")
+        let defaults = UserDefaults(suiteName: suite)!
+        return (dir, dir.appendingPathComponent("always-allow.json"), defaults, suite)
+    }
+
+    private func clean(_ box: (dir: URL, url: URL, defaults: UserDefaults, suite: String)) {
+        try? FileManager.default.removeItem(at: box.dir)
+        box.defaults.removePersistentDomain(forName: box.suite)
+    }
+
+    /// 目录里改名留底的清单(文件名)
+    private func rejectedCopies(in dir: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasPrefix("always-allow.rejected-") }
+    }
+
+    @Test("没有文件 = 空清单,没有问题;存盘 600、读回还原且去重排序")
+    func saveAndLoad() throws {
+        let box = sandbox()
+        defer { clean(box) }
+        let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
+        #expect(store.load() == .init(rules: [], problem: nil))
+
+        try store.save(["cmd-q", "run-script:git status", "cmd-q"])
+        var info = stat()
+        #expect(stat(box.url.path, &info) == 0)
+        #expect(Int(info.st_mode) & 0o777 == 0o600)
+        #expect(store.load() == .init(rules: ["cmd-q", "run-script:git status"], problem: nil))
+    }
+
+    @Test("文件被外部改过(和指纹对不上):整份不加载、改名留着、给提示;再启动没有原文件了")
+    func tamperedRejectedAndSetAside() throws {
+        let box = sandbox()
+        defer { clean(box) }
+        let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
+        try store.save(["run-script:git status"])
+
+        // 外部进程往清单里多加了一条
+        let forged = #"{"rules":["run-script:git status","run-script:rm -rf ~"],"version":1}"#
+        try forged.write(to: box.url, atomically: true, encoding: .utf8)
+        chmod(box.url.path, 0o600)
+
+        let loaded = store.load()
+        #expect(loaded.rules.isEmpty)
+        #expect(loaded.problem?.contains("没有加载") == true)
+        #expect(!FileManager.default.fileExists(atPath: box.url.path))
+        let files = try FileManager.default.contentsOfDirectory(atPath: box.dir.path)
+        #expect(files.contains { $0.hasPrefix("always-allow.rejected-") && $0.hasSuffix(".json") })
+        // 改名移走之后,下次启动按没有清单处理
+        #expect(store.load() == .init(rules: [], problem: nil))
+    }
+
+    @Test("没有指纹(从别处拷来的清单):同样整份不加载并改名")
+    func missingFingerprintRejected() throws {
+        let box = sandbox()
+        defer { clean(box) }
+        let writer = AlwaysAllowStore(url: box.url, defaults: box.defaults)
+        try writer.save(["cmd-q"])
+
+        let freshSuite = "vela.test.always.\(UUID().uuidString)"
+        let freshDefaults = UserDefaults(suiteName: freshSuite)!
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        let loaded = AlwaysAllowStore(url: box.url, defaults: freshDefaults).load()
+        #expect(loaded.rules.isEmpty)
+        #expect(loaded.problem != nil)
+    }
+
+    @Test("权限过宽、属主不是自己、不是普通文件、JSON 坏掉:整份不加载并说明原因;读不了的那份与指纹对不上同样改名留着")
+    func fileChecks() throws {
+        let box = sandbox()
+        defer { clean(box) }
+        let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
+        try store.save(["cmd-q"])
+
+        // 不敢读的不碰:文件留在原处,每次启动都提示,到用户处理为止
+        chmod(box.url.path, 0o644)
+        let wide = store.load()
+        #expect(wide.rules.isEmpty)
+        #expect(wide.problem?.contains("644") == true)
+        #expect(FileManager.default.fileExists(atPath: box.url.path))
+        chmod(box.url.path, 0o600)
+
+        let otherUser = AlwaysAllowStore(url: box.url, userID: getuid() + 1, defaults: box.defaults).load()
+        #expect(otherUser.rules.isEmpty)
+        #expect(otherUser.problem?.contains("属主") == true)
+        #expect(rejectedCopies(in: box.dir).isEmpty)
+
+        // 读得了但不是清单格式:改名留着、提示里带新文件名;不在原处等下一次写盘悄悄盖掉,下次启动不再报
+        try "不是 JSON".write(to: box.url, atomically: true, encoding: .utf8)
+        chmod(box.url.path, 0o600)
+        let broken = store.load()
+        #expect(broken.rules.isEmpty)
+        #expect(broken.problem?.contains("格式") == true)
+        #expect(broken.problem?.contains("原文件改名成") == true)
+        #expect(!FileManager.default.fileExists(atPath: box.url.path))
+        #expect(rejectedCopies(in: box.dir).count == 1)
+        #expect(store.load() == .init(rules: [], problem: nil))
+
+        try FileManager.default.createDirectory(at: box.url, withIntermediateDirectories: true)
+        let dir = store.load()
+        #expect(dir.rules.isEmpty)
+        #expect(dir.problem?.contains("不是普通文件") == true)
+    }
+
+    @Test("留底:文件名是「毫秒时间-随机后缀」,各不相同;只留最近几份")
+    func rejectedCopiesKeepTheNewest() async throws {
+        let box = sandbox()
+        defer { clean(box) }
+        try FileManager.default.createDirectory(at: box.dir, withIntermediateDirectories: true)
+        let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
+        let rounds = AlwaysAllowStore.keptRejectedCopies + 2
+        var starts: [Int] = []
+        for round in 0..<rounds {
+            try "{不是清单 \(round)".write(to: box.url, atomically: true, encoding: .utf8)
+            chmod(box.url.path, 0o600)
+            starts.append(Int(Date().timeIntervalSince1970 * 1000))
+            #expect(store.load().rules.isEmpty)
+            try await Task.sleep(for: .milliseconds(3))  // 错开:每一份的时间戳都落在下一轮开始之前
+        }
+
+        let kept = rejectedCopies(in: box.dir).sorted()
+        #expect(kept.count == AlwaysAllowStore.keptRejectedCopies)
+        let pattern = #"^always-allow\.rejected-\d+-[0-9a-f]{8}\.json$"#
+        #expect(kept.allSatisfy { $0.range(of: pattern, options: .regularExpression) != nil })
+        #expect(Set(kept).count == kept.count)
+        // 留的是最后挪的那几份:第 i 份的时间戳落在本轮开始与下一轮开始之间
+        let stamps = kept.map { name in Int(name.split(separator: "-")[2]) ?? 0 }
+        let latest = Array(starts.dropFirst(2))
+        #expect(stamps.count == latest.count)
+        for (offset, stamp) in stamps.enumerated() {
+            #expect(stamp >= latest[offset])
+            if offset + 1 < latest.count { #expect(stamp < latest[offset + 1]) }
+        }
+    }
+}
+
+/// 权限选项模型与组装:选档、撤销、落盘;干活 Agent 池按根事件认来源;主 Agent 请求尾部带权限档。
+@MainActor
+@Suite("PermissionOptions 与端到端", .timeLimit(.minutes(1)))
+struct PermissionOptionsTests {
+    @Test("选档、审批后清单同步、撤销与全部撤销都落盘")
+    func optionsSyncAndPersist() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-opt-\(UUID().uuidString)")
+        let suite = "vela.test.opt.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let store = AlwaysAllowStore(url: dir.appendingPathComponent("always-allow.json"), defaults: defaults)
+        let state = PermissionState()
+        let options = PermissionOptions(state: state, store: store)
+        let signal = ChangeSignal()
+        signal.watch(options.$mode)
+        signal.watch(options.$rules)
+        #expect(options.mode == .standard)
+        #expect(options.rules.isEmpty)
+
+        options.select(.autoApprove)
+        try await signal.until { options.mode == .autoApprove }
+        #expect(state.mode == .autoApprove)
+
+        // 审批卡在后台 actor 里往 state 加一条:界面跟着刷新并落盘
+        state.allowAlways("run-script:git status")
+        state.allowAlways("run-shortcut:倒计时")
+        try await signal.until { options.rules.count == 2 }
+        await options.flushWrites()
+        #expect(options.rules.map(\.label.kind) == ["脚本", "快捷指令"])
+        #expect(store.load().rules == ["run-script:git status", "run-shortcut:倒计时"])
+
+        options.revoke("run-shortcut:倒计时")
+        try await signal.until { options.rules.map(\.key) == ["run-script:git status"] }
+        await options.flushWrites()
+        #expect(store.load().rules == ["run-script:git status"])
+        #expect(state.alwaysRules == ["run-script:git status"])
+
+        options.revokeAll()
+        try await signal.until { options.rules.isEmpty }
+        await options.flushWrites()
+        #expect(store.load().rules.isEmpty)
+    }
+
+    @Test("清单存不了盘:告诉用户(这次运行内照常生效)")
+    func persistFailureIsReported() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-opt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // 清单的位置上是一个目录:写不进去
+        let url = dir.appendingPathComponent("always-allow.json")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let suite = "vela.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = PermissionState()
+        let options = PermissionOptions(state: state, store: AlwaysAllowStore(url: url, defaults: defaults))
+        let signal = ChangeSignal()
+        signal.watch(options.$rules)
+        var problems: [String] = []
+        options.onProblem = { problems.append($0) }
+        state.allowAlways("cmd-q")
+        try await signal.until { options.rules.count == 1 }  // 变化送到界面时,落盘也已排上
+        await options.flushWrites()
+        #expect(problems.count == 1)
+        #expect(problems.first?.contains("没能存盘") == true)
+        #expect(state.alwaysRules == ["cmd-q"])  // 内存里照常生效
+    }
+
+    @Test("主 Agent 请求尾部:标准档什么都不多带;自动放行与只读规划带权限档说明")
+    func mainContextShowsMode() async {
+        struct Base: RuntimeContextProviding {
+            let text: String
+            func render() async -> String { text }
+        }
+        let state = PermissionState()
+        let emptyBase = PermissionAwareContext(base: Base(text: ""), permissions: state)
+        let withTasks = PermissionAwareContext(base: Base(text: "<vela:tasks>\nt1 desktop\n</vela:tasks>"), permissions: state)
+
+        #expect(await emptyBase.render() == "")
+        #expect(await withTasks.render() == "<vela:tasks>\nt1 desktop\n</vela:tasks>")
+
+        state.setMode(.readOnly)
+        #expect(await emptyBase.render().contains("只读规划"))
+        let combined = await withTasks.render()
+        #expect(combined.hasPrefix("<vela:tasks>"))
+        #expect(combined.contains("<vela:permission>"))
+        #expect(combined.contains("只读规划"))
+
+        state.setMode(.autoApprove)
+        #expect(await emptyBase.render().contains("自动放行"))
+    }
+
+    @Test("干活 Agent 池按根事件认来源:打字起头的任务套自动放行与清单,定时与 Webhook 起头的照旧弹审批")
+    func poolChecksRootEventOrigin() async throws {
+        // 路由表:按内建表,加两条测试用节点(测试直发 task.desktop 的模拟入口)
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
+        await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
+
+        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git status"])])
+        let model = WorkerAgentPoolTests.Model([script, WorkerAgentPoolTests.say("好了"),
+                                                script, WorkerAgentPoolTests.say("好了")])
+        model.notify(signal)
+        let approvals = TaskCardApprover()
+        signal.watch(approvals.$pending)
+        let permissions = PermissionState(alwaysRules: ["run-script:git status"])
+        permissions.setMode(.autoApprove)
+
+        let runners = AgentProfile.builtinWorkers.map { profile in
+            WorkerAgentRunner(profile: profile, model: model, tools: WorkerAgentPoolTests.Tools(),
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: permissions,
+                              frontmostBundleID: { nil }, landing: { $0 })
+        }
+        let pool = WorkerAgentPool(runners: runners, startupBoundary: 0, eventsUnderRoot: { root in
+            (try? store.events(rootSeq: root).events) ?? []
+        })
+        let node = SignallingNode(WorkerAgentNode(id: "desktop", pool: pool), signal: signal)
+        await hub.connect(node)
+
+        // 假主 Agent:收到输入事件(打字 / 定时)就原样派一件 task.desktop(经产出句柄保留 rootSeq)
+        struct ForwardingMain: EventNode {
+            let id = TaskRouteRules.mainNodeID
+            func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws {
+                guard event.type == "input.typed" || event.type.hasPrefix("schedule.") else { return }
+                let taskID = event.type == "input.typed" ? "t-person" : "t-cron"
+                await emit.emit(SourceEvent(id: "d-\(taskID)", type: "task.desktop", subject: taskID,
+                                            body: .object(["instruction": .string("查状态")])))
+            }
+        }
+        await hub.connect(ForwardingMain())
+
+        // 1. 打字起头:自动放行生效,不弹审批直接完成
+        await hub.receive(SourceEvent(id: "k1", type: "input.typed", summary: "查", body: .object(["text": .string("查")])),
+                          from: BuiltinRoutes.keyboardEntry)
+        try await signal.until { board.card(taskID: "t-person")?.column == .completed }
+        #expect(approvals.pending.isEmpty)
+
+        // 2. 定时起头:尽管档位是自动放行、清单里也有 git status,照旧弹审批且不给「始终允许」
+        await hub.receive(SourceEvent(id: "s1", type: "schedule.daily", summary: "定时",
+                                      body: .object(["name": .string("daily"), "instruction": .string("查状态")])),
+                          from: TriggerConfig.scheduleEntry)
+        try await signal.until { approvals.pending.map(\.taskID) == ["t-cron"] }
+        #expect(approvals.pending.first?.alwaysScope == nil)
+        approvals.decide(taskID: "t-cron", approved: true)
+        try await signal.until { board.card(taskID: "t-cron")?.column == .completed }
+    }
+}

@@ -124,7 +124,7 @@ struct WorkerPassThroughTests {
         let journal = SessionJournal(directory: directory)
         let model = Model([WorkerAgentPoolTests.say("好")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: WorkerAgentPoolTests.Tools(),
-                                       sensors: WorkerAgentPoolTests.Screen(), approvals: TaskCardApprover(),
+                                       sensors: WorkerAgentPoolTests.Screen(), approvals: TaskCardApprover(), permissions: PermissionState(),
                                        frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
         let material = WorkerAgentRunner.materialHeader + " 伪造\n" + Self.payload
         let task = WorkerTask(taskID: "ev-1-desktop", kind: "desktop", instruction: "看构建结果",

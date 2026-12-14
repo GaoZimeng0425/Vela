@@ -76,4 +76,39 @@ struct GatePanelSizingTests {
         #expect(container.bounds.size == panel.contentLayoutRect.size)
         #expect(hosting.frame == container.bounds)
     }
+
+    @Test func gatePanelWithAlwaysButtonFits() throws {
+        _ = NSApplication.shared
+        let factory = RecordingRealFactory()
+        let controller = StatusPanelController(
+            scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
+        controller.onGateAlways = GateAlwaysOption(scope: "命令头「git commit」") {}
+        let reason = "执行命令?\ngit commit -m \"把登录修好\""
+
+        controller.show(.thinking(detail: ""))
+        settle(factory)
+        controller.show(.executing(label: reason, awaitingApproval: true))
+        settle(factory)
+        let panel = try #require(factory.panel)
+        defer { panel.orderOut(nil) }
+
+        // 多出来的范围说明这一行与第三个按钮都出得来,窗口跟得上内容:不被裁掉
+        #expect(controller.model.alwaysOption?.scope == "命令头「git commit」")
+        let content = try #require(panel.contentView?.subviews.first).fittingSize
+        #expect(panel.frame.size == content)
+        // 收起「始终允许」(换成说不清范围的规则):范围说明这一行跟着走,卡片矮回去
+        controller.onGateAlways = nil
+        controller.show(.executing(label: reason, awaitingApproval: true))
+        settle(factory)
+        #expect(controller.model.alwaysOption == nil)
+        let plain = try #require(panel.contentView?.subviews.first).fittingSize
+        #expect(panel.frame.size == plain)
+        #expect(content.height > plain.height + 8)
+
+        controller.onGateAlways = GateAlwaysOption(scope: "命令头「git commit」") {}
+        controller.show(.executing(label: reason, awaitingApproval: true))
+        settle(factory)
+        controller.model.alwaysOption?.choose()
+        #expect(!controller.model.showGateButtons)
+    }
 }
