@@ -180,19 +180,19 @@ final class AppEnvironment: ObservableObject {
         let memoryArchiver = MemoryArchiver(store: memory)
         // 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出;对账时据它分辨在跑的任务
         let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
-        let ensureArchived: @Sendable (ArchiveSources) -> Set<String> = { memoryArchiver.ensureArchived($0, board: taskBoard) }
-        // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析接着做启动清理;
-        // 之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
-        let restoring = Task.detached { () -> RestoredLedger? in
+        // 本进程的启动时刻:对账时开场早于它、又没有收尾行的运行是上次进程中途退出的(补「进程中断」),晚于它的当在跑
+        let launchedAt = Date()
+        let ensureArchived: @Sendable (ArchiveCollector) -> Set<String> = {
+            memoryArchiver.ensureArchived($0, board: taskBoard, launchedAt: launchedAt)
+        }
+        // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析留给启动清理
+        // (看板重放完才清,见下);之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
+        let loading = Task.detached { () -> MainLedgerSegments? in
             journal.excludeFromBackup()
-            let load = journal.loadMainLedger()
-            let restored = load.map { journal.restoreLedger(from: $0) }
-            // 启动清理用这份解析,做完就放掉(单独一个任务,别让每日循环一直攥着它)
-            Task.detached {
-                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: load,
-                              ensureArchived: ensureArchived)
-            }
-            return restored
+            return journal.loadMainLedger()
+        }
+        let restoring = Task.detached { () -> RestoredLedger? in
+            await loading.value.map { journal.restoreLedger(from: $0) }
         }
         Task.detached {
             while !Task.isCancelled {
@@ -238,6 +238,12 @@ final class AppEnvironment: ObservableObject {
             if let problem = summary.problem { notice.announce(problem) }
             defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
             return outcome
+        }
+        // 启动清理等看板重放完再对账(重放到一半的卡看着像没结束,会被当成在跑或照记录补);用拼账那份解析,做完就放掉
+        Task.detached { [taskBoardStartup] in
+            _ = await taskBoardStartup.value
+            journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: await loading.value,
+                          ensureArchived: ensureArchived)
         }
         // 两类 Agent(ADR-0024 第 6 节第 6 步):主 Agent 只派活、转述;干活 Agent 一次性、执行类工具只在它们手里。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)

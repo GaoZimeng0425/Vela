@@ -15,12 +15,16 @@ struct SessionJournalArchiveTests {
         let journal: SessionJournal
         let watch: [String]
         let failing: Set<String>
-        init(_ journal: SessionJournal, watch: [String], failing: Set<String> = []) {
+        /// 还要原料的任务号;nil = 都要
+        let needed: Set<String>?
+        init(_ journal: SessionJournal, watch: [String], failing: Set<String> = [], needed: Set<String>? = nil) {
             self.journal = journal
             self.watch = watch
             self.failing = failing
+            self.needed = needed
         }
-        func ensure(_ sources: ArchiveSources) -> Set<String> {
+        func ensure(_ collect: ArchiveCollector) -> Set<String> {
+            let sources = collect { needed?.contains($0) ?? true }
             lock.withLock {
                 seen.append(sources)
                 for id in watch { presence[id] = FileManager.default.fileExists(atPath: journal.fileURL(for: id).path) }
@@ -141,5 +145,86 @@ struct SessionJournalArchiveTests {
         }
         journal2.prune(keepingDays: 30, ensureArchived: Collector(journal2, watch: [], failing: [ids2[1]]).ensure)
         #expect(ids2.map { exists(journal2, $0) } == [false, true, true])
+    }
+
+    @Test("两段式:只整份读调用方还要的干活 Agent 记录(开场行上的任务号);不要的不交,照常删")
+    func onlyNeededRunsRead() async throws {
+        let journal = tempLedgerJournal("archive-needs")
+        try await writeTaskRun(journal, id: "20200101-100000-000001", taskID: "t-have", ended: true, ageDays: 40)
+        try await writeTaskRun(journal, id: "20200101-100000-000002", taskID: "t-miss", ended: true, ageDays: 40)
+        let collector = Collector(journal, watch: [], needed: ["t-miss"])
+        journal.prune(keepingDays: 30, ensureArchived: collector.ensure)
+        let sources = try #require(collector.sources.first)
+        #expect(sources.taskRuns.map(\.taskID) == ["t-miss"])
+        #expect(sources.unreadable.isEmpty)
+        #expect(!exists(journal, "20200101-100000-000001") && !exists(journal, "20200101-100000-000002"))
+    }
+
+    @Test("尾部半个 UTF-8 字符(进程退出时没写完)不连累整份:容错解码,只丢那一行,照常交出原料")
+    func truncatedTailStillReadable() async throws {
+        let journal = tempLedgerJournal("archive-utf8")
+        let id = "20200101-100000-000001"
+        try await writeTaskRun(journal, id: id, taskID: "t-cut", ended: true, ageDays: 40)
+        let handle = try FileHandle(forWritingTo: journal.fileURL(for: id))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(#"{"ts":"中"#.utf8).dropLast(1))
+        try handle.close()
+        try age(journal, id, days: 40)
+        #expect(try SessionJournal.readLines(journal.fileURL(for: id)).count == 6)
+        let collector = Collector(journal, watch: [])
+        journal.prune(keepingDays: 30, ensureArchived: collector.ensure)
+        let sources = try #require(collector.sources.first)
+        #expect(sources.taskRuns.map(\.taskID) == ["t-cut"] && sources.taskRuns.first?.end != nil)
+        #expect(sources.unreadable.isEmpty)
+        #expect(!exists(journal, id))
+    }
+
+    @Test("要删却读不出原料的(开场行读不出)交回、这次不删;超过两倍保留期才放弃照删;不接对账照旧删")
+    func unreadableHeldUntilGiveUp() throws {
+        let journal = tempLedgerJournal("archive-unreadable")
+        try FileManager.default.createDirectory(at: journal.directory, withIntermediateDirectories: true)
+        let young = "20200101-100000-000001", old = "20200101-100000-000002", fresh = "20200101-100000-000003"
+        for id in [young, old, fresh] { try Data([0xFF, 0xFE, 0x0A]).write(to: journal.fileURL(for: id)) }
+        try age(journal, young, days: 40)
+        try age(journal, old, days: 61)
+        let collector = Collector(journal, watch: [])
+        journal.prune(keepingDays: 30, ensureArchived: collector.ensure)
+        // 30 天内的不在要删之列,不算读不出
+        #expect(try #require(collector.sources.first).unreadable == [young, old])
+        #expect(exists(journal, young) && !exists(journal, old) && exists(journal, fresh))
+        journal.prune(keepingDays: 30)
+        #expect(!exists(journal, young))
+    }
+
+    @Test("主链中间段补不进:更旧的段照删、它成孤段留着;再读链读到它为止,下次清理补进后照删")
+    func orphanSegmentThenPruned() async throws {
+        let journal = tempLedgerJournal("archive-orphan")
+        let a = (1...4).map(Self.user)
+        func compaction(_ start: Int, _ covered: [Int], floor: Int) -> [LedgerEntry] {
+            [LedgerEntry(seq: start, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
+             LedgerEntry(seq: start + 1, kind: .compactionSummary(CompactionSummary(covered: covered, model: "glm", draft: "稿"))),
+             LedgerEntry(seq: start + 2, kind: .item(.user("〔检查点 \(start + 2)〕"),
+                                                     .replace(firstSeq: covered[0], lastSeq: covered.last!, anchorSeq: 1, summarySeq: start + 1))),
+             LedgerEntry(seq: start + 3, kind: .compactionEnd(CompactionEnd(viewFloorSeq: floor)))]
+        }
+        let segments = [a, compaction(5, [1, 2, 3, 4], floor: 6) + [Self.user(9)], compaction(10, [7, 9], floor: 11) + [Self.user(14)]]
+        var ids: [String] = []
+        for (index, entries) in segments.enumerated() {
+            let id = String(format: "202001%02d-100000-dddddd", index + 1)
+            _ = await writeAgentSession(journal, id: id, continues: ids.last, entries.map(JournalEntry.ledger))
+            try age(journal, id, days: 40)
+            ids.append(id)
+        }
+        journal.prune(keepingDays: 30, ensureArchived: Collector(journal, watch: [], failing: [ids[1]]).ensure)
+        #expect(ids.map { exists(journal, $0) } == [false, true, true])
+        // 再读链:前一段读不出即到链头,孤段照样读进来
+        let load = try #require(journal.loadMainLedger(neededOnly: false))
+        #expect(load.segments.map(\.id) == [ids[1], ids[2]])
+        #expect(journal.restoreLedger(from: load).conversation.entries.last?.seq == 14)
+        // 下次清理补进了:孤段照删
+        let collector = Collector(journal, watch: [])
+        journal.prune(keepingDays: 30, ensureArchived: collector.ensure)
+        #expect(collector.sources.first?.checkpoints.map(\.ledgerSeq) == [7])
+        #expect(ids.map { exists(journal, $0) } == [false, false, true])
     }
 }

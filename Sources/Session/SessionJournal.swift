@@ -64,12 +64,15 @@ public struct SessionJournal: Sendable {
     /// 主 Agent 链上的段另有条件(`protectedAgentSegments`):段里还有在模型视图里的条目、或更旧的段还没删,就留着。
     /// 附件目录的年龄看同名记录文件——删录音会刷新目录的修改时间,不能让它推迟整场的清理。
     /// `mainLedger`:启动时拼账已读好的主链段(拼账与清理共用一次解析);nil = 这里现读。
-    /// `ensureArchived`:动手删之前先对一遍记忆(ADR-0024 4.9 第 9 条「先补后删」)——交出还在盘上的每份干活 Agent 会话记录
-    /// 与要删的主 Agent 旧段里的每个检查点(`ArchiveSources`),由调用方把记忆里缺的补上,返回没能补进的那些会话记录 id:
-    /// 这些文件(连同附件目录)这次不删,下次清理再对。nil = 不对账(没接记忆)。
+    /// `ensureArchived`:动手删之前先对一遍记忆(ADR-0024 4.9 第 9 条「先补后删」)——经 `ArchiveCollector` 交出还在盘上、
+    /// 调用方还要的干活 Agent 会话记录与要删的主 Agent 旧段里的每个检查点(`ArchiveSources`),由调用方把记忆里缺的补上,
+    /// 返回没能补进的那些会话记录 id:这些文件(连同附件目录)这次不删,下次清理再对。要删却读不出原料的(`unreadable`)同样留着,
+    /// 超过两倍保留期才放弃(记警告后照删)。nil = 不对账(没接记忆)。
+    /// 主链上的段补不进时只留那一段:比它更旧、已补进的段照删,它就成了接不上前一段的孤段——这是有意的:读链读到它为止
+    /// (前一段读不出即到链头),下次清理补进后照常删;不为一段补不进把更早的段全扣住。
     public func prune(keepingDays days: Int = SessionJournal.retentionDays, audioKeepingDays audioDays: Int = 7,
                       mainLedger: MainLedgerSegments? = nil,
-                      ensureArchived: (@Sendable (ArchiveSources) -> Set<String>)? = nil) {
+                      ensureArchived: (@Sendable (ArchiveCollector) -> Set<String>)? = nil) {
         let fm = FileManager.default
         let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
         let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)
@@ -80,8 +83,22 @@ public struct SessionJournal: Sendable {
         // 先补后删:这次要删的记录文件先交给记忆对一遍,补不进的留着
         let deleting = Set(names.filter { $0.hasSuffix(".jsonl") }.map { String($0.dropLast(".jsonl".count)) }
             .filter { !protected.contains($0) && (modified(fileURL(for: $0)).map { $0 < cutoff } ?? false) })
-        let unarchived = ensureArchived.map { $0(archiveSources(names: names, deleting: deleting)) } ?? []
-        let kept = protected.union(unarchived)
+        var unreadable = Set<String>()
+        let unarchived = ensureArchived.map { ensure in
+            ensure { needsTask in
+                let sources = archiveSources(names: names, deleting: deleting, needsTask: needsTask)
+                unreadable = sources.unreadable
+                return sources
+            }
+        } ?? []
+        // 读不出原料的留着等下次;超过两倍保留期还读不出,放弃(记一笔)
+        let giveUp = now().addingTimeInterval(-Double(days) * 2 * 86_400)
+        let held = unreadable.filter { id in
+            guard let date = modified(fileURL(for: id)), date < giveUp else { return true }
+            DebugLog.write("会话记录 \(id) 读不出、没法对账,已超过 \(days * 2) 天,放弃对账照删")
+            return false
+        }
+        let kept = protected.union(unarchived).union(held)
         func remove(_ url: URL) {
             do {
                 try fm.removeItem(at: url)
@@ -121,8 +138,9 @@ public struct SessionJournal: Sendable {
     // MARK: - 读回
 
     /// 读一场的全部行;坏行跳过。
+    /// 容错解码:非法 UTF-8(如进程退出时尾部只写了半个字符)换成替换字符,只坏那一行,不让整份读不出。
     public static func readLines(_ url: URL) throws -> [JournalLine] {
-        let text = try String(contentsOf: url, encoding: .utf8)
+        let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
         let decoder = JSONDecoder()
         return text.split(separator: "\n").compactMap { try? decoder.decode(JournalLine.self, from: Data($0.utf8)) }
     }

@@ -81,25 +81,44 @@ final class MemoryArchiver: Sendable {
         }
     }
 
-    /// 清理前对账(ADR-0024 4.9 第 9 条「先补后删」;`SessionJournal.prune` 的 `ensureArchived`):
-    /// 每份干活 Agent 会话记录,记忆里没有它的档案就补——看板上这张卡已结束,照卡写(与平时同一份);看板上没有这张卡
-    /// (看板还没重放完,或事件已不在),照会话记录写(没有收尾行的写「无(进程中断)」);卡还没结束(任务在跑)不补,
-    /// 这份记录这次也不删。要删的旧段里的每个检查点,没有存档就补。返回没能补进的会话记录 id(这次不删)。
+    /// 清理前对账(ADR-0024 4.9 第 9 条「先补后删」;`SessionJournal.prune` 的 `ensureArchived`)。
+    /// 开始时一次性取记忆里写全档案的任务号与检查点出处(之后集合查;写到一半的档案不算有),只要还缺的原料。
+    /// 每份缺档案的干活 Agent 会话记录,一处判定补不补:
+    /// - 看板上这张卡已结束:照卡写(与平时同一份);
+    /// - 否则记录有收尾行:照记录写(看板没卡,或卡还没走到结束);
+    /// - 否则运行开场早于本进程启动(`launchedAt`):上次进程中途退出,照记录写「无(进程中断)」;
+    /// - 否则是本进程开的、还没收尾:当在跑,不补,这份记录这次也不删。
+    /// 要删的旧段里的每个检查点,没有存档就补。写过东西就把记忆刷到盘上再返回。返回没能补进的会话记录 id(这次不删)。
     /// 在调用方的线程上同步做完(清理本来就在后台);与串行队列上的写并发也没关系——`MemoryStore` 自己加锁、按任务号与出处查重
-    func ensureArchived(_ sources: ArchiveSources, board: TaskLedger) -> Set<String> {
+    func ensureArchived(_ collect: ArchiveCollector, board: TaskLedger, launchedAt: Date) -> Set<String> {
+        let archived = store.completeTaskIDs()
+        let saved = store.checkpointOrigins()
+        let sources = collect { !archived.contains($0) }
         var unarchived = Set<String>()
-        for run in sources.taskRuns where store.taskArchive(taskID: run.taskID) == nil {
+        var wrote = false
+        for run in sources.taskRuns where !archived.contains(run.taskID) {
             let written: Bool
-            if let card = board.card(taskID: run.taskID) {
-                written = card.column.isFinished && archive(card)
-            } else {
+            if let card = board.card(taskID: run.taskID), card.column.isFinished {
+                written = archive(card)
+            } else if run.end != nil || run.startedAt < launchedAt {
                 written = write(Self.taskArchive(run))
+            } else {
+                written = false
             }
-            if !written { unarchived.insert(run.journalID) }
+            if written { wrote = true } else { unarchived.insert(run.journalID) }
         }
-        for checkpoint in sources.checkpoints where !saveCheckpoint(checkpoint) {
-            if let journalID = checkpoint.journalID { unarchived.insert(journalID) }
+        for checkpoint in sources.checkpoints
+        where !saved.contains(.init(journalID: checkpoint.journalID, ledgerSeq: checkpoint.ledgerSeq)) {
+            if checkpoint.journalID == nil {
+                warn("检查点 #\(checkpoint.ledgerSeq) 的出处没有会话记录段:补不进时没法留着它所在的记录")
+            }
+            if saveCheckpoint(checkpoint) {
+                wrote = true
+            } else if let journalID = checkpoint.journalID {
+                unarchived.insert(journalID)
+            }
         }
+        if wrote { store.flushToDisk() }
         return unarchived
     }
 

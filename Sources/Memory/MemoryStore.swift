@@ -156,6 +156,57 @@ public final class MemoryStore: @unchecked Sendable {
         locked { checkpointID(journalID: journalID, ledgerSeq: ledgerSeq) != nil }
     }
 
+    /// 这个任务有没有写全的档案(写到一半的那节不算:它没有「原文」一行,对账要补全)
+    public func hasCompleteTaskArchive(taskID: String) -> Bool {
+        completeTaskIDs().contains(taskID)
+    }
+
+    /// 有写全档案的全部任务号(清理前对账开始时取一次,之后逐条集合查)
+    public func completeTaskIDs() -> Set<String> {
+        locked { Set(loadParsed().filter { $0.entry.kind == .taskArchive && $0.isComplete }.map(\.entry.id)) }
+    }
+
+    /// 检查点存档的出处:会话记录段 + 账序号
+    public struct CheckpointOrigin: Hashable, Sendable {
+        public let journalID: String?
+        public let ledgerSeq: Int
+
+        public init(journalID: String?, ledgerSeq: Int) {
+            self.journalID = journalID
+            self.ledgerSeq = ledgerSeq
+        }
+    }
+
+    /// 已存档的全部检查点出处(清理前对账开始时取一次)
+    public func checkpointOrigins() -> Set<CheckpointOrigin> {
+        locked {
+            Set(loadEntries().compactMap { entry in
+                guard entry.kind == .checkpointArchive,
+                      let origin = MemoryMarkdown.split(file: entry.body).fields["出处"].flatMap(MemoryMarkdown.checkpointOrigin) else {
+                    return nil
+                }
+                return CheckpointOrigin(journalID: origin.journalID, ledgerSeq: origin.seq)
+            })
+        }
+    }
+
+    /// 把任务档案与检查点存档两个目录刷到盘上:清理前对账写完、删会话记录之前调一次,免得断电后记录删了、补的档案却没落盘。
+    /// 目录里的文件逐个 fsync(干净的文件几乎不花时间),再对目录 F_FULLFSYNC 一次(让盘把缓存也写下去;不支持时退回 fsync)
+    public func flushToDisk() {
+        for folder in [tasksDirectory, checkpointsDirectory] {
+            for url in markdownFiles(in: folder) {
+                let file = open(url.path, O_RDONLY)
+                guard file >= 0 else { continue }
+                _ = fsync(file)
+                close(file)
+            }
+            let fd = open(folder.path, O_RDONLY)
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+            if fcntl(fd, F_FULLFSYNC) != 0 { _ = fsync(fd) }
+        }
+    }
+
     // MARK: - 内部
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {

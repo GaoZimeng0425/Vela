@@ -10,6 +10,11 @@ import Testing
 /// 补不进、任务还在跑的,这次不删。
 @Suite("记忆·清理前对账")
 struct MemoryReconcileTests {
+    /// 本进程在测试写记录之前启动(记录都是本进程开的)
+    static let launched = Date().addingTimeInterval(-3_600)
+    /// 本进程在记录写下之后才启动(记录都是上次进程开的)
+    static let relaunched = Date().addingTimeInterval(3_600)
+
     private func makeStore() -> MemoryStore {
         MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-\(UUID().uuidString)"))
     }
@@ -60,8 +65,8 @@ struct MemoryReconcileTests {
         let id = "20200101-100000-000001"
         try await writeTaskRun(journal, id: id, taskID: "t-1", end: .init(result: "completed", conclusion: "7 个"))
         let order = OrderProbe()
-        journal.prune(keepingDays: 30, ensureArchived: { sources in
-            let unarchived = archiver.ensureArchived(sources, board: board)
+        journal.prune(keepingDays: 30, ensureArchived: { collect in
+            let unarchived = archiver.ensureArchived(collect, board: board, launchedAt: Self.launched)
             // 对完账、还没删:档案已补回,记录还在
             order.note(archived: store.taskArchive(taskID: "t-1") != nil,
                        stillOnDisk: FileManager.default.fileExists(atPath: journal.fileURL(for: id).path))
@@ -93,7 +98,7 @@ struct MemoryReconcileTests {
         try await writeTaskRun(journal, id: "20200101-100000-000003", taskID: "t-stop",
                                end: .init(result: "failed", failureReason: "stopped"))
         let archiver = MemoryArchiver(store: store)
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger()) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.relaunched) })
         let done = try #require(store.taskArchive(taskID: "t-done"))
         #expect(done.outcome == .completed && done.conclusion == "调通了" && done.kind == "desktop")
         #expect(done.instruction == "用 〔已抹掉的密钥〕 调接口")
@@ -108,7 +113,7 @@ struct MemoryReconcileTests {
         for n in 1...3 { #expect(!exists(journal, "20200101-100000-00000\(n)")) }
     }
 
-    @Test("任务还在跑(看板上的卡没结束):不补「进程中断」,这份记录这次也不删;补不进记忆的同样不删")
+    @Test("本进程开的运行、卡没结束也没收尾行:当在跑,不补「进程中断」,这份记录这次也不删;补不进记忆的同样不删")
     func inFlightAndFailuresKept() async throws {
         let journal = makeJournal()
         try await writeTaskRun(journal, id: "20200101-100000-000001", taskID: "t-run", end: nil)
@@ -116,7 +121,7 @@ struct MemoryReconcileTests {
         try board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: "t-run", source: "main", recordedAt: 1,
                                        body: Data(#"{"instruction":"还在跑"}"#.utf8)))
         let store = makeStore()
-        journal.prune(keepingDays: 30, ensureArchived: { MemoryArchiver(store: store).ensureArchived($0, board: board) })
+        journal.prune(keepingDays: 30, ensureArchived: { MemoryArchiver(store: store).ensureArchived($0, board: board, launchedAt: Self.launched) })
         #expect(store.taskArchive(taskID: "t-run") == nil)
         #expect(exists(journal, "20200101-100000-000001"))
 
@@ -126,7 +131,7 @@ struct MemoryReconcileTests {
         let blocked = MemoryArchiver(store: MemoryStore(directory: blocker), warn: { _ in })
         let journal2 = makeJournal()
         try await writeTaskRun(journal2, id: "20200101-100000-000002", taskID: "t-2", end: .init(result: "completed"))
-        journal2.prune(keepingDays: 30, ensureArchived: { blocked.ensureArchived($0, board: TaskLedger()) })
+        journal2.prune(keepingDays: 30, ensureArchived: { blocked.ensureArchived($0, board: TaskLedger(), launchedAt: Self.launched) })
         #expect(exists(journal2, "20200101-100000-000002"))
     }
 
@@ -158,9 +163,92 @@ struct MemoryReconcileTests {
         #expect(archiver.saveCheckpoint(CheckpointRecord(journalID: ids[1], ledgerSeq: 7, text: "旧", recordedAt: Date())))
         try FileManager.default.removeItem(at: store.directory.appendingPathComponent("checkpoints"))
         #expect(!store.hasCheckpoint(journalID: ids[1], ledgerSeq: 7))
-        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger()) })
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.launched) })
         #expect(store.hasCheckpoint(journalID: ids[1], ledgerSeq: 7))
         #expect(store.entries().first { $0.kind == .checkpointArchive }?.line == "第 7 号")
         #expect(ids.map { exists(journal, $0) } == [false, false, true])
+    }
+
+    @Test("写到一半的档案(没有「原文」一行)不算已有:对账照卡补全,记录在写全之后才删")
+    func halfArchiveCompletedBeforePrune() async throws {
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        let board = TaskLedger()
+        try finishedCard(board, "t-1")
+        #expect(archiver.archive(try #require(board.card(taskID: "t-1"))))
+        // 截掉「原文」一行:像写到一半就崩了
+        let tasks = store.directory.appendingPathComponent("tasks")
+        let month = try #require(try FileManager.default.contentsOfDirectory(atPath: tasks.path).first)
+        let url = tasks.appendingPathComponent(month)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        try text.split(separator: "\n").filter { !$0.hasPrefix("原文") }.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        #expect(store.taskArchive(taskID: "t-1") != nil && !store.hasCompleteTaskArchive(taskID: "t-1"))
+        let journal = makeJournal()
+        let id = "20200101-100000-000001"
+        try await writeTaskRun(journal, id: id, taskID: "t-1", end: .init(result: "completed", conclusion: "7 个"))
+        let order = OrderProbe()
+        journal.prune(keepingDays: 30, ensureArchived: { collect in
+            let unarchived = archiver.ensureArchived(collect, board: board, launchedAt: Self.launched)
+            order.note(archived: store.hasCompleteTaskArchive(taskID: "t-1"),
+                       stillOnDisk: FileManager.default.fileExists(atPath: journal.fileURL(for: id).path))
+            return unarchived
+        })
+        #expect(order.seen == [.init(archived: true, stillOnDisk: true)])
+        // 读回取写全的那节(补写的,带「原文」一行)
+        #expect(store.entry(id: "t-1")?.body.contains("\n原文") == true)
+        #expect(!exists(journal, id))
+    }
+
+    @Test("一处判定:看板没卡、本进程开的、没收尾行 → 当在跑不补不删;同样的记录是上次进程开的 → 补「进程中断」")
+    func launchTimeDecidesInterrupted() async throws {
+        let journal = makeJournal()
+        let id = "20200101-100000-000001"
+        try await writeTaskRun(journal, id: id, taskID: "t-new", end: nil)
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.launched) })
+        #expect(store.taskArchive(taskID: "t-new") == nil)
+        #expect(exists(journal, id))
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: TaskLedger(), launchedAt: Self.relaunched) })
+        #expect(store.taskArchive(taskID: "t-new")?.outcome == .interrupted)
+        #expect(!exists(journal, id))
+    }
+
+    @Test("卡没走到结束、记录已有收尾行:照记录补;卡没结束、上次进程开的没收尾行:补「进程中断」")
+    func unfinishedCardFollowsJournal() async throws {
+        let journal = makeJournal()
+        try await writeTaskRun(journal, id: "20200101-100000-000001", taskID: "t-ended", end: .init(result: "completed", conclusion: "做完了"))
+        try await writeTaskRun(journal, id: "20200101-100000-000002", taskID: "t-old", end: nil)
+        let board = TaskLedger()
+        for (seq, taskID) in [(1, "t-ended"), (2, "t-old")] {
+            try board.apply(TaskBoardEvent(seq: seq, type: "task.desktop", subject: taskID, source: "main", recordedAt: 1,
+                                           body: Data(#"{"instruction":"还在跑"}"#.utf8)))
+        }
+        let store = makeStore()
+        let archiver = MemoryArchiver(store: store)
+        journal.prune(keepingDays: 30, ensureArchived: { archiver.ensureArchived($0, board: board, launchedAt: Self.relaunched) })
+        #expect(store.taskArchive(taskID: "t-ended")?.conclusion == "做完了")
+        #expect(store.taskArchive(taskID: "t-old")?.outcome == .interrupted)
+        #expect(!exists(journal, "20200101-100000-000001") && !exists(journal, "20200101-100000-000002"))
+    }
+
+    @Test("检查点出处没有会话记录段:记警告,照样存")
+    func checkpointWithoutJournalWarns() {
+        let store = makeStore()
+        let warnings = WarningSink()
+        let archiver = MemoryArchiver(store: store, warn: { warnings.add($0) })
+        let unarchived = archiver.ensureArchived({ _ in
+            ArchiveSources(taskRuns: [], checkpoints: [CheckpointRecord(journalID: nil, ledgerSeq: 7, text: "x", recordedAt: Date())])
+        }, board: TaskLedger(), launchedAt: Self.launched)
+        #expect(unarchived.isEmpty)
+        #expect(store.hasCheckpoint(journalID: nil, ledgerSeq: 7))
+        #expect(warnings.all.count == 1 && warnings.all.first?.contains("#7") == true)
+    }
+
+    final class WarningSink: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [String] = []
+        func add(_ text: String) { lock.withLock { list.append(text) } }
+        var all: [String] { lock.withLock { list } }
     }
 }

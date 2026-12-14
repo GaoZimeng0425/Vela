@@ -50,45 +50,64 @@ public struct ArchiveSources: Sendable, Equatable {
     public let taskRuns: [TaskRun]
     /// 这次要删的主 Agent 旧段里的检查点(出处 = 所在段 + 账序号,时刻取那一行落盘的时刻)
     public let checkpoints: [CheckpointRecord]
+    /// 这次要删、却读不出原料的记录 id:干活 Agent / 主 Agent 的记录读不出,或连开场行都读不出(分不出是谁的)。
+    /// 没有原料就没法对账,`prune` 把它们留着(超过两倍保留期才放弃)
+    public let unreadable: Set<String>
 
-    public init(taskRuns: [TaskRun], checkpoints: [CheckpointRecord]) {
+    public init(taskRuns: [TaskRun], checkpoints: [CheckpointRecord], unreadable: Set<String> = []) {
         self.taskRuns = taskRuns
         self.checkpoints = checkpoints
+        self.unreadable = unreadable
     }
 }
 
+/// 收对账原料的入口,交给 `prune` 的 `ensureArchived`:调用方先给出「这个任务号还要不要原料」(记忆里已有写全档案的不要),
+/// 再拿回原料。不要的干活 Agent 记录只读开场行,不整份读
+public typealias ArchiveCollector = (_ needsTask: (String) -> Bool) -> ArchiveSources
+
 extension SessionJournal {
-    /// 收对账的原料:每个记录文件先只读开场行分类——干活 Agent 的(kind = task)整份读出一份 `TaskRun`;
-    /// 主 Agent 的、又在 `deleting` 里的,读出其中的检查点。读不出的文件跳过(它们也不会因此被当成「已补」:没有原料就没有可删的依据,
-    /// 由调用方按自己的规矩处理)
-    func archiveSources(names: [String], deleting: Set<String>) -> ArchiveSources {
+    /// 收对账的原料(两段式):每个记录文件先只读开场行分类——干活 Agent 的(kind = task)按开场行上的任务号问 `needsTask`,
+    /// 要的才整份读出一份 `TaskRun`;主 Agent 的、又在 `deleting` 里的,读出其中的检查点。
+    /// 要删的文件读不出(开场行读不出,或干活 Agent / 主 Agent 的记录整份读不出)记进 `unreadable`:没有原料就没有可删的依据
+    func archiveSources(names: [String], deleting: Set<String>, needsTask: (String) -> Bool = { _ in true }) -> ArchiveSources {
         var runs: [ArchiveSources.TaskRun] = []
         var checkpoints: [CheckpointRecord] = []
+        var unreadable = Set<String>()
         for name in names.sorted() where name.hasSuffix(".jsonl") {
             let id = String(name.dropLast(".jsonl".count))
             let url = fileURL(for: id)
-            guard case .sessionStart(let start)? = Self.firstLine(url)?.entry else { continue }
+            guard case .sessionStart(let start)? = Self.firstLine(url)?.entry else {
+                if deleting.contains(id) { unreadable.insert(id) }
+                continue
+            }
             switch start.kind {
             case .task:
-                guard let lines = try? Self.readLines(url), let run = Self.taskRun(id, lines) else { continue }
+                if let taskID = start.taskRun?.taskID, !needsTask(taskID) { continue }
+                guard let lines = try? Self.readLines(url), let run = Self.taskRun(id, lines) else {
+                    if deleting.contains(id) { unreadable.insert(id) }
+                    continue
+                }
                 runs.append(run)
             case .agent where deleting.contains(id):
-                guard let lines = try? Self.readLines(url) else { continue }
+                guard let lines = try? Self.readLines(url) else {
+                    unreadable.insert(id)
+                    continue
+                }
                 checkpoints += Self.checkpoints(id, lines)
             default:
                 continue
             }
         }
-        return ArchiveSources(taskRuns: runs, checkpoints: checkpoints)
+        return ArchiveSources(taskRuns: runs, checkpoints: checkpoints, unreadable: unreadable)
     }
 
-    /// 文件的第一行(开场行很短,只读开头一块,不把整份读进来)
+    /// 文件的第一行(开场行很短,只读开头一块,不把整份读进来;容错解码,同 `readLines`)
     static func firstLine(_ url: URL) -> JournalLine? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let head = try? handle.read(upToCount: 64 * 1024),
               let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: true).first else { return nil }
-        return try? JSONDecoder().decode(JournalLine.self, from: Data(line))
+        return try? JSONDecoder().decode(JournalLine.self, from: Data(String(decoding: line, as: UTF8.self).utf8))
     }
 
     /// 一份干活 Agent 的会话记录 → 对账原料。步骤 = 执行过的工具结果(带执行耗时的;补配对的「未执行」「已取消」没有耗时,
