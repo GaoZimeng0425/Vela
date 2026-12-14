@@ -6,7 +6,7 @@ import Testing
 
 /// 测试里等异步结果的确定性写法:被等的那几样东西一变就发信号,每来一次信号重查一次条件。
 /// 不看墙钟、不设时限——条件成立前一直等,判断对错不依赖调度快慢;万一挂死,由套件的 `.timeLimit` 兜底:
-/// 时限到了任务被取消,等待随即醒来、记一条失败返回,不会一直挂着。
+/// 时限到了任务被取消,等待随即醒来、在调用处记一条失败并抛 CancellationError,不会一直挂着,测试也不再往下走。
 /// 不漏信号:查条件与登记等待在主线程的同一段同步代码里;别处的变化先落地、再切到主线程发信号,
 /// 所以变化要么在查条件之前(查得到),要么之后(叫得醒)。信号源要在被等的变化发生之前接上(建测试环境时)。
 @MainActor
@@ -23,11 +23,11 @@ final class ChangeSignal {
     }
 
     /// 等到条件成立
-    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         while !condition() {
             if Task.isCancelled {
                 Issue.record("等的条件还没成立就被取消了(多半是超过了套件时限)", sourceLocation: sourceLocation)
-                return
+                throw CancellationError()
             }
             // 取消时发一次信号把自己叫醒(fire 切到主线程,排在这段同步代码之后,登记过的等待一定叫得到)
             await withTaskCancellationHandler {

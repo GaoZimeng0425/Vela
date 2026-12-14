@@ -51,7 +51,9 @@ struct AgentAssemblyTests {
         let signal: ChangeSignal
 
         /// 等到条件成立(见 `ChangeSignal`)
-        @MainActor func until(_ condition: () -> Bool) async { await signal.until(condition) }
+        @MainActor func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await signal.until(condition, sourceLocation: sourceLocation)
+        }
     }
 
     private func makeRig(store: EventStore, journal: SessionJournal? = nil, main mainModel: Model, worker workerModel: Model,
@@ -123,10 +125,10 @@ struct AgentAssemblyTests {
                               holding: [1])
         let rig = await makeRig(store: .inMemory(), main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]))
         rig.agents.entries.typed("先查查")
-        await rig.until { mainModel.requests.count == 1 }
+        try await rig.until { mainModel.requests.count == 1 }
         // 按住听写热键:会话协调器开听写,主 Agent 不受影响
         rig.coordinator.press(.dictation)
-        await rig.until { rig.dictation.ran }
+        try await rig.until { rig.dictation.ran }
         rig.coordinator.release(.dictation)
         await rig.coordinator.waitForIdle()
         #expect(rig.main.isRunning)
@@ -135,7 +137,7 @@ struct AgentAssemblyTests {
         rig.coordinator.release(.agent)
         await rig.coordinator.waitForIdle()
         #expect(rig.main.isRunning)
-        await rig.until { rig.feed.messages.contains { $0.kind == .user("顺便看下天气", .voice) && $0.mark == .pending } }
+        try await rig.until { rig.feed.messages.contains { $0.kind == .user("顺便看下天气", .voice) && $0.mark == .pending } }
         mainModel.release(1)
         await rig.main.settle()
         #expect(mainModel.requests.count == 2)
@@ -149,7 +151,7 @@ struct AgentAssemblyTests {
                                 said: "改正式些", selection: "随便写的一段")
         rig.coordinator.press(.agent)
         rig.coordinator.release(.agent)
-        await rig.until { mainModel.requests.count == 1 }
+        try await rig.until { mainModel.requests.count == 1 }
         await rig.main.settle()
         let text = try #require(userTexts(mainModel.requests[0]).last)
         #expect(text.hasPrefix("〔语音 · event:"))
@@ -165,7 +167,7 @@ struct AgentAssemblyTests {
                                 said: "改正式些", selection: long)
         rig.coordinator.press(.agent)
         rig.coordinator.release(.agent)
-        await rig.until { mainModel.requests.count == 1 }
+        try await rig.until { mainModel.requests.count == 1 }
         await rig.main.settle()
         let text = try #require(userTexts(mainModel.requests[0]).last)
         #expect(text.contains("用户说:「改正式些」"))
@@ -181,9 +183,9 @@ struct AgentAssemblyTests {
         let signal = entrySignal(entries, feed)
         entries.typed("攒着的")
         entries.open()
-        await signal.until { entries.isDrained }
+        try await signal.until { entries.isDrained }
         entries.typed("开着时的")
-        await signal.until { entries.isDrained && feed.messages.count == 4 }
+        try await signal.until { entries.isDrained && feed.messages.count == 4 }
         #expect(feed.messages.map(\.mark) == [.unprocessed, nil, .unprocessed, nil])
         #expect(feed.messages.first?.kind == .user("攒着的", .text))
         #expect(feed.messages.dropFirst(2).first?.kind == .user("开着时的", .text))
@@ -199,12 +201,12 @@ struct AgentAssemblyTests {
         let signal = entrySignal(entries, feed)
         entries.typed("一")
         entries.expireHeld(after: .zero)
-        await signal.until { entries.isDrained }
+        try await signal.until { entries.isDrained }
         #expect(feed.messages.first?.mark == .unprocessed)
         #expect(feed.messages.contains { if case .notice = $0.kind { true } else { false } })
         entries.open()
         entries.typed("二")
-        await signal.until { entries.isDrained }  // 交完 = hub 已收下(写进日志库)
+        try await signal.until { entries.isDrained }  // 交完 = hub 已收下(写进日志库)
         #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["二"])
     }
 
@@ -222,7 +224,7 @@ struct AgentAssemblyTests {
         #expect(try store.events(ofType: "input.typed").events.isEmpty)
         #expect(feed.messages.map(\.mark) == [.unsent, .unsent])
         entries.open()
-        await signal.until { entries.isDrained && feed.messages.isEmpty }  // 交完(hub 已收下);「待发送」那两条撤下
+        try await signal.until { entries.isDrained && feed.messages.isEmpty }  // 交完(hub 已收下);「待发送」那两条撤下
         #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["一", "二"])
     }
 
@@ -237,7 +239,7 @@ struct AgentAssemblyTests {
         let stuckWorker = Model([WorkerAgentPoolTests.say("x")], holding: [1])
         let first = await makeRig(store: try EventStore(url: url), journal: journal, main: firstMain, worker: stuckWorker)
         first.agents.entries.typed("建备忘录")
-        await first.until { first.board.allCards.first?.column == .running }
+        try await first.until { first.board.allCards.first?.column == .running }
         await first.main.settle()
         let taskID = try #require(first.board.allCards.first?.taskID)
 
@@ -247,11 +249,11 @@ struct AgentAssemblyTests {
                                    worker: Model([WorkerAgentPoolTests.say("x")]))
         #expect(second.board.card(taskID: taskID)?.column == .failed)
         #expect(second.board.card(taskID: taskID)?.steps.isEmpty == true)
-        await second.until { secondMain.requests.count == 1 }
+        try await second.until { secondMain.requests.count == 1 }
         #expect(userTexts(secondMain.requests[0]).last?.hasPrefix("〔任务结果 · 任务 \(taskID) 失败〕\n原因:进程重启") == true)
         await second.main.settle()
         #expect(second.feed.messages.contains { $0.kind == .task(taskID: taskID) })
-        await second.until { second.feed.tasks[taskID]?.stage == .failed }
+        try await second.until { second.feed.tasks[taskID]?.stage == .failed }
         stuckWorker.release(1)
     }
 

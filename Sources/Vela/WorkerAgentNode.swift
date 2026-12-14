@@ -127,7 +127,9 @@ final class WorkerAgentPool {
 
     // MARK: - 直通
 
-    /// 直通任务事件里资料段的字段名(看板不读它)
+    /// 直通任务事件里资料段的字段名(看板不读它)。
+    /// 不变式:写入方必须先用 EventInputLabel.escape 转义(EntryEventText.passThroughMaterial 已做),
+    /// 否则外来正文能在干活 Agent 的开场里伪造出〔…〕标签行与资料段起头行
     static let materialField = "material"
 
     /// 直通任务的任务号:入口事件的序号 + 干活 Agent 类型——同一条入口直通给几种干活 Agent 就是几件任务,
@@ -141,6 +143,7 @@ final class WorkerAgentPool {
     /// 与主 Agent 派的活走同一条路(路由规则 8 保证这条 task.<kind> 能回到本节点与看板)。
     /// 等 hub 收下(或说重复)再返回:返回之后这条入口投递才记「已处理」。
     /// 先查日志:这条入口已经套出过这件任务(上次交进了日志、投递却没来得及记完)就不再交,也不报「未处理」。
+    /// 已知限制:查日志出错时 eventsUnderRoot 返回空,重启时这条会多报一行「未处理」(不影响任务本身)
     /// 上次进程留下、还待取的:不自动跑,交给 onDiscardedEntry 上屏「未处理」,投递记出错
     func passThrough(_ event: SubscriberEvent, emit: EmitHandle, node: String) async throws {
         let taskID = Self.passThroughTaskID(event, kind: node)

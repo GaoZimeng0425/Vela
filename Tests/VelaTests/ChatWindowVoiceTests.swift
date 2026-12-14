@@ -8,7 +8,7 @@ import Testing
 @Suite("对话窗口语音按钮", .timeLimit(.minutes(1)))
 struct ChatWindowVoiceTests {
     @Test("点开录、再点停:识别出的文字接在草稿末尾、输入框拿回焦点,不发给主 Agent")
-    func dictationLandsInDraft() async {
+    func dictationLandsInDraft() async throws {
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                              agent: AgentAssemblyTests.HoldingDictation())
         let feed = ChatFeed()
@@ -25,7 +25,7 @@ struct ChatWindowVoiceTests {
         voice.toggle()
         #expect(voice.phase == .recording)
         voice.toggle()
-        await signal.until { controller.input.draft != "帮我" }
+        try await signal.until { controller.input.draft != "帮我" }
         #expect(controller.input.draft == "帮我打开日历")
         #expect(controller.input.focusToken == focus + 1)
         #expect(sent.isEmpty)

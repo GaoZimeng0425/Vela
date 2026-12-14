@@ -62,7 +62,7 @@ struct TaskBoardNodeTests {
                           from: "desktop")
         await hub.receive(event("s1", "task.desktop.stop", "t1"), from: "main")
         await hub.receive(event("u1", "task.undelivered", "t1"), from: "desktop")
-        await signal.until { board.card(taskID: "t1")?.handlings.count == 9 }
+        try await signal.until { board.card(taskID: "t1")?.handlings.count == 9 }
         let final = try #require(board.card(taskID: "t1"))
         #expect(final.column == .completed)
         #expect(final.handlings.first == TaskHandling(seq: 1, actor: "main", at: final.dispatchedAt!, action: .moved(to: .dispatched)))
@@ -89,8 +89,8 @@ struct TaskBoardNodeTests {
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         let ghost = try #require(await hub.receive(event("g", "task.progress", "ghost", ["phase": .string("start")]), from: "desktop"))
         await hub.receive(event("d", "task.desktop", "t1", ["instruction": .string("x")]), from: "main")
-        await signal.until { board.card(taskID: "t1") != nil }
-        await signal.until { (try? store.deliveries(for: "board", states: [.failed]).map(\.seq)) == [ghost.seq] }
+        try await signal.until { board.card(taskID: "t1") != nil }
+        try await signal.until { (try? store.deliveries(for: "board", states: [.failed]).map(\.seq)) == [ghost.seq] }
     }
 
     @Test("重启:补发没跑完的任务的失败事件,看板从头重放——卡留着已走的步骤,进「失败」")
@@ -107,7 +107,7 @@ struct TaskBoardNodeTests {
             await hub.receive(event("done-d", "task.desktop", "done", ["instruction": .string("x")]), from: "main")
             await hub.receive(event("done-c", "task.completed", "done", ["conclusion": .string("好了")]), from: "desktop")
             await sendHalfDone(hub, "half")
-            await signal.until { board.card(taskID: "half")?.steps.count == 1 }
+            try await signal.until { board.card(taskID: "half")?.steps.count == 1 }
             await hub.disconnect(TaskBoardNode.nodeID)
         }
         // 这一个进程:新的日志库连接、新的看板
@@ -146,7 +146,7 @@ struct TaskBoardNodeTests {
         await hub.receive(event("b-f", "task.failed", "b", ["reason": .string("stopped")]), from: "desktop")
         await hub.receive(event("x", "task.progress", "nobody", ["phase": .string("start")]), from: "desktop")
         let last = try #require(try store.events(ofType: "task.*").events.last?.seq)
-        await signal.until { live.rejections.count == 1 && live.card(taskID: "b")?.column == .stopped }
+        try await signal.until { live.rejections.count == 1 && live.card(taskID: "b")?.column == .stopped }
         let file = tempURL("jsonl")
         defer { try? FileManager.default.removeItem(at: file) }
         try store.export(seqs: 1...last, to: file)
@@ -205,10 +205,10 @@ struct TaskBoardNodeTests {
         #expect(outcome.rejections.isEmpty)
         #expect(board.allCards.count == 1)
         #expect(board.card(taskID: "t1")?.handlings.count == 2)
-        await signal.until { (try? store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).isEmpty) == true }
+        try await signal.until { (try? store.deliveries(for: TaskBoardNode.nodeID, states: [.pending]).isEmpty) == true }
         // 接着取那一轮也走完:送一条哨兵,投递按先后逐条交,哨兵建了卡,它之前的都已处理完——仍然只有两笔经手
         await sendSentinel(hub)
-        await signal.until { board.card(taskID: "sentinel") != nil }
+        try await signal.until { board.card(taskID: "sentinel") != nil }
         #expect(board.card(taskID: "t1")?.handlings.count == 2)
         #expect(board.rejections.isEmpty)
     }
@@ -237,7 +237,7 @@ struct TaskBoardNodeTests {
         #expect(outcome.reissued.isEmpty)
         // 哨兵排在新旧事件之后:它建了卡,之前的都已处理完,再断言没有重复、没有多出的
         await sendSentinel(hub)
-        await signal.until { board.card(taskID: "sentinel") != nil }
+        try await signal.until { board.card(taskID: "sentinel") != nil }
         #expect(board.rejections.isEmpty)
         #expect(board.allCards.count == oldCount + newCount + 1)
         #expect(board.allCards.filter { $0.taskID.hasPrefix("o") }.allSatisfy { $0.column == .completed && $0.handlings.count == 2 })

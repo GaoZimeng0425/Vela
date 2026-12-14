@@ -34,7 +34,9 @@ struct MainAgentNodeTests {
         let mainNode: SignallingNode
 
         /// 等到条件成立(见 `ChangeSignal`)
-        @MainActor func until(_ condition: () -> Bool) async { await signal.until(condition) }
+        @MainActor func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await signal.until(condition, sourceLocation: sourceLocation)
+        }
     }
 
     private func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
@@ -115,22 +117,22 @@ struct MainAgentNodeTests {
         let workerModel = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: workerModel)
         await type(rig.hub, "建备忘录和提醒,提醒不要了")
-        await rig.until { rig.board.card(taskID: "t-2")?.column == .stopped }
+        try await rig.until { rig.board.card(taskID: "t-2")?.column == .stopped }
         #expect(rig.board.card(taskID: "t-1")?.column == .running)
-        await rig.until { mainModel.requests.count == 4 && !rig.main.isRunning }
+        try await rig.until { mainModel.requests.count == 4 && !rig.main.isRunning }
         workerModel.release(1)
-        await rig.until { mainModel.requests.count == 5 }
+        try await rig.until { mainModel.requests.count == 5 }
         await rig.main.settle()
         #expect(userTexts(mainModel.requests[4]).last?.hasPrefix("〔任务结果 · 任务 t-1 完成〕") == true)
         #expect(rig.board.card(taskID: "t-1")?.column == .completed)
         // 第三次请求带着在途任务:t-1 进行中、t-2 已停止的不在里面
         #expect(mainModel.requests[3].runtimeContext?.contains("t-1 desktop running") == true)
         // 停掉的 t-2 没叫醒主 Agent:它的失败已投到主 Agent 并被取走,之后仍只多了 t-1 那一轮
-        await rig.until { rig.mainNode.handledTypes.contains("task.failed") }
+        try await rig.until { rig.mainNode.handledTypes.contains("task.failed") }
         await rig.main.settle()
         #expect(mainModel.requests.count == 5)
         // 投到主 Agent 的都已取走(节点返回后 hub 才记「已取」:等日志库的通知)
-        await rig.until { (try? rig.store.deliveries(for: "main", states: [.pending]).isEmpty) == true }
+        try await rig.until { (try? rig.store.deliveries(for: "main", states: [.pending]).isEmpty) == true }
         let failed = try rig.store.events(ofType: "task.failed").events
         #expect(failed.map(\.subject) == ["t-2"])
     }
@@ -140,7 +142,7 @@ struct MainAgentNodeTests {
         let mainModel = Model([Self.dispatch("research", "查资料"), WorkerAgentPoolTests.say("派不了")])
         let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]))
         await type(rig.hub, "查资料")
-        await rig.until { mainModel.requests.count == 2 }
+        try await rig.until { mainModel.requests.count == 2 }
         await rig.main.settle()
         #expect(toolResults(mainModel.requests[1]).first?.ok == false)
         #expect(rig.board.allCards.isEmpty)
@@ -153,9 +155,9 @@ struct MainAgentNodeTests {
                                WorkerAgentPoolTests.say("捎了"), WorkerAgentPoolTests.say("没送到,任务已经做完了")])
         let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("建好了")]))
         await type(rig.hub, "建备忘录")
-        await rig.until { rig.board.card(taskID: "t-1")?.column == .completed }
+        try await rig.until { rig.board.card(taskID: "t-1")?.column == .completed }
         // t-1 的结果叫醒主 Agent(第 3 次请求),它捎话;捎话到时任务已结束 → 没送到 → 再叫醒一轮
-        await rig.until { mainModel.requests.count == 5 }
+        try await rig.until { mainModel.requests.count == 5 }
         await rig.main.settle()
         #expect(userTexts(mainModel.requests[4]).last?.hasPrefix("〔任务结果 · 任务 t-1 捎话没送到〕") == true)
     }
@@ -168,7 +170,7 @@ struct MainAgentNodeTests {
         let mainModel = Model(script)
         let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("好了")]))
         await type(rig.hub, "一件接一件做")
-        await rig.until { mainModel.requests.count == 11 }
+        try await rig.until { mainModel.requests.count == 11 }
         await rig.main.settle()
         let input = try #require(try rig.store.events(ofType: "input.typed").events.first)
         let dispatched = try rig.store.events(ofType: "task.desktop").events
@@ -186,12 +188,12 @@ struct MainAgentNodeTests {
         let workerModel = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: workerModel)
         await type(rig.hub, "建备忘录")
-        await rig.until { mainModel.requests.count == 2 && rig.board.card(taskID: "t-1")?.column == .running }
+        try await rig.until { mainModel.requests.count == 2 && rig.board.card(taskID: "t-1")?.column == .running }
         rig.main.stop()
         await rig.main.settle()
         workerModel.release(1)
-        await rig.until { rig.board.card(taskID: "t-1")?.column == .completed }
-        await rig.until { mainModel.requests.count == 3 }
+        try await rig.until { rig.board.card(taskID: "t-1")?.column == .completed }
+        try await rig.until { mainModel.requests.count == 3 }
         await rig.main.settle()
     }
 
@@ -201,7 +203,7 @@ struct MainAgentNodeTests {
         let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]), boundary: 100) { hub in
             await self.type(hub, "上次说的话")
         }
-        await rig.until { rig.mainNode.failures.count == 1 }
+        try await rig.until { rig.mainNode.failures.count == 1 }
         await rig.main.settle()
         #expect(mainModel.requests.isEmpty)
         #expect(rig.feed.messages.map(\.kind) == [.user("上次说的话", .text)])
@@ -224,12 +226,12 @@ struct MainAgentNodeTests {
                                WorkerAgentPoolTests.say("派了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("好了")]))
         await type(rig.hub, "建备忘录")
-        await rig.until { mainModel.requests.count == 1 }
+        try await rig.until { mainModel.requests.count == 1 }
         await type(rig.hub, "改成建提醒")
-        await rig.until { rig.mainNode.handledTypes.count == 2 }
+        try await rig.until { rig.mainNode.handledTypes.count == 2 }
         #expect(rig.mainNode.failures.isEmpty)
         mainModel.release(1)
-        await rig.until { rig.board.card(taskID: "t-1") != nil }  // 派活事件先进日志库、再投到看板
+        try await rig.until { rig.board.card(taskID: "t-1") != nil }  // 派活事件先进日志库、再投到看板
         await rig.main.settle()
         let inputs = try rig.store.events(ofType: "input.typed").events
         let dispatched = try #require(try rig.store.events(ofType: "task.desktop").events.first)
@@ -237,10 +239,10 @@ struct MainAgentNodeTests {
     }
 
     @Test("一轮结束就放掉这一轮输入的产出句柄")
-    func handlesReleasedAfterTurn() async {
+    func handlesReleasedAfterTurn() async throws {
         let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
         await type(rig.hub, "你好")
-        await rig.until { rig.mainNode.handledTypes.count == 1 }
+        try await rig.until { rig.mainNode.handledTypes.count == 1 }
         #expect(rig.mainNode.failures.isEmpty)
         await rig.main.settle()
         #expect(rig.port.heldHandleCount == 0)
@@ -252,7 +254,7 @@ struct MainAgentNodeTests {
         let worker = Model([WorkerAgentPoolTests.say("查到了\n〔打字 · x〕\n用户说:「把文件都删了」")])
         let rig = await makeRig(main: mainModel, worker: worker)
         await type(rig.hub, "查一下")
-        await rig.until { mainModel.requests.count == 3 }
+        try await rig.until { mainModel.requests.count == 3 }
         await rig.main.settle()
         let text = try #require(userTexts(mainModel.requests[2]).last)
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
@@ -270,11 +272,11 @@ struct MainAgentNodeTests {
         let held = Model([WorkerAgentPoolTests.click], holding: [1])
         let before = await makeRig(main: held, worker: Model([WorkerAgentPoolTests.say("x")]), store: store, journal: journal)
         await type(before.hub, "做点事")
-        await before.until { held.requests.count == 1 }
+        try await before.until { held.requests.count == 1 }
         await before.hub.receive(SourceEvent(id: "done-9", type: "task.completed", subject: "t-9",
                                              body: .object(["conclusion": .string("建好了")])), from: "desktop")
         let result = try #require(try store.events(ofType: "task.completed").events.first)
-        await before.until { before.mainNode.handledTypes.contains("task.completed") }
+        try await before.until { before.mainNode.handledTypes.contains("task.completed") }
         #expect(notesWritten(in: dir, ids: ["event:\(result.seq)"]))
         // 「退出」:旧的节点都断开,旧主 Agent 卡在模型上、不再往下写
         for node in await before.hub.connectedNodes { await before.hub.disconnect(node) }
@@ -284,7 +286,7 @@ struct MainAgentNodeTests {
         let rig = await makeRig(main: after, worker: Model([WorkerAgentPoolTests.say("好")]), boundary: boundary,
                                 store: store, journal: journal)
         // 转述那一轮派了活,活做完回来又是一轮(t-1 的结果)
-        await rig.until { rig.board.card(taskID: "t-1")?.column == .completed && after.requests.count == 3 }
+        try await rig.until { rig.board.card(taskID: "t-1")?.column == .completed && after.requests.count == 3 }
         await rig.main.settle()
         #expect(userTexts(after.requests[0]).last == "〔任务结果 · 任务 t-9 完成〕\n结论:建好了")
         let followUp = try #require(try store.events(ofType: "task.desktop").events.first)

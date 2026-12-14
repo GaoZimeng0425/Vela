@@ -57,7 +57,9 @@ struct AgentCommandsTests {
         let signal: ChangeSignal
 
         /// 等到条件成立(见 `ChangeSignal`)
-        @MainActor func until(_ condition: () -> Bool) async { await signal.until(condition) }
+        @MainActor func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await signal.until(condition, sourceLocation: sourceLocation)
+        }
     }
 
     private func makeRig(main mainModel: any LanguageModel, worker: Model = Model([WorkerAgentPoolTests.say("x")]),
@@ -98,29 +100,29 @@ struct AgentCommandsTests {
 
 
     @Test("Esc / 点按:停主 Agent 这一轮,在跑的任务照常做完,结果回来照常转述")
-    func interruptAllKeepsTasks() async {
+    func interruptAllKeepsTasks() async throws {
         let hold = AssistantMessage(text: "", calls: [])
         let mainModel = Model([MainAgentNodeTests.dispatch("desktop", "建备忘录"), hold, WorkerAgentPoolTests.say("好了")],
                               holding: [2])
         let worker = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: worker)
         rig.entries.sendTyped("建备忘录")
-        await rig.until { mainModel.requests.count == 2 && rig.board.allCards.first?.column == .running }
+        try await rig.until { mainModel.requests.count == 2 && rig.board.allCards.first?.column == .running }
         rig.commands.interruptAll()
         await rig.main.settle()
         #expect(!rig.main.isRunning)
         #expect(rig.board.allCards.first?.column == .running)
         worker.release(1)
-        await rig.until { rig.board.allCards.first?.column == .completed && mainModel.requests.count == 3 }
+        try await rig.until { rig.board.allCards.first?.column == .completed && mainModel.requests.count == 3 }
         await rig.main.settle()
     }
 
     @Test("对话窗口的语音按钮开收音:主 Agent 照跑")
-    func chatVoiceKeepsMain() async {
+    func chatVoiceKeepsMain() async throws {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
         let rig = await makeRig(main: mainModel)
         rig.entries.sendTyped("先做着")
-        await rig.until { mainModel.requests.count == 1 }
+        try await rig.until { mainModel.requests.count == 1 }
         var ended = false
         rig.coordinator.runChatVoice({ release in await release.wait() }, onEnded: { ended = true })
         rig.coordinator.finishChatVoice()
@@ -132,17 +134,17 @@ struct AgentCommandsTests {
     }
 
     @Test("Esc 只在回应用户的话时占着:打字那轮占、收尾放;任务结果开的转述轮不占")
-    func escapeFollowsPersonTurns() async {
+    func escapeFollowsPersonTurns() async throws {
         let mainModel = Model([MainAgentNodeTests.dispatch("desktop", "建备忘录"), WorkerAgentPoolTests.say("派了"),
                                WorkerAgentPoolTests.say("建好了")])
         let worker = Model([WorkerAgentPoolTests.say("建好了")], holding: [1])
         let rig = await makeRig(main: mainModel, worker: worker)
         rig.entries.sendTyped("建备忘录")
-        await rig.until { mainModel.requests.count == 2 }
+        try await rig.until { mainModel.requests.count == 2 }
         await rig.main.settle()
         #expect(rig.escape.log == [true, false])
         worker.release(1)
-        await rig.until { mainModel.requests.count == 3 }
+        try await rig.until { mainModel.requests.count == 3 }
         await rig.main.settle()
         #expect(rig.escape.log == [true, false])  // 转述那一轮没占
         // 收音会话也占
@@ -153,25 +155,25 @@ struct AgentCommandsTests {
     }
 
     @Test("停了之后同一次运行迟迟不收尾(某步不响应取消):过了时限先放掉 Esc")
-    func watchdogReleasesEscape() async {
+    func watchdogReleasesEscape() async throws {
         let stubborn = StubbornContext()
         let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), context: stubborn, stuckTimeout: .milliseconds(20))
         rig.entries.sendTyped("做点事")
-        await rig.until { stubborn.renders == 1 }
+        try await rig.until { stubborn.renders == 1 }
         #expect(rig.escape.log == [true])
         rig.commands.interruptAll()
-        await rig.until { rig.escape.log.last == false }
+        try await rig.until { rig.escape.log.last == false }
         #expect(rig.main.isRunning)  // 确实还卡着
         await stubborn.release()
         await rig.main.settle()
     }
 
     @Test("主 Agent 在跑时重新开始:不做,浮窗提示先停下来")
-    func startOverBusy() async {
+    func startOverBusy() async throws {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
         let rig = await makeRig(main: mainModel)
         rig.entries.sendTyped("做着")
-        await rig.until { mainModel.requests.count == 1 }
+        try await rig.until { mainModel.requests.count == 1 }
         await rig.commands.startOver()
         #expect(rig.panel.shown.last == .error("正在进行中:先按 Esc 停下来,再重新开始"))
         mainModel.release(1)

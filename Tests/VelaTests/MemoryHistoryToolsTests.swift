@@ -321,7 +321,7 @@ struct MemoryHistoryToolsTests {
 
         // 第二轮:模型回话时插进一句,下一步读进账,照抄它记笔记——出处是插话入账的序号
         main.receive(.person(id: "event:2", source: .text, transcript: "再说一件"))
-        await signal.until { model.requests.count == 3 }
+        try await signal.until { model.requests.count == 3 }
         main.receive(.person(id: "event:3", source: .text, transcript: "会议纪要发群里,记一下"))
         model.release(3)
         await main.settle()
