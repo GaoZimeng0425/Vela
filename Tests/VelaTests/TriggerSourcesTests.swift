@@ -19,9 +19,23 @@ struct TriggerSourcesTests {
         let messages: AsyncStream<String>
     }
 
-    private func config(hosts: [String]) -> String {
+    private func config(hosts: [String], names: [String] = ["ci"]) -> String {
         let list = hosts.map { "\"\($0)\"" }.joined(separator: ", ")
-        return #"{"hosts": [\#(list)], "webhooks": [{"name": "ci", "instruction": "看构建", "secret": "\#(secret)"}]}"#
+        let hooks = names.map { #"{"name": "\#($0)", "instruction": "看构建", "secret": "\#(secret)"}"# }.joined(separator: ", ")
+        return #"{"hosts": [\#(list)], "webhooks": [\#(hooks)]}"#
+    }
+
+    /// 用户路由表:webhook 入口只声明、只路由列出的名字(内建表是 webhook.* 一把抓)
+    private func routesFor(_ names: [String]) -> RouteTable {
+        var table = BuiltinRoutes.table
+        table.nodes[TriggerConfig.webhookEntry] = NodeDeclaration(produces: names.map { "webhook.\($0)" })
+        table.routes.removeAll { $0.from == "webhook.*" }
+        table.routes += names.map { Route(from: "webhook.\($0)", to: TaskRouteRules.mainNodeID) }
+        return table
+    }
+
+    private func writeRoutes(_ table: RouteTable, in dir: URL) throws {
+        try JSONEncoder().encode(table).write(to: dir.appendingPathComponent("routes.json"), options: .atomic)
     }
 
     /// 原子换掉 triggers.json:临时文件建时即 600,再改名(不会有一刻是 644)
@@ -32,10 +46,11 @@ struct TriggerSourcesTests {
     }
 
     @MainActor
-    private func makeRig(hosts: [String], port: @escaping @Sendable (TriggerConfig) -> UInt16 = { _ in 0 }) throws -> Rig {
+    private func makeRig(hosts: [String], routes table: RouteTable? = nil, port: @escaping @Sendable (TriggerConfig) -> UInt16 = { _ in 0 }) throws -> Rig {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-triggers-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try writeTriggers(config(hosts: hosts), in: dir)
+        if let table { try writeRoutes(table, in: dir) }
         let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
         let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
@@ -48,31 +63,33 @@ struct TriggerSourcesTests {
         let (messages, messageSink) = AsyncStream.makeStream(of: String.self)
         let sources = TriggerSources(reloader: reloader, hub: hub,
                                      notices: .init(routeLoad: { _ in }, problem: { _ in }, message: { messageSink.yield($0) }),
-                                     stateURL: nil, port: port)
-        sources.onApplied = { appliedSink.yield($0) }
-        sources.onListening = { listeningSink.yield($0) }
+                                     stateURL: nil, port: port,
+                                     onApplied: { appliedSink.yield($0) }, onListening: { listeningSink.yield($0) })
         return Rig(dir: dir, store: store, sources: sources, applied: applied, listening: listening, messages: messages)
     }
 
     /// 签好名的整条请求(Host 自定)
-    private func request(host: String) -> Data {
+    private func request(host: String, name: String = "ci") -> Data {
         let body = Data("{}".utf8)
-        let lines = ["POST /webhook/ci HTTP/1.1", "Host: \(host)", "Content-Length: \(body.count)",
+        let lines = ["POST /webhook/\(name) HTTP/1.1", "Host: \(host)", "Content-Length: \(body.count)",
                      "X-Vela-Delivery: \(UUID().uuidString)",
                      "X-Vela-Signature: \(WebhookSignature.header(body: body, secret: secret))"]
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + body
     }
 
-    private func send(_ port: UInt16, host: String) async throws -> String {
+    private func send(_ port: UInt16, host: String, name: String = "ci") async throws -> String {
         let client = try await RawClient.connect(port)
-        await client.send(request(host: host))
+        await client.send(request(host: host, name: name))
         return await client.readAll()
     }
 
     @Test("热重载换 hosts:改 triggers.json 之前隧道域名 421,改完(经目录监视、指纹变了)202 且事件进日志库")
     func hostsHotReload() async throws {
         let rig = try await makeRig(hosts: [])
-        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        defer {
+            try? FileManager.default.removeItem(at: rig.dir)
+            await rig.sources.stop()
+        }
         var applied = rig.applied.makeAsyncIterator()
         var listening = rig.listening.makeAsyncIterator()
         await rig.sources.startWatching()
@@ -87,7 +104,6 @@ struct TriggerSourcesTests {
         #expect(second.hosts == ["hook.example.com"])
         #expect(try await send(port, host: "hook.example.com").hasPrefix("HTTP/1.1 202 "))
         #expect(try rig.store.events(ofType: "webhook.*").events.map(\.type) == ["webhook.ci"])
-        await rig.sources.stop()
     }
 
     @Test("端口被占:不换端口,消息列表提示改 triggers.json 的 port")
@@ -96,11 +112,35 @@ struct TriggerSourcesTests {
         let taken = try await occupant.start(port: 0)
         defer { occupant.stop() }
         let rig = try await makeRig(hosts: [], port: { _ in taken })
-        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        defer {
+            try? FileManager.default.removeItem(at: rig.dir)
+            await rig.sources.stop()
+        }
         var messages = rig.messages.makeAsyncIterator()
         rig.sources.start()
         let text = try #require(await messages.next())
         #expect(text == "Webhook 端口 \(TriggerConfig.defaultPort) 被占用,改 triggers.json 的 port")
-        await rig.sources.stop()
+    }
+
+    @Test("同时改 routes.json(加声明与路由)和 triggers.json(加 webhook):新名字的第一个请求就按新表收下")
+    func routesAndTriggersTogether() async throws {
+        let rig = try await makeRig(hosts: [], routes: routesFor(["ci"]))
+        defer {
+            try? FileManager.default.removeItem(at: rig.dir)
+            await rig.sources.stop()
+        }
+        var applied = rig.applied.makeAsyncIterator()
+        var listening = rig.listening.makeAsyncIterator()
+        await rig.sources.startWatching()
+        rig.sources.start()
+        #expect(try #require(await applied.next()).webhooks.map(\.name) == ["ci"])
+        let port = try #require(await listening.next())
+
+        try writeRoutes(routesFor(["ci", "deploy"]), in: rig.dir)
+        try writeTriggers(config(hosts: [], names: ["ci", "deploy"]), in: rig.dir)
+        while let next = await applied.next(), !next.webhooks.contains(where: { $0.name == "deploy" }) {}
+        #expect(try await send(port, host: "127.0.0.1", name: "deploy").hasPrefix("HTTP/1.1 202 "))
+        let events = try rig.store.events(ofType: "webhook.*").events
+        #expect(events.map(\.type) == ["webhook.deploy"])
     }
 }

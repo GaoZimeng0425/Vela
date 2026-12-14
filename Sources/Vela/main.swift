@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !CommandLine.arguments.contains("--selftest") else { return }
         AppEnvironment.shared.agents.waitForMemoryWrites(timeout: .seconds(2))
+        // 断开 Webhook 连接、撤定时闹钟,最多等 1 秒
+        AppEnvironment.shared.triggers.stopForExit(timeout: 1)
     }
 
     /// --selftest 的子命令词表(optionValue 据此不把另一个子命令误当目录值)。
