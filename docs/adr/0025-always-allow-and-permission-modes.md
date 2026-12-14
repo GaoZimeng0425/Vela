@@ -51,7 +51,7 @@
   - 下载下来就跑的(与 npx 同一件事)、调插件的:`npm x`、`npm exec`、`pnpm dlx`、`npm explore`、`swift package plugin`;
   - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`、`npm pkg`、`pnpm up`——装什么由参数定,装的东西当场跑安装脚本;改了配置或清单(`npm config set script-shell`、`npm pkg set scripts.preinstall=…`),之后别的命令也照着跑;
   - 起服务、开监听口的:`git daemon`、`kubectl proxy`、`gem server`;
-  - 这一层只是前缀、后面还能跟别的子命令的:`pnpm recursive`、`yarn workspace`、`composer global`;`pip wheel`(当场构建远程地址上的包);
+  - 这一层只是前缀、后面还能跟别的子命令的:`pnpm recursive`(别名 `multi`)、`yarn workspace`、`yarn global`、`composer global`;`pip wheel`(当场构建远程地址上的包);
   - 再分一层里面再起命令、装东西的:`docker compose exec`、`docker compose run`、`dotnet tool install`、`gh extension install`;
   - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`;`gh workflow`(免审触发远端流程)、`gh api`(拿着用户的令牌发任意请求);`go env`。
 

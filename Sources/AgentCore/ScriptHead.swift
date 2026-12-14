@@ -214,8 +214,8 @@ enum ScriptHead {
         // `go env -w` 改的设置,之后每次构建都读
         "go": ["env"],
         // 这一层只是前缀,后面还能跟别的子命令:pnpm recursive 在所有子项目里并发跑一条命令,
-        // yarn workspace <包> <命令>、composer global <命令> 各在其作用域里再跑一条;update / upgrade 的别名
-        "pnpm": ["up", "recursive"], "yarn": ["up", "workspace"], "composer": ["global"],
+        // yarn workspace <包> <命令>、yarn global 与 composer global <命令> 各在其作用域里再跑一条;update / upgrade 的别名
+        "pnpm": ["up", "recursive", "multi"], "yarn": ["up", "workspace", "global"], "composer": ["global"],
         // pip wheel 当场构建远程地址上的包
         "pip": ["wheel"], "pip3": ["wheel"],
     ]
