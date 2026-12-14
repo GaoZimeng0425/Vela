@@ -26,7 +26,8 @@ final class WallClockTimer: ScheduleTimer {
         timer.schedule(wallDeadline: deadline, leeway: .milliseconds(500))
         timer.setEventHandler { MainActor.assumeIsolated { fire() } }
         timer.resume()
-        source = timer    }
+        source = timer
+    }
 }
 
 /// 睡眠醒来、系统时钟改了、时区变了:叫定时源重看一遍(墙上时间的闹钟在这几种情况下未必按新时间准点到)

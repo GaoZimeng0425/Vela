@@ -16,11 +16,12 @@ final class ScheduleState {
     private let url: URL?
     private(set) var entries: [String: Entry]
 
-    /// url 为 nil:只在内存里(测试)
     static let maxBytes = 1024 * 1024
 
+    /// url 为 nil:只在内存里(测试)。打开时顺手清掉上次写到一半留下的临时文件
     init(url: URL?) {
         self.url = url
+        if let url { RegularFile.removeLeftovers(of: url) }
         entries = url.map(Self.load) ?? [:]
     }
 

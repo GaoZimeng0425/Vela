@@ -52,12 +52,19 @@ public actor EventHub {
 
     /// 外部入口:只给事件源与组装根用(节点只有产出句柄)。
     /// 返回盖过章的事件;重复、被拒或没能落盘返回 nil(没落盘的不派发、不占序号,来源可重发)。
+    /// 要分清重复与拒收的来源用 `submit`。
     @discardableResult
     public func receive(_ event: SourceEvent, from source: String) -> SubscriberEvent? {
-        guard admitsInput(event, from: source) else { return nil }
+        submit(event, from: source).recorded
+    }
+
+    /// 外部入口,结果分三种:写进了、重复、拒收(行为与 receive 相同,只是不把后两种混成 nil)
+    @discardableResult
+    public func submit(_ event: SourceEvent, from source: String) -> IntakeOutcome {
+        guard admitsInput(event, from: source) else { return .refused }
         if routes.declares(node: source, produces: event.type) == false {
             report(.warning("入口 \(source) 交来的「\(event.type)」不在它声明的 produces 里,已拒收(id \(event.id))", area: .intake))
-            return nil
+            return .refused
         }
         return record(event, source: source, hops: 0, rootSeq: nil)
     }
@@ -70,7 +77,7 @@ public actor EventHub {
             report(.warning("节点 \(node) 产出的「\(event.type)」没有收下:\(reason)(id \(event.id),触发事件 #\(parent.seq))", area: .intake))
             return nil
         }
-        return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq)
+        return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq).recorded
     }
 
     /// 信任边界(ADR-0023 第 7 条):input.* 只收 voice、keyboard 交来的;入口与产出句柄两条路都查,
@@ -84,11 +91,11 @@ public actor EventHub {
         return true
     }
 
-    private func record(_ event: SourceEvent, source: String, hops: Int, rootSeq: Int?) -> SubscriberEvent? {
+    private func record(_ event: SourceEvent, source: String, hops: Int, rootSeq: Int?) -> IntakeOutcome {
         guard let store else {
             report(.error("事件日志打不开,事件不会被处理(来源 \(source),类型 \(event.type)):\(unavailableReason ?? "")",
                           area: .storage))
-            return nil
+            return .refused
         }
         let targets = routes.targets(forType: event.type, source: source)
         let stamped: SubscriberEvent?
@@ -98,11 +105,11 @@ public actor EventHub {
         } catch {
             report(.error("事件没能写进日志库,没有投递(来源 \(source),类型 \(event.type),id \(event.id)):\(error)",
                           area: .storage))
-            return nil
+            return .refused
         }
-        guard let stamped else { return nil }  // 重复:来源重发直接丢弃
+        guard let stamped else { return .duplicate }  // 重复:来源重发直接丢弃
         for node in targets { links[node]?.wake.yield() }
-        return stamped
+        return .recorded(stamped)
     }
 
     /// 注册并启动一个事件源:它交出的事件一律盖上它的 id 作为来源。

@@ -1,7 +1,8 @@
 import Foundation
 
 /// 时间表上的「点」(slot):每个定时项按时间表到点的那些时刻。
-/// - 每天 / 每周几的 HH:mm:按给定日历(含时区)算;夏令时跳过的时刻取其后第一个存在的时刻,重复的时刻取第一次。
+/// - 每天 / 每周几的 HH:mm:按给定日历(含时区)算;夏令时跳过的时刻取其后第一个存在的时刻;
+///   回拨日 HH:mm 出现两次时一天只算第一次——往后找落在两次之间、往回找落在第二次上,都归到(或跳过)这一天的第一次。
 /// - 每隔 N 分钟:从 1970-01-01 00:00 UTC 起每 N 分钟一个点(按绝对时间,不随夏令时与时区变)。
 ///   所以在半小时、45 分钟偏移的时区(如 UTC+5:30),every 60m 落在当地的 :30,不在整点。
 extension ScheduleSpec {
@@ -16,7 +17,9 @@ extension ScheduleSpec {
             for _ in 0..<9 {  // 一周内必有一个合格的日子;多走两步兜夏令时
                 guard let candidate = calendar.nextDate(after: cursor, matching: Self.components(hour, minute),
                                                         matchingPolicy: .nextTime, repeatedTimePolicy: .first) else { return nil }
-                if Self.allows(weekdays, candidate, calendar) { return candidate }
+                // 不是当天第一次的候选(回拨日两次之间往后找到的第二次)跳过:第一次已经在 date 之前
+                if Self.allows(weekdays, candidate, calendar),
+                   Self.firstOnSameDay(candidate, hour, minute, calendar) == candidate { return candidate }
                 cursor = candidate
             }
             return nil
@@ -37,11 +40,8 @@ extension ScheduleSpec {
                                                         matchingPolicy: .nextTime, repeatedTimePolicy: .first,
                                                         direction: .backward) else { return nil }
                 if candidate <= date, Self.allows(weekdays, candidate, calendar) {
-                    // 夏令时回拨日 HH:mm 出现两次:往回找可能落在第二次上,归一到这一天的第一次(与 nextSlot 同一个点),
-                    // 否则两次各算一个点、发两遍
-                    let first = nextSlot(after: calendar.startOfDay(for: candidate).addingTimeInterval(-0.001), calendar: calendar)
-                    if let first, first <= candidate, calendar.isDate(first, inSameDayAs: candidate) { return first }
-                    return candidate
+                    // 往回找可能落在回拨日的第二次上:归一到这一天的第一次(与 nextSlot 同一个点),否则两次各算一个点、发两遍
+                    return Self.firstOnSameDay(candidate, hour, minute, calendar)
                 }
                 cursor = candidate
             }
@@ -54,8 +54,18 @@ extension ScheduleSpec {
         switch self {
         case .every(let minutes): "every \(minutes)m"
         case .daily(let hour, let minute, let weekdays):
-            String(format: "at %02d:%02d", hour, minute) + (weekdays.isEmpty ? "" : " on " + weekdays.sorted().map(String.init).joined(separator: ","))
+            String(format: "at %02d:%02d", hour, minute)
+                + (weekdays.isEmpty ? "" : " on " + weekdays.sorted().map(String.init).joined(separator: ","))
         }
+    }
+
+    /// candidate 所在那一天里 HH:mm 的第一次(回拨日有两次;其余日子就是它自己)
+    private static func firstOnSameDay(_ candidate: Date, _ hour: Int, _ minute: Int, _ calendar: Calendar) -> Date {
+        let dayStart = calendar.startOfDay(for: candidate)
+        guard let first = calendar.nextDate(after: dayStart.addingTimeInterval(-0.001), matching: components(hour, minute),
+                                            matchingPolicy: .nextTime, repeatedTimePolicy: .first),
+              first <= candidate, calendar.isDate(first, inSameDayAs: candidate) else { return candidate }
+        return first
     }
 
     private static func components(_ hour: Int, _ minute: Int) -> DateComponents {

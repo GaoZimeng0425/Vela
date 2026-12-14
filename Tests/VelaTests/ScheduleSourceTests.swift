@@ -70,7 +70,8 @@ struct ScheduleSourceTests {
         let timer = ManualTimer()
         var delivered: [SourceEvent] = []
         /// hub 怎么回:收下(记进 delivered)、重复、拒收
-        var answer = HandoffResult.accepted
+        var answer = Answer.recorded
+        enum Answer { case recorded, duplicate, refused }
         /// 交出时顺手做的事(测试在交 hub 的当口换配置)
         var onDeliver: (@MainActor (SourceEvent) -> Void)?
         var missed: [ScheduleSource.Missed] = []
@@ -79,8 +80,14 @@ struct ScheduleSourceTests {
             state: state, calendar: calendar, now: { [unowned self] in self.now }, timer: timer,
             deliver: { [unowned self] event in
                 onDeliver?(event)
-                if self.answer == .accepted { self.delivered.append(event) }
-                return self.answer
+                switch self.answer {
+                case .recorded:
+                    self.delivered.append(event)
+                    return .recorded(SubscriberEvent(event, source: "schedule", seq: self.delivered.count,
+                                                     recordedAt: 0, hops: 0, rootSeq: self.delivered.count))
+                case .duplicate: return .duplicate
+                case .refused: return .refused
+                }
             },
             onMissed: { [unowned self] in self.missed.append($0) })
         private let calendar: Calendar
@@ -144,7 +151,7 @@ struct ScheduleSourceTests {
         #expect(edge.delivered.count == 1 && edge.missed.isEmpty)
     }
 
-    @Test("hub 拒收:不记已处理,闹钟拨到 60 秒后重试;重复:记已处理,不再发")
+    @Test("hub 拒收:不记已处理,退避 60、120、240 秒重试,封顶到下一个点;收下后复位;重复:记已处理")
     func refusedAndDuplicate() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
         await rig.source.update([brief]).value
@@ -153,7 +160,13 @@ struct ScheduleSourceTests {
         await rig.source.refresh().value
         #expect(rig.delivered.isEmpty)
         #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
-        rig.answer = .accepted
+        rig.now = date("2026-12-14T01:01:00Z")
+        await rig.source.refresh().value
+        #expect(rig.timer.armedAt == date("2026-12-14T01:03:00Z"))  // 120 秒
+        rig.now = date("2026-12-14T01:03:00Z")
+        await rig.source.refresh().value
+        #expect(rig.timer.armedAt == date("2026-12-14T01:07:00Z"))  // 240 秒
+        rig.answer = .recorded
         rig.now = date("2026-12-14T01:01:00Z")
         rig.timer.ring()
         await rig.source.refresh().value
@@ -163,10 +176,50 @@ struct ScheduleSourceTests {
         let dup = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
         await dup.source.update([brief]).value
         dup.now = date("2026-12-14T01:00:00Z")
-        dup.answer = .duplicate
+        dup.answer = .duplicate  // 复位后的重复
         await dup.source.refresh().value
         #expect(dup.state.handledThrough("brief") == date("2026-12-14T01:00:00Z"))
         #expect(dup.timer.armedAt == date("2026-12-15T01:00:00Z"))
+    }
+
+    @Test("退避封顶到下一个点;到了下一个点换成新的点、退避从 60 秒起;配置清空不拨重试")
+    func backoffCappedAndReset() async {
+        let every = ScheduleTrigger(name: "inbox", title: nil, instruction: "看收件箱", spec: .every(minutes: 5))
+        let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
+        await rig.source.update([every]).value
+        rig.answer = .refused
+        rig.now = date("2026-12-14T00:05:00Z")
+        await rig.source.refresh().value                     // 等 60
+        rig.now = date("2026-12-14T00:06:00Z")
+        await rig.source.refresh().value                     // 等 120 → 00:08
+        rig.now = date("2026-12-14T00:08:00Z")
+        await rig.source.refresh().value                     // 等 240 → 00:12,封顶到下一个点 00:10
+        #expect(rig.timer.armedAt == date("2026-12-14T00:10:00Z"))
+        rig.now = date("2026-12-14T00:10:00Z")
+        await rig.source.refresh().value                     // 新的点 00:10,从 60 秒起
+        #expect(rig.timer.armedAt == date("2026-12-14T00:11:00Z"))
+        await rig.source.update([]).value
+        #expect(rig.timer.armedAt == nil)
+    }
+
+    @Test("夏令时回拨日:01:30 出现两次,跨过两次只发一次(端到端)")
+    func repeatedTimeFiresOnce() async {
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York")!
+        let early = ScheduleTrigger(name: "early", title: nil, instruction: "x", spec: .daily(hour: 1, minute: 30, weekdays: []))
+        let rig = Rig(now: date("2026-11-01T04:00:00Z"), calendar: newYork)  // 当地 00:00 EDT
+        await rig.source.update([early]).value
+        #expect(rig.timer.armedAt == date("2026-11-01T05:30:00Z"))
+        rig.now = date("2026-11-01T05:30:00Z")              // 第一次 01:30 EDT
+        rig.timer.ring()
+        await rig.source.refresh().value
+        #expect(rig.delivered.count == 1)
+        #expect(rig.timer.armedAt == date("2026-11-02T06:30:00Z"))  // 第二次不拨,直接到次日
+        for now in ["2026-11-01T06:30:00Z", "2026-11-01T06:45:00Z", "2026-11-01T09:00:00Z"] {
+            rig.now = date(now)
+            await rig.source.refresh().value
+        }
+        #expect(rig.delivered.count == 1)
     }
 
     @Test("状态里「已处理到」比现在晚 6 小时以上(时间被往回拨):当刚第一次见到,不补,之后照常到点")
@@ -230,6 +283,11 @@ struct ScheduleSourceTests {
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
             .filter { $0.hasPrefix(".\(url.lastPathComponent).") }
         #expect(leftovers.isEmpty)  // 临时文件改名后不留
+        // 上次写到一半留下的临时文件:打开时清掉
+        let stale = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).dead.tmp")
+        try Data("x".utf8).write(to: stale)
+        _ = ScheduleState(url: url)
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
         // 重启:09:30 起来,09:00 晚于第一次见到,补
         let second = Rig(now: date("2026-12-14T01:30:00Z"), calendar: calendar, state: ScheduleState(url: url))
         await second.source.update([brief]).value
@@ -249,6 +307,26 @@ struct ScheduleSourceTests {
         let garbage = dir.appendingPathComponent("state.json")
         try Data("{ nope".utf8).write(to: garbage)
         #expect(ScheduleState(url: garbage).entries.isEmpty)
+    }
+
+    @Test("写失败(改名的目标是个非空目录):报 unwritable,不留临时文件;父目录不在就建成 700")
+    func regularFileWrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-rf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nested = root.appendingPathComponent("home/state.json")
+        try RegularFile.write(Data("{}".utf8), to: nested)
+        let dirMode = try FileManager.default.attributesOfItem(atPath: nested.deletingLastPathComponent().path)[.posixPermissions] as? NSNumber
+        #expect(dirMode?.intValue == 0o700)
+        let blocked = root.appendingPathComponent("blocked.json")
+        try FileManager.default.createDirectory(at: blocked.appendingPathComponent("inside"), withIntermediateDirectories: true)
+        #expect(throws: RegularFile.Failure.self) { try RegularFile.write(Data("{}".utf8), to: blocked) }
+        do {
+            try RegularFile.write(Data("{}".utf8), to: blocked)
+        } catch let failure as RegularFile.Failure {
+            if case .unwritable = failure {} else { Issue.record("应是 unwritable:\(failure)") }
+        }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".tmp") }
+        #expect(leftovers.isEmpty)
     }
 
     @Test("同一个点交给 hub 两次(状态没来得及记就重启):日志库里只有一条")

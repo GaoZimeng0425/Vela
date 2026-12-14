@@ -99,7 +99,7 @@ final class TriggerConfigLoader: @unchecked Sendable {
         case .success(let data)?: return .content(data)
         case .failure(let failure)?:
             switch failure {
-            case .unreadable(let reason): return .rejected("\(fileName) 读不出(\(reason)),沿用上一份有效的配置")
+            case .unreadable(let reason), .unwritable(let reason): return .rejected("\(fileName) 读不出(\(reason)),沿用上一份有效的配置")
             case .notRegular: return .rejected("\(fileName) 不是普通文件,不采用")
             case .tooLarge(let limit): return .rejected("\(fileName) 超过 \(limit / 1024) KiB,不采用")
             case .refused(let text): return .rejected(text)

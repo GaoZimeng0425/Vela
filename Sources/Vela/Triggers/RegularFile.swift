@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// 读写 ~/.vela 下的小配置 / 状态文件:读时先 open 再对同一个 fd 查(普通文件、大小,外加调用方的检查),从同一 fd 读——
-/// 查与读之间文件被换掉也读不到别的;写时先写同目录的临时文件(创建即 600)、再原子改名。
+/// 查与读之间文件被换掉也读不到别的;写时先写同目录的临时文件(创建即 600)、再原子改名、再 fsync 目录。
+/// 写会替换掉路径上的符号链接本身(改名覆盖的是链接,不写穿到它指向的文件):状态文件由 app 自己写,不支持链到别处。
 enum RegularFile {
     enum Failure: Error, Equatable {
         /// 打不开或读不出(原因);含符号链接还在、指向的文件没了
@@ -13,6 +14,8 @@ enum RegularFile {
         case tooLarge(Int)
         /// 调用方的检查没过(它给的说明)
         case refused(String)
+        /// 写不进(原因)
+        case unwritable(String)
     }
 
     /// 读;文件不存在(且不是断开的符号链接)返回 nil。符号链接按它指向的目标判。
@@ -46,20 +49,50 @@ enum RegularFile {
         }
     }
 
-    /// 原子写:同目录临时文件创建时就是 mode(不先 0644 再 chmod)→ 写完 → 改名覆盖
+    /// 原子写:父目录不在就建(700)→ 同目录临时文件创建时就是 mode(不先 0644 再 chmod)→ 写完 fsync
+    /// → 改名覆盖 → fsync 父目录(改名本身落盘)。任何一步失败都删掉临时文件
     static func write(_ data: Data, to url: URL, mode: mode_t = 0o600) throws {
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        let directory = url.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw Failure.unwritable("建不了目录 \(directory.path):\(error.localizedDescription)")
+        }
+        let temp = directory.appendingPathComponent("\(leftoverPrefix(of: url))\(UUID().uuidString).tmp")
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
-        guard fd >= 0 else { throw Failure.unreadable(String(cString: strerror(errno))) }
+        guard fd >= 0 else { throw Failure.unwritable(String(cString: strerror(errno))) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
             try handle.write(contentsOf: data)
             try handle.synchronize()
             try handle.close()
-            guard rename(temp.path, url.path) == 0 else { throw Failure.unreadable(String(cString: strerror(errno))) }
+            guard rename(temp.path, url.path) == 0 else { throw Failure.unwritable(String(cString: strerror(errno))) }
+        } catch let failure as Failure {
+            unlink(temp.path)
+            throw failure
         } catch {
             unlink(temp.path)
-            throw error
+            throw Failure.unwritable(error.localizedDescription)
         }
+        let directoryFD = open(directory.path, O_RDONLY | O_CLOEXEC)
+        if directoryFD >= 0 {
+            fsync(directoryFD)
+            close(directoryFD)
+        }
+    }
+
+    /// 清掉同一文件上次写到一半留下的临时文件(进程在改名前被杀)
+    static func removeLeftovers(of url: URL) {
+        let directory = url.deletingLastPathComponent()
+        let prefix = leftoverPrefix(of: url)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".tmp") {
+            unlink(directory.appendingPathComponent(name).path)
+        }
+    }
+
+    private static func leftoverPrefix(of url: URL) -> String {
+        ".\(url.lastPathComponent)."
     }
 }

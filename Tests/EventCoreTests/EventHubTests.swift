@@ -259,6 +259,34 @@ struct EventHubTests {
         #expect(await hub.receive(sourceEvent("e2"), from: "timer")?.seq == 2)  // 重发:序号没被占
     }
 
+    @Test("submit 分三种:写进(带盖章事件)、重复、拒收(信任边界、声明外、写不进、库打不开)")
+    func submitOutcomes() async throws {
+        let url = tempURL()
+        let store = try EventStore(url: url)
+        let nodes = ["timer": NodeDeclaration(produces: ["test.*"])]
+        let hub = EventHub(store: store, routes: table([Route(from: "test.tick", to: "n")], nodes: nodes))
+        let first = await hub.submit(sourceEvent("e1"), from: "timer")
+        #expect(first.recorded?.seq == 1 && first.recorded?.source == "timer")
+        // 重复:同来源同 id
+        #expect(await hub.submit(sourceEvent("e1"), from: "timer") == .duplicate)
+        // 信任边界:input.* 不是 voice/keyboard 交来的
+        #expect(await hub.submit(sourceEvent("i1", "input.typed"), from: "timer") == .refused)
+        // 声明外:timer 声明只产出 test.*
+        #expect(await hub.submit(sourceEvent("o1", "other.tick"), from: "timer") == .refused)
+        // 写不进:投递表插不进,整个事务回滚
+        let raw = try DatabaseQueue(path: url.path)
+        try await raw.write {
+            try $0.execute(sql: "CREATE TRIGGER fail_delivery BEFORE INSERT ON delivery BEGIN SELECT RAISE(ABORT, 'injected'); END")
+        }
+        #expect(await hub.submit(sourceEvent("e2"), from: "timer") == .refused)
+        try await raw.write { try $0.execute(sql: "DROP TRIGGER fail_delivery") }
+        #expect(await hub.submit(sourceEvent("e2"), from: "timer").recorded?.seq == 2)
+        // 日志库打不开
+        #expect(await EventHub(unavailable: "坏了").submit(sourceEvent("x"), from: "timer") == .refused)
+        // receive 是薄包装:重复返回 nil
+        #expect(await hub.receive(sourceEvent("e1"), from: "timer") == nil)
+    }
+
     @Test("日志库打不开:所有事件拒收并报错,节点接不上")
     func unavailableStoreRejectsEverything() async throws {
         let sink = ProblemSink()
