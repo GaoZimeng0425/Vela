@@ -284,6 +284,25 @@ struct MemoryReconcileTests {
         #expect(store.pendingFlush.files.isEmpty && store.pendingFlush.directories.isEmpty)
     }
 
+    @Test("对账补了档案、刷盘却有打不开的:补过的会话记录这次留着不删,记警告")
+    func unflushedKeepsJournal() async throws {
+        let journal = makeJournal()
+        let id = "20200101-100000-000003"
+        try await writeTaskRun(journal, id: id, taskID: "t-old", end: .init(result: "completed", conclusion: "做完了"))
+        let store = makeStore()
+        try store.saveCheckpoint(CheckpointArchive(text: "稿", journalID: "20200101-090000-000009", ledgerSeq: 3, recordedAt: Date()))
+        let stuck = try #require(store.pendingFlush.files.first)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: stuck)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stuck) }
+        let warnings = WarningSink()
+        journal.prune(keepingDays: 30, ensureArchived: {
+            MemoryArchiver(store: store, warn: { warnings.add($0) }).ensureArchived($0, board: TaskLedger(), openedHere: Self.ownRuns)
+        })
+        #expect(store.taskArchive(taskID: "t-old") != nil)
+        #expect(exists(journal, id))
+        #expect(warnings.all.contains { $0.contains(stuck) })
+    }
+
     @Test("检查点出处没有会话记录段:记警告,照样存")
     func checkpointWithoutJournalWarns() {
         let store = makeStore()

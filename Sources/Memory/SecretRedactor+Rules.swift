@@ -6,7 +6,10 @@ import Foundation
 // 已知取舍(不抹或误抹,接受):
 // - 命令行参数 `--password Hunter22abc`、`-p Hunter22abc` 不抹:键与值之间只有空格,与普通句子分不开;
 // - 不带分隔符的英文写法(`password Hunter22abc`)不抹,理由同上(中文键名另有规则);
-// - 代码片段会误抹:`password = getPassword()`、`token: config.token` 的右边按值换成占位符。
+// - 代码片段会误抹:`password = getPassword()`、`token: config.token` 的右边按值换成占位符;
+// - YAML 多行值最多抹 500 行,第 501 行起原样保留(正常的私钥、证书链到不了这个长度);
+// - 网址的密码段不收 ? 和 #(那是查询与片段的起头),`postgres://u:pa#ss123@host/db` 不抹——RFC 要求密码里的这两个字符百分号编码;
+// - `secret_id` / `SecretId` 按密钥抹,AWS 的 `SecretId: arn:aws:secretsmanager:…` 会被误抹(抹掉的是 ARN 标识,不是密钥)。
 
 extension SecretRedactor {
     /// 「值」的一个字符:可见 ASCII,不含空白、引号、反引号、逗号、分号、冒号、&、=(句子与中文键名后用)
