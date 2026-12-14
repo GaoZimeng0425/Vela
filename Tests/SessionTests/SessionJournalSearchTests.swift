@@ -110,6 +110,9 @@ extension SessionJournalSearchTests {
         try FileManager.default.removeItem(at: journal.fileURL(for: "20261204-100000-aaaaaa"))
         let range = DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now)
         #expect(journal.searchLedgers("清理", in: range).incomplete)
+        // 更早那段(11 天前结束)早于查询范围起点:要是找到了它,答案是「不算不全」;
+        // 只有看满上限没找到、按可能不全报,才标不全
+        #expect(journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-10.5 * 86_400), end: now)).incomplete)
 
         // 读完当前这本、往前找时被停止:不报不全,停止后不再查
         var asks = 0
