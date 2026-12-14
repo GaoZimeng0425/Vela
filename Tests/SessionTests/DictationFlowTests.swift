@@ -13,6 +13,10 @@ import Speaker
 /// 测试假件;无锁(本测试文件内无并发访问,单 partialTask 顺序消费)
 final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
     private var beginCallsStorage = 0
+    /// 等 begin 的一方(`waitUntilBegun`);begin 交出流之后放行。begin 与等待方可能在不同任务里,锁保护
+    private let beginLock = NSLock()
+    private var begun = false
+    private var beginWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// begin() 立刻吐出的部分结果序列;failure 表示 begin 抛错
     var script: Result<[String], Error> = .success([])
@@ -29,10 +33,33 @@ final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
             let (stream, continuation) = AsyncStream<PartialTranscript>.makeStream()
             for p in parts { continuation.yield(PartialTranscript(text: p)) }
             self.continuation = continuation
+            markBegun().forEach { $0.resume() }
             return stream
         case .failure(let error):
             throw error
         }
+    }
+
+    /// 等到 begin 交出部分结果流(会话真正开始录音);已开始则立即返回
+    func waitUntilBegun() async {
+        await withCheckedContinuation { continuation in
+            if addBeginWaiter(continuation) { continuation.resume() }
+        }
+    }
+
+    private func markBegun() -> [CheckedContinuation<Void, Never>] {
+        beginLock.lock(); defer { beginLock.unlock() }
+        begun = true
+        defer { beginWaiters.removeAll() }
+        return beginWaiters
+    }
+
+    /// 已开始返回 true(调用方自己放行),否则登记等待
+    private func addBeginWaiter(_ continuation: CheckedContinuation<Void, Never>) -> Bool {
+        beginLock.lock(); defer { beginLock.unlock() }
+        if begun { return true }
+        beginWaiters.append(continuation)
+        return false
     }
 
     /// 遵守 Transcribing 契约:返回前终止部分结果流。
@@ -122,24 +149,35 @@ final class RecordingSound: FeedbackSounding, @unchecked Sendable {
 final class RecordingStatus: StatusPresenting {
     var phases: [SessionPhase] = []
     var onGateDecision: (@MainActor (Bool) -> Void)?
-        func show(_ phase: SessionPhase) { phases.append(phase) }
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func show(_ phase: SessionPhase) {
+        phases.append(phase)
+        let ready = waiters
+        waiters.removeAll()
+        ready.forEach { $0.resume() }
+    }
+
+    /// 等到显示过的阶段满足条件:每显示一次重查。不设期限,等不到由套件时限判失败
+    func until(_ condition: ([SessionPhase]) -> Bool) async {
+        while !condition(phases) {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
 }
 
 struct StubError: Error {}
 
-/// 等部分结果消费到指定那条(全量并跑时固定 sleep 不够,松手会抢在消费完之前)
+/// 等部分结果消费到指定那条(松手会抢在消费完之前):等状态显示的信号,不按时长
 @MainActor
-func waitUntilShown(_ partial: String, in status: RecordingStatus, timeoutMs: Int = 3_000) async -> Bool {
-    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-    while Date() < deadline, !status.phases.contains(.dictating(partial: partial)) {
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return status.phases.contains(.dictating(partial: partial))
+func waitUntilShown(_ partial: String, in status: RecordingStatus) async {
+    await status.until { $0.contains(.dictating(partial: partial)) }
 }
 
 // MARK: - 用例
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct DictationFlowTests {
     @Test func happyPathPartialDeltaAndFinalReplace() async {
         let t = ScriptedTranscriber()
@@ -151,7 +189,7 @@ struct DictationFlowTests {
 
         await flow.startDictation()
         // 等 partialTask 消费完脚本
-        #expect(await waitUntilShown("你好 world 重构", in: st))
+        await waitUntilShown("你好 world 重构", in: st)
         await flow.finishDictation()
 
         #expect(inj.captures == 1)
@@ -173,7 +211,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        #expect(await waitUntilShown("重构这个视图", in: st))
+        await waitUntilShown("重构这个视图", in: st)
         await flow.finishDictation()
 
         // 第二条不以第一条为前缀 → 中途就走 AX 整体替换;终稿与屏上一致,不再写
@@ -191,7 +229,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        #expect(await waitUntilShown("把这个删掉吧", in: st))
+        await waitUntilShown("把这个删掉吧", in: st)
         await flow.finishDictation()
 
         // 只试一次实时上屏,失败后不再尝试;终稿整句注入一次
@@ -209,7 +247,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        #expect(await waitUntilShown("你好世界", in: st))
+        await waitUntilShown("你好世界", in: st)
         await flow.finishDictation()
 
         // 「你好」已上屏;第二条写失败 → 终稿不接续增量,按账本整体替换一次
@@ -227,7 +265,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st)
 
         await flow.startDictation()
-        #expect(await waitUntilShown("Ice cream", in: st))
+        await waitUntilShown("Ice cream", in: st)
         await flow.finishDictation()
 
         #expect(inj.calls == ["live(I scream)", "liveReplace(Ice cream)✗", "replace(I scream for ice cream)"])
@@ -245,7 +283,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st, sound: sound)
 
         await flow.startDictation()
-        #expect(await waitUntilShown("密码", in: st))
+        await waitUntilShown("密码", in: st)
         await flow.finishDictation()
 
         guard case .error = st.phases.last else {
@@ -281,7 +319,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: inj, status: st, sound: sound)
 
         await flow.startDictation()
-        #expect(await waitUntilShown("你好", in: st))
+        await waitUntilShown("你好", in: st)
         await flow.finishDictation()
         guard case .error(let msg) = st.phases.last else {
             Issue.record("expected .error")
@@ -299,7 +337,6 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: st)
 
         await flow.startDictation()
-        try? await Task.sleep(for: .milliseconds(30))
         await flow.finishDictation()
         #expect(st.phases.last == .idle)
     }
@@ -327,7 +364,7 @@ struct DictationFlowTests {
         let flow = DictationFlow(transcriber: t, injector: injector, status: status)
         let release = ReleaseSignal()
         let task = Task { await flow.run(until: release) }
-        try? await Task.sleep(for: .milliseconds(30))
+        await t.waitUntilBegun()
         task.cancel()
         await task.value
         #expect(!injector.calls.contains { $0.contains("不该出现") })
@@ -372,7 +409,7 @@ struct DictationFlowTests {
         let journal = tempJournal()
         let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
         let task = Task { await flow.run(until: ReleaseSignal()) }
-        try? await Task.sleep(for: .milliseconds(30))
+        await t.waitUntilBegun()
         task.cancel()
         await task.value
 

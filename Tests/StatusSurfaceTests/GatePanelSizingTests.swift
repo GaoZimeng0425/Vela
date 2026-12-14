@@ -7,6 +7,7 @@ import AppKit
 /// 2. 面板先以「思考中」小尺寸建好,之后内容变大窗口不跟着长,按钮被裁在窗口外;
 /// 3. 宿主约束钉边时 Auto Layout 与容器 setFrame 两头改窗口,由大变小后容器 bounds 与窗口对不上、内容错位。
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct GatePanelSizingTests {
     /// 真工厂外包一层,拿到产出的 NSPanel 量尺寸
     final class RecordingRealFactory: PanelMaking {
@@ -23,8 +24,18 @@ struct GatePanelSizingTests {
         + "-t '%Y-%m-%d %H:%M' | sort -rn | head -20 | awk '{ printf \"%.1f MB  %s %s  \", $1/1048576, $2, $3; "
         + "for (i=4;i<=NF;i++) printf \"%s \", $i; print \"\" }'"
 
-    private func settle() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    /// 把主线程上已排队的界面更新做完再量,不按时长:每轮把主运行循环里现成的事做完(不阻塞)再强制布局,
+    /// 直到窗口尺寸与内容理想尺寸连续两轮不变(最多 50 轮,只防死循环)
+    private func settle(_ factory: RecordingRealFactory) {
+        var last: (frame: NSRect, fitting: CGSize)?
+        for _ in 0..<50 {
+            CFRunLoopRunInMode(.defaultMode, 0, false)
+            let panel = factory.panel
+            panel?.contentView?.layoutSubtreeIfNeeded()
+            let now = (frame: panel?.frame ?? .zero, fitting: panel?.contentView?.subviews.first?.fittingSize ?? .zero)
+            if let last, last.frame == now.frame, last.fitting == now.fitting { return }
+            last = now
+        }
     }
 
     @Test func gatePanelAfterThinkingFitsWrappedCommandAndButtons() throws {
@@ -35,15 +46,15 @@ struct GatePanelSizingTests {
             scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
 
         controller.show(.thinking(detail: ""))
-        settle()
+        settle(factory)
         controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
-        settle()
+        settle(factory)
         let panel = try #require(factory.panel)
         defer { panel.orderOut(nil) }
         let twoLines = try #require(panel.contentView?.subviews.first).fittingSize
 
         controller.show(.executing(label: "执行命令?\n\(longCommand)", awaitingApproval: true))
-        settle()
+        settle(factory)
         let content = try #require(panel.contentView?.subviews.first).fittingSize
 
         // 窗口跟上内容:按钮不被裁掉
@@ -55,7 +66,7 @@ struct GatePanelSizingTests {
 
         // 放行后切「执行中」(面板由大变小):窗口、容器、宿主三者尺寸一致,内容不错位裁切
         controller.show(.executing(label: "已放行,执行中…", awaitingApproval: false))
-        settle()
+        settle(factory)
         let container = try #require(panel.contentView)
         let hosting = try #require(container.subviews.first)
         #expect(panel.frame.size == hosting.fittingSize)

@@ -16,7 +16,6 @@ actor FakeRealtimeEngine: RealtimeTranscribingEngine {
     private(set) var beginCount = 0
     private(set) var endCount = 0
     private var continuation: AsyncStream<PartialTranscript>.Continuation?
-    private var emitTask: Task<Void, Never>?
 
     init(script: [String], tail: String? = nil, samples: [Float]? = nil,
          finalization: SystemFinalization = .finalized, segments: [TranscriptSegment] = []) {
@@ -36,45 +35,38 @@ actor FakeRealtimeEngine: RealtimeTranscribingEngine {
         beginCount += 1
         let (stream, continuation) = AsyncStream<PartialTranscript>.makeStream()
         self.continuation = continuation
-        let script = script
-        emitTask = Task {
-            for text in script {
-                try? await Task.sleep(nanoseconds: 5_000_000)
-                continuation.yield(PartialTranscript(text: text))
-            }
-            // 不 finish:真引擎语义 = 由 endSession 终结流
-        }
+        // 脚本一次吐完(按序进缓冲);不 finish:真引擎语义 = 由 endSession 终结流
+        for text in script { continuation.yield(PartialTranscript(text: text)) }
         return stream
     }
 
     func endSession() async -> RealtimeSessionResult {
         endCount += 1
-        emitTask?.cancel()
         continuation?.finish() // 契约:endSession 保证 begin 流终止(缓冲值先排空再终止)
         continuation = nil
         return RealtimeSessionResult(tail: tail, segments: segments, samples: samples, finalization: finalization)
     }
 }
 
-/// 收集器:并发安全地收集部分结果。
+/// 收集器:并发安全地收集部分结果;`waitForCount` 等收到第几条,每收一条放行一次。
 actor PartialCollector {
     private(set) var items: [PartialTranscript] = []
-    func add(_ item: PartialTranscript) { items.append(item) }
-    var texts: [String] { items.map(\.text) }
-}
+    private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-// MARK: - 工具
-
-func waitFor(
-    timeout: TimeInterval = 2,
-    _ condition: @escaping () async -> Bool
-) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if await condition() { return true }
-        try? await Task.sleep(nanoseconds: 5_000_000)
+    func add(_ item: PartialTranscript) {
+        items.append(item)
+        let ready = waiters.filter { $0.count <= items.count }
+        waiters.removeAll { $0.count <= items.count }
+        ready.forEach { $0.continuation.resume() }
     }
-    return await condition()
+
+    var texts: [String] { items.map(\.text) }
+
+    /// 等到收满 `count` 条(已满则立即返回);不设期限,等不到由套件时限判失败
+    func waitForCount(_ count: Int) async {
+        guard items.count < count else { return }
+        await withCheckedContinuation { waiters.append((count, $0)) }
+    }
 }
 
 // MARK: - SystemFinalDraft 直通终稿(工单 03:终稿=系统定稿)
@@ -111,6 +103,7 @@ struct SystemFinalDraftTests {
 
 // MARK: - 预热(工单 19)
 
+@Suite(.timeLimit(.minutes(1)))
 struct PrewarmTests {
     @Test("prewarm 经 HybridTranscriber 透传到引擎,且幂等(重复调只预热一次)")
     func prewarmDelegatesAndIsIdempotent() async throws {
@@ -129,7 +122,7 @@ struct PrewarmTests {
         let stream = try await t.begin()
         let collector = PartialCollector()
         let consumer = Task { for await p in stream { await collector.add(p) } }
-        #expect(await waitFor { await collector.texts.count >= 2 })
+        await collector.waitForCount(2)
         let final = try await t.endAndFinalize().text
         await consumer.value
         #expect(final == "打开备忘录")
@@ -138,6 +131,7 @@ struct PrewarmTests {
 
 // MARK: - HybridTranscriber 编排语义
 
+@Suite(.timeLimit(.minutes(1)))
 struct HybridTranscriberTests {
     // 替换语义:终稿 = finalizer 输出,整体替换全部部分结果(不是拼接/追加)
     @Test func endAndFinalizeReplacesPartials() async throws {
@@ -152,7 +146,7 @@ struct HybridTranscriberTests {
         let stream = try await t.begin()
         let consumer = Task { for await p in stream { await collector.add(p) } }
 
-        #expect(await waitFor { await collector.texts.count >= 3 })
+        await collector.waitForCount(3)
         let final = try await t.endAndFinalize().text
         await consumer.value
 
@@ -203,7 +197,7 @@ struct HybridTranscriberTests {
                 break // 拿到第一个就离场 → 流取消
             }
         }
-        #expect(await waitFor { await collector.texts.count >= 1 })
+        await collector.waitForCount(1)
         consumer.cancel()
         await consumer.value
 
@@ -337,7 +331,7 @@ struct HybridTranscriberTests {
         let collector = PartialCollector()
         let stream = try await t.begin()
         let consumer = Task { for await p in stream { await collector.add(p) } }
-        #expect(await waitFor { await collector.texts.count >= 10 })
+        await collector.waitForCount(10)
         _ = try await t.endAndFinalize()
         await consumer.value
         #expect(await collector.texts == script)

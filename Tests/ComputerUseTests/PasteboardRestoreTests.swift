@@ -5,7 +5,7 @@ import Testing
 
 /// 剪贴板恢复策略:注入前暂存全类型,注入完成后异步延迟恢复;
 /// 写入带 nspasteboard.org 隐私标记。
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(1)))
 struct PasteboardRestoreTests {
 
     @Test func pastePath_snapshotsThenRestoresOriginalContents() async {
@@ -27,9 +27,8 @@ struct PasteboardRestoreTests {
         #expect(pasteboard.snapshotCount == 1) // 注入前暂存
         #expect(pasteboard.writeCalls == ["新文本"])
 
-        // 恢复是异步延迟的(避免与 ⌘V 消费竞态),轮询等它落地
-        let restoredInTime = await waitUntilRestore(pasteboard)
-        #expect(restoredInTime)
+        // 恢复是异步延迟的(避免与 ⌘V 消费竞态),等还原信号
+        await waitUntilRestore(pasteboard)
         #expect(pasteboard.restored.count == 1)
         #expect(pasteboard.restored.first?.entries == initial) // 原内容原样回来
         #expect(pasteboard.currentEntries == initial)
@@ -80,8 +79,7 @@ struct PasteboardRestoreTests {
 
         #expect(outcome == .injectedKeystroke)
         #expect(pasteboard.snapshotCount == 1)
-        let restoredInTime = await waitUntilRestore(pasteboard)
-        #expect(restoredInTime)
+        await waitUntilRestore(pasteboard)
     }
 
     @Test func emptyPasteboard_restoreJustClears() async {
@@ -94,8 +92,7 @@ struct PasteboardRestoreTests {
 
         _ = await injector.inject("注入到空剪贴板环境")
 
-        let restoredInTime = await waitUntilRestore(pasteboard)
-        #expect(restoredInTime)
+        await waitUntilRestore(pasteboard)
         #expect(pasteboard.restored.first?.entries.isEmpty == true)
     }
 
@@ -119,7 +116,7 @@ struct PasteboardRestoreTests {
         }
 
         #expect(poster.pastedTexts == ["把这个", "删掉", "吧"])
-        #expect(await waitUntilRestore(pasteboard))
+        await waitUntilRestore(pasteboard)
         #expect(pasteboard.currentEntries == original)  // 最终还原成用户原来的剪贴板,而不是某段中间文字
         #expect(pasteboard.snapshotCount == 1)  // 一轮连续粘贴只暂存一次原件
         #expect(pasteboard.restoreCount == 1)
@@ -134,10 +131,9 @@ struct PasteboardRestoreTests {
         injector.captureTarget()
 
         _ = await injector.inject("一")
-        #expect(await waitUntilRestore(pasteboard))
+        await waitUntilRestore(pasteboard)
         _ = await injector.inject("二")
-        let deadline = Date().addingTimeInterval(3)
-        while pasteboard.restoreCount < 2, Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        await waitUntilRestore(pasteboard, count: 2)
 
         #expect(pasteboard.snapshotCount == 2)
         #expect(pasteboard.restoreCount == 2)
@@ -158,7 +154,7 @@ struct PasteboardRestoreTests {
         pasteboard.userCopies("用户刚复制的")      // 还原之前用户自己复制
         _ = await injector.inject("后半句")         // 下一段粘贴:以用户新内容为原件
         #expect(poster.pastedTexts == ["前半句", "后半句"])
-        #expect(await waitUntilRestore(pasteboard))
+        await waitUntilRestore(pasteboard)
         #expect(pasteboard.currentText == "用户刚复制的")
 
         _ = await injector.inject("再来一句")

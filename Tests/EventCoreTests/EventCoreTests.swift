@@ -4,7 +4,7 @@ import Testing
 
 /// EventCore 地基(ADR-0015 / ADR-0023):事件、令牌保险丝、源注册、独立性。
 /// 日志库、路由表、hub 投递的用例在同目录其他文件里。
-@Suite("EventCore")
+@Suite("EventCore", .timeLimit(.minutes(1)))
 struct EventCoreTests {
     /// 线程安全的事件收集器(断言用)。
     private final class Recorder: @unchecked Sendable {
@@ -103,7 +103,6 @@ extension EventCoreTests {
         func start(emitting sink: @escaping EventSink) async {
             let e = event
             Task {
-                try? await Task.sleep(for: .milliseconds(20))
                 guard !stopped.isSet else { return }
                 await sink(e)
             }
@@ -127,7 +126,7 @@ extension EventCoreTests {
         let node = RecordingNode("patrol")
         await hub.connect(node)
         await hub.attach(OneShotSource(event: SourceEvent(id: "once", type: "test.tick")))
-        #expect(await eventually { node.handled.count == 1 })
+        await until { node.handled.count == 1 }
         #expect(node.handled.first?.source == "oneshot")
     }
 

@@ -4,7 +4,7 @@ import Testing
 @testable import EventCore
 
 /// EventHub(ADR-0023 第 3–6 条、第 10 节):查表投递、产出句柄、取件循环、重放、故障。
-@Suite("EventHub")
+@Suite("EventHub", .timeLimit(.minutes(1)))
 struct EventHubTests {
     private func table(_ routes: [Route], nodes: [String: NodeDeclaration] = [:]) -> RouteTable {
         RouteTable(nodes: nodes, routes: routes)
@@ -101,12 +101,12 @@ struct EventHubTests {
         }
         await hub.connect(relay)
         let root = try #require(await hub.receive(sourceEvent("start", "chain.start"), from: "timer"))
-        #expect(await eventually { relay.handled.count == 21 })
+        await until { relay.handled.count == 21 }
         let chain = try store.events(rootSeq: root.seq).events
         #expect(chain.map(\.hops) == Array(0...20))
         #expect(chain.allSatisfy { $0.rootSeq == root.seq })
         #expect(chain.dropFirst().allSatisfy { $0.source == "relay" })
-        #expect(await eventually { (try? store.deliveries(for: "relay", states: [.taken]).count) == 21 })
+        await until(store) { (try? store.deliveries(for: "relay", states: [.taken]).count) == 21 }
     }
 
     @Test("产出句柄:声明外的类型、未声明的节点都不收,各记一条警告")
@@ -124,7 +124,7 @@ struct EventHubTests {
         await hub.connect(a)
         await hub.connect(ghost)
         await hub.receive(sourceEvent("1"), from: "timer")
-        #expect(await eventually { sink.warnings.count == 2 })
+        await until { sink.warnings.count == 2 }
         #expect(try store.events(ofType: "a.done").events.map(\.id) == ["ok"])
         #expect(try store.events(ofType: "b.done").events.isEmpty)
     }
@@ -141,7 +141,7 @@ struct EventHubTests {
             if event.id == "2" { throw TestFailure(description: "不认这条") }
         }
         await hub.connect(node)
-        #expect(await eventually { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
+        await until(store) { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true }
         let all = try store.deliveries(for: "n")
         #expect(all.map(\.state) == [.taken, .failed, .taken])
         #expect(all[1].reason == "不认这条")
@@ -159,14 +159,14 @@ struct EventHubTests {
 
         let resumed = RecordingNode("n")
         await hub.connect(resumed)
-        #expect(await eventually { resumed.handled.count == 1 })
+        await until { resumed.handled.count == 1 }
         #expect(resumed.handled.map(\.seq) == [3])
         await hub.disconnect("n")
 
         let replayed = RecordingNode("n")
         await hub.connect(replayed, start: .replay(from: 0))
         await hub.receive(sourceEvent("4"), from: "timer")
-        #expect(await eventually { replayed.handled.count == 4 && (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
+        await until(store) { replayed.handled.count == 4 && (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true }
         #expect(replayed.handled.map(\.seq) == [1, 2, 3, 4])
         // 重放不改写历史:原来出错的那条仍是出错、原因还在
         let history = try store.deliveries(for: "n")
@@ -181,7 +181,7 @@ struct EventHubTests {
         for i in 1...150 { await hub.receive(sourceEvent("e\(i)"), from: "timer") }  // 多于一批
         let node = RecordingNode("n")
         await hub.connect(node)
-        #expect(await eventually { node.handled.count == 150 })
+        await until { node.handled.count == 150 }
         #expect(node.handled.map(\.seq) == Array(1...150))
     }
 
@@ -198,12 +198,12 @@ struct EventHubTests {
         await hub.connect(stuck)
         await hub.connect(fast)
         for i in 1...100 { await hub.receive(sourceEvent("e\(i)"), from: "timer") }
-        #expect(await eventually { fast.handled.count == 100 })
+        await until { fast.handled.count == 100 }
         #expect(stuck.handled.count == 1)
         let pending = try store.deliveries(for: "stuck", states: [.pending])
         #expect(pending.map(\.seq) == Array(1...100))
         await hub.disconnect("stuck")
-        #expect(await eventually { await exited.isOpen })  // 被取消的 handle 已退出
+        await until { await exited.isOpen }  // 被取消的 handle 已退出
         #expect(try store.deliveries(for: "stuck", states: [.pending]).count == 100)  // 断开取消的那条仍待取
     }
 
@@ -217,7 +217,7 @@ struct EventHubTests {
         }
         await first.connect(node)
         for i in 1...6 { await first.receive(sourceEvent("e\(i)"), from: "timer") }
-        #expect(await eventually { node.handled.count == 4 })
+        await until { node.handled.count == 4 }
         let before = try firstStore.deliveries(for: "n", states: [.pending]).map(\.seq)
         #expect(before == [4, 5, 6])
 
@@ -229,7 +229,7 @@ struct EventHubTests {
         #expect(try reopened.deliveries(for: "n", states: [.pending]).map(\.seq) == before)
         let revived = RecordingNode("n")
         await second.connect(revived)
-        #expect(await eventually { revived.handled.count == 3 })
+        await until { revived.handled.count == 3 }
         #expect(revived.handled.map(\.seq) == [4, 5, 6])
         #expect(await second.receive(sourceEvent("e2"), from: "timer") == nil)
         #expect(await second.receive(sourceEvent("e7"), from: "timer")?.seq == 7)
@@ -309,7 +309,7 @@ struct EventHubTests {
         let agent = RecordingNode("agent") { _, emit in await emit.emit(SourceEvent(id: "fake", type: "input.typed")) }
         await hub.connect(agent)
         await hub.receive(sourceEvent("1"), from: "timer")
-        #expect(await eventually { sink.errors.count == 1 })
+        await until { sink.errors.count == 1 }
         #expect(sink.errors.first?.area == .intake)
         #expect(try store.events(ofType: "input.*").events.isEmpty)
     }
@@ -322,12 +322,12 @@ struct EventHubTests {
         let gate = Gate()
         let first = RecordingNode("n") { _, _ in await gate.waitIgnoringCancellation() }
         await hub.connect(first)
-        #expect(await eventually { first.handled.count == 1 })
+        await until { first.handled.count == 1 }
 
         let second = RecordingNode("n")
         await hub.connect(second)  // 旧的卡在 e1 上,不理会取消
         await gate.open()
-        #expect(await eventually { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
+        await until(store) { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true }
         #expect(first.handled.map(\.seq) == [1])
         #expect(second.handled.map(\.seq) == [2, 3])
     }
@@ -346,13 +346,13 @@ struct EventHubTests {
         let first = RecordingNode("n", behavior: behavior)
         await hub.connect(first)
         await hub.receive(sourceEvent("e1"), from: "timer")
-        #expect(await eventually { first.handled.count == 1 })
+        await until { first.handled.count == 1 }
 
         let second = RecordingNode("n", behavior: behavior)
         await hub.connect(second)  // 旧的还卡在 e1 上
         await hub.receive(sourceEvent("e2"), from: "timer")
         await gate.open()
-        #expect(await eventually { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true })
+        await until(store) { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true }
         #expect(meter.peak == 1)
         #expect((first.handled + second.handled).map(\.seq) == [1, 2])
         #expect(second.handled.map(\.seq) == [2])
@@ -376,9 +376,9 @@ struct EventHubTests {
         try await store.db.write { try $0.execute(sql: "UPDATE event SET body = '{' WHERE seq = 2") }
         let node = RecordingNode("n")
         await hub.connect(node)
-        #expect(await eventually { node.handled.count == 2 })
+        await until { node.handled.count == 2 }
         #expect(node.handled.map(\.seq) == [1, 3])
-        #expect(await eventually { (try? store.deliveries(for: "n").map(\.state)) == [.taken, .failed, .taken] })
+        await until(store) { (try? store.deliveries(for: "n").map(\.state)) == [.taken, .failed, .taken] }
         #expect(sink.errors.contains { $0.message.contains("第 2 条") })
     }
 }
