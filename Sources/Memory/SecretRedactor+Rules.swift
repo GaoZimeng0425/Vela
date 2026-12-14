@@ -22,10 +22,14 @@ extension SecretRedactor {
     /// 句中不带引号的值的一个字符:可见 ASCII,到空白、引号、逗号、分号、竖线、& 为止(日志行、表格行、命令串里不吞后文)
     static let inlineValueCharacter = #"[\x21\x23-\x25\x28-\x2B\x2D-\x3A\x3C-\x7B\x7D\x7E]"#
 
-    /// 行首不带引号的值(.env、YAML 行):可见 ASCII 起头(不以 | > 起头:那是 YAML 多行值的标记,由多行值规则管,
-    /// 免得每个「键: |」都先匹配再被否掉),抹到行尾、行尾注释(空白 + #)或 & 之前;中间的空白后面
-    /// 若跟着下一个「键=」「键:」就停(一行里几对键值,不连后面的一起吞)。整段只认 ASCII,夹着中文的不按行首抹(交给句中规则)
-    static let lineValuePattern = #"[\x21\x23-\x25\x28-\x3D\x3F-\x7B\x7D\x7E](?:[\x21-\x25\x27-\x7E]|[ \t]++(?![A-Za-z0-9_.\-]{1,40}[:=：＝])){0,511}?(?=[ \t]*+(?:$|&)|[ \t]++#)"#
+    /// YAML 块头:| 或 >,可带缩进指示符与保留指示符(|2、>-、|+1),后面可有空白与 # 注释,到行尾为止
+    static let blockIndicatorPattern = #"[|>](?:[1-9][+\-]?|[+\-][1-9]?)?[ \t]*+(?:#[^\r\n]*+)?"#
+
+    /// 行首不带引号的值(.env、YAML 行):可见 ASCII 起头,抹到行尾、行尾注释(空白 + #)或 & 之前;中间的空白后面
+    /// 若跟着下一个「键=」「键:」就停(一行里几对键值,不连后面的一起吞)。整段只认 ASCII,夹着中文的不按行首抹(交给句中规则)。
+    /// 真正的 YAML 块头(`password: |`、`| # 注释`)由多行值规则管,这里用负向前瞻跳过(免得每个块头都先匹配再被否掉);
+    /// `password: |Hunter22abc` 不是块头,照抹
+    static let lineValuePattern = #"(?!"# + blockIndicatorPattern + #"\r?$)[\x21\x23-\x25\x28-\x7E](?:[\x21-\x25\x27-\x7E]|[ \t]++(?![A-Za-z0-9_.\-]{1,40}[:=：＝])){0,511}?(?=[ \t]*+(?:$|&)|[ \t]++#)"#
 
     /// 可选的开引号:值的引号没收尾(`password="Hunter22abc`)时,行首、句中两条规则把它算进保留组,值照常抹到行尾或空白
     static let optionalOpenQuote = #"["'“「『]?"#
@@ -35,12 +39,15 @@ extension SecretRedactor {
         "(?:[^" + close + "\\\\\\r\\n]|\\\\[^\\r\\n]){1,512}"
     }
 
-    /// 多行值(YAML 块)的键后:| 或 >(可带 - +)或什么都没有,换行后缩进比键深(\2 是键的缩进);
-    /// 什么都没有时,下一行若是「键:」(嵌套的映射)就不算
-    static let blockHeaderPattern = #"[ \t]{0,8}[:：][ \t]{0,8}(?:[|>][+\-]?[ \t]*+\r?\n\2[ \t]++|[ \t]*+\r?\n\2[ \t]++(?![A-Za-z0-9_.\-"']{1,40}[ \t]*[:=]))"#
+    /// 多行值(YAML 块)的键后:块头(| 或 >,见 `blockIndicatorPattern`)或什么都没有(可带 # 注释),换行(中间可夹空行)后
+    /// 缩进比键深(\2 是键的缩进)。什么都没有时,下一行若是嵌套的映射或列表(「键:」「键 名:」「- 」「{」「[」开头)就不算
+    static let blockHeaderPattern = #"[ \t]{0,8}[:：][ \t]{0,8}(?:"# + blockIndicatorPattern
+        + #"\r?\n(?:[ \t]*+\r?\n)*+\2[ \t]++|[ \t]*+(?:#[^\r\n]*+)?\r?\n(?:[ \t]*+\r?\n)*+\2[ \t]++"#
+        + #"(?![A-Za-z0-9_.\-"' ]{1,40}[ \t]*[:=]|-(?:[ \t]|\r?$)|[{\[]))"#
 
-    /// 多行值的各行:整行是可见 ASCII(夹着中文的不是密钥,到它前一行为止),最多 500 行
-    static let blockValuePattern = #"[\x21-\x7E][\x20-\x7E]*+(?=\r?$)(?:\r?\n\2[ \t]++[\x21-\x7E][\x20-\x7E]*+(?=\r?$)){0,500}+"#
+    /// 多行值的各行:首行抹到行尾或第一个非 ASCII 字符之前;之后各行整行是可见 ASCII(行尾可带空白、制表符),
+    /// 出现非 ASCII 的那行不算,到它前一行为止。块里的空行接着算,末尾的空行与末行的行尾空白不算值;最多 500 行
+    static let blockValuePattern = #"[\x21-\x7E](?:[\t ]*+[\x21-\x7E])*+(?:[\t ]*+(?:\r?\n[ \t]*+(?=\r?\n))*+\r?\n\2[ \t]++[\x21-\x7E](?:[\t ]*+[\x21-\x7E])*+(?=[\t ]*+\r?$)){0,500}+"#
 
     /// 成对的引号:值以开引号起头的,抹到配对的收引号为止(值里可以有空格、分号)
     static let quotePairs: [(open: String, close: String)] = [("\"", "\""), ("'", "'"), ("“", "”"), ("「", "」"), ("『", "』")]
@@ -190,7 +197,7 @@ extension SecretRedactor {
     /// 不是值、是在说值的状态的词(API key: missing、Authorization: required)
     static let notValues: Set<String> = ["true", "false", "null", "none", "nil", "undefined", "yes", "no", "missing", "required",
                                          "optional", "invalid", "expired", "empty", "unset", "unknown", "redacted", "hidden",
-                                         "enabled", "disabled", "on", "off"]
+                                         "enabled", "disabled"]
 
     /// 键值里的值像不像密钥:至少 4 个字;不是 true/false/null/missing/required 这类;不是不到 8 位的纯数字;不是已经抹过的占位符
     static func isSecretValue(_ raw: String) -> Bool {

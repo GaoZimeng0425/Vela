@@ -227,6 +227,27 @@ struct MemoryStoreTests {
         try store.archiveTask(sampleArchive())
         #expect(store.pendingFlush.files.isEmpty)
     }
+
+    @Test("刷盘时打不开的放回待刷、交回给调用方记警告;已经被删的不放回")
+    func flushKeepsUnopenable() throws {
+        let store = makeStore()
+        try store.archiveTask(sampleArchive())
+        let file = store.tasksDirectory.appendingPathComponent("2026-12.md").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+        #expect(store.flushToDisk() == [file])
+        #expect(store.pendingFlush.files == [file])
+        #expect(store.pendingFlush.directories.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        #expect(store.flushToDisk().isEmpty)
+        #expect(store.pendingFlush.files.isEmpty)
+        // 删掉的:没东西可刷,不放回
+        try store.saveCheckpoint(CheckpointArchive(text: sampleCheckpoint, journalID: "20261212-140310-a1b2c3", ledgerSeq: 7,
+                                                   recordedAt: at()))
+        let checkpoint = try #require(store.pendingFlush.files.first)
+        try FileManager.default.removeItem(atPath: checkpoint)
+        #expect(store.flushToDisk().isEmpty)
+        #expect(store.pendingFlush.files.isEmpty && store.pendingFlush.directories.isEmpty)
+    }
 }
 
 enum TaskArchiveFixtures {

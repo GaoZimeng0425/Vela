@@ -114,6 +114,22 @@ struct SecretRedactorTests {
         ("passwords=Hunter22abc", "passwords=\(mark)"),
         ("secret_id=abcd1234efgh", "secret_id=\(mark)"),
         ("SecretId: abcd1234efgh", "SecretId: \(mark)"),
+        // 第五轮:块里夹空行接着算、末尾空行不算;行尾空白;夹中文的行到前一行为止、首行到中文之前
+        ("password: |\n  line1abc\n\n  line2def\nnext: 1", "password: |\n  \(mark)\nnext: 1"),
+        ("password: |\n  line1abc\n  \t\n  line2def\nnext: 1", "password: |\n  \(mark)\nnext: 1"),
+        ("password: |\n  Hunter22abc\n\nnext: 1", "password: |\n  \(mark)\n\nnext: 1"),
+        ("password: |\n  line1abc\t \n  line2def  \nnext: 1", "password: |\n  \(mark)  \nnext: 1"),
+        ("password: |\n  Hunter22abc\n  备注:别外传\nnext: 1", "password: |\n  \(mark)\n  备注:别外传\nnext: 1"),
+        ("password:\n  Hunter22abc 别外传\nnext: 1", "password:\n  \(mark) 别外传\nnext: 1"),
+        // 块头带缩进指示符、# 注释;键后为空但带注释
+        ("password: |2\n  Hunter22abc\nnext: 1", "password: |2\n  \(mark)\nnext: 1"),
+        ("password: >-2\n  Hunter22abc\nnext: 1", "password: >-2\n  \(mark)\nnext: 1"),
+        ("password: | # note\n  Hunter22abc\nnext: 1", "password: | # note\n  \(mark)\nnext: 1"),
+        ("password: # 生产库\n  Hunter22abc\nnext: 1", "password: # 生产库\n  \(mark)\nnext: 1"),
+        // | > 打头但不是块头的值照抹
+        ("password: |Hunter22abc", "password: \(mark)"),
+        ("password=|Hunter22abc", "password=\(mark)"),
+        ("password: >Hunter22abc", "password: \(mark)"),
     ])
     func keyValues(_ input: String, _ expected: String) {
         #expect(SecretRedactor.redact(input) == expected)
@@ -182,6 +198,13 @@ struct SecretRedactorTests {
         "token 是什么",
         "password 是 123",
         "secret_name=prod",
+        // 第五轮:键下挂列表、行内映射、行内列表,键名带空格的嵌套映射,都不是多行值
+        "credentials:\n  - user: bob\n    role: admin1234",
+        "credentials:\n  -\n    user: bob",
+        "credentials:\n  {user: bob, role: admin1234}",
+        "credentials:\n  [primary1234, backup5678]",
+        "secrets:\n  prod db: Hunter22abc",
+        "password: | # 生产库\nnext: 1",
         // 已知取舍:命令行参数与不带分隔符的英文写法不抹
         "mysql --password Hunter22abc",
         "the password Hunter22abc",
@@ -245,6 +268,10 @@ struct SecretRedactorTimingTests {
         .init(name: "一串行首键值带空白") { "password=a" + String(repeating: " ", count: 1_000_000) + "\n" },
         .init(name: "一串多行值键头") { String(repeating: "password: |\n", count: 80_000) },
         .init(name: "多行值后很多缩进行") { "password: |\n" + String(repeating: "  ab\n", count: 200_000) },
+        .init(name: "多行值里一串空行") { "password: |\n  ab\n" + String(repeating: "\n", count: 1_000_000) },
+        .init(name: "多行值首行长空白后中文") { "password:\n  a" + String(repeating: " ", count: 1_000_000) + "中" },
+        .init(name: "一串带注释的块头") { String(repeating: "password: |2 # x\n", count: 60_000) },
+        .init(name: "一串竖线打头的值") { String(repeating: "password: |", count: 90_000) },
         .init(name: "多行值缩进行夹中文") { "password:\n" + String(repeating: "  a中\n", count: 180_000) },
         .init(name: "一串转义没收引号") { String(repeating: "token=\"\\\\", count: 110_000) },
         .init(name: "一串没收尾的引号") { String(repeating: "password=\"ab ", count: 80_000) },
@@ -291,6 +318,8 @@ struct SecretRedactorTimingTests {
         .init(name: "一串被否掉的键值") { length in String(repeating: "password_hint=dog ", count: length / 18) },
         .init(name: "私钥块没有 END") { length in "-----BEGIN RSA PRIVATE KEY-----" + String(repeating: "A", count: length) },
         .init(name: "多行值后很多缩进行") { length in "password: |\n" + String(repeating: "  ab\n", count: length / 5) },
+        .init(name: "多行值里空行与缩进行交替") { length in "password: |\n" + String(repeating: "  ab\n\n", count: length / 6) },
+        .init(name: "多行值各行行尾长空白") { length in "password: |\n" + String(repeating: "  ab" + String(repeating: " ", count: 60) + "\n", count: length / 65) },
     ]
 
     /// 每条规则的病态输入:耗时与同长度普通文本同一量级(原先的私钥块正则在没有 END 时二次方回溯)

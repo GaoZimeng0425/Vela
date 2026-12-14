@@ -85,40 +85,43 @@ final class MemoryArchiver: Sendable {
     /// 开始时一次性取记忆里写全档案的任务号与检查点出处(之后集合查;写到一半的档案不算有),只要还缺的原料。
     /// 每份缺档案的干活 Agent 会话记录,一处判定补不补:
     /// - 看板上这张卡已结束:照卡写(与平时同一份);
-    /// - 否则运行是本进程开的(`openedHere`:本进程发过号的记录 id,不比墙钟):当在跑,不补,这份记录这次也不删
-    ///   (有收尾行也一样——卡随后就走到结束,由跟随看板那条路写);
-    /// - 否则是上次进程的运行:照记录写(有收尾行取收尾行,没有的写「无(进程中断)」)。
-    /// 要删的旧段里的每个检查点,没有存档就补。写过东西就把记忆刷到盘上再返回。返回没能补进的会话记录 id(这次不删)。
+    /// - 否则运行是本进程开的(`openedHere`:本进程发过号的记录 id,不比墙钟),且看板上有这张(没结束的)卡、或记录还没有
+    ///   收尾行:当在跑,不补,这份记录这次也不删(有收尾行而卡还没结束——卡随后就走到结束,由跟随看板那条路写);
+    /// - 否则照记录写:上次进程的运行(有收尾行取收尾行,没有的写「无(进程中断)」),或本进程开的、已收尾、看板上却没有
+    ///   这张卡的运行(没有卡就没有跟随看板那条路会写它)。
+    /// 要删的旧段里的每个检查点,没有存档就补。返回前把记忆刷到盘上(这次没写,也可能有前面串行队列写的、还没刷的)。
+    /// 返回没能补进的会话记录 id(这次不删)。
     /// 在调用方的线程上同步做完(清理本来就在后台);与串行队列上的写并发也没关系——`MemoryStore` 自己加锁、按任务号与出处查重
     func ensureArchived(_ collect: ArchiveCollector, board: TaskLedger, openedHere: (String) -> Bool) -> Set<String> {
         let archived = store.completeTaskIDs()
         let saved = store.checkpointOrigins()
         let sources = collect { !archived.contains($0) }
         var unarchived = Set<String>()
-        var wrote = false
         for run in sources.taskRuns where !archived.contains(run.taskID) {
             let written: Bool
-            if let card = board.card(taskID: run.taskID), card.column.isFinished {
+            let card = board.card(taskID: run.taskID)
+            if let card, card.column.isFinished {
                 written = archive(card)
-            } else if openedHere(run.journalID) {
+            } else if openedHere(run.journalID), card != nil || run.end == nil {
                 written = false
             } else {
                 written = write(Self.taskArchive(run))
             }
-            if written { wrote = true } else { unarchived.insert(run.journalID) }
+            if !written { unarchived.insert(run.journalID) }
         }
         for checkpoint in sources.checkpoints
         where !saved.contains(.init(journalID: checkpoint.journalID, ledgerSeq: checkpoint.ledgerSeq)) {
             if checkpoint.journalID == nil {
                 warn("检查点 #\(checkpoint.ledgerSeq) 的出处没有会话记录段:补不进时没法留着它所在的记录")
             }
-            if saveCheckpoint(checkpoint) {
-                wrote = true
-            } else if let journalID = checkpoint.journalID {
+            if !saveCheckpoint(checkpoint), let journalID = checkpoint.journalID {
                 unarchived.insert(journalID)
             }
         }
-        if wrote { store.flushToDisk() }
+        let unflushed = store.flushToDisk()
+        if !unflushed.isEmpty {
+            warn("记忆有 \(unflushed.count) 个文件或目录打不开、没刷到盘上(下次对账再刷):\(unflushed.joined(separator: "、"))")
+        }
         return unarchived
     }
 

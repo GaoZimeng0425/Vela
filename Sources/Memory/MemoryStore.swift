@@ -198,23 +198,47 @@ public final class MemoryStore: @unchecked Sendable {
 
     /// 把上次刷盘以来写过的任务档案、检查点存档刷到盘上:清理前对账写完、删会话记录之前调一次,免得断电后记录删了、
     /// 补的档案却没落盘。只碰写过的文件与它们所在的目录(新建了目录的连同父目录):逐个 fsync,最后一个改用 F_FULLFSYNC
-    /// (让盘把缓存也写下去,整盘一次就够;不支持时退回 fsync)。没写过什么就什么都不做
-    public func flushToDisk() {
-        let paths = locked { () -> [String] in
+    /// (让盘把缓存也写下去,整盘一次就够;不支持时退回 fsync)——落在最后一个打开成功的上。没写过什么就什么都不做。
+    /// 打不开的放回待刷集合、下次再刷,交回它们(调用方记警告);已经不在了的(用户删了)没东西可刷,不放回
+    @discardableResult
+    public func flushToDisk() -> [String] {
+        let (files, directories) = locked { () -> ([String], [String]) in
             defer {
                 dirtyFiles.removeAll()
                 dirtyDirectories.removeAll()
             }
             // 先文件、后目录;目录由深到浅
-            return dirtyFiles.sorted() + dirtyDirectories.sorted { $0.count > $1.count }
+            return (dirtyFiles.sorted(), dirtyDirectories.sorted { $0.count > $1.count })
         }
-        for (index, path) in paths.enumerated() {
+        var failedFiles: [String] = []
+        var failedDirectories: [String] = []
+        // 打开成功的留到下一个打开成功时再 fsync,最后剩下的那个改用 F_FULLFSYNC
+        var held: Int32?
+        for (path, isFile) in files.map({ ($0, true) }) + directories.map({ ($0, false) }) {
             let fd = open(path, O_RDONLY)
-            guard fd >= 0 else { continue }
-            defer { close(fd) }
-            if index == paths.count - 1, fcntl(fd, F_FULLFSYNC) == 0 { continue }
-            _ = fsync(fd)
+            guard fd >= 0 else {
+                if errno != ENOENT {
+                    if isFile { failedFiles.append(path) } else { failedDirectories.append(path) }
+                }
+                continue
+            }
+            if let previous = held {
+                _ = fsync(previous)
+                close(previous)
+            }
+            held = fd
         }
+        if let last = held {
+            if fcntl(last, F_FULLFSYNC) != 0 { _ = fsync(last) }
+            close(last)
+        }
+        if !failedFiles.isEmpty || !failedDirectories.isEmpty {
+            locked {
+                dirtyFiles.formUnion(failedFiles)
+                dirtyDirectories.formUnion(failedDirectories)
+            }
+        }
+        return failedFiles + failedDirectories
     }
 
     /// 待刷的文件与目录(测试看)

@@ -246,6 +246,44 @@ struct MemoryReconcileTests {
         #expect(exists(journal, id))
     }
 
+    @Test("本进程开的运行已收尾、看板上没有这张卡:照记录补(没有卡就没有跟随看板那条路会写它),记录照删")
+    func ownRunWithEndNoCardWritten() async throws {
+        let journal = makeJournal()
+        let id = "20200101-100000-000001"
+        try await writeTaskRun(journal, id: id, taskID: "t-own", end: .init(result: "completed", conclusion: "做完了"))
+        let store = makeStore()
+        journal.prune(keepingDays: 30, ensureArchived: {
+            MemoryArchiver(store: store).ensureArchived($0, board: TaskLedger(), openedHere: { $0 == id })
+        })
+        #expect(store.taskArchive(taskID: "t-own")?.conclusion == "做完了")
+        #expect(!exists(journal, id))
+    }
+
+    @Test("本进程开的运行没收尾、看板上也没有卡:当在跑,不补不删")
+    func ownRunWithoutEndNoCardLeftAlone() async throws {
+        let journal = makeJournal()
+        let id = "20200101-100000-000002"
+        try await writeTaskRun(journal, id: id, taskID: "t-own2", end: nil)
+        let store = makeStore()
+        journal.prune(keepingDays: 30, ensureArchived: {
+            MemoryArchiver(store: store).ensureArchived($0, board: TaskLedger(), openedHere: { $0 == id })
+        })
+        #expect(store.taskArchive(taskID: "t-own2") == nil)
+        #expect(exists(journal, id))
+    }
+
+    @Test("对账这次什么都没写,也把串行队列先前写的刷到盘上")
+    func reconcileAlwaysFlushes() throws {
+        let store = makeStore()
+        try store.archiveTask(TaskArchive(taskID: "t-earlier", kind: "desktop", instruction: "x", outcome: .completed,
+                                          conclusion: "好", steps: []))
+        #expect(!store.pendingFlush.files.isEmpty)
+        let unarchived = MemoryArchiver(store: store).ensureArchived({ _ in ArchiveSources(taskRuns: [], checkpoints: []) },
+                                                                     board: TaskLedger(), openedHere: Self.ownRuns)
+        #expect(unarchived.isEmpty)
+        #expect(store.pendingFlush.files.isEmpty && store.pendingFlush.directories.isEmpty)
+    }
+
     @Test("检查点出处没有会话记录段:记警告,照样存")
     func checkpointWithoutJournalWarns() {
         let store = makeStore()
