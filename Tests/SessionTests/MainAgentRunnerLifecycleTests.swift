@@ -111,12 +111,15 @@ struct MainAgentRunnerLifecycleTests {
         let main = runner(model, journal: journal)
         main.receive(Self.typed(1, "旧话"))
         await main.settle()
-        let over = Task { await main.startOver() }
-        var spins = 0
-        while !main.startOverPending, spins < 1_000 { await Task.yield(); spins += 1 }
-        #expect(main.startOverPending)
-        main.receive(Self.typed(2, "新话"))  // 重新开始已占位、还没做完
-        #expect(await over.value == .done)
+        var claimed = false
+        main.onStartOverClaimed = {
+            // 重新开始已占位、排进运行链、还没做完:同一段主线程同步代码里送进输入(不靠轮询碰时机)
+            claimed = main.startOverPending
+            main.receive(Self.typed(2, "新话"))
+        }
+        #expect(await main.startOver() == .done)
+        main.onStartOverClaimed = nil
+        #expect(claimed)
         await main.settle()
         #expect(userTexts(model.requests[1]) == ["〔打字 · event:2〕\n用户说:「新话」"])
         let again = runner(ControlledModel([]), journal: journal)
