@@ -62,9 +62,12 @@ public struct RunScriptTool: AgentTool {
     static let outputTailLimit = 2_000
 
     private let runner: any ScriptRunning
+    /// 命令可能对前台应用动手(osascript 按键之类):前台是 Vela(对话窗口)时先切到目标应用
+    private let foreground: ForegroundGuard
 
-    public init(runner: any ScriptRunning = ShellScriptRunner()) {
+    public init(runner: any ScriptRunning = ShellScriptRunner(), foreground: ForegroundGuard = .inactive) {
         self.runner = runner
+        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -73,6 +76,7 @@ public struct RunScriptTool: AgentTool {
         }
         let requested = call.number("timeout_seconds") ?? Self.defaultTimeoutSeconds
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
+        if let refusal = await foreground.prepare() { return refusal }
         do {
             let result = try await runner.run(command: command, timeout: .seconds(seconds))
             // 退出码 + 输出即证据 → confirmed

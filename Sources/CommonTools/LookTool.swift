@@ -14,22 +14,18 @@ public struct LookTool: AgentTool {
     public let interruptible = true
 
     private let vision: any LanguageModel
+    /// 截图不含 Vela 自己的窗口(截图器排除自身),对话窗口在前也不用先切前台
     private let screenshot: @Sendable () async -> Data?
-    /// 截的是整屏:前台是 Vela(对话窗口在前)时先切到目标应用再截,免得截到对话窗口
-    private let foreground: ForegroundGuard
 
-    public init(vision: any LanguageModel, screenshot: @escaping @Sendable () async -> Data?,
-                foreground: ForegroundGuard = .inactive) {
+    public init(vision: any LanguageModel, screenshot: @escaping @Sendable () async -> Data?) {
         self.vision = vision
         self.screenshot = screenshot
-        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
         guard let question = nonEmpty(call.string("question")) else {
             return .failure("look 缺少问题")
         }
-        if let refusal = await foreground.prepare() { return refusal }
         guard let jpeg = await screenshot() else {
             // 票 C1 起,黑帧/锁屏帧也算采集失败:一并如实说明
             return .failure("截图失败或画面不可用(锁屏/黑屏截不出有效画面;或检查「录屏与系统录音」权限)")

@@ -201,6 +201,45 @@ struct StatusPanelControllerTests {
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 
+    @Test func idleWithdrawsGateButtons() {
+        let factory = FakePanelFactory()
+        let controller = makeController(factory: factory)
+
+        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.idle)
+
+        #expect(!controller.model.showGateButtons)
+        #expect(controller.model.approveAction == nil)
+        #expect(controller.model.denyAction == nil)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+    }
+
+    // MARK: 只有玻璃卡可点
+
+    /// 宿主是左上原点(NSHostingView 同款);卡片区域按宿主坐标给
+    private final class FlippedView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    @Test func clicksOutsideCardFallThroughBleed() {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let container = PanelContentContainerView(frame: parent.bounds)
+        parent.addSubview(container)
+        let hosting = FlippedView(frame: container.bounds)
+        container.embed(hosting)
+        hosting.frame = container.bounds
+        container.hitRegion = { (CGRect(x: 30, y: 24, width: 140, height: 40), 10) }
+
+        // 父视图左下原点:卡片占 y 36...76(= 100 - 24 - 40 ... 100 - 24)
+        #expect(container.hitTest(NSPoint(x: 100, y: 56)) != nil)
+        #expect(container.hitTest(NSPoint(x: 5, y: 5)) == nil)      // 左下出血
+        #expect(container.hitTest(NSPoint(x: 100, y: 90)) == nil)   // 卡片上方出血
+        #expect(container.hitTest(NSPoint(x: 31, y: 37)) == nil)     // 圆角外的角落
+
+        container.hitRegion = nil  // 没报卡片位置:整块都可点
+        #expect(container.hitTest(NSPoint(x: 5, y: 5)) != nil)
+    }
+
     // MARK: 卡外出血
 
     @Test func bleedCoversDownwardShadow() {

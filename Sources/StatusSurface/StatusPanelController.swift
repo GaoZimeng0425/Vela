@@ -146,7 +146,12 @@ public final class StatusPanelController: StatusPresenting {
             model.text = message
             model.showGateButtons = false
         case .idle:
-            break  // 淡出期间保留最后文案,给用户看终稿/错误信息
+            // 淡出期间保留最后文案,给用户看终稿/错误信息;放行按钮撤掉(没人在等了,按了也无效)
+            if model.showGateButtons {
+                model.showGateButtons = false
+                model.approveAction = nil
+                model.denyAction = nil
+            }
         }
         // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)。
         // 首帧时面板还没建(panel 为 nil),由 ensurePanel 建好后按当前模型补设
@@ -161,7 +166,7 @@ public final class StatusPanelController: StatusPresenting {
     /// 放行/取消:先撤按钮恢复穿透,再回调放行中心。
     private func gateDecided(_ approved: Bool) {
         model.showGateButtons = false
-        panel?.setIgnoresMouseEvents(true)
+        syncMousePassThrough()
         onGateDecision?(approved)
     }
 
@@ -191,6 +196,10 @@ public final class StatusPanelController: StatusPresenting {
         let container = PanelContentContainerView()
         // 卡外底部出血比四边对称口径多出的部分让窗口下移,卡片离屏幕底的距离不变
         container.bottomMargin = request.bottomMargin - CaptionSurfaceView.bottomBleedGrowth
+        // 只有玻璃卡可点:卡外出血区(投影画布)不拦点击
+        container.hitRegion = { [model] in
+            model.cardFrame.isEmpty ? nil : (model.cardFrame, GlassCard.radius)
+        }
         self.container = container
         anchor(to: targetFrame())
 

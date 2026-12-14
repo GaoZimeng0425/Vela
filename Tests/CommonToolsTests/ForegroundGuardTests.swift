@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import AgentCore
 import ScreenContext
+import ShortcutsBridge
 @testable import ComputerUse
 @testable import CommonTools
 
@@ -22,7 +23,7 @@ struct ForegroundGuardTests {
 
     struct Poster: EventSynthesizing {
         let log: Log
-        var canPostEvents: Bool { true }
+        var canPostEvents = true
         var secureInputActive: Bool { false }
         func pressKeyChord(_ key: String) async -> Bool { log.add("key:\(key)"); return true }
         func click(x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
@@ -56,21 +57,27 @@ struct ForegroundGuardTests {
         func element(for ref: String) -> (any UIElementHandle)? { table[ref] }
     }
 
-    final class Vision: LanguageModel, @unchecked Sendable {
-        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
-            AsyncThrowingStream { continuation in
-                continuation.yield(.done(AssistantMessage(text: "看到了")))
-                continuation.finish()
-            }
+    struct Scripts: ScriptRunning {
+        let log: Log
+        func run(command: String, timeout: Duration) async throws -> ScriptResult {
+            log.add("script:\(command)"); return ScriptResult(exitCode: 0, output: "")
         }
+    }
+
+    struct Shortcuts: ShortcutsRunning {
+        let log: Log
+        func listNames() async throws -> [String] { [] }
+        func run(name: String, input: String?) async throws -> String { log.add("shortcut:\(name)"); return "" }
     }
 
     /// 前台是 Vela 与否、最近在用的应用、激活成败都由参数定;激活写进同一条日志
     private func foreground(log: Log, selfFront: Bool = true,
                             target: FrontmostApp? = FrontmostApp(pid: 77, localizedName: "备忘录"),
-                            activates: Bool = true) -> ForegroundGuard {
+                            activates: Bool = true, keyboardQuiet: Bool = true,
+                            pointerOverForeign: Bool = true) -> ForegroundGuard {
         ForegroundGuard(selfIsFrontmost: { selfFront }, target: { target },
-                        activate: { pid in log.add("activate:\(pid)"); return activates })
+                        activate: { pid in log.add("activate:\(pid)"); return activates },
+                        awaitQuietKeyboard: { keyboardQuiet }, pointerOverForeignApp: { pointerOverForeign })
     }
 
     private func click(_ log: Log, _ guardian: ForegroundGuard, elements: [String: Handle] = [:]) -> ClickTool {
@@ -132,14 +139,58 @@ struct ForegroundGuardTests {
         #expect(log.all == ["activate:77", "move:10,20", "scroll:-3"])
     }
 
-    @Test("look:先激活再截屏(免得截到对话窗口)")
-    func lookActivatesBeforeScreenshot() async {
+    @Test("type_text 带 ref:先切到输入框的属主,再聚焦、打字")
+    func typeWithRefActivatesOwner() async {
         let log = Log()
-        let look = LookTool(vision: Vision(), screenshot: { log.add("screenshot"); return Data([1]) },
-                            foreground: foreground(log: log))
-        let result = await look.execute(ToolCall(name: "look", args: ["question": "屏幕上有什么"]))
+        let tool = TypeTextTool(typing: Typing(log: log), elements: Elements(table: ["e2": Handle(log: log, isTextInput: true, ownerPID: 88)]),
+                                poster: Poster(log: log), foreground: foreground(log: log), frontmostPID: { 88 })
+        let result = await tool.execute(ToolCall(name: "type_text", args: ["text": "你好", "ref": "e2"]))
         #expect(result.ok)
-        #expect(log.all == ["activate:77", "screenshot"])
+        #expect(log.all == ["activate:88", "focus", "type:你好"])
+    }
+
+    @Test("scroll 只给 ref:先切到元素属主,再移鼠标、滚动")
+    func scrollWithRefActivatesOwner() async {
+        let log = Log()
+        let tool = ScrollTool(poster: Poster(log: log), elements: Elements(table: ["e1": Handle(log: log, ownerPID: 88)]),
+                              screens: { .infinite }, foreground: foreground(log: log))
+        let result = await tool.execute(ToolCall(name: "scroll", args: ["dy": "-3", "ref": "e1"]))
+        #expect(result.ok)
+        #expect(log.all == ["activate:88", "move:120,210", "scroll:-3"])
+    }
+
+    @Test("scroll 不给位置、鼠标下是 Vela 自己的窗口:不滚,提示传 ref 或坐标")
+    func scrollWithoutPositionOverSelfRefuses() async {
+        let log = Log()
+        let result = await ScrollTool(poster: Poster(log: log), screens: { .infinite },
+                                      foreground: foreground(log: log, pointerOverForeign: false))
+            .execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
+        #expect(result.effect == .rejected)
+        #expect(result.detail.contains("传 ref 或坐标"))
+        #expect(!log.all.contains { $0.hasPrefix("scroll") })
+    }
+
+    @Test("run_script / run_shortcut:先激活再跑")
+    func scriptsActivateFirst() async {
+        let log = Log()
+        let guardian = foreground(log: log)
+        _ = await RunScriptTool(runner: Scripts(log: log), foreground: guardian)
+            .execute(ToolCall(name: "run_script", args: ["command": "ls"]))
+        _ = await RunShortcutTool(runner: Shortcuts(log: log), foreground: guardian)
+            .execute(ToolCall(name: "run_shortcut", args: ["name": "整理"]))
+        #expect(log.all == ["activate:77", "script:ls", "activate:77", "shortcut:整理"])
+    }
+
+    @Test("参数或权限不过:不切前台")
+    func checksBeforeActivation() async {
+        let log = Log()
+        let noPermission = ClickTool(poster: Poster(log: log, canPostEvents: false), elements: Elements(table: [:]),
+                                     frontmostPID: { 77 }, pointOwnerPID: { _ in nil }, screens: { .infinite },
+                                     physical: { 0 }, foreground: foreground(log: log))
+        #expect(await noPermission.execute(ToolCall(name: "click", args: ["x": "1", "y": "2"])).effect == .rejected)
+        _ = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log))
+            .execute(ToolCall(name: "press_key", args: ["key": "不是键"]))
+        #expect(log.all.isEmpty)
     }
 
     // MARK: - 切不过去:这一步不执行
@@ -152,6 +203,16 @@ struct ForegroundGuardTests {
         #expect(!result.ok)
         #expect(result.effect == .rejected)
         #expect(result.detail == "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
+        #expect(log.all.isEmpty)
+    }
+
+    @Test("用户还在打字(等到上限仍没停):不切走、不动手")
+    func typingUserRefuses() async {
+        let log = Log()
+        let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, keyboardQuiet: false))
+            .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+        #expect(result.effect == .rejected)
+        #expect(result.detail == "你还在对话窗口里打字,没有切走,这一步没有执行——停手后再试")
         #expect(log.all.isEmpty)
     }
 

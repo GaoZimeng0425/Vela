@@ -207,13 +207,16 @@ public struct TypeTextTool: AgentTool {
     private let poster: EventSynthesizing
     /// 打字落在前台:前台是 Vela(对话窗口)时先切到目标应用
     private let foreground: ForegroundGuard
+    /// 前台他应用 pid(注入点;默认 NSWorkspace 直读,等属主到前台用)
+    private let frontmostPID: @Sendable () async -> pid_t?
 
     public init(typing: TextTyping, elements: any ElementResolving = EmptyElementTable(), poster: EventSynthesizing = CGEventPoster(),
-                foreground: ForegroundGuard = .inactive) {
+                foreground: ForegroundGuard = .inactive, frontmostPID: (@Sendable () async -> pid_t?)? = nil) {
         self.typing = typing
         self.elements = elements
         self.poster = poster
         self.foreground = foreground
+        self.frontmostPID = frontmostPID ?? ClickTool.frontmostForeignPID
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -235,7 +238,7 @@ public struct TypeTextTool: AgentTool {
             // 等不到也照打(打进当时的前台,属主没激活时可能打错地方——下一轮观察兜底;
             // 注入通道的前台校验只认它捕获时的前台,不校验属主,别指望它兜这层)。属主未知保留 80ms 宽限。
             if let pid = handle.ownerPID {
-                await Self.awaitFrontmost(pid: pid, timeout: .milliseconds(1000))
+                await Self.awaitFrontmost(pid: pid, timeout: .milliseconds(1000), frontmost: frontmostPID)
             } else {
                 try? await Task.sleep(for: .milliseconds(80))
             }
@@ -246,10 +249,11 @@ public struct TypeTextTool: AgentTool {
     }
 
     /// 轮询等 pid 成为前台他应用(50ms 步);到点/取消即返回,不阻塞流水线(票 D2)。
-    static func awaitFrontmost(pid: pid_t, timeout: Duration) async {
+    static func awaitFrontmost(pid: pid_t, timeout: Duration,
+                               frontmost: @Sendable () async -> pid_t? = ClickTool.frontmostForeignPID) async {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while ContinuousClock.now < deadline {
-            if await ClickTool.frontmostForeignPID() == pid { return }
+            if await frontmost() == pid { return }
             try? await Task.sleep(for: .milliseconds(50))
             if Task.isCancelled { return }  // 取消后别空转到 deadline(评审 P2-3)
         }
@@ -325,11 +329,11 @@ public struct PressKeyTool: AgentTool {
             return .failure("键名不认识:\(key)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
-        if let refusal = await foreground.prepare() { return refusal }
         guard !poster.secureInputActive else {
             // 票 A-3:Secure Input 期间合成键盘被系统丢弃,诚实拒绝(这类输入请用户自己来)
             return ToolResult(effect: .rejected, detail: "系统安全输入开启中(可能有密码框持有焦点),按键会被系统丢弃;这类输入请让用户自己来")
         }
+        if let refusal = await foreground.prepare() { return refusal }  // 参数与权限都过了才切前台
         let ok = await poster.pressKeyChord(key)
         // CGEvent 无回执 → delivered;序列中途失败(修饰键已按下等)可能已部分上屏 → uncertain(评审 A-2 P2-2)
         return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)")
@@ -390,9 +394,10 @@ public struct ClickTool: AgentTool {
 
         let point: CGPoint
         let target: String
+        var owner: pid_t?
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
-            // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏)
+            // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏;不经前台,不切)
             if button == "left", count == 1 {
                 if handle.isTextInput, handle.focus() { return ToolResult(effect: .confirmed, detail: "已聚焦 \(ref) \(handle.summary)") }
                 if !handle.isTextInput {
@@ -407,28 +412,13 @@ public struct ClickTool: AgentTool {
                     }
                 }
             }
-            // 语义通道走不通、要按坐标点:先把属主切到前台(语义通道不经前台,不切)
-            if let refusal = await foreground.prepare(owner: handle.ownerPID) { return refusal }
             guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
             target = "\(ref) \(handle.summary)"
+            owner = handle.ownerPID  // 退回坐标点击:切到元素属主
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
             target = "(\(Int(x)),\(Int(y)))"
-            // 先切前台再 hit-test:对话窗口盖住落点时查不到底下的控件
-            if let refusal = await foreground.prepare() { return refusal }
-            // 落点 hit-test 命中能按的控件 → 改走 AXPress(不动鼠标,截图坐标偏几像素也点得中)。
-            // 输入框不改道:点进输入框的位置决定光标落点,聚焦会丢掉它
-            if button == "left", count == 1, let handle = elements.element(at: point), !handle.isTextInput {
-                switch handle.press() {
-                case .pressed:
-                    return ToolResult(effect: .delivered, detail: "已点击 \(target) 处的 \(handle.summary)")
-                case .uncertain:
-                    return ToolResult(effect: .uncertain, detail: "已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
-                case .unsupported:
-                    break  // 照原坐标点
-                }
-            }
         } else {
             return .failure("click 需要 ref,或数字坐标 x/y")
         }
@@ -439,6 +429,21 @@ public struct ClickTool: AgentTool {
             return ToolResult(effect: .rejected, detail: "坐标 \(target) 在当前所有屏幕的范围之外(可能来自显示器布局已变的旧截图)——重新 look 或换个目标")
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        // 参数与权限都过了才切前台;先切再 hit-test:对话窗口盖住落点时查不到底下的控件
+        if let refusal = await foreground.prepare(owner: owner) { return refusal }
+        // 落点 hit-test 命中能按的控件 → 改走 AXPress(不动鼠标,截图坐标偏几像素也点得中)。
+        // 只对模型给的坐标做(ref 已试过语义通道);输入框不改道:点进输入框的位置决定光标落点,聚焦会丢掉它
+        if nonEmpty(call.string("ref")) == nil, button == "left", count == 1,
+           let handle = elements.element(at: point), !handle.isTextInput {
+            switch handle.press() {
+            case .pressed:
+                return ToolResult(effect: .delivered, detail: "已点击 \(target) 处的 \(handle.summary)")
+            case .uncertain:
+                return ToolResult(effect: .uncertain, detail: "已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+            case .unsupported:
+                break  // 照原坐标点
+            }
+        }
         // 票 A-3 点击阶梯:hit-test 改道(上方)→ 定向投递(不动鼠标)→ 物理点击(显式)。
         // 阶梯间绝不自动连发:定向投递无回执,补一次物理点击就是双击——
         // 模型看下一轮观察,必要时带着 move_cursor 重来(词表 delivered 标签即此指引)。
@@ -550,16 +555,20 @@ public struct ScrollTool: AgentTool {
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
         }
-        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
-        if let refusal = await foreground.prepare(owner: owner) { return refusal }
+        // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
         if let point {
-            // 票 C3:越出显示器并集的坐标直接拒(显示器布局已变/幻觉坐标)
             let union = screens()
             if !union.isInfinite, !union.contains(point) {
                 return ToolResult(effect: .rejected, detail: "坐标 (\(Int(point.x)),\(Int(point.y))) 在当前所有屏幕的范围之外(显示器布局可能已变)——重新 look 或换个目标")
             }
+        }
+        guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+        if let refusal = await foreground.prepare(owner: owner) { return refusal }
+        if let point {
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
+        } else if let refusal = foreground.refuseIfPointerOverSelf() {
+            return refusal  // 没给位置、鼠标停在 Vela 自己的窗口上:滚的会是那个窗口
         }
         let ok = await poster.scroll(dyLines: dy)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected

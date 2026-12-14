@@ -171,7 +171,7 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
-    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志")
+    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(1)))
     func sendTypedKeepsOrder() async throws {
         let store = EventStore.inMemory()
         let feed = ChatFeed()

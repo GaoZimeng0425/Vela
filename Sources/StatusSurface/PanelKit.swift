@@ -145,6 +145,9 @@ final class PanelContentContainerView: NSView {
     /// 锚定屏的可用区域(nil = 主屏)
     var anchorFrame: NSRect?
     var bottomMargin: CGFloat = 48
+    /// 可点区域(宿主坐标:左上原点的矩形 + 圆角);nil = 整个容器都可点。
+    /// 放行期间窗口不穿透,卡外透明的出血区不该挡住底下应用的点击
+    var hitRegion: (@MainActor () -> (rect: CGRect, cornerRadius: CGFloat)?)?
 
     /// 装入宿主(frame 布局,不参与约束)
     func embed(_ hosting: NSView) {
@@ -152,6 +155,13 @@ final class PanelContentContainerView: NSView {
         hosting.autoresizingMask = []
         addSubview(hosting)
         needsLayout = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let region = hitRegion?(), let hosting = subviews.first else { return super.hitTest(point) }
+        let local = hosting.convert(point, from: superview)
+        let card = NSBezierPath(roundedRect: region.rect, xRadius: region.cornerRadius, yRadius: region.cornerRadius)
+        return card.contains(local) ? super.hitTest(point) : nil
     }
 
     /// NSView 的布局钩子(注意:NSView 无 viewDidLayout,那是 ViewController 的)
