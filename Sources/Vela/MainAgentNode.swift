@@ -108,12 +108,10 @@ final class MainAgentPort {
             guard let (title, text) = Self.result(event, body) else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
             return .event(id: id, source: .task, title: title, body: text, speaks: speaks)
-        case let type where type.hasPrefix("webhook."):
-            return .event(id: id, source: .webhook, title: event.summary.isEmpty ? type : event.summary,
-                          body: Self.rawBody(event.body), speaks: false)
-        case let type where type.hasPrefix("schedule."):
-            return .event(id: id, source: .schedule, title: event.summary.isEmpty ? type : event.summary,
-                          body: Self.rawBody(event.body), speaks: false)
+        case let type where EntryEventText.source(of: type) != nil:
+            // 任务说明在围栏外,Webhook 正文按资料夹进围栏(EntryEventText)
+            return .event(id: id, source: EntryEventText.source(of: type) ?? .webhook, title: EntryEventText.title(event),
+                          body: EntryEventText.mainAgentBody(event), speaks: false)
         default:
             throw WorkerDeliveryRejected(description: "主 Agent 不收「\(event.type)」")
         }
@@ -161,10 +159,5 @@ final class MainAgentPort {
             default: nil
             }
         }
-    }
-
-    static func rawBody(_ body: JSON) -> String {
-        guard let data = try? JSONEncoder().encode(body) else { return "" }
-        return String(decoding: data, as: UTF8.self)
     }
 }
