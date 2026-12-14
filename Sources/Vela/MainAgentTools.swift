@@ -18,8 +18,8 @@ final class MainAgentTools: ToolExecuting {
     let board: TaskLedger
     private weak var port: MainAgentPort?
     /// 在主 Agent 的账上按字面找(翻记录用;盘上当前这本与「重新开始」归档的旧账、内存里还没落盘的,限时间范围),
-    /// 每条「#序号 日期 原文」(旧账的标「旧账 #序号」)。主 Agent 建好后由组装根接上
-    var ledgerSearch: @MainActor (String, DateInterval) async -> [String]
+    /// 每条「#序号 日期 原文」(旧账的标「旧账 #序号」);`incomplete`:有段读不出、结果可能不全。主 Agent 建好后由组装根接上
+    var ledgerSearch: @MainActor (String, DateInterval) async -> (rows: [String], incomplete: Bool)
     /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查账,记不了笔记)
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
@@ -31,7 +31,7 @@ final class MainAgentTools: ToolExecuting {
     nonisolated let specs: [ToolSpec]
 
     init(kinds: [(id: String, summary: String)], board: TaskLedger, port: MainAgentPort?, memory: MemoryAccess? = nil,
-         ledgerSearch: @escaping @MainActor (String, DateInterval) async -> [String] = { _, _ in [] },
+         ledgerSearch: @escaping @MainActor (String, DateInterval) async -> (rows: [String], incomplete: Bool) = { _, _ in ([], false) },
          makeTaskID: @escaping @MainActor () -> String = MainAgentTools.randomTaskID) {
         self.kinds = kinds
         self.board = board
@@ -123,7 +123,8 @@ final class MainAgentTools: ToolExecuting {
     nonisolated static let searchLineLimit = 200
     nonisolated static let searchTotalLimit = 3_000
 
-    /// 一条找到的内容:换行压成空格、去掉尖括号(同记忆目录,不让读回来的文字冒充 <vela:…> 块的边界)、截长、行首的〔转义
+    /// 一条找到的内容:换行压成空格、去掉尖括号(同记忆目录,不让读回来的文字冒充 <vela:…> 块的边界)、截长、行首的〔转义。
+    /// 尖括号一刀切:「a < b」「<br>」这类正常文字里的也去掉——翻记录给的是线索,原样要看就去会话记录或记忆文件
     nonisolated static func searchRow(_ raw: String) -> String {
         let flat = raw.compactMap { $0 == "<" || $0 == ">" ? nil : ($0.isNewline ? " " : $0) }
         let line = flat.count > searchLineLimit ? String(flat.prefix(searchLineLimit)) + "…" : String(flat)

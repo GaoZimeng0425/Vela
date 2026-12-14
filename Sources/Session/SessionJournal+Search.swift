@@ -21,13 +21,32 @@ public struct LedgerHit: Sendable, Equatable {
     }
 }
 
+/// 一次查账的结果
+public struct LedgerSearchResult: Sendable, Equatable {
+    /// 对得上的条目(按时间从旧到新,最多 `limit` 条)
+    public let hits: [LedgerHit]
+    /// 当前这本账在盘上的最大账序号(最新一段里的;盘上还没有为 nil)。内存里序号比它大的才是还没落盘的
+    public let newestSeq: Int?
+    /// 有段读不出(坏文件、读的时候被删),结果可能不全
+    public let incomplete: Bool
+
+    public init(hits: [LedgerHit], newestSeq: Int?, incomplete: Bool) {
+        self.hits = hits
+        self.newestSeq = newestSeq
+        self.incomplete = incomplete
+    }
+}
+
 extension SessionJournal {
     /// 账上字面对得上的条目:原样投影里的(append 起源)、时间在 `range` 内,跳过 `skippingTools` 这些工具的结果
     /// (翻记录自己的结果,免得越翻越多)。取最新的 `limit` 条,按时间从旧到新。`isCancelled` 每读一段之前看一次,
-    /// 为真就停、交回已找到的
+    /// 为真就停、交回已找到的。`continuation` / `archived` 指回已读过的段(自指、成环的坏链)时停在那里,不重复读
     public func searchLedgers(_ query: String, in range: DateInterval, skippingTools: Set<String> = [], limit: Int = 10,
-                              maxFiles: Int = 100_000, isCancelled: () -> Bool = { false }) -> [LedgerHit] {
-        guard !query.isEmpty, let newest = newestAgentSegment() else { return [] }
+                              maxFiles: Int = 100_000, isCancelled: () -> Bool = { false }) -> LedgerSearchResult {
+        guard let newest = newestAgentSegment() else { return LedgerSearchResult(hits: [], newestSeq: nil, incomplete: false) }
+        let newestSeq = newest.lines.compactMap { Self.ledgerEntry($0)?.seq }.max()
+        guard !query.isEmpty else { return LedgerSearchResult(hits: [], newestSeq: newestSeq, incomplete: false) }
+        var incomplete = false
         var hits: [LedgerHit] = []
         var seen = Set<[Int]>()
         var visited = Set<String>()
@@ -36,7 +55,11 @@ extension SessionJournal {
         while let current = next, visited.count < maxFiles, visited.insert(current.id).inserted, !isCancelled() {
             let (id, preloaded) = current
             next = nil
-            guard let lines = preloaded ?? (try? Self.readLines(fileURL(for: id))), let parsed = Self.parse(lines, id: id) else { break }
+            guard let lines = preloaded ?? (try? Self.readLines(fileURL(for: id))), let parsed = Self.parse(lines, id: id) else {
+                // 链上这段读不出(坏文件、读的时候到期被删):更早的接不上了,交回已找到的并标明不全
+                incomplete = true
+                break
+            }
             for line in lines where range.contains(line.timestamp) {
                 guard let entry = Self.ledgerEntry(line), case .item(let item, .append) = entry.kind,
                       let text = Self.searchableText(item, skipping: skippingTools),
@@ -52,8 +75,8 @@ extension SessionJournal {
                 next = (from, nil)
             }
         }
-        return Array(hits.sorted { ($0.at ?? .distantFuture, $0.book, $0.seq) < ($1.at ?? .distantFuture, $1.book, $1.seq) }
-            .suffix(limit))
+        let newestFirst = hits.sorted { ($0.at ?? .distantFuture, $0.book, $0.seq) < ($1.at ?? .distantFuture, $1.book, $1.seq) }
+        return LedgerSearchResult(hits: Array(newestFirst.suffix(limit)), newestSeq: newestSeq, incomplete: incomplete)
     }
 
     /// 一行里的账条目(新格式的条目行与账记录行)

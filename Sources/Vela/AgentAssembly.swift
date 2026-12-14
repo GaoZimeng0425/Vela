@@ -61,15 +61,15 @@ final class AgentAssembly {
         entries = InputEntries(hub: parts.hub, feed: parts.feed, returnFocus: parts.returnFocus)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
-        // 翻记录查账:盘上的段在后台逐段扫(当前这本与「重新开始」归档的旧账,按时间范围),再并上内存里还没落盘的;
-        // 这一轮被停止(Esc)就不再往下读
+        // 翻记录查账:盘上的段在后台逐段扫(当前这本与「重新开始」归档的旧账,按时间范围),再并上内存里还没落盘的
+        // (序号比盘上最大的还大的那些);这一轮被停止(Esc)就不再往下读
         tools.ledgerSearch = { [weak main = parts.main, journal = parts.journal] query, range in
             let pending = main?.lastLog
             let stop = StopFlag()
             let disk = await withTaskCancellationHandler {
                 await Task.detached {
                     journal?.searchLedgers(query, in: range, skippingTools: [MainAgentTools.searchToolName],
-                                           isCancelled: { stop.isSet }) ?? []
+                                           isCancelled: { stop.isSet })
                 }.value
             } onCancel: {
                 stop.set()
@@ -106,22 +106,25 @@ final class AgentAssembly {
         return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory)
     }
 
-    /// 翻记录查账的结果行:盘上找到的,并上内存里当前这本账还没落盘的(没有时刻,算「现在」:时间范围到现在才算进来);
-    /// 当前这本按账序号去重。取最近 10 条,每条「#序号 日期 原文」,旧账的标「旧账 #序号」
-    static func search(disk: [LedgerHit], pending: Conversation?, for query: String, in range: DateInterval, now: Date) -> [String] {
-        var hits = disk
+    /// 翻记录查账的结果行:盘上找到的,并上内存里当前这本账真正还没落盘的——序号比盘上最大的(`newestSeq`)还大的
+    /// (没有时刻,算「现在」:时间范围到现在才算进来)。没接会话记录(`disk` 为 nil)时内存里的都算没落盘。
+    /// 取最近 10 条,每条「#序号 日期 原文」,旧账的标「旧账 #序号」;盘上有段读不出时 `incomplete`
+    static func search(disk: LedgerSearchResult?, pending: Conversation?, for query: String, in range: DateInterval,
+                       now: Date) -> (rows: [String], incomplete: Bool) {
+        var hits = disk?.hits ?? []
         if let pending, range.end.addingTimeInterval(1) >= now {
-            let onDisk = Set(disk.filter { $0.book == 0 }.map(\.seq))
-            for entry in pending.entries where !onDisk.contains(entry.seq) {
+            let floor = disk?.newestSeq ?? 0
+            for entry in pending.entries where entry.seq > floor {
                 guard case .item(let item, .append) = entry.kind,
                       let text = SessionJournal.searchableText(item, skipping: [MainAgentTools.searchToolName]),
                       text.localizedCaseInsensitiveContains(query) else { continue }
                 hits.append(LedgerHit(book: 0, seq: entry.seq, at: nil, text: text))
             }
         }
-        return hits.suffix(10).map { hit in
+        let rows = hits.suffix(10).map { hit in
             (hit.book == 0 ? "" : "旧账 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at ?? now) + " " + String(hit.text.prefix(200))
         }
+        return (rows, disk?.incomplete ?? false)
     }
 
     /// 等看板启动流程走完再按顺序接上(在后台任务里跑,不挡启动)

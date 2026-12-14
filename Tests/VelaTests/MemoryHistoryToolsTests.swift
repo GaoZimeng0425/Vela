@@ -17,9 +17,9 @@ struct MemoryHistoryToolsTests {
     }
 
     private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, journal: SessionJournal? = nil,
-                           now: Date = Date(), search: [String] = []) -> MainAgentTools {
+                           now: Date = Date(), search: [String] = [], incomplete: Bool = false) -> MainAgentTools {
         MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil,
-                       memory: MemoryAccess(store: store, journal: journal, now: { now }), ledgerSearch: { _, _ in search })
+                       memory: MemoryAccess(store: store, journal: journal, now: { now }), ledgerSearch: { _, _ in (search, incomplete) })
     }
 
     private func run(_ tools: MainAgentTools, _ name: String, _ args: [String: String]) async throws -> ToolResult {
@@ -130,6 +130,12 @@ struct MemoryHistoryToolsTests {
         #expect(try await run(tools, MainAgentTools.searchToolName, ["from": "2026-12-14", "to": "2026-12-01"]).ok == false)
         let none = try await search(makeTools(store: MemoryStore(directory: temp("empty")), now: now), ["query": "什么"])
         #expect(none.hasPrefix("查无"))
+        // 账上有段读不出:清单末尾标明不全(查无时也标)
+        let partial = try await search(makeTools(store: store, now: now, search: ["#3 2026-12-14 清理"], incomplete: true), ["query": "清理"])
+        #expect(partial.hasSuffix("\n部分记录读不出,结果可能不全"))
+        let partialNone = try await search(makeTools(store: MemoryStore(directory: temp("empty2")), now: now, incomplete: true),
+                                           ["query": "什么"])
+        #expect(partialNone.hasPrefix("查无") && partialNone.hasSuffix("部分记录读不出,结果可能不全"))
     }
 
     @Test("三种问法只能选一种")
@@ -184,7 +190,25 @@ struct MemoryHistoryToolsTests {
         #expect(note.line == "把周报发给老板")
         let text = try await search(tools, ["entry": "n-ffffff"])
         #expect(text.contains("原话:记一下:不要把周报发给老板"))
+        // 头部字段与正文之间标「正文:」
+        #expect(text.contains("\n正文:\n把周报发给老板"))
         #expect(text.contains("event:5"))
+    }
+
+    @Test("摘录剪掉键名:先抹整句再切,摘录里有密钥的拒;摘录本身没有密钥的照记,存下的整句原话已抹")
+    func saveNoteRedactsBeforeCut() async throws {
+        let store = MemoryStore(directory: temp("note-secret"), makeSuffix: { "abcdef" })
+        let tools = makeTools(store: store)
+        tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "password: Hunter22abc 别忘了改周报格式")] }
+        let leaked = try await run(tools, MainAgentTools.saveToolName, ["text": "Hunter22abc 别忘了"])
+        #expect(!leaked.ok && leaked.detail.contains("密钥"))
+        #expect(store.entries().isEmpty)
+        #expect(store.catalog().render().contains("Hunter22abc") == false)
+        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "别忘了改周报格式"])
+        #expect(saved.ok)
+        let note = try #require(store.entry(id: "n-abcdef"))
+        #expect(note.line == "别忘了改周报格式")
+        #expect(!note.body.contains("Hunter22abc") && note.body.contains("原话:password: "))
     }
 
     @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")

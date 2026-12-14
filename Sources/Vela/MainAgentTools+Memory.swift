@@ -76,7 +76,10 @@ extension MainAgentTools {
     nonisolated static func entry(_ id: String, card: TaskCard?, memory: MemoryAccess?) -> [String] {
         guard let found = memory?.store.entry(id: id) else { return ["查无:记忆里没有编号 \(id)"] }
         if found.kind == .taskArchive { return task(id, card: card, archived: found, memory: memory) }
-        return ["记忆 · \(found.kind.label) \(found.id)(\(day(found.date))):"] + found.body.components(separatedBy: "\n")
+        var body = found.body.components(separatedBy: "\n")
+        // 笔记:头部字段(出处、原话、时间)与正文之间的空行后标「正文:」——正文里自己写了「原话:」也分得清
+        if found.kind == .note, let blank = body.firstIndex(of: "") { body.insert("正文:", at: blank + 1) }
+        return ["记忆 · \(found.kind.label) \(found.id)(\(day(found.date))):"] + body
     }
 
     /// 按关键词与时间范围:时间范围内每条记忆一行(字面对得上的在前,各自新到旧,截到上限),
@@ -90,10 +93,12 @@ extension MainAgentTools {
         let memory = self.memory
         let list = await Task.detached { memory?.store.candidates(matching: query, in: range) }.value
         var ledgerHits: [String] = []
-        if let query { ledgerHits = await ledgerSearch(query, range) }
+        var incomplete = false
+        if let query { (ledgerHits, incomplete) = await ledgerSearch(query, range) }
+        let partial = incomplete ? "\n部分记录读不出,结果可能不全" : ""
         let days = "\(Self.day(range.start)) 至 \(Self.day(range.end))"
         guard !(list?.entries.isEmpty ?? true) || !ledgerHits.isEmpty else {
-            return .success("查无:\(days) 的记忆里" + (query.map { "、账上的原文里都没有「\($0)」" } ?? "什么都没有"))
+            return .success("查无:\(days) 的记忆里" + (query.map { "、账上的原文里都没有「\($0)」" } ?? "什么都没有") + partial)
         }
         var lines: [String] = []
         if let list, !list.entries.isEmpty {
@@ -106,14 +111,16 @@ extension MainAgentTools {
             lines += ["账上字面对得上的原文(同一时间范围,含「重新开始」前的旧账;只看用户的话、回复与工具结果):"]
                 + ledgerHits.map { "原文 · " + $0 }
         }
-        return .success(Self.bounded(lines, limit: Self.searchTotalLimit))
+        // 不全的提示接在截长之后,截不掉
+        return .success(Self.bounded(lines, limit: Self.searchTotalLimit) + partial)
     }
 
     /// 时间范围:yyyy-MM-dd(本地时间),to 含当天;不填 from 就从 to 往前 30 天,不填 to 就到现在
     nonisolated static func range(from: String?, to: String?, now: Date) -> Result<DateInterval, RangeError> {
         let calendar = Calendar.current
+        let parser = dayFormatter()
         func day(_ text: String, _ name: String) -> Result<Date, RangeError> {
-            guard let date = dayParser.date(from: text) else { return .failure(RangeError(text: "\(name)「\(text)」不是 yyyy-MM-dd")) }
+            guard let date = parser.date(from: text) else { return .failure(RangeError(text: "\(name)「\(text)」不是 yyyy-MM-dd")) }
             return .success(calendar.startOfDay(for: date))
         }
         var end = now
@@ -138,19 +145,21 @@ extension MainAgentTools {
 
     struct RangeError: Error, Equatable { let text: String }
 
-    /// yyyy-MM-dd 的读写(本地时区、公历;不宽松)。DateFormatter 是 Sendable(读写线程安全),只在这里建一次
-    nonisolated static let dayParser: DateFormatter = {
+    /// yyyy-MM-dd 的读写(公历、不宽松),时区随当前的 `Calendar.current`——每次现建一个,用户改了时区下次就跟上
+    /// (一次查询只建几个,不值得为它缓存)
+    nonisolated static func dayFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = Calendar.current.timeZone
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.isLenient = false
         return formatter
-    }()
+    }
 
     /// 本地日期 yyyy-MM-dd
     nonisolated static func day(_ date: Date) -> String {
-        dayParser.string(from: date)
+        dayFormatter().string(from: date)
     }
 
     /// 看板上的一张卡(在跑的,或已结束却没有档案、没有会话记录的)
@@ -213,13 +222,18 @@ extension MainAgentTools {
             guard needle.count >= Self.noteMinimumLength else {
                 return .failure("摘得太短:笔记至少摘 \(Self.noteMinimumLength) 个字(空白不算),摘能独立看懂的一段原话")
             }
-            guard let source = said.last(where: { Self.normalized($0.said).contains(needle) }),
-                  let excerpt = Self.excerpt(needle, in: source.said) else {
+            guard let source = said.last(where: { Self.normalized($0.said).contains(needle) }) else {
                 return .failure("笔记要照抄用户这一轮说的原话;「\(text.prefix(40))」不在这一轮用户的话里")
             }
-            let whole = Self.normalized(source.said) == needle
+            // 先抹整句再切:摘录剪掉键名(「password: Hunter22abc 别忘了」只摘「Hunter22abc 别忘了」)时,单抹摘录认不出密钥。
+            // 抹过的整句里对不上摘录,说明摘录里有像密钥的字,不记
+            let redacted = SecretRedactor.redact(source.said)
+            guard let excerpt = Self.excerpt(needle, in: redacted) else {
+                return .failure("这段原话里有像密钥的字(密码、令牌等),记不了;请用户换个说法,别把密钥本身记下来")
+            }
+            let whole = Self.normalized(redacted) == needle
             do {
-                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : source.said,
+                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : redacted,
                                                               ledgerSeq: source.ledgerSeq, inputID: source.inputID, savedAt: memory.now()))
                 return .success("已记下:笔记 \(id)(出处:账上 #\(source.ledgerSeq))")
             } catch {

@@ -342,6 +342,7 @@ public final class MainAgentRunner {
         turnInputIDs = inputs.map(\.id)
         turnUserInputs = inputs.compactMap { input in
             guard let seq = seqs[input.id] else {
+                DebugLog.write("开轮的输入 \(input.id) 没有入账序号,不算进这一轮用户的话")
                 assertionFailure("开轮的输入 \(input.id) 没有入账序号")
                 return nil
             }

@@ -18,7 +18,7 @@ struct MainAgentToolsTests {
     private func tools(_ board: TaskLedger = TaskLedger(), ids: [String] = [], search: [String] = []) -> MainAgentTools {
         var queue = ids
         return MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil,
-                              ledgerSearch: { _, _ in search }, makeTaskID: { queue.isEmpty ? "t-x" : queue.removeFirst() })
+                              ledgerSearch: { _, _ in (search, false) }, makeTaskID: { queue.isEmpty ? "t-x" : queue.removeFirst() })
     }
 
     @Test("捎话同时又给了 kind / instruction:参数冲突,当场失败")
@@ -93,9 +93,26 @@ struct MainAgentToolsTests {
         memory.append(.assistant(AssistantMessage(text: "好,去清理", calls: [])))
         memory.append(.toolResult(callID: "c", name: MainAgentTools.searchToolName, result: .success("清理 的旧结果")))
         let range = DateInterval(start: now.addingTimeInterval(-86_400), end: now)
-        let hits = AgentAssembly.search(disk: disk, pending: memory, for: "清理", in: range, now: now)
+        let hits = AgentAssembly.search(disk: LedgerSearchResult(hits: disk, newestSeq: 1, incomplete: false), pending: memory,
+                                        for: "清理", in: range, now: now).rows
         #expect(hits == ["旧账 #4 \(day) 清理旧的", "#1 \(day) 〔打字 · event:1〕\n用户说:「清理下载」", "#2 \(day) 好,去清理"])
         let past = DateInterval(start: now.addingTimeInterval(-86_400 * 3), end: now.addingTimeInterval(-86_400))
-        #expect(AgentAssembly.search(disk: [], pending: memory, for: "清理", in: past, now: now).isEmpty)
+        #expect(AgentAssembly.search(disk: nil, pending: memory, for: "清理", in: past, now: now).rows.isEmpty)
+    }
+
+    @Test("内存里的账多于 10 条对得上、都已落盘且不在时间范围里:一条不并,不挤掉盘上的结果;只并序号比盘上大的")
+    func ledgerSearchPendingOnlyUnjournaled() {
+        let now = Date()
+        var memory = Conversation()
+        for n in 1...12 { memory.append(.user("清理第 \(n) 次")) }
+        let lastHour = DateInterval(start: now.addingTimeInterval(-3_600), end: now)
+        let onDisk = LedgerSearchResult(hits: [], newestSeq: 12, incomplete: true)
+        let none = AgentAssembly.search(disk: onDisk, pending: memory, for: "清理", in: lastHour, now: now)
+        #expect(none.rows.isEmpty && none.incomplete)
+        let recent = LedgerSearchResult(hits: [LedgerHit(book: 0, seq: 12, at: now, text: "清理第 12 次")], newestSeq: 12, incomplete: false)
+        memory.append(.user("清理第 13 次"))
+        let rows = AgentAssembly.search(disk: recent, pending: memory, for: "清理", in: lastHour, now: now).rows
+        let day = MainAgentTools.day(now)
+        #expect(rows == ["#12 \(day) 清理第 12 次", "#13 \(day) 清理第 13 次"])
     }
 }

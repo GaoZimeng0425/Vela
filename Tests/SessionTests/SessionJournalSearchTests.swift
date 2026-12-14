@@ -31,8 +31,10 @@ struct SessionJournalSearchTests {
     func searchesArchivedBooks() async {
         let now = Date()
         let journal = await twoBooks(now)
-        let hits = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now),
-                                         skippingTools: ["search_history"])
+        let result = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now),
+                                           skippingTools: ["search_history"])
+        let hits = result.hits
+        #expect(result.newestSeq == 4 && !result.incomplete)
         #expect(hits.map(\.book) == [1, 0, 0])
         #expect(hits.map(\.seq) == [1, 1, 4])
         #expect(hits.map(\.text) == [Self.user("清理旧的").text, Self.user("清理新的").text, "shell:清理完成"])
@@ -44,11 +46,11 @@ struct SessionJournalSearchTests {
     func respectsRange() async {
         let now = Date()
         let journal = await twoBooks(now)
-        let hits = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-2 * 86_400), end: now))
+        let hits = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-2 * 86_400), end: now)).hits
         #expect(hits.allSatisfy { $0.book == 0 })
         #expect(hits.map(\.seq) == [1, 2, 4])
         let early = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-11 * 86_400),
-                                                                 end: now.addingTimeInterval(-9 * 86_400)))
+                                                                 end: now.addingTimeInterval(-9 * 86_400))).hits
         #expect(early.map(\.book) == [1])
     }
 
@@ -57,11 +59,23 @@ struct SessionJournalSearchTests {
         let now = Date()
         let journal = await twoBooks(now)
         let range = DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now)
-        #expect(journal.searchLedgers("清理", in: range, isCancelled: { true }).isEmpty)
+        #expect(journal.searchLedgers("清理", in: range, isCancelled: { true }).hits.isEmpty)
         // 读完第一段才停:只有当前这本
         var reads = 0
-        let partial = journal.searchLedgers("清理", in: range, isCancelled: { reads += 1; return reads > 1 })
+        let partial = journal.searchLedgers("清理", in: range, isCancelled: { reads += 1; return reads > 1 }).hits
         #expect(!partial.isEmpty && partial.allSatisfy { $0.book == 0 })
+    }
+}
+
+extension SessionJournalSearchTests {
+    @Test("链上更早的一段读不出(旧账文件没了):交回已找到的,标明不全")
+    func missingSegmentMarksIncomplete() async throws {
+        let now = Date()
+        let journal = await twoBooks(now)
+        try FileManager.default.removeItem(at: journal.fileURL(for: "20261204-100000-aaaaaa"))
+        let result = journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now))
+        #expect(result.incomplete)
+        #expect(result.hits.allSatisfy { $0.book == 0 } && !result.hits.isEmpty)
     }
 }
 
