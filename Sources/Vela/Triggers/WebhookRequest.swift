@@ -24,6 +24,7 @@ struct WebhookResponse: Error, Sendable, Equatable {
         case 408: "Request Timeout"
         case 411: "Length Required"
         case 413: "Content Too Large"
+        case 421: "Misdirected Request"
         case 431: "Request Header Fields Too Large"
         default: "Service Unavailable"
         }
@@ -54,9 +55,11 @@ struct WebhookHead: Sendable, Equatable {
 }
 
 /// Webhook 请求的检查(纯函数,不碰网络;WebhookSource 按顺序调):
-/// 1. 读到空行为止的请求头不超过 16 KiB,能解析(431 / 400);
-/// 2. `prepare`:方法是 POST(405)、路径是 `/webhook/<名>` 且这个名字配了(404)、不收 chunked(400)、
-///    Content-Length 有且唯一且不超过 1 MiB(411 / 400 / 413)、投递号有(400)、签名头有且唯一(401 / 400);
+/// 1. 读到空行为止的请求头不超过 16 KiB,能解析、不含裸 CR / LF 与 HTAB 以外的控制字符(431 / 400);
+/// 2. `prepare`:方法是 POST(405)、Host 是 127.0.0.1 或 localhost(可带端口;缺 400,别的 421)、
+///    路径是 `/webhook/<名>` 且这个名字配了(404)、不收 chunked(400)、
+///    Content-Length 有且唯一且不超过 1 MiB(411 / 400 / 413)、投递号有(400)、
+///    签名头有且唯一且是 `sha256=<64 位十六进制>`(401 / 400)——签名头不合格不读正文;
 /// 3. 读满正文后 `event`:用这一项的密钥验 HMAC-SHA256(401),过了才产生事件。
 /// 不合格的请求不产生事件、不写日志库;提示里不回显密钥与签名。
 enum WebhookRequest {
@@ -74,7 +77,8 @@ enum WebhookRequest {
         let trigger: WebhookTrigger
         let bodyLength: Int
         let deliveryID: String
-        let signature: String
+        /// 签名头解出的 32 字节
+        let signature: Data
         /// 对方在等「100 Continue」才发正文(curl 正文大于 1 KiB 时会这样)
         let expectsContinue: Bool
     }
@@ -90,6 +94,11 @@ enum WebhookRequest {
         guard let text = String(data: data, encoding: .utf8) else { return .failure(bad) }
         var lines = text.components(separatedBy: "\r\n")
         while lines.last == "" { lines.removeLast() }
+        // 按 CRLF 切完还剩的 CR / LF 是裸的;HTAB 以外的控制字符(含 DEL)也不收
+        let control = lines.contains { line in
+            line.unicodeScalars.contains { ($0.value < 0x20 && $0 != "\t") || $0.value == 0x7F }
+        }
+        guard !control else { return .failure(WebhookResponse(status: 400, message: "请求头里有控制字符")) }
         guard let requestLine = lines.first else { return .failure(bad) }
         let parts = requestLine.split(separator: " ", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[2] == "HTTP/1.1" || parts[2] == "HTTP/1.0" else { return .failure(bad) }
@@ -111,6 +120,12 @@ enum WebhookRequest {
     /// 读正文之前的检查
     static func prepare(_ head: WebhookHead, webhooks: [String: WebhookTrigger]) -> Result<Prepared, WebhookResponse> {
         guard head.method == "POST" else { return .failure(WebhookResponse(status: 405, message: "只收 POST")) }
+        switch head.single("host") {
+        case .failure(let response): return .failure(response)
+        case .success(nil): return .failure(WebhookResponse(status: 400, message: "要带 Host"))
+        case .success(let host?):
+            guard isLocalHost(host) else { return .failure(WebhookResponse(status: 421, message: "只收发给 127.0.0.1 或 localhost 的请求")) }
+        }
         let prefix = "/webhook/"
         guard head.target.hasPrefix(prefix), let trigger = webhooks[String(head.target.dropFirst(prefix.count))] else {
             return .failure(WebhookResponse(status: 404, message: "没有这个 webhook"))
@@ -142,11 +157,13 @@ enum WebhookRequest {
             }
             deliveryID = value
         }
-        let signature: String
+        let signature: Data
         switch firstOf(signatureFields, in: head) {
         case .failure(let response): return .failure(response)
         case .success(nil): return .failure(WebhookResponse(status: 401, message: "要带签名 X-Vela-Signature(或 X-Hub-Signature-256)"))
-        case .success(let value?): signature = value
+        case .success(let value?):
+            guard let mac = WebhookSignature.parse(value) else { return .failure(WebhookResponse(status: 401, message: "签名不对")) }
+            signature = mac
         }
         let expects = head.fields["expect"]?.contains { $0.lowercased() == "100-continue" } ?? false
         return .success(Prepared(trigger: trigger, bodyLength: length, deliveryID: deliveryID, signature: signature,
@@ -161,13 +178,24 @@ enum WebhookRequest {
         let trigger = prepared.trigger
         let payload = (try? JSONDecoder().decode(JSON.self, from: body)) ?? .string(String(decoding: body, as: UTF8.self))
         return .success(SourceEvent(
-            id: prepared.deliveryID, type: trigger.eventType, summary: trigger.title ?? trigger.name,
+            id: "\(trigger.name)/\(prepared.deliveryID)", type: trigger.eventType, summary: trigger.title ?? trigger.name,
             body: .object([
                 "name": .string(trigger.name),
                 "instruction": .string(trigger.instruction),
                 "payload": payload,
             ]),
             occurredAt: now.timeIntervalSince1970))
+    }
+
+    /// Host 只认 127.0.0.1 与 localhost,可带 :端口(DNS 重绑定的网页会带自己的域名,在这里挡掉)
+    static func isLocalHost(_ value: String) -> Bool {
+        var host = Substring(value.lowercased())
+        if let colon = host.lastIndex(of: ":") {
+            let port = host[host.index(after: colon)...]
+            guard !port.isEmpty, port.count <= 5, port.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+            host = host[..<colon]
+        }
+        return host == "127.0.0.1" || host == "localhost"
     }
 
     /// 几个同义字段里取第一个出现的;同一个字段出现多次算错

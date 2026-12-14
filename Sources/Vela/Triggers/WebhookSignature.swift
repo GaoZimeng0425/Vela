@@ -4,12 +4,17 @@ import Foundation
 /// Webhook 验签(2026-12-14 拍板):HMAC-SHA256,只签正文,头格式与 GitHub 相同——`sha256=<64 位十六进制>`。
 /// 比较用 CryptoKit 的 isValidAuthenticationCode(常量时间)。
 enum WebhookSignature {
-    static func isValid(_ header: String, body: Data, secret: String) -> Bool {
+    /// 解签名头:格式不对返回 nil(读正文之前就回 401)
+    static func parse(_ header: String) -> Data? {
         let prefix = "sha256="
         guard header.hasPrefix(prefix), let mac = hexBytes(header.dropFirst(prefix.count)), mac.count == SHA256.byteCount else {
-            return false
+            return nil
         }
-        return HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: body, using: SymmetricKey(data: Data(secret.utf8)))
+        return mac
+    }
+
+    static func isValid(_ mac: Data, body: Data, secret: String) -> Bool {
+        HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: body, using: SymmetricKey(data: Data(secret.utf8)))
     }
 
     /// 给测试与调用方示例用:算出签名头的值

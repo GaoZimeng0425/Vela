@@ -37,7 +37,7 @@ struct WebhookRequestTests {
         let prepared = try prepare(raw).get()
         #expect(prepared.bodyLength == body.count && prepared.deliveryID == "d-1" && !prepared.expectsContinue)
         let event = try WebhookRequest.event(prepared, body: body, now: Date(timeIntervalSince1970: 100)).get()
-        #expect(event.id == "d-1" && event.type == "webhook.github" && event.summary == "GitHub" && event.occurredAt == 100)
+        #expect(event.id == "github/d-1" && event.type == "webhook.github" && event.summary == "GitHub" && event.occurredAt == 100)
         #expect(event.body == .object(["name": .string("github"), "instruction": .string("看看推送要不要处理"),
                                        "payload": .object(["ref": .string("main")])]))
         let encoded = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
@@ -47,25 +47,64 @@ struct WebhookRequestTests {
     @Test("GitHub 的头也认;正文不是 JSON 就当字符串")
     func githubHeadersAndRawBody() throws {
         let body = Data("hello".utf8)
-        let raw = head(["Content-Length: 5", "X-GitHub-Delivery: gh-1",
+        let raw = head(["Host: localhost:47800", "Content-Length: 5", "X-GitHub-Delivery: gh-1",
                         "X-Hub-Signature-256: \(WebhookSignature.header(body: body, secret: Self.secret))"])
         let event = try WebhookRequest.event(try prepare(raw).get(), body: body, now: Date()).get()
-        #expect(event.id == "gh-1")
+        #expect(event.id == "github/gh-1")
         if case .object(let fields) = event.body { #expect(fields["payload"] == .string("hello")) }
     }
 
-    @Test("签名不对、缺、篡改正文、换了密钥、写法不对:401,不产生事件")
+    @Test("签名不对、篡改正文、换了密钥:读完正文后 401;签名头缺或写法不对:读正文之前就 401")
     func badSignatures() throws {
         let body = Data(#"{"a": 1}"#.utf8)
         let prepared = try prepare(head(signedLines(body))).get()
         #expect(throws: WebhookResponse.self) { try WebhookRequest.event(prepared, body: Data(#"{"a": 2}"#.utf8), now: Date()).get() }
-        for signature in [WebhookSignature.header(body: body, secret: "another-secret-0000"), "sha256=zz", "sha1=abcd",
-                          "sha256=" + String(repeating: "0", count: 64), "sha256=+0" + String(repeating: "0", count: 62)] {
-            let raw = head(["Content-Length: \(body.count)", "X-Vela-Delivery: d", "X-Vela-Signature: \(signature)"])
-            let result = WebhookRequest.event(try prepare(raw).get(), body: body, now: Date())
-            #expect(result.map(\.id) == .failure(WebhookResponse(status: 401, message: "签名不对")), "\(signature)")
+        let base = ["Host: 127.0.0.1", "Content-Length: \(body.count)", "X-Vela-Delivery: d"]
+        for signature in [WebhookSignature.header(body: body, secret: "another-secret-0000"), "sha256=" + String(repeating: "0", count: 64)] {
+            let result = WebhookRequest.event(try prepare(head(base + ["X-Vela-Signature: \(signature)"])).get(), body: body, now: Date())
+            #expect(result.map(\.id) == .failure(WebhookResponse(status: 401, message: "签名不对")))
         }
-        #expect(status(head(["Content-Length: 2", "X-Vela-Delivery: d"])) == 401)
+        for signature in ["sha256=zz", "sha1=abcd", "sha256=" + String(repeating: "0", count: 62),
+                          "sha256=+0" + String(repeating: "0", count: 62), "SHA256=" + String(repeating: "0", count: 64)] {
+            #expect(status(head(base + ["X-Vela-Signature: \(signature)"])) == 401, "\(signature)")
+        }
+        #expect(status(head(base)) == 401)
+    }
+
+    @Test("两个 webhook 用同一个投递号:事件 id 带名字,互不顶替")
+    func deliveryIDScopedByName() throws {
+        let other = WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: Self.secret)
+        let both = ["github": Self.github, "ci": other]
+        let body = Data("{}".utf8)
+        let ids = try ["github", "ci"].map { name in
+            let raw = head(signedLines(body, delivery: "same"), request: "POST /webhook/\(name) HTTP/1.1")
+            let prepared = try WebhookRequest.parseHead(raw).flatMap { WebhookRequest.prepare($0, webhooks: both) }.get()
+            return try WebhookRequest.event(prepared, body: body, now: Date()).get().id
+        }
+        #expect(ids == ["github/same", "ci/same"])
+    }
+
+    @Test("请求头里的裸 CR、裸 LF、控制字符:400;HTAB 可以")
+    func controlCharacters() {
+        let ok = signedLines(Data("{}".utf8))
+        #expect(status(head(ok + ["X-Note: a\rb"])) == 400)
+        #expect(status(head(ok + ["X-Note: a\nb"])) == 400)
+        #expect(status(head(ok + ["X-Note: a\u{0}b"])) == 400)
+        #expect(status(head(ok + ["X-Note: a\u{7F}b"])) == 400)
+        #expect(status(head(ok + ["X-Note: a\tb"])) == nil)
+    }
+
+    @Test("Host 只认 127.0.0.1 / localhost(可带端口):缺了 400,别的 421")
+    func hostHeader() {
+        let rest = signedLines(Data("{}".utf8)).filter { !$0.hasPrefix("Host") }
+        for host in ["127.0.0.1", "127.0.0.1:47800", "localhost", "LOCALHOST:1"] {
+            #expect(status(head(rest + ["Host: \(host)"])) == nil, "\(host)")
+        }
+        for host in ["evil.example", "evil.example:47800", "127.0.0.1.evil", "localhost:", "localhost:abc", "[::1]:47800", "0.0.0.0"] {
+            #expect(status(head(rest + ["Host: \(host)"])) == 421, "\(host)")
+        }
+        #expect(status(head(rest)) == 400)
+        #expect(status(head(rest + ["Host: localhost", "Host: localhost"])) == 400)
     }
 
     @Test("方法、路径、名字、长度、投递号、重复头:各回各的状态码")

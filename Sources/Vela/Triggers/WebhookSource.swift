@@ -12,30 +12,43 @@ import Network
 /// 回包:收下 202、之前收过(同一投递号)200、事件日志没收下 503(对方可重发),检查不过按 WebhookRequest 的状态码。
 final class WebhookSource: @unchecked Sendable {
     static let maxConnections = 8
-    static let readTimeout: DispatchTimeInterval = .seconds(10)
 
     private let queue = DispatchQueue(label: "vela.webhook")
     private let deliver: @Sendable (SourceEvent) async -> IntakeOutcome
+    private let onBadSignature: @Sendable (String) -> Void
     private let now: @Sendable () -> Date
+    private let readTimeout: TimeInterval
     // 以下只在 queue 上读写
     private var webhooks: [String: WebhookTrigger] = [:]
     private var listener: NWListener?
-    private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private var exchanges: [ObjectIdentifier: Exchange] = [:]
 
-    /// deliver:交给 hub(组装根传 `{ await hub.submit($0, from: TriggerConfig.webhookEntry) }`)
-    init(now: @escaping @Sendable () -> Date = Date.init, deliver: @escaping @Sendable (SourceEvent) async -> IntakeOutcome) {
+    /// deliver:交给 hub(组装根传 `{ await hub.submit($0, from: TriggerConfig.webhookEntry) }`)。
+    /// onBadSignature:某个 webhook 验签没过(只给名字,不带签名与正文;组装根限流后发问题提示)。
+    /// readTimeout:一个请求多少秒内要读完(测试调小)
+    init(readTimeout: TimeInterval = 10, now: @escaping @Sendable () -> Date = Date.init,
+         onBadSignature: @escaping @Sendable (String) -> Void = { _ in },
+         deliver: @escaping @Sendable (SourceEvent) async -> IntakeOutcome) {
+        self.readTimeout = readTimeout
         self.now = now
+        self.onBadSignature = onBadSignature
         self.deliver = deliver
     }
 
-    /// 换 webhook 清单(入口配置变了);进行中的请求按它开始时的那份验
+    deinit {
+        listener?.cancel()
+        for exchange in exchanges.values { exchange.connection.cancel() }
+    }
+
+    /// 换 webhook 清单(入口配置变了);进行中的请求按它开始时的那份验。
+    /// 内部 queue.sync:不可在主线程上调(组装根在热重载的串行队列上调)
     func update(_ webhooks: [WebhookTrigger]) {
         let table = Dictionary(webhooks.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         queue.sync { self.webhooks = table }
     }
 
     /// 开始监听 127.0.0.1:port(0 = 由系统挑,测试用);返回实际端口。已在监听的先停掉。
-    /// 不在主线程上调(内部 queue.sync)
+    /// 端口被占等失败抛错,不自动换端口。内部 queue.sync:不可在主线程上调
     func start(port: UInt16) async throws -> UInt16 {
         stop()
         let parameters = NWParameters.tcp
@@ -63,116 +76,135 @@ final class WebhookSource: @unchecked Sendable {
         }
     }
 
-    /// 停止监听,断开进行中的连接
+    /// 停止监听,断开进行中的连接。内部 queue.sync:不可在主线程上调
     func stop() {
         queue.sync {
             listener?.cancel()
             listener = nil
-            for connection in connections.values { connection.cancel() }
-            connections = [:]
+            for exchange in exchanges.values { exchange.close(nil) }
+            exchanges = [:]
         }
     }
 
     // MARK: - 连接(都在 queue 上)
 
     private func accept(_ connection: NWConnection) {
-        guard connections.count < Self.maxConnections else {
-            connection.start(queue: queue)
-            reply(WebhookResponse.busy, on: connection)
+        let exchange = Exchange(connection)
+        connection.start(queue: queue)
+        guard exchanges.count < Self.maxConnections else {
+            exchange.close(WebhookResponse.busy)
             return
         }
-        connections[ObjectIdentifier(connection)] = connection
-        connection.stateUpdateHandler = { [weak self, weak connection] state in
-            guard let self, let connection else { return }
+        let key = ObjectIdentifier(exchange)
+        exchanges[key] = exchange
+        connection.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .failed, .cancelled: connections[ObjectIdentifier(connection)] = nil
+            case .failed, .cancelled: self?.exchanges[key] = nil
             default: break
             }
         }
-        connection.start(queue: queue)
-        let timeout = DispatchWorkItem { [weak self, weak connection] in
-            guard let self, let connection else { return }
-            reply(WebhookResponse(status: 408, message: "请求在时限内没读完"), on: connection)
+        queue.asyncAfter(deadline: .now() + readTimeout) { [weak exchange] in
+            exchange?.close(WebhookResponse(status: 408, message: "请求在时限内没读完"))
         }
-        queue.asyncAfter(deadline: .now() + Self.readTimeout, execute: timeout)
-        readHead(connection, buffer: Data(), timeout: timeout)
+        readHead(exchange, buffer: Data())
     }
 
-    private func readHead(_ connection: NWConnection, buffer: Data, timeout: DispatchWorkItem) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, complete, error in
-            guard let self else { return }
+    private func readHead(_ exchange: Exchange, buffer: Data) {
+        guard !exchange.closed else { return }
+        exchange.connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, complete, error in
+            guard let self, !exchange.closed else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
+            let tooLarge = WebhookResponse(status: 431, message: "请求头超过 16 KiB")
             guard let end = WebhookRequest.headerEnd(in: buffer) else {
-                if buffer.count > WebhookRequest.maxHeaderBytes {
-                    return finish(WebhookResponse(status: 431, message: "请求头超过 16 KiB"), connection, timeout)
-                }
-                if complete || error != nil { return finish(nil, connection, timeout) }
-                return readHead(connection, buffer: buffer, timeout: timeout)
+                if buffer.count > WebhookRequest.maxHeaderBytes { return exchange.close(tooLarge) }
+                if complete || error != nil { return exchange.close(nil) }
+                return readHead(exchange, buffer: buffer)
             }
-            guard end <= WebhookRequest.maxHeaderBytes else {
-                return finish(WebhookResponse(status: 431, message: "请求头超过 16 KiB"), connection, timeout)
-            }
+            guard end <= WebhookRequest.maxHeaderBytes else { return exchange.close(tooLarge) }
             let prepared = WebhookRequest.parseHead(buffer.prefix(end))
                 .flatMap { WebhookRequest.prepare($0, webhooks: webhooks) }
             switch prepared {
             case .failure(let response):
-                finish(response, connection, timeout)
+                if response.status == 401, let name = Self.webhookName(in: buffer.prefix(end), known: webhooks) {
+                    onBadSignature(name)
+                }
+                exchange.close(response)
             case .success(let request):
                 let body = buffer.dropFirst(end)
                 if request.expectsContinue, body.isEmpty, request.bodyLength > 0 {
-                    connection.send(content: WebhookResponse.continueBody.bytes, completion: .contentProcessed { _ in })
+                    exchange.connection.send(content: WebhookResponse.continueBody.bytes, completion: .contentProcessed { _ in })
                 }
-                readBody(connection, request, body: Data(body), timeout: timeout)
+                readBody(exchange, request, body: Data(body))
             }
         }
     }
 
-    private func readBody(_ connection: NWConnection, _ request: WebhookRequest.Prepared, body: Data, timeout: DispatchWorkItem) {
-        guard body.count < request.bodyLength else {
-            return handOver(connection, request, body: body.prefix(request.bodyLength), timeout: timeout)
-        }
-        connection.receive(minimumIncompleteLength: 1, maximumLength: request.bodyLength - body.count) { [weak self] data, _, complete, error in
-            guard let self else { return }
+    private func readBody(_ exchange: Exchange, _ request: WebhookRequest.Prepared, body: Data) {
+        guard !exchange.closed else { return }
+        guard body.count < request.bodyLength else { return handOver(exchange, request, body: body.prefix(request.bodyLength)) }
+        exchange.connection.receive(minimumIncompleteLength: 1, maximumLength: request.bodyLength - body.count) { [weak self] data, _, complete, error in
+            guard let self, !exchange.closed else { return }
             var body = body
             if let data { body.append(data) }
             if body.count < request.bodyLength, complete || error != nil {
-                return finish(WebhookResponse(status: 400, message: "正文比 Content-Length 短"), connection, timeout)
+                return exchange.close(WebhookResponse(status: 400, message: "正文比 Content-Length 短"))
             }
-            readBody(connection, request, body: body, timeout: timeout)
+            readBody(exchange, request, body: body)
         }
     }
 
-    /// 验签,过了交给 hub,按结果回包
-    private func handOver(_ connection: NWConnection, _ request: WebhookRequest.Prepared, body: Data, timeout: DispatchWorkItem) {
-        timeout.cancel()
+    /// 验签,过了交给 hub,按结果回包。交出去之后不再受读超时管(只管读)
+    private func handOver(_ exchange: Exchange, _ request: WebhookRequest.Prepared, body: Data) {
+        guard !exchange.closed else { return }
         switch WebhookRequest.event(request, body: Data(body), now: now()) {
         case .failure(let response):
-            finish(response, connection, nil)
+            if response.status == 401 { onBadSignature(request.trigger.name) }
+            exchange.close(response)
         case .success(let event):
+            exchange.handedOver = true
             let deliver = deliver
-            Task { [weak self] in
+            let queue = queue
+            Task {
                 let response = switch await deliver(event) {
                 case .recorded: WebhookResponse.accepted
                 case .duplicate: WebhookResponse.duplicate
                 case .refused: WebhookResponse.unavailable
                 }
-                self?.queue.async { self?.finish(response, connection, nil) }
+                queue.async { exchange.close(response, force: true) }
             }
         }
     }
 
-    /// 回包(有的话)并关连接
-    private func finish(_ response: WebhookResponse?, _ connection: NWConnection, _ timeout: DispatchWorkItem?) {
-        timeout?.cancel()
+    /// 签名头不合格(401)时取出路径里的名字,只认配置里有的
+    private static func webhookName(in head: Data, known: [String: WebhookTrigger]) -> String? {
+        guard case .success(let parsed) = WebhookRequest.parseHead(head) else { return nil }
+        let name = String(parsed.target.dropFirst("/webhook/".count))
+        return known[name] == nil ? nil : name
+    }
+}
+
+/// 一个连接上的一次请求:结束(回过包或断开)后读与超时都不再动它。
+/// 可变状态只在 WebhookSource 的 queue 上读写(hub 的结果也经 queue.async 回来),所以标 @unchecked Sendable
+private final class Exchange: @unchecked Sendable {
+    let connection: NWConnection
+    private(set) var closed = false
+    /// 已经交给 hub:读超时不再回 408,等 hub 的结果
+    var handedOver = false
+
+    init(_ connection: NWConnection) {
+        self.connection = connection
+    }
+
+    /// 回包(有的话)并关连接;只生效一次。force:hub 的结果(交出去之后只有它能结束)
+    func close(_ response: WebhookResponse?, force: Bool = false) {
+        guard !closed, force || !handedOver else { return }
+        closed = true
         guard let response else {
             connection.cancel()
             return
         }
-        reply(response, on: connection)
-    }
-
-    private func reply(_ response: WebhookResponse, on connection: NWConnection) {
+        let connection = connection
         connection.send(content: response.bytes, isComplete: true, completion: .contentProcessed { _ in
             connection.cancel()
         })
