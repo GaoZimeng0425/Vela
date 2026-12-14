@@ -2,6 +2,11 @@ import Foundation
 
 // 抹密钥的正则规则表(ADR-0024 4.9 第 13 条)与对匹配的复核。规则按顺序套用:先带固定前缀的、再键值、最后是泛的长串。
 // 写法上都是有界或单向的(不嵌套可变长的重复),单遍扫描,耗时与长度成线性(见 SecretRedactorTimingTests)。
+//
+// 已知取舍(不抹或误抹,接受):
+// - 命令行参数 `--password Hunter22abc`、`-p Hunter22abc` 不抹:键与值之间只有空格,与普通句子分不开;
+// - 不带分隔符的英文写法(`password Hunter22abc`)不抹,理由同上(中文键名另有规则);
+// - 代码片段会误抹:`password = getPassword()`、`token: config.token` 的右边按值换成占位符。
 
 extension SecretRedactor {
     /// 「值」的一个字符:可见 ASCII,不含空白、引号、反引号、逗号、分号、冒号、&、=(句子与中文键名后用)
@@ -20,6 +25,21 @@ extension SecretRedactor {
     /// 行首不带引号的值(.env、YAML 行):可见 ASCII 起头,抹到行尾、行尾注释(空白 + #)或 & 之前;中间的空白后面
     /// 若跟着下一个「键=」「键:」就停(一行里几对键值,不连后面的一起吞)。整段只认 ASCII,夹着中文的不按行首抹(交给句中规则)
     static let lineValuePattern = #"[\x21\x23-\x25\x28-\x7E](?:[\x21-\x25\x27-\x7E]|[ \t]++(?![A-Za-z0-9_.\-]{1,40}[:=：＝])){0,511}?(?=[ \t]*+(?:$|&)|[ \t]++#)"#
+
+    /// 可选的开引号:值的引号没收尾(`password="Hunter22abc`)时,行首、句中两条规则把它算进保留组,值照常抹到行尾或空白
+    static let optionalOpenQuote = #"["'“「『]?"#
+
+    /// 引号里的值:到收引号为止,反斜杠转义的字符(`\"`)算值的一部分
+    static func quotedValue(close: String) -> String {
+        "(?:[^" + close + "\\\\\\r\\n]|\\\\[^\\r\\n]){1,512}"
+    }
+
+    /// 多行值(YAML 块)的键后:| 或 >(可带 - +)或什么都没有,换行后缩进比键深(\2 是键的缩进);
+    /// 什么都没有时,下一行若是「键:」(嵌套的映射)就不算
+    static let blockHeaderPattern = #"[ \t]{0,8}[:：][ \t]{0,8}(?:[|>][+\-]?[ \t]*+\r?\n\2[ \t]++|[ \t]*+\r?\n\2[ \t]++(?![A-Za-z0-9_.\-"']{1,40}[ \t]*[:=]))"#
+
+    /// 多行值的各行:整行是可见 ASCII(夹着中文的不是密钥,到它前一行为止),最多 500 行
+    static let blockValuePattern = #"[\x21-\x7E][\x20-\x7E]*+(?=\r?$)(?:\r?\n\2[ \t]++[\x21-\x7E][\x20-\x7E]*+(?=\r?$)){0,500}+"#
 
     /// 成对的引号:值以开引号起头的,抹到配对的收引号为止(值里可以有空格、分号)
     static let quotePairs: [(open: String, close: String)] = [("\"", "\""), ("'", "'"), ("“", "”"), ("「", "」"), ("『", "』")]
@@ -44,7 +64,7 @@ extension SecretRedactor {
         // JWT 三段式
         rule(#"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"#, requires: ["eyj"]),
         // 网址里的账号密码(postgres://u:p@、redis://:p@,账号可空):只换密码;密码里带 @ 的抹到最后一个 @ 之前
-        rule(#"((?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://[^\s:/@]{0,256}:)[^\s/]{1,256}(?=@)"#, keep: 1, requires: ["://"]),
+        rule(#"((?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{1,20}://[^\s:/@]{0,256}:)[^\s/?#]{1,256}(?=@)"#, keep: 1, requires: ["://"]),
         // 网址查询里的签名(?sig=、&sig=,Azure SAS 等):抹到 & 或空白
         rule(#"([?&](?i:sig)=)[^&\s"'#]{1,512}"#, keep: 1, requires: ["sig="]),
     ]
@@ -65,15 +85,27 @@ extension SecretRedactor {
     private static let keyValueRules: [Rule] = quotePairs.map { pair in
         let close = NSRegularExpression.escapedPattern(for: pair.close)
         let open = NSRegularExpression.escapedPattern(for: pair.open)
-        return rule("(" + keyPattern + separatorPattern + open + ")([^" + close + "\\r\\n]{1,512})(?=" + close + ")",
+        return rule("(" + keyPattern + separatorPattern + open + ")(" + quotedValue(close: close) + ")(?=" + close + ")",
                     keep: 1, requires: keyWords, alsoRequires: [pair.open]) { text, match in
             isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
         }
     } + [
-        rule("(?m)(^[ \\t]{0,16}" + keyPattern + separatorPattern + ")(" + lineValuePattern + ")", keep: 1, requires: keyWords) { text, match in
+        // JSON 的值换了行:「"password":」下一行「"Hunter22abc"」
+        rule("(" + keyPattern + #"[ \t]{0,8}:[ \t]*+\r?\n[ \t]{0,64}""# + ")(" + quotedValue(close: "\"") + #")(?=")"#,
+             keep: 1, requires: keyWords, alsoRequires: ["\""]) { text, match in
             isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
         },
-        rule("(" + keyPattern + separatorPattern + ")(" + inlineValueCharacter + "{1,512})", keep: 1, requires: keyWords) { text, match in
+        // YAML 多行值:整段换成一个占位符(组 2 是键的缩进,组 3 是键名)
+        rule("(?m)(^([ \\t]{0,16})" + keyPattern + blockHeaderPattern + ")(" + blockValuePattern + ")",
+             keep: 1, requires: keyWords) { text, match in
+            isSecretKeyName(text.substring(with: match.range(at: 3))) && isSecretValue(text.substring(with: match.range(at: 4)))
+        },
+        rule("(?m)(^[ \\t]{0,16}" + keyPattern + separatorPattern + optionalOpenQuote + ")(" + lineValuePattern + ")",
+             keep: 1, requires: keyWords) { text, match in
+            isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
+        },
+        rule("(" + keyPattern + separatorPattern + optionalOpenQuote + ")(" + inlineValueCharacter + "{1,512})",
+             keep: 1, requires: keyWords) { text, match in
             isSecretKeyName(text.substring(with: match.range(at: 2))) && isSecretValue(text.substring(with: match.range(at: 3)))
         },
     ]
@@ -85,8 +117,8 @@ extension SecretRedactor {
             let value = text.substring(with: match.range(at: 2))
             return hasAlphanumeric(value) && isSecretValue(value)
         },
-        // 「the password is hunter22」「the password is: hunter22」(空白可以是制表符)
-        rule(#"((?i:\b(?:password|passphrase|passcode|token|secret|api key)[ \t]+(?:is|was))(?:[ \t]*[:：])?[ \t]+["'“「『]?)("# + valueCharacter + #"{6,128})"#, keep: 1,
+        // 「the password is hunter22」「the password is: hunter22」(空白可以是制表符)、「token 是 abc123xyz」
+        rule(#"((?i:\b(?:password|passphrase|passcode|token|secret|api key))(?:[ \t]+(?i:is|was)(?:[ \t]*[:：])?[ \t]+|[ \t]*(?:是|为)(?:[ \t]*[:：=＝])?[ \t]*)["'“「『]?)("# + valueCharacter + #"{6,128})"#, keep: 1,
              requires: ["password", "passphrase", "passcode", "token", "secret", "api key"]) { text, match in
             looksLikeSecret(text.substring(with: match.range(at: 2)))
         },
@@ -118,8 +150,10 @@ extension SecretRedactor {
     /// 一段、相邻两段或三段拼起来在名单里才算(DB_PASSWORD、OPENAI_API_KEY、AccountKey、SharedAccessSignature)
     static func isSecretKeyName(_ key: String) -> Bool {
         let parts = segments(key)
+        // secret_id / SecretId 单列为例外:末段是 id,但它是密钥对的一半,照抹
+        if parts.suffix(2) == ["secret", "id"] { return true }
         guard let last = parts.last, !nonSecretTails.contains(last) else { return false }
-        let single: Set<String> = ["password", "passwd", "pwd", "passcode", "passphrase", "secret", "token", "apikey",
+        let single: Set<String> = ["password", "passwords", "passwd", "pwd", "passcode", "passphrase", "secret", "token", "apikey",
                                    "accesskey", "secretkey", "privatekey", "accountkey", "credential", "credentials"]
         // 驼峰或分隔切开的组合也认(PassWord、pass_phrase)
         let joined: Set<String> = ["apikey", "accesskey", "secretkey", "privatekey", "accountkey", "sharedaccesskey",
@@ -154,7 +188,8 @@ extension SecretRedactor {
 
     /// 不是值、是在说值的状态的词(API key: missing、Authorization: required)
     static let notValues: Set<String> = ["true", "false", "null", "none", "nil", "undefined", "yes", "no", "missing", "required",
-                                         "optional", "invalid", "expired", "empty", "unset", "unknown", "redacted", "hidden"]
+                                         "optional", "invalid", "expired", "empty", "unset", "unknown", "redacted", "hidden",
+                                         "enabled", "disabled", "on", "off"]
 
     /// 键值里的值像不像密钥:至少 4 个字;不是 true/false/null/missing/required 这类;不是不到 8 位的纯数字;不是已经抹过的占位符
     static func isSecretValue(_ raw: String) -> Bool {

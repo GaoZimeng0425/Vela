@@ -94,6 +94,26 @@ struct SecretRedactorTests {
         ("the password is: hunter22", "the password is: \(mark)"),
         ("the password\tis\thunter22", "the password\tis\t\(mark)"),
         ("postgres://u:p@ss@host/db", "postgres://u:\(mark)@host/db"),
+        // 第四轮:引号没收尾的值、转义引号
+        ("password=\"Hunter22abc", "password=\"\(mark)"),
+        ("password='Hunter22abc", "password='\(mark)"),
+        ("  password: \"Hunter22abc  # 注释", "  password: \"\(mark)  # 注释"),
+        ("说 password=\"Hunter22abc 后面再说", "说 password=\"\(mark) 后面再说"),
+        ("password=\"abc\\\"def\"", "password=\"\(mark)\""),
+        // 多行 YAML(| > 可带 - +、键后为空)、JSON 值换行
+        ("db:\n  password: |\n    line1abc\n    line2def\n  user: bob", "db:\n  password: |\n    \(mark)\n  user: bob"),
+        ("password: >-\n  Hunter22abc\n  more1234\nnext: 1", "password: >-\n  \(mark)\nnext: 1"),
+        ("private_key: |+\n  MIIEabc\n  xyz123\n", "private_key: |+\n  \(mark)\n"),
+        ("password:\n  Hunter22abc\nnext: 1", "password:\n  \(mark)\nnext: 1"),
+        ("{\n  \"password\":\n    \"Hunter22abc\"\n}", "{\n  \"password\":\n    \"\(mark)\"\n}"),
+        // 「是」「为」接在英文键名后
+        ("token 是 abc123xyz", "token 是 \(mark)"),
+        ("password 为 Hunter22abc", "password 为 \(mark)"),
+        ("password 是:Hunter22abc", "password 是:\(mark)"),
+        // 复数键名;secret_id 仍抹
+        ("passwords=Hunter22abc", "passwords=\(mark)"),
+        ("secret_id=abcd1234efgh", "secret_id=\(mark)"),
+        ("SecretId: abcd1234efgh", "SecretId: \(mark)"),
     ])
     func keyValues(_ input: String, _ expected: String) {
         #expect(SecretRedactor.redact(input) == expected)
@@ -149,6 +169,22 @@ struct SecretRedactorTests {
         "API Key: required",
         "token: 已过期,需要重新登录",
         "| password | 在设置里改 |",
+        // 第四轮:状态词;网址密码段不收 ? #;嵌套映射不是多行值;块里不比键深、夹中文的不抹;「是」后没有像密钥的值
+        "password=enabled",
+        "token: disabled",
+        "secret: off",
+        "api_key=on",
+        "http://host:8080?mail=a@b.com",
+        "http://host:abc#frag@x",
+        "credentials:\n  user: bob",
+        "password: |\nnext: 1",
+        "Token:\n  请在设置里填写",
+        "token 是什么",
+        "password 是 123",
+        "secret_name=prod",
+        // 已知取舍:命令行参数与不带分隔符的英文写法不抹
+        "mysql --password Hunter22abc",
+        "the password Hunter22abc",
     ])
     func noFalsePositives(_ text: String) {
         #expect(SecretRedactor.redact(text) == text)
@@ -207,6 +243,11 @@ struct SecretRedactorTimingTests {
         .init(name: "一串被否掉的键值") { String(repeating: "password_hint=dog ", count: 55_000) },
         .init(name: "一串行首键值") { String(repeating: "password=a b c d e f\n", count: 45_000) },
         .init(name: "一串行首键值带空白") { "password=a" + String(repeating: " ", count: 1_000_000) + "\n" },
+        .init(name: "一串多行值键头") { String(repeating: "password: |\n", count: 80_000) },
+        .init(name: "多行值后很多缩进行") { "password: |\n" + String(repeating: "  ab\n", count: 200_000) },
+        .init(name: "多行值缩进行夹中文") { "password:\n" + String(repeating: "  a中\n", count: 180_000) },
+        .init(name: "一串转义没收引号") { String(repeating: "token=\"\\\\", count: 110_000) },
+        .init(name: "一串没收尾的引号") { String(repeating: "password=\"ab ", count: 80_000) },
     ]
 
     /// 病态输入耗时 ≤ 同长度普通文本耗时 × 这个倍数
@@ -249,6 +290,7 @@ struct SecretRedactorTimingTests {
         },
         .init(name: "一串被否掉的键值") { length in String(repeating: "password_hint=dog ", count: length / 18) },
         .init(name: "私钥块没有 END") { length in "-----BEGIN RSA PRIVATE KEY-----" + String(repeating: "A", count: length) },
+        .init(name: "多行值后很多缩进行") { length in "password: |\n" + String(repeating: "  ab\n", count: length / 5) },
     ]
 
     /// 每条规则的病态输入:耗时与同长度普通文本同一量级(原先的私钥块正则在没有 END 时二次方回溯)
