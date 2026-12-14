@@ -164,8 +164,64 @@ struct TaskRouteRulesTests {
         }
         #expect(errors(routed, rules: withBrief).isEmpty)
         var unrouted = routed
-        unrouted.routes.removeAll { $0.from == "schedule.brief" }
+        unrouted.routes.removeAll { $0.from == "schedule.brief" || $0.from == "schedule.*" }
         #expect(errors(unrouted, rules: withBrief).contains { $0.contains("入口 brief") && $0.contains("没有路由") })
+    }
+
+    @Test("默认表:webhook、定时先问主 Agent;配了任意入口项都能过")
+    func builtinTriggerRoutes() {
+        let table = BuiltinRoutes.table
+        #expect(table.targets(forType: "webhook.github", source: "webhook") == ["main"])
+        #expect(table.targets(forType: "schedule.brief", source: "schedule") == ["main"])
+        let configured = BuiltinRoutes.taskRules(for: triggers(webhooks: ["github"], schedules: ["brief", "inbox"]))
+        #expect(errors(table, rules: configured).isEmpty, "\(errors(table, rules: configured))")
+    }
+
+    @Test("配了的 webhook 在用户表里没有入口节点或没有去处:报错")
+    func configuredWebhookWithoutRoute() {
+        let rules = BuiltinRoutes.taskRules(for: triggers(webhooks: ["github"]))
+        let noNode = table(removing: [Route(from: "webhook.*", to: "main")]) { $0.nodes["webhook"] = nil }
+        #expect(errors(noNode, rules: rules).contains { $0.contains("入口 webhook") && $0.contains("webhook.github") && $0.contains("没有在 nodes 里声明") })
+        #expect(errors(noNode, rules: rules).contains { $0.contains("入口 webhook") && $0.contains("没有路由") })
+        // 没配 webhook 时同一张表不报这两条(入口清单按配置来)
+        #expect(!errors(noNode).contains { $0.contains("入口 webhook") })
+    }
+
+    @Test("直通:干活 Agent 声明吃 schedule.brief、产出 task.<自己>;漏声明产出就报错")
+    func directRouteToWorker() {
+        let rules = BuiltinRoutes.taskRules(for: triggers(schedules: ["brief"]))
+        let direct = table { table in
+            table.routes.append(Route(from: "schedule.brief", to: "desktop", source: "schedule"))
+            table.nodes["desktop"]?.consumes.append("schedule.brief")
+            table.nodes["desktop"]?.produces.append("task.desktop")
+        }
+        #expect(errors(direct, rules: rules).isEmpty, "\(errors(direct, rules: rules))")
+        var undeclared = direct
+        undeclared.nodes["desktop"]?.produces.removeAll { $0 == "task.desktop" }
+        #expect(errors(undeclared, rules: rules) == [
+            "干活 Agent desktop 有 webhook / 定时直通给它,但 produces 没有声明「task.desktop」:它包出来的任务事件会被 hub 拒收",
+        ])
+    }
+
+    @Test("入口配置变了:加载器换规则后按新的入口清单重新校验")
+    func replaceRulesWithTriggers() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("routes.json")
+        let withoutSchedule = table(removing: [Route(from: "schedule.*", to: "main")])
+        try JSONEncoder().encode(withoutSchedule).write(to: url)
+        let loader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: rules.all)
+        #expect(loader.reload().origin == .user)
+        let load = loader.replaceRules(BuiltinRoutes.taskRules(for: triggers(schedules: ["brief"])).all)
+        #expect(load.origin == .previous)
+        #expect(load.problems.contains { $0.message.contains("schedule.brief") && $0.message.contains("没有路由") })
+    }
+
+    private func triggers(webhooks: [String] = [], schedules: [String] = []) -> TriggerConfig {
+        var config = TriggerConfig()
+        config.webhooks = webhooks.map { WebhookTrigger(name: $0, title: nil, instruction: "看看", secret: String(repeating: "s", count: 16)) }
+        config.schedules = schedules.map { ScheduleTrigger(name: $0, title: nil, instruction: "做", spec: .every(minutes: 30)) }
+        return config
     }
 
     @Test("主 Agent 固定接收的类型缺了:报错")
@@ -173,7 +229,9 @@ struct TaskRouteRulesTests {
         let problems = errors(table { table in
             table.nodes["main"]?.consumes.removeAll { $0 == "webhook.*" }
         })
-        #expect(problems == ["主 Agent(main)的 consumes 要逐字写上「webhook.*」"])
+        // 默认表的 webhook.* → main 也随之吃不下(通用校验),两条都报
+        #expect(problems.contains("主 Agent(main)的 consumes 要逐字写上「webhook.*」"))
+        #expect(problems.allSatisfy { $0.contains("webhook.*") })
     }
 
     @Test("干活 Agent 的类型占用保留后缀:报错")

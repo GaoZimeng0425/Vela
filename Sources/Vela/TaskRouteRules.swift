@@ -14,6 +14,8 @@ import TaskBoard
 /// 7. 各发出方的 produces 声明了它要发的类型(hub 按 declares 拒收未声明的产出,拒收只记日志,不校验就会静默丢事件):
 ///    主 Agent 对每种能派的活声明任务、捎话、停止三类;每个干活 Agent 声明进度与结果三类;组装根在表里时声明 task.failed。
 ///    判定与 hub 同一套(`RouteTable.declares(node:produces:)`)。
+/// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* 路由投到的干活 Agent,要在 produces 里声明 task.<自己>——
+///    它把入口事件包成这条任务事件交回,没声明就被 hub 拒收,到点只记一笔日志。
 struct TaskRouteRules: Sendable {
     /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let mainNodeID = "main"
@@ -27,7 +29,7 @@ struct TaskRouteRules: Sendable {
 
     /// app 认得的干活 Agent 类型(内建 profile;一个类型就是路由表里的一个节点 id)
     let workerKinds: Set<String>
-    /// app 配置的入口:入口 id → 它产出的事件类型(语音、打字;定时、webhook 接入后同样列进来)
+    /// app 配置的入口:入口 id → 它产出的事件类型(语音、打字,以及入口配置里的每个 webhook、定时)
     let entries: [String: [String]]
     /// 组装根作为事件来源的 id(补发「进程重启」的失败事件)
     let appSource: String
@@ -44,6 +46,7 @@ struct TaskRouteRules: Sendable {
             { rules.boardRoutes($0) },
             { rules.reservedKinds($0) },
             { rules.producesDeclarations($0) },
+            { rules.directWorkerProduces($0) },
         ]
     }
 
@@ -159,6 +162,19 @@ struct TaskRouteRules: Sendable {
             types.filter { table.nodes[sender] != nil && table.declares(node: sender, produces: $0) != true }.map { type in
                 .error("\(sender) 的 produces 没有声明「\(type)」:hub 会拒收它发的这类事件(只记一笔日志)")
             }
+        }
+    }
+
+    /// 规则 8:收直通入口事件的干活 Agent 声明了它要交回的 task.<自己>
+    func directWorkerProduces(_ table: RouteTable) -> [EventCoreProblem] {
+        // 类型模式要么精确、要么「前缀.*」,与 webhook.* / schedule.* 有交集就是以这两个前缀开头
+        let direct = table.routes.filter { route in
+            workerKinds.contains(route.to) && ["webhook.", "schedule."].contains { route.from.hasPrefix($0) }
+        }
+        return Set(direct.map(\.to)).sorted().compactMap { kind in
+            guard table.nodes[kind] != nil, table.declares(node: kind, produces: "task.\(kind)") != true else { return nil }
+            return .error("干活 Agent \(kind) 有 webhook / 定时直通给它,但 produces 没有声明「task.\(kind)」:"
+                          + "它包出来的任务事件会被 hub 拒收")
         }
     }
 

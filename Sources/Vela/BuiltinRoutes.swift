@@ -4,7 +4,7 @@ import Session
 /// app 内建的默认路由表(ADR-0023 第 8 条):~/.vela/routes.json 不存在或校验不过时用它。
 /// 形状照 ADR-0024 4.5 第 6 条:语音、打字两个入口 → 主 Agent;主 Agent 派活 / 捎话 / 停止 → 各干活 Agent;
 /// 任务事件全部到看板;结果三类回主 Agent。干活 Agent 一种一个节点,取自内建 profile(AgentProfile.builtinWorkers)。
-/// webhook、定时的入口与路由随 ADR-0024 第 6 节第 8 步加。
+/// Webhook、定时两个入口(第 6 节第 8 步)默认先问主 Agent:webhook.* / schedule.* → main;要直通干活 Agent 写用户表。
 ///
 /// 用户表存在就整份替换这份表(不逐条合并);用户表不满足任务协议的规则(TaskRouteRules)就不采用,
 /// 沿用上一份有效的表并提示(启动时即这份默认表)。
@@ -15,29 +15,44 @@ enum BuiltinRoutes {
     /// 语音、打字两个入口在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let voiceEntry = "voice"
     static let keyboardEntry = "keyboard"
+    /// Webhook、定时两个入口在配置里的 id(2026-12-14 拍板):各自产出 webhook.<名> / schedule.<名>
+    static let webhookEntry = "webhook"
+    static let scheduleEntry = "schedule"
     /// 内建的干活 Agent 类型(= 节点 id)
     static let workerKinds = AgentProfile.builtinWorkers.map(\.id)
 
-    /// app 配置的入口与各自产出的事件类型(规则 4 按这份清单查,不按表里写了的节点查)
-    static let entries: [String: [String]] = [
-        voiceEntry: ["input.utterance"],
-        keyboardEntry: ["input.typed"],
-    ]
+    /// app 配置的入口与各自产出的事件类型(规则 4 按这份清单查,不按表里写了的节点查):
+    /// 语音、打字,加上入口配置里每个 webhook、定时项(没有配置时两个入口各自一类也不产出)
+    static func entries(for triggers: TriggerConfig) -> [String: [String]] {
+        [voiceEntry: ["input.utterance"], keyboardEntry: ["input.typed"]].merging(triggers.entryTypes) { $1 }
+    }
 
-    /// 任务协议的校验规则(交给路由表加载器)
-    static let taskRules = TaskRouteRules(workerKinds: Set(workerKinds), entries: entries, appSource: appSource)
+    static let entries = entries(for: .empty)
+
+    /// 任务协议的校验规则(交给路由表加载器);入口配置变了要换一份(RouteTableLoader.replaceRules)
+    static func taskRules(for triggers: TriggerConfig) -> TaskRouteRules {
+        TaskRouteRules(workerKinds: Set(workerKinds), entries: entries(for: triggers), appSource: appSource)
+    }
+
+    static let taskRules = taskRules(for: .empty)
 
     static let table: RouteTable = {
         var nodes: [String: NodeDeclaration] = [
             voiceEntry: NodeDeclaration(produces: ["input.utterance"]),
             keyboardEntry: NodeDeclaration(produces: ["input.typed"]),
+            webhookEntry: NodeDeclaration(produces: ["webhook.*"]),
+            scheduleEntry: NodeDeclaration(produces: ["schedule.*"]),
             TaskRouteRules.mainNodeID: NodeDeclaration(
                 consumes: TaskRouteRules.mainConsumes,
                 produces: workerKinds.flatMap(TaskRouteRules.taskTypes(of:))),
             TaskBoardNode.nodeID: NodeDeclaration(consumes: ["task.*"]),
             appSource: NodeDeclaration(produces: ["task.failed"]),
         ]
-        var routes = [Route(from: "input.*", to: TaskRouteRules.mainNodeID)]
+        var routes = [
+            Route(from: "input.*", to: TaskRouteRules.mainNodeID),
+            Route(from: "webhook.*", to: TaskRouteRules.mainNodeID),
+            Route(from: "schedule.*", to: TaskRouteRules.mainNodeID),
+        ]
         for kind in workerKinds {
             nodes[kind] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: kind),
                                           produces: TaskRouteRules.workerProduces)
