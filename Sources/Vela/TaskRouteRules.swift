@@ -14,8 +14,8 @@ import TaskBoard
 /// 7. 各发出方的 produces 声明了它要发的类型(hub 按 declares 拒收未声明的产出,拒收只记日志,不校验就会静默丢事件):
 ///    主 Agent 对每种能派的活声明任务、捎话、停止三类;每个干活 Agent 声明进度与结果三类;组装根在表里时声明 task.failed。
 ///    判定与 hub 同一套(`RouteTable.declares(node:produces:)`)。
-/// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* 路由投到的干活 Agent,要在 produces 里声明 task.<自己>——
-///    它把入口事件包成这条任务事件交回,没声明就被 hub 拒收,到点只记一笔日志。
+/// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* 路由投到的干活 Agent,要逐字吃 task.<自己>、声明产出 task.<自己>,
+///    且它交回的 task.<自己> 有路由回到它自己与看板——它把入口事件包成这条任务事件交回,缺一样就到点只记一笔日志。
 struct TaskRouteRules: Sendable {
     /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let mainNodeID = "main"
@@ -165,16 +165,33 @@ struct TaskRouteRules: Sendable {
         }
     }
 
-    /// 规则 8:收直通入口事件的干活 Agent 声明了它要交回的 task.<自己>
+    /// 规则 8:收直通入口事件的干活 Agent 能把入口事件包成任务事件并接回来(4.10 第 6 条)——
+    /// 逐字声明吃 task.<自己>(否则不在可派类型里,规则 3、5 都不查它)、声明产出 task.<自己>(否则 hub 拒收),
+    /// 它自己交回的 task.<自己> 有路由回到它自己(才会开工)、也到看板(才会建卡)。缺哪样报哪样。
     func directWorkerProduces(_ table: RouteTable) -> [EventCoreProblem] {
         // 类型模式要么精确、要么「前缀.*」,与 webhook.* / schedule.* 有交集就是以这两个前缀开头
         let direct = table.routes.filter { route in
             workerKinds.contains(route.to) && ["webhook.", "schedule."].contains { route.from.hasPrefix($0) }
         }
-        return Set(direct.map(\.to)).sorted().compactMap { kind in
-            guard table.nodes[kind] != nil, table.declares(node: kind, produces: "task.\(kind)") != true else { return nil }
-            return .error("干活 Agent \(kind) 有 webhook / 定时直通给它,但 produces 没有声明「task.\(kind)」:"
-                          + "它包出来的任务事件会被 hub 拒收")
+        return Set(direct.map(\.to)).sorted().flatMap { kind -> [EventCoreProblem] in
+            guard let node = table.nodes[kind] else { return [] }  // 未声明的节点由通用校验报
+            let type = "task.\(kind)"
+            let lead = "干活 Agent \(kind) 有 webhook / 定时直通给它"
+            var problems: [EventCoreProblem] = []
+            if !node.consumes.contains(type) {
+                problems.append(.error("\(lead),但 consumes 没有逐字写「\(type)」:它包出来的任务没人接"))
+            }
+            if table.declares(node: kind, produces: type) != true {
+                problems.append(.error("\(lead),但 produces 没有声明「\(type)」:它包出来的任务事件会被 hub 拒收"))
+            }
+            let targets = table.targets(forType: type, source: kind)
+            if !targets.contains(kind) {
+                problems.append(.error("\(lead),但它交回的「\(type)」回不到它自己:缺一条 \(type) → \(kind) 的路由"))
+            }
+            if !targets.contains(Self.boardNodeID) {
+                problems.append(.error("\(lead),但它交回的「\(type)」到不了看板:缺一条 task.* → \(Self.boardNodeID) 的路由"))
+            }
+            return problems
         }
     }
 

@@ -15,33 +15,32 @@ enum BuiltinRoutes {
     /// 语音、打字两个入口在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let voiceEntry = "voice"
     static let keyboardEntry = "keyboard"
-    /// Webhook、定时两个入口在配置里的 id(2026-12-14 拍板):各自产出 webhook.<名> / schedule.<名>
-    static let webhookEntry = "webhook"
-    static let scheduleEntry = "schedule"
     /// 内建的干活 Agent 类型(= 节点 id)
     static let workerKinds = AgentProfile.builtinWorkers.map(\.id)
 
     /// app 配置的入口与各自产出的事件类型(规则 4 按这份清单查,不按表里写了的节点查):
     /// 语音、打字,加上入口配置里每个 webhook、定时项(没有配置时两个入口各自一类也不产出)
-    static func entries(for triggers: TriggerConfig) -> [String: [String]] {
+    static func entryTypes(for triggers: TriggerConfig) -> [String: [String]] {
         [voiceEntry: ["input.utterance"], keyboardEntry: ["input.typed"]].merging(triggers.entryTypes) { $1 }
     }
 
-    static let entries = entries(for: .empty)
+    /// 没有入口配置时的清单
+    static let entries = entryTypes(for: .empty)
 
     /// 任务协议的校验规则(交给路由表加载器);入口配置变了要换一份(RouteTableLoader.replaceRules)
-    static func taskRules(for triggers: TriggerConfig) -> TaskRouteRules {
-        TaskRouteRules(workerKinds: Set(workerKinds), entries: entries(for: triggers), appSource: appSource)
+    static func routeRules(for triggers: TriggerConfig) -> TaskRouteRules {
+        TaskRouteRules(workerKinds: Set(workerKinds), entries: entryTypes(for: triggers), appSource: appSource)
     }
 
-    static let taskRules = taskRules(for: .empty)
+    /// 没有入口配置时的规则
+    static let taskRules = routeRules(for: .empty)
 
     static let table: RouteTable = {
         var nodes: [String: NodeDeclaration] = [
             voiceEntry: NodeDeclaration(produces: ["input.utterance"]),
             keyboardEntry: NodeDeclaration(produces: ["input.typed"]),
-            webhookEntry: NodeDeclaration(produces: ["webhook.*"]),
-            scheduleEntry: NodeDeclaration(produces: ["schedule.*"]),
+            TriggerConfig.webhookEntry: NodeDeclaration(produces: ["webhook.*"]),
+            TriggerConfig.scheduleEntry: NodeDeclaration(produces: ["schedule.*"]),
             TaskRouteRules.mainNodeID: NodeDeclaration(
                 consumes: TaskRouteRules.mainConsumes,
                 produces: workerKinds.flatMap(TaskRouteRules.taskTypes(of:))),

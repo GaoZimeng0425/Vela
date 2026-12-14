@@ -173,13 +173,13 @@ struct TaskRouteRulesTests {
         let table = BuiltinRoutes.table
         #expect(table.targets(forType: "webhook.github", source: "webhook") == ["main"])
         #expect(table.targets(forType: "schedule.brief", source: "schedule") == ["main"])
-        let configured = BuiltinRoutes.taskRules(for: triggers(webhooks: ["github"], schedules: ["brief", "inbox"]))
+        let configured = BuiltinRoutes.routeRules(for: triggers(webhooks: ["github"], schedules: ["brief", "inbox"]))
         #expect(errors(table, rules: configured).isEmpty, "\(errors(table, rules: configured))")
     }
 
     @Test("配了的 webhook 在用户表里没有入口节点或没有去处:报错")
     func configuredWebhookWithoutRoute() {
-        let rules = BuiltinRoutes.taskRules(for: triggers(webhooks: ["github"]))
+        let rules = BuiltinRoutes.routeRules(for: triggers(webhooks: ["github"]))
         let noNode = table(removing: [Route(from: "webhook.*", to: "main")]) { $0.nodes["webhook"] = nil }
         #expect(errors(noNode, rules: rules).contains { $0.contains("入口 webhook") && $0.contains("webhook.github") && $0.contains("没有在 nodes 里声明") })
         #expect(errors(noNode, rules: rules).contains { $0.contains("入口 webhook") && $0.contains("没有路由") })
@@ -189,7 +189,7 @@ struct TaskRouteRulesTests {
 
     @Test("直通:干活 Agent 声明吃 schedule.brief、产出 task.<自己>;漏声明产出就报错")
     func directRouteToWorker() {
-        let rules = BuiltinRoutes.taskRules(for: triggers(schedules: ["brief"]))
+        let rules = BuiltinRoutes.routeRules(for: triggers(schedules: ["brief"]))
         let direct = table { table in
             table.routes.append(Route(from: "schedule.brief", to: "desktop", source: "schedule"))
             table.nodes["desktop"]?.consumes.append("schedule.brief")
@@ -200,6 +200,57 @@ struct TaskRouteRulesTests {
         undeclared.nodes["desktop"]?.produces.removeAll { $0 == "task.desktop" }
         #expect(errors(undeclared, rules: rules) == [
             "干活 Agent desktop 有 webhook / 定时直通给它,但 produces 没有声明「task.desktop」:它包出来的任务事件会被 hub 拒收",
+        ])
+        // 通配路由 schedule.* 直通也算
+        var wildcard = direct
+        wildcard.routes.removeAll { $0.from == "schedule.brief" && $0.to == "desktop" }
+        wildcard.routes.append(Route(from: "schedule.*", to: "desktop"))
+        wildcard.nodes["desktop"]?.consumes.append("schedule.*")
+        wildcard.nodes["desktop"]?.produces.removeAll { $0 == "task.desktop" }
+        #expect(errors(wildcard, rules: rules).contains { $0.contains("desktop") && $0.contains("produces 没有声明") })
+    }
+
+    @Test("直通反例:交回的 task.<kind> 只认主 Agent 发的、回不到自己;没逐字吃 task.<kind>")
+    func directRouteGaps() {
+        let rules = BuiltinRoutes.routeRules(for: triggers(schedules: ["brief"]))
+        let direct = table { table in
+            table.routes.append(Route(from: "schedule.brief", to: "desktop", source: "schedule"))
+            table.nodes["desktop"]?.consumes.append("schedule.brief")
+            table.nodes["desktop"]?.produces.append("task.desktop")
+        }
+        // 1. 接活路由只认主 Agent 发的:自己包出来的任务回不到自己
+        var mainOnly = direct
+        mainOnly.routes.removeAll { $0 == Route(from: "task.desktop", to: "desktop") }
+        mainOnly.routes.append(Route(from: "task.desktop", to: "desktop", source: "main"))
+        #expect(errors(mainOnly, rules: rules) == [
+            "干活 Agent desktop 有 webhook / 定时直通给它,但它交回的「task.desktop」回不到它自己:缺一条 task.desktop → desktop 的路由",
+        ])
+        // 2. consumes 用 task.desktop.* 之类而没逐字写 task.desktop(不在可派类型里,接活路由也不合法)
+        var noConsume = direct
+        noConsume.nodes["desktop"]?.consumes.removeAll { $0 == "task.desktop" }
+        #expect(errors(noConsume, rules: rules).contains(
+            "干活 Agent desktop 有 webhook / 定时直通给它,但 consumes 没有逐字写「task.desktop」:它包出来的任务没人接"))
+        // 3. 看板只收主 Agent 派的活:直通包出来的建不了卡
+        var boardMainOnly = direct
+        boardMainOnly.routes.removeAll { $0 == Route(from: "task.*", to: "board") }
+        boardMainOnly.routes += [Route(from: "task.*", to: "board", source: "main"), Route(from: "task.*", to: "board", source: "app")]
+        boardMainOnly.routes += BuiltinRoutes.workerKinds.map { Route(from: "task.progress", to: "board", source: $0) }
+        boardMainOnly.routes += BuiltinRoutes.workerKinds.flatMap { kind in
+            TaskRouteRules.resultTypes.map { Route(from: $0, to: "board", source: kind) }
+        }
+        #expect(errors(boardMainOnly, rules: rules) == [
+            "干活 Agent desktop 有 webhook / 定时直通给它,但它交回的「task.desktop」到不了看板:缺一条 task.* → board 的路由",
+        ])
+    }
+
+    @Test("新入口配置接不住:按当前路由表逐项指出缺什么;默认表全都接得住")
+    func routeGaps() {
+        let config = triggers(webhooks: ["github"], schedules: ["brief"])
+        #expect(config.routeGaps(in: BuiltinRoutes.table, tableName: "routes.json").isEmpty)
+        let noSchedule = table(removing: [Route(from: "schedule.*", to: "main")]) { $0.nodes["webhook"] = nil }
+        #expect(config.routeGaps(in: noSchedule, tableName: "routes.json") == [
+            "新入口 schedule.brief 在你的 routes.json 里没有去处,先给它加路由",
+            "新入口 webhook.github 在你的 routes.json 里没有入口节点:先在 nodes 里给 webhook 声明产出它、再加路由",
         ])
     }
 
@@ -212,7 +263,7 @@ struct TaskRouteRulesTests {
         try JSONEncoder().encode(withoutSchedule).write(to: url)
         let loader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: rules.all)
         #expect(loader.reload().origin == .user)
-        let load = loader.replaceRules(BuiltinRoutes.taskRules(for: triggers(schedules: ["brief"])).all)
+        let load = loader.replaceRules(BuiltinRoutes.routeRules(for: triggers(schedules: ["brief"])).all)
         #expect(load.origin == .previous)
         #expect(load.problems.contains { $0.message.contains("schedule.brief") && $0.message.contains("没有路由") })
     }

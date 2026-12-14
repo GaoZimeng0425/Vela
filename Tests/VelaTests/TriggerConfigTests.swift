@@ -52,7 +52,8 @@ struct TriggerConfigTests {
         let expected = [
             "最外层 有认不得的字段「extra」",
             "port 要是 1024–65535",
-            "webhooks[0](Git Hub) 的 name",
+            "webhooks[0] 的 name",  // 不合法的名字不带进提示
+            "webhooks[0] 的 secret",  // 名字错了照样查密钥
             "webhooks[1](ok) 要有 instruction",
             "schedules[0](a) 的 at 要写成",
             "schedules 里名字「a」重复了",
@@ -66,9 +67,38 @@ struct TriggerConfigTests {
             #expect(found.contains { $0.hasPrefix(prefix) }, "缺:\(prefix)\n实际:\(found)")
         }
         #expect(problems(#"{"webhooks": [{"name": "x", "instruction": "y", "secret": "0123456789abcde"}]}"#)
-            == ["webhooks[0](x) 的 secret 要是至少 16 个字符的字符串"])
+            == ["webhooks[0](x) 的 secret 要是字符串,去掉首尾空白后至少 16 个字符"])
+        // 首尾空白不算长度;全是空白也不行
+        #expect(problems(#"{"webhooks": [{"name": "x", "instruction": "y", "secret": "  0123456789abcde  "}]}"#).count == 1)
+        #expect(problems(#"{"webhooks": [{"name": "x", "instruction": "y", "secret": "                    "}]}"#).count == 1)
+        #expect(problems(#"{"webhooks": {"name": "x"}, "schedules": [1]}"#) == ["webhooks 要是数组 […]", "schedules[0] 要是对象 {…}"])
+        #expect(problems(#"{"port": 47800.5}"#) == ["port 要是 1024–65535 之间的整数"])
         #expect(problems("[1]") == ["最外层要是一个对象 {…}"])
         #expect(problems("{ nope") == ["不是合法的 JSON"])
+    }
+
+    @Test("名字错了照样查其余字段;不合法的名字不带进提示,认不得的字段名去控制字符、截断")
+    func keepsCheckingAndSanitizes() {
+        let found = problems(#"""
+        {"schedules": [{"name": "Bad\nName", "title": "", "at": "9", "weekdays": [9]}],
+         "webhooks": [{"name": "ok", "instruction": "x", "secret": "0123456789abcdef", "evil\u0007\u202ekey_that_is_far_too_long_to_show_in_full": 1}]}
+        """#)
+        #expect(found.contains("schedules[0] 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头"))
+        #expect(found.contains("schedules[0] 的 title 要是非空字符串"))
+        #expect(found.contains("schedules[0] 要有 instruction(固定的任务说明,非空字符串)"))
+        #expect(found.contains { $0.hasPrefix("schedules[0] 的 at 要写成") })
+        #expect(found.contains { $0.hasPrefix("schedules[0] 的 weekdays") })
+        #expect(!found.contains { $0.contains("Bad") })
+        let key = found.first { $0.hasPrefix("webhooks[0](ok) 有认不得的字段") }
+        #expect(key == "webhooks[0](ok) 有认不得的字段「evilkey_that_is_far_too_long_to_…」(只认 instruction、name、secret、title)")
+    }
+
+    @Test("打印 webhook 项时密钥遮住")
+    func secretNotPrinted() throws {
+        let config = try parse(#"{"webhooks": [{"name": "gh", "instruction": "x", "secret": "TOPSECRET-0123456789"}]}"#).get()
+        for text in [String(describing: config), String(reflecting: config), "\(config.webhooks)", String(reflecting: config.webhooks[0])] {
+            #expect(!text.contains("TOPSECRET"), "\(text)")
+        }
     }
 
     @Test("时间与间隔的写法")
@@ -136,5 +166,59 @@ struct TriggerConfigTests {
         #expect(broken.problems.allSatisfy { $0.hasPrefix("triggers.json:") } && !broken.problems.isEmpty)
         try FileManager.default.removeItem(at: url)
         #expect(loader.reload().origin == .none && loader.current == .empty)
+    }
+
+    @Test("符号链接按目标判:链到 600 的可用;链接本身 600、目标 644 拒")
+    func symlinkJudgedByTarget() throws {
+        let target = try tempFile(valid)
+        defer { try? FileManager.default.removeItem(at: target.deletingLastPathComponent()) }
+        let link = target.deletingLastPathComponent().appendingPathComponent("link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(TriggerConfigLoader(url: link).reload().origin == .file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+        let load = TriggerConfigLoader(url: link).reload()
+        #expect(load.origin == .previous && load.problems.first?.contains("644") == true)
+    }
+
+    @Test("不是普通文件(目录、FIFO)、属主不是自己、超大小上限:都不采用")
+    func rejectsOddFiles() throws {
+        let url = try tempFile(nil)
+        let dir = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        #expect(TriggerConfigLoader(url: url).reload().problems.first?.contains("不是普通文件") == true)
+        try FileManager.default.removeItem(at: url)
+        #expect(mkfifo(url.path, 0o600) == 0)
+        #expect(TriggerConfigLoader(url: url).reload().problems.first?.contains("不是普通文件") == true)  // 不挂住
+        try FileManager.default.removeItem(at: url)
+        try Data(valid.utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        #expect(TriggerConfigLoader(url: url, userID: getuid() &+ 1).reload().problems.first?.contains("属主") == true)
+        try Data(repeating: 0x20, count: TriggerConfigLoader.maxBytes + 1).write(to: url)
+        #expect(TriggerConfigLoader(url: url).reload().problems.first?.contains("KiB") == true)
+    }
+
+    @Test("打不开但不是不存在(没权限):算读不出,沿用上一份并提示,不当成没有配置")
+    func unreadableKeepsPrevious() throws {
+        let url = try tempFile(valid)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let loader = TriggerConfigLoader(url: url)
+        let good = loader.reload().config
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+        let load = loader.reload()
+        #expect(load.origin == .previous && load.config == good && load.problems.first?.contains("读不出") == true)
+    }
+
+    @Test("路由表接不住新配置:整份不采用,沿用上一份,提示带过来")
+    func admissionRefuses() throws {
+        let url = try tempFile(valid)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let loader = TriggerConfigLoader(url: url)
+        #expect(loader.reload().origin == .file)
+        try Data(#"{"schedules": [{"name": "other", "instruction": "x", "every": "1h"}]}"#.utf8).write(to: url)
+        let load = loader.reload { config in config.schedules.map { "新入口 \($0.eventType) 没有去处" } }
+        #expect(load.origin == .previous && load.problems == ["新入口 schedule.other 没有去处"])
+        #expect(loader.current.schedules.map(\.name) == ["brief"])
     }
 }

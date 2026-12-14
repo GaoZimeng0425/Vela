@@ -21,6 +21,9 @@ import Foundation
 /// 认不得的字段一律算错(拼错的 `weekday` 不能悄悄变成「每天」)。
 struct TriggerConfig: Sendable, Equatable {
     static let defaultPort: UInt16 = 47800
+    /// 两个入口在路由表里的节点 id(2026-12-14 拍板),也是 hub 给它们的事件盖的来源
+    static let webhookEntry = "webhook"
+    static let scheduleEntry = "schedule"
 
     var port: UInt16 = defaultPort
     var webhooks: [WebhookTrigger] = []
@@ -31,19 +34,26 @@ struct TriggerConfig: Sendable, Equatable {
 
     /// 交给路由校验的入口清单(TaskRouteRules 规则 4):两个入口节点各自产出的事件类型
     var entryTypes: [String: [String]] {
-        [BuiltinRoutes.webhookEntry: webhooks.map(\.eventType),
-         BuiltinRoutes.scheduleEntry: schedules.map(\.eventType)]
+        [Self.webhookEntry: webhooks.map(\.eventType),
+         Self.scheduleEntry: schedules.map(\.eventType)]
     }
 }
 
-/// 一个 webhook:`POST /webhook/<名>`,正文用 secret 做 HMAC-SHA256 验签
-struct WebhookTrigger: Sendable, Equatable {
+/// 一个 webhook:`POST /webhook/<名>`,正文用 secret 做 HMAC-SHA256 验签。
+/// 打印(日志、测试失败信息、调试器)时密钥一律遮住
+struct WebhookTrigger: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     let name: String
     let title: String?
     let instruction: String
     let secret: String
 
     var eventType: String { "webhook.\(name)" }
+
+    var description: String {
+        "WebhookTrigger(name: \(name), title: \(title ?? "nil"), instruction: \(instruction), secret: <\(secret.count) 个字符,已遮住>)"
+    }
+
+    var debugDescription: String { description }
 }
 
 /// 一个定时项
@@ -61,7 +71,7 @@ struct ScheduleTrigger: Sendable, Equatable {
 extension TriggerConfig {
     static let minimumSecretLength = 16
 
-    /// 解析一份配置文本;有任何问题返回问题清单(整份不采用,不逐项挑)
+    /// 解析一份配置文本;有任何问题返回问题清单(整份不采用,不逐项挑;错处一次报全)
     static func parse(_ data: Data) -> Result<TriggerConfig, TriggerConfigErrors> {
         let root: JSON
         do {
@@ -81,19 +91,26 @@ extension TriggerConfig {
             }
         }
         config.webhooks = reader.items(object["webhooks"], key: "webhooks", allowed: ["name", "title", "instruction", "secret"]) { item, at, reader in
-            guard let common = reader.common(item, at: at) else { return nil }
-            guard case .string(let secret)? = item["secret"], secret.count >= minimumSecretLength else {
-                reader.problems.append("\(at) 的 secret 要是至少 \(minimumSecretLength) 个字符的字符串")
-                return nil
-            }
+            let common = reader.common(item, at: at)
+            let secret = reader.secret(item["secret"], at: at)
+            guard let common, let secret else { return nil }
             return WebhookTrigger(name: common.name, title: common.title, instruction: common.instruction, secret: secret)
         }
         config.schedules = reader.items(object["schedules"], key: "schedules",
                                         allowed: ["name", "title", "instruction", "at", "weekdays", "every"]) { item, at, reader in
-            guard let common = reader.common(item, at: at), let spec = reader.spec(item, at: at) else { return nil }
+            let common = reader.common(item, at: at)
+            let spec = reader.spec(item, at: at)
+            guard let common, let spec else { return nil }
             return ScheduleTrigger(name: common.name, title: common.title, instruction: common.instruction, spec: spec)
         }
         return reader.problems.isEmpty ? .success(config) : .failure(TriggerConfigErrors(reader.problems))
+    }
+
+    /// 名字的写法:1–32 个小写字母、数字、- 或 _,以字母或数字开头
+    static func isValidName(_ name: String) -> Bool {
+        guard let first = name.unicodeScalars.first, (1...32).contains(name.unicodeScalars.count) else { return false }
+        let lowerOrDigit = { (c: Unicode.Scalar) in ("a"..."z").contains(c) || ("0"..."9").contains(c) }
+        return lowerOrDigit(first) && name.unicodeScalars.allSatisfy { lowerOrDigit($0) || $0 == "-" || $0 == "_" }
     }
 }
 
@@ -106,13 +123,14 @@ struct TriggerConfigErrors: Error, Equatable {
     }
 }
 
-/// 逐字段读、攒问题(一次把错处都报出来)
+/// 逐字段读、攒问题:一项里某个字段错了照样查其余字段,一次把错处都报出来。
+/// 文件里写的字(字段名、名字)进提示前先收拾:名字只在写法合法时带出;字段名去控制字符、截到 32 个字符
 private struct FieldReader {
     var problems: [String] = []
 
     mutating func unknownKeys(_ object: [String: JSON], allowed: Set<String>, at: String) {
         for key in object.keys.sorted() where !allowed.contains(key) {
-            problems.append("\(at) 有认不得的字段「\(key)」(只认 \(allowed.sorted().joined(separator: "、")))")
+            problems.append("\(at) 有认不得的字段「\(Self.printable(key))」(只认 \(allowed.sorted().joined(separator: "、")))")
         }
     }
 
@@ -132,7 +150,7 @@ private struct FieldReader {
                 problems.append("\(at) 要是对象 {…}")
                 continue
             }
-            if case .string(let name)? = item["name"] {
+            if case .string(let name)? = item["name"], TriggerConfig.isValidName(name) {
                 at += "(\(name))"
                 if !names.insert(name).inserted { problems.append("\(key) 里名字「\(name)」重复了") }
             }
@@ -142,50 +160,64 @@ private struct FieldReader {
         return result
     }
 
-    /// 名字、标题、任务说明
+    /// 名字、标题、任务说明:三样各查各的,都对才返回
     mutating func common(_ item: [String: JSON], at: String) -> (name: String, title: String?, instruction: String)? {
-        var ok = true
-        guard case .string(let name)? = item["name"], Self.isValidName(name) else {
+        var name: String?
+        if case .string(let text)? = item["name"], TriggerConfig.isValidName(text) {
+            name = text
+        } else {
             problems.append("\(at) 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头")
-            return nil
         }
         var title: String?
+        var titleOK = true
         switch item["title"] {
         case nil: break
-        case .string(let text)? where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty: title = text
+        case .string(let text)? where !Self.isBlank(text): title = text
         default:
             problems.append("\(at) 的 title 要是非空字符串")
-            ok = false
+            titleOK = false
         }
-        guard case .string(let instruction)? = item["instruction"],
-              !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        var instruction: String?
+        if case .string(let text)? = item["instruction"], !Self.isBlank(text) {
+            instruction = text
+        } else {
             problems.append("\(at) 要有 instruction(固定的任务说明,非空字符串)")
-            return nil
         }
-        return ok ? (name, title, instruction) : nil
+        guard let name, let instruction, titleOK else { return nil }
+        return (name, title, instruction)
+    }
+
+    /// 密钥:去掉首尾空白后至少 16 个字符(原样保存,验签用原文)
+    mutating func secret(_ value: JSON?, at: String) -> String? {
+        if case .string(let text)? = value,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).count >= TriggerConfig.minimumSecretLength {
+            return text
+        }
+        problems.append("\(at) 的 secret 要是字符串,去掉首尾空白后至少 \(TriggerConfig.minimumSecretLength) 个字符")
+        return nil
     }
 
     /// 时间表:at(可带 weekdays)与 every 二选一
     mutating func spec(_ item: [String: JSON], at: String) -> ScheduleSpec? {
         switch (item["at"], item["every"]) {
         case (.string(let text)?, nil):
-            guard let time = ScheduleSpec.time(text) else {
-                problems.append("\(at) 的 at 要写成「HH:mm」(如 09:00)")
-                return nil
-            }
-            guard let weekdays = weekdays(item["weekdays"], at: at) else { return nil }
+            let time = ScheduleSpec.time(text)
+            if time == nil { problems.append("\(at) 的 at 要写成「HH:mm」(如 09:00)") }
+            let weekdays = weekdays(item["weekdays"], at: at)
+            guard let time, let weekdays else { return nil }
             return .daily(hour: time.hour, minute: time.minute, weekdays: weekdays)
         case (nil, .string(let text)?):
+            var ok = true
             if item["weekdays"] != nil {
                 problems.append("\(at) 的 weekdays 只能和 at 一起用")
-                return nil
+                ok = false
             }
             guard let minutes = ScheduleSpec.interval(text),
                   (ScheduleSpec.minimumMinutes...ScheduleSpec.maximumMinutes).contains(minutes) else {
                 problems.append("\(at) 的 every 要写成「30m」或「2h」,最少 5 分钟、最多 24 小时")
                 return nil
             }
-            return .every(minutes: minutes)
+            return ok ? .every(minutes: minutes) : nil
         default:
             problems.append("\(at) 要有 at(如「09:00」)或 every(如「30m」)其中一个,且是字符串")
             return nil
@@ -206,9 +238,14 @@ private struct FieldReader {
         return nil
     }
 
-    static func isValidName(_ name: String) -> Bool {
-        guard let first = name.unicodeScalars.first, (1...32).contains(name.unicodeScalars.count) else { return false }
-        let lowerOrDigit = { (c: Unicode.Scalar) in ("a"..."z").contains(c) || ("0"..."9").contains(c) }
-        return lowerOrDigit(first) && name.unicodeScalars.allSatisfy { lowerOrDigit($0) || $0 == "-" || $0 == "_" }
+    static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 文件里的字进提示前:去控制字符(含换行、方向控制等格式字符),最多 32 个字符
+    static func printable(_ text: String) -> String {
+        let kept = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0.properties.generalCategory != .format }
+        let cleaned = String(String.UnicodeScalarView(kept))
+        return cleaned.count > 32 ? String(cleaned.prefix(32)) + "…" : cleaned
     }
 }
