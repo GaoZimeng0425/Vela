@@ -95,6 +95,32 @@ extension SessionJournalSearchTests {
         #expect(!journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-10.5 * 86_400), end: now)).incomplete)
     }
 
+    @Test("断链往前找:隔着超过上限份的干活 Agent 记录才有更早的主 Agent 账段,看满上限按可能不全报;中途被停止不报、不再往下看")
+    func olderSegmentProbeLimitAndCancel() async throws {
+        let now = Date()
+        let journal = await twoBooks(now)
+        let older = SessionTape(id: "20261203-100000-cccccc", journal: journal, now: { now.addingTimeInterval(-11 * 86_400) })
+        await older.record(.sessionStart(.init(kind: .agent)))
+        await older.record(.ledger(LedgerEntry(seq: 1, kind: .item(Self.user("更早的"), .append))))
+        // 文件名排在缺的那段与更早那段之间:干活 Agent 的记录,比上限多一份
+        for index in 0...SessionJournal.olderSegmentProbeLimit {
+            let run = SessionTape(id: String(format: "20261203-%06d-dddddd", 110_000 + index), journal: journal, now: { now })
+            await run.record(.sessionStart(.init(kind: .task)))
+        }
+        try FileManager.default.removeItem(at: journal.fileURL(for: "20261204-100000-aaaaaa"))
+        let range = DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now)
+        #expect(journal.searchLedgers("清理", in: range).incomplete)
+
+        // 读完当前这本、往前找时被停止:不报不全,停止后不再查
+        var asks = 0
+        let stopped = journal.searchLedgers("清理", in: range, isCancelled: {
+            asks += 1
+            return asks > 2  // 头两次(读当前这本、读到缺的那段)放行,往前找的第一份就停
+        })
+        #expect(!stopped.incomplete)
+        #expect(asks == 3)
+    }
+
     @Test("链上那段已按保留期清掉(文件不在):链到头,不算不全")
     func prunedSegmentIsChainHead() async throws {
         let now = Date()

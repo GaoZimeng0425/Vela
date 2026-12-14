@@ -107,6 +107,10 @@ struct ChatFeedTasksTests {
         #expect(SessionJournal.isWellFormedID(SessionJournal.makeID(.now)))
         #expect(!SessionJournal.isWellFormedID("20261213-120000-ABCDEF"))
         #expect(!SessionJournal.isWellFormedID("j-1"))
+        // 数字后跟组合附加符(按字符比会落进 "0"..."9")、全角数字:都不算
+        #expect(!SessionJournal.isWellFormedID("2026121\u{0033}\u{0301}-120000-abcdef"))
+        #expect(!SessionJournal.isWellFormedID("2026121３-120000-abcdef"))
+        #expect(!SessionJournal.isWellFormedID("20261213-120000-abcde\u{0066}\u{0301}"))
     }
 
     @Test("任务号字符集:字母、数字、连字符;回执里认任务号也按它截")

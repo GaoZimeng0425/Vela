@@ -61,7 +61,7 @@ extension SessionJournal {
                 // 段不在了:按保留期从最旧的清起的,链在这里到头,不算不全;但盘上若还有比它更早、又落在查询范围里的主 Agent 账段,
                 // 说明不是保留期清的(手删、读的时候被删),链断在中间,照样标不全
                 incomplete = preloaded != nil || FileManager.default.fileExists(atPath: url.path)
-                    || hasOlderAgentSegment(than: id, endingAfter: range.start)
+                    || hasOlderAgentSegment(than: id, endingAfter: range.start, isCancelled: isCancelled)
                 break
             }
             for line in lines where range.contains(line.timestamp) {
@@ -85,23 +85,23 @@ extension SessionJournal {
 
     /// 盘上有没有文件名排在 `id` 之前(开场更早)、最后一行不早于 `start` 的主 Agent 账段。
     /// 从紧挨着它的往前找,遇到第一份主 Agent 账段就定(再早的结束得更早);干活 Agent 的记录只读开场行就跳过
-    /// 最多看 `olderSegmentProbeLimit` 份(紧挨着的那些):再往前还没遇到主 Agent 账段就当没有;这一轮被停止也不再往下看
-    func hasOlderAgentSegment(than id: String, endingAfter start: Date) -> Bool {
+    /// 最多看 `olderSegmentProbeLimit` 份(紧挨着的那些):看满了还没遇到主 Agent 账段,按可能不全报(true)。
+    /// `isCancelled`(同 searchLedgers 的)每看一份之前查一次,这一轮被停止就不再往下看、不报不全
+    func hasOlderAgentSegment(than id: String, endingAfter start: Date, isCancelled: () -> Bool) -> Bool {
         let older = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
             .map { String($0.dropLast(".jsonl".count)) }
             .filter { $0 < id }
             .sorted(by: >)
-            .prefix(Self.olderSegmentProbeLimit)
-        for candidate in older {
-            guard !Task.isCancelled else { return false }
+        for candidate in older.prefix(Self.olderSegmentProbeLimit) {
+            guard !isCancelled() else { return false }
             let url = fileURL(for: candidate)
             guard let first = Self.firstLine(url), case .sessionStart(let opening) = first.entry, opening.kind == .agent,
                   let lines = try? Self.readLines(url), let parsed = Self.parse(lines, id: candidate),
                   parsed.hasLedger || parsed.restartsLedger else { continue }
             return (lines.last?.timestamp ?? .distantPast) >= start
         }
-        return false
+        return older.count > Self.olderSegmentProbeLimit
     }
 
     /// 断链判断往前找主 Agent 账段时最多看几份(干活 Agent 的记录只读开场行,一份很快)
