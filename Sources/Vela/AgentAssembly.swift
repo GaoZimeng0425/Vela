@@ -40,8 +40,6 @@ final class AgentAssembly {
         let approvals: TaskCardApprover
         let journal: SessionJournal?
         let releasePointing: @MainActor () -> Void
-        /// 对话窗口发文字前把焦点还给原来在用的应用;返回前台是否已不是 Vela
-        var returnFocus: @MainActor () async -> Bool = { true }
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
         /// 程序写的记忆(ADR-0024 4.9 第 2 条):任务结束写档案、检查点入账留存档;nil = 不写
@@ -58,7 +56,7 @@ final class AgentAssembly {
         journal = parts.journal
         archiver = parts.archiver
         bridge = TaskFeedBridge(feed: parts.feed)
-        entries = InputEntries(hub: parts.hub, feed: parts.feed, returnFocus: parts.returnFocus)
+        entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
         // 翻记录查账:盘上的段在后台逐段扫(当前这本与「重新开始」归档的旧账,按时间范围),再并上内存里还没落盘的

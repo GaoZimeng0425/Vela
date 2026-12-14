@@ -12,6 +12,9 @@ let alertRed = Color(red: 1.00, green: 0.27, blue: 0.23)     // #FF453A
 /// 深色口径:宿主装配处固定注入 `.environment(\.colorScheme, .dark)`,材质不随系统外观漂。
 struct GlassCard: ViewModifier {
     static let radius: CGFloat = 22
+    /// 投影半径与下移量(卡外出血按它们留,见 CaptionSurfaceView.bleed)
+    static let shadowRadius: CGFloat = 24
+    static let shadowOffsetY: CGFloat = 10
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
@@ -39,7 +42,7 @@ struct GlassCard: ViewModifier {
                 shape
                     .strokeBorder(.white.opacity(0.10), lineWidth: 1)
             }
-            .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
+            .shadow(color: .black.opacity(0.5), radius: Self.shadowRadius, y: Self.shadowOffsetY)
         }
     }
 }

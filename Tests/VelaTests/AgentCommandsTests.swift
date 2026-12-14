@@ -61,8 +61,7 @@ struct AgentCommandsTests {
     }
 
     private func makeRig(main mainModel: any LanguageModel, worker: Model = Model([WorkerAgentPoolTests.say("x")]),
-                         context: (any RuntimeContextProviding)? = nil, stuckTimeout: Duration = .seconds(2),
-                         returnFocus: @escaping @MainActor () async -> Bool = { true }) async -> Rig {
+                         context: (any RuntimeContextProviding)? = nil, stuckTimeout: Duration = .seconds(2)) async -> Rig {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -83,8 +82,7 @@ struct AgentCommandsTests {
         let main = MainAgentRunner(model: mainModel, tools: tools, status: panel, feed: feed,
                                    context: context ?? InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, journal: nil, releasePointing: {},
-                                         returnFocus: returnFocus))
+                                         approvals: approvals, journal: nil, releasePointing: {}))
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                              agent: AgentAssemblyTests.HoldingDictation())
         let escape = Escape()
@@ -180,27 +178,25 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
-    @Test("发文字:切不回原应用照发、出提示;切焦点排在同一条队尾上,连发不乱序")
+    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志")
     func sendTypedKeepsOrder() async throws {
-        let gate = TestGate()
-        var first = true
-        let mainModel = Model([WorkerAgentPoolTests.say("好")])
-        let rig = await makeRig(main: mainModel, returnFocus: {
-            guard first else { return true }
-            first = false
-            await gate.wait()  // 第一句切焦点切得慢
-            return false
-        })
-        rig.entries.sendTyped("一")
-        rig.entries.sendTyped("二")
-        await gate.waitUntilWaiting()
-        #expect(try rig.store.events(ofType: "input.typed").events.isEmpty)  // 第一句还在切焦点,第二句没越过它
-        await gate.open()
-        // 两句都到了主 Agent(消息列表上出现)时,日志库里一定已有这两条(先写日志库、再投递)
-        await rig.until { ["一", "二"].allSatisfy { text in rig.feed.messages.contains { $0.kind == .user(text, .text) } } }
-        #expect(try rig.store.events(ofType: "input.typed").events.map(\.summary) == ["一", "二"])
-        #expect(rig.feed.messages.contains { $0.kind == .notice("没能切回原来的应用:「一」照常发出,前台仍是对话窗口") })
-        await rig.main.settle()
+        let store = EventStore.inMemory()
+        let feed = ChatFeed()
+        let entries = InputEntries(hub: EventHub(store: store, routes: BuiltinRoutes.table), feed: feed)
+        entries.open()
+        // 交完的确定信号:两句都被 hub 收下后 onDrained 才回调(只认第一次全部交完)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var resumed = false
+            entries.onDrained {
+                guard !resumed, entries.isDrained else { return }
+                resumed = true
+                done.resume()
+            }
+            entries.sendTyped("一")
+            entries.sendTyped("二")
+        }
+        #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["一", "二"])
+        #expect(!feed.messages.contains { if case .notice = $0.kind { true } else { false } })
     }
 
     @Test("指点钉到这件事做完:主 Agent 闲着、没有在途任务、入口也交完了才放")
