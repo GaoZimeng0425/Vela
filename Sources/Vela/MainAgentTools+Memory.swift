@@ -69,10 +69,14 @@ extension MainAgentTools {
             return journalLines(run)
         }
         if let archived {
-            // 会话记录还在盘上却没读出来(坏文件)与按保留期清掉分开说
-            let unreadable = journalID.map { memory?.journal?.hasSegment(id: $0) == true } ?? false
-            return ["记忆 · 任务档案 \(taskID)(\(unreadable ? "会话记录读不出" : "会话记录已清")):"]
-                + archived.body.components(separatedBy: "\n")
+            // 会话记录不在(按保留期清掉)、在却读不出(坏文件)、读得出却不是干活 Agent 的记录,三种分开说
+            let state = journalID.flatMap { memory?.journal?.segmentState(id: $0) } ?? .missing
+            let note = switch state {
+            case .missing: "会话记录已清"
+            case .unreadable: "会话记录读不出"
+            case .readable: "会话记录不是这件任务的"
+            }
+            return ["记忆 · 任务档案 \(taskID)(\(note)):"] + archived.body.components(separatedBy: "\n")
         }
         if let card { return boardLines(card) }
         return ["查无:看板上、会话记录里、记忆里都没有任务 \(taskID)"]

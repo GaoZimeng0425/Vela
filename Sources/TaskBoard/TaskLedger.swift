@@ -66,7 +66,8 @@ public final class TaskLedger: @unchecked Sendable {
 
     /// 同步观察状态变化:每次某张卡变了,在 apply 的调用方线程上、apply 返回之前调一次(重放时同样会调)。
     /// 只读通知,不改处理:给要「apply 返回时已经排上」的一方用(如记忆跟着看板写档案,退出前等写完才盖得住刚结束的卡)。
-    /// 回调要快、不能再调 apply。返回的观察 `cancel()` 即注销;多个观察方各自独立
+    /// 回调要快、不能再调 apply。返回的观察 `cancel()` 即注销;多个观察方各自独立。
+    /// `cancel()` 与正在进行的 apply 并发时,这次 apply 可能还会再调一次(apply 先取好观察方名单再逐个调)
     public func observeCards(_ handler: @escaping @Sendable (TaskCard) -> Void) -> CardObservation {
         let id = lock.withLock { () -> Int in
             defer { nextSubscriberID += 1 }

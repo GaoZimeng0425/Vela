@@ -44,6 +44,7 @@ struct MainAgentNodeTests {
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
         signal.watch(board)
+        signal.watch(store)
         mainModel.notify(signal)
         workerModel.notify(signal)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
@@ -128,6 +129,8 @@ struct MainAgentNodeTests {
         await rig.until { rig.mainNode.handledTypes.contains("task.failed") }
         await rig.main.settle()
         #expect(mainModel.requests.count == 5)
+        // 投到主 Agent 的都已取走(节点返回后 hub 才记「已取」:等日志库的通知)
+        await rig.until { (try? rig.store.deliveries(for: "main", states: [.pending]).isEmpty) == true }
         let failed = try rig.store.events(ofType: "task.failed").events
         #expect(failed.map(\.subject) == ["t-2"])
     }

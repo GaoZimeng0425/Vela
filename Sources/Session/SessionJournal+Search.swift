@@ -57,9 +57,11 @@ extension SessionJournal {
             next = nil
             let url = fileURL(for: id)
             guard let lines = preloaded ?? (try? Self.readLines(url)), let parsed = Self.parse(lines, id: id) else {
-                // 段不在了:按保留期清掉的(或读的时候刚到期被删),链在这里到头,不算不全。
-                // 段在却读不出(坏文件、空文件):更早的接不上了,交回已找到的并标明不全
+                // 段在却读不出(坏文件、空文件):更早的接不上了,交回已找到的并标明不全。
+                // 段不在了:按保留期从最旧的清起的,链在这里到头,不算不全;但盘上若还有比它更早、又落在查询范围里的主 Agent 账段,
+                // 说明不是保留期清的(手删、读的时候被删),链断在中间,照样标不全
                 incomplete = preloaded != nil || FileManager.default.fileExists(atPath: url.path)
+                    || hasOlderAgentSegment(than: id, endingAfter: range.start)
                 break
             }
             for line in lines where range.contains(line.timestamp) {
@@ -79,6 +81,24 @@ extension SessionJournal {
         }
         let newestFirst = hits.sorted { ($0.at ?? .distantFuture, $0.book, $0.seq) < ($1.at ?? .distantFuture, $1.book, $1.seq) }
         return LedgerSearchResult(hits: Array(newestFirst.suffix(limit)), newestSeq: newestSeq, incomplete: incomplete)
+    }
+
+    /// 盘上有没有文件名排在 `id` 之前(开场更早)、最后一行不早于 `start` 的主 Agent 账段。
+    /// 从紧挨着它的往前找,遇到第一份主 Agent 账段就定(再早的结束得更早);干活 Agent 的记录只读开场行就跳过
+    func hasOlderAgentSegment(than id: String, endingAfter start: Date) -> Bool {
+        let older = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            .filter { $0.hasSuffix(".jsonl") }
+            .map { String($0.dropLast(".jsonl".count)) }
+            .filter { $0 < id }
+            .sorted(by: >)
+        for candidate in older {
+            let url = fileURL(for: candidate)
+            guard let first = Self.firstLine(url), case .sessionStart(let opening) = first.entry, opening.kind == .agent,
+                  let lines = try? Self.readLines(url), let parsed = Self.parse(lines, id: candidate),
+                  parsed.hasLedger || parsed.restartsLedger else { continue }
+            return (lines.last?.timestamp ?? .distantPast) >= start
+        }
+        return false
     }
 
     /// 一行里的账条目(新格式的条目行与账记录行)

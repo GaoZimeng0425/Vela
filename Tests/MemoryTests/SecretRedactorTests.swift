@@ -286,23 +286,39 @@ struct PathologicalInput: Sendable, CustomTestStringConvertible {
 }
 
 /// 线性的确定性检查(默认测试集):不量墙钟,数 `SecretRedactor.Workload`——每次查找至少扫过的长度与查找次数。
-/// 同一种病态输入长度翻 4 倍,两个计数都不超过 5 倍(线性约 4 倍;整段反复重扫、否掉的匹配不往前推这类二次方远超)。
+/// 两道:同一种病态输入长度翻 4 倍,两个计数都不超过 5 倍(抓二次方);扫过的长度不超过「规则条数 × 输入长度」
+/// (抓线性但倍数大的块内反复重扫:否掉的匹配之后只前进一个字符、同一段一再从头扫,倍数随匹配长度涨)。
+/// 上限的系数按实测定:现有 37 种输入最多扫过输入长度的 9 倍(规则 24 条,上限 24 倍);上述变异下最多 2055 倍,
+/// 「一串被否掉的键值」在两个尺寸都约 31 倍(翻倍比查不出,只有绝对上限抓得到)。
+/// 两个尺寸都跨分块边界(`chunkLimit`):32K 与 128K,跨块切分也在里面。
 /// 计数是下界,量不到一次查找里正则引擎的回溯;那部分由下面只在 `VELA_PERF_TESTS=1` 时跑的耗时套件管
-@Suite("SecretRedactor 工作量")
+@Suite("SecretRedactor 工作量", .timeLimit(.minutes(1)))
 struct SecretRedactorWorkloadTests {
+    /// 小尺寸:正好两块(分块上限的 2 倍);大尺寸是它的 4 倍(8 块)。
+    /// 不取「一块多一点」:首块与其余块每单元的工作量不同(如「sk- 后长串」首块约 2 倍、其余约 3 倍),
+    /// 小尺寸里首块占比太大时翻 4 倍的比会被这个差拉过 5(实测 16K+4K 对 64K+16K 是 5.09)
+    static let smallSize = SecretRedactor.chunkLimit * 2
+
     static func workload(_ text: String) -> SecretRedactor.Workload {
         let counter = SecretRedactor.Workload()
         SecretRedactor.$workload.withValue(counter) { _ = SecretRedactor.redact(text) }
         return counter
     }
 
-    @Test("病态输入长度翻 4 倍,扫过的长度与查找次数都不超过 5 倍", arguments: PathologicalInput.all)
+    @Test("病态输入长度翻 4 倍,扫过的长度与查找次数都不超过 5 倍;扫过的长度不超过规则条数 × 输入长度", arguments: PathologicalInput.all)
     func linearWorkload(_ input: PathologicalInput) {
-        let small = Self.workload(input.make(64 * 1024))
-        let large = Self.workload(input.make(256 * 1024))
+        let smallText = input.make(Self.smallSize)
+        let largeText = input.make(Self.smallSize * 4)
+        #expect(smallText.utf16.count > SecretRedactor.chunkLimit)
+        let small = Self.workload(smallText)
+        let large = Self.workload(largeText)
         #expect(small.calls > 0)
-        #expect(large.scanned <= small.scanned * 5, "扫过 64KB \(small.scanned),256KB \(large.scanned)")
-        #expect(large.calls <= small.calls * 5, "查找 64KB \(small.calls) 次,256KB \(large.calls) 次")
+        #expect(large.scanned <= small.scanned * 5, "扫过 小 \(small.scanned),大 \(large.scanned)")
+        #expect(large.calls <= small.calls * 5, "查找 小 \(small.calls) 次,大 \(large.calls) 次")
+        for (text, work) in [(smallText, small), (largeText, large)] {
+            let limit = SecretRedactor.rules.count * text.utf16.count
+            #expect(work.scanned <= limit, "\(text.utf16.count) 单元扫过 \(work.scanned),上限 \(limit)")
+        }
     }
 
     @Test("计数器只记在它所在的任务上:没挂计数器时不记")

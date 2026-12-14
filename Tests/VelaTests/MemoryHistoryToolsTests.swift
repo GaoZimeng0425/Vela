@@ -76,6 +76,13 @@ struct MemoryHistoryToolsTests {
         try Data("不是会话记录\n".utf8).write(to: journal.fileURL(for: journalID))
         let unreadable = try await search(tools, ["task_id": "t-done"])
         #expect(unreadable.hasPrefix("记忆 · 任务档案 t-done(会话记录读不出)"))
+        // 读得出、却是主 Agent 的记录(不是干活 Agent 的):不说读不出
+        try FileManager.default.removeItem(at: journal.fileURL(for: journalID))
+        let agent = SessionTape(id: journalID, journal: journal, now: Date.init)
+        await agent.record(.sessionStart(.init(kind: .agent)))
+        await agent.record(.ledger(LedgerEntry(seq: 1, kind: .item(.user("别的"), .append))))
+        let other = try await search(tools, ["task_id": "t-done"])
+        #expect(other.hasPrefix("记忆 · 任务档案 t-done(会话记录不是这件任务的)"))
 
         #expect(try await search(tools, ["task_id": "t-none"]).hasPrefix("查无"))
         #expect(try await run(tools, MainAgentTools.searchToolName, ["task_id": "t/../x"]).ok == false)
@@ -234,6 +241,20 @@ struct MemoryHistoryToolsTests {
         tools.userInputs = { [newer] }
         let refused = try await run(tools, MainAgentTools.saveToolName, ["text": needle])
         #expect(!refused.ok && refused.detail == "这段话和密钥连在一起(或被当成密钥),记不了;请用户把要记的内容单独说一遍")
+    }
+
+    @Test("评审例句:两句都对得上、新的那句带密钥,照记且密钥不进记忆")
+    func saveNoteReviewExample() async throws {
+        let store = MemoryStore(directory: temp("note-review"), makeSuffix: { "abcdef" })
+        let tools = makeTools(store: store)
+        let first = TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "remember to update the weekly report")
+        let second = TurnUserInput(ledgerSeq: 5, inputID: "event:5", said: "password: Hunter22abc remember to update the weekly report")
+        tools.userInputs = { [first, second] }
+        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "remember to update the weekly report"])
+        #expect(saved.ok)
+        let note = try #require(store.entry(id: "n-abcdef"))
+        #expect(note.line == "remember to update the weekly report")
+        #expect(!note.body.contains("Hunter22abc"))  // 不论出处取哪句,密钥都不进记忆
     }
 
     @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")

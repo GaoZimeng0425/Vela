@@ -113,6 +113,8 @@ final class AgentAssembly {
                        now: Date) -> (rows: [String], incomplete: Bool) {
         var hits = disk?.hits ?? []
         if let pending, range.end.addingTimeInterval(1) >= now {
+            // 已知局限:最新一段只有旧格式条目时 newestSeq 为空(旧格式不带账序号),内存里的旧格式条目全按「现在」并入、
+            // 日期显示今天。只在升级后还没跑过新一轮时出现,跑过一轮最新一段就有新格式条目了;不为它另读旧格式
             let floor = disk?.newestSeq ?? 0
             for entry in pending.entries where entry.seq > floor {
                 guard case .item(let item, .append) = entry.kind,

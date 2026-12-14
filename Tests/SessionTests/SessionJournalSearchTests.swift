@@ -81,6 +81,20 @@ extension SessionJournalSearchTests {
         }
     }
 
+    @Test("链上那段不在,但盘上还有更早、落在查询范围里的主 Agent 账段:不是保留期清的,链断在中间,标不全")
+    func missingWithOlderSegmentIsIncomplete() async throws {
+        let now = Date()
+        let journal = await twoBooks(now)
+        let older = SessionTape(id: "20261203-100000-cccccc", journal: journal, now: { now.addingTimeInterval(-11 * 86_400) })
+        await older.record(.sessionStart(.init(kind: .agent)))
+        await older.record(.ledger(LedgerEntry(seq: 1, kind: .item(Self.user("更早的"), .append))))
+        try FileManager.default.removeItem(at: journal.fileURL(for: "20261204-100000-aaaaaa"))
+        let range = DateInterval(start: now.addingTimeInterval(-30 * 86_400), end: now)
+        #expect(journal.searchLedgers("清理", in: range).incomplete)
+        // 更早那段整段早于查询范围:清掉中间那段不影响这次查,不算不全
+        #expect(!journal.searchLedgers("清理", in: DateInterval(start: now.addingTimeInterval(-10.5 * 86_400), end: now)).incomplete)
+    }
+
     @Test("链上那段已按保留期清掉(文件不在):链到头,不算不全")
     func prunedSegmentIsChainHead() async throws {
         let now = Date()

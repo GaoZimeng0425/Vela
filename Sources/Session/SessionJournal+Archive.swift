@@ -101,9 +101,21 @@ extension SessionJournal {
         return ArchiveSources(taskRuns: runs, checkpoints: checkpoints, unreadable: unreadable)
     }
 
-    /// 这份会话记录的文件还在不在盘上(读不读得出另说):翻记录据此分「已清」与「读不出」
-    public func hasSegment(id: String) -> Bool {
-        FileManager.default.fileExists(atPath: fileURL(for: id).path)
+    /// 一份会话记录文件在盘上的状况:翻记录按任务号据此分「已清」「读不出」与「读得出、但不是干活 Agent 的记录」
+    public enum SegmentState: Sendable, Equatable {
+        /// 文件不在(按保留期清掉、手删)
+        case missing
+        /// 文件在,却解析不出一场会话(空文件、坏内容)
+        case unreadable
+        /// 读得出一场会话
+        case readable
+    }
+
+    public func segmentState(id: String) -> SegmentState {
+        let url = fileURL(for: id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        guard let lines = try? Self.readLines(url), Self.parse(lines, id: id) != nil else { return .unreadable }
+        return .readable
     }
 
     /// 一份干活 Agent 的会话记录(翻记录按任务号给原文用):还在盘上、读得出就交回,已清或不是干活 Agent 的为 nil

@@ -43,8 +43,8 @@ public final class EventStore: Sendable {
     let db: DatabaseQueue
     /// 启动界线:打开库时库里最大的序号;不大于它的记录是上次进程留下的(第 10 节第 5 条)
     public let startupBoundary: Int
-    /// 写入提交后的通知(见 `changes()`)
-    let writes = ChangeBroadcast<Void>()
+    /// 写入提交后的通知(见 `changes()`):只留最新一次,订阅方慢时合并成一次
+    let writes = ChangeBroadcast<Void>(buffering: .bufferingNewest(1))
 
     /// 打开(必要时新建)日志库文件;目录不存在会先建。
     /// WAL + synchronous=NORMAL:每次事务只追加 -wal,不再反复建删 -journal;忙时最多等 2 秒。
@@ -118,8 +118,9 @@ public final class EventStore: Sendable {
 
     // MARK: - 写入
 
-    /// 只读的变更通知:每次写入(收下事件、记已取 / 出错、批量记出错)提交之后推一次;没写东西(重复的事件、没有可改的)不推。
-    /// 多个订阅方各自一条流;取消订阅即注销;日志库释放时流结束。只是「变了」,现状由订阅方自己读
+    /// 只读的变更通知:收下事件提交后推一次(重复的事件不推);记已取 / 出错每调一次都推(哪怕那条投递不存在、没改到行);
+    /// 批量记出错改了行才推。订阅方没来得及取时合并成一次(只留最新一次)——只是「变了」,现状由订阅方自己读。
+    /// 多个订阅方各自一条流;取消订阅即注销;日志库释放时流结束
     public func changes() -> AsyncStream<Void> {
         writes.subscribe()
     }
