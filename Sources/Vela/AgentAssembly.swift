@@ -1,6 +1,7 @@
 import AgentCore
 import EventCore
 import Foundation
+import Memory
 import Session
 import TaskBoard
 
@@ -21,6 +22,10 @@ final class AgentAssembly {
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
     let pins: PointingPins
     private var settling: Task<Void, Never>?
+    /// 程序写的记忆(任务档案、检查点存档);nil = 不写记忆(测试)
+    private let archiver: MemoryArchiver?
+    /// 跟着看板写任务档案的后台任务
+    private var archiving: Task<Void, Never>?
     /// 看板重放完才知道启动界线,池子与主 Agent 的口在那之后建
     private(set) var pool: WorkerAgentPool?
     private var port: MainAgentPort?
@@ -39,6 +44,8 @@ final class AgentAssembly {
         var returnFocus: @MainActor () async -> Bool = { true }
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
+        /// 程序写的记忆(ADR-0024 4.9 第 2 条):任务结束写档案、检查点入账留存档;nil = 不写
+        var archiver: MemoryArchiver?
     }
 
     init(_ parts: Parts) {
@@ -49,11 +56,16 @@ final class AgentAssembly {
         workers = parts.workers
         approvals = parts.approvals
         journal = parts.journal
+        archiver = parts.archiver
         bridge = TaskFeedBridge(feed: parts.feed)
         entries = InputEntries(hub: parts.hub, feed: parts.feed, returnFocus: parts.returnFocus)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
         tools.ledgerSearch = { [weak main = parts.main] query in Self.search(main?.lastLog, for: query) }
+        if let archiver = parts.archiver {
+            // 检查点入账的同时留一份(写盘放后台,不卡主线程)
+            parts.main.onCheckpointRecorded = { record in Task.detached { archiver.saveCheckpoint(record) } }
+        }
         entries.onDrained = { [weak self] in self?.settlePointing() }
         // 拼账不等看板:装好就回填消息列表,启动期攒着的话(标「待发送」)排在历史之后
         Task { @MainActor [main = parts.main] in await main.awaitRestore() }
@@ -97,6 +109,8 @@ final class AgentAssembly {
     /// 等看板启动流程走完再按顺序接上(在后台任务里跑,不挡启动)
     func start(after boardStartup: Task<TaskBoardStartup.Outcome, Never>) async {
         let outcome = await boardStartup.value
+        // 看板重放完:先跟上看板写任务档案(扫一遍已结束的卡补缺),再接干活 Agent——之后结束的卡一张不漏
+        archiving = archiver?.follow(board)
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary)
         self.pool = pool
         for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }

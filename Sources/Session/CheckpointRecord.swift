@@ -1,0 +1,38 @@
+import Foundation
+import AgentCore
+
+/// 一条检查点入账了(ADR-0024 4.8 第 6 条第 3 项):主 Agent 的运行器交给组装根,由它留一份进记忆(4.9 第 2 条)。
+/// Session 不认识记忆,只交出存档要的几样:出处(会话记录段 + 账序号)、原文、时刻。
+public struct CheckpointRecord: Sendable, Equatable {
+    /// 检查点那一行实际落进的会话记录段;没有会话记录时为 nil
+    public let journalID: String?
+    /// 检查点条目的账序号
+    public let ledgerSeq: Int
+    /// 检查点条目的原文(八段)
+    public let text: String
+    /// 入账时刻
+    public let recordedAt: Date
+
+    public init(journalID: String?, ledgerSeq: Int, text: String, recordedAt: Date) {
+        self.journalID = journalID
+        self.ledgerSeq = ledgerSeq
+        self.text = text
+        self.recordedAt = recordedAt
+    }
+
+    /// 循环事件里的检查点:压缩口追加的、带留底引用的 user 替换条目。瘦身短版(只盖一条、不带留底)不算
+    static func checkpoint(in event: LoopEvent) -> (seq: Int, text: String)? {
+        guard case .compactionAppended(let entry) = event,
+              case .item(.user(let text), .replace(_, _, _, let summarySeq)) = entry.kind, summarySeq != nil else { return nil }
+        return (entry.seq, text)
+    }
+}
+
+extension MainAgentRunner {
+    /// 检查点已交给记录端:按记录端此刻的段 id 报给组装根(记录端处理完这条之后才取,换段已经发生)
+    func reportCheckpoint(_ event: LoopEvent, recorder: AgentRecorder) {
+        guard let onCheckpointRecorded, let checkpoint = CheckpointRecord.checkpoint(in: event) else { return }
+        onCheckpointRecorded(CheckpointRecord(journalID: recorder.sessionID, ledgerSeq: checkpoint.seq, text: checkpoint.text,
+                                              recordedAt: Date()))
+    }
+}

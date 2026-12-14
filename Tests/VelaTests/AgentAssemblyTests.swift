@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import AgentCore
 @testable import EventCore
+@testable import Memory
 @testable import Session
 import StatusSurface
 import Transcriber
@@ -48,7 +49,7 @@ struct AgentAssemblyTests {
     }
 
     private func makeRig(store: EventStore, journal: SessionJournal? = nil, main mainModel: Model, worker workerModel: Model,
-                         said: String = "顺便看下天气", selection: String = "") async -> Rig {
+                         said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let startup = Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) }
@@ -63,7 +64,7 @@ struct AgentAssemblyTests {
         let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal, feed: feed,
                                    context: InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, journal: journal, releasePointing: {}))
+                                         approvals: approvals, journal: journal, releasePointing: {}, archiver: archiver))
         let capture = UtteranceCapture(transcriber: Transcriber(said), status: Panel(), selectedText: { selection },
                                        onUtterance: { agents.utterance($0) })
         let dictation = HoldingDictation()
@@ -83,6 +84,22 @@ struct AgentAssemblyTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         return condition()
+    }
+
+    @Test("接上记忆:看板重放完开始跟着写任务档案,主 Agent 的检查点入账交给记忆存一份")
+    func wiresMemoryArchiver() async throws {
+        let memory = MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-assembly-memory-\(UUID().uuidString)"))
+        let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好")]),
+                                worker: Model([WorkerAgentPoolTests.say("x")]), archiver: MemoryArchiver(store: memory))
+        let body = { (json: String) in Data(json.utf8) }
+        try rig.board.apply(TaskBoardEvent(seq: 1, type: "task.desktop", subject: "t-1", source: "main", recordedAt: 1_765_500_000,
+                                           body: body(#"{"instruction":"建备忘录"}"#)))
+        try rig.board.apply(TaskBoardEvent(seq: 2, type: "task.completed", subject: "t-1", source: "desktop",
+                                           recordedAt: 1_765_500_009, body: body(#"{"conclusion":"建好了"}"#)))
+        #expect(await eventually { memory.taskArchive(taskID: "t-1")?.conclusion == "建好了" })
+        let report = try #require(rig.main.onCheckpointRecorded)
+        report(CheckpointRecord(journalID: "j-1", ledgerSeq: 7, text: "检查点", recordedAt: Date(timeIntervalSince1970: 1_765_500_000)))
+        #expect(await eventually { memory.hasCheckpoint(journalID: "j-1", ledgerSeq: 7) })
     }
 
     @Test("按住热键说一句:作为事件进主 Agent 的插队格,不取消正在跑的运行;按住听写热键,主 Agent 照跑")

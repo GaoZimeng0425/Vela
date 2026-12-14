@@ -71,6 +71,8 @@ public final class MainAgentRunner {
     let feed: ChatFeed?
     /// 请求尾部现画的状态(在途任务;ADR-0024 4.3 第 6 条)
     private let context: (any RuntimeContextProviding)?
+    /// 请求尾部现画的记忆目录(ADR-0024 4.9 第 10 条),接在在途任务表之后;nil = 不带
+    private let memoryCatalog: (any RuntimeContextProviding)?
     private let compactor: any Compacting
     let maxSteps: Int
 
@@ -120,6 +122,9 @@ public final class MainAgentRunner {
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
     public var onInputsSettled: (@MainActor ([String]) -> Void)?
+    /// 检查点入账、已交给会话记录之后(ADR-0024 4.8 第 6 条、4.9 第 2 条):组装根据此留一份进记忆。
+    /// 段 id 是检查点实际落进的那一段(压缩换段发生在留底那条,检查点落在新段)
+    public var onCheckpointRecorded: (@MainActor (CheckpointRecord) -> Void)?
     /// 在回应用户的话:当前这一轮读进账的输入里有语音或打字,或收下了还没轮到的用户的话(收下那一刻就算)。
     /// 任务结果、Webhook、定时开的转述轮不算——
     /// 组装根只在这时占用 Esc 当停止键(ADR-0024 4.4)
@@ -141,6 +146,7 @@ public final class MainAgentRunner {
         modelName: String? = nil,
         feed: ChatFeed? = nil,
         context: (any RuntimeContextProviding)? = nil,
+        memoryCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
         restoring: Task<RestoredLedger?, Never>? = nil
@@ -154,6 +160,7 @@ public final class MainAgentRunner {
         self.modelName = modelName
         self.feed = feed
         self.context = context
+        self.memoryCatalog = memoryCatalog
         self.compactor = compactor
         self.maxSteps = maxSteps
         if let restoring {
@@ -325,12 +332,14 @@ public final class MainAgentRunner {
     private func runTurn(_ ledger: Conversation, inbox: AgentInbox, recorder: AgentRecorder, runFirstSeq: Int) async -> TurnResult {
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: MainAgentPrompt.text, maxSteps: maxSteps,
                              context: context, inbox: inbox, compactor: compactor, modelName: modelName,
-                             runFirstSeq: runFirstSeq)
+                             runFirstSeq: runFirstSeq, memoryCatalog: memoryCatalog)
         let turn: TurnResult
         do {
             let outcome = try await loop.run(ledger) { [weak self] event in
                 await self?.observe(event)
                 await recorder.observe(event)
+                // 记录端处理完这条才取段 id:检查点之前的留底已把记录换到新段
+                await self?.reportCheckpoint(event, recorder: recorder)
             }
             turn = finish(outcome.hitStepLimit ? .stepLimit : .done, nil, outcome.conversation, recorder)
             await conclude(outcome)

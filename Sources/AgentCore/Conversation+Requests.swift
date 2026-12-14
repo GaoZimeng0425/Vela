@@ -1,7 +1,7 @@
 import Foundation
 
 // 按账复原历史请求(ADR-0024 4.8 第 9、10 条):配置按序号取、条目按请求戳里的序号清单取、
-// 尾部状态块取请求戳里的原文——留存记录覆盖的时间内,任何一次请求都能从账上逐字复原。
+// 尾部状态块取请求戳里的原文、记忆目录取请求配置里的原文——留存记录覆盖的时间内,任何一次请求都能从账上逐字复原。
 
 /// 复原历史请求失败的原因。
 public enum RequestRestoreError: Error, Equatable, CustomStringConvertible {
@@ -70,7 +70,8 @@ extension Conversation {
             guard let item = entry(at: seq)?.item else { throw .itemMissing(seq: seq) }
             items.append(item)
         }
-        return ModelRequest(system: config.system, items: items, tools: config.tools, runtimeContext: stamp.runtimeContext)
+        return ModelRequest(system: config.system, items: items, tools: config.tools,
+                            runtimeContext: config.requestTail(runtimeContext: stamp.runtimeContext))
     }
 
     /// 最近一条请求配置(序号与内容);没有为 nil。

@@ -15,6 +15,7 @@ import ScreenContext
 import AgentCore
 import EventCore
 import TaskBoard
+import Memory
 import ComputerUse
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
@@ -247,12 +248,15 @@ final class AppEnvironment: ObservableObject {
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
         }
         let mainTools = AgentAssembly.mainTools(routes: initialRoutes.table, board: taskBoard)
+        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期
+        let memory = MemoryStore(directory: VelaHome.url("memory"))
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
             modelName: ModelPreferences.brainModel, feed: chatFeed,
             context: InFlightTasksContext(board: taskBoard),  // 请求尾部现画在途任务(4.3 第 6 条)
+            memoryCatalog: MemoryCatalogContext(store: memory),  // 接着带记忆目录(4.9 第 10 条)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
@@ -262,7 +266,8 @@ final class AppEnvironment: ObservableObject {
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() },
-            returnFocus: { await AppEnvironment.returnFocusToForeignApp(tracker: frontmostTracker) }))
+            returnFocus: { await AppEnvironment.returnFocusToForeignApp(tracker: frontmostTracker) },
+            archiver: MemoryArchiver(store: memory)))
         self.agents = agents
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, journal: journal,

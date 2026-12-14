@@ -54,8 +54,8 @@ final class TaskFeedBridge {
         }
     }
 
-    /// 失败或停止的一句话:原因 + 补充说明
-    static func failure(_ card: TaskCard) -> String? {
+    /// 失败或停止的一句话:原因 + 补充说明(任务档案也用这一句,后台写记忆时调)
+    nonisolated static func failure(_ card: TaskCard) -> String? {
         guard let reason = card.failureReason else { return nil }
         let title = switch reason {
         case .stepsExhausted: "步数用尽"
