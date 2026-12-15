@@ -56,7 +56,15 @@
   - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`;`gh workflow`(免审触发远端流程)、`gh api`(拿着用户的令牌发任意请求);`go env`。
 
   这张表是整套启发式里最要维护的一处:划窄了会漏掉能起命令的子命令,划宽了只是让一些常用命令点不了「始终允许」(照旧弹审批卡),所以拿不准的往里划。`git add`、`git init`、`git push`、`kubectl create`、`helm install` 不在里面。
-- **git 里丢弃未提交的改动、改写共享历史、删除引用的写法也不给**(用户 2026-12-14 拍板):这些事撤销不回来(reflog 里没有),清单里有了命令头也不该免问。强推与强取(`git push --force`、`-f`、`--force-with-lease`、`+分支`、`--mirror`,以及推送里的 `--prune`);删除引用(`git push --delete`、`git branch -d` / `-D`、`git tag -d`、`:分支` 删远端的写法);丢弃未提交的改动(`git reset --hard`、`git clean`、`git restore`、`git checkout -- 文件`、`git checkout .`、`git checkout -f`、`git switch --discard-changes`、`git stash drop` / `clear`)。短选项连写也算(`git branch -Dv`、`git push -fv`,本机 git 实测生效);不带 `--` 的「<提交> <路径>」(`git checkout HEAD 文件`,实测改动直接被丢)与合并时选一边(`git checkout --ours`)同样丢弃改动;`git fetch -P`(`--prune-tags`)删本地标签;`git branch -M` 强行改名会盖掉同名分支。同一个字母在别的命令里意思不同的按命令分开:`git diff -M`(检测重命名)、`git log -p`(看补丁)、`git checkout -b 分支 起点`(建分支)照常有命令头。不带这些写法的 `git push origin main`、`git fetch --prune`、`git reset`、`git checkout 分支`、`git stash` 照常有命令头。只管 git:别的工具的删除命令(`kubectl delete`、`docker rm`)本来就是各自独立的命令头。
+- **git 里丢弃未提交的改动、改写共享历史、删除引用的写法也不给**(用户 2026-12-14 拍板):这些事撤销不回来(reflog 里没有),清单里有了命令头也不该免问。
+  - 强推与强取:`git push --force`、`-f`、`--force-with-lease`、`+分支`、`--mirror`,以及推送里的 `--prune`;
+  - 删除引用:`git push --delete`、`git branch -d` / `-D`、`git tag -d`、`:分支` 删远端的写法;`git fetch -P`(`--prune-tags`)删本地标签;
+  - 强行移动分支:`git branch -M` / `-B` / `-C`(强行改名、重置、覆盖着复制);
+  - 丢弃未提交的改动:`git reset --hard`、`git clean`、`git restore`、`git checkout -- 文件`、`git checkout .`、`git checkout -f`、`git switch --discard-changes`、`git stash drop` / `clear`、`git apply -R`(`--reverse`,等于撤掉刚打上的改动);
+  - 连 reflog 能找回的也清掉:`git prune`、`git gc --prune=now`;
+  - `git filter-repo`(改写历史的工具;不靠它自带的 `--force` 才拦)。
+
+  短选项连写也算(`git branch -Dv`、`git push -fv`,本机 git 实测生效)。**`git checkout` 只有带 `-b` 建分支时才有命令头**(独立评审抓到的漏洞):分支名和文件名在词面上分不开——`git checkout Makefile` 既是合法的分支名,也会丢掉 Makefile 未提交的改动(实测),而头的粒度只到 `git checkout`,对着切分支点过一次「始终允许」,取文件就也不问了。所以切分支、游离、回到上一个分支、取文件都照旧问,要免问切分支用 `git switch`(它不接受路径);`-B` 是强行重置已有的分支,不算建分支。同一个字母在别的命令里意思不同的按命令分开:`git diff -M`(检测重命名)、`git log -p`(看补丁)、`git diff -R`(把差异倒着显示)照常有命令头。其余照常有命令头的:`git push origin main`、`git fetch --prune` / `-p`(只清过时的远端跟踪引用)、`git reset`、`git stash` / `pop`、`git gc`、`git apply --check`。只管 git:别的工具的删除命令(`kubectl delete`、`docker rm`)本来就是各自独立的命令头。
 - **带已知能把只读子命令变成执行命令、写文件的选项的没有命令头**:`--upload-pack`、`--receive-pack`、`--output`、`--open-files-in-pager`、`--ext-diff`、`--textconv`、`--exec`、`--execdir`、`-exec`、`-execdir`、`--extcmd`、`--call`、`-x`、`-toolexec`、`-delete`、`-ok`、`-okdir`、`-fprint` 系(多词命令的命令头不含选项,所以单独拦)。
 
 匹配的时候从**这次要执行的命令**重新取命令头再比,不存命令正文、不做前缀字符串匹配:`git status; rm -rf ~`、`git status > ~/.zshrc` 都不是简单命令,清单里有 `git status` 也不放。
@@ -116,5 +124,5 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 ## Consequences
 
 - 正面:重复性的审批不再打断;放宽是用户当场选的、看得见范围、随时能撤;后台任务与清单文件各有一道校验。
-- 负面:多一份要维护的表(多词命令、不给的子命令、危险选项);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
+- 负面:多一份要维护的表(多词命令、不给的子命令、危险选项、git 的破坏性写法);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
 - 实现落点:`AgentCore`——`Gate.swift`(`Approval` 三态、`GateDecision` 新结局、`GatedExecutor` 的档位与清单、`RuleTableGateKeeper` 的规则 id 与 `alwaysRule` / `alwaysMatch`)、`ScriptHead.swift`(命令头)、`PermissionState.swift`(档位与清单)、`AlwaysRule.swift`;`Session`——`TaskCardApprover`(三态、卡上的范围说明)、`WorkerAgentRunner`(`TaskOrigin`、`PlanningLimitedTools`、执行器链接线)、`AgentProfile.planningTools`;`StatusSurface`——`GateAlwaysOption`(`onGateAlways`:范围说明与回调)、放行卡上的范围说明与第三个按钮;`Vela`——`PermissionOptions.swift`(`AlwaysAllowStore` 落盘与指纹、对话窗口与设置页共用的模型)、`Chat/PermissionOptionsMenu.swift`、`Settings/AlwaysAllowSettingsPage.swift`、`WorkerAgentPool` 认来源、`PermissionAwareContext`、`AppEnvironment` 接线。

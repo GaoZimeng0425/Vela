@@ -191,6 +191,14 @@ struct ScriptHeadTests {
         // 不带 `--` 的「<提交> <路径>」、合并时选一边(本机 git 实测:改动直接被丢)
         "git checkout HEAD f.txt", "git checkout origin/main f.txt", "git checkout --ours f.txt",
         "git checkout --theirs f.txt", "git checkout ./dir", "git checkout -b topic -- f.txt",
+        // 单个文件、切分支、游离、回到上一个分支、建跟踪分支、`-B` 强行重置:都不给(分支名和文件名在词面上分不开;
+        // 本机实测 `git checkout README.md`、`git checkout Makefile` 都把未提交的改动丢了)。要免问切分支用 `git switch`
+        "git checkout README.md", "git checkout Makefile", "git checkout src/main.swift", "git checkout -p README.md",
+        "git checkout main", "git checkout -", "git checkout --detach origin/main", "git checkout -t origin/topic",
+        "git checkout -B topic main",
+        // 强行改名 / 重置 / 覆盖着复制的短选项;选项排在子命令前后的 stash;不等宽限期清对象;反向打补丁
+        "git branch -B keep topic", "git branch -C src dst", "git stash -q drop", "git stash --quiet drop",
+        "git gc --prune=now", "git prune", "git apply -R fix.patch", "git apply --reverse fix.patch", "git filter-repo --path x",
     ])
     func noAlwaysForGitDiscardingWrites(_ command: String) {
         #expect(key(command) == nil, "\(command.debugDescription)")
@@ -203,17 +211,20 @@ struct ScriptHeadTests {
         ("git fetch --prune", "run-script:git fetch"), ("git fetch -p", "run-script:git fetch"),
         ("git fetch -pt", "run-script:git fetch"),
         ("git reset", "run-script:git reset"), ("git reset HEAD", "run-script:git reset"),
-        ("git checkout main", "run-script:git checkout"), ("git checkout -b topic", "run-script:git checkout"),
-        ("git checkout -b topic origin/topic", "run-script:git checkout"), ("git checkout --detach origin/main", "run-script:git checkout"),
-        ("git checkout feature/x", "run-script:git checkout"), ("git switch topic", "run-script:git switch"),
+        ("git checkout -b topic", "run-script:git checkout"), ("git checkout -qb topic", "run-script:git checkout"),
+        ("git checkout -b topic origin/topic", "run-script:git checkout"),
+        ("git switch topic", "run-script:git switch"), ("git switch -c topic", "run-script:git switch"),
         ("git stash", "run-script:git stash"), ("git stash push -m wip", "run-script:git stash"),
         ("git stash pop", "run-script:git stash"),
         ("git branch topic", "run-script:git branch"), ("git branch -m topic", "run-script:git branch"),
         ("git branch -vv", "run-script:git branch"), ("git tag -a v1.0 -m release", "run-script:git tag"),
         ("git commit --amend --no-edit", "run-script:git commit"), ("git commit -am x", "run-script:git commit"),
         ("git rm --cached -r build", "run-script:git rm"),
+        ("git stash show -p", "run-script:git stash"), ("git stash push -m drop", "run-script:git stash"),
+        ("git gc", "run-script:git gc"), ("git apply --check fix.patch", "run-script:git apply"),
+        ("git branch -c copy topic", "run-script:git branch"),
         // 同一个字母在别的命令里是别的意思:检测重命名、看补丁、合并策略
-        ("git diff -M", "run-script:git diff"), ("git log -p", "run-script:git log"), ("git log -M", "run-script:git log"),
+        ("git diff -M", "run-script:git diff"), ("git diff -R", "run-script:git diff"), ("git log -p", "run-script:git log"), ("git log -M", "run-script:git log"),
         ("git merge -sq topic", "run-script:git merge"),
     ])
     func gitOrdinaryWritesStillGetAHead(_ command: String, _ expected: String) {
@@ -246,7 +257,9 @@ struct ScriptHeadTests {
         #expect(gate.alwaysMatch(ruleID: "run-script:git checkout -- file.txt", allowed: git) == nil)
         #expect(gate.alwaysMatch(ruleID: "run-script:git checkout HEAD file.txt", allowed: git) == nil)
         #expect(gate.alwaysMatch(ruleID: "run-script:git push -fv origin main", allowed: git) == nil)
-        #expect(gate.alwaysMatch(ruleID: "run-script:git checkout topic", allowed: git) == "run-script:git checkout")
+        #expect(gate.alwaysMatch(ruleID: "run-script:git checkout topic", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git checkout README.md", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git checkout -b topic", allowed: git) == "run-script:git checkout")
         // 其余规则按规则 id 原样比
         #expect(gate.alwaysMatch(ruleID: "run-shortcut:倒计时", allowed: allowed) == "run-shortcut:倒计时")
         #expect(gate.alwaysMatch(ruleID: "run-shortcut:发邮件", allowed: allowed) == nil)
