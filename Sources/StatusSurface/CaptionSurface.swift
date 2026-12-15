@@ -244,82 +244,29 @@ private struct ToolRoll: View {
 // MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 问的话与命令 + 按钮)
 
 /// 放行卡的外观跟对话窗口走:暖棕卡底(见 CaptionSurfaceView)、同色底的徽标与按钮、命令放进浅色圆角块,
-/// 都是对话窗口里已有的画法(状态徽标、代码块)。
+/// 都是对话窗口里已有的画法(状态徽标、代码块)。问的话与命令、范围说明、一排按钮是两处共用的零件
+/// (GateCardParts.swift):对话窗口任务卡上的放行条用同一套,小一号
 private struct GateCard: View {
     let model: CaptionModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: GateCardSize.regular.rowSpacing) {
             pendingBadge
-            question
+            GateReasonText(GateReason(model.text))
             Rectangle()
                 .fill(Color.white.opacity(0.10))
                 .frame(height: 1)
             // 点之前说清「始终允许」管多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
             if let option = model.alwaysOption {
-                Text("「始终允许」会记住:\(option.scope)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                GateScopeText(option.scope)
             }
-            buttons
+            GateButtons(
+                size: .regular, shortcuts: true,
+                deny: { model.denyAction?() },
+                alwaysAllow: model.alwaysOption.map { option in { option.choose() } },
+                approve: { model.approveAction?() })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// 问的话(第一行)与要执行的命令(其余各行)。只有跑脚本的放行带命令,写成「问的话 + 换行 + 命令」(见 Gate.swift);
-    /// 其余几类都是一句问话。问的话用常规字,命令用等宽字放进浅色圆角块。
-    @ViewBuilder
-    private var question: some View {
-        let lines = model.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        Text(lines.first ?? "")
-            .font(.system(size: 13))
-            .foregroundStyle(.primary)
-            .textSelection(.enabled)
-        if lines.count > 1, !lines[1].isEmpty {
-            Text(lines[1])
-                .font(.system(size: 12, design: .monospaced))
-                .lineSpacing(3)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
-        }
-    }
-
-    private var buttons: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.denyAction?()
-            } label: {
-                Label("取消", systemImage: "xmark")
-            }
-            .buttonStyle(GateCapsuleButton(text: .white.opacity(0.85), fill: Color.white.opacity(0.10)))
-            .keyboardShortcut(.cancelAction)
-
-            // 「始终允许」(ADR-0025):说得清范围的规则才出。不挂快捷键——回车是「放行」,误触不该记成永久的
-            if let option = model.alwaysOption {
-                Spacer(minLength: 0)
-                Button {
-                    option.choose()
-                } label: {
-                    Label("始终允许", systemImage: "checkmark.circle")
-                }
-                .buttonStyle(GateCapsuleButton(text: voiceAmber, fill: voiceAmber.opacity(0.22)))
-                .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
-            }
-
-            Button {
-                model.approveAction?()
-            } label: {
-                Label("放行", systemImage: "checkmark")
-            }
-            .buttonStyle(GateCapsuleButton(text: approveGreen, fill: approveGreen.opacity(0.26), weight: .bold))
-            .keyboardShortcut(.defaultAction)
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var pendingBadge: some View {
@@ -330,25 +277,6 @@ private struct GateCard: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
             .background(Capsule().fill(voiceAmber.opacity(0.22)))
-    }
-}
-
-/// 放行卡上的胶囊按钮:同色的字 + 淡淡一层同色底(对话窗口里状态徽标的画法),不用实心块也不用描边;按下时整颗变淡。
-/// 放行卡里的字号都取整点:浮窗按内容的理想尺寸建窗、尺寸取整,内容高度带上半点时窗口和内容就对不上(尺寸回归测试按两者相等断言)
-private struct GateCapsuleButton: ButtonStyle {
-    let text: Color
-    let fill: Color
-    var weight: Font.Weight = .semibold
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: weight))
-            .frame(height: 16)   // 定高:图标在某些字号下带小数,行高跟着带小数
-            .foregroundStyle(text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(fill))
-            .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 

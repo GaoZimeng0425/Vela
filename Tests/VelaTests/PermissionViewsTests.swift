@@ -68,4 +68,51 @@ struct PermissionViewsTests {
         #expect(plain > 20)
         #expect(withAlways > plain)
     }
+
+    @Test("任务卡上的审批条:长命令完整折行显示,不被截成两行")
+    func approvalBarShowsWholeCommand() async throws {
+        let approvals = TaskCardApprover()
+        let signal = ChangeSignal()
+        signal.watch(approvals.$pending)
+        let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
+
+        // 按对话窗口里的实宽量:窗口 440,消息列表两侧各留 18
+        func height(reason: String) async throws -> CGFloat {
+            let waiting = Task { await approvals.approver(for: "t1").approve(reason: reason, alwaysRule: nil) }
+            try await signal.until { approvals.pending.count == 1 }
+            let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
+            approvals.decide(taskID: "t1", approved: false)
+            #expect(await waiting.value == .denied)
+            return height
+        }
+
+        let short = try await height(reason: "执行命令?\ngit status -s")
+        let long = try await height(reason: "执行命令?\n" + String(repeating: "find ~/Downloads -type f ", count: 10))
+        // 长命令在这个宽度下折成五行,比一行多出四行;截成两行的话两者一样高
+        #expect(long > short + 40)
+    }
+
+    @Test("任务卡上的审批条:范围说明整句显示,不挤在按钮旁边截成两行")
+    func approvalBarShowsWholeScope() async throws {
+        let approvals = TaskCardApprover()
+        let signal = ChangeSignal()
+        signal.watch(approvals.$pending)
+        let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
+        let reason = "执行命令?\ngit status -s"
+
+        func height(scope: String) async throws -> CGFloat {
+            let rule = AlwaysRule(key: "run-script:k", scope: scope)
+            let waiting = Task { await approvals.approver(for: "t1").approve(reason: reason, alwaysRule: rule) }
+            try await signal.until { approvals.pending.count == 1 }
+            let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
+            approvals.decide(taskID: "t1", approved: false)
+            #expect(await waiting.value == .denied)
+            return height
+        }
+
+        // 长范围取规则表允许的最长一档(对象名上限 80 字):在卡上折成三行,比一行多出两行
+        let short = try await height(scope: "命令头「git status」")
+        let long = try await height(scope: "快捷指令「" + String(repeating: "每天早上整理下载目录并归档", count: 6) + "」")
+        #expect(long > short + 15)
+    }
 }
