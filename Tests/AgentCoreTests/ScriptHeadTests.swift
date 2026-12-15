@@ -173,6 +173,40 @@ struct ScriptHeadTests {
         #expect(key(command) == expected)
     }
 
+    @Test("git 里丢弃未提交的改动、改写共享历史、删除引用的写法:不给「始终允许」(用户 2026-12-14 拍板)", arguments: [
+        // 强推与强取
+        "git push --force origin main", "git push -f origin main", "git push --force-with-lease origin main",
+        "git push --force-if-includes", "git push origin +main", "git push --mirror", "git push --prune origin",
+        "git fetch --force", "git fetch -f origin main", "git tag -f v1.0", "git branch -f main",
+        // 删除引用
+        "git push --delete origin fix", "git push -d origin fix", "git push origin :fix", "git branch -D topic",
+        "git branch -d topic", "git branch --delete topic", "git tag -d v1.0",
+        // 丢弃未提交的改动
+        "git reset --hard", "git clean", "git clean -fd", "git restore file.txt", "git checkout -- file.txt",
+        "git checkout .", "git checkout HEAD -- file.txt", "git checkout -f main", "git switch -f main",
+        "git switch --discard-changes main", "git stash drop", "git stash clear",
+    ])
+    func noAlwaysForGitDiscardingWrites(_ command: String) {
+        #expect(key(command) == nil, "\(command.debugDescription)")
+    }
+
+    @Test("git 里不带这些写法的照常有命令头:强推之外的推送、普通的重置与切换、存取暂存", arguments: [
+        ("git push origin main", "run-script:git push"), ("git push -u origin main", "run-script:git push"),
+        ("git push --dry-run", "run-script:git push"), ("git push origin main:dev", "run-script:git push"),
+        ("git fetch --prune", "run-script:git fetch"), ("git fetch -p", "run-script:git fetch"),
+        ("git reset", "run-script:git reset"), ("git reset HEAD", "run-script:git reset"),
+        ("git checkout main", "run-script:git checkout"), ("git checkout -b topic", "run-script:git checkout"),
+        ("git checkout feature/x", "run-script:git checkout"), ("git switch topic", "run-script:git switch"),
+        ("git stash", "run-script:git stash"), ("git stash push -m wip", "run-script:git stash"),
+        ("git stash pop", "run-script:git stash"),
+        ("git branch topic", "run-script:git branch"), ("git branch -m topic", "run-script:git branch"),
+        ("git tag -a v1.0 -m release", "run-script:git tag"), ("git commit --amend --no-edit", "run-script:git commit"),
+        ("git rm --cached -r build", "run-script:git rm"),
+    ])
+    func gitOrdinaryWritesStillGetAHead(_ command: String, _ expected: String) {
+        #expect(key(command) == expected)
+    }
+
     @Test("清单匹配:对得上命令头的才算;拼接的、换了子命令的、别的参数的整条命令都不算")
     func matching() {
         let gate = RuleTableGateKeeper()
@@ -189,6 +223,15 @@ struct ScriptHeadTests {
         #expect(gate.alwaysMatch(ruleID: "run-script:git status; rm -rf ~", allowed: allowed) == nil)
         #expect(gate.alwaysMatch(ruleID: "run-script:git status > ~/.zshrc", allowed: allowed) == nil)
         #expect(gate.alwaysMatch(ruleID: "run-script:git -c core.pager=x status", allowed: allowed) == nil)
+        // 清单里有命令头,丢弃改动的写法也不放:只放不带那些写法的
+        let git: Set<String> = ["run-script:git push", "run-script:git reset", "run-script:git stash", "run-script:git checkout"]
+        #expect(gate.alwaysMatch(ruleID: "run-script:git push origin main", allowed: git) == "run-script:git push")
+        #expect(gate.alwaysMatch(ruleID: "run-script:git push --force origin main", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git push origin +main", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git reset --hard", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git stash clear", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git checkout -- file.txt", allowed: git) == nil)
+        #expect(gate.alwaysMatch(ruleID: "run-script:git checkout topic", allowed: git) == "run-script:git checkout")
         // 其余规则按规则 id 原样比
         #expect(gate.alwaysMatch(ruleID: "run-shortcut:倒计时", allowed: allowed) == "run-shortcut:倒计时")
         #expect(gate.alwaysMatch(ruleID: "run-shortcut:发邮件", allowed: allowed) == nil)

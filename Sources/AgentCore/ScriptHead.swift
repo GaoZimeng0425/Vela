@@ -15,6 +15,7 @@ import Foundation
 /// - 其余程序:整条命令(词与词之间压成一个空格)就是命令头——「允许一次 rm」不能变成「任何 rm 都不问」;
 /// - 程序名带路径(`./x.sh`、`/bin/bash`)、选项排在子命令前面(`git -C dir status`)的没有命令头;
 /// - 命令头不含参数,所以本身就是去执行别的代码的子命令不给(`runners`,以及 `runsOtherCode` 认的那几类);
+/// - git 里丢弃未提交的改动、改写共享历史、删除引用的写法不给(`discardsWork`);
 /// - 带已知能把只读子命令变成执行命令、写文件的选项(`dangerousOptions`)的没有命令头。
 enum ScriptHead {
     /// 切词:词与词之间只有空格、制表,引号里的空白不分词,引号本身留在词里(整条原样还原)。不是简单命令返回 nil
@@ -85,7 +86,10 @@ enum ScriptHead {
             guard words.count >= 3, isSubcommand(words[2]), !runsOtherCode(program, words[2], inGroup: true) else { return nil }
             head.append(words[2].lowercased())
         }
-        guard !words.dropFirst(head.count).contains(where: isDangerousOption) else { return nil }
+        let rest = Array(words.dropFirst(head.count))
+        // 丢弃未提交的改动、改写共享历史、删除引用的写法撤销不回来:清单里有了命令头也不免问
+        if discardsWork(program, subcommand, rest) { return nil }
+        guard !rest.contains(where: isDangerousOption) else { return nil }
         return AlwaysRule(key: prefix + head.joined(separator: " "), scope: scope("命令头", head.joined(separator: " ")))
     }
 
@@ -228,10 +232,55 @@ enum ScriptHead {
         "--extcmd", "--call", "-x", "-toolexec",
     ]
 
+    /// 选项的名字:按「=」前的部分比(`--output=/tmp/x` 记成 `--output`)
+    private static func optionName(_ word: String) -> String {
+        word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? word
+    }
+
     private static func isDangerousOption(_ word: String) -> Bool {
         guard word.hasPrefix("-") else { return false }
-        let name = word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? word
+        let name = optionName(word)
         return dangerousOptions.contains(name) || name.hasPrefix("-fprint")
+    }
+
+    /// git 里丢弃未提交的改动、改写共享历史、删除引用的写法(ADR-0025 第 3 节;用户 2026-12-14 拍板:这些不给「始终允许」)。
+    /// 这些事撤销不回来(reflog 里没有),清单里有了命令头也不该免问。只管 git——别的工具的删除命令
+    /// (`kubectl delete`、`docker rm`)本来就是各自独立的命令头
+    private static let gitDiscarding: Set<String> = [
+        // 整个子命令都是:删未跟踪的文件;拿别的版本盖掉工作区
+        "clean", "restore",
+    ]
+
+    /// `git stash` 之后丢弃存档的两个
+    private static let gitDiscardingNext: [String: Set<String>] = ["stash": ["drop", "clear"]]
+
+    /// 选项:强推与强取(`-f`、`--force…`)、删除引用(`-d`、`--delete`、`-D`)、连工作区一起重置(`--hard`)、
+    /// 丢弃改动再切换(`--discard-changes`)、整库镜像推送(`--mirror`)
+    private static let gitDiscardingOptions: Set<String> = [
+        "-f", "-d", "-D", "--delete", "--hard", "--discard-changes", "--mirror",
+    ]
+
+    /// 只在推送里算的:`--prune` 会删掉远端多出来的分支(拉取时它只清过时的远端跟踪引用,无害)
+    private static let gitForcePushOptions: Set<String> = ["--prune"]
+
+    /// 以 `+` 或 `:` 开头的引用是强推、删远端分支的写法,推送与拉取里都算
+    private static let gitRefspecCommands: Set<String> = ["push", "fetch"]
+
+    /// `git checkout` 里丢弃工作区改动的写法:`--` 之后跟路径、或者 `.`(切分支不带这些)
+    private static let gitCheckoutDiscarding: Set<String> = ["--", "."]
+
+    private static func discardsWork(_ program: String, _ subcommand: String, _ rest: [String]) -> Bool {
+        guard program == "git" else { return false }
+        if gitDiscarding.contains(subcommand) { return true }
+        if gitDiscardingNext[subcommand]?.contains(rest.first?.lowercased() ?? "") == true { return true }
+        if subcommand == "checkout", rest.contains(where: gitCheckoutDiscarding.contains) { return true }
+        for word in rest {
+            if gitRefspecCommands.contains(subcommand), word.hasPrefix("+") || word.hasPrefix(":") { return true }
+            let name = optionName(word)
+            if gitDiscardingOptions.contains(name) || name.hasPrefix("--force") { return true }
+            if subcommand == "push", gitForcePushOptions.contains(name) { return true }
+        }
+        return false
     }
 
     /// 范围说明;命令太长只给开头

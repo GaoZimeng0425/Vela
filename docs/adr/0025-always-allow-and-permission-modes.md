@@ -13,7 +13,7 @@
 
 执行中按默认处理、没有再问的几条(都在下文写明,用户看过要点):「放行」保持原来的含义(这次运行内同一条规则不再问);组合写法的命令、shell 与解释器不给「始终允许」;只读规划里跑脚本整个不可用;自动放行保留规则表的直接拒与密码框不输入;档位每次裁决现读,已经弹出的卡不自动放行。
 
-独立评审之后按默认处理、补上的两条(2026-12-14,详见第 3 节与第 2 节):会去拿别的代码来跑的子命令(装包、下载下来就跑、进容器执行、改全局配置)不给「始终允许」;等放行的时候运行被停,用户刚点的那下不作数。
+独立评审之后补上的三条,用户已于 2026-12-14 确认照此执行(详见第 3 节与第 2 节):会去拿别的代码来跑的子命令(装包、下载下来就跑、进容器执行、改全局配置)不给「始终允许」,照旧弹审批卡;git 里丢弃未提交的改动、改写共享历史、删除引用的写法也不给;等放行的时候运行被停,用户刚点的那下不作数。
 
 ## 2. 「始终允许」记什么、怎么用
 
@@ -46,7 +46,7 @@
 - **其余程序**:整条命令(词与词之间压成一个空格)就是命令头。「允许一次 rm」不能变成「任何 rm 都不问」:`rm -rf build` 只管它自己。
 - **程序名带路径**(`./x.sh`、`/bin/bash`)没有命令头。
 - **本身就去执行别的代码或程序的不给**:shell(bash、zsh……)、解释器(python 按前缀认、node、perl、ruby、php、lua、osascript……)、再起别的程序的包装(env、xargs、eval、exec、nohup、time、nice、sudo、doas、open、launchctl……)、脚本宿主(shortcuts、automator)、下载下来就跑的包运行器(npx、uvx、pipx、bunx)。
-- **子命令本身就是去执行别的代码的也不给**(评审后补):命令头一旦免问,它后面的参数就没人看了。
+- **子命令本身就是去执行别的代码的也不给**(评审后补,用户 2026-12-14 确认):命令头一旦免问,它后面的参数就没人看了。
   - 解释器与再起别的程序的:`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`,以及以别的程序的子命令出现的`dotnet fsi`、`brew irb`、`swift repl`、`docker attach`、`kubectl debug`;
   - 下载下来就跑的(与 npx 同一件事)、调插件的:`npm x`、`npm exec`、`pnpm dlx`、`npm explore`、`swift package plugin`;
   - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`、`npm pkg`、`pnpm up`——装什么由参数定,装的东西当场跑安装脚本;改了配置或清单(`npm config set script-shell`、`npm pkg set scripts.preinstall=…`),之后别的命令也照着跑;
@@ -56,6 +56,7 @@
   - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`;`gh workflow`(免审触发远端流程)、`gh api`(拿着用户的令牌发任意请求);`go env`。
 
   这张表是整套启发式里最要维护的一处:划窄了会漏掉能起命令的子命令,划宽了只是让一些常用命令点不了「始终允许」(照旧弹审批卡),所以拿不准的往里划。`git add`、`git init`、`git push`、`kubectl create`、`helm install` 不在里面。
+- **git 里丢弃未提交的改动、改写共享历史、删除引用的写法也不给**(用户 2026-12-14 拍板):这些事撤销不回来(reflog 里没有),清单里有了命令头也不该免问。强推与强取(`git push --force`、`-f`、`--force-with-lease`、`+分支`、`--mirror`,以及推送里的 `--prune`);删除引用(`git push --delete`、`git branch -d` / `-D`、`git tag -d`、`:分支` 删远端的写法);丢弃未提交的改动(`git reset --hard`、`git clean`、`git restore`、`git checkout -- 文件`、`git checkout .`、`git checkout -f`、`git switch --discard-changes`、`git stash drop` / `clear`)。不带这些写法的 `git push origin main`、`git fetch --prune`、`git reset`、`git checkout 分支`、`git stash` 照常有命令头。只管 git:别的工具的删除命令(`kubectl delete`、`docker rm`)本来就是各自独立的命令头。
 - **带已知能把只读子命令变成执行命令、写文件的选项的没有命令头**:`--upload-pack`、`--receive-pack`、`--output`、`--open-files-in-pager`、`--ext-diff`、`--textconv`、`--exec`、`--execdir`、`-exec`、`-execdir`、`--extcmd`、`--call`、`-x`、`-toolexec`、`-delete`、`-ok`、`-okdir`、`-fprint` 系(多词命令的命令头不含选项,所以单独拦)。
 
 匹配的时候从**这次要执行的命令**重新取命令头再比,不存命令正文、不做前缀字符串匹配:`git status; rm -rf ~`、`git status > ~/.zshrc` 都不是简单命令,清单里有 `git status` 也不放。
