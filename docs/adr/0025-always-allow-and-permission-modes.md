@@ -13,7 +13,7 @@
 
 执行中按默认处理、没有再问的几条(都在下文写明,用户看过要点):「放行」保持原来的含义(这次运行内同一条规则不再问);组合写法的命令、shell 与解释器不给「始终允许」;只读规划里跑脚本整个不可用;自动放行保留规则表的直接拒与密码框不输入;档位每次裁决现读,已经弹出的卡不自动放行。
 
-独立评审之后按默认处理、补上的两条(2026-12-14,详见第 3 节与第 2 节):会去拿别的代码来跑的子命令(装包、下载下来就跑、进容器执行、改全局配置)不给「始终允许」;等放行的时候运行被停,用户刚点的那下不作数。
+独立评审之后补上的三条,用户已于 2026-12-14 确认照此执行(详见第 3 节与第 2 节):会去拿别的代码来跑的子命令(装包、下载下来就跑、进容器执行、改全局配置)不给「始终允许」,照旧弹审批卡;git 里丢弃未提交的改动、改写共享历史、删除引用的写法也不给;等放行的时候运行被停,用户刚点的那下不作数。
 
 ## 2. 「始终允许」记什么、怎么用
 
@@ -46,7 +46,7 @@
 - **其余程序**:整条命令(词与词之间压成一个空格)就是命令头。「允许一次 rm」不能变成「任何 rm 都不问」:`rm -rf build` 只管它自己。
 - **程序名带路径**(`./x.sh`、`/bin/bash`)没有命令头。
 - **本身就去执行别的代码或程序的不给**:shell(bash、zsh……)、解释器(python 按前缀认、node、perl、ruby、php、lua、osascript……)、再起别的程序的包装(env、xargs、eval、exec、nohup、time、nice、sudo、doas、open、launchctl……)、脚本宿主(shortcuts、automator)、下载下来就跑的包运行器(npx、uvx、pipx、bunx)。
-- **子命令本身就是去执行别的代码的也不给**(评审后补):命令头一旦免问,它后面的参数就没人看了。
+- **子命令本身就是去执行别的代码的也不给**(评审后补,用户 2026-12-14 确认):命令头一旦免问,它后面的参数就没人看了。
   - 解释器与再起别的程序的:`docker exec`、`kubectl exec`、`pnpm node`、`brew ruby`,以及以别的程序的子命令出现的`dotnet fsi`、`brew irb`、`swift repl`、`docker attach`、`kubectl debug`;
   - 下载下来就跑的(与 npx 同一件事)、调插件的:`npm x`、`npm exec`、`pnpm dlx`、`npm explore`、`swift package plugin`;
   - 包管理器里装包、拉更新、改配置的:`npm install`、`npm i`、`pnpm add`、`yarn add`、`brew install`、`brew upgrade`、`cargo add`、`go install`、`pip install`、`gem install`、`composer require`、`npm init`、`npm config`、`npm pkg`、`pnpm up`——装什么由参数定,装的东西当场跑安装脚本;改了配置或清单(`npm config set script-shell`、`npm pkg set scripts.preinstall=…`),之后别的命令也照着跑;
@@ -56,6 +56,15 @@
   - 各家族自己划出去的:`git config`(改了 `core.fsmonitor`、`core.pager`,之后每条 git 命令都照着跑)、`git remote`(`ext::` 传输)、`git bisect`、`git submodule`、`git filter-branch`、`git instaweb`;`gh workflow`(免审触发远端流程)、`gh api`(拿着用户的令牌发任意请求);`go env`。
 
   这张表是整套启发式里最要维护的一处:划窄了会漏掉能起命令的子命令,划宽了只是让一些常用命令点不了「始终允许」(照旧弹审批卡),所以拿不准的往里划。`git add`、`git init`、`git push`、`kubectl create`、`helm install` 不在里面。
+- **git 里丢弃未提交的改动、改写共享历史、删除引用的写法也不给**(用户 2026-12-14 拍板):这些事撤销不回来(reflog 里没有),清单里有了命令头也不该免问。
+  - 强推与强取:`git push --force`、`-f`、`--force-with-lease`、`+分支`、`--mirror`,以及推送里的 `--prune`;
+  - 删除引用:`git push --delete`、`git branch -d` / `-D`、`git tag -d`、`:分支` 删远端的写法;`git fetch -P`(`--prune-tags`)删本地标签;
+  - 强行移动分支:`git branch -M` / `-B` / `-C`(强行改名、重置、覆盖着复制);
+  - 丢弃未提交的改动:`git reset --hard`、`git clean`、`git restore`、`git checkout -- 文件`、`git checkout .`、`git checkout -f`、`git switch --discard-changes`、`git stash drop` / `clear`、`git apply -R`(`--reverse`,等于撤掉刚打上的改动);
+  - 连 reflog 能找回的也清掉:`git prune`、`git gc --prune=now`;
+  - `git filter-repo`(改写历史的工具;不靠它自带的 `--force` 才拦)。
+
+  短选项连写也算(`git branch -Dv`、`git push -fv`,本机 git 实测生效)。**`git checkout` 只有带 `-b` 建分支时才有命令头**(独立评审抓到的漏洞):分支名和文件名在词面上分不开——`git checkout Makefile` 既是合法的分支名,也会丢掉 Makefile 未提交的改动(实测),而头的粒度只到 `git checkout`,对着切分支点过一次「始终允许」,取文件就也不问了。所以切分支、游离、回到上一个分支、取文件都照旧问,要免问切分支用 `git switch`(它不接受路径);`-B` 是强行重置已有的分支,不算建分支。同一个字母在别的命令里意思不同的按命令分开:`git diff -M`(检测重命名)、`git log -p`(看补丁)、`git diff -R`(把差异倒着显示)照常有命令头。其余照常有命令头的:`git push origin main`、`git fetch --prune` / `-p`(只清过时的远端跟踪引用)、`git reset`、`git stash` / `pop`、`git gc`、`git apply --check`。只管 git:别的工具的删除命令(`kubectl delete`、`docker rm`)本来就是各自独立的命令头。
 - **带已知能把只读子命令变成执行命令、写文件的选项的没有命令头**:`--upload-pack`、`--receive-pack`、`--output`、`--open-files-in-pager`、`--ext-diff`、`--textconv`、`--exec`、`--execdir`、`-exec`、`-execdir`、`--extcmd`、`--call`、`-x`、`-toolexec`、`-delete`、`-ok`、`-okdir`、`-fprint` 系(多词命令的命令头不含选项,所以单独拦)。
 
 匹配的时候从**这次要执行的命令**重新取命令头再比,不存命令正文、不做前缀字符串匹配:`git status; rm -rf ~`、`git status > ~/.zshrc` 都不是简单命令,清单里有 `git status` 也不放。
@@ -115,5 +124,5 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 ## Consequences
 
 - 正面:重复性的审批不再打断;放宽是用户当场选的、看得见范围、随时能撤;后台任务与清单文件各有一道校验。
-- 负面:多一份要维护的表(多词命令、不给的子命令、危险选项);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
+- 负面:多一份要维护的表(多词命令、不给的子命令、危险选项、git 的破坏性写法);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
 - 实现落点:`AgentCore`——`Gate.swift`(`Approval` 三态、`GateDecision` 新结局、`GatedExecutor` 的档位与清单、`RuleTableGateKeeper` 的规则 id 与 `alwaysRule` / `alwaysMatch`)、`ScriptHead.swift`(命令头)、`PermissionState.swift`(档位与清单)、`AlwaysRule.swift`;`Session`——`TaskCardApprover`(三态、卡上的范围说明)、`WorkerAgentRunner`(`TaskOrigin`、`PlanningLimitedTools`、执行器链接线)、`AgentProfile.planningTools`;`StatusSurface`——`GateAlwaysOption`(`onGateAlways`:范围说明与回调)、放行卡上的范围说明与第三个按钮;`Vela`——`PermissionOptions.swift`(`AlwaysAllowStore` 落盘与指纹、对话窗口与设置页共用的模型)、`Chat/PermissionOptionsMenu.swift`、`Settings/AlwaysAllowSettingsPage.swift`、`WorkerAgentPool` 认来源、`PermissionAwareContext`、`AppEnvironment` 接线。
