@@ -41,9 +41,14 @@ struct GatePanelSizingTests {
     @Test func gatePanelAfterThinkingFitsWrappedCommandAndButtons() throws {
         _ = NSApplication.shared
         let factory = RecordingRealFactory()
-        // 显式锚主屏:默认取鼠标所在屏,鼠标停在更宽的外接屏上时下面按主屏算的上限会对不上
+        // 显式锚主屏:默认取鼠标所在屏;下面按主屏 visibleFrame 算的纵向位置,锚到别的屏上会对不上。
+        // 宽度另外钉死在 1000:长命令折成几行只取决于它。按真实屏宽算的话,宽屏上只折成两行,
+        // 比「一行命令」高出的不到 20pt,下面的断言会随机器变
+        let anchor = PanelRequest.primaryScreen().map {
+            NSRect(x: $0.visibleFrame.minX, y: $0.visibleFrame.minY, width: 1000, height: $0.visibleFrame.height)
+        }
         let controller = StatusPanelController(
-            scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
+            scheduler: ManualScheduler(), factory: factory, targetFrame: { anchor })
 
         controller.show(.thinking(detail: ""))
         settle(factory)
@@ -63,8 +68,8 @@ struct GatePanelSizingTests {
         let visible = try #require(PanelRequest.primaryScreen()?.visibleFrame)
         #expect(panel.frame.minY + CaptionSurfaceView.bleed.bottom == visible.minY + 48 + 24)
         // 命令换行而非单行省略:单行宽远超上限,至少比「标题 + 一行命令」多出一行
-        let maxWidth = ((PanelRequest.primaryScreen()?.visibleFrame.width ?? 1280) * 0.6).rounded(.down)
-        #expect(content.width <= maxWidth)
+        // (钉死的宽度下这条长命令折成四行;若退回单行省略,两者一样高)
+        #expect(content.width <= 600)  // 钉死的 1000 宽的六成
         #expect(content.height > twoLines.height + 20)
 
         // 放行后切「执行中」(面板由大变小):窗口、容器、宿主三者尺寸一致,内容不错位裁切
