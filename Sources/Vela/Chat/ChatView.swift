@@ -1,5 +1,6 @@
 import MarkdownUI
 import Session
+import StatusSurface
 import SwiftUI
 import Transcriber
 
@@ -219,8 +220,8 @@ enum ChatStyle {
     static let bubbleVerticalInset: CGFloat = 8
     /// 气泡对面留的空当:用户的话靠右、助手回复靠左,短消息靠它看得出是哪一边说的
     static let sideGap: CGFloat = 44
-    /// 卡片暖棕底色(叠在毛玻璃上)
-    static let tint = Color(red: 0.30, green: 0.24, blue: 0.24)
+    /// 卡片暖棕底色(叠在毛玻璃上);状态浮窗的放行卡用的是同一个颜色
+    static let tint = warmCardTint
 
     /// 分隔线、表格边框:卡片上的半透明白细线
     static let line = Color.white.opacity(0.12)

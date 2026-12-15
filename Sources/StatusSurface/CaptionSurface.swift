@@ -120,7 +120,8 @@ struct CaptionSurfaceView: View {
         .modifier(WrapWithin(maxWidth: wrapMax))
         .padding(.horizontal, Self.innerPad)
         .padding(.vertical, model.showGateButtons ? 14 : 15)
-        .modifier(GlassCard())
+        // 放行卡用对话窗口卡片的暖棕底;其余形态仍是墨玻璃
+        .modifier(GlassCard(tint: model.showGateButtons ? warmCardTint.opacity(0.92) : nil))
         // 报卡片位置给容器做点击区域;换出/撤掉放行按钮时重建读取器,置零后哪怕位置没变也重新量一次
         .background(CardFrameReader(model: model).id(model.showGateButtons))
         .padding(Self.bleed)   // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
@@ -240,98 +241,114 @@ private struct ToolRoll: View {
     }
 }
 
-// MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 命令 + 按钮)
+// MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 问的话与命令 + 按钮)
 
+/// 放行卡的外观跟对话窗口走:暖棕卡底(见 CaptionSurfaceView)、同色底的徽标与按钮、命令放进浅色圆角块,
+/// 都是对话窗口里已有的画法(状态徽标、代码块)。
 private struct GateCard: View {
     let model: CaptionModel
 
     var body: some View {
-        VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    pendingBadge
-                    Spacer(minLength: 0)
-                }
-                Text(model.text)
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
+        VStack(alignment: .leading, spacing: 12) {
+            pendingBadge
+            question
             Rectangle()
-                .fill(.white.opacity(0.08))
+                .fill(Color.white.opacity(0.10))
                 .frame(height: 1)
-
             // 点之前说清「始终允许」管多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
             if let option = model.alwaysOption {
                 Text("「始终允许」会记住:\(option.scope)")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            buttons
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            HStack(spacing: 10) {
-                Button {
-                    model.denyAction?()
-                } label: {
-                    Label("取消", systemImage: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-
-                // 「始终允许」(ADR-0025):说得清范围的规则才出。不挂快捷键——回车是「放行」,误触不该记成永久的
-                if let option = model.alwaysOption {
-                    Spacer(minLength: 0)
-                    Button {
-                        option.choose()
-                    } label: {
-                        Label("始终允许", systemImage: "checkmark.circle")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(voiceAmber)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Capsule().strokeBorder(voiceAmber.opacity(0.55), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
-                }
-
-                Button {
-                    model.approveAction?()
-                } label: {
-                    Label("放行", systemImage: "checkmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color(red: 0.04, green: 0.16, blue: 0.07))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(approveGreen))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.defaultAction)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+    /// 问的话(第一行)与要执行的命令(其余各行)。只有跑脚本的放行带命令,写成「问的话 + 换行 + 命令」(见 Gate.swift);
+    /// 其余几类都是一句问话。问的话用常规字,命令用等宽字放进浅色圆角块。
+    @ViewBuilder
+    private var question: some View {
+        let lines = model.text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        Text(lines.first ?? "")
+            .font(.system(size: 13))
+            .foregroundStyle(.primary)
+            .textSelection(.enabled)
+        if lines.count > 1, !lines[1].isEmpty {
+            Text(lines[1])
+                .font(.system(size: 12, design: .monospaced))
+                .lineSpacing(3)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
         }
     }
 
-    private var pendingBadge: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "hand.raised.fill")
-                .font(.system(size: 10, weight: .bold))
-            Text("待放行")
-                .font(.system(size: 12, weight: .semibold))
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            Button {
+                model.denyAction?()
+            } label: {
+                Label("取消", systemImage: "xmark")
+            }
+            .buttonStyle(GateCapsuleButton(text: .white.opacity(0.85), fill: Color.white.opacity(0.10)))
+            .keyboardShortcut(.cancelAction)
+
+            // 「始终允许」(ADR-0025):说得清范围的规则才出。不挂快捷键——回车是「放行」,误触不该记成永久的
+            if let option = model.alwaysOption {
+                Spacer(minLength: 0)
+                Button {
+                    option.choose()
+                } label: {
+                    Label("始终允许", systemImage: "checkmark.circle")
+                }
+                .buttonStyle(GateCapsuleButton(text: voiceAmber, fill: voiceAmber.opacity(0.22)))
+                .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
+            }
+
+            Button {
+                model.approveAction?()
+            } label: {
+                Label("放行", systemImage: "checkmark")
+            }
+            .buttonStyle(GateCapsuleButton(text: approveGreen, fill: approveGreen.opacity(0.26), weight: .bold))
+            .keyboardShortcut(.defaultAction)
         }
-        .foregroundStyle(voiceAmber)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(voiceAmber.opacity(0.16), in: Capsule())
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var pendingBadge: some View {
+        Label("待放行", systemImage: "hand.raised.fill")
+            .font(.system(size: 11, weight: .medium))
+            .frame(height: 15)   // 定高,理由同按钮
+            .foregroundStyle(voiceAmber)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(voiceAmber.opacity(0.22)))
+    }
+}
+
+/// 放行卡上的胶囊按钮:同色的字 + 淡淡一层同色底(对话窗口里状态徽标的画法),不用实心块也不用描边;按下时整颗变淡。
+/// 放行卡里的字号都取整点:浮窗按内容的理想尺寸建窗、尺寸取整,内容高度带上半点时窗口和内容就对不上(尺寸回归测试按两者相等断言)
+private struct GateCapsuleButton: ButtonStyle {
+    let text: Color
+    let fill: Color
+    var weight: Font.Weight = .semibold
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: weight))
+            .frame(height: 16)   // 定高:图标在某些字号下带小数,行高跟着带小数
+            .foregroundStyle(text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(fill))
+            .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 

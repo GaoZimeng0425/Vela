@@ -1,4 +1,5 @@
 import Session
+import StatusSurface
 import SwiftUI
 
 /// 任务卡上的手动操作(ADR-0024 4.2 第 6、8 条):放行与停止都不经事件,直接作用到那一次运行;
@@ -134,17 +135,52 @@ private struct ApprovalBar: View {
                     }
                     Spacer(minLength: 6)
                     // 不挂回车快捷键:输入框回车、输入法上屏可能误放行;两件在等时回车给谁也说不清
-                    Button("拒绝") { approvals.decide(taskID: taskID, approved: false) }.controlSize(.small)
-                    if pending.alwaysScope != nil {
-                        Button("始终允许") { approvals.alwaysAllow(taskID: taskID) }
-                            .controlSize(.small)
-                            .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
+                    ApprovalButton(title: "拒绝", systemImage: "xmark", text: .white.opacity(0.85), fill: Color.white.opacity(0.10)) {
+                        approvals.decide(taskID: taskID, approved: false)
                     }
-                    Button("放行") { approvals.decide(taskID: taskID, approved: true) }.controlSize(.small)
+                    if pending.alwaysScope != nil {
+                        ApprovalButton(title: "始终允许", systemImage: "checkmark.circle", text: voiceAmber, fill: voiceAmber.opacity(0.22)) {
+                            approvals.alwaysAllow(taskID: taskID)
+                        }
+                        .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
+                    }
+                    ApprovalButton(title: "放行", systemImage: "checkmark", text: approveGreen, fill: approveGreen.opacity(0.26)) {
+                        approvals.decide(taskID: taskID, approved: true)
+                    }
                 }
             }
             .padding(.leading, 20)
         }
+    }
+}
+
+/// 放行条上的胶囊按钮:同色的字 + 淡淡一层同色底,与状态浮窗放行卡上的按钮同一套画法(StatusSurface 的 GateCapsuleButton),
+/// 小一号;按下时整颗变淡
+private struct ApprovalButton: View {
+    let title: String
+    let systemImage: String
+    let text: Color
+    let fill: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(height: 15)
+                .foregroundStyle(text)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(fill))
+        }
+        .buttonStyle(ApprovalPressStyle())
+    }
+}
+
+/// 按下时整颗变淡(系统默认的按钮样式会自带高亮底,盖掉胶囊自己的底色)
+private struct ApprovalPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
