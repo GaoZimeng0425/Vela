@@ -15,6 +15,7 @@ import Foundation
 /// - 其余程序:整条命令(词与词之间压成一个空格)就是命令头——「允许一次 rm」不能变成「任何 rm 都不问」;
 /// - 程序名带路径(`./x.sh`、`/bin/bash`)、选项排在子命令前面(`git -C dir status`)的没有命令头;
 /// - 命令头不含参数,所以本身就是去执行别的代码的子命令不给(`runners`,以及 `runsOtherCode` 认的那几类);
+/// - git 里丢弃未提交的改动、改写共享历史、删除引用的写法不给(`discardsWork`);
 /// - 带已知能把只读子命令变成执行命令、写文件的选项(`dangerousOptions`)的没有命令头。
 enum ScriptHead {
     /// 切词:词与词之间只有空格、制表,引号里的空白不分词,引号本身留在词里(整条原样还原)。不是简单命令返回 nil
@@ -85,7 +86,10 @@ enum ScriptHead {
             guard words.count >= 3, isSubcommand(words[2]), !runsOtherCode(program, words[2], inGroup: true) else { return nil }
             head.append(words[2].lowercased())
         }
-        guard !words.dropFirst(head.count).contains(where: isDangerousOption) else { return nil }
+        let rest = Array(words.dropFirst(head.count))
+        // 丢弃未提交的改动、改写共享历史、删除引用的写法撤销不回来:清单里有了命令头也不免问
+        if discardsWork(program, subcommand, rest) { return nil }
+        guard !rest.contains(where: isDangerousOption) else { return nil }
         return AlwaysRule(key: prefix + head.joined(separator: " "), scope: scope("命令头", head.joined(separator: " ")))
     }
 
@@ -208,7 +212,7 @@ enum ScriptHead {
     private static let familyNever: [String: Set<String>] = [
         // 去执行别的命令的(bisect run、submodule foreach、filter-branch 的各色 filter),起网页服务的,
         // 改了之后别的 git 命令会照着跑的(config 的 core.fsmonitor、core.pager;remote 的 ext:: 传输)
-        "git": ["bisect", "submodule", "filter-branch", "instaweb", "config", "remote"],
+        "git": ["bisect", "submodule", "filter-branch", "filter-repo", "instaweb", "config", "remote"],
         // `gh workflow run` 免审触发远端流程;`gh api` 拿着用户的令牌发任意请求
         "gh": ["workflow", "api"],
         // `go env -w` 改的设置,之后每次构建都读
@@ -228,10 +232,85 @@ enum ScriptHead {
         "--extcmd", "--call", "-x", "-toolexec",
     ]
 
+    /// 选项的名字:按「=」前的部分比(`--output=/tmp/x` 记成 `--output`)
+    private static func optionName(_ word: String) -> String {
+        word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? word
+    }
+
+    /// 短选项连写里的各个字母(`-Dv` 就是 `-D -v`);不是纯字母的短选项返回 nil(`-n5`、`--force`、`-M50%`)
+    private static func shortFlags(_ word: String) -> Set<Character>? {
+        guard word.range(of: #"^-[A-Za-z]+$"#, options: .regularExpression) != nil else { return nil }
+        return Set(word.dropFirst())
+    }
+
     private static func isDangerousOption(_ word: String) -> Bool {
         guard word.hasPrefix("-") else { return false }
-        let name = word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? word
+        let name = optionName(word)
         return dangerousOptions.contains(name) || name.hasPrefix("-fprint")
+    }
+
+    /// git 里丢弃未提交的改动、改写共享历史、删除引用的写法(ADR-0025 第 3 节;用户 2026-12-14 拍板:这些不给「始终允许」)。
+    /// 这些事撤销不回来(reflog 里没有),清单里有了命令头也不该免问。只管 git——别的工具的删除命令
+    /// (`kubectl delete`、`docker rm`)本来就是各自独立的命令头
+    private static let gitDiscarding: Set<String> = [
+        // 整个子命令都是:删未跟踪的文件;拿别的版本盖掉工作区;清掉不可达的对象(把 reflog 能找回的也清了)
+        "clean", "restore", "prune",
+    ]
+
+    /// `git stash` 之后丢弃存档的两个
+    private static let gitDiscardingNext: [String: Set<String>] = ["stash": ["drop", "clear"]]
+
+    /// 选项:删除引用(`--delete`)、连工作区一起重置(`--hard`)、丢弃改动再切换(`--discard-changes`)、
+    /// 整库镜像推送(`--mirror`);强推与强取另有 `--force…`(连字符后的也算:`--force-with-lease`)
+    private static let gitDiscardingOptions: Set<String> = ["--delete", "--hard", "--discard-changes", "--mirror"]
+
+    /// 短选项(连写里出现一个就算)。通用的:强推与强取 `-f`、删除引用 `-d` / `-D`
+    private static let gitDiscardingFlags: Set<Character> = ["f", "d", "D"]
+
+    /// 同一个字母在别的命令里意思不同的,按命令单独认(子命令 → 字母):`branch` 的 `M` / `B` 是强行改名、强行重置,
+    /// `C` 是强行覆盖着复制(`diff`、`log` 的 `-M` 是检测重命名);`fetch` / `pull` 的 `P` 是删本地标签
+    /// (`log` 的小写 `-p` 是看补丁);`apply` 的 `R` 是反向打补丁,等于撤掉刚打上的未提交改动(`diff -R` 只是把差异倒着显示)
+    private static let gitDiscardingFlagsByCommand: [String: Set<Character>] = [
+        "branch": ["M", "B", "C"], "fetch": ["P"], "pull": ["P"], "apply": ["R"],
+    ]
+
+    /// 同样按命令单独认的长选项:推送里的 `--prune` 会删掉远端多出来的分支(拉取时它只清过时的远端跟踪引用,无害);
+    /// `--prune-tags` 删本地标签;`gc --prune=now` 不等宽限期就清对象;`apply --reverse` 同 `-R`
+    private static let gitDiscardingOptionsByCommand: [String: Set<String>] = [
+        "push": ["--prune"], "fetch": ["--prune-tags"], "pull": ["--prune-tags"], "gc": ["--prune"], "apply": ["--reverse"],
+    ]
+
+    /// 以 `+` 或 `:` 开头的引用是强推、删远端分支的写法,推送与拉取里都算
+    private static let gitRefspecCommands: Set<String> = ["push", "fetch"]
+
+    private static func discardsWork(_ program: String, _ subcommand: String, _ rest: [String]) -> Bool {
+        guard program == "git" else { return false }
+        if gitDiscarding.contains(subcommand) { return true }
+        // 子命令之后第一个不是选项的词(`git stash drop`;选项排在它前后都一样认)
+        let next = rest.first { !$0.hasPrefix("-") }?.lowercased() ?? ""
+        if gitDiscardingNext[subcommand]?.contains(next) == true { return true }
+        if subcommand == "checkout", discardsCheckout(rest) { return true }
+        let flags = gitDiscardingFlagsByCommand[subcommand] ?? []
+        let options = gitDiscardingOptionsByCommand[subcommand] ?? []
+        for word in rest {
+            if gitRefspecCommands.contains(subcommand), word.hasPrefix("+") || word.hasPrefix(":") { return true }
+            let name = optionName(word)
+            if gitDiscardingOptions.contains(name) || name.hasPrefix("--force") || options.contains(name) { return true }
+            guard let letters = shortFlags(word) else { continue }
+            if !letters.isDisjoint(with: gitDiscardingFlags) || !letters.isDisjoint(with: flags) { return true }
+        }
+        return false
+    }
+
+    /// `git checkout` 只有在建分支(带 `-b`,连写也算)时才有命令头,其余一律不给。分支名和文件名在词面上分不开
+    /// (`git checkout Makefile` 既是合法的分支名,也会丢掉 Makefile 未提交的改动,本机实测),而头的粒度只到 `git checkout`:
+    /// 对着切分支点过一次「始终允许」,取文件就也不问了。所以切分支、游离、回到上一个分支、取文件都照旧问——
+    /// 要免问切分支,现成的替代是 `git switch`(它不接受路径)。`-B` 是强行重置已有的分支,不算建分支。
+    /// 建分支时再跟 `--` 之后的路径、或 `--ours` / `--theirs`,仍然会覆盖工作区,也不给
+    private static func discardsCheckout(_ rest: [String]) -> Bool {
+        let createsBranch = rest.contains { word in (shortFlags(word) ?? []).contains("b") }
+        if !createsBranch { return true }
+        return rest.contains("--") || rest.contains(where: { $0 == "--ours" || $0 == "--theirs" })
     }
 
     /// 范围说明;命令太长只给开头
