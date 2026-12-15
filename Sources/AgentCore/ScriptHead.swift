@@ -237,6 +237,12 @@ enum ScriptHead {
         word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? word
     }
 
+    /// 短选项连写里的各个字母(`-Dv` 就是 `-D -v`);不是纯字母的短选项返回 nil(`-n5`、`--force`、`-M50%`)
+    private static func shortFlags(_ word: String) -> Set<Character>? {
+        guard word.range(of: #"^-[A-Za-z]+$"#, options: .regularExpression) != nil else { return nil }
+        return Set(word.dropFirst())
+    }
+
     private static func isDangerousOption(_ word: String) -> Bool {
         guard word.hasPrefix("-") else { return false }
         let name = optionName(word)
@@ -254,11 +260,16 @@ enum ScriptHead {
     /// `git stash` 之后丢弃存档的两个
     private static let gitDiscardingNext: [String: Set<String>] = ["stash": ["drop", "clear"]]
 
-    /// 选项:强推与强取(`-f`、`--force…`)、删除引用(`-d`、`--delete`、`-D`)、连工作区一起重置(`--hard`)、
-    /// 丢弃改动再切换(`--discard-changes`)、整库镜像推送(`--mirror`)
-    private static let gitDiscardingOptions: Set<String> = [
-        "-f", "-d", "-D", "--delete", "--hard", "--discard-changes", "--mirror",
-    ]
+    /// 选项:删除引用(`--delete`)、连工作区一起重置(`--hard`)、丢弃改动再切换(`--discard-changes`)、
+    /// 整库镜像推送(`--mirror`);强推与强取另有 `--force…`(连字符后的也算:`--force-with-lease`)
+    private static let gitDiscardingOptions: Set<String> = ["--delete", "--hard", "--discard-changes", "--mirror"]
+
+    /// 短选项(连写里出现一个就算):强推与强取 `-f`、删除引用 `-d` / `-D`。
+    /// 同一个字母在别的命令里意思不同的按命令分开:`-M` 只有 `branch` 是强行改名(`diff`、`log` 里是检测重命名),
+    /// `-P` 只有 `fetch` / `pull` 是删本地标签(`log` 里的小写 `-p` 是看补丁)
+    private static let gitDiscardingFlags: Set<Character> = ["f", "d", "D"]
+    private static let gitForceRenameCommands: Set<String> = ["branch"]
+    private static let gitPruneTagsCommands: Set<String> = ["fetch", "pull"]
 
     /// 只在推送里算的:`--prune` 会删掉远端多出来的分支(拉取时它只清过时的远端跟踪引用,无害)
     private static let gitForcePushOptions: Set<String> = ["--prune"]
@@ -266,21 +277,36 @@ enum ScriptHead {
     /// 以 `+` 或 `:` 开头的引用是强推、删远端分支的写法,推送与拉取里都算
     private static let gitRefspecCommands: Set<String> = ["push", "fetch"]
 
-    /// `git checkout` 里丢弃工作区改动的写法:`--` 之后跟路径、或者 `.`(切分支不带这些)
-    private static let gitCheckoutDiscarding: Set<String> = ["--", "."]
-
     private static func discardsWork(_ program: String, _ subcommand: String, _ rest: [String]) -> Bool {
         guard program == "git" else { return false }
         if gitDiscarding.contains(subcommand) { return true }
         if gitDiscardingNext[subcommand]?.contains(rest.first?.lowercased() ?? "") == true { return true }
-        if subcommand == "checkout", rest.contains(where: gitCheckoutDiscarding.contains) { return true }
+        if subcommand == "checkout", discardsCheckout(rest) { return true }
         for word in rest {
             if gitRefspecCommands.contains(subcommand), word.hasPrefix("+") || word.hasPrefix(":") { return true }
             let name = optionName(word)
             if gitDiscardingOptions.contains(name) || name.hasPrefix("--force") { return true }
             if subcommand == "push", gitForcePushOptions.contains(name) { return true }
+            if gitPruneTagsCommands.contains(subcommand), name == "--prune-tags" { return true }
+            guard let letters = shortFlags(word) else { continue }
+            if !letters.isDisjoint(with: gitDiscardingFlags) { return true }
+            if gitForceRenameCommands.contains(subcommand), letters.contains("M") { return true }
+            if gitPruneTagsCommands.contains(subcommand), letters.contains("P") { return true }
         }
         return false
+    }
+
+    /// `git checkout` 里丢弃工作区改动的写法:`--` 之后跟路径;合并时选一边(`--ours` / `--theirs`);
+    /// 以 `.`、`/` 开头的路径;不带 `--` 的「<提交> <路径>」——两个及以上不是选项的词,且不是在建分支(`-b` / `-B`)。
+    /// 切分支(`git checkout main`、`git checkout feature/x`)、游离到某个提交都不带这些
+    private static func discardsCheckout(_ rest: [String]) -> Bool {
+        if rest.contains("--") || rest.contains(where: { $0 == "--ours" || $0 == "--theirs" }) { return true }
+        if rest.contains(where: { $0.hasPrefix(".") || $0.hasPrefix("/") }) { return true }
+        let operands = rest.filter { !$0.hasPrefix("-") }
+        let createsBranch = rest.contains { word in
+            (shortFlags(word) ?? []).contains { $0 == "b" || $0 == "B" }
+        }
+        return operands.count >= 2 && !createsBranch
     }
 
     /// 范围说明;命令太长只给开头
