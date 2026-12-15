@@ -5,7 +5,7 @@ public enum SessionPhase: Sendable, Equatable {
     case dictating(partial: String)
     /// 大脑决策中(转写已结束);detail = 模型流式吐出的文字(空 = 显示「思考中…」)
     case thinking(detail: String)
-    /// 工具执行中;`awaitingApproval` = 门控要求放行(面板出放行/取消按钮)
+    /// 工具执行中;`awaitingApproval` = 门控要求放行(面板出放行/拒绝按钮)
     case executing(label: String, awaitingApproval: Bool)
     /// 播报中(TTS 正在念/文字常驻展示)
     case speaking(text: String)
@@ -28,7 +28,7 @@ public struct GateAlwaysOption: Sendable {
 public protocol StatusPresenting: AnyObject {
     /// 驱动浮窗形态;idle 触发 5s 淡出
     func show(_ phase: SessionPhase)
-    /// 门控放行回调(面板上「放行」true /「取消」false;nil = 清除按钮态)。
+    /// 门控放行回调(面板上「放行」true /「拒绝」false;nil = 清除按钮态)。
     /// executing(awaitingApproval: true) 期间由 StatusPanelController 调用。
     var onGateDecision: (@MainActor (Bool) -> Void)? { get set }
     /// 「始终允许」这一项(ADR-0025):放行卡上点了就调 `choose`,`scope` 写在按钮旁;nil = 这条规则不能始终允许,卡上不出这个按钮。

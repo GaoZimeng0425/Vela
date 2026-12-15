@@ -17,12 +17,12 @@ public final class StatusPanelController: StatusPresenting {
     private let menuUpdateSink: (@MainActor (MenuBarUpdate) -> Void)?
     /// 新会话开场时浮窗落在哪块屏(可用区域);默认取鼠标所在屏
     private let targetFrame: @MainActor () -> NSRect?
-    /// 门控放行回调(任务卡放行中心注入;面板「放行/取消」按钮触发)
+    /// 门控放行回调(任务卡放行中心注入;面板「放行/拒绝」按钮触发)
     public var onGateDecision: (@MainActor (Bool) -> Void)?
     /// 放行卡「始终允许」这一项(放行中心注入;nil = 这条规则不能始终允许,卡上不出这个按钮,ADR-0025)
     public var onGateAlways: GateAlwaysOption?
 
-    /// 浮窗内容模型(模块内可见:测试经它触发放行/取消按钮回调)
+    /// 浮窗内容模型(模块内可见:测试经它触发放行/拒绝按钮回调)
     let model = CaptionModel()
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
@@ -212,7 +212,7 @@ public final class StatusPanelController: StatusPresenting {
         panel?.setIgnoresMouseEvents(!inside)
     }
 
-    /// 放行/取消:先撤按钮恢复穿透,再回调放行中心。
+    /// 放行/拒绝:先撤按钮恢复穿透,再回调放行中心。
     private func gateDecided(_ approved: Bool) {
         gateSettled()
         onGateDecision?(approved)

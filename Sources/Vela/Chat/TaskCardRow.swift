@@ -109,7 +109,7 @@ private struct StageBadge: View {
 
     private var color: Color {
         switch stage {
-        case .awaitingApproval: .orange
+        case .awaitingApproval: voiceAmber   // 与放行卡上的「待放行」徽标同一个琥珀
         case .running, .dispatched: .blue
         case .completed: .green
         case .failed: .red
@@ -118,69 +118,27 @@ private struct StageBadge: View {
     }
 }
 
-/// 等放行:原因 + 拒绝 / 始终允许 / 放行(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
-/// 三个按钮的次序与状态浮窗上那张卡一致:拒绝在最左,放行在最右
+/// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
+/// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断
 private struct ApprovalBar: View {
     let taskID: String
     @ObservedObject var approvals: TaskCardApprover
 
     var body: some View {
         if let pending = approvals.pending.first(where: { $0.taskID == taskID }) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(pending.reason).font(.system(size: 12)).foregroundStyle(.orange).lineLimit(2)
-                HStack(spacing: 8) {
-                    // 点之前说清「始终允许」管多大范围
-                    if let scope = pending.alwaysScope {
-                        Text("「始终允许」会记住:\(scope)").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(2)
-                    }
-                    Spacer(minLength: 6)
-                    // 不挂回车快捷键:输入框回车、输入法上屏可能误放行;两件在等时回车给谁也说不清
-                    ApprovalButton(title: "拒绝", systemImage: "xmark", text: .white.opacity(0.85), fill: Color.white.opacity(0.10)) {
-                        approvals.decide(taskID: taskID, approved: false)
-                    }
-                    if pending.alwaysScope != nil {
-                        ApprovalButton(title: "始终允许", systemImage: "checkmark.circle", text: voiceAmber, fill: voiceAmber.opacity(0.22)) {
-                            approvals.alwaysAllow(taskID: taskID)
-                        }
-                        .help("以后同一条规则不再问;可以在设置的「始终允许」里撤销")
-                    }
-                    ApprovalButton(title: "放行", systemImage: "checkmark", text: approveGreen, fill: approveGreen.opacity(0.26)) {
-                        approvals.decide(taskID: taskID, approved: true)
-                    }
+            VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
+                GateReasonText(GateReason(pending.reason), size: .compact)
+                if let scope = pending.alwaysScope {
+                    GateScopeText(scope, size: .compact)
                 }
+                GateButtons(
+                    size: .compact, shortcuts: false,
+                    deny: { approvals.decide(taskID: taskID, approved: false) },
+                    alwaysAllow: pending.alwaysScope.map { _ in { approvals.alwaysAllow(taskID: taskID) } },
+                    approve: { approvals.decide(taskID: taskID, approved: true) })
             }
             .padding(.leading, 20)
         }
-    }
-}
-
-/// 放行条上的胶囊按钮:同色的字 + 淡淡一层同色底,与状态浮窗放行卡上的按钮同一套画法(StatusSurface 的 GateCapsuleButton),
-/// 小一号;按下时整颗变淡
-private struct ApprovalButton: View {
-    let title: String
-    let systemImage: String
-    let text: Color
-    let fill: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(height: 15)
-                .foregroundStyle(text)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(fill))
-        }
-        .buttonStyle(ApprovalPressStyle())
-    }
-}
-
-/// 按下时整颗变淡(系统默认的按钮样式会自带高亮底,盖掉胶囊自己的底色)
-private struct ApprovalPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
