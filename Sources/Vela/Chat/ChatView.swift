@@ -27,8 +27,7 @@ struct ChatView: View {
     /// 展开着的工具组(按组里第一条消息的号)
     @State private var openGroups: Set<Int> = []
     /// 看着跑完的各轮用了几秒,按轮首条消息的号记(回填的历史没有时刻,量不到)
-    @State private var workedFor: [Int: TimeInterval] = [:]
-    @State private var turnClock: (firstID: Int, startedAt: Date)?
+    @State private var clocks = TurnClocks()
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
     /// 点窗口里任何别处都要收起;胶囊在输入卡片里,只把自己的位置报上来
     @State private var permissionMenu = PermissionMenuState()
@@ -46,8 +45,8 @@ struct ChatView: View {
         .environment(\.colorScheme, .dark)
         .frame(minWidth: 360, minHeight: 360)
         .ignoresSafeArea()  // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
-        .onChange(of: feed.isRunning) { _, _ in trackTurnClock(startIfNeeded: true) }
-        .onChange(of: feed.messages) { _, _ in trackTurnClock(startIfNeeded: false) }  // 运行中轮到下一句输入时换表
+        .onChange(of: feed.isRunning) { _, _ in trackTurnClock(allowStart: true) }
+        .onChange(of: feed.messages) { _, _ in trackTurnClock(allowStart: false) }  // 运行中轮到下一句输入时换表
         .onChange(of: permissionMenu.isOpen) { _, open in
             if open {
                 permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
@@ -173,7 +172,7 @@ struct ChatView: View {
     }
 
     /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
-    /// 正在跑的轮摊开过程、不出组头;没有最终回复的轮(出错、被打断)也摊开
+    /// 还在这次运行里的轮(正在跑的,和它后面还没轮到的)过程摊开、不出组头;没有最终回复的轮(出错、被打断)也摊开
     @ViewBuilder
     private func turnBody(_ turn: ChatTurns.Turn) -> some View {
         let firstHistory = turn.items.firstIndex { item in if case .history = item { true } else { false } }
@@ -183,7 +182,7 @@ struct ChatView: View {
                 case .history(let messages):
                     // 组头只出一次,放在第一段过程前面
                     if index == firstHistory, !turn.isRunning {
-                        HistoryHeader(label: ChatTurns.historyLabel(workedSeconds: workedSeconds(of: turn)),
+                        HistoryHeader(label: ChatTurns.historyLabel(workedSeconds: clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now)),
                                       open: historyOpen(turn)) { historyOverrides[turn.firstID] = !historyOpen(turn) }
                     }
                     if historyOpen(turn) { historyChunk(messages, done: !turn.isRunning) }
@@ -219,34 +218,10 @@ struct ChatView: View {
         if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
     }
 
-    /// 看着跑:正在跑的那一轮换了(开跑,或运行中轮到下一句输入)就给前一轮结账、给新一轮起表;跑完结账。
-    /// 只算窗口开着、看着它从开跑起的那些轮:半路才打开窗口的不起表(时长量不到,组头写「已处理」)
-    private func trackTurnClock(startIfNeeded: Bool) {
-        guard let running = ChatTurns.runningTurnID(messages: feed.messages, isRunning: feed.isRunning) else {
-            settleTurnClock()
-            return
-        }
-        if let clock = turnClock, clock.firstID != running {
-            workedFor[clock.firstID] = Date.now.timeIntervalSince(clock.startedAt)
-            turnClock = nil
-        }
-        if turnClock == nil, startIfNeeded { turnClock = (running, .now) }
-    }
-
-    private func settleTurnClock() {
-        if let clock = turnClock {
-            workedFor[clock.firstID] = Date.now.timeIntervalSince(clock.startedAt)
-            turnClock = nil
-        }
-    }
-
-    /// 这一轮用了几秒。刚跑完、账还没结的那一帧按此刻现算,组头不至于先闪一下「已处理」
-    private func workedSeconds(of turn: ChatTurns.Turn) -> TimeInterval? {
-        if let stored = workedFor[turn.firstID] { return stored }
-        if let clock = turnClock, clock.firstID == turn.firstID, !turn.isRunning {
-            return Date.now.timeIntervalSince(clock.startedAt)
-        }
-        return nil
+    /// 计时跟着正在跑的那一轮走(逻辑在 TurnClocks)
+    private func trackTurnClock(allowStart: Bool) {
+        clocks.track(runningTurnID: ChatTurns.runningTurnID(messages: feed.messages, isRunning: feed.isRunning),
+                     now: .now, allowStart: allowStart)
     }
 
     /// 权限档的下拉单(照 ZCode 的模式菜单):盖在整个窗口内容之上,锚在胶囊上方;底下垫一层透明的,接住「点别处」

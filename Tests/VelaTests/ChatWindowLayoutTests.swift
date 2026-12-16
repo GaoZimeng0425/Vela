@@ -113,7 +113,7 @@ struct ChatWindowLayoutTests {
         let feed = feedWithPreamble([])
         feed.startTurn("第三句", source: .text)
         if work {
-            feed.messages += [message(1005, .assistant("我先翻一下这个月的记录,看看上次记在了哪一条笔记里。")), tool(1006)]
+            feed.messages += [message(1005, .assistant("我先翻一下这个月的记录,看看上次记在了哪一条笔记里;再对一下前几天的几条,确认是同一条;都对上了再说结果。")), tool(1006)]
         }
         feed.messages += [message(1007, .assistant("找到了。"))]
         feed.addPendingInput(id: "queued-1", text: "第四句", source: .text)
@@ -122,8 +122,8 @@ struct ChatWindowLayoutTests {
 
     @Test("运行中插进来的话一上屏,正在跑的那一轮不收起:中间过程还看得见")
     func pendingInputKeepsRunningTurnOpen() {
-        // 这时若把前一轮当成跑完了,过程会收起、只多一条组头(约 37 点);摊开时多的是两行说明加一条工具调用(近百点)
-        #expect(idealHeight(runningFeedWithQueued(work: true)) - idealHeight(runningFeedWithQueued(work: false)) > 70)
+        // 这时若把前一轮当成跑完了,过程会收起、只多一条组头(约 37 点);摊开时多的是三行左右的说明加一条工具调用(一百点上下)
+        #expect(idealHeight(runningFeedWithQueued(work: true)) - idealHeight(runningFeedWithQueued(work: false)) > 80)
     }
 
     @Test("连着的两条工具调用合成一组,默认收起:只占组头一行,比单独一条还矮")

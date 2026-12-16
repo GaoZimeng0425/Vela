@@ -130,6 +130,33 @@ enum ChatTurns {
     }
 }
 
+/// 看着跑的计时:只算窗口开着、从开跑起看着的那些轮(回填的历史没有时刻,半路才打开窗口的没看到开头,都量不到)。
+/// 记着正在跑的那一轮的起跑时刻;正在跑的轮换了就给前一轮结账、给新一轮起表,跑完结账
+struct TurnClocks {
+    /// 各轮用了几秒,按轮首条消息的号
+    private(set) var workedFor: [Int: TimeInterval] = [:]
+    /// 正在跑的那一轮的表:轮首条消息的号、起跑时刻
+    private(set) var running: (firstID: Int, startedAt: Date)?
+
+    /// 跟着正在跑的那一轮走(`runningTurnID` 为 nil 是没在跑)。`allowStart`:这次是因为开跑才来的,允许从没表起一张;
+    /// 运行中来的调用只换表——原来有表的换到新一轮上接着计,原来没表的(半路打开窗口)照旧不起
+    mutating func track(runningTurnID: Int?, now: Date, allowStart: Bool) {
+        let hadClock = running != nil
+        if let clock = running, clock.firstID != runningTurnID {
+            workedFor[clock.firstID] = now.timeIntervalSince(clock.startedAt)
+            running = nil
+        }
+        if running == nil, let runningTurnID, allowStart || hadClock { running = (runningTurnID, now) }
+    }
+
+    /// 这一轮用了几秒。落了账的用账上的;刚跑完、账还没结的那一帧按此刻现算,组头不至于先闪一下「已处理」
+    func workedSeconds(of turnID: Int, isLive: Bool, now: Date) -> TimeInterval? {
+        if let stored = workedFor[turnID] { return stored }
+        if let clock = running, clock.firstID == turnID, !isLive { return now.timeIntervalSince(clock.startedAt) }
+        return nil
+    }
+}
+
 /// 折叠组里的工具调用再按 ZCode 的做法合组:连着的、认得类别的工具行并成一组,组头报个数;一段过程里不足两行、
 /// 或者中间隔着文字,就各占一行。
 enum ChatToolGroups {

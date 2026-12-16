@@ -132,10 +132,10 @@ struct ChatTurnsTests {
             turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], running: true, finalReply: false),
             turn(3, [.shown(queued)], running: true, finalReply: false),
         ])
-        // 前一轮后面的活落到它名下:还在跑,照样摊开,不出组头
+        // 前一轮后面的活落到它名下(真实序列:只往后追加):两块都还在跑,照样摊开,不出组头
         let later = message(4, .assistant("找到了。"))
-        #expect(ChatTurns.blocks(messages: [opening, queued, later], isRunning: true) == [
-            turn(1, [shown(1, .user("问", .text))], running: true, finalReply: false),
+        #expect(ChatTurns.blocks(messages: [opening, lookUp, queued, later], isRunning: true) == [
+            turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], running: true, finalReply: false),
             turn(3, [.shown(queued), .history(messages: [later])], running: true, finalReply: false),
         ])
         // 轮到它了:标记去掉,它成了正在跑的那一轮,前一轮收起
@@ -145,6 +145,52 @@ struct ChatTurnsTests {
             turn(3, [.shown(started)], running: true, finalReply: false),
         ])
         #expect(ChatTurns.runningTurnID(messages: [opening, started], isRunning: false) == nil)
+    }
+
+    // MARK: - 计时
+
+    private let t0 = Date(timeIntervalSince1970: 1_000)
+
+    @Test("开跑起表,跑完结账;同一轮里消息再来不动表")
+    func clocksStartAndSettle() {
+        var clocks = TurnClocks()
+        clocks.track(runningTurnID: 1, now: t0, allowStart: true)
+        clocks.track(runningTurnID: 1, now: t0.addingTimeInterval(5), allowStart: false)
+        #expect(clocks.workedFor.isEmpty)
+        #expect(clocks.running?.startedAt == t0)
+        clocks.track(runningTurnID: nil, now: t0.addingTimeInterval(32), allowStart: true)
+        #expect(clocks.workedFor == [1: 32])
+        #expect(clocks.running == nil)
+        #expect(clocks.workedSeconds(of: 1, isLive: false, now: t0.addingTimeInterval(99)) == 32)
+    }
+
+    @Test("运行中轮到下一句(插话被读走):给前一轮结账,同时给新一轮起表,哪怕「正在跑」没有翻转过")
+    func clocksSwitchTurnsMidRun() {
+        var clocks = TurnClocks()
+        clocks.track(runningTurnID: 1, now: t0, allowStart: true)
+        clocks.track(runningTurnID: 3, now: t0.addingTimeInterval(10), allowStart: false)
+        #expect(clocks.workedFor == [1: 10])
+        clocks.track(runningTurnID: nil, now: t0.addingTimeInterval(25), allowStart: true)
+        #expect(clocks.workedFor == [1: 10, 3: 15])
+    }
+
+    @Test("半路才打开窗口:原来没有表就不起,时长量不到")
+    func clocksDoNotStartMidRun() {
+        var clocks = TurnClocks()
+        clocks.track(runningTurnID: 1, now: t0, allowStart: false)
+        clocks.track(runningTurnID: 3, now: t0.addingTimeInterval(4), allowStart: false)
+        clocks.track(runningTurnID: nil, now: t0.addingTimeInterval(8), allowStart: true)
+        #expect(clocks.workedFor.isEmpty)
+        #expect(clocks.workedSeconds(of: 1, isLive: false, now: t0.addingTimeInterval(9)) == nil)
+    }
+
+    @Test("刚跑完、账还没结的那一帧按此刻现算;还在跑的轮与没有表的轮不出秒数")
+    func clocksShowElapsedBeforeSettling() {
+        var clocks = TurnClocks()
+        clocks.track(runningTurnID: 1, now: t0, allowStart: true)
+        #expect(clocks.workedSeconds(of: 1, isLive: true, now: t0.addingTimeInterval(3)) == nil)
+        #expect(clocks.workedSeconds(of: 1, isLive: false, now: t0.addingTimeInterval(12)) == 12)
+        #expect(clocks.workedSeconds(of: 7, isLive: false, now: t0.addingTimeInterval(12)) == nil)
     }
 
     // MARK: - 工具组
