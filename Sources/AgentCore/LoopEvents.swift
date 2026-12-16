@@ -62,14 +62,20 @@ public struct LoopHookFailure: Error {
 /// 接的人按注册的先后、一个等完再发下一个;谁先注册谁先收到,所以要「落盘要先于界面」就把会话记录排在最前面。
 /// 自带锁,并发安全。
 public final class LoopEvents: @unchecked Sendable {
-    /// 一次注册的凭据:要摘的时候 `remove()`
+    /// 一次注册的凭据:要摘的时候 `remove()`。实例已经不在了(干活 Agent 的实例随任务结束)就什么都不做
     public struct Handle: Sendable {
-        unowned let events: LoopEvents
-        let id: UUID
-        let type: ObjectIdentifier
+        private weak var events: LoopEvents?
+        private let id: UUID
+        private let type: ObjectIdentifier
 
-        /// 摘掉:从下一次调用起不再调这个挂钩
-        public func remove() { events.remove(id, of: type) }
+        init(events: LoopEvents, id: UUID, type: ObjectIdentifier) {
+            self.events = events
+            self.id = id
+            self.type = type
+        }
+
+        /// 摘掉:从下一次调用起不再调这个挂钩;摘两次不出事
+        public func remove() { events?.remove(id, of: type) }
     }
 
     /// 一个挂上来的闭包
@@ -165,10 +171,13 @@ public final class LoopEvents: @unchecked Sendable {
         return reply
     }
 
-    /// 真调之前再认一次还在不在:发出中途被摘掉的,这一回剩下的也不再调。挂钩抛的错包一层,带上它的名字
+    /// 真调之前再认一次还在不在:发出中途被摘掉的,这一回剩下的也不再调。挂钩抛的错包一层,带上它的名字。
+    /// 停止时挂钩等的东西被打断(`CancellationError`):照旧按打断收尾,不算挂钩出错
     private func fire<E: LoopEvent>(_ asked: Registration, _ event: E) async throws -> any LoopReply? {
         do {
             return try await asked.call(event)
+        } catch let cancelled as CancellationError {
+            throw cancelled
         } catch {
             throw LoopHookFailure(hook: asked.hook, event: E.name, underlying: error)
         }

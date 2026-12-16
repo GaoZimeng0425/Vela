@@ -422,6 +422,21 @@ struct LoopHooksTests {
         }
     }
 
+    @Test("停止时挂钩等的东西被打断:照旧按打断收尾,不算挂钩出错;没执行的调用照样配对")
+    func cancelledHookIsInterruption() async throws {
+        let events = LoopEvents()
+        events.on("等东西的") { (_: CallWillExecute) -> CallBlock in throw CancellationError() }
+        do {
+            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events,
+                               maxCallsPerTurn: 2).run(start)
+            Issue.record("应当被打断")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == "打断")
+            #expect(aborted.underlying is CancellationError)
+            #expect(results(aborted.conversation).map(\.result.detail) == ["已取消:会话被打断", "已取消:会话被打断"])
+        }
+    }
+
     @Test("一轮收尾说再发一次:多发一步,不带工具、不读插队格,尾部加那段指令;结局不变,一轮只答应一次")
     func wrapUpOnce() async throws {
         let inbox = AgentInbox()

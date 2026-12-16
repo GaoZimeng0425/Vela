@@ -122,6 +122,16 @@ struct LoopEventsTests {
         #expect(events.hookNames(for: Thinking.self) == ["旧"])
     }
 
+    @Test("实例没了(干活 Agent 的实例随任务结束)之后再摘:什么都不做,不出事")
+    func removeAfterInstanceGone() {
+        var events: LoopEvents? = LoopEvents()
+        let handle = events?.on("甲") { (_: Thinking) in }
+        weak var gone = events
+        events = nil
+        #expect(gone == nil)
+        handle?.remove()
+    }
+
     @Test("发出途中摘掉排在后面的:这一回剩下的也不再调")
     func removedMidEmission() async throws {
         let events = LoopEvents()
