@@ -324,6 +324,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **放行卡**:状态浮窗的待放行形态。徽标、问的话、命令块({components.code-block})、范围说明、一排三个按钮;顺序固定——拒绝在最左,放行在最右,「始终允许」夹在中间。
 - **状态点**:对话窗口顶栏那一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
 - **浮窗里的一句话({components.floating-line})**:状态浮窗的主文案。
+- **对话窗口顶栏**:左边是头像与名字——头像是帆形 logo 染成白色(应用自己的标记,不用渐变,也不叠星芒),名字 17 号({components.window-title}),下面一粒状态点({components.status-dot-idle} / {components.status-dot-running})配一句「在线」或「正在处理…」;右边是置顶与关闭({components.icon-button})。
 - **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 10、12、15、18 里选。
 
 ## Do's and Don'ts
