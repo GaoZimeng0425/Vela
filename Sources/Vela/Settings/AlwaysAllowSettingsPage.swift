@@ -1,4 +1,5 @@
 import AgentCore
+import StatusSurface
 import SwiftUI
 
 /// 「始终允许」页(ADR-0025):清单逐条撤销、全部撤销,顺带说明权限档在哪切、管到哪。
@@ -39,9 +40,9 @@ private struct RulesSection: View {
                     Image(systemName: "checkmark.shield")
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(rule.label.kind).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(rule.label.kind).font(DesignTokens.Typography.label).foregroundStyle(.secondary)
                         Text(rule.label.target)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(DesignTokens.Typography.mono)
                             .lineLimit(3)
                             .textSelection(.enabled)
                     }

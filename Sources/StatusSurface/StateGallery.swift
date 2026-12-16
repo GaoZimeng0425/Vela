@@ -110,7 +110,7 @@ public struct CaptionStateGallery: View {
                 ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
                     iconTile(sample.label) {
                         Image(systemName: sample.phase.menuUpdate.icon)
-                            .font(.system(size: 17, weight: .medium))
+                            .font(DesignTokens.Typography.iconMd)
                     }
                 }
             }
@@ -122,13 +122,13 @@ public struct CaptionStateGallery: View {
         VStack(spacing: 5) {
             icon().frame(height: 20)
             Text(label)
-                .font(.system(size: 11))
+                .font(DesignTokens.Typography.label)
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
                 .fill(.quaternary.opacity(0.5))
         )
     }
@@ -145,7 +145,7 @@ private struct DeskBackdrop<Content: View>: View {
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
             Circle()
-                .fill(voiceAmber.opacity(0.20))
+                .fill(DesignTokens.Colors.amberTint)
                 .frame(width: 170, height: 170)
                 .blur(radius: 44)
                 .offset(x: -100, y: -28)
@@ -158,9 +158,9 @@ private struct DeskBackdrop<Content: View>: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
                 .strokeBorder(.quaternary, lineWidth: 1)
         )
     }
