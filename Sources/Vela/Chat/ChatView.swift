@@ -4,7 +4,8 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 对话窗口内容(ADR-0021):暖色半透明圆角卡片——顶部身份栏、中间气泡消息、底部圆角输入卡片。
+/// 对话窗口内容(ADR-0021):暖色半透明圆角卡片。消息列表铺满整张卡片,顶栏与输入卡片浮在它上面(第 8 条):
+/// 消息滚过时从两者底下穿过——顶栏底下是背景模糊,输入卡片是浮起来的卡片。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,卡片的底色与圆角都由这里画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
@@ -20,15 +21,9 @@ struct ChatView: View {
     var permissions: PermissionOptions? = nil
 
     @State private var inputHeight: CGFloat = 26
-    /// 消息列表的哪一侧边缘在渐隐(那一侧还有没露出来的内容)
-    @State private var fadedEdges: Edge.Set = []
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            messageList
-            inputCard
-        }
+        messageList
         .background(ChatCardBackground())
         .clipShape(RoundedRectangle(cornerRadius: ChatStyle.cardRadius, style: .continuous))
         .overlay(
@@ -120,18 +115,14 @@ struct ChatView: View {
                     }
                 }
                 .padding(.horizontal, 18)
-                .padding(.top, 10)
+                .padding(.bottom, 10)  // 滚到底时,最后一条消息与输入卡片之间留一道空
             }
             .scrollIndicators(.automatic)
-            // 边缘渐隐:哪一侧还有没露出来的内容,那一侧的边缘就渐变到透明;内容不满一屏、或已滚到头的那侧不出
-            .onScrollGeometryChange(for: Edge.Set.self) { geometry in
-                Self.edgesHidingContent(in: geometry)
-            } action: { _, edges in
-                fadedEdges = edges
-            }
-            .mask { EdgeFade(edges: fadedEdges) }
-            // 列表底下的留白放在滚动区外面:内容的末尾就是最后一条消息的下沿,「下面还有没有内容」才量得准
-            .padding(.bottom, 10)
+            // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(边缘模糊过渡只跟「条」走,下面浮着的输入卡片没有)
+            .safeAreaBar(edge: .top, spacing: 0) { header }
+            .scrollEdgeEffectStyle(.soft, for: .top)  // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
+            // 输入卡片浮在列表上:消息照常滚到它下面,不加模糊过渡;卡片自己带底(见 inputCard)
+            .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
             .onChange(of: feed.messages) { scrollToBottom(proxy) }
             .onChange(of: feed.isRunning) { scrollToBottom(proxy) }
             .onAppear { scrollToBottom(proxy) }
@@ -139,18 +130,6 @@ struct ChatView: View {
     }
 
     private static let runningID = -1
-
-    /// 差这么点以内算滚到头:自动滚到底时滚动定位会差半个点到一个点,不算「下面还有内容」
-    private static let edgeSlack: CGFloat = 2
-
-    /// 滚动区的上、下哪一侧还有内容没露出来
-    private static func edgesHidingContent(in geometry: ScrollGeometry) -> Edge.Set {
-        let visible = geometry.visibleRect
-        var edges: Edge.Set = []
-        if visible.minY > edgeSlack { edges.insert(.top) }
-        if geometry.contentSize.height - visible.maxY > edgeSlack { edges.insert(.bottom) }
-        return edges
-    }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
         let target = feed.isRunning ? Self.runningID : feed.messages.last?.id
@@ -186,14 +165,16 @@ struct ChatView: View {
         .padding(.horizontal, 18)
         .padding(.top, 14)
         .padding(.bottom, 12)
-        .background(
-            RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
-                .fill(Color.white.opacity(0.09))
-                .overlay(
-                    RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        .background {
+            // 浮在列表上,底下压着滚过的消息:磨砂一层把消息糊开,再压一层卡片底色把影子压掉,最后照旧叠白——输入的字才看得清
+            let shape = RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
+            shape
+                .fill(.regularMaterial)
+                .overlay(shape.fill(ChatStyle.tint.opacity(0.6)))
+                .overlay(shape.fill(Color.white.opacity(0.09)))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-        )
+        }
         .padding(.horizontal, 12)
         .padding(.bottom, 12)
     }
@@ -431,25 +412,6 @@ private struct TypingIndicator: View {
             .accessibilityLabel("进行中")
             Spacer(minLength: ChatStyle.sideGap)
         }
-    }
-}
-
-/// 滚动区的遮罩:渐隐的那侧从透明渐到不透明,其余全不透明。
-private struct EdgeFade: View {
-    let edges: Edge.Set
-    /// 渐隐带的高度
-    static let length: CGFloat = 22
-
-    var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: edges.contains(.top) ? Self.length : 0)
-            Rectangle()
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: edges.contains(.bottom) ? Self.length : 0)
-        }
-        // 渐隐带慢慢长出来、缩回去,不在滚动中突然出现
-        .animation(.easeInOut(duration: 0.2), value: edges)
     }
 }
 
