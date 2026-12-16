@@ -276,7 +276,7 @@ struct ChatView: View {
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
-                            .font(.system(size: ChatInputField.font.pointSize))
+                            .font(DesignTokens.Typography.body)  // 与输入框同一个字号(ChatInputField.font)
                             .foregroundStyle(.tertiary)
                             .padding(.leading, 5)
                             .padding(.top, 4)
@@ -449,6 +449,7 @@ private struct ReplyTable: View {
         label
             .fixedSize(horizontal: false, vertical: true)
             .markdownTableBorderStyle(.init(color: DesignTokens.Colors.Glass.edge))
+            // 隔行同色:隔行的两档收成一档(6%),行与行靠边框分;这个接口只有「隔行」一种写法
             .markdownTableBackgroundStyle(.alternatingRows(DesignTokens.Colors.fill, DesignTokens.Colors.fill))
             .markdownMargin(top: 0, bottom: 16)
     }

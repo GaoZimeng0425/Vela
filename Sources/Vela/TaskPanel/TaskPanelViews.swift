@@ -58,6 +58,8 @@ struct TaskPanelChrome<Content: View>: View {
         }
         // 面板是透明窗口、hasShadow = true:阴影由系统跟着卡片轮廓画,这里不自己再画一遍
         .modifier(GlassCard(radius: radius, castsShadow: false))
+        // GlassCard 只画底:滚过的任务卡自己裁进圆角
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }

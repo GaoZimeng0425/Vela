@@ -30,7 +30,7 @@ struct ChatStyleTests {
         }
     }
 
-    @Test("卡底叠的纵深是中性的黑、上浅下深,不带一点暖色(2026-12-16 前是 82% 的暖棕叠色)")
+    @Test("卡底叠的纵深是中性的黑、上浅下深,不带一点暖色")
     func glassShadeIsNeutralAndDeepens() {
         let top = NSColor(DesignTokens.Colors.Glass.shadeTop).usingColorSpace(.sRGB)!
         let bottom = NSColor(DesignTokens.Colors.Glass.shadeBottom).usingColorSpace(.sRGB)!
@@ -41,6 +41,10 @@ struct ChatStyleTests {
         }
         #expect(bottom.alphaComponent > top.alphaComponent)  // 纵深:上浅下深
         #expect(bottom.alphaComponent < 1)  // 压不满:桌面透得进来才是玻璃
+        // 叠色不许调得太轻:卡是暗的,最浅处(卡顶)的字在亮的桌面上才读得清。这两个下限是离屏验得到的那一半,
+        // 真正的检查还是上屏看(AGENTS.md:亮、暗两种桌面)
+        #expect(top.alphaComponent >= 0.25)
+        #expect(bottom.alphaComponent >= 0.5)
     }
 
     @Test("卡片底色不压满:压在白底上,顶上与底下都还透得过近一半——桌面透得进来才是玻璃")

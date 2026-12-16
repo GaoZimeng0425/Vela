@@ -113,7 +113,7 @@ enum DesignTokensGenerator {
         var openGroup: String?
         var seen = Set<String>()
         func closeGroup() {
-            if openGroup != nil { lines.append("        }") }
+            if openGroup != nil { lines += ["        }", ""] }
             openGroup = nil
         }
         for entry in doc.entries where entry.key.hasPrefix("colors.") {
