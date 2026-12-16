@@ -1,0 +1,77 @@
+import AgentCore
+import Foundation
+import MCPBridge
+import Session
+
+/// 组装根里 MCP 这一路的接线(ADR-0018):桥、mcp.json 的读取、给每件 agent 配工具目录、问题怎么告诉用户、退出前收尾。
+/// 只有这里认识 MCPBridge——Session 与 AgentCore 不认识它(ADR-0022 第 6 条)
+final class MCPMounting: @unchecked Sendable {
+    let bridge: MCPBridge
+    private let loader: MCPConfigLoader
+    private let notice: @Sendable (String) -> Void
+    private let lock = NSLock()
+    /// 上次报过的 mcp.json 问题(同一批不重复报)
+    private var reportedConfigProblems: [String] = []
+
+    /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
+    /// stderr 的最后几行只记日志
+    init(configURL: URL, notice: @escaping @Sendable (String) -> Void) {
+        loader = MCPConfigLoader(url: configURL)
+        self.notice = notice
+        bridge = MCPBridge(onProblem: { problem in
+            DebugLog.write("MCP server「\(problem.server)」出问题(\(problem.kind.rawValue)):\(problem.message)")
+            for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
+            notice("MCP server「\(problem.server)」\(problem.message)")
+        })
+        // 启动时读一次:配置文件的错不等第一件任务就报出来。配置里有按名字写的本地命令(npx、uvx 这类),
+        // 顺手提前问一次登录 shell 要 PATH:第一次拉它时不用现等
+        let configured = loadConfig()
+        if configured.servers.contains(where: Self.needsShellPath) { bridge.prewarm() }
+    }
+
+    /// 这台 server 的命令要不要去登录 shell 的 PATH 里找(按名字写的才要;带路径的直接用)
+    private static func needsShellPath(_ server: MCPServerConfig) -> Bool {
+        if case .stdio(let command, _, _) = server.transport { return !command.contains("/") }
+        return false
+    }
+
+    /// 这件 agent 的工具目录:没挂 server 就是内建的那份;挂了就在后面接上它的 MCP 工具(名字 `mcp__<server>__<tool>`;
+    /// 开工时现读 mcp.json、按需拉起 server,ADR-0018 第 2 条)
+    func tools(for profile: AgentProfile, local: any ToolExecuting) -> any ToolExecuting {
+        guard !profile.mcpServers.isEmpty else { return local }
+        let mounted = bridge.tools(servers: profile.mcpServers, config: { [self] in loadConfig() })
+        return CombinedTools([local, mounted])
+    }
+
+    /// 应用退出时(主线程上):断开全部 server(本地进程收掉),最多等 `timeout`。
+    /// 没等到也不要紧:app 一退,本地 server 的 stdin 就关了,多半自己退
+    @MainActor
+    @discardableResult
+    func stopForExit(timeout: TimeInterval = 2) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        let bridge = bridge
+        Task.detached {
+            await bridge.shutdown()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// 现读 mcp.json;有错合成一条提示,全文记日志(同一批问题只报一次,修好了下次再坏重新报)
+    private func loadConfig() -> MCPConfig {
+        let load = loader.reload()
+        guard load.origin == .previous else {
+            lock.withLock { reportedConfigProblems = [] }
+            return load.config
+        }
+        let fresh: Bool = lock.withLock {
+            defer { reportedConfigProblems = load.problems }
+            return reportedConfigProblems != load.problems
+        }
+        guard fresh else { return load.config }
+        load.problems.forEach { DebugLog.write("MCP 配置:\($0)") }
+        let rest = load.problems.count > 1 ? "(另有 \(load.problems.count - 1) 处,见日志)" : ""
+        notice("\(loader.fileName) 没有采用,沿用上一份有效的定义(启动时即「没有 server」):\(load.problems[0])\(rest)")
+        return load.config
+    }
+}

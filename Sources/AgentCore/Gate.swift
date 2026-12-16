@@ -33,7 +33,7 @@ extension GateKeeping {
     }
 }
 
-/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script / quit_app / read_image。
+/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script / quit_app / read_image / MCP 工具。
 public struct RuleTableGateKeeper: GateKeeping {
     /// 终端类 bundle id(集成终端的编辑器也算)。
     public static let terminalBundleIDs: Set<String> = [
@@ -108,7 +108,37 @@ public struct RuleTableGateKeeper: GateKeeping {
             if let problem = ScriptCommand.undisplayableReason(command) { return .reject(reason: problem) }
             return .confirm(ruleID: "\(Self.scriptRulePrefix)\(command)", reason: "执行命令?\n\(command)")
         }
+        // 规则 8:MCP 工具(ADR-0018 第 5 条)。server 是外部程序,它自报的「只读」不可信,所以每个工具都要放行;
+        // 放行记忆按 server 加工具记:同一件任务里同一个工具只问一次,换参数不重问。不给「始终允许」
+        // (2026-12-17 拍板:同一个工具换个参数就能删文件,范围说不清,见 `alwaysRule`)。
+        // 参数原文上卡,用户看到了什么就放行什么:显示不下或带不可见字符的直接拒,不让用户对着看不全的参数点放行
+        if MCPToolName.isMCP(call.name) { return Self.mcpToolVerdict(call) }
         return .pass
+    }
+
+    /// MCP 工具的参数上放行卡的上限。命令那一条是 400 字,这里放宽:工具的参数常是一段正文;
+    /// 卡上照旧完整显示、不截断
+    static let mcpArgumentsMaxCharacters = 2_000
+
+    /// MCP 工具那条规则的 id 前缀;后面是 `<server>/<tool>`
+    static let mcpToolRulePrefix = "mcp-tool:"
+
+    static func mcpToolVerdict(_ call: ToolCall) -> Verdict {
+        guard let parts = MCPToolName.split(call.name) else {
+            return .reject(reason: "MCP 工具名不合规范:\(call.name)")
+        }
+        let arguments = call.arguments.prettyEncoded()
+        if arguments.count > mcpArgumentsMaxCharacters {
+            return .reject(reason: "MCP 工具的参数太长(\(arguments.count) 字,上限 \(mcpArgumentsMaxCharacters)),"
+                + "放行卡无法完整展示;请拆成几次调用")
+        }
+        // 换行都是缩进排出来的(字符串里的换行按 JSON 写成 \n 两个字符),查不可见字符时先去掉;
+        // emoji 序列、文字正字法里连接两边的零宽字符不算(见 hasHiddenCharactersInText)
+        if hasHiddenCharactersInText(arguments.replacingOccurrences(of: "\n", with: "")) {
+            return .reject(reason: "MCP 工具的参数里有不可见或双向控制字符,放行卡显示会与实际执行不一致,已拒绝")
+        }
+        return .confirm(ruleID: mcpToolRulePrefix + "\(parts.server)/\(parts.tool)",
+                        reason: "调用 MCP 工具「\(parts.server) / \(parts.tool)」?同一件任务里这个工具只问一次\n参数:\(arguments)")
     }
 
     static func isEnterLike(_ chord: KeyChord.Parsed) -> Bool {
@@ -151,6 +181,49 @@ public struct RuleTableGateKeeper: GateKeeping {
             [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
         }
     }
+
+    /// 同上,但放行「只用来连接两边可见字符」的那几种格式字符:emoji 序列里的零宽连接符(👨‍👩‍👧)、旗帜里的 tag 字符、
+    /// 文字之间的零宽禁连(波斯语、天城文等的正字法)。它们在面板上随两边的字符一起如实显示,不藏东西。
+    /// 单独出现的(夹在空白、标点之间,或连着另一个格式字符)照旧算。给自由文本(工具参数)用;名字那类短的照旧从严
+    static func hasHiddenCharactersInText(_ text: String) -> Bool {
+        let scalars = Array(text.unicodeScalars)
+        var visible = String.UnicodeScalarView()
+        for index in scalars.indices where !joinsNeighbors(scalars, index) { visible.append(scalars[index]) }
+        return hasHiddenCharacters(String(visible))
+    }
+
+    /// 第 `index` 个字符是不是只用来连接两边的可见字符(见上)
+    private static func joinsNeighbors(_ scalars: [Unicode.Scalar], _ index: Int) -> Bool {
+        let scalar = scalars[index]
+        guard scalar.properties.generalCategory == .format else { return false }
+        func isEmoji(_ offset: Int) -> Bool {
+            let position = index + offset
+            guard scalars.indices.contains(position) else { return false }
+            let scalar = scalars[position]
+            // 数字、#、* 也带 Emoji 属性(给按键 emoji 用的),正文里常见,不算 emoji 那一侧;
+            // 变体选择符跟在 emoji 后面(❤️、🏳️),本身不带 Emoji 属性,却算 emoji 那一侧
+            let plainText = scalar.properties.generalCategory == .decimalNumber || scalar.value == 0x23 || scalar.value == 0x2A
+            let selector = scalar.value == 0xFE0F || scalar.value == 0xFE0E
+            return !plainText && (scalar.properties.isEmoji || selector)
+        }
+        func isLetter(_ offset: Int) -> Bool {
+            let position = index + offset
+            guard scalars.indices.contains(position) else { return false }
+            return [.uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter]
+                .contains(scalars[position].properties.generalCategory)
+        }
+        switch scalar.value {
+        case 0x200D: return isEmoji(-1) && isEmoji(1)  // 零宽连接符:emoji 序列(家庭、亲吻、彩虹旗)
+        case 0x200C: return isLetter(-1) && isLetter(1)  // 零宽禁连:文字的正字法
+        case 0xE0020...0xE007F:  // tag 字符:旗帜的 emoji tag 序列(黑旗 + 一串 tag + 取消 tag)
+            var start = index
+            while start > 0, (0xE0020...0xE007F).contains(scalars[start - 1].value) { start -= 1 }
+            var end = index + 1
+            while end < scalars.count, (0xE0020...0xE007F).contains(scalars[end].value) { end += 1 }
+            return start > 0 && scalars[start - 1].value == 0x1F3F4 && scalars[end - 1].value == 0xE007F
+        default: return false
+        }
+    }
 }
 
 // MARK: - 始终允许(ADR-0025):规则表各条规则记成什么、怎么对
@@ -184,7 +257,8 @@ extension RuleTableGateKeeper {
         "cmd-q": "⌘Q 退出应用",
     ]
 
-    /// 带对象的几类规则:规则 id 前缀 → 种类(后面是应用名 / 快捷指令名 / 图片所在文件夹)
+    /// 带对象的几类规则:规则 id 前缀 → 种类(后面是应用名 / 快捷指令名 / 图片所在文件夹)。
+    /// MCP 工具那条(`mcpToolRulePrefix`)故意不在里面:它不给「始终允许」,清单里也不会有它的键
     static let namedRules = [("quit-app:", "退出应用"), ("run-shortcut:", "快捷指令"), (readImageRulePrefix, "读图文件夹")]
 
     /// 清单里的键怎么给人看(审批卡与设置页共用):种类 + 对象。不认识的键原样给

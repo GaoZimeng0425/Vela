@@ -98,10 +98,13 @@ final class AgentAssembly {
                               entriesDrained: entries.isDrained)
     }
 
-    /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)
-    static func mainTools(routes: RouteTable, board: TaskLedger, memory: MemoryAccess? = nil) -> MainAgentTools {
-        let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: routes).map { kind in
-            (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
+    /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。
+    /// `profiles`:app 认得的全部干活 Agent,内建的加用户定义的(ADR-0016 第 1 条)——能派的类型按它对路由表,
+    /// 一句话说明也从它取;默认只有内建的
+    static func mainTools(routes: RouteTable, board: TaskLedger, memory: MemoryAccess? = nil,
+                           profiles: [AgentProfile] = AgentProfile.builtinWorkers) -> MainAgentTools {
+        let kinds = BuiltinRoutes.routeRules(for: .empty, workers: profiles.map(\.id)).dispatchableKinds(in: routes).map { kind in
+            (id: kind, summary: profiles.first { $0.id == kind }?.summary ?? kind)
         }
         return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory)
     }

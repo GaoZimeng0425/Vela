@@ -156,4 +156,13 @@ public protocol ToolExecuting: Sendable {
     /// 执行一次调用。工具自身的失败用 `.failure` 表达;只有「中止整个任务」才抛错
     /// (CancellationError、GateDenied)。
     func execute(_ call: ToolCall) async throws -> ToolResult
+    /// 一次运行开工前让工具就绪:工具目录要到运行前才定得下来的(如 MCP:按需拉起 server、取工具清单,ADR-0018)在这里做。
+    /// 编排层在拍目录快照、建执行器链之前调。必须是协议的正式要求:调用方拿的是 `any ToolExecuting`,
+    /// 只写在扩展里不会动态派发,各执行器自己的实现就永远不会被调到
+    func prepare() async
+}
+
+extension ToolExecuting {
+    /// 默认什么都不做:内建工具的目录是现成的
+    public func prepare() async {}
 }

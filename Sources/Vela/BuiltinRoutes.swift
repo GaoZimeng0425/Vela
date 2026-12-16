@@ -15,7 +15,8 @@ enum BuiltinRoutes {
     /// 语音、打字两个入口在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let voiceEntry = "voice"
     static let keyboardEntry = "keyboard"
-    /// 内建的干活 Agent 类型(= 节点 id)
+    /// 内建的干活 Agent 类型(= 节点 id)。用户在 ~/.vela/agents 里还可以定义新的(ADR-0016 第 1 条):
+    /// 组装根启动时把全部类型交给 `startup(workers:)`(默认表与校验规则一起出)和入口重载器,这里只管内建的
     static let workerKinds = AgentProfile.builtinWorkers.map(\.id)
 
     /// app 配置的入口与各自产出的事件类型(规则 4 按这份清单查,不按表里写了的节点查):
@@ -27,15 +28,17 @@ enum BuiltinRoutes {
     /// 没有入口配置时的清单
     static let entries = entryTypes(for: .empty)
 
-    /// 任务协议的校验规则(交给路由表加载器);入口配置变了要换一份(RouteTableLoader.replaceRules)
-    static func routeRules(for triggers: TriggerConfig) -> TaskRouteRules {
-        TaskRouteRules(workerKinds: Set(workerKinds), entries: entryTypes(for: triggers), appSource: appSource)
+    /// 任务协议的校验规则(交给路由表加载器);入口配置变了要换一份(RouteTableLoader.replaceRules)。
+    /// `workers`:app 认得的全部干活 Agent 类型,内建的加用户定义的
+    static func routeRules(for triggers: TriggerConfig, workers: [String] = workerKinds) -> TaskRouteRules {
+        TaskRouteRules(workerKinds: Set(workers), entries: entryTypes(for: triggers), appSource: appSource)
     }
 
     /// 没有入口配置时的规则
     static let taskRules = routeRules(for: .empty)
 
-    static let table: RouteTable = {
+    /// 没有用户表时的默认表:按 `workers`(全部干活 Agent 类型)建,每种一个节点、三条路由
+    static func defaultTable(workers: [String] = workerKinds) -> RouteTable {
         var nodes: [String: NodeDeclaration] = [
             voiceEntry: NodeDeclaration(produces: ["input.utterance"]),
             keyboardEntry: NodeDeclaration(produces: ["input.typed"]),
@@ -43,7 +46,7 @@ enum BuiltinRoutes {
             TriggerConfig.scheduleEntry: NodeDeclaration(produces: ["schedule.*"]),
             TaskRouteRules.mainNodeID: NodeDeclaration(
                 consumes: TaskRouteRules.mainConsumes,
-                produces: workerKinds.flatMap(TaskRouteRules.taskTypes(of:))),
+                produces: workers.flatMap(TaskRouteRules.taskTypes(of:))),
             TaskBoardNode.nodeID: NodeDeclaration(consumes: ["task.*"]),
             appSource: NodeDeclaration(produces: ["task.failed"]),
         ]
@@ -52,7 +55,7 @@ enum BuiltinRoutes {
             Route(from: "webhook.*", to: TaskRouteRules.mainNodeID),
             Route(from: "schedule.*", to: TaskRouteRules.mainNodeID),
         ]
-        for kind in workerKinds {
+        for kind in workers {
             nodes[kind] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: kind),
                                           produces: TaskRouteRules.workerProduces)
             // 干活 Agent 接活、捎话、停止
@@ -67,5 +70,20 @@ enum BuiltinRoutes {
             Route(from: "task.undelivered", to: TaskRouteRules.mainNodeID),
         ]
         return RouteTable(nodes: nodes, routes: routes)
-    }()
+    }
+
+    /// 只有内建干活 Agent 的默认表
+    static let table: RouteTable = defaultTable()
+
+    /// 启动时交给路由表加载器的两样:没有用户表时用的默认表,与校验它的规则
+    struct Startup {
+        let table: RouteTable
+        let rules: [RouteRule]
+    }
+
+    /// 默认表与校验它的规则要按同一份 agent 类型清单建:表里有用户定义的 agent、规则却不认它,启动就报一串假错误,
+    /// 用户写的 routes.json 引用它也收不进来。所以从这一个入口一起出,组装根不要分别去拿
+    static func startup(workers: [String]) -> Startup {
+        Startup(table: defaultTable(workers: workers), rules: routeRules(for: .empty, workers: workers).all)
+    }
 }
