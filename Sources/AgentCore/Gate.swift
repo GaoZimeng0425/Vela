@@ -33,7 +33,7 @@ extension GateKeeping {
     }
 }
 
-/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script / quit_app。
+/// 规则表:终端回车(含带换行的打字)/ 任意 ⌘Q / run_shortcut / run_script / quit_app / read_image。
 public struct RuleTableGateKeeper: GateKeeping {
     /// 终端类 bundle id(集成终端的编辑器也算)。
     public static let terminalBundleIDs: Set<String> = [
@@ -98,6 +98,9 @@ public struct RuleTableGateKeeper: GateKeeping {
             guard name.count <= Self.maxNameLength else { return .reject(reason: "quit_app 应用名过长") }
             return .confirm(ruleID: "quit-app:\(name.lowercased())", reason: "退出「\(name)」?有未保存内容时应用会自己提示保存")
         }
+        // 规则 7:把图片文件发给视觉模型(read_image)要放行;放行记忆按图片所在文件夹(解析过符号链接的真实路径),
+        // 同一文件夹一次运行只问一次,可「始终允许」。路径不收的、显示不下或带不可见字符的直接拒
+        if call.name == "read_image" { return Self.readImageVerdict(call) }
         // 规则 5:shell 命令每条都要放行,面板展示完整命令;放行记忆按命令(同一条本会话只问一次,换一条重问)。
         // 面板没法完整如实展示的命令(空 / 超长 / 含不可见字符)直接拒绝,不让用户对着看不全的命令点放行
         if call.name == "run_script" {
@@ -116,6 +119,31 @@ public struct RuleTableGateKeeper: GateKeeping {
 
     /// 名字长度上限(应用名、快捷指令名):面板一行放得下
     static let maxNameLength = 80
+
+    /// 图片路径长度上限(放行卡完整展示得下;与命令同一上限)
+    static let maxPathLength = ScriptCommand.maxCharacters
+
+    /// read_image 那条规则的 id 前缀;后面是图片所在文件夹的真实路径
+    static let readImageRulePrefix = "read-image:"
+
+    static func readImageVerdict(_ call: ToolCall) -> Verdict {
+        let raw = call.string("file") ?? ""
+        let url: URL
+        switch ImageFilePath.resolve(raw) {
+        case .invalid(let reason): return .reject(reason: reason)
+        case .file(let resolved): url = resolved
+        }
+        let path = url.path
+        guard !hasHiddenCharacters(raw), !hasHiddenCharacters(path) else {
+            return .reject(reason: "图片路径里有换行或不可见字符,放行卡无法如实展示,已拒绝")
+        }
+        guard path.count <= maxPathLength else {
+            return .reject(reason: "图片路径太长(\(path.count) 字,上限 \(maxPathLength)),放行卡无法完整展示,已拒绝")
+        }
+        let folder = url.deletingLastPathComponent().path
+        return .confirm(ruleID: readImageRulePrefix + folder,
+                        reason: "把这张图片发给视觉模型识别?同一文件夹这次任务不再问\n\(path)")
+    }
 
     /// 格式字符(零宽、双向覆盖等)与换行、段落分隔符:面板显示会与实际不一致
     static func hasHiddenCharacters(_ name: String) -> Bool {
@@ -156,8 +184,8 @@ extension RuleTableGateKeeper {
         "cmd-q": "⌘Q 退出应用",
     ]
 
-    /// 带对象的两类规则:规则 id 前缀 → 种类(后面是应用名 / 快捷指令名)
-    static let namedRules = [("quit-app:", "退出应用"), ("run-shortcut:", "快捷指令")]
+    /// 带对象的几类规则:规则 id 前缀 → 种类(后面是应用名 / 快捷指令名 / 图片所在文件夹)
+    static let namedRules = [("quit-app:", "退出应用"), ("run-shortcut:", "快捷指令"), (readImageRulePrefix, "读图文件夹")]
 
     /// 清单里的键怎么给人看(审批卡与设置页共用):种类 + 对象。不认识的键原样给
     public static func describe(_ key: String) -> AlwaysRuleLabel {

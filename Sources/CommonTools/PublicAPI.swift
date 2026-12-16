@@ -38,7 +38,7 @@ public struct ToolRegistry: ToolExecuting {
         self.specs = tools.map(\.spec).sorted { $0.name < $1.name }
     }
 
-    /// 全家桶(真机装配入口):九个动作工具 + 可选的 look(给了视觉模型才有)与 find_control(给了查询器才有)。
+    /// 全家桶(真机装配入口):九个动作工具 + 可选的 look 与 read_image(给了视觉模型才有)与 find_control(给了查询器才有)。
     /// 元素操作按 ref 走 `elements`(与传感器共享同一快照器);
     /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
     public init(
@@ -55,7 +55,7 @@ public struct ToolRegistry: ToolExecuting {
         foreground: ForegroundGuard = .inactive
     ) {
         // 作用在前台的工具共用一个前台守卫(对话窗口在前时先切到目标应用):点击、打字、按键、滚动、脚本、快捷指令;
-        // open_app 自己会激活、带 ref 的语义动作不经前台、look 的截图排除了 Vela 自己的窗口,都不挂
+        // open_app 自己会激活、带 ref 的语义动作不经前台、look 的截图排除了 Vela 自己的窗口、read_image 只读文件,都不挂
         var actions: [any AgentTool] = [
             ClickTool(poster: poster, elements: elements, foreground: foreground),
             TypeTextTool(typing: typing, elements: elements, poster: poster, foreground: foreground),
@@ -68,7 +68,8 @@ public struct ToolRegistry: ToolExecuting {
             RunScriptTool(runner: scripts, foreground: foreground),
         ]
         if let finder { actions.append(FindControlTool(find: finder, context: context)) }  // 票 D1:定向查询
-        self.init(tools: actions + (vision.map { [LookTool(vision: $0, screenshot: screenshot)] } ?? []))
+        let seeing: [any AgentTool] = vision.map { [LookTool(vision: $0, screenshot: screenshot), ReadImageTool(vision: $0)] } ?? []
+        self.init(tools: actions + seeing)
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {

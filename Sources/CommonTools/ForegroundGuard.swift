@@ -68,6 +68,7 @@ public struct ForegroundGuard: Sendable {
     }
 
     /// 动作前调用(参数与权限都检查过之后):nil = 可以动手;非 nil = 这一步不执行,原样作为工具结果返回。
+    /// 拒绝一律是 `refused`(执行前被拦,动作没有执行):循环按它数「连着被拦」的步数
     /// `owner`:动作对象的属主进程(带 ref 时已知),优先于这件任务的目标。
     public func prepare(owner: pid_t? = nil) async -> ToolResult? {
         guard enabled else { return nil }
@@ -77,23 +78,23 @@ public struct ForegroundGuard: Sendable {
         case .app(let resolved):
             app = resolved
         case .exited(let name):
-            return ToolResult(effect: .rejected,
+            return ToolResult(effect: .refused,
                               detail: "要操作的「\(name ?? "应用")」已经退出,这一步没有执行——先用 open_app 重新打开它")
         case .none:
             // 没有任务目标、也没有最近在前台的别的应用:前台不是 Vela 就照旧作用于前台
             guard front == Self.ownPID else { return nil }
-            return ToolResult(effect: .rejected,
+            return ToolResult(effect: .refused,
                               detail: "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
         }
         guard front != app.pid else { return nil }
         let name = app.localizedName ?? "要操作的应用"
         // 用户正在操作(对话窗口或自己切去的应用里打字、点、拖、滚):切走会打断他。等停手(有上限),不加确认
         guard await awaitIdleInput() else {
-            return ToolResult(effect: .rejected,
+            return ToolResult(effect: .refused,
                               detail: "你还在操作,没有切到「\(name)」,这一步没有执行——停手后再试")
         }
         guard await activate(app.pid) else {
-            return ToolResult(effect: .rejected,
+            return ToolResult(effect: .refused,
                               detail: "没能把「\(name)」切到前台,这一步没有执行——可以先用 open_app 打开它再试")
         }
         return nil
@@ -111,7 +112,7 @@ public struct ForegroundGuard: Sendable {
         case .none where owner != nil: return nil  // 没有可认的目标:鼠标下是别的应用就照旧滚
         default: break
         }
-        return ToolResult(effect: .rejected,
+        return ToolResult(effect: .refused,
                           detail: "鼠标下不是要操作的应用的窗口,这一步没有执行——传 ref 或坐标 x/y 指定在哪里滚")
     }
 }

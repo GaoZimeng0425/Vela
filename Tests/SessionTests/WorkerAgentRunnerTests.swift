@@ -119,6 +119,28 @@ struct WorkerAgentRunnerTests {
         guard case .failed(.stepsExhausted, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
     }
 
+    @Test("原地打转:连环 look 被预算拦下 3 步,第 5 步收口,交「原地打转」的失败,收尾记 stuck")
+    func stuck() async throws {
+        let journal = tempJournal()
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let model = ControlledModel([ControlledModel.call("look", ["question": "图里是什么"])])
+        let tools = FakeWorkerTools()
+        let result = await runner(model, tools: tools, journal: journal).run(task, inbox: AgentInbox()) { _ in }
+        guard case .failed(.stuck, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
+        #expect(detail?.contains("连着 3 步") == true)
+        #expect(model.requests.count == 5)
+        #expect(tools.executed == ["look", "look"])
+        let lines = try SessionJournal.readLines(journal.fileURL(for: try #require(result.journalID)))
+        guard case .sessionEnd(let end)? = lines.last?.entry else { Issue.record("缺收尾行"); return }
+        #expect(end.outcome == .stuck)
+        #expect(end.taskRun?.failureReason == "stuck")
+    }
+
+    @Test("只读规划档留下读图:只读,放行照问")
+    func planningKeepsReadImage() {
+        #expect(AgentProfile.planningTools.contains("read_image"))
+    }
+
     @Test("放行:挂在任务卡上,进出「等放行」各一条进度;放行后接着做")
     func approvalOnCard() async {
         let approvals = TaskCardApprover()

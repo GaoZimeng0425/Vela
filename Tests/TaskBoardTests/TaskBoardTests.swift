@@ -11,6 +11,12 @@ struct TaskBoardTests {
         return (board, rejections)
     }
 
+    @Test("失败原因「原地打转」:写法 stuck,往返不变")
+    func stuckReason() {
+        #expect(TaskFailureReason(rawValue: "stuck") == .stuck)
+        #expect(TaskFailureReason.stuck.rawValue == "stuck")
+    }
+
     @Test("派活建卡进「已派」,经手是事件的来源")
     func dispatchCreatesCard() throws {
         var script = EventScript()

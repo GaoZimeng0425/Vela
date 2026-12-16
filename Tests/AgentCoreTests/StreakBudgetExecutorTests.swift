@@ -34,6 +34,9 @@ struct StreakBudgetExecutorTests {
         #expect(blocked.detail.contains("未执行"))
         #expect(blocked.detail.contains("连续调用 2 次"))
         #expect(blocked.detail.contains("收口"))
+        #expect(blocked.effect == .refused)
+        #expect(blocked.detail.contains("同样的调用再发还是会被拦"))
+        #expect(blocked.detail.contains("先做一个别的动作"))
     }
 
     @Test("换工具重置:look→click→look→look 全部执行,第三个连环 look 才拦")

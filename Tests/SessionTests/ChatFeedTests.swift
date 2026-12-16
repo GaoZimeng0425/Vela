@@ -141,6 +141,15 @@ struct ChatFeedTests {
         #expect(feed.messages.map(\.mark) == [nil, nil, nil, .unprocessed, nil])
     }
 
+    @Test("原地打转收尾:出一条「原地打转,先停下了」")
+    func stuckNotice() {
+        let feed = ChatFeed()
+        feed.startTurn("整理图片", source: .text)
+        feed.endTurn(.stuck, reason: nil)
+        #expect(kinds(feed) == [.user("整理图片", .text), .notice("原地打转,先停下了")])
+        #expect(!feed.isRunning)
+    }
+
     @Test("没上过屏的插话被读走:照常上屏")
     func inputReadWithoutPending() {
         let feed = ChatFeed()

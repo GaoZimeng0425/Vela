@@ -372,7 +372,7 @@ public final class MainAgentRunner {
                 // 记录端处理完这条才取段 id:检查点之前的留底已把记录换到新段
                 await self?.reportCheckpoint(event, recorder: recorder)
             }
-            turn = finish(outcome.hitStepLimit ? .stepLimit : .done, nil, outcome.conversation, recorder)
+            turn = finish(outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done, nil, outcome.conversation, recorder)
             await conclude(outcome)
         } catch let aborted as LoopAborted {
             if aborted.underlying is CancellationError {
@@ -390,8 +390,8 @@ public final class MainAgentRunner {
         } catch {
             turn = finish(.failed, error.localizedDescription, ledger, recorder)
         }
-        // 到步数上限:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
-        if turn.outcome == .stepLimit { inbox.moveSteerToFollowUp() }
+        // 到步数上限、原地打转提前收口:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
+        if turn.outcome == .stepLimit || turn.outcome == .stuck { inbox.moveSteerToFollowUp() }
         feed?.endTurn(turn.outcome, reason: turn.reason)
         turnAnswersPerson = false
         refreshAnsweringPerson()
@@ -444,9 +444,13 @@ public final class MainAgentRunner {
 
     private func conclude(_ outcome: LoopOutcome) async {
         guard turnSpeaks else { return }
-        let say = outcome.hitStepLimit
-            ? (outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步,还没做完" : "已执行 \(maxSteps) 步:\(outcome.finalText)")
-            : (outcome.finalText.isEmpty ? "完成" : outcome.finalText)
+        let say = if outcome.hitStepLimit {
+            outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步,还没做完" : "已执行 \(maxSteps) 步:\(outcome.finalText)"
+        } else if outcome.stuck {
+            outcome.finalText.isEmpty ? "原地打转,先停下了" : "原地打转,先停下了:\(outcome.finalText)"
+        } else {
+            outcome.finalText.isEmpty ? "完成" : outcome.finalText
+        }
         if outcome.lastToolOK { sound.playSuccess() } else { sound.playError() }
         status.show(.speaking(text: say))
         await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))

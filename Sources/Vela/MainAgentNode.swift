@@ -141,6 +141,7 @@ final class MainAgentPort {
     static func reasonText(_ raw: String) -> String {
         switch raw {
         case "stepsExhausted": "步数用尽"
+        case "stuck": "原地打转"
         case "approvalDenied": "放行被拒或超时"
         case "processRestart": "进程重启,没做完"
         case "error": "出错"

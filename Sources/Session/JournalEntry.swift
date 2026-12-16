@@ -210,6 +210,8 @@ public enum JournalEntry: Sendable, Equatable {
         public enum Outcome: String, Sendable, Equatable, Codable {
             case done
             case stepLimit = "step-limit"
+            /// 原地打转:连着几步调用都被拦下,提前收口
+            case stuck
             case interrupted
             case denied
             case failed

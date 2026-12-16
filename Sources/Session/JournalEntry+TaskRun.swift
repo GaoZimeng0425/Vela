@@ -29,7 +29,7 @@ extension JournalEntry {
         public let result: String
         /// 结论(完成时)
         public let conclusion: String?
-        /// 失败原因(TaskFailureReason 的写法:stepsExhausted / approvalDenied / error / stopped)
+        /// 失败原因(TaskFailureReason 的写法:stepsExhausted / stuck / approvalDenied / error / stopped)
         public let failureReason: String?
         /// 失败的补充说明
         public let detail: String?

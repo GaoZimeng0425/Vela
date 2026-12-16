@@ -15,8 +15,9 @@ struct MainAgentRunnerLifecycleTests {
     }
 
     private func runner(_ model: ControlledModel, feed: ChatFeed = ChatFeed(), journal: SessionJournal? = nil,
-                        maxSteps: Int = 30, restoring: Task<RestoredLedger?, Never>? = nil) -> MainAgentRunner {
-        MainAgentRunner(model: model, tools: FakeWorkerTools(), status: MainAgentRunnerTests.Panel(), journal: journal,
+                        maxSteps: Int = 30, restoring: Task<RestoredLedger?, Never>? = nil,
+                        tools: any ToolExecuting = FakeWorkerTools()) -> MainAgentRunner {
+        MainAgentRunner(model: model, tools: tools, status: MainAgentRunnerTests.Panel(), journal: journal,
                         modelName: "m", feed: feed, maxSteps: maxSteps, restoring: restoring)
     }
 
@@ -167,6 +168,27 @@ struct MainAgentRunnerLifecycleTests {
         #expect(model.requests.count == 2)
         #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「插一句」")
         #expect(!feed.messages.contains { $0.mark != nil })
+    }
+
+    @Test("原地打转(主 Agent 自己这一轮):照到步数上限处理——收尾提示「原地打转」,插队格里没读的挪到排队格开新一轮")
+    func stuckMovesSteer() async {
+        struct Refusing: ToolExecuting {
+            let specs: [ToolSpec] = []
+            func execute(_ call: ToolCall) async throws -> ToolResult { ToolResult(effect: .refused, detail: "未执行:拦下") }
+        }
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.call("click"),
+                                     ControlledModel.say("读到了")], holding: [3])
+        let feed = ChatFeed()
+        let main = runner(model, feed: feed, tools: Refusing())
+        main.receive(Self.typed(1, "做一步"))
+        await model.waitForRequests(3)
+        main.receive(Self.typed(2, "插一句"))  // 第 3 步的回复还没交:插话要到下一个步边界才读,而第 3 步之后就收口了
+        model.release(3)
+        await main.settle()
+        // 连着 3 步被拦收口;没读的插话挪到排队格,开新一轮读到
+        #expect(model.requests.count == 4)
+        #expect(userTexts(model.requests[3]).last == "〔打字 · event:2〕\n用户说:「插一句」")
+        #expect(feed.messages.contains { $0.kind == .notice("原地打转,先停下了") })
     }
 
     @Test("一轮结束(或作废)时交出这一轮读进账的输入 id,供放掉产出句柄")

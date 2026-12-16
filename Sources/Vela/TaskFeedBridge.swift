@@ -63,6 +63,7 @@ final class TaskFeedBridge {
     nonisolated static func failure(_ reason: TaskFailureReason, detail: String?) -> String {
         let title = switch reason {
         case .stepsExhausted: "步数用尽"
+        case .stuck: "原地打转"
         case .approvalDenied: "放行被拒"
         case .error: "出错"
         case .stopped: "已停止"
