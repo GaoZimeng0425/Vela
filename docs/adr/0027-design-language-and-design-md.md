@@ -61,7 +61,7 @@
 
 ## 5. 交给 Claude Code 的范围
 
-1. **玻璃收成一个方子**:做一个共用的玻璃底,三处卡片都换成它。它被 StatusSurface、对话窗口、任务面板用,按依赖方向只能放在 StatusSurface(理由同放行卡的零件:StatusSurface 不依赖任何模块)。数值常量(颜色、圆角、字号、叠色、白阶、文字与图形的不透明度)放 `Sources/StatusSurface/DesignTokens.swift`,与对齐测试 `DesignTokensTests` 同名对应;玻璃底沿用已有的 `GlassCard`(`Sources/StatusSurface/GlassStyle.swift`),改成对外公开、去掉 `tint`。放哪、叫什么,2026-12-16 用户定。
+1. **玻璃收成一个方子**:做一个共用的玻璃底,三处卡片都换成它。它被 StatusSurface、对话窗口、任务面板用,按依赖方向只能放在 StatusSurface(理由同放行卡的零件:StatusSurface 不依赖任何模块)。数值常量(颜色、圆角、字号、叠色、白阶、文字与图形的不透明度)放 `Sources/StatusSurface/DesignTokens.swift`,与对齐测试 `DesignTokensTests` 同名对应;玻璃底沿用已有的 `GlassCard`(`Sources/StatusSurface/GlassStyle.swift`),只改成对外公开。放哪、叫什么,2026-12-16 用户定。`tint` 是给放行卡的暖棕底留的,暖棕去掉(第 1 节第 4 条)后它没有用处,实施时顺手删掉——这一句是实施的推论,不是用户原话。
 2. **放行卡去掉暖棕叠色**,与其余形态同一种玻璃;确认「待放行」徽标与按钮在不换底色的情况下仍然一眼可辨。
 3. **对话窗口顶栏的头像换成帆形 logo**(染成白色),删掉橙粉渐变的圆与星芒;`DESIGN.md` 的组件一节写了顶栏的目标样子。
 4. **圆角、字号、描边、白阶按 `DESIGN.md` 的刻度对齐**,以第 3 节的表为准(留白、字重、文字的不透明度、有色胶囊的底、图标按钮的点击区、动效的曲线也在表里);对齐测试里的待办随之删除。
