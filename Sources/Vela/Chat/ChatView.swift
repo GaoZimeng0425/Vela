@@ -361,7 +361,8 @@ private struct ChatBubble: View {
 }
 
 /// 卡片底:窗口后方毛玻璃 + 暖棕叠色。
-private struct ChatCardBackground: View {
+/// 卡片底色(对话窗口与任务面板共用)
+struct ChatCardBackground: View {
     var body: some View {
         ZStack {
             BehindWindowBlur()

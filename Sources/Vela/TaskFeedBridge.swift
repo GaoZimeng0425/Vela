@@ -40,7 +40,8 @@ final class TaskFeedBridge {
         ChatFeed.TaskEntry(
             taskID: card.taskID, kind: card.kind, instruction: card.instruction, stage: stage(card.column),
             worker: card.worker, steps: card.steps.map { .init(tool: $0.tool, note: $0.note, callID: $0.callID) },
-            conclusion: card.conclusion, failure: failure(card), journalID: card.journalID)
+            conclusion: card.conclusion, failure: failure(card), journalID: card.journalID,
+            dispatchedAt: card.dispatchedAt, endedAt: card.endedAt)
     }
 
     static func stage(_ column: TaskColumn) -> ChatFeed.TaskEntry.Stage {

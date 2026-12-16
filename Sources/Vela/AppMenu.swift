@@ -20,6 +20,7 @@ struct AppMenu: View {
             shortcutsMenu
             Divider()
             chatButton
+            TaskPanelMenu(settings: env.taskPanel.settings)
             startOverButton
             settingsButton
             quitButton
@@ -113,6 +114,24 @@ struct AppMenu: View {
             .keyboardShortcut("q")
     }
 
+}
+
+/// 任务面板子菜单:开关 + 三种显示样式(记住上次选的)
+private struct TaskPanelMenu: View {
+    @ObservedObject var settings: TaskPanelSettings
+
+    var body: some View {
+        Menu {
+            Toggle("显示任务面板", isOn: Binding(get: { settings.isOpen }, set: { settings.setOpen($0) }))
+            Divider()
+            Picker("显示样式", selection: Binding(get: { settings.style }, set: { settings.setStyle($0) })) {
+                ForEach(TaskPanelStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("任务面板", systemImage: "rectangle.stack")
+        }
+    }
 }
 
 /// 快捷指令子菜单(有列表 = 高亮 bolt,空 = 灰 bolt + 引导文案)

@@ -22,7 +22,15 @@ struct TaskCardRow: View {
     let entry: ChatFeed.TaskEntry?
     let actions: ChatTaskActions
 
-    @State private var expanded = false
+    @State private var expanded: Bool
+
+    /// startsExpanded:一开始就展开步骤(任务面板的浮窗一个窗只放一件任务,直接摊开)
+    init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, startsExpanded: Bool = false) {
+        self.taskID = taskID
+        self.entry = entry
+        self.actions = actions
+        _expanded = State(initialValue: startsExpanded)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

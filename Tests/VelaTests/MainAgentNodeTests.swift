@@ -137,6 +137,26 @@ struct MainAgentNodeTests {
         #expect(failed.map(\.subject) == ["t-2"])
     }
 
+    @Test("用户在任务卡 / 任务面板上点停止:「已停止」结果记上来源,叫醒主 Agent 转述;主 Agent 自己停的照旧不叫醒")
+    func cardStopWakesMain() async throws {
+        let mainModel = Model([Self.dispatch("desktop", "建备忘录"), WorkerAgentPoolTests.say("在做了"),
+                               WorkerAgentPoolTests.say("已按你的要求停了")])
+        let workerModel = Model([WorkerAgentPoolTests.say("不该到这")], holding: [1])
+        let rig = await makeRig(main: mainModel, worker: workerModel)
+        await type(rig.hub, "建备忘录")
+        try await rig.until { rig.board.card(taskID: "t-1")?.column == .running && !rig.main.isRunning }
+        rig.pool.stopFromCard(taskID: "t-1")
+        try await rig.until { mainModel.requests.count == 3 }
+        await rig.main.settle()
+        let woke = userTexts(mainModel.requests[2]).last ?? ""
+        #expect(woke.hasPrefix("〔任务结果 · 任务 t-1 已停止〕"))
+        #expect(woke.contains("用户在任务卡或任务面板上点了停止"))
+        let failed = try rig.store.events(ofType: "task.failed").events
+        guard case .object(let body)? = failed.first?.body else { Issue.record("没有失败事件"); return }
+        #expect(body["stoppedBy"] == .string("user"))
+        workerModel.release(1)
+    }
+
     @Test("派一种路由表里没有的活:派活返回失败,看板上不出卡")
     func unknownKind() async throws {
         let mainModel = Model([Self.dispatch("research", "查资料"), WorkerAgentPoolTests.say("派不了")])

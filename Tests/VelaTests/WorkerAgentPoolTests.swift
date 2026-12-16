@@ -250,6 +250,12 @@ struct WorkerAgentPoolTests {
         await rig.pool.drainEmits()
         // 停止生效了:没有多发「没送到」
         #expect(try rig.store.events(ofType: "task.undelivered").events.isEmpty)
+        // 停止来源:卡上停的记 stoppedBy: user,事件停的不记(主 Agent 据此决定转不转述)
+        let stoppedBy = try rig.store.events(ofType: "task.failed").events.map { event -> String? in
+            guard case .object(let body) = event.body, case .string(let by)? = body["stoppedBy"] else { return nil }
+            return "\(event.subject ?? ""):\(by)"
+        }
+        #expect(stoppedBy == [nil, "t2:user"])
     }
 
     @Test("任务卡上放行后,卡从「等放行」回到「进行中」;等过时限按拒绝收尾,卡进「失败」")

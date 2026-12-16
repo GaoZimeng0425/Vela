@@ -81,6 +81,8 @@ final class AppEnvironment: ObservableObject {
         feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
             self?.sendTyped(text)
         }
+    /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
+    lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
