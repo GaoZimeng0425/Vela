@@ -39,6 +39,7 @@ struct DesignTokensTests {
         #expect(text.contains("public static let label = Font.system(size: 11, weight: .medium)"))
         #expect(text.contains("public static let monoCaption = Font.system(size: 11, weight: .regular, design: .monospaced)"))
         #expect(text.contains("public static let title = Font.system(size: 17, weight: .semibold)"))
+        #expect(text.contains("public static let monoSize: CGFloat = 12"))
         #expect(text.contains("public static let stateChange = Animation.easeInOut(duration: 0.2)"))
         #expect(text.contains("public static let surfaceFade = Animation.easeIn(duration: 0.35)"))
         #expect(text.contains("public static let surfaceFadeDuration: TimeInterval = 0.35"))

@@ -116,39 +116,63 @@ public enum DesignTokens {
     public enum Typography {
         /// typography.caption · -apple-system 10px 400
         public static let caption = Font.system(size: 10, weight: .regular)
+        /// typography.caption 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let captionSize: CGFloat = 10
 
         /// typography.label · -apple-system 11px 500
         public static let label = Font.system(size: 11, weight: .medium)
+        /// typography.label 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let labelSize: CGFloat = 11
 
         /// typography.mono-caption · SF Mono 11px 400
         public static let monoCaption = Font.system(size: 11, weight: .regular, design: .monospaced)
+        /// typography.mono-caption 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let monoCaptionSize: CGFloat = 11
 
         /// typography.mono · SF Mono 12px 400
         public static let mono = Font.system(size: 12, weight: .regular, design: .monospaced)
+        /// typography.mono 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let monoSize: CGFloat = 12
 
         /// typography.body · -apple-system 13px 400
         public static let body = Font.system(size: 13, weight: .regular)
+        /// typography.body 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let bodySize: CGFloat = 13
 
         /// typography.body-strong · -apple-system 13px 500
         public static let bodyStrong = Font.system(size: 13, weight: .medium)
+        /// typography.body-strong 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let bodyStrongSize: CGFloat = 13
 
         /// typography.lead · -apple-system 16px 500
         public static let lead = Font.system(size: 16, weight: .medium)
+        /// typography.lead 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let leadSize: CGFloat = 16
 
         /// typography.title · -apple-system 17px 600
         public static let title = Font.system(size: 17, weight: .semibold)
+        /// typography.title 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let titleSize: CGFloat = 17
 
         /// typography.icon-xs · -apple-system 10px 600
         public static let iconXs = Font.system(size: 10, weight: .semibold)
+        /// typography.icon-xs 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let iconXsSize: CGFloat = 10
 
         /// typography.icon-sm · -apple-system 12px 600
         public static let iconSm = Font.system(size: 12, weight: .semibold)
+        /// typography.icon-sm 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let iconSmSize: CGFloat = 12
 
         /// typography.icon-md · -apple-system 15px 500
         public static let iconMd = Font.system(size: 15, weight: .medium)
+        /// typography.icon-md 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let iconMdSize: CGFloat = 15
 
         /// typography.icon-lg · -apple-system 18px 500
         public static let iconLg = Font.system(size: 18, weight: .medium)
+        /// typography.icon-lg 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)
+        public static let iconLgSize: CGFloat = 18
     }
 
     public enum Motion {

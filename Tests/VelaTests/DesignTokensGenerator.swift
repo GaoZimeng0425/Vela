@@ -179,6 +179,8 @@ enum DesignTokensGenerator {
             call += ")"
             lines.append("        /// typography.\(name) · \(family) \(shown(size))px \(shown(weight))")
             lines.append("        public static let \(swiftName(name)) = \(call)")
+            lines.append("        /// typography.\(name) 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)")
+            lines.append("        public static let \(swiftName(name))Size: CGFloat = \(shown(size))")
             lines.append("")
         }
         lines.removeLast()
