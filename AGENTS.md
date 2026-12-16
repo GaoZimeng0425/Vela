@@ -1,6 +1,6 @@
 # Vela
 
-macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(17 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,调研笔记在 `docs/research/`。
+macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(17 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,界面风格见仓库根的 `DESIGN.md`,调研笔记在 `docs/research/`。
 
 本文件是两个宿主共用的协作规则:ZCode 直接读它;Claude Code 经 `CLAUDE.md` 顶部的 `@AGENTS.md` 引入。产品代码不因开发流程变化而改动。
 
@@ -60,4 +60,5 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(17
 - **每个改动都要评审**,「改动小」不豁免;装配类替换(接线、注册、环境变量)尤其靠评审兜底,脚本替换后必须 grep 验证落盘。
 - **先对齐再执行**:用户说「先对齐需求」就只做对齐不动手;「先不动手」四字进入纯讨论模式。
 - **设计口味**:争用先问能否结构性消除,消除不掉才上锁;给异质成员开特权通道说明层次放错了,重切层次而不是打补丁。
+- **界面风格以仓库根的 `DESIGN.md` 为准(2026-12-16 用户定,ADR-0027)**:它是「界面长什么样」的单一出处——视觉参照、颜色、字号、圆角、玻璃的做法、组件、要做与不要做;格式是 Google Labs 开源的 DESIGN.md(正文讲意图,YAML 令牌给数值)。改任何界面之前先读它;新元素从它的刻度里取值,要加新档先改它并写明理由;发现代码与它不一致就对齐代码,这次不对齐就在票里写明原因。同一个视觉概念全应用只留一种做法,不要一处一种。文档里的数值与 Swift 常量由 `Tests/VelaTests/DesignTokensTests.swift` 对齐,还没对齐的列在那个测试的待办清单里,改了一边要改另一边。检查命令 `npx @google/design.md lint DESIGN.md` 不进合并门禁,动了 DESIGN.md 在评审时手动跑一次(它对半透明底报的对比度警告是误报,可以忽略)。
 - 中文交流;代码注释与标识符随代码库惯例。
