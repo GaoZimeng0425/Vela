@@ -1,0 +1,165 @@
+// 由 DESIGN.md 文件头的令牌生成,不要手改(ADR-0029)。
+// 改了 DESIGN.md 的数值后重新生成:VELA_WRITE_DESIGN_TOKENS=1 swift test --filter DesignTokensTests
+
+import SwiftUI
+
+/// `DESIGN.md` 里的设计令牌。组名与文档的顶层键一一对应,名字由令牌名机械转来(`shade-top` → `shadeTop`);
+/// 每个常量上面一行是它在文档里的路径与原值。阴影、按下时的不透明度、细边的宽度只写在文档的正文里,不在这里。
+/// 单位按 Web 的写法,在 Vela 里 1px 就是 1pt
+public enum DesignTokens {
+    public enum Colors {
+        /// colors.primary · #FFFFFF
+        public static let primary = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1.0)
+
+        /// colors.text-secondary · rgba(255, 255, 255, 0.60)
+        public static let textSecondary = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.6)
+
+        /// colors.text-tertiary · rgba(255, 255, 255, 0.35)
+        public static let textTertiary = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.35)
+
+        /// colors.fill · rgba(255, 255, 255, 0.06)
+        public static let fill = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.06)
+
+        /// colors.fill-hover · rgba(255, 255, 255, 0.08)
+        public static let fillHover = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.08)
+
+        /// colors.fill-active · rgba(255, 255, 255, 0.14)
+        public static let fillActive = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.14)
+
+        /// colors.fill-emphasis · rgba(255, 255, 255, 0.20)
+        public static let fillEmphasis = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.2)
+
+        /// colors.amber · #FFB340
+        public static let amber = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 1.0)
+
+        /// colors.green · #30D159
+        public static let green = Color(.sRGB, red: 48 / 255, green: 209 / 255, blue: 89 / 255, opacity: 1.0)
+
+        /// colors.red · #FF453A
+        public static let red = Color(.sRGB, red: 255 / 255, green: 69 / 255, blue: 58 / 255, opacity: 1.0)
+
+        /// colors.recording · rgba(255, 115, 102, 0.85)
+        public static let recording = Color(.sRGB, red: 255 / 255, green: 115 / 255, blue: 102 / 255, opacity: 0.85)
+
+        /// colors.orange · #FF9F0A
+        public static let orange = Color(.sRGB, red: 255 / 255, green: 159 / 255, blue: 10 / 255, opacity: 1.0)
+
+        /// colors.blue · #8CC7FF
+        public static let blue = Color(.sRGB, red: 140 / 255, green: 199 / 255, blue: 255 / 255, opacity: 1.0)
+
+        /// colors.amber-tint · rgba(255, 179, 64, 0.22)
+        public static let amberTint = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 0.22)
+
+        /// colors.green-tint · rgba(48, 209, 89, 0.26)
+        public static let greenTint = Color(.sRGB, red: 48 / 255, green: 209 / 255, blue: 89 / 255, opacity: 0.26)
+
+        /// colors.blue-tint · rgba(140, 199, 255, 0.22)
+        public static let blueTint = Color(.sRGB, red: 140 / 255, green: 199 / 255, blue: 255 / 255, opacity: 0.22)
+
+        /// colors.red-tint · rgba(255, 69, 58, 0.22)
+        public static let redTint = Color(.sRGB, red: 255 / 255, green: 69 / 255, blue: 58 / 255, opacity: 0.22)
+
+        public enum Glass {
+            /// colors.glass.shade-top · rgba(0, 0, 0, 0.28)
+            public static let shadeTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.28)
+
+            /// colors.glass.shade-bottom · rgba(0, 0, 0, 0.55)
+            public static let shadeBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.55)
+
+            /// colors.glass.raised-top · rgba(0, 0, 0, 0.50)
+            public static let raisedTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.5)
+
+            /// colors.glass.raised-bottom · rgba(0, 0, 0, 0.60)
+            public static let raisedBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
+
+            /// colors.glass.highlight · rgba(255, 255, 255, 0.16)
+            public static let highlight = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.16)
+
+            /// colors.glass.edge · rgba(255, 255, 255, 0.10)
+            public static let edge = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.1)
+
+        }
+        /// colors.menu-surface · #2B2B2B
+        public static let menuSurface = Color(.sRGB, red: 43 / 255, green: 43 / 255, blue: 43 / 255, opacity: 1.0)
+    }
+
+    public enum Radius {
+        /// rounded.sm · 8px
+        public static let sm: CGFloat = 8
+        /// rounded.md · 12px
+        public static let md: CGFloat = 12
+        /// rounded.lg · 16px
+        public static let lg: CGFloat = 16
+        /// rounded.xl · 24px
+        public static let xl: CGFloat = 24
+        /// rounded.window · 30px
+        public static let window: CGFloat = 30
+        /// rounded.full · 9999px
+        public static let full: CGFloat = 9999
+    }
+
+    public enum Spacing {
+        /// spacing.xs · 4px
+        public static let xs: CGFloat = 4
+        /// spacing.sm · 8px
+        public static let sm: CGFloat = 8
+        /// spacing.md · 12px
+        public static let md: CGFloat = 12
+        /// spacing.lg · 16px
+        public static let lg: CGFloat = 16
+        /// spacing.xl · 20px
+        public static let xl: CGFloat = 20
+        /// spacing.xxl · 24px
+        public static let xxl: CGFloat = 24
+    }
+
+    public enum Typography {
+        /// typography.caption · -apple-system 10px 400
+        public static let caption = Font.system(size: 10, weight: .regular)
+
+        /// typography.label · -apple-system 11px 500
+        public static let label = Font.system(size: 11, weight: .medium)
+
+        /// typography.mono-caption · SF Mono 11px 400
+        public static let monoCaption = Font.system(size: 11, weight: .regular, design: .monospaced)
+
+        /// typography.mono · SF Mono 12px 400
+        public static let mono = Font.system(size: 12, weight: .regular, design: .monospaced)
+
+        /// typography.body · -apple-system 13px 400
+        public static let body = Font.system(size: 13, weight: .regular)
+
+        /// typography.body-strong · -apple-system 13px 500
+        public static let bodyStrong = Font.system(size: 13, weight: .medium)
+
+        /// typography.lead · -apple-system 16px 500
+        public static let lead = Font.system(size: 16, weight: .medium)
+
+        /// typography.title · -apple-system 17px 600
+        public static let title = Font.system(size: 17, weight: .semibold)
+
+        /// typography.icon-xs · -apple-system 10px 600
+        public static let iconXs = Font.system(size: 10, weight: .semibold)
+
+        /// typography.icon-sm · -apple-system 12px 600
+        public static let iconSm = Font.system(size: 12, weight: .semibold)
+
+        /// typography.icon-md · -apple-system 15px 500
+        public static let iconMd = Font.system(size: 15, weight: .medium)
+
+        /// typography.icon-lg · -apple-system 18px 500
+        public static let iconLg = Font.system(size: 18, weight: .medium)
+    }
+
+    public enum Motion {
+        /// motion.state-change · 200ms ease-in-out
+        public static let stateChange = Animation.easeInOut(duration: 0.2)
+        /// motion.state-change 的时长(秒):给 AppKit 那边自己起动画的地方用
+        public static let stateChangeDuration: TimeInterval = 0.2
+
+        /// motion.surface-fade · 350ms ease-in
+        public static let surfaceFade = Animation.easeIn(duration: 0.35)
+        /// motion.surface-fade 的时长(秒):给 AppKit 那边自己起动画的地方用
+        public static let surfaceFadeDuration: TimeInterval = 0.35
+    }
+}

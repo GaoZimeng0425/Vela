@@ -61,6 +61,22 @@ typography:
     fontFamily: -apple-system
     fontSize: 17px
     fontWeight: 600
+  icon-xs:
+    fontFamily: -apple-system
+    fontSize: 10px
+    fontWeight: 600
+  icon-sm:
+    fontFamily: -apple-system
+    fontSize: 12px
+    fontWeight: 600
+  icon-md:
+    fontFamily: -apple-system
+    fontSize: 15px
+    fontWeight: 500
+  icon-lg:
+    fontFamily: -apple-system
+    fontSize: 18px
+    fontWeight: 500
 rounded:
   sm: 8px
   md: 12px
@@ -259,7 +275,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **lead(16,中等字重)**:状态浮窗里那一句回复或提示。
 - **title(17,半粗)**:窗口标题({components.window-title})。
 
-图标的字号只用 10、12、15、18 四档,按视觉重量选,不按字面大小硬套——同一个 18 号,声纹图标看起来就比齿轮大。回复里的 markdown 标题用正文的倍数(一级两倍、二级一倍半),不另设字号。
+图标的字号只用 {typography.icon-xs}、{typography.icon-sm}、{typography.icon-md}、{typography.icon-lg} 四档(10、12、15、18),按视觉重量选,不按字面大小硬套——同一个 18 号,声纹图标看起来就比齿轮大;字重跟着档走,确实要换的在档上再压一级。回复里的 markdown 标题用正文的倍数(一级两倍、二级一倍半),不另设字号。
 
 ## Layout
 
@@ -342,7 +358,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **状态点**:对话窗口顶栏那一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
 - **浮窗里的一句话({components.floating-line})**:状态浮窗的主文案。
 - **对话窗口顶栏**:左边是头像与名字——头像是帆形 logo 染成白色(应用自己的标记,不用渐变,也不叠星芒),名字 17 号({components.window-title}),下面一粒状态点({components.status-dot-idle} / {components.status-dot-running})配一句「在线」或「正在处理…」;右边是置顶与关闭({components.icon-button})。
-- **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 10、12、15、18 里选。
+- **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 {typography.icon-xs}、{typography.icon-sm}、{typography.icon-md}、{typography.icon-lg} 里选。
 
 ## Do's and Don'ts
 
