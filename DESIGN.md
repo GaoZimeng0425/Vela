@@ -81,7 +81,7 @@ motion:
     timingFunction: ease-in-out
   surface-fade:
     duration: 350ms
-    timingFunction: ease-out
+    timingFunction: ease-in
 components:
   glass-card:
     backgroundColor: "{colors.glass.shade-top}"
@@ -162,27 +162,41 @@ components:
   voice-button-recording:
     backgroundColor: "{colors.recording}"
     textColor: "{colors.primary}"
+  voice-button-transcribing:
+    backgroundColor: "{colors.fill-active}"
     rounded: "{rounded.full}"
   button-release:
     backgroundColor: "{colors.green-tint}"
     textColor: "{colors.green}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
+  button-release-pressed:
+    backgroundColor: "rgba(48, 209, 89, 0.17)"
+    textColor: "rgba(48, 209, 89, 0.65)"
   button-refuse:
     backgroundColor: "{colors.fill-hover}"
     textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
+  button-refuse-pressed:
+    backgroundColor: "rgba(255, 255, 255, 0.05)"
+    textColor: "rgba(255, 255, 255, 0.65)"
   button-always:
     backgroundColor: "{colors.amber-tint}"
     textColor: "{colors.amber}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
+  button-always-pressed:
+    backgroundColor: "rgba(255, 179, 64, 0.14)"
+    textColor: "rgba(255, 179, 64, 0.65)"
   button-send:
     backgroundColor: "{colors.fill-emphasis}"
     textColor: "{colors.primary}"
     typography: "{typography.body-strong}"
     rounded: "{rounded.full}"
+  button-send-disabled:
+    backgroundColor: "{colors.fill-hover}"
+    textColor: "{colors.text-secondary}"
   icon-button:
     textColor: "{colors.text-secondary}"
     size: 28px
@@ -206,6 +220,8 @@ components:
 ## Overview
 
 **参照物:烟玻璃仪表。** 一块深色的烟玻璃浮在桌面上,白色的字与刻线像蚀刻在玻璃里,整块面板只有一盏琥珀色的指示灯——它在录音、在等你放行的时候才亮。像录音棚里的一台设备,不像网页,也不像手机 App。
+
+用它的人是在这台 Mac 上干活的你:正在写东西、写代码、查资料的中途,按住热键说一句就能听写,或者把要动手的活派出去,人不用离开手头的应用。
 
 Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,所以必须安静:不抢前台应用的戏,不靠颜色喊人,靠明暗分层让人一眼看出哪里能点。只有两件事允许它亮起来——正在听你说话,正在等你放行。做完就退场。
 
@@ -290,10 +306,11 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 动效只用来交代状态变化:快,不弹跳,不循环(持续状态除外)。
 
 - **状态切换**({motion.state-change},200ms,缓入缓出):展开与收起一轮的过程、一个工具组,以及浮窗里工具列表增减一行时的过渡。
-- **退场**({motion.surface-fade},350ms,缓出):状态浮窗空闲后淡出。
+- **退场**({motion.surface-fade},350ms,缓入):状态浮窗空闲后淡出。缓动的意图:留在屏上的状态变化用对称曲线,离开屏上的元素加速。
 - **语音按钮**:从圆变成长条用弹簧(response 0.3,damping 0.8),这是唯一允许有一点弹性的地方。
 - **持续状态用符号动画,不用布局动画**:听写时声纹的跳动、思考时星芒的脉动、执行时齿轮的呼吸——都是 SF Symbols 自己的效果,不改变任何尺寸。状态浮窗里有测试盯着尺寸,加布局动画会让它失效。
 - **不动的**:消息自动滚到底不加动画(流式输出每个增量都滚,加了会抖);置顶、关闭这类开关没有过渡。
+- **尊重系统的「减少动态效果」**:开着的时候,状态切换与退场不加动画(时长归零),声纹、星芒、齿轮这类表示持续状态的符号动画也停,只留静态的图标;语音按钮的形变改成直接切换。
 
 ## Voice & Content Strategy
 
@@ -314,11 +331,11 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **轮的组头**:一行说明文字加箭头,下面一道细线;点一下展开或收起这一轮的过程。
-- **胶囊按钮**:放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底。按下时整体变淡(不透明度 0.65)。自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)。
+- **胶囊按钮**:放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底。按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)。
 - **徽标**:一粒胶囊里的一个词。「待放行」是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
 - **权限档胶囊**:一粒胶囊,里面是当前档的图标与名字。标准档不抢眼(就是 {components.chip});自动放行档的字是橙的({components.chip-auto}),只读规划档的字是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
-- **语音按钮**:一粒胶囊,空闲时是白阶底,录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动。
-- **发送按钮({components.button-send})**:有字可发时白阶提到最高,没字时退回 {colors.fill-hover}、文字变灰。
+- **语音按钮**:一粒胶囊,空闲时是白阶底,录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动;转写中是 {components.voice-button-transcribing},点不了。
+- **发送按钮({components.button-send})**:有字可发时白阶提到最高;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰,点不了。
 - **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停提示写清按了会怎样。
 - **任务卡({components.task-card})**:任务看板上一件任务的那张卡,也出现在对话窗口的消息列表里。上面的放行条与状态浮窗的放行卡共用同一套零件——浮窗用常规号,任务卡小一号。
 - **放行卡**:状态浮窗的待放行形态。徽标、问的话、命令块({components.code-block})、范围说明、一排三个按钮;顺序固定——拒绝在最左,放行在最右,「始终允许」夹在中间。
@@ -329,8 +346,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 ## Do's and Don'ts
 
-- **要**先读这份文件再动界面;要加新的一档,先在这里加上并写明现有的为什么不够。
-- **要**在亮色和暗色两种桌面上都看过玻璃上的字——它浮在用户的桌面上,桌面是不受控的。
+- **要**保证玻璃最浅处(卡顶)的字在亮色的桌面上也读得清——它浮在用户的桌面上,桌面是不受控的。
 - **要**用白色的不透明度分主次:越重要越白、越实。
 - **不要**给玻璃染色:不要暖色、粉色、紫色的卡底,不要第二种玻璃。深浅只靠压暗的程度与材质的厚薄。
 - **不要**把琥珀用在声音与「需要你」以外的地方。琥珀越多,它亮起时越没人看。
