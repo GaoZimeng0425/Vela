@@ -287,11 +287,11 @@ public struct AgentLoop: Sendable {
             throw ModelStreamIncomplete()
         }
 
-        /// 一步:步边界(收插队格 → 挂钩 → 压缩检查)→ 取观察 → 发请求 → 入账 → 执行调用。
+        /// 一步:步边界只过一次(挂钩 → 收插队格 → 追加条目 → 拼请求尾部),然后一次或多次尝试:
+        /// 压缩检查 → 再收一次插队 → 取观察 → 发请求 → 入账 → 执行调用。
         /// - Parameter wrapUp: 收尾那一问(ADR-0026 第 6 节)要往请求尾部加的话;nil = 寻常的一步。
         ///   收尾那一步不读插队格、不带工具;步边界照常问(要尾部的话),但不认收口。
-        /// - Parameter attempt: 这一步是第几次尝试(请求出错后挂钩说重试会从头再来)
-        func step(_ number: Int, attempt: Int, wrapUp: TailAddition?) async throws -> StepEnd {
+        func step(_ number: Int, wrapUp: TailAddition?) async throws -> StepEnd {
             // 步边界(ADR-0024 4.4 第 2 条):挂钩 → 收插队格 → 压缩检查 → 发请求。
             // 先问挂钩再收插队格:收了口就不收了,格子里的留给运行器挪去排队;没收口,读进的插话排在挂钩追加的条目前面。
             // 压缩可能不快,压缩期间到的插话在发请求前再收一次(压缩期间被停止就不再收)
@@ -308,153 +308,155 @@ public struct AgentLoop: Sendable {
             let specs = wrapping ? [] : tools.specs
             let envelope = RequestEnvelope(system: system, tools: specs, runtimeContext: tail.text,
                                            runFirstSeq: runFirstSeq, observes: sensors != nil)
-            if try await events.emit(CompactionWillRun(step: number, envelope: envelope)) != .skipCompaction {
-                _ = try await compact(.stepBoundary, envelope)
-            }
-            try checkCancellation()
-            if !wrapping { try await readSteer() }
-            // 「思考中」照旧在取观察之前发:界面一进这一步就知道在想了。ADR 第 3 节的示意把它画在取观察之后,
-            // 那会让界面晚一拍(等截完屏);这里不改顺序
-            try await events.emit(Thinking(step: number))
-            if let sensors {
-                // 传感器负责取,「取观察之后」的挂钩负责改
-                let taken = ObservationWillRecord(step: number, observation: await sensors.observe())
-                try await record(.observation(taken.amended(by: try await events.emit(taken)).observation))
-            }
 
-            var reply: AssistantMessage
-            var stamp: RequestStamp
-            /// 强制压缩后重发过了:再超长就不重发了
-            var resent = false
-            do {
-                do {
-                    let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
-                    stamp = sentStamp
-                    reply = try await ask(sent)
-                } catch let overflow as ContextWindowExceeded {
-                    // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
-                    // 模型视图没变(压不出东西、或摘要在退避中)就不白发,重发仍超长也不再来——都按模型出错收尾。
-                    // 上下文超长不算「请求出错后」,不问重试(ADR-0026 4.1)
-                    guard !resent, try await compact(.contextOverflow, envelope) else {
-                        throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: overflow)
-                    }
-                    try Task.checkCancellation()
-                    resent = true
-                    let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
-                    stamp = sentStamp
-                    reply = try await ask(sent)
+            /// 一次尝试。重试不再问步边界:收口、追加条目、尾部加话一步只算一次,空转识别也不会把上一步重数一遍
+            func attempt(_ tryNumber: Int) async throws -> StepEnd {
+                if try await events.emit(CompactionWillRun(step: number, envelope: envelope)) != .skipCompaction {
+                    _ = try await compact(.stepBoundary, envelope)
                 }
-            } catch let aborted as LoopAborted {
-                throw aborted
-            } catch is CancellationError {
-                throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
-            } catch {
-                // 请求出错后(ADR-0026 4.1;强制压缩后重发的那次出错也走这里):挂钩说重试就整步重发
-                // (从这一步的开头重来,照常做压缩检查与取观察);都没意见、或明确放弃,按模型出错收尾
-                let decision = try await events.emit(RequestDidFail(step: number, attempt: attempt, error: error))
-                if decision.decided, let delay = decision.delay { throw RetryStep(delay: delay) }
-                throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
-            }
-            // 收尾那一问不带工具:模型回了调用也不留——留着没有结果,下一轮请求就带着「有调用、没结果」的历史
-            reply = wrapping ? AssistantMessage(text: reply.text) : Self.uniquingCallIDs(reply, used: &usedCallIDs)
-            let willRecord = ReplyWillRecord(step: number, reply: reply, wrapUp: wrapping)
-            let edit = try await events.emit(willRecord)
-            // 只能减不能加:改完循环校验,不过按挂钩出错算
-            guard edit.validates(against: reply) else {
-                throw LoopHookFailure(hook: edit.hook ?? ReplyWillRecord.name, event: ReplyWillRecord.name,
-                                      underlying: ReplyEditRejected(detail: "回复只能减不能加:留下的调用得是原回复里的一段,文字得是原文删出来的"))
-            }
-            reply = willRecord.amended(by: edit).reply
-            try await record(.assistant(reply), stamp: stamp)
-            lastText = reply.text
-            lastOutcomes = []
-            if reply.calls.isEmpty {
-                // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
-                // 已是最后一步就照常收口,那批话由运行器另开一轮
-                if !wrapping, number < maxSteps, inbox?.hasSteer == true { return .next }
-                return .turn(LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false, stuck: false))
-            }
+                try checkCancellation()
+                if !wrapping { try await readSteer() }
+                // 「思考中」照旧在取观察之前发:界面一进这一步就知道在想了。ADR 第 3 节的示意把它画在取观察之后,
+                // 那会让界面晚一拍(等截完屏);这里不改顺序
+                try await events.emit(Thinking(step: number))
+                if let sensors {
+                    // 传感器负责取,「取观察之后」的挂钩负责改
+                    let taken = ObservationWillRecord(step: number, observation: await sensors.observe())
+                    try await record(.observation(taken.amended(by: try await events.emit(taken)).observation))
+                }
 
-            // 调用编排:前面挂钩定下的后面不再改,都没说的按「执行(单独)」
-            let plan = try await events.emit(PlanCalls(step: number, calls: reply.calls))
-            var blocked = false
-            var outcomes: [CallOutcome] = []
-            outcomes.reserveCapacity(reply.calls.count)
-            for (index, call) in reply.calls.enumerated() {
-                // 协议要求每个调用都有结果;超出单轮上限、前一个失败的、编排说不执行的,各回一条结果
-                let skipped: ToolResult?
-                if index >= maxCallsPerTurn {
-                    skipped = ToolResult(effect: .refused,
-                                         detail: "未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")
-                } else if blocked {
-                    skipped = .failure("未执行:前一个动作失败")
-                } else if case .skip(let result)? = plan.verdicts[index] {
-                    skipped = result
-                } else {
-                    skipped = nil
-                }
-                if let skipped {
-                    try await record(.toolResult(callID: call.id, name: call.name, result: skipped))
-                    outcomes.append(CallOutcome(call: call, result: skipped, delivered: false))
-                    continue
-                }
+                var reply: AssistantMessage
+                var stamp: RequestStamp
+                /// 强制压缩后重发过了:再超长就不重发了
+                var resent = false
                 do {
-                    let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
-                    if let refused = verdict.result {
-                        try await record(.toolResult(callID: call.id, name: call.name, result: refused))
-                        outcomes.append(CallOutcome(call: call, result: refused, delivered: false))
-                        continue
+                    do {
+                        let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
+                        stamp = sentStamp
+                        reply = try await ask(sent)
+                    } catch let overflow as ContextWindowExceeded {
+                        // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
+                        // 模型视图没变(压不出东西、或摘要在退避中)就不白发,重发仍超长也不再来——都按模型出错收尾。
+                        // 上下文超长不算「请求出错后」,不问重试(ADR-0026 4.1)
+                        guard !resent, try await compact(.contextOverflow, envelope) else {
+                            throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: overflow)
+                        }
+                        try Task.checkCancellation()
+                        resent = true
+                        let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
+                        stamp = sentStamp
+                        reply = try await ask(sent)
                     }
-                    try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
-                    try await events.emit(Executing(step: number, call: call))
-                    let came = ResultWillRecord(step: number, call: call, result: try await tools.execute(call))
-                    let result = came.amended(by: try await events.emit(came)).result
-                    try await events.emit(ToolFinished(call: call, result: result))
-                    try await record(.toolResult(callID: call.id, name: call.name, result: result))
-                    outcomes.append(CallOutcome(call: call, result: result, delivered: true))
-                    lastToolOK = result.ok
-                    blocked = !result.ok
-                    // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
-                    if Task.isCancelled {
-                        await pairRest(reply.calls, after: index)
-                        throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
-                    }
-                } catch let denied as GateDenied {
-                    await pair(.failure("已取消:放行被拒——\(denied.reason)"), for: call)
-                    await pairRest(reply.calls, after: index)
-                    throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
-                } catch is CancellationError {
-                    // 执行中/执行前被打断(execute 抛出或执行前检查):结果必未入账(已入账路径
-                    // 走上面的 LoopAborted 直抛),补配对后交完整日志
-                    await pair(.failure("已取消:会话被打断"), for: call)
-                    await pairRest(reply.calls, after: index)
-                    throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
-                } catch let failure as LoopHookFailure {
-                    // 挂钩出错(ADR-0028):这一轮照出错收尾,账照样配齐,原因里写明是哪个挂钩
-                    await pair(.failure("未执行:挂钩出错:\(failure.hook)"), for: call)
-                    await pairRest(reply.calls, after: index, detail: "未执行:前一个动作出错")
-                    throw LoopAborted(conversation: log, reason: "\(LoopAborted.hookErrorReason):\(failure.hook)",
-                                      underlying: failure.underlying)
                 } catch let aborted as LoopAborted {
                     throw aborted
+                } catch is CancellationError {
+                    throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                 } catch {
-                    await pair(.failure("出错:\(error.localizedDescription)"), for: call)
-                    await pairRest(reply.calls, after: index, detail: "未执行:前一个动作出错")
-                    throw LoopAborted(conversation: log, reason: LoopAborted.toolErrorReason, underlying: error)
+                    // 请求出错后(ADR-0026 4.1;强制压缩后重发的那次出错也走这里):挂钩说重试就重来
+                    // (从压缩检查起,照常重取观察);都没意见、或明确放弃,按模型出错收尾
+                    let decision = try await events.emit(RequestDidFail(step: number, attempt: tryNumber, error: error))
+                    if decision.decided, let delay = decision.delay { throw RetryStep(delay: delay) }
+                    throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
                 }
-            }
-            lastOutcomes = outcomes
-            return .next
-        }
+                // 收尾那一问不带工具:模型回了调用也不留——留着没有结果,下一轮请求就带着「有调用、没结果」的历史
+                reply = wrapping ? AssistantMessage(text: reply.text) : Self.uniquingCallIDs(reply, used: &usedCallIDs)
+                let willRecord = ReplyWillRecord(step: number, reply: reply, wrapUp: wrapping)
+                let edit = try await events.emit(willRecord)
+                // 只能减不能加:改完循环校验,不过按挂钩出错算
+                guard edit.validates(against: reply) else {
+                    throw LoopHookFailure(hook: edit.hook ?? ReplyWillRecord.name, event: ReplyWillRecord.name,
+                                          underlying: ReplyEditRejected(detail: "回复只能减不能加:留下的调用得是原回复里的一段,文字得是原文删出来的"))
+                }
+                reply = willRecord.amended(by: edit).reply
+                try await record(.assistant(reply), stamp: stamp)
+                lastText = reply.text
+                lastOutcomes = []
+                if reply.calls.isEmpty {
+                    // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
+                    // 已是最后一步就照常收口,那批话由运行器另开一轮
+                    if !wrapping, number < maxSteps, inbox?.hasSteer == true { return .next }
+                    return .turn(LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false, stuck: false))
+                }
 
-        /// 跑一步;「请求出错后」的挂钩说重试,就等一等(等待能被停止打断)、从这一步的开头重来
-        func runStep(_ number: Int, wrapUp: TailAddition?) async throws -> StepEnd {
-            var attempt = 0
+                // 调用编排:前面挂钩定下的后面不再改,都没说的按「执行(单独)」
+                let plan = try await events.emit(PlanCalls(step: number, calls: reply.calls))
+                var blocked = false
+                var outcomes: [CallOutcome] = []
+                outcomes.reserveCapacity(reply.calls.count)
+                for (index, call) in reply.calls.enumerated() {
+                    // 协议要求每个调用都有结果;超出单轮上限、前一个失败的、编排说不执行的,各回一条结果
+                    let skipped: ToolResult?
+                    if index >= maxCallsPerTurn {
+                        skipped = ToolResult(effect: .refused,
+                                             detail: "未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")
+                    } else if blocked {
+                        skipped = .failure("未执行:前一个动作失败")
+                    } else if case .skip(let result)? = plan.verdicts[index] {
+                        skipped = result
+                    } else {
+                        skipped = nil
+                    }
+                    if let skipped {
+                        try await record(.toolResult(callID: call.id, name: call.name, result: skipped))
+                        outcomes.append(CallOutcome(call: call, result: skipped, delivered: false))
+                        continue
+                    }
+                    do {
+                        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
+                        if let refused = verdict.result {
+                            try await record(.toolResult(callID: call.id, name: call.name, result: refused))
+                            outcomes.append(CallOutcome(call: call, result: refused, delivered: false))
+                            continue
+                        }
+                        try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
+                        try await events.emit(Executing(step: number, call: call))
+                        let came = ResultWillRecord(step: number, call: call, result: try await tools.execute(call))
+                        let result = came.amended(by: try await events.emit(came)).result
+                        try await events.emit(ToolFinished(call: call, result: result))
+                        try await record(.toolResult(callID: call.id, name: call.name, result: result))
+                        outcomes.append(CallOutcome(call: call, result: result, delivered: true))
+                        lastToolOK = result.ok
+                        blocked = !result.ok
+                        // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
+                        if Task.isCancelled {
+                            await pairRest(reply.calls, after: index)
+                            throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                        }
+                    } catch let denied as GateDenied {
+                        await pair(.failure("已取消:放行被拒——\(denied.reason)"), for: call)
+                        await pairRest(reply.calls, after: index)
+                        throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
+                    } catch is CancellationError {
+                        // 执行中/执行前被打断(execute 抛出或执行前检查):结果必未入账(已入账路径
+                        // 走上面的 LoopAborted 直抛),补配对后交完整日志
+                        await pair(.failure("已取消:会话被打断"), for: call)
+                        await pairRest(reply.calls, after: index)
+                        throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                    } catch let failure as LoopHookFailure {
+                        // 挂钩出错(ADR-0028):这一轮照出错收尾,账照样配齐,原因里写明是哪个挂钩
+                        await pair(.failure("未执行:挂钩出错:\(failure.hook)"), for: call)
+                        await pairRest(reply.calls, after: index, detail: "未执行:前一个动作出错")
+                        throw LoopAborted(conversation: log, reason: "\(LoopAborted.hookErrorReason):\(failure.hook)",
+                                          underlying: failure.underlying)
+                    } catch let aborted as LoopAborted {
+                        throw aborted
+                    } catch {
+                        await pair(.failure("出错:\(error.localizedDescription)"), for: call)
+                        await pairRest(reply.calls, after: index, detail: "未执行:前一个动作出错")
+                        throw LoopAborted(conversation: log, reason: LoopAborted.toolErrorReason, underlying: error)
+                    }
+                }
+                lastOutcomes = outcomes
+                return .next
+            }
+
+            var tries = 0
             while true {
-                attempt += 1
+                tries += 1
                 do {
-                    return try await step(number, attempt: attempt, wrapUp: wrapUp)
+                    return try await attempt(tries)
                 } catch let retry as RetryStep {
+                    // 等一等(等待能被停止打断),再从压缩检查起重来
                     try await Task.sleep(for: retry.delay)
                 }
             }
@@ -469,7 +471,7 @@ public struct AgentLoop: Sendable {
             steps: for number in 1...maxSteps {
                 try checkCancellation()
                 lastStep = number
-                if case .turn(let outcome) = try await runStep(number, wrapUp: nil) {
+                if case .turn(let outcome) = try await step(number, wrapUp: nil) {
                     ended = outcome
                     break steps
                 }
@@ -502,7 +504,7 @@ public struct AgentLoop: Sendable {
                                       hitStepLimit: done.hitStepLimit, stuck: done.stuck, boundaryEnding: done.boundaryEnding)
             if let again = closing.again {
                 do {
-                    if case .turn(let closed) = try await runStep(lastStep + 1, wrapUp: again) {
+                    if case .turn(let closed) = try await step(lastStep + 1, wrapUp: again) {
                         outcome = LoopOutcome(conversation: closed.conversation, finalText: closed.finalText,
                                               lastToolOK: done.lastToolOK, hitStepLimit: done.hitStepLimit, stuck: done.stuck,
                                               boundaryEnding: done.boundaryEnding)

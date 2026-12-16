@@ -225,7 +225,7 @@ struct LoopHooksTests {
         #expect(try requests(outcome.conversation).map(\.controls) == [controls])
     }
 
-    @Test("请求出错后说重试:从这一步的开头整步重发,照常做压缩检查、重取观察;放弃就按模型出错收尾")
+    @Test("请求出错后说重试:步边界不再问,从压缩检查起重来——照常做压缩检查、重取观察;放弃就按模型出错收尾")
     func retryRedoesWholeStep() async throws {
         let events = LoopEvents()
         let trail = EventTrail().register(on: events)
@@ -244,9 +244,43 @@ struct LoopHooksTests {
         #expect(outcome.conversation.items.filter { if case .observation = $0 { true } else { false } }.count == 3)
         #expect(trail.all.prefix(10) == [
             "runDidStart", "stepBoundary", "compactionWillRun", "thinking", "observationWillRecord", "appended",
-            "requestWillSend", "requestAppended", "requestDidFail", "stepBoundary",
+            "requestWillSend", "requestAppended", "requestDidFail", "compactionWillRun",
         ])
         #expect(trail.all.filter { $0 == "requestDidFail" }.count == 1)
+        // 两步各问一次步边界,重试的那次没有
+        #expect(trail.all.filter { $0 == "stepBoundary" }.count == 2)
+    }
+
+    @Test("重试不重数上一步:连着被拦差一步到数、这一步请求出错重试后又给拦,要到下一步的步边界才收口")
+    func retryDoesNotRecountPreviousStep() async throws {
+        let events = LoopEvents()
+        SpinDetection(events)
+        events.on("拦路的") { (event: CallWillExecute) -> CallBlock in .block(detail: "拦下了 \(event.call.id)") }
+        events.on("重试") { (_: RequestDidFail) -> RetryDecision in .retry(after: .zero) }
+        // 前 limit - 1 步、出错的那一步(重试后)都被拦:一共 limit 步
+        let limit = AgentLoop.stuckStepLimit
+        var beats = (1..<limit).map { ScriptedBeat.call("c\($0)", "look") }
+        beats += [.modelFails, .call("c\(limit)", "look"), .say("不该到这")]
+        let model = ScriptedLoopModel(beats)
+        let outcome = try await loop(model, events: events).run(start)
+        #expect(outcome.stuck)
+        #expect(!outcome.hitStepLimit)
+        #expect(model.requests.count == limit + 1)  // 出错前 limit 次,重试那次算上
+        #expect(results(outcome.conversation).count == limit)
+    }
+
+    @Test("重试不重复步边界上的加话:追加的条目只入账一条,尾部加话两次请求带的是同一段")
+    func retryKeepsBoundaryAdditionsOnce() async throws {
+        let events = LoopEvents()
+        events.on("重试") { (_: RequestDidFail) -> RetryDecision in .retry(after: .zero) }
+        events.on("边界补一句") { (_: StepBoundary) -> StepDecision in
+            StepDecision(added: AddedEntries(["边界补的"]), tail: TailAddition(perStep: ["尾部"]))
+        }
+        let model = ScriptedLoopModel([.modelFails, .say("好")])
+        let outcome = try await loop(model, events: events).run(start, opening: [OpeningInput(id: "e1", text: "任务")])
+        #expect(outcome.finalText == "好")
+        #expect(users(outcome.conversation) == ["任务", "边界补的"])
+        #expect(model.requests.map(\.runtimeContext) == ["尾部", "尾部"])
     }
 
     @Test("重试的等待能被停止打断:按打断收尾")
