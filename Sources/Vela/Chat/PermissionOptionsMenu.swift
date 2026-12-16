@@ -1,25 +1,17 @@
 import AgentCore
 import SwiftUI
 
-/// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开三档任选。
+/// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
+/// 不用系统菜单:它是半透明的,会把后面暖色的卡片透上来;自绘的底不透明,样子照 ZCode 的模式菜单。
+/// 下拉单与「点别处收起」画在对话窗口内容那一层(见 ChatView.permissionMenuLayer),这里只管胶囊、把自己的位置报上去。
 /// 只管当面发起的任务;定时、Webhook 起头的任务始终按「标准」。每次启动回到「标准」,这里不存档。
 struct PermissionOptionsMenu: View {
     @ObservedObject var options: PermissionOptions
+    /// 下拉单开没开(对话窗口内容持有:点别处、切走窗口、按 Esc 都在那边收起)
+    @Binding var isOpen: Bool
 
     var body: some View {
-        Menu {
-            ForEach(PermissionMode.allCases, id: \.self) { mode in
-                Button { options.select(mode) } label: {
-                    if mode == options.mode {
-                        Label("\(mode.title) · \(mode.detail)", systemImage: "checkmark")
-                    } else {
-                        Text("\(mode.title) · \(mode.detail)")
-                    }
-                }
-            }
-            Divider()
-            Text("定时与 Webhook 起头的任务始终按「标准」;每次启动回到「标准」")
-        } label: {
+        Button { isOpen.toggle() } label: {
             HStack(spacing: 4) {
                 Image(systemName: Self.symbol(for: options.mode))
                 Text(options.mode.title)
@@ -32,10 +24,10 @@ struct PermissionOptionsMenu: View {
             .background(Capsule().fill(Color.white.opacity(0.07)))
             .contentShape(Capsule())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("权限档:\(options.mode.title)——\(options.mode.detail)")
+        .buttonStyle(.plain)
+        .anchorPreference(key: PermissionMenuAnchorKey.self, value: .bounds) { $0 }
+        // 「定时与 Webhook 起头的任务始终按标准、每次启动回标准」原先写在系统菜单脚注里;下拉单照 ZCode 不带脚注,挪到这里
+        .help("权限档:\(options.mode.title)——\(options.mode.detail)。定时与 Webhook 起头的任务始终按「标准」;每次启动回到「标准」")
         .accessibilityLabel("权限档")
         .accessibilityValue(options.mode.title)
     }
@@ -49,11 +41,108 @@ struct PermissionOptionsMenu: View {
         }
     }
 
-    private static func symbol(for mode: PermissionMode) -> String {
+    /// 档的图标:胶囊与下拉单里的行用同一个
+    static func symbol(for mode: PermissionMode) -> String {
         switch mode {
         case .standard: "shield"
         case .autoApprove: "checkmark.shield"
         case .readOnly: "eye"
         }
+    }
+}
+
+/// 胶囊在窗口里的位置:下拉单按它定位
+struct PermissionMenuAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// 权限档的下拉单(照 ZCode 的模式菜单):深灰不透明的底加一圈细边,每档一行——图标、档名、一句说明,选中的那行右侧打勾。
+/// 上下键移动的高亮与指针悬停共用同一行
+struct PermissionMenuList: View {
+    @ObservedObject var options: PermissionOptions
+    @Binding var highlighted: Int
+    let pick: (PermissionMode) -> Void
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(PermissionMode.allCases.enumerated()), id: \.offset) { index, mode in
+                Button { pick(mode) } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: PermissionOptionsMenu.symbol(for: mode))
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 18, height: 18)
+                            .padding(.top, 1)
+                            .foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(mode.title).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1)
+                            Text(mode.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                        // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .opacity(mode == options.mode ? 1 : 0)
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(highlighted == index ? 0.07 : 0))
+                )
+                .onHover { over in if over { highlighted = index } }
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(white: 0.17))  // 浮层的底色:中性深灰,不透明
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+        )
+    }
+}
+
+/// 下拉单开着时接管几个键(照 ZCode 的下拉单):Esc 收起、上下键移动高亮、回车选中。
+/// 装的是本应用的事件监视器,不动输入框的焦点;别的键照常放行
+@MainActor
+final class PermissionMenuKeys {
+    enum Action { case close, down, up, confirm }
+    private var monitor: Any?
+
+    /// 这个按键对应哪个动作;不是下拉单管的键返回 nil
+    nonisolated static func action(for event: NSEvent) -> Action? {
+        switch event.keyCode {
+        case 53: .close  // Esc
+        case 125: .down
+        case 126: .up
+        case 36, 76: .confirm  // 回车、小键盘回车
+        default: nil
+        }
+    }
+
+    func install(_ handle: @escaping @MainActor (Action) -> Void) {
+        remove()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let action = Self.action(for: event) else { return event }
+            MainActor.assumeIsolated { handle(action) }
+            return nil  // 接管的键不再往下发
+        }
+    }
+
+    func remove() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 }

@@ -1,11 +1,12 @@
+import AgentCore
 import MarkdownUI
 import Session
 import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 对话窗口内容(ADR-0021):暖色半透明圆角卡片。消息列表铺满整张卡片,顶栏与输入卡片浮在它上面(第 8 条):
-/// 消息滚过时从两者底下穿过——顶栏底下是背景模糊,输入卡片是浮起来的卡片。
+/// 对话窗口内容(ADR-0021):暖色半透明圆角卡片。消息列表铺满整张卡片,按轮排——过程收在组头下,只留最终回复(第 8、9 条);
+/// 顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:顶栏底下是背景模糊,输入卡片是浮起来的卡片。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,卡片的底色与圆角都由这里画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
@@ -21,9 +22,22 @@ struct ChatView: View {
     var permissions: PermissionOptions? = nil
 
     @State private var inputHeight: CGFloat = 26
+    /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
+    @State private var historyOverrides: [Int: Bool] = [:]
+    /// 展开着的工具组(按组里第一条消息的号)
+    @State private var openGroups: Set<Int> = []
+    /// 看着跑完的各轮用了几秒,按轮首条消息的号记(回填的历史没有时刻,量不到)
+    @State private var workedFor: [Int: TimeInterval] = [:]
+    @State private var turnClock: (firstID: Int, startedAt: Date)?
+    /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
+    /// 点窗口里任何别处都要收起;胶囊在输入卡片里,只把自己的位置报上来
+    @State private var permissionMenuOpen = false
+    @State private var permissionMenuHighlight = 0
+    @State private var permissionMenuKeys = PermissionMenuKeys()
 
     var body: some View {
         messageList
+        .overlayPreferenceValue(PermissionMenuAnchorKey.self) { permissionMenuLayer($0) }
         .background(ChatCardBackground())
         .clipShape(RoundedRectangle(cornerRadius: ChatStyle.cardRadius, style: .continuous))
         .overlay(
@@ -33,6 +47,30 @@ struct ChatView: View {
         .environment(\.colorScheme, .dark)
         .frame(minWidth: 360, minHeight: 360)
         .ignoresSafeArea()  // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
+        .onChange(of: feed.isRunning) { _, running in trackTurnClock(running: running) }
+        .onChange(of: permissionMenuOpen) { _, open in
+            if open {
+                permissionMenuHighlight = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
+                permissionMenuKeys.install { action in
+                    let count = PermissionMode.allCases.count
+                    switch action {
+                    case .close: permissionMenuOpen = false
+                    case .down: permissionMenuHighlight = (permissionMenuHighlight + 1) % count
+                    case .up: permissionMenuHighlight = (permissionMenuHighlight + count - 1) % count
+                    case .confirm:
+                        permissions?.select(PermissionMode.allCases[permissionMenuHighlight])
+                        permissionMenuOpen = false
+                    }
+                }
+            } else {
+                permissionMenuKeys.remove()
+            }
+        }
+        .onDisappear { permissionMenuKeys.remove() }
+        // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            permissionMenuOpen = false
+        }
     }
 
     // MARK: - 顶部身份栏
@@ -73,6 +111,8 @@ struct ChatView: View {
         .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 8)
+        // 整条顶栏连空白处一起接住点击与拖动:底下压着可选中文字的气泡,别让点击穿过去;空白处拖动照旧能挪窗口
+        .contentShape(Rectangle())
     }
 
     /// 置顶开关(ADR-0021 第 7 条):点一下浮到其他窗口前面,再点收回;图标实心 = 置顶中
@@ -102,12 +142,13 @@ struct ChatView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                     }
-                    ForEach(feed.messages) { message in
-                        // 任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
-                        if case .task(let taskID) = message.kind {
-                            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions).id(message.id)
-                        } else {
-                            ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+                    // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
+                    ForEach(ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning), id: \.id) { block in
+                        switch block {
+                        case .loose(let messages):
+                            ForEach(messages) { message in row(message) }
+                        case .turn(let turn):
+                            turnBody(turn)
                         }
                     }
                     if feed.isRunning {
@@ -128,6 +169,98 @@ struct ChatView: View {
             .onAppear { scrollToBottom(proxy) }
         }
     }
+
+    /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
+    @ViewBuilder
+    private func row(_ message: ChatFeed.Message) -> some View {
+        if case .task(let taskID) = message.kind {
+            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions).id(message.id)
+        } else {
+            ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+        }
+    }
+
+    /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
+    /// 正在跑的轮摊开过程、不出组头;没有最终回复的轮(出错、被打断)也摊开
+    @ViewBuilder
+    private func turnBody(_ turn: ChatTurns.Turn) -> some View {
+        let firstHistory = turn.items.firstIndex { item in if case .history = item { true } else { false } }
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(turn.items.enumerated()), id: \.element.id) { index, item in
+                switch item {
+                case .history(let messages):
+                    // 组头只出一次,放在第一段过程前面
+                    if index == firstHistory, !turn.isRunning {
+                        HistoryHeader(label: ChatTurns.historyLabel(workedSeconds: workedFor[turn.firstID]),
+                                      open: historyOpen(turn)) { historyOverrides[turn.firstID] = !historyOpen(turn) }
+                    }
+                    if historyOpen(turn) { historyChunk(messages, done: !turn.isRunning) }
+                case .shown(let message):
+                    row(message)
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: historyOpen(turn))
+    }
+
+    private func historyOpen(_ turn: ChatTurns.Turn) -> Bool {
+        historyOverrides[turn.firstID] ?? (turn.isRunning || !turn.hasFinalReply)
+    }
+
+    /// 一段过程:连着的、认得类别的工具调用合成一组(组头报个数,点开才见每一行),其余各占一行
+    @ViewBuilder
+    private func historyChunk(_ messages: [ChatFeed.Message], done: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(ChatToolGroups.items(in: messages), id: \.id) { item in
+                switch item {
+                case .row(let message):
+                    row(message)
+                case .group(let messages, let categories):
+                    ToolGroup(messages: messages, categories: categories, done: done,
+                              open: openGroups.contains(messages[0].id)) { toggleGroup(messages[0].id) }
+                }
+            }
+        }
+    }
+
+    private func toggleGroup(_ firstID: Int) {
+        if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
+    }
+
+    /// 开跑时记下时刻,跑完算出这一轮用了几秒(只算窗口开着、看着它跑的那些轮)
+    private func trackTurnClock(running: Bool) {
+        if running {
+            if case .turn(let turn) = ChatTurns.blocks(messages: feed.messages, isRunning: true).last {
+                turnClock = (turn.firstID, .now)
+            }
+        } else if let clock = turnClock {
+            workedFor[clock.firstID] = Date.now.timeIntervalSince(clock.startedAt)
+            turnClock = nil
+        }
+    }
+
+    /// 权限档的下拉单(照 ZCode 的模式菜单):盖在整个窗口内容之上,锚在胶囊上方;底下垫一层透明的,接住「点别处」
+    @ViewBuilder
+    private func permissionMenuLayer(_ anchor: Anchor<CGRect>?) -> some View {
+        if permissionMenuOpen, let permissions, let anchor {
+            GeometryReader { proxy in
+                let frame = proxy[anchor]
+                ZStack(alignment: .bottomLeading) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { permissionMenuOpen = false }
+                    PermissionMenuList(options: permissions, highlighted: $permissionMenuHighlight) { mode in
+                        permissions.select(mode)
+                        permissionMenuOpen = false
+                    }
+                    .frame(width: Self.permissionMenuWidth)
+                    // 左缘比胶囊往外让 4pt:菜单里图标的横位置正好对上胶囊里的图标;贴到卡片边就不让了
+                    .padding(.leading, min(max(frame.minX - 4, 8), max(proxy.size.width - Self.permissionMenuWidth - 8, 8)))
+                    .padding(.bottom, proxy.size.height - frame.minY + 4)
+                }
+            }
+        }
+    }
+
+    private static let permissionMenuWidth: CGFloat = 256
 
     private static let runningID = -1
 
@@ -156,8 +289,7 @@ struct ChatView: View {
                 }
             HStack(spacing: 14) {
                 VoiceInputButton(voice: voice, meter: .microphone)
-                Text("⇧↩ 换行").font(.system(size: 11)).foregroundStyle(.tertiary)
-                if let permissions { PermissionOptionsMenu(options: permissions) }
+                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
                 Spacer()
                 sendButton
             }
@@ -177,6 +309,8 @@ struct ChatView: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 12)
+        // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
+        .contentShape(Rectangle())
     }
 
     private var sendButton: some View {
@@ -393,6 +527,84 @@ private final class DraggableEffectView: NSVisualEffectView {
     override var mouseDownCanMoveWindow: Bool { true }
 }
 
+/// 轮的组头(照 ZCode):一行字加一个箭头,下面一道细线;点一下展开或收起这一轮的过程
+private struct HistoryHeader: View {
+    let label: String
+    let open: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Text(label)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) { Rectangle().fill(ChatStyle.line).frame(height: 1) }
+        .animation(.easeInOut(duration: 0.2), value: open)
+        .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")
+    }
+}
+
+/// 过程里连着的一串工具调用(照 ZCode):组头是图标加个数,点开才见每一行,左边一条竖线串着。
+/// 箭头平时不露,指针移上去或展开时才出来
+private struct ToolGroup: View {
+    let messages: [ChatFeed.Message]
+    let categories: [ChatToolCategory]
+    /// 这一轮做完了:组头的个数带「已」
+    let done: Bool
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: 8) {
+                    Image(systemName: ChatToolCategory.symbol(for: categories))
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 16)
+                    Text(ChatToolCategory.summary(of: categories, done: done))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .opacity(open || hovering ? 1 : 0)
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            if open {
+                HStack(alignment: .top, spacing: 0) {
+                    Rectangle().fill(ChatStyle.line).frame(width: 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(messages) { message in
+                            if case .tool(_, let name, let summary, let status) = message.kind {
+                                ToolLine(name: name, summary: summary, status: status).id(message.id)
+                            }
+                        }
+                    }
+                    .padding(.leading, 12)
+                }
+                .padding(.leading, 7)
+                .padding(.top, 8)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: open)
+    }
+}
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
     var body: some View {
