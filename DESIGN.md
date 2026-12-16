@@ -13,9 +13,13 @@ colors:
   amber: "#FFB340"
   green: "#30D159"
   red: "#FF453A"
-  recording: "#FF7366"
+  recording: "rgba(255, 115, 102, 0.85)"
   orange: "#FF9F0A"
   blue: "#8CC7FF"
+  amber-tint: "rgba(255, 179, 64, 0.22)"
+  green-tint: "rgba(48, 209, 89, 0.26)"
+  blue-tint: "rgba(140, 199, 255, 0.22)"
+  red-tint: "rgba(255, 69, 58, 0.22)"
   glass:
     shade-top: "rgba(0, 0, 0, 0.28)"
     shade-bottom: "rgba(0, 0, 0, 0.55)"
@@ -62,7 +66,7 @@ rounded:
   md: 12px
   lg: 16px
   xl: 24px
-  card: 30px
+  window: 30px
   full: 9999px
 spacing:
   xs: 4px
@@ -82,7 +86,7 @@ components:
   glass-card:
     backgroundColor: "{colors.glass.shade-top}"
     textColor: "{colors.primary}"
-    rounded: "{rounded.card}"
+    rounded: "{rounded.window}"
   glass-panel:
     backgroundColor: "{colors.glass.shade-top}"
     textColor: "{colors.primary}"
@@ -133,14 +137,17 @@ components:
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   badge-pending:
+    backgroundColor: "{colors.amber-tint}"
     textColor: "{colors.amber}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   badge-running:
+    backgroundColor: "{colors.blue-tint}"
     textColor: "{colors.blue}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   badge-failed:
+    backgroundColor: "{colors.red-tint}"
     textColor: "{colors.red}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
@@ -157,6 +164,7 @@ components:
     textColor: "{colors.primary}"
     rounded: "{rounded.full}"
   button-release:
+    backgroundColor: "{colors.green-tint}"
     textColor: "{colors.green}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
@@ -166,6 +174,7 @@ components:
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   button-always:
+    backgroundColor: "{colors.amber-tint}"
     textColor: "{colors.amber}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
@@ -177,9 +186,9 @@ components:
   icon-button:
     textColor: "{colors.text-secondary}"
     size: 28px
-  status-running:
+  status-dot-running:
     textColor: "{colors.orange}"
-  status-idle:
+  status-dot-idle:
     textColor: "{colors.green}"
   floating-line:
     textColor: "{colors.primary}"
@@ -210,14 +219,14 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 玻璃的底色是中性黑,文字与图形是白,颜色只用来表示状态。用色越少,那一盏琥珀越显眼。
 
 - **白(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary},几乎要隐去的标记用 {colors.text-tertiary};在 SwiftUI 里就是 `.primary` / `.secondary` / `.tertiary`。
-- **白阶填充**:玻璃上再叠玻璃,按白色的不透明度分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。
+- **白阶填充**:玻璃上再叠玻璃,按白色的不透明度分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠白,底是与字同色的 22%({colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
 - **琥珀(amber)**:听写时的声纹、思考时的星芒、「待放行」徽标、「始终允许」按钮、任务卡上的「等放行」。别的一律不用。
-- **绿(green)**:放行,以及做成了——工具调用成功、任务完成、权限已齐。
+- **绿(green)**:放行,以及做成了——工具调用成功、任务完成、状态点空闲。
 - **红(red)**:拒绝与出错。录音中的语音按钮用更亮一些的 {colors.recording}。
-- **橙(orange)**:正在进行(对话窗口顶栏的状态点)与需要留意(待授权、自动放行档)。
+- **橙(orange)**:正在进行(对话窗口顶栏的状态点)与自动放行档。
 - **蓝(blue)**:只读规划档、任务卡上的「进行中」。用得越少越好。
 
-任务卡的六种状态徽标——已派、进行中、等放行、完成、失败、已停止——前五种才用色(琥珀、蓝、绿、红),「已停止」不用色,用说明文字的灰。
+任务卡的六种状态徽标——已派、进行中、等放行、完成、失败、已停止——前五种才用色(琥珀、蓝、绿、红),「已停止」不用色,用说明文字的灰;徽标的底都是与字同色的 22%。
 
 不要出现:紫色;暖棕或偏粉的底;渐变色块(设置里「界面预览」页的底板除外,那是用来衬托玻璃的假桌面)。
 
@@ -225,14 +234,14 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 只用系统字体:文字用 SF Pro,代码、命令、工具名用等宽的 SF Mono。全应用只有六个字号,每一档配固定的字重。
 
-- **caption(10)**:来源标记(语音、打字)、「待处理 / 未处理」这类标记、箭头。它不该被读成正文。
-- **label(11,中等字重)**:徽标、胶囊、任务卡的类型与列名、按钮上的字。
-- **mono-caption(11,等宽)**:工具调用那一行、步骤的全文。等宽是为了让工具名和参数一眼分得开。
+- **caption(10)**:来源标记(语音)、「待处理 / 未处理」这类标记、箭头。它不该被读成正文。
+- **label(11,中等字重)**:徽标、胶囊、看板与任务卡的列名、按钮上的字。
+- **mono-caption(11,等宽)**:工具调用那一行、任务卡的类型、步骤的全文。等宽是为了让工具名和参数一眼分得开。
 - **mono(12,等宽)**:命令块、代码块。
 - **body(13)**:消息正文、组头、说明、问话、输入框、空列表的提示——整个应用读得最多的字号。
 - **body-strong(13,中等字重)**:面板标题、浮窗里正在执行的那一条工具。
 - **lead(16,中等字重)**:状态浮窗里那一句回复或提示。
-- **title(17,半粗)**:窗口标题。
+- **title(17,半粗)**:窗口标题({components.window-title})。
 
 图标的字号只用 10、12、15、18 四档,按视觉重量选,不按字面大小硬套——同一个 18 号,声纹图标看起来就比齿轮大。回复里的 markdown 标题用正文的倍数(一级两倍、二级一倍半),不另设字号。
 
@@ -258,7 +267,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 **三层**:
 
 - **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
-- **第 2 层·浮在玻璃上的层**:输入卡片、下拉单。它们底下压着滚过的内容,所以压得更暗({colors.glass.raised-top} 到 {colors.glass.raised-bottom}),底下只透出很淡的影子;边同样是 1pt。下拉单例外,它的底不透明。
+- **第 2 层·浮在玻璃上的层**:输入卡片、下拉单。它们底下压着滚过的内容,所以压得更暗({colors.glass.raised-top} 到 {colors.glass.raised-bottom}),底下只透出很淡的影子;毛玻璃用系统的常规材质(SwiftUI 的 `.regularMaterial`),比玻璃面更实一层;边同样是 1pt。下拉单例外,它的底不透明。
 - **第 3 层·玻璃上的白阶**:气泡、工具行、代码块、任务卡。它们不是另起的一层,是玻璃上的一层白({components.bubble-assistant}、{components.tool-row}、{components.code-block})加一圈同样的细边。
 
 **投影**只用来把玻璃和身后分开,不用来表达重要性:窗口级的卡是黑 50%、模糊 24、下移 10;浮在玻璃上的层是黑 18%、模糊 10、下移 4;下拉单是黑 28%、模糊 12、下移 4。
@@ -273,7 +282,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - {rounded.md}(12):任务卡、下拉单、代码块、命令块、工具行。
 - {rounded.lg}(16):消息气泡。
 - {rounded.xl}(24):浮在桌面上的小卡(状态浮窗、任务浮窗)和浮在玻璃上的输入卡片。
-- {rounded.card}(30):窗口级的大卡(对话窗口、任务面板)。
+- {rounded.window}(30):窗口级的大卡(对话窗口、任务面板)。
 - {rounded.full}:按钮、徽标、胶囊、语音按钮——凡是「一粒」的东西都是胶囊。
 
 ## Motion & Micro-interaction
@@ -292,7 +301,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 - **语气**:平实、具体。不用感叹号,不用客套,不说自己有多努力。
 - **动词短语**:按钮写它做成的事——「放行」「拒绝」「始终允许」「发送」「置顶」;不写「好的」「确定」。
-- **术语只用一套**:CONTEXT.md 的词条就是界面用词。一件活叫「任务」,一次运行叫「一轮」或「一次运行」,不混用「会话」「对话」;三档权限叫「标准 / 自动放行 / 只读规划」。
+- **术语只用一套**:CONTEXT.md 的词条就是界面用词。一件活叫「任务」;主 Agent 的一段回应叫「一轮」,从被叫醒到收尾叫「一次运行」,一次运行可以连着几轮;不拿「会话」「对话」指这两者。三档权限叫「标准 / 自动放行 / 只读规划」。
 - **标点**:中文里的逗号、分号、冒号、括号用半角 `,;:()`,句号、顿号、引号用全角 `。、「」`;数字和单位之间空一格(「12 秒」「3 项」)。
 - **空与错**:空列表说这里会出现什么(「还没有任务。主 Agent 派出的活会出现在这里。」);出错说出了什么(「出错:没有这个文件」);被拦下的动作说因为什么。
 - **时间**:不到一分钟写秒(「12 秒」),再往上最多写两节(「1 分 12 秒」「2 时 3 分」);量不到的时候写「已处理」,不编。
@@ -301,7 +310,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
 - **浮层({components.raised-panel})**:对话窗口的输入卡片。多行输入框,回车发送、⇧回车换行;左边是语音按钮与权限档胶囊,右边是发送按钮。
-- **下拉单({components.menu}、{components.menu-item})**:权限档的菜单,样子照 ZCode 的模式菜单。底是不透明的中性深灰 {colors.menu-surface}——菜单要读得快,不透。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行。
+- **下拉单({components.menu}、{components.menu-item})**:权限档的菜单,样子照 ZCode 的模式菜单。底是不透明的中性深灰 {colors.menu-surface}——菜单要读得快,不透。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **轮的组头**:一行说明文字加箭头,下面一道细线;点一下展开或收起这一轮的过程。
@@ -313,7 +322,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停提示写清按了会怎样。
 - **任务卡({components.task-card})**:任务看板上一件任务的那张卡,也出现在对话窗口的消息列表里。上面的放行条与状态浮窗的放行卡共用同一套零件——浮窗用常规号,任务卡小一号。
 - **放行卡**:状态浮窗的待放行形态。徽标、问的话、命令块({components.code-block})、范围说明、一排三个按钮;顺序固定——拒绝在最左,放行在最右,「始终允许」夹在中间。
-- **状态点**:对话窗口顶栏那一粒 7pt 的圆点,正在处理时是 {components.status-running},空闲时是 {components.status-idle}。
+- **状态点**:对话窗口顶栏那一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
 - **浮窗里的一句话({components.floating-line})**:状态浮窗的主文案。
 - **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 10、12、15、18 里选。
 
@@ -327,4 +336,4 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **不要**在刻度之外新造圆角、字号、描边;不要用实心色块当按钮的底。
 - **不要**在状态浮窗里加布局动画;不要让消息自动滚动带动画。
 - **不要**在回复里加载图片(渲染即联网)。
-- **不要**用「会话」「对话」指一次运行;用词以 CONTEXT.md 的词条为准。
+- **不要**用「会话」「对话」指一轮或一次运行;用词以 CONTEXT.md 的词条为准。

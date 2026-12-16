@@ -10,7 +10,7 @@ import Testing
 @MainActor
 @Suite("设计令牌对齐", .timeLimit(.minutes(1)))
 struct DesignTokensTests {
-    /// 一个令牌对着的 Swift 常量:`actual` 取它的数值,`expected` 是文档里的。颜色经色彩空间换算会差不到 1,长度要分毫不差
+    /// 一个令牌对着的 Swift 常量:`actual` 取它的数值,`expected` 是文档里的。Swift 里的颜色常量只写了两位小数(0.70 乘 255 是 178.5,文档写 179),所以颜色容差 1;长度要分毫不差
     private struct Pair {
         let token: String
         let swift: String
@@ -24,7 +24,7 @@ struct DesignTokensTests {
     /// 还没对齐的,每项写明因为哪条决定没对齐。键是「令牌 ↔ Swift 常量」
     private let pending: [String: String] = [
         "rounded.xl ↔ GlassCard.radius": "ADR-0027 第 1 节第 3 条:状态浮窗改用同一个玻璃底,圆角从 22 收到 24",
-        "rounded.card ↔ TaskPanelStyleMetrics.radius": "ADR-0027 第 1 节第 3 条:任务面板改用同一个玻璃底,圆角从 18 收到 30",
+        "rounded.window ↔ TaskPanelStyleMetrics.radius": "ADR-0027 第 1 节第 3 条:任务面板改用同一个玻璃底,圆角从 18 收到 30",
     ]
 
     private var pairs: [Pair] {
@@ -42,11 +42,11 @@ struct DesignTokensTests {
         func length(_ token: String, _ value: CGFloat, named swift: String) {
             result.append(Pair(token: token, swift: swift, actual: { Double(value) }, expected: DesignDoc.length(token), tolerance: 0))
         }
-        length("rounded.card", ChatStyle.cardRadius, named: "ChatStyle.cardRadius")
+        length("rounded.window", ChatStyle.cardRadius, named: "ChatStyle.cardRadius")
         length("rounded.xl", ChatStyle.inputRadius, named: "ChatStyle.inputRadius")
         length("rounded.lg", ChatStyle.bubbleRadius, named: "ChatStyle.bubbleRadius")
         length("rounded.xl", GlassCard.radius, named: "GlassCard.radius")
-        length("rounded.card", TaskPanelStyleMetrics.radius, named: "TaskPanelStyleMetrics.radius")
+        length("rounded.window", TaskPanelStyleMetrics.radius, named: "TaskPanelStyleMetrics.radius")
         length("typography.body.fontSize", ChatStyle.bodySize, named: "ChatStyle.bodySize")
         return result
     }
@@ -55,7 +55,7 @@ struct DesignTokensTests {
     func designDocIsReadable() {
         #expect(DesignDoc.tokens["colors.amber"] == "#FFB340")
         #expect(DesignDoc.rgb("colors.green") == ["red": 48, "green": 209, "blue": 89])
-        #expect(DesignDoc.length("rounded.card") == 30)
+        #expect(DesignDoc.length("rounded.window") == 30)
         #expect(DesignDoc.length("typography.body.fontSize") == 13)
     }
 
@@ -67,18 +67,24 @@ struct DesignTokensTests {
             if aligned {
                 #expect(pending[key] == nil, "\(key) 已经对齐,从待办清单里删掉")
             } else {
-                #expect(pending[key] != nil,
-                        "\(key) 对不上:文档 \(Int(pair.expected)),代码 \(Int(pair.actual()));没列进待办清单")
+                let expected = pair.expected < 0 ? "文档里没有这个令牌" : "文档 \(shown(pair.expected))"
+                #expect(pending[key] != nil, "\(key) 对不上:\(expected),代码 \(shown(pair.actual()));没列进待办清单")
             }
         }
         // 清单里每一项都要有对应的比较,不然写着写着就成了没人查的注释
         let compared = Set(pairs.map { "\($0.token) ↔ \($0.swift)" })
         for key in pending.keys { #expect(compared.contains(key), "待办清单里的「\(key)」没有对应的比较") }
     }
+
+    /// 失败文案里的数值:四舍五入到两位小数,整数不带 `.0`(颜色分量经 CGFloat 换算会带一串浮点尾数)
+    private func shown(_ value: Double) -> String {
+        let rounded = (value * 100).rounded() / 100
+        return rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)
+    }
 }
 
-/// 读 `DESIGN.md` 文件头的 YAML,拍平成「路径 → 原始字符串」。只认这份文件用到的写法:两层以内的键值对,值是引号里的
-/// 颜色、长度或数字;不带列表
+/// 读 `DESIGN.md` 文件头的 YAML,拍平成「路径 → 原始字符串」。按缩进逐层拍平,几层都认;值只认引号里的
+/// 颜色、长度与不带引号的数字。列表(`- 项`)会被静默忽略——这份文件不用列表,要加之前先改这里
 private enum DesignDoc {
     static let tokens: [String: String] = {
         let url = URL(fileURLWithPath: #filePath)  // Tests/VelaTests/本文件 → 仓库根
