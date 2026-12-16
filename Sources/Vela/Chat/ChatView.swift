@@ -475,41 +475,6 @@ private struct ChatBubble: View {
     }
 }
 
-/// 卡片底:窗口后方毛玻璃 + 中性深色的纵深渐变。任务面板还在用;对话窗口已换 GlassCard(全应用同一张玻璃方子),
-/// 这边随任务面板一起退役,删时把 BehindWindowBlur、DraggableEffectView 和它们的测试一起带走。
-/// 叠色不压满,桌面透进来才是玻璃
-struct ChatCardBackground: View {
-    var body: some View {
-        ZStack {
-            BehindWindowBlur()
-            LinearGradient(colors: [Color.black.opacity(0.24), Color.black.opacity(0.46)],
-                           startPoint: .top, endPoint: .bottom)
-        }
-    }
-}
-
-private struct BehindWindowBlur: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = DraggableEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        // 窗口后方模糊由窗口服务器合成,外层 SwiftUI 裁剪管不到:圆角要设在模糊视图自己的层上
-        view.wantsLayer = true
-        view.layer?.cornerRadius = DesignTokens.Radius.window
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
-/// 卡片空白处按下可拖动窗口(配合窗口的 isMovableByWindowBackground)。
-private final class DraggableEffectView: NSVisualEffectView {
-    override var mouseDownCanMoveWindow: Bool { true }
-}
-
 /// 轮的组头(照 ZCode):一行字加一个箭头,下面一道细线;点一下展开或收起这一轮的过程
 private struct HistoryHeader: View {
     let label: String

@@ -68,14 +68,12 @@ public struct GateReasonText: View {
 }
 
 /// 「始终允许」管多大范围,点之前看得到(ADR-0025)。整句显示、不截断:范围看不全就不该点「始终」。
-/// 字号两处同吃 caption 一档;`size` 参数收着不删:对话窗口任务卡传 `.compact`,签名稳住范围外的调用
+/// 字号两处同吃 caption 一档:范围说明是「点之前看得到」的说明,不随卡的大小变
 public struct GateScopeText: View {
     public let scope: String
-    public var size: GateCardSize = .regular
 
-    public init(_ scope: String, size: GateCardSize = .regular) {
+    public init(_ scope: String) {
         self.scope = scope
-        self.size = size
     }
 
     public var body: some View {

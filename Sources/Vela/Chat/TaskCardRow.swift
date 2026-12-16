@@ -149,7 +149,7 @@ private struct ApprovalBar: View {
             VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
                 GateReasonText(GateReason(pending.reason), size: .compact)
                 if let scope = pending.alwaysScope {
-                    GateScopeText(scope, size: .compact)
+                    GateScopeText(scope)
                 }
                 GateButtons(
                     size: .compact, shortcuts: false,

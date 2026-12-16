@@ -1,12 +1,5 @@
 import SwiftUI
 
-// MARK: - 色彩令牌(墨玻璃 + 琥珀声纹;禁紫系,琥珀=录音能量隐喻)
-// 琥珀与绿对外公开:对话窗口里任务卡的放行条与放行卡用同一种颜色,两处的按钮会在屏上同时出现
-
-public let voiceAmber = Color(red: 1.00, green: 0.70, blue: 0.25)   // #FFB340
-public let approveGreen = Color(red: 0.19, green: 0.82, blue: 0.35) // #30D158
-let alertRed = Color(red: 1.00, green: 0.27, blue: 0.23)     // #FF453A
-
 // MARK: - 玻璃卡材质
 
 /// 玻璃卡:全应用同一张方子(DESIGN.md「玻璃怎么画」)——薄材质、中性黑的纵深渐变、顶边一道高光、一圈细边、柔和投影。
