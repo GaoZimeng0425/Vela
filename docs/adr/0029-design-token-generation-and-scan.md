@@ -26,7 +26,7 @@
 
 | `DESIGN.md` | Swift |
 |---|---|
-| `colors`(`#RRGGBB`、`rgba()`) | `enum Colors` 里的 `Color(.sRGB, red:…, green:…, blue:…, opacity:…)`;嵌套的组拼进名字(`glass.shade-top` → `glassShadeTop`) |
+| `colors`(`#RRGGBB`、`rgba()`) | `enum Colors` 里的 `Color(.sRGB, red:…, green:…, blue:…, opacity:…)`;嵌套的组生成嵌套的枚举(`colors.glass.shade-top` → `DesignTokens.Colors.Glass.shadeTop`) |
 | `rounded` | `enum Radius` 里的 `CGFloat` |
 | `spacing` | `enum Spacing` 里的 `CGFloat` |
 | `typography` | `enum Typography` 里的 `Font`;字体名带 Mono 的用 `design: .monospaced` |
@@ -59,12 +59,25 @@
 
 ## 5. 交给 Claude Code 的范围
 
+2026-12-17 已实施(由 ZCode 做,见第 6 节)。
+
 1. 给 `VelaTests` 加 `apple/swift-syntax` 依赖(604.0.0,与工具链 Swift 6.4.4 同一版;工具链升级时一起升),只给测试目标。
 2. 生成器、生成的 `DesignTokens.swift`、「没重新生成就红」的测试。
 3. 扫描测试(测试文件的名字由实施者定)。
 4. 与 ADR-0027 第 5 节的界面统一同一批:界面代码改用 `DesignTokens.*`;旧的常量(`ChatStyle`、`voiceAmber` 这一类)有令牌对应的换掉,没有的留在原地具名。
 5. AGENTS.md 里那一条要跟着改:把「由测试对齐、待办清单」改成「改了 `DESIGN.md` 的数值要重新生成 `DesignTokens.swift`」,并写上命令。它是文档,按 ADR-0027 的分工由 ZCode 改;时机是这批合并之后——命令名定了才写得准。
 6. 不能松的测试:同 ADR-0027 第 5 节第 8 条。
+
+## 6. 实施记录(2026-12-17)
+
+第 5 节已实施,与 ADR-0027 第 5 节的界面统一同一批落地(谁做的见 ADR-0027 第 7 节)。与第 3、4 节写得不一样或没写到的:
+
+1. **生成器多给两样**:每个字号令牌另出一个 `<名字>Size: CGFloat`(给吃数字、拿不到 `Font` 的地方,如回复里 markdown 主题的代码块字号);每个动效令牌另出一个 `<名字>Duration: TimeInterval`(给 AppKit 那边自己起动画的地方,如 `PanelKit.fadeOut`)。
+2. **图标字号的令牌是这次补的**:`DESIGN.md` 正文早就写了图标只用 10、12、15、18 四档,令牌表里却没有;扫描一禁字号字面量,图标就没处取值。加了 `typography.icon-xs`、`icon-sm`、`icon-md`、`icon-lg`,字重(10 与 12 半粗、15 与 18 中等)是实施时按现有图标的字重定的,没有逐项给用户确认。
+3. **扫描是第 4 节的三条规则,加上同一类数值的别的写法**:字号另有 AppKit 的 `systemFont(ofSize:)` 与 markdown 主题的 `FontSize(12)`,圆角另有给图层赋值的 `layer?.cornerRadius = 8`,白阶另有 `Color(white: …)`。三元表达式照第 4 节说的先不管,已知的两处(放行按钮按下时的不透明度、打点动画的相位)记在 ADR-0027 第 7 节。另外把解析不了的源码文件单独报出来(有解析错误时扫描结果不可信,不让它悄悄吞掉命中)。基线 97 处(字号 56、圆角 12、白阶 29),与第 4 节在仓库外量的一致;界面统一做完后是 0。
+4. **旧的对齐测试删掉了**:第 3 节末尾说手工维护的对照表与待办清单「在代码对齐完成时清空、删除」,实际是随生成文件一落地就删了——生成文件一在,它就没有可盯的常量。`DesignTokensTests` 现在是四条:文档读得出来、生成器抽查、生成器撞上不认识的写法要报出是哪个令牌、生成文件没过期。
+5. **嵌套的颜色组生成成嵌套的枚举**(`DesignTokens.Colors.Glass.shadeTop`),不是第 3 节原先写的拼进名字(`glassShadeTop`):第 1 节第 3 条用户认可的例子是 `shade-top` → `shadeTop`。第 3 节的表已按实现改过来。
+6. 第 5 节第 5 条(AGENTS.md 那一句)没有等合并之后,跟着这批一起改了:命令名在写生成器时就定了。
 
 ## Consequences
 

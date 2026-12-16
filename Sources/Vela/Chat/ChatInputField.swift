@@ -1,4 +1,5 @@
 import AppKit
+import StatusSurface
 import SwiftUI
 
 /// 对话窗口的草稿(控制器持有:发送失败时把文字还回输入框)。
@@ -18,7 +19,7 @@ struct ChatInputField: NSViewRepresentable {
     let onSubmit: () -> Void
     @Binding var height: CGFloat
 
-    static let font = NSFont.systemFont(ofSize: 13)
+    static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
     static let maxLines: CGFloat = 6
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }

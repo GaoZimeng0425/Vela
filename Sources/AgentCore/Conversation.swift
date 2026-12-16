@@ -122,11 +122,12 @@ public struct Conversation: Sendable, Equatable, Codable {
     }
 
     /// 追加一条不经替换校验的账条目(压缩开始 / 结束、请求配置;带请求戳的模型回复),返回序号。
+    /// `hook`:这条是哪个挂钩追加的(ADR-0028),循环自己入账不传。
     /// 只给本模块的循环与压缩器用:替换必须走 `appendReplacement` 校验。
     @discardableResult
-    mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil) -> Int {
+    mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil, hook: String? = nil) -> Int {
         let seq = nextSeq
-        entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp))
+        entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp, hook: hook))
         return seq
     }
 

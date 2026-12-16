@@ -32,11 +32,33 @@ public struct LedgerEntry: Sendable, Equatable, Codable {
     public let kind: Kind
     /// 模型回复才有:回应的是哪条请求配置、实际发出了哪些条目、尾部状态块原文(ADR-0024 4.8 第 9 条)
     public let requestStamp: RequestStamp?
+    /// 这条用户的话是哪个挂钩追加的(ADR-0028 第 4 节):标记记在条目上与会话记录里,给界面看,不给模型看。
+    /// 循环自己入账的为 nil,落盘时不写这个字段
+    public let hook: String?
 
-    public init(seq: Int, kind: Kind, requestStamp: RequestStamp? = nil) {
+    public init(seq: Int, kind: Kind, requestStamp: RequestStamp? = nil, hook: String? = nil) {
         self.seq = seq
         self.kind = kind
         self.requestStamp = requestStamp
+        self.hook = hook
+    }
+
+    private enum CodingKeys: String, CodingKey { case seq, kind, requestStamp, hook }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try container.decode(Int.self, forKey: .seq)
+        kind = try container.decode(Kind.self, forKey: .kind)
+        requestStamp = try container.decodeIfPresent(RequestStamp.self, forKey: .requestStamp)
+        hook = try container.decodeIfPresent(String.self, forKey: .hook)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(seq, forKey: .seq)
+        try container.encode(kind, forKey: .kind)
+        try container.encodeIfPresent(requestStamp, forKey: .requestStamp)
+        try container.encodeIfPresent(hook, forKey: .hook)
     }
 
     /// 会话条目本身(其余种类为 nil)。

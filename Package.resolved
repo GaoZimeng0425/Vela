@@ -1,5 +1,5 @@
 {
-  "originHash" : "45cdd4b247e8dc828733f3b0f2d936b15f0077ba9a4a209e444a9e3007c89137",
+  "originHash" : "5d97a61d40960981682b18c90252aeb133cdf7bb8968ba8bc5203b9c5b25313b",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -98,6 +98,15 @@
       "state" : {
         "revision" : "a0ae212ebf6eab5f754c3129608bc5557637e605",
         "version" : "0.12.1"
+      }
+    },
+    {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-syntax",
+      "state" : {
+        "revision" : "050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf",
+        "version" : "604.0.0"
       }
     },
     {

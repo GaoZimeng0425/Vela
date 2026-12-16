@@ -252,7 +252,7 @@ public final class StatusPanelController: StatusPresenting {
         container.bottomMargin = request.bottomMargin - CaptionSurfaceView.bottomBleedGrowth
         // 只有玻璃卡可点:卡外出血区(投影画布)不拦点击
         container.hitRegion = { [model] in
-            model.cardFrame.isEmpty ? nil : (model.cardFrame, GlassCard.radius)
+            model.cardFrame.isEmpty ? nil : (model.cardFrame, DesignTokens.Radius.xl)
         }
         self.container = container
         anchor(to: targetFrame())

@@ -60,8 +60,8 @@ struct MemoryCatalogTailTests {
         let model = CapturingModel()
         let catalog = "<vela:memory>\nn-000001 2026-12-12 笔记:周五要交周报\n</vela:memory>"
         let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          context: ScriptedTail(["<vela:tasks>\nt-1\n</vela:tasks>"]),
-                                          memoryCatalog: ScriptedTail([catalog]))
+                                          events: LoopEvents().tail(ScriptedTail(["<vela:tasks>\nt-1\n</vela:tasks>"]),
+                                                                    catalog: ScriptedTail([catalog])))
             .run(Conversation(items: [.user("用户说:「上次说的周报呢」")]))
         #expect(model.requests.count == 2)
         #expect(model.requests.allSatisfy { $0.runtimeContext == "<vela:tasks>\nt-1\n</vela:tasks>\n" + catalog })
@@ -78,7 +78,7 @@ struct MemoryCatalogTailTests {
     func catalogChangeRecordsNewRequest() async throws {
         let model = CapturingModel()
         let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          memoryCatalog: ScriptedTail(["目录一版", "目录二版"]))
+                                          events: LoopEvents().tail(nil, catalog: ScriptedTail(["目录一版", "目录二版"])))
             .run(Conversation(items: [.user("用户说:「你好」")]))
         let log = outcome.conversation
         #expect(requestConfigs(log).map(\.memoryCatalog) == ["目录一版", "目录二版"])
@@ -92,13 +92,14 @@ struct MemoryCatalogTailTests {
     func emptyCatalog() async throws {
         let model = CapturingModel()
         let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          context: ScriptedTail(["状态"]), memoryCatalog: ScriptedTail([""]))
+                                          events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: ScriptedTail([""])))
             .run(Conversation(items: [.user("用户说:「你好」")]))
         #expect(model.requests.allSatisfy { $0.runtimeContext == "状态" })
         #expect(requestConfigs(outcome.conversation).allSatisfy { $0.memoryCatalog == nil })
 
         let bare = CapturingModel()
-        _ = try await AgentLoop(model: bare, tools: OkTools(), sensors: nil, system: "s", memoryCatalog: ScriptedTail([""]))
+        _ = try await AgentLoop(model: bare, tools: OkTools(), sensors: nil, system: "s",
+                                events: LoopEvents().tail(nil, catalog: ScriptedTail([""])))
             .run(Conversation(items: [.user("用户说:「你好」")]))
         #expect(bare.requests.allSatisfy { $0.runtimeContext == nil })
     }
@@ -107,7 +108,7 @@ struct MemoryCatalogTailTests {
     func envelopeCarriesCatalog() async throws {
         let spy = RuntimeContextLoopTests.EnvelopeSpy()
         _ = try await AgentLoop(model: CapturingModel(), tools: OkTools(), sensors: nil, system: "s",
-                                context: ScriptedTail(["状态"]), compactor: spy, memoryCatalog: ScriptedTail(["目录"]))
+                                compactor: spy, events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: ScriptedTail(["目录"])))
             .run(Conversation(items: [.user("用户说:「你好」")]))
         #expect(!spy.envelopes.isEmpty)
         #expect(spy.envelopes.allSatisfy { $0.runtimeContext == "状态\n目录" })
@@ -128,7 +129,8 @@ struct MemoryCatalogTailTests {
     func rendersOncePerStep() async throws {
         let model = CapturingModel()
         let catalog = CountingCatalog()
-        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s", memoryCatalog: catalog)
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                events: LoopEvents().tail(nil, catalog: catalog))
             .run(Conversation(items: [.user("用户说:「你好」")]))
         #expect(model.requests.count == 2)
         #expect(catalog.renders == 2)
@@ -139,8 +141,8 @@ struct MemoryCatalogTailTests {
         let model = OverflowOnceModel()
         let catalog = CountingCatalog()
         let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          context: ScriptedTail(["状态"]),
-                                          compactor: ContextOverflowLoopTests.RecordingCompactor(), memoryCatalog: catalog)
+                                          compactor: ContextOverflowLoopTests.RecordingCompactor(),
+                                          events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: catalog))
             .run(Conversation(items: [.user("很长的一段")]))
         #expect(model.requests.count == 2)
         #expect(catalog.renders == 1)

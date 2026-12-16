@@ -84,7 +84,7 @@ struct RuntimeContextLoopTests {
     func injectedContext() async throws {
         let model = CapturingModel()
         let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          context: CountingContext())
+                                          events: LoopEvents().tail(CountingContext()))
             .run(Conversation(items: [.user("用户说:「扫一下下载」")]))
         #expect(model.requests.map(\.runtimeContext) == ["在途任务表 #1", "在途任务表 #2"])
         #expect(model.requests.allSatisfy { $0.system == "s" })
@@ -99,7 +99,8 @@ struct RuntimeContextLoopTests {
     @Test("尾部状态现画为空串:这一步不带")
     func emptyContext() async throws {
         let model = CapturingModel()
-        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s", context: EmptyContext())
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                events: LoopEvents().tail(EmptyContext()))
             .run(Conversation(items: [.user("用户说:「你好」")]))
         #expect(model.requests.allSatisfy { $0.runtimeContext == nil })
     }

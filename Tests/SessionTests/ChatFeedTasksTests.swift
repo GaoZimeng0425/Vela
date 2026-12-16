@@ -11,8 +11,8 @@ struct ChatFeedTasksTests {
         AssistantMessage(text: "", calls: [ToolCall(id: id, name: TaskDispatchReceipt.toolName, args: ["kind": "desktop"])])
     }
 
-    private func appended(_ item: ConversationItem, seq: Int) -> LoopEvent {
-        .appended(LedgerEntry(seq: seq, kind: .item(item, .append)))
+    private func appended(_ item: ConversationItem, seq: Int) -> Appended {
+        Appended(entry: LedgerEntry(seq: seq, kind: .item(item, .append)))
     }
 
     @Test("派活的工具结果把那一行换成任务卡;卡的数据跟着转交来的状态走")

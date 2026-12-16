@@ -21,19 +21,19 @@ public struct CheckpointRecord: Sendable, Equatable {
         self.recordedAt = recordedAt
     }
 
-    /// 循环事件里的检查点:压缩口追加的、带留底引用的 user 替换条目。瘦身短版(只盖一条、不带留底)不算
-    static func checkpoint(in event: LoopEvent) -> (seq: Int, text: String)? {
-        guard case .compactionAppended(let entry) = event,
-              case .item(.user(let text), .replace(_, _, _, let summarySeq)) = entry.kind, summarySeq != nil else { return nil }
-        return (entry.seq, text)
+    /// 「压缩入账」里的检查点:压缩口追加的、带留底引用的 user 替换条目。瘦身短版(只盖一条、不带留底)不算
+    static func checkpoint(in event: CompactionAppended) -> (seq: Int, text: String)? {
+        guard case .item(.user(let text), .replace(_, _, _, let summarySeq)) = event.entry.kind, summarySeq != nil else { return nil }
+        return (event.entry.seq, text)
     }
 }
 
 extension MainAgentRunner {
-    /// 检查点已交给记录端:按记录端此刻的段 id 报给组装根(记录端处理完这条之后才取,换段已经发生)
-    func reportCheckpoint(_ event: LoopEvent, recorder: AgentRecorder) {
+    /// 检查点已交给记录端:按记录端此刻的段 id 报给组装根(记录端处理完这条之后才取,换段已经发生)。
+    /// 这个挂钩注册在会话记录之后(ADR-0028:注册的先后就是收到的先后),调到这里时记录端已经处理完这条
+    func reportCheckpoint(_ event: CompactionAppended) {
         guard let onCheckpointRecorded, let checkpoint = CheckpointRecord.checkpoint(in: event) else { return }
-        onCheckpointRecorded(CheckpointRecord(journalID: recorder.sessionID, ledgerSeq: checkpoint.seq, text: checkpoint.text,
+        onCheckpointRecorded(CheckpointRecord(journalID: recorderRelay.sessionID, ledgerSeq: checkpoint.seq, text: checkpoint.text,
                                               recordedAt: Date()))
     }
 }

@@ -4,8 +4,8 @@ import Foundation
 struct SurfaceTiming: Equatable, Sendable {
     /// idle 后多久开始淡出(spec §4.13:会话结束 5s 淡出)
     var fadeDelay: TimeInterval = 5
-    /// 淡出动画时长(Core Animation opacity)
-    var fadeAnimationDuration: TimeInterval = 0.35
+    /// 淡出动画时长(Core Animation opacity),取 DESIGN.md 的 surface-fade
+    var fadeAnimationDuration: TimeInterval = DesignTokens.Motion.surfaceFadeDuration
     /// error 形态自动回 idle 的时长(工单 I6:10s)
     var errorAutoResetDelay: TimeInterval = 10
 }

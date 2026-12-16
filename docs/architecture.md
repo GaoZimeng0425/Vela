@@ -1,8 +1,8 @@
 # Vela 架构总览
 
-> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节;2026-12-17 补上 MCP 桥(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
+> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 桥(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
-> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0025`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
+> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0029`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
@@ -84,7 +84,7 @@ flowchart TD
 
 读图的三个要点：
 
-- **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`Conversation`（总账：带序号的只追加日志，原样与模型视图两种读法）、`AgentInbox`（插队格 / 排队格）、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
+- **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`LoopEvents`（循环的事件实例与 22 个事件，ADR-0028）、`Conversation`（总账：带序号的只追加日志，原样与模型视图两种读法）、`AgentInbox`（插队格 / 排队格）、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
 - **`Session` 是唯一同时认识能力模块的编排层**：`MainAgentRunner`(主 Agent,全机一本长期会话,只派活、转述)与 `WorkerAgentRunner`(干活 Agent,一次性运行、执行类工具只在它手里)把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入(两类 Agent 的接线在 `AgentAssembly`)。
 - **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里有任务看板、主 Agent、各干活 Agent 三类节点,语音、打字两个入口发 `input.*` 事件进主 Agent(ADR-0024 第 6 步)。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。`Memory` 同样是只依赖 Foundation 的叶子(任务档案、检查点存档、笔记),写入由组装根接线(ADR-0024 4.9)。
 - **`MCPBridge` 是唯一带外部地基的新模块**(自带进程与官方 SDK,ADR-0022 第 1 条点名):只依赖 `AgentCore`,连本地或远程的 MCP server、把它们提供的工具变成一份 `ToolExecuting`。`Session` 与 `AgentCore` 不认识它:桥的工具与内建工具注册表在组装根合成一份目录,门控按工具名前缀 `mcp__` 认出 MCP 工具(ADR-0018)。
@@ -95,7 +95,7 @@ flowchart TD
 |---|---|---|---|
 | `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 19 个库（`ProcessRunner` 经 ShortcutsBridge / CommonTools 传递） | `AppEnvironment`、`main.swift` |
 | `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`DictationFlow`、`SessionJournal` |
-| `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState`、`PermissionState` |
+| `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`LoopEvents`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState`、`PermissionState` |
 | `MCPBridge` | MCP 桥(ADR-0018):`mcp.json` 解析、本地 server 进程自管、远程 Streamable HTTP、工具投影与参数回转、会话(退避重连、调用超时、空闲断开) | AgentCore;MCP 官方 swift-sdk(外部) | `MCPBridge`、`MCPSession`、`MCPMountedTools`、`StdioServerProcess`、`LoginShellPath` |
 | `EventCore` | 事件地基：去重、盖章、落日志库、按路由表投递 | GRDB（外部） | `EventHub`、`EventStore`、`RouteTableLoader` |
 | `TaskBoard` | 任务看板 | —（只依赖 Foundation） | `TaskLedger` |
@@ -114,7 +114,7 @@ flowchart TD
 | `ShortcutsBridge` | 快捷指令桥 | ProcessRunner | `CLIShortcutsRunner` |
 | `ProcessRunner` | 有界子进程 | — | `BoundedWait`、`SystemProcess` |
 
-外部依赖四个：`KeyboardShortcuts`（热键）、`swift-markdown-ui`（对话窗口的 markdown 渲染）、`GRDB`（事件日志库，只有 `EventCore` 用）与 MCP 官方 `swift-sdk`(0.12.1,只有 `MCPBridge` 用;连带 swift-system、swift-log 与 HTTP 传输用的 eventsource / swift-nio)。
+外部依赖四个：`KeyboardShortcuts`（热键）、`swift-markdown-ui`（对话窗口的 markdown 渲染）、`GRDB`（事件日志库，只有 `EventCore` 用）与 MCP 官方 `swift-sdk`(0.12.1,只有 `MCPBridge` 用;连带 swift-system、swift-log 与 HTTP 传输用的 eventsource / swift-nio)。测试目标另用 `swift-syntax`(解析源码,扫出写死的样式数值,ADR-0029;只给测试)。
 
 ## 二、一次 Agent 会话的运行时序
 
@@ -156,7 +156,7 @@ sequenceDiagram
 ## 三、贯穿全仓的不变量
 
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
-2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算、状态块都是 `ToolExecuting` 装饰器，循环不认识它们。
+2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算是 `ToolExecuting` 装饰器；状态块、记忆目录、空转识别是挂在循环事件实例（`LoopEvents`）上的钩子（ADR-0028），循环不认识它们中的任何一个。
 3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一场收音会话（听写、Agent 热键、对话窗口语音按钮），新按下 = 取消旧的那场并等它收尾。主 Agent 的运行不在这里：说出的话、打的字、任务结果都作为事件经 `EventHub` 进主 Agent，它自己的运行链保证同一时刻只跑一次运行，运行中来的输入进插队格或排队格、不打断（ADR-0024 4.4）；**停止 = `Task.cancel()`**，只能手动。
 4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard`、`Memory` 同样在叶子（互不 import）,`MCPBridge` 只依赖 `AgentCore`。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
@@ -185,6 +185,7 @@ sequenceDiagram
 | 路由表 | `EventCore.RouteTableLoader` + `Vela.BuiltinRoutes` | 内建默认表 + `~/.vela/routes.json`（存在就整份替换）；校验不过沿用上一份有效的表并提示；监视目录热重载 |
 | 任务看板 | `TaskBoard.TaskLedger` + `Vela.TaskBoardNode` | 收 `task.*` 建卡走列；启动先补发上次没跑完的任务的失败事件，再从 0 重放 |
 | 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（任务结果三类经路由表进主 Agent 的排队格，原因是「已停止」的失败除外） |
+| 循环的钩子 | `AgentCore.LoopEvents` + `LoopPoints` / `LoopBroadcasts` / `LoopBuiltins` | 循环只留骨架,从头到尾 22 个固定时刻各往事件实例发一次(14 个能给结论的点 + 8 种播报),挂上去的按注册先后一个个来;空转识别、状态块、记忆目录写成挂钩(重试策略、一步多调用的规则、收尾一问只搭了骨架,挂钩待挂,ADR-0026),循环不认识它们;两个运行器各自建实例、先注册会话记录(落盘要先于界面);用户配置与 MCP 的钩子留了位置没做(ADR-0028) |
 | 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上 |
 | UI 面 | `StatusSurface` / `Vela/Chat` / `Vela/Settings` | 状态浮窗是会话期临时面板；对话窗口常驻且可滚动；设置只在菜单里打开 |
 
@@ -195,6 +196,7 @@ sequenceDiagram
 - **事件驱动线**：ADR-0023 与 ADR-0024 第 6 节的 0–8 步已全部落地（2026-12-12 至 12-14，最后一步合并 bcc86df）。`VELA_EVENT_DEMO=1` 的示例 tick 在默认路由表里无人接、只记录。还开着的：Webhook 与定时的设置界面（配置在 `~/.vela/triggers.json`，ADR-0024 4.10）、没人在场时的三级门控（ADR-0017）、ADR-0024 第 8 节「第一版不做」的各项。
 - **只有 ADR、没有代码**：无人值守三级制（ADR-0017）。
 - **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地）还开着的:agent 配置没有热重载、没有设置界面(改了 `~/.vela/agents/` 要重启);主 Agent 不注入 skill,也不挂 MCP server;远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
+- **循环的钩子**：ADR-0028 第 8 节第 1 步已落地（2026-12-17）——事件实例、22 个事件、循环每个时刻一行调用、会话记录 / 对话窗口 / 两个运行器改成往实例上注册，行为与改前逐字相同（对照样本兜着）。还开着的：ADR-0026 的四件挂上来（重试策略、一步多调用的规则、空转识别的同参数重复与连续失败两种信号、收尾一问）、用量与截断、用户配置与 MCP 两种挂钩来源。
 - **HandToken**：`EventCore.HandToken` 已有实现与测试，生产代码没有调用方。
 - **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。
 - 已有的调试入口：`VELA_AGENT_DEMO=1`（跳过收音跑全管道）、`VELA_AGENT_POINTS`（假指点）、`VELA_EVENT_DEMO=1`、`--selftest`。
