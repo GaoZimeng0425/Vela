@@ -16,6 +16,10 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     private var mainWindow: NSPanel?
     private var mainStyle: TaskPanelStyle?
     private var floating: [String: NSPanel] = [:]
+    /// 浮窗占的位置格(关掉中间一扇,新开的补进空出来的格,不与现有的叠在一起)
+    private var floatingSlots: [String: Int] = [:]
+    /// 上一次摆好时是不是「开着的浮窗样式」:从别的状态切进来算一次显式重开,清掉关过的记录
+    private var wasFloatingOpen = false
     /// 浮窗样式下用户关掉的任务(不再为它开窗)
     private var dismissed: Set<String> = []
     private var watching: AnyCancellable?
@@ -32,6 +36,9 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
 
     /// 按开关把窗口摆成该有的样子(启动时调一次:上次开着就开)
     func apply() {
+        let floatingOpen = settings.isOpen && settings.style == .floating
+        if floatingOpen && !wasFloatingOpen { dismissed.removeAll() }  // 重新打开 = 再给我看一遍
+        wasFloatingOpen = floatingOpen
         guard settings.isOpen else {
             watching = nil
             closeMain()
@@ -69,10 +76,10 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             return
         }
         closeMain()
-        let window = mainWindow ?? makePanel(
+        let window = makePanel(
             size: style == .columns ? NSSize(width: 820, height: 420) : NSSize(width: 380, height: 520),
             autosave: "VelaTaskPanel.\(style.rawValue)")
-        window.contentView = NSHostingView(rootView: TaskPanelChrome(
+        window.contentView = FirstClickHostingView(rootView: TaskPanelChrome(
             title: "任务面板 · \(style.title)", settings: settings,
             onClose: { [weak window] in window?.performClose(nil) }
         ) {
@@ -103,14 +110,16 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         for taskID in want.subtracting(floating.keys).sorted() {
             let window = makePanel(size: Self.floatingSize, autosave: nil)
             let kind = feed.tasks[taskID]?.kind ?? "任务"
-            window.contentView = NSHostingView(rootView: TaskPanelChrome(
+            window.contentView = FirstClickHostingView(rootView: TaskPanelChrome(
                 title: "\(kind) · \(taskID)", settings: settings,
                 onClose: { [weak window] in window?.performClose(nil) }
             ) {
                 TaskFloatingPanel(feed: feed, taskID: taskID, actions: actions)
             })
-            window.setFrameOrigin(Self.floatingOrigin(index: floating.count, size: Self.floatingSize))
+            let slot = (0...).first { !Set(floatingSlots.values).contains($0) } ?? 0
+            window.setFrameOrigin(Self.floatingOrigin(index: slot, size: Self.floatingSize))
             floating[taskID] = window
+            floatingSlots[taskID] = slot
             show(window)
         }
         applyLevel()
@@ -119,6 +128,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     private func closeFloating(_ ids: Set<String>) {
         for id in ids {
             guard let window = floating.removeValue(forKey: id) else { continue }
+            floatingSlots[id] = nil
             closeInternally(window)
         }
     }
@@ -138,7 +148,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     // MARK: - 窗口
 
     private func makePanel(size: NSSize, autosave: String?) -> NSPanel {
-        let panel = NSPanel(
+        let panel = TaskPanelWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered, defer: false)
@@ -192,7 +202,21 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             settings.setOpen(false)
         } else if let id = floating.first(where: { $0.value === window })?.key {
             floating[id] = nil
+            floatingSlots[id] = nil
             dismissed.insert(id)
         }
     }
+}
+
+/// 任务面板的窗口:绝不成为 key / main(与状态浮窗同一条坑:NSPanel 即便不激活应用,默认仍可成为 key)。
+/// 否则用户点过面板后,干活 Agent 模拟的按键可能落进面板,而不是它正在操作的前台应用。
+/// 代价:卡上的文字不能选中复制(完整结论在对话窗口里照样能选)
+final class TaskPanelWindow: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 不成 key 的窗口第一下点击默认被吞(停止键要点两次):放行首击
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Session
 @testable import Vela
@@ -88,6 +89,46 @@ struct TaskPanelTests {
             panel.settings.setOpen(false)
             #expect(panel.openFloatingIDs.isEmpty && !panel.isMainVisible)
         }
+    }
+
+    @Test("自己关窗不当成用户关:列表换分列只剩一扇、面板仍开;浮窗换列表再换回,浮窗照开;任务结束浮窗留着")
+    func internalCloses() {
+        _ = NSApplication.shared
+        withDefaults { defaults in
+            let feed = ChatFeed()
+            feed.updateTask(entry("a", .running, at: 1))
+            let panel = TaskPanelController(feed: feed, actions: .inert, defaults: defaults)
+            panel.settings.setOpen(true)
+            panel.settings.setStyle(.columns)
+            #expect(panel.settings.isOpen && panel.isMainVisible)
+            #expect(NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible }.count == 1)
+
+            panel.settings.setStyle(.floating)
+            #expect(!panel.isMainVisible && panel.openFloatingIDs == ["a"])
+            panel.settings.setStyle(.list)
+            panel.settings.setStyle(.floating)
+            #expect(panel.openFloatingIDs == ["a"])
+
+            feed.updateTask(entry("a", .completed, at: 1, ended: 2))
+            panel.apply()
+            #expect(panel.openFloatingIDs == ["a"])
+
+            // 用户关掉后再重新打开开关:再给看一遍(这里 a 已结束、不在开着的里,所以不再开)
+            panel.closeFloatingByUser("a")
+            feed.updateTask(entry("b", .running, at: 3))
+            panel.settings.setOpen(false)
+            panel.settings.setOpen(true)
+            #expect(panel.openFloatingIDs == ["b"])
+            panel.settings.setOpen(false)
+        }
+    }
+
+    @Test("面板窗口不成为 key / main(干活 Agent 的按键不会落进来),第一下点击不被吞")
+    func neverKey() {
+        _ = NSApplication.shared
+        let window = TaskPanelWindow(contentRect: .zero, styleMask: [.nonactivatingPanel], backing: .buffered, defer: true)
+        #expect(!window.canBecomeKey && !window.canBecomeMain)
+        #expect(FirstClickHostingView(rootView: EmptyView()).acceptsFirstMouse(for: nil))
     }
 
     @Test("置顶:面板窗口提到对话窗口同一层级")

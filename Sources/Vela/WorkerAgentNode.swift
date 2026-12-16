@@ -182,7 +182,8 @@ final class WorkerAgentPool {
     /// 任务卡、任务面板上的停止按钮(手动操作,不经事件,4.2 第 8 条):在跑的取消、排队中的拿掉并发「已停止」;已结束的什么都不做。
     /// 这样停下的,「已停止」结果里记上 `stoppedBy: user`:事件日志里留得下是用户按的,主 Agent 收到后转述(4.4 第 6 条)
     func stopFromCard(taskID: String) {
-        running[taskID]?.stoppedByUser = true
+        // 主 Agent 的停止已经到了、还在收尾:这次停止算它的,不记成用户停的
+        if running[taskID]?.late.contains(where: { $0.of == .stop }) == false { running[taskID]?.stoppedByUser = true }
         stop(taskID, handle: nil)
     }
 
