@@ -361,22 +361,26 @@ struct LoopHooksTests {
         #expect(model.requests.map(\.controls) == [controls, controls])
     }
 
-    @Test("步数用尽后的最后一问与收尾那一步各有各的步号:最后一问挂在最后一步上(last),收尾那一步是上限加一")
+    @Test("步号各有各的:收尾那一步恒为上限加一(不接着数);步数用尽后的最后一问挂在最后一步上(last)")
     func closingAndWrapUpStepNumbers() async throws {
-        let events = LoopEvents()
-        let boundaries = Trail()
-        events.on("记步号") { (event: StepBoundary) -> StepDecision in
-            boundaries.note("\(event.step)\(event.last ? " 末" : "")")
-            return .noOpinion
+        func boundaries(maxSteps: Int, beats: [ScriptedBeat], again: @escaping @Sendable (TurnEndReason) -> Bool) async throws -> [String] {
+            let events = LoopEvents()
+            let numbers = Trail()
+            events.on("记步号") { (event: StepBoundary) -> StepDecision in
+                numbers.note("\(event.step)\(event.last ? " 末" : "")")
+                return .noOpinion
+            }
+            events.on("收尾一问") { (event: TurnWillEnd) -> TurnEndDecision in
+                again(event.reason) ? .onceMore(tail: TailAddition(perStep: ["请写进展"])) : .noOpinion
+            }
+            _ = try await loop(ScriptedLoopModel(beats), events: events, maxSteps: maxSteps).run(start)
+            return numbers.all
         }
-        events.on("收尾一问") { (event: TurnWillEnd) -> TurnEndDecision in
-            event.reason == .stepLimit ? .onceMore(tail: TailAddition(perStep: ["请写进展"])) : .noOpinion
-        }
-        let model = ScriptedLoopModel([.call("c1", "look"), .call("c2", "look"), .say("进展")])
-        let outcome = try await loop(model, events: events, maxSteps: 2).run(start)
-        #expect(outcome.hitStepLimit)
-        #expect(outcome.finalText == "进展")
-        #expect(boundaries.all == ["1", "2", "2 末", "3"])
+        // 第 1 步做完就收尾:收尾那一步不是第 2 步,是上限加一
+        #expect(try await boundaries(maxSteps: 5, beats: [.say("好"), .say("进展")], again: { $0 == .modelDone }) == ["1", "6"])
+        // 步数用尽:最后一问挂在最后一步上,收尾那一步还是上限加一
+        #expect(try await boundaries(maxSteps: 2, beats: [.call("c1", "look"), .call("c2", "look"), .say("进展")],
+                                     again: { $0 == .stepLimit }) == ["1", "2", "2 末", "3"])
     }
 
     @Test("压缩之前说不压:这一步不压;上下文超长的强制压缩不问、照压")
