@@ -1,52 +1,66 @@
 import Session
+import StatusSurface
 import SwiftUI
 
-/// 任务面板的外框:标题、置顶开关、关闭键;卡片底色与对话窗口同一套。整块背景都能拖动窗口。
+/// 面板的留白与点击区:这些数值 DESIGN.md 没配令牌,具名放在这里,不散在视图里。
+private enum TaskPanelMetrics {
+    /// 窗口级大卡的留白(DESIGN.md「Layout·卡的留白」):标题行左右 20、顶 18、与列表之间 8
+    static let titleInset: CGFloat = 20
+    static let titleTopInset: CGFloat = 18
+    static let titleToContent: CGFloat = 8
+    /// 列表左右 18;底部 12(底 10–12 的上限)
+    static let listInset: CGFloat = 18
+    static let bottomInset: CGFloat = 12
+    /// 浮窗是浮在桌面上的小卡,左右留白与状态浮窗同档(22)
+    static let floatingInset: CGFloat = 22
+    /// 图标按钮的点击区(DESIGN.md「图标按钮」:28pt)
+    static let iconButtonSize: CGFloat = 28
+}
+
+/// 任务面板的外框:标题、置顶开关、关闭键;玻璃底是全应用同一张方子(DESIGN.md「玻璃怎么画」)。整块背景都能拖动窗口。
 struct TaskPanelChrome<Content: View>: View {
     let title: String
     @ObservedObject var settings: TaskPanelSettings
     let onClose: () -> Void
+    /// 卡的圆角:列表与分列是窗口级的大卡(30);浮窗是浮在桌面上的小卡,低一档(24,DESIGN.md「Shapes」)
+    var radius: CGFloat = DesignTokens.Radius.window
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "rectangle.stack").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Image(systemName: "rectangle.stack").font(DesignTokens.Typography.iconSm).foregroundStyle(.secondary)
+                Text(title).font(DesignTokens.Typography.bodyStrong).lineLimit(1)
                 Spacer(minLength: 8)
                 Button { settings.togglePin() } label: {
-                    Image(systemName: settings.isPinned ? "pin.fill" : "pin").font(.system(size: 12, weight: .semibold))
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                    Image(systemName: settings.isPinned ? "pin.fill" : "pin").font(DesignTokens.Typography.iconSm)
+                        .frame(width: TaskPanelMetrics.iconButtonSize, height: TaskPanelMetrics.iconButtonSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(settings.isPinned ? Color.primary : Color.secondary)
                 .help(settings.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
                 .accessibilityLabel(settings.isPinned ? "取消置顶" : "置顶任务面板")
                 Button(action: onClose) {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                    Image(systemName: "xmark").font(DesignTokens.Typography.iconSm)
+                        .frame(width: TaskPanelMetrics.iconButtonSize, height: TaskPanelMetrics.iconButtonSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("关闭(任务照跑;要停任务点卡上的停止)")
                 .accessibilityLabel("关闭")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
+            .padding(.horizontal, TaskPanelMetrics.titleInset)
+            .padding(.top, TaskPanelMetrics.titleTopInset)
+            .padding(.bottom, TaskPanelMetrics.titleToContent)
             content
         }
-        .background(ChatCardBackground())
-        .clipShape(RoundedRectangle(cornerRadius: TaskPanelStyleMetrics.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: TaskPanelStyleMetrics.radius, style: .continuous)
-            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        // 面板是透明窗口、hasShadow = true:阴影由系统跟着卡片轮廓画,这里不自己再画一遍
+        .modifier(GlassCard(radius: radius, castsShadow: false))
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
-}
-
-enum TaskPanelStyleMetrics {
-    static let radius: CGFloat = 18
 }
 
 /// 列表:在跑的排上面,已结束的收在下面
@@ -61,12 +75,12 @@ struct TaskListPanel: View {
                 if groups.active.isEmpty && groups.finished.isEmpty { TaskPanelEmpty() }
                 ForEach(groups.active, id: \.taskID) { card($0) }
                 if !groups.finished.isEmpty {
-                    Text("已结束").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).padding(.top, 6)
+                    Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(.tertiary).padding(.top, 6)
                     ForEach(groups.finished, id: \.taskID) { card($0) }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(.horizontal, TaskPanelMetrics.listInset)
+            .padding(.bottom, TaskPanelMetrics.bottomInset)
         }
         .frame(minWidth: 300, minHeight: 200)
     }
@@ -88,7 +102,7 @@ struct TaskColumnsPanel: View {
                 ForEach(columns, id: \.stage) { column in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(column.stage.title) \(column.tasks.count)")
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            .font(DesignTokens.Typography.label).foregroundStyle(.secondary)
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(column.tasks, id: \.taskID) { entry in
@@ -100,8 +114,8 @@ struct TaskColumnsPanel: View {
                     .frame(width: 240)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(.horizontal, TaskPanelMetrics.listInset)
+            .padding(.bottom, TaskPanelMetrics.bottomInset)
         }
         .frame(minWidth: 520, minHeight: 240)
     }
@@ -116,8 +130,8 @@ struct TaskFloatingPanel: View {
     var body: some View {
         ScrollView {
             TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: actions, startsExpanded: true)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                .padding(.horizontal, TaskPanelMetrics.floatingInset)
+                .padding(.bottom, TaskPanelMetrics.bottomInset)
         }
         .frame(minWidth: 260, minHeight: 120)
     }
@@ -126,7 +140,7 @@ struct TaskFloatingPanel: View {
 private struct TaskPanelEmpty: View {
     var body: some View {
         Text("还没有任务。主 Agent 派出的活会出现在这里。")
-            .font(.system(size: 12)).foregroundStyle(.tertiary)
+            .font(DesignTokens.Typography.body).foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity).padding(.top, 30)
     }
 }
