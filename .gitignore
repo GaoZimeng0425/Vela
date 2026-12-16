@@ -23,3 +23,8 @@ ruvector.db
 .claude-flow/policy/
 .claude-flow/harness-active-policy.json
 .claude-flow/mods/session.json
+# Ruflo 插件运行时状态(各 mod 的 status.json、成本追踪流水)
+.claude-flow/*-mod/
+.claude-flow/cost/
+# SwiftPM / Xcode 打开包时生成的本机配置
+.swiftpm/
