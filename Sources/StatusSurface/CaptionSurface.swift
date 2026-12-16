@@ -120,8 +120,8 @@ struct CaptionSurfaceView: View {
         .modifier(WrapWithin(maxWidth: wrapMax))
         .padding(.horizontal, Self.innerPad)
         .padding(.vertical, model.showGateButtons ? 14 : 15)
-        // 放行卡用暖棕底(2026-12-15 用户定;对话窗口的卡片 2026-12-16 起改成墨玻璃,两处不再同色);其余形态仍是墨玻璃
-        .modifier(GlassCard(tint: model.showGateButtons ? warmCardTint.opacity(0.92) : nil))
+        // 放行卡与其余形态是同一种玻璃:要你确认靠琥珀色的「待放行」徽标与那排按钮,不靠换底色(ADR-0027)
+        .modifier(GlassCard())
         // 报卡片位置给容器做点击区域;换出/撤掉放行按钮时重建读取器,置零后哪怕位置没变也重新量一次
         .background(CardFrameReader(model: model).id(model.showGateButtons))
         .padding(Self.bleed)   // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
