@@ -120,7 +120,7 @@ struct CaptionSurfaceView: View {
         .modifier(WrapWithin(maxWidth: wrapMax))
         .padding(.horizontal, Self.innerPad)
         .padding(.vertical, model.showGateButtons ? 14 : 15)
-        // 放行卡用对话窗口卡片的暖棕底;其余形态仍是墨玻璃
+        // 放行卡用暖棕底(2026-12-15 用户定;对话窗口的卡片 2026-12-16 起改成墨玻璃,两处不再同色);其余形态仍是墨玻璃
         .modifier(GlassCard(tint: model.showGateButtons ? warmCardTint.opacity(0.92) : nil))
         // 报卡片位置给容器做点击区域;换出/撤掉放行按钮时重建读取器,置零后哪怕位置没变也重新量一次
         .background(CardFrameReader(model: model).id(model.showGateButtons))
@@ -243,8 +243,8 @@ private struct ToolRoll: View {
 
 // MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 问的话与命令 + 按钮)
 
-/// 放行卡的外观跟对话窗口走:暖棕卡底(见 CaptionSurfaceView)、同色底的徽标与按钮、命令放进浅色圆角块,
-/// 都是对话窗口里已有的画法(状态徽标、代码块)。问的话与命令、范围说明、一排按钮是两处共用的零件
+/// 放行卡:暖棕卡底(见 CaptionSurfaceView;2026-12-15 用户定,对话窗口的卡片 2026-12-16 起改成墨玻璃,两处不再同色)、
+/// 同色系的徽标与按钮、命令放进浅色圆角块。问的话与命令、范围说明、一排按钮是两处共用的零件
 /// (GateCardParts.swift):对话窗口任务卡上的放行条用同一套,小一号
 private struct GateCard: View {
     let model: CaptionModel

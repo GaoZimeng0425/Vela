@@ -348,8 +348,8 @@ enum ChatStyle {
     /// 卡片的底色(叠在窗口后方毛玻璃上):中性的纵深渐变,上浅下深。叠色不压满,桌面透进来才是玻璃
     static let cardShade = LinearGradient(colors: [Color.black.opacity(0.24), Color.black.opacity(0.46)],
                                           startPoint: .top, endPoint: .bottom)
-    /// 输入卡片的底色(叠在磨砂上):同样的中性深色,把底下压着的消息影子压掉
-    static let inputShade = LinearGradient(colors: [Color.black.opacity(0.34), Color.black.opacity(0.46)],
+    /// 输入卡片的底色(叠在磨砂上):中性深色,遮蔽度与改成玻璃底之前相当(原来靠 60% 的暖棕)——底下滚过的消息只透出很淡的影子
+    static let inputShade = LinearGradient(colors: [Color.black.opacity(0.50), Color.black.opacity(0.60)],
                                            startPoint: .top, endPoint: .bottom)
 
     /// 分隔线、表格边框:卡片上的半透明白细线
@@ -493,19 +493,13 @@ private struct ChatBubble: View {
     }
 }
 
-/// 卡片底(对话窗口与任务面板共用):窗口后方毛玻璃 + 中性深色的纵深渐变,顶边一道高光。
+/// 卡片底(对话窗口与任务面板共用):窗口后方毛玻璃 + 中性深色的纵深渐变。卡片四周那圈亮边由用它的窗口自己描。
 /// 叠色不压满,桌面透进来才是玻璃;2026-12-16 前是 82% 的暖棕叠色,看着是一块粉色实心板
 struct ChatCardBackground: View {
     var body: some View {
         ZStack {
             BehindWindowBlur()
             ChatStyle.cardShade
-        }
-        .overlay(alignment: .top) {
-            // 顶边 1px 高光:玻璃的受光感
-            LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 1)
-                .padding(.horizontal, 16)
         }
     }
 }
@@ -766,6 +760,7 @@ private struct ToolLine: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
     }
 
     @ViewBuilder
