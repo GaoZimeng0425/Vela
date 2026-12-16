@@ -57,6 +57,9 @@ struct DesignTokensTests {
         #expect(DesignDoc.rgb("colors.green") == ["red": 48, "green": 209, "blue": 89])
         #expect(DesignDoc.length("rounded.window") == 30)
         #expect(DesignDoc.length("typography.body.fontSize") == 13)
+        // rgba 写法的分量本身就是 0–255
+        #expect(DesignDoc.rgb("colors.text-secondary") == ["red": 255, "green": 255, "blue": 255])
+        #expect(DesignDoc.rgb("colors.amber-tint") == ["red": 255, "green": 179, "blue": 64])
     }
 
     @Test("令牌与 Swift 常量相等;不相等的必须列在待办清单里,清单里的必须确实还没对齐")
@@ -124,16 +127,17 @@ private enum DesignDoc {
         return result
     }
 
-    /// 颜色令牌的 RGB(0–255):认 `#RRGGBB` 与 `rgba(r, g, b, a)`
+    /// 颜色令牌的 RGB(0–255):认 `#RRGGBB` 与 CSS 写法的 `rgba(r, g, b, a)`——分量本身就是 0–255,不再乘;
+    /// 认不出的分量记成 -1,让它对不上、报出来,而不是悄悄当成 0
     static func rgb(_ token: String) -> [String: Int] {
         let value = tokens[token] ?? ""
         if value.hasPrefix("#"), let number = UInt32(value.dropFirst(), radix: 16) {
             return ["red": Int(number >> 16 & 0xFF), "green": Int(number >> 8 & 0xFF), "blue": Int(number & 0xFF)]
         }
         let parts = value.trimmingCharacters(in: CharacterSet(charactersIn: "rgba()"))
-            .split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+            .split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) ?? -1 }
         guard parts.count >= 3 else { return [:] }
-        return ["red": Int((parts[0] * 255).rounded()), "green": Int((parts[1] * 255).rounded()), "blue": Int((parts[2] * 255).rounded())]
+        return ["red": Int(parts[0].rounded()), "green": Int(parts[1].rounded()), "blue": Int(parts[2].rounded())]
     }
 
     /// 长度令牌(去掉 px)与不带单位的数字
