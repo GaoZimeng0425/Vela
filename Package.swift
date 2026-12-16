@@ -32,6 +32,8 @@ let package = Package(
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
         // 事件日志库(SQLite):EventCore 的投递记录、处理位置与查询导出(ADR-0023 第 10 节)
         .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
+        // 测试里解析源码,扫出写死的样式数值(ADR-0029):只给测试目标;版本跟着工具链走(604 对应 Swift 6.4)
+        .package(url: "https://github.com/apple/swift-syntax", exact: "604.0.0"),
     ],
     targets: [
         .executableTarget(name: "Vela", dependencies: [
@@ -85,6 +87,12 @@ let package = Package(
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard"]),
         .testTarget(name: "MemoryTests", dependencies: ["Memory"]),
         // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放)
-        .testTarget(name: "VelaTests", dependencies: ["Vela", "EventCore", "TaskBoard", "Memory", .product(name: "GRDB", package: "GRDB.swift")]),
+        // 设计令牌的生成与源码扫描在这里(DesignTokensTests、DesignLiteralScanTests),所以只有它带 swift-syntax
+        .testTarget(name: "VelaTests", dependencies: [
+            "Vela", "EventCore", "TaskBoard", "Memory", .product(name: "GRDB", package: "GRDB.swift"),
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftParser", package: "swift-syntax"),
+            .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
+        ]),
     ]
 )

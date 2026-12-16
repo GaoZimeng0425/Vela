@@ -47,23 +47,23 @@ struct TaskCardRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(DesignTokens.Colors.fill))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var summaryLine: some View {
         HStack(spacing: 8) {
             Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
+                .font(DesignTokens.Typography.iconXs)
                 .frame(width: 12)
-            Text(entry?.kind ?? "任务").font(.system(size: 11, weight: .semibold, design: .monospaced))
+            Text(entry?.kind ?? "任务").font(DesignTokens.Typography.monoCaption)
             Text(entry?.instruction ?? taskID)
-                .font(.system(size: 12))
+                .font(DesignTokens.Typography.body)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 6)
             if let worker = entry?.worker, entry?.stage.isFinished == false {
-                Text(worker).font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(worker).font(DesignTokens.Typography.caption).foregroundStyle(.tertiary)
             }
             StageBadge(stage: entry?.stage)
         }
@@ -86,42 +86,54 @@ struct TaskCardRow: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let instruction = entry?.instruction {
-                Text(instruction).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(.secondary).textSelection(.enabled)
             }
             ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { _, step in
                 StepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail)
             }
             if let conclusion = entry?.conclusion {
-                Text(conclusion).font(.system(size: 12)).foregroundStyle(.primary).textSelection(.enabled)
+                Text(conclusion).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
             }
             if let failure = entry?.failure {
-                Text(failure).font(.system(size: 12)).foregroundStyle(.red.opacity(0.85)).textSelection(.enabled)
+                Text(failure).font(DesignTokens.Typography.body).foregroundStyle(DesignTokens.Colors.red).textSelection(.enabled)
             }
         }
         .padding(.leading, 20)
     }
 }
 
-/// 列名徽标
+/// 状态徽标:一粒胶囊里的一个词;前五种状态用色,底是与字同色的淡色(DESIGN.md「任务卡的六种状态徽标」),「已停止」不用色
 private struct StageBadge: View {
     let stage: ChatFeed.TaskEntry.Stage?
 
     var body: some View {
         Text(stage?.title ?? "—")
-            .font(.system(size: 10, weight: .medium))
+            .font(DesignTokens.Typography.label)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Capsule().fill(color.opacity(0.22)))
-            .foregroundStyle(color)
+            .background(Capsule().fill(tint))
+            .foregroundStyle(color ?? Color.secondary)
     }
 
-    private var color: Color {
+    /// 字色:「已停止」与状态未知没有色,用说明文字的灰
+    private var color: Color? {
         switch stage {
-        case .awaitingApproval: voiceAmber   // 与放行卡上的「待放行」徽标同一个琥珀
-        case .running, .dispatched: .blue
-        case .completed: .green
-        case .failed: .red
-        case .stopped, nil: .gray
+        case .awaitingApproval: DesignTokens.Colors.amber
+        case .running, .dispatched: DesignTokens.Colors.blue
+        case .completed: DesignTokens.Colors.green
+        case .failed: DesignTokens.Colors.red
+        case .stopped, nil: nil
+        }
+    }
+
+    /// 底色:与字同色的淡色;没有色时不铺底
+    private var tint: Color {
+        switch stage {
+        case .awaitingApproval: DesignTokens.Colors.amberTint
+        case .running, .dispatched: DesignTokens.Colors.blueTint
+        case .completed: DesignTokens.Colors.greenTint
+        case .failed: DesignTokens.Colors.redTint
+        case .stopped, nil: .clear
         }
     }
 }
@@ -137,7 +149,7 @@ private struct ApprovalBar: View {
             VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
                 GateReasonText(GateReason(pending.reason), size: .compact)
                 if let scope = pending.alwaysScope {
-                    GateScopeText(scope, size: .compact)
+                    GateScopeText(scope)
                 }
                 GateButtons(
                     size: .compact, shortcuts: false,
@@ -175,11 +187,11 @@ private struct StepLine: View {
             .buttonStyle(.plain)
             .disabled(journalID == nil || step.callID == nil)
             if let detail {
-                Text(detail).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                Text(detail).font(DesignTokens.Typography.monoCaption).textSelection(.enabled)
                     .padding(.leading, 12)
             }
         }
-        .font(.system(size: 11.5, design: .monospaced))
+        .font(DesignTokens.Typography.monoCaption)
         .foregroundStyle(.tertiary)
     }
 }
