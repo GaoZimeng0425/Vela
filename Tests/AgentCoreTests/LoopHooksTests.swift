@@ -437,6 +437,39 @@ struct LoopHooksTests {
         }
     }
 
+    @Test("调用编排的挂钩出错:回复已经入账,它的调用各补一条「未执行」,原因写明是哪个挂钩")
+    func planHookFailurePairsCalls() async throws {
+        let events = LoopEvents()
+        events.on("编排") { (_: PlanCalls) -> CallPlan in throw Bang() }
+        do {
+            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events,
+                               maxCallsPerTurn: 2).run(start)
+            Issue.record("应当出错")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == "挂钩出错:编排")
+            #expect(results(aborted.conversation).map(\.result.detail) == ["未执行:挂钩出错:编排", "未执行:挂钩出错:编排"])
+        }
+    }
+
+    @Test("结果入了账、接「入账」播报的人出错:这个调用不再补第二条结果,同批余下的照补")
+    func receiverFailureAfterResultDoesNotDoublePair() async throws {
+        let events = LoopEvents()
+        events.on("挑刺的") { (event: Appended) in
+            if case .toolResult("c1", _, _)? = event.entry.item { throw Bang() }
+        }
+        do {
+            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events,
+                               maxCallsPerTurn: 2).run(start)
+            Issue.record("应当出错")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == "挂钩出错:挑刺的")
+            let paired = results(aborted.conversation)
+            #expect(paired.map(\.id) == ["c1", "c2"])
+            #expect(paired[0].result.ok)
+            #expect(paired[1].result.detail == "未执行:前一个动作出错")
+        }
+    }
+
     @Test("一轮收尾说再发一次:多发一步,不带工具、不读插队格,尾部加那段指令;结局不变,一轮只答应一次")
     func wrapUpOnce() async throws {
         let inbox = AgentInbox()

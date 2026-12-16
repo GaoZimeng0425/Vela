@@ -143,7 +143,7 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
-        /// 上一步的调用与入账的结果:下一个步边界交给挂钩(这一轮的第一步为 nil)
+        /// 上一个步边界之后入账的调用与结果:下一个步边界交给挂钩(这一轮的第一步为 nil)
         var lastOutcomes: [CallOutcome]?
         /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
         var usedCallIDs = Set(conversation.items.flatMap { item -> [String] in
@@ -189,9 +189,27 @@ public struct AgentLoop: Sendable {
             try? await events.emit(Appended(entry: log.entries[log.entries.count - 1]))
         }
 
-        /// 同批余下未执行的调用补配对(工单 13);`detail` 默认「已取消:会话被打断」
-        func pairRest(_ calls: [ToolCall], after index: Int, detail: String = "已取消:会话被打断") async {
-            for call in calls[(index + 1)...] { await pair(.failure(detail), for: call) }
+        /// 这些调用里账上还没有结果的
+        func open(_ calls: [ToolCall]) -> [ToolCall] {
+            let answered = Set(log.items.compactMap { if case .toolResult(let id, _, _) = $0 { id } else { nil } })
+            return calls.filter { !answered.contains($0.id) }
+        }
+
+        /// 出错收尾时补配对(工单 13):账上还没有结果的调用各补一条。已经有的不补——结果入了账、
+        /// 只是接播报的人出的错,再补就一个调用两条结果
+        func pairOpen(_ calls: [ToolCall], detail: (ToolCall) -> String) async {
+            for call in open(calls) {
+                await pair(.failure(detail(call)), for: call)
+            }
+        }
+
+        /// 整本账上还没有结果的调用(这一轮回复入了账、还没逐个执行就出了错)
+        func openCalls() -> [ToolCall] {
+            let every: [ToolCall] = log.items.flatMap { item -> [ToolCall] in
+                if case .assistant(let message) = item { return message.calls }
+                return []
+            }
+            return open(every)
         }
 
         /// 发请求前取请求配置(ADR-0024 4.8 第 9 条):每个记录文件段的第一次请求、配置变了、最近一次压缩成功之后,
@@ -419,30 +437,25 @@ public struct AgentLoop: Sendable {
                         blocked = !result.ok
                         // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
                         if Task.isCancelled {
-                            await pairRest(reply.calls, after: index)
+                            await pairOpen(reply.calls) { _ in "已取消:会话被打断" }
                             throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                         }
                     } catch let denied as GateDenied {
-                        await pair(.failure("已取消:放行被拒——\(denied.reason)"), for: call)
-                        await pairRest(reply.calls, after: index)
+                        await pairOpen(reply.calls) { $0.id == call.id ? "已取消:放行被拒——\(denied.reason)" : "已取消:会话被打断" }
                         throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
                     } catch is CancellationError {
-                        // 执行中/执行前被打断(execute 抛出或执行前检查):结果必未入账(已入账路径
-                        // 走上面的 LoopAborted 直抛),补配对后交完整日志
-                        await pair(.failure("已取消:会话被打断"), for: call)
-                        await pairRest(reply.calls, after: index)
+                        // 执行中/执行前被打断(execute 抛出或执行前检查):补配对后交完整日志
+                        await pairOpen(reply.calls) { _ in "已取消:会话被打断" }
                         throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                     } catch let failure as LoopHookFailure {
                         // 挂钩出错(ADR-0028):这一轮照出错收尾,账照样配齐,原因里写明是哪个挂钩
-                        await pair(.failure("未执行:挂钩出错:\(failure.hook)"), for: call)
-                        await pairRest(reply.calls, after: index, detail: "未执行:前一个动作出错")
+                        await pairOpen(reply.calls) { $0.id == call.id ? "未执行:挂钩出错:\(failure.hook)" : "未执行:前一个动作出错" }
                         throw LoopAborted(conversation: log, reason: "\(LoopAborted.hookErrorReason):\(failure.hook)",
                                           underlying: failure.underlying)
                     } catch let aborted as LoopAborted {
                         throw aborted
                     } catch {
-                        await pair(.failure("出错:\(error.localizedDescription)"), for: call)
-                        await pairRest(reply.calls, after: index, detail: "未执行:前一个动作出错")
+                        await pairOpen(reply.calls) { $0.id == call.id ? "出错:\(error.localizedDescription)" : "未执行:前一个动作出错" }
                         throw LoopAborted(conversation: log, reason: LoopAborted.toolErrorReason, underlying: error)
                     }
                 }
@@ -504,6 +517,8 @@ public struct AgentLoop: Sendable {
                                       hitStepLimit: done.hitStepLimit, stuck: done.stuck, boundaryEnding: done.boundaryEnding)
             if let again = closing.again {
                 do {
+                    // 上一个步边界之后没有执行过调用:收尾那一步的步边界拿到的是空的(空转识别不重数上一批)
+                    lastOutcomes = []
                     if case .turn(let closed) = try await step(lastStep + 1, wrapUp: again) {
                         outcome = LoopOutcome(conversation: closed.conversation, finalText: closed.finalText,
                                               lastToolOK: done.lastToolOK, hitStepLimit: done.hitStepLimit, stuck: done.stuck,
@@ -516,6 +531,10 @@ public struct AgentLoop: Sendable {
             try await events.emit(RunDidEnd(outcome: outcome, failure: nil))
             return outcome
         } catch {
+            // 兜底配对:出错的地方在逐个执行之前(调用编排的挂钩出错、接回复入账播报的人出错)时,
+            // 回复里的调用还没有结果——各补一条,交出去的账不留「有调用、没结果」
+            let reason = Self.aborted(error, log: log).reason
+            await pairOpen(openCalls()) { _ in reason == "打断" ? "已取消:会话被打断" : "未执行:\(reason)" }
             let aborted = Self.aborted(error, log: log)
             // 运行结束照发(做完、到墙、被打断、出错都算);已经在出错了,这里的错不再往外传
             try? await events.emit(RunDidEnd(outcome: nil, failure: LoopRunFailure(reason: aborted.reason, error: aborted.underlying)))
