@@ -171,7 +171,7 @@ struct ForegroundGuardTests {
         let result = await ScrollTool(poster: Poster(log: log), screens: { .infinite },
                                       foreground: foreground(log: log, pointerOwner: nil))
             .execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
-        #expect(result.effect == .rejected)
+        #expect(result.effect == .refused)
         #expect(result.detail.contains("传 ref 或坐标"))
         #expect(!log.all.contains { $0.hasPrefix("scroll") })
     }
@@ -209,7 +209,7 @@ struct ForegroundGuardTests {
                              foreground: foreground(log: overSlack, front: 66, pointerOwner: 99))
                 .execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
         }
-        #expect(refused.effect == .rejected)
+        #expect(refused.effect == .refused)
         #expect(refused.detail == "鼠标下不是要操作的应用的窗口,这一步没有执行——传 ref 或坐标 x/y 指定在哪里滚")
         #expect(overSlack.all.isEmpty)
 
@@ -396,7 +396,7 @@ struct ForegroundGuardTests {
         let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, target: nil))
             .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
         #expect(!result.ok)
-        #expect(result.effect == .rejected)
+        #expect(result.effect == .refused)
         #expect(result.detail == "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
         #expect(log.all.isEmpty)
     }
@@ -406,7 +406,7 @@ struct ForegroundGuardTests {
         let log = Log()
         let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, keyboardQuiet: false))
             .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
-        #expect(result.effect == .rejected)
+        #expect(result.effect == .refused)
         #expect(result.detail == "你还在操作,没有切到「备忘录」,这一步没有执行——停手后再试")
         #expect(log.all.isEmpty)
     }
@@ -431,7 +431,7 @@ struct ForegroundGuardTests {
             await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, exited: [66]))
                 .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
         }
-        #expect(result.effect == .rejected)
+        #expect(result.effect == .refused)
         #expect(result.detail == "要操作的「Pages」已经退出,这一步没有执行——先用 open_app 重新打开它")
         #expect(log.all.isEmpty)
     }

@@ -28,6 +28,8 @@ public enum TaskColumn: String, Sendable, Equatable, Codable, CaseIterable {
 public enum TaskFailureReason: Sendable, Equatable {
     /// 步数用尽
     case stepsExhausted
+    /// 原地打转:连着几步调用都被拦下没有执行,提前收口
+    case stuck
     /// 放行被拒(含超时)
     case approvalDenied
     /// 出错
@@ -42,6 +44,7 @@ public enum TaskFailureReason: Sendable, Equatable {
     public init(rawValue: String) {
         switch rawValue {
         case "stepsExhausted": self = .stepsExhausted
+        case "stuck": self = .stuck
         case "approvalDenied": self = .approvalDenied
         case "error": self = .error
         case "stopped": self = .stopped
@@ -53,6 +56,7 @@ public enum TaskFailureReason: Sendable, Equatable {
     public var rawValue: String {
         switch self {
         case .stepsExhausted: "stepsExhausted"
+        case .stuck: "stuck"
         case .approvalDenied: "approvalDenied"
         case .error: "error"
         case .stopped: "stopped"

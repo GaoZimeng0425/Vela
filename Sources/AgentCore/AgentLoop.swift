@@ -37,6 +37,8 @@ public struct LoopOutcome: Sendable, Equatable {
     public let lastToolOK: Bool
     /// 是否因步数上限被强制收口
     public let hitStepLimit: Bool
+    /// 是否因原地打转提前收口:连着 `AgentLoop.stuckStepLimit` 步,这一步的调用都在执行前被拦下(效果 refused)
+    public let stuck: Bool
 }
 
 /// 中止(打断 / 拒绝放行)的交付形态(工单 13):日志已配对(每个调用都有结果,
@@ -59,7 +61,7 @@ public struct LoopAborted: Error {
     public static let toolErrorReason = "工具出错"
 }
 
-/// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具或步数用尽。
+/// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具、步数用尽,或原地打转。
 /// 门控、界面、模型选择都不在这里——分别由执行器装饰、事件回调、LanguageModel 实现承担。
 public struct AgentLoop: Sendable {
     private let model: any LanguageModel
@@ -67,6 +69,10 @@ public struct AgentLoop: Sendable {
     /// 每步发请求前的屏幕观察;nil = 不观察(主 Agent 只派活、不看屏幕,ADR-0024 第 6 节),这一步不追加观察条目
     private let sensors: (any Sensing)?
     private let system: String
+    /// 连着几步都没有执行(调用全被拦下,效果 refused)就提前收口,结局 `stuck`(ADR-0024 4.4 第 8 条)。
+    /// 2026-12-16 起:被拦的调用以前与普通失败一样回喂、照扣一步,模型换问法重发能把 30 步全耗在被拦上
+    public static let stuckStepLimit = 3
+
     /// 循环步数上限(默认 30,2026-11-05 由 5 调大:每步只放一个动作,5 步不够真实任务;
     /// 收口以打断+门控为主,墙只作保险丝)
     private let maxSteps: Int
@@ -111,6 +117,7 @@ public struct AgentLoop: Sendable {
 
     /// 一轮:步边界(收插队格 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
     /// 模型这一步没有再调工具、插队格又是空的,这一轮结束(ADR-0024 4.4 第 3 条);排队格由运行器处理。
+    /// 连着 `stuckStepLimit` 步调用都在执行前被拦下,提前以 `stuck` 收口(读进插话后重数),收件口不动。
     /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动;
     /// 最后一步模型已收口、只是插队格里还有话时不算到上限(那批话由运行器另开一轮)。
     /// - Throws: 一律是 `LoopAborted`(日志已配对、带回已入账的部分):打断(`CancellationError`)、
@@ -122,6 +129,8 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
+        /// 连着几步这一步的调用都没有执行(全被拦下);读进用户插话就从零重数——纠正了方向,给新做法机会
+        var refusedSteps = 0
         /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
         var usedCallIDs = Set(conversation.items.flatMap { item -> [String] in
             if case .assistant(let message) = item { message.calls.map(\.id) } else { [] }
@@ -146,7 +155,9 @@ public struct AgentLoop: Sendable {
         /// 收插队格:攒下的几句一次全收,按先后各入账一条 user 条目。
         /// 只在步边界调用——上一步的工具结果都已入账,插话不会隔开调用与它的结果。
         func readSteer() async {
-            for message in inbox?.takeSteer() ?? [] {
+            let messages = inbox?.takeSteer() ?? []
+            if !messages.isEmpty { refusedSteps = 0 }
+            for message in messages {
                 let seq = log.append(.user(message.text))
                 await onEvent(.inputRead(message, seq: seq))
             }
@@ -244,15 +255,19 @@ public struct AgentLoop: Sendable {
                 // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
                 // 已是最后一步就照常收口,那批话由运行器另开一轮
                 if step < maxSteps, inbox?.hasSteer == true { continue }
-                return LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false)
+                return LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false,
+                                   stuck: false)
             }
 
             var blocked = false
+            /// 这一步有没有调用真的执行了(结果不是 refused)
+            var ranAny = false
             for (index, call) in reply.calls.enumerated() {
                 // 协议要求每个调用都有结果;超出单轮上限或前一个失败的,回「未执行」
                 guard index < maxCallsPerTurn else {
                     await record(.toolResult(callID: call.id, name: call.name,
-                                           result: .failure("未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")))
+                                           result: ToolResult(effect: .refused,
+                                                              detail: "未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")))
                     continue
                 }
                 guard !blocked else {
@@ -267,6 +282,7 @@ public struct AgentLoop: Sendable {
                     await record(.toolResult(callID: call.id, name: call.name, result: result))
                     lastToolOK = result.ok
                     blocked = !result.ok
+                    if result.effect != .refused { ranAny = true }
                     // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
                     if Task.isCancelled {
                         await recordCancelled(reply.calls, after: index)
@@ -291,8 +307,14 @@ public struct AgentLoop: Sendable {
                     throw LoopAborted(conversation: log, reason: LoopAborted.toolErrorReason, underlying: error)
                 }
             }
+            // 原地打转:连着几步调用都被拦下,再跑下去只是换着说法重发,提前收口(账已配对)
+            refusedSteps = ranAny ? 0 : refusedSteps + 1
+            if refusedSteps >= Self.stuckStepLimit {
+                return LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK, hitStepLimit: false,
+                                   stuck: true)
+            }
         }
-        return LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK, hitStepLimit: true)
+        return LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK, hitStepLimit: true, stuck: false)
     }
 
     private func ask(_ request: ModelRequest, _ onEvent: @Sendable (LoopEvent) async -> Void) async throws -> AssistantMessage {

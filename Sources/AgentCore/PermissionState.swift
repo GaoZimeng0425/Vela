@@ -23,7 +23,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
         case .autoApprove: "要确认的动作也不问,直接做"
-        case .readOnly: "只看屏幕、查控件、查应用、打开应用,别的都不做"
+        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用,别的都不做"
         }
     }
 }

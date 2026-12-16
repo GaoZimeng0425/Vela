@@ -44,6 +44,9 @@ public enum ActionEffect: Sendable, Equatable, Codable {
     case uncertain
     /// 投递前拒绝或确定未投递——可换法安全重试
     case rejected
+    /// 执行前被拦下,这个调用根本没有执行(连环预算、前台守卫、一次只执行一个动作);
+    /// 与「跑了但失败」分开:循环按它数「连着被拦」的步数,满了提前收口(ADR-0024 4.4 第 8 条)
+    case refused
 
     /// 回喂模型的效果标签(票 A-2:重试语义直接说给模型听)。
     /// confirmed 不标——detail 本身就是成功陈述,不烧 token。
@@ -53,6 +56,7 @@ public enum ActionEffect: Sendable, Equatable, Codable {
         case .delivered: return "[已发送·无回执:下一轮观察确认后再决定,重复会双击/双插]"
         case .uncertain: return "[可能已生效:勿盲目重试,先看下一轮观察,重复有双击/双插风险]"
         case .rejected: return "[未投递:可换法重试]"
+        case .refused: return "[未执行:这个调用没有被执行]"
         }
     }
 }
@@ -106,12 +110,12 @@ public struct ToolResult: Sendable, Equatable, Codable {
     }
 
     /// 效果版构造(票 A-1 起动作路径用它):ok 由效果派生——
-    /// rejected = 失败;confirmed/delivered/uncertain 视为成功
+    /// rejected、refused = 失败;confirmed/delivered/uncertain 视为成功
     /// (uncertain 照旧报成功:「已触发,看下一轮观察」,免得模型误重试)。
     /// 个别既有路径 ok 语义不同(如打字 all_channels_failed 报失败)的,
     /// 用完整 init 显式传 ok。
     public init(effect: ActionEffect, detail: String, image: Data? = nil) {
-        self.init(ok: effect != .rejected, detail: detail, image: image, effect: effect)
+        self.init(ok: effect != .rejected && effect != .refused, detail: detail, image: image, effect: effect)
     }
 
     public static func success(_ detail: String) -> ToolResult { ToolResult(ok: true, detail: detail) }

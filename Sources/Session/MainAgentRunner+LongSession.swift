@@ -43,9 +43,10 @@ extension MainAgentRunner {
         case .rewritten: 1
         case .done: 2
         case .stepLimit: 3
-        case .denied: 4
-        case .failed: 5
-        case .interrupted: 6
+        case .stuck: 4
+        case .denied: 5
+        case .failed: 6
+        case .interrupted: 7
         }
     }
 

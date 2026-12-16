@@ -31,8 +31,17 @@ public actor StreakBudgetExecutor: ToolExecuting {
         }
         guard let limit = budgets[call.name] else { return try await inner.execute(call) }
         guard streak <= limit else {
-            return .failure("未执行:\(call.name) 已连续调用 \(limit) 次且中间没有其他动作——基于已有信息决定下一步,或直接用一句中文收口")
+            return ToolResult(effect: .refused, detail: Self.refusal(call.name, limit: limit))
         }
         return try await inner.execute(call)
+    }
+
+    /// 拦截语:写明唯一走得通的出路(被拦的调用也计入连击,原样再发照样被拦)。
+    /// 2026-12-16 改:原句「基于已有信息决定下一步,或直接收口」是为「信息已有、反复核实」写的;
+    /// 信息根本没有时两条路都走不通,模型只会换问法重发(实测连撞 4 场 30 步墙)
+    static func refusal(_ tool: String, limit: Int) -> String {
+        "未执行:\(tool) 已连续调用 \(limit) 次,同样的调用再发还是会被拦。"
+            + "要再看一眼,先做一个别的动作(比如打开或切到目标应用、find_control)再 \(tool);"
+            + "拿不到需要的信息就收口,写明缺什么。"
     }
 }

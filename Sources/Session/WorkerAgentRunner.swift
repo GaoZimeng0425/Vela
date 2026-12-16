@@ -56,6 +56,8 @@ public enum WorkerTaskProgress: Sendable, Equatable {
 /// 失败的原因(写法与看板的 TaskFailureReason 一致)
 public enum WorkerTaskFailure: String, Sendable, Equatable {
     case stepsExhausted
+    /// 原地打转:连着几步调用都在执行前被拦下,提前收口(AgentLoop 的 stuck)
+    case stuck
     case approvalDenied
     case error
     case stopped
@@ -236,6 +238,11 @@ public final class WorkerAgentRunner {
                 let detail = "已执行 \(maxSteps) 步还没做完" + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
                 return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail)
             }
+            if outcome.stuck {
+                let detail = "连着 \(AgentLoop.stuckStepLimit) 步调用都被拦下、没有执行,先停下了"
+                    + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
+                return Ending(result: .failed(.stuck, detail: detail), journal: .stuck, reason: detail)
+            }
             let conclusion = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
             return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done, reason: nil)
         } catch let aborted as LoopAborted {
@@ -333,7 +340,7 @@ struct PlanningLimitedTools: ToolExecuting {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         guard limiting, !AgentProfile.planningTools.contains(call.name) else { return try await inner.execute(call) }
-        return .failure("现在是只读规划档,做不了 \(call.name):只能看屏幕、查控件、查应用、打开应用")
+        return .failure("现在是只读规划档,做不了 \(call.name):只能看屏幕、读图、查控件、查应用、打开应用")
     }
 
     private var limiting: Bool { permissions?.mode == .readOnly }

@@ -111,6 +111,7 @@ public final class ChatFeed: ObservableObject {
         case .interrupted: add(.notice("已打断"))
         case .rewritten: add(.notice("已改写选中文字"))
         case .stepLimit: add(.notice("到步数上限了"))
+        case .stuck: add(.notice("原地打转,先停下了"))
         case .done, .empty: break
         }
         draftIndex = nil
