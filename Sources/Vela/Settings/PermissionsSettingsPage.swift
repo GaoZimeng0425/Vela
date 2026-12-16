@@ -1,3 +1,4 @@
+import StatusSurface
 import SwiftUI
 import Permissions
 
@@ -18,7 +19,7 @@ struct PermissionsSettingsPage: View {
                         }
                     } else {
                         Label(row.title, systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(DesignTokens.Colors.green)
                     }
                 }
             } footer: {
@@ -39,8 +40,8 @@ struct PermissionsSettingsPage: View {
 
     private static func stateTint(for action: PermissionRow.Action) -> Color {
         switch action {
-        case .requestAuthorization: .orange
-        case .openSettings: .red
+        case .requestAuthorization: DesignTokens.Colors.orange
+        case .openSettings: DesignTokens.Colors.red
         }
     }
 

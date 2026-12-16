@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Session
+import StatusSurface
 import SwiftUI
 
 /// 任务面板的窗口(菜单栏「任务面板」开关、换样式):
@@ -112,7 +113,8 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             let kind = feed.tasks[taskID]?.kind ?? "任务"
             window.contentView = FirstClickHostingView(rootView: TaskPanelChrome(
                 title: "\(kind) · \(taskID)", settings: settings,
-                onClose: { [weak window] in window?.performClose(nil) }
+                onClose: { [weak window] in window?.performClose(nil) },
+                radius: DesignTokens.Radius.xl
             ) {
                 TaskFloatingPanel(feed: feed, taskID: taskID, actions: actions)
             })
