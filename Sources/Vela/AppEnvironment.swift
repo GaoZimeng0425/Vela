@@ -393,7 +393,8 @@ final class AppEnvironment: ObservableObject {
         Task { [permissions] in await permissions.refresh() }
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
-        ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }    }
+        ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
+    }
 
     // MARK: - 对话窗口
 

@@ -113,12 +113,16 @@ struct TaskPanelTests {
             panel.apply()
             #expect(panel.openFloatingIDs == ["a"])
 
-            // 用户关掉后再重新打开开关:再给看一遍(这里 a 已结束、不在开着的里,所以不再开)
-            panel.closeFloatingByUser("a")
+            // 用户关掉一扇还在跑的,再重新打开开关:再给看一遍
             feed.updateTask(entry("b", .running, at: 3))
+            panel.apply()
+            panel.closeFloatingByUser("b")
+            #expect(!panel.openFloatingIDs.contains("b"))
+            panel.apply()
+            #expect(!panel.openFloatingIDs.contains("b"))
             panel.settings.setOpen(false)
             panel.settings.setOpen(true)
-            #expect(panel.openFloatingIDs == ["b"])
+            #expect(panel.openFloatingIDs.contains("b"))
             panel.settings.setOpen(false)
         }
     }
