@@ -201,13 +201,6 @@ struct ToolResultSlimmingTests {
         func observe() async -> Observation { Observation(text: "屏") }
     }
 
-    final class Events: @unchecked Sendable {
-        private let lock = NSLock()
-        private var items: [LoopEvent] = []
-        func add(_ e: LoopEvent) { lock.withLock { items.append(e) } }
-        var all: [LoopEvent] { lock.withLock { items } }
-    }
-
     @Test("接进循环:下一步请求里是短版,短版报 compactionAppended 不报 appended,原样投影留原文")
     func wiredIntoLoop() async throws {
         let model = ScriptedModel([
@@ -215,18 +208,19 @@ struct ToolResultSlimmingTests {
             AssistantMessage(text: "完成"),
         ])
         let big = long(5_000)
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
         let loop = AgentLoop(model: model, tools: BigTools(output: big), sensors: Quiet(), system: "sys",
-                             compactor: slimming(window: 4_000))
-        let events = Events()
-        let outcome = try await loop.run(Conversation(items: [.user("看日志")])) { events.add($0) }
+                             compactor: slimming(window: 4_000), events: events)
+        let outcome = try await loop.run(Conversation(items: [.user("看日志")]))
         #expect(model.requests.count == 2)
         #expect(detail(model.requests[0].last) == nil)  // 第一步还没有工具结果
         let secondResult = model.requests[1].first { if case .toolResult = $0 { return true }; return false }
         #expect(detail(secondResult) == Self.expectedShort(big, seq: 5))  // #1 用户 #2 观察 #3 请求配置 #4 回复 #5 结果
-        let appended = events.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
+        let appended = log.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
         #expect(appended.contains(result("c1", big)))
         #expect(!appended.contains { detail($0)?.contains("完整内容见") == true })
-        let replaced = events.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
+        let replaced = log.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
         #expect(replaced.count == 1)
         #expect(outcome.conversation.items.contains(result("c1", big)))
     }

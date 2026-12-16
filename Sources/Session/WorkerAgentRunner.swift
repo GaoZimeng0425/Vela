@@ -170,17 +170,29 @@ public final class WorkerAgentRunner {
         progress(.started(journalID: tape?.id))
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
-        var ledger = Conversation()
-        let firstSeq = ledger.append(.user(Self.render(task)))
-        await recorder.record(ledger: ledger.entries[ledger.entries.count - 1])
-        let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
+        // 事件实例每个任务新建一个(ADR-0028):任务之间互不串。注册的先后就是收到的先后——落盘要先于界面
+        let events = LoopEvents()
+        recorder.register(on: events)
+        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        SpinDetection(events)
         let counter = NoticeCounter()
+        events.on("干活 Agent 运行器") { [counter] (_: InputRead) in counter.noteRead() }
+        events.on("干活 Agent 运行器") { (event: ToolFinished) in
+            await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
+        }
+
+        let ledger = Conversation()
+        // 账上第一条是任务说明。它由循环入账(ADR-0028 第 1 节第 11 条):循环一进来就入账,所以序号就是账的下一条
+        let instruction = Self.render(task)
+        let firstSeq = ledger.nextSeq
+        await recorder.record(ledger: LedgerEntry(seq: firstSeq, kind: .item(.user(instruction), .append)))
+        let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         let loop = AgentLoop(
             model: model, tools: executorChain(task, memory: memory, origin: origin, recorder: recorder, progress: progress),
-            sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, context: context, inbox: inbox,
-            compactor: compactor, modelName: modelName, runFirstSeq: firstSeq)
+            sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, inbox: inbox,
+            compactor: compactor, modelName: modelName, runFirstSeq: firstSeq, events: events)
         let outcome = await withTaskTarget {
-            await drive(loop, ledger, taskID: task.taskID, recorder: recorder, counter: counter, progress: progress)
+            await drive(loop, ledger, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
         }
         let unread = inbox.discardAll()
         let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
@@ -222,18 +234,9 @@ public final class WorkerAgentRunner {
         let reason: String?
     }
 
-    private func drive(_ loop: AgentLoop, _ ledger: Conversation, taskID: String, recorder: AgentRecorder, counter: NoticeCounter,
-                       progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> Ending {
+    private func drive(_ loop: AgentLoop, _ ledger: Conversation, opening: [OpeningInput], taskID: String) async -> Ending {
         do {
-            let outcome = try await loop.run(ledger) { event in
-                await recorder.observe(event)
-                switch event {
-                case .inputRead: counter.noteRead()
-                case .toolFinished(let call, let result):
-                    await progress(.step(tool: call.name, note: Self.oneLine(result), callID: call.id))
-                default: break
-                }
-            }
+            let outcome = try await loop.run(ledger, opening: opening)
             if outcome.hitStepLimit {
                 let detail = "已执行 \(maxSteps) 步还没做完" + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
                 return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail)

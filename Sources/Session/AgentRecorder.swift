@@ -140,33 +140,74 @@ final class AgentRecorder {
             taskRun: taskRun)))
     }
 
-    /// 循环事件 → 计时;日志追加 → 记录行(按条目种类取耗时)。
-    func observe(_ event: LoopEvent) async {
-        let now = ContinuousClock.now
-        switch event {
-        case .thinking:
-            stepStarted = now
-        case .textDelta:
-            if firstText == nil { firstText = now }
-        case .executing:
-            toolStarted = now
-            approvalWaitMs = 0
-        case .toolFinished:
-            break
-        case .appended(let entry):
-            guard let item = entry.item else { return }
-            var timedRecord = timed(item, at: now)
-            timedRecord.ledgerSeq = entry.seq
-            timedRecord.requestStamp = entry.requestStamp
-            await record(.item(timedRecord))
-        case .inputRead(let message, let seq):
-            await read(message, seq: seq)
-        case .compactionAppended(let entry):
-            // 替换条目带着标记落 item 行(原样投影不收它),压缩记录各落一行;重启按账序号原样重建
-            await recordCompaction(entry)
-        case .requestAppended(let entry):
-            await record(ledger: entry)
+    /// 挂到事件实例上(ADR-0028):会话记录关心的七种播报(执行完不记)。交回凭据,要摘的时候用。
+    /// 谁先注册谁先收到——落盘要先于界面,所以组装时把它排在最前面
+    @discardableResult
+    func register(on events: LoopEvents, hook: String = "会话记录") -> [LoopEvents.Handle] {
+        Self.listen(hook, on: events) { [weak self] in self }
+    }
+
+    /// 同上,只是每条播报到了再问「现在这一场的记录端是谁」(主 Agent 的事件实例长住,见 `Relay`)
+    @MainActor
+    private static func listen(_ hook: String, on events: LoopEvents,
+                               _ recorder: @escaping @MainActor () -> AgentRecorder?) -> [LoopEvents.Handle] {
+        [
+            events.on(hook) { [recorder] (_: Thinking) in await recorder()?.thought() },
+            events.on(hook) { [recorder] (_: TextDelta) in await recorder()?.firstCame() },
+            events.on(hook) { [recorder] (_: Executing) in await recorder()?.toolBegan() },
+            events.on(hook) { [recorder] (event: Appended) in await recorder()?.observe(event) },
+            events.on(hook) { [recorder] (event: InputRead) in await recorder()?.observe(event) },
+            events.on(hook) { [recorder] (event: CompactionAppended) in await recorder()?.observe(event) },
+            events.on(hook) { [recorder] (event: RequestAppended) in await recorder()?.observe(event) },
+        ]
+    }
+
+    private func thought() { stepStarted = ContinuousClock.now }
+    private func firstCame() { if firstText == nil { firstText = ContinuousClock.now } }
+    private func toolBegan() {
+        toolStarted = ContinuousClock.now
+        approvalWaitMs = 0
+    }
+
+    func observe(_ event: Appended) async {
+        guard let item = event.entry.item else { return }
+        var timedRecord = timed(item, at: .now)
+        timedRecord.ledgerSeq = event.entry.seq
+        timedRecord.requestStamp = event.entry.requestStamp
+        timedRecord.hook = event.entry.hook
+        await record(.item(timedRecord))
+    }
+
+    func observe(_ event: InputRead) async {
+        await read(event.message, seq: event.seq)
+    }
+
+    func observe(_ event: CompactionAppended) async {
+        // 替换条目带着标记落 item 行(原样投影不收它),压缩记录各落一行;重启按账序号原样重建
+        await recordCompaction(event.entry)
+    }
+
+    func observe(_ event: RequestAppended) async {
+        await record(ledger: event.entry)
+    }
+
+    /// 主 Agent 的事件实例长住、记录端每场运行换一个(ADR-0028 第 1 节第 6 条):中转先注册、长住,
+    /// 播报到了交给「现在这一场的记录端」。一场运行结束就断开,不串到下一场
+    @MainActor
+    final class Relay {
+        private var handles: [LoopEvents.Handle] = []
+        private var current: AgentRecorder?
+
+        /// 最先注册:落盘要先于界面。只能调一次
+        func register(on events: LoopEvents) {
+            handles = AgentRecorder.listen("会话记录", on: events) { [weak self] in self?.current }
         }
+
+        func begin(_ recorder: AgentRecorder) { current = recorder }
+        func end() { current = nil }
+
+        /// 现在这一场记录端的段 id
+        var sessionID: String? { current?.sessionID }
     }
 
     /// 观察 = 「思考」到观察入账;回复 = 观察入账到回复入账(另记首字);工具结果 = 执行(扣掉等放行)。

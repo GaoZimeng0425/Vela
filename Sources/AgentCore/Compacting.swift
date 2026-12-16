@@ -34,7 +34,8 @@ public enum CompactionReason: String, Sendable, Equatable, Codable {
 /// 步边界上的压缩检查口(ADR-0024 4.4 第 2 条、4.8 第 3 条):循环本身不懂压缩,
 /// 同 `Sensing`、`ToolExecuting` 一样由外部注入。拿到当前的账与这次请求账以外的部分,交回检查之后的账——
 /// 不需要压缩就原样交回;压缩只在账尾追加(瘦身短版、检查点等,替换关系由账自己的标记表达)。
-/// 循环按序号认多出来的条目:append 条目报 `LoopEvent.appended`,替换条目与压缩记录报 `LoopEvent.compactionAppended`。
+/// 循环按序号认多出来的条目:append 条目报 `Appended`,替换条目与压缩记录报 `CompactionAppended`,重记的请求配置报 `RequestAppended`。
+/// 动手之前先问「压缩之前」的挂钩(`CompactionWillRun`);上下文超长的强制压缩不问。
 public protocol Compacting: Sendable {
     func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation
 }

@@ -88,6 +88,10 @@ public final class MainAgentRunner {
     private let memoryCatalog: (any RuntimeContextProviding)?
     private let compactor: any Compacting
     let maxSteps: Int
+    /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
+    let events = LoopEvents()
+    /// 会话记录的中转:记录端每场运行换一个,中转长住、最先注册(落盘要先于界面)
+    let recorderRelay = AgentRecorder.Relay()
 
     /// 内存里的账(只留模型视图要用的那段)
     public internal(set) var lastLog: Conversation?
@@ -185,6 +189,14 @@ public final class MainAgentRunner {
         } else if let seed = journal?.restoreLedger() {
             apply(seed)
         }
+        // 注册的先后就是收到的先后(ADR-0028 第 4 节):会话记录最先,然后是运行器自己的消息列表、浮窗与检查点,
+        // 最后是挂在点上的——请求尾部的状态块与记忆目录、空转识别
+        recorderRelay.register(on: events)
+        registerObservations(on: events)
+        events.on("主 Agent 运行器") { [weak self] (event: CompactionAppended) in await self?.reportCheckpoint(event) }
+        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        if let memoryCatalog { TailHook("记忆目录", keeping: .steady, memoryCatalog, on: events) }
+        SpinDetection(events)
     }
 
     // MARK: - 收输入
@@ -277,6 +289,7 @@ public final class MainAgentRunner {
     // MARK: - 一次运行
 
     private func perform(_ input: MainAgentInput, run: ActiveRun) async {
+        recorderRelay.begin(run.recorder)  // 这一场的记录端接上事件实例(会话记录最先收到)
         await awaitRestore()
         let outcome = await withTaskCancellationHandler {
             await serve(input, run: run)
@@ -285,6 +298,7 @@ public final class MainAgentRunner {
         }
         retire(run)
         await run.recorder.end(outcome.0, reason: outcome.1)
+        recorderRelay.end()
     }
 
     /// 这次运行不再收输入:之后来的开新运行
@@ -298,21 +312,25 @@ public final class MainAgentRunner {
     private func serve(_ opening: MainAgentInput, run: ActiveRun) async -> (JournalEntry.SessionEnd.Outcome, String?) {
         let recorder = run.recorder
         var ledger = await openingLedger(recorder: recorder)
-        let runFirstSeq = ledger.append(.user(opening.text))
+        // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条):循环一进来就入账,所以序号是账的下一条起、连续的几条。
+        // 记录行与开轮上屏在这里先做,会话记录里行的先后不变
+        let runFirstSeq = ledger.nextSeq
         await recorder.read(InboxMessage(id: opening.id, text: opening.text), seq: runFirstSeq)
         beginTurn([opening], seqs: [opening.id: runFirstSeq], fromInbox: false)
-        var turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
+        var turn = await runTurn(ledger, opening: [OpeningInput(id: opening.id, text: opening.text)], inbox: run.inbox,
+                                 recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
         while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
             ledger = turn.ledger
             var seqs: [String: Int] = [:]
-            for message in next {
-                let seq = ledger.append(.user(message.text))
+            for (offset, message) in next.enumerated() {
+                let seq = ledger.nextSeq + offset
                 seqs[message.id] = seq
                 await recorder.read(message, seq: seq)
             }
             beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, seqs: seqs, fromInbox: true)
-            turn = await runTurn(ledger, inbox: run.inbox, recorder: recorder, runFirstSeq: runFirstSeq)
+            turn = await runTurn(ledger, opening: next.map { OpeningInput(id: $0.id, text: $0.text) }, inbox: run.inbox,
+                                 recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
         }
         if Task.isCancelled {
@@ -360,18 +378,14 @@ public final class MainAgentRunner {
         let ledger: Conversation
     }
 
-    private func runTurn(_ ledger: Conversation, inbox: AgentInbox, recorder: AgentRecorder, runFirstSeq: Int) async -> TurnResult {
+    private func runTurn(_ ledger: Conversation, opening: [OpeningInput], inbox: AgentInbox, recorder: AgentRecorder,
+                         runFirstSeq: Int) async -> TurnResult {
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: MainAgentPrompt.text, maxSteps: maxSteps,
-                             context: context, inbox: inbox, compactor: compactor, modelName: modelName,
-                             runFirstSeq: runFirstSeq, memoryCatalog: memoryCatalog)
+                             inbox: inbox, compactor: compactor, modelName: modelName,
+                             runFirstSeq: runFirstSeq, events: events)
         let turn: TurnResult
         do {
-            let outcome = try await loop.run(ledger) { [weak self] event in
-                await self?.observe(event)
-                await recorder.observe(event)
-                // 记录端处理完这条才取段 id:检查点之前的留底已把记录换到新段
-                await self?.reportCheckpoint(event, recorder: recorder)
-            }
+            let outcome = try await loop.run(ledger, opening: opening)
             turn = finish(outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done, nil, outcome.conversation, recorder)
             await conclude(outcome)
         } catch let aborted as LoopAborted {
@@ -407,39 +421,54 @@ public final class MainAgentRunner {
         return TurnResult(outcome: outcome, reason: reason, ledger: ledger)
     }
 
-    /// 循环事件 → 消息列表 / 状态浮窗(浮窗只在要念的那一轮显示:语音用户看浮窗,其余在窗口里)
-    private func observe(_ event: LoopEvent) {
-        if case .inputRead(let message, let seq) = event {
-            currentInputID = message.id
-            turnInputIDs.append(message.id)
-            let read = queued.removeValue(forKey: message.id)
-            if let read, read.source.isPerson {
-                turnUserInputs.append(TurnUserInput(ledgerSeq: seq, inputID: message.id, said: read.display))
-            }
-            if read?.speaks == true { turnSpeaks = true }
-            waitingPersonInputIDs.remove(message.id)
-            if read?.source.isPerson == true { turnAnswersPerson = true }
-            refreshAnsweringPerson()
+    /// 往事件实例上注册运行器自己关心的播报(ADR-0028)。排在会话记录之后——落盘要先于界面。
+    /// 消息列表 / 状态浮窗:浮窗只在要念的那一轮显示(语音用户看浮窗,其余在窗口里)
+    private func registerObservations(on events: LoopEvents) {
+        events.on("主 Agent 运行器") { [weak self] (event: InputRead) in await self?.noteRead(event) }
+        events.on("主 Agent 运行器") { [weak self] (event: CompactionAppended) in await self?.compactionEnded(event) }
+        events.on("主 Agent 运行器") { [weak self] (event: Thinking) in await self?.thought() }
+        events.on("主 Agent 运行器") { [weak self] (event: TextDelta) in await self?.streamed(event) }
+        events.on("主 Agent 运行器") { [weak self] (event: Executing) in await self?.executing(event) }
+        events.on("主 Agent 运行器") { [weak self] (event: Appended) in await self?.feed?.handle(event) }
+    }
+
+    /// 读进一条插队:记下当前输入、这一轮读了谁的话(记笔记时据此核对照抄、定出处,ADR-0024 4.9 第 2 条)
+    private func noteRead(_ event: InputRead) {
+        currentInputID = event.message.id
+        turnInputIDs.append(event.message.id)
+        let read = queued.removeValue(forKey: event.message.id)
+        if let read, read.source.isPerson {
+            turnUserInputs.append(TurnUserInput(ledgerSeq: event.seq, inputID: event.message.id, said: read.display))
         }
+        if read?.speaks == true { turnSpeaks = true }
+        waitingPersonInputIDs.remove(event.message.id)
+        if read?.source.isPerson == true { turnAnswersPerson = true }
+        refreshAnsweringPerson()
         feed?.handle(event)
-        guard turnSpeaks else {
-            if case .compactionAppended(let entry) = event, case .compactionEnd(let end) = entry.kind { noteCompactionEnd(end) }
-            return
-        }
-        switch event {
-        case .thinking:
-            streamedText = ""
-            status.show(.thinking(detail: ""))
-        case .textDelta(let text):
-            streamedText += text
-            showDraft(streamedText)
-        case .executing(let step, let call):
-            status.show(.executing(label: "[\(step)/\(maxSteps)] \(call.name) \(call.argumentSummary)", awaitingApproval: false))
-        case .compactionAppended(let entry):
-            if case .compactionEnd(let end) = entry.kind { noteCompactionEnd(end) }
-        case .toolFinished, .appended, .inputRead, .requestAppended:
-            break
-        }
+    }
+
+    private func compactionEnded(_ event: CompactionAppended) {
+        if case .compactionEnd(let end) = event.entry.kind { noteCompactionEnd(end) }
+    }
+
+    private func thought() {
+        feed?.handle(Thinking(step: 0))  // 消息列表只认「开新草稿位」,不看步数
+        guard turnSpeaks else { return }
+        streamedText = ""
+        status.show(.thinking(detail: ""))
+    }
+
+    private func streamed(_ event: TextDelta) {
+        feed?.handle(event)
+        guard turnSpeaks else { return }
+        streamedText += event.text
+        showDraft(streamedText)
+    }
+
+    private func executing(_ event: Executing) {
+        guard turnSpeaks else { return }
+        status.show(.executing(label: "[\(event.step)/\(maxSteps)] \(event.call.name) \(event.call.argumentSummary)",
+                               awaitingApproval: false))
     }
 
     private func conclude(_ outcome: LoopOutcome) async {

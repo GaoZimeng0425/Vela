@@ -108,7 +108,7 @@ struct ContextOverflowLoopTests {
         await state.note(apps: ["备忘录"])
         let probe = EnvelopeProbe()
         let loop = AgentLoop(model: OverflowingModel(overflows: 0), tools: NoTools(), sensors: Quiet(), system: "s",
-                             context: state, compactor: probe)
+                             compactor: probe, events: LoopEvents().tail(state))
         _ = try await loop.run(start)
         let expected = await state.render()
         #expect(probe.envelopes.map(\.runtimeContext) == [expected])
@@ -148,27 +148,21 @@ struct ContextOverflowLoopTests {
         }
     }
 
-    final class Events: @unchecked Sendable {
-        private let lock = NSLock()
-        private var items: [LoopEvent] = []
-        func add(_ e: LoopEvent) { lock.withLock { items.append(e) } }
-        var all: [LoopEvent] { lock.withLock { items } }
-    }
-
     @Test("强制压缩期间到的插话:重发那次不带,下一个步边界才入账,且只入一次")
     func steerDuringForcedCompaction() async throws {
         let inbox = AgentInbox()
         let model = ScriptedModel([nil, AssistantMessage(text: "先回"), AssistantMessage(text: "再回")])
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
         let loop = AgentLoop(model: model, tools: NoTools(), sensors: Quiet(), system: "s", inbox: inbox,
-                             compactor: HookedCompactor { inbox.steer(InboxMessage(id: "e1", text: "插一句")) })
-        let events = Events()
-        let outcome = try await loop.run(start) { events.add($0) }
+                             compactor: HookedCompactor { inbox.steer(InboxMessage(id: "e1", text: "插一句")) }, events: events)
+        let outcome = try await loop.run(start)
         #expect(outcome.finalText == "再回")
         #expect(model.requests.count == 3)
         #expect(!model.requests[1].contains(.user("插一句")))  // 重发不夹插话
         #expect(model.requests[2].filter { $0 == .user("插一句") }.count == 1)
         #expect(outcome.conversation.items.filter { $0 == .user("插一句") }.count == 1)
-        #expect(events.all.filter { if case .inputRead = $0 { return true }; return false }.count == 1)
+        #expect(log.all.filter { if case .inputRead = $0 { return true }; return false }.count == 1)
     }
 
     @Test("强制压缩期间被取消:走打断收尾,不重发")
@@ -201,9 +195,11 @@ struct ContextOverflowLoopTests {
             AssistantMessage(text: "完成"),
         ])
         let slimmer = ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000_000))
-        let loop = AgentLoop(model: model, tools: BigTools(output: big), sensors: Quiet(), system: "s", compactor: slimmer)
-        let events = Events()
-        let outcome = try await loop.run(start) { events.add($0) }
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
+        let loop = AgentLoop(model: model, tools: BigTools(output: big), sensors: Quiet(), system: "s", compactor: slimmer,
+                             events: events)
+        let outcome = try await loop.run(start)
         #expect(outcome.finalText == "完成")
         #expect(model.requests.count == 3)
         func results(_ items: [ConversationItem]) -> [String] {
@@ -213,7 +209,7 @@ struct ContextOverflowLoopTests {
         let resent = try #require(results(model.requests[2]).first)
         #expect(resent.contains("完整内容见 #5"))  // #1 用户 #2 观察 #3 请求配置 #4 回复 #5 结果
         #expect(resent.unicodeScalars.count < 6_000)
-        #expect(events.all.filter { if case .compactionAppended = $0 { return true }; return false }.count == 1)
+        #expect(log.all.filter { if case .compactionAppended = $0 { return true }; return false }.count == 1)
         #expect(outcome.conversation.items.contains(.toolResult(callID: "c1", name: "shell", result: .success(big))))
     }
 }

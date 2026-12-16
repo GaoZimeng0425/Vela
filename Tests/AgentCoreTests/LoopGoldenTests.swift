@@ -192,14 +192,8 @@ struct LoopGoldenTests {
         var start = Conversation(items: [.user("任务")])
     }
 
-    /// 记播报的替身
-    private final class Tape: @unchecked Sendable {
-        private let lock = NSLock()
-        private var items: [String] = []
-        func add(_ event: LoopEvent) { lock.withLock { items.append(Self.describe(event)) } }
-        var lines: [String] { lock.withLock { items } }
-
-        private static func describe(_ event: LoopEvent) -> String {
+    /// 把记下的播报写成行
+    private static func describe(_ event: Broadcast) -> String {
             switch event {
             case .thinking(let step): "event\tthinking\t\(step)"
             case .textDelta(let text): "event\ttextDelta\t\(json(text))"
@@ -210,7 +204,6 @@ struct LoopGoldenTests {
             case .requestAppended(let entry): "event\trequestAppended\t\(json(entry))"
             case .compactionAppended(let entry): "event\tcompactionAppended\t\(json(entry))"
             }
-        }
     }
 
     private static func json(_ value: some Encodable) -> String {
@@ -255,13 +248,16 @@ struct LoopGoldenTests {
     }
 
     private static func lines(_ rig: Rig) async -> [String] {
-        let tape = Tape()
+        // 照生产里的接法组装:请求尾部的两个挂钩、空转识别(「连着被拦」的计数 2026-12-17 挪了进去),再挂记播报的
+        let events = LoopEvents().tail(rig.context, catalog: rig.memoryCatalog)
+        SpinDetection(events)
+        let tape = Broadcast.recording(on: events)
         var out: [String] = []
         let loop = AgentLoop(model: rig.model, tools: rig.tools, sensors: rig.sensors, system: rig.system, maxSteps: rig.maxSteps,
-                             maxCallsPerTurn: rig.maxCallsPerTurn, context: rig.context, inbox: rig.inbox, compactor: rig.compactor,
-                             modelName: rig.modelName, runFirstSeq: rig.runFirstSeq, memoryCatalog: rig.memoryCatalog)
+                             maxCallsPerTurn: rig.maxCallsPerTurn, inbox: rig.inbox, compactor: rig.compactor,
+                             modelName: rig.modelName, runFirstSeq: rig.runFirstSeq, events: events)
         do {
-            let outcome = try await loop.run(rig.start) { tape.add($0) }
+            let outcome = try await loop.run(rig.start)
             out.append("outcome\t" + json(OutcomeDump(outcome)))
             out += outcome.conversation.entries.map { "entry\t" + json($0) }
         } catch let aborted as LoopAborted {
@@ -271,7 +267,7 @@ struct LoopGoldenTests {
             out.append("unexpected\t\(error)")
         }
         out += (rig.model as? Model)?.requests.enumerated().map { "request\t\($0.offset)\t" + json(RequestDump($0.element)) } ?? []
-        out += tape.lines
+        out += tape.all.map(Self.describe)
         out += (rig.compactor as? Compactor)?.log ?? []
         return out
     }

@@ -16,14 +16,14 @@ struct ChatFeedTests {
         let feed = ChatFeed()
         feed.startTurn("打开微信", source: .voice)
         #expect(feed.isRunning)
-        feed.handle(.thinking(step: 1))
-        feed.handle(.textDelta("好的,"))
-        feed.handle(.textDelta("打开"))
+        feed.handle(Thinking(step: 1))
+        feed.handle(TextDelta("好的,"))
+        feed.handle(TextDelta("打开"))
         #expect(kinds(feed).last == .assistant("好的,打开"))
         feed.handle(appendedEvent(.assistant(AssistantMessage(text: "好的,打开微信", calls: [Self.call]))))
         feed.handle(appendedEvent(.toolResult(callID: "c1", name: "open_app", result: .success("已打开 微信"))))
-        feed.handle(.thinking(step: 2))
-        feed.handle(.textDelta("已"))
+        feed.handle(Thinking(step: 2))
+        feed.handle(TextDelta("已"))
         feed.handle(appendedEvent(.assistant(AssistantMessage(text: "已打开微信"))))
         feed.endTurn(.done, reason: nil)
         #expect(!feed.isRunning)
@@ -39,7 +39,7 @@ struct ChatFeedTests {
     func toolOnlyReply() {
         let feed = ChatFeed()
         feed.startTurn("打开微信", source: .text)
-        feed.handle(.thinking(step: 1))
+        feed.handle(Thinking(step: 1))
         feed.handle(appendedEvent(.observation(Observation(text: "屏幕"))))
         feed.handle(appendedEvent(.assistant(AssistantMessage(text: "", calls: [Self.call]))))
         #expect(kinds(feed) == [
@@ -106,7 +106,7 @@ struct ChatFeedTests {
         feed.startTurn("看日志", source: .text)
         let before = kinds(feed)
         let short = ConversationItem.toolResult(callID: "c1", name: "shell", result: .success("头…完整内容见 #3"))
-        feed.handle(.compactionAppended(LedgerEntry(seq: 5, kind: .item(short, .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))))
+        feed.handle(CompactionAppended(entry: LedgerEntry(seq: 5, kind: .item(short, .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))))
         #expect(kinds(feed) == before)
     }
 
@@ -114,8 +114,8 @@ struct ChatFeedTests {
     func draftMarked() {
         let feed = ChatFeed()
         feed.startTurn("hi", source: .text)
-        feed.handle(.thinking(step: 1))
-        feed.handle(.textDelta("你"))
+        feed.handle(Thinking(step: 1))
+        feed.handle(TextDelta("你"))
         #expect(feed.draftID == feed.messages.last?.id)
         feed.handle(appendedEvent(.assistant(AssistantMessage(text: "你好"))))
         #expect(feed.draftID == nil)
@@ -129,7 +129,7 @@ struct ChatFeedTests {
         feed.addPendingInput(id: "e2", text: "再记一条", source: .text)
         feed.addPendingInput(id: "e3", text: "算了", source: .text)
         #expect(feed.messages.compactMap(\.mark) == [.pending, .pending, .pending])
-        feed.handle(.inputRead(InboxMessage(id: "e1", text: "用户说:「顺便看消息」"), seq: 1))
+        feed.handle(InputRead(InboxMessage(id: "e1", text: "用户说:「顺便看消息」"), seq: 1))
         feed.endTurn(.stepLimit, reason: nil)
         feed.startQueuedTurn(inputIDs: ["e2"])
         #expect(feed.isRunning)
@@ -153,7 +153,7 @@ struct ChatFeedTests {
     @Test("没上过屏的插话被读走:照常上屏")
     func inputReadWithoutPending() {
         let feed = ChatFeed()
-        feed.handle(.inputRead(InboxMessage(id: "x", text: "用户说:「别处来的」"), seq: 1))
+        feed.handle(InputRead(InboxMessage(id: "x", text: "用户说:「别处来的」"), seq: 1))
         #expect(kinds(feed) == [.user("别处来的", .voice)])
         #expect(feed.messages.first?.mark == nil)
     }

@@ -68,13 +68,6 @@ struct AgentInboxTests {
         var checks: [Int] { lock.withLock { counts } }
     }
 
-    final class Events: @unchecked Sendable {
-        private let lock = NSLock()
-        private var items: [LoopEvent] = []
-        func add(_ e: LoopEvent) { lock.withLock { items.append(e) } }
-        var all: [LoopEvent] { lock.withLock { items } }
-    }
-
     private static func call(_ id: String) -> ToolCall { ToolCall(id: id, name: "open_app", args: ["name": "备忘录"]) }
     private static func said(_ text: String) -> ConversationItem { .user("用户说:「\(text)」") }
     private static func message(_ id: String, _ text: String) -> InboxMessage {
@@ -211,17 +204,18 @@ struct AgentInboxTests {
             inbox.steer(Self.message("e2", "二"))
         })
         let model = HookedModel([AssistantMessage(text: "", calls: [Self.call("c1")]), AssistantMessage(text: "好")])
-        let events = Events()
-        let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", inbox: inbox)
-        _ = try await loop.run(start) { events.add($0) }
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
+        let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", inbox: inbox, events: events)
+        _ = try await loop.run(start)
         #expect(model.requests.count == 2)
         let second = model.requests[1]
         let i1 = try #require(second.firstIndex(of: Self.said("一")))
         let i2 = try #require(second.firstIndex(of: Self.said("二")))
         #expect(i1 + 1 == i2)
-        let read = events.all.compactMap { if case .inputRead(let m, _) = $0 { return m.id } else { return nil } }
+        let read = log.all.compactMap { if case .inputRead(let m, _) = $0 { return m.id } else { return nil } }
         #expect(read == ["e1", "e2"])
-        let appendedUsers = events.all.filter { if case .appended(let entry) = $0, case .user? = entry.item { return true }; return false }
+        let appendedUsers = log.all.filter { if case .appended(let entry) = $0, case .user? = entry.item { return true }; return false }
         #expect(appendedUsers.isEmpty)
     }
 
@@ -297,14 +291,15 @@ struct AgentInboxTests {
                 return (try? ledger.appendingReplacement(.user("〔短版〕"), covering: [1])) ?? ledger
             }
         }
-        let events = Events()
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
         let model = HookedModel([AssistantMessage(text: "好")])
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
-                             compactor: ReplacingCompactor())
-        let outcome = try await loop.run(start) { events.add($0) }
-        let appended = events.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
+                             compactor: ReplacingCompactor(), events: events)
+        let outcome = try await loop.run(start)
+        let appended = log.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
         #expect(!appended.contains(.user("〔短版〕")))
-        let replaced = events.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
+        let replaced = log.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
         #expect(replaced == [LedgerEntry(seq: 2, kind: .item(.user("〔短版〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)))])
         #expect(model.requests.count == 1)
         #expect(model.requests.first?.first == .user("〔短版〕"))  // 模型视图里顶替了开场那句

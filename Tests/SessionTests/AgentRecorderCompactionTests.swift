@@ -20,8 +20,8 @@ struct AgentRecorderCompactionTests {
         await recorder.observe(appendedEvent(.user("用户说:「看日志」"), seq: 1))
         await recorder.observe(appendedEvent(.assistant(AssistantMessage(text: "", calls: [call])), seq: 2))
         await recorder.observe(appendedEvent(full, seq: 3))
-        await recorder.observe(.compactionAppended(
-            LedgerEntry(seq: 4, kind: .item(short, .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))))
+        await recorder.observe(CompactionAppended(
+            entry: LedgerEntry(seq: 4, kind: .item(short, .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))))
         await recorder.observe(appendedEvent(.assistant(AssistantMessage(text: "看完了")), seq: 5))
         await recorder.end(.done)
 

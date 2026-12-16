@@ -7,8 +7,8 @@ import StatusSurface
 // 长期会话、账落盘相关测试共用的替身与小工具。
 
 /// 测试里报一条 append 条目。
-func appendedEvent(_ item: ConversationItem, seq: Int = 0) -> LoopEvent {
-    .appended(LedgerEntry(seq: seq, kind: .item(item, .append)))
+func appendedEvent(_ item: ConversationItem, seq: Int = 0) -> Appended {
+    Appended(entry: LedgerEntry(seq: seq, kind: .item(item, .append)))
 }
 
 /// 按剧本回复(剧本用完重复最后一条),记下每次完整请求。

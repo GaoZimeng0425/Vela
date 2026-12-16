@@ -63,7 +63,7 @@ public struct CompactionEnd: Sendable, Equatable, Codable {
     }
 }
 
-/// 请求配置:系统提示词、工具清单、模型,以及这次用的记忆目录。模型回复的请求戳按序号引用它。
+/// 请求配置:系统提示词、工具清单、模型,以及这次用的记忆目录与控制项。模型回复的请求戳按序号引用它。
 public struct RequestConfig: Sendable, Equatable, Codable {
     public let system: String
     public let tools: [ToolSpec]
@@ -72,22 +72,31 @@ public struct RequestConfig: Sendable, Equatable, Codable {
     /// 回复的请求戳经 `requestSeq` 指向它——每一版目录在账上留一份原文,按账复原时拼回尾部。nil = 这次没带(没有记忆,
     /// 或不是主 Agent);落盘时不写这个字段,与早先的记录同一个样子
     public let memoryCatalog: String?
+    /// 请求尾部不常变的那一段里、记忆目录之后的部分(ADR-0028 第 4 节):挂在步边界上的挂钩加的、选了「记进请求配置」的那种话,
+    /// 各段换行接起来。没有为 nil,落盘时不写这个字段
+    public let steadyTail: String?
+    /// 「请求发出前」的挂钩给的控制项(ADR-0028);一项都没动为 nil,落盘时不写。变了就随配置重记一条
+    public let controls: RequestControls?
 
-    public init(system: String, tools: [ToolSpec], model: String?, memoryCatalog: String? = nil) {
+    public init(system: String, tools: [ToolSpec], model: String?, memoryCatalog: String? = nil, steadyTail: String? = nil,
+                controls: RequestControls? = nil) {
         self.system = system
         self.tools = tools
         self.model = model
         self.memoryCatalog = memoryCatalog
+        self.steadyTail = steadyTail
+        self.controls = controls?.isEmpty == true ? nil : controls
     }
 
-    /// 请求尾部(`ModelRequest.runtimeContext`):现画的状态块在前、记忆目录在后,中间换一行;都没有为 nil。
+    /// 请求尾部(`ModelRequest.runtimeContext`):每步都会变的那一段在前(状态块,另加挂钩加的同类的话),
+    /// 然后记忆目录、再是挂钩加的不常变的话,中间都是换一行;都没有为 nil。
     /// 发请求与按账复原都经这一处拼,两边逐字相同
     func requestTail(runtimeContext: String?) -> String? {
-        Self.requestTail(runtimeContext: runtimeContext, memoryCatalog: memoryCatalog)
+        Self.requestTail(runtimeContext: runtimeContext, memoryCatalog: memoryCatalog, steadyTail: steadyTail)
     }
 
-    static func requestTail(runtimeContext: String?, memoryCatalog: String?) -> String? {
-        let parts = [runtimeContext, memoryCatalog].compactMap { $0 }
+    static func requestTail(runtimeContext: String?, memoryCatalog: String?, steadyTail: String? = nil) -> String? {
+        let parts = [runtimeContext, memoryCatalog, steadyTail].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 }
@@ -98,7 +107,9 @@ public struct RequestStamp: Sendable, Equatable, Codable {
     public let requestSeq: Int
     /// 这次请求实际发出的条目序号(按发出顺序;有清单才核对得了折出来的对不对)
     public let sentSeqs: [Int]
-    /// 当时尾部现画的状态块原文(不进历史,只记在这里)。记忆目录不在这里,在引用的请求配置里
+    /// 当时尾部每步都会变的那一段原文(不进历史,只记在这里):状态块在前,挂在步边界上的挂钩加的同类的话(ADR-0028)在后,
+    /// 中间换行;没有挂钩加话时就只有状态块,与早先的记录逐字相同。
+    /// 记忆目录不在这里,在引用的请求配置里
     public let runtimeContext: String?
 
     public init(requestSeq: Int, sentSeqs: [Int], runtimeContext: String?) {

@@ -230,7 +230,7 @@ struct SummaryCompactionTests {
         let summarize = DraftModel([.success(Self.goodDraft)], timeline: timeline)
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 6_000)), model: summarize)
         let loop = AgentLoop(model: decide, tools: WordyTools(), sensors: Quiet(), system: "sys",
-                             context: nil, compactor: compaction, modelName: "glm")
+                             compactor: compaction, modelName: "glm")
         let outcome = try await loop.run(Conversation(items: [.user("用户说:「干活」")]))
         let ledger = outcome.conversation
         #expect(outcome.finalText == "完成")
