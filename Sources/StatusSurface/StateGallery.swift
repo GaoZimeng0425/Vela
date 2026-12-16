@@ -86,11 +86,11 @@ public struct CaptionStateGallery: View {
 
     // MARK: - 菜单栏图标
 
-    /// 菜单栏图标随会话状态切换(同一张映射表,TransitionPlanner.menuUpdate)
+    /// 菜单栏常驻帆形 logo,不随会话状态变;随状态切换的图标在点开菜单后的第一行(同一张映射表,TransitionPlanner.menuUpdate)
     private var menuBarSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("菜单栏图标").font(.headline)
-            Text("常驻菜单栏的图标实时反映会话状态,不用点开菜单就知道 Vela 在干什么。")
+            Text("第一格是常驻菜单栏的帆形 logo,不随状态变;后面几格是点开菜单后第一行的状态图标,与菜单里同步。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -104,24 +104,33 @@ public struct CaptionStateGallery: View {
                 (.error(""), "出错"),
             ]
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
+                iconTile("常驻") {
+                    Image(nsImage: MenuBarSail.image)
+                }
                 ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
-                    VStack(spacing: 5) {
+                    iconTile(sample.label) {
                         Image(systemName: sample.phase.menuUpdate.icon)
                             .font(.system(size: 17, weight: .medium))
-                            .frame(height: 20)
-                        Text(sample.label)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(.quaternary.opacity(0.5))
-                    )
                 }
             }
         }
+    }
+
+    /// 一格:图标 + 小字标签
+    private func iconTile<Icon: View>(_ label: String, @ViewBuilder icon: () -> Icon) -> some View {
+        VStack(spacing: 5) {
+            icon().frame(height: 20)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(.quaternary.opacity(0.5))
+        )
     }
 }
 

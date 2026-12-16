@@ -32,6 +32,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key><string>com.gaozimeng.vela</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <!-- 应用图标:Assets.car 里的 AppIcon,由下面组装时的 actool 步骤编译进 Resources -->
+    <key>CFBundleIconName</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <!-- 纯菜单栏 app:无 Dock 图标、不抢焦点(与代码里的 accessory 策略双保险) -->
     <key>LSUIElement</key><true/>
@@ -49,6 +51,29 @@ cp "$BIN" "$APP/Contents/MacOS/Vela"
 for bundle in "$BIN_DIR"/*.bundle(N); do
   cp -R "$bundle" "$APP/Contents/Resources/"
 done
+
+# 应用图标:Icon Composer 包(Resources/AppIcon.icon)用 Xcode 的 actool 编译成 Assets.car。
+# 不用老式 .icns:macOS 26 起,带图案的 .icns 会被系统缩小后放进一个灰白方块里。
+# 包目录必须叫 AppIcon.icon(与 --app-icon AppIcon 对应),否则 actool 不报错也不产出。
+if ! xcrun --find actool >/dev/null 2>&1; then
+  echo "✋ 找不到 actool(需要完整 Xcode),应用图标编译不了" >&2
+  exit 1
+fi
+echo "==> 编译应用图标"
+# 中间的结果清单写进 .build(已忽略、随构建产物清理),不留临时目录
+xcrun actool "$ROOT/Resources/AppIcon.icon" \
+  --compile "$APP/Contents/Resources" \
+  --notices --warnings --errors \
+  --output-partial-info-plist "$BIN_DIR/icon-partial.plist" \
+  --app-icon AppIcon \
+  --enable-on-demand-resources NO \
+  --development-region zh-Hans \
+  --target-device mac \
+  --minimum-deployment-target 27.0 \
+  --platform macosx >/dev/null   # 标准输出是一大段结果清单,只有用 --errors 才看到的报错走标准错误
+[ -f "$APP/Contents/Resources/Assets.car" ] || { echo "✋ actool 没产出 Assets.car" >&2; exit 1; }
+# actool 会顺带给老系统生成一份 AppIcon.icns;应用最低就是 27.0、Info.plist 只认 CFBundleIconName,用不上,不留
+rm -f "$APP/Contents/Resources/AppIcon.icns"
 
 echo "==> codesign($IDENTITY;钥匙串可能要你输密码放行一次)"
 codesign --force --sign "$IDENTITY" --timestamp=none "$APP"

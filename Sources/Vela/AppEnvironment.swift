@@ -24,7 +24,7 @@ final class AppEnvironment: ObservableObject {
     /// 数据根目录与旧数据搬迁在 `VelaApp.init` 里先做(用量统计等默认参数在 init 之前就会读盘;ADR-0020)
     static let shared = AppEnvironment()
 
-    /// 状态浮窗经 menuUpdate 闭包回写的菜单栏状态(标题文案 + 随状态切换的 SF Symbol)
+    /// 状态浮窗经 menuUpdate 闭包回写、显示在点开菜单后第一行的状态(标题文案 + 随状态切换的 SF Symbol)
     @Published var menuTitle: String = "Vela 就绪"
     @Published var menuIcon: String = "waveform.circle"
     /// 最新权限快照(巡检 + 授权后广播;菜单逐项渲染)

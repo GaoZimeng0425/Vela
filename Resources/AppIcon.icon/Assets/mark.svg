@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    Vela 应用图标的图层:帆。画布 1024;系统渲染时圆角方块实体占中间 824,帆画在正中约 470 x 530 里。
+    底色、投影、玻璃感在 icon.json 里交给系统,这里只画形状。
+    轮廓(第一条 path)与菜单栏常驻图标 Sources/StatusSurface/MenuBarSail.swift 是同一条路径,两处手抄互认。
+  -->
+  <defs>
+    <linearGradient id="sail" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFCB6B"/>
+      <stop offset="1" stop-color="#F08A1C"/>
+    </linearGradient>
+    <linearGradient id="pale" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFDD9E"/>
+      <stop offset="1" stop-color="#FFC75E"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(512 512)">
+    <!-- 帆:桅杆在左(x = -225),桅顶收尖,后缘向外鼓;三个角各倒了 30 的圆角 -->
+    <path d="M -225,-250 L -225,220 Q -225,250 -195,250 L 215,250 Q 245,250 239,221 C 185,-40 -85,-150 -203,-260 Q -225,-280 -225,-250 Z" fill="url(#sail)"/>
+    <!-- 前帆:从桅顶到帆脚的一条接缝;接缝在桅顶的切线与后缘相同,圆角才对得齐 -->
+    <path d="M -225,-250 L -225,220 Q -225,250 -195,250 L -65,250 C 45,110 -93,-157 -203,-260 Q -225,-280 -225,-250 Z" fill="url(#pale)"/>
+  </g>
+</svg>

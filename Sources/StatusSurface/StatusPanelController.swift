@@ -41,7 +41,7 @@ public final class StatusPanelController: StatusPresenting {
     private var fadeGeneration = 0
 
     /// 常规入口(App/I7 组装用):主队列时钟 + 真面板工厂。
-    /// `menuUpdate`:菜单栏联动 sink(标题 + 随状态切换的图标)。
+    /// `menuUpdate`:点开菜单后第一行的 sink(标题 + 随状态切换的图标)。
     public convenience init(menuUpdate: (@MainActor (MenuBarUpdate) -> Void)? = nil) {
         self.init(
             scheduler: MainQueueDelayScheduler(),
