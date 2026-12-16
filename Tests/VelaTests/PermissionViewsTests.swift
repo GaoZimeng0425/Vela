@@ -25,7 +25,7 @@ struct PermissionViewsTests {
             let state = PermissionState()
             state.setMode(mode)
             let options = PermissionOptions(state: state)  // 建的时候就读到这一档
-            let size = size(PermissionOptionsMenu(options: options))  // 自然尺寸:不套固定宽度的框
+            let size = size(PermissionOptionsMenu(options: options, isOpen: .constant(false)))  // 自然尺寸:不套固定宽度的框
             #expect(size.height > 8, "\(mode.rawValue):\(size)")
             widths[mode] = size.width
         }
@@ -40,10 +40,10 @@ struct PermissionViewsTests {
         let options = PermissionOptions(state: state)
         let signal = ChangeSignal()
         signal.watch(options.$mode)
-        let standard = size(PermissionOptionsMenu(options: options)).width
+        let standard = size(PermissionOptionsMenu(options: options, isOpen: .constant(false))).width
         options.select(.autoApprove)
         try await signal.until { options.mode == .autoApprove }
-        let auto = size(PermissionOptionsMenu(options: options)).width
+        let auto = size(PermissionOptionsMenu(options: options, isOpen: .constant(false))).width
         #expect(auto > standard)
     }
 

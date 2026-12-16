@@ -73,13 +73,13 @@ struct PermissionMenuList: View {
                 Button { pick(mode) } label: {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: PermissionOptionsMenu.symbol(for: mode))
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: 16, weight: .medium))
                             .frame(width: 18, height: 18)
                             .padding(.top, 1)
                             .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(mode.title).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                            Text(mode.title).font(.system(size: 14)).foregroundStyle(.primary).lineLimit(1)
+                            Text(mode.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐

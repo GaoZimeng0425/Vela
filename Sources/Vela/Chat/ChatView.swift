@@ -260,12 +260,16 @@ struct ChatView: View {
         }
     }
 
-    private static let permissionMenuWidth: CGFloat = 256
+    /// 下拉单的宽度。ZCode 的是 256,它的说明短;这里的档位说明长一些,加宽到两句说明各占一行
+    private static let permissionMenuWidth: CGFloat = 296
 
-    private static let runningID = -1
+    /// 「进行中」那一行的标识;与块的标识同为文字,不会撞
+    private static let runningID = "running"
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        let target = feed.isRunning ? Self.runningID : feed.messages.last?.id
+        // 目标取列表最下面那个块,不取最后一条消息:块是滚动区直接认识的孩子,还没排出来的也定位得到;
+        // 消息行藏在块里面,滚动区在它排出来之前不知道有这么个号
+        let target = feed.isRunning ? Self.runningID : ChatTurns.blocks(messages: feed.messages, isRunning: true).last?.id
         guard let target else { return }
         proxy.scrollTo(target, anchor: .bottom)  // 不加动画:流式每个增量都滚,动画会抖
     }
@@ -568,13 +572,13 @@ private struct ToolGroup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: toggle) {
+                // 组头只有内容那么宽(照 ZCode),箭头紧跟在文字后面
                 HStack(spacing: 8) {
                     Image(systemName: ChatToolCategory.symbol(for: categories))
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 16)
                     Text(ChatToolCategory.summary(of: categories, done: done))
                         .lineLimit(1)
-                    Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(open ? 90 : 0))
