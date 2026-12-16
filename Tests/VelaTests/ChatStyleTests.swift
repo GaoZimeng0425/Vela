@@ -1,5 +1,6 @@
 import AppKit
 import MarkdownUI
+import StatusSurface
 import SwiftUI
 import Testing
 @testable import Vela
@@ -38,10 +39,13 @@ struct ChatStyleTests {
         #expect(colors[0].0 > colors[1].0 && colors[1].0 > colors[2].0, "\(colors)")  // 纵深
     }
 
-    @Test("卡片底色不压满:压在白底上,顶上与底下都还透得过一半——桌面透得进来才是玻璃")
+    @Test("卡片底色不压满:压在白底上,顶上与底下都还透得过近一半——桌面透得进来才是玻璃")
     func cardShadeStaysTranslucent() {
-        let colors = sample(ZStack { Color.white; Rectangle().fill(ChatStyle.cardShade) }, at: [(50, 4), (50, 96)])
-        #expect(colors[0].0 > 170, "\(colors)")  // 实测约 194
-        #expect(colors[1].0 > 120, "\(colors)")  // 实测约 138
+        // 对话窗口与任务面板的卡底是 GlassCard:白底上叠它的纵深渐变(DesignTokens 的 shade-top → shade-bottom)
+        let shade = LinearGradient(colors: [DesignTokens.Colors.Glass.shadeTop, DesignTokens.Colors.Glass.shadeBottom],
+                                   startPoint: .top, endPoint: .bottom)
+        let colors = sample(ZStack { Color.white; Rectangle().fill(shade) }, at: [(50, 4), (50, 96)])
+        #expect(colors[0].0 > 170, "\(colors)")  // 实测约 184
+        #expect(colors[1].0 > 110, "\(colors)")  // 实测约 115(黑 55%)
     }
 }

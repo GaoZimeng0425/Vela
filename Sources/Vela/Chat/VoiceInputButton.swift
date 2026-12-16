@@ -1,5 +1,6 @@
 import Combine
 import Session
+import StatusSurface
 import SwiftUI
 import Transcriber
 
@@ -30,7 +31,7 @@ struct VoiceInputButton: View {
         switch voice.phase {
         case .idle:
             Image(systemName: "mic.fill")
-                .font(.system(size: 14, weight: .medium))
+                .font(DesignTokens.Typography.iconMd)
                 .foregroundStyle(.secondary)
         case .recording:
             LiveWaveform(meter: meter)
@@ -47,9 +48,9 @@ struct VoiceInputButton: View {
 
     private var background: Color {
         switch voice.phase {
-        case .idle: Color.white.opacity(0.08)
-        case .recording: Color(red: 1.0, green: 0.45, blue: 0.40).opacity(0.85)
-        case .transcribing: Color.white.opacity(0.12)
+        case .idle: DesignTokens.Colors.fillHover
+        case .recording: DesignTokens.Colors.recording
+        case .transcribing: DesignTokens.Colors.fillActive
         }
     }
 

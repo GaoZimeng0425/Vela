@@ -1,5 +1,6 @@
 import AgentCore
 import HotkeyCenter
+import StatusSurface
 import SwiftUI
 
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
@@ -16,13 +17,13 @@ struct PermissionOptionsMenu: View {
             HStack(spacing: 4) {
                 Image(systemName: Self.symbol(for: options.mode))
                 Text(options.mode.title)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                Image(systemName: "chevron.down").font(DesignTokens.Typography.iconXs)
             }
-            .font(.system(size: 11, weight: .medium))
+            .font(DesignTokens.Typography.label)
             .foregroundStyle(Self.tint(for: options.mode))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .background(Capsule().fill(DesignTokens.Colors.fillHover))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -33,12 +34,12 @@ struct PermissionOptionsMenu: View {
         .accessibilityValue(options.mode.title)
     }
 
-    /// 标准档不抢眼;放宽与收紧都用颜色提醒现在不是标准档
+    /// 标准档不抢眼(说明文字的灰);放宽与收紧都用颜色提醒现在不是标准档
     private static func tint(for mode: PermissionMode) -> Color {
         switch mode {
-        case .standard: Color.white.opacity(0.45)
-        case .autoApprove: .orange
-        case .readOnly: Color(red: 0.55, green: 0.78, blue: 1.0)
+        case .standard: DesignTokens.Colors.textSecondary
+        case .autoApprove: DesignTokens.Colors.orange
+        case .readOnly: DesignTokens.Colors.blue
         }
     }
 
@@ -74,18 +75,18 @@ struct PermissionMenuList: View {
                 Button { pick(mode) } label: {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: PermissionOptionsMenu.symbol(for: mode))
-                            .font(.system(size: 16, weight: .medium))
+                            .font(DesignTokens.Typography.iconMd)
                             .frame(width: 18, height: 18)
                             .padding(.top, 1)
                             .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(mode.title).font(.system(size: 14)).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                            Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
+                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐
                         Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(DesignTokens.Typography.iconSm)
                             .foregroundStyle(.secondary)
                             .opacity(mode == options.mode ? 1 : 0)
                     }
@@ -97,22 +98,27 @@ struct PermissionMenuList: View {
                 }
                 .buttonStyle(.plain)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(highlighted == index ? 0.07 : 0))
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.sm, style: .continuous)
+                        .fill(highlighted == index ? DesignTokens.Colors.fillHover : .clear)
                 )
                 .onHover { over in if over { highlighted = index } }
             }
         }
         .padding(4)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(white: 0.17))  // 浮层的底色:中性深灰,不透明
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
+                .fill(DesignTokens.Colors.menuSurface)  // 浮层的底色:中性深灰,不透明
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-                .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
+                        .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
+                .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
         )
     }
+
+    /// 下拉单的投影(DESIGN.md「投影」:黑 28%、模糊 12、下移 4;没有令牌,具名放在用它的地方)
+    private static let shadowColor = Color.black.opacity(0.28)
+    private static let shadowRadius: CGFloat = 12
+    private static let shadowOffsetY: CGFloat = 4
 }
 
 /// 下拉单开着时接管几个键(照 ZCode 的下拉单):Esc 收起、上下键移动高亮、回车选中。
