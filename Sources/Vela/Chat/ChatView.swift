@@ -5,7 +5,7 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 对话窗口内容(ADR-0021):暖色半透明圆角卡片。消息列表铺满整张卡片,按轮排——过程收在组头下,只留最终回复(第 8、9 条);
+/// 对话窗口内容(ADR-0021):墨玻璃圆角卡片。消息列表铺满整张卡片,按轮排——过程收在组头下,只留最终回复(第 8、9 条);
 /// 顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:顶栏底下是背景模糊,输入卡片是浮起来的卡片。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,卡片的底色与圆角都由这里画。
 struct ChatView: View {
@@ -286,20 +286,23 @@ struct ChatView: View {
         .padding(.horizontal, 18)
         .padding(.top, 14)
         .padding(.bottom, 12)
-        .background {
-            // 浮在列表上,底下压着滚过的消息:磨砂一层把消息糊开,再压一层卡片底色把影子压掉,最后照旧叠白——输入的字才看得清
-            let shape = RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
-            shape
-                .fill(.regularMaterial)
-                .overlay(shape.fill(ChatStyle.tint.opacity(0.6)))
-                .overlay(shape.fill(Color.white.opacity(0.09)))
-                .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-        }
+        .background { inputCardBackground }
         .padding(.horizontal, 12)
         .padding(.bottom, 12)
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
         .contentShape(Rectangle())
+    }
+
+    /// 输入卡片的底。浮在列表上,底下压着滚过的消息:磨砂一层把消息糊开,再压一层中性深色把影子压掉,输入的字才看得清
+    @ViewBuilder
+    private var inputCardBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: ChatStyle.inputRadius, style: .continuous)
+        shape
+            .fill(.regularMaterial)
+            .overlay(shape.fill(ChatStyle.inputShade))
+            .overlay(shape.fill(Color.white.opacity(0.06)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
     private var sendButton: some View {
@@ -342,14 +345,18 @@ enum ChatStyle {
     static let bubbleVerticalInset: CGFloat = 8
     /// 气泡对面留的空当:用户的话靠右、助手回复靠左,短消息靠它看得出是哪一边说的
     static let sideGap: CGFloat = 44
-    /// 卡片暖棕底色(叠在毛玻璃上);状态浮窗的放行卡用的是同一个颜色
-    static let tint = warmCardTint
+    /// 卡片的底色(叠在窗口后方毛玻璃上):中性的纵深渐变,上浅下深。叠色不压满,桌面透进来才是玻璃
+    static let cardShade = LinearGradient(colors: [Color.black.opacity(0.24), Color.black.opacity(0.46)],
+                                          startPoint: .top, endPoint: .bottom)
+    /// 输入卡片的底色(叠在磨砂上):同样的中性深色,把底下压着的消息影子压掉
+    static let inputShade = LinearGradient(colors: [Color.black.opacity(0.34), Color.black.opacity(0.46)],
+                                           startPoint: .top, endPoint: .bottom)
 
     /// 分隔线、表格边框:卡片上的半透明白细线
     static let line = Color.white.opacity(0.12)
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
-    /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到暖色卡片上不是一块黑就是发白。
+    /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到深色玻璃卡片上不是一块黑就是发白。
     /// 正文样式直接长在主题上。别改回 `markdownTextStyle(\.text)` 覆盖:`Markdown` 读的是环境里的 `theme.text`,
     /// 写在 `markdownTheme` 外层的覆盖会被它整份盖掉(2026-12-14 之前就这样静默失效,回复一直是黑底 16pt)。
     /// 每种块样式各写成一个视图(下面的 Reply 开头几个),不在这个初始化表达式里直接调库的辅助修饰符
@@ -473,23 +480,32 @@ private struct ReplyRule: View {
     }
 }
 
-/// 消息气泡的底:半透明白圆角块(叠在卡片上)。
+/// 消息气泡的底:半透明白圆角块加一圈极细的亮边(叠在玻璃卡片上,像又叠了一层玻璃)。
 private struct ChatBubble: View {
     let fill: Double
 
     var body: some View {
         RoundedRectangle(cornerRadius: ChatStyle.bubbleRadius, style: .continuous)
             .fill(Color.white.opacity(fill))
+            // 一圈极细的亮边:玻璃上再叠一层玻璃的层次感
+            .overlay(RoundedRectangle(cornerRadius: ChatStyle.bubbleRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
     }
 }
 
-/// 卡片底:窗口后方毛玻璃 + 暖棕叠色。
-/// 卡片底色(对话窗口与任务面板共用)
+/// 卡片底(对话窗口与任务面板共用):窗口后方毛玻璃 + 中性深色的纵深渐变,顶边一道高光。
+/// 叠色不压满,桌面透进来才是玻璃;2026-12-16 前是 82% 的暖棕叠色,看着是一块粉色实心板
 struct ChatCardBackground: View {
     var body: some View {
         ZStack {
             BehindWindowBlur()
-            ChatStyle.tint.opacity(0.82)
+            ChatStyle.cardShade
+        }
+        .overlay(alignment: .top) {
+            // 顶边 1px 高光:玻璃的受光感
+            LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 1)
+                .padding(.horizontal, 16)
         }
     }
 }

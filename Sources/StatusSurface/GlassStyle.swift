@@ -7,15 +7,15 @@ public let voiceAmber = Color(red: 1.00, green: 0.70, blue: 0.25)   // #FFB340
 public let approveGreen = Color(red: 0.19, green: 0.82, blue: 0.35) // #30D158
 let alertRed = Color(red: 1.00, green: 0.27, blue: 0.23)     // #FF453A
 
-/// 暖棕卡片底色:对话窗口的卡片与放行卡同一种颜色。定义在这里是因为 StatusSurface 在依赖的下游、不认识对话窗口;
-/// 对话窗口的 `ChatStyle.tint` 引用它,改颜色只改这一处。
+/// 暖棕卡片底色:只有状态浮窗的「待放行」形态在用(2026-12-15 用户定)。
+/// 对话窗口的卡片 2026-12-16 起改成墨玻璃,不再用这个颜色(ADR-0021 第 11 条)。
 public let warmCardTint = Color(red: 0.30, green: 0.24, blue: 0.24)
 
 // MARK: - 玻璃卡材质
 
 /// 墨玻璃:深色 vibrancy + 纵深渐变 + 1px 亮边 + 柔和投影。
 /// 深色口径:宿主装配处固定注入 `.environment(\.colorScheme, .dark)`,材质不随系统外观漂。
-/// `tint`:给了就盖在材质上当卡片底色(放行卡用对话窗口的暖棕),不给是墨玻璃的纵深渐变。
+/// `tint`:给了就盖在材质上当卡片底色(放行卡用暖棕),不给是墨玻璃的纵深渐变。
 struct GlassCard: ViewModifier {
     static let radius: CGFloat = 22
     /// 投影半径与下移量(卡外出血按它们留,见 CaptionSurfaceView.bleed)

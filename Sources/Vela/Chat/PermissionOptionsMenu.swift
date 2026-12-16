@@ -3,7 +3,7 @@ import HotkeyCenter
 import SwiftUI
 
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
-/// 不用系统菜单:它是半透明的,会把后面暖色的卡片透上来;自绘的底不透明,样子照 ZCode 的模式菜单。
+/// 不用系统菜单:它是半透明的,会把后面卡片的颜色透上来;自绘的底不透明,样子照 ZCode 的模式菜单。
 /// 下拉单与「点别处收起」画在对话窗口内容那一层(见 ChatView.permissionMenuLayer),这里只管胶囊、把自己的位置报上去。
 /// 只管当面发起的任务;定时、Webhook 起头的任务始终按「标准」。每次启动回到「标准」,这里不存档。
 struct PermissionOptionsMenu: View {
