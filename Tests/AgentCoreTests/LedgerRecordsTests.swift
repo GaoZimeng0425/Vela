@@ -69,4 +69,29 @@ struct LedgerRecordsTests {
         let log = ledgerWithReply()
         #expect(log.strippingImages().entries.last?.requestStamp == log.entries.last?.requestStamp)
     }
+
+    @Test("挂钩加的不常变的话与控制项(ADR-0028):没有时不写字段,与早先的记录同一个样子;早先的记录照样读回")
+    func hookFieldsCodable() throws {
+        let plain = RequestConfig(system: "sys", tools: [spec], model: "glm", memoryCatalog: "目录")
+        let json = try String(decoding: JSONEncoder().encode(plain), as: UTF8.self)
+        #expect(!json.contains("steadyTail"))
+        #expect(!json.contains("controls"))
+        let legacy = Data(#"{"system":"sys","tools":[],"model":"glm","memoryCatalog":"目录"}"#.utf8)
+        #expect(try JSONDecoder().decode(RequestConfig.self, from: legacy).steadyTail == nil)
+        let full = RequestConfig(system: "sys", tools: [spec], model: "glm", memoryCatalog: "目录", steadyTail: "不常变的话",
+                                 controls: RequestControls(maxOutputTokens: 4096))
+        #expect(try JSONDecoder().decode(RequestConfig.self, from: JSONEncoder().encode(full)) == full)
+        // 一项都没动的控制项等于没有
+        #expect(RequestConfig(system: "sys", tools: [], model: nil, controls: RequestControls()).controls == nil)
+    }
+
+    @Test("挂钩追加的条目带着「哪个挂钩加的」(ADR-0028):没有时不写字段;早先的记录照样读回")
+    func hookMarkCodable() throws {
+        let plain = LedgerEntry(seq: 1, kind: .item(.user("任务"), .append))
+        #expect(try !String(decoding: JSONEncoder().encode(plain), as: UTF8.self).contains("hook"))
+        let legacy = Data(#"{"kind":{"item":{"_0":{"user":{"_0":"任务"}},"_1":{"append":{}}}},"seq":1}"#.utf8)
+        #expect(try JSONDecoder().decode(LedgerEntry.self, from: legacy) == plain)
+        let added = LedgerEntry(seq: 2, kind: .item(.user("跟着说的"), .append), hook: "跟着说")
+        #expect(try JSONDecoder().decode(LedgerEntry.self, from: JSONEncoder().encode(added)) == added)
+    }
 }

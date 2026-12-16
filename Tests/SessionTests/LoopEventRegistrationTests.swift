@@ -1,0 +1,133 @@
+import Foundation
+import Testing
+import AgentCore
+@testable import Session
+
+/// 两个运行器往事件实例上注册(ADR-0028 第 1 节第 6 条、第 4 节「落盘要先于界面」)。
+@MainActor
+@Suite("运行器接事件实例", .timeLimit(.minutes(1)))
+struct LoopEventRegistrationTests {
+    /// 带锁的记事本(@Sendable 闭包里写)
+    final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        func note(_ text: String) { lock.withLock { items.append(text) } }
+        var all: [String] { lock.withLock { items } }
+    }
+
+    private static func tail(_ text: String) -> any RuntimeContextProviding {
+        struct Fixed: RuntimeContextProviding {
+            let text: String
+            func render() async -> String { text }
+        }
+        return Fixed(text: text)
+    }
+
+    @Test("主 Agent 的事件实例长住:跨轮不重建;留状态的挂钩靠「运行开始」归零")
+    func mainEventsLiveAcrossTurns() async throws {
+        let model = LedgerScriptedModel([AssistantMessage(text: "一"), AssistantMessage(text: "二")])
+        let main = makeMainRunner(model, journal: nil)
+        let events = main.events
+        await main.run(typed: "第一句")
+        await main.run(typed: "第二句")
+        #expect(main.events === events)
+    }
+
+    @Test("主 Agent:会话记录最先注册——七种播报上都排第一;运行器自己接的六种排第二;状态块、记忆目录、空转识别挂在步边界上")
+    func mainJournalRegistersFirst() async throws {
+        let main = MainAgentRunner(model: LedgerScriptedModel([]), tools: LedgerQuickTools(), status: LedgerSilentPanel(),
+                                   feed: ChatFeed(), context: Self.tail("状态"), memoryCatalog: Self.tail("目录"))
+        for names in [main.events.hookNames(for: Appended.self), main.events.hookNames(for: Thinking.self),
+                      main.events.hookNames(for: TextDelta.self), main.events.hookNames(for: Executing.self),
+                      main.events.hookNames(for: InputRead.self), main.events.hookNames(for: RequestAppended.self)] {
+            #expect(names.first == "会话记录")
+        }
+        for names in [main.events.hookNames(for: Appended.self), main.events.hookNames(for: Thinking.self),
+                      main.events.hookNames(for: TextDelta.self), main.events.hookNames(for: Executing.self),
+                      main.events.hookNames(for: InputRead.self)] {
+            #expect(names == ["会话记录", "主 Agent 运行器"])
+        }
+        // 请求配置入账只有会话记录接;检查点排在会话记录与压缩结束的记录之后(取段 id 时换段已经发生)
+        #expect(main.events.hookNames(for: RequestAppended.self) == ["会话记录"])
+        #expect(main.events.hookNames(for: CompactionAppended.self) == ["会话记录", "主 Agent 运行器", "主 Agent 运行器"])
+        #expect(main.events.hookNames(for: StepBoundary.self) == ["状态块", "记忆目录", "空转识别"])
+        #expect(main.events.hookNames(for: ToolFinished.self).isEmpty)
+    }
+
+    @Test("主 Agent:一条回复入账,会话记录已落盘、消息列表已上屏——晚注册的挂钩看到它时两样都已完成")
+    func journalAndFeedBeforeLaterHooks() async throws {
+        let journal = tempLedgerJournal("journal-first")
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let feed = ChatFeed()
+        let model = LedgerScriptedModel([
+            AssistantMessage(text: "", calls: [ToolCall(id: "c1", name: "shell", args: [:])]),
+            AssistantMessage(text: "办好了"),
+        ])
+        let main = makeMainRunner(model, journal: journal, feed: feed)
+        let notes = Notes()
+        main.events.on("事后看") { [notes, journal, feed] (event: Appended) in
+            guard case .assistant(let message) = event.entry.item else { return }
+            // 记录端等写完才返回,所以此刻文件里该有这一行
+            let files = (try? FileManager.default.contentsOfDirectory(at: journal.directory, includingPropertiesForKeys: nil)) ?? []
+            let onDisk = files.contains { (try? String(contentsOf: $0, encoding: .utf8))?.contains(message.calls.first?.name ?? message.text) == true }
+            let shown = await MainActor.run {
+                feed.messages.contains { if case .tool = $0.kind { true } else { false } }
+                    || feed.messages.contains { if case .assistant(let text) = $0.kind { text == message.text } else { false } }
+            }
+            notes.note("盘上:\(onDisk) 列表:\(shown)")
+        }
+        await main.run(typed: "第一句")
+        #expect(notes.all == ["盘上:true 列表:true", "盘上:true 列表:true"])
+    }
+
+    @Test("干活 Agent:会话记录最先,然后是尾部与空转识别,最后是报进度、数捎话的两种播报;进度与读到的条数经实例报上来")
+    func workerRegistration() async throws {
+        let journal = tempLedgerJournal("worker-events")
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let tape = journal.makeTape()
+        let recorder = AgentRecorder(tape: tape, model: nil, started: .now)
+        let runner = WorkerAgentRunner(profile: .desktop, model: ControlledModel([]), tools: FakeWorkerTools(),
+                                       sensors: BlankScreenSensor(), approvals: TaskCardApprover(), permissions: PermissionState(),
+                                       frontmostBundleID: { nil }, landing: { $0 }, context: ContextState())
+        let progress = WorkerAgentRunnerTests.ProgressLog()
+        let (events, counter) = runner.makeEvents(recorder: recorder) { progress.all.append($0) }
+        #expect(events.hookNames(for: Appended.self).first == "会话记录")
+        #expect(events.hookNames(for: StepBoundary.self) == ["状态块", "空转识别"])
+        #expect(events.hookNames(for: InputRead.self) == ["会话记录", "干活 Agent 运行器"])
+        #expect(events.hookNames(for: ToolFinished.self) == ["干活 Agent 运行器"])
+        try await events.emit(ToolFinished(call: ToolCall(id: "c1", name: "click"), result: .success("click 完成")))
+        try await events.emit(InputRead(InboxMessage(id: "event:9", text: "捎话"), seq: 3))
+        #expect(progress.all == [.step(tool: "click", note: "click 完成", callID: "c1")])
+        #expect(counter.read == 1)
+        // 读进的那条:会话记录落了一行带事件 id 的条目
+        await recorder.flush()
+        let lines = try SessionJournal.readLines(journal.fileURL(for: tape.id))
+        #expect(lines.contains { line in
+            guard case .item(let record) = line.entry else { return false }
+            return record.inboxId == "event:9" && record.ledgerSeq == 3
+        })
+    }
+
+    @Test("挂钩追加的条目带着「哪个挂钩加的」落盘,读回时还在;早先的记录没有这个字段照样读回")
+    func hookMarkJournaled() async throws {
+        let journal = tempLedgerJournal("hook-mark")
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let tape = await journal.open(.init(kind: .agent, model: "glm"))
+        let recorder = AgentRecorder(tape: tape, model: "glm", started: .now)
+        await recorder.observe(appendedEvent(.user("用户说:「看日志」"), seq: 1))
+        await recorder.observe(Appended(entry: LedgerEntry(seq: 2, kind: .item(.user("跟着说的"), .append), hook: "跟着说")))
+        await recorder.observe(CompactionAppended(entry:
+            LedgerEntry(seq: 3, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)), hook: "压缩口")))
+        await recorder.end(.done)
+        let text = try String(contentsOf: journal.fileURL(for: tape.id), encoding: .utf8)
+        #expect(text.components(separatedBy: "\"hook\":\"跟着说\"").count == 2)
+        #expect(text.components(separatedBy: "\"hook\"").count == 3)  // 只有两行带
+        let restored = try #require(journal.restoreLedger())
+        // 第 1 条被检查点盖住了,不在读回的视图里
+        #expect(restored.conversation.entries.map(\.hook) == ["跟着说", "压缩口"])
+        // 早先的条目行
+        let legacy = try JSONDecoder().decode(ItemRecord.self, from: Data(#"{"role":"user","text":"旧","ledgerSeq":7}"#.utf8))
+        #expect(legacy.hook == nil)
+        #expect(legacy.ledgerEntry?.hook == nil)
+    }
+}
