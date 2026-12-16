@@ -22,16 +22,22 @@ public struct GlassCard: ViewModifier {
     private static let highlightInset: CGFloat = 10
 
     public var radius: CGFloat
+    /// 投影由谁画:状态浮窗自己画(窗口按投影留了出血);对话窗口与任务面板是透明窗口,
+    /// 系统本来就跟着卡片轮廓画阴影,这里再画一遍会被窗口边缘切掉、只在卡底留下一圈压暗
+    public var castsShadow: Bool
 
-    /// - Parameter radius: 默认是浮在桌面上的小卡那一档;窗口级的大卡传 `DesignTokens.Radius.window`
-    public init(radius: CGFloat = DesignTokens.Radius.xl) {
+    /// - Parameters:
+    ///   - radius: 默认是浮在桌面上的小卡那一档;窗口级的大卡传 `DesignTokens.Radius.window`
+    ///   - castsShadow: 自己画投影(默认);窗口已经带了系统阴影的传 `false`
+    public init(radius: CGFloat = DesignTokens.Radius.xl, castsShadow: Bool = true) {
         self.radius = radius
+        self.castsShadow = castsShadow
     }
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            ZStack {
+            let card = ZStack {
                 shape
                     .fill(.ultraThinMaterial)
                     .overlay {
@@ -48,7 +54,11 @@ public struct GlassCard: ViewModifier {
                     }
                 shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1)
             }
-            .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
+            if castsShadow {
+                card.shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
+            } else {
+                card
+            }
         }
     }
 }
