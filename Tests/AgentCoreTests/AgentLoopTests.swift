@@ -62,19 +62,13 @@ struct AgentLoopTests {
         var count: Int { lock.withLock { n } }
     }
 
-    final class EventLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private var items: [LoopEvent] = []
-        func add(_ e: LoopEvent) { lock.withLock { items.append(e) } }
-        var all: [LoopEvent] { lock.withLock { items } }
-    }
-
     private static func call(_ id: String, _ name: String) -> ToolCall {
         ToolCall(id: id, name: name, args: ["name": "备忘录"])
     }
 
-    private func loop(_ model: any LanguageModel, _ tools: RecordingTools, _ sensor: CountingSensor, maxSteps: Int = 5) -> AgentLoop {
-        AgentLoop(model: model, tools: tools, sensors: sensor, system: "sys", maxSteps: maxSteps)
+    private func loop(_ model: any LanguageModel, _ tools: RecordingTools, _ sensor: CountingSensor, maxSteps: Int = 5,
+                      events: LoopEvents = LoopEvents()) -> AgentLoop {
+        AgentLoop(model: model, tools: tools, sensors: sensor, system: "sys", maxSteps: maxSteps, events: events)
     }
 
     private let start = Conversation(items: [.user("用户说:记一条")])
@@ -155,8 +149,9 @@ struct AgentLoopTests {
         let model = ScriptedModel(
             [AssistantMessage(text: "开", calls: [Self.call("c1", "open_app")]), AssistantMessage(text: "好")],
             deltas: ["开"])
-        let log = EventLog()
-        _ = try await loop(model, RecordingTools(), CountingSensor()).run(start) { log.add($0) }
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
+        _ = try await loop(model, RecordingTools(), CountingSensor(), events: events).run(start)
         let call = Self.call("c1", "open_app")
         let progress = log.all.filter {
             switch $0 {
@@ -164,7 +159,7 @@ struct AgentLoopTests {
             default: return true
             }
         }
-        let expected: [LoopEvent] = [
+        let expected: [Broadcast] = [
             .thinking(step: 1), .textDelta("开"),
             .executing(step: 1, call: call), .toolFinished(call: call, result: .success("open_app 完成")),
             .thinking(step: 2), .textDelta("开"),
@@ -288,7 +283,7 @@ struct AgentLoopTests {
 
     // MARK: - appended(ADR-0020:会话记录逐条落盘的来源)
 
-    private static func appended(_ events: [LoopEvent]) -> [ConversationItem] {
+    private static func appended(_ events: [Broadcast]) -> [ConversationItem] {
         events.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
     }
 
@@ -298,8 +293,9 @@ struct AgentLoopTests {
             AssistantMessage(text: "先打开", calls: [Self.call("c1", "open_app"), Self.call("c2", "open_app")]),
             AssistantMessage(text: "都办好了"),
         ])
-        let log = EventLog()
-        let outcome = try await loop(model, RecordingTools(), CountingSensor()).run(start) { log.add($0) }
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
+        let outcome = try await loop(model, RecordingTools(), CountingSensor(), events: events).run(start)
         #expect(start.items + Self.appended(log.all) == outcome.conversation.items)
     }
 
@@ -312,10 +308,12 @@ struct AgentLoopTests {
         let model = ScriptedModel([AssistantMessage(text: "", calls: [
             Self.call("c1", "press_key"), Self.call("c2", "press_key"),
         ])])
-        let log = EventLog()
-        let agent = AgentLoop(model: model, tools: DenyingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
+        let events = LoopEvents()
+        let log = Broadcast.recording(on: events)
+        let agent = AgentLoop(model: model, tools: DenyingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1,
+                              events: events)
         do {
-            _ = try await agent.run(start) { log.add($0) }
+            _ = try await agent.run(start)
             Issue.record("expected LoopAborted")
         } catch let aborted as LoopAborted {
             #expect(start.items + Self.appended(log.all) == aborted.conversation.items)

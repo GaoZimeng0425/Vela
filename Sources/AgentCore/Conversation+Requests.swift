@@ -71,7 +71,8 @@ extension Conversation {
             items.append(item)
         }
         return ModelRequest(system: config.system, items: items, tools: config.tools,
-                            runtimeContext: config.requestTail(runtimeContext: stamp.runtimeContext))
+                            runtimeContext: config.requestTail(runtimeContext: stamp.runtimeContext),
+                            controls: config.controls ?? RequestControls())
     }
 
     /// 最近一条请求配置(序号与内容);没有为 nil。

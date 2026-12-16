@@ -79,30 +79,35 @@ public final class ChatFeed: ObservableObject {
         isRunning = true
     }
 
-    /// 循环事件:思考开新草稿位、文字增量写草稿、日志追加落成消息。
-    public func handle(_ event: LoopEvent) {
-        switch event {
-        case .thinking:
-            draftIndex = nil
-        case .textDelta(let delta):
-            if let index = draftIndex, case .assistant(let text) = messages[index].kind {
-                messages[index].kind = .assistant(text + delta)
-            } else {
-                add(.assistant(delta))
-                draftIndex = messages.count - 1
-            }
-        case .appended(let entry):
-            if let item = entry.item { append(item) }
-        case .inputRead(let message, _):
-            if inputMessageIDs[message.id] != nil {
-                markInputsRead([message.id])
-            } else {
-                append(.user(message.text))  // 不是从窗口进格的(没上过屏):照常上屏
-            }
-        case .executing, .toolFinished, .compactionAppended, .requestAppended:
-            break  // 替换条目、压缩记录与请求配置不进给人看的原样投影
+    /// 循环的播报:思考开新草稿位、文字增量写草稿、日志追加落成消息、读进的输入标已读。
+    /// 替换条目、压缩记录与请求配置不进给人看的原样投影,所以不接那几种(ADR-0028:接谁不接谁由注册决定)
+    public func handle(_ event: Thinking) {
+        draftIndex = nil
+    }
+
+    public func handle(_ event: TextDelta) {
+        if let index = draftIndex, case .assistant(let text) = messages[index].kind {
+            messages[index].kind = .assistant(text + event.text)
+        } else {
+            add(.assistant(event.text))
+            draftIndex = messages.count - 1
         }
     }
+
+    public func handle(_ event: Appended) {
+        if let item = event.entry.item { append(item) }
+    }
+
+    public func handle(_ event: InputRead) {
+        if inputMessageIDs[event.message.id] != nil {
+            markInputsRead([event.message.id])
+        } else {
+            append(.user(event.message.text))  // 不是从窗口进格的(没上过屏):照常上屏
+        }
+    }
+
+    /// 压缩入账(替换条目、压缩记录)不进给人看的原样投影:给它也不显示。执行中、执行完、请求配置入账同理,没有入口
+    public func handle(_ event: CompactionAppended) {}
 
     public func endTurn(_ outcome: JournalEntry.SessionEnd.Outcome, reason: String?) {
         switch outcome {

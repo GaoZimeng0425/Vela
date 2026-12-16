@@ -260,9 +260,12 @@ public struct ItemRecord: Sendable, Equatable {
     public var mark: ModelViewMark?
     /// 模型回复的请求戳(ADR-0024 4.8 第 9 条)
     public var requestStamp: RequestStamp?
+    /// 这条用户的话是哪个挂钩追加的(ADR-0028):给界面看,不给模型看;循环自己入账的为 nil,落盘时不写
+    public var hook: String?
 
     public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil,
-                inboxId: String? = nil, ledgerSeq: Int? = nil, mark: ModelViewMark? = nil, requestStamp: RequestStamp? = nil) {
+                inboxId: String? = nil, ledgerSeq: Int? = nil, mark: ModelViewMark? = nil, requestStamp: RequestStamp? = nil,
+                hook: String? = nil) {
         self.item = item
         self.image = image
         self.model = model
@@ -272,18 +275,19 @@ public struct ItemRecord: Sendable, Equatable {
         self.ledgerSeq = ledgerSeq
         self.mark = mark
         self.requestStamp = requestStamp
+        self.hook = hook
     }
 
     /// 带账序号与标记的一条(账上的形态);旧记录(没有账序号)为 nil。
     public var ledgerEntry: LedgerEntry? {
-        ledgerSeq.map { LedgerEntry(seq: $0, kind: .item(item, mark ?? .append), requestStamp: requestStamp) }
+        ledgerSeq.map { LedgerEntry(seq: $0, kind: .item(item, mark ?? .append), requestStamp: requestStamp, hook: hook) }
     }
 }
 
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
         case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs, inboxId
-        case ledgerSeq, mark, requestStamp
+        case ledgerSeq, mark, requestStamp, hook
     }
 
     public init(from decoder: Decoder) throws {
@@ -312,6 +316,7 @@ extension ItemRecord: Codable {
         ledgerSeq = try c.decodeIfPresent(Int.self, forKey: .ledgerSeq)
         mark = try c.decodeIfPresent(ModelViewMark.self, forKey: .mark)
         requestStamp = try c.decodeIfPresent(RequestStamp.self, forKey: .requestStamp)
+        hook = try c.decodeIfPresent(String.self, forKey: .hook)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -344,6 +349,7 @@ extension ItemRecord: Codable {
         try c.encodeIfPresent(ledgerSeq, forKey: .ledgerSeq)
         if let mark, mark != .append { try c.encode(mark, forKey: .mark) }
         try c.encodeIfPresent(requestStamp, forKey: .requestStamp)
+        try c.encodeIfPresent(hook, forKey: .hook)
     }
 }
 

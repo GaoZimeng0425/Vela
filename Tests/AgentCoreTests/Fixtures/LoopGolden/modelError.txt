@@ -1,0 +1,10 @@
+outcome	{"finalText":"先说","hitStepLimit":false,"lastToolOK":true,"stuck":false}
+entry	{"kind":{"item":{"_0":{"user":{"_0":"任务"}},"_1":{"append":{}}}},"seq":1}
+entry	{"kind":{"item":{"_0":{"observation":{"_0":{"capturedAt":0,"text":"屏"}}},"_1":{"append":{}}}},"seq":2}
+entry	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[]}}},"seq":3}
+entry	{"kind":{"item":{"_0":{"assistant":{"_0":{"calls":[],"text":"先说"}}},"_1":{"append":{}}}},"requestStamp":{"requestSeq":3,"sentSeqs":"1-2"},"seq":4}
+request	0	{"items":[{"user":{"_0":"任务"}},{"observation":{"_0":{"capturedAt":0,"text":"屏"}}}],"system":"sys","tools":[]}
+event	thinking	1
+event	appended	{"kind":{"item":{"_0":{"observation":{"_0":{"capturedAt":0,"text":"屏"}}},"_1":{"append":{}}}},"seq":2}
+event	requestAppended	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[]}}},"seq":3}
+event	appended	{"kind":{"item":{"_0":{"assistant":{"_0":{"calls":[],"text":"先说"}}},"_1":{"append":{}}}},"requestStamp":{"requestSeq":3,"sentSeqs":"1-2"},"seq":4}

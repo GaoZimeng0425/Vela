@@ -197,7 +197,7 @@ struct ContextStateTests {
         await state.note(apps: ["ZCode"])
         let withCtx = RequestCapturingModel()
         _ = try await AgentLoop(model: withCtx, tools: OkInner(), sensors: StaticSensor(),
-                                system: "提示词", context: state).run(Conversation())
+                                system: "提示词", events: LoopEvents().tail(state)).run(Conversation())
         #expect(withCtx.captured.count == 1)
         #expect(withCtx.captured[0].system == "提示词")  // system 保持纯静态(前缀缓存友好)
         #expect(withCtx.captured[0].runtimeContext?.contains("<vela:ctx>") == true)

@@ -170,17 +170,20 @@ public final class WorkerAgentRunner {
         progress(.started(journalID: tape?.id))
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
-        var ledger = Conversation()
-        let firstSeq = ledger.append(.user(Self.render(task)))
-        await recorder.record(ledger: ledger.entries[ledger.entries.count - 1])
+        let (events, counter) = makeEvents(recorder: recorder, progress: progress)
+
+        let ledger = Conversation()
+        // 账上第一条是任务说明。它由循环入账(ADR-0028 第 1 节第 11 条):循环一进来就入账,所以序号就是账的下一条
+        let instruction = Self.render(task)
+        let firstSeq = ledger.nextSeq
+        await recorder.record(ledger: LedgerEntry(seq: firstSeq, kind: .item(.user(instruction), .append)))
         let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
-        let counter = NoticeCounter()
         let loop = AgentLoop(
             model: model, tools: executorChain(task, memory: memory, origin: origin, recorder: recorder, progress: progress),
-            sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, context: context, inbox: inbox,
-            compactor: compactor, modelName: modelName, runFirstSeq: firstSeq)
+            sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, inbox: inbox,
+            compactor: compactor, modelName: modelName, runFirstSeq: firstSeq, events: events)
         let outcome = await withTaskTarget {
-            await drive(loop, ledger, taskID: task.taskID, recorder: recorder, counter: counter, progress: progress)
+            await drive(loop, ledger, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
         }
         let unread = inbox.discardAll()
         let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
@@ -191,6 +194,23 @@ public final class WorkerAgentRunner {
     }
 
     // MARK: - 私有
+
+    /// 这件任务的事件实例:每个任务新建一个(ADR-0028),任务之间互不串。
+    /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序——落盘要先于界面,所以会话记录最先;
+    /// 然后是运行器自己关心的两种播报;再是挂在点上的(请求尾部的状态块、空转识别)
+    func makeEvents(recorder: AgentRecorder,
+                    progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
+        let events = LoopEvents()
+        recorder.register(on: events)
+        let counter = NoticeCounter()
+        events.on("干活 Agent 运行器") { [counter] (_: InputRead) in counter.noteRead() }
+        events.on("干活 Agent 运行器") { (event: ToolFinished) in
+            await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
+        }
+        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        SpinDetection(events)
+        return (events, counter)
+    }
 
     /// 看屏幕的 profile:这次运行记自己的目标(目标为空时的那次观察、open_app 成功时更新;
     /// 观察、find_control、门控、前台守卫、状态块经 ActionTarget 以它为准);
@@ -222,18 +242,9 @@ public final class WorkerAgentRunner {
         let reason: String?
     }
 
-    private func drive(_ loop: AgentLoop, _ ledger: Conversation, taskID: String, recorder: AgentRecorder, counter: NoticeCounter,
-                       progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> Ending {
+    private func drive(_ loop: AgentLoop, _ ledger: Conversation, opening: [OpeningInput], taskID: String) async -> Ending {
         do {
-            let outcome = try await loop.run(ledger) { event in
-                await recorder.observe(event)
-                switch event {
-                case .inputRead: counter.noteRead()
-                case .toolFinished(let call, let result):
-                    await progress(.step(tool: call.name, note: Self.oneLine(result), callID: call.id))
-                default: break
-                }
-            }
+            let outcome = try await loop.run(ledger, opening: opening)
             if outcome.hitStepLimit {
                 let detail = "已执行 \(maxSteps) 步还没做完" + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
                 return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail)
@@ -309,7 +320,7 @@ public final class WorkerAgentRunner {
 }
 
 /// 读走的捎话计数(循环事件回调在循环的任务里调;锁保护)
-private final class NoticeCounter: @unchecked Sendable {
+final class NoticeCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     func noteRead() { lock.withLock { count += 1 } }

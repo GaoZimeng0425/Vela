@@ -9,12 +9,16 @@ public struct ModelRequest: Sendable, Equatable {
     /// 供应商前缀缓存(GLM 隐式自动)按公共前缀匹配,易变内容放 system 会打断
     /// 整个对话体的前缀命中;system/历史保持稳定,新鲜内容(观察+状态)沉到尾部。
     public let runtimeContext: String?
+    /// 控制项(ADR-0028):「请求发出前」的挂钩给的;一项都没动 = 照客户端自己的设置
+    public let controls: RequestControls
 
-    public init(system: String, items: [ConversationItem], tools: [ToolSpec] = [], runtimeContext: String? = nil) {
+    public init(system: String, items: [ConversationItem], tools: [ToolSpec] = [], runtimeContext: String? = nil,
+                controls: RequestControls = RequestControls()) {
         self.system = system
         self.items = items
         self.tools = tools
         self.runtimeContext = runtimeContext
+        self.controls = controls
     }
 }
 
