@@ -73,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         routeHotkeys()
         runAgentDemoIfRequested()
+        // 任务面板:上次开着就照样开。等应用启动完再建窗(场景装配阶段屏幕信息可能还没有;自检不开)
+        AppEnvironment.shared.taskPanel.apply()
     }
 
     /// 退出前等记忆的后台写(检查点存档、任务档案)做完,最多 2 秒(ADR-0024 4.9 第 9 条:没写完的由清理前对账补)
