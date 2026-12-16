@@ -49,9 +49,13 @@ extension ChatFeed {
         public var failure: String?
         /// 干活 Agent 的会话记录 id:点开某一步时按它读工具结果全文
         public var journalID: String?
+        /// 派出与结束的时刻(看板上卡的时刻,取自事件;任务面板按它排先后)
+        public var dispatchedAt: TimeInterval?
+        public var endedAt: TimeInterval?
 
         public init(taskID: String, kind: String?, instruction: String, stage: Stage, worker: String? = nil,
-                    steps: [Step] = [], conclusion: String? = nil, failure: String? = nil, journalID: String? = nil) {
+                    steps: [Step] = [], conclusion: String? = nil, failure: String? = nil, journalID: String? = nil,
+                    dispatchedAt: TimeInterval? = nil, endedAt: TimeInterval? = nil) {
             self.taskID = taskID
             self.kind = kind
             self.instruction = instruction
@@ -61,6 +65,8 @@ extension ChatFeed {
             self.conclusion = conclusion
             self.failure = failure
             self.journalID = journalID
+            self.dispatchedAt = dispatchedAt
+            self.endedAt = endedAt
         }
     }
 

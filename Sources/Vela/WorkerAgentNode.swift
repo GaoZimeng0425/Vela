@@ -51,6 +51,8 @@ final class WorkerAgentPool {
         var run: Task<Void, Never>?
         /// 收尾时才到、等结果发出后再回「没送到」的捎话与停止
         var late: [(handle: EmitHandle, of: Undelivered)] = []
+        /// 用户在任务卡 / 任务面板上点了停止:「已停止」的结果带上来源,主 Agent 据此转述
+        var stoppedByUser = false
     }
 
     /// 没送到的是什么
@@ -177,8 +179,10 @@ final class WorkerAgentPool {
         throw WorkerDeliveryRejected(description: detail)
     }
 
-    /// 任务卡上的停止按钮(手动操作,不经事件,4.2 第 8 条):在跑的取消、排队中的拿掉并发「已停止」;已结束的什么都不做。
+    /// 任务卡、任务面板上的停止按钮(手动操作,不经事件,4.2 第 8 条):在跑的取消、排队中的拿掉并发「已停止」;已结束的什么都不做。
+    /// 这样停下的,「已停止」结果里记上 `stoppedBy: user`:事件日志里留得下是用户按的,主 Agent 收到后转述(4.4 第 6 条)
     func stopFromCard(taskID: String) {
+        running[taskID]?.stoppedByUser = true
         stop(taskID, handle: nil)
     }
 
@@ -199,7 +203,8 @@ final class WorkerAgentPool {
             let removed = waiting.remove(at: index)
             emitResult(removed.task.taskID, handle: removed.dispatch,
                        result: WorkerTaskResult(outcome: .failed(.stopped, detail: "还没开工就被停止"), journalID: nil,
-                                                noticesRead: 0, noticesUnread: removed.notices.count))
+                                                noticesRead: 0, noticesUnread: removed.notices.count),
+                       stoppedByUser: handle == nil)
         } else if running[taskID] != nil {
             if let handle { running[taskID]?.late.append((handle, .stop)) }
             running[taskID]?.run?.cancel()
@@ -255,9 +260,9 @@ final class WorkerAgentPool {
 
     private func finish(_ taskID: String, _ result: WorkerTaskResult) {
         guard let run = running.removeValue(forKey: taskID) else { return }
-        emitResult(taskID, handle: run.dispatch, result: result)
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
         let stopped = if case .failed(.stopped, _) = result.outcome { true } else { false }
+        emitResult(taskID, handle: run.dispatch, result: result, stoppedByUser: stopped && run.stoppedByUser)
         for late in run.late where !(late.of == .stop && stopped) {
             emitUndelivered(taskID, handle: late.handle, of: late.of)
         }
@@ -282,7 +287,10 @@ final class WorkerAgentPool {
                                                         summary: summary, body: .object(body)))
     }
 
-    private func emitResult(_ taskID: String, handle: EmitHandle, result: WorkerTaskResult) {
+    /// 停止的来源写进「已停止」结果的写法(主 Agent 的节点按它认用户手动停的)
+    static let stoppedByUserValue = "user"
+
+    private func emitResult(_ taskID: String, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
         var body: [String: JSON] = [
             "noticesRead": .number(Double(result.noticesRead)),
             "noticesUnread": .number(Double(result.noticesUnread)),
@@ -297,6 +305,7 @@ final class WorkerAgentPool {
         case .failed(let failure, let detail):
             body["reason"] = .string(failure.rawValue)
             if let detail { body["detail"] = .string(detail) }
+            if stoppedByUser { body["stoppedBy"] = .string(Self.stoppedByUserValue) }
             event = SourceEvent(id: "\(taskID):failed", type: "task.failed", subject: taskID,
                                 summary: detail.map { String($0.prefix(80)) } ?? failure.rawValue, body: .object(body))
         }

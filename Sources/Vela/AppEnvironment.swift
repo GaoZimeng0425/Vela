@@ -81,6 +81,8 @@ final class AppEnvironment: ObservableObject {
         feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
             self?.sendTyped(text)
         }
+    /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
+    lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
@@ -392,6 +394,8 @@ final class AppEnvironment: ObservableObject {
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
         ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
+        // 任务面板:上次开着就照样开(数据跟着看板走,看板重放完卡会陆续出现)
+        taskPanel.apply()
     }
 
     // MARK: - 对话窗口

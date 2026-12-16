@@ -117,7 +117,8 @@ final class MainAgentPort {
         }
     }
 
-    /// 结果三类的标签标题与正文;原因是「已停止」的失败返回 nil(用户刚按下停止,不需要逐条复述)
+    /// 结果三类的标签标题与正文。原因是「已停止」的:主 Agent 自己用停止任务停的返回 nil(它已经知道);
+    /// 用户在任务卡 / 任务面板上点停止的(带 `stoppedBy: user`)照常转述——那是主 Agent 不知道的事(4.4 第 6 条)
     static func result(_ event: SubscriberEvent, _ body: [String: String]) -> (String, String)? {
         let task = "任务 \(event.subject ?? "?")"
         let notices = body["noticesUnread"].flatMap(Double.init).map { unread in
@@ -129,7 +130,11 @@ final class MainAgentPort {
             return ("\(task) 完成", lines.joined(separator: "\n"))
         case "task.failed":
             let reason = body["reason"] ?? "error"
-            guard reason != "stopped" else { return nil }
+            if reason == "stopped" {
+                guard body["stoppedBy"] == WorkerAgentPool.stoppedByUserValue else { return nil }
+                let lines = ["用户在任务卡或任务面板上点了停止", body["detail"].map { "说明:\($0)" }, notices].compactMap { $0 }
+                return ("\(task) 已停止", lines.joined(separator: "\n"))
+            }
             let lines = ["原因:\(reasonText(reason))", body["detail"].map { "说明:\($0)" }, notices].compactMap { $0 }
             return ("\(task) 失败", lines.joined(separator: "\n"))
         default:
