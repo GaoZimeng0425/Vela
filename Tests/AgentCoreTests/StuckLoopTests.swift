@@ -69,6 +69,38 @@ struct StuckLoopTests {
         #expect(steps == 7)  // 六步调用 + 收口
     }
 
+    @Test("第 30 步恰好凑满 3 步被拦:报原地打转,不报到步数上限")
+    func stuckAtLastStep() async throws {
+        let names = Array(repeating: "look", count: 27) + Array(repeating: "click", count: 3)
+        let (outcome, steps) = try await run(names, tools: Tools(refusing: ["click"]), maxSteps: 30)
+        #expect(steps == 30)
+        #expect(outcome.stuck && !outcome.hitStepLimit)
+    }
+
+    @Test("读进用户插话:被拦的步数从零重数")
+    func steerResets() async throws {
+        let inbox = AgentInbox()
+        final class SteerAfterTwo: LanguageModel, @unchecked Sendable {
+            let inbox: AgentInbox
+            private let lock = NSLock()
+            private var n = 0
+            init(_ inbox: AgentInbox) { self.inbox = inbox }
+            func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+                let k = lock.withLock { n += 1; return n }
+                if k == 2 { inbox.steer(InboxMessage(id: "s", text: "换个做法")) }
+                let reply = k > 5 ? AssistantMessage(text: "好") : AssistantMessage(text: "", calls: [ToolCall(id: "c\(k)", name: "click", args: [:])])
+                return AsyncThrowingStream { $0.yield(.done(reply)); $0.finish() }
+            }
+            var steps: Int { lock.withLock { n } }
+        }
+        let model = SteerAfterTwo(inbox)
+        let loop = AgentLoop(model: model, tools: Tools(refusing: ["click"]), sensors: nil, system: "sys", inbox: inbox)
+        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        // 第 1、2 步被拦 → 第 3 步前读到插话重数 → 第 3、4、5 步被拦,第 5 步收口
+        #expect(outcome.stuck)
+        #expect(model.steps == 5)
+    }
+
     @Test("跑了但失败的不算被拦:不提前收口")
     func failureIsNotRefusal() async throws {
         struct Failing: ToolExecuting {

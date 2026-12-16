@@ -1,6 +1,7 @@
 import Foundation
 
-/// read_image 的图片路径:门控(按文件夹放行)与工具共用一套解析,保证放行的就是要读的那个文件。
+/// read_image 的图片路径:门控(按文件夹放行)与工具共用一套解析,两处各解析一次、规则相同。
+/// 两次之间有人换掉符号链接,读到的可能不是放行卡上那个文件夹里的(要先经放行跑命令才造得出,风险低)。
 /// 只收绝对路径或 ~ 开头的;解析过符号链接(真实路径),文件不存在、是文件夹的如实说明。
 public enum ImageFilePath {
     public enum Resolution: Sendable, Equatable {

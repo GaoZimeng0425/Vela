@@ -92,6 +92,18 @@ struct ReadImageToolTests {
         #expect(vision.requests.isEmpty)
     }
 
+    @Test("没有读权限:如实说读不了,不说成「不是图片」")
+    func unreadable() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dir.appendingPathComponent("x.png").path)
+                try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("x.png")
+        try png(file, width: 10, height: 10)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        guard case .failed(let reason) = ImageFileLoader.jpeg(file) else { Issue.record("读到了"); return }
+        #expect(reason.contains("没有权限"))
+    }
+
     @Test("给了视觉模型才注册,与 look 同进同出;look 说明只管屏幕")
     func registeredWithVision() {
         let withVision = ToolRegistry(vision: FakeVision(), screenshot: { nil })

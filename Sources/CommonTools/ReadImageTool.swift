@@ -65,8 +65,19 @@ public enum ImageFileLoader {
     }
 
     public static let maxPixelSize = 2048
+    /// 原图像素上限:缩略图会先整张解码,再大的内存可能冲到 GB 级,如实拒绝
+    public static let maxSourcePixels = 200_000_000
 
     @Sendable public static func jpeg(_ url: URL) -> Load {
+        // 先试读:没有文件访问权限(桌面、文稿、下载要系统授权)时 ImageIO 只会读不出类型,别说成「不是图片」
+        do {
+            try FileHandle(forReadingFrom: url).close()
+        } catch {
+            let code = ((error as NSError).underlyingErrors.first as NSError? ?? error as NSError).code
+            let denied = [Int(EACCES), Int(EPERM), NSFileReadNoPermissionError].contains(code)
+            return .failed(denied ? "读不了这个文件(没有权限,要在系统设置里给 Vela 文件访问权限)"
+                                  : "读不了这个文件(\(error.localizedDescription))")
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetType(source) != nil, CGImageSourceGetCount(source) > 0 else {
             return .failed("不是图片文件")
@@ -74,6 +85,7 @@ public enum ImageFileLoader {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? maxPixelSize
         let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? maxPixelSize
+        guard width * height <= maxSourcePixels else { return .failed("图片太大(\(width)×\(height) 像素),解不了") }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

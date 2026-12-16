@@ -117,6 +117,7 @@ public struct AgentLoop: Sendable {
 
     /// 一轮:步边界(收插队格 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
     /// 模型这一步没有再调工具、插队格又是空的,这一轮结束(ADR-0024 4.4 第 3 条);排队格由运行器处理。
+    /// 连着 `stuckStepLimit` 步调用都在执行前被拦下,提前以 `stuck` 收口(读进插话后重数),收件口不动。
     /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动;
     /// 最后一步模型已收口、只是插队格里还有话时不算到上限(那批话由运行器另开一轮)。
     /// - Throws: 一律是 `LoopAborted`(日志已配对、带回已入账的部分):打断(`CancellationError`)、
@@ -128,9 +129,9 @@ public struct AgentLoop: Sendable {
         var log = conversation
         var lastToolOK = true
         var lastText = ""
-        /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
-        /// 连着几步这一步的调用都没有执行(全被拦下)
+        /// 连着几步这一步的调用都没有执行(全被拦下);读进用户插话就从零重数——纠正了方向,给新做法机会
         var refusedSteps = 0
+        /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
         var usedCallIDs = Set(conversation.items.flatMap { item -> [String] in
             if case .assistant(let message) = item { message.calls.map(\.id) } else { [] }
         })
@@ -154,7 +155,9 @@ public struct AgentLoop: Sendable {
         /// 收插队格:攒下的几句一次全收,按先后各入账一条 user 条目。
         /// 只在步边界调用——上一步的工具结果都已入账,插话不会隔开调用与它的结果。
         func readSteer() async {
-            for message in inbox?.takeSteer() ?? [] {
+            let messages = inbox?.takeSteer() ?? []
+            if !messages.isEmpty { refusedSteps = 0 }
+            for message in messages {
                 let seq = log.append(.user(message.text))
                 await onEvent(.inputRead(message, seq: seq))
             }
