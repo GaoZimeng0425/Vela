@@ -2,7 +2,7 @@
 
 > 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
-> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0025`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
+> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0029`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
