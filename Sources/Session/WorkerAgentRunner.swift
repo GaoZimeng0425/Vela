@@ -170,16 +170,7 @@ public final class WorkerAgentRunner {
         progress(.started(journalID: tape?.id))
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
-        // 事件实例每个任务新建一个(ADR-0028):任务之间互不串。注册的先后就是收到的先后——落盘要先于界面
-        let events = LoopEvents()
-        recorder.register(on: events)
-        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
-        SpinDetection(events)
-        let counter = NoticeCounter()
-        events.on("干活 Agent 运行器") { [counter] (_: InputRead) in counter.noteRead() }
-        events.on("干活 Agent 运行器") { (event: ToolFinished) in
-            await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
-        }
+        let (events, counter) = makeEvents(recorder: recorder, progress: progress)
 
         let ledger = Conversation()
         // 账上第一条是任务说明。它由循环入账(ADR-0028 第 1 节第 11 条):循环一进来就入账,所以序号就是账的下一条
@@ -203,6 +194,23 @@ public final class WorkerAgentRunner {
     }
 
     // MARK: - 私有
+
+    /// 这件任务的事件实例:每个任务新建一个(ADR-0028),任务之间互不串。
+    /// 注册的先后就是收到的先后(ADR-0028 第 4 节)——落盘要先于界面,所以会话记录最先;然后是挂在点上的
+    /// (请求尾部的状态块、空转识别);最后是运行器自己关心的两种播报
+    func makeEvents(recorder: AgentRecorder,
+                    progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
+        let events = LoopEvents()
+        recorder.register(on: events)
+        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        SpinDetection(events)
+        let counter = NoticeCounter()
+        events.on("干活 Agent 运行器") { [counter] (_: InputRead) in counter.noteRead() }
+        events.on("干活 Agent 运行器") { (event: ToolFinished) in
+            await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
+        }
+        return (events, counter)
+    }
 
     /// 看屏幕的 profile:这次运行记自己的目标(目标为空时的那次观察、open_app 成功时更新;
     /// 观察、find_control、门控、前台守卫、状态块经 ActionTarget 以它为准);
@@ -312,7 +320,7 @@ public final class WorkerAgentRunner {
 }
 
 /// 读走的捎话计数(循环事件回调在循环的任务里调;锁保护)
-private final class NoticeCounter: @unchecked Sendable {
+final class NoticeCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     func noteRead() { lock.withLock { count += 1 } }

@@ -136,6 +136,11 @@ public final class LoopEvents: @unchecked Sendable {
         lock.withLock { live.contains(id) }
     }
 
+    /// 某个事件上挂了哪些挂钩,按注册先后。注册的先后决定收到的先后(落盘要先于界面靠它),排查时看一眼
+    public func hookNames<E: LoopEvent>(for type: E.Type) -> [String] {
+        snapshot(ObjectIdentifier(type)).map(\.hook)
+    }
+
     /// 事件调用(只通知的):按注册先后一个等完再发下一个
     public func emit<E: LoopEvent>(_ event: E) async throws where E.Reply == Void {
         for asked in snapshot(ObjectIdentifier(E.self)) where isLive(asked.id) {

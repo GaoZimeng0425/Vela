@@ -313,6 +313,8 @@ public struct AgentLoop: Sendable {
             }
             try checkCancellation()
             if !wrapping { try await readSteer() }
+            // 「思考中」照旧在取观察之前发:界面一进这一步就知道在想了。ADR 第 3 节的示意把它画在取观察之后,
+            // 那会让界面晚一拍(等截完屏);这里不改顺序
             try await events.emit(Thinking(step: number))
             if let sensors {
                 // 传感器负责取,「取观察之后」的挂钩负责改
@@ -322,23 +324,33 @@ public struct AgentLoop: Sendable {
 
             var reply: AssistantMessage
             var stamp: RequestStamp
+            /// 强制压缩后重发过了:再超长就不重发了
+            var resent = false
             do {
-                let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
-                stamp = sentStamp
-                reply = try await ask(sent)
-            } catch let overflow as ContextWindowExceeded {
-                // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
-                // 模型视图没变(压不出东西、或摘要在退避中)就不白发,仍超长都落到外面按模型出错收尾
-                guard try await compact(.contextOverflow, envelope) else { throw overflow }
-                try Task.checkCancellation()
-                let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
-                stamp = sentStamp
-                reply = try await ask(sent)
+                do {
+                    let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
+                    stamp = sentStamp
+                    reply = try await ask(sent)
+                } catch let overflow as ContextWindowExceeded {
+                    // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
+                    // 模型视图没变(压不出东西、或摘要在退避中)就不白发,重发仍超长也不再来——都按模型出错收尾。
+                    // 上下文超长不算「请求出错后」,不问重试(ADR-0026 4.1)
+                    guard !resent, try await compact(.contextOverflow, envelope) else {
+                        throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: overflow)
+                    }
+                    try Task.checkCancellation()
+                    resent = true
+                    let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
+                    stamp = sentStamp
+                    reply = try await ask(sent)
+                }
+            } catch let aborted as LoopAborted {
+                throw aborted
             } catch is CancellationError {
                 throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
             } catch {
-                // 请求出错后(ADR-0026 4.1):挂钩说重试就整步重发(从这一步的开头重来,照常做压缩检查与取观察);
-                // 都没意见、或明确放弃,按模型出错收尾。强制压缩后仍超长的直接落到这一句,不问
+                // 请求出错后(ADR-0026 4.1;强制压缩后重发的那次出错也走这里):挂钩说重试就整步重发
+                // (从这一步的开头重来,照常做压缩检查与取观察);都没意见、或明确放弃,按模型出错收尾
                 let decision = try await events.emit(RequestDidFail(step: number, attempt: attempt, error: error))
                 if decision.decided, let delay = decision.delay { throw RetryStep(delay: delay) }
                 throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
@@ -486,7 +498,8 @@ public struct AgentLoop: Sendable {
             // 收尾那一步不算进步数;收尾请求自己出错就退回原来的结局,不因收尾而改变
             let closing = try await events.emit(TurnWillEnd(reason: reason, step: lastStep))
             try await recordAdded(closing.added)
-            var outcome = done
+            var outcome = LoopOutcome(conversation: log, finalText: done.finalText, lastToolOK: done.lastToolOK,
+                                      hitStepLimit: done.hitStepLimit, stuck: done.stuck, boundaryEnding: done.boundaryEnding)
             if let again = closing.again {
                 do {
                     if case .turn(let closed) = try await runStep(lastStep + 1, wrapUp: again) {
