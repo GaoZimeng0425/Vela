@@ -9,6 +9,8 @@ import Transcriber
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
     @ObservedObject var input: ChatInputModel
+    /// 置顶开关(ADR-0021 第 7 条):右上角的置顶按钮显示并切换,层级由窗口控制器落
+    @ObservedObject var pin: ChatPinModel
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
     let onClose: () -> Void
@@ -60,19 +62,35 @@ struct ChatView: View {
                 }
             }
             Spacer()
-            Button(action: onClose) {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            HStack(spacing: 2) {
+                pinButton
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("关闭")
+                .accessibilityLabel("关闭对话窗口")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("关闭")
-            .accessibilityLabel("关闭对话窗口")
         }
         .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 8)
+    }
+
+    /// 置顶开关(ADR-0021 第 7 条):点一下浮到其他窗口前面,再点收回;图标实心 = 置顶中
+    private var pinButton: some View {
+        Button { pin.toggle() } label: {
+            Image(systemName: pin.isPinned ? "pin.fill" : "pin").font(.system(size: 13, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(pin.isPinned ? Color.primary : Color.secondary)
+        .help(pin.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
+        .accessibilityLabel(pin.isPinned ? "取消置顶" : "置顶对话窗口")
     }
 
     // MARK: - 消息列表

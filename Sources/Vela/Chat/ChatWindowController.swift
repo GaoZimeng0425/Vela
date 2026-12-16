@@ -16,14 +16,20 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private let taskActions: ChatTaskActions
     /// 输入框下方的权限档菜单(ADR-0025);nil = 不出
     private let permissions: PermissionOptions?
+    /// 置顶开关(ADR-0021 第 7 条):卡片右上角的置顶按钮切换它,层级由这里的回调落到窗口上
+    let pin: ChatPinModel
 
     init(feed: ChatFeed, voice: ChatVoiceInput, permissions: PermissionOptions? = nil,
-         taskActions: ChatTaskActions = .inert, onSend: @escaping (String) -> Void) {
+         taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
+         onSend: @escaping (String) -> Void) {
         self.feed = feed
         self.voice = voice
         self.permissions = permissions
         self.taskActions = taskActions
+        self.pin = ChatPinModel(defaults: pinDefaults)  // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
+        super.init()
+        pin.onChange = { [weak self] pinned in self?.applyPin(pinned) }
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
@@ -38,8 +44,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        let window = window ?? makeWindow()
-        self.window = window
+        let window = makeWindow()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -56,7 +61,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.focusToken += 1
     }
 
-    private func makeWindow() -> NSWindow {
+    /// 建窗并记住(已经建过就返回那一扇)。内部可见是给测试:不调 show() 窗口不上屏,查得到层级与桌面规则。
+    func makeWindow() -> NSWindow {
+        if let existing = window { return existing }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),
             // 不可最小化:最小化后不算「开着」,可能被切回菜单栏应用后找不回
@@ -76,14 +83,28 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        let content = ChatView(feed: feed, input: input, voice: voice, onSend: onSend,
+        let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
                                onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions,
                                permissions: permissions)
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)
+        self.window = window
+        applyPin(pin.isPinned)
         return window
+    }
+
+    /// 置顶时窗口所在的层级:比浮窗级低一级——普通窗口全在它下面,状态浮窗(浮窗级)总在它上面。
+    /// 不直接用 .floating:那样两者同级,点一下对话窗口就把它盖到浮窗上头,字幕与放行卡被自己的窗口挡住。
+    static let pinnedLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+    /// 置顶时的桌面规则,与状态浮窗同一套:所有桌面都跟着,全屏应用上也盖得住
+    static let pinnedBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+    private func applyPin(_ pinned: Bool) {
+        guard let window else { return }  // 还没建窗:建窗时按当前开关设一次
+        window.level = pinned ? Self.pinnedLevel : .normal
+        window.collectionBehavior = pinned ? Self.pinnedBehavior : []
     }
 
     private static let autosaveName = "VelaChatWindow"
@@ -91,6 +112,30 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         voice.discard()  // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         AppWindows.restoreAccessoryIfNoWindows()
+    }
+}
+
+/// 对话窗口的置顶开关:卡片右上角的置顶按钮显示并切换它,拥有它的窗口控制器经 `onChange` 改层级。
+/// 开关由窗口控制器自己建,一个开关只归一扇窗口;记在 UserDefaults,重开窗口、重启应用都照旧。
+@MainActor
+final class ChatPinModel: ObservableObject {
+    /// 记在 UserDefaults 里的键
+    static let key = "vela.chat.pinned"
+
+    @Published private(set) var isPinned: Bool
+    /// 开关变了叫一声(新值);窗口还没建时控制器自己会略过,建窗时按当前开关设一次
+    var onChange: (@MainActor (Bool) -> Void)?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        isPinned = defaults.bool(forKey: Self.key)
+    }
+
+    func toggle() {
+        isPinned.toggle()
+        defaults.set(isPinned, forKey: Self.key)
+        onChange?(isPinned)
     }
 }
 
