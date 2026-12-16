@@ -106,8 +106,8 @@ struct CaptionSurfaceView: View {
         VStack(spacing: 12) {
             if let heard = model.heard, !heard.isEmpty, model.form != .dictation {
                 Text("你说:「\(heard)」")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(DesignTokens.Typography.body)
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
@@ -144,7 +144,7 @@ struct CaptionSurfaceView: View {
         case .dictation:
             HStack(spacing: 10) {
                 StateIcon(form: model.form, gatePending: model.showGateButtons)
-                model.text.isEmpty ? caption("正在听…", opacity: 0.45) : caption(model.text)
+                model.text.isEmpty ? caption("正在听…", color: DesignTokens.Colors.textTertiary) : caption(model.text)
             }
             .multilineTextAlignment(.center)
         case .thinking:
@@ -168,12 +168,12 @@ struct CaptionSurfaceView: View {
         }
     }
 
-    /// 主文案排版(16pt medium;浮窗只作一句话提示,完整内容看对话窗口——ADR-0021;状态语义由图标与颜色承担,文案恒白)
-    private func caption(_ text: String, opacity: Double = 0.96) -> some View {
+    /// 主文案排版(lead,16 中等;浮窗只作一句话提示,完整内容看对话窗口——ADR-0021;状态语义由图标与颜色承担,文案恒白)
+    private func caption(_ text: String, color: Color = DesignTokens.Colors.primary) -> some View {
         Text(text)
-            .font(.system(size: 16, weight: .medium))
+            .font(DesignTokens.Typography.lead)
             .lineSpacing(5)
-            .foregroundStyle(.white.opacity(opacity))
+            .foregroundStyle(color)
     }
 }
 
@@ -186,33 +186,33 @@ private struct StateIcon: View {
     var body: some View {
         switch form {
         case .dictation:
-            // 琥珀声纹逐条跳动:录音进行中的活性
+            // 琥珀声纹逐条跳动:录音进行中的活性。声纹视觉重,吃 iconLg 那一档;其余图标 iconMd
             Image(systemName: "waveform")
-                .font(.system(size: 18, weight: .semibold))
+                .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26)   // 定宽:换形态时文字不横跳
-                .foregroundStyle(voiceAmber)
+                .foregroundStyle(DesignTokens.Colors.amber)
                 .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: true)
         case .thinking:
             Image(systemName: "sparkles")
-                .font(.system(size: 18, weight: .semibold))
+                .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26)
-                .foregroundStyle(voiceAmber)
+                .foregroundStyle(DesignTokens.Colors.amber)
                 .symbolEffect(.pulse, options: .repeating, isActive: true)
         case .executing:
             Image(systemName: gatePending ? "hand.raised.fill" : "gearshape.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(gatePending ? voiceAmber : .white.opacity(0.85))
+                .font(DesignTokens.Typography.iconMd)
+                .foregroundStyle(gatePending ? DesignTokens.Colors.amber : DesignTokens.Colors.primary)
                 .symbolEffect(.breathe, options: .repeating, isActive: !gatePending)
         case .speaking:
             Image(systemName: "speaker.wave.2.fill")
-                .font(.system(size: 17, weight: .semibold))
+                .font(DesignTokens.Typography.iconMd)
                 .frame(width: 26)
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(DesignTokens.Colors.primary)
         case .error:
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 16, weight: .semibold))
+                .font(DesignTokens.Typography.iconMd)
                 .frame(width: 26)
-                .foregroundStyle(alertRed)
+                .foregroundStyle(DesignTokens.Colors.red)
         }
     }
 }
@@ -229,22 +229,25 @@ private struct ToolRoll: View {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     let isCurrent = index == lines.count - 1
                     Text(line)
-                        .font(.system(size: isCurrent ? 15 : 13, weight: isCurrent ? .medium : .regular))
-                        .foregroundStyle(.white.opacity(isCurrent ? 0.92 : index == lines.count - 2 ? 0.5 : 0.32))
+                        // 正在执行的那一条靠字重区分(bodyStrong),旧的两条退到说明文字的灰
+                        .font(isCurrent ? DesignTokens.Typography.bodyStrong : DesignTokens.Typography.body)
+                        .foregroundStyle(isCurrent ? DesignTokens.Colors.primary
+                                         : index == lines.count - 2 ? DesignTokens.Colors.textSecondary
+                                         : DesignTokens.Colors.textTertiary)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .transition(.opacity)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: lines)
+            .animation(DesignTokens.Motion.stateChange, value: lines)
         }
     }
 }
 
 // MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 问的话与命令 + 按钮)
 
-/// 放行卡:暖棕卡底(见 CaptionSurfaceView;2026-12-15 用户定,对话窗口的卡片 2026-12-16 起改成墨玻璃,两处不再同色)、
-/// 同色系的徽标与按钮、命令放进浅色圆角块。问的话与命令、范围说明、一排按钮是两处共用的零件
+/// 放行卡与其余形态同一张墨玻璃(ADR-0027):要你确认靠琥珀色的「待放行」徽标、举手的图标与那排按钮,不靠换底色;
+/// 命令放进白阶圆角块。问的话与命令、范围说明、一排按钮是两处共用的零件
 /// (GateCardParts.swift):对话窗口任务卡上的放行条用同一套,小一号
 private struct GateCard: View {
     let model: CaptionModel
@@ -254,7 +257,7 @@ private struct GateCard: View {
             pendingBadge
             GateReasonText(GateReason(model.text))
             Rectangle()
-                .fill(Color.white.opacity(0.10))
+                .fill(DesignTokens.Colors.Glass.edge)
                 .frame(height: 1)
             // 点之前说清「始终允许」管多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
             if let option = model.alwaysOption {
@@ -271,12 +274,12 @@ private struct GateCard: View {
 
     private var pendingBadge: some View {
         Label("待放行", systemImage: "hand.raised.fill")
-            .font(.system(size: 11, weight: .medium))
+            .font(DesignTokens.Typography.label)
             .frame(height: 15)   // 定高,理由同按钮
-            .foregroundStyle(voiceAmber)
+            .foregroundStyle(DesignTokens.Colors.amber)
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
-            .background(Capsule().fill(voiceAmber.opacity(0.22)))
+            .background(Capsule().fill(DesignTokens.Colors.amberTint))
     }
 }
 
