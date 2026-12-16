@@ -31,13 +31,14 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(17
 | 小修 | 不命中组队条件:1–2 个文件的修改、文档、配置、问答 | 直接改,改完交一个评审代理(「每个改动都要评审」照旧) |
 
 - **记忆只经 MCP 工具读写**。Ruflo 的记忆分两个文件:MCP 只读写 `.swarm/agentdb-memory.db`;CLI 的 `ruflo memory search` 只读 `.swarm/memory.db`,看不到 MCP 写的条目。两者的 `.swarm/` 都按进程当前目录定位,所以 **Claude Code 一律在主检出启动**(子代理共用主会话的 MCP 进程,不受影响);在 `.worktree/<name>` 里启动的会话会写进 worktree 自己的库,拆 worktree 时随之丢失。CLI 只用来排查,且回主检出跑;读 MCP 写的条目要加 `--path .swarm/agentdb-memory.db`。
-- **`CLAUDE.md` 是 Ruflo 的通用模板,与本仓库不符处以这里为准**:构建测试用 `swift build` / `swift test`(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
+- **`CLAUDE.md` 是 Ruflo 的通用模板,与本仓库不符处以这里为准**:构建用 `swift build`、测试用 `swift test`(跑法见下「Git 流程」:编码期间只跑本功能的最小测试,全量只由门禁跑)(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
 
 ## Git 流程:develop 集成 + worktree 功能流(合并即部署)
 
 搬自 NemoNotch(2026-10-22),细节与逃生口见 `.githooks/` 各文件头注释与 `docs/agents/develop-flow.md`。**Agent 改完代码不要在主检出直接 commit —— pre-commit 会拦。**
 
 - 主检出常驻 `develop`,只接收合并;所有提交发生在 feature worktree:`git feat <name>` 开工 → `cd .worktree/<name>` 开发提交 → 回主检出 `git feat-done <name>` 收尾(测试门禁 → 合并 → 拆 worktree)。
+- **测试怎么跑**(2026-12-16 用户定):编码期间只允许跑最小测试——正在写的这一条功能自己的测试,用 `swift test --filter` 定位到它;门禁测试(全量 `swift test`)只能由 git hook 触发,也就是 `git feat-done` 的测试门禁,不许自行跑。
 - 合并进 develop 触发 `post-merge` 钩子自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)。干跑验证:`VELA_HOOK_DEBUG=1`;跳过测试门禁:`VELA_SKIP_TESTS=1`。
 - `main` 是发布快照分支,只接收 develop 的合并(`git checkout main && git merge --no-ff develop`),不直提。
 - 改了 `.githooks/` 下任何文件后必须重跑 `sh .githooks/install.sh`(钩子自检会兜底,但会中止当次命令)。
