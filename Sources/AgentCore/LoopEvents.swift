@@ -27,7 +27,8 @@ public protocol LoopReply: Sendable, Equatable {
     static var noOpinion: Self { get }
     /// 这个结论把问题定了:是,后面的挂钩不再问
     var closes: Bool { get }
-    /// 后面的结论并上来。默认后面的盖前面的(改写类:每个挂钩看到的是前一个改过的,交回的是改完的整个值)
+    /// 后面的结论并上来。默认后面的盖前面的(改写类:每个挂钩看到的是前一个改过的,交回的是改完的整个值);
+    /// 分项的类型自己按项合(`RequestControls`、`ResultEdit`),加话类的接起来
     func merging(_ later: Self) -> Self
     /// 记下是哪个挂钩给的;要留痕的结论实现它(追加的条目带挂钩名)
     func attributed(to hook: String) -> Self

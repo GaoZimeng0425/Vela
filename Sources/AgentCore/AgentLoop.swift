@@ -68,6 +68,10 @@ public struct AgentLoop: Sendable {
     /// 2026-12-16 起:被拦的调用以前与普通失败一样回喂、照扣一步,模型换问法重发能把 30 步全耗在被拦上
     public static let stuckStepLimit = 3
 
+    /// 一步最多尝试多少次(含第一次):重试几次本该全由「请求出错后」的挂钩定(ADR-0026 4.1 说最多 10 次),
+    /// 这里只防「永远说重试」的挂钩把循环卡死——到了就不再问,按模型出错收尾
+    public static let attemptCeiling = 100
+
     /// 循环步数上限(默认 30,2026-11-05 由 5 调大:每步只放一个动作,5 步不够真实任务;
     /// 收口以打断+门控为主,墙只作保险丝)
     private let maxSteps: Int
@@ -112,7 +116,7 @@ public struct AgentLoop: Sendable {
         }
     }
 
-    /// 一步里用的内部信号:「请求出错后」的挂钩说重试(ADR-0026 4.1),从这一步的开头整步重发
+    /// 一步里用的内部信号:「请求出错后」的挂钩说重试(ADR-0026 4.1),从压缩检查起重来
     private struct RetryStep: Error {
         let delay: Duration
     }
@@ -367,11 +371,19 @@ public struct AgentLoop: Sendable {
                     }
                 } catch let aborted as LoopAborted {
                     throw aborted
+                } catch let failure as LoopHookFailure {
+                    // 挂钩出错就是挂钩出错(ADR-0028 第 4 节):请求这条路上「请求发出前」的挂钩、「文字增量」
+                    // 「请求配置入账」的接的人抛的错,不算请求出错,不问重试;交给外层按挂钩出错收尾
+                    throw failure
                 } catch is CancellationError {
                     throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                 } catch {
                     // 请求出错后(ADR-0026 4.1;强制压缩后重发的那次出错也走这里):挂钩说重试就重来
-                    // (从压缩检查起,照常重取观察);都没意见、或明确放弃,按模型出错收尾
+                    // (从压缩检查起,照常重取观察);都没意见、或明确放弃,按模型出错收尾。
+                    // 试到保险上限就不问了:防「永远说重试」的挂钩把循环卡死
+                    guard tryNumber < Self.attemptCeiling else {
+                        throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
+                    }
                     let decision = try await events.emit(RequestDidFail(step: number, attempt: tryNumber, error: error))
                     if decision.decided, let delay = decision.delay { throw RetryStep(delay: delay) }
                     throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
@@ -419,6 +431,8 @@ public struct AgentLoop: Sendable {
                         outcomes.append(CallOutcome(call: call, result: skipped, delivered: false))
                         continue
                     }
+                    /// 这个调用的动作做没做(执行器返回过):做过之后出的错,配对时如实写「已执行,结果没入账」
+                    var executed = false
                     do {
                         let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
                         if let refused = verdict.result {
@@ -429,6 +443,7 @@ public struct AgentLoop: Sendable {
                         try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
                         try await events.emit(Executing(step: number, call: call))
                         let came = ResultWillRecord(step: number, call: call, result: try await tools.execute(call))
+                        executed = true  // 从这里起动作已经做了:再出错,配对的文字不能写「未执行」
                         let result = came.amended(by: try await events.emit(came)).result
                         try await events.emit(ToolFinished(call: call, result: result))
                         try await record(.toolResult(callID: call.id, name: call.name, result: result))
@@ -445,11 +460,16 @@ public struct AgentLoop: Sendable {
                         throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
                     } catch is CancellationError {
                         // 执行中/执行前被打断(execute 抛出或执行前检查):补配对后交完整日志
-                        await pairOpen(reply.calls) { _ in "已取消:会话被打断" }
+                        await pairOpen(reply.calls) { other in
+                            other.id == call.id && executed ? "已执行,结果没入账:会话被打断" : "已取消:会话被打断"
+                        }
                         throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                     } catch let failure as LoopHookFailure {
                         // 挂钩出错(ADR-0028):这一轮照出错收尾,账照样配齐,原因里写明是哪个挂钩
-                        await pairOpen(reply.calls) { $0.id == call.id ? "未执行:挂钩出错:\(failure.hook)" : "未执行:前一个动作出错" }
+                        await pairOpen(reply.calls) { other in
+                            guard other.id == call.id else { return "未执行:前一个动作出错" }
+                            return executed ? "已执行,结果没入账:挂钩出错:\(failure.hook)" : "未执行:挂钩出错:\(failure.hook)"
+                        }
                         throw LoopAborted(conversation: log, reason: "\(LoopAborted.hookErrorReason):\(failure.hook)",
                                           underlying: failure.underlying)
                     } catch let aborted as LoopAborted {
@@ -492,7 +512,7 @@ public struct AgentLoop: Sendable {
             if ended == nil {
                 // 步数用尽:步边界上的收口仍算数(挪进挂钩之前,连着被拦的数在最后一步的末尾就数完了,先于到墙的结论)。
                 // 只问这一次,不收插队格、不发请求——格里的留给运行器挪去排队
-                let closing = try await events.emit(StepBoundary(step: maxSteps + 1, stepLimit: maxSteps, previous: lastOutcomes,
+                let closing = try await events.emit(StepBoundary(step: maxSteps, stepLimit: maxSteps, previous: lastOutcomes,
                                                                  hasSteer: inbox?.hasSteer == true, last: true))
                 try await recordAdded(closing.added)
                 if let ending = closing.ending {
@@ -519,7 +539,7 @@ public struct AgentLoop: Sendable {
                 do {
                     // 上一个步边界之后没有执行过调用:收尾那一步的步边界拿到的是空的(空转识别不重数上一批)
                     lastOutcomes = []
-                    if case .turn(let closed) = try await step(lastStep + 1, wrapUp: again) {
+                    if case .turn(let closed) = try await step(maxSteps + 1, wrapUp: again) {
                         outcome = LoopOutcome(conversation: closed.conversation, finalText: closed.finalText,
                                               lastToolOK: done.lastToolOK, hitStepLimit: done.hitStepLimit, stuck: done.stuck,
                                               boundaryEnding: done.boundaryEnding)

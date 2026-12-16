@@ -130,7 +130,8 @@ public struct StepBoundary: LoopEvent, Equatable {
     public let previous: [CallOutcome]?
     /// 插队格里还有没读的话,收了口之外就要在这一步读进来
     public let hasSteer: Bool
-    /// 这一轮的最后一问:步数已用尽,不发请求,只认收口
+    /// 这一轮的最后一问:步数已用尽,不发请求,只认收口。`step` 是刚跑完的最后一步:同号的步边界问了两次(一次在它之前、一次在它之后),靠 `last` 分;
+    /// 收尾那一步(不算进步数)的步号是 `stepLimit + 1`,不与它撞号
     public let last: Bool
 
     public init(step: Int, stepLimit: Int, previous: [CallOutcome]?, hasSteer: Bool, last: Bool = false) {
@@ -261,6 +262,13 @@ public struct RequestControls: LoopReply, Codable {
     public static var noOpinion: RequestControls { RequestControls() }
     /// 一项都没动
     public var isEmpty: Bool { self == Self.noOpinion }
+
+    /// 按项合:后面的没动的那项,留前面挂钩定的
+    public func merging(_ later: RequestControls) -> RequestControls {
+        RequestControls(maxOutputTokens: later.maxOutputTokens ?? maxOutputTokens,
+                        thinking: later.thinking ?? thinking,
+                        thinkingEffort: later.thinkingEffort ?? thinkingEffort)
+    }
 }
 
 /// 请求发出前:请求拼好、发给模型之前。看得到最终请求(只读);能改的只有控制项——
@@ -314,7 +322,7 @@ public struct RetryDecision: LoopVerdict {
         self.decided = decided
     }
 
-    /// 重试:等这么久,从这一步的开头整步重发
+    /// 重试:等这么久,从压缩检查起重来(步边界不再问)
     public static func retry(after delay: Duration) -> RetryDecision { RetryDecision(delay: delay, decided: true) }
     /// 明确不重试:后面的挂钩不再问
     public static let giveUp = RetryDecision(delay: nil, decided: true)
@@ -481,7 +489,7 @@ public struct ResultWillRecord: LoopEvent, Equatable {
     public static let name = "resultWillRecord"
 }
 
-/// 改写后的回喂文字与附图;nil 的那项不动
+/// 改写后的回喂文字与附图;nil 的那项不动。几个挂钩各改一项时按项合——前面的改文字、后面的只补图,两样都留
 public struct ResultEdit: LoopReply {
     public let detail: String?
     public let image: Data?
@@ -492,6 +500,11 @@ public struct ResultEdit: LoopReply {
     }
 
     public static let noOpinion = ResultEdit()
+
+    /// 按项合:后面的没动的那项,留前面挂钩改的
+    public func merging(_ later: ResultEdit) -> ResultEdit {
+        ResultEdit(detail: later.detail ?? detail, image: later.image ?? image)
+    }
 }
 
 /// 这一轮为什么结束

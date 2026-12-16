@@ -209,9 +209,7 @@ struct LoopHooksTests {
             seen.note("限输出看见 \(event.controls.maxOutputTokens.map(String.init) ?? "没数")")
             return RequestControls(maxOutputTokens: 4096)
         }
-        events.on("关思考") { (event: RequestWillSend) -> RequestControls in
-            RequestControls(maxOutputTokens: event.controls.maxOutputTokens, thinking: false)
-        }
+        events.on("关思考") { (_: RequestWillSend) -> RequestControls in RequestControls(thinking: false) }
         let model = ScriptedLoopModel([.say("好")])
         let outcome = try await loop(model, events: events).run(start)
         let controls = RequestControls(maxOutputTokens: 4096, thinking: false)
@@ -297,6 +295,88 @@ struct LoopHooksTests {
             #expect(aborted.reason == "打断")
             #expect(aborted.underlying is CancellationError)
         }
+    }
+
+    @Test("重试有保险上限:挂钩永远说重试,到了上限就不再问,按模型出错收尾")
+    func retryCeiling() async throws {
+        let events = LoopEvents()
+        let asked = Trail()
+        events.on("重试") { (event: RequestDidFail) -> RetryDecision in
+            asked.note(String(event.attempt))
+            return .retry(after: .zero)
+        }
+        do {
+            _ = try await loop(ScriptedLoopModel([.modelFails]), events: events).run(start)
+            Issue.record("应当出错")
+        } catch let aborted as LoopAborted {
+            #expect(aborted.reason == LoopAborted.modelErrorReason)
+        }
+        // 第 1 到第上限 - 1 次尝试失败后各问了一次;第上限次失败就不问了
+        #expect(asked.all.count == AgentLoop.attemptCeiling - 1)
+        #expect(asked.all.first == "1")
+        #expect(asked.all.last == String(AgentLoop.attemptCeiling - 1))
+    }
+
+    @Test("请求这条路上的挂钩出错不算请求出错:不问重试,原因写「挂钩出错:某某」")
+    func requestChainHookFailure() async throws {
+        let troublemakers: [(String, (LoopEvents) -> Void)] = [
+            ("请求发出前的挂钩", { events in events.on("挑刺的") { (_: RequestWillSend) -> RequestControls in throw Bang() } }),
+            ("文字增量的接的人", { events in events.on("挑刺的") { (_: TextDelta) -> Void in throw Bang() } }),
+            ("请求配置入账的接的人", { events in events.on("挑刺的") { (_: RequestAppended) -> Void in throw Bang() } }),
+        ]
+        for (scene, register) in troublemakers {
+            let events = LoopEvents()
+            let trail = EventTrail().register(on: events)
+            events.on("重试") { (_: RequestDidFail) -> RetryDecision in
+                Issue.record("挂钩出错不该问重试(\(scene))")
+                return .giveUp
+            }
+            register(events)
+            do {
+                _ = try await loop(ScriptedLoopModel([.say("好", deltas: ["好"])]), events: events).run(start)
+                Issue.record("应当出错(\(scene))")
+            } catch let aborted as LoopAborted {
+                #expect(aborted.reason == "挂钩出错:挑刺的", Comment(rawValue: scene))
+            }
+            #expect(!trail.all.contains("requestDidFail"), Comment(rawValue: scene))
+        }
+    }
+
+    @Test("改写按项合:甲改结果文字、乙只补图,两样都留;控制项甲限输出、乙只关思考,两样都留")
+    func rewritesMergeFieldwise() async throws {
+        let events = LoopEvents()
+        events.on("甲") { (_: ResultWillRecord) -> ResultEdit in ResultEdit(detail: "甲改的") }
+        events.on("乙") { (event: ResultWillRecord) -> ResultEdit in
+            event.result.detail == "甲改的" ? ResultEdit(image: Data([1])) : .noOpinion
+        }
+        events.on("限输出") { (_: RequestWillSend) -> RequestControls in RequestControls(maxOutputTokens: 4096) }
+        events.on("关思考") { (_: RequestWillSend) -> RequestControls in RequestControls(thinking: false) }
+        let model = ScriptedLoopModel([.call("c1", "look"), .say("好")])
+        let outcome = try await loop(model, events: events).run(start)
+        let edited = results(outcome.conversation).first?.result
+        #expect(edited?.detail == "甲改的")
+        #expect(edited?.image == Data([1]))
+        #expect(edited?.ok == true)
+        let controls = RequestControls(maxOutputTokens: 4096, thinking: false)
+        #expect(model.requests.map(\.controls) == [controls, controls])
+    }
+
+    @Test("步数用尽后的最后一问与收尾那一步各有各的步号:最后一问挂在最后一步上(last),收尾那一步是上限加一")
+    func closingAndWrapUpStepNumbers() async throws {
+        let events = LoopEvents()
+        let boundaries = Trail()
+        events.on("记步号") { (event: StepBoundary) -> StepDecision in
+            boundaries.note("\(event.step)\(event.last ? " 末" : "")")
+            return .noOpinion
+        }
+        events.on("收尾一问") { (event: TurnWillEnd) -> TurnEndDecision in
+            event.reason == .stepLimit ? .onceMore(tail: TailAddition(perStep: ["请写进展"])) : .noOpinion
+        }
+        let model = ScriptedLoopModel([.call("c1", "look"), .call("c2", "look"), .say("进展")])
+        let outcome = try await loop(model, events: events, maxSteps: 2).run(start)
+        #expect(outcome.hitStepLimit)
+        #expect(outcome.finalText == "进展")
+        #expect(boundaries.all == ["1", "2", "2 末", "3"])
     }
 
     @Test("压缩之前说不压:这一步不压;上下文超长的强制压缩不问、照压")
@@ -386,7 +466,7 @@ struct LoopHooksTests {
 
     // MARK: - 出错与收尾
 
-    @Test("挂钩出错:这一轮照出错收尾,原因写明是哪个挂钩;没执行的调用照样配对")
+    @Test("挂钩出错:这一轮照出错收尾,原因写明是哪个挂钩;调用照样配对——动作已经做了的如实写「已执行」")
     func hookFailurePairsLedger() async throws {
         let events = LoopEvents()
         let trail = EventTrail().register(on: events)
@@ -400,8 +480,9 @@ struct LoopHooksTests {
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "挂钩出错:出事的")
             #expect(aborted.underlying is Bang)
+            // 第一个调用的动作做了(执行器已经返回),只是结果没入账
             #expect(results(aborted.conversation).map(\.result.detail)
-                == ["未执行:挂钩出错:出事的", "未执行:前一个动作出错"])
+                == ["已执行,结果没入账:挂钩出错:出事的", "未执行:前一个动作出错"])
         }
         #expect(ended.value?.outcome == nil)
         #expect(ended.value?.failure?.reason == "挂钩出错:出事的")
