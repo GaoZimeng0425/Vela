@@ -31,8 +31,7 @@ struct ChatView: View {
     @State private var turnClock: (firstID: Int, startedAt: Date)?
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
     /// 点窗口里任何别处都要收起;胶囊在输入卡片里,只把自己的位置报上来
-    @State private var permissionMenuOpen = false
-    @State private var permissionMenuHighlight = 0
+    @State private var permissionMenu = PermissionMenuState()
     @State private var permissionMenuKeys = PermissionMenuKeys()
 
     var body: some View {
@@ -48,19 +47,11 @@ struct ChatView: View {
         .frame(minWidth: 360, minHeight: 360)
         .ignoresSafeArea()  // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
         .onChange(of: feed.isRunning) { _, running in trackTurnClock(running: running) }
-        .onChange(of: permissionMenuOpen) { _, open in
+        .onChange(of: permissionMenu.isOpen) { _, open in
             if open {
-                permissionMenuHighlight = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
+                permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
                 permissionMenuKeys.install { action in
-                    let count = PermissionMode.allCases.count
-                    switch action {
-                    case .close: permissionMenuOpen = false
-                    case .down: permissionMenuHighlight = (permissionMenuHighlight + 1) % count
-                    case .up: permissionMenuHighlight = (permissionMenuHighlight + count - 1) % count
-                    case .confirm:
-                        permissions?.select(PermissionMode.allCases[permissionMenuHighlight])
-                        permissionMenuOpen = false
-                    }
+                    if let mode = permissionMenu.apply(action) { permissions?.select(mode) }
                 }
             } else {
                 permissionMenuKeys.remove()
@@ -69,7 +60,7 @@ struct ChatView: View {
         .onDisappear { permissionMenuKeys.remove() }
         // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            permissionMenuOpen = false
+            permissionMenu.isOpen = false
         }
     }
 
@@ -242,14 +233,14 @@ struct ChatView: View {
     /// 权限档的下拉单(照 ZCode 的模式菜单):盖在整个窗口内容之上,锚在胶囊上方;底下垫一层透明的,接住「点别处」
     @ViewBuilder
     private func permissionMenuLayer(_ anchor: Anchor<CGRect>?) -> some View {
-        if permissionMenuOpen, let permissions, let anchor {
+        if permissionMenu.isOpen, let permissions, let anchor {
             GeometryReader { proxy in
                 let frame = proxy[anchor]
                 ZStack(alignment: .bottomLeading) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { permissionMenuOpen = false }
-                    PermissionMenuList(options: permissions, highlighted: $permissionMenuHighlight) { mode in
+                    Color.clear.contentShape(Rectangle()).onTapGesture { permissionMenu.isOpen = false }
+                    PermissionMenuList(options: permissions, highlighted: $permissionMenu.highlighted) { mode in
                         permissions.select(mode)
-                        permissionMenuOpen = false
+                        permissionMenu.isOpen = false
                     }
                     .frame(width: Self.permissionMenuWidth)
                     // 左缘比胶囊往外让 4pt:菜单里图标的横位置正好对上胶囊里的图标;贴到卡片边就不让了
@@ -293,7 +284,7 @@ struct ChatView: View {
                 }
             HStack(spacing: 14) {
                 VoiceInputButton(voice: voice, meter: .microphone)
-                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
+                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenu.isOpen) }
                 Spacer()
                 sendButton
             }

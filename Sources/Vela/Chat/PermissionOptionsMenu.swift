@@ -146,3 +146,24 @@ final class PermissionMenuKeys {
         monitor = nil
     }
 }
+
+/// 下拉单的开合与键盘高亮(照 ZCode 的下拉单)。按键动作都从 apply 进,逻辑可以单独测
+struct PermissionMenuState {
+    var isOpen = false
+    /// 高亮在第几档(按 PermissionMode.allCases 的次序)
+    var highlighted = 0
+
+    /// 一个按键动作。回车选中高亮的那一档并收起,返回选中的档;其余动作只动开合或高亮,返回 nil
+    mutating func apply(_ action: PermissionMenuKeys.Action) -> PermissionMode? {
+        let count = PermissionMode.allCases.count
+        switch action {
+        case .close: isOpen = false
+        case .down: highlighted = (highlighted + 1) % count
+        case .up: highlighted = (highlighted + count - 1) % count
+        case .confirm:
+            isOpen = false
+            return PermissionMode.allCases[highlighted]
+        }
+        return nil
+    }
+}

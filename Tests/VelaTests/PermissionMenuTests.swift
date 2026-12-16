@@ -5,7 +5,8 @@ import Testing
 @testable import Session
 @testable import Vela
 
-/// 自绘的权限档下拉单(ADR-0025):接管哪些键、三档是不是各占一行
+/// 自绘的权限档下拉单(ADR-0025):接管哪些键、按键怎么动开合与高亮、三档是不是各占一行。
+/// 真实按键到不了测试里(事件监视器只在应用正式跑起来时才被调),这里只测它拿到键之后要做的事
 @MainActor
 @Suite("权限档下拉单", .timeLimit(.minutes(1)))
 struct PermissionMenuTests {
@@ -21,6 +22,33 @@ struct PermissionMenuTests {
         #expect(PermissionMenuKeys.action(for: key(126)) == .up)
         #expect(PermissionMenuKeys.action(for: key(36)) == .confirm)
         #expect(PermissionMenuKeys.action(for: key(76)) == .confirm)
+    }
+
+    @Test("上下键绕着三档转高亮;Esc 只收起、不改档")
+    func arrowsWrapHighlight() {
+        var state = PermissionMenuState()
+        state.isOpen = true
+        #expect(state.apply(.down) == nil)
+        #expect(state.highlighted == 1)
+        _ = state.apply(.down)
+        #expect(state.highlighted == 2)
+        _ = state.apply(.down)
+        #expect(state.highlighted == 0)  // 到底再往下,绕回第一档
+        _ = state.apply(.up)
+        #expect(state.highlighted == 2)  // 到顶再往上,绕到最后一档
+        #expect(state.apply(.close) == nil)
+        #expect(!state.isOpen)
+    }
+
+    @Test("回车选中高亮的那一档并收起")
+    func confirmPicksHighlighted() {
+        var state = PermissionMenuState()
+        state.isOpen = true
+        #expect(state.apply(.confirm) == .standard)
+        #expect(!state.isOpen)
+        state.isOpen = true
+        _ = state.apply(.up)
+        #expect(state.apply(.confirm) == .readOnly)
     }
 
     @Test("别的键不接管,照常发给输入框:字母、退格、Tab、空格、前删、左右箭头")
