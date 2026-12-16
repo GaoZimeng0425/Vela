@@ -3,6 +3,7 @@ import HotkeyCenter
 import Permissions
 import Transcriber
 import Session
+import StatusSurface
 import AgentCore
 import CommonTools
 import Provider
@@ -26,7 +27,7 @@ struct VelaApp: App {
             AppMenu()
                 .environmentObject(AppEnvironment.shared)
         } label: {
-            // 菜单栏图标随会话状态切换(听写=波形/思考=星芒/执行=齿轮/待放行=举手/播报=喇叭/出错=警告)
+            // 菜单栏常驻帆形 logo,不随状态变;会话状态在点开菜单后的第一行(AppMenu)
             MenuBarStatusIcon()
         }
         .menuBarExtraStyle(.menu)
@@ -42,12 +43,12 @@ struct VelaApp: App {
     }
 }
 
-/// 菜单栏状态图标:读 AppEnvironment.menuIcon(状态浮窗回写),观察变化即时换脸。
+/// 菜单栏常驻图标:帆形 logo(模板图,系统按菜单栏明暗上色),不随会话状态变;无障碍描述仍报当前状态。
 private struct MenuBarStatusIcon: View {
     @ObservedObject private var env = AppEnvironment.shared
 
     var body: some View {
-        Image(systemName: env.menuIcon)
+        Image(nsImage: MenuBarSail.image)
             .accessibilityLabel(env.menuTitle)
     }
 }

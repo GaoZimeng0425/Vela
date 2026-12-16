@@ -77,7 +77,7 @@ enum TransitionPlanner {
 
 // MARK: - 菜单栏联动(标题 + 状态图标;App 侧接线在 I7)
 
-/// 菜单栏联动载荷:标题文案 + SF Symbol 名(图标随会话状态切换)。
+/// 点开菜单后第一行的载荷:标题文案 + SF Symbol 名(随会话状态切换)。菜单栏常驻图标不随状态变,见 MenuBarSail。
 public struct MenuBarUpdate: Sendable, Equatable {
     public let title: String
     public let icon: String
