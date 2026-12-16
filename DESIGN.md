@@ -309,7 +309,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **退场**({motion.surface-fade},350ms,缓入):状态浮窗空闲后淡出。缓动的意图:留在屏上的状态变化用对称曲线,离开屏上的元素加速。
 - **语音按钮**:从圆变成长条用弹簧(response 0.3,damping 0.8),这是唯一允许有一点弹性的地方。
 - **持续状态用符号动画,不用布局动画**:听写时声纹的跳动、思考时星芒的脉动、执行时齿轮的呼吸——都是 SF Symbols 自己的效果,不改变任何尺寸。状态浮窗里有测试盯着尺寸,加布局动画会让它失效。
-- **不动的**:消息自动滚到底不加动画(流式输出每个增量都滚,加了会抖);置顶、关闭这类开关没有过渡。
+- **不动的**:消息自动滚到底不加动画(流式输出每个增量都滚,加了会抖);置顶、关闭这类开关没有过渡;状态浮窗出现不加动画,直接出现。
 - **尊重系统的「减少动态效果」**:开着的时候,状态切换与退场不加动画(时长归零),声纹、星芒、齿轮这类表示持续状态的符号动画也停,只留静态的图标;语音按钮的形变改成直接切换。
 
 ## Voice & Content Strategy
@@ -331,7 +331,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **轮的组头**:一行说明文字加箭头,下面一道细线;点一下展开或收起这一轮的过程。
-- **胶囊按钮**:放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底。按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)。
+- **胶囊按钮**:放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底。按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果;与实现里整颗按钮一起变淡相比,字会多透出一点底色)。自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)。
 - **徽标**:一粒胶囊里的一个词。「待放行」是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
 - **权限档胶囊**:一粒胶囊,里面是当前档的图标与名字。标准档不抢眼(就是 {components.chip});自动放行档的字是橙的({components.chip-auto}),只读规划档的字是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
 - **语音按钮**:一粒胶囊,空闲时是白阶底,录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动;转写中是 {components.voice-button-transcribing},点不了。
