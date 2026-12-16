@@ -3,7 +3,7 @@ import Session
 
 /// 消息列表按「轮」排,一轮里的过程收进折叠(ADR-0021 第 9 条;做法照 ZCode 的消息列表)。纯函数:只看消息与「正在跑」。
 /// 一轮从一句输入开始(人或事件开的头),到下一句输入之前。轮里露在外面的只有输入、最终回复、任务卡与提示行;
-/// 最终回复之前的过程(工具调用、中间的文字)在这一轮结束后收进一个组头下,正在跑的最后一轮摊开。
+/// 最终回复之前的过程(工具调用、中间的文字)在这一轮结束后收进一个组头下;还在这次运行里的轮不出组头,过程直接排在下面。
 enum ChatTurns {
     /// 列表里的一个块
     enum Block: Equatable {
@@ -40,26 +40,25 @@ enum ChatTurns {
         /// 首条消息的号(折叠状态按它记)
         let firstID: Int
         let items: [Item]
-        /// 还在跑(最后一轮):过程全展开,不出组头
+        /// 还在这次运行里:正在跑的那一轮,或它后面还没轮到的轮(开着头的输入标着「待处理」)。
+        /// 过程摊开、不出组头;里面的工具组照旧合组、默认收起,个数不带「已」
         let isRunning: Bool
         /// 有没有最终回复。没有的轮(出错、被打断、只派了活)过程默认摊开,不然这一轮看着像什么都没发生
         let hasFinalReply: Bool
-
-        var history: [ChatFeed.Message] {
-            items.flatMap { item -> [ChatFeed.Message] in
-                if case .history(let messages) = item { return messages }
-                return []
-            }
-        }
     }
 
     static func blocks(messages: [ChatFeed.Message], isRunning: Bool) -> [Block] {
+        // 正在跑的那一轮与它后面的轮都在这次运行里:后面的还没轮到(插队的话一上屏就占了一块),
+        // 前一轮后面的活还会陆续落到它们名下,所以跟着摊开,不出组头
+        let running = runningTurnID(messages: messages, isRunning: isRunning)
         var blocks: [Block] = []
         var loose: [ChatFeed.Message] = []
         var turn: [ChatFeed.Message] = []
+        var live = false  // 走到正在跑的那一轮起为真
         for message in messages {
             if startsTurn(message) {
-                if !turn.isEmpty { blocks.append(.turn(make(turn, running: false))) }
+                if !turn.isEmpty { blocks.append(.turn(make(turn, running: live))) }
+                if message.id == running { live = true }
                 if !loose.isEmpty { blocks.append(.loose(messages: loose)); loose = [] }
                 turn = [message]
             } else if turn.isEmpty {
@@ -68,9 +67,17 @@ enum ChatTurns {
                 turn.append(message)
             }
         }
-        if !turn.isEmpty { blocks.append(.turn(make(turn, running: isRunning))) }
+        if !turn.isEmpty { blocks.append(.turn(make(turn, running: live))) }
         if !loose.isEmpty { blocks.append(.loose(messages: loose)) }
         return blocks
+    }
+
+    /// 正在跑的那一轮(首条消息的号):最后一句已经开了头的输入所在的轮。标着「待处理」的输入还没轮到,不算开过头;
+    /// 没有正在跑的运行时为 nil
+    static func runningTurnID(messages: [ChatFeed.Message], isRunning: Bool) -> Int? {
+        guard isRunning else { return nil }
+        for message in messages.reversed() where startsTurn(message) && message.mark != .pending { return message.id }
+        return messages.last(where: startsTurn)?.id  // 一句开了头的都没有(不该出现):照旧算最后一轮
     }
 
     /// 组头的文案:量到了时长写「已工作 N 秒」,量不到(回填的历史)写「已处理」

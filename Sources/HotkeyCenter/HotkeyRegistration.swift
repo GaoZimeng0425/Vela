@@ -63,7 +63,7 @@ public enum ChatWindowHotkey {
 /// 会话期 Esc 的开关状态(纯逻辑,可单测):会话进行中且没被让出才占用。
 struct EscapeGate: Equatable {
     var wanted = false
-    /// 让出计数(Agent 自己按 Esc 期间)
+    /// 让出计数(Agent 自己按 Esc 期间;对话窗口有浮层要自己收 Esc 的时候)
     var yielded = 0
     var enabled: Bool { wanted && yielded == 0 }
 }
@@ -98,6 +98,20 @@ public enum SessionEscape {
         gate.yielded -= 1
         apply()
         return result
+    }
+
+    /// 有浮层要自己收 Esc 时让出(开着时调 beginYield,收起时调 endYield;与 yieldDuring 共用一个计数)。
+    /// 不让的话,菜单开着时按 Esc 会直接打断运行,菜单自己收不到这个键
+    @MainActor
+    public static func beginYield() {
+        gate.yielded += 1
+        apply()
+    }
+
+    @MainActor
+    public static func endYield() {
+        gate.yielded = max(0, gate.yielded - 1)
+        apply()
     }
 
     @MainActor

@@ -1,4 +1,5 @@
 import AgentCore
+import HotkeyCenter
 import SwiftUI
 
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
@@ -115,7 +116,8 @@ struct PermissionMenuList: View {
 }
 
 /// 下拉单开着时接管几个键(照 ZCode 的下拉单):Esc 收起、上下键移动高亮、回车选中。
-/// 装的是本应用的事件监视器,不动输入框的焦点;别的键照常放行
+/// 装的是本应用的事件监视器,不动输入框的焦点;别的键照常放行。
+/// 开着期间让出会话期的 Esc 打断键:它是全局热键,会先把 Esc 截走——菜单收不到,想收菜单的那一下还会打断运行
 @MainActor
 final class PermissionMenuKeys {
     enum Action { case close, down, up, confirm }
@@ -134,6 +136,7 @@ final class PermissionMenuKeys {
 
     func install(_ handle: @escaping @MainActor (Action) -> Void) {
         remove()
+        SessionEscape.beginYield()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let action = Self.action(for: event) else { return event }
             MainActor.assumeIsolated { handle(action) }
@@ -142,7 +145,10 @@ final class PermissionMenuKeys {
     }
 
     func remove() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            SessionEscape.endYield()
+        }
         monitor = nil
     }
 }

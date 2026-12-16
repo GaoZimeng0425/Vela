@@ -7,8 +7,8 @@ import Testing
 @MainActor
 @Suite("对话窗口按轮折叠", .timeLimit(.minutes(1)))
 struct ChatTurnsTests {
-    private func message(_ id: Int, _ kind: ChatFeed.Kind) -> ChatFeed.Message {
-        .init(id: id, kind: kind, mark: nil)
+    private func message(_ id: Int, _ kind: ChatFeed.Kind, mark: ChatFeed.InputMark? = nil) -> ChatFeed.Message {
+        .init(id: id, kind: kind, mark: mark)
     }
 
     private func tool(_ id: Int, _ name: String = MainAgentTools.searchToolName) -> ChatFeed.Message {
@@ -121,6 +121,30 @@ struct ChatTurnsTests {
         if case .turn(let turn) = blocks[0] {
             #expect(turn.items.map(\.id) == ["shown-1", "history-2", "shown-3"])
         }
+    }
+
+    @Test("运行中插进来的话一上屏(标「待处理」)还不算开过头:前一轮照旧在跑、不收起,它那一块跟着摊开;轮到它了前一轮才收起")
+    func pendingInputDoesNotEndTheRunningTurn() {
+        let opening = message(1, .user("问", .text)), lookUp = tool(2)
+        let queued = message(3, .user("再问", .text), mark: .pending)
+        #expect(ChatTurns.runningTurnID(messages: [opening, lookUp, queued], isRunning: true) == 1)
+        #expect(ChatTurns.blocks(messages: [opening, lookUp, queued], isRunning: true) == [
+            turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], running: true, finalReply: false),
+            turn(3, [.shown(queued)], running: true, finalReply: false),
+        ])
+        // 前一轮后面的活落到它名下:还在跑,照样摊开,不出组头
+        let later = message(4, .assistant("找到了。"))
+        #expect(ChatTurns.blocks(messages: [opening, queued, later], isRunning: true) == [
+            turn(1, [shown(1, .user("问", .text))], running: true, finalReply: false),
+            turn(3, [.shown(queued), .history(messages: [later])], running: true, finalReply: false),
+        ])
+        // 轮到它了:标记去掉,它成了正在跑的那一轮,前一轮收起
+        let started = message(3, .user("再问", .text))
+        #expect(ChatTurns.blocks(messages: [opening, lookUp, started], isRunning: true) == [
+            turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], finalReply: false),
+            turn(3, [.shown(started)], running: true, finalReply: false),
+        ])
+        #expect(ChatTurns.runningTurnID(messages: [opening, started], isRunning: false) == nil)
     }
 
     // MARK: - 工具组
