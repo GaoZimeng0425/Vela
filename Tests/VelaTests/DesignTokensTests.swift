@@ -10,12 +10,15 @@ import Testing
 @MainActor
 @Suite("设计令牌对齐", .timeLimit(.minutes(1)))
 struct DesignTokensTests {
-    /// 一个令牌对着的 Swift 常量:`actual` 取它的数值,`expected` 是文档里的
+    /// 一个令牌对着的 Swift 常量:`actual` 取它的数值,`expected` 是文档里的。颜色经色彩空间换算会差不到 1,长度要分毫不差
     private struct Pair {
         let token: String
         let swift: String
         let actual: () -> Double
         let expected: Double
+        let tolerance: Double
+
+        var aligned: Bool { abs(actual() - expected) <= tolerance }
     }
 
     /// 还没对齐的,每项写明因为哪条决定没对齐。键是「令牌 ↔ Swift 常量」
@@ -30,14 +33,14 @@ struct DesignTokensTests {
             let color = NSColor(constant).usingColorSpace(.sRGB)!
             for (channel, value) in [("red", color.redComponent), ("green", color.greenComponent), ("blue", color.blueComponent)] {
                 result.append(Pair(token: "\(token) 的 \(channel)", swift: swift, actual: { Double(value) * 255 },
-                                   expected: Double(DesignDoc.rgb(token)[channel] ?? -1)))
+                                   expected: Double(DesignDoc.rgb(token)[channel] ?? -1), tolerance: 1))
             }
         }
         color("colors.amber", voiceAmber, named: "voiceAmber")
         color("colors.green", approveGreen, named: "approveGreen")
         color("colors.red", alertRed, named: "alertRed")
         func length(_ token: String, _ value: CGFloat, named swift: String) {
-            result.append(Pair(token: token, swift: swift, actual: { Double(value) }, expected: DesignDoc.length(token)))
+            result.append(Pair(token: token, swift: swift, actual: { Double(value) }, expected: DesignDoc.length(token), tolerance: 0))
         }
         length("rounded.card", ChatStyle.cardRadius, named: "ChatStyle.cardRadius")
         length("rounded.xl", ChatStyle.inputRadius, named: "ChatStyle.inputRadius")
@@ -60,7 +63,7 @@ struct DesignTokensTests {
     func tokensMatchSwiftConstants() {
         for pair in pairs {
             let key = "\(pair.token) ↔ \(pair.swift)"
-            let aligned = abs(pair.actual() - pair.expected) <= 1  // 颜色经色彩空间换算后差不到 1
+            let aligned = pair.aligned
             if aligned {
                 #expect(pending[key] == nil, "\(key) 已经对齐,从待办清单里删掉")
             } else {
