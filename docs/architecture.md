@@ -1,12 +1,12 @@
 # Vela 架构总览
 
-> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
+> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
 > 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0025`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
-单个菜单栏进程（ADR-0002），代码按「能力适配器」拆成 **17 个库 + 1 个可执行**（ADR-0001 / ADR-0022）：**组装根 → 会话编排层 → 能力模块 → 内核**，依赖单向；产品路径上只有 `AppEnvironment` 认识具体实现，只有 `AgentLoop` 跑决策循环，只有 `SessionCoordinator` 管并发。
+单个菜单栏进程（ADR-0002），代码按「能力适配器」拆成 **18 个库 + 1 个可执行**（ADR-0001 / ADR-0022）：**组装根 → 会话编排层 → 能力模块 → 内核**，依赖单向；产品路径上只有 `AppEnvironment` 认识具体实现，只有 `AgentLoop` 跑决策循环，只有 `SessionCoordinator` 管并发。
 
 ## 一、模块分层与依赖
 
@@ -26,8 +26,9 @@ flowchart TD
 
     subgraph CORE["内核：纯 Swift，无 AppKit"]
         AGENTCORE["AgentCore<br/>AgentLoop · Conversation（总账）· AgentInbox · Gate<br/>LanguageModel · ToolSpec / ToolResult · 瘦身"]
-        EVENTCORE["EventCore<br/>EventHub · EventStore（SQLite）· 路由表 · HandToken<br/>（生产只接了任务看板）"]
+        EVENTCORE["EventCore<br/>EventHub · EventStore（SQLite）· 路由表 · HandToken<br/>（生产接任务看板、主 Agent、各干活 Agent）"]
         TASKBOARD["TaskBoard<br/>TaskLedger 任务看板<br/>状态由事件重放算出"]
+        MEMORY["Memory<br/>主 Agent 的记忆<br/>~/.vela/memory 下的 Markdown"]
     end
 
     subgraph CAP["能力适配器：换实现只动这里 + 组装根一行"]
@@ -48,6 +49,7 @@ flowchart TD
     VELA --> AGENTCORE
     VELA --> EVENTCORE
     VELA --> TASKBOARD
+    VELA --> MEMORY
     VELA --> ASR
     VELA --> TTS
     VELA --> HOTKEY
@@ -81,17 +83,18 @@ flowchart TD
 
 - **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`Conversation`（总账：带序号的只追加日志，原样与模型视图两种读法）、`AgentInbox`（插队格 / 排队格）、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
 - **`Session` 是唯一同时认识能力模块的编排层**：`MainAgentRunner`(主 Agent,全机一本长期会话,只派活、转述)与 `WorkerAgentRunner`(干活 Agent,一次性运行、执行类工具只在它手里)把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入(两类 Agent 的接线在 `AgentAssembly`)。
-- **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里有任务看板、主 Agent、各干活 Agent 三类节点,语音、打字两个入口发 `input.*` 事件进主 Agent(ADR-0024 第 6 步)。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。
+- **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里有任务看板、主 Agent、各干活 Agent 三类节点,语音、打字两个入口发 `input.*` 事件进主 Agent(ADR-0024 第 6 步)。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。`Memory` 同样是只依赖 Foundation 的叶子(任务档案、检查点存档、笔记),写入由组装根接线(ADR-0024 4.9)。
 
 ### 模块清单
 
 | 模块 | 职责 | 内部依赖 | 关键实现 |
 |---|---|---|---|
-| `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 全部 17 个库 | `AppEnvironment`、`main.swift` |
+| `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 18 个库（`ProcessRunner` 经 ShortcutsBridge / CommonTools 传递） | `AppEnvironment`、`main.swift` |
 | `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`DictationFlow`、`SessionJournal` |
 | `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState`、`PermissionState` |
 | `EventCore` | 事件地基：去重、盖章、落日志库、按路由表投递 | GRDB（外部） | `EventHub`、`EventStore`、`RouteTableLoader` |
 | `TaskBoard` | 任务看板 | —（只依赖 Foundation） | `TaskLedger` |
+| `Memory` | 主 Agent 的记忆：任务档案、检查点存档、笔记；记忆目录与候选清单；像密钥的字符串抹成占位符 | —（只依赖 Foundation） | `MemoryStore`、`MemoryCatalog`、`SecretRedactor` |
 | `Transcriber` | 语音识别（混合内核 + 终稿） | AudioIn | `HybridTranscriber`、`SpeechAnalyzerEngine` |
 | `AudioIn` | 麦克风采集与 PCM 组装 | — | `AudioEngineSource`、`PCMAssembler` |
 | `Speaker` | 语音播报 | — | `AVSpeechSynthesizerAdapter` |
@@ -127,10 +130,10 @@ sequenceDiagram
     HK->>SC: press(.agent)
     SC->>UC: run(until: release)（只管收音，不取消主 Agent）
     用户->>HK: 松开
-    UC->>HUB: input.utterance（原话 + 指点 + 选区）
+    UC->>HUB: input.utterance（原话 + 选区；按住热键时指点栏为空）
     UC->>J: utterance（含录音）
     HUB->>MAIN: 投递（在跑就进插队格，空闲就开一轮）
-    MAIN->>MAIN: AgentLoop（不观察屏幕；工具只有派活 / 停止任务 / 翻记录）
+    MAIN->>MAIN: AgentLoop（不观察屏幕；工具只有派活 / 停止任务 / 翻记录 / 记下来）
     MAIN->>HUB: task.<kind>（经产出句柄，深度与根序号随输入）
     HUB->>W: 投递（一件任务一次运行）
     W->>W: AgentLoop（每步重采 AX 快照，执行类工具经门控）
@@ -150,7 +153,7 @@ sequenceDiagram
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
 2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算、状态块都是 `ToolExecuting` 装饰器，循环不认识它们。
 3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一场收音会话（听写、Agent 热键、对话窗口语音按钮），新按下 = 取消旧的那场并等它收尾。主 Agent 的运行不在这里：说出的话、打的字、任务结果都作为事件经 `EventHub` 进主 Agent，它自己的运行链保证同一时刻只跑一次运行，运行中来的输入进插队格或排队格、不打断（ADR-0024 4.4）；**停止 = `Task.cancel()`**，只能手动。
-4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard` 同样在叶子（互不 import）。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
+4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard`、`Memory` 同样在叶子（互不 import）。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
 6. **一切跨模块接线在组装根**：模块间共享的实例（`AXSnapshotter`、`ContextState`、`ToolRegistry`、门控实现、`ChatFeed`）都由 `AppEnvironment` 建好再注入，模块内部不自建依赖单例。唯一的进程级全局是 `HotkeyCenter.SessionEscape`（会话期 Esc 拦截），也由组装根 `install` 与开关。
 
@@ -173,16 +176,17 @@ sequenceDiagram
 | 投递与续读 | `EventStore` + `EventHub.connect` | 每次投递三态（待取 / 已取 / 出错）+ 每节点处理位置（cursor）；节点接上时 `.resume` 接着取待取的，或 `.replay(from:)` 从头重交；节点处理中产出的事件只经产出句柄 `EmitHandle` 交回 |
 | 路由表 | `EventCore.RouteTableLoader` + `Vela.BuiltinRoutes` | 内建默认表 + `~/.vela/routes.json`（存在就整份替换）；校验不过沿用上一份有效的表并提示；监视目录热重载 |
 | 任务看板 | `TaskBoard.TaskLedger` + `Vela.TaskBoardNode` | 收 `task.*` 建卡走列；启动先补发上次没跑完的任务的失败事件，再从 0 重放 |
-| 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（排队格机制已在，生产还没有写入方，任务结果等随第 6 步接入） |
+| 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（任务结果三类经路由表进主 Agent 的排队格，原因是「已停止」的失败除外） |
 | 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上 |
 | UI 面 | `StatusSurface` / `Vela/Chat` / `Vela/Settings` | 状态浮窗是会话期临时面板；对话窗口常驻且可滚动；设置只在菜单里打开 |
 
-数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、`always-allow.json`（「始终允许」清单，ADR-0025）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
+数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、`triggers.json`（Webhook 与定时入口配置，可选，ADR-0024 4.10）、`schedule-state.json`（定时的处理进度）、`always-allow.json`（「始终允许」清单，ADR-0025）、`memory/`（记忆，Markdown，不过期，ADR-0024 4.9）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
 
 ## 五、当前未接线 / 已立项未实施
 
-- **事件驱动线**：ADR-0023（路由表 + 节点 + 产出句柄 + 根事件序号 + SQLite 日志库）已落地；生产路由表里只有任务看板一个业务节点，没有真实事件源与 agent 节点，`VELA_EVENT_DEMO=1` 的示例 tick 无人接、只记录。主 Agent 与干活 Agent 拆分、摘要压缩、记忆、Webhook 与定时入口按 ADR-0024 第 6 节分步实施，尚未落地。
-- **只有 ADR、没有代码**：AgentProfile（ADR-0016）、无人值守三级制（ADR-0017）、MCP 桥（ADR-0018）。
+- **事件驱动线**：ADR-0023 与 ADR-0024 第 6 节的 0–8 步已全部落地（2026-12-12 至 12-14，最后一步合并 bcc86df）。`VELA_EVENT_DEMO=1` 的示例 tick 在默认路由表里无人接、只记录。还开着的：Webhook 与定时的设置界面（配置在 `~/.vela/triggers.json`，ADR-0024 4.10）、没人在场时的三级门控（ADR-0017）、ADR-0024 第 8 节「第一版不做」的各项。
+- **只有 ADR、没有代码**：无人值守三级制（ADR-0017）、MCP 桥（ADR-0018）。AgentProfile（ADR-0016）只落地了内建的几份（`Session.AgentProfile`、干活 Agent `desktop` / `rewrite`）；用户 JSON、skill 引用、MCP 挂载未实施。
+- **HandToken**：`EventCore.HandToken` 已有实现与测试，生产代码没有调用方。
 - **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。
 - 已有的调试入口：`VELA_AGENT_DEMO=1`（跳过收音跑全管道）、`VELA_AGENT_POINTS`（假指点）、`VELA_EVENT_DEMO=1`、`--selftest`。
 
