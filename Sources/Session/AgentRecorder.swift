@@ -208,6 +208,8 @@ final class AgentRecorder {
 
         /// 现在这一场记录端的段 id
         var sessionID: String? { current?.sessionID }
+        /// 现在这一场的记录端;两场之间没有
+        var recorder: AgentRecorder? { current }
     }
 
     /// 观察 = 「思考」到观察入账;回复 = 观察入账到回复入账(另记首字);工具结果 = 执行(扣掉等放行)。

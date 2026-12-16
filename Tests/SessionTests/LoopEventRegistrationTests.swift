@@ -51,6 +51,8 @@ struct LoopEventRegistrationTests {
         #expect(main.events.hookNames(for: RequestAppended.self) == ["会话记录"])
         #expect(main.events.hookNames(for: CompactionAppended.self) == ["会话记录", "主 Agent 运行器", "主 Agent 运行器"])
         #expect(main.events.hookNames(for: StepBoundary.self) == ["状态块", "记忆目录", "空转识别"])
+        // 开头输入入账时落旁注行:运行器排在空转识别之前
+        #expect(main.events.hookNames(for: InputDidArrive.self) == ["主 Agent 运行器", "空转识别"])
         #expect(main.events.hookNames(for: ToolFinished.self).isEmpty)
     }
 
@@ -80,7 +82,7 @@ struct LoopEventRegistrationTests {
         #expect(notes.all == ["盘上:true 列表:true", "盘上:true 列表:true"])
     }
 
-    @Test("干活 Agent:会话记录最先,然后是尾部与空转识别,最后是报进度、数捎话的两种播报;进度与读到的条数经实例报上来")
+    @Test("干活 Agent:会话记录最先,然后是运行器自己(报进度、数捂话),再是尾部与空转识别——与主 Agent 同一个顺序;进度与读到的条数经实例报上来")
     func workerRegistration() async throws {
         let journal = tempLedgerJournal("worker-events")
         defer { try? FileManager.default.removeItem(at: journal.directory) }
@@ -106,6 +108,59 @@ struct LoopEventRegistrationTests {
             guard case .item(let record) = line.entry else { return false }
             return record.inboxId == "event:9" && record.ledgerSeq == 3
         })
+    }
+
+    @Test("一轮开头的几条输入:账序号认循环报的——挂钩在前一条后面追加条目,条目行与出处仍指向它自己")
+    func openingSeqsComeFromTheLoop() async throws {
+        let journal = tempLedgerJournal("opening-seqs")
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let model = ControlledModel([ControlledModel.say("好"), ControlledModel.say("都收到了")])
+        let main = makeMainRunner(model, journal: journal)
+        main.events.on("跟着说") { (event: InputDidArrive) -> AddedEntries in
+            event.opening ? AddedEntries(["跟着 \(event.id ?? "")"]) : .noOpinion
+        }
+        // 第一轮收尾的那一刻到了两句话:收件口还开着,进插队格;下一轮一起开头
+        main.events.on("赶在收尾") { [weak main] (_: RunDidEnd) -> Void in
+            guard let main else { return }
+            _ = await MainActor.run { () -> [Task<Void, Never>?] in
+                [main.receive(.person(id: "event:2", source: .text, transcript: "第二句")),
+                 main.receive(.person(id: "event:3", source: .text, transcript: "第三句"))]
+            }
+        }
+        main.receive(.person(id: "event:1", source: .text, transcript: "第一句"))
+        await main.settle()
+        #expect(model.requests.count == 2)
+
+        // 账上:第二轮开头的两句各隔一条「跟着」
+        let ledger = try #require(main.lastLog)
+        func seq(of ending: String) throws -> Int {
+            try #require(ledger.entries.first { entry in
+                guard case .user(let text) = entry.item else { return false }
+                return text.hasSuffix(ending)
+            }?.seq)
+        }
+        let second = try seq(of: "「第二句」")
+        let third = try seq(of: "「第三句」")
+        #expect(try seq(of: "跟着 event:2") == second + 1)
+        #expect(third - second == 2)
+
+        // 会话记录:条目行的账序号逐条对得上账上那一条
+        let files = (try? FileManager.default.contentsOfDirectory(at: journal.directory, includingPropertiesForKeys: nil)) ?? []
+        let lines = try files.filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .flatMap { try SessionJournal.readLines($0) }
+        let noted = lines.compactMap { line -> (String, String, Int)? in
+            guard case .item(let record) = line.entry, let id = record.inboxId, let seq = record.ledgerSeq,
+                  case .user(let text) = record.item else { return nil }
+            return (id, text, seq)
+        }
+        #expect(noted.map(\.0) == ["event:1", "event:2", "event:3"])
+        #expect(noted.map(\.2).suffix(2) == [second, third])
+        for (_, text, seq) in noted {
+            #expect(ledger.entries.first { $0.seq == seq }?.item == .user(text))
+        }
+        // 这一轮用户的话(记笔记核出处用):两句各是自己的序号
+        #expect(main.turnUserInputs.map(\.ledgerSeq) == [second, third])
+        #expect(main.turnUserInputs.map(\.inputID) == ["event:2", "event:3"])
     }
 
     @Test("挂钩追加的条目带着「哪个挂钩加的」落盘,读回时还在;早先的记录没有这个字段照样读回")

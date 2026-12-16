@@ -196,19 +196,19 @@ public final class WorkerAgentRunner {
     // MARK: - 私有
 
     /// 这件任务的事件实例:每个任务新建一个(ADR-0028),任务之间互不串。
-    /// 注册的先后就是收到的先后(ADR-0028 第 4 节)——落盘要先于界面,所以会话记录最先;然后是挂在点上的
-    /// (请求尾部的状态块、空转识别);最后是运行器自己关心的两种播报
+    /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序——落盘要先于界面,所以会话记录最先;
+    /// 然后是运行器自己关心的两种播报;再是挂在点上的(请求尾部的状态块、空转识别)
     func makeEvents(recorder: AgentRecorder,
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
         let events = LoopEvents()
         recorder.register(on: events)
-        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
-        SpinDetection(events)
         let counter = NoticeCounter()
         events.on("干活 Agent 运行器") { [counter] (_: InputRead) in counter.noteRead() }
         events.on("干活 Agent 运行器") { (event: ToolFinished) in
             await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
         }
+        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        SpinDetection(events)
         return (events, counter)
     }
 

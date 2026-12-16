@@ -135,6 +135,8 @@ public final class MainAgentRunner {
     public private(set) var currentInputID: String?
     /// 这一轮读进账的用户的话(语音或打字,按读进先后):记笔记时据此核对照抄、定出处(ADR-0024 4.9 第 2 条)
     public private(set) var turnUserInputs: [TurnUserInput] = []
+    /// 这一轮开头的输入,按输入 id:循环入账时按它认是哪一条(序号由循环报)
+    private var turnOpeners: [String: MainAgentInput] = [:]
     /// 有运行在跑
     public var isRunning: Bool { active != nil }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
@@ -312,23 +314,17 @@ public final class MainAgentRunner {
     private func serve(_ opening: MainAgentInput, run: ActiveRun) async -> (JournalEntry.SessionEnd.Outcome, String?) {
         let recorder = run.recorder
         var ledger = await openingLedger(recorder: recorder)
-        // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条):循环一进来就入账,所以序号是账的下一条起、连续的几条。
-        // 记录行与开轮上屏在这里先做,会话记录里行的先后不变
+        // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条)。旁注行在循环入账那一下落(`openingAdmitted`):
+        // 序号认循环报的,不在这里数——挂钩可以在前一条的紧后面追加条目,数出来的会错位。
+        // 会话记录里行的先后不变:旁注行仍在这一轮其余各行之前
         let runFirstSeq = ledger.nextSeq
-        await recorder.read(InboxMessage(id: opening.id, text: opening.text), seq: runFirstSeq)
-        beginTurn([opening], seqs: [opening.id: runFirstSeq], fromInbox: false)
+        beginTurn([opening], fromInbox: false)
         var turn = await runTurn(ledger, opening: [OpeningInput(id: opening.id, text: opening.text)], inbox: run.inbox,
                                  recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
         while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
             ledger = turn.ledger
-            var seqs: [String: Int] = [:]
-            for (offset, message) in next.enumerated() {
-                let seq = ledger.nextSeq + offset
-                seqs[message.id] = seq
-                await recorder.read(message, seq: seq)
-            }
-            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, seqs: seqs, fromInbox: true)
+            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
             turn = await runTurn(ledger, opening: next.map { OpeningInput(id: $0.id, text: $0.text) }, inbox: run.inbox,
                                  recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
@@ -350,8 +346,8 @@ public final class MainAgentRunner {
     }
 
     /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入。
-    /// `seqs`:各条输入入账的序号(按输入 id)
-    private func beginTurn(_ inputs: [MainAgentInput], seqs: [String: Int], fromInbox: Bool) {
+    /// 开头这几条的入账序号等循环入账时再来(`openingAdmitted`)
+    private func beginTurn(_ inputs: [MainAgentInput], fromInbox: Bool) {
         let onScreen = fromInbox ? inputs.filter { $0.slot == .steer } : []
         if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
         for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
@@ -360,14 +356,8 @@ public final class MainAgentRunner {
         turnAnswersPerson = inputs.contains { $0.source.isPerson }
         refreshAnsweringPerson()
         turnInputIDs = inputs.map(\.id)
-        turnUserInputs = inputs.compactMap { input in
-            guard let seq = seqs[input.id] else {
-                DebugLog.write("开轮的输入 \(input.id) 没有入账序号,不算进这一轮用户的话")
-                assertionFailure("开轮的输入 \(input.id) 没有入账序号")
-                return nil
-            }
-            return input.source.isPerson ? TurnUserInput(ledgerSeq: seq, inputID: input.id, said: input.display) : nil
-        }
+        turnUserInputs = []
+        turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         currentInputID = inputs.last?.id
         streamedText = ""
     }
@@ -424,6 +414,10 @@ public final class MainAgentRunner {
     /// 往事件实例上注册运行器自己关心的播报(ADR-0028)。排在会话记录之后——落盘要先于界面。
     /// 消息列表 / 状态浮窗:浮窗只在要念的那一轮显示(语音用户看浮窗,其余在窗口里)
     private func registerObservations(on events: LoopEvents) {
+        events.on("主 Agent 运行器") { [weak self] (event: InputDidArrive) -> AddedEntries in
+            await self?.openingAdmitted(event)
+            return .noOpinion
+        }
         events.on("主 Agent 运行器") { [weak self] (event: InputRead) in await self?.noteRead(event) }
         events.on("主 Agent 运行器") { [weak self] (event: CompactionAppended) in await self?.compactionEnded(event) }
         events.on("主 Agent 运行器") { [weak self] (event: Thinking) in await self?.thought() }
@@ -433,6 +427,20 @@ public final class MainAgentRunner {
     }
 
     /// 读进一条插队:记下当前输入、这一轮读了谁的话(记笔记时据此核对照抄、定出处,ADR-0024 4.9 第 2 条)
+    /// 一轮开头的输入入账了(由循环入账,ADR-0028):旁注行与这一轮用户的话的出处都认循环报的序号——
+    /// 挂钩可以在前一条的紧后面追加条目,运行器事先数出来的会错位
+    private func openingAdmitted(_ event: InputDidArrive) async {
+        guard event.opening, let id = event.id, let input = turnOpeners[id] else { return }
+        guard let recorder = recorderRelay.recorder else {
+            DebugLog.write("开头的输入入账时没有记录端:\(id)")
+            return
+        }
+        await recorder.read(InboxMessage(id: id, text: event.text), seq: event.seq)
+        if input.source.isPerson {
+            turnUserInputs.append(TurnUserInput(ledgerSeq: event.seq, inputID: id, said: input.display))
+        }
+    }
+
     private func noteRead(_ event: InputRead) {
         currentInputID = event.message.id
         turnInputIDs.append(event.message.id)
