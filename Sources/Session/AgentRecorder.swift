@@ -23,9 +23,10 @@ final class AgentRecorder {
     private var stepStarted: ContinuousClock.Instant?
     private var requestStarted: ContinuousClock.Instant?
     private var firstText: ContinuousClock.Instant?
-    private var toolStarted: ContinuousClock.Instant?
-    /// 本次工具调用里等用户放行的时长(从执行耗时里扣掉,避免与 gate 行的 waitMs 重复)
-    private var approvalWaitMs = 0
+    /// 每个调用各记各的开始时刻:一步可以同时跑几个调用(ADR-0026 第 7 节),播报会交错
+    private var toolStarted: [String: ContinuousClock.Instant] = [:]
+    /// 每个调用各记各的等放行时长(从执行耗时里扣掉,避免与 gate 行的 waitMs 重复)
+    private var approvalWaitMs: [String: Int] = [:]
     /// 写入队尾:每一行都排在上一行之后落盘。入队是同步的:调用方在主线程同一段同步代码里先放进格、
     /// 紧接着排旁注(中间没有挂起点),循环读走它的事件要回到主线程才入队,所以旁注一定先于那条条目落盘
     private var lastWrite: Task<Void, Never>?
@@ -80,8 +81,13 @@ final class AgentRecorder {
     }
 
     func gate(_ decision: GateDecision) async {
-        approvalWaitMs += decision.waitMs ?? 0
+        if let wait = decision.waitMs { approvalWaitMs[decision.callID, default: 0] += wait }
         await record(.gate(decision))
+    }
+
+    /// 模型请求的一次重试(ADR-0026 4.1):只记进会话记录,不进账
+    func retry(_ retry: JournalEntry.Retry) async {
+        await record(.retry(retry))
     }
 
     /// 输入进了收件口:同步排一条旁注(ADR-0024 4.4 第 9 条),返回它的写盘任务。调用方先放进格(放不进就不记,
@@ -184,7 +190,7 @@ final class AgentRecorder {
         [
             events.on(hook) { [recorder] (_: Thinking) in await recorder()?.thought() },
             events.on(hook) { [recorder] (_: TextDelta) in await recorder()?.firstCame() },
-            events.on(hook) { [recorder] (_: Executing) in await recorder()?.toolBegan() },
+            events.on(hook) { [recorder] (event: Executing) in await recorder()?.toolBegan(event.call.id) },
             events.on(hook) { [recorder] (event: Appended) in await recorder()?.observe(event) },
             events.on(hook) { [recorder] (event: InputRead) in await recorder()?.observe(event) },
             events.on(hook) { [recorder] (event: CompactionAppended) in await recorder()?.observe(event) },
@@ -194,9 +200,10 @@ final class AgentRecorder {
 
     private func thought() { stepStarted = ContinuousClock.now }
     private func firstCame() { if firstText == nil { firstText = ContinuousClock.now } }
-    private func toolBegan() {
-        toolStarted = ContinuousClock.now
-        approvalWaitMs = 0
+    /// 按调用 id 各记各的:同时跑的几个调用互不覆盖,各自的耗时各自算
+    private func toolBegan(_ callID: String) {
+        toolStarted[callID] = ContinuousClock.now
+        approvalWaitMs[callID] = 0
     }
 
     func observe(_ event: Appended) async {
@@ -245,7 +252,8 @@ final class AgentRecorder {
         var recorder: AgentRecorder? { current }
     }
 
-    /// 观察 = 「思考」到观察入账;回复 = 观察入账到回复入账(另记首字);工具结果 = 执行(扣掉等放行)。
+    /// 观察 = 「思考」到观察入账;回复 = 观察入账到回复入账(另记首字);工具结果 = 各自的执行(扣掉各自的等放行)。
+    /// 同时跑的几个调用各记各的(ADR-0026 第 7 节);顺序执行时与按一个变量记的数值逐字相同
     private func timed(_ item: ConversationItem, at now: ContinuousClock.Instant) -> ItemRecord {
         switch item {
         case .observation:
@@ -256,9 +264,14 @@ final class AgentRecorder {
             if let requestStarted, let firstText { firstTextMs = requestStarted.duration(to: firstText).milliseconds }
             return ItemRecord(item: item, model: model, ms: requestStarted.map { $0.duration(to: now).milliseconds },
                               firstTextMs: firstTextMs)
-        case .toolResult:
-            defer { toolStarted = nil }  // 未执行的(补配对)没有执行耗时
-            return ItemRecord(item: item, ms: toolStarted.map { max(0, $0.duration(to: now).milliseconds - approvalWaitMs) })
+        case .toolResult(let callID, _, _):
+            defer {
+                toolStarted[callID] = nil  // 未执行的(补配对)没有执行耗时
+                approvalWaitMs[callID] = nil
+            }
+            return ItemRecord(item: item, ms: toolStarted[callID].map {
+                max(0, $0.duration(to: now).milliseconds - (approvalWaitMs[callID] ?? 0))
+            })
         case .user:
             return ItemRecord(item: item)
         }
