@@ -60,7 +60,7 @@ final class WorkerAgentPool {
         case notice, stop
     }
 
-    private let runners: [String: WorkerAgentRunner]
+    private var runners: [String: WorkerAgentRunner]
     /// 本次打开日志库时的启动界线:不大于它的投递是上次进程留下的
     private let startupBoundary: Int
     private var waiting: [Waiting] = []
@@ -89,6 +89,18 @@ final class WorkerAgentPool {
 
     /// 排队中的任务号,按先后
     var waitingTaskIDs: [String] { waiting.map(\.task.taskID) }
+
+    /// 这种活还有没有排队或在跑的任务
+    func hasWork(kind: String) -> Bool {
+        waiting.contains { $0.task.kind == kind } || running.values.contains { $0.task.kind == kind }
+    }
+
+    /// 运行中重新加载干活 Agent(ADR-0031):换成这一批。在跑的运行握着开工时的那份(旧配置跑完),
+    /// 排队的与之后来的按新的起;新配置放宽了并发的,排队的当场看一遍能不能起
+    func replaceRunners(_ newRunners: [WorkerAgentRunner]) {
+        runners = Dictionary(uniqueKeysWithValues: newRunners.map { ($0.profile.id, $0) })
+        pump()
+    }
 
     // MARK: - 收事件
 

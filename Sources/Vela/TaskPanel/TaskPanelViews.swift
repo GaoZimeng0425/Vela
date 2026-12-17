@@ -37,7 +37,7 @@ struct TaskPanelChrome<Content: View>: View {
                         .frame(width: TaskPanelMetrics.iconButtonSize, height: TaskPanelMetrics.iconButtonSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CapsuleButtonStyle())
                 .foregroundStyle(settings.isPinned ? Color.primary : Color.secondary)
                 .help(settings.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
                 .accessibilityLabel(settings.isPinned ? "取消置顶" : "置顶任务面板")
@@ -46,7 +46,7 @@ struct TaskPanelChrome<Content: View>: View {
                         .frame(width: TaskPanelMetrics.iconButtonSize, height: TaskPanelMetrics.iconButtonSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CapsuleButtonStyle())
                 .foregroundStyle(.secondary)
                 .help("关闭(任务照跑;要停任务点卡上的停止)")
                 .accessibilityLabel("关闭")

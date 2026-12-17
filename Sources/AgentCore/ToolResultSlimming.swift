@@ -35,7 +35,7 @@ public struct ToolResultSlimming: Compacting {
         public let triggered: Bool
         /// 被短版盖住的原条目序号(按模型视图顺序)
         public let slimmedSeqs: [Int]
-        /// 这次检查的原因(步边界例行 / 接口报超长)
+        /// 这次检查的原因(步边界例行 / 接口报超长 / 手动)
         public let reason: CompactionReason
         /// 瘦完仍达到触发线:该交给摘要了。一律按估算与触发线算——`.contextOverflow` 时也一样:
         /// 接口已经拒收过,估算却可能低于触发线(估算偏差),这时为 false 不代表下一次请求一定放得下
@@ -71,7 +71,7 @@ public struct ToolResultSlimming: Compacting {
             Report(ledger: ledger, tokensBefore: before, tokensAfter: before, triggered: triggered, slimmedSeqs: [],
                    reason: reason, stillOverTrigger: triggered && budget.reachesTrigger(before), failure: failure)
         }
-        guard reason == .contextOverflow || budget.reachesTrigger(before) else { return unchanged(triggered: false) }
+        guard reason.ignoresTrigger || budget.reachesTrigger(before) else { return unchanged(triggered: false) }
         let candidates = slimCandidates(in: ledger)
         guard !candidates.isEmpty else { return unchanged(triggered: true) }
         let slimmed: Conversation

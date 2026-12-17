@@ -160,7 +160,7 @@ struct AgentProfileFileErrors: Error, Equatable {
 /// }
 /// ```
 ///
-/// 只在启动时读一次:改了要重启 app 才生效(路由表里要有这种 agent 的路由,启动时才建)。
+/// 启动时读一次;运行中改了,用对话窗口的 /reload 重新读(ConfigReloader,ADR-0031),不用重启 app。
 enum AgentProfileStore {
     struct Loaded: Equatable {
         /// 内建的加用户的,按 id 排

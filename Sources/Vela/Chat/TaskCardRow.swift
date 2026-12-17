@@ -67,7 +67,7 @@ struct TaskCardRow: View {
             }
             StageBadge(stage: entry?.stage)
         }
-        .foregroundStyle(.secondary)
+        .modifier(HoverBrightenedText())  // 悬停时字亮一档(DESIGN.md「控件的状态」)
         .contentShape(Rectangle())
     }
 
@@ -75,8 +75,10 @@ struct TaskCardRow: View {
     @ViewBuilder
     private var stopButton: some View {
         if let stop = actions.stop, let entry, !entry.stage.isFinished {
+            // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);圆底贴着符号画,不给 28pt 的点击区——会把收起行撑高
             Button { stop(taskID) } label: { Image(systemName: "stop.circle") }
-                .buttonStyle(.borderless)
+                .buttonStyle(CapsuleButtonStyle())
+                .foregroundStyle(.secondary)
                 .help("停止这件任务")
                 .accessibilityLabel("停止任务 \(taskID)")
         }
@@ -183,6 +185,8 @@ private struct StepLine: View {
                 }
             } label: {
                 Text("\(step.tool) \(step.note)").lineLimit(1).truncationMode(.middle)
+                    // 这一行平时是几乎隐去的灰,悬停时只亮到说明文字的灰
+                    .modifier(HoverBrightenedText(rest: .tertiary, hover: .secondary))
             }
             .buttonStyle(.plain)
             .disabled(journalID == nil || step.callID == nil)

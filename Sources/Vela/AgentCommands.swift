@@ -2,7 +2,7 @@ import Foundation
 import Session
 import StatusSurface
 
-/// 停止与 Esc(ADR-0024 4.4):Esc / 点按热键停止、Esc 什么时候占着,以及菜单「重新开始对话」(在跑时要先停)。
+/// 停止与 Esc(ADR-0024 4.4):Esc / 点按热键停止、Esc 什么时候占着,菜单「重新开始对话」与对话窗口的 /compact(在跑时都要先停)。
 /// 对话窗口发文字在入口那边(`InputEntries.sendTyped`)。
 /// 只碰会话协调器(收音)与主 Agent;在跑的任务不受影响(停任务在任务卡上)。
 @MainActor
@@ -22,11 +22,13 @@ final class AgentCommands {
         self.status = status
         self.setEscape = setEscape
         self.stuckTimeout = stuckTimeout
+        // 手动压缩只由这里发起,忙闲由这里接:不经组装根
+        main.onCompactingChanged = { [weak self] _ in self?.refreshEscape() }
     }
 
-    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话。
+    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话,或手动压缩在进行(用户在等它,Esc 取消)。
     /// 任务结果、Webhook、定时开的转述轮不占——用户没在等它,Esc 留给前台应用
-    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson }
+    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson || main.isCompacting }
 
     /// 忙闲一变就重算一次 Esc 占不占
     func refreshEscape() {
@@ -39,12 +41,14 @@ final class AgentCommands {
     func interruptAll() {
         let sessionsAtInterrupt = coordinator.sessionCount
         let runsAtInterrupt = main.startedRunCount
+        let compactingAtInterrupt = main.isCompacting
         coordinator.interrupt()
         main.stop()
         Task { @MainActor [weak self, stuckTimeout] in
             try? await Task.sleep(for: stuckTimeout)
             guard let self else { return }
-            let mainStuck = main.isRunning && main.startedRunCount == runsAtInterrupt
+            // 手动压缩取消后还没收尾(摘要请求不响应取消)同样算卡住
+            let mainStuck = (main.isRunning && main.startedRunCount == runsAtInterrupt) || (compactingAtInterrupt && main.isCompacting)
             if coordinator.isStuck(since: sessionsAtInterrupt) || mainStuck { setEscape(false) }
         }
     }
@@ -59,5 +63,30 @@ final class AgentCommands {
         case .notSaved:
             status.show(.error("没能写入会话记录,没有重新开始"))
         }
+    }
+
+    /// 对话窗口 /compact:主 Agent 的账手动压一次;在跑时不做,提示先停止。成功与没东西可压是一句告知(念出式样、随后淡出),
+    /// 其余按错误提示
+    func compact() async {
+        switch await main.compact() {
+        case .done:
+            notify("已压缩对话上下文")
+        case .nothingToCompact:
+            notify("对话还短,没有可压缩的")
+        case .busy:
+            status.show(.error("正在进行中:先按 Esc 停下来,再压缩"))
+        case .failed(let why):
+            status.show(.error("没能压缩:\(why)"))
+        case .notSaved:
+            status.show(.error("没能写入会话记录,没有压缩"))
+        case .cancelled:
+            notify("已取消压缩")
+        }
+    }
+
+    /// 一句告知:显示后转 idle,淡出期间保留文案
+    private func notify(_ text: String) {
+        status.show(.speaking(text: text))
+        status.show(.idle)
     }
 }

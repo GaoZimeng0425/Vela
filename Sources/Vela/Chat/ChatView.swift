@@ -96,7 +96,7 @@ struct ChatView: View {
                         .frame(width: Self.iconButtonHit, height: Self.iconButtonHit)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CapsuleButtonStyle())
                 .foregroundStyle(.secondary)
                 .help("关闭")
                 .accessibilityLabel("关闭对话窗口")
@@ -116,7 +116,7 @@ struct ChatView: View {
                 .frame(width: Self.iconButtonHit, height: Self.iconButtonHit)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CapsuleButtonStyle())
         .foregroundStyle(pin.isPinned ? Color.primary : Color.secondary)
         .help(pin.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
         .accessibilityLabel(pin.isPinned ? "取消置顶" : "置顶对话窗口")
@@ -241,8 +241,8 @@ struct ChatView: View {
                         permissionMenu.isOpen = false
                     }
                     .frame(width: Self.permissionMenuWidth)
-                    // 左缘比胶囊往外让 4pt:菜单里图标的横位置正好对上胶囊里的图标;贴到卡片边就不让了
-                    .padding(.leading, min(max(frame.minX - 4, 8), max(proxy.size.width - Self.permissionMenuWidth - 8, 8)))
+                    // 左缘与胶囊对齐:胶囊左右各留 12,下拉单里图标的横位置(外留白 4 加行内留白 8)正好对上胶囊里的图标;贴到卡片边就不让了
+                    .padding(.leading, min(max(frame.minX, 8), max(proxy.size.width - Self.permissionMenuWidth - 8, 8)))
                     .padding(.bottom, proxy.size.height - frame.minY + 4)
                 }
             }
@@ -307,20 +307,7 @@ struct ChatView: View {
     }
 
     private var sendButton: some View {
-        Button(action: send) {
-            HStack(spacing: 5) {
-                Text("发送").font(DesignTokens.Typography.bodyStrong)
-                Image(systemName: "return").font(DesignTokens.Typography.iconXs)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(canSend ? DesignTokens.Colors.fillEmphasis : DesignTokens.Colors.fillHover))
-            .foregroundStyle(canSend ? Color.primary : DesignTokens.Colors.textSecondary)
-        }
-        .buttonStyle(.plain)
-        .disabled(!canSend)
-        .help(feed.isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送")
-        .accessibilityLabel("发送")
+        ChatSendButton(enabled: canSend, hint: feed.isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送", action: send)
     }
 
     private var canSend: Bool {
@@ -335,8 +322,10 @@ struct ChatView: View {
     }
 }
 
-/// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当);圆角、字号、白阶、细线都从 `DesignTokens` 取
+/// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号、白阶、细线都从 `DesignTokens` 取
 enum ChatStyle {
+    /// 输入卡片那一排控件的高:语音按钮、权限档选择器、发送按钮等高(DESIGN.md「浮层」)
+    static let controlHeight: CGFloat = 30
     /// 消息气泡的内边距
     static let bubbleInset: CGFloat = 12
     static let bubbleVerticalInset: CGFloat = 8
@@ -484,6 +473,31 @@ private struct ChatBubble: View {
     }
 }
 
+/// 发送按钮(DESIGN.md「发送按钮」):与同一排的语音按钮、权限档选择器等高。
+/// 有字可发时白阶提到最高;没字时底退回一档、字变灰、点不了
+struct ChatSendButton: View {
+    let enabled: Bool
+    /// 悬停提示
+    let hint: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text("发送").font(DesignTokens.Typography.bodyStrong)
+                Image(systemName: "return").font(DesignTokens.Typography.iconXs)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: ChatStyle.controlHeight)
+            .foregroundStyle(enabled ? Color.primary : DesignTokens.Colors.textSecondary)
+        }
+        .buttonStyle(CapsuleButtonStyle(fill: enabled ? DesignTokens.Colors.fillEmphasis : DesignTokens.Colors.fillHover))
+        .disabled(!enabled)
+        .help(hint)
+        .accessibilityLabel("发送")
+    }
+}
+
 /// 轮的组头(照 ZCode):一行字加一个箭头,下面一道细线;点一下展开或收起这一轮的过程
 private struct HistoryHeader: View {
     let label: String
@@ -499,7 +513,7 @@ private struct HistoryHeader: View {
                     .rotationEffect(.degrees(open ? 90 : 0))
             }
             .font(DesignTokens.Typography.body)
-            .foregroundStyle(.secondary)
+            .modifier(HoverBrightenedText())  // 悬停时字亮一档(DESIGN.md「控件的状态」)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -538,7 +552,8 @@ private struct ToolGroup: View {
                         .opacity(open || hovering ? 1 : 0)
                 }
                 .font(DesignTokens.Typography.body)
-                .foregroundStyle(.secondary)
+                // 悬停时字亮一档,与轮的组头(HoverBrightenedText)同一个视觉;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
+                .foregroundStyle(hovering ? Color.primary : Color.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

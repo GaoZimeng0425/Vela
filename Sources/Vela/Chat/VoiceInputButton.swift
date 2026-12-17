@@ -11,17 +11,15 @@ struct VoiceInputButton: View {
     // 系统开了「减少动态效果」:形变改成直接切换(DESIGN.md「动效」)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let height: CGFloat = 30
     static let recordingWidth: CGFloat = 84
 
     var body: some View {
         Button(action: voice.toggle) {
             content
-                .frame(width: width, height: Self.height)
-                .background(Capsule().fill(background))
+                .frame(width: width, height: ChatStyle.controlHeight)
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CapsuleButtonStyle(fill: background))
         .disabled(voice.phase == .transcribing)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: voice.phase)
         .help(help)
@@ -52,7 +50,7 @@ struct VoiceInputButton: View {
     }
 
     private var width: CGFloat {
-        voice.phase == .recording ? Self.recordingWidth : Self.height
+        voice.phase == .recording ? Self.recordingWidth : ChatStyle.controlHeight
     }
 
     private var background: Color {

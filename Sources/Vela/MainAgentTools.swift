@@ -16,7 +16,7 @@ final class MainAgentTools: ToolExecuting {
     nonisolated static let loadSkillToolName = "load_skill"
 
     /// 能派的活:路由表里的干活 Agent(4.5 第 7 条),带各自的一句话说明
-    private let kinds: [(id: String, summary: String)]
+    private var kinds: [(id: String, summary: String)]
     let board: TaskLedger
     private weak var port: MainAgentPort?
     /// 在主 Agent 的账上按字面找(翻记录用;盘上当前这本与「重新开始」归档的旧账、内存里还没落盘的,限时间范围),
@@ -32,7 +32,9 @@ final class MainAgentTools: ToolExecuting {
     /// 本进程派出的任务的类型:看板要等 hub 投递才建卡,刚派出就捎话或停止时看板上可能还没有
     private var dispatchedKinds: [String: String] = [:]
 
-    nonisolated let specs: [ToolSpec]
+    /// 工具定义:派活那几条随能派的活变(/reload 换干活 Agent 时,见 replaceKinds),读在任何线程上
+    nonisolated var specs: [ToolSpec] { specBox.value }
+    private nonisolated let specBox: SpecBox
 
     init(kinds: [(id: String, summary: String)], board: TaskLedger, port: MainAgentPort?, memory: MemoryAccess? = nil,
          skills: MainAgentSkills? = nil,
@@ -45,7 +47,7 @@ final class MainAgentTools: ToolExecuting {
         self.ledgerSearch = ledgerSearch
         self.makeTaskID = makeTaskID
         self.skills = skills
-        specs = Self.specs(kinds: kinds) + (skills == nil ? [] : [Self.loadSkillSpec])
+        specBox = SpecBox(Self.specs(kinds: kinds) + (skills == nil ? [] : [Self.loadSkillSpec]))
     }
 
     /// 任务号:「t-」+ UUID 的最后一段(12 位十六进制)
@@ -61,6 +63,17 @@ final class MainAgentTools: ToolExecuting {
         }
         return nil
     }
+
+    /// 运行中重新加载干活 Agent 后(ADR-0031):换能派的活与派活那几条工具定义,其余工具定义原样留着、先后不变
+    func replaceKinds(_ newKinds: [(id: String, summary: String)]) {
+        kinds = newKinds
+        let fresh = Self.specs(kinds: newKinds)
+        let names = Set(fresh.map(\.name))
+        specBox.update { old in fresh + old.filter { !names.contains($0.name) } }
+    }
+
+    /// 能派的活(测试与摘要用)
+    var kindIDs: [String] { kinds.map(\.id) }
 
     /// 组装根接好主 Agent 的口之后再交进来(工具与口互相引用,先建工具后建口)
     func attach(_ port: MainAgentPort) { self.port = port }
@@ -245,4 +258,13 @@ struct PermissionAwareContext: RuntimeContextProviding {
                 + "可以先出方案。用户要动手,请他把对话窗口的权限档切回「标准」或「自动放行」。"
         }
     }
+}
+
+/// 工具定义的小盒子:主线程上换,模型请求在别的线程上读
+private final class SpecBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var specs: [ToolSpec]
+    init(_ specs: [ToolSpec]) { self.specs = specs }
+    var value: [ToolSpec] { lock.withLock { specs } }
+    func update(_ change: ([ToolSpec]) -> [ToolSpec]) { lock.withLock { specs = change(specs) } }
 }
