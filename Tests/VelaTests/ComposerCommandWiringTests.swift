@@ -31,7 +31,26 @@ struct ComposerCommandWiringTests {
             onNotice?(text)
         }
         func openSettings(at page: SettingsPage?) { calls.append("settings:\(page?.rawValue ?? "-")") }
-        func resumableConversations() async -> [ResumableConversation] { resumables }
+        /// 为真时读旧对话停在半路,等测试放行(`releaseList`)
+        var holdList = false
+        var onListHeld: (() -> Void)?
+        private var listGate: CheckedContinuation<Void, Never>?
+
+        func resumableConversations() async -> [ResumableConversation] {
+            let list = resumables
+            if holdList {
+                await withCheckedContinuation { continuation in
+                    listGate = continuation
+                    onListHeld?()
+                }
+            }
+            return list
+        }
+
+        func releaseList() {
+            listGate?.resume()
+            listGate = nil
+        }
         func resumeConversation(_ id: String) async {
             calls.append("resume:\(id)")
             onResume?()
@@ -120,6 +139,51 @@ struct ComposerCommandWiringTests {
         #expect(model.state.candidates.count == 1 && hint.detail == ComposerCommands.noResumesHint)
         model.pick(hint)
         #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
+    }
+
+    @Test("/resume:切回时还在读的那趟作废,切回前读出的表不写回;收起弹窗也作废正在读的")
+    func resumeCancelsPendingLoad() async throws {
+        let target = FakeTarget()
+        let late = Date(timeIntervalSince1970: 1_800_000_000)
+        target.resumables = [ResumableConversation(id: "20270101-060000-aaaaaa", lastAt: late, firstSaid: "旧的事", messageCount: 2)]
+        let model = model(for: target)
+        let textView = NSTextView()
+        type("/resume", into: textView, model: model)
+        await model.resumeLoad?.value
+        let row = try #require(model.state.candidates.first)
+
+        // 再弹出:后台那趟停在半路,这时选中切回
+        target.holdList = true
+        await withCheckedContinuation { continuation in
+            target.onListHeld = { continuation.resume() }
+            model.close()  // 收起再弹出才重读
+            type("/resume", into: textView, model: model)
+        }
+        let stale = try #require(model.resumeLoad)
+        await withCheckedContinuation { continuation in
+            target.onResume = { continuation.resume() }
+            model.pick(row)
+        }
+        #expect(stale.isCancelled)
+        target.holdList = false
+        target.releaseList()
+        await stale.value
+        type("/resume", into: textView, model: model)
+        #expect(model.state.candidates.map(\.detail) == [ComposerCommands.loadingResumesHint])  // 旧表没写回
+        await model.resumeLoad?.value
+
+        // 收起弹窗:正在读的那趟作废
+        target.holdList = true
+        await withCheckedContinuation { continuation in
+            target.onListHeld = { continuation.resume() }
+            model.close()
+            type("/resume", into: textView, model: model)
+        }
+        let pending = try #require(model.resumeLoad)
+        model.close()
+        #expect(pending.isCancelled)
+        target.releaseList()
+        await pending.value
     }
 
     @Test("其余接线:重新开始、停止、任务面板、设置")

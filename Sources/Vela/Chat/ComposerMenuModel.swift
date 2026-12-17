@@ -123,6 +123,9 @@ final class ComposerMenuModel: ObservableObject {
     /// 窗口不再是 key、对话窗口内容消失、输入框被程序改了字:收起
     func close() {
         blurPending = false
+        // 收起就不再等后台读盘:读 skill 库、读旧对话那两趟作废(读旧对话的在下一本之前停下,ADR-0032)
+        skillLoad?.cancel()
+        resumeLoad?.cancel()
         change { $0.blur() }
     }
 
@@ -182,7 +185,10 @@ final class ComposerMenuModel: ObservableObject {
         case .pin: togglePin()
         case .resume(let id, _, _):
             if let id {
-                resumeCache = nil  // 切回后当前这本归档、切回那本不再是旧账:下次弹出重读,不用这份旧表
+                // 切回后当前这本归档、切回那本不再是旧账:下次弹出重读,不用这份旧表;
+                // 还在读的那趟也作废,免得切回前读出的表在切回后写回来
+                resumeCache = nil
+                resumeLoad?.cancel()
                 actions.resume(id)
             }  // 说明行(还在读、没有旧对话)选中只收起
         case .reload:

@@ -97,6 +97,17 @@ struct ResumeConversationFlowTests {
         let whole = try #require(journal.loadLedger(head: book.head, neededOnly: false))
         #expect(whole.segments.count > needed.segments.count)
         #expect(journal.restoreLedger(from: whole) == journal.restoreLedger(from: needed))
+
+        // 旧账最后一轮停在工具调用与结果之间(调了工具、结果还没落账就退出了):两种读法拼出的仍相同
+        let last = try #require(journal.restoreLedger(from: needed).conversation.entries.map(\.seq).max())
+        let call = AssistantMessage(text: "", calls: [ToolCall(id: "c-dangling", name: "shell")])
+        let tail = SessionTape(id: book.head, journal: journal, now: Date.init)
+        await tail.record(.ledger(LedgerEntry(seq: last + 1, kind: .item(.assistant(call), .append))))
+        let neededTail = try #require(journal.loadLedger(head: book.head))
+        let wholeTail = try #require(journal.loadLedger(head: book.head, neededOnly: false))
+        let restored = journal.restoreLedger(from: neededTail)
+        #expect(restored.conversation.entries.contains { $0.seq == last + 1 })
+        #expect(journal.restoreLedger(from: wholeTail) == restored)
     }
 }
 
