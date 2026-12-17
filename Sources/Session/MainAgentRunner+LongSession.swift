@@ -105,7 +105,7 @@ extension MainAgentRunner {
     /// 之后来的输入照常开运行,但排在它后面、接着新账做,重新开始不会被悄悄撤销。
     public func startOver() async -> StartOverOutcome {
         await awaitRestore()
-        guard !isRunning, !startOverPending else { return .busy }
+        guard !ledgerBusy else { return .busy }
         startOverPending = true
         let tape = journal?.makeTape()
         let work = enqueue { [weak self] () -> StartOverOutcome in

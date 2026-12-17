@@ -84,6 +84,25 @@ final class AgentCommands {
         }
     }
 
+    /// /resume 的候选:能切回的旧对话(后台读盘)
+    func resumableConversations() async -> [ResumableConversation] {
+        await main.resumableConversations()
+    }
+
+    /// /resume 选中一条(ADR-0032):切回那段旧对话;在跑时不做,提示先停止。切回成功的提示在对话列表里(「已切回 … 的对话」)
+    func resume(_ id: String) async {
+        switch await main.resume(id) {
+        case .done:
+            break
+        case .busy:
+            status.show(.error("正在进行中,稍后再试"))
+        case .notFound:
+            status.show(.error("找不到这段旧对话"))
+        case .notSaved:
+            status.show(.error("没能写入会话记录,没有切回"))
+        }
+    }
+
     /// 一句告知:显示后转 idle,淡出期间保留文案
     private func notify(_ text: String) {
         status.show(.speaking(text: text))

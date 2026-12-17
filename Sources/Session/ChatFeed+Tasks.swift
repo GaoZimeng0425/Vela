@@ -74,16 +74,6 @@ extension ChatFeed {
     public func updateTask(_ entry: TaskEntry) {
         tasks[entry.taskID] = entry
     }
-
-    /// 派活的工具结果落账:把那一行工具调用换成任务卡(实时与回填都走这里)。认不出任务号就照常显示工具结果。
-    func placeTaskCard(callID: String, result: ToolResult) -> Bool {
-        guard result.ok, let taskID = TaskDispatchReceipt.taskID(in: result.detail),
-              let index = messages.lastIndex(where: {
-                  if case .tool(let id, _, _, _) = $0.kind { return id == callID } else { return false }
-              }) else { return false }
-        messages[index].kind = .task(taskID: taskID)
-        return true
-    }
 }
 
 /// `派活` 工具的回执(主 Agent 的工具结果):消息列表按它认出任务号、把那一行换成任务卡。

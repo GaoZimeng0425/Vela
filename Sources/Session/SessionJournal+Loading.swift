@@ -23,6 +23,19 @@ extension SessionJournal {
     /// 那段若是同一次运行里压缩换出来的,再往前读到这次运行的第一段。没有压缩成功过(或记录里没有下界)就读到链头。
     public func loadMainLedger(maxFiles: Int = 100_000, neededOnly: Bool = true) -> MainLedgerSegments? {
         guard let (lines, newest, orphanNotes) = newestAgentSegment() else { return nil }
+        return loadChain(lines: lines, newest: newest, orphanNotes: orphanNotes, maxFiles: maxFiles, neededOnly: neededOnly)
+    }
+
+    /// 读一本账(当前这本或归档的旧账):从 `head`(这本最新一段)沿 continuation 往前,读法同 `loadMainLedger`。
+    /// 段不在、读不出或不是主 Agent 的记录为 nil;外来的 id(写法不对)不读盘
+    public func loadLedger(head: String, maxFiles: Int = 100_000, neededOnly: Bool = true) -> MainLedgerSegments? {
+        guard Self.isWellFormedID(head), let lines = try? Self.readLines(fileURL(for: head)),
+              let parsed = Self.parse(lines, id: head), parsed.kind == .agent else { return nil }
+        return loadChain(lines: lines, newest: parsed, orphanNotes: [], maxFiles: maxFiles, neededOnly: neededOnly)
+    }
+
+    private func loadChain(lines: [JournalLine], newest: ParsedSession, orphanNotes: [JournalEntry.InboxNote],
+                           maxFiles: Int, neededOnly: Bool) -> MainLedgerSegments {
         var chain = [newest]  // 从新到旧
         var visited = Set<String>()
         while true {
@@ -42,7 +55,7 @@ extension SessionJournal {
         }
     }
 
-    /// 最新一段有账的 Agent 记录(或「重新开始」写的新账第一段)与它的全部行;
+    /// 最新一段有账的 Agent 记录(或「重新开始」写的新账第一段、切回旧对话写的第一段)与它的全部行;
     /// 连同比它新、没有账却有旁注的 Agent 记录里的旁注(从旧到新)。
     func newestAgentSegment() -> (lines: [JournalLine], parsed: ParsedSession, orphanNotes: [JournalEntry.InboxNote])? {
         var orphans: [JournalEntry.InboxNote] = []
@@ -62,10 +75,10 @@ extension SessionJournal {
                 return (lines, parsed)
             }
             // 没有账、有旁注:收下输入后还没写开场条目就退出的那次运行
-            orphans = parsedGroup.filter { !$0.parsed.hasLedger && !$0.parsed.restartsLedger }
+            orphans = parsedGroup.filter { !$0.parsed.hasLedger && !$0.parsed.startsBook }
                 .sorted { $0.parsed.id < $1.parsed.id }.flatMap(\.parsed.unread) + orphans
-            let candidates = parsedGroup.filter { $0.parsed.hasLedger || $0.parsed.restartsLedger }
-            // 被同组别的文件接上(continuation)或归档(重新开始)的那个更旧,先排除;剩下的取账序号最大的
+            let candidates = parsedGroup.filter { $0.parsed.hasLedger || $0.parsed.startsBook }
+            // 被同组别的文件接上(continuation、切回)或归档(重新开始、切回)的那个更旧,先排除;剩下的取账序号最大的
             let superseded = Set(candidates.flatMap { [$0.parsed.continues, $0.parsed.archived].compactMap { $0 } })
             if let newest = candidates.filter({ !superseded.contains($0.parsed.id) }).max(by: {
                 ($0.parsed.ledger.last?.seq ?? 0, $0.parsed.id) < ($1.parsed.ledger.last?.seq ?? 0, $1.parsed.id)
@@ -114,6 +127,7 @@ extension SessionJournal {
             for line in text.split(separator: "\n").prefix(8) {
                 guard let parsed = try? decoder.decode(JournalLine.self, from: Data(line.utf8)) else { continue }
                 if case .continuation(let c) = parsed.entry { next = c.from; break }
+                if case .ledgerResume(let r) = parsed.entry { next = r.resumed; break }
                 if case .ledgerRestart = parsed.entry { break }
                 if case .item = parsed.entry { break }
                 if case .ledgerRecord = parsed.entry { break }

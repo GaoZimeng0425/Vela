@@ -204,65 +204,56 @@ public final class ChatFeed: ObservableObject {
     /// 用会话日志填充(启动时回读整本长期会话的原样投影);`unread`:上次进了收件口却没读到的话,按来源显示、标「未处理」接在后面。
     /// 回填前已经上屏的(拼账还在后台时就来了的输入)排在回填的历史之后。
     public func seed(_ conversation: Conversation, unread: [JournalEntry.InboxNote] = []) {
-        let earlier = messages
-        messages = []
-        draftIndex = nil
-        for item in conversation.items { append(item) }
-        if messages.count > Self.seedMessageLimit { messages.removeFirst(messages.count - Self.seedMessageLimit) }
+        var history = Projection(nextID: nextID)
+        for item in conversation.items { history.apply(item) }
+        if history.messages.count > Self.seedMessageLimit { history.messages.removeFirst(history.messages.count - Self.seedMessageLimit) }
         for note in unread {
             let label = EventInputLabel.parse(note.text)
             if let label, !label.source.isPerson {
-                add(.eventLabel(label.title, label.source), mark: .unprocessed)
+                history.add(.eventLabel(label.title, label.source), mark: .unprocessed)
             } else {
                 let body = label?.body ?? note.text
-                add(.user(Self.said(in: body) ?? body, note.source.isPerson ? note.source : .text), mark: .unprocessed)
+                history.add(.user(Self.said(in: body) ?? body, note.source.isPerson ? note.source : .text), mark: .unprocessed)
             }
         }
-        messages += earlier
         draftIndex = nil
+        nextID = history.nextID
+        messages = history.messages + messages  // 一次赋值
+    }
+
+    /// 压缩点处的分隔行(切回旧对话回填完整历史时)
+    public static let compactedDivider = "以上内容已压缩成摘要"
+
+    /// 切回旧对话(/resume,ADR-0032):列表清空,整本历史上屏(原样投影,不设条数上限——压缩前的原话也在),
+    /// 每次压缩成功处(被盖住的最后一条原话之后)加一行分隔,最后一行提示。拼好局部数组一次赋值
+    public func showHistory(_ conversation: Conversation, notice: String) {
+        var history = Projection(nextID: nextID)
+        let dividers = Self.compactionDividers(conversation)
+        for entry in conversation.entries {
+            guard case .item(let item, .append) = entry.kind else { continue }
+            history.apply(item)
+            if dividers.contains(entry.seq) { history.add(.notice(Self.compactedDivider)) }
+        }
+        history.add(.notice(notice))
+        inputMessageIDs = [:]
+        draftIndex = nil
+        nextID = history.nextID
+        messages = history.messages
     }
 
     // MARK: - 私有
 
+    /// 实时入账的一条:同回读的规则,作用在当前列表上(流式草稿就地替换)
     private func append(_ item: ConversationItem) {
-        switch item {
-        case .user(let text):
-            if let said = Self.said(in: text) {
-                add(.user(said, .voice))
-            } else if let label = EventInputLabel.parse(text) {
-                if label.source.isPerson {
-                    add(.user(Self.said(in: label.body) ?? label.body, label.source))
-                } else {
-                    add(.eventLabel(label.title, label.source))
-                }
-            } else {
-                add(.notice(text.trimmingCharacters(in: CharacterSet(charactersIn: "〔〕"))))
-            }
-        case .observation:
-            break
-        case .assistant(let message):
-            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let index = draftIndex {
-                if text.isEmpty { remove(at: index) } else { messages[index].kind = .assistant(text) }
-            } else if !text.isEmpty {
-                add(.assistant(text))
-            }
-            draftIndex = nil
-            for call in message.calls {
-                add(.tool(callID: call.id, name: call.name, summary: call.argumentSummary, status: .running))
-            }
-        case .toolResult(let callID, let name, let result):
-            if name == TaskDispatchReceipt.toolName, placeTaskCard(callID: callID, result: result) { return }
-            guard let index = messages.lastIndex(where: {
-                if case .tool(let id, _, _, _) = $0.kind { return id == callID } else { return false }
-            }), case .tool(let id, let name, let summary, _) = messages[index].kind else { return }
-            messages[index].kind = .tool(callID: id, name: name, summary: summary,
-                                         status: result.ok ? .ok(result.detail) : .failed(result.detail))
-        }
+        var live = Projection(messages: messages, nextID: nextID, draft: draftIndex)
+        live.apply(item)
+        nextID = live.nextID
+        messages = live.messages
+        draftIndex = live.draft
     }
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
-    static func said(in text: String) -> String? {
+    nonisolated static func said(in text: String) -> String? {
         let cut = ["\n用户指了", "\n" + MainAgentInput.skillHeader, "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
         let body = cut.map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"

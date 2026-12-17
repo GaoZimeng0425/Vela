@@ -87,7 +87,9 @@ public struct SessionJournal: Sendable {
         let audioCutoff = now().addingTimeInterval(-Double(audioDays) * 86_400)
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
         // 主 Agent 链上还要留的段(连同附件目录)不按 30 天删:要等段里的条目都不在模型视图里、且从最旧删起
+        // 归档的旧账最新一段还在保留期内的,同样保护(切回旧对话要整本拼得回,ADR-0032)
         let protected = protectedAgentSegments(cutoff: cutoff, load: mainLedger ?? loadMainLedger())
+            .union(protectedArchivedSegments(cutoff: cutoff))
         func modified(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
         // 先补后删:这次要删的记录文件先交给记忆对一遍,补不进的留着
         let deleting = Set(names.filter { $0.hasSuffix(".jsonl") }.map { String($0.dropLast(".jsonl".count)) }
