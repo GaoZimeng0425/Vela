@@ -20,18 +20,17 @@ struct ControlStateBody<Label: View>: View {
     var fill: Color? = nil
     var isOn = false
     let isPressed: Bool
-    // 点没点不了从环境里读:按钮样式的配置里没有这一项
+    // 现在点没点得了从环境里读:按钮样式的配置里没有这一项
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     var body: some View {
         label
             .background(Capsule().fill(fill ?? .clear))
-            .overlay(Capsule().fill(isOn || hovering ? ControlState.hoverFill : .clear))
+            // 高亮在画的时候才看「现在点没点得了」:指针没挪开,控件从点不了变回能点,高亮自己回来
+            .overlay(Capsule().fill(isOn || (hovering && isEnabled) ? ControlState.hoverFill : .clear))
             .opacity(isPressed ? ControlState.pressedOpacity : 1)
-            .onHover { hovering = $0 && isEnabled }
-            // 指针没挪开控件就点不了了(识别中的语音按钮、清空的发送按钮):收掉悬停
-            .onChange(of: isEnabled) { _, enabled in if !enabled { hovering = false } }
+            .onHover { hovering = $0 }
     }
 }
 

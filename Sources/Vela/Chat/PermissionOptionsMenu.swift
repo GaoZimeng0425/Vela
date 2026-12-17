@@ -26,6 +26,7 @@ struct PermissionOptionsMenu: View {
             .foregroundStyle(Self.tint(for: options.mode))
             .padding(.horizontal, DesignTokens.Spacing.md)
             .frame(height: ChatStyle.controlHeight)
+            // 点击区就是这 30pt 高的整条,不收成胶囊:选择器点四个角也该开
         }
         // 下拉单开着时胶囊保持悬停的样子(isOn)
         .buttonStyle(CapsuleButtonStyle(fill: DesignTokens.Colors.fillHover, isOn: isOpen))

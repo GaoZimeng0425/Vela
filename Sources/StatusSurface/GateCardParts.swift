@@ -118,7 +118,7 @@ public struct GateButtons: View {
 }
 
 /// 放行卡上的一个按钮:图标 + 文字 + 同色的字淡同色底的胶囊(对话窗口里状态徽标的画法),不用实心块也不用描边,
-/// 按下时整颗变淡。文案、图标、颜色按角色在这里定一次,两处不会走样
+/// 按下时整颗变淡,悬停时底亮一档。文案、图标、颜色按角色在这里定一次,两处不会走样
 public struct GateButton: View {
     /// 三个按钮;卡上从左到右的次序在 `GateButtons` 里排
     public enum Role: CaseIterable {

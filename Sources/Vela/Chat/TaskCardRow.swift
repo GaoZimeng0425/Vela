@@ -75,8 +75,10 @@ struct TaskCardRow: View {
     @ViewBuilder
     private var stopButton: some View {
         if let stop = actions.stop, let entry, !entry.stage.isFinished {
+            // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);圆底贴着符号画,不给 28pt 的点击区——会把收起行撑高
             Button { stop(taskID) } label: { Image(systemName: "stop.circle") }
-                .buttonStyle(.borderless)
+                .buttonStyle(CapsuleButtonStyle())
+                .foregroundStyle(.secondary)
                 .help("停止这件任务")
                 .accessibilityLabel("停止任务 \(taskID)")
         }
