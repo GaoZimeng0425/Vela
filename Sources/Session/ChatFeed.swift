@@ -93,7 +93,7 @@ public final class ChatFeed: ObservableObject {
     /// 循环的播报:思考开新草稿位、文字增量写草稿、日志追加落成消息、读进的输入标已读。
     /// 替换条目、压缩记录与请求配置不进给人看的原样投影,所以不接那几种(ADR-0028:接谁不接谁由注册决定)
     public func handle(_ event: Thinking) {
-        draftIndex = nil
+        dropDraft()
     }
 
     public func handle(_ event: TextDelta) {
@@ -148,8 +148,15 @@ public final class ChatFeed: ObservableObject {
         case .truncated: add(.notice("输出被截断"))  // 已写的内容照常上屏,这里只出一行提示(ADR-0026 4.2)
         case .done, .empty: break
         }
-        draftIndex = nil
+        dropDraft()
         isRunning = false
+    }
+
+    /// 丢掉还没等到回复入账的草稿:那一半不入账(吐字后断流、重试或出错收尾,ADR-0026 4.1),不留成一条像是说完了的话。
+    /// 被打断的半句先由循环入账、草稿随之落成消息(ADR-0026 4.3),到这里已经没有草稿,不受影响
+    private func dropDraft() {
+        if let index = draftIndex { messages.remove(at: index) }
+        draftIndex = nil
     }
 
     // MARK: - 收件口(ADR-0024 4.4 / 4.7 第 2 条)

@@ -8,7 +8,7 @@ import TaskBoard
 
 /// 用量端到端的一段:运行器把这次运行账上各条回复的用量累加(TokenUsage.sum)→ 结果事件正文带上 →
 /// 看板读回 TaskCard.usage(ADR-0026 第 3 节、第 14 节欠下的端到端)。
-/// 现在的循环还不往账上挂用量(那是甲的事),账用手工构造的;循环挂上后的完整端到端等甲合并后补
+/// 这里只钉接缝,账用手工构造的;走真循环(回复挂账 → 运行器合计 → 结果)的端到端在 `LoopWiringTests` 的「一次运行的用量(端到端)」
 @MainActor
 @Suite("用量:运行器累加到看板")
 struct TaskUsageEndToEndTests {

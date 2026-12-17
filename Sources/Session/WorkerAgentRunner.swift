@@ -62,7 +62,7 @@ public enum WorkerTaskFailure: String, Sendable, Equatable {
     case approvalDenied
     case error
     case stopped
-    /// 输出被截断(ADR-0026 4.2):被截断的回复原本带工具调用,任务做不下去。这一版循环还不产生它
+    /// 输出被截断(ADR-0026 4.2):被截断的回复原本带工具调用,任务做不下去(ADR-0026 第 15 节)
     case truncated
 }
 
@@ -79,7 +79,7 @@ public struct WorkerTaskResult: Sendable, Equatable {
     /// 捎话:读到几条、没读几条
     public let noticesRead: Int
     public let noticesUnread: Int
-    /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节,任务卡上那一行用它);没数据为 nil。这一版循环还不累加
+    /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节,任务卡上那一行用它);没数据为 nil
     public let usage: TokenUsage?
 
     public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: TokenUsage? = nil) {
@@ -279,7 +279,7 @@ public final class WorkerAgentRunner {
         return PlanningLimitedTools(inner: StreakBudgetExecutor(inner: tracked, budgets: ["look": 2]), permissions: live)
     }
 
-    /// 一次运行的结局(内部;`truncatedEnding` 的结论要直接单测——现在的循环还产不出截断,走不到端到端)
+    /// 一次运行的结局(内部;`truncatedEnding` 的结论直接单测,端到端走真循环的那条在 `LoopWiringTests` 末尾)
     struct Ending {
         let result: WorkerTaskResult.Outcome
         let journal: JournalEntry.SessionEnd.Outcome
@@ -297,11 +297,11 @@ public final class WorkerAgentRunner {
     }
 
     /// 结局映射(ADR-0026 4.2、第 6、8 节):截断、步数用尽、原地打转(带原因)各按各的交;
-    /// `usage` 是这次运行账上各条回复的用量合计
+    /// `usage` 是这次运行账上各条回复的用量合计——跑完以后再数(跑之前数只有旧账,这次的回复还没进去)
     private func drive(_ loop: AgentLoop, _ ledger: Conversation, opening: [OpeningInput], taskID: String) async -> Ending {
-        let usage = Self.usageSum(of: ledger)
         do {
             let outcome = try await loop.run(ledger, opening: opening)
+            let usage = Self.usageSum(of: outcome.conversation)
             // 输出被截断(ADR-0026 4.2):回复里原本带的工具调用全被丢下(droppedCalls > 0)就做不下去,交失败;
             // 没带调用就是结论,照常交完成,结论末尾注明被截断。会话记录结局都用 .truncated
             if outcome.truncated {
@@ -320,6 +320,7 @@ public final class WorkerAgentRunner {
             return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done,
                           reason: nil, usage: usage)
         } catch let aborted as LoopAborted {
+            let usage = Self.usageSum(of: aborted.conversation)
             // 先看停止:等放行时被停止,放行以拒绝返回、循环报的是放行被拒,但这次运行是被停下的
             if aborted.underlying is CancellationError || Task.isCancelled {
                 _ = approvals.takeTimedOut(taskID: taskID)  // 等过时限后又被停止:记号也清掉,不留给同号的下一次
@@ -333,6 +334,7 @@ public final class WorkerAgentRunner {
             let detail = "\(aborted.reason):\(aborted.underlying.localizedDescription)"
             return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail, usage: usage)
         } catch {
+            let usage = Self.usageSum(of: ledger)
             let detail = error.localizedDescription
             return Ending(result: .failed(.error, detail: error.localizedDescription), journal: .failed, reason: detail,
                           usage: usage)

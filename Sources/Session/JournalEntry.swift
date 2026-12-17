@@ -251,7 +251,7 @@ public enum JournalEntry: Sendable, Equatable {
             case interrupted
             case denied
             case failed
-            /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,已写的内容照常入账。这一版循环还不产生它
+            /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,已写的内容照常入账;循环按「输出被截断」收尾时由运行器写(ADR-0026 第 15 节)
             case truncated
             /// 没听到内容
             case empty

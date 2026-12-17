@@ -6,8 +6,8 @@ import StatusSurface
 @testable import Session
 
 /// 二·丙接线(ADR-0026 第 10 节):重试策略挂钩(4.1)、收尾一问(第 6 节)、截断与原地打转的结局映射(4.2、第 8 节)、
-/// 一轮没回上的「未处理」标记(4.4)、标题栏用量(第 3 节)。循环的新行为(一步多调用、截断交付)由另一批改,
-/// 这里用假模型按现有循环走到能走到的位置;走不到的(截断的交付)直接测结论类型
+/// 一轮没回上的「未处理」标记(4.4)、标题栏用量(第 3 节)。循环的新行为(一步多调用、截断交付、用量挂账)已合进来,
+/// 文件末尾那几条走真循环端到端;前面的用假模型按剧本走到能走到的位置,走不到的直接测结论类型
 @MainActor
 @Suite("二·丙接线", .timeLimit(.minutes(2)))
 struct LoopWiringTests {
@@ -24,8 +24,16 @@ struct LoopWiringTests {
     final class ScriptedModel: LanguageModel, @unchecked Sendable {
         enum Beat {
             case say(String)
-            case call(String, [String: String] = [:])
+            case call(String, [String: String] = [:], usage: TokenUsage? = nil)
             case fail(ModelFailure)
+            /// 吐了一段字之后出错(值得重试的那类)
+            case breakAfter(String, ModelFailure)
+            /// 回复带用量(接口在最后一个数据块回报)
+            case sayWithUsage(String, TokenUsage)
+            /// 输出被截断:吐了一段字,结束原因是长度;`calls` 是回复里原本带着的调用
+            case truncated(String, calls: [ToolCall] = [])
+            /// 吐了一段字之后一直不说,直到被取消
+            case hold(String)
         }
 
         private let lock = NSLock()
@@ -63,12 +71,32 @@ struct LoopWiringTests {
                 case .say(let text):
                     continuation.yield(.done(AssistantMessage(text: text)))
                     continuation.finish()
-                case .call(let name, let args):
+                case .call(let name, let args, let usage):
+                    if let usage { continuation.yield(.usage(usage)) }
                     continuation.yield(.done(AssistantMessage(text: "", calls: [ToolCall(id: "c-\(name)", name: name,
                                                                                           arguments: .object(args.mapValues { .string($0) }))])))
                     continuation.finish()
                 case .fail(let failure):
                     continuation.finish(throwing: CarriedFailure(failure: failure))
+                case .breakAfter(let text, let failure):
+                    continuation.yield(.textDelta(text))
+                    continuation.finish(throwing: CarriedFailure(failure: failure))
+                case .sayWithUsage(let text, let usage):
+                    continuation.yield(.usage(usage))
+                    continuation.yield(.done(AssistantMessage(text: text)))
+                    continuation.finish()
+                case .truncated(let text, let calls):
+                    if !text.isEmpty { continuation.yield(.textDelta(text)) }
+                    continuation.yield(.finished(.length))
+                    continuation.yield(.done(AssistantMessage(text: text, calls: calls)))
+                    continuation.finish()
+                case .hold(let text):
+                    let task = Task {
+                        continuation.yield(.textDelta(text))
+                        try? await Task.sleep(for: .seconds(60))
+                        continuation.finish(throwing: CancellationError())
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
                 }
             }
         }
@@ -400,7 +428,7 @@ struct LoopWiringTests {
         #expect(WorkerAgentRunner.usageSum(of: Conversation()) == nil)
     }
 
-    @Test("一次运行带用量:结果里就有(现在的循环还不往账上挂用量,直接测累加与结果的接缝)")
+    @Test("一次运行带用量:结果进收尾行的接缝(走真循环的合计见文件末尾「一次运行的用量(端到端)」)")
     func runCarriesUsage() throws {
         // usageSum 已由上一条钉住;这里钉结果接缝:WorkerTaskResult.usage 进收尾行
         let usage = TokenUsage(input: 9, output: 3, cachedInput: 4, total: 12)
@@ -502,5 +530,115 @@ struct LoopWiringTests {
         #expect(feed.messages.last?.mark == nil)  // 开轮去掉「待处理」
         feed.markInputsUnprocessed(["event:5"])
         #expect(feed.messages.last?.mark == .unprocessed)
+    }
+
+    // MARK: - 端到端(循环的新行为合进来之后)
+
+    private func journalOutcome(_ journal: SessionJournal, _ id: String) throws -> JournalEntry.SessionEnd.Outcome? {
+        try SessionJournal.readLines(journal.fileURL(for: id)).compactMap {
+            if case .sessionEnd(let end) = $0.entry { return end.outcome }
+            return nil
+        }.last
+    }
+
+    private func assistantTexts(_ feed: ChatFeed) -> [String] {
+        feed.messages.compactMap { if case .assistant(let text) = $0.kind { text } else { nil } }
+    }
+
+    private func notices(_ feed: ChatFeed) -> [String] {
+        feed.messages.compactMap { if case .notice(let text) = $0.kind { text } else { nil } }
+    }
+
+    /// 等到条件成立(最多 5 秒)
+    private func until(_ condition: @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<1_000 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+
+    @Test("一次运行的用量(端到端):各条回复的用量挂账,结果里是这次运行的合计;出错的运行带着已花掉的")
+    func usageThroughLoop() async {
+        let first = TokenUsage(input: 100, output: 20, cachedInput: 60)
+        let second = TokenUsage(input: 50, output: 10, cachedInput: 30)
+        let done = ScriptedModel([.call("click", usage: first), .sayWithUsage("好了", second)])
+        let result = await worker(done).run(task, inbox: AgentInbox()) { _ in }
+        #expect(result.outcome == .completed(conclusion: "好了"))
+        #expect(result.usage == TokenUsage(input: 150, output: 30, cachedInput: 90, total: 180))
+        // 第二问出错收尾:第一问的用量照样带着
+        let broke = ScriptedModel([.call("click", usage: first), .fail(ModelFailure(kind: .rejected))])
+        let failed = await worker(broke).run(task, inbox: AgentInbox()) { _ in }
+        guard case .failed(.error, _) = failed.outcome else { Issue.record("\(failed.outcome)"); return }
+        #expect(failed.usage == first)
+        // 接口没回报用量:没有
+        let bare = ScriptedModel([.say("好了")])
+        let plain = await worker(bare).run(task, inbox: AgentInbox()) { _ in }
+        #expect(plain.usage == nil)
+    }
+
+    @Test("输出被截断(端到端):带着调用被截断交失败、详情是已写的文字,会话记录结局是截断;没带调用交完成并注明")
+    func truncatedThroughLoop() async throws {
+        let journal = tempJournal()
+        defer { try? FileManager.default.removeItem(at: journal.directory) }
+        let call = ToolCall(id: "c-click", name: "click", arguments: .object([:]))
+        let withCalls = ScriptedModel([.truncated("先打开", calls: [call])])
+        let failed = await worker(withCalls, journal: journal).run(task, inbox: AgentInbox()) { _ in }
+        #expect(failed.outcome == .failed(.truncated, detail: "先打开"))
+        #expect(try journalOutcome(journal, try #require(failed.journalID)) == .truncated)
+        // 没带调用:已写的就是结论,交完成,结论末尾注明被截断
+        let bare = ScriptedModel([.truncated("桌面整理完了")])
+        let completed = await worker(bare).run(task, inbox: AgentInbox()) { _ in }
+        #expect(completed.outcome == .completed(conclusion: "桌面整理完了(输出被截断)"))
+    }
+
+    @Test("主 Agent 的收尾:输出被截断时消息列表出一行「输出被截断」,已写的字照常上屏")
+    func truncatedNoticeInFeed() async {
+        let model = ScriptedModel([.truncated("说到一半")])
+        let feed = ChatFeed()
+        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), tts: Speech(),
+                                   modelName: "m", feed: feed)
+        main.receive(.person(id: "event:1", source: .text, transcript: "你好"))
+        await main.settle()
+        #expect(assistantTexts(feed) == ["说到一半"])
+        #expect(notices(feed).last == "输出被截断")
+    }
+
+    @Test("吐了字之后断流、重试成功:消息列表里不留那一半,只有完整的回复;重试用尽也不留")
+    func brokenStreamLeavesNoDraft() async {
+        let model = ScriptedModel([.breakAfter("吐了一半", ModelFailure(kind: .network)), .say("完整的话")])
+        let feed = ChatFeed()
+        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), tts: Speech(),
+                                   modelName: "m", feed: feed, retryPolicy: RetryPolicy(baseDelay: .milliseconds(2)))
+        main.receive(.person(id: "event:1", source: .text, transcript: "你好"))
+        await main.settle()
+        #expect(assistantTexts(feed) == ["完整的话"])
+        // 吐了一半之后当场放弃(不值得重试):那一半同样不留
+        let rejected = ScriptedModel([.breakAfter("又吐了一半", ModelFailure(kind: .rejected))])
+        let other = ChatFeed()
+        let second = MainAgentRunner(model: rejected, tools: FakeWorkerTools(), status: Panel(), tts: Speech(),
+                                     modelName: "m", feed: other)
+        second.receive(.person(id: "event:2", source: .text, transcript: "再来"))
+        await second.settle()
+        #expect(assistantTexts(other).isEmpty)
+        #expect(notices(other).contains { $0.hasPrefix("出错") })
+    }
+
+    @Test("说话说到一半被停止:已说的半句留在消息列表里(只留一条),后面是「已打断」;账上有它,下一次请求带着")
+    func stoppedSpeechStaysOnce() async throws {
+        let model = ScriptedModel([.hold("我先说一半")])
+        let feed = ChatFeed()
+        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), tts: Speech(),
+                                   modelName: "m", feed: feed)
+        main.receive(.person(id: "event:1", source: .text, transcript: "你好"))
+        let shown = await until { self.assistantTexts(feed) == ["我先说一半"] }
+        #expect(shown)
+        main.stop()
+        await main.settle()
+        #expect(assistantTexts(feed) == ["我先说一半"])
+        #expect(notices(feed).last == "已打断")
+        let spoken = main.lastLog?.entries.last { if case .assistant? = $0.item { true } else { false } }
+        #expect(spoken?.item == .assistant(AssistantMessage(text: "我先说一半")))
+        #expect(spoken?.interrupted == true)
     }
 }
