@@ -4,15 +4,27 @@ import Foundation
 // 循环测试共用的替身:按剧本回复的模型、按工具名安排结果的工具、每步一条观察的传感器、按次现画的尾部、会记日志的压缩口。
 // 对照样本(`LoopGoldenTests`)与各点的测试(`LoopHooksTests`)都用它们,剧本才写得一样。
 
-/// 一步的剧本:回一条(可带文字增量),或出错
+/// 一步的剧本:回一条(可带文字增量、结束原因、接口回报的用量),或出错
 struct ScriptedBeat: Sendable {
     var reply = AssistantMessage(text: "")
     var deltas: [String] = []
+    /// 接口回报的结束原因(ADR-0026 4.2):`length` = 输出被截断
+    var finish: ModelFinishReason?
+    /// 接口回报的用量(ADR-0026 第 3 节)
+    var usage: TokenUsage?
     var failure: (any Error)?
 
     static func say(_ text: String, deltas: [String] = []) -> ScriptedBeat {
         var beat = ScriptedBeat(reply: AssistantMessage(text: text))
         beat.deltas = deltas
+        return beat
+    }
+
+    /// 输出被截断的一条:带这些文字增量、这条回复、结束原因 `length`
+    static func truncated(_ reply: AssistantMessage, deltas: [String]) -> ScriptedBeat {
+        var beat = ScriptedBeat(reply: reply)
+        beat.deltas = deltas
+        beat.finish = .length
         return beat
     }
 
@@ -48,10 +60,14 @@ final class ScriptedLoopModel: LanguageModel, @unchecked Sendable {
         onStep(lock.withLock { seen.count })
         return AsyncThrowingStream { continuation in
             if let failure = beat.failure {
+                // 吐了字之后才断的(吐字后断流那一类):增量先到,再抛错
+                for delta in beat.deltas { continuation.yield(.textDelta(delta)) }
                 continuation.finish(throwing: failure)
                 return
             }
             for delta in beat.deltas { continuation.yield(.textDelta(delta)) }
+            if let finish = beat.finish { continuation.yield(.finished(finish)) }
+            if let usage = beat.usage { continuation.yield(.usage(usage)) }
             continuation.yield(.done(beat.reply))
             continuation.finish()
         }
@@ -60,7 +76,9 @@ final class ScriptedLoopModel: LanguageModel, @unchecked Sendable {
     var requests: [ModelRequest] { lock.withLock { seen } }
 }
 
-/// 按工具名安排结果;没安排的成功
+/// 按工具名安排结果;没安排的成功。
+/// `calm` 里的工具声明「不用先看最新屏幕」(只读工具、主 Agent 的工具那一类,可以几个排在同一步);
+/// `parallel` 里的再声明「能同时跑」。其余按默认:要看最新屏幕、不能并行(ADR-0026 第 7 节)
 struct ScriptedTools: ToolExecuting {
     enum Behavior: Sendable {
         case ok(String)
@@ -76,8 +94,11 @@ struct ScriptedTools: ToolExecuting {
     let specs: [ToolSpec]
     var behavior: [String: Behavior] = [:]
 
-    init(specs: [String], behavior: [String: Behavior] = [:]) {
-        self.specs = specs.map { ToolSpec(name: $0, description: $0, parameters: []) }
+    init(specs: [String], behavior: [String: Behavior] = [:], calm: Set<String> = [], parallel: Set<String> = []) {
+        self.specs = specs.map {
+            ToolSpec(name: $0, description: $0, parameters: [],
+                     needsFreshObservation: !(calm.contains($0) || parallel.contains($0)), runsConcurrently: parallel.contains($0))
+        }
         self.behavior = behavior
     }
 

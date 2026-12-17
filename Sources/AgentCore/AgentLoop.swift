@@ -15,13 +15,14 @@ public struct LoopOutcome: Sendable, Equatable {
     public let lastToolOK: Bool
     /// 是否因步数上限被强制收口
     public let hitStepLimit: Bool
-    /// 是否因原地打转提前收口:连着 `AgentLoop.stuckStepLimit` 步,这一步的调用都在执行前被拦下(效果 refused)
+    /// 是否因原地打转提前收口:连着 `AgentLoop.stuckStepLimit` 步,这一步的调用都在执行前被拦下(效果 refused),
+    /// 或空转识别的另两路信号到了数(ADR-0026 第 8 节)
     public let stuck: Bool
     /// 挂钩在步边界上收的口(为什么收;ADR-0028);循环自己走到头的(模型不再调工具、步数用尽)为 nil
     public let boundaryEnding: TurnEnding?
-    /// 原地打转是哪一路信号认出来的(ADR-0026 第 8 节);不是原地打转为 nil。这一版只有「连着被拦」一路
+    /// 原地打转是哪一路信号认出来的(ADR-0026 第 8 节):连着被拦、同参数重复、连续失败;不是原地打转为 nil
     public let stuckReason: StuckReason?
-    /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,这一轮按「输出被截断」收尾。这一版循环还不产生它
+    /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,这一轮按「输出被截断」收尾,已写的内容照常入账
     public let truncated: Bool
     /// 被截断的回复里本来有、因截断不留在账上的工具调用有几条
     public let droppedCalls: Int
@@ -62,7 +63,7 @@ public struct LoopAborted: Error {
     public static let hookErrorReason = "挂钩出错"
 }
 
-/// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具、步数用尽,或原地打转。
+    /// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具、步数用尽、原地打转,或输出被截断。
 /// 循环只留骨架和固定的点:每个点、每种播报都往事件实例 `LoopEvents` 发一次,功能各写成挂钩挂上去(ADR-0028)——
 /// 循环是它认识「别人的决定」的唯一方式,循环不认识任何一个挂钩。
 /// 门控在执行器装饰里(「调用执行前」排在它之前),模型选择在 `LanguageModel` 实现里。
@@ -84,9 +85,8 @@ public struct AgentLoop: Sendable {
     /// 循环步数上限(默认 30,2026-11-05 由 5 调大:每步只放一个动作,5 步不够真实任务;
     /// 收口以打断+门控为主,墙只作保险丝)
     private let maxSteps: Int
-    /// 一轮最多执行几个调用(默认 1):GUI 动作每一步都应基于最新观察;
-    /// 也堵住「同批里先切前台、门控读到的还是旧 app」的检查-执行错位(评审 H1)
-    private let maxCallsPerTurn: Int
+    /// 一步里最多几个调用同时跑(ADR-0026 第 7 节):工具声明了能同时跑的、与同组的一起跑,超出排队
+    public static let concurrentCallLimit = 4
     /// 本次运行的收件口(ADR-0024 4.4);nil = 不收运行中的新输入
     private let inbox: AgentInbox?
     /// 步边界上的压缩检查口(ADR-0024 4.8 第 3 条);默认不压缩
@@ -100,10 +100,10 @@ public struct AgentLoop: Sendable {
     private let events: LoopEvents
 
     /// - Parameter events: 事件实例。不传 = 循环自己建一个、只挂内置挂钩(单独跑循环、测试用);
-    ///   传了就由传的人按顺序注册好:会话记录最先,然后状态块、记忆目录、空转识别(ADR-0028 第 6 节)
+    ///   传了就由传的人按顺序注册好:会话记录最先,然后状态块、记忆目录、空转识别、一步多调用的规则(ADR-0028 第 6 节)
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
-        maxSteps: Int = 30, maxCallsPerTurn: Int = 1, inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
+        maxSteps: Int = 30, inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
         modelName: String? = nil, runFirstSeq: Int? = nil, events: LoopEvents? = nil
     ) {
         self.model = model
@@ -111,7 +111,6 @@ public struct AgentLoop: Sendable {
         self.sensors = sensors
         self.system = system
         self.maxSteps = max(1, maxSteps)
-        self.maxCallsPerTurn = max(1, maxCallsPerTurn)
         self.inbox = inbox
         self.compactor = compactor
         self.modelName = modelName
@@ -121,6 +120,7 @@ public struct AgentLoop: Sendable {
         } else {
             let own = LoopEvents()
             SpinDetection(own)
+            CallRule(own)
             self.events = own
         }
     }
@@ -135,6 +135,13 @@ public struct AgentLoop: Sendable {
         let detail: String
     }
 
+    /// 一次成功的流:回复、结束原因、接口回报的用量(没回报的为 nil)
+    private struct Replied {
+        var message = AssistantMessage(text: "")
+        var finish: ModelFinishReason?
+        var usage: TokenUsage?
+    }
+
     private enum StepEnd {
         /// 这一步做完了,接着走下一步
         case next
@@ -144,7 +151,9 @@ public struct AgentLoop: Sendable {
 
     /// 一轮:步边界(收插队格 → 挂钩 → 压缩检查 → 发请求)→ 执行 → 下一个步边界……
     /// 模型这一步没有再调工具、插队格又是空的,这一轮结束(ADR-0024 4.4 第 3 条);排队格由运行器处理。
-    /// 连着 `stuckStepLimit` 步调用都被拦下,空转识别在步边界上提前收口(读进插话后重数),收件口不动。
+    /// 连着 `stuckStepLimit` 步调用都被拦下(或空转识别的另两路信号到了数),空转识别在步边界上提前收口(读进插话后重数),收件口不动。
+    /// 一步可以执行多个调用(ADR-0026 第 7 节):按模型给的顺序,遇到第一个要看最新屏幕的调用为止,后面的不执行;
+    /// 声明了能同时跑的只读调用与同组的一起跑,一个失败不拦其余的,结果按模型给的顺序入账。
     /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动;
     /// 最后一步模型已收口、只是插队格里还有话时不算到上限(那批话由运行器另开一轮)。
     /// - Parameter opening: 这一轮开头的输入,由循环入账(ADR-0028):运行器不自己入账,「用户的话进来时」只有一条路
@@ -158,6 +167,10 @@ public struct AgentLoop: Sendable {
         var lastText = ""
         /// 上一个步边界之后入账的调用与结果:下一个步边界交给挂钩(这一轮的第一步为 nil)
         var lastOutcomes: [CallOutcome]?
+        /// 这一步步内的调用与入账的结果,收齐就是 `lastOutcomes`
+        var stepOutcomes: [CallOutcome] = []
+        /// 这一步回复里的调用(中止时给还没有结果的补配对)
+        var stepCalls: [ToolCall] = []
         /// 账上已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
         var usedCallIDs = Set(conversation.items.flatMap { item -> [String] in
             if case .assistant(let message) = item { message.calls.map(\.id) } else { [] }
@@ -185,10 +198,20 @@ public struct AgentLoop: Sendable {
             }
         }
 
-        /// 入账:追加到账上,再播报。接播报的人抛了错也往外传(按挂钩出错收尾)
-        func record(_ item: ConversationItem, stamp: RequestStamp? = nil, hook: String? = nil) async throws {
-            log.appendUnchecked(.item(item, .append), requestStamp: stamp, hook: hook)
+        /// 入账:追加到账上,再播报。接播报的人抛了错也往外传(按挂钩出错收尾)。
+        /// `usage`:模型回复才有,挂在账的条目上、与请求戳并列(ADR-0026 第 3 节);它不是给模型看的内容,不进 `AssistantMessage`
+        func record(_ item: ConversationItem, stamp: RequestStamp? = nil, hook: String? = nil, usage: TokenUsage? = nil) async throws {
+            log.appendUnchecked(.item(item, .append), requestStamp: stamp, hook: hook, usage: usage)
             try await events.emit(Appended(entry: log.entries[log.entries.count - 1]))
+        }
+
+        /// 被打断时已经说出的文字先入账(ADR-0026 4.3):只含文字、不带调用,带「被打断」标记与这一问的请求戳——
+        /// 下一次请求模型能看到自己说到哪,重启回填后窗口与账一致。模型看到的就是那半句文字本身,不另加说明。
+        /// 播报出错不往外传(不让它盖掉打断)
+        func recordSpoken(_ text: String, stamp: RequestStamp?) async {
+            guard !text.isEmpty else { return }
+            log.appendUnchecked(.item(.assistant(AssistantMessage(text: text)), .append), requestStamp: stamp, interrupted: true)
+            try? await events.emit(Appended(entry: log.entries[log.entries.count - 1]))
         }
 
         /// 挂钩追加的条目(只许是用户角色的话,带是哪个挂钩加的)
@@ -223,6 +246,126 @@ public struct AgentLoop: Sendable {
                 return []
             }
             return open(every)
+        }
+
+        /// 一个调用的结果入账,记进这一步的下场
+        func take(_ call: ToolCall, result: ToolResult, delivered: Bool) async throws {
+            try await record(.toolResult(callID: call.id, name: call.name, result: result))
+            stepOutcomes.append(CallOutcome(call: call, result: result, delivered: delivered))
+        }
+
+        /// 可打断的工具被取消时以失败结果返回(不抛):真实结果已入账,这里只认取消收尾
+        func stopIfCancelled() async throws {
+            guard Task.isCancelled else { return }
+            await pairOpen(stepCalls) { _ in "已取消:会话被打断" }
+            throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+        }
+
+        /// 一批同时跑的调用(ADR-0026 第 7 节):最多 `concurrentCallLimit` 个一起,超出排队;全部回来(或出了要中止的错)之后
+        /// 按模型给的顺序入账。一个失败不拦其余的;要中止整个任务的错以先观察到的为准,其余在跑的取消、等它们收手,
+        /// 已经回来的真实结果照样入账
+        func together(_ batch: [(call: ToolCall, index: Int)], step number: Int) async throws {
+            struct Returned: Sendable {
+                let slot: Int
+                /// nil = 还没排到
+                let result: Result<ToolResult, any Error>?
+                let executed: Bool
+            }
+            func schedule(_ group: inout TaskGroup<Returned>, slot: Int) {
+                let item = batch[slot]
+                group.addTask {
+                    var executed = false
+                    do {
+                        let result = try await perform(item.call, step: number, at: item.index, executed: &executed)
+                        return Returned(slot: slot, result: .success(result), executed: executed)
+                    } catch {
+                        return Returned(slot: slot, result: .failure(error), executed: executed)
+                    }
+                }
+            }
+
+            var returned = batch.indices.map { Returned(slot: $0, result: nil, executed: false) }
+            var first: (slot: Int, error: any Error, executed: Bool)?
+            await withTaskGroup(of: Returned.self) { group in
+                var next = 0
+                while next < min(Self.concurrentCallLimit, batch.count) {
+                    schedule(&group, slot: next)
+                    next += 1
+                }
+                for await came in group {
+                    returned[came.slot] = came
+                    if case .failure(let error)? = came.result, first == nil {
+                        first = (came.slot, error, came.executed)
+                        group.cancelAll()  // 在跑的取消;取消后自己收手,结果照常回来
+                    }
+                    // 出了要中止的错就不再排后面的:它们还没开始,收场时补配对
+                    if first == nil, next < batch.count {
+                        schedule(&group, slot: next)
+                        next += 1
+                    }
+                }
+            }
+            if let first {
+                if let aborted = first.error as? LoopAborted { throw aborted }
+                // 按模型给的顺序收这一批的场:回来的真结果入账,没回来的(出错的、被取消的、没排到的)各补一条;
+                // 这一批之后还没走到的调用也补上。账上仍是模型给的顺序
+                let classed = classifying(first.error, executed: first.executed, beside: true)
+                for (slot, item) in batch.enumerated() {
+                    if case .success(let result)? = returned[slot].result {
+                        try await take(item.call, result: result, delivered: returned[slot].executed)
+                    } else {
+                        await pair(.failure(slot == first.slot ? classed.failedDetail : classed.otherDetail), for: item.call)
+                    }
+                }
+                await pairOpen(stepCalls) { _ in classed.otherDetail }
+                throw LoopAborted(conversation: log, reason: classed.reason, underlying: classed.underlying)
+            }
+            for (slot, item) in batch.enumerated() {
+                guard case .success(let result)? = returned[slot].result else { continue }
+                try await take(item.call, result: result, delivered: returned[slot].executed)
+                if returned[slot].executed { lastToolOK = result.ok }
+            }
+            try await stopIfCancelled()
+        }
+
+        /// 一个调用出了要中止整个任务的错,整理成收场的几样:交付形态的原因与原来的错,出错的那一个与其余调用补配对的话。
+        /// `beside`:它是和别的调用同时跑的(ADR-0026 第 7 节)——其余的不是「前一个动作」连累的,是同一步的调用
+        func classifying(_ error: any Error, executed: Bool, beside: Bool)
+            -> (reason: String, underlying: any Error, failedDetail: String, otherDetail: String) {
+            let reason: String, failedDetail: String, otherDetail: String
+            let underlying: any Error
+            switch error {
+            case let denied as GateDenied:
+                reason = "放行被拒"
+                failedDetail = "已取消:放行被拒——\(denied.reason)"
+                otherDetail = "已取消:会话被打断"
+                underlying = denied
+            case is CancellationError:
+                reason = "打断"
+                failedDetail = executed ? "已执行,结果没入账:会话被打断" : "已取消:会话被打断"
+                otherDetail = "已取消:会话被打断"
+                underlying = CancellationError()
+            case let failure as LoopHookFailure:
+                // 挂钩出错(ADR-0028):这一轮照出错收尾,账照样配齐,原因里写明是哪个挂钩
+                reason = "\(LoopAborted.hookErrorReason):\(failure.hook)"
+                failedDetail = executed ? "已执行,结果没入账:挂钩出错:\(failure.hook)" : "未执行:挂钩出错:\(failure.hook)"
+                otherDetail = beside ? "未执行:同一步的调用出错" : "未执行:前一个动作出错"
+                underlying = failure.underlying
+            default:
+                reason = LoopAborted.toolErrorReason
+                failedDetail = "出错:\(error.localizedDescription)"
+                otherDetail = beside ? "未执行:同一步的调用出错" : "未执行:前一个动作出错"
+                underlying = error
+            }
+            return (reason, underlying, failedDetail, otherDetail)
+        }
+
+        /// 单独执行的一个调用出了要中止整个任务的错:账上还没有结果的调用各补一条(已经入账的真结果不动),整理成交付形态
+        func aborting(_ error: any Error, failed call: ToolCall, executed: Bool, beside: Bool) async -> LoopAborted {
+            if let aborted = error as? LoopAborted { return aborted }
+            let classed = classifying(error, executed: executed, beside: beside)
+            await pairOpen(stepCalls) { $0.id == call.id ? classed.failedDetail : classed.otherDetail }
+            return LoopAborted(conversation: log, reason: classed.reason, underlying: classed.underlying)
         }
 
         /// 发请求前取请求配置(ADR-0024 4.8 第 9 条):每个记录文件段的第一次请求、配置变了、最近一次压缩成功之后,
@@ -306,13 +449,20 @@ public struct AgentLoop: Sendable {
             return (sent, stamp)
         }
 
-        func ask(_ request: ModelRequest) async throws -> AssistantMessage {
+        /// 发一次请求,收完这条流:文字增量边收边攒(`spoken`,被打断时入账)、边播报;结束原因与用量在 `done` 之前到。
+        /// 出错的流没有 `done`,以抛错结束;流没给 `done` 就断了,是取消就报取消,否则算断流
+        func ask(_ request: ModelRequest, spoken: inout String) async throws -> Replied {
+            var reply = Replied()
             for try await event in model.stream(request) {
                 switch event {
-                case .textDelta(let text): try await events.emit(TextDelta(text))
-                // 用量与结束原因这一批只透传:挂到账上、按截断收尾是第二批甲的事(ADR-0026 第 10 节)
-                case .usage, .finished: break
-                case .done(let message): return message
+                case .textDelta(let text):
+                    spoken += text
+                    try await events.emit(TextDelta(text))
+                case .finished(let reason): reply.finish = reason
+                case .usage(let usage): reply.usage = usage
+                case .done(let message):
+                    reply.message = message
+                    return reply
                 }
             }
             // 消费方任务被取消时流会静默结束(next() 返回 nil)——那是取消,不是模型的错
@@ -358,15 +508,17 @@ public struct AgentLoop: Sendable {
                     try await record(.observation(taken.amended(by: try await events.emit(taken)).observation))
                 }
 
-                var reply: AssistantMessage
-                var stamp: RequestStamp
+                var reply = Replied()
+                /// 这一问已经吐出来的字:被打断时作为一条带「被打断」标记的回复入账(ADR-0026 4.3)
+                var spoken = ""
+                var stamp: RequestStamp?
                 /// 强制压缩后重发过了:再超长就不重发了
                 var resent = false
                 do {
                     do {
                         let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
                         stamp = sentStamp
-                        reply = try await ask(sent)
+                        reply = try await ask(sent, spoken: &spoken)
                     } catch let overflow as ContextWindowExceeded {
                         // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
                         // 模型视图没变(压不出东西、或摘要在退避中)就不白发,重发仍超长也不再来——都按模型出错收尾。
@@ -378,7 +530,7 @@ public struct AgentLoop: Sendable {
                         resent = true
                         let (sent, sentStamp) = try await request(step: number, tail: tail, specs: specs)
                         stamp = sentStamp
-                        reply = try await ask(sent)
+                        reply = try await ask(sent, spoken: &spoken)
                     }
                 } catch let aborted as LoopAborted {
                     throw aborted
@@ -387,10 +539,18 @@ public struct AgentLoop: Sendable {
                     // 「请求配置入账」的接的人抛的错,不算请求出错,不问重试;交给外层按挂钩出错收尾
                     throw failure
                 } catch is CancellationError {
+                    // 被打断:已经说出的文字先入账,再中止(ADR-0026 4.3)
+                    await recordSpoken(spoken, stamp: stamp)
                     throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
                 } catch {
+                    // 运行被停止、错是取消带出来的(URLSession 取消那一类):同上——不算请求出错,不问重试
+                    if Task.isCancelled {
+                        await recordSpoken(spoken, stamp: stamp)
+                        throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                    }
                     // 请求出错后(ADR-0026 4.1;强制压缩后重发的那次出错也走这里):挂钩说重试就重来
                     // (从压缩检查起,照常重取观察);都没意见、或明确放弃,按模型出错收尾。
+                    // 重发的只记完整的回复:这一问吐了一半的字不入账,下一条「思考中」让界面清掉草稿。
                     // 试到保险上限就不问了:防「永远说重试」的挂钩把循环卡死
                     guard tryNumber < Self.attemptCeiling else {
                         throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
@@ -399,98 +559,75 @@ public struct AgentLoop: Sendable {
                     if decision.decided, let delay = decision.delay { throw RetryStep(delay: delay) }
                     throw LoopAborted(conversation: log, reason: LoopAborted.modelErrorReason, underlying: error)
                 }
-                // 收尾那一问不带工具:模型回了调用也不留——留着没有结果,下一轮请求就带着「有调用、没结果」的历史
-                reply = wrapping ? AssistantMessage(text: reply.text) : Self.uniquingCallIDs(reply, used: &usedCallIDs)
-                let willRecord = ReplyWillRecord(step: number, reply: reply, wrapUp: wrapping)
+                // 收尾那一问不带工具:模型回了调用也不留。
+                // 输出被截断(ADR-0026 4.2)也一样:回复里的调用全部不留,写完的也不留——留着而没有结果,下一轮请求就带着
+                // 「有调用、没结果」的历史,OpenAI 兼容接口按惯例会拒;主 Agent 是一本长期账,一次中招就轮轮出错
+                let truncated = reply.finish == .length
+                let dropped = wrapping || truncated ? reply.message.calls.count : 0
+                var message = dropped > 0 ? AssistantMessage(text: reply.message.text)
+                                          : Self.uniquingCallIDs(reply.message, used: &usedCallIDs)
+                let willRecord = ReplyWillRecord(step: number, reply: message, wrapUp: wrapping)
                 let edit = try await events.emit(willRecord)
                 // 只能减不能加:改完循环校验,不过按挂钩出错算
-                guard edit.validates(against: reply) else {
+                guard edit.validates(against: message) else {
                     throw LoopHookFailure(hook: edit.hook ?? ReplyWillRecord.name, event: ReplyWillRecord.name,
                                           underlying: ReplyEditRejected(detail: "回复只能减不能加:留下的调用得是原回复里的一段,文字得是原文删出来的"))
                 }
-                reply = willRecord.amended(by: edit).reply
-                try await record(.assistant(reply), stamp: stamp)
-                lastText = reply.text
+                message = willRecord.amended(by: edit).reply
+                // 用量挂在账的条目上,与请求戳并列(ADR-0026 第 3 节)
+                try await record(.assistant(message), stamp: stamp, usage: reply.usage)
+                lastText = message.text
                 lastOutcomes = []
-                if reply.calls.isEmpty {
+                stepOutcomes = []
+                stepCalls = message.calls
+                if truncated, !wrapping {
+                    // 输出被截断:这一轮按「输出被截断」收尾,已写的内容照常入账、上屏(提示由运行器出)。
+                    // 收尾那一问自己被截断不算:结局仍是到墙或原地打转
+                    return .turn(LoopOutcome(conversation: log, finalText: message.text, lastToolOK: lastToolOK, hitStepLimit: false,
+                                             stuck: false, truncated: true, droppedCalls: dropped))
+                }
+                if message.calls.isEmpty {
                     // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
                     // 已是最后一步就照常收口,那批话由运行器另开一轮
                     if !wrapping, number < maxSteps, inbox?.hasSteer == true { return .next }
-                    return .turn(LoopOutcome(conversation: log, finalText: reply.text, lastToolOK: lastToolOK, hitStepLimit: false, stuck: false))
+                    return .turn(LoopOutcome(conversation: log, finalText: message.text, lastToolOK: lastToolOK, hitStepLimit: false, stuck: false))
                 }
 
-                // 调用编排:前面挂钩定下的后面不再改,都没说的按「执行(单独)」
-                let plan = try await events.emit(PlanCalls(step: number, calls: reply.calls))
-                var blocked = false
-                var outcomes: [CallOutcome] = []
-                outcomes.reserveCapacity(reply.calls.count)
-                for (index, call) in reply.calls.enumerated() {
-                    // 协议要求每个调用都有结果;超出单轮上限、前一个失败的、编排说不执行的,各回一条结果
-                    let skipped: ToolResult?
-                    if index >= maxCallsPerTurn {
-                        skipped = ToolResult(effect: .refused,
-                                             detail: "未执行:一次只执行一个动作,请根据最新屏幕观察重新决定")
-                    } else if blocked {
-                        skipped = .failure("未执行:前一个动作失败")
-                    } else if case .skip(let result)? = plan.verdicts[index] {
-                        skipped = result
-                    } else {
-                        skipped = nil
-                    }
-                    if let skipped {
-                        try await record(.toolResult(callID: call.id, name: call.name, result: skipped))
-                        outcomes.append(CallOutcome(call: call, result: skipped, delivered: false))
-                        continue
-                    }
-                    /// 这个调用的动作做没做(执行器返回过):做过之后出的错,配对时如实写「已执行,结果没入账」
-                    var executed = false
-                    do {
-                        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
-                        if let refused = verdict.result {
-                            try await record(.toolResult(callID: call.id, name: call.name, result: refused))
-                            outcomes.append(CallOutcome(call: call, result: refused, delivered: false))
-                            continue
+                // 调用编排(ADR-0026 第 7 节;ADR-0028):前面挂钩定下的后面不再改,都没说的按「执行(单独)」。
+                // 按模型给的顺序走:不执行的各回一条结果(协议要求每个调用都有结果);单独执行的回来就入账;
+                // 连着的「可与同组的同时」凑成一批同时跑,整批回来后按模型给的顺序入账。一个失败不拦其余的
+                let plan = try await events.emit(PlanCalls(step: number, calls: stepCalls,
+                                                           declarations: Self.declarations(for: stepCalls, in: tools.specs)))
+                let verdicts = stepCalls.indices.map { plan.verdicts[$0] ?? .run }
+                var index = 0
+                while index < stepCalls.count {
+                    let call = stepCalls[index]
+                    switch verdicts[index] {
+                    case .skip(let result):
+                        try await take(call, result: result, delivered: false)
+                        index += 1
+                    case .run:
+                        /// 这个调用的动作做没做(执行器返回过):做过之后出的错,配对时如实写「已执行,结果没入账」
+                        var executed = false
+                        do {
+                            let result = try await perform(call, step: number, at: index, executed: &executed)
+                            try await take(call, result: result, delivered: executed)
+                            if executed { lastToolOK = result.ok }
+                            try await stopIfCancelled()
+                        } catch {
+                            throw await aborting(error, failed: call, executed: executed, beside: false)
                         }
-                        try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
-                        try await events.emit(Executing(step: number, call: call))
-                        let came = ResultWillRecord(step: number, call: call, result: try await tools.execute(call))
-                        executed = true  // 从这里起动作已经做了:再出错,配对的文字不能写「未执行」
-                        let result = came.amended(by: try await events.emit(came)).result
-                        try await events.emit(ToolFinished(call: call, result: result))
-                        try await record(.toolResult(callID: call.id, name: call.name, result: result))
-                        outcomes.append(CallOutcome(call: call, result: result, delivered: true))
-                        lastToolOK = result.ok
-                        blocked = !result.ok
-                        // 可打断的工具被取消时以失败结果返回(不抛);真实结果已入账,这里只认取消收尾
-                        if Task.isCancelled {
-                            await pairOpen(reply.calls) { _ in "已取消:会话被打断" }
-                            throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
+                        index += 1
+                    case .runTogether:
+                        var batch: [(call: ToolCall, index: Int)] = []
+                        while index < stepCalls.count, case .runTogether = verdicts[index] {
+                            batch.append((stepCalls[index], index))
+                            index += 1
                         }
-                    } catch let denied as GateDenied {
-                        await pairOpen(reply.calls) { $0.id == call.id ? "已取消:放行被拒——\(denied.reason)" : "已取消:会话被打断" }
-                        throw LoopAborted(conversation: log, reason: "放行被拒", underlying: denied)
-                    } catch is CancellationError {
-                        // 执行中/执行前被打断(execute 抛出或执行前检查):补配对后交完整日志
-                        await pairOpen(reply.calls) { other in
-                            other.id == call.id && executed ? "已执行,结果没入账:会话被打断" : "已取消:会话被打断"
-                        }
-                        throw LoopAborted(conversation: log, reason: "打断", underlying: CancellationError())
-                    } catch let failure as LoopHookFailure {
-                        // 挂钩出错(ADR-0028):这一轮照出错收尾,账照样配齐,原因里写明是哪个挂钩
-                        await pairOpen(reply.calls) { other in
-                            guard other.id == call.id else { return "未执行:前一个动作出错" }
-                            return executed ? "已执行,结果没入账:挂钩出错:\(failure.hook)" : "未执行:挂钩出错:\(failure.hook)"
-                        }
-                        throw LoopAborted(conversation: log, reason: "\(LoopAborted.hookErrorReason):\(failure.hook)",
-                                          underlying: failure.underlying)
-                    } catch let aborted as LoopAborted {
-                        throw aborted
-                    } catch {
-                        await pairOpen(reply.calls) { $0.id == call.id ? "出错:\(error.localizedDescription)" : "未执行:前一个动作出错" }
-                        throw LoopAborted(conversation: log, reason: LoopAborted.toolErrorReason, underlying: error)
+                        try await together(batch, step: number)
                     }
                 }
-                lastOutcomes = outcomes
+                lastOutcomes = stepOutcomes
                 return .next
             }
 
@@ -534,7 +671,9 @@ public struct AgentLoop: Sendable {
             let done = ended ?? LoopOutcome(conversation: log, finalText: lastText, lastToolOK: lastToolOK,
                                             hitStepLimit: true, stuck: false)
             let reason: TurnEndReason
-            if let ending = done.boundaryEnding {
+            if done.truncated {
+                reason = .truncated
+            } else if let ending = done.boundaryEnding {
                 reason = ending.stuck ? .stuck : .hook
             } else {
                 reason = done.hitStepLimit ? .stepLimit : .modelDone
@@ -545,7 +684,8 @@ public struct AgentLoop: Sendable {
             let closing = try await events.emit(TurnWillEnd(reason: reason, step: lastStep))
             try await recordAdded(closing.added)
             var outcome = LoopOutcome(conversation: log, finalText: done.finalText, lastToolOK: done.lastToolOK,
-                                      hitStepLimit: done.hitStepLimit, stuck: done.stuck, boundaryEnding: done.boundaryEnding)
+                                      hitStepLimit: done.hitStepLimit, stuck: done.stuck, boundaryEnding: done.boundaryEnding,
+                                      truncated: done.truncated, droppedCalls: done.droppedCalls)
             if let again = closing.again {
                 do {
                     // 上一个步边界之后没有执行过调用:收尾那一步的步边界拿到的是空的(空转识别不重数上一批)
@@ -599,5 +739,30 @@ public struct AgentLoop: Sendable {
             return ToolCall(id: id, name: call.name, arguments: call.arguments)
         }
         return changed ? AssistantMessage(text: reply.text, calls: calls) : reply
+    }
+
+    /// 每个调用对应的工具声明(ADR-0026 第 7 节):按名字查目录;查不到的(模型编出来的名字)按默认——要看、不能并行
+    static func declarations(for calls: [ToolCall], in specs: [ToolSpec]) -> [CallDeclaration] {
+        let byName = Dictionary(specs.map {
+            ($0.name, CallDeclaration(needsFreshObservation: $0.needsFreshObservation, runsConcurrently: $0.runsConcurrently))
+        }, uniquingKeysWith: { first, _ in first })
+        return calls.map { byName[$0.name] ?? .unknown }
+    }
+}
+
+extension AgentLoop {
+    /// 一个调用的执行(不含入账):「调用执行前」→ 执行 → 「工具结果入账前」→ 「执行完」播报。
+    /// 挂钩拦下的交回拦下的结果(没有送进执行器)。其余的错原样抛,由调用处补配对。
+    /// 同一步里同时跑的几个调用各调各的(ADR-0026 第 7 节):不碰账,只经事件实例播报
+    func perform(_ call: ToolCall, step number: Int, at index: Int, executed: inout Bool) async throws -> ToolResult {
+        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
+        if let refused = verdict.result { return refused }
+        try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
+        try await events.emit(Executing(step: number, call: call))
+        let came = ResultWillRecord(step: number, call: call, result: try await tools.execute(call))
+        executed = true  // 从这里起动作已经做了:再出错,配对的文字不能写「未执行」
+        let result = came.amended(by: try await events.emit(came)).result
+        try await events.emit(ToolFinished(call: call, result: result))
+        return result
     }
 }

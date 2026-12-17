@@ -1,4 +1,4 @@
-outcome	{"finalText":"","hitStepLimit":false,"lastToolOK":false,"stuck":true}
+outcome	{"finalText":"","hitStepLimit":false,"lastToolOK":false,"stuck":true,"stuckReason":"refused"}
 entry	{"kind":{"item":{"_0":{"user":{"_0":"任务"}},"_1":{"append":{}}}},"seq":1}
 entry	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[{"description":"look","name":"look","parameters":[]},{"description":"click","name":"click","parameters":[]},{"description":"type_text","name":"type_text","parameters":[]}]}}},"seq":2}
 entry	{"kind":{"item":{"_0":{"assistant":{"_0":{"calls":[{"arguments":{"q":"第 c1 次"},"id":"c1","name":"click"}],"text":""}}},"_1":{"append":{}}}},"requestStamp":{"requestSeq":2,"sentSeqs":"1"},"seq":3}

@@ -123,7 +123,8 @@ struct AgentLoopTests {
             AssistantMessage(text: "好了"),
         ])
         let tools = RecordingTools()
-        let outcome = try await loop(model, tools, CountingSensor()).run(start)
+        // 循环自己建事件实例时挂着内置挂钩(一步多调用的规则),与生产里的接法一样
+        let outcome = try await AgentLoop(model: model, tools: tools, sensors: CountingSensor(), system: "sys", maxSteps: 5).run(start)
         #expect(tools.executed == ["open_app"])
         let results = outcome.conversation.items.compactMap { item -> String? in
             if case .toolResult(let id, _, let r) = item { return "\(id):\(r.ok)" }
@@ -183,12 +184,13 @@ struct AgentLoopTests {
     @Test("工具抛出其他错误:这个调用与同批余下都配对,包成 LoopAborted「出错」")
     func toolErrorIsPaired() async throws {
         struct Broken: Error {}
+        // 两个调用都声明「不用先看最新屏幕」:排在同一步、挨个执行,前一个出错后一个要配对
         final class ThrowingTools: ToolExecuting, @unchecked Sendable {
-            let specs: [ToolSpec] = []
+            let specs: [ToolSpec] = [ToolSpec(name: "open_app", description: "open_app", parameters: [], needsFreshObservation: false)]
             func execute(_ call: ToolCall) async throws -> ToolResult { throw Broken() }
         }
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("a", "open_app"), Self.call("b", "open_app")])])
-        let loop = AgentLoop(model: model, tools: ThrowingTools(), sensors: CountingSensor(), system: "sys", maxCallsPerTurn: 2)
+        let loop = AgentLoop(model: model, tools: ThrowingTools(), sensors: CountingSensor(), system: "sys")
         do {
             _ = try await loop.run(start)
             Issue.record("应当抛错")
