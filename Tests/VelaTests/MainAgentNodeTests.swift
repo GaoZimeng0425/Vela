@@ -41,7 +41,7 @@ struct MainAgentNodeTests {
 
     private func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
                          store: EventStore = EventStore.inMemory(), journal: SessionJournal? = nil,
-                         before: (EventHub) async -> Void = { _ in }) async -> Rig {
+                         skills: MainAgentSkills? = nil, before: (EventHub) async -> Void = { _ in }) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
@@ -63,14 +63,15 @@ struct MainAgentNodeTests {
         let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in
             (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
         }
-        let tools = MainAgentTools(kinds: kinds, board: board, port: nil, makeTaskID: { counter += 1; return "t-\(counter)" })
+        let tools = MainAgentTools(kinds: kinds, board: board, port: nil, skills: skills,
+                                   makeTaskID: { counter += 1; return "t-\(counter)" })
         let feed = ChatFeed()
         signal.watch(feed.objectWillChange)
         let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal, feed: feed,
                                    context: InFlightTasksContext(board: board))
         main.onRunningChanged = { _ in signal.fire() }
         await main.awaitRestore()
-        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: boundary)
+        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: boundary, skills: skills)
         tools.attach(port)
         let mainNode = SignallingNode(MainAgentNode(port: port), signal: signal)
         await hub.connect(mainNode, start: start)
@@ -107,6 +108,24 @@ struct MainAgentNodeTests {
         #expect(rig.tools.specs.map(\.name) == ["dispatch_task", "stop_task", "search_history", "save_note"])
         #expect(rig.tools.specs[0].description.contains("desktop"))
         #expect(rig.tools.specs[0].description.contains("rewrite"))
+    }
+
+    @Test("打字里 $名字 点名 skill:正文附进这条输入的账,消息列表只显示原话;没找到的写明")
+    func typedSkillMention() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-node-skills-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("---\nname: weekly\ndescription: 写周报的格式\n---\n按三段写\n".utf8).write(to: dir.appendingPathComponent("weekly.md"))
+        let mainModel = Model([WorkerAgentPoolTests.say("好")])
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]),
+                                skills: MainAgentSkills(directory: dir))
+        await type(rig.hub, "$weekly ¥nope 写周报")
+        try await rig.until { !mainModel.requests.isEmpty }
+        let text = try #require(userTexts(mainModel.requests[0]).first)
+        #expect(text.contains("用户说:「$weekly ¥nope 写周报」\n" + MainAgentInput.skillHeader))
+        #expect(text.contains("按三段写"))
+        #expect(text.contains("nope:目录里没有"))
+        #expect(mainModel.requests[0].system.contains("- weekly:写周报的格式") == false)  // 目录由组装根接,这里没接
+        try await rig.until { rig.feed.messages.contains { $0.kind == .user("$weekly ¥nope 写周报", .text) } }
     }
 
     @Test("派两件、停一件:每张卡在哪一列与事件日志对得上;结果叫醒主 Agent,停掉的那件不叫醒")

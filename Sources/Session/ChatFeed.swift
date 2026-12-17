@@ -263,7 +263,7 @@ public final class ChatFeed: ObservableObject {
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
     static func said(in text: String) -> String? {
-        let cut = ["\n用户指了", "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
+        let cut = ["\n用户指了", "\n" + MainAgentInput.skillHeader, "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
         let body = cut.map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"
         guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
