@@ -2,7 +2,7 @@ import Foundation
 import MCP
 import Network
 
-/// 测试用的 MCP server:桥的端到端测试拿它当对端(真实的进程、管道、协议)。
+/// 测试用的 MCP server:客户端的端到端测试拿它当对端(真实的进程、管道、协议)。
 ///
 /// stdio 模式(默认):用官方 SDK 的 server,走标准输入输出。
 /// `--http <端口>`:一个极简的 HTTP server,只会回 JSON(不用 SDK 的 HTTP 服务端——那要拖进一整套 NIO),

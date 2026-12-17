@@ -76,7 +76,7 @@ private func waitUntil(timeout: Duration = .seconds(5), _ condition: @Sendable (
 
 // MARK: - 一轮端到端
 
-/// 真桥(SDK 的连接器)+ 真的拉起一个本地 server 进程。用完 `close()`;测试中途断言失败把它丢下时,析构里照样把进程收掉
+/// 真客户端(SDK 的连接器)+ 真的拉起一个本地 server 进程。用完 `close()`;测试中途断言失败把它丢下时,析构里照样把进程收掉
 final class LabRun: Sendable {
     struct Settings {
         /// 配置里的命令;不给就是夹具本身
@@ -106,7 +106,7 @@ final class LabRun: Sendable {
     let pidFile: String
     let clock: ManualClock
     let log: ProblemLog
-    let bridge: MCPBridge
+    let client: MCPClient
     let tools: any ToolExecuting
 
     init(settings: Settings = Settings()) throws {
@@ -116,7 +116,7 @@ final class LabRun: Sendable {
         let pidFile = directory.appending(path: "lab.pid").path
         let clock = ManualClock()
         let log = ProblemLog()
-        var options = MCPBridge.Options()
+        var options = MCPClient.Options()
         options.clock = clock
         options.callTimeout = settings.callTimeout
         options.idleTimeout = settings.idleTimeout
@@ -130,11 +130,11 @@ final class LabRun: Sendable {
         }
         options.resolveExecutable = settings.resolve
         options.searchPath = { $0["PATH"] ?? "" }  // 测试不碰真的登录 shell
-        bridge = MCPBridge(options: options, onProblem: { [log] in log.add($0) })
+        client = MCPClient(options: options, onProblem: { [log] in log.add($0) })
         let server = MCPServerConfig(name: "lab", transport: .stdio(command: executable, args: [], env: [:]),
                                      startupSeconds: settings.startupSeconds)
         let config = MCPConfig(servers: [server])
-        tools = bridge.tools(servers: ["lab"], config: { config })
+        tools = client.tools(servers: ["lab"], config: { config })
         self.directory = directory
         self.pidFile = pidFile
         self.clock = clock
@@ -150,15 +150,15 @@ final class LabRun: Sendable {
 
     /// 收尾:断开(进程收掉)、删临时目录
     func close() async {
-        await bridge.shutdown()
+        await client.shutdown()
         try? FileManager.default.removeItem(at: directory)
     }
 
     deinit {
-        let bridge = bridge
+        let client = client
         let directory = directory
         Task.detached(priority: .utility) {
-            await bridge.shutdown()
+            await client.shutdown()
             try? FileManager.default.removeItem(at: directory)
         }
     }
@@ -192,7 +192,7 @@ final class LabHTTPServer: @unchecked Sendable {
             for try await line in reading.bytes.lines where line.hasPrefix("LISTENING ") {
                 if let value = UInt16(line.dropFirst("LISTENING ".count)) { return value }
             }
-            throw MCPBridgeError.launchFailed("夹具没报端口号")
+            throw MCPClientError.launchFailed("夹具没报端口号")
         }, within: .seconds(10))
         return LabHTTPServer(child: process, port: port)
     }
@@ -210,7 +210,7 @@ final class LabHTTPServer: @unchecked Sendable {
 
 // MARK: - 测试
 
-/// 桥的端到端:真进程、真管道、真协议(stdio),远程那一路用夹具的极简 HTTP 模式
+/// 客户端的端到端:真进程、真管道、真协议(stdio),远程那一路用夹具的极简 HTTP 模式
 @Suite("MCPServer:端到端", .serialized, .timeLimit(.minutes(3)))
 struct MCPServerEndToEndTests {
     private let toolNames = ["mcp__lab__crash", "mcp__lab__echo", "mcp__lab__fail", "mcp__lab__hang"]
@@ -387,11 +387,11 @@ struct MCPServerEndToEndTests {
 
         // 另一份缓存:再问一次登录 shell
         let fresh = LoginShellPath()
-        await #expect(throws: MCPBridgeError.commandNotFound("no-such-lab-server", searched: URL(fileURLWithPath: fixture).deletingLastPathComponent().path + ":/usr/bin:/bin")) {
+        await #expect(throws: MCPClientError.commandNotFound("no-such-lab-server", searched: URL(fileURLWithPath: fixture).deletingLastPathComponent().path + ":/usr/bin:/bin")) {
             _ = try await fresh.resolve("no-such-lab-server", environment: environment)
         }
         // 带路径的命令不问 shell:不是可执行文件就是找不到
-        await #expect(throws: MCPBridgeError.commandNotFound("/nonexistent/lab-server", searched: "它不是可执行文件")) {
+        await #expect(throws: MCPClientError.commandNotFound("/nonexistent/lab-server", searched: "它不是可执行文件")) {
             _ = try await fresh.resolve("/nonexistent/lab-server", environment: environment)
         }
         #expect(askCount(asked) == 2)
@@ -403,11 +403,11 @@ struct MCPServerEndToEndTests {
         await run.tools.prepare()
         let first = try #require(run.pid)
 
-        await run.bridge.reapIdle()
+        await run.client.reapIdle()
         #expect(alive(first))
 
         run.clock.advance(.seconds(61))
-        await run.bridge.reapIdle()
+        await run.client.reapIdle()
         #expect(await waitUntil { !alive(first) })
         #expect(run.log.all.isEmpty)
 
@@ -424,7 +424,7 @@ struct MCPServerEndToEndTests {
         let pid = try #require(run.pid)
         #expect(alive(pid))
 
-        await run.bridge.shutdown()
+        await run.client.shutdown()
         #expect(await waitUntil { !alive(pid) })
         await run.close()
     }
@@ -435,15 +435,15 @@ struct MCPServerEndToEndTests {
                                                    pidFile: FileManager.default.temporaryDirectory.appending(path: "vela-mcp-http-" + UUID().uuidString).path)
         try await finishing { await server.stop() } body: {
         let log = ProblemLog()
-        var options = MCPBridge.Options()
+        var options = MCPClient.Options()
         options.environment = { ["LAB_KEY": "secret-42"] }
-        let bridge = MCPBridge(options: options, onProblem: { log.add($0) })
+        let client = MCPClient(options: options, onProblem: { log.add($0) })
         let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/mcp"))
         let config = MCPConfig(servers: [MCPServerConfig(
             name: "lab",
             transport: .http(url: url, headers: ["Authorization": "Bearer ${LAB_KEY}", "X-From-Vela": "yes"]),
             startupSeconds: 10)])
-        let tools = bridge.tools(servers: ["lab"], config: { config })
+        let tools = client.tools(servers: ["lab"], config: { config })
         await tools.prepare()
 
         #expect(tools.specs.map(\.name) == toolNames)
@@ -453,7 +453,7 @@ struct MCPServerEndToEndTests {
         #expect(reply.detail.contains(#""authorization":"Bearer secret-42""#))
         #expect(reply.detail.contains(#""x-from-vela":"yes""#))
         #expect(log.all.isEmpty)
-        await bridge.shutdown()
+        await client.shutdown()
         }
     }
 
@@ -462,9 +462,9 @@ struct MCPServerEndToEndTests {
         let port = try await unusedPort()
         let url = try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
         let log = ProblemLog()
-        let bridge = MCPBridge(onProblem: { log.add($0) })
+        let client = MCPClient(onProblem: { log.add($0) })
         let config = MCPConfig(servers: [MCPServerConfig(name: "lab", transport: .http(url: url, headers: [:]))])
-        let tools = bridge.tools(servers: ["lab"], config: { config })
+        let tools = client.tools(servers: ["lab"], config: { config })
 
         let started = ContinuousClock.now
         await tools.prepare()
@@ -473,7 +473,7 @@ struct MCPServerEndToEndTests {
         await log.wait(1)
         #expect(log.all.first?.kind == .failedToStart)
         #expect(await cpuSeconds(during: 1) < 0.3)
-        await bridge.shutdown()
+        await client.shutdown()
     }
 
     @Test("登录脚本卡住:最多等 5 秒就按 app 自己的 PATH 找,并把那个 shell 连它起的命令一起杀掉")

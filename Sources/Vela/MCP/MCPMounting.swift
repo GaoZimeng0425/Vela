@@ -3,10 +3,10 @@ import Foundation
 import MCPServer
 import Session
 
-/// 组装根里 MCP 这一路的接线(ADR-0018):桥、mcp.json 的读取、给每件 agent 配工具目录、问题怎么告诉用户、退出前收尾。
+/// 组装根里 MCP 这一路的接线(ADR-0018):客户端、mcp.json 的读取、给每件 agent 配工具目录、问题怎么告诉用户、退出前收尾。
 /// 只有这里认识 MCPServer——Session 与 AgentCore 不认识它(ADR-0022 第 6 条)
 final class MCPMounting: @unchecked Sendable {
-    let bridge: MCPBridge
+    let client: MCPClient
     private let loader: MCPConfigLoader
     private let notice: @Sendable (String) -> Void
     private let lock = NSLock()
@@ -18,7 +18,7 @@ final class MCPMounting: @unchecked Sendable {
     init(configURL: URL, notice: @escaping @Sendable (String) -> Void) {
         loader = MCPConfigLoader(url: configURL)
         self.notice = notice
-        bridge = MCPBridge(onProblem: { problem in
+        client = MCPClient(onProblem: { problem in
             DebugLog.write("MCP server「\(problem.server)」出问题(\(problem.kind.rawValue)):\(problem.message)")
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
             notice("MCP server「\(problem.server)」\(problem.message)")
@@ -26,7 +26,7 @@ final class MCPMounting: @unchecked Sendable {
         // 启动时读一次:配置文件的错不等第一件任务就报出来。配置里有按名字写的本地命令(npx、uvx 这类),
         // 顺手提前问一次登录 shell 要 PATH:第一次拉它时不用现等
         let configured = loadConfig()
-        if configured.servers.contains(where: Self.needsShellPath) { bridge.prewarm() }
+        if configured.servers.contains(where: Self.needsShellPath) { client.prewarm() }
     }
 
     /// 这台 server 的命令要不要去登录 shell 的 PATH 里找(按名字写的才要;带路径的直接用)
@@ -39,7 +39,7 @@ final class MCPMounting: @unchecked Sendable {
     /// 开工时现读 mcp.json、按需拉起 server,ADR-0018 第 2 条)
     func tools(for profile: AgentProfile, local: any ToolExecuting) -> any ToolExecuting {
         guard !profile.mcpServers.isEmpty else { return local }
-        let mounted = bridge.tools(servers: profile.mcpServers, config: { [self] in loadConfig() })
+        let mounted = client.tools(servers: profile.mcpServers, config: { [self] in loadConfig() })
         return CombinedTools([local, mounted])
     }
 
@@ -49,9 +49,9 @@ final class MCPMounting: @unchecked Sendable {
     @discardableResult
     func stopForExit(timeout: TimeInterval = 2) -> Bool {
         let done = DispatchSemaphore(value: 0)
-        let bridge = bridge
+        let client = client
         Task.detached {
-            await bridge.shutdown()
+            await client.shutdown()
             done.signal()
         }
         return done.wait(timeout: .now() + timeout) == .success
