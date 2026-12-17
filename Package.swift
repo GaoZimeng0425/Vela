@@ -21,6 +21,7 @@ let package = Package(
         .library(name: "ComputerUse", targets: ["ComputerUse"]),
         .library(name: "ScreenContext", targets: ["ScreenContext"]),
         .library(name: "AgentCore", targets: ["AgentCore"]),
+        .library(name: "SessionCore", targets: ["SessionCore"]),
         .library(name: "EventCore", targets: ["EventCore"]),
         .library(name: "TaskBoard", targets: ["TaskBoard"]),
         .library(name: "Memory", targets: ["Memory"]),
@@ -64,6 +65,9 @@ let package = Package(
         .target(name: "CommonTools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner", "ComputerUse"]),
         .target(name: "ComputerUse", dependencies: ["AgentCore"]),
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
+        // 会话核心(ADR-0033):只追加的事件日志是唯一的事实,收件口、给模型的历史、界面都是它的投影。
+        // 叶子,只依赖 Foundation,在 AgentCore 下面(切换后循环的每个记录点换成往这里追加事件)
+        .target(name: "SessionCore"),
         .target(name: "AgentCore"),
         .target(name: "EventCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         // 任务看板(ADR-0024 4.6):叶子,只依赖 Foundation;事件以自己的值类型进来,节点适配器在组装根
@@ -90,6 +94,7 @@ let package = Package(
         .testTarget(name: "ProviderTests", dependencies: ["Provider", "AgentCore"]),
         .testTarget(name: "CommonToolsTests", dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse"]),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore"]),
+        .testTarget(name: "SessionCoreTests", dependencies: ["SessionCore"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore"], exclude: ["Fixtures"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard"]),
