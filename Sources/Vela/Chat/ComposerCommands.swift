@@ -6,7 +6,7 @@ enum ComposerCommand: Equatable, Sendable {
     case new, stop, compact, settings, permission, model
     /// 思考强度的一档(low / high / max)
     case effort(String)
-    case mcp, skills, tasks, pin
+    case mcp, skills, tasks, pin, reload
 
     /// 不带 `/` 的名字:拿来过滤,也拼出行上显示的 `/名字`
     var name: String {
@@ -22,6 +22,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .skills: "skills"
         case .tasks: "tasks"
         case .pin: "pin"
+        case .reload: "reload"
         }
     }
 
@@ -38,6 +39,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .skills: "在 Finder 里打开 ~/.vela/skills"
         case .tasks: "打开或关上任务面板"
         case .pin: "对话窗口置顶 / 取消置顶"
+        case .reload: "重新加载 skill、MCP、Agent 配置"
         }
     }
 }
@@ -56,14 +58,15 @@ enum ComposerCommands {
         }
     }
 
-    /// 弹窗里的命令候选,按表的次序。`compactAvailable` 为假时不列 /compact(还没接线);
+    /// 弹窗里的命令候选,按表的次序。`compactAvailable`、`reloadAvailable` 为假时不列 /compact、/reload(还没接线);
     /// `currentEffort` 那一档标为当前
-    static func suggestions(currentEffort: String, compactAvailable: Bool) -> [ComposerSuggestion] {
+    static func suggestions(currentEffort: String, compactAvailable: Bool, reloadAvailable: Bool = false) -> [ComposerSuggestion] {
         var commands: [ComposerCommand] = [.new, .stop]
         if compactAvailable { commands.append(.compact) }
         commands += [.settings, .permission, .model]
         commands += effortLevels.map { .effort($0) }
         commands += [.mcp, .skills, .tasks, .pin]
+        if reloadAvailable { commands.append(.reload) }
         return commands.map { command in
             var item = ComposerSuggestion(action: .command(command), title: "/" + command.name,
                                           detail: command.detail, matchName: command.name)
@@ -104,6 +107,8 @@ extension AppEnvironment {
             toggleTaskPanel: { [weak self] in
                 guard let settings = self?.taskPanel.settings else { return }
                 settings.setOpen(!settings.isOpen)
-            })
+            },
+            // /reload 的摘要走状态浮窗的提示(有人在说话就先记着,说完再补显示)
+            showNotice: { [weak self] text in self?.statusArbiter.notice(text) })
     }
 }

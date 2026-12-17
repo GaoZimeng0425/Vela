@@ -136,6 +136,25 @@ struct ComposerMenuModelTests {
         #expect(log.calls == ["compact"])
     }
 
+    @Test("/reload 没接线不列;接上后执行,返回的摘要交给提示显示")
+    func reloadShowsSummary() async {
+        let textView = NSTextView()
+        let bare = makeModel(Log(), defaults: freshDefaults())
+        type("/reload", into: textView, model: bare)
+        #expect(!bare.state.candidates.contains { $0.title == "/reload" })
+
+        let wired = makeModel(Log(), defaults: freshDefaults())
+        let shown: String = await withCheckedContinuation { continuation in
+            wired.actions.reload = { "已重新加载:2 个 skill" }
+            wired.actions.showNotice = { continuation.resume(returning: $0) }
+            type("/reload", into: textView, model: wired)
+            #expect(wired.state.selected?.title == "/reload")
+            #expect(wired.handle(#selector(NSResponder.insertNewline(_:))))
+            #expect(textView.string.isEmpty)
+        }
+        #expect(shown == "已重新加载:2 个 skill")
+    }
+
     @Test("其余命令各落到各自的动作")
     func commandsRouteToActions() {
         let log = Log()

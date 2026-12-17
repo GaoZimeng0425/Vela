@@ -12,6 +12,10 @@ struct ComposerCommandActions {
     var compact: (@MainActor () -> Void)? = nil
     /// /tasks:开关任务面板
     var toggleTaskPanel: @MainActor () -> Void = {}
+    /// /reload:重新加载 skill、MCP、Agent 配置,返回给用户看的摘要。nil = 还没接线,弹窗里不列这条
+    var reload: (@MainActor () async -> String)? = nil
+    /// 给用户看的一句提示(/reload 的摘要用它显示)
+    var showNotice: @MainActor (String) -> Void = { _ in }
 
     static let inert = ComposerCommandActions()
 }
@@ -120,6 +124,10 @@ final class ComposerMenuModel: ObservableObject {
         case .skills: openSkillsFolder()
         case .tasks: actions.toggleTaskPanel()
         case .pin: togglePin()
+        case .reload:
+            guard let reload = actions.reload else { return }
+            let show = actions.showNotice
+            Task { @MainActor in show(await reload()) }
         }
     }
 
@@ -127,7 +135,8 @@ final class ComposerMenuModel: ObservableObject {
     private func catalog() -> ComposerCatalog {
         let effort = defaults.string(forKey: ModelPreferences.effortKey) ?? ModelPreferences.defaultEffort
         return ComposerCatalog(
-            commands: ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil),
+            commands: ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
+                                                  reloadAvailable: actions.reload != nil),
             skills: ComposerCommands.skillSuggestions(loadSkills()),
             skillsHint: ComposerCommands.noSkillsHint)
     }
