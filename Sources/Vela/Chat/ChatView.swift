@@ -552,8 +552,9 @@ private struct ToolGroup: View {
                         .opacity(open || hovering ? 1 : 0)
                 }
                 .font(DesignTokens.Typography.body)
-                // 悬停时字亮一档,与轮的组头(HoverBrightenedText)同一个视觉;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
+                // 悬停时字亮一档,与轮的组头(HoverBrightenedText)同一个视觉与时长;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
                 .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                .microInteractionAnimation(value: hovering)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
