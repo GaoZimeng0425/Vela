@@ -75,7 +75,7 @@ public struct TurnUserInput: Sendable, Equatable {
 @MainActor
 public final class MainAgentRunner {
     let model: any LanguageModel
-    private let tools: any ToolExecuting
+    let tools: any ToolExecuting
     let status: any StatusPresenting
     let sound: any FeedbackSounding
     private let tts: any SpeechSynthesizing
@@ -86,7 +86,7 @@ public final class MainAgentRunner {
     private let context: (any RuntimeContextProviding)?
     /// 请求尾部现画的记忆目录(ADR-0024 4.9 第 10 条),接在在途任务表之后;nil = 不带
     private let memoryCatalog: (any RuntimeContextProviding)?
-    private let compactor: any Compacting
+    let compactor: any Compacting
     let maxSteps: Int
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
     let events = LoopEvents()
@@ -104,6 +104,8 @@ public final class MainAgentRunner {
     public internal(set) var unreadEventIDs: Set<String> = []
     /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」
     var startOverPending = false
+    /// 手动压缩已占位、还没做完:这期间再要压答「正在进行」
+    var compactPending = false
 
     /// 一次运行:收件口与它自己的记录端成对
     final class ActiveRun {

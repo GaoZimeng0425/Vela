@@ -179,6 +179,42 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
+    @Test("/compact:在跑时提示先停;空闲、账短时告知没东西可压")
+    func compactBusyAndNothing() async throws {
+        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        let rig = await makeRig(main: mainModel)
+        rig.entries.sendTyped("做着")
+        try await rig.until { mainModel.requests.count == 1 }
+        await rig.commands.compact()
+        #expect(rig.panel.shown.last == .error("正在进行中:先按 Esc 停下来,再压缩"))
+        mainModel.release(1)
+        await rig.main.settle()
+        await rig.commands.compact()
+        #expect(Array(rig.panel.shown.suffix(2)) == [.speaking(text: "对话还短,没有可压缩的"), .idle])
+    }
+
+    @Test("/compact:压完告知一句")
+    func compactDone() async throws {
+        let draft = CheckpointTemplate.sections.enumerated().map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
+        let summarizer = Model([WorkerAgentPoolTests.say(draft)])
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                                           model: summarizer)
+        let panel = Panel()
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: WorkerAgentPoolTests.Tools(), status: panel,
+                                   compactor: compaction)
+        let commands = AgentCommands(coordinator: SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
+                                                                     agent: AgentAssemblyTests.HoldingDictation()),
+                                     main: main, status: panel, setEscape: { _ in })
+        let long = String(repeating: "话", count: 2_400)  // 两句没到触发线,保留尾部之前有东西可压
+        for n in 1...2 {
+            main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
+            await main.settle()
+        }
+        await commands.compact()
+        #expect(summarizer.requests.count == 1)
+        #expect(Array(panel.shown.suffix(2)) == [.speaking(text: "已压缩对话上下文"), .idle])
+    }
+
     @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(1)))
     func sendTypedKeepsOrder() async throws {
         let store = EventStore.inMemory()

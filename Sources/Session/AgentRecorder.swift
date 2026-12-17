@@ -8,6 +8,8 @@ import Transcriber
 @MainActor
 final class AgentRecorder {
     private var tape: SessionTape?
+    /// 压缩换段换下来的旧段(数写失败用)
+    private var earlierTapes: [SessionTape] = []
     /// 压缩时换新文件段用(ADR-0024 4.8 第 8 条);nil = 不分段(单测)
     private let journal: SessionJournal?
     /// 新文件段的开场行(与这次运行的开场同种类、同模型、同输入方式)
@@ -87,6 +89,14 @@ final class AgentRecorder {
         await lastWrite?.value
     }
 
+    /// 等已排的行都落盘,数这一场(含压缩换出来的各段)有几行没写进去;没有会话记录为 0
+    func failedWrites() async -> Int {
+        await flush()
+        var count = 0
+        for written in earlierTapes + [tape].compactMap({ $0 }) { count += await written.failedWrites }
+        return count
+    }
+
     /// 输入被读走、入账成 user 条目(账序号 `seq`):记条目并带上事件 id(与旁注对上)。
     func read(_ message: InboxMessage, seq: Int) async {
         await record(.item(ItemRecord(item: .user(message.text), inboxId: message.id, ledgerSeq: seq)))
@@ -129,6 +139,7 @@ final class AgentRecorder {
     private func startSegment() async {
         guard let journal, let segmentStart, let previous = tape?.id else { return }
         let next = await journal.open(segmentStart)
+        if let tape { earlierTapes.append(tape) }
         tape = next
         await record(.continuation(.init(from: previous, ledgerItems: 0, sameRun: true)))
     }

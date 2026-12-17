@@ -2,7 +2,7 @@ import Foundation
 import Session
 import StatusSurface
 
-/// 停止与 Esc(ADR-0024 4.4):Esc / 点按热键停止、Esc 什么时候占着,以及菜单「重新开始对话」(在跑时要先停)。
+/// 停止与 Esc(ADR-0024 4.4):Esc / 点按热键停止、Esc 什么时候占着,菜单「重新开始对话」与对话窗口的 /compact(在跑时都要先停)。
 /// 对话窗口发文字在入口那边(`InputEntries.sendTyped`)。
 /// 只碰会话协调器(收音)与主 Agent;在跑的任务不受影响(停任务在任务卡上)。
 @MainActor
@@ -59,5 +59,28 @@ final class AgentCommands {
         case .notSaved:
             status.show(.error("没能写入会话记录,没有重新开始"))
         }
+    }
+
+    /// 对话窗口 /compact:主 Agent 的账手动压一次;在跑时不做,提示先停止。成功与没东西可压是一句告知(念出式样、随后淡出),
+    /// 其余按错误提示
+    func compact() async {
+        switch await main.compact() {
+        case .done:
+            notify("已压缩对话上下文")
+        case .nothingToCompact:
+            notify("对话还短,没有可压缩的")
+        case .busy:
+            status.show(.error("正在进行中:先按 Esc 停下来,再压缩"))
+        case .failed(let why):
+            status.show(.error("没能压缩:\(why)"))
+        case .notSaved:
+            status.show(.error("没能写入会话记录,没有压缩"))
+        }
+    }
+
+    /// 一句告知:显示后转 idle,淡出期间保留文案
+    private func notify(_ text: String) {
+        status.show(.speaking(text: text))
+        status.show(.idle)
     }
 }

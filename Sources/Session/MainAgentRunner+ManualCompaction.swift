@@ -1,0 +1,87 @@
+import Foundation
+import AgentCore
+
+// 手动压缩(对话窗口 /compact):空闲时把主 Agent 的账压一次。与「重新开始」一样排进运行链,
+// 账不会被运行与压缩同时接着记;压缩记录走与自动压缩同一条路(事件实例上的「压缩入账」),
+// 会话记录照常换段落盘、检查点照常报给记忆,重启照常拼回。
+
+extension MainAgentRunner {
+    /// 手动压缩的结果。
+    public enum CompactOutcome: Sendable, Equatable {
+        /// 压完了(摘要成检查点,或至少瘦了工具结果),已落盘
+        case done
+        /// 有运行在跑,或上一次手动压缩 / 重新开始还没做完:没压
+        case busy
+        /// 账太短:保留尾部之前没有可压的条目,账不动、不写记录
+        case nothingToCompact
+        /// 摘要失败(原因同自动压缩);账上照常记了开始与带原因的结束
+        case failed(String)
+        /// 压缩记录没写进会话记录:内存里的账不动(否则重启拼回的与内存里的对不上)
+        case notSaved
+    }
+
+    /// 手动压缩:有运行在跑不做;判断之后当场占位、排进运行链(之后来的输入排在它后面,接着压过的账做)。
+    /// 不问「压缩之前」挂钩,理由见 `CompactionReason.manual`
+    public func compact() async -> CompactOutcome {
+        await awaitRestore()
+        guard !isRunning, !startOverPending, !compactPending else { return .busy }
+        compactPending = true
+        let work = enqueue { [weak self] () -> CompactOutcome in
+            guard let self else { return .nothingToCompact }
+            defer { self.compactPending = false }
+            return await self.compactLedger()
+        }
+        return await work.value
+    }
+
+    private func compactLedger() async -> CompactOutcome {
+        guard let ledger = lastLog, !ledger.entries.isEmpty else { return .nothingToCompact }
+        let compacted = await compactor.compact(ledger, envelope: manualEnvelope(ledger), reason: .manual)
+        let added = compacted.entries.filter { $0.seq >= ledger.nextSeq }
+        guard !added.isEmpty else { return .nothingToCompact }
+
+        let failure = added.lazy.compactMap { entry -> String? in
+            if case .compactionEnd(let end) = entry.kind { end.failure } else { nil }
+        }.first
+        let saved = (sessionID: lastSessionID, unjournaled: unjournaledEntries)
+        let recorder = AgentRecorder.opening(.init(kind: .agent, model: modelName), journal: journal, model: modelName)
+        recorderRelay.begin(recorder)  // 会话记录最先收到,压缩成功时由它换新段
+        _ = await openingLedger(recorder: recorder)
+        for entry in added { await announce(entry) }
+        await recorder.end(failure == nil ? .done : .failed, reason: failure.map { "手动压缩失败:\($0)" })
+        recorderRelay.end()
+
+        guard await recorder.failedWrites() == 0 else {
+            lastSessionID = saved.sessionID
+            unjournaledEntries = saved.unjournaled
+            summaryFailures = Self.trailingSummaryFailures(ledger)
+            DebugLog.write("手动压缩的记录没写进会话记录,账不动")
+            return .notSaved
+        }
+        lastLog = Self.memoryLedger(compacted)
+        lastSessionID = recorder.sessionID ?? lastSessionID
+        return failure.map(CompactOutcome.failed) ?? .done
+    }
+
+    /// 按循环的分法报压缩追加的条目(`AgentLoop` 的压缩检查口同款):append 报 Appended,请求配置报 RequestAppended,
+    /// 其余(替换条目、压缩记录)报 CompactionAppended。挂钩出错不挡压缩——账已经压好了
+    private func announce(_ entry: LedgerEntry) async {
+        do {
+            switch entry.kind {
+            case .item(_, .append): try await events.emit(Appended(entry: entry))
+            case .request: try await events.emit(RequestAppended(entry: entry))
+            default: try await events.emit(CompactionAppended(entry: entry))
+            }
+        } catch {
+            DebugLog.write("手动压缩播报 #\(entry.seq) 出错:\(error)")
+        }
+    }
+
+    /// 摘要请求账以外的部分:取账上最近一次请求配置的系统提示词与工具定义(与上一次请求同一份前缀,命中缓存);
+    /// 账上没有(压缩后旧段丢掉了)就用现在的。不带状态块——只影响记账,手动压缩不看触发线
+    private func manualEnvelope(_ ledger: Conversation) -> RequestEnvelope {
+        let last = ledger.latestRequest?.config
+        return RequestEnvelope(system: last?.system ?? MainAgentPrompt.text, tools: last?.tools ?? tools.specs,
+                               runtimeContext: nil, runFirstSeq: nil, observes: false)
+    }
+}

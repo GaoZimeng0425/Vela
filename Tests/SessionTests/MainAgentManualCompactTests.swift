@@ -1,0 +1,116 @@
+import Foundation
+import Testing
+@testable import AgentCore
+@testable import Session
+
+/// 主 Agent 的手动压缩(对话窗口 /compact):空闲时把账压一次、照现有格式落盘、重启拼得回;
+/// 在跑时不压;账太短说没东西可压;摘要失败、写不进记录各自交代。
+@MainActor
+@Suite("主 Agent·手动压缩", .timeLimit(.minutes(1)))
+struct MainAgentManualCompactTests {
+    private static let goodDraft = CheckpointTemplate.sections.enumerated()
+        .map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
+    private static let long = String(repeating: "话", count: 1_200)
+
+    /// 窗口 8000:两句长话没到触发线(例行检查不压),保留尾部之前有东西可压
+    private static func compaction(draft: String = goodDraft) -> SummaryCompaction {
+        SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                          model: LedgerScriptedModel([AssistantMessage(text: draft)]), modelName: "cheap")
+    }
+
+    private static func files(_ journal: SessionJournal) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: journal.directory.path)) ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
+    }
+
+    @Test("空闲时手动压缩:账尾追加四条(开始记 manual),落盘;重启拼回同一本账,下一轮请求以检查点开头")
+    func compactsAndPersists() async throws {
+        let journal = tempLedgerJournal("manual-compact")
+        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
+        let flow = makeMainRunner(model, journal: journal, compactor: Self.compaction())
+        var checkpoints: [CheckpointRecord] = []
+        flow.onCheckpointRecorded = { checkpoints.append($0) }
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
+        let before = try #require(flow.lastLog)
+        #expect(before.latestCompactionEnd == nil)  // 例行检查没压
+
+        #expect(await flow.compact() == .done)
+        let after = try #require(flow.lastLog)
+        let start = after.entries.first { if case .compactionStart = $0.kind { true } else { false } }
+        guard case .compactionStart(let record)? = start?.kind else { Issue.record("没有压缩开始"); return }
+        #expect(record.reason == .manual)
+        #expect(after.latestCompactionEnd?.end.failure == nil)
+        #expect(checkpoints.count == 1)
+
+        // 落盘:有一行 manual 的压缩开始;重启拼回的账与内存里的一致
+        var journaledReasons: [CompactionReason] = []
+        for name in Self.files(journal) {
+            for case .ledgerRecord(let entry) in try SessionJournal.readLines(journal.directory.appendingPathComponent(name)).map(\.entry) {
+                if case .compactionStart(let s) = entry.kind { journaledReasons.append(s.reason) }
+            }
+        }
+        #expect(journaledReasons == [.manual])
+        let restarted = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
+        #expect(restarted.lastLog == flow.lastLog)
+
+        await flow.run(typed: "第三句")
+        let next = try #require(model.requests.last)
+        guard case .user(let first)? = next.items.first else { Issue.record("请求开头不是检查点"); return }
+        #expect(first == CheckpointTemplate.render(Self.goodDraft))
+    }
+
+    @Test("账太短:没东西可压,账不动、不写会话记录")
+    func nothingToCompact() async throws {
+        let journal = tempLedgerJournal("manual-nothing")
+        let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal,
+                                  compactor: Self.compaction())
+        #expect(await flow.compact() == .nothingToCompact)  // 空账
+        await flow.run(typed: "你好")
+        let ledger = flow.lastLog
+        let files = Self.files(journal)
+        #expect(await flow.compact() == .nothingToCompact)
+        #expect(flow.lastLog == ledger)
+        #expect(Self.files(journal) == files)
+    }
+
+    @Test("主 Agent 在跑时不压:返回 busy,账不动")
+    func busyWhileRunning() async throws {
+        let journal = tempLedgerJournal("manual-busy")
+        let model = ControlledModel([ControlledModel.say("好")], holding: [1])
+        let flow = makeMainRunner(model, journal: journal, compactor: Self.compaction())
+        flow.receive(.person(id: "typed:做着", source: .text, transcript: "做着"))
+        await model.waitForRequests(1)
+        #expect(await flow.compact() == .busy)
+        model.release(1)
+        await flow.settle()
+        #expect(flow.lastLog?.latestCompactionEnd == nil)
+    }
+
+    @Test("摘要失败:返回失败原因,账上记开始与带原因的结束(同自动压缩)")
+    func summaryFailure() async throws {
+        let journal = tempLedgerJournal("manual-fail")
+        let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal,
+                                  compactor: Self.compaction(draft: ""))
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
+        guard case .failed(let why) = await flow.compact() else { Issue.record("应当失败"); return }
+        #expect(why == "输出为空")
+        #expect(flow.lastLog?.latestCompactionEnd?.end.failure == "输出为空")
+        let restarted = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
+        #expect(restarted.lastLog == flow.lastLog)
+    }
+
+    @Test("压缩记录写不进会话记录:不算压完,内存里的账不动")
+    func writeFailureKeepsLedger() async throws {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("vela-blocker-\(UUID().uuidString)")
+        try Data().write(to: blocker)  // 记录目录落在一个普通文件下面:一行也写不进
+        let journal = SessionJournal(directory: blocker.appendingPathComponent("sessions"))
+        let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal,
+                                  compactor: Self.compaction())
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
+        let before = flow.lastLog
+        #expect(await flow.compact() == .notSaved)
+        #expect(flow.lastLog == before)
+    }
+}
