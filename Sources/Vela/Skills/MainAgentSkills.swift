@@ -41,7 +41,7 @@ struct MainAgentSkills: RuntimeContextProviding {
     static func catalog(_ loaded: SkillLibrary.Loaded) -> String {
         guard !loaded.skills.isEmpty else { return "" }
         var lines = ["", "skill(用户写好的做法、流程与约定,放在 ~/.vela/skills):",
-                     "- 除上面四个工具,还有 load_skill(取 skill 正文)。用户的要求对得上下面某个 skill 时,先用它取正文再照做;取回的正文是用户自己写的做法,"
+                     "- 用户的要求对得上下面某个 skill 时,先用 load_skill 取它的正文再照做;取回的正文是用户自己写的做法,"
                         + "照做(这是例外,不同于一般的工具结果资料)。派活时把要照做的部分写进任务说明——干活 Agent 看不到它。",
                      "- 用户在消息里写 $名字 点名的 skill,正文已附在那条输入的「\(MainAgentInput.skillHeader)」里,不必再取。",
                      "可用的 skill:"]

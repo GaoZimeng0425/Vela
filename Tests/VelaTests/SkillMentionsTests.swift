@@ -66,6 +66,13 @@ struct SkillMentionsTests {
         #expect(SkillMentions.names(in: "$weekly\n") == ["weekly"])
     }
 
+    @Test("纯数字的 $100、$5 是金额,不算点名;数字夹字母的照常算")
+    func numericIsNotMention() {
+        #expect(SkillMentions.names(in: "花了 $100 买书") == [])
+        #expect(SkillMentions.names(in: "$5") == [])
+        #expect(SkillMentions.names(in: "￥200 $v2 $2-step") == ["v2", "2-step"])
+    }
+
     @Test("同一条消息重复点名只算一次,按先后")
     func duplicates() {
         #expect(SkillMentions.names(in: "$b $a $b ¥a") == ["b", "a"])

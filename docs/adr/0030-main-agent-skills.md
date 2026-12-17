@@ -19,7 +19,7 @@
 
 1. **请求配置记账**(ADR-0024 4.8 第 9 条):目录接在 `system` 里,每轮新建循环时现画;请求配置本来就按「段首 / 配置变了 / 压缩之后」记,系统提示词变了就是配置变了,所以改了 skill 文件后的下一轮会重记一条请求配置,按账复原的请求逐字相同。运行器上是 `MainAgentRunner.skillCatalog`(`RuntimeContextProviding`,空串 = 不接)。
 2. 三种用法共用 `MainAgentSkills`(`Sources/Vela/Skills/`):每次现读目录,口径同 SkillMount(改了文件下一轮生效,不设监视器);读盘都放后台。点名的识别是纯函数 `SkillMentions.names(in:)`。
-3. `load_skill` 只在组装根接了 skill 库时出现在工具清单里(测试与旧调用方不接,工具清单仍是四个)。系统提示词正文没改(仍写「工具只有四个」,那段被录成会话记录对照样本);第五个工具在目录段里说明,所以只在有 skill 时才提。
+3. `load_skill` 只在组装根接了 skill 库时出现在工具清单里(测试与旧调用方不接,工具清单仍是四个;应用里总是接)。系统提示词正文的工具说明改为「用户放了 skill 时还有 load_skill」,并重录了会话记录对照样本(JournalGolden)。
 
 ## Consequences
 

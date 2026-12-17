@@ -5,6 +5,7 @@ import Session
 ///
 /// 规则:触发字符在行首或空白之后(半角 `$`、全角 `＄`、`¥`、`￥` 都算——中文输入法打 $ 常出后几个),
 /// 后面紧跟一个合法的 skill 名(`SkillLibrary.isValidName`),名字之后是空白或结尾。
+/// 纯数字的名字($100、$5)不算——多半是金额。
 /// 紧贴在别的字后面的不算(邮箱、`a$b`、「用$x写」),名字后面直接跟标点的也不算——宁可漏认,不错认。
 enum SkillMentions {
     static let triggers: Set<Character> = ["$", "＄", "¥", "￥"]
@@ -21,7 +22,9 @@ enum SkillMentions {
             while end < characters.count, isNameCharacter(characters[end]) { end += 1 }
             guard end == characters.count || characters[end].isWhitespace else { continue }
             let name = String(characters[(index + 1)..<end])
-            if SkillLibrary.isValidName(name), !found.contains(name) { found.append(name) }
+            // 纯数字的($100、$5)多半是金额,不当点名
+            let numeric = name.allSatisfy { ("0"..."9").contains($0) }
+            if !numeric, SkillLibrary.isValidName(name), !found.contains(name) { found.append(name) }
             index = end - 1
         }
         return found
