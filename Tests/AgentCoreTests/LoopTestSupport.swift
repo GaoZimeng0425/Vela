@@ -127,6 +127,8 @@ final class ScriptedCompactor: Compacting, @unchecked Sendable {
             seen.append("compaction\t\(reason.rawValue)\t" + (envelope.runtimeContext.map { encodedJSON($0) } ?? "null"))
         }
         switch reason {
+        case .manual:
+            return ledger  // 循环不发手动压缩
         case .contextOverflow:
             guard slimOnOverflow else { return ledger }
             return (try? ledger.appendingReplacement(.user("〔短〕"), covering: [1])) ?? ledger

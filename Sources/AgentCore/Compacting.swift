@@ -29,13 +29,21 @@ public enum CompactionReason: String, Sendable, Equatable, Codable {
     case stepBoundary = "step-boundary"
     /// 模型接口报「上下文超长」(`ContextWindowExceeded`):不看触发线,能压的都压(ADR-0024 4.8 第 3 条强制触发)
     case contextOverflow = "context-overflow"
+    /// 用户手动要压(对话窗口 /compact):不看触发线,能压的都压;摘要失败退避也不拦(用户明说要压,再试一次)。
+    /// 保留尾部照旧——账太短、尾部之前没东西时原样交回,调用方据「账尾没多出条目」认出「没东西可压」。
+    /// 不问「压缩之前」挂钩(`CompactionWillRun`,ADR-0028):那是步边界上的点,挂钩替自动压缩说「这次先不压」;
+    /// 手动压缩在两次运行之间做,没有步边界,而且是用户本人的明确指令——同上下文超长的强制压缩一样,不给挂钩否决
+    case manual
+
+    /// 不看触发线:强制压缩与手动压缩
+    public var ignoresTrigger: Bool { self != .stepBoundary }
 }
 
 /// 步边界上的压缩检查口(ADR-0024 4.4 第 2 条、4.8 第 3 条):循环本身不懂压缩,
 /// 同 `Sensing`、`ToolExecuting` 一样由外部注入。拿到当前的账与这次请求账以外的部分,交回检查之后的账——
 /// 不需要压缩就原样交回;压缩只在账尾追加(瘦身短版、检查点等,替换关系由账自己的标记表达)。
 /// 循环按序号认多出来的条目:append 条目报 `Appended`,替换条目与压缩记录报 `CompactionAppended`,重记的请求配置报 `RequestAppended`。
-/// 动手之前先问「压缩之前」的挂钩(`CompactionWillRun`);上下文超长的强制压缩不问。
+/// 动手之前先问「压缩之前」的挂钩(`CompactionWillRun`);上下文超长的强制压缩与手动压缩不问。
 public protocol Compacting: Sendable {
     func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation
 }

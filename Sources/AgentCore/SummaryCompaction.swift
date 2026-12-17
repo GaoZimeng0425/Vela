@@ -1,7 +1,7 @@
 import Foundation
 
 /// 摘要压缩(调一次模型,ADR-0024 4.8 第 4–7 条):接在工具结果瘦身之后、同一个压缩口。
-/// 例行检查瘦完仍达到触发线才做;接口报上下文超长时瘦完一律再做(只重发一次,宁可多压)。
+/// 例行检查瘦完仍达到触发线才做;接口报上下文超长、用户手动要压时瘦完一律再做(超长只重发一次,宁可多压)。
 ///
 /// 做法:模型视图从尾往前留够窗口 `tailRatio`(默认 16%)的最近条目原样不动,切点往前挪到不以工具结果开头
 /// (调用与结果不拆到两侧);切点之前的全部视图条目交给模型整理成八段检查点,账尾追加四条——
@@ -30,7 +30,7 @@ public struct SummaryCompaction: Compacting {
 
     public func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
         let report = slimming.check(ledger, envelope: envelope, reason: reason)
-        guard reason == .contextOverflow || report.stillOverTrigger else { return report.ledger }
+        guard reason.ignoresTrigger || report.stillOverTrigger else { return report.ledger }
         return await summarize(report.ledger, envelope: envelope, reason: reason)
     }
 
@@ -78,7 +78,8 @@ public struct SummaryCompaction: Compacting {
     }
 
     private func summarize(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
-        if let wait = backoff(ledger, envelope: envelope, reason: reason) {
+        // 手动压缩不退避:用户明说要压(见 `CompactionReason.manual`)
+        if reason != .manual, let wait = backoff(ledger, envelope: envelope, reason: reason) {
             compactionDebugLog("摘要退避中,这次不试:\(wait)")
             return ledger
         }
