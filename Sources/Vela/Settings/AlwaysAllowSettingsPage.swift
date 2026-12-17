@@ -13,7 +13,7 @@ struct AlwaysAllowSettingsPage: View {
                 Text("权限档在对话窗口输入框下方切换:标准(要确认的动作弹审批卡)、自动放行(要确认的也不问)、"
                      + "只读规划(只留看屏、查控件、查应用、打开应用)。每次启动回到「标准」;"
                      + "定时与 Webhook 起头的任务始终按「标准」,也不套用下面的清单。")
-                    .font(.callout)
+                    .font(DesignTokens.Typography.body)
             } header: {
                 Text("权限档")
             }

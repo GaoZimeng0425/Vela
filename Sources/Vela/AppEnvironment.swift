@@ -74,6 +74,10 @@ final class AppEnvironment: ObservableObject {
     let statusArbiter: StatusArbiter
     /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
     let chatFeed: ChatFeed
+    /// MCP 这一路的接线(ADR-0018):桥、mcp.json 的读取、给每件 agent 配 MCP 工具;退出时收进程
+    let mcp: MCPMounting
+    /// skill 注入(ADR-0016 第 3 条):干活 Agent 开工时现读 ~/.vela/skills
+    let skills: SkillMount
     /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
     let permissionOptions: PermissionOptions
     /// 对话窗口(菜单栏项与全局热键开关)
@@ -228,13 +232,33 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
         }
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
-        let routeLoader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: VelaHome.url("routes.json"),
-                                           rules: BuiltinRoutes.taskRules.all)
+        // 用户定义的干活 Agent(~/.vela/agents,ADR-0016 第 1 条):启动时读一次,内建的加用户的,同名覆盖内建的。
+        // 要在建路由表之前读:默认表里的节点、入口重载器换表用的 agent 类型清单都从它来
+        let agentStore = AgentProfileStore.load(from: VelaHome.url("agents"))
+        let workerProfiles = agentStore.profiles
+        agentStore.problems.forEach { DebugLog.write("Agent 配置:\($0)") }
+        if let first = agentStore.problems.first {
+            let rest = agentStore.problems.count > 1 ? "(另有 \(agentStore.problems.count - 1) 处,见日志)" : ""
+            notice.announce(.error("agents 目录里有 \(agentStore.problems.count) 处问题,相应的文件没采用:\(first)\(rest)", area: .routeTable))
+        }
+        // MCP 桥(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
+        // 出了事记日志并用状态浮窗提示(同类 30 秒内只弹一次)
+        let mcp = MCPMounting(configURL: VelaHome.url("mcp.json")) { text in notice.announce(.error(text, area: .node)) }
+        let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
+        self.mcp = mcp
+        self.skills = skills
+        let workerKinds = workerProfiles.map(\.id)
+        // 默认表与校验它的规则按同一份 agent 类型清单建(BuiltinRoutes.startup),入口重载器换规则时也用这份清单
+        let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
+        let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
+                                           userTableURL: VelaHome.url("routes.json"),
+                                           rules: startupRoutes.rules)
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
         // 之后的变动都经监视器在后台队列上重读
-        let triggerReloader = TriggerRouteReloader.make(routes: routeLoader, triggersURL: VelaHome.url("triggers.json"))
+        let triggerReloader = TriggerRouteReloader.make(routes: routeLoader, triggersURL: VelaHome.url("triggers.json"),
+                                                        workerKinds: workerKinds)
         let startupLoad = triggerReloader.reloadRoutes()
         let initialTable = routeLoader.current
         do {
@@ -289,10 +313,12 @@ final class AppEnvironment: ObservableObject {
         }
         // 文本优先:观察不带图。快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
         let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })
-        let workers = AgentProfile.builtinWorkers.map { profile in
+        // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
+        // 引用了 skill 的,开工时把那几篇拼进系统提示词
+        let workers = workerProfiles.map { profile in
             WorkerAgentRunner(
-                profile: profile, model: brainModel, tools: toolRegistry, sensors: workerSensors, approvals: approvals,
-                permissions: permissionState,
+                profile: profile, model: brainModel, tools: mcp.tools(for: profile, local: toolRegistry),
+                sensors: workerSensors, approvals: approvals, permissions: permissionState,
                 // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
                 landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
@@ -301,11 +327,13 @@ final class AppEnvironment: ObservableObject {
                 targetName: { actionTarget.name },  // 状态块另列动作目标
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
-                compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)))
+                compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
+                // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
+                skillText: { names in await skills.prompt(named: names) })
         }
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard,
-                                                memory: MemoryAccess(store: memory, journal: journal))
+                                                memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles)
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
