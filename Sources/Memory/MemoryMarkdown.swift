@@ -109,6 +109,8 @@ enum MemoryMarkdown {
         lines += archive.steps.map { "- \(escapeTool(flat($0.tool))):\(flat($0.note))" }
         lines.append(field("记入", timestamp(archivedAt)))
         lines.append(field("原文", archive.journalID.map { "会话记录 \(flat($0))(留 30 天)" } ?? "无"))
+        // 用量一行记在档案末尾(ADR-0026 第 3 节);没数据(旧任务、接口没回报)整行不出,与早先的档案逐字相同
+        if let usage = archive.usage { lines.append(field("用量", usage)) }
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -188,7 +190,7 @@ enum MemoryMarkdown {
             outcome: outcome, conclusion: conclusion, failure: failure,
             dispatchedAt: values["派出"].flatMap(parseTimestamp), startedAt: values["开工"].flatMap(parseTimestamp),
             endedAt: values["结束"].flatMap(parseTimestamp), steps: steps, journalID: values["原文"].flatMap(parseJournal),
-            noticesRead: notices?.0, noticesUnread: notices?.1)
+            noticesRead: notices?.0, noticesUnread: notices?.1, usage: values["用量"])
         return ParsedTask(archive: archive, date: archive.date ?? values["记入"].flatMap(parseTimestamp),
                           isComplete: values["原文"] != nil)
     }

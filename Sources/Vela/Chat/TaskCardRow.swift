@@ -1,6 +1,7 @@
 import Session
 import StatusSurface
 import SwiftUI
+import TaskBoard
 
 /// 任务卡上的手动操作(ADR-0024 4.2 第 6、8 条):放行与停止都不经事件,直接作用到那一次运行;
 /// 点开某一步时按会话记录 id 读出那一步的工具结果全文。由组装根接线;没接时按钮不出现。
@@ -11,24 +12,47 @@ struct ChatTaskActions {
     let stop: (@MainActor (String) -> Void)?
     /// 读某次运行某一步的工具结果全文(会话记录 id、调用 id);在后台读,读不出为 nil
     let stepDetail: @Sendable (String, String) async -> String?
+    /// 读某一步那条回复的用量(会话记录 id、调用 id,ADR-0026 第 3 节);在后台读,读不出为 nil
+    let stepUsage: @Sendable (String, String) async -> TaskTokenUsage?
 
-    @MainActor static let inert = ChatTaskActions(approvals: nil, stop: nil, stepDetail: { _, _ in nil })
+    /// 每步用量的默认读取:应用的会话记录目录。显式的 init 把不传的情况兜到这里——
+    /// 接线本该在组装根(不在这一批的文件范围),默认让不接线也工作
+    static let standardStepUsage: @Sendable (String, String) async -> TaskTokenUsage? = { journalID, callID in
+        await Task.detached { TaskStepUsageReader.standard.read(journalID, callID: callID) }.value
+    }
+
+    init(approvals: TaskCardApprover?, stop: (@MainActor (String) -> Void)?,
+         stepDetail: @escaping @Sendable (String, String) async -> String?,
+         stepUsage: (@Sendable (String, String) async -> TaskTokenUsage?)? = nil) {
+        self.approvals = approvals
+        self.stop = stop
+        self.stepDetail = stepDetail
+        self.stepUsage = stepUsage ?? Self.standardStepUsage
+    }
+
+    @MainActor static let inert = ChatTaskActions(approvals: nil, stop: nil, stepDetail: { _, _ in nil },
+                                                  stepUsage: { _, _ in nil })
 }
 
 /// 消息列表里的一张任务卡:默认收成一行(类型、一句话说明、在哪一列、谁在做);
 /// 点开是步骤列表,再点某一步读出它的工具结果全文。等放行时卡上出放行 / 拒绝;没结束时收起的那一行上就有停止。
+/// 用量一行在展开区(ADR-0026 第 3 节):收起时卡只占一行(任务卡的界面说明 docs/design/task-card.md),浮窗样式一开始就摊开、随开随见
 struct TaskCardRow: View {
     let taskID: String
     let entry: ChatFeed.TaskEntry?
     let actions: ChatTaskActions
+    /// 卡上的用量一行从这里读(会话层的 `TaskEntry` 没有用量;桥转交看板的卡时另记一份)
+    @ObservedObject var usageFeed: TaskUsageFeed
 
     @State private var expanded: Bool
 
     /// startsExpanded:一开始就展开步骤(任务面板的浮窗一个窗只放一件任务,直接摊开)
-    init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, startsExpanded: Bool = false) {
+    init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, usageFeed: TaskUsageFeed = .shared,
+         startsExpanded: Bool = false) {
         self.taskID = taskID
         self.entry = entry
         self.actions = actions
+        self.usageFeed = usageFeed
         _expanded = State(initialValue: startsExpanded)
     }
 
@@ -90,8 +114,11 @@ struct TaskCardRow: View {
             if let instruction = entry?.instruction {
                 Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(.secondary).textSelection(.enabled)
             }
+            if let usage = usageFeed.usageByTask[taskID] {
+                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.tertiary)
+            }
             ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { _, step in
-                StepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail)
+                StepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail, loadUsage: actions.stepUsage)
             }
             if let conclusion = entry?.conclusion {
                 Text(conclusion).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
@@ -164,13 +191,15 @@ private struct ApprovalBar: View {
     }
 }
 
-/// 一步:工具名 + 一句话;点开在后台读工具结果全文(按调用 id 找)
+/// 一步:工具名 + 一句话;点开在后台读工具结果全文与那条回复的用量(按调用 id 找,ADR-0026 第 3 节)
 private struct StepLine: View {
     let step: ChatFeed.TaskEntry.Step
     let journalID: String?
     let load: @Sendable (String, String) async -> String?
+    let loadUsage: @Sendable (String, String) async -> TaskTokenUsage?
 
     @State private var detail: String?
+    @State private var usage: TaskTokenUsage?
     @State private var loading = false
 
     var body: some View {
@@ -181,6 +210,7 @@ private struct StepLine: View {
                 loading = true
                 Task {
                     detail = await load(journalID, callID) ?? "读不出这一步的记录"
+                    usage = await loadUsage(journalID, callID)
                     loading = false
                 }
             } label: {
@@ -192,6 +222,11 @@ private struct StepLine: View {
             .disabled(journalID == nil || step.callID == nil)
             if let detail {
                 Text(detail).font(DesignTokens.Typography.monoCaption).textSelection(.enabled)
+                    .padding(.leading, 12)
+            }
+            // 这一步那条回复的用量:没回报(旧任务、接口没报)不显示
+            if let usage {
+                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.tertiary)
                     .padding(.leading, 12)
             }
         }

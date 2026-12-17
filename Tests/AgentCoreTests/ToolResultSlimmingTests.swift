@@ -177,6 +177,46 @@ struct ToolResultSlimmingTests {
         #expect(slimmer.check(rebuilt, envelope: envelope).slimmedSeqs.isEmpty)
     }
 
+    // MARK: - 估算锚定(ADR-0026 第 3 节、第 10 节第 1 步)
+
+    /// acceptance 同一本账,尾上再接一条带请求戳与用量的回复当锚点(配置与 `envelope` 同头:system "sys"、无工具)
+    private func anchored(usageInput: Int) throws -> Conversation {
+        var ledger = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+        let requestSeq = ledger.appendUnchecked(.request(RequestConfig(system: "sys", tools: [], model: nil)))
+        ledger.appendUnchecked(.item(.assistant(AssistantMessage(text: "看完了")), .append),
+                               requestStamp: RequestStamp(requestSeq: requestSeq, sentSeqs: [1, 2, 3, 4], runtimeContext: nil),
+                               usage: TokenUsage(input: usageInput, output: 100))
+        return ledger
+    }
+
+    /// 锚点那次请求的估算量:头部(system "sys" + 无工具 + 无尾部)+ 发出的四条
+    private func anchorEstimate() -> Int {
+        let estimator = TokenEstimator()
+        let base = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+        return estimator.tokens(of: RequestEnvelope(system: "sys", tools: []))
+            + base.items.reduce(0) { $0 + estimator.tokens(of: $1) }
+    }
+
+    @Test("验收:同一本账不再过早触发压缩(ADR-0026 第 10 节第 1 步);真实用量与估算同水平时照旧触发")
+    func calibrationAvoidsEarlyCompaction() throws {
+        let estimator = TokenEstimator()
+        let slimmer = slimming(window: 5_000)  // 触发线 4000
+        let estimate = anchorEstimate()
+        // 锚点记的真实输入约为估算量的一半:校准后到不了触发线,账原样交回。
+        // 改前只按字符估算:纯估算约 7000(含 2000 的新观察截图余量)过了线,这条会触发瘦身
+        let source = try anchored(usageInput: estimate / 2)
+        let calibrated = slimmer.check(source, envelope: envelope)
+        #expect(estimator.nextRequestTokens(source, envelope: envelope) > slimmer.budget.triggerTokens)  // 纯估算确实过了线
+        #expect(!calibrated.triggered)
+        #expect(calibrated.ledger == source)
+        #expect(calibrated.slimmedSeqs.isEmpty)
+        #expect(calibrated.tokensAfter == calibrated.tokensBefore)
+        // 真实用量与估算同水平(系数 1)时照旧触发,瘦的还是那条超长的工具结果
+        let honest = slimmer.check(try anchored(usageInput: estimate), envelope: envelope)
+        #expect(honest.triggered)
+        #expect(honest.slimmedSeqs == [3])
+    }
+
     // MARK: - 接进循环
 
     final class ScriptedModel: LanguageModel, @unchecked Sendable {

@@ -96,8 +96,9 @@ struct AppMenu: View {
     private var statsText: Label<Text, Image>? {
         guard totalStats.sessions > 0 else { return nil }
         let saved = env.stats.estimatedMinutesSaved(totalStats)
+        // 写明是听写的统计:ADR-0026 之后「用量」专指模型 token,不再拿它说听写(第 3 节)
         return Label(
-            "今日 \(todayStats.sessions) 次 · \(todayStats.characters) 字(累计 \(totalStats.characters) 字,省约 \(saved) 分钟)",
+            "今日听写 \(todayStats.sessions) 次 · \(todayStats.characters) 字(累计 \(totalStats.characters) 字,省约 \(saved) 分钟)",
             systemImage: "chart.bar.fill"
         )
     }

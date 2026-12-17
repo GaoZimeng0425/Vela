@@ -1,6 +1,6 @@
 import Foundation
 
-/// UsageStats — 用量统计(听写次数/字数,今日与累计)。
+/// UsageStats — 听写统计(次数/字数,今日与累计)。「用量」自 ADR-0026 起专指模型 token,不再拿它说听写。
 /// 存储:JSON,默认 `~/.vela/usage-stats.json`(ADR-0020)。
 public struct DayStats: Codable, Equatable, Sendable {
     public var sessions: Int

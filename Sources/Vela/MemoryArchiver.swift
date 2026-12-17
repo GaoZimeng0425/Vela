@@ -165,7 +165,7 @@ final class MemoryArchiver: Sendable {
     }
 
     /// 一份干活 Agent 会话记录 → 任务档案(清理前对账补写用):结局与结论取收尾行,没有收尾行是「进程中断」;
-    /// 派出时刻会话记录里没有,开工取开场行、结束取收尾行
+    /// 派出时刻会话记录里没有,开工取开场行、结束取收尾行。用量取收尾行记的(ADR-0026 第 3 节),口径与任务卡一致
     static func taskArchive(_ run: ArchiveSources.TaskRun) -> TaskArchive {
         let outcome: TaskArchive.Outcome
         var failure: String?
@@ -183,7 +183,8 @@ final class MemoryArchiver: Sendable {
             taskID: run.taskID, kind: run.kind, instruction: run.instruction ?? TaskCard.unreadableInstruction, outcome: outcome,
             conclusion: run.end?.conclusion, failure: failure, startedAt: run.startedAt, endedAt: run.endedAt,
             steps: run.steps.map { TaskArchive.Step(tool: $0.tool, note: $0.note) }, journalID: run.journalID,
-            noticesRead: run.end?.noticesRead, noticesUnread: run.end.map { $0.unreadNotices.count })
+            noticesRead: run.end?.noticesRead, noticesUnread: run.end.map { $0.unreadNotices.count },
+            usage: run.end?.usage.map { TaskUsageLine.text(TaskTokenUsage($0)) })
     }
 
     /// 看板上一张已结束的卡 → 任务档案(字段逐项取自卡;步骤 = 卡上的工具名 + 一句话)。没结束的为 nil
@@ -201,7 +202,8 @@ final class MemoryArchiver: Sendable {
             startedAt: card.startedAt.map(Date.init(timeIntervalSince1970:)),
             endedAt: card.endedAt.map(Date.init(timeIntervalSince1970:)),
             steps: card.steps.map { TaskArchive.Step(tool: $0.tool, note: $0.note) }, journalID: card.journalID,
-            noticesRead: card.noticesRead, noticesUnread: card.noticesUnread)
+            noticesRead: card.noticesRead, noticesUnread: card.noticesUnread,
+            usage: card.usage.map(TaskUsageLine.text))
     }
 }
 
