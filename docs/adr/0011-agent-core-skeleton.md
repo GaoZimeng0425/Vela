@@ -23,7 +23,7 @@ M2 迭代后编排层集中在两个类:`AgentFlow`(循环、历史、门控等�
 
 **5. 工具 12 → 7 + look**:`click(ref|x,y)`、`type_text(text, ref?)`、`press_key`、`scroll(dy, ref?|x,y)`、`open_app`、`run_shortcut`、`run_script(command, timeout_seconds?)`(2026-10-20,M2 工单 12),外加 `look`。全选/删除选中 = `press_key cmd+a / delete`;读窗口/找元素 = 每轮观察自带。语义点击:AXPress 成功即止;结局不确定(应用忙,`cannotComplete`)时**不补坐标点击**(防双击);聚焦须读回核实。工具 `risk` 字段删除(规则表是唯一判据)。门控按**解析后的按键语义**判(与 press_key 共用 AgentCore.KeyChord):任意修饰键的回车、ctrl+m/j/o 在终端都算回车,任意带 ⌘ 的 Q 都要确认;往终端打带换行的文字 = 按回车(共用 `terminal-enter`)。`run_script` 每条命令都要放行,放行记忆按命令(去首尾空白后;ruleID `run-script:<命令>`:同一条本会话只问一次,换一条重问),面板显示完整命令;面板没法完整如实展示的命令(空、超 400 字或 10 行、含不可见 / 双向控制字符)门控直接 `reject`,不问用户、以失败结果回喂。用户的登录 shell 在主目录下执行(stdin 为空设备),只回读输出尾部 2000 字 + 退出码,跑完即算成功(退出码交大脑判断),超时默认 30s、上限 120s;终止发给整个进程组,1s 后整组强杀。跑子进程的工具(run_shortcut、run_script)走 ProcessRunner 有界运行,可打断:超时或会话取消立即返回并终止子进程(工单 20)。
 
-**6. 客户端 = OpenAI 兼容 SSE 流式**:文本增量即时上报(面板「思考中」显示模型吐字);tool_calls 分片按 index 拼接(GLM `tool_stream`);只在首个增量前、且仅对瞬时错误(网络/5xx/429)重试一次;取消、超时、4xx 不重试。`finish_reason` 为 length/sensitive、流既无结束原因也无 `[DONE]`、或 200 里夹带 error 时一律报错——被拦截/截断的调用绝不执行。思考强度 `reasoning_effort: low`。
+**6. 客户端 = OpenAI 兼容 SSE 流式**:文本增量即时上报(面板「思考中」显示模型吐字);tool_calls 分片按 index 拼接(GLM `tool_stream`);只在首个增量前、且仅对瞬时错误(网络/5xx/429)重试一次;取消、超时、4xx 不重试。`finish_reason` 为 length/sensitive、流既无结束原因也无 `[DONE]`、或 200 里夹带 error 时一律报错——被拦截/截断的调用绝不执行。思考强度 `reasoning_effort: low`。**修订(ADR-0026 4.1、4.2 与第 18 节)**:重试挪到循环层,超时也算值得重试;结束原因为 `length` 的照常交付、带上被截断,由循环收尾;429 里的欠费、套餐到期、没权限、用量到顶(靠响应体里的业务码认)不重试。
 
 **7. Edit 快路径(按住 Agent 热键 + 有选区)**:一次模型调用改写选区,结果用 `type_text` 覆盖(经门控);模型判定不是改写指令时回「【转交】」,进普通 Agent 循环。
 

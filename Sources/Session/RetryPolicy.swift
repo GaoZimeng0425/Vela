@@ -2,7 +2,7 @@ import Foundation
 import AgentCore
 
 /// 重试策略(ADR-0026 4.1):值不值得重试只认 `modelFailure(of:).isRetryable`(网络、5xx、429、超时、
-/// 吐字后断流、空响应;取消与其余 4xx 不重试);最多 10 次;第 n 次重试前等 0.5 秒 × 2^(n-1),封顶 10 秒,
+/// 吐字后断流、空响应;取消、其余 4xx、账户额度或套餐的问题不重试);最多 10 次;第 n 次重试前等 0.5 秒 × 2^(n-1),封顶 10 秒,
 /// 带 ±10% 抖动;n 取事件带来的尝试序号(每个请求各自计数,循环已按步计);服务端给了「多久后再试」就用它,
 /// 超过封顶就不重试了(按重试用尽收尾)。等待与重发都由循环做,这里只算结论——纯决策,好单测
 public struct RetryPolicy: Sendable {
@@ -64,6 +64,7 @@ public struct RetryPolicy: Sendable {
         case .streamBroke: "回复流中断"
         case .emptyReply: "空回复"
         case .rejected: "请求被拒(其余 4xx 等)"
+        case .quota: "账户额度或套餐不可用(欠费、到期、没权限或用量到顶)"
         case .overflow: "上下文超长"
         case .cancelled: "已取消"
         }

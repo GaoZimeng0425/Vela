@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Testing
 import AgentCore
 @testable import Session
 
@@ -111,10 +112,65 @@ struct BlankScreenSensor: Sensing {
     func observe() async -> Observation { Observation(text: "【屏幕观察】空白") }
 }
 
-/// 等一个发布者(`@Published` 的投影等)发出满足条件的值:订阅时先收到当前值,之后每变一次收一次。
-/// 不看墙钟;挂死由套件的 timeLimit 兜底
+/// 等一个发布者发出满足条件的值:订阅时先收到当前值,之后每变一次收一次。只喂在主线程发值的发布者
+/// (`@Published` 的投影等)——sink 的回调直接写 `satisfied`,这里在主线程上读。
+/// 最多等 `limit`,到点没等到记一处失败、返回——实现退化时等不到,当场报红而不是挂死。
+/// 上限得由等的一方自己带:套件的 timeLimit 到点只是取消测试这个任务,而等一个不来的值、
+/// 等一个不收尾的任务(settled)都不响应取消,timeLimit 收不回来;被取消时同样立刻报红返回,理由见函数体里的注释。
 @MainActor
-func firstValue<P: Publisher>(of publisher: P, where condition: (P.Output) -> Bool) async
+func firstValue<P: Publisher>(of publisher: P, where condition: @escaping (P.Output) -> Bool, within limit: Duration = .seconds(5),
+                              sourceLocation: SourceLocation = #_sourceLocation) async
 where P.Failure == Never, P.Output: Sendable {
-    for await value in publisher.values where condition(value) { return }
+    var satisfied = false
+    let watch = publisher.sink { if condition($0) { satisfied = true } }
+    defer { watch.cancel() }
+    let deadline = ContinuousClock.now + limit
+    while !satisfied {
+        if Task.isCancelled {
+            // 套件时限到点取消了测试:那之后 Task.sleep 不再挂起,不在这里走就会空转到上限、占着主线程
+            Issue.record("测试被取消,不再等满足条件的值", sourceLocation: sourceLocation)
+            return
+        }
+        if ContinuousClock.now >= deadline {
+            Issue.record("等了 \(limit) 没等到满足条件的值", sourceLocation: sourceLocation)
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+/// 等放行的那个任务出结果,最多等 `limit`;到点没结果:取消它、记一处失败、交回 nil——
+/// 实现退化时(没人放行、点了没反应、超时不起作用)当场报红而不是挂死。
+/// 不直接等 `task.value`:那个任务连取消都不收尾时,这里照样到点就走;测试自己被取消时也立刻报红返回
+@MainActor
+func settled<V: Sendable>(_ task: Task<V, Never>, within limit: Duration = .seconds(5), sourceLocation: SourceLocation = #_sourceLocation) async -> V? {
+    let slot = Slot<V>()
+    let watcher = Task { @MainActor in
+        slot.value = await task.value
+        slot.filled = true
+    }
+    defer { watcher.cancel() }
+    let deadline = ContinuousClock.now + limit
+    while !slot.filled {
+        if Task.isCancelled {
+            // 同 firstValue:被取消后 Task.sleep 不再挂起,不在这里走就会空转到上限、占着主线程
+            task.cancel()
+            Issue.record("测试被取消,不再等放行的结果", sourceLocation: sourceLocation)
+            return nil
+        }
+        if ContinuousClock.now >= deadline {
+            task.cancel()
+            Issue.record("等了 \(limit) 放行还没出结果", sourceLocation: sourceLocation)
+            return nil
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return slot.value
+}
+
+/// 放行的结果:等结果的任务写进来,settled 只看这里、不等它
+@MainActor
+private final class Slot<V> {
+    var value: V?
+    var filled = false
 }

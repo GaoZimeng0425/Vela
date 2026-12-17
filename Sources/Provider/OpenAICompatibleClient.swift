@@ -125,6 +125,10 @@ public struct OpenAICompatibleClient: LanguageModel {
         case "length": break
         case "sensitive": throw ModelError.badResponse("内容被模型安全策略拦截")
         case "network_error": throw ModelError.transportFailed("模型推理中断")
+        // 流式数据块的结束原因里有「超出上下文窗口」这一种(智谱文档:表示超出模型上下文窗口):照 HTTP 报超长那条路走,循环强制压缩后重发
+        // (ADR-0024 4.8 第 3 条)。已经推出过文字的不认作超长,理由同上——重发会让流式文字重复一遍
+        case "model_context_window_exceeded" where !emittedText:
+            throw ContextWindowExceeded(detail: "结束原因 model_context_window_exceeded(超出模型上下文窗口)")
         case nil where !sawDone: throw ModelError.transportFailed("响应流意外结束")
         default: break
         }

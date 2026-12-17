@@ -42,7 +42,9 @@ public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, Loc
         case .noAPIKey: return ModelFailure(kind: .rejected)
         case .transportFailed: return ModelFailure(kind: .network)
         case .timedOut: return ModelFailure(kind: .timedOut)
-        case .http(let code, _, let retryAfter):
+        case .http(let code, let body, let retryAfter):
+            // 429 里有一批是欠费、套餐到期、没权限、用量到顶:重试无用,单归一路(QuotaErrorCodes)
+            if code == 429, QuotaErrorCodes.isTerminal(body) { return ModelFailure(kind: .quota) }
             let kind: ModelFailure.Kind = code >= 500 ? .server : code == 429 ? .rateLimited : .rejected
             return ModelFailure(kind: kind, retryAfter: retryAfter)
         case .emptyReply: return ModelFailure(kind: .emptyReply)
@@ -50,12 +52,13 @@ public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, Loc
         }
     }
 
-    /// 客户端自己那一次重试认的口径:瞬时网络故障、5xx、429。4xx(key 错/参数错)与超时重试无意义。
+    /// 客户端自己那一次重试认的口径:瞬时网络故障、5xx、429(欠费、到期、没权限、用量到顶的那一批除外)。
+    /// 4xx(key 错/参数错)与超时重试无意义。
     /// 与 `modelFailure.isRetryable` 不是一回事:那边是 ADR-0026 4.1 的口径,超时、空响应也算值得重试,归循环层的重试挂钩
     var isRetryable: Bool {
         switch self {
         case .transportFailed: return true
-        case .http(let code, _, _): return code >= 500 || code == 429
+        case .http(let code, let body, _): return code >= 500 || (code == 429 && !QuotaErrorCodes.isTerminal(body))
         case .noAPIKey, .timedOut, .emptyReply, .badResponse: return false
         }
     }
