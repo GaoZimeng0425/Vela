@@ -1,6 +1,6 @@
 import EventCore
 import Foundation
-import MCPBridge
+import MCPServer
 import Session
 import TaskBoard
 

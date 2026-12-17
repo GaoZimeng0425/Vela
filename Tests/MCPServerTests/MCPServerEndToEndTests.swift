@@ -4,7 +4,7 @@ import Foundation
 import MCP
 import Network
 import Testing
-@testable import MCPBridge
+@testable import MCPServer
 
 // MARK: - 夹具
 
@@ -13,7 +13,7 @@ enum LabFixture {
     static let name = "MCPLabServer"
 
     static func locate(fileManager: FileManager = .default) throws -> String {
-        let root = URL(fileURLWithPath: #filePath) // <仓库>/Tests/MCPBridgeTests/<本文件>
+        let root = URL(fileURLWithPath: #filePath) // <仓库>/Tests/MCPServerTests/<本文件>
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let candidates = [
             Bundle.main.bundleURL.appendingPathComponent(name),
@@ -211,8 +211,8 @@ final class LabHTTPServer: @unchecked Sendable {
 // MARK: - 测试
 
 /// 桥的端到端:真进程、真管道、真协议(stdio),远程那一路用夹具的极简 HTTP 模式
-@Suite("MCPBridge:端到端", .serialized, .timeLimit(.minutes(3)))
-struct MCPBridgeEndToEndTests {
+@Suite("MCPServer:端到端", .serialized, .timeLimit(.minutes(3)))
+struct MCPServerEndToEndTests {
     private let toolNames = ["mcp__lab__crash", "mcp__lab__echo", "mcp__lab__fail", "mcp__lab__hang"]
 
     private func call(_ name: String, _ arguments: JSONValue) -> ToolCall { ToolCall(id: "", name: name, arguments: arguments) }

@@ -2,7 +2,7 @@ import AgentCore
 import Foundation
 import MCP
 import Testing
-@testable import MCPBridge
+@testable import MCPServer
 
 /// 手拨的钟:退避、空闲的判定不看墙钟
 final class ManualClock: SessionClock, @unchecked Sendable {
@@ -125,8 +125,8 @@ final class ConfigBox: @unchecked Sendable {
 }
 
 /// 桥的会话(ADR-0018 第 2、5 条):用假连接器看它什么时候连、什么时候退避、什么时候断、报什么。
-@Suite("MCPBridge:会话")
-struct MCPBridgeSessionTests {
+@Suite("MCPServer:会话")
+struct MCPServerSessionTests {
     private let lab = MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/true", args: [], env: [:]), startupSeconds: 5)
 
     private func tool(_ name: String, extra: [String: MCP.Value] = [:]) -> MCP.Tool {
@@ -448,7 +448,7 @@ struct MCPBridgeSessionTests {
 }
 
 /// 限时等待:输掉的那一路不能拖住调用方(端到端里 SDK 的在途请求不理会取消,任务组写法会永远等在那)
-@Suite("MCPBridge:限时等待")
+@Suite("MCPServer:限时等待")
 struct MCPTimeoutTests {
     /// 被取消也要做完才返回的操作(模拟不理会取消的等待)
     private func stubborn(_ seconds: Double) async -> Int {

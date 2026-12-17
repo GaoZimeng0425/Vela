@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import MCPBridge
+import MCPServer
 
 /// 一次读 mcp.json 的结果:现在生效的定义、它从哪来、这次发现的问题
 struct MCPConfigLoad: Sendable {

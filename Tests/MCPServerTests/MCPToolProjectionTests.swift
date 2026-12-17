@@ -2,7 +2,7 @@ import AgentCore
 import Foundation
 import MCP
 import Testing
-@testable import MCPBridge
+@testable import MCPServer
 
 /// MCP 工具的投影(ADR-0018 第 3、4 条):schema → 工具目录;模型的调用 → server 的参数;回包 → 工具结果。
 @Suite("MCPToolProjection")

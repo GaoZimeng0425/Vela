@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MCPBridge
+@testable import MCPServer
 
 /// ~/.vela/mcp.json(ADR-0018 第 2 条;远程 HTTP 是 2026-12-17 加的):解析、校验、遮蔽、${变量} 的展开。
 @Suite("MCPConfig")

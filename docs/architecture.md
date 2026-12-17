@@ -43,7 +43,7 @@ flowchart TD
         CUA["ComputerUse<br/>CGEvent 合成<br/>Injection 文本注入"]
         SCREEN["ScreenContext<br/>AX 快照 / ref 表<br/>截图 / 点位解析"]
         BRIDGE["ShortcutsBridge → ProcessRunner<br/>有界子进程运行"]
-        MCPB["MCPBridge<br/>MCP 桥:自管 server 进程 + 官方 SDK"]
+        MCPB["MCPServer<br/>MCP 桥:自管 server 进程 + 官方 SDK"]
     end
 
     VELA --> SESSION
@@ -87,7 +87,7 @@ flowchart TD
 - **`AgentCore` 是零依赖的叶子**，全仓共享类型都在它这里：`AgentLoop`（唯一循环）、`LoopEvents`（循环的事件实例与 22 个事件，ADR-0028）、`Conversation`（总账：带序号的只追加日志，原样与模型视图两种读法）、`AgentInbox`（插队格 / 排队格）、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
 - **`Session` 是唯一同时认识能力模块的编排层**：`MainAgentRunner`(主 Agent,全机一本长期会话,只派活、转述)与 `WorkerAgentRunner`(干活 Agent,一次性运行、执行类工具只在它手里)把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入(两类 Agent 的接线在 `AgentAssembly`)。
 - **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里有任务看板、主 Agent、各干活 Agent 三类节点,语音、打字两个入口发 `input.*` 事件进主 Agent(ADR-0024 第 6 步)。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。`Memory` 同样是只依赖 Foundation 的叶子(任务档案、检查点存档、笔记),写入由组装根接线(ADR-0024 4.9)。
-- **`MCPBridge` 是唯一带外部地基的新模块**(自带进程与官方 SDK,ADR-0022 第 1 条点名):只依赖 `AgentCore`,连本地或远程的 MCP server、把它们提供的工具变成一份 `ToolExecuting`。`Session` 与 `AgentCore` 不认识它:桥的工具与内建工具注册表在组装根合成一份目录,门控按工具名前缀 `mcp__` 认出 MCP 工具(ADR-0018)。
+- **`MCPServer` 是唯一带外部地基的新模块**(自带进程与官方 SDK,ADR-0022 第 1 条点名):只依赖 `AgentCore`,连本地或远程的 MCP server、把它们提供的工具变成一份 `ToolExecuting`。`Session` 与 `AgentCore` 不认识它:桥的工具与内建工具注册表在组装根合成一份目录,门控按工具名前缀 `mcp__` 认出 MCP 工具(ADR-0018)。
 
 ### 模块清单
 
@@ -96,7 +96,7 @@ flowchart TD
 | `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 19 个库（`ProcessRunner` 经 ShortcutsBridge / CommonTools 传递） | `AppEnvironment`、`main.swift` |
 | `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`DictationFlow`、`SessionJournal` |
 | `AgentCore` | 决策内核与跨能力类型 | —（零依赖） | `AgentLoop`、`LoopEvents`、`Conversation`、`AgentInbox`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState`、`PermissionState` |
-| `MCPBridge` | MCP 桥(ADR-0018):`mcp.json` 解析、本地 server 进程自管、远程 Streamable HTTP、工具投影与参数回转、会话(退避重连、调用超时、空闲断开) | AgentCore;MCP 官方 swift-sdk(外部) | `MCPBridge`、`MCPSession`、`MCPMountedTools`、`StdioServerProcess`、`LoginShellPath` |
+| `MCPServer` | MCP 桥(ADR-0018):`mcp.json` 解析、本地 server 进程自管、远程 Streamable HTTP、工具投影与参数回转、会话(退避重连、调用超时、空闲断开) | AgentCore;MCP 官方 swift-sdk(外部) | `MCPBridge`、`MCPSession`、`MCPMountedTools`、`StdioServerProcess`、`LoginShellPath` |
 | `EventCore` | 事件地基：去重、盖章、落日志库、按路由表投递 | GRDB（外部） | `EventHub`、`EventStore`、`RouteTableLoader` |
 | `TaskBoard` | 任务看板 | —（只依赖 Foundation） | `TaskLedger` |
 | `Memory` | 主 Agent 的记忆：任务档案、检查点存档、笔记；记忆目录与候选清单；像密钥的字符串抹成占位符 | —（只依赖 Foundation） | `MemoryStore`、`MemoryCatalog`、`SecretRedactor` |
@@ -114,7 +114,7 @@ flowchart TD
 | `ShortcutsBridge` | 快捷指令桥 | ProcessRunner | `CLIShortcutsRunner` |
 | `ProcessRunner` | 有界子进程 | — | `BoundedWait`、`SystemProcess` |
 
-外部依赖四个：`KeyboardShortcuts`（热键）、`swift-markdown-ui`（对话窗口的 markdown 渲染）、`GRDB`（事件日志库，只有 `EventCore` 用）与 MCP 官方 `swift-sdk`(0.12.1,只有 `MCPBridge` 用;连带 swift-system、swift-log 与 HTTP 传输用的 eventsource / swift-nio)。测试目标另用 `swift-syntax`(解析源码,扫出写死的样式数值,ADR-0029;只给测试)。
+外部依赖四个：`KeyboardShortcuts`（热键）、`swift-markdown-ui`（对话窗口的 markdown 渲染）、`GRDB`（事件日志库，只有 `EventCore` 用）与 MCP 官方 `swift-sdk`(0.12.1,只有 `MCPServer` 用;连带 swift-system、swift-log 与 HTTP 传输用的 eventsource / swift-nio)。测试目标另用 `swift-syntax`(解析源码,扫出写死的样式数值,ADR-0029;只给测试)。
 
 ## 二、一次 Agent 会话的运行时序
 
@@ -158,7 +158,7 @@ sequenceDiagram
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
 2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算是 `ToolExecuting` 装饰器；状态块、记忆目录、空转识别是挂在循环事件实例（`LoopEvents`）上的钩子（ADR-0028），循环不认识它们中的任何一个。
 3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一场收音会话（听写、Agent 热键、对话窗口语音按钮），新按下 = 取消旧的那场并等它收尾。主 Agent 的运行不在这里：说出的话、打的字、任务结果都作为事件经 `EventHub` 进主 Agent，它自己的运行链保证同一时刻只跑一次运行，运行中来的输入进插队格或排队格、不打断（ADR-0024 4.4）；**停止 = `Task.cancel()`**，只能手动。
-4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard`、`Memory` 同样在叶子（互不 import）,`MCPBridge` 只依赖 `AgentCore`。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
+4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard`、`Memory` 同样在叶子（互不 import）,`MCPServer` 只依赖 `AgentCore`。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
 6. **一切跨模块接线在组装根**：模块间共享的实例（`AXSnapshotter`、`ContextState`、`ToolRegistry`、门控实现、`ChatFeed`）都由 `AppEnvironment` 建好再注入，模块内部不自建依赖单例。唯一的进程级全局是 `HotkeyCenter.SessionEscape`（会话期 Esc 拦截），也由组装根 `install` 与开关。
 
@@ -176,7 +176,7 @@ sequenceDiagram
 | 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法、会去拿代码来跑的子命令、git 里丢弃改动与强推的写法不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
 | 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;启动时读一次,改了要重启;坏文件不采用并提示(ADR-0016 第 1 条) |
 | skill | `Vela.SkillLibrary` + `SkillMount` | `~/.vela/skills/` 下 `<name>.md` 或 `<name>/SKILL.md`(Agent Skills 开放标准),front-matter 带 `name`、`description`;干活 Agent 按名引用,开工时现读、正文接在系统提示词后面;主 Agent 不注入;读不出的只报它自己,引用了却没有的也提示;不像 skill 的文件(README.md)不管(ADR-0016 第 3 条) |
-| MCP | `MCPBridge.MCPBridge` + `Vela.MCPConfigLoader` / `MCPMounting` | `~/.vela/mcp.json` 按名字定义 server(本地 stdio:进程自管,在登录 shell 的 PATH 里找命令;远程 Streamable HTTP:写死的请求头),文件只认属主是自己、权限 600 的;agent 配置里按名挂载,每件任务开工时现读、按需拉起;拉不起或退出按 2、4、8…最多 60 秒退避重连,空闲 5 分钟断开,应用退出前全部断开,本地 server 进程拿登录 shell 的 PATH,多台一起连;出事记日志并弹状态浮窗(带 stderr 最后几行)(ADR-0018) |
+| MCP | `MCPServer.MCPBridge` + `Vela.MCPConfigLoader` / `MCPMounting` | `~/.vela/mcp.json` 按名字定义 server(本地 stdio:进程自管,在登录 shell 的 PATH 里找命令;远程 Streamable HTTP:写死的请求头),文件只认属主是自己、权限 600 的;agent 配置里按名挂载,每件任务开工时现读、按需拉起;拉不起或退出按 2、4、8…最多 60 秒退避重连,空闲 5 分钟断开,应用退出前全部断开,本地 server 进程拿登录 shell 的 PATH,多台一起连;出事记日志并弹状态浮窗(带 stderr 最后几行)(ADR-0018) |
 | 改写选区 | `UtteranceCapture` + 干活 Agent `rewrite` | 选区随那句话作为资料(随机界符围栏)进主 Agent,由它派给 `rewrite`;原来的改写快路径随拆分退役 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
 | 会话记录 | `Session.SessionJournal` | `~/.vela/sessions/` 一场一个 JSONL；保留 30 天，原始录音 7 天（ADR-0020） |

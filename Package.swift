@@ -24,7 +24,7 @@ let package = Package(
         .library(name: "EventCore", targets: ["EventCore"]),
         .library(name: "TaskBoard", targets: ["TaskBoard"]),
         .library(name: "Memory", targets: ["Memory"]),
-        .library(name: "MCPBridge", targets: ["MCPBridge"]),
+        .library(name: "MCPServer", targets: ["MCPServer"]),
     ],
     dependencies: [
         // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
@@ -33,7 +33,7 @@ let package = Package(
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
         // 事件日志库(SQLite):EventCore 的投递记录、处理位置与查询导出(ADR-0023 第 10 节)
         .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
-        // MCP 客户端(官方 SDK,与 Apple 协作维护;ADR-0018):MCPBridge 的协议、客户端与两种传输
+        // MCP 客户端(官方 SDK,与 Apple 协作维护;ADR-0018):MCPServer 的协议、客户端与两种传输
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk", exact: "0.12.1"),
         // 测试里解析源码,扫出写死的样式数值(ADR-0029):只给测试目标;版本跟着工具链走(604 对应 Swift 6.4)
         .package(url: "https://github.com/apple/swift-syntax", exact: "604.0.0"),
@@ -44,7 +44,7 @@ let package = Package(
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory",
-            "MCPBridge",
+            "MCPServer",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
@@ -72,7 +72,7 @@ let package = Package(
         .target(name: "Memory"),
         // MCP 桥(ADR-0018、ADR-0022 第 1 条:自带进程与网络两块基座,自成模块):官方 SDK 的客户端 + 自管 server 进程,
         // server 的工具投影成 ToolSpec 进注册表;只在组装根接线,Session 与 AgentCore 不认识它
-        .target(name: "MCPBridge", dependencies: ["AgentCore", .product(name: "MCP", package: "swift-sdk")]),
+        .target(name: "MCPServer", dependencies: ["AgentCore", .product(name: "MCP", package: "swift-sdk")]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
@@ -94,7 +94,7 @@ let package = Package(
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard"]),
         .testTarget(name: "MemoryTests", dependencies: ["Memory"]),
-        .testTarget(name: "MCPBridgeTests", dependencies: ["MCPBridge", "MCPLabServer"]),
+        .testTarget(name: "MCPServerTests", dependencies: ["MCPServer", "MCPLabServer"]),
         // 测试用的 MCP server(桥的端到端测试拿它当对端):stdio 与极简 HTTP 两种模式
         .executableTarget(name: "MCPLabServer", dependencies: [.product(name: "MCP", package: "swift-sdk")],
                           path: "Tests/Fixtures/MCPLabServer"),

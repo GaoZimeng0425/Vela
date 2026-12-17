@@ -1,10 +1,10 @@
 import AgentCore
 import Foundation
-import MCPBridge
+import MCPServer
 import Session
 
 /// 组装根里 MCP 这一路的接线(ADR-0018):桥、mcp.json 的读取、给每件 agent 配工具目录、问题怎么告诉用户、退出前收尾。
-/// 只有这里认识 MCPBridge——Session 与 AgentCore 不认识它(ADR-0022 第 6 条)
+/// 只有这里认识 MCPServer——Session 与 AgentCore 不认识它(ADR-0022 第 6 条)
 final class MCPMounting: @unchecked Sendable {
     let bridge: MCPBridge
     private let loader: MCPConfigLoader
