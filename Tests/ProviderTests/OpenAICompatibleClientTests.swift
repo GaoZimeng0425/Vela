@@ -77,13 +77,77 @@ struct OpenAICompatibleClientTests {
 
     // MARK: - 流式解析
 
-    @Test("文本流:逐片 textDelta,最后 done 带完整文本;reasoning_content 不外泄")
+    @Test("文本流:逐片 textDelta,结束原因在 done 之前报一次,最后 done 带完整文本;reasoning_content 不外泄")
     func streamsText() async throws {
         let events = try await Self.collect(Self.client { _ in
             Self.ok(Self.sse([["reasoning_content": "想一想"], ["content": "都办"], ["content": "好了"]]))
         })
-        #expect(events == [.textDelta("都办"), .textDelta("好了"), .done(AssistantMessage(text: "都办好了"))])
+        #expect(events == [.textDelta("都办"), .textDelta("好了"), .finished(.stop), .done(AssistantMessage(text: "都办好了"))])
     }
+
+    @Test("接口回报的用量:结束之前报一次,两种字段形状都认;没回报就没有这一档")
+    func reportsUsage() async throws {
+        func events(_ extra: String) async throws -> [ModelEvent] {
+            try await Self.collect(Self.client { _ in
+                Self.ok(Self.sse([["content": "好"]], finish: "stop").dropLast() + ["data: " + extra, "data: [DONE]"])
+            })
+        }
+        // 智谱文档的形状:输入、输出、合计在顶上,缓存与思考在明细对象里
+        let detailed = try await events(
+            #"{"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":80},"completion_tokens_details":{"reasoning_tokens":12}}}"#)
+        #expect(detailed == [.textDelta("好"), .finished(.stop),
+                             .usage(TokenUsage(input: 120, output: 30, cachedInput: 80, reasoningOutput: 12, total: 150)),
+                             .done(AssistantMessage(text: "好"))])
+        // 旧写法:明细放在顶上;合计没报就按输入加输出算
+        let flat = try await events(#"{"usage":{"prompt_tokens":7,"completion_tokens":2,"cached_tokens":5,"reasoning_tokens":1}}"#)
+        #expect(flat.contains(.usage(TokenUsage(input: 7, output: 2, cachedInput: 5, reasoningOutput: 1, total: 9))))
+        // 没有两项必需的数字:当没回报
+        let partial = try await events(#"{"usage":{"prompt_tokens":7}}"#)
+        #expect(!partial.contains { if case .usage = $0 { true } else { false } })
+    }
+
+    @Test("结束原因整理成中立形态;认不得的原样留着")
+    func finishReasons() async throws {
+        // 截断与被安全策略拦下的照旧抛错、不交付(上面那条测试),这里只看交付出来的几种
+        for (wire, reason) in [("tool_calls", ModelFinishReason.toolCalls), ("function_call", .toolCalls),
+                               ("content_filter", .contentFilter), ("stop", .stop), ("mystery", .unknown("mystery"))] {
+            let events = try await Self.collect(Self.client { _ in Self.ok(Self.sse([["content": "好"]], finish: wire)) })
+            #expect(events.contains(.finished(reason)), "\(wire)")
+        }
+    }
+
+    @Test("抛错的那次尝试不外泄用量与结束原因:截断的回复只抛错,不交付")
+    func failedAttemptLeaksNoTrailer() async {
+        let client = Self.client { _ in
+            Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: "length")
+                .dropLast() + [#"data: {"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}"#, "data: [DONE]"])
+        }
+        var seen: [ModelEvent] = []
+        do {
+            for try await event in client.stream(ModelRequest(system: "s", items: [.user("x")])) { seen.append(event) }
+            Issue.record("应当抛错")
+        } catch is ModelError {
+        } catch {
+            Issue.record("意外错误类型 \(error)")
+        }
+        #expect(!seen.contains { if case .usage = $0 { true } else { false } })
+        #expect(!seen.contains { if case .finished = $0 { true } else { false } })
+    }
+
+    @Test("首个增量之前失败重试成功:用量与结束原因只报成功那一次的")
+    func retryReportsTrailerOnce() async throws {
+        let counter = Counter()
+        let client = Self.client { _ in
+            counter.next() == 1
+                ? (Self.lines(["data: x"]), HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 503, httpVersion: nil, headerFields: nil)!)
+                : Self.ok(Self.sse([["content": "好"]], finish: "stop").dropLast()
+                          + [#"data: {"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#, "data: [DONE]"])
+        }
+        let events = try await Self.collect(client)
+        #expect(events == [.textDelta("好"), .finished(.stop), .usage(TokenUsage(input: 1, output: 2, total: 3)),
+                           .done(AssistantMessage(text: "好"))])
+    }
+
 
     @Test("tool_calls 分片:按 index 拼接(首片带 id+name),多个调用都保留,参数类型保真")
     func streamsToolCalls() async throws {

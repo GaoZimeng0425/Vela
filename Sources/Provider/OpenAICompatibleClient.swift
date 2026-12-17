@@ -28,6 +28,8 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 思考强度 "low" | "high" | "max"(nil = 不传,用端点默认)。
         /// glm-5.x 始终思考、不能关(实测 HTTP 400 code 1210),只能调强度;语音 Agent 单步 GUI 决策用 low
         public var reasoningEffort: String? = nil
+        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——开不开等探针;线上形状还没拿真实请求验过
+        public var clearThinking: Bool = false
 
         public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
             self.apiKey = apiKey
@@ -51,13 +53,17 @@ public struct OpenAICompatibleClient: LanguageModel {
                     // 首个增量之前的瞬时失败(网络/5xx/429)重试一次;已吐出增量后不重试(面板文字会重复);
                     // 取消、超时、4xx 绝不重试
                     var yielded = false
-                    let message: AssistantMessage
+                    let reply: ModelReply
                     do {
-                        message = try await attempt(urlRequest) { yielded = true; continuation.yield(.textDelta($0)) }
+                        reply = try await attempt(urlRequest) { yielded = true; continuation.yield(.textDelta($0)) }
                     } catch let error as ModelError where !yielded && error.isRetryable && !Task.isCancelled {
-                        message = try await attempt(urlRequest) { continuation.yield(.textDelta($0)) }
+                        reply = try await attempt(urlRequest) { continuation.yield(.textDelta($0)) }
                     }
-                    continuation.yield(.done(message))
+                    // 用量与结束原因在结束事件之前发(ADR-0026 第 3 节、4.2):抛错的那次尝试不发,重试成功了只发成功那次的
+                    // 先结束原因、后用量:与数据块里的先后一样(用量在最后一块)
+                    if let finish = reply.finish { continuation.yield(.finished(finish)) }
+                    if let usage = reply.usage { continuation.yield(.usage(usage)) }
+                    continuation.yield(.done(reply.message))
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -69,7 +75,14 @@ public struct OpenAICompatibleClient: LanguageModel {
 
     // MARK: - 往返
 
-    private func attempt(_ request: URLRequest, onText: (String) -> Void) async throws -> AssistantMessage {
+    /// 一次成功的往返:回复、接口回报的用量与结束原因(没回报的为 nil)
+    struct ModelReply {
+        let message: AssistantMessage
+        let usage: TokenUsage?
+        let finish: ModelFinishReason?
+    }
+
+    private func attempt(_ request: URLRequest, onText: (String) -> Void) async throws -> ModelReply {
         let lines: AsyncThrowingStream<String, Error>
         let response: HTTPURLResponse
         do {
@@ -82,7 +95,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             for try await line in lines.prefix(50) { body += line }
             // 上下文超长单独报:循环据此强制压缩后重发(ADR-0024 4.8 第 3 条)
             if ContextOverflowMatcher.matches(status: response.statusCode, body: body) { throw ContextWindowExceeded(detail: body) }
-            throw ModelError.http(response.statusCode, body)
+            throw ModelError.http(response.statusCode, body, retryAfter: Self.retryAfter(response))
         }
 
         var accumulator = StreamAccumulator()
@@ -114,7 +127,16 @@ public struct OpenAICompatibleClient: LanguageModel {
         guard let message = accumulator.message() else {
             throw ModelError.badResponse("既无文本也无工具调用")
         }
-        return message
+        return ModelReply(message: message, usage: accumulator.usage,
+                          finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
+    }
+
+    /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil
+    static func retryAfter(_ response: HTTPURLResponse, now: Date = Date()) -> Duration? {
+        guard let raw = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if let seconds = Double(raw), seconds >= 0 { return .milliseconds(Int(seconds * 1000)) }
+        guard let date = DateFormatter.retryAfter.date(from: raw), date > now else { return nil }
+        return .milliseconds(Int(date.timeIntervalSince(now) * 1000))
     }
 
     /// 取消如实报取消(URLSession 取消表现为 URLError.cancelled),其余归传输失败。
@@ -155,6 +177,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             if config.toolStream { body["tool_stream"] = true }
         }
         if let effort = config.reasoningEffort { body["reasoning_effort"] = effort }
+        if config.clearThinking { body["thinking"] = ["clear_thinking": false] }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest
     }
@@ -271,6 +294,8 @@ public struct OpenAICompatibleClient: LanguageModel {
 struct StreamAccumulator {
     private(set) var text = ""
     private(set) var finishReason: String?
+    /// 接口回报的用量(ADR-0026 第 3 节):流式在最后一个数据块,没回报为 nil。只认数字,编不出来
+    private(set) var usage: TokenUsage?
     /// 200 响应里夹带的错误(GLM 会这样返回部分业务错误)
     private(set) var endpointError: String?
     private var calls: [Int: (id: String, name: String, arguments: String)] = [:]
@@ -279,6 +304,7 @@ struct StreamAccumulator {
     /// 消费一个 data 负载,返回本片文本增量(无则空串;思考文本 reasoning_content 不外泄)。
     mutating func consume(_ payload: String) -> String {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { return "" }
+        if let reported = Self.usage(of: obj["usage"]) { usage = reported }
         if let error = obj["error"] as? [String: Any] {
             endpointError = (error["message"] as? String) ?? "\(error)"
             return ""
@@ -307,6 +333,26 @@ struct StreamAccumulator {
         return content
     }
 
+    /// 数据块里的 `usage` 整理成中立形态。形状按接口文档写:输入、输出、合计在顶上;命中缓存的输入、是思考的输出在明细对象里,
+    /// 旧写法放在顶上;两种都认。真实响应的字段形状还没拿真请求验过(ADR-0026 第 3 节):对不上时改这里,不改中立类型
+    /// 输入、输出两项不齐就当没回报(合计只是它们的和)
+    static func usage(of raw: Any?) -> TokenUsage? {
+        guard let object = raw as? [String: Any] else { return nil }
+        func number(_ keys: [String], in parent: [String: Any] = object) -> Int? {
+            for key in keys {
+                if let number = (parent[key] as? NSNumber)?.intValue ?? (parent[key] as? String).flatMap(Int.init) { return number }
+            }
+            return nil
+        }
+        guard let input = number(["prompt_tokens", "input_tokens"]),
+              let output = number(["completion_tokens", "output_tokens"]) else { return nil }
+        let details: (String) -> [String: Any] = { object[$0] as? [String: Any] ?? [:] }
+        return TokenUsage(input: input, output: output,
+                          cachedInput: number(["cached_tokens"], in: details("prompt_tokens_details")) ?? number(["cached_tokens"]),
+                          reasoningOutput: number(["reasoning_tokens"], in: details("completion_tokens_details")) ?? number(["reasoning_tokens"]),
+                          total: number(["total_tokens"]))
+    }
+
     /// 汇总;既无文本也无调用 → nil。
     func message() -> AssistantMessage? {
         let assembled = calls.sorted { $0.key < $1.key }.compactMap { _, entry -> ToolCall? in
@@ -319,4 +365,15 @@ struct StreamAccumulator {
         guard !text.isEmpty || !assembled.isEmpty else { return nil }
         return AssistantMessage(text: text, calls: assembled)
     }
+}
+
+/// `Retry-After` 头里的 HTTP 时间写法(RFC 9110 的 IMF-fixdate)。格式固定,建一次留着用
+extension DateFormatter {
+    static let retryAfter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
 }
