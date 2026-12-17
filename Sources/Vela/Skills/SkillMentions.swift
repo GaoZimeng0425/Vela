@@ -4,9 +4,9 @@ import Session
 /// 用户在消息里点名 skill(ADR-0030 第 3 条):`$名字` 起头的一个词。纯函数,不读盘。
 ///
 /// 规则:触发字符在行首或空白之后(半角 `$`、全角 `＄`、`¥`、`￥` 都算——中文输入法打 $ 常出后几个),
-/// 后面紧跟一个合法的 skill 名(`SkillLibrary.isValidName`),名字之后是空白或结尾。
-/// 纯数字的名字($100、$5)不算——多半是金额。
-/// 紧贴在别的字后面的不算(邮箱、`a$b`、「用$x写」),名字后面直接跟标点的也不算——宁可漏认,不错认。
+/// 后面紧跟一个合法的 skill 名(`SkillLibrary.isValidName`),名字到第一个不是名字字符的地方为止——
+/// 后面直接跟中文、标点都行(「$weekly写周报」「$weekly,帮我」),跟大写字母、下划线不行(`$weeklyX`、`$a_b` 不像在点名)。
+/// 纯数字的名字($100、$5)不算——多半是金额。紧贴在别的字后面的 `$` 不算(邮箱、`a$b`、「用$x写」)。
 enum SkillMentions {
     static let triggers: Set<Character> = ["$", "＄", "¥", "￥"]
 
@@ -20,7 +20,7 @@ enum SkillMentions {
             guard triggers.contains(characters[index]), index == 0 || characters[index - 1].isWhitespace else { continue }
             var end = index + 1
             while end < characters.count, isNameCharacter(characters[end]) { end += 1 }
-            guard end == characters.count || characters[end].isWhitespace else { continue }
+            guard end == characters.count || !continuesWord(characters[end]) else { continue }
             let name = String(characters[(index + 1)..<end])
             // 纯数字的($100、$5)多半是金额,不当点名
             let numeric = name.allSatisfy { ("0"..."9").contains($0) }
@@ -28,6 +28,11 @@ enum SkillMentions {
             index = end - 1
         }
         return found
+    }
+
+    /// 跟在名字后面就说明这不是一个完整的名字(`$weeklyX`、`$a_b`)
+    private static func continuesWord(_ character: Character) -> Bool {
+        ("A"..."Z").contains(character) || character == "_"
     }
 
     private static func isNameCharacter(_ character: Character) -> Bool {

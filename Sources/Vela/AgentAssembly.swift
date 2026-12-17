@@ -77,8 +77,6 @@ final class AgentAssembly {
             return Self.search(disk: disk, pending: pending, for: query, in: range, now: Date())
         }
         tools.userInputs = { [weak main = parts.main] in main?.turnUserInputs ?? [] }
-        // skill 目录接在主 Agent 的系统提示词后面,每轮现读(ADR-0030)
-        parts.main.skillCatalog = parts.tools.skills
         if let archiver = parts.archiver {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
             parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
@@ -104,8 +102,8 @@ final class AgentAssembly {
     /// `profiles`:app 认得的全部干活 Agent,内建的加用户定义的(ADR-0016 第 1 条)——能派的类型按它对路由表,
     /// 一句话说明也从它取;默认只有内建的
     /// `skills`:skill 库(ADR-0030);给了才有 load_skill,主 Agent 的系统提示词与 `$名字` 点名也接它
-    static func mainTools(routes: RouteTable, board: TaskLedger, memory: MemoryAccess? = nil,
-                           profiles: [AgentProfile] = AgentProfile.builtinWorkers, skills: MainAgentSkills? = nil) -> MainAgentTools {
+    static func mainTools(routes: RouteTable, board: TaskLedger, skills: MainAgentSkills? = nil, memory: MemoryAccess? = nil,
+                           profiles: [AgentProfile] = AgentProfile.builtinWorkers) -> MainAgentTools {
         let kinds = BuiltinRoutes.routeRules(for: .empty, workers: profiles.map(\.id)).dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: profiles.first { $0.id == kind }?.summary ?? kind)
         }

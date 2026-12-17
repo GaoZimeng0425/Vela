@@ -332,9 +332,8 @@ final class AppEnvironment: ObservableObject {
                 skillText: { names in await skills.prompt(named: names) })
         }
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
-        let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard,
-                                                memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles,
-                                                skills: MainAgentSkills(directory: VelaHome.url("skills")))
+        let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
+                                                memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles)
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
@@ -342,7 +341,7 @@ final class AppEnvironment: ObservableObject {
             modelName: ModelPreferences.brainModel, feed: chatFeed,
             context: PermissionAwareContext(  // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
                 base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
-            memoryCatalog: MemoryCatalogContext(store: memory),  // 接着带记忆目录(4.9 第 10 条)
+            memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills,  // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),

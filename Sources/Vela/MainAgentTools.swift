@@ -89,8 +89,8 @@ final class MainAgentTools: ToolExecuting {
             return await searchHistory(args)
         case Self.saveToolName:
             return saveNote(args)
-        case Self.loadSkillToolName where skills != nil:
-            guard let skills else { return .failure("没有接 skill 库") }
+        case Self.loadSkillToolName:
+            guard let skills else { return .failure("主 Agent 没有 \(call.name) 这个工具(没接 skill 库)") }
             guard let name = Self.text(args, "name") else { return .failure("缺 name(skill 名)") }
             // 读盘放到后台,不卡主线程
             return await Task.detached { skills.loadResult(name) }.value

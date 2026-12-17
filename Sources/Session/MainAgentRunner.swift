@@ -94,7 +94,7 @@ public final class MainAgentRunner {
     private let memoryCatalog: (any RuntimeContextProviding)?
     /// 系统提示词后面接的 skill 目录(ADR-0030):每轮开头现画一次,空串 = 不接。目录变了,系统提示词跟着变,
     /// 请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)。nil = 不带
-    public var skillCatalog: (any RuntimeContextProviding)?
+    private let skillCatalog: (any RuntimeContextProviding)?
     private let compactor: any Compacting
     let maxSteps: Int
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
@@ -179,6 +179,7 @@ public final class MainAgentRunner {
         feed: ChatFeed? = nil,
         context: (any RuntimeContextProviding)? = nil,
         memoryCatalog: (any RuntimeContextProviding)? = nil,
+        skillCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
         restoring: Task<RestoredLedger?, Never>? = nil
@@ -193,6 +194,7 @@ public final class MainAgentRunner {
         self.feed = feed
         self.context = context
         self.memoryCatalog = memoryCatalog
+        self.skillCatalog = skillCatalog
         self.compactor = compactor
         self.maxSteps = maxSteps
         if let restoring {

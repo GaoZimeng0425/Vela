@@ -52,10 +52,14 @@ struct SkillMentionsTests {
         #expect(SkillMentions.names(in: "用$weekly写") == [])
     }
 
-    @Test("名字之后必须是空白或结尾;名字要合法(小写、数字、连字符,不以连字符起止)")
+    @Test("名字到第一个非名字字符为止:后跟中文、标点照认,跟大写字母、下划线不认;名字要合法(不以连字符起止)")
     func nameBoundaries() {
-        #expect(SkillMentions.names(in: "$weekly,好吗") == [])
-        #expect(SkillMentions.names(in: "$weekly。") == [])
+        #expect(SkillMentions.names(in: "$weekly,好吗") == ["weekly"])
+        #expect(SkillMentions.names(in: "$weekly,帮我") == ["weekly"])
+        #expect(SkillMentions.names(in: "$weekly写周报") == ["weekly"])
+        #expect(SkillMentions.names(in: "$weekly。") == ["weekly"])
+        #expect(SkillMentions.names(in: "$weeklyX") == [])
+        #expect(SkillMentions.names(in: "$a_b") == [])
         #expect(SkillMentions.names(in: "$Weekly") == [])
         #expect(SkillMentions.names(in: "$weekly-") == [])
         #expect(SkillMentions.names(in: "$-weekly") == [])
