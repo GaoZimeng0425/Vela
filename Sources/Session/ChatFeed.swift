@@ -117,6 +117,7 @@ public final class ChatFeed: ObservableObject {
         case .rewritten: add(.notice("已改写选中文字"))
         case .stepLimit: add(.notice("到步数上限了"))
         case .stuck: add(.notice("原地打转,先停下了"))
+        case .truncated: add(.notice("输出被截断"))  // 已写的内容照常上屏,这里只出一行提示(ADR-0026 4.2)
         case .done, .empty: break
         }
         draftIndex = nil

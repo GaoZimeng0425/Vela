@@ -42,11 +42,13 @@ extension MainAgentRunner {
         case .empty: 0
         case .rewritten: 1
         case .done: 2
-        case .stepLimit: 3
-        case .stuck: 4
-        case .denied: 5
-        case .failed: 6
-        case .interrupted: 7
+        // 输出被截断:内容照常留着,但这一轮没做完——比做完重,比到墙轻
+        case .truncated: 3
+        case .stepLimit: 4
+        case .stuck: 5
+        case .denied: 6
+        case .failed: 7
+        case .interrupted: 8
         }
     }
 

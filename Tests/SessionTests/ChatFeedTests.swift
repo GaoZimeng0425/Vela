@@ -141,6 +141,15 @@ struct ChatFeedTests {
         #expect(feed.messages.map(\.mark) == [nil, nil, nil, .unprocessed, nil])
     }
 
+    @Test("输出被截断收尾:出一条「输出被截断」")
+    func truncatedNotice() {
+        let feed = ChatFeed()
+        feed.startTurn("整理图片", source: .text)
+        feed.endTurn(.truncated, reason: nil)
+        #expect(kinds(feed) == [.user("整理图片", .text), .notice("输出被截断")])
+        #expect(!feed.isRunning)
+    }
+
     @Test("原地打转收尾:出一条「原地打转,先停下了」")
     func stuckNotice() {
         let feed = ChatFeed()

@@ -38,6 +38,8 @@ public enum TaskFailureReason: Sendable, Equatable {
     case stopped
     /// 进程重启:组装根补发(4.6 第 6 条)
     case processRestart
+    /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限。这一版还没有谁报它
+    case truncated
     case other(String)
 
     /// 正文里的写法
@@ -49,6 +51,7 @@ public enum TaskFailureReason: Sendable, Equatable {
         case "error": self = .error
         case "stopped": self = .stopped
         case "processRestart": self = .processRestart
+        case "truncated": self = .truncated
         default: self = .other(rawValue)
         }
     }
@@ -61,8 +64,30 @@ public enum TaskFailureReason: Sendable, Equatable {
         case .error: "error"
         case .stopped: "stopped"
         case .processRestart: "processRestart"
+        case .truncated: "truncated"
         case .other(let raw): raw
         }
+    }
+}
+
+/// 一件任务花掉的 token(ADR-0026 第 3 节;任务卡上那一行用它):这次运行账上各条回复的用量合计。
+/// 口径同 AgentCore 的 `TokenUsage`(输入含命中缓存的部分);看板只依赖 Foundation,不引 AgentCore,结果事件里的 JSON 由发的一侧换算。
+/// 哪项没报就是 nil
+public struct TaskTokenUsage: Sendable, Equatable, Codable {
+    public let input: Int
+    public let output: Int
+    /// 输入里命中缓存的部分
+    public let cachedInput: Int?
+    /// 输出里是思考的部分
+    public let reasoningOutput: Int?
+    public let total: Int
+
+    public init(input: Int, output: Int, cachedInput: Int? = nil, reasoningOutput: Int? = nil, total: Int? = nil) {
+        self.input = input
+        self.output = output
+        self.cachedInput = cachedInput
+        self.reasoningOutput = reasoningOutput
+        self.total = total ?? input + output
     }
 }
 
@@ -129,6 +154,8 @@ public struct TaskCard: Sendable, Equatable {
     /// 捎话:读到几条、没读几条(结果事件里报的)
     public internal(set) var noticesRead: Int?
     public internal(set) var noticesUnread: Int?
+    /// 这件任务花掉的 token(结果事件里报的;没报为 nil)。这一版只收不显示,卡上那一行等 ADR-0026 第 1 步
+    public internal(set) var usage: TaskTokenUsage?
     /// 经手记录,按 seq 升序
     public internal(set) var handlings: [TaskHandling] = []
 

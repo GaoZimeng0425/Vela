@@ -150,6 +150,7 @@ final class MainAgentPort {
         case "approvalDenied": "放行被拒或超时"
         case "processRestart": "进程重启,没做完"
         case "error": "出错"
+        case "truncated": "输出被截断"
         default: raw
         }
     }

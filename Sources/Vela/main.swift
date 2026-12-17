@@ -253,6 +253,12 @@ extension AppDelegate {
                 switch event {
                 case .textDelta:
                     if firstDelta == nil { firstDelta = ContinuousClock.now - started }
+                // 用量与结束原因照实打印:拿它对接口回报的字段形状(ADR-0026 第 3 节)
+                case .usage(let usage):
+                    print("brain: usage 输入=\(usage.input) 输出=\(usage.output) 合计=\(usage.total) "
+                        + "缓存输入=\(usage.cachedInput.map(String.init) ?? "没报") 思考输出=\(usage.reasoningOutput.map(String.init) ?? "没报")")
+                case .finished(let reason):
+                    print("brain: finish=\(reason)")
                 case .done(let message):
                     print("brain(effort=\(effort ?? "默认")): 总耗时 \(ContinuousClock.now - started),首字 \(firstDelta.map { "\($0)" } ?? "无文本")")
                     print("brain: text=「\(message.text)」")

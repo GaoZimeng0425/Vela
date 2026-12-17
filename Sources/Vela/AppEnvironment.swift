@@ -163,11 +163,15 @@ final class AppEnvironment: ObservableObject {
             var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
             brainConfig.model = ModelPreferences.brainModel
             brainConfig.reasoningEffort = ModelPreferences.reasoningEffort
+            // 单次输出上限与保留式思考从设置读(ADR-0026 4.2、第 5 节):不再写死
+            brainConfig.maxTokens = ModelPreferences.maxOutputTokens
+            brainConfig.clearThinking = ModelPreferences.preservesThinking
             brainModel = OpenAICompatibleClient(config: brainConfig)
             if ModelPreferences.multimodal {
                 var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
                 visionConfig.model = ModelPreferences.visionModel
                 visionConfig.visionModel = nil
+                visionConfig.maxTokens = ModelPreferences.maxOutputTokens
                 visionModel = OpenAICompatibleClient(config: visionConfig)
             } else {
                 visionModel = nil

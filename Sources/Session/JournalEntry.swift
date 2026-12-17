@@ -215,6 +215,8 @@ public enum JournalEntry: Sendable, Equatable {
             case interrupted
             case denied
             case failed
+            /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,已写的内容照常入账。这一版循环还不产生它
+            case truncated
             /// 没听到内容
             case empty
             case rewritten
@@ -262,10 +264,14 @@ public struct ItemRecord: Sendable, Equatable {
     public var requestStamp: RequestStamp?
     /// 这条用户的话是哪个挂钩追加的(ADR-0028):给界面看,不给模型看;循环自己入账的为 nil,落盘时不写
     public var hook: String?
+    /// 模型回复才有:接口回报的这次请求的用量(ADR-0026 第 3 节);旧记录、没回报的为 nil,落盘时不写
+    public var usage: TokenUsage?
+    /// 这条回复是被打断时已说出的那半句(ADR-0026 4.3);默认 false,落盘时不写
+    public var interrupted: Bool
 
     public init(item: ConversationItem, image: String? = nil, model: String? = nil, ms: Int? = nil, firstTextMs: Int? = nil,
                 inboxId: String? = nil, ledgerSeq: Int? = nil, mark: ModelViewMark? = nil, requestStamp: RequestStamp? = nil,
-                hook: String? = nil) {
+                hook: String? = nil, usage: TokenUsage? = nil, interrupted: Bool = false) {
         self.item = item
         self.image = image
         self.model = model
@@ -276,18 +282,23 @@ public struct ItemRecord: Sendable, Equatable {
         self.mark = mark
         self.requestStamp = requestStamp
         self.hook = hook
+        self.usage = usage
+        self.interrupted = interrupted
     }
 
     /// 带账序号与标记的一条(账上的形态);旧记录(没有账序号)为 nil。
     public var ledgerEntry: LedgerEntry? {
-        ledgerSeq.map { LedgerEntry(seq: $0, kind: .item(item, mark ?? .append), requestStamp: requestStamp, hook: hook) }
+        ledgerSeq.map {
+            LedgerEntry(seq: $0, kind: .item(item, mark ?? .append), requestStamp: requestStamp, hook: hook,
+                        usage: usage, interrupted: interrupted)
+        }
     }
 }
 
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
         case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs, inboxId
-        case ledgerSeq, mark, requestStamp, hook
+        case ledgerSeq, mark, requestStamp, hook, usage, interrupted
     }
 
     public init(from decoder: Decoder) throws {
@@ -317,6 +328,8 @@ extension ItemRecord: Codable {
         mark = try c.decodeIfPresent(ModelViewMark.self, forKey: .mark)
         requestStamp = try c.decodeIfPresent(RequestStamp.self, forKey: .requestStamp)
         hook = try c.decodeIfPresent(String.self, forKey: .hook)
+        usage = try c.decodeIfPresent(TokenUsage.self, forKey: .usage)
+        interrupted = try c.decodeIfPresent(Bool.self, forKey: .interrupted) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -350,6 +363,8 @@ extension ItemRecord: Codable {
         if let mark, mark != .append { try c.encode(mark, forKey: .mark) }
         try c.encodeIfPresent(requestStamp, forKey: .requestStamp)
         try c.encodeIfPresent(hook, forKey: .hook)
+        try c.encodeIfPresent(usage, forKey: .usage)
+        if interrupted { try c.encode(true, forKey: .interrupted) }
     }
 }
 

@@ -61,6 +61,8 @@ public enum WorkerTaskFailure: String, Sendable, Equatable {
     case approvalDenied
     case error
     case stopped
+    /// 输出被截断(ADR-0026 4.2):被截断的回复原本带工具调用,任务做不下去。这一版循环还不产生它
+    case truncated
 }
 
 /// 一次运行交付的结果(节点适配器把它发成 task.completed / task.failed)
@@ -76,12 +78,15 @@ public struct WorkerTaskResult: Sendable, Equatable {
     /// 捎话:读到几条、没读几条
     public let noticesRead: Int
     public let noticesUnread: Int
+    /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节,任务卡上那一行用它);没数据为 nil。这一版循环还不累加
+    public let usage: TokenUsage?
 
-    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int) {
+    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: TokenUsage? = nil) {
         self.outcome = outcome
         self.journalID = journalID
         self.noticesRead = noticesRead
         self.noticesUnread = noticesUnread
+        self.usage = usage
     }
 }
 
@@ -322,10 +327,10 @@ public final class WorkerAgentRunner {
         switch result.outcome {
         case .completed(let conclusion):
             return .init(result: "completed", conclusion: conclusion, noticesRead: result.noticesRead,
-                         unreadNotices: unread.map(\.text))
+                         unreadNotices: unread.map(\.text), usage: result.usage)
         case .failed(let failure, let detail):
             return .init(result: "failed", failureReason: failure.rawValue, detail: detail, noticesRead: result.noticesRead,
-                         unreadNotices: unread.map(\.text))
+                         unreadNotices: unread.map(\.text), usage: result.usage)
         }
     }
 }

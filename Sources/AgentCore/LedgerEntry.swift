@@ -35,15 +35,22 @@ public struct LedgerEntry: Sendable, Equatable, Codable {
     /// 这条用户的话是哪个挂钩追加的(ADR-0028 第 4 节):标记记在条目上与会话记录里,给界面看,不给模型看。
     /// 循环自己入账的为 nil,落盘时不写这个字段
     public let hook: String?
+    /// 模型回复才有:接口回报的这次请求的用量(ADR-0026 第 3 节);旧记录、没回报的为 nil。不进任何投影
+    public let usage: TokenUsage?
+    /// 这条回复是被打断时已说出的那半句(ADR-0026 4.3):标记记在条目上与会话记录里;模型看到的就是那半句文字。默认 false,落盘时不写
+    public let interrupted: Bool
 
-    public init(seq: Int, kind: Kind, requestStamp: RequestStamp? = nil, hook: String? = nil) {
+    public init(seq: Int, kind: Kind, requestStamp: RequestStamp? = nil, hook: String? = nil,
+                usage: TokenUsage? = nil, interrupted: Bool = false) {
         self.seq = seq
         self.kind = kind
         self.requestStamp = requestStamp
         self.hook = hook
+        self.usage = usage
+        self.interrupted = interrupted
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, kind, requestStamp, hook }
+    private enum CodingKeys: String, CodingKey { case seq, kind, requestStamp, hook, usage, interrupted }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,6 +58,8 @@ public struct LedgerEntry: Sendable, Equatable, Codable {
         kind = try container.decode(Kind.self, forKey: .kind)
         requestStamp = try container.decodeIfPresent(RequestStamp.self, forKey: .requestStamp)
         hook = try container.decodeIfPresent(String.self, forKey: .hook)
+        usage = try container.decodeIfPresent(TokenUsage.self, forKey: .usage)
+        interrupted = try container.decodeIfPresent(Bool.self, forKey: .interrupted) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -59,6 +68,8 @@ public struct LedgerEntry: Sendable, Equatable, Codable {
         try container.encode(kind, forKey: .kind)
         try container.encodeIfPresent(requestStamp, forKey: .requestStamp)
         try container.encodeIfPresent(hook, forKey: .hook)
+        try container.encodeIfPresent(usage, forKey: .usage)
+        if interrupted { try container.encode(true, forKey: .interrupted) }
     }
 
     /// 会话条目本身(其余种类为 nil)。

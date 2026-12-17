@@ -18,11 +18,20 @@ public protocol AgentTool: Sendable {
     func execute(_ call: ToolCall) async -> ToolResult
     /// 能否中途打断。默认 false:GUI 动作一旦开始就做完;只读的(如 look)可设 true。
     var interruptible: Bool { get }
+    /// 执行前要不要先看最新屏幕(ADR-0026 第 7 节)。默认要;只读工具与主 Agent 的工具声明不用。不下发给模型
+    var needsFreshObservation: Bool { get }
+    /// 能不能和别的调用同时跑。默认不能。不下发给模型
+    var runsConcurrently: Bool { get }
 }
 
 extension AgentTool {
-    public var spec: ToolSpec { ToolSpec(name: name, description: description, parameters: parameters) }
+    public var spec: ToolSpec {
+        ToolSpec(name: name, description: description, parameters: parameters,
+                 needsFreshObservation: needsFreshObservation, runsConcurrently: runsConcurrently)
+    }
     public var interruptible: Bool { false }
+    public var needsFreshObservation: Bool { true }
+    public var runsConcurrently: Bool { false }
 }
 
 // MARK: - 注册表

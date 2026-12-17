@@ -288,15 +288,34 @@ final class WorkerAgentPool {
                                                         summary: summary, body: .object(body)))
     }
 
+    /// 用量合计写进结果事件的正文(ADR-0026 第 3 节):看板按 `TaskTokenUsage` 读,键名一样;没回报的可选项不写
+    static func usageJSON(_ usage: TokenUsage) -> JSON {
+        var object: [String: JSON] = [
+            "input": .number(Double(usage.input)),
+            "output": .number(Double(usage.output)),
+            "total": .number(Double(usage.total)),
+        ]
+        if let cached = usage.cachedInput { object["cachedInput"] = .number(Double(cached)) }
+        if let reasoning = usage.reasoningOutput { object["reasoningOutput"] = .number(Double(reasoning)) }
+        return .object(object)
+    }
+
     /// 停止的来源写进「已停止」结果的写法(主 Agent 的节点按它认用户手动停的)
     static let stoppedByUserValue = "user"
 
     private func emitResult(_ taskID: String, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
+        progressCounts[taskID] = nil
+        emitInOrder(taskID, handle: handle, Self.resultEvent(taskID, result: result, stoppedByUser: stoppedByUser))
+    }
+
+    /// 任务结果那一条事件(完成或失败):正文带捎话的情况、会话记录 id、用量合计;失败带原因、说明与停止的来源
+    static func resultEvent(_ taskID: String, result: WorkerTaskResult, stoppedByUser: Bool = false) -> SourceEvent {
         var body: [String: JSON] = [
             "noticesRead": .number(Double(result.noticesRead)),
             "noticesUnread": .number(Double(result.noticesUnread)),
         ]
         if let journalID = result.journalID { body["journalID"] = .string(journalID) }
+        if let usage = result.usage { body["usage"] = Self.usageJSON(usage) }
         let event: SourceEvent
         switch result.outcome {
         case .completed(let conclusion):
@@ -310,8 +329,7 @@ final class WorkerAgentPool {
             event = SourceEvent(id: "\(taskID):failed", type: "task.failed", subject: taskID,
                                 summary: detail.map { String($0.prefix(80)) } ?? failure.rawValue, body: .object(body))
         }
-        progressCounts[taskID] = nil
-        emitInOrder(taskID, handle: handle, event)
+        return event
     }
 
     private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered) {

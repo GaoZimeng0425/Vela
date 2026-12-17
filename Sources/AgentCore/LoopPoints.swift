@@ -145,16 +145,29 @@ public struct StepBoundary: LoopEvent, Equatable {
     public static let name = "stepBoundary"
 }
 
+/// 原地打转是哪一路信号认出来的(ADR-0026 第 8 节):对用户都叫「原地打转」,任务卡与会话记录的详情照它写
+public enum StuckReason: String, Sendable, Equatable, Codable {
+    /// 连着几步调用都在执行前被拦下
+    case refused
+    /// 同一个调用(工具与参数都相同)连着执行,第 4 次起被拦下
+    case repeatedCall
+    /// 同一个工具连着失败,中间没执行别的工具
+    case repeatedFailure
+}
+
 /// 这一轮到此为止(步边界上收的口)
 public struct TurnEnding: Sendable, Equatable {
     /// 算不算原地打转(`LoopOutcome.stuck`);不算的按做完收口
     public let stuck: Bool
     /// 为什么收口
     public let reason: String
+    /// 原地打转是哪一路信号;不算原地打转时没有意义。这一版只有「连着被拦」一路,其余两路等 ADR-0026 第 4 步
+    public let cause: StuckReason
 
-    public init(stuck: Bool, reason: String) {
+    public init(stuck: Bool, reason: String, cause: StuckReason = .refused) {
         self.stuck = stuck
         self.reason = reason
+        self.cause = cause
     }
 }
 

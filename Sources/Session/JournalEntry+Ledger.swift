@@ -49,6 +49,7 @@ extension JournalEntry {
     static func ledger(_ entry: LedgerEntry) -> JournalEntry {
         guard case .item(let item, let mark) = entry.kind else { return .ledgerRecord(entry) }
         return .item(ItemRecord(item: item, ledgerSeq: entry.seq, mark: mark == .append ? nil : mark,
-                                requestStamp: entry.requestStamp, hook: entry.hook))
+                                requestStamp: entry.requestStamp, hook: entry.hook,
+                                usage: entry.usage, interrupted: entry.interrupted))
     }
 }
