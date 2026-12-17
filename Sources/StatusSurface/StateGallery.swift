@@ -12,7 +12,7 @@ public struct CaptionStateGallery: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 Text("每个会话状态的浮窗样子。真实渲染、实时动画,与日常弹出的是同一套视图。")
-                    .font(.callout)
+                    .font(DesignTokens.Typography.body)
                     .foregroundStyle(.secondary)
 
                 section("听写中", "按住说话:琥珀声纹逐条跳动,流式字幕实时回显", minHeight: 104) {
@@ -63,8 +63,8 @@ public struct CaptionStateGallery: View {
     ) -> some View {
         let m = makeModel()
         return VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
-            Text(caption).font(.callout).foregroundStyle(.secondary)
+            Text(title).font(DesignTokens.Typography.bodyStrong)
+            Text(caption).font(DesignTokens.Typography.body).foregroundStyle(.secondary)
             DeskBackdrop {
                 CaptionSurfaceView(model: m)
                     // 墨玻璃口径:与真浮窗一致,不随系统外观漂
@@ -89,9 +89,9 @@ public struct CaptionStateGallery: View {
     /// 菜单栏常驻帆形 logo,不随会话状态变;随状态切换的图标在点开菜单后的第一行(同一张映射表,TransitionPlanner.menuUpdate)
     private var menuBarSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("菜单栏图标").font(.headline)
+            Text("菜单栏图标").font(DesignTokens.Typography.bodyStrong)
             Text("第一格是常驻菜单栏的帆形 logo,不随状态变;后面几格是点开菜单后第一行的状态图标,与菜单里同步。")
-                .font(.callout)
+                .font(DesignTokens.Typography.body)
                 .foregroundStyle(.secondary)
 
             let samples: [(phase: SessionPhase, label: String)] = [
