@@ -83,7 +83,7 @@ struct ChatInputField: NSViewRepresentable {
         }
 
         func textDidEndEditing(_ notification: Notification) {
-            parent.menu?.close()
+            parent.menu?.editingEnded()
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {

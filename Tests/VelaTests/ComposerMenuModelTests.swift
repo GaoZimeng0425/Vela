@@ -10,6 +10,8 @@ struct ComposerMenuModelTests {
     private final class Log {
         var calls: [String] = []
         var yields: [Bool] = []
+        /// 排到「下一拍」的活:测试手动放行
+        var ticks: [@MainActor () -> Void] = []
     }
 
     private func skill(_ name: String) -> Skill {
@@ -24,7 +26,7 @@ struct ComposerMenuModelTests {
         if compact { actions.compact = { log.calls.append("compact") } }
         let loaded = SkillLibrary.Loaded(skills: skills.map(skill))
         let model = ComposerMenuModel(actions: actions, defaults: defaults, loadSkills: { loaded },
-                                      yieldEscape: { log.yields.append($0) })
+                                      yieldEscape: { log.yields.append($0) }, nextTick: { log.ticks.append($0) })
         model.togglePin = { log.calls.append("pin") }
         model.openSettings = { log.calls.append("settings:\($0?.rawValue ?? "-")") }
         model.openPermissionMenu = { log.calls.append("permission") }
@@ -169,6 +171,34 @@ struct ComposerMenuModelTests {
             model.pick(item)
         }
         #expect(log.calls == ["stop", "settings:-", "permission", "settings:models", "mcp", "skills", "tasks", "pin"])
+    }
+
+    @Test("输入框失焦:推迟到下一拍才收起;这一拍里到达的点击照常选中")
+    func blurIsDeferredSoClicksLand() {
+        let log = Log()
+        let model = makeModel(log, defaults: freshDefaults())
+        let textView = NSTextView()
+        type("先 $no", into: textView, model: model)
+        model.editingEnded()
+        #expect(model.state.isOpen)  // 还没收:点击在路上
+        model.pick(model.state.selected!)
+        #expect(textView.string == "先 $notes ")
+        log.ticks.forEach { $0() }
+        #expect(!model.state.isOpen)
+    }
+
+    @Test("输入框失焦而没有点击:下一拍收起")
+    func blurClosesOnNextTick() {
+        let log = Log()
+        let model = makeModel(log, defaults: freshDefaults())
+        let textView = NSTextView()
+        type("/", into: textView, model: model)
+        model.editingEnded()
+        #expect(model.state.isOpen)
+        #expect(log.ticks.count == 1)
+        log.ticks.forEach { $0() }
+        #expect(!model.state.isOpen)
+        #expect(log.yields == [true, false])
     }
 
     @Test("失焦收起")

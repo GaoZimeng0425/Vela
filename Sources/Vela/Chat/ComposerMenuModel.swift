@@ -42,13 +42,19 @@ final class ComposerMenuModel: ObservableObject {
     /// 开着期间让出会话期的 Esc 打断键(它是全局热键,会先把 Esc 截走,同权限档下拉单)
     private let yieldEscape: @MainActor (Bool) -> Void
     private var yielding = false
+    /// 排到下一拍执行(测试换成手动放行)
+    private let nextTick: @MainActor (@escaping @MainActor () -> Void) -> Void
     /// 正在上报的那个输入框(改写文字、把焦点还回去)
     private weak var textView: NSTextView?
 
     init(actions: ComposerCommandActions = .inert, defaults: UserDefaults = .standard,
          loadSkills: @escaping () -> SkillLibrary.Loaded = { SkillLibrary.load(from: VelaHome.url("skills")) },
-         yieldEscape: @escaping @MainActor (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() }) {
+         yieldEscape: @escaping @MainActor (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() },
+         nextTick: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { work in
+             DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+         }) {
         self.actions = actions
+        self.nextTick = nextTick
         self.defaults = defaults
         self.loadSkills = loadSkills
         self.yieldEscape = yieldEscape
@@ -86,9 +92,19 @@ final class ComposerMenuModel: ObservableObject {
         }
     }
 
-    /// 输入框失焦、窗口不再是 key:收起
+    /// 窗口不再是 key:收起
     func close() {
         change { $0.blur() }
+    }
+
+    /// 输入框失焦:推迟到下一拍再收起——点弹窗里的行万一先让输入框失了焦,这一拍里到达的点击照常选中;
+    /// 到那时焦点又回到输入框(选中后会还回去)就不收
+    func editingEnded() {
+        nextTick { [weak self] in
+            guard let self else { return }
+            if let textView, textView.window?.firstResponder === textView { return }
+            close()
+        }
     }
 
     // MARK: - 弹窗上的指针

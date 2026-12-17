@@ -47,8 +47,8 @@ struct ComposerMenuList: View {
     }
 
     private func row(_ item: ComposerSuggestion, highlighted: Bool) -> some View {
-        Button { model.pick(item) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+        // 不用 Button:点击手势不抢键盘焦点,输入框不失焦(失焦收起另有下一拍的缓冲,见 ComposerMenuModel.editingEnded)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(item.title)
                     .font(DesignTokens.Typography.body)
                     .foregroundStyle(.primary)
@@ -70,10 +70,12 @@ struct ComposerMenuList: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(MenuRowHighlight(isOn: highlighted))
-        .onHover { over in if over { model.hover(item) } }
+            .onTapGesture { model.pick(item) }
+            .background(MenuRowHighlight(isOn: highlighted))
+            .onHover { over in if over { model.hover(item) } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.pick(item) }
     }
 
     /// 弹窗最高多高(约 8 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定
@@ -81,7 +83,7 @@ struct ComposerMenuList: View {
 }
 
 /// 命令弹窗那一层:盖在对话窗口内容之上,与输入卡片同宽,底边浮在卡片顶边上方一点。
-/// 锚点报的是输入框本身,卡片比它左右各宽 `cardInset`、上面多 `cardTopInset`——两数跟着 ChatView.inputCard 的内边距走
+/// 锚点报的是输入框本身,卡片比它左右各宽 `cardInset`、上面多 `cardTopInset`(ChatStyle 里与输入卡片共用的内边距)
 struct ComposerMenuLayer: View {
     let anchor: Anchor<CGRect>?
     @ObservedObject var model: ComposerMenuModel
@@ -102,10 +104,9 @@ struct ComposerMenuLayer: View {
         }
     }
 
-    /// 输入卡片比输入框左右各宽多少(ChatView.inputCard 的横向内边距)
-    static let cardInset: CGFloat = 18
-    /// 输入卡片比输入框上面多多少(ChatView.inputCard 的上内边距)
-    static let cardTopInset: CGFloat = 14
+    /// 输入卡片比输入框左右各宽多少、上面多多少:与 ChatView.inputCard 同一份常量
+    static let cardInset = ChatStyle.composerInset
+    static let cardTopInset = ChatStyle.composerTopInset
     /// 弹窗底边与卡片顶边之间的空
     static let gap: CGFloat = 6
 }

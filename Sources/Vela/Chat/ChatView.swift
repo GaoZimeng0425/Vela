@@ -306,8 +306,8 @@ struct ChatView: View {
                 sendButton
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
+        .padding(.horizontal, ChatStyle.composerInset)
+        .padding(.top, ChatStyle.composerTopInset)
         .padding(.bottom, 12)
         // 第 2 层(浮在玻璃上的层):常规材质、压得更暗的纵深、一圈细边,底下压着滚过的消息
         .modifier(RaisedGlassCard(radius: DesignTokens.Radius.xl))
@@ -353,6 +353,9 @@ enum ChatStyle {
     static let bubbleVerticalInset: CGFloat = 8
     /// 气泡对面留的空当:用户的话靠右、助手回复靠左,短消息靠它看得出是哪一边说的
     static let sideGap: CGFloat = 44
+    /// 输入卡片的横向与上内边距(输入框上方的命令弹窗按它们对齐卡片,见 ComposerMenuLayer)
+    static let composerInset: CGFloat = 18
+    static let composerTopInset: CGFloat = 14
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
     /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到深色玻璃卡片上不是一块黑就是发白。
