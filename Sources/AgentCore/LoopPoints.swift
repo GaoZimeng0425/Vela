@@ -400,6 +400,22 @@ public struct ReplyEdit: LoopReply {
     }
 }
 
+/// 一个调用对应的工具在目录里的两个声明(ADR-0026 第 7 节):执行前要不要先看最新屏幕、能不能和别的调用同时跑。
+/// 取自工具目录(`ToolSpec`),目录里没有的(模型编出来的名字)按默认——要看、不能并行,安全的一侧。
+/// 给挂在「调用编排」上的挂钩定处置用;不下发给模型
+public struct CallDeclaration: Sendable, Equatable {
+    public let needsFreshObservation: Bool
+    public let runsConcurrently: Bool
+
+    public init(needsFreshObservation: Bool, runsConcurrently: Bool) {
+        self.needsFreshObservation = needsFreshObservation
+        self.runsConcurrently = runsConcurrently
+    }
+
+    /// 目录里查不到的工具:要看最新屏幕、不能并行
+    public static let unknown = CallDeclaration(needsFreshObservation: true, runsConcurrently: false)
+}
+
 /// 调用编排:模型回了调用、执行之前。逐个给结论:执行(单独)、执行(可与同组的同时)、不执行(回喂的话)。
 /// 前面挂钩定下的调用后面不再改,都没说的按「执行(单独)」
 public struct PlanCalls: LoopEvent, Equatable {
@@ -407,10 +423,18 @@ public struct PlanCalls: LoopEvent, Equatable {
     public let step: Int
     /// 模型给的调用,按它给的顺序
     public let calls: [ToolCall]
+    /// 每个调用对应的工具声明,与 `calls` 同序(ADR-0026 第 7 节)。没带的按 `CallDeclaration.unknown`
+    public let declarations: [CallDeclaration]
 
-    public init(step: Int, calls: [ToolCall]) {
+    public init(step: Int, calls: [ToolCall], declarations: [CallDeclaration] = []) {
         self.step = step
         self.calls = calls
+        self.declarations = declarations
+    }
+
+    /// 第 `index` 个调用的工具声明:没带、或带了但没对上的,按目录里查不到的算
+    public func declaration(at index: Int) -> CallDeclaration {
+        declarations.indices.contains(index) ? declarations[index] : .unknown
     }
 
     public static let name = "planCalls"
@@ -530,6 +554,8 @@ public enum TurnEndReason: Sendable, Equatable {
     case stuck
     /// 步边界上挂钩收的口里不算原地打转的那种
     case hook
+    /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,这一轮按「输出被截断」收尾。收尾一问不因它再发
+    case truncated
 }
 
 /// 一轮收尾:这一轮要结束了——模型不再调工具、步数用尽、原地打转,或步边界上收了口。
