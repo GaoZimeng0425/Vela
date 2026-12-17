@@ -186,11 +186,11 @@ struct AgentCommandsTests {
         rig.entries.sendTyped("做着")
         try await rig.until { mainModel.requests.count == 1 }
         await rig.commands.resume("20200101-000000-aaaaaa")
-        #expect(rig.panel.shown.last == .error("正在进行中:先按 Esc 停下来,再切回"))
+        #expect(rig.panel.shown.last == .error("正在进行中,稍后再试"))
         mainModel.release(1)
         await rig.main.settle()
         await rig.commands.resume("20200101-000000-aaaaaa")
-        #expect(rig.panel.shown.last == .error("找不到这段旧对话:可能已过保留期"))
+        #expect(rig.panel.shown.last == .error("找不到这段旧对话"))
     }
 
     @Test("/compact:在跑时提示先停;空闲、账短时告知没东西可压")

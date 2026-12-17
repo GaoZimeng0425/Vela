@@ -181,7 +181,10 @@ final class ComposerMenuModel: ObservableObject {
         case .tasks: actions.toggleTaskPanel()
         case .pin: togglePin()
         case .resume(let id, _, _):
-            if let id { actions.resume(id) }  // 说明行(还在读、没有旧对话)选中只收起
+            if let id {
+                resumeCache = nil  // 切回后当前这本归档、切回那本不再是旧账:下次弹出重读,不用这份旧表
+                actions.resume(id)
+            }  // 说明行(还在读、没有旧对话)选中只收起
         case .reload:
             guard let reload = actions.reload else { return }
             let show = actions.showNotice

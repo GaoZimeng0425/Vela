@@ -54,6 +54,7 @@ extension SessionJournal {
         // 要读的段:切回旧对话的那一段分两路(接着读切回的那本,另把它归档的那本排到后面读),所以排成队
         var queue: [(id: String, book: Int, lines: [JournalLine]?)] = [(newest.parsed.id, 0, newest.lines)]
         var books = 0
+        var otherBooks: Set<String>?  // 各本能接上的段(第一次遇到缺段时才数):断链判断只看同一本的
         while !queue.isEmpty, visited.count < maxFiles, !isCancelled() {
             let (id, book, preloaded) = queue.removeFirst()
             guard visited.insert(id).inserted else { continue }
@@ -62,8 +63,14 @@ extension SessionJournal {
                 // 段在却读不出(坏文件、空文件):更早的接不上了,交回已找到的并标明不全。
                 // 段不在了:按保留期从最旧的清起的,链在这里到头,不算不全;但盘上若还有比它更早、又落在查询范围里的主 Agent 账段,
                 // 说明不是保留期清的(手删、读的时候被删),链断在中间,照样标不全
-                incomplete = incomplete || preloaded != nil || FileManager.default.fileExists(atPath: url.path)
-                    || hasOlderAgentSegment(than: id, endingAfter: range.start, isCancelled: isCancelled)
+                // 更早的段若是别的本里接得上的(切回后各本的段交错排在盘上),不算这本断链
+                if incomplete || preloaded != nil || FileManager.default.fileExists(atPath: url.path) {
+                    incomplete = true
+                } else {
+                    let reachable = otherBooks ?? Set(ledgerBooks(maxFiles: maxFiles).flatMap(\.segmentIDs))
+                    otherBooks = reachable
+                    incomplete = hasOlderAgentSegment(than: id, endingAfter: range.start, excluding: reachable, isCancelled: isCancelled)
+                }
                 continue
             }
             for line in lines where range.contains(line.timestamp) {
@@ -87,12 +94,14 @@ extension SessionJournal {
     /// 盘上有没有文件名排在 `id` 之前(开场更早)、最后一行不早于 `start` 的主 Agent 账段。
     /// 从紧挨着它的往前找,遇到第一份主 Agent 账段就定(再早的结束得更早);干活 Agent 的记录只读开场行就跳过
     /// 最多看 `olderSegmentProbeLimit` 份(紧挨着的那些):看满了还没遇到主 Agent 账段,按可能不全报(true)。
-    /// `isCancelled`(同 searchLedgers 的)每看一份之前查一次,这一轮被停止就不再往下看、不报不全
-    func hasOlderAgentSegment(than id: String, endingAfter start: Date, isCancelled: () -> Bool) -> Bool {
+    /// `isCancelled`(同 searchLedgers 的)每看一份之前查一次,这一轮被停止就不再往下看、不报不全。
+    /// `excluding`:别的本里接得上的段,跳过(不是这本断下来的)
+    func hasOlderAgentSegment(than id: String, endingAfter start: Date, excluding: Set<String> = [],
+                              isCancelled: () -> Bool) -> Bool {
         let older = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasSuffix(".jsonl") }
             .map { String($0.dropLast(".jsonl".count)) }
-            .filter { $0 < id }
+            .filter { $0 < id && !excluding.contains($0) }
             .sorted(by: >)
         for candidate in older.prefix(Self.olderSegmentProbeLimit) {
             guard !isCancelled() else { return false }

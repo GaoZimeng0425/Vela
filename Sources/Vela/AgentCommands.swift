@@ -95,9 +95,9 @@ final class AgentCommands {
         case .done:
             break
         case .busy:
-            status.show(.error("正在进行中:先按 Esc 停下来,再切回"))
+            status.show(.error("正在进行中,稍后再试"))
         case .notFound:
-            status.show(.error("找不到这段旧对话:可能已过保留期"))
+            status.show(.error("找不到这段旧对话"))
         case .notSaved:
             status.show(.error("没能写入会话记录,没有切回"))
         }

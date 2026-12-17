@@ -96,7 +96,7 @@ enum ComposerCommands {
     }
 
     static let loadingResumesHint = "正在读取旧对话…"
-    static let noResumesHint = "还没有「重新开始」归档的旧对话"
+    static let noResumesHint = "还没有归档的旧对话"
 
     private static func suggestion(_ command: ComposerCommand) -> ComposerSuggestion {
         ComposerSuggestion(action: .command(command), title: "/" + command.name, detail: command.detail, matchName: command.name)

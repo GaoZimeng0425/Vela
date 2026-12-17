@@ -115,6 +115,10 @@ public final class MainAgentRunner {
     var startOverPending = false
     /// 切回旧对话已占位、还没做完(同上)
     var resumePending = false
+    /// /resume 候选按每本旧账记下(只读新出现或变了的本)
+    let resumableCache = ResumableCache()
+    /// 切回刚占好位(已排进运行链、还没开始做)时同步调一次(测试用的闸门,同 `onStartOverClaimed`)
+    var onResumeClaimed: (@MainActor () -> Void)?
     /// 手动压缩已占位、还没做完:这期间再要压答「正在进行」;变了报 `onCompactingChanged`
     var compactPending = false { didSet { if compactPending != oldValue { onCompactingChanged?(compactPending) } } }
     /// `isCompacting` 变了(AgentCommands 据此重算 Esc 占不占)

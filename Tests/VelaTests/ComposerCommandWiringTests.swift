@@ -85,8 +85,8 @@ struct ComposerCommandWiringTests {
         let target = FakeTarget()
         let late = Date(timeIntervalSince1970: 1_800_000_000)
         target.resumables = [
-            ResumableConversation(id: "20270115-060000-bbbbbb", startedAt: late, lastAt: late, firstSaid: "新一点的", messageCount: 4),
-            ResumableConversation(id: "20270101-060000-aaaaaa", startedAt: late, lastAt: late.addingTimeInterval(-86_400),
+            ResumableConversation(id: "20270115-060000-bbbbbb", lastAt: late, firstSaid: "新一点的", messageCount: 4),
+            ResumableConversation(id: "20270101-060000-aaaaaa", lastAt: late.addingTimeInterval(-86_400),
                                   firstSaid: "旧的事", messageCount: 2),
         ]
         let model = model(for: target)
@@ -108,9 +108,13 @@ struct ComposerCommandWiringTests {
             model.pick(rows[1])
         }
         #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
+        // 行的身份按会话号(同一分钟的两本标题会一样)
+        #expect(rows.map(\.id) == ["resume:20270115-060000-bbbbbb", "resume:20270101-060000-aaaaaa"])
 
+        // 切回之后旧表作废:再弹出先显示「正在读取」,不拿切回前的表
         target.resumables = []
         type("/resume", into: textView, model: model)
+        #expect(model.state.candidates.map(\.detail) == [ComposerCommands.loadingResumesHint])
         await model.resumeLoad?.value
         let hint = try #require(model.state.candidates.first)
         #expect(model.state.candidates.count == 1 && hint.detail == ComposerCommands.noResumesHint)

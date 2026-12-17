@@ -32,7 +32,11 @@ struct ComposerSuggestion: Identifiable, Equatable, Sendable {
     /// 当前生效的那一档(/effort 的几条里标出来)
     var isCurrent = false
 
-    var id: String { title }
+    /// 列表行的身份:/resume 的旧对话按会话号(两本旧账可能同一分钟、标题相同),其余按名字
+    var id: String {
+        if case .command(.resume(let id?, _, _)) = action { return "resume:" + id }
+        return title
+    }
 }
 
 /// 弹窗的一组

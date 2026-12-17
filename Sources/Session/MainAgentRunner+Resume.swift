@@ -21,10 +21,19 @@ extension MainAgentRunner {
     /// 有运行在跑,或重新开始、手动压缩、切回旧对话已占位还没做完:这期间这几件都答「正在进行」
     var ledgerBusy: Bool { isRunning || startOverPending || compactPending || resumePending }
 
-    /// 能切回的旧对话(当前这本除外),最近用过的在前。整本读盘,放后台读
+    /// 能切回的旧对话(当前这本除外),最近用过的在前。放后台读盘;每本按头一段记下,只读新出现或变了的本。
+    /// 调用方被取消时读盘在下一本之前停下,交回空表
     public func resumableConversations() async -> [ResumableConversation] {
         guard let journal else { return [] }
-        return await Task.detached(priority: .userInitiated) { journal.resumableConversations() }.value
+        let cache = resumableCache
+        let flag = CancelFlag()
+        return await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                journal.resumableConversations(cache: cache, isCancelled: { flag.isCancelled }) ?? []
+            }.value
+        } onCancel: {
+            flag.cancel()
+        }
     }
 
     /// 切回旧对话:有运行在跑不做;判断之后当场占位、当场发号(切回那一段的文件序在之后来的输入之前),排进运行链——
@@ -39,15 +48,18 @@ extension MainAgentRunner {
             defer { self.resumePending = false }
             return await self.switchLedger(to: id, tape: tape)
         }
+        onResumeClaimed?()
         return await work.value
     }
 
+    /// 旧账整本只读一遍:校验(是归档的一本、账上有话)、拼账与对话列表的完整历史都用这一次读到的
     private func switchLedger(to id: String, tape: SessionTape?) async -> ResumeOutcome {
         guard let journal, let tape else { return .notFound }
-        let found = await Task.detached(priority: .userInitiated) {
-            journal.resumableConversations().first { $0.id == id }
+        let book = await Task.detached(priority: .userInitiated) { () -> ResumableBook? in
+            guard journal.ledgerBooks().dropFirst().contains(where: { $0.head == id }) else { return nil }
+            return journal.resumableBook(id)
         }.value
-        guard let found else { return .notFound }
+        guard let book else { return .notFound }
         await tape.record(.sessionStart(.init(kind: .agent, model: modelName)))
         await tape.record(.ledgerResume(.init(resumed: id, archived: lastSessionID)))
         guard await tape.failedWrites == 0 else {
@@ -55,12 +67,10 @@ extension MainAgentRunner {
             feed?.addNotice("没能写入会话记录,没有切回:对话照旧接着")
             return .notSaved
         }
-        // 按重启的读法从切回的那一段拼账(模型视图照旧按视图下界);对话列表另读整本,压缩前的原话也回填
-        let (restored, whole) = await Task.detached(priority: .userInitiated) {
-            (journal.loadLedger(head: tape.id).map(journal.restoreLedger(from:)),
-             journal.loadLedger(head: tape.id, neededOnly: false).map { SessionJournal.rebuild($0.segments).conversation })
-        }.value
-        guard let restored else {
+        // 按重启的读法拼账(模型视图照旧按视图下界);对话列表用整本,压缩前的原话也回填
+        guard let restored = await Task.detached(priority: .userInitiated, operation: {
+            journal.restoreResumed(book, resumeSegment: tape.id)
+        }).value else {
             try? FileManager.default.removeItem(at: journal.fileURL(for: tape.id))
             return .notFound
         }
@@ -68,7 +78,7 @@ extension MainAgentRunner {
         lastSessionID = restored.sessionId
         unjournaledEntries = restored.unjournaledEntries
         summaryFailures = Self.trailingSummaryFailures(restored.conversation)
-        feed?.showHistory(whole ?? restored.conversation, notice: "已切回 \(Self.resumeTime(found.lastAt)) 的对话")
+        feed?.showHistory(book.whole, notice: "已切回 \(Self.resumeTime(book.summary.lastAt)) 的对话")
         return .done
     }
 
