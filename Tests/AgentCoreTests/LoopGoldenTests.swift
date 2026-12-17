@@ -242,7 +242,7 @@ struct LoopGoldenTests {
         }
     }
 
-    // 同时跑的那一批不进对照样本:几个调用谁先执行完由调度定,播报的先后不固定(`LoopConcurrencyTests` 用能排先后顺序的替身测)
+    // 同时跑的那一批不进对照样本:几个调用谁先执行完由调度定,播报的先后不固定(`LoopBatchTests` 用能排先后顺序的替身测)
 
     @Test("输出被截断:回复入账,调用全部不留,这一轮按「输出被截断」收尾")
     func truncated() async {

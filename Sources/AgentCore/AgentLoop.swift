@@ -63,7 +63,7 @@ public struct LoopAborted: Error {
     public static let hookErrorReason = "挂钩出错"
 }
 
-    /// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具、步数用尽、原地打转,或输出被截断。
+/// 全仓唯一的 Agent 循环:观察 → 决策 → 执行 → 回喂,直到模型不再调用工具、步数用尽、原地打转,或输出被截断。
 /// 循环只留骨架和固定的点:每个点、每种播报都往事件实例 `LoopEvents` 发一次,功能各写成挂钩挂上去(ADR-0028)——
 /// 循环是它认识「别人的决定」的唯一方式,循环不认识任何一个挂钩。
 /// 门控在执行器装饰里(「调用执行前」排在它之前),模型选择在 `LanguageModel` 实现里。
@@ -306,7 +306,6 @@ public struct AgentLoop: Sendable {
                 }
             }
             if let first {
-                if let aborted = first.error as? LoopAborted { throw aborted }
                 // 按模型给的顺序收这一批的场:回来的真结果入账,没回来的(出错的、被取消的、没排到的)各补一条;
                 // 这一批之后还没走到的调用也补上。账上仍是模型给的顺序
                 let classed = classifying(first.error, executed: first.executed, beside: true)
@@ -318,6 +317,8 @@ public struct AgentLoop: Sendable {
                     }
                 }
                 await pairOpen(stepCalls) { _ in classed.otherDetail }
+                // 循环自己抛的中止带着原来的原因照旧往上抛(也先收场:已经回来的真结果不丢);其余的按归类包一层
+                if let aborted = first.error as? LoopAborted { throw aborted }
                 throw LoopAborted(conversation: log, reason: classed.reason, underlying: classed.underlying)
             }
             for (slot, item) in batch.enumerated() {
