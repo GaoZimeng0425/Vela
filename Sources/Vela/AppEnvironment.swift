@@ -333,7 +333,8 @@ final class AppEnvironment: ObservableObject {
         }
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard,
-                                                memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles)
+                                                memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles,
+                                                skills: MainAgentSkills(directory: VelaHome.url("skills")))
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),

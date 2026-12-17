@@ -77,6 +77,8 @@ final class AgentAssembly {
             return Self.search(disk: disk, pending: pending, for: query, in: range, now: Date())
         }
         tools.userInputs = { [weak main = parts.main] in main?.turnUserInputs ?? [] }
+        // skill 目录接在主 Agent 的系统提示词后面,每轮现读(ADR-0030)
+        parts.main.skillCatalog = parts.tools.skills
         if let archiver = parts.archiver {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
             parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
@@ -101,12 +103,13 @@ final class AgentAssembly {
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。
     /// `profiles`:app 认得的全部干活 Agent,内建的加用户定义的(ADR-0016 第 1 条)——能派的类型按它对路由表,
     /// 一句话说明也从它取;默认只有内建的
+    /// `skills`:skill 库(ADR-0030);给了才有 load_skill,主 Agent 的系统提示词与 `$名字` 点名也接它
     static func mainTools(routes: RouteTable, board: TaskLedger, memory: MemoryAccess? = nil,
-                           profiles: [AgentProfile] = AgentProfile.builtinWorkers) -> MainAgentTools {
+                           profiles: [AgentProfile] = AgentProfile.builtinWorkers, skills: MainAgentSkills? = nil) -> MainAgentTools {
         let kinds = BuiltinRoutes.routeRules(for: .empty, workers: profiles.map(\.id)).dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: profiles.first { $0.id == kind }?.summary ?? kind)
         }
-        return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory)
+        return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory, skills: skills)
     }
 
     /// 翻记录查账的结果行:盘上找到的,并上内存里当前这本账真正还没落盘的——序号比盘上最大的(`newestSeq`)还大的
@@ -149,7 +152,8 @@ final class AgentAssembly {
         for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }
         // 主 Agent 先装好账(知道上次收下了却没转述的事件),再按它与「待取」的投递定从哪条起重放
         await main.awaitRestore()
-        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary)
+        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary,
+                                                        skills: tools.skills)
         self.port = port
         tools.attach(port)
         await hub.connect(MainAgentNode(port: port), start: start)
