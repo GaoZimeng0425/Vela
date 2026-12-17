@@ -8,6 +8,8 @@ import Transcriber
 struct VoiceInputButton: View {
     @ObservedObject var voice: ChatVoiceInput
     let meter: AudioLevelMeter
+    // 系统开了「减少动态效果」:形变改成直接切换(DESIGN.md「动效」)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let height: CGFloat = 30
     static let recordingWidth: CGFloat = 84
@@ -21,7 +23,7 @@ struct VoiceInputButton: View {
         }
         .buttonStyle(.plain)
         .disabled(voice.phase == .transcribing)
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: voice.phase)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: voice.phase)
         .help(help)
         .accessibilityLabel(help)
     }

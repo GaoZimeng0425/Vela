@@ -191,7 +191,7 @@ struct ChatView: View {
                 }
             }
         }
-        .animation(DesignTokens.Motion.stateChange, value: historyOpen(turn))
+        .stateChangeAnimation(value: historyOpen(turn))
     }
 
     private func historyOpen(_ turn: ChatTurns.Turn) -> Bool {
@@ -498,7 +498,7 @@ private struct HistoryHeader: View {
         .buttonStyle(.plain)
         .padding(.bottom, 8)
         .overlay(alignment: .bottom) { Rectangle().fill(DesignTokens.Colors.Glass.edge).frame(height: 1) }
-        .animation(DesignTokens.Motion.stateChange, value: open)
+        .stateChangeAnimation(value: open)
         .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")
     }
 }
@@ -551,30 +551,43 @@ private struct ToolGroup: View {
                 .padding(.top, 8)
             }
         }
-        .animation(DesignTokens.Motion.stateChange, value: open)
+        .stateChangeAnimation(value: open)
     }
 }
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
+    // 系统开了「减少动态效果」:三个点不跳,静态地停着(DESIGN.md「动效」)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: 0) {
-            TimelineView(.animation(minimumInterval: 0.15)) { context in
-                let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3
-                HStack(spacing: 5) {
-                    ForEach(0..<3, id: \.self) { index in
-                        // 跳动的三个点的两档明暗:动画相位,不在白阶刻度里(DESIGN.md 没给这处令牌)
-                        Circle()
-                            .fill(Color.white.opacity(index == phase ? 0.75 : 0.30))
-                            .frame(width: 6, height: 6)
+            Group {
+                if reduceMotion {
+                    dots(lit: -1)
+                } else {
+                    TimelineView(.animation(minimumInterval: 0.15)) { context in
+                        dots(lit: Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3)
                     }
                 }
-                .padding(.horizontal, ChatStyle.bubbleInset)
-                .padding(.vertical, 11)
-                .background(ChatBubble(fill: DesignTokens.Colors.fill))
             }
             .accessibilityLabel("进行中")
             Spacer(minLength: ChatStyle.sideGap)
         }
+    }
+
+    /// `lit` 是此刻亮着的那一个的序号;负数表示都不亮
+    private func dots(lit: Int) -> some View {
+        HStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { index in
+                // 跳动的三个点的两档明暗:动画相位,不在白阶刻度里(DESIGN.md 没给这处令牌)
+                Circle()
+                    .fill(Color.white.opacity(index == lit ? 0.75 : 0.30))
+                    .frame(width: 6, height: 6)
+            }
+        }
+        .padding(.horizontal, ChatStyle.bubbleInset)
+        .padding(.vertical, 11)
+        .background(ChatBubble(fill: DesignTokens.Colors.fill))
     }
 }
 

@@ -84,7 +84,8 @@ extension NonActivatingPanel: SurfacePaneling {
             return
         }
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = duration
+            // 系统开了「减少动态效果」:不加动画,时长归零,直接收起
+            ctx.duration = ReducedMotion.duration(duration)
             // 离开屏上的元素加速(DESIGN.md 的缓动意图):曲线写明是缓入,不靠 AppKit 的默认曲线
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             animator().alphaValue = 0

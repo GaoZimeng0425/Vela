@@ -1,4 +1,5 @@
 import SwiftUI
+import StatusSurface
 
 /// 模型页(工单 10):决策模型 / 思考强度 / 多模态开关 / 视觉模型。
 /// 模型实例随 AppEnvironment 常驻,改动重启生效(页脚注明)。
@@ -38,7 +39,7 @@ struct ModelSettingsPage: View {
 
             Section {
                 Text("改动重启 Vela 后生效(模型实例随启动装配)。")
-                    .font(.footnote)
+                    .font(DesignTokens.Typography.caption)
                     .foregroundStyle(.secondary)
             }
         }

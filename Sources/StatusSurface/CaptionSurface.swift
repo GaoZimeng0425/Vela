@@ -183,6 +183,8 @@ struct CaptionSurfaceView: View {
 private struct StateIcon: View {
     let form: CaptionModel.Form
     let gatePending: Bool
+    // 系统开了「减少动态效果」:符号动画停,只留静态的图标(DESIGN.md「动效」)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         switch form {
@@ -192,18 +194,18 @@ private struct StateIcon: View {
                 .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26)   // 定宽:换形态时文字不横跳
                 .foregroundStyle(DesignTokens.Colors.amber)
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: true)
+                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: !reduceMotion)
         case .thinking:
             Image(systemName: "sparkles")
                 .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26)
                 .foregroundStyle(DesignTokens.Colors.amber)
-                .symbolEffect(.pulse, options: .repeating, isActive: true)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         case .executing:
             Image(systemName: gatePending ? "hand.raised.fill" : "gearshape.fill")
                 .font(DesignTokens.Typography.iconMd)
                 .foregroundStyle(gatePending ? DesignTokens.Colors.amber : DesignTokens.Colors.primary)
-                .symbolEffect(.breathe, options: .repeating, isActive: !gatePending)
+                .symbolEffect(.breathe, options: .repeating, isActive: !gatePending && !reduceMotion)
         case .speaking:
             Image(systemName: "speaker.wave.2.fill")
                 .font(DesignTokens.Typography.iconMd)
@@ -240,7 +242,7 @@ private struct ToolRoll: View {
                         .transition(.opacity)
                 }
             }
-            .animation(DesignTokens.Motion.stateChange, value: lines)
+            .stateChangeAnimation(value: lines)
         }
     }
 }
