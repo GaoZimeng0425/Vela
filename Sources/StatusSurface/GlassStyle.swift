@@ -54,7 +54,7 @@ public struct GlassCard: ViewModifier {
 }
 
 /// 浮在玻璃上的卡(DESIGN.md 的第 2 层):对话窗口的输入卡片用它。底下压着滚过的内容,
-/// 所以材质更实一层(常规材质)、压得更暗,投影也小一号。下拉单不用它——菜单的底不透明
+/// 与玻璃面同一种薄材质(身后的桌面透过它看得见),叠色比它所在处的玻璃浅一档、亮一点,投影小一号。下拉单不用它——菜单的底不透明
 public struct RaisedGlassCard: ViewModifier {
     public static let shadowRadius: CGFloat = 10
     public static let shadowOffsetY: CGFloat = 4
@@ -72,7 +72,7 @@ public struct RaisedGlassCard: ViewModifier {
         content.background {
             // 整叠裁进同一个圆角:哪一层都出不了卡的边
             ZStack {
-                shape.fill(.regularMaterial)
+                shape.fill(.ultraThinMaterial)
                 LinearGradient(colors: [DesignTokens.Colors.Glass.raisedTop, DesignTokens.Colors.Glass.raisedBottom],
                                startPoint: .top, endPoint: .bottom)
                 shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1)
