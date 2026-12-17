@@ -46,9 +46,31 @@ struct ModelFailureClassificationTests {
             #expect(modelFailure(of: error) == expected, "\(error)")
         }
         let retryable: [ModelFailure.Kind] = [.network, .server, .rateLimited, .timedOut, .streamBroke, .emptyReply]
-        let final: [ModelFailure.Kind] = [.rejected, .overflow, .cancelled]
+        let final: [ModelFailure.Kind] = [.rejected, .quota, .overflow, .cancelled]
         #expect(retryable.allSatisfy { ModelFailure(kind: $0).isRetryable })
         #expect(final.allSatisfy { !ModelFailure(kind: $0).isRetryable })
+    }
+
+    @Test("429 里藏着不值得重试的:欠费、套餐到期、没权限、用量到顶单归一路,自己那一次重试也不做;调用太快、平台过载、认不出业务码的照旧值得重试")
+    func quotaErrorsAreFinal() {
+        let body = { (code: String) in "{\"error\":{\"code\":\"\(code)\",\"message\":\"x\"}}" }
+        let terminal = ["1113", "1308", "1309", "1310", "1311", "1314", "1315", "1316", "1317", "1318", "1319", "1320", "1321"]
+        for code in terminal {
+            let error = ModelError.http(429, body(code))
+            #expect(modelFailure(of: error) == ModelFailure(kind: .quota), "\(code)")
+            #expect(!error.isRetryable, "\(code)")
+        }
+        for code in ["1302", "1305", "1313"] {
+            #expect(modelFailure(of: ModelError.http(429, body(code))) == ModelFailure(kind: .rateLimited), "\(code)")
+            #expect(ModelError.http(429, body(code)).isRetryable, "\(code)")
+        }
+        // 业务码是数字也认;认不出业务码的照旧按 429 值得重试;只在 429 里认,5xx 带着同样的码照旧是服务端出错
+        #expect(modelFailure(of: ModelError.http(429, "{\"error\":{\"code\":1308}}")) == ModelFailure(kind: .quota))
+        #expect(modelFailure(of: ModelError.http(429, "slow down")) == ModelFailure(kind: .rateLimited))
+        #expect(modelFailure(of: ModelError.http(429, "not json")) == ModelFailure(kind: .rateLimited))
+        #expect(modelFailure(of: ModelError.http(503, body("1308"))) == ModelFailure(kind: .server))
+        // 响应头要求等也不理:这一路不重试
+        #expect(modelFailure(of: ModelError.http(429, body("1308"), retryAfter: .seconds(3))) == ModelFailure(kind: .quota))
     }
 
     @Test("服务端在响应头里要求等多久:秒数、时间点都认;没给、认不得、已过去的为 nil;天文数字按一天算")

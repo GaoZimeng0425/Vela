@@ -66,6 +66,14 @@ struct ContextOverflowTests {
         }
     }
 
+    @Test("客户端:结束原因写着超出上下文窗口(流式里这类异常不报错误码,只写在这个字段) → ContextWindowExceeded")
+    func finishReasonOverflow() async {
+        let line = #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"model_context_window_exceeded"}]}"#
+        await #expect(throws: ContextWindowExceeded.self) {
+            try await Self.collect(Self.client(status: 200, body: [line, "data: [DONE]"]))
+        }
+    }
+
     @Test("客户端:流里已推出文字后才报超长 → 不认作超长(重发会让流式文字重复),照旧按端点报错")
     func streamOverflowAfterText() async {
         let text = #"data: {"choices":[{"index":0,"delta":{"content":"好"}}]}"#
