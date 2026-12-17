@@ -119,7 +119,7 @@ struct WorkerAgentRunnerTests {
         guard case .failed(.stepsExhausted, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
     }
 
-    @Test("原地打转:连环 look 被预算拦下 3 步,第 5 步收口,交「原地打转」的失败,收尾记 stuck")
+    @Test("原地打转:连环 look 被预算拦下 3 步,第 5 步收口,交「原地打转」的失败,收尾记 stuck;收尾一问多发一次不带工具的请求")
     func stuck() async throws {
         let journal = tempJournal()
         defer { try? FileManager.default.removeItem(at: journal.directory) }
@@ -128,7 +128,8 @@ struct WorkerAgentRunnerTests {
         let result = await runner(model, tools: tools, journal: journal).run(task, inbox: AgentInbox()) { _ in }
         guard case .failed(.stuck, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(detail?.contains("连着 3 步") == true)
-        #expect(model.requests.count == 5)
+        #expect(model.requests.count == 6)  // 5 步空转 + 1 次收尾一问(ADR-0026 第 6 节)
+        #expect(model.requests.last?.tools.isEmpty == true)  // 收尾那一问不带工具
         #expect(tools.executed == ["look", "look"])
         let lines = try SessionJournal.readLines(journal.fileURL(for: try #require(result.journalID)))
         guard case .sessionEnd(let end)? = lines.last?.entry else { Issue.record("缺收尾行"); return }

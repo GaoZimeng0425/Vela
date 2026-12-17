@@ -97,6 +97,8 @@ public final class MainAgentRunner {
     let skillCatalog: (any RuntimeContextProviding)?
     let compactor: any Compacting
     let maxSteps: Int
+    /// 重试策略(ADR-0026 4.1):挂在「请求出错后」的挂钩问它
+    let retryPolicy: RetryPolicy
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
     let events = LoopEvents()
     /// 会话记录的中转:记录端每场运行换一个,中转长住、最先注册(落盘要先于界面)
@@ -196,6 +198,7 @@ public final class MainAgentRunner {
         skillCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
+        retryPolicy: RetryPolicy = RetryPolicy(),
         restoring: Task<RestoredLedger?, Never>? = nil
     ) {
         self.model = model
@@ -211,18 +214,26 @@ public final class MainAgentRunner {
         self.skillCatalog = skillCatalog
         self.compactor = compactor
         self.maxSteps = maxSteps
+        self.retryPolicy = retryPolicy
         if let restoring {
             pendingRestore = restoring
         } else if let seed = journal?.restoreLedger() {
             apply(seed)
         }
         // 注册的先后就是收到的先后(ADR-0028 第 4 节):会话记录最先,然后是运行器自己的消息列表、浮窗与检查点,
-        // 最后是挂在点上的——请求尾部的状态块与记忆目录、空转识别
+        // 最后是挂在点上的——请求尾部的状态块与记忆目录、重试策略、收尾一问、空转识别
         recorderRelay.register(on: events)
         registerObservations(on: events)
         events.on("主 Agent 运行器") { [weak self] (event: CompactionAppended) in await self?.reportCheckpoint(event) }
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
         if let memoryCatalog { TailHook("记忆目录", keeping: .steady, memoryCatalog, on: events) }
+        // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节)。排在空转识别之前:后面那条留给「调用编排」的挂钩,
+        // 合并时各行其位
+        ModelRetryHook(policy: retryPolicy,
+                       journal: { [weak self] record in await self?.recorderRelay.recorder?.retry(record) },
+                       report: { [weak self] attempt in await self?.reportRetry(attempt) },
+                       on: events)
+        WrapUpPrompt(on: events)
         SpinDetection(events)
     }
 
@@ -409,13 +420,20 @@ public final class MainAgentRunner {
         let turn: TurnResult
         do {
             let outcome = try await loop.run(ledger, opening: opening)
-            turn = finish(outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done, nil, outcome.conversation, recorder)
+            // 结局映射(ADR-0026 4.2):输出被截断也算一个结局(消息列表的提示在 ChatFeed.endTurn);
+            // 消息列表的「未处理」标记见下面的 catch 分支——只有按出错收尾的一轮才标
+            let journalOutcome: JournalEntry.SessionEnd.Outcome =
+                outcome.truncated ? .truncated : outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done
+            turn = finish(journalOutcome, nil, outcome.conversation, recorder)
             await conclude(outcome)
         } catch let aborted as LoopAborted {
             if aborted.underlying is CancellationError {
                 if turnSpeaks { status.show(.idle) }
                 turn = finish(.interrupted, aborted.reason, aborted.conversation, recorder)
             } else {
+                // 一轮没回上(ADR-0026 4.4):这一轮读进账的用户的话标「未处理」,与崩溃前没读到的是同一个标记,
+                // 不自动重跑,由用户重说;手动停止不在此列(上面的打断分支)
+                feed?.markInputsUnprocessed(turnUserInputs.map(\.inputID))
                 let reason = "大脑出错:\(aborted.underlying.localizedDescription)"
                 if turnSpeaks {
                     status.show(.error(reason))
@@ -425,6 +443,7 @@ public final class MainAgentRunner {
                 turn = finish(.failed, reason, aborted.conversation, recorder)
             }
         } catch {
+            feed?.markInputsUnprocessed(turnUserInputs.map(\.inputID))
             turn = finish(.failed, error.localizedDescription, ledger, recorder)
         }
         // 到步数上限、原地打转提前收口:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
@@ -512,19 +531,32 @@ public final class MainAgentRunner {
                                awaitingApproval: false))
     }
 
+    /// 重试期间浮窗写明第几次重试(ADR-0026 4.1);只在要念的那一轮显示浮窗(照 `turnSpeaks` 的规矩)。
+    /// 重试期间消息列表照常显示思考中:循环重发时会再发「思考中」,这里的话自然被换掉;重试用尽按出错收尾
+    private func reportRetry(_ attempt: Int) {
+        guard turnSpeaks else { return }
+        status.show(.thinking(detail: ModelRetryHook.panelText(attempt: attempt)))
+    }
+
     private func conclude(_ outcome: LoopOutcome) async {
         guard turnSpeaks else { return }
-        let say = if outcome.hitStepLimit {
-            outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步,还没做完" : "已执行 \(maxSteps) 步:\(outcome.finalText)"
-        } else if outcome.stuck {
-            outcome.finalText.isEmpty ? "原地打转,先停下了" : "原地打转,先停下了:\(outcome.finalText)"
-        } else {
-            outcome.finalText.isEmpty ? "完成" : outcome.finalText
-        }
+        let say = Self.spokenText(for: outcome, maxSteps: maxSteps)
         if outcome.lastToolOK { sound.playSuccess() } else { sound.playError() }
         status.show(.speaking(text: say))
         await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
         status.show(.idle)
+    }
+
+    /// 念出来 / 显示出来的那句话(ADR-0026 第 6 节):到墙与原地打转收了尾的(finalText 非空)就念收尾,
+    /// 为空退回原来的文字;输出被截断的念已写的文字,没写出什么就说明被截断
+    static func spokenText(for outcome: LoopOutcome, maxSteps: Int) -> String {
+        if outcome.finalText.isEmpty {
+            if outcome.truncated { return "输出被截断,先停下了" }
+            if outcome.hitStepLimit { return "已执行 \(maxSteps) 步,还没做完" }
+            if outcome.stuck { return "原地打转,先停下了" }
+            return "完成"
+        }
+        return outcome.finalText
     }
 
     /// 这一轮在回应用户的话,或还有收下了、没轮到的用户的话

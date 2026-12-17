@@ -1,5 +1,6 @@
 import Foundation
 import AgentCore
+import StatusSurface
 
 /// 派给干活 Agent 的一件任务(ADR-0024 4.2):一条 task.<kind> 事件就是一次运行。
 public struct WorkerTask: Sendable, Equatable {
@@ -123,6 +124,10 @@ public final class WorkerAgentRunner {
     /// 把 profile 引用的 skill 渲染成接在系统提示词后面的一段(ADR-0016 第 3 条;组装根给,每次开工现读 skill 目录)。
     /// 引用了名字却渲染不出内容的,由它在那段里写明——模型才知道这条约定没法照做
     private let skillText: @Sendable ([String]) async -> String
+    /// 重试策略(ADR-0026 4.1):挂在「请求出错后」的挂钩问它
+    private let retryPolicy: RetryPolicy
+    /// 状态浮窗(ADR-0026 4.1):重试期间写明第几次重试;不给就不报(nil = 只记会话记录)
+    private let status: (any StatusPresenting)?
 
     public init(
         profile: AgentProfile,
@@ -141,7 +146,9 @@ public final class WorkerAgentRunner {
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
-        skillText: @escaping @Sendable ([String]) async -> String = { _ in "" }
+        skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
+        retryPolicy: RetryPolicy = RetryPolicy(),
+        status: (any StatusPresenting)? = nil
     ) {
         self.profile = profile
         self.model = model
@@ -160,6 +167,8 @@ public final class WorkerAgentRunner {
         self.compactor = compactor
         self.maxSteps = maxSteps
         self.skillText = skillText
+        self.retryPolicy = retryPolicy
+        self.status = status
     }
 
     /// 捎话进插队格时的写法(id 用捎话事件的 id,会话记录据此把读走的条目对上事件)
@@ -202,7 +211,7 @@ public final class WorkerAgentRunner {
         }
         let unread = inbox.discardAll()
         let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
-                                      noticesRead: counter.read, noticesUnread: unread.count)
+                                      noticesRead: counter.read, noticesUnread: unread.count, usage: outcome.usage)
         await recorder.end(outcome.journal, reason: outcome.reason, rules: memory.snapshot,
                            taskRun: Self.runEnd(result, unread: unread))
         return result
@@ -212,7 +221,7 @@ public final class WorkerAgentRunner {
 
     /// 这件任务的事件实例:每个任务新建一个(ADR-0028),任务之间互不串。
     /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序——落盘要先于界面,所以会话记录最先;
-    /// 然后是运行器自己关心的两种播报;再是挂在点上的(请求尾部的状态块、空转识别)
+    /// 然后是运行器自己关心的两种播报;再是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别)
     func makeEvents(recorder: AgentRecorder,
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
         let events = LoopEvents()
@@ -223,8 +232,25 @@ public final class WorkerAgentRunner {
             await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
         }
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节),记端用这次运行的;排在空转识别之前,后面那条留给「调用编排」
+        ModelRetryHook(policy: retryPolicy,
+                       journal: { await recorder.retry($0) },
+                       report: { [weak self] attempt in await self?.showRetry(attempt) },
+                       clear: { [weak self] in await self?.clearRetry() },
+                       on: events)
+        WrapUpPrompt(on: events)
         SpinDetection(events)
         return (events, counter)
+    }
+
+    /// 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):走最低的一路(StatusArbiter.workerRetry),
+    /// 别把收音、主 Agent、放行盖掉;重试结束(成功的那条回复入账,或放弃)交回空闲,浮窗自动还给前面那几路
+    private func showRetry(_ attempt: Int) {
+        status?.show(.thinking(detail: ModelRetryHook.panelText(attempt: attempt)))
+    }
+
+    private func clearRetry() {
+        status?.show(.idle)
     }
 
     /// 看屏幕的 profile:这次运行记自己的目标(目标为空时的那次观察、open_app 成功时更新;
@@ -252,43 +278,97 @@ public final class WorkerAgentRunner {
         return PlanningLimitedTools(inner: StreakBudgetExecutor(inner: tracked, budgets: ["look": 2]), permissions: live)
     }
 
-    private struct Ending {
+    /// 一次运行的结局(内部;`truncatedEnding` 的结论要直接单测——现在的循环还产不出截断,走不到端到端)
+    struct Ending {
         let result: WorkerTaskResult.Outcome
         let journal: JournalEntry.SessionEnd.Outcome
         let reason: String?
+        /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节);没有数据为 nil
+        let usage: TokenUsage?
+
+        init(result: WorkerTaskResult.Outcome, journal: JournalEntry.SessionEnd.Outcome, reason: String?,
+             usage: TokenUsage? = nil) {
+            self.result = result
+            self.journal = journal
+            self.reason = reason
+            self.usage = usage
+        }
     }
 
+    /// 结局映射(ADR-0026 4.2、第 6、8 节):截断、步数用尽、原地打转(带原因)各按各的交;
+    /// `usage` 是这次运行账上各条回复的用量合计
     private func drive(_ loop: AgentLoop, _ ledger: Conversation, opening: [OpeningInput], taskID: String) async -> Ending {
+        let usage = Self.usageSum(of: ledger)
         do {
             let outcome = try await loop.run(ledger, opening: opening)
+            // 输出被截断(ADR-0026 4.2):回复里原本带的工具调用全被丢下(droppedCalls > 0)就做不下去,交失败;
+            // 没带调用就是结论,照常交完成,结论末尾注明被截断。会话记录结局都用 .truncated
+            if outcome.truncated {
+                return Self.truncatedEnding(outcome, usage: usage)
+            }
             if outcome.hitStepLimit {
-                let detail = "已执行 \(maxSteps) 步还没做完" + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
-                return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail)
+                // 收尾一问(ADR-0026 第 6 节)的回答在 finalText:非空时详情就是它,为空退回原来的文字
+                let detail = outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步还没做完" : outcome.finalText
+                return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail, usage: usage)
             }
             if outcome.stuck {
-                let detail = "连着 \(AgentLoop.stuckStepLimit) 步调用都被拦下、没有执行,先停下了"
-                    + (outcome.finalText.isEmpty ? "" : ":\(outcome.finalText)")
-                return Ending(result: .failed(.stuck, detail: detail), journal: .stuck, reason: detail)
+                let detail = Self.stuckDetail(outcome.stuckReason ?? .refused, finalText: outcome.finalText)
+                return Ending(result: .failed(.stuck, detail: detail), journal: .stuck, reason: detail, usage: usage)
             }
             let conclusion = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done, reason: nil)
+            return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done,
+                          reason: nil, usage: usage)
         } catch let aborted as LoopAborted {
             // 先看停止:等放行时被停止,放行以拒绝返回、循环报的是放行被拒,但这次运行是被停下的
             if aborted.underlying is CancellationError || Task.isCancelled {
                 _ = approvals.takeTimedOut(taskID: taskID)  // 等过时限后又被停止:记号也清掉,不留给同号的下一次
-                return Ending(result: .failed(.stopped, detail: nil), journal: .interrupted, reason: "已停止")
+                return Ending(result: .failed(.stopped, detail: nil), journal: .interrupted, reason: "已停止", usage: usage)
             }
             if let denied = aborted.underlying as? GateDenied {
                 let detail = approvals.takeTimedOut(taskID: taskID)
                     ? "等 \(approvals.timeoutDescription)无人处理,按拒绝收尾:\(denied.reason)" : denied.reason
-                return Ending(result: .failed(.approvalDenied, detail: detail), journal: .denied, reason: detail)
+                return Ending(result: .failed(.approvalDenied, detail: detail), journal: .denied, reason: detail, usage: usage)
             }
             let detail = "\(aborted.reason):\(aborted.underlying.localizedDescription)"
-            return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail)
+            return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail, usage: usage)
         } catch {
             let detail = error.localizedDescription
-            return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail)
+            return Ending(result: .failed(.error, detail: error.localizedDescription), journal: .failed, reason: detail,
+                          usage: usage)
         }
+    }
+
+    /// 被截断的结局:丢过调用(回复里原本带的)交失败、详情是已写的文字;没丢就是结论,末尾注明被截断
+    static func truncatedEnding(_ outcome: LoopOutcome, usage: TokenUsage?) -> Ending {
+        if outcome.droppedCalls > 0 {
+            let detail = outcome.finalText.isEmpty ? nil : outcome.finalText
+            let reason = detail ?? "输出被截断"
+            return Ending(result: .failed(.truncated, detail: detail), journal: .truncated, reason: reason, usage: usage)
+        }
+        let written = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let conclusion = written.isEmpty ? "完成(输出被截断)" : written + "(输出被截断)"
+        return Ending(result: .completed(conclusion: conclusion), journal: .truncated, reason: nil, usage: usage)
+    }
+
+    /// 原地打转的详情,照认出它的那路信号写(对用户都叫「原地打转」,看板上的失败原因只有 stuck 一种):
+    /// 「连着被拦」保持现有文字;同参数重复、连续失败后面接收尾(finalText)
+    static func stuckDetail(_ reason: StuckReason, finalText: String,
+                            stuckSteps: Int = AgentLoop.stuckStepLimit) -> String {
+        let base: String
+        switch reason {
+        case .refused:
+            base = "连着 \(stuckSteps) 步调用都被拦下、没有执行,先停下了"
+        case .repeatedCall:
+            base = "同一个调用连着执行 3 次,第 4 次起被拦下,先停下了"
+        case .repeatedFailure:
+            base = "同一个工具连着失败 3 次,先停下了"
+        }
+        return finalText.isEmpty ? base : base + ":\(finalText)"
+    }
+
+    /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节);一条带用量的都没有为 nil
+    static func usageSum(of conversation: Conversation) -> TokenUsage? {
+        .sum(conversation.entries.compactMap(\.usage))
     }
 
     /// 账上第一条:任务说明(作为这次运行的指令)。有资料段时,首行多一个「有资料段」标志,

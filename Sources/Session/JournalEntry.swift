@@ -12,6 +12,8 @@ public enum JournalEntry: Sendable, Equatable {
     /// 会话日志的一条,原样 + 计时
     case item(ItemRecord)
     case gate(GateDecision)
+    /// 模型请求的一次重试(ADR-0026 4.1):第几次、等多久、为什么。重试不进账,只记在会话记录里
+    case retry(Retry)
     /// 改写快路径(有选区先试原地改写)
     case rewrite(Rewrite)
     /// 听写终稿怎么输进去的
@@ -39,6 +41,7 @@ public enum JournalEntry: Sendable, Equatable {
         case .continuation: "continuation"
         case .item: "item"
         case .gate: "gate"
+        case .retry: "retry"
         case .rewrite: "rewrite"
         case .injection: "injection"
         case .inboxNote: "inbox-note"
@@ -219,6 +222,23 @@ public enum JournalEntry: Sendable, Equatable {
             try c.encode(slot, forKey: .slot)
             try c.encode(text, forKey: .text)
             try c.encode(source, forKey: .source)
+        }
+    }
+
+    /// 模型请求的一次重试(ADR-0026 4.1):第几次、等多久、为什么。不进账——账上只记完整的回复;
+    /// 一次重试一行,等待的毫秒数含抖动(服务端要求等的时候是它给的数)
+    public struct Retry: Sendable, Equatable, Codable {
+        /// 这次请求是这一步的第几次尝试(第 n 次尝试失败后重试,attempt = n;每个请求各自计数)
+        public let attempt: Int
+        /// 重试前等多久(毫秒)
+        public let waitMs: Int
+        /// 为什么重试(错误分类的人话;服务端给了等待时间时说明「按服务端要求等」)
+        public let reason: String
+
+        public init(attempt: Int, waitMs: Int, reason: String) {
+            self.attempt = attempt
+            self.waitMs = waitMs
+            self.reason = reason
         }
     }
 
@@ -460,6 +480,7 @@ extension JournalLine: Codable {
         case "continuation": entry = .continuation(try .init(from: decoder))
         case "item": entry = .item(try .init(from: decoder))
         case "gate": entry = .gate(try .init(from: decoder))
+        case "retry": entry = .retry(try .init(from: decoder))
         case "rewrite": entry = .rewrite(try .init(from: decoder))
         case "injection": entry = .injection(try .init(from: decoder))
         case "inbox-note": entry = .inboxNote(try .init(from: decoder))
@@ -486,6 +507,7 @@ extension JournalLine: Codable {
         case .continuation(let p): try p.encode(to: encoder)
         case .item(let p): try p.encode(to: encoder)
         case .gate(let p): try p.encode(to: encoder)
+        case .retry(let p): try p.encode(to: encoder)
         case .rewrite(let p): try p.encode(to: encoder)
         case .injection(let p): try p.encode(to: encoder)
         case .inboxNote(let p): try p.encode(to: encoder)
