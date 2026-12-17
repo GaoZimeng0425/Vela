@@ -251,7 +251,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 玻璃的底色是中性黑,文字与图形是白,颜色只用来表示状态。用色越少,那一盏琥珀越显眼。
 
 - **白(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary},几乎要隐去的标记用 {colors.text-tertiary};在 SwiftUI 里就是 `.primary` / `.secondary` / `.tertiary`。
-- **白阶填充**:玻璃上再叠玻璃,按白色的不透明度分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠白,底是与字同色的 22%({colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
+- **白阶填充**:玻璃上再叠玻璃,按白色的不透明度分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠白,底是与字同色的 22%({colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
 - **琥珀(amber)**:听写时的声纹、思考时的星芒、「待放行」徽标、「始终允许」按钮、任务卡上的「等放行」。别的一律不用。
 - **绿(green)**:放行,以及做成了——工具调用成功、任务完成、状态点空闲。
 - **红(red)**:拒绝与出错。录音中的语音按钮用更亮一些的 {colors.recording}。
@@ -342,17 +342,18 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 ## Components
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
-- **浮层({components.raised-panel})**:对话窗口的输入卡片。多行输入框,回车发送、⇧回车换行;左边是语音按钮与权限档胶囊,右边是发送按钮。
+- **浮层({components.raised-panel})**:对话窗口的输入卡片。多行输入框,回车发送、⇧回车换行;左边是语音按钮与权限档选择器,右边是发送按钮;三个控件等高(30pt)。
 - **下拉单({components.menu}、{components.menu-item})**:权限档的菜单,样子照 ZCode 的模式菜单。底是不透明的中性深灰 {colors.menu-surface}——菜单要读得快,不透。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **轮的组头**:一行说明文字加箭头,下面一道细线;点一下展开或收起这一轮的过程。
-- **胶囊按钮**:放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底。按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果;与实现里整颗按钮一起变淡相比,字会多透出一点底色)。自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)。
+- **控件的状态**:凡是自绘的控件(胶囊按钮、权限档选择器、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下都不加过渡。没有底的整行按钮(轮的组头、工具组的组头、任务卡的收起行与步骤行)无底可亮,悬停时字亮一档(说明文字的灰 → 正文白)。
+- **胶囊按钮**:放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底。悬停与按下见「控件的状态」;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果;与实现里整颗按钮一起变淡相比,字会多透出一点底色)。自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)。
 - **徽标**:一粒胶囊里的一个词。「待放行」是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
-- **权限档胶囊**:一粒胶囊,里面是当前档的图标与名字。标准档不抢眼(就是 {components.chip});自动放行档的字是橙的({components.chip-auto}),只读规划档的字是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
+- **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。标准档不抢眼(就是 {components.chip});自动放行档的字是橙的({components.chip-auto}),只读规划档的字是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
 - **语音按钮**:一粒胶囊,空闲时是白阶底,录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动;转写中是 {components.voice-button-transcribing},点不了。
 - **发送按钮({components.button-send})**:有字可发时白阶提到最高;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰,点不了。
-- **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停提示写清按了会怎样。
+- **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。
 - **任务卡({components.task-card})**:任务看板上一件任务的那张卡,也出现在对话窗口的消息列表里。上面的放行条与状态浮窗的放行卡共用同一套零件——浮窗用常规号,任务卡小一号。
 - **放行卡**:状态浮窗的待放行形态。徽标、问的话、命令块({components.code-block})、范围说明、一排三个按钮;顺序固定——拒绝在最左,放行在最右,「始终允许」夹在中间。
 - **状态点**:对话窗口顶栏那一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。

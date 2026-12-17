@@ -209,23 +209,20 @@ private struct GateHelp: ViewModifier {
     }
 }
 
-/// 胶囊按钮的画法:同色的字 + 淡淡一层同色底,按下时整颗变淡
+/// 胶囊按钮的画法:同色的字 + 淡淡一层同色底;悬停与按下见 ControlStateBody(DESIGN.md「胶囊按钮」「控件的状态」)
 struct GateCapsuleButton: ButtonStyle {
-    /// 按下时整颗的不透明度(DESIGN.md「胶囊按钮」;文档里的 pressed 条目是把它算进颜色后的结果)
-    private static let pressedOpacity: Double = 0.65
-
     let text: Color
     let fill: Color
     var size: GateCardSize = .regular
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(DesignTokens.Typography.label)
-            .frame(height: size.buttonLabelHeight)
-            .foregroundStyle(text)
-            .padding(.horizontal, size.buttonHorizontalInset)
-            .padding(.vertical, size.buttonVerticalInset)
-            .background(Capsule().fill(fill))
-            .opacity(configuration.isPressed ? Self.pressedOpacity : 1)
+        ControlStateBody(
+            label: configuration.label
+                .font(DesignTokens.Typography.label)
+                .frame(height: size.buttonLabelHeight)
+                .foregroundStyle(text)
+                .padding(.horizontal, size.buttonHorizontalInset)
+                .padding(.vertical, size.buttonVerticalInset),
+            fill: fill, isPressed: configuration.isPressed)
     }
 }

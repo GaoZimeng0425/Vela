@@ -67,7 +67,7 @@ struct TaskCardRow: View {
             }
             StageBadge(stage: entry?.stage)
         }
-        .foregroundStyle(.secondary)
+        .modifier(HoverBrightenedText())  // 悬停时字亮一档(DESIGN.md「控件的状态」)
         .contentShape(Rectangle())
     }
 
@@ -183,6 +183,8 @@ private struct StepLine: View {
                 }
             } label: {
                 Text("\(step.tool) \(step.note)").lineLimit(1).truncationMode(.middle)
+                    // 这一行平时是几乎隐去的灰,悬停时只亮到说明文字的灰
+                    .modifier(HoverBrightenedText(rest: .tertiary, hover: .secondary))
             }
             .buttonStyle(.plain)
             .disabled(journalID == nil || step.callID == nil)
