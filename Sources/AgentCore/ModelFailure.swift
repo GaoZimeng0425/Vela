@@ -8,7 +8,7 @@ public struct ModelFailure: Sendable, Equatable {
         case network
         /// 5xx
         case server
-        /// 429
+        /// 429:被限流(欠费、套餐到期、没权限、用量到顶的那一批走 quota)
         case rateLimited
         /// 超时
         case timedOut
@@ -36,7 +36,7 @@ public struct ModelFailure: Sendable, Equatable {
         self.retryAfter = retryAfter
     }
 
-    /// 值不值得重试(ADR-0026 4.1):网络错误、5xx、429、超时、断流、空响应。
+    /// 值不值得重试(ADR-0026 4.1):网络错误、5xx、被限流的 429、超时、断流、空响应。
     /// 其余 4xx、账户额度或套餐的问题、取消不算;上下文超长有自己的路(强制压缩后重发一次),也不算在这里
     public var isRetryable: Bool {
         switch kind {

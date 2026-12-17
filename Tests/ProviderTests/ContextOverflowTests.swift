@@ -66,12 +66,22 @@ struct ContextOverflowTests {
         }
     }
 
-    @Test("客户端:结束原因写着超出上下文窗口(流式里这类异常不报错误码,只写在这个字段) → ContextWindowExceeded")
+    @Test("客户端:结束原因写着超出上下文窗口(智谱文档列的结束原因之一) → ContextWindowExceeded")
     func finishReasonOverflow() async {
         let line = #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"model_context_window_exceeded"}]}"#
         await #expect(throws: ContextWindowExceeded.self) {
             try await Self.collect(Self.client(status: 200, body: [line, "data: [DONE]"]))
         }
+    }
+
+    @Test("客户端:已推出文字后结束原因才是超出上下文窗口 → 不认作超长(重发会让流式文字重复),文字照常交付")
+    func finishReasonOverflowAfterText() async throws {
+        let text = #"data: {"choices":[{"index":0,"delta":{"content":"好"},"finish_reason":"model_context_window_exceeded"}]}"#
+        var shown = ""
+        for try await event in Self.client(status: 200, body: [text, "data: [DONE]"]).stream(ModelRequest(system: "s", items: [.user("x")])) {
+            if case .textDelta(let piece) = event { shown += piece }
+        }
+        #expect(shown == "好")
     }
 
     @Test("客户端:流里已推出文字后才报超长 → 不认作超长(重发会让流式文字重复),照旧按端点报错")
