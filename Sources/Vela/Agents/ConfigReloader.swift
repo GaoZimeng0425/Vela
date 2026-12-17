@@ -1,0 +1,93 @@
+import Foundation
+import Session
+
+/// 运行中重新加载配置(对话窗口的 /reload,ADR-0031):MCP、skill、干活 Agent 三样,一次做完、合成一句摘要给用户看。
+/// 几次重新加载排成一串:前一次没做完,后一次等它做完再开始(两次交错着换干活 Agent 会把节点接乱)
+@MainActor
+final class ConfigReloader {
+    struct Parts {
+        let agentsDirectory: URL
+        let skillsDirectory: URL
+        /// 现读 mcp.json、断开全部已开的 server
+        let reloadMCP: @MainActor () async -> MCPMounting.ReloadReport
+        /// 一份 profile 建一个干活 Agent(组装根接好模型、工具、MCP、skill)
+        let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner
+        /// 换干活 Agent 与路由;`routeProblem`:路由表因此没采用时的一句说明
+        let replaceWorkers: @MainActor ([WorkerAgentRunner]) async -> (swap: AgentAssembly.WorkerSwap, routeProblem: String?)
+    }
+
+    private let parts: Parts
+    private var tail: Task<String, Never>?
+
+    init(_ parts: Parts) {
+        self.parts = parts
+    }
+
+    /// 重新加载一次,返回给用户看的摘要
+    func reload() async -> String {
+        let previous = tail
+        let next = Task { @MainActor [self] in
+            _ = await previous?.value
+            return await run()
+        }
+        tail = next
+        return await next.value
+    }
+
+    private func run() async -> String {
+        let agentsDirectory = parts.agentsDirectory
+        let skillsDirectory = parts.skillsDirectory
+        // 读盘放后台,不卡主线程
+        let (agents, skills) = await Task.detached {
+            (AgentProfileStore.load(from: agentsDirectory), SkillLibrary.load(from: skillsDirectory))
+        }.value
+        agents.problems.forEach { DebugLog.write("Agent 配置:\($0)") }
+        skills.problems.forEach { DebugLog.write("Skill 没加载成:\($0)") }
+        let mcp = await parts.reloadMCP()
+        let (swap, routeProblem) = await parts.replaceWorkers(agents.profiles.map(parts.makeWorker))
+        let text = Self.summary(mcp: mcp, skills: skills, agentProblems: agents.problems, swap: swap, routeProblem: routeProblem)
+        DebugLog.write(text)
+        return text
+    }
+
+    /// 摘要:「已重新加载:MCP …;skill …;Agent 配置 …」。问题只带第一条,其余见日志
+    static func summary(mcp: MCPMounting.ReloadReport, skills: SkillLibrary.Loaded, agentProblems: [String],
+                        swap: AgentAssembly.WorkerSwap, routeProblem: String?) -> String {
+        "已重新加载:" + [mcpPart(mcp), skillPart(skills), agentPart(agentProblems, swap: swap, routeProblem: routeProblem)]
+            .joined(separator: ";")
+    }
+
+    private static func mcpPart(_ report: MCPMounting.ReloadReport) -> String {
+        var text = "MCP \(report.configured) 个 server"
+        if let first = report.problems.first {
+            text += "(mcp.json 没采用,沿用上一份:\(first)\(more(report.problems)))"
+        }
+        if report.disconnected > 0 { text += ",已断开 \(report.disconnected) 个,用到时按新配置重连" }
+        return text
+    }
+
+    private static func skillPart(_ loaded: SkillLibrary.Loaded) -> String {
+        let text = "skill \(loaded.skills.count) 个"
+        guard let first = loaded.problems.first else { return text }
+        return text + "(\(loaded.problems.count) 处问题:\(first))"
+    }
+
+    private static func agentPart(_ problems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?) -> String {
+        var notes: [String] = []
+        if !swap.added.isEmpty { notes.append("新增 \(swap.added.joined(separator: "、"))") }
+        if !swap.removed.isEmpty { notes.append("去掉 \(swap.removed.joined(separator: "、"))") }
+        if !swap.kept.isEmpty {
+            notes.append("\(swap.kept.joined(separator: "、")) 已从配置里去掉,但还有任务在跑,先留着,跑完后再重新加载才去掉")
+        }
+        if let first = problems.first {
+            notes.append("\(problems.count) 处问题,相应文件没采用:\(first)\(more(problems))")
+        }
+        if let routeProblem { notes.append(routeProblem) }
+        let text = "Agent 配置 \(swap.kinds.count) 份"
+        return notes.isEmpty ? text : text + "(" + notes.joined(separator: ";") + ")"
+    }
+
+    private static func more(_ problems: [String]) -> String {
+        problems.count > 1 ? ",另有 \(problems.count - 1) 处见日志" : ""
+    }
+}

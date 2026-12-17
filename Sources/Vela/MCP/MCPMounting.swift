@@ -43,6 +43,29 @@ final class MCPMounting: @unchecked Sendable {
         return CombinedTools([local, mounted])
     }
 
+    /// 重新加载的结果(/reload 的摘要用)
+    struct ReloadReport: Equatable {
+        /// mcp.json 里现在生效的 server 数
+        let configured: Int
+        /// 断开了几个连着的
+        let disconnected: Int
+        /// mcp.json 没采用时的问题(沿用上一份有效的定义)
+        let problems: [String]
+    }
+
+    /// 运行中重新加载(ADR-0031):现读 mcp.json,断开全部已开的 server,之后用到按新配置重新拉起。
+    /// 在途的调用等它做完再断(见 MCPClient.reconnectAll),这里不等
+    func reload() async -> ReloadReport {
+        let load = loader.reload()
+        let problems = load.origin == .previous ? load.problems : []
+        problems.forEach { DebugLog.write("MCP 配置:\($0)") }
+        // 摘要里已经说了:同一批问题下一件任务开工时不再弹一次
+        lock.withLock { reportedConfigProblems = problems }
+        let reconnection = await client.reconnectAll()
+        if load.config.servers.contains(where: Self.needsShellPath) { client.prewarm() }
+        return ReloadReport(configured: load.config.servers.count, disconnected: reconnection.disconnected, problems: problems)
+    }
+
     /// 应用退出时(主线程上):断开全部 server(本地进程收掉),最多等 `timeout`。
     /// 没等到也不要紧:app 一退,本地 server 的 stdin 就关了,多半自己退
     @MainActor

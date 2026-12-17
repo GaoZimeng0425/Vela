@@ -14,10 +14,11 @@ final class AgentAssembly {
     let approvals: TaskCardApprover
     let bridge: TaskFeedBridge
     let entries: InputEntries
-    private let workers: [WorkerAgentRunner]
-    private let tools: MainAgentTools
-    private let hub: EventHub
-    private let board: TaskLedger
+    /// 干活 Agent(/reload 会换,见 AgentAssembly+Reload)
+    var workers: [WorkerAgentRunner]
+    let tools: MainAgentTools
+    let hub: EventHub
+    let board: TaskLedger
     private let journal: SessionJournal?
     private let feed: ChatFeed
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
@@ -147,7 +148,10 @@ final class AgentAssembly {
             feed.addDiscardedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook)
         }
         self.pool = pool
-        for runner in workers { await hub.connect(WorkerAgentNode(id: runner.profile.id, pool: pool)) }
+        // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来
+        for id in workers.map(\.profile.id) where workers.contains(where: { $0.profile.id == id }) {
+            await hub.connect(WorkerAgentNode(id: id, pool: pool))
+        }
         // 主 Agent 先装好账(知道上次收下了却没转述的事件),再按它与「待取」的投递定从哪条起重放
         await main.awaitRestore()
         let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary,
