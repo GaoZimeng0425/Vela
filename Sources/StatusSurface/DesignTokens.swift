@@ -79,9 +79,6 @@ public enum DesignTokens {
             public static let edge = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.1)
 
         }
-
-        /// colors.menu-surface · #2B2B2B
-        public static let menuSurface = Color(.sRGB, red: 43 / 255, green: 43 / 255, blue: 43 / 255, opacity: 1.0)
     }
 
     public enum Radius {

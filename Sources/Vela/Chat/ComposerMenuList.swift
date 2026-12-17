@@ -1,7 +1,7 @@
 import StatusSurface
 import SwiftUI
 
-/// 输入框的「/ 与 $ 命令弹窗」(照 ZCode 的 MentionPanel):浮在输入卡片正上方,底与行的高亮同权限档下拉单(MenuSurface)。
+/// 输入框的「/ 与 $ 命令弹窗」(照 ZCode 的 MentionPanel):浮在输入卡片正上方,底与输入卡片同一张玻璃(RaisedGlassCard),行的高亮同权限档下拉单。
 /// 分组各带一个小标题;每行是名字(/new、$name)加一句说明,都截成一行;当前那一档的思考强度右侧打勾。
 /// 超过最大高度就滚动,键盘移到的那行自己滚进可见区
 struct ComposerMenuList: View {
@@ -41,7 +41,7 @@ struct ComposerMenuList: View {
         }
         .frame(maxHeight: Self.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(MenuSurface())
+        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md))  // 同权限档下拉单:与输入卡片同一张玻璃
         .onHover { model.setPointerInside($0) }  // 指针在弹窗上时输入框失焦不收(点击还在路上)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.active?.trigger == .skill ? "Skills" : "命令与 Skills")

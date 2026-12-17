@@ -4,7 +4,7 @@ import StatusSurface
 import SwiftUI
 
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
-/// 不用系统菜单:它是半透明的,会把后面卡片的颜色透上来;自绘的底不透明,样子照 ZCode 的模式菜单。
+/// 不用系统菜单:它会把后面卡片的颜色透上来;自绘的底与输入卡片同一张玻璃(RaisedGlassCard),样子照 ZCode 的模式菜单。
 /// 下拉单与「点别处收起」画在对话窗口内容那一层(见 ChatView.permissionMenuLayer),这里只管胶囊、把自己的位置报上去。
 /// 只管当面发起的任务;定时、Webhook 起头的任务始终按「标准」。每次启动回到「标准」,这里不存档。
 struct PermissionOptionsMenu: View {
@@ -65,7 +65,7 @@ struct PermissionMenuAnchorKey: PreferenceKey {
     }
 }
 
-/// 权限档的下拉单(照 ZCode 的模式菜单):深灰不透明的底加一圈细边,每档一行——图标、档名、一句说明,选中的那行右侧打勾。
+/// 权限档的下拉单(照 ZCode 的模式菜单):底与输入卡片同一张玻璃,每档一行——图标、档名、一句说明,选中的那行右侧打勾。
 /// 上下键移动的高亮与指针悬停共用同一行
 struct PermissionMenuList: View {
     @ObservedObject var options: PermissionOptions
@@ -105,28 +105,9 @@ struct PermissionMenuList: View {
             }
         }
         .padding(4)
-        .modifier(MenuSurface())
+        // 底与输入卡片同一张玻璃(DESIGN.md「纵深」第 2 层):从输入卡片弹出,与它同一模块、颜色一致;圆角取下拉单的 md 档
+        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md))
     }
-}
-
-/// 下拉单的底(DESIGN.md「下拉单」):不透明的中性深灰、一圈细边、下拉单的投影。
-/// 权限档下拉单与输入框的命令弹窗共用这一份——同一个视觉概念全应用一种做法
-struct MenuSurface: ViewModifier {
-    func body(content: Content) -> some View {
-        content.background(
-            RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
-                .fill(DesignTokens.Colors.menuSurface)  // 浮层的底色:中性深灰,不透明
-                .overlay(
-                    RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
-                        .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
-                .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
-        )
-    }
-
-    /// 下拉单的投影(DESIGN.md「投影」:黑 28%、模糊 12、下移 4;没有令牌,具名放在用它的地方)
-    private static let shadowColor = Color.black.opacity(0.28)
-    private static let shadowRadius: CGFloat = 12
-    private static let shadowOffsetY: CGFloat = 4
 }
 
 /// 下拉单里一行的高亮底(悬停与上下键共用同一行)

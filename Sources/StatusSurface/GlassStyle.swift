@@ -54,7 +54,7 @@ public struct GlassCard: ViewModifier {
 }
 
 /// 浮在玻璃上的卡(DESIGN.md 的第 2 层):对话窗口的输入卡片用它。底下压着滚过的内容,
-/// 与玻璃面同一种薄材质(身后的桌面透过它看得见),叠色比它所在处的玻璃浅一档、亮一点,投影小一号。下拉单不用它——菜单的底不透明
+/// 与玻璃面同一种薄材质(身后的桌面透过它看得见),叠色比它所在处的玻璃浅一档、亮一点,投影小一号。从输入卡片弹出的下拉单(权限档菜单、命令弹窗)也用它,圆角取 md 档
 public struct RaisedGlassCard: ViewModifier {
     public static let shadowRadius: CGFloat = 10
     public static let shadowOffsetY: CGFloat = 4
