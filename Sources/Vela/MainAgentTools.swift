@@ -4,7 +4,8 @@ import Foundation
 import Session
 import TaskBoard
 
-/// 主 Agent 的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、记下来。没有任何执行类工具。
+/// 主 Agent 的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、记下来;接了 skill 库时另有取 skill 正文
+/// (ADR-0030,只读)。没有任何执行类工具。
 /// 翻记录与记下来的实现在 `MainAgentTools+Memory.swift`。
 /// 派活与停止都是发事件:用当前这一轮输入的产出句柄发,hub 按它推深度与根序号;发不出去(路由表不收)当场返回失败。
 @MainActor
@@ -12,6 +13,7 @@ final class MainAgentTools: ToolExecuting {
     nonisolated static let stopToolName = "stop_task"
     nonisolated static let searchToolName = "search_history"
     nonisolated static let saveToolName = "save_note"
+    nonisolated static let loadSkillToolName = "load_skill"
 
     /// 能派的活:路由表里的干活 Agent(4.5 第 7 条),带各自的一句话说明
     private var kinds: [(id: String, summary: String)]
@@ -24,6 +26,8 @@ final class MainAgentTools: ToolExecuting {
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
     var userInputs: @MainActor () -> [TurnUserInput] = { [] }
+    /// skill 库(ADR-0030);nil = 不接,也没有 load_skill 这个工具
+    let skills: MainAgentSkills?
     private let makeTaskID: @MainActor () -> String
     /// 本进程派出的任务的类型:看板要等 hub 投递才建卡,刚派出就捎话或停止时看板上可能还没有
     private var dispatchedKinds: [String: String] = [:]
@@ -33,6 +37,7 @@ final class MainAgentTools: ToolExecuting {
     private nonisolated let specBox: SpecBox
 
     init(kinds: [(id: String, summary: String)], board: TaskLedger, port: MainAgentPort?, memory: MemoryAccess? = nil,
+         skills: MainAgentSkills? = nil,
          ledgerSearch: @escaping @MainActor (String, DateInterval) async -> (rows: [String], incomplete: Bool) = { _, _ in ([], false) },
          makeTaskID: @escaping @MainActor () -> String = MainAgentTools.randomTaskID) {
         self.kinds = kinds
@@ -41,7 +46,8 @@ final class MainAgentTools: ToolExecuting {
         self.memory = memory
         self.ledgerSearch = ledgerSearch
         self.makeTaskID = makeTaskID
-        specBox = SpecBox(Self.specs(kinds: kinds))
+        self.skills = skills
+        specBox = SpecBox(Self.specs(kinds: kinds) + (skills == nil ? [] : [Self.loadSkillSpec]))
     }
 
     /// 任务号:「t-」+ UUID 的最后一段(12 位十六进制)
@@ -96,6 +102,11 @@ final class MainAgentTools: ToolExecuting {
             return await searchHistory(args)
         case Self.saveToolName:
             return saveNote(args)
+        case Self.loadSkillToolName:
+            guard let skills else { return .failure("主 Agent 没有 \(call.name) 这个工具(没接 skill 库)") }
+            guard let name = Self.text(args, "name") else { return .failure("缺 name(skill 名)") }
+            // 读盘放到后台,不卡主线程
+            return await Task.detached { skills.loadResult(name) }.value
         default:
             return .failure("主 Agent 没有 \(call.name) 这个工具")
         }
@@ -148,6 +159,11 @@ final class MainAgentTools: ToolExecuting {
         guard let value = args[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         return value
     }
+
+    nonisolated static let loadSkillSpec = ToolSpec(name: loadSkillToolName, description: """
+        取一个 skill 的正文(用户写好的做法、流程与约定):系统提示词末尾的 skill 目录里列着有哪些。\
+        要求对得上某个 skill 时先取再照做;用户用 $名字 点名的已附在输入里,不必再取。
+        """, parameters: [ToolParam(type: "string", name: "name", description: "skill 名(目录里的名字)")])
 
     nonisolated static func specs(kinds: [(id: String, summary: String)]) -> [ToolSpec] {
         let list = kinds.map { "\($0.id):\($0.summary)" }.joined(separator: ";")

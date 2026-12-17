@@ -81,7 +81,7 @@ final class AppEnvironment: ObservableObject {
     /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
     let permissionOptions: PermissionOptions
     /// 运行中重新加载配置(/reload):见 reloadConfiguration
-    private let configReloader: ConfigReloader
+    let configReloader: ConfigReloader
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
@@ -336,7 +336,7 @@ final class AppEnvironment: ObservableObject {
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
-        let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard,
+        let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
                                                 memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles)
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
@@ -345,7 +345,7 @@ final class AppEnvironment: ObservableObject {
             modelName: ModelPreferences.brainModel, feed: chatFeed,
             context: PermissionAwareContext(  // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
                 base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
-            memoryCatalog: MemoryCatalogContext(store: memory),  // 接着带记忆目录(4.9 第 10 条)
+            memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills,  // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
@@ -452,14 +452,6 @@ final class AppEnvironment: ObservableObject {
         Task { @MainActor [commands] in await commands.startOver() }
     }
 
-    // MARK: - 重新加载配置
-
-    /// 对话窗口的 /reload(ADR-0031):MCP 断开重连、skill 重扫、干活 Agent 换 profile 与路由,不重启 app。
-    /// 在跑的任务用开工时的配置跑完。返回一句给用户看的摘要
-    @MainActor func reloadConfiguration() async -> String {
-        await configReloader.reload()
-    }
-
     // MARK: - 热键
 
     /// 刷新菜单里展示的组合。
@@ -481,35 +473,4 @@ final class AppEnvironment: ObservableObject {
         holdThresholdMs = hotkeyPrefs.holdThresholdMs
         hotkeys.reconfigure(hotkeyPrefs.engineConfig())
     }
-
-    // MARK: - 快捷指令
-
-    func refreshShortcuts() async {
-        do {
-            shortcutNames = try await shortcuts.listNames()
-        } catch {
-            shortcutNames = []
-            shortcutResult = "快捷指令加载失败:\(describe(error))"
-        }
-    }
-
-    func runShortcut(_ name: String) async {
-        shortcutResult = "正在运行「\(name)」…"
-        do {
-            let started = Date()
-            let output = try await shortcuts.run(name: name, input: nil)
-            let seconds = Int(Date().timeIntervalSince(started))
-            shortcutResult = output.isEmpty
-                ? "「\(name)」完成(\(seconds)s)"
-                : "「\(name)」完成(\(seconds)s):\(output.prefix(60))"
-        } catch {
-            shortcutResult = "「\(name)」失败:\(describe(error))"
-        }
-    }
-
-    /// 事件地基的问题(加载路由表、日志库写不进、节点处理出错等):记日志并用状态浮窗提示
-    private func describe(_ error: Error) -> String {
-        (error as? ShortcutsError)?.description ?? error.localizedDescription
-    }
-
 }
