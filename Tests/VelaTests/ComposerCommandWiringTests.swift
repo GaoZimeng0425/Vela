@@ -99,7 +99,30 @@ struct ComposerCommandWiringTests {
         #expect(notice == "已重新加载")
     }
 
-    @Test("/resume:后台读完列出旧对话(最近的在前、紧跟 /new),选中一条切回;没有旧对话时只有一行说明,选中什么也不做")
+    /// 等一个信号(`arm` 拿到「到了」的回调),最多等 5 秒:到了交回 true,超时交回 false——测试不会挂住
+    private func signal(_ arm: (@escaping @MainActor () -> Void) -> Void) async -> Bool {
+        final class Once { var done = false }
+        let once = Once()
+        return await withCheckedContinuation { continuation in
+            let finish: @MainActor (Bool) -> Void = { ok in
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(returning: ok)
+            }
+            arm { finish(true) }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                finish(false)
+            }
+        }
+    }
+
+    private func pickResume(_ textView: NSTextView, _ model: ComposerMenuModel) throws {
+        type("/resume", into: textView, model: model)
+        model.pick(try #require(model.state.candidates.first { $0.title == "/resume" }))
+    }
+
+    @Test("/resume 两步:命令列表里一条(紧跟 /new),选中后列出旧对话(最近的在前),再选一段切回;切回后旧表作废")
     func resumeListedAndRoutes() async throws {
         let target = FakeTarget()
         let late = Date(timeIntervalSince1970: 1_800_000_000)
@@ -110,34 +133,34 @@ struct ComposerCommandWiringTests {
         ]
         let model = model(for: target)
         let textView = NSTextView()
-        type("/resume", into: textView, model: model)
-        #expect(model.state.candidates.map(\.detail) == [ComposerCommands.loadingResumesHint])  // 头一次:还在读
+        type("/", into: textView, model: model)
+        let titles = model.state.candidates.map(\.title)
+        #expect(titles.firstIndex(of: "/new").map { titles[$0 + 1] } == "/resume")
+        #expect(titles.filter { $0.hasPrefix("/resume") } == ["/resume"])
+        await model.resumeLoad?.value
+        model.close()
+
+        try pickResume(textView, model)
         await model.resumeLoad?.value
         let rows = model.state.candidates
-        #expect(rows.map(\.detail) == ["新一点的 · 4 条", "旧的事 · 2 条"])
-        #expect(rows.first?.title == "/resume " + MainAgentRunner.resumeTime(late))
-        type("/", into: textView, model: model)
-        await model.resumeLoad?.value
-        let titles = model.state.candidates.map(\.title)
-        #expect(titles.firstIndex(of: "/new").map { titles[$0 + 1] } == rows.first?.title)
-
-        await withCheckedContinuation { continuation in
-            target.onResume = { continuation.resume() }
-            type("/resume", into: textView, model: model)
-            model.pick(rows[1])
-        }
-        #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
-        // 行的身份按会话号(同一分钟的两本标题会一样)
+        #expect(rows.map(\.title) == ["新一点的", "旧的事"])
+        #expect(rows.map(\.detail) == ["\(MainAgentRunner.resumeTime(late)) · 4 条",
+                                       "\(MainAgentRunner.resumeTime(late.addingTimeInterval(-86_400))) · 2 条"])
+        // 行的身份按会话号(两段的第一句可能相同)
         #expect(rows.map(\.id) == ["resume:20270115-060000-bbbbbb", "resume:20270101-060000-aaaaaa"])
+        #expect(await signal { done in
+            target.onResume = done
+            model.pick(rows[1])
+        })
+        #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
+        #expect(textView.string.isEmpty)
 
-        // 切回之后旧表作废:再弹出先显示「正在读取」,不拿切回前的表
+        // 切回之后旧表作废:再进列表先显示「正在读取」,不拿切回前的表
         target.resumables = []
-        type("/resume", into: textView, model: model)
-        #expect(model.state.candidates.map(\.detail) == [ComposerCommands.loadingResumesHint])
+        try pickResume(textView, model)
+        #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint)
         await model.resumeLoad?.value
-        let hint = try #require(model.state.candidates.first)
-        #expect(model.state.candidates.count == 1 && hint.detail == ComposerCommands.noResumesHint)
-        model.pick(hint)
+        #expect(model.state.candidates.isEmpty && model.state.sections.first?.hint == ComposerCommands.noResumesHint)
         #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
     }
 
@@ -148,37 +171,39 @@ struct ComposerCommandWiringTests {
         target.resumables = [ResumableConversation(id: "20270101-060000-aaaaaa", lastAt: late, firstSaid: "旧的事", messageCount: 2)]
         let model = model(for: target)
         let textView = NSTextView()
-        type("/resume", into: textView, model: model)
+        try pickResume(textView, model)
         await model.resumeLoad?.value
         let row = try #require(model.state.candidates.first)
 
-        // 再弹出:后台那趟停在半路,这时选中切回
+        // 再弹出:后台那趟停在半路,这时用记下的表选中切回
         target.holdList = true
-        await withCheckedContinuation { continuation in
-            target.onListHeld = { continuation.resume() }
+        #expect(await signal { done in
+            target.onListHeld = done
             model.close()  // 收起再弹出才重读
             type("/resume", into: textView, model: model)
-        }
+        })
         let stale = try #require(model.resumeLoad)
-        await withCheckedContinuation { continuation in
-            target.onResume = { continuation.resume() }
+        model.pick(try #require(model.state.candidates.first { $0.title == "/resume" }))
+        #expect(model.state.candidates.map(\.id) == [row.id])
+        #expect(await signal { done in
+            target.onResume = done
             model.pick(row)
-        }
+        })
         #expect(stale.isCancelled)
         target.holdList = false
         target.releaseList()
         await stale.value
-        type("/resume", into: textView, model: model)
-        #expect(model.state.candidates.map(\.detail) == [ComposerCommands.loadingResumesHint])  // 旧表没写回
+        try pickResume(textView, model)
+        #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint)  // 旧表没写回
         await model.resumeLoad?.value
 
         // 收起弹窗:正在读的那趟作废
         target.holdList = true
-        await withCheckedContinuation { continuation in
-            target.onListHeld = { continuation.resume() }
+        #expect(await signal { done in
+            target.onListHeld = done
             model.close()
             type("/resume", into: textView, model: model)
-        }
+        })
         let pending = try #require(model.resumeLoad)
         model.close()
         #expect(pending.isCancelled)

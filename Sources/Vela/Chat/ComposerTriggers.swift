@@ -15,11 +15,13 @@ struct ActiveComposerTrigger: Equatable, Sendable {
     var signature: String { "\(trigger.rawValue):\(query)" }
 }
 
-/// 弹窗里的一条候选:命令或 skill
+/// 弹窗里的一条候选:命令、skill,或选中 /resume 后列出的一段旧对话
 struct ComposerSuggestion: Identifiable, Equatable, Sendable {
     enum Action: Equatable, Sendable {
         case command(ComposerCommand)
         case skill(String)
+        /// 一段旧对话(那本旧账最新一段的会话 id)
+        case conversation(String)
     }
 
     let action: Action
@@ -32,16 +34,16 @@ struct ComposerSuggestion: Identifiable, Equatable, Sendable {
     /// 当前生效的那一档(/effort 的几条里标出来)
     var isCurrent = false
 
-    /// 列表行的身份:/resume 的旧对话按会话号(两本旧账可能同一分钟、标题相同),其余按名字
+    /// 列表行的身份:旧对话按会话号(两段的第一句可能相同),其余按名字
     var id: String {
-        if case .command(.resume(let id?, _, _)) = action { return "resume:" + id }
+        if case .conversation(let id) = action { return "resume:" + id }
         return title
     }
 }
 
 /// 弹窗的一组
 struct ComposerSection: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case commands, skills }
+    enum Kind: Equatable, Sendable { case commands, skills, conversations }
 
     let kind: Kind
     var items: [ComposerSuggestion]
@@ -52,6 +54,7 @@ struct ComposerSection: Equatable, Sendable {
         switch kind {
         case .commands: "命令"
         case .skills: "Skills"
+        case .conversations: "旧对话"
         }
     }
 }
@@ -143,6 +146,16 @@ enum ComposerTriggers {
         return sections
     }
 
+    /// 选中 /resume 后的旧对话列表:还在读、一段都没有、过滤后对不上,各给一句提示
+    static func pickerSection(_ picker: ComposerPicker) -> ComposerSection {
+        guard let rows = picker.rows else {
+            return ComposerSection(kind: .conversations, items: [], hint: ComposerCommands.loadingResumesHint)
+        }
+        guard !rows.isEmpty else { return ComposerSection(kind: .conversations, items: [], hint: ComposerCommands.noResumesHint) }
+        let items = filter(rows, query: picker.query)
+        return ComposerSection(kind: .conversations, items: items, hint: items.isEmpty ? ComposerCommands.noMatchingResumesHint : nil)
+    }
+
     /// 全局最佳项在拉平后的候选里排第几(空查询选第一条)
     static func bestIndex(in flat: [ComposerSuggestion], query: String) -> Int {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return 0 }
@@ -183,9 +196,20 @@ enum ComposerTriggers {
     }
 }
 
+/// 选中 /resume 后弹窗原地换成的旧对话列表(两步选择,ADR-0032 修订)
+struct ComposerPicker: Equatable, Sendable {
+    /// 进列表那一刻光标前的文字(以 `/resume` 结尾):之后光标前的文字以它开头,多出来的就是过滤串;不以它开头就退出列表
+    let anchor: String
+    /// 各段旧对话;nil = 还在后台读
+    var rows: [ComposerSuggestion]?
+    var query = ""
+}
+
 /// 弹窗的开合、候选与键盘高亮(照 ZCode 的 SlashCommandPlugin)。按键都从这里进,逻辑单测在 ComposerMenuStateTests
 struct ComposerMenuState: Equatable {
     private(set) var active: ActiveComposerTrigger?
+    /// 选中 /resume 后的旧对话列表(nil = 普通的命令与 skill 列表)
+    private(set) var picker: ComposerPicker?
     private(set) var sections: [ComposerSection] = []
     /// 高亮在拉平后的第几条候选
     private(set) var highlighted = 0
@@ -204,6 +228,15 @@ struct ComposerMenuState: Equatable {
 
     /// 光标前的文字变了(打字、挪光标)。`load` 只在弹出那一刻调用
     mutating func update(beforeCursor text: String, load: () -> ComposerCatalog) {
+        if var picker {
+            if text.hasPrefix(picker.anchor) {
+                picker.query = String(text.dropFirst(picker.anchor.count)).trimmingCharacters(in: .whitespaces)
+                showPicker(picker)
+                return
+            }
+            self.picker = nil  // 删回 /resume 之前、光标挪到前面:退出列表,按光标前的文字重算
+            active = nil
+        }
         guard let next = ComposerTriggers.active(beforeCursor: text) else {
             close(forgetting: true)
             return
@@ -226,6 +259,7 @@ struct ComposerMenuState: Equatable {
         guard let active else { return }
         let previous = selected?.id
         self.catalog = catalog
+        guard picker == nil else { return }  // 在旧对话列表里:命令表换了也不动列表,退回时用新的
         sections = ComposerTriggers.sections(for: active, catalog: catalog)
         highlighted = candidates.firstIndex { $0.id == previous }
             ?? ComposerTriggers.bestIndex(in: candidates, query: active.query)
@@ -243,8 +277,38 @@ struct ComposerMenuState: Equatable {
         if let index = candidates.firstIndex(of: suggestion) { highlighted = index }
     }
 
-    /// Esc:收起并记下签名
+    /// 选中 /resume:弹窗原地换成旧对话列表。`anchor` 是此刻光标前的文字,`rows` 为 nil 表示还在读
+    mutating func openPicker(anchor: String, rows: [ComposerSuggestion]?) {
+        guard active != nil else { return }
+        showPicker(ComposerPicker(anchor: anchor, rows: rows))
+    }
+
+    /// 旧对话读完了:在列表里就换上(高亮留在原来那条上)
+    mutating func replacePickerRows(_ rows: [ComposerSuggestion]) {
+        guard var picker else { return }
+        let previous = selected?.id
+        picker.rows = rows
+        showPicker(picker)
+        if let previous, let index = candidates.firstIndex(where: { $0.id == previous }) { highlighted = index }
+    }
+
+    private mutating func showPicker(_ picker: ComposerPicker) {
+        self.picker = picker
+        sections = [ComposerTriggers.pickerSection(picker)]
+        highlighted = ComposerTriggers.bestIndex(in: candidates, query: picker.query)
+    }
+
+    /// Esc:在旧对话列表里先退回命令列表(高亮回到 /resume);否则收起并记下签名
     mutating func dismiss() {
+        if picker != nil {
+            picker = nil
+            if let active, let catalog {
+                sections = ComposerTriggers.sections(for: active, catalog: catalog)
+                highlighted = candidates.firstIndex { $0.action == .command(.resume) }
+                    ?? ComposerTriggers.bestIndex(in: candidates, query: active.query)
+            }
+            return
+        }
         dismissedSignature = active?.signature
         close(forgetting: false)
     }
@@ -256,6 +320,7 @@ struct ComposerMenuState: Equatable {
 
     private mutating func close(forgetting: Bool) {
         if forgetting { dismissedSignature = nil }
+        picker = nil
         active = nil
         sections = []
         highlighted = 0

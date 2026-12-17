@@ -19,7 +19,7 @@ struct ComposerCommandActions {
     var showNotice: @MainActor (String) -> Void = { _ in }
     /// /settings、/model:打开设置(nil = 回到上次的分页)。组装根经菜单栏场景的 openWindow 接
     var openSettings: @MainActor (SettingsPage?) -> Void = { _ in }
-    /// /resume 的候选:能切回的旧对话(弹出时在后台读)。nil = 还没接线,弹窗里不列 /resume
+    /// 选中 /resume 后列出的旧对话(弹出时就在后台读)。nil = 还没接线,弹窗里不列 /resume
     var listResumable: (@MainActor () async -> [ResumableConversation])? = nil
     /// /resume 选中一条旧对话:切回它
     var resume: @MainActor (String) -> Void = { _ in }
@@ -48,7 +48,7 @@ final class ComposerMenuModel: ObservableObject {
     private var skillCache: [ComposerSuggestion]?
     /// 正在后台读 skill 库的那一趟(测试等它读完)
     private(set) var skillLoad: Task<Void, Never>?
-    /// 上一次读到的旧对话(nil = 还没读完过一次):弹出时先用它,后台读完再刷新(同 skill)
+    /// 上一次读到的旧对话(nil = 还没读完过一次):进旧对话列表时先用它,后台读完再刷新(同 skill)
     private var resumeCache: [ResumableConversation]?
     /// 正在后台读旧对话的那一趟(测试等它读完)
     private(set) var resumeLoad: Task<Void, Never>?
@@ -106,7 +106,8 @@ final class ComposerMenuModel: ObservableObject {
             change { $0.move(by: selector == #selector(NSResponder.moveUp(_:)) ? -1 : 1) }
             return true
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
-            guard let selected = state.selected else { return false }  // 没候选:回车照常发送
+            // 没候选:回车照常发送;旧对话列表里没有可选的(还在读、没有、对不上)也不发出去
+            guard let selected = state.selected else { return state.picker != nil }
             // ⇧回车交回输入框换行(Tab 不看 ⇧)
             if selector == #selector(NSResponder.insertNewline(_:)), isShiftDown() { return false }
             pick(selected)
@@ -155,9 +156,12 @@ final class ComposerMenuModel: ObservableObject {
         change { $0.highlight(suggestion) }
     }
 
-    /// 选中一条:命令删掉 token 立刻执行;skill 把 token 换成 `$name `(不发送)
+    /// 选中一条:命令删掉 token 立刻执行;skill 把 token 换成 `$name `(不发送);
+    /// /resume 不收起,弹窗原地换成旧对话列表;旧对话收起、清掉输入框里的 /resume 与过滤串,切回那段
     func pick(_ suggestion: ComposerSuggestion) {
         blurPending = false
+        if suggestion.action == .command(.resume) { return openResumePicker() }
+        let picker = state.picker
         change { $0.blur() }
         switch suggestion.action {
         case .skill(let name):
@@ -165,6 +169,13 @@ final class ComposerMenuModel: ObservableObject {
         case .command(let command):
             rewriteToken(with: "", candidate: command.name)
             run(command)
+        case .conversation(let id):
+            if let picker { clearPickerText(picker) }
+            // 切回后当前这本归档、切回那本不再是旧账:下次重读,不用这份旧表;
+            // 还在读的那趟也作废,免得切回前读出的表在切回后写回来
+            resumeCache = nil
+            resumeLoad?.cancel()
+            actions.resume(id)
         }
     }
 
@@ -183,14 +194,7 @@ final class ComposerMenuModel: ObservableObject {
         case .skills: openSkillsFolder()
         case .tasks: actions.toggleTaskPanel()
         case .pin: togglePin()
-        case .resume(let id, _, _):
-            if let id {
-                // 切回后当前这本归档、切回那本不再是旧账:下次弹出重读,不用这份旧表;
-                // 还在读的那趟也作废,免得切回前读出的表在切回后写回来
-                resumeCache = nil
-                resumeLoad?.cancel()
-                actions.resume(id)
-            }  // 说明行(还在读、没有旧对话)选中只收起
+        case .resume: openResumePicker()  // pick 已先接走,这里只为穷尽
         case .reload:
             guard let reload = actions.reload else { return }
             let show = actions.showNotice
@@ -207,14 +211,10 @@ final class ComposerMenuModel: ObservableObject {
 
     private func makeCatalog() -> ComposerCatalog {
         let effort = defaults.string(forKey: ModelPreferences.effortKey) ?? ModelPreferences.defaultEffort
-        var commands = ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
+        let commands = ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
                                                     reloadAvailable: actions.reload != nil,
-                                                    permissionAvailable: openPermissionMenu != nil)
-        // /resume 的几条紧跟 /new(重新开始与切回是一对)
-        if actions.listResumable != nil {
-            let at = (commands.firstIndex { $0.action == .command(.new) } ?? -1) + 1
-            commands.insert(contentsOf: ComposerCommands.resumeSuggestions(resumeCache), at: at)
-        }
+                                                    permissionAvailable: openPermissionMenu != nil,
+                                                    resumeAvailable: actions.listResumable != nil)
         return ComposerCatalog(
             commands: commands,
             skills: skillCache ?? [],
@@ -234,7 +234,7 @@ final class ComposerMenuModel: ObservableObject {
         }
     }
 
-    /// 在后台读能切回的旧对话(读盘在主 Agent 那边放后台),读完记下;弹窗还开着就换上新的候选
+    /// 在后台读能切回的旧对话(读盘在主 Agent 那边放后台),读完记下;正在旧对话列表里就换上
     private func refreshResumables() {
         guard let list = actions.listResumable else { return }
         resumeLoad?.cancel()
@@ -242,9 +242,37 @@ final class ComposerMenuModel: ObservableObject {
             let loaded = await list()
             guard let self, !Task.isCancelled else { return }
             resumeCache = loaded
-            let catalog = makeCatalog()
-            change { $0.replaceCatalog(catalog) }
+            let rows = ComposerCommands.conversationRows(loaded)
+            change { $0.replacePickerRows(rows) }
         }
+    }
+
+    /// 选中 /resume:输入框里的 token 补成 `/resume`(不发送),弹窗原地换成旧对话列表。
+    /// 先用记下的那份;没有、也没在读(读的那趟被作废了)就现读
+    private func openResumePicker() {
+        rewriteToken(with: "/resume", candidate: "resume")
+        guard let textView else { return }
+        let text = textView.string as NSString
+        let anchor = text.substring(to: min(textView.selectedRange().location, text.length))
+        if resumeCache == nil, resumeLoad?.isCancelled != false { refreshResumables() }
+        let rows = resumeCache.map(ComposerCommands.conversationRows)
+        change { $0.openPicker(anchor: anchor, rows: rows) }
+    }
+
+    /// 选中一段旧对话后:删掉输入框里的 `/resume` 与其后的过滤串(到光标为止),前面的字留着
+    private func clearPickerText(_ picker: ComposerPicker) {
+        guard let textView else { return }
+        let text = textView.string as NSString
+        let cursor = min(textView.selectedRange().location, text.length)
+        let start = picker.anchor.utf16.count - "/resume".utf16.count
+        guard start >= 0, start <= cursor else { return }
+        let range = NSRange(location: start, length: cursor - start)
+        if textView.shouldChangeText(in: range, replacementString: "") {
+            textView.replaceCharacters(in: range, with: "")
+            textView.didChangeText()
+        }
+        textView.setSelectedRange(NSRange(location: start, length: 0))
+        textView.window?.makeFirstResponder(textView)
     }
 
     /// 改写光标前的触发 token(经输入框自己的编辑路径:撤销、绑定的草稿都跟着走),焦点留在输入框

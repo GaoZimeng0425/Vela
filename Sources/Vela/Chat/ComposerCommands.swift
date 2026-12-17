@@ -9,9 +9,8 @@ enum ComposerCommand: Equatable, Sendable {
     /// 思考强度的一档(low / high / max)
     case effort(String)
     case mcp, skills, tasks, pin, reload
-    /// 切回一段旧对话(ADR-0032):`id` 是那本旧账最新一段的会话 id,`label` 是最后用过的时刻,`summary` 是第一句与条数。
-    /// `id` 为 nil 是说明行(还在读、或没有旧对话),选中什么也不做
-    case resume(id: String?, label: String, summary: String)
+    /// 切回一段旧对话(ADR-0032):选中后弹窗原地换成旧对话列表,再选一段
+    case resume
 
     /// 不带 `/` 的名字:拿来过滤,也拼出行上显示的 `/名字`
     var name: String {
@@ -28,7 +27,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .tasks: "tasks"
         case .pin: "pin"
         case .reload: "reload"
-        case .resume(let id, let label, _): id == nil ? "resume" : "resume \(label)"
+        case .resume: "resume"
         }
     }
 
@@ -46,7 +45,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .tasks: "打开或关上任务面板"
         case .pin: "对话窗口置顶 / 取消置顶"
         case .reload: "重新加载 skill、MCP、Agent 配置"
-        case .resume(_, _, let summary): summary
+        case .resume: "切回一段旧对话"
         }
     }
 }
@@ -65,8 +64,10 @@ enum ComposerCommands {
     /// 弹窗里的命令候选,按表的次序。`compactAvailable`、`reloadAvailable`、`permissionAvailable` 为假时
     /// 不列 /compact、/reload、/permission(还没接线);`currentEffort` 那一档标为当前
     static func suggestions(currentEffort: String, compactAvailable: Bool, reloadAvailable: Bool = false,
-                            permissionAvailable: Bool = true) -> [ComposerSuggestion] {
-        var commands: [ComposerCommand] = [.new, .stop]
+                            permissionAvailable: Bool = true, resumeAvailable: Bool = false) -> [ComposerSuggestion] {
+        var commands: [ComposerCommand] = [.new]
+        if resumeAvailable { commands.append(.resume) }  // 紧跟 /new(重新开始与切回是一对)
+        commands.append(.stop)
         if compactAvailable { commands.append(.compact) }
         commands.append(.settings)
         if permissionAvailable { commands.append(.permission) }
@@ -82,25 +83,21 @@ enum ComposerCommands {
         }
     }
 
-    /// 旧对话 → /resume 的几条(最近的在前,同传进来的次序)。nil = 还在后台读;一条都没有给一行说明
-    static func resumeSuggestions(_ list: [ResumableConversation]?) -> [ComposerSuggestion] {
-        guard let list, !list.isEmpty else {
-            let hint = list == nil ? loadingResumesHint : noResumesHint
-            return [suggestion(.resume(id: nil, label: "", summary: hint))]
-        }
-        return list.map { conversation in
-            let first = conversation.firstSaid.map { String($0.prefix(30)) } ?? "(没有用户的话)"
-            return suggestion(.resume(id: conversation.id, label: MainAgentRunner.resumeTime(conversation.lastAt),
-                                      summary: "\(first) · \(conversation.messageCount) 条"))
+    /// 旧对话 → 选中 /resume 后列表里的各行(最近的在前,同传进来的次序):第一句原话(只取第一行)作名称,
+    /// 最后用过的时刻与条数作说明;按第一句过滤
+    static func conversationRows(_ list: [ResumableConversation]) -> [ComposerSuggestion] {
+        list.map { conversation in
+            let first = conversation.firstSaid?.split(whereSeparator: \.isNewline).first.map(String.init)
+            return ComposerSuggestion(action: .conversation(conversation.id), title: first ?? "(没有用户的话)",
+                                      detail: "\(MainAgentRunner.resumeTime(conversation.lastAt)) · \(conversation.messageCount) 条",
+                                      matchName: conversation.firstSaid ?? "")
         }
     }
 
     static let loadingResumesHint = "正在读取旧对话…"
     static let noResumesHint = "还没有归档的旧对话"
-
-    private static func suggestion(_ command: ComposerCommand) -> ComposerSuggestion {
-        ComposerSuggestion(action: .command(command), title: "/" + command.name, detail: command.detail, matchName: command.name)
-    }
+    /// 旧对话列表里打的字一段都对不上
+    static let noMatchingResumesHint = "没有对得上的旧对话"
 
     /// skill 库 → 弹窗的 skill 候选。读不出的文件不列(只用读出来的那些)
     static func skillSuggestions(_ loaded: SkillLibrary.Loaded) -> [ComposerSuggestion] {
