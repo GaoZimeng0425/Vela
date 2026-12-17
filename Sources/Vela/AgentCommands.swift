@@ -22,11 +22,13 @@ final class AgentCommands {
         self.status = status
         self.setEscape = setEscape
         self.stuckTimeout = stuckTimeout
+        // 手动压缩只由这里发起,忙闲由这里接:不经组装根
+        main.onCompactingChanged = { [weak self] _ in self?.refreshEscape() }
     }
 
-    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话。
+    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话,或手动压缩在进行(用户在等它,Esc 取消)。
     /// 任务结果、Webhook、定时开的转述轮不占——用户没在等它,Esc 留给前台应用
-    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson }
+    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson || main.isCompacting }
 
     /// 忙闲一变就重算一次 Esc 占不占
     func refreshEscape() {
@@ -75,6 +77,8 @@ final class AgentCommands {
             status.show(.error("没能压缩:\(why)"))
         case .notSaved:
             status.show(.error("没能写入会话记录,没有压缩"))
+        case .cancelled:
+            notify("已取消压缩")
         }
     }
 

@@ -104,8 +104,14 @@ public final class MainAgentRunner {
     public internal(set) var unreadEventIDs: Set<String> = []
     /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」
     var startOverPending = false
-    /// 手动压缩已占位、还没做完:这期间再要压答「正在进行」
-    var compactPending = false
+    /// 手动压缩已占位、还没做完:这期间再要压答「正在进行」;变了报 `onCompactingChanged`
+    var compactPending = false { didSet { if compactPending != oldValue { onCompactingChanged?(compactPending) } } }
+    /// `isCompacting` 变了(AgentCommands 据此重算 Esc 占不占)
+    public var onCompactingChanged: (@MainActor (Bool) -> Void)?
+    /// 在途的手动压缩(停止时取消它)
+    var compactWork: Task<CompactOutcome, Never>?
+    /// 手动压缩写盘期间先扣下的检查点:写盘成功才报给 `onCheckpointRecorded`(nil = 不扣,照常即报)
+    var heldCheckpoints: [CheckpointRecord]?
 
     /// 一次运行:收件口与它自己的记录端成对
     final class ActiveRun {
@@ -236,11 +242,12 @@ public final class MainAgentRunner {
         unreadEventIDs.remove(id) != nil
     }
 
-    /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场关上收件口、取消这次运行;在跑的任务不受影响。
+    /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场关上收件口、取消这次运行,在途的手动压缩也取消;在跑的任务不受影响。
     /// 当场关上:运行还在等装账或排在运行链上时按停止,之后来的话也开新的一轮,不落进要作废的格子
     public func stop() {
         active?.inbox.close()
         active?.task?.cancel()
+        compactWork?.cancel()  // 在途的手动压缩一并取消(摘要请求随之取消,账不动)
     }
 
     /// 等运行链上的事全部做完(测试与退出前用)

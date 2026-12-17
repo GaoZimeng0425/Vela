@@ -33,7 +33,9 @@ extension MainAgentRunner {
     /// 这个挂钩注册在会话记录之后(ADR-0028:注册的先后就是收到的先后),调到这里时记录端已经处理完这条
     func reportCheckpoint(_ event: CompactionAppended) {
         guard let onCheckpointRecorded, let checkpoint = CheckpointRecord.checkpoint(in: event) else { return }
-        onCheckpointRecorded(CheckpointRecord(journalID: recorderRelay.sessionID, ledgerSeq: checkpoint.seq, text: checkpoint.text,
-                                              recordedAt: Date()))
+        let record = CheckpointRecord(journalID: recorderRelay.sessionID, ledgerSeq: checkpoint.seq, text: checkpoint.text,
+                                      recordedAt: Date())
+        // 手动压缩写盘期间先扣下,写盘成功才报(段 id 此刻就取,换段已经发生)
+        if heldCheckpoints != nil { heldCheckpoints?.append(record) } else { onCheckpointRecorded(record) }
     }
 }

@@ -215,6 +215,40 @@ struct AgentCommandsTests {
         #expect(Array(panel.shown.suffix(2)) == [.speaking(text: "已压缩对话上下文"), .idle])
     }
 
+    @Test("/compact 进行中占着 Esc;Esc 取消压缩,提示「已取消压缩」、放开 Esc")
+    func compactClaimsEscapeAndCancels() async throws {
+        let draft = CheckpointTemplate.sections.enumerated().map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
+        let signal = ChangeSignal()
+        let summarizer = Model([WorkerAgentPoolTests.say(draft)], holding: [1])
+        summarizer.notify(signal)
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                                           model: summarizer)
+        let panel = Panel()
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: WorkerAgentPoolTests.Tools(), status: panel,
+                                   compactor: compaction)
+        let escape = Escape()
+        let commands = AgentCommands(coordinator: SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
+                                                                     agent: AgentAssemblyTests.HoldingDictation()),
+                                     main: main, status: panel, setEscape: { escape.log.append($0) })
+        let long = String(repeating: "话", count: 2_400)
+        for n in 1...2 {
+            main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
+            await main.settle()
+        }
+        escape.log = []
+        let before = main.lastLog
+        let work = Task { await commands.compact() }
+        try await signal.until { summarizer.requests.count == 1 }
+        #expect(commands.claimsEscape)
+        #expect(escape.log == [true])
+        commands.interruptAll()
+        await work.value
+        #expect(Array(panel.shown.suffix(2)) == [.speaking(text: "已取消压缩"), .idle])
+        #expect(!commands.claimsEscape)
+        #expect(escape.log == [true, false])
+        #expect(main.lastLog == before)
+    }
+
     @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(1)))
     func sendTypedKeepsOrder() async throws {
         let store = EventStore.inMemory()

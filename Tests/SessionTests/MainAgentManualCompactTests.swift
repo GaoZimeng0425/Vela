@@ -110,7 +110,42 @@ struct MainAgentManualCompactTests {
         await flow.run(typed: "第一句" + Self.long)
         await flow.run(typed: "第二句" + Self.long)
         let before = flow.lastLog
+        var checkpoints: [CheckpointRecord] = []
+        flow.onCheckpointRecorded = { checkpoints.append($0) }
         #expect(await flow.compact() == .notSaved)
         #expect(flow.lastLog == before)
+        #expect(checkpoints.isEmpty)  // 没写进记录的检查点不报给记忆
+    }
+
+    @Test("压缩中停止(Esc):摘要请求随之取消,返回 cancelled,账、记录、检查点都不动;忙闲随之报出;之后再压照常")
+    func stopCancelsCompaction() async throws {
+        let journal = tempLedgerJournal("manual-cancel")
+        let summarizer = ControlledModel([AssistantMessage(text: Self.goodDraft)], holding: [1])
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                                           model: summarizer, modelName: "cheap")
+        let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal, compactor: compaction)
+        var checkpoints: [CheckpointRecord] = []
+        flow.onCheckpointRecorded = { checkpoints.append($0) }
+        var compacting: [Bool] = []
+        flow.onCompactingChanged = { compacting.append($0) }
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
+        let before = flow.lastLog
+        let files = Self.files(journal)
+
+        let work = Task { await flow.compact() }
+        await summarizer.waitForRequests(1)
+        #expect(flow.isCompacting)
+        flow.stop()
+        #expect(await work.value == .cancelled)
+        #expect(!flow.isCompacting)
+        #expect(compacting == [true, false])
+        #expect(flow.lastLog == before)
+        #expect(flow.summaryFailures == 0)
+        #expect(Self.files(journal) == files)
+        #expect(checkpoints.isEmpty)
+
+        #expect(await flow.compact() == .done)  // 第二次请求不挂住
+        #expect(checkpoints.count == 1)
     }
 }

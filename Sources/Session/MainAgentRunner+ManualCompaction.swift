@@ -18,27 +18,44 @@ extension MainAgentRunner {
         case failed(String)
         /// 压缩记录没写进会话记录:内存里的账不动(否则重启拼回的与内存里的对不上)
         case notSaved
+        /// 压缩中被停止(Esc):摘要请求随之取消,账、记录、检查点都不动
+        case cancelled
     }
 
+    /// 手动压缩已占位、还没做完(组装根据此在这期间占用 Esc 当停止键)
+    public var isCompacting: Bool { compactPending }
     /// 手动压缩:有运行在跑不做;判断之后当场占位、排进运行链(之后来的输入排在它后面,接着压过的账做)。
-    /// 不问「压缩之前」挂钩,理由见 `CompactionReason.manual`
+    /// 停止(`stop()`)取消它。不问「压缩之前」挂钩,理由见 `CompactionReason.manual`
     public func compact() async -> CompactOutcome {
         await awaitRestore()
         guard !isRunning, !startOverPending, !compactPending else { return .busy }
         compactPending = true
         let work = enqueue { [weak self] () -> CompactOutcome in
             guard let self else { return .nothingToCompact }
-            defer { self.compactPending = false }
+            defer {
+                self.compactWork = nil
+                self.compactPending = false
+            }
             return await self.compactLedger()
         }
+        compactWork = work
         return await work.value
     }
 
     private func compactLedger() async -> CompactOutcome {
+        guard !Task.isCancelled else { return .cancelled }  // 排在运行链上还没轮到就被停了
         guard let ledger = lastLog, !ledger.entries.isEmpty else { return .nothingToCompact }
         let compacted = await compactor.compact(ledger, envelope: manualEnvelope(ledger), reason: .manual)
+        // 被停:压出来的(多半是原样交回)不要。此时什么都还没写、没播报,内存账与各计数都没动,不用还原
+        guard !Task.isCancelled else { return .cancelled }
         let added = compacted.entries.filter { $0.seq >= ledger.nextSeq }
         guard !added.isEmpty else { return .nothingToCompact }
+        // 写盘这段不再响应取消(写到一半停下会留半截记录):另起任务,不继承取消
+        return await Task { @MainActor in await self.commit(ledger, compacted: compacted, added: added) }.value
+    }
+
+    /// 压缩追加的条目落盘、播报;写进去了才换内存账、报检查点,没写进去就还原
+    private func commit(_ ledger: Conversation, compacted: Conversation, added: [LedgerEntry]) async -> CompactOutcome {
 
         let failure = added.lazy.compactMap { entry -> String? in
             if case .compactionEnd(let end) = entry.kind { end.failure } else { nil }
@@ -47,7 +64,10 @@ extension MainAgentRunner {
         let recorder = AgentRecorder.opening(.init(kind: .agent, model: modelName), journal: journal, model: modelName)
         recorderRelay.begin(recorder)  // 会话记录最先收到,压缩成功时由它换新段
         _ = await openingLedger(recorder: recorder)
+        heldCheckpoints = []
         for entry in added { await announce(entry) }
+        let checkpoints = heldCheckpoints ?? []
+        heldCheckpoints = nil
         await recorder.end(failure == nil ? .done : .failed, reason: failure.map { "手动压缩失败:\($0)" })
         recorderRelay.end()
 
@@ -60,6 +80,7 @@ extension MainAgentRunner {
         }
         lastLog = Self.memoryLedger(compacted)
         lastSessionID = recorder.sessionID ?? lastSessionID
+        for checkpoint in checkpoints { onCheckpointRecorded?(checkpoint) }
         return failure.map(CompactOutcome.failed) ?? .done
     }
 
