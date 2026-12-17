@@ -24,6 +24,11 @@ extension View {
     public func stateChangeAnimation<V: Equatable>(value: V) -> some View {
         modifier(StateChangeAnimation(value: value))
     }
+
+    /// 悬停与按下这类小反馈的过渡(DESIGN.md 的 `motion.micro-interaction`):系统开了「减少动态效果」就不加动画
+    public func microInteractionAnimation<V: Equatable>(value: V) -> some View {
+        modifier(MicroInteractionAnimation(value: value))
+    }
 }
 
 private struct StateChangeAnimation<V: Equatable>: ViewModifier {
@@ -32,5 +37,14 @@ private struct StateChangeAnimation<V: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.animation(reduceMotion ? nil : DesignTokens.Motion.stateChange, value: value)
+    }
+}
+
+private struct MicroInteractionAnimation<V: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let value: V
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : DesignTokens.Motion.microInteraction, value: value)
     }
 }

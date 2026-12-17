@@ -186,5 +186,10 @@ public enum DesignTokens {
         public static let surfaceFade = Animation.easeIn(duration: 0.35)
         /// motion.surface-fade 的时长(秒):给 AppKit 那边自己起动画的地方用
         public static let surfaceFadeDuration: TimeInterval = 0.35
+
+        /// motion.micro-interaction · 100ms ease-in-out
+        public static let microInteraction = Animation.easeInOut(duration: 0.1)
+        /// motion.micro-interaction 的时长(秒):给 AppKit 那边自己起动画的地方用
+        public static let microInteractionDuration: TimeInterval = 0.1
     }
 }

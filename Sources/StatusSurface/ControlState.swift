@@ -3,9 +3,11 @@ import SwiftUI
 // MARK: - 自绘控件的状态(悬停、按下)
 
 /// 自绘控件的状态(DESIGN.md「控件的状态」):悬停时在原来的底上再叠一层白,按下时整颗变淡,点不了的不响应。
-/// 放行卡的按钮、对话窗口的权限档选择器与语音按钮、发送按钮、置顶与关闭共用这一份画法
+/// 放行卡的按钮、对话窗口的权限档选择器与语音按钮、发送按钮、置顶与关闭共用这一份画法。
+/// 胶囊按钮一律自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)
 enum ControlState {
-    /// 按下时整颗的不透明度(DESIGN.md「胶囊按钮」;文档里的 pressed 条目是把它算进颜色后的结果)
+    /// 按下时整颗的不透明度(DESIGN.md「胶囊按钮」;文档里的 pressed 条目是把它算进颜色后的结果。
+    /// 文档按颜色算、这里整颗一起变淡,所以字会比文档里的 pressed 条目多透出一点底色)
     static let pressedOpacity: Double = 0.65
 
     /// 悬停时叠上去的那一层
@@ -28,10 +30,16 @@ struct ControlStateBody<Label: View>: View {
         label
             .background(Capsule().fill(fill ?? .clear))
             // 高亮在画的时候才看「现在点没点得了」:指针没挪开,控件从点不了变回能点,高亮自己回来
-            .overlay(Capsule().fill(isOn || (hovering && isEnabled) ? ControlState.hoverFill : .clear))
+            .overlay(Capsule().fill(highlighted ? ControlState.hoverFill : .clear))
             .opacity(isPressed ? ControlState.pressedOpacity : 1)
+            // 悬停与按下的变化做个短淡入
+            .microInteractionAnimation(value: highlighted)
+            .microInteractionAnimation(value: isPressed)
             .onHover { hovering = $0 }
     }
+
+    /// 悬停着(而且点得了),或者像下拉单开着那样「正选中着」
+    private var highlighted: Bool { isOn || (hovering && isEnabled) }
 }
 
 /// 胶囊按钮:底按 `fill` 画,悬停、按下与「正选中着」见 ControlStateBody。
@@ -68,6 +76,7 @@ public struct HoverBrightenedText: ViewModifier {
     public func body(content: Content) -> some View {
         content
             .foregroundStyle(hovering && isEnabled ? hover : rest)
+            .microInteractionAnimation(value: hovering && isEnabled)
             .onHover { hovering = $0 }
     }
 }
