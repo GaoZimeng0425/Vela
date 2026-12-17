@@ -5,8 +5,8 @@ import MCP
 
 // MARK: - 失败与问题
 
-/// 桥这边的失败(拉不起、找不到命令、等到时限)
-public enum MCPBridgeError: Error, Equatable, Sendable {
+/// 客户端这边的失败(拉不起、找不到命令、等到时限)
+public enum MCPClientError: Error, Equatable, Sendable {
     /// 等到时限也没回话
     case timedOut
     /// 进程拉不起来
@@ -44,7 +44,7 @@ public struct MCPProblem: Sendable, Equatable {
     }
 }
 
-/// 最多等 `timeout` 这么久:`operation` 先完成就把它的结果给调用方,到点先到就抛 `MCPBridgeError.timedOut`;
+/// 最多等 `timeout` 这么久:`operation` 先完成就把它的结果给调用方,到点先到就抛 `MCPClientError.timedOut`;
 /// 调用方自己被停止(CancellationError)同理。
 ///
 /// 输掉的那一路不等:操作多半卡在不理会取消的等待上(SDK 的在途请求、握手),等它就是永远等——
@@ -57,7 +57,7 @@ func withTimeout<T: Sendable>(_ operation: @escaping @Sendable () async throws -
     })
     race.track(Task {
         do { try await Task.sleep(for: timeout) } catch { return }
-        race.finish(.failure(MCPBridgeError.timedOut))
+        race.finish(.failure(MCPClientError.timedOut))
     })
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { race.attach($0) }
@@ -126,7 +126,7 @@ public struct LoginShellPath: Sendable {
     public func resolve(_ command: String, environment: [String: String]) async throws -> String {
         if command.contains("/") {
             guard FileManager.default.isExecutableFile(atPath: command) else {
-                throw MCPBridgeError.commandNotFound(command, searched: "它不是可执行文件")
+                throw MCPClientError.commandNotFound(command, searched: "它不是可执行文件")
             }
             return command
         }
@@ -143,7 +143,7 @@ public struct LoginShellPath: Sendable {
             return directory + "/" + command
         }
         let shown = directories.joined(separator: ":")
-        throw MCPBridgeError.commandNotFound(command, searched: shown.count > 200 ? String(shown.prefix(200)) + "…" : shown)
+        throw MCPClientError.commandNotFound(command, searched: shown.count > 200 ? String(shown.prefix(200)) + "…" : shown)
     }
 
     /// 提前问一次登录 shell:第一次拉本地 server 时不用现等
@@ -151,7 +151,7 @@ public struct LoginShellPath: Sendable {
         _ = await path(inheriting: environment)
     }
 
-    /// 给本地 server 进程用的 PATH:登录 shell 的 PATH,后面接上 app 自己的(可以当 `MCPBridge.Options.searchPath` 传进去)。
+    /// 给本地 server 进程用的 PATH:登录 shell 的 PATH,后面接上 app 自己的(可以当 `MCPClient.Options.searchPath` 传进去)。
     /// 登录脚本卡住(等着交互、联网)不等它:最多 5 秒,到点只用 app 自己的 PATH
     public func path(inheriting environment: [String: String]) async -> String {
         if let cached = cache.get() { return cached }
@@ -287,7 +287,7 @@ actor MCPSession {
             // 这次运行被停止:调用发没发出去、做没做都不知道
             return ToolResult(ok: false, detail: "调用 MCP 工具「\(server.name) / \(toolName)」时任务被停止,server 那边可能已经执行了",
                               effect: .uncertain)
-        } catch MCPBridgeError.timedOut {
+        } catch MCPClientError.timedOut {
             // 等到时限:server 多半卡住了。断开(本地进程收尾),下次用到再重连;调用可能已经在它那边执行了
             await drop()
             await onProblem(MCPProblem(server: server.name, kind: .timedOut,
@@ -350,9 +350,9 @@ actor MCPSession {
 
     static func describe(_ error: Error) -> String {
         switch error {
-        case MCPBridgeError.timedOut: "等到时限也没回话"
-        case MCPBridgeError.launchFailed(let reason): reason
-        case MCPBridgeError.commandNotFound(let command, let searched):
+        case MCPClientError.timedOut: "等到时限也没回话"
+        case MCPClientError.launchFailed(let reason): reason
+        case MCPClientError.commandNotFound(let command, let searched):
             "找不到命令「\(command)」(找过:\(searched))"
         case MCPConfigProblem.unresolvedVariables(let names):
             "环境变量没定义:\(names.joined(separator: "、"))(从 Finder 启动的 app 拿不到登录 shell 里设的变量,可用 launchctl setenv)"
@@ -378,11 +378,11 @@ public protocol SessionClock: Sendable {
 
 extension ContinuousClock: SessionClock {}
 
-// MARK: - 桥
+// MARK: - 客户端
 
-/// MCP 桥(ADR-0018):全部 server 的会话。只在组装根接线——agent 挂了哪些 server,就给它的工具目录加哪些 server 的工具;
-/// 工具以 `mcp__<server>__<tool>` 的名字进注册表,门控照名字前缀放行(AgentCore 的规则 8),桥不认识门控
-public actor MCPBridge {
+/// MCP 客户端(ADR-0018):全部 server 的会话。只在组装根接线——agent 挂了哪些 server,就给它的工具目录加哪些 server 的工具;
+/// 工具以 `mcp__<server>__<tool>` 的名字进注册表,门控照名字前缀放行(AgentCore 的规则 8),客户端不认识门控
+public actor MCPClient {
     public struct Options: Sendable {
         /// 一次调用最多等多久
         public var callTimeout: Duration = .seconds(60)
@@ -435,7 +435,7 @@ public actor MCPBridge {
 
     /// 给一件 agent 用的工具目录入口:挂了 `servers` 这些 server。`config` 每次开工现取(mcp.json 改了下一件任务就生效)
     public nonisolated func tools(servers: [String], config: @escaping @Sendable () -> MCPConfig) -> any ToolExecuting {
-        MCPMountedTools(bridge: self, servers: servers, config: config)
+        MCPMountedTools(client: self, servers: servers, config: config)
     }
 
     func prepare(servers: [String], config: MCPConfig) async -> [MCPToolProjection] {
@@ -496,7 +496,7 @@ public actor MCPBridge {
         }
     }
 
-    /// 提前问一次登录 shell 的 PATH(第一次拉本地 server 不用现等)。不动桥自己的状态,哪里都能调
+    /// 提前问一次登录 shell 的 PATH(第一次拉本地 server 不用现等)。不动客户端自己的状态,哪里都能调
     public nonisolated func prewarm(environment: [String: String] = ProcessInfo.processInfo.environment) {
         Task.detached(priority: .utility) { await LoginShellPath.shared.prewarm(environment: environment) }
     }
@@ -504,8 +504,8 @@ public actor MCPBridge {
     private func startReaper() {
         reaper = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: MCPBridge.reapInterval)
-                // 桥已经没了就别再空转
+                try? await Task.sleep(for: MCPClient.reapInterval)
+                // 客户端已经没了就别再空转
                 guard let self else { return }
                 await self.reapIdle()
             }
@@ -527,16 +527,16 @@ extension MCPSession {
 // MARK: - 挂载的工具目录入口
 
 /// 挂了某些 server 的工具入口:开工时 `prepare()`(连 server、取清单),之后的目录就是这次运行用的;
-/// 调用按名字找到投影,把参数转回 server 要的样子再交给桥
+/// 调用按名字找到投影,把参数转回 server 要的样子再交给客户端
 public final class MCPMountedTools: ToolExecuting, @unchecked Sendable {
     private let lock = NSLock()
     private var byName: [String: MCPToolProjection] = [:]
-    private let bridge: MCPBridge
+    private let client: MCPClient
     private let servers: [String]
     private let config: @Sendable () -> MCPConfig
 
-    init(bridge: MCPBridge, servers: [String], config: @escaping @Sendable () -> MCPConfig) {
-        self.bridge = bridge
+    init(client: MCPClient, servers: [String], config: @escaping @Sendable () -> MCPConfig) {
+        self.client = client
         self.servers = servers
         self.config = config
     }
@@ -546,7 +546,7 @@ public final class MCPMountedTools: ToolExecuting, @unchecked Sendable {
     }
 
     public func prepare() async {
-        let projections = await bridge.prepare(servers: servers, config: config())
+        let projections = await client.prepare(servers: servers, config: config())
         lock.withLock { byName = Dictionary(uniqueKeysWithValues: projections.map { ($0.name, $0) }) }
     }
 
@@ -558,7 +558,7 @@ public final class MCPMountedTools: ToolExecuting, @unchecked Sendable {
         case .failure(.invalidArguments(let reason)):
             return .failure("参数不合要求:\(reason)")
         case .success(let arguments):
-            return await bridge.call(server: projection.server, toolName: projection.toolName, arguments: arguments)
+            return await client.call(server: projection.server, toolName: projection.toolName, arguments: arguments)
         }
     }
 }

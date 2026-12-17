@@ -4,8 +4,8 @@ import Foundation
 ///
 /// 决策记录原先写的是 `mcp:<server>/<tool>`。冒号和斜杠过不了模型接口对函数名的限制
 /// (OpenAI:只能是 a-z、A-Z、0-9、下划线、连字符,最长 64),而 Vela 把工具名原样发出去,
-/// 所以改成两个下划线分隔。名字是门控与 MCP 桥之间唯一的约定:门控只认前缀、从名字里读出 server 与工具,
-/// 不认识桥本身(ADR-0022 第 6 条:Gate 经同一注册表覆盖,不开特权通道)。
+/// 所以改成两个下划线分隔。名字是门控与 MCP 客户端之间唯一的约定:门控只认前缀、从名字里读出 server 与工具,
+/// 不认识客户端本身(ADR-0022 第 6 条:Gate 经同一注册表覆盖,不开特权通道)。
 public enum MCPToolName {
     /// MCP 工具名的前缀
     public static let prefix = "mcp__"

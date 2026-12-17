@@ -18,7 +18,7 @@
 
 ## 实施记录与修订(2026-12-17)
 
-已实施(模块 `Sources/MCPServer/`,模块名 2026-12-17 用户定;组装根接线在 `Sources/Vela/MCP/`;门控规则 8 与工具名在 `AgentCore`)。与上面原文不同的地方,按用户 2026-12-17 拍板的四件事与实施中的订正:
+已实施(模块 `Sources/MCPServer/`,模块名与模块里的主角类型 `MCPClient`(错误类型 `MCPClientError`)都是 2026-12-17 用户定的名字,原先照 `ShortcutsBridge` 起的 `MCPBridge` 已改掉,本记录的标题与文件名保留当时的叫法;组装根接线在 `Sources/Vela/MCP/`;门控规则 8 与工具名在 `AgentCore`)。与上面原文不同的地方,按用户 2026-12-17 拍板的四件事与实施中的订正:
 
 1. **工具名是 `mcp__<server>__<tool>`**,不是原文的 `mcp:<server>/<tool>`:冒号与斜杠过不了 OpenAI 兼容接口对函数名的字符限制(只许字母、数字、下划线、连字符,最长 64)。名字清洗成合法字符,超长的截短后补 6 位哈希;同一个 server 里两个工具清洗后同名的(「a.b」与「a_b」),后到的也补哈希,两个都留着。
 2. **MCP 工具与内建工具注册表并列,不进注册表**:桥给一件 agent 一份自己的 `ToolExecuting`(`MCPMountedTools`),组装根用 `CombinedTools` 把它接在内建目录后面。效果与原文相同——白名单同池过滤、`GatedExecutor` 零改动、门控经同一条链覆盖;区别只在注册表本身没动,Session 与 AgentCore 都不认识桥(ADR-0022 第 6 条)。
