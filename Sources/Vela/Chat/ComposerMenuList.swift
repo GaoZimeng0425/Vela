@@ -41,6 +41,8 @@ struct ComposerMenuList: View {
         }
         .frame(maxHeight: Self.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
+        // 内容先裁进圆角:滚动时高亮行贴着上下边也不露直角
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md))  // 同权限档下拉单:与输入卡片同一张玻璃
         .onHover { model.setPointerInside($0) }  // 指针在弹窗上时输入框失焦不收(点击还在路上)
         .accessibilityElement(children: .contain)
