@@ -1,7 +1,7 @@
 import Foundation
 
 /// 模型运行时配置(工单 10):UserDefaults 键 + 内置默认,设置页写、组装层读。
-/// 改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
+/// 思考强度每次请求现读,改了即时生效;其余改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
 enum ModelPreferences {
 
     static let brainKey = "vela.model.brain"

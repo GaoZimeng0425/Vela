@@ -38,7 +38,7 @@ struct ModelSettingsPage: View {
             }
 
             Section {
-                Text("改动重启 Vela 后生效(模型实例随启动装配)。")
+                Text("思考强度即时生效;其余改动重启 Vela 后生效(模型实例随启动装配)。")
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(.secondary)
             }
