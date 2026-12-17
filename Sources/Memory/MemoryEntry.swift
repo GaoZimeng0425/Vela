@@ -80,10 +80,15 @@ public struct TaskArchive: Sendable, Equatable {
     /// 捎话:读到几条、没读几条
     public let noticesRead: Int?
     public let noticesUnread: Int?
+    /// 这件任务花掉的 token,一行(ADR-0026 第 3 节);没数据(旧任务、接口没回报)为 nil,落盘时不写这一行。
+    /// Memory 是叶子模块,存的是渲染好的展示串(应用侧 `TaskUsageLine` 的产出):数目的刻度与占比口径全应用只有一处,
+    /// 这里不自己排版。产出只有数字与单位,抹密钥时原样带过
+    public let usage: String?
 
     public init(taskID: String, kind: String?, instruction: String, outcome: Outcome, conclusion: String? = nil,
                 failure: String? = nil, dispatchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
-                steps: [Step] = [], journalID: String? = nil, noticesRead: Int? = nil, noticesUnread: Int? = nil) {
+                steps: [Step] = [], journalID: String? = nil, noticesRead: Int? = nil, noticesUnread: Int? = nil,
+                usage: String? = nil) {
         self.taskID = taskID
         self.kind = kind
         self.instruction = instruction
@@ -97,6 +102,7 @@ public struct TaskArchive: Sendable, Equatable {
         self.journalID = journalID
         self.noticesRead = noticesRead
         self.noticesUnread = noticesUnread
+        self.usage = usage
     }
 
     /// 定日期的时刻:结束,没有取派出,再没有取开工;都没有为 nil(写入时用写下的时刻)
@@ -108,13 +114,13 @@ public struct TaskArchive: Sendable, Equatable {
         !id.isEmpty && id.count <= 64 && id.allSatisfy { $0 == "-" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
-    /// 逐字段抹过密钥的副本(先抹再拼 Markdown,抹除碰不到标题与字段名)
+    /// 逐字段抹过密钥的副本(先抹再拼 Markdown,抹除碰不到标题与字段名);用量行只有数字与单位,原样带过
     func redacted() -> TaskArchive {
         TaskArchive(taskID: taskID, kind: kind.map(SecretRedactor.redact), instruction: SecretRedactor.redact(instruction),
                     outcome: outcome, conclusion: conclusion.map(SecretRedactor.redact), failure: failure.map(SecretRedactor.redact),
                     dispatchedAt: dispatchedAt, startedAt: startedAt, endedAt: endedAt,
                     steps: steps.map { Step(tool: SecretRedactor.redact($0.tool), note: SecretRedactor.redact($0.note)) },
-                    journalID: journalID, noticesRead: noticesRead, noticesUnread: noticesUnread)
+                    journalID: journalID, noticesRead: noticesRead, noticesUnread: noticesUnread, usage: usage)
     }
 }
 
