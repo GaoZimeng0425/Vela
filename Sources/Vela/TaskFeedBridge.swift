@@ -69,6 +69,7 @@ final class TaskFeedBridge {
         case .error: "出错"
         case .stopped: "已停止"
         case .processRestart: "进程重启,没做完"
+        case .truncated: "输出被截断"
         case .other(let raw): raw
         }
         return detail.map { "\(title):\($0)" } ?? title

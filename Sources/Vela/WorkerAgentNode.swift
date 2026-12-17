@@ -288,6 +288,18 @@ final class WorkerAgentPool {
                                                         summary: summary, body: .object(body)))
     }
 
+    /// 用量合计写进结果事件的正文(ADR-0026 第 3 节):看板按 `TaskTokenUsage` 读,键名一样;没回报的可选项不写
+    static func usageJSON(_ usage: TokenUsage) -> JSON {
+        var object: [String: JSON] = [
+            "input": .number(Double(usage.input)),
+            "output": .number(Double(usage.output)),
+            "total": .number(Double(usage.total)),
+        ]
+        if let cached = usage.cachedInput { object["cachedInput"] = .number(Double(cached)) }
+        if let reasoning = usage.reasoningOutput { object["reasoningOutput"] = .number(Double(reasoning)) }
+        return .object(object)
+    }
+
     /// 停止的来源写进「已停止」结果的写法(主 Agent 的节点按它认用户手动停的)
     static let stoppedByUserValue = "user"
 
@@ -297,6 +309,7 @@ final class WorkerAgentPool {
             "noticesUnread": .number(Double(result.noticesUnread)),
         ]
         if let journalID = result.journalID { body["journalID"] = .string(journalID) }
+        if let usage = result.usage { body["usage"] = Self.usageJSON(usage) }
         let event: SourceEvent
         switch result.outcome {
         case .completed(let conclusion):

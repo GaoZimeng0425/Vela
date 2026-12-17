@@ -1,4 +1,5 @@
 import Foundation
+import AgentCore
 
 // 干活 Agent 一次运行的开场与收尾(ADR-0024 4.2 第 1、2 条;修订 ADR-0020 第 1 条):
 // 一次运行一个会话记录文件(会话种类 task),开场行记下这件任务从哪来,收尾行记下它交付的结果。
@@ -37,15 +38,18 @@ extension JournalEntry {
         public let noticesRead: Int
         /// 没来得及读的捎话原文(运行结束时还在插队格里的)
         public let unreadNotices: [String]
+        /// 这次运行的用量合计(ADR-0026 第 3 节);旧记录、没数据为 nil,落盘时不写
+        public let usage: TokenUsage?
 
         public init(result: String, conclusion: String? = nil, failureReason: String? = nil, detail: String? = nil,
-                    noticesRead: Int = 0, unreadNotices: [String] = []) {
+                    noticesRead: Int = 0, unreadNotices: [String] = [], usage: TokenUsage? = nil) {
             self.result = result
             self.conclusion = conclusion
             self.failureReason = failureReason
             self.detail = detail
             self.noticesRead = noticesRead
             self.unreadNotices = unreadNotices
+            self.usage = usage
         }
     }
 }

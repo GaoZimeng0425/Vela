@@ -30,12 +30,14 @@ enum TaskEventBody {
         case step
     }
 
-    /// task.completed:{"conclusion", "journalID", "noticesRead", "noticesUnread"}
+    /// task.completed:{"conclusion", "journalID", "noticesRead", "noticesUnread", "usage"}
     struct Completed: Decodable {
         let conclusion: String?
         let journalID: String?
         let noticesRead: Int?
         let noticesUnread: Int?
+        /// 这次运行的用量合计(ADR-0026 第 3 节);没报为 nil
+        let usage: TaskTokenUsage?
     }
 
     /// task.failed:{"reason": 见 TaskFailureReason, "detail", "journalID", "noticesRead", "noticesUnread"}
@@ -45,6 +47,8 @@ enum TaskEventBody {
         let journalID: String?
         let noticesRead: Int?
         let noticesUnread: Int?
+        /// 这次运行的用量合计;没报为 nil
+        let usage: TaskTokenUsage?
     }
 
     /// task.<kind>.notice:{"text": 要带的话};stop、undelivered 不读正文

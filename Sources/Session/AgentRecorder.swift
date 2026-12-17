@@ -175,6 +175,9 @@ final class AgentRecorder {
         timedRecord.ledgerSeq = event.entry.seq
         timedRecord.requestStamp = event.entry.requestStamp
         timedRecord.hook = event.entry.hook
+        // 用量与「被打断」标记随账上的那条一起落盘(ADR-0026 第 3 节、4.3)
+        timedRecord.usage = event.entry.usage
+        timedRecord.interrupted = event.entry.interrupted
         await record(.item(timedRecord))
     }
 
