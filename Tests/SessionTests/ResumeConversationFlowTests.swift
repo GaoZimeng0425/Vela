@@ -12,9 +12,9 @@ struct ResumeConversationFlowTests {
         .map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
 
     /// 旧的事 → 重新开始 → 新的事
-    private func twoBooks(_ journal: SessionJournal,
-                          model: LedgerScriptedModel = LedgerScriptedModel([AssistantMessage(text: "好")])) async -> MainAgentRunner {
-        let flow = makeMainRunner(model, journal: journal)
+    private func twoBooks(_ journal: SessionJournal, model: LedgerScriptedModel = LedgerScriptedModel([AssistantMessage(text: "好")]),
+                          feed: ChatFeed = ChatFeed()) async -> MainAgentRunner {
+        let flow = makeMainRunner(model, journal: journal, feed: feed)
         await flow.run(typed: "旧的事")
         _ = await flow.startOver()
         await flow.run(typed: "新的事")
@@ -29,7 +29,8 @@ struct ResumeConversationFlowTests {
     func inputAfterClaimLandsInResumedBook() async throws {
         let journal = tempLedgerJournal("resume-order")
         let model = LedgerScriptedModel([AssistantMessage(text: "好")])
-        let flow = await twoBooks(journal, model: model)
+        let feed = ChatFeed()
+        let flow = await twoBooks(journal, model: model, feed: feed)
         let target = try #require(await flow.resumableConversations().first)
         var claimed = false
         flow.onResumeClaimed = {
@@ -46,6 +47,13 @@ struct ResumeConversationFlowTests {
         #expect(items.contains(typedEntry("接着说")) && !items.contains(typedEntry("新的事")))
         #expect(model.requests.last?.items.first == typedEntry("旧的事"))
         #expect(restarted(journal).lastLog == flow.lastLog)
+        // 收下时上的那一行随切回被清掉(ADR-0024 4.7 第 8 条):开轮时补回,只有一行、没有标记,排在「已切回」后面
+        let shown = feed.messages.indices.filter { feed.messages[$0].kind == .user("接着说", .text) }
+        let index = try #require(shown.first)
+        #expect(shown.count == 1)
+        #expect(feed.messages[index].mark == nil)
+        let notice = feed.messages.firstIndex { if case .notice(let text) = $0.kind { return text.hasPrefix("已切回") } else { return false } }
+        #expect(notice.map { $0 < index } ?? false)
     }
 
     @Test("连续切回两次:来回换,列表里始终只有另一本(旧前缀去重,不重复列);重启拼回最后切回的那本")

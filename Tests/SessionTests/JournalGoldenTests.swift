@@ -48,7 +48,8 @@ struct JournalGoldenTests {
     }
 
     private static func strip(_ value: Any) -> Any {
-        let volatile: Set<String> = ["sessionId", "timestamp", "ms", "firstTextMs", "totalMs", "waitMs"]
+        // timing 只在排队慢时才写(每次跑的时刻都不同,机器忙的时候才有):同样不算样本的一部分
+        let volatile: Set<String> = ["sessionId", "timestamp", "ms", "firstTextMs", "totalMs", "waitMs", "timing"]
         guard var object = value as? [String: Any] else { return value }
         for key in volatile { object[key] = nil }
         return object.mapValues { strip($0) }

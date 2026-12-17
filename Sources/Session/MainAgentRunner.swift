@@ -291,6 +291,9 @@ public final class MainAgentRunner {
         let noted = run.recorder.note(InboxMessage(id: input.id, text: input.text), slot: input.slot, source: input.source)
         active = run
         if input.source.isPerson { waitingPersonInputIDs.insert(input.id); refreshAnsweringPerson() }
+        // 用户的话收下即上屏(ADR-0024 4.7 第 8 条):与运行中插队同一条路,先标「待处理」,开轮时只去掉标记。
+        // 开轮排在会话记录开场的两行写完之后,慢的时候(实测卡过 21 秒)别让界面像没收到
+        if input.slot == .steer { feed?.addPendingInput(id: input.id, text: input.display, source: input.source) }
         startedRunCount += 1
         if !wasRunning { onRunningChanged?(true) }
         run.task = enqueue { [weak self] in await self?.perform(input, run: run) }
@@ -344,13 +347,13 @@ public final class MainAgentRunner {
         // 序号认循环报的,不在这里数——挂钩可以在前一条的紧后面追加条目,数出来的会错位。
         // 会话记录里行的先后不变:旁注行仍在这一轮其余各行之前
         let runFirstSeq = ledger.nextSeq
-        beginTurn([opening], fromInbox: false)
+        beginTurn([opening])
         var turn = await runTurn(ledger, opening: [OpeningInput(id: opening.id, text: opening.text)], inbox: run.inbox,
                                  recorder: recorder, runFirstSeq: runFirstSeq)
         var worst = turn
         while !Task.isCancelled, let next = run.inbox.takeNextTurn() {
             ledger = turn.ledger
-            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }, fromInbox: true)
+            beginTurn(next.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) })
             turn = await runTurn(ledger, opening: next.map { OpeningInput(id: $0.id, text: $0.text) }, inbox: run.inbox,
                                  recorder: recorder, runFirstSeq: runFirstSeq)
             if Self.severity(turn.outcome) >= Self.severity(worst.outcome) { worst = turn }
@@ -371,12 +374,15 @@ public final class MainAgentRunner {
         return (worst.outcome, worst.reason)
     }
 
-    /// 开一轮:上屏(从格里来的人话进格时已上屏标「待处理」,只去掉标记)、定这一轮念不念、记下当前输入。
-    /// 开头这几条的入账序号等循环入账时再来(`openingAdmitted`)
-    private func beginTurn(_ inputs: [MainAgentInput], fromInbox: Bool) {
-        let onScreen = fromInbox ? inputs.filter { $0.slot == .steer } : []
-        if !onScreen.isEmpty { feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) }
-        for input in inputs where !onScreen.contains(input) { feed?.startTurn(input.display, source: input.source) }
+    /// 开一轮:上屏(用户的话收下时已上屏标「待处理」——插队的、开头的这句都是——只去掉标记;列表被清过的补一行;
+    /// 其余在这时才上屏)、定这一轮念不念、记下当前输入。开头这几条的入账序号等循环入账时再来(`openingAdmitted`)
+    private func beginTurn(_ inputs: [MainAgentInput]) {
+        let onScreen = inputs.filter { $0.slot == .steer }
+        // 重新开始、切回旧对话占位之后才来的话:收下时上过屏,随即被清屏清掉,开轮时补回来
+        let lost = Set(feed?.startQueuedTurn(inputIDs: onScreen.map(\.id)) ?? [])
+        for input in inputs where !onScreen.contains(input) || lost.contains(input.id) {
+            feed?.startTurn(input.display, source: input.source)
+        }
         turnSpeaks = inputs.contains { $0.speaks }
         for input in inputs { waitingPersonInputIDs.remove(input.id) }
         turnAnswersPerson = inputs.contains { $0.source.isPerson }

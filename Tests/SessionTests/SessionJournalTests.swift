@@ -63,6 +63,40 @@ struct SessionJournalTests {
         #expect((raw[0]["timestamp"] as? String)?.hasSuffix("Z") ?? false)
     }
 
+    @Test("写入排队计时:排队慢的行带三个时刻、读回原样;不慢的行与没给的不带;计时坏了不连累整行")
+    func writeTiming() async throws {
+        let clock = Clock()
+        let journal = makeJournal(clock)
+        let tape = await journal.open(.init(kind: .agent, frontApp: "com.apple.Notes", model: "glm"))
+        let now = clock.now
+        let slow = WriteTiming(queued: now.addingTimeInterval(-2), started: now.addingTimeInterval(-1.5),
+                               previousDone: now.addingTimeInterval(-1))
+        await tape.record(.item(.init(item: .user("慢的那行"))), timing: slow)
+        await tape.record(.item(.init(item: .user("快的那行"))),
+                          timing: WriteTiming(queued: now.addingTimeInterval(-0.01), started: now, previousDone: nil))
+        await tape.record(.item(.init(item: .user("没计时的那行"))))
+
+        let decoded = try SessionJournal.readLines(journal.fileURL(for: tape.id))
+        #expect(decoded.map(\.seq) == [0, 1, 2, 3])
+        #expect(decoded[1].timing == slow)
+        #expect(decoded[0].timing == nil)  // 开场行
+        #expect(decoded[2].timing == nil)
+        #expect(decoded[3].timing == nil)
+        let raw = try lines(journal, tape)
+        #expect((raw[1]["timing"] as? [String: Any])?.count == 3)
+        #expect(raw[2]["timing"] == nil)
+
+        // 计时读不出:整行照读,计时当没有(坏行会被跳过,账上少一行,诊断信息不能连累它)
+        let url = journal.fileURL(for: tape.id)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        try text.replacingOccurrences(of: "\"queued\":\"", with: "\"queued\":\"不是时间")
+            .write(to: url, atomically: true, encoding: .utf8)
+        let reread = try SessionJournal.readLines(url)
+        #expect(reread.map(\.seq) == [0, 1, 2, 3])
+        #expect(reread[1].entry == decoded[1].entry)
+        #expect(reread[1].timing == nil)
+    }
+
     @Test("观察截图另存为 <id>/obs-<seq>.jpg,行内只记文件名、条目不带字节")
     func imageStoredBeside() async throws {
         let journal = makeJournal()

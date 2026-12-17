@@ -384,16 +384,65 @@ extension ItemRecord: Codable {
     }
 }
 
+/// 一行在写入队列里的三个时刻(ADR-0020 第 1 条)。开轮排在会话记录开场的两行写完之后(ADR-0024 4.7 第 8 条),
+/// 行写得慢,用户的话就上屏晚、回得晚;带上这三个时刻,事后看得出慢在哪一段。
+public struct WriteTiming: Sendable, Equatable {
+    /// 排进写入队列(编排层调记录端的那一刻)
+    public let queued: Date
+    /// 写入任务开始跑,从这一刻起等前一行。`queued` 到这里久 = 主线程没排上
+    public let started: Date
+    /// 前一行写完(第一行没有)。`started` 到这里久 = 前一行写得慢(前一行写完后这次恢复要回主线程再排一次队,也算在这一段里);
+    /// 这里到行自己的 `timestamp` 久 = 写盘的执行器没空
+    public let previousDone: Date?
+
+    /// 从排进队列到开始写这一行超过这个数才算慢、才带这一份:平时在 0.01 秒以内
+    /// (2026-12-17 量过 27 次打字开场的头两行,25 次在 0.01 秒以内,2 次约 21 秒)
+    public static let slowAfter: TimeInterval = 0.1
+
+    public init(queued: Date, started: Date, previousDone: Date?) {
+        self.queued = queued
+        self.started = started
+        self.previousDone = previousDone
+    }
+
+    /// 按开始写这一行的时刻算,排队慢过了 `slowAfter`
+    public func isSlow(writtenAt: Date) -> Bool {
+        writtenAt.timeIntervalSince(queued) > Self.slowAfter
+    }
+}
+
+extension WriteTiming: Codable {
+    private enum Keys: String, CodingKey { case queued, started, previousDone }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let format = JournalLine.timeFormat
+        queued = try format.parse(try c.decode(String.self, forKey: .queued))
+        started = try format.parse(try c.decode(String.self, forKey: .started))
+        previousDone = try c.decodeIfPresent(String.self, forKey: .previousDone).map { try format.parse($0) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        let format = JournalLine.timeFormat
+        try c.encode(format.format(queued), forKey: .queued)
+        try c.encode(format.format(started), forKey: .started)
+        try c.encodeIfPresent(previousDone.map { format.format($0) }, forKey: .previousDone)
+    }
+}
+
 /// 落盘的一行:公共字段 + 条目(平铺)。
 public struct JournalLine: Sendable, Equatable {
     public let sessionId: String
     public let seq: Int
     public let timestamp: Date
     public let entry: JournalEntry
+    /// 写入排队计时:只有排队慢的行才带(ADR-0020 第 1 条,2026-12-17 补);旧记录与平时的行没有
+    public let timing: WriteTiming?
 }
 
 extension JournalLine: Codable {
-    private enum Keys: String, CodingKey { case sessionId, seq, timestamp, type }
+    private enum Keys: String, CodingKey { case sessionId, seq, timestamp, type, timing }
 
     /// ISO-8601 带毫秒、UTC(与 Claude Code 会话记录同款)
     static let timeFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -403,6 +452,8 @@ extension JournalLine: Codable {
         sessionId = try c.decode(String.self, forKey: .sessionId)
         seq = try c.decode(Int.self, forKey: .seq)
         timestamp = try Self.timeFormat.parse(try c.decode(String.self, forKey: .timestamp))
+        // 计时只是事后查慢在哪用的:读不出就当没有,别让整行读不出(坏行会被跳过,账上少一行)
+        timing = try? c.decode(WriteTiming.self, forKey: .timing)
         switch try c.decode(String.self, forKey: .type) {
         case "session-start": entry = .sessionStart(try .init(from: decoder))
         case "utterance": entry = .utterance(try .init(from: decoder))
@@ -428,6 +479,7 @@ extension JournalLine: Codable {
         try c.encode(seq, forKey: .seq)
         try c.encode(Self.timeFormat.format(timestamp), forKey: .timestamp)
         try c.encode(entry.type, forKey: .type)
+        try c.encodeIfPresent(timing, forKey: .timing)
         switch entry {  // 条目字段写进同一个对象(平铺)
         case .sessionStart(let p): try p.encode(to: encoder)
         case .utterance(let p): try p.encode(to: encoder)

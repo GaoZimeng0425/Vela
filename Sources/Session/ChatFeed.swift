@@ -30,8 +30,8 @@ public final class ChatFeed: ObservableObject {
         case task(taskID: String)
     }
 
-    /// 插队标记(ADR-0024 4.7 第 2 条):插队的话发出即上屏标「待处理」,被读走后去掉;
-    /// 被停止作废、或崩溃前没读到的标「未处理」(不会自动再跑,要用户重说)。
+    /// 插队标记(ADR-0024 4.7 第 2 条、第 8 条):用户的话主 Agent 一收下就上屏标「待处理」(运行中插队的、
+    /// 空闲时开头的这句都是),被读走或开轮后去掉;被停止作废、或崩溃前没读到的标「未处理」(不会自动再跑,要用户重说)。
     public enum InputMark: Sendable, Equatable {
         case pending
         case unprocessed
@@ -126,17 +126,21 @@ public final class ChatFeed: ObservableObject {
 
     // MARK: - 收件口(ADR-0024 4.4 / 4.7 第 2 条)
 
-    /// 插队的话发出即上屏,标「待处理」。
+    /// 用户的话主 Agent 收下即上屏(运行中插队的、空闲时开头的这句都是),标「待处理」。
     public func addPendingInput(id: String, text: String, source: Source) {
         add(.user(text, source), mark: .pending)
         inputMessageIDs[id] = messages[messages.count - 1].id
     }
 
-    /// 排队格里的输入开新的一轮:它已在屏上,只去掉标记,不再上屏一次。
-    public func startQueuedTurn(inputIDs: [String]) {
+    /// 已在屏上的输入开新的一轮(开头的这句、排队格里取出的插话):只去掉标记,不再上屏一次。
+    /// 返回屏上已经没有的输入 id:列表被清过(重新开始、切回旧对话),调用方照常上屏补一行
+    @discardableResult
+    public func startQueuedTurn(inputIDs: [String]) -> [String] {
+        let lost = inputIDs.filter { inputMessageIDs[$0] == nil }
         markInputsRead(inputIDs)
         draftIndex = nil
         isRunning = true
+        return lost
     }
 
     /// 没进主 Agent 就被丢弃的输入(上次进程留下的):人说的原话上屏、事件出来源标签,都标「未处理」。
