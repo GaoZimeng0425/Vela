@@ -76,7 +76,7 @@ extension Conversation {
     }
 
     /// 最近一条请求配置(序号与内容);没有为 nil。
-    var latestRequest: (seq: Int, config: RequestConfig)? {
+    public var latestRequest: (seq: Int, config: RequestConfig)? {
         for entry in entries.reversed() {
             if case .request(let config) = entry.kind { return (entry.seq, config) }
         }
