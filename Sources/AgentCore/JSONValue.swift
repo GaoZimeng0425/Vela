@@ -57,6 +57,15 @@ public enum JSONValue: Sendable, Equatable, Hashable, Codable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// 值 → 带缩进的 JSON 文本(键字典序),给人看的场合用:放行卡上展示 MCP 工具的参数。
+    /// 字符串里的控制字符照 JSON 的写法转义(\n、\t),所以文本里的换行都来自缩进,不来自数据
+    public func prettyEncoded() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
+        guard let data = try? encoder.encode(self) else { return "null" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     // MARK: - 取值
 
     /// 对象下标(非对象 → nil)。

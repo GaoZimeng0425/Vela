@@ -89,11 +89,15 @@ final class ControlledModel: LanguageModel, @unchecked Sendable {
     static func say(_ text: String) -> AssistantMessage { AssistantMessage(text: text, calls: []) }
 }
 
-/// 记下调用的假执行工具(目录里有几样常见工具,一律成功)
+/// 记下调用的假执行工具(目录里有几样常见工具,一律成功)。模型调的工具得在目录里——目录外的调用到不了执行器
 final class FakeWorkerTools: ToolExecuting, @unchecked Sendable {
     private let lock = NSLock()
     private var calls: [ToolCall] = []
-    let specs = ["click", "type_text", "run_script"].map { ToolSpec(name: $0, description: $0, parameters: []) }
+    let specs: [ToolSpec]
+
+    init(names: [String] = ["click", "type_text", "run_script"]) {
+        specs = names.map { ToolSpec(name: $0, description: $0, parameters: []) }
+    }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         lock.withLock { calls.append(call) }
