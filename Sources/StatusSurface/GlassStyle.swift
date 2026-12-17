@@ -76,8 +76,10 @@ public struct RaisedGlassCard: ViewModifier {
             shape
                 .fill(.regularMaterial)
                 .overlay {
+                    // 叠色只盖在卡上:裁进同一个圆角,不然卡的四个方角也会被涂黑
                     LinearGradient(colors: [DesignTokens.Colors.Glass.raisedTop, DesignTokens.Colors.Glass.raisedBottom],
                                    startPoint: .top, endPoint: .bottom)
+                        .clipShape(shape)
                 }
                 .overlay(shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
                 .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
