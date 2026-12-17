@@ -101,21 +101,54 @@ enum ComposerCommands {
     }
 }
 
-/// 对话窗口接线:输入框 `/` 弹窗里接到应用别处的命令。重新开始、停止与菜单、Esc 同一路;任务面板同菜单的开关。
-/// 放在这里不放 AppEnvironment.swift:那边已到行数上限
-extension AppEnvironment {
-    var composerCommands: ComposerCommandActions {
+/// 组装根这一侧:命令弹窗要用到的应用动作。AppEnvironment 实现它;单测里用假的走同一个工厂
+@MainActor
+protocol ComposerCommandTarget: AnyObject {
+    func startOverAgent()
+    func interruptAll()
+    func toggleTaskPanel()
+    func compactConversation() async
+    func reloadConfiguration() async -> String
+    func addChatNotice(_ text: String)
+    func openSettings(at page: SettingsPage?)
+}
+
+extension ComposerCommandActions {
+    /// 对话窗口接线:重新开始、停止与菜单、Esc 同一路;任务面板同菜单的开关;/compact、/reload 接主 Agent 与配置重载,
+    /// /reload 的摘要作为对话列表里的提示行(与「已重新开始」同一处)
+    @MainActor
+    static func wired(to target: some ComposerCommandTarget) -> ComposerCommandActions {
         ComposerCommandActions(
-            startOver: { [weak self] in self?.startOverAgent() },
-            stop: { [weak self] in self?.interruptAll() },
-            toggleTaskPanel: { [weak self] in
-                guard let settings = self?.taskPanel.settings else { return }
-                settings.setOpen(!settings.isOpen)
-            },
-            // /reload 的摘要作为对话列表里的提示行(与「已重新开始」同一处)
-            showNotice: { [weak self] text in self?.chatFeed.addNotice(text) },
-            // 设置窗口是 SwiftUI 的 Window 场景,只有场景里拿得到 openWindow:菜单栏那边登记进来(SettingsOpener)
-            openSettings: { AppEnvironment.settingsOpener.open(at: $0) })
+            startOver: { [weak target] in target?.startOverAgent() },
+            stop: { [weak target] in target?.interruptAll() },
+            compact: { [weak target] in Task { @MainActor in await target?.compactConversation() } },
+            toggleTaskPanel: { [weak target] in target?.toggleTaskPanel() },
+            reload: { [weak target] in await target?.reloadConfiguration() ?? "" },
+            showNotice: { [weak target] text in target?.addChatNotice(text) },
+            openSettings: { [weak target] page in target?.openSettings(at: page) })
+    }
+}
+
+/// 放在这里不放 AppEnvironment.swift:那边快到行数上限
+extension AppEnvironment: ComposerCommandTarget {
+    var composerCommands: ComposerCommandActions { .wired(to: self) }
+
+    func toggleTaskPanel() {
+        taskPanel.settings.setOpen(!taskPanel.settings.isOpen)
+    }
+
+    /// /compact:主 Agent 的账手动压一次(AgentCommands.compact,在跑时提示先停止)
+    func compactConversation() async {
+        await commands.compact()
+    }
+
+    func addChatNotice(_ text: String) {
+        chatFeed.addNotice(text)
+    }
+
+    /// 设置窗口是 SwiftUI 的 Window 场景,只有场景里拿得到 openWindow:菜单栏那边登记进来(SettingsOpener)
+    func openSettings(at page: SettingsPage?) {
+        AppEnvironment.settingsOpener.open(at: page)
     }
 }
 
