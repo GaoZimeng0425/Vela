@@ -28,6 +28,9 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 思考强度 "low" | "high" | "max"(nil = 不传,用端点默认)。
         /// glm-5.x 始终思考、不能关(实测 HTTP 400 code 1210),只能调强度;语音 Agent 单步 GUI 决策用 low
         public var reasoningEffort: String? = nil
+        /// 思考强度的来源:给了就每次请求现问它(盖过 `reasoningEffort`;返回 nil = 不传)。
+        /// 用户在设置或对话窗口里切档,下一次请求就用新档,不用重启
+        public var reasoningEffortSource: (@Sendable () -> String?)? = nil
         /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——开不开等探针;线上形状还没拿真实请求验过
         public var clearThinking: Bool = false
 
@@ -180,7 +183,8 @@ public struct OpenAICompatibleClient: LanguageModel {
             body["tools"] = Self.toolsArray(request.tools)
             if config.toolStream { body["tool_stream"] = true }
         }
-        if let effort = config.reasoningEffort { body["reasoning_effort"] = effort }
+        let effort = config.reasoningEffortSource.map { $0() } ?? config.reasoningEffort
+        if let effort { body["reasoning_effort"] = effort }
         if config.clearThinking { body["thinking"] = ["clear_thinking": false] }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest

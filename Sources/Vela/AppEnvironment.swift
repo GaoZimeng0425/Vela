@@ -84,7 +84,7 @@ final class AppEnvironment: ObservableObject {
     let configReloader: ConfigReloader
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
+        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
             self?.sendTyped(text)
         }
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
@@ -164,7 +164,7 @@ final class AppEnvironment: ObservableObject {
         if let key = APIKeys.resolveZAI() {
             var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
             brainConfig.model = ModelPreferences.brainModel
-            brainConfig.reasoningEffort = ModelPreferences.reasoningEffort
+            brainConfig.reasoningEffortSource = { ModelPreferences.reasoningEffort }  // 每次请求现读:切档立即生效
             // 单次输出上限与保留式思考从设置读(ADR-0026 4.2、第 5 节):不再写死
             brainConfig.maxTokens = ModelPreferences.maxOutputTokens
             brainConfig.clearThinking = ModelPreferences.preservesThinking
