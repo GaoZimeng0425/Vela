@@ -97,15 +97,20 @@ struct PermissionMenuList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(
-                    RoundedRectangle(cornerRadius: DesignTokens.Radius.sm, style: .continuous)
-                        .fill(highlighted == index ? DesignTokens.Colors.fillHover : .clear)
-                )
+                .background(MenuRowHighlight(isOn: highlighted == index))
                 .onHover { over in if over { highlighted = index } }
             }
         }
         .padding(4)
-        .background(
+        .modifier(MenuSurface())
+    }
+}
+
+/// 下拉单的底(DESIGN.md「下拉单」):不透明的中性深灰、一圈细边、下拉单的投影。
+/// 权限档下拉单与输入框的命令弹窗共用这一份——同一个视觉概念全应用一种做法
+struct MenuSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background(
             RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
                 .fill(DesignTokens.Colors.menuSurface)  // 浮层的底色:中性深灰,不透明
                 .overlay(
@@ -119,6 +124,16 @@ struct PermissionMenuList: View {
     private static let shadowColor = Color.black.opacity(0.28)
     private static let shadowRadius: CGFloat = 12
     private static let shadowOffsetY: CGFloat = 4
+}
+
+/// 下拉单里一行的高亮底(悬停与上下键共用同一行)
+struct MenuRowHighlight: View {
+    let isOn: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: DesignTokens.Radius.sm, style: .continuous)
+            .fill(isOn ? DesignTokens.Colors.fillHover : .clear)
+    }
 }
 
 /// 下拉单开着时接管几个键(照 ZCode 的下拉单):Esc 收起、上下键移动高亮、回车选中。

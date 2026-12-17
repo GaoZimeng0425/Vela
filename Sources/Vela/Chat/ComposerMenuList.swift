@@ -1,0 +1,120 @@
+import StatusSurface
+import SwiftUI
+
+/// 输入框的「/ 与 $ 命令弹窗」(照 ZCode 的 MentionPanel):浮在输入卡片正上方,底与行的高亮同权限档下拉单(MenuSurface)。
+/// 分组各带一个小标题;每行是名字(/new、$name)加一句说明,都截成一行;当前那一档的思考强度右侧打勾。
+/// 超过最大高度就滚动,键盘移到的那行自己滚进可见区
+struct ComposerMenuList: View {
+    @ObservedObject var model: ComposerMenuModel
+
+    var body: some View {
+        let state = model.state
+        let selectedID = state.selected?.id
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(state.sections, id: \.kind) { section in
+                        Text(section.title)
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 6)
+                            .padding(.bottom, 2)
+                        if let hint = section.hint {
+                            Text(hint)
+                                .font(DesignTokens.Typography.caption)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                        }
+                        ForEach(section.items) { item in
+                            row(item, highlighted: item.id == selectedID).id(item.id)
+                        }
+                    }
+                }
+                .padding(4)
+            }
+            .scrollIndicators(.automatic)
+            .onChange(of: selectedID) { _, id in
+                if let id { proxy.scrollTo(id) }  // 不加锚点:已经看得见就不动,看不见才挪到最近的一边
+            }
+        }
+        .frame(maxHeight: Self.maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(MenuSurface())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.active?.trigger == .skill ? "Skills" : "命令与 Skills")
+    }
+
+    private func row(_ item: ComposerSuggestion, highlighted: Bool) -> some View {
+        Button { model.pick(item) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(item.title)
+                    .font(DesignTokens.Typography.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Text(item.detail)
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                if item.isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(DesignTokens.Typography.iconSm)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("当前")
+                }
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(MenuRowHighlight(isOn: highlighted))
+        .onHover { over in if over { model.hover(item) } }
+    }
+
+    /// 弹窗最高多高(约 8 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定
+    static let maxHeight: CGFloat = 280
+}
+
+/// 命令弹窗那一层:盖在对话窗口内容之上,与输入卡片同宽,底边浮在卡片顶边上方一点。
+/// 锚点报的是输入框本身,卡片比它左右各宽 `cardInset`、上面多 `cardTopInset`——两数跟着 ChatView.inputCard 的内边距走
+struct ComposerMenuLayer: View {
+    let anchor: Anchor<CGRect>?
+    @ObservedObject var model: ComposerMenuModel
+
+    var body: some View {
+        if model.state.isOpen, let anchor {
+            GeometryReader { proxy in
+                let field = proxy[anchor]
+                // 底下垫的透明层不接点击:点输入框照常挪光标,点别处靠输入框失焦收起
+                ZStack(alignment: .bottomLeading) {
+                    Color.clear.allowsHitTesting(false)
+                    ComposerMenuList(model: model)
+                        .frame(width: field.width + Self.cardInset * 2)
+                        .padding(.leading, field.minX - Self.cardInset)
+                        .padding(.bottom, proxy.size.height - field.minY + Self.cardTopInset + Self.gap)
+                }
+            }
+        }
+    }
+
+    /// 输入卡片比输入框左右各宽多少(ChatView.inputCard 的横向内边距)
+    static let cardInset: CGFloat = 18
+    /// 输入卡片比输入框上面多多少(ChatView.inputCard 的上内边距)
+    static let cardTopInset: CGFloat = 14
+    /// 弹窗底边与卡片顶边之间的空
+    static let gap: CGFloat = 6
+}
+
+/// 输入框在窗口里的位置:命令弹窗按它定位(浮在输入卡片正上方)
+struct ComposerMenuAnchorKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}

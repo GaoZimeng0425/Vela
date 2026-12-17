@@ -82,7 +82,7 @@ final class AppEnvironment: ObservableObject {
     let permissionOptions: PermissionOptions
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
+        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
             self?.sendTyped(text)
         }
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
