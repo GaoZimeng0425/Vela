@@ -124,7 +124,7 @@ struct WorkerAgentRunnerTests {
         let journal = tempJournal()
         defer { try? FileManager.default.removeItem(at: journal.directory) }
         let model = ControlledModel([ControlledModel.call("look", ["question": "图里是什么"])])
-        let tools = FakeWorkerTools()
+        let tools = FakeWorkerTools(names: ["click", "look"])
         let result = await runner(model, tools: tools, journal: journal).run(task, inbox: AgentInbox()) { _ in }
         guard case .failed(.stuck, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(detail?.contains("连着 3 步") == true)

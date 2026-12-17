@@ -115,6 +115,9 @@ public final class WorkerAgentRunner {
     /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
     private let compactor: any Compacting
     private let maxSteps: Int
+    /// 把 profile 引用的 skill 渲染成接在系统提示词后面的一段(ADR-0016 第 3 条;组装根给,每次开工现读 skill 目录)。
+    /// 引用了名字却渲染不出内容的,由它在那段里写明——模型才知道这条约定没法照做
+    private let skillText: @Sendable ([String]) async -> String
 
     public init(
         profile: AgentProfile,
@@ -132,7 +135,8 @@ public final class WorkerAgentRunner {
         targetName: @escaping @Sendable () -> String? = { nil },
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
-        maxSteps: Int = 30
+        maxSteps: Int = 30,
+        skillText: @escaping @Sendable ([String]) async -> String = { _ in "" }
     ) {
         self.profile = profile
         self.model = model
@@ -150,6 +154,7 @@ public final class WorkerAgentRunner {
         self.context = profile.observesScreen ? context : nil
         self.compactor = compactor
         self.maxSteps = maxSteps
+        self.skillText = skillText
     }
 
     /// 捎话进插队格时的写法(id 用捎话事件的 id,会话记录据此把读走的条目对上事件)
@@ -168,6 +173,9 @@ public final class WorkerAgentRunner {
         let tape = await journal?.open(start)
         let recorder = AgentRecorder(tape: tape, model: modelName, started: .now)
         progress(.started(journalID: tape?.id))
+        // 工具目录到开工才定得下来:挂了 MCP 的,这时按需拉起 server、取工具清单(ADR-0018 第 2 条)。
+        // 之后的执行器链照这份目录建,这次运行中途不变
+        await tools.prepare()
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
         let (events, counter) = makeEvents(recorder: recorder, progress: progress)
@@ -178,9 +186,11 @@ public final class WorkerAgentRunner {
         let firstSeq = ledger.nextSeq
         await recorder.record(ledger: LedgerEntry(seq: firstSeq, kind: .item(.user(instruction), .append)))
         let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
+        // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
+        let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let loop = AgentLoop(
             model: model, tools: executorChain(task, memory: memory, origin: origin, recorder: recorder, progress: progress),
-            sensors: sensors, system: profile.systemPrompt, maxSteps: maxSteps, inbox: inbox,
+            sensors: sensors, system: profile.systemPrompt + skills, maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, runFirstSeq: firstSeq, events: events)
         let outcome = await withTaskTarget {
             await drive(loop, ledger, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
@@ -220,7 +230,7 @@ public final class WorkerAgentRunner {
         return await TaskTarget.$current.withValue(TaskTarget()) { await body() }
     }
 
-    /// 执行器链:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 门控(放行挂任务卡)→ 工具
+    /// 执行器链:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具
     private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, origin: TaskOrigin, recorder: AgentRecorder,
                                progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> any ToolExecuting {
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
@@ -229,7 +239,8 @@ public final class WorkerAgentRunner {
         let live = origin == .person ? permissions : nil
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
                                   memory: memory, permissions: live, onDecision: { decision in await recorder.gate(decision) })
-        let landed = landing(gated)  // 门控按这次的落点应用判(带 ref 按元素属主)
+        let listed = KnownTools(inner: gated)
+        let landed = landing(listed)  // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
             ContextTrackingExecutor(inner: landed, state: $0, frontmostName: frontmostName, targetName: targetName)
         } ?? landed
@@ -327,15 +338,43 @@ final class NoticeCounter: @unchecked Sendable {
     var read: Int { lock.withLock { count } }
 }
 
-/// 只放行 profile 列出的工具:目录只给这几个,别的调用以失败回喂(模型照目录调,通常碰不到)
+/// 目录里有的工具才往下走:模型编出来的名字(如看着像 MCP 工具的 `mcp__github__nope`)以失败回喂,不弹审批。
+/// 包在门控外面:门控只按名字判,分不出真工具与编得像的名字
+struct KnownTools: ToolExecuting {
+    let inner: any ToolExecuting
+
+    var specs: [ToolSpec] { inner.specs }
+
+    func prepare() async { await inner.prepare() }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        guard inner.specs.contains(where: { $0.name == call.name }) else {
+            return .failure("这次运行里没有 \(call.name) 这个工具:server 没连上,或它没有这个工具")
+        }
+        return try await inner.execute(call)
+    }
+}
+
+/// 只放行 profile 列出的工具:目录只给这几个,别的调用以失败回喂(模型照目录调,通常碰不到)。
+/// 名字可以带尾部的 `*`(如 `mcp__github__*`):对上前缀就算——MCP server 有哪些工具要到拉起来才知道,白名单写不了全名
 struct AllowlistedTools: ToolExecuting {
     let inner: any ToolExecuting
     let names: Set<String>
-    var specs: [ToolSpec] { inner.specs.filter { names.contains($0.name) } }
+
+    var specs: [ToolSpec] { inner.specs.filter { allows($0.name) } }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
-        guard names.contains(call.name) else { return .failure("这件任务用不了 \(call.name)") }
+        guard allows(call.name) else { return .failure("这件任务用不了 \(call.name)") }
         return try await inner.execute(call)
+    }
+
+    /// 目录要到开工才定得下来的在内层:就绪交给它做
+    func prepare() async { await inner.prepare() }
+
+    private func allows(_ name: String) -> Bool {
+        names.contains { pattern in
+            pattern.hasSuffix("*") ? name.hasPrefix(String(pattern.dropLast())) : pattern == name
+        }
     }
 }
 

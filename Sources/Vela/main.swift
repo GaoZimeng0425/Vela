@@ -84,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppEnvironment.shared.agents.waitForMemoryWrites(timeout: .seconds(2))
         // 断开 Webhook 连接、撤定时闹钟,最多等 1 秒
         AppEnvironment.shared.triggers.stopForExit(timeout: 1)
+        // 断开全部 MCP server(本地进程收掉),最多等 2 秒(ADR-0018)
+        AppEnvironment.shared.mcp.stopForExit(timeout: 2)
     }
 
     /// --selftest 的子命令词表(optionValue 据此不把另一个子命令误当目录值)。

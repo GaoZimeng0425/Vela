@@ -17,6 +17,8 @@ final class TriggerRouteReloader: @unchecked Sendable {
 
     let routes: RouteTableLoader
     let triggers: TriggerConfigLoader
+    /// app 认得的全部干活 Agent 类型:换路由校验规则时要用(内建的加用户定义的,ADR-0016 第 1 条)
+    let workerKinds: [String]
     private let queue: DispatchQueue
     /// 只在 queue 上读写
     private var unrouted: [String] = []
@@ -24,16 +26,20 @@ final class TriggerRouteReloader: @unchecked Sendable {
     private var seen: (routes: ConfigFileFingerprint, triggers: ConfigFileFingerprint)?
 
     /// 入口配置加载器没给队列(测试直接构造)时自建一条
-    init(routes: RouteTableLoader, triggers: TriggerConfigLoader) {
+    init(routes: RouteTableLoader, triggers: TriggerConfigLoader, workerKinds: [String] = BuiltinRoutes.workerKinds) {
         self.routes = routes
         self.triggers = triggers
+        self.workerKinds = workerKinds
         self.queue = triggers.queue ?? DispatchQueue(label: "vela.triggers.reload")
     }
 
     /// 组装根用:入口配置加载器与重载共用一条新队列
-    static func make(routes: RouteTableLoader, triggersURL: URL) -> TriggerRouteReloader {
-        TriggerRouteReloader(routes: routes, triggers: TriggerConfigLoader(url: triggersURL,
-                                                                           queue: DispatchQueue(label: "vela.triggers.reload")))
+    static func make(routes: RouteTableLoader, triggersURL: URL,
+                     workerKinds: [String] = BuiltinRoutes.workerKinds) -> TriggerRouteReloader {
+        TriggerRouteReloader(routes: routes,
+                             triggers: TriggerConfigLoader(url: triggersURL,
+                                                           queue: DispatchQueue(label: "vela.triggers.reload")),
+                             workerKinds: workerKinds)
     }
 
     /// 最近一次新入口配置因路由表接不住而没采用的提示;没有就是空
@@ -98,6 +104,6 @@ final class TriggerRouteReloader: @unchecked Sendable {
         unrouted = gaps
         let now = triggers.current
         guard now != before else { return (load, nil) }
-        return (load, routes.replaceRules(BuiltinRoutes.routeRules(for: now).all))
+        return (load, routes.replaceRules(BuiltinRoutes.routeRules(for: now, workers: workerKinds).all))
     }
 }
