@@ -5,6 +5,8 @@ import Foundation
 /// 只追加:原条目仍在账上、仍在原样投影里;重新记账后的数字在 `Report` 里,仍超触发线的交给摘要(第 3 步)。
 /// 一次把视图里所有超阈值的都瘦掉(DSH `ToolResultPruner.pruneSession` 同款),按视图顺序入账;
 /// 刚到、模型还没看过的那条也不例外——不瘦它,这一次请求就可能撑爆窗口。
+/// 记账用校准后的估算(`TokenEstimator.calibratedRequestTokens`,ADR-0026 第 3 节):账上有带用量的回复时,
+/// 按真实用量与估算之比现算缩放系数,不再按纯字符估算过早触发;没有锚点(旧账、还没回报过)就是纯估算。
 ///
 /// 「#序号」是账序号:会话记录逐条落账序号,重启按序号原样重建(不重新编号),跨重启有效。
 public struct ToolResultSlimming: Compacting {
@@ -61,12 +63,12 @@ public struct ToolResultSlimming: Compacting {
     /// 记账 → 例行检查没到触发线就原样交回;到了(或接口报超长)就瘦身、重新记账。
     public func check(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason = .stepBoundary) -> Report {
         let report = evaluate(ledger, envelope: envelope, reason: reason)
-        Self.debugLog(report, budget: budget)
+        Self.debugLog(report, budget: budget, scale: estimator.calibrationScale(ledger, envelope: envelope))
         return report
     }
 
     private func evaluate(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) -> Report {
-        let before = estimator.nextRequestTokens(ledger, envelope: envelope)
+        let before = estimator.calibratedRequestTokens(ledger, envelope: envelope)
         func unchanged(triggered: Bool, failure: LedgerReplacementError? = nil) -> Report {
             Report(ledger: ledger, tokensBefore: before, tokensAfter: before, triggered: triggered, slimmedSeqs: [],
                    reason: reason, stillOverTrigger: triggered && budget.reachesTrigger(before), failure: failure)
@@ -81,7 +83,7 @@ public struct ToolResultSlimming: Compacting {
         } catch {
             return unchanged(triggered: true, failure: error)
         }
-        let after = estimator.nextRequestTokens(slimmed, envelope: envelope)
+        let after = estimator.calibratedRequestTokens(slimmed, envelope: envelope)
         return Report(ledger: slimmed, tokensBefore: before, tokensAfter: after, triggered: true,
                       slimmedSeqs: candidates.map(\.covered), reason: reason, stillOverTrigger: budget.reachesTrigger(after), failure: nil)
     }
@@ -115,9 +117,10 @@ public struct ToolResultSlimming: Compacting {
     }
 
     /// 调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `DebugLog.write` 同一开关):每次检查的记账前后数字,
-    /// 用真会话看估算基线、校准系数。
-    private static func debugLog(_ report: Report, budget: ContextBudget) {
+    /// 用真会话看估算基线、校准系数(`scale`:锚点现算的缩放系数,没锚点为 nil)。
+    private static func debugLog(_ report: Report, budget: ContextBudget, scale: Double?) {
         compactionDebugLog("\(report.reason) 估算 \(report.tokensBefore) → \(report.tokensAfter) / 触发线 \(budget.triggerTokens)"
+            + (scale.map { " 系数 \(String(format: "%.2f", $0))" } ?? " 无锚点")
             + " 瘦 \(report.slimmedSeqs) 仍超 \(report.stillOverTrigger)" + (report.failure.map { " 失败 \($0)" } ?? ""))
     }
 
