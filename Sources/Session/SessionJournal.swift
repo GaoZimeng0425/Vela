@@ -185,7 +185,8 @@ public actor SessionTape {
         encoder.outputFormatting = [.withoutEscapingSlashes]
     }
 
-    public func record(_ entry: JournalEntry, audio: RecordedAudio? = nil) {
+    /// `timing`:这一行在写入队列里的时刻(调用方在主线程上记);排队不慢(见 `WriteTiming.slowAfter`)的不带
+    public func record(_ entry: JournalEntry, audio: RecordedAudio? = nil, timing: WriteTiming? = nil) {
         let current = seq
         seq += 1
         var entry = entry
@@ -195,7 +196,9 @@ public actor SessionTape {
             entry = .utterance(said)
         }
         do {
-            var data = try encoder.encode(JournalLine(sessionId: id, seq: current, timestamp: now(), entry: entry))
+            let writtenAt = now()
+            var data = try encoder.encode(JournalLine(sessionId: id, seq: current, timestamp: writtenAt, entry: entry,
+                                                       timing: timing.flatMap { $0.isSlow(writtenAt: writtenAt) ? $0 : nil }))
             data.append(0x0A)
             try append(data)
         } catch {

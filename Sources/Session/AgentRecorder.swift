@@ -62,15 +62,18 @@ final class AgentRecorder {
         await enqueue(entry, audio: audio).value
     }
 
-    /// 排进写入队尾,返回这一行的写入任务。
+    /// 排进写入队尾,返回这一行的写入任务。顺手记下这一行在队列里的时刻:排队慢的行把它写进文件(见 `WriteTiming`)
     @discardableResult
     private func enqueue(_ entry: JournalEntry, audio: RecordedAudio? = nil) -> Task<Void, Never> {
         noteWritten(entry)
         let previous = lastWrite
         let tape = tape
+        let queued = Date()
         let task = Task {
+            let started = Date()
             await previous?.value
-            await tape?.record(entry, audio: audio)
+            let timing = WriteTiming(queued: queued, started: started, previousDone: previous == nil ? nil : Date())
+            await tape?.record(entry, audio: audio, timing: timing)
         }
         lastWrite = task
         return task

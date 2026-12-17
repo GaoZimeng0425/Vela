@@ -103,26 +103,34 @@ struct MainAgentRunnerLifecycleTests {
         #expect(!first.notes.contains { $0.id == "event:2" })
     }
 
-    @Test("重新开始做到一半来的输入:排在它后面、接着新账做,重新开始不被撤销")
+    @Test("重新开始做到一半来的输入:排在它后面、接着新账做,重新开始不被撤销;收下时上的那行被清屏清掉,开轮时补回")
     func startOverIsSerialized() async throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let journal = SessionJournal(directory: dir)
         let model = ControlledModel([ControlledModel.say("旧的"), ControlledModel.say("新的")])
-        let main = runner(model, journal: journal)
+        let feed = ChatFeed()
+        let main = runner(model, feed: feed, journal: journal)
         main.receive(Self.typed(1, "旧话"))
         await main.settle()
+        var shownWhenReceived = false
         var claimed = false
         main.onStartOverClaimed = {
             // 重新开始已占位、排进运行链、还没做完:同一段主线程同步代码里送进输入(不靠轮询碰时机)
             claimed = main.startOverPending
             main.receive(Self.typed(2, "新话"))
+            shownWhenReceived = feed.messages.last?.kind == .user("新话", .text) && feed.messages.last?.mark == .pending
         }
         #expect(await main.startOver() == .done)
         main.onStartOverClaimed = nil
         #expect(claimed)
+        #expect(shownWhenReceived)
         await main.settle()
         #expect(userTexts(model.requests[1]) == ["〔打字 · event:2〕\n用户说:「新话」"])
+        // 收下时上的那一行随重新开始被清掉(ADR-0024 4.7 第 8 条):开轮时补回,只有一行、没有标记,排在提示后面
+        #expect(feed.messages.first?.kind == .notice("已重新开始:旧的归档,照常保留 30 天"))
+        #expect(feed.messages.filter { $0.kind == .user("新话", .text) }.count == 1)
+        #expect(feed.messages.allSatisfy { $0.mark == nil })
         let again = runner(ControlledModel([]), journal: journal)
         #expect(again.lastLog?.items.map { if case .user(let t) = $0 { t } else { "" } }.first == "〔打字 · event:2〕\n用户说:「新话」")
     }
@@ -329,6 +337,39 @@ struct MainAgentRunnerLifecycleTests {
         #expect(model.requests.count == 1)
         let request = try #require(model.requests.first)
         #expect(userTexts(request).last == "〔打字 · event:2〕\n用户说:「B」")
+    }
+
+    @Test("收下即上屏:开轮被挡住时,用户的话已经在屏上标「待处理」;开轮后不重复、标记去掉")
+    func openingShownWhenReceived() async throws {
+        let gate = TestGate()
+        let feed = ChatFeed()
+        let model = ControlledModel([ControlledModel.say("好")])
+        let main = runner(model, feed: feed, restoring: Task { await gate.wait(); return nil })
+        main.receive(Self.typed(1, "在吗"))
+        #expect(feed.messages.map(\.kind) == [.user("在吗", .text)])
+        #expect(feed.messages.map(\.mark) == [.pending])
+        await gate.open()
+        await main.settle()
+        #expect(feed.messages.first?.kind == .user("在吗", .text))
+        #expect(feed.messages.filter { $0.kind == .user("在吗", .text) }.count == 1)
+        #expect(feed.messages.first?.mark == nil)
+        #expect(!feed.isRunning)
+    }
+
+    @Test("开轮前被停止:收下时已上屏的那句留着,开轮后当场「已打断」收尾,不标「未处理」")
+    func stoppedBeforeOpening() async throws {
+        let gate = TestGate()
+        let feed = ChatFeed()
+        let model = ControlledModel([ControlledModel.say("不该到这")])
+        let main = runner(model, feed: feed, restoring: Task { await gate.wait(); return nil })
+        main.receive(Self.typed(1, "A"))
+        main.stop()
+        await gate.open()
+        await main.settle()
+        #expect(model.requests.isEmpty)
+        #expect(feed.messages.map(\.kind) == [.user("A", .text), .notice("已打断")])
+        #expect(feed.messages.map(\.mark) == [nil, nil])
+        #expect(!feed.isRunning)
     }
 
     @Test("重启:没读的 Webhook、定时标「未处理」不重投;只有任务结果等 hub 重投转述")
