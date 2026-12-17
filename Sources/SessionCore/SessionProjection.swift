@@ -20,8 +20,9 @@ import Foundation
 // 方法——需要的会话事实先捕捉(SessionFacts)再拿锁,避免与热驱动互相等锁。监听回调在锁内
 // 同步发出,回调里可以重入本登记处(递归锁),也可以读日志(调用线程多半已持日志锁)。
 // DSH 里驱动或监听抛错会沿 session/event 上抛;Vela 的观察者合同是失败不改变 append 的返回值
-// (事件已提交),模块也没有日志设施,所以热驱动的错误在接线的观察者处包含,缺的那一格会在
-// 下一个读路径的懒构建里从同一份日志补折出来。restore / hydrate 的错误照常抛给调用方。
+// (事件已提交),所以热驱动的错误交到一个可设的报错口子上(`setDriveErrorHandler`),没设就包含;
+// 出错的那一格留在原水位,下一个读路径或下一条事件会从同一份日志补折,读的人照常看到错误。
+// restore / hydrate 的错误照常抛给调用方。
 
 // MARK: - 定义契约
 
@@ -308,18 +309,21 @@ public final class SessionProjectionRegistry: Sendable {
     nonisolated(unsafe) private var listeners: [(id: UInt64, handler: ProjectionChangeListener)] = []
     nonisolated(unsafe) private var eventListeners: [(id: UInt64, handler: ProjectionEventChangeListener)] = []
     nonisolated(unsafe) private var nextListenerID: UInt64 = 0
+    /// 热驱动出错时的去处;nil 表示只包含。
+    nonisolated(unsafe) private var driveErrorHandler: (@Sendable (SessionLog, SessionEvent, Error) -> Void)?
 
-    /// 建登记处并接到一个 store 上:每场会话(含之后创建的)经 store 的事件观察者接上热驱动。
-    /// 注意 store 的事件观察者只影响之后创建的会话;在它之前就存在的会话不会被热驱动,靠读
-    /// 路径的懒构建补齐——DSH 的全局事件总线没有这个缺口,这是 store 机制的形状,语义不变。
+    /// 建登记处并接到一个 store 上:每场会话经 store 的事件观察者接上热驱动。登记处建得比某些会话
+    /// 晚时,store 的观察者会把已经活着的会话也接上;万一没接上,读路径的懒构建补齐——语义与 DSH 一致。
     public init(store: SessionStore) {
         _ = store.addEventObserver { [weak self] session, event in
             guard let self else { return }
             do {
                 try self.drive(session, event)
             } catch {
-                // 热驱动的错误包含在此(见文件头注释):事件已提交,Vela 的观察者合同不允许
-                // 它改变 append 的返回值;缺的那一格由下一个读路径懒构建补折。
+                // 热驱动的错误接到报错口子上(见文件头注释):事件已提交,Vela 的观察者合同不允许它
+                // 改变 append 的返回值;没设口子就只包含。出错的那一格留在原水位,下一条事件到来时
+                // 先补折(同一个 apply,确定性的错会再抛一次到这里),读路径也会补折并如实抛给读的人。
+                self.currentDriveErrorHandler?(session, event, error)
             }
         }
         // 会话处置后清掉它的全部格(DSH 用 WeakMap 随会话回收;这里靠处置通知显式清)。
@@ -327,6 +331,16 @@ public final class SessionProjectionRegistry: Sendable {
             guard let self else { return }
             self.forgetCells(sessionId: session.id)
         }
+    }
+
+    /// 设热驱动报错的去处;nil 表示只包含。apply 或视图计算抛错时同步调用——多半在日志的锁内,
+    /// 不得阻塞、不得再追加。
+    public func setDriveErrorHandler(_ handler: (@Sendable (SessionLog, SessionEvent, Error) -> Void)?) {
+        lock.withLock { driveErrorHandler = handler }
+    }
+
+    private var currentDriveErrorHandler: (@Sendable (SessionLog, SessionEvent, Error) -> Void)? {
+        lock.withLock { driveErrorHandler }
     }
 
     // MARK: 登记

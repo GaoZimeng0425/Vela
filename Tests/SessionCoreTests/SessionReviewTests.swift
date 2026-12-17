@@ -306,3 +306,44 @@ struct SessionReviewStoreTests {
         #expect(seen.all == ["turn/end#1", "turn/start#0"])
     }
 }
+
+@Suite("评审修复:投影登记处的报错口子")
+struct SessionReviewProjectionDriveTests {
+    /// 折到 turn/end 就抛错的投影。
+    private struct Fragile: SessionProjectionDefinition {
+        static var key: String { "fragile" }
+        static var stateVersion: Int { 1 }
+        struct State: Sendable, Codable, Equatable {
+            var seen = 0
+        }
+        static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> State { State() }
+        func apply(_ state: State, event: SessionEvent) throws -> State {
+            if event.type == "turn/end" { throw FlushFailure(id: 7) }
+            var next = state
+            next.seen += 1
+            return next
+        }
+    }
+
+    @Test("热驱动抛错时报到口子上,不改变追加的结果;出错的格子留在原水位,读的时候如实抛")
+    func driveErrorIsReportedAndReadsStillThrow() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let handle = try registry.register(Fragile())
+        let reported = Trail()
+        registry.setDriveErrorHandler { _, event, error in reported.note("\(event.type):\(error)") }
+        let session = try store.create("s")
+        try appendTurnStart(session, turn: 0)
+        try appendTurnEnd(session, turn: 0)
+        // 事件照常入日志,错误报到口子上。
+        #expect(session.seq.value == 2)
+        #expect(reported.all.count == 1)
+        #expect(reported.all.first?.hasPrefix("turn/end:") == true)
+        // 读:补折到水位时同一个错抛给读的人。
+        #expect(throws: FlushFailure.self) { _ = try handle.stateOf(session) }
+        // 摘掉口子:之后的错只包含,不再报。
+        registry.setDriveErrorHandler(nil)
+        try appendTurnStart(session, turn: 1)
+        #expect(reported.all.count == 1)
+    }
+}
