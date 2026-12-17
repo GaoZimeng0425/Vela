@@ -27,7 +27,6 @@ colors:
     raised-bottom: "rgba(0, 0, 0, 0.46)"
     highlight: "rgba(255, 255, 255, 0.16)"
     edge: "rgba(255, 255, 255, 0.10)"
-  menu-surface: "#2B2B2B"
 typography:
   caption:
     fontFamily: -apple-system
@@ -115,7 +114,7 @@ components:
     textColor: "{colors.primary}"
     rounded: "{rounded.xl}"
   menu:
-    backgroundColor: "{colors.menu-surface}"
+    backgroundColor: "{colors.glass.raised-top}"
     textColor: "{colors.primary}"
     rounded: "{rounded.md}"
   menu-item:
@@ -301,10 +300,10 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 **三层**:
 
 - **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
-- **第 2 层·浮在玻璃上的层**({components.raised-panel}):浮在玻璃面上的第二张卡,如对话窗口的输入卡片。它与玻璃面是同一种薄材质,身后的桌面透过它看得见;叠色比它所在处的玻璃浅一档({colors.glass.raised-top} 到 {colors.glass.raised-bottom};玻璃面到窗口底部已压到 {colors.glass.shade-bottom}),所以比底下的玻璃亮一点、像浮起来,靠 1pt 的边与小一号的投影分出轮廓。内容滚到它下面时不透出来,由系统的滚动边缘过渡糊开。下拉单例外,它的底不透明。
+- **第 2 层·浮在玻璃上的层**({components.raised-panel}):浮在玻璃面上的第二张卡,如对话窗口的输入卡片,以及从它弹出的下拉单。它与玻璃面是同一种薄材质,身后的桌面透过它看得见;叠色比它所在处的玻璃浅一档({colors.glass.raised-top} 到 {colors.glass.raised-bottom};玻璃面到窗口底部已压到 {colors.glass.shade-bottom}),所以比底下的玻璃亮一点、像浮起来,靠 1pt 的边与小一号的投影分出轮廓。内容滚到它下面时不透出来,由系统的滚动边缘过渡糊开。下拉单也是这一层、同一种玻璃:它从输入卡片弹出,与它是同一个模块,颜色要一致(2026-12-17 用户定)。
 - **第 3 层·玻璃上的白阶**:气泡、工具行、代码块、任务卡。它们不是另起的一层,是玻璃上的一层白({components.bubble-assistant}、{components.tool-row}、{components.code-block})加一圈同样的细边。
 
-**投影**只用来把玻璃和身后分开,不用来表达重要性:窗口级的卡是黑 50%、模糊 24、下移 10;浮在玻璃上的层是黑 18%、模糊 10、下移 4;下拉单是黑 28%、模糊 12、下移 4。
+**投影**只用来把玻璃和身后分开,不用来表达重要性:窗口级的卡是黑 50%、模糊 24、下移 10;浮在玻璃上的层(输入卡片与下拉单)是黑 18%、模糊 10、下移 4——同一个模块一种投影。
 
 **要人确认的卡**(放行卡)也是这同一种玻璃,靠徽标、图标和一排按钮提醒人,不靠换底色。
 
@@ -348,7 +347,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
 - **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡。与玻璃面同一种薄材质、浅一档的叠色、一圈细边(见「Elevation & Depth」第 2 层)。
-- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。底是不透明的中性深灰 {colors.menu-surface}——菜单要读得快,不透。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
+- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。底与浮层同一张玻璃(同一种薄材质、浅一档的叠色、一圈细边、浮层的投影),圆角 {rounded.md}——它从输入卡片弹出,与它同一模块、颜色一致。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **控件的状态**:凡是自绘的控件(胶囊按钮、权限档选择器、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可亮,悬停时字亮一档(说明文字的灰 → 正文白;平时几乎隐去的行只亮到说明文字的灰)。
