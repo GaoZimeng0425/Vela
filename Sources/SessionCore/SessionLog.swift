@@ -462,7 +462,13 @@ public final class SessionLog: Sendable {
             try validateSessionEventData(event, subject: subject)
             try assertMessageEventShape(event, subject: subject)
             try assertCurrentLlmShape(event, index: index)
-            let plan = try surface.validateNext(event, expectedSeq: try SessionSeq(index), log: log)
+            // 种子被 surface 拒绝时报错带位置前缀(DSH replaySurfaceEvent,validation.ts:380-390)。
+            let plan: SurfacePlan?
+            do {
+                plan = try surface.validateNext(event, expectedSeq: try SessionSeq(index), log: log)
+            } catch {
+                throw SessionError.invalidEnvelope("invalid seed event at index \(index): \(error)")
+            }
             surface.accept(plan)
             log.append(event)
         }

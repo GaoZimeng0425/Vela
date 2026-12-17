@@ -19,22 +19,34 @@ public enum SurfaceOp: Sendable, Equatable {
     case append
     case replace(startSeq: SessionSeq, endSeq: SessionSeq)
 
-    /// 从 JSONValue 逐字校验形状后构造(DSH surface.ts:298-308:replace 必须恰好三个键
+    /// 从 JSONValue 逐字校验形状后构造(DSH surface.ts:298-336:replace 必须恰好三个键
     /// op/startSeq/endSeq,op 逐字 "replace";两端是非负整数)。线上形状:字符串 "append"
-    /// 或对象 {"op":"replace","startSeq":N,"endSeq":N}。
-    init(validating value: JSONValue) throws {
-        if case .string(let s) = value, s == "append" {
+    /// 或对象 {"op":"replace","startSeq":N,"endSeq":N}。报错分两档,文本照 DSH:
+    /// 根本不是 append 也不是对象,是「无效的 surfaceOp」;是对象但不是合法的 replace,是「无效的 replace」。
+    init(validating value: JSONValue, eventType: String) throws {
+        if case .string(let s) = value {
+            guard s == "append" else {
+                throw SessionError.surfaceContract("session event \"\(eventType)\" carries an invalid surfaceOp")
+            }
             self = .append
             return
         }
-        if case .object(let dict) = value, dict.count == 3,
-           let op = dict["op"], case .string(let opName) = op, opName == "replace" {
-            let start = try SessionEvent.seqValue(dict["startSeq"], context: "surfaceOp.startSeq")
-            let end = try SessionEvent.seqValue(dict["endSeq"], context: "surfaceOp.endSeq")
-            self = .replace(startSeq: start, endSeq: end)
-            return
+        guard case .object(let dict) = value else {
+            throw SessionError.surfaceContract("session event \"\(eventType)\" carries an invalid surfaceOp")
         }
-        throw SessionError.surfaceContract("invalid surfaceOp")
+        func isReplaceShape(_ dict: [String: JSONValue]) -> Bool {
+            guard dict.count == 3, case .string("replace")? = dict["op"] else { return false }
+            for key in ["startSeq", "endSeq"] {
+                guard case .number(let n)? = dict[key], Int(exactly: n) != nil, n >= 0 else { return false }
+            }
+            return true
+        }
+        guard isReplaceShape(dict) else {
+            throw SessionError.surfaceContract("session event \"\(eventType)\" carries an invalid replace surfaceOp")
+        }
+        let start = try SessionEvent.seqValue(dict["startSeq"], context: "surfaceOp.startSeq")
+        let end = try SessionEvent.seqValue(dict["endSeq"], context: "surfaceOp.endSeq")
+        self = .replace(startSeq: start, endSeq: end)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -45,7 +57,7 @@ public enum SurfaceOp: Sendable, Equatable {
 extension SurfaceOp: Codable {
     public init(from decoder: any Decoder) throws {
         let value = try decoder.singleValueContainer().decode(JSONValue.self)
-        self = try SurfaceOp(validating: value)
+        self = try SurfaceOp(validating: value, eventType: "")
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -466,6 +478,8 @@ public enum TurnEndCancelCause: Sendable, Equatable {
     case hook(reason: String)
     case disposed
     case legacy
+    /// 本构建不认识的取消原因,判别键与全部字段原样保留(与 `TurnEndReason.unknown` 同一个口子)。
+    case unknown(kind: String, fields: JSONValue)
 }
 
 extension TurnEndReason: Codable {
@@ -523,8 +537,8 @@ extension TurnEndCancelCause: Codable {
         case "disposed": self = .disposed
         case "legacy": self = .legacy
         case let other:
-            throw DecodingError.dataCorruptedError(forKey: .kind, in: container,
-                                                   debugDescription: "unknown cancel cause \"\(other)\"")
+            // 与 `TurnEndReason` 同一个口子:取消原因在 DSH 运行时不校验种类,不认识的照放行、原样保留。
+            self = .unknown(kind: other, fields: try JSONValue(from: decoder))
         }
     }
 
@@ -538,6 +552,9 @@ extension TurnEndCancelCause: Codable {
             try container.encode(reason, forKey: .reason)
         case .disposed: try container.encode("disposed", forKey: .kind)
         case .legacy: try container.encode("legacy", forKey: .kind)
+        case .unknown(_, let fields):
+            var single = encoder.singleValueContainer()
+            try single.encode(fields)
         }
     }
 }
@@ -679,14 +696,16 @@ public struct SessionEvent: Sendable, Equatable {
     }
 
     /// 把 JSON 数字收成序号:必须是整数且非负、非负零(DSH isEventSeq,surface.ts:290-296)。
+    /// 用 `Int(exactly:)` 收:放不进 Int 的数字(比如 2^63)得到 nil、走抛错,而不是 `Int(n)` 当场 trap——
+    /// 这条在读文件的路径上,落盘的字节不能有让进程崩掉的力量。
     static func seqValue(_ value: JSONValue?, context: String) throws -> SessionSeq {
         guard case .number(let n) = value,
-              n == n.rounded(), n >= 0, n <= Double(Int.max),
+              let integer = Int(exactly: n), integer >= 0,
               !(n == 0 && n.sign == .minus) else {
             throw DecodingError.dataCorrupted(DecodingError.Context(
                 codingPath: [], debugDescription: "\(context) must be a non-negative integer, got \(String(describing: value))"))
         }
-        return try SessionSeq(Int(n))
+        return try SessionSeq(integer)
     }
 }
 
@@ -694,6 +713,13 @@ extension SessionEvent: Codable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let type = try container.decode(String.self, forKey: .type)
+        // 信封只认这七个键(DSH validation.ts:99-112 的键白名单):多出来的键拒绝重建——
+        // 可忽略标记只管不认识的事件类型,不管信封上的别的变化。
+        guard case .object(let envelope) = try JSONValue(from: decoder),
+              envelope.keys.allSatisfy({ CodingKeys(rawValue: $0) != nil }) else {
+            throw DecodingError.dataCorruptedError(forKey: .type, in: container,
+                                                   debugDescription: "invalid event envelope")
+        }
         let rawSeq = try container.decode(Int.self, forKey: .seq)
         guard let seq = try? SessionSeq(rawSeq) else {
             throw DecodingError.dataCorruptedError(forKey: .seq, in: container,
@@ -711,7 +737,7 @@ extension SessionEvent: Codable {
             self.ignorable = nil
         }
         if let rawOp = try container.decodeIfPresent(JSONValue.self, forKey: .surfaceOp) {
-            self.surfaceOp = try SurfaceOp(validating: rawOp)
+            self.surfaceOp = try SurfaceOp(validating: rawOp, eventType: type)
         } else {
             self.surfaceOp = nil
         }

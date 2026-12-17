@@ -46,10 +46,21 @@ public struct SessionStoreRegistration: Sendable {
 public final class SessionStore: Sendable {
     private struct Entry {
         let session: SessionLog
-        /// 创建播报已完成;移除时才发 disposed(DSH detachEntered,index.ts:1021)。
+        /// 创建播报已经开始(包括正在播报、播报失败);离开登记处时才发 disposed(DSH detachEntered,
+        /// index.ts:1021:`announcement !== 'pending'`)。播报从没开始过的条目只删不发。
+        var announcementStarted: Bool
+        /// 创建播报已完成。
         var announced: Bool
     }
 
+    /// 一个 store 级观察者接进某一场会话的状态:先在锁内占位,接线在锁外完成。
+    private enum ObserverAttachment {
+        case pending
+        case attached(SessionLog.EventObserverHandle)
+    }
+
+    /// 登记处的锁。它不与日志的锁嵌套:日志锁内会经 `projectionsProvider` 回到这把锁,所以凡是「拿着
+    /// 这把锁再去碰一场会话」的写法都禁止——要碰会话,先在锁内把要用的东西取出来。
     private let lock = NSLock()
     nonisolated(unsafe) private var entries: [SessionId: Entry] = [:]
     nonisolated(unsafe) private var creationOrder: [SessionId] = []
@@ -59,6 +70,8 @@ public final class SessionStore: Sendable {
     nonisolated(unsafe) private var disposalHandlers: [(id: UInt64, handler: @Sendable (SessionLog) -> Void)] = []
     nonisolated(unsafe) private var flushHandlers: [(id: UInt64, handler: @Sendable (SessionLog) async throws -> Void)] = []
     nonisolated(unsafe) private var eventObservers: [(id: UInt64, handler: @Sendable (SessionLog, SessionEvent) -> Void)] = []
+    /// 每个事件观察者已经接进去(或正在接)的会话:同一场只接一次,注销时一并摘掉。
+    nonisolated(unsafe) private var observerAttachments: [UInt64: [ObjectIdentifier: ObserverAttachment]] = [:]
     nonisolated(unsafe) private var nextHandlerID: UInt64 = 0
 
     public init() {}
@@ -118,17 +131,54 @@ public final class SessionStore: Sendable {
         }
     }
 
-    /// store 级事件观察者:之后创建的每场会话都把它接进各自的观察者名单;
-    /// 注销只影响之后创建的会话,已接上的不变。
+    /// store 级事件观察者:登记时已经活着的会话和之后创建的会话都接。DSH 的 `session/event` 监听在每次
+    /// append 现场解析(index.ts:148-150、594-606),注册晚也收得到已活会话的事件;这里照它。注销两头都摘。
     public func addEventObserver(_ handler: @escaping @Sendable (SessionLog, SessionEvent) -> Void) -> SessionStoreRegistration {
-        lock.withLock {
+        let (id, existing) = lock.withLock { () -> (UInt64, [SessionLog]) in
             let id = nextHandlerID
             nextHandlerID += 1
             eventObservers.append((id, handler))
-            return SessionStoreRegistration { [weak self] in
-                guard let self else { return }
-                self.lock.withLock { self.eventObservers.removeAll { $0.id == id } }
+            observerAttachments[id] = [:]
+            return (id, creationOrder.compactMap { entries[$0]?.session })
+        }
+        for session in existing {
+            attachObserver(id: id, handler: handler, to: session)
+        }
+        return SessionStoreRegistration { [weak self] in
+            guard let self else { return }
+            let handles = self.lock.withLock { () -> [SessionLog.EventObserverHandle] in
+                self.eventObservers.removeAll { $0.id == id }
+                let attachments = self.observerAttachments.removeValue(forKey: id) ?? [:]
+                return attachments.values.compactMap { if case .attached(let handle) = $0 { handle } else { nil } }
             }
+            for handle in handles {
+                handle.cancel()
+            }
+        }
+    }
+
+    /// 把一个 store 级观察者接进一场会话,同一场只接一次。登记时接已有的会话、创建时接新会话,两条路可能
+    /// 并发走到同一场:先在锁内占位,只有占到位置的那条真的去接(接的动作在锁外)。注销若落在占位与接上
+    /// 之间,这里接完后发现观察者已不在,自己把句柄摘掉。
+    private func attachObserver(id: UInt64,
+                                handler: @escaping @Sendable (SessionLog, SessionEvent) -> Void,
+                                to session: SessionLog) {
+        let key = ObjectIdentifier(session)
+        let fresh = lock.withLock { () -> Bool in
+            guard eventObservers.contains(where: { $0.id == id }) else { return false }
+            guard observerAttachments[id]?[key] == nil else { return false }
+            observerAttachments[id]?[key] = .pending
+            return true
+        }
+        guard fresh else { return }
+        let handle = session.addEventObserver(handler)
+        let withdrawn = lock.withLock { () -> Bool in
+            guard observerAttachments[id] != nil else { return true }
+            observerAttachments[id]?[key] = .attached(handle)
+            return false
+        }
+        if withdrawn {
+            handle.cancel()
         }
     }
 
@@ -182,7 +232,7 @@ public final class SessionStore: Sendable {
         // 登记 + 待播报,两步都在 store 锁内,防止同 id 抢位;会话自己的锁在此不嵌套拿。
         let reserved = lock.withLock {
             if entries[sessionId] != nil { return false }
-            entries[sessionId] = Entry(session: session, announced: false)
+            entries[sessionId] = Entry(session: session, announcementStarted: false, announced: false)
             creationOrder.append(sessionId)
             return true
         }
@@ -191,17 +241,23 @@ public final class SessionStore: Sendable {
         }
         session.beginStoreAnnouncement()
         // 播报:同步抛错否决创建(DSH announce,index.ts:1033-1062)。
-        let handlers = lock.withLock { creationHandlers }
+        let handlers = lock.withLock { () -> [(id: UInt64, handler: @Sendable (SessionLog) throws -> Void)] in
+            entries[sessionId]?.announcementStarted = true
+            return creationHandlers
+        }
         do {
             for handler in handlers {
                 try handler.handler(session)
             }
         } catch {
+            // 回滚照 DSH(index.ts:1041-1062 → 1013-1022):条目删除、会话永久只读,并且发处置通知——
+            // 「发布回滚」也算离开登记处(session/disposed 的合同,index.ts:71-72);只有播报从没开始过的条目才不发。
             lock.withLock {
                 entries.removeValue(forKey: sessionId)
                 creationOrder.removeAll { $0 == sessionId }
             }
             session.storeDetached()
+            emitDisposed(session)
             throw error
         }
         lock.withLock { entries[sessionId]?.announced = true }
@@ -209,9 +265,17 @@ public final class SessionStore: Sendable {
         // store 级事件观察者接进这场会话的名单尾部。
         let observers = lock.withLock { eventObservers }
         for observer in observers {
-            _ = session.addEventObserver(observer.handler)
+            attachObserver(id: observer.id, handler: observer.handler, to: session)
         }
         return session
+    }
+
+    /// 发处置通知(index.ts:71-72:监听器的失败被包含)。
+    private func emitDisposed(_ session: SessionLog) {
+        let handlers = lock.withLock { disposalHandlers }
+        for handler in handlers {
+            handler.handler(session)
+        }
     }
 
     /// 查一场活日志(index.ts:1121-1123)。
@@ -225,56 +289,54 @@ public final class SessionStore: Sendable {
     }
 
     /// 移除一场活日志:会话永久只读,播报 disposed(失败被包含)。
-    /// 创建播报没完成过的条目只删不发(DSH detachEntered + emitDisposed 的规矩)。
+    /// 创建播报开始过(正在播报、播报失败都算)才发;从没开始过的条目只删不发(DSH detachEntered,index.ts:1021)。
     public func remove(_ id: SessionId) {
-        let (session, announced) = lock.withLock { () -> (SessionLog?, Bool) in
+        let (session, started) = lock.withLock { () -> (SessionLog?, Bool) in
             guard let entry = entries.removeValue(forKey: id) else { return (nil, false) }
             creationOrder.removeAll { $0 == id }
-            return (entry.session, entry.announced)
+            return (entry.session, entry.announcementStarted)
         }
         guard let session else { return }
         session.storeDetached()
-        if announced {
-            let handlers = lock.withLock { disposalHandlers }
-            for handler in handlers {
-                handler.handler(session)
-            }
+        if started {
+            emitDisposed(session)
         }
     }
 
     // MARK: - flush(index.ts:1088-1105)
 
     /// THE flush 入口:检查点的每请求栅栏、空闲时排空、拆除前排空、读存储前的自清,都从这里走。
-    /// 活着才 flush;返回是否有处理器参与,全部结算后抛第一个失败。
+    /// 活着才 flush;返回是否有处理器参与,全部结算后抛失败里注册最早的那一个(DSH `results.find`)。
     public func flush(_ session: SessionLog) async throws -> Bool {
         let handlers = try lock.withLock { () -> [(id: UInt64, handler: @Sendable (SessionLog) async throws -> Void)] in
-            guard entries[session.id] != nil else {
+            // 核对的是实例,不只是 id(DSH liveEntryFor,index.ts:1108-1114):同 id 移除后重建,旧实例不能顶着新条目 flush。
+            guard let entry = entries[session.id], entry.session === session else {
                 throw SessionError.storeGate("session \"\(session.id)\" is not live in this store")
             }
             return flushHandlers
         }
         if handlers.isEmpty { return false }
-        // 并行叫起全部处理器;失败收集到这里,全部结算后才抛第一个(DSH Promise.allSettled)。
-        var failures: [Error] = []
-        try await withThrowingTaskGroup(of: Error?.self) { group in
-            for handler in handlers {
+        // 并行叫起全部处理器;失败带上注册次序收集到这里,全部结算后才抛(DSH Promise.allSettled)。
+        var failures: [(order: Int, error: Error)] = []
+        try await withThrowingTaskGroup(of: (Int, Error?).self) { group in
+            for (order, handler) in handlers.enumerated() {
                 group.addTask {
                     do {
                         try await handler.handler(session)
-                        return nil
+                        return (order, nil)
                     } catch {
-                        return error
+                        return (order, error)
                     }
                 }
             }
-            for try await failure in group {
+            for try await (order, failure) in group {
                 if let failure {
-                    failures.append(failure)
+                    failures.append((order, failure))
                 }
             }
         }
-        if let failure = failures.first {
-            throw failure
+        if let first = failures.min(by: { $0.order < $1.order }) {
+            throw first.error
         }
         return true
     }
