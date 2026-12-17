@@ -16,6 +16,9 @@ final class SkillMount: @unchecked Sendable {
         self.notice = notice
     }
 
+    /// 主 Agent 用同一个目录(ADR-0030)
+    var mainAgent: MainAgentSkills { MainAgentSkills(directory: directory) }
+
     /// `names`:agent 配置里引用的 skill 名。没引用就直接回空,不读目录
     func prompt(named names: [String]) async -> String {
         guard !names.isEmpty else { return "" }

@@ -31,10 +31,13 @@ final class MainAgentPort {
     /// 按序号查事件类型(判断根事件是不是语音,定播报)
     private let typeOfEvent: @Sendable (Int) async -> String?
     private var handles: [String: EmitHandle] = [:]
+    /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
+    private let skills: MainAgentSkills?
 
-    init(runner: MainAgentRunner, startupBoundary: Int, pendingAtStartup: Set<Int> = [],
+    init(runner: MainAgentRunner, startupBoundary: Int, pendingAtStartup: Set<Int> = [], skills: MainAgentSkills? = nil,
          typeOfEvent: @escaping @Sendable (Int) async -> String?) {
         self.runner = runner
+        self.skills = skills
         self.startupBoundary = startupBoundary
         self.pendingAtStartup = pendingAtStartup
         self.typeOfEvent = typeOfEvent
@@ -45,10 +48,11 @@ final class MainAgentPort {
 
     /// 建口并定接上的方式(主 Agent 已装好账之后调):查启动时主 Agent 名下还待取的投递,
     /// 有上次待取或收下了却没转述的事件就从最早那条起重放,否则接着取
-    static func prepare(runner: MainAgentRunner, hub: EventHub, boundary: Int) async -> (port: MainAgentPort, start: DeliveryStart) {
+    static func prepare(runner: MainAgentRunner, hub: EventHub, boundary: Int,
+                        skills: MainAgentSkills? = nil) async -> (port: MainAgentPort, start: DeliveryStart) {
         let store = await hub.store
         let pending = Set((try? store?.deliveries(for: TaskRouteRules.mainNodeID, states: [.pending]))?.map(\.seq) ?? [])
-        let port = MainAgentPort(runner: runner, startupBoundary: boundary, pendingAtStartup: pending) { seq in
+        let port = MainAgentPort(runner: runner, startupBoundary: boundary, pendingAtStartup: pending, skills: skills) { seq in
             try? store?.events(in: seq...seq).events.first?.type
         }
         let from = replayStart(unreadEventIDs: runner.unreadEventIDs, pending: pending, boundary: boundary)
@@ -100,10 +104,11 @@ final class MainAgentPort {
             let transcript = body["transcript"] ?? event.summary
             // 选区单独一个字段:按资料夹进账(随机界符围栏),不拼进「用户说」
             return .person(id: id, source: .voice, transcript: transcript, said: body["said"],
-                           selection: body["selection"] ?? "",
+                           skillNote: await skillNote(for: transcript), selection: body["selection"] ?? "",
                            omittedSelectionLength: body["selectionOmitted"].flatMap { Int($0) } ?? 0)
         case "input.typed":
-            return .person(id: id, source: .text, transcript: body["text"] ?? event.summary)
+            let text = body["text"] ?? event.summary
+            return .person(id: id, source: .text, transcript: text, skillNote: await skillNote(for: text))
         case "task.completed", "task.failed", "task.undelivered":
             guard let (title, text) = Self.result(event, body) else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
@@ -115,6 +120,12 @@ final class MainAgentPort {
         default:
             throw WorkerDeliveryRejected(description: "主 Agent 不收「\(event.type)」")
         }
+    }
+
+    /// 用户的话里点名的 skill 那一段(只认人的话:任务结果、Webhook、定时不走这里);读盘放到后台
+    private func skillNote(for text: String) async -> String {
+        guard let skills, !SkillMentions.names(in: text).isEmpty else { return "" }
+        return await Task.detached { await skills.note(for: text) }.value
     }
 
     /// 结果三类的标签标题与正文。原因是「已停止」的:主 Agent 自己用停止任务停的返回 nil(它已经知道);

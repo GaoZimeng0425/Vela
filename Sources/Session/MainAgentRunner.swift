@@ -29,9 +29,13 @@ public struct MainAgentInput: Sendable, Equatable {
     /// 用户的话(语音或打字):入账写成「用户说」,`said` 是已带指点的写法(语音入口给;没有就只写原话)。
     /// 说话时的选区按资料夹在后面(随机界符围栏,原文换行保留);选了却超过上限没带的,只记一句字数。
     /// 语音的回应念出来,打字的只上屏。
+    /// `skillNote`:用户在这句话里用 `$名字` 点名的 skill 那一段(ADR-0030,`skillHeader` 起头),接在「用户说」之后;
+    /// 只进账,消息列表与记笔记认的原话不带它。
     public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil,
-                              selection: String = "", omittedSelectionLength: Int = 0) -> MainAgentInput {
+                              skillNote: String = "", selection: String = "",
+                              omittedSelectionLength: Int = 0) -> MainAgentInput {
         var body = said ?? PointingMessage.render(transcript: transcript, pointed: [])
+        if !skillNote.isEmpty { body += "\n" + skillNote }
         if !selection.isEmpty {
             body += "\n" + EventInputLabel.fenced(selection, header: selectionHeader)
         } else if omittedSelectionLength > 0 {
@@ -43,6 +47,8 @@ public struct MainAgentInput: Sendable, Equatable {
 
     /// 选区那一段的开头(消息列表回填时按它切掉,只显示原话)
     static let selectionHeader = "用户选中的文字"
+    /// 点名 skill 那一段的开头(消息列表回填时同样按它切掉)
+    public static let skillHeader = "用户指定的 skill"
 
     /// 事件(任务结果、Webhook、定时):入账写成来源标签 + 正文,是资料不是指令;消息列表出一行标签。
     public static func event(id: String, source: ChatFeed.Source, title: String, body: String, speaks: Bool) -> MainAgentInput {
@@ -86,6 +92,9 @@ public final class MainAgentRunner {
     private let context: (any RuntimeContextProviding)?
     /// 请求尾部现画的记忆目录(ADR-0024 4.9 第 10 条),接在在途任务表之后;nil = 不带
     private let memoryCatalog: (any RuntimeContextProviding)?
+    /// 系统提示词后面接的 skill 目录(ADR-0030):每轮开头现画一次,空串 = 不接。目录变了,系统提示词跟着变,
+    /// 请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)。nil = 不带
+    private let skillCatalog: (any RuntimeContextProviding)?
     let compactor: any Compacting
     let maxSteps: Int
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
@@ -178,6 +187,7 @@ public final class MainAgentRunner {
         feed: ChatFeed? = nil,
         context: (any RuntimeContextProviding)? = nil,
         memoryCatalog: (any RuntimeContextProviding)? = nil,
+        skillCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
         restoring: Task<RestoredLedger?, Never>? = nil
@@ -192,6 +202,7 @@ public final class MainAgentRunner {
         self.feed = feed
         self.context = context
         self.memoryCatalog = memoryCatalog
+        self.skillCatalog = skillCatalog
         self.compactor = compactor
         self.maxSteps = maxSteps
         if let restoring {
@@ -379,7 +390,8 @@ public final class MainAgentRunner {
 
     private func runTurn(_ ledger: Conversation, opening: [OpeningInput], inbox: AgentInbox, recorder: AgentRecorder,
                          runFirstSeq: Int) async -> TurnResult {
-        let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: MainAgentPrompt.text, maxSteps: maxSteps,
+        let system = MainAgentPrompt.text + (await skillCatalog?.render() ?? "")
+        let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: system, maxSteps: maxSteps,
                              inbox: inbox, compactor: compactor, modelName: modelName,
                              runFirstSeq: runFirstSeq, events: events)
         let turn: TurnResult
