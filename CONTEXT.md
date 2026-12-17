@@ -69,10 +69,10 @@
 - **任务看板**:每件任务一张卡,卡在几列之间往前走,谁推的、什么时候推的都记在卡上;状态全由任务事件算出,重启时从头重放重建(ADR-0024 4.6)。
 - **AgentProfile**:一个干活 Agent 的定义——名字(id)、一句话说明(`summary`,主 Agent 据此挑类型)、system prompt、工具白名单、看不看屏幕、用不用键鼠、并发数、引用哪些 skill、挂载哪些 MCP server。它接哪些任务不写在 profile 里,写在路由表里(一个 profile 就是一个 agent 节点,ADR-0023)。内建两份(`desktop`、`rewrite`);用户在 `~/.vela/agents/<id>.json` 里定义新的,与内建的同名就覆盖它(写了的字段换掉、没写的沿用),启动时读一次(ADR-0016)。
   _Avoid_:把主 Agent 也说成一种 AgentProfile(主 Agent 不走 profile,固定全机一份,见「主 Agent」)
-- **skill**:一份 markdown 指令文档(领域知识 / 流程 / 风格约定):front-matter 带 `name` 与 `description`,正文是要照做的做法。放在 `~/.vela/skills/`,干活 Agent 在自己的 AgentProfile 里按名引用,开工时正文直接接在它的系统提示词后面;主 Agent 不用 skill。只是文字:可执行能力不新造,交给 run_script(ADR-0016 第 3 条)。
+- **skill**:一份 markdown 指令文档(领域知识 / 流程 / 风格约定):front-matter 带 `name` 与 `description`,正文是要照做的做法。放在 `~/.vela/skills/`,两类 Agent 用法不同:干活 Agent 在自己的 AgentProfile 里按名引用(挂载),开工时正文直接接在它的系统提示词后面(ADR-0016 第 3 条);主 Agent 的系统提示词里常驻目录(每个 skill 一行名字与说明),要用时调 `load_skill` 按需取正文,用户在消息里写 `$名字`(全角 `＄`、`¥`、`￥` 也认)点名的,正文直接附进那条输入(ADR-0030)。两边都现读目录,改了文件下一件任务 / 下一轮生效。只是文字:可执行能力不新造,交给 run_script。
 - **MCP**(Model Context Protocol):让应用接入外部工具的开放协议。Vela 目前只做客户端:连上 MCP server,把它们提供的工具接进干活 Agent 的工具目录,工具名写成 `mcp__<server>__<tool>`(ADR-0018)。
 - **MCP server**:按 MCP 提供工具的外部程序。本地的是 Vela 拉起的一个子进程(stdio),远程的是一个 HTTP 地址(Streamable HTTP)。在 `~/.vela/mcp.json` 里按名字定义,干活 Agent 在自己的 AgentProfile 里按名挂载;用到了才连,空闲一阵就断。
-- **挂载**:在 AgentProfile 里按名引用 skill 或 MCP server。挂载 = 可用 ≠ 信任:挂上的 MCP 工具每件任务里第一次用都要放行,不给「始终允许」(ADR-0016、ADR-0018)。
+- **挂载**:在 AgentProfile 里按名引用 skill 或 MCP server(只说干活 Agent;主 Agent 用 skill 是看目录按需取,不叫挂载,ADR-0030)。挂载 = 可用 ≠ 信任:挂上的 MCP 工具每件任务里第一次用都要放行,不给「始终允许」(ADR-0016、ADR-0018)。
 - **无人值守**:事件触发、无人在场的 agent 会话。动作分三级:白名单直通、高危绝对禁(配置也不给开)、灰区挂起等人。
 - **手**(HandsKit):全部输入合成与 AX 动作的收口单点——AX 后台主路、激活门(禁无人值守抢前台)、全局兜底路径、帧验证。
 - **键鼠令牌**(已降级):全局键鼠路径的并发保险丝。真正的机制是**激活门**——无人值守批次被原生拒绝走全局键鼠,强制 AX 后台(不抢焦点)。全局键鼠的稀缺资源是**前台焦点**:语音会话特权使用;无人值守遇 event-only 需求走推迟/挂起,不排队抢前台。
