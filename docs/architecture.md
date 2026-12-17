@@ -195,7 +195,7 @@ sequenceDiagram
 
 - **事件驱动线**：ADR-0023 与 ADR-0024 第 6 节的 0–8 步已全部落地（2026-12-12 至 12-14，最后一步合并 bcc86df）。`VELA_EVENT_DEMO=1` 的示例 tick 在默认路由表里无人接、只记录。还开着的：Webhook 与定时的设置界面（配置在 `~/.vela/triggers.json`，ADR-0024 4.10）、没人在场时的三级门控（ADR-0017）、ADR-0024 第 8 节「第一版不做」的各项。
 - **只有 ADR、没有代码**：无人值守三级制（ADR-0017）。
-- **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地）还开着的:agent 配置没有热重载、没有设置界面(改了 `~/.vela/agents/` 要重启);主 Agent 不注入 skill,也不挂 MCP server;远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
+- **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地;主 Agent 用 skill 见 ADR-0030）还开着的:没有设置界面(手改 `~/.vela/agents/`、`~/.vela/skills/`、`~/.vela/mcp.json`;运行中用 `/reload` 重新读,不自动监视,ADR-0031);主 Agent 不挂 MCP server;远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
 - **循环的钩子**：ADR-0028 第 8 节第 1 步已落地（2026-12-17）——事件实例、22 个事件、循环每个时刻一行调用、会话记录 / 对话窗口 / 两个运行器改成往实例上注册，行为与改前逐字相同（对照样本兜着）。还开着的：ADR-0026 的四件挂上来（重试策略、一步多调用的规则、空转识别的同参数重复与连续失败两种信号、收尾一问）、用量与截断、用户配置与 MCP 两种挂钩来源。
 - **HandToken**：`EventCore.HandToken` 已有实现与测试，生产代码没有调用方。
 - **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。

@@ -161,7 +161,7 @@ public struct TurnEnding: Sendable, Equatable {
     public let stuck: Bool
     /// 为什么收口
     public let reason: String
-    /// 原地打转是哪一路信号;不算原地打转时没有意义。这一版只有「连着被拦」一路,其余两路等 ADR-0026 第 4 步
+    /// 原地打转是哪一路信号(ADR-0026 第 8 节的三路);不算原地打转时没有意义
     public let cause: StuckReason
 
     public init(stuck: Bool, reason: String, cause: StuckReason = .refused) {
