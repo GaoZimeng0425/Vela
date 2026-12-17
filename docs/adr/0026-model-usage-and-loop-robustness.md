@@ -210,6 +210,41 @@
 
 有一处别照搬:DSH 的重试只接「以结束事件形式送达」的错误,适配器直接抛出来的不重试。我们的客户端是抛错的,按 4.1 写的以错误分类为准。
 
+## 14. 实施记录:第 10 节批次一(2026-12-17)
+
+由 ZCode 在 `feature/usage-types` 上做(用户 2026-12-17 定:从批次一起由 ZCode 接着做;探针先不做,未经授权不用用户的 API key)。只加类型与透传,循环的行为不变:16 个循环剧本与 2 份会话记录的对照样本逐字相同;`AgentLoop.swift` 只多了结局上的三个字段,和 `ask` 里对新两档事件的空分支。两个模块原有的测试一条断言没改,只有客户端那条「文本流」按新的事件序列补了结束原因一档。新增 23 条:`UsageTypesTests` 7、`ModelFailureClassificationTests` 5、`OpenAICompatibleClientTests` 多 4、`UsagePassThroughTests` 3、`TaskUsageTests` 2、`TaskUsageBridgeTests` 2。
+
+**起的名字**(第 7 节写「由实施定」的两项,和其余新类型;给用户过目):
+
+| 是什么 | 定成什么 |
+|---|---|
+| 用量 | `TokenUsage`:`input`(含命中缓存的部分)、`output`、`cachedInput`、`reasoningOutput`、`total`(等于输入加输出;接口没报合计时自己加)。后两项没报为空,落盘不写 |
+| 结束原因 | `ModelFinishReason`:`stop`、`length`、`toolCalls`、`contentFilter`、`sensitive`、`networkError`;认不得的写法原样留在 `unknown` |
+| 流上的新事件 | `ModelEvent.usage` 与 `.finished`:成功的那个流在 `done` 之前各至多一次,先结束原因、后用量;抛错的流、失败的那次尝试都不发 |
+| 出错分类 | `ModelFailure`:`kind` 九路——`network`、`server`、`rateLimited`、`timedOut`、`streamBroke`、`emptyReply` 值得重试,`rejected`、`overflow`、`cancelled` 不值得;另带 `retryAfter` 与 `isRetryable`。客户端的错和循环自己抛的两个错带分类(`ModelFailureCarrying`);不带的经 `modelFailure(of:)` 兜底成 `rejected` |
+| 工具上的两个声明 | `needsFreshObservation`(默认真)、`runsConcurrently`(默认假),`ToolSpec` 与 `AgentTool` 各加;落盘只写非默认,不下发给模型 |
+| 原地打转的原因 | `StuckReason`:`refused`、`repeatedCall`、`repeatedFailure`;`TurnEnding.cause`(默认 `refused`);`LoopOutcome` 多 `stuckReason`、`truncated`、`droppedCalls` |
+| 账条目与会话记录 | `LedgerEntry.usage`、`interrupted`;会话记录条目上同名两项;收尾行 `TaskRunEnd.usage`;`SessionEnd.Outcome.truncated` |
+| 任务 | `WorkerTaskFailure.truncated`、`WorkerTaskResult.usage`;看板的 `TaskTokenUsage`(与 `TokenUsage` 同形,看板不依赖 AgentCore)、`TaskCard.usage`、`TaskFailureReason.truncated`(写法 `truncated`);文案「输出被截断」 |
+| 设置与请求参数 | `ModelPreferences.maxOutputTokens`(键 `vela.model.maxOutputTokens`,默认 32768)、`preservesThinking`(键 `vela.model.preserveThinking`,默认关);客户端新增 `Config.clearThinking`,`maxTokens` 照旧;`ModelError.http` 多带 `retryAfter` |
+
+上下文窗口的设置项原先就有(键 `vela.model.contextWindow`),默认值仍是 128000;改成 1000000、连同第 1 步那条「不再过早触发压缩」的验收,归批次乙。
+
+**上线后会变的只有一处**:单次输出上限从写死的 2048 改成读设置,默认 32768(第 4.2 节)——决策、视觉、压缩写检查点的请求都跟着变。要退回 2048:`defaults write vela.model.maxOutputTokens 2048`。设置页的控件归批次乙。不变的:保留式思考默认关,请求里不带 `thinking`;被模型安全策略拦下(`sensitive`)与推理中途断开(`network_error`)的流照旧抛错、不交付。
+
+**没验的**(都要真实请求;探针没授权):
+
+- `usage` 的字段形状按文档写:输入、输出、合计在顶上,缓存与思考在明细对象里;旧写法(明细放在顶上)也认。真实响应没对过;对不上时只改 `StreamAccumulator.usage(of:)`,不动中立类型。
+- `thinking.clear_thinking` 的线上形状没验过;默认关,今天不生效。
+- `max_tokens` 发 32768 端点收不收没试过(模型页写最大输出 128K)。
+- `--selftest llm` 现在多打印一行用量、一行结束原因;拿到授权后跑一次就能对形状。
+
+**测试缺口**:`WorkerAgentPool.emitResult` 里「结果事件正文带用量」那一行没有端到端测试——这一版循环还不往任务结果里放用量,那段今天空跑。它两侧各有单元测试(`usageJSON` 的形状、看板读回),端到端的那条等批次丙做用量累加时补。
+
+**反向验证**(逐个把实现改坏,看测试红不红):18 处——账条目与会话记录条目不写用量、旧记录读回「被打断」为真、记录器丢用量、账条目落成记录行时丢用量、收尾行两种结果各丢用量、看板两种结果各不收用量、客户端不认明细对象里的缓存数、429 不归限流、丢掉 `Retry-After`、工具声明不落盘、不是原地打转也带原因、客户端不读用量、截断的文案、不报结束原因、`Retry-After` 不封顶——逐个都有测试红。其中「账条目落成记录行时丢用量」第一轮漏网(原先只测了反方向),已补断言。
+
+**顺手修的一处**:`Retry-After` 给了天文数字时,换算成时长会溢出崩溃(`Duration.seconds` 对超出范围的数直接崩;原先的 `Int(seconds * 1000)` 同样),一个响应头就能让应用退出。改成最多按一天算,有测试钉着。
+
 ## Consequences
 
 - **正面**:花了多少、缓存命中多少看得见;压缩不再按猜的数字过早触发;模型偶发出错不再让干到一半的任务整件失败;空转最多 6 步就收口并留下进展;批量读图与派活省掉每步一个来回。
