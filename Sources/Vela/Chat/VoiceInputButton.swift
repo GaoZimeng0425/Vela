@@ -40,7 +40,14 @@ struct VoiceInputButton: View {
                 .padding(.horizontal, 12)
                 .transition(.opacity)
         case .transcribing:
-            ProgressView().controlSize(.small)
+            if reduceMotion {
+                // 系统开了「减少动态效果」:转圈换成静态的省略号
+                Image(systemName: "ellipsis")
+                    .font(DesignTokens.Typography.iconMd)
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
         }
     }
 

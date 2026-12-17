@@ -108,7 +108,7 @@
 - **一个开关,两处入口**:SwiftUI 的视图读环境里的 `accessibilityReduceMotion`;AppKit 那侧读 `NSWorkspace.accessibilityDisplayShouldReduceMotion`(StatusSurface 的 `ReducedMotion`,测试可以换成固定值)。两边是同一个系统设置。
 - **状态切换不加动画**:所有状态切换的过渡走同一个修饰器 `stateChangeAnimation(value:)`(StatusSurface),开着时传 `nil`;原先各处直接写的 `.animation(DesignTokens.Motion.stateChange, …)` 全部换成它。
 - **退场时长归零**:`PanelKit.fadeOut` 的时长经 `ReducedMotion.duration`,开着时是 0。
-- **符号动画停掉**:声纹、星芒、齿轮的 `symbolEffect` 在开着时不激活;「进行中」的三个点不跳,静态停着。
+- **符号动画停掉**:声纹、星芒、齿轮的 `symbolEffect` 在开着时不激活;「进行中」的三个点不跳,静态地全亮;工具行里正在跑的、语音按钮转写中的两处转圈进度指示换成静态的省略号。
 - **语音按钮的形变改成直接切换**:开着时不加弹簧。
 - **不算在内的**:语音按钮里随音量跳动的声纹条是音量表,跟着麦克风的电平变,不是动画,照旧。
 - **没实测的**:没有在这台机器上拨过系统开关(那是用户的系统设置)。验了的只有时长归零的纯逻辑(`ReducedMotionTests`);SwiftUI 这边「开着时各处传进去的是 nil」只有代码路径,没有测试——要用户拨一下系统设置看效果。

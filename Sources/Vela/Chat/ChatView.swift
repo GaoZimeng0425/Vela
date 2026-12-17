@@ -556,17 +556,17 @@ private struct ToolGroup: View {
 }
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
-    // 系统开了「减少动态效果」:三个点不跳,静态地停着(DESIGN.md「动效」)
+    // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
             Group {
                 if reduceMotion {
-                    dots(lit: -1)
+                    dots(lit: [0, 1, 2])
                 } else {
                     TimelineView(.animation(minimumInterval: 0.15)) { context in
-                        dots(lit: Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3)
+                        dots(lit: [Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3])
                     }
                 }
             }
@@ -575,13 +575,13 @@ private struct TypingIndicator: View {
         }
     }
 
-    /// `lit` 是此刻亮着的那一个的序号;负数表示都不亮
-    private func dots(lit: Int) -> some View {
+    /// `lit` 是此刻亮着的那些点的序号
+    private func dots(lit: [Int]) -> some View {
         HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { index in
                 // 跳动的三个点的两档明暗:动画相位,不在白阶刻度里(DESIGN.md 没给这处令牌)
                 Circle()
-                    .fill(Color.white.opacity(index == lit ? 0.75 : 0.30))
+                    .fill(Color.white.opacity(lit.contains(index) ? 0.75 : 0.30))
                     .frame(width: 6, height: 6)
             }
         }
@@ -699,6 +699,8 @@ private struct ToolLine: View {
     let name: String
     let summary: String
     let status: ChatFeed.ToolStatus
+    // 系统开了「减少动态效果」:转圈换成静态的省略号(DESIGN.md「动效」)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -731,7 +733,12 @@ private struct ToolLine: View {
     @ViewBuilder
     private var icon: some View {
         switch status {
-        case .running: ProgressView().controlSize(.mini)
+        case .running:
+            if reduceMotion {
+                Image(systemName: "ellipsis").font(DesignTokens.Typography.iconXs)
+            } else {
+                ProgressView().controlSize(.mini)
+            }
         case .ok: Image(systemName: "checkmark").foregroundStyle(DesignTokens.Colors.green)
         case .failed: Image(systemName: "xmark").foregroundStyle(DesignTokens.Colors.red)
         }
