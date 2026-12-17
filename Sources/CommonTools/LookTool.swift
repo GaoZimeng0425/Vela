@@ -13,6 +13,9 @@ public struct LookTool: AgentTool {
     ]
     /// 只读的网络调用:被打断就立即放弃(不像 GUI 动作需要做完)
     public let interruptible = true
+    /// 不改屏幕,不必先看最新观察;可以和同批其他只读调用同时跑(ADR-0026 第 7 节)
+    public let needsFreshObservation = false
+    public let runsConcurrently = true
 
     private let vision: any LanguageModel
     /// 截图不含 Vela 自己的窗口(截图器排除自身),对话窗口在前也不用先切前台。

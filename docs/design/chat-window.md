@@ -10,7 +10,7 @@
 
 ## 顶栏
 
-- 左边是头像与名字:头像是帆形 logo 染成白色(应用自己的标记,不用渐变,也不叠星芒),名字 17 号(`components.window-title`),下面一粒状态点(`components.status-dot-idle` / `components.status-dot-running`)配一句「在线」或「正在处理…」。
+- 左边是头像与名字:头像是帆形 logo 染成白色(应用自己的标记,不用渐变,也不叠星芒),名字 17 号(`components.window-title`),下面一粒状态点(`components.status-dot-idle` / `components.status-dot-running`)配一句状态行:「在线」或「正在处理…」;模型接口回报过用量时,后面接「 · 上下文 24K/1M · 缓存命中 88%」(取最近一条回复的用量,没有数据就不接;ADR-0026 第 3 节)。
 - 右边是置顶与关闭(`components.icon-button`)。
 - 消息滚到顶栏下面时,由系统的滚动边缘过渡糊开。
 

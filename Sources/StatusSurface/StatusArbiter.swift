@@ -1,6 +1,6 @@
 import Foundation
 
-/// 几路来源共用一个状态浮窗时按来源排先后(ADR-0024 第 6 步):放行 > 收音 > 主 Agent > 空闲。
+/// 几路来源共用一个状态浮窗时按来源排先后(ADR-0024 第 6 步):放行 > 收音 > 主 Agent > 干活 Agent 重试 > 空闲。
 /// 每路各拿一个 `presenter(for:)`,只说自己的状态;浮窗显示排在最前、还没回空闲的那一路。
 /// 排在后面的一路说的话先记着,前面的回空闲时接着显示它;一路回空闲、后面也都空闲,浮窗才回空闲(淡出)。
 /// 出错提示不占位:排在前面的没在说话就显示,过 `errorHold` 再把当前最前那一路的状态重放回来(浮窗不会因出错丢掉它);
@@ -11,6 +11,9 @@ import Foundation
 public final class StatusArbiter {
     /// 来源,大的排前面
     public enum Source: Int, Comparable, CaseIterable, Sendable {
+        /// 干活 Agent 重试模型请求(ADR-0026 4.1):排最后——别把主 Agent、收音、放行盖掉,
+        /// 前面的都说完才显示它;重试结束回空闲,自动交回
+        case workerRetry = 0
         case mainAgent = 1
         /// 收音(听写、Agent 热键、对话窗口语音按钮)
         case capture = 2

@@ -153,6 +153,9 @@ public struct ListAppsTool: AgentTool {
     ]
     /// 一次最多列多少个名字(超出提示用 query 缩小)
     static let limit = 200
+    /// 不改屏幕,不必先看最新观察;可以和同批其他只读调用同时跑(ADR-0026 第 7 节)
+    public let needsFreshObservation = false
+    public let runsConcurrently = true
 
     private let catalog: any AppCataloging
     /// 状态块回执(状态块 v1):列过的应用名进 <vela:ctx>,这场不必再列

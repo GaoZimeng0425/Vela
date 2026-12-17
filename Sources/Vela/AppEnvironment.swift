@@ -295,7 +295,7 @@ final class AppEnvironment: ObservableObject {
         }
         // 两类 Agent(ADR-0024 第 6 节第 6 步):主 Agent 只派活、转述;干活 Agent 一次性、执行类工具只在它们手里。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
-        let chatFeed = ChatFeed()
+        let chatFeed = ChatFeed(contextWindow: ModelPreferences.contextWindow)  // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
@@ -332,7 +332,9 @@ final class AppEnvironment: ObservableObject {
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
-                skillText: { names in await skills.prompt(named: names) })
+                skillText: { names in await skills.prompt(named: names) },
+                // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
+                status: statusArbiter.presenter(for: .workerRetry))
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)

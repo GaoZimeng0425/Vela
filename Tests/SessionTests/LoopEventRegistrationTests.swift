@@ -42,11 +42,13 @@ struct LoopEventRegistrationTests {
                       main.events.hookNames(for: InputRead.self), main.events.hookNames(for: RequestAppended.self)] {
             #expect(names.first == "会话记录")
         }
-        for names in [main.events.hookNames(for: Appended.self), main.events.hookNames(for: Thinking.self),
+        for names in [main.events.hookNames(for: Thinking.self),
                       main.events.hookNames(for: TextDelta.self), main.events.hookNames(for: Executing.self),
                       main.events.hookNames(for: InputRead.self)] {
             #expect(names == ["会话记录", "主 Agent 运行器"])
         }
+        // 入账播报上,重试策略也接(它要在重试后的回复入账时把浮窗交回);仍排在会话记录与运行器之后
+        #expect(main.events.hookNames(for: Appended.self) == ["会话记录", "主 Agent 运行器", "重试策略"])
         // 请求配置入账只有会话记录接;检查点排在会话记录与压缩结束的记录之后(取段 id 时换段已经发生)
         #expect(main.events.hookNames(for: RequestAppended.self) == ["会话记录"])
         #expect(main.events.hookNames(for: CompactionAppended.self) == ["会话记录", "主 Agent 运行器", "主 Agent 运行器"])

@@ -163,7 +163,8 @@ final class MainAgentTools: ToolExecuting {
     nonisolated static let loadSkillSpec = ToolSpec(name: loadSkillToolName, description: """
         取一个 skill 的正文(用户写好的做法、流程与约定):系统提示词末尾的 skill 目录里列着有哪些。\
         要求对得上某个 skill 时先取再照做;用户用 $名字 点名的已附在输入里,不必再取。
-        """, parameters: [ToolParam(type: "string", name: "name", description: "skill 名(目录里的名字)")])
+        """, parameters: [ToolParam(type: "string", name: "name", description: "skill 名(目录里的名字)")],
+        needsFreshObservation: false)
 
     nonisolated static func specs(kinds: [(id: String, summary: String)]) -> [ToolSpec] {
         let list = kinds.map { "\($0.id):\($0.summary)" }.joined(separator: ";")
@@ -174,12 +175,12 @@ final class MainAgentTools: ToolExecuting {
                 """, parameters: [
                     ToolParam(type: "string", name: "kind", description: "活的类型:\(kinds.map(\.id).joined(separator: " / "))", required: false),
                     ToolParam(type: "string", name: "instruction", description: "任务说明,必须自足(干活 Agent 看不到这段对话)", required: false),
-                    ToolParam(type: "string", name: "task_id", description: "捎话时:要捎给的任务号", required: false),
-                    ToolParam(type: "string", name: "notice", description: "捎话时:要带的话", required: false),
-                ]),
+                ToolParam(type: "string", name: "task_id", description: "捎话时:要捎给的任务号", required: false),
+                ToolParam(type: "string", name: "notice", description: "捎话时:要带的话", required: false),
+                ], needsFreshObservation: false),
             ToolSpec(name: stopToolName, description: "停止一件任务(用户说不要做了)。", parameters: [
                 ToolParam(type: "string", name: "task_id", description: "任务号"),
-            ]),
+            ], needsFreshObservation: false),
             ToolSpec(name: searchToolName, description: """
                 翻记录:查过去的事。三种问法选一种:\
                 按任务号(task_id):在跑的给看板上的状态,已结束的给会话记录原文(已清就给记忆里的档案);\
@@ -193,7 +194,7 @@ final class MainAgentTools: ToolExecuting {
                     ToolParam(type: "string", name: "query", description: "要找的字(按字面)", required: false),
                     ToolParam(type: "string", name: "from", description: "起始日期 yyyy-MM-dd(本地时间;不填从 to 往前 30 天)", required: false),
                     ToolParam(type: "string", name: "to", description: "截止日期 yyyy-MM-dd(含当天;不填到现在)", required: false),
-                ]),
+                ], needsFreshObservation: false),
             ToolSpec(name: saveToolName, description: """
                 记下来:把用户这一轮说的话照抄成一条笔记,长期记住(偏好、长期有效的要求、还没完的事)。\
                 text 必须是用户原话里能独立看懂的一段(至少 4 个字),不改写、不总结、不剪掉否定词;\
@@ -202,7 +203,7 @@ final class MainAgentTools: ToolExecuting {
                 """, parameters: [
                     ToolParam(type: "string", name: "text", description: "照抄的用户原话", required: false),
                     ToolParam(type: "string", name: "delete", description: "要删的笔记编号", required: false),
-                ]),
+                ], needsFreshObservation: false),
         ]
     }
 }

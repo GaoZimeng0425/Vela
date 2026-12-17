@@ -178,4 +178,90 @@ struct TaskCardApproverTests {
         panel.onGateDecision?(true)
         #expect(await plain.value == .allowed)
     }
+
+    // MARK: - 同一件任务排队(ADR-0026 第 7 节:同时读不同文件夹的图,几张放行都到放行中心,一次挂一张)
+
+    @Test("同一件任务并发两个放行:先挂第一张,处理完再挂第二张;卡上始终只有当前这一张")
+    func sameTaskQueuesByOrder() async {
+        let center = TaskCardApprover()
+        let first = Task { await center.approver(for: "a").approve(reason: "第一张", alwaysRule: nil) }
+        await firstValue(of: center.$pending) { $0.count == 1 }
+        let second = Task { await center.approver(for: "a").approve(reason: "第二张", alwaysRule: nil) }
+        try? await Task.sleep(for: .milliseconds(30))
+        // 第二张还在排队:没有挂出来,先处理第一张
+        #expect(center.pending.map(\.reason) == ["第一张"])
+        center.decide(taskID: "a", approved: true)
+        #expect(await first.value == .allowed)
+        await firstValue(of: center.$pending) { $0.first?.reason == "第二张" }
+        center.decide(taskID: "a", approved: false)
+        #expect(await second.value == .denied)
+        #expect(center.pending.isEmpty)
+    }
+
+    @Test("同一件任务并发两个放行,别的任务照旧同时各等各的")
+    func otherTaskStillIndependent() async {
+        let center = TaskCardApprover()
+        let mine1 = Task { await center.approver(for: "a").approve(reason: "a1", alwaysRule: nil) }
+        await firstValue(of: center.$pending) { $0.count == 1 }
+        let mine2 = Task { await center.approver(for: "a").approve(reason: "a2", alwaysRule: nil) }
+        let other = Task { await center.approver(for: "b").approve(reason: "b1", alwaysRule: nil) }
+        await firstValue(of: center.$pending) { $0.count == 2 }
+        #expect(center.pending.map(\.taskID) == ["a", "b"])  // a 只挂了一张,b 各等各的
+        center.decide(taskID: "a", approved: true)
+        center.decide(taskID: "b", approved: true)
+        #expect(await mine1.value == .allowed)
+        #expect(await other.value == .allowed)
+        await firstValue(of: center.$pending) { $0.map(\.taskID) == ["a"] }
+        center.decide(taskID: "a", approved: true)
+        #expect(await mine2.value == .allowed)
+        #expect(center.pending.isEmpty)
+    }
+
+    @Test("排着的请求,时限从挂出来的那一刻起算")
+    func queuedTimerStartsWhenPresented() async {
+        let center = TaskCardApprover(timeout: .milliseconds(250))
+        let clock = ContinuousClock()
+        let first = Task { await center.approver(for: "a").approve(reason: "第一张", alwaysRule: nil) }
+        await firstValue(of: center.$pending) { $0.count == 1 }
+        let second = Task { await center.approver(for: "a").approve(reason: "第二张", alwaysRule: nil) }
+        try? await clock.sleep(for: .milliseconds(100))  // 第一张挂着等了 100ms:第二张的时限还没开始走
+        let decided = clock.now
+        center.decide(taskID: "a", approved: true)
+        #expect(await first.value == .allowed)
+        #expect(await second.value == .denied)
+        // 第二张拿到整段 250ms(从挂出来起算):从放行第一张到它超时约 250ms;若从入队起算,只剩约 150ms
+        let elapsed = clock.now - decided
+        #expect(elapsed > .milliseconds(200))
+        #expect(center.takeTimedOut(taskID: "a"))
+    }
+
+    @Test("排着的请求遇到运行停止:挂出来的与排着的一起立即以拒绝返回")
+    func cancelFlushesQueuedOnes() async {
+        let center = TaskCardApprover()
+        let first = Task { await center.approver(for: "a").approve(reason: "r1", alwaysRule: nil) }
+        await firstValue(of: center.$pending) { $0.count == 1 }
+        let second = Task { await center.approver(for: "a").approve(reason: "r2", alwaysRule: nil) }
+        let third = Task { await center.approver(for: "a").approve(reason: "r3", alwaysRule: nil) }
+        try? await Task.sleep(for: .milliseconds(30))
+        first.cancel()
+        second.cancel()
+        third.cancel()
+        #expect(await first.value == .denied)
+        #expect(await second.value == .denied)
+        #expect(await third.value == .denied)
+        #expect(center.pending.isEmpty)
+        #expect(!center.takeTimedOut(taskID: "a"))  // 是停止,不是超时
+    }
+
+    @Test("超时只收挂出来的那张,排着的等它自己的时限")
+    func timeoutOnlySettlesShownOne() async {
+        let center = TaskCardApprover(timeout: .milliseconds(40))
+        let first = Task { await center.approver(for: "a").approve(reason: "r1", alwaysRule: nil) }
+        await firstValue(of: center.$pending) { $0.count == 1 }
+        let second = Task { await center.approver(for: "a").approve(reason: "r2", alwaysRule: nil) }
+        #expect(await first.value == .denied)  // 第一张超时
+        await firstValue(of: center.$pending) { $0.first?.reason == "r2" }  // 第二张这时才挂出来
+        #expect(await second.value == .denied)  // 它自己的 40ms 到点也超时
+        #expect(center.pending.isEmpty)
+    }
 }

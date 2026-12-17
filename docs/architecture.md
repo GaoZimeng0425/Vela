@@ -1,6 +1,6 @@
 # Vela 架构总览
 
-> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 客户端(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
+> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 客户端(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法;2026-12-18 按 ADR-0026 各批次落地的情况同步(用量读记与显示、出错重试、输出被截断、被打断入账、一步多调用、空转识别三路信号、收尾一问)。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
 > 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0029`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
@@ -156,7 +156,7 @@ sequenceDiagram
 ## 三、贯穿全仓的不变量
 
 1. **装配单点**：产品路径上只有 `Sources/Vela/AppEnvironment.swift` 引用具体实现（`--selftest` 诊断入口除外）；其他模块只认协议。换 ASR / TTS / LLM / 注入实现 = 新实现 + 组装根改一行。
-2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行一个调用 → 回喂」。门控、预算是 `ToolExecuting` 装饰器；状态块、记忆目录、空转识别是挂在循环事件实例（`LoopEvents`）上的钩子（ADR-0028），循环不认识它们中的任何一个。
+2. **循环单点**：`AgentCore.AgentLoop` 是全仓唯一决策循环，只做「观察 → 问模型 → 执行这一步的调用 → 回喂」（一步可以有几个调用：不用看最新屏幕的只读调用能同时跑，会改屏幕的一步只做一个，ADR-0026）。门控、预算是 `ToolExecuting` 装饰器；状态块、记忆目录、空转识别、一步多调用的规则、重试策略、收尾一问都是挂在循环事件实例（`LoopEvents`）上的钩子（ADR-0028），循环不认识它们中的任何一个。
 3. **并发单点**：`SessionCoordinator` 保证同一时刻只有一场收音会话（听写、Agent 热键、对话窗口语音按钮），新按下 = 取消旧的那场并等它收尾。主 Agent 的运行不在这里：说出的话、打的字、任务结果都作为事件经 `EventHub` 进主 Agent，它自己的运行链保证同一时刻只跑一次运行，运行中来的输入进插队格或排队格、不打断（ADR-0024 4.4）；**停止 = `Task.cancel()`**，只能手动。
 4. **依赖方向**：`Vela → Session → 能力模块 → AgentCore`，`EventCore`、`TaskBoard`、`Memory` 同样在叶子（互不 import）,`MCPServer` 只依赖 `AgentCore`。`ComputerUse` 不 import `CommonTools / Session`，`ScreenContext` 不 import `ComputerUse`。
 5. **一个能力 = 一块外部地基**（ADR-0022）：自带网络 API、进程、权限域或生命周期的才配独立模块；同基座的小工具留在原模块。
@@ -185,8 +185,8 @@ sequenceDiagram
 | 路由表 | `EventCore.RouteTableLoader` + `Vela.BuiltinRoutes` | 内建默认表 + `~/.vela/routes.json`（存在就整份替换）；校验不过沿用上一份有效的表并提示；监视目录热重载 |
 | 任务看板 | `TaskBoard.TaskLedger` + `Vela.TaskBoardNode` | 收 `task.*` 建卡走列；启动先补发上次没跑完的任务的失败事件，再从 0 重放 |
 | 插队与排队 | `AgentCore.AgentInbox` + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（任务结果三类经路由表进主 Agent 的排队格，原因是「已停止」的失败除外） |
-| 循环的钩子 | `AgentCore.LoopEvents` + `LoopPoints` / `LoopBroadcasts` / `LoopBuiltins` | 循环只留骨架,从头到尾 22 个固定时刻各往事件实例发一次(14 个能给结论的点 + 8 种播报),挂上去的按注册先后一个个来;空转识别、状态块、记忆目录写成挂钩(重试策略、一步多调用的规则、收尾一问只搭了骨架,挂钩待挂,ADR-0026),循环不认识它们;两个运行器各自建实例、先注册会话记录(落盘要先于界面);用户配置与 MCP 的钩子留了位置没做(ADR-0028) |
-| 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上 |
+| 循环的钩子 | `AgentCore.LoopEvents` + `LoopPoints` / `LoopBroadcasts` / `LoopBuiltins` | 循环只留骨架,从头到尾 22 个固定时刻各往事件实例发一次(14 个能给结论的点 + 8 种播报),挂上去的按注册先后一个个来;状态块、记忆目录、空转识别(连着被拦、同参数重复、连续失败三路信号)、一步多调用的规则、重试策略、收尾一问都是挂钩(ADR-0028、ADR-0026),循环不认识它们;两个运行器各自建实例、先注册会话记录(落盘要先于界面);用户配置与 MCP 的钩子留了位置没做(ADR-0028) |
+| 总账与瘦身 | `AgentCore.Conversation` + `ToolResultSlimming` | 带序号的只追加账，原样 / 模型两个投影；模型回复的条目带接口回报的用量与请求戳;超触发线时把过长工具结果在模型视图里换成短版，原条目仍在账上;触发线按账上最近一条带用量的回复校准字符估算(ADR-0026 第 3 节) |
 | UI 面 | `StatusSurface` / `Vela/Chat` / `Vela/Settings` | 状态浮窗是会话期临时面板；对话窗口常驻且可滚动；设置只在菜单里打开 |
 
 数据根目录 `~/.vela`：`sessions/`（会话记录与录音）、`events.sqlite`（事件日志库）、`routes.json`（用户路由表，可选）、`triggers.json`（Webhook 与定时入口配置，可选，ADR-0024 4.10）、`schedule-state.json`（定时的处理进度）、`always-allow.json`（「始终允许」清单，ADR-0025）、`memory/`（记忆，Markdown，不过期，ADR-0024 4.9）、`agents/`（用户定义的干活 Agent,可选,ADR-0016）、`skills/`（skill,可选,ADR-0016）、`mcp.json`（MCP server 定义,可选,含密钥,ADR-0018）、用量统计；EventCore 不再读写 `events.jsonl`（ADR-0023 第 10 节第 1 条），ADR-0020 的旧目录搬迁仍会把它搬进 `~/.vela`；启动时从旧目录 `~/Library/Application Support/Vela` 搬迁（ADR-0020）。
@@ -196,7 +196,7 @@ sequenceDiagram
 - **事件驱动线**：ADR-0023 与 ADR-0024 第 6 节的 0–8 步已全部落地（2026-12-12 至 12-14，最后一步合并 bcc86df）。`VELA_EVENT_DEMO=1` 的示例 tick 在默认路由表里无人接、只记录。还开着的：Webhook 与定时的设置界面（配置在 `~/.vela/triggers.json`，ADR-0024 4.10）、没人在场时的三级门控（ADR-0017）、ADR-0024 第 8 节「第一版不做」的各项。
 - **只有 ADR、没有代码**：无人值守三级制（ADR-0017）。
 - **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地;主 Agent 用 skill 见 ADR-0030）还开着的:没有设置界面(手改 `~/.vela/agents/`、`~/.vela/skills/`、`~/.vela/mcp.json`;运行中用 `/reload` 重新读,不自动监视,ADR-0031);主 Agent 不挂 MCP server;远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
-- **循环的钩子**：ADR-0028 第 8 节第 1 步已落地（2026-12-17）——事件实例、22 个事件、循环每个时刻一行调用、会话记录 / 对话窗口 / 两个运行器改成往实例上注册，行为与改前逐字相同（对照样本兜着）。还开着的：ADR-0026 的四件挂上来（重试策略、一步多调用的规则、空转识别的同参数重复与连续失败两种信号、收尾一问）、用量与截断、用户配置与 MCP 两种挂钩来源。
+- **循环的钩子与循环健壮性**：ADR-0028 第 8 节两步都已落地（2026-12-17 至 12-18）——事件实例、22 个事件、循环每个时刻一行调用;ADR-0026 的各批次也已合并:用量读记与显示、估算锚定、出错重试、输出被截断、被打断的半句入账、一步多调用、空转识别三路信号、收尾一问(实施记录见 ADR-0026 第 14–17 节)。还开着的:思考内容回传(等探针,要用 API key);用户配置与 MCP 两种挂钩来源(ADR-0028);真机复测还没做——重试、截断、并行读图都只在测试里用假模型验过,没对过真实接口。
 - **HandToken**：`EventCore.HandToken` 已有实现与测试，生产代码没有调用方。
 - **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。
 - 已有的调试入口：`VELA_AGENT_DEMO=1`（跳过收音跑全管道）、`VELA_AGENT_POINTS`（假指点）、`VELA_EVENT_DEMO=1`、`--selftest`。

@@ -313,6 +313,8 @@ public struct FindControlTool: AgentTool {
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "query", description: "要找的文字,如 发送/搜索/收件人"),
     ]
+    /// 不改屏幕,不必先看最新观察;但用共享的快照器,不并行——一轮只做它一个(ADR-0026 第 7 节)
+    public let needsFreshObservation = false
 
     private let find: @Sendable (String) async -> ControlSearch
     /// 状态块回执(状态块 v1):搜到的 ref 进 <vela:ctx>,后续轮直接引用(失效会报错)
