@@ -161,6 +161,8 @@ public struct ToolRemovalBlock: Sendable, Equatable, Codable {
 
 /// 消息内容块:case 照 DSH `ContentBlockMap`(llm/llm/src/types.ts:144-152)。
 /// 工具增删块只属于 developer 消息。线上形状是平铺的对象:判别键在 "type" 字段里。
+/// DSH 的块表可合并扩展,运行时不校验块类型;本构建不认识的块照它放行,整个对象原样留在 `unknown` 里
+/// (怎么解读交给模型接口那一层;本构建的校验只认得出它不是文本块)。
 public enum ContentBlock: Sendable, Equatable {
     case text(TextBlock)
     case reasoning(ReasoningBlock)
@@ -169,6 +171,8 @@ public enum ContentBlock: Sendable, Equatable {
     case toolCall(ToolCallBlock)
     case toolAddition(ToolAdditionBlock)
     case toolRemoval(ToolRemovalBlock)
+    /// 本构建不认识的块:类型与全部字段原样保留。
+    case unknown(type: String, fields: JSONValue)
 
     private enum TypeKey: String, Decodable {
         case text
@@ -188,7 +192,8 @@ public enum ContentBlock: Sendable, Equatable {
 extension ContentBlock: Codable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        switch try container.decode(TypeKey.self, forKey: .type) {
+        let type = try container.decode(String.self, forKey: .type)
+        switch TypeKey(rawValue: type) {
         case .text:
             self = .text(TextBlock(text: try container.decode(String.self, forKey: .text)))
         case .reasoning:
@@ -208,10 +213,18 @@ extension ContentBlock: Codable {
             self = .toolAddition(ToolAdditionBlock(toolName: try container.decode(String.self, forKey: .toolName)))
         case .toolRemoval:
             self = .toolRemoval(ToolRemovalBlock(toolName: try container.decode(String.self, forKey: .toolName)))
+        case nil:
+            self = .unknown(type: type, fields: try JSONValue(from: decoder))
         }
     }
 
     public func encode(to encoder: any Encoder) throws {
+        // 不认识的块整个对象原样写回:它没有固定的键,走单值容器,不建键容器。
+        if case .unknown(_, let fields) = self {
+            var single = encoder.singleValueContainer()
+            try single.encode(fields)
+            return
+        }
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .text(let block):
@@ -238,6 +251,9 @@ extension ContentBlock: Codable {
         case .toolRemoval(let block):
             try container.encode("tool-removal", forKey: .type)
             try container.encode(block.toolName, forKey: .toolName)
+        case .unknown:
+            // 上面已经原样写回并返回。
+            break
         }
     }
 }

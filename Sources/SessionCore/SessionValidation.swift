@@ -10,28 +10,64 @@ import Foundation
 /// surface 事件载荷里,模型可见消息的公共检查(五种产消息事件)。
 /// // DSH core/session/src/validation.ts:289-339
 public func assertMessageEventShape(_ event: SessionEvent, subject: String) throws {
+    // 角色与事件的类型绑死、来源的种类与角色绑死(validation.ts:303-306、317-335):TS 里由字面量类型钉住;
+    // Swift 的 role 与 kind 存的是普通字符串,解码进来的外来值要在这里复核——否则一条 user/message
+    // 能带着 role:"assistant" 进日志,再经消息层编码时被悄悄改写。
+    func requireRole(_ actual: String, _ expected: String) throws {
+        if actual != expected {
+            throw SessionError.invalidPayload("\(subject) message must have role \"\(expected)\"")
+        }
+    }
+    func requireSourceKind(_ actual: String) throws {
+        if actual.isEmpty {
+            throw SessionError.invalidPayload("\(subject) message has invalid source")
+        }
+    }
     let message: SessionMessage
     switch event.data {
-    case .userMessage(let m): message = .user(m)
-    case .developerMessage(let d): message = .developer(d.message)
-    case .systemMessage(let d): message = .system(d.message)
-    case .assistantMessage(let d): message = .assistant(d.message)
-    case .toolResult(let d): message = .tool(d.message)
+    case .userMessage(let m):
+        try requireRole(m.role, "user")
+        try requireSourceKind(m.source.kind)
+        message = .user(m)
+    case .developerMessage(let d):
+        try requireRole(d.message.role, "developer")
+        try requireSourceKind(d.message.source.kind)
+        message = .developer(d.message)
+    case .systemMessage(let d):
+        try requireRole(d.message.role, "system")
+        try requireSourceKind(d.message.source.kind)
+        message = .system(d.message)
+    case .assistantMessage(let d):
+        try requireRole(d.message.role, "assistant")
+        try requireSourceKind(d.message.source.kind)
+        message = .assistant(d.message)
+    case .toolResult(let d):
+        try requireRole(d.message.role, "tool")
+        try requireSourceKind(d.message.source.kind)
+        message = .tool(d.message)
     default: return
+    }
+    // 图片块的 offloaded 是只写 true 的标记(DSH llm/llm/src/types.ts:497 `offloaded?: true`)。
+    for block in message.content {
+        if case .image(let image) = block, let offloaded = image.offloaded, !offloaded {
+            throw SessionError.invalidPayload("\(subject) has an invalid offloaded image marker")
+        }
     }
     if message.id.isEmpty {
         throw SessionError.invalidPayload("\(subject) lacks an identified message")
     }
     switch message {
     case .system(let m):
-        // system/message 的来源必须是 system-prompt(类型已定);值域检查交给段归属校验。
+        if m.source.kind != "system-prompt" {
+            throw SessionError.invalidPayload("\(subject) message must have system-prompt source")
+        }
         try assertSystemSectionMetadata(m.source, content: m.content, subject: subject)
     case .assistant(let m):
-        if m.source.provider.isEmpty || m.source.model.isEmpty {
+        if m.source.kind != "model" || m.source.provider.isEmpty || m.source.model.isEmpty {
             throw SessionError.invalidPayload("\(subject) message must have model source")
         }
     case .tool(let m):
-        if m.source.callId.isEmpty {
+        if m.source.kind != "tool" || m.source.callId.isEmpty {
             throw SessionError.invalidPayload("\(subject) message must have tool source")
         }
         if m.toolCallId != m.source.callId {
@@ -139,6 +175,40 @@ public func validateSessionEventData(_ event: SessionEvent, subject: String) thr
     // tool/result 的 error 只许在 isError 时出现(surface.ts:212-219)。
     if case .toolResult(let data) = event.data, data.error != nil, data.message.isError != true {
         throw SessionError.invalidPayload("\(subject) error requires message.isError === true")
+    }
+    // 只写 true 的标记:出现即必须为 true。TS 里这些字段的类型是字面量 `true`;Swift 存成 `Bool?`,
+    // 调用方传 false 或解码进来 false 都要在运行时拒(DSH core/session/src/types.ts:368、414、447,
+    // validation.ts:164-171)。不拒的后果不只形状:同一条事件追加时放行、做种子(分叉、恢复)时被拒,
+    // 子会话的构造直接抛错。
+    func requireTrueIfPresent(_ value: Bool?, _ marker: String) throws {
+        if let value, !value {
+            throw SessionError.invalidPayload("\(subject) has an invalid \(marker) marker")
+        }
+    }
+    switch event.data {
+    case .assistantMessage(let data):
+        try requireTrueIfPresent(data.interrupted, "interrupted")
+    case .sessionEndSeed(let data):
+        try requireTrueIfPresent(data.inherited, "inherited")
+    case .requestHeader(let data):
+        try requireTrueIfPresent(data.startsSeries, "startsSeries")
+        if let defaults = data.header.adapterDefaults {
+            // 标记只有 true 一种取值;true 的标记必须对应配置里有这个字段。
+            if let marker = defaults.reasoningEffort, marker != true || data.header.config.reasoningEffort == nil {
+                throw SessionError.invalidPayload("\(subject) has invalid adapterDefaults")
+            }
+            if let marker = defaults.maxTokens, marker != true || data.header.config.maxTokens == nil {
+                throw SessionError.invalidPayload("\(subject) has invalid adapterDefaults")
+            }
+        }
+    case .compactionSummary(let data):
+        try requireTrueIfPresent(data.llmStreamCall, "llmStreamCall")
+        // 标了 llmStreamCall 的摘要必带完整的提供方输出(DSH compaction/compaction/src/types.ts:53-67 的和类型)。
+        if data.llmStreamCall == true, data.rawOutput == nil {
+            throw SessionError.invalidPayload("\(subject) marked llmStreamCall requires rawOutput")
+        }
+    default:
+        break
     }
 }
 
