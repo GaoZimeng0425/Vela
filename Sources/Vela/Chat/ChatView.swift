@@ -7,7 +7,7 @@ import Transcriber
 
 /// 对话窗口内容(ADR-0021):墨玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
 /// 过程收在组头下,只留最终回复(第 8、9 条);顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:
-/// 顶栏底下是边缘模糊过渡,输入卡片是浮起来的卡片(RaisedGlassCard)。
+/// 顶栏底下是边缘模糊过渡;输入卡片是浮起来的卡片(RaisedGlassCard),消息滚近它时也由底边的过渡糊开。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,玻璃底与圆角由 GlassCard 画,阴影系统跟着卡片轮廓画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
@@ -150,7 +150,7 @@ struct ChatView: View {
                 .padding(.bottom, 10)  // 滚到底时,最后一条消息与输入卡片之间留一道空
             }
             .scrollIndicators(.automatic)
-            // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(边缘模糊过渡只跟「条」走,下面浮着的输入卡片没有)
+            // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(输入卡片不是条,底边的过渡在下面单独开)
             .safeAreaBar(edge: .top, spacing: 0) { header }
             .scrollEdgeEffectStyle(.soft, for: .top)  // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
             // 输入卡片浮在列表上:消息照常滚到它下面,滚近时由底边的柔和过渡糊开;卡片自己带底(见 inputCard)
