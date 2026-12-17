@@ -12,9 +12,11 @@ struct MainAgentManualCompactTests {
         .map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
     private static let long = String(repeating: "话", count: 1_200)
 
-    /// 窗口 8000:两句长话没到触发线(例行检查不压),保留尾部之前有东西可压
+    /// 窗口 10000:两句长话离触发线(8000)还有一千多 token,系统提示词长了一两百也不至于压线(压线的话例行检查会先压,
+    /// 这里的前提就不成立——原先的 8000 只剩几十个 token 的余量,主 Agent 的提示词加一条规则就压线了);
+    /// 保留尾部是窗口的 16%(1600),装不下一句长话(约 2400),尾部之前有东西可压
     private static func compaction(draft: String = goodDraft) -> SummaryCompaction {
-        SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+        SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
                           model: LedgerScriptedModel([AssistantMessage(text: draft)]), modelName: "cheap")
     }
 
@@ -132,7 +134,7 @@ struct MainAgentManualCompactTests {
         let journal = SessionJournal(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent("vela-manual-order-\(UUID().uuidString)"), now: { clock.now() })
         let summarizer = ControlledModel([AssistantMessage(text: Self.goodDraft)], holding: [1])
-        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
                                            model: summarizer, modelName: "cheap")
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal, compactor: compaction)
         await flow.run(typed: "第一句" + Self.long)
@@ -153,7 +155,7 @@ struct MainAgentManualCompactTests {
     func stopCancelsCompaction() async throws {
         let journal = tempLedgerJournal("manual-cancel")
         let summarizer = ControlledModel([AssistantMessage(text: Self.goodDraft)], holding: [1])
-        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
                                            model: summarizer, modelName: "cheap")
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal, compactor: compaction)
         var checkpoints: [CheckpointRecord] = []

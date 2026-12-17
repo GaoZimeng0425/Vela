@@ -163,9 +163,10 @@ struct MainAgentRunnerLifecycleTests {
         #expect(model.requests.count == 1)
     }
 
-    @Test("到步数上限:插队格里没读的挪到排队格,开新一轮读到")
+    @Test("到步数上限:先发收尾一问(ADR-0026 第 6 节),插队格里没读的挪到排队格,开新一轮读到")
     func stepLimitMovesSteer() async {
-        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("读到了")], holding: [1])
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("已完成:点开了 还剩:收尾"),
+                                     ControlledModel.say("读到了")], holding: [1])
         let feed = ChatFeed()
         let main = runner(model, feed: feed, maxSteps: 1)
         main.receive(Self.typed(1, "做一步"))
@@ -173,19 +174,21 @@ struct MainAgentRunnerLifecycleTests {
         main.receive(Self.typed(2, "插一句"))
         model.release(1)
         await main.settle()
-        #expect(model.requests.count == 2)
-        #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「插一句」")
+        #expect(model.requests.count == 3)  // 第一步 → 收尾一问 → 新一轮
+        #expect(model.requests[1].tools.isEmpty)  // 收尾那一问不带工具,也还没读到插话:账上只有开头那句
+        #expect(userTexts(model.requests[1]).last == "〔打字 · event:1〕\n用户说:「做一步」")  // 账上只有开头那句
+        #expect(userTexts(model.requests[2]).last == "〔打字 · event:2〕\n用户说:「插一句」")
         #expect(!feed.messages.contains { $0.mark != nil })
     }
 
-    @Test("原地打转(主 Agent 自己这一轮):照到步数上限处理——收尾提示「原地打转」,插队格里没读的挪到排队格开新一轮")
+    @Test("原地打转(主 Agent 自己这一轮):照到步数上限处理——收了尾念收尾,插队格里没读的挪到排队格开新一轮")
     func stuckMovesSteer() async {
         struct Refusing: ToolExecuting {
             let specs: [ToolSpec] = []
             func execute(_ call: ToolCall) async throws -> ToolResult { ToolResult(effect: .refused, detail: "未执行:拦下") }
         }
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.call("click"),
-                                     ControlledModel.say("读到了")], holding: [3])
+                                     ControlledModel.say("卡在:点了没反应"), ControlledModel.say("读到了")], holding: [3])
         let feed = ChatFeed()
         let main = runner(model, feed: feed, tools: Refusing())
         main.receive(Self.typed(1, "做一步"))
@@ -193,9 +196,12 @@ struct MainAgentRunnerLifecycleTests {
         main.receive(Self.typed(2, "插一句"))  // 第 3 步的回复还没交:插话要到下一个步边界才读,而第 3 步之后就收口了
         model.release(3)
         await main.settle()
-        // 连着 3 步被拦收口;没读的插话挪到排队格,开新一轮读到
-        #expect(model.requests.count == 4)
-        #expect(userTexts(model.requests[3]).last == "〔打字 · event:2〕\n用户说:「插一句」")
+        // 连着 3 步被拦收口,发收尾一问(没读到插话);没读的插话挪到排队格,开新一轮读到
+        #expect(model.requests.count == 5)
+        #expect(model.requests[3].tools.isEmpty)
+        #expect(userTexts(model.requests[4]).last == "〔打字 · event:2〕\n用户说:「插一句」")
+        // 打字来的这一轮不念:收尾的回答作为回复上屏,消息列表照旧标「原地打转」
+        #expect(feed.messages.contains { $0.kind == .assistant("卡在:点了没反应") })
         #expect(feed.messages.contains { $0.kind == .notice("原地打转,先停下了") })
     }
 

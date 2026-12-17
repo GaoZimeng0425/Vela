@@ -211,7 +211,7 @@ struct AgentCommandsTests {
     func compactDone() async throws {
         let draft = CheckpointTemplate.sections.enumerated().map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
         let summarizer = Model([WorkerAgentPoolTests.say(draft)])
-        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
                                            model: summarizer)
         let panel = Panel()
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: WorkerAgentPoolTests.Tools(), status: panel,
@@ -219,7 +219,10 @@ struct AgentCommandsTests {
         let commands = AgentCommands(coordinator: SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                                                      agent: AgentAssemblyTests.HoldingDictation()),
                                      main: main, status: panel, setEscape: { _ in })
-        let long = String(repeating: "话", count: 2_400)  // 两句没到触发线,保留尾部之前有东西可压
+        // 窗口 10000:这两句长话不触发例行压缩,给触发线(8000)留够余量——按主 Agent 的提示词约 1600 token、一句长话约 4800 token 估,
+        // 两句之后离触发线还有一千多;原来的 8000 余量不到一百个 token,提示词加一条规则就变成例行压缩先压了。
+        // 保留尾部是窗口的 16%(1600),装不下一句长话,有东西可压
+        let long = String(repeating: "话", count: 2_400)
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
             await main.settle()
@@ -235,7 +238,7 @@ struct AgentCommandsTests {
         let signal = ChangeSignal()
         let summarizer = Model([WorkerAgentPoolTests.say(draft)], holding: [1])
         summarizer.notify(signal)
-        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
                                            model: summarizer)
         let panel = Panel()
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: WorkerAgentPoolTests.Tools(), status: panel,
