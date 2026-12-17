@@ -63,6 +63,43 @@ final class GatedConnector: MCPConnecting, @unchecked Sendable {
     var connectCount: Int { lock.withLock { connects } }
 }
 
+/// 握手卡住、理会取消的连接器:编号在 `gated` 里的 connect 进门先报到(entered),等 gate 开或被取消;被取消时报 cancelled
+final class CancellableConnector: MCPConnecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var script: [FakeConnection]
+    private var connects = 0
+    private let gated: Set<Int>
+    let entered = Latch()
+    let gate = Latch()
+    let cancelled = Latch()
+
+    init(_ script: [FakeConnection], gated: Set<Int> = [1]) {
+        self.script = script
+        self.gated = gated
+    }
+
+    func connect(_ server: MCPServerConfig, timeout: Duration,
+                 onClosed: @escaping @Sendable () -> Void) async throws -> any MCPConnection {
+        let (n, next): (Int, FakeConnection?) = lock.withLock {
+            connects += 1
+            return (connects, script.isEmpty ? nil : script.removeFirst())
+        }
+        if gated.contains(n) {
+            entered.open()
+            await withTaskCancellationHandler { await gate.wait() } onCancel: {
+                cancelled.open()
+                gate.open()
+            }
+            try Task.checkCancellation()
+        }
+        guard let next else { throw MCPClientError.launchFailed("剧本用完了") }
+        next.onClose(onClosed)
+        return next
+    }
+
+    var connectCount: Int { lock.withLock { connects } }
+}
+
 /// 运行中重新加载(/reload):断开全部已开的 server,之后用到按新配置重新拉起(ADR-0018 第 5 条、ADR-0031)
 @Suite("MCPServer:重新加载", .timeLimit(.minutes(1)))
 struct MCPReconnectTests {
@@ -236,5 +273,53 @@ struct MCPReconnectTests {
         #expect(try await a.value.detail == "新")
         #expect(try await b.value.detail == "新")
         #expect(connector.connectCount == 2)
+    }
+
+    private func cancellableClient(_ connector: CancellableConnector) -> MCPClient {
+        var options = MCPClient.Options()
+        options.clock = ManualClock()
+        return MCPClient(options: options, connector: connector, onProblem: { _ in })
+    }
+
+    @Test("等连接的人都被停止:取消那次连接并放下;之后开工另起一次,照常连上")
+    func allWaitersCancelled() async throws {
+        let connector = CancellableConnector([FakeConnection(tools: [tool("echo")]) { _ in self.text("好") },
+                                              FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }])
+        let client = cancellableClient(connector)
+        let first = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let second = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let a = Task { await first.prepare() }
+        await connector.entered.wait()
+        let b = Task { await second.prepare() }
+        await client.sessions["lab"]?.waitUntilWaiting(2)
+        a.cancel()
+        b.cancel()
+        await connector.cancelled.wait()
+        await a.value
+        await b.value
+        #expect(first.specs.isEmpty && second.specs.isEmpty)
+
+        let later = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        await later.prepare()
+        #expect(connector.connectCount == 2)
+        #expect(later.specs.map(\.name) == ["mcp__lab__echo"])
+    }
+
+    @Test("等连接的人只停了一个:连接照常做完,没停的那个拿到工具")
+    func oneWaiterCancelled() async throws {
+        let connector = CancellableConnector([FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }])
+        let client = cancellableClient(connector)
+        let first = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let second = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let a = Task { await first.prepare() }
+        await connector.entered.wait()
+        let b = Task { await second.prepare() }
+        await client.sessions["lab"]?.waitUntilWaiting(2)
+        a.cancel()
+        await a.value
+        connector.gate.open()
+        await b.value
+        #expect(second.specs.map(\.name) == ["mcp__lab__echo"])
+        #expect(connector.connectCount == 1)
     }
 }

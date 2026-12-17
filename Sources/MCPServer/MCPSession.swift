@@ -28,9 +28,12 @@ actor MCPSession {
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     /// 已被重新加载收掉:之后不再接调用
     private var retired = false
-    /// 正在进行的那一次连接(只起一个,别人等它);等它的人数
-    private var connecting: Task<[MCPToolProjection], Never>?
+    /// 正在进行的那一次连接(只起一个,别人等它;每次一个号)与等它的人数
+    private var connecting: (id: Int, task: Task<[MCPToolProjection], Never>)?
+    private var attempts = 0
     private var connectWaiters = 0
+    /// 测试用:等「等连接结果的人」到了几个(waitUntilWaiting)
+    private var waiterWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     init(server: MCPServerConfig, connector: any MCPConnecting, callTimeout: Duration, clock: any SessionClock,
          onProblem: @escaping @Sendable (MCPProblem) async -> Void) {
@@ -57,35 +60,55 @@ actor MCPSession {
             // 进程刚退、退出的回调还没排到:不把一份用不了的清单交出去
             return link.isPeerGone ? [] : projections
         }
-        let attempt: Task<[MCPToolProjection], Never>
+        let attempt: (id: Int, task: Task<[MCPToolProjection], Never>)
         if let connecting {
             attempt = connecting
         } else {
             if let blockedUntil, clock.now < blockedUntil { return [] }
-            attempt = Task { await self.connectOnce() }
+            attempts += 1
+            let id = attempts
+            attempt = (id, Task { await self.connectOnce(id: id) })
             connecting = attempt
+            connectWaiters = 0
         }
         connectWaiters += 1
+        let ready = waiterWatchers.filter { $0.count <= connectWaiters }
+        waiterWatchers.removeAll { $0.count <= connectWaiters }
+        ready.forEach { $0.continuation.resume() }
+        // 被停止的等待者当场回空,不陪着等那次连接做完(别人还在等的话,连接照常做完)
         let claim = WaiterClaim()
+        let outcome = OneShot<[MCPToolProjection]>()
+        Task { outcome.resolve(await attempt.task.value) }
         let result = await withTaskCancellationHandler {
-            await attempt.value
+            await outcome.value()
         } onCancel: {
-            if claim.take() { Task { await self.waiterLeft(cancelled: true) } }
+            outcome.resolve([])
+            if claim.take() { Task { await self.waiterLeft(attempt: attempt.id, cancelled: true) } }
         }
-        if claim.take() { waiterLeft(cancelled: false) }
+        if claim.take() { waiterLeft(attempt: attempt.id, cancelled: false) }
         return result
     }
 
-    /// 一个等连接结果的人走了;被停止走的、且没人在等了,就取消那次连接
-    private func waiterLeft(cancelled: Bool) {
+    /// 一个等连接结果的人走了。被停止走的、且这次连接已没人在等:取消它并放下——之后来的另起一次,
+    /// 不去等一个已经取消、结果注定是空的连接
+    private func waiterLeft(attempt id: Int, cancelled: Bool) {
+        guard connecting?.id == id else { return }
         connectWaiters -= 1
-        if cancelled, connectWaiters == 0 { connecting?.cancel() }
+        guard cancelled, connectWaiters == 0 else { return }
+        connecting?.task.cancel()
+        connecting = nil
+    }
+
+    /// 测试用:等到正在等连接结果的人有 `count` 个
+    func waitUntilWaiting(_ count: Int) async {
+        guard connectWaiters < count || connecting == nil else { return }
+        await withCheckedContinuation { waiterWatchers.append((count, $0)) }
     }
 
     /// 连一次(prepare 里只起一个)。连上之前会话被收掉(重新加载)或换了界号的,这条连接不要了、当场断开——
     /// 不断开就成了没人管的进程
-    private func connectOnce() async -> [MCPToolProjection] {
-        defer { connecting = nil }
+    private func connectOnce(id: Int) async -> [MCPToolProjection] {
+        defer { if connecting?.id == id { connecting = nil } }
         generation += 1
         let opened = generation
         var link: (any MCPConnection)?
@@ -207,7 +230,7 @@ actor MCPSession {
     /// 再断开连接、收掉本地进程。不打断在途调用:断开会让它以「server 退出了、可能已执行」收场,比等它做完更糟
     func retire() async {
         retired = true
-        connecting?.cancel()  // 还在连的不等:连上了也会被 connectOnce 当场断开
+        connecting?.task.cancel()  // 还在连的不等:连上了也会被 connectOnce 当场断开
         while inFlight > 0 {
             await withCheckedContinuation { idleWaiters.append($0) }
         }
@@ -262,4 +285,31 @@ private final class WaiterClaim: @unchecked Sendable {
     private let lock = NSLock()
     private var taken = false
     func take() -> Bool { lock.withLock { defer { taken = true }; return !taken } }
+}
+
+/// 只放行一次的结果:先 resolve 的算数,之后的忽略;value() 在 resolve 之前挂着
+private final class OneShot<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: T?
+    private var waiting: CheckedContinuation<T, Never>?
+
+    func resolve(_ value: T) {
+        let continuation: CheckedContinuation<T, Never>? = lock.withLock {
+            guard result == nil else { return nil }
+            result = value
+            defer { waiting = nil }
+            return waiting
+        }
+        continuation?.resume(returning: value)
+    }
+
+    func value() async -> T {
+        await withCheckedContinuation { continuation in
+            let ready: T? = lock.withLock {
+                if result == nil { waiting = continuation }
+                return result
+            }
+            if let ready { continuation.resume(returning: ready) }
+        }
+    }
 }

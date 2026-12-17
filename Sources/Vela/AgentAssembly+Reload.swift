@@ -24,7 +24,9 @@ extension AgentAssembly {
     /// 最后断开已去掉的节点。去掉的类型(包括先留着的)先从主 Agent 能派的活里拿掉,装表前就不再往那里派
     func replaceWorkers(_ runners: [WorkerAgentRunner],
                         installRoutes: @MainActor ([String]) async -> RouteTable) async -> WorkerSwap {
-        let store = await hub.store  // 先取到手:下面从查「还有没有活」到换池子之间不再让出主线程
+        // 先把要读 hub 的都取到手:下面从查「还有没有活」到换池子、换主 Agent 能派的活,一气做完、不再让出主线程
+        let store = await hub.store
+        let routes = await hub.routes
         let oldKinds = Set(workers.map(\.profile.id))
         let newKinds = Set(runners.map(\.profile.id))
         let kept = oldKinds.subtracting(newKinds).filter { hasWork(kind: $0, store: store) }
@@ -33,7 +35,7 @@ extension AgentAssembly {
         let removed = oldKinds.subtracting(allKinds)
         workers = all
         pool?.replaceRunners(all)
-        tools.replaceKinds(dispatchable(in: await hub.routes, kinds: newKinds))
+        tools.replaceKinds(dispatchable(in: routes, kinds: newKinds))
         if let pool {
             for kind in allKinds.subtracting(oldKinds).sorted() { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
         }
