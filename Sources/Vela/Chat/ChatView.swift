@@ -153,8 +153,9 @@ struct ChatView: View {
             // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(边缘模糊过渡只跟「条」走,下面浮着的输入卡片没有)
             .safeAreaBar(edge: .top, spacing: 0) { header }
             .scrollEdgeEffectStyle(.soft, for: .top)  // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
-            // 输入卡片浮在列表上:消息照常滚到它下面,不加模糊过渡;卡片自己带底(见 inputCard)
+            // 输入卡片浮在列表上:消息照常滚到它下面,滚近时由底边的柔和过渡糊开;卡片自己带底(见 inputCard)
             .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
+            .scrollEdgeEffectStyle(.soft, for: .bottom)  // 与顶栏同一种过渡:消息滚近输入卡片时糊开
             .onChange(of: feed.messages) { scrollToBottom(proxy) }
             .onChange(of: feed.isRunning) { scrollToBottom(proxy) }
             .onAppear { scrollToBottom(proxy) }
@@ -293,7 +294,7 @@ struct ChatView: View {
         .padding(.horizontal, 18)
         .padding(.top, 14)
         .padding(.bottom, 12)
-        // 第 2 层(浮在玻璃上的层):常规材质、压得更暗的纵深、一圈细边,底下压着滚过的消息
+        // 第 2 层(浮在玻璃上的层):与玻璃面同一种薄材质、浅一档的叠色、一圈细边,底下压着滚过的消息
         .modifier(RaisedGlassCard(radius: DesignTokens.Radius.xl))
         .padding(.horizontal, 12)
         .padding(.bottom, 12)

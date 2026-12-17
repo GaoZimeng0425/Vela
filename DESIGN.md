@@ -23,8 +23,8 @@ colors:
   glass:
     shade-top: "rgba(0, 0, 0, 0.28)"
     shade-bottom: "rgba(0, 0, 0, 0.55)"
-    raised-top: "rgba(0, 0, 0, 0.50)"
-    raised-bottom: "rgba(0, 0, 0, 0.60)"
+    raised-top: "rgba(0, 0, 0, 0.36)"
+    raised-bottom: "rgba(0, 0, 0, 0.46)"
     highlight: "rgba(255, 255, 255, 0.16)"
     edge: "rgba(255, 255, 255, 0.10)"
   menu-surface: "#2B2B2B"
@@ -288,18 +288,18 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 ## Elevation & Depth
 
-整个应用只有一种玻璃、三层纵深。三层之间的区别是压暗的程度与毛玻璃的厚薄,不是颜色。
+整个应用只有一种玻璃、三层纵深。三层之间的区别是压暗的程度,不是颜色。
 
 **玻璃怎么画——全应用同一张方子**:
 
-1. **毛玻璃**:玻璃面用系统的薄材质(SwiftUI 的 `.ultraThinMaterial`),把身后的桌面糊开;浮在玻璃上的层用常规材质(见下面第 2 层)。固定深色外观,不跟随系统的浅色。
+1. **毛玻璃**:全应用只用系统的薄材质(SwiftUI 的 `.ultraThinMaterial`),把身后的桌面糊开。固定深色外观,不跟随系统的浅色。
 2. **纵深**:叠一层中性黑的渐变,{colors.glass.shade-top} 在上、{colors.glass.shade-bottom} 在下。上浅下深,像一块有厚度的玻璃;最浅处也要保证白字读得清。
 3. **边与光**:四周一圈 1pt 的 {colors.glass.edge};卡顶内缩处一道 1pt 的 {colors.glass.highlight},是玻璃的受光感。
 
 **三层**:
 
 - **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
-- **第 2 层·浮在玻璃上的层**:输入卡片、下拉单。它们底下压着滚过的内容,所以压得更暗({colors.glass.raised-top} 到 {colors.glass.raised-bottom}),底下只透出很淡的影子;毛玻璃用系统的常规材质(SwiftUI 的 `.regularMaterial`),比玻璃面更实一层;边同样是 1pt。下拉单例外,它的底不透明。
+- **第 2 层·浮在玻璃上的层**:输入卡片、下拉单。输入卡片与玻璃面是同一种薄材质,身后的桌面透过它看得见;叠色比玻璃面浅一档({colors.glass.raised-top} 到 {colors.glass.raised-bottom}),比底下的玻璃亮一点、像浮起来,靠 1pt 的边与小一号的投影分出轮廓。消息滚近它时由系统的滚动边缘过渡糊开,与顶栏对称;滚到它下面的部分不透出来——SwiftUI 的材质只取窗口后面的内容,取不到窗口里压在它下面的消息(2026-12-17 实测)。边同样是 1pt。下拉单例外,它的底不透明。
 - **第 3 层·玻璃上的白阶**:气泡、工具行、代码块、任务卡。它们不是另起的一层,是玻璃上的一层白({components.bubble-assistant}、{components.tool-row}、{components.code-block})加一圈同样的细边。
 
 **投影**只用来把玻璃和身后分开,不用来表达重要性:窗口级的卡是黑 50%、模糊 24、下移 10;浮在玻璃上的层是黑 18%、模糊 10、下移 4;下拉单是黑 28%、模糊 12、下移 4。
