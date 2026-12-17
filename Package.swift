@@ -71,7 +71,7 @@ let package = Package(
         // 主 Agent 的记忆(ADR-0024 4.9):叶子,只依赖 Foundation;~/.vela/memory/ 下的 Markdown,写入由组装根接线
         .target(name: "Memory"),
         // MCP 客户端(ADR-0018、ADR-0022 第 1 条:自带进程与网络两块基座,自成模块):官方 swift-sdk + 自管 server 进程,
-        // server 的工具投影成 ToolSpec 进注册表;只在组装根接线,Session 与 AgentCore 不认识它
+        // server 的工具投影成 ToolSpec,与内建工具目录并列合成一份,不进注册表;只在组装根接线,Session 与 AgentCore 不认识它
         .target(name: "MCPServer", dependencies: ["AgentCore", .product(name: "MCP", package: "swift-sdk")]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
