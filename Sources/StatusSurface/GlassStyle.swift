@@ -57,7 +57,8 @@ public struct GlassCard: ViewModifier {
 /// 与玻璃面同一种薄材质(身后的桌面透过它看得见),叠色比它所在处的玻璃浅一档、亮一点,投影小一号。从输入卡片弹出的下拉单
 /// (权限档菜单、命令弹窗)也用它,圆角取 md 档。
 /// 这层材质只取窗口后面的内容,取不到同一扇窗口里压在它下面的消息(2026-12-17 实测;材质换薄、叠色调淡、
-/// 窗口底玻璃退回 AppKit 都试过),所以滚到它下面的内容一概透不出来,靠系统的滚动边缘过渡糊开
+/// 窗口底玻璃退回 AppKit 都试过),所以滚到它下面的内容一概透不出来,靠系统的滚动边缘过渡糊开。
+/// 下拉单压在消息上时也是这样:窗口里的消息透不上来,不会透字;身后的桌面会糊着透出一点,和输入卡片一样
 public struct RaisedGlassCard: ViewModifier {
     public static let shadowRadius: CGFloat = 10
     public static let shadowOffsetY: CGFloat = 4
