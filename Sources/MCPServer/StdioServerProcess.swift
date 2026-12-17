@@ -67,7 +67,7 @@ final class StdioServerProcess: @unchecked Sendable {
         do {
             try process.run()
         } catch {
-            throw MCPBridgeError.launchFailed("拉不起 \(command):\(error.localizedDescription)")
+            throw MCPClientError.launchFailed("拉不起 \(command):\(error.localizedDescription)")
         }
         // 拉起后再取子端的句柄会抛异常,这里只取父进程这一侧的
         let endpoints = Endpoints(output: fromServer.fileHandleForReading, input: toServer.fileHandleForWriting)

@@ -69,7 +69,7 @@ final class FakeConnector: MCPConnecting, @unchecked Sendable {
                  onClosed: @escaping @Sendable () -> Void) async throws -> any MCPConnection {
         let next: Result<FakeConnection, Error> = lock.withLock {
             connects += 1
-            return script.isEmpty ? .failure(MCPBridgeError.launchFailed("剧本用完了")) : script.removeFirst()
+            return script.isEmpty ? .failure(MCPClientError.launchFailed("剧本用完了")) : script.removeFirst()
         }
         switch next {
         case .success(let connection):
@@ -97,7 +97,7 @@ final class StallingConnector: MCPConnecting, @unchecked Sendable {
                  onClosed: @escaping @Sendable () -> Void) async throws -> any MCPConnection {
         let next: FakeConnection? = lock.withLock { script.isEmpty ? nil : script.removeFirst() }
         try await Task.sleep(for: delay)
-        guard let next else { throw MCPBridgeError.launchFailed("剧本用完了") }
+        guard let next else { throw MCPClientError.launchFailed("剧本用完了") }
         next.onClose(onClosed)
         return next
     }
@@ -124,7 +124,7 @@ final class ConfigBox: @unchecked Sendable {
     init(_ value: MCPConfig) { self.value = value }
 }
 
-/// 桥的会话(ADR-0018 第 2、5 条):用假连接器看它什么时候连、什么时候退避、什么时候断、报什么。
+/// 客户端的会话(ADR-0018 第 2、5 条):用假连接器看它什么时候连、什么时候退避、什么时候断、报什么。
 @Suite("MCPServer:会话")
 struct MCPServerSessionTests {
     private let lab = MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/true", args: [], env: [:]), startupSeconds: 5)
@@ -140,24 +140,24 @@ struct MCPServerSessionTests {
         (content: [.text(text: value, annotations: nil, _meta: nil)], isError: error)
     }
 
-    private func bridge(_ connector: FakeConnector, clock: ManualClock, log: ProblemLog,
-                        callTimeout: Duration = .seconds(5), idleTimeout: Duration = .seconds(600)) -> MCPBridge {
-        var options = MCPBridge.Options()
+    private func client(_ connector: FakeConnector, clock: ManualClock, log: ProblemLog,
+                        callTimeout: Duration = .seconds(5), idleTimeout: Duration = .seconds(600)) -> MCPClient {
+        var options = MCPClient.Options()
         options.clock = clock
         options.callTimeout = callTimeout
         options.idleTimeout = idleTimeout
-        return MCPBridge(options: options, connector: connector, onProblem: { log.add($0) })
+        return MCPClient(options: options, connector: connector, onProblem: { log.add($0) })
     }
 
-    private func mount(_ bridge: MCPBridge, _ servers: [String] = ["lab"], config: MCPConfig? = nil) async -> any ToolExecuting {
+    private func mount(_ client: MCPClient, _ servers: [String] = ["lab"], config: MCPConfig? = nil) async -> any ToolExecuting {
         let config = config ?? MCPConfig(servers: [lab])
-        return bridge.tools(servers: servers, config: { config })
+        return client.tools(servers: servers, config: { config })
     }
 
     @Test("开工:连一次、取清单、工具按 mcp__server__tool 命名;再开工沿用同一条连接")
     func preparesOnce() async throws {
         let connector = FakeConnector([.success(FakeConnection(tools: [tool("echo"), tool("fail")]) { _ in self.text("好") })])
-        let tools = await mount(bridge(connector, clock: ManualClock(), log: ProblemLog()))
+        let tools = await mount(client(connector, clock: ManualClock(), log: ProblemLog()))
         #expect(tools.specs.isEmpty)  // 还没开工
         await tools.prepare()
         #expect(tools.specs.map(\.name) == ["mcp__lab__echo", "mcp__lab__fail"])
@@ -171,9 +171,9 @@ struct MCPServerSessionTests {
     func failedStartBacksOff() async throws {
         let clock = ManualClock()
         let log = ProblemLog()
-        let connector = FakeConnector([.failure(MCPBridgeError.commandNotFound("npx", searched: "/usr/bin")),
-                                       .failure(MCPBridgeError.launchFailed("又不行"))])
-        let tools = await mount(bridge(connector, clock: clock, log: log))
+        let connector = FakeConnector([.failure(MCPClientError.commandNotFound("npx", searched: "/usr/bin")),
+                                       .failure(MCPClientError.launchFailed("又不行"))])
+        let tools = await mount(client(connector, clock: clock, log: log))
         await tools.prepare()
         #expect(tools.specs.isEmpty)
         #expect(connector.connectCount == 1)
@@ -194,7 +194,7 @@ struct MCPServerSessionTests {
         let connector = FakeConnector([.failure(MCPConfigProblem.unresolvedVariables(["TOKEN", "HOME_X"]))])
         let server = MCPServerConfig(name: "lab", transport: .http(url: URL(string: "https://a.example/")!,
                                                                     headers: ["Authorization": "Bearer ${TOKEN}"]))
-        let tools = await mount(bridge(connector, clock: ManualClock(), log: log), config: MCPConfig(servers: [server]))
+        let tools = await mount(client(connector, clock: ManualClock(), log: log), config: MCPConfig(servers: [server]))
         await tools.prepare()
         #expect(log.all.first?.message == "没启动好(环境变量没定义:TOKEN、HOME_X"
             + "(从 Finder 启动的 app 拿不到登录 shell 里设的变量,可用 launchctl setenv)),2秒后再试")
@@ -208,7 +208,7 @@ struct MCPServerSessionTests {
         first.stderr = ["line 1", "line 2"]
         let second = FakeConnection(tools: [tool("echo")]) { _ in self.text("新连接") }
         let connector = FakeConnector([.success(first), .success(second)])
-        let tools = await mount(bridge(connector, clock: clock, log: log))
+        let tools = await mount(client(connector, clock: clock, log: log))
         await tools.prepare()
         let name = tools.specs[0].name
         #expect(try await tools.execute(ToolCall(id: "", name: name, arguments: .object(["text": .string("a")]))).detail == "旧连接")
@@ -237,7 +237,7 @@ struct MCPServerSessionTests {
         }
         slow.stderr = ["卡住了"]
         let connector = FakeConnector([.success(slow), .success(FakeConnection(tools: [tool("echo")]) { _ in self.text("好") })])
-        let tools = await mount(bridge(connector, clock: clock, log: log, callTimeout: .milliseconds(200)))
+        let tools = await mount(client(connector, clock: clock, log: log, callTimeout: .milliseconds(200)))
         await tools.prepare()
         let result = try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo", arguments: .object(["text": .string("a")])))
         #expect(!result.ok && result.effect == .uncertain)
@@ -256,7 +256,7 @@ struct MCPServerSessionTests {
             return self.text("晚了")
         }
         let log = ProblemLog()
-        let tools = await mount(bridge(FakeConnector([.success(connection)]), clock: ManualClock(), log: log))
+        let tools = await mount(client(FakeConnector([.success(connection)]), clock: ManualClock(), log: log))
         await tools.prepare()
         let running = Task {
             try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo", arguments: .object(["text": .string("a")])))
@@ -279,7 +279,7 @@ struct MCPServerSessionTests {
             }
         }
         let connector = FakeConnector([.success(connection)])
-        let tools = await mount(bridge(connector, clock: ManualClock(), log: ProblemLog()))
+        let tools = await mount(client(connector, clock: ManualClock(), log: ProblemLog()))
         await tools.prepare()
         let echo = try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo",
                                                 arguments: .object(["text": .string("你好"), "count": .string("3")])))
@@ -298,7 +298,7 @@ struct MCPServerSessionTests {
     func badArgumentsNeverLeave() async throws {
         let connection = FakeConnection(tools: [tool("echo")]) { _ in self.text("不该到这") }
         let connector = FakeConnector([.success(connection)])
-        let tools = await mount(bridge(connector, clock: ManualClock(), log: ProblemLog()))
+        let tools = await mount(client(connector, clock: ManualClock(), log: ProblemLog()))
         await tools.prepare()
         let result = try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo", arguments: .object(["count": .string("x")])))
         #expect(!result.ok && result.detail.contains("参数不合要求:缺少必填的参数 text"))
@@ -311,8 +311,8 @@ struct MCPServerSessionTests {
     func notConfiguredReportedOnce() async throws {
         let log = ProblemLog()
         let connector = FakeConnector([.success(FakeConnection(tools: [tool("echo")]) { _ in self.text("好") })])
-        let bridge = bridge(connector, clock: ManualClock(), log: log)
-        let tools = bridge.tools(servers: ["lab", "ghost"], config: { MCPConfig(servers: [self.lab]) })
+        let client = client(connector, clock: ManualClock(), log: log)
+        let tools = client.tools(servers: ["lab", "ghost"], config: { MCPConfig(servers: [self.lab]) })
         await tools.prepare()
         await tools.prepare()
         #expect(log.all == [MCPProblem(server: "ghost", kind: .notConfigured, message: "agent 挂载了它,mcp.json 里没有这个 server")])
@@ -324,9 +324,9 @@ struct MCPServerSessionTests {
         let first = FakeConnection(tools: [tool("echo")]) { _ in self.text("一") }
         let second = FakeConnection(tools: [tool("echo")]) { _ in self.text("二") }
         let connector = FakeConnector([.success(first), .success(second)])
-        let bridge = bridge(connector, clock: clock, log: ProblemLog())
+        let client = client(connector, clock: clock, log: ProblemLog())
         let config = ConfigBox(MCPConfig(servers: [lab]))
-        let tools = bridge.tools(servers: ["lab"], config: { config.value })
+        let tools = client.tools(servers: ["lab"], config: { config.value })
         await tools.prepare()
         config.value = MCPConfig(servers: [MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/false", args: [], env: [:]))])
         await tools.prepare()
@@ -340,14 +340,14 @@ struct MCPServerSessionTests {
         let clock = ManualClock()
         let first = FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }
         let connector = FakeConnector([.success(first), .success(FakeConnection(tools: [tool("echo")]) { _ in self.text("又来了") })])
-        let bridge = bridge(connector, clock: clock, log: ProblemLog(), idleTimeout: .seconds(60))
-        let tools = await mount(bridge)
+        let client = client(connector, clock: clock, log: ProblemLog(), idleTimeout: .seconds(60))
+        let tools = await mount(client)
         await tools.prepare()
         clock.advance(.seconds(30))
-        await bridge.reapIdle()
+        await client.reapIdle()
         #expect(first.disconnectCount == 0)  // 还没到
         clock.advance(.seconds(31))
-        await bridge.reapIdle()
+        await client.reapIdle()
         #expect(first.disconnectCount == 1)
         await tools.prepare()
         #expect(connector.connectCount == 2)
@@ -359,7 +359,7 @@ struct MCPServerSessionTests {
         let connector = FakeConnector([.success(FakeConnection(tools: [tool("a b"), tool("a.b")]) { name in
             self.text(name)
         })])
-        let tools = await mount(bridge(connector, clock: ManualClock(), log: ProblemLog()))
+        let tools = await mount(client(connector, clock: ManualClock(), log: ProblemLog()))
         await tools.prepare()
         let names = tools.specs.map(\.name)
         #expect(names.count == 2)
@@ -375,12 +375,12 @@ struct MCPServerSessionTests {
     func prepareCancelled() async throws {
         let clock = ManualClock()
         let log = ProblemLog()
-        var options = MCPBridge.Options()
+        var options = MCPClient.Options()
         options.clock = clock
         let connector = StallingConnector([FakeConnection(tools: [tool("echo")]) { _ in self.text("好") },
                                           FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }])
-        let bridge = MCPBridge(options: options, connector: connector, onProblem: { log.add($0) })
-        let tools = bridge.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let client = MCPClient(options: options, connector: connector, onProblem: { log.add($0) })
+        let tools = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
 
         let preparing = Task { await tools.prepare() }
         try await Task.sleep(for: .milliseconds(100))
@@ -406,7 +406,7 @@ struct MCPServerSessionTests {
             default: throw MCPError.internalError("server 内部出错")
             }
         }
-        let tools = await mount(bridge(FakeConnector([.success(connection)]), clock: ManualClock(), log: ProblemLog()))
+        let tools = await mount(client(FakeConnector([.success(connection)]), clock: ManualClock(), log: ProblemLog()))
         await tools.prepare()
         func call(_ name: String) async throws -> ToolResult {
             try await tools.execute(ToolCall(id: "", name: "mcp__lab__\(name)", arguments: .object(["text": .string("a")])))
@@ -438,11 +438,11 @@ struct MCPServerSessionTests {
         let a = FakeConnection(tools: [tool("echo")]) { _ in self.text("a") }
         let b = FakeConnection(tools: [tool("echo")]) { _ in self.text("b") }
         let connector = FakeConnector([.success(a), .success(b)])
-        let bridge = bridge(connector, clock: ManualClock(), log: ProblemLog())
+        let client = client(connector, clock: ManualClock(), log: ProblemLog())
         let beta = MCPServerConfig(name: "beta", transport: .stdio(command: "/bin/true", args: [], env: [:]))
-        let tools = await mount(bridge, ["lab", "beta"], config: MCPConfig(servers: [lab, beta]))
+        let tools = await mount(client, ["lab", "beta"], config: MCPConfig(servers: [lab, beta]))
         await tools.prepare()
-        await bridge.shutdown()
+        await client.shutdown()
         #expect(a.disconnectCount == 1 && b.disconnectCount == 1)
     }
 }
@@ -461,7 +461,7 @@ struct MCPTimeoutTests {
     @Test("操作不理会取消:到点就回超时,不等它")
     func timesOutWithoutWaiting() async throws {
         let started = ContinuousClock.now
-        await #expect(throws: MCPBridgeError.timedOut) {
+        await #expect(throws: MCPClientError.timedOut) {
             _ = try await withTimeout({ await self.stubborn(2) }, within: .milliseconds(100))
         }
         #expect(ContinuousClock.now - started < .seconds(1))

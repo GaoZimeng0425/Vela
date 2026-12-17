@@ -74,7 +74,7 @@ final class AppEnvironment: ObservableObject {
     let statusArbiter: StatusArbiter
     /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
     let chatFeed: ChatFeed
-    /// MCP 这一路的接线(ADR-0018):桥、mcp.json 的读取、给每件 agent 配 MCP 工具;退出时收进程
+    /// MCP 这一路的接线(ADR-0018):客户端、mcp.json 的读取、给每件 agent 配 MCP 工具;退出时收进程
     let mcp: MCPMounting
     /// skill 注入(ADR-0016 第 3 条):干活 Agent 开工时现读 ~/.vela/skills
     let skills: SkillMount
@@ -241,7 +241,7 @@ final class AppEnvironment: ObservableObject {
             let rest = agentStore.problems.count > 1 ? "(另有 \(agentStore.problems.count - 1) 处,见日志)" : ""
             notice.announce(.error("agents 目录里有 \(agentStore.problems.count) 处问题,相应的文件没采用:\(first)\(rest)", area: .routeTable))
         }
-        // MCP 桥(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
+        // MCP 客户端(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
         // 出了事记日志并用状态浮窗提示(同类 30 秒内只弹一次)
         let mcp = MCPMounting(configURL: VelaHome.url("mcp.json")) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
