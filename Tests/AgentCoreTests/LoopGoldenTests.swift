@@ -41,7 +41,9 @@ struct LoopGoldenTests {
         var sensors: (any Sensing)?
         var system = "sys"
         var maxSteps = 30
-        var maxCallsPerTurn = 1
+        /// 这些工具声明「不用先看最新屏幕」:几个可以排在同一步、挨个执行(ADR-0026 第 7 节)。其余按默认,
+        /// 一步只做第一个会改屏幕的动作
+        var calm: Set<String> = []
         var context: (any RuntimeContextProviding)?
         var memoryCatalog: (any RuntimeContextProviding)?
         var inbox: AgentInbox?
@@ -89,11 +91,18 @@ struct LoopGoldenTests {
         let lastToolOK: Bool
         let hitStepLimit: Bool
         let stuck: Bool
+        /// 下面三项只在不是默认值时写(ADR-0026 4.2、第 8 节):没变的行为,样本逐字不变
+        let truncated: Bool?
+        let droppedCalls: Int?
+        let stuckReason: String?
         init(_ outcome: LoopOutcome) {
             finalText = outcome.finalText
             lastToolOK = outcome.lastToolOK
             hitStepLimit = outcome.hitStepLimit
             stuck = outcome.stuck
+            truncated = outcome.truncated ? true : nil
+            droppedCalls = outcome.droppedCalls > 0 ? outcome.droppedCalls : nil
+            stuckReason = outcome.stuckReason?.rawValue
         }
     }
 
@@ -107,14 +116,19 @@ struct LoopGoldenTests {
     }
 
     private static func lines(_ rig: Rig) async -> [String] {
-        // 照生产里的接法组装:请求尾部的两个挂钩、空转识别(「连着被拦」的计数 2026-12-17 挪了进去),再挂记播报的
+        // 照生产里的接法组装:请求尾部的两个挂钩、空转识别、一步多调用的规则(内置挂钩),再挂记播报的
         let events = LoopEvents().tail(rig.context, catalog: rig.memoryCatalog)
         SpinDetection(events)
+        CallRule(events)
         let tape = Broadcast.recording(on: events)
+        var tools = rig.tools
+        if !rig.calm.isEmpty, let scripted = tools as? ScriptedTools {
+            tools = ScriptedTools(specs: scripted.specs.map(\.name), behavior: scripted.behavior, calm: rig.calm)
+        }
         var out: [String] = []
-        let loop = AgentLoop(model: rig.model, tools: rig.tools, sensors: rig.sensors, system: rig.system, maxSteps: rig.maxSteps,
-                             maxCallsPerTurn: rig.maxCallsPerTurn, inbox: rig.inbox, compactor: rig.compactor,
-                             modelName: rig.modelName, runFirstSeq: rig.runFirstSeq, events: events)
+        let loop = AgentLoop(model: rig.model, tools: tools, sensors: rig.sensors, system: rig.system, maxSteps: rig.maxSteps,
+                             inbox: rig.inbox, compactor: rig.compactor, modelName: rig.modelName, runFirstSeq: rig.runFirstSeq,
+                             events: events)
         do {
             let outcome = try await loop.run(rig.start)
             out.append("outcome\t" + json(OutcomeDump(outcome)))
@@ -211,11 +225,57 @@ struct LoopGoldenTests {
         }
     }
 
-    @Test("一步多个调用:只执行第一个,其余回未执行")
+    @Test("一步只做一个会改屏幕的动作:第二个调用回未执行")
     func batchLimit() async {
         await golden("batchLimit") { rig in
             rig.model = ScriptedLoopModel([.calls([("a", "click"), ("b", "type_text")]), .say("好")])
             rig.tools = ScriptedTools(specs: Self.screenTools)
+        }
+    }
+
+    @Test("不用看最新屏幕的调用:几个排在同一步,挨个执行")
+    func calmCallsRunInTurn() async {
+        await golden("calmCallsRunInTurn") { rig in
+            rig.model = ScriptedLoopModel([.calls([("a", "click"), ("b", "click")], text: "做两件"), .say("好")])
+            rig.tools = ScriptedTools(specs: Self.screenTools)
+            rig.calm = Set(Self.screenTools)
+        }
+    }
+
+    // 同时跑的那一批不进对照样本:几个调用谁先执行完由调度定,播报的先后不固定(`LoopConcurrencyTests` 用能排先后顺序的替身测)
+
+    @Test("输出被截断:回复入账,调用全部不留,这一轮按「输出被截断」收尾")
+    func truncated() async {
+        await golden("truncated") { rig in
+            let call = ToolCall(id: "a", name: "click", args: [:])
+            rig.model = ScriptedLoopModel([.truncated(AssistantMessage(text: "先看一眼", calls: [call]), deltas: ["先", "看"])])
+            rig.tools = ScriptedTools(specs: Self.screenTools)
+        }
+    }
+
+    @Test("接口回报了用量:挂在回复那条账上,与请求戳并列")
+    func usageOnLedger() async {
+        await golden("usageOnLedger") { rig in
+            var beat = ScriptedBeat.call("c1", "look")
+            beat.usage = TokenUsage(input: 2_400, output: 80, cachedInput: 2_100)
+            rig.model = ScriptedLoopModel([beat, .say("好")])
+            rig.tools = ScriptedTools(specs: Self.screenTools)
+        }
+    }
+
+    @Test("同参数重复:执行到第 3 次,第 4 次起拦下;再连着 3 步没执行,按原地打转收口,原因是同参数重复")
+    func repeatedCall() async {
+        await golden("repeatedCall") { rig in
+            rig.model = ScriptedLoopModel(Array(repeating: .call("c", "click"), count: 8) + [.say("收口")])
+            rig.tools = ScriptedTools(specs: Self.screenTools)
+        }
+    }
+
+    @Test("同一个工具连着失败 3 次:按原地打转收口,原因是连续失败")
+    func repeatedFailure() async {
+        await golden("repeatedFailure") { rig in
+            rig.model = ScriptedLoopModel((1...8).map { .call("c\($0)", "click") } + [.say("收口")])
+            rig.tools = ScriptedTools(specs: Self.screenTools, behavior: ["click": .failed("没干成")])
         }
     }
 
@@ -240,7 +300,7 @@ struct LoopGoldenTests {
         await golden("toolError") { rig in
             rig.model = ScriptedLoopModel([.calls([("a", "click"), ("b", "click")])])
             rig.tools = ScriptedTools(specs: Self.screenTools, behavior: ["click": .throwsOther])
-            rig.maxCallsPerTurn = 2
+            rig.calm = Set(Self.screenTools)
         }
     }
 
@@ -249,7 +309,7 @@ struct LoopGoldenTests {
         await golden("gateDenied") { rig in
             rig.model = ScriptedLoopModel([.calls([("a", "click"), ("b", "click")])])
             rig.tools = ScriptedTools(specs: Self.screenTools, behavior: ["click": .gateDenied("终端里的回车需要放行")])
-            rig.maxCallsPerTurn = 2
+            rig.calm = Set(Self.screenTools)
         }
     }
 
@@ -258,7 +318,7 @@ struct LoopGoldenTests {
         await golden("cancelledDuringTool") { rig in
             rig.model = ScriptedLoopModel([.calls([("a", "click"), ("b", "click")])])
             rig.tools = ScriptedTools(specs: Self.screenTools, behavior: ["click": .cancelled("已被打断")])
-            rig.maxCallsPerTurn = 2
+            rig.calm = Set(Self.screenTools)
         }
     }
 
@@ -271,12 +331,12 @@ struct LoopGoldenTests {
         }
     }
 
-    @Test("前一个失败:后面的不执行")
-    func blockedByFailure() async {
-        await golden("blockedByFailure") { rig in
+    @Test("同批里一个失败不拦其余的:前一个失败了,后一个照常执行")
+    func failureDoesNotBlock() async {
+        await golden("failureDoesNotBlock") { rig in
             rig.model = ScriptedLoopModel([.calls([("a", "click"), ("b", "look")], text: "做两件"), .say("好")])
             rig.tools = ScriptedTools(specs: Self.screenTools, behavior: ["click": .failed("没干成")])
-            rig.maxCallsPerTurn = 2
+            rig.calm = Set(Self.screenTools)
         }
     }
 

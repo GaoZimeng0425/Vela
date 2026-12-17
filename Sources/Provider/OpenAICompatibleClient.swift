@@ -119,9 +119,10 @@ public struct OpenAICompatibleClient: LanguageModel {
             if !emittedText, ContextOverflowMatcher.matches(body: endpointError) { throw ContextWindowExceeded(detail: endpointError) }
             throw ModelError.badResponse("端点报错:\(endpointError)")
         }
-        // 结束原因异常的回复一律不用:被安全策略拦截/截断的调用绝不能拿去执行
+        // 结束原因异常的回复:被安全策略拦截的一律不用,这类回复里的调用绝不能拿去执行。
+        // 输出被截断的照常交付,带上结束原因 `.length`(ADR-0026 4.2)——调用留不留由循环定(全部不留),已写完的文字是产出
         switch accumulator.finishReason {
-        case "length": throw ModelError.badResponse("输出被截断(max_tokens 不够)")
+        case "length": break
         case "sensitive": throw ModelError.badResponse("内容被模型安全策略拦截")
         case "network_error": throw ModelError.transportFailed("模型推理中断")
         case nil where !sawDone: throw ModelError.transportFailed("响应流意外结束")

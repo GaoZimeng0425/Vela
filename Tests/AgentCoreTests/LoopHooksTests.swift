@@ -25,9 +25,10 @@ struct LoopHooksTests {
     }
 
     private func loop(_ model: ScriptedLoopModel, events: LoopEvents, tools: [String] = screenTools, sensors: (any Sensing)? = nil,
-                      maxSteps: Int = 30, maxCallsPerTurn: Int = 1, inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction()) -> AgentLoop {
+                      maxSteps: Int = 30, inbox: AgentInbox? = nil, compactor: any Compacting = NoCompaction()) -> AgentLoop {
+        // 这里传了事件实例,内置挂钩(空转识别、一步多调用的规则)不挂:每一步的调用都按「执行(单独)」走
         AgentLoop(model: model, tools: ScriptedTools(specs: tools), sensors: sensors, system: "sys", maxSteps: maxSteps,
-                  maxCallsPerTurn: maxCallsPerTurn, inbox: inbox, compactor: compactor, events: events)
+                  inbox: inbox, compactor: compactor, events: events)
     }
 
     // MARK: - 二十二个事件都发到过,先后与示意一致
@@ -404,7 +405,7 @@ struct LoopHooksTests {
             return ReplyEdit(AssistantMessage(text: String(event.reply.text.dropLast()), calls: [event.reply.calls[0]]))
         }
         let model = ScriptedLoopModel([.calls([("a", "look"), ("b", "look")], text: "做两件"), .say("好")])
-        let outcome = try await loop(model, events: events, maxCallsPerTurn: 2).run(start)
+        let outcome = try await loop(model, events: events).run(start)
         let replies = outcome.conversation.items.compactMap { if case .assistant(let message) = $0 { message } else { nil } }
         #expect(replies.first == AssistantMessage(text: "做两", calls: [ToolCall(id: "a", name: "look", args: [:])]))
         #expect(results(outcome.conversation).map(\.id) == ["a"])
@@ -431,7 +432,7 @@ struct LoopHooksTests {
         let skipped = ToolResult(effect: .refused, detail: "编排拦下")
         events.on("编排") { (event: PlanCalls) -> CallPlan in CallPlan(of: event.calls.count, verdicts: [1: .skip(skipped)]) }
         let model = ScriptedLoopModel([.calls([("a", "look"), ("b", "look")]), .say("好")])
-        let outcome = try await loop(model, events: events, maxCallsPerTurn: 2).run(start)
+        let outcome = try await loop(model, events: events).run(start)
         #expect(results(outcome.conversation).map(\.result) == [.success("look 完成"), skipped])
     }
 
@@ -479,7 +480,7 @@ struct LoopHooksTests {
         events.on("出事的") { (_: ResultWillRecord) -> ResultEdit in throw Bang() }
         let model = ScriptedLoopModel([.calls([("a", "look"), ("b", "look")])])
         do {
-            _ = try await loop(model, events: events, maxCallsPerTurn: 2).run(start)
+            _ = try await loop(model, events: events).run(start)
             Issue.record("应当出错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "挂钩出错:出事的")
@@ -512,8 +513,7 @@ struct LoopHooksTests {
         let events = LoopEvents()
         events.on("等东西的") { (_: CallWillExecute) -> CallBlock in throw CancellationError() }
         do {
-            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events,
-                               maxCallsPerTurn: 2).run(start)
+            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events).run(start)
             Issue.record("应当被打断")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "打断")
@@ -527,8 +527,7 @@ struct LoopHooksTests {
         let events = LoopEvents()
         events.on("编排") { (_: PlanCalls) -> CallPlan in throw Bang() }
         do {
-            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events,
-                               maxCallsPerTurn: 2).run(start)
+            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events).run(start)
             Issue.record("应当出错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "挂钩出错:编排")
@@ -543,8 +542,7 @@ struct LoopHooksTests {
             if case .toolResult("c1", _, _)? = event.entry.item { throw Bang() }
         }
         do {
-            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events,
-                               maxCallsPerTurn: 2).run(start)
+            _ = try await loop(ScriptedLoopModel([.calls([("c1", "look"), ("c2", "look")])]), events: events).run(start)
             Issue.record("应当出错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "挂钩出错:挑刺的")

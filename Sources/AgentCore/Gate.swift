@@ -383,6 +383,9 @@ public actor GatedExecutor: ToolExecuting {
     private let memory: ApprovalMemory
     private let permissions: PermissionState?
     private let onDecision: @Sendable (GateDecision) async -> Void
+    /// 正在等的放行,按规则:同一条规则同时来了几个调用时只问一次(ADR-0026 第 7 节),后到的等这一份的回答。
+    /// 值是等的那些;没有在等的规则不在里面
+    private var asking: [String: [CheckedContinuation<Approval, Never>]] = [:]
 
     public init(
         inner: any ToolExecuting,
@@ -429,6 +432,24 @@ public actor GatedExecutor: ToolExecuting {
                 await report(call, ruleID: ruleID, reason: reason, outcome: .remembered)
                 break
             }
+            // 同一条规则已经在等(同一步里并行读同一个文件夹的几张图):不再各弹一张卡,等那一份的回答。
+            // 那一份被拒,这个调用也按放行被拒收尾;运行被停止时照旧报取消
+            if asking[ruleID] != nil {
+                let answer = await withCheckedContinuation { asking[ruleID, default: []].append($0) }
+                if Task.isCancelled {
+                    await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason, outcome: .cancelled))
+                    throw CancellationError()
+                }
+                guard answer != .denied else { throw GateDenied(reason: reason) }
+                await report(call, ruleID: ruleID, reason: reason, outcome: .remembered)
+                break
+            }
+            // 先到的这一个在自己的任务里问:停止时放行照旧立刻以拒绝返回。问完(放行、被拒、取消)再放等的
+            asking[ruleID] = []
+            var settled = Approval.denied
+            defer {
+                for waiter in asking.removeValue(forKey: ruleID) ?? [] { waiter.resume(returning: settled) }
+            }
             let asked = ContinuousClock.now
             // 这条规则不能始终允许、或这次运行不套清单的:卡上不出「始终允许」
             let rule = permissions == nil ? nil : gate.alwaysRule(for: ruleID)
@@ -452,6 +473,7 @@ public actor GatedExecutor: ToolExecuting {
             if always, let rule { permissions?.allowAlways(rule.key) }
             await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
                                           outcome: .approved, waitMs: waitMs, always: always))
+            settled = answer
         }
         return try await inner.execute(call)
     }

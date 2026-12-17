@@ -1,12 +1,12 @@
 abort	{"reason":"打断","underlying":"CancellationError"}
 entry	{"kind":{"item":{"_0":{"user":{"_0":"任务"}},"_1":{"append":{}}}},"seq":1}
-entry	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[{"description":"look","name":"look","parameters":[]},{"description":"click","name":"click","parameters":[]},{"description":"type_text","name":"type_text","parameters":[]}]}}},"seq":2}
+entry	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[{"description":"look","name":"look","needsFreshObservation":false,"parameters":[]},{"description":"click","name":"click","needsFreshObservation":false,"parameters":[]},{"description":"type_text","name":"type_text","needsFreshObservation":false,"parameters":[]}]}}},"seq":2}
 entry	{"kind":{"item":{"_0":{"assistant":{"_0":{"calls":[{"arguments":{},"id":"a","name":"click"},{"arguments":{},"id":"b","name":"click"}],"text":""}}},"_1":{"append":{}}}},"requestStamp":{"requestSeq":2,"sentSeqs":"1"},"seq":3}
 entry	{"kind":{"item":{"_0":{"toolResult":{"callID":"a","name":"click","result":{"detail":"已被打断","ok":false}}},"_1":{"append":{}}}},"seq":4}
 entry	{"kind":{"item":{"_0":{"toolResult":{"callID":"b","name":"click","result":{"detail":"已取消:会话被打断","ok":false}}},"_1":{"append":{}}}},"seq":5}
-request	0	{"items":[{"user":{"_0":"任务"}}],"system":"sys","tools":[{"description":"look","name":"look","parameters":[]},{"description":"click","name":"click","parameters":[]},{"description":"type_text","name":"type_text","parameters":[]}]}
+request	0	{"items":[{"user":{"_0":"任务"}}],"system":"sys","tools":[{"description":"look","name":"look","needsFreshObservation":false,"parameters":[]},{"description":"click","name":"click","needsFreshObservation":false,"parameters":[]},{"description":"type_text","name":"type_text","needsFreshObservation":false,"parameters":[]}]}
 event	thinking	1
-event	requestAppended	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[{"description":"look","name":"look","parameters":[]},{"description":"click","name":"click","parameters":[]},{"description":"type_text","name":"type_text","parameters":[]}]}}},"seq":2}
+event	requestAppended	{"kind":{"request":{"_0":{"model":"glm","system":"sys","tools":[{"description":"look","name":"look","needsFreshObservation":false,"parameters":[]},{"description":"click","name":"click","needsFreshObservation":false,"parameters":[]},{"description":"type_text","name":"type_text","needsFreshObservation":false,"parameters":[]}]}}},"seq":2}
 event	appended	{"kind":{"item":{"_0":{"assistant":{"_0":{"calls":[{"arguments":{},"id":"a","name":"click"},{"arguments":{},"id":"b","name":"click"}],"text":""}}},"_1":{"append":{}}}},"requestStamp":{"requestSeq":2,"sentSeqs":"1"},"seq":3}
 event	executing	1	{"arguments":{},"id":"a","name":"click"}
 event	toolFinished	{"arguments":{},"id":"a","name":"click"}	{"detail":"已被打断","ok":false}
