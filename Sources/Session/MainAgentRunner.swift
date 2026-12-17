@@ -94,7 +94,7 @@ public final class MainAgentRunner {
     private let memoryCatalog: (any RuntimeContextProviding)?
     /// 系统提示词后面接的 skill 目录(ADR-0030):每轮开头现画一次,空串 = 不接。目录变了,系统提示词跟着变,
     /// 请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)。nil = 不带
-    private let skillCatalog: (any RuntimeContextProviding)?
+    let skillCatalog: (any RuntimeContextProviding)?
     let compactor: any Compacting
     let maxSteps: Int
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零

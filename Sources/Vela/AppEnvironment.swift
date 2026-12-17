@@ -382,7 +382,7 @@ final class AppEnvironment: ObservableObject {
         self.commands = commands
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
         SessionEscape.install { [weak commands] in commands?.interruptAll() }
-        // Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话时占着(转述任务结果等不占)
+        // Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话、或手动压缩在进行时占着(转述任务结果等不占)
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onRunningChanged = { [weak agents] running in

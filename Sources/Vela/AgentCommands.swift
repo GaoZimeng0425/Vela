@@ -41,12 +41,14 @@ final class AgentCommands {
     func interruptAll() {
         let sessionsAtInterrupt = coordinator.sessionCount
         let runsAtInterrupt = main.startedRunCount
+        let compactingAtInterrupt = main.isCompacting
         coordinator.interrupt()
         main.stop()
         Task { @MainActor [weak self, stuckTimeout] in
             try? await Task.sleep(for: stuckTimeout)
             guard let self else { return }
-            let mainStuck = main.isRunning && main.startedRunCount == runsAtInterrupt
+            // 手动压缩取消后还没收尾(摘要请求不响应取消)同样算卡住
+            let mainStuck = (main.isRunning && main.startedRunCount == runsAtInterrupt) || (compactingAtInterrupt && main.isCompacting)
             if coordinator.isStuck(since: sessionsAtInterrupt) || mainStuck { setEscape(false) }
         }
     }

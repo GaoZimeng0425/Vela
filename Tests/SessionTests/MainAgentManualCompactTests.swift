@@ -112,9 +112,41 @@ struct MainAgentManualCompactTests {
         let before = flow.lastLog
         var checkpoints: [CheckpointRecord] = []
         flow.onCheckpointRecorded = { checkpoints.append($0) }
+        let session = flow.lastSessionID
         #expect(await flow.compact() == .notSaved)
         #expect(flow.lastLog == before)
+        #expect(flow.lastSessionID == session)
         #expect(checkpoints.isEmpty)  // 没写进记录的检查点不报给记忆
+    }
+
+    /// 每问一次走一秒的时钟:文件名按发号时刻排序,同一秒发的号会被当成一组一起读,看不出文件序倒挂
+    final class TickingClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tick = 0
+        func now() -> Date { lock.withLock { tick += 1; return Date(timeIntervalSince1970: 1_700_000_000 + Double(tick)) } }
+    }
+
+    @Test("压缩期间来的一句排在压缩之后:文件序与先后一致,重启拼回的账与内存里的一致")
+    func inputDuringCompactionSurvivesRestart() async throws {
+        let clock = TickingClock()
+        let journal = SessionJournal(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-manual-order-\(UUID().uuidString)"), now: { clock.now() })
+        let summarizer = ControlledModel([AssistantMessage(text: Self.goodDraft)], holding: [1])
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                                           model: summarizer, modelName: "cheap")
+        let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal, compactor: compaction)
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
+
+        let work = Task { await flow.compact() }
+        await summarizer.waitForRequests(1)
+        flow.receive(.person(id: "typed:第三句", source: .text, transcript: "第三句"))
+        summarizer.release(1)
+        #expect(await work.value == .done)
+        await flow.settle()
+        #expect(flow.lastLog?.items.last == .assistant(AssistantMessage(text: "好")))
+        let restarted = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
+        #expect(restarted.lastLog == flow.lastLog)
     }
 
     @Test("压缩中停止(Esc):摘要请求随之取消,返回 cancelled,账、记录、检查点都不动;忙闲随之报出;之后再压照常")

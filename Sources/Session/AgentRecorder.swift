@@ -10,6 +10,8 @@ final class AgentRecorder {
     private var tape: SessionTape?
     /// 压缩换段换下来的旧段(数写失败用)
     private var earlierTapes: [SessionTape] = []
+    /// 事先发好、换段时优先用的下一段号(见 `opening`)
+    private var reservedSegment: SessionTape?
     /// 压缩时换新文件段用(ADR-0024 4.8 第 8 条);nil = 不分段(单测)
     private let journal: SessionJournal?
     /// 新文件段的开场行(与这次运行的开场同种类、同模型、同输入方式)
@@ -39,13 +41,20 @@ final class AgentRecorder {
 
     /// 当场开一场主 Agent 的记录:发号、排开场行,之后排的行(旁注等)都接在它后面。不等落盘,所以可以在
     /// 收下输入的同一段同步代码里开好并接着记旁注;没有会话记录时是空操作的记录端。
-    static func opening(_ start: JournalEntry.SessionStart, journal: SessionJournal?, model: String?) -> AgentRecorder {
-        let recorder = AgentRecorder(tape: journal?.makeTape(), model: model, started: .now, journal: journal, segmentStart: start)
+    /// `reserved`:事先发好的号(当前段、压缩换段用的下一段),手动压缩在占位那一刻发,文件序才排在之后来的输入之前;
+    /// 没用上的号不写行,就不产生文件
+    static func opening(_ start: JournalEntry.SessionStart, journal: SessionJournal?, model: String?,
+                        reserved: ReservedTapes? = nil) -> AgentRecorder {
+        let recorder = AgentRecorder(tape: reserved?.current ?? journal?.makeTape(), model: model, started: .now, journal: journal,
+                                     segmentStart: start)
+        recorder.reservedSegment = reserved?.next
         recorder.enqueue(.sessionStart(start))
         return recorder
     }
 
     var sessionID: String? { tape?.id }
+    /// 这一场用过的各段 id(含压缩换下来的旧段),从旧到新
+    var segmentIDs: [String] { (earlierTapes + [tape].compactMap { $0 }).map(\.id) }
     /// 本次运行已往文件写过接续行或账条目(写过就算这个文件接上了链)
     private(set) var hasWritten = false
 
@@ -138,7 +147,14 @@ final class AgentRecorder {
     /// 写入队列不清空:换段前已排队的行照样落进旧段,换段后的接在它们之后(旁注不会因换段丢掉或排到前面去)。
     private func startSegment() async {
         guard let journal, let segmentStart, let previous = tape?.id else { return }
-        let next = await journal.open(segmentStart)
+        let next: SessionTape
+        if let reserved = reservedSegment {
+            reservedSegment = nil
+            await reserved.record(.sessionStart(segmentStart))
+            next = reserved
+        } else {
+            next = await journal.open(segmentStart)
+        }
         if let tape { earlierTapes.append(tape) }
         tape = next
         await record(.continuation(.init(from: previous, ledgerItems: 0, sameRun: true)))
@@ -243,5 +259,17 @@ final class AgentRecorder {
         case .user:
             return ItemRecord(item: item)
         }
+    }
+}
+
+/// 事先发好的两个记录号:当前段与压缩换段用的下一段(见 `AgentRecorder.opening`)
+struct ReservedTapes {
+    let current: SessionTape
+    let next: SessionTape
+
+    init?(_ journal: SessionJournal?) {
+        guard let journal else { return nil }
+        current = journal.makeTape()
+        next = journal.makeTape()
     }
 }
