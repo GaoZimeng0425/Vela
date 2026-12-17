@@ -30,23 +30,20 @@ public struct GlassCard: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
+            // 整叠裁进同一个圆角:纵深、高光、哪一层都出不了卡的边
             let card = ZStack {
-                shape
-                    .fill(.ultraThinMaterial)
-                    .overlay {
-                        // 纵深:上浅下深,像一块有厚度的玻璃
-                        LinearGradient(colors: [DesignTokens.Colors.Glass.shadeTop, DesignTokens.Colors.Glass.shadeBottom],
-                                       startPoint: .top, endPoint: .bottom)
-                            .clipShape(shape)
-                    }
-                    .overlay(alignment: .top) {
-                        // 顶部 1pt 高光:玻璃边界的「受光感」
-                        LinearGradient(colors: [DesignTokens.Colors.Glass.highlight, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 1)
-                            .padding(.horizontal, Self.highlightInset)
-                    }
+                shape.fill(.ultraThinMaterial)
+                // 纵深:上浅下深,像一块有厚度的玻璃
+                LinearGradient(colors: [DesignTokens.Colors.Glass.shadeTop, DesignTokens.Colors.Glass.shadeBottom],
+                               startPoint: .top, endPoint: .bottom)
+                // 顶部 1pt 高光:玻璃边界的「受光感」
+                LinearGradient(colors: [DesignTokens.Colors.Glass.highlight, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 1)
+                    .padding(.horizontal, Self.highlightInset)
+                    .frame(maxHeight: .infinity, alignment: .top)
                 shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1)
             }
+            .clipShape(shape)
             if castsShadow {
                 card.shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
             } else {
@@ -73,16 +70,15 @@ public struct RaisedGlassCard: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            shape
-                .fill(.regularMaterial)
-                .overlay {
-                    // 叠色只盖在卡上:裁进同一个圆角,不然卡的四个方角也会被涂黑
-                    LinearGradient(colors: [DesignTokens.Colors.Glass.raisedTop, DesignTokens.Colors.Glass.raisedBottom],
-                                   startPoint: .top, endPoint: .bottom)
-                        .clipShape(shape)
-                }
-                .overlay(shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
-                .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
+            // 整叠裁进同一个圆角:叠色、哪一层都出不了卡的边
+            ZStack {
+                shape.fill(.regularMaterial)
+                LinearGradient(colors: [DesignTokens.Colors.Glass.raisedTop, DesignTokens.Colors.Glass.raisedBottom],
+                               startPoint: .top, endPoint: .bottom)
+                shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1)
+            }
+            .clipShape(shape)
+            .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
         }
     }
 }
