@@ -162,7 +162,7 @@ final class AppEnvironment: ObservableObject {
         if let key = APIKeys.resolveZAI() {
             var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
             brainConfig.model = ModelPreferences.brainModel
-            brainConfig.reasoningEffort = ModelPreferences.reasoningEffort
+            brainConfig.reasoningEffortSource = { ModelPreferences.reasoningEffort }  // 每次请求现读:切档立即生效
             // 单次输出上限与保留式思考从设置读(ADR-0026 4.2、第 5 节):不再写死
             brainConfig.maxTokens = ModelPreferences.maxOutputTokens
             brainConfig.clearThinking = ModelPreferences.preservesThinking

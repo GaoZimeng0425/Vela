@@ -34,7 +34,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .settings: "打开设置"
         case .permission: "切换权限档"
         case .model: "打开设置的「模型」页"
-        case .effort(let level): "思考强度设为\(ComposerCommands.effortLabel(level))(重启 Vela 后生效)"
+        case .effort(let level): "思考强度设为\(ComposerCommands.effortLabel(level))"
         case .mcp: "打开 ~/.vela/mcp.json"
         case .skills: "在 Finder 里打开 ~/.vela/skills"
         case .tasks: "打开或关上任务面板"
@@ -108,7 +108,7 @@ extension AppEnvironment {
                 guard let settings = self?.taskPanel.settings else { return }
                 settings.setOpen(!settings.isOpen)
             },
-            // /reload 的摘要走状态浮窗的提示(有人在说话就先记着,说完再补显示)
-            showNotice: { [weak self] text in self?.statusArbiter.notice(text) })
+            // /reload 的摘要作为对话列表里的提示行(与「已重新开始」同一处)
+            showNotice: { [weak self] text in self?.chatFeed.addNotice(text) })
     }
 }
