@@ -16,6 +16,9 @@ public struct ReadImageTool: AgentTool {
     ]
     /// 只读的网络调用:被打断就立即放弃
     public let interruptible = true
+    /// 不改屏幕,不必先看最新观察;可以和同批其他只读调用同时跑(ADR-0026 第 7 节)
+    public let needsFreshObservation = false
+    public let runsConcurrently = true
 
     private let vision: any LanguageModel
     private let load: @Sendable (URL) -> ImageFileLoader.Load
