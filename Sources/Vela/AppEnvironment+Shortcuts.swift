@@ -28,7 +28,7 @@ extension AppEnvironment {
         }
     }
 
-    /// 事件地基的问题(加载路由表、日志库写不进、节点处理出错等):记日志并用状态浮窗提示
+    /// 快捷指令出错时给人看的说法:快捷指令自己的错误用它的说明,其余用系统的描述
     fileprivate func describe(_ error: Error) -> String {
         (error as? ShortcutsError)?.description ?? error.localizedDescription
     }
