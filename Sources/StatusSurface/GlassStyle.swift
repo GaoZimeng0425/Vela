@@ -30,7 +30,7 @@ public struct GlassCard: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            // 整叠裁进同一个圆角:纵深、高光、哪一层都出不了卡的边
+            // 整叠裁进同一个圆角:哪一层都出不了卡的边
             let card = ZStack {
                 shape.fill(.ultraThinMaterial)
                 // 纵深:上浅下深,像一块有厚度的玻璃
@@ -70,7 +70,7 @@ public struct RaisedGlassCard: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content.background {
-            // 整叠裁进同一个圆角:叠色、哪一层都出不了卡的边
+            // 整叠裁进同一个圆角:哪一层都出不了卡的边
             ZStack {
                 shape.fill(.regularMaterial)
                 LinearGradient(colors: [DesignTokens.Colors.Glass.raisedTop, DesignTokens.Colors.Glass.raisedBottom],
