@@ -8,10 +8,10 @@ enum ModelPreferences {
     static let effortKey = "vela.model.reasoningEffort"
     static let multimodalKey = "vela.model.multimodal"
     static let visionKey = "vela.model.vision"
-    /// 决策模型的上下文窗口(token);设置页暂不露出,需要时 `defaults write` 覆盖这个键。
-    /// 只在启动时读一次(压缩器随 AppEnvironment 常驻):换决策模型或 defaults write 之后要重启 Vela 才生效
+    /// 决策模型的上下文窗口(token);模型页可改(ADR-0026 第 3 节)。
+    /// 只在启动时读一次(压缩器随 AppEnvironment 常驻;干活 Agent 随 /reload 重建时也会重读):改了要重启 Vela 才生效
     static let contextWindowKey = "vela.model.contextWindow"
-    /// 单次输出上限(token,请求里的 `max_tokens`;ADR-0026 4.2):原先写死 2048。设置页的控件等 ADR-0026 批次乙
+    /// 单次输出上限(token,请求里的 `max_tokens`;ADR-0026 4.2):原先写死 2048。模型页可改
     static let maxOutputTokensKey = "vela.model.maxOutputTokens"
     /// 保留式思考(ADR-0026 第 5 节):开了模型请求里带 `thinking.clear_thinking: false`。默认不开——开不开等探针;设置页还没有这一项,需要时 `defaults write vela.model.preserveThinking -bool true`
     static let preserveThinkingKey = "vela.model.preserveThinking"
@@ -21,11 +21,16 @@ enum ModelPreferences {
     /// glm-5.x 不能关思考,只能调强度(实测 HTTP 400);low = 单步 GUI 决策够用
     static let defaultEffort = "low"
     static let defaultVision = "glm-5.3-flash"
-    /// 上下文窗口默认 128000:保守值(没核实 glm-5.3 系列的确切窗口,宁小勿大——偏小只会早一点瘦身,
-    /// 偏大则可能先撞接口的「上下文超长」)。记账按它的 80% 触发压缩(ADR-0024 4.8 第 3 条)
-    static let defaultContextWindow = 128_000
+    /// 上下文窗口默认 100 万:glm-5.3-flash 是 100 万(用户拍板 2026-12-16,ADR-0026 第 1 节第 2 条)。
+    /// 原先写 128000 是没核实的保守值。记账达到它的 80% 触发压缩(ADR-0024 4.8 第 3 条)
+    static let defaultContextWindow = 1_000_000
     /// 单次输出上限默认 32768(ADR-0026 4.2):智谱 glm-5.3 系列最大输出 128K(思考的 token 算不算在里面还没核实,ADR-0026 第 2 节);再大就在模型页改
     static let defaultMaxOutputTokens = 32_768
+    /// 模型页两项控件的范围(ADR-0026 第 3 节,批次二·乙实施定):窗口下限给最小的可用窗口(8 千),
+    /// 上限给到 400 万(比现役模型的最大窗口高一个量级);单次输出 256 起、到 131072(模型页写着最大输出 128K)。
+    /// 范围外不落盘:离谱的数会原样发 `max_tokens`,由端点拒掉(批次一实施记录)
+    static let contextWindowRange = 8_000...4_000_000
+    static let maxOutputTokensRange = 256...131_072
 
     /// 决策模型名(空串回落默认)。
     static var brainModel: String {
