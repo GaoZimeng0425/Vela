@@ -131,13 +131,17 @@ public struct OpenAICompatibleClient: LanguageModel {
                           finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
     }
 
-    /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil
+    /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil。
+    /// 秒数最多按一天算:再大没有意义,原样换算成时长会溢出崩溃
     static func retryAfter(_ response: HTTPURLResponse, now: Date = Date()) -> Duration? {
         guard let raw = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces) else { return nil }
-        if let seconds = Double(raw), seconds >= 0 { return .milliseconds(Int(seconds * 1000)) }
+        if let seconds = Double(raw), seconds >= 0 { return .seconds(min(seconds, Self.retryAfterCeiling)) }
         guard let date = DateFormatter.retryAfter.date(from: raw), date > now else { return nil }
-        return .milliseconds(Int(date.timeIntervalSince(now) * 1000))
+        return .seconds(min(date.timeIntervalSince(now), Self.retryAfterCeiling))
     }
+
+    /// `Retry-After` 按秒算的上限(一天)
+    static let retryAfterCeiling: Double = 86_400
 
     /// 取消如实报取消(URLSession 取消表现为 URLError.cancelled),其余归传输失败。
     private static func translate(_ error: Error) -> Error {

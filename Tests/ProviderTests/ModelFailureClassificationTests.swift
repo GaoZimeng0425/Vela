@@ -51,7 +51,7 @@ struct ModelFailureClassificationTests {
         #expect(final.allSatisfy { !ModelFailure(kind: $0).isRetryable })
     }
 
-    @Test("服务端在响应头里要求等多久:秒数、时间点都认;没给、认不得、已过去的为 nil")
+    @Test("服务端在响应头里要求等多久:秒数、时间点都认;没给、认不得、已过去的为 nil;天文数字按一天算")
     func retryAfterHeader() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "3"]), now: now) == .seconds(3))
@@ -64,6 +64,9 @@ struct ModelFailureClassificationTests {
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "soon"]), now: now) == nil)
         let past = DateFormatter.retryAfter.string(from: now.addingTimeInterval(-60))
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": past]), now: now) == nil)
+        // 天文数字按一天算(不崩);负数当没给
+        #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "1e300"]), now: now) == .seconds(86_400))
+        #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "-5"]), now: now) == nil)
     }
 
     @Test("抛出来的 429 带着服务端要求的等待;文案不变")

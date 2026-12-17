@@ -29,6 +29,13 @@ struct UsagePassThroughTests {
         #expect(decoded == marked)
         #expect(marked.ledgerEntry?.usage == Self.usage)
         #expect(marked.ledgerEntry?.interrupted == true)
+        // 反过来,账上的条目落成记录行时也带上(会话记录走的是这一向)
+        let bridged = try #require(marked.ledgerEntry)
+        guard case .item(let record) = JournalEntry.ledger(bridged) else {
+            Issue.record("会话条目应当走 item 行")
+            return
+        }
+        #expect(record == marked)
         #expect(try line(marked).contains(#""usage":{"cachedInput":4,"input":9,"output":3,"total":12}"#))
         #expect(try line(marked).contains(#""interrupted":true"#))
     }
