@@ -67,7 +67,7 @@
 - **节点**:有入口有出口的插件,声明自己吃哪些事件类型、吐哪些;只认识事件,不认识别的节点。处理事件时产出的新事件只能经 hub 交给它的产出句柄交回,事件链的深度与根事件由 hub 推算,只记录、不设上限(ADR-0023)。
 - **路由表**:「哪类事件 → 哪个节点」的配置,流转的全部编排都在这里,事件里不写流向。app 内建一份默认表;`~/.vela/routes.json` 存在就整份替换它,校验不过就沿用上一份有效的表并提示(ADR-0023 第 8 条)。
 - **任务看板**:每件任务一张卡,卡在几列之间往前走,谁推的、什么时候推的都记在卡上;状态全由任务事件算出,重启时从头重放重建(ADR-0024 4.6)。
-- **AgentProfile**:一个干活 Agent 的定义——名字(id)、一句话说明(`summary`,主 Agent 据此挑类型)、system prompt、工具白名单、看不看屏幕、用不用键鼠、并发数、引用哪些 skill、挂载哪些 MCP server。它接哪些任务不写在 profile 里,写在路由表里(一个 profile 就是一个 agent 节点,ADR-0023)。内建两份(`desktop`、`rewrite`);用户在 `~/.vela/agents/<id>.json` 里定义新的,与内建的同名就覆盖它(写了的字段换掉、没写的沿用),启动时读一次(ADR-0016)。
+- **AgentProfile**:一个干活 Agent 的定义——名字(id)、一句话说明(`summary`,主 Agent 据此挑类型)、system prompt、工具白名单、看不看屏幕、用不用键鼠、并发数、引用哪些 skill、挂载哪些 MCP server。它接哪些任务不写在 profile 里,写在路由表里(一个 profile 就是一个 agent 节点,ADR-0023)。内建两份(`desktop`、`rewrite`);用户在 `~/.vela/agents/<id>.json` 里定义新的,与内建的同名就覆盖它(写了的字段换掉、没写的沿用),启动时读一次;运行中改了用对话窗口的 /reload 重新读,不用重启,在跑的任务用开工时那份跑完(ADR-0016、ADR-0031)。
   _Avoid_:把主 Agent 也说成一种 AgentProfile(主 Agent 不走 profile,固定全机一份,见「主 Agent」)
 - **skill**:一份 markdown 指令文档(领域知识 / 流程 / 风格约定):front-matter 带 `name` 与 `description`,正文是要照做的做法。放在 `~/.vela/skills/`,两类 Agent 用法不同:干活 Agent 在自己的 AgentProfile 里按名引用(挂载),开工时正文直接接在它的系统提示词后面(ADR-0016 第 3 条);主 Agent 的系统提示词里常驻目录(每个 skill 一行名字与说明),要用时调 `load_skill` 按需取正文,用户在消息里写 `$名字`(全角 `＄`、`¥`、`￥` 也认;纯数字的如 `$100` 是金额,不算点名)点名的,正文直接附进那条输入(ADR-0030)。两边都现读目录,改了文件下一件任务 / 下一轮生效。只是文字:可执行能力不新造,交给 run_script。
 - **MCP**(Model Context Protocol):让应用接入外部工具的开放协议。Vela 目前只做客户端:连上 MCP server,把它们提供的工具接进干活 Agent 的工具目录,工具名写成 `mcp__<server>__<tool>`(ADR-0018)。

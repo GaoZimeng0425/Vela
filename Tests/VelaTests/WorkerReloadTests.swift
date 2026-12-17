@@ -6,6 +6,33 @@ import Testing
 @testable import TaskBoard
 @testable import Vela
 
+/// 一次性的门(同 MCPServerTests 里那个):开之前 wait 的都挂着,开了之后都直接过
+final class Latch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func open() {
+        let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+            opened = true
+            defer { waiters = [] }
+            return waiters
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let go = lock.withLock { () -> Bool in
+                if opened { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if go { continuation.resume() }
+        }
+    }
+}
+
 /// 运行中重新加载干活 Agent(/reload,ADR-0031):换 profile、节点与路由,在跑的任务不受影响
 @MainActor
 @Suite("重新加载:干活 Agent", .timeLimit(.minutes(1)))
@@ -47,9 +74,9 @@ struct WorkerReloadTests {
         func column(_ taskID: String) -> TaskColumn? { board.card(taskID: taskID)?.column }
     }
 
-    private func makeRig(worker: Model) async -> Rig {
+    private func makeRig(worker: Model, routes: RouteTable = BuiltinRoutes.table) async -> Rig {
         let store = EventStore.inMemory()
-        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
         signal.watch(board)
@@ -119,6 +146,9 @@ struct WorkerReloadTests {
 
         let busy = await rig.reload([AgentProfile.desktop], model)
         #expect(busy == .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: ["rewrite"]))
+        // 留着的只接着收它的结果、捎话与停止:节点还接着,主 Agent 不再往那里派
+        #expect(await rig.hub.connectedNodes.contains("rewrite"))
+        #expect(rig.agents.tools.kindIDs == ["desktop"])
         model.release(1)
         try await rig.until { rig.column("t1") == .completed }
 
@@ -126,6 +156,48 @@ struct WorkerReloadTests {
         #expect(idle == .init(kinds: ["desktop"], added: [], removed: ["rewrite"], kept: []))
         #expect(await !rig.hub.connectedNodes.contains("rewrite"))
         #expect(rig.agents.tools.kindIDs == ["desktop"])
+    }
+}
+
+extension WorkerReloadTests {
+    @Test("去掉的类型还有投给它、没人取走的任务事件(派出后池子与看板都还没收到):先留着")
+    func keepsKindWithPendingDelivery() async throws {
+        let model = Model([WorkerAgentPoolTests.say("好")])
+        let rig = await makeRig(worker: model)
+        await rig.hub.disconnect("rewrite")
+        await rig.hub.disconnect(TaskBoardNode.nodeID)
+        await rig.dispatch("t1", kind: "rewrite")
+        let swap = await rig.reload([AgentProfile.desktop], model)
+        #expect(swap.kept == ["rewrite"])
+        #expect(swap.removed.isEmpty)
+    }
+
+    @Test("真实链路:TriggerSources 换默认表与规则并装进 hub,新加的 agent 主 Agent 能派、派过去做完")
+    func liveRouteChain() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reload-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+                                      rules: BuiltinRoutes.taskRules.all)
+        let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
+        reloader.reloadRoutes()
+        let model = Model([WorkerAgentPoolTests.say("查到了")])
+        let rig = await makeRig(worker: model, routes: routes.current)
+        let sources = TriggerSources(reloader: reloader, hub: rig.hub,
+                                     notices: .init(routeLoad: { _ in }, problem: { _ in }, message: { _ in }), stateURL: nil)
+
+        let runners = (AgentProfile.builtinWorkers + [Self.research]).map { rig.runner($0, model) }
+        let swap = await rig.agents.replaceWorkers(runners) { kinds in
+            let outcome = await sources.reloadWorkers(kinds)
+            #expect(outcome.routes?.origin == .builtin)
+            return routes.current
+        }
+        #expect(swap.added == ["research"])
+        #expect(await rig.hub.routes == BuiltinRoutes.defaultTable(workers: ["desktop", "rewrite", "research"]))
+        #expect(await rig.hub.routes.declares(node: "main", produces: "task.research") == true)
+        #expect(rig.agents.tools.kindIDs == ["desktop", "research", "rewrite"])
+        await rig.dispatch("t1", kind: "research")
+        try await rig.until { rig.column("t1") == .completed }
+        await sources.stop()
     }
 }
 
@@ -190,6 +262,43 @@ struct ConfigReloaderTests {
         let builtin = reloader.replaceWorkers(kinds)
         #expect(builtin.routes?.origin == .builtin)
         #expect(routes.current == BuiltinRoutes.defaultTable(workers: kinds))
+    }
+
+    @Test("两次重新加载排成一串:后一次等前一次换完干活 Agent 才开始")
+    func reloadsInSeries() async throws {
+        let agents = try tempDirectory()
+        let skills = try tempDirectory()
+        let gate = Latch()
+        let entered = Latch()
+        var log: [String] = []
+        var calls = 0
+        let approvals = TaskCardApprover()
+        let reloader = ConfigReloader(.init(
+            agentsDirectory: agents, skillsDirectory: skills,
+            reloadMCP: { .init(configured: 0, disconnected: 0, problems: []) },
+            makeWorker: { profile in
+                WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                                  sensors: nil, approvals: approvals, permissions: PermissionState(),
+                                  frontmostBundleID: { nil }, landing: { $0 })
+            },
+            replaceWorkers: { runners in
+                calls += 1
+                let n = calls
+                log.append("开始 \(n)")
+                if n == 1 {
+                    entered.open()
+                    await gate.wait()
+                }
+                log.append("换完 \(n)")
+                return (.init(kinds: runners.map(\.profile.id), added: [], removed: [], kept: []), nil)
+            }))
+        let first = Task { await reloader.reload() }
+        await entered.wait()
+        let second = Task { await reloader.reload() }
+        gate.open()
+        _ = await first.value
+        _ = await second.value
+        #expect(log == ["开始 1", "换完 1", "开始 2", "换完 2"])
     }
 
     @Test("摘要:各处的问题只带第一条,其余说见日志;留着的、路由表没采用的都写明")

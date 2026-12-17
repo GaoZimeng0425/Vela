@@ -31,6 +31,38 @@ final class Latch: @unchecked Sendable {
     }
 }
 
+/// 按剧本建连接;编号在 `gated` 里的那几次 connect 进门先报到(entered),再等 gate 开(不理会取消,模拟卡住的握手)
+final class GatedConnector: MCPConnecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var script: [FakeConnection]
+    private var connects = 0
+    private let gated: Set<Int>
+    let entered = Latch()
+    let gate = Latch()
+
+    init(_ script: [FakeConnection], gated: Set<Int> = [1]) {
+        self.script = script
+        self.gated = gated
+    }
+
+    func connect(_ server: MCPServerConfig, timeout: Duration,
+                 onClosed: @escaping @Sendable () -> Void) async throws -> any MCPConnection {
+        let (n, next): (Int, FakeConnection?) = lock.withLock {
+            connects += 1
+            return (connects, script.isEmpty ? nil : script.removeFirst())
+        }
+        if gated.contains(n) {
+            entered.open()
+            await gate.wait()
+        }
+        guard let next else { throw MCPClientError.launchFailed("剧本用完了") }
+        next.onClose(onClosed)
+        return next
+    }
+
+    var connectCount: Int { lock.withLock { connects } }
+}
+
 /// 运行中重新加载(/reload):断开全部已开的 server,之后用到按新配置重新拉起(ADR-0018 第 5 条、ADR-0031)
 @Suite("MCPServer:重新加载", .timeLimit(.minutes(1)))
 struct MCPReconnectTests {
@@ -143,5 +175,66 @@ struct MCPReconnectTests {
         let result = try await echo(tools)
         #expect(!result.ok)
         #expect(result.detail.contains("mcp.json 里已经没有"))
+    }
+
+    private func gatedClient(_ connector: GatedConnector) -> MCPClient {
+        var options = MCPClient.Options()
+        options.clock = ManualClock()
+        options.callTimeout = .seconds(30)
+        return MCPClient(options: options, connector: connector, onProblem: { _ in })
+    }
+
+    @Test("连到一半会话被收掉:连上的那条当场断开,不留没人管的进程;开工拿到的是空目录")
+    func retiredWhileConnecting() async throws {
+        let connection = FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }
+        let connector = GatedConnector([connection])
+        let client = gatedClient(connector)
+        let tools = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let preparing = Task { await tools.prepare() }
+        await connector.entered.wait()
+
+        let reconnection = await client.reconnectAll()
+        #expect(reconnection.disconnected == 0)  // 还没连上,不算断开
+        connector.gate.open()
+        await preparing.value
+        await reconnection.drained.value
+        #expect(connection.disconnectCount == 1)
+        #expect(tools.specs.isEmpty)
+    }
+
+    @Test("两件任务同时开工挂同一个 server:只连一次,两边都拿到工具")
+    func concurrentPrepareConnectsOnce() async throws {
+        let connector = GatedConnector([FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }])
+        let client = gatedClient(connector)
+        let first = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let second = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        let a = Task { await first.prepare() }
+        await connector.entered.wait()
+        let b = Task { await second.prepare() }
+        connector.gate.open()
+        await a.value
+        await b.value
+        #expect(connector.connectCount == 1)
+        #expect(first.specs.map(\.name) == ["mcp__lab__echo"])
+        #expect(second.specs.map(\.name) == ["mcp__lab__echo"])
+    }
+
+    @Test("重新加载后在跑的任务两次调用同时到:只现连一次,两次都按新连接做,不报「没连上」")
+    func concurrentFirstCalls() async throws {
+        let old = FakeConnection(tools: [tool("echo")]) { _ in self.text("旧") }
+        let fresh = FakeConnection(tools: [tool("echo")]) { _ in self.text("新") }
+        let connector = GatedConnector([old, fresh], gated: [2])
+        let client = gatedClient(connector)
+        let tools = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
+        await tools.prepare()
+        await client.reconnectAll().drained.value
+
+        let a = Task { try await echo(tools) }
+        await connector.entered.wait()
+        let b = Task { try await echo(tools) }
+        connector.gate.open()
+        #expect(try await a.value.detail == "新")
+        #expect(try await b.value.detail == "新")
+        #expect(connector.connectCount == 2)
     }
 }
