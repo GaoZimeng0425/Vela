@@ -101,14 +101,17 @@ struct StuckLoopTests {
         #expect(model.steps == 5)
     }
 
-    @Test("跑了但失败的不算被拦:不提前收口")
+    @Test("跑了但失败的不算「连着被拦」;但同一个工具连着失败 3 次、中间没执行别的工具,按原地打转收口,原因是连续失败")
     func failureIsNotRefusal() async throws {
         struct Failing: ToolExecuting {
             let specs: [ToolSpec] = []
             func execute(_ call: ToolCall) async throws -> ToolResult { ToolResult(effect: .rejected, detail: "没投递") }
         }
-        let (outcome, _) = try await run(Array(repeating: "click", count: 5), tools: Failing())
-        #expect(!outcome.stuck)
+        let (outcome, steps) = try await run(Array(repeating: "click", count: 5), tools: Failing())
+        #expect(outcome.stuck && !outcome.hitStepLimit)
+        #expect(outcome.stuckReason == .repeatedFailure)
+        #expect(steps == 3)  // 第 3 次失败后的步边界上收口
+        #expect(paired(outcome.conversation))
     }
 
     @Test("一次只执行一个动作:同批多出来的调用记 refused,但这一步第一个执行了,不算被拦的一步")

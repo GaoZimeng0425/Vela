@@ -110,18 +110,18 @@ struct OpenAICompatibleClientTests {
 
     @Test("结束原因整理成中立形态;认不得的原样留着")
     func finishReasons() async throws {
-        // 截断与被安全策略拦下的照旧抛错、不交付(上面那条测试),这里只看交付出来的几种
+        // 被安全策略拦下的照旧抛错、不交付(下面那条测试),这里只看交付出来的几种
         for (wire, reason) in [("tool_calls", ModelFinishReason.toolCalls), ("function_call", .toolCalls),
-                               ("content_filter", .contentFilter), ("stop", .stop), ("mystery", .unknown("mystery"))] {
+                               ("content_filter", .contentFilter), ("stop", .stop), ("length", .length), ("mystery", .unknown("mystery"))] {
             let events = try await Self.collect(Self.client { _ in Self.ok(Self.sse([["content": "好"]], finish: wire)) })
             #expect(events.contains(.finished(reason)), "\(wire)")
         }
     }
 
-    @Test("抛错的那次尝试不外泄用量与结束原因:截断的回复只抛错,不交付")
+    @Test("抛错的那次尝试不外泄用量与结束原因:被拦下的回复只抛错,不交付")
     func failedAttemptLeaksNoTrailer() async {
         let client = Self.client { _ in
-            Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: "length")
+            Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: "sensitive")
                 .dropLast() + [#"data: {"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}"#, "data: [DONE]"])
         }
         var seen: [ModelEvent] = []
@@ -179,14 +179,35 @@ struct OpenAICompatibleClientTests {
         #expect(message.calls.first?.arguments == .object([:]))
     }
 
-    @Test("finish_reason 异常:sensitive / network_error / length 抛错,绝不执行被拦截或截断的调用(评审 M1)")
+    @Test("finish_reason 异常:sensitive / network_error 抛错,绝不执行被拦截的调用(评审 M1)")
     func abnormalFinishReasons() async {
-        for reason in ["sensitive", "network_error", "length"] {
+        for reason in ["sensitive", "network_error"] {
             let client = Self.client { _ in
                 Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: reason))
             }
             await #expect(throws: ModelError.self, "\(reason)") { _ = try await Self.collect(client) }
         }
+    }
+
+    @Test("输出被截断(finish_reason = length):回复照常交付,带上结束原因与用量;调用留不留由循环定(ADR-0026 4.2)")
+    func truncatedReplyIsDelivered() async throws {
+        let client = Self.client { _ in
+            Self.ok(Self.sse([["content": "先看一眼"],
+                              Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"#)], finish: "length")
+                .dropLast() + [#"data: {"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}"#, "data: [DONE]"])
+        }
+        let events = try await Self.collect(client)
+        #expect(events.contains(.finished(.length)))
+        #expect(events.contains(.usage(TokenUsage(input: 10, output: 20, total: 30))))
+        guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
+        #expect(message.text == "先看一眼")
+        #expect(message.calls.map(\.id) == ["a"])  // 写了一半的调用原样交给循环,由循环全部丢掉
+    }
+
+    @Test("输出被截断、又一个字都没有:算空响应,不交付")
+    func truncatedAndEmpty() async {
+        let client = Self.client { _ in Self.ok(Self.sse([], finish: "length")) }
+        await #expect(throws: ModelError.self) { _ = try await Self.collect(client) }
     }
 
     @Test("流既无 finish_reason 也无 [DONE] 就结束 = 中途断了,不能把半句当成最终回答")

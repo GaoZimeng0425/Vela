@@ -217,13 +217,14 @@ public final class MainAgentRunner {
             apply(seed)
         }
         // 注册的先后就是收到的先后(ADR-0028 第 4 节):会话记录最先,然后是运行器自己的消息列表、浮窗与检查点,
-        // 最后是挂在点上的——请求尾部的状态块与记忆目录、空转识别
+        // 最后是挂在点上的——请求尾部的状态块与记忆目录、空转识别、一步多调用的规则
         recorderRelay.register(on: events)
         registerObservations(on: events)
         events.on("主 Agent 运行器") { [weak self] (event: CompactionAppended) in await self?.reportCheckpoint(event) }
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
         if let memoryCatalog { TailHook("记忆目录", keeping: .steady, memoryCatalog, on: events) }
         SpinDetection(events)
+        CallRule(events)
     }
 
     // MARK: - 收输入

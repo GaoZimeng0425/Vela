@@ -1,6 +1,7 @@
 import Foundation
 
-// 循环的内置挂钩(ADR-0028 第 6 节「AgentCore 的内置挂钩」):循环自己的默认行为,同别的功能一样挂上去
+// 循环的内置挂钩(ADR-0028 第 6 节「AgentCore 的内置挂钩」):循环自己的默认行为,同别的功能一样挂上去——
+// 请求尾部的包装(`TailHook`)、空转识别(`SpinDetection`)、一步多调用的规则(`CallRule`)
 
 // MARK: - 内置挂钩
 
@@ -30,10 +31,52 @@ public struct TailHook {
     }
 }
 
-/// 空转识别(ADR-0026 第 8 节),挂在步边界上。这一版只认「连着被拦」一种信号:连着 `AgentLoop.stuckStepLimit` 步,
-/// 这一步的调用都没有真的执行,就收口、结局 `stuck`(ADR-0024 4.4 第 8 条;2026-12-17 从循环里挪进来,行为不变)。
-/// 读进用户的话就从零重数——纠正了方向,给新做法机会。同参数重复、连续失败两种信号等 ADR-0026 第 3、4 步补
+/// 一步多调用的规则(ADR-0026 第 7 节),挂在调用编排上。按模型给的顺序:遇到第一个要看最新屏幕的调用(电脑动作),
+/// 执行它,后面的不执行,回「未执行:一步只做一个会改屏幕的动作」;排在它前面的照常执行。
+/// 不用看最新屏幕的调用里,声明了能同时跑的与同组的一起跑(`runTogether`,循环最多让 `AgentLoop.concurrentCallLimit` 个同时),
+/// 其余的挨个执行。一个失败不拦其余的。
+/// 工具的声明取自事件带来的目录声明,目录里没有的按默认(要看、不能并行)。
+/// 注册要排在空转识别后面:空转识别先拦下同参数重复的调用,前面定下的这里不再改
+public struct CallRule {
+    /// 排在会改屏幕的动作后面的调用回喂的话
+    static let afterScreenAction = "未执行:一步只做一个会改屏幕的动作"
+
+    @discardableResult
+    public init(_ events: LoopEvents) {
+        events.on("调用规则") { (event: PlanCalls) -> CallPlan in
+            var verdicts: [Int: CallVerdict] = [:]
+            var screenAction = false
+            for index in event.calls.indices {
+                let declaration = event.declaration(at: index)
+                if screenAction {
+                    verdicts[index] = .skip(ToolResult(effect: .refused, detail: Self.afterScreenAction))
+                } else if declaration.needsFreshObservation {
+                    screenAction = true
+                    verdicts[index] = .run
+                } else {
+                    verdicts[index] = declaration.runsConcurrently ? .runTogether : .run
+                }
+            }
+            return CallPlan(of: event.calls.count, verdicts: verdicts)
+        }
+    }
+}
+
+/// 空转识别(ADR-0026 第 8 节),挂在调用编排与步边界上,三路信号共用一份状态:
+/// - **连着被拦**:连着 `AgentLoop.stuckStepLimit` 步,这一步的调用都没有真的执行,收口、结局 `stuck`
+///   (ADR-0024 4.4 第 8 条;2026-12-17 从循环里挪进来,行为不变);
+/// - **同参数重复**:工具名 + 参数(排好键)与上一次执行的调用相同,执行到 `repeatLimit` 次为止,再发在调用编排上拦下;
+///   被拦的归「连着被拦」,之后走那一路收口;
+/// - **连续失败**:同一个工具连着失败 `repeatLimit` 次,中间没执行别的工具,收口。
+///
+/// 只数真执行了的调用;中间执行了别的工具、或读进用户的话,都从零重数——纠正了方向,给新做法机会。
+/// 收口之后照 ADR-0026 第 6 节收尾一问(由挂在「一轮收尾」上的挂钩发)。最多空转 6 步(同参数执行 3 步 + 被拦 3 步)。
+/// 已知的副作用:轮询类用法(同一条命令反复跑、反复看屏幕等窗口出来)会被认成重复;现在没有这类用法,
+/// 真遇到给个别工具豁免,届时报用户。`look` 最多连 2 次的连环预算(`StreakBudgetExecutor`)不在这里,照旧
 public final class SpinDetection: Sendable {
+    /// 同一个调用最多连着执行几次;同一个工具最多连着失败几次
+    public static let repeatLimit = 3
+
     private let count = Counter()
 
     @discardableResult
@@ -43,32 +86,108 @@ public final class SpinDetection: Sendable {
             count.reset()
             return .noOpinion
         }
+        events.on("空转识别") { [count] (event: PlanCalls) -> CallPlan in
+            CallPlan(of: event.calls.count, verdicts: count.blockingRepeats(in: event.calls))
+        }
         events.on("空转识别") { [count] (event: StepBoundary) -> StepDecision in
             // 先数上一步、判收不收口,再管这一步要读的插话:挪进来之前,数在每一步的末尾就数完了,
             // 第 3 步执行期间到的插话读不到(下一个步边界还没到就收口了)——这里先后相同
-            let stuck = count.advance(event.previous) >= AgentLoop.stuckStepLimit
+            let ending = count.advance(event.previous)
             if event.hasSteer { count.reset() }
-            return stuck ? .end(TurnEnding(stuck: true, reason: "连着 \(AgentLoop.stuckStepLimit) 步调用都被拦下、没有执行")) : .noOpinion
+            return ending.map { .end($0) } ?? .noOpinion
         }
     }
 
-    /// 连着几步没有真的执行;带锁,实例长住时并发的调用也数得对
+    /// 三路信号的状态;带锁,实例长住时并发的调用也数得对
     private final class Counter: @unchecked Sendable {
         private let lock = NSLock()
+        /// 连着几步没有真的执行
         private var refused = 0
+        /// 上一次执行的调用(工具名 + 排好键的参数)与它连着执行了几次
+        private var lastRun: String?
+        private var lastRuns = 0
+        /// 连着失败的工具与次数
+        private var failing: String?
+        private var failures = 0
+        /// 刚过去的这一步里,有没有调用是被「同参数重复」拦下的:这一路收口时原因写它,不写「连着被拦」
+        private var repeatBlocked = false
 
-        func reset() { lock.withLock { refused = 0 } }
-
-        /// 数上一步(上一步没有调用就不数):有执行归零,没有就加一;交回现在的数。
-        /// 只有真的送进了执行器、效果又不是被拦的才算执行过
-        func advance(_ step: [CallOutcome]?) -> Int {
+        func reset() {
             lock.withLock {
+                refused = 0
+                lastRun = nil
+                lastRuns = 0
+                failing = nil
+                failures = 0
+                repeatBlocked = false
+            }
+        }
+
+        /// 调用编排上:从「上一步为止」的状态顺着数这一步的调用(假定排到的都会执行;真执行了哪些,到下一个步边界按实况重数),
+        /// 同一个调用超过 `repeatLimit` 次的拦下。这里只看、不改「上一次执行」的状态,只记下这一步拦没拦
+        func blockingRepeats(in calls: [ToolCall]) -> [Int: CallVerdict] {
+            lock.withLock {
+                var key = lastRun
+                var runs = lastRuns
+                var verdicts: [Int: CallVerdict] = [:]
+                for (index, call) in calls.enumerated() {
+                    let this = Self.key(call)
+                    if this == key { runs += 1 } else { key = this; runs = 1 }
+                    if runs > SpinDetection.repeatLimit {
+                        verdicts[index] = .skip(ToolResult(effect: .refused, detail: SpinDetection.repeatRefusal(call.name)))
+                        repeatBlocked = true
+                    }
+                }
+                return verdicts
+            }
+        }
+
+        /// 步边界上:按上一步真执行了的调用重数三路信号,交回该收的口(不该收为 nil)。
+        /// 上一步没有调用(这一轮的第一步、上一条回复没有调用)不数,「连着被拦」的旧数照旧
+        func advance(_ step: [CallOutcome]?) -> TurnEnding? {
+            lock.withLock {
+                let blockedByRepeat = repeatBlocked
+                repeatBlocked = false
                 if let step, !step.isEmpty {
+                    for outcome in step where outcome.delivered && outcome.result.effect != .refused {
+                        let key = Self.key(outcome.call)
+                        if key == lastRun { lastRuns += 1 } else { lastRun = key; lastRuns = 1 }
+                        if outcome.result.ok {
+                            failing = nil
+                            failures = 0
+                        } else if failing == outcome.call.name {
+                            failures += 1
+                        } else {
+                            failing = outcome.call.name
+                            failures = 1
+                        }
+                    }
+                    // 只有真的送进了执行器、效果又不是被拦的才算执行过
                     let ran = step.contains { $0.delivered && $0.result.effect != .refused }
                     refused = ran ? 0 : refused + 1
                 }
-                return refused
+                // 连续失败看整步:同一个工具失败两次、后面别的工具成功了,清零,不算
+                if failures >= SpinDetection.repeatLimit, let tool = failing {
+                    return TurnEnding(stuck: true, reason: "同一个工具 \(tool) 连着失败 \(SpinDetection.repeatLimit) 次,中间没有执行别的工具",
+                                      cause: .repeatedFailure)
+                }
+                guard refused >= AgentLoop.stuckStepLimit else { return nil }
+                if blockedByRepeat {
+                    return TurnEnding(stuck: true, reason: "同一个调用连着执行 \(SpinDetection.repeatLimit) 次,再发被拦下,连着 \(refused) 步没有执行",
+                                      cause: .repeatedCall)
+                }
+                return TurnEnding(stuck: true, reason: "连着 \(AgentLoop.stuckStepLimit) 步调用都被拦下、没有执行")
             }
         }
+
+        /// 一个调用的身份:工具名 + 排好键的参数
+        private static func key(_ call: ToolCall) -> String {
+            call.name + "\u{1F}" + call.arguments.encoded()
+        }
+    }
+
+    /// 同参数重复的拦截语(ADR-0026 第 8 节的文案):写明出路
+    static func repeatRefusal(_ tool: String) -> String {
+        "未执行:同一个调用(\(tool))已连续执行 \(repeatLimit) 次,再发还是会被拦。换一种做法,或收口写明卡在哪"
     }
 }
