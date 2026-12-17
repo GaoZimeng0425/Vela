@@ -1,0 +1,209 @@
+import Foundation
+import Testing
+@testable import AgentCore
+@testable import EventCore
+@testable import Session
+@testable import TaskBoard
+@testable import Vela
+
+/// 运行中重新加载干活 Agent(/reload,ADR-0031):换 profile、节点与路由,在跑的任务不受影响
+@MainActor
+@Suite("重新加载:干活 Agent", .timeLimit(.minutes(1)))
+struct WorkerReloadTests {
+    typealias Model = WorkerAgentPoolTests.Model
+
+    @MainActor
+    struct Rig {
+        let hub: EventHub
+        let board: TaskLedger
+        let agents: AgentAssembly
+        let approvals: TaskCardApprover
+        let signal: ChangeSignal
+
+        func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await signal.until(condition, sourceLocation: sourceLocation)
+        }
+
+        func runner(_ profile: AgentProfile, _ model: Model) -> WorkerAgentRunner {
+            WorkerAgentRunner(profile: profile, model: model, tools: WorkerAgentPoolTests.Tools(),
+                              sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
+                              frontmostBundleID: { nil }, landing: { $0 })
+        }
+
+        /// 换成这几份 profile;路由表照组装根的口径按全部类型重建默认表并装进 hub
+        func reload(_ profiles: [AgentProfile], _ model: Model) async -> AgentAssembly.WorkerSwap {
+            await agents.replaceWorkers(profiles.map { runner($0, model) }) { kinds in
+                let table = BuiltinRoutes.defaultTable(workers: kinds)
+                await hub.install(table)
+                return table
+            }
+        }
+
+        func dispatch(_ taskID: String, kind: String) async {
+            await hub.receive(SourceEvent(id: "d-\(taskID)", type: "task.\(kind)", subject: taskID,
+                                          body: .object(["instruction": .string("做 \(taskID)")])), from: "main")
+        }
+
+        func column(_ taskID: String) -> TaskColumn? { board.card(taskID: taskID)?.column }
+    }
+
+    private func makeRig(worker: Model) async -> Rig {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let signal = ChangeSignal()
+        signal.watch(board)
+        worker.notify(signal)
+        let startup = Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) }
+        let feed = ChatFeed()
+        let approvals = TaskCardApprover()
+        let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: tools, status: AgentAssemblyTests.Panel(), feed: feed,
+                                   context: InFlightTasksContext(board: board))
+        let placeholder = Rig(hub: hub, board: board, agents: AgentAssembly(.init(
+            hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [], approvals: approvals, journal: nil,
+            releasePointing: {})), approvals: approvals, signal: signal)
+        placeholder.agents.workers = AgentProfile.builtinWorkers.map { placeholder.runner($0, worker) }
+        await placeholder.agents.start(after: startup)
+        return placeholder
+    }
+
+    private static let research = AgentProfile(id: "research", summary: "查资料", systemPrompt: "你来查资料。",
+                                                observesScreen: false, usesScreen: false)
+
+    @Test("改了 profile:在跑的任务用开工时那份跑完,之后的新任务用新的")
+    func runningKeepsOldProfile() async throws {
+        let model = Model([WorkerAgentPoolTests.say("t1 好了"), WorkerAgentPoolTests.say("t2 好了")], holding: [1])
+        let rig = await makeRig(worker: model)
+        await rig.dispatch("t1", kind: "desktop")
+        try await rig.until { model.requests.count == 1 }
+
+        var desktop = AgentProfile.desktop
+        desktop = AgentProfile(id: desktop.id, summary: desktop.summary, systemPrompt: "新的桌面提示词",
+                               toolNames: desktop.toolNames, observesScreen: desktop.observesScreen, usesScreen: desktop.usesScreen,
+                               maxConcurrent: desktop.maxConcurrent)
+        let swap = await rig.reload([desktop, AgentProfile.rewrite], model)
+        #expect(swap == .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: []))
+
+        model.release(1)
+        try await rig.until { rig.column("t1") == .completed }
+        await rig.dispatch("t2", kind: "desktop")
+        try await rig.until { rig.column("t2") == .completed }
+        #expect(model.requests[0].system.hasPrefix(AgentProfile.desktop.systemPrompt))
+        #expect(model.requests[1].system.hasPrefix("新的桌面提示词"))
+    }
+
+    @Test("新加的类型:接上节点、路由表有它、主 Agent 能派;派过去的任务做完")
+    func addsKind() async throws {
+        let model = Model([WorkerAgentPoolTests.say("查到了")])
+        let rig = await makeRig(worker: model)
+        #expect(rig.agents.tools.kindIDs == ["desktop", "rewrite"])
+
+        let swap = await rig.reload(AgentProfile.builtinWorkers + [Self.research], model)
+        #expect(swap.added == ["research"])
+        #expect(await rig.hub.connectedNodes.contains("research"))
+        #expect(rig.agents.tools.kindIDs == ["desktop", "research", "rewrite"])
+        #expect(rig.agents.tools.specs.contains { $0.description.contains("research:查资料") })
+
+        await rig.dispatch("t1", kind: "research")
+        try await rig.until { rig.column("t1") == .completed }
+        #expect(rig.board.card(taskID: "t1")?.conclusion == "查到了")
+    }
+
+    @Test("去掉的类型:还有任务在跑就先留着、结果照常交回;空闲了再重新加载才断开节点、不再能派")
+    func removesKindWhenIdle() async throws {
+        let model = Model([WorkerAgentPoolTests.say("改好了")], holding: [1])
+        let rig = await makeRig(worker: model)
+        await rig.dispatch("t1", kind: "rewrite")
+        try await rig.until { model.requests.count == 1 }
+
+        let busy = await rig.reload([AgentProfile.desktop], model)
+        #expect(busy == .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: ["rewrite"]))
+        model.release(1)
+        try await rig.until { rig.column("t1") == .completed }
+
+        let idle = await rig.reload([AgentProfile.desktop], model)
+        #expect(idle == .init(kinds: ["desktop"], added: [], removed: ["rewrite"], kept: []))
+        #expect(await !rig.hub.connectedNodes.contains("rewrite"))
+        #expect(rig.agents.tools.kindIDs == ["desktop"])
+    }
+}
+
+/// /reload 的入口:读 agents 与 skills 目录、摘要怎么写
+@MainActor
+@Suite("重新加载:入口与摘要")
+struct ConfigReloaderTests {
+    private func tempDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reload-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("坏的 agent 文件不采用、问题报出来;好的照用;skill 计数;MCP 照报")
+    func reloadsDirectories() async throws {
+        let agents = try tempDirectory()
+        let skills = try tempDirectory()
+        try Data(#"{"summary": "记笔记", "systemPrompt": "你来记。", "usesScreen": false}"#.utf8)
+            .write(to: agents.appendingPathComponent("notes.json"))
+        try Data(#"{"summary": "缺提示词"}"#.utf8).write(to: agents.appendingPathComponent("research.json"))
+        try Data("---\nname: tidy\ndescription: 收拾\n---\n照做。\n".utf8).write(to: skills.appendingPathComponent("tidy.md"))
+
+        var received: [String] = []
+        let approvals = TaskCardApprover()
+        let reloader = ConfigReloader(.init(
+            agentsDirectory: agents, skillsDirectory: skills,
+            reloadMCP: { .init(configured: 2, disconnected: 1, problems: []) },
+            makeWorker: { profile in
+                WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                                  sensors: nil, approvals: approvals, permissions: PermissionState(),
+                                  frontmostBundleID: { nil }, landing: { $0 })
+            },
+            replaceWorkers: { runners in
+                received = runners.map(\.profile.id)
+                return (.init(kinds: received, added: ["notes"], removed: [], kept: []), nil)
+            }))
+        let text = await reloader.reload()
+        #expect(received == ["desktop", "notes", "rewrite"])
+        #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;skill 1 个;"
+            + "Agent 配置 3 份(新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
+    }
+
+    @Test("换类型清单:没有 routes.json 时默认表换成新的;routes.json 引用了新 agent 的,之前不认、换完就采用(produces 照 hub 同一判定)")
+    func routesFollowWorkerKinds() throws {
+        let dir = try tempDirectory()
+        let url = dir.appendingPathComponent("routes.json")
+        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: BuiltinRoutes.taskRules.all)
+        let reloader = TriggerRouteReloader(routes: routes, triggers: TriggerConfigLoader(url: dir.appendingPathComponent("triggers.json")))
+        let kinds = AgentProfile.builtinWorkers.map(\.id) + ["research"]
+        // 用户表引用 research:只认内建时不采用,换上含 research 的清单才采用
+        try JSONEncoder().encode(BuiltinRoutes.defaultTable(workers: kinds)).write(to: url)
+        #expect(reloader.reloadRoutes().routes?.origin == .previous)
+        #expect(routes.current.nodes["research"] == nil)
+        let adopted = reloader.replaceWorkers(kinds)
+        #expect(adopted.routes?.origin == .user)
+        #expect(reloader.workerKinds == kinds)
+        #expect(routes.current.declares(node: "research", produces: "task.completed") == true)
+        #expect(routes.current.declares(node: "main", produces: "task.research") == true)
+
+        // 没有用户表:默认表换成按新清单建的那份
+        try FileManager.default.removeItem(at: url)
+        let builtin = reloader.replaceWorkers(kinds)
+        #expect(builtin.routes?.origin == .builtin)
+        #expect(routes.current == BuiltinRoutes.defaultTable(workers: kinds))
+    }
+
+    @Test("摘要:各处的问题只带第一条,其余说见日志;留着的、路由表没采用的都写明")
+    func summaryWithProblems() {
+        var skills = SkillLibrary.Loaded()
+        skills.problems = ["a.md:没有 front-matter", "b.md:名字不对"]
+        let text = ConfigReloader.summary(
+            mcp: .init(configured: 1, disconnected: 0, problems: ["mcp.json:servers 要是数组", "mcp.json:第二处"]),
+            skills: skills, agentProblems: [],
+            swap: .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: ["rewrite"]),
+            routeProblem: "routes.json 没采用,沿用上一份:节点 x app 不认得")
+        #expect(text == "已重新加载:MCP 1 个 server(mcp.json 没采用,沿用上一份:mcp.json:servers 要是数组,另有 1 处见日志);"
+            + "skill 0 个(2 处问题:a.md:没有 front-matter);"
+            + "Agent 配置 2 份(rewrite 已从配置里去掉,但还有任务在跑,先留着,跑完后再重新加载才去掉;"
+            + "routes.json 没采用,沿用上一份:节点 x app 不认得)")
+    }
+}

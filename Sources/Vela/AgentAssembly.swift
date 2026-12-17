@@ -14,9 +14,10 @@ final class AgentAssembly {
     let approvals: TaskCardApprover
     let bridge: TaskFeedBridge
     let entries: InputEntries
-    private let workers: [WorkerAgentRunner]
-    private let tools: MainAgentTools
-    private let hub: EventHub
+    /// 干活 Agent(/reload 会换,见 AgentAssembly+Reload)
+    var workers: [WorkerAgentRunner]
+    let tools: MainAgentTools
+    let hub: EventHub
     private let board: TaskLedger
     private let journal: SessionJournal?
     private let feed: ChatFeed

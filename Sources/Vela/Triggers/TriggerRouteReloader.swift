@@ -17,8 +17,9 @@ final class TriggerRouteReloader: @unchecked Sendable {
 
     let routes: RouteTableLoader
     let triggers: TriggerConfigLoader
-    /// app 认得的全部干活 Agent 类型:换路由校验规则时要用(内建的加用户定义的,ADR-0016 第 1 条)
-    let workerKinds: [String]
+    /// app 认得的全部干活 Agent 类型:换路由校验规则时要用(内建的加用户定义的,ADR-0016 第 1 条)。
+    /// 运行中重新加载会换(replaceWorkers),只在 queue 上读写
+    private var kinds: [String]
     private let queue: DispatchQueue
     /// 只在 queue 上读写
     private var unrouted: [String] = []
@@ -29,7 +30,7 @@ final class TriggerRouteReloader: @unchecked Sendable {
     init(routes: RouteTableLoader, triggers: TriggerConfigLoader, workerKinds: [String] = BuiltinRoutes.workerKinds) {
         self.routes = routes
         self.triggers = triggers
-        self.workerKinds = workerKinds
+        self.kinds = workerKinds
         self.queue = triggers.queue ?? DispatchQueue(label: "vela.triggers.reload")
     }
 
@@ -83,6 +84,25 @@ final class TriggerRouteReloader: @unchecked Sendable {
         return Outcome(routes: ruleLoad ?? routeLoad, triggers: triggerLoad)
     }
 
+    /// 现在认得的干活 Agent 类型
+    var workerKinds: [String] { queue.sync { kinds } }
+
+    /// 运行中重新加载了干活 Agent(ADR-0031):按新的类型清单换默认表与校验规则、重读路由表;
+    /// 被采用了再读一次入口配置(同 reloadRoutes:此前接不住的入口配置也许现在接得住了)
+    @discardableResult
+    func replaceWorkers(_ workerKinds: [String]) -> Outcome {
+        queue.sync {
+            kinds = workerKinds
+            markSeen()
+            let routeLoad = routes.replaceDefaults(
+                table: BuiltinRoutes.defaultTable(workers: workerKinds),
+                rules: BuiltinRoutes.routeRules(for: triggers.current, workers: workerKinds).all)
+            guard routeLoad.origin != .previous else { return Outcome(routes: routeLoad, triggers: nil) }
+            let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
+            return Outcome(routes: ruleLoad ?? routeLoad, triggers: triggerLoad)
+        }
+    }
+
     /// triggers.json 变了
     @discardableResult
     func reloadTriggers() -> Outcome {
@@ -104,6 +124,6 @@ final class TriggerRouteReloader: @unchecked Sendable {
         unrouted = gaps
         let now = triggers.current
         guard now != before else { return (load, nil) }
-        return (load, routes.replaceRules(BuiltinRoutes.routeRules(for: now, workers: workerKinds).all))
+        return (load, routes.replaceRules(BuiltinRoutes.routeRules(for: now, workers: kinds).all))
     }
 }

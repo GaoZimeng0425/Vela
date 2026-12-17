@@ -109,98 +109,6 @@ private final class RaceFinish<T: Sendable>: @unchecked Sendable {
     }
 }
 
-// MARK: - 登录 shell 的 PATH
-
-/// 在登录 shell 的 PATH 里找命令(同 run_script:`$SHELL -l -c`,拿到 Homebrew 等的 PATH)。
-/// 从 Finder 启动的 app 没有 shell 里配的 PATH,按名字找 npx、uvx 多半找不到。登录 shell 只问一次(最多等 5 秒),之后沿用;
-/// 问不到就只用 app 自己的 PATH
-public struct LoginShellPath: Sendable {
-    /// 组装根用的那一份(进程里只问一次登录 shell)
-    public static let shared = LoginShellPath()
-
-    /// 问到的 PATH(let 的引用类型,锁保护)
-    private let cache = PathCache()
-
-    public init() {}
-
-    public func resolve(_ command: String, environment: [String: String]) async throws -> String {
-        if command.contains("/") {
-            guard FileManager.default.isExecutableFile(atPath: command) else {
-                throw MCPClientError.commandNotFound(command, searched: "它不是可执行文件")
-            }
-            return command
-        }
-        let home = environment["HOME"] ?? ""
-        let path = await searchPath(environment)
-        let directories = path.split(separator: ":").map { directory -> String in
-            switch directory {
-            case "~": home
-            case let expanded where expanded.hasPrefix("~/"): home + "/" + expanded.dropFirst(2)
-            default: String(directory)
-            }
-        }
-        for directory in directories where FileManager.default.isExecutableFile(atPath: directory + "/" + command) {
-            return directory + "/" + command
-        }
-        let shown = directories.joined(separator: ":")
-        throw MCPClientError.commandNotFound(command, searched: shown.count > 200 ? String(shown.prefix(200)) + "…" : shown)
-    }
-
-    /// 提前问一次登录 shell:第一次拉本地 server 时不用现等
-    public func prewarm(environment: [String: String] = ProcessInfo.processInfo.environment) async {
-        _ = await path(inheriting: environment)
-    }
-
-    /// 给本地 server 进程用的 PATH:登录 shell 的 PATH,后面接上 app 自己的(可以当 `MCPClient.Options.searchPath` 传进去)。
-    /// 登录脚本卡住(等着交互、联网)不等它:最多 5 秒,到点只用 app 自己的 PATH
-    public func path(inheriting environment: [String: String]) async -> String {
-        if let cached = cache.get() { return cached }
-        let fromShell = (try? await withTimeout({ try await Self.shellPath(environment) }, within: .seconds(5))) ?? ""
-        let inherited = environment["PATH"] ?? ""
-        let path = fromShell.isEmpty ? inherited : fromShell + ":" + inherited
-        cache.set(path)
-        return path
-    }
-
-    func searchPath(_ environment: [String: String]) async -> String { await path(inheriting: environment) }
-
-    private final class PathCache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: String?
-        func get() -> String? { lock.withLock { value } }
-        func set(_ newValue: String) { lock.withLock { value = newValue } }
-    }
-
-    /// 问登录 shell 要 PATH。stdout 的阻塞读放到 GCD 的线程上,不占协作线程;外面不等了(超时、调用方被停止)
-    /// 就把那个 shell 杀掉,读随之读到 EOF 收尾,不留进程也不留线程
-    private static func shellPath(_ environment: [String: String]) async throws -> String {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: environment["SHELL"] ?? "/bin/zsh")
-        process.arguments = ["-l", "-c", #"printf %s "$PATH""#]
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        try process.run()
-        // 拉起后只取父进程这一侧的句柄(子端的系统已经关了)
-        let reading = output.fileHandleForReading
-        let pid = process.processIdentifier
-        // Foundation 让子进程自成一组:整组杀,登录脚本里正在跑的命令(卡住的 curl、交互的程序)一起收
-        let group: pid_t = getpgid(pid) == pid ? -pid : pid
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
-                DispatchQueue.global(qos: .utility).async {
-                    let data = reading.readDataToEndOfFile()
-                    continuation.resume(returning: String(decoding: data, as: UTF8.self)
-                        .trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-            }
-        } onCancel: {
-            kill(group, SIGKILL)
-        }
-    }
-}
-
 // MARK: - 一个 server 的会话
 
 /// 一个 server 的连接与状态(ADR-0018 第 2、5 条):用到才连、取工具清单、转发调用;拉不起或中途退出后退避重连;
@@ -220,6 +128,13 @@ actor MCPSession {
     private var blockedUntil: ContinuousClock.Instant?
     /// 每条连接一个号:进程退出的回调拿它对上「是不是现在这条」
     private var generation = 0
+    /// 开工连过没有(重新加载后新建的会话还没连过:在跑的任务调用时现连,见 call)
+    private var attempted = false
+    /// 正在等 server 回话的调用数;收掉旧会话(retire)等它归零再断开
+    private var inFlight = 0
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    /// 已被重新加载收掉:之后不再接调用
+    private var retired = false
 
     init(server: MCPServerConfig, connector: any MCPConnecting, callTimeout: Duration, clock: any SessionClock,
          onProblem: @escaping @Sendable (MCPProblem) async -> Void) {
@@ -239,6 +154,7 @@ actor MCPSession {
     /// 连上(已经连着就沿用)并取工具清单。连不上的退避一阵再试,这次先给空;退避期间来的不试、也不重报
     func prepare() async -> [MCPToolProjection] {
         lastUsed = clock.now
+        attempted = true
         if let link = connection {
             // 进程刚退、退出的回调还没排到:不把一份用不了的清单交出去
             return link.isPeerGone ? [] : projections
@@ -277,6 +193,23 @@ actor MCPSession {
 
     func call(toolName: String, arguments: [String: MCP.Value]) async -> ToolResult {
         lastUsed = clock.now
+        guard !retired else {
+            return .failure("MCP 配置刚重新加载,「\(server.name)」的旧连接已收掉;这次调用没有发出,可以再调一次")
+        }
+        // 重新加载后新建的会话:这件任务开工时连的是旧会话,这里按新配置现连一次(连不上照常退避、报问题)
+        if connection == nil, !attempted { _ = await prepare() }
+        inFlight += 1
+        defer {
+            inFlight -= 1
+            if inFlight == 0 {
+                idleWaiters.forEach { $0.resume() }
+                idleWaiters = []
+            }
+        }
+        return await forward(toolName: toolName, arguments: arguments)
+    }
+
+    private func forward(toolName: String, arguments: [String: MCP.Value]) async -> ToolResult {
         guard let link = connection else {
             return .failure("MCP server「\(server.name)」没连上(上一次没启动好,或它已经退出),这件任务里用不了它的工具")
         }
@@ -332,6 +265,19 @@ actor MCPSession {
     }
 
     func disconnect() async { await drop() }
+
+    /// 现在连着没有(重新加载时数「断开了几个」)
+    var isConnected: Bool { connection != nil }
+
+    /// 重新加载时收掉这条会话:不再接新调用;在途的调用等它们交回结果(每次最多等调用时限,超时那一路自己会断开),
+    /// 再断开连接、收掉本地进程。不打断在途调用:断开会让它以「server 退出了、可能已执行」收场,比等它做完更糟
+    func retire() async {
+        retired = true
+        while inFlight > 0 {
+            await withCheckedContinuation { idleWaiters.append($0) }
+        }
+        await drop()
+    }
 
     /// 空闲超过 `limit` 就断开(ADR-0018 Consequences:idle 退出)
     func reapIfIdle(for limit: Duration) async {
@@ -411,10 +357,12 @@ public actor MCPClient {
     private let callTimeout: Duration
     private let idleTimeout: Duration
     private let clock: any SessionClock
-    private var sessions: [String: MCPSession] = [:]
-    private var reaper: Task<Void, Never>?
+    var sessions: [String: MCPSession] = [:]
+    var reaper: Task<Void, Never>?
     /// 报过「没配置」的 server(同一次运行里不重复报)
-    private var reportedMissing: Set<String> = []
+    var reportedMissing: Set<String> = []
+    /// 重新加载过几次(会话不在时据此分辨「没挂上」与「被重新加载收掉了」)
+    var reloads = 0
 
     public init(options: Options = Options(), connector: (any MCPConnecting)? = nil,
                 onProblem: (@Sendable (MCPProblem) async -> Void)? = nil) {
@@ -466,11 +414,16 @@ public actor MCPClient {
         return lists.flatMap(\.1).filter { seen.insert($0.name).inserted }
     }
 
-    func call(server: String, toolName: String, arguments: [String: MCP.Value]) async -> ToolResult {
-        guard let session = sessions[server] else {
-            return .failure("MCP server「\(server)」这次运行里没挂上")
+    /// `config`:会话不在时(重新加载把它收掉了)现取一次,按新定义建会话
+    func call(server: String, toolName: String, arguments: [String: MCP.Value],
+              config: @Sendable () -> MCPConfig) async -> ToolResult {
+        if let session = sessions[server] { return await session.call(toolName: toolName, arguments: arguments) }
+        guard reloads > 0 else { return .failure("MCP server「\(server)」这次运行里没挂上") }
+        guard let definition = config().server(named: server) else {
+            return .failure("mcp.json 里已经没有「\(server)」这个 server 了(配置重新加载过),这件任务里用不了它的工具")
         }
-        return await session.call(toolName: toolName, arguments: arguments)
+        if reaper == nil { startReaper() }
+        return await session(for: definition).call(toolName: toolName, arguments: arguments)
     }
 
     /// 同名 server 的定义换了(改了 mcp.json):旧的断开,按新定义重连
@@ -501,7 +454,7 @@ public actor MCPClient {
         Task.detached(priority: .utility) { await LoginShellPath.shared.prewarm(environment: environment) }
     }
 
-    private func startReaper() {
+    func startReaper() {
         reaper = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: MCPClient.reapInterval)
@@ -521,44 +474,5 @@ extension MCPSession {
     /// 这条会话是不是按这份定义建的
     func matches(_ server: MCPServerConfig) -> Bool {
         self.server == server
-    }
-}
-
-// MARK: - 挂载的工具目录入口
-
-/// 挂了某些 server 的工具入口:开工时 `prepare()`(连 server、取清单),之后的目录就是这次运行用的;
-/// 调用按名字找到投影,把参数转回 server 要的样子再交给客户端
-public final class MCPMountedTools: ToolExecuting, @unchecked Sendable {
-    private let lock = NSLock()
-    private var byName: [String: MCPToolProjection] = [:]
-    private let client: MCPClient
-    private let servers: [String]
-    private let config: @Sendable () -> MCPConfig
-
-    init(client: MCPClient, servers: [String], config: @escaping @Sendable () -> MCPConfig) {
-        self.client = client
-        self.servers = servers
-        self.config = config
-    }
-
-    public var specs: [ToolSpec] {
-        lock.withLock { byName.values.sorted { $0.name < $1.name }.map(\.spec) }
-    }
-
-    public func prepare() async {
-        let projections = await client.prepare(servers: servers, config: config())
-        lock.withLock { byName = Dictionary(uniqueKeysWithValues: projections.map { ($0.name, $0) }) }
-    }
-
-    public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let projection = lock.withLock({ byName[call.name] }) else {
-            return .failure("MCP 工具 \(call.name) 这次运行里不可用:server 没连上,或它没有这个工具")
-        }
-        switch projection.arguments(for: call) {
-        case .failure(.invalidArguments(let reason)):
-            return .failure("参数不合要求:\(reason)")
-        case .success(let arguments):
-            return await client.call(server: projection.server, toolName: projection.toolName, arguments: arguments)
-        }
     }
 }

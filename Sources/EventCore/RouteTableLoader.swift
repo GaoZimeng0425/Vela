@@ -19,7 +19,9 @@ public struct RouteTableLoad: Sendable, Equatable {
 /// 路由表加载器(ADR-0023 第 8 条):内建默认表 + 可选用户表(存在就整份替换,不逐条合并)+ app 规则。
 /// 用户表读不出或有错误 → 继续用上一份有效的表并给出问题说明;支持热重载与目录监视。
 public final class RouteTableLoader: @unchecked Sendable {
-    public let defaultTable: RouteTable
+    /// 用户表不存在时用的表(锁内读写;app 认得的节点变了由 replaceDefaults 换)
+    public var defaultTable: RouteTable { lock.withLock { builtin } }
+    private var builtin: RouteTable
     public let userTableURL: URL?
     /// app 交来的规则(锁内读写;入口配置变了由 replaceRules 换)
     private var rules: [RouteRule]
@@ -30,7 +32,7 @@ public final class RouteTableLoader: @unchecked Sendable {
     private var watcher: DirectoryWatcher?
 
     public init(defaultTable: RouteTable, userTableURL: URL?, rules: [RouteRule] = []) {
-        self.defaultTable = defaultTable
+        self.builtin = defaultTable
         self.userTableURL = userTableURL
         self.rules = rules
         self.lastValid = defaultTable
@@ -55,6 +57,18 @@ public final class RouteTableLoader: @unchecked Sendable {
     @discardableResult
     public func replaceRules(_ newRules: [RouteRule]) -> RouteTableLoad {
         lock.withLock {
+            rules = newRules
+            lastSeen = FileFingerprint(userTableURL)
+            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
+        }
+    }
+
+    /// 默认表与规则一起换(app 认得的节点变了:运行中重新加载了干活 Agent),再按新规则重读用户表——口径同 replaceRules。
+    /// 用户表不存在时现在生效的就是新的默认表
+    @discardableResult
+    public func replaceDefaults(table: RouteTable, rules newRules: [RouteRule]) -> RouteTableLoad {
+        lock.withLock {
+            builtin = table
             rules = newRules
             lastSeen = FileFingerprint(userTableURL)
             return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
@@ -120,9 +134,9 @@ public final class RouteTableLoader: @unchecked Sendable {
     private func apply(_ content: Data?) -> RouteTableLoad {
         guard let content else {
             // 用户表不存在:用默认表(内建表有错也只能用它,问题照报)
-            lastValid = defaultTable
-            return RouteTableLoad(table: defaultTable, origin: .builtin,
-                                  problems: RouteValidator.validate(defaultTable, rules: rules))
+            lastValid = builtin
+            return RouteTableLoad(table: builtin, origin: .builtin,
+                                  problems: RouteValidator.validate(builtin, rules: rules))
         }
         let name = userTableName
         let candidate: RouteTable

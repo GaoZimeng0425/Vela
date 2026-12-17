@@ -152,6 +152,21 @@ final class TriggerSources: @unchecked Sendable {
         }
     }
 
+    /// 运行中重新加载了干活 Agent(ADR-0031):在本类队列上换默认表与规则、报加载结果,装表与随后的换入口照常串在
+    /// 在途装表之后;等新表装进 hub 再返回(调用方随后按它算主 Agent 能派的活)
+    func reloadWorkers(_ kinds: [String]) async -> TriggerRouteReloader.Outcome {
+        let (outcome, installed): (TriggerRouteReloader.Outcome, Task<Void, Never>?) = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let outcome = reloader.replaceWorkers(kinds)
+                report(outcome)
+                chain(table: reloader.routes.current, config: reloader.triggers.current)
+                continuation.resume(returning: (outcome, installTail))
+            }
+        }
+        await installed?.value
+        return outcome
+    }
+
     /// 应用退出时(主线程上):停定时、停监视、断开 Webhook,最多等 timeout。
     /// 返回值不完全准:true 只说明这次 stop 在时限内做完;被取消的在途启停若已越过取消点,可能在那之后才收尾
     /// (监听随进程退出一并关掉,不影响退出)
