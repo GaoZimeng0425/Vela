@@ -281,6 +281,21 @@ struct OpenAICompatibleClientTests {
         #expect(try body(of: try OpenAICompatibleClient(config: config).buildRequest(request))["reasoning_effort"] as? String == "low")
     }
 
+    @Test("思考强度现读:给了来源就每次请求现问它(盖过固定值),中途改档下一次请求就用新档")
+    func reasoningEffortReadPerRequest() throws {
+        let request = ModelRequest(system: "s", items: [.user("hi")])
+        let current = EffortBox("low")
+        var config = OpenAICompatibleClient.Config(apiKey: "k")
+        config.reasoningEffort = "max"
+        config.reasoningEffortSource = { current.value }
+        let client = OpenAICompatibleClient(config: config)
+        #expect(try body(of: try client.buildRequest(request))["reasoning_effort"] as? String == "low")
+        current.value = "high"
+        #expect(try body(of: try client.buildRequest(request))["reasoning_effort"] as? String == "high")
+        current.value = nil
+        #expect(try body(of: try client.buildRequest(request))["reasoning_effort"] == nil)
+    }
+
     @Test("无图走文本模型;无工具不带 tools 字段")
     func textOnlyRequest() throws {
         let client = OpenAICompatibleClient(config: .init(apiKey: "k"))
@@ -427,4 +442,10 @@ private final class Counter: @unchecked Sendable {
     private var value = 0
     func next() -> Int { lock.withLock { value += 1; return value } }
     var count: Int { lock.withLock { value } }
+}
+
+/// 测试里可改的思考强度来源
+private final class EffortBox: @unchecked Sendable {
+    var value: String?
+    init(_ value: String?) { self.value = value }
 }

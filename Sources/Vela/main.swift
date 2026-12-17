@@ -50,6 +50,7 @@ private struct MenuBarStatusIcon: View {
     var body: some View {
         Image(nsImage: MenuBarSail.image)
             .accessibilityLabel(env.menuTitle)
+            .registersSettingsOpener()  // 图标启动就在:菜单还没点开过,对话窗口的 /settings 也打得开
     }
 }
 

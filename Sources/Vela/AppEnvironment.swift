@@ -80,9 +80,11 @@ final class AppEnvironment: ObservableObject {
     let skills: SkillMount
     /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
     let permissionOptions: PermissionOptions
+    /// 运行中重新加载配置(/reload):见 reloadConfiguration
+    let configReloader: ConfigReloader
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions) { [weak self] text in
+        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
             self?.sendTyped(text)
         }
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
@@ -162,7 +164,7 @@ final class AppEnvironment: ObservableObject {
         if let key = APIKeys.resolveZAI() {
             var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
             brainConfig.model = ModelPreferences.brainModel
-            brainConfig.reasoningEffort = ModelPreferences.reasoningEffort
+            brainConfig.reasoningEffortSource = { ModelPreferences.reasoningEffort }  // 每次请求现读:切档立即生效
             // 单次输出上限与保留式思考从设置读(ADR-0026 4.2、第 5 节):不再写死
             brainConfig.maxTokens = ModelPreferences.maxOutputTokens
             brainConfig.clearThinking = ModelPreferences.preservesThinking
@@ -315,7 +317,8 @@ final class AppEnvironment: ObservableObject {
         let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
-        let workers = workerProfiles.map { profile in
+        // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
+        let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner = { profile in
             WorkerAgentRunner(
                 profile: profile, model: brainModel, tools: mcp.tools(for: profile, local: toolRegistry),
                 sensors: workerSensors, approvals: approvals, permissions: permissionState,
@@ -331,6 +334,7 @@ final class AppEnvironment: ObservableObject {
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
                 skillText: { names in await skills.prompt(named: names) })
         }
+        let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
                                                 memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles)
@@ -371,6 +375,9 @@ final class AppEnvironment: ObservableObject {
             stateURL: VelaHome.url("schedule-state.json"))
         self.triggers = triggers
         triggers.report(startupLoad)
+        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由
+        configReloader = ConfigReloader.live(mcp: mcp, makeWorker: makeWorker, agents: agents, triggers: triggers,
+                                             routes: routeLoader)
         Task { @MainActor [agents, taskBoardStartup] in
             await triggers.startWatching()
             await agents.start(after: taskBoardStartup)
@@ -466,35 +473,4 @@ final class AppEnvironment: ObservableObject {
         holdThresholdMs = hotkeyPrefs.holdThresholdMs
         hotkeys.reconfigure(hotkeyPrefs.engineConfig())
     }
-
-    // MARK: - 快捷指令
-
-    func refreshShortcuts() async {
-        do {
-            shortcutNames = try await shortcuts.listNames()
-        } catch {
-            shortcutNames = []
-            shortcutResult = "快捷指令加载失败:\(describe(error))"
-        }
-    }
-
-    func runShortcut(_ name: String) async {
-        shortcutResult = "正在运行「\(name)」…"
-        do {
-            let started = Date()
-            let output = try await shortcuts.run(name: name, input: nil)
-            let seconds = Int(Date().timeIntervalSince(started))
-            shortcutResult = output.isEmpty
-                ? "「\(name)」完成(\(seconds)s)"
-                : "「\(name)」完成(\(seconds)s):\(output.prefix(60))"
-        } catch {
-            shortcutResult = "「\(name)」失败:\(describe(error))"
-        }
-    }
-
-    /// 事件地基的问题(加载路由表、日志库写不进、节点处理出错等):记日志并用状态浮窗提示
-    private func describe(_ error: Error) -> String {
-        (error as? ShortcutsError)?.description ?? error.localizedDescription
-    }
-
 }

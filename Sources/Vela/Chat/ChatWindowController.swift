@@ -18,18 +18,22 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private let permissions: PermissionOptions?
     /// 置顶开关(ADR-0021 第 7 条):卡片右上角的置顶按钮切换它,层级由这里的回调落到窗口上
     let pin: ChatPinModel
+    /// 输入框的「/ 与 $ 命令弹窗」:置顶在这里接,其余命令由组装根经 `commands` 接
+    let composerMenu: ComposerMenuModel
 
     init(feed: ChatFeed, voice: ChatVoiceInput, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
-         onSend: @escaping (String) -> Void) {
+         commands: ComposerCommandActions = .inert, onSend: @escaping (String) -> Void) {
         self.feed = feed
         self.voice = voice
         self.permissions = permissions
         self.taskActions = taskActions
         self.pin = ChatPinModel(defaults: pinDefaults)  // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
+        self.composerMenu = ComposerMenuModel(actions: commands)
         super.init()
         pin.onChange = { [weak self] pinned in self?.applyPin(pinned) }
+        composerMenu.togglePin = { [pin] in pin.toggle() }
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
@@ -85,7 +89,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
                                onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions,
-                               permissions: permissions)
+                               permissions: permissions, composerMenu: composerMenu)
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
