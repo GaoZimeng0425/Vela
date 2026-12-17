@@ -2,7 +2,7 @@ import SwiftUI
 import StatusSurface
 
 /// 模型页(工单 10):决策模型 / 思考强度 / 多模态开关 / 视觉模型。
-/// 模型实例随 AppEnvironment 常驻,改动重启生效(页脚注明)。
+/// 模型实例随 AppEnvironment 常驻:思考强度即时生效,其余改动重启生效(页脚注明)。
 struct ModelSettingsPage: View {
     @AppStorage(ModelPreferences.brainKey) private var brain = ModelPreferences.defaultBrain
     @AppStorage(ModelPreferences.effortKey) private var effort = ModelPreferences.defaultEffort
