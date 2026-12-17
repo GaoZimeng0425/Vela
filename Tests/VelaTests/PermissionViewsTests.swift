@@ -2,6 +2,7 @@ import AppKit
 import AgentCore
 import SwiftUI
 import Testing
+import Transcriber
 @testable import Session
 @testable import Vela
 
@@ -32,6 +33,24 @@ struct PermissionViewsTests {
         #expect(widths[.standard, default: 0] > 20)
         #expect(widths[.autoApprove, default: 0] > widths[.standard, default: 0])
         #expect(widths[.readOnly, default: 0] > widths[.standard, default: 0])
+    }
+
+    @Test("输入卡片那一排的三个控件等高:权限档选择器、语音按钮、发送按钮")
+    func composerControlsShareHeight() {
+        let options = PermissionOptions(state: PermissionState())
+        let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
+                                             agent: AgentAssemblyTests.HoldingDictation())
+        let voice = ChatVoiceInput(transcriber: AgentAssemblyTests.Transcriber(""), coordinator: coordinator,
+                                   onText: { _ in }, onError: { _ in })
+        // 选择器开着、发送按钮点不了时也是这个高
+        let select = size(PermissionOptionsMenu(options: options, isOpen: .constant(false))).height
+        let selectOpen = size(PermissionOptionsMenu(options: options, isOpen: .constant(true))).height
+        let mic = size(VoiceInputButton(voice: voice, meter: .microphone)).height
+        let send = size(ChatSendButton(enabled: true, hint: "发送") {}).height
+        let sendDisabled = size(ChatSendButton(enabled: false, hint: "发送") {}).height
+        for height in [select, selectOpen, mic, send, sendDisabled] {
+            #expect(height == ChatStyle.controlHeight, "\(height)")
+        }
     }
 
     @Test("对话窗口输入框下方的权限档菜单:换了档,胶囊上的档名跟着换")

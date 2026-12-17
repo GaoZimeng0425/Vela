@@ -13,20 +13,23 @@ struct PermissionOptionsMenu: View {
     @Binding var isOpen: Bool
 
     var body: some View {
+        // 与同一排的语音按钮、发送按钮等高(DESIGN.md「浮层」):它是个下拉选择器,不是徽标
         Button { isOpen.toggle() } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: DesignTokens.Spacing.xs) {
                 Image(systemName: Self.symbol(for: options.mode))
                 Text(options.mode.title)
+                // 箭头前多让一档,与档名分开
                 Image(systemName: "chevron.down").font(DesignTokens.Typography.iconXs)
+                    .padding(.leading, DesignTokens.Spacing.xs)
             }
             .font(DesignTokens.Typography.label)
             .foregroundStyle(Self.tint(for: options.mode))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(DesignTokens.Colors.fillHover))
-            .contentShape(Capsule())
+            .padding(.horizontal, DesignTokens.Spacing.md)
+            .frame(height: ChatStyle.controlHeight)
+            // 点击区就是这 30pt 高的整条,不收成胶囊:选择器点四个角也该开
         }
-        .buttonStyle(.plain)
+        // 下拉单开着时胶囊保持悬停的样子(isOn)
+        .buttonStyle(CapsuleButtonStyle(fill: DesignTokens.Colors.fillHover, isOn: isOpen))
         .anchorPreference(key: PermissionMenuAnchorKey.self, value: .bounds) { $0 }
         // 「定时与 Webhook 起头的任务始终按标准、每次启动回标准」原先写在系统菜单脚注里;下拉单照 ZCode 不带脚注,挪到这里
         .help("权限档:\(options.mode.title)——\(options.mode.detail)。定时与 Webhook 起头的任务始终按「标准」;每次启动回到「标准」")

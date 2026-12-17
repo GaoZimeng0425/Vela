@@ -118,7 +118,7 @@ public struct GateButtons: View {
 }
 
 /// 放行卡上的一个按钮:图标 + 文字 + 同色的字淡同色底的胶囊(对话窗口里状态徽标的画法),不用实心块也不用描边,
-/// 按下时整颗变淡。文案、图标、颜色按角色在这里定一次,两处不会走样
+/// 按下时整颗变淡,悬停时底亮一档。文案、图标、颜色按角色在这里定一次,两处不会走样
 public struct GateButton: View {
     /// 三个按钮;卡上从左到右的次序在 `GateButtons` 里排
     public enum Role: CaseIterable {
@@ -209,23 +209,20 @@ private struct GateHelp: ViewModifier {
     }
 }
 
-/// 胶囊按钮的画法:同色的字 + 淡淡一层同色底,按下时整颗变淡
+/// 胶囊按钮的画法:同色的字 + 淡淡一层同色底;悬停与按下见 ControlStateBody(DESIGN.md「胶囊按钮」「控件的状态」)
 struct GateCapsuleButton: ButtonStyle {
-    /// 按下时整颗的不透明度(DESIGN.md「胶囊按钮」;文档里的 pressed 条目是把它算进颜色后的结果)
-    private static let pressedOpacity: Double = 0.65
-
     let text: Color
     let fill: Color
     var size: GateCardSize = .regular
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(DesignTokens.Typography.label)
-            .frame(height: size.buttonLabelHeight)
-            .foregroundStyle(text)
-            .padding(.horizontal, size.buttonHorizontalInset)
-            .padding(.vertical, size.buttonVerticalInset)
-            .background(Capsule().fill(fill))
-            .opacity(configuration.isPressed ? Self.pressedOpacity : 1)
+        ControlStateBody(
+            label: configuration.label
+                .font(DesignTokens.Typography.label)
+                .frame(height: size.buttonLabelHeight)
+                .foregroundStyle(text)
+                .padding(.horizontal, size.buttonHorizontalInset)
+                .padding(.vertical, size.buttonVerticalInset),
+            fill: fill, isPressed: configuration.isPressed)
     }
 }
