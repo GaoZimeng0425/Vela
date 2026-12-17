@@ -63,7 +63,7 @@ public struct ToolResultSlimming: Compacting {
     /// 记账 → 例行检查没到触发线就原样交回;到了(或接口报超长)就瘦身、重新记账。
     public func check(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason = .stepBoundary) -> Report {
         let report = evaluate(ledger, envelope: envelope, reason: reason)
-        Self.debugLog(report, budget: budget, scale: estimator.calibrationScale(ledger, envelope: envelope))
+        Self.debugLog(report, budget: budget, estimator: estimator, ledger: ledger, envelope: envelope)
         return report
     }
 
@@ -117,8 +117,11 @@ public struct ToolResultSlimming: Compacting {
     }
 
     /// 调试打点(`VELA_DEBUG_EVENTS=1` 时写 stderr,与 `DebugLog.write` 同一开关):每次检查的记账前后数字,
-    /// 用真会话看估算基线、校准系数(`scale`:锚点现算的缩放系数,没锚点为 nil)。
-    private static func debugLog(_ report: Report, budget: ContextBudget, scale: Double?) {
+    /// 用真会话看估算基线、校准系数。开关没开第一行就返回:系数要现算一整本锚点请求,主 Agent 每步都查一次,不值当
+    private static func debugLog(_ report: Report, budget: ContextBudget, estimator: TokenEstimator,
+                                 ledger: Conversation, envelope: RequestEnvelope) {
+        guard ProcessInfo.processInfo.environment["VELA_DEBUG_EVENTS"] == "1" else { return }
+        let scale = estimator.calibrationScale(ledger, envelope: envelope)
         compactionDebugLog("\(report.reason) 估算 \(report.tokensBefore) → \(report.tokensAfter) / 触发线 \(budget.triggerTokens)"
             + (scale.map { " 系数 \(String(format: "%.2f", $0))" } ?? " 无锚点")
             + " 瘦 \(report.slimmedSeqs) 仍超 \(report.stillOverTrigger)" + (report.failure.map { " 失败 \($0)" } ?? ""))

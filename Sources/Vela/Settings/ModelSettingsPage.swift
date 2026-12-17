@@ -85,7 +85,7 @@ private struct NumberField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
             LabeledContent {
-                TextField("8 千 – 400 万", text: $text)
+                TextField(title, text: $text)
                     .multilineTextAlignment(.trailing)
                     .frame(maxWidth: 160)
             } label: {

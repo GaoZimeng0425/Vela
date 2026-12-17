@@ -36,7 +36,7 @@ struct ChatTaskActions {
 
 /// 消息列表里的一张任务卡:默认收成一行(类型、一句话说明、在哪一列、谁在做);
 /// 点开是步骤列表,再点某一步读出它的工具结果全文。等放行时卡上出放行 / 拒绝;没结束时收起的那一行上就有停止。
-/// 用量一行在展开区(ADR-0026 第 3 节):收起时卡只占一行(DESIGN.md「任务卡」),浮窗样式一开始就摊开、随开随见
+/// 用量一行在展开区(ADR-0026 第 3 节):收起时卡只占一行(任务卡的界面说明 docs/design/task-card.md),浮窗样式一开始就摊开、随开随见
 struct TaskCardRow: View {
     let taskID: String
     let entry: ChatFeed.TaskEntry?

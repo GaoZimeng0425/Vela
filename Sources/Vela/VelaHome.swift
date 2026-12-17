@@ -1,7 +1,7 @@
 import Foundation
 import Session
 
-/// Vela 的数据根目录 `~/.vela`(ADR-0020):会话记录、用量统计、识别语料、事件日志都在这里。
+/// Vela 的数据根目录 `~/.vela`(ADR-0020):会话记录、听写统计、识别语料、事件日志都在这里。
 enum VelaHome {
     static let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".vela", isDirectory: true)
 
