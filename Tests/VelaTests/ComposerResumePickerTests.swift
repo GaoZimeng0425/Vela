@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Session
+import SwiftUI
 import Testing
 @testable import Vela
 
@@ -13,6 +14,7 @@ struct ComposerResumePickerTests {
         var resumed: [String] = []
         var sent = false
         var list: [ResumableConversation]? = []
+        var shift = false
     }
 
     private static let late = Date(timeIntervalSince1970: 1_800_000_000)
@@ -28,7 +30,7 @@ struct ComposerResumePickerTests {
         let name = "ComposerResumePickerTests.\(UUID().uuidString)"
         return ComposerMenuModel(actions: actions, defaults: UserDefaults(suiteName: name)!,
                                  loadSkills: { SkillLibrary.Loaded() }, yieldEscape: { _ in }, nextTick: { _ in },
-                                 isShiftDown: { false }, announce: { _ in })
+                                 isShiftDown: { log.shift }, announce: { _ in })
     }
 
     private func type(_ text: String, into textView: NSTextView, model: ComposerMenuModel) {
@@ -159,6 +161,75 @@ struct ComposerResumePickerTests {
         #expect(model2.state.sections.first?.hint == ComposerCommands.loadingResumesHint)
         await load.value
         #expect(model2.state.candidates.map(\.title) == ["新一点的事", "旧的事"])
+    }
+
+    @Test("列表里打了过滤串再 Esc:过滤串删掉、文字回到「…/resume」,退回命令列表;回车再进列表、回车选一段,文字只剩前面的")
+    func escapeDropsFilterText() async {
+        for prefix in ["", "先说 "] {
+            let log = Log()
+            log.list = Self.two
+            let (model, textView) = await openPicker(log, text: prefix + "/res")
+            type(prefix + "/resume 旧", into: textView, model: model)
+            #expect(model.state.candidates.map(\.title) == ["旧的事"])
+            #expect(model.handle(#selector(NSResponder.cancelOperation(_:))))
+            #expect(textView.string == prefix + "/resume")
+            #expect(model.state.selected?.title == "/resume")
+            #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
+            #expect(textView.string == prefix + "/resume")
+            #expect(model.state.candidates.map(\.title) == ["新一点的事", "旧的事"])
+            #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
+            #expect(log.resumed == ["20270115-060000-bbbbbb"])
+            #expect(textView.string == prefix)
+        }
+    }
+
+    @Test("列表里没有可选的行:回车吞掉不发出去,⇧回车照常交回输入框换行")
+    func shiftReturnStillNewline() async {
+        let log = Log()
+        log.list = []
+        let (model, _) = await openPicker(log)
+        #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
+        log.shift = true
+        #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
+        #expect(model.state.isOpen)
+    }
+
+    @Test("输入框被程序改了字(发送后清空等):旧对话列表收起")
+    func programmaticChangeCloses() async throws {
+        final class Draft: ObservableObject { @Published var text = "" }
+        struct Host: View {
+            @ObservedObject var draft: Draft
+            let menu: ComposerMenuModel
+            @State private var height: CGFloat = 20
+            var body: some View {
+                ChatInputField(text: $draft.text, focusToken: 0, onSubmit: {}, height: $height, menu: menu)
+            }
+        }
+        func textView(in view: NSView) -> NSTextView? {
+            if let found = view as? NSTextView { return found }
+            return view.subviews.lazy.compactMap(textView(in:)).first
+        }
+        let log = Log()
+        log.list = Self.two
+        let model = makeModel(log)
+        let draft = Draft()
+        let hosting = NSHostingView(rootView: Host(draft: draft, menu: model))
+        hosting.frame = NSRect(x: 0, y: 0, width: 400, height: 100)
+        hosting.layoutSubtreeIfNeeded()
+        let field = try #require(textView(in: hosting))
+        type("/res", into: field, model: model)
+        await model.resumeLoad?.value
+        #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
+        #expect(model.state.picker != nil)
+        #expect(draft.text == "/resume")
+
+        draft.text = "别的字"
+        hosting.layoutSubtreeIfNeeded()
+        #expect(field.string == "别的字")
+        // 收起排在下一拍:主队列先进先出,排在它后面的这一拍到了,收起就做完了
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        #expect(!model.state.isOpen)
+        #expect(model.state.picker == nil)
     }
 
     @Test("失焦照旧收起:旧对话列表也收")

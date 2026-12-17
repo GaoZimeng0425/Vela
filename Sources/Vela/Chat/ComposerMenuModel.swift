@@ -106,14 +106,16 @@ final class ComposerMenuModel: ObservableObject {
             change { $0.move(by: selector == #selector(NSResponder.moveUp(_:)) ? -1 : 1) }
             return true
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
-            // 没候选:回车照常发送;旧对话列表里没有可选的(还在读、没有、对不上)也不发出去
-            guard let selected = state.selected else { return state.picker != nil }
             // ⇧回车交回输入框换行(Tab 不看 ⇧)
             if selector == #selector(NSResponder.insertNewline(_:)), isShiftDown() { return false }
+            // 没候选:回车照常发送;旧对话列表里没有可选的(还在读、没有、对不上)也不发出去
+            guard let selected = state.selected else { return state.picker != nil }
             pick(selected)
             return true
         case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.complete(_:)):
             guard state.isOpen else { return false }
+            // 在旧对话列表里:先删掉 /resume 之后的过滤串,文字回到「…/resume」,与退回的命令列表(高亮 /resume)对得上
+            if let picker = state.picker { clearFilterText(picker) }
             change { $0.dismiss() }
             return true
         default:
@@ -254,6 +256,8 @@ final class ComposerMenuModel: ObservableObject {
         guard let textView else { return }
         let text = textView.string as NSString
         let anchor = text.substring(to: min(textView.selectedRange().location, text.length))
+        // 补全没落到光标前(改写被拒等):文字与列表对不上,不进列表,收起
+        guard anchor.hasSuffix(Self.resumeToken) else { return change { $0.blur() } }
         if resumeCache == nil, resumeLoad?.isCancelled != false { refreshResumables() }
         let rows = resumeCache.map(ComposerCommands.conversationRows)
         change { $0.openPicker(anchor: anchor, rows: rows) }
@@ -264,7 +268,22 @@ final class ComposerMenuModel: ObservableObject {
         guard let textView else { return }
         let text = textView.string as NSString
         let cursor = min(textView.selectedRange().location, text.length)
-        let start = picker.anchor.utf16.count - "/resume".utf16.count
+        guard picker.anchor.hasSuffix(Self.resumeToken) else { return }  // 进列表时就该以 /resume 结尾;不是就不删字
+        deleteText(from: picker.anchor.utf16.count - Self.resumeToken.utf16.count, in: textView)
+    }
+
+    /// Esc 退回命令列表前:删掉 /resume 之后的过滤串(含空格),光标前的文字回到进列表那一刻
+    private func clearFilterText(_ picker: ComposerPicker) {
+        guard let textView, picker.anchor.hasSuffix(Self.resumeToken) else { return }
+        let text = textView.string as NSString
+        let before = text.substring(to: min(textView.selectedRange().location, text.length))
+        guard before.hasPrefix(picker.anchor), before != picker.anchor else { return }
+        deleteText(from: picker.anchor.utf16.count, in: textView)
+    }
+
+    /// 删掉从 `start`(UTF-16)到光标的字,经输入框自己的编辑路径(撤销、草稿跟着走),焦点留在输入框
+    private func deleteText(from start: Int, in textView: NSTextView) {
+        let cursor = min(textView.selectedRange().location, (textView.string as NSString).length)
         guard start >= 0, start <= cursor else { return }
         let range = NSRange(location: start, length: cursor - start)
         if textView.shouldChangeText(in: range, replacementString: "") {
@@ -274,6 +293,8 @@ final class ComposerMenuModel: ObservableObject {
         textView.setSelectedRange(NSRange(location: start, length: 0))
         textView.window?.makeFirstResponder(textView)
     }
+
+    private static let resumeToken = "/resume"
 
     /// 改写光标前的触发 token(经输入框自己的编辑路径:撤销、绑定的草稿都跟着走),焦点留在输入框
     private func rewriteToken(with insert: String, candidate: String) {
