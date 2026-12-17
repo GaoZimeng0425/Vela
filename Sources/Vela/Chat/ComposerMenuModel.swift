@@ -1,5 +1,6 @@
 import AppKit
 import HotkeyCenter
+import Session
 import SwiftUI
 
 /// 命令弹窗里要接到应用别处的动作(组装根接线;不给就什么都不做)
@@ -18,6 +19,10 @@ struct ComposerCommandActions {
     var showNotice: @MainActor (String) -> Void = { _ in }
     /// /settings、/model:打开设置(nil = 回到上次的分页)。组装根经菜单栏场景的 openWindow 接
     var openSettings: @MainActor (SettingsPage?) -> Void = { _ in }
+    /// /resume 的候选:能切回的旧对话(弹出时在后台读)。nil = 还没接线,弹窗里不列 /resume
+    var listResumable: (@MainActor () async -> [ResumableConversation])? = nil
+    /// /resume 选中一条旧对话:切回它
+    var resume: @MainActor (String) -> Void = { _ in }
 
     static let inert = ComposerCommandActions()
 }
@@ -43,6 +48,10 @@ final class ComposerMenuModel: ObservableObject {
     private var skillCache: [ComposerSuggestion]?
     /// 正在后台读 skill 库的那一趟(测试等它读完)
     private(set) var skillLoad: Task<Void, Never>?
+    /// 上一次读到的旧对话(nil = 还没读完过一次):弹出时先用它,后台读完再刷新(同 skill)
+    private var resumeCache: [ResumableConversation]?
+    /// 正在后台读旧对话的那一趟(测试等它读完)
+    private(set) var resumeLoad: Task<Void, Never>?
     /// ⇧ 有没有按着(⇧回车交回输入框换行;测试换掉)
     private let isShiftDown: @MainActor () -> Bool
     /// 让读屏念一句(高亮变了时;测试换掉)
@@ -171,6 +180,8 @@ final class ComposerMenuModel: ObservableObject {
         case .skills: openSkillsFolder()
         case .tasks: actions.toggleTaskPanel()
         case .pin: togglePin()
+        case .resume(let id, _, _):
+            if let id { actions.resume(id) }  // 说明行(还在读、没有旧对话)选中只收起
         case .reload:
             guard let reload = actions.reload else { return }
             let show = actions.showNotice
@@ -181,15 +192,22 @@ final class ComposerMenuModel: ObservableObject {
     /// 弹出那一刻的候选:命令表(标出当前的思考强度)现读;skill 先用上次读到的,同时在后台重读一遍
     private func catalog() -> ComposerCatalog {
         refreshSkills()
+        refreshResumables()
         return makeCatalog()
     }
 
     private func makeCatalog() -> ComposerCatalog {
         let effort = defaults.string(forKey: ModelPreferences.effortKey) ?? ModelPreferences.defaultEffort
+        var commands = ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
+                                                    reloadAvailable: actions.reload != nil,
+                                                    permissionAvailable: openPermissionMenu != nil)
+        // /resume 的几条紧跟 /new(重新开始与切回是一对)
+        if actions.listResumable != nil {
+            let at = (commands.firstIndex { $0.action == .command(.new) } ?? -1) + 1
+            commands.insert(contentsOf: ComposerCommands.resumeSuggestions(resumeCache), at: at)
+        }
         return ComposerCatalog(
-            commands: ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
-                                                  reloadAvailable: actions.reload != nil,
-                                                  permissionAvailable: openPermissionMenu != nil),
+            commands: commands,
             skills: skillCache ?? [],
             skillsHint: skillCache == nil ? ComposerCommands.loadingSkillsHint : ComposerCommands.noSkillsHint)
     }
@@ -202,6 +220,19 @@ final class ComposerMenuModel: ObservableObject {
             let loaded = await Task.detached(priority: .userInitiated) { load() }.value
             guard let self, !Task.isCancelled else { return }
             skillCache = ComposerCommands.skillSuggestions(loaded)
+            let catalog = makeCatalog()
+            change { $0.replaceCatalog(catalog) }
+        }
+    }
+
+    /// 在后台读能切回的旧对话(读盘在主 Agent 那边放后台),读完记下;弹窗还开着就换上新的候选
+    private func refreshResumables() {
+        guard let list = actions.listResumable else { return }
+        resumeLoad?.cancel()
+        resumeLoad = Task { [weak self] in
+            let loaded = await list()
+            guard let self, !Task.isCancelled else { return }
+            resumeCache = loaded
             let catalog = makeCatalog()
             change { $0.replaceCatalog(catalog) }
         }

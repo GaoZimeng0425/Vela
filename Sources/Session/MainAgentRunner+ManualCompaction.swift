@@ -28,7 +28,7 @@ extension MainAgentRunner {
     /// 停止(`stop()`)取消它。不问「压缩之前」挂钩,理由见 `CompactionReason.manual`
     public func compact() async -> CompactOutcome {
         await awaitRestore()
-        guard !isRunning, !startOverPending, !compactPending else { return .busy }
+        guard !ledgerBusy else { return .busy }
         compactPending = true
         // 占位这一刻就发号(当前段与换段用的下一段):压缩期间来的输入开的运行发号在后,文件序与先后一致,
         // 重启沿最新一段拼账不会把那次运行丢掉(同「重新开始」)。账太短没用上就不写,不产生文件

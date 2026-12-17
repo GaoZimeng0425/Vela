@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Session
 import Testing
 @testable import Vela
 
@@ -14,6 +15,8 @@ struct ComposerCommandWiringTests {
         var notices: [String] = []
         var onNotice: ((String) -> Void)?
         var onCompact: (() -> Void)?
+        var resumables: [ResumableConversation] = []
+        var onResume: (() -> Void)?
 
         func startOverAgent() { calls.append("new") }
         func interruptAll() { calls.append("stop") }
@@ -28,6 +31,11 @@ struct ComposerCommandWiringTests {
             onNotice?(text)
         }
         func openSettings(at page: SettingsPage?) { calls.append("settings:\(page?.rawValue ?? "-")") }
+        func resumableConversations() async -> [ResumableConversation] { resumables }
+        func resumeConversation(_ id: String) async {
+            calls.append("resume:\(id)")
+            onResume?()
+        }
     }
 
     private func type(_ text: String, into textView: NSTextView, model: ComposerMenuModel) {
@@ -70,6 +78,44 @@ struct ComposerCommandWiringTests {
             model.pick(model.state.candidates.first { $0.title == "/reload" }!)
         }
         #expect(notice == "已重新加载")
+    }
+
+    @Test("/resume:后台读完列出旧对话(最近的在前、紧跟 /new),选中一条切回;没有旧对话时只有一行说明,选中什么也不做")
+    func resumeListedAndRoutes() async throws {
+        let target = FakeTarget()
+        let late = Date(timeIntervalSince1970: 1_800_000_000)
+        target.resumables = [
+            ResumableConversation(id: "20270115-060000-bbbbbb", startedAt: late, lastAt: late, firstSaid: "新一点的", messageCount: 4),
+            ResumableConversation(id: "20270101-060000-aaaaaa", startedAt: late, lastAt: late.addingTimeInterval(-86_400),
+                                  firstSaid: "旧的事", messageCount: 2),
+        ]
+        let model = model(for: target)
+        let textView = NSTextView()
+        type("/resume", into: textView, model: model)
+        #expect(model.state.candidates.map(\.detail) == [ComposerCommands.loadingResumesHint])  // 头一次:还在读
+        await model.resumeLoad?.value
+        let rows = model.state.candidates
+        #expect(rows.map(\.detail) == ["新一点的 · 4 条", "旧的事 · 2 条"])
+        #expect(rows.first?.title == "/resume " + MainAgentRunner.resumeTime(late))
+        type("/", into: textView, model: model)
+        await model.resumeLoad?.value
+        let titles = model.state.candidates.map(\.title)
+        #expect(titles.firstIndex(of: "/new").map { titles[$0 + 1] } == rows.first?.title)
+
+        await withCheckedContinuation { continuation in
+            target.onResume = { continuation.resume() }
+            type("/resume", into: textView, model: model)
+            model.pick(rows[1])
+        }
+        #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
+
+        target.resumables = []
+        type("/resume", into: textView, model: model)
+        await model.resumeLoad?.value
+        let hint = try #require(model.state.candidates.first)
+        #expect(model.state.candidates.count == 1 && hint.detail == ComposerCommands.noResumesHint)
+        model.pick(hint)
+        #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
     }
 
     @Test("其余接线:重新开始、停止、任务面板、设置")

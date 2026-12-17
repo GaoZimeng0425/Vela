@@ -222,6 +222,36 @@ public final class ChatFeed: ObservableObject {
         draftIndex = nil
     }
 
+    /// 压缩点处的分隔行(切回旧对话回填完整历史时)
+    public static let compactedDivider = "以上内容已压缩成摘要"
+
+    /// 切回旧对话(/resume,ADR-0032):列表清空,整本历史上屏(原样投影,不设条数上限——压缩前的原话也在),
+    /// 每次压缩成功处(被盖住的最后一条原话之后)加一行分隔,最后一行提示
+    public func showHistory(_ conversation: Conversation, notice: String) {
+        messages = []
+        inputMessageIDs = [:]
+        draftIndex = nil
+        let dividers = Self.compactionDividers(conversation)
+        for entry in conversation.entries {
+            guard case .item(let item, .append) = entry.kind else { continue }
+            append(item)
+            if dividers.contains(entry.seq) { add(.notice(Self.compactedDivider)) }
+        }
+        draftIndex = nil
+        add(.notice(notice))
+    }
+
+    /// 每次压缩成功盖住的最后一条原话(append 起源)的账序号
+    static func compactionDividers(_ conversation: Conversation) -> Set<Int> {
+        let appended = Set(conversation.entries.compactMap { entry -> Int? in
+            if case .item(_, .append) = entry.kind { entry.seq } else { nil }
+        })
+        return Set(conversation.entries.compactMap { entry -> Int? in
+            guard case .compactionSummary(let summary) = entry.kind else { return nil }
+            return summary.covered.filter(appended.contains).max()
+        })
+    }
+
     // MARK: - 私有
 
     private func append(_ item: ConversationItem) {
@@ -262,7 +292,7 @@ public final class ChatFeed: ObservableObject {
     }
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
-    static func said(in text: String) -> String? {
+    nonisolated static func said(in text: String) -> String? {
         let cut = ["\n用户指了", "\n" + MainAgentInput.skillHeader, "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
         let body = cut.map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"

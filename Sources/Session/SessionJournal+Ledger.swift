@@ -102,7 +102,9 @@ extension SessionJournal {
         var kind: SessionKind?
         /// 重新开始另起的新账第一段(拼账读到这里为止)
         var restartsLedger = false
-        /// 重新开始时归档的旧账最新一段
+        /// 切回旧对话后的第一段(沿 `continues` 接到切回的那本;拼账照常读下去)
+        var resumesLedger = false
+        /// 重新开始 / 切回时归档的那本账最新一段
         var archived: String?
         /// 接的上一段是同一次运行里压缩换段前的那段
         var continuesSameRun = false
@@ -120,6 +122,9 @@ extension SessionJournal {
         var hasLedger: Bool {
             !legacyItems.isEmpty || !ledger.isEmpty
         }
+
+        /// 新开一本(重新开始)或换一本(切回旧对话)的第一段:账上没条目也算最新一段的候选
+        var startsBook: Bool { restartsLedger || resumesLedger }
 
         /// 有旁注、没有条目:还没读(崩溃或被停止作废;ADR-0024 4.4 第 9 条)
         var unread: [JournalEntry.InboxNote] {
@@ -149,6 +154,10 @@ extension SessionJournal {
             case .ledgerRestart(let restart):
                 parsed.restartsLedger = true
                 parsed.archived = restart.archived
+            case .ledgerResume(let resume):
+                parsed.resumesLedger = true
+                parsed.archived = resume.archived
+                parsed.continues = resume.resumed
             case .inboxNote(let note): parsed.notes.append(note)
             case .inboxDiscard(let discard): parsed.readInputIDs.insert(discard.id)
             case .sessionEnd(let end): parsed.end = (line.timestamp, end.grantedRules, end.outcome)

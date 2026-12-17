@@ -27,6 +27,9 @@ public enum JournalEntry: Sendable, Equatable {
     /// 重新开始(ADR-0024 4.3 第 7 条):主 Agent 那一本账到此归档、另起一本;这个文件是新账的第一段,
     /// 重启拼账沿 continuation 往前读到这里为止
     case ledgerRestart(LedgerRestart)
+    /// 切回旧对话(/resume):当前这本归档,接着旧的那本记;这个文件是切回后的第一段,沿 `resumed` 接到旧账最新一段。
+    /// 文件名最新,重启拼账从它读起(不改旧文件的名字)
+    case ledgerResume(LedgerResume)
     case sessionEnd(SessionEnd)
 
     var type: String {
@@ -42,6 +45,7 @@ public enum JournalEntry: Sendable, Equatable {
         case .inboxDiscard: "inbox-discard"
         case .ledgerRecord(let entry): Self.ledgerRecordType(entry.kind)
         case .ledgerRestart: "ledger-restart"
+        case .ledgerResume: "ledger-resume"
         case .sessionEnd: "session-end"
         }
     }
@@ -72,6 +76,18 @@ public enum JournalEntry: Sendable, Equatable {
         public let archived: String?
 
         public init(archived: String?) {
+            self.archived = archived
+        }
+    }
+
+    public struct LedgerResume: Sendable, Equatable, Codable {
+        /// 切回的那本旧账最新一段的会话 id(拼账从这里沿 continuation 往前)
+        public let resumed: String
+        /// 切回时归档的当前这本最新一段的会话 id(nil = 当时没有账)
+        public let archived: String?
+
+        public init(resumed: String, archived: String?) {
+            self.resumed = resumed
             self.archived = archived
         }
     }
@@ -399,6 +415,7 @@ extension JournalLine: Codable {
         case "inbox-discard": entry = .inboxDiscard(try .init(from: decoder))
         case "session-end": entry = .sessionEnd(try .init(from: decoder))
         case "ledger-restart": entry = .ledgerRestart(try .init(from: decoder))
+        case "ledger-resume": entry = .ledgerResume(try .init(from: decoder))
         case let type where JournalEntry.ledgerRecordTypes.contains(type):
             entry = .ledgerRecord(try JournalEntry.decodeLedgerRecord(type: type, from: decoder))
         case let type: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "未知类型 \(type)")
@@ -423,6 +440,7 @@ extension JournalLine: Codable {
         case .inboxDiscard(let p): try p.encode(to: encoder)
         case .ledgerRecord(let p): try JournalEntry.encodeLedgerRecord(p, to: encoder)
         case .ledgerRestart(let p): try p.encode(to: encoder)
+        case .ledgerResume(let p): try p.encode(to: encoder)
         case .sessionEnd(let p): try p.encode(to: encoder)
         }
     }

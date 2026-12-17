@@ -9,6 +9,9 @@ enum ComposerCommand: Equatable, Sendable {
     /// 思考强度的一档(low / high / max)
     case effort(String)
     case mcp, skills, tasks, pin, reload
+    /// 切回一段旧对话(ADR-0032):`id` 是那本旧账最新一段的会话 id,`label` 是最后用过的时刻,`summary` 是第一句与条数。
+    /// `id` 为 nil 是说明行(还在读、或没有旧对话),选中什么也不做
+    case resume(id: String?, label: String, summary: String)
 
     /// 不带 `/` 的名字:拿来过滤,也拼出行上显示的 `/名字`
     var name: String {
@@ -25,6 +28,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .tasks: "tasks"
         case .pin: "pin"
         case .reload: "reload"
+        case .resume(let id, let label, _): id == nil ? "resume" : "resume \(label)"
         }
     }
 
@@ -42,6 +46,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .tasks: "打开或关上任务面板"
         case .pin: "对话窗口置顶 / 取消置顶"
         case .reload: "重新加载 skill、MCP、Agent 配置"
+        case .resume(_, _, let summary): summary
         }
     }
 }
@@ -75,6 +80,26 @@ enum ComposerCommands {
             if case .effort(let level) = command { item.isCurrent = level == currentEffort }
             return item
         }
+    }
+
+    /// 旧对话 → /resume 的几条(最近的在前,同传进来的次序)。nil = 还在后台读;一条都没有给一行说明
+    static func resumeSuggestions(_ list: [ResumableConversation]?) -> [ComposerSuggestion] {
+        guard let list, !list.isEmpty else {
+            let hint = list == nil ? loadingResumesHint : noResumesHint
+            return [suggestion(.resume(id: nil, label: "", summary: hint))]
+        }
+        return list.map { conversation in
+            let first = conversation.firstSaid.map { String($0.prefix(30)) } ?? "(没有用户的话)"
+            return suggestion(.resume(id: conversation.id, label: MainAgentRunner.resumeTime(conversation.lastAt),
+                                      summary: "\(first) · \(conversation.messageCount) 条"))
+        }
+    }
+
+    static let loadingResumesHint = "正在读取旧对话…"
+    static let noResumesHint = "还没有「重新开始」归档的旧对话"
+
+    private static func suggestion(_ command: ComposerCommand) -> ComposerSuggestion {
+        ComposerSuggestion(action: .command(command), title: "/" + command.name, detail: command.detail, matchName: command.name)
     }
 
     /// skill 库 → 弹窗的 skill 候选。读不出的文件不列(只用读出来的那些)
@@ -111,6 +136,10 @@ protocol ComposerCommandTarget: AnyObject {
     func reloadConfiguration() async -> String
     func addChatNotice(_ text: String)
     func openSettings(at page: SettingsPage?)
+    /// /resume 的候选:能切回的旧对话(后台读盘)
+    func resumableConversations() async -> [ResumableConversation]
+    /// /resume 选中一条:切回那段旧对话
+    func resumeConversation(_ id: String) async
 }
 
 extension ComposerCommandActions {
@@ -125,7 +154,9 @@ extension ComposerCommandActions {
             toggleTaskPanel: { [weak target] in target?.toggleTaskPanel() },
             reload: { [weak target] in await target?.reloadConfiguration() ?? "" },
             showNotice: { [weak target] text in target?.addChatNotice(text) },
-            openSettings: { [weak target] page in target?.openSettings(at: page) })
+            openSettings: { [weak target] page in target?.openSettings(at: page) },
+            listResumable: { [weak target] in await target?.resumableConversations() ?? [] },
+            resume: { [weak target] id in Task { @MainActor in await target?.resumeConversation(id) } })
     }
 }
 
@@ -144,6 +175,16 @@ extension AppEnvironment: ComposerCommandTarget {
 
     func addChatNotice(_ text: String) {
         chatFeed.addNotice(text)
+    }
+
+    /// /resume:能切回的旧对话(主 Agent 那边后台读盘)
+    func resumableConversations() async -> [ResumableConversation] {
+        await commands.resumableConversations()
+    }
+
+    /// /resume 选中一条:切回(AgentCommands.resume,在跑时提示先停止)
+    func resumeConversation(_ id: String) async {
+        await commands.resume(id)
     }
 
     /// 设置窗口是 SwiftUI 的 Window 场景,只有场景里拿得到 openWindow:菜单栏那边登记进来(SettingsOpener)

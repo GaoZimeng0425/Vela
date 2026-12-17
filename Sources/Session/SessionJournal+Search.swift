@@ -2,7 +2,8 @@ import Foundation
 import AgentCore
 
 // 翻记录查账(ADR-0024 4.9 第 3 条):按字面在主 Agent 的账上找。逐段流式扫、不拼账——从最新一段沿 continuation 往前,
-// 碰到「重新开始」的新账第一段就接着扫它归档的那本旧账;段按时间从新到旧,扫到整段早于时间范围就停。
+// 碰到「重新开始」的新账第一段就接着扫它归档的那本旧账;碰到切回旧对话的那一段,接着扫切回的那本,
+// 它归档的那本排到后面扫。每一路段按时间从新到旧,扫到整段早于时间范围就停这一路。
 
 /// 账上字面对得上的一条
 public struct LedgerHit: Sendable, Equatable {
@@ -50,19 +51,20 @@ extension SessionJournal {
         var hits: [LedgerHit] = []
         var seen = Set<[Int]>()
         var visited = Set<String>()
-        var book = 0
-        var next: (id: String, lines: [JournalLine]?)? = (newest.parsed.id, newest.lines)
-        while let current = next, visited.count < maxFiles, visited.insert(current.id).inserted, !isCancelled() {
-            let (id, preloaded) = current
-            next = nil
+        // 要读的段:切回旧对话的那一段分两路(接着读切回的那本,另把它归档的那本排到后面读),所以排成队
+        var queue: [(id: String, book: Int, lines: [JournalLine]?)] = [(newest.parsed.id, 0, newest.lines)]
+        var books = 0
+        while !queue.isEmpty, visited.count < maxFiles, !isCancelled() {
+            let (id, book, preloaded) = queue.removeFirst()
+            guard visited.insert(id).inserted else { continue }
             let url = fileURL(for: id)
             guard let lines = preloaded ?? (try? Self.readLines(url)), let parsed = Self.parse(lines, id: id) else {
                 // 段在却读不出(坏文件、空文件):更早的接不上了,交回已找到的并标明不全。
                 // 段不在了:按保留期从最旧的清起的,链在这里到头,不算不全;但盘上若还有比它更早、又落在查询范围里的主 Agent 账段,
                 // 说明不是保留期清的(手删、读的时候被删),链断在中间,照样标不全
-                incomplete = preloaded != nil || FileManager.default.fileExists(atPath: url.path)
+                incomplete = incomplete || preloaded != nil || FileManager.default.fileExists(atPath: url.path)
                     || hasOlderAgentSegment(than: id, endingAfter: range.start, isCancelled: isCancelled)
-                break
+                continue
             }
             for line in lines where range.contains(line.timestamp) {
                 guard let entry = Self.ledgerEntry(line), case .item(let item, .append) = entry.kind,
@@ -71,13 +73,12 @@ extension SessionJournal {
                 hits.append(LedgerHit(book: book, seq: entry.seq, at: line.timestamp, text: text))
             }
             // 段按时间从新到旧:这段开头已早于范围,更早的段整段都在范围外
-            if let first = lines.first?.timestamp, first < range.start { break }
-            if parsed.restartsLedger, let archived = parsed.archived {
-                book += 1
-                next = (archived, nil)
-            } else if let from = parsed.continues {
-                next = (from, nil)
+            if let first = lines.first?.timestamp, first < range.start { continue }
+            if let archived = parsed.archived, parsed.startsBook {
+                books += 1
+                queue.append((archived, books, nil))
             }
+            if !parsed.restartsLedger, let from = parsed.continues { queue.insert((from, book, nil), at: 0) }
         }
         let newestFirst = hits.sorted { ($0.at ?? .distantFuture, $0.book, $0.seq) < ($1.at ?? .distantFuture, $1.book, $1.seq) }
         return LedgerSearchResult(hits: Array(newestFirst.suffix(limit)), newestSeq: newestSeq, incomplete: incomplete)
@@ -98,7 +99,7 @@ extension SessionJournal {
             let url = fileURL(for: candidate)
             guard let first = Self.firstLine(url), case .sessionStart(let opening) = first.entry, opening.kind == .agent,
                   let lines = try? Self.readLines(url), let parsed = Self.parse(lines, id: candidate),
-                  parsed.hasLedger || parsed.restartsLedger else { continue }
+                  parsed.hasLedger || parsed.startsBook else { continue }
             return (lines.last?.timestamp ?? .distantPast) >= start
         }
         return older.count > Self.olderSegmentProbeLimit

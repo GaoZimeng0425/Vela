@@ -179,6 +179,20 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
+    @Test("/resume:在跑时提示先停;找不到那段旧对话时提示")
+    func resumeBusyAndMissing() async throws {
+        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        let rig = await makeRig(main: mainModel)
+        rig.entries.sendTyped("做着")
+        try await rig.until { mainModel.requests.count == 1 }
+        await rig.commands.resume("20200101-000000-aaaaaa")
+        #expect(rig.panel.shown.last == .error("正在进行中:先按 Esc 停下来,再切回"))
+        mainModel.release(1)
+        await rig.main.settle()
+        await rig.commands.resume("20200101-000000-aaaaaa")
+        #expect(rig.panel.shown.last == .error("找不到这段旧对话:可能已过保留期"))
+    }
+
     @Test("/compact:在跑时提示先停;空闲、账短时告知没东西可压")
     func compactBusyAndNothing() async throws {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])

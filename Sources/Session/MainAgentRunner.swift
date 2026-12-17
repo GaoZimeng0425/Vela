@@ -113,6 +113,8 @@ public final class MainAgentRunner {
     public internal(set) var unreadEventIDs: Set<String> = []
     /// 「重新开始」已占位、还没做完:这期间再点重新开始答「正在进行」
     var startOverPending = false
+    /// 切回旧对话已占位、还没做完(同上)
+    var resumePending = false
     /// 手动压缩已占位、还没做完:这期间再要压答「正在进行」;变了报 `onCompactingChanged`
     var compactPending = false { didSet { if compactPending != oldValue { onCompactingChanged?(compactPending) } } }
     /// `isCompacting` 变了(AgentCommands 据此重算 Esc 占不占)
