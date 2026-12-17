@@ -23,11 +23,41 @@ public struct ToolSpec: Sendable, Equatable, Codable {
     public let name: String
     public let description: String
     public let parameters: [ToolParam]
+    /// 执行前要不要先看最新屏幕(ADR-0026 第 7 节)。默认要:电脑动作必须基于最新观察执行;
+    /// 只有显式声明「不用」的(只读工具、主 Agent 的工具)才能和别的调用排在同一步。不下发给模型
+    public let needsFreshObservation: Bool
+    /// 能不能和别的调用同时跑(ADR-0026 第 7 节)。默认不能;工具显式声明才可以。不下发给模型
+    public let runsConcurrently: Bool
 
-    public init(name: String, description: String, parameters: [ToolParam]) {
+    public init(name: String, description: String, parameters: [ToolParam],
+                needsFreshObservation: Bool = true, runsConcurrently: Bool = false) {
         self.name = name
         self.description = description
         self.parameters = parameters
+        self.needsFreshObservation = needsFreshObservation
+        self.runsConcurrently = runsConcurrently
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, description, parameters, needsFreshObservation, runsConcurrently }
+
+    /// 这两项是后加的:旧记录(请求配置里的工具清单)没有,读回按默认
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        description = try container.decode(String.self, forKey: .description)
+        parameters = try container.decode([ToolParam].self, forKey: .parameters)
+        needsFreshObservation = try container.decodeIfPresent(Bool.self, forKey: .needsFreshObservation) ?? true
+        runsConcurrently = try container.decodeIfPresent(Bool.self, forKey: .runsConcurrently) ?? false
+    }
+
+    /// 默认值不写:工具清单都是默认时,落盘的样子与加这两项之前一样
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(description, forKey: .description)
+        try container.encode(parameters, forKey: .parameters)
+        if !needsFreshObservation { try container.encode(false, forKey: .needsFreshObservation) }
+        if runsConcurrently { try container.encode(true, forKey: .runsConcurrently) }
     }
 }
 

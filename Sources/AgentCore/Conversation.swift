@@ -125,9 +125,11 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// `hook`:这条是哪个挂钩追加的(ADR-0028),循环自己入账不传。
     /// 只给本模块的循环与压缩器用:替换必须走 `appendReplacement` 校验。
     @discardableResult
-    mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil, hook: String? = nil) -> Int {
+    mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil, hook: String? = nil,
+                                 usage: TokenUsage? = nil, interrupted: Bool = false) -> Int {
         let seq = nextSeq
-        entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp, hook: hook))
+        entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp, hook: hook,
+                                      usage: usage, interrupted: interrupted))
         return seq
     }
 

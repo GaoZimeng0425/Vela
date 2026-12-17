@@ -19,15 +19,24 @@ public struct LoopOutcome: Sendable, Equatable {
     public let stuck: Bool
     /// 挂钩在步边界上收的口(为什么收;ADR-0028);循环自己走到头的(模型不再调工具、步数用尽)为 nil
     public let boundaryEnding: TurnEnding?
+    /// 原地打转是哪一路信号认出来的(ADR-0026 第 8 节);不是原地打转为 nil。这一版只有「连着被拦」一路
+    public let stuckReason: StuckReason?
+    /// 输出被截断(ADR-0026 4.2):模型的回复到了输出上限,这一轮按「输出被截断」收尾。这一版循环还不产生它
+    public let truncated: Bool
+    /// 被截断的回复里本来有、因截断不留在账上的工具调用有几条
+    public let droppedCalls: Int
 
     public init(conversation: Conversation, finalText: String, lastToolOK: Bool, hitStepLimit: Bool, stuck: Bool,
-                boundaryEnding: TurnEnding? = nil) {
+                boundaryEnding: TurnEnding? = nil, truncated: Bool = false, droppedCalls: Int = 0) {
         self.conversation = conversation
         self.finalText = finalText
         self.lastToolOK = lastToolOK
         self.hitStepLimit = hitStepLimit
         self.stuck = stuck
         self.boundaryEnding = boundaryEnding
+        self.stuckReason = stuck ? boundaryEnding?.cause ?? .refused : nil
+        self.truncated = truncated
+        self.droppedCalls = droppedCalls
     }
 }
 
@@ -301,6 +310,8 @@ public struct AgentLoop: Sendable {
             for try await event in model.stream(request) {
                 switch event {
                 case .textDelta(let text): try await events.emit(TextDelta(text))
+                // 用量与结束原因这一批只透传:挂到账上、按截断收尾是下一批的事(ADR-0026 第 10 节批次甲)
+                case .usage, .finished: break
                 case .done(let message): return message
                 }
             }
