@@ -34,7 +34,7 @@ struct ModelFailureClassificationTests {
             (ModelError.http(503, "busy"), ModelFailure(kind: .server)),
             (ModelError.http(429, "slow down"), ModelFailure(kind: .rateLimited)),
             (ModelError.http(401, "bad key"), ModelFailure(kind: .rejected)),
-            (ModelError.badResponse("既无文本也无工具调用"), ModelFailure(kind: .emptyReply)),
+            (ModelError.emptyReply, ModelFailure(kind: .emptyReply)),
             (ModelError.badResponse("输出被截断(max_tokens 不够)"), ModelFailure(kind: .rejected)),
             (ModelError.noAPIKey, ModelFailure(kind: .rejected)),
             (ContextWindowExceeded(detail: "超长"), ModelFailure(kind: .overflow)),
@@ -64,6 +64,9 @@ struct ModelFailureClassificationTests {
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "soon"]), now: now) == nil)
         let past = DateFormatter.retryAfter.string(from: now.addingTimeInterval(-60))
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": past]), now: now) == nil)
+        // 时间点在一天以上也按一天算
+        let far = DateFormatter.retryAfter.string(from: now.addingTimeInterval(3 * 86_400))
+        #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": far]), now: now) == .seconds(86_400))
         // 天文数字按一天算(不崩);负数当没给
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "1e300"]), now: now) == .seconds(86_400))
         #expect(OpenAICompatibleClient.retryAfter(Self.http(429, headers: ["Retry-After": "-5"]), now: now) == nil)

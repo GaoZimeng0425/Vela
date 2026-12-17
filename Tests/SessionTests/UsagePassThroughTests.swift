@@ -62,6 +62,12 @@ struct UsagePassThroughTests {
         #expect(restored.conversation.entries.first { $0.seq == 3 }?.usage == nil)
     }
 
+    @Test("结局的轻重:输出被截断比做完重、比到墙轻(一场里记最重的那一轮)")
+    func truncatedSeverity() {
+        #expect(MainAgentRunner.severity(.done) < MainAgentRunner.severity(.truncated))
+        #expect(MainAgentRunner.severity(.truncated) < MainAgentRunner.severity(.stepLimit))
+    }
+
     @Test("任务结果带用量:收尾行跟着带(完成、失败都一样);没带为空,旧收尾行读回不报错")
     func taskRunEndCarriesUsage() throws {
         let completed = WorkerTaskResult(outcome: .completed(conclusion: "好了"), journalID: "j", noticesRead: 1, noticesUnread: 0,

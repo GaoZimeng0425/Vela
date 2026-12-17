@@ -22,6 +22,26 @@ struct TaskUsageTests {
         #expect(try #require(board.card(taskID: "t3")).usage == nil)
     }
 
+    @Test("用量形状不对(缺项、不是对象、是小数、是空):当没报,结果事件照常收、卡照常走列")
+    func malformedUsageIsIgnored() throws {
+        var script = EventScript()
+        let bodies = [#"{"conclusion":"一","usage":{"input":5}}"#, #"{"conclusion":"二","usage":"坏了"}"#,
+                      #"{"conclusion":"三","usage":{"input":5.5,"output":1}}"#, #"{"conclusion":"四","usage":null}"#]
+        for (index, body) in bodies.enumerated() {
+            script.dispatch("t\(index)")
+            script.add("task.completed", "t\(index)", from: "desktop", body: body)
+        }
+        script.dispatch("f")
+        script.add("task.failed", "f", from: "desktop", body: #"{"reason":"error","usage":{"input":5}}"#)
+        let board = TaskLedger()
+        #expect(board.replay(script.events).isEmpty)
+        for index in 0..<bodies.count {
+            #expect(try #require(board.card(taskID: "t\(index)")).column == .completed)
+            #expect(try #require(board.card(taskID: "t\(index)")).usage == nil)
+        }
+        #expect(try #require(board.card(taskID: "f")).column == .failed)
+    }
+
     @Test("失败原因「输出被截断」:写法 truncated,往返不变")
     func truncatedReason() {
         #expect(TaskFailureReason(rawValue: "truncated") == .truncated)

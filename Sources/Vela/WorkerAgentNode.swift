@@ -304,6 +304,12 @@ final class WorkerAgentPool {
     static let stoppedByUserValue = "user"
 
     private func emitResult(_ taskID: String, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
+        progressCounts[taskID] = nil
+        emitInOrder(taskID, handle: handle, Self.resultEvent(taskID, result: result, stoppedByUser: stoppedByUser))
+    }
+
+    /// 任务结果那一条事件(完成或失败):正文带捎话的情况、会话记录 id、用量合计;失败带原因、说明与停止的来源
+    static func resultEvent(_ taskID: String, result: WorkerTaskResult, stoppedByUser: Bool = false) -> SourceEvent {
         var body: [String: JSON] = [
             "noticesRead": .number(Double(result.noticesRead)),
             "noticesUnread": .number(Double(result.noticesUnread)),
@@ -323,8 +329,7 @@ final class WorkerAgentPool {
             event = SourceEvent(id: "\(taskID):failed", type: "task.failed", subject: taskID,
                                 summary: detail.map { String($0.prefix(80)) } ?? failure.rawValue, body: .object(body))
         }
-        progressCounts[taskID] = nil
-        emitInOrder(taskID, handle: handle, event)
+        return event
     }
 
     private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered) {

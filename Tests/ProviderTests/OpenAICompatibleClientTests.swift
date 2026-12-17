@@ -101,9 +101,11 @@ struct OpenAICompatibleClientTests {
         // 旧写法:明细放在顶上;合计没报就按输入加输出算
         let flat = try await events(#"{"usage":{"prompt_tokens":7,"completion_tokens":2,"cached_tokens":5,"reasoning_tokens":1}}"#)
         #expect(flat.contains(.usage(TokenUsage(input: 7, output: 2, cachedInput: 5, reasoningOutput: 1, total: 9))))
-        // 没有两项必需的数字:当没回报
+        // 没有两项必需的数字、或者拿布尔冒充数字:当没回报
         let partial = try await events(#"{"usage":{"prompt_tokens":7}}"#)
         #expect(!partial.contains { if case .usage = $0 { true } else { false } })
+        let boolean = try await events(#"{"usage":{"prompt_tokens":true,"completion_tokens":2}}"#)
+        #expect(!boolean.contains { if case .usage = $0 { true } else { false } })
     }
 
     @Test("结束原因整理成中立形态;认不得的原样留着")
@@ -148,7 +150,6 @@ struct OpenAICompatibleClientTests {
                            .done(AssistantMessage(text: "好"))])
     }
 
-
     @Test("tool_calls 分片:按 index 拼接(首片带 id+name),多个调用都保留,参数类型保真")
     func streamsToolCalls() async throws {
         let events = try await Self.collect(Self.client { _ in
@@ -178,9 +179,9 @@ struct OpenAICompatibleClientTests {
         #expect(message.calls.first?.arguments == .object([:]))
     }
 
-    @Test("finish_reason 异常:sensitive / length 抛错,绝不执行被拦截或截断的调用(评审 M1)")
+    @Test("finish_reason 异常:sensitive / network_error / length 抛错,绝不执行被拦截或截断的调用(评审 M1)")
     func abnormalFinishReasons() async {
-        for reason in ["sensitive", "length"] {
+        for reason in ["sensitive", "network_error", "length"] {
             let client = Self.client { _ in
                 Self.ok(Self.sse([Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"enter"}"#)], finish: reason))
             }
@@ -225,10 +226,17 @@ struct OpenAICompatibleClientTests {
         #expect(message.calls[0].string("name") == "微信")
     }
 
-    @Test("空回复(无文本无调用)→ badResponse,不伪装收口")
+    @Test("空回复(无文本无调用)→ 单独一档 emptyReply,不伪装收口;文案不变,分类也是「空响应」")
     func emptyReplyThrows() async {
-        await #expect(throws: ModelError.badResponse("既无文本也无工具调用")) {
+        do {
             _ = try await Self.collect(Self.client { _ in Self.ok(Self.sse([])) })
+            Issue.record("应当抛错")
+        } catch let error as ModelError {
+            #expect(error == .emptyReply)
+            #expect(error.description == "模型响应无法解析:既无文本也无工具调用")
+            #expect(modelFailure(of: error) == ModelFailure(kind: .emptyReply))
+        } catch {
+            Issue.record("意外错误类型 \(error)")
         }
     }
 

@@ -30,6 +30,9 @@ enum TaskEventBody {
         case step
     }
 
+    /// 两种结果事件的正文共用的键
+    private enum ResultKeys: String, CodingKey { case conclusion, reason, detail, journalID, noticesRead, noticesUnread, usage }
+
     /// task.completed:{"conclusion", "journalID", "noticesRead", "noticesUnread", "usage"}
     struct Completed: Decodable {
         let conclusion: String?
@@ -38,9 +41,18 @@ enum TaskEventBody {
         let noticesUnread: Int?
         /// 这次运行的用量合计(ADR-0026 第 3 节);没报为 nil
         let usage: TaskTokenUsage?
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: ResultKeys.self)
+            conclusion = try c.decodeIfPresent(String.self, forKey: .conclusion)
+            journalID = try c.decodeIfPresent(String.self, forKey: .journalID)
+            noticesRead = try c.decodeIfPresent(Int.self, forKey: .noticesRead)
+            noticesUnread = try c.decodeIfPresent(Int.self, forKey: .noticesUnread)
+            usage = lenientUsage(c)
+        }
     }
 
-    /// task.failed:{"reason": 见 TaskFailureReason, "detail", "journalID", "noticesRead", "noticesUnread"}
+    /// task.failed:{"reason": 见 TaskFailureReason, "detail", "journalID", "noticesRead", "noticesUnread", "usage"}
     struct Failed: Decodable {
         let reason: String
         let detail: String?
@@ -49,6 +61,21 @@ enum TaskEventBody {
         let noticesUnread: Int?
         /// 这次运行的用量合计;没报为 nil
         let usage: TaskTokenUsage?
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: ResultKeys.self)
+            reason = try c.decode(String.self, forKey: .reason)
+            detail = try c.decodeIfPresent(String.self, forKey: .detail)
+            journalID = try c.decodeIfPresent(String.self, forKey: .journalID)
+            noticesRead = try c.decodeIfPresent(Int.self, forKey: .noticesRead)
+            noticesUnread = try c.decodeIfPresent(Int.self, forKey: .noticesUnread)
+            usage = lenientUsage(c)
+        }
+    }
+
+    /// 用量只是给人看的一行:形状不对就当没报,不连累整条结果事件(别的字段照旧,读不出整条跳过)
+    private static func lenientUsage(_ c: KeyedDecodingContainer<ResultKeys>) -> TaskTokenUsage? {
+        (try? c.decodeIfPresent(TaskTokenUsage.self, forKey: .usage)) ?? nil
     }
 
     /// task.<kind>.notice:{"text": 要带的话};stop、undelivered 不读正文

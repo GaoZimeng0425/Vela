@@ -310,7 +310,7 @@ public struct AgentLoop: Sendable {
             for try await event in model.stream(request) {
                 switch event {
                 case .textDelta(let text): try await events.emit(TextDelta(text))
-                // 用量与结束原因这一批只透传:挂到账上、按截断收尾是下一批的事(ADR-0026 第 10 节批次甲)
+                // 用量与结束原因这一批只透传:挂到账上、按截断收尾是第二批甲的事(ADR-0026 第 10 节)
                 case .usage, .finished: break
                 case .done(let message): return message
                 }

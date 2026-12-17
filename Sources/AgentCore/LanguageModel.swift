@@ -54,7 +54,7 @@ public enum ModelFinishReason: Sendable, Equatable, Codable {
     }
 }
 
-/// 流式事件:零到多个文字增量;接口回报了的话,结束之前各有一次用量与结束原因;最后恰好一个 `done`。
+/// 流式事件:零到多个文字增量;接口回报了的话,结束之前各有一次结束原因与用量(先结束原因);最后恰好一个 `done`。
 /// 出错的流没有 `done`(以抛错结束)
 public enum ModelEvent: Sendable, Equatable {
     case textDelta(String)

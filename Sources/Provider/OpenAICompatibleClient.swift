@@ -125,7 +125,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         default: break
         }
         guard let message = accumulator.message() else {
-            throw ModelError.badResponse("既无文本也无工具调用")
+            throw ModelError.emptyReply
         }
         return ModelReply(message: message, usage: accumulator.usage,
                           finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
@@ -344,7 +344,9 @@ struct StreamAccumulator {
         guard let object = raw as? [String: Any] else { return nil }
         func number(_ keys: [String], in parent: [String: Any] = object) -> Int? {
             for key in keys {
-                if let number = (parent[key] as? NSNumber)?.intValue ?? (parent[key] as? String).flatMap(Int.init) { return number }
+                // 布尔在 JSON 里也桥接成 NSNumber,先排掉
+                if let number = parent[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.intValue }
+                if let text = parent[key] as? String, let value = Int(text) { return value }
             }
             return nil
         }
