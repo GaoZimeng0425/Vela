@@ -579,7 +579,7 @@ private struct TypingIndicator: View {
     private func dots(lit: [Int]) -> some View {
         HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { index in
-                // 跳动的三个点的两档明暗:动画相位,不在白阶刻度里(DESIGN.md 没给这处令牌)
+                // 三个点的两档明暗:动画的相位,静态时三个都取亮的那档;不在白阶刻度里(DESIGN.md 没给这处令牌)
                 Circle()
                     .fill(Color.white.opacity(lit.contains(index) ? 0.75 : 0.30))
                     .frame(width: 6, height: 6)
