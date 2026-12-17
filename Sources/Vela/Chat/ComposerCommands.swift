@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 /// 输入框 `/` 弹窗里的命令。执行在 ComposerMenuModel(经 ComposerCommandActions 接到各处)
 enum ComposerCommand: Equatable, Sendable {
@@ -46,9 +47,6 @@ enum ComposerCommand: Equatable, Sendable {
 
 /// 命令表与默认的几个文件动作
 enum ComposerCommands {
-    /// 思考强度的可选值:与设置的模型页、`ModelPreferences.reasoningEffort` 认的一致
-    static let effortLevels = ["low", "high", "max"]
-
     static func effortLabel(_ level: String) -> String {
         switch level {
         case "low": "低"
@@ -58,13 +56,16 @@ enum ComposerCommands {
         }
     }
 
-    /// 弹窗里的命令候选,按表的次序。`compactAvailable`、`reloadAvailable` 为假时不列 /compact、/reload(还没接线);
-    /// `currentEffort` 那一档标为当前
-    static func suggestions(currentEffort: String, compactAvailable: Bool, reloadAvailable: Bool = false) -> [ComposerSuggestion] {
+    /// 弹窗里的命令候选,按表的次序。`compactAvailable`、`reloadAvailable`、`permissionAvailable` 为假时
+    /// 不列 /compact、/reload、/permission(还没接线);`currentEffort` 那一档标为当前
+    static func suggestions(currentEffort: String, compactAvailable: Bool, reloadAvailable: Bool = false,
+                            permissionAvailable: Bool = true) -> [ComposerSuggestion] {
         var commands: [ComposerCommand] = [.new, .stop]
         if compactAvailable { commands.append(.compact) }
-        commands += [.settings, .permission, .model]
-        commands += effortLevels.map { .effort($0) }
+        commands.append(.settings)
+        if permissionAvailable { commands.append(.permission) }
+        commands.append(.model)
+        commands += ModelPreferences.effortLevels.map { .effort($0) }
         commands += [.mcp, .skills, .tasks, .pin]
         if reloadAvailable { commands.append(.reload) }
         return commands.map { command in
@@ -82,6 +83,8 @@ enum ComposerCommands {
 
     /// 一个 skill 都没有时 Skills 组里的提示
     static let noSkillsHint = "~/.vela/skills 里还没有 skill"
+    /// 第一次弹出、skill 库还在后台读时 Skills 组里的提示
+    static let loadingSkillsHint = "正在读取 skill…"
 
     /// /mcp:用默认程序打开 mcp.json;文件还没有就在 Finder 里打开它所在的目录
     @MainActor
@@ -109,6 +112,44 @@ extension AppEnvironment {
                 settings.setOpen(!settings.isOpen)
             },
             // /reload 的摘要作为对话列表里的提示行(与「已重新开始」同一处)
-            showNotice: { [weak self] text in self?.chatFeed.addNotice(text) })
+            showNotice: { [weak self] text in self?.chatFeed.addNotice(text) },
+            // 设置窗口是 SwiftUI 的 Window 场景,只有场景里拿得到 openWindow:菜单栏那边登记进来(SettingsOpener)
+            openSettings: { AppEnvironment.settingsOpener.open(at: $0) })
+    }
+}
+
+/// 从 AppKit 那侧(对话窗口)打开设置窗口:设置是 SwiftUI 的 Window 场景,openWindow 只在场景里的视图拿得到,
+/// 菜单栏的图标与菜单一出现就把它登记到这里(`registersSettingsOpener()`)。还没登记时什么都不做
+@MainActor
+final class SettingsOpener {
+    private var openWindow: OpenWindowAction?
+
+    func register(_ openWindow: OpenWindowAction) {
+        self.openWindow = openWindow
+    }
+
+    func open(at page: SettingsPage?) {
+        guard let openWindow else { return }
+        SettingsWindow.open(openWindow, at: page)
+    }
+}
+
+extension AppEnvironment {
+    /// 存在静态属性上:AppEnvironment 本身就是全应用一份,它的文件已到行数上限
+    static let settingsOpener = SettingsOpener()
+}
+
+/// 把所在场景的 openWindow 登记给 `AppEnvironment.settingsOpener`
+private struct SettingsOpenerRegistration: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear { AppEnvironment.settingsOpener.register(openWindow) }
+    }
+}
+
+extension View {
+    func registersSettingsOpener() -> some View {
+        modifier(SettingsOpenerRegistration())
     }
 }

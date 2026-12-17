@@ -33,10 +33,13 @@ enum ModelPreferences {
         return value.isEmpty ? defaultBrain : value
     }
 
+    /// 思考强度的可选值(设置页与对话窗口的 /effort 共用)
+    static let effortLevels = ["low", "high", "max"]
+
     /// 思考强度 low | high | max(非法值回落 low)。
     static var reasoningEffort: String {
         let value = UserDefaults.standard.string(forKey: effortKey) ?? defaultEffort
-        return ["low", "high", "max"].contains(value) ? value : defaultEffort
+        return effortLevels.contains(value) ? value : defaultEffort
     }
 
     /// 多模态开关:关 = 不装视觉模型,look 工具从目录摘除(纯文本决策)。

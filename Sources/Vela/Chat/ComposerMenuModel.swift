@@ -16,12 +16,14 @@ struct ComposerCommandActions {
     var reload: (@MainActor () async -> String)? = nil
     /// 给用户看的一句提示(/reload 的摘要用它显示)
     var showNotice: @MainActor (String) -> Void = { _ in }
+    /// /settings、/model:打开设置(nil = 回到上次的分页)。组装根经菜单栏场景的 openWindow 接
+    var openSettings: @MainActor (SettingsPage?) -> Void = { _ in }
 
     static let inert = ComposerCommandActions()
 }
 
 /// 输入框的「/ 与 $ 命令弹窗」:输入框上报光标前的文字与按键,这里定开合、候选、高亮,选中后改写输入框或执行命令。
-/// 对话窗口控制器持有(同草稿);置顶、权限档下拉单、打开设置这几个由对话窗口内容接上(它们在视图那层)
+/// 对话窗口控制器持有(同草稿);置顶由窗口控制器接,权限档下拉单由对话窗口内容接(ComposerMenuHookup)
 @MainActor
 final class ComposerMenuModel: ObservableObject {
     @Published private(set) var state = ComposerMenuState()
@@ -29,16 +31,26 @@ final class ComposerMenuModel: ObservableObject {
     var actions: ComposerCommandActions
     /// /pin(窗口控制器接)
     var togglePin: @MainActor () -> Void = {}
-    /// /permission:打开输入框下方的权限档下拉单(对话窗口内容接)
-    var openPermissionMenu: @MainActor () -> Void = {}
-    /// /settings、/model:打开设置(对话窗口内容接,nil = 回到上次的分页)
-    var openSettings: @MainActor (SettingsPage?) -> Void = { _ in }
+    /// /permission:打开输入框下方的权限档下拉单(对话窗口内容接;nil = 没有权限档菜单,不列这条)
+    var openPermissionMenu: (@MainActor () -> Void)?
     /// /mcp、/skills 打开文件与目录(测试换掉,不真去开 Finder)
     var openMCPConfig: @MainActor () -> Void = { ComposerCommands.openMCPConfig() }
     var openSkillsFolder: @MainActor () -> Void = { ComposerCommands.openSkillsFolder() }
 
     private let defaults: UserDefaults
-    private let loadSkills: () -> SkillLibrary.Loaded
+    private let loadSkills: @Sendable () -> SkillLibrary.Loaded
+    /// 上一次读到的 skill 候选(nil = 还没读完过一次):弹出时先用它,后台读完再刷新
+    private var skillCache: [ComposerSuggestion]?
+    /// 正在后台读 skill 库的那一趟(测试等它读完)
+    private(set) var skillLoad: Task<Void, Never>?
+    /// ⇧ 有没有按着(⇧回车交回输入框换行;测试换掉)
+    private let isShiftDown: @MainActor () -> Bool
+    /// 让读屏念一句(高亮变了时;测试换掉)
+    private let announce: @MainActor (String) -> Void
+    /// 指针在弹窗上:失焦不收(点击还在路上)
+    private var pointerInside = false
+    /// 输入框失焦了、焦点还没回来:指针一离开弹窗就收
+    private var blurPending = false
     /// 开着期间让出会话期的 Esc 打断键(它是全局热键,会先把 Esc 截走,同权限档下拉单)
     private let yieldEscape: @MainActor (Bool) -> Void
     private var yielding = false
@@ -48,12 +60,16 @@ final class ComposerMenuModel: ObservableObject {
     private weak var textView: NSTextView?
 
     init(actions: ComposerCommandActions = .inert, defaults: UserDefaults = .standard,
-         loadSkills: @escaping () -> SkillLibrary.Loaded = { SkillLibrary.load(from: VelaHome.url("skills")) },
+         loadSkills: @escaping @Sendable () -> SkillLibrary.Loaded = { SkillLibrary.load(from: VelaHome.url("skills")) },
          yieldEscape: @escaping @MainActor (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() },
          nextTick: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { work in
              DispatchQueue.main.async { MainActor.assumeIsolated(work) }
-         }) {
+         },
+         isShiftDown: @escaping @MainActor () -> Bool = { NSApp.currentEvent?.modifierFlags.contains(.shift) == true },
+         announce: @escaping @MainActor (String) -> Void = ComposerMenuModel.postAnnouncement) {
         self.actions = actions
+        self.isShiftDown = isShiftDown
+        self.announce = announce
         self.nextTick = nextTick
         self.defaults = defaults
         self.loadSkills = loadSkills
@@ -65,6 +81,7 @@ final class ComposerMenuModel: ObservableObject {
     /// 文字或光标变了。输入法组字中不处理;选了一段文字(不是光标)就收起
     func textChanged(in textView: NSTextView) {
         self.textView = textView
+        blurPending = false
         guard !textView.hasMarkedText() else { return }
         let selection = textView.selectedRange()
         guard selection.length == 0 else { return change { $0.blur() } }
@@ -81,6 +98,8 @@ final class ComposerMenuModel: ObservableObject {
             return true
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)):
             guard let selected = state.selected else { return false }  // 没候选:回车照常发送
+            // ⇧回车交回输入框换行(Tab 不看 ⇧)
+            if selector == #selector(NSResponder.insertNewline(_:)), isShiftDown() { return false }
             pick(selected)
             return true
         case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.complete(_:)):
@@ -92,19 +111,30 @@ final class ComposerMenuModel: ObservableObject {
         }
     }
 
-    /// 窗口不再是 key:收起
+    /// 窗口不再是 key、对话窗口内容消失、输入框被程序改了字:收起
     func close() {
+        blurPending = false
         change { $0.blur() }
     }
 
-    /// 输入框失焦:推迟到下一拍再收起——点弹窗里的行万一先让输入框失了焦,这一拍里到达的点击照常选中;
-    /// 到那时焦点又回到输入框(选中后会还回去)就不收
+    /// 输入框失焦:推迟到下一拍再收起,点弹窗里的行万一先让输入框失了焦,这一拍里到达的点击照常选中。
+    /// 到那时焦点又回到输入框(选中后会还回去)就不收;指针还在弹窗上也不收,等它离开再收
     func editingEnded() {
         nextTick { [weak self] in
             guard let self else { return }
             if let textView, textView.window?.firstResponder === textView { return }
-            close()
+            if pointerInside {
+                blurPending = true
+            } else {
+                close()
+            }
         }
+    }
+
+    /// 指针进出弹窗(列表的 onHover)
+    func setPointerInside(_ inside: Bool) {
+        pointerInside = inside
+        if !inside, blurPending { close() }
     }
 
     // MARK: - 弹窗上的指针
@@ -115,6 +145,7 @@ final class ComposerMenuModel: ObservableObject {
 
     /// 选中一条:命令删掉 token 立刻执行;skill 把 token 换成 `$name `(不发送)
     func pick(_ suggestion: ComposerSuggestion) {
+        blurPending = false
         change { $0.blur() }
         switch suggestion.action {
         case .skill(let name):
@@ -132,9 +163,9 @@ final class ComposerMenuModel: ObservableObject {
         case .new: actions.startOver()
         case .stop: actions.stop()
         case .compact: actions.compact?()
-        case .settings: openSettings(nil)
-        case .model: openSettings(.models)
-        case .permission: openPermissionMenu()
+        case .settings: actions.openSettings(nil)
+        case .model: actions.openSettings(.models)
+        case .permission: openPermissionMenu?()
         case .effort(let level): defaults.set(level, forKey: ModelPreferences.effortKey)
         case .mcp: openMCPConfig()
         case .skills: openSkillsFolder()
@@ -147,14 +178,32 @@ final class ComposerMenuModel: ObservableObject {
         }
     }
 
-    /// 弹出那一刻现读:命令表(标出当前的思考强度)与 skill 库
+    /// 弹出那一刻的候选:命令表(标出当前的思考强度)现读;skill 先用上次读到的,同时在后台重读一遍
     private func catalog() -> ComposerCatalog {
+        refreshSkills()
+        return makeCatalog()
+    }
+
+    private func makeCatalog() -> ComposerCatalog {
         let effort = defaults.string(forKey: ModelPreferences.effortKey) ?? ModelPreferences.defaultEffort
         return ComposerCatalog(
             commands: ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
-                                                  reloadAvailable: actions.reload != nil),
-            skills: ComposerCommands.skillSuggestions(loadSkills()),
-            skillsHint: ComposerCommands.noSkillsHint)
+                                                  reloadAvailable: actions.reload != nil,
+                                                  permissionAvailable: openPermissionMenu != nil),
+            skills: skillCache ?? [],
+            skillsHint: skillCache == nil ? ComposerCommands.loadingSkillsHint : ComposerCommands.noSkillsHint)
+    }
+
+    /// 在后台读 skill 库(读盘不占主线程),读完记下;弹窗还开着就换上新的候选
+    private func refreshSkills() {
+        let load = loadSkills
+        skillLoad = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) { load() }.value
+            guard let self else { return }
+            skillCache = ComposerCommands.skillSuggestions(loaded)
+            let catalog = makeCatalog()
+            change { $0.replaceCatalog(catalog) }
+        }
     }
 
     /// 改写光标前的触发 token(经输入框自己的编辑路径:撤销、绑定的草稿都跟着走),焦点留在输入框
@@ -173,12 +222,22 @@ final class ComposerMenuModel: ObservableObject {
         textView.window?.makeFirstResponder(textView)
     }
 
-    /// 改状态,并按开合让出或收回 Esc
+    /// 改状态,并按开合让出或收回 Esc;高亮换了一条就让读屏念出来
     private func change(_ mutate: (inout ComposerMenuState) -> Void) {
+        let before = state.selected
         mutate(&state)
+        if let selected = state.selected, selected != before {
+            announce(selected.detail.isEmpty ? selected.title : "\(selected.title),\(selected.detail)")
+        }
         if state.isOpen != yielding {
             yielding = state.isOpen
             yieldEscape(yielding)
         }
+    }
+
+    /// 读屏朗读(VoiceOver 没开时系统不念)
+    static func postAnnouncement(_ text: String) {
+        NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 }

@@ -12,6 +12,9 @@ struct ComposerMenuModelTests {
         var yields: [Bool] = []
         /// 排到「下一拍」的活:测试手动放行
         var ticks: [@MainActor () -> Void] = []
+        /// 读屏朗读过的话
+        var announced: [String] = []
+        var shift = false
     }
 
     private func skill(_ name: String) -> Skill {
@@ -19,17 +22,18 @@ struct ComposerMenuModelTests {
     }
 
     private func makeModel(_ log: Log, defaults: UserDefaults, skills: [String] = ["notes"],
-                           compact: Bool = false) -> ComposerMenuModel {
+                           compact: Bool = false, permission: Bool = true) -> ComposerMenuModel {
         var actions = ComposerCommandActions(
             startOver: { log.calls.append("new") }, stop: { log.calls.append("stop") },
-            toggleTaskPanel: { log.calls.append("tasks") })
+            toggleTaskPanel: { log.calls.append("tasks") },
+            openSettings: { log.calls.append("settings:\($0?.rawValue ?? "-")") })
         if compact { actions.compact = { log.calls.append("compact") } }
         let loaded = SkillLibrary.Loaded(skills: skills.map(skill))
         let model = ComposerMenuModel(actions: actions, defaults: defaults, loadSkills: { loaded },
-                                      yieldEscape: { log.yields.append($0) }, nextTick: { log.ticks.append($0) })
+                                      yieldEscape: { log.yields.append($0) }, nextTick: { log.ticks.append($0) },
+                                      isShiftDown: { log.shift }, announce: { log.announced.append($0) })
         model.togglePin = { log.calls.append("pin") }
-        model.openSettings = { log.calls.append("settings:\($0?.rawValue ?? "-")") }
-        model.openPermissionMenu = { log.calls.append("permission") }
+        if permission { model.openPermissionMenu = { log.calls.append("permission") } }
         model.openMCPConfig = { log.calls.append("mcp") }
         model.openSkillsFolder = { log.calls.append("skills") }
         return model
@@ -39,6 +43,12 @@ struct ComposerMenuModelTests {
         textView.string = text
         textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         model.textChanged(in: textView)
+    }
+
+    /// 打字并等 skill 库在后台读完(弹出时先显示上次的结果,读完刷新)
+    private func typeLoaded(_ text: String, into textView: NSTextView, model: ComposerMenuModel) async {
+        type(text, into: textView, model: model)
+        await model.skillLoad?.value
     }
 
     private func freshDefaults() -> UserDefaults {
@@ -62,11 +72,11 @@ struct ComposerMenuModelTests {
     }
 
     @Test("Tab 选中 skill:token 换成 $name 加一个空格,不执行任何命令")
-    func tabInsertsSkill() {
+    func tabInsertsSkill() async {
         let log = Log()
         let model = makeModel(log, defaults: freshDefaults())
         let textView = NSTextView()
-        type("帮我 $no", into: textView, model: model)
+        await typeLoaded("帮我 $no", into: textView, model: model)
         #expect(model.handle(#selector(NSResponder.insertTab(_:))))
         #expect(textView.string == "帮我 $notes ")
         #expect(textView.selectedRange().location == ("帮我 $notes " as NSString).length)
@@ -74,22 +84,23 @@ struct ComposerMenuModelTests {
     }
 
     @Test("¥ 触发的也换成 $name")
-    func yenBecomesDollar() {
+    func yenBecomesDollar() async {
         let model = makeModel(Log(), defaults: freshDefaults())
         let textView = NSTextView()
-        type("¥", into: textView, model: model)
+        await typeLoaded("¥", into: textView, model: model)
         #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(textView.string == "$notes ")
     }
 
     @Test("没候选时回车不接管(照常发送);上下键也不接管")
-    func noCandidatesPassesThrough() {
+    func noCandidatesPassesThrough() async {
         let model = makeModel(Log(), defaults: freshDefaults(), skills: [])
         let textView = NSTextView()
-        type("/zzz", into: textView, model: model)
+        await typeLoaded("/zzz", into: textView, model: model)
         #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(!model.handle(#selector(NSResponder.moveDown(_:))))
-        type("$", into: textView, model: model)  // 没有 skill:只有提示,不是候选
+        await typeLoaded("$", into: textView, model: model)  // 没有 skill:只有提示,不是候选
+        #expect(model.state.sections.first?.hint == ComposerCommands.noSkillsHint)
         #expect(model.state.isOpen)
         #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
     }
@@ -174,11 +185,11 @@ struct ComposerMenuModelTests {
     }
 
     @Test("输入框失焦:推迟到下一拍才收起;这一拍里到达的点击照常选中")
-    func blurIsDeferredSoClicksLand() {
+    func blurIsDeferredSoClicksLand() async {
         let log = Log()
         let model = makeModel(log, defaults: freshDefaults())
         let textView = NSTextView()
-        type("先 $no", into: textView, model: model)
+        await typeLoaded("先 $no", into: textView, model: model)
         model.editingEnded()
         #expect(model.state.isOpen)  // 还没收:点击在路上
         model.pick(model.state.selected!)
@@ -199,6 +210,77 @@ struct ComposerMenuModelTests {
         log.ticks.forEach { $0() }
         #expect(!model.state.isOpen)
         #expect(log.yields == [true, false])
+    }
+
+    @Test("指针在弹窗上:失焦到了下一拍也不收(点击还在路上);指针离开时才收")
+    func pointerInsideKeepsOpen() {
+        let log = Log()
+        let model = makeModel(log, defaults: freshDefaults())
+        let textView = NSTextView()
+        type("/", into: textView, model: model)
+        model.setPointerInside(true)
+        model.editingEnded()
+        log.ticks.forEach { $0() }
+        #expect(model.state.isOpen)
+        model.setPointerInside(false)
+        #expect(!model.state.isOpen)
+    }
+
+    @Test("指针进出弹窗但输入框没失焦:不收")
+    func pointerLeavingWithoutBlurKeepsOpen() {
+        let model = makeModel(Log(), defaults: freshDefaults())
+        let textView = NSTextView()
+        type("/", into: textView, model: model)
+        model.setPointerInside(true)
+        model.setPointerInside(false)
+        #expect(model.state.isOpen)
+    }
+
+    @Test("弹窗开着时 ⇧回车交回输入框换行,不选中;Tab 照常选中")
+    func shiftEnterIsNewline() {
+        let log = Log()
+        let model = makeModel(log, defaults: freshDefaults())
+        let textView = NSTextView()
+        type("/new", into: textView, model: model)
+        log.shift = true
+        #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
+        #expect(log.calls.isEmpty)
+        #expect(model.handle(#selector(NSResponder.insertTab(_:))))
+        #expect(log.calls == ["new"])
+    }
+
+    @Test("skill 库在后台读:第一次弹出先给「读取中」,读完刷新;再弹出先用上次的结果")
+    func skillsLoadInBackground() async {
+        let model = makeModel(Log(), defaults: freshDefaults())
+        let textView = NSTextView()
+        type("$", into: textView, model: model)
+        #expect(model.state.sections.first?.hint == ComposerCommands.loadingSkillsHint)
+        await model.skillLoad?.value
+        #expect(model.state.candidates.map(\.title) == ["$notes"])
+        type("", into: textView, model: model)
+        type("$", into: textView, model: model)
+        #expect(model.state.candidates.map(\.title) == ["$notes"])  // 不等读盘
+        await model.skillLoad?.value
+    }
+
+    @Test("/permission 没接线(没有权限档菜单)不列")
+    func permissionOnlyWhenWired() {
+        let model = makeModel(Log(), defaults: freshDefaults(), permission: false)
+        let textView = NSTextView()
+        type("/permission", into: textView, model: model)
+        #expect(!model.state.candidates.contains { $0.title == "/permission" })
+    }
+
+    @Test("高亮变了让读屏念出来:弹出时念最佳项,上下键移动念新的那条")
+    func announcesHighlight() {
+        let log = Log()
+        let model = makeModel(log, defaults: freshDefaults())
+        let textView = NSTextView()
+        type("/st", into: textView, model: model)
+        #expect(log.announced.last?.hasPrefix("/stop") == true)
+        _ = model.handle(#selector(NSResponder.moveDown(_:)))
+        #expect(log.announced.count == 2)
+        #expect(log.announced.last?.hasPrefix(model.state.selected!.title) == true)
     }
 
     @Test("失焦收起")

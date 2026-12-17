@@ -50,7 +50,11 @@ struct ChatInputField: NSViewRepresentable {
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
         if textView.string != text, !textView.hasMarkedText() {
+            // 程序改字(发送后清空、语音接在末尾):不当成用户在打字上报给命令弹窗,弹窗收起
+            coordinator.isProgrammatic = true
             textView.string = text
+            coordinator.isProgrammatic = false
+            menu?.close()
             DispatchQueue.main.async { coordinator.recalculateHeight() }  // 不在视图更新中改高度状态
         }
         if coordinator.lastFocusToken != focusToken {
@@ -65,6 +69,8 @@ struct ChatInputField: NSViewRepresentable {
         var parent: ChatInputField
         weak var textView: NSTextView?
         var lastFocusToken = -1
+        /// 正在由程序改字(updateNSView):这期间的文字、光标变化不上报给命令弹窗
+        var isProgrammatic = false
 
         init(_ parent: ChatInputField) {
             self.parent = parent
@@ -74,11 +80,11 @@ struct ChatInputField: NSViewRepresentable {
             guard let textView else { return }
             parent.text = textView.string
             recalculateHeight()
-            parent.menu?.textChanged(in: textView)
+            if !isProgrammatic { parent.menu?.textChanged(in: textView) }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView else { return }
+            guard let textView, !isProgrammatic else { return }
             parent.menu?.textChanged(in: textView)
         }
 

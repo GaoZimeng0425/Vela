@@ -42,6 +42,7 @@ struct ComposerMenuList: View {
         .frame(maxHeight: Self.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(MenuSurface())
+        .onHover { model.setPointerInside($0) }  // 指针在弹窗上时输入框失焦不收(点击还在路上)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.active?.trigger == .skill ? "Skills" : "命令与 Skills")
     }
@@ -67,8 +68,11 @@ struct ComposerMenuList: View {
                         .accessibilityLabel("当前")
                 }
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
+            // 行的内边距与权限档下拉单的行一致(上下 8、左 8、右 10)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
             .contentShape(Rectangle())
             .onTapGesture { model.pick(item) }
             .background(MenuRowHighlight(isOn: highlighted))
@@ -80,6 +84,34 @@ struct ComposerMenuList: View {
 
     /// 弹窗最高多高(约 8 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定
     static let maxHeight: CGFloat = 280
+}
+
+/// 命令弹窗挂到对话窗口内容上的全部接线:浮层、/permission 打开权限档下拉单、窗口不再是 key 或内容消失时收起。
+/// ChatView 只留一行 `.modifier(ComposerMenuHookup(...))`
+struct ComposerMenuHookup: ViewModifier {
+    let model: ComposerMenuModel?
+    /// 输入框下方的权限档下拉单开没开(nil = 没有权限档菜单,/permission 不列)
+    let permissionMenuOpen: Binding<Bool>?
+
+    private func connect() {
+        guard let model else { return }
+        if let open = permissionMenuOpen {
+            model.openPermissionMenu = { open.wrappedValue = true }
+        } else {
+            model.openPermissionMenu = nil
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlayPreferenceValue(ComposerMenuAnchorKey.self) { anchor in
+                if let model { ComposerMenuLayer(anchor: anchor, model: model) }
+            }
+            .onAppear(perform: connect)
+            .onDisappear { model?.close() }
+            // 窗口不再是 key(切去了别的应用或别的窗口):收起,同权限档下拉单
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in model?.close() }
+    }
 }
 
 /// 命令弹窗那一层:盖在对话窗口内容之上,与输入卡片同宽,底边浮在卡片顶边上方一点。

@@ -217,6 +217,14 @@ struct ComposerMenuState {
         highlighted = ComposerTriggers.bestIndex(in: candidates, query: next.query)
     }
 
+    /// 弹窗开着时候选全集变了(后台读完 skill 库):按当前查询重排,高亮回到最佳项;关着时什么都不做
+    mutating func replaceCatalog(_ catalog: ComposerCatalog) {
+        guard let active else { return }
+        self.catalog = catalog
+        sections = ComposerTriggers.sections(for: active, catalog: catalog)
+        highlighted = ComposerTriggers.bestIndex(in: candidates, query: active.query)
+    }
+
     /// 上下键:在候选间移动,到头停住(照 ZCode)
     mutating func move(by delta: Int) {
         let count = candidates.count

@@ -25,6 +25,7 @@ struct AppMenu: View {
             settingsButton
             quitButton
         }
+        .registersSettingsOpener()  // 对话窗口的 /settings、/model 经它打开设置
         .task {
             await env.permissions.refresh()
             todayStats = await env.stats.today()

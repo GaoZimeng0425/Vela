@@ -21,9 +21,8 @@ struct ChatView: View {
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
     var permissions: PermissionOptions? = nil
-    /// 输入框的「/ 与 $ 命令弹窗」(窗口控制器持有;不给就不出)
+    /// 输入框的「/ 与 $ 命令弹窗」(窗口控制器持有;不给就不出;接线在 ComposerMenuHookup)
     var composerMenu: ComposerMenuModel? = nil
-    @Environment(\.openWindow) private var openWindow
 
     @State private var inputHeight: CGFloat = 26
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
@@ -40,9 +39,7 @@ struct ChatView: View {
     var body: some View {
         messageList
         .overlayPreferenceValue(PermissionMenuAnchorKey.self) { permissionMenuLayer($0) }
-        .overlayPreferenceValue(ComposerMenuAnchorKey.self) { anchor in
-            if let composerMenu { ComposerMenuLayer(anchor: anchor, model: composerMenu) }
-        }
+        .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
         // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
         .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
         // GlassCard 只画底:滚过的消息内容自己裁进圆角
@@ -63,11 +60,9 @@ struct ChatView: View {
             }
         }
         .onDisappear { permissionMenuKeys.remove() }
-        .onAppear { connectComposerMenu() }
-        // 窗口不再是 key(切去了别的应用或别的窗口):下拉单与命令弹窗收起
+        // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
             permissionMenu.isOpen = false
-            composerMenu?.close()
         }
     }
 
@@ -252,13 +247,6 @@ struct ChatView: View {
                 }
             }
         }
-    }
-
-    /// 命令弹窗里在视图这层的两条:/permission 打开权限档下拉单,/settings 与 /model 打开设置
-    private func connectComposerMenu() {
-        guard let composerMenu else { return }
-        composerMenu.openPermissionMenu = { [permissions] in if permissions != nil { permissionMenu.isOpen = true } }
-        composerMenu.openSettings = { [openWindow] page in SettingsWindow.open(openWindow, at: page) }
     }
 
     /// 下拉单的宽度。ZCode 的是 256,它的说明短;这里的档位说明长一些,加宽到两句说明各占一行
