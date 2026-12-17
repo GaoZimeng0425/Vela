@@ -79,9 +79,6 @@ public enum DesignTokens {
             public static let edge = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.1)
 
         }
-
-        /// colors.menu-surface · #2B2B2B
-        public static let menuSurface = Color(.sRGB, red: 43 / 255, green: 43 / 255, blue: 43 / 255, opacity: 1.0)
     }
 
     public enum Radius {
@@ -186,5 +183,10 @@ public enum DesignTokens {
         public static let surfaceFade = Animation.easeIn(duration: 0.35)
         /// motion.surface-fade 的时长(秒):给 AppKit 那边自己起动画的地方用
         public static let surfaceFadeDuration: TimeInterval = 0.35
+
+        /// motion.micro-interaction · 100ms ease-in-out
+        public static let microInteraction = Animation.easeInOut(duration: 0.1)
+        /// motion.micro-interaction 的时长(秒):给 AppKit 那边自己起动画的地方用
+        public static let microInteractionDuration: TimeInterval = 0.1
     }
 }
