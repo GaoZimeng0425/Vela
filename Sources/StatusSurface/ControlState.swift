@@ -60,7 +60,8 @@ public struct CapsuleButtonStyle: ButtonStyle {
 }
 
 /// 没有底的整行按钮的悬停(DESIGN.md「控件的状态」):指针在上面时字亮一档。
-/// 轮的组头、工具组的组头、任务卡的收起行、步骤行用它;字色由它定,标签里不要再设
+/// 轮的组头、任务卡的收起行、步骤行用它;字色由它定,标签里不要再设。
+/// 工具组的组头自己留悬停状态,画同一个视觉(见 ChatView 的 ToolGroup)
 public struct HoverBrightenedText: ViewModifier {
     /// 平时的字色与悬停时的字色
     public var rest: HierarchicalShapeStyle = .secondary

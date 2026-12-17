@@ -122,9 +122,10 @@
 - **`DESIGN.md` 只写原则和能复用的原子组件**:通用的(玻璃卡、浮层、下拉单、胶囊按钮、徽标、图标按钮、控件的状态),加上本领域特有的(消息气泡、工具行、权限档选择器、语音按钮、发送按钮、状态点)。
 - **整块界面的拼法搬到 `docs/design/`**,按界面分文件:`chat-window.md`(对话窗口:卡、顶栏、消息列表、输入卡片、命令弹窗)、`status-panel.md`(状态浮窗)、`approval-card.md`(放行卡,两处共用)、`task-card.md`(任务卡)。只搬原有的内容,没有新添设计决定;`DESIGN.md`「Components」末尾用格式支持的外部引用列了清单,`lint` 会查这四个路径在不在。
 - **实现细节回到代码注释**:「自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)」进 `ControlState.swift`;「材质只取窗口后面的内容,取不到窗口里压在它下面的消息(实测)」进 `GlassStyle.swift` 的 `RaisedGlassCard`;「停止按钮不给 28pt 点击区会把收起行撑高」原来就在 `TaskCardRow.swift`。留在 `DESIGN.md` 里的只有「在 SwiftUI 里就是 `.ultraThinMaterial`」这类指出原则由哪个系统部件兑现的短语,没有搬。
-- **令牌表没动**(除了第 10 节加的一个动效令牌):`floating-line`、`window-title`、`task-card` 三个组件令牌还留在文件头,现在只有界面说明用到它们。
-- **AGENTS.md 的指路跟着改**:改界面之前读 `DESIGN.md` 和那个界面的说明;实现细节写代码注释。
-- **没做的**:没有给每条原则逐句清掉提到具体界面的例子(Colors、Typography、Shapes、Do's and Don'ts 里还有,它们是用法举例,不是界面的拼法);任务面板(看板)没有单独的界面说明,`DESIGN.md` 里本来也只把它当窗口级的大卡提了一句。
+- **令牌表没动**(除了第 10 节加的一个动效令牌):`floating-line`、`task-card` 两个组件令牌还留在文件头,现在只有界面说明用到它们;`window-title` 还被 Typography 的 title 档引用。
+- **AGENTS.md 的指路跟着改**:改界面之前读 `DESIGN.md`,四处有说明的一起读;实现细节写代码注释。
+- **「要做与不要做」里两条界面级的禁令**(状态浮窗不加布局动画、消息自动滚动不带动画)随分层搬进了各自的界面说明。
+- **没做的**:没有给每条原则逐句清掉提到具体界面的例子(Colors、Typography、Shapes、Motion 里还有,它们是用法举例,不是界面的拼法);任务看板与设置窗口没有界面说明(前者 `DESIGN.md` 里只当窗口级的大卡提了一句,后者不是玻璃面),改它们时只读 `DESIGN.md`。
 
 ## 10. 控件的状态与 `micro-interaction`(2026-12-17,用户定)
 
