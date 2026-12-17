@@ -197,9 +197,10 @@ final class ComposerMenuModel: ObservableObject {
     /// 在后台读 skill 库(读盘不占主线程),读完记下;弹窗还开着就换上新的候选
     private func refreshSkills() {
         let load = loadSkills
+        skillLoad?.cancel()  // 上一趟还没读完就作废,只认最新这一趟
         skillLoad = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { load() }.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             skillCache = ComposerCommands.skillSuggestions(loaded)
             let catalog = makeCatalog()
             change { $0.replaceCatalog(catalog) }
@@ -222,10 +223,15 @@ final class ComposerMenuModel: ObservableObject {
         textView.window?.makeFirstResponder(textView)
     }
 
-    /// 改状态,并按开合让出或收回 Esc;高亮换了一条就让读屏念出来
+    /// 改状态,并按开合让出或收回 Esc;高亮换了一条就让读屏念出来。
+    /// 新旧状态一样就不写回(不发 @Published 的变更);收起时忘掉指针在弹窗上的记号——弹窗没了,不会再来 hover(false)
     private func change(_ mutate: (inout ComposerMenuState) -> Void) {
+        var next = state
+        mutate(&next)
+        if !next.isOpen { pointerInside = false }
+        guard next != state else { return }
         let before = state.selected
-        mutate(&state)
+        state = next
         if let selected = state.selected, selected != before {
             announce(selected.detail.isEmpty ? selected.title : "\(selected.title),\(selected.detail)")
         }

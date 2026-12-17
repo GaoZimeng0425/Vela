@@ -50,11 +50,11 @@ struct ChatInputField: NSViewRepresentable {
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
         if textView.string != text, !textView.hasMarkedText() {
-            // 程序改字(发送后清空、语音接在末尾):不当成用户在打字上报给命令弹窗,弹窗收起
+            // 程序改字(发送后清空、语音接在末尾):不当成用户在打字上报给命令弹窗;弹窗开着就下一拍收起(不在视图更新中改状态)
             coordinator.isProgrammatic = true
             textView.string = text
             coordinator.isProgrammatic = false
-            menu?.close()
+            if let menu, menu.state.isOpen { DispatchQueue.main.async { menu.close() } }
             DispatchQueue.main.async { coordinator.recalculateHeight() }  // 不在视图更新中改高度状态
         }
         if coordinator.lastFocusToken != focusToken {

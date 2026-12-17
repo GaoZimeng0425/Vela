@@ -180,7 +180,7 @@ enum ComposerTriggers {
 }
 
 /// 弹窗的开合、候选与键盘高亮(照 ZCode 的 SlashCommandPlugin)。按键都从这里进,逻辑单测在 ComposerMenuStateTests
-struct ComposerMenuState {
+struct ComposerMenuState: Equatable {
     private(set) var active: ActiveComposerTrigger?
     private(set) var sections: [ComposerSection] = []
     /// 高亮在拉平后的第几条候选
@@ -217,12 +217,14 @@ struct ComposerMenuState {
         highlighted = ComposerTriggers.bestIndex(in: candidates, query: next.query)
     }
 
-    /// 弹窗开着时候选全集变了(后台读完 skill 库):按当前查询重排,高亮回到最佳项;关着时什么都不做
+    /// 弹窗开着时候选全集变了(后台读完 skill 库):按当前查询重排,高亮留在原来那条上,那条没了才回最佳项;关着时什么都不做
     mutating func replaceCatalog(_ catalog: ComposerCatalog) {
         guard let active else { return }
+        let previous = selected?.id
         self.catalog = catalog
         sections = ComposerTriggers.sections(for: active, catalog: catalog)
-        highlighted = ComposerTriggers.bestIndex(in: candidates, query: active.query)
+        highlighted = candidates.firstIndex { $0.id == previous }
+            ?? ComposerTriggers.bestIndex(in: candidates, query: active.query)
     }
 
     /// 上下键:在候选间移动,到头停住(照 ZCode)

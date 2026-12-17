@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import Testing
 @testable import Vela
@@ -224,6 +225,34 @@ struct ComposerMenuModelTests {
         #expect(model.state.isOpen)
         model.setPointerInside(false)
         #expect(!model.state.isOpen)
+    }
+
+    @Test("选中后指针记号清掉:选完不再发离开,之后失焦到了下一拍照常收起")
+    func pickClearsPointerInside() async {
+        let log = Log()
+        let model = makeModel(log, defaults: freshDefaults())
+        let textView = NSTextView()
+        await typeLoaded("$", into: textView, model: model)
+        model.setPointerInside(true)
+        model.pick(model.state.selected!)  // 弹窗随之消失,不会再有 hover(false)
+        type("/", into: textView, model: model)
+        model.editingEnded()
+        log.ticks.forEach { $0() }
+        #expect(!model.state.isOpen)
+    }
+
+    @Test("状态没变不写回:同一处光标重复上报不发变更通知")
+    func unchangedStateIsNotRepublished() {
+        let model = makeModel(Log(), defaults: freshDefaults())
+        let textView = NSTextView()
+        type("/s", into: textView, model: model)
+        var changes = 0
+        let token = model.objectWillChange.sink { changes += 1 }
+        model.textChanged(in: textView)
+        model.close()
+        model.close()
+        #expect(changes == 1)  // 只有第一次收起算变化
+        token.cancel()
     }
 
     @Test("指针进出弹窗但输入框没失焦:不收")

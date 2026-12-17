@@ -343,7 +343,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
 - **浮层({components.raised-panel})**:对话窗口的输入卡片。多行输入框,回车发送、⇧回车换行;左边是语音按钮与权限档胶囊,右边是发送按钮。
-- **下拉单({components.menu}、{components.menu-item})**:权限档的菜单,样子照 ZCode 的模式菜单。底是不透明的中性深灰 {colors.menu-surface}——菜单要读得快,不透。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
+- **下拉单({components.menu}、{components.menu-item})**:权限档的菜单,样子照 ZCode 的模式菜单。底是不透明的中性深灰 {colors.menu-surface}——菜单要读得快,不透。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。对话窗口输入框上方的命令弹窗(打 `/` 或 `$` 弹出)也是下拉单:同一套底与行高亮,与输入卡片同宽、浮在它正上方;按「命令」「Skills」分组,每组带一个小标题({components.menu-item-description} 的字);每行是名称加一句说明,都截成一行;超过最大高度就在弹窗里滚动,键盘移到的行自己滚进可见区。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **轮的组头**:一行说明文字加箭头,下面一道细线;点一下展开或收起这一轮的过程。

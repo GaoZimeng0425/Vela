@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Session
 import SwiftUI
 
 /// 输入框 `/` 弹窗里的命令。执行在 ComposerMenuModel(经 ComposerCommandActions 接到各处)
@@ -129,7 +130,10 @@ final class SettingsOpener {
     }
 
     func open(at page: SettingsPage?) {
-        guard let openWindow else { return }
+        guard let openWindow else {
+            DebugLog.write("对话窗口要打开设置,但菜单栏场景还没登记 openWindow:这次没打开")
+            return
+        }
         SettingsWindow.open(openWindow, at: page)
     }
 }

@@ -168,6 +168,18 @@ struct ComposerMenuStateTests {
         #expect(!state.isOpen)
     }
 
+    @Test("候选全集换了(后台读完 skill):高亮留在原来那条上;那条没了才回最佳项")
+    func replaceCatalogKeepsHighlight() {
+        var state = ComposerMenuState()
+        state.update(beforeCursor: "/") { catalog }
+        state.move(by: 1)
+        #expect(state.selected?.matchName == "stop")
+        state.replaceCatalog(ComposerCatalog(commands: [item("new"), item("stop")], skills: [item("notes"), item("extra")]))
+        #expect(state.selected?.matchName == "stop")
+        state.replaceCatalog(ComposerCatalog(commands: [item("new")], skills: []))
+        #expect(state.selected?.matchName == "new")
+    }
+
     @Test("查不到候选:弹窗不开,没有可选的")
     func noCandidates() {
         var state = ComposerMenuState()
