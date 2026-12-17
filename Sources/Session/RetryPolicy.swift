@@ -89,7 +89,7 @@ public struct RetryPolicy: Sendable {
 /// 重试挂钩(ADR-0026 4.1),挂在「请求出错后」:问 RetryPolicy → 交结论 → 记一行会话记录 → 报浮窗。
 /// 不留状态:第几次由事件带着(attempt);说明放弃(不值得重试、重试用尽)时循环按模型出错收尾。
 /// `journal` 记重试行(主 Agent 经记录端中转取当前记录端,干活 Agent 用这次运行的记录端);
-/// `report` 报浮窗「模型连不上,第 N 次重试」;`clear` 在重试结束(成功或放弃)后交回浮窗——
+/// `report` 报浮窗「模型连不上,第 N 次重试」;`clear` 在重试结束(成功或放弃)与运行结束时交回浮窗——
 /// 主 Agent 不用(下一拍「思考中」会换掉它,放弃时收尾走「出错」),干活 Agent 的浮窗经它交回
 struct ModelRetryHook {
     /// 浮窗上的话(用户拍板的文案)
@@ -127,6 +127,11 @@ struct ModelRetryHook {
             // 重试后的请求成了(回复入账):浮窗交回。只认回复条目;被截断的半句(也是回复)同样算结束
             guard let item = event.entry.item, case .assistant = item, showing.take() else { return }
             await clear()
+        }
+        events.on("重试策略") { [clear] (_: RunDidEnd) in
+            // 运行收尾也交回:在退避等待中被停止时既没有回复入账、也没有「放弃」的结论,只靠上面两条浮窗会一直挂着。
+            // 「取走」只成立一次,回复入账那条已经交回过的这里不会再交
+            if showing.take() { await clear() }
         }
     }
 }

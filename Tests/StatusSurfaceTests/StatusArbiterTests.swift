@@ -1,7 +1,7 @@
 import Testing
 @testable import StatusSurface
 
-/// 浮窗按来源排先后:放行 > 收音 > 主 Agent > 空闲
+/// 浮窗按来源排先后:放行 > 收音 > 主 Agent > 干活 Agent 重试 > 空闲
 @MainActor
 @Suite("StatusArbiter", .timeLimit(.minutes(1)))
 struct StatusArbiterTests {
@@ -75,6 +75,22 @@ struct StatusArbiterTests {
         arbiter.presenter(for: .capture).show(.dictating(partial: ""))
         arbiter.presenter(for: .mainAgent).show(.idle)
         #expect(panel.shown == [.thinking(detail: ""), .dictating(partial: "")])
+    }
+
+    @Test("干活 Agent 的重试排最后(ADR-0026 4.1):主 Agent 说话时不盖掉,主 Agent 回空闲才显示它;它回空闲浮窗才回空闲")
+    func workerRetryRanksLast() {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel)
+        let main = arbiter.presenter(for: .mainAgent)
+        let retry = arbiter.presenter(for: .workerRetry)
+        #expect(StatusArbiter.Source.workerRetry < .mainAgent && .mainAgent < .capture && .capture < .approval)
+        main.show(.thinking(detail: "想"))
+        retry.show(.thinking(detail: "模型连不上,第 1 次重试"))  // 排在最后:先记着,不上浮窗
+        #expect(panel.shown == [.thinking(detail: "想")])
+        main.show(.idle)
+        #expect(panel.shown.last == .thinking(detail: "模型连不上,第 1 次重试"))
+        retry.show(.idle)
+        #expect(panel.shown.last == .idle)
     }
 
     @Test("出错是一时的:排在前面的没在说话就显示,之后不占位")

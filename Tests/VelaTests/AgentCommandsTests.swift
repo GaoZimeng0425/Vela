@@ -219,9 +219,9 @@ struct AgentCommandsTests {
         let commands = AgentCommands(coordinator: SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                                                      agent: AgentAssemblyTests.HoldingDictation()),
                                      main: main, status: panel, setEscape: { _ in })
-        // 窗口 10000:这两句长话不触发例行压缩,给触发线(8000)留够余量——按主 Agent 的提示词约 1600 token、一句长话约 4800 token 估,
-        // 两句之后离触发线还有一千多;原来的 8000 余量不到一百个 token,提示词加一条规则就变成例行压缩先压了。
-        // 保留尾部是窗口的 16%(1600),装不下一句长话,有东西可压
+        // 窗口 10000(理由与实测数字见 MainAgentManualCompactTests 开头):实测窗口 8000 时,主 Agent 的提示词加一条规则之后
+        // 例行压缩就抢在 /compact 之前发生(摘要请求多了一次,手动那次反而报「检查点不比被压的原文小」);10000 下不发生。
+        // 这里一句长话 2400 字,账上约 4800 token;保留尾部是窗口的 16%(1600),装不下一句,有东西可压
         let long = String(repeating: "话", count: 2_400)
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))

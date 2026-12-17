@@ -246,7 +246,7 @@ struct LoopWiringTests {
         #expect(rejected.requests.count == 1)
     }
 
-    @Test("重试等待中按停止:立刻交「已停止」,不等退避走完")
+    @Test("重试等待中按停止:立刻交「已停止」,不等退避走完;浮窗上那句「第 N 次重试」跟着交回")
     func stopInterruptsBackoffWait() async throws {
         let journal = tempJournal()
         defer { try? FileManager.default.removeItem(at: journal.directory) }
@@ -254,7 +254,8 @@ struct LoopWiringTests {
         let policy = RetryPolicy(baseDelay: .seconds(3))
         let clock = ContinuousClock()
         let inbox = AgentInbox()
-        let run = Task { await worker(model, journal: journal, policy: policy).run(task, inbox: inbox) { _ in } }
+        let panel = Panel()
+        let run = Task { await worker(model, journal: journal, panel: panel, policy: policy).run(task, inbox: inbox) { _ in } }
         await model.waitForRequests(1)
         try? await clock.sleep(for: .milliseconds(80))  // 已在等 3 秒的退避
         let stopped = clock.now
@@ -264,6 +265,8 @@ struct LoopWiringTests {
         guard case .failed(.stopped, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(elapsed < .seconds(1))
         #expect(try retryLines(journal, try #require(result.journalID)).map(\.attempt) == [1])
+        // 这条路上既没有回复入账、也没有「放弃」的结论:浮窗靠「运行结束」交回,不然一直挂着
+        #expect(panel.shown == [.thinking(detail: "模型连不上,第 1 次重试"), .idle])
     }
 
     @Test("干活 Agent 的浮窗:重试时写明第几次,重试结束(回复入账)交回空闲")
