@@ -1,0 +1,191 @@
+import Foundation
+import AgentCore
+import SessionCore
+
+// 消息列表投影:Vela 自有,DSH 没有对应物。切换前对话窗口的消息列表由运行器与循环的播报一条条往 `ChatFeed` 里推
+// (ADR-0021);切换后运行器不再推,列表从会话日志折出来(ADR-0033 第 11.5 节):收件口的改动管用户话的行与标记,
+// 消息事件管行的内容。运行时增量折;重启与切回走投影缓存整表回填,晚订阅的靠日志回放补齐。
+//
+// 折的规矩与切换前回读用的那一条相同:用户的话按写法分成用户行、事件来源标签行或提示行;观察不出行;回复出了文字才有行,
+// 每个调用一行(执行中);工具结果更新那一行,派活的回执换成任务卡;每次压缩成功处加一行分隔。替换进来的(瘦身短版、
+// 压缩的检查点)不出行,列表里照旧留着原话。取消、出错、打断那些提示行是运行器的界面态,不进日志,照旧由运行器给。
+//
+// 键名 "chat",stateVersion 1。带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
+
+/// 消息列表里的一行
+public struct ChatRow: Sendable, Equatable, Codable {
+    /// 行号,一场会话里递增;界面拿它当消息 id
+    public var id: Int
+    public var kind: ChatFeed.Kind
+    /// 从收件口来的用户话:收件口里那条的事件 id
+    public var inputID: String?
+    /// 这一行来自哪条事件
+    public var seq: Int?
+
+    public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil) {
+        self.id = id
+        self.kind = kind
+        self.inputID = inputID
+        self.seq = seq
+    }
+}
+
+public struct ChatState: Sendable, Equatable, Codable {
+    public var rows: [ChatRow] = []
+    public var nextID = 0
+    /// 收件口里那条的事件 id → 行号
+    var inputRow: [String: Int] = [:]
+    /// 已入账的用户话:读走之后循环记了 `user/message`,「待处理」的标记据此摘掉
+    var recordedInputs: Set<String> = []
+    /// 调用 id → 工具行的行号
+    var toolRow: [String: Int] = [:]
+    /// 面上节点的事件序号 → 行号(压缩的分隔行要插在被盖住的最后一条原话之后)
+    var rowOfSeq: [Int: Int] = [:]
+    /// 最近一条带用量的回复的用量(ADR-0026 第 3 节,标题栏那一截的数据)。一轮开没开不在这里:轮界投影有
+    public var latestUsage: AgentCore.TokenUsage?
+
+    public init() {}
+}
+
+/// `chat` 投影的视图:行与最近一条用量
+public struct ChatView: Sendable, Equatable, Codable {
+    public var rows: [ChatRow]
+    public var latestUsage: AgentCore.TokenUsage?
+
+    public init(rows: [ChatRow], latestUsage: AgentCore.TokenUsage?) {
+        self.rows = rows
+        self.latestUsage = latestUsage
+    }
+}
+
+/// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
+public struct ChatProjection: SessionProjectionWiring {
+    public static let key = "chat"
+    public static let stateVersion = 1
+    /// 消息列表不进会话摘要
+    public static let summary = false
+    public typealias State = ChatState
+    public typealias View = ChatView
+
+    public init() {}
+
+    public static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> ChatState {
+        ChatState()
+    }
+
+    /// 折算:收下(`agent/inbox/spliced` 带插入的)出用户话的行;`user/message` 记下已入账;`assistant/message` 出回复行与
+    /// 调用行、刷新用量;`tool/result` 更新调用行或换成任务卡;`compaction/summary` 出分隔行。
+    /// 别的事件原样返回传入的状态。
+    public func apply(_ state: ChatState, event: SessionEvent) throws -> ChatState {
+        switch event.data {
+        case .agentInboxSpliced(let splice):
+            guard !splice.inserted.isEmpty else { return state }
+            var next = state
+            for message in splice.inserted where next.inputRow[message.id] == nil {
+                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), inputID: message.id, seq: event.seq.value)
+            }
+            return next
+        case .userMessage(let message):
+            guard let row = state.inputRow[message.id] else {
+                // 不是从收件口来的:观察不成行;挂钩追加的话追加进来的照写法出行;替换进来的(压缩的检查点)不出行
+                guard event.surfaceOp == .append else { return state }
+                if case .runtimeContext = message.source { return state }
+                var next = state
+                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), seq: event.seq.value)
+                return next
+            }
+            // 读走之后入账的那句:行在收下时已经出了,这里只记下「已入账」
+            var next = state
+            next.recordedInputs.insert(message.id)
+            next.rowOfSeq[event.seq.value] = row
+            return next
+        case .toolResult(let data):
+            // 瘦身的短版是替换进来的:列表里照旧留原文
+            let callID = data.message.toolCallId
+            let result = ToolResult(ok: data.message.isError != true, detail: SessionRequestAssembly.text(of: data.message.content))
+            if event.surfaceOp == .append, let index = state.toolRowIndex(callID) {
+                var next = state
+                if result.ok, let taskID = TaskDispatchReceipt.taskID(in: result.detail),
+                   case .tool(_, TaskDispatchReceipt.toolName, _, _) = state.rows[index].kind {
+                    next.rows[index].kind = .task(taskID: taskID)
+                } else {
+                    next.setToolResult(result, callID: callID, at: index)
+                }
+                return next
+            }
+            // 替换进来的那一行还是同一个调用:以后压缩盖到短版时,分隔行仍落在这一行之后
+            guard event.surfaceOp != nil && event.surfaceOp != .append, let row = state.toolRowIndex(callID) else { return state }
+            var next = state
+            next.rowOfSeq[event.seq.value] = row
+            return next
+        case .assistantMessage(let data):
+            var next = state
+            let reply = SessionRequestAssembly.reply(from: data.message.content)
+            let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { next.append(.assistant(text), seq: event.seq.value) }
+            for call in reply.calls {
+                next.append(.tool(callID: call.id, name: call.name, summary: call.argumentSummary, status: .running), seq: event.seq.value)
+                next.toolRow[call.id] = next.rows[next.rows.count - 1].id
+            }
+            if let usage = data.usage { next.latestUsage = SessionRequestAssembly.usage(usage) }
+            return next
+        case .compactionSummary(let data):
+            // 分隔行加在被盖住的最后一条出了行的原话之后;被盖的都没有出行(只有系统提示词、观察)就不出
+            guard let last = data.shadowedSeqs.compactMap({ state.rowOfSeq[$0.value] }).max() else { return state }
+            var next = state
+            next.rows.insert(ChatRow(id: next.nextID, kind: .notice(ChatFeed.compactedDivider)),
+                             at: next.position(afterRow: last))
+            next.nextID += 1
+            return next
+        default:
+            return state
+        }
+    }
+
+    public func view(_ state: ChatState) -> ChatView {
+        ChatView(rows: state.rows, latestUsage: state.latestUsage)
+    }
+
+    /// 一句用户的话在列表里是哪一种行:「用户说:「…」」是用户行;带事件来源标签的,人说的还是用户行,其余出来源标签行;
+    /// 别的(挂钩追加的话)去掉〔〕当提示行
+    static func kind(for text: String) -> ChatFeed.Kind {
+        if let said = ChatFeed.said(in: text) {
+            return .user(said, .voice)
+        }
+        if let label = EventInputLabel.parse(text) {
+            return label.source.isPerson ? .user(ChatFeed.said(in: label.body) ?? label.body, label.source)
+                                         : .eventLabel(label.title, label.source)
+        }
+        return .notice(text.trimmingCharacters(in: CharacterSet(charactersIn: "〔〕")))
+    }
+}
+
+extension ChatState {
+    /// 某一行后面一行的位置;那一行已经不在(被盖掉又清了)就接在末尾
+    func position(afterRow id: Int) -> Int {
+        rows.firstIndex { $0.id == id }.map { $0 + 1 } ?? rows.count
+    }
+
+    /// 接在末尾,记下它来自哪条事件
+    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil) {
+        let row = ChatRow(id: nextID, kind: kind, inputID: inputID, seq: seq)
+        nextID += 1
+        rows.append(row)
+        if let inputID { inputRow[inputID] = row.id }
+        if let seq { rowOfSeq[seq] = row.id }
+    }
+
+    /// 一次调用的工具行;调用 id 重名时是最后那一行(与切换前回读的找法相同)
+    func toolRowIndex(_ callID: String) -> Int? {
+        if let row = toolRow[callID], let index = rows.firstIndex(where: { $0.id == row }),
+           case .tool(let id, _, _, _) = rows[index].kind, id == callID { return index }
+        return rows.lastIndex { if case .tool(let id, _, _, _) = $0.kind { id == callID } else { false } }
+    }
+
+    /// 工具结果落到那一行上
+    mutating func setToolResult(_ result: ToolResult, callID: String, at index: Int) {
+        guard case .tool(_, let name, let summary, _) = rows[index].kind else { return }
+        rows[index].kind = .tool(callID: callID, name: name, summary: summary,
+                                 status: result.ok ? .ok(result.detail) : .failed(result.detail))
+    }
+}

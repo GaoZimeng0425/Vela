@@ -12,13 +12,13 @@ public final class ChatFeed: ObservableObject {
         case voice, text, webhook, schedule, task
     }
 
-    public enum ToolStatus: Sendable, Equatable {
+    public enum ToolStatus: Sendable, Equatable, Codable {
         case running
         case ok(String)
         case failed(String)
     }
 
-    public enum Kind: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable, Codable {
         case user(String, Source)
         case assistant(String)
         case tool(callID: String, name: String, summary: String, status: ToolStatus)
@@ -263,8 +263,8 @@ public final class ChatFeed: ObservableObject {
         messages = history.messages + messages  // 一次赋值
     }
 
-    /// 压缩点处的分隔行(切回旧对话回填完整历史时)
-    public static let compactedDivider = "以上内容已压缩成摘要"
+    /// 压缩点处的分隔行:`chat` 投影在每次压缩成功处加一行(ADR-0033 第 11.5 节);启动回填不显示分隔,切回旧对话才显示
+    public nonisolated static let compactedDivider = "以上内容已压缩成摘要"
 
     /// 切回旧对话(/resume,ADR-0032):列表清空,整本历史上屏(原样投影,不设条数上限——压缩前的原话也在),
     /// 每次压缩成功处(被盖住的最后一条原话之后)加一行分隔,最后一行提示。拼好局部数组一次赋值
