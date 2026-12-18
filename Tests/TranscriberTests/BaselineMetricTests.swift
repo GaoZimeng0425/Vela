@@ -3,7 +3,7 @@ import Testing
 @testable import Transcriber
 
 /// 工单 04:中英混合字错率口径(中文按字、英文按词,忽略标点,大小写不敏感)。
-@Suite("中英混合字错率")
+@Suite("中英混合字错率", .timeLimit(.minutes(1)))
 struct MixedTextMetricTests {
     @Test("分词:中文按字、连续拉丁/数字按词、标点(含连字符与全角)忽略、大小写不敏感")
     func tokens() {
@@ -41,7 +41,7 @@ struct MixedTextMetricTests {
 }
 
 /// 工单 04:语料目录 = 同名 .wav + .txt 配对,孤立文件要报告。
-@Suite("基线语料目录")
+@Suite("基线语料目录", .timeLimit(.minutes(1)))
 struct BaselineCorpusTests {
     private func makeDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory

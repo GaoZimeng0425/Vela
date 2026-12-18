@@ -6,7 +6,7 @@ import Testing
 
 /// 票 B(观察批)单测:环检测/深度与子上限/菜单栏折叠/children 回退链/Chromium 物化等待。
 /// 渲染与提示词部分在 SessionTests(pressable 进表、编号稳定语义)。
-@Suite("观察批 B")
+@Suite("观察批 B", .timeLimit(.minutes(1)))
 struct ObservationBatchTests {
     // MARK: - B1 环检测(引用类型假树才能造环;identity = ObjectIdentifier)
 

@@ -10,7 +10,7 @@ import SessionCore
 /// 与新循环给模型的历史逐条对照(ADR-0033 第 11.7 节「新旧各跑一遍」),入账的先后也逐条对照。
 /// 以后样本过期要重录时设 `VELA_RECORD_LOOP_GOLDEN=1` 跑一次——重录等于换了基准,提交说明里要写明为什么行为该变。
 /// 重录的样本里没有旧账的条目(`entry` 行),换成给模型的历史(`view` 行)。
-@Suite("循环:改前改后的对照样本")
+@Suite("循环:改前改后的对照样本", .timeLimit(.minutes(1)))
 struct LoopGoldenTests {
 
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)

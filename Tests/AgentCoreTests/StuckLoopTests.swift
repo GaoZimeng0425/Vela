@@ -4,7 +4,7 @@ import SessionCore
 @testable import AgentCore
 
 /// 原地打转(2026-12-16):执行前被拦的调用记 refused;连着 3 步都没有执行就提前收口,结局 stuck。
-@Suite("原地打转提前收口")
+@Suite("原地打转提前收口", .timeLimit(.minutes(1)))
 struct StuckLoopTests {
 
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)

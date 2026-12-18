@@ -10,7 +10,7 @@ import StatusSurface
 /// 一段中途退出卡在一个调用上)经转换器(`SessionUpgrade`)落成新格式的会话,接回主 Agent 跑一轮(ADR-0033 第 6、8 节)。
 /// 旧格式的写入口子退役了,夹具直接写旧格式 JSONL(与转换器测试同一套 Codable 类型)
 @MainActor
-@Suite("升级夹具")
+@Suite("升级夹具", .timeLimit(.minutes(1)))
 struct UpgradeFixtureTests {
     typealias Model = WorkerAgentPoolTests.Model
 

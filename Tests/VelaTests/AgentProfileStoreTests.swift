@@ -6,7 +6,7 @@ import Testing
 @testable import Vela
 
 /// 用户定义的干活 Agent ~/.vela/agents/<id>.json(ADR-0016 第 1 条):解析、校验、同名覆盖内建、路由表认它。
-@Suite("AgentProfileStore")
+@Suite("AgentProfileStore", .timeLimit(.minutes(1)))
 struct AgentProfileStoreTests {
     private func tempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-agents-\(UUID().uuidString)")

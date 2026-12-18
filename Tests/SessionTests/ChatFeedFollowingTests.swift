@@ -7,7 +7,7 @@ import SessionCore
 /// 消息列表跟着投影走(ADR-0033 第 11.5 节):行、输入的标记、用量都从 `chat`、`inbox` 两个投影来,运行器不往里推;
 /// 草稿、收尾提示、没发出去的话是列表自己的行。
 @MainActor
-@Suite("ChatFeed 跟着投影")
+@Suite("ChatFeed 跟着投影", .timeLimit(.minutes(1)))
 struct ChatFeedFollowingTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

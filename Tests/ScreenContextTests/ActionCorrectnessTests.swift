@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// 票 E1/E4:动作正确性——PerformAction 错误分档与密码框 value 门禁。
-@Suite("动作正确性")
+@Suite("动作正确性", .timeLimit(.minutes(1)))
 struct ActionCorrectnessTests {
     // MARK: - E1 PerformAction 错误分档
 

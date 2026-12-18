@@ -2,7 +2,7 @@ import Testing
 @testable import Transcriber
 
 /// 部分结果合并:同一段音频的结果互相顶替(按时间区间重叠判定),不同段按时间序拼接。
-@Suite("TranscriptMerger")
+@Suite("TranscriptMerger", .timeLimit(.minutes(1)))
 struct TranscriptMergerTests {
     private static func chars(_ text: String, from start: Double, step: Double = 0.3) -> [TranscriptSegment] {
         text.enumerated().map { i, c in

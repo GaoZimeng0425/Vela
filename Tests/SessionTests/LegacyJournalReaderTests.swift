@@ -5,7 +5,7 @@ import AgentCore
 
 /// 转换器还在用的旧格式读法(`Sources/Session/Upgrade/Legacy/`):分本、整本读、找最新一段。
 /// 旧格式自己不再有运行时;这里钉住这几处读法在搬家、精简之后不变形(拼账 `rebuild` 的读法由转换器的测试盖)
-@Suite("旧格式读法")
+@Suite("旧格式读法", .timeLimit(.minutes(1)))
 struct LegacyJournalReaderTests {
     private func id(_ day: Int, _ suffix: String = "aaaaaa") -> String {
         String(format: "202612%02d-100000-%@", day, suffix)

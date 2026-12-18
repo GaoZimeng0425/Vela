@@ -7,7 +7,7 @@ import SessionCore
 /// 失败重试一次再降级;摘要请求与上一次请求前缀逐字相同;按日志复原的历史请求与当时发出的逐字相同。
 /// 压缩只在会话日志上追加事件(ADR-0033 第 11.3 节):`compaction/start` → `compaction/summary` → 检查点(一条 user 消息,
 /// surface 替换盖住被压的那一段)→ `compaction/end`。
-@Suite("摘要压缩")
+@Suite("摘要压缩", .timeLimit(.minutes(1)))
 struct SummaryCompactionTests {
 
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)

@@ -147,7 +147,7 @@ struct ResumeConversationFlowTests {
 
 /// 翻记录查账覆盖全部对话与读盘可取消(原「候选按本记下的缓存」随「本」退役:ADR-0033 第 11.1 节第 11 条,
 /// 一场对话一条会话,切回列表的摘要改从投影缓存零盘读)
-@Suite("切回旧对话·查账")
+@Suite("切回旧对话·查账", .timeLimit(.minutes(1)))
 struct ResumableSearchTests {
     /// 记次数的计数器(查账的取消钩子是 @Sendable 闭包)
     private final class Counter: @unchecked Sendable {

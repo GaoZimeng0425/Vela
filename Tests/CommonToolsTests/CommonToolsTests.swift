@@ -8,7 +8,7 @@ import AgentCore
 @testable import CommonTools
 
 /// 六工具与注册表:参数校验/分发/ref 语义定位/解析(输入合成全部注入假发射器,不发真事件)。
-@Suite("ToolRegistry")
+@Suite("ToolRegistry", .timeLimit(.minutes(1)))
 struct CommonToolsTests {
     // MARK: - 测试替身
 

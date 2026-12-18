@@ -5,7 +5,7 @@ import Testing
 @testable import Vela
 
 /// Webhook、定时事件交给 Agent 的写法:说明在围栏外、外来正文夹在随机界符里、越不过边界
-@Suite("EntryEventText")
+@Suite("EntryEventText", .timeLimit(.minutes(1)))
 struct EntryEventTextTests {
     private func webhook(_ payload: JSON, seq: Int = 9) -> SubscriberEvent {
         SubscriberEvent(SourceEvent(id: "ci/d1", type: "webhook.ci", summary: "构建",

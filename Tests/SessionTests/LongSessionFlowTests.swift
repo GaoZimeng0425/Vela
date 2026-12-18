@@ -7,7 +7,7 @@ import SessionCore
 /// 主 Agent 的长期会话(ADR-0024 4.3、4.8;ADR-0033 第 11.1 节第 10 条:一场对话一条会话,不再换段换文件):
 /// 日志只追加、重启原样接回,接回时补的崩溃收尾落在日志里。
 @MainActor
-@Suite("长期会话")
+@Suite("长期会话", .timeLimit(.minutes(1)))
 struct LongSessionFlowTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

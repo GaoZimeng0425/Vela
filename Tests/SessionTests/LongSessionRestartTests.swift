@@ -7,7 +7,7 @@ import SessionCore
 /// 重启接回的正确性(ADR-0024 4.8;ADR-0033 第 11.6 节):补的收尾不让链分叉;
 /// 清理留最新一场对话,它收件口里没读的旁注照样在。
 @MainActor
-@Suite("长期会话·重启拼账")
+@Suite("长期会话·重启拼账", .timeLimit(.minutes(1)))
 struct LongSessionRestartTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

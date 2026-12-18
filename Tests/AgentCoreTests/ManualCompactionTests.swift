@@ -4,7 +4,7 @@ import SessionCore
 @testable import AgentCore
 
 /// 手动压缩(对话窗口 /compact):不看触发线、能压的都压;历史太短没东西可压时不调模型;不受摘要失败退避限制。
-@Suite("手动压缩")
+@Suite("手动压缩", .timeLimit(.minutes(1)))
 struct ManualCompactionTests {
 
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)

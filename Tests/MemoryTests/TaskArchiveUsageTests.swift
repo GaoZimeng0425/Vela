@@ -4,7 +4,7 @@ import Testing
 
 /// 任务档案末尾的用量一行(ADR-0026 第 3 节):有数据才出一行、位置在「原文」之后(档案末尾),
 /// 没有它与改前的输出逐字相同;写读往返不丢;抹密钥时原样带过。存的是渲染好的展示串,Memory 不自己排版
-@Suite("任务档案的用量一行")
+@Suite("任务档案的用量一行", .timeLimit(.minutes(1)))
 struct TaskArchiveUsageTests {
     /// 没有捎话、没有步骤的最小档案:输出短,方便逐字对
     private func archive(usage: String?) -> TaskArchive {

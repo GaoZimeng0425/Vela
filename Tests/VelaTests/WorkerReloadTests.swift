@@ -215,7 +215,7 @@ extension WorkerReloadTests {
 
 /// /reload 的入口:读 agents 与 skills 目录、摘要怎么写
 @MainActor
-@Suite("重新加载:入口与摘要")
+@Suite("重新加载:入口与摘要", .timeLimit(.minutes(1)))
 struct ConfigReloaderTests {
     private func tempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reload-\(UUID().uuidString)")

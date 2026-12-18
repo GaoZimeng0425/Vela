@@ -5,7 +5,7 @@ import AgentCore
 @testable import CommonTools
 
 /// read_image(2026-12-16):读图片文件 → 长边缩到 2048 以内 → JPEG → 视觉模型;不截屏、不开应用。
-@Suite("read_image 读图")
+@Suite("read_image 读图", .timeLimit(.minutes(1)))
 struct ReadImageToolTests {
     final class FakeVision: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()

@@ -10,7 +10,7 @@ import Transcriber
 /// 语音入口的前一段(ADR-0024 4.4 第 10 条):按住只管收音识别,说出的话交出去这一场就结束。
 /// 原话与录音记进一句一场的会话(`vela/utterance`,ADR-0033 第 11.3 节),先交出再落盘。
 @MainActor
-@Suite("UtteranceCapture")
+@Suite("UtteranceCapture", .timeLimit(.minutes(1)))
 struct UtteranceCaptureTests {
     final class Panel: StatusPresenting {
         var onGateDecision: (@MainActor (Bool) -> Void)?

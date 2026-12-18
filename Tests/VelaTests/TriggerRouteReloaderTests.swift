@@ -4,7 +4,7 @@ import Testing
 @testable import Vela
 
 /// 入口配置与路由表在同一条队列上重载(8a 评审定的接线约定)
-@Suite("TriggerRouteReloader")
+@Suite("TriggerRouteReloader", .timeLimit(.minutes(1)))
 struct TriggerRouteReloaderTests {
     private let brief = #"{"schedules": [{"name": "brief", "instruction": "整理日程", "at": "09:00"}]}"#
 

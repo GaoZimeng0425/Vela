@@ -7,7 +7,7 @@ import SessionCore
 /// 用量与「被打断」标记随会话日志落盘、读回(ADR-0026 第 3 节、4.3;ADR-0033 第 11.3 节:用量记在 `assistant/message` 上)。
 /// 这一批只透传:循环不编造这两样,这里手动带上之后一路不丢。
 @MainActor
-@Suite("用量透传")
+@Suite("用量透传", .timeLimit(.minutes(1)))
 struct UsagePassThroughTests {
     // AgentCore 与 SessionCore 都有 `TokenUsage`、`AssistantMessage`:这里说的是 provider 层那两个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

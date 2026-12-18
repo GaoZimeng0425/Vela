@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 门控(ADR-0008):规则表纯逻辑 + GatedExecutor 中间件(放行/拒绝/会话内记忆/取消)。
-@Suite("RuleTableGateKeeper")
+@Suite("RuleTableGateKeeper", .timeLimit(.minutes(1)))
 struct RuleTableGateKeeperTests {
     let keeper = RuleTableGateKeeper()
 
@@ -133,7 +133,7 @@ struct RuleTableGateKeeperTests {
     }
 }
 
-@Suite("GatedExecutor")
+@Suite("GatedExecutor", .timeLimit(.minutes(1)))
 struct GatedExecutorTests {
     final class Inner: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()

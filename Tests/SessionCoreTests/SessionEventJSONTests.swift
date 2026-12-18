@@ -6,7 +6,7 @@ import Testing
 // 字段名与 DSH 逐字相同。用几条按 DSH 形状手写的 JSON 字面量钉住读侧;
 // 写侧用「编码后再解回来」与逐键检查钉住。
 
-@Suite("事件编解码")
+@Suite("事件编解码", .timeLimit(.minutes(1)))
 struct SessionEventJSONTests {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()

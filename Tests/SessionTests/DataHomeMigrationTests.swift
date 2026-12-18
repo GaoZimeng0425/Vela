@@ -3,7 +3,7 @@ import Testing
 @testable import Session
 
 /// 旧数据目录 → ~/.vela 的一次性搬迁(ADR-0020)。
-@Suite("DataHomeMigration")
+@Suite("DataHomeMigration", .timeLimit(.minutes(1)))
 struct DataHomeMigrationTests {
     private let fm = FileManager.default
 

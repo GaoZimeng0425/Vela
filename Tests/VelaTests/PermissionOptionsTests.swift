@@ -8,7 +8,7 @@ import Testing
 @testable import Vela
 
 /// 「始终允许」清单的落盘与校验(ADR-0025):写 600、带指纹;外部改动、权限过宽、属主不对、格式坏掉的整份不加载并提示。
-@Suite("AlwaysAllowStore")
+@Suite("AlwaysAllowStore", .timeLimit(.minutes(1)))
 struct AlwaysAllowStoreTests {
     private func sandbox() -> (dir: URL, url: URL, defaults: UserDefaults, suite: String) {
         let suite = "vela.test.always.\(UUID().uuidString)"

@@ -5,7 +5,7 @@ import AgentCore
 
 /// 思考回传(ADR-0026 第 5 节):开关默认关,关着时与从前逐字相同;开着时流里的 reasoning_content 原样存进回复,
 /// 下次请求在这条回复上原样带回
-@Suite("思考回传")
+@Suite("思考回传", .timeLimit(.minutes(1)))
 struct ReasoningCarryTests {
     private static let lines = [
         #"data: {"choices":[{"index":0,"delta":{"reasoning_content":"先想"},"finish_reason":null}]}"#,

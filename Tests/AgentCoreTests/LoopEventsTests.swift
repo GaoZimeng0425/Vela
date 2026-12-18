@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 事件实例怎么合(ADR-0028 第 4 节「多个挂钩怎么合」「每个点一行调用,注册可有可无」)。
-@Suite("事件实例")
+@Suite("事件实例", .timeLimit(.minutes(1)))
 struct LoopEventsTests {
     struct Bang: Error {}
 

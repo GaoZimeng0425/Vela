@@ -103,7 +103,7 @@ struct ChatScript {
 
 /// 消息列表投影(ADR-0033 第 11.5 节):事件序列 → 投影状态 → 行表。
 /// 行表的期望照切换前回读的那一套(消息列表回填与实时入账用的同一条规矩);标记由 `ChatFeed` 拿收件口投影算,不在这里。
-@Suite("ChatProjection")
+@Suite("ChatProjection", .timeLimit(.minutes(1)))
 struct ChatProjectionTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

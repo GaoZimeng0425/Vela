@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// 票 C(旧账批)ScreenContext 侧:黑帧检测 / 进程代 token(PID 回收防护)。
-@Suite("帧契约与进程代")
+@Suite("帧契约与进程代", .timeLimit(.minutes(1)))
 struct FrameContractTests {
     // MARK: - C1 黑帧/纯色帧
 

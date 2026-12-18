@@ -12,7 +12,7 @@ import TaskBoard
 /// 这里只钉接缝,账用手工摆进会话日志的事件构造(ADR-0033 第 11.6 节);走真循环(回复挂账 → 运行器合计 → 结果)的
 /// 端到端在 `LoopWiringTests` 的「一次运行的用量(端到端)」
 @MainActor
-@Suite("用量:运行器累加到看板")
+@Suite("用量:运行器累加到看板", .timeLimit(.minutes(1)))
 struct TaskUsageEndToEndTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias TokenUsage = AgentCore.TokenUsage

@@ -3,7 +3,7 @@ import Testing
 @testable import Provider
 
 /// 工单 10:基准判分纯逻辑。
-@Suite("LLM 基准判分")
+@Suite("LLM 基准判分", .timeLimit(.minutes(1)))
 struct LLMBenchmarkTests {
     private func reply(text: String = "", calls: [ToolCall] = []) -> AssistantMessage {
         AssistantMessage(text: text, calls: calls)
