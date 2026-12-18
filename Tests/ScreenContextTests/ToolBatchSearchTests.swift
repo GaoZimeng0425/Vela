@@ -5,7 +5,7 @@ import Testing
 @testable import ScreenContext
 
 /// 票 D(工具面批)ScreenContext 侧:定向查询 DFS / 封闭角色词表 / 选中态进元素。
-@Suite("工具面批 D:搜索与词表")
+@Suite("工具面批 D:搜索与词表", .timeLimit(.minutes(1)))
 struct ToolBatchSearchTests {
     // 假树(与 SnapshotBuilderTests 同款)
     struct FakeNode {

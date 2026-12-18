@@ -3,7 +3,7 @@ import Testing
 @testable import TaskBoard
 
 /// 看板的同步观察:apply 返回前在调用方线程上调;cancel 即注销;多个观察方各自独立。
-@Suite("TaskLedger 同步观察")
+@Suite("TaskLedger 同步观察", .timeLimit(.minutes(1)))
 struct CardObservationTests {
     final class Seen: @unchecked Sendable {
         private let lock = NSLock()

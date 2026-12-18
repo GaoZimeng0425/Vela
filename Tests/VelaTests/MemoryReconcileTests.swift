@@ -8,7 +8,7 @@ import Testing
 
 /// 清理前对账的组装根一侧(ADR-0024 4.9 第 9 条;第 6 节第 7 步验收):手动删掉的档案、检查点存档先补回,旧记录才删;
 /// 补不进、任务还在跑的,这次不删。
-@Suite("记忆·清理前对账")
+@Suite("记忆·清理前对账", .timeLimit(.minutes(1)))
 struct MemoryReconcileTests {
     /// 记录都是本进程开的
     static let ownRuns: @Sendable (String) -> Bool = { _ in true }

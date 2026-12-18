@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 原地打转(2026-12-16):执行前被拦的调用记 refused;连着 3 步都没有执行就提前收口,结局 stuck。
-@Suite("原地打转提前收口")
+@Suite("原地打转提前收口", .timeLimit(.minutes(1)))
 struct StuckLoopTests {
     /// 按工具名剧本逐步回复的假模型(剧本耗尽后一直收口)
     final class Script: LanguageModel, @unchecked Sendable {

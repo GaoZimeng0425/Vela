@@ -24,7 +24,7 @@ final class SeqCounter: @unchecked Sendable {
 
 /// 票 A-3 输入安全批:定向投递阶梯、Secure Input 守卫、物理输入竞争警示。
 /// 计数器/显示器并集经工具参数注入,不碰进程级状态(并行安全)。
-@Suite("输入安全")
+@Suite("输入安全", .timeLimit(.minutes(1)))
 struct InputSafetyTests {
     // MARK: - 假件
 

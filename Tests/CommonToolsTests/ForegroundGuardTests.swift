@@ -10,7 +10,7 @@ import ShortcutsBridge
 /// 前台守卫(ADR-0021 第 4 条 2026-12-14 改正):对话窗口发送后留在前面,
 /// 发往前台的动作与截屏之前,前台是 Vela 就先把目标应用切过来;切不过去这一步不执行。
 /// 激活与前台判断全经注入的假件,顺序由同一条日志证明(不等时间)。
-@Suite("前台守卫")
+@Suite("前台守卫", .timeLimit(.minutes(1)))
 struct ForegroundGuardTests {
     // MARK: - 假件
 

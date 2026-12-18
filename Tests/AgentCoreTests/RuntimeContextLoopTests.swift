@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 第 6 步给主 Agent 留的两个口:不观察屏幕的循环、可注入的请求尾部状态(RuntimeContextProviding)。
-@Suite("循环:不观察屏幕 / 注入请求尾部状态")
+@Suite("循环:不观察屏幕 / 注入请求尾部状态", .timeLimit(.minutes(1)))
 struct RuntimeContextLoopTests {
     /// 每步记下请求的条目与尾部状态;第一步调一次工具,之后收口
     final class CapturingModel: LanguageModel, @unchecked Sendable {

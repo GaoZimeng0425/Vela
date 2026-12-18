@@ -5,7 +5,7 @@ import Testing
 /// 循环改成事件实例(ADR-0028 第 8 节第 1 步)的验收:只重排、行为不变。改循环之前先用旧代码跑一遍这组固定剧本,
 /// 把每一步发出的请求、账上的每一条、播报的先后录成样本(`Fixtures/LoopGolden/`);之后每跑一遍都与样本逐字对照。
 /// 样本过期要重录时设 `VELA_RECORD_LOOP_GOLDEN=1` 跑一次——重录等于换了基准,提交说明里要写明为什么行为该变。
-@Suite("循环:改前改后的对照样本")
+@Suite("循环:改前改后的对照样本", .timeLimit(.minutes(1)))
 struct LoopGoldenTests {
     /// 替身用的错。留在这个套件里:对照样本记的是它出错时的原话,带着完整的类型名,挪了位置样本就对不上
     struct Boom: Error {}

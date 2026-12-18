@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 账上的压缩记录、请求配置与请求戳;按账复原历史请求(ADR-0024 4.8 第 6、9 条)。
-@Suite("总账·记录与请求复原")
+@Suite("总账·记录与请求复原", .timeLimit(.minutes(1)))
 struct LedgerRecordsTests {
     private let spec = ToolSpec(name: "click", description: "点", parameters: [ToolParam(type: "string", name: "ref", description: "元素")])
 

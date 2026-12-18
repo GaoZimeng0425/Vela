@@ -6,7 +6,7 @@ import AgentCore
 /// 主 Agent 记录的分段清理(ADR-0024 4.8 第 8 条):30 天没写过、段里没有仍在模型视图里的条目、不是最新一段,
 /// 三条都满足才删,且只从最旧的段删起;删段前后折叠出的模型视图逐条相同。保留下界(视图下界,并上视图下界之后的回复
 /// 引用到的最小序号;单次计算)所在的段及之后的都留:视图下界之后的回复都能逐字复原,更早的只剩检查点。
-@Suite("会话记录·分段清理")
+@Suite("会话记录·分段清理", .timeLimit(.minutes(1)))
 struct SessionJournalSegmentTests {
     private static func user(_ n: Int) -> LedgerEntry { LedgerEntry(seq: n, kind: .item(.user("用户说:「\(n)」"), .append)) }
     private static let request = RequestConfig(system: "sys", tools: [], model: "glm")

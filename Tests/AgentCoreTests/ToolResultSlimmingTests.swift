@@ -4,7 +4,7 @@ import Testing
 
 /// 工具结果瘦身(ADR-0024 4.8 第 4 条;第 6 节第 2 步验收:一条超长工具结果瘦身后,
 /// 记账数字随之下降,原条目仍在账上)。
-@Suite("工具结果瘦身")
+@Suite("工具结果瘦身", .timeLimit(.minutes(1)))
 struct ToolResultSlimmingTests {
     private let envelope = RequestEnvelope(system: "sys")
     private let rules = ToolResultSlimming.Rules(thresholdScalars: 100, headScalars: 20, tailScalars: 10)

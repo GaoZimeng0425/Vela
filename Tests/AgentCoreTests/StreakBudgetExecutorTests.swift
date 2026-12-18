@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 连环同类调用预算(look 空转强制):预算内放行、超额拦截、换工具重置、未配置不限。
-@Suite("连环调用预算")
+@Suite("连环调用预算", .timeLimit(.minutes(1)))
 struct StreakBudgetExecutorTests {
     /// 恒成功的内层执行器(测试只关心预算层的放行/拦截)。
     private struct OkInner: ToolExecuting {

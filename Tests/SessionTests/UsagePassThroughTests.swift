@@ -6,7 +6,7 @@ import AgentCore
 /// 用量与「被打断」标记随账上的条目落盘、读回(ADR-0026 第 3 节、4.3);任务结果带用量合计。
 /// 这一批只透传:循环还不往账上放,这里是手动带上之后一路不丢
 @MainActor
-@Suite("用量透传")
+@Suite("用量透传", .timeLimit(.minutes(1)))
 struct UsagePassThroughTests {
     private static let usage = TokenUsage(input: 9, output: 3, cachedInput: 4, total: 12)
 

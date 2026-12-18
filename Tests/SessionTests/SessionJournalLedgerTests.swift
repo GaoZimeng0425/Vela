@@ -4,7 +4,7 @@ import AgentCore
 @testable import Session
 
 /// 会话记录落账序号、重启按账序号原样重建(ADR-0024 4.8;修订 ADR-0020 第 3 条)。
-@Suite("会话记录·账落盘与重建")
+@Suite("会话记录·账落盘与重建", .timeLimit(.minutes(1)))
 struct SessionJournalLedgerTests {
     private static func user(_ text: String) -> ConversationItem { .user("用户说:「\(text)」") }
 

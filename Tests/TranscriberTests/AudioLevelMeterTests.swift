@@ -2,7 +2,7 @@ import Testing
 @testable import Transcriber
 
 /// 麦克风电平:RMS → dBFS → 0…1。
-@Suite("AudioLevelMeter")
+@Suite("AudioLevelMeter", .timeLimit(.minutes(1)))
 struct AudioLevelMeterTests {
     @Test("静音为 0,满幅为 1,中间单调")
     func normalization() {

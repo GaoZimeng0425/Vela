@@ -3,7 +3,7 @@ import Testing
 @testable import Memory
 
 /// 记忆目录与候选清单(ADR-0024 4.9 第 3、10 条)。
-@Suite("MemoryCatalog")
+@Suite("MemoryCatalog", .timeLimit(.minutes(1)))
 struct MemoryCatalogTests {
     private func entry(_ id: String, _ kind: MemoryKind, _ offset: TimeInterval, line: String = "一行", body: String = "正文") -> MemoryEntry {
         MemoryEntry(id: id, kind: kind, date: at(offset), line: line, body: body)

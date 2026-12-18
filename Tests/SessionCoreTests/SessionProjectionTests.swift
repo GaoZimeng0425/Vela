@@ -94,7 +94,7 @@ private struct HiddenCounter: SessionProjectionWiring {
     func view(_ state: Int) -> Int { state }
 }
 
-@Suite("投影登记处")
+@Suite("投影登记处", .timeLimit(.minutes(1)))
 struct ProjectionRegistryTests {
     /// 一套 store + 登记处 + 会话;登记处在会话创建之前接好,热驱动照常。
     private func makeWorld() throws -> (SessionStore, SessionProjectionRegistry, SessionLog) {
@@ -319,7 +319,7 @@ struct ProjectionRegistryTests {
     }
 }
 
-@Suite("冷读 restore 与 hydrate")
+@Suite("冷读 restore 与 hydrate", .timeLimit(.minutes(1)))
 struct ProjectionRestoreTests {
     /// 两条轮的日志,events[0..3] 是中段切口(每轮:turn/start、step/start、step/end、turn/end)。
     private func makeEvents() throws -> [SessionEvent] {
@@ -506,7 +506,7 @@ struct ProjectionRestoreTests {
     }
 }
 
-@Suite("收件口投影的四条规矩")
+@Suite("收件口投影的四条规矩", .timeLimit(.minutes(1)))
 struct InboxProjectionRulesTests {
     private let projection = InboxProjection()
     private let header = SessionHeader(id: "s", createdAt: 0)

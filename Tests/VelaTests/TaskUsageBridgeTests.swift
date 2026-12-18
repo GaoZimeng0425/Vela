@@ -7,7 +7,7 @@ import AgentCore
 
 /// 任务结果事件里的用量正文与新的失败原因文案(ADR-0026 第 3 节、4.2)。这一批只透传,卡上还不显示
 @MainActor
-@Suite("任务结果里的用量")
+@Suite("任务结果里的用量", .timeLimit(.minutes(1)))
 struct TaskUsageBridgeTests {
     @Test("用量写进结果事件,看板按同一个形状读回来;没报的可选项不写")
     func usageJSONRoundTrip() throws {

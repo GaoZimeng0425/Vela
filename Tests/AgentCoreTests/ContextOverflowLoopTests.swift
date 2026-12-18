@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 接口报「上下文超长」(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次,仍超长才按模型出错收尾。
-@Suite("上下文超长强制压缩")
+@Suite("上下文超长强制压缩", .timeLimit(.minutes(1)))
 struct ContextOverflowLoopTests {
     /// 前 `overflows` 次请求报超长,之后按剧本回复;记下每次请求所见。
     final class OverflowingModel: LanguageModel, @unchecked Sendable {

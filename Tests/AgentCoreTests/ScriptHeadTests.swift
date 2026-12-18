@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 命令头(ADR-0025 第 3 节):哪些命令有命令头、记成什么;拼接与动态写法的一律没有。
-@Suite("ScriptHead")
+@Suite("ScriptHead", .timeLimit(.minutes(1)))
 struct ScriptHeadTests {
     private func key(_ command: String) -> String? { ScriptHead.rule(command)?.key }
     private func scope(_ command: String) -> String? { ScriptHead.rule(command)?.scope }

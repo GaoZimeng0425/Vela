@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import UsageStats
 
-@Suite struct UsageStatsTests {
+@Suite(.timeLimit(.minutes(1))) struct UsageStatsTests {
     private func tempURL() -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("vela-stats-\(UUID().uuidString)", isDirectory: true)

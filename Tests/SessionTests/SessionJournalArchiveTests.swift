@@ -5,7 +5,7 @@ import AgentCore
 
 /// 清理前对账(ADR-0024 4.9 第 9 条「先补后删」):`prune` 动手之前交出还在盘上的每份干活 Agent 会话记录与要删旧段里的每个检查点,
 /// 调用方补不进的那些文件这次不删。
-@Suite("会话记录·清理前对账")
+@Suite("会话记录·清理前对账", .timeLimit(.minutes(1)))
 struct SessionJournalArchiveTests {
     /// 记下交来的原料、交来那一刻文件在不在;返回预先给定的「没补进」清单
     final class Collector: @unchecked Sendable {

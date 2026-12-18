@@ -4,7 +4,7 @@ import AgentCore
 @testable import Session
 
 /// 翻记录查账(ADR-0024 4.9 第 3 条):逐段扫当前这本与「重新开始」归档的旧账,按时间范围,跳过指定工具的结果,可中途停
-@Suite("会话记录·查账")
+@Suite("会话记录·查账", .timeLimit(.minutes(1)))
 struct SessionJournalSearchTests {
     private static func user(_ text: String) -> ConversationItem { .user("用户说:「\(text)」") }
 

@@ -5,7 +5,7 @@ import AgentCore
 
 /// 重启拼账的正确性(ADR-0024 4.8):补的结果不让链分叉;没有结果的调用怎么收口;同一次运行换过段的「未处理」。
 @MainActor
-@Suite("长期会话·重启拼账")
+@Suite("长期会话·重启拼账", .timeLimit(.minutes(1)))
 struct LongSessionRestartTests {
     private static let call = ToolCall(id: "c1", name: "shell", args: [:])
 

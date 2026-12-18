@@ -6,7 +6,7 @@ import Testing
 @testable import Vela
 
 /// 主 Agent 用 skill(ADR-0030):消息里 \$名字 的识别、附进输入的那一段、系统提示词里的目录、load_skill。
-@Suite("SkillMentions")
+@Suite("SkillMentions", .timeLimit(.minutes(1)))
 struct SkillMentionsTests {
     private func tempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-main-skills-\(UUID().uuidString)")

@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 门控规则 7(2026-12-16):read_image 把图片发给视觉模型前要放行,按图片所在文件夹(真实路径)记。
-@Suite("门控:读图按文件夹放行")
+@Suite("门控:读图按文件夹放行", .timeLimit(.minutes(1)))
 struct ReadImageGateTests {
     let keeper = RuleTableGateKeeper()
 
