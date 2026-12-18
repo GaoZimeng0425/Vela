@@ -100,9 +100,10 @@ public struct SessionUpgradeReport: Sendable, Equatable {
 }
 
 public enum SessionUpgrade {
-    /// 旧段归档的子目录名。这个名字还要给用户过目,所以字面量只在这一个常量出现:
-    /// `run` 的默认参数与 `SessionJournal.prune` 的保留名单都取它(设计报告第 6 节拍板项 1)。
-    public static let defaultArchiveDirName = "pre-0033"
+    /// 旧段归档的子目录名。这个名字还要给用户过目,所以字面量只在这一个常量出现;提交与
+    /// `SessionJournal.prune` 的保留名单都取它,故意不做成参数——换了个名字而清理不知道,
+    /// 归档就会被按龄清掉(设计报告第 6 节拍板项 1)。
+    public static let archiveDirName = "pre-0033"
 
     /// 干跑:只读旧文件;新日志写到 stagingRoot;journalRoot 不动一个字节。
     public static func dryRun(journalRoot: URL, stagingRoot: URL) async throws -> SessionUpgradeReport {
@@ -112,8 +113,8 @@ public enum SessionUpgrade {
     /// 正式:dryRun → 核对 → 提交。通过核对的一场:写提交计划清单,旧段改名挪进
     /// `<root>/<archiveDirName>/`,暂存文件落位成 `<root>/<id>.jsonl`;不过的原样留着。
     /// 先跑恢复例程(按清单走,见 `SessionUpgradeCommit`),幂等:再跑只处理剩下的旧文件。
-    /// - Parameter archiveDirName: 旧段挪进的子目录名,默认取 `defaultArchiveDirName`。
-    public static func run(journalRoot: URL, archiveDirName: String = SessionUpgrade.defaultArchiveDirName) async throws -> SessionUpgradeReport {
+    public static func run(journalRoot: URL) async throws -> SessionUpgradeReport {
+        let archiveDirName = Self.archiveDirName
         let journalRoot = journalRoot.standardizedFileURL
         let stagingRoot = journalRoot.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
         // 恢复例程:按提交计划清单走,不依赖重新分组(已归档的段不在根下,重新分组拼出来的链是截短的)。

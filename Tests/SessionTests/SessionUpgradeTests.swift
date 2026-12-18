@@ -886,16 +886,16 @@ final class SessionUpgradeTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent(a, isDirectory: true),
                                                 withIntermediateDirectories: true)
         try Data("audio".utf8).write(to: root.appendingPathComponent(a).appendingPathComponent("utterance-0.wav"))
-        let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        let report = try await SessionUpgrade.run(journalRoot: root)
         XCTAssertTrue(report.succeeded)
         let fm = FileManager.default
-        let archive = root.appendingPathComponent("archived", isDirectory: true)
+        let archive = root.appendingPathComponent(SessionUpgrade.archiveDirName, isDirectory: true)
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("\(a).jsonl").path))
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(a).appendingPathComponent("utterance-0.wav").path))
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
         XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent(a, isDirectory: true).path))
         // 幂等:再跑一次,没有剩余旧文件;根下的新格式文件静默跳过,不进警告。
-        let again = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        let again = try await SessionUpgrade.run(journalRoot: root)
         XCTAssertEqual(again.items.count, 0)
         XCTAssertTrue(again.succeeded)
         XCTAssertTrue(again.warnings.isEmpty, "\(again.warnings)")
@@ -931,7 +931,7 @@ final class SessionUpgradeTests: XCTestCase {
         // 参照:同一本账完整跑一遍 run(),记下落位的新文件字节。
         let referenceRoot = makeRoot()
         try writeTwoSegmentBook(referenceRoot, a: "20261218-150000-aaaaaa", b: "20261218-150100-bbbbbb")
-        let reference = try await SessionUpgrade.run(journalRoot: referenceRoot, archiveDirName: "archived")
+        let reference = try await SessionUpgrade.run(journalRoot: referenceRoot)
         XCTAssertTrue(reference.succeeded, "\(reference.warnings)")
         let head = "20261218-150100-bbbbbb"
         let older = "20261218-150000-aaaaaa"
@@ -943,7 +943,7 @@ final class SessionUpgradeTests: XCTestCase {
         let fm = FileManager.default
         let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        let archive = root.appendingPathComponent("archived", isDirectory: true)
+        let archive = root.appendingPathComponent(SessionUpgrade.archiveDirName, isDirectory: true)
         try fm.createDirectory(at: archive, withIntermediateDirectories: true)
         try fm.moveItem(at: root.appendingPathComponent(older, isDirectory: true),
                         to: archive.appendingPathComponent(older, isDirectory: true))
@@ -953,7 +953,7 @@ final class SessionUpgradeTests: XCTestCase {
         try SessionUpgradeCommit.writePlan(
             SessionUpgradePlan(sessionID: head, segments: [older, head], verified: true), to: staging)
 
-        let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        let report = try await SessionUpgrade.run(journalRoot: root)
         XCTAssertTrue(report.warnings.contains { $0.contains("恢复:补做提交") }, "\(report.warnings)")
         // 旧段全部在归档(记录与附件目录)、新文件在根下。
         for id in [older, head] {
@@ -972,7 +972,7 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(head).jsonl").path))
         XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(head)\(UpgradePaths.planSuffix)").path))
         // 幂等:再跑一遍没有剩余旧文件,也没有警告。
-        let again = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        let again = try await SessionUpgrade.run(journalRoot: root)
         XCTAssertEqual(again.items.count, 0)
         XCTAssertTrue(again.succeeded)
         XCTAssertTrue(again.warnings.isEmpty, "\(again.warnings)")
@@ -994,11 +994,11 @@ final class SessionUpgradeTests: XCTestCase {
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         try Data("未核对过的残留".utf8).write(to: staging.appendingPathComponent("\(a).jsonl"))
 
-        let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        let report = try await SessionUpgrade.run(journalRoot: root)
         XCTAssertTrue(report.warnings.contains { $0.contains("没有可信清单") }, "\(report.warnings)")
         XCTAssertTrue(report.succeeded, "按正常流程重转应当通过:\(report.failures.map(\.sessionID))")
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
-        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("archived")
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent(SessionUpgrade.archiveDirName)
             .appendingPathComponent("\(a).jsonl").path))
         XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(a).jsonl").path))
     }
@@ -1015,7 +1015,7 @@ final class SessionUpgradeTests: XCTestCase {
             line(a, 4, sessionEnd(.done), at(4)),
         ])
         let fm = FileManager.default
-        let archive = root.appendingPathComponent("archived", isDirectory: true)
+        let archive = root.appendingPathComponent(SessionUpgrade.archiveDirName, isDirectory: true)
         try fm.createDirectory(at: archive, withIntermediateDirectories: true)
         // 记录已归档(挪记录的旧代码崩在挪附件之前);附件目录还在根下。
         try fm.moveItem(at: root.appendingPathComponent("\(a).jsonl"), to: archive.appendingPathComponent("\(a).jsonl"))
@@ -1028,7 +1028,7 @@ final class SessionUpgradeTests: XCTestCase {
         try Data("staged".utf8).write(to: staging.appendingPathComponent("\(a).jsonl"))
         try SessionUpgradeCommit.writePlan(SessionUpgradePlan(sessionID: a, segments: [a], verified: true), to: staging)
 
-        let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        let report = try await SessionUpgrade.run(journalRoot: root)
         XCTAssertTrue(report.warnings.contains { $0.contains("恢复:补做提交") }, "\(report.warnings)")
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("\(a).jsonl").path))
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(a, isDirectory: true)
@@ -1047,7 +1047,7 @@ final class SessionUpgradeTests: XCTestCase {
         let oldDate = now.addingTimeInterval(-40 * 86_400)
         // 三个目录:普通附件目录(照常按龄清)、归档目录与暂存目录(转换器的,不能清)。
         let attachment = root.appendingPathComponent("20261216-031106-b6c866", isDirectory: true)
-        let archive = root.appendingPathComponent(SessionUpgrade.defaultArchiveDirName, isDirectory: true)
+        let archive = root.appendingPathComponent(SessionUpgrade.archiveDirName, isDirectory: true)
         let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
         for dir in [attachment, archive, staging] {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1060,6 +1060,23 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("keep.txt").path))
         XCTAssertTrue(fm.fileExists(atPath: staging.appendingPathComponent("keep.txt").path))
         XCTAssertFalse(fm.fileExists(atPath: attachment.path), "同样旧的普通附件目录照常被清")
+    }
+
+    // MARK: - 写清单途中留下的临时文件(复核 P3)
+
+    func testRunRemovesLeftoverPlanTemporaries() async throws {
+        let root = makeRoot()
+        let fm = FileManager.default
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        // 崩在「临时文件写完、改名之前」留下的东西;外加一份孤儿清单。
+        let leftover = staging.appendingPathComponent("20261218-170000-aaaaaa.plan.\(UUID().uuidString).tmp")
+        try Data("{}".utf8).write(to: leftover)
+        try Data("{}".utf8).write(to: staging.appendingPathComponent("20261218-170000-aaaaaa\(UpgradePaths.planSuffix)"))
+        _ = try await SessionUpgrade.run(journalRoot: root)
+        XCTAssertFalse(fm.fileExists(atPath: leftover.path))
+        XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("20261218-170000-aaaaaa\(UpgradePaths.planSuffix)").path))
+        XCTAssertFalse(fm.fileExists(atPath: staging.path), "清空之后暂存目录不留")
     }
 
     // MARK: - 瘦身短版(评审 P2-1)

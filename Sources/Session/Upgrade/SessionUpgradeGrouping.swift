@@ -62,22 +62,6 @@ struct UpgradeGroup {
     static func epochMilliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
-
-    /// 原始行数:按换行字节切,空行不计(readLines 也静默丢空行,口径一致)。
-    static func rawLineCount(of url: URL) -> Int {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return 0 }
-        return data.split(separator: 0x0A, omittingEmptySubsequences: true).count
-    }
-
-    /// 首行是不是新格式的会话头(type: "session"):已转换的文件在幂等重跑时静默跳过。
-    static func looksLikeEventLogFile(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 64 * 1024), !data.isEmpty else { return false }
-        let firstLine = data.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first ?? data
-        guard let value = SessionCore.JSONValue.parse(String(decoding: firstLine, as: UTF8.self)) else { return false }
-        return value["type"]?.stringValue == "session"
-    }
 }
 
 enum SessionUpgradeGrouping {

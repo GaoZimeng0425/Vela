@@ -112,7 +112,7 @@ public struct SessionJournal: Sendable {
         let kept = protected.union(unarchived).union(held)
         // 旧记录转换器的归档目录与暂存目录不按龄清理:归档是「改名挪走、不删」的后悔药,
         // 暂存是在途提交的工作区;两个名字都取自转换器那一处(ADR-0033 第 6 节),这里不写第二份字面量
-        let upgradeKeeper: Set<String> = [SessionUpgrade.defaultArchiveDirName, UpgradePaths.stagingDirectoryName]
+        let upgradeKeeper: Set<String> = [SessionUpgrade.archiveDirName, UpgradePaths.stagingDirectoryName]
         func remove(_ url: URL) {
             do {
                 try fm.removeItem(at: url)

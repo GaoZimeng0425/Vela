@@ -11,7 +11,7 @@ import Foundation
 //   或核对没过。
 // 挪不删的理由:一次性翻译,核对虽严,留一层「搬家不删除」的后悔药。归档目录与暂存目录不能交给
 // 保留期:`SessionJournal.prune` 对根下每个目录按龄清理(附件目录那一支),已明确跳过这两个目录
-// (名字取自 `SessionUpgrade.defaultArchiveDirName` 与 `UpgradePaths.stagingDirectoryName`)。
+// (名字取自 `SessionUpgrade.archiveDirName` 与 `UpgradePaths.stagingDirectoryName`)。
 // 附件目录(`<root>/<id>/`,录音与截图)随同名记录文件一起挪:转出的插件载荷里记的是文件名,
 // 挪走后归档目录里「记录 + 附件」仍然配对,翻记录可溯源。
 
@@ -104,13 +104,18 @@ enum SessionUpgradeCommit {
             removePlan(id: id, in: stagingRoot)
             notes.append("恢复:补做提交 \(id)")
         }
-        // 暂存文件已经不在(落位后没来得及清)的孤儿清单:清掉。
+        // 暂存文件已经不在(落位后没来得及清)的孤儿清单:清掉;写清单中途崩在改名之前留下的
+        // 临时文件也清掉,暂存目录才可能被删空。
         if let names = try? fm.contentsOfDirectory(atPath: stagingRoot.path) {
+            let staged = stagedFiles(in: stagingRoot)
             for name in names where name.hasSuffix(UpgradePaths.planSuffix) {
                 let id = String(name.dropLast(UpgradePaths.planSuffix.count))
-                if stagedFiles(in: stagingRoot)[id] == nil {
+                if staged[id] == nil {
                     removePlan(id: id, in: stagingRoot)
                 }
+            }
+            for name in names where name.contains("\(UpgradePaths.planSuffix).") && name.hasSuffix(".tmp") {
+                try? fm.removeItem(at: stagingRoot.appendingPathComponent(name))
             }
         }
         return notes
