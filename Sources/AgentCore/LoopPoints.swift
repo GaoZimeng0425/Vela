@@ -357,14 +357,17 @@ public struct ReplyWillRecord: LoopEvent, Equatable {
         self.wrapUp = wrapUp
     }
 
+    /// 换成减之后的回复。思考不归挂钩改:只换文字与调用,思考照原回复留着(回传要求与模型生成的逐字一致,ADR-0026 第 5 节)
     public func amended(by reply: ReplyEdit) -> Self {
-        Self(step: step, reply: reply.replacement ?? self.reply, wrapUp: wrapUp)
+        guard let replacement = reply.replacement else { return self }
+        return Self(step: step, reply: AssistantMessage(text: replacement.text, calls: replacement.calls, reasoning: self.reply.reasoning),
+                    wrapUp: wrapUp)
     }
 
     public static let name = "replyWillRecord"
 }
 
-/// 减之后的回复;没意见为 nil
+/// 减之后的回复(只减文字与调用,思考不归它改);没意见为 nil
 public struct ReplyEdit: LoopReply {
     public let replacement: AssistantMessage?
     /// 哪个挂钩给的(校验不过时,原因里写它)

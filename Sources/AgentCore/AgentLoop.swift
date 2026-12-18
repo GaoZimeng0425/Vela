@@ -565,7 +565,8 @@ public struct AgentLoop: Sendable {
                 // 「有调用、没结果」的历史,OpenAI 兼容接口按惯例会拒;主 Agent 是一本长期账,一次中招就轮轮出错
                 let truncated = reply.finish == .length
                 let dropped = wrapping || truncated ? reply.message.calls.count : 0
-                var message = dropped > 0 ? AssistantMessage(text: reply.message.text)
+                // 丢的只是调用:思考照旧留着——回传时下次请求还带着它(ADR-0026 第 5 节)
+                var message = dropped > 0 ? AssistantMessage(text: reply.message.text, reasoning: reply.message.reasoning)
                                           : Self.uniquingCallIDs(reply.message, used: &usedCallIDs)
                 let willRecord = ReplyWillRecord(step: number, reply: message, wrapUp: wrapping)
                 let edit = try await events.emit(willRecord)
@@ -739,7 +740,7 @@ public struct AgentLoop: Sendable {
             changed = true
             return ToolCall(id: id, name: call.name, arguments: call.arguments)
         }
-        return changed ? AssistantMessage(text: reply.text, calls: calls) : reply
+        return changed ? AssistantMessage(text: reply.text, calls: calls, reasoning: reply.reasoning) : reply
     }
 
     /// 每个调用对应的工具声明(ADR-0026 第 7 节):按名字查目录;查不到的(模型编出来的名字)按默认——要看、不能并行

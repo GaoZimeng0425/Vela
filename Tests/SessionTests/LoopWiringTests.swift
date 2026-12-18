@@ -171,11 +171,15 @@ struct LoopWiringTests {
         #expect(plan.reason.contains("重试用尽"))
     }
 
-    @Test("不值得重试的错直接放弃:其余 4xx、取消、上下文超长")
+    @Test("不值得重试的错直接放弃:其余 4xx、账户额度或套餐的问题、取消、上下文超长")
     func notRetryableKinds() {
         let policy = RetryPolicy()
         let rejected = CarriedFailure(failure: ModelFailure(kind: .rejected))
         #expect(policy.plan(attempt: 1, error: rejected).wait == nil)
+        // 用量到顶、欠费这类(429 里单归一路):当场放弃,原因写明是账户或套餐的问题,不写「请求被拒」
+        let quota = CarriedFailure(failure: ModelFailure(kind: .quota))
+        #expect(policy.plan(attempt: 1, error: quota).wait == nil)
+        #expect(policy.plan(attempt: 1, error: quota).reason.contains("账户额度或套餐不可用"))
         #expect(policy.plan(attempt: 1, error: CancellationError()).wait == nil)
         #expect(policy.plan(attempt: 1, error: ContextWindowExceeded(detail: "超长")).wait == nil)
     }

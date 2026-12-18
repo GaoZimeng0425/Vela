@@ -60,7 +60,8 @@ public struct TokenEstimator: Sendable, Equatable {
         case .observation(let observation):
             body = tokens(of: observation.text) + (observation.imageJPEG == nil ? 0 : imageTokens)
         case .assistant(let message):
-            body = message.calls.reduce(tokens(of: message.text)) {
+            // 思考也发回模型(ADR-0026 第 5 节),一并算进去
+            body = message.calls.reduce(tokens(of: message.text) + tokens(of: message.reasoning ?? "")) {
                 $0 + tokens(of: $1.id) + tokens(of: $1.name) + tokens(of: $1.arguments.encoded()) + messageOverheadTokens
             }
         case .toolResult(let callID, let name, let result):

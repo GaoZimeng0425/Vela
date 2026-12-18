@@ -20,10 +20,14 @@ public struct Observation: Sendable, Equatable, Codable {
 public struct AssistantMessage: Sendable, Equatable, Codable {
     public let text: String
     public let calls: [ToolCall]
+    /// 这条回复当时的思考(`reasoning_content`),原样、不改(ADR-0026 第 5 节):客户端开了回传才读、才在下次请求里原样带回。
+    /// 没开回传、旧记录、不是模型回出来的(被打断的半句等)都是 nil
+    public let reasoning: String?
 
-    public init(text: String, calls: [ToolCall] = []) {
+    public init(text: String, calls: [ToolCall] = [], reasoning: String? = nil) {
         self.text = text
         self.calls = calls
+        self.reasoning = reasoning
     }
 }
 
