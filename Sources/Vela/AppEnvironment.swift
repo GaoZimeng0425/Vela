@@ -162,13 +162,7 @@ final class AppEnvironment: ObservableObject {
         let brainModel: any LanguageModel
         let visionModel: (any LanguageModel)?
         if let key = APIKeys.resolveZAI() {
-            var brainConfig = OpenAICompatibleClient.Config(apiKey: key)
-            brainConfig.model = ModelPreferences.brainModel
-            brainConfig.reasoningEffortSource = { ModelPreferences.reasoningEffort }  // 每次请求现读:切档立即生效
-            // 单次输出上限与保留式思考从设置读(ADR-0026 4.2、第 5 节):不再写死
-            brainConfig.maxTokens = ModelPreferences.maxOutputTokens
-            brainConfig.clearThinking = ModelPreferences.preservesThinking
-            brainModel = OpenAICompatibleClient(config: brainConfig)
+            brainModel = OpenAICompatibleClient(config: Self.brainConfig(apiKey: key))
             if ModelPreferences.multimodal {
                 var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
                 visionConfig.model = ModelPreferences.visionModel
@@ -435,6 +429,18 @@ final class AppEnvironment: ObservableObject {
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
         ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
+    }
+
+    /// 决策模型的客户端配置:名称、思考强度、思考回传、单次输出上限、保留式思考都从设置读(工单 10,ADR-0026 第 3、5 节)。
+    /// 思考强度与思考回传每次请求现读,设置里切了立即生效;其余几项启动时读一次。单独成一个函数,测试从这里核对接线
+    nonisolated static func brainConfig(apiKey: String) -> OpenAICompatibleClient.Config {
+        var config = OpenAICompatibleClient.Config(apiKey: apiKey)
+        config.model = ModelPreferences.brainModel
+        config.reasoningEffortSource = { ModelPreferences.reasoningEffort }
+        config.maxTokens = ModelPreferences.maxOutputTokens
+        config.clearThinking = ModelPreferences.preservesThinking
+        config.carryReasoningSource = { ModelPreferences.carriesReasoning }
+        return config
     }
 
     // MARK: - 对话窗口

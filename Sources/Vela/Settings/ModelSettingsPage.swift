@@ -1,11 +1,12 @@
 import SwiftUI
 import StatusSurface
 
-/// 模型页(工单 10):决策模型 / 思考强度 / 多模态开关 / 视觉模型,外加上下文窗口与单次输出上限
-/// (ADR-0026 第 3 节)。模型实例与压缩器随 AppEnvironment 常驻:思考强度即时生效,其余改动重启生效(页脚注明)。
+/// 模型页(工单 10):决策模型 / 思考强度 / 思考回传 / 多模态开关 / 视觉模型,外加上下文窗口与单次输出上限
+/// (ADR-0026 第 3、5 节)。模型实例与压缩器随 AppEnvironment 常驻:思考强度与思考回传即时生效,其余改动重启生效(页脚注明)。
 struct ModelSettingsPage: View {
     @AppStorage(ModelPreferences.brainKey) private var brain = ModelPreferences.defaultBrain
     @AppStorage(ModelPreferences.effortKey) private var effort = ModelPreferences.defaultEffort
+    @AppStorage(ModelPreferences.carryReasoningKey) private var carryReasoning = ModelPreferences.defaultCarryReasoning
     @AppStorage(ModelPreferences.multimodalKey) private var multimodal = true
     @AppStorage(ModelPreferences.visionKey) private var vision = ModelPreferences.defaultVision
     @AppStorage(ModelPreferences.contextWindowKey) private var contextWindow = ModelPreferences.defaultContextWindow
@@ -20,10 +21,14 @@ struct ModelSettingsPage: View {
                     Text("高(high)").tag("high")
                     Text("最大(max)").tag("max")
                 }
+                Toggle("思考回传", isOn: $carryReasoning)
             } header: {
                 Text("决策(文本轮)")
             } footer: {
-                Text("听到指令后做决策的模型,如 glm-5.3、glm-5.3-flashx、glm-5-turbo;思考强度影响速度与深谋。")
+                Text("听到指令后做决策的模型,如 glm-5.3、glm-5.3-flashx、glm-5-turbo;思考强度影响速度与深谋。"
+                     + (carryReasoning
+                        ? "思考回传:每次请求把模型之前想过的内容原样带回,让它接着上一步想;多带的思考占不到输入的 1%。"
+                        : "思考回传已关:每次请求不带之前想过的内容。"))
             }
 
             Section {
@@ -56,7 +61,7 @@ struct ModelSettingsPage: View {
             }
 
             Section {
-                Text("思考强度即时生效;其余改动重启 Vela 后生效(模型实例随启动装配)。")
+                Text("思考强度与思考回传即时生效;其余改动重启 Vela 后生效(模型实例随启动装配)。")
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(.secondary)
             }

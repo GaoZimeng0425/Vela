@@ -18,13 +18,7 @@ struct ReasoningCarryTests {
         var config = OpenAICompatibleClient.Config(apiKey: "k")
         config.carryReasoning = carry
         config.clearThinking = clearThinking
-        return OpenAICompatibleClient(config: config) { _ in
-            let stream = AsyncThrowingStream<String, Error> { continuation in
-                for line in Self.lines { continuation.yield(line) }
-                continuation.finish()
-            }
-            return (stream, HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        }
+        return OpenAICompatibleClient(config: config) { _ in response }
     }
 
     private static func reply(from client: OpenAICompatibleClient) async throws -> AssistantMessage {
@@ -68,12 +62,54 @@ struct ReasoningCarryTests {
         #expect(Self.messages(body)[2]["reasoning_content"] == nil)
     }
 
-    @Test("保留式思考:开了请求里才带 thinking.clear_thinking = false")
+    @Test("保留式思考:单独开它、或者开着回传,请求里才带 thinking.clear_thinking = false")
     func preservedThinkingFlag() throws {
         let request = ModelRequest(system: "s", items: [.user("x")])
-        let off = try JSONSerialization.jsonObject(with: Self.client(carry: true).buildRequest(request).httpBody!) as! [String: Any]
-        let on = try JSONSerialization.jsonObject(with: Self.client(carry: true, clearThinking: true).buildRequest(request).httpBody!) as! [String: Any]
-        #expect(off["thinking"] == nil)
-        #expect((on["thinking"] as? [String: Any])?["clear_thinking"] as? Bool == false)
+        func thinking(_ client: OpenAICompatibleClient) throws -> [String: Any]? {
+            let body = try JSONSerialization.jsonObject(with: client.buildRequest(request).httpBody!) as! [String: Any]
+            return body["thinking"] as? [String: Any]
+        }
+        #expect(try thinking(Self.client(carry: false)) == nil)
+        #expect(try thinking(Self.client(carry: true))?["clear_thinking"] as? Bool == false)
+        #expect(try thinking(Self.client(carry: false, clearThinking: true))?["clear_thinking"] as? Bool == false)
+    }
+
+    @Test("来源:给了就每次请求现问——设置中途切了,下一个请求跟着变;回复里留不留思考也跟着变")
+    func sourceIsReadPerRequest() async throws {
+        let current = CarryFlag()
+        var config = OpenAICompatibleClient.Config(apiKey: "k")
+        config.carryReasoningSource = { current.value }
+        let client = OpenAICompatibleClient(config: config) { _ in Self.response }
+        let kept = AssistantMessage(text: "好", reasoning: "先想一想")
+        let request = ModelRequest(system: "s", items: [.user("x"), .assistant(kept), .user("再来")])
+        func sent() throws -> [String] {
+            let body = try JSONSerialization.jsonObject(with: client.buildRequest(request).httpBody!) as! [String: Any]
+            return Self.messages(body).map { ($0["reasoning_content"] as? String) ?? "没带" }
+        }
+
+        current.value = true
+        #expect(try sent() == ["没带", "没带", "先想一想", "没带"])
+        #expect(try await Self.reply(from: client).reasoning == "先想一想")
+        current.value = false
+        #expect(try sent() == ["没带", "没带", "没带", "没带"])
+        #expect(try await Self.reply(from: client).reasoning == nil)
+    }
+
+    /// 一个能中途改的布尔值(来源闭包每次请求读它)
+    private final class CarryFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored = false
+        var value: Bool {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
+    }
+
+    private static var response: (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            for line in lines { continuation.yield(line) }
+            continuation.finish()
+        }
+        return (stream, HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 }

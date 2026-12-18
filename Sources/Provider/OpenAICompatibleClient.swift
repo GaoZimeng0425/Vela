@@ -31,14 +31,20 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 思考强度的来源:给了就每次请求现问它(盖过 `reasoningEffort`;返回 nil = 不传)。
         /// 用户在设置或对话窗口里切档,下一次请求就用新档,不用重启
         public var reasoningEffortSource: (@Sendable () -> String?)? = nil
-        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——固定任务集的对照做过了
-        /// (2026-12-18,ADR-0026 第 5 节):出厂档的思考力度下看不出好处;默认开不开等用户定。线上形状 2026-12-18 实测过(第 19 节):传了不报错,不改输入 token
+        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。这个字段本身默认不开;
+        /// 回传开着时它会跟着开(组请求时一起判断),不用另设——按智谱文档,不开它服务端按默认把早先的思考清掉,回传就白花输入 token。
+        /// 线上形状 2026-12-18 实测过(ADR-0026 第 19 节):传了不报错,不改输入 token
         public var clearThinking: Bool = false
         /// 思考回传(ADR-0026 第 5 节):开了就把流里的 `reasoning_content` 原样存进回复,下次请求在这条回复上原样带回。
-        /// 默认不开,理由同 `clearThinking`;线上形状 2026-12-18 实测过(回传被接受、计入输入 token)。
-        /// 要和 `clearThinking` 一起开:按智谱文档,不开它服务端按默认把早先的思考清掉,回传就白花输入 token。
+        /// 这个字段的默认值是关,应用装配时按设置填(Vela 的设置里默认开,2026-12-18 用户定)。线上形状 2026-12-18 实测过:
+        /// 回传被接受、计入输入 token;被打断的半句、跨用户的一轮这些历史形状接口也都收下(ADR-0026 第 5 节)。
         /// 开关管两头:账上留着思考的记录(开着时记下的),到了关着开关的客户端这里也不发
         public var carryReasoning: Bool = false
+        /// 思考回传的来源:给了就每次请求现问它(盖过 `carryReasoning`);设置里切了,下一次请求就用新值,不用重启
+        public var carryReasoningSource: (@Sendable () -> Bool)? = nil
+
+        /// 这次请求回不回传思考
+        var carriesReasoning: Bool { carryReasoningSource.map { $0() } ?? carryReasoning }
 
         public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
             self.apiKey = apiKey
@@ -142,7 +148,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             throw ModelError.emptyReply
         }
         // 没开回传就不留思考:与从前逐字相同
-        let message = config.carryReasoning ? collected : AssistantMessage(text: collected.text, calls: collected.calls)
+        let message = config.carriesReasoning ? collected : AssistantMessage(text: collected.text, calls: collected.calls)
         return ModelReply(message: message, usage: accumulator.usage,
                           finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
     }
@@ -185,10 +191,12 @@ public struct OpenAICompatibleClient: LanguageModel {
         urlRequest.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
+        // 一个请求里回传开关只读一次:发出去的思考与 thinking 参数要么配对、要么都不带,不因为设置恰好在这中间被改而不配对
+        let carries = config.carriesReasoning
         var body: [String: Any] = [
             "model": model(for: request),
             "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext,
-                                      carryReasoning: config.carryReasoning),
+                                      carryReasoning: carries),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
             "stream": true,
@@ -199,7 +207,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
         let effort = config.reasoningEffortSource.map { $0() } ?? config.reasoningEffort
         if let effort { body["reasoning_effort"] = effort }
-        if config.clearThinking { body["thinking"] = ["clear_thinking": false] }
+        if config.clearThinking || carries { body["thinking"] = ["clear_thinking": false] }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest
     }
