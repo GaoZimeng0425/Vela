@@ -40,7 +40,7 @@ struct MainAgentNodeTests {
     }
 
     private func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
-                         store: EventStore = EventStore.inMemory(), journal: SessionJournal? = nil,
+                         store: EventStore = EventStore.inMemory(), sessions: AgentSessions = AgentSessions(),
                          skills: MainAgentSkills? = nil, before: (EventHub) async -> Void = { _ in }) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -67,14 +67,16 @@ struct MainAgentNodeTests {
                                    makeTaskID: { counter += 1; return "t-\(counter)" })
         let feed = ChatFeed()
         signal.watch(feed.objectWillChange)
-        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal, feed: feed,
+        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), sessions: sessions, feed: feed,
                                    context: InFlightTasksContext(board: board))
         main.onRunningChanged = { _ in signal.fire() }
-        await main.awaitRestore()
-        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: boundary, skills: skills)
+        // 与组装根的次序一样(AgentAssembly.start):先接回上一场对话,再建口、接上,收件口里有排着的就开始处理
+        await main.recover()
+        let port = await MainAgentPort.prepare(runner: main, hub: hub, boundary: boundary, skills: skills)
         tools.attach(port)
         let mainNode = SignallingNode(MainAgentNode(port: port), signal: signal)
-        await hub.connect(mainNode, start: start)
+        await hub.connect(mainNode)
+        main.beginServing()
         return Rig(store: store, hub: hub, board: board, pool: pool, main: main, tools: tools, port: port, feed: feed,
                    signal: signal, mainNode: mainNode)
     }
@@ -249,16 +251,6 @@ struct MainAgentNodeTests {
         #expect(rig.feed.messages.first?.mark == .unprocessed)
     }
 
-    /// 会话记录里有没有这些 id 的旁注(主 Agent 节点等旁注落盘才回 hub:节点收下之后查)
-    private func notesWritten(in dir: URL, ids: Set<String>) -> Bool {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        let noted = files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
-            let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
-            return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
-        }
-        return ids.isSubset(of: Set(noted))
-    }
-
     @Test("插队的话读进账后派的活:根序号归插队那条")
     func steerOwnsDispatch() async throws {
         let mainModel = Model([Self.call("search_history", ["query": "备忘录"]), Self.dispatch("desktop", "建提醒"),
@@ -302,46 +294,53 @@ struct MainAgentNodeTests {
         #expect(EventInputLabel.parse(text)?.source == .task)
     }
 
-    @Test("重启:上次收下了却没转述的任务结果,hub 重放时带着产出句柄转述一轮(能接着派活)")
-    func restartReplaysUnreadResult() async throws {
+    @Test("重启:上次收下没读的任务结果接着转述,产出句柄按原事件重新拿回(能接着派活);同一条只转述一轮")
+    func restartResumesUnreadResult() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-node-restart-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
+        let firstSessions = try AgentSessions(root: dir) { _ in }
         let store = EventStore.inMemory()
         let held = Model([WorkerAgentPoolTests.click], holding: [1])
-        let before = await makeRig(main: held, worker: Model([WorkerAgentPoolTests.say("x")]), store: store, journal: journal)
+        let before = await makeRig(main: held, worker: Model([WorkerAgentPoolTests.say("x")]), store: store, sessions: firstSessions)
         await type(before.hub, "做点事")
         try await before.until { held.requests.count == 1 }
         await before.hub.receive(SourceEvent(id: "done-9", type: "task.completed", subject: "t-9",
                                              body: .object(["conclusion": .string("建好了")])), from: "desktop")
         let result = try #require(try store.events(ofType: "task.completed").events.first)
         try await before.until { before.mainNode.handledTypes.contains("task.completed") }
-        #expect(notesWritten(in: dir, ids: ["event:\(result.seq)"]))
-        // 「退出」:旧的节点都断开,旧主 Agent 卡在模型上、不再往下写
+        #expect(splicedIDs(in: dir).contains("event:\(result.seq)"))
+        // 「退出」:旧的节点都断开,旧主 Agent 卡在模型上、不再往下写;对话落盘,写盘的句柄放开
         for node in await before.hub.connectedNodes { await before.hub.disconnect(node) }
+        if let session = before.main.session { await firstSessions.retire(session) }
 
         let boundary = try #require(try store.events(in: 0...Int.max).events.last?.seq)
         let after = Model([Self.dispatch("desktop", "接着做"), WorkerAgentPoolTests.say("转述完了")])
         let rig = await makeRig(main: after, worker: Model([WorkerAgentPoolTests.say("好")]), boundary: boundary,
-                                store: store, journal: journal)
+                                store: store, sessions: try AgentSessions(root: dir) { _ in })
         // 转述那一轮派了活,活做完回来又是一轮(t-1 的结果)
         try await rig.until { rig.board.card(taskID: "t-1")?.column == .completed && after.requests.count == 3 }
         await rig.main.settle()
         #expect(userTexts(after.requests[0]).last == "〔任务结果 · 任务 t-9 完成〕\n结论:建好了")
         let followUp = try #require(try store.events(ofType: "task.desktop").events.first)
-        #expect(followUp.rootSeq == result.rootSeq)  // 用的是重投那条的产出句柄
+        #expect(followUp.rootSeq == result.rootSeq)  // 用的是按原事件重新拿回的产出句柄
         // t-9 只转述了一轮
         let last = try #require(after.requests.last)
         #expect(userTexts(last).filter { $0.hasPrefix("〔任务结果 · 任务 t-9") }.count == 1)
         held.release(1)
     }
 
-    /// 目录里所有记录文件的旁注 id(当场同步读,不等)
-    private func notedIDs(in dir: URL) -> Set<String> {
+    /// 目录里所有会话文件的收件口改动里插进去的消息 id(当场同步读,不等)
+    private func splicedIDs(in dir: URL) -> Set<String> {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return Set(files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
-            let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
-            return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
+            let text = (try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").flatMap { line -> [String] in
+                guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      object["type"] as? String == "agent/inbox/spliced",
+                      let data = object["data"] as? [String: Any],
+                      let inserted = data["inserted"] as? [[String: Any]] else { return [] }
+                return inserted.compactMap { $0["id"] as? String }
+            }
         })
     }
 
@@ -350,23 +349,20 @@ struct MainAgentNodeTests {
                         recordedAt: 0, hops: 0, rootSeq: seq)
     }
 
-    @Test("适配器回 hub 之前旁注已落盘:空闲时开场那条、运行中插队那条都是")
-    func noteWrittenBeforeReturn() async throws {
+    @Test("适配器回 hub 之前输入已落盘:空闲时开场那条、运行中插队那条都是")
+    func inputWrittenBeforeReturn() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-port-note-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let gate = TestGate()
+        let sessions = try AgentSessions(root: dir) { _ in }
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
-                                   status: Panel(), journal: SessionJournal(directory: dir),
-                                   restoring: Task { await gate.wait(); return nil })  // 运行卡在装账上,不往下写
+                                   status: Panel(), sessions: sessions)
         let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
         let port = MainAgentPort(runner: main, startupBoundary: 0) { _ in nil }
         for (seq, text) in [(1, "第一句"), (2, "插一句")] {
             let event = subscriberEvent(seq: seq, type: "input.typed", body: .object(["text": .string(text)]))
             try await port.receive(event, emit: EmitHandle(nodeID: "main", event: event, hub: hub))
-            #expect(notedIDs(in: dir).contains("event:\(seq)"))
+            #expect(splicedIDs(in: dir).contains("event:\(seq)"))
         }
-        main.stop()
-        await gate.open()
         await main.settle()
     }
 

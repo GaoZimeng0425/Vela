@@ -1,13 +1,18 @@
 import Foundation
 import Testing
 import AgentCore
+import SessionCore
 @testable import Session
 
-/// 用量与「被打断」标记随账上的条目落盘、读回(ADR-0026 第 3 节、4.3);任务结果带用量合计。
-/// 这一批只透传:循环还不往账上放,这里是手动带上之后一路不丢
+/// 用量与「被打断」标记随会话日志落盘、读回(ADR-0026 第 3 节、4.3;ADR-0033 第 11.3 节:用量记在 `assistant/message` 上)。
+/// 这一批只透传:循环不编造这两样,这里手动带上之后一路不丢。
 @MainActor
 @Suite("用量透传", .timeLimit(.minutes(1)))
 struct UsagePassThroughTests {
+    // AgentCore 与 SessionCore 都有 `TokenUsage`、`AssistantMessage`:这里说的是 provider 层那两个(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
+
     private static let usage = TokenUsage(input: 9, output: 3, cachedInput: 4, total: 12)
 
     /// 条目的落盘样子(与公共字段平铺在同一个对象里,这里只编条目本身)
@@ -29,7 +34,7 @@ struct UsagePassThroughTests {
         #expect(decoded == marked)
         #expect(marked.ledgerEntry?.usage == Self.usage)
         #expect(marked.ledgerEntry?.interrupted == true)
-        // 反过来,账上的条目落成记录行时也带上(会话记录走的是这一向)
+        // 反过来,账上的条目落成记录行时也带上(旧格式转换器走的是这一向)
         let bridged = try #require(marked.ledgerEntry)
         guard case .item(let record) = JournalEntry.ledger(bridged) else {
             Issue.record("会话条目应当走 item 行")
@@ -40,35 +45,34 @@ struct UsagePassThroughTests {
         #expect(try line(marked).contains(#""interrupted":true"#))
     }
 
-    @Test("账上带了用量与「被打断」:会话记录照落,重启拼回的账上还在")
+    @Test("回复带了用量与「被打断」:会话日志照落,落盘后冷读回来还在;别的回复没有")
     func journalKeepsUsage() async throws {
-        let journal = tempLedgerJournal("usage-pass-through")
-        defer { try? FileManager.default.removeItem(at: journal.directory) }
-        let tape = await journal.open(.init(kind: .agent, model: "glm"))
-        let recorder = AgentRecorder(tape: tape, model: "glm", started: .now)
-        await recorder.observe(Appended(entry: LedgerEntry(seq: 1, kind: .item(.user("第一句"), .append))))
-        await recorder.observe(Appended(entry: LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "说到")), .append),
-                                                              requestStamp: RequestStamp(requestSeq: 1, sentSeqs: [1], runtimeContext: nil),
-                                                              usage: Self.usage, interrupted: true)))
-        await recorder.observe(CompactionAppended(entry: LedgerEntry(seq: 3, kind: .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)))))
-        await recorder.end(.done)
-        let text = try String(contentsOf: journal.fileURL(for: tape.id), encoding: .utf8)
-        // 只有带的那一条写,别的条目行没有
-        #expect(text.components(separatedBy: "\"usage\"").count == 2)
-        #expect(text.components(separatedBy: "\"interrupted\"").count == 2)
-        let restored = try #require(journal.restoreLedger())
-        let reply = try #require(restored.conversation.entries.first { $0.seq == 2 })
-        #expect(reply.usage == Self.usage && reply.interrupted)
-        #expect(restored.conversation.entries.first { $0.seq == 3 }?.usage == nil)
+        let (sessions, root) = try tempSessions("usage-pass-through")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try sessions.create(kind: AgentSessions.dialogueKind, model: "glm")
+        try session.append(.userMessage(UserMessage(id: "event:1", content: [.text(TextBlock(text: "第一句"))], source: .user)),
+                           surfaceOp: .append)
+        try session.append(.assistantMessage(AssistantMessageData(
+            turn: 1, step: 1,
+            message: SessionCore.AssistantMessage(id: "a1", content: [.text(TextBlock(text: "说到"))],
+                                                  source: ModelMessageSource(provider: "vela", model: "glm")),
+            stream: [], usage: SessionRequestAssembly.usage(Self.usage), interrupted: true)),
+            surfaceOp: .append)
+        try session.append(.userMessage(UserMessage(id: "event:2", content: [.text(TextBlock(text: "第二句"))], source: .user)),
+                           surfaceOp: .append)
+        await sessions.retire(session)  // 模拟进程退出:从盘上冷读
+
+        let events = try await sessions.events(of: session.id)
+        let replies = events.compactMap { event -> AssistantMessageData? in
+            guard case .assistantMessage(let data) = event.data else { return nil }
+            return data
+        }
+        #expect(replies.count == 1)
+        #expect(SessionRequestAssembly.usage(try #require(replies.first?.usage)) == Self.usage)
+        #expect(replies.first?.interrupted == true)
     }
 
-    @Test("结局的轻重:输出被截断比做完重、比到墙轻(一场里记最重的那一轮)")
-    func truncatedSeverity() {
-        #expect(MainAgentRunner.severity(.done) < MainAgentRunner.severity(.truncated))
-        #expect(MainAgentRunner.severity(.truncated) < MainAgentRunner.severity(.stepLimit))
-    }
-
-    @Test("任务结果带用量:收尾行跟着带(完成、失败都一样);没带为空,旧收尾行读回不报错")
+    @Test("任务结果带用量:收尾记录跟着带(完成、失败都一样);没带为空,旧收尾记录读回不报错")
     func taskRunEndCarriesUsage() throws {
         let completed = WorkerTaskResult(outcome: .completed(conclusion: "好了"), journalID: "j", noticesRead: 1, noticesUnread: 0,
                                          usage: Self.usage)

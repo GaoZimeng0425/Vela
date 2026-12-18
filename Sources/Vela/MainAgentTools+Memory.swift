@@ -7,8 +7,8 @@ import TaskBoard
 /// 主 Agent 翻记录、记笔记要用的记忆与会话记录(ADR-0024 4.9 第 2、3 条)
 struct MemoryAccess: Sendable {
     let store: MemoryStore
-    /// 干活 Agent 的会话记录(按任务号给原文);nil = 只给记忆
-    let journal: SessionJournal?
+    /// 干活 Agent 的会话(按任务号给原文);nil = 只给记忆
+    let sessions: AgentSessions?
     var now: @Sendable () -> Date = Date.init
 }
 
@@ -42,12 +42,12 @@ extension MainAgentTools {
         if let taskID {
             guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
             let card = board.card(taskID: taskID)
-            let lines = await Task.detached { Self.task(taskID, card: card, memory: memory) }.value
+            let lines = await Task.detached { await Self.task(taskID, card: card, memory: memory) }.value
             return .success(Self.bounded(lines, limit: Self.entryTotalLimit))
         }
         if let entry {
             let card = TaskDispatchReceipt.isWellFormedTaskID(entry) ? board.card(taskID: entry) : nil
-            let lines = await Task.detached { Self.entry(entry, card: card, memory: memory) }.value
+            let lines = await Task.detached { await Self.entry(entry, card: card, memory: memory) }.value
             return .success(Self.bounded(lines, limit: Self.entryTotalLimit))
         }
         return await candidates(query: query, from: from, to: to)
@@ -55,22 +55,27 @@ extension MainAgentTools {
 
     /// 按任务号:在跑的给看板上的状态;已结束的,会话记录还在给原文,已清给记忆里的档案;都没有答查无。
     /// 记忆只读一遍(`card`:看板上这张卡,主线程上先取好)
-    nonisolated static func task(_ taskID: String, card: TaskCard?, memory: MemoryAccess?) -> [String] {
+    nonisolated static func task(_ taskID: String, card: TaskCard?, memory: MemoryAccess?) async -> [String] {
         if let card, !card.column.isFinished { return boardLines(card) }
         let found = memory?.store.entry(id: taskID).flatMap { $0.kind == .taskArchive ? $0 : nil }
-        return task(taskID, card: card, archived: found, memory: memory)
+        return await task(taskID, card: card, archived: found, memory: memory)
     }
 
     /// 同上,记忆里的那条已经取好
-    nonisolated static func task(_ taskID: String, card: TaskCard?, archived: MemoryEntry?, memory: MemoryAccess?) -> [String] {
+    nonisolated static func task(_ taskID: String, card: TaskCard?, archived: MemoryEntry?, memory: MemoryAccess?) async -> [String] {
         if let card, !card.column.isFinished { return boardLines(card) }
         let journalID = archived?.taskArchive?.journalID ?? card?.journalID
-        if let journalID, let run = memory?.journal?.taskRun(journalID: journalID) {
+        if let journalID, let run = await memory?.sessions?.taskRun(sessionID: journalID) {
             return journalLines(run)
         }
         if let archived {
             // 会话记录不在(按保留期清掉,或 id 写法不对)、在却读不出(坏文件)、读得出却不是干活 Agent 的记录,三种分开说
-            let state = journalID.flatMap { memory?.journal?.segmentState(id: $0) } ?? .missing
+            let state: SegmentState
+            if let journalID, let found = await memory?.sessions?.segmentState(id: journalID) {
+                state = found
+            } else {
+                state = .missing
+            }
             let note = switch state {
             case .missing: "会话记录已清"
             case .unreadable: "会话记录读不出"
@@ -83,9 +88,9 @@ extension MainAgentTools {
     }
 
     /// 按编号取一条记忆的正文;是任务档案的照任务号的办法取(会话记录还在就给原文)
-    nonisolated static func entry(_ id: String, card: TaskCard?, memory: MemoryAccess?) -> [String] {
+    nonisolated static func entry(_ id: String, card: TaskCard?, memory: MemoryAccess?) async -> [String] {
         guard let found = memory?.store.entry(id: id) else { return ["查无:记忆里没有编号 \(id)"] }
-        if found.kind == .taskArchive { return task(id, card: card, archived: found, memory: memory) }
+        if found.kind == .taskArchive { return await task(id, card: card, archived: found, memory: memory) }
         var body = found.body.components(separatedBy: "\n")
         // 笔记:头部字段(出处、原话、时间)与正文之间的空行后标「正文:」——正文里自己写了「原话:」也分得清
         if found.kind == .note, let blank = body.firstIndex(of: "") { body.insert("正文:", at: blank + 1) }

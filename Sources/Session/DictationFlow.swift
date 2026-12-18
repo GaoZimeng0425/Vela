@@ -1,4 +1,6 @@
+import AgentCore
 import Foundation
+import SessionCore
 import Transcriber
 import ComputerUse
 import StatusSurface
@@ -22,8 +24,8 @@ public final class DictationFlow: SessionMode {
     private let status: any StatusPresenting
     private let sound: any FeedbackSounding
     private let stats: (any UsageStatsRecording)?
-    /// 会话记录(ADR-0020;nil = 不记)
-    private let journal: SessionJournal?
+    /// 会话核心(ADR-0020:一次听写一场会话;nil = 不记)
+    private let sessions: AgentSessions?
 
     private var partialTask: Task<Void, Never>?
     private var injectedText = ""
@@ -32,12 +34,12 @@ public final class DictationFlow: SessionMode {
     private var isFinishing = false
     /// 本轮还在实时上屏;AX 写不进去时关掉,改为松手后一次输入
     private var isLive = true
-    /// 本场记录写入端、松键时刻与按住时长(run(until:) 期间有值)
-    private var tape: SessionTape?
+    /// 本场的会话、松键时刻与按住时长(run(until:) 期间有值)
+    private var session: SessionLog?
     private var releasedAt: ContinuousClock.Instant?
     private var holdMs: Int?
-    /// 本场结局(先失败者为准)
-    private var outcome: (JournalEntry.SessionEnd.Outcome, String?) = (.done, nil)
+    /// 本场没听到内容(没有要输入的,不记输入方式)
+    private var heardNothing = false
 
     public init(
         transcriber: any Transcribing,
@@ -45,14 +47,14 @@ public final class DictationFlow: SessionMode {
         status: any StatusPresenting,
         sound: any FeedbackSounding = NoopSoundFeedback(),
         stats: (any UsageStatsRecording)? = nil,
-        journal: SessionJournal? = nil
+        sessions: AgentSessions? = nil
     ) {
         self.transcriber = transcriber
         self.injector = injector
         self.status = status
         self.sound = sound
         self.stats = stats
-        self.journal = journal
+        self.sessions = sessions
     }
 
     // MARK: - SessionMode
@@ -62,29 +64,32 @@ public final class DictationFlow: SessionMode {
     /// 半途被取消的 ⌘V 可能贴进旧剪贴板——一旦开始就跑完。
     public func run(until release: ReleaseSignal) async {
         let started = ContinuousClock.now
-        outcome = (.done, nil)
-        await startDictation()  // 先开麦,再写记录:记录的磁盘 I/O 不挡第一个字
-        tape = await journal?.open(.init(kind: .dictation))
+        heardNothing = false
+        await startDictation()  // 先开麦,再建会话:落盘不挡第一个字
+        session = try? sessions?.create(kind: AgentSessions.dictationKind)
         await release.wait()
         releasedAt = .now
         holdMs = started.duration(to: .now).milliseconds
         if Task.isCancelled {
             await abandon()
-            fail(.interrupted)
         } else {
             await Task { await self.finishDictation() }.value
         }
-        let (result, reason) = outcome
-        await tape?.record(.sessionEnd(.init(outcome: result, reason: reason, totalMs: started.duration(to: .now).milliseconds)))
-        tape = nil
+        if let session { await sessions?.retire(session) }
+        self.session = nil
         releasedAt = nil
         holdMs = nil
     }
 
-    /// 记下本场失败(已有失败则保留先到的)。
-    private func fail(_ result: JournalEntry.SessionEnd.Outcome, _ reason: String? = nil) {
-        guard outcome.0 == .done else { return }
-        outcome = (result, reason)
+    /// 本场会话里追加一条记录。载荷的形状与转换器给旧数据写的一致
+    private func note(_ type: VelaRecordType, _ value: some Encodable) {
+        guard let session else { return }
+        do {
+            let payload = try JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(value))
+            try session.append(.plugin(PluginRecord(type: type.rawValue, data: payload)))
+        } catch {
+            DebugLog.write("听写记录 \(type.rawValue) 没写进会话:\(error)")
+        }
     }
 
     // MARK: - 阶段
@@ -107,7 +112,6 @@ public final class DictationFlow: SessionMode {
         } catch {
             status.show(.error("听写启动失败:\(describe(error))"))
             sound.playError()
-            fail(.failed, "启动失败:\(describe(error))")
         }
     }
 
@@ -126,18 +130,17 @@ public final class DictationFlow: SessionMode {
             status.show(.error("终稿失败:\(describe(error))"))
             sound.playError()
             injectedText = ""
-            fail(.failed, "终稿失败:\(describe(error))")
             return
         }
         let final = transcript.text
         let finalizeMs = releasedAt.map { $0.duration(to: .now).milliseconds }
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
-        if final.isEmpty, injectedText.isEmpty { fail(.empty) }  // 没听到内容:没有要输入的,不记输入方式
+        heardNothing = final.isEmpty && injectedText.isEmpty  // 没听到内容:没有要输入的,不记输入方式
         let (landed, route) = await syncToText(final)
         // 先出字再写记录(含录音落盘):记录的 I/O 不挡输入
         await recordUtterance(transcript, finalizeMs: finalizeMs)
-        if outcome.0 != .empty { await tape?.record(.injection(.init(route: route, live: isLive, ok: landed))) }
+        if !heardNothing { note(.injection, JournalEntry.Injection(route: route, live: isLive, ok: landed)) }
         injectedText = ""
         guard landed else { return } // 失败形态留在胶囊上,不被 .idle 盖掉
         status.show(.idle)
@@ -159,10 +162,10 @@ public final class DictationFlow: SessionMode {
     }
 
     private func recordUtterance(_ transcript: FinalTranscript, finalizeMs: Int?) async {
-        await tape?.record(.utterance(.init(
-            text: transcript.text, degraded: transcript.degraded, segments: transcript.segments,
-            holdMs: holdMs, finalizeMs: finalizeMs)),
-            audio: transcript.audio)
+        var said = JournalEntry.Utterance(text: transcript.text, degraded: transcript.degraded, segments: transcript.segments,
+                                          holdMs: holdMs, finalizeMs: finalizeMs)
+        if let audio = transcript.audio, let session, let sessions { said.audio = sessions.saveAudio(audio, session: session) }
+        note(.utterance, said)
     }
 
     /// 等部分结果消费循环自然结束(流已由 endAndFinalize 终止;在途注入做完)。
@@ -228,12 +231,10 @@ public final class DictationFlow: SessionMode {
             return (true, "keystroke")
         case .skippedSecureField:
             status.show(.error("密码输入框,不自动输入"))
-            fail(.failed, "密码输入框")
             return (false, "secure")
         case .failed(let reason):
             status.show(.error("注入失败:\(reason)"))
             sound.playError()
-            fail(.failed, reason)
             return (false, "failed")
         }
     }

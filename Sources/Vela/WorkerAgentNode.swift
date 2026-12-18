@@ -2,6 +2,7 @@ import Foundation
 import AgentCore
 import EventCore
 import Session
+import SessionCore
 import TaskBoard
 
 /// 干活 Agent 的节点适配器(ADR-0024 4.2 第 5 条):一种活一个节点(id = 任务类型),都交给同一个 WorkerAgentPool。
@@ -40,14 +41,13 @@ final class WorkerAgentPool {
     private struct Waiting {
         let task: WorkerTask
         let dispatch: EmitHandle
-        var notices: [InboxMessage] = []
+        var notices: [UserMessage] = []
     }
 
     private struct Running {
         let task: WorkerTask
         let dispatch: EmitHandle
         let profile: AgentProfile
-        let inbox: AgentInbox
         var run: Task<Void, Never>?
         /// 收尾时才到、等结果发出后再回「没送到」的捎话与停止
         var late: [(handle: EmitHandle, of: Undelivered)] = []
@@ -72,7 +72,7 @@ final class WorkerAgentPool {
     /// 测试用闸门:一次运行交回结果之后、池子发结果之前调(插队格已关、结果还没发出的那一小段)
     private let afterRunReturned: (@MainActor (String) async -> Void)?
     /// 上次进程留下、还待取的直通事件(Webhook、定时):不自动跑,交给它在消息列表补一行「未处理」。
-    /// 8e 由组装根接到消息列表;没接时只是不显示(投递照样记出错)
+    /// 由组装根接到消息列表;没接时只是不显示(投递照样记出错)
     var onDiscardedEntry: (@MainActor (SubscriberEvent) -> Void)?
     /// 按根序号查日志里的事件(直通前查这条入口是否已套出过任务)
     private let eventsUnderRoot: @Sendable (Int) async -> [SubscriberEvent]
@@ -201,11 +201,12 @@ final class WorkerAgentPool {
 
     // MARK: - 捎话与停止
 
-    private func notice(_ taskID: String, _ message: InboxMessage, handle: EmitHandle) {
+    private func notice(_ taskID: String, _ message: UserMessage, handle: EmitHandle) {
         if let index = waiting.firstIndex(where: { $0.task.taskID == taskID }) {
             waiting[index].notices.append(message)
         } else if let run = running[taskID] {
-            if !run.inbox.steer(message) { running[taskID]?.late.append((handle, .notice)) }
+            // 插队格是那次运行的会话长住的:经运行器往里放;放不进(收尾中、插队格已不再读)记下等结果发出后回「没送到」
+            if runners[run.task.kind]?.steer(taskID: taskID, message) != true { running[taskID]?.late.append((handle, .notice)) }
         } else {
             emitUndelivered(taskID, handle: handle, of: .notice)
         }
@@ -249,14 +250,13 @@ final class WorkerAgentPool {
     }
 
     private func start(_ item: Waiting, runner: WorkerAgentRunner) {
-        let inbox = AgentInbox()
-        for message in item.notices { inbox.steer(message) }  // 排队时附上的话:开工后第一个步边界读到
         let taskID = item.task.taskID
-        running[taskID] = Running(task: item.task, dispatch: item.dispatch, profile: runner.profile, inbox: inbox)
+        running[taskID] = Running(task: item.task, dispatch: item.dispatch, profile: runner.profile)
         running[taskID]?.run = Task { @MainActor [weak self] in
             // 先认这件任务是谁起的(要查日志,异步):当面来的才按对话窗口上的权限档、才套「始终允许」清单
             let origin = await self?.origin(of: item.task.rootSeq) ?? .unattended
-            let result = await runner.run(item.task, inbox: inbox, origin: origin) { progress in
+            // 排队时附上的话由运行器在开工时放进这次运行的插队格:开工后第一个步边界读到
+            let result = await runner.run(item.task, notices: item.notices, origin: origin) { progress in
                 self?.emitProgress(taskID, progress, handle: item.dispatch)
             }
             await self?.afterRunReturned?(taskID)
@@ -301,7 +301,7 @@ final class WorkerAgentPool {
     }
 
     /// 用量合计写进结果事件的正文(ADR-0026 第 3 节):看板按 `TaskTokenUsage` 读,键名一样;没回报的可选项不写
-    static func usageJSON(_ usage: TokenUsage) -> JSON {
+    static func usageJSON(_ usage: AgentCore.TokenUsage) -> JSON {
         var object: [String: JSON] = [
             "input": .number(Double(usage.input)),
             "output": .number(Double(usage.output)),

@@ -1,11 +1,16 @@
 import Foundation
 import Testing
 import TestWaits
+import SessionCore
 @testable import AgentCore
 
 /// AgentLoop:全仓唯一的「观察 → 决策 → 执行 → 回喂」循环(假模型/假工具/假传感器)。
 @Suite("AgentLoop", .timeLimit(.minutes(1)))
 struct AgentLoopTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     // MARK: - 替身
 
     /// 按剧本逐轮回复的假模型(剧本耗尽后一直重复最后一条);记录每轮看到的条目。
@@ -72,7 +77,8 @@ struct AgentLoopTests {
         AgentLoop(model: model, tools: tools, sensors: sensor, system: "sys", maxSteps: maxSteps, events: events)
     }
 
-    private let start = Conversation(items: [.user("用户说:记一条")])
+    /// 这一轮开头的输入,由循环入账
+    private static let opening = [OpeningInput(id: nil, text: "用户说:记一条")]
 
     // MARK: - 用例
 
@@ -80,7 +86,8 @@ struct AgentLoopTests {
     func talkOnly() async throws {
         let tools = RecordingTools()
         let sensor = CountingSensor()
-        let outcome = try await loop(ScriptedModel([AssistantMessage(text: "十月十九")]), tools, sensor).run(start)
+        let session = try makeSession()
+        let outcome = try await loop(ScriptedModel([AssistantMessage(text: "十月十九")]), tools, sensor).run(session, opening: Self.opening)
         #expect(outcome.finalText == "十月十九")
         #expect(!outcome.hitStepLimit)
         #expect(tools.executed.isEmpty)
@@ -96,13 +103,14 @@ struct AgentLoopTests {
         ])
         let tools = RecordingTools()
         let sensor = CountingSensor()
-        let outcome = try await loop(model, tools, sensor).run(start)
+        let session = try makeSession()
+        let outcome = try await loop(model, tools, sensor).run(session, opening: Self.opening)
 
         #expect(tools.executed == ["open_app", "type_text"])
         #expect(sensor.count == 3)
         #expect(outcome.finalText == "都办好了")
         #expect(outcome.lastToolOK)
-        // 每轮只带最新观察;第三轮看到:user + assistant/result×2 + 最新观察
+        // 每轮只带最新观察,排在历史末尾(旧账的模型投影同一条规矩);第三轮看到:user + assistant/result×2 + 最新观察
         let third = model.requests[2]
         #expect(third.first == .user("用户说:记一条"))
         #expect(third.last == .observation(Observation(text: "屏幕#3")))
@@ -112,9 +120,20 @@ struct AgentLoopTests {
         }.count
         #expect(observationCount == 1)
         #expect(third.contains(.toolResult(callID: "c2", name: "type_text", result: .success("type_text 完成"))))
-        // 日志完整保留全部观察(压缩只发生在发给模型时):user + 3 观察 + 3 回复 + 2 结果
-        let expectedCount = 9
-        #expect(outcome.conversation.items.count == expectedCount)
+        // 日志完整保留全部观察(只带最新一份发生在发给模型时):3 条观察记录、3 条观察消息、3 条回复、2 条结果
+        #expect(session.events(of: "vela/observation").count == 3)
+        #expect(session.events(of: "assistant/message").count == 3)
+        #expect(session.events(of: "tool/result").count == 2)
+        #expect(session.events(of: "user/message").filter {
+            if case .userMessage(let message) = $0.data, case .runtimeContext = message.source { return true }
+            return false
+        }.count == 3)
+        // 轮与步的边界:一轮三步
+        #expect(session.events(of: "turn/start").count == 1)
+        #expect(session.kinds.filter { $0 == "step/start" }.count == 3)
+        #expect(session.kinds.filter { $0 == "step/end" }.count == 3)
+        #expect(session.kinds.filter { $0 == "turn/end" }.count == 1)
+        #expect(outcome.turn == 1)
     }
 
     @Test("一轮多个调用:只执行第一个(每个动作都要先看最新屏幕,也堵住「切前台后门控读到旧 app」的窗口),其余必须回一条未执行结果")
@@ -125,13 +144,11 @@ struct AgentLoopTests {
         ])
         let tools = RecordingTools()
         // 循环自己建事件实例时挂着内置挂钩(一步多调用的规则),与生产里的接法一样
-        let outcome = try await AgentLoop(model: model, tools: tools, sensors: CountingSensor(), system: "sys", maxSteps: 5).run(start)
+        let session = try makeSession()
+        let outcome = try await AgentLoop(model: model, tools: tools, sensors: CountingSensor(), system: "sys", maxSteps: 5)
+            .run(session, opening: Self.opening)
         #expect(tools.executed == ["open_app"])
-        let results = outcome.conversation.items.compactMap { item -> String? in
-            if case .toolResult(let id, _, let r) = item { return "\(id):\(r.ok)" }
-            return nil
-        }
-        #expect(results == ["a:true", "b:false"])
+        #expect(session.toolResults.map { "\($0.id):\($0.result.ok)" } == ["a:true", "b:false"])
     }
 
     @Test("步数上限:执行 maxSteps 步后强制收口,标记 hitStepLimit")
@@ -139,11 +156,19 @@ struct AgentLoopTests {
         let model = ScriptedModel([AssistantMessage(text: "再来", calls: [Self.call("c", "open_app")])])
         let tools = RecordingTools()
         let sensor = CountingSensor()
-        let outcome = try await loop(model, tools, sensor, maxSteps: 3).run(start)
+        let session = try makeSession()
+        let outcome = try await loop(model, tools, sensor, maxSteps: 3).run(session, opening: Self.opening)
         #expect(tools.executed.count == 3)
         #expect(sensor.count == 3)
         #expect(outcome.hitStepLimit)
         #expect(outcome.finalText == "再来")
+        // 收尾原因记在 `turn/end` 上
+        if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data {
+            #expect(end.turn == 1)
+            #expect(end.reason == .stepLimit)
+        } else {
+            Issue.record("没有 turn/end")
+        }
     }
 
     @Test("事件:thinking / textDelta / executing / toolFinished 按序上报")
@@ -153,32 +178,35 @@ struct AgentLoopTests {
             deltas: ["开"])
         let events = LoopEvents()
         let log = Broadcast.recording(on: events)
-        _ = try await loop(model, RecordingTools(), CountingSensor(), events: events).run(start)
+        let session = try makeSession()
+        _ = try await loop(model, RecordingTools(), CountingSensor(), events: events).run(session, opening: Self.opening)
         let call = Self.call("c1", "open_app")
-        let progress = log.all.filter {
-            switch $0 {
-            case .appended, .requestAppended: return false
-            default: return true
-            }
-        }
         let expected: [Broadcast] = [
             .thinking(step: 1), .textDelta("开"),
             .executing(step: 1, call: call), .toolFinished(call: call, result: .success("open_app 完成")),
             .thinking(step: 2), .textDelta("开"),
         ]
-        #expect(progress == expected)
+        #expect(log.all == expected)
     }
 
     @Test("模型抛错:包成 LoopAborted(reason「出错」)带回已入账的部分,原错误在 underlying")
     func modelErrorPropagates() async throws {
+        let session = try makeSession()
         do {
-            _ = try await loop(FailingModel(), RecordingTools(), CountingSensor()).run(start)
+            _ = try await loop(FailingModel(), RecordingTools(), CountingSensor()).run(session, opening: Self.opening)
             Issue.record("应当抛错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == LoopAborted.modelErrorReason)
             #expect(aborted.underlying is FailingModel.Boom)
-            #expect(aborted.conversation.items.first == .user("用户说:记一条"))
-            #expect(aborted.conversation.items.count == 2)  // user + 这一步的观察
+            // 这一步入账过的都在日志里:开头的输入(用户来源)、这一步的观察、这次没产出消息的尝试;收尾原因记在 `turn/end` 上
+            #expect(session.userTexts == ["用户说:记一条"])
+            if case .userMessage(let message)? = session.events(of: "user/message").first?.data {
+                #expect(message.source == .user)
+            }
+            #expect(session.events(of: "vela/observation").count == 1)
+            #expect(session.events(of: "assistant/attempt").count == 1)
+            #expect(session.kinds.last == "turn/end")
+            if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data { #expect(end.reason == .error(LlmFailure(message: LoopAborted.modelErrorReason, code: "UNKNOWN"))) }
         }
     }
 
@@ -192,14 +220,13 @@ struct AgentLoopTests {
         }
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("a", "open_app"), Self.call("b", "open_app")])])
         let loop = AgentLoop(model: model, tools: ThrowingTools(), sensors: CountingSensor(), system: "sys")
+        let session = try makeSession()
         do {
-            _ = try await loop.run(start)
+            _ = try await loop.run(session, opening: Self.opening)
             Issue.record("应当抛错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == LoopAborted.toolErrorReason)
-            let results = aborted.conversation.items.compactMap { item -> String? in
-                if case .toolResult(let id, _, let result) = item { return "\(id):\(result.detail)" } else { return nil }
-            }
+            let results = session.toolResults.map { "\($0.id):\($0.result.detail)" }
             #expect(results.count == 2)
             #expect(results.first?.hasPrefix("a:出错") == true)
             #expect(results.last == "b:未执行:前一个动作出错")
@@ -207,14 +234,15 @@ struct AgentLoopTests {
     }
 
     @Test("取消:已取消的任务不再问模型、不执行工具")
-    func cancellation() async {
+    func cancellation() async throws {
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("c", "open_app")])])
         let tools = RecordingTools()
         let agent = loop(model, tools, CountingSensor())
-        let start = self.start
+        let session = try makeSession()
+        let opening = Self.opening
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await agent.run(start)
+            return try await agent.run(session, opening: opening)
         }
         // 工单 13:取消现以 LoopAborted 交付(日志完整),underlying 保留取消语义
         do {
@@ -232,7 +260,7 @@ struct AgentLoopTests {
     /// 可打断的工具(run_script 等)被取消时以失败结果返回而不是抛错;循环要在工具返回后就认取消,
     /// 否则最后一步被打断时会照常收口(放提示音、播报「已执行 N 步」)。
     @Test("取消:最后一步执行中被打断 → 抛取消,不正常收口")
-    func cancelledDuringLastStep() async {
+    func cancelledDuringLastStep() async throws {
         final class CancellingTools: ToolExecuting, @unchecked Sendable {
             let specs = [ToolSpec(name: "run_script", description: "跑命令", parameters: [])]
             func execute(_ call: ToolCall) async throws -> ToolResult {
@@ -242,16 +270,14 @@ struct AgentLoopTests {
         }
         let model = ScriptedModel([AssistantMessage(text: "", calls: [Self.call("c", "run_script")])])
         let agent = AgentLoop(model: model, tools: CancellingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
-        let start = self.start
+        let session = try makeSession()
         // 工单 13:打断以 LoopAborted 交付,工具结果已入账(真实结果保留),运行器拿得到完整日志
         do {
-            _ = try await agent.run(start)
+            _ = try await agent.run(session, opening: Self.opening)
             Issue.record("expected LoopAborted")
         } catch let aborted as LoopAborted {
             #expect(aborted.underlying is CancellationError)
-            let results = aborted.conversation.items.compactMap { item -> String? in
-                if case .toolResult(let id, _, let result) = item, !result.ok { return "\(id)|\(result.detail)" } else { return nil }
-            }
+            let results = session.toolResults.filter { !$0.result.ok }.map { "\($0.id)|\($0.result.detail)" }
             #expect(results == ["c|已被打断,命令已终止"])  // 真实结果配对,不重复、不缺
         } catch {
             Issue.record("unexpected: \(error)")
@@ -270,56 +296,22 @@ struct AgentLoopTests {
             Self.call("c1", "press_key"), Self.call("c2", "press_key"),
         ])])
         let agent = AgentLoop(model: model, tools: DenyingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1)
+        let session = try makeSession()
         do {
-            _ = try await agent.run(start)
+            _ = try await agent.run(session, opening: Self.opening)
             Issue.record("expected LoopAborted")
         } catch let aborted as LoopAborted {
             #expect(aborted.underlying is GateDenied)
-            let texts = aborted.conversation.items.compactMap { item -> String? in
-                if case .toolResult(let id, _, let result) = item, !result.ok { return "\(id)|\(result.detail)" } else { return nil }
-            }
+            let texts = session.toolResults.filter { !$0.result.ok }.map { "\($0.id)|\($0.result.detail)" }
             #expect(texts == ["c1|已取消:放行被拒——终端里的回车需要放行", "c2|已取消:会话被打断"])
+            // 放行被拒记 `aborted{user}`
+            if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data {
+                #expect(end.reason == .aborted(reason: .user))
+            } else {
+                Issue.record("没有 turn/end")
+            }
         } catch {
             Issue.record("unexpected: \(error)")
-        }
-    }
-
-    // MARK: - appended(ADR-0020:会话记录逐条落盘的来源)
-
-    private static func appended(_ events: [Broadcast]) -> [ConversationItem] {
-        events.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
-    }
-
-    @Test("appended:每次追加日志都上报,起始条目 + 上报条目 = 最终日志")
-    func appendedMirrorsLog() async throws {
-        let model = ScriptedModel([
-            AssistantMessage(text: "先打开", calls: [Self.call("c1", "open_app"), Self.call("c2", "open_app")]),
-            AssistantMessage(text: "都办好了"),
-        ])
-        let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
-        let outcome = try await loop(model, RecordingTools(), CountingSensor(), events: events).run(start)
-        #expect(start.items + Self.appended(log.all) == outcome.conversation.items)
-    }
-
-    @Test("appended:中止路径(拒绝放行)补配对的条目也上报,与交付的日志一致")
-    func appendedMirrorsAbortedLog() async throws {
-        final class DenyingTools: ToolExecuting, @unchecked Sendable {
-            let specs = [ToolSpec(name: "press_key", description: "按键", parameters: [])]
-            func execute(_ call: ToolCall) async throws -> ToolResult { throw GateDenied(reason: "不放行") }
-        }
-        let model = ScriptedModel([AssistantMessage(text: "", calls: [
-            Self.call("c1", "press_key"), Self.call("c2", "press_key"),
-        ])])
-        let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
-        let agent = AgentLoop(model: model, tools: DenyingTools(), sensors: CountingSensor(), system: "sys", maxSteps: 1,
-                              events: events)
-        do {
-            _ = try await agent.run(start)
-            Issue.record("expected LoopAborted")
-        } catch let aborted as LoopAborted {
-            #expect(start.items + Self.appended(log.all) == aborted.conversation.items)
         }
     }
 

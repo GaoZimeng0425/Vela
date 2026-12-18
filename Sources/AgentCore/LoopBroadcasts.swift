@@ -1,6 +1,9 @@
 import Foundation
 
-// 循环的八种播报(ADR-0028 第 3 节):只通知、不返回结论。原先是一个枚举(`LoopEvent`),拆成了八个事件类型,行为不变
+// 循环的八种播报(ADR-0028 第 3 节):只通知、不返回结论。原先是一个枚举(`LoopEvent`),拆成了八个事件类型,行为不变。
+// 会话核心改成事件日志之后(ADR-0033 第 11.3 节「八种播报」),入账、读进输入、请求配置入账、压缩入账四种随账退役:
+// 循环不再发它们,它们原先带出的信息都是会话日志里的事件,界面与收件口改订阅投影变更与收件口通知。
+// 这四个类型暂留到运行器改接新收件口(戊块)时一起删,免得还没改写的调用方编不过。
 
 // MARK: - 八种播报(只通知,不返回结论)
 
@@ -53,7 +56,8 @@ public struct ToolFinished: LoopEvent, Equatable {
 }
 
 /// 入账:账上每追加一条会话条目(含中止补配对)。带着账序号与模型回复的请求戳。
-/// 从收件口读走的输入走 `InputRead`,不重复报
+/// 从收件口读走的输入走 `InputRead`,不重复报。
+/// 已退役(ADR-0033):循环不再发,类型暂留(见文件头)
 public struct Appended: LoopEvent, Equatable {
     public typealias Reply = Void
     public let entry: LedgerEntry
@@ -63,7 +67,8 @@ public struct Appended: LoopEvent, Equatable {
     public static let name = "appended"
 }
 
-/// 读进输入:步边界读进一条插队,已入账成 user 条目。带着事件 id,会话记录据此把条目与进格时的旁注对上
+/// 读进输入:步边界读进一条插队,已入账成 user 条目。带着事件 id,会话记录据此把条目与进格时的旁注对上。
+/// 已退役(ADR-0033):循环不再发,类型暂留(见文件头)
 public struct InputRead: LoopEvent, Equatable {
     public typealias Reply = Void
     public let message: InboxMessage
@@ -77,7 +82,8 @@ public struct InputRead: LoopEvent, Equatable {
     public static let name = "inputRead"
 }
 
-/// 请求配置入账:记下一条请求配置(ADR-0024 4.8 第 9 条)。不进任何投影,只给会话记录落盘
+/// 请求配置入账:记下一条请求配置(ADR-0024 4.8 第 9 条)。不进任何投影,只给会话记录落盘。
+/// 已退役(ADR-0033):循环不再发,类型暂留(见文件头)
 public struct RequestAppended: LoopEvent, Equatable {
     public typealias Reply = Void
     public let entry: LedgerEntry
@@ -88,7 +94,8 @@ public struct RequestAppended: LoopEvent, Equatable {
 }
 
 /// 压缩入账:压缩口在步边界追加了不进原样投影的账条目(替换条目、压缩记录)。给人看的视图不显示它;
-/// `CheckpointRecord` 从这里挑检查点
+/// `CheckpointRecord` 从这里挑检查点。
+/// 已退役(ADR-0033):循环不再发,类型暂留(见文件头)
 public struct CompactionAppended: LoopEvent, Equatable {
     public typealias Reply = Void
     public let entry: LedgerEntry

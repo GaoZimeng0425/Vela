@@ -24,18 +24,18 @@ struct MemoryArchiveUsageTests {
 
     @Test("对账从会话记录补档案:用量取收尾行记的;没收尾行或收尾行没带就不记")
     func runCarriesUsage() {
-        let end = JournalEntry.TaskRunEnd(result: "completed", conclusion: "好", noticesRead: 0, unreadNotices: [], usage: usage)
+        let end = TaskRunEnd(result: "completed", conclusion: "好", noticesRead: 0, unreadNotices: [], usage: usage)
         let run = ArchiveSources.TaskRun(journalID: "20261212-140317-000001", taskID: "t-2", kind: "desktop",
                                          instruction: "干", steps: [], startedAt: Date(timeIntervalSince1970: 0),
                                          endedAt: Date(timeIntervalSince1970: 60), end: end)
         #expect(MemoryArchiver.taskArchive(run).usage == "token 输入 28K(缓存 72%)· 输出 3K")
-        let bare = JournalEntry.TaskRunEnd(result: "completed", conclusion: "好", noticesRead: 0, unreadNotices: [])
+        let bare = TaskRunEnd(result: "completed", conclusion: "好", noticesRead: 0, unreadNotices: [])
         #expect(MemoryArchiver.taskArchive(runWithEnd(bare, from: run)).usage == nil)
         #expect(MemoryArchiver.taskArchive(runWithEnd(nil, from: run)).usage == nil)
     }
 
     /// 换一份收尾(或去掉收尾)
-    private func runWithEnd(_ end: JournalEntry.TaskRunEnd?, from run: ArchiveSources.TaskRun) -> ArchiveSources.TaskRun {
+    private func runWithEnd(_ end: TaskRunEnd?, from run: ArchiveSources.TaskRun) -> ArchiveSources.TaskRun {
         ArchiveSources.TaskRun(journalID: run.journalID, taskID: run.taskID, kind: run.kind, instruction: run.instruction,
                                steps: run.steps, startedAt: run.startedAt, endedAt: run.endedAt, end: end)
     }

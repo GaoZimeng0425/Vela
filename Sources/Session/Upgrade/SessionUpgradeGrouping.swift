@@ -5,10 +5,9 @@ import SessionCore
 // 分组(设计报告第 2 节):每本账转一场会话,41 个任务文件每个独立一场;被 restart 归档的、
 // 被 resume 切回的各算独立一本。只读:这些函数只做 contentsOfDirectory、文件读、JSONDecoder,
 // 不写盘、不改任何状态;不碰 prune,不用 ResumableCache。
-// 账的拼法复用现有只读代码:ledgerBooks 分本 → loadLedger(head:neededOnly:false) 整本读
-// (必须全量,默认 true 会按保留下界截链)→ rebuild 拼账(顺带给崩溃残留补「已取消」结果与替换,
+// 账的拼法用旧格式的只读读法(`Upgrade/Legacy/`):ledgerBooks 分本 → loadLedger(head:) 整本读 → rebuild 拼账(顺带给崩溃残留补「已取消」结果与替换,
 // 补出的条目按设计报告 3.9 属上一轮收尾)。孤儿旁注(有旁注、无账、非新账第一段的散文件)
-// 并进「头比它旧的最新一本」的日志尾,与 restoreLedger 的 orphanNotes 口径一致。
+// 并进「头比它旧的最新一本」的日志尾,与旧运行时重启拼账时并旁注的口径一致。
 
 /// 一场待转换的会话:旧段、拼好的账与规划要用的全部原料。
 struct UpgradeGroup {
@@ -117,7 +116,7 @@ enum SessionUpgradeGrouping {
             }
         }
         // 4. 散文件:不在任何本里、不是任务文件、有账的报警告;只有旁注的按孤儿并进
-        //    「头比它旧的最新一本」的日志尾(与 restoreLedger 的 orphanNotes 口径一致)。
+        //    「头比它旧的最新一本」的日志尾(与旧运行时重启拼账时并旁注的口径一致)。
         var orphans: [(id: String, notes: [(JournalEntry.InboxNote, Int64)])] = []
         for id in ids where !covered.contains(id) {
             guard let parsed = parsesByID[id], parsed.kind == .agent else { continue }
@@ -155,12 +154,11 @@ enum SessionUpgradeGrouping {
         let conversation: Conversation
         let seqsBySegment: [[Int]]
         if kind == .book {
-            // 必须全量:默认 neededOnly 会按保留下界截链,转换要整本;也不用 restoreLedger
-            // (它过 memoryLedger,丢视图下界前缀)。
-            guard let load = journal.loadLedger(head: sessionID, neededOnly: false) else { return nil }
-            parses = load.segments
+            // 整本读;不过旧运行时的 memoryLedger(它丢视图下界之前的前缀)。
+            guard let segments = journal.loadLedger(head: sessionID) else { return nil }
+            parses = segments
             guard parses.map(\.id) == segmentIDs else { return nil }
-            let rebuilt = SessionJournal.rebuild(load.segments)
+            let rebuilt = SessionJournal.rebuild(segments)
             conversation = rebuilt.conversation
             seqsBySegment = rebuilt.seqsByFile
         } else {

@@ -1,8 +1,10 @@
 import Foundation
 import Testing
 import TestWaits
+import AgentCore
 import Transcriber
 import ComputerUse
+import SessionCore
 import StatusSurface
 import Speaker
 @testable import Session
@@ -380,65 +382,78 @@ struct DictationFlowTests {
         #expect(status.phases.last == .idle)
     }
 
-    // MARK: - 会话记录(ADR-0020)
+    // MARK: - 会话记录(ADR-0033 第 11.3 节:一次听写一场会话,开场与收尾行没有了——分类在会话头,
+    // 记录是事件流里的 vela/utterance 与 vela/injection,载荷形状仍是 JournalEntry 那两份)
 
-    private func journalEntries(_ journal: SessionJournal) throws -> [JournalEntry] {
-        let names = try FileManager.default.contentsOfDirectory(atPath: journal.directory.path).filter { $0.hasSuffix(".jsonl") }
-        return try names.sorted().flatMap { try SessionJournal.readLines(journal.directory.appendingPathComponent($0)).map(\.entry) }
+    /// 听写的那场会话:盘上按种类只有这一场;交回分类与事件里的自有记录(按先后)
+    private func dictationRecords(_ sessions: AgentSessions) async throws
+        -> (kind: String?, records: [(type: String, data: SessionCore.JSONValue)]) {
+        let stored = await sessions.stored(kind: AgentSessions.dictationKind)
+        let snapshot = try #require(stored.first)
+        let events = try await sessions.events(of: snapshot.header.id)
+        let records = events.compactMap { event -> (type: String, data: SessionCore.JSONValue)? in
+            guard case .plugin(let record) = event.data else { return nil }
+            return (record.type, record.data)
+        }
+        return (snapshot.header.vela?.kind, records)
     }
 
-    private func tempJournal() -> SessionJournal {
-        SessionJournal(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-dict-\(UUID().uuidString)"))
+    private func decoded<T: Decodable>(_ value: SessionCore.JSONValue, as type: T.Type = T.self) -> T? {
+        try? JSONDecoder().decode(T.self, from: Data(value.encoded().utf8))
     }
 
     @Test func journalRecordsDictation() async throws {
         let t = ScriptedTranscriber()
         t.finalText = "你好世界"
-        let journal = tempJournal()
-        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let (sessions, root) = try tempSessions("dict")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), sessions: sessions)
         let release = ReleaseSignal()
         release.fire()
         await flow.run(until: release)
 
-        let all = try journalEntries(journal)
-        #expect(all.map(\.type) == ["session-start", "utterance", "injection", "session-end"])
-        guard case .sessionStart(let start) = all[0], case .utterance(let said) = all[1],
-              case .injection(let injection) = all[2], case .sessionEnd(let end) = all[3] else {
-            Issue.record("记录形状不对"); return
-        }
-        #expect(start.kind == .dictation)
+        let (kind, records) = try await dictationRecords(sessions)
+        // 开场行换成了会话头的分类;不再有收尾行
+        #expect(kind == AgentSessions.dictationKind)
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue, VelaRecordType.injection.rawValue])
+        let said = try #require(decoded(records[0].data, as: JournalEntry.Utterance.self))
         #expect(said.text == "你好世界" && said.holdMs != nil && said.finalizeMs != nil)
+        let injection = try #require(decoded(records[1].data, as: JournalEntry.Injection.self))
         #expect(injection.ok && injection.live && injection.route == "ax")
-        #expect(end.outcome == .done)
     }
 
     @Test func journalRecordsInterruptedDictation() async throws {
         let t = ScriptedTranscriber()
         t.finalText = "不该出现"
-        let journal = tempJournal()
-        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let (sessions, root) = try tempSessions("dict-interrupted")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), sessions: sessions)
         let task = Task { await flow.run(until: ReleaseSignal()) }
         await t.waitUntilBegun()
         task.cancel()
         _ = await TestWaits.finished(task)  // 打断后收麦收尾;实现退化时不挂死,到点报红
 
-        let all = try journalEntries(journal)
-        #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])  // 被打断也留下原话,但不输入
-        if case .utterance(let said) = all[1] { #expect(said.text == "不该出现") }
-        if case .sessionEnd(let end) = all.last { #expect(end.outcome == .interrupted) }
+        let (_, records) = try await dictationRecords(sessions)
+        // 被打断也留下原话,但不输入(以前收尾行记 .interrupted)
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue])
+        let said = try #require(decoded(records[0].data, as: JournalEntry.Utterance.self))
+        #expect(said.text == "不该出现")
     }
 
     @Test func journalRecordsEmptyDictation() async throws {
         let t = ScriptedTranscriber()
         t.finalText = ""
-        let journal = tempJournal()
-        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), journal: journal)
+        let (sessions, root) = try tempSessions("dict-empty")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), sessions: sessions)
         let release = ReleaseSignal()
         release.fire()
         await flow.run(until: release)
-        let all = try journalEntries(journal)
-        #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])
-        if case .sessionEnd(let end) = all.last { #expect(end.outcome == .empty) }
+        let (_, records) = try await dictationRecords(sessions)
+        // 没听到内容:留下原话(空),没有注入记录(以前收尾行记 .empty)
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue])
+        let said = try #require(decoded(records[0].data, as: JournalEntry.Utterance.self))
+        #expect(said.text == "")
     }
 
     @Test func journalRecordsInjectionFailure() async throws {
@@ -446,18 +461,16 @@ struct DictationFlowTests {
         t.finalText = "写不进去"
         let inj = RecordingInjector()
         inj.injectOutcome = .failed(reason: "目标拒收")
-        let journal = tempJournal()
-        let flow = DictationFlow(transcriber: t, injector: inj, status: RecordingStatus(), journal: journal)
+        let (sessions, root) = try tempSessions("dict-failed")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: inj, status: RecordingStatus(), sessions: sessions)
         let release = ReleaseSignal()
         release.fire()
         await flow.run(until: release)
 
-        let all = try journalEntries(journal)
-        guard case .injection(let injection) = all.first(where: { $0.type == "injection" }),
-              case .sessionEnd(let end) = all.last else {
-            Issue.record("缺 injection / session-end"); return
-        }
-        #expect(!injection.ok && injection.route == "failed")
-        #expect(end.outcome == .failed && end.reason == "目标拒收")
+        let (_, records) = try await dictationRecords(sessions)
+        let record = try #require(records.first { $0.type == VelaRecordType.injection.rawValue })
+        let injection = try #require(decoded(record.data, as: JournalEntry.Injection.self))
+        #expect(!injection.ok && injection.route == "failed")  // 失败的原因进浮窗,不再写收尾行
     }
 }

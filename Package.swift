@@ -69,9 +69,9 @@ let package = Package(
         .target(name: "ComputerUse", dependencies: ["AgentCore"]),
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         // 会话核心(ADR-0033):只追加的事件日志是唯一的事实,收件口、给模型的历史、界面都是它的投影。
-        // 叶子,只依赖 Foundation,在 AgentCore 下面(切换后循环的每个记录点换成往这里追加事件)
+        // 叶子,只依赖 Foundation,在 AgentCore 下面:循环的每个记录点往这里追加事件(切换,ADR 第 11.3 节)
         .target(name: "SessionCore"),
-        .target(name: "AgentCore"),
+        .target(name: "AgentCore", dependencies: ["SessionCore"]),
         .target(name: "EventCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         // 任务看板(ADR-0024 4.6):叶子,只依赖 Foundation;事件以自己的值类型进来,节点适配器在组装根
         .target(name: "TaskBoard"),
@@ -88,8 +88,7 @@ let package = Package(
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore", "TestWaits"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface", "TestWaits"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
-        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits"],
-                    exclude: ["Fixtures"]),
+        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits"]),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
         .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge", "ProcessRunner", "TestWaits"]),
@@ -98,7 +97,7 @@ let package = Package(
         .testTarget(name: "CommonToolsTests", dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits"]),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore", "TestWaits"]),
         .testTarget(name: "SessionCoreTests", dependencies: ["SessionCore", "TestWaits"]),
-        .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore", "TestWaits"], exclude: ["Fixtures"]),
+        .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore", "SessionCore", "TestWaits"], exclude: ["Fixtures"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", "TestWaits", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard", "TestWaits"]),
         .testTarget(name: "MemoryTests", dependencies: ["Memory"]),

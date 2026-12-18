@@ -134,8 +134,8 @@ struct MemoryArchiverTests {
     func sweepSkipsCardsBeyondRetention() async throws {
         let board = TaskLedger()
         let day: TimeInterval = 86_400
-        let old = Self.now.timeIntervalSince1970 - Double(SessionJournal.retentionDays + 1) * day
-        let recent = Self.now.timeIntervalSince1970 - Double(SessionJournal.retentionDays - 1) * day
+        let old = Self.now.timeIntervalSince1970 - Double(AgentSessions.retentionDays + 1) * day
+        let recent = Self.now.timeIntervalSince1970 - Double(AgentSessions.retentionDays - 1) * day
         try board.apply(event(1, "task.desktop", "t-old", source: "main", body: #"{"instruction":"很久以前"}"#, at: old - 60))
         try board.apply(event(2, "task.completed", "t-old", source: "desktop", body: #"{"conclusion":"好"}"#, at: old))
         try board.apply(event(3, "task.desktop", "t-recent", source: "main", body: #"{"instruction":"前些天"}"#, at: recent - 60))

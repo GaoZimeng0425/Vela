@@ -2,11 +2,13 @@ import Foundation
 import Testing
 import TestWaits
 import AgentCore
+import SessionCore
 import StatusSurface
 import Transcriber
 @testable import Session
 
 /// 语音入口的前一段(ADR-0024 4.4 第 10 条):按住只管收音识别,说出的话交出去这一场就结束。
+/// 原话与录音记进一句一场的会话(`vela/utterance`,ADR-0033 第 11.3 节),先交出再落盘。
 @MainActor
 @Suite("UtteranceCapture", .timeLimit(.minutes(1)))
 struct UtteranceCaptureTests {
@@ -27,9 +29,10 @@ struct UtteranceCaptureTests {
         var captured: [CapturedUtterance] = []
     }
 
-    private func capture(_ text: String, selection: String = "", sink: Sink, panel: Panel = Panel()) -> UtteranceCapture {
-        UtteranceCapture(transcriber: Transcriber(text: text), status: panel, selectedText: { selection },
-                         onUtterance: { sink.captured.append($0) })
+    private func capture(_ text: String, selection: String = "", sink: Sink, panel: Panel = Panel(),
+                         sessions: AgentSessions? = nil) -> UtteranceCapture {
+        UtteranceCapture(transcriber: Transcriber(text: text), status: panel, sessions: sessions,
+                         selectedText: { selection }, onUtterance: { sink.captured.append($0) })
     }
 
     @Test("松键交出这句话:原话、入账写法(用户说 + 选中的文字)、选区;浮窗常驻原话")
@@ -101,20 +104,31 @@ struct UtteranceCaptureTests {
         #expect(sink.captured.isEmpty)
     }
 
-    @Test("先交出这句话再写盘:交出时记录文件里还没有这句")
+    @Test("先交出这句话再写盘:交出时会话文件还没有;说完落盘一场会话,原话在 vela/utterance 里")
     func handsOverBeforeRecording() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-capture-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let (sessions, root) = try tempSessions("capture")
+        defer { try? FileManager.default.removeItem(at: root) }
         var filesAtHandOver: [String]?
-        let mode = UtteranceCapture(transcriber: Transcriber(text: "说一句"), status: Panel(), journal: SessionJournal(directory: dir),
+        let mode = UtteranceCapture(transcriber: Transcriber(text: "说一句"), status: Panel(), sessions: sessions,
                                     onUtterance: { _ in
-            filesAtHandOver = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            filesAtHandOver = (try? FileManager.default.contentsOfDirectory(atPath: root.path))?
+                .filter { $0.hasSuffix(".jsonl") } ?? []
         })
         let release = ReleaseSignal()
         release.fire()
         await mode.run(until: release)
         #expect(filesAtHandOver == [])
-        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).contains { $0.hasSuffix(".jsonl") })
+        // 落盘的是一句一场的会话,只记了这句话(没有可接的对话内容)
+        let stored = await sessions.stored(kind: AgentSessions.dialogueKind)
+        #expect(stored.count == 1)
+        let events = try await sessions.events(of: try #require(stored.first?.header.id))
+        let said = events.compactMap { event -> JournalEntry.Utterance? in
+            guard case .plugin(let record) = event.data, record.type == VelaRecordType.utterance.rawValue else { return nil }
+            return try? JSONDecoder().decode(JournalEntry.Utterance.self, from: Data(record.data.encoded().utf8))
+        }
+        #expect(said.first?.text == "说一句")
+        #expect(said.first?.degraded == false)
+        #expect(said.first?.holdMs != nil && said.first?.finalizeMs != nil)
     }
 
     @Test("被打断(Esc / 点按)作废:关麦,不交")

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import TestWaits
+import SessionCore
 @testable import AgentCore
 
 /// 一步执行多个调用(ADR-0026 第 7 节)与出错兜底(4.2、4.3)在循环里的行为。
@@ -10,6 +11,10 @@ import TestWaits
 /// 不是挂死(反向验证时两处都是这么卡住的)
 @Suite("循环:一步多个调用与出错兜底", .timeLimit(.minutes(1)))
 struct LoopBatchTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     /// 能排先后顺序的工具:每个调用进来先登记、等 `release` 才返回(**用到它的测试必须放行,否则循环一直等**)。
     /// `failing` 里的回失败,`denying` 里的抛放行被拒,`cancellable` 里的被取消时抛取消。记下执行完的先后
     final class HoldTools: ToolExecuting, @unchecked Sendable {
@@ -127,12 +132,15 @@ struct LoopBatchTests {
 
     private typealias Trail = LoopEventsTests.Trail
 
-    private func results(_ log: Conversation) -> [(id: String, result: ToolResult)] {
-        log.items.compactMap { if case .toolResult(let id, _, let result) = $0 { (id, result) } else { nil } }
+    /// 这些剧本开头的那句话
+    private static let task = [OpeningInput(id: nil, text: "任务")]
+
+    private func results(_ session: SessionLog) -> [(id: String, result: ToolResult)] {
+        session.toolResults.map { ($0.id, $0.result) }
     }
 
-    private func replies(_ log: Conversation) -> [AssistantMessage] {
-        log.items.compactMap { if case .assistant(let message) = $0 { message } else { nil } }
+    private func replies(_ session: SessionLog) -> [AssistantMessage] {
+        session.loggedItems.compactMap { if case .assistant(let message) = $0 { message } else { nil } }
     }
 
     /// 一条回复里发这几个调用
@@ -162,7 +170,8 @@ struct LoopBatchTests {
         let model = ScriptedLoopModel([beat(["look", "read_image", "look"], ids: ["a", "b", "c"]), .say("好")])
         let finished = Trail()
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events(finished: finished))
-        async let done = loop.run(Conversation(items: [.user("任务")]))  // 子任务:测试到时限被取消时循环跟着取消
+        let session = try makeSession()
+        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b", "c"])
         #expect(started)
         // 放行一个、等它执行完、再放下一个:一起放行的话谁先跑完由调度定,机器忙时先后会翻
@@ -173,7 +182,7 @@ struct LoopBatchTests {
         let outcome = try await done
         #expect(tools.finishedOrder == ["c", "b", "a"])
         #expect(finished.all == ["c", "b", "a"])
-        let paired = results(outcome.conversation)
+        let paired = results(session)
         #expect(paired.map(\.id) == ["a", "b", "c"])
         #expect(paired.map(\.result.detail) == ["a 完成", "b 完成", "c 完成"])
         #expect(outcome.finalText == "好")
@@ -186,7 +195,8 @@ struct LoopBatchTests {
         let tools = HoldTools(parallel: ["look", "read_image"])
         let model = ScriptedLoopModel([beat(["look", "read_image", "look", "read_image", "look", "read_image"], ids: ids), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
-        async let done = loop.run(Conversation(items: [.user("任务")]))  // 子任务:测试到时限被取消时循环跟着取消
+        let session = try makeSession()
+        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
         let first = await tools.waitStarted(["a", "b", "c", "d"])
         #expect(first)
         #expect(tools.started == ["a", "b", "c", "d"])  // 第 5 个还在排队
@@ -198,8 +208,8 @@ struct LoopBatchTests {
         let sixth = await tools.waitStarted(["f"])
         #expect(sixth)
         tools.release("c", "d", "e", "f")
-        let outcome = try await done
-        #expect(results(outcome.conversation).map(\.id) == ids)
+        _ = try await done
+        #expect(results(session).map(\.id) == ids)
     }
 
     @Test("排在会改屏幕的动作后面的不执行;它前面的照常执行,一批回来才轮到它")
@@ -207,7 +217,8 @@ struct LoopBatchTests {
         let tools = HoldTools(parallel: ["look"], fresh: ["click"])
         let model = ScriptedLoopModel([beat(["look", "click", "look"], ids: ["a", "b", "c"]), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
-        async let done = loop.run(Conversation(items: [.user("任务")]))  // 子任务:测试到时限被取消时循环跟着取消
+        let session = try makeSession()
+        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
         let aStarted = await tools.waitStarted(["a"])
         #expect(aStarted)
         #expect(tools.started == ["a"])  // 会改屏幕的 b 要等 a 那一批回来
@@ -215,8 +226,8 @@ struct LoopBatchTests {
         let bStarted = await tools.waitStarted(["b"])
         #expect(bStarted)
         tools.release("b")
-        let outcome = try await done
-        let paired = results(outcome.conversation)
+        _ = try await done
+        let paired = results(session)
         #expect(paired.map(\.id) == ["a", "b", "c"])
         #expect(paired[0].result == .success("a 完成"))
         #expect(paired[1].result == .success("b 完成"))
@@ -229,12 +240,13 @@ struct LoopBatchTests {
         tools.failing = ["read_image"]
         let model = ScriptedLoopModel([beat(["read_image", "look"], ids: ["a", "b"]), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
-        async let done = loop.run(Conversation(items: [.user("任务")]))  // 子任务:测试到时限被取消时循环跟着取消
+        let session = try makeSession()
+        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b"])
         #expect(started)
         tools.release("a", "b")
         let outcome = try await done
-        #expect(results(outcome.conversation).map(\.result) == [.failure("a 没干成"), .success("b 完成")])
+        #expect(results(session).map(\.result) == [.failure("a 没干成"), .success("b 完成")])
         #expect(outcome.lastToolOK)  // 按顺序最后一个(look)成功了
         #expect(outcome.finalText == "好")
     }
@@ -246,7 +258,8 @@ struct LoopBatchTests {
         tools.cancellable = ["look"]
         let model = ScriptedLoopModel([beat(["read_image", "look", "list_apps"], ids: ["a", "b", "c"])])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
-        async let done = loop.run(Conversation(items: [.user("任务")]))  // 子任务:测试到时限被取消时循环跟着取消
+        let session = try makeSession()
+        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b", "c"])
         #expect(started)
         tools.release("c")  // c 先做完
@@ -257,7 +270,7 @@ struct LoopBatchTests {
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "放行被拒")
             #expect(aborted.underlying is GateDenied)
-            let paired = results(aborted.conversation)
+            let paired = results(session)
             #expect(paired.map(\.id) == ["a", "b", "c"])
             #expect(paired.map(\.result.detail) == ["已取消:放行被拒——把这张图片发给视觉模型识别?", "已取消:会话被打断", "c 完成"])
         }
@@ -270,7 +283,8 @@ struct LoopBatchTests {
         tools.denying = ["read_image": "把这张图片发给视觉模型识别?"]
         let model = ScriptedLoopModel([beat(["look", "look", "look", "read_image", "look", "look"], ids: ids)])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
-        async let done = loop.run(Conversation(items: [.user("任务")]))  // 子任务:测试到时限被取消时循环跟着取消
+        let session = try makeSession()
+        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b", "c", "d"])
         #expect(started)
         tools.release("d")  // d 被拒:这一批收场;e、f 还在排队
@@ -281,7 +295,7 @@ struct LoopBatchTests {
             #expect(aborted.reason == "放行被拒")
             // a、b、c 被取消后照旧走完(没声明被取消时抛),真结果入账;e、f 没开始
             #expect(Set(tools.finishedOrder) == ["a", "b", "c"])
-            let paired = results(aborted.conversation)
+            let paired = results(session)
             #expect(paired.map(\.id) == ids)
             #expect(paired[0].result == .success("a 完成"))
             #expect(paired[3].result.detail == "已取消:放行被拒——把这张图片发给视觉模型识别?")
@@ -323,15 +337,17 @@ struct LoopBatchTests {
             return .noOpinion
         }
         let loop = AgentLoop(model: model, tools: HoldTools(fresh: ["click"]), sensors: nil, system: "sys", events: loopEvents)
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: Self.task)
         #expect(outcome.truncated)
         #expect(outcome.droppedCalls == 1)
         #expect(outcome.finalText == "写到一半")
         #expect(!outcome.stuck && !outcome.hitStepLimit)
-        #expect(results(outcome.conversation).isEmpty)
-        #expect(replies(outcome.conversation) == [AssistantMessage(text: "写到一半")])
+        #expect(results(session).isEmpty)
+        #expect(replies(session) == [AssistantMessage(text: "写到一半")])
         #expect(model.requests.count == 1)
         #expect(endings.all == ["truncated"])
+        if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data { #expect(end.reason == .maxTokens) }
     }
 
     @Test("收尾那一问自己被截断:结局不变,收尾文字照常入账")
@@ -342,7 +358,7 @@ struct LoopBatchTests {
             event.reason == .stepLimit ? .onceMore(tail: TailAddition(perStep: ["请写明进展"])) : .noOpinion
         }
         let loop = AgentLoop(model: model, tools: ScriptedTools(specs: ["click"]), sensors: nil, system: "sys", maxSteps: 1, events: loopEvents)
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        let outcome = try await loop.run(try makeSession(), opening: Self.task)
         #expect(outcome.hitStepLimit)
         #expect(!outcome.truncated)
         #expect(outcome.finalText == "做到一半就")
@@ -350,50 +366,53 @@ struct LoopBatchTests {
         #expect(model.requests.last?.tools.isEmpty == true)  // 收尾那次不带工具
     }
 
-    @Test("被打断时已说出的文字入账:只含文字、带「被打断」标记与请求戳;下一次请求带着它")
+    @Test("被打断时已说出的文字入账:只含文字、带「被打断」标记;下一次请求带着它")
     func interruptedSpeechIsRecorded() async throws {
         let loopEvents = events()
         let deltas = Trail()
         loopEvents.on("记文字") { (event: TextDelta) in deltas.note(event.text) }
         let loop = AgentLoop(model: HaltingModel(), tools: HoldTools(), sensors: nil, system: "sys", events: loopEvents)
-        let run = Task { try await loop.run(Conversation(items: [.user("任务")])) }  // 这一条要中途自己取消,用独立的任务
+        let session = try makeSession()
+        let run = Task { try await loop.run(session, opening: Self.task) }  // 这一条要中途自己取消,用独立的任务
         let spoke = await until { !deltas.all.isEmpty }
         #expect(spoke)
         run.cancel()
-        var ledger = Conversation()
         do {
             _ = try await TestWaits.result(run)
             Issue.record("应当被打断")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "打断")
-            ledger = aborted.conversation
         }
-        guard let spoken = ledger.entries.last(where: { if case .assistant? = $0.item { true } else { false } }) else {
+        let spoken = session.events(of: "assistant/message").last
+        guard case .assistantMessage(let data)? = spoken?.data else {
             Issue.record("没有入账的半句")
             return
         }
-        #expect(spoken.item == .assistant(AssistantMessage(text: "我先")))
-        #expect(spoken.interrupted)
-        #expect(spoken.requestStamp != nil)
+        #expect(SessionRequestAssembly.reply(from: data.message.content) == AssistantMessage(text: "我先"))
+        #expect(data.interrupted == true)
         // 下一次请求带着那半句:模型看得到自己说到哪
         let next = ScriptedLoopModel([.say("接着说")])
-        _ = try await AgentLoop(model: next, tools: HoldTools(), sensors: nil, system: "sys", events: events()).run(ledger)
+        _ = try await AgentLoop(model: next, tools: HoldTools(), sensors: nil, system: "sys", events: events()).run(session)
         #expect(next.requests.first?.items.contains(.assistant(AssistantMessage(text: "我先"))) == true)
     }
 
-    @Test("接口回报了用量:挂在回复那条账上,与请求戳并列;没回报的是空")
+    @Test("接口回报了用量:随回复入账;没回报的是空")
     func usageOnLedger() async throws {
         var first = ScriptedBeat.call("c1", "click")
         first.usage = TokenUsage(input: 2_400, output: 80, cachedInput: 2_100)
         let model = ScriptedLoopModel([first, .say("好")])
         // 这里的工具立刻返回(`HoldTools` 要等放行,用在这里会一直等)
         let loop = AgentLoop(model: model, tools: ScriptedTools(specs: ["click"]), sensors: nil, system: "sys", events: events())
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
-        let stamped = outcome.conversation.entries.filter { $0.requestStamp != nil }
-        #expect(stamped.count == 2)
-        #expect(stamped[0].usage == TokenUsage(input: 2_400, output: 80, cachedInput: 2_100))
-        #expect(stamped[1].usage == nil)
-        #expect(stamped.allSatisfy { !$0.interrupted })
+        let session = try makeSession()
+        _ = try await loop.run(session, opening: Self.task)
+        let replies = session.events(of: "assistant/message").compactMap { event -> SessionCore.AssistantMessageData? in
+            if case .assistantMessage(let data) = event.data { return data }
+            return nil
+        }
+        #expect(replies.count == 2)
+        #expect(replies[0].usage.map(SessionRequestAssembly.usage) == TokenUsage(input: 2_400, output: 80, cachedInput: 2_100))
+        #expect(replies[1].usage == nil)
+        #expect(replies.allSatisfy { $0.interrupted != true })
     }
 
     @Test("吐了字之后断流:重试,只记完整的回复(那一半不入账);重发前再发一次「思考中」,界面据此清掉草稿")
@@ -409,9 +428,12 @@ struct LoopBatchTests {
         }
         let model = ScriptedLoopModel([broke, .say("完整", deltas: ["完", "整"])])
         let loop = AgentLoop(model: model, tools: HoldTools(fresh: ["click"]), sensors: nil, system: "sys", events: loopEvents)
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        let session = try makeSession()
+        _ = try await loop.run(session, opening: Self.task)
         #expect(failures.all == ["断流"])
-        #expect(replies(outcome.conversation) == [AssistantMessage(text: "完整")])
+        #expect(replies(session) == [AssistantMessage(text: "完整")])
+        // 吐了一半的那次不入回复,记一次没产出消息的尝试
+        #expect(session.events(of: "assistant/attempt").count == 1)
         #expect(model.requests.count == 2)
         #expect(trail.all.filter { $0 == "thinking" }.count == 2)
     }

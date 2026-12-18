@@ -305,6 +305,29 @@ struct SessionReviewStoreTests {
         try appendTurnStart(first, turn: 1)
         #expect(seen.all == ["turn/end#1", "turn/start#0"])
     }
+
+    @Test("同一场会话移出登记处之后再接回来是一个新对象:事件观察者照样接上——新对象落在旧对象的地址上不算「已经接过了」")
+    func reopenedSessionGetsObservers() throws {
+        let store = SessionStore()
+        let seen = Trail()
+        _ = store.addEventObserver { session, event in seen.note("\(session.id)#\(event.seq.value)") }
+        // 建、记一条、移出、丢开,接连两百次:新对象迟早落在刚释放的旧对象的地址上
+        for round in 0..<200 {
+            let session = try store.create("same-\(round % 2)")
+            try appendTurnStart(session, turn: round)
+            #expect(seen.all.count == round + 1, "第 \(round) 轮:观察者没收第 \(round) 条")
+            store.remove(session.id)
+        }
+    }
+
+    @Test("播报期间被移出登记处的会话,不会被迟到的「播报完成」重新打开:门一旦关上就不再开")
+    func lateAnnouncementDoesNotReopenDetachedSession() throws {
+        let session = try SessionLog(id: "s")
+        session.beginStoreAnnouncement()
+        session.storeDetached()
+        session.storeAnnouncementCompleted()
+        #expect(throws: SessionError.self) { try session.append(.turnStart(TurnStartData(turn: 0))) }
+    }
 }
 
 @Suite("评审修复:投影登记处的报错口子", .timeLimit(.minutes(1)))
@@ -437,8 +460,8 @@ struct SessionReviewProjectionFixTests {
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for turn in 0..<400 {
-                    try? session.append(.turnStart(TurnStartData(turn: turn)))
-                    try? session.append(.turnEnd(TurnEndData(turn: turn, reason: .completed)))
+                    _ = try? session.append(.turnStart(TurnStartData(turn: turn)))
+                    _ = try? session.append(.turnEnd(TurnEndData(turn: turn, reason: .completed)))
                 }
             }
             group.addTask {

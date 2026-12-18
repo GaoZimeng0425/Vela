@@ -18,9 +18,10 @@ struct MainAgentNode: EventNode {
 /// 主 Agent 的工具发事件时用当前这一轮最近读进账的那条输入的句柄,深度与根序号由 hub 按它推算。
 /// 句柄在那条输入的那一轮结束(或被手动停止作废)时放掉。
 ///
-/// 重启(启动界线以下的投递,ADR-0024 4.4 第 9 条):用户的话、Webhook、定时不自动跑(待取的上屏标「未处理」、
-/// 记「出错:进程重启时丢弃」,已取的跳过);任务结果三类只接两种——上次还待取的,和上次收下了却没转述的
-/// (主 Agent 从会话记录读回的 `unreadEventIDs`)。组装根让 hub 从这些里最早的一条起重放一遍,其余已处理过的跳过。
+/// 重启(启动界线以下的投递,ADR-0024 4.4 第 9 条;ADR-0033 第 11.1 节改了后半句):上次进程收下时已经进了收件口的输入
+/// 留在会话日志里,重启后由运行器接着处理,重投来的只是回执;任务结果是既成的事实,没进过收件口的照常收下转述;
+/// 用户的话、Webhook、定时没进过收件口的不自动跑(上次待取的在消息列表上补一行「未处理」,投递记出错)。
+/// hub 接上时从「待取」接着取;原来那套「收下了却没转述的事件重投」不再需要——没读的输入都在日志里,跟着对话接回来
 @MainActor
 final class MainAgentPort {
     let runner: MainAgentRunner
@@ -46,23 +47,25 @@ final class MainAgentPort {
         }
     }
 
-    /// 建口并定接上的方式(主 Agent 已装好账之后调):查启动时主 Agent 名下还待取的投递,
-    /// 有上次待取或收下了却没转述的事件就从最早那条起重放,否则接着取
+    /// 建口(主 Agent 已接回上一场对话之后调):查启动时主 Agent 名下还待取的投递;上次进程收下、还没读的输入
+    /// 留在收件口里等着接着处理,它们的产出句柄随上一个进程没了,按原事件从日志库里重新拿回来
     static func prepare(runner: MainAgentRunner, hub: EventHub, boundary: Int,
-                        skills: MainAgentSkills? = nil) async -> (port: MainAgentPort, start: DeliveryStart) {
+                        skills: MainAgentSkills? = nil) async -> MainAgentPort {
         let store = await hub.store
         let pending = Set((try? store?.deliveries(for: TaskRouteRules.mainNodeID, states: [.pending]))?.map(\.seq) ?? [])
         let port = MainAgentPort(runner: runner, startupBoundary: boundary, pendingAtStartup: pending, skills: skills) { seq in
             try? store?.events(in: seq...seq).events.first?.type
         }
-        let from = replayStart(unreadEventIDs: runner.unreadEventIDs, pending: pending, boundary: boundary)
-        return (port, from.map { .replay(from: $0) } ?? .resume)
+        await port.reattachHandles(hub: hub)
+        return port
     }
 
-    /// 重启后要从哪条起重放(上次待取的、没转述的事件里最早的一条);没有就不重放
-    static func replayStart(unreadEventIDs: Set<String>, pending: Set<Int>, boundary: Int) -> Int? {
-        let unread = unreadEventIDs.compactMap(MainAgentRunner.seq(of:))
-        return (unread + pending.filter { $0 <= boundary }).min()
+    /// 给收件口里还没读的输入重新拿回产出句柄;那条事件读不出的拿不到(接着处理时主 Agent 发不了事件)
+    private func reattachHandles(hub: EventHub) async {
+        for id in runner.pendingInputIDs {
+            guard let seq = MainAgentRunner.seq(of: id), let handle = await hub.deliveryHandle(node: TaskRouteRules.mainNodeID, eventSeq: seq) else { continue }
+            handles[id] = handle
+        }
     }
 
     /// 还留着的句柄数(测试用)
@@ -75,24 +78,19 @@ final class MainAgentPort {
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
         guard let input = try await input(for: event) else { return }
-        if event.seq <= startupBoundary {
-            let wasPending = pendingAtStartup.contains(event.seq)
-            // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果三类是既成的事实,照常转述——上次待取的,
-            // 和上次收下了却没转述的(主 Agent 从会话记录认领);重放里已处理过的跳过。
-            // 用户的话、Webhook、定时不自动跑:上次待取的(从没进过收件口)在消息列表上补一行「未处理」,投递记出错;
-            // 进过收件口却没读的,主 Agent 回填时已标「未处理」
-            guard input.source == .task else {
-                guard wasPending else { return }
-                runner.showDiscarded(input)
-                throw WorkerDeliveryRejected.discardedOnRestart
-            }
-            guard wasPending || runner.claimUnreadEvent(input.id) else { return }
+        // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
+        // 用户的话、Webhook、定时没进过收件口的不自动跑:上次待取的(还没交到主 Agent 手上进程就退出了)在消息列表上补一行
+        // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
+        if event.seq <= startupBoundary, input.source != .task, !runner.hasReceived(input.id) {
+            guard pendingAtStartup.contains(event.seq) else { return }
+            runner.showUnprocessed(input)
+            throw WorkerDeliveryRejected.discardedOnRestart
         }
-        // 放进格(或开新运行)是同步的;等这条的旁注写盘之后才回 hub——hub 一记「已取」,文件里已有旁注,
-        // 这之后进程退出,重启时它算没读
-        guard let noted = runner.receive(input) else { return }  // 同一条已收过:不登记句柄
+        // 放进收件口(或开新运行)是同步的;等这条落了盘才回 hub(ADR-0033 第 11.4 节)——hub 一记「已取」,日志里已有它,
+        // 这之后进程退出,重启接得回它。同一条已在收件口里(上次进程收下、没回执就退出的):只回执,不重复登记句柄
+        guard runner.receive(input) else { return }
         handles[input.id] = emit
-        await noted.value
+        await runner.flush()
     }
 
     /// 事件 → 主 Agent 的输入;不该叫醒主 Agent 的(已停止的失败)返回 nil

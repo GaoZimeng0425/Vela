@@ -87,6 +87,9 @@ public enum SessionPersistenceError: Error, Sendable, CustomStringConvertible {
     /// Vela 自有:扁平布局(`<root>/<id>.jsonl`)要求会话 id 能直接当文件名用,不能的当场拒绝。
     /// DSH 的对应物是 encodeSegment 的逐字转义(format.ts:201-216);Vela 不改写文件名,只收安全 id。
     case invalidSessionId(SessionId)
+    /// Vela 自有:接续盘上已有的会话(接线 `SessionPersistenceBinding.attach`)时,要发布的活会话
+    /// 不是盘上那场的延续——事件不是以盘上事件开头,或头、继承前缀长度与盘上存的不同。
+    case attachMismatch(message: String)
 
     public var description: String {
         switch self {
@@ -103,6 +106,7 @@ public enum SessionPersistenceError: Error, Sendable, CustomStringConvertible {
         case .formatUnsupported(let message, _): return message
         case .invalidSessionId(let sessionId):
             return "session id \"\(sessionId)\" cannot be used as a session file name"
+        case .attachMismatch(let message): return message
         }
     }
 }

@@ -1,12 +1,14 @@
 import AgentCore
 import Foundation
+import SessionCore
 import Testing
 @testable import Memory
 @testable import Session
 @testable import TaskBoard
 @testable import Vela
 
-/// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条;第 6 节第 7 步验收)
+/// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条;第 6 节第 7 步验收)。
+/// 会话记录侧按 ADR-0033 摆:干活 Agent 的运行是一场任务会话的事件日志,读走 `AgentSessions` 的读路径(第 11.6 节)
 @MainActor
 @Suite("翻记录与记下来", .timeLimit(.minutes(1)))
 struct MemoryHistoryToolsTests {
@@ -16,10 +18,11 @@ struct MemoryHistoryToolsTests {
         FileManager.default.temporaryDirectory.appendingPathComponent("vela-history-\(name)-\(UUID().uuidString)")
     }
 
-    private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, journal: SessionJournal? = nil,
+    private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, sessions: AgentSessions? = nil,
                            now: Date = Date(), search: [String] = [], incomplete: Bool = false) -> MainAgentTools {
         MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil,
-                       memory: MemoryAccess(store: store, journal: journal, now: { now }), ledgerSearch: { _, _ in (search, incomplete) })
+                       memory: MemoryAccess(store: store, sessions: sessions, now: { now }),
+                       ledgerSearch: { _, _ in (search, incomplete) })
     }
 
     private func run(_ tools: MainAgentTools, _ name: String, _ args: [String: String]) async throws -> ToolResult {
@@ -35,14 +38,36 @@ struct MemoryHistoryToolsTests {
                                        recordedAt: Date().timeIntervalSince1970 - 60 + Double(seq), body: Data(json.utf8)))
     }
 
-    /// 一份干活 Agent 的会话记录(开场 + 任务说明 + 一步 + 收尾)
-    private func writeRun(_ journal: SessionJournal, id: String, taskID: String) async {
-        let tape = SessionTape(id: id, journal: journal, now: Date.init)
-        await tape.record(.sessionStart(.init(kind: .task, taskRun: .init(taskID: taskID, profile: "desktop", triggerSeq: 3, rootSeq: 1))))
-        await tape.record(.item(ItemRecord(item: .user("〔任务 \(taskID) · desktop〕\n建备忘录"), ledgerSeq: 1)))
-        await tape.record(.item(ItemRecord(item: .toolResult(callID: "c1", name: "run_script", result: .success("建好了一条")),
-                                           ms: 40, ledgerSeq: 2)))
-        await tape.record(.sessionEnd(.init(outcome: .done, totalMs: 100, taskRun: .init(result: "completed", conclusion: "建好了"))))
+    /// 任务的收尾记录 → 日志里的一条自有记录
+    private func endRecord(_ end: TaskRunEnd) throws -> SessionEventData {
+        .plugin(PluginRecord(type: VelaRecordType.taskRunEnd.rawValue,
+                             data: try JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(end))))
+    }
+
+    /// 一次工具调用与其结果(进任务会话的日志:调用不带 surface 标记,结果原样追加)
+    private func toolStep(_ session: SessionLog, callID: String, name: String, detail: String, turn: Int = 1, step: Int = 1) throws {
+        try session.append(.toolCall(ToolCallData(turn: turn, step: step, callId: callID, name: name, arguments: "{}")))
+        try session.append(.toolResult(ToolResultData(turn: turn, step: step, message: ToolResultMessage(
+            id: "r-\(callID)", content: [.text(TextBlock(text: detail))],
+            source: ToolMessageSource(callId: callID), toolCallId: callID))), surfaceOp: .append)
+    }
+
+    /// 一份干活 Agent 的会话(开场任务说明 + 一步 + 收尾),写完落盘并放开(与真实运行一样:结束就 retire)
+    private func writeRun(_ sessions: AgentSessions, id: String, taskID: String, instruction: String = "建备忘录",
+                          end: TaskRunEnd = TaskRunEnd(result: "completed", conclusion: "建好了")) async throws {
+        let session = try sessions.store.create(id, meta: SessionHeaderMeta(vela: VelaSessionHeader(
+            kind: AgentSessions.taskKind, taskRun: TaskRunHeader(taskID: taskID, profile: "desktop", triggerSeq: 3, rootSeq: 1))))
+        try session.append(.userMessage(UserMessage(id: "opening", content: [.text(TextBlock(text: "〔任务 \(taskID) · desktop〕\n\(instruction)"))],
+                                                    source: .user)), surfaceOp: .append)
+        try toolStep(session, callID: "c1", name: "run_script", detail: "建好了一条")
+        try session.append(endRecord(end))
+        try await sessions.store.flush(session)
+        await sessions.retire(session)
+    }
+
+    /// 会话文件的路径(一场一个文件)
+    private func sessionFile(_ root: URL, _ id: String) -> URL {
+        root.appendingPathComponent("\(id).jsonl")
     }
 
     // MARK: - 按任务号
@@ -52,12 +77,13 @@ struct MemoryHistoryToolsTests {
         let board = TaskLedger()
         try apply(board, 1, "task.desktop", "t-run", #"{"instruction":"还在跑的活"}"#)
         let store = MemoryStore(directory: temp("task"))
-        let journal = SessionJournal(directory: temp("task-j"))
+        let root = temp("task-j")
+        let sessions = try AgentSessions(root: root) { _ in }
         let journalID = "20261213-100000-aaaaaa"
-        await writeRun(journal, id: journalID, taskID: "t-done")
+        try await writeRun(sessions, id: journalID, taskID: "t-done")
         try store.archiveTask(TaskArchive(taskID: "t-done", kind: "desktop", instruction: "建备忘录", outcome: .completed,
                                           conclusion: "建好了", endedAt: Date(), journalID: journalID))
-        let tools = makeTools(board, store: store, journal: journal)
+        let tools = makeTools(board, store: store, sessions: sessions)
 
         let running = try await search(tools, ["task_id": "t-run"])
         #expect(running.hasPrefix("原文 · 看板上的任务 t-run(desktop,"))
@@ -67,20 +93,26 @@ struct MemoryHistoryToolsTests {
         #expect(original.hasPrefix("原文 · 任务 t-done 的会话记录 \(journalID)"))
         #expect(original.contains("结果:完成——建好了") && original.contains("- run_script:建好了一条"))
 
+        let file = sessionFile(root, journalID)
+        let flushed = try String(contentsOf: file, encoding: .utf8)
         // 手动删掉会话记录:给记忆里的档案,标明「记忆」
-        try FileManager.default.removeItem(at: journal.fileURL(for: journalID))
+        try FileManager.default.removeItem(at: file)
         let remembered = try await search(tools, ["task_id": "t-done"])
         #expect(remembered.hasPrefix("记忆 · 任务档案 t-done(会话记录已清)"))
         #expect(remembered.contains("结果:完成——建好了"))
-        // 文件还在却读不出(坏内容):照样给档案,但标「读不出」,不说已清
-        try Data("不是会话记录\n".utf8).write(to: journal.fileURL(for: journalID))
+        // 文件还在却读不出(头行完好,正文有本构建不认识的事件类型,读路径当场拒):照样给档案,但标「读不出」,不说已清
+        let header = try #require(flushed.split(separator: "\n").first)
+        let badEvent = "{\"type\":\"agent/not-in-this-build\",\"seq\":0,\"time\":0,\"data\":{}}"
+        try "\(header)\n\(badEvent)\n".write(to: file, atomically: true, encoding: .utf8)
         let unreadable = try await search(tools, ["task_id": "t-done"])
         #expect(unreadable.hasPrefix("记忆 · 任务档案 t-done(会话记录读不出)"))
-        // 读得出、却是主 Agent 的记录(不是干活 Agent 的):不说读不出
-        try FileManager.default.removeItem(at: journal.fileURL(for: journalID))
-        let agent = SessionTape(id: journalID, journal: journal, now: Date.init)
-        await agent.record(.sessionStart(.init(kind: .agent)))
-        await agent.record(.ledger(LedgerEntry(seq: 1, kind: .item(.user("别的"), .append))))
+        // 读得出、却是主 Agent 的记录(会话头没有任务属性):不说读不出
+        try FileManager.default.removeItem(at: file)
+        let agent = try sessions.store.create(journalID, meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.dialogueKind)))
+        try agent.append(.userMessage(UserMessage(id: "other", content: [.text(TextBlock(text: "别的"))], source: .user)),
+                         surfaceOp: .append)
+        try await sessions.store.flush(agent)
+        await sessions.retire(agent)
         let other = try await search(tools, ["task_id": "t-done"])
         #expect(other.hasPrefix("记忆 · 任务档案 t-done(会话记录不是干活 Agent 的)"))
 
@@ -260,10 +292,10 @@ struct MemoryHistoryToolsTests {
     @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")
     func historyFromMemoryOnlyEndToEnd() async throws {
         let store = MemoryStore(directory: temp("e2e-memory"))
-        let journal = SessionJournal(directory: temp("e2e-memory-j"))
+        let sessions = try AgentSessions(root: temp("e2e-memory-j")) { _ in }
         try store.archiveTask(TaskArchive(taskID: "t-gone", kind: "desktop", instruction: "建备忘录", outcome: .completed,
                                           conclusion: "建好了", endedAt: Date(), journalID: "20261101-100000-aaaaaa"))
-        let tools = makeTools(store: store, journal: journal)
+        let tools = makeTools(store: store, sessions: sessions)
         let model = Model([MainAgentNodeTests.call(MainAgentTools.searchToolName, ["task_id": "t-gone"]),
                            WorkerAgentPoolTests.say("上次建好了备忘录")])
         let main = MainAgentRunner(model: model, tools: tools, status: AgentAssemblyTests.Panel())
@@ -293,11 +325,35 @@ struct MemoryHistoryToolsTests {
         #expect(store.entries().isEmpty)
     }
 
-    /// 主 Agent 账上某个工具的结果(按入账先后)
+    /// 主 Agent 账上某个工具的结果(按入账先后):日志里结果记的是内容,工具名从发出调用的那条回复对回来
     private func toolResults(_ main: MainAgentRunner, _ name: String) -> [ToolResult] {
-        (main.lastLog?.entries ?? []).compactMap { entry in
-            if case .item(.toolResult(_, name, let result), .append) = entry.kind { result } else { nil }
+        guard let session = main.session else { return [] }
+        var names: [String: String] = [:]
+        var results: [ToolResult] = []
+        for event in session.snapshotEvents() {
+            switch event.data {
+            case .assistantMessage(let data):
+                for block in data.message.content {
+                    if case .toolCall(let call) = block { names[call.id] = call.name }
+                }
+            case .toolResult(let data) where names[data.message.toolCallId] == name:
+                results.append(ToolResult(ok: data.message.isError != true,
+                                          detail: SessionRequestAssembly.text(of: data.message.content)))
+            default:
+                break
+            }
         }
+        return results
+    }
+
+    /// 这场对话里字面对得上的一条入账用户的话(原样追加的,按先后取第一条):笔记的出处序号就是它的
+    private func saidSeq(_ main: MainAgentRunner, containing needle: String) -> Int? {
+        guard let session = main.session else { return nil }
+        for event in session.snapshotEvents() {
+            guard case .userMessage(let message) = event.data, event.surfaceOp == .append else { continue }
+            if SessionRequestAssembly.text(of: message.content).contains(needle) { return event.seq.value }
+        }
+        return nil
     }
 
     @Test("端到端:用户说「记下来」,主 Agent 照抄成笔记、出处是那句的账序号;插话读进账的那句同样作出处;「别记了」删掉;重新开始后记忆条数不变")
@@ -316,18 +372,17 @@ struct MemoryHistoryToolsTests {
         tools.userInputs = { [weak main] in main?.turnUserInputs ?? [] }
         main.receive(.person(id: "event:1", source: .voice, transcript: "记下来:周报用中文"))
         await main.settle()
+        let firstSeq = try #require(saidSeq(main, containing: "记下来:周报用中文"))
         let first = try #require(store.entry(id: "n-dddddd"))
-        #expect(first.body.contains("周报用中文") && first.body.contains("#1") && first.body.contains("event:1"))
+        #expect(first.body.contains("#\(firstSeq)") && first.body.contains("event:1"))
 
-        // 第二轮:模型回话时插进一句,下一步读进账,照抄它记笔记——出处是插话入账的序号
+        // 第二轮:模型回话时插进一句,下一步读进账,照抄它记笔记——出处是插话入账的那条事件的序号
         main.receive(.person(id: "event:2", source: .text, transcript: "再说一件"))
         try await signal.until { model.requests.count == 3 }
         main.receive(.person(id: "event:3", source: .text, transcript: "会议纪要发群里,记一下"))
         model.release(3)
         await main.settle()
-        let steerSeq = try #require(main.lastLog?.entries.first { entry in
-            if case .item(.user(let text), .append) = entry.kind { text.contains("会议纪要发群里") } else { false }
-        }?.seq)
+        let steerSeq = try #require(saidSeq(main, containing: "会议纪要发群里"))
         let second = try #require(store.entry(id: "n-eeeeee"))
         #expect(second.body.contains("#\(steerSeq)") && second.body.contains("event:3"))
 

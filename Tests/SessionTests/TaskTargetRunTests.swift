@@ -31,7 +31,7 @@ struct TaskTargetRunTests {
         let runner = WorkerAgentRunner(profile: profile, model: ControlledModel([ControlledModel.call(call), ControlledModel.say("好了")]),
                                        tools: probe, sensors: sensor, approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 })
         let task = WorkerTask(taskID: "t-\(kind)", kind: kind, instruction: "做事", triggerSeq: 1, rootSeq: 1)
-        _ = await runner.run(task, inbox: AgentInbox()) { _ in }
+        _ = await runner.run(task) { _ in }
         return probe
     }
 
@@ -82,8 +82,7 @@ struct TaskTargetRunTests {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.say("好了")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: probe, sensors: sensor,
                                        approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 })
-        _ = await runner.run(WorkerTask(taskID: "t-h1", kind: "desktop", instruction: "做事", triggerSeq: 1, rootSeq: 1),
-                             inbox: AgentInbox()) { _ in }
+        _ = await runner.run(WorkerTask(taskID: "t-h1", kind: "desktop", instruction: "做事", triggerSeq: 1, rootSeq: 1)) { _ in }
         let memo = TaskTarget.App(pid: 55, name: "备忘录")
         #expect(probe.inner.all == [memo, memo])          // 第二步仍是备忘录,不是 Slack
         let observed = model.requests.compactMap { request in
@@ -109,8 +108,7 @@ struct TaskTargetRunTests {
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: TargetProbe(), sensors: sensor,
                                        approvals: approvals, permissions: PermissionState(), frontmostBundleID: { scene.actionTarget.bundleID }, landing: { $0 })
         let run = Task {
-            await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1),
-                             inbox: AgentInbox()) { _ in }
+            await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1)) { _ in }
         }
         await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-term"] }  // 弹了确认
         approvals.decide(taskID: "t-term", approved: true)
@@ -153,8 +151,7 @@ struct TaskTargetRunTests {
             approvals: approvals, permissions: PermissionState(), frontmostBundleID: { actionTarget.bundleID },
             landing: { LandingExecutor(inner: $0, target: actionTarget, elements: fields) })
         let run = Task {
-            await runner.run(WorkerTask(taskID: "t-land", kind: "desktop", instruction: "跑命令", triggerSeq: 1, rootSeq: 1),
-                             inbox: AgentInbox()) { _ in }
+            await runner.run(WorkerTask(taskID: "t-land", kind: "desktop", instruction: "跑命令", triggerSeq: 1, rootSeq: 1)) { _ in }
         }
         await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-land"] }
         #expect(probe.all.count == 1)  // 第一步(落在备忘录)没问就执行了;第二步落在终端,停在确认上

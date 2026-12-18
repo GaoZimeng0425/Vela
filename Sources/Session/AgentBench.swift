@@ -1,5 +1,6 @@
 import Foundation
 import AgentCore
+import SessionCore
 
 /// 固定任务集对照(ADR-0026 第 5 节探针第二步):思考回传开 / 关两种模式,跑同一个真实循环、同一份提示词与挂钩,
 /// 只有工具和屏幕换成模拟的——不发到真桌面、不读真屏幕,所以结论只说明「多步任务里的判断与操作」,
@@ -154,7 +155,7 @@ public enum AgentBench {
     /// 重试策略照挂,只是不记不显示——一次网络抖动不该把整件任务记成出错
     private static func makeEvents() -> LoopEvents {
         let events = LoopEvents()
-        ModelRetryHook(policy: RetryPolicy(), journal: { _ in }, on: events)
+        ModelRetryHook(policy: RetryPolicy(), on: events)
         WrapUpPrompt(on: events)
         SpinDetection(events)
         CallRule(events)
@@ -180,7 +181,8 @@ public enum AgentBench {
         var ending = "done"
         var finalText = ""
         do {
-            let outcome = try await loop.run(Conversation(), opening: [OpeningInput(id: nil, text: task.instruction)])
+            let outcome = try await loop.run(SessionLog(id: "bench-\(task.id)-\(mode.label)-\(rep)"),
+                                             opening: [OpeningInput(id: nil, text: task.instruction)])
             finalText = outcome.finalText
             ending = Self.ending(of: outcome, after: ending)
         } catch {
@@ -199,18 +201,20 @@ public enum AgentBench {
         let board = SimMainTools(specs: options.mainToolSpecs, kinds: options.dispatchKinds)
         let clock = ContinuousClock()
         let started = clock.now
-        var ledger = Conversation()
+        // 一场不落盘的会话从头用到尾;对照里没有插话,每一轮的话都当作开场输入
+        let sessions = AgentSessions()
+        let session = try? sessions.create(kind: "bench")
         var calls: [[ToolCall]] = []
         var replies: [String] = []
         var ending = "done"
         for text in task.turns {
             let before = await board.callCount()
-            // 每一轮新开一个收件口:对照里没有插队,结果都是当作下一轮的输入喂回去的
+            guard let session else { ending = "error:SessionCreateFailed"; break }
             let loop = AgentLoop(model: tap, tools: board, sensors: nil, system: MainAgentPrompt.text,
-                                 maxSteps: options.maxMainSteps, inbox: AgentInbox(), events: makeEvents())
+                                 maxSteps: options.maxMainSteps, inbox: AgentInbox(session: session, handle: sessions.inboxHandle),
+                                 events: makeEvents())
             do {
-                let outcome = try await loop.run(ledger, opening: [OpeningInput(id: nil, text: text)])
-                ledger = outcome.conversation
+                let outcome = try await loop.run(session, opening: [OpeningInput(id: nil, text: text)])
                 replies.append(outcome.finalText)
                 calls.append(await board.calls(since: before))
                 ending = Self.ending(of: outcome, after: ending)

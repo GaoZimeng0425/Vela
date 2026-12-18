@@ -1,131 +1,107 @@
 import Foundation
 import Testing
 import AgentCore
+import SessionCore
 @testable import Session
 
-/// 重启拼账的正确性(ADR-0024 4.8):补的结果不让链分叉;没有结果的调用怎么收口;同一次运行换过段的「未处理」。
+/// 重启接回的正确性(ADR-0024 4.8;ADR-0033 第 11.6 节):补的收尾不让链分叉;
+/// 清理留最新一场对话,它收件口里没读的旁注照样在。
 @MainActor
 @Suite("长期会话·重启拼账", .timeLimit(.minutes(1)))
 struct LongSessionRestartTests {
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+
     private static let call = ToolCall(id: "c1", name: "shell", args: [:])
 
-    private static func makeFlow(_ model: LedgerScriptedModel, journal: SessionJournal) -> MainAgentRunner {
-        makeMainRunner(model, journal: journal)
+    private static func makeFlow(_ model: LedgerScriptedModel, sessions: AgentSessions) -> MainAgentRunner {
+        makeMainRunner(model, sessions: sessions)
     }
 
-    /// 账上 c1 的结果有几条、是否紧跟在发出 c1 的那条回复之后。
-    private static func filler(in log: Conversation) -> (count: Int, adjacent: Bool) {
-        let items = log.items
-        let results = items.indices.filter { if case .toolResult("c1", _, _) = items[$0] { true } else { false } }
-        let callIndex = items.firstIndex { if case .assistant(let m) = $0 { m.calls.contains(call) } else { false } }
-        return (results.count, results.first.map { $0 == (callIndex ?? -2) + 1 } ?? false)
+    /// 把落盘的事件原样冷读回来(重启拼回的内容就是它;活会话的 `events(of:)` 走内存,
+    /// 接回的活日志末尾还会多一条生命周期的 session/end-seed 标记,这里要的是盘上的字节)
+    private func diskEvents(_ sessions: AgentSessions, _ id: String) async throws -> [SessionEvent] {
+        let handle = try #require(await sessions.persistence?.open(id, access: .read))
+        defer { Task { try? await handle.close() } }
+        return try await handle.read(offset: nil, length: nil)
     }
 
-    @Test("补「已取消」→ 连开两轮 → 重启:补的结果只一条、紧跟调用,账与运行期逐条相同")
+    /// 日志里 c1 的结果有几条、是否紧跟在发出 c1 的那条回复后面。
+    private static func filler(in events: [SessionEvent]) -> (count: Int, adjacent: Bool) {
+        let results = events.filter { event in
+            guard case .toolResult(let data) = event.data else { return false }
+            return data.message.toolCallId == Self.call.id
+        }
+        let callEvent = events.first { event in
+            guard case .assistantMessage(let data) = event.data else { return false }
+            return data.message.content.contains { block in
+                if case .toolCall(let block) = block { return block.id == Self.call.id }
+                return false
+            }
+        }
+        return (results.count, results.first.map { filler in
+            guard let callEvent else { return false }
+            return filler.seq.value == callEvent.seq.value + 1
+        } ?? false)
+    }
+
+    /// 上次进程留下的半截轮:开场一句 + 带一条调用的回复,步没关(调用的结果没入账)。
+    /// 建好、落盘、从登记处拿掉(模拟进程退出),接回时补收尾
+    private static func makeHalfOpenTurn(_ sessions: AgentSessions, id: String, said: String) async throws {
+        let session = try sessions.store.create(id, meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.dialogueKind, model: "glm")))
+        try session.append(.turnStart(TurnStartData(turn: 1)))
+        try session.append(.stepStart(StepStartData(turn: 1, step: 1)))
+        try session.append(.userMessage(UserMessage(id: "typed:\(said)", content: [.text(TextBlock(text: "〔打字 · typed:\(said)〕\n用户说:「\(said)」"))],
+                                                    source: .user)), surfaceOp: .append)
+        try session.append(.assistantMessage(AssistantMessageData(
+            turn: 1, step: 1,
+            message: SessionCore.AssistantMessage(id: "a-half",
+                                                  content: [.toolCall(ToolCallBlock(id: Self.call.id, name: Self.call.name,
+                                                                                    arguments: Self.call.arguments.encoded()))],
+                                                  source: ModelMessageSource(provider: "vela", model: "glm")),
+            stream: [])), surfaceOp: .append)
+        await sessions.retire(session)
+    }
+
+    @Test("补「已取消」→ 连开两轮 → 重启:补的结果只一条、紧跟调用,日志与运行期逐条相同")
     func fillerDoesNotForkChain() async throws {
-        let journal = tempLedgerJournal("rewrite-fork")
-        _ = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
-            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「跑一下」"), .append))),
-            .ledger(LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "", calls: [Self.call])), .append))),
-        ])
+        let (sessions, root) = try tempSessions("rewrite-fork")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await Self.makeHalfOpenTurn(sessions, id: "20200101-100000-aaaaaa", said: "跑一下")
         let model = LedgerScriptedModel([AssistantMessage(text: "好")])
-        let flow = Self.makeFlow(model, journal: journal)
+        let flow = Self.makeFlow(model, sessions: sessions)
+        let restored = try #require(await sessions.latestDialogue())
+        flow.restore(restored)
         await flow.run(typed: "改短一点")
         await flow.run(typed: "接着说")
-        let restarted = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
-        let log = try #require(restarted.lastLog)
-        #expect(log == flow.lastLog)
-        let filler = Self.filler(in: log)
+        let session = try #require(flow.session)
+        let events = session.snapshotEvents()
+        try await sessions.store.flush(session)
+        await sessions.retire(session)  // 放开写盘句柄
+        // 重启接回:落盘的字节与内存里逐条相同(拼回的内容就是它)
+        #expect(try await diskEvents(sessions, session.id) == events)
+        let filler = Self.filler(in: events)
         #expect(filler.count == 1 && filler.adjacent)
-        #expect(log.entries.map(\.seq) == Array(1...log.entries.count))
+        #expect(events.map(\.seq.value) == Array(0..<events.count))
     }
 
-    @Test("调用后面已夹了别的条目:不补结果(补在账尾也不紧跟),改由替换把调用从模型视图里拿掉;再重启不重复")
-    func nonAdjacentDanglingCallIsVoided() async throws {
-        let journal = tempLedgerJournal("dangling-gap")
-        _ = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
-            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「跑一下」"), .append))),
-            .ledger(LedgerEntry(seq: 2, kind: .item(.assistant(AssistantMessage(text: "我来跑", calls: [Self.call])), .append))),
-            .ledger(LedgerEntry(seq: 3, kind: .item(.user("用户说:「后来的话」"), .append))),
-        ])
-        let restored = try #require(journal.restoreLedger())
-        #expect(Self.filler(in: restored.conversation).count == 0)
-        #expect(restored.conversation.compactedForModel() == [
-            .user("用户说:「跑一下」"), .assistant(AssistantMessage(text: "我来跑")), .user("用户说:「后来的话」"),
-        ])
-        #expect(restored.unjournaledEntries.count == 1)
-        #expect(restored.conversation.items.count == 3)  // 原样投影不变
-
-        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
-        let flow = Self.makeFlow(model, journal: journal)
-        await flow.run(typed: "接着说")
-        #expect(model.requests.first?.items.contains { if case .assistant(let m) = $0 { !m.calls.isEmpty } else { false } } == false)
-        let again = try #require(journal.restoreLedger())
-        #expect(again.unjournaledEntries.isEmpty)
-        #expect(again.conversation == flow.lastLog)
-    }
-
-    @Test("同一次运行压缩换过段:几段的旁注合在一起算「未处理」;别的运行的旁注不算")
-    func unreadAcrossSameRunSegments() async throws {
-        for sameRun in [true, false] {
-            let journal = tempLedgerJournal("unread-segments")
-            let first = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
-                .inboxNote(.init(id: "x", slot: .steer, text: "用户说:「插话一」")),
-                .inboxNote(.init(id: "y", slot: .steer, text: "用户说:「插话二」")),
-                .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「开场」"), .append))),
-            ])
-            let tape = SessionTape(id: "20200101-100001-bbbbbb", journal: journal, now: Date.init)
-            await tape.record(.sessionStart(.init(kind: .agent)))
-            await tape.record(.continuation(.init(from: first, ledgerItems: 0, sameRun: sameRun)))
-            await tape.record(.item(ItemRecord(item: .user("用户说:「插话二」"), inboxId: "y", ledgerSeq: 2)))
-            let restored = try #require(journal.restoreLedger())
-            #expect(restored.unreadInputs.map(\.id) == (sameRun ? ["x"] : []), "sameRun \(sameRun)")
-        }
-    }
-
-    @Test("只读要用的段时,下界所在那段是同一次运行里压缩换出来的:接着读到这次运行的第一段,旁注照样算全")
-    func partialLoadReadsWholeRunForUnread() async throws {
-        let journal = tempLedgerJournal("unread-partial")
-        let first = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
-            .inboxNote(.init(id: "x", slot: .steer, text: "用户说:「插话」")),
-            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「开场」"), .append))),
-        ])
-        let tape = SessionTape(id: "20200101-100001-bbbbbb", journal: journal, now: Date.init)
-        await tape.record(.sessionStart(.init(kind: .agent)))
-        await tape.record(.continuation(.init(from: first, ledgerItems: 0, sameRun: true)))
-        for entry in [
-            LedgerEntry(seq: 2, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
-            LedgerEntry(seq: 3, kind: .compactionSummary(CompactionSummary(covered: [1], model: "glm", draft: "稿"))),
-            LedgerEntry(seq: 4, kind: .item(.user("〔检查点〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1, summarySeq: 3))),
-            LedgerEntry(seq: 5, kind: .compactionEnd(CompactionEnd(viewFloorSeq: 3))),
-        ] { await tape.record(.ledger(entry)) }
-        let load = try #require(journal.loadMainLedger())
-        #expect(load.segments.map(\.id) == [first, tape.id])
-        #expect(journal.restoreLedger(from: load).unreadInputs.map(\.id) == ["x"])
-    }
-
-    @Test("清理:最新一次运行压缩换过段、两段都满 30 天,第一段的条目已被盖住也留着,「未处理」的旁注照样在")
-    func pruneKeepsWholeLatestRun() async throws {
-        let journal = tempLedgerJournal("unread-prune")
-        let first = await writeAgentSession(journal, id: "20200101-100000-aaaaaa", [
-            .inboxNote(.init(id: "x", slot: .steer, text: "用户说:「插话」")),
-            .ledger(LedgerEntry(seq: 1, kind: .item(.user("用户说:「开场」"), .append))),
-        ])
-        let tape = SessionTape(id: "20200101-100001-bbbbbb", journal: journal, now: Date.init)
-        await tape.record(.sessionStart(.init(kind: .agent)))
-        await tape.record(.continuation(.init(from: first, ledgerItems: 0, sameRun: true)))
-        for entry in [
-            LedgerEntry(seq: 2, kind: .compactionStart(CompactionStart(reason: .stepBoundary))),
-            LedgerEntry(seq: 3, kind: .compactionSummary(CompactionSummary(covered: [1], model: "glm", draft: "稿"))),
-            LedgerEntry(seq: 4, kind: .item(.user("〔检查点〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1, summarySeq: 3))),
-            LedgerEntry(seq: 5, kind: .compactionEnd(CompactionEnd(viewFloorSeq: 3))),
-        ] { await tape.record(.ledger(entry)) }
-        for id in [first, tape.id] {
-            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86_400)],
-                                                  ofItemAtPath: journal.fileURL(for: id).path)
-        }
-        journal.prune(keepingDays: 30)
-        #expect(FileManager.default.fileExists(atPath: journal.fileURL(for: first).path))
-        #expect(try #require(journal.restoreLedger()).unreadInputs.map(\.id) == ["x"])
+    @Test("清理:最新一场对话满了 30 天也留着,它收件口里没读的旁注照样在(ADR-0033 第 11.1 节第 11 条)")
+    func pruneKeepsLatestDialogueAndItsUnread() async throws {
+        let (sessions, root) = try tempSessions("unread-prune")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = "20200101-100000-aaaaaa"
+        let session = try sessions.store.create(id, meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.dialogueKind)))
+        let inbox = SessionCore.AgentInbox(session: session, handle: sessions.inboxHandle)
+        try inbox.append(.nextStep, UserMessage(id: "x", content: [.text(TextBlock(text: "〔打字 · x〕\n用户说:「插话」"))], source: .user))
+        try session.append(.userMessage(UserMessage(id: "typed:开场", content: [.text(TextBlock(text: "〔打字 · typed:开场〕\n用户说:「开场」"))],
+                                                    source: .user)), surfaceOp: .append)
+        await sessions.retire(session)
+        let file = root.appendingPathComponent("\(id).jsonl")
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86_400)], ofItemAtPath: file.path)
+        await sessions.prune(keepingDays: 30)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        // 没读的旁注折回来还在收件口里
+        let events = try await sessions.events(of: id)
+        #expect(AgentSessions.hasUnreadInbox(events))
     }
 }

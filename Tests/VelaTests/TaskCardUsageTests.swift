@@ -1,15 +1,19 @@
 import Foundation
 import Testing
 import AgentCore
+import SessionCore
 @testable import Session
 @testable import TaskBoard
 @testable import Vela
 
-/// 任务卡上的用量一行(ADR-0026 第 3 节):写法、数据从看板到卡、每一步那条回复的用量从会话记录读。
+/// 任务卡上的用量一行(ADR-0026 第 3 节):写法、数据从看板到卡、每一步那条回复的用量从会话日志读(ADR-0033 第 11.6 节)。
 /// 运行器还不会真有用量(二·丙的事),这里的卡与记录都是构造的;端到端留给那一批
 @MainActor
 @Suite("任务卡的用量一行", .timeLimit(.minutes(1)))
 struct TaskCardUsageTests {
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias TokenUsage = AgentCore.TokenUsage
+
     // MARK: - 写法
 
     @Test("写法:token 输入 28K(缓存 72%)· 输出 3K;数目是 TokenCount.short,占比取整到百分数")
@@ -83,56 +87,60 @@ struct TaskCardUsageTests {
 
     // MARK: - 每一步那条回复的用量
 
-    /// 造一份会话记录:id 用合法写法(UTC yyyyMMdd-HHmmss + 6 位小写十六进制),行用与写记录同一套编码
-    private func journal(_ id: String, lines: [JournalEntry]) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-step-usage-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = SessionJournal(directory: directory).fileURL(for: id)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        let text = lines.enumerated().map { index, entry in
-            String(decoding: try! encoder.encode(JournalLine(sessionId: id, seq: index + 1,
-                                                             timestamp: Date(timeIntervalSince1970: 0), entry: entry, timing: nil)),
-                   as: UTF8.self)
-        }.joined(separator: "\n")
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        return directory
+    /// 一场存盘的任务会话,摆上带调用的回复(id 用合法写法;写完落盘并放开)
+    private func storeSteps(_ sessions: AgentSessions, id: String,
+                            replies: [(callID: String, usage: TokenUsage?)]) async throws {
+        let session = try sessions.store.create(id, meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.taskKind)))
+        try session.append(.userMessage(UserMessage(id: "u1", content: [.text(TextBlock(text: "看一眼"))], source: .user)),
+                           surfaceOp: .append)
+        for (index, reply) in replies.enumerated() {
+            let step = index + 1
+            let message = SessionCore.AssistantMessage(
+                id: "m\(step)",
+                content: [ContentBlock.toolCall(ToolCallBlock(id: reply.callID, name: "look", arguments: "{}"))],
+                source: ModelMessageSource(provider: "p", model: "m"))
+            try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: step, message: message,
+                                                                     stream: [], usage: reply.usage.map(SessionRequestAssembly.usage))),
+                               surfaceOp: .append)
+            try session.append(.toolResult(ToolResultData(turn: 1, step: step, message: ToolResultMessage(
+                id: "r\(step)", content: [.text(TextBlock(text: "屏幕"))],
+                source: ToolMessageSource(callId: reply.callID), toolCallId: reply.callID))), surfaceOp: .append)
+        }
+        try await sessions.store.flush(session)
+        await sessions.retire(session)
     }
 
-    private func assistant(_ callID: String, usage: TokenUsage?, mark: ModelViewMark? = nil) -> JournalEntry {
-        .item(ItemRecord(item: .assistant(AssistantMessage(text: "", calls: [ToolCall(id: callID, name: "look", args: [:])])),
-                         ledgerSeq: 5, mark: mark, usage: usage))
+    private func tempSessions(_ name: String) throws -> (sessions: AgentSessions, root: URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-step-usage-\(name)-\(UUID().uuidString)")
+        return (try AgentSessions(root: root) { _ in }, root)
     }
 
     private let usage = TokenUsage(input: 120, output: 30, cachedInput: 80, total: 150)
 
     @Test("每步用量按调用 id 对到那条回复;工具结果行带同一个 id,不算数")
-    func readsStepUsage() throws {
+    func readsStepUsage() async throws {
+        let (sessions, root) = try tempSessions("read")
+        defer { try? FileManager.default.removeItem(at: root) }
         let id = "20261212-140310-a1b2c3"
-        let directory = try journal(id, lines: [
-            .item(ItemRecord(item: .user("看一眼"), ledgerSeq: 1)),
-            assistant("c1", usage: usage),
-            .item(ItemRecord(item: .toolResult(callID: "c1", name: "look", result: .success("屏幕")), ledgerSeq: 6)),
-        ])
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let reader = TaskStepUsageReader(directory: directory)
-        #expect(reader.read(id, callID: "c1") == TaskTokenUsage(usage))
-        #expect(reader.read(id, callID: "别的调用") == nil)
+        try await storeSteps(sessions, id: id, replies: [(callID: "c1", usage: usage)])
+        #expect(await sessions.stepUsage(sessionID: id, callID: "c1") == usage)
+        #expect(await sessions.stepUsage(sessionID: id, callID: "别的调用") == nil)
     }
 
-    @Test("读不出为 nil:会话记录 id 写法不对、文件不在、回复被压缩改写过、用量没回报")
-    func unreadableStepsAreNil() throws {
+    @Test("读不出为 nil:会话记录 id 写法不对、文件不在、用量没回报")
+    func unreadableStepsAreNil() async throws {
+        let (sessions, root) = try tempSessions("unreadable")
+        defer { try? FileManager.default.removeItem(at: root) }
         let id = "20261212-140310-a1b2c3"
-        let directory = try journal(id, lines: [
-            assistant("c1", usage: nil),  // 没回报
-            assistant("c2", usage: usage, mark: .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)),  // 压缩改写过的
+        try await storeSteps(sessions, id: id, replies: [
+            (callID: "c1", usage: nil),  // 没回报
         ])
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let reader = TaskStepUsageReader(directory: directory)
-        #expect(reader.read(id, callID: "c1") == nil)
-        #expect(reader.read(id, callID: "c2") == nil)  // 只认原样追加的条目
-        #expect(reader.read("坏掉的 id", callID: "c1") == nil)  // id 写法不对,连文件都不去拼
-        #expect(reader.read("20261212-140310-ffffff", callID: "c1") == nil)  // 合法写法,文件不在
+        #expect(await sessions.stepUsage(sessionID: id, callID: "c1") == nil)
+        #expect(await sessions.stepUsage(sessionID: "坏掉的 id", callID: "c1") == nil)  // id 写法不对,连文件都不去拼
+        #expect(await sessions.stepUsage(sessionID: "20261212-140310-ffffff", callID: "c1") == nil)  // 合法写法,文件不在
+        // 旧账还有一条「回复被压缩改写过、不算」:新格式里这个形状造不出来——压缩盖成一条检查点消息,不再改写回复;
+        // 日志也不收替换进来的回复(`assistant/message` 不能带 sourceEventSeqs,替换又必须点名被盖的节点,两头都拒,
+        // `SessionSurface` 的合同测试盖着)。「只认原样追加」对回复是纯防御,没有可摆的场景
     }
 
     @Test("没接组装根时的默认:每步用量读应用的会话记录目录,坏 id 到不了盘上;inert 是空的")

@@ -1,11 +1,18 @@
 import Foundation
 import Testing
+import SessionCore
 @testable import AgentCore
 
 /// 摘要压缩(ADR-0024 4.8 第 4–7 条):瘦身之后仍超线才做;四条按序;保留尾部、不拆调用与结果;
-/// 失败重试一次再降级;摘要请求与上一次请求前缀逐字相同;按账复原的历史请求与当时发出的逐字相同。
+/// 失败重试一次再降级;摘要请求与上一次请求前缀逐字相同;按日志复原的历史请求与当时发出的逐字相同。
+/// 压缩只在会话日志上追加事件(ADR-0033 第 11.3 节):`compaction/start` → `compaction/summary` → 检查点(一条 user 消息,
+/// surface 替换盖住被压的那一段)→ `compaction/end`。
 @Suite("摘要压缩", .timeLimit(.minutes(1)))
 struct SummaryCompactionTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     /// 按剧本回复摘要(用完重复最后一条),记下每次请求。
     final class DraftModel: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()
@@ -48,143 +55,196 @@ struct SummaryCompactionTests {
     private static func text(_ n: Int, _ count: Int = 1_000) -> String { "第\(n)条" + String(repeating: "字", count: count) }
 
     /// 十条各约一千 token 的用户话:窗口 10000 时超过触发线(8000),保留尾部 1600 → 切在第 8 条之后。
-    private func tenLongUsers() -> Conversation {
-        Conversation(items: (1...10).map { .user(Self.text($0)) })
+    private func tenLongUsers() throws -> SessionLog {
+        try seededSession(users(1...10))
     }
+
+    private func users(_ n: ClosedRange<Int>) -> [ConversationItem] { n.map { .user(Self.text($0)) } }
 
     private func compactor(_ model: DraftModel, window: Int = 10_000) -> SummaryCompaction {
         SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: window)), model: model, modelName: "cheap")
     }
 
-    @Test("没到触发线:不调模型,原样交回")
-    func belowTriggerUntouched() async {
+    private func compact(_ compaction: SummaryCompaction, _ session: SessionLog, reason: CompactionReason = .stepBoundary,
+                         envelope: RequestEnvelope? = nil) async -> Bool {
+        await compaction.compact(session, turn: 1, envelope: envelope ?? self.envelope, reason: reason)
+    }
+
+    /// 压缩追加的事件(跳过种下的历史)
+    private func added(_ session: SessionLog, after seeded: Int) -> [SessionEvent] { Array(session.events.dropFirst(seeded)) }
+
+    private func checkpoint() -> String { CheckpointTemplate.render(Self.goodDraft) }
+
+    /// 照一份事件日志原样重建一场会话(同一份日志的副本,接着往下记;重启读回也是这个形状)
+    private func replayed(_ events: [SessionEvent]) throws -> SessionLog {
+        try SessionLog(id: "replayed-\(UUID().uuidString.prefix(8))", seed: events)
+    }
+
+    @Test("没到触发线:不调模型,什么都不追加")
+    func belowTriggerUntouched() async throws {
         let model = DraftModel([.success(Self.goodDraft)])
-        let ledger = Conversation(items: [.user("短")])
-        #expect(await compactor(model).compact(ledger, envelope: envelope) == ledger)
+        let session = try seededSession([.user("短")])
+        #expect(await compact(compactor(model), session) == false)
         #expect(model.requests.isEmpty)
+        #expect(session.events(of: "compaction/start").isEmpty)
     }
 
     @Test("瘦身就降到触发线以下:不调模型")
-    func slimmingSufficesNoSummary() async {
+    func slimmingSufficesNoSummary() async throws {
         let model = DraftModel([.success(Self.goodDraft)])
         let big = String(repeating: "x", count: 30_000)
-        let ledger = Conversation(items: [
+        let session = try seededSession([
             .user("看"), .assistant(AssistantMessage(text: "", calls: [ToolCall(id: "c", name: "shell", args: [:])])),
             .toolResult(callID: "c", name: "shell", result: .success(big)),
         ])
-        let out = await compactor(model, window: 12_000).compact(ledger, envelope: envelope)
+        let seeded = session.events.count
+        #expect(await compact(compactor(model, window: 12_000), session))
         #expect(model.requests.isEmpty)
-        #expect(out.entries.count == ledger.entries.count + 1)  // 只多一条瘦身短版
+        #expect(session.events.count == seeded + 1)  // 只多一条瘦身短版
     }
 
-    @Test("瘦完仍超线:账尾按序追加四条,检查点盖住保留尾部之前的全部,尾部原样")
+    @Test("瘦完仍超线:日志尾按序追加四条,检查点盖住保留尾部之前的全部,尾部原样")
     func appendsFourRecordsInOrder() async throws {
         let model = DraftModel([.success(Self.goodDraft)])
-        let ledger = tenLongUsers()
-        let out = await compactor(model).compact(ledger, envelope: envelope)
-        let added = Array(out.entries.dropFirst(ledger.entries.count))
-        #expect(added.count == 4)
-        guard added.count == 4, case .compactionStart(let start) = added[0].kind, case .compactionSummary(let summary) = added[1].kind,
-              case .item(.user(let checkpoint), .replace(1, 8, 1, let summarySeq)) = added[2].kind,
-              case .compactionEnd(let end) = added[3].kind else {
-            Issue.record("四条的形状不对:\(added.map(\.kind))"); return
+        let session = try tenLongUsers()
+        #expect(await compact(compactor(model), session))
+        let added = added(session, after: 10)
+        #expect(added.map(\.type) == ["compaction/start", "compaction/summary", "user/message", "compaction/end"])
+        guard added.count == 4, case .compactionStart(let start) = added[0].data, case .compactionSummary(let summary) = added[1].data,
+              case .userMessage(let message) = added[2].data, case .compactionEnd(let end) = added[3].data else {
+            Issue.record("四条的形状不对:\(added.map(\.type))")
+            return
         }
-        #expect(start.reason == .stepBoundary)
-        #expect(summary.covered == Array(1...8) && summary.model == "cheap" && summary.draft == Self.goodDraft)
-        #expect((summary.tokensBefore ?? 0) > 7_000)
-        #expect(summarySeq == added[1].seq)
-        #expect(checkpoint == CheckpointTemplate.render(Self.goodDraft))
-        #expect(end.failure == nil)
-        #expect(out.compactedForModel() == [.user(checkpoint), .user(Self.text(9)), .user(Self.text(10))])
-        #expect(out.items == ledger.items)  // 原样投影一条不少
-        #expect(out.foldIssues.isEmpty)
+        #expect(start.turn == 1)
+        #expect(summary.compactionId == start.compactionId && end.compactionId == start.compactionId)
+        let eight = try (0..<8).map { try SessionSeq($0) }
+        #expect(summary.shadowedSeqs == eight)
+        #expect(summary.shadowedRange == ShadowedRange(start: eight[0], end: eight[7]))
+        #expect(summary.model == "cheap" && summary.provider == "vela")
+        #expect(summary.shadowedTokenCount > 7_000)
+        #expect(SessionRequestAssembly.text(of: summary.summary) == checkpoint())
+        #expect(SessionRequestAssembly.text(of: summary.rawOutput ?? []) == Self.goodDraft)
+        #expect(summary.llmStreamCall == true)
+        #expect(added[2].surfaceOp == .replace(startSeq: eight[0], endSeq: eight[7]))
+        #expect(added[2].sourceEventSeqs == [added[0].seq, added[1].seq] + eight)
+        #expect(SessionRequestAssembly.text(of: message.content) == checkpoint())
+        #expect(end.error == nil)
+        #expect(session.modelItems == [.user(checkpoint())] + users(9...10))
+        #expect(session.loggedItems == users(1...10) + [.user(checkpoint())])  // 被压的仍在日志里
         // 摘要请求:系统提示词 + 工具定义 + 被压那段 + 整理指令,不带状态块
         let request = try #require(model.requests.first)
         #expect(request.system == "sys" && request.tools == envelope.tools && request.runtimeContext == nil)
-        #expect(request.items == (1...8).map { .user(Self.text($0)) } + [.user(CheckpointTemplate.instruction)])
+        #expect(request.items == users(1...8) + [.user(CheckpointTemplate.instruction)])
+    }
+
+    @Test("面上被换下的旧观察也一起盖掉:被压的那一段按面上的位置算全")
+    func shadowsOldObservationsInTheRegion() async throws {
+        let model = DraftModel([.success(Self.goodDraft)])
+        // 十条长话,其中夹着三份观察(只有最后一份进模型历史)
+        var items: [ConversationItem] = []
+        for n in 1...10 {
+            items.append(.user(Self.text(n)))
+            if n == 2 || n == 5 || n == 9 { items.append(.observation(Observation(text: "屏\(n)"))) }
+        }
+        let session = try seededSession(items)
+        #expect(session.modelItems.filter { $0.isObservation }.map { if case .observation(let o) = $0 { return o.text } else { return "" } }
+            == ["屏9"])
+        #expect(await compact(compactor(model), session))
+        guard case .compactionSummary(let summary)? = session.events(of: "compaction/summary").first?.data else {
+            Issue.record("没有摘要")
+            return
+        }
+        // 检查点盖住第 1 到第 8 条长话,中间的两份旧观察(第 2、5 条之后)也在被盖的节点里
+        let nodes = try session.surface().nodes
+        #expect(nodes.count == 4)  // 检查点、第 9 条、观察、第 10 条
+        #expect(summary.shadowedSeqs.count == 8 + 2)
+        #expect(session.events(of: "vela/observation").count == 3)  // 观察记录一条不少
     }
 
     @Test("切点不拆工具调用与它的结果:落在结果上就往前挪到调用之前")
     func cutKeepsCallResultPair() async throws {
         let model = DraftModel([.success(Self.goodDraft)])
         let call = ToolCall(id: "c1", name: "shell", args: [:])
-        let ledger = Conversation(items: (1...7).map { .user(Self.text($0)) } + [
+        let session = try seededSession(users(1...7) + [
             .assistant(AssistantMessage(text: "", calls: [call])),
             .toolResult(callID: "c1", name: "shell", result: .success(Self.text(8))),
             .user(Self.text(9)),
         ])
-        let out = await compactor(model).compact(ledger, envelope: envelope)
-        let view = out.compactedForModel()
+        _ = await compact(compactor(model), session)
+        let view = session.modelItems
         #expect(view.count == 4)
         #expect(view.dropFirst().first == .assistant(AssistantMessage(text: "", calls: [call])))
     }
 
-    @Test("账上已有旧检查点:再压时它在被压那段里,整理指令要求并进新的")
+    @Test("日志里已有旧检查点:再压时它在被压那段里,整理指令要求并进新的")
     func mergesOldCheckpoint() async throws {
         let model = DraftModel([.success(Self.goodDraft)])
         let compaction = compactor(model)
-        let first = await compaction.compact(tenLongUsers(), envelope: envelope)
-        let grown = (11...20).reduce(first) { $0.appending(.user(Self.text($1))) }
-        let second = await compaction.compact(grown, envelope: envelope)
+        let session = try tenLongUsers()
+        _ = await compact(compaction, session)
+        try session.seed(users(11...20))
+        _ = await compact(compaction, session)
         let request = try #require(model.requests.last)
-        #expect(request.items.first == .user(CheckpointTemplate.render(Self.goodDraft)))
+        #expect(request.items.first == .user(checkpoint()))
         #expect(CheckpointTemplate.instruction.contains("并进新的检查点"))
-        #expect(second.compactedForModel().first == .user(CheckpointTemplate.render(Self.goodDraft)))
-        #expect(second.compactedForModel().count == 3)
-        #expect(second.foldIssues.isEmpty)
+        #expect(session.modelItems.first == .user(checkpoint()))
+        #expect(session.modelItems.count == 3)
     }
 
     @Test("第一次失败、重试成功:只记一次成功的四条")
-    func retrySucceeds() async {
+    func retrySucceeds() async throws {
         let model = DraftModel([.failure(Boom()), .success(Self.goodDraft)])
-        let ledger = tenLongUsers()
-        let out = await compactor(model).compact(ledger, envelope: envelope)
+        let session = try tenLongUsers()
+        #expect(await compact(compactor(model), session))
         #expect(model.requests.count == 2)
-        #expect(out.entries.count == ledger.entries.count + 4)
+        #expect(session.events.count == 10 + 4)
     }
 
-    @Test("失败两次(出错 / 空 / 八段不全 / 不比原文小):带着完整历史继续,账上只记开始与带原因的结束")
+    @Test("失败两次(出错 / 空 / 八段不全 / 不比原文小):带着完整历史继续,日志里只记开始与带原因的结束")
     func failsTwiceThenDegrades() async throws {
         let huge = Self.goodDraft + String(repeating: "长", count: 20_000)
         for (script, why) in [([Result<String, Error>.failure(Boom())], "出错"), ([.success("  ")], "输出为空"),
                               ([.success("## 1. 用户的请求与意图\n只有一段")], "八段不全"), ([.success(huge)], "不比被压的原文小")] {
             let model = DraftModel(script)
-            let ledger = tenLongUsers()
-            let out = await compactor(model).compact(ledger, envelope: envelope)
+            let session = try tenLongUsers()
+            _ = await compact(compactor(model), session)
             #expect(model.requests.count == 2, "\(why)")
-            let added = Array(out.entries.dropFirst(ledger.entries.count))
-            guard added.count == 2, case .compactionStart = added[0].kind, case .compactionEnd(let end) = added[1].kind else {
-                Issue.record("\(why):\(added.map(\.kind))"); continue
+            let added = added(session, after: 10)
+            guard added.count == 2, case .compactionStart = added[0].data, case .compactionEnd(let end) = added[1].data else {
+                Issue.record("\(why):\(added.map(\.type))")
+                continue
             }
-            #expect(end.failure?.contains(why) == true, "\(String(describing: end.failure))")
-            #expect(out.compactedForModel() == ledger.compactedForModel())
+            #expect(end.error?.contains(why) == true, "\(String(describing: end.error))")
+            #expect(session.modelItems == users(1...10))
         }
     }
 
     @Test("摘要请求自身报上下文超长:重试只压前一半")
     func summaryOverflowRetriesHalf() async throws {
         let model = DraftModel([.failure(ContextWindowExceeded(detail: "too long")), .success(Self.goodDraft)])
-        let ledger = tenLongUsers()
-        let out = await compactor(model).compact(ledger, envelope: envelope)
+        let session = try tenLongUsers()
+        _ = await compact(compactor(model), session)
         #expect(model.requests.map(\.items.count) == [9, 5])  // 8 条 + 指令 → 4 条 + 指令
-        #expect(out.compactedForModel().count == 1 + 6)
+        #expect(session.modelItems.count == 1 + 6)
     }
 
     @Test("接口报上下文超长:没到触发线也做摘要")
-    func overflowForcesSummary() async {
+    func overflowForcesSummary() async throws {
         let model = DraftModel([.success(Self.goodDraft)])
-        let ledger = Conversation(items: (1...4).map { .user(Self.text($0, 300)) })
-        let out = await compactor(model, window: 1_000).compact(ledger, envelope: envelope, reason: .contextOverflow)
+        let session = try seededSession((1...4).map { .user(Self.text($0, 300)) })
+        _ = await compact(compactor(model, window: 1_000), session, reason: .contextOverflow)
         #expect(model.requests.count == 1)
-        guard case .compactionStart(let start) = out.entries[ledger.entries.count].kind else { Issue.record("没有压缩开始"); return }
-        #expect(start.reason == .contextOverflow)
+        #expect(session.events(of: "compaction/start").count == 1)
     }
 
-    @Test("摘要请求被取消:什么也不记,账原样交回")
-    func cancelledLeavesLedger() async {
+    @Test("摘要请求被取消:历史原样;开始记录留在日志里(没有结束,与压到一半崩溃同形),不算一次失败")
+    func cancelledLeavesHistory() async throws {
         let model = DraftModel([.failure(CancellationError())])
-        let ledger = tenLongUsers()
-        #expect(await compactor(model).compact(ledger, envelope: envelope) == ledger)
+        let session = try tenLongUsers()
+        #expect(await compact(compactor(model), session) == false)
+        #expect(session.events(of: "compaction/start").count == 1)
+        #expect(session.events(of: "compaction/end").isEmpty)
+        #expect(session.modelItems == users(1...10))
     }
 
     // MARK: - 接进循环
@@ -223,7 +283,7 @@ struct SummaryCompactionTests {
         func observe() async -> Observation { Observation(text: "屏幕") }
     }
 
-    @Test("接进循环:摘要请求与上一次决策请求前缀逐字相同;按账复原的每次决策请求与当时发出的逐字相同;压缩后重记请求配置")
+    @Test("接进循环:摘要请求与上一次决策请求前缀逐字相同;按日志复原的每次决策请求与当时发出的逐字相同;压缩后重记请求头")
     func wiredIntoLoop() async throws {
         let timeline = Timeline()
         let decide = StepModel(toolSteps: 4, timeline: timeline)
@@ -231,8 +291,8 @@ struct SummaryCompactionTests {
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 6_000)), model: summarize)
         let loop = AgentLoop(model: decide, tools: WordyTools(), sensors: Quiet(), system: "sys",
                              compactor: compaction, modelName: "glm")
-        let outcome = try await loop.run(Conversation(items: [.user("用户说:「干活」")]))
-        let ledger = outcome.conversation
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: [OpeningInput(id: nil, text: "用户说:「干活」")])
         #expect(outcome.finalText == "完成")
         let summaryRequest = try #require(summarize.requests.first)
         // 摘要请求与它之前的最后一次决策请求比:系统提示词、工具定义相同,被压那段是那次请求条目的前缀(命中前缀缓存)。
@@ -242,37 +302,41 @@ struct SummaryCompactionTests {
         let previous = decide.requests[decidesBefore - 1]
         #expect(previous.system == summaryRequest.system && previous.tools == summaryRequest.tools)
         #expect(previous.items.starts(with: summaryRequest.items.dropLast()))
-        // 每条带请求戳的回复都能从账上逐字复原
-        let replies = ledger.entries.filter { $0.requestStamp != nil }
-        #expect(replies.count == decide.requests.count)
-        for (reply, sent) in zip(replies, decide.requests) {
-            #expect(try ledger.restoredRequest(forReplySeq: reply.seq) == sent)
+        // 每条有回复的请求都能从日志上逐字复原
+        #expect(try restoredRequests(session) == decide.requests)
+        // 四条连号;压缩之后的第一次请求带着压缩之后重记的那条请求头(开启一条新的模型消息序列)
+        let events = session.events
+        let startIndex = try #require(events.firstIndex { $0.type == "compaction/start" })
+        #expect(events[startIndex..<(startIndex + 4)].map(\.type) == ["compaction/start", "compaction/summary", "user/message", "compaction/end"])
+        let after = events[(startIndex + 4)...]
+        guard let header = after.first(where: { $0.type == "request/header" }), case .requestHeader(let data) = header.data else {
+            Issue.record("压缩之后没有重记请求头")
+            return
         }
-        // 四条连号;压缩之后的第一次请求引用的是压缩之后重记的那条配置
-        let startIndex = try #require(ledger.entries.firstIndex { if case .compactionStart = $0.kind { return true } else { return false } })
-        let four = ledger.entries[startIndex..<(startIndex + 4)].map(\.seq)
-        #expect(four == Array(four[0]...(four[0] + 3)))
-        let requestsAfter = ledger.entries[(startIndex + 4)...].filter { if case .request = $0.kind { return true } else { return false } }
-        #expect(!requestsAfter.isEmpty)
-        let firstReplyAfter = try #require(ledger.entries[(startIndex + 4)...].first { $0.requestStamp != nil })
-        #expect(firstReplyAfter.requestStamp?.requestSeq == requestsAfter.first?.seq)
-        #expect(ledger.foldIssues.isEmpty)
+        #expect(data.reason == .series)
+        #expect(data.startsSeries == true)
+        // 压缩成功之后的第一次请求排在它之后
+        let firstReplyAfter = try #require(after.first(where: { $0.type == "assistant/message" }))
+        #expect(header.seq < firstReplyAfter.seq)
     }
 
-    @Test("接口报超长、摘要也失败:模型视图没变就不白发,按模型出错收尾;账上留着失败警告")
+    @Test("接口报超长、摘要也失败:历史没变就不白发,按模型出错收尾;日志里留着失败警告")
     func overflowWithoutGainDoesNotResend() async throws {
         let decide = OverflowModel()
         let summarize = DraftModel([.failure(Boom())])
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 6_000)), model: summarize)
         let loop = AgentLoop(model: decide, tools: WordyTools(), sensors: Quiet(), system: "sys", compactor: compaction)
-        let ledger = Conversation(items: (1...4).map { .user(Self.text($0, 600)) })
+        let session = try seededSession((1...4).map { .user(Self.text($0, 600)) })
         do {
-            _ = try await loop.run(ledger)
+            _ = try await loop.run(session)
             Issue.record("应当按模型出错收尾")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == LoopAborted.modelErrorReason)
             #expect(decide.calls == 1)
-            #expect(aborted.conversation.entries.contains { if case .compactionEnd(let end) = $0.kind { return end.failure != nil } else { return false } })
+            #expect(session.events(of: "compaction/end").contains { event in
+                if case .compactionEnd(let end) = event.data { return end.error != nil }
+                return false
+            })
         }
     }
 
@@ -287,25 +351,19 @@ struct SummaryCompactionTests {
         var calls: Int { lock.withLock { count } }
     }
 
-    @Test("请求配置按记录文件段记:同一次运行的几轮只记一条;新的一次运行、压缩成功之后各重记")
-    func requestConfigPerSegment() async throws {
-        func run(_ ledger: Conversation, runFirstSeq: Int) async throws -> Conversation {
-            let loop = AgentLoop(model: StepModel(toolSteps: 0), tools: WordyTools(), sensors: Quiet(), system: "sys",
-                                 runFirstSeq: runFirstSeq)
-            return try await loop.run(ledger).conversation
+    @Test("请求头按变化记:同一场会话连着几轮、配置没变只记一条")
+    func requestHeaderPerSession() async throws {
+        let session = try makeSession()
+        for text in ["一", "二"] {
+            let loop = AgentLoop(model: StepModel(toolSteps: 0), tools: WordyTools(), sensors: Quiet(), system: "sys")
+            _ = try await loop.run(session, opening: [OpeningInput(id: nil, text: text)])
         }
-        func requests(_ log: Conversation) -> Int {
-            log.entries.filter { if case .request = $0.kind { return true } else { return false } }.count
-        }
-        let first = try await run(Conversation(items: [.user("一")]), runFirstSeq: 1)
-        let sameRun = try await run(first.appending(.user("二")), runFirstSeq: 1)
-        #expect(requests(sameRun) == 1)
-        let nextRun = sameRun.appending(.user("三"))
-        let next = try await run(nextRun, runFirstSeq: nextRun.nextSeq - 1)
-        #expect(requests(next) == 2)
+        #expect(session.events(of: "request/header").count == 1)
+        #expect(session.events(of: "turn/start").count == 2)
+        #expect(session.userTexts == ["一", "二"])
     }
 
-    @Test("请求戳落盘:发出序号压成区间串,读回逐个相同;早先的整数数组也认")
+    @Test("请求戳落盘(旧记录的读法):发出序号压成区间串,读回逐个相同;早先的整数数组也认")
     func stampRangeEncoding() throws {
         let stamp = RequestStamp(requestSeq: 3, sentSeqs: [9, 1, 2, 3, 5, 7, 8], runtimeContext: nil)
         let data = try JSONEncoder().encode(stamp)
@@ -345,37 +403,44 @@ struct SummaryCompactionTests {
     @Test("摘要请求一直超长:对半再对半,直到半段为空判失败,不发空请求")
     func overflowHalvesUntilEmpty() async throws {
         let model = DraftModel([.failure(ContextWindowExceeded(detail: "too long"))])
-        let ledger = tenLongUsers()
-        let out = await compactor(model).compact(ledger, envelope: envelope)
+        let session = try tenLongUsers()
+        _ = await compact(compactor(model), session)
         #expect(model.requests.map(\.items.count) == [9, 5, 3, 2])
-        guard case .compactionEnd(let end) = out.entries.last?.kind else { Issue.record("没有失败警告"); return }
-        #expect(end.failure?.contains("对半到空") == true)
+        guard case .compactionEnd(let end)? = session.events(of: "compaction/end").last?.data else { Issue.record("没有失败警告"); return }
+        #expect(end.error?.contains("对半到空") == true)
     }
 
     @Test("摘要请求超长两次后放得下:取放得下的那一半")
     func overflowHalvesTwice() async throws {
         let overflow = Result<String, Error>.failure(ContextWindowExceeded(detail: "too long"))
         let model = DraftModel([overflow, overflow, .success(Self.goodDraft)])
-        let out = await compactor(model).compact(tenLongUsers(), envelope: envelope)
+        let session = try tenLongUsers()
+        _ = await compact(compactor(model), session)
         #expect(model.requests.map(\.items.count) == [9, 5, 3])
-        #expect(out.compactedForModel().count == 1 + 8)
+        #expect(session.modelItems.count == 1 + 8)
     }
 
-    @Test("失败退避:这次运行里账没再长够触发线的 10% 就不再调模型;长够了、或换了一次运行,再试")
+    @Test("失败退避:这次运行里日志没再长够触发线的 10% 就不再调模型;长够了、或换了一次运行,再试")
     func backoffAfterFailure() async throws {
         let model = DraftModel([.success("")])
         let compaction = compactor(model)
-        let failed = await compaction.compact(tenLongUsers(), envelope: envelope)
+        let failed = try tenLongUsers()
+        _ = await compact(compaction, failed)
         #expect(model.requests.count == 2)
-        let small = failed.appending(.user(Self.text(11, 100)))
-        _ = await compaction.compact(small, envelope: envelope)
-        _ = await compaction.compact(small, envelope: envelope, reason: .contextOverflow)
+        let failedEvents = failed.snapshotEvents()
+        // 只长了一点点:例行、超长强制都退避
+        try failed.seed([.user(Self.text(11, 100))])
+        _ = await compact(compaction, failed)
+        _ = await compact(compaction, failed, reason: .contextOverflow)
         #expect(model.requests.count == 2)
-        let grown = failed.appending(.user(Self.text(11, 900)))
-        _ = await compaction.compact(grown, envelope: envelope)
+        // 长够了(从失败那一刻的日志另起一份副本再长):再试
+        let grown = try replayed(failedEvents)
+        try grown.seed([.user(Self.text(11, 900))])
+        _ = await compact(compaction, grown)
         #expect(model.requests.count == 4)
-        let nextRun = RequestEnvelope(system: envelope.system, tools: envelope.tools, runFirstSeq: small.nextSeq - 1)
-        _ = await compaction.compact(small, envelope: nextRun)
+        // 换了一次运行(上次失败在上次运行里):也再试。`runFirstSeq` 是这次运行开头那条事件的序号
+        let nextRun = RequestEnvelope(system: envelope.system, tools: envelope.tools, runFirstSeq: failed.events.count - 1)
+        _ = await compaction.compact(failed, turn: 2, envelope: nextRun, reason: .stepBoundary)
         #expect(model.requests.count == 6)
     }
 
@@ -383,16 +448,18 @@ struct SummaryCompactionTests {
     func overflowRetriesOnceAfterRequestError() async throws {
         let model = DraftModel([.failure(Boom())])
         let compaction = compactor(model)
-        let failed = await compaction.compact(tenLongUsers(), envelope: envelope)
+        let session = try tenLongUsers()
+        _ = await compact(compaction, session)
         #expect(model.requests.count == 2)
-        let forced = await compaction.compact(failed, envelope: envelope, reason: .contextOverflow)
+        _ = await compact(compaction, session, reason: .contextOverflow)
         #expect(model.requests.count == 4)
-        _ = await compaction.compact(forced, envelope: envelope, reason: .contextOverflow)
+        _ = await compact(compaction, session, reason: .contextOverflow)
         #expect(model.requests.count == 4)
         // 例行那次是内容问题(输出为空):超长强制压缩照常退避
         let empty = DraftModel([.success("")])
-        let emptyFailed = await compactor(empty).compact(tenLongUsers(), envelope: envelope)
-        _ = await compactor(empty).compact(emptyFailed, envelope: envelope, reason: .contextOverflow)
+        let emptyFailed = try tenLongUsers()
+        _ = await compact(compactor(empty), emptyFailed)
+        _ = await compact(compactor(empty), emptyFailed, reason: .contextOverflow)
         #expect(empty.requests.count == 2)
     }
 }

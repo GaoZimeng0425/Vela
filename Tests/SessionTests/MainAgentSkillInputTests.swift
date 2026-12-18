@@ -1,10 +1,11 @@
 import Foundation
 import Testing
 import AgentCore
+import SessionCore
 import StatusSurface
 @testable import Session
 
-/// 主 Agent 用 skill 在会话层的两处(ADR-0030):系统提示词每轮现接 skill 目录(变了随请求配置重记一条),
+/// 主 Agent 用 skill 在会话层的两处(ADR-0030):系统提示词每轮现接 skill 目录(变了随请求重记一条),
 /// 用户点名的 skill 正文附在这条输入的账上、消息列表只显示原话。
 @MainActor
 @Suite("MainAgentSkillInput", .timeLimit(.minutes(1)))
@@ -23,8 +24,12 @@ struct MainAgentSkillInputTests {
         func render() async -> String { lock.withLock { versions.count > 1 ? versions.removeFirst() : versions[0] } }
     }
 
-    private func configs(_ log: Conversation?) -> [RequestConfig] {
-        (log?.entries ?? []).compactMap { if case .request(let config) = $0.kind { config } else { nil } }
+    /// 日志里生效过的系统提示词,按先后(ADR-0033 第 11.3 节:系统提示词记 `system/message`,变了就替换第 0 位)
+    private func systems(_ session: SessionLog?) -> [String] {
+        (session?.snapshotEvents() ?? []).compactMap { event in
+            guard case .systemMessage(let data) = event.data else { return nil }
+            return SessionRequestAssembly.text(of: data.message.content)
+        }
     }
 
     @Test("点名的 skill 附在账上「用户说」之后;消息列表与记笔记认的原话不带它")
@@ -63,7 +68,7 @@ struct MainAgentSkillInputTests {
         #expect(input.text == "〔打字 · event:1〕\n用户说:「你好」")
     }
 
-    @Test("系统提示词每轮现接 skill 目录;目录变了,同一次运行里的下一轮重记一条请求配置")
+    @Test("系统提示词每轮现接 skill 目录;目录变了,同一次运行里的下一轮重记一条系统提示词")
     func catalogJoinsSystemPrompt() async {
         let model = ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")], holding: [1])
         let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), modelName: "m",
@@ -76,8 +81,8 @@ struct MainAgentSkillInputTests {
         #expect(model.requests.count == 2)
         #expect(model.requests[0].system == MainAgentPrompt.text + "\n可用的 skill:\n- a:甲")
         #expect(model.requests[1].system.hasSuffix("- b:乙"))
-        let systems = configs(main.lastLog).map(\.system)
-        #expect(systems == [model.requests[0].system, model.requests[1].system])
+        // 日志里生效过的系统提示词与发出去的两份逐字相同(目录变了重记的那条排在后面)
+        #expect(systems(main.session) == [model.requests[0].system, model.requests[1].system])
     }
 
     @Test("没接 skill 目录(或目录为空):系统提示词原样")
@@ -88,5 +93,6 @@ struct MainAgentSkillInputTests {
         main.receive(.person(id: "event:1", source: .text, transcript: "你好"))
         await main.settle()
         #expect(model.requests[0].system == MainAgentPrompt.text)
+        #expect(systems(main.session) == [MainAgentPrompt.text])
     }
 }

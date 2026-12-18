@@ -1,11 +1,18 @@
 import Foundation
 import Testing
 import TestWaits
+import SessionCore
 @testable import AgentCore
 
 /// 收件口(ADR-0024 4.4):插队格在步边界被循环一次全收;排队格一轮做完一条开一轮。
+/// 收件口是会话日志上的投影加一层命令外壳(ADR-0033 第 11.4 节):每次改动是一条 `agent/inbox/spliced`,读走是 claim,
+/// 读进的每句各入账一条 `user/message`。命令外壳自己的行为在 `SessionCoreTests` 里测;这里测循环在步边界上怎么用它。
 @Suite("AgentInbox", .timeLimit(.minutes(1)))
 struct AgentInboxTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     // MARK: - 替身
 
     /// 按剧本回复;每次请求发出时(记下所见之后、回复之前)跑一次钩子,模拟「模型回话中有人插话」。
@@ -54,112 +61,66 @@ struct AgentInboxTests {
         func observe() async -> Observation { Observation(text: "屏幕") }
     }
 
-    /// 记下每次检查时账上的条数;第一次检查时插一句话、并追加一条占位(验证「只追加」与「压缩期间到的插话发请求前收走」)。
+    /// 记下每次检查时给模型的历史有几条;第一次检查时插一句话、并追加一条占位(验证「只追加」与「压缩期间到的插话发请求前收走」)。
     final class ProbeCompactor: Compacting, @unchecked Sendable {
         private let lock = NSLock()
         private var counts: [Int] = []
-        let inbox: AgentInbox
-        init(inbox: AgentInbox) { self.inbox = inbox }
-        func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
-            let first = lock.withLock { counts.append(ledger.items.count); return counts.count == 1 }
-            guard first else { return ledger }
-            inbox.steer(InboxMessage(id: "during-compaction", text: "用户说:「压缩时说的」"))
-            return ledger.appending(.user("〔检查点占位〕"))
+        let inbox: SessionCore.AgentInbox
+        init(inbox: SessionCore.AgentInbox) { self.inbox = inbox }
+        func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
+            let first = lock.withLock { counts.append(session.modelItems.count); return counts.count == 1 }
+            guard first else { return false }
+            inbox.trySteer("用户说:「压缩时说的」", id: "during-compaction")
+            try? session.append(.userMessage(UserMessage(id: "placeholder", content: [.text(TextBlock(text: "〔检查点占位〕"))],
+                                                         source: .user)), surfaceOp: .append)
+            return true
         }
         var checks: [Int] { lock.withLock { counts } }
     }
 
     private static func call(_ id: String) -> ToolCall { ToolCall(id: id, name: "open_app", args: ["name": "备忘录"]) }
     private static func said(_ text: String) -> ConversationItem { .user("用户说:「\(text)」") }
-    private static func message(_ id: String, _ text: String) -> InboxMessage {
-        InboxMessage(id: id, text: "用户说:「\(text)」")
-    }
-    private let start = Conversation(items: [.user("用户说:「记一条」")])
-
-    // MARK: - 收件口本身
-
-    @Test("排队格一条开一轮、先来后到;插队格的话留给那一轮的步边界")
-    func nextTurnTakesOneFollowUp() {
-        let inbox = AgentInbox()
-        inbox.followUp(Self.message("f1", "一"))
-        inbox.followUp(Self.message("f2", "二"))
-        inbox.steer(Self.message("s1", "插"))
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["f1"])
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["f2"])
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["s1"])  // 排队格空了,一轮结束后才到的插话整批开一轮
-        #expect(inbox.takeNextTurn() == nil)
-    }
-
-    @Test("两格都空:取下一轮的同时关上,之后来的输入被拒(由调用方开新运行)")
-    func emptyNextTurnCloses() {
-        let inbox = AgentInbox()
-        #expect(inbox.takeNextTurn() == nil)
-        #expect(!inbox.steer(Self.message("late", "晚到")))
-        #expect(!inbox.followUp(Self.message("late2", "晚到")))
-        #expect(inbox.discardAll().isEmpty)
-    }
-
-    @Test("手动停止:关上、两格清空,交回作废的(先插队后排队)")
-    func stopVoidsBothSlots() {
-        let inbox = AgentInbox()
-        inbox.followUp(Self.message("f", "排"))
-        inbox.steer(Self.message("s", "插"))
-        #expect(inbox.discardAll().map(\.id) == ["s", "f"])
-        #expect(inbox.discardAll().isEmpty)
-        #expect(!inbox.steer(Self.message("after", "停止之后")))
-    }
-
-    @Test("到步数上限:插队格没读的挪到排队格末尾,两格都不清")
-    func stepLimitMovesSteerToFollowUpEnd() {
-        let inbox = AgentInbox()
-        inbox.followUp(Self.message("f", "排"))
-        inbox.steer(Self.message("s1", "插一"))
-        inbox.steer(Self.message("s2", "插二"))
-        inbox.moveSteerToFollowUp()
-        #expect(!inbox.hasSteer)
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["f"])
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["s1"])
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["s2"])
-    }
-
-    @Test("关上后格里已有的不动(取消时先关,收尾时再清)")
-    func closeKeepsContents() {
-        let inbox = AgentInbox()
-        inbox.steer(Self.message("s", "插"))
-        inbox.close()
-        #expect(!inbox.steer(Self.message("x", "被拒")))
-        #expect(inbox.discardAll().map(\.id) == ["s"])
-    }
+    private static func text(_ text: String) -> String { "用户说:「\(text)」" }
+    private static let opening = [OpeningInput(id: nil, text: "用户说:「记一条」")]
 
     // MARK: - 循环里的步边界
 
     @Test("模型回话中打字:这次回话照常说完、整条入账;下一次请求带着这句话")
     func steerDuringReply() async throws {
-        let inbox = AgentInbox()
+        let world = try makeWorld()
+        let inbox = world.inbox
         let model = HookedModel([
             AssistantMessage(text: "先打开", calls: [Self.call("c1")]),
             AssistantMessage(text: "好了"),
-        ], onRequest: { n in if n == 1 { inbox.steer(Self.message("e1", "顺便记一下")) } })
+        ], onRequest: { n in if n == 1 { inbox.trySteer(Self.text("顺便记一下"), id: "e1") } })
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s", inbox: inbox)
-        let outcome = try await loop.run(start)
+        let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(outcome.finalText == "好了")
         // 第一条回复完整入账(没有半截话),插话在它和它的工具结果之后
-        let items = outcome.conversation.items
+        let items = world.session.loggedItems
         #expect(items.contains(.assistant(AssistantMessage(text: "先打开", calls: [Self.call("c1")]))))
         let second = try #require(model.requests.dropFirst().first)
         #expect(second.contains(Self.said("顺便记一下")))
         let resultIndex = try #require(items.firstIndex { if case .toolResult = $0 { return true }; return false })
         let steerIndex = try #require(items.firstIndex(of: Self.said("顺便记一下")))
         #expect(resultIndex < steerIndex)
+        // 读走的痕迹:收下是一条 splice,读走(claim)又是一条 splice,再加一条用户的话(带着收件口里那条的 id)
+        #expect(world.session.events(of: "agent/inbox/spliced").count == 2)
+        let read = world.session.events(of: "user/message").compactMap { event -> String? in
+            if case .userMessage(let message) = event.data { return message.id }
+            return nil
+        }
+        #expect(read.contains("e1"))
     }
 
     @Test("工具执行中打字:工具照常做完,下一步带上这句话")
     func steerDuringTool() async throws {
-        let inbox = AgentInbox()
-        let tools = HookedTools(onExecute: { _ in inbox.steer(Self.message("e1", "换成记事本")) })
+        let world = try makeWorld()
+        let inbox = world.inbox
+        let tools = HookedTools(onExecute: { _ in inbox.trySteer(Self.text("换成记事本"), id: "e1") })
         let model = HookedModel([AssistantMessage(text: "", calls: [Self.call("c1")]), AssistantMessage(text: "好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", inbox: inbox)
-        _ = try await loop.run(start)
+        _ = try await loop.run(world.session, opening: Self.opening)
         #expect(tools.executed == ["c1"])
         let second = try #require(model.requests.dropFirst().first)
         let tail = Array(second.suffix(3))
@@ -170,14 +131,16 @@ struct AgentInboxTests {
 
     @Test("插话永远不插在工具调用和它的结果中间(同批未执行的也先配对完)")
     func steerNeverSplitsCallAndResult() async throws {
-        let inbox = AgentInbox()
-        let tools = HookedTools(onExecute: { _ in inbox.steer(Self.message("e1", "插")) })
+        let world = try makeWorld()
+        let inbox = world.inbox
+        let tools = HookedTools(onExecute: { _ in inbox.trySteer(Self.text("插"), id: "e1") })
         let model = HookedModel([
             AssistantMessage(text: "", calls: [Self.call("a"), Self.call("b")]),
             AssistantMessage(text: "好"),
         ])
         let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", inbox: inbox)
-        let items = try await loop.run(start).conversation.items
+        _ = try await loop.run(world.session, opening: Self.opening)
+        let items = world.session.loggedItems
         let steerIndex = try #require(items.firstIndex(of: Self.said("插")))
         let resultIndices = items.indices.filter { if case .toolResult = items[$0] { return true }; return false }
         #expect(resultIndices.count == 2)
@@ -186,47 +149,51 @@ struct AgentInboxTests {
 
     @Test("不再调工具但插队格里有话:这一轮不结束,下一步读它再收口")
     func turnContinuesWhileSteerPending() async throws {
-        let inbox = AgentInbox()
+        let world = try makeWorld()
+        let inbox = world.inbox
         let model = HookedModel([AssistantMessage(text: "做完了"), AssistantMessage(text: "也记上了")],
-                                onRequest: { n in if n == 1 { inbox.steer(Self.message("e1", "再记一条")) } })
+                                onRequest: { n in if n == 1 { inbox.trySteer(Self.text("再记一条"), id: "e1") } })
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s", inbox: inbox)
-        let outcome = try await loop.run(start)
+        let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(outcome.finalText == "也记上了")
         #expect(model.requests.count == 2)
         #expect(model.requests[1].contains(Self.said("再记一条")))
         #expect(!inbox.hasSteer)
     }
 
-    @Test("攒下的几句在一个步边界一次读完、按先后,不一句一请求;读走报 inputRead 而不是 appended")
+    @Test("攒下的几句在一个步边界一次读完、按先后,不一句一请求")
     func batchReadAtOneBoundary() async throws {
-        let inbox = AgentInbox()
+        let world = try makeWorld()
+        let inbox = world.inbox
         let tools = HookedTools(onExecute: { _ in
-            inbox.steer(Self.message("e1", "一"))
-            inbox.steer(Self.message("e2", "二"))
+            inbox.trySteer(Self.text("一"), id: "e1")
+            inbox.trySteer(Self.text("二"), id: "e2")
         })
         let model = HookedModel([AssistantMessage(text: "", calls: [Self.call("c1")]), AssistantMessage(text: "好")])
-        let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
-        let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", inbox: inbox, events: events)
-        _ = try await loop.run(start)
+        let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", inbox: inbox)
+        _ = try await loop.run(world.session, opening: Self.opening)
         #expect(model.requests.count == 2)
         let second = model.requests[1]
         let i1 = try #require(second.firstIndex(of: Self.said("一")))
         let i2 = try #require(second.firstIndex(of: Self.said("二")))
         #expect(i1 + 1 == i2)
-        let read = log.all.compactMap { if case .inputRead(let m, _) = $0 { return m.id } else { return nil } }
-        #expect(read == ["e1", "e2"])
-        let appendedUsers = log.all.filter { if case .appended(let entry) = $0, case .user? = entry.item { return true }; return false }
-        #expect(appendedUsers.isEmpty)
+        // 读走的两句各入账一条,按先后,带着收件口里的 id
+        let read = world.session.events(of: "user/message").compactMap { event -> String? in
+            if case .userMessage(let message) = event.data, message.source == .user { return message.id }
+            return nil
+        }
+        #expect(read.filter { $0.hasPrefix("e") } == ["e1", "e2"])
+        #expect(try inbox.nextStep.isEmpty)
     }
 
     @Test("步数按这一轮计:插话接着数,到上限照常收口,没读的留在格里")
     func steerDoesNotResetStepCount() async throws {
-        let inbox = AgentInbox()
-        let tools = HookedTools(onExecute: { id in inbox.steer(Self.message("e-\(id)", "又一句")) })
+        let world = try makeWorld()
+        let inbox = world.inbox
+        let tools = HookedTools(onExecute: { id in inbox.trySteer(Self.text("又一句"), id: "e-\(id)") })
         let model = HookedModel([AssistantMessage(text: "", calls: [Self.call("c")])])
         let loop = AgentLoop(model: model, tools: tools, sensors: QuietSensor(), system: "s", maxSteps: 2, inbox: inbox)
-        let outcome = try await loop.run(start)
+        let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(outcome.hitStepLimit)
         #expect(model.requests.count == 2)
         #expect(inbox.hasSteer)  // 最后一步执行中到的那句没读,交给运行器处置
@@ -234,44 +201,46 @@ struct AgentInboxTests {
 
     @Test("压缩检查口在每个步边界被问一次;追加的条目入账;压缩期间到的插话在发请求前收走")
     func compactionHookAtBoundary() async throws {
-        let inbox = AgentInbox()
-        let compactor = ProbeCompactor(inbox: inbox)
+        let world = try makeWorld()
+        let compactor = ProbeCompactor(inbox: world.inbox)
         let model = HookedModel([AssistantMessage(text: "", calls: [Self.call("c1")]), AssistantMessage(text: "好")])
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
-                             inbox: inbox, compactor: compactor)
-        _ = try await loop.run(start)
+                             inbox: world.inbox, compactor: compactor)
+        _ = try await loop.run(world.session, opening: Self.opening)
         #expect(compactor.checks.count == 2)
-        #expect(compactor.checks[1] > compactor.checks[0])  // 第二次拿到的是追加后的账
+        #expect(compactor.checks[1] > compactor.checks[0])  // 第二次拿到的是追加后的历史
         let first = try #require(model.requests.first)
         #expect(Array(first.prefix(3)) == [.user("用户说:「记一条」"), .user("〔检查点占位〕"), Self.said("压缩时说的")])
     }
 
     @Test("最后一步模型已收口、插队格里还有话:不算到步数上限,那批话留给运行器另开一轮")
     func lastStepConcludedIsNotStepLimit() async throws {
-        let inbox = AgentInbox()
+        let world = try makeWorld()
+        let inbox = world.inbox
         let model = HookedModel([AssistantMessage(text: "做完了")],
-                                onRequest: { _ in inbox.steer(Self.message("e1", "再说一句")) })
+                                onRequest: { _ in inbox.trySteer(Self.text("再说一句"), id: "e1") })
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s", maxSteps: 1, inbox: inbox)
-        let outcome = try await loop.run(start)
+        let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(!outcome.hitStepLimit)
         #expect(outcome.finalText == "做完了")
-        #expect(inbox.takeNextTurn()?.map(\.id) == ["e1"])
+        let pending = try inbox.nextStep.map(\.id)
+        #expect(pending == ["e1"])  // 挪去排队格是运行器的事
     }
 
     @Test("压缩检查期间被停止:不再收第二次插队格,以打断收尾")
     func cancelledDuringCompaction() async throws {
-        final class CancellingCompactor: Compacting, @unchecked Sendable {
-            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+        struct CancellingCompactor: Compacting {
+            func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
                 withUnsafeCurrentTask { $0?.cancel() }
-                return ledger
+                return false
             }
         }
-        let inbox = AgentInbox()
+        let world = try makeWorld()
         let model = HookedModel([AssistantMessage(text: "好")])
         let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
-                             inbox: inbox, compactor: CancellingCompactor())
-        inbox.steer(Self.message("e1", "先到的"))
-        let task = Task { try await loop.run(start) }
+                             inbox: world.inbox, compactor: CancellingCompactor())
+        try world.inbox.steer(Self.text("先到的"), id: "e1")
+        let task = Task { try await loop.run(world.session, opening: Self.opening) }
         // 第一次收插队格在压缩前已读走 e1;压缩期间取消 → 不发请求
         do {
             _ = try await TestWaits.result(task)
@@ -282,35 +251,33 @@ struct AgentInboxTests {
         }
     }
 
-    @Test("压缩口追加的替换条目按序号报 compactionAppended(带标记,不当普通条目报),不进原样投影")
-    func compactionReplacementReported() async throws {
-        final class ReplacingCompactor: Compacting, @unchecked Sendable {
-            private let lock = NSLock()
-            private var done = false
-            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
-                guard lock.withLock({ defer { done = true }; return !done }) else { return ledger }
-                return (try? ledger.appendingReplacement(.user("〔短版〕"), covering: [1])) ?? ledger
+    @Test("压缩口追加的替换条目在日志里是一条带替换标记的消息,原条目仍在;给模型的历史里短版顶替了开场那句")
+    func compactionReplacementLogged() async throws {
+        struct ReplacingCompactor: Compacting {
+            func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
+                (try? replaceFirstUserMessage(in: session, with: "〔短版〕")) ?? false
             }
         }
-        let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
         let model = HookedModel([AssistantMessage(text: "好")])
-        let loop = AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
-                             compactor: ReplacingCompactor(), events: events)
-        let outcome = try await loop.run(start)
-        let appended = log.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
-        #expect(!appended.contains(.user("〔短版〕")))
-        let replaced = log.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
-        #expect(replaced == [LedgerEntry(seq: 2, kind: .item(.user("〔短版〕"), .replace(firstSeq: 1, lastSeq: 1, anchorSeq: 1)))])
+        let session = try makeSession()
+        _ = try await AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
+                                compactor: ReplacingCompactor()).run(session, opening: Self.opening)
         #expect(model.requests.count == 1)
-        #expect(model.requests.first?.first == .user("〔短版〕"))  // 模型视图里顶替了开场那句
-        #expect(outcome.conversation.items.first == .user("用户说:「记一条」"))  // 原样投影不变
+        #expect(model.requests.first?.first == .user("〔短版〕"))  // 给模型的历史里顶替了开场那句
+        #expect(session.loggedItems.first == .user("用户说:「记一条」"))  // 原条目仍在日志里
+        let short = session.events(of: "user/message").first { event in
+            if case .userMessage(let message) = event.data { return SessionRequestAssembly.text(of: message.content) == "〔短版〕" }
+            return false
+        }
+        let openingSeq = try SessionSeq(2)  // 第 0 条轮开始、第 1 条系统提示词、第 2 条开场那句
+        #expect(short?.surfaceOp == .replace(startSeq: openingSeq, endSeq: openingSeq))
     }
 
     @Test("没有收件口:行为与原来一致(默认不压缩、不读插话)")
     func noInboxUnchanged() async throws {
         let model = HookedModel([AssistantMessage(text: "好")])
-        let outcome = try await AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s").run(start)
-        #expect(outcome.conversation.items.count == 3)
+        let session = try makeSession()
+        _ = try await AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s").run(session, opening: Self.opening)
+        #expect(session.loggedItems.count == 3)  // 开场那句 + 这一步的观察 + 回复
     }
 }

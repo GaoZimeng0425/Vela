@@ -1,10 +1,15 @@
 import Foundation
 import Testing
+import SessionCore
 @testable import AgentCore
 
 /// 状态块 v1:<vela:ctx> 的写入/渲染/前台轨迹/循环注入。
 @Suite("状态块", .timeLimit(.minutes(1)))
 struct ContextStateTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     // MARK: - ContextState
 
     @Test("空状态渲染为空串(不拼块)")
@@ -197,7 +202,7 @@ struct ContextStateTests {
         await state.note(apps: ["ZCode"])
         let withCtx = RequestCapturingModel()
         _ = try await AgentLoop(model: withCtx, tools: OkInner(), sensors: StaticSensor(),
-                                system: "提示词", events: LoopEvents().tail(state)).run(Conversation())
+                                system: "提示词", events: LoopEvents().tail(state)).run(try makeSession())
         #expect(withCtx.captured.count == 1)
         #expect(withCtx.captured[0].system == "提示词")  // system 保持纯静态(前缀缓存友好)
         #expect(withCtx.captured[0].runtimeContext?.contains("<vela:ctx>") == true)
@@ -205,7 +210,7 @@ struct ContextStateTests {
 
         let bare = RequestCapturingModel()
         _ = try await AgentLoop(model: bare, tools: OkInner(), sensors: StaticSensor(),
-                                system: "提示词").run(Conversation())
+                                system: "提示词").run(try makeSession())
         #expect(bare.captured[0].runtimeContext == nil)  // 无状态块 = 不带
     }
 }

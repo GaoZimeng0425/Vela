@@ -290,13 +290,24 @@ public final class AgentInbox: Sendable {
         try returnClaim(.interrupted)
     }
 
-    /// 按顺序前插一份名单,已在队列里的跳过(inbox.ts:174-180)。
+    /// 按顺序前插一份名单,已在队列里的跳过(inbox.ts:174-180);已经入过账的也跳过。
+    /// 后一条是 Vela 多出来的对账:DSH 在 step/start 之前读走,由 step/start 结算,读走到结算之间不入账;
+    /// 这里步开了才读插队格(步边界先问挂钩,收了口就不读),读走的批在步里入账——入账之后进程退出,
+    /// 补收尾把这批记成被打断的轮留下的,不核对就放回去,同一句会再入账一次
     private func returnClaim(_ source: ClaimSource) throws {
-        let state = try readState()
-        let claims = source == .pending ? state.claim.pending : state.claim.interrupted
-        if claims.isEmpty { return }
-        let queued = Set((state.queues.nextTurn + state.queues.nextStep).map(\.id))
-        try splice(.nextTurn, 0, 0, claims.filter { !queued.contains($0.id) })
+        // 读名单、对账、落事件在日志的锁内一次做完(与 claim、clear 同一个写法):中间插进一次入账,
+        // 对账就对着旧的账面做,已入账的那句会被放回去
+        try session.withExclusiveAccess {
+            let state = try readState()
+            let claims = source == .pending ? state.claim.pending : state.claim.interrupted
+            if claims.isEmpty { return }
+            let queued = Set((state.queues.nextTurn + state.queues.nextStep).map(\.id))
+            var recorded = Set<MessageId>()
+            for event in session.snapshotEvents() {
+                if case .userMessage(let message) = event.data { recorded.insert(message.id) }
+            }
+            try splice(.nextTurn, 0, 0, claims.filter { !queued.contains($0.id) && !recorded.contains($0.id) })
+        }
     }
 
     /// 作废全部待处理输入,先清 next-step 再清 next-turn;作废过的批不再被 returnClaims

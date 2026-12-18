@@ -1,11 +1,16 @@
 import Foundation
 import Testing
+import SessionCore
 @testable import AgentCore
 
 /// 工具结果瘦身(ADR-0024 4.8 第 4 条;第 6 节第 2 步验收:一条超长工具结果瘦身后,
-/// 记账数字随之下降,原条目仍在账上)。
+/// 记账数字随之下降,原结果仍在日志里)。
 @Suite("工具结果瘦身", .timeLimit(.minutes(1)))
 struct ToolResultSlimmingTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     private let envelope = RequestEnvelope(system: "sys")
     private let rules = ToolResultSlimming.Rules(thresholdScalars: 100, headScalars: 20, tailScalars: 10)
 
@@ -31,30 +36,57 @@ struct ToolResultSlimmingTests {
         ToolResultSlimming(budget: ContextBudget(windowTokens: window), rules: rules)
     }
 
-    @Test("验收:超长工具结果瘦身后记账数字下降,原条目仍在账上、仍在原样投影里")
-    func acceptance() async {
-        let ledger = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+    private func history(_ session: SessionLog) throws -> SessionHistory {
+        try SessionRequestAssembly.history(of: session, images: NoSessionImages())
+    }
+
+    /// 日志里某个调用的结果那条事件(第一次入账的)
+    private func resultEvent(_ session: SessionLog, _ id: String) throws -> SessionEvent {
+        try #require(session.events(of: "tool/result").first { event in
+            if case .toolResult(let data) = event.data { return data.message.toolCallId == id }
+            return false
+        })
+    }
+
+    /// 从面上一条节点到另一条节点(含两端)整段换成一句用户的话(压缩检查点的样子)
+    private func cover(_ range: ClosedRange<SessionSeq>, in session: SessionLog, with text: String) throws {
+        try session.append(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: text))], source: .user)),
+                           surfaceOp: .replace(startSeq: range.lowerBound, endSeq: range.upperBound),
+                           sourceEventSeqs: Array(try session.surface().nodes.filter { range.contains($0) }))
+    }
+
+    @Test("验收:超长工具结果瘦身后记账数字下降,原结果仍在日志里,模型历史里短版顶替原位")
+    func acceptance() async throws {
+        let session = try seededSession([.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+        let full = try resultEvent(session, "c1").seq
         let slimmer = slimming(window: 4_000)  // 触发线 3200:瘦前约 7000(含新观察余量 2000),瘦后约 2100
-        let report = slimmer.check(ledger, envelope: envelope)
+        let before = session.events.count
+        let report = slimmer.check(session, envelope: envelope)
         #expect(report.triggered)
-        #expect(report.slimmedSeqs == [3])
+        #expect(report.slimmedSeqs == [full])
         #expect(report.tokensAfter < report.tokensBefore)
-        #expect(report.tokensAfter == TokenEstimator().nextRequestTokens(report.ledger, envelope: envelope))
+        #expect(report.tokensAfter == TokenEstimator().nextRequestTokens(try history(session), envelope: envelope))
         #expect(!report.stillOverTrigger)
         #expect(report.failure == nil)
         #expect(report.reason == .stepBoundary)
-        // 原条目仍在账上;原样投影不变(短版不进原样投影)
-        #expect(report.ledger.entries.prefix(4) == ledger.entries[...])
-        #expect(report.ledger.items == ledger.items)
-        // 只追加一条替换,只盖 #3,锚点 = #3
-        #expect(report.ledger.entries.last?.kind
-                == .item(result("c1", Self.expectedShort(long(5_000), seq: 3)), .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 3)))
-        // 模型视图里短版顶替原位,调用与结果仍成对
-        let view = report.ledger.compactedForModel()
+        // 原结果仍在日志里;只追加一条替换结果,只盖它自己那一条
+        #expect(session.loggedItems.contains(result("c1", long(5_000))))
+        #expect(session.events.count == before + 1)
+        #expect(session.events.last?.seq.value == before)
+        #expect(session.events.last?.surfaceOp == .replace(startSeq: full, endSeq: full))
+        #expect(session.events.last?.sourceEventSeqs == [full])
+        if case .toolResult(let data)? = session.events.last?.data {
+            #expect(SessionRequestAssembly.text(of: data.message.content) == Self.expectedShort(long(5_000), seq: full.value))
+        } else {
+            Issue.record("短版不是一条工具结果")
+        }
+        // 给模型的历史里短版顶替原位,调用与结果仍成对
+        let view = session.modelItems
         #expect(view.count == 4)
-        #expect(detail(view[2]) == Self.expectedShort(long(5_000), seq: 3))
-        // compact 口交回同一本账
-        #expect(await slimmer.compact(ledger, envelope: envelope) == report.ledger)
+        #expect(detail(view[2]) == Self.expectedShort(long(5_000), seq: full.value))
+        // compact 口交回「给模型的历史变了」
+        let other = try seededSession([.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+        #expect(await slimmer.compact(other, turn: 1, envelope: envelope, reason: .stepBoundary))
     }
 
     static func expectedShort(_ text: String, seq: Int) -> String {
@@ -62,61 +94,72 @@ struct ToolResultSlimmingTests {
             + String(repeating: "T", count: 10)
     }
 
-    @Test("没到触发线:原样交回,什么也不追加")
-    func belowTrigger() {
-        let ledger = Conversation(items: [call("c1"), result("c1", long(500))])
-        let report = slimming(window: 1_000_000).check(ledger, envelope: envelope)
+    @Test("没到触发线:什么也不追加")
+    func belowTrigger() throws {
+        let session = try seededSession([call("c1"), result("c1", long(500))])
+        let before = session.events.count
+        let report = slimming(window: 1_000_000).check(session, envelope: envelope)
         #expect(!report.triggered)
-        #expect(report.ledger == ledger)
+        #expect(session.events.count == before)
         #expect(report.slimmedSeqs.isEmpty)
         #expect(report.tokensAfter == report.tokensBefore)
     }
 
     @Test("到了触发线也只瘦超阈值的工具结果;用户的话、模型回复、观察不动")
-    func onlyOversizedToolResults() {
-        let ledger = Conversation(items: [
+    func onlyOversizedToolResults() throws {
+        let session = try seededSession([
             .user(long(5_000)), call("c1"), result("c1", long(100)), call("c2"), result("c2", long(101)),
             .observation(Observation(text: long(5_000))),
         ])
-        let report = slimming(window: 10).check(ledger, envelope: envelope)
-        #expect(report.slimmedSeqs == [5])
+        let report = slimming(window: 10).check(session, envelope: envelope)
+        #expect(report.slimmedSeqs == [try resultEvent(session, "c2").seq])
         #expect(report.stillOverTrigger)  // 还超:交给摘要(第 3 步)
+        #expect(session.events(of: "tool/result").count == 3)  // 两条原结果 + 一条短版
     }
 
-    @Test("视图里超阈值的一次全瘦,按视图顺序入账;效果分档与成败保留")
+    @Test("历史里超阈值的一次全瘦,按历史顺序入账;效果分档与成败保留")
     func slimsAllInViewOrder() throws {
-        let ledger = Conversation(items: [
+        let session = try seededSession([
             call("c1"), result("c1", long(300), effect: .uncertain), call("c2"), result("c2", long(400)),
         ])
-        let report = slimming(window: 10).check(ledger, envelope: envelope)
-        #expect(report.slimmedSeqs == [2, 4])
-        let added = report.ledger.entries.suffix(2).map(\.kind)
-        guard case .item(.toolResult(_, _, let first), .replace(2, 2, 2, nil)) = added[0],
-              case .item(.toolResult(_, _, let second), .replace(4, 4, 4, nil)) = added[1] else {
-            Issue.record("应按视图顺序各追加一条只盖一条的替换:\(added)")
-            return
+        let first = try resultEvent(session, "c1").seq
+        let second = try resultEvent(session, "c2").seq
+        let report = slimming(window: 10).check(session, envelope: envelope)
+        #expect(report.slimmedSeqs == [first, second])
+        let added = session.events(of: "tool/result").suffix(2)
+        #expect(added.map(\.surfaceOp) == [.replace(startSeq: first, endSeq: first), .replace(startSeq: second, endSeq: second)])
+        for (index, event) in added.enumerated() {
+            let seq = [first, second][index], length = [300, 400][index]
+            guard case .toolResult(let data) = event.data else {
+                Issue.record("短版不是一条工具结果")
+                continue
+            }
+            #expect(SessionRequestAssembly.text(of: data.message.content) == Self.expectedShort(long(length), seq: seq.value))
+            #expect(data.message.isError != true)
         }
-        #expect(first.effect == .uncertain && first.ok)
-        #expect(first.image == nil)
-        #expect(second.detail == Self.expectedShort(long(400), seq: 4))
+        guard case .toolResult(let firstData)? = added.first?.data else { return }
+        #expect(firstData.meta?["effect"] == .string("uncertain"))
     }
 
     @Test("瘦过的不再瘦:第二次检查不叠短版")
-    func idempotent() {
-        let ledger = Conversation(items: [call("c1"), result("c1", long(5_000))])
+    func idempotent() throws {
+        let session = try seededSession([call("c1"), result("c1", long(5_000))])
         let slimmer = slimming(window: 10)
-        let once = slimmer.check(ledger, envelope: envelope).ledger
-        let twice = slimmer.check(once, envelope: envelope)
+        _ = slimmer.check(session, envelope: envelope)
+        let afterOnce = session.events.count
+        let twice = slimmer.check(session, envelope: envelope)
         #expect(twice.triggered)
         #expect(twice.slimmedSeqs.isEmpty)
-        #expect(twice.ledger == once)
+        #expect(session.events.count == afterOnce)
     }
 
-    @Test("被别的替换盖住的原条目不再瘦(只看模型视图)")
+    @Test("被别的替换盖住的原结果不再瘦(只看给模型的历史)")
     func coveredNotSlimmed() throws {
-        var ledger = Conversation(items: [call("c1"), result("c1", long(5_000)), .user("尾")])
-        try ledger.appendReplacement(.user("检查点"), covering: [1, 2])
-        let report = slimming(window: 1).check(ledger, envelope: envelope)
+        let session = try seededSession([call("c1"), result("c1", long(5_000)), .user("尾")])
+        let nodes = try session.surface().nodes
+        try cover(nodes[0]...nodes[1], in: session, with: "检查点")
+        #expect(session.modelItems.map { if case .user(let text) = $0 { text } else { "" } } == ["检查点", "尾"])
+        let report = slimming(window: 1).check(session, envelope: envelope)
         #expect(report.slimmedSeqs.isEmpty)
     }
 
@@ -133,88 +176,79 @@ struct ToolResultSlimmingTests {
         #expect(wide.shortVersion(of: String(repeating: "a", count: 10), fullAt: 1) == nil)  // 不超阈值
     }
 
-    @Test("批量追加:重复或不在视图里的序号整批拒绝,账不变")
-    func batchValidation() throws {
-        var ledger = Conversation(items: [.user("a"), .user("b")])
-        try ledger.appendReplacement(.user("盖"), covering: [1])
-        let before = ledger
-        #expect(throws: LedgerReplacementError.seqNotInView(1)) {
-            try ledger.appendSingleReplacements([(2, .user("x")), (1, .user("y"))])
-        }
-        #expect(throws: LedgerReplacementError.duplicateSeq(2)) {
-            try ledger.appendSingleReplacements([(2, .user("x")), (2, .user("y"))])
-        }
-        #expect(ledger == before)
-        // 盖替换条目时锚点继承它的锚点
-        try ledger.appendSingleReplacements([(3, .user("再盖"))])
-        #expect(ledger.entries.last?.kind == .item(.user("再盖"), .replace(firstSeq: 3, lastSeq: 3, anchorSeq: 1)))
-        #expect(ledger.compactedForModel() == [.user("再盖"), .user("b")])
-    }
-
     @Test("接口报超长时不看触发线,超阈值的照样瘦")
-    func overflowIgnoresTrigger() {
-        let ledger = Conversation(items: [call("c1"), result("c1", long(500))])
+    func overflowIgnoresTrigger() throws {
+        let session = try seededSession([call("c1"), result("c1", long(500))])
         let slimmer = slimming(window: 1_000_000)
-        #expect(!slimmer.check(ledger, envelope: envelope).triggered)
-        let forced = slimmer.check(ledger, envelope: envelope, reason: .contextOverflow)
+        #expect(!slimmer.check(session, envelope: envelope).triggered)
+        let forced = slimmer.check(session, envelope: envelope, reason: .contextOverflow)
         #expect(forced.triggered)
         #expect(forced.reason == .contextOverflow)
-        #expect(forced.slimmedSeqs == [2])
+        #expect(forced.slimmedSeqs == [try resultEvent(session, "c1").seq])
         #expect(!forced.stillOverTrigger)
     }
 
-    @Test("账按序号原样重建后接着记:短版仍指向原序号,原文不回到模型视图,不再重瘦")
+    @Test("日志按序号原样重放后接着记:短版仍指向原序号,原文不回到模型历史,不再重瘦")
     func shortVersionSurvivesRebuild() throws {
         let big = long(5_000)
-        let ledger = Conversation(items: [
+        let session = try seededSession([
             .user("u"), call("c0"), result("c0", "小"), call("c1"), result("c1", big), .assistant(AssistantMessage(text: "好")),
         ])
+        let full = try resultEvent(session, "c1").seq
         let slimmer = slimming(window: 4_000)
-        let first = slimmer.check(ledger, envelope: envelope)
-        #expect(first.slimmedSeqs == [5])
-        let rebuilt = try Conversation(entries: first.ledger.entries).appending(.user("接着说"))
-        #expect(detail(rebuilt.compactedForModel()[4]) == Self.expectedShort(big, seq: 5))
+        let first = slimmer.check(session, envelope: envelope)
+        #expect(first.slimmedSeqs == [full])
+        // 重启读回同一条日志:按原序号重建一场会话,接着记
+        let rebuilt = try SessionLog(id: "rebuilt", seed: session.snapshotEvents())
+        try rebuilt.append(.userMessage(UserMessage(id: "next", content: [.text(TextBlock(text: "接着说"))], source: .user)),
+                           surfaceOp: .append)
+        #expect(detail(rebuilt.modelItems[4]) == Self.expectedShort(big, seq: full.value))
+        #expect(rebuilt.loggedItems.contains(result("c1", big)))
         #expect(slimmer.check(rebuilt, envelope: envelope).slimmedSeqs.isEmpty)
     }
 
     // MARK: - 估算锚定(ADR-0026 第 3 节、第 10 节第 1 步)
 
-    /// acceptance 同一本账,尾上再接一条带请求戳与用量的回复当锚点(配置与 `envelope` 同头:system "sys"、无工具)
-    private func anchored(usageInput: Int) throws -> Conversation {
-        var ledger = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
-        let requestSeq = ledger.appendUnchecked(.request(RequestConfig(system: "sys", tools: [], model: nil)))
-        ledger.appendUnchecked(.item(.assistant(AssistantMessage(text: "看完了")), .append),
-                               requestStamp: RequestStamp(requestSeq: requestSeq, sentSeqs: [1, 2, 3, 4], runtimeContext: nil),
-                               usage: TokenUsage(input: usageInput, output: 100))
-        return ledger
+    /// acceptance 同一场会话,尾上再接一条带用量的回复当锚点(请求头与 `envelope` 同头:system "sys"、无工具)
+    private func anchored(usageInput: Int) throws -> SessionLog {
+        let session = try seededSession([.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+        try session.append(.systemMessage(SystemMessageData(turn: 1, step: 0, message: SystemMessage(
+            id: "sys", content: [.text(TextBlock(text: "sys"))], source: SystemPromptMessageSource()))), surfaceOp: .append)
+        try session.append(.requestHeader(RequestHeaderData(
+            header: EpochHeader(config: LlmCallConfig(provider: "vela", model: AgentLoop.unspecifiedModel)), reason: .initial)))
+        try session.append(.assistantMessage(AssistantMessageData(
+            turn: 1, step: 2,
+            message: SessionCore.AssistantMessage(id: "a2", content: [.text(TextBlock(text: "看完了"))],
+                                                  source: ModelMessageSource(provider: "vela", model: AgentLoop.unspecifiedModel)),
+            stream: [], usage: SessionCore.TokenUsage(inputTokens: usageInput, outputTokens: 100))), surfaceOp: .append)
+        return session
     }
 
     /// 锚点那次请求的估算量:头部(system "sys" + 无工具 + 无尾部)+ 发出的四条
-    private func anchorEstimate() -> Int {
+    private func anchorEstimate() throws -> Int {
         let estimator = TokenEstimator()
-        let base = Conversation(items: [.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
+        let base = try seededSession([.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
         return estimator.tokens(of: RequestEnvelope(system: "sys", tools: []))
-            + base.items.reduce(0) { $0 + estimator.tokens(of: $1) }
+            + base.modelItems.reduce(0) { $0 + estimator.tokens(of: $1) }
     }
 
-    @Test("验收:同一本账不再过早触发压缩(ADR-0026 第 10 节第 1 步);真实用量与估算同水平时照旧触发")
+    @Test("验收:同一场会话不再过早触发压缩(ADR-0026 第 10 节第 1 步);真实用量与估算同水平时照旧触发")
     func calibrationAvoidsEarlyCompaction() throws {
         let estimator = TokenEstimator()
         let slimmer = slimming(window: 5_000)  // 触发线 4000
-        let estimate = anchorEstimate()
-        // 锚点记的真实输入约为估算量的一半:校准后到不了触发线,账原样交回。
+        let estimate = try anchorEstimate()
+        // 锚点记的真实输入约为估算量的一半:校准后到不了触发线,什么都不动。
         // 改前只按字符估算:纯估算约 7000(含 2000 的新观察截图余量)过了线,这条会触发瘦身
         let source = try anchored(usageInput: estimate / 2)
         let calibrated = slimmer.check(source, envelope: envelope)
-        #expect(estimator.nextRequestTokens(source, envelope: envelope) > slimmer.budget.triggerTokens)  // 纯估算确实过了线
+        #expect(estimator.nextRequestTokens(try history(source), envelope: envelope) > slimmer.budget.triggerTokens)  // 纯估算确实过了线
         #expect(!calibrated.triggered)
-        #expect(calibrated.ledger == source)
         #expect(calibrated.slimmedSeqs.isEmpty)
         #expect(calibrated.tokensAfter == calibrated.tokensBefore)
         // 真实用量与估算同水平(系数 1)时照旧触发,瘦的还是那条超长的工具结果
         let honest = slimmer.check(try anchored(usageInput: estimate), envelope: envelope)
         #expect(honest.triggered)
-        #expect(honest.slimmedSeqs == [3])
+        #expect(honest.slimmedSeqs.count == 1)
     }
 
     // MARK: - 接进循环
@@ -241,7 +275,7 @@ struct ToolResultSlimmingTests {
         func observe() async -> Observation { Observation(text: "屏") }
     }
 
-    @Test("接进循环:下一步请求里是短版,短版报 compactionAppended 不报 appended,原样投影留原文")
+    @Test("接进循环:下一步请求里是短版;日志里留着原文,短版是一条替换结果")
     func wiredIntoLoop() async throws {
         let model = ScriptedModel([
             AssistantMessage(text: "", calls: [ToolCall(id: "c1", name: "shell", args: [:])]),
@@ -249,19 +283,19 @@ struct ToolResultSlimmingTests {
         ])
         let big = long(5_000)
         let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
         let loop = AgentLoop(model: model, tools: BigTools(output: big), sensors: Quiet(), system: "sys",
                              compactor: slimming(window: 4_000), events: events)
-        let outcome = try await loop.run(Conversation(items: [.user("看日志")]))
+        let session = try makeSession()
+        _ = try await loop.run(session, opening: [OpeningInput(id: nil, text: "看日志")])
         #expect(model.requests.count == 2)
         #expect(detail(model.requests[0].last) == nil)  // 第一步还没有工具结果
         let secondResult = model.requests[1].first { if case .toolResult = $0 { return true }; return false }
-        #expect(detail(secondResult) == Self.expectedShort(big, seq: 5))  // #1 用户 #2 观察 #3 请求配置 #4 回复 #5 结果
-        let appended = log.all.compactMap { if case .appended(let entry) = $0 { return entry.item } else { return nil } }
-        #expect(appended.contains(result("c1", big)))
-        #expect(!appended.contains { detail($0)?.contains("完整内容见") == true })
-        let replaced = log.all.compactMap { if case .compactionAppended(let entry) = $0 { return entry } else { return nil } }
-        #expect(replaced.count == 1)
-        #expect(outcome.conversation.items.contains(result("c1", big)))
+        let full = try resultEvent(session, "c1").seq
+        #expect(detail(secondResult) == Self.expectedShort(big, seq: full.value))
+        #expect(session.loggedItems.contains(result("c1", big)))
+        #expect(session.loggedItems.filter { detail($0)?.contains("完整内容见") == true }.count == 1)  // 短版只有一条
+        let results = session.events(of: "tool/result")
+        #expect(results.count == 2)
+        #expect(results.last?.surfaceOp == .replace(startSeq: full, endSeq: full))
     }
 }

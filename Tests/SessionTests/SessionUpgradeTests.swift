@@ -818,8 +818,8 @@ final class SessionUpgradeTests: XCTestCase {
             (.rewritten, nil, .completed),
             (.denied, nil, .aborted(reason: .user)),
             (.interrupted, nil, .aborted(reason: .user)),
-            (.stepLimit, nil, .unknown(kind: "step-limit", fields: .object(["kind": .string("step-limit")]))),
-            (.stuck, nil, .unknown(kind: "stuck", fields: .object(["kind": .string("stuck")]))),
+            (.stepLimit, nil, .stepLimit),
+            (.stuck, nil, .stuck),
             (.truncated, nil, .maxTokens),
             (.failed, "接口报错", .error(LlmFailure(message: "接口报错", code: "UNKNOWN"))),
         ]
@@ -1035,31 +1035,6 @@ final class SessionUpgradeTests: XCTestCase {
             .appendingPathComponent("utterance-0.wav").path))
         XCTAssertFalse(fm.fileExists(atPath: attachments.path))
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
-    }
-
-    // MARK: - prune 不清转换器的归档与暂存目录(评审 P1-2)
-
-    func testPruneKeepsArchiveAndStagingDirectories() throws {
-        let root = makeRoot()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let journal = SessionJournal(directory: root, now: { now })
-        let fm = FileManager.default
-        let oldDate = now.addingTimeInterval(-40 * 86_400)
-        // 三个目录:普通附件目录(照常按龄清)、归档目录与暂存目录(转换器的,不能清)。
-        let attachment = root.appendingPathComponent("20261216-031106-b6c866", isDirectory: true)
-        let archive = root.appendingPathComponent(SessionUpgrade.archiveDirName, isDirectory: true)
-        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
-        for dir in [attachment, archive, staging] {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let file = dir.appendingPathComponent("keep.txt")
-            try Data("x".utf8).write(to: file)
-            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: dir.path)
-            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: file.path)
-        }
-        journal.prune(keepingDays: 30)
-        XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("keep.txt").path))
-        XCTAssertTrue(fm.fileExists(atPath: staging.appendingPathComponent("keep.txt").path))
-        XCTAssertFalse(fm.fileExists(atPath: attachment.path), "同样旧的普通附件目录照常被清")
     }
 
     // MARK: - 写清单途中留下的临时文件(复核 P3)
@@ -1282,4 +1257,32 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertEqual(eventTypes(try XCTUnwrap(eventsAgain[a])), eventTypes(log))
         XCTAssertEqual(messageIDs(try XCTUnwrap(eventsAgain[a])), messageIDs(log))
     }
+
+    // MARK: - 提交做到一半
+
+    func testFailedCommitIsReportedAsInterruptedAndSettledLater() async throws {
+        let root = makeRoot()
+        let older = "20261218-150000-aaaaaa", head = "20261218-150100-bbbbbb"
+        try writeTwoSegmentBook(root, a: older, b: head)
+        let fm = FileManager.default
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        // 提交第一步就失败(磁盘满这类):核对都过了,这一场在报告里单列成「做到一半」;旧文件一个没动
+        let report = try await SessionUpgrade.process(journalRoot: root, stagingRoot: staging,
+                                                       archiveDirName: SessionUpgrade.archiveDirName) { _, _ in
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        XCTAssertTrue(report.succeeded, "\(report.warnings)")
+        XCTAssertEqual(report.interrupted, [head])
+        XCTAssertFalse(report.settled, "没做完的提交要让开关不落,下次启动再跑")
+        XCTAssertTrue(report.warnings.contains { $0.contains("提交做到一半") }, "\(report.warnings)")
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(head).jsonl").path))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(older).jsonl").path))
+        // 下次启动:接着做完,这一轮收尾
+        let next = try await SessionUpgrade.run(journalRoot: root)
+        XCTAssertTrue(next.succeeded, "\(next.warnings)")
+        XCTAssertTrue(next.settled, "\(next.warnings)")
+        XCTAssertTrue(SessionUpgradeGrouping.looksLikeEventLogFile(root.appendingPathComponent("\(head).jsonl")))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent(SessionUpgrade.archiveDirName).appendingPathComponent("\(older).jsonl").path))
+    }
 }
+

@@ -448,8 +448,10 @@ extension CompactionEndData {
 
 // MARK: - 收尾原因
 
-/// 轮为什么结束(types.ts:209-250)。七种:completed、aborted(带原因)、blocked、
-/// error(带结构化失败)、max-tokens、interrupted(只有崩溃恢复写)、forked(只有分叉写)。
+/// 轮为什么结束(types.ts:209-250)。DSH 的七种:completed、aborted(带原因)、blocked、
+/// error(带结构化失败)、max-tokens、interrupted(只有崩溃恢复写)、forked(只有分叉写);
+/// 加 Vela 自有的两种(步数用尽、原地打转),走 DSH 给可合并扩展留的口子,线上形状与旧记录
+/// 转换器原先借 `unknown` 写出来的一字不差(ADR-0033 第 11.3 节)。
 public enum TurnEndReason: Sendable, Equatable {
     case completed
     /// 一个取消请求打断了活着的轮。
@@ -463,7 +465,11 @@ public enum TurnEndReason: Sendable, Equatable {
     case interrupted
     /// 分叉种子在源会话的开放轮处切断;只有分叉种子带这个标记。
     case forked
-    /// 本构建不认识的收尾原因。这张表在 DSH 里可合并扩展(Vela 自己也要往里加一种「步数用尽」),
+    /// 步数用尽:一轮走到步数墙(ADR-0024 4.4 第 3 条)。Vela 自有,线上 `{"kind":"step-limit"}`。
+    case stepLimit
+    /// 原地打转:连着几步的调用都被拦下,提前收口(ADR-0026)。Vela 自有,线上 `{"kind":"stuck"}`。
+    case stuck
+    /// 本构建不认识的收尾原因。这张表在 DSH 里可合并扩展,
     /// 所以不认识的照 DSH 放行:判别键与全部字段原样保留,不因此拒绝整条事件。
     case unknown(kind: String, fields: JSONValue)
 }
@@ -493,6 +499,8 @@ extension TurnEndReason: Codable {
         case "max-tokens": self = .maxTokens
         case "interrupted": self = .interrupted
         case "forked": self = .forked
+        case "step-limit": self = .stepLimit
+        case "stuck": self = .stuck
         case "aborted": self = .aborted(reason: try container.decode(TurnEndCancelCause.self, forKey: .reason))
         case "error": self = .error(try container.decode(LlmFailure.self, forKey: .error))
         case let other:
@@ -514,6 +522,8 @@ extension TurnEndReason: Codable {
         case .maxTokens: try container.encode("max-tokens", forKey: .kind)
         case .interrupted: try container.encode("interrupted", forKey: .kind)
         case .forked: try container.encode("forked", forKey: .kind)
+        case .stepLimit: try container.encode("step-limit", forKey: .kind)
+        case .stuck: try container.encode("stuck", forKey: .kind)
         case .unknown(_, let fields):
             var single = encoder.singleValueContainer()
             try single.encode(fields)

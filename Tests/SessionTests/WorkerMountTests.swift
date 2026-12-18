@@ -69,7 +69,7 @@ struct WorkerMountTests {
         let model = ControlledModel([ControlledModel.call("mcp__lab__echo"), ControlledModel.say("完成")])
         let tools = LateTools()
         let skills = SkillCounter()
-        let result = await runner(model, tools: tools, profile: .desktop, skills: skills).run(task, inbox: AgentInbox()) { _ in }
+        let result = await runner(model, tools: tools, profile: .desktop, skills: skills).run(task) { _ in }
         #expect(result.outcome == .completed(conclusion: "完成"))
         #expect(tools.prepareCount == 1)
         #expect(tools.executed == ["mcp__lab__echo"])
@@ -82,7 +82,7 @@ struct WorkerMountTests {
         let model = ControlledModel([ControlledModel.say("好")])
         let skills = SkillCounter()
         let profile = AgentProfile(id: "git", summary: "管仓库", systemPrompt: "你是管仓库的。", skillNames: ["commit-style", "pr"])
-        _ = await runner(model, tools: LateTools(), profile: profile, skills: skills).run(task, inbox: AgentInbox()) { _ in }
+        _ = await runner(model, tools: LateTools(), profile: profile, skills: skills).run(task) { _ in }
         #expect(skills.asked == [["commit-style", "pr"]])
         #expect(model.requests.first?.system == "你是管仓库的。\n\n## skill:commit-style,pr\n照这个做")
     }
@@ -117,7 +117,7 @@ struct WorkerMountTests {
         permissions.setMode(.readOnly)
         // 只读规划档只管当面来的任务(ADR-0025),所以按「当面」起这次运行
         let result = await runner(model, tools: tools, profile: .desktop, skills: SkillCounter(), permissions: permissions)
-            .run(task, inbox: AgentInbox(), origin: .person) { _ in }
+            .run(task, origin: .person) { _ in }
         #expect(result.outcome == .completed(conclusion: "做不了"))
         #expect(tools.executed.isEmpty)
         #expect(model.requests.first?.tools.map(\.name) == [])
@@ -133,7 +133,7 @@ struct WorkerMountTests {
         let gate = AskingGate()
         let tools = LateTools()
         let result = await runner(model, tools: tools, profile: .desktop, skills: SkillCounter(), gate: gate)
-            .run(task, inbox: AgentInbox()) { _ in }
+            .run(task) { _ in }
         #expect(result.outcome == .completed(conclusion: "没有这个工具"))
         #expect(gate.asked.isEmpty)
         #expect(tools.executed.isEmpty)

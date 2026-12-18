@@ -97,9 +97,9 @@ enum SessionUpgradePlanner {
         case .denied, .interrupted:
             return .aborted(reason: .user)
         case .stepLimit:
-            return .unknown(kind: "step-limit", fields: .object(["kind": .string("step-limit")]))
+            return .stepLimit
         case .stuck:
-            return .unknown(kind: "stuck", fields: .object(["kind": .string("stuck")]))
+            return .stuck
         case .truncated:
             return .maxTokens
         case .failed:
@@ -137,9 +137,7 @@ enum SessionUpgradePlanner {
     /// (人话 → user,事件 → vela/event);不带旁注的开场输入(任务说明)→ user。
     static func userSource(record: ItemRecord, text: String) -> MessageSource {
         if let hook = record.hook {
-            return .unknown(kind: "vela/hook", fields: .object([
-                "kind": .string("vela/hook"), "hook": .string(hook),
-            ]))
+            return SessionRequestAssembly.userSource(hook: hook)
         }
         guard let inboxId = record.inboxId else { return .user }
         if ChatFeed.said(in: text) != nil { return .user }
@@ -415,8 +413,7 @@ enum SessionUpgradePlanner {
                         data: .userMessage(UserMessage(
                             id: SessionUpgradePlanner.legacyMessageID(segmentID, ledgerSeq: record.ledgerSeq, lineIndex: lineIndex),
                             content: [ContentBlock.text(TextBlock(text: observation.text))],
-                            source: .unknown(kind: "runtime-context",
-                                             fields: .object(["kind": .string("runtime-context")])))),
+                            source: .runtimeContext(RuntimeContextMessageSource()))),
                         surfaceOp: .append, time: time, ledgerSeq: record.ledgerSeq), time: time)
                 } else {
                     var payload: [String: SessionCore.JSONValue] = [

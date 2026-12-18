@@ -317,6 +317,359 @@ struct SessionPersistenceBindingTests {
     }
 }
 
+
+extension SessionPersistenceBindingTests {
+    // MARK: - 接续:接着写盘上已有的一场(DSH 的 resumeWith)
+
+    private func fileText(_ root: URL, _ id: String) throws -> String {
+        try String(contentsOf: root.appendingPathComponent("\(id).jsonl"), encoding: .utf8)
+    }
+
+    /// 盘上事件的读法,不经过活会话。
+    /// 跑一段该失败的代码,断言抛出的是这句持久化错(按错误的文本比)。
+    private func expectPersistenceError(_ text: String, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            Issue.record("应该抛 \(text)")
+        } catch let error as SessionPersistenceError {
+            #expect(String(describing: error) == text)
+        } catch {
+            Issue.record("错误的失败: \(error)")
+        }
+    }
+
+    private func storedEvents(_ backend: JSONLSessionPersistence, _ id: String) async throws -> [SessionEvent] {
+        let reader = try await backend.open(id, access: .read)
+        let events = try await reader.read()
+        try await reader.close()
+        return events
+    }
+
+    @Test("attach 之后接着写:盘上原有的一段一个字节不动,新事件接在后面,头沿用盘上存的")
+    func attachContinuesTheStoredLog() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        // 第一段生命:写一轮、落盘、关掉。
+        let first = SessionStore()
+        let firstBinding = SessionPersistenceBinding(store: first, persistence: backend)
+        let original = try first.create("s")
+        try appendOneTurn(original, turn: 0)
+        #expect(try await first.flush(original) == true)
+        let before = try fileText(root, "s")
+        let stored = original.snapshotEvents()
+        first.remove("s")
+        await waitUntilClosed(firstBinding, "s")
+
+        // 重启后的进程:另一个 store 与绑定,接上那一场。
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let session = try await binding.attach("s")
+        #expect(session === store.get("s"))
+        #expect(session.header == original.header)
+        // 活会话以盘上事件开头,只在末尾多一条自己补的标记。
+        #expect(Array(session.snapshotEvents().dropLast()) == stored)
+        #expect(session.snapshotEvents().last?.type == "session/end-seed")
+        try appendOneTurn(session, turn: 1, userText: "接着说")
+        #expect(try await store.flush(session) == true)
+        // 盘上原有的一段原样在前,新事件接在后面;读回与内存日志逐条相同。
+        let after = try fileText(root, "s")
+        #expect(after.hasPrefix(before))
+        #expect(try await storedEvents(makeBackend(root), "s") == session.snapshotEvents())
+        // 再关再接一次:每接一次,活会话在盘上事件之后补一条自己的标记(DSH 的回放标记),
+        // 盘上原有的一段照旧不动。
+        store.remove("s")
+        await waitUntilClosed(binding, "s")
+        let third = SessionStore()
+        let thirdBinding = SessionPersistenceBinding(store: third, persistence: backend)
+        let again = try await thirdBinding.attach("s")
+        #expect(Array(again.snapshotEvents().dropLast()) == session.snapshotEvents())
+        #expect(again.snapshotEvents().last?.type == "session/end-seed")
+        #expect(try fileText(root, "s").hasPrefix(after))
+        third.remove("s")
+        await waitUntilClosed(thirdBinding, "s")
+    }
+
+    @Test("崩溃留下的开放轮:补的收尾经同一个句柄落盘,活会话出生时已经补好")
+    func attachAppliesRepairClosers() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let first = SessionStore()
+        let firstBinding = SessionPersistenceBinding(store: first, persistence: backend)
+        let original = try first.create("s")
+        try appendOneTurn(original, turn: 0)
+        // 崩溃:第二步的调用记了开始,结果没落盘。
+        try appendTurnStart(original, turn: 1)
+        try appendStepStart(original, turn: 1, step: 0)
+        try appendAssistant(original, turn: 1, step: 0, text: "", calls: [ToolCallBlock(id: "c1", name: "read", arguments: "{}")])
+        try appendToolCall(original, turn: 1, step: 0, callId: "c1")
+        #expect(try await first.flush(original) == true)
+        let stored = original.snapshotEvents()
+        let closers = interruptedTurnClosers(stored)
+        #expect(!closers.isEmpty)
+        first.remove("s")
+        await waitUntilClosed(firstBinding, "s")
+
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let handed = Box<[SessionEvent]?>()
+        let session = try await binding.attach("s") { persisted in
+            handed.set(persisted)
+            return interruptedTurnClosers(persisted)
+        }
+        // 交给补收尾的是盘上现存的事件;活会话 = 盘上事件 + 收尾 + 自己的标记。
+        #expect(handed.current == stored)
+        #expect(Array(session.snapshotEvents().dropLast()) == stored + closers)
+        #expect(interruptedTurnClosers(session.snapshotEvents()).isEmpty)
+        // 不补直接接一场完好的:种子就是盘上事件,一条不多。
+        #expect(try await store.flush(session) == true)
+        #expect(try await storedEvents(makeBackend(root), "s") == session.snapshotEvents())
+        store.remove("s")
+        await waitUntilClosed(binding, "s")
+    }
+
+    @Test("单写者:那场会话还活着(句柄没关)时 attach 被拒,关掉之后可以")
+    func attachRefusesWhileAnotherWriterHoldsIt() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let live = try store.create("s")
+        try appendOneTurn(live, turn: 0)
+        #expect(try await store.flush(live) == true)
+        // 同一个 store 里它还活着:接不了。
+        await expectPersistenceError("session \"s\" is already owned by an active write handle") {
+            _ = try await binding.attach("s")
+        }
+        // 另一个 store(另一个运行中的会话视角)同样接不了。
+        let other = SessionStore()
+        let otherBinding = SessionPersistenceBinding(store: other, persistence: backend)
+        await expectPersistenceError("session \"s\" is already owned by an active write handle") {
+            _ = try await otherBinding.attach("s")
+        }
+        // 移除后关闭还在路上:写者席位要到 close 结算才放。
+        store.remove("s")
+        await waitUntilClosed(binding, "s")
+        let attached = try await otherBinding.attach("s")
+        #expect(Array(attached.snapshotEvents().dropLast()) == live.snapshotEvents())
+        other.remove("s")
+        await waitUntilClosed(otherBinding, "s")
+    }
+
+    @Test("盘上没有这场:拒 notFound,store 里不留活会话,之后照常新建同 id 的会话")
+    func attachRefusesUnknownSession() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        await expectPersistenceError("session \"nope\" not found") {
+            _ = try await binding.attach("nope")
+        }
+        #expect(store.get("nope") == nil)
+        let fresh = try store.create("nope")
+        try appendOneTurn(fresh, turn: 0)
+        #expect(try await store.flush(fresh) == true)
+        #expect(try await storedEvents(backend, "nope") == fresh.snapshotEvents())
+        store.remove("nope")
+        await waitUntilClosed(binding, "nope")
+    }
+
+    @Test("补收尾没落成:句柄关掉、活会话不建、错误抛给调用方,盘上文件不动;修好后可以重接")
+    func attachFailureBeforePublish() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let first = SessionStore()
+        let firstBinding = SessionPersistenceBinding(store: first, persistence: backend)
+        let original = try first.create("s")
+        try appendTurnStart(original, turn: 0)
+        #expect(try await first.flush(original) == true)
+        let before = try fileText(root, "s")
+        first.remove("s")
+        await waitUntilClosed(firstBinding, "s")
+
+        let flaky = FlakyAppender()
+        flaky.isFailing = true
+        let failing = try makeBackend(root, appender: { try await flaky.append($0, $1) })
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: failing)
+        await #expect(throws: FlakyAppender.Boom.self) {
+            _ = try await binding.attach("s", repair: { interruptedTurnClosers($0) })
+        }
+        #expect(store.get("s") == nil)
+        #expect(try fileText(root, "s") == before)
+        // 写所有权随句柄放掉:换回好的后端重接成功。
+        flaky.isFailing = false
+        let session = try await binding.attach("s", repair: { interruptedTurnClosers($0) })
+        #expect(interruptedTurnClosers(session.snapshotEvents()).isEmpty)
+        store.remove("s")
+        await waitUntilClosed(binding, "s")
+    }
+
+    @Test("活会话建好后接续结算失败:活会话撤回、错误抛给调用方,盘上文件不动")
+    func attachFailureAfterPublish() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let first = SessionStore()
+        let firstBinding = SessionPersistenceBinding(store: first, persistence: backend)
+        let original = try first.create("s")
+        try appendOneTurn(original, turn: 0)
+        #expect(try await first.flush(original) == true)
+        let before = try fileText(root, "s")
+        first.remove("s")
+        await waitUntilClosed(firstBinding, "s")
+
+        // 补收尾是空的(没有开放轮),第一批只有活会话自己补的标记:让这一批写不进去。
+        let flaky = FlakyAppender()
+        flaky.isFailing = true
+        let failing = try makeBackend(root, appender: { try await flaky.append($0, $1) })
+        let store = SessionStore()
+        let failures = FailureCounter()
+        let binding = SessionPersistenceBinding(store: store, persistence: failing,
+                                                onBackgroundFailure: { _, error in
+                                                    if error is FlakyAppender.Boom { failures.increment() }
+                                                })
+        await #expect(throws: FlakyAppender.Boom.self) {
+            _ = try await binding.attach("s")
+        }
+        #expect(failures.current == 1)
+        await waitUntilClosed(binding, "s")
+        #expect(store.get("s") == nil)
+        #expect(try fileText(root, "s") == before)
+        flaky.isFailing = false
+        let session = try await binding.attach("s")
+        #expect(try await store.flush(session) == true)
+        #expect(try await storedEvents(makeBackend(root), "s") == session.snapshotEvents())
+        store.remove("s")
+        await waitUntilClosed(binding, "s")
+    }
+
+    @Test("绕开 attach、直接在 store 里建一个盘上已有的 id:持久化拒 alreadyExists,经后台失败报出,flush 响亮拒绝")
+    func creatingAnExistingIdWithoutAttachFails() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let first = SessionStore()
+        let firstBinding = SessionPersistenceBinding(store: first, persistence: backend)
+        let original = try first.create("s")
+        try appendOneTurn(original, turn: 0)
+        #expect(try await first.flush(original) == true)
+        let before = try fileText(root, "s")
+        first.remove("s")
+        await waitUntilClosed(firstBinding, "s")
+
+        let store = SessionStore()
+        let failures = FailureCounter()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend,
+                                                onBackgroundFailure: { _, error in
+                                                    if case SessionPersistenceError.alreadyExists(sessionId: _)? = error as? SessionPersistenceError {
+                                                        failures.increment()
+                                                    }
+                                                })
+        let session = try store.create("s", seed: original.snapshotEvents(),
+                                       meta: SessionHeaderMeta(createdAt: original.header.createdAt))
+        #expect(await waitForSignal { failures.current == 1 })
+        await expectPersistenceError("session \"s\" already exists") {
+            _ = try await store.flush(session)
+        }
+        #expect(try fileText(root, "s") == before)
+        store.remove("s")
+        await waitUntilClosed(binding, "s")
+    }
+
+    @Test("接续的核对:事件不是以盘上事件开头、头或继承前缀长度不同,都拒")
+    func attachCheckRejectsAMismatchingSession() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let first = SessionStore()
+        let firstBinding = SessionPersistenceBinding(store: first, persistence: backend)
+        let original = try first.create("s")
+        try appendOneTurn(original, turn: 0)
+        #expect(try await first.flush(original) == true)
+        first.remove("s")
+        await waitUntilClosed(firstBinding, "s")
+        let handle = try await backend.open("s", access: .write)
+        let stored = try await handle.read(offset: 0, length: nil)
+        let attachment = SessionPersistenceBinding.Attachment(handle: handle, events: stored, header: handle.header,
+                                                              inheritedEventCount: handle.inheritedEventCount)
+        let matching = try SessionLog(id: "s", seed: stored, header: handle.header)
+        try SessionPersistenceBinding.assertContinues(attachment, session: matching, events: matching.snapshotEvents())
+        let mismatchText = failureText {
+            let other = try SessionLog(id: "s", seed: Array(stored.dropLast()), header: handle.header)
+            try SessionPersistenceBinding.assertContinues(attachment, session: other, events: other.snapshotEvents())
+        }
+        #expect(mismatchText?.contains("does not continue the stored log") == true)
+        var otherHeader = handle.header
+        otherHeader.createdAt += 1
+        let otherTime = try SessionLog(id: "s", seed: stored, header: otherHeader)
+        #expect(failureText({
+            try SessionPersistenceBinding.assertContinues(attachment, session: otherTime, events: otherTime.snapshotEvents())
+        }) != nil)
+        try await handle.close()
+    }
+}
+
+
+extension SessionPersistenceBindingTests {
+    // MARK: - 交接次序(泵与直通、处置与 flush)
+
+    /// 创建之后立刻连着追加、马上 flush:每次读回都必须与内存日志逐条相同。重复多轮——
+    /// 这里卡过两个只在系统推迟任务时才露头的次序问题:句柄没就绪时多起的空转泵会清掉
+    /// 「有泵在跑」的标记,之后的事件走直通插到还没交完的事件前面;处置不等观察者起的泵,
+    /// 泵手里的事件留在已关闭的句柄里。
+    @Test("创建后立刻连着追加再 flush:多轮下来每轮落盘的都与内存日志逐条相同")
+    func appendBurstThenFlushStaysOrdered() async throws {
+        for round in 0..<150 {
+            let root = makeRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let backend = try makeBackend(root)
+            let store = SessionStore()
+            let binding = SessionPersistenceBinding(store: store, persistence: backend)
+            let session = try store.create("s")
+            try appendOneTurn(session, turn: 0)
+            try appendOneTurn(session, turn: 1, userText: "第二轮")
+            #expect(try await store.flush(session) == true)
+            let persisted = try await storedEvents(makeBackend(root), "s")
+            if persisted != session.snapshotEvents() {
+                Issue.record("第 \(round) 轮落盘的与内存日志不同:盘上 \(persisted.map(\.seq.value)),内存 \(session.snapshotEvents().map(\.seq.value))")
+                return
+            }
+            store.remove("s")
+            await waitUntilClosed(binding, "s")
+        }
+    }
+
+    @Test("处置时观察者起的泵还在交接:waitUntilClosed 之后全部事件已落盘,句柄已关")
+    func disposalWaitsForInFlightPump() async throws {
+        for round in 0..<150 {
+            let root = makeRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            // 虚拟调度器:窗口永不触发,事件只能靠 close 的最后一次排空落盘。
+            let scheduler = VirtualWindowScheduler()
+            let backend = try makeBackend(root, scheduler: scheduler)
+            let store = SessionStore()
+            let binding = SessionPersistenceBinding(store: store, persistence: backend)
+            let session = try store.create("s")
+            try appendOneTurn(session, turn: 0)
+            store.remove("s")
+            await waitUntilClosed(binding, "s")
+            let persisted = try await storedEvents(makeBackend(root), "s")
+            if persisted != session.snapshotEvents() {
+                Issue.record("第 \(round) 轮关闭后落盘的与内存日志不同:盘上 \(persisted.map(\.seq.value)),内存 \(session.snapshotEvents().map(\.seq.value))")
+                return
+            }
+            // 句柄已关、写所有权已放:能再开写句柄。
+            let writer = try await makeBackend(root).open("s", access: .write)
+            try await writer.close()
+        }
+    }
+}
+
 /// 接线测试里数后台失败报告的计数器。
 final class FailureCounter: @unchecked Sendable {
     private let lock = NSLock()

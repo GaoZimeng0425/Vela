@@ -192,17 +192,16 @@ struct LoopEventsTests {
         }
     }
 
-    @Test("二十二个事件各有固定的名字,互不相同;只通知的回 Void")
+    @Test("还在发的十八个事件各有固定的名字,互不相同;只通知的回 Void")
     func names() {
         let names = [
             RunDidStart.name, InputDidArrive.name, StepBoundary.name, CompactionWillRun.name, ObservationWillRecord.name,
             RequestWillSend.name, RequestDidFail.name, ReplyWillRecord.name, PlanCalls.name, CallWillExecute.name,
             ResultWillRecord.name, TurnWillEnd.name, TurnDidEnd.name, RunDidEnd.name,
-            Thinking.name, TextDelta.name, Executing.name, ToolFinished.name, Appended.name, InputRead.name,
-            RequestAppended.name, CompactionAppended.name,
+            Thinking.name, TextDelta.name, Executing.name, ToolFinished.name,
         ]
-        #expect(names.count == 22)
-        #expect(Set(names).count == 22)
+        #expect(names.count == 18)
+        #expect(Set(names).count == 18)
     }
 
     @Test("回复只能减:留下的调用得是原回复里的一段、顺序不变,文字得是原文删出来的")

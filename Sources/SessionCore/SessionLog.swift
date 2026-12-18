@@ -122,9 +122,9 @@ public final class SessionLog: Sendable {
         self.firstLifecycleSeq = SessionLogOffset(unvalidated: checkedHeader.isSeeded ? inherited.value : events.count)
         self.logEvents = events
         // 子会话的标记与普通标记(index.ts:427-431):种子在场才补。
-        if let seed, checkedHeader.isSeeded, Self.needsInheritedSeedMarker(checkedHeader, events, inherited) {
+        if seed != nil, checkedHeader.isSeeded, Self.needsInheritedSeedMarker(checkedHeader, events, inherited) {
             try append(.sessionEndSeed(SessionEndSeedData(inherited: true)))
-        } else if let seed, !checkedHeader.isSeeded, events.last?.type != "session/end-seed" {
+        } else if seed != nil, !checkedHeader.isSeeded, events.last?.type != "session/end-seed" {
             try append(.sessionEndSeed(SessionEndSeedData(inherited: nil)))
         }
     }
@@ -488,9 +488,12 @@ public final class SessionLog: Sendable {
         lock.withLock { gate = .awaitingAnnouncement }
     }
 
-    /// 创建播报完成,写入放开(DSH announcement: 'complete')。
+    /// 创建播报完成,写入放开(DSH announcement: 'complete')。只从「等播报」放开:播报期间这场会话已被移出登记处
+    /// (门已永久关上)的,不在这里被重新打开——那会让它之后追加的事件只活在内存里、落不了盘
     func storeAnnouncementCompleted() {
-        lock.withLock { gate = .open }
+        lock.withLock {
+            if case .awaitingAnnouncement = gate { gate = .open }
+        }
     }
 
     /// store 移除:永久只读(DSH 把 attachment 置 null,index.ts:1013-1022)。
