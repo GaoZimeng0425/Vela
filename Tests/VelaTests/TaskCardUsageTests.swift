@@ -8,7 +8,7 @@ import AgentCore
 /// 任务卡上的用量一行(ADR-0026 第 3 节):写法、数据从看板到卡、每一步那条回复的用量从会话记录读。
 /// 运行器还不会真有用量(二·丙的事),这里的卡与记录都是构造的;端到端留给那一批
 @MainActor
-@Suite("任务卡的用量一行")
+@Suite("任务卡的用量一行", .timeLimit(.minutes(1)))
 struct TaskCardUsageTests {
     // MARK: - 写法
 

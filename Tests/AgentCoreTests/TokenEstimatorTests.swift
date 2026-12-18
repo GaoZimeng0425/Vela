@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 记账(ADR-0024 4.8 第 3 条):按字符估算模型投影 + 系统提示词 + 工具定义 + 状态块 + 新观察余量;触发线 80%。
-@Suite("记账")
+@Suite("记账", .timeLimit(.minutes(1)))
 struct TokenEstimatorTests {
     private let estimator = TokenEstimator(asciiCharsPerToken: 3, imageTokens: 100, messageOverheadTokens: 0)
 

@@ -4,7 +4,7 @@ import AgentCore
 @testable import CommonTools
 
 /// list_apps / quit_app:应用目录经协议注入,这里用假目录测工具层的匹配、输出与边界。
-@Suite("AppTools")
+@Suite("AppTools", .timeLimit(.minutes(1)))
 struct AppToolsTests {
     final class FakeCatalog: AppCataloging, @unchecked Sendable {
         private let lock = NSLock()

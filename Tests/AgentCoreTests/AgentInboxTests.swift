@@ -4,7 +4,7 @@ import TestWaits
 @testable import AgentCore
 
 /// 收件口(ADR-0024 4.4):插队格在步边界被循环一次全收;排队格一轮做完一条开一轮。
-@Suite("AgentInbox")
+@Suite("AgentInbox", .timeLimit(.minutes(1)))
 struct AgentInboxTests {
     // MARK: - 替身
 

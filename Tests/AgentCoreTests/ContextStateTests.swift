@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 状态块 v1:<vela:ctx> 的写入/渲染/前台轨迹/循环注入。
-@Suite("状态块")
+@Suite("状态块", .timeLimit(.minutes(1)))
 struct ContextStateTests {
     // MARK: - ContextState
 

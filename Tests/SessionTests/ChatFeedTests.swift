@@ -5,7 +5,7 @@ import AgentCore
 
 /// 对话窗口的消息列表(ADR-0021):会话层只产出纯数据,渲染在组装层。
 @MainActor
-@Suite("ChatFeed")
+@Suite("ChatFeed", .timeLimit(.minutes(1)))
 struct ChatFeedTests {
     private static let call = ToolCall(id: "c1", name: "open_app", args: ["name": "微信"])
 

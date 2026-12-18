@@ -158,7 +158,7 @@ func waitUntilClosed(_ binding: SessionPersistenceBinding, _ sessionId: SessionI
     _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await binding.waitUntilClosed(sessionId) }
 }
 
-@Suite("JSONL 持久化后端")
+@Suite("JSONL 持久化后端", .timeLimit(.minutes(1)))
 struct JSONLSessionPersistenceTests {
     struct Boom: Error {}
 

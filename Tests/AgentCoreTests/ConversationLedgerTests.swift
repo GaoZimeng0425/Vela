@@ -13,7 +13,7 @@ func legacyCompacted(_ items: [ConversationItem], keep: Int) -> [ConversationIte
 }
 
 /// 总账(ADR-0024 4.8 第 1、2 条):序号、标记、两个投影。
-@Suite("Conversation 总账")
+@Suite("Conversation 总账", .timeLimit(.minutes(1)))
 struct ConversationLedgerTests {
     private func obs(_ text: String, image: Bool = false) -> ConversationItem {
         .observation(Observation(text: text, imageJPEG: image ? Data([1]) : nil))

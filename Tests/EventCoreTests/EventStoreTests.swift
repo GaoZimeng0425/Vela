@@ -4,7 +4,7 @@ import Testing
 @testable import EventCore
 
 /// 日志库(ADR-0023 第 10 节):事务、去重、重启、启动界线、查询与导出、读不出的行。
-@Suite("EventStore")
+@Suite("EventStore", .timeLimit(.minutes(1)))
 struct EventStoreTests {
     private func append(_ store: EventStore, _ id: String, type: String = "test.tick", source: String = "timer",
                         hops: Int = 0, rootSeq: Int? = nil, targets: [String] = []) throws -> SubscriberEvent? {

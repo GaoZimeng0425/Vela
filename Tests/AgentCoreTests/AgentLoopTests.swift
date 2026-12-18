@@ -4,7 +4,7 @@ import TestWaits
 @testable import AgentCore
 
 /// AgentLoop:全仓唯一的「观察 → 决策 → 执行 → 回喂」循环(假模型/假工具/假传感器)。
-@Suite("AgentLoop")
+@Suite("AgentLoop", .timeLimit(.minutes(1)))
 struct AgentLoopTests {
     // MARK: - 替身
 

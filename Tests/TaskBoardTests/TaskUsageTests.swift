@@ -3,7 +3,7 @@ import Testing
 @testable import TaskBoard
 
 /// 任务结果带用量合计(ADR-0026 第 3 节)与新的失败原因「输出被截断」(4.2)。这一批只收不显示
-@Suite("任务卡上的用量")
+@Suite("任务卡上的用量", .timeLimit(.minutes(1)))
 struct TaskUsageTests {
     @Test("结果事件正文里带了用量,卡上就有;没带为空;完成与失败两种结果都认")
     func usageOnCard() throws {

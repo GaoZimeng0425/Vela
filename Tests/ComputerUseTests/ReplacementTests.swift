@@ -3,7 +3,7 @@ import Testing
 @testable import ComputerUse
 
 /// replaceSinceCapture:删除区间计算(纯函数)+ 端到端替换语义。
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(1)))
 struct ReplacementTests {
 
     // MARK: 删除区间计算(选中长度 / 末尾删除策略)

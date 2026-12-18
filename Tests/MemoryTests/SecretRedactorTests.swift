@@ -3,7 +3,7 @@ import Testing
 @testable import Memory
 
 /// 写进记忆之前抹密钥(ADR-0024 4.9 第 13 条):像密钥的换成占位符,其余逐字相同;中文句子不误抹;任何输入线性耗时。
-@Suite("SecretRedactor")
+@Suite("SecretRedactor", .timeLimit(.minutes(1)))
 struct SecretRedactorTests {
     private static let mark = SecretRedactor.placeholder
 
@@ -333,7 +333,8 @@ struct SecretRedactorWorkloadTests {
 /// 耗时套件:只在 `VELA_PERF_TESTS=1` 时跑(量墙钟,整机忙时会抖,不进默认测试集)。
 /// 与同长度的普通文本比,病态输入的耗时不超过它的 `ratioLimit` 倍,且不超过 `absoluteLimit`;
 /// 另有长度翻 4 倍的耗时比(`scalesLinearly`),抓工作量计数量不到的引擎内回溯。串行跑,免得用例之间抢 CPU
-@Suite("SecretRedactor 耗时", .serialized, .enabled(if: ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"))
+@Suite("SecretRedactor 耗时", .serialized, .enabled(if: ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"),
+       .timeLimit(.minutes(1)))
 struct SecretRedactorTimingTests {
     /// 病态输入耗时 ≤ 同长度普通文本耗时 × 这个倍数
     static let ratioLimit = 20.0

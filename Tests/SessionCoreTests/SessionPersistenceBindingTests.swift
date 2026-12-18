@@ -6,7 +6,7 @@ import TestWaits
 // 接线测试:活日志经 SessionPersistenceBinding 落盘。可注入件复用后端测试的
 // VirtualWindowScheduler、FlakyAppender、CreateGate。
 
-@Suite("持久化接线")
+@Suite("持久化接线", .timeLimit(.minutes(1)))
 struct SessionPersistenceBindingTests {
     struct Boom: Error {}
 

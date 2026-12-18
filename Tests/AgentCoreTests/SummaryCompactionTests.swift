@@ -4,7 +4,7 @@ import Testing
 
 /// 摘要压缩(ADR-0024 4.8 第 4–7 条):瘦身之后仍超线才做;四条按序;保留尾部、不拆调用与结果;
 /// 失败重试一次再降级;摘要请求与上一次请求前缀逐字相同;按账复原的历史请求与当时发出的逐字相同。
-@Suite("摘要压缩")
+@Suite("摘要压缩", .timeLimit(.minutes(1)))
 struct SummaryCompactionTests {
     /// 按剧本回复摘要(用完重复最后一条),记下每次请求。
     final class DraftModel: LanguageModel, @unchecked Sendable {

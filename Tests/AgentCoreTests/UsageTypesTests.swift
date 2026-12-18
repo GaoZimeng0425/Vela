@@ -4,7 +4,7 @@ import Testing
 
 /// ADR-0026 批次一加的类型:用量、出错分类、条目与工具上的新字段、结局上的新字段。
 /// 只加类型与透传,循环的行为不变——这一组盯的是旧记录读回不报错、没用的字段落盘时不写
-@Suite("用量与结局的类型")
+@Suite("用量与结局的类型", .timeLimit(.minutes(1)))
 struct UsageTypesTests {
     private func json<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()

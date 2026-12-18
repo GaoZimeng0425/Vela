@@ -5,7 +5,7 @@ import AgentCore
 
 /// 主 Agent 的长期会话(ADR-0024 4.3、4.8):账按序号接着记、重启原样重建。
 @MainActor
-@Suite("长期会话")
+@Suite("长期会话", .timeLimit(.minutes(1)))
 struct LongSessionFlowTests {
     private static func makeFlow(_ model: LedgerScriptedModel, journal: SessionJournal, tools: LedgerQuickTools = LedgerQuickTools(),
                                  compactor: any Compacting = NoCompaction()) -> MainAgentRunner {

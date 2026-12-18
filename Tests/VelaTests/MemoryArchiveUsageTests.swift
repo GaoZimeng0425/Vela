@@ -7,7 +7,7 @@ import AgentCore
 
 /// 程序写的任务档案末尾记一行总用量(ADR-0026 第 3 节):两处建档案的地方各传各的——
 /// 主路径取看板卡上的用量,对账路径取会话记录收尾行记的;口径与任务卡一致,有数据才记
-@Suite("任务档案的用量来源")
+@Suite("任务档案的用量来源", .timeLimit(.minutes(1)))
 struct MemoryArchiveUsageTests {
     private let usage = TokenUsage(input: 28_000, output: 3_000, cachedInput: 20_160, total: 31_000)
 

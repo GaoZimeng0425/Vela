@@ -4,7 +4,7 @@ import Testing
 
 /// 记忆目录进请求尾部(ADR-0024 4.9 第 10 条、4.8 第 9 条):每步现画、接在状态块之后;原文记进请求配置,
 /// 目录变了才重记一条;按账复原时拼回尾部,与当时发出的逐字相同。
-@Suite("循环:记忆目录进请求尾部")
+@Suite("循环:记忆目录进请求尾部", .timeLimit(.minutes(1)))
 struct MemoryCatalogTailTests {
     typealias CapturingModel = RuntimeContextLoopTests.CapturingModel
     typealias OkTools = RuntimeContextLoopTests.OkTools

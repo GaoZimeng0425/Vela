@@ -6,7 +6,7 @@ import Testing
 /// 实时收音的格式换算:输入节点原生格式 → 16k 规范格式。
 /// 回归:原生采样率 ≠ 16k(MacBook 麦克风 48k;默认输出是高采样率 DAC 时 inputNode 报 352.8k)
 /// 时每块都换算失败,实时路径零采样、无任何部分结果。
-@Suite("PCM.SerialConverter")
+@Suite("PCM.SerialConverter", .timeLimit(.minutes(1)))
 struct PCMConversionTests {
     /// 合成 0.1s 的 440Hz 正弦单声道块(非零内容,能看出是否真的换算了)。
     private func sineBuffer(sampleRate: Double) throws -> AVAudioPCMBuffer {

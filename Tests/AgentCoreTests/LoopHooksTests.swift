@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 循环上每个点的权与边(ADR-0028 第 3、4 节;第 8 节第 1 步的验收)。循环的默认行为不变由 `LoopGoldenTests` 对照样本兜着。
-@Suite("循环上的挂钩")
+@Suite("循环上的挂钩", .timeLimit(.minutes(1)))
 struct LoopHooksTests {
     struct Bang: Error {}
 

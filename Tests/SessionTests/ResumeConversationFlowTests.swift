@@ -120,7 +120,7 @@ struct ResumeConversationFlowTests {
 }
 
 /// 候选按本记下(M1)
-@Suite("切回旧对话·候选缓存")
+@Suite("切回旧对话·候选缓存", .timeLimit(.minutes(1)))
 struct ResumableCacheTests {
     private static func user(_ text: String) -> ConversationItem { .user("用户说:「\(text)」") }
 

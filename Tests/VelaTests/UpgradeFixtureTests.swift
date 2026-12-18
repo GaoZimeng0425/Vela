@@ -9,7 +9,7 @@ import StatusSurface
 /// 升级夹具:旧 AgentFlow 时期写下的主链记录(没有账序号;有 click / type_text 的调用与结果、带屏幕观察,
 /// 末段中途退出卡在一个调用上)拼账后交给新的主 Agent 跑一轮
 @MainActor
-@Suite("升级夹具")
+@Suite("升级夹具", .timeLimit(.minutes(1)))
 struct UpgradeFixtureTests {
     typealias Model = WorkerAgentPoolTests.Model
 

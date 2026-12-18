@@ -4,7 +4,7 @@ import Testing
 @testable import Vela
 
 /// 事件地基的问题怎么告诉用户:路由表没采用时的摘要
-@Suite("EventProblemNotice")
+@Suite("EventProblemNotice", .timeLimit(.minutes(1)))
 struct EventProblemNoticeTests {
     private final class Sink: @unchecked Sendable {
         private let lock = NSLock()

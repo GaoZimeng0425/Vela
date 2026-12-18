@@ -8,7 +8,7 @@ import Transcriber
 
 /// 语音入口的前一段(ADR-0024 4.4 第 10 条):按住只管收音识别,说出的话交出去这一场就结束。
 @MainActor
-@Suite("UtteranceCapture")
+@Suite("UtteranceCapture", .timeLimit(.minutes(1)))
 struct UtteranceCaptureTests {
     final class Panel: StatusPresenting {
         var onGateDecision: (@MainActor (Bool) -> Void)?

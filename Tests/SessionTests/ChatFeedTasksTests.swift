@@ -5,7 +5,7 @@ import AgentCore
 
 /// 消息列表的任务卡与来源标签(ADR-0024 4.7 第 2 条)
 @MainActor
-@Suite("ChatFeed 任务卡与来源标签")
+@Suite("ChatFeed 任务卡与来源标签", .timeLimit(.minutes(1)))
 struct ChatFeedTasksTests {
     private func dispatchCall(_ id: String) -> AssistantMessage {
         AssistantMessage(text: "", calls: [ToolCall(id: id, name: TaskDispatchReceipt.toolName, args: ["kind": "desktop"])])

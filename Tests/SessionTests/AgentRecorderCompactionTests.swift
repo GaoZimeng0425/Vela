@@ -6,7 +6,7 @@ import AgentCore
 /// 会话记录与压缩口(ADR-0024 4.8):替换条目带着账序号与标记落盘,重启按账序号原样重建——
 /// 原样投影里是原文,模型视图里是短版,短版里的「#序号」跨重启有效。
 @MainActor
-@Suite("AgentRecorder·压缩口")
+@Suite("AgentRecorder·压缩口", .timeLimit(.minutes(1)))
 struct AgentRecorderCompactionTests {
     @Test("替换条目带标记落 item 行;重启回读:原样投影同 callID 只一条且是原文,模型视图是短版")
     func replacementJournaledWithMark() async throws {

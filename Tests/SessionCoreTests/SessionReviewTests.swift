@@ -19,7 +19,7 @@ private struct FlushFailure: Error, CustomStringConvertible {
     var description: String { "flush-\(id)" }
 }
 
-@Suite("评审修复:解码不崩、不认识的放行")
+@Suite("评审修复:解码不崩、不认识的放行", .timeLimit(.minutes(1)))
 struct SessionReviewDecodeTests {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
@@ -85,7 +85,7 @@ struct SessionReviewDecodeTests {
     }
 }
 
-@Suite("评审修复:追加时补上类型系统挡不住的校验")
+@Suite("评审修复:追加时补上类型系统挡不住的校验", .timeLimit(.minutes(1)))
 struct SessionReviewAppendTests {
     @Test("消息的角色必须和事件的类型一致,来源的种类必须和角色一致")
     func roleAndSourceKindAreBound() throws {
@@ -162,7 +162,7 @@ struct SessionReviewAppendTests {
     }
 }
 
-@Suite("评审修复:种子的边界与整段快照")
+@Suite("评审修复:种子的边界与整段快照", .timeLimit(.minutes(1)))
 struct SessionReviewSeedTests {
     private func event(_ seq: Int, _ data: SessionEventData, surfaceOp: SurfaceOp? = nil) -> SessionEvent {
         SessionEvent(seq: SessionSeq(unvalidated: seq), time: Int64(seq), data: data, surfaceOp: surfaceOp)
@@ -221,7 +221,7 @@ struct SessionReviewSeedTests {
     }
 }
 
-@Suite("评审修复:补收尾的一条细则")
+@Suite("评审修复:补收尾的一条细则", .timeLimit(.minutes(1)))
 struct SessionReviewRepairTests {
     @Test("不是 append 出身的 tool/result 不结算待定的调用")
     func replacementResultDoesNotSettlePendingCall() throws {
@@ -247,7 +247,7 @@ struct SessionReviewRepairTests {
     }
 }
 
-@Suite("评审修复:登记处")
+@Suite("评审修复:登记处", .timeLimit(.minutes(1)))
 struct SessionReviewStoreTests {
     @Test("创建播报被否决:条目删除、会话永久只读,并且发处置通知")
     func creationRollbackEmitsDisposed() throws {
@@ -307,7 +307,7 @@ struct SessionReviewStoreTests {
     }
 }
 
-@Suite("评审修复:投影登记处的报错口子")
+@Suite("评审修复:投影登记处的报错口子", .timeLimit(.minutes(1)))
 struct SessionReviewProjectionDriveTests {
     /// 折到 turn/end 就抛错的投影。
     private struct Fragile: SessionProjectionDefinition {
@@ -348,7 +348,7 @@ struct SessionReviewProjectionDriveTests {
     }
 }
 
-@Suite("评审修复:投影登记处与收件口")
+@Suite("评审修复:投影登记处与收件口", .timeLimit(.minutes(1)))
 struct SessionReviewProjectionFixTests {
     /// 数事件的投影,只在主机内、没有视图。
     private struct Counter: SessionProjectionDefinition {

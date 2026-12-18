@@ -4,7 +4,7 @@ import AgentCore
 @testable import Session
 
 /// 票 A-2:journal 落盘携带 effect(评审 P2-1);旧记录(A-1 之前)无 effect 键可解码。
-@Suite("ItemRecord effect 落盘")
+@Suite("ItemRecord effect 落盘", .timeLimit(.minutes(1)))
 struct ItemRecordEffectTests {
     @Test("带 effect 的工具结果条目:编码→解码往返不丢")
     func roundTrip() throws {

@@ -132,7 +132,7 @@ final class ConfigBox: @unchecked Sendable {
 }
 
 /// 客户端的会话(ADR-0018 第 2、5 条):用假连接器看它什么时候连、什么时候退避、什么时候断、报什么。
-@Suite("MCPServer:会话")
+@Suite("MCPServer:会话", .timeLimit(.minutes(1)))
 struct MCPServerSessionTests {
     private let lab = MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/true", args: [], env: [:]), startupSeconds: 5)
 
@@ -457,7 +457,7 @@ struct MCPServerSessionTests {
 }
 
 /// 限时等待:输掉的那一路不能拖住调用方(端到端里 SDK 的在途请求不理会取消,任务组写法会永远等在那)
-@Suite("MCPServer:限时等待")
+@Suite("MCPServer:限时等待", .timeLimit(.minutes(1)))
 struct MCPTimeoutTests {
     /// 被取消也要做完才返回的操作(模拟不理会取消的等待)
     private func stubborn(_ seconds: Double) async -> Int {

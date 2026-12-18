@@ -4,7 +4,7 @@ import AgentCore
 @testable import Provider
 
 /// 状态块尾置渲染(前缀缓存友好):runtimeContext 渲染为最后一条消息,绝不进 system。
-@Suite("状态块尾置渲染")
+@Suite("状态块尾置渲染", .timeLimit(.minutes(1)))
 struct RuntimeContextRenderTests {
     @Test("runtimeContext 渲染为最后一条 system 消息;nil 不追加")
     func tailRender() {

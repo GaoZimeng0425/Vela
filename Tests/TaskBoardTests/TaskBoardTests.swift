@@ -4,7 +4,7 @@ import TestWaits
 @testable import TaskBoard
 
 /// 任务看板(ADR-0024 4.6):一段事件进,断言卡上的状态。
-@Suite("TaskLedger")
+@Suite("TaskLedger", .timeLimit(.minutes(1)))
 struct TaskBoardTests {
     private func board(_ script: EventScript) -> (TaskLedger, [TaskBoardRejection]) {
         let board = TaskLedger()

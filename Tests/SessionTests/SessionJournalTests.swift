@@ -5,7 +5,7 @@ import Transcriber
 @testable import Session
 
 /// 会话记录(ADR-0020):一场一个 JSONL、原样逐条、截图另存、延续链回读、30 天清理。
-@Suite("SessionJournal")
+@Suite("SessionJournal", .timeLimit(.minutes(1)))
 struct SessionJournalTests {
     final class Clock: @unchecked Sendable {
         private let lock = NSLock()

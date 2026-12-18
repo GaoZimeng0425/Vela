@@ -5,7 +5,7 @@ import AgentCore
 
 /// 主 Agent 给记忆留的两个口(ADR-0024 4.9 第 2、10 条):检查点入账报给组装根、请求尾部带记忆目录。
 @MainActor
-@Suite("主 Agent·记忆的口")
+@Suite("主 Agent·记忆的口", .timeLimit(.minutes(1)))
 struct MainAgentMemoryHooksTests {
     /// 按调用次数依次给出的现画结果(用完重复最后一个)
     final class ScriptedCatalog: RuntimeContextProviding, @unchecked Sendable {

@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 手动压缩(对话窗口 /compact):不看触发线、能压的都压;账太短没东西可压时原样交回;不受摘要失败退避限制。
-@Suite("手动压缩")
+@Suite("手动压缩", .timeLimit(.minutes(1)))
 struct ManualCompactionTests {
     typealias DraftModel = SummaryCompactionTests.DraftModel
 

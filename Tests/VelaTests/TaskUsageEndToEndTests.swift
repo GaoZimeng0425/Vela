@@ -10,7 +10,7 @@ import TaskBoard
 /// 看板读回 TaskCard.usage(ADR-0026 第 3 节、第 14 节欠下的端到端)。
 /// 这里只钉接缝,账用手工构造的;走真循环(回复挂账 → 运行器合计 → 结果)的端到端在 `LoopWiringTests` 的「一次运行的用量(端到端)」
 @MainActor
-@Suite("用量:运行器累加到看板")
+@Suite("用量:运行器累加到看板", .timeLimit(.minutes(1)))
 struct TaskUsageEndToEndTests {
     @Test("运行器累加 → 结果事件正文 → 看板的卡上读回同一个数")
     func runnerSumFlowsToCard() throws {
