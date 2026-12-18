@@ -54,12 +54,10 @@ public enum SurfaceOp: Sendable, Equatable {
     }
 }
 
-extension SurfaceOp: Codable {
-    public init(from decoder: any Decoder) throws {
-        let value = try decoder.singleValueContainer().decode(JSONValue.self)
-        self = try SurfaceOp(validating: value, eventType: "")
-    }
-
+// 只编码不解码:解码 surfaceOp 必须带着它所属事件的类型名校验(DSH surface.ts:330-336 的
+// 报错带真实类型),而裸解码拿不到类型——信封的解码(SessionEvent.init(from:))先解出 type
+// 再调 `SurfaceOp(validating:eventType:)`,是唯一的读入口;裸的解码器只会以空类型名报错。
+extension SurfaceOp: Encodable {
     public func encode(to encoder: any Encoder) throws {
         switch self {
         case .append:

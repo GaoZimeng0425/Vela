@@ -31,6 +31,8 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
         var creationTask: Task<Void, Never>?
         var handle: (any SessionHandle)?
         var creationFailure: Error?
+        /// 建句柄失败后的终止标记:不再缓冲后续事件,失败只报一次,flush 照旧响亮拒绝。
+        var failed = false
         var buffer: [SessionEvent] = []
         var pumpScheduled = false
         var disposed = false
@@ -76,9 +78,13 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
         let route = LiveRoute(seed: session.snapshotEvents(),
                               inheritedEventCount: session.inheritedEventCount,
                               header: session.header)
-        stateLock.withLock { routes[session.id] = route }
-        route.creationTask = Task { [weak self] in
-            await self?.establishHandle(route)
+        // 发布与建句柄任务在同一个临界区里登记:别的线程从 routes 拿到 route 时,creationTask
+        // 必已就位——store.flush 落在创建播报期间也要等创建结算,栅栏不空转。
+        stateLock.withLock {
+            routes[session.id] = route
+            route.creationTask = Task { [weak self] in
+                await self?.establishHandle(route)
+            }
         }
     }
 
@@ -115,8 +121,13 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
                 await pumpLoop(route: route)
             }
         } catch {
+            // 建句柄失败:这条路由就此终止——缓冲清掉,之后的事件不再缓冲(它们本来就没被
+            // 承诺过,会话没有被否决,只是不落盘);失败在这里报一次,后续每次显式 flush
+            // 照旧响亮拒绝、报最初的错,不刷屏。
             let report = stateLock.withLock { () -> Bool in
                 route.creationFailure = error
+                route.failed = true
+                route.buffer = []
                 return !route.disposed
             }
             if report {
@@ -129,7 +140,8 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
 
     private func enqueueCommitted(sessionId: SessionId, event: SessionEvent) {
         let decision = stateLock.withLock { () -> (route: LiveRoute, direct: (any SessionHandle)?)? in
-            guard let route = routes[sessionId], !route.disposed else { return nil }
+            // 处置或建句柄失败的会话:事件就地丢弃,不进缓冲。
+            guard let route = routes[sessionId], !route.disposed, !route.failed else { return nil }
             // 句柄就绪且没有在途的泵:直接交句柄,窗口此刻开启——与 DSH 的同步路由同速
             // (storage.ts:562-565)。句柄就绪的转换与泵的排空都在这把锁内完成,直接路径只在
             // 「缓冲空、无泵」时走,先后次序不会乱;其余场合先进 FIFO 缓冲,由泵按序交给句柄。
@@ -207,27 +219,30 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
     }
 
     private func handleDisposal(sessionId: SessionId) {
-        let route = stateLock.withLock { routes[sessionId] }
-        guard let route else { return }
-        let task = Task { [weak self] in
-            await route.creationTask?.value
-            guard let self else { return }
-            let finalize: (handle: any SessionHandle, buffered: [SessionEvent])? = self.stateLock.withLock {
-                route.disposed = true
-                let buffered = route.buffer
-                route.buffer = []
-                guard let handle = route.handle else { return nil }
-                route.handle = nil
-                return (handle, buffered)
-            }
-            if let finalize {
-                await self.closeAfterDisposal(handle: finalize.handle, buffered: finalize.buffered, sessionId: sessionId)
-            }
-            self.stateLock.withLock {
-                if self.routes[sessionId] === route { self.routes.removeValue(forKey: sessionId) }
+        // 处置标记同步落定(锁内):建句柄若还在路上,establishHandle 的收尾分支能看到它,
+        // 建好即直接清缓冲、关闭;最终排空与 close 交给后台任务,它同样在锁内登记,
+        // waitUntilClosed 不会读到撕开的值。
+        stateLock.withLock {
+            guard let route = routes[sessionId], !route.disposed else { return }
+            route.disposed = true
+            route.disposalTask = Task { [weak self] in
+                await route.creationTask?.value
+                guard let self else { return }
+                let finalize: (handle: any SessionHandle, buffered: [SessionEvent])? = self.stateLock.withLock {
+                    let buffered = route.buffer
+                    route.buffer = []
+                    guard let handle = route.handle else { return nil }
+                    route.handle = nil
+                    return (handle, buffered)
+                }
+                if let finalize {
+                    await self.closeAfterDisposal(handle: finalize.handle, buffered: finalize.buffered, sessionId: sessionId)
+                }
+                self.stateLock.withLock {
+                    if self.routes[sessionId] === route { self.routes.removeValue(forKey: sessionId) }
+                }
             }
         }
-        route.disposalTask = task
     }
 
     /// 等一场会话的处置收尾(建句柄、种子落盘、最终 close)全部结算。拆库或关窗前用它排空;

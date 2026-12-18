@@ -128,10 +128,27 @@ public struct SessionAggregateError: Error, Sendable, CustomStringConvertible {
 
 /// 方向感知的格式拒绝文本(errors.ts:133-137):新版本叫人升级 harness,旧版本明说没有升级路径;
 /// 用户看到的必须是「升级 harness」,绝不能是「损坏」。
+/// 逻辑头里的版本号是整数,走整数入口。
 public func sessionFormatVersionRefusal(_ id: SessionId, _ version: Int) -> String {
     version > SESSION_FORMAT_VERSION
         ? "session \"\(id)\" uses log format v\(version), but this harness reads only v\(SESSION_FORMAT_VERSION): the log was written by a newer harness — upgrade the harness to open it"
         : "session \"\(id)\" uses log format v\(version), older than the supported v\(SESSION_FORMAT_VERSION), and this build ships no upgrade path for it"
+}
+
+/// 头行里的版本号是 JSON 数字,原样进来:拒绝消息照 DSH(format.ts:342-348)拿数字直接进
+/// 模板字符串,不做可能 trap 的整数转换——`1e300` 之类读文件的字节不能有让进程崩掉的力量。
+/// 能整成整数的照旧打成整数文本,其余(`1.5`、`1e300`)打成数字本来的样子;方向判断也照
+/// DSH 用原始数字比,`0.5` 算旧、`1.5` 算新。
+public func sessionFormatVersionRefusal(_ id: SessionId, _ version: Double) -> String {
+    let text: String
+    if let integer = Int(exactly: version) {
+        text = "\(integer)"
+    } else {
+        text = "\(version)"
+    }
+    return version > Double(SESSION_FORMAT_VERSION)
+        ? "session \"\(id)\" uses log format v\(text), but this harness reads only v\(SESSION_FORMAT_VERSION): the log was written by a newer harness — upgrade the harness to open it"
+        : "session \"\(id)\" uses log format v\(text), older than the supported v\(SESSION_FORMAT_VERSION), and this build ships no upgrade path for it"
 }
 
 // MARK: - 句柄
@@ -269,6 +286,23 @@ public func validateStoredEvents(meta: SessionHeader, events: [SessionEvent], lo
             let reason = "session \"\(meta.id)\" contains event type \"\(event.type)\" (seq \(event.seq)) unknown to this harness and not marked ignorable; refusing to interpret the log — it was likely written by a newer harness"
             throw SessionPersistenceError.formatUnsupported(
                 message: formatRefusal(reason, location), location: location)
+        }
+    }
+    // 逐条跑 adoptSessionEvent(core/session/src/index.ts:112-138)的纯校验半边:载荷级规矩、
+    // surface 资格与标记(surfaceOpOf,surface.ts:315-337:产消息的五种事件必须带 surfaceOp,
+    // 其余事件不许带 surfaceOp / sourceEventSeqs)、sourceEventSeqs 的事件本地合同与替换两端
+    // 早于本事件(validateSurfaceMetadata,surface.ts:412-418)。涉及整段日志的历史关系
+    // (替换定位、被遮蔽覆盖)由回放进 SessionLog 的构造期校验承担,不在这里重复。
+    // 外来或损坏的文件在存储层就拒:消息带事件类型,经外层补上原始日志路径。
+    for event in events {
+        do {
+            try validateSessionEventData(event, subject: "session event at seq \(event.seq)")
+            _ = try validateSurfaceMetadata(event)
+            try assertMessageEventShape(event, subject: "session event at seq \(event.seq)")
+        } catch {
+            // 位置随路径进消息(指得出产物就附上原始日志路径,与格式拒绝同款收尾)。
+            throw SessionPersistenceError.corruption(formatRefusal(
+                "stored session \"\(meta.id)\" failed validation: \(String(describing: error))", location))
         }
     }
 }

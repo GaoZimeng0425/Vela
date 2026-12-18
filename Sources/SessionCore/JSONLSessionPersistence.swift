@@ -51,6 +51,9 @@ public struct JSONLSessionPersistenceOptions: Sendable {
     /// 一批追加字节的落盘原语(nil 用真实 POSIX 追加:O_APPEND 写全量 + fsync)。
     /// 注入方负责失败时留下部分字节,后端在其外层做回滚截断。
     public var batchAppender: (@Sendable (_ path: String, _ content: Data) async throws -> Void)?
+    /// 警告的去处(名字与投影缓存那边一致):截撕裂尾之类的可恢复事件报在这里,
+    /// 对应 DSH 的 logger.warn(index.ts:1030)。nil 时吞掉。
+    public var warningHandler: (@Sendable (String) -> Void)?
 }
 
 // MARK: - 文件身份与修订
@@ -122,9 +125,15 @@ enum Posix {
         return fd
     }
 
-    /// 关描述符;内核锁随描述符关闭而释放(lease.ts:124-134)。尽力而为:关不掉不改变已完成的写入。
+    /// 关描述符;尽力而为:关不掉不改变已完成的写入(defer 场景用)。
     static func closeFD(_ fd: Int32) {
         _ = Darwin.close(fd)
+    }
+
+    /// 关描述符并传播 close(2) 的失败:lease 的释放路径用这个,释放失败要与原错误并报
+    /// (DSH 的 release 会抛,lease.ts:124-134)。
+    static func closeFDThrowing(_ fd: Int32) throws {
+        try validate(Darwin.close(fd), "close(fd \(fd))")
     }
 
     static func writeAll(_ fd: Int32, _ data: Data) throws {
@@ -277,7 +286,9 @@ enum Posix {
     static func realpath(_ path: String) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard Darwin.realpath(path, &buffer) != nil else { return nil }
-        return String(cString: buffer)
+        // CChar 是 Int8,收成 UTF8 字节再转字符串,截掉终止零。
+        let bytes = buffer.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     static func dirname(_ path: String) -> String {
@@ -358,7 +369,8 @@ final class SessionWriteLease: Sendable {
         }
         released = true
         stateLock.unlock()
-        Posix.closeFD(fd)
+        // 释放失败要能让调用方看见(与 open 失败并报);锁文件不删(见类注释)。
+        try Posix.closeFDThrowing(fd)
     }
 }
 
@@ -485,17 +497,15 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         let sessionId = header.id
         try assertUsableFileId(sessionId)
         let inherited = try SessionLogOffset(inheritedEventCount?.value ?? 0)
-        // 可见性与占用:进程内登记或磁盘上的日志任一在场都拒(index.ts:450-452)。
-        let occupied = stateLock.withLock {
-            writers[sessionId] != nil || pending[sessionId] != nil
-        }
-        let onDisk = try findLog(sessionId) != nil
-        if occupied || onDisk {
-            throw SessionPersistenceError.alreadyExists(sessionId: sessionId)
-        }
-        // 实体化之前这份登记是唯一的守卫:会话 id 不跨进程碰撞,磁盘上也没有可供另一进程打开的
-        // 产物;句柄在第一次物化写时拿跨进程锁(storage.ts:410-414 的规矩)。
-        let entry = stateLock.withLock { () -> PendingSession in
+        // 原子认领:检查与登记在同一个临界区里,锁内复查(storage.ts:418-436 的 registerCreated)。
+        // 两个并发 create 同一个 id,只有先占上席位的那次往下走,后来者当场 alreadyExists;
+        // 认领与磁盘检查之间不再有缝。实体化之前这份登记是唯一的守卫:会话 id 不跨进程碰撞,
+        // 磁盘上也没有可供另一进程打开的产物;句柄在第一次物化写时拿跨进程锁
+        // (storage.ts:410-414 的规矩)。
+        let entry: PendingSession = try stateLock.withLock {
+            if writers[sessionId] != nil || pending[sessionId] != nil {
+                throw SessionPersistenceError.alreadyExists(sessionId: sessionId)
+            }
             revisionCounter += 1
             let revision = SessionPersistenceRevision("memory:\(Self.backendName):\(revisionCounter)")
             let entry = PendingSession(header: header, revision: revision, inheritedEventCount: inherited)
@@ -503,12 +513,37 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
             writers[sessionId] = .constructing
             return entry
         }
+        do {
+            // 磁盘检查在认领之后:撞上已存在的日志同样按占用拒(index.ts:450-452),
+            // 认领在回滚里放掉。
+            if try findLog(sessionId) != nil {
+                throw SessionPersistenceError.alreadyExists(sessionId: sessionId)
+            }
+        } catch {
+            stateLock.withLock {
+                pending.removeValue(forKey: sessionId)
+                if case .constructing? = writers[sessionId] { writers.removeValue(forKey: sessionId) }
+            }
+            throw error
+        }
         let handle = JSONLSessionHandle(
             backend: self, id: sessionId, header: header, access: .write,
             cursor: 0, materialized: false, inheritedEventCount: entry.inheritedEventCount,
             windowMilliseconds: options.liveWriteBatchMaxDelayMilliseconds,
             windowScheduler: options.windowScheduler)
-        stateLock.withLock { writers[sessionId] = .handle(handle) }
+        // 句柄就绪:当前席位还是自己那条 .constructing 才上岗。
+        let adopted = stateLock.withLock { () -> Bool in
+            if case .constructing? = writers[sessionId] {
+                writers[sessionId] = .handle(handle)
+                return true
+            }
+            return false
+        }
+        if !adopted {
+            // 防御(原子认领下不应发生):席位已归别家——不动它的登记,自己的这条句柄从未
+            // 登记过、也没拿过租约,直接按占用拒。
+            throw SessionPersistenceError.alreadyExists(sessionId: sessionId)
+        }
         return handle
     }
 
@@ -561,11 +596,29 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
                     lease: lease,
                     windowMilliseconds: options.liveWriteBatchMaxDelayMilliseconds,
                     windowScheduler: options.windowScheduler)
-                stateLock.withLock { writers[id] = .handle(handle) }
+                // 句柄就绪:当前席位还是自己这条认领才上岗;不再属于自己时不动别人的席位,
+                // 放开自己的租约后按占用拒(防御,原子认领下不应发生)。
+                let adopted = stateLock.withLock { () -> Bool in
+                    if case .constructing? = writers[id] {
+                        writers[id] = .handle(handle)
+                        return true
+                    }
+                    return false
+                }
+                if !adopted {
+                    try? lease.release()
+                    throw SessionPersistenceError.alreadyOwned(sessionId: id)
+                }
                 return handle
             } catch {
-                // 内核锁的释放失败不影响认领回滚(index.ts:543-556)。
-                try? lease.release()
+                // 释放失败与原错误并报,不吞(index.ts:543-556);认领在外层回滚。
+                do {
+                    try lease.release()
+                } catch let releaseFailure {
+                    throw SessionAggregateError(
+                        message: "session \"\(id)\": write open failed and its lock release failed",
+                        errors: [error, releaseFailure])
+                }
                 throw error
             }
         } catch {
@@ -796,19 +849,27 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
             try await appendLines(header: header, events: events)
         } else {
             try await materialize(header: header, inheritedEventCount: inheritedEventCount, events: events)
-            stateLock.withLock { pending.removeValue(forKey: header.id) }
+            _ = stateLock.withLock { pending.removeValue(forKey: header.id) }
         }
     }
 
     /// 给显式 flush 的空会话物化一个只有头行的产物(index.ts:1010-1020)。
     func persistHeader(header: SessionHeader, inheritedEventCount: SessionLogOffset) async throws {
         try await materialize(header: header, inheritedEventCount: inheritedEventCount, events: [])
-        stateLock.withLock { pending.removeValue(forKey: header.id) }
+        _ = stateLock.withLock { pending.removeValue(forKey: header.id) }
     }
 
-    /// 在这场会话的第一次新追加之前把撕裂的物理尾持久截掉(index.ts:1022-1031)。
+    /// 在这场会话的第一次新追加之前把撕裂的物理尾持久截掉(index.ts:1022-1031)。截掉的字节
+    /// 数与会话 id 经 warningHandler 报出去——DSH 在这里打 logger.warn:恢复是值得知道的
+    /// 事件,但绝不能让追加失败(index.ts:1030)。
     func truncateTornTail(header: SessionHeader, truncateTo: Int) throws {
-        try Posix.repair(logPath(header.id), to: Int64(truncateTo))
+        let path = logPath(header.id)
+        let before = try Posix.fileSize(atPath: path)
+        try Posix.repair(path, to: Int64(truncateTo))
+        if let warningHandler = options.warningHandler {
+            let discarded = max(0, before - Int64(truncateTo))
+            warningHandler("session \"\(header.id)\" recovered from a torn tail; \(discarded) incomplete tail bytes were discarded")
+        }
     }
 
     /// 给物化中的创建句柄拿跨进程写锁(index.ts:1063-1074):第一条日志字节发布之前。

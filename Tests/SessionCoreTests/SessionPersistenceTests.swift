@@ -62,6 +62,9 @@ final class CreateGate: SessionPersistence, @unchecked Sendable {
         self.inner = inner
     }
 
+    /// 当前堵在闸门上的等待者个数:测试据此断言「某件事正在等创建闸门」。
+    var waiterCount: Int { lock.withLock { waiters.count } }
+
     func openGate() {
         let resume = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
             gated = false
@@ -108,6 +111,51 @@ final class CreateGate: SessionPersistence, @unchecked Sendable {
     }
 }
 
+/// create 一律失败的包装:测试建句柄失败后的路由终止。
+final class FailingCreatePersistence: SessionPersistence, @unchecked Sendable {
+    struct Boom: Error {}
+
+    private let inner: JSONLSessionPersistence
+
+    init(_ inner: JSONLSessionPersistence) {
+        self.inner = inner
+    }
+
+    func create(header: SessionHeader, inheritedEventCount: SessionLogOffset?) async throws -> any SessionHandle {
+        throw Boom()
+    }
+
+    func open(_ id: SessionId, access: SessionAccess) async throws -> any SessionHandle {
+        try await inner.open(id, access: access)
+    }
+
+    func flush() async throws {
+        try await inner.flush()
+    }
+
+    func stat(_ id: SessionId) async throws -> SessionPersistenceSnapshot? {
+        try await inner.stat(id)
+    }
+
+    func list() async throws -> [SessionPersistenceSnapshot] {
+        try await inner.list()
+    }
+}
+
+/// 等一个异步信号成立:先转让步轮,再按 10 毫秒一档等。给别的任务走到某个可观察点用,
+/// 不是靠固定时长的睡眠。
+func waitForSignal(_ condition: @Sendable () -> Bool) async -> Bool {
+    for _ in 0..<200 {
+        if condition() { return true }
+        await Task.yield()
+    }
+    for _ in 0..<300 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
 @Suite("JSONL 持久化后端")
 struct JSONLSessionPersistenceTests {
     struct Boom: Error {}
@@ -134,10 +182,12 @@ struct JSONLSessionPersistenceTests {
 
     private func makeBackend(_ root: URL,
                              scheduler: (any SessionWriteWindowScheduler)? = nil,
-                             appender: (@Sendable (String, Data) async throws -> Void)? = nil) throws -> JSONLSessionPersistence {
+                             appender: (@Sendable (String, Data) async throws -> Void)? = nil,
+                             warnings: (@Sendable (String) -> Void)? = nil) throws -> JSONLSessionPersistence {
         var options = JSONLSessionPersistenceOptions()
         if let scheduler { options.windowScheduler = scheduler }
         if let appender { options.batchAppender = appender }
+        if let warnings { options.warningHandler = warnings }
         return try JSONLSessionPersistence(root: root, options: options)
     }
 
@@ -679,5 +729,366 @@ struct JSONLSessionPersistenceTests {
         try await backend.flush()
         #expect(try fileLines(root, "all").count == 2)
         try await handle.close()
+    }
+
+    // MARK: 头行数字的极端形状(P0-1、P0-2:读文件的字节不能让进程崩掉)
+
+    /// 手工放一个只有头行的文件;根目录要现建。
+    private func putHeaderLine(_ root: URL, _ id: SessionId, _ fields: String) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let line = "{\"type\":\"session\",\(fields),\"id\":\"\(id)\"}\n"
+        try Data(line.utf8).write(to: filePath(root, id))
+    }
+
+    @Test("头行版本是 1e300 或 1.5:抛 formatUnsupported、消息带数字原样,不崩")
+    func versionGateExtremeNumbers() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (id, rawVersion, needle) in [("huge", "1e300", "1e+300"), ("fractional", "1.5", "1.5")] {
+            try putHeaderLine(root, id, "\"version\":\(rawVersion),\"createdAt\":1,\"isSeeded\":false,\"delegationDepth\":0")
+            let backend = try makeBackend(root)
+            do {
+                let reader = try await backend.open(id, access: .read)
+                _ = try await reader.read()
+                Issue.record("版本 \(rawVersion) 应该被拒")
+            } catch let error as SessionPersistenceError {
+                guard case .formatUnsupported(let message, _) = error,
+                      message.contains(needle),
+                      message.contains("upgrade the harness") else {
+                    Issue.record("错误的失败: \(error)")
+                    return
+                }
+            }
+        }
+    }
+
+    @Test("头行 createdAt 为 2^63、-1、-0、1.5:抛损坏,不崩")
+    func createdAtExtremeNumbers() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (id, rawCreatedAt) in [("overflow", "9223372036854775808"), ("negative", "-1"),
+                                   ("negzero", "-0"), ("fractional", "1.5")] {
+            try putHeaderLine(root, id, "\"version\":1,\"createdAt\":\(rawCreatedAt),\"isSeeded\":false,\"delegationDepth\":0")
+            let backend = try makeBackend(root)
+            do {
+                let reader = try await backend.open(id, access: .read)
+                _ = try await reader.read()
+                Issue.record("createdAt \(rawCreatedAt) 应该被拒")
+            } catch let error as SessionPersistenceError {
+                guard case .corruption(let message) = error,
+                      message.contains("first line is not a session header") else {
+                    Issue.record("错误的失败: \(error)")
+                    return
+                }
+            }
+        }
+    }
+
+    // MARK: 中段坏行的哨兵规矩(P1-1)
+
+    @Test("中段一行坏 JSON、后面还有完整的 turn/end 行:读与写打开都抛损坏,文件字节一字不动")
+    func midFileBadLineWithTurnEndSentinel() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let creator = try await backend.create(header: makeHeader("sentinel"), inheritedEventCount: nil)
+        try await creator.append([makeEvent(0)])
+        try await creator.flush()
+        try await creator.close()
+        let file = filePath(root, "sentinel")
+        let intact = try Data(contentsOf: file)
+        // 中段坏行,后面跟一条完整的 turn/end 行(解码合法)当哨兵。
+        var damaged = intact
+        damaged += Data("{not json}\n".utf8)
+        let turnEnd = SessionEvent(seq: SessionSeq(unvalidated: 1), time: 42,
+                                   data: .turnEnd(TurnEndData(turn: 0, reason: .completed)))
+        damaged += try JSONEncoder().encode(turnEnd)
+        damaged.append(0x0A)
+        try damaged.write(to: file)
+        // 读:硬失败,消息带行号。
+        do {
+            let reader = try await backend.open("sentinel", access: .read)
+            _ = try await reader.read()
+            Issue.record("turn/end 哨兵应该把中段的坏行抛出来")
+        } catch let error as SessionPersistenceError {
+            guard case .corruption(let message) = error,
+                  message.contains("unparsable committed event at line 2") else {
+                Issue.record("错误的失败: \(error)")
+                return
+            }
+        }
+        // 写打开同样拒绝;文件一字未动(与写进去的字节逐个相同)。
+        do {
+            _ = try await backend.open("sentinel", access: .write)
+            Issue.record("写打开也应该被拒")
+        } catch {
+            guard error is SessionPersistenceError else {
+                Issue.record("错误的失败: \(error)")
+                return
+            }
+        }
+        #expect(try Data(contentsOf: file) == damaged)
+    }
+
+    @Test("中段坏行之后没有 turn/end 哨兵:前缀照常返回,坏行由写打开截掉(既有撕裂尾行为不变)")
+    func midFileBadLineWithoutSentinelStaysRecoverable() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let creator = try await backend.create(header: makeHeader("nosentinel"), inheritedEventCount: nil)
+        try await creator.append([makeEvent(0), makeEvent(1)])
+        try await creator.flush()
+        try await creator.close()
+        let file = filePath(root, "nosentinel")
+        var damaged = try Data(contentsOf: file)
+        damaged += Data("{not json}\n".utf8)
+        try damaged.write(to: file)
+        // 读:好前缀照常返回。
+        let reader = try await backend.open("nosentinel", access: .read)
+        #expect(try await reader.read().map(\.seq.value) == [0, 1])
+        try await reader.close()
+        // 写打开照常截掉。
+        let writer = try await backend.open("nosentinel", access: .write)
+        try await writer.append([makeEvent(2, turn: 2)])
+        try await writer.flush()
+        #expect(try fileLines(root, "nosentinel").count == 4)
+        try await writer.close()
+    }
+
+    // MARK: 并发 create 的原子认领(P2-1)
+
+    @Test("两个任务并发 create 同一个 id:恰好一个成功、另一个被拒,最终只有一个写句柄")
+    func concurrentCreateSingleWinner() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let header = makeHeader("race")
+        let outcomes = await withTaskGroup(of: Result<any SessionHandle, Error>.self) { group in
+            group.addTask { () -> Result<any SessionHandle, Error> in
+                do {
+                    return .success(try await backend.create(header: header, inheritedEventCount: nil))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            group.addTask { () -> Result<any SessionHandle, Error> in
+                do {
+                    return .success(try await backend.create(header: header, inheritedEventCount: nil))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            var collected: [Result<any SessionHandle, Error>] = []
+            for await outcome in group { collected.append(outcome) }
+            return collected
+        }
+        #expect(outcomes.count == 2)
+        var winners: [any SessionHandle] = []
+        for outcome in outcomes {
+            switch outcome {
+            case .success(let handle):
+                winners.append(handle)
+            case .failure(let error):
+                // 输的那次:alreadyExists 或 alreadyOwned,且必须是持久化契约里的错。
+                guard let persistenceError = error as? SessionPersistenceError else {
+                    Issue.record("并发 create 的失败应该是占用类: \(error)")
+                    return
+                }
+                var isOccupation = false
+                if case .alreadyExists = persistenceError { isOccupation = true }
+                if case .alreadyOwned = persistenceError { isOccupation = true }
+                guard isOccupation else {
+                    Issue.record("并发 create 的失败应该是占用类: \(error)")
+                    return
+                }
+            }
+        }
+        #expect(winners.count == 1)
+        // 最终只有一个写句柄:再来一个写 open 被拒。
+        do {
+            _ = try await backend.open("race", access: .write)
+            Issue.record("第二个写者应该被拒")
+        } catch let error as SessionPersistenceError {
+            guard case .alreadyOwned = error else {
+                Issue.record("错误的失败: \(error)")
+                return
+            }
+        }
+        for handle in winners {
+            try await handle.close()
+        }
+    }
+
+    // MARK: 截撕裂尾的报告口子(P3-1)
+
+    @Test("截撕裂尾经 warningHandler 报告:带会话 id 与截掉的字节数")
+    func tornTailWarningReported() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let creator = try await makeBackend(root).create(header: makeHeader("warn"), inheritedEventCount: nil)
+        try await creator.append([makeEvent(0)])
+        try await creator.flush()
+        try await creator.close()
+        var damaged = try Data(contentsOf: filePath(root, "warn"))
+        damaged += Data("{not json}\n".utf8)
+        damaged += Data("{\"type\":\"turn/st".utf8)
+        try damaged.write(to: filePath(root, "warn"))
+        let warnings = Trail()
+        let backend = try makeBackend(root, warnings: { warning in warnings.note(warning) })
+        let writer = try await backend.open("warn", access: .write)
+        try await writer.append([makeEvent(1, turn: 1)])
+        #expect(warnings.all.count == 1)
+        #expect(warnings.all[0].contains("session \"warn\""))
+        #expect(warnings.all[0].contains("recovered from a torn tail"))
+        #expect(warnings.all[0].contains("incomplete tail bytes were discarded"))
+        // 截掉的字节数大于零:坏行加半行不是空的。
+        let countToken = warnings.all[0].split(separator: " ").first { $0.allSatisfy(\.isNumber) }
+        #expect(countToken != nil && (Int(countToken ?? "0") ?? 0) > 0)
+        try await writer.flush()
+        try await writer.close()
+    }
+
+    // MARK: surface 元数据的读回校验(P2-3)
+
+    @Test("tool/result 行没有 surfaceOp:存储层就拒,报错带事件类型与位置")
+    func surfaceMetadataRefusedOnRead() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // 头行 + 一条不带 surfaceOp 的 tool/result 行。
+        let headerLine = try SessionFileFormat.encodeHeaderLine(makeHeader("meta"), inheritedEventCount: nil)
+        let row = SessionEvent(
+            seq: SessionSeq(unvalidated: 0), time: 42,
+            data: .toolResult(ToolResultData(turn: 0, step: 0, message: makeToolResult("c0", "ok"))))
+        var data = Data(headerLine.utf8)
+        data.append(0x0A)
+        data += try JSONEncoder().encode(row)
+        data.append(0x0A)
+        try data.write(to: filePath(root, "meta"))
+        let backend = try makeBackend(root)
+        do {
+            let reader = try await backend.open("meta", access: .read)
+            _ = try await reader.read()
+            Issue.record("缺 surfaceOp 的 tool/result 应该被拒")
+        } catch let error as SessionPersistenceError {
+            guard case .corruption(let message) = error,
+                  message.contains("tool/result"),
+                  message.contains("requires a surfaceOp marker"),
+                  message.contains("(raw log:") else {
+                    Issue.record("错误的失败: \(error)")
+                    return
+            }
+        }
+    }
+
+    // MARK: 读回序号单调(P2-5)
+
+    @Test("存量日志变短:同一读句柄再读抛错,不回退到更旧的状态")
+    func shrinkRefused() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let creator = try await backend.create(header: makeHeader("shrink"), inheritedEventCount: nil)
+        try await creator.append((0..<5).map { makeEvent($0, turn: $0) })
+        try await creator.flush()
+        try await creator.close()
+        let reader = try await backend.open("shrink", access: .read)
+        #expect(try await reader.read().count == 5)
+        // 外部把文件截短成头 + 两条(模拟另一个写者的截断)。
+        let lines = try fileLines(root, "shrink")
+        let shrunk = lines.prefix(3).joined(separator: "\n") + "\n"
+        try Data(shrunk.utf8).write(to: filePath(root, "shrink"))
+        do {
+            _ = try await reader.read()
+            Issue.record("变短的日志应该被拒")
+        } catch let error as SessionPersistenceError {
+            guard case .corruption(let message) = error,
+                  message.contains("stored log shrank below a previously observed prefix") else {
+                Issue.record("错误的失败: \(error)")
+                return
+            }
+        }
+        try await reader.close()
+    }
+
+    // MARK: 全词表往返(P3-4)
+
+    @Test("全词表往返:19 种载荷加信封四件,encodeEventBatch 后按行解码逐字段相等")
+    func fullVocabularyRoundtrip() async throws {
+        var events: [SessionEvent] = []
+        func add(_ data: SessionEventData, surfaceOp: SurfaceOp? = nil, sourceEventSeqs: [SessionSeq]? = nil) {
+            events.append(SessionEvent(seq: SessionSeq(unvalidated: events.count), time: 42,
+                                       data: data, surfaceOp: surfaceOp, sourceEventSeqs: sourceEventSeqs))
+        }
+        func addTurnEnd(_ turn: Int, _ reason: TurnEndReason) {
+            add(.turnEnd(TurnEndData(turn: turn, reason: reason)))
+        }
+        add(.turnStart(TurnStartData(turn: 0)))
+        let epochHeader = EpochHeader(config: LlmCallConfig(provider: "p", model: "m"),
+                                      tools: [makeToolSchema("read")])
+        add(.requestHeader(RequestHeaderData(header: epochHeader, reason: .initial, startsSeries: true)))
+        add(.requestContext(RequestContext(provider: "p", model: "m", contextWindow: 128_000)))
+        add(.systemMessage(SystemMessageData(turn: 0, step: 0, message: makeSystem("系统提示词"))), surfaceOp: .append)
+        add(.userMessage(makeUser("一条")), surfaceOp: .append)
+        add(.stepStart(StepStartData(turn: 0, step: 0)))
+        let assistant = AssistantMessageData(
+            turn: 0, step: 0, message: makeAssistant("回复"),
+            stream: [.chunk(time: 1, chunk: .string("嗨"))],
+            usage: TokenUsage(inputTokens: 3, outputTokens: 5))
+        add(.assistantMessage(assistant), surfaceOp: .append)
+        add(.assistantAttempt(AssistantAttemptData(turn: 0, step: 0, stream: [.chunk(time: 2, chunk: .object(["x": .number(1)]))])))
+        add(.toolCall(ToolCallData(turn: 0, step: 0, callId: "c0", name: "read", arguments: "{}")))
+        let toolResult = ToolResultData(
+            turn: 0, step: 0, message: makeToolResult("c0", "ok"),
+            error: ToolResultError(name: "read", code: "E", reason: "因为"),
+            meta: .object(["k": .string("v")]))
+        add(.toolResult(toolResult), surfaceOp: .append)
+        let developer = DeveloperMessage(id: "d1", content: [.text(TextBlock(text: "指令"))], source: .user)
+        add(.developerMessage(DeveloperMessageData(turn: 0, step: 0, message: developer, headerSeq: nil)),
+            surfaceOp: .append)
+        add(.toolResult(ToolResultData(turn: 0, step: 0, message: makeToolResult("c1", "第二条"))), surfaceOp: .append)
+        add(.stepEnd(StepEndData(turn: 0, step: 0)))
+        addTurnEnd(0, .completed)
+        addTurnEnd(1, .aborted(reason: .user))
+        addTurnEnd(2, .error(LlmFailure(message: "炸了", code: "PROVIDER", status: 500, providerRetryAfterMs: 30, requestId: "req-1")))
+        addTurnEnd(3, .maxTokens)
+        addTurnEnd(4, .interrupted)
+        addTurnEnd(5, .forked)
+        addTurnEnd(6, .unknown(kind: "steps-exhausted", fields: .object(["kind": .string("steps-exhausted"), "steps": .number(8)])))
+        add(.sessionEndSeed(SessionEndSeedData(inherited: true)))
+        add(.sessionEndSeed(SessionEndSeedData(inherited: nil)))
+        add(.agentInboxSpliced(InboxSplice(target: .nextTurn, start: 0, removedCount: 1,
+                                           inserted: [makeUser("捎话")], outcome: .canceled)))
+        add(.compactionStart(CompactionStartData(compactionId: "c1", sourceCommandId: nil, turn: nil)))
+        add(.compactionSummary(CompactionSummaryData(
+            compactionId: "c1", summary: [.text(TextBlock(text: "摘要"))],
+            shadowedRange: ShadowedRange(start: SessionSeq(unvalidated: 4), end: SessionSeq(unvalidated: 5)),
+            shadowedSeqs: [SessionSeq(unvalidated: 4), SessionSeq(unvalidated: 5)],
+            shadowedTokenCount: 120, provider: "p", model: "m")))
+        add(.compactionEnd(CompactionEndData(compactionId: "c1", sourceCommandId: nil, turn: nil, error: nil)))
+        // 信封四件:replace 的 surfaceOp 带上覆盖它的 sourceEventSeqs;plugin 记录的 ignorable。
+        add(.userMessage(makeUser("替换后的")),
+            surfaceOp: .replace(startSeq: SessionSeq(unvalidated: 4), endSeq: SessionSeq(unvalidated: 5)),
+            sourceEventSeqs: [SessionSeq(unvalidated: 4), SessionSeq(unvalidated: 5)])
+        add(.plugin(PluginRecord(type: "vela/test/roundtrip", data: .object(["n": .number(1)]))))
+
+        // 编码 → 按行解码 → 逐字段相等。
+        let encoded = try SessionFileFormat.encodeEventBatch(events)
+        let lines = encoded.split(separator: 0x0A).map(Data.init)
+        #expect(lines.count == events.count)
+        let decoder = JSONDecoder()
+        var decoded: [SessionEvent] = []
+        for line in lines {
+            decoded.append(try decoder.decode(SessionEvent.self, from: Data(line)))
+        }
+        #expect(decoded.count == events.count)
+        for (index, pair) in zip(decoded, events).enumerated() {
+            #expect(pair.0 == pair.1, "第 \(index) 条往返后不相等: \(pair.0.type)")
+        }
+        #expect(decoded == events)
+        // 压缩事件的 turn: null 是显式写出的;plugin 记录带 ignorable。
+        let text = String(decoding: encoded, as: UTF8.self)
+        #expect(text.contains("\"turn\":null"))
+        #expect(text.contains("\"ignorable\":true"))
     }
 }
