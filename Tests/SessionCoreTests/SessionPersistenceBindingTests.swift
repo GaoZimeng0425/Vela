@@ -1,0 +1,325 @@
+import Foundation
+import Testing
+@testable import SessionCore
+
+// 接线测试:活日志经 SessionPersistenceBinding 落盘。可注入件复用后端测试的
+// VirtualWindowScheduler、FlakyAppender、CreateGate。
+
+@Suite("持久化接线")
+struct SessionPersistenceBindingTests {
+    struct Boom: Error {}
+
+    // MARK: 测试台
+
+    private func makeRoot() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-session-binding-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    private func makeBackend(_ root: URL,
+                             scheduler: (any SessionWriteWindowScheduler)? = nil,
+                             appender: (@Sendable (String, Data) async throws -> Void)? = nil) throws -> JSONLSessionPersistence {
+        var options = JSONLSessionPersistenceOptions()
+        if let scheduler { options.windowScheduler = scheduler }
+        if let appender { options.batchAppender = appender }
+        return try JSONLSessionPersistence(root: root, options: options)
+    }
+
+    private func userTexts(_ events: [SessionEvent]) -> [String] {
+        events.compactMap {
+            guard case .userMessage(let message) = $0.data,
+                  case .text(let block)? = message.content.first else { return nil }
+            return block.text
+        }
+    }
+
+    // MARK: 事件落盘
+
+    @Test("create 之后往日志追加的事件,flush 之后落盘且逐条相同(崩溃存活)")
+    func committedEventsPersisted() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let session = try store.create("s")
+        try appendOneTurn(session, turn: 0)
+        #expect(try await store.flush(session) == true)
+        // 换一个全新的后端实例读回:事件逐条相同。
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("s", access: .read)
+        #expect(try await reader.read() == session.snapshotEvents())
+        try await reader.close()
+        // 收尾,释放句柄与文件。
+        store.remove("s")
+        await binding.waitUntilClosed("s")
+    }
+
+    @Test("没有 flush 的缓冲被丢弃:换新后端读回的不多不少恰好是确认过的前缀")
+    func unflushedBufferDropped() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // 虚拟调度器:窗口永不触发,flush 之后追加的事件全程留在缓冲里,等于进程死在了那里。
+        let scheduler = VirtualWindowScheduler()
+        let backend = try makeBackend(root, scheduler: scheduler)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let session = try store.create("p")
+        try appendUser(session, text: "确认过的")
+        #expect(try await store.flush(session) == true)
+        try appendUser(session, text: "没确认的")
+        // 全新的后端实例 = 进程死亡后的视角:只看得到 flush 应答过的前缀。
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("p", access: .read)
+        #expect(userTexts(try await reader.read()) == ["确认过的"])
+        try await reader.close()
+        store.remove("p")
+        await binding.waitUntilClosed("p")
+    }
+
+    @Test("句柄就绪前追加的事件不丢:闸门打开后按序排空落盘,一条不多一条不少")
+    func eventsBeforeHandleReadyNotLost() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let gate = CreateGate(backend)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: gate)
+        // 创建处理器已启动建句柄的任务,但 create 还被闸着;事件此刻只进绑定缓冲。
+        let session = try store.create("g")
+        try appendTurnStart(session, turn: 0)
+        try appendUser(session, text: "第一条")
+        try appendTurnEnd(session, turn: 0)
+        gate.openGate()
+        #expect(try await store.flush(session) == true)
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("g", access: .read)
+        let events = try await reader.read()
+        #expect(events == session.snapshotEvents())
+        #expect(userTexts(events) == ["第一条"])
+        try await reader.close()
+        store.remove("g")
+        await binding.waitUntilClosed("g")
+    }
+
+    @Test("分叉的种子事件随子会话落盘:继承前缀加标记,与内存里的日志逐条相同")
+    func forkSeedPersisted() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let parent = try store.create("parent")
+        try appendOneTurn(parent, turn: 0)
+        #expect(try await store.flush(parent) == true)
+        let child = try store.fork(.log(parent), childSessionId: "child")
+        #expect(child.header.isSeeded)
+        #expect(try await store.flush(child) == true)
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("child", access: .read)
+        #expect(try await reader.read() == child.snapshotEvents())
+        #expect(reader.inheritedEventCount.value == child.inheritedEventCount.value)
+        try await reader.close()
+        store.remove("parent")
+        store.remove("child")
+        await binding.waitUntilClosed("parent")
+        await binding.waitUntilClosed("child")
+    }
+
+    // MARK: 处置
+
+    @Test("remove 之后:句柄关闭、所有权释放、缓冲里的活跃事件随 close 最后排空落盘")
+    func removeClosesHandle() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // 虚拟调度器:窗口永不触发,事件全程留在活跃缓冲里,直到 remove 的 close。
+        let scheduler = VirtualWindowScheduler()
+        let backend = try makeBackend(root, scheduler: scheduler)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend)
+        let session = try store.create("r")
+        try appendOneTurn(session, turn: 0)
+        #expect(try await backend.stat("r")?.location == nil)
+        store.remove("r")
+        await binding.waitUntilClosed("r")
+        // 已移除的会话永久只读:再往日志写被拒。
+        #expect(throws: SessionError.self) {
+            try appendTurnStart(session, turn: 1)
+        }
+        // close 排空了活跃缓冲:全部事件落盘,与内存日志逐条相同。
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("r", access: .read)
+        #expect(try await reader.read() == session.snapshotEvents())
+        try await reader.close()
+        // 写所有权已释放:再开写句柄成功。
+        let writer = try await reborn.open("r", access: .write)
+        try await writer.close()
+    }
+
+    // MARK: 后台失败
+
+    @Test("后台写失败经报告回调上报、事件按序保留;flush 响亮拒绝;修好后重试成功")
+    func backgroundFailureViaBinding() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scheduler = VirtualWindowScheduler()
+        let flaky = FlakyAppender()
+        let backend = try makeBackend(root, scheduler: scheduler, appender: { try await flaky.append($0, $1) })
+        let store = SessionStore()
+        let failures = FailureCounter()
+        let binding = SessionPersistenceBinding(store: store, persistence: backend,
+                                                onBackgroundFailure: { _, error in
+                                                    if error is FlakyAppender.Boom { failures.increment() }
+                                                })
+        let session = try store.create("bg")
+        // 第一条经 flush 落盘(物化不经注入的写入器),之后的批次走 appendLines。
+        try appendUser(session, text: "开头")
+        #expect(try await store.flush(session) == true)
+        flaky.isFailing = true
+        try appendUser(session, text: "第二条")
+        // 排队的是两个窗口:flush 之前的旧窗口(DSH 的 clearTimeout 会摘掉它,虚拟调度器留着,
+        // 到期由代号守卫静默)加刚开启的这个。
+        #expect(scheduler.scheduledCount == 2)
+        await scheduler.fireFirst()
+        #expect(scheduler.scheduledCount == 1)
+        #expect(failures.current == 0)
+        await scheduler.fireFirst()
+        // 到期的排空失败进了报告回调;自动路径暂停,后来的事件不开新窗口。
+        #expect(failures.current == 1)
+        #expect(scheduler.scheduledCount == 0)
+        try appendUser(session, text: "第三条")
+        #expect(scheduler.scheduledCount == 0)
+        // 显式 flush 重试仍失败:响亮拒绝。
+        do {
+            _ = try await store.flush(session)
+            Issue.record("flush 应该把注入的失败抛给调用方")
+        } catch {
+            guard error is FlakyAppender.Boom else {
+                Issue.record("错误的失败: \(error)")
+                return
+            }
+        }
+        // 修好后重试成功;三条按序落盘。
+        flaky.isFailing = false
+        #expect(try await store.flush(session) == true)
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("bg", access: .read)
+        #expect(userTexts(try await reader.read()) == ["开头", "第二条", "第三条"])
+        try await reader.close()
+        store.remove("bg")
+        await binding.waitUntilClosed("bg")
+    }
+
+    // MARK: 建句柄期间的栅栏与处置(P2-2、P2-5)
+
+    @Test("flush 落在建句柄期间:等门放开、拿到建句柄结果才返回,栅栏不空转")
+    func flushWaitsDuringEstablishment() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let gate = CreateGate(backend)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: gate)
+        // 创建任务被闸住;事件此刻只进绑定缓冲。
+        let session = try store.create("w")
+        try appendUser(session, text: "等待中的事件")
+        // flush 先于闸门放开启动:它必须堵在创建闸门上,而不是看到「任务与句柄双空」就空转成功。
+        let settled = Box<Bool>()
+        let succeeded = Box<Bool>()
+        let flushTask = Task {
+            do {
+                _ = try await store.flush(session)
+                succeeded.set(true)
+            } catch {
+                succeeded.set(false)
+            }
+            settled.set(true)
+        }
+        let reachedGate = await waitForSignal { gate.waiterCount > 0 }
+        #expect(reachedGate)
+        #expect(settled.current != true)
+        gate.openGate()
+        await flushTask.value
+        #expect(settled.current == true)
+        #expect(succeeded.current == true)
+        // 栅栏带出了结果:缓冲里的事件按序落盘。
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("w", access: .read)
+        #expect(userTexts(try await reader.read()) == ["等待中的事件"])
+        try await reader.close()
+        store.remove("w")
+        await binding.waitUntilClosed("w")
+    }
+
+    @Test("建句柄失败的路由终止:之后的事件不再缓冲,失败只报一次,flush 照旧响亮拒绝")
+    func failedRouteStopsBuffering() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let failing = FailingCreatePersistence(backend)
+        let store = SessionStore()
+        let failures = FailureCounter()
+        let binding = SessionPersistenceBinding(store: store, persistence: failing,
+                                                onBackgroundFailure: { _, error in
+                                                    if error is FailingCreatePersistence.Boom { failures.increment() }
+                                                })
+        let session = try store.create("f")
+        // 等建句柄失败结算并报出那一次。
+        let reported = await waitForSignal { failures.current == 1 }
+        #expect(reported)
+        // 之后追加很多事件:路由已终止,事件就地丢弃(不再缓冲);失败不刷屏。
+        for index in 0..<50 {
+            try appendUser(session, text: "第\(index)条")
+        }
+        #expect(failures.current == 1)
+        // 每次显式 flush 都响亮拒绝,报的是最初那个错。
+        for _ in 0..<3 {
+            do {
+                _ = try await store.flush(session)
+                Issue.record("flush 应该抛建句柄的错")
+            } catch {
+                guard error is FailingCreatePersistence.Boom else {
+                    Issue.record("错误的失败: \(error)")
+                    return
+                }
+            }
+        }
+        #expect(failures.current == 1)
+        // 磁盘上什么都没落。
+        #expect(try await backend.stat("f")?.location == nil)
+        store.remove("f")
+        await binding.waitUntilClosed("f")
+    }
+
+    @Test("处置早于句柄就绪:缓冲里的事件随建好即收尾的那次 close 落盘,所有权释放")
+    func disposalBeforeHandleReady() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = try makeBackend(root)
+        let gate = CreateGate(backend)
+        let store = SessionStore()
+        let binding = SessionPersistenceBinding(store: store, persistence: gate)
+        let session = try store.create("d")
+        try appendUser(session, text: "处置前的事件")
+        // 处置先于建句柄:标记同步落定,建好即走收尾分支。
+        store.remove("d")
+        gate.openGate()
+        await binding.waitUntilClosed("d")
+        // 处置前缓冲的事件随最后一次排空落盘。
+        let reborn = try makeBackend(root)
+        let reader = try await reborn.open("d", access: .read)
+        #expect(userTexts(try await reader.read()) == ["处置前的事件"])
+        try await reader.close()
+        // 所有权已释放:再开写句柄成功。
+        let writer = try await reborn.open("d", access: .write)
+        try await writer.close()
+    }
+}
+
+/// 接线测试里数后台失败报告的计数器。
+final class FailureCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    nonisolated(unsafe) private var count = 0
+    var current: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
