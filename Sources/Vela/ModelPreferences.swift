@@ -1,7 +1,7 @@
 import Foundation
 
 /// 模型运行时配置(工单 10):UserDefaults 键 + 内置默认,设置页写、组装层读。
-/// 思考强度每次请求现读,改了即时生效;其余改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
+/// 思考强度与思考回传每次请求现读,改了即时生效;其余改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
 enum ModelPreferences {
 
     static let brainKey = "vela.model.brain"
@@ -13,13 +13,19 @@ enum ModelPreferences {
     static let contextWindowKey = "vela.model.contextWindow"
     /// 单次输出上限(token,请求里的 `max_tokens`;ADR-0026 4.2):原先写死 2048。模型页可改
     static let maxOutputTokensKey = "vela.model.maxOutputTokens"
-    /// 保留式思考(ADR-0026 第 5 节):开了模型请求里带 `thinking.clear_thinking: false`。默认不开——开不开等探针;设置页还没有这一项,需要时 `defaults write vela.model.preserveThinking -bool true`
+    /// 保留式思考(ADR-0026 第 5 节):开了模型请求里带 `thinking.clear_thinking: false`。默认不开;设置页没有这一项——
+    /// 思考回传开着时它会跟着开,要单独开时 `defaults write vela.model.preserveThinking -bool true`
     static let preserveThinkingKey = "vela.model.preserveThinking"
+    /// 思考回传(ADR-0026 第 5 节):开了每次请求把模型之前想过的内容原样带回。模型页可改;每次请求现读,切了立即生效
+    static let carryReasoningKey = "vela.model.carryReasoning"
 
     /// 用户拍板(2026-10-21):决策模型默认 glm-5.3-flash;设置页可改。
     static let defaultBrain = "glm-5.3-flash"
     /// glm-5.x 不能关思考,只能调强度(实测 HTTP 400);low = 单步 GUI 决策够用
     static let defaultEffort = "low"
+    /// 思考回传默认开(2026-12-18 用户定):固定任务集的对照在出厂档的思考力度下看不出好坏,几种历史形状接口都收下;
+    /// 开着只多花约 1.5% 的输入 token(ADR-0026 第 5 节)
+    static let defaultCarryReasoning = true
     static let defaultVision = "glm-5.3-flash"
     /// 上下文窗口默认 100 万:glm-5.3-flash 是 100 万(用户拍板 2026-12-16,ADR-0026 第 1 节第 2 条)。
     /// 原先写 128000 是没核实的保守值。记账达到它的 80% 触发压缩(ADR-0024 4.8 第 3 条)
@@ -67,6 +73,11 @@ enum ModelPreferences {
     /// 保留式思考开不开(未设置时是关)
     static var preservesThinking: Bool {
         UserDefaults.standard.object(forKey: preserveThinkingKey) == nil ? false : UserDefaults.standard.bool(forKey: preserveThinkingKey)
+    }
+
+    /// 思考回传开不开(未设置时是开)
+    static var carriesReasoning: Bool {
+        UserDefaults.standard.object(forKey: carryReasoningKey) == nil ? defaultCarryReasoning : UserDefaults.standard.bool(forKey: carryReasoningKey)
     }
 
     /// 视觉模型名(多模态开时用;空串回落默认)。
