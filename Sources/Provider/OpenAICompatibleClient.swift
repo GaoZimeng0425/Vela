@@ -31,12 +31,13 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 思考强度的来源:给了就每次请求现问它(盖过 `reasoningEffort`;返回 nil = 不传)。
         /// 用户在设置或对话窗口里切档,下一次请求就用新档,不用重启
         public var reasoningEffortSource: (@Sendable () -> String?)? = nil
-        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——开不开等固定任务集的对照;
-        /// 线上形状 2026-12-18 实测过(ADR-0026 第 19 节):传了不报错,不改输入 token
+        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——固定任务集的对照做过了
+        /// (2026-12-18,ADR-0026 第 5 节):出厂档的思考力度下看不出好处;默认开不开等用户定。线上形状 2026-12-18 实测过(第 19 节):传了不报错,不改输入 token
         public var clearThinking: Bool = false
         /// 思考回传(ADR-0026 第 5 节):开了就把流里的 `reasoning_content` 原样存进回复,下次请求在这条回复上原样带回。
-        /// 默认不开——开不开等固定任务集的对照;线上形状 2026-12-18 实测过(回传被接受、计入输入 token)。
-        /// 要和 `clearThinking` 一起开:按智谱文档,不开它服务端按默认把早先的思考清掉,回传就白花输入 token
+        /// 默认不开,理由同 `clearThinking`;线上形状 2026-12-18 实测过(回传被接受、计入输入 token)。
+        /// 要和 `clearThinking` 一起开:按智谱文档,不开它服务端按默认把早先的思考清掉,回传就白花输入 token。
+        /// 开关管两头:账上留着思考的记录(开着时记下的),到了关着开关的客户端这里也不发
         public var carryReasoning: Bool = false
 
         public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
@@ -186,7 +187,8 @@ public struct OpenAICompatibleClient: LanguageModel {
 
         var body: [String: Any] = [
             "model": model(for: request),
-            "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext),
+            "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext,
+                                      carryReasoning: config.carryReasoning),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
             "stream": true,
@@ -210,7 +212,9 @@ public struct OpenAICompatibleClient: LanguageModel {
         return hasImage ? (config.visionModel ?? config.model) : config.model
     }
 
-    static func messages(system: String, items: [ConversationItem], runtimeContext: String? = nil) -> [[String: Any]] {
+    /// `carryReasoning`:开了才把回复里的思考带回(ADR-0026 第 5 节)。开关管两头——账上留着思考的记录,到了关着开关的客户端这里也不发
+    static func messages(system: String, items: [ConversationItem], runtimeContext: String? = nil,
+                         carryReasoning: Bool = false) -> [[String: Any]] {
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for item in items {
             switch item {
@@ -219,7 +223,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             case .observation(let observation):
                 messages.append(userMessage(text: observation.text, jpeg: observation.imageJPEG))
             case .assistant(let reply):
-                messages.append(assistantMessage(reply))
+                messages.append(assistantMessage(reply, carryingReasoning: carryReasoning))
             case .toolResult(let callID, let name, let result):
                 // 票 A-2:效果分档说给模型听(重试语义);nil(只读工具/参数校验)不加标签
                 let tag = result.effect?.modelTag.map { "\n\($0)" } ?? ""
@@ -249,7 +253,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         ]
     }
 
-    static func assistantMessage(_ reply: AssistantMessage) -> [String: Any] {
+    static func assistantMessage(_ reply: AssistantMessage, carryingReasoning: Bool) -> [String: Any] {
         var message: [String: Any] = [
             "role": "assistant",
             "content": reply.text.isEmpty ? NSNull() : reply.text,
@@ -264,7 +268,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             }
         }
         // 思考原样带回(ADR-0026 第 5 节):智谱文档要求与模型当时生成的序列逐字一致、不重排;没有就不带这个键
-        if let reasoning = reply.reasoning, !reasoning.isEmpty { message["reasoning_content"] = reasoning }
+        if carryingReasoning, let reasoning = reply.reasoning, !reasoning.isEmpty { message["reasoning_content"] = reasoning }
         return message
     }
 

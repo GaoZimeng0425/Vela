@@ -60,6 +60,14 @@ struct ReasoningCarryTests {
         #expect(sent[3]["reasoning_content"] == nil)
     }
 
+    @Test("开关关着:账上留着思考的记录(开着时记下的)也不发回去")
+    func offDoesNotSend() throws {
+        let kept = AssistantMessage(text: "好", reasoning: "先想一想")
+        let request = ModelRequest(system: "s", items: [.user("x"), .assistant(kept), .user("再来")])
+        let body = try JSONSerialization.jsonObject(with: Self.client(carry: false).buildRequest(request).httpBody!) as! [String: Any]
+        #expect(Self.messages(body)[2]["reasoning_content"] == nil)
+    }
+
     @Test("保留式思考:开了请求里才带 thinking.clear_thinking = false")
     func preservedThinkingFlag() throws {
         let request = ModelRequest(system: "s", items: [.user("x")])

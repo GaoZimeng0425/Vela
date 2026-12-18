@@ -40,6 +40,23 @@ struct ReasoningCarryLoopTests {
         #expect(replies.map(\.reasoning) == ["想一", "想二", nil])
     }
 
+    @Test("挂钩在回复入账前做减法:丢调用、删字都照它,思考不归它改,照原回复留着")
+    func hookEditKeepsReasoning() async throws {
+        let call = ToolCall(id: "a", name: "click", args: [:])
+        let reply = AssistantMessage(text: "先看一下", calls: [call], reasoning: "想一想")
+        var beat = ScriptedBeat(reply: reply)
+        beat.deltas = []
+        let events = LoopEvents()
+        events.on("精简") { (event: ReplyWillRecord) -> ReplyEdit in
+            ReplyEdit(AssistantMessage(text: "看一下", calls: [], reasoning: "挂钩自己编的"))
+        }
+        let model = ScriptedLoopModel([beat, .say("好")])
+        let loop = AgentLoop(model: model, tools: ScriptedTools(specs: ["click"], calm: ["click"]), sensors: nil, system: "sys", events: events)
+        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        // 调用被减掉之后这一步没有调用,循环就此收口:账上只有这一条
+        #expect(replies(outcome.conversation) == [AssistantMessage(text: "看一下", reasoning: "想一想")])
+    }
+
     @Test("估算:回复里的思考也算进去(它也发回模型)")
     func estimatorCountsReasoning() {
         let estimator = TokenEstimator(asciiCharsPerToken: 3, imageTokens: 100, messageOverheadTokens: 0)
