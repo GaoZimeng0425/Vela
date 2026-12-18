@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import EventCore
 
 /// 路由表(ADR-0023 第 2、7、8 条):类型模式、JSON 形状、校验、加载器与热重载。
@@ -330,8 +331,12 @@ private final class LoadSink: @unchecked Sendable {
     }
     var all: [RouteTableLoad] { lock.withLock { items } }
 
-    /// 等到收到的加载满足条件:每来一次重查一次,不看墙钟(挂死由套件的 timeLimit 兜底)
-    func until(_ condition: ([RouteTableLoad]) -> Bool) async {
+    /// 等到收到的加载满足条件:每来一次重查一次,不看墙钟;实现退化(不再来加载)时到点记一条失败(记在调用处),不再挂住
+    func until(_ condition: @escaping ([RouteTableLoad]) -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedUntil(condition) }
+    }
+
+    private func unboundedUntil(_ condition: ([RouteTableLoad]) -> Bool) async {
         while !condition(all) {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let met = lock.withLock { () -> Bool in

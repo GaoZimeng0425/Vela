@@ -54,6 +54,6 @@ struct SessionCheckpointPolicyTests {
         #expect(try await reader.read() == session.snapshotEvents())
         try await reader.close()
         store.remove("cp")
-        await binding.waitUntilClosed("cp")
+        await waitUntilClosed(binding, "cp")
     }
 }

@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import Testing
+import TestWaits
 @testable import ComputerUse
 
 // MARK: - In-memory AX 元素(systemWide/focused 元素树的 mock 侧)
@@ -261,8 +263,13 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
         ready.forEach { $0.resume() }
     }
 
-    /// 等到还原过 `count` 次(已到则立即返回);还原落地即放行,不按时长
-    func waitForRestores(_ count: Int) async {
+    /// 等到还原过 `count` 次(已到则立即返回);还原落地即放行,不按时长。
+    /// 实现退化、还原一直不落地时到点记一条失败(记在调用处),不再挂住
+    func waitForRestores(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWaitForRestores(count) }
+    }
+
+    private func unboundedWaitForRestores(_ count: Int) async {
         await withCheckedContinuation { continuation in
             let now = lock.withLock { () -> Bool in
                 if restored.count >= count { return true }
@@ -329,7 +336,8 @@ final class ManualRestoreSchedule: @unchecked Sendable {
     }
 }
 
-/// 等异步还原落地(restoreDelayMs 后触发):等 mock 的还原信号,不设期限(等不到由套件时限判失败)。
-func waitUntilRestore(_ pasteboard: MockPasteboard, count: Int = 1) async {
-    await pasteboard.waitForRestores(count)
+/// 等异步还原落地(restoreDelayMs 后触发):等 mock 的还原信号,失败记在调用处。
+func waitUntilRestore(_ pasteboard: MockPasteboard, count: Int = 1,
+                      sourceLocation: SourceLocation = #_sourceLocation) async {
+    await pasteboard.waitForRestores(count, sourceLocation: sourceLocation)
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import EventCore
 
 /// 日志库的只读变更通知:写入提交后推一次,没写不推,多订阅各自一条,取消即注销。
@@ -15,17 +16,19 @@ struct EventStoreChangesTests {
         var first = store.changes().makeAsyncIterator()
         var second = store.changes().makeAsyncIterator()
         let a = try #require(try append(store, "a"))
-        #expect(await first.next() != nil)
-        #expect(await second.next() != nil)
+        // 订阅带无界缓冲:先写后等的都从缓冲立刻交回;实现退化不再推时到点报红,不再挂住。
+        // 日志库活着流就不会终止,bounded 交回 nil 只能是等超了,内层不是 nil 的情况不存在
+        #expect(await TestWaits.bounded { await first.next() } != nil)
+        #expect(await TestWaits.bounded { await second.next() } != nil)
         // 收到通知时写入已提交:读得到
         #expect(try store.deliveries(for: "x").map(\.seq) == [a.seq])
         try store.markTaken(node: "x", seq: a.seq)
-        #expect(await first.next() != nil)
+        #expect(await TestWaits.bounded { await first.next() } != nil)
         #expect(try store.deliveries(for: "x").first?.state == .taken)
         _ = try append(store, "b")
-        _ = await first.next()
+        _ = await TestWaits.bounded { await first.next() }
         #expect(try store.failPending(node: "x", upTo: 100, reason: "丢弃") == 1)
-        #expect(await first.next() != nil)
+        #expect(await TestWaits.bounded { await first.next() } != nil)
         #expect(try store.deliveries(for: "x", states: [.failed]).count == 1)
     }
 
@@ -49,7 +52,7 @@ struct EventStoreChangesTests {
         #expect(store.writes.subscriberCount == 1)
         let listening = Task { for await _ in changes {} }
         listening.cancel()
-        await listening.value
+        _ = await TestWaits.finished(listening)
         #expect(store.writes.subscriberCount == 0)
         _ = try append(store, "a")  // 注销后写入照常
         #expect(try store.events(in: 0...10).events.count == 1)

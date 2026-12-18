@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import Transcriber
 
 /// 真 SpeechAnalyzer 收尾(合成 PCM,不碰麦克风)。本机没装 zh-CN 语音资产则跳过。
@@ -37,7 +38,7 @@ struct SpeechAnalyzerEngineEndTests {
 
     @Test("真引擎终稿带字级片段:非空、按时间序、起止有序、拼起来即终稿文本(ADR-0019 第 6 条)")
     func finalCarriesOrderedSegments() async throws {
-        guard let speech = try Self.sayChinese("把这个删掉"),
+        guard let speech = try await Self.sayChinese("把这个删掉"),
               let (transcriber, _) = try await begin(speech) else { return }
         let final = try await transcriber.endAndFinalize()
         let segments = try #require(final.segments)
@@ -48,7 +49,7 @@ struct SpeechAnalyzerEngineEndTests {
     }
 
     /// 系统 `say` 合成一句中文 → 16k 规范采样;本机合成失败返回 nil(调用方跳过)。
-    static func sayChinese(_ text: String) throws -> [Float]? {
+    static func sayChinese(_ text: String) async throws -> [Float]? {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("vela-say-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -56,8 +57,10 @@ struct SpeechAnalyzerEngineEndTests {
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         say.arguments = ["-v", "Tingting", "-o", url.path, "--data-format=LEI16@16000", text]
         guard (try? say.run()) != nil else { return nil }
-        say.waitUntilExit()
-        guard say.terminationStatus == 0 else { return nil }
+        // 等 `say` 退出最多 15 秒(合成一句一般不到 1 秒,首次加载语音资产给足余量):
+        // `waitUntilExit()` 阻塞在本线程、不理会取消,`say` 一挂住套件时限也收不回
+        let exited = await TestWaits.until(within: .seconds(15)) { !say.isRunning }
+        guard exited, say.terminationStatus == 0 else { return nil }
         return try PCM.readCanonicalPCM(url: url)
     }
 

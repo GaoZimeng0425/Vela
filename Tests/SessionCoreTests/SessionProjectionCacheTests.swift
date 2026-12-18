@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import SessionCore
 
 // 投影缓存:对照 DSH session/session-projection-cache/src/index.ts、spec.ts 与
@@ -218,14 +219,9 @@ private func storedRecord(_ root: URL, _ id: SessionId) -> ProjectionCacheRecord
     return document.record
 }
 
-/// 轮询等一个后台落盘的条件成立(写是 fire-and-forget 的);超时返回 false,不静默漏判。
-private func waitFor(timeout: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        if condition() { return true }
-        try? await Task.sleep(nanoseconds: 2_000_000)
-    }
-    return condition()
+/// 轮询等一个后台落盘的条件成立(写是 fire-and-forget 的);超时返回 false 并记一条失败(记在调用处),不静默漏判。
+private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    await TestWaits.until(sourceLocation: sourceLocation, condition)
 }
 
 /// 列举读用的会话头(DSH 测试的 headerOf)。
