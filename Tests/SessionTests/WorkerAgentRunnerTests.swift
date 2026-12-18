@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import AgentCore
 @testable import Session
+import TestWaits
 
 /// 干活 Agent 的一次运行(ADR-0024 4.2):假模型 / 假工具,断言进度、结果、会话记录。
 @MainActor
@@ -148,7 +149,7 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"], id: "c1"), ControlledModel.say("列好了")])
         let log = ProgressLog()
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { log.all.append($0) } }
-        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-1"] }
+        await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-1"] }
         approvals.decide(taskID: "t-1", approved: true)
         let result = await run.value
         #expect(result.outcome == .completed(conclusion: "列好了"))
@@ -221,7 +222,7 @@ struct WorkerAgentRunnerTests {
         let approvals = TaskCardApprover()
         let asked = Task { await runner(script("brew list"), approvals: approvals, permissions: permissions)
             .run(task, inbox: AgentInbox(), origin: .person) { _ in } }
-        await firstValue(of: approvals.$pending) { $0.count == 1 }
+        await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
         approvals.decide(taskID: "t-1", approved: true)
         #expect(await asked.value.outcome == .completed(conclusion: "好了"))
     }
@@ -237,7 +238,7 @@ struct WorkerAgentRunnerTests {
                 if let origin { return await worker.run(task, inbox: AgentInbox(), origin: origin) { _ in } }
                 return await worker.run(task, inbox: AgentInbox()) { _ in }
             }
-            await firstValue(of: approvals.$pending) { $0.count == 1 }
+            await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
             #expect(approvals.pending.first?.alwaysScope == nil)
             approvals.decide(taskID: "t-1", approved: true)
             #expect(await run.value.outcome == .completed(conclusion: "好了"))
@@ -255,7 +256,7 @@ struct WorkerAgentRunnerTests {
                                      ControlledModel.say("好")])
         let run = Task { await runner(model, approvals: approvals, journal: journal, permissions: permissions)
             .run(task, inbox: AgentInbox(), origin: .person) { _ in } }
-        await firstValue(of: approvals.$pending) { $0.count == 1 }
+        await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
         #expect(approvals.pending.first?.alwaysScope == "命令头「git status」")
         approvals.alwaysAllow(taskID: "t-1")
         let result = await run.value
@@ -299,7 +300,7 @@ struct WorkerAgentRunnerTests {
         permissions.setMode(.readOnly)
         let approvals = TaskCardApprover()
         let run = Task { await runner(script("ls"), approvals: approvals, permissions: permissions).run(task, inbox: AgentInbox()) { _ in } }
-        await firstValue(of: approvals.$pending) { $0.count == 1 }  // 后台任务照旧能跑脚本:弹了审批
+        await TestWaits.first(of: approvals.$pending) { $0.count == 1 }  // 后台任务照旧能跑脚本:弹了审批
         approvals.decide(taskID: "t-1", approved: true)
         #expect(await run.value.outcome == .completed(conclusion: "好了"))
     }

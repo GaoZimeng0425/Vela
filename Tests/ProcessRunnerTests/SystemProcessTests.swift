@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import ProcessRunner
 
 /// 真子进程(/bin/echo、/bin/sh、/bin/sleep):输出读回、超时后子进程确实被杀。几百毫秒内跑完。
@@ -8,8 +9,14 @@ import Testing
 struct SystemProcessTests {
     private static let perf = ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"
 
-    /// 等进程退出:登记 kqueue 的 NOTE_EXIT 后阻塞在后台线程等;进程已经不在(登记即报 ESRCH)同样算退出
-    private static func waitForExit(_ pid: pid_t) async {
+    /// 等进程退出,最多 `limit`:没被杀就等不到,到点报红(这个等待自己带上限,不靠套件时限)
+    private static func waitForExit(_ pid: pid_t, within limit: Duration = .seconds(10),
+                                    sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(within: limit, sourceLocation: sourceLocation) { await unboundedWaitForExit(pid) }
+    }
+
+    /// 登记 kqueue 的 NOTE_EXIT 后阻塞在后台线程等;进程已经不在(登记即报 ESRCH)同样算退出
+    private static func unboundedWaitForExit(_ pid: pid_t) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             Thread.detachNewThread {
                 let queue = kqueue()
@@ -23,8 +30,13 @@ struct SystemProcessTests {
         }
     }
 
-    /// 从命名管道读一行(写端关上即读完);开读端会阻塞到写端打开,所以放后台线程
-    private static func readLine(fromFIFO path: String) async -> String {
+    /// 从命名管道读一行(写端关上即读完),最多 `limit`;开读端会阻塞到写端打开,所以放后台线程
+    private static func readLine(fromFIFO path: String, within limit: Duration = .seconds(10),
+                                 sourceLocation: SourceLocation = #_sourceLocation) async -> String? {
+        await TestWaits.bounded(within: limit, sourceLocation: sourceLocation) { await unboundedReadLine(fromFIFO: path) }
+    }
+
+    private static func unboundedReadLine(fromFIFO path: String) async -> String {
         await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
             Thread.detachNewThread {
                 let data = FileHandle(forReadingAtPath: path)?.readDataToEndOfFile() ?? Data()
@@ -66,7 +78,7 @@ struct SystemProcessTests {
             try await process.output(within: .milliseconds(150))
         }
         if Self.perf { #expect(ContinuousClock.now - start < .seconds(1)) }
-        await Self.waitForExit(pid)  // 睡 600 秒的进程退出了:被杀了(没被杀则等不到,由 1 分钟时限判失败)
+        await Self.waitForExit(pid)  // 睡 600 秒的进程退出了:被杀了(没被杀则等不到,这个等待自己到点报红)
     }
 
     @Test("忽略 TERM 的子孙进程:宽限期后整组强杀,一个都不留")
@@ -79,7 +91,8 @@ struct SystemProcessTests {
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 600 & echo $! > '\(fifo)'; wait"],
             killGrace: .milliseconds(200))
         let group = process.processIdentifier
-        let child = try #require(pid_t(await Self.readLine(fromFIFO: fifo)))
+        let line = try #require(await Self.readLine(fromFIFO: fifo))
+        let child = try #require(pid_t(line))
         await #expect(throws: ProcessRunError.timedOut) {
             try await process.output(within: .milliseconds(100))
         }

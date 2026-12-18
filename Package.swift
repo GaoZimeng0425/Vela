@@ -88,12 +88,12 @@ let package = Package(
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
-        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse"],
+        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits"],
                     exclude: ["Fixtures"]),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
         .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge", "ProcessRunner"]),
-        .testTarget(name: "ProcessRunnerTests", dependencies: ["ProcessRunner"]),
+        .testTarget(name: "ProcessRunnerTests", dependencies: ["ProcessRunner", "TestWaits"]),
         .testTarget(name: "ProviderTests", dependencies: ["Provider", "AgentCore"]),
         .testTarget(name: "CommonToolsTests", dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse"]),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore"]),
@@ -106,6 +106,10 @@ let package = Package(
         // 测试用的 MCP server(客户端的端到端测试拿它当对端):stdio 与极简 HTTP 两种模式
         .executableTarget(name: "MCPLabServer", dependencies: [.product(name: "MCP", package: "swift-sdk")],
                           path: "Tests/Fixtures/MCPLabServer"),
+        // 各测试包共用的等待:带上限、测试被取消就收(2026-12-18 用户定,逐处换掉会挂住的等待)。只给测试用,不进产品;
+        // 它要用测试框架的「记一条失败」,所以是一个能 import Testing 的普通模块,哪个测试包要用就把自己加进 dependencies
+        .target(name: "TestWaits", path: "Tests/TestWaits"),
+        .testTarget(name: "TestWaitsTests", dependencies: ["TestWaits"]),
         // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放)
         // 设计令牌的生成与源码扫描在这里(DesignTokensTests、DesignLiteralScanTests),所以只有它带 swift-syntax
         .testTarget(name: "VelaTests", dependencies: [
