@@ -128,17 +128,16 @@ struct UtteranceCaptureTests {
 }
 
 /// 可控闸门:等的一方停在 `wait()`,测试确认它已经停住(`waitUntilWaiting`)再放行。
-/// 两个等待都带上限:实现退化、等不到时当场报红,而不是挂死
+/// `waitUntilWaiting` 带上限:实现退化、等不到时当场报红,而不是挂死
 actor TestGate {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var watchers: [CheckedContinuation<Void, Never>] = []
     private var isOpen = false
 
-    func wait(sourceLocation: SourceLocation = #_sourceLocation) async {
-        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { @Sendable in await self.waitUnbounded() }
-    }
-
-    private func waitUnbounded() async {
+    /// 停在闸门上。故意的无限期等待,不包 `TestWaits.bounded`:停在这里的是被测那一方的任务
+    /// (如取选区的闭包),由测试 `open()` 放行;有的用例先取消它、再开闸,断言「被打断了就不交」——
+    /// 包了的话,取消会被当成一条失败记在测试头上,闸门也会跟着取消自己放开
+    func wait() async {
         guard !isOpen else { return }
         await withCheckedContinuation { continuation in
             waiters.append(continuation)

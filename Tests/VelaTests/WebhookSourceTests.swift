@@ -264,12 +264,10 @@ private final class HubGate: @unchecked Sendable {
     private var watchers: [(Int, CheckedContinuation<Void, Never>)] = []
     private var cancelled = false
 
-    /// 到上限(默认 5 秒)还没等到请求交进来:记一条失败、不再等,按 `.refused` 收场
-    func wait(sourceLocation: SourceLocation = #_sourceLocation) async -> IntakeOutcome {
-        await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWait() } ?? .refused
-    }
-
-    private func unboundedWait() async -> IntakeOutcome {
+    /// 假 hub 的挂点:交进来的请求停在这里,open 后一起放。故意的无限期等待,不包 `TestWaits.bounded`——
+    /// 停在这里的是被测那一方的任务(交付超时会被它取消),包了的话取消会被当成一条失败记在测试头上;
+    /// 测试这一侧等「挂住的个数」(`untilWaiting`)已带上限,不会挂住
+    func wait() async -> IntakeOutcome {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let (resumeNow, ready) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
                 arrived += 1

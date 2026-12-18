@@ -22,9 +22,15 @@ final class Latch: @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    /// 等门开。实现退化、门一直不开时,到上限(默认 5 秒)记一条失败、不再等
+    /// 等门开(测试自己等):开着立即过;门一直不开时到上限(默认 5 秒)记一条失败(落在调用处),不再挂住
     func wait(sourceLocation: SourceLocation = #_sourceLocation) async {
         _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWait() }
+    }
+
+    /// 同 `wait`,但不理会取消、不记失败:替身在「会被测试主动取消的任务里」演卡住时停在这里,
+    /// 解围只靠测试 `open()`——走有界版的话,取消会被当成一条失败记在测试头上,门也会跟着取消自己打开
+    func waitIgnoringCancellation() async {
+        await unboundedWait()
     }
 
     private func unboundedWait() async {
@@ -293,7 +299,7 @@ struct ConfigReloaderTests {
                 log.append("开始 \(n)")
                 if n == 1 {
                     entered.open()
-                    await gate.wait()
+                    await gate.waitIgnoringCancellation()  // 替身停在门上(被测那一方的任务),不是测试在等
                 }
                 log.append("换完 \(n)")
                 return (.init(kinds: runners.map(\.profile.id), added: [], removed: [], kept: []), nil)

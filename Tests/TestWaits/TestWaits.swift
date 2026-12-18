@@ -13,6 +13,10 @@ import Testing
 /// 等结果的那个子任务不入组——组退出前要等全部子任务,它不收尾,上限就形同虚设。
 /// 只有 `until`(等一个同步的条件成立)是隔一会儿看一眼:条件不发事件,没处可挂。
 ///
+/// 只在测试自己的任务里调。被测那一方(或替身)停在某个卡点上、由测试放行的,那个卡点不要包进来:
+/// 场景常要「先取消它、再开闸」,包了的话取消会被记成一条失败,卡点也会跟着取消自己放开
+/// (2026-12-18 实测:取选区的替身停在闸门上,测试先取消再开闸,包了必红)
+///
 /// 只在测试里用,不进产品;放在 `Tests/TestWaits/` 下,各测试包依赖它
 public enum TestWaits {
     /// 等会抛的任务时到上限了,抛这个;任务自己抛的照旧抛原来的
@@ -27,6 +31,7 @@ public enum TestWaits {
     // MARK: - 等任务
 
     /// 等不抛的任务的结果。到上限或测试被取消:记一条失败、取消那个任务、交回 nil
+    /// (随后的 `#expect(await TestWaits.value(x) == …)` 多半再记一条:同一行两条失败,同一回事)
     public static func value<Success: Sendable>(_ task: Task<Success, Never>, within limit: Duration = standardLimit,
                                                 sourceLocation: SourceLocation = #_sourceLocation) async -> Success? {
         let verdict = await valueVerdict(task, within: limit)
@@ -65,11 +70,12 @@ public enum TestWaits {
     // MARK: - 等一段异步等待(给各测试包自己的等待辅助用)
 
     /// 把原来不限时的等待包进来:等它出结果,最多 `limit`;到上限或测试被取消:记一条失败、交回 nil。
-    /// 那段等待留在它的子任务里不再等(它可能永远不收尾——所以不走任务组)
+    /// 那段等待留在它的子任务里不再等(它可能永远不收尾——所以不走任务组)。
+    /// 那段等待要读主线程上的状态(界面替身之类)时用 `boundedOnMain`:这里的子任务不在主线程上
     public static func bounded<Value: Sendable>(within limit: Duration = standardLimit, sourceLocation: SourceLocation = #_sourceLocation,
                                                 _ wait: @escaping () async -> Value) async -> Value? {
         let verdict = await boundedVerdict(within: limit, wait)
-        report(verdict, awaiting: "等待的结果", within: limit, sourceLocation: sourceLocation)
+        report(verdict, awaiting: "结果", within: limit, sourceLocation: sourceLocation)
         return verdict.value
     }
 
@@ -78,7 +84,7 @@ public enum TestWaits {
     public static func boundedOnMain<Value: Sendable>(within limit: Duration = standardLimit, sourceLocation: SourceLocation = #_sourceLocation,
                                                       _ wait: @escaping @MainActor () async -> Value) async -> Value? {
         let verdict = await boundedOnMainVerdict(within: limit, wait)
-        report(verdict, awaiting: "等待的结果", within: limit, sourceLocation: sourceLocation)
+        report(verdict, awaiting: "结果", within: limit, sourceLocation: sourceLocation)
         return verdict.value
     }
 
@@ -213,12 +219,13 @@ public enum TestWaits {
         return await finish(outcome, within: limit)
     }
 
-    /// 到上限、被取消:记在调用处那一行。在测试自己的任务里记——取消回调那一头不一定带着当前测试
+    /// 到上限、被取消:记在调用处那一行。在测试自己的任务里记——取消回调那一头不一定带着当前测试。
+    /// 被取消也记一条:套件的时限到了,框架只报「超时」,记下这一条才知道卡在哪个等待上
     private static func report<Value: Sendable>(_ verdict: Verdict<Value>, awaiting what: String, within limit: Duration,
                                                 sourceLocation: SourceLocation) {
         switch verdict {
         case .timedOut: Issue.record("等了 \(limit) 还没等到\(what)", sourceLocation: sourceLocation)
-        case .cancelled: Issue.record("测试被取消,不再等\(what)", sourceLocation: sourceLocation)
+        case .cancelled: Issue.record("等待被取消(多半是超过了套件时限),不再等\(what)", sourceLocation: sourceLocation)
         case .done, .threw: break
         }
     }

@@ -76,12 +76,10 @@ final class CreateGate: SessionPersistence, @unchecked Sendable {
         resume.forEach { $0.resume() }
     }
 
-    /// 等创建闸门放开:实现退化(没人 openGate)时到点记一条失败并返回,不再挂住
+    /// 等创建闸门放开。故意的无限期等待,不包 `TestWaits.bounded`:停在闸门上的是产品侧的任务
+    /// (persistence 建句柄),由测试 `openGate()` 放行;包了的话,到上限或任务被取消时闸门会自己放开,
+    /// 替身就不成其为闸门。测试这一侧等收尾(`waitUntilClosed`)已带上限,忘了开闸只会报红、不会挂住
     private func waitForGate() async {
-        _ = await TestWaits.bounded { await self.unboundedWaitForGate() }
-    }
-
-    private func unboundedWaitForGate() async {
         let shouldWait = lock.withLock { gated }
         if !shouldWait { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
