@@ -49,7 +49,7 @@
 
 - 套件时限:用户看完数字后定了「都补」,见第 7 节。
 - 子代理顺手把两条「睡一会儿当同步用」换成了等条件(等调用真的走进连接、等准备真正卡进握手),更稳,但不在「会挂住的等待」之内。
-- AgentCore 的两条计时断言(`AgentRecorderTimingTests`,断言耗时在 10 到 70 毫秒之间之类)在机器被占满时会红,与这次改动无关,要不要放宽另议。
+- 会话记录计时的两条断言(`Tests/SessionTests/AgentRecorderTimingTests`)在机器一忙时会误红,补套件时限的那次合并门禁就是被它拦下的;已经改掉,见第 7 节。
 - **同步阻塞的等待没动**:`MemoryArchiverTests`、`MemoryArchiverNoticeTests`、`AgentAssemblyTests` 里共 10 处用 `archiver.queue.sync {}` 等归档队列把排进去的写做完。队列被占住时它不响应取消,套件时限也收不回;它是同步阻塞,包不进 `TestWaits`。评审建议另开一票:照 `SystemProcessTests` 的样子放到线程上等,或者给归档器加一个能带上限等待的收尾接口。
 - 新起的名字(给用户过目):`TestWaits` 的 `value` / `result` / `finished` / `bounded` / `boundedOnMain` / `until` / `untilOnMain` / `first`、`TestWaits.TimedOut`、`TestWaits.standardLimit`;各包辅助里的 `unbounded…`(旧函数体)、`waitIgnoringCancellation`(替身用的那种等法)。
 
@@ -58,6 +58,8 @@
 换完之后全仓 230 个套件里还有 159 个没带 `.timeLimit`(71 个带:68 个 1 分钟、2 个 2 分钟、1 个 3 分钟;另有 4 条测试自己单挂了时限;套件全是文件顶层的,没有被外层罩住的)。`TestWaits` 换过的等待不受影响,但自己带取消处理的等待要有人取消才会醒——没有时限的套件里,它们仍然可以一直等。`swift test` 没有「一次给全部测试设时限」的选项(2026-12-18 查了 `--help`;官方文档里 `timeLimit` 只能挂在测试或套件上)。
 
 用户定了:都补上 1 分钟,原有的 2 分钟、3 分钟不动。做法是脚本在 `@Suite` 的属性列表末尾各加一个 `.timeLimit(.minutes(1))`:136 个文件、159 处,别的行没动;超过 120 列的一处折成两行。时限按每条测试算(套件里每条测试各有一分钟)。补完之后每条测试都有限时,上面那类等待到点会被框架取消、随即醒来。
+
+**顺带修掉的两条会误红的计时断言**。这一次的合并门禁就是被它们拦下的:`AgentRecorderTimingTests` 的两条按「80 毫秒的睡眠正好睡 80 毫秒」写了死的窗口(记录值在 10 到 70 之间之类),机器一忙睡眠拖长,窗口就破。对照(各跑 8 次):旧写法空载全过、占着 4 个核心时红 2 次;改后两种情况都全过。改法不是放宽窗口:测试照产品的做法用 `ContinuousClock` 量出执行实际持续了多久,再断言记录值等于「量到的时长减去等放行的时长」(留 15 毫秒给中间几跳事件派发)——忘了扣、或扣到别的调用上,照样红。
 
 ## Consequences
 
