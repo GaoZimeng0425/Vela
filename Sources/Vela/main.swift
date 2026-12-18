@@ -244,8 +244,11 @@ extension AppDelegate {
 
 extension AppDelegate {
     /// 真模型、模拟桌面与模拟看板:不发到真桌面。不带参数是全量(20 条任务,两种模式各两遍);
-    /// `pilot` 是试跑(电脑操作、主 Agent 各一条多一点,各跑一遍),先看形状与花费再跑全量。
-    /// 每次运行打一行 `thinking-bench {JSON}`,汇总打 `thinking-bench-summary {JSON}`(键按字母序;中文转成 \u 转义,机器好读)
+    /// `pilot` 是试跑(电脑操作、主 Agent 各两条,各跑一遍),先看形状与花费再跑全量;
+    /// 也可以直接给任务编号(逗号隔开,如 W06,M03;每种模式跑一遍),改了模拟桌面之后单验几条。
+    /// 思考强度不读这台机器的设置,默认取出厂档;换档用环境变量 VELA_BENCH_EFFORT(low / high / max),开跑前打进设置行。
+    /// 先打一行 `thinking-bench-setup {JSON}`,每次运行打一行 `thinking-bench {JSON}`,汇总打 `thinking-bench-summary {JSON}`
+    /// (键按字母序;中文转成 \u 转义,机器好读)
     @MainActor
     fileprivate func runThinkingSelftest(scope: String?) {
         Task {
@@ -255,6 +258,8 @@ extension AppDelegate {
                 NSApp.terminate(nil)
                 return
             }
+            let effort = ProcessInfo.processInfo.environment["VELA_BENCH_EFFORT"]
+                .flatMap { ModelPreferences.effortLevels.contains($0) ? $0 : nil } ?? ModelPreferences.defaultEffort
             let kinds: [(id: String, summary: String)] = [("desktop", "操作电脑:打开应用、点击、输入、整理文件"),
                                                           ("rewrite", "改写选中文字")]
             // 与真机的目录一样带上 look、read_image、find_control:执行落到模拟桌面,这里给的依赖不会被用到
@@ -265,7 +270,7 @@ extension AppDelegate {
                 // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
                 var config = OpenAICompatibleClient.Config(apiKey: key)
                 config.model = ModelPreferences.brainModel
-                config.reasoningEffortSource = { ModelPreferences.reasoningEffort }
+                config.reasoningEffort = effort
                 config.maxTokens = ModelPreferences.maxOutputTokens
                 config.carryReasoning = mode.carry
                 config.clearThinking = mode.carry
@@ -274,13 +279,26 @@ extension AppDelegate {
             if scope == "pilot" {
                 options.reps = 1
                 options.only = ["W01", "W06", "M01", "M02"]
+            } else if let scope {
+                options.reps = 1
+                options.only = Set(scope.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
             }
-            let rows = await AgentBench.run(options)
+            let picked = AgentBench.workerTasks.filter { options.only?.contains($0.id) ?? true }.count
+                + AgentBench.mainTasks.filter { options.only?.contains($0.id) ?? true }.count
+            guard picked > 0 else {
+                print("thinking: 没有匹配的任务编号:\(scope ?? "")")
+                NSApp.terminate(nil)
+                return
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             func line(_ value: some Encodable) -> String {
                 (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             }
+            struct Setup: Encodable { let model: String; let effort: String; let reps: Int; let tasks: Int }
+            print("thinking-bench-setup " + line(Setup(model: ModelPreferences.brainModel, effort: effort,
+                                                       reps: options.reps, tasks: picked)))
+            let rows = await AgentBench.run(options)
             for row in rows { print("thinking-bench " + line(row)) }
             for summary in AgentBench.summarize(rows) { print("thinking-bench-summary " + line(summary)) }
             print("== thinking selftest 完成 ==")

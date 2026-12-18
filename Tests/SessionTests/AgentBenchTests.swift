@@ -129,6 +129,22 @@ struct AgentBenchTests {
         #expect(moved.folders["归档"] == ["报告.docx"])
         #expect(moved.folders["文稿"] == ["发票-十一月.pdf", "归档"])
         #expect(task("W06").check(moved, "").isEmpty)
+
+        // 真机上移动是 ⌥⌘V:同一个动作换这个键也得成,回给模型的照真实的按键工具
+        let again = SimDesktop(specs: Self.workerSpecs)
+        _ = try await run(again, [call("open_app", ["name": "访达"]), call("click", ["ref": "e9"]), call("click", ["ref": "e1"]),
+                                  call("press_key", ["key": "cmd+c"]), call("click", ["ref": "e3", "count": "2"])])
+        let pasted = try await again.execute(call("press_key", ["key": "cmd+alt+v"]))
+        #expect(pasted.effect == .delivered)
+        #expect(pasted.detail == "已按 cmd+alt+v")
+        #expect(await again.report().0.folders["归档"] == ["报告.docx"])
+        #expect(await again.trail().last == "press_key key=cmd+alt+v")
+
+        // 选中「归档」自己、进归档再粘贴:什么都不会动(真机上访达也不让文件夹移进自己里面)
+        let intoItself = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "访达"]), call("click", ["ref": "e9"]),
+                                       call("click", ["ref": "e3"]), call("press_key", ["key": "cmd+c"]),
+                                       call("click", ["ref": "e3", "count": "2"]), call("press_key", ["key": "cmd+v"])])
+        #expect(intoItself.folders == SimState().folders)
     }
 
     @Test("提醒事项(W07)、信息(W08)、音乐(W09):各走一遍,判据认得出来")
@@ -157,7 +173,7 @@ struct AgentBenchTests {
         #expect(task("W10").check(state, "").isEmpty)
     }
 
-    @Test("报错照真实的口吻:元素不在窗口里、没开的应用、不在输入框上打字;find_control 按文字找得到")
+    @Test("报错照真实的口吻:元素不在窗口里、没开的应用、不在输入框上打字;find_control 按文字找得到;效果标签与键名照真实的")
     func failures() async throws {
         let desktop = SimDesktop(specs: Self.workerSpecs)
         let lost = try await desktop.execute(call("click", ["ref": "e42"]))
@@ -170,6 +186,11 @@ struct AgentBenchTests {
         _ = try await desktop.execute(call("open_app", ["name": "备忘录"]))
         let found = try await desktop.execute(call("find_control", ["query": "新建"]))
         #expect(found.detail.contains("[e2] button「新建备忘录」"))
+        // 效果标签照真实的:点输入框是聚焦(有回执),点按钮、按键、打字是「已发送·无回执」;键名不认识拒收
+        #expect(try await desktop.execute(call("click", ["ref": "e1"])).effect == .confirmed)
+        #expect(try await desktop.execute(call("click", ["ref": "e2"])).effect == .delivered)
+        #expect(try await desktop.execute(call("type_text", ["text": "周会"])).detail == "已输入 2 字")
+        #expect(try await desktop.execute(call("press_key", ["key": "cmd+option+v"])).effect == .rejected)
     }
 
     // MARK: - 跑与算
@@ -192,6 +213,7 @@ struct AgentBenchTests {
         #expect(row.ending == "done")
         #expect(row.mode == "关")
         #expect(row.finalText == "建好了")
+        #expect(row.calls == ["open_app name=备忘录", "click ref=e2", "type_text text=周会", "click ref=e11", "type_text text=周五三点"])
     }
 
     @Test("跑一件电脑操作任务:什么都不做就收口的记失败,判据写得出来")
@@ -217,6 +239,7 @@ struct AgentBenchTests {
         #expect(row.inputTokens == 300)
         #expect(row.outputTokens == 30)
         #expect(row.reasoningTokens == 12)
+        #expect(row.calls == ["第1轮 dispatch_task instruction=把桌面上的截图按月份整理到文件夹里 kind=desktop"])
     }
 
     @Test("主 Agent 任务里判据分得出对错:该派没派、该问却答、该停没停")

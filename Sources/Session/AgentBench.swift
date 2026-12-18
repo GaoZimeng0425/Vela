@@ -58,6 +58,8 @@ public enum AgentBench {
         public let seconds: Double
         /// 怎么收的场:done / stuck / stepLimit / truncated / error:…
         public let ending: String
+        /// 执行过的调用流水(名字 + 参数,长值截短;主 Agent 的每行前面带「第 N 轮」):查失败原因用
+        public let calls: [String]
         /// 最后一句给主 Agent / 用户的话(截短)
         public let finalText: String
     }
@@ -171,7 +173,7 @@ public enum AgentBench {
         return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
                    steps: steps, requests: tap.requests, inputTokens: tap.input, outputTokens: tap.output,
                    reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started), ending: ending,
-                   finalText: String(finalText.prefix(160)))
+                   calls: await desktop.trail(), finalText: String(finalText.prefix(160)))
     }
 
     static func runMain(_ task: MainTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
@@ -210,7 +212,20 @@ public enum AgentBench {
         return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
                    steps: calls.reduce(0) { $0 + $1.count }, requests: tap.requests, inputTokens: tap.input,
                    outputTokens: tap.output, reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started),
-                   ending: ending, finalText: String((replies.last ?? "").prefix(160)))
+                   ending: ending,
+                   calls: calls.enumerated().flatMap { index, turn in turn.map { "第\(index + 1)轮 " + describe($0) } },
+                   finalText: String((replies.last ?? "").prefix(160)))
+    }
+
+    /// 一个调用写成一行:工具名 + 参数(按参数名排序,长值截短)
+    static func describe(_ call: ToolCall) -> String {
+        let names: [String]
+        if case .object(let fields) = call.arguments { names = fields.keys.sorted() } else { names = [] }
+        let parts = names.map { key -> String in
+            guard let value = call.arg(key) else { return key }
+            return "\(key)=\(value.prefix(24))\(value.count > 24 ? "…" : "")"
+        }
+        return ([call.name] + parts).joined(separator: " ").prefix(120).description
     }
 
     static func seconds(_ duration: Duration) -> Double {

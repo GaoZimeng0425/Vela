@@ -70,11 +70,15 @@ actor SimDesktop: ToolExecuting, Sensing {
     private var ui: [App: UI] = [:]
     private var clipboard: String?
     private var executed = 0
+    private var log: [String] = []
 
     init(specs: [ToolSpec]) { self.specs = specs }
 
     /// 跑完后的最终状态与执行过的调用数(判据用)
     func report() -> (SimState, Int) { (state, executed) }
+
+    /// 执行过的调用流水(名字 + 参数),跑完印出来:失败时分得出是模型做错还是这台桌面不像
+    func trail() -> [String] { log }
 
     private func view(_ app: App) -> UI { ui[app] ?? UI(pane: Self.home(app), focus: Self.firstFocus(app)) }
     private func reject(_ detail: String) -> ToolResult { ToolResult(effect: .rejected, detail: detail) }
@@ -108,6 +112,7 @@ actor SimDesktop: ToolExecuting, Sensing {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         executed += 1
+        log.append(AgentBench.describe(call))
         switch call.name {
         case "open_app":
             let raw = call.arg("name") ?? ""
@@ -117,7 +122,8 @@ actor SimDesktop: ToolExecuting, Sensing {
             opened.insert(app)
             front = app
             if ui[app] == nil { ui[app] = UI(pane: Self.home(app), focus: Self.firstFocus(app)) }
-            return confirmed("已打开 \(app.rawValue)")
+            // 成功的口吻与效果标签照真实的工具:动作类的多半是「已发送·无回执」,模型得靠下一轮观察确认
+            return ToolResult(effect: .delivered, detail: "已打开 \(app.rawValue)")
         case "list_apps":
             return .success("运行中:\(opened.map(\.rawValue).sorted().joined(separator: "、"))\n已安装:\(App.allCases.map(\.rawValue).joined(separator: "、"))")
         case "quit_app":
@@ -125,7 +131,7 @@ actor SimDesktop: ToolExecuting, Sensing {
             guard let app = Self.app(named: raw) else { return reject("没有叫「\(raw)」的应用") }
             opened.remove(app)
             if front == app { front = opened.first }
-            return confirmed("已退出 \(app.rawValue)")
+            return ToolResult(effect: .delivered, detail: "已退出 \(app.rawValue)")
         case "click":
             return click(call)
         case "type_text":
@@ -136,7 +142,7 @@ actor SimDesktop: ToolExecuting, Sensing {
             guard call.arg("ref") != nil || (call.arg("x") != nil && call.arg("y") != nil) else {
                 return reject("scroll:需要 ref 或 x、y")
             }
-            return confirmed("已滚动")
+            return ToolResult(effect: .delivered, detail: "已滚动 \(Int(call.arg("dy") ?? "") ?? 0) 行")
         case "find_control":
             return find(call.arg("query") ?? "")
         case "look":
@@ -243,7 +249,10 @@ actor SimDesktop: ToolExecuting, Sensing {
             return reject("[\(ref)] 点了没有反应")
         }
         ui[front] = v
-        return confirmed("已点击 [\(ref)] \(control.role)「\(control.label)」")
+        // 照真实的:点输入框是聚焦(有回执),点别的只是发出去、下一轮观察确认
+        let name = "[\(ref)] \(control.role)「\(control.label)」"
+        return control.role == "textfield" || control.role == "textarea"
+            ? confirmed("已聚焦 \(name)") : ToolResult(effect: .delivered, detail: "已点击 \(name)")
     }
 
     private func type(_ call: ToolCall) -> ToolResult {
@@ -275,16 +284,20 @@ actor SimDesktop: ToolExecuting, Sensing {
             return reject("焦点不在输入框上(\(target)),没法输入:先 click 输入框")
         }
         ui[front] = v
-        return confirmed("已输入「\(text)」")
+        return ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字")
     }
 
     private func press(_ call: ToolCall) -> ToolResult {
         guard let raw = call.arg("key"), !raw.isEmpty else { return reject("press_key:缺 key") }
+        // 键名用真实的解析器认:真机上不认识的键名(如 option)也是拒收
+        guard let chord = KeyChord.parse(raw) else {
+            return reject("键名不认识:\(raw)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
+        }
         guard let front else { return reject("没有窗口在前台") }
-        let key = raw.lowercased().replacingOccurrences(of: " ", with: "")
+        let key = Self.canonical(chord)
         var v = view(front)
         switch key {
-        case "enter", "return":
+        case "enter":
             switch (front, v.pane) {
             case (.safari, _):
                 let address = v.fields["e1"] ?? ""
@@ -338,15 +351,15 @@ actor SimDesktop: ToolExecuting, Sensing {
             break
         case "cmd+c":
             if front == .finder, let name = v.selected { clipboard = name }
-        case "cmd+v":
+        case "cmd+v", "alt+cmd+v":
+            // 真机上 ⌘V 是拷贝、⌥⌘V 才是移动;这台桌面上两种都算移动(任务只要求「移过去」)
             guard front == .finder, let name = clipboard, !name.isEmpty, state.folders[v.pane] != nil else { break }
+            // 文件夹移不进自己里面:真机上访达也不让(按了没动静)
+            guard name != v.pane else { break }
             for (folder, _) in state.folders where folder != v.pane && (state.folders[folder]?.contains(name) ?? false) {
                 move(name, from: folder, to: v.pane)
             }
             clipboard = nil
-            ui[front] = v
-            // 这台桌面上粘贴就是移动:照实告诉模型
-            return confirmed("已把「\(name)」移到「\(v.pane)」")
         case "cmd+o":
             if front == .finder, let name = v.selected, state.folders[name] != nil {
                 v.pane = name
@@ -367,8 +380,24 @@ actor SimDesktop: ToolExecuting, Sensing {
             break  // 其余按键在这个桌面上没有可见效果
         }
         ui[front] = v
-        return confirmed("已按下 \(raw)")
+        return ToolResult(effect: .delivered, detail: "已按 \(raw)")
     }
+
+    /// 解析后的组合键写成一行(修饰键按字母序 + 主键名),上面的判断认它:cmd+alt+v 与 alt+cmd+v 是同一个
+    private static func canonical(_ chord: KeyChord.Parsed) -> String {
+        let modifiers = chord.modifiers.map(\.rawValue).sorted().joined(separator: "+")
+        let main = chord.mainKeyCode.map { Self.keyNames[$0] ?? "key\($0)" } ?? ""
+        return [modifiers, main].filter { !$0.isEmpty }.joined(separator: "+")
+    }
+
+    private static let keyNames: [UInt8: String] = {
+        var names: [UInt8: String] = [0x24: "enter", 0x35: "esc", 0x33: "delete", 0x30: "tab", 0x31: "space",
+                                      0x7E: "up", 0x7D: "down", 0x7B: "left", 0x7C: "right"]
+        for (character, code) in KeyChord.letterKeys { names[code] = String(character) }
+        for (character, code) in KeyChord.digitKeys { names[code] = String(character) }
+        for (name, code) in KeyChord.namedKeys where names[code] == nil { names[code] = name }
+        return names
+    }()
 
     private func move(_ name: String, from source: String, to target: String) {
         guard source != target else { return }
