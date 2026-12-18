@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import MCP
 import Testing
+import TestWaits
 @testable import MCPServer
 
 /// 手拨的钟:退避、空闲的判定不看墙钟
@@ -87,6 +88,7 @@ final class FakeConnector: MCPConnecting, @unchecked Sendable {
 final class StallingConnector: MCPConnecting, @unchecked Sendable {
     private let lock = NSLock()
     private var script: [FakeConnection]
+    private var connects = 0
     var delay: Duration = .seconds(30)
 
     init(_ script: [FakeConnection]) {
@@ -95,12 +97,18 @@ final class StallingConnector: MCPConnecting, @unchecked Sendable {
 
     func connect(_ server: MCPServerConfig, timeout: Duration,
                  onClosed: @escaping @Sendable () -> Void) async throws -> any MCPConnection {
-        let next: FakeConnection? = lock.withLock { script.isEmpty ? nil : script.removeFirst() }
+        let next: FakeConnection? = lock.withLock {
+            connects += 1
+            return script.isEmpty ? nil : script.removeFirst()
+        }
         try await Task.sleep(for: delay)
         guard let next else { throw MCPClientError.launchFailed("剧本用完了") }
         next.onClose(onClosed)
         return next
     }
+
+    /// 已经走进 connect 的次数(测试据此等 prepare 真正卡进握手,不按时长睡)
+    var startedCount: Int { lock.withLock { connects } }
 }
 
 /// 报上来的问题(有的来自别的任务:进程退出的回调)
@@ -109,10 +117,9 @@ final class ProblemLog: @unchecked Sendable {
     private var entries: [MCPProblem] = []
     func add(_ problem: MCPProblem) { lock.withLock { entries.append(problem) } }
     var all: [MCPProblem] { lock.withLock { entries } }
-    func wait(_ count: Int) async {
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(3)
-        while all.count < count, clock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    /// 等报上来的问题攒够 `count` 条:实现退化、一直不来时到点记一条失败(记在调用处),不再空转
+    func wait(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.until(sourceLocation: sourceLocation) { self.all.count >= count }
     }
 }
 
@@ -261,9 +268,10 @@ struct MCPServerSessionTests {
         let running = Task {
             try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo", arguments: .object(["text": .string("a")])))
         }
-        try await Task.sleep(for: .milliseconds(100))
+        // 等调用真的走进连接(不按时长睡):拿不到就到点报红,后面取消的断言也就没意义了
+        await TestWaits.until { !connection.received.isEmpty }
         running.cancel()
-        let result = try await running.value
+        let result = try await TestWaits.result(running)
         #expect(!result.ok && result.effect == .uncertain)
         #expect(result.detail.contains("任务被停止"))
         #expect(connection.disconnectCount == 0)
@@ -383,9 +391,10 @@ struct MCPServerSessionTests {
         let tools = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
 
         let preparing = Task { await tools.prepare() }
-        try await Task.sleep(for: .milliseconds(100))
+        // 等 prepare 真正卡进握手(不按时长睡):没走进去就到点报红
+        await TestWaits.until { connector.startedCount == 1 }
         preparing.cancel()
-        await preparing.value
+        _ = await TestWaits.finished(preparing)
         #expect(tools.specs.isEmpty)
         #expect(log.all.isEmpty)
 
@@ -476,7 +485,7 @@ struct MCPTimeoutTests {
         try await Task.sleep(for: .milliseconds(100))
         caller.cancel()
         let started = ContinuousClock.now
-        await #expect(throws: CancellationError.self) { try await caller.value }
+        await #expect(throws: CancellationError.self) { try await TestWaits.result(caller) }
         #expect(ContinuousClock.now - started < .seconds(1))
     }
 }
