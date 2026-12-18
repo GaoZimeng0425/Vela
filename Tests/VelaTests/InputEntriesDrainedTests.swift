@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import Testing
+import TestWaits
 @testable import Session
 import TaskBoard
 @testable import Vela
@@ -20,7 +21,12 @@ struct InputEntriesDrainedTests {
             waiters = []
             ready.forEach { $0.resume() }
         }
-        func until(_ condition: () -> Bool) async {
+        /// 等到条件成立。条件一直不成立(实现退化)时,到上限(默认 5 秒)记一条失败、不再等
+        func until(_ condition: @escaping () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.boundedOnMain(sourceLocation: sourceLocation) { await self.unboundedUntil(condition) }
+        }
+
+        private func unboundedUntil(_ condition: () -> Bool) async {
             while !condition() { await withCheckedContinuation { waiters.append($0) } }
         }
     }

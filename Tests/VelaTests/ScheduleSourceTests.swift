@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import TestWaits
 @testable import EventCore
 @testable import Vela
 
@@ -107,12 +108,12 @@ struct ScheduleSourceTests {
     @Test("第一次见到之前的点不补;拨到下一个点,到点发一条、不算补发,再拨到下一天")
     func firesAtSlot() async {
         let rig = Rig(now: date("2026-12-14T02:00:00Z"), calendar: calendar)  // 当地 10:00,今天 09:00 已过
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         #expect(rig.delivered.isEmpty && rig.missed.isEmpty)
         #expect(rig.timer.armedAt == date("2026-12-15T01:00:00Z"))
         rig.now = date("2026-12-15T01:00:00Z").addingTimeInterval(0.3)  // 闹钟毫秒级的晚
         rig.timer.ring()
-        await rig.source.refresh().value  // 排在到点那一遍之后:等它做完
+        _ = await TestWaits.finished(rig.source.refresh())  // 排在到点那一遍之后:等它做完
         #expect(rig.delivered.count == 1)
         let event = rig.delivered[0]
         #expect(event.id == "brief@2026-12-15T01:00:00Z" && event.type == "schedule.brief" && event.summary == "早报")
@@ -121,17 +122,17 @@ struct ScheduleSourceTests {
                                        "scheduledAt": .string("2026-12-15T09:00:00+08:00"), "late": .bool(false)]))
         #expect(rig.timer.armedAt == date("2026-12-16T01:00:00Z"))
         // 同一时刻再看一遍:已处理,不再发
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.count == 1)
     }
 
     @Test("睡过了 09:00、10:00 醒来:补发一次(late、标题加补发);错过好几天也只补最近一次")
     func catchesUpLatestOnly() async {
         let rig = Rig(now: date("2026-12-10T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         #expect(rig.delivered.count == 0)
         rig.now = date("2026-12-14T02:00:00Z")  // 中间错过 10 日到 14 日每天 09:00
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
         #expect(rig.delivered[0].summary == "早报(补发)")
         if case .object(let body) = rig.delivered[0].body { #expect(body["late"] == .bool(true)) }
@@ -141,48 +142,48 @@ struct ScheduleSourceTests {
     @Test("晚了超过 6 小时:不补,交一条「错过」,只交一次")
     func beyondGrace() async {
         let rig = Rig(now: date("2026-12-13T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         rig.now = date("2026-12-14T07:00:01Z")  // 09:00 之后 6 小时又 1 秒
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.isEmpty)
         #expect(rig.missed == [ScheduleSource.Missed(trigger: brief, slot: date("2026-12-14T01:00:00Z"))])
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.missed.count == 1)
         // 恰好 6 小时还补
         let edge = Rig(now: date("2026-12-13T00:00:00Z"), calendar: calendar)
-        await edge.source.update([brief]).value
+        _ = await TestWaits.finished(edge.source.update([brief]))
         edge.now = date("2026-12-14T07:00:00Z")
-        await edge.source.refresh().value
+        _ = await TestWaits.finished(edge.source.refresh())
         #expect(edge.delivered.count == 1 && edge.missed.isEmpty)
     }
 
     @Test("hub 拒收:不记已处理,退避 60、120、240 秒重试,封顶到下一个点;收下后复位;重复:记已处理")
     func refusedAndDuplicate() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         rig.now = date("2026-12-14T01:00:00Z")
         rig.answer = .refused
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.isEmpty)
         #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
         rig.now = date("2026-12-14T01:01:00Z")
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.timer.armedAt == date("2026-12-14T01:03:00Z"))  // 120 秒
         rig.now = date("2026-12-14T01:03:00Z")
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.timer.armedAt == date("2026-12-14T01:07:00Z"))  // 240 秒
         rig.answer = .recorded
         rig.now = date("2026-12-14T01:07:00Z")  // 时钟只往前走
         rig.timer.ring()
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
         #expect(rig.timer.armedAt == date("2026-12-15T01:00:00Z"))
 
         let dup = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await dup.source.update([brief]).value
+        _ = await TestWaits.finished(dup.source.update([brief]))
         dup.now = date("2026-12-14T01:00:00Z")
         dup.answer = .duplicate  // 复位后的重复
-        await dup.source.refresh().value
+        _ = await TestWaits.finished(dup.source.refresh())
         #expect(dup.state.handledThrough("brief") == date("2026-12-14T01:00:00Z"))
         #expect(dup.timer.armedAt == date("2026-12-15T01:00:00Z"))
     }
@@ -192,34 +193,34 @@ struct ScheduleSourceTests {
         let inbox = ScheduleTrigger(name: "inbox", title: nil, instruction: "看收件箱", spec: .every(minutes: 5))
         let rig = Rig(now: date("2026-12-14T00:58:00Z"), calendar: calendar)
         rig.answerFor = { $0.type == "schedule.brief" ? .refused : .recorded }
-        await rig.source.update([brief, inbox]).value
+        _ = await TestWaits.finished(rig.source.update([brief, inbox]))
         rig.now = date("2026-12-14T01:00:00Z")
-        await rig.source.refresh().value                      // brief 被拒(重试 01:01),inbox 收下
+        _ = await TestWaits.finished(rig.source.refresh())                      // brief 被拒(重试 01:01),inbox 收下
         #expect(rig.attempts == ["brief@2026-12-14T01:00:00Z", "inbox@2026-12-14T01:00:00Z"])
         #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
         rig.now = date("2026-12-14T01:00:30Z")
-        await rig.source.refresh().value                      // 别的原因叫醒:brief 没到重试时刻,不交
+        _ = await TestWaits.finished(rig.source.refresh())                      // 别的原因叫醒:brief 没到重试时刻,不交
         #expect(rig.attempts.count == 2)
         #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
         rig.now = date("2026-12-14T01:01:00Z")
-        await rig.source.refresh().value                      // 到了:重交,再等 120 秒
+        _ = await TestWaits.finished(rig.source.refresh())                      // 到了:重交,再等 120 秒
         #expect(rig.attempts.count == 3 && rig.attempts.last == "brief@2026-12-14T01:00:00Z")
         #expect(rig.timer.armedAt == date("2026-12-14T01:03:00Z"))
         rig.now = date("2026-12-14T01:05:00Z")
-        await rig.source.refresh().value                      // inbox 到点;brief 的 01:03 已过,一起重交
+        _ = await TestWaits.finished(rig.source.refresh())                      // inbox 到点;brief 的 01:03 已过,一起重交
         #expect(rig.attempts.suffix(2) == ["brief@2026-12-14T01:00:00Z", "inbox@2026-12-14T01:05:00Z"])
     }
 
     @Test("被拒后睡过 6 小时以上:错过的点作罢,过时的重试不留,闹钟不拨到过去")
     func staleRetryAfterSleep() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         rig.now = date("2026-12-14T01:00:00Z")
         rig.answer = .refused
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.timer.armedAt == date("2026-12-14T01:01:00Z"))
         rig.now = date("2026-12-14T08:00:00Z")
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.missed.map(\.slot) == [date("2026-12-14T01:00:00Z")])
         #expect(rig.timer.armedAt == date("2026-12-15T01:00:00Z"))
         #expect(rig.timer.armedAt.map { $0 > rig.now } == true)
@@ -228,14 +229,14 @@ struct ScheduleSourceTests {
     @Test("被拒后换了时间表(最近的点不晚于新的第一次见到):过时的重试不留,闹钟不拨到过去")
     func staleRetryAfterSpecChange() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         rig.now = date("2026-12-14T01:00:00Z")
         rig.answer = .refused
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         rig.now = date("2026-12-14T01:05:00Z")
         let earlier = ScheduleTrigger(name: "brief", title: "早报", instruction: "整理今天的日程",
                                       spec: .daily(hour: 8, minute: 30, weekdays: []))
-        await rig.source.update([earlier]).value
+        _ = await TestWaits.finished(rig.source.update([earlier]))
         #expect(rig.delivered.isEmpty)
         #expect(rig.timer.armedAt == date("2026-12-15T00:30:00Z"))
         #expect(rig.timer.armedAt.map { $0 > rig.now } == true)
@@ -245,14 +246,14 @@ struct ScheduleSourceTests {
     func slotPassedDuringDelivery() async {
         let minute = ScheduleTrigger(name: "tick", title: nil, instruction: "看一眼", spec: .every(minutes: 1))
         let rig = Rig(now: date("2026-12-14T00:00:30Z"), calendar: calendar)
-        await rig.source.update([minute]).value
+        _ = await TestWaits.finished(rig.source.update([minute]))
         rig.now = date("2026-12-14T00:01:00Z")
         rig.onDeliver = { [unowned rig] _ in rig.now = date("2026-12-14T00:02:30Z") }
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.timer.armedAt == date("2026-12-14T00:02:00Z"))  // 已不晚于现在:立即再看
         rig.onDeliver = nil
         rig.timer.ring()
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.map(\.id) == ["tick@2026-12-14T00:01:00Z", "tick@2026-12-14T00:02:00Z"])
         #expect(rig.timer.armedAt == date("2026-12-14T00:03:00Z"))
     }
@@ -261,19 +262,19 @@ struct ScheduleSourceTests {
     func backoffCappedAndReset() async {
         let every = ScheduleTrigger(name: "inbox", title: nil, instruction: "看收件箱", spec: .every(minutes: 5))
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([every]).value
+        _ = await TestWaits.finished(rig.source.update([every]))
         rig.answer = .refused
         rig.now = date("2026-12-14T00:05:00Z")
-        await rig.source.refresh().value                     // 等 60
+        _ = await TestWaits.finished(rig.source.refresh())                     // 等 60
         rig.now = date("2026-12-14T00:06:00Z")
-        await rig.source.refresh().value                     // 等 120 → 00:08
+        _ = await TestWaits.finished(rig.source.refresh())                     // 等 120 → 00:08
         rig.now = date("2026-12-14T00:08:00Z")
-        await rig.source.refresh().value                     // 等 240 → 00:12,封顶到下一个点 00:10
+        _ = await TestWaits.finished(rig.source.refresh())                     // 等 240 → 00:12,封顶到下一个点 00:10
         #expect(rig.timer.armedAt == date("2026-12-14T00:10:00Z"))
         rig.now = date("2026-12-14T00:10:00Z")
-        await rig.source.refresh().value                     // 新的点 00:10,从 60 秒起
+        _ = await TestWaits.finished(rig.source.refresh())                     // 新的点 00:10,从 60 秒起
         #expect(rig.timer.armedAt == date("2026-12-14T00:11:00Z"))
-        await rig.source.update([]).value
+        _ = await TestWaits.finished(rig.source.update([]))
         #expect(rig.timer.armedAt == nil)
     }
 
@@ -283,16 +284,16 @@ struct ScheduleSourceTests {
         newYork.timeZone = TimeZone(identifier: "America/New_York")!
         let early = ScheduleTrigger(name: "early", title: nil, instruction: "x", spec: .daily(hour: 1, minute: 30, weekdays: []))
         let rig = Rig(now: date("2026-11-01T04:00:00Z"), calendar: newYork)  // 当地 00:00 EDT
-        await rig.source.update([early]).value
+        _ = await TestWaits.finished(rig.source.update([early]))
         #expect(rig.timer.armedAt == date("2026-11-01T05:30:00Z"))
         rig.now = date("2026-11-01T05:30:00Z")              // 第一次 01:30 EDT
         rig.timer.ring()
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.count == 1)
         #expect(rig.timer.armedAt == date("2026-11-02T06:30:00Z"))  // 第二次不拨,直接到次日
         for now in ["2026-11-01T06:30:00Z", "2026-11-01T06:45:00Z", "2026-11-01T09:00:00Z"] {
             rig.now = date(now)
-            await rig.source.refresh().value
+            _ = await TestWaits.finished(rig.source.refresh())
         }
         #expect(rig.delivered.count == 1)
     }
@@ -300,19 +301,19 @@ struct ScheduleSourceTests {
     @Test("状态里「已处理到」比现在晚 6 小时以上(时间被往回拨):当刚第一次见到,不补,之后照常到点")
     func stateAheadOfClock() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         rig.state.markHandled("brief", slot: date("2026-12-20T01:00:00Z"))  // 往回拨之前记的
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.state.entries["brief"]?.firstSeen == date("2026-12-14T00:00:00Z"))
         #expect(rig.state.entries["brief"]?.lastFired == nil)
         rig.now = date("2026-12-14T01:00:00Z")
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.map(\.id) == ["brief@2026-12-14T01:00:00Z"])
         // 晚出不到 6 小时不动
         let near = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await near.source.update([brief]).value
+        _ = await TestWaits.finished(near.source.update([brief]))
         near.state.markHandled("brief", slot: date("2026-12-14T05:00:00Z"))
-        await near.source.refresh().value
+        _ = await TestWaits.finished(near.source.refresh())
         #expect(near.state.entries["brief"]?.lastFired == date("2026-12-14T05:00:00Z"))
     }
 
@@ -320,13 +321,13 @@ struct ScheduleSourceTests {
     func configChangedMidway() async {
         let inbox = ScheduleTrigger(name: "inbox", title: nil, instruction: "看收件箱", spec: .every(minutes: 30))
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief, inbox]).value
+        _ = await TestWaits.finished(rig.source.update([brief, inbox]))
         rig.now = date("2026-12-14T01:00:00Z")
         rig.onDeliver = { [unowned rig] _ in
             rig.onDeliver = nil
             rig.source.update([])
         }
-        await rig.source.refresh().value
+        _ = await TestWaits.finished(rig.source.refresh())
         #expect(rig.delivered.count == 1)  // 第一项已交出;第二项不再交
         #expect(rig.state.entries.isEmpty)
     }
@@ -334,15 +335,15 @@ struct ScheduleSourceTests {
     @Test("去掉某项撤掉它的闹钟;时间表改了当新的一项,不补改之前的点")
     func configChanges() async {
         let rig = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         #expect(rig.timer.armedAt == date("2026-12-14T01:00:00Z"))
-        await rig.source.update([]).value
+        _ = await TestWaits.finished(rig.source.update([]))
         #expect(rig.timer.armedAt == nil)
-        await rig.source.update([brief]).value
+        _ = await TestWaits.finished(rig.source.update([brief]))
         // 10:30 把时间改成 10:00:今天 10:00 在改之前,不补
         rig.now = date("2026-12-14T02:30:00Z")
         let moved = ScheduleTrigger(name: "brief", title: "早报", instruction: "整理今天的日程", spec: .daily(hour: 10, minute: 0, weekdays: []))
-        await rig.source.update([moved]).value
+        _ = await TestWaits.finished(rig.source.update([moved]))
         #expect(rig.delivered.isEmpty)
         #expect(rig.timer.armedAt == date("2026-12-15T02:00:00Z"))
     }
@@ -352,7 +353,7 @@ struct ScheduleSourceTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("vela-schedule-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar, state: ScheduleState(url: url))
-        await first.source.update([brief]).value
+        _ = await TestWaits.finished(first.source.update([brief]))
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o600)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
@@ -369,11 +370,11 @@ struct ScheduleSourceTests {
         #expect(FileManager.default.fileExists(atPath: foreign.path))
         // 重启:09:30 起来,09:00 晚于第一次见到,补
         let second = Rig(now: date("2026-12-14T01:30:00Z"), calendar: calendar, state: ScheduleState(url: url))
-        await second.source.update([brief]).value
+        _ = await TestWaits.finished(second.source.update([brief]))
         #expect(second.delivered.count == 1)
         // 再重启:已处理记在文件里,不再发
         let third = Rig(now: date("2026-12-14T01:40:00Z"), calendar: calendar, state: ScheduleState(url: url))
-        await third.source.update([brief]).value
+        _ = await TestWaits.finished(third.source.update([brief]))
         #expect(third.delivered.isEmpty)
     }
 

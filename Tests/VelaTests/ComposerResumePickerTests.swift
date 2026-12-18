@@ -3,6 +3,7 @@ import Foundation
 import Session
 import SwiftUI
 import Testing
+import TestWaits
 @testable import Vela
 
 /// /resume 两步选择(ADR-0032 修订):命令列表里只一条 /resume,选中后弹窗原地换成旧对话列表;
@@ -44,7 +45,7 @@ struct ComposerResumePickerTests {
         let model = makeModel(log)
         let textView = NSTextView()
         type(text, into: textView, model: model)
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         #expect(model.state.selected?.title == "/resume")
         #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
         return (model, textView)
@@ -57,7 +58,7 @@ struct ComposerResumePickerTests {
         let model = makeModel(log)
         let textView = NSTextView()
         type("/", into: textView, model: model)
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         let rows = model.state.candidates.filter { $0.matchName.hasPrefix("resume") }
         #expect(rows.map(\.title) == ["/resume"])
         #expect(rows.first?.detail == "切回一段旧对话")
@@ -159,7 +160,7 @@ struct ComposerResumePickerTests {
         let load = try #require(model2.resumeLoad)
         #expect(model2.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(model2.state.sections.first?.hint == ComposerCommands.loadingResumesHint)
-        await load.value
+        _ = await TestWaits.finished(load)
         #expect(model2.state.candidates.map(\.title) == ["新一点的事", "旧的事"])
     }
 
@@ -218,7 +219,7 @@ struct ComposerResumePickerTests {
         hosting.layoutSubtreeIfNeeded()
         let field = try #require(textView(in: hosting))
         type("/res", into: field, model: model)
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(model.state.picker != nil)
         #expect(draft.text == "/resume")
