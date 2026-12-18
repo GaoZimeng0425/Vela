@@ -44,7 +44,9 @@ public struct ChatState: Sendable, Equatable, Codable {
     /// 最近一条带用量的回复的用量(ADR-0026 第 3 节,标题栏那一截的数据)。一轮开没开不在这里:轮界投影有
     public var latestUsage: AgentCore.TokenUsage?
 
-    public init() {}
+    public init(nextID: Int = 0) {
+        self.nextID = nextID
+    }
 }
 
 /// `chat` 投影的视图:行与最近一条用量
@@ -103,18 +105,12 @@ public struct ChatProjection: SessionProjectionWiring {
             // 瘦身的短版是替换进来的:列表里照旧留原文
             let callID = data.message.toolCallId
             let result = ToolResult(ok: data.message.isError != true, detail: SessionRequestAssembly.text(of: data.message.content))
-            if event.surfaceOp == .append, let index = state.toolRowIndex(callID) {
+            if event.surfaceOp == .append {
                 var next = state
-                if result.ok, let taskID = TaskDispatchReceipt.taskID(in: result.detail),
-                   case .tool(_, TaskDispatchReceipt.toolName, _, _) = state.rows[index].kind {
-                    next.rows[index].kind = .task(taskID: taskID)
-                } else {
-                    next.setToolResult(result, callID: callID, at: index)
-                }
-                return next
+                return next.settle(result, callID: callID) ? next : state
             }
             // 替换进来的那一行还是同一个调用:以后压缩盖到短版时,分隔行仍落在这一行之后
-            guard event.surfaceOp != nil && event.surfaceOp != .append, let row = state.toolRowIndex(callID) else { return state }
+            guard event.surfaceOp != nil, event.surfaceOp != .append, let row = state.toolRowIndex(callID) else { return state }
             var next = state
             next.rowOfSeq[event.seq.value] = row
             return next
@@ -166,13 +162,28 @@ extension ChatState {
         rows.firstIndex { $0.id == id }.map { $0 + 1 } ?? rows.count
     }
 
-    /// 接在末尾,记下它来自哪条事件
-    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil) {
+    /// 接在末尾,记下它来自哪条事件;返回行号
+    @discardableResult
+    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil) -> Int {
         let row = ChatRow(id: nextID, kind: kind, inputID: inputID, seq: seq)
         nextID += 1
         rows.append(row)
         if let inputID { inputRow[inputID] = row.id }
         if let seq { rowOfSeq[seq] = row.id }
+        return row.id
+    }
+
+    /// 工具结果落到这次调用的那一行:派活的回执换成任务卡,其余按成败落。调用不在这份列表上返回 false
+    @discardableResult
+    mutating func settle(_ result: ToolResult, callID: String) -> Bool {
+        guard let index = toolRowIndex(callID) else { return false }
+        if result.ok, let taskID = TaskDispatchReceipt.taskID(in: result.detail),
+           case .tool(_, TaskDispatchReceipt.toolName, _, _) = rows[index].kind {
+            rows[index].kind = .task(taskID: taskID)
+        } else {
+            setToolResult(result, callID: callID, at: index)
+        }
+        return true
     }
 
     /// 一次调用的工具行;调用 id 重名时是最后那一行(与切换前回读的找法相同)

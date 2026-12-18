@@ -4,6 +4,103 @@ import AgentCore
 import SessionCore
 @testable import Session
 
+/// 一场会话、收件口与 `chat` 投影的登记(投影测试与跟着投影走的列表测试共用)。事件都经 `put` 追加进日志,
+/// `state` 随手折一遍(与登记处的热驱动同一个次序)
+struct ChatScript {
+    let store = SessionStore()
+    let registry: SessionProjectionRegistry
+    let inboxHandle: SessionProjectionHandle<InboxProjection>
+    let chatHandle: SessionProjectionHandle<ChatProjection>
+    let session: SessionLog
+    let inbox: SessionCore.AgentInbox
+    let projection = ChatProjection()
+    var state = ChatState()
+
+    init() throws {
+        registry = SessionProjectionRegistry(store: store)
+        inboxHandle = try registry.register(InboxProjection())
+        chatHandle = try registry.register(ChatProjection())
+        session = try store.create("chat-\(UUID().uuidString.prefix(8))")
+        inbox = SessionCore.AgentInbox(session: session, handle: inboxHandle)
+    }
+
+    var rows: [ChatFeed.Kind] { state.rows.map(\.kind) }
+
+    @discardableResult
+    mutating func put(_ data: SessionEventData, surfaceOp: SurfaceOp? = nil, sourceEventSeqs: [SessionSeq]? = nil) throws -> SessionEvent {
+        let event = try session.append(data, surfaceOp: surfaceOp, sourceEventSeqs: sourceEventSeqs)
+        state = try projection.apply(state, event: event)
+        return event
+    }
+
+    mutating func receive(id: String, target: InboxTarget = .nextTurn, text: String) throws {
+        try inbox.append(target, UserMessage(id: id, content: [.text(TextBlock(text: text))], source: .user))
+        state = try projection.apply(state, event: session.snapshotEvents().last!)
+    }
+
+    mutating func startTurn(_ turn: Int = 1) throws { try put(.turnStart(TurnStartData(turn: turn))) }
+    mutating func endTurn(_ turn: Int = 1) throws { try put(.turnEnd(TurnEndData(turn: turn, reason: .completed))) }
+
+    /// 读走之后循环入账的那句
+    mutating func record(id: String, text: String) throws {
+        try put(.userMessage(UserMessage(id: id, content: [.text(TextBlock(text: text))], source: .user)), surfaceOp: .append)
+    }
+
+    /// 不经收件口的话(挂钩追加的);`source` 缺省是循环自己入账的「用户」
+    mutating func say(_ text: String, source: MessageSource = .user, hook: String? = nil) throws {
+        try put(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: text))],
+                                         source: hook == nil ? source : SessionRequestAssembly.userSource(hook: hook))),
+               surfaceOp: .append)
+    }
+
+    mutating func observe() throws {
+        try put(.plugin(PluginRecord(type: VelaRecordType.observation.rawValue, data: .object(["text": .string("屏幕")]))))
+        try put(.userMessage(UserMessage(id: UUID().uuidString, content: SessionRequestAssembly.observationContent(text: "屏幕", image: nil),
+                                         source: .runtimeContext(RuntimeContextMessageSource()))),
+               surfaceOp: .append)
+    }
+
+    mutating func reply(_ message: AgentCore.AssistantMessage, step: Int = 1, usage: AgentCore.TokenUsage? = nil) throws {
+        try put(.assistantMessage(AssistantMessageData(
+            turn: 1, step: step,
+            message: SessionCore.AssistantMessage(id: UUID().uuidString, content: SessionRequestAssembly.content(of: message),
+                                      source: ModelMessageSource(provider: "p", model: "m")),
+            stream: [], usage: usage.map(SessionRequestAssembly.usage))),
+               surfaceOp: .append)
+    }
+
+    /// 一次调用的结果;`replace` 是瘦身短版(盖住 `shortened` 那条原结果)
+    @discardableResult
+    mutating func result(callID: String = "c1", _ detail: String, ok: Bool = true, step: Int = 1,
+                         replacing original: SessionEvent? = nil) throws -> SessionEvent {
+        let message = ToolResultMessage(id: UUID().uuidString, content: [.text(TextBlock(text: detail))],
+                                        source: ToolMessageSource(callId: callID), toolCallId: callID, isError: ok ? nil : true)
+        if let original, case .toolResult(var shortened) = original.data {
+            // 日志只许改内容(与瘦身器写的短版同一形状)
+            let seq = try SessionSeq(original.seq.value)
+            shortened.message.content = [.text(TextBlock(text: detail))]
+            return try put(.toolResult(shortened), surfaceOp: .replace(startSeq: seq, endSeq: seq), sourceEventSeqs: [seq])
+        }
+        return try put(.toolResult(ToolResultData(turn: 1, step: step, message: message)), surfaceOp: .append)
+    }
+
+    /// 一次成功的压缩:开始、摘要、检查点(盖住 `shadowed`)、结束
+    mutating func compact(shadowing shadowed: [SessionEvent]) throws {
+        let seqs = try shadowed.map { try SessionSeq($0.seq.value) }
+        let start = try put(.compactionStart(CompactionStartData(compactionId: "c", turn: 1)))
+        let summary = try put(.compactionSummary(CompactionSummaryData(
+            compactionId: "c", summary: [.text(TextBlock(text: "摘要"))],
+            shadowedRange: ShadowedRange(start: seqs[0], end: seqs[seqs.count - 1]),
+            shadowedSeqs: seqs, shadowedTokenCount: 100, provider: "p", model: "m")))
+        if let first = seqs.first, let last = seqs.last {
+            try put(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "摘要"))], source: .user)),
+                   surfaceOp: .replace(startSeq: first, endSeq: last),
+                   sourceEventSeqs: [start.seq, summary.seq] + seqs)
+        }
+        try put(.compactionEnd(CompactionEndData(compactionId: "c", turn: 1)))
+    }
+}
+
 /// 消息列表投影(ADR-0033 第 11.5 节):事件序列 → 投影状态 → 行表。
 /// 行表的期望照切换前回读的那一套(消息列表回填与实时入账用的同一条规矩);标记由 `ChatFeed` 拿收件口投影算,不在这里。
 @Suite("ChatProjection")
@@ -16,97 +113,7 @@ struct ChatProjectionTests {
 
     private static let call = ToolCall(id: "c1", name: "open_app", args: ["name": "微信"])
 
-    /// 一场会话、它的收件口与 `chat` 投影的状态:每条事件先追加进日志,再折过去(与登记处的热驱动同一个次序)
-    private struct Script {
-        let session: SessionLog
-        let inbox: SessionCore.AgentInbox
-        let projection = ChatProjection()
-        var state = ChatState()
-
-        init() throws {
-            let store = SessionStore()
-            let registry = SessionProjectionRegistry(store: store)
-            let handle = try registry.register(InboxProjection())
-            session = try store.create("chat-\(UUID().uuidString.prefix(8))")
-            inbox = SessionCore.AgentInbox(session: session, handle: handle)
-        }
-
-        var rows: [ChatFeed.Kind] { state.rows.map(\.kind) }
-
-        @discardableResult
-        mutating func put(_ data: SessionEventData, surfaceOp: SurfaceOp? = nil, sourceEventSeqs: [SessionSeq]? = nil) throws -> SessionEvent {
-            let event = try session.append(data, surfaceOp: surfaceOp, sourceEventSeqs: sourceEventSeqs)
-            state = try projection.apply(state, event: event)
-            return event
-        }
-
-        mutating func receive(id: String, target: InboxTarget = .nextTurn, text: String) throws {
-            try inbox.append(target, UserMessage(id: id, content: [.text(TextBlock(text: text))], source: .user))
-            state = try projection.apply(state, event: session.snapshotEvents().last!)
-        }
-
-        mutating func startTurn(_ turn: Int = 1) throws { try put(.turnStart(TurnStartData(turn: turn))) }
-        mutating func endTurn(_ turn: Int = 1) throws { try put(.turnEnd(TurnEndData(turn: turn, reason: .completed))) }
-
-        /// 读走之后循环入账的那句
-        mutating func record(id: String, text: String) throws {
-            try put(.userMessage(UserMessage(id: id, content: [.text(TextBlock(text: text))], source: .user)), surfaceOp: .append)
-        }
-
-        /// 不经收件口的话(挂钩追加的);`source` 缺省是循环自己入账的「用户」
-        mutating func say(_ text: String, source: MessageSource = .user, hook: String? = nil) throws {
-            try put(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: text))],
-                                             source: hook == nil ? source : SessionRequestAssembly.userSource(hook: hook))),
-                   surfaceOp: .append)
-        }
-
-        mutating func observe() throws {
-            try put(.plugin(PluginRecord(type: VelaRecordType.observation.rawValue, data: .object(["text": .string("屏幕")]))))
-            try put(.userMessage(UserMessage(id: UUID().uuidString, content: SessionRequestAssembly.observationContent(text: "屏幕", image: nil),
-                                             source: .runtimeContext(RuntimeContextMessageSource()))),
-                   surfaceOp: .append)
-        }
-
-        mutating func reply(_ message: AssistantMessage, step: Int = 1, usage: TokenUsage? = nil) throws {
-            try put(.assistantMessage(AssistantMessageData(
-                turn: 1, step: step,
-                message: SessionAssistant(id: UUID().uuidString, content: SessionRequestAssembly.content(of: message),
-                                          source: ModelMessageSource(provider: "p", model: "m")),
-                stream: [], usage: usage.map(SessionRequestAssembly.usage))),
-                   surfaceOp: .append)
-        }
-
-        /// 一次调用的结果;`replace` 是瘦身短版(盖住 `shortened` 那条原结果)
-        @discardableResult
-        mutating func result(callID: String = "c1", _ detail: String, ok: Bool = true, step: Int = 1,
-                             replacing original: SessionEvent? = nil) throws -> SessionEvent {
-            let message = ToolResultMessage(id: UUID().uuidString, content: [.text(TextBlock(text: detail))],
-                                            source: ToolMessageSource(callId: callID), toolCallId: callID, isError: ok ? nil : true)
-            if let original, case .toolResult(var shortened) = original.data {
-                // 日志只许改内容(与瘦身器写的短版同一形状)
-                let seq = try SessionSeq(original.seq.value)
-                shortened.message.content = [.text(TextBlock(text: detail))]
-                return try put(.toolResult(shortened), surfaceOp: .replace(startSeq: seq, endSeq: seq), sourceEventSeqs: [seq])
-            }
-            return try put(.toolResult(ToolResultData(turn: 1, step: step, message: message)), surfaceOp: .append)
-        }
-
-        /// 一次成功的压缩:开始、摘要、检查点(盖住 `shadowed`)、结束
-        mutating func compact(shadowing shadowed: [SessionEvent]) throws {
-            let seqs = try shadowed.map { try SessionSeq($0.seq.value) }
-            let start = try put(.compactionStart(CompactionStartData(compactionId: "c", turn: 1)))
-            let summary = try put(.compactionSummary(CompactionSummaryData(
-                compactionId: "c", summary: [.text(TextBlock(text: "摘要"))],
-                shadowedRange: ShadowedRange(start: seqs[0], end: seqs[seqs.count - 1]),
-                shadowedSeqs: seqs, shadowedTokenCount: 100, provider: "p", model: "m")))
-            if let first = seqs.first, let last = seqs.last {
-                try put(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "摘要"))], source: .user)),
-                       surfaceOp: .replace(startSeq: first, endSeq: last),
-                       sourceEventSeqs: [start.seq, summary.seq] + seqs)
-            }
-            try put(.compactionEnd(CompactionEndData(compactionId: "c", turn: 1)))
-        }
-    }
+    private typealias Script = ChatScript
 
     private static func usage(_ input: Int) -> TokenUsage {
         TokenUsage(input: input, output: 10, cachedInput: 50, reasoningOutput: 0, total: input + 10)
