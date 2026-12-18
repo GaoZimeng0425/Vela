@@ -159,13 +159,16 @@ struct ComposerMenuModelTests {
         #expect(!bare.state.candidates.contains { $0.title == "/reload" })
 
         let wired = makeModel(Log(), defaults: freshDefaults())
-        let shown: String = await withCheckedContinuation { continuation in
-            wired.actions.reload = { "已重新加载:2 个 skill" }
-            wired.actions.showNotice = { continuation.resume(returning: $0) }
-            type("/reload", into: textView, model: wired)
-            #expect(wired.state.selected?.title == "/reload")
-            #expect(wired.handle(#selector(NSResponder.insertNewline(_:))))
-            #expect(textView.string.isEmpty)
+        // 等提示显示摘要:实现退化、回调不来时到上限(默认 5 秒)报红、不再挂住
+        let shown: String? = await TestWaits.boundedOnMain {
+            await withCheckedContinuation { continuation in
+                wired.actions.reload = { "已重新加载:2 个 skill" }
+                wired.actions.showNotice = { continuation.resume(returning: $0) }
+                type("/reload", into: textView, model: wired)
+                #expect(wired.state.selected?.title == "/reload")
+                #expect(wired.handle(#selector(NSResponder.insertNewline(_:))))
+                #expect(textView.string.isEmpty)
+            }
         }
         #expect(shown == "已重新加载:2 个 skill")
     }

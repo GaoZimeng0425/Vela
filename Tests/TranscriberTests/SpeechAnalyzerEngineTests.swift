@@ -60,6 +60,7 @@ struct SpeechAnalyzerEngineEndTests {
         // 等 `say` 退出最多 15 秒(合成一句一般不到 1 秒,首次加载语音资产给足余量):
         // `waitUntilExit()` 阻塞在本线程、不理会取消,`say` 一挂住套件时限也收不回
         let exited = await TestWaits.until(within: .seconds(15)) { !say.isRunning }
+        if !exited { say.terminate() }  // 等不到退出:别把它留在后台
         guard exited, say.terminationStatus == 0 else { return nil }
         return try PCM.readCanonicalPCM(url: url)
     }
