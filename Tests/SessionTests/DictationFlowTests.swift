@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 import Transcriber
 import ComputerUse
 import StatusSurface
@@ -40,8 +41,12 @@ final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
         }
     }
 
-    /// 等到 begin 交出部分结果流(会话真正开始录音);已开始则立即返回
-    func waitUntilBegun() async {
+    /// 等到 begin 交出部分结果流(会话真正开始录音);已开始则立即返回。带上限:实现退化时当场报红,而不是挂死
+    func waitUntilBegun(sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWaitUntilBegun() }
+    }
+
+    private func unboundedWaitUntilBegun() async {
         await withCheckedContinuation { continuation in
             if addBeginWaiter(continuation) { continuation.resume() }
         }
@@ -158,8 +163,12 @@ final class RecordingStatus: StatusPresenting {
         ready.forEach { $0.resume() }
     }
 
-    /// 等到显示过的阶段满足条件:每显示一次重查。不设期限,等不到由套件时限判失败
-    func until(_ condition: ([SessionPhase]) -> Bool) async {
+    /// 等到显示过的阶段满足条件:每显示一次重查。带上限:实现退化时当场报红,而不是挂死
+    func until(_ condition: @escaping ([SessionPhase]) -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.boundedOnMain(sourceLocation: sourceLocation) { await self.unboundedUntil(condition) }
+    }
+
+    private func unboundedUntil(_ condition: ([SessionPhase]) -> Bool) async {
         while !condition(phases) {
             await withCheckedContinuation { waiters.append($0) }
         }
@@ -170,8 +179,8 @@ struct StubError: Error {}
 
 /// 等部分结果消费到指定那条(松手会抢在消费完之前):等状态显示的信号,不按时长
 @MainActor
-func waitUntilShown(_ partial: String, in status: RecordingStatus) async {
-    await status.until { $0.contains(.dictating(partial: partial)) }
+func waitUntilShown(_ partial: String, in status: RecordingStatus, sourceLocation: SourceLocation = #_sourceLocation) async {
+    await status.until({ $0.contains(.dictating(partial: partial)) }, sourceLocation: sourceLocation)
 }
 
 // MARK: - 用例
@@ -366,7 +375,7 @@ struct DictationFlowTests {
         let task = Task { await flow.run(until: release) }
         await t.waitUntilBegun()
         task.cancel()
-        await task.value
+        _ = await TestWaits.finished(task)  // 打断后收麦收尾;实现退化时不挂死,到点报红
         #expect(!injector.calls.contains { $0.contains("不该出现") })
         #expect(status.phases.last == .idle)
     }
@@ -411,7 +420,7 @@ struct DictationFlowTests {
         let task = Task { await flow.run(until: ReleaseSignal()) }
         await t.waitUntilBegun()
         task.cancel()
-        await task.value
+        _ = await TestWaits.finished(task)  // 打断后收麦收尾;实现退化时不挂死,到点报红
 
         let all = try journalEntries(journal)
         #expect(all.map(\.type) == ["session-start", "utterance", "session-end"])  // 被打断也留下原话,但不输入

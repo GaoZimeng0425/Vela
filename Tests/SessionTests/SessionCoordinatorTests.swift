@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import Session
 
 /// SessionCoordinator:同一时刻只有一个会话;新按下 = 取消旧会话并等它收尾;
@@ -62,8 +63,13 @@ struct SessionCoordinatorTests {
             ready.forEach { $0.resume() }
         }
 
-        /// 等到记录满足条件:每记一条重查一次,不看墙钟(挂死由套件的 timeLimit 兜底)
-        func until(_ condition: () -> Bool) async {
+        /// 等到记录满足条件:每记一条重查一次,不看墙钟。带上限:实现退化时当场报红,而不是挂死
+        /// (续体等待不响应取消,套件的 timeLimit 收不回来,兜不住)
+        func until(_ condition: @escaping () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.boundedOnMain(sourceLocation: sourceLocation) { await self.unboundedUntil(condition) }
+        }
+
+        private func unboundedUntil(_ condition: () -> Bool) async {
             while !condition() {
                 await withCheckedContinuation { waiters.append($0) }
             }

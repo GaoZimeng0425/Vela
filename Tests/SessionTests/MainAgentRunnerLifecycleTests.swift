@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 import AgentCore
 import StatusSurface
 @testable import Session
@@ -66,7 +67,7 @@ struct MainAgentRunnerLifecycleTests {
         let crashed = runner(ControlledModel([ControlledModel.say("不该到这")]), journal: journal, restoring: stuck)
         let notes = [crashed.receive(Self.result(5)),  // 空闲:开新运行,卡在装账上
                      crashed.receive(Self.typed(6, "也没来得及"))]  // 进同一次运行的格
-        for note in notes { await note?.value }
+        for note in notes.compactMap({ $0 }) { _ = await TestWaits.finished(note) }  // 等旁注落盘;实现退化时当场报红,而不是挂死
         #expect(notesWritten(in: dir, ids: ["event:5", "event:6"]))
 
         let feed = ChatFeed()
@@ -390,7 +391,7 @@ struct MainAgentRunnerLifecycleTests {
         let notes = [crashed.receive(.event(id: "event:2", source: .webhook, title: "新 issue", body: "x", speaks: false)),
                      crashed.receive(.event(id: "event:3", source: .schedule, title: "早报", body: "y", speaks: false)),
                      crashed.receive(Self.result(4))]
-        for note in notes { await note?.value }
+        for note in notes.compactMap({ $0 }) { _ = await TestWaits.finished(note) }  // 等旁注落盘;实现退化时当场报红,而不是挂死
         #expect(notesWritten(in: dir, ids: ["event:2", "event:3", "event:4"]))
 
         let feed = ChatFeed()

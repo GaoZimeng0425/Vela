@@ -1,6 +1,7 @@
 import Foundation
 import Speaker
 import Testing
+import TestWaits
 import AgentCore
 import StatusSurface
 @testable import Session
@@ -45,8 +46,12 @@ struct LoopWiringTests {
 
         var requests: [ModelRequest] { lock.withLock { seen } }
 
-        /// 等到模型被问过至少 `count` 次
-        func waitForRequests(_ count: Int) async {
+        /// 等到模型被问过至少 `count` 次。最多等一小会儿:模型一直不被问时当场报红,而不是挂死
+        func waitForRequests(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.waitUntilAsked(count) }
+        }
+
+        private func waitUntilAsked(_ count: Int) async {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let ready = lock.withLock { () -> Bool in
                     if seen.count >= count { return true }
@@ -264,7 +269,7 @@ struct LoopWiringTests {
         try? await clock.sleep(for: .milliseconds(80))  // 已在等 3 秒的退避
         let stopped = clock.now
         run.cancel()
-        let result = await run.value
+        let result = try #require(await TestWaits.value(run))  // 停止要立刻交回;退化时不挂死,到点报红
         let elapsed = clock.now - stopped
         guard case .failed(.stopped, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(elapsed < .seconds(1))
@@ -556,13 +561,9 @@ struct LoopWiringTests {
         feed.messages.compactMap { if case .notice(let text) = $0.kind { text } else { nil } }
     }
 
-    /// 等到条件成立(最多 5 秒)
-    private func until(_ condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<1_000 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return false
+    /// 等到条件成立(最多 5 秒,到点报红记在调用处)
+    private func until(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+        await TestWaits.untilOnMain(sourceLocation: sourceLocation, condition)
     }
 
     @Test("一次运行的用量(端到端):各条回复的用量挂账,结果里是这次运行的合计;出错的运行带着已花掉的")

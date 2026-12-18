@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 import AgentCore
 import StatusSurface
 import Transcriber
@@ -96,7 +97,7 @@ struct UtteranceCaptureTests {
         await gate.waitUntilWaiting()
         run.cancel()
         await gate.open()
-        await run.value
+        _ = await TestWaits.finished(run)  // 实现退化、取消传不到时当场报红,而不是挂死
         #expect(sink.captured.isEmpty)
     }
 
@@ -126,13 +127,18 @@ struct UtteranceCaptureTests {
     }
 }
 
-/// 可控闸门:等的一方停在 `wait()`,测试确认它已经停住(`waitUntilWaiting`)再放行
+/// 可控闸门:等的一方停在 `wait()`,测试确认它已经停住(`waitUntilWaiting`)再放行。
+/// 两个等待都带上限:实现退化、等不到时当场报红,而不是挂死
 actor TestGate {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var watchers: [CheckedContinuation<Void, Never>] = []
     private var isOpen = false
 
-    func wait() async {
+    func wait(sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { @Sendable in await self.waitUnbounded() }
+    }
+
+    private func waitUnbounded() async {
         guard !isOpen else { return }
         await withCheckedContinuation { continuation in
             waiters.append(continuation)
@@ -141,7 +147,11 @@ actor TestGate {
         }
     }
 
-    func waitUntilWaiting() async {
+    func waitUntilWaiting(sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { @Sendable in await self.waitUntilWaitingUnbounded() }
+    }
+
+    private func waitUntilWaitingUnbounded() async {
         guard waiters.isEmpty else { return }
         await withCheckedContinuation { watchers.append($0) }
     }
