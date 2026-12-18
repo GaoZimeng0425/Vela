@@ -13,7 +13,10 @@ DSH 指本机克隆 `deepseek-harness`(HEAD 841f76d3c5)。下文 DSH 的路径�
 5. **名字**:决策记录 `0033-session-event-log`;新模块 `SessionCore`(只依赖 Foundation,在 `AgentCore` 下面);日志本身的类型 `SessionLog`。
 6. **实施**:由 ZCode 做。地基先写——只写新模块,全是新文件,不改现有行为;切换(替换账、记录行、运行器里的表)原本要等另两个会话在途的 `feature/loop-batch-core`、`feature/loop-wiring` 合并进 develop,两支在写这份记录时已经合并(`cb73307`、`ee503cc`),分支从合并后的 develop 切出,地基做完直接接着切换。
 7. **沿用 2026-12-17 定的**:事件(任务结果、Webhook、定时)的行收下就出;干活 Agent 一起改成同一种做法;收件口的名字沿用 `AgentInbox`。
-8. **重启后没读的输入照 DSH**:没收下的留在收件口,Agent 下次运行接着处理;被读走还没结算的放回队首(2026-12-18 定,没选保持现状标「未处理」)。这是本次唯一一处有意改掉的行为,ADR-0024 4.4 第 9 条随之修订。
+8. **重启后没读的输入照 DSH**:没收下的留在收件口,Agent 下次运行接着处理;被读走还没结算的放回队首(2026-12-18 定,没选保持现状标「未处理」)。ADR-0024 4.4 第 9 条随之修订。切换时有意改掉的行为一共四处,见第 11.1 节。
+9. **观察只带最新一份**(2026-12-18 定,没选「每份都留(照 DSH 字面)」与「留最近 N 条」):每一步问模型之前自动拍的屏幕文字快照,以带 `runtime-context` 来源的 `user/message` 进日志,新的一条用 surface 替换盖住前一条;发给模型的历史里只有最新一份,日志里每份都留。与今天的行为逐条相同,与转换器的核对基准一致。本机 41 次任务运行共 345 份观察,中位 151 字,单份最大约 6000 字,一次任务最多 30 份。
+10. **切换在一个分支里做完再合并**(2026-12-18 定,没选「分三次合并」):分支内分步提交、每步独立评审,最后一次合并;不写翻译垫与双读。理由见第 11.8 节。
+11. **切回旧对话后,旧收件口里遗留的没读输入接着处理**(2026-12-18 定,没选「作废、标未处理」):与第 8 条的重启行为是同一个机制。
 
 ## 2. 现状(本次核实的)
 
@@ -246,11 +249,12 @@ Vela 把同一场对话记了四遍,各有各的读法:
 
 ## 9. 没定的
 
-1. 循环两批(并发调用、重试与收尾的接线)已合并,它们新加的记录字段(逐调用计时等)怎么进事件,切换时定。
-2. DSH 的子代理在创建时是否继承父会话的历史,没读到创建处。
-3. 切换后干活 Agent 的收件口投影里,任务结束后才到的捎话怎么表示(DSH 没有这个状态)。
+本节原先四条,到 2026-12-18 全部定了,记在这里:
 
-原来这里的第 1 条「重启后没读的输入」已于 2026-12-18 由用户定了照 DSH(第 1 节第 8 条),移出本节。
+1. 重启后没读的输入:用户定了照 DSH(第 1 节第 8 条)。
+2. 循环两批(并发调用、重试与收尾的接线)新加的记录:失败的尝试记 `assistant/attempt` 加 `vela/retry`(第几次、等多久、原因);请求尾部(状态块、记忆目录、稳尾、思考回传的开关)记 `vela/request-tail`;逐调用的计时不进事件(第 11.3 节)。
+2. DSH 的子代理是否继承父会话的历史:Vela 的任务说明必须自足(第 4.2 节),不继承,与现状一致。
+3. 任务结束后才到的捎话:不进收件口投影(DSH 没有这个状态),由任务池的调度层截住——运行已返回、结果还没发出的窗口里扣住,结果发出后回「没送到」;已结束的立即回「没送到」。
 
 ## 10. 实施记录
 
@@ -322,6 +326,106 @@ Vela 把同一场对话记了四遍,各有各的读法:
   - P3:转换成功后再跑时新格式文件被当成坏文件逐个告警,改成认出会话头就静默跳过;规划事件转换失败不再静默丢弃;检查点正文往前找到下一条压缩记录为止;重跑的确定性不含尾部补的 `session/end-seed` 那一行的时刻,注释写明。
   - 已全部处理(`b467e5f`,合入 `fce6d33`),新增 9 条测试。实现时纠正了我给的改法里的一处:「已落位」不能只看根下有没有同名文件——旧的头段与新文件同名同后缀,提交进行到一半时根下那个可能还是旧文件;改成「存在且首行是会话头」才算。另加了一处评审没提的加固:清单写入后、旧段挪进归档之后、暂存文件落位之后各刷一次盘——原先的先后次序只对进程崩溃成立,断电后可能出现「清单没落盘、旧段却已挪走」,又回到按截短的账重转。合并后的代码上 `SessionCoreTests` 185 条、转换器 25 条、只读干跑 46 场全过。原评审复核判「可直接合并」:逐条确认修掉,崩溃与断电各时点重新推演没有洞,三处刷盘位置正确。复核另提的三条小项已顺手处理:删掉一对重复的无调用方的函数;写清单途中崩溃留下的临时文件在恢复时清掉,暂存目录才可能被删空;归档目录名不再做成参数(清理的保留名单只认那一个常量,换了名字归档就会被按龄清掉),要改名只动一处。复核存疑的一处极窄情形(崩溃补出的结果被瘦身替换盖住时整场转换失败、旧文件不动)不改。
 - 2026-12-18:地基四块全部落地、各过独立评审:develop 已合进分支重测;`SessionCoreTests` 185 条,转换器 26 条加一条只读干跑(46 场全过)。合并进 develop 走 `git feat-done` 的门禁。切换(第 8 节第 5–9 步)尚未开始,先出设计、与用户对齐要定的点再动手。
+- 2026-12-18:地基经 `git feat-done` 合进 develop(`c440a18`)并部署。门禁第一次全量测试在 `SessionTests`(Swift Testing)报 2 个失败,日志只留了末尾没抓到名字;同一段代码单独重跑该目标全过,第二次门禁全过并合并。
+- 2026-12-18:用户过了目并认可:归档目录名 `pre-0033`、12 个 `vela/` 自有记录类型名。
+- 2026-12-18:切换设计由两路只读设计(循环与存储、收件口与界面)合成,经用户对齐定稿,写在第 11 节;用户定了第 1 节第 9 到 11 条。分支 `feature/session-cutover` 从 develop `767076e` 切出,开始实施。
+
+## 11. 切换设计(2026-12-18 定稿)
+
+两路只读设计的完整产出在本机 ZCode 的代理目录里(循环与存储 `agent_c2eeeae6-0963-49d2-ac36-86e96bf9bf27`、收件口与界面 `agent_bb36c303-2c66-485e-bbad-889fe5c0ae88`),带逐条的源码行号;这里记定下来的设计。两路不一致的两处取定:`/new` 与切回仍写 `vela/ledger-restart`、`vela/ledger-resume` 谱系记录(翻记录沿链找旧本,转换器给旧数据写的也是这一对);主 Agent 会话头的 `kind` 沿用转换器已经在用的 `agent`,不另造名字。
+
+### 11.1 有意改掉的行为
+
+行为不变清单(5.6 节)之外的四处:
+
+1. 重启后没读的输入留在收件口接着处理(第 1 节第 8 条)。
+2. 切回旧对话后,旧收件口里遗留的没读输入接着处理(第 1 节第 11 条)。
+3. 事件(任务结果、Webhook、定时)的行在运行中也收下即出;现在是进排队格、开轮才出。
+4. 事件输入收到后等落盘再回执,原来那套「没读的事件重投」机制退役;翻记录里被瘦身过的原文以后仍能找到(以前答「已压」),直到过了保留期。
+
+### 11.2 装配与会话
+
+启动时在 `AppEnvironment` 一次建好,次序固定:`JSONLSessionPersistence(root: ~/.vela/sessions)`(替换现在的 `SessionJournal`)→ `SessionStore` → `SessionProjectionRegistry`(必须在接线之前:它的热驱动先折投影,事件才进写缓冲)→ `SessionPersistenceBinding` → `SessionProjectionCache`(在两者之后,处置通知按登记顺序调,缓存的收尾检查点要在格还活着时跑;`warningHandler` 必须传)→ `SessionCheckpointPolicy`(传进 `AgentLoop`)。
+
+| 会话 | 一场是什么 | 会话头的 `vela` | 谁创建、谁处置 |
+|---|---|---|---|
+| 主 Agent 的对话 | 一场对话一条长住的 `SessionLog`,不再每次运行、每次压缩开新段 | `kind: "agent"`、`model` | `MainAgentRunner` 经 `store.create` 创建;`/new` 换会话时先 flush 再 `store.remove`,文件不删 |
+| 干活任务 | 一次任务运行一场 | `kind: "task"`、`frontApp`、`taskRun` | `WorkerAgentRunner.run` 开头建,末尾处置 |
+| 听写 | 一次听写一场 | `kind: "dictation"` | `DictationFlow` |
+
+会话 id 沿用 `yyyyMMdd-HHmmss-6 位十六进制`。收件口归会话长住:一场对话一个 `AgentInbox`(命令外壳),运行只是从它 claim;停止 = `inbox.clear()` 作废两格再中断(DSH 的 cancel),界面表现不变。轮由循环开(`turn/start`、`turn/end`),运行器 `serve` 的多轮驱动不变。
+
+要登记的投影:`inbox`(地基已有)、`chat`(消息列表,host-only)、`turns`(轮界,续轮号用)、`task-steps`(任务卡的步骤)、`usage`(最近一条与累计)。
+
+### 11.3 循环逐步对照
+
+14 个钩子点一个不动(ADR-0028)。`AgentLoop` 每做一件事对应的事件:
+
+| 循环动作 | 事件 | 要点 |
+|---|---|---|
+| 开场输入、步界插队、挂钩加话入账 | `user/message`(append) | 读插队不另发事件:claim 本身已落 `agent/inbox/spliced`;钩子名进消息的 `source` |
+| 观察入账 | `user/message`(来源 `runtime-context`)+ `vela/observation` | 只带最新一份(第 1 节第 9 条):新的一条 surface 替换盖住前一条,文本没变不发;前一条已被压缩盖掉时退化为普通追加。计时、采集时刻进 `vela/observation` |
+| 系统提示词 | `system/message` | 本会话首条占第 0 位;变了就替换第 0 位 |
+| 请求配置 | `request/header`(reason:initial / resume / change / series)、`request/context` | 请求尾部(状态块、记忆目录、稳尾、思考回传的开关)每条请求记一条 `vela/request-tail` |
+| 发请求前、顶层工具执行前、下一次请求边界 | 三个检查点位置(`SessionCheckpointPolicy`,fail-closed) | 照 DSH 放在循环内部,不算钩子点 |
+| 回复入账 | `assistant/message`(含 usage) | 被打断的半句:有字记 `interrupted: true`,无字记 `assistant/attempt` |
+| 请求失败重试 | 每次没产出消息的尝试 `assistant/attempt` + `vela/retry` | |
+| 模型调用、执行结果、补配对 | `tool/call`、`tool/result` | 截图字节不进日志,存 `<root>/<id>/tool-<seq>.jpg`,`meta.image` 记文件名 |
+| 轮收尾 | `turn/end` | `step-limit`、`stuck` 两个收尾原因与观察的来源给 `SessionCore` 加正式的 case;手动停止、放行被拒记 `aborted{user}`;挂钩收口记 `aborted{hook}` |
+| 门控裁决 | `vela/gate` | `GatedExecutor` 的 `onDecision` 直接追加 |
+
+**账退役之后给模型的历史**:`deriveMessages()` 沿 surface 折出消息,新写一个请求装配器(`Sources/AgentCore/SessionRequestAssembly.swift`)把它映射进现有的 `ModelRequest`,provider 层零改动。system 取派生历史里生效的那条;tools 取 `request/header.tools`;runtimeContext、controls、`memoryCatalog`、`steadyTail` 的拼法不变,只是它们的内容同时记进 `vela/request-tail`。`RequestStamp` 退役:任一历史请求的复原改成「日志折到那一步 + 请求头增量折叠」。
+
+**压缩**:`SummaryCompaction` 的触发、退避、切点、模板、验收都不变,只改落账方式——`compaction/start` → `compaction/summary` → 检查点是一条 `user/message`,surface 替换盖住被压的那一段(`sourceEventSeqs` 含 start、summary 与全部被盖节点)→ `compaction/end`;摘要失败是 start 加带 `error` 的 end。瘦身短版:被瘦的 `tool/result` 用 surface 替换盖自己,只许改内容。不再换文件。手动压缩简化,`CompactOutcome.notSaved` 退役:事件在内存里追加必然成功,写盘失败由接线的 `flush` 响亮拒绝。
+
+**八种播报**:`thinking`、`textDelta`、`executing`、`toolFinished` 保留,仍由循环在原点发(流式与进行时,事件要到结算才落);`appended`、`inputRead`、`requestAppended`、`compactionAppended` 退役,改订阅投影变更与收件口通知。ADR-0028「落盘要先于界面」重写成「事件先于投影先于界面」:`SessionLog.append` 返回前,接线已把事件接进写缓冲、登记处已折完全部投影并发了通知;界面只从投影与收件口通知取更新,晚订阅的靠投影缓存与日志回放补齐。
+
+### 11.4 收件口与运行器
+
+- 两格改名:`steer` / `followUp` 对应 `next-step` / `next-turn`。`steer()` → `append(.nextStep)`;`takeSteer()` → `claim(.nextStep)`;`takeNextTurn()` → `claim(.nextTurn)`;`discardAll()` → `clear()`;`moveSteerToFollowUp()` 是两条 splice(先带作废标记从 `next-step` 删,再插到 `next-turn` 尾);「格子开没开」没有对应物,是运行器的调度状态。旁注行退役:收下的痕迹是 splice,读走的痕迹是 claim 加 `user/message`,作废是带作废标记的 splice。
+- 运行器的表:`queued` 的权威换成收件口投影,运行器只留一张显示缓存;`receivedIDs` 留作内存里的防重投集合,重启从日志回填一次;`waitingPersonInputIDs`、`turnAnswersPerson` 改由收件口的三种通知驱动;`turnInputIDs`、`turnOpeners`、`currentInputID` 从 claim 的返回值来,事件序号就是出处;`turnSpeaks`、`streamedText` 是界面态,不进日志。
+- 与 EventHub:收下即 `append` splice 并上屏,入账在循环 claim 时(ADR-0024 4.7 第 8 条引的 DSH 次序)。事件输入在 `inbox.append` 之后 `await store.flush` 再回执(最长 200 毫秒的批窗口);`receive` 先查两格有没有同 id 再追加,防重投重复入队。
+- 干活 Agent:收到任务即建会话并登记收件口投影,捎话 `append(.nextStep)`;`Running.late` 与 `stoppedByUser` 留在任务池里(调度态);运行结束先读投影里 `nextStep` 的条数当没读数,再 `clear()`。
+
+### 11.5 消息列表与界面
+
+新增 host-only 的 `chat` 投影:`user/message`(经来源标签折成用户行或事件行)、`assistant/message`、`tool/call`、`tool/result`(失败行、任务卡行),`vela/*` 跳过;状态是行数组加最近一条用量。`ChatFeed` 的两张对照表与 11 个改标记入口收敛成两个订阅点:收件口投影的通知管行的增与标记(在队列是「待处理」,claim 且已入账无标记,作废且未入账是「未处理」),消息事件管行的内容。运行时增量更新;重启与切回走投影缓存整表回填。流式草稿机制不动。压缩分隔行从 `compaction/summary` 的 `shadowedSeqs` 折。任务卡的数据仍跟看板走,位置由 `dispatch_task` 的结果行折出;状态浮窗、放行卡、重试提示都是运行时界面态,不进日志。
+
+### 11.6 重启与各功能
+
+- 启动恢复:`persistence.list()` 取 `kind == "agent"` 的最新一场 → 读全量 → `openTurnClosers(…, .interrupted)` 补崩溃留下的收尾 → `store.create(seed:)` → `registry.hydrate` → `inbox.restoreInterrupted()`。
+- `/new`:flush 并移除当前会话,建新会话,追加 `vela/ledger-restart`。`/resume` 的列表来自 `list()` 加投影缓存里的摘要;切回 = 冷读目标会话、补尾、建活会话并装格、追加 `vela/ledger-resume`、接上句柄,界面从 `chat` 投影整表回放。
+- 保留期清理重写:按文件修改时间 30 天、录音 7 天;跳过 `pre-0033/`、`.upgrade-staging/`、`session_projcache/`;最新一场主会话与当前切回的那场不删;删任务会话前照旧「先补后删」,对账原料改从事件出。
+- 任务卡:实时步进读 `task-steps`;点开某一步的全文,冷读那场任务会话按 `callId` 找 `tool/result`;结果与收尾读 `vela/task-run-end`。翻记录:遍历 `list()`、冷读事件、按时间窗过滤。用量:每步从 `assistant/message.usage` 读。
+- 首次启动转换:装配第一步、建持久化之前跑 `SessionUpgrade.run(journalRoot:)`,报告的警告与失败场次在对话窗口各占一行。
+- 13 处旧解析与记录中转的替代:`loadMainLedger`、`loadChain`、`restoreLedger`、`rebuild`、`parse` → 上面的启动恢复流程;`newestAgentSegment`、`ledgerBooks`、`resumableBook`、`restoreResumed` → `list()` 加冷读;`neededFloor`、`retentionFloor`、`protectedAgentSegments` → 退役;`taskRunStepResult`、`archiveSources`、`searchLedgers` → 冷读事件;`AgentRecorder` 整体删除。
+- **地基的一个缺口**:接线只支持新建会话。`/resume` 与重启接续需要「接到已有会话上」:给 `SessionPersistenceBinding` 加 `attach`(对已有 id `open(id, .write)` 拿句柄,既有事件视为已持久,之后的事件路由进该句柄)。按持久化那一步的评审标准过。
+
+### 11.7 测试与验收
+
+- 行为不变清单逐条写「事件序列 → 投影状态 → 界面行表」的单测;界面行表用 `ChatFeed` 的纯值投影断言,不上屏。
+- 循环:ADR-0028 留下的循环剧本新旧各跑一遍,断言每一步发出的 `ModelRequest` 逐字相同、`deriveMessages()` 与旧账的 `modelProjection()` 逐条相等;压缩与崩溃日志用手造事件对照。
+- 重启回放:手造事件日志走恢复流程,断言投影与崩溃前一致、放回队首的次序。
+- 必须上屏看的:待处理与未处理的标记、浮窗草稿、切回的历史回填、任务卡换行与点开全文、亮暗两种桌面。
+
+### 11.8 推进方式与实现拆分
+
+设计回代码核了两个硬约束:新格式文件与旧文件同在 `~/.vela/sessions` 根下时,旧解析器不会错认,只是看不见(逐行解码全失败,被当成空文件跳过);账退役之后旧的记录中转要有一个翻译垫才有东西可写。所以「每一步合并后应用都能用」做不到干净:第一刀就已经是循环、收件口、恢复、压缩一起切,还要一次性的翻译垫与双读。用户定了**一个分支做完再合并**:不写临时代码,分支内分块提交、每块过一次只读评审,最后一次 `git feat-done`;期间 develop 前移就合进分支。
+
+| 块 | 文件范围 | 依赖 |
+|---|---|---|
+| 甲 `SessionCore` 的补充 | 收尾原因与消息来源加 case、`turns` / `task-steps` / `usage` 三个投影、接线的 `attach`、观察「替换前一条」要的兜底 | 无 |
+| 乙 循环与账退役 | `Sources/AgentCore/`(`AgentLoop*`、删 `Conversation*`、`Ledger*`、`SummaryCompaction` 改落账、新 `SessionRequestAssembly`) | 甲 |
+| 丙 读路径 | `Sources/Session/` 新增启动恢复、切回、清理、任务卡与翻记录的读法;删 `SessionJournal+*` | 甲、乙的词表 |
+| 丁 界面 | `chat` 投影、`ChatFeed*` | 乙的事件 |
+| 戊 运行器与收件口 | `MainAgentRunner*`、`WorkerAgentRunner`、删 `AgentRecorder` | 乙、丙、丁 |
+| 己 装配与文档 | `AppEnvironment`、转换接线、`CONTEXT.md` 词条、第 7 节的修订 | 全部 |
+
+顺序:甲 → 乙 → 丙与丁并行 → 戊 → 己。
+
+### 11.9 按默认处理的决定
+
+有异议随时可改:收件口归会话长住、停止是 DSH 的 cancel 语义;事件输入落盘后回执;`SessionCore` 词表补三个自有种类;挂钩名进消息的 `source`;截图字节不进日志;手动压缩不再有「没存下」这一分支;保留期里「最新一场」只指主 Agent 的会话;消息列表投影不进摘要;`receivedIDs` 留在内存、重启回填。
 
 ## Consequences
 
