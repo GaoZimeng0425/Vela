@@ -49,14 +49,29 @@ public struct ChatState: Sendable, Equatable, Codable {
     }
 }
 
-/// `chat` 投影的视图:行与最近一条用量
+/// `chat` 投影的视图:行、最近一条用量,与已入账的输入。「已入账」不改行,但列表靠它摘掉「待处理」的标记——
+/// 不进视图的话登记处不会为它发变更通知,读走进账的那句要等下一条行落地才去掉标记(ADR-0033 5.6 节「开轮去标记」)
 public struct ChatView: Sendable, Equatable, Codable {
     public var rows: [ChatRow]
     public var latestUsage: AgentCore.TokenUsage?
+    public var recordedInputs: Set<String>
 
-    public init(rows: [ChatRow], latestUsage: AgentCore.TokenUsage?) {
+    public init(rows: [ChatRow], latestUsage: AgentCore.TokenUsage?, recordedInputs: Set<String> = []) {
         self.rows = rows
         self.latestUsage = latestUsage
+        self.recordedInputs = recordedInputs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rows, latestUsage, recordedInputs
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rows = try container.decode([ChatRow].self, forKey: .rows)
+        latestUsage = try container.decodeIfPresent(AgentCore.TokenUsage.self, forKey: .latestUsage)
+        // 没有这一项的旧缓存文档照常读得出来(当没有已入账的输入)
+        recordedInputs = try container.decodeIfPresent(Set<String>.self, forKey: .recordedInputs) ?? []
     }
 }
 
@@ -139,7 +154,7 @@ public struct ChatProjection: SessionProjectionWiring {
     }
 
     public func view(_ state: ChatState) -> ChatView {
-        ChatView(rows: state.rows, latestUsage: state.latestUsage)
+        ChatView(rows: state.rows, latestUsage: state.latestUsage, recordedInputs: state.recordedInputs)
     }
 
     /// 一句用户的话在列表里是哪一种行:「用户说:「…」」是用户行;带事件来源标签的,人说的还是用户行,其余出来源标签行;

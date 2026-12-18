@@ -33,14 +33,14 @@ final class MemoryArchiver: Sendable {
     /// 跟着看板写任务档案:先订阅、再把已结束的卡扫一遍补缺(启动时看板重放完才调;上次没写进的、补发的「进程重启」失败卡都在里面),
     /// 之后卡一进完成 / 失败 / 已停止就写:看板 apply 返回前就排进队列(同步观察),
     /// 所以 `waitForPendingWrites` 盖得住调它之前已结束的卡。两步之间结束的卡会被写两次,第二次按任务号查重不再写。
-    /// 补缺只补结束在会话记录保留期(`SessionJournal.retentionDays`)以内的卡:事件日志留得比会话记录久,
+    /// 补缺只补结束在会话记录保留期(`AgentSessions.retentionDays`)以内的卡:事件日志留得比会话记录久,
     /// 更早的卡若没有档案,多半是用户手删的,不补回;结束时刻读不出的照补。之后实时结束的卡不受这条限制。
     /// 补缺的那一批在返回前就排进队列了;返回这次跟随(`cancel()` 即停)
     func follow(_ board: TaskLedger, now: Date = Date()) -> CardObservation {
         let observation = board.observeCards { [self] card in
             if card.column.isFinished { archiveLater(card) }
         }
-        let floor = now.addingTimeInterval(-Double(SessionJournal.retentionDays) * 86_400).timeIntervalSince1970
+        let floor = now.addingTimeInterval(-Double(AgentSessions.retentionDays) * 86_400).timeIntervalSince1970
         for card in board.allCards where card.column.isFinished && (card.endedAt ?? floor) >= floor {
             archiveLater(card)
         }
@@ -104,19 +104,16 @@ final class MemoryArchiver: Sendable {
         }
     }
 
-    /// 清理前对账(ADR-0024 4.9 第 9 条「先补后删」;`SessionJournal.prune` 的 `ensureArchived`)。
+    /// 清理前对账(ADR-0024 4.9 第 9 条「先补后删」;`AgentSessions.prune` 的 `ensureArchived`)。
     /// 开始时一次性取记忆里写全档案的任务号与检查点出处(之后集合查;写到一半的档案不算有),只要还缺的原料。
-    /// 每份缺档案的干活 Agent 会话记录,一处判定补不补:
+    /// 交到这里的都是不活着的会话(活着的、本进程还在写的,清理根本不列进来),所以每份缺档案的干活 Agent 会话只有两种:
     /// - 看板上这张卡已结束:照卡写(与平时同一份);
-    /// - 否则运行是本进程开的(`openedHere`:本进程发过号的记录 id,不比墙钟),且看板上有这张(没结束的)卡、或记录还没有
-    ///   收尾行:当在跑,不补,这份记录这次也不删(有收尾行而卡还没结束——卡随后就走到结束,由跟随看板那条路写);
-    /// - 否则照记录写:上次进程的运行(有收尾行取收尾行,没有的写「无(进程中断)」),或本进程开的、已收尾、看板上却没有
-    ///   这张卡的运行(没有卡就没有跟随看板那条路会写它)。
+    /// - 否则照会话写:上次进程的运行(有收尾记录取收尾,没有的写「无(进程中断)」),或看板上已经没有这张卡的运行。
     /// 要删的旧段里的每个检查点,没有存档就补。返回前把记忆刷到盘上(这次没写,也可能有前面串行队列写的、还没刷的);
     /// 有没刷上的,这次补过东西的会话记录一并留下不删(与补不进同理,最坏晚删)。
     /// 返回这次不删的会话记录 id。
     /// 在调用方的线程上同步做完(清理本来就在后台);与串行队列上的写并发也没关系——`MemoryStore` 自己加锁、按任务号与出处查重
-    func ensureArchived(_ collect: ArchiveCollector, board: TaskLedger, openedHere: (String) -> Bool) -> Set<String> {
+    func ensureArchived(_ collect: ArchiveCollector, board: TaskLedger) -> Set<String> {
         let archived = store.completeTaskIDs()
         let saved = store.checkpointOrigins()
         let sources = collect { !archived.contains($0) }
@@ -127,8 +124,6 @@ final class MemoryArchiver: Sendable {
             let card = board.card(taskID: run.taskID)
             if let card, card.column.isFinished {
                 written = archive(card)
-            } else if openedHere(run.journalID), card != nil || run.end == nil {
-                written = false
             } else {
                 written = write(Self.taskArchive(run))
             }
@@ -164,8 +159,8 @@ final class MemoryArchiver: Sendable {
         }
     }
 
-    /// 一份干活 Agent 会话记录 → 任务档案(清理前对账补写用):结局与结论取收尾行,没有收尾行是「进程中断」;
-    /// 派出时刻会话记录里没有,开工取开场行、结束取收尾行。用量取收尾行记的(ADR-0026 第 3 节),口径与任务卡一致
+    /// 一场干活 Agent 的任务会话 → 任务档案(清理前对账补写用):结局与结论取收尾记录,没有收尾记录是「进程中断」;
+    /// 派出时刻会话里没有,开工取会话头的创建时刻、结束取收尾记录。用量取收尾记录里记的(ADR-0026 第 3 节),口径与任务卡一致
     static func taskArchive(_ run: ArchiveSources.TaskRun) -> TaskArchive {
         let outcome: TaskArchive.Outcome
         var failure: String?

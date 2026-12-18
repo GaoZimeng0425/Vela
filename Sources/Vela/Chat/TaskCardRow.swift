@@ -12,22 +12,17 @@ struct ChatTaskActions {
     let stop: (@MainActor (String) -> Void)?
     /// 读某次运行某一步的工具结果全文(会话记录 id、调用 id);在后台读,读不出为 nil
     let stepDetail: @Sendable (String, String) async -> String?
-    /// 读某一步那条回复的用量(会话记录 id、调用 id,ADR-0026 第 3 节);在后台读,读不出为 nil
+    /// 读某一步那条回复的用量(会话 id、调用 id,ADR-0026 第 3 节);在后台读,读不出为 nil。
+    /// 读法在会话核心(`AgentSessions.stepUsage`),由组装根接进来;不接就读不出
     let stepUsage: @Sendable (String, String) async -> TaskTokenUsage?
-
-    /// 每步用量的默认读取:应用的会话记录目录。显式的 init 把不传的情况兜到这里——
-    /// 接线本该在组装根(不在这一批的文件范围),默认让不接线也工作
-    static let standardStepUsage: @Sendable (String, String) async -> TaskTokenUsage? = { journalID, callID in
-        await Task.detached { TaskStepUsageReader.standard.read(journalID, callID: callID) }.value
-    }
 
     init(approvals: TaskCardApprover?, stop: (@MainActor (String) -> Void)?,
          stepDetail: @escaping @Sendable (String, String) async -> String?,
-         stepUsage: (@Sendable (String, String) async -> TaskTokenUsage?)? = nil) {
+         stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage? = { _, _ in nil }) {
         self.approvals = approvals
         self.stop = stop
         self.stepDetail = stepDetail
-        self.stepUsage = stepUsage ?? Self.standardStepUsage
+        self.stepUsage = stepUsage
     }
 
     @MainActor static let inert = ChatTaskActions(approvals: nil, stop: nil, stepDetail: { _, _ in nil },

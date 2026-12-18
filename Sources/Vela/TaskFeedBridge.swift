@@ -99,7 +99,7 @@ enum TaskUsageLine {
     }
 }
 
-/// 会话记录里记的中立用量 → 看板的形状(每步用量显示用):字段同形,可选项原样带过
+/// 会话日志里记的用量 → 看板的形状(每步用量显示用):字段同形,可选项原样带过
 extension TaskTokenUsage {
     init(_ usage: TokenUsage) {
         self.init(input: usage.input, output: usage.output, cachedInput: usage.cachedInput,
@@ -119,34 +119,5 @@ final class TaskUsageFeed: ObservableObject {
     func track(_ card: TaskCard) {
         guard let usage = card.usage else { return }
         usageByTask[card.taskID] = usage
-    }
-}
-
-/// 读某一步那条回复的用量(ADR-0026 第 3 节):每步的用量在会话记录的条目行(`ItemRecord.usage`)上,
-/// 挂在带这个调用 id 的那条模型回复上。找法与 `SessionJournal.taskRunStepResult` 同款:
-/// 按调用 id 搜行,只认原样追加的条目(压缩改写过的不算);读不出(旧任务、接口没回报)为 nil
-struct TaskStepUsageReader: Sendable {
-    /// 会话记录目录
-    let directory: URL
-    /// 应用自己的会话记录目录(`ChatTaskActions.stepUsage` 的默认值用)
-    static let standard = TaskStepUsageReader(directory: VelaHome.url("sessions"))
-
-    func read(_ journalID: String, callID: String) -> TaskTokenUsage? {
-        guard SessionJournal.isWellFormedID(journalID) else { return nil }
-        let url = SessionJournal(directory: directory).fileURL(for: journalID)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        // 查找串与写记录用同一种编码(不转义斜杠),id 里带 / 也对得上
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        guard let needle = try? String(decoding: encoder.encode(callID), as: UTF8.self) else { return nil }
-        let decoder = JSONDecoder()
-        for raw in text.split(separator: "\n") where raw.contains(needle) {
-            guard let line = try? decoder.decode(JournalLine.self, from: Data(raw.utf8)),
-                  case .item(let record) = line.entry, record.mark == nil,
-                  case .assistant(let message) = record.item,
-                  message.calls.contains(where: { $0.id == callID }) else { continue }
-            return record.usage.map(TaskTokenUsage.init)
-        }
-        return nil
     }
 }

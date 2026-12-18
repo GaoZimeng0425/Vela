@@ -19,7 +19,7 @@ final class AgentAssembly {
     let tools: MainAgentTools
     let hub: EventHub
     let board: TaskLedger
-    private let journal: SessionJournal?
+    private let sessions: AgentSessions
     private let feed: ChatFeed
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
     let pins: PointingPins
@@ -31,6 +31,8 @@ final class AgentAssembly {
     /// 看板重放完才知道启动界线,池子与主 Agent 的口在那之后建
     private(set) var pool: WorkerAgentPool?
     private var port: MainAgentPort?
+    /// 启动恢复:旧记录转换的报告上了屏、主 Agent 接回上一场对话之后做完(见 `start`)
+    let recovered: Task<Void, Never>
 
     struct Parts {
         let hub: EventHub
@@ -40,7 +42,10 @@ final class AgentAssembly {
         let tools: MainAgentTools
         let workers: [WorkerAgentRunner]
         let approvals: TaskCardApprover
-        let journal: SessionJournal?
+        let sessions: AgentSessions
+        /// 首次启动把旧记录转成事件日志(ADR-0033 第 6 节):在主 Agent 接回上一场对话之前做完,交回要在对话窗口里
+        /// 各占一行的报告(没有旧记录、或转过一次了就是空)。nil = 不转(测试)
+        var upgrade: Task<[String], Never>?
         let releasePointing: @MainActor () -> Void
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
@@ -55,36 +60,35 @@ final class AgentAssembly {
         tools = parts.tools
         workers = parts.workers
         approvals = parts.approvals
-        journal = parts.journal
+        sessions = parts.sessions
         feed = parts.feed
         archiver = parts.archiver
         bridge = TaskFeedBridge(feed: parts.feed)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
-        // 翻记录查账:盘上的段在后台逐段扫(当前这本与「重新开始」归档的旧账,按时间范围),再并上内存里还没落盘的
-        // (序号比盘上最大的还大的那些);这一轮被停止(Esc)就不再往下读
-        tools.ledgerSearch = { [weak main = parts.main, journal = parts.journal] query, range in
-            let pending = main?.lastLog
+        // 翻记录查账:后台逐场扫盘上的对话(当前这场与搁下的旧对话,按时间范围);这一轮被停止(Esc)就不再往下读
+        tools.ledgerSearch = { [sessions = parts.sessions] query, range in
             let stop = StopFlag()
             let disk = await withTaskCancellationHandler {
-                await Task.detached {
-                    journal?.searchLedgers(query, in: range, skippingTools: [MainAgentTools.searchToolName],
-                                           isCancelled: { stop.isSet })
-                }.value
+                await sessions.search(query, in: range, skippingTools: [MainAgentTools.searchToolName], isCancelled: { stop.isSet })
             } onCancel: {
                 stop.set()
             }
-            return Self.search(disk: disk, pending: pending, for: query, in: range, now: Date())
+            return Self.search(disk: disk)
         }
         tools.userInputs = { [weak main = parts.main] in main?.turnUserInputs ?? [] }
         if let archiver = parts.archiver {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
             parts.main.onCheckpointRecorded = { record in archiver.saveCheckpointLater(record) }
         }
+        // 启动恢复不等看板:旧记录转完就把上一场对话接回来、消息列表回填,启动期攒着的话(标「待发送」)排在历史之后
+        let upgrade = parts.upgrade ?? Task { [] }
+        recovered = Task { @MainActor [main = parts.main, feed = parts.feed] in
+            for line in await upgrade.value { feed.addNotice(line) }
+            await main.recover()
+        }
         entries.onDrained { [weak self] in self?.settlePointing() }
-        // 拼账不等看板:装好就回填消息列表,启动期攒着的话(标「待发送」)排在历史之后
-        Task { @MainActor [main = parts.main] in await main.awaitRestore() }
     }
 
     /// 说出的一句话:钉住它带的指点,交给语音入口
@@ -111,25 +115,11 @@ final class AgentAssembly {
         return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory, skills: skills)
     }
 
-    /// 翻记录查账的结果行:盘上找到的,并上内存里当前这本账真正还没落盘的——序号比盘上最大的(`newestSeq`)还大的
-    /// (没有时刻,算「现在」:时间范围到现在才算进来)。没接会话记录(`disk` 为 nil)时内存里的都算没落盘。
-    /// 取最近 10 条,每条「#序号 日期 原文」,旧账的标「旧账 #序号」;盘上有段读不出时 `incomplete`
-    static func search(disk: LedgerSearchResult?, pending: Conversation?, for query: String, in range: DateInterval,
-                       now: Date) -> (rows: [String], incomplete: Bool) {
-        var hits = disk?.hits ?? []
-        if let pending, range.end.addingTimeInterval(1) >= now {
-            // 已知局限:最新一段只有旧格式条目时 newestSeq 为空(旧格式不带账序号),内存里的旧格式条目全按「现在」并入、
-            // 日期显示今天。只在升级后还没跑过新一轮时出现,跑过一轮最新一段就有新格式条目了;不为它另读旧格式
-            let floor = disk?.newestSeq ?? 0
-            for entry in pending.entries where entry.seq > floor {
-                guard case .item(let item, .append) = entry.kind,
-                      let text = SessionJournal.searchableText(item, skipping: [MainAgentTools.searchToolName]),
-                      text.localizedCaseInsensitiveContains(query) else { continue }
-                hits.append(LedgerHit(book: 0, seq: entry.seq, at: nil, text: text))
-            }
-        }
+    /// 翻记录查账的结果行:取最近 10 条,每条「#序号 日期 原文」,搁下的旧对话的标「旧账」;有对话读不出时 `incomplete`
+    static func search(disk: LedgerSearchResult?) -> (rows: [String], incomplete: Bool) {
+        let hits = disk?.hits ?? []
         let rows = hits.suffix(10).map { hit in
-            (hit.book == 0 ? "" : "旧账 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at ?? now) + " " + String(hit.text.prefix(200))
+            (hit.book == 0 ? "" : "旧账 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at) + " " + String(hit.text.prefix(200))
         }
         return (rows, disk?.incomplete ?? false)
     }
@@ -145,26 +135,27 @@ final class AgentAssembly {
         })
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
-            feed.addDiscardedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook)
+            feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook)
         }
         self.pool = pool
         // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来
         for id in workers.map(\.profile.id) where workers.contains(where: { $0.profile.id == id }) {
             await hub.connect(WorkerAgentNode(id: id, pool: pool))
         }
-        // 主 Agent 先装好账(知道上次收下了却没转述的事件),再按它与「待取」的投递定从哪条起重放
-        await main.awaitRestore()
-        let (port, start) = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary,
-                                                        skills: tools.skills)
+        // 主 Agent 先接回上一场对话(知道收件口里还没读的输入),再建它的口、从「待取」接着取
+        await recovered.value
+        let port = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary, skills: tools.skills)
         self.port = port
         tools.attach(port)
-        await hub.connect(MainAgentNode(port: port), start: start)
+        await hub.connect(MainAgentNode(port: port))
         bridge.start(board: board)
         let changes = board.cardChanges()
         settling = Task { @MainActor [weak self] in
             for await card in changes where card.column.isFinished { self?.settlePointing() }
         }
         entries.open()
+        // 重启前收下、还没读的输入接着处理(ADR-0033 第 1 节第 8 条)
+        main.beginServing()
     }
 
     /// 应用退出前:等记忆的后台写做完,最多等 `timeout`(没接记忆直接返回)
@@ -176,10 +167,13 @@ final class AgentAssembly {
     /// 任务卡上的手动操作(放行、停止、读步骤全文)
     var taskActions: ChatTaskActions {
         ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in self?.pool?.stopFromCard(taskID: taskID) },
-                        stepDetail: { [journal] journalID, callID in
-            // 读文件放到后台,不卡界面
-            await Task.detached { try? journal?.taskRunStepResult(journalID, callID: callID)?.detail }.value
-        })
+                        stepDetail: { [sessions] journalID, callID in
+                            // 读文件放到后台,不卡界面
+                            await sessions.taskStepResult(sessionID: journalID, callID: callID)?.detail
+                        },
+                        stepUsage: { [sessions] journalID, callID in
+                            await sessions.stepUsage(sessionID: journalID, callID: callID).map(TaskTokenUsage.init)
+                        })
     }
 }
 

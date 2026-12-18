@@ -8,7 +8,7 @@ public enum DataHomeMigration {
 
     public static func run(from legacy: URL, to root: URL) {
         let fm = FileManager.default
-        attempt("建数据根目录") { try SessionJournal.makePrivateDirectory(root) }
+        attempt("建数据根目录") { try Self.makePrivateDirectory(root) }
         guard fm.fileExists(atPath: legacy.path) else { return }
         attempt("用量统计") { try mergeUsage(legacy.appendingPathComponent("usage-stats.json"), into: root.appendingPathComponent("usage-stats.json")) }
         attempt("识别语料") { try mergeDirectory(legacy.appendingPathComponent("asr-corpus"), into: root.appendingPathComponent("asr-corpus")) }
@@ -21,6 +21,13 @@ public enum DataHomeMigration {
                 try fm.removeItem(at: legacy)
             }
         }
+    }
+
+    /// 记录含原话、屏幕内容与截图:目录 0700(已存在的也收紧),本机其他账户不可读
+    private static func makePrivateDirectory(_ url: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
     private static func attempt(_ step: String, _ body: () throws -> Void) {

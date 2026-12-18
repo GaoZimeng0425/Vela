@@ -1,25 +1,18 @@
 import Foundation
 import Testing
-import TestWaits
 import AgentCore
 import StatusSurface
 @testable import Session
 
-/// 主 Agent 运行的生命周期(第 6 步 6d1 复审):旁注跟着收件口走、开场旁注先落盘、重新开始排进运行链、
-/// 手动停止作废有记录、同一条输入只一轮、步数上限时插队格挪排队格。
-/// 崩溃用「新建运行器读同一份记录、旧运行器不再写」模拟;否定的结论不靠 sleep,靠闸门与回调。
+/// 主 Agent 运行的生命周期:重新开始排进运行链、手动停止作废有记录、同一条输入只一轮、步数上限时插队格挪排队格。
+/// 重启相关的场景在 `MainAgentRunnerTests.restartResumesUnreadInputs`;否定的结论不靠 sleep,靠闸门与回调。
 @MainActor
 @Suite("MainAgentRunner 生命周期", .timeLimit(.minutes(1)))
 struct MainAgentRunnerLifecycleTests {
-    private func tempDir() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("vela-main-life-\(UUID().uuidString)")
-    }
-
-    private func runner(_ model: ControlledModel, feed: ChatFeed = ChatFeed(), journal: SessionJournal? = nil,
-                        maxSteps: Int = 30, restoring: Task<RestoredLedger?, Never>? = nil,
-                        tools: any ToolExecuting = FakeWorkerTools()) -> MainAgentRunner {
-        MainAgentRunner(model: model, tools: tools, status: MainAgentRunnerTests.Panel(), journal: journal,
-                        modelName: "m", feed: feed, maxSteps: maxSteps, restoring: restoring)
+    private func runner(_ model: ControlledModel, feed: ChatFeed = ChatFeed(), sessions: AgentSessions = AgentSessions(),
+                        maxSteps: Int = 30, tools: any ToolExecuting = FakeWorkerTools()) -> MainAgentRunner {
+        MainAgentRunner(model: model, tools: tools, status: MainAgentRunnerTests.Panel(), sessions: sessions,
+                        modelName: "m", feed: feed, maxSteps: maxSteps)
     }
 
     private static func typed(_ n: Int, _ text: String) -> MainAgentInput {
@@ -34,97 +27,44 @@ struct MainAgentRunnerLifecycleTests {
         request.items.compactMap { item -> String? in if case .user(let t) = item { t } else { nil } }
     }
 
-    /// 目录里每个记录文件的解析结果
-    private func sessions(_ dir: URL) -> [SessionJournal.ParsedSession] {
-        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
-        return files.compactMap { name in
-            let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
-            return SessionJournal.parse(lines, id: String(name.dropLast(".jsonl".count)))
-        }
-    }
-
-    /// 一个永远不放的拼账(旧运行器卡在装账上,不再往下写)
-    private func stuckRestore() -> Task<RestoredLedger?, Never> {
-        Task {
-            // 一个永不发值的流:任务被取消时迭代结束(不轮询)
-            let (never, continuation) = AsyncStream<Void>.makeStream()
-            for await _ in never {}
-            withExtendedLifetime(continuation) {}
-            return nil
-        }
-    }
-
-    @Test("空闲时来的输入:收下就落旁注;开场条目入账前退出,重启时它算没读(事件等重投、人话标未处理)")
-    func openingNoteBeforeLedger() async throws {
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
-        let earlier = runner(ControlledModel([ControlledModel.say("好")]), journal: journal)
-        earlier.receive(Self.typed(1, "先说一句"))
-        await earlier.settle()
-
-        let stuck = stuckRestore()
-        let crashed = runner(ControlledModel([ControlledModel.say("不该到这")]), journal: journal, restoring: stuck)
-        let notes = [crashed.receive(Self.result(5)),  // 空闲:开新运行,卡在装账上
-                     crashed.receive(Self.typed(6, "也没来得及"))]  // 进同一次运行的格
-        for note in notes.compactMap({ $0 }) { _ = await TestWaits.finished(note) }  // 等旁注落盘;实现退化时当场报红,而不是挂死
-        #expect(notesWritten(in: dir, ids: ["event:5", "event:6"]))
-
-        let feed = ChatFeed()
-        let restarted = runner(ControlledModel([]), feed: feed, journal: journal)
-        #expect(restarted.unreadEventIDs == ["event:5"])
-        #expect(feed.messages.contains { $0.kind == .user("也没来得及", .text) && $0.mark == .unprocessed })
-        #expect(restarted.lastLog?.items.count == 2)  // 账还是上一次的
-        stuck.cancel()
-        crashed.stop()
-        await crashed.settle()
-    }
-
-    @Test("上一次运行收尾时来的输入:开新运行,旁注记在新运行自己的文件里、在那里被读走")
+    @Test("上一次运行收尾时来的输入:开新运行,记在同一场会话里、在那里被读走")
     func notesFollowInbox() async throws {
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
         let model = ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")])
-        let main = runner(model, journal: SessionJournal(directory: dir))
+        let main = runner(model)
         var injected = false
         main.onRunningChanged = { running in
             guard !running, !injected else { return }
             injected = true
-            main.receive(Self.typed(2, "收尾时来的"))  // 上一次运行还在写收尾行
+            main.receive(Self.typed(2, "收尾时来的"))  // 上一次运行还在收尾
         }
         main.receive(Self.typed(1, "第一句"))
         await main.settle()
         #expect(model.requests.count == 2)
-        let parsed = sessions(dir)
-        let second = try #require(parsed.first { $0.notes.contains { $0.id == "event:2" } })
-        #expect(second.readInputIDs.contains("event:2"))
-        #expect(!second.notes.contains { $0.id == "event:1" })
-        let first = try #require(parsed.first { $0.readInputIDs.contains("event:1") })
-        #expect(first.id != second.id)
-        #expect(!first.notes.contains { $0.id == "event:2" })
+        let session = try #require(main.session)
+        #expect(session.userTexts == ["〔打字 · event:1〕\n用户说:「第一句」", "〔打字 · event:2〕\n用户说:「收尾时来的」"])
+        #expect(session.inboxQueues.nextTurn.isEmpty && session.inboxQueues.nextStep.isEmpty)
     }
 
-    @Test("重新开始做到一半来的输入:排在它后面、接着新账做,重新开始不被撤销;收下时上的那行被清屏清掉,开轮时补回")
+    @Test("重新开始做到一半来的输入:排在它后面、接着新的一场做,重新开始不被撤销;收下时上的那行被清屏清掉,开轮时补回")
     func startOverIsSerialized() async throws {
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
         let model = ControlledModel([ControlledModel.say("旧的"), ControlledModel.say("新的")])
         let feed = ChatFeed()
-        let main = runner(model, feed: feed, journal: journal)
+        let main = runner(model, feed: feed)
         main.receive(Self.typed(1, "旧话"))
         await main.settle()
+        let old = try #require(main.session)
         var shownWhenReceived = false
         var claimed = false
         main.onStartOverClaimed = {
             // 重新开始已占位、排进运行链、还没做完:同一段主线程同步代码里送进输入(不靠轮询碰时机)
             claimed = main.startOverPending
             main.receive(Self.typed(2, "新话"))
-            shownWhenReceived = feed.messages.last?.kind == .user("新话", .text) && feed.messages.last?.mark == .pending
         }
         #expect(await main.startOver() == .done)
         main.onStartOverClaimed = nil
         #expect(claimed)
+        #expect(await feedSettled { feed.messages.last?.kind == .user("新话", .text) })
+        shownWhenReceived = feed.messages.last?.mark == .pending
         #expect(shownWhenReceived)
         await main.settle()
         #expect(userTexts(model.requests[1]) == ["〔打字 · event:2〕\n用户说:「新话」"])
@@ -132,26 +72,27 @@ struct MainAgentRunnerLifecycleTests {
         #expect(feed.messages.first?.kind == .notice("已重新开始:旧的归档,照常保留 30 天"))
         #expect(feed.messages.filter { $0.kind == .user("新话", .text) }.count == 1)
         #expect(feed.messages.allSatisfy { $0.mark == nil })
-        let again = runner(ControlledModel([]), journal: journal)
-        #expect(again.lastLog?.items.map { if case .user(let t) = $0 { t } else { "" } }.first == "〔打字 · event:2〕\n用户说:「新话」")
+        // 另起了一场:新的一场上只有新话与谱系记录;旧的一场原样留着
+        let fresh = try #require(main.session)
+        #expect(fresh !== old)
+        #expect(fresh.userTexts == ["〔打字 · event:2〕\n用户说:「新话」"])
+        #expect(fresh.records(.ledgerRestart).count == 1)
+        #expect(old.userTexts == ["〔打字 · event:1〕\n用户说:「旧话」"])
     }
 
-    @Test("手动停止作废的输入按 id 记下:重启后不算没读")
+    @Test("手动停止作废的输入按 id 记下:从会话日志的收件口折回来,两格是空的")
     func discardIsRecorded() async throws {
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
         let model = ControlledModel([ControlledModel.call("click")], holding: [1])
-        let main = runner(model, journal: journal)
+        let main = runner(model)
         main.receive(Self.typed(1, "做点事"))
         await model.waitForRequests(1)
         main.receive(Self.typed(2, "插一句"))
         main.receive(Self.result(3))
         main.stop()
         await main.settle()
-        let restarted = runner(ControlledModel([]), journal: journal)
-        #expect(restarted.unreadEventIDs.isEmpty)
-        #expect(try #require(journal.restoreLedger()).unreadInputs.isEmpty)
+        let session = try #require(main.session)
+        #expect(session.inboxQueues.nextTurn.isEmpty && session.inboxQueues.nextStep.isEmpty)
+        #expect(session.userTexts == ["〔打字 · event:1〕\n用户说:「做点事」"])
     }
 
     @Test("同一条输入(同一 id)收两次只开一轮")
@@ -222,20 +163,20 @@ struct MainAgentRunnerLifecycleTests {
 
     @Test("收件口里有、却没登记的输入:认不出标签的按资料,不当成用户的话")
     func fallbackIsData() {
-        let unknown = MainAgentRunner.fallbackInput(InboxMessage(id: "x", text: "随便一段文字"))
+        let unknown = MainAgentRunner.fallbackInput(userMessage(id: "x", text: "随便一段文字"))
         #expect(!unknown.source.isPerson)
-        let person = MainAgentRunner.fallbackInput(InboxMessage(id: "y", text: EventInputLabel.render(
+        let person = MainAgentRunner.fallbackInput(userMessage(id: "y", text: EventInputLabel.render(
             source: .voice, title: "y", body: "用户说:「你好」")))
         #expect(person.source == .voice)
         #expect(person.display == "你好")
         // 人的标签、正文里取不出原话:同样按资料,不算用户的话(记笔记只认原话)
-        let garbled = MainAgentRunner.fallbackInput(InboxMessage(id: "z", text: EventInputLabel.render(
+        let garbled = MainAgentRunner.fallbackInput(userMessage(id: "z", text: EventInputLabel.render(
             source: .text, title: "z", body: "不是「用户说」的写法")))
         #expect(!garbled.source.isPerson)
         #expect(garbled.display == "资料(来源不明)")
     }
 
-    @Test("最后一轮做完、收件口关上后来的输入:不落进关上的收件口,开新运行读到")
+    @Test("最后一轮做完、这次运行还没退出时来的输入:开新运行读到")
     func closedInboxRefusesLateInput() async {
         let model = ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")])
         let main = runner(model)
@@ -249,6 +190,22 @@ struct MainAgentRunnerLifecycleTests {
         await main.settle()
         #expect(model.requests.count == 2)
         #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「关口上来的」")
+    }
+
+    @Test("回复落定之后才到的插话:没有步边界会读到它,这一轮照常收尾,插话挪到排队格开新一轮")
+    func steerAfterReplyIsQueued() async {
+        let model = ControlledModel([ControlledModel.say("第一轮"), ControlledModel.say("第二轮")])
+        let main = runner(model)
+        var injected = false
+        main.afterLastTurn = {
+            guard !injected else { return }
+            injected = true
+            main.receive(Self.typed(2, "收尾时插的"))  // 人说的话进插队格,可这时已经没有下一步了
+        }
+        main.receive(Self.typed(1, "第一句"))
+        await main.settle()
+        #expect(model.requests.count == 2)
+        #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「收尾时插的」")
     }
 
     @Test("Esc 占用跟着「这一轮在回应用户的话」:任务结果开的转述轮不占;转述中插进用户的话就占")
@@ -326,82 +283,23 @@ struct MainAgentRunnerLifecycleTests {
     func discardedShown() {
         let feed = ChatFeed()
         let main = runner(ControlledModel([]), feed: feed)
-        main.showDiscarded(.person(id: "event:1", source: .voice, transcript: "上次说的"))
+        main.showUnprocessed(.person(id: "event:1", source: .voice, transcript: "上次说的"))
         #expect(feed.messages.map(\.kind) == [.user("上次说的", .voice)])
         #expect(feed.messages.first?.mark == .unprocessed)
     }
 
-    @Test("装账卡住时 A → 停止 → B:收件口当场关上,B 不被作废、开新一轮")
-    func stopClosesInboxAtOnce() async throws {
-        let gate = TestGate()
-        let model = ControlledModel([ControlledModel.say("答 B")])
-        let main = runner(model, restoring: Task { await gate.wait(); return nil })
-        main.receive(Self.typed(1, "A"))
-        main.stop()
-        main.receive(Self.typed(2, "B"))
-        await gate.open()
-        await main.settle()
-        #expect(model.requests.count == 1)
-        let request = try #require(model.requests.first)
-        #expect(userTexts(request).last == "〔打字 · event:2〕\n用户说:「B」")
-    }
-
-    @Test("收下即上屏:开轮被挡住时,用户的话已经在屏上标「待处理」;开轮后不重复、标记去掉")
-    func openingShownWhenReceived() async throws {
-        let gate = TestGate()
-        let feed = ChatFeed()
-        let model = ControlledModel([ControlledModel.say("好")])
-        let main = runner(model, feed: feed, restoring: Task { await gate.wait(); return nil })
-        main.receive(Self.typed(1, "在吗"))
-        #expect(feed.messages.map(\.kind) == [.user("在吗", .text)])
-        #expect(feed.messages.map(\.mark) == [.pending])
-        await gate.open()
-        await main.settle()
-        #expect(feed.messages.first?.kind == .user("在吗", .text))
-        #expect(feed.messages.filter { $0.kind == .user("在吗", .text) }.count == 1)
-        #expect(feed.messages.first?.mark == nil)
-        #expect(!feed.isRunning)
-    }
-
-    @Test("开轮前被停止:收下时已上屏的那句留着,开轮后当场「已打断」收尾,不标「未处理」")
-    func stoppedBeforeOpening() async throws {
-        let gate = TestGate()
+    @Test("开轮之前就被停止:收下时已上屏的那句留着、标「未处理」(它没被处理),不再问模型")
+    func stoppedBeforeOpening() async {
         let feed = ChatFeed()
         let model = ControlledModel([ControlledModel.say("不该到这")])
-        let main = runner(model, feed: feed, restoring: Task { await gate.wait(); return nil })
+        let main = runner(model, feed: feed)
         main.receive(Self.typed(1, "A"))
-        main.stop()
-        await gate.open()
+        main.stop()  // 同一段同步代码里:这次运行排在运行链上,还没开始
         await main.settle()
         #expect(model.requests.isEmpty)
-        #expect(feed.messages.map(\.kind) == [.user("A", .text), .notice("已打断")])
-        #expect(feed.messages.map(\.mark) == [nil, nil])
+        #expect(await feedSettled { feed.messages.first?.mark == .unprocessed })
+        #expect(feed.messages.map(\.kind) == [.user("A", .text)])
         #expect(!feed.isRunning)
-    }
-
-    @Test("重启:没读的 Webhook、定时标「未处理」不重投;只有任务结果等 hub 重投转述")
-    func restartOnlyTaskResultsReplay() async throws {
-        let dir = tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
-        let model = ControlledModel([ControlledModel.call("click")], holding: [1])
-        let crashed = runner(model, journal: journal)
-        crashed.receive(Self.typed(1, "做点事"))
-        await model.waitForRequests(1)
-        let notes = [crashed.receive(.event(id: "event:2", source: .webhook, title: "新 issue", body: "x", speaks: false)),
-                     crashed.receive(.event(id: "event:3", source: .schedule, title: "早报", body: "y", speaks: false)),
-                     crashed.receive(Self.result(4))]
-        for note in notes.compactMap({ $0 }) { _ = await TestWaits.finished(note) }  // 等旁注落盘;实现退化时当场报红,而不是挂死
-        #expect(notesWritten(in: dir, ids: ["event:2", "event:3", "event:4"]))
-
-        let feed = ChatFeed()
-        let restarted = runner(ControlledModel([]), feed: feed, journal: journal)
-        #expect(restarted.unreadEventIDs == ["event:4"])
-        #expect(feed.messages.contains { $0.kind == .eventLabel("新 issue", .webhook) && $0.mark == .unprocessed })
-        #expect(feed.messages.contains { $0.kind == .eventLabel("早报", .schedule) && $0.mark == .unprocessed })
-        crashed.stop()
-        model.release(1)
-        await crashed.settle()
     }
 
     @Test("收过的 id 按序号修剪:只留最近一段,很早的会被忘掉")
@@ -413,11 +311,11 @@ struct MainAgentRunnerLifecycleTests {
         #expect(main.remember("event:1"))  // 很早的已修剪掉
     }
 
-    @Test("同一 id 第二次收:返回 nil;第一次返回旁注的写盘任务")
-    func receiveReturnsNoteTask() async {
+    @Test("同一 id 第二次收:返回 false;第一次返回 true")
+    func receiveReturnsOnce() async {
         let main = runner(ControlledModel([ControlledModel.say("好")]))
-        #expect(main.receive(Self.typed(1, "一")) != nil)
-        #expect(main.receive(Self.typed(1, "一")) == nil)
+        #expect(main.receive(Self.typed(1, "一")))
+        #expect(!main.receive(Self.typed(1, "一")))
         await main.settle()
     }
 }

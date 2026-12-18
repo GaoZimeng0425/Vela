@@ -111,12 +111,14 @@ public enum SessionRequestAssembly {
     /// 从一场活日志折出给模型的历史。
     public static func history(of session: SessionLog, images: any SessionImageStoring) throws -> SessionHistory {
         let nodes = try session.surface().nodes
-        let messages = try session.deriveMessages()
-        // 两者同序同长(surface 上每个节点一条消息);对不上是折算出了错,不当成空历史。
-        guard nodes.count == messages.count else {
-            throw SessionError.surfaceContract("session \"\(session.id)\": derived history has \(messages.count) messages for \(nodes.count) surface nodes")
-        }
         let events = session.snapshotEvents()
+        // 面上每个节点折一条消息;空内容的 system / developer / assistant 不产消息、但仍占面上的位置
+        // (`deriveEventMessage` 的投影规则:模型回了一条没字也没调用的回复,这一步只承载用量),跳过它接着往下——
+        // 不能拿「节点数 == 消息数」当不变式,否则一条空回复之后每次请求都折不出历史
+        var pairs: [(node: SessionSeq, message: SessionMessage)] = []
+        for node in nodes {
+            if let message = try session.deriveEventMessage(events[node.value]) { pairs.append((node, message)) }
+        }
         var system: String?
         var items: [ConversationItem] = []
         var seqs: [SessionSeq] = []
@@ -127,7 +129,7 @@ public enum SessionRequestAssembly {
         for event in events {
             if case .assistantMessage(let data) = event.data { note(names: &names, of: data.message.content) }
         }
-        for (node, message) in zip(nodes, messages) {
+        for (node, message) in pairs {
             switch message {
             case .system(let m):
                 system = text(of: m.content)
@@ -275,12 +277,6 @@ public enum SessionRequestAssembly {
         }
         return .toolResult(callID: message.toolCallId, name: names[message.toolCallId] ?? "",
                            result: ToolResult(ok: message.isError != true, detail: text(of: message.content), effect: effect))
-    }
-
-    /// 拼一次请求:系统提示词、历史条目、这次实际带的工具、请求尾部与控制项。
-    public static func request(history: SessionHistory, system: String, tools: [ToolSpec], runtimeContext: String?,
-                               controls: RequestControls) -> ModelRequest {
-        ModelRequest(system: system, items: history.items, tools: tools, runtimeContext: runtimeContext, controls: controls)
     }
 
     // MARK: - 回复 ↔ 内容块

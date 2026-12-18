@@ -1,7 +1,8 @@
 import Foundation
 import AgentCore
+import SessionCore
 
-// 长期会话(ADR-0024 4.3):账一直接着;重启拼回;摘要连续失败提示;手动「重新开始」另起一本。
+// 长期会话(ADR-0024 4.3):一场对话一条长住的会话日志,重启接回来;摘要连续失败提示;手动「重新开始」换一场。
 // 主 Agent 没有执行类工具,不再有放行记忆与状态块任务态,也就没有「隔 30 分钟清」的过渡(第 7 节)。
 
 extension MainAgentRunner {
@@ -10,131 +11,219 @@ extension MainAgentRunner {
 
     /// 「重新开始」的结果。
     public enum StartOverOutcome: Sendable, Equatable {
-        /// 已归档旧账、另起一本
+        /// 旧对话归档、另起一场
         case done
         /// 有运行在跑,没做(先停止再重新开始)
         case busy
-        /// 新账的第一段没写进会话记录:什么都没清(否则重启又读回旧账,界面与账对不上)
+        /// 当前这场对话没写完盘:什么都没换(否则重启接回的与刚才聊的对不上)
         case notSaved
     }
 
-    /// 账上从最近一次压缩成功(或开头)起,连着失败了几次。
-    static func trailingSummaryFailures(_ ledger: Conversation) -> Int {
-        var count = 0
-        for entry in ledger.entries.reversed() {
-            guard case .compactionEnd(let end) = entry.kind else { continue }
-            if end.failure == nil { break }
-            count += 1
+    /// 接上对话时消息列表回填多少
+    enum Backfill {
+        /// 启动:只上屏最近几行,不出压缩的分隔行
+        case startup
+        /// 切回旧对话:整本,带分隔行
+        case history
+    }
+
+    /// 把一场对话当成当前的:建它的收件口,消息列表跟着它走。重启前收下的输入留在这场日志里,算见过
+    /// (hub 重投同一条不再收);被打断的轮留下的批放回队首
+    func adopt(_ session: SessionLog, backfill: Backfill) {
+        following?.cancel()
+        let inbox = SessionCore.AgentInbox(session: session, handle: sessions.inboxHandle)
+        self.session = session
+        self.inbox = inbox
+        let events = session.snapshotEvents()
+        for event in events {
+            if case .agentInboxSpliced(let splice) = event.data { receivedIDs.formUnion(splice.inserted.map(\.id)) }
         }
-        return count
-    }
-
-    /// 内存里的账只留模型视图要用的那段(ADR-0024 4.8):丢掉视图下界之前的前缀(丢掉后折叠出的视图逐条相同),
-    /// 并剥离截图字节。更早的条目仍在会话记录里,按需读。重启拼账与每轮收尾都过这一道。
-    nonisolated static func memoryLedger(_ ledger: Conversation) -> Conversation {
-        guard let floor = ledger.viewFloorSeq else { return ledger.strippingImages() }
-        return ledger.droppingEntries(before: floor).strippingImages()
-    }
-
-    /// 一场里几轮结局的轻重(session-end 记最重的那一轮;同样重取后来的)。
-    static func severity(_ outcome: JournalEntry.SessionEnd.Outcome) -> Int {
-        switch outcome {
-        case .empty: 0
-        case .rewritten: 1
-        case .done: 2
-        // 输出被截断:内容照常留着,但这一轮没做完——比做完重,比到墙轻
-        case .truncated: 3
-        case .stepLimit: 4
-        case .stuck: 5
-        case .denied: 6
-        case .failed: 7
-        case .interrupted: 8
+        noticedFailureEnd = Self.alreadyNoticedStreak(in: events)
+        // 接上之前落下的检查点不入账再报:落下当时报过(ADR-0024 4.9 第 2 条),漏掉的由保留期清理对账时补
+        reportedCheckpoints = events.count
+        following = ProjectionFollow(registry: sessions.registry, session: session, keys: [ChatProjection.key]) { [weak self] in
+            self?.chatChanged()
+        }
+        do {
+            try feed?.follow(session, chat: sessions.chatHandle, inbox: sessions.inboxHandle, registry: sessions.registry,
+                             limit: backfill == .startup ? ChatFeed.seedMessageLimit : nil, dividers: backfill != .startup)
+        } catch {
+            DebugLog.write("消息列表跟不上一场对话:\(error)")
+            feed?.addNotice("消息列表显示不出这场对话:\(error.localizedDescription)")
+        }
+        do {
+            // 两份名单都放回:被打断的轮留下的;与读走了、这一步还没开就退出的(开轮的那一句是在轮开之前读走的,
+            // 进程正好退在这个缝里,日志里没有开放的轮,补收尾够不着它)。已经入过账的不放回(收件口自己对账)
+            try inbox.restoreInterrupted()
+            try inbox.returnClaims()
+        } catch {
+            DebugLog.write("被打断的轮留下的输入没放回收件口:\(error)")
         }
     }
 
-    /// 拼回的账装进来。最近一次运行里没读到的输入(ADR-0024 4.4 第 9 条):人说的、Webhook、定时标「未处理」、不自动跑;
-    /// 只有任务结果三类是既成的事实,照常开一轮转述——但不从记录里读回来跑:由 hub 把它们重投一遍
-    /// (组装根按 `unreadEventIDs` 认),这样有产出句柄、按根事件定播报,与运行期一样。
-    func apply(_ seed: RestoredLedger) {
-        lastLog = seed.conversation
-        unjournaledEntries = seed.unjournaledEntries
-        lastSessionID = seed.sessionId
-        summaryFailures = Self.trailingSummaryFailures(seed.conversation)
-        let unread = seed.unreadInputs
-        feed?.seed(seed.conversation, unread: unread.filter { $0.source != .task })
-        unreadEventIDs = Set(unread.filter { $0.source == .task }.map(\.id))
+    /// 启动恢复(ADR-0033 第 11.6 节):接回最近一场有内容的对话。收件口里没读的输入留在原处,等两类 Agent 都接上了
+    /// 再开始处理(`beginServing`)。排在运行链上:比它先点的「重新开始」「切回」先做,做了它就不用恢复了
+    public func recover() async {
+        await enqueue { [weak self] in await self?.restoreLatest() }.value
     }
 
-    /// 后台拼账还没装进来就等它装好(几处同时等都等同一个任务,先醒的装账)。
-    public func awaitRestore() async {
-        guard let pending = pendingRestore else { return }
-        let seed = await pending.value
-        guard pendingRestore == pending else { return }
-        pendingRestore = nil
-        if let seed { apply(seed) }
-    }
-
-    /// 这次运行接着的账:接上记录文件链,补记重启时补的条目。
-    func openingLedger(recorder: AgentRecorder) async -> Conversation {
-        let conversation = lastLog ?? Conversation()
-        if let from = lastSessionID {
-            await recorder.record(.continuation(.init(from: from, ledgerItems: conversation.items.count)))
+    private func restoreLatest() async {
+        guard session == nil, let latest = await sessions.latestDialogue() else { return }
+        // 等着接回来的这段时间里已经有了当前的一场(这期间收下的输入新建了一场):那一场里没读的输入带过来
+        let stray = session
+        let carried = inbox
+        restore(latest)
+        if let stray, let carried, let current = inbox {
+            carryUnreadInputs(from: carried, to: current)
+            await sessions.retire(stray)
         }
-        for entry in unjournaledEntries { await recorder.record(ledger: entry) }
-        unjournaledEntries = []
-        if let sessionID = recorder.sessionID, recorder.hasWritten { lastSessionID = sessionID }
-        return conversation
     }
 
-    /// 压缩结束:失败累计,达到阈值在消息列表里提示一次;成功清零。
-    func noteCompactionEnd(_ end: CompactionEnd) {
-        guard end.failure != nil else {
-            summaryFailures = 0
-            return
+    /// 把一场已接回来的对话当成当前的(启动恢复用;切回走 `resume`)
+    public func restore(_ session: SessionLog) {
+        adopt(session, backfill: .startup)
+    }
+
+    /// 两类 Agent 都接上了:收件口里有排着的输入(重启前收下没读的,ADR-0033 第 1 节第 8 条)就开一次运行
+    public func beginServing() {
+        guard let session, let inbox, hasQueued(inbox) else { return }
+        startRun(session: session, inbox: inbox)
+    }
+
+    /// 消息列表的投影变了:新落定的检查点报给组装根,摘要连续失败到了阈值提示一次
+    private func chatChanged() {
+        guard let session else { return }
+        let events = session.snapshotEvents()
+        reportCheckpoints(in: events, of: session)
+        noteCompactionFailures(in: events)
+    }
+
+    /// 压缩成功落下的检查点:`compaction/summary` 后面紧跟的那条替换进来的 `user/message`(ADR-0033 第 11.3 节)。
+    /// 交出去的是存档要的几样:出处(会话 id + 事件序号)、原文、时刻
+    private func reportCheckpoints(in events: [SessionEvent], of session: SessionLog) {
+        var index = reportedCheckpoints
+        var records: [CheckpointRecord] = []
+        while index + 1 < events.count {
+            guard case .compactionSummary = events[index].data,
+                  case .userMessage(let message) = events[index + 1].data,
+                  events[index + 1].surfaceOp != nil, events[index + 1].surfaceOp != .append else {
+                index += 1
+                continue
+            }
+            let checkpoint = events[index + 1]
+            records.append(CheckpointRecord(journalID: session.id, ledgerSeq: checkpoint.seq.value,
+                                            text: SessionRequestAssembly.text(of: message.content),
+                                            recordedAt: Date(timeIntervalSince1970: Double(checkpoint.time) / 1000)))
+            index += 2
         }
-        summaryFailures += 1
-        DebugLog.write("摘要失败(连续第 \(summaryFailures) 次):\(end.failure ?? "")")
-        if summaryFailures == Self.summaryFailureNoticeThreshold {
-            feed?.addNotice("对话太长,已连续 \(summaryFailures) 次没能整理成检查点;上下文快满时请求可能失败。"
+        reportedCheckpoints = index
+        for record in records { onCheckpointRecorded?(record) }
+    }
+
+    /// 摘要连续失败达到阈值,消息列表里提示一次(ADR-0024 4.8);成功一次重新数。数的是「这一段末尾」连着几次失败,
+    /// 一次可能连落两次(步边界的与请求超长后的强制压缩),所以到了阈值就提示,不要求恰好等于
+    func noteCompactionFailures(in events: [SessionEvent]) {
+        guard let end = Self.trailingFailureStreak(in: events), end > noticedFailureEnd else { return }
+        var failures = 0
+        for event in events.reversed() {
+            guard case .compactionEnd(let data) = event.data else { continue }
+            guard data.error != nil else { break }
+            failures += 1
+        }
+        // 记号只在真的提示的那一次落下。没到阈值的那段不占记号:它的最早一条不变,占了之后同一段再失败就数不到阈值
+        guard failures >= Self.summaryFailureNoticeThreshold else { return }
+        noticedFailureEnd = end
+        feed?.addNotice("对话太长,已连续 \(failures) 次没能整理成检查点;上下文快满时请求可能失败。"
                             + "可以在菜单栏选「重新开始对话」另起一本(旧的归档,照常保留 30 天)")
-        }
     }
 
-    /// 重新开始(4.3 第 7 条):把当前这本账归档、另起一本;有运行在跑不做。
-    /// 判断之后当场占位:新账第一段当场发号(文件序在之后来的输入之前),整件事排进运行链——
-    /// 之后来的输入照常开运行,但排在它后面、接着新账做,重新开始不会被悄悄撤销。
+    /// 日志末尾那段连续的摘要失败:最早的一条压缩结束的序号;末尾没有失败(或没压缩过)为 nil
+    static func trailingFailureStreak(in events: [SessionEvent]) -> Int? {
+        var oldest: Int?
+        for event in events.reversed() {
+            guard case .compactionEnd(let data) = event.data else { continue }
+            guard data.error != nil else { break }
+            oldest = event.seq.value
+        }
+        return oldest
+    }
+
+    /// 接上对话时,这段连续失败已经提示过了就不再提示
+    static func alreadyNoticedStreak(in events: [SessionEvent]) -> Int {
+        guard let oldest = trailingFailureStreak(in: events) else { return 0 }
+        var failures = 0
+        for event in events.reversed() {
+            guard case .compactionEnd(let data) = event.data else { continue }
+            guard data.error != nil else { break }
+            failures += 1
+        }
+        return failures >= summaryFailureNoticeThreshold ? oldest : 0
+    }
+
+    /// 重新开始(4.3 第 7 条):当前这场对话归档、另起一场;有运行在跑不做。
+    /// 判断之后当场占位,整件事排进运行链——之后来的输入照常进收件口、开运行,但排在它后面、接着新的一场做,
+    /// 重新开始不会被悄悄撤销
     public func startOver() async -> StartOverOutcome {
-        await awaitRestore()
         guard !ledgerBusy else { return .busy }
         startOverPending = true
-        let tape = journal?.makeTape()
         let work = enqueue { [weak self] () -> StartOverOutcome in
             guard let self else { return .done }
             defer { self.startOverPending = false }
-            return await self.restartLedger(tape)
+            return await self.restartDialogue()
         }
         onStartOverClaimed?()
         return await work.value
     }
 
-    private func restartLedger(_ tape: SessionTape?) async -> StartOverOutcome {
-        let archived = lastSessionID
-        var newHead: String?
-        if let journal, let tape {
-            await tape.record(.sessionStart(.init(kind: .agent, model: modelName)))
-            await tape.record(.ledgerRestart(.init(archived: archived)))
-            guard await tape.failedWrites == 0 else {
-                try? FileManager.default.removeItem(at: journal.fileURL(for: tape.id))
+    /// 换一场对话时,旧的一场收件口里还没读的输入带过去:这时没有运行在跑,两格里的都是没读的(换对话的间隙里来的话);
+    /// 接在新的一场排队格的末尾,旧的那场里作废——换对话不该让用户刚说的话没了,也不该在切回旧的那场时再说一遍
+    func carryUnreadInputs(from old: SessionCore.AgentInbox, to fresh: SessionCore.AgentInbox) {
+        let unread = ((try? old.nextTurn) ?? []) + ((try? old.nextStep) ?? [])
+        // 一句一句搬:先进新的一场,再从旧的那场里作废这一句。先清后搬的话,搬一半出错,那句就两头都没有了
+        for message in unread {
+            do {
+                try fresh.append(.nextTurn, message)
+                try old.remove(messageId: message.id)
+            } catch {
+                DebugLog.write("换对话时旧的一场没收完的输入没带过去(\(message.id)):\(error)")
+                break
+            }
+        }
+    }
+
+    /// 当前这场对话先写完盘再搁下(文件留着,30 天内可切回),新建一场并记下谱系。
+    /// 新的一场建不出来、或旧的写不进盘,就什么都不换
+    private func restartDialogue() async -> StartOverOutcome {
+        guard let fresh = try? sessions.create(kind: AgentSessions.dialogueKind, model: modelName) else {
+            feed?.addNotice("没能新建会话记录,没有重新开始:对话照旧接着")
+            return .notSaved
+        }
+        let old = session
+        let archived = old?.id
+        if let old {
+            do {
+                try await sessions.store.flush(old)
+            } catch {
+                sessions.store.remove(fresh.id)  // 新的一场还没写过,不落盘
                 feed?.addNotice("没能写入会话记录,没有重新开始:对话照旧接着")
                 return .notSaved
             }
-            newHead = tape.id
         }
-        lastSessionID = newHead
-        lastLog = nil
-        unjournaledEntries = []
-        summaryFailures = 0
-        feed?.startOver()
+        // 从这里到接上新的这一场之间不能有等待:一等待,这期间收下的输入就写进正要搁下的旧的一场,带不到
+        // 新的一场来。旧的一场等接上之后再搁下
+        var lineage: [String: JSONValue] = [:]
+        if let archived { lineage["archived"] = .string(archived) }
+        do {
+            try fresh.append(.plugin(PluginRecord(type: VelaRecordType.ledgerRestart.rawValue, data: .object(lineage))))
+        } catch {
+            DebugLog.write("重新开始的谱系记录没记上:\(error)")
+        }
+        feed?.reset()
+        let carried = inbox
+        adopt(fresh, backfill: .startup)
+        if let carried, let freshInbox = inbox { carryUnreadInputs(from: carried, to: freshInbox) }
+        feed?.addNotice("已重新开始:旧的归档,照常保留 30 天")
+        if let old { await sessions.retire(old) }
         return .done
     }
 }

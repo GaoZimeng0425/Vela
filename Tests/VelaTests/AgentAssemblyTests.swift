@@ -56,7 +56,7 @@ struct AgentAssemblyTests {
         }
     }
 
-    private func makeRig(store: EventStore, journal: SessionJournal? = nil, main mainModel: Model, worker workerModel: Model,
+    private func makeRig(store: EventStore, sessions: AgentSessions = AgentSessions(), main mainModel: Model, worker workerModel: Model,
                          said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -74,10 +74,10 @@ struct AgentAssemblyTests {
                               frontmostBundleID: { nil }, landing: { $0 })
         }
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
-        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), journal: journal, feed: feed,
+        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), sessions: sessions, feed: feed,
                                    context: InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, journal: journal, releasePointing: {}, archiver: archiver))
+                                         approvals: approvals, sessions: sessions, releasePointing: {}, archiver: archiver))
         let capture = UtteranceCapture(transcriber: Transcriber(said), status: Panel(), selectedText: { selection },
                                        onUtterance: { agents.utterance($0) })
         let dictation = HoldingDictation()
@@ -233,19 +233,23 @@ struct AgentAssemblyTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-assembly-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("events.sqlite")
-        let journal = SessionJournal(directory: directory.appendingPathComponent("sessions"))
+        let sessionsRoot = directory.appendingPathComponent("sessions")
+        let firstSessions = try AgentSessions(root: sessionsRoot) { _ in }
         // 上一个进程:派了一件,干活 Agent 一直没做完
         let firstMain = Model([MainAgentNodeTests.dispatch("desktop", "建备忘录"), WorkerAgentPoolTests.say("派了")])
         let stuckWorker = Model([WorkerAgentPoolTests.say("x")], holding: [1])
-        let first = await makeRig(store: try EventStore(url: url), journal: journal, main: firstMain, worker: stuckWorker)
+        let first = await makeRig(store: try EventStore(url: url), sessions: firstSessions, main: firstMain, worker: stuckWorker)
         first.agents.entries.typed("建备忘录")
         try await first.until { first.board.allCards.first?.column == .running }
         await first.main.settle()
         let taskID = try #require(first.board.allCards.first?.taskID)
+        // 上一个进程退出:主 Agent 的对话先落盘,写盘的句柄放开
+        if let session = first.main.session { await firstSessions.retire(session) }
 
         // 重启
+        let sessions = try AgentSessions(root: sessionsRoot) { _ in }
         let secondMain = Model([WorkerAgentPoolTests.say("上次那件没做完,进程重启了")])
-        let second = await makeRig(store: try EventStore(url: url), journal: journal, main: secondMain,
+        let second = await makeRig(store: try EventStore(url: url), sessions: sessions, main: secondMain,
                                    worker: Model([WorkerAgentPoolTests.say("x")]))
         #expect(second.board.card(taskID: taskID)?.column == .failed)
         #expect(second.board.card(taskID: taskID)?.steps.isEmpty == true)
@@ -257,27 +261,30 @@ struct AgentAssemblyTests {
         stuckWorker.release(1)
     }
 
-    @Test("拼账不等看板启动:组装一建好就回填历史;启动期攒着的话标「待发送」排在历史之后")
+    @Test("启动恢复不等看板启动:组装一建好就接回上一场对话、回填历史;启动期攒着的话标「待发送」排在历史之后")
     func restoreBeforeBoardStartup() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-early-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
+        let root = dir.appendingPathComponent("sessions")
+        let firstSessions = try AgentSessions(root: root) { _ in }
         let earlier = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("以前的回答")]), tools: FakeTools(), status: Panel(),
-                                      journal: journal)
+                                      sessions: firstSessions)
         earlier.receive(.person(id: "event:1", source: .text, transcript: "以前的话"))
         await earlier.settle()
+        if let session = earlier.session { await firstSessions.retire(session) }
 
+        let sessions = try AgentSessions(root: root) { _ in }
         let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let feed = ChatFeed()
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
-        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: tools, status: Panel(), journal: journal,
-                                   feed: feed, restoring: Task.detached { journal.restoreLedger() })
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: tools, status: Panel(), sessions: sessions,
+                                   feed: feed)
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
-                                         approvals: TaskCardApprover(), journal: journal, releasePointing: {}))
+                                         approvals: TaskCardApprover(), sessions: sessions, releasePointing: {}))
         agents.entries.typed("启动时说的")  // 看板还没启动,入口没开
-        await main.awaitRestore()
-        #expect(main.lastLog != nil)
+        await agents.recovered.value
+        #expect(main.session != nil)
         #expect(feed.messages.map(\.kind) == [.user("以前的话", .text), .assistant("以前的回答"), .user("启动时说的", .text)])
         #expect(feed.messages.last?.mark == .unsent)
     }

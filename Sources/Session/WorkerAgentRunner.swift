@@ -1,5 +1,6 @@
-import Foundation
 import AgentCore
+import Foundation
+import SessionCore
 import StatusSurface
 
 /// 派给干活 Agent 的一件任务(ADR-0024 4.2):一条 task.<kind> 事件就是一次运行。
@@ -44,7 +45,7 @@ public enum TaskOrigin: Sendable, Equatable {
 
 /// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
 public enum WorkerTaskProgress: Sendable, Equatable {
-    /// 开工;带这次运行的会话记录 id(运行中与崩溃后都能按它点开步骤)
+    /// 开工;带这次运行的会话 id(运行中与崩溃后都能按它点开步骤)
     case started(journalID: String?)
     /// 走了一步:工具名 + 一句话结果 + 调用 id(按它在会话记录里找这一步的工具结果全文)
     case step(tool: String, note: String, callID: String)
@@ -74,15 +75,15 @@ public struct WorkerTaskResult: Sendable, Equatable {
     }
 
     public let outcome: Outcome
-    /// 这次运行的会话记录 id(没有会话记录时为 nil)
+    /// 这次运行的会话 id(没有落盘的会话时为 nil)
     public let journalID: String?
     /// 捎话:读到几条、没读几条
     public let noticesRead: Int
     public let noticesUnread: Int
     /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节,任务卡上那一行用它);没数据为 nil
-    public let usage: TokenUsage?
+    public let usage: AgentCore.TokenUsage?
 
-    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: TokenUsage? = nil) {
+    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: AgentCore.TokenUsage? = nil) {
         self.outcome = outcome
         self.journalID = journalID
         self.noticesRead = noticesRead
@@ -91,9 +92,9 @@ public struct WorkerTaskResult: Sendable, Equatable {
     }
 }
 
-/// 干活 Agent 的运行器(ADR-0024 4.2):一次性的——每次 run 新建一份空白账(第一条是任务说明)、新开一个会话记录文件、
+/// 干活 Agent 的运行器(ADR-0024 4.2):一次性的——每次 run 新建一场会话(日志第一条是任务说明)、
 /// 新建执行器链与放行记忆,跑 AgentLoop,交一条结果就结束;不跨任务记忆。
-/// 捎话由节点适配器放进这次运行的收件口插队格(4.4 第 5 条),循环在下一个步边界读到;只交一条结果。
+/// 捎话由任务池放进这次运行的收件口插队格(4.4 第 5 条),循环在下一个步边界读到;只交一条结果。
 /// 停止 = 取消跑 run 的那个任务(卡片停止按钮直接取消;停止任务事件由适配器转成取消),交「已停止」的失败。
 /// 与 `MainAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
 @MainActor
@@ -106,7 +107,8 @@ public final class WorkerAgentRunner {
     private let approvals: TaskCardApprover
     /// 权限档与「始终允许」清单(ADR-0025):只套在当面来的任务上
     private let permissions: PermissionState
-    private let journal: SessionJournal?
+    /// 会话核心:一次运行一场会话,收件口与投影登记处都从这里来
+    private let sessions: AgentSessions
     private let modelName: String?
     private let frontmostBundleID: @Sendable () async -> String?
     /// Vela 以外的系统真实前台(状态块的前台轨迹;前台被抢走的线索)
@@ -139,7 +141,7 @@ public final class WorkerAgentRunner {
         frontmostBundleID: @escaping @Sendable () async -> String?,
         landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting,
         gate: any GateKeeping = RuleTableGateKeeper(),
-        journal: SessionJournal? = nil,
+        sessions: AgentSessions = AgentSessions(),
         modelName: String? = nil,
         frontmostName: @escaping @Sendable () -> String? = { nil },
         targetName: @escaping @Sendable () -> String? = { nil },
@@ -157,7 +159,7 @@ public final class WorkerAgentRunner {
         self.gate = gate
         self.approvals = approvals
         self.permissions = permissions
-        self.journal = journal
+        self.sessions = sessions
         self.modelName = modelName
         self.frontmostBundleID = frontmostBundleID
         self.frontmostName = frontmostName
@@ -171,70 +173,112 @@ public final class WorkerAgentRunner {
         self.status = status
     }
 
-    /// 捎话进插队格时的写法(id 用捎话事件的 id,会话记录据此把读走的条目对上事件)
-    public static func noticeMessage(id: String, text: String) -> InboxMessage {
-        InboxMessage(id: id, text: "〔主 Agent 捎话〕\n\(text)")
+    /// 开着的那几次运行(同一时间可能并发几件),按任务号
+    private var open: [String: SessionCore.AgentInbox] = [:]
+
+    /// 捎话进插队格时的写法(id 用捎话事件的 id,日志据此把读走的那条对上事件)
+    public static func noticeMessage(id: String, text: String) -> UserMessage {
+        UserMessage(id: id, content: [.text(TextBlock(text: "〔主 Agent 捎话〕\n\(text)"))], source: .user)
     }
 
-    /// 跑一次。inbox 由调用方建好交进来(捎话放进它的插队格);返回前关上并清空,没读的捎话计数并记进收尾行。
-    /// origin:这件任务是谁起的(ADR-0025)——只有当面来的才按对话窗口上的权限档、才套「始终允许」清单;
+    /// 这件任务在跑:把一句捎话放进它那次运行的插队格(下一个步边界读到)。没在跑返回 false
+    public func steer(taskID: String, _ message: UserMessage) -> Bool {
+        guard let inbox = open[taskID] else { return false }
+        do {
+            try inbox.append(.nextStep, message)
+            return true
+        } catch {
+            DebugLog.write("任务 \(taskID) 的捎话没放进插队格:\(error)")
+            return false
+        }
+    }
+
+    /// 跑一次。排队时附上的捎话(`notices`)开工前放进这次运行的插队格;返回前读出没读的条数、作废剩下的,
+    /// 记进收尾记录。origin:这件任务是谁起的(ADR-0025)——只有当面来的才按对话窗口上的权限档、才套「始终允许」清单;
     /// 默认按无人值守(从严):调用方不说来源的,不替用户放宽。
-    public func run(_ task: WorkerTask, inbox: AgentInbox, origin: TaskOrigin = .unattended,
+    public func run(_ task: WorkerTask, notices: [UserMessage] = [], origin: TaskOrigin = .unattended,
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
-        let start = JournalEntry.SessionStart(
-            kind: .task, frontApp: await frontmostBundleID(), model: modelName,
-            taskRun: .init(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq))
-        let tape = await journal?.open(start)
-        let recorder = AgentRecorder(tape: tape, model: modelName, started: .now)
-        progress(.started(journalID: tape?.id))
+        let frontApp = await frontmostBundleID()
+        guard let session = try? sessions.create(
+            kind: AgentSessions.taskKind, model: modelName, frontApp: frontApp,
+            taskRun: TaskRunHeader(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq)) else {
+            return WorkerTaskResult(outcome: .failed(.error, detail: "没能新建这次运行的会话"), journalID: nil,
+                                    noticesRead: 0, noticesUnread: notices.count)
+        }
+        let inbox = SessionCore.AgentInbox(session: session, handle: sessions.inboxHandle)
+        for message in notices {
+            do {
+                try inbox.append(.nextStep, message)
+            } catch {
+                DebugLog.write("捎给任务 \(task.taskID) 的一句话没进收件口:\(error)")
+            }
+        }
+        open[task.taskID] = inbox
+        progress(.started(journalID: session.id))
+        defer { open[task.taskID] = nil }
         // 工具目录到开工才定得下来:挂了 MCP 的,这时按需拉起 server、取工具清单(ADR-0018 第 2 条)。
         // 之后的执行器链照这份目录建,这次运行中途不变
         await tools.prepare()
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
-        let (events, counter) = makeEvents(recorder: recorder, progress: progress)
+        let (events, counter) = makeEvents(progress: progress)
 
-        let ledger = Conversation()
-        // 账上第一条是任务说明。它由循环入账(ADR-0028 第 1 节第 11 条):循环一进来就入账,所以序号就是账的下一条
+        // 日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条)
         let instruction = Self.render(task)
-        let firstSeq = ledger.nextSeq
-        await recorder.record(ledger: LedgerEntry(seq: firstSeq, kind: .item(.user(instruction), .append)))
         let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let loop = AgentLoop(
-            model: model, tools: executorChain(task, memory: memory, origin: origin, recorder: recorder, progress: progress),
+            model: model, tools: executorChain(task, memory: memory, origin: origin, session: session, progress: progress),
             sensors: sensors, system: profile.systemPrompt + skills, maxSteps: maxSteps, inbox: inbox,
-            compactor: compactor, modelName: modelName, runFirstSeq: firstSeq, events: events)
+            compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
+            images: sessions.images, events: events)
         let outcome = await withTaskTarget {
-            await drive(loop, ledger, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
+            await drive(loop, session, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
         }
-        let unread = inbox.discardAll()
-        let result = WorkerTaskResult(outcome: outcome.result, journalID: tape?.id,
+        // 没读的捎话:先读出条数,再作废剩下的(ADR-0033 第 11.4 节)
+        let unread = (try? inbox.nextStep) ?? []
+        do {
+            try inbox.clear()
+        } catch {
+            DebugLog.write("任务 \(task.taskID) 结束时插队格没清掉:\(error)")
+        }
+        let result = WorkerTaskResult(outcome: outcome.result, journalID: session.id,
                                       noticesRead: counter.read, noticesUnread: unread.count, usage: outcome.usage)
-        await recorder.end(outcome.journal, reason: outcome.reason, rules: memory.snapshot,
-                           taskRun: Self.runEnd(result, unread: unread))
+        note(.taskRunEnd, Self.runEnd(result, unread: unread), in: session)
+        await sessions.retire(session)
         return result
+    }
+
+    /// 这次运行里追加一条 Vela 自有的记录(门控裁决、收尾);载荷的形状与转换器给旧数据写的一致
+    private func note(_ type: VelaRecordType, _ value: some Encodable, in session: SessionLog) {
+        do {
+            let payload = try JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(value))
+            try session.append(.plugin(PluginRecord(type: type.rawValue, data: payload)))
+        } catch {
+            DebugLog.write("任务会话的 \(type.rawValue) 没写进:\(error)")
+        }
     }
 
     // MARK: - 私有
 
     /// 这件任务的事件实例:每个任务新建一个(ADR-0028),任务之间互不串。
-    /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序——落盘要先于界面,所以会话记录最先;
-    /// 然后是运行器自己关心的两种播报;再是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
-    func makeEvents(recorder: AgentRecorder,
-                    progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
+    /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序:先是运行器自己关心的两种播报;
+    /// 再是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
+    func makeEvents(progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
         let events = LoopEvents()
-        recorder.register(on: events)
         let counter = NoticeCounter()
-        events.on("干活 Agent 运行器") { [counter] (_: InputRead) in counter.noteRead() }
+        // 捎话读进入账(任务说明不是从收件口来的,不计)
+        events.on("干活 Agent 运行器") { [counter] (event: InputDidArrive) -> AddedEntries in
+            if event.id != nil { counter.noteRead() }
+            return .noOpinion
+        }
         events.on("干活 Agent 运行器") { (event: ToolFinished) in
             await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
         }
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
         // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节),记端用这次运行的;排在空转识别与调用规则之前(注册的先后就是收到的先后)
         ModelRetryHook(policy: retryPolicy,
-                       journal: { await recorder.retry($0) },
                        report: { [weak self] attempt in await self?.showRetry(attempt) },
                        clear: { [weak self] in await self?.clearRetry() },
                        on: events)
@@ -263,14 +307,23 @@ public final class WorkerAgentRunner {
     }
 
     /// 执行器链:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具
-    private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, origin: TaskOrigin, recorder: AgentRecorder,
+    private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, origin: TaskOrigin, session: SessionLog,
                                progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> any ToolExecuting {
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
                                           onSettled: { _ in progress(.approvalSettled) })
         // Webhook、定时起头的任务一律按「标准」、不套「始终允许」清单(ADR-0025):面板上的档位是用户当面选的,管不到后台
         let live = origin == .person ? permissions : nil
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
-                                  memory: memory, permissions: live, onDecision: { decision in await recorder.gate(decision) })
+                                  memory: memory, permissions: live, onDecision: { decision in
+                                      // 门控裁决直接追加进这场会话(ADR-0033 第 11.3 节);日志的锁自己管并发
+                                      if let payload = try? JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(decision)) {
+                                          do {
+                                              try session.append(.plugin(PluginRecord(type: VelaRecordType.gate.rawValue, data: payload)))
+                                          } catch {
+                                              DebugLog.write("门控裁决没记进会话:\(error)")
+                                          }
+                                      }
+                                  })
         let listed = KnownTools(inner: gated)
         let landed = landing(listed)  // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
@@ -282,75 +335,69 @@ public final class WorkerAgentRunner {
     /// 一次运行的结局(内部;`truncatedEnding` 的结论直接单测,端到端走真循环的那条在 `LoopWiringTests` 末尾)
     struct Ending {
         let result: WorkerTaskResult.Outcome
-        let journal: JournalEntry.SessionEnd.Outcome
         let reason: String?
-        /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节);没有数据为 nil
-        let usage: TokenUsage?
+        /// 这次运行各条回复的用量合计(ADR-0026 第 3 节);没有数据为 nil
+        let usage: AgentCore.TokenUsage?
 
-        init(result: WorkerTaskResult.Outcome, journal: JournalEntry.SessionEnd.Outcome, reason: String?,
-             usage: TokenUsage? = nil) {
+        init(result: WorkerTaskResult.Outcome, reason: String?, usage: AgentCore.TokenUsage? = nil) {
             self.result = result
-            self.journal = journal
             self.reason = reason
             self.usage = usage
         }
     }
 
-    /// 结局映射(ADR-0026 4.2、第 6、8 节):截断、步数用尽、原地打转(带原因)各按各的交;
-    /// `usage` 是这次运行账上各条回复的用量合计——跑完以后再数(跑之前数只有旧账,这次的回复还没进去)
-    private func drive(_ loop: AgentLoop, _ ledger: Conversation, opening: [OpeningInput], taskID: String) async -> Ending {
+    /// 结局映射(ADR-0026 4.2、第 6、8 节):截断、步数用尽、原地打转(带原因)各按各的交。
+    /// 一轮怎么收的尾循环已记进日志(`turn/end`),这里只把它交成结果事件
+    private func drive(_ loop: AgentLoop, _ session: SessionLog, opening: [OpeningInput], taskID: String) async -> Ending {
         do {
-            let outcome = try await loop.run(ledger, opening: opening)
-            let usage = Self.usageSum(of: outcome.conversation)
+            let outcome = try await loop.run(session, opening: opening)
+            let usage = Self.usageSum(in: session)
             // 输出被截断(ADR-0026 4.2):回复里原本带的工具调用全被丢下(droppedCalls > 0)就做不下去,交失败;
-            // 没带调用就是结论,照常交完成,结论末尾注明被截断。会话记录结局都用 .truncated
+            // 没带调用就是结论,照常交完成,结论末尾注明被截断
             if outcome.truncated {
                 return Self.truncatedEnding(outcome, usage: usage)
             }
             if outcome.hitStepLimit {
                 // 收尾一问(ADR-0026 第 6 节)的回答在 finalText:非空时详情就是它,为空退回原来的文字
                 let detail = outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步还没做完" : outcome.finalText
-                return Ending(result: .failed(.stepsExhausted, detail: detail), journal: .stepLimit, reason: detail, usage: usage)
+                return Ending(result: .failed(.stepsExhausted, detail: detail), reason: detail, usage: usage)
             }
             if outcome.stuck {
                 let detail = Self.stuckDetail(outcome.stuckReason ?? .refused, finalText: outcome.finalText)
-                return Ending(result: .failed(.stuck, detail: detail), journal: .stuck, reason: detail, usage: usage)
+                return Ending(result: .failed(.stuck, detail: detail), reason: detail, usage: usage)
             }
             let conclusion = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), journal: .done,
-                          reason: nil, usage: usage)
+            return Ending(result: .completed(conclusion: conclusion.isEmpty ? "完成" : conclusion), reason: nil, usage: usage)
         } catch let aborted as LoopAborted {
-            let usage = Self.usageSum(of: aborted.conversation)
+            let usage = Self.usageSum(in: session)
             // 先看停止:等放行时被停止,放行以拒绝返回、循环报的是放行被拒,但这次运行是被停下的
             if aborted.underlying is CancellationError || Task.isCancelled {
                 _ = approvals.takeTimedOut(taskID: taskID)  // 等过时限后又被停止:记号也清掉,不留给同号的下一次
-                return Ending(result: .failed(.stopped, detail: nil), journal: .interrupted, reason: "已停止", usage: usage)
+                return Ending(result: .failed(.stopped, detail: nil), reason: "已停止", usage: usage)
             }
             if let denied = aborted.underlying as? GateDenied {
                 let detail = approvals.takeTimedOut(taskID: taskID)
                     ? "等 \(approvals.timeoutDescription)无人处理,按拒绝收尾:\(denied.reason)" : denied.reason
-                return Ending(result: .failed(.approvalDenied, detail: detail), journal: .denied, reason: detail, usage: usage)
+                return Ending(result: .failed(.approvalDenied, detail: detail), reason: detail, usage: usage)
             }
             let detail = "\(aborted.reason):\(aborted.underlying.localizedDescription)"
-            return Ending(result: .failed(.error, detail: detail), journal: .failed, reason: detail, usage: usage)
+            return Ending(result: .failed(.error, detail: detail), reason: detail, usage: usage)
         } catch {
-            let usage = Self.usageSum(of: ledger)
             let detail = error.localizedDescription
-            return Ending(result: .failed(.error, detail: error.localizedDescription), journal: .failed, reason: detail,
-                          usage: usage)
+            return Ending(result: .failed(.error, detail: detail), reason: detail, usage: Self.usageSum(in: session))
         }
     }
 
     /// 被截断的结局:丢过调用(回复里原本带的)交失败、详情是已写的文字;没丢就是结论,末尾注明被截断
-    static func truncatedEnding(_ outcome: LoopOutcome, usage: TokenUsage?) -> Ending {
+    static func truncatedEnding(_ outcome: LoopOutcome, usage: AgentCore.TokenUsage?) -> Ending {
         if outcome.droppedCalls > 0 {
             let detail = outcome.finalText.isEmpty ? nil : outcome.finalText
             let reason = detail ?? "输出被截断"
-            return Ending(result: .failed(.truncated, detail: detail), journal: .truncated, reason: reason, usage: usage)
+            return Ending(result: .failed(.truncated, detail: detail), reason: reason, usage: usage)
         }
         let written = outcome.finalText.trimmingCharacters(in: .whitespacesAndNewlines)
         let conclusion = written.isEmpty ? "完成(输出被截断)" : written + "(输出被截断)"
-        return Ending(result: .completed(conclusion: conclusion), journal: .truncated, reason: nil, usage: usage)
+        return Ending(result: .completed(conclusion: conclusion), reason: nil, usage: usage)
     }
 
     /// 原地打转的详情,照认出它的那路信号写(对用户都叫「原地打转」,看板上的失败原因只有 stuck 一种):
@@ -369,9 +416,12 @@ public final class WorkerAgentRunner {
         return finalText.isEmpty ? base : base + ":\(finalText)"
     }
 
-    /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节);一条带用量的都没有为 nil
-    static func usageSum(of conversation: Conversation) -> TokenUsage? {
-        .sum(conversation.entries.compactMap(\.usage))
+    /// 这次运行里各条回复的用量合计(ADR-0026 第 3 节):每条 `assistant/message` 带的用量;一条都没报为 nil
+    static func usageSum(in session: SessionLog) -> AgentCore.TokenUsage? {
+        .sum(session.snapshotEvents().compactMap { event in
+            guard case .assistantMessage(let data) = event.data, let usage = data.usage else { return nil }
+            return SessionRequestAssembly.usage(usage)
+        })
     }
 
     /// 账上第一条:任务说明(作为这次运行的指令)。有资料段时,首行多一个「有资料段」标志,
@@ -406,14 +456,15 @@ public final class WorkerAgentRunner {
         return result.ok ? line : "失败:\(line)"
     }
 
-    static func runEnd(_ result: WorkerTaskResult, unread: [InboxMessage]) -> JournalEntry.TaskRunEnd {
+    static func runEnd(_ result: WorkerTaskResult, unread: [UserMessage]) -> TaskRunEnd {
+        let unreadNotices = unread.map { SessionRequestAssembly.text(of: $0.content) }
         switch result.outcome {
         case .completed(let conclusion):
             return .init(result: "completed", conclusion: conclusion, noticesRead: result.noticesRead,
-                         unreadNotices: unread.map(\.text), usage: result.usage)
+                         unreadNotices: unreadNotices, usage: result.usage)
         case .failed(let failure, let detail):
             return .init(result: "failed", failureReason: failure.rawValue, detail: detail, noticesRead: result.noticesRead,
-                         unreadNotices: unread.map(\.text), usage: result.usage)
+                         unreadNotices: unreadNotices, usage: result.usage)
         }
     }
 }

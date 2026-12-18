@@ -65,8 +65,8 @@ final class AgentCommands {
         }
     }
 
-    /// 对话窗口 /compact:主 Agent 的账手动压一次;在跑时不做,提示先停止。成功与没东西可压是一句告知(念出式样、随后淡出),
-    /// 其余按错误提示
+    /// 对话窗口 /compact:把当前这场对话手动压一次(ADR-0033 第 11.3 节:事件追加进日志,不再有「没存下」这一分支,
+    /// 写不进盘按出错提示);在跑时不做,提示先停止。成功与没东西可压是一句告知(念出式样、随后淡出),其余按错误提示
     func compact() async {
         switch await main.compact() {
         case .done:
@@ -77,8 +77,6 @@ final class AgentCommands {
             status.show(.error("正在进行中:先按 Esc 停下来,再压缩"))
         case .failed(let why):
             status.show(.error("没能压缩:\(why)"))
-        case .notSaved:
-            status.show(.error("没能写入会话记录,没有压缩"))
         case .cancelled:
             notify("已取消压缩")
         }

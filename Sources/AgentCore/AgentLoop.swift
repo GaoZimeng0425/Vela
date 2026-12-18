@@ -480,6 +480,7 @@ public struct AgentLoop: Sendable {
                         surfaceOp: .replace(startSeq: head, endSeq: head), sourceEventSeqs: [head])
                 return
             }
+            // 第 0 位还不是系统消息(本场会话第一次开轮):追加就是第 0 位
             try put(.systemMessage(SystemMessageData(turn: turn, step: 0, message: message)), surfaceOp: .append)
         }
 
@@ -911,7 +912,8 @@ public struct AgentLoop: Sendable {
             }
 
             // 一轮收尾(ADR-0026 第 6 节):挂钩能再发一次请求,一轮里循环只答应一次。
-            // 收尾那一步不算进步数;收尾请求自己出错就退回原来的结局,不因收尾而改变
+            // 收尾那一步不算进步数;收尾这一步模型出错就退回原来的结局,不因收尾而改变(挂钩在收尾这一步出错,
+            // 照其余各步一样按出错收尾)
             let closing = try await events.emit(TurnWillEnd(reason: reason, step: lastStep))
             try await recordAdded(closing.added)
             var outcome = LoopOutcome(finalText: done.finalText, lastToolOK: done.lastToolOK, hitStepLimit: done.hitStepLimit,
@@ -921,9 +923,11 @@ public struct AgentLoop: Sendable {
                 do {
                     // 上一个步边界之后没有执行过调用:收尾那一步的步边界拿到的是空的(空转识别不重数上一批)
                     lastOutcomes = []
+                    // 收场的原因照原来的(到墙、原地打转、挂钩收的口):收尾那一问只换收口的文字
                     if case .turn(let closed) = try await step(maxSteps + 1, wrapUp: again) {
                         outcome = LoopOutcome(finalText: closed.finalText, lastToolOK: done.lastToolOK, hitStepLimit: done.hitStepLimit,
-                                              stuck: done.stuck, usage: usage, turn: turn, lastStep: lastStep)
+                                              stuck: done.stuck, boundaryEnding: done.boundaryEnding, usage: usage, turn: turn,
+                                              lastStep: lastStep)
                     }
                 } catch let aborted as LoopAborted where aborted.reason == LoopAborted.modelErrorReason {
                 }

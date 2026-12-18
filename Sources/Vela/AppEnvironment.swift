@@ -58,6 +58,25 @@ final class AppEnvironment: ObservableObject {
     let taskBoardStartup: Task<TaskBoardStartup.Outcome, Never>
     /// 上次启动已提示过的「看板跳过的事件」序号(UserDefaults 键):历史坏事件不每次启动都弹
     nonisolated private static let notifiedRejectionKey = "taskBoard.notifiedRejectionSeq"
+    /// 旧会话记录转换(ADR-0033 第 6 节)做过一次之后记在这里,以后启动不再转
+    nonisolated private static let sessionUpgradeDoneKey = "session.upgrade0033Done"
+
+    /// 旧会话记录转换的报告,在对话窗口里各占一行:转了多少场;没转成的每场一行(原样留着);警告每条一行。
+    /// 没有什么可转的返回空
+    nonisolated static func upgradeLines(_ report: SessionUpgradeReport) -> [String] {
+        guard !report.items.isEmpty || !report.warnings.isEmpty else { return [] }
+        let converted = report.items.count - report.failures.count
+        var lines = ["旧版的对话记录已经换成新的保存方式:\(converted) 场,原来的文件挪进了 ~/.vela/sessions/\(SessionUpgrade.archiveDirName)"]
+        for item in report.failures {
+            let why = item.checks.values.compactMap { reason -> String? in
+                if case .failed(let text) = reason { return text }
+                return nil
+            }.joined(separator: ";")
+            lines.append("有一场旧记录没能转过来,原样留在 ~/.vela/sessions 里(\(item.sessionID)):\(why)")
+        }
+        lines += report.warnings.map { "转换旧记录时:\($0)" }
+        return lines
+    }
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
@@ -190,43 +209,61 @@ final class AppEnvironment: ObservableObject {
             // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作之前,
             // 前台不是动作目标就先等用户停手、把它切过来
             foreground: .live(target: actionTarget))
-        // 会话记录(ADR-0020):听写一场一个 JSONL;主 Agent 那一本长期会话分段记(ADR-0024 4.8 第 8 条)。
-        // 保留 30 天(主链上仍要用的段留得更久)、原始录音只留 7 天
-        let journal = SessionJournal(directory: VelaHome.url("sessions"))
-        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话记录清理前先对一遍记忆(先补后删,4.9 第 9 条)
+        // 事件地基的问题怎么告诉用户(下面建会话核心就要用)
+        let notice = EventProblemNotice { text in
+            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
+        }
+        // 会话核心(ADR-0033):~/.vela/sessions 下一场会话一个 JSONL——主 Agent 的对话、干活任务、听写都在这里;
+        // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
+        let sessionsRoot = VelaHome.url("sessions")
+        let reportSessionProblem: @Sendable (String) -> Void = { text in
+            FileHandle.standardError.write(Data("[vela-session] \(text)\n".utf8))  // 不看调试开关:丢记录要能被看见
+            notice.announce(.error(text, area: .storage))
+        }
+        let sessions: AgentSessions
+        do {
+            sessions = try AgentSessions(root: sessionsRoot, warnings: reportSessionProblem)
+        } catch {
+            reportSessionProblem("会话目录建不出来,这次启动的对话不会保存:\(error)")
+            sessions = AgentSessions()
+        }
+        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话清理前先对一遍记忆(先补后删,4.9 第 9 条)
         let memory = MemoryStore(directory: VelaHome.url("memory"))
         let memoryArchiver = MemoryArchiver(store: memory)
         // 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出;对账时据它分辨在跑的任务
         let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
-        // 对账按「本进程开的运行」分辨在跑的任务:本进程发过号的记录 id(journal 自己记),不比墙钟
-        let ensureArchived: @Sendable (ArchiveCollector) -> Set<String> = {
-            memoryArchiver.ensureArchived($0, board: taskBoard, openedHere: journal.isOpenedHere)
-        }
-        // 启动时在后台读一遍主 Agent 的链:拼账交给主 Agent(不占主线程,装好即回填窗口),同一份解析留给启动清理
-        // (看板重放完才清,见下);之后每天清一次(菜单栏应用常驻不重启,只在启动时清录音会远超 7 天);目录不进 Time Machine
-        let loading = Task.detached { () -> MainLedgerSegments? in
-            journal.excludeFromBackup()
-            return journal.loadMainLedger()
-        }
-        let restoring = Task.detached { () -> RestoredLedger? in
-            await loading.value.map { journal.restoreLedger(from: $0) }
-        }
-        Task.detached {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(86_400))
-                journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, ensureArchived: ensureArchived)
+        let ensureArchived: @Sendable (ArchiveCollector) -> Set<String> = { memoryArchiver.ensureArchived($0, board: taskBoard) }
+        // 首次启动:旧格式的会话记录转成事件日志(ADR-0033 第 6 节),主 Agent 接回上一场对话之前做完。只做一次(做过记在偏好里);
+        // 转换器自己幂等,提交做到一半的下次启动由它的恢复例程接着做——所以开关等这一轮收尾了才落。
+        // 报告的警告与没转成的场次在对话窗口各占一行(`upgradeLines`)
+        let defaults = UserDefaults.standard
+        let upgrade: Task<[String], Never>
+        let persisted = sessions.persistence != nil
+        if persisted && !defaults.bool(forKey: Self.sessionUpgradeDoneKey) {
+            upgrade = Task.detached { () -> [String] in
+                do {
+                    let report = try await SessionUpgrade.run(journalRoot: sessionsRoot)
+                    if report.settled {
+                        defaults.set(true, forKey: Self.sessionUpgradeDoneKey)
+                    } else {
+                        reportSessionProblem("旧会话记录的转换没收尾(有做到一半的提交),下次启动接着做")
+                    }
+                    return Self.upgradeLines(report)
+                } catch {
+                    reportSessionProblem("旧会话记录没能转换,下次启动再试:\(error)")
+                    return []
+                }
             }
+        } else {
+            upgrade = Task { [] }
         }
         let dictationMode = dictation ?? DictationFlow(
             transcriber: transcriber, injector: injector, status: captureStatus,
-            sound: sound, stats: stats, journal: journal
+            sound: sound, stats: stats, sessions: sessions
         )
         // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。内建默认表见 BuiltinRoutes;加载时按任务协议的规则校验(TaskRouteRules)。
         // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
-        let notice = EventProblemNotice { text in
-            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
-        }
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
         // 用户定义的干活 Agent(~/.vela/agents,ADR-0016 第 1 条):启动时读一次,内建的加用户的,同名覆盖内建的。
         // 要在建路由表之前读:默认表里的节点、入口重载器换表用的 agent 类型清单都从它来
@@ -279,13 +316,18 @@ final class AppEnvironment: ObservableObject {
             defaults.set(summary.notifiedThrough, forKey: AppEnvironment.notifiedRejectionKey)
             return outcome
         }
-        // 启动清理等看板重放完再对账(重放到一半的卡看着像没结束,会被当成在跑或照记录补);用拼账那份解析,做完就放掉。
-        // taskBoardStartup 挂住(事件日志读不完)时启动清理不跑,loading 的那份解析也一直留在内存里(这个任务攥着它);
-        // 每日清理照常跑(自己现读主链,不等看板)
-        Task.detached { [taskBoardStartup] in
+        // 记录目录不进 Time Machine 备份:保留期管不到备份里的副本。保留期清理:启动时等看板重放完再对账
+        // (重放到一半的卡看着像没结束,会被当成在跑或照记录补);之后每天清一次(菜单栏应用常驻不重启,
+        // 只在启动时清录音会远超 7 天)
+        Task.detached { [taskBoardStartup, upgrade] in
             _ = await taskBoardStartup.value
-            journal.prune(keepingDays: SessionJournal.retentionDays, audioKeepingDays: 7, mainLedger: await loading.value,
-                          ensureArchived: ensureArchived)
+            _ = await upgrade.value
+            sessions.excludeFromBackup()
+            await sessions.prune(ensureArchived: ensureArchived)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(86_400))
+                await sessions.prune(ensureArchived: ensureArchived)
+            }
         }
         // 两类 Agent(ADR-0024 第 6 节第 6 步):主 Agent 只派活、转述;干活 Agent 一次性、执行类工具只在它们手里。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
@@ -319,7 +361,7 @@ final class AppEnvironment: ObservableObject {
                 // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
                 landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
-                gate: RuleTableGateKeeper(), journal: journal, modelName: ModelPreferences.brainModel,
+                gate: RuleTableGateKeeper(), sessions: sessions, modelName: ModelPreferences.brainModel,
                 frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 前台轨迹:系统真实前台(排除 Vela)
                 targetName: { actionTarget.name },  // 状态块另列动作目标
                 context: contextState,
@@ -333,11 +375,11 @@ final class AppEnvironment: ObservableObject {
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
-                                                memory: MemoryAccess(store: memory, journal: journal), profiles: workerProfiles)
+                                                memory: MemoryAccess(store: memory, sessions: sessions), profiles: workerProfiles)
         let main = MainAgentRunner(
             model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
-            journal: journal,  // 会话记录;重启后从这里拼回长期会话的账(ADR-0024 4.8)
+            sessions: sessions,  // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: ModelPreferences.brainModel, feed: chatFeed,
             context: PermissionAwareContext(  // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
                 base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
@@ -345,16 +387,15 @@ final class AppEnvironment: ObservableObject {
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
-                model: brainModel, modelName: ModelPreferences.brainModel),
-            restoring: restoring)
+                model: brainModel, modelName: ModelPreferences.brainModel))
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, journal: journal, releasePointing: { snapshotter.releasePointing() },
+            approvals: approvals, sessions: sessions, upgrade: upgrade, releasePointing: { snapshotter.releasePointing() },
             archiver: memoryArchiver))
         self.agents = agents
         let capture = UtteranceCapture(
-            transcriber: transcriber, status: captureStatus, sound: sound, journal: journal,
+            transcriber: transcriber, status: captureStatus, sound: sound, sessions: sessions,
             selectedText: { snapshotter.focusedSelectedText() },  // 选区随这句话带走,改写类的活要用
             onUtterance: { [agents] captured in agents.utterance(captured) })
         self.capture = capture

@@ -69,6 +69,13 @@ public actor EventHub {
         return record(event, source: source, hops: 0, rootSeq: nil)
     }
 
+    /// 重新拿回一次投递的产出句柄:重启后接着处理上次进程收下、还没读的输入时用(句柄随上一个进程没了,
+    /// 那条事件还在日志库里,深度与根序号照它算)。那条事件读不出(已清、读不出)为 nil
+    public func deliveryHandle(node: String, eventSeq: Int) async -> EmitHandle? {
+        guard let store, let event = try? store.events(in: eventSeq...eventSeq).events.first else { return nil }
+        return EmitHandle(nodeID: node, event: event, hub: self)
+    }
+
     /// 产出句柄交回的事件:深度 +1、根序号继承、来源 = 节点;类型须在节点声明的 produces 之内
     func emit(_ event: SourceEvent, from node: String, parent: SubscriberEvent) -> SubscriberEvent? {
         submitProduced(event, from: node, parent: parent).recorded

@@ -1,12 +1,12 @@
 import Foundation
 import Testing
-import TestWaits
 import AgentCore
 import Speaker
 import StatusSurface
 @testable import Session
 
-/// 主 Agent 的长期会话与收件口(ADR-0024 4.3、4.4):假模型,断言账、消息列表、播报。
+/// 主 Agent 的长期会话与收件口(ADR-0024 4.3、4.4;ADR-0033 第 11.4 节):假模型,断言发给模型的历史、消息列表、播报。
+/// 收下的输入进会话日志的收件口,读走时由循环入账;重启后没读的跟着日志接回来。
 @MainActor
 @Suite("MainAgentRunner", .timeLimit(.minutes(1)))
 struct MainAgentRunnerTests {
@@ -26,8 +26,8 @@ struct MainAgentRunnerTests {
     }
 
     private func runner(_ model: ControlledModel, feed: ChatFeed = ChatFeed(), speech: Speech = Speech(),
-                        journal: SessionJournal? = nil) -> MainAgentRunner {
-        MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), tts: speech, journal: journal,
+                        sessions: AgentSessions = AgentSessions()) -> MainAgentRunner {
+        MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), tts: speech, sessions: sessions,
                         modelName: "m", feed: feed)
     }
 
@@ -66,7 +66,8 @@ struct MainAgentRunnerTests {
         await model.waitForRequests(1)
         main.receive(.person(id: "event:2", source: .text, transcript: "顺便"))
         main.receive(Self.result(3))
-        #expect(feed.messages.last?.mark == .pending)
+        // 收下即上屏(ADR-0033 第 11.1 节:任务结果的行也在收下时出),标「待处理」
+        #expect(await feedSettled { feed.messages.count == 3 && feed.messages.suffix(2).allSatisfy { $0.mark == .pending } })
         model.release(1)
         await main.settle()
         #expect(model.requests.count == 3)
@@ -111,45 +112,40 @@ struct MainAgentRunnerTests {
         #expect(speech.spoken == ["语音的回答", "语音任务的结果"])
     }
 
-    @Test("重启:上次没读的任务结果记下、等 hub 重投时转述一轮(同一条只一轮);没读的用户的话标「未处理」、不自动跑")
-    func restoreResumesResults() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-main-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let journal = SessionJournal(directory: dir)
-        let first = ControlledModel([ControlledModel.call("click")], holding: [1])
-        let crashed = runner(first, journal: journal)
+    @Test("重启:上次收下没读的输入(用户的话、Webhook、定时、任务结果)跟着会话日志接回来,标「待处理」;两类 Agent 接上后接着处理,各入账一次;hub 重投同一条只回执")
+    func restartResumesUnreadInputs() async throws {
+        let (first, root) = try tempSessions("main-restart")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let crashedModel = ControlledModel([ControlledModel.call("click")], holding: [1])
+        let crashed = runner(crashedModel, sessions: first)
         crashed.receive(Self.typed)
-        await first.waitForRequests(1)
-        let notes = [crashed.receive(.person(id: "event:2", source: .text, transcript: "没来得及读")),
-                     crashed.receive(Self.result(3))]
-        for note in notes.compactMap({ $0 }) { _ = await TestWaits.finished(note) }  // 等旁注落盘;实现退化时当场报红,而不是挂死
-        #expect(notesWritten(in: dir, ids: ["event:2", "event:3"]))
+        await crashedModel.waitForRequests(1)
+        let unread = [MainAgentInput.person(id: "event:2", source: .text, transcript: "没来得及读"),
+                      MainAgentInput.event(id: "event:3", source: .webhook, title: "新 issue", body: "x", speaks: false),
+                      MainAgentInput.event(id: "event:4", source: .schedule, title: "早报", body: "y", speaks: false),
+                      Self.result(5)]
+        for input in unread { #expect(crashed.receive(input)) }
+        await crashed.flush()
+        await abandonProcess(crashed, sessions: first)
 
-        let second = ControlledModel([ControlledModel.say("t-3 好了")])
+        let reborn = try AgentSessions(root: root) { _ in }
+        let second = ControlledModel([ControlledModel.say("都处理了"), ControlledModel.say("都处理了")])
         let feed = ChatFeed()
-        let restarted = runner(second, feed: feed, journal: journal)
-        #expect(restarted.unreadEventIDs == ["event:3"])
-        #expect(!restarted.isRunning)  // 不从记录里读回来跑
-        #expect(feed.messages.contains { $0.kind == .user("没来得及读", .text) && $0.mark == .unprocessed })
-        // hub 重投:认出是上次没转述的,转述一轮;再投一次(读回 + 重投)也只一轮
-        #expect(restarted.claimUnreadEvent("event:3"))
-        restarted.receive(Self.result(3))
-        restarted.receive(Self.result(3))
+        let restarted = runner(second, feed: feed, sessions: reborn)
+        let session = try #require(await reborn.latestDialogue())
+        restarted.restore(session)
+        #expect(!restarted.isRunning)  // 两类 Agent 接上之前不开始处理
+        #expect(await feedSettled { feed.messages.filter { $0.mark == .pending }.count == 4 })
+        #expect(feed.messages.contains { $0.kind == .user("没来得及读", .text) })
+        #expect(feed.messages.contains { $0.kind == .eventLabel("新 issue", .webhook) })
+        #expect(feed.messages.contains { $0.kind == .eventLabel("早报", .schedule) })
+        // hub 把上次没收下回执的那条又投了一遍:已在收件口里,只回执、不重复入队
+        #expect(!restarted.receive(Self.result(5)))
+        restarted.beginServing()
         await restarted.settle()
-        #expect(second.requests.count == 1)
-        #expect(userTexts(second.requests[0]).last == "〔任务结果 · 任务 t-3 完成〕\n结论:好了")
-        crashed.stop()
-        first.release(1)
-        await crashed.settle()
+        let said = session.userTexts
+        for input in unread { #expect(said.filter { $0 == input.text }.count == 1, "\(input.id)") }
+        #expect(session.inboxQueues.nextTurn.isEmpty && session.inboxQueues.nextStep.isEmpty)
+        #expect(!feed.messages.contains { $0.mark != nil })
     }
-}
-
-/// 会话记录里有没有这些 id 的旁注。落盘是排队写的:调用前先等 `receive` 交回的写盘任务
-func notesWritten(in dir: URL, ids: Set<String>) -> Bool {
-    let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-    let noted = files.filter { $0.hasSuffix(".jsonl") }.flatMap { name -> [String] in
-        let lines = (try? SessionJournal.readLines(dir.appendingPathComponent(name))) ?? []
-        return lines.compactMap { if case .inboxNote(let note) = $0.entry { note.id } else { nil } }
-    }
-    return ids.isSubset(of: Set(noted))
 }

@@ -482,7 +482,7 @@ public enum MessageSource: Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, provider, model, replayState, callId, complete, reset, sections
+        case kind, provider, model, replayState, callId, complete, reset, sections, form
     }
 }
 
@@ -499,7 +499,14 @@ extension MessageSource: Codable {
         case "system-prompt":
             self = .systemPrompt(try SystemPromptMessageSource(from: decoder))
         case "runtime-context":
-            self = .runtimeContext(try RuntimeContextMessageSource(from: decoder))
+            // 形态是本构建不认识的(更新的构建写的新形态):同不认识的来源一样放行,整个来源对象原样留着,
+            // 不因此拒绝整条事件;认识 的形态照旧解成带类型的,别的解码错误照旧报出来
+            let form = try container.decodeIfPresent(String.self, forKey: .form)
+            if let form, ContextForm(rawValue: form) == nil {
+                self = .unknown(kind: "runtime-context", fields: try JSONValue(from: decoder))
+            } else {
+                self = .runtimeContext(try RuntimeContextMessageSource(from: decoder))
+            }
         case let other:
             self = .unknown(kind: other, fields: try JSONValue(from: decoder))
         }

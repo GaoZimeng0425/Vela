@@ -1,5 +1,6 @@
 import Foundation
 import AgentCore
+import SessionCore
 import Transcriber
 import StatusSurface
 import Speaker
@@ -40,17 +41,18 @@ public final class UtteranceCapture: SessionMode {
     private let transcriber: any Transcribing
     private let status: any StatusPresenting
     private let sound: any FeedbackSounding
-    private let journal: SessionJournal?
+    /// 会话核心(原话与录音记进会话记录;nil = 不记)
+    private let sessions: AgentSessions?
     private let selectedText: @Sendable () async -> String
     private let onUtterance: @MainActor (CapturedUtterance) -> Void
 
     public init(transcriber: any Transcribing, status: any StatusPresenting, sound: any FeedbackSounding = NoopSoundFeedback(),
-                journal: SessionJournal? = nil, selectedText: @escaping @Sendable () async -> String = { "" },
+                sessions: AgentSessions? = nil, selectedText: @escaping @Sendable () async -> String = { "" },
                 onUtterance: @escaping @MainActor (CapturedUtterance) -> Void) {
         self.transcriber = transcriber
         self.status = status
         self.sound = sound
-        self.journal = journal
+        self.sessions = sessions
         self.selectedText = selectedText
         self.onUtterance = onUtterance
     }
@@ -121,13 +123,26 @@ public final class UtteranceCapture: SessionMode {
         status.show(.idle)  // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)
     }
 
-    /// 原话与录音记进会话记录(一句一个文件;不是主 Agent 的账,不进主链)
+    /// 原话与录音记进会话记录(一句话一场会话;不是主 Agent 的对话)。载荷的形状与转换器给旧数据写的一致
     private func record(_ final: FinalTranscript, holdMs: Int, finalizeMs: Int) async {
-        guard let journal else { return }
-        let tape = await journal.open(.init(kind: .agent, model: nil, input: ChatFeed.Source.voice.rawValue))
-        await tape.record(.utterance(.init(text: final.text, degraded: final.degraded, segments: final.segments,
-                                           holdMs: holdMs, finalizeMs: finalizeMs)), audio: final.audio)
-        await tape.record(.sessionEnd(.init(outcome: final.text.isEmpty ? .empty : .done, reason: "已交给主 Agent",
-                                            totalMs: holdMs + finalizeMs)))
+        guard let sessions else { return }
+        let session: SessionLog
+        do {
+            session = try sessions.create(kind: AgentSessions.dialogueKind)
+        } catch {
+            DebugLog.write("按住说话的那句没记进会话(会话建不出来):\(error)")
+            return
+        }
+        var said = JournalEntry.Utterance(text: final.text, degraded: final.degraded, segments: final.segments,
+                                          holdMs: holdMs, finalizeMs: finalizeMs)
+        if let audio = final.audio { said.audio = sessions.saveAudio(audio, session: session) }
+        if let payload = try? JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(said)) {
+            do {
+                try session.append(.plugin(PluginRecord(type: VelaRecordType.utterance.rawValue, data: payload)))
+            } catch {
+                DebugLog.write("按住说话的那句没记进会话:\(error)")
+            }
+        }
+        await sessions.retire(session)
     }
 }

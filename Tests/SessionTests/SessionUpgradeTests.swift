@@ -1037,31 +1037,6 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
     }
 
-    // MARK: - prune 不清转换器的归档与暂存目录(评审 P1-2)
-
-    func testPruneKeepsArchiveAndStagingDirectories() throws {
-        let root = makeRoot()
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let journal = SessionJournal(directory: root, now: { now })
-        let fm = FileManager.default
-        let oldDate = now.addingTimeInterval(-40 * 86_400)
-        // 三个目录:普通附件目录(照常按龄清)、归档目录与暂存目录(转换器的,不能清)。
-        let attachment = root.appendingPathComponent("20261216-031106-b6c866", isDirectory: true)
-        let archive = root.appendingPathComponent(SessionUpgrade.archiveDirName, isDirectory: true)
-        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
-        for dir in [attachment, archive, staging] {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let file = dir.appendingPathComponent("keep.txt")
-            try Data("x".utf8).write(to: file)
-            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: dir.path)
-            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: file.path)
-        }
-        journal.prune(keepingDays: 30)
-        XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("keep.txt").path))
-        XCTAssertTrue(fm.fileExists(atPath: staging.appendingPathComponent("keep.txt").path))
-        XCTAssertFalse(fm.fileExists(atPath: attachment.path), "同样旧的普通附件目录照常被清")
-    }
-
     // MARK: - 写清单途中留下的临时文件(复核 P3)
 
     func testRunRemovesLeftoverPlanTemporaries() async throws {
