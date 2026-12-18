@@ -76,6 +76,8 @@ enum SessionUpgradeWriter {
     /// 种子构造:规划事件全部经线上形状转成 SessionEvent,SessionLog 逐条按 append 的同一套校验接纳,
     /// isSeeded=false 自动补尾部普通 session/end-seed(SessionLog.swift:127-129,ADR-0033 4.2
     /// 「continuation → end-seed」的落点:一场转换日志整体是恢复历史)。
+    /// 重跑确定性不含这一行:尾部自动补的 session/end-seed 的 time 是转换当下的时刻,
+    /// 两次转换只有它不同(其余事件的 time 一律取旧行的 timestamp)。
     static func makeLog(header: SessionHeader, plans: [UpgradePlannedEvent]) throws -> SessionLog {
         var seed: [SessionEvent] = []
         for (index, plan) in plans.enumerated() {
