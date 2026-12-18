@@ -1,0 +1,261 @@
+import Foundation
+import AgentCore
+
+/// 固定任务集对照(ADR-0026 第 5 节探针第二步):思考回传开 / 关两种模式,跑同一个真实循环、同一份提示词与挂钩,
+/// 只有工具和屏幕换成模拟的——不发到真桌面、不读真屏幕,所以结论只说明「多步任务里的判断与操作」,
+/// 不涉及真实应用的辅助功能读得准不准。真模型与工具目录由组装根递进来(`--selftest thinking`)。
+/// 两种模式之外一切相同:同一个模型、温度 0.2、同样的步数上限与挂钩;每个任务两种模式各跑 `reps` 遍,交替着跑。
+public enum AgentBench {
+    /// 一种模式:`carry` 为真是开了思考回传并开保留式思考,为假是今天的做法
+    public struct Mode: Sendable, Equatable {
+        public let carry: Bool
+        public init(carry: Bool) { self.carry = carry }
+        public var label: String { carry ? "开" : "关" }
+    }
+
+    public struct Options: Sendable {
+        public var modes: [Mode] = [Mode(carry: false), Mode(carry: true)]
+        public var reps = 2
+        /// 只跑这些任务(编号,如 W03、M05);nil = 全部
+        public var only: Set<String>?
+        public var maxWorkerSteps = 12
+        public var maxMainSteps = 6
+        /// 派活工具里列着的活的类型(与 `mainToolSpecs` 里写的一致)
+        public var dispatchKinds: [String]
+        /// 电脑操作干活 Agent 的工具目录(真目录:模型看到的说明与生产一样,执行落到模拟桌面)
+        public let workerToolSpecs: [ToolSpec]
+        /// 主 Agent 的工具目录(真目录,执行落到模拟的任务看板)
+        public let mainToolSpecs: [ToolSpec]
+        /// 这种模式用的模型(客户端按 `carry` 决定读不读思考、带不带回去、开不开保留式思考)
+        public let model: @Sendable (Mode) -> any LanguageModel
+
+        public init(workerToolSpecs: [ToolSpec], mainToolSpecs: [ToolSpec], dispatchKinds: [String],
+                    model: @escaping @Sendable (Mode) -> any LanguageModel) {
+            self.workerToolSpecs = workerToolSpecs
+            self.mainToolSpecs = mainToolSpecs
+            self.dispatchKinds = dispatchKinds
+            self.model = model
+        }
+    }
+
+    /// 一次运行的结果
+    public struct Row: Sendable, Equatable, Codable {
+        /// 任务编号(W = 电脑操作,M = 主 Agent)
+        public let task: String
+        public let title: String
+        /// 模式:开 / 关
+        public let mode: String
+        public let rep: Int
+        public let success: Bool
+        /// 没达成的判据
+        public let misses: [String]
+        /// 执行过的工具调用数
+        public let steps: Int
+        public let requests: Int
+        public let inputTokens: Int
+        public let outputTokens: Int
+        public let reasoningTokens: Int
+        public let seconds: Double
+        /// 怎么收的场:done / stuck / stepLimit / truncated / error:…
+        public let ending: String
+        /// 最后一句给主 Agent / 用户的话(截短)
+        public let finalText: String
+    }
+
+    /// 一组的汇总(同一类任务、同一种模式)
+    public struct Summary: Sendable, Equatable, Codable {
+        public let group: String
+        public let mode: String
+        public let runs: Int
+        public let success: Int
+        public let meanSteps: Double
+        public let meanInputTokens: Double
+        public let meanOutputTokens: Double
+        public let meanSeconds: Double
+    }
+
+    /// 电脑操作任务:一句任务说明 + 对最终状态的判据。判据拿到模拟桌面的最终状态与结论,交回没达成的那些(空 = 成功)
+    public struct WorkerTask: Sendable {
+        public let id: String
+        public let title: String
+        public let instruction: String
+        public let check: @Sendable (SimState, String) -> [String]
+        public init(id: String, title: String, instruction: String,
+                    check: @escaping @Sendable (SimState, String) -> [String]) {
+            self.id = id
+            self.title = title
+            self.instruction = instruction
+            self.check = check
+        }
+    }
+
+    /// 主 Agent 任务:几轮输入(用户的话,与之后喂回去的「任务 t-N 完成:…」——真机上也是结果回来才叫醒主 Agent)+ 判据。
+    /// 判据拿到每一轮的工具调用与每一轮的答复,交回没达成的那些
+    public struct MainTask: Sendable {
+        public let id: String
+        public let title: String
+        public let turns: [String]
+        public let check: @Sendable ([[ToolCall]], [String]) -> [String]
+        public init(id: String, title: String, turns: [String], check: @escaping @Sendable ([[ToolCall]], [String]) -> [String]) {
+            self.id = id
+            self.title = title
+            self.turns = turns
+            self.check = check
+        }
+    }
+
+    // MARK: - 入口
+
+    public static func run(_ options: Options) async -> [Row] {
+        let only = options.only
+        let workers = Self.workerTasks.filter { only?.contains($0.id) ?? true }
+        let mains = Self.mainTasks.filter { only?.contains($0.id) ?? true }
+        var rows: [Row] = []
+        for rep in 1...max(options.reps, 1) {
+            // 奇数遍先关后开、偶数遍先开后关:两种模式在时间上交替,别让一种总跑在前
+            let modes = rep % 2 == 1 ? options.modes : options.modes.reversed()
+            for task in workers {
+                for mode in modes { rows.append(await runWorker(task, mode, rep, options)) }
+            }
+            for task in mains {
+                for mode in modes { rows.append(await runMain(task, mode, rep, options)) }
+            }
+        }
+        return rows
+    }
+
+    public static func summarize(_ rows: [Row]) -> [Summary] {
+        let groups: [(String, (Row) -> Bool)] = [
+            ("worker", { $0.task.hasPrefix("W") }), ("main", { $0.task.hasPrefix("M") }), ("all", { _ in true }),
+        ]
+        let modes = Array(Set(rows.map(\.mode))).sorted()
+        return groups.flatMap { group, belongs in
+            modes.compactMap { mode in
+                let slice = rows.filter { belongs($0) && $0.mode == mode }
+                guard !slice.isEmpty else { return nil }
+                let n = Double(slice.count)
+                func mean(_ value: (Row) -> Double) -> Double { (slice.reduce(0) { $0 + value($1) } / n * 10).rounded() / 10 }
+                return Summary(group: group, mode: mode, runs: slice.count, success: slice.filter(\.success).count,
+                               meanSteps: mean { Double($0.steps) }, meanInputTokens: mean { Double($0.inputTokens) },
+                               meanOutputTokens: mean { Double($0.outputTokens) }, meanSeconds: mean { $0.seconds })
+            }
+        }
+    }
+
+    // MARK: - 跑一件任务
+
+    static func runWorker(_ task: WorkerTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
+        let tap = UsageTap(options.model(mode))
+        let desktop = SimDesktop(specs: options.workerToolSpecs)
+        let events = LoopEvents()
+        // 与干活 Agent 运行器同一个先后(WorkerAgentRunner.makeEvents),去掉记会话记录、状态块与浮窗这三样要真环境的
+        WrapUpPrompt(on: events)
+        SpinDetection(events)
+        CallRule(events)
+        let loop = AgentLoop(model: tap, tools: desktop, sensors: desktop, system: WorkerPrompts.desktop,
+                             maxSteps: options.maxWorkerSteps, events: events)
+        let clock = ContinuousClock()
+        let started = clock.now
+        var ending = "done"
+        var finalText = ""
+        do {
+            let outcome = try await loop.run(Conversation(), opening: [OpeningInput(id: nil, text: task.instruction)])
+            finalText = outcome.finalText
+            if outcome.truncated { ending = "truncated" } else if outcome.stuck { ending = "stuck" }
+            else if outcome.hitStepLimit { ending = "stepLimit" }
+        } catch {
+            ending = "error:\(String(describing: type(of: error)))"
+        }
+        let (state, steps) = await desktop.report()
+        let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(state, finalText)
+        return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
+                   steps: steps, requests: tap.requests, inputTokens: tap.input, outputTokens: tap.output,
+                   reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started), ending: ending,
+                   finalText: String(finalText.prefix(160)))
+    }
+
+    static func runMain(_ task: MainTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
+        let tap = UsageTap(options.model(mode))
+        let board = SimMainTools(specs: options.mainToolSpecs, kinds: options.dispatchKinds)
+        let clock = ContinuousClock()
+        let started = clock.now
+        var ledger = Conversation()
+        var calls: [[ToolCall]] = []
+        var replies: [String] = []
+        var ending = "done"
+        for text in task.turns {
+            let before = await board.callCount()
+            let events = LoopEvents()
+            WrapUpPrompt(on: events)
+            SpinDetection(events)
+            CallRule(events)
+            // 每一轮新开一个收件口:对照里没有插队,结果都是当作下一轮的输入喂回去的
+            let loop = AgentLoop(model: tap, tools: board, sensors: nil, system: MainAgentPrompt.text,
+                                 maxSteps: options.maxMainSteps, inbox: AgentInbox(), events: events)
+            do {
+                let outcome = try await loop.run(ledger, opening: [OpeningInput(id: nil, text: text)])
+                ledger = outcome.conversation
+                replies.append(outcome.finalText)
+                calls.append(await board.calls(since: before))
+                if outcome.truncated { ending = "truncated" } else if outcome.stuck { ending = "stuck" }
+                else if outcome.hitStepLimit { ending = "stepLimit" }
+            } catch {
+                ending = "error:\(String(describing: type(of: error)))"
+                calls.append([])
+                replies.append("")
+                break
+            }
+        }
+        let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(calls, replies)
+        return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
+                   steps: calls.reduce(0) { $0 + $1.count }, requests: tap.requests, inputTokens: tap.input,
+                   outputTokens: tap.output, reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started),
+                   ending: ending, finalText: String((replies.last ?? "").prefix(160)))
+    }
+
+    static func seconds(_ duration: Duration) -> Double {
+        let parts = duration.components
+        return ((Double(parts.seconds) + Double(parts.attoseconds) / 1e18) * 10).rounded() / 10
+    }
+}
+
+/// 包住真模型,数请求数与 token(用量事件是客户端发的,ADR-0026 第 3 节)
+final class UsageTap: LanguageModel, @unchecked Sendable {
+    private let lock = NSLock()
+    private let inner: any LanguageModel
+    private var seen = 0
+    private var inTokens = 0
+    private var outTokens = 0
+    private var thoughtTokens = 0
+
+    init(_ inner: any LanguageModel) { self.inner = inner }
+
+    var requests: Int { lock.withLock { seen } }
+    var input: Int { lock.withLock { inTokens } }
+    var output: Int { lock.withLock { outTokens } }
+    var reasoning: Int { lock.withLock { thoughtTokens } }
+
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        lock.withLock { seen += 1 }
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in self.inner.stream(request) {
+                        if case .usage(let usage) = event {
+                            self.lock.withLock {
+                                self.inTokens += usage.input
+                                self.outTokens += usage.output
+                                self.thoughtTokens += usage.reasoningOutput ?? 0
+                            }
+                        }
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}

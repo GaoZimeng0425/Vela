@@ -67,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 runASRBaseline(dir: Self.optionValue(after: "asr-baseline", in: args))
             } else if args.contains("asr-smoke") {
                 runASRSmoke(dir: Self.optionValue(after: "asr-smoke", in: args))
+            } else if args.contains("thinking") {
+                runThinkingSelftest(scope: Self.optionValue(after: "thinking", in: args))
             } else {
                 runSelftest()
             }
@@ -90,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// --selftest 的子命令词表(optionValue 据此不把另一个子命令误当目录值)。
-    static let selftestKeywords: Set<String> = ["llm", "asr-baseline", "asr-smoke"]
+    static let selftestKeywords: Set<String> = ["llm", "asr-baseline", "asr-smoke", "thinking"]
 
     /// 子命令后跟的位置参数(目录等);不以 `-` 开头且不是另一个子命令才算值。
     static func optionValue(after keyword: String, in args: [String]) -> String? {
@@ -229,8 +231,59 @@ extension AppDelegate {
                     .map { "\($0.id)=\(row.perScenario[$0.id] ?? 0)/3" }.joined(separator: " ")
                 print("llm-bench \(row.candidate): \(row.correct)/\(row.total) 正确 | 中位 \(median) | 失败 \(row.failures) | \(detail)")
             }
+            // 用量与结束原因的形状(ADR-0026 第 3 节):文本模型带着工具目录发一次
+            await Self.probeBrain(key: key, effort: "low")
             await Self.probeVision(key: key)
             print("== LLM selftest 完成 ==")
+            NSApp.terminate(nil)
+        }
+    }
+}
+
+// MARK: - `--selftest thinking [pilot]`:思考回传开 / 关的固定任务集对照(ADR-0026 第 5 节探针第二步)
+
+extension AppDelegate {
+    /// 真模型、模拟桌面与模拟看板:不发到真桌面。不带参数是全量(20 条任务,两种模式各两遍);
+    /// `pilot` 是试跑(电脑操作、主 Agent 各一条多一点,各跑一遍),先看形状与花费再跑全量。
+    /// 每次运行打一行 `thinking-bench {JSON}`,汇总打 `thinking-bench-summary {JSON}`(键按字母序;中文转成 \u 转义,机器好读)
+    @MainActor
+    fileprivate func runThinkingSelftest(scope: String?) {
+        Task {
+            print("== Vela thinking selftest(思考回传开 / 关对照;模拟桌面,只发合成数据)==")
+            guard let key = APIKeys.resolveZAI() else {
+                print("thinking: 未配置 ZAI_API_KEY")
+                NSApp.terminate(nil)
+                return
+            }
+            let kinds: [(id: String, summary: String)] = [("desktop", "操作电脑:打开应用、点击、输入、整理文件"),
+                                                          ("rewrite", "改写选中文字")]
+            // 与真机的目录一样带上 look、read_image、find_control:执行落到模拟桌面,这里给的依赖不会被用到
+            let workerSpecs = ToolRegistry(vision: UnconfiguredModel(), screenshot: { nil },
+                                           finder: { _ in ControlSearch(elements: [], truncated: false) }).specs
+            var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: MainAgentTools.specs(kinds: kinds),
+                                             dispatchKinds: kinds.map(\.id)) { mode in
+                // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
+                var config = OpenAICompatibleClient.Config(apiKey: key)
+                config.model = ModelPreferences.brainModel
+                config.reasoningEffortSource = { ModelPreferences.reasoningEffort }
+                config.maxTokens = ModelPreferences.maxOutputTokens
+                config.carryReasoning = mode.carry
+                config.clearThinking = mode.carry
+                return OpenAICompatibleClient(config: config)
+            }
+            if scope == "pilot" {
+                options.reps = 1
+                options.only = ["W01", "W06", "M01", "M02"]
+            }
+            let rows = await AgentBench.run(options)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            func line(_ value: some Encodable) -> String {
+                (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            }
+            for row in rows { print("thinking-bench " + line(row)) }
+            for summary in AgentBench.summarize(rows) { print("thinking-bench-summary " + line(summary)) }
+            print("== thinking selftest 完成 ==")
             NSApp.terminate(nil)
         }
     }
