@@ -81,9 +81,11 @@ public struct ProjectionCacheRecord: Sendable, Equatable, Codable {
         self.rows = rows
     }
 
-    /// zod 模式的值域(Int 已是安全整数,只剩非负与 -1 下限;spec.ts:30-31)。
+    /// zod 模式的值域(Int 已是安全整数,只剩非负与 -1 下限;spec.ts:30-31、53、57)。
     func isValid() -> Bool {
-        guard identity.createdAt >= 0 else { return false }
+        guard identity.createdAt >= 0,
+              identity.formatVersion.map({ $0 >= 0 }) ?? true,
+              identity.inheritedEventCount.map({ $0 >= 0 }) ?? true else { return false }
         for row in rows.values where row.ver < 0 || row.seq < -1 { return false }
         return true
     }
@@ -149,11 +151,15 @@ public final class SessionProjectionCache: Sendable {
     /// 去调日志、登记处或 store 的方法(要用的先在锁外取好),避免与热驱动互相等锁。
     private let lock = NSLock()
     nonisolated(unsafe) private var records: [SessionId: ProjectionCacheRecord]
-    nonisolated(unsafe) private var dirty: [SessionId: DirtyState] = [:]
+    /// 按会话对象存(DSH 的 `Map<Session, DirtyState>`,index.ts:111):同 id 移除后重建的新会话
+    /// 与旧会话的收尾写各记各的,旧会话晚到的写不会清掉新会话的计数与计时器。
+    nonisolated(unsafe) private var dirty: [ObjectIdentifier: DirtyState] = [:]
     nonisolated(unsafe) private var warningHandler: (@Sendable (String) -> Void)?
 
     /// 每会话的写 behind 簿记(只给活会话;处置时清掉;DSH DirtyState,index.ts:89-94)。
     private struct DirtyState {
+        /// 这份簿记属于哪个会话对象;地址被别的新对象复用时算没有。
+        weak var session: SessionLog?
         /// 上一次落盘以来已提交的事件数。
         var pending: Int = 0
         /// 间隔触发:干净写之后的第一条脏事件武装,写的时候撤掉。
@@ -167,6 +173,8 @@ public final class SessionProjectionCache: Sendable {
     ///   - writeEveryEvents: 两个强制点之间凑满多少条已提交事件就强制落一次盘。
     ///   - writeIntervalMilliseconds: 两个强制点之间脏检查点最长可以不写的时间。
     ///   - clock: 间隔触发用的时钟。
+    ///   - warningHandler: 警告的去处。**接线时必须传**:装载告警、fail-soft 落盘失败、冷读写回
+    ///     失败都只走这个口子(DSH 一律走 logger.warn),不传就是静默丢弃。
     public init(registry: SessionProjectionRegistry,
                 store: SessionStore,
                 root: URL,
@@ -211,8 +219,8 @@ public final class SessionProjectionCache: Sendable {
         _ = store.addDisposalHandler { [weak self] session in
             guard let self else { return }
             self.scheduleFlush(session, trigger: "detach")
-            self.markClean(session.id)
-            self.lock.withLock { self.dirty[session.id] = nil }
+            self.markClean(session)
+            self.forgetDirty(session)
         }
     }
 
@@ -231,15 +239,24 @@ public final class SessionProjectionCache: Sendable {
         let expected = Self.lifecycleIdentityOf(meta)
         guard let record = lock.withLock({ records[meta.id] }),
               Self.currentLifecycleMatches(record.identity, expected) else { return nil }
-        return Self.viewRecord(record, keys: keys, registry: registry)
+        return viewRecord(record, id: meta.id, keys: keys)
     }
 
     /// 把选中的行折成一个绑在最低服务水位上的块(DSH `viewRecord`,index.ts:201-212):
-    /// 版本与模式都过得去的键才进块;水位是这份存量记录自己的位置。
-    private static func viewRecord(_ record: ProjectionCacheRecord,
-                                   keys: Set<String>?,
-                                   registry: SessionProjectionRegistry) -> ProjectionSnapshot? {
-        let values = (try? registry.viewCheckpoint(checkpointRows(record.rows), keys: keys)) ?? [:]
+    /// 版本与模式都过得去的键才进块;水位是这份存量记录自己的位置。视图函数自己抛错
+    /// (程序错误)时兜成「无可用行」并发警告——DSH 在这里把异常一路抛给列举的调用方
+    /// (index.ts:675-681 的 `viewSchema.parse` 没有 try);缓存不是权威,错误仍会在登记处的
+    /// 权威读路径上冒出来,这里不让列举读因为一份派生数据而失败。
+    private func viewRecord(_ record: ProjectionCacheRecord,
+                            id: SessionId,
+                            keys: Set<String>?) -> ProjectionSnapshot? {
+        let values: [String: JSONValue]
+        do {
+            values = try registry.viewCheckpoint(Self.checkpointRows(record.rows), keys: keys)
+        } catch {
+            warning("session projection cache: cached views for \"\(id)\" are unusable (cache is not authoritative): \(error)")
+            values = [:]
+        }
         var asOfSeq: Int?
         for (key, row) in record.rows where values[key] != nil {
             asOfSeq = min(asOfSeq ?? Int.max, row.seq)
@@ -252,17 +269,26 @@ public final class SessionProjectionCache: Sendable {
     /// `restoreFloor` 给的起点读存档日志的尾部接着折——「缓存状态 + 尾部重放 + view」的那一条
     /// 读配方(session-projection README 的 read recipe)。缓存从不自己读日志:`readTail(from)`
     /// 由调用方供给,必须返回从 seq `from` 起、连续的事件切片。刷新出的检查点写回(fail-soft、
-    /// fire-and-forget),第一次冷读造出行、以后的冷读有行可垫。日志缩水到行水位之下时登记处
-    /// 会拒绝并抛错(低一条的锚点干的活),调用方应从头重读。
+    /// fire-and-forget),第一次冷读造出行、以后的冷读有行可垫。日志缩水到行水位之下(排空有遗漏、
+    /// 存量日志被截短)时行不可用,登记处在 `baseSeq > 0` 下抛错:这里从头整段重读一遍——行可用性
+    /// 在整段日志上逐行判定,越过日志尾的行丢弃、该单元从初态整段重折,这正是 DSH 恒以整段日志
+    /// 冷读的语义(index.ts:288-307,它的注释把这条叫作 anchored floor 兜住的预期情形);回写照常,
+    /// 领先的坏行就此自愈。
     public func coldSnapshot(meta: SessionHeader,
                              inheritedEventCount: SessionLogOffset,
                              readTail: (_ from: SessionLogOffset) throws -> [SessionEvent]) throws -> ProjectionSnapshot {
         let identity = try identityOf(meta, inheritedEventCount)
         let checkpoint = Self.checkpointRows(recordFor(meta.id, expected: identity)?.rows ?? [:])
         let floor = registry.restoreFloor(checkpoint) ?? SessionLogOffset(unvalidated: 0)
-        let tail = try readTail(floor)
-        let restored = try registry.restore(checkpoint, events: tail, baseSeq: floor,
+        let restored: ProjectionRestoreResult
+        do {
+            restored = try registry.restore(checkpoint, events: try readTail(floor), baseSeq: floor,
                                             header: meta, inheritedEventCount: inheritedEventCount)
+        } catch where floor.value > 0 {
+            let zero = SessionLogOffset(unvalidated: 0)
+            restored = try registry.restore(checkpoint, events: try readTail(zero), baseSeq: zero,
+                                            header: meta, inheritedEventCount: inheritedEventCount)
+        }
         let id = meta.id
         let writeBack = restored.checkpoint
         Task { [weak self] in
@@ -311,7 +337,7 @@ public final class SessionProjectionCache: Sendable {
     /// 3. 整份替换该会话的记录。
     public func write(_ session: SessionLog) async throws {
         let rows = try registry.checkpoint(session)
-        markClean(session.id)
+        markClean(session)
         if let live = store.get(session.id), live === session {
             _ = try await store.flush(session)
         }
@@ -338,15 +364,32 @@ public final class SessionProjectionCache: Sendable {
     }
 
     /// 清一场会话的脏簿记(DSH `markClean`,index.ts:378-387):它的检查点正在写,计数归零、
-    /// 已武装的间隔计时器撤掉。
-    private func markClean(_ id: SessionId) {
+    /// 已武装的间隔计时器撤掉。只动这个会话对象自己的簿记。
+    private func markClean(_ session: SessionLog) {
         lock.withLock {
-            guard var state = dirty[id] else { return }
+            guard var state = dirtyState(of: session) else { return }
             state.pending = 0
             state.timer?.cancel()
             state.timer = nil
-            dirty[id] = state
+            dirty[ObjectIdentifier(session)] = state
         }
+    }
+
+    /// 会话处置后去掉它的脏簿记,顺手清掉会话对象已经释放的那些(不在 store 里的会话没有
+    /// 处置通知,靠这里收)。
+    private func forgetDirty(_ session: SessionLog) {
+        lock.withLock {
+            if dirtyState(of: session) != nil {
+                dirty[ObjectIdentifier(session)] = nil
+            }
+            dirty = dirty.filter { $0.value.session != nil }
+        }
+    }
+
+    /// 一场会话的脏簿记;必须在本锁内调。这个地址已经被别的新对象复用时算没有。
+    private func dirtyState(of session: SessionLog) -> DirtyState? {
+        guard let state = dirty[ObjectIdentifier(session)], state.session === session else { return nil }
+        return state
     }
 
     /// 事件观察者的入口:只动簿记与排程,不做 I/O、不折叠(见文件头锁的规矩)。
@@ -355,18 +398,19 @@ public final class SessionProjectionCache: Sendable {
             scheduleFlush(session, trigger: "turn/end")
             return
         }
-        let id = session.id
         lock.withLock {
-            var state = dirty[id] ?? DirtyState()
+            var state = dirtyState(of: session) ?? DirtyState(session: session)
             state.pending += 1
             if state.pending >= writeEveryEvents {
-                dirty[id] = state
+                dirty[ObjectIdentifier(session)] = state
                 scheduleFlush(session, trigger: "count threshold")
                 return
             }
             if state.timer == nil {
                 // 期限在武装时刻定死(DSH 的 setTimeout 记下当时刻 + 间隔):任务起跑的早晚
                 // 不改变到期点。首个脏事件武装,干净写之后重新武装(README 的粗粒度控制)。
+                // 任务强持有会话(DSH 的闭包同样持有):缓存比会话活得久时,会话最多被扣到这个
+                // 窗口到期为止,封顶就是一个间隔。
                 let deadline = self.clock.nowMilliseconds() + self.writeIntervalMilliseconds
                 state.timer = Task { [weak self, clock = self.clock] in
                     try? await clock.sleep(untilMilliseconds: deadline)
@@ -374,7 +418,7 @@ public final class SessionProjectionCache: Sendable {
                     await self.flushSoft(session, trigger: "interval")
                 }
             }
-            dirty[id] = state
+            dirty[ObjectIdentifier(session)] = state
         }
     }
 
@@ -431,8 +475,7 @@ public final class SessionProjectionCache: Sendable {
             guard isPathSafe(key) else { continue }
             guard let data = FileManager.default.contents(atPath: file.path),
                   let value = JSONValue.parse(String(decoding: data, as: UTF8.self)),
-                  case .number(let stamped) = value["version"] ?? .null,
-                  Int(stamped) == documentVersion,
+                  isCurrentDocumentVersion(value["version"] ?? .null),
                   let recordValue = value["record"] else { continue }
             let record: ProjectionCacheRecord
             do {
@@ -444,6 +487,14 @@ public final class SessionProjectionCache: Sendable {
             }
             records[key] = record
         }
+    }
+
+    /// 文档的版本戳是不是当前这一版(json 后端 format.ts:126 只做类型与成员判断):直接比数字,
+    /// 不经整数转换——坏掉的文档里什么数都可能有,`1e19`、无穷这类转整数会让进程当场崩;
+    /// 小数、NaN、别的版本一律不接受。
+    private static func isCurrentDocumentVersion(_ stamped: JSONValue) -> Bool {
+        if case .number(let number) = stamped { return number == Double(documentVersion) }
+        return false
     }
 
     /// 把一份模式过不了的存量记录挪出可读集,字节留在盘上供查看;同名备份盖旧
@@ -488,16 +539,17 @@ public final class SessionProjectionCache: Sendable {
         let fd = Darwin.open(temporary, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         if fd < 0 { throw posixError("open temporary file") }
         defer { Darwin.close(fd) }
+        // 改名成功之前的任何失败都清掉临时文件(atomic.ts:36-38),不留 `.tmp` 垃圾。
+        var renamed = false
+        defer { if !renamed { try? FileManager.default.removeItem(atPath: temporary) } }
         let written = data.withUnsafeBytes { buffer -> Int in
             guard let base = buffer.baseAddress else { return -1 }
             return Darwin.write(fd, base, buffer.count)
         }
         if written != data.count { throw posixError("write temporary file") }
         if Darwin.fsync(fd) != 0 { throw posixError("fsync temporary file") }
-        if Darwin.rename(temporary, path) != 0 {
-            try? FileManager.default.removeItem(atPath: temporary)
-            throw posixError("rename over record document")
-        }
+        if Darwin.rename(temporary, path) != 0 { throw posixError("rename over record document") }
+        renamed = true
         let directoryFD = Darwin.open(directory, O_RDONLY)
         if directoryFD < 0 { throw posixError("open record directory") }
         defer { Darwin.close(directoryFD) }

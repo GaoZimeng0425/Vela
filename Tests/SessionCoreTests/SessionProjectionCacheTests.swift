@@ -688,3 +688,161 @@ struct ProjectionCacheHydrateTests {
         #expect(storedRecord(root, "prepared-seeded")?.rows["cache-test/marks"]?.val == .array([.string("cached")]))
     }
 }
+
+// MARK: - 评审修复
+
+@Suite("评审修复:投影缓存")
+struct ProjectionCacheReviewFixTests {
+    @Test("坏掉的版本戳(超出整数范围、无穷、小数)读作不存在,不让进程崩")
+    func brokenVersionStampsReadAsAbsent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let record = "\"record\":{\"identity\":{\"formatVersion\":1,\"createdAt\":0,\"isSeeded\":false,\"inheritedEventCount\":0},\"rows\":{\"cache-test/marks\":{\"ver\":1,\"seq\":4,\"val\":[\"nope\"]}}}"
+        try seedRaw(root, "huge-stamp", "{\"version\":1e19,\(record)}")
+        try seedRaw(root, "infinite-stamp", "{\"version\":1e999,\(record)}")
+        try seedRaw(root, "fraction-stamp", "{\"version\":1.5,\(record)}")
+        // 构造缓存时就会装载这些文档:走到这里进程还活着。
+        let world = try makeWorld(root: root)
+        defer { removeWorld(world) }
+        #expect(world.cache.cachedSnapshot(headerOf("huge-stamp")) == nil)
+        #expect(world.cache.cachedSnapshot(headerOf("infinite-stamp")) == nil)
+        #expect(world.cache.cachedSnapshot(headerOf("fraction-stamp")) == nil)
+    }
+
+    @Test("身份里的格式代或切点是负数:记录过不了模式,挪备份并告警")
+    func negativeIdentityFieldsAreRejected() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rows = ["cache-test/marks": ProjectionCacheRow(ver: 1, seq: 4, val: .array([.string("x")]))]
+        try seedRecord(root, "negative-format", rows: rows,
+                       identity: ProjectionCacheIdentity(formatVersion: -1, createdAt: 0, isSeeded: false, inheritedEventCount: 0))
+        try seedRecord(root, "negative-cut", rows: rows,
+                       identity: ProjectionCacheIdentity(formatVersion: SESSION_FORMAT_VERSION, createdAt: 0,
+                                                         isSeeded: true, inheritedEventCount: -3))
+        let world = try makeWorld(root: root)
+        defer { removeWorld(world) }
+        #expect(world.cache.cachedSnapshot(headerOf("negative-format")) == nil)
+        #expect(world.cache.cachedSnapshot(headerOf("negative-cut", isSeeded: true)) == nil)
+        let siblings = try FileManager.default.contentsOfDirectory(atPath: recordPath(root, "negative-format").deletingLastPathComponent().path)
+        #expect(siblings.contains { $0.hasPrefix("negative-format.json.bak.") })
+        #expect(siblings.contains { $0.hasPrefix("negative-cut.json.bak.") })
+        #expect(world.warnings.contains("moved to"))
+    }
+
+    @Test("日志缩水到缓存水位之下:冷读从头整段重读、自愈,并把行写回到日志尾")
+    func coldReadHealsWhenLogShrankBelowRows() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // 缓存行盖到 seq 4,存量日志却只剩两条。
+        try seedRecord(root, "shrunken", rows: [
+            "cache-test/marks": ProjectionCacheRow(ver: 1, seq: 4, val: .array([.string("m0"), .string("m1"), .string("m2"), .string("m3"), .string("m4")])),
+            "cache-test/count": ProjectionCacheRow(ver: 1, seq: 4, val: .number(5)),
+        ], identity: ProjectionCacheIdentity(formatVersion: SESSION_FORMAT_VERSION, createdAt: 9,
+                                             isSeeded: false, inheritedEventCount: 0))
+        let world = try makeWorld(root: root)
+        defer { removeWorld(world) }
+        let counter = ApplyCounter()
+        _ = try world.registry.register(CountingUnit(counter: counter))
+        let meta = headerOf("shrunken", createdAt: 9)
+        let events = (0..<2).map { markEvent(seq: $0, ["m\($0)"]) }
+        let full = try world.registry.restore([:], events: events,
+                                              baseSeq: SessionLogOffset(unvalidated: 0),
+                                              header: meta, inheritedEventCount: SessionLogOffset(unvalidated: 0))
+        counter.reset()
+        let cached = try world.cache.coldSnapshot(meta: meta, inheritedEventCount: SessionLogOffset(unvalidated: 0),
+                                                  readTail: { from in Array(events.dropFirst(from.value)) })
+        #expect(cached == full.snapshot)
+        #expect(cached.asOfSeq == 1)
+        // 两行都越过了日志尾:都从初态整段重折,不是拿 5 当起点。
+        #expect(counter.value == 2)
+        // 领先的坏行被刷新成日志尾的行。
+        #expect(await waitFor {
+            storedRecord(root, "shrunken")?.rows["cache-test/marks"]?.seq == 1
+                && storedRecord(root, "shrunken")?.rows["cache-test/count"]?.seq == 1
+                && storedRecord(root, "shrunken")?.rows["cache-test/count"]?.val == .number(2)
+        })
+    }
+
+    @Test("缓存里只有一部分投影的行:冷读结果与从头折逐项相等")
+    func coldReadWithPartialRowsEqualsFullFold() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // 只有 marks 的行,没有 count 的行。
+        try seedRecord(root, "partial-rows", rows: [
+            "cache-test/marks": ProjectionCacheRow(ver: 1, seq: 2, val: .array([.string("m0"), .string("m1"), .string("m2")])),
+        ])
+        let world = try makeWorld(root: root)
+        defer { removeWorld(world) }
+        let counter = ApplyCounter()
+        _ = try world.registry.register(CountingUnit(counter: counter))
+        let meta = headerOf("partial-rows")
+        let events = (0..<5).map { markEvent(seq: $0, ["m\($0)"]) }
+        let full = try world.registry.restore([:], events: events,
+                                              baseSeq: SessionLogOffset(unvalidated: 0),
+                                              header: meta, inheritedEventCount: SessionLogOffset(unvalidated: 0))
+        counter.reset()
+        let cached = try world.cache.coldSnapshot(meta: meta, inheritedEventCount: SessionLogOffset(unvalidated: 0),
+                                                  readTail: { from in Array(events.dropFirst(from.value)) })
+        #expect(cached == full.snapshot)
+        // 缺行的单元从初态折整段。
+        #expect(counter.value == 5)
+    }
+
+    @Test("某个投影的版本号变了:它的行丢弃、从初态整段折,结果与从头折逐项相等")
+    func coldReadWithVersionMismatchEqualsFullFold() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // marks 的行是旧版本号折出的,count 的行版本对得上。
+        try seedRecord(root, "stale-version", rows: [
+            "cache-test/marks": ProjectionCacheRow(ver: 99, seq: 2, val: .array([.string("stale")])),
+            "cache-test/count": ProjectionCacheRow(ver: 1, seq: 2, val: .number(3)),
+        ])
+        let world = try makeWorld(root: root)
+        defer { removeWorld(world) }
+        let counter = ApplyCounter()
+        _ = try world.registry.register(CountingUnit(counter: counter))
+        let meta = headerOf("stale-version")
+        let events = (0..<5).map { markEvent(seq: $0, ["m\($0)"]) }
+        let full = try world.registry.restore([:], events: events,
+                                              baseSeq: SessionLogOffset(unvalidated: 0),
+                                              header: meta, inheritedEventCount: SessionLogOffset(unvalidated: 0))
+        counter.reset()
+        let cached = try world.cache.coldSnapshot(meta: meta, inheritedEventCount: SessionLogOffset(unvalidated: 0),
+                                                  readTail: { from in Array(events.dropFirst(from.value)) })
+        #expect(cached == full.snapshot)
+        // 版本对得上的行照常垫底,只折尾巴两条;marks 是最后一条 mark 事件的列表。
+        #expect(counter.value == 2)
+        #expect(cached.values["cache-test/marks"] == .array([.string("m4")]))
+    }
+
+    @Test("脏簿记按会话对象记:同 id 重建后,旧会话晚到的写不清新会话的计时器")
+    func dirtyBookkeepingIsKeyedBySessionObject() async throws {
+        let world = try makeWorld()
+        defer { removeWorld(world) }
+        let first = try world.store.create("s1")
+        try appendMark(first, ["old"])
+        world.store.remove("s1")
+        // 旧会话的收尾写落定:盘上是旧会话的行。
+        #expect(await waitFor { storedRecord(world.root, "s1")?.rows["cache-test/marks"]?.val == .array([.string("old")]) })
+        let second = try world.store.create("s1")
+        // 新会话的首次写落定:空日志,行水位 -1。
+        #expect(await waitFor { storedRecord(world.root, "s1")?.rows["cache-test/marks"]?.seq == -1 })
+        try appendMark(second, ["new"])
+        // 旧会话对象晚到的一次写(收尾写排在后台任务里时就可能这么晚)。
+        try await world.cache.write(first)
+        #expect(storedRecord(world.root, "s1")?.rows["cache-test/marks"]?.val == .array([.string("old")]))
+        // 新会话的间隔计时器没被它撤掉:到点照常落新会话的行。
+        world.clock.advance(by: 3_600_000)
+        #expect(await waitFor { storedRecord(world.root, "s1")?.rows["cache-test/marks"]?.val == .array([.string("new")]) })
+    }
+}
