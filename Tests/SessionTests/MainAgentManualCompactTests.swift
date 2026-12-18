@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 @testable import Session
 
@@ -145,7 +146,7 @@ struct MainAgentManualCompactTests {
         await summarizer.waitForRequests(1)
         flow.receive(.person(id: "typed:第三句", source: .text, transcript: "第三句"))
         summarizer.release(1)
-        #expect(await work.value == .done)
+        #expect(await TestWaits.value(work) == .done)  // 实现退化、压缩不收尾时当场报红,而不是挂死
         await flow.settle()
         #expect(flow.lastLog?.items.last == .assistant(AssistantMessage(text: "好")))
         let restarted = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), journal: journal)
@@ -172,7 +173,7 @@ struct MainAgentManualCompactTests {
         await summarizer.waitForRequests(1)
         #expect(flow.isCompacting)
         flow.stop()
-        #expect(await work.value == .cancelled)
+        #expect(await TestWaits.value(work) == .cancelled)  // 实现退化、压缩不收尾时当场报红,而不是挂死
         #expect(!flow.isCompacting)
         #expect(compacting == [true, false])
         #expect(flow.lastLog == before)

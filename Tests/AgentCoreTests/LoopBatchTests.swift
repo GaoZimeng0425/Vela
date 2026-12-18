@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 
 /// 一步执行多个调用(ADR-0026 第 7 节)与出错兜底(4.2、4.3)在循环里的行为。
@@ -66,13 +67,9 @@ struct LoopBatchTests {
             continuations.forEach { $0.resume() }
         }
 
-        /// 等到这些调用都已经进来(在等放行)就 true;等 5 秒还没到 false
-        func waitStarted(_ ids: [String]) async -> Bool {
-            for _ in 0..<1_000 {
-                if lock.withLock({ ids.allSatisfy { held[$0] != nil } }) { return true }
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-            return false
+        /// 等到这些调用都已经进来(在等放行)就 true;等 5 秒还没到 false(到点报红,不再等下去)
+        func waitStarted(_ ids: [String], sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+            await TestWaits.until(sourceLocation: sourceLocation) { lock.withLock { ids.allSatisfy { held[$0] != nil } } }
         }
 
         var started: [String] { lock.withLock { held.keys.sorted() } }
@@ -152,13 +149,9 @@ struct LoopBatchTests {
         return events
     }
 
-    /// 等到条件成立(最多 5 秒)
-    private func until(_ condition: @Sendable () -> Bool) async -> Bool {
-        for _ in 0..<1_000 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return false
+    /// 等到条件成立(最多 5 秒,到点报红记在调用处)
+    private func until(_ condition: @Sendable () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+        await TestWaits.until(sourceLocation: sourceLocation, condition)
     }
 
     // MARK: - 一步多个调用
@@ -369,7 +362,7 @@ struct LoopBatchTests {
         run.cancel()
         var ledger = Conversation()
         do {
-            _ = try await run.value
+            _ = try await TestWaits.result(run)
             Issue.record("应当被打断")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "打断")

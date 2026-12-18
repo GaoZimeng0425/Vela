@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 import AgentCore
 @testable import Session
 
@@ -111,8 +112,8 @@ struct LongSessionExitTests {
         await Task.yield()
         open.yield()
         open.finish()
-        #expect(await first.value == 1)
-        #expect(await second.value == 1)
+        #expect(await TestWaits.value(first) == 1)  // 实现退化、装账等不到时当场报红,而不是挂死
+        #expect(await TestWaits.value(second) == 1)
     }
 
     @Test("新账第一段写不进会话记录:不重新开始,账与界面都不清,提示用户")
