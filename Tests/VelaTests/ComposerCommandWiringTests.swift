@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Session
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 组装根的接线(`ComposerCommandActions.wired(to:)`):AppEnvironment 在单测里建不起来(只有全量装配的 shared),
@@ -85,16 +86,21 @@ struct ComposerCommandWiringTests {
         let target = FakeTarget()
         let model = model(for: target)
         let textView = NSTextView()
-        await withCheckedContinuation { continuation in
-            target.onCompact = { continuation.resume() }
-            type("/compact", into: textView, model: model)
-            model.pick(model.state.candidates.first { $0.title == "/compact" }!)
+        // 实现退化、回调不来时,到上限报红、不再挂住
+        _ = await TestWaits.boundedOnMain {
+            await withCheckedContinuation { continuation in
+                target.onCompact = { continuation.resume() }
+                type("/compact", into: textView, model: model)
+                model.pick(model.state.candidates.first { $0.title == "/compact" }!)
+            }
         }
         #expect(target.calls == ["compact"])
-        let notice: String = await withCheckedContinuation { continuation in
-            target.onNotice = { continuation.resume(returning: $0) }
-            type("/reload", into: textView, model: model)
-            model.pick(model.state.candidates.first { $0.title == "/reload" }!)
+        let notice: String? = await TestWaits.boundedOnMain {
+            await withCheckedContinuation { continuation in
+                target.onNotice = { continuation.resume(returning: $0) }
+                type("/reload", into: textView, model: model)
+                model.pick(model.state.candidates.first { $0.title == "/reload" }!)
+            }
         }
         #expect(notice == "已重新加载")
     }
@@ -137,11 +143,11 @@ struct ComposerCommandWiringTests {
         let titles = model.state.candidates.map(\.title)
         #expect(titles.firstIndex(of: "/new").map { titles[$0 + 1] } == "/resume")
         #expect(titles.filter { $0.hasPrefix("/resume") } == ["/resume"])
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         model.close()
 
         try pickResume(textView, model)
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         let rows = model.state.candidates
         #expect(rows.map(\.title) == ["新一点的", "旧的事"])
         #expect(rows.map(\.detail) == ["\(MainAgentRunner.resumeTime(late)) · 4 条",
@@ -159,7 +165,7 @@ struct ComposerCommandWiringTests {
         target.resumables = []
         try pickResume(textView, model)
         #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint)
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         #expect(model.state.candidates.isEmpty && model.state.sections.first?.hint == ComposerCommands.noResumesHint)
         #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
     }
@@ -172,7 +178,7 @@ struct ComposerCommandWiringTests {
         let model = model(for: target)
         let textView = NSTextView()
         try pickResume(textView, model)
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
         let row = try #require(model.state.candidates.first)
 
         // 再弹出:后台那趟停在半路,这时用记下的表选中切回
@@ -192,10 +198,10 @@ struct ComposerCommandWiringTests {
         #expect(stale.isCancelled)
         target.holdList = false
         target.releaseList()
-        await stale.value
+        _ = await TestWaits.finished(stale)
         try pickResume(textView, model)
         #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint)  // 旧表没写回
-        await model.resumeLoad?.value
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
 
         // 收起弹窗:正在读的那趟作废
         target.holdList = true
@@ -208,7 +214,7 @@ struct ComposerCommandWiringTests {
         model.close()
         #expect(pending.isCancelled)
         target.releaseList()
-        await pending.value
+        _ = await TestWaits.finished(pending)
     }
 
     @Test("其余接线:重新开始、停止、任务面板、设置")

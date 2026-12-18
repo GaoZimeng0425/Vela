@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Testing
+import TestWaits
 @testable import EventCore
 @testable import Vela
 
@@ -263,7 +264,12 @@ private final class HubGate: @unchecked Sendable {
     private var watchers: [(Int, CheckedContinuation<Void, Never>)] = []
     private var cancelled = false
 
-    func wait() async -> IntakeOutcome {
+    /// 到上限(默认 5 秒)还没等到请求交进来:记一条失败、不再等,按 `.refused` 收场
+    func wait(sourceLocation: SourceLocation = #_sourceLocation) async -> IntakeOutcome {
+        await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWait() } ?? .refused
+    }
+
+    private func unboundedWait() async -> IntakeOutcome {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let (resumeNow, ready) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
                 arrived += 1
@@ -281,8 +287,12 @@ private final class HubGate: @unchecked Sendable {
 
     var arrivedCount: Int { lock.withLock { arrived } }
 
-    /// 等到挂住的个数;被取消(超过套件时限)时立即返回
-    func untilWaiting(_ count: Int) async {
+    /// 等到挂住的个数;到上限(默认 5 秒)没到齐:记一条失败、不再等。被取消(超过套件时限)时同样立即返回
+    func untilWaiting(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedUntilWaiting(count) }
+    }
+
+    private func unboundedUntilWaiting(_ count: Int) async {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let now = lock.withLock { () -> Bool in

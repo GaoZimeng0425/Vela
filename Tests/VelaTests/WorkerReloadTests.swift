@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
@@ -21,7 +22,12 @@ final class Latch: @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func wait() async {
+    /// 等门开。实现退化、门一直不开时,到上限(默认 5 秒)记一条失败、不再等
+    func wait(sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWait() }
+    }
+
+    private func unboundedWait() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let go = lock.withLock { () -> Bool in
                 if opened { return true }
@@ -296,8 +302,8 @@ struct ConfigReloaderTests {
         await entered.wait()
         let second = Task { await reloader.reload() }
         gate.open()
-        _ = await first.value
-        _ = await second.value
+        _ = await TestWaits.finished(first)
+        _ = await TestWaits.finished(second)
         #expect(log == ["开始 1", "换完 1", "开始 2", "换完 2"])
     }
 
