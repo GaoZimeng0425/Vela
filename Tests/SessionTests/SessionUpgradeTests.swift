@@ -818,8 +818,8 @@ final class SessionUpgradeTests: XCTestCase {
             (.rewritten, nil, .completed),
             (.denied, nil, .aborted(reason: .user)),
             (.interrupted, nil, .aborted(reason: .user)),
-            (.stepLimit, nil, .unknown(kind: "step-limit", fields: .object(["kind": .string("step-limit")]))),
-            (.stuck, nil, .unknown(kind: "stuck", fields: .object(["kind": .string("stuck")]))),
+            (.stepLimit, nil, .stepLimit),
+            (.stuck, nil, .stuck),
             (.truncated, nil, .maxTokens),
             (.failed, "接口报错", .error(LlmFailure(message: "接口报错", code: "UNKNOWN"))),
         ]

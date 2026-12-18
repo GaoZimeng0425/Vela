@@ -394,15 +394,78 @@ extension SystemPromptMessageSource {
     }
 }
 
+/// 上下文快照的一路贡献:哪个子系统的、给模型看的原文(llm/src/message.ts:95-100)。
+public struct ContextSnapshotSection: Sendable, Equatable, Codable {
+    /// 贡献方的名字。
+    public var name: String
+    /// 那一路给模型看的文本,与拼请求时一字不差。
+    public var text: String
+
+    public init(name: String, text: String) {
+        self.name = name
+        self.text = text
+    }
+}
+
+/// 生产方声明的「这份上下文是什么形态」(llm/src/message.ts:102-126 的 `ContextForm`)。
+public enum ContextForm: String, Sendable, Equatable, Codable {
+    case instructions
+    case catalog
+    case snapshot
+    case notice
+    case relay
+    case recall
+}
+
+/// `runtime-context` 来源带的字段(DSH `ContextFormed`,llm/src/message.ts:111-126):
+/// `form` 可以不声明——没声明的上下文是文档写明的缺省,「更早的 runtime-context 消息可以不带
+/// 结构化的快照贡献」(runtime-context.ts:30);声明了 `snapshot` 就必须带 `sections`,声明了
+/// `notice` 就必须带 `summary`,其余形态不带额外字段(追加时校验,见 `assertMessageEventShape`)。
+public struct RuntimeContextMessageSource: Sendable, Equatable, Codable {
+    public var form: ContextForm?
+    /// `form` 是 `snapshot` 时的各路贡献,按拼装顺序。
+    public var sections: [ContextSnapshotSection]?
+    /// `form` 是 `notice` 时的一行说明。
+    public var summary: String?
+
+    public init(form: ContextForm? = nil, sections: [ContextSnapshotSection]? = nil, summary: String? = nil) {
+        self.form = form
+        self.sections = sections
+        self.summary = summary
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, form, sections, summary
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        form = try container.decodeIfPresent(ContextForm.self, forKey: .form)
+        sections = try container.decodeIfPresent([ContextSnapshotSection].self, forKey: .sections)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode("runtime-context", forKey: .kind)
+        try container.encodeIfPresent(form, forKey: .form)
+        try container.encodeIfPresent(sections, forKey: .sections)
+        try container.encodeIfPresent(summary, forKey: .summary)
+    }
+}
+
 /// 消息(或注入内容)从哪来,用核心自己的词表(DSH `MessageSourceMap`)。
-/// DSH 的表可由插件声明合并扩展,消费者对不认识的 kind 放行、原样带着走;这里照它:认识的四种
-/// 解成带类型的分支,其余整个来源对象原样留在 `unknown` 里,读写不丢,也不因此拒绝整条事件
+/// DSH 的表可由插件声明合并扩展,消费者对不认识的 kind 放行、原样带着走;这里照它:认识的五种
+/// 解成带类型的分支(`runtime-context` 是 DSH 循环自己往表里声明的一种,runtime-context.ts:14),
+/// 其余整个来源对象原样留在 `unknown` 里,读写不丢,也不因此拒绝整条事件
 /// (与事件类型不同:事件类型不认识又没标可忽略才拒绝,见 `SessionEventData`)。
 public enum MessageSource: Sendable, Equatable {
     case user
     case model(ModelMessageSource)
     case tool(ToolMessageSource)
     case systemPrompt(SystemPromptMessageSource)
+    /// 运行时上下文快照(Vela 的观察条目走它,ADR-0033 第 1 节第 9 条)。
+    case runtimeContext(RuntimeContextMessageSource)
     /// 本构建不认识的来源:判别键与全部字段原样保留。
     case unknown(kind: String, fields: JSONValue)
 
@@ -413,6 +476,7 @@ public enum MessageSource: Sendable, Equatable {
         case .model: return "model"
         case .tool: return "tool"
         case .systemPrompt: return "system-prompt"
+        case .runtimeContext: return "runtime-context"
         case .unknown(let kind, _): return kind
         }
     }
@@ -434,6 +498,8 @@ extension MessageSource: Codable {
             self = .tool(try ToolMessageSource(from: decoder))
         case "system-prompt":
             self = .systemPrompt(try SystemPromptMessageSource(from: decoder))
+        case "runtime-context":
+            self = .runtimeContext(try RuntimeContextMessageSource(from: decoder))
         case let other:
             self = .unknown(kind: other, fields: try JSONValue(from: decoder))
         }
@@ -449,6 +515,8 @@ extension MessageSource: Codable {
         case .tool(let source):
             try source.encode(to: encoder)
         case .systemPrompt(let source):
+            try source.encode(to: encoder)
+        case .runtimeContext(let source):
             try source.encode(to: encoder)
         case .unknown(_, let fields):
             var container = encoder.singleValueContainer()

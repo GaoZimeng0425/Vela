@@ -23,6 +23,20 @@ public func assertMessageEventShape(_ event: SessionEvent, subject: String) thro
             throw SessionError.invalidPayload("\(subject) message has invalid source")
         }
     }
+    // 声明了形态就要带齐那种形态的字段(DSH `ContextFormed` 的合同,llm/src/message.ts:102-109):
+    // snapshot 必带 sections、notice 必带 summary;其余形态与没声明的不带。
+    func requireContextFormFields(_ source: MessageSource) throws {
+        guard case .runtimeContext(let formed) = source else { return }
+        let valid: Bool
+        switch formed.form {
+        case .snapshot?: valid = formed.sections != nil && formed.summary == nil
+        case .notice?: valid = formed.summary != nil && formed.sections == nil
+        default: valid = formed.sections == nil && formed.summary == nil
+        }
+        if !valid {
+            throw SessionError.invalidPayload("\(subject) runtime-context source does not carry the fields its form requires")
+        }
+    }
     let message: SessionMessage
     switch event.data {
     case .userMessage(let m):
@@ -73,8 +87,10 @@ public func assertMessageEventShape(_ event: SessionEvent, subject: String) thro
         if m.toolCallId != m.source.callId {
             throw SessionError.invalidPayload("\(subject) message has mismatched tool call ids")
         }
-    case .user, .developer:
-        break
+    case .user(let m):
+        try requireContextFormFields(m.source)
+    case .developer(let m):
+        try requireContextFormFields(m.source)
     }
 }
 
