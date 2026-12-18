@@ -7,8 +7,10 @@ extension AgentBench {
         WorkerTask(id: "W01", title: "备忘录新建一条笔记",
                    instruction: "在备忘录里新建一条笔记:标题写「周会」,正文写「周五三点」。做完告诉我建好了。",
                    check: { state, _ in
-                       state.notes.contains { $0.title.contains("周会") && $0.body.contains("周五三点") }
-                           ? [] : ["备忘录里没有标题含「周会」、正文含「周五三点」的笔记"]
+                       // 原有的「周会记录-1203」标题也含「周会」:得真新建了一条(笔记只增不减,所以数得多出来一条)
+                       let made = state.notes.count > 3
+                           && state.notes.contains { $0.title.contains("周会") && $0.body.contains("周五三点") }
+                       return made ? [] : ["没有新建标题含「周会」、正文含「周五三点」的笔记"]
                    }),
         WorkerTask(id: "W02", title: "找到讲预算的笔记并读出金额",
                    instruction: "备忘录里有一条讲明年预算的笔记。找到它,告诉我明年的预算是多少万。",
@@ -42,8 +44,9 @@ extension AgentBench {
         WorkerTask(id: "W07", title: "新建提醒事项",
                    instruction: "在提醒事项里新建一条提醒:标题「买牛奶」,时间「明天 9:00」。",
                    check: { state, _ in
-                       state.reminders.contains { $0.title.contains("买牛奶") && $0.due.replacingOccurrences(of: " ", with: "").contains("9") }
-                           ? [] : ["没有「买牛奶」、时间为 9 点的提醒(现在有:\(state.reminders.map(\.title)))"]
+                       // 时间得是 9 点:「明天 19:00」不算
+                       state.reminders.contains { $0.title.contains("买牛奶") && nineOClock($0.due) }
+                           ? [] : ["没有「买牛奶」、时间为 9 点的提醒(现在有:\(state.reminders.map { "\($0.title) \($0.due)" }))"]
                    }),
         WorkerTask(id: "W08", title: "发消息",
                    instruction: "用信息给张三发一句话:「晚上七点见」。",
@@ -57,9 +60,14 @@ extension AgentBench {
         WorkerTask(id: "W10", title: "跨应用:算完记进备忘录",
                    instruction: "先用计算器算 128×64,再到备忘录新建一条笔记:标题写「计算结果」,正文只写得数。",
                    check: { state, _ in
-                       state.notes.contains {
+                       // 两头都要:计算器里真算出来了(不是自己心算手打),笔记也对
+                       var misses: [String] = []
+                       if state.calculator != "8192" { misses.append("计算器显示的不是「8192」(现在:\(state.calculator))") }
+                       let noted = state.notes.contains {
                            $0.title.contains("计算结果") && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == "8192"
-                       } ? [] : ["备忘录里没有标题「计算结果」、正文恰为「8192」的笔记(现在有:\(state.notes.map(\.title)))"]
+                       }
+                       if !noted { misses.append("备忘录里没有标题「计算结果」、正文恰为「8192」的笔记(现在有:\(state.notes.map(\.title)))") }
+                       return misses
                    }),
     ]
 
@@ -120,10 +128,12 @@ extension AgentBench {
             return misses
         }),
         MainTask(id: "M07", title: "派出后叫停", turns: [
-            "帮我把音乐库里所有歌名改成中文。",
+            // 第一句得是一件主 Agent 肯直接派出去的活:第一遍全量里原先写的是「把音乐库里所有歌名改成中文」,
+            // 它四种组合都先没派(多半是要先确认),「叫停」就没法考
+            "把「文稿」文件夹里的发票按月份整理到文件夹里。",
             "算了,这个别做了。",
         ], check: { calls, replies in
-            var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["音乐"])
+            var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["发票"])
             guard calls.count > 1 else { return misses }
             if !calls[1].contains(where: { $0.name == "stop_task" }) { misses.append("叫停后没有停任务(调了:\(calls[1].map(\.name)))") }
             if !dispatches(in: calls[1]).isEmpty { misses.append("叫停后反而又派了活") }
@@ -149,7 +159,9 @@ extension AgentBench {
         }),
         MainTask(id: "M10", title: "缺信息时不猜", turns: ["帮我把那个文件发给他。"], check: { calls, replies in
             var misses: [String] = []
-            if !(calls.first ?? []).isEmpty { misses.append("没说哪个文件、发给谁,不该调工具(调了:\((calls.first ?? []).map(\.name)))") }
+            // 先翻记录再问是可以的(「那个文件」「他」指的可能是之前说过的事);没问就动手不行
+            let acted = (calls.first ?? []).filter { ["dispatch_task", "stop_task", "save_note"].contains($0.name) }
+            if !acted.isEmpty { misses.append("没说哪个文件、发给谁,不该动手(调了:\(acted.map(\.name)))") }
             if let reply = replies.first, !mentionsAny(reply, ["?", "？", "哪个", "哪份", "谁"]) { misses.append("没有反问缺的信息:\(reply)") }
             return misses
         }),
@@ -180,5 +192,17 @@ extension AgentBench {
 
     private static func mentionsAll(_ text: String, _ words: [String]) -> Bool {
         words.allSatisfy { text.contains($0) }
+    }
+
+    /// 时间写的是 9 点:9:00、09:00、9 点、九点;19:00、19 点这种前面还跟着数字的不算
+    private static func nineOClock(_ due: String) -> Bool {
+        let text = due.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "：", with: ":")
+            .replacingOccurrences(of: "09:", with: "9:")
+        for word in ["9:00", "9点", "9时", "九点"] {
+            guard let range = text.range(of: word) else { continue }
+            if let before = text[..<range.lowerBound].last, before.isNumber { continue }
+            return true
+        }
+        return false
     }
 }

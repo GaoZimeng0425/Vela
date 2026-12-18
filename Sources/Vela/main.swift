@@ -258,6 +258,10 @@ extension AppDelegate {
                 NSApp.terminate(nil)
                 return
             }
+            // 思考强度不读这台机器的设置(量出来的东西要能照着复现):默认取出厂档,换档用环境变量
+            if let wanted = ProcessInfo.processInfo.environment["VELA_BENCH_EFFORT"], !ModelPreferences.effortLevels.contains(wanted) {
+                print("thinking: VELA_BENCH_EFFORT 不认识「\(wanted)」,按出厂档跑")
+            }
             let effort = ProcessInfo.processInfo.environment["VELA_BENCH_EFFORT"]
                 .flatMap { ModelPreferences.effortLevels.contains($0) ? $0 : nil } ?? ModelPreferences.defaultEffort
             let kinds: [(id: String, summary: String)] = [("desktop", "操作电脑:打开应用、点击、输入、整理文件"),
@@ -283,8 +287,11 @@ extension AppDelegate {
                 options.reps = 1
                 options.only = Set(scope.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
             }
-            let picked = AgentBench.workerTasks.filter { options.only?.contains($0.id) ?? true }.count
-                + AgentBench.mainTasks.filter { options.only?.contains($0.id) ?? true }.count
+            let every = Set(AgentBench.workerTasks.map(\.id) + AgentBench.mainTasks.map(\.id))
+            if let unknown = options.only?.subtracting(every), !unknown.isEmpty {
+                print("thinking: 这些编号不在任务集里,不跑:\(unknown.sorted().joined(separator: "、"))")
+            }
+            let picked = every.filter { options.only?.contains($0) ?? true }.count
             guard picked > 0 else {
                 print("thinking: 没有匹配的任务编号:\(scope ?? "")")
                 NSApp.terminate(nil)

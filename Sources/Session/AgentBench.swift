@@ -56,12 +56,12 @@ public enum AgentBench {
         public let outputTokens: Int
         public let reasoningTokens: Int
         public let seconds: Double
-        /// 怎么收的场:done / stuck / stepLimit / truncated / error:…
+        /// 怎么收的场:done / stuck / stepLimit / truncated / error:…(主 Agent 有几轮的,保留收得最差的那一轮)
         public let ending: String
         /// 执行过的调用流水(名字 + 参数,长值截短;主 Agent 的每行前面带「第 N 轮」):查失败原因用
         public let calls: [String]
-        /// 最后一句给主 Agent / 用户的话(截短)
-        public let finalText: String
+        /// 每一轮给用户的话(各截短);电脑操作任务只有一句
+        public let replies: [String]
     }
 
     /// 一组的汇总(同一类任务、同一种模式)
@@ -71,8 +71,11 @@ public enum AgentBench {
         public let runs: Int
         public let success: Int
         public let meanSteps: Double
+        public let meanRequests: Double
         public let meanInputTokens: Double
         public let meanOutputTokens: Double
+        /// 其中思考多少(回传带的就是它:它大,回传才有东西可带、也才多花输入)
+        public let meanReasoningTokens: Double
         public let meanSeconds: Double
     }
 
@@ -138,24 +141,40 @@ public enum AgentBench {
                 let n = Double(slice.count)
                 func mean(_ value: (Row) -> Double) -> Double { (slice.reduce(0) { $0 + value($1) } / n * 10).rounded() / 10 }
                 return Summary(group: group, mode: mode, runs: slice.count, success: slice.filter(\.success).count,
-                               meanSteps: mean { Double($0.steps) }, meanInputTokens: mean { Double($0.inputTokens) },
-                               meanOutputTokens: mean { Double($0.outputTokens) }, meanSeconds: mean { $0.seconds })
+                               meanSteps: mean { Double($0.steps) }, meanRequests: mean { Double($0.requests) },
+                               meanInputTokens: mean { Double($0.inputTokens) }, meanOutputTokens: mean { Double($0.outputTokens) },
+                               meanReasoningTokens: mean { Double($0.reasoningTokens) }, meanSeconds: mean { $0.seconds })
             }
         }
     }
 
     // MARK: - 跑一件任务
 
-    static func runWorker(_ task: WorkerTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
-        let tap = UsageTap(options.model(mode))
-        let desktop = SimDesktop(specs: options.workerToolSpecs)
+    /// 两种 Agent 共用的挂钩,先后照两个运行器(WorkerAgentRunner.makeEvents):去掉记会话记录、状态块与浮窗的播报;
+    /// 重试策略照挂,只是不记不显示——一次网络抖动不该把整件任务记成出错
+    private static func makeEvents() -> LoopEvents {
         let events = LoopEvents()
-        // 与干活 Agent 运行器同一个先后(WorkerAgentRunner.makeEvents),去掉记会话记录、状态块与浮窗这三样要真环境的
+        ModelRetryHook(policy: RetryPolicy(), journal: { _ in }, on: events)
         WrapUpPrompt(on: events)
         SpinDetection(events)
         CallRule(events)
+        return events
+    }
+
+    /// 这一轮怎么收的场;前面几轮已经收得更差(截断、原地打转、到墙)就留着那个,不被后面的「正常收场」盖掉
+    static func ending(of outcome: LoopOutcome, after earlier: String) -> String {
+        guard earlier == "done" else { return earlier }
+        if outcome.truncated { return "truncated" }
+        if outcome.stuck { return "stuck" }
+        if outcome.hitStepLimit { return "stepLimit" }
+        return "done"
+    }
+
+    static func runWorker(_ task: WorkerTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
+        let tap = UsageTap(options.model(mode))
+        let desktop = SimDesktop(specs: options.workerToolSpecs)
         let loop = AgentLoop(model: tap, tools: desktop, sensors: desktop, system: WorkerPrompts.desktop,
-                             maxSteps: options.maxWorkerSteps, events: events)
+                             maxSteps: options.maxWorkerSteps, events: makeEvents())
         let clock = ContinuousClock()
         let started = clock.now
         var ending = "done"
@@ -163,8 +182,7 @@ public enum AgentBench {
         do {
             let outcome = try await loop.run(Conversation(), opening: [OpeningInput(id: nil, text: task.instruction)])
             finalText = outcome.finalText
-            if outcome.truncated { ending = "truncated" } else if outcome.stuck { ending = "stuck" }
-            else if outcome.hitStepLimit { ending = "stepLimit" }
+            ending = Self.ending(of: outcome, after: ending)
         } catch {
             ending = "error:\(String(describing: type(of: error)))"
         }
@@ -173,7 +191,7 @@ public enum AgentBench {
         return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
                    steps: steps, requests: tap.requests, inputTokens: tap.input, outputTokens: tap.output,
                    reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started), ending: ending,
-                   calls: await desktop.trail(), finalText: String(finalText.prefix(160)))
+                   calls: await desktop.trail(), replies: [String(finalText.prefix(160))])
     }
 
     static func runMain(_ task: MainTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
@@ -187,20 +205,15 @@ public enum AgentBench {
         var ending = "done"
         for text in task.turns {
             let before = await board.callCount()
-            let events = LoopEvents()
-            WrapUpPrompt(on: events)
-            SpinDetection(events)
-            CallRule(events)
             // 每一轮新开一个收件口:对照里没有插队,结果都是当作下一轮的输入喂回去的
             let loop = AgentLoop(model: tap, tools: board, sensors: nil, system: MainAgentPrompt.text,
-                                 maxSteps: options.maxMainSteps, inbox: AgentInbox(), events: events)
+                                 maxSteps: options.maxMainSteps, inbox: AgentInbox(), events: makeEvents())
             do {
                 let outcome = try await loop.run(ledger, opening: [OpeningInput(id: nil, text: text)])
                 ledger = outcome.conversation
                 replies.append(outcome.finalText)
                 calls.append(await board.calls(since: before))
-                if outcome.truncated { ending = "truncated" } else if outcome.stuck { ending = "stuck" }
-                else if outcome.hitStepLimit { ending = "stepLimit" }
+                ending = Self.ending(of: outcome, after: ending)
             } catch {
                 ending = "error:\(String(describing: type(of: error)))"
                 calls.append([])
@@ -214,7 +227,7 @@ public enum AgentBench {
                    outputTokens: tap.output, reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started),
                    ending: ending,
                    calls: calls.enumerated().flatMap { index, turn in turn.map { "第\(index + 1)轮 " + describe($0) } },
-                   finalText: String((replies.last ?? "").prefix(160)))
+                   replies: replies.map { String($0.prefix(160)) })
     }
 
     /// 一个调用写成一行:工具名 + 参数(按参数名排序,长值截短)

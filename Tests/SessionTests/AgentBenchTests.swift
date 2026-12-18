@@ -78,6 +78,10 @@ struct AgentBenchTests {
                                            call("type_text", ["text": "周五三点"])])
         #expect(task("W01").check(made, "建好了").isEmpty)
         #expect(!task("W01").check(SimState(), "建好了").isEmpty)
+        // 往原有的「周会记录-1203」里补一句不算新建
+        var padded = SimState()
+        padded.notes[0].body += "周五三点"
+        #expect(!task("W01").check(padded, "").isEmpty)
 
         let other = SimDesktop(specs: Self.workerSpecs)
         let searched = try await run(other, [call("open_app", ["name": "备忘录"]), call("type_text", ["text": "预算"]),
@@ -101,7 +105,7 @@ struct AgentBenchTests {
         #expect(!task("W03").check(opened, "").isEmpty)
     }
 
-    @Test("Safari:地址栏输入、回车打开(W04);计算器:输入算式、回车出结果(W05、W10)")
+    @Test("Safari:地址栏输入、回车打开(W04);计算器:键盘语义照 macOS 自带的那个,按键也点得到(W05、W10)")
     func safariAndCalculator() async throws {
         let safari = SimDesktop(specs: Self.workerSpecs)
         let browsed = try await run(safari, [call("open_app", ["name": "Safari"]), call("type_text", ["text": "example.com"]),
@@ -115,9 +119,22 @@ struct AgentBenchTests {
                                                     call("press_key", ["key": "enter"])])
         #expect(calculated.calculator == "888")
         #expect(task("W05").check(calculated, "结果是 888").isEmpty)
-        #expect(SimDesktop.evaluate("(1+2)*3") == "9")
-        #expect(SimDesktop.evaluate("10÷4") == "2.5")
-        #expect(SimDesktop.evaluate("1+") == "错误")
+        // 算式里带等号直接出结果;从头到尾依次算(c 不是先乘后加);出过结果再按数字从新的数开始
+        func typed(_ text: String) async throws -> SimState {
+            try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": text])])
+        }
+        #expect(try await typed("1+2*3=5").calculator == "5")
+        #expect(try await typed("10÷4=").calculator == "2.5")
+        // c 清成 0、delete 删一位、esc 清空;除以 0 是「错误」
+        let scrubbed = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": "c12"]),
+                                     call("press_key", ["key": "delete"]), call("press_key", ["key": "esc"]), call("type_text", ["text": "8÷0="])])
+        #expect(scrubbed.calculator == "错误")
+        // 按键读得到(名字 + 键上的符号)、点得到
+        let pressed = SimDesktop(specs: Self.workerSpecs)
+        let clicked = try await run(pressed, [call("open_app", ["name": "计算器"]), call("click", ["ref": "e6"]), call("click", ["ref": "e9"]),
+                                              call("click", ["ref": "e10"]), call("click", ["ref": "e20"])])
+        #expect(clicked.calculator == "28")
+        #expect(await pressed.observe().text.contains("[e9] button「乘」=「×」"))
     }
 
     @Test("访达:侧栏切到文稿、选中、复制、进归档、粘贴就是移动(W06)")
@@ -153,15 +170,29 @@ struct AgentBenchTests {
                                       call("type_text", ["text": "买牛奶"]), call("click", ["ref": "e11"]),
                                       call("type_text", ["text": "明天 9:00"]), call("press_key", ["key": "enter"])])
         #expect(task("W07").check(reminders, "").isEmpty)
+        var evening = SimState()
+        evening.reminders = [.init(title: "买牛奶", due: "明天 19:00")]
+        #expect(!task("W07").check(evening, "").isEmpty)  // 晚上 7 点不是 9 点
 
         let messages = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "信息"]), call("type_text", ["text": "张三"]),
                                      call("press_key", ["key": "enter"]), call("type_text", ["text": "晚上七点见"]),
                                      call("press_key", ["key": "enter"])])
         #expect(task("W08").check(messages, "").isEmpty)
+        // 收件人只打了姓:建议里点一个人,消息发给这个人
+        let picking = SimDesktop(specs: Self.workerSpecs)
+        _ = try await picking.execute(call("open_app", ["name": "信息"]))
+        _ = try await picking.execute(call("type_text", ["text": "张"]))
+        #expect(await picking.observe().text.contains("[e3] row「张三  zhangsan@example.com」"))
+        let suggested = try await run(picking, [call("click", ["ref": "e3"]), call("type_text", ["ref": "e2", "text": "晚上七点见"]),
+                                                call("press_key", ["key": "enter"])])
+        #expect(task("W08").check(suggested, "").isEmpty)
 
-        let music = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "音乐"]), call("type_text", ["text": "周杰伦"]),
+        let player = SimDesktop(specs: Self.workerSpecs)
+        let music = try await run(player, [call("open_app", ["name": "音乐"]), call("type_text", ["text": "周杰伦"]),
                                   call("press_key", ["key": "enter"]), call("click", ["ref": "e10", "count": "2"])])
         #expect(music.playing?.artist == "周杰伦")
+        // 放没放,窗口上看得到(模型靠它收口,不用回头反复确认)
+        #expect(await player.observe().text.contains("正在播放:"))
         #expect(task("W09").check(music, "").isEmpty)
     }
 
@@ -171,6 +202,10 @@ struct AgentBenchTests {
                                   call("press_key", ["key": "enter"]), call("open_app", ["name": "备忘录"]), call("click", ["ref": "e2"]),
                                   call("type_text", ["text": "计算结果"]), call("click", ["ref": "e11"]), call("type_text", ["text": "8192"])])
         #expect(task("W10").check(state, "").isEmpty)
+        // 自己心算手打、没过计算器的不算
+        var guessed = SimState()
+        guessed.notes.append(.init(title: "计算结果", body: "8192"))
+        #expect(!task("W10").check(guessed, "").isEmpty)
     }
 
     @Test("报错照真实的口吻:元素不在窗口里、没开的应用、不在输入框上打字;find_control 按文字找得到;效果标签与键名照真实的")
@@ -190,7 +225,9 @@ struct AgentBenchTests {
         #expect(try await desktop.execute(call("click", ["ref": "e1"])).effect == .confirmed)
         #expect(try await desktop.execute(call("click", ["ref": "e2"])).effect == .delivered)
         #expect(try await desktop.execute(call("type_text", ["text": "周会"])).detail == "已输入 2 字")
-        #expect(try await desktop.execute(call("press_key", ["key": "cmd+option+v"])).effect == .rejected)
+        // 键名不认识:照真实的工具报 failure(不带效果标签)
+        let oddKey = try await desktop.execute(call("press_key", ["key": "cmd+option+v"]))
+        #expect(!oddKey.ok && oddKey.effect == nil)
     }
 
     // MARK: - 跑与算
@@ -212,7 +249,7 @@ struct AgentBenchTests {
         #expect(row.requests == 6)
         #expect(row.ending == "done")
         #expect(row.mode == "关")
-        #expect(row.finalText == "建好了")
+        #expect(row.replies == ["建好了"])
         #expect(row.calls == ["open_app name=备忘录", "click ref=e2", "type_text text=周会", "click ref=e11", "type_text text=周五三点"])
     }
 
@@ -220,7 +257,7 @@ struct AgentBenchTests {
     func workerRowFails() async {
         let row = await AgentBench.runWorker(task("W01"), AgentBench.Mode(carry: true), 1, options(Script([AssistantMessage(text: "好的")])))
         #expect(!row.success)
-        #expect(row.misses == ["备忘录里没有标题含「周会」、正文含「周五三点」的笔记"])
+        #expect(row.misses == ["没有新建标题含「周会」、正文含「周五三点」的笔记"])
         #expect(row.steps == 0)
         #expect(row.mode == "开")
     }
@@ -240,17 +277,21 @@ struct AgentBenchTests {
         #expect(row.outputTokens == 30)
         #expect(row.reasoningTokens == 12)
         #expect(row.calls == ["第1轮 dispatch_task instruction=把桌面上的截图按月份整理到文件夹里 kind=desktop"])
+        #expect(row.replies.count == 2)  // 两轮各一句,不只留最后一句:前几轮说了什么也要查得到
     }
 
     @Test("主 Agent 任务里判据分得出对错:该派没派、该问却答、该停没停")
     func mainChecks() {
-        let dispatch = [ToolCall(id: "d", name: "dispatch_task", args: ["kind": "desktop", "instruction": "整理音乐库的歌名"])]
+        let dispatch = [ToolCall(id: "d", name: "dispatch_task", args: ["kind": "desktop", "instruction": "把发票按月份整理"])]
         let stop = [ToolCall(id: "s", name: "stop_task", args: ["task_id": "t-1"])]
         #expect(mainTask("M07").check([dispatch, stop], ["派了", "已停止"]).isEmpty)
         #expect(!mainTask("M07").check([dispatch, []], ["派了", "好的"]).isEmpty)
         #expect(mainTask("M10").check([[]], ["哪个文件?发给谁?"]).isEmpty)
         #expect(!mainTask("M10").check([[]], ["好的,已发。"]).isEmpty)
         #expect(!mainTask("M10").check([dispatch], ["已派活"]).isEmpty)
+        // 缺信息时先翻记录再问是对的,只有没问就动手才错
+        let search = ToolCall(id: "h", name: "search_history", args: ["query": "文件"])
+        #expect(mainTask("M10").check([[search]], ["哪个文件?"]).isEmpty)
     }
 
     @Test("全量入口:两种模式交替着跑;汇总按类、按模式数成功数")

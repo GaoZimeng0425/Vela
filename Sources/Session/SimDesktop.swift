@@ -34,6 +34,92 @@ public struct SimState: Sendable, Equatable {
     public init() {}
 }
 
+/// macOS 自带计算器的键盘语义:数字与小数点进显示栏;四则先记着(连按两个四则,前一半先算);
+/// 等号或回车出结果,出过结果之后再按数字从新的数开始;c 清成 0,delete 删一位。除以 0 交回「错误」
+struct SimCalculator {
+    enum Key: Equatable {
+        case digit(Character), dot, op(Character), equals, clear, delete, negate, percent
+    }
+
+    private(set) var display = "0"
+    private var pending: (op: Character, left: Double)?
+    /// 显示栏上是结果(或刚按过四则):下一个数字顶掉它
+    private var fresh = true
+
+    /// 打进来的一个字符对应哪个键;不是计算器的键为 nil
+    static func key(for character: Character) -> Key? {
+        switch character {
+        case "0"..."9": .digit(character)
+        case ".": .dot
+        case "+": .op("+")
+        case "-", "−": .op("-")
+        case "*", "×", "x", "X": .op("*")
+        case "/", "÷": .op("/")
+        case "=": .equals
+        case "c", "C": .clear
+        default: nil
+        }
+    }
+
+    mutating func press(_ key: Key) {
+        let current = Double(display) ?? 0
+        switch key {
+        case .digit(let digit):
+            display = fresh || display == "0" ? String(digit) : display + String(digit)
+            fresh = false
+        case .dot:
+            if fresh {
+                display = "0."
+                fresh = false
+            } else if !display.contains(".") {
+                display += "."
+            }
+        case .op(let op):
+            if let (pendingOp, left) = pending, !fresh {
+                display = Self.show(Self.apply(left, pendingOp, current))
+                guard display != "错误" else {
+                    pending = nil
+                    return
+                }
+            }
+            pending = (op, Double(display) ?? 0)
+            fresh = true
+        case .equals:
+            if let (pendingOp, left) = pending {
+                display = Self.show(Self.apply(left, pendingOp, current))
+                pending = nil
+            }
+            fresh = true
+        case .clear:
+            display = "0"
+            pending = nil
+            fresh = true
+        case .delete:
+            if fresh || display.count <= 1 || display == "错误" { display = "0" } else { display.removeLast() }
+        case .negate:
+            if display != "0", display != "错误" { display = display.hasPrefix("-") ? String(display.dropFirst()) : "-" + display }
+        case .percent:
+            if display != "错误" { display = Self.show((Double(display) ?? 0) / 100) }
+        }
+    }
+
+    private static func apply(_ left: Double, _ op: Character, _ right: Double) -> Double? {
+        let value: Double
+        switch op {
+        case "+": value = left + right
+        case "-": value = left - right
+        case "*": value = left * right
+        default: value = left / right
+        }
+        return value.isFinite ? value : nil
+    }
+
+    private static func show(_ value: Double?) -> String {
+        guard let value else { return "错误" }
+        return value == value.rounded() ? String(Int(value)) : String(value)
+    }
+}
+
 /// 模拟桌面:当工具执行器,也当传感器。八个应用各有一小块界面状态;工具名、参数、屏幕观察的写法照真实的来
 /// (`ToolRegistry` 的目录、`ScreenSensor.render`),动作的结果与报错也照真实的口吻。只认 ref 不认坐标——没有真屏幕可点。
 actor SimDesktop: ToolExecuting, Sensing {
@@ -49,12 +135,33 @@ actor SimDesktop: ToolExecuting, Sensing {
         var menu = false      // 系统设置:分辨率的菜单展没展开
         var contact: String?  // 信息:当前对话的收件人
         var draft = ""        // 信息:没发出去的那句
+        var calc = SimCalculator()  // 计算器
+        var paused = false    // 音乐:暂停着
     }
 
     enum App: String, CaseIterable, Sendable, Hashable {
         case notes = "备忘录", safari = "Safari", calculator = "计算器", finder = "访达"
         case reminders = "提醒事项", messages = "信息", music = "音乐", settings = "系统设置"
     }
+
+    /// 通讯录里的几个人(信息里打收件人时给建议用)
+    static let addressBook: [(name: String, email: String)] = [("张三", "zhangsan@example.com"), ("李四", "lisi@example.com"),
+                                                               ("张伟", "zhangwei@example.com")]
+
+    /// 收件人栏里打了字,名字含这几个字的联系人
+    static func contacts(matching typed: String) -> [(name: String, email: String)] {
+        let needle = typed.trimmingCharacters(in: .whitespaces)
+        return needle.isEmpty ? [] : addressBook.filter { $0.name.contains(needle) }
+    }
+
+    /// 计算器的按键布局,照 macOS 自带的那个:编号 → (名字, 键上的符号, 按下去算什么)
+    static let calcKeys: [String: (label: String, glyph: String, key: SimCalculator.Key)] = [
+        "e2": ("全部清除", "AC", .clear), "e3": ("正负号", "±", .negate), "e4": ("百分比", "%", .percent), "e5": ("除", "÷", .op("/")),
+        "e6": ("7", "7", .digit("7")), "e7": ("8", "8", .digit("8")), "e8": ("9", "9", .digit("9")), "e9": ("乘", "×", .op("*")),
+        "e10": ("4", "4", .digit("4")), "e11": ("5", "5", .digit("5")), "e12": ("6", "6", .digit("6")), "e13": ("减", "−", .op("-")),
+        "e14": ("1", "1", .digit("1")), "e15": ("2", "2", .digit("2")), "e16": ("3", "3", .digit("3")), "e17": ("加", "+", .op("+")),
+        "e18": ("0", "0", .digit("0")), "e19": ("小数点", ".", .dot), "e20": ("等于", "=", .equals),
+    ]
 
     struct Control {
         let ref: String, role: String, label: String
@@ -93,10 +200,11 @@ actor SimDesktop: ToolExecuting, Sensing {
             let pane = pane(front)
             lines = ["应用:\(front.rawValue) · 窗口「\(pane.title)」",
                      "可操作元素(click / type_text / scroll 用 ref 指定;* = 当前焦点):"]
+            // 元素的字与值也过一遍清洗(模型打进去的字可能带「」和换行),照真实的渲染
             lines += pane.controls.map { control in
                 let marker = control.focused ? "* " : ""
                 let value = control.value.isEmpty ? "" : "=「\(Self.oneLine(control.value))」"
-                return "\(marker)[\(control.ref)] \(control.role)「\(control.label)」\(value)\(control.enabled ? "" : "(不可用)")"
+                return "\(marker)[\(control.ref)] \(control.role)「\(Self.oneLine(control.label))」\(value)"
             }
             if !pane.texts.isEmpty {
                 lines.append("窗口文字:")
@@ -131,7 +239,7 @@ actor SimDesktop: ToolExecuting, Sensing {
             guard let app = Self.app(named: raw) else { return reject("没有叫「\(raw)」的应用") }
             opened.remove(app)
             if front == app { front = opened.first }
-            return ToolResult(effect: .delivered, detail: "已退出 \(app.rawValue)")
+            return confirmed("已退出 \(app.rawValue)")  // 真的工具退出前轮询核实过,所以是 confirmed
         case "click":
             return click(call)
         case "type_text":
@@ -139,10 +247,11 @@ actor SimDesktop: ToolExecuting, Sensing {
         case "press_key":
             return press(call)
         case "scroll":
-            guard call.arg("ref") != nil || (call.arg("x") != nil && call.arg("y") != nil) else {
-                return reject("scroll:需要 ref 或 x、y")
+            // 参数不对照真实的工具报 failure(不带效果标签)
+            guard let raw = call.arg("dy"), let dy = Double(raw), abs(dy) <= 60, dy != 0 else {
+                return .failure("scroll 需要 dy 行数(±60 以内,非 0)")
             }
-            return ToolResult(effect: .delivered, detail: "已滚动 \(Int(call.arg("dy") ?? "") ?? 0) 行")
+            return ToolResult(effect: .delivered, detail: "已滚动 \(Int(dy)) 行")
         case "find_control":
             return find(call.arg("query") ?? "")
         case "look":
@@ -218,7 +327,18 @@ actor SimDesktop: ToolExecuting, Sensing {
         case (.reminders, "new"):
             if ref == "e10" || ref == "e11" { v.focus = ref }
         case (.messages, _):
-            if ref == "e1" || ref == "e2" { v.focus = ref }
+            if ref == "e1" || ref == "e2" {
+                v.focus = ref
+            } else if let row, row >= 3 {
+                // 点了建议里的一个人:收件人栏填成全名,焦点到消息栏
+                let hits = Self.contacts(matching: v.fields["e1"] ?? "")
+                guard row - 3 < hits.count else { return reject("[\(ref)] 不是一位联系人") }
+                v.contact = hits[row - 3].name
+                v.fields["e1"] = hits[row - 3].name
+                v.focus = "e2"
+            }
+        case (.music, _) where ref == "e5":
+            if state.playing != nil { v.paused.toggle() }
         case (.music, "library"):
             if ref == "e1" { v.focus = "e1" }
         case (.music, "results"):
@@ -243,8 +363,15 @@ actor SimDesktop: ToolExecuting, Sensing {
             } else {
                 return reject("[\(ref)] 点了没有反应")
             }
-        case (.safari, _), (.calculator, _):
+        case (.safari, _):
             v.focus = ref
+        case (.calculator, _):
+            if ref == "e1" {
+                v.focus = "e1"
+            } else if let key = Self.calcKeys[ref]?.key {
+                v.calc.press(key)
+                state.calculator = v.calc.display
+            }
         default:
             return reject("[\(ref)] 点了没有反应")
         }
@@ -256,7 +383,7 @@ actor SimDesktop: ToolExecuting, Sensing {
     }
 
     private func type(_ call: ToolCall) -> ToolResult {
-        guard let text = call.arg("text"), !text.isEmpty else { return reject("type_text:缺 text") }
+        guard let text = call.arg("text"), !text.isEmpty else { return .failure("type_text 缺少文字") }
         guard let front else { return reject("没有窗口在前台") }
         var v = view(front)
         guard let target = call.arg("ref") ?? v.focus else { return reject("当前没有焦点在输入框上:先 click 输入框") }
@@ -269,8 +396,9 @@ actor SimDesktop: ToolExecuting, Sensing {
         case (.safari, _) where target == "e1":
             v.fields["e1", default: ""] += text
         case (.calculator, _) where target == "e1":
-            v.fields["e1", default: ""] += text
-            state.calculator = v.fields["e1"] ?? ""
+            // 键盘输入照真计算器的按键语义:数字与小数点进显示栏,四则先记着,等号出结果,c 清除
+            for character in text { if let key = SimCalculator.key(for: character) { v.calc.press(key) } }
+            state.calculator = v.calc.display
         case (.reminders, "new") where target == "e10" || target == "e11":
             v.fields[target, default: ""] += text
         case (.messages, _) where target == "e1":
@@ -288,14 +416,21 @@ actor SimDesktop: ToolExecuting, Sensing {
     }
 
     private func press(_ call: ToolCall) -> ToolResult {
-        guard let raw = call.arg("key"), !raw.isEmpty else { return reject("press_key:缺 key") }
-        // 键名用真实的解析器认:真机上不认识的键名(如 option)也是拒收
+        guard let raw = call.arg("key"), !raw.isEmpty else { return .failure("press_key 缺少键名") }
+        // 键名用真实的解析器认:真机上不认识的键名(如 option)也是照这样报
         guard let chord = KeyChord.parse(raw) else {
-            return reject("键名不认识:\(raw)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
+            return .failure("键名不认识:\(raw)(支持字母/数字/enter/esc/tab/delete/space/方向键/F1-F5 + cmd/ctrl/alt/shift 修饰)")
         }
         guard let front else { return reject("没有窗口在前台") }
         let key = Self.canonical(chord)
         var v = view(front)
+        // 计算器把键盘当按键用:回车是等号、esc 是清除、delete 删一位,数字与四则直接进算式
+        if front == .calculator, let calcKey = Self.calculatorKey(named: key) {
+            v.calc.press(calcKey)
+            state.calculator = v.calc.display
+            ui[front] = v
+            return ToolResult(effect: .delivered, detail: "已按 \(raw)")
+        }
         switch key {
         case "enter":
             switch (front, v.pane) {
@@ -304,9 +439,6 @@ actor SimDesktop: ToolExecuting, Sensing {
                 guard !address.isEmpty else { return reject("地址栏是空的") }
                 let page = Self.page(address: address)
                 if !state.pages.contains(page) { state.pages.append(page) }
-            case (.calculator, _):
-                v.fields["e1"] = Self.evaluate(v.fields["e1"] ?? "")
-                state.calculator = v.fields["e1"] ?? ""
             case (.notes, "note"):
                 if v.focus == "e10" { v.focus = "e11" }
             case (.reminders, "new"):
@@ -318,9 +450,10 @@ actor SimDesktop: ToolExecuting, Sensing {
                 v.focus = nil
             case (.messages, _):
                 if v.focus == "e1" {
-                    let name = v.fields["e1"] ?? ""
-                    guard !name.isEmpty else { return reject("收件人是空的") }
-                    v.contact = name
+                    let typed = v.fields["e1"] ?? ""
+                    guard !typed.isEmpty else { return reject("收件人是空的") }
+                    // 回车选中建议里的第一个人;没有建议就用打出来的字
+                    v.contact = Self.contacts(matching: typed).first?.name ?? typed
                     v.focus = "e2"
                 } else if v.focus == "e2", let contact = v.contact {
                     guard !v.draft.isEmpty else { return reject("消息是空的") }
@@ -333,9 +466,12 @@ actor SimDesktop: ToolExecuting, Sensing {
                 v.pane = "results"
             case (.music, "results"):
                 if let title = v.selected { state.playing = Self.tracks(search: v.fields["e1"] ?? "").first { $0.title == title } }
-            case (.finder, _), (.settings, _), (.notes, _), (.reminders, _), (.music, _):
+            case (.finder, _), (.settings, _), (.notes, _), (.reminders, _), (.music, _), (.calculator, _):
                 break
             }
+        case "space":
+            // 音乐里空格是播放 / 暂停
+            if front == .music, state.playing != nil { v.paused.toggle() }
         case "cmd+n":
             if front == .notes {
                 state.notes.append(SimState.Note(title: "", body: ""))
@@ -448,8 +584,12 @@ actor SimDesktop: ToolExecuting, Sensing {
             controls = [Control(ref: "e1", role: "textfield", label: "地址栏", value: address, focused: v.focus == "e1")]
             texts = page.map { [$0.title, $0.text] } ?? ["收藏夹:示例日报"]
         case .calculator:
-            controls = [Control(ref: "e1", role: "textfield", label: "显示", value: v.fields["e1"] ?? "0", focused: v.focus != nil)]
-            texts = ["显示:\(v.fields["e1"] ?? "0")"]
+            // 照 macOS 自带的计算器:显示栏不是输入框;按键读得到,能按 ref 点
+            controls = [Control(ref: "e1", role: "text", label: "显示", value: v.calc.display)]
+            // 按键按编号的数值排,读起来是从上到下一行一行(真机也按这个次序读);按字符串排的话 e10 会排到 e2 前面
+            controls += Self.calcKeys.sorted { Int($0.key.dropFirst())! < Int($1.key.dropFirst())! }
+                .map { Control(ref: $0.key, role: "button", label: $0.value.label, value: $0.value.glyph) }
+            texts = ["显示:\(v.calc.display)"]
         case .finder:
             title = v.pane
             let items = state.folders[v.pane] ?? []
@@ -475,18 +615,28 @@ actor SimDesktop: ToolExecuting, Sensing {
             controls = [Control(ref: "e1", role: "textfield", label: "收件人", value: v.fields["e1"] ?? "", focused: v.focus == "e1"),
                         Control(ref: "e2", role: "textfield", label: "消息", value: v.draft, focused: v.focus == "e2", enabled: v.contact != nil)]
             texts = state.messages.filter { $0.to == (v.contact ?? "") }.map { "我:\($0.text)" }
+            // 收件人栏打了字、还没定人:下面出联系人建议(真的信息也这样),回车或点建议行就选中
+            if v.contact == nil {
+                controls += Self.contacts(matching: v.fields["e1"] ?? "").enumerated().map {
+                    Control(ref: "e\($0.offset + 3)", role: "row", label: "\($0.element.name)  \($0.element.email)")
+                }
+            }
         case .music:
             let search = v.fields["e1"] ?? ""
-            controls = [Control(ref: "e1", role: "textfield", label: "搜索", value: search, focused: v.focus == "e1")]
+            // 顶上的播放栏:正在放哪首、播放 / 暂停按钮(真的音乐窗口也有,模型靠它确认放没放)
+            controls = [Control(ref: "e1", role: "textfield", label: "搜索", value: search, focused: v.focus == "e1"),
+                        Control(ref: "e5", role: "button", label: state.playing != nil && !v.paused ? "暂停" : "播放")]
+            var bar: [String] = []
+            if let track = state.playing { bar = [v.paused ? "已暂停:" : "正在播放:", "\(track.title)  \(track.artist)"] }
             if v.pane == "results" {
                 let hits = Self.tracks(search: search)
                 title = "搜索「\(search)」"
                 controls += hits.enumerated().map {
                     Control(ref: "e\($0.offset + 10)", role: "row", label: "\($0.element.title) - \($0.element.artist)", focused: v.selected == $0.element.title)
                 }
-                texts = ["共 \(hits.count) 首"] + hits.map { "· \($0.title)  \($0.artist)" }
+                texts = bar + ["共 \(hits.count) 首"] + hits.map { "· \($0.title)  \($0.artist)" }
             } else {
-                texts = ["资料库:流行、民谣、古典"]
+                texts = bar + ["资料库:流行、民谣、古典"]
             }
         case .settings:
             let sidebar: [(String, String)] = [("e1", "通用"), ("e2", "显示器"), ("e3", "桌面与程序坞"), ("e4", "通知")]
@@ -557,51 +707,25 @@ actor SimDesktop: ToolExecuting, Sensing {
         return .init(address: address, title: host, text: "\(host) 的页面:这里是一段示例内容。")
     }
 
+    /// 折成一行:换行变空格;「」换成『』,免得窗口内容把我们的引号闭合(照真实的渲染)
     private static func oneLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).map(String.init).joined(separator: " ")
+        let folded = text.map { character -> Character in
+            if character.isNewline { return " " }
+            if character == "「" { return "『" }
+            if character == "」" { return "』" }
+            return character
+        }
+        return String(folded)
     }
 
-    /// 算式求值:+ - * / 与括号;×、x、÷ 也认。算不出来交回「错误」
-    static func evaluate(_ expression: String) -> String {
-        let text = expression.replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "÷", with: "/").replacingOccurrences(of: " ", with: "")
-        let chars = Array(text.map { $0 == "x" || $0 == "X" ? Character("*") : $0 })
-        var index = 0
-        func peek() -> Character? { index < chars.count ? chars[index] : nil }
-        func number() -> Double? {
-            var digits = ""
-            while let c = peek(), c.isNumber || c == "." {
-                digits.append(c)
-                index += 1
-            }
-            if digits.isEmpty {
-                guard peek() == "(" else { return nil }
-                index += 1
-                guard let value = sum() else { return nil }
-                if peek() == ")" { index += 1 }
-                return value
-            }
-            return Double(digits)
+    /// 计算器认得的键:回车 = 等号,esc = 清除,delete = 删一位;单个字符照按键算
+    private static func calculatorKey(named key: String) -> SimCalculator.Key? {
+        switch key {
+        case "enter": .equals
+        case "esc": .clear
+        case "delete": .delete
+        default: key.count == 1 ? SimCalculator.key(for: Character(key)) : nil
         }
-        func product() -> Double? {
-            guard var left = number() else { return nil }
-            while let op = peek(), op == "*" || op == "/" {
-                index += 1
-                guard let right = number() else { return nil }
-                left = op == "*" ? left * right : left / right
-            }
-            return left
-        }
-        func sum() -> Double? {
-            guard var left = product() else { return nil }
-            while let op = peek(), op == "+" || op == "-" {
-                index += 1
-                guard let right = product() else { return nil }
-                left = op == "+" ? left + right : left - right
-            }
-            return left
-        }
-        guard let value = sum(), index == chars.count else { return "错误" }
-        return value == value.rounded() ? String(Int(value)) : String(value)
     }
 
     private static func app(named raw: String) -> App? {
