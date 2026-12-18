@@ -110,6 +110,9 @@ public struct SessionJournal: Sendable {
             return false
         }
         let kept = protected.union(unarchived).union(held)
+        // 旧记录转换器的归档目录与暂存目录不按龄清理:归档是「改名挪走、不删」的后悔药,
+        // 暂存是在途提交的工作区;两个名字都取自转换器那一处(ADR-0033 第 6 节),这里不写第二份字面量
+        let upgradeKeeper: Set<String> = [SessionUpgrade.archiveDirName, UpgradePaths.stagingDirectoryName]
         func remove(_ url: URL) {
             do {
                 try fm.removeItem(at: url)
@@ -126,8 +129,9 @@ public struct SessionJournal: Sendable {
                 }
                 continue
             }
-            // 只进真目录(不跟随符号链接到别处删文件)
+            // 只进真目录(不跟随符号链接到别处删文件);转换器的归档与暂存目录跳过
             guard (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory else { continue }
+            guard !upgradeKeeper.contains(name) else { continue }
             let owner = fileURL(for: name)
             guard let age = modified(owner) ?? modified(url) else { continue }
             if age < cutoff, !kept.contains(name) {
