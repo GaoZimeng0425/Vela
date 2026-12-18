@@ -56,6 +56,9 @@ let package = Package(
         .target(name: "Session", dependencies: [
             "Transcriber", "ComputerUse", "StatusSurface",
             "Speaker", "UsageStats", "ScreenContext", "AgentCore",
+            // 旧记录升级转换器(ADR-0033 第 6 节,地基第 4 步乙):旧解析器在本模块,
+            // 新格式的日志与持久化在 SessionCore;转换后新文件与运行时走同一条写入路径
+            "SessionCore",
         ]),
         .target(name: "Speaker"),
         .target(name: "UsageStats"),
@@ -85,7 +88,7 @@ let package = Package(
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
-        .testTarget(name: "SessionTests", dependencies: ["Session", "ScreenContext", "AgentCore", "ComputerUse"],
+        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse"],
                     exclude: ["Fixtures"]),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
