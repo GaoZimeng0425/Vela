@@ -50,6 +50,7 @@
 - **159 个套件没带 `.timeLimit`**。全仓 230 个套件(按 `@Suite` 算,含 `TestWaitsTests` 自己那个),71 个带(68 个 1 分钟、2 个 2 分钟、1 个 3 分钟);另有 4 条测试自己单挂了时限。套件全是文件顶层的,没有被外层罩住的。这次换掉的等待自己带上限,不靠它;但自己带取消处理的等待要有人取消才会醒——没有时限的套件里,它们仍然可以一直等。`swift test` 没有「一次给全部测试设时限」的选项(2026-12-18 查了 `--help`;官方文档里 `timeLimit` 只能挂在测试或套件上)。补不补,等用户定。
 - 子代理顺手把两条「睡一会儿当同步用」换成了等条件(等调用真的走进连接、等准备真正卡进握手),更稳,但不在「会挂住的等待」之内。
 - AgentCore 的两条计时断言(`AgentRecorderTimingTests`,断言耗时在 10 到 70 毫秒之间之类)在机器被占满时会红,与这次改动无关,要不要放宽另议。
+- **同步阻塞的等待没动**:`MemoryArchiverTests`、`MemoryArchiverNoticeTests`、`AgentAssemblyTests` 里共 10 处用 `archiver.queue.sync {}` 等归档队列把排进去的写做完。队列被占住时它不响应取消,套件时限也收不回;它是同步阻塞,包不进 `TestWaits`。评审建议另开一票:照 `SystemProcessTests` 的样子放到线程上等,或者给归档器加一个能带上限等待的收尾接口。
 - 新起的名字(给用户过目):`TestWaits` 的 `value` / `result` / `finished` / `bounded` / `boundedOnMain` / `until` / `untilOnMain` / `first`、`TestWaits.TimedOut`、`TestWaits.standardLimit`;各包辅助里的 `unbounded…`(旧函数体)、`waitIgnoringCancellation`(替身用的那种等法)。
 
 ## Consequences

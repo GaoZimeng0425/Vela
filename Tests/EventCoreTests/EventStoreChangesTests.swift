@@ -40,10 +40,13 @@ struct EventStoreChangesTests {
         #expect(try append(store!, "a") == nil)  // 重复
         #expect(try store!.failPending(node: "nobody", upTo: 100, reason: "丢弃") == 0)
         store = nil  // 日志库释放:流结束,数得清推过几次
-        var count = 0
-        // 等流结束:日志库一直不释放(实现退化)时到上限报红,不再挂住
-        _ = await TestWaits.bounded { for await _ in changes { count += 1 } }
-        #expect(count == 0)
+        // 等流结束:日志库一直不释放(实现退化)时到上限报红、按「数不清」记一条,不再挂住
+        let counted = await TestWaits.bounded { () -> Int in
+            var count = 0
+            for await _ in changes { count += 1 }
+            return count
+        }
+        #expect(counted == 0)
     }
 
     @Test("取消订阅即注销,不留残留")
