@@ -38,6 +38,10 @@ struct UpgradeGroup {
     let readInputIDs: Set<String>
     /// 并进日志尾的孤儿旁注(与时刻),已按旁注行序排好
     let orphanNotes: [(note: JournalEntry.InboxNote, time: Int64)]
+    /// 原始行数与解码行数的差(坏行,容错跳过的);零表示账面干净
+    let badLines: Int
+    /// 分组期就确定的说明(坏行计数),进这一场的 notes
+    let extraNotes: [String]
     /// 全部行数(核对报告用)
     var oldLines: Int { segmentLines.reduce(0) { $0 + $1.count } }
 
@@ -58,6 +62,22 @@ struct UpgradeGroup {
     static func epochMilliseconds(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
+
+    /// 原始行数:按换行字节切,空行不计(readLines 也静默丢空行,口径一致)。
+    static func rawLineCount(of url: URL) -> Int {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return 0 }
+        return data.split(separator: 0x0A, omittingEmptySubsequences: true).count
+    }
+
+    /// 首行是不是新格式的会话头(type: "session"):已转换的文件在幂等重跑时静默跳过。
+    static func looksLikeEventLogFile(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 64 * 1024), !data.isEmpty else { return false }
+        let firstLine = data.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first ?? data
+        guard let value = SessionCore.JSONValue.parse(String(decoding: firstLine, as: UTF8.self)) else { return false }
+        return value["type"]?.stringValue == "session"
+    }
 }
 
 enum SessionUpgradeGrouping {
@@ -70,14 +90,19 @@ enum SessionUpgradeGrouping {
             .sorted(by: >)
         var linesByID: [String: [JournalLine]] = [:]
         var parsesByID: [String: SessionJournal.ParsedSession] = [:]
+        var rawLinesByID: [String: Int] = [:]
         for id in ids {
             guard let lines = try? SessionJournal.readLines(journal.fileURL(for: id)),
                   let parsed = SessionJournal.parse(lines, id: id) else {
+                // 首行是会话头(type: "session")的是已转换的新格式文件(决策记录第 6 节第 1 步):
+                // 幂等重跑时静默跳过;其余的才值得警告。
+                if SessionUpgradeGrouping.looksLikeEventLogFile(journal.fileURL(for: id)) { continue }
                 warnings.append("读不出或解析不了,跳过:\(id)")
                 continue
             }
             linesByID[id] = lines
             parsesByID[id] = parsed
+            rawLinesByID[id] = Self.rawLineCount(of: journal.fileURL(for: id))
         }
         // 2. 分本:第一本是当前本,其余按 restart/resume 的归档指针发现。
         let books = journal.ledgerBooks()
@@ -90,7 +115,7 @@ enum SessionUpgradeGrouping {
             // segmentIDs 是新→旧;倒过来成旧→新
             let ordered = book.segmentIDs.reversed()
             if let group = makeGroup(kind: .book, sessionID: book.head, segmentIDs: Array(ordered),
-                                     journal: journal, orphanNotes: []) {
+                                     journal: journal, orphanNotes: [], rawLinesByID: rawLinesByID) {
                 groups.append(group)
             } else {
                 warnings.append("这本账读不全,跳过:\(book.head)")
@@ -100,7 +125,8 @@ enum SessionUpgradeGrouping {
         let taskIDs = ids.filter { parsesByID[$0]?.kind == .task }
         for id in taskIDs {
             covered.insert(id)
-            if let group = makeGroup(kind: .taskRun, sessionID: id, segmentIDs: [id], journal: journal, orphanNotes: []) {
+            if let group = makeGroup(kind: .taskRun, sessionID: id, segmentIDs: [id], journal: journal, orphanNotes: [],
+                                     rawLinesByID: rawLinesByID) {
                 groups.append(group)
             } else {
                 warnings.append("任务文件读不全,跳过:\(id)")
@@ -130,7 +156,7 @@ enum SessionUpgradeGrouping {
             let existing = groups[index].orphanNotes + orphan.notes
             let rebuilt = makeGroup(kind: .book, sessionID: head,
                                     segmentIDs: groups[index].segmentIDs, journal: journal,
-                                    orphanNotes: existing)
+                                    orphanNotes: existing, rawLinesByID: rawLinesByID)
             if let rebuilt { groups[index] = rebuilt }
         }
         return (groups, warnings)
@@ -138,7 +164,8 @@ enum SessionUpgradeGrouping {
 
     private static func makeGroup(kind: SessionUpgradeReport.Item.Kind, sessionID: String, segmentIDs: [String],
                                   journal: SessionJournal,
-                                  orphanNotes: [(JournalEntry.InboxNote, Int64)]) -> UpgradeGroup? {
+                                  orphanNotes: [(JournalEntry.InboxNote, Int64)],
+                                  rawLinesByID: [String: Int]) -> UpgradeGroup? {
         let segmentLines = segmentIDs.map { (try? SessionJournal.readLines(journal.fileURL(for: $0))) ?? [] }
         let parses: [SessionJournal.ParsedSession]
         let conversation: Conversation
@@ -185,13 +212,24 @@ enum SessionUpgradeGrouping {
                                      frontApp: start.frontApp, taskRun: taskRun)
         let createdAt = oldestLines.first.map { UpgradeGroup.epochMilliseconds($0.timestamp) } ?? 0
         let readIDs = parses.reduce(into: Set<String>()) { $0.formUnion($1.readInputIDs) }
+        // 坏行(设计报告第 7 节风险 9):readLines 容错跳行,核对两边都从丢行后的数据出发,
+        // 缺行在这里数出来——按换行字节取原始行数,与解码行数相减;不因此判失败(旧运行时
+        // 本来就是跳过坏行读的,行为保持)。
+        let rawTotal = segmentIDs.reduce(0) { $0 + (rawLinesByID[$1] ?? 0) }
+        let decodedTotal = segmentLines.reduce(0) { $0 + $1.count }
+        let badLines = max(0, rawTotal - decodedTotal)
+        var extraNotes: [String] = []
+        if badLines > 0 {
+            extraNotes.append("读 \(rawTotal) 行,坏 \(badLines) 行(解码 \(decodedTotal) 行)")
+        }
         return UpgradeGroup(
             kind: kind, sessionID: sessionID, segmentIDs: segmentIDs,
             segmentLines: segmentLines, parses: parses,
             conversation: conversation, segmentOfLedgerSeq: segmentOfLedgerSeq,
             fillerEntries: fillerEntries, survivorObservationSeq: survivor,
             createdAt: createdAt, vela: vela,
-            readInputIDs: readIDs, orphanNotes: orphanNotes)
+            readInputIDs: readIDs, orphanNotes: orphanNotes,
+            badLines: badLines, extraNotes: extraNotes)
     }
 
     /// 一份记录里没被读走(也没被作废)的旁注,按行序。
@@ -204,5 +242,21 @@ enum SessionUpgradeGrouping {
             result.append((note, UpgradeGroup.epochMilliseconds(line.timestamp)))
         }
         return result
+    }
+
+    /// 原始行数:按换行字节切,空行不计(readLines 也静默丢空行,口径一致)。
+    static func rawLineCount(of url: URL) -> Int {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return 0 }
+        return data.split(separator: 0x0A, omittingEmptySubsequences: true).count
+    }
+
+    /// 首行是不是新格式的会话头(type: "session"):已转换的文件在幂等重跑时静默跳过。
+    static func looksLikeEventLogFile(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 64 * 1024), !data.isEmpty else { return false }
+        let firstLine = data.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first ?? data
+        guard let value = SessionCore.JSONValue.parse(String(decoding: firstLine, as: UTF8.self)) else { return false }
+        return value["type"]?.stringValue == "session"
     }
 }

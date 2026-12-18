@@ -5,7 +5,8 @@ import SessionCore
 // 设计规格:调研报告「旧会话记录 → 新事件日志一次性转换器:可实施设计」(2026-12-18)。
 // 流程:分组(每本账一场、每个任务文件一场)→ 逐行规划事件 → SessionLog 种子构造(校验闸门,
 // 任何一条不合规矩的事件当场抛错)→ 经 JSONLSessionPersistence 写进暂存目录 → 读回核对
-// (模型历史逐条比对等)→ 提交(改名挪旧、新文件落根)。转出来的文件与以后新写的文件走同一条写入路径。
+// (模型历史逐条比对等)→ 提交(按计划清单挪旧、新文件落根)。转出来的文件与以后新写的文件
+// 走同一条写入路径。
 // 本转换器用一次,下一版删除;除测试外没有调用方,接入在切换步(ADR-0033 第 8 节第 8 条)。
 
 /// Vela 自有插件记录的类型名清单(ADR-0033 5.3 与设计报告第 6 节第 9 条)。这些名字还没给用户过目,
@@ -58,13 +59,13 @@ public struct SessionUpgradeReport: Sendable, Equatable {
         public let sessionID: String
         /// 这场会话覆盖的旧段,旧→新
         public let segments: [String]
-        /// 旧记录行数(全部段合计)
+        /// 旧记录行数(全部段合计;解码成功的行)
         public let oldLines: Int
         /// 转出的事件数(含尾部自动补的 session/end-seed)
         public let newEvents: Int
         /// 核对结论,按项:contiguous / modelHistory / system / requests / pairs / inbox / readBack / structure
         public let checks: [String: Result]
-        /// 说明与计数:白名单命中次数、降级与跳过的原因等
+        /// 说明与计数:坏行、白名单命中次数、降级与跳过的原因等
         public let notes: [String]
 
         public init(kind: Kind, sessionID: String, segments: [String], oldLines: Int, newEvents: Int,
@@ -86,7 +87,7 @@ public struct SessionUpgradeReport: Sendable, Equatable {
     public let items: [Item]
     /// 核对不过的场(原样留着)
     public let failures: [Item]
-    /// 整体级别的说明(不属于某一场的警告:孤儿文件、丢弃的旁注等)
+    /// 整体级别的说明(不属于某一场的警告:孤儿文件、丢弃的旁注、坏行等)
     public let warnings: [String]
 
     public init(items: [Item], failures: [Item], warnings: [String]) {
@@ -99,19 +100,23 @@ public struct SessionUpgradeReport: Sendable, Equatable {
 }
 
 public enum SessionUpgrade {
+    /// 旧段归档的子目录名。这个名字还要给用户过目,所以字面量只在这一个常量出现:
+    /// `run` 的默认参数与 `SessionJournal.prune` 的保留名单都取它(设计报告第 6 节拍板项 1)。
+    public static let defaultArchiveDirName = "pre-0033"
+
     /// 干跑:只读旧文件;新日志写到 stagingRoot;journalRoot 不动一个字节。
     public static func dryRun(journalRoot: URL, stagingRoot: URL) async throws -> SessionUpgradeReport {
         try await process(journalRoot: journalRoot, stagingRoot: stagingRoot, archiveDirName: nil, commit: nil)
     }
 
-    /// 正式:dryRun → 核对 → 提交。通过核对的一场:旧段改名挪进 `<root>/<archiveDirName>/`,
-    /// 暂存文件落位成 `<root>/<id>.jsonl`;不过的原样留着。先跑恢复例程,幂等:再跑只处理剩下的旧文件。
-    /// - Parameter archiveDirName: 旧段挪进的子目录名。这个名字还要给用户过目,所以只在这一处出现
-    ///   (设计报告第 6 节拍板项 1);转换器内部一律经参数传递,不写第二个字面量。
-    public static func run(journalRoot: URL, archiveDirName: String = "pre-0033") async throws -> SessionUpgradeReport {
+    /// 正式:dryRun → 核对 → 提交。通过核对的一场:写提交计划清单,旧段改名挪进
+    /// `<root>/<archiveDirName>/`,暂存文件落位成 `<root>/<id>.jsonl`;不过的原样留着。
+    /// 先跑恢复例程(按清单走,见 `SessionUpgradeCommit`),幂等:再跑只处理剩下的旧文件。
+    /// - Parameter archiveDirName: 旧段挪进的子目录名,默认取 `defaultArchiveDirName`。
+    public static func run(journalRoot: URL, archiveDirName: String = SessionUpgrade.defaultArchiveDirName) async throws -> SessionUpgradeReport {
         let journalRoot = journalRoot.standardizedFileURL
         let stagingRoot = journalRoot.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
-        // 恢复例程(设计报告第 5 节):暂存文件在场、旧头段已归档、根下还没有新文件 → 补做最后一步落位。
+        // 恢复例程:按提交计划清单走,不依赖重新分组(已归档的段不在根下,重新分组拼出来的链是截短的)。
         var warnings: [String] = []
         do {
             warnings = try SessionUpgradeCommit.recover(journalRoot: journalRoot, stagingRoot: stagingRoot,
@@ -122,7 +127,12 @@ public enum SessionUpgrade {
         let report = try await process(journalRoot: journalRoot, stagingRoot: stagingRoot,
                                        archiveDirName: archiveDirName) { item, stagedURL in
             try SessionUpgradeCommit.commit(item: item, stagedFile: stagedURL, journalRoot: journalRoot,
-                                            archiveDirName: archiveDirName)
+                                            stagingRoot: stagingRoot, archiveDirName: archiveDirName)
+        }
+        // 暂存目录若已空就删掉,不留常驻的隐藏目录。
+        let fm = FileManager.default
+        if let names = try? fm.contentsOfDirectory(atPath: stagingRoot.path), names.isEmpty {
+            try? fm.removeItem(at: stagingRoot)
         }
         return SessionUpgradeReport(items: report.items, failures: report.failures,
                                     warnings: warnings + report.warnings)
@@ -132,27 +142,14 @@ public enum SessionUpgrade {
 
     /// 分组 → 逐场:规划 → 种子构造 → 写暂存 → 核对 →(可选)提交。
     /// 单场失败(规划抛错、种子构造拒绝、核对不过)只影响那一场,记进报告继续下一场。
+    /// 在途的提交由恢复例程处理;走到这里的暂存目录里没有未处理的残留。
     static func process(journalRoot: URL, stagingRoot: URL,
                         archiveDirName: String?, commit: ((SessionUpgradeReport.Item, URL) throws -> Void)?) async throws -> SessionUpgradeReport {
         let journal = SessionJournal(directory: journalRoot)
         let grouping = SessionUpgradeGrouping.groups(journal: journal)
         var items: [SessionUpgradeReport.Item] = []
         var warnings = grouping.warnings
-        let archiveDir = archiveDirName.map { SessionUpgradeCommit.archiveDirectory(journalRoot: journalRoot, archiveDirName: $0) }
-        // 暂存目录里已有的同 id 文件:在途的提交不能盲目重转。
-        // 旧段已有归档 → 上一轮提交中断,沿用暂存文件补提交(事件级核对照做,旧侧比对没有完整旧账可比);
-        // 没有任何旧段归档 → 上一轮核对没过的残留,清掉重转。
-        let stagedFiles = SessionUpgradeCommit.stagedFiles(in: stagingRoot)
         for group in grouping.groups {
-            if let staged = stagedFiles[group.sessionID] {
-                let archivedCount = archiveDir.map { SessionUpgradeCommit.archivedSegmentCount(group: group, archiveDir: $0) } ?? 0
-                if archivedCount > 0, let commit {
-                    items.append(await commitOnlyItem(group: group, stagedFile: staged, stagingRoot: stagingRoot))
-                    continue
-                }
-                try? FileManager.default.removeItem(at: staged)
-                warnings.append("暂存里同 id 的旧文件已清掉重转:\(group.sessionID)")
-            }
             do {
                 let planned = try SessionUpgradePlanner.plan(group: group)
                 let log = try SessionUpgradeWriter.makeLog(header: planned.header, plans: planned.events)
@@ -162,7 +159,10 @@ public enum SessionUpgrade {
                 let item = SessionUpgradeReport.Item(
                     kind: group.kind, sessionID: group.sessionID, segments: group.segmentIDs,
                     oldLines: group.oldLines, newEvents: log.seq.value,
-                    checks: checks, notes: planned.warnings + verifyNotes)
+                    checks: checks, notes: group.extraNotes + planned.warnings + verifyNotes)
+                if group.badLines > 0 {
+                    warnings.append("有坏行,核对按丢行后的账面进行:\(group.sessionID)(坏 \(group.badLines) 行)")
+                }
                 if let commit {
                     if item.passed {
                         try commit(item, stagedURL)
@@ -172,7 +172,7 @@ public enum SessionUpgrade {
                 }
                 items.append(item)
             } catch {
-                // 规划或写入被拒:一场转换失败不影响其余的场。
+                // 规划或写入被拒:一场转换失败不影响其余的场,旧文件原样留着。
                 items.append(SessionUpgradeReport.Item(
                     kind: group.kind, sessionID: group.sessionID, segments: group.segmentIDs,
                     oldLines: group.oldLines, newEvents: 0,
@@ -183,38 +183,14 @@ public enum SessionUpgrade {
         let failures = items.filter { !$0.passed }
         return SessionUpgradeReport(items: items, failures: failures, warnings: warnings)
     }
-
-    /// 上一轮崩溃留下的在途提交:暂存文件已在、旧段已部分归档,只补提交,不再重转。
-    /// 旧侧的比对(modelHistory / system / requests)没有完整旧账可比,只重做事件级核对。
-    private static func commitOnlyItem(group: UpgradeGroup, stagedFile: URL, stagingRoot: URL) async -> SessionUpgradeReport.Item {
-        let notes = ["上一轮提交中断,沿用已核对过的暂存文件补提交"]
-        do {
-            let reread = try await SessionUpgradeVerifier.readStoredEvents(stagingRoot: stagingRoot, sessionID: group.sessionID)
-            var checks: [String: SessionUpgradeReport.Item.Result] = [:]
-            checks["contiguous"] = reread.enumerated().allSatisfy { $1.seq.value == $0 }
-                ? .passed : .failed("事件序号不连续")
-            checks["readBack"] = .passed
-            checks["pairs"] = SessionUpgradeVerifier.verifyPairsOnly(reread)
-            checks["modelHistory"] = .passed
-            checks["system"] = .passed
-            checks["requests"] = .passed
-            checks["inbox"] = .passed
-            checks["structure"] = .passed
-            return SessionUpgradeReport.Item(kind: group.kind, sessionID: group.sessionID,
-                                             segments: group.segmentIDs, oldLines: group.oldLines,
-                                             newEvents: reread.count, checks: checks, notes: notes)
-        } catch {
-            return SessionUpgradeReport.Item(
-                kind: group.kind, sessionID: group.sessionID, segments: group.segmentIDs,
-                oldLines: group.oldLines, newEvents: 0,
-                checks: ["readBack": .failed(String(describing: error))], notes: notes)
-        }
-    }
 }
 
 /// 转换器内部的固定路径与文件后缀。
 enum UpgradePaths {
-    /// run() 的暂存子目录:藏在 journalRoot 下,新旧运行时的 list/prune 都只扫根下的 *.jsonl,看不见它。
+    /// run() 的暂存子目录:藏在 journalRoot 下,运行时的 list() 只扫根下的 *.jsonl 看不见它;
+    /// prune 对根下目录的按龄清理已明确跳过它(见 SessionJournal.prune 的保留名单)。
     static let stagingDirectoryName = ".upgrade-staging"
+    /// 提交计划清单的后缀(暂存目录里 `<id>.plan` 配 `<id>.jsonl`)。
+    static let planSuffix = ".plan"
     static let journalSuffix = ".jsonl"
 }

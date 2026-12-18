@@ -195,19 +195,39 @@ enum SessionUpgradePlanner {
     /// 检查点正文:留底记录之后紧跟的替换条目就是检查点(appendReplacement 的落账顺序),取它的文本。
     static func lookaheadCheckpointText(lines: [JournalLine], from index: Int) -> String? {
         guard index + 1 < lines.count else { return nil }
+        // 检查点紧跟留底记录(appendReplacement 的落账顺序);中间夹了别的行(如旁注)时往前找到
+        // 下一条压缩记录为止,取这段里第一条带替换标记的 user 条目。
         for line in lines[(index + 1)...] {
-            if case .item(let record) = line.entry {
+            switch line.entry {
+            case .item(let record):
                 if let mark = record.mark, mark != .append, case .user(let text) = record.item { return text }
                 return nil
+            case .ledgerRecord:
+                // 下一条压缩记录(或请求配置)先到:留底与检查点之间没有检查点。
+                return nil
+            default:
+                continue
             }
-            return nil
         }
         return nil
     }
 
     /// 规划期自己的错误(只描述「这份数据不该长这样」;转换失败一场不影响其余)。
-    enum ConversionError: Error {
+    enum ConversionError: Error, CustomStringConvertible {
+        /// assistant/message 的替换表达不了:替换必须带 sourceEventSeqs 盖住被遮节点,
+        /// 而 assistant/message 禁带引用(DSH 结构如此,surface.ts 与 SessionSurface 的校验一致)。
+        /// 对应设计报告 3.6「会不等的情形」之外的一条死路:崩溃残留的悬空调用作废替换(3.9)。
+        case assistantReplacement(ledgerSeq: Int?)
         case unexpectedReplacement
+
+        var description: String {
+            switch self {
+            case .assistantReplacement:
+                return "崩溃残留的悬空调用在新格式里表达不了,原样保留"
+            case .unexpectedReplacement:
+                return "替换条目的形状不该出现"
+            }
+        }
     }
 
     // MARK: - 规划运行
@@ -228,6 +248,9 @@ enum SessionUpgradePlanner {
         private var modelOfEntry: [Int: String] = [:]
         /// 已落位工具结果的 meta(瘦身短版替换只许改内容,其余字段必须与被盖节点一致)
         private var metaOfEntry: [Int: SessionCore.JSONValue] = [:]
+        /// 已落位消息事件的消息 id(按账序号):瘦身短版的替换必须连消息 id 都与被盖节点一致,
+        /// 否则追加期校验(assertToolResultRewrite 除 content 外逐字段相等)会拒。
+        private var messageIDOfEntry: [Int: String] = [:]
 
         // 轮与步
         private var turn = 0
@@ -279,7 +302,7 @@ enum SessionUpgradePlanner {
                     if turnOpen {
                         // 错位条目先落位进上一轮(下一段开头、第一条 user 之前),再关上一轮(设计报告 3.9)。
                         try emitCarryOver(lines: lines, indices: carryIndices, segmentID: segmentID)
-                        closeOpenTurn()
+                        try closeOpenTurn()
                     } else if !carryIndices.isEmpty {
                         warnings.append("段开头有错位条目但没有开放的轮可挂,照常落位:\(segmentID)")
                         try emitCarryOver(lines: lines, indices: carryIndices, segmentID: segmentID)
@@ -296,7 +319,7 @@ enum SessionUpgradePlanner {
             }
             // 链尾:补的收尾条目属于最后一轮,先落位再关轮。
             if turnOpen {
-                closeOpenTurn()
+                try closeOpenTurn()
             }
             // 孤儿旁注并进日志尾(设计报告第 2 节第 6 步;数据 0,防御性)。
             for (note, time) in group.orphanNotes {
@@ -419,7 +442,7 @@ enum SessionUpgradePlanner {
                 let slot = record.inboxId.flatMap { notesByID[$0]?.slot }
                 if slot == .followUp || (slot == nil && record.inboxId == nil) {
                     flushStep()
-                    closeOpenTurn(syntheticReason: .completed)
+                    try closeOpenTurn(syntheticReason: .completed)
                     openTurn(at: time)
                     warnings.append("段中按 follow-up 旁注切开新轮:\(segmentID) 行 \(lineIndex)")
                 }
@@ -514,11 +537,13 @@ enum SessionUpgradePlanner {
             }
             let ledgerSeq = record?.ledgerSeq
             if let ledgerSeq, let meta { metaOfEntry[ledgerSeq] = meta }
+            let messageID = forcedID ?? SessionUpgradePlanner.legacyMessageID(segmentID, ledgerSeq: ledgerSeq, lineIndex: lineIndex)
+            if let ledgerSeq { messageIDOfEntry[ledgerSeq] = messageID }
             return UpgradePlannedEvent(
                 data: .toolResult(ToolResultData(
                     turn: turnStep.turn, step: turnStep.step,
                     message: ToolResultMessage(
-                        id: forcedID ?? SessionUpgradePlanner.legacyMessageID(segmentID, ledgerSeq: ledgerSeq, lineIndex: lineIndex),
+                        id: messageID,
                         content: [ContentBlock.text(TextBlock(text: result.detail))],
                         source: ToolMessageSource(callId: callID),
                         toolCallId: callID,
@@ -628,6 +653,12 @@ enum SessionUpgradePlanner {
                                       lineIndex: Int, surfaceOp: SurfaceOp?, sourceEventSeqs: [SessionSeq]?,
                                       covered: [Int]) throws -> UpgradePlannedEvent {
             let messageID = SessionUpgradePlanner.legacyMessageID(segmentID, ledgerSeq: ledgerSeq, lineIndex: lineIndex)
+            // assistant/message 的替换:要盖住被遮节点就得带 sourceEventSeqs,而 assistant/message 禁带
+            // (它嵌自己的流)——结构上表达不了,当场给一句人话,整场按转换失败留着(设计报告 3.9
+            // 的作废替换走到这里)。
+            if case .assistant = item, case .replace = surfaceOp {
+                throw SessionUpgradePlanner.ConversionError.assistantReplacement(ledgerSeq: ledgerSeq)
+            }
             switch item {
             case .user(let text):
                 // 检查点正文(压缩的摘要)或作废说明(修复替换),模型看它就是一条 user 消息。
@@ -658,10 +689,15 @@ enum SessionUpgradePlanner {
                 let turnStep = covered.first.flatMap { turnStepOfEntry[$0] } ?? currentTurnStep()
                 if let ledgerSeq { turnStepOfEntry[ledgerSeq] = turnStep }
                 let meta = covered.first.flatMap { metaOfEntry[$0] }
+                // 消息 id 取被盖节点的:assertToolResultRewrite 把双方 content 清空后整体比较,id 在比较范围内。
+                let coveredID = covered.first.flatMap { messageIDOfEntry[$0] } ?? messageID
                 let synthetic = ItemRecord(item: .toolResult(callID: callID, name: name, result: result))
-                return makeToolResultPlan(record: synthetic, callID: callID, name: name, result: result,
-                                          turnStep: turnStep, time: time, segmentID: segmentID, lineIndex: lineIndex,
-                                          forcedMeta: meta, forcedID: messageID)
+                var plan = makeToolResultPlan(record: synthetic, callID: callID, name: name, result: result,
+                                              turnStep: turnStep, time: time, segmentID: segmentID, lineIndex: lineIndex,
+                                              forcedMeta: meta, forcedID: coveredID)
+                plan.surfaceOp = surfaceOp
+                plan.sourceEventSeqs = sourceEventSeqs
+                return plan
             case .observation:
                 throw SessionUpgradePlanner.ConversionError.unexpectedReplacement
             }
@@ -893,14 +929,14 @@ enum SessionUpgradePlanner {
 
         /// 关轮。会话收尾行在三处落位:gate-rules 插件、task-run-end 插件、turn/end(设计报告 3.1)。
         /// 崩溃留下的开放轮用 SessionCore 的 interruptedTurnClosers 补齐;grantedRules 为空不落插件。
-        private func closeOpenTurn(syntheticReason: SessionCore.TurnEndReason? = nil) {
+        private func closeOpenTurn(syntheticReason: SessionCore.TurnEndReason? = nil) throws {
             guard turnOpen else { return }
             flushStepContent()
             // rebuild 补的收尾条目属于本轮收尾:先落位(设计报告 3.9),再补关步与关轮。
-            emitPendingFillers()
+            try emitPendingFillers()
             if turnEndLine == nil && syntheticReason == nil {
                 // 崩溃留下的开放轮:补收尾事件(时间戳沿用最后一个真实事件),step/end 由它一起补。
-                let closers = interruptedTurnClosers(wiredEvents())
+                let closers = interruptedTurnClosers(try wiredEvents())
                 for closer in closers {
                     emit(closer.data, surfaceOp: closer.surfaceOp, sourceEventSeqs: closer.sourceEventSeqs,
                          time: closer.time, ledgerSeq: nil)
@@ -954,7 +990,7 @@ enum SessionUpgradePlanner {
         }
 
         /// rebuild 补的收尾条目(不在任何段的会话记录里):作为上一轮收尾的 tool/result 落位(设计报告 3.9)。
-        private func emitPendingFillers() {
+        private func emitPendingFillers() throws {
             let fillers = pendingFillers
             pendingFillers = []
             for entry in fillers {
@@ -970,11 +1006,10 @@ enum SessionUpgradePlanner {
                     plan.ledgerSeq = entry.seq
                     appendOrEmit(plan, anomaly: nil, time: time)
                 } else {
-                    if let made = try? makeReplacement(item: item, ledgerSeq: entry.seq, mark: mark,
-                                                       time: time, segmentID: group.sessionID,
-                                                       lineIndex: entry.seq, inCompaction: false) {
-                        appendOrEmit(made.0, anomaly: made.1, time: time)
-                    }
+                    let made = try makeReplacement(item: item, ledgerSeq: entry.seq, mark: mark,
+                                                   time: time, segmentID: group.sessionID,
+                                                   lineIndex: entry.seq, inCompaction: false)
+                    appendOrEmit(made.0, anomaly: made.1, time: time)
                 }
             }
         }
@@ -1037,12 +1072,11 @@ enum SessionUpgradePlanner {
             (turn: max(turn, 1), step: max(step, 1))
         }
 
-        private func wiredEvents() -> [SessionEvent] {
+        private func wiredEvents() throws -> [SessionEvent] {
             var result: [SessionEvent] = []
             for (index, plan) in events.enumerated() {
-                if let wired = try? UpgradeWire.event(from: plan, seq: index) {
-                    result.append(wired)
-                }
+                // 线上形状拼不出来是规划期的内部错误,当场抛、整场按转换失败处理,不静默丢。
+                result.append(try UpgradeWire.event(from: plan, seq: index))
             }
             return result
         }

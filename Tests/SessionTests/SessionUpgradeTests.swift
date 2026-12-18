@@ -894,17 +894,94 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(a).appendingPathComponent("utterance-0.wav").path))
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
         XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent(a, isDirectory: true).path))
-        // 幂等:再跑一次,没有剩余旧文件。
+        // 幂等:再跑一次,没有剩余旧文件;根下的新格式文件静默跳过,不进警告。
         let again = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
         XCTAssertEqual(again.items.count, 0)
         XCTAssertTrue(again.succeeded)
+        XCTAssertTrue(again.warnings.isEmpty, "\(again.warnings)")
     }
 
-    // MARK: - 恢复例程(③→④ 之间崩溃)
+    // MARK: - 恢复例程:按提交计划清单走(评审 P1-1)
 
-    func testCommitRecoveryCompletesInterruptedPlacement() async throws {
+    /// 一本两段的账 + 各自的附件目录,写到 root。
+    private func writeTwoSegmentBook(_ root: URL, a: String, b: String) throws {
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, userItem(said("第一段"), ledgerSeq: 1), at(1)),
+            line(a, 2, requestEntry(2, system: "SYS", tools: [tool]), at(2)),
+            line(a, 3, assistantItem("好", ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
+            line(a, 4, sessionEnd(.done), at(4)),
+        ])
+        try writeSession(root, id: b, lines: [
+            line(b, 0, agentStart(), at(60)),
+            line(b, 1, .continuation(.init(from: a, ledgerItems: 3)), at(61)),
+            line(b, 2, userItem(said("第二段"), ledgerSeq: 4), at(62)),
+            line(b, 3, requestEntry(5, system: "SYS", tools: [tool]), at(63)),
+            line(b, 4, assistantItem("好的", ledgerSeq: 6, requestSeq: 5, sentSeqs: [1, 3, 4]), at(64)),
+            line(b, 5, sessionEnd(.done), at(65)),
+        ])
+        for id in [a, b] {
+            let dir = root.appendingPathComponent(id, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("audio".utf8).write(to: dir.appendingPathComponent("utterance-0.wav"))
+        }
+    }
+
+    func testRecoveryFromInterruptedCommitCompletesWithIdenticalResult() async throws {
+        // 参照:同一本账完整跑一遍 run(),记下落位的新文件字节。
+        let referenceRoot = makeRoot()
+        try writeTwoSegmentBook(referenceRoot, a: "20261218-150000-aaaaaa", b: "20261218-150100-bbbbbb")
+        let reference = try await SessionUpgrade.run(journalRoot: referenceRoot, archiveDirName: "archived")
+        XCTAssertTrue(reference.succeeded, "\(reference.warnings)")
+        let head = "20261218-150100-bbbbbb"
+        let older = "20261218-150000-aaaaaa"
+        let referenceFile = try Data(contentsOf: referenceRoot.appendingPathComponent("\(head).jsonl"))
+
+        // 中断现场:同一本账,第一个非头段已归档(附件目录先挪、记录后挪),其余在根下,暂存文件与清单在。
         let root = makeRoot()
-        let a = "20261218-150000-aaaaaa"
+        try writeTwoSegmentBook(root, a: older, b: head)
+        let fm = FileManager.default
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        let archive = root.appendingPathComponent("archived", isDirectory: true)
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        try fm.moveItem(at: root.appendingPathComponent(older, isDirectory: true),
+                        to: archive.appendingPathComponent(older, isDirectory: true))
+        try fm.moveItem(at: root.appendingPathComponent("\(older).jsonl"),
+                        to: archive.appendingPathComponent("\(older).jsonl"))
+        try referenceFile.write(to: staging.appendingPathComponent("\(head).jsonl"))
+        try SessionUpgradeCommit.writePlan(
+            SessionUpgradePlan(sessionID: head, segments: [older, head], verified: true), to: staging)
+
+        let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        XCTAssertTrue(report.warnings.contains { $0.contains("恢复:补做提交") }, "\(report.warnings)")
+        // 旧段全部在归档(记录与附件目录)、新文件在根下。
+        for id in [older, head] {
+            XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("\(id).jsonl").path), id)
+            XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(id, isDirectory: true)
+                .appendingPathComponent("utterance-0.wav").path), id)
+            XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent(id, isDirectory: true).path), id)
+        }
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(head).jsonl").path))
+        XCTAssertTrue(SessionUpgradeGrouping.looksLikeEventLogFile(root.appendingPathComponent("\(head).jsonl")),
+                      "根下的 head 应是落位的新格式文件")
+        // 与不中断时逐字节相同。
+        let placed = try Data(contentsOf: root.appendingPathComponent("\(head).jsonl"))
+        XCTAssertEqual(placed, referenceFile)
+        // 暂存与清单清干净。
+        XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(head).jsonl").path))
+        XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(head)\(UpgradePaths.planSuffix)").path))
+        // 幂等:再跑一遍没有剩余旧文件,也没有警告。
+        let again = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        XCTAssertEqual(again.items.count, 0)
+        XCTAssertTrue(again.succeeded)
+        XCTAssertTrue(again.warnings.isEmpty, "\(again.warnings)")
+    }
+
+    func testUntrustedStagedFileIsDroppedAndReconverted() async throws {
+        // 暂存文件在场但没有可信清单(可能没核对过,或核对没过):删掉,按正常流程重转。
+        let root = makeRoot()
+        let a = "20261218-150200-cccccc"
         try writeSession(root, id: a, lines: [
             line(a, 0, agentStart(), at(0)),
             line(a, 1, userItem(said("你好"), ledgerSeq: 1), at(1)),
@@ -912,19 +989,257 @@ final class SessionUpgradeTests: XCTestCase {
             line(a, 3, assistantItem("好", ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
             line(a, 4, sessionEnd(.done), at(4)),
         ])
-        let staging = root.appendingPathComponent(".upgrade-staging", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        // 模拟 ③→④ 之间崩溃:头段已归档,暂存文件还在,根下没有新文件。
-        let archive = root.appendingPathComponent("archived", isDirectory: true)
-        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: root.appendingPathComponent("\(a).jsonl"),
-                                         to: archive.appendingPathComponent("\(a).jsonl"))
-        let staged = staging.appendingPathComponent("\(a).jsonl")
-        try Data("staged".utf8).write(to: staged)
+        let fm = FileManager.default
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data("未核对过的残留".utf8).write(to: staging.appendingPathComponent("\(a).jsonl"))
+
         let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
-        XCTAssertTrue(report.warnings.contains { $0.contains("补做落位") })
-        XCTAssertTrue(report.items.isEmpty, "旧文件都已挪走,分组应当为空")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
+        XCTAssertTrue(report.warnings.contains { $0.contains("没有可信清单") }, "\(report.warnings)")
+        XCTAssertTrue(report.succeeded, "按正常流程重转应当通过:\(report.failures.map(\.sessionID))")
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("archived")
+            .appendingPathComponent("\(a).jsonl").path))
+        XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(a).jsonl").path))
+    }
+
+    func testRecoveryMovesOrphanedAttachmentDirectory() async throws {
+        // 评审 P2-3 的另一处崩溃窗口:记录已归档、附件目录还在根下。恢复把它补挪进归档,归档里配对。
+        let root = makeRoot()
+        let a = "20261218-150300-dddddd"
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, userItem(said("你好"), ledgerSeq: 1), at(1)),
+            line(a, 2, requestEntry(2, system: "SYS", tools: [tool]), at(2)),
+            line(a, 3, assistantItem("好", ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
+            line(a, 4, sessionEnd(.done), at(4)),
+        ])
+        let fm = FileManager.default
+        let archive = root.appendingPathComponent("archived", isDirectory: true)
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        // 记录已归档(挪记录的旧代码崩在挪附件之前);附件目录还在根下。
+        try fm.moveItem(at: root.appendingPathComponent("\(a).jsonl"), to: archive.appendingPathComponent("\(a).jsonl"))
+        // 附件目录还在根下。
+        let attachments = root.appendingPathComponent(a, isDirectory: true)
+        try fm.createDirectory(at: attachments, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: attachments.appendingPathComponent("utterance-0.wav"))
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data("staged".utf8).write(to: staging.appendingPathComponent("\(a).jsonl"))
+        try SessionUpgradeCommit.writePlan(SessionUpgradePlan(sessionID: a, segments: [a], verified: true), to: staging)
+
+        let report = try await SessionUpgrade.run(journalRoot: root, archiveDirName: "archived")
+        XCTAssertTrue(report.warnings.contains { $0.contains("恢复:补做提交") }, "\(report.warnings)")
+        XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("\(a).jsonl").path))
+        XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(a, isDirectory: true)
+            .appendingPathComponent("utterance-0.wav").path))
+        XCTAssertFalse(fm.fileExists(atPath: attachments.path))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
+    }
+
+    // MARK: - prune 不清转换器的归档与暂存目录(评审 P1-2)
+
+    func testPruneKeepsArchiveAndStagingDirectories() throws {
+        let root = makeRoot()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let journal = SessionJournal(directory: root, now: { now })
+        let fm = FileManager.default
+        let oldDate = now.addingTimeInterval(-40 * 86_400)
+        // 三个目录:普通附件目录(照常按龄清)、归档目录与暂存目录(转换器的,不能清)。
+        let attachment = root.appendingPathComponent("20261216-031106-b6c866", isDirectory: true)
+        let archive = root.appendingPathComponent(SessionUpgrade.defaultArchiveDirName, isDirectory: true)
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        for dir in [attachment, archive, staging] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = dir.appendingPathComponent("keep.txt")
+            try Data("x".utf8).write(to: file)
+            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: dir.path)
+            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: file.path)
+        }
+        journal.prune(keepingDays: 30)
+        XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("keep.txt").path))
+        XCTAssertTrue(fm.fileExists(atPath: staging.appendingPathComponent("keep.txt").path))
+        XCTAssertFalse(fm.fileExists(atPath: attachment.path), "同样旧的普通附件目录照常被清")
+    }
+
+    // MARK: - 瘦身短版(评审 P2-1)
+
+    func testSlimmingReplacementReusesCoveredMessageID() async throws {
+        let root = makeRoot()
+        let a = "20261218-170000-aaaaaa"
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, userItem(said("看一下"), ledgerSeq: 1), at(1)),
+            line(a, 2, requestEntry(2, system: "SYS", tools: [tool]), at(2)),
+            line(a, 3, assistantItem("", calls: [ToolCall(id: "c1", name: "look", arguments: .object([:]))],
+                                     ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
+            line(a, 4, toolResultItem(callID: "c1", name: "look", ok: true, detail: "退出码 0\n一大段输出",
+                                      ledgerSeq: 4, effect: .confirmed, ms: 55), at(4)),
+            // 瘦身短版:只盖一条、无留底序号;替换事件除 content 外逐字段必须与被盖节点一致。
+            line(a, 5, .item(ItemRecord(item: .toolResult(callID: "c1", name: "look",
+                                                          result: ToolResult(ok: true, detail: "退出码 0(已瘦身)")),
+                                        ms: 55, ledgerSeq: 5,
+                                        mark: .replace(firstSeq: 4, lastSeq: 4, anchorSeq: 4))), at(5)),
+            line(a, 6, sessionEnd(.done), at(6)),
+        ])
+        let (items, events, staging) = try await convert(root)
+        XCTAssertEqual(items.count, 1)
+        assertPassed(items[0])
+        let log = try XCTUnwrap(events[a])
+        let slimmed = log.first { event in
+            if case .toolResult(let data) = event.data, data.message.content.first.map { textOfBlock($0) } == "退出码 0(已瘦身)" { return true }
+            return false
+        }
+        let slimmedEvent = try XCTUnwrap(slimmed, "瘦身后的事件应在日志里")
+        let covered = try SessionSeq(8)
+        XCTAssertEqual(slimmedEvent.surfaceOp, .replace(startSeq: covered, endSeq: covered))
+        // 消息 id 取被盖节点的(assertToolResultRewrite 除 content 外逐字段比较,含 id)。
+        if case .toolResult(let data) = slimmedEvent.data {
+            XCTAssertEqual(data.message.id, "legacy:\(a):4")
+            XCTAssertEqual(data.turn, 1)
+            XCTAssertEqual(data.step, 1)
+        } else {
+            XCTFail("应是 tool/result")
+        }
+        // 派生历史里被盖结果换成短版。
+        let derived = try SessionLog(id: a, seed: log, header: try await storedHeader(staging, a)).deriveMessages()
+        let bodies = derived.filter { $0.role != "system" }.map { message in
+            message.content.compactMap { textOfBlock($0) }.joined()
+        }
+        XCTAssertEqual(bodies, [said("看一下"), "", "退出码 0(已瘦身)"])
+    }
+
+    // MARK: - 悬空调用的作废替换表达不了(评审 P2-2)
+
+    func testAssistantReplacementFailsWithPlainReason() async throws {
+        let root = makeRoot()
+        let a = "20261218-180000-aaaaaa"
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, userItem(said("做两件事"), ledgerSeq: 1), at(1)),
+            line(a, 2, requestEntry(2, system: "SYS", tools: [tool]), at(2)),
+            line(a, 3, assistantItem("", calls: [ToolCall(id: "c1", name: "look", arguments: .object([:]))],
+                                     ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
+            // 调用没有结果、后面已夹了别的条目:rebuild 改追加一条 assistant 替换把它们从视图拿掉——
+            // assistant/message 禁带 sourceEventSeqs,新格式表达不了,整场明确失败、原样保留。
+            line(a, 4, userItem(said("先停"), ledgerSeq: 4), at(4)),
+            line(a, 5, sessionEnd(.done), at(5)),
+        ])
+        let before = try Data(contentsOf: root.appendingPathComponent("\(a).jsonl"))
+        let (items, events, _) = try await convert(root)
+        let item = try XCTUnwrap(items.first)
+        if case .failed(let reason) = item.checks["conversion"] ?? .passed {
+            XCTAssertEqual(reason, "崩溃残留的悬空调用在新格式里表达不了,原样保留")
+        } else {
+            XCTFail("这一场应明确失败:\(item.checks)")
+        }
+        XCTAssertTrue(items[0].notes.isEmpty || !items[0].notes.contains { $0.contains("转换") })
+        XCTAssertNil(events[a], "失败的一场不写暂存")
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("\(a).jsonl")), before, "旧文件一个字节不动")
+    }
+
+    // MARK: - 坏行计数(评审 P2-4)
+
+    func testBadLinesAreCountedIntoNotesAndWarnings() async throws {
+        let root = makeRoot()
+        let a = "20261218-190000-aaaaaa"
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, userItem(said("你好"), ledgerSeq: 1), at(1)),
+            line(a, 2, requestEntry(2, system: "SYS", tools: [tool]), at(2)),
+            line(a, 3, assistantItem("好", ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
+            line(a, 4, sessionEnd(.done), at(4)),
+        ])
+        // 在中间塞一行解不开的坏行(原始字节多一行,解码少一行)。
+        let file = root.appendingPathComponent("\(a).jsonl")
+        var text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        text = lines[0] + "\n corruption \n" + lines.dropFirst().joined(separator: "\n") + "\n"
+        try Data(text.utf8).write(to: file)
+        let (items, _, _) = try await convert(root)
+        let item = try XCTUnwrap(items.first)
+        XCTAssertEqual(item.oldLines, 5, "解码成功的行数")
+        XCTAssertTrue(item.notes.contains { $0.contains("读 6 行,坏 1 行") }, "\(item.notes)")
+    }
+
+    // MARK: - 按戳复原跳过空文本无调用的回复(评审 P2-5)
+
+    func testRequestsCheckSkipsEmptyRepliesByStamp() async throws {
+        let root = makeRoot()
+        let a = "20261218-200000-aaaaaa"
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, .inboxNote(.init(id: "event:2", slot: .steer, text: said("继续"), source: .text)), at(1)),
+            line(a, 2, userItem(said("你好"), ledgerSeq: 1), at(2)),
+            line(a, 3, requestEntry(2, system: "SYS", tools: [tool]), at(3)),
+            // 空文本且无调用的回复:旧账照记,新格式派生历史跳过它。
+            line(a, 4, assistantItem("", ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(4)),
+            line(a, 5, userItem(said("继续"), inboxId: "event:2", ledgerSeq: 4), at(5)),
+            line(a, 6, requestEntry(5, system: "SYS", tools: [tool]), at(6)),
+            line(a, 7, assistantItem("好的", ledgerSeq: 6, requestSeq: 5, sentSeqs: [1, 3, 4]), at(7)),
+            line(a, 8, sessionEnd(.done), at(8)),
+        ])
+        let (items, events, staging) = try await convert(root)
+        XCTAssertEqual(items.count, 1)
+        assertPassed(items[0])
+        XCTAssertTrue(items[0].notes.contains { $0.contains("空文本且无调用的回复") }, "\(items[0].notes)")
+        XCTAssertTrue(items[0].notes.contains { $0.contains("按戳复原里跳过的条目") }, "\(items[0].notes)")
+        let log = try XCTUnwrap(events[a])
+        // 派生历史里没有那条空回复。
+        let bodies = (try SessionLog(id: a, seed: log, header: try await storedHeader(staging, a)).deriveMessages())
+            .filter { $0.role != "system" }
+            .map { message in message.content.compactMap { textOfBlock($0) }.joined() }
+        XCTAssertEqual(bodies, [said("你好"), said("继续"), "好的"])
+    }
+
+    // MARK: - 检查点正文跨过中间行仍取得到(评审 P3)
+
+    func testCheckpointTextFoundAcrossInterveningLines() async throws {
+        let root = makeRoot()
+        let a = "20261218-210000-aaaaaa"
+        try writeSession(root, id: a, lines: [
+            line(a, 0, agentStart(), at(0)),
+            line(a, 1, userItem(said("先聊"), ledgerSeq: 1), at(1)),
+            line(a, 2, requestEntry(2, system: "SYS", tools: [tool]), at(2)),
+            line(a, 3, assistantItem("聊好了", ledgerSeq: 3, requestSeq: 2, sentSeqs: [1]), at(3)),
+            line(a, 4, sessionEnd(.done), at(4)),
+        ])
+        let m = "20261218-210100-dd0000"
+        try writeSession(root, id: m, lines: [
+            line(m, 0, agentStart(), at(60)),
+            line(m, 1, .continuation(.init(from: a, ledgerItems: 3)), at(61)),
+            line(m, 2, compactionStartEntry(4), at(62)),
+            line(m, 3, compactionSummaryEntry(5, covered: [1], draft: "DRAFT"), at(63)),
+            // 留底与检查点之间夹了一行门控裁决:检查点正文仍取得到。
+            line(m, 4, .gate(GateDecision(callID: "c9", tool: "look", ruleID: "r9", reason: "需要放行",
+                                          outcome: .approved)), at(64)),
+            line(m, 5, checkpointItem("手动检查点", seq: 6, covering: [1], summarySeq: 5), at(65)),
+            line(m, 6, compactionEndEntry(7), at(66)),
+            line(m, 7, sessionEnd(.done), at(67)),
+        ])
+        let (items, events, _) = try await convert(root)
+        XCTAssertEqual(items.count, 1)
+        assertPassed(items[0])
+        let log = try XCTUnwrap(events[m])
+        let types = log.map { $0.type }
+        let summaryEvent = try XCTUnwrap(log.first { event in
+            if case .compactionSummary = event.data { return true }
+            return false
+        }, "事件序:\(types.joined(separator: ","))")
+        if case .compactionSummary(let summary) = summaryEvent.data {
+            XCTAssertEqual(summary.summary.first.map { textOfBlock($0) }, "手动检查点")
+        } else {
+            XCTFail("应是 compaction/summary")
+        }
+        if let checkpoint = log.first(where: { event in
+            if case .userMessage(let message) = event.data, event.surfaceOp != nil,
+               message.content.first.map { textOfBlock($0) } == "手动检查点" { return true }
+            return false
+        }) {
+            XCTAssertEqual(checkpoint.sourceEventSeqs?.count, 3, "start、summary 与被盖节点")
+        } else {
+            XCTFail("检查点应在日志里:\(types.joined(separator: ","))")
+        }
     }
 
     // MARK: - 确定性(消息 id 与事件序重跑相同)

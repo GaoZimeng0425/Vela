@@ -221,13 +221,13 @@ enum SessionUpgradeVerifier {
                                            survivorSeq: group.survivorObservationSeq)
             if let failure = items.failure { failures.append("回复 #\(stamp.seq):\(failure)") }
             comparedRequests += 1
-            missingObservations += items.skippedObservations
+            missingObservations += items.skippedCount
         }
         if comparedRequests > 0 {
             notes.append("按戳复原口径核对了 \(comparedRequests) 条带戳回复")
         }
         if missingObservations > 0 {
-            notes.append("按戳复原里不在请求视图的观察缺失(白名单):\(missingObservations) 条")
+            notes.append("按戳复原里跳过的条目(观察缺失与空回复,白名单):\(missingObservations) 条")
         }
         if failures.isEmpty { return (.passed, notes) }
         return (.failed(failures.joined(separator: "; ")), notes)
@@ -236,7 +236,7 @@ enum SessionUpgradeVerifier {
     private static func requestsItemsCheck(oldItems: [(seq: Int, item: ConversationItem)],
                                            newMessages: [SessionMessage],
                                            callNames: [String: String],
-                                           survivorSeq: Int?) -> (failure: String?, skippedObservations: Int) {
+                                           survivorSeq: Int?) -> (failure: String?, skippedCount: Int) {
         var argumentsRewritten = 0
         var skipped = 0
         var oldIndex = 0
@@ -245,6 +245,13 @@ enum SessionUpgradeVerifier {
             // 旧观察只有幸存的那条转成了 user/message;其余进了插件,不在派生历史里,跳过(白名单)。
             if oldIndex < oldItems.count, case .observation = oldItems[oldIndex].item,
                oldItems[oldIndex].seq != survivorSeq {
+                oldIndex += 1
+                skipped += 1
+                continue
+            }
+            // 「空文本且无调用」的回复与 compareHistory 同一条规则:新格式派生历史跳过它,不计入。
+            if oldIndex < oldItems.count, case .assistant(let message) = oldItems[oldIndex].item,
+               message.text.isEmpty, message.calls.isEmpty {
                 oldIndex += 1
                 skipped += 1
                 continue
