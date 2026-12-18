@@ -83,7 +83,7 @@ let package = Package(
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
-        .testTarget(name: "AudioInTests", dependencies: ["AudioIn"]),
+        .testTarget(name: "AudioInTests", dependencies: ["AudioIn", "TestWaits"]),
         .testTarget(name: "TranscriberTests", dependencies: ["Transcriber", "TestWaits"]),
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore", "TestWaits"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface", "TestWaits"]),
@@ -100,7 +100,7 @@ let package = Package(
         .testTarget(name: "SessionCoreTests", dependencies: ["SessionCore", "TestWaits"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore", "TestWaits"], exclude: ["Fixtures"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", "TestWaits", .product(name: "GRDB", package: "GRDB.swift")]),
-        .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard"]),
+        .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard", "TestWaits"]),
         .testTarget(name: "MemoryTests", dependencies: ["Memory"]),
         .testTarget(name: "MCPServerTests", dependencies: ["MCPServer", "MCPLabServer", "TestWaits"]),
         // 测试用的 MCP server(客户端的端到端测试拿它当对端):stdio 与极简 HTTP 两种模式

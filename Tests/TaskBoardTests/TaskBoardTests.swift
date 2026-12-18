@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import TaskBoard
 
 /// 任务看板(ADR-0024 4.6):一段事件进,断言卡上的状态。
@@ -224,9 +225,12 @@ struct TaskBoardTests {
         script.completed("t1")
         board.replay(script.events)
         var columns: [TaskColumn] = []
-        for await card in changes {
-            columns.append(card.column)
-            if columns.count == 3 { break }
+        // 等三份状态:流里少推了(实现退化)时到上限报红,不再挂住
+        _ = await TestWaits.bounded {
+            for await card in changes {
+                columns.append(card.column)
+                if columns.count == 3 { break }
+            }
         }
         #expect(columns == [.dispatched, .running, .completed])
     }

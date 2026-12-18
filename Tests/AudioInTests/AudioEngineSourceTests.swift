@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
+import TestWaits
 @testable import AudioIn
 
 /// I3 验收:拼接完整性、重入 100 次、空按不抛错、幂等 start、
@@ -232,7 +233,8 @@ import Testing
         // queue: nil → 观察者块在发帖线程同步 yield,AsyncStream 缓冲后再消费也拿得到
         center.post(name: .AVAudioEngineConfigurationChange, object: nil)
 
-        let event = await iterator.next()
+        // 等流里的值:实现退化、一直不来时到上限(默认 5 秒)报红,不再挂住(下同)
+        let event = await TestWaits.bounded { await iterator.next() } ?? nil
         #expect(event != nil)
     }
 
@@ -244,8 +246,8 @@ import Testing
         center.post(name: .AVAudioEngineConfigurationChange, object: nil)
         center.post(name: .AVAudioEngineConfigurationChange, object: nil)
 
-        #expect(await iterator.next() != nil)
-        #expect(await iterator.next() != nil)
+        #expect(await TestWaits.bounded { await iterator.next() } != nil)
+        #expect(await TestWaits.bounded { await iterator.next() } != nil)
     }
 
     @Test func unrelatedNotificationsDoNotEmitInterruption() async throws {
@@ -257,7 +259,9 @@ import Testing
         // 哨兵:放掉音源即结束流(deinit finish)。观察者在发帖线程同步 yield,无关通知若产生过事件,
         // 此刻已在缓冲里、会先于结束被取到;取到的第一个就是结束,说明没产生
         source = nil
-        #expect(await iterator.next() == nil) // 名字过滤:无关通知不得产生事件
+        // 等到了、而且取到的是「流结束」(next 交回 nil)。空值的流没法整体比相等,拆成两个条件;到上限时头一个就不成立
+        let ended = await TestWaits.bounded { await iterator.next() }
+        #expect(ended != nil && ended.flatMap { $0 } == nil) // 名字过滤:无关通知不得产生事件
     }
 
     // MARK: - 默认实现契约
@@ -265,7 +269,8 @@ import Testing
     @Test func noopInterruptionsFinishImmediately() async {
         let noop = NoopAudioSource()
         var iterator = noop.interruptions.makeAsyncIterator()
-        #expect(await iterator.next() == nil)
+        let ended = await TestWaits.bounded { await iterator.next() }
+        #expect(ended != nil && ended.flatMap { $0 } == nil)
     }
 
     @Test func moduleLinks() {}

@@ -865,25 +865,28 @@ struct JSONLSessionPersistenceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let backend = try makeBackend(root)
         let header = makeHeader("race")
-        let outcomes = await withTaskGroup(of: Result<any SessionHandle, Error>.self) { group in
-            group.addTask { () -> Result<any SessionHandle, Error> in
-                do {
-                    return .success(try await backend.create(header: header, inheritedEventCount: nil))
-                } catch {
-                    return .failure(error)
+        // 两个并发建句柄:有一个一直不返回(实现退化)时到上限报红、按「一个都没收到」往下走,不再挂住
+        let outcomes = await TestWaits.bounded { () -> [Result<any SessionHandle, Error>] in
+            await withTaskGroup(of: Result<any SessionHandle, Error>.self) { group in
+                group.addTask { () -> Result<any SessionHandle, Error> in
+                    do {
+                        return .success(try await backend.create(header: header, inheritedEventCount: nil))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
-            }
-            group.addTask { () -> Result<any SessionHandle, Error> in
-                do {
-                    return .success(try await backend.create(header: header, inheritedEventCount: nil))
-                } catch {
-                    return .failure(error)
+                group.addTask { () -> Result<any SessionHandle, Error> in
+                    do {
+                        return .success(try await backend.create(header: header, inheritedEventCount: nil))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
+                var collected: [Result<any SessionHandle, Error>] = []
+                for await outcome in group { collected.append(outcome) }
+                return collected
             }
-            var collected: [Result<any SessionHandle, Error>] = []
-            for await outcome in group { collected.append(outcome) }
-            return collected
-        }
+        } ?? []
         #expect(outcomes.count == 2)
         var winners: [any SessionHandle] = []
         for outcome in outcomes {
