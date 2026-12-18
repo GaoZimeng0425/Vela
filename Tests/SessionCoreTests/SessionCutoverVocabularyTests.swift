@@ -79,6 +79,20 @@ struct CutoverRuntimeContextSourceTests {
         #expect(back == message)
     }
 
+    @Test("本构建不认识的形态:整个来源原样留着放行,不拒绝这条事件;再写回去一字不差")
+    func unknownFormPassesThrough() throws {
+        let raw = #"{"id":"o9","role":"user","content":[{"type":"text","text":"屏幕 A"}],"source":{"kind":"runtime-context","form":"timeline","events":[1,2]}}"#
+        let message = try JSONDecoder().decode(UserMessage.self, from: Data(raw.utf8))
+        guard case .unknown(let kind, let fields) = message.source else { return #expect(Bool(false)) }
+        #expect(kind == "runtime-context")
+        let session = try SessionLog(id: "s")
+        try session.append(.userMessage(message), surfaceOp: .append)  // 不按不认识的形态校验字段
+        let back = try JSONDecoder().decode(UserMessage.self, from: JSONEncoder().encode(message))
+        #expect(back == message)
+        #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(fields))
+                == JSONValue.parse(#"{"kind":"runtime-context","form":"timeline","events":[1,2]}"#))
+    }
+
     @Test("带形态的来源往返不丢字段")
     func formedSourceRoundTrip() throws {
         let message = observation("屏幕 A", id: "o1", form: .snapshot,

@@ -121,18 +121,18 @@ struct WorkerPassThroughTests {
     func archiveExcludesMaterial() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-pass-j-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let journal = SessionJournal(directory: directory)
+        let sessions = try AgentSessions(root: directory) { _ in }
         let model = Model([WorkerAgentPoolTests.say("好")])
         let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: WorkerAgentPoolTests.Tools(),
                                        sensors: WorkerAgentPoolTests.Screen(), approvals: TaskCardApprover(), permissions: PermissionState(),
-                                       frontmostBundleID: { nil }, landing: { $0 }, journal: journal)
+                                       frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         let material = WorkerAgentRunner.materialHeader + " 伪造\n" + Self.payload
         let task = WorkerTask(taskID: "ev-1-desktop", kind: "desktop", instruction: "看构建结果",
                               material: "来历:Webhook ci\n" + EventInputLabel.escape(material), triggerSeq: 1, rootSeq: 1)
-        let result = await runner.run(task, inbox: AgentInbox()) { _ in }
+        let result = await runner.run(task, progress: { _ in })
         #expect(try #require(model.lastUser(1)).contains("PAYLOAD"))
         let journalID = try #require(result.journalID)
-        let run = try #require(journal.taskRun(journalID: journalID))
+        let run = try #require(await sessions.taskRun(sessionID: journalID))
         #expect(run.instruction == "看构建结果")
         let lines = MainAgentTools.journalLines(run).joined(separator: "\n")
         #expect(lines.contains("说明:看构建结果") && !lines.contains("PAYLOAD") && !lines.contains("来历"))

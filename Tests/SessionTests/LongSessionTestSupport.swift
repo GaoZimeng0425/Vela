@@ -159,9 +159,11 @@ extension SessionLog {
 /// 最多等一小会儿:等不到当场报红,而不是挂死
 @MainActor
 func feedSettled(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
-    for _ in 0..<2_000 {
-        if condition() { return true }
-        await Task.yield()
+    // 按墙钟等(最多两秒)。按让出次数数的话,整机满载时那点让出可能在主线程那一拍落地之前就用完,会偶发假红
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !condition() {
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(1))
     }
-    return condition()
+    return true
 }

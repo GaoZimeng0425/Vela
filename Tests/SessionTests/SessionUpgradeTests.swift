@@ -1257,4 +1257,32 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertEqual(eventTypes(try XCTUnwrap(eventsAgain[a])), eventTypes(log))
         XCTAssertEqual(messageIDs(try XCTUnwrap(eventsAgain[a])), messageIDs(log))
     }
+
+    // MARK: - 提交做到一半
+
+    func testFailedCommitIsReportedAsInterruptedAndSettledLater() async throws {
+        let root = makeRoot()
+        let older = "20261218-150000-aaaaaa", head = "20261218-150100-bbbbbb"
+        try writeTwoSegmentBook(root, a: older, b: head)
+        let fm = FileManager.default
+        let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
+        // 提交第一步就失败(磁盘满这类):核对都过了,这一场在报告里单列成「做到一半」;旧文件一个没动
+        let report = try await SessionUpgrade.process(journalRoot: root, stagingRoot: staging,
+                                                       archiveDirName: SessionUpgrade.archiveDirName) { _, _ in
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        XCTAssertTrue(report.succeeded, "\(report.warnings)")
+        XCTAssertEqual(report.interrupted, [head])
+        XCTAssertFalse(report.settled, "没做完的提交要让开关不落,下次启动再跑")
+        XCTAssertTrue(report.warnings.contains { $0.contains("提交做到一半") }, "\(report.warnings)")
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(head).jsonl").path))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(older).jsonl").path))
+        // 下次启动:接着做完,这一轮收尾
+        let next = try await SessionUpgrade.run(journalRoot: root)
+        XCTAssertTrue(next.succeeded, "\(next.warnings)")
+        XCTAssertTrue(next.settled, "\(next.warnings)")
+        XCTAssertTrue(SessionUpgradeGrouping.looksLikeEventLogFile(root.appendingPathComponent("\(head).jsonl")))
+        XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent(SessionUpgrade.archiveDirName).appendingPathComponent("\(older).jsonl").path))
+    }
 }
+

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import AgentCore
+import SessionCore
 import StatusSurface
 @testable import Session
 
@@ -317,5 +318,25 @@ struct MainAgentRunnerLifecycleTests {
         #expect(main.receive(Self.typed(1, "一")))
         #expect(!main.receive(Self.typed(1, "一")))
         await main.settle()
+    }
+
+    @Test("摘要连着失败、一次跨过阈值(同一步里落两次失败):到了阈值就提示一次,之后不重复")
+    func failureNoticeWhenCountJumpsPastThreshold() throws {
+        var script = try ChatScript()
+        for n in 1...4 {
+            try script.put(.compactionStart(CompactionStartData(compactionId: "c\(n)", turn: nil)))
+            try script.put(.compactionEnd(CompactionEndData(compactionId: "c\(n)", turn: nil,
+                                                            error: "摘要失败")))
+        }
+        let feed = ChatFeed()
+        let main = runner(ControlledModel([]), feed: feed)
+        func notices() -> Int {
+            feed.messages.filter { if case .notice(let text) = $0.kind { return text.contains("没能整理成检查点") } else { return false } }.count
+        }
+        let events = script.session.snapshotEvents()
+        main.noteCompactionFailures(in: events)
+        #expect(notices() == 1)
+        main.noteCompactionFailures(in: events)
+        #expect(notices() == 1)
     }
 }

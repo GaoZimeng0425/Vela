@@ -66,7 +66,7 @@ struct MainAgentRunnerTests {
         await model.waitForRequests(1)
         main.receive(.person(id: "event:2", source: .text, transcript: "顺便"))
         main.receive(Self.result(3))
-        // 收下即上屏(ADR-0033 第 11.1 节:任务结果的行也在收下时出),标「待处理」
+        // 收下即上屏(ADR-0033 第 11.1 节第 3 条:任务结果的行也在收下时出),标「待处理」
         #expect(await feedSettled { feed.messages.count == 3 && feed.messages.suffix(2).allSatisfy { $0.mark == .pending } })
         model.release(1)
         await main.settle()
@@ -75,6 +75,20 @@ struct MainAgentRunnerTests {
         #expect(userTexts(model.requests[2]).last == "〔任务结果 · 任务 t-3 完成〕\n结论:好了")  // 排队:新一轮
         #expect(feed.messages.contains { $0.kind == .eventLabel("任务 t-3 完成", .task) })
         #expect(!feed.messages.contains { $0.mark != nil })
+    }
+
+    @Test("读走进账就去掉「待处理」:第一次请求还挂着、回复没落定时就不标了(开轮去标记)")
+    func markDropsWhenRecorded() async {
+        let model = ControlledModel([ControlledModel.say("好")], holding: [1])
+        let feed = ChatFeed()
+        let main = runner(model, feed: feed)
+        main.receive(Self.typed)
+        await model.waitForRequests(1)
+        #expect(await feedSettled { feed.messages.first?.mark == nil })
+        #expect(!feed.messages.contains { $0.mark != nil })
+        model.release(1)
+        await main.settle()
+        #expect(feed.messages.map(\.kind) == [.user("你好", .text), .assistant("好")])
     }
 
     @Test("手动停止:这一轮停了、两格清空,没读的标「未处理」;之后来的输入照常开新运行")
@@ -147,5 +161,32 @@ struct MainAgentRunnerTests {
         for input in unread { #expect(said.filter { $0 == input.text }.count == 1, "\(input.id)") }
         #expect(session.inboxQueues.nextTurn.isEmpty && session.inboxQueues.nextStep.isEmpty)
         #expect(!feed.messages.contains { $0.mark != nil })
+    }
+
+    @Test("重启:进程在上一步读走、入账了插话之后退出(半截轮),重启后那句不再放回收件口(放回去会入账两次)")
+    func restartKeepsRecordedSteers() async throws {
+        let (first, root) = try tempSessions("main-restart-steer")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let heldModel = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好的"), ControlledModel.say("好的")],
+                                        holding: [2])
+        let crashed = runner(heldModel, sessions: first)
+        crashed.receive(Self.typed)
+        await heldModel.waitForRequests(1)
+        crashed.receive(.person(id: "event:2", source: .text, transcript: "顺便"))
+        heldModel.release(1)
+        // 第二步读走了「顺便」并入账,请求还挂着:日志里是半截轮(没有 turn/end),重启时补成「被打断」
+        await heldModel.waitForRequests(2)
+        await abandonProcess(crashed, sessions: first)
+
+        let reborn = try AgentSessions(root: root) { _ in }
+        let model = ControlledModel([ControlledModel.say("不该再跑")])
+        let restarted = runner(model, sessions: reborn)
+        let session = try #require(await reborn.latestDialogue())
+        restarted.restore(session)
+        restarted.beginServing()
+        await restarted.settle()
+        #expect(model.requests.isEmpty)
+        #expect(session.userTexts.filter { $0.contains("顺便") }.count == 1)
+        #expect(session.inboxQueues.nextTurn.isEmpty && session.inboxQueues.nextStep.isEmpty)
     }
 }

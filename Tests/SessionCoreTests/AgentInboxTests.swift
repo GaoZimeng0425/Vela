@@ -264,4 +264,40 @@ struct AgentInboxTests {
         let spliced = splices(session)
         #expect(spliced.last == InboxSplice(target: .nextTurn, start: 0, inserted: [m1]))
     }
+
+    @Test("步开了以后读走的插话:已经入账的不再放回(放回去会入账两次);读走了还没入账的照旧放回")
+    func restoreSkipsRecordedClaims() throws {
+        // 两条都入了账之后进程退出:一条都不放回,也不记事件
+        let (_, session, inbox) = try makeWorld()
+        let m1 = makeUser("一", id: "m1")
+        let m2 = makeUser("二", id: "m2")
+        try inbox.append(.nextStep, m1)
+        try inbox.append(.nextStep, m2)
+        try appendTurnStart(session, turn: 1)
+        try session.append(.stepStart(StepStartData(turn: 1, step: 1)))
+        #expect(try inbox.claim(.nextStep, turn: 1).map(\.id) == ["m1", "m2"])
+        try session.append(.userMessage(m1), surfaceOp: .append)
+        try session.append(.userMessage(m2), surfaceOp: .append)
+        for closer in interruptedTurnClosers(session.snapshotEvents()) {
+            try session.append(closer.data)
+        }
+        let eventsBefore = session.seq.value
+        try inbox.restoreInterrupted()
+        #expect(try inbox.nextTurn.isEmpty)
+        #expect(session.seq.value == eventsBefore)
+
+        // 第一条入账了,进程在第二条入账之前退出:只放回没入账的那条
+        let (_, later, inbox2) = try makeWorld()
+        try inbox2.append(.nextStep, m1)
+        try inbox2.append(.nextStep, m2)
+        try appendTurnStart(later, turn: 1)
+        try later.append(.stepStart(StepStartData(turn: 1, step: 1)))
+        _ = try inbox2.claim(.nextStep, turn: 1)
+        try later.append(.userMessage(m1), surfaceOp: .append)
+        for closer in interruptedTurnClosers(later.snapshotEvents()) {
+            try later.append(closer.data)
+        }
+        try inbox2.restoreInterrupted()
+        #expect(try inbox2.nextTurn.map(\.id) == ["m2"])
+    }
 }

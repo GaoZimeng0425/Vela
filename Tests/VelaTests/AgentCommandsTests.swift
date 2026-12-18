@@ -85,7 +85,7 @@ struct AgentCommandsTests {
         let main = MainAgentRunner(model: mainModel, tools: tools, status: panel, feed: feed,
                                    context: context ?? InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, journal: nil, releasePointing: {}))
+                                         approvals: approvals, sessions: AgentSessions(), releasePointing: {}))
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                              agent: AgentAssemblyTests.HoldingDictation())
         let escape = Escape()
@@ -254,7 +254,7 @@ struct AgentCommandsTests {
             await main.settle()
         }
         escape.log = []
-        let before = main.lastLog
+        let before = try #require(main.session).snapshotEvents()
         let work = Task { await commands.compact() }
         try await signal.until { summarizer.requests.count == 1 }
         #expect(commands.claimsEscape)
@@ -264,7 +264,12 @@ struct AgentCommandsTests {
         #expect(Array(panel.shown.suffix(2)) == [.speaking(text: "已取消压缩"), .idle])
         #expect(!commands.claimsEscape)
         #expect(escape.log == [true, false])
-        #expect(main.lastLog == before)
+        // 摘要请求之前先落一条压缩的开始、当没做完的锁用(ADR-0033 第 11.3 节):取消后日志里只多这一条,没有摘要与检查点
+        let after = try #require(main.session).snapshotEvents()
+        #expect(after.count == before.count + 1)
+        if case .compactionStart = after.last?.data {} else {
+            Issue.record("取消后日志的最后一条应是压缩的开始,实际是:\(String(describing: after.last?.data))")
+        }
     }
 
     @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(1)))
@@ -310,41 +315,5 @@ struct AgentCommandsTests {
         pins.hold(0)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
         #expect(released == 2)
-    }
-}
-
-/// 可控闸门:等的一方停在 `wait()`,测试确认它已经停住(`waitUntilWaiting`)再放行
-actor TestGate {
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var watchers: [CheckedContinuation<Void, Never>] = []
-    private var isOpen = false
-
-    /// 停在闸门上。故意的无限期等待,不包 `TestWaits.bounded`:停在 `wait()` 上的多半是产品侧任务
-    /// (卡在替身上),场景本身就会取消它(watchdogReleasesEscape、lateInClosingWindow 断言「取消了还卡着」),
-    /// bounded 响应取消会把替身放开,测试要的那句话就没了。测试取消时由套件时限与测试侧的辅助兜底
-    func wait() async {
-        guard !isOpen else { return }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-            watchers.forEach { $0.resume() }
-            watchers = []
-        }
-    }
-
-    /// 等到确实有人停在 `wait()` 上;等不到(实现退化)时到上限(默认 5 秒)记一条失败、不再等。
-    /// 闭包标 @Sendable:不继承本 actor 的隔离,由 bounded 的子任务跨 actor 调进来
-    func waitUntilWaiting(sourceLocation: SourceLocation = #_sourceLocation) async {
-        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { @Sendable in await self.unboundedWaitUntilWaiting() }
-    }
-
-    private func unboundedWaitUntilWaiting() async {
-        guard waiters.isEmpty else { return }
-        await withCheckedContinuation { watchers.append($0) }
-    }
-
-    func open() {
-        isOpen = true
-        waiters.forEach { $0.resume() }
-        waiters = []
     }
 }
