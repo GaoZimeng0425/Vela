@@ -350,8 +350,13 @@ struct ScheduleSourceTests {
 
     @Test("状态落盘:重新打开仍记得第一次见到;状态文件 600")
     func statePersists() async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vela-schedule-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
+        // 状态文件放进自己的子目录:打开时会枚举它所在的目录清残留,直接放在系统临时目录的根上时,
+        // 那里攒了几万个条目(2026-12-18 本机 4.2 万个),一次枚举约 1 秒、占着主线程,整套里排在后面的等待全被拖住
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-schedule-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = home.appendingPathComponent("schedule.json")
         let first = Rig(now: date("2026-12-14T00:00:00Z"), calendar: calendar, state: ScheduleState(url: url))
         _ = await TestWaits.finished(first.source.update([brief]))
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
@@ -380,9 +385,13 @@ struct ScheduleSourceTests {
 
     @Test("状态文件的位置上是目录或坏文件:当没有记录(各项从现在起算),不崩")
     func unreadableState() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-schedule-dir-\(UUID().uuidString)")
+        // 多套一层目录:打开时会枚举 url 所在的目录,dir 的上一级不能是系统临时目录的根(理由见 statePersists)
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-schedule-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dir = home.appendingPathComponent("state-as-directory", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
         #expect(ScheduleState(url: dir).entries.isEmpty)
         let garbage = dir.appendingPathComponent("state.json")
         try Data("{ nope".utf8).write(to: garbage)
