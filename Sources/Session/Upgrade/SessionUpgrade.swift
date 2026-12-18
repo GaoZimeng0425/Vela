@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import SessionCore
 
@@ -9,35 +10,7 @@ import SessionCore
 // 走同一条写入路径。
 // 本转换器用一次,下一版删除;除测试外没有调用方,接入在切换步(ADR-0033 第 8 节第 8 条)。
 
-/// Vela 自有插件记录的类型名清单(ADR-0033 5.3 与设计报告第 6 节第 9 条)。这些名字还没给用户过目,
-/// 全部集中在这一个枚举里,改起来只动这里;`vela/` 前缀带命名空间,不撞已知事件类型
-/// (`SessionEventData.knownEventTypes`,追加期校验会查)。
-enum VelaUpgradePluginType: String, CaseIterable {
-    /// 门控裁决(原样,ADR-0033 5.3 明确门控走 vela/)
-    case gate = "vela/gate"
-    /// 被折叠出模型视图的观察(设计报告 3.5:幸存那条转 user/message,其余进这里)
-    case observation = "vela/observation"
-    /// 请求尾部的原文(memoryCatalog / steadyTail / runtimeContext;设计报告 3.8)
-    case requestTail = "vela/request-tail"
-    /// 干活任务的交付结果与收尾(session-end.taskRun 全字段)
-    case taskRunEnd = "vela/task-run-end"
-    /// 结束时的放行记忆(session-end.grantedRules,重启恢复放行记忆要用)
-    case gateRules = "vela/gate-rules"
-    /// 听写终稿(数据 0,防御性)
-    case utterance = "vela/utterance"
-    /// 听写终稿怎么输进去的(数据 0,防御性)
-    case injection = "vela/injection"
-    /// 模型请求的一次重试(数据 0,防御性)
-    case retry = "vela/retry"
-    /// 改写快路径(产品代码里没有写入方,ADR-0033 4.3「不搬」;真出现才转,数据 0)
-    case rewrite = "vela/rewrite"
-    /// 重新开始的谱系(ledger-restart.archived 映射成旧账转出的会话 id)
-    case ledgerRestart = "vela/ledger-restart"
-    /// 切回旧对话的谱系(resumed 保留段 id 原样,archived 映射成会话 id)
-    case ledgerResume = "vela/ledger-resume"
-    /// 压缩映射降级的说明(不连续被盖清单、坏留底引用;设计报告 3.6 表 #1、#4)
-    case compactionAnomaly = "vela/compaction-anomaly"
-}
+typealias VelaUpgradePluginType = VelaRecordType
 
 /// 一场会话的转换结果与核对结论。
 public struct SessionUpgradeReport: Sendable, Equatable {

@@ -1,10 +1,15 @@
 import Foundation
 import Testing
+import SessionCore
 @testable import AgentCore
 
 /// 原地打转(2026-12-16):执行前被拦的调用记 refused;连着 3 步都没有执行就提前收口,结局 stuck。
 @Suite("原地打转提前收口")
 struct StuckLoopTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     /// 按工具名剧本逐步回复的假模型(剧本耗尽后一直收口)
     final class Script: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()
@@ -32,18 +37,23 @@ struct StuckLoopTests {
         }
     }
 
-    private func run(_ names: [String], tools: any ToolExecuting, maxSteps: Int = 30) async throws -> (LoopOutcome, Int) {
+    private static let task = [OpeningInput(id: nil, text: "任务")]
+
+    private func run(_ names: [String], tools: any ToolExecuting, maxSteps: Int = 30) async throws -> (LoopOutcome, Int, SessionLog) {
         let model = Script(names)
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", maxSteps: maxSteps)
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
-        return (outcome, model.steps)
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: Self.task)
+        return (outcome, model.steps, session)
     }
 
-    /// 账已配对:每个调用都有结果
-    private func paired(_ log: Conversation) -> Bool {
-        let calls = log.items.flatMap { item -> [String] in if case .assistant(let m) = item { m.calls.map(\.id) } else { [] } }
-        let results = log.items.compactMap { item -> String? in if case .toolResult(let id, _, _) = item { id } else { nil } }
-        return calls == results
+    /// 日志已配对:每个调用都有结果
+    private func paired(_ session: SessionLog) -> Bool {
+        let calls = session.events(of: "assistant/message").flatMap { event -> [String] in
+            if case .assistantMessage(let data) = event.data { return SessionRequestAssembly.reply(from: data.message.content).calls.map(\.id) }
+            return []
+        }
+        return calls == session.toolResults.map(\.id)
     }
 
     @Test("refused 的回喂标签与 ok:失败、标签说明这个调用没有被执行")
@@ -54,17 +64,19 @@ struct StuckLoopTests {
 
     @Test("连着 3 步被拦:第 3 步之后提前收口,结局 stuck、不算到步数上限,账已配对")
     func threeRefusedStepsStop() async throws {
-        let (outcome, steps) = try await run(Array(repeating: "click", count: 10), tools: Tools(refusing: ["click"]))
+        let (outcome, steps, session) = try await run(Array(repeating: "click", count: 10), tools: Tools(refusing: ["click"]))
         #expect(outcome.stuck)
         #expect(!outcome.hitStepLimit)
         #expect(steps == 3)
-        #expect(paired(outcome.conversation))
+        #expect(paired(session))
+        // 收尾原因记 `stuck`
+        if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data { #expect(end.reason == .stuck) }
     }
 
     @Test("中间有一步真的执行了:被拦的步数从零重数")
     func executedStepResets() async throws {
         let names = ["click", "click", "look", "click", "click", "look"]
-        let (outcome, steps) = try await run(names, tools: Tools(refusing: ["click"]))
+        let (outcome, steps, _) = try await run(names, tools: Tools(refusing: ["click"]))
         #expect(!outcome.stuck)
         #expect(steps == 7)  // 六步调用 + 收口
     }
@@ -72,30 +84,30 @@ struct StuckLoopTests {
     @Test("第 30 步恰好凑满 3 步被拦:报原地打转,不报到步数上限")
     func stuckAtLastStep() async throws {
         let names = Array(repeating: "look", count: 27) + Array(repeating: "click", count: 3)
-        let (outcome, steps) = try await run(names, tools: Tools(refusing: ["click"]), maxSteps: 30)
+        let (outcome, steps, _) = try await run(names, tools: Tools(refusing: ["click"]), maxSteps: 30)
         #expect(steps == 30)
         #expect(outcome.stuck && !outcome.hitStepLimit)
     }
 
     @Test("读进用户插话:被拦的步数从零重数")
     func steerResets() async throws {
-        let inbox = AgentInbox()
+        let world = try makeWorld()
         final class SteerAfterTwo: LanguageModel, @unchecked Sendable {
-            let inbox: AgentInbox
+            let inbox: SessionCore.AgentInbox
             private let lock = NSLock()
             private var n = 0
-            init(_ inbox: AgentInbox) { self.inbox = inbox }
+            init(_ inbox: SessionCore.AgentInbox) { self.inbox = inbox }
             func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
                 let k = lock.withLock { n += 1; return n }
-                if k == 2 { inbox.steer(InboxMessage(id: "s", text: "换个做法")) }
+                if k == 2 { try? inbox.steer("换个做法", id: "s") }
                 let reply = k > 5 ? AssistantMessage(text: "好") : AssistantMessage(text: "", calls: [ToolCall(id: "c\(k)", name: "click", args: [:])])
                 return AsyncThrowingStream { $0.yield(.done(reply)); $0.finish() }
             }
             var steps: Int { lock.withLock { n } }
         }
-        let model = SteerAfterTwo(inbox)
-        let loop = AgentLoop(model: model, tools: Tools(refusing: ["click"]), sensors: nil, system: "sys", inbox: inbox)
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        let model = SteerAfterTwo(world.inbox)
+        let loop = AgentLoop(model: model, tools: Tools(refusing: ["click"]), sensors: nil, system: "sys", inbox: world.inbox)
+        let outcome = try await loop.run(world.session, opening: Self.task)
         // 第 1、2 步被拦 → 第 3 步前读到插话重数 → 第 3、4、5 步被拦,第 5 步收口
         #expect(outcome.stuck)
         #expect(model.steps == 5)
@@ -107,11 +119,11 @@ struct StuckLoopTests {
             let specs: [ToolSpec] = []
             func execute(_ call: ToolCall) async throws -> ToolResult { ToolResult(effect: .rejected, detail: "没投递") }
         }
-        let (outcome, steps) = try await run(Array(repeating: "click", count: 5), tools: Failing())
+        let (outcome, steps, session) = try await run(Array(repeating: "click", count: 5), tools: Failing())
         #expect(outcome.stuck && !outcome.hitStepLimit)
         #expect(outcome.stuckReason == .repeatedFailure)
         #expect(steps == 3)  // 第 3 次失败后的步边界上收口
-        #expect(paired(outcome.conversation))
+        #expect(paired(session))
     }
 
     @Test("一次只执行一个动作:同批多出来的调用记 refused,但这一步第一个执行了,不算被拦的一步")
@@ -130,11 +142,10 @@ struct StuckLoopTests {
             }
         }
         let loop = AgentLoop(model: Batch(), tools: Tools(), sensors: nil, system: "sys")
-        let outcome = try await loop.run(Conversation(items: [.user("任务")]))
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: Self.task)
         #expect(!outcome.stuck)
-        let extra = outcome.conversation.items.compactMap { item -> ToolResult? in
-            if case .toolResult(let id, _, let result) = item, id.hasPrefix("b") { result } else { nil }
-        }
+        let extra = session.toolResults.filter { $0.id.hasPrefix("b") }.map(\.result)
         #expect(extra.count == 4 && extra.allSatisfy { $0.effect == .refused })
     }
 
@@ -145,7 +156,7 @@ struct StuckLoopTests {
         let names = ["run_script", "run_script", "look", "run_script", "look", "run_script", "look", "run_script"]
             + Array(repeating: "look", count: 22)
         let tools = StreakBudgetExecutor(inner: Tools(), budgets: ["look": 2])
-        let (outcome, steps) = try await run(names, tools: tools)
+        let (outcome, steps, _) = try await run(names, tools: tools)
         #expect(outcome.stuck)
         #expect(steps == 13)
     }
@@ -154,7 +165,7 @@ struct StuckLoopTests {
     func replaySession4() async throws {
         let names = Array(repeating: "look", count: 24) + ["run_script", "look", "look", "look", "look", "look"]
         let tools = StreakBudgetExecutor(inner: Tools(), budgets: ["look": 2])
-        let (outcome, steps) = try await run(names, tools: tools)
+        let (outcome, steps, _) = try await run(names, tools: tools)
         #expect(outcome.stuck)
         #expect(steps == 5)
     }

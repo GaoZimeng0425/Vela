@@ -1,11 +1,16 @@
 import Foundation
 import Testing
+import SessionCore
 @testable import AgentCore
 
-/// 记忆目录进请求尾部(ADR-0024 4.9 第 10 条、4.8 第 9 条):每步现画、接在状态块之后;原文记进请求配置,
-/// 目录变了才重记一条;按账复原时拼回尾部,与当时发出的逐字相同。
+/// 记忆目录进请求尾部(ADR-0024 4.9 第 10 条、4.8 第 9 条):每步现画、接在状态块之后;原文记进每条请求的尾部记录,
+/// 按日志复原时拼回尾部,与当时发出的逐字相同。
 @Suite("循环:记忆目录进请求尾部")
 struct MemoryCatalogTailTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     typealias CapturingModel = RuntimeContextLoopTests.CapturingModel
     typealias OkTools = RuntimeContextLoopTests.OkTools
 
@@ -51,56 +56,53 @@ struct MemoryCatalogTailTests {
         var requests: [ModelRequest] { lock.withLock { seen } }
     }
 
-    private func requestConfigs(_ log: Conversation) -> [RequestConfig] {
-        log.entries.compactMap { if case .request(let config) = $0.kind { config } else { nil } }
-    }
+    private static let hello = [OpeningInput(id: nil, text: "用户说:「你好」")]
 
-    @Test("目录接在状态块之后出请求;请求戳只记状态块,目录记在引用的请求配置里;按账复原逐字相同")
+    @Test("目录接在状态块之后出请求;每条请求的尾部记录分记状态块与目录;按日志复原逐字相同")
     func catalogInTailAndRestorable() async throws {
         let model = CapturingModel()
         let catalog = "<vela:memory>\nn-000001 2026-12-12 笔记:周五要交周报\n</vela:memory>"
-        let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          events: LoopEvents().tail(ScriptedTail(["<vela:tasks>\nt-1\n</vela:tasks>"]),
-                                                                    catalog: ScriptedTail([catalog])))
-            .run(Conversation(items: [.user("用户说:「上次说的周报呢」")]))
+        let session = try makeSession()
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                events: LoopEvents().tail(ScriptedTail(["<vela:tasks>\nt-1\n</vela:tasks>"]),
+                                                          catalog: ScriptedTail([catalog])))
+            .run(session, opening: [OpeningInput(id: nil, text: "用户说:「上次说的周报呢」")])
         #expect(model.requests.count == 2)
         #expect(model.requests.allSatisfy { $0.runtimeContext == "<vela:tasks>\nt-1\n</vela:tasks>\n" + catalog })
-        let log = outcome.conversation
-        #expect(requestConfigs(log).map(\.memoryCatalog) == [catalog])  // 没变:只记一条
-        let replies = log.entries.filter { $0.requestStamp != nil }
-        #expect(replies.map { $0.requestStamp?.runtimeContext } == ["<vela:tasks>\nt-1\n</vela:tasks>", "<vela:tasks>\nt-1\n</vela:tasks>"])
-        #expect(try replies.map { try log.restoredRequest(forReplySeq: $0.seq) } == model.requests)
-        // 目录不进历史
-        #expect(!log.items.contains { if case .user(let t) = $0 { t.contains("vela:memory") } else { false } })
+        let tails = requestTails(session)
+        #expect(tails.map(\.catalog) == [catalog, catalog])
+        #expect(tails.map(\.perStep) == ["<vela:tasks>\nt-1\n</vela:tasks>", "<vela:tasks>\nt-1\n</vela:tasks>"])
+        #expect(try restoredRequests(session) == model.requests)
+        // 目录不进给模型的历史
+        #expect(!session.modelItems.contains { if case .user(let t) = $0 { t.contains("vela:memory") } else { false } })
     }
 
-    @Test("目录变了:重记一条请求配置,之后的回复指向新的那条;两次请求都复原得出")
+    @Test("目录变了:每条请求各记一份尾部原文;两次请求都复原得出")
     func catalogChangeRecordsNewRequest() async throws {
         let model = CapturingModel()
-        let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          events: LoopEvents().tail(nil, catalog: ScriptedTail(["目录一版", "目录二版"])))
-            .run(Conversation(items: [.user("用户说:「你好」")]))
-        let log = outcome.conversation
-        #expect(requestConfigs(log).map(\.memoryCatalog) == ["目录一版", "目录二版"])
+        let session = try makeSession()
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                events: LoopEvents().tail(nil, catalog: ScriptedTail(["目录一版", "目录二版"])))
+            .run(session, opening: Self.hello)
+        #expect(requestTails(session).map(\.catalog) == ["目录一版", "目录二版"])
         #expect(model.requests.map(\.runtimeContext) == ["目录一版", "目录二版"])
-        let replies = log.entries.filter { $0.requestStamp != nil }
-        #expect(Set(replies.compactMap { $0.requestStamp?.requestSeq }).count == 2)
-        #expect(try replies.map { try log.restoredRequest(forReplySeq: $0.seq) } == model.requests)
+        #expect(try restoredRequests(session) == model.requests)
     }
 
     @Test("目录现画为空:配置里不带、尾部只剩状态块;两样都空不带尾部")
     func emptyCatalog() async throws {
         let model = CapturingModel()
-        let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: ScriptedTail([""])))
-            .run(Conversation(items: [.user("用户说:「你好」")]))
+        let session = try makeSession()
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: ScriptedTail([""])))
+            .run(session, opening: Self.hello)
         #expect(model.requests.allSatisfy { $0.runtimeContext == "状态" })
-        #expect(requestConfigs(outcome.conversation).allSatisfy { $0.memoryCatalog == nil })
+        #expect(requestTails(session).allSatisfy { $0.catalog == nil })
 
         let bare = CapturingModel()
         _ = try await AgentLoop(model: bare, tools: OkTools(), sensors: nil, system: "s",
                                 events: LoopEvents().tail(nil, catalog: ScriptedTail([""])))
-            .run(Conversation(items: [.user("用户说:「你好」")]))
+            .run(try makeSession(), opening: Self.hello)
         #expect(bare.requests.allSatisfy { $0.runtimeContext == nil })
     }
 
@@ -109,7 +111,7 @@ struct MemoryCatalogTailTests {
         let spy = RuntimeContextLoopTests.EnvelopeSpy()
         _ = try await AgentLoop(model: CapturingModel(), tools: OkTools(), sensors: nil, system: "s",
                                 compactor: spy, events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: ScriptedTail(["目录"])))
-            .run(Conversation(items: [.user("用户说:「你好」")]))
+            .run(try makeSession(), opening: Self.hello)
         #expect(!spy.envelopes.isEmpty)
         #expect(spy.envelopes.allSatisfy { $0.runtimeContext == "状态\n目录" })
     }
@@ -131,7 +133,7 @@ struct MemoryCatalogTailTests {
         let catalog = CountingCatalog()
         _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
                                 events: LoopEvents().tail(nil, catalog: catalog))
-            .run(Conversation(items: [.user("用户说:「你好」")]))
+            .run(try makeSession(), opening: Self.hello)
         #expect(model.requests.count == 2)
         #expect(catalog.renders == 2)
     }
@@ -140,17 +142,18 @@ struct MemoryCatalogTailTests {
     func overflowResendCarriesCatalog() async throws {
         let model = OverflowOnceModel()
         let catalog = CountingCatalog()
-        let outcome = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
-                                          compactor: ContextOverflowLoopTests.RecordingCompactor(),
-                                          events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: catalog))
-            .run(Conversation(items: [.user("很长的一段")]))
+        let session = try makeSession()
+        _ = try await AgentLoop(model: model, tools: OkTools(), sensors: nil, system: "s",
+                                compactor: ContextOverflowLoopTests.RecordingCompactor(),
+                                events: LoopEvents().tail(ScriptedTail(["状态"]), catalog: catalog))
+            .run(session, opening: [OpeningInput(id: nil, text: "很长的一段")])
         #expect(model.requests.count == 2)
         #expect(catalog.renders == 1)
         let expectedTail = "状态\n<vela:memory>\n第 1 版\n</vela:memory>"
         #expect(model.requests.allSatisfy { $0.runtimeContext == expectedTail })
         #expect(model.requests[1].items.first == .user("〔短〕"))
-        let log = outcome.conversation
-        let reply = try #require(log.entries.last { $0.requestStamp != nil })
-        #expect(try log.restoredRequest(forReplySeq: reply.seq) == model.requests[1])
+        // 重发那次另记一条尾部原文;有回复的只有它
+        #expect(requestTails(session).count == 2)
+        #expect(try restoredRequests(session) == [model.requests[1]])
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SessionCore
 
 // MARK: - 工具目录(大脑可见的 schema)
 

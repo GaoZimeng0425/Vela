@@ -20,6 +20,9 @@ public enum InboxSlot: String, Sendable, Equatable, Codable {
 
 /// 一次运行的收件口(ADR-0024 4.4):运行中来的新输入不打断,进这里等着被读。
 ///
+/// 切换期间保留(ADR-0033 第 11.8 节):收件口已改成会话日志上的投影加命令外壳(`SessionCore.AgentInbox`),循环只认那一个,
+/// 不再读这里。这个类型留给还没改写的运行器编得过,戊块改写运行器时删。
+///
 /// - 插队格:用户的话;下一个步边界由循环一次全收(`AgentLoop` 调 `takeSteer`)。
 /// - 排队格:其余输入;这一轮做完由运行器取一条开一轮(`takeNextTurn`)。
 /// - 两格都先来后到。收件口关上之后(运行收尾或被手动停止)不再收,`steer` / `followUp` 返回 false,

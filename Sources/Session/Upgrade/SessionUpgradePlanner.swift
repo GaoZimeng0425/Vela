@@ -137,9 +137,7 @@ enum SessionUpgradePlanner {
     /// (人话 → user,事件 → vela/event);不带旁注的开场输入(任务说明)→ user。
     static func userSource(record: ItemRecord, text: String) -> MessageSource {
         if let hook = record.hook {
-            return .unknown(kind: "vela/hook", fields: .object([
-                "kind": .string("vela/hook"), "hook": .string(hook),
-            ]))
+            return SessionRequestAssembly.userSource(hook: hook)
         }
         guard let inboxId = record.inboxId else { return .user }
         if ChatFeed.said(in: text) != nil { return .user }

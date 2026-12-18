@@ -1,10 +1,15 @@
 import Foundation
 import Testing
+import SessionCore
 @testable import AgentCore
 
 /// 接口报「上下文超长」(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次,仍超长才按模型出错收尾。
 @Suite("上下文超长强制压缩")
 struct ContextOverflowLoopTests {
+
+    // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
+    typealias AssistantMessage = AgentCore.AssistantMessage
+    typealias TokenUsage = AgentCore.TokenUsage
     /// 前 `overflows` 次请求报超长,之后按剧本回复;记下每次请求所见。
     final class OverflowingModel: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()
@@ -31,16 +36,16 @@ struct ContextOverflowLoopTests {
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
-    /// 记下每次检查的触发原因;强制时追加一条短版盖住 #1。
+    /// 记下每次检查的触发原因;强制时追加一条短版盖住第一句用户的话。
     final class RecordingCompactor: Compacting, @unchecked Sendable {
         private let lock = NSLock()
         private var seen: [CompactionReason] = []
         let appendsOnOverflow: Bool
         init(appendsOnOverflow: Bool = true) { self.appendsOnOverflow = appendsOnOverflow }
-        func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+        func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
             lock.withLock { seen.append(reason) }
-            guard reason == .contextOverflow, appendsOnOverflow else { return ledger }
-            return (try? ledger.appendingReplacement(.user("〔短〕"), covering: [1])) ?? ledger
+            guard reason == .contextOverflow, appendsOnOverflow else { return false }
+            return (try? replaceFirstUserMessage(in: session, with: "〔短〕")) ?? false
         }
         var reasons: [CompactionReason] { lock.withLock { seen } }
     }
@@ -54,20 +59,23 @@ struct ContextOverflowLoopTests {
         func observe() async -> Observation { Observation(text: "屏") }
     }
 
-    private let start = Conversation(items: [.user("很长的一段")])
+    private static let opening = [OpeningInput(id: nil, text: "很长的一段")]
 
     @Test("超长一次:强制压缩后重发,第二次请求里是压缩后的视图,不重新采观察")
     func retriesOnceAfterForcedCompaction() async throws {
         let model = OverflowingModel(overflows: 1)
         let compactor = RecordingCompactor()
         let loop = AgentLoop(model: model, tools: NoTools(), sensors: Quiet(), system: "s", compactor: compactor)
-        let outcome = try await loop.run(start)
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: Self.opening)
         #expect(outcome.finalText == "好")
         #expect(compactor.reasons == [.stepBoundary, .contextOverflow])
         #expect(model.requests.count == 2)
         #expect(model.requests[0].first == .user("很长的一段"))
         #expect(model.requests[1].first == .user("〔短〕"))
-        #expect(outcome.conversation.items.filter { if case .observation = $0 { return true }; return false }.count == 1)
+        #expect(session.events(of: "vela/observation").count == 1)
+        // 原来那句仍在日志里,只是被盖掉了
+        #expect(session.userTexts == ["很长的一段", "〔短〕"])
     }
 
     @Test("重发仍超长:按模型出错收尾,底层错误是上下文超长")
@@ -75,7 +83,7 @@ struct ContextOverflowLoopTests {
         let model = OverflowingModel(overflows: 2)
         let loop = AgentLoop(model: model, tools: NoTools(), sensors: Quiet(), system: "s", compactor: RecordingCompactor())
         do {
-            _ = try await loop.run(start)
+            _ = try await loop.run(try makeSession(), opening: Self.opening)
             Issue.record("应当出错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == LoopAborted.modelErrorReason)
@@ -89,7 +97,7 @@ struct ContextOverflowLoopTests {
         let model = OverflowingModel(overflows: 5)
         let loop = AgentLoop(model: model, tools: NoTools(), sensors: Quiet(), system: "s",
                              compactor: RecordingCompactor(appendsOnOverflow: false))
-        await #expect(throws: LoopAborted.self) { _ = try await loop.run(start) }
+        await #expect(throws: LoopAborted.self) { _ = try await loop.run(try makeSession(), opening: Self.opening) }
         #expect(model.requests.count == 1)
     }
 
@@ -98,9 +106,9 @@ struct ContextOverflowLoopTests {
         final class EnvelopeProbe: Compacting, @unchecked Sendable {
             private let lock = NSLock()
             private var seen: [RequestEnvelope] = []
-            func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
+            func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
                 lock.withLock { seen.append(envelope) }
-                return ledger
+                return false
             }
             var envelopes: [RequestEnvelope] { lock.withLock { seen } }
         }
@@ -109,7 +117,7 @@ struct ContextOverflowLoopTests {
         let probe = EnvelopeProbe()
         let loop = AgentLoop(model: OverflowingModel(overflows: 0), tools: NoTools(), sensors: Quiet(), system: "s",
                              compactor: probe, events: LoopEvents().tail(state))
-        _ = try await loop.run(start)
+        _ = try await loop.run(try makeSession(), opening: Self.opening)
         let expected = await state.render()
         #expect(probe.envelopes.map(\.runtimeContext) == [expected])
         #expect(probe.envelopes.first?.system == "s")
@@ -137,32 +145,32 @@ struct ContextOverflowLoopTests {
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
-    /// 强制压缩时跑一次钩子(插话 / 取消),再追加一条短版盖住 #1。
+    /// 强制压缩时跑一次钩子(插话 / 取消),再把第一句用户的话换成短版。
     final class HookedCompactor: Compacting, @unchecked Sendable {
         private let hook: @Sendable () -> Void
         init(_ hook: @escaping @Sendable () -> Void) { self.hook = hook }
-        func compact(_ ledger: Conversation, envelope: RequestEnvelope, reason: CompactionReason) async -> Conversation {
-            guard reason == .contextOverflow else { return ledger }
+        func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
+            guard reason == .contextOverflow else { return false }
             hook()
-            return (try? ledger.appendingReplacement(.user("〔短〕"), covering: [1])) ?? ledger
+            return (try? replaceFirstUserMessage(in: session, with: "〔短〕")) ?? false
         }
     }
 
     @Test("强制压缩期间到的插话:重发那次不带,下一个步边界才入账,且只入一次")
     func steerDuringForcedCompaction() async throws {
-        let inbox = AgentInbox()
+        let world = try makeWorld()
+        let inbox = world.inbox
         let model = ScriptedModel([nil, AssistantMessage(text: "先回"), AssistantMessage(text: "再回")])
         let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
         let loop = AgentLoop(model: model, tools: NoTools(), sensors: Quiet(), system: "s", inbox: inbox,
-                             compactor: HookedCompactor { inbox.steer(InboxMessage(id: "e1", text: "插一句")) }, events: events)
-        let outcome = try await loop.run(start)
+                             compactor: HookedCompactor { try? inbox.steer("插一句", id: "e1") }, events: events)
+        let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(outcome.finalText == "再回")
         #expect(model.requests.count == 3)
         #expect(!model.requests[1].contains(.user("插一句")))  // 重发不夹插话
         #expect(model.requests[2].filter { $0 == .user("插一句") }.count == 1)
-        #expect(outcome.conversation.items.filter { $0 == .user("插一句") }.count == 1)
-        #expect(log.all.filter { if case .inputRead = $0 { return true }; return false }.count == 1)
+        #expect(world.session.userTexts.filter { $0 == "插一句" }.count == 1)
+        #expect(try inbox.nextStep.isEmpty)  // 读走的那条不留在插队格
     }
 
     @Test("强制压缩期间被取消:走打断收尾,不重发")
@@ -171,7 +179,7 @@ struct ContextOverflowLoopTests {
         let loop = AgentLoop(model: model, tools: NoTools(), sensors: Quiet(), system: "s",
                              compactor: HookedCompactor { withUnsafeCurrentTask { $0?.cancel() } })
         do {
-            _ = try await loop.run(start)
+            _ = try await loop.run(try makeSession(), opening: Self.opening)
             Issue.record("应当被打断")
         } catch let aborted as LoopAborted {
             #expect(aborted.underlying is CancellationError)
@@ -196,10 +204,10 @@ struct ContextOverflowLoopTests {
         ])
         let slimmer = ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000_000))
         let events = LoopEvents()
-        let log = Broadcast.recording(on: events)
         let loop = AgentLoop(model: model, tools: BigTools(output: big), sensors: Quiet(), system: "s", compactor: slimmer,
                              events: events)
-        let outcome = try await loop.run(start)
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: Self.opening)
         #expect(outcome.finalText == "完成")
         #expect(model.requests.count == 3)
         func results(_ items: [ConversationItem]) -> [String] {
@@ -207,9 +215,13 @@ struct ContextOverflowLoopTests {
         }
         #expect(results(model.requests[1]) == [big])  // 被拒的那次带的是原文
         let resent = try #require(results(model.requests[2]).first)
-        #expect(resent.contains("完整内容见 #5"))  // #1 用户 #2 观察 #3 请求配置 #4 回复 #5 结果
+        // 「完整内容见 #序号」指的是原结果那条事件的序号
+        let full = try #require(session.events(of: "tool/result").first)
+        #expect(resent.contains("完整内容见 #\(full.seq.value)"))
         #expect(resent.unicodeScalars.count < 6_000)
-        #expect(log.all.filter { if case .compactionAppended = $0 { return true }; return false }.count == 1)
-        #expect(outcome.conversation.items.contains(.toolResult(callID: "c1", name: "shell", result: .success(big))))
+        // 短版是一条替换结果,盖住原结果那一条;原结果仍在日志里
+        #expect(session.events(of: "tool/result").count == 2)
+        #expect(session.events(of: "tool/result").last?.surfaceOp == .replace(startSeq: full.seq, endSeq: full.seq))
+        #expect(session.loggedItems.contains(.toolResult(callID: "c1", name: "shell", result: .success(big))))
     }
 }
