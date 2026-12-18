@@ -359,7 +359,7 @@ extension SessionPersistenceBindingTests {
         let before = try fileText(root, "s")
         let stored = original.snapshotEvents()
         first.remove("s")
-        await firstBinding.waitUntilClosed("s")
+        await waitUntilClosed(firstBinding, "s")
 
         // 重启后的进程:另一个 store 与绑定,接上那一场。
         let store = SessionStore()
@@ -379,7 +379,7 @@ extension SessionPersistenceBindingTests {
         // 再关再接一次:每接一次,活会话在盘上事件之后补一条自己的标记(DSH 的回放标记),
         // 盘上原有的一段照旧不动。
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
         let third = SessionStore()
         let thirdBinding = SessionPersistenceBinding(store: third, persistence: backend)
         let again = try await thirdBinding.attach("s")
@@ -387,7 +387,7 @@ extension SessionPersistenceBindingTests {
         #expect(again.snapshotEvents().last?.type == "session/end-seed")
         #expect(try fileText(root, "s").hasPrefix(after))
         third.remove("s")
-        await thirdBinding.waitUntilClosed("s")
+        await waitUntilClosed(thirdBinding, "s")
     }
 
     @Test("崩溃留下的开放轮:补的收尾经同一个句柄落盘,活会话出生时已经补好")
@@ -409,7 +409,7 @@ extension SessionPersistenceBindingTests {
         let closers = interruptedTurnClosers(stored)
         #expect(!closers.isEmpty)
         first.remove("s")
-        await firstBinding.waitUntilClosed("s")
+        await waitUntilClosed(firstBinding, "s")
 
         let store = SessionStore()
         let binding = SessionPersistenceBinding(store: store, persistence: backend)
@@ -426,7 +426,7 @@ extension SessionPersistenceBindingTests {
         #expect(try await store.flush(session) == true)
         #expect(try await storedEvents(makeBackend(root), "s") == session.snapshotEvents())
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
     }
 
     @Test("单写者:那场会话还活着(句柄没关)时 attach 被拒,关掉之后可以")
@@ -451,11 +451,11 @@ extension SessionPersistenceBindingTests {
         }
         // 移除后关闭还在路上:写者席位要到 close 结算才放。
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
         let attached = try await otherBinding.attach("s")
         #expect(Array(attached.snapshotEvents().dropLast()) == live.snapshotEvents())
         other.remove("s")
-        await otherBinding.waitUntilClosed("s")
+        await waitUntilClosed(otherBinding, "s")
     }
 
     @Test("盘上没有这场:拒 notFound,store 里不留活会话,之后照常新建同 id 的会话")
@@ -474,7 +474,7 @@ extension SessionPersistenceBindingTests {
         #expect(try await store.flush(fresh) == true)
         #expect(try await storedEvents(backend, "nope") == fresh.snapshotEvents())
         store.remove("nope")
-        await binding.waitUntilClosed("nope")
+        await waitUntilClosed(binding, "nope")
     }
 
     @Test("补收尾没落成:句柄关掉、活会话不建、错误抛给调用方,盘上文件不动;修好后可以重接")
@@ -489,7 +489,7 @@ extension SessionPersistenceBindingTests {
         #expect(try await first.flush(original) == true)
         let before = try fileText(root, "s")
         first.remove("s")
-        await firstBinding.waitUntilClosed("s")
+        await waitUntilClosed(firstBinding, "s")
 
         let flaky = FlakyAppender()
         flaky.isFailing = true
@@ -506,7 +506,7 @@ extension SessionPersistenceBindingTests {
         let session = try await binding.attach("s", repair: { interruptedTurnClosers($0) })
         #expect(interruptedTurnClosers(session.snapshotEvents()).isEmpty)
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
     }
 
     @Test("活会话建好后接续结算失败:活会话撤回、错误抛给调用方,盘上文件不动")
@@ -521,7 +521,7 @@ extension SessionPersistenceBindingTests {
         #expect(try await first.flush(original) == true)
         let before = try fileText(root, "s")
         first.remove("s")
-        await firstBinding.waitUntilClosed("s")
+        await waitUntilClosed(firstBinding, "s")
 
         // 补收尾是空的(没有开放轮),第一批只有活会话自己补的标记:让这一批写不进去。
         let flaky = FlakyAppender()
@@ -537,7 +537,7 @@ extension SessionPersistenceBindingTests {
             _ = try await binding.attach("s")
         }
         #expect(failures.current == 1)
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
         #expect(store.get("s") == nil)
         #expect(try fileText(root, "s") == before)
         flaky.isFailing = false
@@ -545,7 +545,7 @@ extension SessionPersistenceBindingTests {
         #expect(try await store.flush(session) == true)
         #expect(try await storedEvents(makeBackend(root), "s") == session.snapshotEvents())
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
     }
 
     @Test("绕开 attach、直接在 store 里建一个盘上已有的 id:持久化拒 alreadyExists,经后台失败报出,flush 响亮拒绝")
@@ -560,7 +560,7 @@ extension SessionPersistenceBindingTests {
         #expect(try await first.flush(original) == true)
         let before = try fileText(root, "s")
         first.remove("s")
-        await firstBinding.waitUntilClosed("s")
+        await waitUntilClosed(firstBinding, "s")
 
         let store = SessionStore()
         let failures = FailureCounter()
@@ -578,7 +578,7 @@ extension SessionPersistenceBindingTests {
         }
         #expect(try fileText(root, "s") == before)
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
     }
 
     @Test("接续的核对:事件不是以盘上事件开头、头或继承前缀长度不同,都拒")
@@ -592,7 +592,7 @@ extension SessionPersistenceBindingTests {
         try appendOneTurn(original, turn: 0)
         #expect(try await first.flush(original) == true)
         first.remove("s")
-        await firstBinding.waitUntilClosed("s")
+        await waitUntilClosed(firstBinding, "s")
         let handle = try await backend.open("s", access: .write)
         let stored = try await handle.read(offset: 0, length: nil)
         let attachment = SessionPersistenceBinding.Attachment(handle: handle, events: stored, header: handle.header,
@@ -640,7 +640,7 @@ extension SessionPersistenceBindingTests {
                 return
             }
             store.remove("s")
-            await binding.waitUntilClosed("s")
+            await waitUntilClosed(binding, "s")
         }
     }
 
@@ -657,7 +657,7 @@ extension SessionPersistenceBindingTests {
             let session = try store.create("s")
             try appendOneTurn(session, turn: 0)
             store.remove("s")
-            await binding.waitUntilClosed("s")
+            await waitUntilClosed(binding, "s")
             let persisted = try await storedEvents(makeBackend(root), "s")
             if persisted != session.snapshotEvents() {
                 Issue.record("第 \(round) 轮关闭后落盘的与内存日志不同:盘上 \(persisted.map(\.seq.value)),内存 \(session.snapshotEvents().map(\.seq.value))")
