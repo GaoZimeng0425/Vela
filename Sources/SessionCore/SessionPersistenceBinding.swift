@@ -35,6 +35,8 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
         var failed = false
         var buffer: [SessionEvent] = []
         var pumpScheduled = false
+        /// 观察者起的那个在途的泵;泵结束时清。处置与 flush 按它等泵把手里的事件交完。
+        var pumpTask: Task<Void, Never>?
         var disposed = false
         var disposalTask: Task<Void, Never>?
 
@@ -139,31 +141,46 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
     // MARK: - 事件路由:单一 FIFO 缓冲
 
     private func enqueueCommitted(sessionId: SessionId, event: SessionEvent) {
-        let decision = stateLock.withLock { () -> (route: LiveRoute, direct: (any SessionHandle)?)? in
+        // 返回非 nil 表示走直通:观察者在锁外把事件直接交句柄。
+        let direct: (any SessionHandle)? = stateLock.withLock {
             // 处置或建句柄失败的会话:事件就地丢弃,不进缓冲。
             guard let route = routes[sessionId], !route.disposed, !route.failed else { return nil }
-            // 句柄就绪且没有在途的泵:直接交句柄,窗口此刻开启——与 DSH 的同步路由同速
+            // 句柄还没就绪:只进缓冲,不起泵——就绪时由建句柄的任务接管整段缓冲(establishHandle)。
+            // 这里若另起一个空转的泵,它被推迟到那个泵交接途中才运行时,会把「有泵在跑」的标记
+            // 清掉,之后的事件便走直通插到还没交完的事件前面,落盘时就乱了序。
+            guard let handle = route.handle else {
+                route.buffer.append(event)
+                return nil
+            }
+            // 没有在途的泵且缓冲空:直接交句柄,窗口此刻开启——与 DSH 的同步路由同速
             // (storage.ts:562-565)。句柄就绪的转换与泵的排空都在这把锁内完成,直接路径只在
             // 「缓冲空、无泵」时走,先后次序不会乱;其余场合先进 FIFO 缓冲,由泵按序交给句柄。
-            if let handle = route.handle, route.buffer.isEmpty, !route.pumpScheduled {
-                return (route, handle)
+            if route.buffer.isEmpty, !route.pumpScheduled {
+                return handle
             }
             route.buffer.append(event)
-            if route.handle != nil && !route.pumpScheduled {
+            if !route.pumpScheduled {
+                // 泵任务在同一个临界区里登记:处置与 flush 从 routes 拿到它时,任务必已就位。
                 route.pumpScheduled = true
-                return (route, nil)
+                route.pumpTask = Task { [weak self] in
+                    await self?.pumpLoop(route: route)
+                }
             }
-            return (route, nil)
+            return nil
         }
-        guard let decision else { return }
-        if let handle = decision.direct {
-            handle.enqueueLive(event) { [weak self] error in
+        if let direct {
+            direct.enqueueLive(event) { [weak self] error in
                 self?.onBackgroundFailure?(sessionId, error)
             }
-            return
         }
-        Task { [weak self] in
-            await self?.pumpLoop(route: decision.route)
+    }
+
+    /// 等在途的泵把它手里的事件交完:泵把一批事件从缓冲取走后在锁外逐条交给句柄,期间那些
+    /// 事件既不在缓冲里、也还没到句柄。处置与 flush 先过这一关,关句柄或排空时才不会有事件
+    /// 留在路上。
+    private func settlePumps(_ route: LiveRoute) async {
+        while let pump = stateLock.withLock({ route.pumpTask }) {
+            await pump.value
         }
     }
 
@@ -175,6 +192,7 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
             let handoff: (handle: any SessionHandle, events: [SessionEvent])? = stateLock.withLock {
                 guard let handle = route.handle, !route.buffer.isEmpty else {
                     route.pumpScheduled = false
+                    route.pumpTask = nil
                     return nil
                 }
                 let events = route.buffer
@@ -208,8 +226,10 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
 
     private func flushSession(_ sessionId: SessionId) async throws {
         guard let route = stateLock.withLock({ routes[sessionId] }) else { return }
-        // 等句柄建立(含种子落盘)结算;建立失败的场次,flush 在这里原样响亮拒绝。
+        // 等句柄建立(含种子落盘)与在途的泵结算:调用 flush 之前追加的事件此时都已交到句柄;
+        // 建立失败的场次,flush 在这里原样响亮拒绝。
         await route.creationTask?.value
+        await settlePumps(route)
         if let failure = stateLock.withLock({ route.creationFailure }) {
             throw failure
         }
@@ -228,6 +248,8 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
             route.disposalTask = Task { [weak self] in
                 await route.creationTask?.value
                 guard let self else { return }
+                // 观察者起的泵手里可能还有事件没交到句柄:等它交完再接管缓冲与句柄。
+                await self.settlePumps(route)
                 let finalize: (handle: any SessionHandle, buffered: [SessionEvent])? = self.stateLock.withLock {
                     let buffered = route.buffer
                     route.buffer = []

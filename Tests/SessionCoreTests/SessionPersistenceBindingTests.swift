@@ -316,6 +316,81 @@ struct SessionPersistenceBindingTests {
     }
 }
 
+extension SessionPersistenceBindingTests {
+    /// 盘上事件的读法,不经过活会话。
+    /// 跑一段该失败的代码,断言抛出的是这句持久化错(按错误的文本比)。
+    private func expectPersistenceError(_ text: String, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            Issue.record("应该抛 \(text)")
+        } catch let error as SessionPersistenceError {
+            #expect(String(describing: error) == text)
+        } catch {
+            Issue.record("错误的失败: \(error)")
+        }
+    }
+
+    private func storedEvents(_ backend: JSONLSessionPersistence, _ id: String) async throws -> [SessionEvent] {
+        let reader = try await backend.open(id, access: .read)
+        let events = try await reader.read()
+        try await reader.close()
+        return events
+    }
+
+    // MARK: - 交接次序(泵与直通、处置与 flush)
+
+    /// 创建之后立刻连着追加、马上 flush:每次读回都必须与内存日志逐条相同。重复多轮——
+    /// 这里卡过两个只在系统推迟任务时才露头的次序问题:句柄没就绪时多起的空转泵会清掉
+    /// 「有泵在跑」的标记,之后的事件走直通插到还没交完的事件前面;处置不等观察者起的泵,
+    /// 泵手里的事件留在已关闭的句柄里。
+    @Test("创建后立刻连着追加再 flush:多轮下来每轮落盘的都与内存日志逐条相同")
+    func appendBurstThenFlushStaysOrdered() async throws {
+        for round in 0..<150 {
+            let root = makeRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let backend = try makeBackend(root)
+            let store = SessionStore()
+            let binding = SessionPersistenceBinding(store: store, persistence: backend)
+            let session = try store.create("s")
+            try appendOneTurn(session, turn: 0)
+            try appendOneTurn(session, turn: 1, userText: "第二轮")
+            #expect(try await store.flush(session) == true)
+            let persisted = try await storedEvents(makeBackend(root), "s")
+            if persisted != session.snapshotEvents() {
+                Issue.record("第 \(round) 轮落盘的与内存日志不同:盘上 \(persisted.map(\.seq.value)),内存 \(session.snapshotEvents().map(\.seq.value))")
+                return
+            }
+            store.remove("s")
+            await binding.waitUntilClosed("s")
+        }
+    }
+
+    @Test("处置时观察者起的泵还在交接:waitUntilClosed 之后全部事件已落盘,句柄已关")
+    func disposalWaitsForInFlightPump() async throws {
+        for round in 0..<150 {
+            let root = makeRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            // 虚拟调度器:窗口永不触发,事件只能靠 close 的最后一次排空落盘。
+            let scheduler = VirtualWindowScheduler()
+            let backend = try makeBackend(root, scheduler: scheduler)
+            let store = SessionStore()
+            let binding = SessionPersistenceBinding(store: store, persistence: backend)
+            let session = try store.create("s")
+            try appendOneTurn(session, turn: 0)
+            store.remove("s")
+            await binding.waitUntilClosed("s")
+            let persisted = try await storedEvents(makeBackend(root), "s")
+            if persisted != session.snapshotEvents() {
+                Issue.record("第 \(round) 轮关闭后落盘的与内存日志不同:盘上 \(persisted.map(\.seq.value)),内存 \(session.snapshotEvents().map(\.seq.value))")
+                return
+            }
+            // 句柄已关、写所有权已放:能再开写句柄。
+            let writer = try await makeBackend(root).open("s", access: .write)
+            try await writer.close()
+        }
+    }
+}
+
 /// 接线测试里数后台失败报告的计数器。
 final class FailureCounter: @unchecked Sendable {
     private let lock = NSLock()
