@@ -334,7 +334,7 @@ public struct ItemRecord: Sendable, Equatable {
 extension ItemRecord: Codable {
     private enum Keys: String, CodingKey {
         case role, text, calls, capturedAt, callId, name, ok, detail, effect, image, model, ms, firstTextMs, inboxId
-        case ledgerSeq, mark, requestStamp, hook, usage, interrupted
+        case ledgerSeq, mark, requestStamp, hook, usage, interrupted, reasoning
     }
 
     public init(from decoder: Decoder) throws {
@@ -347,7 +347,8 @@ extension ItemRecord: Codable {
                                             capturedAt: try c.decodeIfPresent(TimeInterval.self, forKey: .capturedAt) ?? 0))
         case "assistant":
             item = .assistant(AssistantMessage(text: try c.decode(String.self, forKey: .text),
-                                               calls: try c.decodeIfPresent([ToolCall].self, forKey: .calls) ?? []))
+                                               calls: try c.decodeIfPresent([ToolCall].self, forKey: .calls) ?? [],
+                                               reasoning: try c.decodeIfPresent(String.self, forKey: .reasoning)))
         case "tool-result":
             item = .toolResult(callID: try c.decode(String.self, forKey: .callId), name: try c.decode(String.self, forKey: .name),
                                result: ToolResult(ok: try c.decode(Bool.self, forKey: .ok), detail: try c.decode(String.self, forKey: .detail),
@@ -382,6 +383,8 @@ extension ItemRecord: Codable {
             try c.encode("assistant", forKey: .role)
             try c.encode(message.text, forKey: .text)
             if !message.calls.isEmpty { try c.encode(message.calls, forKey: .calls) }
+            // 思考原样落盘(ADR-0026 第 5 节):没开回传的回复没有,不写这一键
+            if let reasoning = message.reasoning { try c.encode(reasoning, forKey: .reasoning) }
         case .toolResult(let callID, let name, let result):
             try c.encode("tool-result", forKey: .role)
             try c.encode(callID, forKey: .callId)

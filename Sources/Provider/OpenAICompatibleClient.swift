@@ -5,7 +5,7 @@ import AgentCore
 ///
 /// 只做「中立会话 ↔ 线上协议」翻译,不含任何提示词/业务策略:
 /// - `.user` / `.observation` → role:user(观察带图时为 content 数组)
-/// - `.assistant` → role:assistant + tool_calls(arguments 由 JSONEncoder 编码,转义正确)
+/// - `.assistant` → role:assistant + tool_calls(arguments 由 JSONEncoder 编码,转义正确);带思考的回复把 `reasoning_content` 原样带回
 /// - `.toolResult` → role:tool(带 tool_call_id)
 /// 流式:SSE `data:` 行 → 文本增量即时上报;tool_calls 分片按 index 拼接,结束时一次给出。
 /// 模型路由:请求里有图 → `visionModel`,否则 `model`。
@@ -31,8 +31,14 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 思考强度的来源:给了就每次请求现问它(盖过 `reasoningEffort`;返回 nil = 不传)。
         /// 用户在设置或对话窗口里切档,下一次请求就用新档,不用重启
         public var reasoningEffortSource: (@Sendable () -> String?)? = nil
-        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——开不开等探针;线上形状还没拿真实请求验过
+        /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。默认不开——固定任务集的对照做过了
+        /// (2026-12-18,ADR-0026 第 5 节):出厂档的思考力度下看不出好处;默认开不开等用户定。线上形状 2026-12-18 实测过(第 19 节):传了不报错,不改输入 token
         public var clearThinking: Bool = false
+        /// 思考回传(ADR-0026 第 5 节):开了就把流里的 `reasoning_content` 原样存进回复,下次请求在这条回复上原样带回。
+        /// 默认不开,理由同 `clearThinking`;线上形状 2026-12-18 实测过(回传被接受、计入输入 token)。
+        /// 要和 `clearThinking` 一起开:按智谱文档,不开它服务端按默认把早先的思考清掉,回传就白花输入 token。
+        /// 开关管两头:账上留着思考的记录(开着时记下的),到了关着开关的客户端这里也不发
+        public var carryReasoning: Bool = false
 
         public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
             self.apiKey = apiKey
@@ -132,9 +138,11 @@ public struct OpenAICompatibleClient: LanguageModel {
         case nil where !sawDone: throw ModelError.transportFailed("响应流意外结束")
         default: break
         }
-        guard let message = accumulator.message() else {
+        guard let collected = accumulator.message() else {
             throw ModelError.emptyReply
         }
+        // 没开回传就不留思考:与从前逐字相同
+        let message = config.carryReasoning ? collected : AssistantMessage(text: collected.text, calls: collected.calls)
         return ModelReply(message: message, usage: accumulator.usage,
                           finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
     }
@@ -179,7 +187,8 @@ public struct OpenAICompatibleClient: LanguageModel {
 
         var body: [String: Any] = [
             "model": model(for: request),
-            "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext),
+            "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext,
+                                      carryReasoning: config.carryReasoning),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
             "stream": true,
@@ -203,7 +212,9 @@ public struct OpenAICompatibleClient: LanguageModel {
         return hasImage ? (config.visionModel ?? config.model) : config.model
     }
 
-    static func messages(system: String, items: [ConversationItem], runtimeContext: String? = nil) -> [[String: Any]] {
+    /// `carryReasoning`:开了才把回复里的思考带回(ADR-0026 第 5 节)。开关管两头——账上留着思考的记录,到了关着开关的客户端这里也不发
+    static func messages(system: String, items: [ConversationItem], runtimeContext: String? = nil,
+                         carryReasoning: Bool = false) -> [[String: Any]] {
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for item in items {
             switch item {
@@ -212,7 +223,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             case .observation(let observation):
                 messages.append(userMessage(text: observation.text, jpeg: observation.imageJPEG))
             case .assistant(let reply):
-                messages.append(assistantMessage(reply))
+                messages.append(assistantMessage(reply, carryingReasoning: carryReasoning))
             case .toolResult(let callID, let name, let result):
                 // 票 A-2:效果分档说给模型听(重试语义);nil(只读工具/参数校验)不加标签
                 let tag = result.effect?.modelTag.map { "\n\($0)" } ?? ""
@@ -242,7 +253,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         ]
     }
 
-    static func assistantMessage(_ reply: AssistantMessage) -> [String: Any] {
+    static func assistantMessage(_ reply: AssistantMessage, carryingReasoning: Bool) -> [String: Any] {
         var message: [String: Any] = [
             "role": "assistant",
             "content": reply.text.isEmpty ? NSNull() : reply.text,
@@ -256,6 +267,8 @@ public struct OpenAICompatibleClient: LanguageModel {
                 ]
             }
         }
+        // 思考原样带回(ADR-0026 第 5 节):智谱文档要求与模型当时生成的序列逐字一致、不重排;没有就不带这个键
+        if carryingReasoning, let reasoning = reply.reasoning, !reasoning.isEmpty { message["reasoning_content"] = reasoning }
         return message
     }
 
@@ -309,12 +322,14 @@ struct StreamAccumulator {
     private(set) var finishReason: String?
     /// 接口回报的用量(ADR-0026 第 3 节):流式在最后一个数据块,没回报为 nil。只认数字,编不出来
     private(set) var usage: TokenUsage?
+    /// 流里带来的思考(`reasoning_content`,分片按先后接起来;ADR-0026 第 5 节)。开不开回传都攒着,留不留由客户端定
+    private(set) var reasoning = ""
     /// 200 响应里夹带的错误(GLM 会这样返回部分业务错误)
     private(set) var endpointError: String?
     private var calls: [Int: (id: String, name: String, arguments: String)] = [:]
     private var lastIndex = 0
 
-    /// 消费一个 data 负载,返回本片文本增量(无则空串;思考文本 reasoning_content 不外泄)。
+    /// 消费一个 data 负载,返回本片文本增量(无则空串;思考文本 reasoning_content 不外发,只攒在 `reasoning` 里)。
     mutating func consume(_ payload: String) -> String {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { return "" }
         if let reported = Self.usage(of: obj["usage"]) { usage = reported }
@@ -343,6 +358,7 @@ struct StreamAccumulator {
         }
         let content = delta["content"] as? String ?? ""
         text += content
+        if let thought = delta["reasoning_content"] as? String { reasoning += thought }
         return content
     }
 
@@ -378,7 +394,7 @@ struct StreamAccumulator {
             return ToolCall(id: id, name: entry.name, arguments: arguments)
         }
         guard !text.isEmpty || !assembled.isEmpty else { return nil }
-        return AssistantMessage(text: text, calls: assembled)
+        return AssistantMessage(text: text, calls: assembled, reasoning: reasoning.isEmpty ? nil : reasoning)
     }
 }
 
