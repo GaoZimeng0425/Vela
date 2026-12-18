@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import ProcessRunner
 
 /// 有界等待(工单 20):超时 / 调用方取消 → 立即返回并终止子进程,不等它真的退出。
@@ -38,8 +39,12 @@ struct BoundedWaitTests {
 
         var terminated: Int { lock.withLock { terminateCount } }
 
-        /// 等到有界等待已经在等子进程退出(已在等则立即返回)
-        func waitUntilWaiting() async {
+        /// 等到有界等待已经在等子进程退出(已在等则立即返回)。最多等一小会儿:实现退化时等不到,当场报红而不是挂死
+        func waitUntilWaiting(sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.waitUntilWaitingUnbounded() }
+        }
+
+        private func waitUntilWaitingUnbounded() async {
             await withCheckedContinuation { continuation in
                 let now = lock.withLock { () -> Bool in
                     if waiting { return true }
@@ -88,8 +93,7 @@ struct BoundedWaitTests {
         let waiting = Task { try await process.output(within: .seconds(30)) }
         await process.waitUntilWaiting()  // 已经在等子进程退出,再取消
         waiting.cancel()
-        let result = await waiting.result
-        #expect(throws: CancellationError.self) { try result.get() }
+        await #expect(throws: CancellationError.self) { try await TestWaits.result(waiting) }
         #expect(process.terminated == 1)
     }
 
@@ -101,7 +105,7 @@ struct BoundedWaitTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await process.output(within: .seconds(30))
         }
-        await #expect(throws: CancellationError.self) { try await waiting.value }
+        await #expect(throws: CancellationError.self) { try await TestWaits.result(waiting) }
         #expect(process.terminated == 1)
     }
 }

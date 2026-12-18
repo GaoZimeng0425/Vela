@@ -1,4 +1,5 @@
 import Testing
+import TestWaits
 @testable import StatusSurface
 
 /// 浮窗按来源排先后:放行 > 收音 > 主 Agent > 干活 Agent 重试 > 空闲
@@ -14,8 +15,12 @@ struct StatusArbiterTests {
         func show(_ phase: SessionPhase) { shown.append(phase) }
         func showHeard(_ text: String?) { heard.append(text) }
 
-        /// 等到浮窗上显示的满足条件:每上一帧重查一次,不看墙钟(挂死由套件的 timeLimit 兜底)
-        func until(_ condition: () -> Bool) async {
+        /// 等到浮窗上显示的满足条件:每上一帧重查一次,不看墙钟;实现退化(不再上帧)时到点记一条失败(记在调用处),不再挂住
+        func until(_ condition: @escaping () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.boundedOnMain(sourceLocation: sourceLocation) { await self.unboundedUntil(condition) }
+        }
+
+        private func unboundedUntil(_ condition: () -> Bool) async {
             while !condition() {
                 await withCheckedContinuation { waiters.append($0) }
             }

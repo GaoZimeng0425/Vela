@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
@@ -21,7 +22,18 @@ final class Latch: @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func wait() async {
+    /// 等门开(测试自己等):开着立即过;门一直不开时到上限(默认 5 秒)记一条失败(落在调用处),不再挂住
+    func wait(sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWait() }
+    }
+
+    /// 同 `wait`,但不理会取消、不记失败:替身在「会被测试主动取消的任务里」演卡住时停在这里,
+    /// 解围只靠测试 `open()`——走有界版的话,取消会被当成一条失败记在测试头上,门也会跟着取消自己打开
+    func waitIgnoringCancellation() async {
+        await unboundedWait()
+    }
+
+    private func unboundedWait() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let go = lock.withLock { () -> Bool in
                 if opened { return true }
@@ -287,7 +299,7 @@ struct ConfigReloaderTests {
                 log.append("开始 \(n)")
                 if n == 1 {
                     entered.open()
-                    await gate.wait()
+                    await gate.waitIgnoringCancellation()  // 替身停在门上(被测那一方的任务),不是测试在等
                 }
                 log.append("换完 \(n)")
                 return (.init(kinds: runners.map(\.profile.id), added: [], removed: [], kept: []), nil)
@@ -296,8 +308,8 @@ struct ConfigReloaderTests {
         await entered.wait()
         let second = Task { await reloader.reload() }
         gate.open()
-        _ = await first.value
-        _ = await second.value
+        _ = await TestWaits.finished(first)
+        _ = await TestWaits.finished(second)
         #expect(log == ["开始 1", "换完 1", "开始 2", "换完 2"])
     }
 

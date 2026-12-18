@@ -1,4 +1,6 @@
 import Foundation
+import Testing
+import TestWaits
 @testable import EventCore
 
 /// 每个用例独占一个临时文件(并行安全)
@@ -42,9 +44,12 @@ final class TestPulse: @unchecked Sendable {
     }
 }
 
-/// 等到条件成立:先查一次,不成立就等下一个信号再查。不设期限——永远等不到由套件的时限兜底判失败。
+/// 等到条件成立:先查一次,不成立就等下一个信号再查。等信号这一步最多等 `TestWaits.standardLimit`——
+/// 实现退化(信号永远不来)时到点记一条失败(记在调用处)并返回,不再挂住(原来的等待不设期限,
+/// 靠套件的时限兜底,而套件时限收不回不响应取消的等待)。
 /// 传了日志库就同时把它的写入通知(`changes()`)当信号:投递状态(已取 / 出错)在节点返回之后才写
-func until(_ store: EventStore? = nil, _ condition: () async throws -> Bool) async rethrows {
+func until(_ store: EventStore? = nil, _ condition: () async throws -> Bool,
+           sourceLocation: SourceLocation = #_sourceLocation) async rethrows {
     let pulse = TestPulse.shared
     let forwarding = store.map { store in
         let changes = store.changes()  // 先订阅再查条件:查完之后的写入一定叫得醒
@@ -54,7 +59,8 @@ func until(_ store: EventStore? = nil, _ condition: () async throws -> Bool) asy
     while true {
         let seen = pulse.current
         if try await condition() { return }
-        await pulse.wait(after: seen)
+        // 等下一个信号最多等一段;等不到就到点报红并返回(调用处随后的断言会红,是预期)
+        guard (await TestWaits.bounded(sourceLocation: sourceLocation) { await pulse.wait(after: seen) }) != nil else { return }
     }
 }
 

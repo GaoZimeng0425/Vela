@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 
 /// 权限档与「始终允许」清单的状态(ADR-0025):全机一份,变了通知订阅方。
@@ -200,9 +201,9 @@ struct GatedPermissionsTests {
         let memory = ApprovalMemory()  // 两次执行共用:记没记进运行内记忆看得出来
         let gated = executor(inner, approver, state, log: log, memory: memory)
         let run = Task { try await gated.execute(script("git status", id: "a")) }
-        while !approver.isWaiting { await Task.yield() }
+        _ = await TestWaits.until { approver.isWaiting }  // 实现退化、一直不问时当场报红,而不是空转挂死
         run.cancel()
-        await #expect(throws: CancellationError.self) { _ = try await run.value }
+        await #expect(throws: CancellationError.self) { try await TestWaits.result(run) }
         #expect(inner.count == 0)
         #expect(state.alwaysRules.isEmpty)
         #expect(log.all.map(\.outcome) == [.cancelled])

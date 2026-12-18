@@ -1,6 +1,13 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import EventCore
+
+/// 等令牌的排队状况满足条件:实现退化(不再叫醒观测方)时到点记一条失败(记在调用处),不再挂住
+private func waitUntilQueued(_ token: HandToken, sourceLocation: SourceLocation = #_sourceLocation,
+                             _ condition: @escaping @Sendable ([String]) -> Bool) async {
+    _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await token.waitForQueue(condition) }
+}
 
 /// EventCore 地基(ADR-0015 / ADR-0023):事件、令牌保险丝、源注册、独立性。
 /// 日志库、路由表、hub 投递的用例在同目录其他文件里。
@@ -36,12 +43,12 @@ struct EventCoreTests {
         try await token.acquire(id: "a")
         let recorder = Recorder()
         let waiter = Task { try await token.acquire(id: "b"); recorder.append("b-got") }
-        await token.waitForQueue { $0 == ["b"] }  // b 已在排队:没拿到号是被挡住,不是还没来
+        await waitUntilQueued(token) { $0 == ["b"] }  // b 已在排队:没拿到号是被挡住,不是还没来
         let holder = await token.currentHolder
         #expect(holder == "a")
         #expect(recorder.isEmpty)
         await token.release(id: "a")
-        _ = try await waiter.value
+        _ = try await TestWaits.result(waiter)
         #expect(recorder.values == ["b-got"])
     }
 
@@ -50,10 +57,10 @@ struct EventCoreTests {
         let token = HandToken()
         try await token.acquire(id: "a")
         let waiter = Task { try await token.acquire(id: "b") }
-        await token.waitForQueue { $0 == ["b"] }  // 在排队中取消(不是还没入队就取消)
+        await waitUntilQueued(token) { $0 == ["b"] }  // 在排队中取消(不是还没入队就取消)
         waiter.cancel()
         do {
-            _ = try await waiter.value
+            _ = try await TestWaits.result(waiter)
             Issue.record("应抛取消")
         } catch HandToken.HandTokenError.cancelled {} catch {
             Issue.record("意外的错误类型:应是排队中被取消")
@@ -73,7 +80,7 @@ struct EventCoreTests {
             withUnsafeCurrentTask { $0?.cancel() }
             try await token.acquire(id: "b")
         }
-        await #expect(throws: HandToken.HandTokenError.cancelled) { try await queued.value }
+        await #expect(throws: HandToken.HandTokenError.cancelled) { try await TestWaits.result(queued) }
         #expect(await token.queuedIDs.isEmpty)
         #expect(await token.currentHolder == "a")
 
@@ -83,7 +90,7 @@ struct EventCoreTests {
             withUnsafeCurrentTask { $0?.cancel() }
             try await token.acquire(id: "c")
         }
-        await #expect(throws: HandToken.HandTokenError.cancelled) { try await free.value }
+        await #expect(throws: HandToken.HandTokenError.cancelled) { try await TestWaits.result(free) }
         #expect(await token.currentHolder == nil)
     }
 
@@ -92,19 +99,19 @@ struct EventCoreTests {
         let token = HandToken()
         try await token.acquire(id: "a")
         let first = Task { try await token.acquire(id: "b") }
-        await token.waitForQueue { $0 == ["b"] }
+        await waitUntilQueued(token) { $0 == ["b"] }
         let firstTicket = try #require(await token.queuedTickets.first)
         await token.release(id: "a")
-        try await first.value  // 第一次排队的 b 拿到号
+        try await TestWaits.result(first)  // 第一次排队的 b 拿到号
         await token.release(id: "b")
 
         try await token.acquire(id: "a")
         let second = Task { try await token.acquire(id: "b") }
-        await token.waitForQueue { $0 == ["b"] }
+        await waitUntilQueued(token) { $0 == ["b"] }
         await token.cancelWaiter(ticket: firstTicket)  // 第一次排队的取消迟到了:那次早已拿到号
         #expect(await token.queuedIDs == ["b"])  // 第二次排队还在
         await token.release(id: "a")
-        try await second.value
+        try await TestWaits.result(second)
         #expect(await token.currentHolder == "b")
     }
 
@@ -118,16 +125,16 @@ struct EventCoreTests {
             recorder.append("bg")
             await token.release(id: "bg")
         }
-        await token.waitForQueue { $0 == ["bg"] }
+        await waitUntilQueued(token) { $0 == ["bg"] }
         let voice = Task {
             try await token.acquire(id: "voice", priority: .voice)
             recorder.append("voice")
             await token.release(id: "voice")
         }
-        await token.waitForQueue { $0 == ["voice", "bg"] }  // 后来的 voice 排到了 bg 前面
+        await waitUntilQueued(token) { $0 == ["voice", "bg"] }  // 后来的 voice 排到了 bg 前面
         await token.release(id: "holder")
-        _ = try? await bg.value
-        _ = try? await voice.value
+        _ = try? await TestWaits.result(bg)
+        _ = try? await TestWaits.result(voice)
         #expect(recorder.values.first == "voice")
         #expect(recorder.values.count == 2)
     }

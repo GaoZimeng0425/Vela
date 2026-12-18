@@ -1,6 +1,7 @@
 import AudioIn
 import Foundation
 import Testing
+import TestWaits
 @testable import Transcriber
 
 // MARK: - 测试替身
@@ -62,8 +63,13 @@ actor PartialCollector {
 
     var texts: [String] { items.map(\.text) }
 
-    /// 等到收满 `count` 条(已满则立即返回);不设期限,等不到由套件时限判失败
-    func waitForCount(_ count: Int) async {
+    /// 等到收满 `count` 条(已满则立即返回);实现退化、一直收不满时到点记一条失败(记在调用处),不再挂住。
+    /// 标 nonisolated:等待包进 TestWaits 的子任务里跑,不必先进 actor 再把闭包送出隔离域
+    nonisolated func waitForCount(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWaitForCount(count) }
+    }
+
+    private func unboundedWaitForCount(_ count: Int) async {
         guard items.count < count else { return }
         await withCheckedContinuation { waiters.append((count, $0)) }
     }
@@ -124,7 +130,7 @@ struct PrewarmTests {
         let consumer = Task { for await p in stream { await collector.add(p) } }
         await collector.waitForCount(2)
         let final = try await t.endAndFinalize().text
-        await consumer.value
+        _ = await TestWaits.finished(consumer)
         #expect(final == "打开备忘录")
     }
 }
@@ -148,7 +154,7 @@ struct HybridTranscriberTests {
 
         await collector.waitForCount(3)
         let final = try await t.endAndFinalize().text
-        await consumer.value
+        _ = await TestWaits.finished(consumer)
 
         #expect(final == "打开备忘录。")
         #expect(await collector.texts == ["打开", "打开备忘", "打开备忘录"])
@@ -165,7 +171,7 @@ struct HybridTranscriberTests {
         let stream = try await t.begin()
         let consumer = Task { for await _ in stream {} }
         let final = try await t.endAndFinalize()
-        await consumer.value
+        _ = await TestWaits.finished(consumer)
         #expect(final.audio?.samples == [0.01, -0.02])
         #expect(final.audio?.sampleRate == 16_000)
         #expect(final == FinalTranscript(text: final.text, degraded: false))
@@ -178,10 +184,9 @@ struct HybridTranscriberTests {
         let stream = try await t.begin()
         _ = try await t.endAndFinalize()
 
-        var terminated = false
-        for await _ in stream { /* 排空(可能还有缓冲值);关键:循环必须退出 */ }
-        terminated = true
-        #expect(terminated)
+        // 排空(可能还有缓冲值);断言循环必须退出:实现退化(流不终结)时到点记一条失败,不再挂住
+        let drained = await TestWaits.bounded { for await _ in stream {} }
+        #expect(drained != nil)
     }
 
     // 消费者提前取消 begin 流,endAndFinalize 仍正常出终稿且不挂死
@@ -199,7 +204,7 @@ struct HybridTranscriberTests {
         }
         await collector.waitForCount(1)
         consumer.cancel()
-        await consumer.value
+        _ = await TestWaits.finished(consumer)
 
         let final = try await t.endAndFinalize().text
         #expect(final == "第三句") // 直通终稿 = 实时末值(引擎定稿成功,不降级)
@@ -221,7 +226,8 @@ struct HybridTranscriberTests {
         #expect(await finalizerCalls.count == 0)
         #expect(await t.lastFinal == FinalTranscript(text: "", degraded: false, segments: []))
 
-        for await _ in stream {}
+        // 排空收尾:实现退化(流不终结)时到点记一条失败,不再挂住
+        _ = await TestWaits.bounded { for await _ in stream {} }
     }
 
     // 片段时间(ADR-0019 第 6 条):引擎片段经直通终稿到达 endAndFinalize 返回值
@@ -238,7 +244,8 @@ struct HybridTranscriberTests {
         #expect(final == FinalTranscript(text: "把这个删掉", degraded: false, segments: segments))
         #expect(await t.lastFinal == final)
 
-        for await _ in stream {}
+        // 排空收尾:实现退化(流不终结)时到点记一条失败,不再挂住
+        _ = await TestWaits.bounded { for await _ in stream {} }
     }
 
     // 未 begin 就 end:空终稿,片段为空(不是 nil——空会话的时间信息是「无片段」而非「不提供」)
@@ -333,7 +340,7 @@ struct HybridTranscriberTests {
         let consumer = Task { for await p in stream { await collector.add(p) } }
         await collector.waitForCount(10)
         _ = try await t.endAndFinalize()
-        await consumer.value
+        _ = await TestWaits.finished(consumer)
         #expect(await collector.texts == script)
     }
 }

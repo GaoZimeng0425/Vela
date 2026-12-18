@@ -3,6 +3,7 @@ import Testing
 import AgentCore
 import ProcessRunner
 import ShortcutsBridge
+import TestWaits
 @testable import CommonTools
 
 /// run_script(工单 12):在用户 shell 里跑命令,只回读尾部 + 退出码;超时有上限;被打断立即结束。
@@ -110,8 +111,12 @@ struct LongRunningToolInterruptTests {
             }
         }
 
-        /// 等到执行已经开始挂着(已开始则立即返回)
-        func waitUntilStarted() async {
+        /// 等到执行已经开始挂着(已开始则立即返回);实现退化、一直没开始时到点记一条失败(记在调用处),不再挂住
+        func waitUntilStarted(sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.waitUntilStartedUnbounded() }
+        }
+
+        private func waitUntilStartedUnbounded() async {
             await withCheckedContinuation { continuation in
                 let now = lock.withLock { () -> Bool in
                     if started { return true }
@@ -149,7 +154,7 @@ struct LongRunningToolInterruptTests {
         await hang.waitUntilStarted()  // 已经卡在执行里,再取消
         let start = ContinuousClock.now
         running.cancel()
-        let result = try await running.value
+        let result = try await TestWaits.result(running)
         if ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1" {
             #expect(ContinuousClock.now - start < .seconds(1))
         }

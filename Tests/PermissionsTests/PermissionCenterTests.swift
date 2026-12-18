@@ -66,6 +66,8 @@ struct PermissionCenterTests {
         var iterator = center.updates().makeAsyncIterator()
 
         _ = await center.snapshot()
+        // 这些等待不包 TestWaits:AsyncStream 的 next() 自己响应取消,套件时限到点即交回结束、随后的断言红;
+        // 本套件在主线程上,迭代器送不进 TestWaits 起的子任务
         let first = await iterator.next()
         #expect(first?.count == PermissionItem.allCases.count)
         let firstScreen = first?.first { $0.item == .screenRecording }

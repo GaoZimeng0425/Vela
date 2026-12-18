@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import Memory
 @testable import Session
 @testable import TaskBoard
@@ -54,11 +55,12 @@ struct MemoryArchiverNoticeTests {
         archiver.archiveLater(card)
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 7, text: "检查点",
                                                       recordedAt: Date(timeIntervalSince1970: 1_765_500_000)))
-        #expect(await first.next() == .task("t-1"))
+        // 等通知:实现退化、一直不推时到上限(默认 5 秒)报红,不再挂住(到上限交回 nil,这些断言跟着红)
+        #expect(await TestWaits.bounded { await first.next() } ?? nil == .task("t-1"))
         #expect(memory.taskArchive(taskID: "t-1") != nil)  // 推的时候已写完
-        #expect(await first.next() == .checkpoint(journalID: "j-1", ledgerSeq: 7))
+        #expect(await TestWaits.bounded { await first.next() } ?? nil == .checkpoint(journalID: "j-1", ledgerSeq: 7))
         #expect(memory.hasCheckpoint(journalID: "j-1", ledgerSeq: 7))
-        #expect(await second.next() == .task("t-1"))
-        #expect(await second.next() == .checkpoint(journalID: "j-1", ledgerSeq: 7))
+        #expect(await TestWaits.bounded { await second.next() } ?? nil == .task("t-1"))
+        #expect(await TestWaits.bounded { await second.next() } ?? nil == .checkpoint(journalID: "j-1", ledgerSeq: 7))
     }
 }

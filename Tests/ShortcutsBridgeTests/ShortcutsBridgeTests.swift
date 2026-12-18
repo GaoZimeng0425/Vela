@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import ProcessRunner
+import TestWaits
 @testable import ShortcutsBridge
 
 /// 卡住的子进程被终止后也不退出,只有用例收尾 `finish()` 才放走:有界等待若去等它就永远返回不了,
@@ -35,8 +36,12 @@ import ProcessRunner
         func terminate() { lock.withLock { terminateCount += 1 } }
         var terminated: Int { lock.withLock { terminateCount } }
 
-        /// 等到有界等待已经在等它退出(已在等则立即返回)
-        func waitUntilWaiting() async {
+        /// 等到有界等待已经在等它退出(已在等则立即返回);实现退化、一直没等到时到点记一条失败(记在调用处),不再挂住
+        func waitUntilWaiting(sourceLocation: SourceLocation = #_sourceLocation) async {
+            _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.waitUntilWaitingUnbounded() }
+        }
+
+        private func waitUntilWaitingUnbounded() async {
             await withCheckedContinuation { continuation in
                 let now = lock.withLock { () -> Bool in
                     if waiting { return true }
@@ -82,8 +87,12 @@ import ProcessRunner
             return process
         }
 
-        /// 等第一个子进程起来(已起则立即交回)
-        func waitForLaunch() async -> FakeProcess {
+        /// 等第一个子进程起来(已起则立即交回);实现退化、一直没起来时到点记一条失败(记在调用处)并交回 nil
+        func waitForLaunch(sourceLocation: SourceLocation = #_sourceLocation) async -> FakeProcess? {
+            await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWaitForLaunch() }
+        }
+
+        private func unboundedWaitForLaunch() async -> FakeProcess {
             await withCheckedContinuation { continuation in
                 let first = lock.withLock { () -> FakeProcess? in
                     if let first = processesStorage.first { return first }
@@ -175,9 +184,9 @@ import ProcessRunner
         defer { fake.processes.forEach { $0.finish() } }
         let runner = makeRunner(fake, timeout: .seconds(30))
         let running = Task { try await runner.run(name: "长", input: nil) }
-        await fake.waitForLaunch().waitUntilWaiting()  // 子进程起来了、有界等待已经在等它退出,再打断
+        await fake.waitForLaunch()?.waitUntilWaiting()  // 子进程起来了、有界等待已经在等它退出,再打断(等不到已在上一步报红)
         running.cancel()
-        await #expect(throws: CancellationError.self) { try await running.value }
+        await #expect(throws: CancellationError.self) { try await TestWaits.result(running) }
         #expect(fake.processes.map(\.terminated) == [1])
     }
 }

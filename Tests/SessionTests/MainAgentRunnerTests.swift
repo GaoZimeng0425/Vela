@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 import AgentCore
 import Speaker
 import StatusSurface
@@ -121,7 +122,7 @@ struct MainAgentRunnerTests {
         await first.waitForRequests(1)
         let notes = [crashed.receive(.person(id: "event:2", source: .text, transcript: "没来得及读")),
                      crashed.receive(Self.result(3))]
-        for note in notes { await note?.value }
+        for note in notes.compactMap({ $0 }) { _ = await TestWaits.finished(note) }  // 等旁注落盘;实现退化时当场报红,而不是挂死
         #expect(notesWritten(in: dir, ids: ["event:2", "event:3"]))
 
         let second = ControlledModel([ControlledModel.say("t-3 好了")])

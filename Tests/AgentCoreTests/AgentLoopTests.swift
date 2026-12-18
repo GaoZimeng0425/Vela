@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 
 /// AgentLoop:全仓唯一的「观察 → 决策 → 执行 → 回喂」循环(假模型/假工具/假传感器)。
@@ -217,7 +218,7 @@ struct AgentLoopTests {
         }
         // 工单 13:取消现以 LoopAborted 交付(日志完整),underlying 保留取消语义
         do {
-            _ = try await task.value
+            _ = try await TestWaits.result(task)
             Issue.record("expected LoopAborted")
         } catch let aborted as LoopAborted {
             #expect(aborted.underlying is CancellationError)

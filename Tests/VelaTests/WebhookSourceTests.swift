@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Testing
+import TestWaits
 @testable import EventCore
 @testable import Vela
 
@@ -263,6 +264,9 @@ private final class HubGate: @unchecked Sendable {
     private var watchers: [(Int, CheckedContinuation<Void, Never>)] = []
     private var cancelled = false
 
+    /// 假 hub 的挂点:交进来的请求停在这里,open 后一起放。故意的无限期等待,不包 `TestWaits.bounded`——
+    /// 停在这里的是被测那一方的任务(交付超时会被它取消),包了的话取消会被当成一条失败记在测试头上;
+    /// 测试这一侧等「挂住的个数」(`untilWaiting`)已带上限,不会挂住
     func wait() async -> IntakeOutcome {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let (resumeNow, ready) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
@@ -281,8 +285,12 @@ private final class HubGate: @unchecked Sendable {
 
     var arrivedCount: Int { lock.withLock { arrived } }
 
-    /// 等到挂住的个数;被取消(超过套件时限)时立即返回
-    func untilWaiting(_ count: Int) async {
+    /// 等到挂住的个数;到上限(默认 5 秒)没到齐:记一条失败、不再等。被取消(超过套件时限)时同样立即返回
+    func untilWaiting(_ count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedUntilWaiting(count) }
+    }
+
+    private func unboundedUntilWaiting(_ count: Int) async {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let now = lock.withLock { () -> Bool in
