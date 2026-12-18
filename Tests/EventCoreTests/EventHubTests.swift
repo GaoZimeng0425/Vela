@@ -144,7 +144,7 @@ struct EventHubTests {
         await until(store) { (try? store.deliveries(for: "n", states: [.pending]).isEmpty) == true }
         let all = try store.deliveries(for: "n")
         #expect(all.map(\.state) == [.taken, .failed, .taken])
-        #expect(all[1].reason == "不认这条")
+        if all.count > 1 { #expect(all[1].reason == "不认这条") }  // 上面那条到点返回后可能不足两条:别再越界崩掉
         #expect(sink.warnings.count == 1)
         #expect(try store.cursor(for: "n") == 3)
     }
@@ -171,7 +171,7 @@ struct EventHubTests {
         // 重放不改写历史:原来出错的那条仍是出错、原因还在
         let history = try store.deliveries(for: "n")
         #expect(history.map(\.state) == [.taken, .failed, .taken, .taken])
-        #expect(history[1].reason == "x")
+        if history.count > 1 { #expect(history[1].reason == "x") }  // 同上:不足两条时不越界
     }
 
     @Test("叫醒信号丢了也不丢事件:接上时把上次留下的待取一并取完")

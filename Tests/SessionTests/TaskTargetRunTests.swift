@@ -3,6 +3,7 @@ import Testing
 import AgentCore
 import ScreenContext
 @testable import Session
+import TestWaits
 
 /// 这件任务的目标(TaskTarget)走真实装配链路:WorkerAgentRunner 包运行 → AgentLoop 观察 → ScreenSensor 记下快照的进程 →
 /// 执行器链 → 工具里读得到;不看屏幕的 profile 不包。
@@ -111,9 +112,9 @@ struct TaskTargetRunTests {
             await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1),
                              inbox: AgentInbox()) { _ in }
         }
-        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-term"] }  // 弹了确认
+        await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-term"] }  // 弹了确认
         approvals.decide(taskID: "t-term", approved: true)
-        _ = await run.value
+        _ = await TestWaits.finished(run)  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(scene.recent == safari)
     }
 
@@ -155,11 +156,11 @@ struct TaskTargetRunTests {
             await runner.run(WorkerTask(taskID: "t-land", kind: "desktop", instruction: "跑命令", triggerSeq: 1, rootSeq: 1),
                              inbox: AgentInbox()) { _ in }
         }
-        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-land"] }
+        await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-land"] }
         #expect(probe.all.count == 1)  // 第一步(落在备忘录)没问就执行了;第二步落在终端,停在确认上
         #expect(approvals.pending.first?.reason.contains("终端") == true)
         approvals.decide(taskID: "t-land", approved: true)
-        _ = await run.value
+        _ = await TestWaits.finished(run)  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(probe.all.count == 2)
     }
 

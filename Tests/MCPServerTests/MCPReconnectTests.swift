@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import MCP
 import Testing
+import TestWaits
 @testable import MCPServer
 
 /// 一次性的门:开之前 wait 的都挂着,开了之后(包括之后才来的)都直接过。不看钟
@@ -19,7 +20,18 @@ final class Latch: @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func wait() async {
+    /// 等门开:开着立即过。最多等一段(实现退化、门一直不开时到点记一条失败并返回,失败落在调用处,不再挂住)
+    func wait(sourceLocation: SourceLocation = #_sourceLocation) async {
+        _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await self.unboundedWait() }
+    }
+
+    /// 同 `wait`,但不理会取消、不记失败:连接器在「会被测试主动取消的任务里」演卡住的握手,
+    /// 解围靠它自己的取消处理器开门——若这里也走有界版,测试的取消会被当成一条失败记下来
+    func waitIgnoringCancellation() async {
+        await unboundedWait()
+    }
+
+    private func unboundedWait() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let go = lock.withLock { () -> Bool in
                 if opened { return true }
@@ -53,7 +65,7 @@ final class GatedConnector: MCPConnecting, @unchecked Sendable {
         }
         if gated.contains(n) {
             entered.open()
-            await gate.wait()
+            await gate.waitIgnoringCancellation()
         }
         guard let next else { throw MCPClientError.launchFailed("剧本用完了") }
         next.onClose(onClosed)
@@ -86,7 +98,7 @@ final class CancellableConnector: MCPConnecting, @unchecked Sendable {
         }
         if gated.contains(n) {
             entered.open()
-            await withTaskCancellationHandler { await gate.wait() } onCancel: {
+            await withTaskCancellationHandler { await gate.waitIgnoringCancellation() } onCancel: {
                 cancelled.open()
                 gate.open()
             }
@@ -140,7 +152,7 @@ struct MCPReconnectTests {
         config.value = MCPConfig(servers: [labChanged])
         let reconnection = await client.reconnectAll()
         #expect(reconnection.disconnected == 1)
-        await reconnection.drained.value
+        _ = await TestWaits.finished(reconnection.drained)
         #expect(first.disconnectCount == 1)
 
         let fresh = client.tools(servers: ["lab"], config: { config.value })
@@ -154,7 +166,7 @@ struct MCPReconnectTests {
         let connector = FakeConnector([])
         let reconnection = await client(connector).reconnectAll()
         #expect(reconnection.disconnected == 0)
-        await reconnection.drained.value
+        _ = await TestWaits.finished(reconnection.drained)
         #expect(connector.connectCount == 0)
     }
 
@@ -178,8 +190,8 @@ struct MCPReconnectTests {
         #expect(reconnection.disconnected == 1)
         #expect(first.disconnectCount == 0)  // 调用还在途:旧进程先不断
         release.open()
-        #expect(try await call.value.detail == "旧的做完了")
-        await reconnection.drained.value
+        #expect(try await TestWaits.result(call).detail == "旧的做完了")
+        _ = await TestWaits.finished(reconnection.drained)
         #expect(first.disconnectCount == 1)
     }
 
@@ -193,7 +205,7 @@ struct MCPReconnectTests {
         let tools = client.tools(servers: ["lab"], config: { config.value })
         await tools.prepare()
         config.value = MCPConfig(servers: [labChanged])
-        await client.reconnectAll().drained.value
+        _ = await TestWaits.finished(await client.reconnectAll().drained)
 
         #expect(try await echo(tools).detail == "新")
         #expect(connector.connectCount == 2)
@@ -207,7 +219,7 @@ struct MCPReconnectTests {
         let tools = client.tools(servers: ["lab"], config: { config.value })
         await tools.prepare()
         config.value = .empty
-        await client.reconnectAll().drained.value
+        _ = await TestWaits.finished(await client.reconnectAll().drained)
 
         let result = try await echo(tools)
         #expect(!result.ok)
@@ -233,8 +245,8 @@ struct MCPReconnectTests {
         let reconnection = await client.reconnectAll()
         #expect(reconnection.disconnected == 0)  // 还没连上,不算断开
         connector.gate.open()
-        await preparing.value
-        await reconnection.drained.value
+        _ = await TestWaits.finished(preparing)
+        _ = await TestWaits.finished(reconnection.drained)
         #expect(connection.disconnectCount == 1)
         #expect(tools.specs.isEmpty)
     }
@@ -249,8 +261,8 @@ struct MCPReconnectTests {
         await connector.entered.wait()
         let b = Task { await second.prepare() }
         connector.gate.open()
-        await a.value
-        await b.value
+        _ = await TestWaits.finished(a)
+        _ = await TestWaits.finished(b)
         #expect(connector.connectCount == 1)
         #expect(first.specs.map(\.name) == ["mcp__lab__echo"])
         #expect(second.specs.map(\.name) == ["mcp__lab__echo"])
@@ -264,14 +276,14 @@ struct MCPReconnectTests {
         let client = gatedClient(connector)
         let tools = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
         await tools.prepare()
-        await client.reconnectAll().drained.value
+        _ = await TestWaits.finished(await client.reconnectAll().drained)
 
         let a = Task { try await echo(tools) }
         await connector.entered.wait()
         let b = Task { try await echo(tools) }
         connector.gate.open()
-        #expect(try await a.value.detail == "新")
-        #expect(try await b.value.detail == "新")
+        #expect(try await TestWaits.result(a).detail == "新")
+        #expect(try await TestWaits.result(b).detail == "新")
         #expect(connector.connectCount == 2)
     }
 
@@ -291,12 +303,13 @@ struct MCPReconnectTests {
         let a = Task { await first.prepare() }
         await connector.entered.wait()
         let b = Task { await second.prepare() }
-        await client.sessions["lab"]?.waitUntilWaiting(2)
+        // 实现退化、没人再等连接时到点记一条失败,不再挂住
+        _ = await TestWaits.bounded { await client.sessions["lab"]?.waitUntilWaiting(2) }
         a.cancel()
         b.cancel()
         await connector.cancelled.wait()
-        await a.value
-        await b.value
+        _ = await TestWaits.finished(a)
+        _ = await TestWaits.finished(b)
         #expect(first.specs.isEmpty && second.specs.isEmpty)
 
         let later = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
@@ -314,11 +327,11 @@ struct MCPReconnectTests {
         let a = Task { await first.prepare() }
         await connector.entered.wait()
         let b = Task { await second.prepare() }
-        await client.sessions["lab"]?.waitUntilWaiting(2)
+        _ = await TestWaits.bounded { await client.sessions["lab"]?.waitUntilWaiting(2) }
         a.cancel()
-        await a.value
+        _ = await TestWaits.finished(a)
         connector.gate.open()
-        await b.value
+        _ = await TestWaits.finished(b)
         #expect(second.specs.map(\.name) == ["mcp__lab__echo"])
         #expect(connector.connectCount == 1)
     }

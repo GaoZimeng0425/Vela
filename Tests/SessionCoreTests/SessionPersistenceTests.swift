@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import SessionCore
 
 // JSONL 持久化后端的测试台:每个测试自建临时根目录、自己清理。
@@ -75,6 +76,9 @@ final class CreateGate: SessionPersistence, @unchecked Sendable {
         resume.forEach { $0.resume() }
     }
 
+    /// 等创建闸门放开。故意的无限期等待,不包 `TestWaits.bounded`:停在闸门上的是产品侧的任务
+    /// (persistence 建句柄),由测试 `openGate()` 放行;包了的话,到上限或任务被取消时闸门会自己放开,
+    /// 替身就不成其为闸门。测试这一侧等收尾(`waitUntilClosed`)已带上限,忘了开闸只会报红、不会挂住
     private func waitForGate() async {
         let shouldWait = lock.withLock { gated }
         if !shouldWait { return }
@@ -142,18 +146,16 @@ final class FailingCreatePersistence: SessionPersistence, @unchecked Sendable {
     }
 }
 
-/// 等一个异步信号成立:先转让步轮,再按 10 毫秒一档等。给别的任务走到某个可观察点用,
-/// 不是靠固定时长的睡眠。
-func waitForSignal(_ condition: @Sendable () -> Bool) async -> Bool {
-    for _ in 0..<200 {
-        if condition() { return true }
-        await Task.yield()
-    }
-    for _ in 0..<300 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
+/// 等一个异步信号成立:隔一小段看一眼(给别的任务走到某个可观察点用,不是靠固定时长的睡眠)。
+/// 实现退化、信号一直不来时到点记一条失败(记在调用处)并返回 false,不再空转。
+func waitForSignal(_ condition: @Sendable () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    await TestWaits.until(sourceLocation: sourceLocation, condition)
+}
+
+/// 等一场会话的处置收尾(接线测试与后端测试共用):实现退化(处置任务不收尾)时到点记一条失败(记在调用处),不再挂住
+func waitUntilClosed(_ binding: SessionPersistenceBinding, _ sessionId: SessionId,
+                     sourceLocation: SourceLocation = #_sourceLocation) async {
+    _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await binding.waitUntilClosed(sessionId) }
 }
 
 @Suite("JSONL 持久化后端")
@@ -863,25 +865,28 @@ struct JSONLSessionPersistenceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let backend = try makeBackend(root)
         let header = makeHeader("race")
-        let outcomes = await withTaskGroup(of: Result<any SessionHandle, Error>.self) { group in
-            group.addTask { () -> Result<any SessionHandle, Error> in
-                do {
-                    return .success(try await backend.create(header: header, inheritedEventCount: nil))
-                } catch {
-                    return .failure(error)
+        // 两个并发建句柄:有一个一直不返回(实现退化)时到上限报红、按「一个都没收到」往下走,不再挂住
+        let outcomes = await TestWaits.bounded { () -> [Result<any SessionHandle, Error>] in
+            await withTaskGroup(of: Result<any SessionHandle, Error>.self) { group in
+                group.addTask { () -> Result<any SessionHandle, Error> in
+                    do {
+                        return .success(try await backend.create(header: header, inheritedEventCount: nil))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
-            }
-            group.addTask { () -> Result<any SessionHandle, Error> in
-                do {
-                    return .success(try await backend.create(header: header, inheritedEventCount: nil))
-                } catch {
-                    return .failure(error)
+                group.addTask { () -> Result<any SessionHandle, Error> in
+                    do {
+                        return .success(try await backend.create(header: header, inheritedEventCount: nil))
+                    } catch {
+                        return .failure(error)
+                    }
                 }
+                var collected: [Result<any SessionHandle, Error>] = []
+                for await outcome in group { collected.append(outcome) }
+                return collected
             }
-            var collected: [Result<any SessionHandle, Error>] = []
-            for await outcome in group { collected.append(outcome) }
-            return collected
-        }
+        } ?? []
         #expect(outcomes.count == 2)
         var winners: [any SessionHandle] = []
         for outcome in outcomes {

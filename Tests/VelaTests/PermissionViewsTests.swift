@@ -2,6 +2,7 @@ import AppKit
 import AgentCore
 import SwiftUI
 import Testing
+import TestWaits
 import Transcriber
 @testable import Session
 @testable import Vela
@@ -78,7 +79,7 @@ struct PermissionViewsTests {
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 400).height
             approvals.decide(taskID: "t1", approved: false)
-            #expect(await waiting.value == .denied)
+            #expect(await TestWaits.value(waiting) == .denied)
             return height
         }
 
@@ -101,7 +102,7 @@ struct PermissionViewsTests {
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
             approvals.decide(taskID: "t1", approved: false)
-            #expect(await waiting.value == .denied)
+            #expect(await TestWaits.value(waiting) == .denied)
             return height
         }
 
@@ -125,7 +126,7 @@ struct PermissionViewsTests {
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
             approvals.decide(taskID: "t1", approved: false)
-            #expect(await waiting.value == .denied)
+            #expect(await TestWaits.value(waiting) == .denied)
             return height
         }
 

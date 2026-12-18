@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 命令弹窗接上真的输入框(NSTextView,不上屏):按键接管、选中后改写文字、命令落到哪里、Esc 让出与收回
@@ -49,7 +50,7 @@ struct ComposerMenuModelTests {
     /// 打字并等 skill 库在后台读完(弹出时先显示上次的结果,读完刷新)
     private func typeLoaded(_ text: String, into textView: NSTextView, model: ComposerMenuModel) async {
         type(text, into: textView, model: model)
-        await model.skillLoad?.value
+        if let load = model.skillLoad { _ = await TestWaits.finished(load) }
     }
 
     private func freshDefaults() -> UserDefaults {
@@ -158,13 +159,16 @@ struct ComposerMenuModelTests {
         #expect(!bare.state.candidates.contains { $0.title == "/reload" })
 
         let wired = makeModel(Log(), defaults: freshDefaults())
-        let shown: String = await withCheckedContinuation { continuation in
-            wired.actions.reload = { "已重新加载:2 个 skill" }
-            wired.actions.showNotice = { continuation.resume(returning: $0) }
-            type("/reload", into: textView, model: wired)
-            #expect(wired.state.selected?.title == "/reload")
-            #expect(wired.handle(#selector(NSResponder.insertNewline(_:))))
-            #expect(textView.string.isEmpty)
+        // 等提示显示摘要:实现退化、回调不来时到上限(默认 5 秒)报红、不再挂住
+        let shown: String? = await TestWaits.boundedOnMain {
+            await withCheckedContinuation { continuation in
+                wired.actions.reload = { "已重新加载:2 个 skill" }
+                wired.actions.showNotice = { continuation.resume(returning: $0) }
+                type("/reload", into: textView, model: wired)
+                #expect(wired.state.selected?.title == "/reload")
+                #expect(wired.handle(#selector(NSResponder.insertNewline(_:))))
+                #expect(textView.string.isEmpty)
+            }
         }
         #expect(shown == "已重新加载:2 个 skill")
     }
@@ -284,12 +288,12 @@ struct ComposerMenuModelTests {
         let textView = NSTextView()
         type("$", into: textView, model: model)
         #expect(model.state.sections.first?.hint == ComposerCommands.loadingSkillsHint)
-        await model.skillLoad?.value
+        if let load = model.skillLoad { _ = await TestWaits.finished(load) }
         #expect(model.state.candidates.map(\.title) == ["$notes"])
         type("", into: textView, model: model)
         type("$", into: textView, model: model)
         #expect(model.state.candidates.map(\.title) == ["$notes"])  // 不等读盘
-        await model.skillLoad?.value
+        if let load = model.skillLoad { _ = await TestWaits.finished(load) }
     }
 
     @Test("/permission 没接线(没有权限档菜单)不列")

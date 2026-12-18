@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import AgentCore
 
 /// 收件口(ADR-0024 4.4):插队格在步边界被循环一次全收;排队格一轮做完一条开一轮。
@@ -273,7 +274,7 @@ struct AgentInboxTests {
         let task = Task { try await loop.run(start) }
         // 第一次收插队格在压缩前已读走 e1;压缩期间取消 → 不发请求
         do {
-            _ = try await task.value
+            _ = try await TestWaits.result(task)
             Issue.record("应当被打断")
         } catch let aborted as LoopAborted {
             #expect(aborted.underlying is CancellationError)

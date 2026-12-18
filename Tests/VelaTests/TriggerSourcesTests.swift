@@ -1,10 +1,11 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import EventCore
 @testable import Vela
 
 /// 入口在组装根的接线:两份配置只经重载队列进来、按指纹判断真变了,换给入口源(第 6 节第 8 步)。
-/// 等的都是确定信号(换完配置、开始监听、消息列表提示、回包);Suite 一分钟时限兜底,被取消的等待立即结束并记失败
+/// 等的都是确定信号(换完配置、开始监听、消息列表提示、回包);等不到时由 TestWaits 到上限(默认 5 秒)报红,不挂住
 @Suite("TriggerSources", .timeLimit(.minutes(1)))
 struct TriggerSourcesTests {
     private let secret = WebhookRequestTests.secret
@@ -94,13 +95,13 @@ struct TriggerSourcesTests {
         var listening = rig.listening.makeAsyncIterator()
         await rig.sources.startWatching()
         rig.sources.start()
-        let first = try #require(await applied.next())
+        let first = try #require(await TestWaits.bounded { await applied.next() } ?? nil)
         #expect(first.hosts.isEmpty && first.webhooks.map(\.name) == ["ci"])
-        let port = try #require(await listening.next())
+        let port = try #require(await TestWaits.bounded { await listening.next() } ?? nil)
         #expect(try await send(port, host: "hook.example.com").hasPrefix("HTTP/1.1 421 "))
 
         try writeTriggers(config(hosts: ["hook.example.com"]), in: rig.dir)
-        let second = try #require(await applied.next())
+        let second = try #require(await TestWaits.bounded { await applied.next() } ?? nil)
         #expect(second.hosts == ["hook.example.com"])
         #expect(try await send(port, host: "hook.example.com").hasPrefix("HTTP/1.1 202 "))
         #expect(try rig.store.events(ofType: "webhook.*").events.map(\.type) == ["webhook.ci"])
@@ -118,11 +119,11 @@ struct TriggerSourcesTests {
         }
         var messages = rig.messages.makeAsyncIterator()
         rig.sources.start()
-        let text = try #require(await messages.next())
+        let text = try #require(await TestWaits.bounded { await messages.next() } ?? nil)
         #expect(text == "Webhook 端口 \(TriggerConfig.defaultPort) 被占用,改 triggers.json 的 port")
     }
 
-    /// 等新入口生效靠观测点流;超时被取消时迭代器返回 nil、循环结束,随后的请求不会 202,记失败
+    /// 等新入口生效靠观测点流;到上限(默认 5 秒)循环结束并记一条失败,随后的请求不会 202
     @Test("同时改 routes.json(加声明与路由)和 triggers.json(加 webhook):新名字的第一个请求就按新表收下",
           .timeLimit(.minutes(1)))
     func routesAndTriggersTogether() async throws {
@@ -135,12 +136,15 @@ struct TriggerSourcesTests {
         var listening = rig.listening.makeAsyncIterator()
         await rig.sources.startWatching()
         rig.sources.start()
-        #expect(try #require(await applied.next()).webhooks.map(\.name) == ["ci"])
-        let port = try #require(await listening.next())
+        #expect(try #require(await TestWaits.bounded { await applied.next() } ?? nil).webhooks.map(\.name) == ["ci"])
+        let port = try #require(await TestWaits.bounded { await listening.next() } ?? nil)
 
         try writeRoutes(routesFor(["ci", "deploy"]), in: rig.dir)
         try writeTriggers(config(hosts: [], names: ["ci", "deploy"]), in: rig.dir)
-        while let next = await applied.next(), !next.webhooks.contains(where: { $0.name == "deploy" }) {}
+        // 排到新入口那一项为止;一直等不到(实现退化)时到上限报红,不再挂住
+        _ = await TestWaits.bounded {
+            while let next = await applied.next(), !next.webhooks.contains(where: { $0.name == "deploy" }) {}
+        }
         #expect(try await send(port, host: "127.0.0.1", name: "deploy").hasPrefix("HTTP/1.1 202 "))
         let events = try rig.store.events(ofType: "webhook.*").events
         #expect(events.map(\.type) == ["webhook.deploy"])

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import AgentCore
 @testable import Session
+import TestWaits
 
 /// 干活 Agent 的一次运行(ADR-0024 4.2):假模型 / 假工具,断言进度、结果、会话记录。
 @MainActor
@@ -66,7 +67,7 @@ struct WorkerAgentRunnerTests {
     }
 
     @Test("运行中捎话:模型回话中到的话,下一步就带上,已走的步骤不作废")
-    func noticeWhileRunning() async {
+    func noticeWhileRunning() async throws {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("改好了")], holding: [1])
         let tools = FakeWorkerTools()
         let inbox = AgentInbox()
@@ -74,7 +75,7 @@ struct WorkerAgentRunnerTests {
         await model.waitForRequests(1)
         inbox.steer(WorkerAgentRunner.noticeMessage(id: "event:11", text: "换成红色"))
         model.release(1)
-        let result = await run.value
+        let result = try #require(await TestWaits.value(run))  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(tools.executed == ["click"])  // 第一步照做
         #expect(model.requests.count == 2)
         let second = model.requests[1].items.compactMap { item -> String? in if case .user(let t) = item { t } else { nil } }
@@ -92,7 +93,7 @@ struct WorkerAgentRunnerTests {
         await model.waitForRequests(1)
         inbox.steer(WorkerAgentRunner.noticeMessage(id: "event:12", text: "来不及读的话"))
         model.release(1)
-        let result = await run.value
+        let result = try #require(await TestWaits.value(run))  // 实现退化、运行不收尾时当场报红,而不是挂死
         // 最后一步模型已收口:插队格里的话由运行器清点,不再开一步
         #expect(result.noticesUnread == 1)
         let lines = try SessionJournal.readLines(journal.fileURL(for: try #require(result.journalID)))
@@ -107,8 +108,7 @@ struct WorkerAgentRunnerTests {
         let run = Task { await runner(model).run(task, inbox: inbox) { _ in } }
         await model.waitForRequests(1)
         run.cancel()
-        let result = await run.value
-        #expect(result.outcome == .failed(.stopped, detail: nil))
+        #expect(await TestWaits.value(run)?.outcome == .failed(.stopped, detail: nil))  // 实现退化、停止收不回来时当场报红,而不是挂死
         #expect(!inbox.steer(InboxMessage(id: "x", text: "晚了")))
     }
 
@@ -148,10 +148,9 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"], id: "c1"), ControlledModel.say("列好了")])
         let log = ProgressLog()
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { log.all.append($0) } }
-        await firstValue(of: approvals.$pending) { $0.map(\.taskID) == ["t-1"] }
+        await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-1"] }
         approvals.decide(taskID: "t-1", approved: true)
-        let result = await run.value
-        #expect(result.outcome == .completed(conclusion: "列好了"))
+        #expect(await TestWaits.value(run)?.outcome == .completed(conclusion: "列好了"))  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(log.all == [.started(journalID: nil), .approvalPending, .approvalSettled,
                             .step(tool: "run_script", note: "run_script 完成", callID: "c1")])
     }
@@ -189,8 +188,7 @@ struct WorkerAgentRunnerTests {
         let run = Task { await runner(model, approvals: approvals).run(task, inbox: AgentInbox()) { _ in } }
         await model.waitForRequests(1)
         run.cancel()
-        let result = await run.value
-        #expect(result.outcome == .failed(.stopped, detail: nil))
+        #expect(await TestWaits.value(run)?.outcome == .failed(.stopped, detail: nil))  // 实现退化、停止收不回来时当场报红,而不是挂死
         #expect(!approvals.takeTimedOut(taskID: "t-1"))
     }
 
@@ -221,9 +219,9 @@ struct WorkerAgentRunnerTests {
         let approvals = TaskCardApprover()
         let asked = Task { await runner(script("brew list"), approvals: approvals, permissions: permissions)
             .run(task, inbox: AgentInbox(), origin: .person) { _ in } }
-        await firstValue(of: approvals.$pending) { $0.count == 1 }
+        await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
         approvals.decide(taskID: "t-1", approved: true)
-        #expect(await asked.value.outcome == .completed(conclusion: "好了"))
+        #expect(await TestWaits.value(asked)?.outcome == .completed(conclusion: "好了"))  // 实现退化、运行不收尾时当场报红,而不是挂死
     }
 
     @Test("后台任务(Webhook、定时,以及没说来源的):不管档位与清单,照旧问,也不给「始终允许」")
@@ -237,10 +235,10 @@ struct WorkerAgentRunnerTests {
                 if let origin { return await worker.run(task, inbox: AgentInbox(), origin: origin) { _ in } }
                 return await worker.run(task, inbox: AgentInbox()) { _ in }
             }
-            await firstValue(of: approvals.$pending) { $0.count == 1 }
+            await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
             #expect(approvals.pending.first?.alwaysScope == nil)
             approvals.decide(taskID: "t-1", approved: true)
-            #expect(await run.value.outcome == .completed(conclusion: "好了"))
+            #expect(await TestWaits.value(run)?.outcome == .completed(conclusion: "好了"))  // 实现退化、运行不收尾时当场报红,而不是挂死
         }
     }
 
@@ -255,10 +253,10 @@ struct WorkerAgentRunnerTests {
                                      ControlledModel.say("好")])
         let run = Task { await runner(model, approvals: approvals, journal: journal, permissions: permissions)
             .run(task, inbox: AgentInbox(), origin: .person) { _ in } }
-        await firstValue(of: approvals.$pending) { $0.count == 1 }
+        await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
         #expect(approvals.pending.first?.alwaysScope == "命令头「git status」")
         approvals.alwaysAllow(taskID: "t-1")
-        let result = await run.value
+        let result = try #require(await TestWaits.value(run))  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "好"))
         let lines = try SessionJournal.readLines(journal.fileURL(for: try #require(result.journalID)))
         let gates = lines.compactMap { line -> GateDecision? in if case .gate(let decision) = line.entry { return decision } else { return nil } }
@@ -299,8 +297,8 @@ struct WorkerAgentRunnerTests {
         permissions.setMode(.readOnly)
         let approvals = TaskCardApprover()
         let run = Task { await runner(script("ls"), approvals: approvals, permissions: permissions).run(task, inbox: AgentInbox()) { _ in } }
-        await firstValue(of: approvals.$pending) { $0.count == 1 }  // 后台任务照旧能跑脚本:弹了审批
+        await TestWaits.first(of: approvals.$pending) { $0.count == 1 }  // 后台任务照旧能跑脚本:弹了审批
         approvals.decide(taskID: "t-1", approved: true)
-        #expect(await run.value.outcome == .completed(conclusion: "好了"))
+        #expect(await TestWaits.value(run)?.outcome == .completed(conclusion: "好了"))  // 实现退化、运行不收尾时当场报红,而不是挂死
     }
 }

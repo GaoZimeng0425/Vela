@@ -4,6 +4,7 @@ import Foundation
 import MCP
 import Network
 import Testing
+import TestWaits
 @testable import MCPServer
 
 // MARK: - 夹具
@@ -50,28 +51,28 @@ private func cpuSeconds(during seconds: Double) async -> Double {
     return used() - before
 }
 
-/// 现在没人听的一个本机端口(取到号就放开监听)
-private func unusedPort() async throws -> UInt16 {
+/// 现在没人听的一个本机端口(取到号就放开监听)。等系统交回「监听就绪」最多 5 秒:
+/// 状态回调一退化(不来)就到点报红,不再挂住
+private func unusedPort(sourceLocation: SourceLocation = #_sourceLocation) async throws -> UInt16 {
     let listener = try NWListener(using: .tcp, on: .any)
-    return await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
-        listener.stateUpdateHandler = { state in
-            guard case .ready = state else { return }
-            continuation.resume(returning: listener.port?.rawValue ?? 1)
-            listener.cancel()
+    let port = await TestWaits.bounded(sourceLocation: sourceLocation) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
+            listener.stateUpdateHandler = { state in
+                guard case .ready = state else { return }
+                continuation.resume(returning: listener.port?.rawValue ?? 1)
+                listener.cancel()
+            }
+            listener.newConnectionHandler = { $0.cancel() }
+            listener.start(queue: .global())
         }
-        listener.newConnectionHandler = { $0.cancel() }
-        listener.start(queue: .global())
     }
+    return try #require(port)
 }
 
-private func waitUntil(timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool) async -> Bool {
-    let clock = ContinuousClock()
-    let deadline = clock.now + timeout
-    while clock.now < deadline {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
-    return condition()
+/// 等到 `condition` 成立;过了 `timeout` 还不成立返回 false(到点由 TestWaits 记一条失败在调用处,不自己空转掐表)
+private func waitUntil(timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool,
+                       sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    await TestWaits.until(within: timeout, sourceLocation: sourceLocation, condition)
 }
 
 // MARK: - 一轮端到端
