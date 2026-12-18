@@ -10,7 +10,7 @@ import Foundation
 // - DSH 的「不关心的事件必须返回同一个引用,同引用等于零下游工作」(Object.is,index.ts:96-101)
 //   在 Swift 值语义下是:不关心时原样返回传入的状态;登记处用 == 判断状态没变,没变就是零下游
 //   工作——不发变更通知、不挪视图比较值。State: Equatable 就是为此。
-// - DSH 的视图以 Object.is 比较原始结果、靠对象复用引用来抑制发布(index.ts:34-38 的注释);
+// - DSH 的视图以 Object.is 比较原始结果、靠对象复用引用来抑制发布(index.ts:109-112 的注释);
 //   这里改为比较视图编码出的 JSONValue,值相等即未变,不需要引用复用的技巧。
 // - DSH 靠 Cordis 订阅 session/event、WeakMap 存每会话的格;这些是框架机制,不搬:这里经
 //   SessionStore.addEventObserver 接上热驱动,格按会话 id 存,处置通知时清掉。登记处在会话
@@ -180,8 +180,9 @@ private struct AnyWiringBox<D: SessionProjectionWiring>: AnyWiring {
 private protocol AnyDefinition: Sendable {
     var key: String { get }
     var stateVersion: Int { get }
-    /// 摘要成员标记;无视图投影恒 false(index.ts:397-399)。
-    var summary: Bool { get }
+    /// 摘要成员标记:有视图的投影是它的 `summary`;无视图投影是 nil(DSH 的 `wire?.summary`,
+    /// 是 undefined,index.ts:397-399)——同 key 共享时要和 false 区分开。
+    var summary: Bool? { get }
     var hasView: Bool { get }
     func initialState(_ header: SessionHeader, _ inheritedEventCount: SessionLogOffset) -> Any
     func apply(_ state: Any, _ event: SessionEvent) throws -> Any
@@ -199,7 +200,7 @@ private struct AnyDefinitionBox<D: SessionProjectionDefinition>: AnyDefinition {
 
     var key: String { D.key }
     var stateVersion: Int { D.stateVersion }
-    var summary: Bool { wiring?.summary ?? false }
+    var summary: Bool? { wiring?.summary }
     var hasView: Bool { wiring != nil }
 
     func initialState(_ header: SessionHeader, _ inheritedEventCount: SessionLogOffset) -> Any {
@@ -252,17 +253,43 @@ private struct UnitCell {
     var lastViewJSON: JSONValue?
 }
 
+/// 报错文本里摘要标记的写法:有视图写 true/false,无视图写 undefined(照 DSH 的 `wire?.summary`)。
+private func summaryText(_ summary: Bool?) -> String {
+    summary.map(String.init) ?? "undefined"
+}
+
 /// 一个共享单元与它的每会话格。同 key 的多次登记共享同一单元并计数;最后一次释放撤出实时
 /// 驱动、restore 与客户端快照,检查点照读最后一格,留住的手柄读仍按原定义补折
 /// (DSH Registration,index.ts:250-259)。全部访问都在登记处锁内。
 private final class Registration: @unchecked Sendable {
     let definition: AnyDefinition
-    nonisolated(unsafe) var cells: [SessionId: UnitCell] = [:]
+    private struct Entry {
+        weak var session: SessionLog?
+        var cell: UnitCell
+    }
+    /// 每场会话一格,按会话对象存(DSH 用 WeakMap 按对象存,index.ts:252):同 id 的两份独立日志
+    /// (活着的、回放用的、临时构造的)各折各的,一份日志的状态不会折进另一份。
+    nonisolated(unsafe) private var cells: [ObjectIdentifier: Entry] = [:]
     /// 活登记数;0 表示已释放的前身。
     nonisolated(unsafe) var refs: Int = 1
 
     init(definition: AnyDefinition) {
         self.definition = definition
+    }
+
+    /// 一场会话的格;没有、或这个地址已经被别的新对象复用(旧会话早已释放),都算没有。
+    func cell(for session: SessionLog) -> UnitCell? {
+        guard let entry = cells[ObjectIdentifier(session)], entry.session === session else { return nil }
+        return entry.cell
+    }
+
+    func setCell(_ cell: UnitCell, for session: SessionLog) {
+        cells[ObjectIdentifier(session)] = Entry(session: session, cell: cell)
+    }
+
+    /// 去掉会话对象已经释放的格。
+    func sweepReleased() {
+        cells = cells.filter { $0.value.session != nil }
     }
 }
 
@@ -270,7 +297,8 @@ private final class Registration: @unchecked Sendable {
 /// 重入读不阻塞;独立读路径先读日志再拿锁——绝不持登记处锁去调日志的方法,避免与热驱动
 /// 互相等锁。
 private struct SessionFacts {
-    let sessionId: SessionId
+    /// 被读的日志本身;格按它存,不按 id。
+    let session: SessionLog
     /// 捕捉时刻的日志长度(= 下一条事件的 seq)。
     let seq: Int
     /// 捕捉时刻的完整事件快照;事件 seq == 下标(连续性契约)。
@@ -279,7 +307,7 @@ private struct SessionFacts {
     let inheritedEventCount: SessionLogOffset
 
     init(_ session: SessionLog) {
-        sessionId = session.id
+        self.session = session
         seq = session.seq.value
         events = session.snapshotEvents()
         header = session.header
@@ -326,10 +354,10 @@ public final class SessionProjectionRegistry: Sendable {
                 self.currentDriveErrorHandler?(session, event, error)
             }
         }
-        // 会话处置后清掉它的全部格(DSH 用 WeakMap 随会话回收;这里靠处置通知显式清)。
-        _ = store.addDisposalHandler { [weak self] session in
+        // 清掉会话对象已经释放的格(DSH 用 WeakMap 随对象回收;这里靠处置通知顺手扫一遍)。
+        _ = store.addDisposalHandler { [weak self] _ in
             guard let self else { return }
-            self.forgetCells(sessionId: session.id)
+            self.sweepReleasedCells()
         }
     }
 
@@ -373,8 +401,10 @@ public final class SessionProjectionRegistry: Sendable {
                 if existing.definition.stateVersion != box.stateVersion {
                     throw SessionError.invalidPayload("session projection key \"\(key)\" is already registered at stateVersion \(existing.definition.stateVersion); refusing to share it with stateVersion \(box.stateVersion)")
                 }
+                // 无视图是 undefined,和 false 不是一回事(index.ts:417-418):无视图的单元不与
+                // 「有视图但不进摘要」的单元共享同一个 key。
                 if existing.definition.summary != box.summary {
-                    throw SessionError.invalidPayload("session projection key \"\(key)\" is already registered with summary=\(existing.definition.summary); refusing to share it with summary=\(box.summary)")
+                    throw SessionError.invalidPayload("session projection key \"\(key)\" is already registered with summary=\(summaryText(existing.definition.summary)); refusing to share it with summary=\(summaryText(box.summary))")
                 }
                 existing.refs += 1
             } else {
@@ -402,7 +432,7 @@ public final class SessionProjectionRegistry: Sendable {
         return try lock.withLock {
             guard let registration = registrations[key], registration.refs > 0 else { return nil }
             try materializeCells(facts)
-            guard let cell = registration.cells[facts.sessionId] else { return nil }
+            guard let cell = registration.cell(for: facts.session) else { return nil }
             return try registration.definition.encodeState(cell.state)
         }
     }
@@ -432,7 +462,7 @@ public final class SessionProjectionRegistry: Sendable {
             var keys = Set<String>()
             for key in registrationOrder {
                 guard let registration = registrations[key], registration.refs > 0 else { continue }
-                if registration.definition.hasView && registration.definition.summary {
+                if registration.definition.hasView && registration.definition.summary == true {
                     keys.insert(registration.definition.key)
                 }
             }
@@ -486,7 +516,7 @@ public final class SessionProjectionRegistry: Sendable {
                 let cell: UnitCell
                 if registration.refs > 0 {
                     cell = try Self.cellFor(registration, facts: facts)
-                } else if let existing = registration.cells[facts.sessionId] {
+                } else if let existing = registration.cell(for: facts.session) {
                     cell = existing
                 } else {
                     continue
@@ -579,7 +609,7 @@ public final class SessionProjectionRegistry: Sendable {
             var complete = true
             for key in registrationOrder {
                 guard let registration = registrations[key], registration.refs > 0 else { continue }
-                if registration.cells[session.id]?.observedSeq != endSeq {
+                if registration.cell(for: session)?.observedSeq != endSeq {
                     complete = false
                     break
                 }
@@ -589,7 +619,7 @@ public final class SessionProjectionRegistry: Sendable {
                 for key in registrationOrder {
                     guard let registration = registrations[key], registration.refs > 0 else { continue }
                     guard registration.definition.hasView else { continue }
-                    guard let cell = registration.cells[session.id] else { continue }
+                    guard let cell = registration.cell(for: session) else { continue }
                     values[registration.definition.key] = try registration.definition.viewJSON(cell.state)
                 }
                 return ProjectionSnapshot(asOfSeq: endSeq, values: values)
@@ -598,8 +628,8 @@ public final class SessionProjectionRegistry: Sendable {
                                              header: session.header, inheritedEventCount: session.inheritedEventCount)
             for row in restored.refreshed {
                 guard let registration = registrations[row.key], registration.refs > 0 else { continue }
-                if let current = registration.cells[session.id], current.observedSeq > row.seq { continue }
-                registration.cells[session.id] = UnitCell(state: row.state, observedSeq: row.seq, lastViewJSON: nil)
+                if let current = registration.cell(for: session), current.observedSeq > row.seq { continue }
+                registration.setCell(UnitCell(state: row.state, observedSeq: row.seq, lastViewJSON: nil), for: session)
             }
             return restored.snapshot
         }
@@ -634,11 +664,10 @@ public final class SessionProjectionRegistry: Sendable {
     /// 驱动一遍;返回 false 表示有单元缺历史而 `facts` 还没捕捉,调用方补捕捉后重试。
     private func driveOnce(_ session: SessionLog, _ event: SessionEvent, facts: SessionFacts?, changes: inout [ProjectionChange]) throws -> Bool {
         let eventSeq = event.seq.value
-        let sessionId = session.id
         let live = liveRegistrationsLocked()
         if facts == nil {
             for (_, registration) in live {
-                guard let cell = registration.cells[sessionId], cell.observedSeq >= eventSeq - 1 else {
+                guard let cell = registration.cell(for: session), cell.observedSeq >= eventSeq - 1 else {
                     return false
                 }
             }
@@ -648,8 +677,8 @@ public final class SessionProjectionRegistry: Sendable {
         for (_, registration) in live {
             let definition = registration.definition
             // 这条事件已折过(并发读路径推进过)→ 整个单元跳过(index.ts:894)。
-            if let cell = registration.cells[sessionId], cell.observedSeq >= eventSeq { continue }
-            var cell = registration.cells[sessionId]
+            if let cell = registration.cell(for: session), cell.observedSeq >= eventSeq { continue }
+            var cell = registration.cell(for: session)
             if cell == nil {
                 // 流中途的晚构建:本事件之前的历史从头折(seq 即日志下标,前缀切片精确),
                 // 再走正常路径吃这条事件(index.ts:895-905)。
@@ -686,7 +715,7 @@ public final class SessionProjectionRegistry: Sendable {
                 }
             }
             // 状态没变:上一次视图仍是下一次状态变化的合法比较值(index.ts:937-938)。
-            registration.cells[sessionId] = cellNow
+            registration.setCell(cellNow, for: session)
         }
         return true
     }
@@ -695,7 +724,9 @@ public final class SessionProjectionRegistry: Sendable {
     /// (DSH finally,index.ts:940-946)。
     private func notifyEventListeners(_ session: SessionLog, seq: SessionSeq, changes: [ProjectionChange]) {
         guard !changes.isEmpty else { return }
-        for (_, listener) in eventListeners {
+        // 名单在锁内取快照再出锁逐个调:本方法在锁外跑,监听的登记与注销却在别的线程上改同一份名单。
+        let handlers = lock.withLock { eventListeners.map(\.handler) }
+        for listener in handlers {
             listener(session, changes, seq)
         }
     }
@@ -718,13 +749,13 @@ public final class SessionProjectionRegistry: Sendable {
     /// 读(或懒构建)一个单元的格;已有的格静默补折到当前水位
     /// (DSH cellFor,index.ts:839-854)。调用方必须已捕捉 facts。
     fileprivate static func cellFor(_ registration: Registration, facts: SessionFacts) throws -> UnitCell {
-        if var cell = registration.cells[facts.sessionId] {
+        if var cell = registration.cell(for: facts.session) {
             try advanceCell(registration.definition, &cell, facts: facts, throughSeq: facts.seq - 1)
-            registration.cells[facts.sessionId] = cell
+            registration.setCell(cell, for: facts.session)
             return cell
         }
         let cell = try buildCell(registration.definition, facts.header, facts.inheritedEventCount, facts.events)
-        registration.cells[facts.sessionId] = cell
+        registration.setCell(cell, for: facts.session)
         return cell
     }
 
@@ -822,11 +853,14 @@ public final class SessionProjectionRegistry: Sendable {
         lock.withLock { summaryKeySet = nil }
     }
 
-    /// 会话处置:清掉它的全部格。
-    private func forgetCells(sessionId: SessionId) {
+    /// 清掉会话对象已经释放的格(对应 DSH 的 WeakMap 随对象回收,index.ts:252)。会话从 store 里移除
+    /// 的时候**不**清它的格:处置通知里排在前面的清掉,排在后面的缓存就拿不到活格做最后一次检查点
+    /// (DSH 里格随对象回收,没有这个先后问题)。处置只是顺手扫一遍;地址被新对象复用的情况由
+    /// `Registration.cell(for:)` 的身份核对挡住。
+    private func sweepReleasedCells() {
         lock.withLock {
             for registration in registrations.values {
-                registration.cells[sessionId] = nil
+                registration.sweepReleased()
             }
         }
     }
@@ -834,11 +868,27 @@ public final class SessionProjectionRegistry: Sendable {
 
 // MARK: - 登记手柄
 
+/// 一次登记的注销凭据。手柄是值类型,拷贝出来的每一份共用同一个凭据:`release` 只有第一次生效
+/// (DSH 的手柄是单个对象,dispose 恰一次,index.ts:434-437)。
+private final class RegistrationLease: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+
+    func release(_ body: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        if released { return }
+        released = true
+        body()
+    }
+}
+
 /// 一个登记的手柄:注销独立于读取,注销后仍可按原定义折新事件读状态
-/// (DSH ProjectionHandle,index.ts:51-73)。值类型,持登记单元与登记处的引用。
+/// (DSH ProjectionHandle,index.ts:51-73)。值类型,持登记单元、登记处与注销凭据的引用。
 public struct SessionProjectionHandle<D: SessionProjectionDefinition>: Sendable {
     private let registration: Registration
     private let registry: SessionProjectionRegistry
+    private let lease = RegistrationLease()
 
     fileprivate init(registration: Registration, registry: SessionProjectionRegistry) {
         self.registration = registration
@@ -865,14 +915,16 @@ public struct SessionProjectionHandle<D: SessionProjectionDefinition>: Sendable 
     }
 
     /// 撤一次登记引用;最后一次释放撤出实时驱动、restore 与客户端快照,检查点照读最后一格,
-    /// 本手柄的读取仍可用(index.ts:69-72)。
+    /// 本手柄的读取仍可用(index.ts:69-72)。手柄的拷贝共用这一次:多调不重复撤。
     public func cancel() {
-        registry.lock.withLock {
-            if registration.refs > 0 {
-                registration.refs -= 1
-                if registration.refs == 0 {
-                    // 键表变了,摘要键集合作废(index.ts:426-428)。
-                    registry.invalidateSummaryKeys()
+        lease.release {
+            registry.lock.withLock {
+                if registration.refs > 0 {
+                    registration.refs -= 1
+                    if registration.refs == 0 {
+                        // 键表变了,摘要键集合作废(index.ts:426-428)。
+                        registry.invalidateSummaryKeys()
+                    }
                 }
             }
         }

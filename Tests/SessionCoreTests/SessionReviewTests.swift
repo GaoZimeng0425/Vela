@@ -347,3 +347,172 @@ struct SessionReviewProjectionDriveTests {
         #expect(reported.all.count == 1)
     }
 }
+
+@Suite("评审修复:投影登记处与收件口")
+struct SessionReviewProjectionFixTests {
+    /// 数事件的投影,只在主机内、没有视图。
+    private struct Counter: SessionProjectionDefinition {
+        static var key: String { "counter" }
+        static var stateVersion: Int { 1 }
+        typealias State = Int
+        static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> Int { 0 }
+        func apply(_ state: Int, event: SessionEvent) throws -> Int { state + 1 }
+    }
+
+    /// 同一个 key、带视图且声明不进摘要的投影。
+    private struct HiddenCounter: SessionProjectionWiring {
+        static var key: String { "counter" }
+        static var stateVersion: Int { 1 }
+        static var summary: Bool { false }
+        typealias State = Int
+        typealias View = Int
+        static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> Int { 0 }
+        func apply(_ state: Int, event: SessionEvent) throws -> Int { state + 1 }
+        func view(_ state: Int) -> Int { state }
+    }
+
+    /// 版本号是负数的投影。
+    private struct BadVersion: SessionProjectionDefinition {
+        static var key: String { "bad" }
+        static var stateVersion: Int { -1 }
+        typealias State = Int
+        static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> Int { 0 }
+        func apply(_ state: Int, event: SessionEvent) throws -> Int { state }
+    }
+
+    @Test("同 id 的两份独立日志各折各的:格按会话对象存,不按 id")
+    func cellsAreKeyedBySessionObject() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let handle = try registry.register(Counter())
+        let first = try SessionLog(id: "same")
+        let second = try SessionLog(id: "same")
+        try appendTurnStart(first, turn: 0)
+        try appendTurnEnd(first, turn: 0)
+        try appendTurnStart(second, turn: 0)
+        #expect(try handle.stateOf(first) == 2)
+        #expect(try handle.stateOf(second) == 1)
+    }
+
+    @Test("登记手柄怎么拷贝都只撤一次:撤掉手柄与它的拷贝,不动别人的那次登记")
+    func handleCopiesShareOneCancellation() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let mine = try registry.register(Counter())
+        let theirs = try registry.register(Counter())
+        let session = try store.create("s")
+        let copy = mine
+        copy.cancel()
+        mine.cancel()
+        // 还有别人的那一次登记活着。
+        #expect(try registry.state(of: session, key: "counter") != nil)
+        theirs.cancel()
+        #expect(try registry.state(of: session, key: "counter") == nil)
+    }
+
+    @Test("无视图的单元不与带视图的单元共享同一个 key,反过来也一样;报错里无视图写成 undefined")
+    func hostOnlyDoesNotShareKeyWithWired() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        _ = try registry.register(Counter())
+        let afterHostOnly = failureText { _ = try registry.register(HiddenCounter()) }
+        #expect(afterHostOnly?.contains("summary=undefined") == true)
+        let other = SessionProjectionRegistry(store: store)
+        _ = try other.register(HiddenCounter())
+        #expect(failureText { _ = try other.register(Counter()) }?.contains("summary=undefined") == true)
+    }
+
+    @Test("登记时版本号不能是负数")
+    func negativeStateVersionRejected() {
+        let registry = SessionProjectionRegistry(store: SessionStore())
+        #expect(throws: SessionError.self) { _ = try registry.register(BadVersion()) }
+    }
+
+    @Test("驱动的同时反复增删事件级监听:名单在锁内取快照,不崩、不漏折")
+    func concurrentListenerChangesWhileDriving() async throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let handle = try registry.register(Counter())
+        let session = try store.create("s")
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for turn in 0..<400 {
+                    try? session.append(.turnStart(TurnStartData(turn: turn)))
+                    try? session.append(.turnEnd(TurnEndData(turn: turn, reason: .completed)))
+                }
+            }
+            group.addTask {
+                for _ in 0..<400 {
+                    registry.onEventChanged { _, _, _ in }.cancel()
+                }
+            }
+        }
+        #expect(session.seq.value == 800)
+        #expect(try handle.stateOf(session) == 800)
+    }
+
+    @Test("四条线程同时往收件口追加:每条改动都落得下、折得回,一条不少")
+    func concurrentInboxAppendsAreSerialized() async throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let handle = try registry.register(InboxProjection())
+        let session = try store.create("s")
+        let inbox = AgentInbox(session: session, handle: handle)
+        await withTaskGroup(of: Void.self) { group in
+            for worker in 0..<4 {
+                group.addTask {
+                    for index in 0..<150 {
+                        try? inbox.append(.nextTurn, UserMessage(id: "m\(worker)-\(index)", content: [], source: .user))
+                    }
+                }
+            }
+        }
+        #expect(session.seq.value == 600)
+        #expect(try inbox.nextTurn.count == 600)
+        #expect(try handle.stateOf(session).queues.nextTurn.count == 600)
+    }
+
+    @Test("一次改动里先逐条发 discarded,后逐条发 inserted")
+    func discardedNotifiedBeforeInsertedInOneMutate() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let handle = try registry.register(InboxProjection())
+        let session = try store.create("s")
+        let trail = Trail()
+        let inbox = AgentInbox(session: session, handle: handle, notifications: AgentInboxNotifications(
+            inserted: { trail.note("i:\($0.id)") },
+            discarded: { trail.note("d:\($0.id)") }))
+        try inbox.append(.nextStep, makeUser("旧", id: "m1"))
+        trail.note("begin")
+        try inbox.splice(.nextStep, 0, 1, [makeUser("新", id: "m2")])
+        #expect(trail.all == ["i:m1", "begin", "d:m1", "i:m2"])
+    }
+
+    @Test("会话从 store 里移除后格还在:处置通知里排在后面的缓存仍拿得到活格做最后一次检查点")
+    func disposedSessionKeepsItsCellsUntilReleased() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        _ = try registry.register(Counter())
+        let session = try store.create("s")
+        try appendTurnStart(session, turn: 0)
+        try appendTurnEnd(session, turn: 0)
+        // 登记在登记处之后,处置时排在它的后面。
+        let seen = Box<ProjectionCheckpoint>()
+        _ = store.addDisposalHandler { session in
+            seen.set((try? registry.checkpoint(session)) ?? [:])
+        }
+        store.remove("s")
+        #expect(seen.current?["counter"] == ProjectionCheckpointRow(ver: 1, seq: 1, val: .number(2)))
+    }
+
+    @Test("空队列上 clear 不落事件")
+    func clearOnEmptyQueuesEmitsNoEvent() throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let handle = try registry.register(InboxProjection())
+        let session = try store.create("s")
+        let inbox = AgentInbox(session: session, handle: handle)
+        try inbox.clear()
+        #expect(session.seq.value == 0)
+    }
+}

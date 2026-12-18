@@ -294,6 +294,13 @@ public final class SessionLog: Sendable {
         }
     }
 
+    /// 在日志的锁内跑一段同步代码。给要把「读别的投影的状态、在本地上算、往日志追加」做成一气呵成的
+    /// 调用方用(收件口的写路径):全程只有这一把锁,同一线程可重入——在观察者回调里(已持锁)再进来
+    /// 也不会自己等自己。回调里仍不得阻塞;回调里的追加照常受重入拒绝。
+    public func withExclusiveAccess<T>(_ body: () throws -> T) rethrows -> T {
+        try lock.withLock { try body() }
+    }
+
     // MARK: - 追加
 
     /// 往日志追加一条事件并同步通知观察者(index.ts:508-570)。热路径不做 I/O——持久化

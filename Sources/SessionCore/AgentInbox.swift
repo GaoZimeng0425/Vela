@@ -1,7 +1,7 @@
 import Foundation
 
-// 收件口:对应 DSH core/agent-loop/src/inbox.ts(inboxProjectionDefinition:31-129 与
-// ReactLoopInbox:138-318)与 core/agent/src/types.ts 的收件口契约(InboxTarget:40、
+// 收件口:对应 DSH core/agent-loop/src/inbox.ts(inboxProjectionDefinition:94-129 与它用到的
+// spliceQueue、foldInboxSplice:31-86,ReactLoopInbox:138-318)与 core/agent/src/types.ts 的收件口契约(InboxTarget:40、
 // InboxState:43-46、agent/inbox/spliced:110-116)与实时通知(runtime-types.ts:311-337)。
 // 名字沿用 Vela 的 AgentInbox(ADR-0033 5.5)。
 // 收件口本身就是一个投影:状态是两格队列(next-turn / next-step)加两份名单(pending:读走了、
@@ -302,24 +302,28 @@ public final class AgentInbox: Sendable {
     /// 作废全部待处理输入,先清 next-step 再清 next-turn;作废过的批不再被 returnClaims
     /// 放回(inbox.ts:189-193)。
     public func clear() throws {
-        setClaimDiscarded(true)
-        try splice(.nextStep, 0, try nextStep.count, [])
-        try splice(.nextTurn, 0, try nextTurn.count, [])
+        try session.withExclusiveAccess {
+            setClaimDiscarded(true)
+            try splice(.nextStep, 0, try nextStep.count, [])
+            try splice(.nextTurn, 0, try nextTurn.count, [])
+        }
     }
 
     /// 读走为一步提议的完整批:全部 next-step,加上 target 为 next-turn 时的 next-turn 队首
-    /// 一条;逐条发 claimed(inbox.ts:201-207)。
+    /// 一条;逐条发 claimed(inbox.ts:201-207)。读队列与两次读走在同一把日志锁内,中间插不进别的改动。
     @discardableResult
     public func claim(_ target: InboxTarget, turn: Int) throws -> [UserMessage] {
-        setClaimDiscarded(false)
-        var claimed = try mutate(.nextStep, 0, try nextStep.count, [], discardRemoved: false)
-        if target == .nextTurn {
-            claimed += try mutate(.nextTurn, 0, 1, [], discardRemoved: false)
+        try session.withExclusiveAccess {
+            setClaimDiscarded(false)
+            var claimed = try mutate(.nextStep, 0, try nextStep.count, [], discardRemoved: false)
+            if target == .nextTurn {
+                claimed += try mutate(.nextTurn, 0, 1, [], discardRemoved: false)
+            }
+            for message in claimed {
+                notifications.claimed?(message, turn)
+            }
+            return claimed
         }
-        for message in claimed {
-            notifications.claimed?(message, turn)
-        }
-        return claimed
     }
 
     /// 往一份待处理名单追加一条(inbox.ts:214-216)。
@@ -371,39 +375,44 @@ public final class AgentInbox: Sendable {
     /// 提交一条归一化改动并发布实时通知(inbox.ts:280-317):先在本地位上算 removed 并查
     /// 重复身份(坏改动在落日志之前就拒),再经 session.append 落一条事件,然后按 DSH 的
     /// 顺序发通知——先逐条 discarded,后逐条 inserted。
+    /// 整段在日志的锁内跑:读状态、查、追加要一气呵成(DSH 靠 JS 单线程保证)。不这样的后果不只是
+    /// 乱序——两条线程并发改动时,后落日志的那条改动可能已经折不回去,而事件一旦入日志就抹不掉,
+    /// 那场会话从此每次折叠都抛错、读不回来。
     private func mutate(_ target: InboxTarget,
                         _ start: Int,
                         _ deleteCount: Int,
                         _ inserted: [UserMessage],
                         discardRemoved: Bool) throws -> [UserMessage] {
-        let queues = try readState().queues
-        let inbox = queues[target]
-        // 归一化照 DSH(inbox.ts:289-298);Swift Int 无 NaN,trunc 两步并入取值。
-        let actualStart = start < 0 ? max(inbox.count + start, 0) : min(start, inbox.count)
-        let actualDeleteCount = min(max(deleteCount, 0), inbox.count - actualStart)
-        if actualDeleteCount == 0 && inserted.isEmpty { return [] }
-        let outcome: InboxSpliceOutcome? = discardRemoved && actualDeleteCount > 0 ? .canceled : nil
-        let splice = InboxSplice(
-            target: target,
-            start: actualStart,
-            removedCount: actualDeleteCount == 0 ? nil : actualDeleteCount,
-            inserted: inserted,
-            outcome: outcome,
-        )
-        let (removed, _) = try spliceQueue(queues, splice, removedCount: actualDeleteCount)
-        let event = try session.append(.agentInboxSpliced(splice))
-        if discardRemoved {
-            for message in removed {
-                notifications.discarded?(message)
+        try session.withExclusiveAccess {
+            let queues = try readState().queues
+            let inbox = queues[target]
+            // 归一化照 DSH(inbox.ts:289-298);Swift Int 无 NaN,trunc 两步并入取值。
+            let actualStart = start < 0 ? max(inbox.count + start, 0) : min(start, inbox.count)
+            let actualDeleteCount = min(max(deleteCount, 0), inbox.count - actualStart)
+            if actualDeleteCount == 0 && inserted.isEmpty { return [] }
+            let outcome: InboxSpliceOutcome? = discardRemoved && actualDeleteCount > 0 ? .canceled : nil
+            let splice = InboxSplice(
+                target: target,
+                start: actualStart,
+                removedCount: actualDeleteCount == 0 ? nil : actualDeleteCount,
+                inserted: inserted,
+                outcome: outcome,
+            )
+            let (removed, _) = try spliceQueue(queues, splice, removedCount: actualDeleteCount)
+            let event = try session.append(.agentInboxSpliced(splice))
+            if discardRemoved {
+                for message in removed {
+                    notifications.discarded?(message)
+                }
             }
+            guard case .agentInboxSpliced(let data) = event.data else {
+                fatalError("session append returned a different payload than the one appended")
+            }
+            for message in data.inserted {
+                notifications.inserted?(message)
+            }
+            return removed
         }
-        guard case .agentInboxSpliced(let data) = event.data else {
-            fatalError("session append returned a different payload than the one appended")
-        }
-        for message in data.inserted {
-            notifications.inserted?(message)
-        }
-        return removed
     }
 
     private func isClaimDiscarded() -> Bool {
