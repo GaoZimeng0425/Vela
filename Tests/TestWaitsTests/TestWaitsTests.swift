@@ -34,11 +34,12 @@ struct TestWaitsTests {
 
     private struct Boom: Error {}
 
-    @Test("会抛的任务:它抛什么就交回什么,不算到上限")
+    @Test("会抛的任务:它抛什么就交回什么,不算到上限;一直不收尾的到上限")
     func thrownByTask() async {
         let failing = Task<Int, Error> { throw Boom() }
         #expect(await TestWaits.resultVerdict(failing, within: .seconds(1)).kind == .threw)
         #expect(await TestWaits.resultVerdict(Task<Int, Error> { 7 }, within: .seconds(1)).value == 7)
+        #expect(await TestWaits.resultVerdict(Task<Int, Error> { try await hangThrowing() }, within: .milliseconds(50)).kind == .timedOut)
     }
 
     @Test("只等做完、结果不要:循环不收尾的到上限就走;做完的是 true")
@@ -97,11 +98,37 @@ struct TestWaitsTests {
         _ = await feeding.value
         #expect(await TestWaits.firstVerdict(of: subject, where: { $0 >= 100 }, within: .milliseconds(80)).kind == .timedOut)
     }
+
+    @MainActor
+    @Test("等发布者:订阅时的当前值就满足条件,不等下一个值(结果先于续体到)")
+    func firstFromCurrentValue() async {
+        #expect(await TestWaits.firstVerdict(of: CurrentValueSubject<Int, Never>(5), where: { $0 >= 3 }, within: .seconds(1)).value == 5)
+    }
+
+    @MainActor
+    @Test("等条件、等发布者时被取消:立刻收,不等上限")
+    func cancelledWhileWaiting() async {
+        let never: @Sendable () -> Bool = { false }
+        let polling = Task { await TestWaits.untilVerdict(within: .seconds(30), every: .milliseconds(10), never) }
+        polling.cancel()
+        #expect(await polling.value.kind == .cancelled)
+
+        let subject = CurrentValueSubject<Int, Never>(0)
+        let watching = Task { @MainActor in
+            await TestWaits.firstVerdict(of: subject, where: { $0 >= 100 }, within: .seconds(30))
+        }
+        watching.cancel()
+        #expect(await watching.value.kind == .cancelled)
+    }
 }
 
 /// 永远不收尾的等待(等一个没人来恢复的续体)
 private func hang() async -> Int {
     await withCheckedContinuation { (_: CheckedContinuation<Int, Never>) in }
+}
+
+private func hangThrowing() async throws -> Int {
+    try await withCheckedThrowingContinuation { (_: CheckedContinuation<Int, Error>) in }
 }
 
 private func hangForever() async -> Never {
