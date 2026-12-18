@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import SessionCore
 
 // JSONL 持久化后端的测试台:每个测试自建临时根目录、自己清理。
@@ -75,7 +76,12 @@ final class CreateGate: SessionPersistence, @unchecked Sendable {
         resume.forEach { $0.resume() }
     }
 
+    /// 等创建闸门放开:实现退化(没人 openGate)时到点记一条失败并返回,不再挂住
     private func waitForGate() async {
+        _ = await TestWaits.bounded { await self.unboundedWaitForGate() }
+    }
+
+    private func unboundedWaitForGate() async {
         let shouldWait = lock.withLock { gated }
         if !shouldWait { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -142,18 +148,16 @@ final class FailingCreatePersistence: SessionPersistence, @unchecked Sendable {
     }
 }
 
-/// 等一个异步信号成立:先转让步轮,再按 10 毫秒一档等。给别的任务走到某个可观察点用,
-/// 不是靠固定时长的睡眠。
-func waitForSignal(_ condition: @Sendable () -> Bool) async -> Bool {
-    for _ in 0..<200 {
-        if condition() { return true }
-        await Task.yield()
-    }
-    for _ in 0..<300 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
+/// 等一个异步信号成立:隔一小段看一眼(给别的任务走到某个可观察点用,不是靠固定时长的睡眠)。
+/// 实现退化、信号一直不来时到点记一条失败(记在调用处)并返回 false,不再空转。
+func waitForSignal(_ condition: @Sendable () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    await TestWaits.until(sourceLocation: sourceLocation, condition)
+}
+
+/// 等一场会话的处置收尾(接线测试与后端测试共用):实现退化(处置任务不收尾)时到点记一条失败(记在调用处),不再挂住
+func waitUntilClosed(_ binding: SessionPersistenceBinding, _ sessionId: SessionId,
+                     sourceLocation: SourceLocation = #_sourceLocation) async {
+    _ = await TestWaits.bounded(sourceLocation: sourceLocation) { await binding.waitUntilClosed(sessionId) }
 }
 
 @Suite("JSONL 持久化后端")

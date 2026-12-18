@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import SessionCore
 
 // 接线测试:活日志经 SessionPersistenceBinding 落盘。可注入件复用后端测试的
@@ -52,7 +53,7 @@ struct SessionPersistenceBindingTests {
         try await reader.close()
         // 收尾,释放句柄与文件。
         store.remove("s")
-        await binding.waitUntilClosed("s")
+        await waitUntilClosed(binding, "s")
     }
 
     @Test("没有 flush 的缓冲被丢弃:换新后端读回的不多不少恰好是确认过的前缀")
@@ -74,7 +75,7 @@ struct SessionPersistenceBindingTests {
         #expect(userTexts(try await reader.read()) == ["确认过的"])
         try await reader.close()
         store.remove("p")
-        await binding.waitUntilClosed("p")
+        await waitUntilClosed(binding, "p")
     }
 
     @Test("句柄就绪前追加的事件不丢:闸门打开后按序排空落盘,一条不多一条不少")
@@ -99,7 +100,7 @@ struct SessionPersistenceBindingTests {
         #expect(userTexts(events) == ["第一条"])
         try await reader.close()
         store.remove("g")
-        await binding.waitUntilClosed("g")
+        await waitUntilClosed(binding, "g")
     }
 
     @Test("分叉的种子事件随子会话落盘:继承前缀加标记,与内存里的日志逐条相同")
@@ -122,8 +123,8 @@ struct SessionPersistenceBindingTests {
         try await reader.close()
         store.remove("parent")
         store.remove("child")
-        await binding.waitUntilClosed("parent")
-        await binding.waitUntilClosed("child")
+        await waitUntilClosed(binding, "parent")
+        await waitUntilClosed(binding, "child")
     }
 
     // MARK: 处置
@@ -141,7 +142,7 @@ struct SessionPersistenceBindingTests {
         try appendOneTurn(session, turn: 0)
         #expect(try await backend.stat("r")?.location == nil)
         store.remove("r")
-        await binding.waitUntilClosed("r")
+        await waitUntilClosed(binding, "r")
         // 已移除的会话永久只读:再往日志写被拒。
         #expect(throws: SessionError.self) {
             try appendTurnStart(session, turn: 1)
@@ -207,7 +208,7 @@ struct SessionPersistenceBindingTests {
         #expect(userTexts(try await reader.read()) == ["开头", "第二条", "第三条"])
         try await reader.close()
         store.remove("bg")
-        await binding.waitUntilClosed("bg")
+        await waitUntilClosed(binding, "bg")
     }
 
     // MARK: 建句柄期间的栅栏与处置(P2-2、P2-5)
@@ -239,7 +240,7 @@ struct SessionPersistenceBindingTests {
         #expect(reachedGate)
         #expect(settled.current != true)
         gate.openGate()
-        await flushTask.value
+        _ = await TestWaits.finished(flushTask)
         #expect(settled.current == true)
         #expect(succeeded.current == true)
         // 栅栏带出了结果:缓冲里的事件按序落盘。
@@ -248,7 +249,7 @@ struct SessionPersistenceBindingTests {
         #expect(userTexts(try await reader.read()) == ["等待中的事件"])
         try await reader.close()
         store.remove("w")
-        await binding.waitUntilClosed("w")
+        await waitUntilClosed(binding, "w")
     }
 
     @Test("建句柄失败的路由终止:之后的事件不再缓冲,失败只报一次,flush 照旧响亮拒绝")
@@ -288,7 +289,7 @@ struct SessionPersistenceBindingTests {
         // 磁盘上什么都没落。
         #expect(try await backend.stat("f")?.location == nil)
         store.remove("f")
-        await binding.waitUntilClosed("f")
+        await waitUntilClosed(binding, "f")
     }
 
     @Test("处置早于句柄就绪:缓冲里的事件随建好即收尾的那次 close 落盘,所有权释放")
@@ -304,7 +305,7 @@ struct SessionPersistenceBindingTests {
         // 处置先于建句柄:标记同步落定,建好即走收尾分支。
         store.remove("d")
         gate.openGate()
-        await binding.waitUntilClosed("d")
+        await waitUntilClosed(binding, "d")
         // 处置前缓冲的事件随最后一次排空落盘。
         let reborn = try makeBackend(root)
         let reader = try await reborn.open("d", access: .read)
