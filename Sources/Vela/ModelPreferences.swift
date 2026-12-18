@@ -24,7 +24,7 @@ enum ModelPreferences {
     /// glm-5.x 不能关思考,只能调强度(实测 HTTP 400);low = 单步 GUI 决策够用
     static let defaultEffort = "low"
     /// 思考回传默认开(2026-12-18 用户定):固定任务集的对照在出厂档的思考力度下看不出好坏,几种历史形状接口都收下;
-    /// 开着只多花约 1.5% 的输入 token(ADR-0026 第 5 节)
+    /// 带回去的思考占输入的 0.56%,不到 1%(对照里开着回传的 40 次合计:思考 3,101 token,输入 552,168;ADR-0026 第 5 节)
     static let defaultCarryReasoning = true
     static let defaultVision = "glm-5.3-flash"
     /// 上下文窗口默认 100 万:glm-5.3-flash 是 100 万(用户拍板 2026-12-16,ADR-0026 第 1 节第 2 条)。
