@@ -129,6 +129,9 @@ struct AgentBenchTests {
         let scrubbed = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": "c12"]),
                                      call("press_key", ["key": "delete"]), call("press_key", ["key": "esc"]), call("type_text", ["text": "8÷0="])])
         #expect(scrubbed.calculator == "错误")
+        // 算到一半出错(除以 0 之后接着按四则):显示栏成了「错误」,再按数字是从头来(「3」「34」),不是拼成「错误3」
+        #expect(try await typed("5÷0+3").calculator == "3")
+        #expect(try await typed("5÷0+34").calculator == "34")
         // 按键读得到(名字 + 键上的符号)、点得到
         let pressed = SimDesktop(specs: Self.workerSpecs)
         let clicked = try await run(pressed, [call("open_app", ["name": "计算器"]), call("click", ["ref": "e6"]), call("click", ["ref": "e9"]),
@@ -194,6 +197,12 @@ struct AgentBenchTests {
         // 放没放,窗口上看得到(模型靠它收口,不用回头反复确认)
         #expect(await player.observe().text.contains("正在播放:"))
         #expect(task("W09").check(music, "").isEmpty)
+        // 暂停之后再放一首:回到播放状态
+        _ = try await player.execute(call("press_key", ["key": "space"]))
+        #expect(await player.observe().text.contains("已暂停:"))
+        _ = try await player.execute(call("click", ["ref": "e11", "count": "2"]))
+        #expect(await player.observe().text.contains("正在播放:"))
+        #expect(await player.report().0.playing?.title == "稻香")
     }
 
     @Test("跨应用(W10):计算器算完,记进备忘录")
