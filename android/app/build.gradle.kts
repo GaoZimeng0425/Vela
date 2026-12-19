@@ -103,7 +103,7 @@ roborazzi {
     outputDir.set(layout.projectDirectory.dir("src/test/resources/roborazzi"))
     generateComposePreviewRobolectricTests {
         enable = true
-        packages = listOf("com.gaozimeng.vela.android.ui")
+        packages = listOf("com.gaozimeng.vela.android")
     }
 }
 
@@ -114,6 +114,9 @@ spotless {
             mapOf("ktlint_standard_function-naming" to "disabled"),
         )
         target("src/**/*.kt")
+    }
+    kotlinGradle {
+        ktlint()
     }
 }
 

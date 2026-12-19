@@ -8,3 +8,6 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+# 截图测试失败时 Roborazzi 在基线目录旁写出的实际图与对比图，不进仓
+app/src/test/resources/roborazzi/*_actual.png
+app/src/test/resources/roborazzi/*_compare.png

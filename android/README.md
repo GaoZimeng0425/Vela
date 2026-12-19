@@ -16,6 +16,7 @@ export ANDROID_HOME=~/Library/Android/sdk
 
 截图基线在 `app/src/test/resources/roborazzi`，随仓库提交。界面改了要重录：删掉对应 png，跑
 `./gradlew :app:recordRoborazziDebug`，再跑 `testDebugUnitTest` 确认是绿的。
+校验失败后，先清掉基线目录里的 `*_actual.png` 与 `*_compare.png` 两类文件（失败时生成的实际图与对比图）再重录。
 
 ## 装机
 
