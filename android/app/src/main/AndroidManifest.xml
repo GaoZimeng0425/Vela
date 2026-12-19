@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- usesCleartextTraffic：Mac 端 RemoteBridge 走明文 h2c，地址在 Tailscale / 飞连 / 局域网里，
+         能连谁由 Mac 端的来源网段准入与令牌挡，不在这里逐个放行地址（ADR-0036 第 3.6 节）。
+         图标与窗口主题先用系统默认，主题第 3 步按 DESIGN.md 令牌做。 -->
+    <application
+        android:label="@string/app_name"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
