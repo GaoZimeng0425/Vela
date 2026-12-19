@@ -18,7 +18,7 @@ service TaskService {
   rpc Watch(WatchTasksRequest) returns (stream TaskEvent);
 
   // 往下翻已结束的卡:交回上一次给的不透明 next_cursor(缺省 = 第一页,从建卡最近的已结束卡起),回建卡更早的一批
-  // (旧 → 新)与 more、再下一个 next_cursor;cursor 只原样交回、不解析。
+  // (旧 → 新)与 more、再下一个 next_cursor;cursor 只原样交回、不解析。游标认不得(Vela 重启后)→ FAILED_PRECONDITION(cursor_expired),客户端重开任务流、用新首条给的 next_cursor 接着翻。
   rpc ListFinished(ListFinishedTasksRequest) returns (ListFinishedTasksReply);
 
   // 一张卡的整份,带全部步进。没有这个任务号 → NOT_FOUND(no_such_task)。

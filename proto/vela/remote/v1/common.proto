@@ -24,7 +24,7 @@
 //   conversation_switched  → UNAVAILABLE         对话流收尾:换了一场对话(重新开始、切回、从没接上到接上),客户端重开
 //   stream_cancelled       → UNAVAILABLE         流因调用被取消收尾(客户端断开、服务端停机或「手机」页关掉监听);
 //                                                不以 OK 收尾——客户端把 OK 当终态、不再重开
-//   cursor_expired         → FAILED_PRECONDITION 翻页的代对不上或行号不在列表里:客户端重开对话流
+//   cursor_expired         → FAILED_PRECONDITION 翻页的游标认不得,客户端重开对应的流:对话是代对不上或行号不在列表里;任务是 Vela 重启后游标作废,新首条会给新的 next_cursor
 //   busy                   → FAILED_PRECONDITION 主 Agent 正在进行(在跑,或重新开始 / 压缩 / 切回还没做完):先停止再试
 //   not_saved              → INTERNAL            当前这场对话没写完盘,什么都没换(重新开始、切回)
 //   compact_failed         → INTERNAL            手动压缩没成:摘要失败或没写进盘,原因在后
