@@ -225,7 +225,7 @@ struct TriggerSaveTests {
     }
 
     @MainActor
-    private func makeRig(routes table: RouteTable? = nil) throws -> Rig {
+    private func makeRig(routes table: RouteTable? = nil, holdApplied: (@Sendable (Int) -> Void)? = nil) throws -> Rig {
         let dir = try tempDir()
         var initial = TriggerConfig.empty
         initial.webhooks = [hook]
@@ -242,7 +242,11 @@ struct TriggerSaveTests {
         let sources = TriggerSources(reloader: reloader, hub: hub,
                                      notices: .init(routeLoad: { _ in }, problem: { _ in }, message: { _ in }),
                                      stateURL: nil, port: { _ in 0 },
-                                     onApplied: { appliedCount.increment(); appliedSink.yield($0) },
+                                     onApplied: {
+                                         appliedCount.increment()
+                                         holdApplied?(appliedCount.value)
+                                         appliedSink.yield($0)
+                                     },
                                      onListening: { listeningSink.yield($0) })
         // 页面的数据先于启动那一次 report 建好并接上观察点
         let model = TriggerSettingsModel.live(triggers: sources)
@@ -287,7 +291,8 @@ struct TriggerSaveTests {
         }
         let shown = await rig.model.config
         #expect(load.origin == .file && shown == config)
-        // 返回时换入口已经做完(启动那一次之外只换过这一次):不等,直接数——靠时序碰巧过了不算
+        // 返回时换入口已经做完(启动那一次之外只换过这一次)。这里不等、直接数,但靠时序也过得去:
+        // 真盯住「没换完不返回」的是下面 saveWaitsForApply 那条
         #expect(rig.appliedCount.value == 2)
         // 新名字的第一个请求就收下
         #expect(try await send(port, name: "deploy").hasPrefix("HTTP/1.1 202 "))
@@ -319,5 +324,48 @@ struct TriggerSaveTests {
         #expect(try Data(contentsOf: strictFile) == before)
         let untouched = await strict.model.config
         #expect(untouched.webhooks.map(\.name) == ["ci"])
+    }
+
+    /// 这条盯着一个容易退化的保证:保存返回时换入口已经做完。把保存那一次的换入口停在半路,
+    /// 保存要是没等它,半秒内就返回了(对照过:撤掉等待的写法,这条每遍都红)
+    @Test("保存要等换入口做完才返回:换入口被别的事占着的时候,保存跟着等,不先返回")
+    func saveWaitsForApply() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let (entered, enteredSink) = AsyncStream.makeStream(of: Void.self)
+        let rig = try await makeRig { call in
+            // 第二次换入口是保存那一次:停在这里,等测试放行
+            guard call == 2 else { return }
+            enteredSink.yield()
+            gate.wait()
+        }
+        defer {
+            gate.signal()
+            await rig.sources.stop()
+            try? FileManager.default.removeItem(at: rig.dir)
+        }
+        var applied = rig.applied.makeAsyncIterator()
+        var listening = rig.listening.makeAsyncIterator()
+        await rig.sources.startWatching()
+        rig.sources.start()
+        let first = try #require(await TestWaits.bounded { await applied.next() } ?? nil)
+        _ = try #require(await TestWaits.bounded { await listening.next() } ?? nil)
+
+        var config = first
+        config.hosts = ["hook.example.com"]
+        let returned = Counter()
+        let model = rig.model
+        let saving = Task {
+            _ = await model.save(config)
+            returned.increment()
+        }
+        // 等到换入口停住,再给保存半秒:这半秒里它就返回了,说明没等换入口
+        var enteredIterator = entered.makeAsyncIterator()
+        let stopped: Void? = await TestWaits.bounded { await enteredIterator.next() } ?? nil
+        #expect(stopped != nil)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(returned.value == 0, "换入口还没做完,保存就返回了")
+        gate.signal()
+        await saving.value
+        #expect(returned.value == 1 && rig.appliedCount.value == 2)
     }
 }
