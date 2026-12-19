@@ -1,9 +1,46 @@
 import CoreGraphics
 import ScreenContext
 
-/// 指点工具(ADR-0019 第 4 条:意图由工具声明,不做笔画形状分类)。v1 先有图钉;圈选、截图随覆盖层加入。
-public enum PointingTool: String, Sendable, Equatable {
+/// 指点工具(ADR-0019 第 4 条:意图由工具声明,不做笔画形状分类)。v1 有图钉、圈选;截图(P3)随第三期加入。
+/// `number` 是工具栏上印的数字、也是工具键的数字键
+public enum PointingTool: String, CaseIterable, Sendable, Equatable {
     case pin = "图钉"
+    case lasso = "圈选"
+
+    public var number: Int {
+        switch self {
+        case .pin: 1
+        case .lasso: 2
+        }
+    }
+
+    /// 数字对应的工具;没有是 nil
+    public static func keyed(_ number: Int) -> PointingTool? {
+        allCases.first { $0.number == number }
+    }
+}
+
+/// 覆盖窗上做完的一个手势(ADR-0019 P2):装填着什么工具,这一笔就是什么。坐标都是屏幕点(左上原点,与 AX / CGEvent 同系)
+public enum PointingGesture: Sendable, Equatable {
+    /// 单击一处
+    case pin(CGPoint)
+    /// 一笔自由笔画,首尾自动闭合
+    case lasso([CGPoint])
+
+    public var tool: PointingTool {
+        switch self {
+        case .pin: .pin
+        case .lasso: .lasso
+        }
+    }
+
+    /// 代表这一处指点的那个点:图钉是那一点,圈选是笔画各点的重心
+    public var anchor: CGPoint {
+        switch self {
+        case .pin(let point): point
+        case .lasso(let loop): LassoSampling.centroid(of: loop) ?? .zero
+        }
+    }
 }
 
 /// 一次指点:用了什么工具、指在屏幕哪一点、解析到的元素(nil = 没认出元素,按坐标兜底)。

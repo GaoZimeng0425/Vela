@@ -3,6 +3,7 @@ import Testing
 import TestWaits
 import AgentCore
 import SessionCore
+import ScreenContext
 import StatusSurface
 import Transcriber
 @testable import Session
@@ -29,10 +30,23 @@ struct UtteranceCaptureTests {
         var captured: [CapturedUtterance] = []
     }
 
+    /// 代替覆盖窗与工具栏(ADR-0019 P2):记下开、收、作废的先后,收的时候交出事先备好的指点
+    final class Pointing: PointingCollecting {
+        var log: [String] = []
+        var points: [PointingInput] = []
+
+        func begin() async { log.append("begin") }
+        func finish() async -> [PointingInput] {
+            log.append("finish")
+            return points
+        }
+        func cancel() async { log.append("cancel") }
+    }
+
     private func capture(_ text: String, selection: String = "", sink: Sink, panel: Panel = Panel(),
-                         sessions: AgentSessions? = nil) -> UtteranceCapture {
+                         sessions: AgentSessions? = nil, pointing: Pointing? = nil) -> UtteranceCapture {
         UtteranceCapture(transcriber: Transcriber(text: text), status: panel, sessions: sessions,
-                         selectedText: { selection }, onUtterance: { sink.captured.append($0) })
+                         selectedText: { selection }, pointing: pointing, onUtterance: { sink.captured.append($0) })
     }
 
     @Test("松键交出这句话:原话、入账写法(用户说 + 选中的文字)、选区;浮窗常驻原话")
@@ -138,6 +152,33 @@ struct UtteranceCaptureTests {
         release.abandon()
         await capture("不要了", sink: sink).run(until: release)
         #expect(sink.captured.isEmpty)
+    }
+
+    @Test("指点(ADR-0019 P2):收音开始就开、松手才收,这一场攒下的指点随这句话一起交出去,按先后")
+    func collectsPointing() async {
+        let sink = Sink()
+        let pointing = Pointing()
+        pointing.points = [
+            PointingInput(tool: .pin, point: CGPoint(x: 10, y: 20), target: PointedElement(ref: "e3", role: "AXButton", label: "删除", appName: "备忘录")),
+            PointingInput(tool: .lasso, point: CGPoint(x: 40, y: 60), target: nil),
+        ]
+        let release = ReleaseSignal()
+        release.fire()
+        await capture("把这个删掉", sink: sink, pointing: pointing).run(until: release)
+        #expect(pointing.log == ["begin", "finish"])
+        let captured = sink.captured.first
+        #expect(captured?.pointedCount == 2)
+        #expect(captured?.said == PointingMessage.render(transcript: "把这个删掉", pointed: pointing.points))
+    }
+
+    @Test("作废的那一场:指点跟着作废,不收")
+    func abandonedCancelsPointing() async {
+        let pointing = Pointing()
+        pointing.points = [PointingInput(tool: .pin, point: .zero, target: nil)]
+        let release = ReleaseSignal()
+        release.abandon()
+        await capture("不要了", sink: Sink(), pointing: pointing).run(until: release)
+        #expect(pointing.log == ["begin", "cancel"])
     }
 }
 

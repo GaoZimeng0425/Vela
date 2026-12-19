@@ -44,16 +44,20 @@ public final class UtteranceCapture: SessionMode {
     /// 会话核心(原话与录音记进会话记录;nil = 不记)
     private let sessions: AgentSessions?
     private let selectedText: @Sendable () async -> String
+    /// 收音期间的指点(ADR-0019 P2;nil = 这一段没有指点,比如测试)
+    private let pointing: (any PointingCollecting)?
     private let onUtterance: @MainActor (CapturedUtterance) -> Void
 
     public init(transcriber: any Transcribing, status: any StatusPresenting, sound: any FeedbackSounding = NoopSoundFeedback(),
                 sessions: AgentSessions? = nil, selectedText: @escaping @Sendable () async -> String = { "" },
+                pointing: (any PointingCollecting)? = nil,
                 onUtterance: @escaping @MainActor (CapturedUtterance) -> Void) {
         self.transcriber = transcriber
         self.status = status
         self.sound = sound
         self.sessions = sessions
         self.selectedText = selectedText
+        self.pointing = pointing
         self.onUtterance = onUtterance
     }
 
@@ -73,14 +77,21 @@ public final class UtteranceCapture: SessionMode {
         let partials = Task { [status] in
             for await partial in stream where !partial.text.isEmpty { status.show(.dictating(partial: partial.text)) }
         }
+        // 收音开始才开指点(浮窗这时已选好屏,工具栏跟得上它);这一场攒下的指点随这句话一起交出去
+        await pointing?.begin()
         await release.wait()
         let released = ContinuousClock.now
+        // 作废的那一场(Esc / 点按 / 被抢占):指点只卸不收
+        let abandoned = Task.isCancelled || release.isAbandoned
+        let finishing = abandoned ? nil : pointing.map { collector in Task { await collector.finish() } }
+        if abandoned { await pointing?.cancel() }
         let final: FinalTranscript
         do {
             final = try await transcriber.endAndFinalize()  // 取消也要关麦,释放给下一个会话
             await partials.value
         } catch {
             partials.cancel()
+            _ = await finishing?.value
             status.show(.error("收音失败:\(error.localizedDescription)"))
             sound.playError()
             return
@@ -89,8 +100,9 @@ public final class UtteranceCapture: SessionMode {
         let finalizeMs = released.duration(to: .now).milliseconds
         // 先交出这句话再写盘:写记录慢不拖住主 Agent 读到它
         if !Task.isCancelled, !release.isAbandoned {
-            await hand(over: final.text, pointed: [])
+            await hand(over: final.text, pointed: await finishing?.value ?? [])
         } else {
+            _ = await finishing?.value  // 松手之后才被打断的:指点收完了,只是这句不交
             status.show(.idle)
         }
         await record(final, holdMs: holdMs, finalizeMs: finalizeMs)

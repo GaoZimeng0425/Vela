@@ -24,6 +24,16 @@ struct HotkeySettingsPage: View {
                 Text("按一下开始 Agent 免提收音,再按一下结束。")
             }
             Section {
+                ForEach(PointingToolKey.allCases, id: \.rawValue) { key in
+                    PointingToolKeyRecorder(key) { env.hotkeyComboChanged() }
+                }
+            } header: {
+                Text("指点工具键")
+            } footer: {
+                Text("按住 Agent 键说话时按住它,就装填那个指点工具;松手卸下。只在说话期间生效,平时不占键。"
+                     + "默认是 Agent 键的修饰键加数字;清掉就恢复默认。")
+            }
+            Section {
                 ChatWindowHotkeyRecorder { env.refreshHotkeyLabels() }
             } header: {
                 Text("对话窗口")

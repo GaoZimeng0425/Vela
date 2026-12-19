@@ -1,0 +1,75 @@
+import Foundation
+import KeyboardShortcuts
+import Testing
+@testable import HotkeyCenter
+
+/// 指点的工具键(ADR-0019 第 3 条):默认组合跟着 Agent 键的修饰键走;录过的不再跟着变;与别的热键不重复
+@MainActor
+@Suite("PointingToolKey", .timeLimit(.minutes(1)))
+struct PointingToolKeyTests {
+    /// 录没录过的记号放这里,不碰真实的用户默认值
+    private let flags = UserDefaults(suiteName: "vela-tests.pointing-tool-key.\(UUID().uuidString)")!
+
+    private var all: [KeyboardShortcuts.Name] {
+        [.velaAgent, .velaDictation, .velaChatWindow] + KeyboardShortcuts.Name.pointingToolKeys
+    }
+
+    private func clearShortcuts() {
+        all.forEach { KeyboardShortcuts.setShortcut(nil, for: $0) }
+    }
+
+    @Test("默认组合 = Agent 键的修饰键 + 数字;Agent 键没录、或不带修饰键,按 ⌃⌥")
+    func defaultFollowsAgentModifiers() {
+        let agent = KeyboardShortcuts.Shortcut(.space, modifiers: .option)
+        #expect(PointingToolKey.defaultShortcut(for: .pin, agent: agent) == KeyboardShortcuts.Shortcut(.one, modifiers: .option))
+        #expect(PointingToolKey.defaultShortcut(for: .lasso, agent: agent) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        let bare = KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .option])
+        #expect(PointingToolKey.defaultShortcut(for: .pin, agent: nil) == bare)
+        #expect(PointingToolKey.defaultShortcut(for: .pin, agent: KeyboardShortcuts.Shortcut(.space)) == bare)
+    }
+
+    @Test("录过的工具键不跟着 Agent 键变;没录过的跟着换;清掉的当场恢复默认")
+    func recordedKeysDoNotFollowTheAgentKey() throws {
+        clearShortcuts()
+        defer { clearShortcuts() }
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.space, modifiers: .option), for: .velaAgent)
+        PointingToolKeys.refreshDefaults(defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == KeyboardShortcuts.Shortcut(.one, modifiers: .option))
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+
+        // 用户把图钉的工具键改成 ⌘1
+        let custom = KeyboardShortcuts.Shortcut(.one, modifiers: .command)
+        KeyboardShortcuts.setShortcut(custom, for: .velaPointingPin)
+        PointingToolKeys.userRecorded(.pin, shortcut: custom, defaults: flags)
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.c, modifiers: [.control, .shift]), for: .velaAgent)
+        PointingToolKeys.refreshDefaults(defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == custom)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso)
+                == KeyboardShortcuts.Shortcut(.two, modifiers: [.control, .shift]))
+
+        KeyboardShortcuts.setShortcut(nil, for: .velaPointingPin)
+        PointingToolKeys.userRecorded(.pin, shortcut: nil, defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin)
+                == KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .shift]))
+    }
+
+    @Test("查重:主热键、对话窗口热键、另一个工具键占着的组合都认得出;重录自己的不算")
+    func detectsTakenCombos() throws {
+        clearShortcuts()
+        defer { clearShortcuts() }
+        let dictation = KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .option])
+        KeyboardShortcuts.setShortcut(dictation, for: .velaDictation)
+        #expect(PointingToolKeys.taken(by: dictation, recording: .pin) == HotkeyAction.dictation.displayName)
+
+        let pin = KeyboardShortcuts.Shortcut(.two, modifiers: .option)
+        KeyboardShortcuts.setShortcut(pin, for: .velaPointingPin)
+        #expect(PointingToolKeys.taken(by: pin, recording: .lasso) == PointingToolKey.pin.displayName)
+        #expect(PointingToolKeys.taken(by: pin, recording: .pin) == nil)
+        #expect(PointingToolKeys.toolKey(with: pin) == .pin)
+
+        let chat = KeyboardShortcuts.Shortcut(.k, modifiers: [.command, .shift])
+        KeyboardShortcuts.setShortcut(chat, for: .velaChatWindow)
+        #expect(PointingToolKeys.taken(by: chat, recording: .lasso) == ChatWindowHotkey.displayName)
+        #expect(PointingToolKeys.taken(by: KeyboardShortcuts.Shortcut(.nine, modifiers: .option), recording: .lasso) == nil)
+    }
+}

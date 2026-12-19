@@ -542,6 +542,7 @@ final class AppEnvironment: ObservableObject {
     func hotkeyComboChanged() {
         hotkeys.releaseAll()
         refreshHotkeyLabels()
+        PointingToolKeys.refreshDefaults()  // Agent 键改了:没手动录过的指点工具键跟着换默认组合
     }
 
     /// 设置里调确认阈值:保存并即时生效。

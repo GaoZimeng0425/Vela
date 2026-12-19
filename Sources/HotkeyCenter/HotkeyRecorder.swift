@@ -24,6 +24,9 @@ public struct HotkeyRecorder: View {
             if KeyboardShortcuts.getShortcut(for: .velaChatWindow) == candidate {
                 return .disallow(reason: "这个组合已用于「\(ChatWindowHotkey.displayName)」,请换一个。")
             }
+            if let tool = PointingToolKeys.toolKey(with: candidate) {
+                return .disallow(reason: "这个组合已用于指点工具键「\(tool.displayName)」,请换一个。")
+            }
             return .allow
         }
     }
@@ -42,7 +45,12 @@ public struct ChatWindowHotkeyRecorder: View {
             onChange()
         }
         .shortcutValidation { candidate in
-            guard let other = ChatWindowHotkey.conflict(with: candidate) else { return .allow }
+            guard let other = ChatWindowHotkey.conflict(with: candidate) else {
+                if let tool = PointingToolKeys.toolKey(with: candidate) {
+                    return .disallow(reason: "这个组合已用于指点工具键「\(tool.displayName)」,请换一个。")
+                }
+                return .allow
+            }
             return .disallow(reason: "这个组合已用于「\(other.displayName)」,请换一个。")
         }
     }
