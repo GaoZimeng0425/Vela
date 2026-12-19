@@ -98,7 +98,7 @@ extension MainAgentTools {
     }
 
     /// 按关键词与时间范围:时间范围内每条记忆一行(字面对得上的在前,各自新到旧,截到上限),
-    /// 带关键词时再附上主 Agent 账上同一时间范围里字面对得上的原文行(当前这本与「重新开始」归档的旧账)
+    /// 带关键词时再附上主 Agent 会话日志里同一时间范围字面对得上的原文行(当前这场与「重新开始」搁下的旧对话)
     func candidates(query: String?, from: String?, to: String?) async -> ToolResult {
         let range: DateInterval
         switch Self.range(from: from, to: to, now: memory?.now() ?? Date()) {
@@ -113,7 +113,7 @@ extension MainAgentTools {
         let partial = incomplete ? "\n部分记录读不出,结果可能不全" : ""
         let days = "\(Self.day(range.start)) 至 \(Self.day(range.end))"
         guard !(list?.entries.isEmpty ?? true) || !ledgerHits.isEmpty else {
-            return .success("查无:\(days) 的记忆里" + (query.map { "、账上的原文里都没有「\($0)」" } ?? "什么都没有") + partial)
+            return .success("查无:\(days) 的记忆里" + (query.map { "、会话日志里的原文里都没有「\($0)」" } ?? "什么都没有") + partial)
         }
         var lines: [String] = []
         if let list, !list.entries.isEmpty {
@@ -123,7 +123,7 @@ extension MainAgentTools {
             lines.append("按编号取正文:search_history 只填 entry")
         }
         if !ledgerHits.isEmpty {
-            lines += ["账上字面对得上的原文(同一时间范围,含「重新开始」前的旧账;只看用户的话、回复与工具结果):"]
+            lines += ["会话日志里字面对得上的原文(同一时间范围,含「重新开始」前的旧对话;只看用户的话、回复与工具结果):"]
                 + ledgerHits.map { "原文 · " + $0 }
         }
         // 不全的提示接在截长之后,截不掉
@@ -257,7 +257,7 @@ extension MainAgentTools {
             do {
                 let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : redacted,
                                                               ledgerSeq: source.ledgerSeq, inputID: source.inputID, savedAt: memory.now()))
-                return .success("已记下:笔记 \(id)(出处:账上 #\(source.ledgerSeq))")
+                return .success("已记下:笔记 \(id)(出处:会话记录 #\(source.ledgerSeq))")
             } catch {
                 return .failure("笔记没记进去:\(error)")
             }

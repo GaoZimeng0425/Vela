@@ -134,7 +134,7 @@ extension MainAgentRunner {
         guard failures >= Self.summaryFailureNoticeThreshold else { return }
         noticedFailureEnd = end
         feed?.addNotice("对话太长,已连续 \(failures) 次没能整理成检查点;上下文快满时请求可能失败。"
-                            + "可以在菜单栏选「重新开始对话」另起一本(旧的归档,照常保留 30 天)")
+                            + "可以在菜单栏选「重新开始对话」另起一场(旧的归档,照常保留 30 天)")
     }
 
     /// 日志末尾那段连续的摘要失败:最早的一条压缩结束的序号;末尾没有失败(或没压缩过)为 nil

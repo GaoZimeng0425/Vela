@@ -554,9 +554,9 @@ struct LoopHooksTests {
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "挂钩出错:出事的")
             #expect(aborted.underlying is Bang)
-            // 第一个调用的动作做了(执行器已经返回),只是结果没入账
+            // 第一个调用的动作做了(执行器已经返回),只是结果没记进会话日志
             #expect(results(session).map(\.result.detail)
-                == ["已执行,结果没入账:挂钩出错:出事的", "未执行:前一个动作出错"])
+                == ["已执行,结果没记进会话日志:挂钩出错:出事的", "未执行:前一个动作出错"])
         }
         #expect(ended.value?.outcome == nil)
         #expect(ended.value?.failure?.reason == "挂钩出错:出事的")
@@ -624,7 +624,7 @@ struct LoopHooksTests {
         }
     }
 
-    @Test("接「执行完」播报的人出错:动作做了、结果没入账,如实写;同批余下的照补")
+    @Test("接「执行完」播报的人出错:动作做了、结果没记进会话日志,如实写;同批余下的照补")
     func receiverFailureBeforeResultIsRecorded() async throws {
         let events = LoopEvents()
         events.on("挑刺的") { (event: ToolFinished) in
@@ -638,7 +638,7 @@ struct LoopHooksTests {
             #expect(aborted.reason == "挂钩出错:挑刺的")
             let paired = results(session)
             #expect(paired.map(\.id) == ["c1", "c2"])
-            #expect(paired[0].result.detail == "已执行,结果没入账:挂钩出错:挑刺的")
+            #expect(paired[0].result.detail == "已执行,结果没记进会话日志:挂钩出错:挑刺的")
             #expect(paired[1].result.detail == "未执行:前一个动作出错")
         }
     }

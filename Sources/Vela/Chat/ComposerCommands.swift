@@ -33,7 +33,7 @@ enum ComposerCommand: Equatable, Sendable {
 
     var detail: String {
         switch self {
-        case .new: "重新开始对话:这本账归档,另起一本"
+        case .new: "重新开始对话:当前这场归档,另起一场"
         case .stop: "停止这一轮(同 Esc)"
         case .compact: "压缩上下文"
         case .settings: "打开设置"

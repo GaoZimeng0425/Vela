@@ -68,7 +68,7 @@ struct MemoryStoreTests {
         let entry = try #require(store.entry(id: id))
         #expect(entry.line == "以后叫我老高。")
         #expect(entry.body.hasSuffix("\n\n以后叫我老高。别用敬称"))
-        #expect(entry.body.contains("出处:账上 #12(输入 event:120)"))
+        #expect(entry.body.contains("出处:会话记录 #12(输入 event:120)"))
         #expect(try store.deleteNote(id: "../tasks/2026-12") == false)
         #expect(try store.deleteNote(id: "c-0000a1") == false)
         #expect(try store.deleteNote(id: id))
