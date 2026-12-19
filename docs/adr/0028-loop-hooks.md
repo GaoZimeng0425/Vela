@@ -247,9 +247,9 @@ await events.emit(RunDidEnd(…))                                               
 
 - **规则长什么样,照 Claude Code 的 `mcp_tool` 钩子**:事件名下一条条处理器,处理器对象(`server`、`tool`、`input`、`timeout`、`onFailure`)原样搬得过来。和 Claude Code 差一层:它的事件名下先是一组组「匹配组」(带 `matcher`,组里的 `hooks` 才列处理器),Vela 的事件名下直接列处理器——搬的时候去掉外面那一层,外层的事件名换成循环的事件名(对照见 12.5)。`type` 可写可不写,写了只认 `mcp_tool`;处理器上的别的字段(`if`、`statusMessage`、`once` 这些)写了算错。Vela 的事件不按工具名筛(没有 `matcher`):只想管某个工具,挂在「调用执行前」、在 server 那头看 `call.name`。
 - **载荷是事件的 JSON,形状固定**(12.3):没有值的可选字段不出现;观察的截图是 base64 的 JPEG。
-- **回包先按本点的形状认,认不出再看 Claude Code 的通用写法**(12.4)。都不行、或者回的不是一个 JSON 对象:报一条、当没意见,不让这一轮出错(第 4 节:外部来源自己把错接住)。空对象 `{}` 算「没意见」,不报。回包首尾的代码围栏(```json … ```)剥掉再看。
+- **回包先按本点的形状认,认不出再看 Claude Code 的通用写法**(12.4)。都不行、或者回的不是一个 JSON 对象:报一条、当没意见,不让这一轮出错(第 4 节:外部来源自己把错接住)。不报的三种:空对象 `{}`;里面只有空的容器(`{"verdicts": {}}` 这种);本点认得出的「没意见」(`{"skip": false}`、`{"giveUp": false}`)。回包首尾的代码围栏(```json … ```,一行或多行)剥掉再看。
 - **失败当没意见并报一条**:超时、连不上、server 报错、回包翻译不出、参数里的路径取不到。规则写了 `onFailure: "block"` 才在失败时当作它回了这个点的那一种结论(12.3 最后一栏);给不出结论的点照旧当没意见。被停止不算失败:钩子在等的调用跟着取消,这一轮照旧按「打断」收尾。
-- **时限默认 10 秒**,规则里可改,最大 600 秒。钩子站在循环的每个点上、每一步都要等它,所以比工具调用的时限短得多。
+- **时限默认 10 秒**,规则里可改,最大 60 秒。钩子站在循环的每个点上、每一步都要等它,所以默认值比工具调用的时限短得多;上限取 60 秒是因为会话层给每次 MCP 调用的时限就是 60 秒(ADR-0018)——再长会被它先收走,那条连接也会被它断开。(评审前这里写的是「最大 600 秒」,照 Claude Code 抄的,做不到;已改。)
 - **两个运行器在内建挂钩都注册完之后,调一次组装根给的 `mountHooks`**:主 Agent 每轮开头一次(实例长住),干活 Agent 每件任务开工时一次(实例随任务销毁)。外部挂钩因此总排在内建之后——给结论的点上,内建已经给了定论的它不再问;改写类的点上,它看到的是内建改过的。
 - **先连后挂**:每轮开头现读 `hooks.json`,把规则涉及的 server 连一遍(连着的沿用),连上了的 server 上的规则才挂。没连上的这一轮不挂,报一次,下一轮开头再试。规则表换了版(文件内容变了)才摘掉重挂,没换不重挂;在跑的那一轮握着开工时那份。
 - **读 `hooks.json` 的口径同 `mcp.json`**(ADR-0018):文件不在 = 没有钩子;有错整份不采用、沿用上一份有效的(启动时即「没有钩子」),问题一次报全;同一批问题只报一次,修好了下次再坏重新报。文件必须是当前用户的——别的用户放一份就能让 Vela 按它调工具。里面不存密钥(server 的定义在 `mcp.json`),所以不要求权限 600。超过 64 KiB 不采用。
@@ -282,7 +282,7 @@ await events.emit(RunDidEnd(…))                                               
 | `server` | 是 | `mcp.json` 里那个 server 的名字 |
 | `tool` | 是 | 调它的哪个工具 |
 | `input` | 否 | 传给工具的参数,一个对象。字符串值里的 `${路径}` 从这次事件的载荷里取,对象按键、数组按下标(`calls.0.name`);整串就是一个占位符时取到的值原样放进去(对象、数组也是),夹在文字里的转成 JSON 文本接上。取不到算这次失败。没有转义写法:参数里要原样出现 `${` 的写不进来 |
-| `timeout` | 否 | 秒,可以是小数;默认 10,最大 600 |
+| `timeout` | 否 | 秒,可以是小数;默认 10,最大 60 |
 | `onFailure` | 否 | `continue`(默认)或 `block` |
 | `type` | 否 | 照 Claude Code 的写法;只认 `mcp_tool` |
 
@@ -298,7 +298,7 @@ await events.emit(RunDidEnd(…))                                               
 | `compactionWillRun` | 压缩之前 | `step`、`envelope`:对象(`system`、`tools`、`observes`、`runtimeContext`、`runFirstSeq`) | `skip`:这次压不压;`false` 算没意见 | — | 这次不压 |
 | `observationWillRecord` | 取观察之后 | `step`、`observation`:对象(`text`、`capturedAt`、`image`) | `observation`:对象,`text` 必给、`image` 可选,换成的这份 | — | — |
 | `requestWillSend` | 请求发出前 | `step`、`request`:对象(`system`、`items`、`tools`、`runtimeContext`)、`controls` | `controls`:对象(`maxOutputTokens`、`thinking`、`thinkingEffort`),没写的项不动 | — | — |
-| `requestDidFail` | 请求出错后 | `step`、`attempt`、`error`:对象(`message`) | `retryAfterSeconds`:等这么久整步重发;或 `giveUp`:明确不重试。都写以重试为准 | — | 明确不重试 |
+| `requestDidFail` | 请求出错后 | `step`、`attempt`、`error`:对象(`message`) | `retryAfterSeconds`:等这么久整步重发(0 到 3600 秒,再大当翻译不成);或 `giveUp`:明确不重试。都写以重试为准 | — | 明确不重试 |
 | `replyWillRecord` | 回复入账前 | `step`、`reply`:对象(`text`、`calls`、`reasoning`)、`wrapUp` | `keepCalls`:留下的调用在原回复里的序号;`text`:删过之后的文字。只许减,减得不对当翻译不成 | — | — |
 | `planCalls` | 调用编排 | `step`、`calls`、`declarations` | `verdicts`:对象,键是调用在回复里的序号,值是 `run`、`runTogether` 或对象 `{"skip": 回喂的话}` | `decision: "block"` | 这一步的调用全部不执行 |
 | `callWillExecute` | 调用执行前 | `step`、`index`、`call` | `block`:拦下,回喂给模型的话 | `decision: "block"`、`permissionDecision: "deny"` | 拦下 |
@@ -311,7 +311,7 @@ await events.emit(RunDidEnd(…))                                               
 | `executing` | 执行中 | `step`、`call` | 不看 | — | — |
 | `toolFinished` | 执行完 | `call`、`result` | 不看 | — | — |
 
-回包的字段认不出、形状不对(该是数组的给了对象、序号越界、小数的 token 数),只当这一项没给;一项都没给就是没意见。改写类的照第 4 节的边校验(回复只能减),不过的当翻译不成,不让整轮出错。同一步里同时跑的调用会同时调到「调用执行前」「工具结果入账前」上的钩子(第 4 节)。
+回包里有一项的形状不对(该是数组的给了对象、序号越界、小数的 token 数、超过上限的秒数),整份当翻译不成:报一条、当没意见,不挑其中认得出的几项来用(评审时定:整份不用更稳,`{"ending": …, "added": 5}` 不该只收口、悄悄丢掉追加的话)。改写类的照第 4 节的边校验(回复只能减),不过的同样当翻译不成,不让整轮出错。同一步里同时跑的调用会同时调到「调用执行前」「工具结果入账前」上的钩子(第 4 节)。
 
 ### 12.4 Claude Code 的通用写法
 
@@ -322,7 +322,7 @@ await events.emit(RunDidEnd(…))                                               
 | `decision: "block"` 或 `permissionDecision: "deny"`(写在 `hookSpecificOutput` 里也认),理由取 `reason`、`permissionDecisionReason` | `callWillExecute` | 拦下这次调用,回喂理由 |
 | 同上 | `planCalls` | 这一步的调用全部不执行,回喂理由 |
 | `decision: "block"` 或 `continue: false` | `stepBoundary` | 这一轮到此为止,原因写理由 |
-| `additionalContext`(字符串或字符串数组) | `inputDidArrive`、`stepBoundary`、`turnWillEnd` | 追加一条话(第 4 节:只许在这三处) |
+| `additionalContext`(字符串或字符串数组;空串不追加) | `inputDidArrive`、`stepBoundary`、`turnWillEnd` | 追加一条话(第 4 节:只许在这三处) |
 
 没给理由的用一句固定的话(「钩子拦下了这次调用」这种)。
 
@@ -341,6 +341,7 @@ await events.emit(RunDidEnd(…))                                               
 ### 12.6 代价与注意
 
 - **钩子站在循环的路上,同步等它回**。挂在播报上要挑一次运行没几条的(`toolFinished`、`turnDidEnd`、`runDidEnd`);挂在 `textDelta`、`thinking` 上,每一条增量都要等一次 MCP 往返,上屏跟着慢,server 慢时每条最多等一个时限。
+- **载荷每调一次整份传过去**。`requestWillSend`、`compactionWillRun`、`observationWillRecord`、`resultWillRecord`、`toolFinished` 的载荷带着整段上下文或截图(base64),一步可能有几十上百 KB;规则里再用 `${request}` 这种整串占位符,就是每步把它发一遍给 server。只取要用的字段(`call.name`、`step`)。
 - **不过放行,给结论的权与内建挂钩同级**:改写观察、回复、结果都在权内(第 4 节:取观察之后是最大的一项权)。能写 `~/.vela/hooks.json` 的进程就能让 Vela 按它调工具——与 `mcp.json`、agent 配置同一个信任级。给谁配、挂哪些点,用户自己把关。
 - **外部挂钩排在内建之后**:内建给了定论的点不再问它(空转识别拦下同参数重复的调用之后,它的规则不会再看到这一步)。
 - **没有真实的 server 试过**:只用假 server 验过(12.7);上真机要用户自己配一份 `hooks.json`。
@@ -357,7 +358,17 @@ await events.emit(RunDidEnd(…))                                               
 
 挂钩的名字写成 `MCP:<server>/<tool>`,出错原因、日志、会话记录里用的是它。
 
-测试(都只用假模型、假 server):`HookWireTests` 26 条(解析、载荷、各点的结论、通用写法、失败回包、挂与摘、两条走到真循环里的)、`MCPHookCallTests` 7 条、`HookConfigTests` 9 条、`HookMountingTests` 8 条;`LoopEventRegistrationTests` 多两条(两个运行器什么时候调、调的时候内建的都在)、`WorkerReloadTests` 的摘要断言跟着改。写测试时抓到一处并已改:主 Agent 的调用原先放在运行循环每一圈的开头,而最后总有一圈是读到收件口已空、直接退出的——没有任务要跑的那一圈也会去连 server。挪到读到这一轮的输入之后,每轮恰好一次。
+测试(都只用假模型、假 server):`HookWireTests` 30 条(解析、18 个事件的载荷、各点的结论、通用写法、失败回包、挂与摘、两条走到真循环里的)、`MCPHookCallTests` 7 条、`HookConfigTests` 10 条、`HookMountingTests` 10 条;`LoopEventRegistrationTests` 多两条(两个运行器什么时候调、调的时候内建的都在)、`WorkerReloadTests` 的摘要断言跟着改。写测试时抓到一处并已改:主 Agent 的调用原先放在运行循环每一圈的开头,而最后总有一圈是读到收件口已空、直接退出的——没有任务要跑的那一圈也会去连 server。挪到读到这一轮的输入之后,每轮恰好一次。
+
+**独立评审**(两路只读:循环语义与线格式;MCP 调用、组装根、配置口径与文档)找出五处,核实都成立,已修并有测试钉着:
+
+1. 挂在「请求出错后」的钩子回一个极大的 `retryAfterSeconds`(如 1e300),换算毫秒时越界,是 Swift 的 fatalError——**整个应用退出**。加封顶 3600 秒,超出当翻译不成。
+2. 钩子明确回「不压」「不重试」(`{"skip": false}`、`{"giveUp": false}`)时结论对,却每次报「翻译不成」、刷状态浮窗,与本节「`false` 算没意见」相悖。改成:本点的形状认得出的结论(包括明确的没意见)直接用,不报。
+3. 规则的时限上限写成 600 秒,实际会话层 60 秒就先收走(见 12.2)。上限改成 60 秒。
+4. Claude Code 写法里的 `additionalContext: ""` 会追加一条空话。空串不再算一项。
+5. 文档说回包里一项形状不对「只当这一项没给」,代码是整份不用。按代码改文档(整份不用更稳)。
+
+另补了评审点出的测试缺口:其余 12 个事件的载荷(此前只钉了 6 个)、挂在「回复入账前」的减法校验经挂载层走一遍、四个点的失败回包能被本点读回、规则里的时限确实接到了调用上、没挂上的规则在 server 断开后会再报一次、超大文件与括号嵌套到上限的文件报错不崩(评审标成「推断会栈溢出」,实测不会:64 KiB 内最深三万多层,解码器 3 毫秒内按「不是合法的 JSON」报出来,所以没加防护)。
 
 ### 12.8 没做的
 

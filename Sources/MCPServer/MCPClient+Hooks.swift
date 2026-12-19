@@ -52,7 +52,8 @@ extension MCPClient {
     }
 
     /// 钩子的一次调用:没连着就先连一次(退避期间不试),然后调 `tool`,最多等 `within`。
-    /// 超时后底层那次调用自己跑到头(会话层按工具调用的时限收),结果不要了;不断开连接,别的调用照用。
+    /// 等到 `within` 就交回失败,底层那次调用自己跑到头(会话层按它的调用时限收),结果不要了,连接不断开、别的调用照用——
+    /// 前提是 `within` 比会话层的调用时限短;两样一样长时先到的是会话层,那条连接会被它断开并报一条。
     /// 被停止抛 `CancellationError`
     public func callHook(server: String, tool: String, arguments: JSONValue, within timeout: Duration,
                          config: @Sendable () -> MCPConfig) async throws -> MCPHookReply {

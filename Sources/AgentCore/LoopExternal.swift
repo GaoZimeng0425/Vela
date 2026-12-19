@@ -235,11 +235,14 @@ extension RequestControls {
 }
 
 extension RetryDecision {
-    /// `retryAfterSeconds`:等这么久再整步重发;`giveUp`:明确不重试。两个都写以重试为准;一样都没给取不到
+    /// 等待秒数的上限:再长多半是写错了(大到越界的值换算成毫秒时会崩),当翻译不成
+    private static let maxSeconds: Double = 3600
+
+    /// `retryAfterSeconds`:等这么久再整步重发(0 到 3600 秒);`giveUp`:明确不重试。两个都写以重试为准;一样都没给取不到
     init?(hookJSON value: JSONValue) {
         guard let fields = HookWire.fields(value) else { return nil }
         if let given = fields["retryAfterSeconds"] {
-            guard case .number(let seconds) = given, seconds.isFinite, seconds >= 0 else { return nil }
+            guard case .number(let seconds) = given, seconds.isFinite, seconds >= 0, seconds <= Self.maxSeconds else { return nil }
             self = .retry(after: .milliseconds((seconds * 1000).rounded()))
             return
         }

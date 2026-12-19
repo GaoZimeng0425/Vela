@@ -60,9 +60,10 @@ public enum HookWire {
             caller.report("回包不是一个 JSON 对象")
             return .noOpinion
         }
-        if let reply = decode(value), reply != R.noOpinion { return reply }
-        if let reply = decode(compat(value, event: event, input: input)), reply != R.noOpinion { return reply }
-        if case .object(let fields) = value, fields.isEmpty { return .noOpinion }
+        // 本点的形状认得出就是它——包括明确说的「没意见」({"skip": false} 这种),不报
+        if let reply = decode(value) { return reply }
+        if let reply = decode(compat(value, event: event, input: input)) { return reply }
+        if isVacant(value) { return .noOpinion }
         caller.report("回的内容翻译不成 \(event) 的结论")
         return .noOpinion
     }
@@ -78,16 +79,28 @@ public enum HookWire {
         }
     }
 
-    /// 回包文字 → JSON 对象。首尾的代码围栏(```json … ```)剥掉;不是 JSON、不是对象都是 nil(当没意见)
+    /// 回包文字 → JSON 对象。首尾的代码围栏(```json … ```,一行或多行)剥掉;不是 JSON、不是对象都是 nil(当没意见)
     public static func parse(_ text: String) -> JSONValue? {
-        var lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        // 第一行以 ``` 开头、最后一行只有 ```:夹在中间的才是回包
-        if lines.count >= 3, lines.first?.hasPrefix("```") == true, lines.last?.hasPrefix("```") == true {
-            lines.removeFirst()
-            lines.removeLast()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body: String
+        if trimmed.hasPrefix("```") {
+            // 夹在围栏里的才是回包:从第一个 { 到最后一个 }
+            guard let open = trimmed.firstIndex(of: "{"), let close = trimmed.lastIndex(of: "}") else { return nil }
+            body = String(trimmed[open...close])
+        } else {
+            body = trimmed
         }
-        guard let value = JSONValue.parse(lines.joined(separator: "\n")), case .object = value else { return nil }
+        guard let value = JSONValue.parse(body), case .object = value else { return nil }
         return value
+    }
+
+    /// 没有一句话的回包:空对象,或者里面只有空的容器({"verdicts": {}} 这种)。算没意见,不报
+    static func isVacant(_ value: JSONValue) -> Bool {
+        switch value {
+        case .object(let fields): return fields.values.allSatisfy(isVacant)
+        case .array(let items): return items.allSatisfy(isVacant)
+        default: return false
+        }
     }
 
     /// 通用写法(Claude Code 的钩子回包,它的 `mcp_tool` 钩子工具不用改就能用;ADR-0028 第 12 节):只在本点的形状认不出时才看。
@@ -97,7 +110,8 @@ public enum HookWire {
     static func compat(_ raw: JSONValue, event: String, input: JSONValue) -> JSONValue {
         guard case .object(let given) = raw else { return raw }
         var out: [String: JSONValue] = [:]
-        if let context = given["additionalContext"], canAdd(event), let texts = texts(context), !texts.isEmpty {
+        // 给了空串:追加零条(空话不追加),不算翻译不成
+        if let context = given["additionalContext"], canAdd(event), let texts = texts(context) {
             out["added"] = .array(texts.map(JSONValue.string))
         }
         let specific = given["hookSpecificOutput"].flatMap(fields)
@@ -177,14 +191,14 @@ public enum HookWire {
         return Int(exactly: number)
     }
 
-    /// 字符串数组;单独一个字符串也算一项。数组里有不是字符串的取不到
+    /// 字符串数组;单独一个字符串也算一项。数组里有不是字符串的取不到;空串不算一项(追加一条空话没有意义)
     static func texts(_ value: JSONValue) -> [String]? {
-        if let text = string(value) { return [text] }
+        if let text = string(value) { return text.isEmpty ? [] : [text] }
         guard case .array(let items) = value else { return nil }
         var out: [String] = []
         for item in items {
             guard let text = string(item) else { return nil }
-            out.append(text)
+            if !text.isEmpty { out.append(text) }
         }
         return out
     }

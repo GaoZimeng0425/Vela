@@ -17,11 +17,17 @@ struct HookMountingTests {
         private let lock = NSLock()
         private var connects: [String] = []
         private var received: [(server: String, tool: String, arguments: [String: MCP.Value])] = []
-        let reachable: Set<String>
+        private var reachables: Set<String>
         let reply: @Sendable (String) async throws -> Reply
 
+        /// 连得上的 server(测试中途可以改,演 server 断开)
+        var reachable: Set<String> {
+            get { lock.withLock { reachables } }
+            set { lock.withLock { reachables = newValue } }
+        }
+
         init(reachable: Set<String>, reply: @escaping @Sendable (String) async throws -> Reply) {
-            self.reachable = reachable
+            reachables = reachable
             self.reply = reply
         }
 
@@ -62,6 +68,14 @@ struct HookMountingTests {
         }
     }
 
+    /// 手拨的钟:连不上的 server 按退避重试(2、4、8…秒),测试里拨过去
+    final class ManualClock: MCPServer.SessionClock, @unchecked Sendable {
+        private let lock = NSLock()
+        private var instant = ContinuousClock.now
+        var now: ContinuousClock.Instant { lock.withLock { instant } }
+        func advance(_ duration: Duration) { lock.withLock { instant = instant.advanced(by: duration) } }
+    }
+
     /// 报出来的提示
     final class Notes: @unchecked Sendable {
         private let lock = NSLock()
@@ -72,6 +86,8 @@ struct HookMountingTests {
 
     struct Kit {
         let mounting: HookMounting
+        let client: MCPClient
+        let clock: ManualClock
         let lab: Lab
         let notes: Notes
         let url: URL
@@ -85,12 +101,15 @@ struct HookMountingTests {
         let servers = ["lab", "ghost"].map {
             MCPServerConfig(name: $0, transport: .stdio(command: "/bin/true", args: [], env: [:]), startupSeconds: 5)
         }
-        let client = MCPClient(options: MCPClient.Options(), connector: lab)
+        let clock = ManualClock()
+        var options = MCPClient.Options()
+        options.clock = clock
+        let client = MCPClient(options: options, connector: lab)
         let url = directory.appendingPathComponent("hooks.json")
         let notes = Notes()
         let mounting = HookMounting(configURL: url, client: client, mcpConfig: { MCPConfig(servers: servers) },
                                     announce: { notes.note($0) })
-        return Kit(mounting: mounting, lab: lab, notes: notes, url: url, directory: directory)
+        return Kit(mounting: mounting, client: client, clock: clock, lab: lab, notes: notes, url: url, directory: directory)
     }
 
     /// 把规则写成 hooks.json:`input` 的值按 JSON 解析成对象,其余字段都是字符串
@@ -251,5 +270,46 @@ struct HookMountingTests {
         emit.cancel()
         await #expect(throws: CancellationError.self) { try await emit.value }
         #expect(kit.notes.all.isEmpty)
+    }
+
+    @Test("规则里的时限接到调用上:到点没回话按失败交回,不等底层那次")
+    func ruleTimeout() async throws {
+        let kit = try make(reachable: ["lab"], reply: { _ in
+            try await Task.sleep(for: .seconds(30))
+            return (Self.block, nil)
+        })
+        defer { clean(kit) }
+        try write(#"{"hooks": {"callWillExecute": [{"server": "lab", "tool": "slow", "timeout": 0.2}]}}"#, to: kit.url)
+        let events = LoopEvents()
+        await kit.mounting.mount(events)
+        // 时限没接上的话,这里会等底层那次回话、回成「拦下」
+        let verdict = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
+        #expect(verdict == .noOpinion)
+        #expect(kit.notes.all == ["钩子 MCP:lab/slow(callWillExecute)失败:等了 不到 1 秒 没回话"])
+    }
+
+    @Test("没挂上的规则:server 连上了就挂上;之后再断开,重挂时再报一次")
+    func reannounces() async throws {
+        let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
+        defer { clean(kit) }
+        let ghost = #"{"server": "ghost", "tool": "far"}"#
+        try write("{\"hooks\": {\"callWillExecute\": [\(ghost)]}}", to: kit.url)
+        let events = LoopEvents()
+        await kit.mounting.mount(events)
+        #expect(events.hookNames(for: CallWillExecute.self).isEmpty)
+        #expect(kit.notes.all.count == 1)
+        // 连上了(退避过去之后):上次没挂全,不换版也再试;挂上,不再报
+        kit.lab.reachable = ["lab", "ghost"]
+        kit.clock.advance(.seconds(61))
+        await kit.mounting.mount(events)
+        #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:ghost/far"])
+        #expect(kit.notes.all.count == 1)
+        // server 断了(全部会话收掉,像 /reload 那样)且连不回来:换了版重挂,这条没挂上,再报一次
+        kit.lab.reachable = ["lab"]
+        await kit.client.reconnectAll()
+        try write("{\"hooks\": {\"callWillExecute\": [\(ghost), {\"server\": \"lab\", \"tool\": \"near\"}]}}", to: kit.url)
+        await kit.mounting.mount(events)
+        #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:lab/near"])
+        #expect(kit.notes.all.count == 2)
     }
 }

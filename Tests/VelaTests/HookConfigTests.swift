@@ -50,12 +50,15 @@ struct HookConfigTests {
         let config = try #require(try parse(#"""
             {"hooks": {"stepBoundary": [
                 {"server": "a", "tool": "one", "timeout": 2.5, "onFailure": "block"},
-                {"server": "b", "tool": "two", "onFailure": "continue"}
+                {"server": "b", "tool": "two", "onFailure": "continue"},
+                {"server": "b", "tool": "cap", "timeout": 60}
             ]}}
             """#).get())
-        #expect(config.rules.map(\.hookName) == ["MCP:a/one", "MCP:b/two"])
+        #expect(config.rules.map(\.hookName) == ["MCP:a/one", "MCP:b/two", "MCP:b/cap"])
         #expect(config.rules[0].timeout == .milliseconds(2500))
-        #expect(config.rules.map(\.blockOnFailure) == [true, false])
+        // 上限 60 秒:会话层给每次调用的时限就是它(再长的写在规则里是错,见 rejects)
+        #expect(config.rules[2].timeout == .seconds(60))
+        #expect(config.rules.map(\.blockOnFailure) == [true, false, false])
     }
 
     @Test("没有文件内容、空对象、只有空的 hooks:没有规则")
@@ -82,7 +85,7 @@ struct HookConfigTests {
                 {"server": "a", "tool": "b", "input": [1]},
                 {"server": "a", "tool": "c", "timeout": 0},
                 {"server": "a", "tool": "d", "timeout": "5"},
-                {"server": "a", "tool": "e", "timeout": 601},
+                {"server": "a", "tool": "e", "timeout": 61},
                 {"server": "a", "tool": "f", "onFailure": "maybe"},
                 {"server": "a", "tool": "g"},
                 {"server": "a", "tool": "g"}
@@ -97,7 +100,7 @@ struct HookConfigTests {
         #expect(all.contains { $0.contains("缺 server") })
         #expect(all.contains { $0.contains("缺 tool") })
         #expect(all.contains { $0.contains("input 要是对象") })
-        #expect(all.contains { $0.contains("timeout 要是正数(秒),最大 600") })
+        #expect(all.contains { $0.contains("timeout 要是正数(秒),最大 60") })
         #expect(all.contains { $0.contains(#"onFailure 只认 "continue" 或 "block""#) })
         #expect(all.contains { $0.contains("hooks.textDelta[10] 与同一事件上的另一条重复了(a/g)") })
     }
@@ -144,6 +147,24 @@ struct HookConfigTests {
         #expect(bad.problems == ["hooks.json:hooks 里有认不得的事件「nope」(能挂:\(HookWire.eventNames.joined(separator: "、")))"])
         #expect(bad.generation == good.generation)
         #expect(loader.reload().generation == good.generation)
+    }
+
+    @Test("太大的文件不采用;括号嵌套很深的按不是合法的 JSON 报出来,不崩(评审时实测过:64 KiB 内最深三万多层也一样)")
+    func rejectsHuge() throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let loader = loader(in: dir)
+        try write(String(repeating: " ", count: 64 * 1024 + 1), to: loader.url)
+        let big = loader.reload()
+        #expect(big.origin == .previous && big.config.isEmpty)
+        #expect(big.problems == ["hooks.json 超过 64 KiB,不采用"])
+        // 没超大小,但括号嵌套到上限(没配对的、配了对的各试一次)
+        for deep in [String(repeating: "[", count: 60_000), String(repeating: "[", count: 32_700) + String(repeating: "]", count: 32_700)] {
+            try write(deep, to: loader.url)
+            let load = loader.reload()
+            #expect(load.origin == .previous && load.config.isEmpty)
+            #expect(load.problems == ["hooks.json:不是合法的 JSON"])
+        }
     }
 
     @Test("不是自己的文件不采用")

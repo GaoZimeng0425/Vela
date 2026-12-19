@@ -81,8 +81,8 @@ extension HookConfig {
 
 extension HookRule {
     private static let known = ["type", "server", "tool", "input", "timeout", "onFailure"]
-    /// 时限的上限(同 Claude Code):再长没意义,工具调用本身 60 秒就被会话层收走
-    static let maxTimeout: Duration = .seconds(600)
+    /// 时限的上限:会话层给每次 MCP 调用的时限就是 60 秒(MCPClient.Options.callTimeout),再长会被它先收走
+    static let maxTimeout: Duration = .seconds(60)
 
     static func parse(_ value: JSONValue, event: String, at: String) -> Result<HookRule, HookConfigErrors> {
         guard case .object(let given) = value else { return .failure(HookConfigErrors(["\(at) 要是对象 {…}"])) }
