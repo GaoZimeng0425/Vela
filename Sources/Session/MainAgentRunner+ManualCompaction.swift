@@ -58,6 +58,8 @@ extension MainAgentRunner {
             }
         }
         guard started else { return .nothingToCompact }
+        // 检查点这时已经在日志里:当场报给组装根,不等消息列表变(空闲时手动压缩之后列表不会再变)
+        settleCompactionEvents()
         if let failure { return .failed(failure) }
         do {
             try await sessions.store.flush(session)

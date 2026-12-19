@@ -377,8 +377,9 @@ public final class MainAgentRunner {
             guard !opening.isEmpty else { break }
             beginTurn(opening)
             await runTurn(session, inbox: inbox, opening: opening)
-            // 这一轮里的压缩失败不出行、不改消息列表的视图,列表不会为它刷新:每轮做完自己数一次
-            noteCompactionFailures(in: session.snapshotEvents())
+            // 这一轮里落下的检查点与压缩失败都不改消息列表的视图(检查点那条不改样子,失败不出行),
+            // 列表不一定为它们刷新:每轮做完自己处理一次
+            settleCompactionEvents()
         }
         if let afterLastTurn { await afterLastTurn() }
         retire(run)

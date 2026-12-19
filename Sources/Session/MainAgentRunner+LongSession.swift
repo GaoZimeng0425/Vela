@@ -90,12 +90,20 @@ extension MainAgentRunner {
         startRun(session: session, inbox: inbox)
     }
 
-    /// 消息列表的投影变了:新落定的检查点报给组装根,摘要连续失败到了阈值提示一次
-    private func chatChanged() {
+    /// 新落定的事情各处理一次:新落下的检查点报给组装根,摘要连续失败到了阈值提示一次。
+    /// 在确定的时点调——每轮做完(`serve`)、手动压缩做完(`compactDialogue`)——消息列表的投影变了也调。
+    /// 不能只靠后者:检查点消息本身不改列表的样子,列表为压缩变的那一次可能赶在检查点入账之前
+    /// (那时读不到它,之后又再没有变更),空闲时的手动压缩就会一直不报,直到下一句对话
+    func settleCompactionEvents() {
         guard let session else { return }
         let events = session.snapshotEvents()
         reportCheckpoints(in: events, of: session)
         noteCompactionFailures(in: events)
+    }
+
+    /// 消息列表的投影变了:一轮之中的压缩,列表变了就早报
+    private func chatChanged() {
+        settleCompactionEvents()
     }
 
     /// 压缩成功落下的检查点:`compaction/summary` 后面紧跟的那条替换进来的 `user/message`(ADR-0033 第 11.3 节)。
