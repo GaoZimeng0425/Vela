@@ -49,7 +49,8 @@ wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
 #   proto/、Android 的 DesignTokens.kt → swift test + gradle
 #   其余一切 → swift test
 # 分支里没有 android/gradlew:develop 上已有就中止(分支落后,先合 develop),
-# 两边都没有(Android 工程还没合进来)才跳过 gradle 并说明。
+# 两边都没有(Android 工程还没合进来)才跳过 gradle 并说明。这项与 JAVA_HOME 检查
+# 在跑 swift test 之前做,不用先跑完 swift 才发现 gradle 跑不了。
 # 两项都要跑时先 swift 后 gradle,任一失败即中止。分支没有 worktree 时没有地方
 # 跑测试 → 中止(fail-closed),应急走 VELA_SKIP_TESTS(两项都跳过)。
 if [ "${VELA_SKIP_TESTS:-0}" = "1" ]; then
@@ -77,6 +78,29 @@ elif [ -n "$wt" ]; then
       fi
       ;;
   esac
+  # gradle 的前置检查不用跑测试就能判断,放在 swift test 之前:免得先跑几分钟 swift 再中止。
+  run_gradle=0
+  case " $plan " in
+    *" gradle "*)
+      if [ -f "$wt/android/gradlew" ]; then
+        # 已设的不覆盖;只在子 shell 里导出,不污染后续的合并与 post-merge。
+        gate_java_home="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
+        gate_android_home="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+        if [ ! -x "$gate_java_home/bin/java" ]; then
+          echo "✋ 环境不对:JAVA_HOME 下没有可执行的 bin/java($gate_java_home)— gradle 测试没法跑,中止。" >&2
+          echo "   装 JDK 17(brew install openjdk@17)或把 JAVA_HOME 指到现有的 JDK,再重试 git feat-done $name" >&2
+          exit 1
+        fi
+        run_gradle=1
+      elif [ -f "$main_wt/android/gradlew" ]; then
+        echo "✋ 本 feature 动了 Android 相关的路径,develop 上已有 android/gradlew,分支里却没有 — 分支落后,中止。" >&2
+        echo "   先把 develop 合进分支: cd \"$wt\" && git merge develop,再重试 git feat-done $name" >&2
+        exit 1
+      else
+        echo "📄 本 feature 动了 Android 相关的路径,但 develop 与分支都还没有 android/gradlew(Android 工程未合进来)— 跳过 gradle 测试" >&2
+      fi
+      ;;
+  esac
   case " $plan " in
     *" swift "*)
       echo "🧪 测试门禁:在 worktree 跑 swift test…"
@@ -88,38 +112,19 @@ elif [ -n "$wt" ]; then
       fi
       ;;
   esac
-  case " $plan " in
-    *" gradle "*)
-      if [ ! -f "$wt/android/gradlew" ]; then
-        if [ -f "$main_wt/android/gradlew" ]; then
-          echo "✋ 本 feature 动了 Android 相关的路径,develop 上已有 android/gradlew,分支里却没有 — 分支落后,中止。" >&2
-          echo "   先把 develop 合进分支: cd \"$wt\" && git merge develop,再重试 git feat-done $name" >&2
-          exit 1
-        fi
-        echo "📄 本 feature 动了 Android 相关的路径,但 develop 与分支都还没有 android/gradlew(Android 工程未合进来)— 跳过 gradle 测试" >&2
-      else
-        # 已设的不覆盖;只在子 shell 里导出,不污染后续的合并与 post-merge。
-        gate_java_home="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
-        gate_android_home="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-        if [ ! -d "$gate_java_home" ]; then
-          echo "✋ 环境不对:JAVA_HOME 目录不存在($gate_java_home)— gradle 测试没法跑,中止。" >&2
-          echo "   装 JDK 17(brew install openjdk@17)或把 JAVA_HOME 指到现有的 JDK,再重试 git feat-done $name" >&2
-          exit 1
-        fi
-        echo "🧪 测试门禁:在 worktree 的 android/ 跑 ./gradlew :app:testDebugUnitTest…"
-        if ! (cd "$wt/android" \
-              && JAVA_HOME="$gate_java_home" \
-              && ANDROID_HOME="$gate_android_home" \
-              && export JAVA_HOME ANDROID_HOME \
-              && sh ./gradlew :app:testDebugUnitTest --console=plain); then
-          echo "" >&2
-          echo "❌ gradle 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
-          echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
-          exit 1
-        fi
-      fi
-      ;;
-  esac
+  if [ "$run_gradle" = 1 ]; then
+    echo "🧪 测试门禁:在 worktree 的 android/ 跑 ./gradlew :app:testDebugUnitTest…"
+    if ! (cd "$wt/android" \
+          && JAVA_HOME="$gate_java_home" \
+          && ANDROID_HOME="$gate_android_home" \
+          && export JAVA_HOME ANDROID_HOME \
+          && sh ./gradlew :app:testDebugUnitTest --console=plain); then
+      echo "" >&2
+      echo "❌ gradle 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
+      echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
+      exit 1
+    fi
+  fi
 else
   echo "✋ 分支没有 worktree — 测试门禁没地方跑,中止。" >&2
   echo "   正常流程: git feat <name> 在 worktree 里开发;应急: VELA_SKIP_TESTS=1 git feat-done $name" >&2

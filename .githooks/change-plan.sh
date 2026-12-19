@@ -13,6 +13,8 @@
 #   deploy=$(vela_deploy_plan "$primary" HEAD^1 HEAD)
 
 # Android 的令牌文件由 DESIGN.md 生成,检查它的测试(DesignTokensTests)在 swift test 里。
+# 检查它的测试随 Android 令牌生成一起落地;路径与 DesignTokensKotlinGenerator 的
+# relativePath 一致,改一处要改两处。
 VELA_ANDROID_TOKENS=android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt
 
 # 读一串改动路径(每行一个),输出要跑的测试:swift / gradle / "swift gradle" / none。
