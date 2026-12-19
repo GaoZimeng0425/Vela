@@ -228,7 +228,7 @@ public final class MainAgentRunner {
     ) {
         self.model = model
         self.profile = profile
-        self.tools = profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
+        self.tools = Self.allowlisted(tools, for: profile)
         self.status = status
         self.sound = sound
         self.tts = tts
@@ -534,8 +534,14 @@ public final class MainAgentRunner {
     public func replace(_ profile: AgentProfile, makeTools: (AgentProfile) -> any ToolExecuting) -> Bool {
         guard profile != self.profile else { return false }
         self.profile = profile
-        tools = makeTools(profile)
+        tools = Self.allowlisted(makeTools(profile), for: profile)
         return true
+    }
+
+    /// 配置里写了工具名单的就只留名单里的(与干活 Agent 同一个白名单);没写 = 都给。
+    /// 构造与换配置两条路都走这里——只在构造时套一次的话,重新加载后名单就散了
+    private static func allowlisted(_ tools: any ToolExecuting, for profile: AgentProfile) -> any ToolExecuting {
+        profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
     }
 
     /// 这一轮的系统提示词:配置里的那份 + 整篇引用的 skill + (挂了 MCP server)一段说明 + (工具清单里有 load_skill)skill 目录。

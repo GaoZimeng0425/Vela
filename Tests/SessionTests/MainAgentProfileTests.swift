@@ -300,6 +300,17 @@ struct MainAgentProfileTests {
         #expect(main.profile.systemPrompt == "新提示词")
     }
 
+    @Test("/reload 换成带工具名单的配置:下一轮工具目录只剩名单里的(名单外的调用到不了工具)")
+    func replaceAppliesToolWhitelist() async {
+        let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.say("好")])
+        let main = make(model, tools: RecordingTools(["click", "type_text"]))
+        main.replace(profile(tools: ["type_text"])) { _ in RecordingTools(["click", "type_text"]) }
+        main.receive(typed(1))
+        await settle(main)
+        #expect(request(model, 0)?.tools.map(\.name) == ["type_text"])
+        #expect(toolResults(in: request(model, 1)) == ["这次运行里没有 click 这个工具:server 没连上,或它没有这个工具"])
+    }
+
     @Test("skill 目录跟着 load_skill 走:这一轮的工具清单里有它,才把目录接在系统提示词末尾")
     func catalogFollowsTool() async {
         let model = ControlledModel([ControlledModel.say("好")])
