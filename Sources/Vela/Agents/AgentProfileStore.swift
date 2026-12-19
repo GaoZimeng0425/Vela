@@ -187,6 +187,12 @@ enum AgentProfileStore {
             .union(TaskEventType.reservedSuffixes)
     }
 
+    /// 文件名不像 agent 的 id 时的说明(加载与设置页保存共用,ADR-0038)
+    static let badIDMessage = "文件名就是 agent 的 id,要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头"
+
+    /// 文件名是系统留着的名字时的说明(同上)
+    static func reservedMessage(_ id: String) -> String { "「\(id)」是系统留着的名字,换一个" }
+
     static func load(from directory: URL, builtins: [AgentProfile] = AgentProfile.builtinWorkers,
                      reserved: Set<String> = AgentProfileStore.reservedIDs) -> Loaded {
         var profiles = Dictionary(uniqueKeysWithValues: builtins.map { ($0.id, $0) })
@@ -201,11 +207,11 @@ enum AgentProfileStore {
             }
             let id = (fileName as NSString).deletingPathExtension
             guard TriggerConfig.isValidName(id) else {
-                loaded.problems.append("\(fileName):文件名就是 agent 的 id,要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头")
+                loaded.problems.append("\(fileName):\(badIDMessage)")
                 continue
             }
             guard !reserved.contains(id) else {
-                loaded.problems.append("\(fileName):「\(id)」是系统留着的名字,换一个")
+                loaded.problems.append("\(fileName):\(reservedMessage(id))")
                 continue
             }
             // 先查大小再读(与 mcp.json、triggers.json 同一个口径),不放心的文件不整个读进内存
@@ -238,7 +244,7 @@ enum AgentProfileStore {
         return loaded
     }
 
-    /// 主 Agent 用不上的字段:在 `main.json` 里写了算错
+    /// 主 Agent 用不上的字段:在 `main.json` 里写了算错(查在 `resolve` 里,加载与设置页保存共用)
     static let mainUnusedFields = ["observesScreen", "usesScreen", "maxConcurrent"]
 
     /// 读 `main.json`(ADR-0037):与干活 Agent 同一个格式、同一条落地的路,内建的换成主 Agent 那份。
@@ -251,17 +257,6 @@ enum AgentProfileStore {
         case .failure(let failure): loaded.problems += failure.problems; return
         case .success(let parsed): draft = parsed
         }
-        let unused = mainUnusedFields.filter { key in
-            switch key {
-            case "observesScreen": draft.observesScreen != nil
-            case "usesScreen": draft.usesScreen != nil
-            default: draft.maxConcurrent != nil
-            }
-        }
-        guard unused.isEmpty else {
-            loaded.problems.append("\(fileName):主 Agent 不看屏幕、不动键鼠、一次只跑一轮,\(unused.joined(separator: "、")) 用不上,写了不采用")
-            return
-        }
         switch resolve(id: AgentProfile.mainID, draft: draft, builtin: .main).mapError(prefixed) {
         case .failure(let failure): loaded.problems += failure.problems
         case .success(let profile):
@@ -273,6 +268,18 @@ enum AgentProfileStore {
     /// 一份草稿落到一种 agent 上:`id` 固定取文件名,其余字段写了的用写的、没写的沿用内建的(没有内建的取默认)
     static func resolve(id: String, draft: AgentProfileFile.Draft, builtin: AgentProfile?) -> Result<AgentProfile, AgentProfileFileErrors> {
         var problems: [String] = []
+        if id == AgentProfile.mainID {
+            let unused = mainUnusedFields.filter { key in
+                switch key {
+                case "observesScreen": draft.observesScreen != nil
+                case "usesScreen": draft.usesScreen != nil
+                default: draft.maxConcurrent != nil
+                }
+            }
+            if !unused.isEmpty {
+                problems.append("主 Agent 不看屏幕、不动键鼠、一次只跑一轮,\(unused.joined(separator: "、")) 用不上,写了不采用")
+            }
+        }
         let summary = draft.summary ?? builtin?.summary
         let systemPrompt = draft.systemPrompt ?? builtin?.systemPrompt
         if summary == nil { problems.append("新 agent 要有 summary(一句话说明这种活管什么,主 Agent 据此挑类型)") }
