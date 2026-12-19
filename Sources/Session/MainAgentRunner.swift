@@ -73,8 +73,9 @@ public struct TurnUserInput: Sendable, Equatable {
 }
 
 /// 主 Agent 的运行器(ADR-0024 4.3):全机一份长期会话。空闲时一条输入开一次运行;运行中来的输入进它的收件口——
-/// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕、不带执行类工具,
-/// 只派活、转述(工具由组装根给:派活 / 停止任务 / 翻记录 / 记下来)。手动停止(Esc / 点按热键)只停它自己、
+/// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕;工具由组装根给,
+/// 按配置走(ADR-0037):默认是派活 / 停止任务 / 翻记录 / 记下来 / 取 skill 正文,配置里写了工具名单的只给名单里的,
+/// 挂了 MCP server 的接上它的工具、调用要放行。手动停止(Esc / 点按热键)只停它自己、
 /// 作废两格里没读的,不碰任务。与 `WorkerAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
 ///
 /// 对话是一场长住的会话日志(ADR-0033 第 11.2、11.4 节),收件口归它长住:收下一条输入 = 往日志追加一条收件口的改动
@@ -84,7 +85,11 @@ public struct TurnUserInput: Sendable, Equatable {
 @MainActor
 public final class MainAgentRunner {
     let model: any LanguageModel
-    let tools: any ToolExecuting
+    /// 这份主 Agent 的配置(ADR-0037):系统提示词、工具名单、整篇引用的 skill、挂载的 MCP server。
+    /// 一轮用开工时那一刻的(重新加载中途换了,在跑的这一轮照旧跑完);`replace` 换
+    public private(set) var profile: AgentProfile
+    /// 工具目录(组装根给的,挂了 MCP 的在里面):每轮开头就绪一次,按 profile 的工具名单过滤后给模型。`replace` 换
+    var tools: any ToolExecuting
     let status: any StatusPresenting
     let sound: any FeedbackSounding
     private let tts: any SpeechSynthesizing
@@ -99,6 +104,14 @@ public final class MainAgentRunner {
     /// 系统提示词后面接的 skill 目录(ADR-0030):每轮开头现画一次,空串 = 不接。目录变了,系统提示词跟着变,
     /// 请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)。nil = 不带
     let skillCatalog: (any RuntimeContextProviding)?
+    /// 把 profile 整篇引用的 skill 渲染成接在系统提示词后面的一段(ADR-0016 第 3 条;组装根给,每轮开头现读)。
+    /// 引用了名字却渲染不出内容的,由它在那段里写明
+    private let skillText: @Sendable ([String]) async -> String
+    /// 放行中心(ADR-0037 第 5 条):主 Agent 调 MCP 工具要放行时挂到它名下;nil = 没接,要放行的调用按拒绝收尾
+    private let approvals: TaskCardApprover?
+    /// 权限档与「始终允许」清单(ADR-0025):只套在回应用户的话的那一轮;nil = 不按档位、不套清单
+    private let permissions: PermissionState?
+    private let gate: any GateKeeping
     let compactor: any Compacting
     let maxSteps: Int
     /// 重试策略(ADR-0026 4.1):挂在「请求出错后」的挂钩问它
@@ -185,9 +198,14 @@ public final class MainAgentRunner {
     var noticedFailureEnd = 0
 
     /// - Parameters:
+    ///   - profile: 这份主 Agent 的配置;默认内建的那份。
     ///   - sessions: 会话核心;不给就是一个不落盘的(测试)。
     ///   - feed: 对话窗口的消息列表;接上哪场对话由运行器告诉它。
+    ///   - skillText: 每轮开头现读 profile 引用的 skill,接在系统提示词后面。
+    ///   - approvals: 放行中心;调 MCP 工具的放行挂在主 Agent 名下。不给就按拒绝收尾。
+    ///   - permissions: 权限档与「始终允许」清单,只管回应用户的话的那一轮。
     public init(
+        profile: AgentProfile = .main,
         model: any LanguageModel,
         tools: any ToolExecuting,
         status: any StatusPresenting,
@@ -202,10 +220,15 @@ public final class MainAgentRunner {
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
         retryPolicy: RetryPolicy = RetryPolicy(),
+        skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
+        approvals: TaskCardApprover? = nil,
+        permissions: PermissionState? = nil,
+        gate: any GateKeeping = RuleTableGateKeeper(),
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil
     ) {
         self.model = model
-        self.tools = tools
+        self.profile = profile
+        self.tools = profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
         self.status = status
         self.sound = sound
         self.tts = tts
@@ -215,6 +238,10 @@ public final class MainAgentRunner {
         self.context = context
         self.memoryCatalog = memoryCatalog
         self.skillCatalog = skillCatalog
+        self.skillText = skillText
+        self.approvals = approvals
+        self.permissions = permissions
+        self.gate = gate
         self.compactor = compactor
         self.maxSteps = maxSteps
         self.retryPolicy = retryPolicy
@@ -425,8 +452,14 @@ public final class MainAgentRunner {
     }
 
     private func runTurn(_ session: SessionLog, inbox: SessionCore.AgentInbox, opening: [UserMessage]) async {
-        let system = MainAgentPrompt.text + (await skillCatalog?.render() ?? "")
-        let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: system, maxSteps: maxSteps, inbox: inbox,
+        // 这一轮用开工时那一刻的配置与工具目录(ADR-0037 第 8 条)。工具目录到开工才定得下来:挂了 MCP 的,这时按需拉起
+        // server、取工具清单(ADR-0018 第 2 条);之后的执行器链照这份建,这一轮中途不换
+        let profile = self.profile
+        let tools = self.tools
+        await tools.prepare()
+        let system = await systemPrompt(for: profile, tools: tools)
+        let loop = AgentLoop(model: model, tools: executorChain(for: profile, tools: tools, session: session, person: turnAnswersPerson),
+                             sensors: nil, system: system, maxSteps: maxSteps, inbox: inbox,
                              compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy, events: events)
         let ending: ChatFeed.Ending
         let reason: String?
@@ -440,6 +473,13 @@ public final class MainAgentRunner {
             ending = outcome.truncated ? .truncated : outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done
             reason = nil
             await conclude(outcome)
+        } catch let aborted as LoopAborted where aborted.underlying is GateDenied {
+            // 放行被拒或等过时限(ADR-0037 第 7 条):这一轮停,与干活 Agent「拒绝就是任务失败」同口径。
+            // 是用户自己拒的,读进账的话不标「未处理」
+            if turnSpeaks { status.show(.idle) }
+            ending = .denied
+            reason = approvals?.takeTimedOut(taskID: profile.id) == true
+                ? "等 \(approvals?.timeoutDescription ?? "")无人放行,按拒绝收尾" : "放行被拒"
         } catch let aborted as LoopAborted {
             if aborted.underlying is CancellationError {
                 if turnSpeaks { status.show(.idle) }
@@ -484,6 +524,48 @@ public final class MainAgentRunner {
             return false
         }
         return true
+    }
+
+    // MARK: - 配置
+
+    /// 换一份配置(重新加载,ADR-0037 第 8 条):`makeTools` 按新配置建工具目录(挂了 MCP 的在这里接上);
+    /// 与现在的一样就什么都不换。在跑的这一轮握着开工时那一刻的,下一轮用新的。交回有没有换
+    @discardableResult
+    public func replace(_ profile: AgentProfile, makeTools: (AgentProfile) -> any ToolExecuting) -> Bool {
+        guard profile != self.profile else { return false }
+        self.profile = profile
+        tools = makeTools(profile)
+        return true
+    }
+
+    /// 这一轮的系统提示词:配置里的那份 + 整篇引用的 skill + (挂了 MCP server)一段说明 + (工具清单里有 load_skill)skill 目录。
+    /// 后两段各自跟着配置与工具清单走,没有就不接——不写配置时与以前逐字相同。
+    /// 目录变了系统提示词跟着变,请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)
+    func systemPrompt(for profile: AgentProfile, tools: any ToolExecuting) async -> String {
+        var text = profile.systemPrompt
+        if !profile.skillNames.isEmpty { text += await skillText(profile.skillNames) }
+        if !profile.mcpServers.isEmpty { text += MainAgentPrompt.mountedNote }
+        if tools.specs.contains(where: { $0.name == MainAgentToolName.loadSkill }) { text += await skillCatalog?.render() ?? "" }
+        return text
+    }
+
+    /// 主 Agent 的执行器链(ADR-0037 第 5、6 条),与干活 Agent 同形:只读规划档 → 目录核对 → 门控 → 工具。
+    /// 目录核对在门控外面:模型编出来的名字(看着像 MCP 工具的)以失败回喂,不弹审批——门控只按名字判,分不出真的与编的。
+    /// 它自己的工具规则表直通;挂上来的 MCP 工具每次调用都要放行,放行挂在主 Agent 名下,裁决记进这场对话。
+    /// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走门控
+    private func executorChain(for profile: AgentProfile, tools: any ToolExecuting, session: SessionLog, person: Bool) -> any ToolExecuting {
+        // 只有回应用户的话的那一轮才按对话窗口上的权限档、才套「始终允许」清单(ADR-0025):
+        // 任务结果、Webhook、定时开的轮是后台的事,面板上的档位管不到
+        let live = person ? permissions : nil
+        let gated = GatedExecutor(inner: tools, gate: gate, approver: approvals?.approver(for: profile.id) ?? DenyApproval(),
+                                  frontmostBundleID: { nil }, memory: ApprovalMemory(), permissions: live,
+                                  onDecision: { GateRecording.append($0, to: session) })
+        let listed = KnownTools(inner: gated)
+        return LiveCatalog(
+            catalog: PlanningLimitedTools(inner: KnownTools(inner: tools), permissions: live, keeps: { !MCPToolName.isMCP($0) },
+                                          refusal: "挂着的 MCP 工具这一档都不能调"),
+            chain: PlanningLimitedTools(inner: listed, permissions: live, keeps: { !MCPToolName.isMCP($0) },
+                                        refusal: "挂着的 MCP 工具这一档都不能调"))
     }
 
     // MARK: - 界面态

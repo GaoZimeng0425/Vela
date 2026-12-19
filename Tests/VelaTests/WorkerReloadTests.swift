@@ -223,16 +223,18 @@ struct ConfigReloaderTests {
         return dir
     }
 
-    @Test("坏的 agent 文件不采用、问题报出来;好的照用;skill 计数;MCP 照报")
+    @Test("坏的 agent 文件不采用、问题报出来;好的照用;skill 计数;MCP 照报;main.json 换了主 Agent 的配置就说明一句")
     func reloadsDirectories() async throws {
         let agents = try tempDirectory()
         let skills = try tempDirectory()
         try Data(#"{"summary": "记笔记", "systemPrompt": "你来记。", "usesScreen": false}"#.utf8)
             .write(to: agents.appendingPathComponent("notes.json"))
         try Data(#"{"summary": "缺提示词"}"#.utf8).write(to: agents.appendingPathComponent("research.json"))
+        try Data(#"{"mcp": ["pulse"]}"#.utf8).write(to: agents.appendingPathComponent("main.json"))
         try Data("---\nname: tidy\ndescription: 收拾\n---\n照做。\n".utf8).write(to: skills.appendingPathComponent("tidy.md"))
 
         var received: [String] = []
+        var mainReceived: AgentProfile?
         let approvals = TaskCardApprover()
         let reloader = ConfigReloader(.init(
             agentsDirectory: agents, skillsDirectory: skills,
@@ -246,11 +248,17 @@ struct ConfigReloaderTests {
             replaceWorkers: { runners in
                 received = runners.map(\.profile.id)
                 return (.init(kinds: received, added: ["notes"], removed: [], kept: []), nil)
+            },
+            replaceMain: { profile in
+                mainReceived = profile
+                return profile != AgentProfile.main
             }))
         let text = await reloader.reload()
         #expect(received == ["desktop", "notes", "rewrite"])
+        #expect(mainReceived == AgentProfile(id: "main", summary: AgentProfile.main.summary, systemPrompt: AgentProfile.main.systemPrompt,
+                                            observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
         #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;钩子规则 0 条;skill 1 个;"
-            + "Agent 配置 3 份(新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
+            + "Agent 配置 3 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }
 
     @Test("换类型清单:没有 routes.json 时默认表换成新的;routes.json 引用了新 agent 的,之前不认、换完就采用(produces 照 hub 同一判定)")
@@ -305,7 +313,8 @@ struct ConfigReloaderTests {
                 }
                 log.append("换完 \(n)")
                 return (.init(kinds: runners.map(\.profile.id), added: [], removed: [], kept: []), nil)
-            }))
+            },
+            replaceMain: { _ in false }))
         let first = Task { await reloader.reload() }
         await entered.wait()
         let second = Task { await reloader.reload() }
@@ -324,7 +333,7 @@ struct ConfigReloaderTests {
             hooks: .init(rules: 3, problems: ["hooks.json:hooks 里有认不得的事件「PreToolUse」(能挂:…)", "第二处"]),
             skills: skills, agentProblems: [],
             swap: .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: ["rewrite"]),
-            routeProblem: "routes.json 没采用,沿用上一份:节点 x app 不认得")
+            routeProblem: "routes.json 没采用,沿用上一份:节点 x app 不认得", mainChanged: false)
         #expect(text == "已重新加载:MCP 1 个 server(mcp.json 没采用,沿用上一份:mcp.json:servers 要是数组,另有 1 处见日志);"
             + "钩子规则 3 条(hooks.json 没采用,沿用上一份:hooks.json:hooks 里有认不得的事件「PreToolUse」(能挂:…),另有 1 处见日志);"
             + "skill 0 个(2 处问题:a.md:没有 front-matter);"

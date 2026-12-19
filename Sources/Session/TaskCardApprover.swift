@@ -10,12 +10,14 @@ import StatusSurface
 /// 同一件任务里并发的多个放行请求(不同文件夹的图一起读,ADR-0026 第 7 节):按先后排队——一次只挂一张,
 /// 前一张处理完(放行 / 拒绝 / 超时 / 停止)再挂下一张,时限从挂出来的那一刻起算;排着的遇到运行停止立即以拒绝返回。
 /// 拆分之后执行类工具只在干活 Agent 手里,放行都走这里(原来主 Agent 浮窗上的 30 秒放行随之退役)。
+/// 主 Agent 自己调 MCP 工具的放行也走这里(ADR-0037 第 5 条):挂在主 Agent 名下(id 同它那份配置),
+/// 对话窗口里这一轮「进行中」的位置出放行条,恰好一件在等时浮窗照旧出按钮;等过时限按拒绝收尾,这一轮停。
 /// 「始终允许」(ADR-0025):规则说得清范围的,卡上与浮窗上多一个按钮;它也算放行,只是回答里带一句「始终」,
 /// 清单由执行器去写(它拿着权限设置)。这条规则说不清范围的(组合写法的命令等)不出这个按钮。
 @MainActor
 public final class TaskCardApprover: ObservableObject {
-    /// 一件在等放行的任务
-    public struct Pending: Sendable, Equatable, Identifiable {
+        /// 一件在等放行的任务(主 Agent 自己的那一张,`taskID` 是它的 id)
+        public struct Pending: Sendable, Equatable, Identifiable {
         public let taskID: String
         /// 放行说明(规则表给的,如「执行命令?…」)
         public let reason: String
@@ -172,7 +174,7 @@ public final class TaskCardApprover: ObservableObject {
         default:
             status.onGateDecision = nil
             status.onGateAlways = nil
-            status.show(.executing(label: "\(pending.count) 件任务在等放行:在对话窗口的任务卡上处理", awaitingApproval: false))
+            status.show(.executing(label: "\(pending.count) 件在等放行:在对话窗口里处理", awaitingApproval: false))
             panelShowsApprovals = true
         }
     }
