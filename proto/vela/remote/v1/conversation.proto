@@ -10,7 +10,7 @@ option java_multiple_files = true;
 option java_package = "com.gaozimeng.vela.android.proto";
 
 service ConversationService {
-  // 打开对话流。首条必为 snapshot(整份):代、最后至少 limit 行、草稿、是否在跑、权限档与思考强度(连同选项表)。
+  // 打开对话流。首条必为 snapshot(整份):代、最后至少 limit 行(一轮本身就超过上限时按上限截断,截在更早的那一端)、草稿、是否在跑、权限档与思考强度(连同选项表)。
   // 之后同一条流上按产出先后到达:行的插入 / 改一条 / 删一条,草稿接字 / 重设,运行状态、权限档、思考强度变化。
   // 行的分组变了(一轮跑完、最终回复定了)也以 updated 下发。手里与新列表都有的行,相对顺序一旦变了,服务端必须改发一条
   // snapshot(客户端整份替换),不拿插入与删除拼。
@@ -18,7 +18,7 @@ service ConversationService {
   // 客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
   rpc Open(OpenConversationRequest) returns (stream ConversationEvent);
 
-  // 往前翻页:给手机上最上面那行的行号,回它之前的行(旧 → 新)与 more。按整轮取:至少 limit 行,起点挪到那一轮的开头。
+  // 往前翻页:给手机上最上面那行的行号,回它之前的行(旧 → 新)与 more。按整轮取:至少 limit 行,起点挪到那一轮的开头;一轮本身就超过上限时按上限截断,截在更早的那一端,剩下的下一次往前翻接着取。
   // 只翻 Mac 上消息列表里有的(启动回填只上屏最近 200 行,更早的不在列表里,翻到那里 more = false)。
   // 代对不上或行号不在列表里 → FAILED_PRECONDITION(cursor_expired),客户端重开对话流。
   rpc History(HistoryRequest) returns (HistoryReply);

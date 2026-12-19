@@ -20,7 +20,7 @@ service CommandService {
   rpc ListResumable(ListResumableRequest) returns (ListResumableReply);
 
   // /resume 选中一段:切回它。成功后对话流以 conversation_switched 结束。不自动重试。
-  // 正在进行 → FAILED_PRECONDITION(busy);不在或读不回来 → NOT_FOUND(conversation_not_found);没写完盘 → INTERNAL(not_saved)。
+  // 编号为空 → INVALID_ARGUMENT(bad_request);正在进行 → FAILED_PRECONDITION(busy);不在或读不回来 → NOT_FOUND(conversation_not_found);没写完盘 → INTERNAL(not_saved)。
   rpc Resume(ResumeRequest) returns (ResumeReply);
 
   // /compact 手动压缩一次。正在进行 → FAILED_PRECONDITION(busy);摘要失败或没写进盘 → INTERNAL(compact_failed: 原因)。
@@ -30,10 +30,10 @@ service CommandService {
   // /reload 重新加载 skill、MCP、Agent 配置;回给用户看的一句摘要(Mac 上同时作为提示行进消息列表)。不自动重试。
   rpc Reload(ReloadRequest) returns (ReloadReply);
 
-  // 切权限档(全机一份,Mac 与手机看到的是同一个)。变了经对话流推 permission_mode。UNSPECIFIED → INVALID_ARGUMENT。
+  // 切权限档(全机一份,Mac 与手机看到的是同一个)。变了经对话流推 permission_mode。UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
   rpc SetPermissionMode(SetPermissionModeRequest) returns (SetPermissionModeReply);
 
-  // /effort 切思考强度(同设置里那一项)。变了经对话流推 effort。UNSPECIFIED → INVALID_ARGUMENT。
+  // /effort 切思考强度(同设置里那一项)。变了经对话流推 effort。UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
   rpc SetEffort(SetEffortRequest) returns (SetEffortReply);
 
   // 「$」弹窗的 skill 候选:~/.vela/skills 里读得出的那些(读不出的文件不列)。第一次读还没读完时回 loading = true。
