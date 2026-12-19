@@ -89,6 +89,8 @@ final class AppEnvironment: ObservableObject {
     let agents: AgentAssembly
     /// 按住 Agent 热键:只管收音识别,说出的话作为事件进主 Agent
     let capture: UtteranceCapture
+    /// 收音期间的指点(ADR-0019 P2):工具栏、覆盖窗、工具键的调度
+    let pointing: PointingController
     /// 停止、重新开始、发文字,以及 Esc 什么时候占着
     let commands: AgentCommands
     /// 状态浮窗按来源排先后:放行 > 收音 > 主 Agent > 空闲
@@ -156,14 +158,17 @@ final class AppEnvironment: ObservableObject {
         self.injector = injector
 
         let presenter: any StatusPresenting
+        var livePanel: StatusPanelController?
         if let status {
             presenter = status
         } else {
             // 闭包体内取 shared(调用期求值,init 已完成;不得在捕获列表里求值,会递归)
-            presenter = StatusPanelController(menuUpdate: { update in
+            let panel = StatusPanelController(menuUpdate: { update in
                 AppEnvironment.shared.menuTitle = update.title
                 AppEnvironment.shared.menuIcon = update.icon
             })
+            livePanel = panel
+            presenter = panel
         }
         self.status = presenter
         let statusArbiter = StatusArbiter(panel: presenter)
@@ -417,9 +422,22 @@ final class AppEnvironment: ObservableObject {
             approvals: approvals, sessions: sessions, upgrade: upgrade, releasePointing: { snapshotter.releasePointing() },
             archiver: memoryArchiver))
         self.agents = agents
+        // 收音期间的指点(ADR-0019 P2):工具栏浮在状态浮窗旁(浮窗的玻璃卡摆定了就通知它挪),覆盖窗收手势,
+        // 工具键按住装填。这一场的指点钉住的元素:话交出去了归 PointingPins 管,没交出去由控制器当场放掉
+        let pointingKeys = PointingKeySource()
+        pointingKeys.install()
+        let pointingSurface = PointingSurface(keyLabels: { pointingKeys.keyLabels })
+        livePanel?.onCardLayout = { [pointingSurface] card, visible in pointingSurface.layout(beside: card, in: visible) }
+        let pointing = PointingController(
+            surface: pointingSurface, keys: pointingKeys,
+            resolver: .live(snapshotter: snapshotter,
+                            releasePrevious: { [agents] in agents.pins.replaceBeforeNewPointing() },  // 上一句钉住的先放,再认这一句的
+                            drop: { snapshotter.releasePointing() }))
+        self.pointing = pointing
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, sessions: sessions,
             selectedText: { snapshotter.focusedSelectedText() },  // 选区随这句话带走,改写类的活要用
+            pointing: pointing,
             onUtterance: { [agents] captured in agents.utterance(captured) })
         self.capture = capture
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: capture)
@@ -453,7 +471,11 @@ final class AppEnvironment: ObservableObject {
             setEscape: { SessionEscape.setActive($0) })
         self.commands = commands
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
-        SessionEscape.install { [weak commands] in commands?.interruptAll() }
+        // 装填着指点工具的时候 Esc 先卸下装填、不打断这一句(ADR-0019「Esc → 卸下」);没装填才是停
+        SessionEscape.install { [weak commands, weak pointing] in
+            guard pointing?.unloadIfLoaded() != true else { return }
+            commands?.interruptAll()
+        }
         // Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话、或手动压缩在进行时占着(转述任务结果等不占)
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
@@ -542,6 +564,7 @@ final class AppEnvironment: ObservableObject {
     func hotkeyComboChanged() {
         hotkeys.releaseAll()
         refreshHotkeyLabels()
+        PointingToolKeys.refreshDefaults()  // Agent 键改了:没手动录过的指点工具键跟着换默认组合
     }
 
     /// 设置里调确认阈值:保存并即时生效。

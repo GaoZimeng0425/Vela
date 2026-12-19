@@ -187,6 +187,9 @@ final class PanelContentContainerView: NSView {
     /// 可点区域(宿主坐标:左上原点的矩形 + 圆角);nil = 整个容器都可点。
     /// 放行期间窗口不穿透,卡外透明的出血区不该挡住底下应用的点击
     var hitRegion: (@MainActor () -> (rect: CGRect, cornerRadius: CGFloat)?)?
+    /// 玻璃卡每次布局摆定就报:卡的屏幕矩形(底左原点)与锚定屏的可用区域。
+    /// 指点工具栏靠它把自己摆在卡旁(ADR-0019 决策 2);没上窗口或卡位置还没量到就不报
+    var onCardLayout: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
 
     /// 装入宿主(frame 布局,不参与约束)
     func embed(_ hosting: NSView) {
@@ -209,6 +212,14 @@ final class PanelContentContainerView: NSView {
         return Self.card(region).contains(local)
     }
 
+    /// 玻璃卡的屏幕矩形(AppKit 底左原点,不含投影的出血);没上窗口或卡位置还没量到 = nil。
+    /// 卡的区域是宿主坐标(左上原点),从宿主转:它才是那份坐标的主人
+    func cardScreenFrame() -> NSRect? {
+        guard let window, let hosting = subviews.first,
+              let region = hitRegion?(), !region.rect.isEmpty else { return nil }
+        return window.convertToScreen(hosting.convert(region.rect, to: nil))
+    }
+
     private static func card(_ region: (rect: CGRect, cornerRadius: CGFloat)) -> NSBezierPath {
         NSBezierPath(roundedRect: region.rect, xRadius: region.cornerRadius, yRadius: region.cornerRadius)
     }
@@ -219,6 +230,14 @@ final class PanelContentContainerView: NSView {
         guard let hosting = subviews.first else { return }
         snapWindow(to: hosting.fittingSize)
         hosting.frame = bounds
+        reportCardLayout()
+    }
+
+    /// 卡摆定了(这次布局可能动了窗口)就报;量不出卡位置(没上窗口、卡还没量到)或没有屏信息就不报
+    private func reportCardLayout() {
+        guard let card = cardScreenFrame(),
+              let visible = anchorFrame ?? PanelRequest.primaryScreen()?.visibleFrame else { return }
+        onCardLayout?(card, visible)
     }
 
     private func snapWindow(to size: CGSize) {

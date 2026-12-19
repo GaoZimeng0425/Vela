@@ -11,6 +11,7 @@
 
 - 主文案是浮窗里的一句话(`components.floating-line`):那一句回复或提示。
 - 等人放行时是放行的形态,见 `approval-card.md`。
+- 收 Agent 音时玻璃卡旁浮出指点工具栏,见 `pointing-toolbar.md`。
 
 ## 动效
 

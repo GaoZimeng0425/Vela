@@ -1,0 +1,267 @@
+import AppKit
+import ScreenContext
+import Session
+import StatusSurface
+
+/// 笔迹与记号画在任意桌面内容上,不是玻璃上的白阶(`DESIGN.md` 的白阶令牌只管玻璃卡上那几层,
+/// 换不到这一层),不透明度就地具名,便于评审对照。
+private enum InkAlpha {
+    static let inFlightStroke: CGFloat = 0.8   // 进行中的圈选笔画
+    static let finishedLoop: CGFloat = 0.35    // 画完的圈,留到会话结束
+    static let markerBackdrop: CGFloat = 0.65  // 记号胶囊的底(黑)
+    static let markerBorder: CGFloat = 0.2     // 记号胶囊一圈细边(白)
+    static let markerLabel: CGFloat = 0.7      // 记号里「角色「标签」」的白
+    static let strokeHalo: CGFloat = 0.7      // 笔迹下面那层黑边的浓度(按笔迹自己的浓度等比)
+}
+
+/// 覆盖窗的内容视图(每块屏的层装一个):收鼠标手势(图钉 / 圈选)、画进行中的笔画、
+/// 画完的圈与记号。窗口从不成为 key,指针用 tracking area(`.activeAlways`)设,
+/// 不依赖 cursorRect;`acceptsFirstMouse` 放行首击(面板不激活 app,不放行第一下会被吞)。
+@MainActor
+final class PointingOverlayView: NSView {
+    /// 现在装填的工具(nil = 没装填):按下判定与指针都看它;由 `PointingOverlay` 接线
+    var loadedTool: (() -> PointingTool?)?
+    /// 主显示器整块高度:AppKit 坐标 ↔ 屏幕点换算用;由 `PointingOverlay` 接线
+    var primaryHeight: (() -> CGFloat)?
+    /// 按下、开始做一个手势(overlay 据此转 `onGestureBegan` 并收紧其他屏)
+    var onPressBegan: (() -> Void)?
+    /// 手势做完(已按按下那一刻的工具判定过),overlay 恢复穿透并转给 `onGesture`
+    var onGestureDone: ((PointingGesture) -> Void)?
+
+    // 手势进行中(一笔做完或作废就清空)
+    private var pressedAt: CGPoint?
+    private var pressTool: PointingTool?
+    private var stroke: [CGPoint] = []
+    private var cancelled = false
+
+    // 屏上留着的东西(overlay 推过来;进行中的笔画只有自己知道)
+    private var finishedLoops: [[CGPoint]] = []
+    private var markers: [Int: PointingMarker] = [:]
+
+    /// 描边宽度:`DESIGN.md` 没有对应的令牌(它只管玻璃卡上的东西),这里照工单定死
+    private static let inFlightWidth: CGFloat = 2
+    private static let finishedWidth: CGFloat = 1
+    /// 黑边往两侧各宽出多少
+    private static let haloWidth: CGFloat = 1
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+
+    // MARK: - 手势
+
+    override func mouseDown(with event: NSEvent) {
+        guard let tool = loadedTool?(), let height = primaryHeight?() else { return }  // 没装填到不了这里:穿透着
+        pressedAt = PointingOverlay.screenPoint(fromAppKit: appKitPoint(of: event), primaryHeight: height)
+        pressTool = tool
+        stroke = []
+        cancelled = false
+        needsDisplay = true
+        onPressBegan?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard pressedAt != nil, let height = primaryHeight?() else { return }
+        let point = PointingOverlay.screenPoint(fromAppKit: appKitPoint(of: event), primaryHeight: height)
+        stroke = Self.stroke(byAppending: point, to: stroke)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { discardInFlight() }
+        guard !cancelled, let tool = pressTool, let pressedAt else { return }  // 作废过的松开不算数
+        // 按下点与笔画在 mouseDown / dragged 时已换算成屏幕点,这里只做判定
+        let gesture = PointingOverlay.gesture(tool: tool, pressedAt: pressedAt, stroke: stroke)
+        if case .lasso(let loop) = gesture {
+            finishedLoops.append(loop)  // 圈的轮廓留到会话结束,用户看得到自己圈了什么
+        }
+        needsDisplay = true
+        onGestureDone?(gesture)
+    }
+
+    /// 作废正在做的手势(overlay 的 `cancelGesture` 走到这):之后的松开忽略,进行中的笔迹清掉
+    func cancelStroke() {
+        cancelled = true
+        discardInFlight()
+    }
+
+    /// 笔画采样:离上一个点不到 1pt 的点不加——手抖不该把笔画堆成一团
+    static func stroke(byAppending point: CGPoint, to stroke: [CGPoint], minDistance: CGFloat = 1) -> [CGPoint] {
+        if let last = stroke.last, hypot(point.x - last.x, point.y - last.y) < minDistance {
+            return stroke
+        }
+        return stroke + [point]
+    }
+
+    private func discardInFlight() {
+        pressedAt = nil
+        pressTool = nil
+        stroke = []
+        needsDisplay = true
+    }
+
+    /// 事件位置 → AppKit 全局坐标(底左原点):窗口坐标 → 视图所在坐标系之外(即窗口)→ 屏幕;换算成屏幕点在各手势入口自己做
+    private func appKitPoint(of event: NSEvent) -> CGPoint {
+        guard let window else { return event.locationInWindow }
+        return window.convertPoint(toScreen: convert(event.locationInWindow, to: nil))
+    }
+
+    // MARK: - 画
+
+    override func draw(_ dirtyRect: NSRect) {
+        for loop in finishedLoops {
+            strokeOutline(loop, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth, closed: true)
+        }
+        if stroke.count > 1 {
+            strokeOutline(stroke, alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth, closed: false)
+        }
+        drawMarkers()
+    }
+
+    private func strokeOutline(_ points: [CGPoint], alpha: CGFloat, width: CGFloat, closed: Bool) {
+        guard let first = points.first else { return }
+        let path = NSBezierPath()
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.lineWidth = width
+        path.move(to: viewPoint(of: first))
+        for point in points.dropFirst() {
+            path.line(to: viewPoint(of: point))
+        }
+        if closed { path.close() }
+        // 先垫一层黑边:白笔迹画在浅色内容上(白底的文档、网页)也看得见
+        path.lineWidth = width + Self.haloWidth * 2
+        NSColor.black.withAlphaComponent(alpha * InkAlpha.strokeHalo).setStroke()
+        path.stroke()
+        path.lineWidth = width
+        NSColor.white.withAlphaComponent(alpha).setStroke()
+        path.stroke()
+    }
+
+    /// 屏幕点 → 本视图的坐标(经 AppKit 全局坐标换回)
+    private func viewPoint(of point: CGPoint) -> NSPoint {
+        guard let window, let height = primaryHeight?() else { return point }
+        let appKit = PointingOverlay.appKitPoint(fromScreen: point, primaryHeight: height)
+        return convert(window.convertFromScreen(NSRect(origin: appKit, size: .zero)).origin, from: nil)
+    }
+
+    // MARK: - 记号
+
+    /// overlay 每次都推整表:同序号换掉、新序号加上
+    func replaceMarkers(_ markers: [Int: PointingMarker]) {
+        self.markers = markers
+        needsDisplay = true
+    }
+
+    private func drawMarkers() {
+        guard !markers.isEmpty, let window, let height = primaryHeight?() else { return }
+        for marker in markers.values.sorted(by: { $0.ordinal < $1.ordinal }) {
+            let appKit = PointingOverlay.appKitPoint(fromScreen: marker.gesture.anchor, primaryHeight: height)
+            guard window.frame.contains(appKit) else { continue }  // 别的屏的记号由那块屏的层画
+            let base = window.convertFromScreen(NSRect(origin: appKit, size: .zero)).origin
+            drawMarker(marker, at: convert(base, from: nil))
+        }
+    }
+
+    /// 记号胶囊:序号(lead、中等字重、白)+ 认出元素时的「角色「标签」」(caption、白 70%、截 24 字)。
+    /// 角色归一走 `AXSnapshot.Element.shortRole`,标签已被清洗成单行、≤60 字符(PointResolver 的规则)
+    private func drawMarker(_ marker: PointingMarker, at anchor: NSPoint) {
+        let numberFont = NSFont.systemFont(ofSize: DesignTokens.Typography.leadSize, weight: .medium)
+        let detailFont = NSFont.systemFont(ofSize: DesignTokens.Typography.captionSize)
+        let text = NSMutableAttributedString(
+            string: "\(marker.ordinal)",
+            attributes: [.font: numberFont, .foregroundColor: NSColor.white])
+        if let target = marker.target {
+            let detail = " \(AXSnapshot.Element.shortRole(target.role))「\(target.label.prefix(24))」"
+            text.append(NSAttributedString(string: detail, attributes: [
+                .font: detailFont,
+                .foregroundColor: NSColor.white.withAlphaComponent(InkAlpha.markerLabel),
+            ]))
+        }
+        let textSize = text.size()
+        let padding = DesignTokens.Spacing.xs
+        let size = NSSize(width: textSize.width + padding * 2, height: textSize.height + padding * 2)
+        // 放在代表点的右下方一点,不盖住指的东西(视图坐标 y 向下递减)
+        let origin = NSPoint(
+            x: anchor.x + DesignTokens.Spacing.sm,
+            y: anchor.y - DesignTokens.Spacing.sm - size.height)
+        let capsule = NSBezierPath(
+            roundedRect: NSRect(origin: origin, size: size),
+            xRadius: DesignTokens.Radius.full, yRadius: DesignTokens.Radius.full)
+        NSColor.black.withAlphaComponent(InkAlpha.markerBackdrop).setFill()
+        capsule.fill()
+        NSColor.white.withAlphaComponent(InkAlpha.markerBorder).setStroke()
+        capsule.lineWidth = 1
+        capsule.stroke()
+        text.draw(in: NSRect(x: origin.x + padding, y: origin.y + padding, width: textSize.width, height: textSize.height))
+    }
+
+    // MARK: - 指针
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // 这个视图只装这一块 tracking area,装过一次就不再装
+        if trackingAreas.isEmpty {
+            // .activeAlways:窗口不成 key 也要收 cursorUpdate,不能靠 cursorRect
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .cursorUpdate], owner: self))
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard let tool = loadedTool?() else {
+            NSCursor.arrow.set()
+            return
+        }
+        cursor(for: tool).set()
+    }
+
+    /// 图钉用自绘指针(SF Symbol「pin」,热点在针尖),做不出来退回十字;圈选十字
+    private func cursor(for tool: PointingTool) -> NSCursor {
+        switch tool {
+        case .pin: Self.pinCursor ?? .crosshair
+        case .lasso: .crosshair
+        }
+    }
+
+    private static let pinCursor: NSCursor? = makePinCursor()
+
+    /// 图钉指针:「pin」白画、垫黑影——画在任意桌面内容上,亮暗底都要看得见。
+    /// 热点落在符号的左下角(SF Symbol 的 pin 是斜置的图钉,针尖在那头);凭符号形状估的,
+    /// 真机看着不对就调这个点
+    private static func makePinCursor() -> NSCursor? {
+        guard let symbol = NSImage(systemSymbolName: "pin", accessibilityDescription: "图钉")?
+            .withSymbolConfiguration(.init(pointSize: DesignTokens.Typography.iconLgSize, weight: .medium))
+        else { return nil }
+        let image = NSImage(size: symbol.size)
+        image.lockFocus()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)  // 影子的浓度不在令牌里,指针要可见
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 1
+        shadow.set()
+        tinted(symbol, .white)
+            .draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+        image.unlockFocus()
+        return NSCursor(image: image, hotSpot: NSPoint(x: 2, y: 2))
+    }
+
+    /// SF Symbol 是模板图,NSCursor 直接画会回到黑色:经 NSImageView 的 contentTintColor 染成白的
+    private static func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
+        let view = NSImageView(frame: NSRect(origin: .zero, size: image.size))
+        view.image = image
+        view.contentTintColor = color
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return image }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let out = NSImage(size: image.size)
+        out.addRepresentation(rep)
+        return out
+    }
+
+    // MARK: - 首击
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}

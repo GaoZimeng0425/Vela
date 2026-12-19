@@ -1,0 +1,240 @@
+import Testing
+import AppKit
+import StatusSurface
+import Session
+@testable import Vela
+
+// MARK: - 假件
+
+/// 假面板:记录摆位与呈现,不碰真窗口
+@MainActor
+final class FakeToolbarPanel: ToolbarPaneling {
+    let contentSize: CGSize
+    var isVisible = false
+    private(set) var frames: [NSRect] = []
+    private(set) var showCount = 0
+
+    init(contentSize: CGSize) {
+        self.contentSize = contentSize
+    }
+
+    func setFrame(_ frame: NSRect, display: Bool) { frames.append(frame) }
+    func orderFrontRegardless() { isVisible = true; showCount += 1 }
+    func orderOut() { isVisible = false }
+}
+
+/// 测试侧引用盒子(闭包要往里追加,得有引用语义)
+@MainActor
+private final class Box<Value> {
+    var value: Value
+    init(_ value: Value) { self.value = value }
+}
+
+@MainActor
+private func makeToolbar(size: CGSize) -> (PointingToolbar, Box<[FakeToolbarPanel]>) {
+    let panels = Box<[FakeToolbarPanel]>([])
+    let toolbar = PointingToolbar(makePanel: { _ in
+        let fake = FakeToolbarPanel(contentSize: size)
+        panels.value.append(fake)
+        return fake
+    })
+    return (toolbar, panels)
+}
+
+// MARK: - 摆位(frame 的四条规则)
+
+@Suite("PointingToolbarFrame", .timeLimit(.minutes(1)))
+@MainActor
+struct PointingToolbarFrameTests {
+    private let size = CGSize(width: 120, height: 44)
+    private let visible = NSRect(x: 0, y: 0, width: 1000, height: 800)
+
+    @Test("右边放得下:贴卡右缘隔一道间距,竖直与卡居中")
+    func rightSideVerticallyCentered() {
+        let card = NSRect(x: 100, y: 300, width: 400, height: 100)
+        #expect(PointingToolbar.frame(beside: card, in: visible, size: size)
+            == NSRect(x: 512, y: 328, width: 120, height: 44))
+    }
+
+    @Test("竖直方向夹进可用区域:卡贴底、贴顶时工具栏不出屏")
+    func verticalClampsIntoVisible() {
+        // 卡贴底:居中会探出下缘,夹回可用区域底
+        let low = NSRect(x: 100, y: 0, width: 400, height: 40)
+        #expect(PointingToolbar.frame(beside: low, in: visible, size: size).minY == 0)
+        // 卡贴顶:居中会探出上缘,夹回可用区域顶
+        let high = NSRect(x: 100, y: 740, width: 400, height: 90)
+        #expect(PointingToolbar.frame(beside: high, in: visible, size: size)
+            == NSRect(x: 512, y: 756, width: 120, height: 44))
+    }
+
+    @Test("右边放不下、左边放得下:贴卡左缘")
+    func leftSideWhenRightDoesntFit() {
+        let card = NSRect(x: 600, y: 300, width: 380, height: 100)
+        #expect(PointingToolbar.frame(beside: card, in: visible, size: size)
+            == NSRect(x: 468, y: 328, width: 120, height: 44))
+    }
+
+    @Test("两边都放不下:贴可用区域右缘,挪到卡的上沿之上")
+    func aboveCardWhenNeitherSideFits() {
+        let card = NSRect(x: 0, y: 300, width: 1000, height: 100)
+        #expect(PointingToolbar.frame(beside: card, in: visible, size: size)
+            == NSRect(x: 880, y: 412, width: 120, height: 44))
+    }
+
+    @Test("上沿之上放不下:夹回可用区域")
+    func aboveClampsBackIntoVisible() {
+        let card = NSRect(x: 0, y: 700, width: 1000, height: 100)
+        #expect(PointingToolbar.frame(beside: card, in: visible, size: size)
+            == NSRect(x: 880, y: 756, width: 120, height: 44))
+    }
+
+    @Test("卡贴着屏边:贴右屏边的宽卡走左边;贴左屏边的窄卡照常走右边")
+    func cardFlushWithScreenEdge() {
+        let flushRight = NSRect(x: 520, y: 300, width: 480, height: 100)  // maxX == visible.maxX
+        #expect(PointingToolbar.frame(beside: flushRight, in: visible, size: size)
+            == NSRect(x: 388, y: 328, width: 120, height: 44))
+        let flushLeft = NSRect(x: 0, y: 300, width: 200, height: 100)     // minX == visible.minX
+        #expect(PointingToolbar.frame(beside: flushLeft, in: visible, size: size)
+            == NSRect(x: 212, y: 328, width: 120, height: 44))
+    }
+
+    @Test("间距默认取 DesignTokens.Spacing.md")
+    func defaultGapIsMd() {
+        let card = NSRect(x: 100, y: 300, width: 400, height: 100)
+        #expect(PointingToolbar.frame(beside: card, in: visible, size: size)
+            == PointingToolbar.frame(beside: card, in: visible, size: size, gap: DesignTokens.Spacing.md))
+    }
+}
+
+// MARK: - 浮出/收起/装填的窗口行为(假面板,不碰真窗口)
+
+@Suite("PointingToolbar", .timeLimit(.minutes(1)))
+@MainActor
+struct PointingToolbarTests {
+    private let size = CGSize(width: 120, height: 44)
+    private let visible = NSRect(x: 0, y: 0, width: 1000, height: 800)
+
+    @Test("没摆位就 begin:先不浮出;卡位置报来才浮出在算出的位置上")
+    func beginWithoutPlacementWaitsForCardFrame() {
+        let (toolbar, panels) = makeToolbar(size: size)
+        toolbar.begin(keyLabels: [.pin: "⌥1", .lasso: "⌥2"])
+        #expect(panels.value.isEmpty)  // 没位置:连面板都不建
+
+        let card = NSRect(x: 100, y: 300, width: 400, height: 100)
+        toolbar.layout(beside: card, in: visible)
+        #expect(panels.value.count == 1)
+        let panel = panels.value[0]
+        #expect(panel.isVisible)
+        #expect(panel.showCount == 1)
+        #expect(panel.frames.last == PointingToolbar.frame(beside: card, in: visible, size: size))
+    }
+
+    @Test("没浮出时 layout 只记下位置;begin 用记下的位置浮出")
+    func layoutBeforeBeginOnlyRecords() {
+        let (toolbar, panels) = makeToolbar(size: size)
+        let card = NSRect(x: 100, y: 300, width: 400, height: 100)
+        toolbar.layout(beside: card, in: visible)
+        #expect(panels.value.isEmpty)  // 没浮出:不建面板、不显示
+
+        toolbar.begin(keyLabels: [:])
+        #expect(panels.value.count == 1)
+        #expect(panels.value[0].isVisible)
+        #expect(panels.value[0].frames.last == PointingToolbar.frame(beside: card, in: visible, size: size))
+    }
+
+    @Test("浮出后玻璃卡挪了:跟着挪,不重复置前")
+    func layoutMovesVisiblePanelWithoutReordering() {
+        let (toolbar, panels) = makeToolbar(size: size)
+        toolbar.begin(keyLabels: [:])
+        let first = NSRect(x: 100, y: 300, width: 400, height: 100)
+        toolbar.layout(beside: first, in: visible)
+        #expect(panels.value[0].showCount == 1)
+
+        let second = NSRect(x: -1000, y: 400, width: 380, height: 90)  // 换到左边一块窄卡
+        let secondVisible = NSRect(x: -2000, y: 0, width: 2000, height: 1000)
+        toolbar.layout(beside: second, in: secondVisible)
+        #expect(panels.value[0].showCount == 1)  // 已在屏上:只挪位
+        #expect(panels.value[0].frames.count == 2)
+        #expect(panels.value[0].frames[1] == PointingToolbar.frame(beside: second, in: secondVisible, size: size))
+    }
+
+    @Test("end 收起;之后的 layout 只记位置;再 begin 用新位置浮出")
+    func endHidesAndLayoutAfterEndOnlyRecords() throws {
+        let (toolbar, panels) = makeToolbar(size: size)
+        toolbar.begin(keyLabels: [:])
+        toolbar.layout(beside: NSRect(x: 100, y: 300, width: 400, height: 100), in: visible)
+        #expect(panels.value[0].isVisible)
+
+        toolbar.end()
+        #expect(!panels.value[0].isVisible)
+
+        let newCard = NSRect(x: 600, y: 300, width: 380, height: 100)
+        toolbar.layout(beside: newCard, in: visible)
+        let panel = try #require(panels.value.first)
+        #expect(!panel.isVisible)          // 没浮出:只记下位置
+        #expect(panel.frames.count == 1)   // 没有新的摆位
+
+        toolbar.begin(keyLabels: [:])
+        #expect(panel.isVisible)
+        #expect(panel.frames.count == 2)
+        #expect(panel.frames[1] == PointingToolbar.frame(beside: newCard, in: visible, size: size))
+    }
+
+    @Test("装填态:那个工具亮着;nil 都不亮;工具键的图例文字进模型")
+    func setLoadedAndKeyLabelsReachTheModel() {
+        let (toolbar, _) = makeToolbar(size: size)
+        #expect(toolbar.model.loaded == nil)
+
+        toolbar.setLoaded(.lasso)
+        #expect(toolbar.model.loaded == .lasso)
+        toolbar.setLoaded(nil)
+        #expect(toolbar.model.loaded == nil)
+
+        toolbar.begin(keyLabels: [.pin: "⌥1"])
+        #expect(toolbar.model.keyLabels == [.pin: "⌥1"])
+    }
+
+    @Test("点按钮:模型转给 onTap")
+    func tapRelayForwardsToOnTap() {
+        let (toolbar, _) = makeToolbar(size: size)
+        let taps = Box<[PointingTool]>([])
+        toolbar.onTap = { taps.value.append($0) }
+
+        toolbar.model.onTap?(.pin)
+        toolbar.model.onTap?(.lasso)
+        #expect(taps.value == [.pin, .lasso])
+    }
+}
+
+// MARK: - 真面板的配置(建出来断言,不上屏)
+
+@Suite("PointingToolbarPanel", .timeLimit(.minutes(1)))
+@MainActor
+struct PointingToolbarPanelTests {
+    @Test("绝不夺焦;透明、系统投影、整条可点;创建即隐藏")
+    func realPanelNeverBecomesKeyOrMainAndIsOverlayReady() {
+        let hosting = PointingToolbarHostingView(rootView: PointingToolbarView(model: PointingToolbarModel()))
+        let panel = PointingToolbar.makeRealPanel(contentView: hosting)
+        // 已知坑:nonactivating 的 NSPanel canBecomeKey 默认 true —— 子类重写必须生效
+        #expect(!panel.canBecomeKey)
+        #expect(!panel.canBecomeMain)
+        #expect(panel.styleMask.contains(.borderless) && panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.level == .floating)
+        #expect(panel.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary])
+        #expect(!panel.isOpaque)
+        #expect(panel.backgroundColor == .clear)
+        #expect(panel.hasShadow)  // 卡自己不画投影,系统跟着卡的轮廓画
+        #expect(!panel.ignoresMouseEvents)
+        #expect(!panel.isReleasedWhenClosed)
+        #expect(!panel.isVisible)
+        #expect(hosting.acceptsFirstMouse(for: nil))  // 不成 key 的窗口第一下点击不被吞
+    }
+
+    @Test("内容尺寸取自 SwiftUI 内容的理想尺寸")
+    func contentSizeComesFromHostingFittingSize() {
+        let hosting = PointingToolbarHostingView(rootView: PointingToolbarView(model: PointingToolbarModel()))
+        let panel = RealToolbarPanel(panel: PointingToolbar.makeRealPanel(contentView: hosting), hosting: hosting)
+        #expect(panel.contentSize == hosting.fittingSize)
+        #expect(panel.contentSize.width > 0)
+    }
+}
