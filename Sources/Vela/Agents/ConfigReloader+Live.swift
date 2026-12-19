@@ -10,7 +10,7 @@ extension ConfigReloader {
         ConfigReloader(.init(
             agentsDirectory: VelaHome.url("agents"), skillsDirectory: VelaHome.url("skills"),
             reloadMCP: { await mcp.reload() },
-            reloadHooks: { await hooks.reload() }, makeWorker: makeWorker,
+            reloadHooks: { hooks.reload() }, makeWorker: makeWorker,
             replaceWorkers: { runners in
                 var routeProblem: String?
                 let swap = await agents.replaceWorkers(runners) { kinds in
