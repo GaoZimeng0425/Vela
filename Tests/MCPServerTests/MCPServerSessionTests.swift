@@ -488,4 +488,23 @@ struct MCPTimeoutTests {
         await #expect(throws: CancellationError.self) { try await TestWaits.result(caller) }
         #expect(ContinuousClock.now - started < .seconds(1))
     }
+
+    /// 操作被起了几次
+    private actor Started {
+        var count = 0
+        func bump() { count += 1 }
+    }
+
+    @Test("进来之前就已经被停止:操作根本不起,再快也交不回结果(重复两千次:机器忙的时候停止信号会晚于操作到)")
+    func cancelledBeforeEnteringNeverStartsTheOperation() async throws {
+        let started = Started()
+        for _ in 0..<2_000 {
+            let caller = Task { () -> Int in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return try await withTimeout({ await started.bump(); return 42 }, within: .seconds(5))
+            }
+            await #expect(throws: CancellationError.self) { try await TestWaits.result(caller) }
+        }
+        #expect(await started.count == 0)
+    }
 }

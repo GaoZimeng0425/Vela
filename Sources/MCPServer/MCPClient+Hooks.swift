@@ -57,6 +57,9 @@ extension MCPClient {
     /// 被停止抛 `CancellationError`
     public func callHook(server: String, tool: String, arguments: JSONValue, within timeout: Duration,
                          config: @Sendable () -> MCPConfig) async throws -> MCPHookReply {
+        // 开工前就已经被停止:先于一切(与 withTimeout 入口那一眼同一个规矩)。放在配置、参数校验后面的话,
+        // 停止会被报成「mcp.json 里没有这个 server」这类失败,上游当成钩子失败去报、规则写了失败时拦下还会拦
+        try Task.checkCancellation()
         guard let definition = config().server(named: server) else {
             return MCPHookReply(text: nil, problem: "mcp.json 里没有「\(server)」这个 server")
         }
