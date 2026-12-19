@@ -71,7 +71,8 @@ struct MainAgentSkillInputTests {
     @Test("系统提示词每轮现接 skill 目录;目录变了,同一次运行里的下一轮重记一条系统提示词")
     func catalogJoinsSystemPrompt() async {
         let model = ControlledModel([ControlledModel.say("一"), ControlledModel.say("二")], holding: [1])
-        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: Panel(), modelName: "m",
+        // 目录跟着 load_skill 走(ADR-0037 第 10 条):工具目录里有它才接,所以这里的假工具目录带上它(应用里接了 skill 库就有)
+        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(names: ["click", "load_skill"]), status: Panel(), modelName: "m",
                                    skillCatalog: Catalog(["\n可用的 skill:\n- a:甲", "\n可用的 skill:\n- a:甲\n- b:乙"]))
         main.receive(.person(id: "event:1", source: .text, transcript: "你好"))
         await model.waitForRequests(1)

@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+
+/// ZCode 这边接 Ruflo 的接线(AGENTS.md「开发流程」):工作区级 `.zcode/config.json` 里的工具服务和钩子,
+/// 必须和 Claude Code 那边的 `.mcp.json`、`.claude/settings.json` 说的是同一件事。两边各写一份、没人对账的话,
+/// Ruflo 升级改写了那边,这边就悄悄落后——所以照着源头逐条比
+@Suite("ZCode 接 Ruflo 的接线与 Claude Code 那边一致", .timeLimit(.minutes(1)))
+struct ZcodeRufloWiringTests {
+    private static let root = URL(fileURLWithPath: #filePath)  // Tests/VelaTests/本文件 → 仓库根
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    /// ZCode 认的钩子事件只有这 7 种(它自带的配置指南里写死的)。Ruflo 另用的压缩前、会话结束、子代理结束挂不上
+    private static let zcodeEvents: Set<String> = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
+                                                   "PostToolUse", "PostToolUseFailure", "Stop"]
+
+    private static func load(_ path: String) throws -> [String: Any] {
+        let data = try Data(contentsOf: root.appendingPathComponent(path))
+        let parsed = try JSONSerialization.jsonObject(with: data)
+        return try #require(parsed as? [String: Any], "\(path) 不是一份 JSON 对象")
+    }
+
+    /// `dictionary[key]` 那一层,必须是对象
+    private static func table(_ key: String, in dictionary: [String: Any]) throws -> [String: Any] {
+        try #require(dictionary[key] as? [String: Any], "缺 \(key),或它不是对象")
+    }
+
+    /// 一份钩子配置摊平成一条钩子一条:(事件, 匹配规则, 钩子)。匹配规则没写的记作「(全部)」
+    private static func hookRows(_ events: [String: Any]) throws -> [(event: String, matcher: String, hook: [String: Any])] {
+        var rows: [(event: String, matcher: String, hook: [String: Any])] = []
+        for event in events.keys.sorted() {
+            for entry in try #require(events[event] as? [[String: Any]], "\(event) 的钩子不是数组") {
+                for hook in try #require(entry["hooks"] as? [[String: Any]], "\(event) 有一组没有 hooks") {
+                    rows.append((event, entry["matcher"] as? String ?? "(全部)", hook))
+                }
+            }
+        }
+        return rows
+    }
+
+    /// 一条钩子写成一行。类型、命令、时限、出错时的处置,改了任何一样这一行就不一样
+    private static func line(_ row: (event: String, matcher: String, hook: [String: Any])) throws -> String {
+        let hook = row.hook
+        let timeout = try #require(hook["timeoutMs"] as? Int, "\(row.event) 的钩子没有写时限")
+        return [row.event, row.matcher, hook["type"] as? String ?? "", hook["command"] as? String ?? "",
+                "\(timeout)", hook["onError"] as? String ?? ""].joined(separator: " | ")
+    }
+
+    /// Claude Code 那边的一条钩子换成 ZCode 的写法,好逐行比。时限:那边 `timeout` 的单位是秒(里面写的 15000、10000、
+    /// 5000 等于没上限,30 是真的 30 秒),ZCode 只收毫秒——同一个数当毫秒用,不足 1000 的按秒换,上限落到 5–30 秒。
+    /// 没写类型就是 command;那边钩子出错本来就不拦操作,对应这边的 onError: allow
+    private static func asZcodeHook(_ claudeHook: [String: Any]) throws -> [String: Any] {
+        let timeout = try #require(claudeHook["timeout"] as? Int)
+        return ["type": "command", "command": claudeHook["command"] as? String ?? "",
+                "timeoutMs": timeout >= 1000 ? timeout : timeout * 1000, "onError": "allow"]
+    }
+
+    @Test("工具服务:ZCode 起的是和 Claude Code 同一个 Ruflo 服务(同一条命令、同一套环境变量、落在仓库主目录)")
+    func mcpServerMatchesClaudeCode() throws {
+        let claude = try Self.table("claude-flow", in: Self.table("mcpServers", in: Self.load(".mcp.json")))
+        let zcode = try Self.table("ruflo", in: Self.table("servers", in: Self.table("mcp", in: Self.load(".zcode/config.json"))))
+        #expect(zcode["type"] as? String == "stdio")
+        // ZCode 那边经一层 shell 起:${HOME} 由 shell 展开,不靠 ZCode 认不认这个写法。先挪到仓库主目录再起——
+        // ZCode 没有不自动启动的开关,会话开在工作树里也会起一份,而 Ruflo 的记忆库按进程当前目录找(.swarm/);
+        // 「git 的公共目录」的上一层就是主检出,仓库之外 git 找不到时原地不动
+        let command = try #require(claude["command"] as? String)
+        let arguments = try #require(claude["args"] as? [String])
+        let project = #"P="${ZCODE_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}"; cd "$P" 2>/dev/null; G="$(git rev-parse --git-common-dir 2>/dev/null)"; [ -n "$G" ] && cd "$G/.." 2>/dev/null; "#
+        #expect(zcode["command"] as? String == "/bin/sh")
+        #expect(zcode["args"] as? [String] == ["-c", "\(project)exec \"\(command)\" \(arguments.joined(separator: " "))"])
+        #expect(zcode["env"] as? [String: String] == claude["env"] as? [String: String])
+    }
+
+    @Test("钩子:ZCode 认的事件,挂的钩子与 Claude Code 那边逐条一样;认不得的不挂;时限按规则换算;出错不拦操作")
+    func hooksMirrorClaudeCode() throws {
+        let claude = try Self.table("hooks", in: Self.load(".claude/settings.json"))
+        let config = try Self.table("hooks", in: Self.load(".zcode/config.json"))
+        #expect(config["enabled"] as? Bool == true)
+        let events = try Self.table("events", in: config)
+        #expect(Set(events.keys).isSubset(of: Self.zcodeEvents))
+        let claudeRows = try Self.hookRows(claude).filter { Self.zcodeEvents.contains($0.event) }
+        #expect(!claudeRows.isEmpty)
+        let expected = try claudeRows.map { try Self.line(($0.event, $0.matcher, try Self.asZcodeHook($0.hook))) }
+        let actual = try Self.hookRows(events).map { try Self.line($0) }
+        #expect(actual == expected)
+    }
+
+    @Test("技能:ZCode 这边的技能目录链到 Ruflo 的技能目录")
+    func skillsLinkToRufloSkills() throws {
+        let link = Self.root.appendingPathComponent(".zcode/skills")
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == "../.claude/skills")
+        #expect(FileManager.default.fileExists(atPath: link.path))
+    }
+}

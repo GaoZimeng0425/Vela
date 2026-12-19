@@ -382,7 +382,7 @@ struct HookWireTests {
             let reply = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
             #expect(reply == .noOpinion)
         }
-        #expect(external.problems == ["回包不是一个 JSON 对象", "回的内容翻译不成 callWillExecute 的结论"])
+        #expect(external.problems == ["回包不是一个 JSON 对象", "回的内容翻译不成 tools/pre-execute 的结论"])
     }
 
     @Test("外部挂钩抛的错接住当没意见;停止原样放出去")
@@ -475,7 +475,7 @@ struct HookWireTests {
         #expect(try await events.emit(ReplyWillRecord(step: 2, reply: reply, wrapUp: false)).replacement == nil)
         let kept = try #require(try await events.emit(ReplyWillRecord(step: 3, reply: reply, wrapUp: false)).replacement)
         #expect(kept.text == "看点" && kept.calls.map(\.name) == ["look", "click"])
-        #expect(external.problems == ["回的内容翻译不成 replyWillRecord 的结论", "回的内容翻译不成 replyWillRecord 的结论"])
+        #expect(external.problems == ["回的内容翻译不成 agent/reply 的结论", "回的内容翻译不成 agent/reply 的结论"])
     }
 
     // MARK: - 走真循环

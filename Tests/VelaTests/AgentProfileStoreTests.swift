@@ -110,24 +110,62 @@ struct AgentProfileStoreTests {
         try write(#"{"summary": "查资料", "systemPrompt": "你来查。", "mcp": ["notes"]}"#, named: "research.json", in: dir)
         try write(#"{"mcp": ["github"]}"#, named: "desktop.json", in: dir)
         try write(#"{"summary": "坏文件", "colour": 1}"#, named: "rewrite.json", in: dir)
-        try write(#"{"summary": "冒充主 Agent", "systemPrompt": "x"}"#, named: "main.json", in: dir)
+        try write(#"{"summary": "冒充干活 Agent", "systemPrompt": "x"}"#, named: "board.json", in: dir)
         try write("不是 json", named: "notes.txt", in: dir)
         try write(#"{"summary": "大写扩展名", "systemPrompt": "x"}"#, named: "writer.JSON", in: dir)
 
         let loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.added == ["research", "writer"])
         #expect(loaded.overridden == ["desktop"])
+        #expect(loaded.main == AgentProfile.main)  // 没有 main.json:内建的那份
         #expect(loaded.profiles.map(\.id) == ["desktop", "research", "rewrite", "writer"])
         #expect(loaded.profiles.first { $0.id == "desktop" }?.mcpServers == ["github"])
         #expect(loaded.profiles.first { $0.id == "rewrite" } == AgentProfile.rewrite)  // 坏的没采用,内建的原样
         #expect(loaded.problems == [
-            "main.json:「main」是系统留着的名字,换一个",
+            "board.json:「board」是系统留着的名字,换一个",
             "notes.txt:只认 .json 文件,一个文件一种 agent",
             "rewrite.json:有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、skills、summary、systemPrompt、tools、usesScreen)",
         ])
         #expect(AgentProfileStore.load(from: dir.appendingPathComponent("nope")).profiles == AgentProfile.builtinWorkers)
-        #expect(AgentProfileStore.reservedIDs.isSuperset(of: ["main", "board", "app", "voice", "keyboard", "webhook", "schedule",
+        #expect(AgentProfileStore.reservedIDs.isSuperset(of: ["board", "app", "voice", "keyboard", "webhook", "schedule",
                                                               "progress", "completed", "stop"]))
+        #expect(!AgentProfileStore.reservedIDs.contains("main"))  // 它固定是主 Agent 自己那份配置的名字
+    }
+
+    @Test("main.json 是主 Agent 的配置(ADR-0037):同一个格式,写了的换掉、没写的沿用内建;坏的不采用;用不上的字段写了算错;它不当干活 Agent")
+    func mainProfileOverridesBuiltin() throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let builtin = AgentProfile.main
+
+        try write(#"{"mcp": ["pulse"], "skills": ["unslop"], "tools": ["dispatch_task", "mcp__pulse__*"], "systemPrompt": "自己能做的自己做"}"#,
+                  named: "main.json", in: dir)
+        var loaded = AgentProfileStore.load(from: dir)
+        #expect(loaded.main == AgentProfile(id: "main", summary: builtin.summary, systemPrompt: "自己能做的自己做",
+                                           toolNames: ["dispatch_task", "mcp__pulse__*"], observesScreen: false, usesScreen: false,
+                                           skillNames: ["unslop"], mcpServers: ["pulse"]))
+        #expect(loaded.overridden == ["main"])
+        #expect(!loaded.profiles.contains { $0.id == "main" })
+        #expect(loaded.problems.isEmpty)
+
+        // 只写 mcp:提示词等沿用内建的
+        try write(#"{"mcp": ["pulse"]}"#, named: "main.json", in: dir)
+        loaded = AgentProfileStore.load(from: dir)
+        #expect(loaded.main == AgentProfile(id: "main", summary: builtin.summary, systemPrompt: builtin.systemPrompt,
+                                           observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
+
+        // 坏的:不采用,内建的原样,问题带文件名
+        try write(#"{"mcp": ["Bad Name"]}"#, named: "main.json", in: dir)
+        loaded = AgentProfileStore.load(from: dir)
+        #expect(loaded.main == builtin)
+        #expect(loaded.overridden == [])
+        #expect(loaded.problems == ["main.json:mcp 要是名字的数组,每个是1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线"])
+
+        // 用不上的字段:整个文件不采用,不说清就静默忽略
+        try write(#"{"mcp": ["pulse"], "observesScreen": true, "maxConcurrent": 2}"#, named: "main.json", in: dir)
+        loaded = AgentProfileStore.load(from: dir)
+        #expect(loaded.main == builtin)
+        #expect(loaded.problems == ["main.json:主 Agent 不看屏幕、不动键鼠、一次只跑一轮,observesScreen、maxConcurrent 用不上,写了不采用"])
     }
 
     @Test("路由表认用户定义的 agent:默认表给它节点与三条路由,校验规则认它,主 Agent 能派的活里有它的一句话说明")

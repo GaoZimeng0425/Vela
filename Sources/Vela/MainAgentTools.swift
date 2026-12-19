@@ -4,8 +4,9 @@ import Foundation
 import Session
 import TaskBoard
 
-/// 主 Agent 的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、记下来;接了 skill 库时另有取 skill 正文
-/// (ADR-0030,只读)。没有任何执行类工具。
+/// 主 Agent 自己的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、记下来;接了 skill 库时另有取 skill 正文
+/// (ADR-0030,只读)。这里没有执行类工具;主 Agent 能用哪些由它那份配置定(ADR-0037):配置里写了工具名单的只给名单里的,
+/// 挂了 MCP server 的,组装根把那些工具接在后面、调用要放行。
 /// 翻记录与记下来的实现在 `MainAgentTools+Memory.swift`。
 /// 派活与停止都是发事件:用当前这一轮输入的产出句柄发,hub 按它推深度与根序号;发不出去(路由表不收)当场返回失败。
 @MainActor
@@ -13,7 +14,8 @@ final class MainAgentTools: ToolExecuting {
     nonisolated static let stopToolName = "stop_task"
     nonisolated static let searchToolName = "search_history"
     nonisolated static let saveToolName = "save_note"
-    nonisolated static let loadSkillToolName = "load_skill"
+    /// 与运行器里的名字是同一个来源(skill 目录跟着这个工具走,ADR-0037 第 10 条)
+    nonisolated static let loadSkillToolName = MainAgentToolName.loadSkill
 
     /// 能派的活:路由表里的干活 Agent(4.5 第 7 条),带各自的一句话说明
     private var kinds: [(id: String, summary: String)]

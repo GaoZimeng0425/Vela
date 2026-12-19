@@ -36,6 +36,10 @@ struct TaskCardRow: View {
     let taskID: String
     let entry: ChatFeed.TaskEntry?
     let actions: ChatTaskActions
+    /// 点开、收起这张卡的时候说一声(参数是点开没有)。对话窗口借它让列表停住——点开是看历史,列表要是接着跟,
+    /// 展开的这一片会把列表拽到底(见 ChatScrollFollow.historyOpened);任务面板的浮窗不传。
+    /// 只在点的时候报:一开始就摊开的卡(`startsExpanded`)不报它一开始是开着的,所以传了回调就别同时让它一开始摊开
+    let onExpansionChange: ((Bool) -> Void)?
     /// 卡上的用量一行从这里读(会话层的 `TaskEntry` 没有用量;桥转交看板的卡时另记一份)
     @ObservedObject var usageFeed: TaskUsageFeed
 
@@ -43,18 +47,22 @@ struct TaskCardRow: View {
 
     /// startsExpanded:一开始就展开步骤(任务面板的浮窗一个窗只放一件任务,直接摊开)
     init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, usageFeed: TaskUsageFeed = .shared,
-         startsExpanded: Bool = false) {
+         startsExpanded: Bool = false, onExpansionChange: ((Bool) -> Void)? = nil) {
         self.taskID = taskID
         self.entry = entry
         self.actions = actions
         self.usageFeed = usageFeed
+        self.onExpansionChange = onExpansionChange
         _expanded = State(initialValue: startsExpanded)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Button { expanded.toggle() } label: { summaryLine }
+                Button {
+                    expanded.toggle()
+                    onExpansionChange?(expanded)
+                } label: { summaryLine }
                     .buttonStyle(.plain)
                     .accessibilityLabel("任务 \(taskID),\(entry?.stage.title ?? "状态未知")")
                 stopButton
@@ -163,9 +171,12 @@ private struct StageBadge: View {
 }
 
 /// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
-/// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断
-private struct ApprovalBar: View {
+/// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断。
+/// 任务卡上出在收起行之下、缩进到文字那儿;主 Agent 自己调工具要放行时出在对话窗口里这一轮「进行中」的位置
+/// (ADR-0037 第 5 条),贴着回复那一侧、不缩进
+struct ApprovalBar: View {
     let taskID: String
+    var indent: CGFloat = 20
     @ObservedObject var approvals: TaskCardApprover
 
     var body: some View {
@@ -181,7 +192,7 @@ private struct ApprovalBar: View {
                     alwaysAllow: pending.alwaysScope.map { _ in { approvals.alwaysAllow(taskID: taskID) } },
                     approve: { approvals.decide(taskID: taskID, approved: true) })
             }
-            .padding(.leading, 20)
+            .padding(.leading, indent)
         }
     }
 }

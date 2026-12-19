@@ -320,16 +320,8 @@ public final class WorkerAgentRunner {
         // Webhook、定时起头的任务一律按「标准」、不套「始终允许」清单(ADR-0025):面板上的档位是用户当面选的,管不到后台
         let live = origin == .person ? permissions : nil
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
-                                  memory: memory, permissions: live, onDecision: { decision in
-                                      // 门控裁决直接追加进这场会话(ADR-0033 第 11.3 节);日志的锁自己管并发
-                                      if let payload = try? JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(decision)) {
-                                          do {
-                                              try session.append(.plugin(PluginRecord(type: VelaRecordType.gate.rawValue, data: payload)))
-                                          } catch {
-                                              DebugLog.write("门控裁决没记进会话:\(error)")
-                                          }
-                                      }
-                                  })
+                                  memory: memory, permissions: live,
+                                  onDecision: { GateRecording.append($0, to: session) })  // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
         let listed = KnownTools(inner: gated)
         let landed = landing(listed)  // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
@@ -523,19 +515,22 @@ struct AllowlistedTools: ToolExecuting {
     }
 }
 
-/// 只读规划档(ADR-0025):目录只留只看不动的工具,别的调用以失败回喂;其余档位原样透传。
+/// 只读规划档(ADR-0025):目录只留 `keeps` 认可的工具,别的调用以失败回喂;其余档位原样透传。
 /// 包在门控外面:被它挡下的调用到不了门控,不会为一个做不了的动作弹审批。
+/// 干活 Agent 留的是只看不动的几个;主 Agent 留的是它自己的工具,挂上来的 MCP 工具这一档都不能调(ADR-0037 第 6 条)
 struct PlanningLimitedTools: ToolExecuting {
     let inner: any ToolExecuting
     let permissions: PermissionState?
+    var keeps: @Sendable (String) -> Bool = { AgentProfile.planningTools.contains($0) }
+    var refusal: String = "只能看屏幕、读图、查控件、查应用、打开应用"
 
     var specs: [ToolSpec] {
-        limiting ? inner.specs.filter { AgentProfile.planningTools.contains($0.name) } : inner.specs
+        limiting ? inner.specs.filter { keeps($0.name) } : inner.specs
     }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
-        guard limiting, !AgentProfile.planningTools.contains(call.name) else { return try await inner.execute(call) }
-        return .failure("现在是只读规划档,做不了 \(call.name):只能看屏幕、读图、查控件、查应用、打开应用")
+        guard limiting, !keeps(call.name) else { return try await inner.execute(call) }
+        return .failure("现在是只读规划档,做不了 \(call.name):\(refusal)")
     }
 
     private var limiting: Bool { permissions?.mode == .readOnly }

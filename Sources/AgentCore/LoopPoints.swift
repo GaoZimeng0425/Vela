@@ -68,7 +68,7 @@ public struct RunDidStart: LoopEvent, Equatable {
     public let stepLimit: Int
 
     public init(stepLimit: Int) { self.stepLimit = stepLimit }
-    public static let name = "runDidStart"
+    public static let name = "agent/run-start"
 }
 
 /// 一轮开头的输入(ADR-0028 第 1 节第 11 条):由循环入账,运行器不再自己入账——「用户的话进来时」只有一条路
@@ -102,7 +102,7 @@ public struct InputDidArrive: LoopEvent, Equatable {
         self.opening = opening
     }
 
-    public static let name = "inputDidArrive"
+    public static let name = "agent/inbox/claimed"
 }
 
 /// 上一步里一个调用的下场:入账的结果,和它是不是真的送进了执行器
@@ -142,7 +142,7 @@ public struct StepBoundary: LoopEvent, Equatable {
         self.last = last
     }
 
-    public static let name = "stepBoundary"
+    public static let name = "agent/pre-step"
 }
 
 /// 原地打转是哪一路信号认出来的(ADR-0026 第 8 节):对用户都叫「原地打转」,任务卡与会话记录的详情照它写
@@ -217,7 +217,7 @@ public struct CompactionWillRun: LoopEvent, Equatable {
         self.envelope = envelope
     }
 
-    public static let name = "compactionWillRun"
+    public static let name = "agent/pre-compaction"
 }
 
 public struct CompactionDecision: LoopVerdict {
@@ -248,7 +248,7 @@ public struct ObservationWillRecord: LoopEvent, Equatable {
                                                           capturedAt: observation.capturedAt))
     }
 
-    public static let name = "observationWillRecord"
+    public static let name = "agent/observation"
 }
 
 /// 改写或替换后的观察;没意见为 nil
@@ -307,7 +307,7 @@ public struct RequestWillSend: LoopEvent, Equatable {
         Self(step: step, request: request, controls: reply)
     }
 
-    public static let name = "requestWillSend"
+    public static let name = "agent/request"
 }
 
 /// 请求出错后:这次请求出错了,客户端已经分好类(ADR-0026 4.1)。能说重试(等多久、整步重发)或明确放弃;
@@ -325,7 +325,7 @@ public struct RequestDidFail: LoopEvent {
         self.error = error
     }
 
-    public static let name = "requestDidFail"
+    public static let name = "agent/request-error"
 }
 
 public struct RetryDecision: LoopVerdict {
@@ -368,7 +368,7 @@ public struct ReplyWillRecord: LoopEvent, Equatable {
                     wrapUp: wrapUp)
     }
 
-    public static let name = "replyWillRecord"
+    public static let name = "agent/reply"
 }
 
 /// 减之后的回复(只减文字与调用,思考不归它改);没意见为 nil
@@ -444,7 +444,7 @@ public struct PlanCalls: LoopEvent, Equatable {
         declarations.indices.contains(index) ? declarations[index] : .unknown
     }
 
-    public static let name = "planCalls"
+    public static let name = "tools/plan"
 }
 
 /// 一个调用怎么处置
@@ -495,7 +495,7 @@ public struct CallWillExecute: LoopEvent, Equatable {
         self.call = call
     }
 
-    public static let name = "callWillExecute"
+    public static let name = "tools/pre-execute"
 }
 
 public struct CallBlock: LoopVerdict {
@@ -530,7 +530,7 @@ public struct ResultWillRecord: LoopEvent, Equatable {
                                                         image: reply.image ?? result.image, effect: result.effect))
     }
 
-    public static let name = "resultWillRecord"
+    public static let name = "tools/post-execute"
 }
 
 /// 改写后的回喂文字与附图;nil 的那项不动。几个挂钩各改一项时按项合——前面的改文字、后面的只补图,两样都留
@@ -578,7 +578,7 @@ public struct TurnWillEnd: LoopEvent, Equatable {
         self.step = step
     }
 
-    public static let name = "turnWillEnd"
+    public static let name = "agent/turn-stopping"
 }
 
 public struct TurnEndDecision: LoopReply {
@@ -623,7 +623,7 @@ public struct TurnDidEnd: LoopEvent, Equatable {
 
     public init(outcome: LoopOutcome) { self.outcome = outcome }
 
-    public static let name = "turnDidEnd"
+    public static let name = "agent/turn-end"
 }
 
 /// 出错中止的原因
@@ -645,5 +645,5 @@ public struct RunDidEnd: LoopEvent {
         self.failure = failure
     }
 
-    public static let name = "runDidEnd"
+    public static let name = "agent/run-end"
 }

@@ -28,7 +28,7 @@ struct HookConfigTests {
     @Test("一条处理器照 Claude Code 的写法:server、tool、input;type 可写可不写")
     func parsesRules() throws {
         let config = try #require(try parse(#"""
-            {"hooks": {"callWillExecute": [
+            {"hooks": {"tools/pre-execute": [
                 {"type": "mcp_tool", "server": "guard", "tool": "check_action",
                  "input": {"tool": "${call.name}", "arguments": "${call.arguments}", "step": "${step}"}}
             ]}}
@@ -48,7 +48,7 @@ struct HookConfigTests {
     @Test("timeout 是秒(可以是小数);onFailure 写 block 才在失败时拦;同一个事件上几条规则按先后")
     func defaultsAndOptions() throws {
         let config = try #require(try parse(#"""
-            {"hooks": {"stepBoundary": [
+            {"hooks": {"agent/pre-step": [
                 {"server": "a", "tool": "one", "timeout": 2.5, "onFailure": "block"},
                 {"server": "b", "tool": "two", "onFailure": "continue"},
                 {"server": "b", "tool": "cap", "timeout": 60}
@@ -65,7 +65,7 @@ struct HookConfigTests {
     func empty() throws {
         #expect(try parse("{}").get().isEmpty)
         #expect(try parse(#"{"hooks": {}}"#).get().isEmpty)
-        #expect(try parse(#"{"hooks": {"callWillExecute": []}}"#).get().isEmpty)
+        #expect(try parse(#"{"hooks": {"tools/pre-execute": []}}"#).get().isEmpty)
     }
 
     @Test("认不得的字段、事件名、写法的值都算错;一个文件里的错一次报全")
@@ -76,8 +76,8 @@ struct HookConfigTests {
         let all = problems(#"""
             {"hooks": {
               "PreToolUse": [{"server": "a", "tool": "b"}],
-              "callWillExecute": {"server": "a", "tool": "b"},
-              "textDelta": [
+              "tools/pre-execute": {"server": "a", "tool": "b"},
+              "agent/assistant-stream-chunk": [
                 {"server": "a", "tool": "b", "mcp_server": "x"},
                 {"server": "a", "tool": "b", "type": "http"},
                 {"server": "", "tool": "b"},
@@ -94,7 +94,7 @@ struct HookConfigTests {
             """#)
         #expect(all.count == 12)
         #expect(all.contains { $0.contains("认不得的事件「PreToolUse」") })
-        #expect(all.contains { $0.contains("hooks.callWillExecute 要是数组") })
+        #expect(all.contains { $0.contains("hooks.tools/pre-execute 要是数组") })
         #expect(all.contains { $0.contains("有认不得的字段「mcp_server」") })
         #expect(all.contains { $0.contains(#"type 只认 "mcp_tool""#) })
         #expect(all.contains { $0.contains("缺 server") })
@@ -102,7 +102,7 @@ struct HookConfigTests {
         #expect(all.contains { $0.contains("input 要是对象") })
         #expect(all.contains { $0.contains("timeout 要是正数(秒),最大 60") })
         #expect(all.contains { $0.contains(#"onFailure 只认 "continue" 或 "block""#) })
-        #expect(all.contains { $0.contains("hooks.textDelta[10] 与同一事件上的另一条重复了(a/g)") })
+        #expect(all.contains { $0.contains("hooks.agent/assistant-stream-chunk[10] 与同一事件上的另一条重复了(a/g)") })
     }
 
     // MARK: - 读文件
@@ -118,18 +118,18 @@ struct HookConfigTests {
         let loader = loader(in: dir)
         let missing = loader.reload()
         #expect(missing.origin == .none && missing.config.isEmpty)
-        try write(#"{"hooks": {"textDelta": [{"server": "a", "tool": "b"}]}}"#, to: loader.url)
+        try write(#"{"hooks": {"agent/assistant-stream-chunk": [{"server": "a", "tool": "b"}]}}"#, to: loader.url)
         let first = loader.reload()
         #expect(first.origin == .file && first.config.rules.count == 1)
         #expect(loader.reload().generation == first.generation)
-        try write(#"{"hooks": {"textDelta": [{"server": "a", "tool": "b"}, {"server": "a", "tool": "c"}]}}"#, to: loader.url)
+        try write(#"{"hooks": {"agent/assistant-stream-chunk": [{"server": "a", "tool": "b"}, {"server": "a", "tool": "c"}]}}"#, to: loader.url)
         let changed = loader.reload()
         #expect(changed.generation == first.generation + 1)
         #expect(changed.config.rules.count == 2)
         // 删掉再写回同一份:也算换了一版
         try FileManager.default.removeItem(at: loader.url)
         #expect(loader.reload().config.isEmpty)
-        try write(#"{"hooks": {"textDelta": [{"server": "a", "tool": "b"}, {"server": "a", "tool": "c"}]}}"#, to: loader.url)
+        try write(#"{"hooks": {"agent/assistant-stream-chunk": [{"server": "a", "tool": "b"}, {"server": "a", "tool": "c"}]}}"#, to: loader.url)
         #expect(loader.reload().generation == changed.generation + 2)
     }
 
@@ -138,7 +138,7 @@ struct HookConfigTests {
         let dir = try tempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let loader = loader(in: dir)
-        try write(#"{"hooks": {"textDelta": [{"server": "a", "tool": "b"}]}}"#, to: loader.url)
+        try write(#"{"hooks": {"agent/assistant-stream-chunk": [{"server": "a", "tool": "b"}]}}"#, to: loader.url)
         let good = loader.reload()
         try write(#"{"hooks": {"nope": []}}"#, to: loader.url)
         let bad = loader.reload()

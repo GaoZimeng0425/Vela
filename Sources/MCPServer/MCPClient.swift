@@ -48,8 +48,12 @@ public struct MCPProblem: Sendable, Equatable {
 /// 调用方自己被停止(CancellationError)同理。
 ///
 /// 输掉的那一路不等:操作多半卡在不理会取消的等待上(SDK 的在途请求、握手),等它就是永远等——
-/// 调用方随后会断开连接或收掉进程,让它在途的请求以错误结束。调用方被停止时也按输掉处理
+/// 调用方随后会断开连接或收掉进程,让它在途的请求以错误结束。调用方被停止时也按输掉处理,
+/// 不管停止落在哪一刻:进来之前就已经被停止的,操作再快也拿不到它的结果
 func withTimeout<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T, within timeout: Duration) async throws -> T {
+    // 赛跑要等认停止的那只钩子装好才认停止,在那之前操作那一路可能抢先交回结果:机器忙的时候实测,
+    // 进来之前就被停止的调用方三万次里有八千多次照样拿到了结果(2026-12-19)。所以先看一眼,被停止就不赛
+    try Task.checkCancellation()
     let race = RaceFinish<T>()
     race.track(Task {
         do { race.finish(.success(try await operation())) }
@@ -59,11 +63,15 @@ func withTimeout<T: Sendable>(_ operation: @escaping @Sendable () async throws -
         do { try await Task.sleep(for: timeout) } catch { return }
         race.finish(.failure(MCPClientError.timedOut))
     })
-    return try await withTaskCancellationHandler {
+    let result = try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { race.attach($0) }
     } onCancel: {
         race.finish(.failure(CancellationError()))
     }
+    // 停止恰好落在上一眼与装钩子之间、操作又先到了:调用方被停止过,结果也不要了。
+    // 这一瞬只有几条指令宽,测不出来(MCPServerSessionTests 里去掉这一眼照样过);留着是为了上面那句「不管停止落在哪一刻」
+    try Task.checkCancellation()
+    return result
 }
 
 /// 两路赛跑的终点:只放行一次,先到的把结果交出去并取消另一路

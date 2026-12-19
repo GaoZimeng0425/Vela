@@ -1,4 +1,5 @@
 import EventCore
+import Session
 import TaskBoard
 
 /// 任务协议对路由表的校验规则(ADR-0024 4.5 第 7 条):EventCore 不认识任务,这些规则由 app 交给加载器。
@@ -17,8 +18,8 @@ import TaskBoard
 /// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* 路由投到的干活 Agent,要逐字吃 task.<自己>、声明产出 task.<自己>,
 ///    且它交回的 task.<自己> 有路由回到它自己与看板——它把入口事件包成这条任务事件交回,缺一样就到点只记一笔日志。
 struct TaskRouteRules: Sendable {
-    /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)
-    static let mainNodeID = "main"
+    /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)。主 Agent 的 id 就是它那份配置的 id(ADR-0037)
+    static let mainNodeID = AgentProfile.mainID
     static let boardNodeID = "board"
     /// 主 Agent 固定接收的类型(4.5 第 6 条):带通配的三类入口 + 结果三类
     static let mainConsumes = ["input.*", "webhook.*", "schedule.*", "task.completed", "task.failed", "task.undelivered"]
