@@ -1,0 +1,111 @@
+// vela.remote.v1 · 命令:对话窗口 / 弹窗里上手机的那几条(ADR-0036 第 4 节)。
+// 传输、鉴权、错误表、重试规矩与显示名的约定见 common.proto 文件头。
+// /stop 在 ConversationService.Stop;/settings /model /mcp /skills /tasks /pin 只动 Mac 本机窗口或 Finder,不进契约。
+// 结果:做成了的(含「没东西可压」「被停止取消」)在回复里,没做成的用状态码。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+import "vela/remote/v1/common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+service CommandService {
+  // /new 重新开始:当前这场归档,另起一场。成功后对话流以 conversation_switched 结束。
+  // 正在进行 → FAILED_PRECONDITION(busy);没写完盘 → INTERNAL(not_saved)。不自动重试。
+  rpc StartOver(StartOverRequest) returns (StartOverReply);
+
+  // /resume 的候选:能切回的旧对话(当前这场除外),最近用过的在前。
+  rpc ListResumable(ListResumableRequest) returns (ListResumableReply);
+
+  // /resume 选中一段:切回它。成功后对话流以 conversation_switched 结束。不自动重试。
+  // 编号为空 → INVALID_ARGUMENT(bad_request);正在进行 → FAILED_PRECONDITION(busy);不在或读不回来 → NOT_FOUND(conversation_not_found);没写完盘 → INTERNAL(not_saved)。
+  rpc Resume(ResumeRequest) returns (ResumeReply);
+
+  // /compact 手动压缩一次。正在进行 → FAILED_PRECONDITION(busy);摘要失败或没写进盘 → INTERNAL(compact_failed: 原因)。
+  // 不自动重试。
+  rpc Compact(CompactRequest) returns (CompactReply);
+
+  // /reload 重新加载 skill、MCP、Agent 配置;回给用户看的一句摘要(Mac 上同时作为提示行进消息列表)。不自动重试。
+  rpc Reload(ReloadRequest) returns (ReloadReply);
+
+  // 切权限档(全机一份,Mac 与手机看到的是同一个)。变了经对话流推 permission_mode。UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
+  rpc SetPermissionMode(SetPermissionModeRequest) returns (SetPermissionModeReply);
+
+  // /effort 切思考强度(同设置里那一项)。变了经对话流推 effort。UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
+  rpc SetEffort(SetEffortRequest) returns (SetEffortReply);
+
+  // 「$」弹窗的 skill 候选:~/.vela/skills 里读得出的那些(读不出的文件不列)。第一次读还没读完时回 loading = true。
+  rpc ListSkills(ListSkillsRequest) returns (ListSkillsReply);
+}
+
+message StartOverRequest {}
+
+message StartOverReply {}
+
+message ListResumableRequest {}
+
+message ListResumableReply {
+  repeated ResumableConversation conversations = 1;  // 最近用过的在前;空 = 还没有归档的旧对话
+}
+
+// 一段能切回的旧对话(弹窗里的一行:第一句原话作名称,「时刻 · N 条」作说明)
+message ResumableConversation {
+  string id = 1;            // 会话 id,切回时原样交回
+  int64 last_at_ms = 2;     // 最后一次写入的时刻
+  string time_label = 3;    // Mac 写好的时刻,如「12月19日 14:03」
+  string first_said = 4;    // 第一句用户原话(可多行,显示取第一行);空 = 没有用户的话
+  int32 message_count = 5;  // 用户的话与回复正文一共几条
+}
+
+message ResumeRequest {
+  string id = 1;
+}
+
+message ResumeReply {}
+
+message CompactRequest {}
+
+message CompactReply {
+  CompactResult result = 1;
+  string text = 2;  // Mac 给用户的那一句,如「已压缩对话上下文」「对话还短,没有可压缩的」「已取消压缩」
+}
+
+enum CompactResult {
+  COMPACT_RESULT_UNSPECIFIED = 0;
+  COMPACT_RESULT_DONE = 1;                // 压完了
+  COMPACT_RESULT_NOTHING_TO_COMPACT = 2;  // 对话还短,没有可压的
+  COMPACT_RESULT_CANCELLED = 3;           // 压缩中被停止
+}
+
+message ReloadRequest {}
+
+message ReloadReply {
+  string summary = 1;
+}
+
+message SetPermissionModeRequest {
+  PermissionMode mode = 1;
+}
+
+message SetPermissionModeReply {}
+
+message SetEffortRequest {
+  Effort effort = 1;
+}
+
+message SetEffortReply {}
+
+message ListSkillsRequest {}
+
+message ListSkillsReply {
+  repeated SkillCandidate skills = 1;
+  // true = 第一次读还没读完,skills 为空不代表没有,稍后再取;false 且 skills 为空 = 确实一个都没有
+  bool loading = 2;
+}
+
+message SkillCandidate {
+  string name = 1;         // 点名时写「$name」
+  string description = 2;  // 一行说明
+}

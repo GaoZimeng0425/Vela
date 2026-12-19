@@ -1,0 +1,79 @@
+// vela.remote.v1 · 放行:按请求编号寻址。传输、鉴权、错误表、重试规矩与显示名的约定见 common.proto 文件头。
+// 单独一条流(用户 2026-12-19 拍板):前台与后台常驻通知那条轻量连接用同一条,后台不必为放行订阅全部任务卡。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+service ApprovalService {
+  // 打开放行流。首条必为 snapshot(此刻在等的全部);之后是新挂出的(pending)与已结束的(resolved)。
+  // 重连后的首条 snapshot 整份替换手里的:手里不再挂着的卡据此撤掉(Vela 重启后挂着的放行靠这条撤掉)。
+  // 同一件任务一次只挂一张,前一张结束才挂下一张(新的请求编号)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
+  rpc Watch(WatchApprovalsRequest) returns (stream ApprovalEvent);
+
+  // 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
+  // 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
+  // 请求仍挂着。request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
+  rpc Answer(AnswerApprovalRequest) returns (AnswerApprovalReply);
+}
+
+message WatchApprovalsRequest {}
+
+message ApprovalEvent {
+  oneof kind {
+    ApprovalSnapshot snapshot = 1;  // 首条:此刻在等的全部
+    ApprovalRequest pending = 2;    // 新挂出一张
+    ApprovalResolved resolved = 3;  // 一张结束了:客户端按 request_id 撤卡
+  }
+  int64 server_time_ms = 4;  // 发这条时 Mac 的时刻:客户端拿它与本机时刻的差校正剩余时间
+}
+
+message ApprovalSnapshot {
+  repeated ApprovalRequest pending = 1;  // 按挂出的先后
+}
+
+// 一次在等的放行。卡上三个按钮照 Mac:拒绝 / 始终允许 / 放行(没有 always_scope 时不出中间那个)。
+message ApprovalRequest {
+  // 请求编号:UUID,Mac 每挂出一张卡生成一个,本次启动内与跨启动都不复用;客户端只原样交回,不解析
+  string request_id = 1;
+  string task_id = 2;           // 挂在哪张任务卡上
+  string task_instruction = 3;  // 那件任务的说明(后台通知写得出是哪件任务;读不出时为「读不出」)
+  string task_kind = 4;         // 那件任务的类型;空 = 读不出
+  string question = 5;          // 问的话(放行说明的第一行)
+  string command = 6;           // 命令块(放行说明第二行起,等宽显示);空 = 这次没有命令
+  optional string always_scope = 7;  // 「始终允许」管多大范围(整句显示);缺省 = 说不清范围,不出「始终允许」
+  int64 created_at_ms = 8;  // 挂出来的时刻
+  int64 deadline_ms = 9;    // 到这一刻没人答就按拒绝收尾(挂出后 30 分钟)
+}
+
+message ApprovalResolved {
+  string request_id = 1;
+  string task_id = 2;
+  ApprovalOutcome outcome = 3;
+  ApprovalDecision decision = 4;  // 答了的(ANSWERED、ANSWERED_ON_MAC)是哪一个;超时与运行被停为 UNSPECIFIED(都按拒绝)
+  string text = 5;                // Mac 写好的一句结局,如「已在 Mac 上放行」「超时按拒绝」;卡上直接显示
+}
+
+enum ApprovalOutcome {
+  APPROVAL_OUTCOME_UNSPECIFIED = 0;
+  APPROVAL_OUTCOME_ANSWERED = 1;         // 经 Answer 答的(哪台手机都算)
+  APPROVAL_OUTCOME_ANSWERED_ON_MAC = 2;  // 在 Mac 的任务卡或状态浮窗上答的
+  APPROVAL_OUTCOME_TIMED_OUT = 3;        // 过了时限没人答,按拒绝
+  APPROVAL_OUTCOME_RUN_STOPPED = 4;      // 任务被停止,按拒绝
+}
+
+enum ApprovalDecision {
+  APPROVAL_DECISION_UNSPECIFIED = 0;
+  APPROVAL_DECISION_DENY = 1;    // 拒绝:任务失败
+  APPROVAL_DECISION_ALLOW = 2;   // 放行:这次运行内同一条规则不再问
+  APPROVAL_DECISION_ALWAYS = 3;  // 始终允许:记进清单,以后对得上的都不再问
+}
+
+message AnswerApprovalRequest {
+  string request_id = 1;
+  ApprovalDecision decision = 2;
+}
+
+message AnswerApprovalReply {}

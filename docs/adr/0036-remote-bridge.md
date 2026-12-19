@@ -92,7 +92,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 - `android/`:Kotlin + Compose,包名 `com.gaozimeng.vela.android`;从 herdr 搬网络层、地址轮试、配对扫码、Markdown 渲染、通用组件与截图测试设施;页面按 Vela 重写:对话(消息列表按 Mac 给的分组画、输入框、语音按钮、命令弹窗、权限档选择器)、任务看板、设置(地址、重新配对)。
 - proto 用 gradle 的 `sourceSets` 直接指向仓库根的 `proto/`,不用符号链接。
 - 主题:`DESIGN.md` 的令牌生成 Compose 的主题文件(同 `DesignTokens.swift` 的做法,令牌变了重新生成、不手改);墨玻璃在手机上落成深色半透明,具体写进 `DESIGN.md` 补的手机端说明里。
-- 后台:前台服务挂一条只收放行的轻量流,来卡弹通知、点开直达那张卡;App 回到前台时换成完整的流。
+- 后台:前台服务挂一条只收放行的轻量流,来卡弹通知、点开直达那张卡;App 回到前台时在放行流之外再开对话流和任务流(「完整的流」= 放行、对话、任务三条;放行流照用,不重开)。
 
 ## 4. 第一版范围
 
@@ -108,9 +108,9 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 ## 5. 仓库与流程
 
 - 目录:`proto/`、`android/` 新增,其余不动;`AGENTS.md` 补 Android 侧的规则(构建要的 `JAVA_HOME`、`ANDROID_HOME`,装机用 `adb install -r`,截图测试默认校验模式)。
-- 钩子按改动的路径分流(改 `.githooks/` 后重跑 `sh .githooks/install.sh`):
-  - `git feat-done` 的测试门禁:分支相对 develop 只动了 `android/` 的,跳过 `swift test`、跑 gradle 的单元与截图测试;动了 `proto/` 的两边都跑;其余照旧只跑 `swift test`。
-  - `post-merge` 的自动构建部署:只动了 `android/` 的合并不触发 `scripts/build-app.sh`。Android 不自动装机。
+- 钩子按改动的路径分流,判断写在 `.githooks/change-plan.sh`(改 `.githooks/` 后重跑 `sh .githooks/install.sh`):
+  - `git feat-done` 的测试门禁:按分支相对 develop 改了哪些路径定跑什么——动了 `android/` 跑 gradle 的单元与截图测试;动了 `proto/` 两项都跑(先 `swift test`,后 gradle);只有确定无关的路径(`docs/`、除 `DESIGN.md` 外的 Markdown、`.claude/`、`.githooks/` 等)不跑;其余路径一律跑 `swift test`;一项都没命中就跳过门禁。
+  - `post-merge` 的自动构建部署:这次合并的改动全在 `android/` 下才不跑 `scripts/build-app.sh`,其余照旧构建部署。Android 不自动装机。
 - 编码期间只跑本功能的最小测试(Swift 用 `swift test --filter`,Android 用 gradle 的 `--tests`),全量只由门禁跑(同 `AGENTS.md`)。
 - proto 生成:`scripts/gen-proto.sh` 生成 Swift(`protoc` 加 `protoc-gen-swift`、`protoc-gen-grpc-swift-2`,brew 装),Android 构建时由 gradle 插件生成。
 
@@ -134,3 +134,24 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 - `TaskCardApprover` 的接口与 Mac 端两处放行按钮跟着改成按请求编号;来源多一种「手机」。`CONTEXT.md` 里写死「语音、打字」的词条随实施更新:「来源标签」(手机归指令一侧)、「权限档」与「始终允许」(只管当面来的任务);`Sources/AgentCore/PermissionState.swift` 文件头的注释同改。
 - 仓库多一条 gradle 构建链,门禁按路径分流,Android 的改动不再触发 Mac 的构建部署。
 - herdr 里搬来的代码从此在两处各自演进,不建共享包(两边的业务契约不同,共享的只有约 1200 行通用层,不值得为它跨仓)。
+
+## 实施记录
+
+1. **契约第一版定稿(2026-12-19,第 1 步;按第 3 条的拍板与两轮评审改过)**:`proto/vela/remote/v1/` 下按服务分六个文件,同一个包 `vela.remote.v1`(Android 包 `com.gaozimeng.vela.android.proto`):`common.proto`(传输、鉴权、「错误 → gRPC 状态码」全表、重试规矩、显示名约定,以及权限档、思考强度两处共用的类型)、`meta.proto`、`conversation.proto`、`tasks.proto`、`approvals.proto`、`commands.proto`,每个都在 500 行内。Swift 由 `scripts/gen-proto.sh` 生成全部文件(默认输出 `Sources/RemoteBridgeProto`,可传输出目录;生成前清掉旧生成物、没有 service 的文件不留空的 `.grpc.swift`、打印插件版本;本步没建 target、没提交生成代码)。每个调用上方写语义、首条事件、结束方式与错误。与第 3.2 节不同处如下,各带理由:
+   - **五个服务**:`MetaService`(只回版本)、`ConversationService`、`TaskService`、`ApprovalService`、`CommandService`。版本调用单独成服务:第 2 步骨架只注册它就能跑通,数据源没接上的服务整个不注册(调用得 `UNIMPLEMENTED`);版本回复带 `contract_revision`,v1 内只加不改时客户端据此判断服务端认不认新字段。停止这一轮放在对话服务(`Stop`,等于 Mac 上按 Esc),不在命令服务。每个调用有自己的请求与回复消息(不用 `google.protobuf.Empty`),以后加字段不换签名。
+   - **放行单独一条流**(改第 3.2 节「待放行与已结束都在任务流上推」;用户已拍板,见第 3 条):`ApprovalService.Watch` 首条是此刻在等的全部,之后是新挂出的与已结束的。前台与后台常驻通知用同一条,后台不必为了放行订阅全部任务卡;任务流只推卡,卡上的「等放行」列照旧由看板给。代价:前台开三条流(对话、任务、放行)。
+   - **按请求编号寻址**:每张挂出来的卡一个 UUID,本次启动内与跨启动都不复用,客户端只原样交回;同一任务一次只挂一张;结束原因四种——经契约答的(哪台手机都算)、在 Mac 上答的、超时、运行被停,答了的另带是哪个回答。放行说明由 Mac 按 `GateReason` 拆成「问的话」与「命令块」,`always_scope` 缺省即不出「始终允许」;带任务说明与类型(后台通知写得出是哪件任务)、截止时刻,事件另带 Mac 的当前时刻,手机据此校正剩余时间。
+   - **行带分组字段**:每行一个 `RowGrouping`——位置(散行 / 露在外面 / 过程)、轮号(轮首行的行号)、过程段号、工具组(组号、组头文字、图标类别);组头(还在跑、有没有最终回复、「已工作 N 秒 / 已处理」、开跑时刻)只挂在轮首行上,没有过程行的轮不出组头。分组变了(一轮跑完、最终回复定了)以改一条下发。为了不出半截的轮,首条整份与往前翻页都按整轮取:至少 limit 行(上限 500),起点挪到那一轮的开头。
+   - **插入而非追加**:行的增量是「插在某行之后」(`RowAdded.after_id`),因为压缩的分隔行会插在列表中间;其余都接在末尾。行号只作标识,顺序以服务端下发为准;`after_id` 不在手里、插在最前而手里前面还有没翻到的、删的行不在手里,客户端都忽略。手里与新列表都有的行相对顺序一变,服务端必须改发整份,不拿插入与删除拼。代的对话编号为空表示还没接上对话,从空变成有值按 `conversation_switched` 结束流。
+   - **草稿单独下发**:草稿不在行里,首条整份带一份,之后接字 / 整段重设;落定的回复以行的插入到来、草稿同时重设为空。
+   - **发送可安全重试**:`SendRequest` 带 `client_request_id`(客户端每句一个 UUID),同一编号 10 分钟内去重:文字相同的不执行第二次,等第一次出结果后回同一个回复;文字不同的不执行,回 `INVALID_ARGUMENT`(`bad_request`)——回成功会掩盖客户端的 bug。重试规矩写在 `common.proto` 文件头:读类与幂等的调用可自动重试;`StartOver` `Resume` `Compact` `Reload` 不自动重试;`Answer` 重试遇 `ABORTED` 以放行流上的结局为准。
+   - **错误**:status message 带前缀,同一前缀另放进 `google.rpc.ErrorInfo.reason`(domain `vela.remote.v1`);契约不 import `google/rpc`(protoc 不自带),两端用各自 grpc 库带的那份。做成了的命令结果(含「没东西可压」「被停止取消」,附 Mac 的那一句)进回复,没做成的用状态码——「正在进行」`FAILED_PRECONDITION`(`busy`)、没写完盘与压缩没成 `INTERNAL`、切回的对话不在或读不回来 `NOT_FOUND`、任务号格式不对与调用号为空 `INVALID_ARGUMENT`,其余兜底 `INTERNAL`(`internal`)。`/reload` 回 Mac 给的一句摘要;切回列表的时刻由 Mac 写好(`time_label`);skill 候选区分「还在读」与「确实没有」。
+   - **任务卡**下发全字段(列、步进、经手记录、用量、捎话计数、失败原因),失败另带 Mac 拼好的那一句;卡带 `version`(最后一笔经手的 seq),客户端只收比手里新的。任务流首条有上限:全部没结束的卡 + 建卡最近的已结束卡至多 N 张(默认 50),更早的经 `ListFinished` 用不透明游标翻(服务端发 `next_cursor`、客户端原样交回,不由客户端拿手里最早的卡当起点;游标认不得回 `cursor_expired`,客户端重开任务流);流上的卡只带最近 20 步,全部步进经 `GetTask` 按需取。取一步全文按任务号 + 调用号,干活 Agent 的会话记录 id 不出 Mac。停止已结束的任务回 `FAILED_PRECONDITION`(`task_finished`),不像 Mac 按钮那样静默不做——手机要知道没停成。
+   - **显示名由 Mac 下发**(第 3 条):来源、标记、看板列、经手记录随数据带中文名,权限档与思考强度在对话流首条带选项表(权限档有名字与说明,思考强度只有名字);枚举只拿来判断与选图标。放行的结局随 `ApprovalResolved` 带 Mac 写好的一句(`text`,如「已在 Mac 上放行」「超时按拒绝」),手机直接显示。来源加第六种「手机」。思考内容、标题栏用量、`/pin` `/settings` `/model` `/mcp` `/skills` `/tasks` 不进契约(第 4 节)。
+2. **第 5 节钩子分流的措辞对齐实际做法(2026-12-19)**:门禁按分支改的路径分项定跑什么,确定无关的路径不跑、其余默认跑 `swift test`,判断集中在 `.githooks/change-plan.sh`;原写法「其余照旧只跑 `swift test`」没写出无关路径不跑与都没命中跳过门禁两种情形。
+3. **用户对契约的拍板(2026-12-19)**:① 放行单独一条流,接受;② 显示名由 Mac 随枚举一起下发中文名(来源、看板列、权限档、思考强度等),手机不另写一份;③ 契约按服务拆成几个文件(公共类型一份,对话、任务、放行、命令、版本各一份,同一个包,放在 `proto/vela/remote/v1/` 下),每个文件都在 500 行内,`scripts/gen-proto.sh` 跟着生成全部文件。第 1 条已按此改写。
+4. **留给第 4 步(对话)的注意**,本步不改代码:
+   - `ChatFeed` 对外是整表替换,适配器订阅 `objectWillChange`,合并到下一拍再一次读 `messages`、`draftID`、`isRunning`(同一拍里的几次改动只算一次增量);下发行时剔除 `id == draftID` 的那一行(草稿单独下发)。
+   - `ChatFeed` 要公开「当前对话 id」(代里的 `conversation_id`),现在只在它私有的 `Followed` 里。
+   - 「已工作 N 秒」的计时(`TurnClocks`)现在是对话窗口的视图状态,窗口没开就量不到;要挪到组装根的一个共享对象,对话窗口与适配器读同一份,两边的组头才对得上。
+5. **留给第 2 步(RemoteBridge 骨架)的注意**,本步不改代码:`Package.swift` 锁的运行库版本不能低于生成器版本——本机 protoc-gen-swift 1.44.0、protoc-gen-grpc-swift-2 2.5.0,swift-protobuf 与 grpc-swift-protobuf 锁的版本要分别不低于它们;生成代码提交进仓,锁了低版本要么把锁对齐上去,要么换旧插件把生成代码重出一遍(版本以 `scripts/gen-proto.sh` 每次打印的为准)。
