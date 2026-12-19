@@ -10,59 +10,6 @@ enum Clipboard {
     }
 }
 
-/// 表单弹窗共用的壳:要填的格子,底部「还不能保存」的问题清单;左上取消,右上保存(有问题或正在保存时点不了)。
-/// 这是设置窗口里的第一张弹窗(ADR-0035),照 macOS 的惯例摆
-private struct EditorFrame<Fields: View>: View {
-    let title: String
-    let isSaving: Bool
-    let problems: [String]
-    let cancel: () -> Void
-    let save: () -> Void
-    @ViewBuilder let fields: () -> Fields
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section { fields() }
-                if !problems.isEmpty {
-                    Section {
-                        ForEach(problems, id: \.self) { problem in
-                            Text(problem)
-                                .font(DesignTokens.Typography.caption)
-                                .foregroundStyle(DesignTokens.Colors.red)
-                        }
-                    } header: {
-                        Text("还不能保存")
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: save).disabled(!problems.isEmpty || isSaving)
-                }
-            }
-        }
-    }
-}
-
-/// 格子下面带一句说明(同模型页的数字项)
-private struct Hinted<Control: View>: View {
-    let hint: String
-    @ViewBuilder let control: () -> Control
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-            control()
-            Text(hint)
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-}
-
 /// 监听设置:端口与隧道放行的域名
 struct ListenerEditor: View {
     @ObservedObject var model: TriggerSettingsModel
