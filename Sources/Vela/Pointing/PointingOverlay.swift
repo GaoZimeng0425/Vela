@@ -1,0 +1,251 @@
+import AppKit
+import Session
+
+/// 覆盖窗的能力面:`PointingOverlay` 只依赖这个协议,测试注入假窗记录调用(不建真窗盖用户的屏)。
+@MainActor
+protocol OverlayWindowing: AnyObject {
+    var frame: NSRect { get }
+    var ignoresMouseEvents: Bool { get set }
+    var contentView: NSView? { get set }
+    /// 呈现:置前但绝不夺焦点
+    func show()
+    func orderOut()
+}
+
+/// 覆盖窗的面板:borderless + nonactivatingPanel。已知坑(NSPanel 即便不激活 app 默认仍可成 key):
+/// 不显式关掉,会话期间就可能抢走用户的键盘焦点——ADR-0019 第 2 条的红线
+@MainActor
+final class PointingOverlayPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+extension PointingOverlayPanel: OverlayWindowing {
+    func show() { orderFrontRegardless() }  // 只置前,不 makeKey、不激活 app
+
+    func orderOut() { orderOut(nil) }  // NSWindow 只有带参的 orderOut(_:);协议收窄为无参
+}
+
+/// 覆盖窗(ADR-0019 P2 第 2 条):收音期间每块屏一层、完全透明的窗。没装填指点工具时对鼠标
+/// 全穿透——用户照常滚动、点击、切窗口;装填了才接管鼠标、指针变样(点一下是图钉,画一笔是圈选)。
+/// 会话结束窗口收走。绝不夺取键盘焦点(从不 makeKey)。
+/// 工具栏与装填状态机(`PointingLoader`)在组合方 `PointingSurface`,这里只管盖层、收手势、画笔迹与记号。
+@MainActor
+final class PointingOverlay {
+    /// 手势做完才报(Esc、会话结束作废的不报)
+    var onGesture: (@MainActor (PointingGesture) -> Void)?
+    /// 按下、开始做一个手势
+    var onGestureBegan: (@MainActor () -> Void)?
+
+    /// 屏幕清单可注入(测试给假屏;真实现取 `NSScreen.screens`)。`begin` 与每次 `setLoaded` 重新取:
+    /// 会话中途插拔显示器,少了的屏收掉窗口,新加的屏补一层
+    private let screens: @MainActor () -> [NSScreen]
+    private let makeWindow: @MainActor (NSRect) -> any OverlayWindowing
+    private var layers: [Layer] = []
+    /// 屏上的记号,按序号放、同序号换掉
+    private var markers: [Int: PointingMarker] = [:]
+    /// 装填着的工具(nil = 全穿透、指针复原)
+    private(set) var loadedTool: PointingTool?
+    /// 正在做手势的那层的视图:手势期间只有它所在的屏不穿透(「仅手势所在屏」)
+    private weak var gesturingView: PointingOverlayView?
+    /// 会话里才有覆盖窗:`end` 之后 `setLoaded` 不把窗口建回来
+    private var active = false
+
+    init(
+        screens: @escaping @MainActor () -> [NSScreen] = { NSScreen.screens },
+        makeWindow: @escaping @MainActor (NSRect) -> any OverlayWindowing = { PointingOverlay.makeWindow(frame: $0) }
+    ) {
+        self.screens = screens
+        self.makeWindow = makeWindow
+    }
+
+    /// 测试与接线核对现状:现在每层覆盖窗的位置、穿透开关与内容视图。层在屏上 = 在这个清单里
+    var layerStates: [(frame: NSRect, ignoresMouseEvents: Bool, view: PointingOverlayView)] {
+        layers.map { ($0.window.frame, $0.window.ignoresMouseEvents, $0.view) }
+    }
+
+    /// 测试用:现在屏上的记号序号
+    var markerOrdinals: [Int] { markers.keys.sorted() }
+
+    // MARK: - 会话生命周期
+
+    /// 收音开始:每块屏盖一层,全穿透,什么都不画
+    func begin() {
+        active = true
+        loadedTool = nil
+        gesturingView = nil
+        markers = [:]
+        tearAllDown()  // 上一场的层与笔迹全收:新的一场从干净开始
+        syncLayers()
+        applyGating()
+    }
+
+    /// 收音结束 / 作废:窗口收走,笔迹与记号清空,装填回到 nil
+    func end() {
+        active = false
+        loadedTool = nil
+        gesturingView = nil
+        markers = [:]
+        tearAllDown()
+        NSCursor.arrow.set()
+    }
+
+    /// 装填变了:nil = 所有层全穿透、指针复原;有工具 = 所有层接管鼠标、指针变样。
+    /// 顺带重取屏幕清单(会话中途插拔显示器)
+    func setLoaded(_ tool: PointingTool?) {
+        loadedTool = tool
+        if tool == nil { NSCursor.arrow.set() }
+        guard active else { return }  // 会话外不存在覆盖窗:不建窗、不切穿透
+        syncLayers()
+        applyGating()
+    }
+
+    /// 放上、或换掉这个序号的记号(`target` 先是 nil,认出元素后会被换上有值的)
+    func show(marker: PointingMarker) {
+        markers[marker.ordinal] = marker
+        guard active else { return }
+        for layer in layers { layer.view.replaceMarkers(markers) }
+    }
+
+    /// 作废正在做的手势:之后的松开鼠标不算数,进行中的笔迹清掉;穿透按当前装填恢复
+    func cancelGesture() {
+        for layer in layers { layer.view.cancelStroke() }
+        gesturingView = nil
+        applyGating()
+    }
+
+    // MARK: - 内容视图的回调(视图在 makeLayer 里接线)
+
+    /// 视图收到 mouseDown(已换算好按下点、已确认装填着):报告开始,只留手势所在屏不穿透
+    func pressDidBegin(in view: PointingOverlayView) {
+        gesturingView = view
+        onGestureBegan?()
+        applyGating()
+    }
+
+    /// 视图把一笔做完了(已按按下那一刻的工具判定过):恢复穿透,把手势交出去
+    func gestureDidFinish(_ gesture: PointingGesture, in view: PointingOverlayView) {
+        guard gesturingView === view else { return }  // 不是在做的那笔(end 收走后的迟到的 mouseUp):不报
+        gesturingView = nil
+        applyGating()
+        onGesture?(gesture)
+    }
+
+    // MARK: - 层
+
+    @MainActor
+    private struct Layer {
+        let window: any OverlayWindowing
+        let view: PointingOverlayView
+        var frame: NSRect { window.frame }
+    }
+
+    /// 清单对齐:少了的屏收掉窗口,新加的屏补一层。新层默认穿透,开关由调用方的 applyGating 统一定
+    private func syncLayers() {
+        let frames = screens().map(\.frame)
+        var kept: [Layer] = []
+        for layer in layers {
+            if frames.contains(layer.frame) {
+                kept.append(layer)
+            } else {
+                layer.window.orderOut()
+            }
+        }
+        layers = kept
+        for frame in frames where !layers.contains(where: { $0.frame == frame }) {
+            let layer = makeLayer(frame: frame)
+            layer.window.show()
+            layers.append(layer)
+        }
+    }
+
+    private func makeLayer(frame: NSRect) -> Layer {
+        let window = makeWindow(frame)
+        let view = PointingOverlayView(frame: NSRect(origin: .zero, size: frame.size))
+        view.autoresizingMask = [.width, .height]
+        view.loadedTool = { [weak self] in self?.loadedTool }
+        view.primaryHeight = { [weak self] in self?.currentPrimaryHeight() ?? 0 }
+        view.onPressBegan = { [weak self, weak view] in
+            if let self, let view { self.pressDidBegin(in: view) }
+        }
+        view.onGestureDone = { [weak self, weak view] gesture in
+            if let self, let view { self.gestureDidFinish(gesture, in: view) }
+        }
+        view.replaceMarkers(markers)
+        window.contentView = view
+        return Layer(window: window, view: view)
+    }
+
+    private func tearAllDown() {
+        for layer in layers { layer.window.orderOut() }
+        layers = []
+    }
+
+    /// 装填与手势一起定穿透:没装填全穿透;装填了都不穿透;手势进行中只有它所在的屏不穿透,
+    /// 其余层暂时改回穿透。手势做完或作废后,按当前的装填恢复
+    private func applyGating() {
+        for layer in layers {
+            let takesOver: Bool
+            if let gesturingView, loadedTool != nil {
+                takesOver = layer.view === gesturingView
+            } else {
+                takesOver = loadedTool != nil
+            }
+            layer.window.ignoresMouseEvents = !takesOver
+        }
+    }
+
+    /// 主显示器整块高度(不是 visibleFrame):AppKit 坐标 ↔ 屏幕点换算的锚
+    private func currentPrimaryHeight() -> CGFloat {
+        Self.primaryHeight(of: screens()) ?? 0
+    }
+
+    // MARK: - 真窗
+
+    /// 真覆盖窗:borderless + nonactivatingPanel 的不夺焦面板。层级取 `.floating` 减一:
+    /// 在状态浮窗与工具栏之下、普通窗口之上。默认全穿透,装填了才接管
+    static func makeWindow(frame: NSRect) -> any OverlayWindowing {
+        let panel = PointingOverlayPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.hidesOnDeactivate = false  // Vela 平时不在前台,会话期间要一直盖着
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false  // 全透明层:留着阴影会把整块屏圈出一圈矩形边
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.ignoresMouseEvents = true
+        return panel
+    }
+
+    // MARK: - 纯函数(测试直接打这些)
+
+    /// AppKit 全局坐标(底左原点)→ 屏幕点(左上原点,与 AX / CGEvent 同系):
+    /// `screen.y = 主显示器整块高度 − appkit.y`,`x` 不变。主显示器整块高度取
+    /// `frame.origin == .zero` 那块的 `frame.height`(不是 `visibleFrame`)。
+    /// 副屏在主屏上方时 AppKit y 是负的,换出来的屏幕点 y 大于主屏高度——这是对的
+    static func screenPoint(fromAppKit point: CGPoint, primaryHeight: CGFloat) -> CGPoint {
+        CGPoint(x: point.x, y: primaryHeight - point.y)
+    }
+
+    /// 反向换算:屏幕点 → AppKit 全局坐标(画记号时把屏幕点换回来)
+    static func appKitPoint(fromScreen point: CGPoint, primaryHeight: CGFloat) -> CGPoint {
+        CGPoint(x: point.x, y: primaryHeight - point.y)
+    }
+
+    /// 手势判定:按**按下那一刻**装填的工具交出手势。图钉钉在按下处(按住拖走也算);
+    /// 圈选交整笔,只点了一下没拖就是只有一个点的圈(首尾自动闭合由消费方处理)
+    static func gesture(tool: PointingTool, pressedAt: CGPoint, stroke: [CGPoint]) -> PointingGesture {
+        switch tool {
+        case .pin: .pin(pressedAt)
+        case .lasso: .lasso(stroke.isEmpty ? [pressedAt] : stroke)
+        }
+    }
+
+    /// 主显示器是哪块、整块多高:`NSScreen.screens` 里 `frame.origin == .zero` 的那块,找不到取 `.main`
+    static func primaryHeight(of screens: [NSScreen]) -> CGFloat? {
+        (screens.first { $0.frame.origin == .zero } ?? NSScreen.main)?.frame.height
+    }
+}

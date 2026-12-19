@@ -1,0 +1,254 @@
+import AppKit
+import ScreenContext
+import Session
+import Testing
+@testable import Vela
+
+/// 覆盖窗(ADR-0019 P2 第 2 条):坐标换算、手势判定、接管开关、屏幕插拔、会话外不建窗。
+/// 全程用假窗与假屏清单——测试进程跑在用户正在用的机器上,不建真窗盖屏。
+@MainActor
+@Suite("PointingOverlay", .timeLimit(.minutes(1)))
+struct PointingOverlayTests {
+    // MARK: - 假件
+
+    /// 假屏:NSScreen 没有公开的构造器,子类只覆写 frame(覆盖窗只读这一项)
+    @MainActor
+    private final class FakeScreen: NSScreen {
+        private let fakeFrame: NSRect
+        override var frame: NSRect { fakeFrame }
+        init(_ frame: NSRect) {
+            self.fakeFrame = frame
+            super.init()
+        }
+    }
+
+    /// 假覆盖窗:记录调用,不建真窗
+    @MainActor
+    private final class FakeWindow: OverlayWindowing {
+        let frame: NSRect
+        var ignoresMouseEvents = true
+        var contentView: NSView?
+        private(set) var shown = false
+        private(set) var out = false
+        init(frame: NSRect) { self.frame = frame }
+        func show() { shown = true; out = false }
+        func orderOut() { out = true }
+    }
+
+    /// 屏幕清单的假源:测试中途改 `current` 模拟插拔显示器
+    @MainActor
+    private final class ScreenList {
+        var current: [NSScreen]
+        init(_ screens: [NSScreen]) { self.current = screens }
+    }
+
+    /// 建窗记录:闭包要逃逸,数组装在类里(嵌套类不继承套件的 @MainActor,显式标上)
+    @MainActor
+    private final class WindowRecorder {
+        private(set) var made: [FakeWindow] = []
+        func make(_ frame: NSRect) -> FakeWindow {
+            let window = FakeWindow(frame: frame)
+            made.append(window)
+            return window
+        }
+    }
+
+    /// 主屏(1512×982,origin 零点)+ 副屏(主屏右侧、上沿高出 300)
+    private static let primaryFrame = NSRect(x: 0, y: 0, width: 1512, height: 982)
+    private static let secondaryFrame = NSRect(x: 1512, y: -300, width: 1920, height: 1080)
+
+    private func makeOverlay(_ screenList: ScreenList, _ recorder: WindowRecorder) -> PointingOverlay {
+        PointingOverlay(
+            screens: { screenList.current },
+            makeWindow: { recorder.make($0) })
+    }
+
+    // MARK: - 坐标
+
+    @Test("坐标换算:AppKit 底左原点 ↔ 屏幕点左上原点;副屏负 y、主屏高度非整数")
+    func coordinates() {
+        // 主屏整块高 900:AppKit y=200(底左)是屏幕点 y=700(左上),x 不变
+        #expect(PointingOverlay.screenPoint(fromAppKit: CGPoint(x: 100, y: 200), primaryHeight: 900)
+            == CGPoint(x: 100, y: 700))
+        #expect(PointingOverlay.appKitPoint(fromScreen: CGPoint(x: 100, y: 700), primaryHeight: 900)
+            == CGPoint(x: 100, y: 200))
+        // 副屏在主屏上方:AppKit y = -100 是屏幕点 y = 1000
+        #expect(PointingOverlay.screenPoint(fromAppKit: CGPoint(x: 500, y: -100), primaryHeight: 900)
+            == CGPoint(x: 500, y: 1000))
+        #expect(PointingOverlay.appKitPoint(fromScreen: CGPoint(x: 500, y: 1000), primaryHeight: 900)
+            == CGPoint(x: 500, y: -100))
+        // 主屏高度非整数边界
+        #expect(PointingOverlay.screenPoint(fromAppKit: CGPoint(x: 10, y: 300.25), primaryHeight: 901.5)
+            == CGPoint(x: 10, y: 601.25))
+        #expect(PointingOverlay.appKitPoint(fromScreen: CGPoint(x: 10, y: 601.25), primaryHeight: 901.5)
+            == CGPoint(x: 10, y: 300.25))
+    }
+
+    // MARK: - 手势判定
+
+    @Test("手势判定:图钉按住拖走仍钉在按下处;圈选交整笔;只点一下 = 一个点的圈")
+    func gestureJudgment() {
+        let pressed = CGPoint(x: 30, y: 40)
+        let dragged = [pressed, CGPoint(x: 60, y: 80), CGPoint(x: 90, y: 10)]
+        #expect(PointingOverlay.gesture(tool: .pin, pressedAt: pressed, stroke: dragged) == .pin(pressed))
+        #expect(PointingOverlay.gesture(tool: .lasso, pressedAt: pressed, stroke: dragged) == .lasso(dragged))
+        #expect(PointingOverlay.gesture(tool: .lasso, pressedAt: pressed, stroke: []) == .lasso([pressed]))
+    }
+
+    @Test("笔画采样:离上一个点不到 1pt 的点丢掉;整 1pt 与更远的加")
+    func strokeSampling() {
+        var stroke: [CGPoint] = []
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10, y: 10), to: stroke)
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10.5, y: 10), to: stroke)  // 0.5pt:丢
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10.8, y: 10.1), to: stroke)  // <1pt:丢
+        #expect(stroke == [CGPoint(x: 10, y: 10)])
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 11, y: 10), to: stroke)  // 整 1pt:加
+        #expect(stroke == [CGPoint(x: 10, y: 10), CGPoint(x: 11, y: 10)])
+    }
+
+    // MARK: - 接管开关
+
+    @Test("接管开关:begin 每屏一层全穿透;装填才接管、卸下复原;end 全收走")
+    func gating() {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame), FakeScreen(Self.secondaryFrame)]), recorder)
+
+        overlay.begin()
+        #expect(overlay.layerStates.count == 2 && recorder.made.count == 2)
+        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents })  // 全穿透
+        #expect(recorder.made.allSatisfy { $0.shown })
+
+        overlay.setLoaded(.pin)
+        #expect(overlay.layerStates.count == 2 && overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
+
+        overlay.setLoaded(nil)
+        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents })
+
+        overlay.setLoaded(.lasso)
+        #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
+
+        overlay.end()
+        #expect(overlay.layerStates.isEmpty)
+        #expect(recorder.made.count == 2 && recorder.made.allSatisfy { $0.out })
+        #expect(overlay.markerOrdinals.isEmpty)
+    }
+
+    @Test("仅手势所在屏:按下之后其余层暂时穿透,做完 / 作废后按当前装填恢复")
+    func gestureGatesOnlyItsScreen() throws {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame), FakeScreen(Self.secondaryFrame)]), recorder)
+        var began = 0
+        var reported: [PointingGesture] = []
+        overlay.onGestureBegan = { began += 1 }
+        overlay.onGesture = { reported.append($0) }
+
+        overlay.begin()
+        overlay.setLoaded(.pin)
+        let view = try #require(overlay.layerStates.first { $0.frame == Self.secondaryFrame }?.view)
+
+        overlay.pressDidBegin(in: view)
+        #expect(began == 1)
+        #expect(overlay.layerStates.allSatisfy { $0.view === view ? !$0.ignoresMouseEvents : $0.ignoresMouseEvents })
+
+        overlay.gestureDidFinish(.pin(CGPoint(x: 100, y: 100)), in: view)
+        #expect(reported == [.pin(CGPoint(x: 100, y: 100))])
+        #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })  // 还装填着:都恢复接管
+
+        overlay.pressDidBegin(in: view)
+        overlay.cancelGesture()
+        #expect(began == 2 && reported.count == 1)  // 作废的不报
+        #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
+    }
+
+    @Test("插拔显示器:begin 与每次 setLoaded 重取清单,少了的收掉、新加的补上")
+    func screenPlugUnplug() {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let primary = FakeScreen(Self.primaryFrame)
+        let secondary = FakeScreen(Self.secondaryFrame)
+        let screenList = ScreenList([primary])
+        let overlay = makeOverlay(screenList, recorder)
+
+        overlay.begin()
+        #expect(overlay.layerStates.count == 1)
+
+        screenList.current = [primary, secondary]
+        overlay.setLoaded(.pin)  // 装填顺带重取:副屏补一层
+        #expect(overlay.layerStates.count == 2)
+        #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
+
+        screenList.current = [secondary]
+        overlay.setLoaded(.pin)  // 主屏拔了:它的层收掉
+        #expect(overlay.layerStates.count == 1 && overlay.layerStates.first?.frame == Self.secondaryFrame)
+        let primaryWindow = recorder.made.first { $0.frame == Self.primaryFrame }
+        #expect(primaryWindow?.out == true)
+    }
+
+    @Test("end 之后 setLoaded / show / cancelGesture 都不把窗口建回来;再 begin 才有")
+    func afterEndStaysDown() {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), recorder)
+
+        overlay.begin()
+        overlay.setLoaded(.pin)
+        #expect(overlay.layerStates.count == 1)
+        overlay.end()
+        #expect(recorder.made.count == 1 && recorder.made[0].out)
+
+        overlay.setLoaded(.lasso)
+        #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)  // 没建新的
+        overlay.show(marker: PointingMarker(ordinal: 1, gesture: .pin(CGPoint(x: 5, y: 5)), target: nil))
+        #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)
+        overlay.cancelGesture()
+        #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)
+
+        overlay.begin()
+        #expect(overlay.layerStates.count == 1 && recorder.made.count == 2)
+        #expect(overlay.markerOrdinals.isEmpty)  // 新的一场不带上一场的记号
+    }
+
+    @Test("记号:同一序号再 show 是换掉,不是新增;end 清空")
+    func markerReplace() {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([]), recorder)
+        overlay.begin()
+        #expect(overlay.layerStates.isEmpty)  // 没有屏就没有层,记号照样记账
+
+        overlay.show(marker: PointingMarker(ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
+        #expect(overlay.markerOrdinals == [1])
+        overlay.show(marker: PointingMarker(
+            ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)),
+            target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "计算器")))
+        #expect(overlay.markerOrdinals == [1])  // 还是只有一处
+        overlay.show(marker: PointingMarker(ordinal: 2, gesture: .lasso([CGPoint(x: 1, y: 1)]), target: nil))
+        #expect(overlay.markerOrdinals == [1, 2])
+
+        overlay.end()
+        #expect(overlay.markerOrdinals.isEmpty)
+    }
+
+    // MARK: - 真窗参数(建出来不显示,不盖屏)
+
+    @Test("真覆盖窗:不夺焦面板、层级在 .floating 之下、默认穿透、全透明无影")
+    func realWindowBasics() throws {
+        _ = NSApplication.shared
+        let panel = try #require(PointingOverlay.makeWindow(frame: Self.primaryFrame) as? NSPanel)
+        #expect(panel.styleMask == [.borderless, .nonactivatingPanel])
+        #expect(panel.canBecomeKey == false && panel.canBecomeMain == false)
+        #expect(panel.level.rawValue == NSWindow.Level.floating.rawValue - 1)
+        #expect(panel.isOpaque == false && panel.backgroundColor == .clear)
+        #expect(panel.hasShadow == false)
+        #expect(panel.ignoresMouseEvents == true)
+        #expect(panel.hidesOnDeactivate == false)
+        #expect(panel.isReleasedWhenClosed == false)
+        #expect(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        #expect(panel.collectionBehavior.contains(.ignoresCycle))
+        #expect(panel.frame == Self.primaryFrame)
+        #expect(panel.isVisible == false)  // 从不 orderFront:测试不往用户屏上盖窗
+    }
+}
