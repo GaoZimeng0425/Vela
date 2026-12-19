@@ -365,7 +365,8 @@ struct TriggerSaveTests {
         try await Task.sleep(for: .milliseconds(500))
         #expect(returned.value == 0, "换入口还没做完,保存就返回了")
         gate.signal()
-        await saving.value
+        // 带上限地等:实现要是退化成真死锁,到上限报红,不挂过套件的时限
+        _ = await TestWaits.value(saving)
         #expect(returned.value == 1 && rig.appliedCount.value == 2)
     }
 }
