@@ -3,12 +3,14 @@ import Foundation
 import Session
 
 extension ConfigReloader {
-    /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub
-    static func live(mcp: MCPMounting, makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
+    /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub
+    static func live(mcp: MCPMounting, hooks: HookMounting,
+                     makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
                      agents: AgentAssembly, triggers: TriggerSources, routes: RouteTableLoader) -> ConfigReloader {
         ConfigReloader(.init(
             agentsDirectory: VelaHome.url("agents"), skillsDirectory: VelaHome.url("skills"),
-            reloadMCP: { await mcp.reload() }, makeWorker: makeWorker,
+            reloadMCP: { await mcp.reload() },
+            reloadHooks: { hooks.reload() }, makeWorker: makeWorker,
             replaceWorkers: { runners in
                 var routeProblem: String?
                 let swap = await agents.replaceWorkers(runners) { kinds in

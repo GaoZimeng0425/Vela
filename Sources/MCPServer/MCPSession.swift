@@ -266,7 +266,7 @@ actor MCPSession {
     }
 }
 
-private extension Duration {
+extension Duration {
     /// 整秒(提示里用)
     var seconds: Int { Int(components.seconds) }
     /// 给人看的时长:满一秒说几秒,不满一秒说「不到 1 秒」

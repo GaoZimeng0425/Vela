@@ -130,6 +130,8 @@ public final class WorkerAgentRunner {
     private let retryPolicy: RetryPolicy
     /// 状态浮窗(ADR-0026 4.1):重试期间写明第几次重试;不给就不报(nil = 只记会话记录)
     private let status: (any StatusPresenting)?
+    /// 内建挂钩都注册完之后调,往这次运行的事件实例上挂别的来源(MCP 的钩子,ADR-0028 第 12 节);不给就什么都不挂
+    private let mountHooks: (@Sendable (LoopEvents) async -> Void)?
 
     public init(
         profile: AgentProfile,
@@ -150,7 +152,8 @@ public final class WorkerAgentRunner {
         maxSteps: Int = 30,
         skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
         retryPolicy: RetryPolicy = RetryPolicy(),
-        status: (any StatusPresenting)? = nil
+        status: (any StatusPresenting)? = nil,
+        mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil
     ) {
         self.profile = profile
         self.model = model
@@ -171,6 +174,7 @@ public final class WorkerAgentRunner {
         self.skillText = skillText
         self.retryPolicy = retryPolicy
         self.status = status
+        self.mountHooks = mountHooks
     }
 
     /// 开着的那几次运行(同一时间可能并发几件),按任务号
@@ -222,6 +226,8 @@ public final class WorkerAgentRunner {
         await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
 
         let (events, counter) = makeEvents(progress: progress)
+        // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
+        await mountHooks?(events)
 
         // 日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条)
         let instruction = Self.render(task)

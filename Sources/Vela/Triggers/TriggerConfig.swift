@@ -78,6 +78,9 @@ struct ScheduleTrigger: Sendable, Equatable {
 
 extension TriggerConfig {
     static let minimumSecretLength = 16
+    /// 端口许写的范围(设置页的表单与解析共用,ADR-0035)
+    static let portRange = 1024...65535
+    static let portProblem = "port 要是 \(portRange.lowerBound)–\(portRange.upperBound) 之间的整数"
 
     /// 解析一份配置文本;有任何问题返回问题清单(整份不采用,不逐项挑;错处一次报全)
     static func parse(_ data: Data) -> Result<TriggerConfig, TriggerConfigErrors> {
@@ -92,10 +95,10 @@ extension TriggerConfig {
         reader.unknownKeys(object, allowed: ["port", "hosts", "webhooks", "schedules"], at: "最外层")
         var config = TriggerConfig()
         if let port = object["port"] {
-            if case .number(let value) = port, value == value.rounded(), (1024...65535).contains(value) {
+            if case .number(let value) = port, value == value.rounded(), (Double(portRange.lowerBound)...Double(portRange.upperBound)).contains(value) {
                 config.port = UInt16(value)
             } else {
-                reader.problems.append("port 要是 1024–65535 之间的整数")
+                reader.problems.append(portProblem)
             }
         }
         config.hosts = reader.hosts(object["hosts"])
@@ -145,6 +148,14 @@ struct TriggerConfigErrors: Error, Equatable {
     init(_ problems: [String]) {
         self.problems = problems
     }
+}
+
+/// 设置页保存入口配置没成的原因(ADR-0035)
+enum TriggerConfigSaveError: Error, Equatable {
+    /// 没写文件:写出来的文本有错,或当前路由表接不住新入口(问题清单)
+    case refused([String])
+    /// 文件没写进去(原因)
+    case unwritable(String)
 }
 
 /// 逐字段读、攒问题:一项里某个字段错了照样查其余字段,一次把错处都报出来。

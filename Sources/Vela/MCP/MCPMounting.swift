@@ -80,8 +80,9 @@ final class MCPMounting: @unchecked Sendable {
         return done.wait(timeout: .now() + timeout) == .success
     }
 
-    /// 现读 mcp.json;有错合成一条提示,全文记日志(同一批问题只报一次,修好了下次再坏重新报)
-    private func loadConfig() -> MCPConfig {
+    /// 现读 mcp.json;有错合成一条提示,全文记日志(同一批问题只报一次,修好了下次再坏重新报)。
+    /// MCP 的钩子也经它取配置(`HookMounting`):同一个客户端、同一份 mcp.json
+    func loadConfig() -> MCPConfig {
         let load = loader.reload()
         guard load.origin == .previous else {
             lock.withLock { reportedConfigProblems = [] }

@@ -107,7 +107,7 @@ struct TriggerSourcesTests {
         #expect(try rig.store.events(ofType: "webhook.*").events.map(\.type) == ["webhook.ci"])
     }
 
-    @Test("端口被占:不换端口,消息列表提示改 triggers.json 的 port")
+    @Test("端口被占:不换端口,消息列表提示到设置里换端口")
     func portInUse() async throws {
         let occupant = WebhookSource { _ in .refused }
         let taken = try await occupant.start(port: 0)
@@ -120,7 +120,7 @@ struct TriggerSourcesTests {
         var messages = rig.messages.makeAsyncIterator()
         rig.sources.start()
         let text = try #require(await TestWaits.bounded { await messages.next() } ?? nil)
-        #expect(text == "Webhook 端口 \(TriggerConfig.defaultPort) 被占用,改 triggers.json 的 port")
+        #expect(text == "Webhook 端口 \(TriggerConfig.defaultPort) 被占用,在设置的「Webhook 与定时」里换一个端口")
     }
 
     /// 等新入口生效靠观测点流;到上限(默认 5 秒)循环结束并记一条失败,随后的请求不会 202
