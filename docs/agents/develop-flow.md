@@ -12,14 +12,14 @@
 1. `git feat <name>` — 在 `.worktree/<name>` 建 `feature/<name>` 工作树(基于最新 develop)
 2. `cd .worktree/<name>` — 在里面开发、提交(主检出直提会被 pre-commit 拦)
 3. 回主检出 `git feat-done <name>`:
-   - 有 Swift/Package 改动 → 先在 worktree 跑 `swift test`,不过不合并
+   - 测试门禁按改动路径分流(判断在 `.githooks/change-plan.sh`):有 Swift/Package 改动跑 `swift test`;动了 `android/` 跑 `./gradlew :app:testDebugUnitTest`(还没有 `android/gradlew` 时跳过并说明);动了 `proto/` 两项都跑,先 Swift 后 gradle。任一项不过不合并;都没命中(如只改文档)跳过门禁
    - 自动 stash/恢复主检出脏改动 → `merge --no-ff` 进 develop → 拆 worktree、删分支
-   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)
+   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启);这次合并的改动全在 `android/` 下时不构建(Android 不自动装机,手动 `adb install -r`)
 
 ## 逃生口(应急,别常用)
 
 - `VELA_HOOK_DEBUG=1` — post-merge 只打印将执行的命令,不真构建
-- `VELA_SKIP_TESTS=1` / `VELA_SKIP_FRESHNESS=1` — 跳过对应检查
+- `VELA_SKIP_TESTS=1` / `VELA_SKIP_FRESHNESS=1` — 跳过对应检查(`VELA_SKIP_TESTS` 同时跳过 Swift 与 gradle 两项)
 - `git commit --no-verify` / `git merge --no-verify`
 
 ## 维护
