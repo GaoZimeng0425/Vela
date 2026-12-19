@@ -21,6 +21,9 @@ public final class StatusPanelController: StatusPresenting {
     public var onGateDecision: (@MainActor (Bool) -> Void)?
     /// 放行卡「始终允许」这一项(放行中心注入;nil = 这条规则不能始终允许,卡上不出这个按钮,ADR-0025)
     public var onGateAlways: GateAlwaysOption?
+    /// 玻璃卡摆定了(窗口尺寸或位置变了)就报一次:卡的屏幕坐标(AppKit 底左原点,不含投影的出血)
+    /// 与锚定屏的可用区域。浮窗隐藏时不报。指点工具栏靠它把自己摆在卡旁(ADR-0019 决策 2)
+    public var onCardLayout: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
 
     /// 浮窗内容模型(模块内可见:测试经它触发放行/拒绝按钮回调)
     let model = CaptionModel()
@@ -233,6 +236,21 @@ public final class StatusPanelController: StatusPresenting {
         // 新会话开场才换屏:会话进行中鼠标移到别的屏也不跟着跳(放行按钮不挪位)
         if newSession { anchor(to: targetFrame()) }
         panel.show()
+        // 换屏的立即布局发生在隐藏中(防旧屏闪一帧),走不到「可见才报」的转发:
+        // show 之后直接补报一次,这一场的卡位置现在就在手上
+        reportCardLayout()
+    }
+
+    /// 量一次卡位置往上报(show 之后补报用;容器报来的走 report(card:visible:))
+    private func reportCardLayout() {
+        guard let container,
+              let card = container.cardScreenFrame(),
+              let visible = container.anchorFrame ?? PanelRequest.primaryScreen()?.visibleFrame else { return }
+        report(card: card, visible: visible)
+    }
+
+    private func report(card: NSRect, visible: NSRect) {
+        onCardLayout?(card, visible)
     }
 
     /// 锚到某块屏的可用区域:字幕换行宽度按该屏算,下一次布局吸附到该屏底部中央。
@@ -253,6 +271,11 @@ public final class StatusPanelController: StatusPresenting {
         // 只有玻璃卡可点:卡外出血区(投影画布)不拦点击
         container.hitRegion = { [model] in
             model.cardFrame.isEmpty ? nil : (model.cardFrame, DesignTokens.Radius.xl)
+        }
+        // 卡摆定往上报;浮窗隐藏时不用报(工具栏只在会话期要位置,而会话期面板是可见的)
+        container.onCardLayout = { [weak self] card, visible in
+            guard let self, self.panel?.isVisible == true else { return }
+            self.report(card: card, visible: visible)
         }
         self.container = container
         anchor(to: targetFrame())
