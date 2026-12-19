@@ -2,8 +2,8 @@
 # git feat-done <name> — merge feature/<name> back into develop (--no-ff) and
 # tear down its worktree. Run it from anywhere in the repo (只许从主检出跑).
 #
-# 流程:测试门禁(worktree 内跑 swift test,不过就中止;分支没有 worktree 也中止,
-# 不静默放行)→ 自动 stash/恢复主检出的未提交改动 → checkout develop → merge
+# 流程:测试门禁(worktree 内按改动路径跑 swift test 和/或 gradle 单元测试,
+# 不过就中止;分支没有 worktree 也中止,不静默放行)→ 自动 stash/恢复主检出的未提交改动 → checkout develop → merge
 # (触发 post-merge 自动构建)→ stash pop → 拆 worktree(拆不掉就降级为提示,
 # 不让收尾失败砸掉已完成的合并)。
 set -e
@@ -42,26 +42,85 @@ wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
   /^worktree /{p=$2} /^branch /{ if ($2==b) print p }')
 
 # ── 测试门禁:merge 前在 feature worktree 里跑单元测试 ──
-# 合并=自动部署到 /Applications,测试必须在部署之前。无 Swift/Package 改动跳过
-# (SwiftPM 的构建面改动不止 *.swift,Package.swift 也在触发集里);分支没有
-# worktree 时没有地方跑测试 → 中止(fail-closed),应急走 VELA_SKIP_TESTS。
+# 合并=自动部署到 /Applications,测试必须在部署之前。按分支相对 develop 改动的
+# 路径分流(规则见 change-plan.sh 文件头,ADR-0036 第 5 节),粗看:
+#   只动了文档与开发配置 → 跳过门禁
+#   android/ → android/ 下 ./gradlew :app:testDebugUnitTest
+#   proto/、Android 的 DesignTokens.kt → swift test + gradle
+#   其余一切 → swift test
+# 分支里没有 android/gradlew:develop 上已有就中止(分支落后,先合 develop),
+# 两边都没有(Android 工程还没合进来)才跳过 gradle 并说明。这项与 JAVA_HOME 检查
+# 在跑 swift test 之前做,不用先跑完 swift 才发现 gradle 跑不了。
+# 两项都要跑时先 swift 后 gradle,任一失败即中止。分支没有 worktree 时没有地方
+# 跑测试 → 中止(fail-closed),应急走 VELA_SKIP_TESTS(两项都跳过)。
 if [ "${VELA_SKIP_TESTS:-0}" = "1" ]; then
   echo "⏭  VELA_SKIP_TESTS=1 — 跳过测试门禁" >&2
 elif [ -n "$wt" ]; then
+  if [ ! -f "$main_wt/.githooks/change-plan.sh" ]; then
+    echo "✋ 找不到 $main_wt/.githooks/change-plan.sh — 主检出的 .githooks 比已安装的钩子旧,中止。" >&2
+    echo "   去掉 VELA_SKIP_FRESHNESS 重跑 git feat-done $name(自检会把钩子换回与主检出一致的版本)" >&2
+    exit 1
+  fi
+  . "$main_wt/.githooks/change-plan.sh"
   base=$(git -C "$main_wt" merge-base develop "$branch")
-  # 不接 | head 之类管道:管道会吃掉 git diff 的退出码,把"检测出错"降级成
-  # "无 Swift 改动"的 fail-open;保持裸命令让 set -e 兜成 fail-closed。
-  swift_changes=$(git -C "$wt" diff --name-only "$base...HEAD" -- '*.swift' 'Package.swift')
-  if [ -z "$swift_changes" ]; then
-    echo "📄 本 feature 无 Swift/Package 改动 — 跳过测试门禁" >&2
-  else
-    if [ -n "$(git -C "$wt" status --porcelain)" ]; then
-      echo "⚠️  worktree 有未提交改动 — 门禁测的是「已提交+未提交」混合态,合并只带走已提交部分" >&2
-    fi
-    echo "🧪 测试门禁:在 worktree 跑 swift test…"
-    if ! (cd "$wt" && swift test --quiet); then
+  # 判断出错(git diff 失败)就中止,不降级成「无改动」的 fail-open。
+  if ! plan=$(vela_test_plan "$wt" "$base...HEAD"); then
+    echo "✋ 读不出本 feature 的改动路径 — 中止。" >&2
+    exit 1
+  fi
+  case "$plan" in
+    none)
+      echo "📄 本 feature 只动了文档与开发配置 — 跳过测试门禁" >&2
+      ;;
+    *)
+      if [ -n "$(git -C "$wt" status --porcelain)" ]; then
+        echo "⚠️  worktree 有未提交改动 — 门禁测的是「已提交+未提交」混合态,合并只带走已提交部分" >&2
+      fi
+      ;;
+  esac
+  # gradle 的前置检查不用跑测试就能判断,放在 swift test 之前:免得先跑几分钟 swift 再中止。
+  run_gradle=0
+  case " $plan " in
+    *" gradle "*)
+      if [ -f "$wt/android/gradlew" ]; then
+        # 已设的不覆盖;只在子 shell 里导出,不污染后续的合并与 post-merge。
+        gate_java_home="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
+        gate_android_home="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+        if [ ! -x "$gate_java_home/bin/java" ]; then
+          echo "✋ 环境不对:JAVA_HOME 下没有可执行的 bin/java($gate_java_home)— gradle 测试没法跑,中止。" >&2
+          echo "   装 JDK 17(brew install openjdk@17)或把 JAVA_HOME 指到现有的 JDK,再重试 git feat-done $name" >&2
+          exit 1
+        fi
+        run_gradle=1
+      elif [ -f "$main_wt/android/gradlew" ]; then
+        echo "✋ 本 feature 动了 Android 相关的路径,develop 上已有 android/gradlew,分支里却没有 — 分支落后,中止。" >&2
+        echo "   先把 develop 合进分支: cd \"$wt\" && git merge develop,再重试 git feat-done $name" >&2
+        exit 1
+      else
+        echo "📄 本 feature 动了 Android 相关的路径,但 develop 与分支都还没有 android/gradlew(Android 工程未合进来)— 跳过 gradle 测试" >&2
+      fi
+      ;;
+  esac
+  case " $plan " in
+    *" swift "*)
+      echo "🧪 测试门禁:在 worktree 跑 swift test…"
+      if ! (cd "$wt" && swift test --quiet); then
+        echo "" >&2
+        echo "❌ swift test 未过 — 中止合并,worktree 与分支原样保留。" >&2
+        echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
+        exit 1
+      fi
+      ;;
+  esac
+  if [ "$run_gradle" = 1 ]; then
+    echo "🧪 测试门禁:在 worktree 的 android/ 跑 ./gradlew :app:testDebugUnitTest…"
+    if ! (cd "$wt/android" \
+          && JAVA_HOME="$gate_java_home" \
+          && ANDROID_HOME="$gate_android_home" \
+          && export JAVA_HOME ANDROID_HOME \
+          && sh ./gradlew :app:testDebugUnitTest --console=plain); then
       echo "" >&2
-      echo "❌ 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
+      echo "❌ gradle 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
       echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
       exit 1
     fi

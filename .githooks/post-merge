@@ -11,6 +11,9 @@
 #      不依赖 MERGE_MSG 文件(hook 运行时它可能已被清理)
 #   3. 必须在主 worktree(develop 只可能检出自主检出)
 # 其余所有 merge(含 fast-forward pull、squash、develop→main 发布)静默放行。
+# 这次合并带进来的改动(合并提交相对第一父提交)全部在 android/ 下时不构建:
+# Mac 端没变,Android 不自动装机,打印一行提示手动 adb install -r(判断在
+# change-plan.sh,ADR-0036 第 5 节;找不到它就照旧构建)。
 #
 # 干跑:VELA_HOOK_DEBUG=1 只打印将执行的命令,不真构建 —— 用于测试 hook 触发。
 
@@ -44,6 +47,16 @@ case "$src" in
   feature/*|hotfix/*|fix/*|feat/*) : ;;
   *) exit 0 ;;
 esac
+
+if [ -f "$primary/.githooks/change-plan.sh" ]; then
+  . "$primary/.githooks/change-plan.sh"
+  if [ "$(vela_deploy_plan "$primary" HEAD^1 HEAD)" = "android-only" ]; then
+    echo ""
+    echo "📱 develop 收下 $src — 只动了 android/,不跑 scripts/build-app.sh(Android 不自动装机,手动 adb install -r)"
+    echo "   上次自动构建若失败,手动跑: cd \"$primary\" && ./scripts/build-app.sh"
+    exit 0
+  fi
+fi
 
 echo ""
 echo "🛠  develop 收下 $src — 自动构建并部署 (scripts/build-app.sh)"
