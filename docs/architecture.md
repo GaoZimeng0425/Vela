@@ -189,7 +189,7 @@ sequenceDiagram
 | 事件总线 | `EventCore.EventHub` + `EventStore` | 去重 → 盖章（来源、序号、深度、根事件序号 `rootSeq`）→ 一次事务写事件与投递 → 叫醒节点；无人接只记录不唤醒；没落盘不投递，写盘失败报错不静默；深度只记录不设上限 |
 | 投递与续读 | `EventStore` + `EventHub.connect` | 每次投递三态（待取 / 已取 / 出错）+ 每节点处理位置（cursor）；节点接上时 `.resume` 接着取待取的，或 `.replay(from:)` 从头重交；节点处理中产出的事件只经产出句柄 `EmitHandle` 交回 |
 | 路由表 | `EventCore.RouteTableLoader` + `Vela.BuiltinRoutes` | 内建默认表 + `~/.vela/routes.json`（存在就整份替换）；校验不过沿用上一份有效的表并提示；监视目录热重载 |
-| 入口配置 | `Vela.TriggerConfigLoader` + `TriggerRouteReloader` + `TriggerSources` | `~/.vela/triggers.json`(Webhook 与定时:端口、隧道放行的域名、两个清单),只认属主是自己、权限 600 的;读的时候新配置要当前路由表接得住才采用;写只发生在设置窗口的「Webhook 与定时」页(`TriggerSources.save`):先按读的那一套校验,再看路由表接不接得住,过了才原子写,写完立刻重读并换给两个入口源;文件仍可手改,监视目录热重载(ADR-0024 4.10、ADR-0035) |
+| 入口配置 | `Vela.TriggerConfigLoader` + `TriggerRouteReloader` + `TriggerSources` | `~/.vela/triggers.json`(Webhook 与定时:端口、隧道放行的域名、两个清单),只认属主是自己、权限 600 的;读的时候新配置要当前路由表接得住才采用;写只发生在设置窗口的「Webhook 与定时」页(`TriggerSources.save`):先看当前路由表接不接得住,再让写出来的文本过一遍读的那一套校验,过了才原子写,写完立刻重读并换给两个入口源;文件仍可手改,监视目录热重载(ADR-0024 4.10、ADR-0035) |
 | 任务看板 | `TaskBoard.TaskLedger` + `Vela.TaskBoardNode` | 收 `task.*` 建卡走列；启动先补发上次没跑完的任务的失败事件，再从 0 重放 |
 | 插队与排队 | `SessionCore.AgentInbox`(会话日志的投影) + `AgentLoop` 步边界 | 插队格在步边界一次全收；排队格一轮做完取一条开一轮（任务结果三类经路由表进主 Agent 的排队格，原因是「已停止」的失败除外） |
 | 循环的钩子 | `AgentCore.LoopEvents` + `LoopPoints` / `LoopBroadcasts` / `LoopBuiltins` | 循环只留骨架,从头到尾 22 个固定时刻各往事件实例发一次(14 个能给结论的点 + 8 种播报),挂上去的按注册先后一个个来;状态块、记忆目录、空转识别(连着被拦、同参数重复、连续失败三路信号)、一步多调用的规则、重试策略、收尾一问都是挂钩(ADR-0028、ADR-0026),循环不认识它们;两个运行器各自建实例、先注册会话记录(落盘要先于界面);用户配置与 MCP 的钩子留了位置没做(ADR-0028) |

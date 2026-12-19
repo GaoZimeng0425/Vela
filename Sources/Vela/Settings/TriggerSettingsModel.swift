@@ -39,7 +39,7 @@ final class TriggerSettingsModel: ObservableObject {
         self.load = load
     }
 
-    /// 打开页面时对一遍:启动那一次的结果发出去时,观察点可能还没接上
+    /// 打开页面时对一遍,兜底:观察点接上之前发出去的那几次结果(测试、别的装法会这样)从这里补上
     func refresh() {
         if let latest = triggers.latestLoad() { load = latest }
     }

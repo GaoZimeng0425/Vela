@@ -187,8 +187,19 @@ struct ScheduleEditor: View {
         self.model = model
         let draft = ScheduleDraft(existing: existing)
         _draft = State(initialValue: draft)
-        _time = State(initialValue: Calendar.current.date(bySettingHour: draft.hour, minute: draft.minute, second: 0, of: Date()) ?? Date())
+        _time = State(initialValue: Self.carrier(hour: draft.hour, minute: draft.minute))
         isExisting = existing != nil
+    }
+
+    /// 时刻选择器要一个 Date:挑一个没有夏令时跳变的日子当载体(只显示时分,日期看不见)。
+    /// 用「今天」不行——夏令时跳变的凌晨,那一刻在本机时区里不存在,选择器显示的时分就和草稿里的对不上
+    private static func carrier(hour: Int, minute: Int) -> Date {
+        for (year, month, day) in [(2000, 1, 1), (2000, 7, 1), (2001, 1, 1)] {
+            if let date = Calendar.current.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: 0)) {
+                return date
+            }
+        }
+        return Date()
     }
 
     private var candidate: TriggerConfig { draft.applying(to: model.config) }

@@ -31,15 +31,22 @@ private struct TriggerSettingsForm: View {
         }
     }
 
-    /// 等用户确认的删除
+    /// 等用户确认的删除:只记是哪一条。删掉之后的那份配置等确认时按当时的配置现算——弹窗开着的时候文件可能被手改
     private struct Removal: Identifiable {
-        let kind: String
-        /// 给人看的名字(标题,没配就是名字)
-        let name: String
-        /// 删掉之后的那份配置
-        let config: TriggerConfig
+        enum List {
+            case webhooks, schedules
+        }
 
-        var id: String { "\(kind)-\(name)" }
+        let list: List
+        /// 配置里的名字
+        let name: String
+        /// 给人看的名字(标题,没配就是名字)
+        let title: String
+
+        /// 对话框里叫它什么
+        var kind: String { list == .webhooks ? "Webhook" : "定时项" }
+
+        var id: String { "\(list)-\(name)" }
     }
 
     @State private var editor: Editor?
@@ -72,11 +79,7 @@ private struct TriggerSettingsForm: View {
                 ForEach(model.config.webhooks, id: \.name) { webhook in
                     WebhookRow(webhook: webhook, port: model.config.port,
                                edit: { editor = .webhook(webhook) },
-                               remove: {
-                                   var config = model.config
-                                   config.webhooks.removeAll { $0.name == webhook.name }
-                                   removal = Removal(kind: "Webhook", name: webhook.title ?? webhook.name, config: config)
-                               })
+                               remove: { removal = Removal(list: .webhooks, name: webhook.name, title: webhook.title ?? webhook.name) })
                 }
                 if model.config.webhooks.isEmpty {
                     Text("还没有 Webhook。添加后,发送方就能把事件送到 Vela。")
@@ -94,11 +97,7 @@ private struct TriggerSettingsForm: View {
                 ForEach(model.config.schedules, id: \.name) { schedule in
                     ScheduleRow(schedule: schedule,
                                 edit: { editor = .schedule(schedule) },
-                                remove: {
-                                    var config = model.config
-                                    config.schedules.removeAll { $0.name == schedule.name }
-                                    removal = Removal(kind: "定时项", name: schedule.title ?? schedule.name, config: config)
-                                })
+                                remove: { removal = Removal(list: .schedules, name: schedule.name, title: schedule.title ?? schedule.name) })
                 }
                 if model.config.schedules.isEmpty {
                     Text("还没有定时项。添加后,到点就发一件事给主 Agent。")
@@ -155,14 +154,20 @@ private struct TriggerSettingsForm: View {
             case .schedule(let existing): ScheduleEditor(model: model, existing: existing)
             }
         }
-        .confirmationDialog(removal.map { "删除\($0.kind)「\($0.name)」?" } ?? "",
+        .confirmationDialog(removal.map { "删除\($0.kind)「\($0.title)」?" } ?? "",
                             isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                             titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 guard let removal else { return }
                 self.removal = nil
+                // 按此刻的配置算,不按按下「删除」那一刻的
+                var config = model.config
+                switch removal.list {
+                case .webhooks: config.webhooks.removeAll { $0.name == removal.name }
+                case .schedules: config.schedules.removeAll { $0.name == removal.name }
+                }
                 Task {
-                    switch await model.save(removal.config) {
+                    switch await model.save(config) {
                     case .success: break
                     case .failure(let error): failures = error.texts
                     }

@@ -32,8 +32,8 @@ final class TriggerSources: @unchecked Sendable {
     private let port: @Sendable (TriggerConfig) -> UInt16
     private let queue = DispatchQueue(label: "vela.triggers.apply")
     private var watcher: ConfigFileWatcher?
-    /// 每次重载后带这次读入口配置的结果调,在本类的队列上(启动那一次不在队列上,而且那时还没人听)。
-    /// 设置页靠它跟着文件变;start 之前设,之后不再改
+    /// 每次重载后带这次读入口配置的结果调,在本类的队列上(启动那一次是组装根在主线程上直接发的)。
+    /// 设置页靠它跟着文件变;要在启动那一次之前设好,之后不再改
     var onReloaded: (@Sendable (TriggerConfigLoad) -> Void)?
     private let loadLock = NSLock()
     private var lastLoad: TriggerConfigLoad?
@@ -144,21 +144,25 @@ final class TriggerSources: @unchecked Sendable {
     }
 
     /// 在 queue 上调用:接在 installTail 之后——先装表(给了的话),装完回本队列、已开启才换入口。
-    /// 每一环的 queue.async 在下一环开始前就已排进队列,换入口按重载先后落地
+    /// 一环连换入口一起做完,下一环才开始,换入口按重载先后落地;等这一环的 Task 做完 = 换入口已经落地
+    /// (设置页保存靠的是这一条:返回时新入口已经生效,ADR-0035)。等它的都在队列外,队列上没有人等它
     private func chain(table: RouteTable?, config: TriggerConfig) {
         let previous = installTail
         let hub = hub
         installTail = Task { [self] in
             await previous?.value
             if let table { await hub.install(table) }
-            queue.async { [self] in
-                if started { apply(config) }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                queue.async { [self] in
+                    if started { apply(config) }
+                    continuation.resume()
+                }
             }
         }
     }
 
     /// 运行中重新加载了干活 Agent(ADR-0031):在本类队列上换默认表与规则、报加载结果,装表与随后的换入口照常串在
-    /// 在途装表之后;等新表装进 hub 再返回(调用方随后按它算主 Agent 能派的活)
+    /// 在途装表之后;等新表装进 hub、随后的换入口也做完再返回(调用方随后按它算主 Agent 能派的活)
     func reloadWorkers(_ kinds: [String]) async -> TriggerRouteReloader.Outcome {
         let (outcome, installed): (TriggerRouteReloader.Outcome, Task<Void, Never>?) = await withCheckedContinuation { continuation in
             queue.async { [self] in
@@ -172,7 +176,8 @@ final class TriggerSources: @unchecked Sendable {
         return outcome
     }
 
-    /// 最近一次读入口配置的结果(启动之后还没有过就是 nil)。设置页打开时对一遍:启动那一次的结果发出去时还没人听
+    /// 最近一次读入口配置的结果(启动之后还没有过就是 nil)。设置页打开时对一遍,兜底:结果发出去的时候观察点还没挂上
+    /// 的那几次(测试、别的装法会这样),从这里补上
     func latestLoad() -> TriggerConfigLoad? {
         loadLock.withLock { lastLoad }
     }

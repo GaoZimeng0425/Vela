@@ -48,7 +48,7 @@ struct TriggerSaveTests {
                                         spec: .daily(hour: 18, minute: 30, weekdays: [5, 1, 3]))])
         let text = String(decoding: try TriggerConfig.fileData(config), as: UTF8.self)
         guard case .success(let parsed) = TriggerConfig.parse(Data(text.utf8)) else {
-            Issue.record("写出来的文本读不回来:\(text)")
+            Issue.record("写出来的文本读不回来(共 \(text.count) 个字符;里面有密钥,不回显)")
             return
         }
         #expect(parsed == config)
@@ -136,7 +136,11 @@ struct TriggerSaveTests {
             try TriggerConfigLoader(url: url).save(.empty)
             Issue.record("只读的目录居然写进去了")
         } catch let error as TriggerConfigSaveError {
-            #expect(error.texts.count == 1)
+            guard case .unwritable(let reason) = error else {
+                Issue.record("只读的目录报的不是「写不进」:\(error)")
+                return
+            }
+            #expect(reason.contains("Permission denied"))
         }
         #expect(!FileManager.default.fileExists(atPath: url.path))
     }
@@ -191,6 +195,16 @@ struct TriggerSaveTests {
 
     // MARK: - 换给入口源,与页面的数据
 
+    /// 数换入口做了几次(回调在入口源的队列上)
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        var value: Int { lock.withLock { count } }
+
+        func increment() { lock.withLock { count += 1 } }
+    }
+
     /// 一个装着两份配置的临时目录、真 EventHub 与接好的 TriggerSources(装法同 TriggerSourcesTests),外带页面的数据
     private struct Rig {
         let dir: URL
@@ -198,6 +212,7 @@ struct TriggerSaveTests {
         let model: TriggerSettingsModel
         let applied: AsyncStream<TriggerConfig>
         let listening: AsyncStream<UInt16>
+        let appliedCount: Counter
     }
 
     /// 用户路由表:webhook 入口只声明、只路由列出的名字(内建表是 webhook.* 一把抓)
@@ -223,14 +238,16 @@ struct TriggerSaveTests {
         let hub = EventHub(store: .inMemory(), routes: routes.current)
         let (applied, appliedSink) = AsyncStream.makeStream(of: TriggerConfig.self)
         let (listening, listeningSink) = AsyncStream.makeStream(of: UInt16.self)
+        let appliedCount = Counter()
         let sources = TriggerSources(reloader: reloader, hub: hub,
                                      notices: .init(routeLoad: { _ in }, problem: { _ in }, message: { _ in }),
                                      stateURL: nil, port: { _ in 0 },
-                                     onApplied: { appliedSink.yield($0) }, onListening: { listeningSink.yield($0) })
+                                     onApplied: { appliedCount.increment(); appliedSink.yield($0) },
+                                     onListening: { listeningSink.yield($0) })
         // 页面的数据先于启动那一次 report 建好并接上观察点
         let model = TriggerSettingsModel.live(triggers: sources)
         sources.report(startup)
-        return Rig(dir: dir, sources: sources, model: model, applied: applied, listening: listening)
+        return Rig(dir: dir, sources: sources, model: model, applied: applied, listening: listening, appliedCount: appliedCount)
     }
 
     /// 签好名的一条请求(Host 是本机)
@@ -270,7 +287,9 @@ struct TriggerSaveTests {
         }
         let shown = await rig.model.config
         #expect(load.origin == .file && shown == config)
-        // 等换完才返回:新名字的第一个请求就收下
+        // 返回时换入口已经做完(启动那一次之外只换过这一次):不等,直接数——靠时序碰巧过了不算
+        #expect(rig.appliedCount.value == 2)
+        // 新名字的第一个请求就收下
         #expect(try await send(port, name: "deploy").hasPrefix("HTTP/1.1 202 "))
         let file = rig.dir.appendingPathComponent("triggers.json")
         #expect(TriggerConfig.parse(try Data(contentsOf: file)) == .success(config))
