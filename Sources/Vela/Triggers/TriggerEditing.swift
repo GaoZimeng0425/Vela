@@ -210,16 +210,6 @@ enum WebhookSecret {
     }
 }
 
-extension TriggerConfigSaveError {
-    /// 说给人听的几句,一句一条
-    var texts: [String] {
-        switch self {
-        case .refused(let problems): problems
-        case .unwritable(let reason): [reason]
-        }
-    }
-}
-
 extension WebhookTrigger {
     /// 发送方要请求的地址:只监听本机回环地址的这个端口
     func url(port: UInt16) -> String {

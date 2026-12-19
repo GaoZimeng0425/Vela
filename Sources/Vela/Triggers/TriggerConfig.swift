@@ -150,13 +150,9 @@ struct TriggerConfigErrors: Error, Equatable {
     }
 }
 
-/// 设置页保存入口配置没成的原因(ADR-0035)
-enum TriggerConfigSaveError: Error, Equatable {
-    /// 没写文件:写出来的文本有错,或当前路由表接不住新入口(问题清单)
-    case refused([String])
-    /// 文件没写进去(原因)
-    case unwritable(String)
-}
+/// 设置页保存入口配置没成的原因(ADR-0035)。与 MCP server 的定义、钩子规则、agent 配置的保存共用同一个类型
+/// (`ConfigFileSaveError`,ADR-0038);这里的 `refused` 除了写出来的文本有错,还含「当前路由表接不住新入口」
+typealias TriggerConfigSaveError = ConfigFileSaveError
 
 /// 逐字段读、攒问题:一项里某个字段错了照样查其余字段,一次把错处都报出来。
 /// 文件里写的字(字段名、名字)进提示前先收拾:名字只在写法合法时带出;字段名去控制字符、截到 32 个字符

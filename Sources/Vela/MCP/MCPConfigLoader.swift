@@ -69,6 +69,12 @@ final class MCPConfigLoader: @unchecked Sendable {
         }
     }
 
+    /// 设置页保存(ADR-0038):写出来的文本先按读的那一套过一遍,有问题不写;过了原子写(`ConfigFile.save`)。
+    /// 写完由调用方重读(`MCPMounting.save`)
+    func save(_ config: MCPConfig) throws(ConfigFileSaveError) {
+        try ConfigFile.save({ try MCPConfig.fileData(config) }, to: url, problems: MCPConfig.problems(in:))
+    }
+
     private enum ReadOutcome {
         case missing
         case rejected(String)

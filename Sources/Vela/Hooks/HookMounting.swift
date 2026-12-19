@@ -36,6 +36,8 @@ final class HookMounting: @unchecked Sendable {
         self.client = client
         self.mcpConfig = mcpConfig
         self.announce = announce
+        // 设置页写到一半被杀留下的临时文件,启动时清掉(同入口配置的做法)
+        RegularFile.removeLeftovers(of: configURL)
         // 启动时读一次:配置文件的错不等第一次运行就报出来
         reportConfigProblems(loader.reload())
     }
@@ -80,6 +82,24 @@ final class HookMounting: @unchecked Sendable {
         let load = loader.reload()
         reportConfigProblems(load)
         return Report(rules: load.config.rules.count, problems: load.origin == .previous ? load.problems : [])
+    }
+
+    /// 现读 hooks.json,带回整份结果(设置页打开、保存后对一遍用,ADR-0038);没采用照 /reload 那样报出来
+    func load() -> HookConfigLoad {
+        let load = loader.reload()
+        reportConfigProblems(load)
+        return load
+    }
+
+    /// 设置页保存(ADR-0038):写文件,再重读一遍。挂着的钩子照旧在下一轮开头按新表换。
+    /// 写成了回读进来的结果;没写成带回原因,文件没动
+    func save(_ config: HookConfig) -> Result<HookConfigLoad, ConfigFileSaveError> {
+        do {
+            try loader.save(config)
+        } catch let failure {
+            return .failure(failure)
+        }
+        return .success(load())
     }
 
     /// 规则涉及的 server 连一次(连着的沿用)。没启动好的由客户端报(带退避)
