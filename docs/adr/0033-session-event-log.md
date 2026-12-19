@@ -459,7 +459,7 @@ Vela 把同一场对话记了四遍,各有各的读法:
 
 **压缩**:`SummaryCompaction` 的触发、退避、切点、模板、验收都不变,只改落账方式——`compaction/start` → `compaction/summary` → 检查点是一条 `user/message`,surface 替换盖住被压的那一段(`sourceEventSeqs` 含 start、summary 与全部被盖节点)→ `compaction/end`;摘要失败是 start 加带 `error` 的 end。瘦身短版:被瘦的 `tool/result` 用 surface 替换盖自己,只许改内容。不再换文件。手动压缩简化,`CompactOutcome.notSaved` 退役:事件在内存里追加必然成功,写盘失败由接线的 `flush` 响亮拒绝。
 
-**八种播报**:`thinking`、`textDelta`、`executing`、`toolFinished` 保留,仍由循环在原点发(流式与进行时,事件要到结算才落);`appended`、`inputRead`、`requestAppended`、`compactionAppended` 退役,改订阅投影变更与收件口通知。ADR-0028「落盘要先于界面」重写成「事件先于投影先于界面」:`SessionLog.append` 返回前,接线已把事件接进写缓冲、登记处已折完全部投影并发了通知;界面只从投影与收件口通知取更新,晚订阅的靠投影缓存与日志回放补齐。
+**八种播报**:`thinking`、`textDelta`、`executing`、`toolFinished`(名字 2026-12-19 换成了 DSH 的写法,见 ADR-0028 第 13 节) 保留,仍由循环在原点发(流式与进行时,事件要到结算才落);`appended`、`inputRead`、`requestAppended`、`compactionAppended` 退役,改订阅投影变更与收件口通知。ADR-0028「落盘要先于界面」重写成「事件先于投影先于界面」:`SessionLog.append` 返回前,接线已把事件接进写缓冲、登记处已折完全部投影并发了通知;界面只从投影与收件口通知取更新,晚订阅的靠投影缓存与日志回放补齐。
 
 ### 11.4 收件口与运行器
 

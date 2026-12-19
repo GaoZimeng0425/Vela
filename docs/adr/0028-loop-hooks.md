@@ -379,39 +379,41 @@ await events.emit(RunDidEnd(…))                                               
 - **12.5 里对不上的三处**(`Stop`、`PostToolUse`、`UserPromptSubmit` 的 `decision: "block"`)要不要另给译法。
 - **真机验证**:还没在用户的机器上配过真实的 `hooks.json`。
 
+
 ## 13. 事件名换成 DSH 的写法(2026-12-19)
 
 用户看过 Vela 与 DSH 的钩子对照后定:「名字改成跟 DSH 一致」。只改名字:事件的切法、载荷、结论与 Swift 里的类型名都不动。对照时顺带核出的三层缺口记在 13.4。
 
 ### 13.1 规矩(按默认处理)
 
-- **位置相同的点用 DSH 的原名**:「步边界」是 `agent/pre-step`,「用户的话进来时」是 `agent/inbox/claimed`(都是读走一条的时候)。后一个 Vela 还能往后追加话,是 DSH 那个通知的超集。
+- **位置相同的点用 DSH 的原名**:「步边界」是 `agent/pre-step`,「用户的话进来时」是 `agent/inbox/claimed`(都是读走一条的时候)。
+- **同名不一定同权**:Vela 的点普遍比 DSH 的同名点多一两样权,逐个写在 13.2 的最后一栏。
 - **DSH 没有的点照它的写法新起**:做到它之前、能改的点用动作名(同 `agent/request`),或加 `pre-`(同 `agent/pre-step`);边沿用 `-start`、`-end`(同 `subagent/start`、`subagent/end`)。
 - **DSH 有而 Vela 还没有的点,名字留着不占**:`tools/execute`(包住执行)、`tools/change`(工具目录变了)、`agent/created`、`agent/disposed`、`agent/status`、`agent/inbox/inserted`、`agent/inbox/discarded`、`agent/error`,以及 `agent/assistant-stream` 本身——DSH 是一个事件带 start、chunk、end 三种帧,Vela 是两个事件,没有 end 帧(入账是会话日志的事,ADR-0033)。
-- **不与会话日志的事件名相混**:日志用 `turn/start`、`tool/result` 这样的写法,钩子一律带 `agent/` 或 `tools/`。
+- **不与会话日志的事件名同名**:两边没有一个名字相同——钩子 `tools/result` 对日志 `tool/result`,钩子 `agent/turn-end` 对日志 `turn/end`。
 
 ### 13.2 对照
 
-| 点 | 原名 | 现名 | 来历 |
-|---|---|---|---|
-| 运行开始 | `runDidStart` | `agent/run-start` | 新起 |
-| 用户的话进来时 | `inputDidArrive` | `agent/inbox/claimed` | DSH 原名 |
-| 步边界 | `stepBoundary` | `agent/pre-step` | DSH 原名 |
-| 压缩之前 | `compactionWillRun` | `agent/pre-compaction` | 新起 |
-| 取观察之后 | `observationWillRecord` | `agent/observation` | 新起 |
-| 请求发出前 | `requestWillSend` | `agent/request` | DSH 原名(DSH 已标废弃) |
-| 请求出错后 | `requestDidFail` | `agent/request-error` | DSH 原名 |
-| 回复入账前 | `replyWillRecord` | `agent/reply` | 新起 |
-| 调用编排 | `planCalls` | `tools/plan` | 新起 |
-| 调用执行前 | `callWillExecute` | `tools/pre-execute` | DSH 原名 |
-| 工具结果入账前 | `resultWillRecord` | `tools/post-execute` | DSH 原名 |
-| 一轮收尾 | `turnWillEnd` | `agent/turn-stopping` | DSH 原名 |
-| 一轮结束 | `turnDidEnd` | `agent/turn-end` | 新起 |
-| 运行结束 | `runDidEnd` | `agent/run-end` | 新起 |
-| 思考中 | `thinking` | `agent/assistant-stream-start` | DSH `agent/assistant-stream` 的 start 帧 |
-| 文字增量 | `textDelta` | `agent/assistant-stream-chunk` | 同上,chunk 帧 |
-| 执行中 | `executing` | `tools/executing` | 新起 |
-| 执行完 | `toolFinished` | `tools/result` | DSH 原名 |
+| 点 | 原名 | 现名 | 来历 | 与 DSH 同名点的差别 |
+|---|---|---|---|---|
+| 运行开始 | `runDidStart` | `agent/run-start` | 新起 | — |
+| 用户的话进来时 | `inputDidArrive` | `agent/inbox/claimed` | DSH 原名 | DSH 只通知;Vela 还能紧跟这条话追加一条 |
+| 步边界 | `stepBoundary` | `agent/pre-step` | DSH 原名 | DSH 只能拒绝这一步,或换掉要进来的话;Vela 还能给请求尾部加话 |
+| 压缩之前 | `compactionWillRun` | `agent/pre-compaction` | 新起 | — |
+| 取观察之后 | `observationWillRecord` | `agent/observation` | 新起 | — |
+| 请求发出前 | `requestWillSend` | `agent/request` | DSH 原名(DSH 已标废弃) | 同:只改控制项 |
+| 请求出错后 | `requestDidFail` | `agent/request-error` | DSH 原名 | 同:重试或放弃 |
+| 回复入账前 | `replyWillRecord` | `agent/reply` | 新起 | — |
+| 调用编排 | `planCalls` | `tools/plan` | 新起 | — |
+| 调用执行前 | `callWillExecute` | `tools/pre-execute` | DSH 原名 | DSH 多一种「转人工审批」;Vela 现在只能拦下 |
+| 工具结果入账前 | `resultWillRecord` | `tools/post-execute` | DSH 原名 | DSH 能替换整个结果、能拦下并回喂反馈、能附加上下文;Vela 只改回喂的文字与附图 |
+| 一轮收尾 | `turnWillEnd` | `agent/turn-stopping` | DSH 原名 | DSH 只通知,想让它接着干就往收件口塞一句,循环再跑一步(带工具);Vela 能再发一次不带工具的请求,能追加话 |
+| 一轮结束 | `turnDidEnd` | `agent/turn-end` | 新起 | — |
+| 运行结束 | `runDidEnd` | `agent/run-end` | 新起 | — |
+| 思考中 | `thinking` | `agent/assistant-stream-start` | DSH `agent/assistant-stream` 的 start 帧 | Vela 发得早:取观察之前就发;DSH 是请求的流开始发布时才发 |
+| 文字增量 | `textDelta` | `agent/assistant-stream-chunk` | 同上,chunk 帧 | 同 |
+| 执行中 | `executing` | `tools/executing` | 新起 | — |
+| 执行完 | `toolFinished` | `tools/result` | DSH 原名 | 同:只通知 |
 
 ### 13.3 落点、验证与影响
 
@@ -422,5 +424,5 @@ await events.emit(RunDidEnd(…))                                               
 ### 13.4 没做的
 
 - Swift 里的类型名没改(`CallWillExecute` 这些):DSH 的事件是字符串键,没有类型可对;改类型名要动几十处调用与测试,不改变对外行为。
-- 只对齐了名字,没有对齐切法。DSH 有而 Vela 没有的三层——包住执行的 `tools/execute`(超时策略、检查点策略、按住输入都挂在这)、执行前转人工审批的结论、工具目录变化的 `tools/change`——另议;Vela 现在的「调用执行前」与「工具结果入账前」能把整条执行器链前后夹住,插不进执行中间。
+- 只对齐了名字,没有对齐切法与权。DSH 有而 Vela 没有的三层——包住执行的 `tools/execute`(超时策略、检查点策略、按住输入都挂在这)、执行前转人工审批的结论、工具目录变化的 `tools/change`——另议;Vela 现在的「调用执行前」与「工具结果入账前」能把整条执行器链前后夹住,插不进执行中间。
 - 登记处的形态没有动:事件实例仍是每个 Agent 一个(第 1 节第 6 条),不是一个全局的服务。
