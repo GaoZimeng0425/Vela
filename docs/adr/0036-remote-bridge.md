@@ -108,9 +108,9 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 ## 5. 仓库与流程
 
 - 目录:`proto/`、`android/` 新增,其余不动;`AGENTS.md` 补 Android 侧的规则(构建要的 `JAVA_HOME`、`ANDROID_HOME`,装机用 `adb install -r`,截图测试默认校验模式)。
-- 钩子按改动的路径分流(改 `.githooks/` 后重跑 `sh .githooks/install.sh`):
-  - `git feat-done` 的测试门禁:分支相对 develop 只动了 `android/` 的,跳过 `swift test`、跑 gradle 的单元与截图测试;动了 `proto/` 的两边都跑;其余照旧只跑 `swift test`。
-  - `post-merge` 的自动构建部署:只动了 `android/` 的合并不触发 `scripts/build-app.sh`。Android 不自动装机。
+- 钩子按改动的路径分流,判断写在 `.githooks/change-plan.sh`(改 `.githooks/` 后重跑 `sh .githooks/install.sh`):
+  - `git feat-done` 的测试门禁:按分支相对 develop 改了哪些路径定跑什么——动了 `android/` 跑 gradle 的单元与截图测试;动了 `proto/` 两项都跑(先 `swift test`,后 gradle);只有确定无关的路径(`docs/`、除 `DESIGN.md` 外的 Markdown、`.claude/`、`.githooks/` 等)不跑;其余路径一律跑 `swift test`;一项都没命中就跳过门禁。
+  - `post-merge` 的自动构建部署:这次合并的改动全在 `android/` 下才不跑 `scripts/build-app.sh`,其余照旧构建部署。Android 不自动装机。
 - 编码期间只跑本功能的最小测试(Swift 用 `swift test --filter`,Android 用 gradle 的 `--tests`),全量只由门禁跑(同 `AGENTS.md`)。
 - proto 生成:`scripts/gen-proto.sh` 生成 Swift(`protoc` 加 `protoc-gen-swift`、`protoc-gen-grpc-swift-2`,brew 装),Android 构建时由 gradle 插件生成。
 
@@ -148,3 +148,4 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
    - **任务卡下发全字段**(列、步进、经手记录、用量、捎话计数、失败原因),失败另带 Mac 拼好的那一句;取一步全文按任务号 + 调用号,干活 Agent 的会话记录 id 不出 Mac。停止已结束的任务回 `FAILED_PRECONDITION`(`task_finished`),不像 Mac 按钮那样静默不做——手机要知道没停成。
    - **来源、列名、权限档、思考强度走枚举**,中文名由客户端照注释里的写法显示;来源加第六种「手机」。思考内容、标题栏用量、`/pin` `/settings` `/model` `/mcp` `/skills` `/tasks` 不进契约(第 4 节)。
    - 契约文件 565 行,超过仓库「单文件 500 行」的惯例:注释写全了语义与错误,拆成多个 proto 会让两端的生成与引用变复杂,先留一个文件。
+2. **第 5 节钩子分流的措辞对齐实际做法(2026-12-19)**:门禁按分支改的路径分项定跑什么,确定无关的路径不跑、其余默认跑 `swift test`,判断集中在 `.githooks/change-plan.sh`;原写法「其余照旧只跑 `swift test`」没写出无关路径不跑与都没命中跳过门禁两种情形。
