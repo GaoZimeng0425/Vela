@@ -22,7 +22,7 @@ final class MainAgentTools: ToolExecuting {
     /// 在主 Agent 的会话日志里按字面找(翻记录用;盘上当前这场与「重新开始」搁下的旧对话、内存里还没落盘的,限时间范围),
     /// 每条「#序号 日期 原文」(搁下的旧对话标「旧对话 #序号」);`incomplete`:有段读不出、结果可能不全。主 Agent 建好后由组装根接上
     var ledgerSearch: @MainActor (String, DateInterval) async -> (rows: [String], incomplete: Bool)
-    /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查账,记不了笔记)
+    /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查会话日志,记不了笔记)
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
     var userInputs: @MainActor () -> [TurnUserInput] = { [] }
