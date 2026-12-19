@@ -52,6 +52,8 @@ final class AppEnvironment: ObservableObject {
     let routeLoader: RouteTableLoader
     /// Webhook、定时两个入口与两份配置的热重载
     let triggers: TriggerSources
+    /// 「Webhook 与定时」设置页的数据(ADR-0035)
+    let triggerSettings: TriggerSettingsModel
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -411,6 +413,7 @@ final class AppEnvironment: ObservableObject {
             }, problem: { notice.announce($0) }, message: { [chatFeed] text in chatFeed.addNotice(text) }),
             stateURL: VelaHome.url("schedule-state.json"))
         self.triggers = triggers
+        self.triggerSettings = TriggerSettingsModel.live(triggers: triggers)  // 接在启动那一次 report 之前
         triggers.report(startupLoad)
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由
         configReloader = ConfigReloader.live(mcp: mcp, makeWorker: makeWorker, agents: agents, triggers: triggers,

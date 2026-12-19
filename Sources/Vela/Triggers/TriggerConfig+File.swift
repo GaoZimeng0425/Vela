@@ -1,0 +1,75 @@
+import Foundation
+
+extension TriggerConfig {
+    /// 写成配置文件的文本(设置页保存用,ADR-0035):字段与手写的写法同一套,读回来是同一份配置。
+    /// 键按字母排。`title` 没配、`weekdays` 是空(每天)、`port` 是默认值、`hosts` 是空的都不写,与「可省」同一个口径;
+    /// 两个清单总是写出来(空的写 `[]`),手改时看得出结构。`every` 能整除小时的写「2h」,其余写「30m」。
+    static func fileData(_ config: TriggerConfig) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(File(config))
+    }
+
+    /// 这份配置写成文件、读回来有没有问题;空 = 能保存。只查文件这一层(写法、名字、密钥长度、时间表),
+    /// 表单里边填边查用的就是它;当前路由表接不接得住要到保存时才查(那一层要读路由表)。
+    /// 问题原文照读的那一套(「webhooks[0](ci) 的 secret 要是…」),下标是它在清单里的位置。
+    static func fileProblems(_ config: TriggerConfig) -> [String] {
+        guard let data = try? fileData(config) else { return ["配置写不成文件"] }
+        if case .failure(let errors) = parse(data) { return errors.problems }
+        return []
+    }
+}
+
+/// 文件的形状:可省的写成可选,nil 不进 JSON
+private struct File: Encodable {
+    let port: UInt16?
+    let hosts: [String]?
+    let webhooks: [FileWebhook]
+    let schedules: [FileSchedule]
+
+    init(_ config: TriggerConfig) {
+        port = config.port == TriggerConfig.defaultPort ? nil : config.port
+        hosts = config.hosts.isEmpty ? nil : config.hosts
+        webhooks = config.webhooks.map(FileWebhook.init)
+        schedules = config.schedules.map(FileSchedule.init)
+    }
+}
+
+private struct FileWebhook: Encodable {
+    let name: String
+    let title: String?
+    let instruction: String
+    let secret: String
+
+    init(_ trigger: WebhookTrigger) {
+        name = trigger.name
+        title = trigger.title
+        instruction = trigger.instruction
+        secret = trigger.secret
+    }
+}
+
+private struct FileSchedule: Encodable {
+    let name: String
+    let title: String?
+    let instruction: String
+    let at: String?
+    let weekdays: [Int]?
+    let every: String?
+
+    init(_ trigger: ScheduleTrigger) {
+        name = trigger.name
+        title = trigger.title
+        instruction = trigger.instruction
+        switch trigger.spec {
+        case .daily(let hour, let minute, let weekdays):
+            at = String(format: "%02d:%02d", hour, minute)
+            self.weekdays = weekdays.isEmpty ? nil : weekdays.sorted()
+            every = nil
+        case .every(let minutes):
+            at = nil
+            weekdays = nil
+            every = minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
+        }
+    }
+}

@@ -32,6 +32,11 @@ final class TriggerSources: @unchecked Sendable {
     private let port: @Sendable (TriggerConfig) -> UInt16
     private let queue = DispatchQueue(label: "vela.triggers.apply")
     private var watcher: ConfigFileWatcher?
+    /// 每次重载后带这次读入口配置的结果调,在本类的队列上(启动那一次不在队列上,而且那时还没人听)。
+    /// 设置页靠它跟着文件变;start 之前设,之后不再改
+    var onReloaded: (@Sendable (TriggerConfigLoad) -> Void)?
+    private let loadLock = NSLock()
+    private var lastLoad: TriggerConfigLoad?
     // 以下只在 queue 上读写
     private var started = false
     private var applied: TriggerConfig?
@@ -167,6 +172,36 @@ final class TriggerSources: @unchecked Sendable {
         return outcome
     }
 
+    /// 最近一次读入口配置的结果(启动之后还没有过就是 nil)。设置页打开时对一遍:启动那一次的结果发出去时还没人听
+    func latestLoad() -> TriggerConfigLoad? {
+        loadLock.withLock { lastLoad }
+    }
+
+    /// 设置页保存入口配置(ADR-0035):校验、写文件、立刻重读都在重载队列上;读进来了就换给两个入口源
+    /// (排在在途的装表之后),等换完再返回。没写成(路由表接不住、写不进)原样带回,文件没动
+    func save(_ config: TriggerConfig) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        let (result, installed): (Result<TriggerConfigLoad, TriggerConfigSaveError>, Task<Void, Never>?) =
+            await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    switch reloader.save(config) {
+                    case .failure(let error):
+                        continuation.resume(returning: (.failure(error), nil))
+                    case .success(let outcome):
+                        report(outcome)
+                        // 保存这条路上重载必读入口配置,outcome.triggers 一定有;没有就当没读回来
+                        guard let load = outcome.triggers else {
+                            continuation.resume(returning: (.failure(.unwritable("triggers.json 写进去了,但没有读回来")), nil))
+                            return
+                        }
+                        chain(table: reloader.routes.current, config: reloader.triggers.current)
+                        continuation.resume(returning: (.success(load), installTail))
+                    }
+                }
+            }
+        await installed?.value
+        return result
+    }
+
     /// 应用退出时(主线程上):停定时、停监视、断开 Webhook,最多等 timeout。
     /// 返回值不完全准:true 只说明这次 stop 在时限内做完;被取消的在途启停若已越过取消点,可能在那之后才收尾
     /// (监听随进程退出一并关掉,不影响退出)
@@ -196,6 +231,8 @@ final class TriggerSources: @unchecked Sendable {
     func report(_ outcome: TriggerRouteReloader.Outcome) {
         if let routes = outcome.routes { notices.routeLoad(routes) }
         guard let load = outcome.triggers else { return }
+        loadLock.withLock { lastLoad = load }
+        onReloaded?(load)
         load.problems.forEach { DebugLog.write("入口配置:\($0)") }
         guard load.origin == .previous, let first = load.problems.first else { return }
         let rest = load.problems.count > 1 ? "(另有 \(load.problems.count - 1) 处,见日志)" : ""
@@ -253,7 +290,7 @@ final class TriggerSources: @unchecked Sendable {
 
     static func listenFailure(_ error: Error, port: UInt16) -> String {
         if case NWError.posix(.EADDRINUSE) = error {
-            return "Webhook 端口 \(port) 被占用,改 triggers.json 的 port"
+            return "Webhook 端口 \(port) 被占用,在设置的「Webhook 与定时」里换一个端口"
         }
         return "Webhook 监听没开起来(端口 \(port)):\(error)"
     }
