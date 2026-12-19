@@ -44,6 +44,8 @@ public final class AgentSessions: Sendable {
     public convenience init(root: URL, warnings: @escaping @Sendable (String) -> Void) throws {
         var options = JSONLSessionPersistenceOptions()
         options.warningHandler = warnings
+        // 写得慢只进调试日志(ADR-0024 4.7 第 8 条的「计时」):开 `VELA_DEBUG_EVENTS=1` 才看得到
+        options.writeTiming.report = { DebugLog.write($0) }
         let persistence = try JSONLSessionPersistence(root: root, options: options)
         let store = SessionStore()
         let registry = SessionProjectionRegistry(store: store)

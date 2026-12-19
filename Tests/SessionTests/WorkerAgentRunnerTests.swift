@@ -37,7 +37,7 @@ struct WorkerAgentRunnerTests {
         try? JSONDecoder().decode(T.self, from: Data(value.encoded().utf8))
     }
 
-    @Test("一次运行:开工 → 每步一条进度 → 交结论;账上第一条是任务说明;会话头分类 task、带任务信息,收尾在 vela/task-run-end")
+    @Test("一次运行:开工 → 每步一条进度 → 交结论;会话日志里第一条是任务说明;会话头分类 task、带任务信息,收尾在 vela/task-run-end")
     func completes() async throws {
         let (sessions, root) = try tempSessions("worker-complete")
         defer { try? FileManager.default.removeItem(at: root) }

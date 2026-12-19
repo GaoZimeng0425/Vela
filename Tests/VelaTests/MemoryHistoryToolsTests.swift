@@ -139,7 +139,7 @@ struct MemoryHistoryToolsTests {
 
     // MARK: - 按关键词与时间范围
 
-    @Test("候选清单:时间范围内每条一行,字面对得上的在前;对不上的也在,能按编号取到正文;附上账上的原文")
+    @Test("候选清单:时间范围内每条一行,字面对得上的在前;对不上的也在,能按编号取到正文;附上会话日志里的原文")
     func candidatesThenEntry() async throws {
         var parts = DateComponents()
         (parts.year, parts.month, parts.day, parts.hour) = (2026, 12, 14, 12)

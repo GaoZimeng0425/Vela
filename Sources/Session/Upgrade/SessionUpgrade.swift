@@ -155,7 +155,7 @@ public enum SessionUpgrade {
                     oldLines: group.oldLines, newEvents: log.seq.value,
                     checks: checks, notes: group.extraNotes + planned.warnings + verifyNotes)
                 if group.badLines > 0 {
-                    warnings.append("有坏行,核对按丢行后的账面进行:\(group.sessionID)(坏 \(group.badLines) 行)")
+                    warnings.append("有坏行,核对按丢行后的记录进行:\(group.sessionID)(坏 \(group.badLines) 行)")
                 }
                 if let commit {
                     if item.passed {

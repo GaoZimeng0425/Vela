@@ -255,7 +255,7 @@ enum MemoryMarkdown {
     }
 
     static func render(_ note: MemoryNote, id: String) -> String {
-        var origin = note.ledgerSeq.map { "账上 #\($0)" } ?? "账上(序号不明)"
+        var origin = note.ledgerSeq.map { "会话记录 #\($0)" } ?? "会话记录(序号不明)"
         if let input = note.inputID { origin += "(输入 \(flat(input)))" }
         var lines = ["# 笔记 \(id) · \(minute(note.savedAt))", field("出处", origin)]
         if let context = note.context { lines.append(field("原话", context)) }

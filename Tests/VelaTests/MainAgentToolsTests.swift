@@ -82,7 +82,7 @@ struct MainAgentToolsTests {
         #expect(ids == ["t-2", "t-1", "t-4", "t-3"])
     }
 
-    @Test("账上按字面找的结果行:取最近 10 条,每条「#序号 日期 原文」,搁下的旧对话标「旧账」;有对话读不出时带「不全」")
+    @Test("会话日志里按字面找的结果行:取最近 10 条,每条「#序号 日期 原文」,搁下的旧对话标「旧对话」;有对话读不出时带「不全」")
     func ledgerSearchRows() {
         let now = Date()
         let day = MainAgentTools.day(now)
@@ -91,7 +91,7 @@ struct MainAgentToolsTests {
             LedgerHit(book: 0, seq: 1, at: now.addingTimeInterval(-30), text: "〔打字 · event:1〕\n用户说:「清理下载」"),
             LedgerHit(book: 0, seq: 2, at: now.addingTimeInterval(-30), text: "好,去清理")], incomplete: true)
         let found = AgentAssembly.search(disk: disk)
-        #expect(found.rows == ["旧账 #4 \(day) 清理旧的", "#1 \(day) 〔打字 · event:1〕\n用户说:「清理下载」", "#2 \(day) 好,去清理"])
+        #expect(found.rows == ["旧对话 #4 \(day) 清理旧的", "#1 \(day) 〔打字 · event:1〕\n用户说:「清理下载」", "#2 \(day) 好,去清理"])
         #expect(found.incomplete)
         // 多于 10 条只留最近的 10 条
         let many = LedgerSearchResult(hits: (1...13).map {

@@ -191,7 +191,7 @@ enum SessionUpgradeVerifier {
                 continue
             }
             guard let oldRequest = try? group.conversation.restoredRequest(forReplySeq: stamp.seq) else {
-                failures.append("回复 #\(stamp.seq) 按账复原不了当时的请求")
+                failures.append("回复 #\(stamp.seq) 按旧记录复原不了当时的请求")
                 continue
             }
             // restoredRequest 的条目与请求戳的发出序号一一对应,观察按「是否幸存」决定跳不跳。
@@ -403,7 +403,7 @@ enum SessionUpgradeVerifier {
                                        stagingRoot: URL) -> SessionUpgradeReport.Item.Result {
         guard header.id == group.sessionID, header.version == SESSION_FORMAT_VERSION,
               header.createdAt == group.createdAt else {
-            return .failed("会话头与账不一致(id/version/createdAt)")
+            return .failed("会话头与旧记录不一致(id/version/createdAt)")
         }
         let file = stagingRoot.appendingPathComponent("\(group.sessionID)\(UpgradePaths.journalSuffix)")
         guard FileManager.default.fileExists(atPath: file.path) else {

@@ -115,11 +115,11 @@ final class AgentAssembly {
         return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory, skills: skills)
     }
 
-    /// 翻记录查账的结果行:取最近 10 条,每条「#序号 日期 原文」,搁下的旧对话的标「旧账」;有对话读不出时 `incomplete`
+    /// 翻记录的结果行:取最近 10 条,每条「#序号 日期 原文」,搁下的旧对话标「旧对话」;有对话读不出时 `incomplete`
     static func search(disk: LedgerSearchResult?) -> (rows: [String], incomplete: Bool) {
         let hits = disk?.hits ?? []
         let rows = hits.suffix(10).map { hit in
-            (hit.book == 0 ? "" : "旧账 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at) + " " + String(hit.text.prefix(200))
+            (hit.book == 0 ? "" : "旧对话 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at) + " " + String(hit.text.prefix(200))
         }
         return (rows, disk?.incomplete ?? false)
     }

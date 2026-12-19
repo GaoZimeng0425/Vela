@@ -101,7 +101,7 @@ enum SessionUpgradeGrouping {
                                      journal: journal, orphanNotes: [], rawLinesByID: rawLinesByID) {
                 groups.append(group)
             } else {
-                warnings.append("这本账读不全,跳过:\(book.head)")
+                warnings.append("这段旧记录读不全,跳过:\(book.head)")
             }
         }
         // 3. 任务文件:逐个成场,不走 ledgerBooks。
@@ -121,7 +121,7 @@ enum SessionUpgradeGrouping {
         for id in ids where !covered.contains(id) {
             guard let parsed = parsesByID[id], parsed.kind == .agent else { continue }
             if parsed.hasLedger || parsed.startsBook {
-                warnings.append("带账的 agent 记录不属于任何一本账,不转:\(id)")
+                warnings.append("带序号的 agent 记录接不上任何一段连续的旧记录,不转:\(id)")
                 continue
             }
             let notes = unreadNotes(of: linesByID[id] ?? [], readIDs: parsed.readInputIDs)
@@ -133,7 +133,7 @@ enum SessionUpgradeGrouping {
             // 头比它旧的最新一本 = 现有 book 头里 id 小于它的最大者。
             let candidate = heads.filter { $0 < orphan.id }.max()
             guard let head = candidate, let index = groups.firstIndex(where: { $0.sessionID == head && $0.kind == .book }) else {
-                warnings.append("孤儿旁注找不到可并进的账,丢弃(旁注仍随旧文件保留):\(orphan.id)")
+                warnings.append("孤儿旁注找不到可并进的旧记录,丢弃(旁注仍随旧文件保留):\(orphan.id)")
                 continue
             }
             let existing = groups[index].orphanNotes + orphan.notes

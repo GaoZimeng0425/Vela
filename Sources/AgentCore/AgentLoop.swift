@@ -442,13 +442,13 @@ public struct AgentLoop: Sendable {
                 underlying = denied
             case is CancellationError:
                 reason = LoopAborted.interruptedReason
-                failedDetail = executed ? "已执行,结果没入账:会话被打断" : "已取消:会话被打断"
+                failedDetail = executed ? "已执行,结果没记进会话日志:会话被打断" : "已取消:会话被打断"
                 otherDetail = "已取消:会话被打断"
                 underlying = CancellationError()
             case let failure as LoopHookFailure:
                 // 挂钩出错(ADR-0028):这一轮照出错收尾,日志照样配齐,原因里写明是哪个挂钩
                 reason = "\(LoopAborted.hookErrorReason):\(failure.hook)"
-                failedDetail = executed ? "已执行,结果没入账:挂钩出错:\(failure.hook)" : "未执行:挂钩出错:\(failure.hook)"
+                failedDetail = executed ? "已执行,结果没记进会话日志:挂钩出错:\(failure.hook)" : "未执行:挂钩出错:\(failure.hook)"
                 otherDetail = beside ? "未执行:同一步的调用出错" : "未执行:前一个动作出错"
                 underlying = failure.underlying
             default:
@@ -816,7 +816,7 @@ public struct AgentLoop: Sendable {
                         try await take(call, result: result, delivered: false, step: number)
                         index += 1
                     case .run:
-                        /// 这个调用的动作做没做(执行器返回过):做过之后出的错,配对时如实写「已执行,结果没入账」
+                        /// 这个调用的动作做没做(执行器返回过):做过之后出的错,配对时如实写「已执行,结果没记进会话日志」
                         var executed = false
                         var milliseconds: Int64?
                         do {

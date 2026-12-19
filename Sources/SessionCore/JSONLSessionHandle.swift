@@ -47,6 +47,7 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
     private let chain = MutationChain()
     private let windowMilliseconds: Int64
     private let windowScheduler: any SessionWriteWindowScheduler
+    private let writeTiming: SessionWriteTiming
 
     private let lock = NSLock()
     /// 存储的下一个序号——本句柄知道的逻辑终点。
@@ -63,7 +64,7 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
     /// 本句柄已观察到的最大日志长度;读的单调性靠它(storage.ts:89)。
     nonisolated(unsafe) private var observedLength: Int
     // 写 behind(storage.ts:90-95)
-    nonisolated(unsafe) private var buffered: [SessionEvent] = []
+    nonisolated(unsafe) private var buffered: [Buffered] = []
     /// 递增的窗口代号;`armedWindowID` 是还在等的那一代。到期火对着代号核对——显式排空或
     /// 更新一代已接管时,旧火静默(DSH 的 clearTimeout 的等价物,storage.ts:299-302)。
     nonisolated(unsafe) private var windowCounter: UInt64 = 0
@@ -72,6 +73,12 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
     nonisolated(unsafe) private var draining: DrainTask?
     nonisolated(unsafe) private var closing: CloseTask?
     nonisolated(unsafe) private var lease: SessionWriteLease?
+
+    /// 写缓冲里的一条:事件,与它进缓冲的时刻(单调毫秒;写得慢的报告从这里量起,写失败放回时原样带着)
+    private struct Buffered: Sendable {
+        let event: SessionEvent
+        let since: Int64
+    }
 
     private final class DrainTask {
         fileprivate var task: Task<Void, Error> = Task {}
@@ -93,7 +100,8 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
          primed: [SessionEvent]? = nil,
          lease: SessionWriteLease? = nil,
          windowMilliseconds: Int64,
-         windowScheduler: any SessionWriteWindowScheduler) {
+         windowScheduler: any SessionWriteWindowScheduler,
+         writeTiming: SessionWriteTiming) {
         self.backend = backend
         self.id = id
         self.header = header
@@ -108,6 +116,7 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
         self.observedLength = primed?.count ?? cursor
         self.windowMilliseconds = windowMilliseconds
         self.windowScheduler = windowScheduler
+        self.writeTiming = writeTiming
     }
 
     private func assertOpen(_ operation: String) throws {
@@ -189,8 +198,10 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
         try assertOpen("append")
         // 检查过的值就是要落盘的值(storage.ts:194-196):Swift 的值语义天然满足,
         // 批次校验(连续性、所有权)在链内做。
+        // 排进变更链的时刻:直接追加的事件,慢写报告从这里量起
+        let queued = writeTiming.clock.nowMilliseconds()
         try await run("append") {
-            try await self.persistContiguous(events)
+            try await self.persistContiguous(events, since: [Int64](repeating: queued, count: events.count))
         }
     }
 
@@ -277,7 +288,8 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
     ///   - reportBackgroundFailure: 观察到期的排空失败——事件按序保留,自动路径暂停,
     ///     下一次排空重试并响亮拒绝。
     public func enqueueLive(_ event: SessionEvent, reportBackgroundFailure: @escaping @Sendable (Error) -> Void) {
-        lock.withLock { buffered.append(event) }
+        let since = writeTiming.clock.nowMilliseconds()
+        lock.withLock { buffered.append(Buffered(event: event, since: since)) }
         let windowID: UInt64? = lock.withLock {
             if armedWindowID != nil || drainPaused { return nil }
             windowCounter += 1
@@ -321,13 +333,13 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
             try await chain.enqueue {
                 // 只这一次单飞排空会取走缓冲,守卫看到的批次在链轮运行时还在;上一批写盘期间
                 // 到达的事件并入下一批,保序(storage.ts:307-318)。
-                let batch = self.lock.withLock { () -> [SessionEvent] in
+                let batch: [Buffered] = self.lock.withLock {
                     let taken = self.buffered
                     self.buffered = []
                     return taken
                 }
                 do {
-                    try await self.persistContiguous(batch)
+                    try await self.persistContiguous(batch.map(\.event), since: batch.map(\.since))
                 } catch {
                     self.lock.withLock {
                         self.buffered = batch + self.buffered
@@ -342,7 +354,7 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
     // MARK: - 共享的持久追加主体
 
     /// 连续性、所有权、撕裂尾修复、存储写、状态推进(storage.ts:322-347)。
-    private func persistContiguous(_ batch: [SessionEvent]) async throws {
+    private func persistContiguous(_ batch: [SessionEvent], since: [Int64]? = nil) async throws {
         guard access == .write else {
             throw SessionPersistenceError.readOnly(sessionId: id, operation: "append")
         }
@@ -350,6 +362,8 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
         try ensureLease()
         let currentCursor = lock.withLock { cursor }
         try assertContiguous(id, batch, currentCursor)
+        // 开始写的时刻从修撕裂尾算起:截断与重写都是这一批落盘期间的磁盘写,算进「写盘用了」
+        let startedWriting = writeTiming.clock.nowMilliseconds()
         // 待修的撕裂尾先落地再清状态,失败的那步留下,下一次变更重试(storage.ts:329-341):
         // 先截掉撕裂字节;'none' 的撕裂尾没有可恢复的完整记录,recoveredTail 恒空。
         if let torn = lock.withLock({ tornTruncateTo }) {
@@ -375,6 +389,17 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
             primed = nil
             observedLength = cursor
         }
+        if let since { reportSlowWrite(batch, since: since, started: startedWriting, written: writeTiming.clock.nowMilliseconds()) }
+    }
+
+    /// 一批落盘之后量一次(ADR-0024 4.7 第 8 条的「计时」):最久的那条从进缓冲(直接追加的:排进变更链)到落盘
+    /// 超过阈值才报。等分成两段:`started - since` 是开始写之前等的(批窗口、前一批没写完、变更链排队),
+    /// `written - started` 是写盘本身(含撕裂尾修复)。锁外调,报告里不得再碰句柄
+    private func reportSlowWrite(_ events: [SessionEvent], since: [Int64], started: Int64, written: Int64) {
+        guard let report = writeTiming.report, let first = since.min(), written - first > writeTiming.slowAfterMilliseconds,
+              let head = events.first, let tail = events.last else { return }
+        report("会话 \(id) 的事件 #\(head.seq.value)-#\(tail.seq.value)(\(events.count) 条)等了 \(written - first) ms 才落盘:"
+               + "最久的那条 \(started - first) ms 后才开始写,写盘用了 \(written - started) ms")
     }
 
     /// 第一笔持久写之前拿到跨进程写锁(storage.ts:349-358):open 出来的写句柄在 open 时已持有;

@@ -188,7 +188,7 @@ public struct SummaryCompaction: Compacting {
         } catch {
             compactionDebugLog("摘要失败(检查点入账被拒),带着完整历史继续:\(error)")
             _ = try? session.append(.compactionEnd(CompactionEndData(
-                compactionId: compactionId, turn: turn, error: "检查点入账被拒:\(error)")))
+                compactionId: compactionId, turn: turn, error: "检查点写不进会话日志:\(error)")))
             return false
         }
     }
