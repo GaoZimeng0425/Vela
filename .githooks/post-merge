@@ -53,6 +53,7 @@ if [ -f "$primary/.githooks/change-plan.sh" ]; then
   if [ "$(vela_deploy_plan "$primary" HEAD^1 HEAD)" = "android-only" ]; then
     echo ""
     echo "📱 develop 收下 $src — 只动了 android/,不跑 scripts/build-app.sh(Android 不自动装机,手动 adb install -r)"
+    echo "   上次自动构建若失败,手动跑: cd \"$primary\" && ./scripts/build-app.sh"
     exit 0
   fi
 fi

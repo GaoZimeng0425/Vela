@@ -25,6 +25,7 @@ cp "$src/feat-done.sh"     "$bin/feat-done.sh"
 cp "$src/feat-gc.sh"       "$bin/feat-gc.sh"
 chmod +x "$hooks/pre-commit" "$hooks/pre-merge-commit" "$hooks/post-merge" "$hooks/commit-msg" "$bin/feat.sh" "$bin/feat-done.sh" "$bin/feat-gc.sh"
 # freshness.sh 刻意不复制:副本在启动时 source 主检出源目录里的它,检查器自身永不过期。
+# change-plan.sh(按改动路径分流门禁与部署)同样不复制,只从主检出读取。
 
 git config alias.feat      "!sh \"$bin/feat.sh\""
 git config alias.feat-done "!sh \"$bin/feat-done.sh\""
