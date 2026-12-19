@@ -147,7 +147,8 @@ public actor MCPClient {
     static let reapInterval: Duration = .seconds(30)
 
     private let connector: any MCPConnecting
-    private let onProblem: (@Sendable (MCPProblem) async -> Void)?
+    /// 出事时报到这里(钩子的入口 `MCPClient+Hooks.swift` 也报;模块内可见)
+    let onProblem: (@Sendable (MCPProblem) async -> Void)?
     private let callTimeout: Duration
     private let idleTimeout: Duration
     private let clock: any SessionClock
@@ -220,8 +221,8 @@ public actor MCPClient {
         return await session(for: definition).call(toolName: toolName, arguments: arguments)
     }
 
-    /// 同名 server 的定义换了(改了 mcp.json):旧的断开,按新定义重连
-    private func session(for server: MCPServerConfig) async -> MCPSession {
+    /// 同名 server 的定义换了(改了 mcp.json):旧的断开,按新定义重连。钩子的入口也经它要会话(模块内可见)
+    func session(for server: MCPServerConfig) async -> MCPSession {
         if let existing = sessions[server.name] {
             if await existing.matches(server) { return existing }
             await existing.disconnect()
