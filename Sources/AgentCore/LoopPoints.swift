@@ -240,8 +240,12 @@ public struct ObservationWillRecord: LoopEvent, Equatable {
         self.observation = observation
     }
 
+    /// 换成改写后的观察。采集时刻留原来的:换的是内容,不是「这次观察什么时候拍的」
+    /// (外部挂钩回的替换不带时刻,ADR-0028 第 12 节)
     public func amended(by reply: ObservationEdit) -> Self {
-        Self(step: step, observation: reply.replacement ?? observation)
+        guard let replacement = reply.replacement else { return self }
+        return Self(step: step, observation: Observation(text: replacement.text, imageJPEG: replacement.imageJPEG,
+                                                          capturedAt: observation.capturedAt))
     }
 
     public static let name = "observationWillRecord"

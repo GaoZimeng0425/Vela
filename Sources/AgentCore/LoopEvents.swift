@@ -10,13 +10,16 @@ import Foundation
 /// 给结论、改写、加话的事件,`Reply` 是一个结论类型(符合 `LoopReply`);只通知的点与八种播报,`Reply` 是 `Void`。
 public protocol LoopEvent: Sendable {
     associatedtype Reply
-    /// 固定的名字:日志、会话记录用;以后用户配置、MCP 的挂钩按它挂上来
+    /// 固定的名字:日志、会话记录用;外部挂钩(MCP 的钩子)按它挂上来(ADR-0028 第 12 节)
     static var name: String { get }
+    /// 载荷的 JSON:交给外部挂钩的输入(`HookWire`),顶层就是载荷的各字段。默认空对象;循环还在发的事件各自给(`LoopExternal.swift`)
+    var hookInput: JSONValue { get }
     /// 把一个结论并进事件:改写类的事件实现它,下一个挂钩看到的就是前一个改过的;其余原样
     func amended(by reply: Reply) -> Self
 }
 
 extension LoopEvent {
+    public var hookInput: JSONValue { .object([:]) }
     public func amended(by reply: Reply) -> Self { self }
 }
 
