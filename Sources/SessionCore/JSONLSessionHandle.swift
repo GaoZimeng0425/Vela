@@ -362,6 +362,8 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
         try ensureLease()
         let currentCursor = lock.withLock { cursor }
         try assertContiguous(id, batch, currentCursor)
+        // 开始写的时刻从修撕裂尾算起:截断与重写都是这一批落盘期间的磁盘写,算进「写盘用了」
+        let startedWriting = writeTiming.clock.nowMilliseconds()
         // 待修的撕裂尾先落地再清状态,失败的那步留下,下一次变更重试(storage.ts:329-341):
         // 先截掉撕裂字节;'none' 的撕裂尾没有可恢复的完整记录,recoveredTail 恒空。
         if let torn = lock.withLock({ tornTruncateTo }) {
@@ -378,7 +380,6 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
             lock.withLock { recoveredTail = nil }
         }
         let wasMaterialized = lock.withLock { materialized }
-        let startedWriting = writeTiming.clock.nowMilliseconds()
         try await backend.persistBatch(
             header: header, events: batch,
             isMaterialized: wasMaterialized, inheritedEventCount: inheritedEventCount)
@@ -393,7 +394,7 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
 
     /// 一批落盘之后量一次(ADR-0024 4.7 第 8 条的「计时」):最久的那条从进缓冲(直接追加的:排进变更链)到落盘
     /// 超过阈值才报。等分成两段:`started - since` 是开始写之前等的(批窗口、前一批没写完、变更链排队),
-    /// `written - started` 是写盘本身。锁外调,报告里不得再碰句柄
+    /// `written - started` 是写盘本身(含撕裂尾修复)。锁外调,报告里不得再碰句柄
     private func reportSlowWrite(_ events: [SessionEvent], since: [Int64], started: Int64, written: Int64) {
         guard let report = writeTiming.report, let first = since.min(), written - first > writeTiming.slowAfterMilliseconds,
               let head = events.first, let tail = events.last else { return }
