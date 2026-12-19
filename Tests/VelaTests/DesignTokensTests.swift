@@ -91,6 +91,7 @@ struct DesignTokensTests {
             ("字号是 inf", DesignDoc(entries: [.init(key: "typography.x.fontSize", value: "infpx"),
                                               .init(key: "typography.x.fontWeight", value: "400")])),
             ("圆角是负数", DesignDoc(entries: [.init(key: "rounded.sm", value: "-8px")])),
+            ("圆角超过上限", DesignDoc(entries: [.init(key: "rounded.sm", value: "10001px")])),
             ("手机缺一档字号", DesignDoc(entries: font("body"))),
             ("手机多一档字号", DesignDoc(entries: font("body") + font("mobile-body") + font("mobile-lead"))),
             ("圆角没有手机专用的档", DesignDoc(entries: [.init(key: "rounded.mobile-sm", value: "8px")])),

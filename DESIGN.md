@@ -443,7 +443,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **玻璃面身后:纯黑**。Mac 上玻璃浮在用户的桌面上;手机的页面铺满全屏,玻璃面身后是纯黑({colors.mobile.backdrop},页面的底就是 {components.mobile-page})。黑上再叠压暗的渐变看不出来,所以手机上的层次不靠压暗,靠白阶与细边:浮层、气泡、工具行照样叠 {colors.fill} 到 {colors.fill-emphasis} 的白阶,带 {colors.glass.edge} 的细边。身后固定是黑,不用在亮、暗两种桌面上分别看。
 
-**墨玻璃**:还是「Elevation &amp; Depth」那一张方子、那三层,换成手机上的零件——
+**墨玻璃**:还是「Elevation & Depth」那一张方子、那三层,换成手机上的零件——
 
 1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开。更早的系统没有模糊,退成纯半透明:叠色、边与光照旧,只是不糊。
 2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
@@ -453,7 +453,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **控件的状态**:手机没有悬停。按下照「控件的状态」:整颗变淡(不透明度 0.65),带 {motion.micro-interaction} 的短淡入;不用 Material 的水波纹——同一个「按下」全应用一种做法。点不了的不响应按下。
 
-**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion &amp; Micro-interaction」里「减少动态效果」那一条处理。
+**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
 
 **图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。图标走矢量图这条路:按用到的档把 Material Symbols Rounded 导出成 Compose 的 ImageVector,字重在导出时按档定好,手机照旧不打包任何字体;androidx 自带的 Icons.Rounded 是旧的 Material Icons,不是这一套,也不要混用。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
 
