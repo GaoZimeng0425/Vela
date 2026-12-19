@@ -483,6 +483,9 @@ public final class MainAgentRunner {
         } catch let aborted as LoopAborted {
             if aborted.underlying is CancellationError {
                 if turnSpeaks { status.show(.idle) }
+                // 等放行时被停:超时的记号也取走,不留给之后某一轮(放行卡到点与停止撞在同一瞬间时会留下;
+                // 主 Agent 的 id 不变,留下的记号会在以后某次拒绝时被错当成超时)。与干活 Agent 同一个防护
+                _ = approvals?.takeTimedOut(taskID: profile.id)
                 ending = .interrupted
                 reason = aborted.reason
             } else {
@@ -498,6 +501,8 @@ public final class MainAgentRunner {
                 ending = .failed
             }
         } catch {
+            // 这一轮不是按放行被拒收尾的:超时的记号同样取走,不留给之后某一轮
+            _ = approvals?.takeTimedOut(taskID: profile.id)
             feed?.markInputsUnprocessed(turnUserInputs.map(\.inputID))
             reason = error.localizedDescription
             ending = .failed

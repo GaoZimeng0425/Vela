@@ -16,8 +16,8 @@ import StatusSurface
 /// 清单由执行器去写(它拿着权限设置)。这条规则说不清范围的(组合写法的命令等)不出这个按钮。
 @MainActor
 public final class TaskCardApprover: ObservableObject {
-        /// 一件在等放行的任务(主 Agent 自己的那一张,`taskID` 是它的 id)
-        public struct Pending: Sendable, Equatable, Identifiable {
+    /// 一件在等放行的任务(主 Agent 自己的那一张,`taskID` 是它的 id)
+    public struct Pending: Sendable, Equatable, Identifiable {
         public let taskID: String
         /// 放行说明(规则表给的,如「执行命令?…」)
         public let reason: String
