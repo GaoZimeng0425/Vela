@@ -171,9 +171,12 @@ private struct StageBadge: View {
 }
 
 /// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
-/// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断
-private struct ApprovalBar: View {
+/// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断。
+/// 任务卡上出在收起行之下、缩进到文字那儿;主 Agent 自己调工具要放行时出在对话窗口里这一轮「进行中」的位置
+/// (ADR-0037 第 5 条),贴着回复那一侧、不缩进
+struct ApprovalBar: View {
     let taskID: String
+    var indent: CGFloat = 20
     @ObservedObject var approvals: TaskCardApprover
 
     var body: some View {
@@ -189,7 +192,7 @@ private struct ApprovalBar: View {
                     alwaysAllow: pending.alwaysScope.map { _ in { approvals.alwaysAllow(taskID: taskID) } },
                     approve: { approvals.decide(taskID: taskID, approved: true) })
             }
-            .padding(.leading, 20)
+            .padding(.leading, indent)
         }
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import Session
 
-/// 运行中重新加载配置(对话窗口的 /reload,ADR-0031):MCP、skill、干活 Agent 三样,一次做完、合成一句摘要给用户看。
+/// 运行中重新加载配置(对话窗口的 /reload,ADR-0031):MCP、skill、干活 Agent、主 Agent 的配置,一次做完、合成一句摘要给用户看。
 /// 几次重新加载排成一串:前一次没做完,后一次等它做完再开始(两次交错着换干活 Agent 会把节点接乱)
 @MainActor
 final class ConfigReloader {
@@ -16,6 +16,8 @@ final class ConfigReloader {
         let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner
         /// 换干活 Agent 与路由;`routeProblem`:路由表因此没采用时的一句说明
         let replaceWorkers: @MainActor ([WorkerAgentRunner]) async -> (swap: AgentAssembly.WorkerSwap, routeProblem: String?)
+        /// 换主 Agent 的配置(ADR-0037 第 8 条,下一轮生效);交回与之前的是不是不一样
+        let replaceMain: @MainActor (AgentProfile) async -> Bool
     }
 
     private let parts: Parts
@@ -48,17 +50,18 @@ final class ConfigReloader {
         let mcp = await parts.reloadMCP()
         let hooks = await parts.reloadHooks()
         let (swap, routeProblem) = await parts.replaceWorkers(agents.profiles.map(parts.makeWorker))
+        let mainChanged = await parts.replaceMain(agents.main)
         let text = Self.summary(mcp: mcp, hooks: hooks, skills: skills, agentProblems: agents.problems, swap: swap,
-                                routeProblem: routeProblem)
+                                routeProblem: routeProblem, mainChanged: mainChanged)
         DebugLog.write(text)
         return text
     }
 
     /// 摘要:「已重新加载:MCP …;钩子规则 …;skill …;Agent 配置 …」。问题只带第一条,其余见日志
     static func summary(mcp: MCPMounting.ReloadReport, hooks: HookMounting.Report, skills: SkillLibrary.Loaded,
-                        agentProblems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?) -> String {
+                        agentProblems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?, mainChanged: Bool) -> String {
         "已重新加载:" + [mcpPart(mcp), hookPart(hooks), skillPart(skills),
-                          agentPart(agentProblems, swap: swap, routeProblem: routeProblem)].joined(separator: ";")
+                          agentPart(agentProblems, swap: swap, routeProblem: routeProblem, mainChanged: mainChanged)].joined(separator: ";")
     }
 
     private static func hookPart(_ report: HookMounting.Report) -> String {
@@ -84,8 +87,9 @@ final class ConfigReloader {
         return text + "(\(loaded.problems.count) 处问题:\(first))"
     }
 
-    private static func agentPart(_ problems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?) -> String {
+    private static func agentPart(_ problems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?, mainChanged: Bool) -> String {
         var notes: [String] = []
+        if mainChanged { notes.append("主 Agent 的配置已换,下一轮生效") }
         if !swap.added.isEmpty { notes.append("新增 \(swap.added.joined(separator: "、"))") }
         if !swap.removed.isEmpty { notes.append("去掉 \(swap.removed.joined(separator: "、"))") }
         if !swap.kept.isEmpty {

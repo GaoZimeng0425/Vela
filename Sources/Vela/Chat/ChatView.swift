@@ -156,7 +156,7 @@ struct ChatView: View {
                                     // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
                                     VStack(alignment: .leading, spacing: 0) {
                                         turnBody(turn)
-                                        if feed.isRunning { TypingIndicator().padding(.top, Self.listSpacing) }
+                                        if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
                                     }
                                     .frame(minHeight: room, alignment: .top)
                                 } else {
@@ -164,7 +164,7 @@ struct ChatView: View {
                                 }
                             }
                         }
-                        if feed.isRunning, !sentTurnIsLast(in: blocks) { TypingIndicator() }
+                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
                     }
                     .padding(.horizontal, 18)
                     .padding(.bottom, Self.listBottomInset)  // 滚到底时,最后一条消息与输入卡片之间留一道空
@@ -195,6 +195,10 @@ struct ChatView: View {
             }
         }
     }
+
+    /// 跑着的时候这一轮末尾的那一行:主 Agent 在等放行就出放行条(与任务卡上同一套零件,ADR-0037 第 5 条),
+    /// 不然是「进行中」。放行条自己观察放行中心,挂出来、收回去都跟着变
+    private var runningIndicator: some View { MainApprovalIndicator(approvals: taskActions.approvals) }
 
     /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
     @ViewBuilder
@@ -699,6 +703,33 @@ private struct ToolGroup: View {
         .stateChangeAnimation(value: open)
     }
 }
+/// 主 Agent 等放行时出放行条(挂在主 Agent 名下的那一张),不然是「进行中」的三个点。
+/// 没接放行中心(任务卡上不出按钮的装配)只有三个点
+private struct MainApprovalIndicator: View {
+    let approvals: TaskCardApprover?
+
+    var body: some View {
+        if let approvals {
+            MainApprovalBar(approvals: approvals)
+        } else {
+            TypingIndicator()
+        }
+    }
+}
+
+/// 观察放行中心:主 Agent 名下挂着放行就出放行条,挂出来、收回去都跟着变
+private struct MainApprovalBar: View {
+    @ObservedObject var approvals: TaskCardApprover
+
+    var body: some View {
+        if approvals.pending.contains(where: { $0.taskID == AgentProfile.mainID }) {
+            ApprovalBar(taskID: AgentProfile.mainID, indent: 0, approvals: approvals)
+        } else {
+            TypingIndicator()
+        }
+    }
+}
+
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
