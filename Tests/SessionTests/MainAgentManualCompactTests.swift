@@ -47,7 +47,8 @@ struct MainAgentManualCompactTests {
         return try await handle.read(offset: nil, length: nil)
     }
 
-    /// 等一个主线程上的条件成立(检查点经投影变更报给组装根,与压缩交回之间隔着一次主线程调度)
+    /// 等一个主线程上的条件成立。检查点在压缩收尾时当场报给组装根(`settleCompactionEvents`),这里首查即过;
+    /// 留着它是为了报出时点以后若改成异步,红在断言上而不是崩溃
     private func eventually(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
         await TestWaits.untilOnMain(sourceLocation: sourceLocation, condition)
     }

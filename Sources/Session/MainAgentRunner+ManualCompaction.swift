@@ -3,7 +3,8 @@ import AgentCore
 import SessionCore
 
 // 手动压缩(对话窗口 /compact):空闲时把当前这场对话压一次。与「重新开始」一样排进运行链,
-// 日志不会被运行与压缩同时接着记;压缩走与自动压缩同一条路(压缩器往会话日志追加),检查点经投影变更报给记忆。
+// 日志不会被运行与压缩同时接着记;压缩走与自动压缩同一条路(压缩器往会话日志追加)。
+// 检查点在压缩收尾时当场报给组装根(`settleCompactionEvents`),消息列表变了也照旧处理一次。
 // 事件在内存里追加必然成功,不再有「没存下」这一分支:写盘失败由排空时响亮拒绝(ADR-0033 第 11.9 节)。
 
 extension MainAgentRunner {
@@ -46,7 +47,6 @@ extension MainAgentRunner {
         guard let session, session.seq.value > 0 else { return .nothingToCompact }
         let before = session.seq.value
         _ = await compactor.compact(session, turn: nil, envelope: await manualEnvelope(session), reason: .manual)
-        guard !Task.isCancelled else { return .cancelled }
         // 这次压缩追加的事件:没开过压缩(太短)不算;开了看它怎么结束的
         var started = false
         var failure: String?
@@ -57,9 +57,11 @@ extension MainAgentRunner {
             default: break
             }
         }
-        guard started else { return .nothingToCompact }
-        // 检查点这时已经在日志里:当场报给组装根,不等消息列表变(空闲时手动压缩之后列表不会再变)
+        // 检查点这时已经在日志里:当场报给组装根,不等消息列表变(空闲时手动压缩之后列表不会再变)。
+        // 压缩中被停止也照报:落在日志里的就算数,返回的结局另算
         settleCompactionEvents()
+        guard !Task.isCancelled else { return .cancelled }
+        guard started else { return .nothingToCompact }
         if let failure { return .failed(failure) }
         do {
             try await sessions.store.flush(session)
