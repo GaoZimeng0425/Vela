@@ -1,6 +1,6 @@
 # Vela 架构总览
 
-> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 客户端(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法;2026-12-18 按 ADR-0026 各批次落地的情况同步(用量读记与显示、出错重试、输出被截断、被打断入账、一步多调用、空转识别三路信号、收尾一问);2026-12-19 补上入口配置的保存与「Webhook 与定时」设置页(ADR-0035),按 MCP 的钩子落地的情况(ADR-0028 第 12 节)同步第四节的速查与第五节。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
+> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 客户端(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法;2026-12-18 按 ADR-0026 各批次落地的情况同步(用量读记与显示、出错重试、输出被截断、被打断入账、一步多调用、空转识别三路信号、收尾一问);2026-12-19 补上入口配置的保存与「Webhook 与定时」设置页(ADR-0035),按 MCP 的钩子落地的情况(ADR-0028 第 12 节)同步第四节的速查与第五节,并订正速查里「用户 agent 配置」「skill」两行(运行中 /reload 重新读、主 Agent 也用 skill)。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
 >
 > 2026-12-18 按会话核心切换(ADR-0033)落地后的样子同步:新增 `SessionCore`,账换成只追加的事件日志,收件口与消息列表是它的投影。
 >
@@ -180,8 +180,8 @@ sequenceDiagram
 | 工具 | `CommonTools.ToolRegistry` + `Vela.CombinedTools` | 9 个动作工具 + `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错。干活 Agent 开工前先让工具目录就绪(`prepare()`):挂了 MCP server 的,内建目录后面接上它的 `mcp__<server>__<tool>` |
 | 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script` / `read_image` / MCP 工具(按 `mcp__` 前缀认;每件任务里第一次用都要放行,不给「始终允许」,卡上写明 server、工具与参数原文;模型编出来的工具名不弹审批;ADR-0018)；放行挂任务卡,恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
 | 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法、会去拿代码来跑的子命令、git 里丢弃改动与强推的写法不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
-| 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;启动时读一次,改了要重启;坏文件不采用并提示(ADR-0016 第 1 条) |
-| skill | `Vela.SkillLibrary` + `SkillMount` | `~/.vela/skills/` 下 `<name>.md` 或 `<name>/SKILL.md`(Agent Skills 开放标准),front-matter 带 `name`、`description`;干活 Agent 按名引用,开工时现读、正文接在系统提示词后面;主 Agent 不注入;读不出的只报它自己,引用了却没有的也提示;不像 skill 的文件(README.md)不管(ADR-0016 第 3 条) |
+| 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;每个文件配这种 agent 的系统提示词、能用哪些工具、引用哪些 skill、挂载哪些 MCP server;启动时读一次,运行中用 /reload 重新读,在跑的任务用开工时那份跑完(ADR-0031);坏文件不采用并提示(ADR-0016 第 1 条) |
+| skill | `Vela.SkillLibrary` + `SkillMount` | `~/.vela/skills/` 下 `<name>.md` 或 `<name>/SKILL.md`(Agent Skills 开放标准),front-matter 带 `name`、`description`;干活 Agent 按名引用,开工时现读、正文接在系统提示词后面;主 Agent 的系统提示词常驻 skill 目录,`load_skill` 按需取正文,消息里写 `$名字` 点名(ADR-0030);读不出的只报它自己,引用了却没有的也提示;不像 skill 的文件(README.md)不管(ADR-0016 第 3 条、ADR-0030) |
 | MCP | `MCPServer.MCPClient` + `Vela.MCPConfigLoader` / `MCPMounting` | `~/.vela/mcp.json` 按名字定义 server(本地 stdio:进程自管,在登录 shell 的 PATH 里找命令;远程 Streamable HTTP:写死的请求头),文件只认属主是自己、权限 600 的;agent 配置里按名挂载,每件任务开工时现读、按需拉起;拉不起或退出按 2、4、8…最多 60 秒退避重连,空闲 5 分钟断开,应用退出前全部断开,本地 server 进程拿登录 shell 的 PATH,多台一起连;出事记日志并弹状态浮窗(带 stderr 最后几行)(ADR-0018);server 上的工具还能当循环的钩子用(下一行「循环的钩子」) |
 | 改写选区 | `UtteranceCapture` + 干活 Agent `rewrite` | 选区随那句话作为资料(随机界符围栏)进主 Agent,由它派给 `rewrite`;原来的改写快路径随拆分退役 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
