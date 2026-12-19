@@ -1,6 +1,6 @@
 # Vela
 
-macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(20 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,界面风格见仓库根的 `DESIGN.md`,调研笔记在 `docs/research/`。
+macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(20 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,界面风格见仓库根的 `DESIGN.md`,调研笔记在 `docs/research/`。Android 端「Vela」在 `android/`(Kotlin + Compose,包名 `com.gaozimeng.vela.android`),两端共用的契约在 `proto/`:改 `proto/` 要在同一个提交里把两端一起改(ADR-0036)。
 
 本文件是两个宿主共用的协作规则:ZCode 直接读它;Claude Code 经 `CLAUDE.md` 顶部的 `@AGENTS.md` 引入。产品代码不因开发流程变化而改动。
 
@@ -38,8 +38,10 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(20
 搬自 NemoNotch(2026-10-22),细节与逃生口见 `.githooks/` 各文件头注释与 `docs/agents/develop-flow.md`。**Agent 改完代码不要在主检出直接 commit —— pre-commit 会拦。**
 
 - 主检出常驻 `develop`,只接收合并;所有提交发生在 feature worktree:`git feat <name>` 开工 → `cd .worktree/<name>` 开发提交 → 回主检出 `git feat-done <name>` 收尾(测试门禁 → 合并 → 拆 worktree)。
-- **测试怎么跑**(2026-12-16 用户定):编码期间只允许跑最小测试——正在写的这一条功能自己的测试,用 `swift test --filter` 定位到它;门禁测试(全量 `swift test`)只能由 git hook 触发,也就是 `git feat-done` 的测试门禁,不许自行跑。
-- 合并进 develop 触发 `post-merge` 钩子自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)。干跑验证:`VELA_HOOK_DEBUG=1`;跳过测试门禁:`VELA_SKIP_TESTS=1`。
+- **测试怎么跑**(2026-12-16 用户定):编码期间只允许跑最小测试——正在写的这一条功能自己的测试,Swift 用 `swift test --filter` 定位到它,Android 在 `android/` 下用 `./gradlew :app:testDebugUnitTest --tests <类或方法>`;门禁测试(全量 `swift test`、全量 `:app:testDebugUnitTest`)只能由 git hook 触发,也就是 `git feat-done` 的测试门禁,不许自行跑。
+- 合并进 develop 触发 `post-merge` 钩子自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)。干跑验证:`VELA_HOOK_DEBUG=1`;跳过测试门禁:`VELA_SKIP_TESTS=1`(Swift 与 gradle 两项都跳过)。
+- **门禁与部署按改动路径分流**(ADR-0036 第 5 节,判断在 `.githooks/change-plan.sh`):`git feat-done` 看分支相对 develop 改了哪些路径——动了 `*.swift`、`Package.swift` 或 `proto/` 跑 `swift test`;动了 `android/` 或 `proto/` 在 worktree 的 `android/` 下跑 `./gradlew :app:testDebugUnitTest`(还没有 `android/gradlew` 时跳过这一项并说明);两项都要跑时先 Swift 后 gradle,任一失败即中止;都没动就跳过门禁。`post-merge` 看这次合并带进来的改动(合并提交相对第一父提交):全在 `android/` 下就不跑 `scripts/build-app.sh`,只打印一行提示,其余照旧构建部署。
+- **Android 端**:gradle 构建要 `JAVA_HOME=/opt/homebrew/opt/openjdk@17`、`ANDROID_HOME=$HOME/Library/Android/sdk`(门禁对已设的不覆盖,没设的补上)。Android 不自动装机:`./gradlew :app:assembleDebug` 后 `adb install -r app/build/outputs/apk/debug/app-debug.apk`。截图测试(roborazzi)在 `testDebugUnitTest` 里默认是校验模式,和基线 png 对不上就红;界面有意改了才重录——删掉对应的旧 png,跑 `./gradlew :app:recordRoborazziDebug`,新基线随改动一起提交。
 - `main` 是发布快照分支,只接收 develop 的合并(`git checkout main && git merge --no-ff develop`),不直提。
 - 改了 `.githooks/` 下任何文件后必须重跑 `sh .githooks/install.sh`(钩子自检会兜底,但会中止当次命令)。
 - `git feat-gc` 清理已合并的化石分支;`git feat-list` 列 worktree。
@@ -60,5 +62,5 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(20
 - **每个改动都要评审**,「改动小」不豁免;装配类替换(接线、注册、环境变量)尤其靠评审兜底,脚本替换后必须 grep 验证落盘。
 - **先对齐再执行**:用户说「先对齐需求」就只做对齐不动手;「先不动手」四字进入纯讨论模式。
 - **设计口味**:争用先问能否结构性消除,消除不掉才上锁;给异质成员开特权通道说明层次放错了,重切层次而不是打补丁。
-- **界面风格以仓库根的 `DESIGN.md` 为准(2026-12-16 用户定,ADR-0027)**:它只写原则和能复用的原子组件——视觉参照、颜色、字号、圆角、玻璃的做法、组件、要做与不要做(2026-12-17 用户定收成这样,ADR-0027 第 9 节);格式是 Google Labs 开源的 DESIGN.md(正文讲意图,YAML 令牌给数值)。某个界面由哪些组件拼成、各块怎么摆,写在 `docs/design/` 里按界面分的说明中(对话窗口、状态浮窗、放行卡、任务卡;`DESIGN.md`「Components」末尾有清单);实现细节(为什么不用系统控件、实测得到的限制)写在对应代码的注释里,不进这两处文档。改任何界面之前先读它;对话窗口、状态浮窗、放行卡、任务卡这四处的说明也一起读(任务看板、设置窗口没有单独的说明);新元素从它的刻度里取值,要加新档先改它并写明理由;发现代码与它不一致就对齐代码,这次不对齐就在票里写明原因。改了玻璃上的东西,要在亮、暗两种桌面上上屏看过——它浮在用户的桌面上,桌面不受控。同一个视觉概念全应用只留一种做法,不要一处一种。`DESIGN.md` 文件头的令牌生成 `Sources/StatusSurface/DesignTokens.swift`(不要手改):改了文档里的数值就跑 `VELA_WRITE_DESIGN_TOKENS=1 swift test --filter DesignTokensTests` 重新生成,不重新生成那条测试会红。界面代码里不写死字号、圆角、白阶(`system(size:)`、`cornerRadius:`、`Color.white.opacity`),一律从 `DesignTokens` 里取,要加新的一档先给 `DESIGN.md` 加令牌;写了扫描测试(`Tests/VelaTests/DesignLiteralScanTests.swift`)会红,报出文件与行号(ADR-0029)。检查命令 `npx @google/design.md lint DESIGN.md` 不进合并门禁,动了 DESIGN.md 在评审时手动跑一次(它不懂半透明底的合成,对半透明底报的对比度警告都是误报,可以忽略;别的警告要处理)。
+- **界面风格以仓库根的 `DESIGN.md` 为准(2026-12-16 用户定,ADR-0027)**:它只写原则和能复用的原子组件——视觉参照、颜色、字号、圆角、玻璃的做法、组件、要做与不要做(2026-12-17 用户定收成这样,ADR-0027 第 9 节);格式是 Google Labs 开源的 DESIGN.md(正文讲意图,YAML 令牌给数值)。某个界面由哪些组件拼成、各块怎么摆,写在 `docs/design/` 里按界面分的说明中(对话窗口、状态浮窗、放行卡、任务卡;`DESIGN.md`「Components」末尾有清单);实现细节(为什么不用系统控件、实测得到的限制)写在对应代码的注释里,不进这两处文档。改任何界面之前先读它;对话窗口、状态浮窗、放行卡、任务卡这四处的说明也一起读(任务看板、设置窗口没有单独的说明);新元素从它的刻度里取值,要加新档先改它并写明理由;发现代码与它不一致就对齐代码,这次不对齐就在票里写明原因。改了玻璃上的东西,要在亮、暗两种桌面上上屏看过——它浮在用户的桌面上,桌面不受控。同一个视觉概念全应用只留一种做法,不要一处一种。`DESIGN.md` 文件头的令牌生成 `Sources/StatusSurface/DesignTokens.swift` 与 Android 的 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(都不要手改):改了文档里的数值就跑 `VELA_WRITE_DESIGN_TOKENS=1 swift test --filter DesignTokensTests` 一并重新生成,不重新生成那条测试会红。界面代码里不写死字号、圆角、白阶(`system(size:)`、`cornerRadius:`、`Color.white.opacity`),一律从 `DesignTokens` 里取,要加新的一档先给 `DESIGN.md` 加令牌;写了扫描测试(`Tests/VelaTests/DesignLiteralScanTests.swift`)会红,报出文件与行号(ADR-0029)。检查命令 `npx @google/design.md lint DESIGN.md` 不进合并门禁,动了 DESIGN.md 在评审时手动跑一次(它不懂半透明底的合成,对半透明底报的对比度警告都是误报,可以忽略;别的警告要处理)。
 - 中文交流;代码注释与标识符随代码库惯例。
