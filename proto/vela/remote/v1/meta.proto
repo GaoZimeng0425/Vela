@@ -1,0 +1,23 @@
+// vela.remote.v1 · 版本。传输、鉴权、错误表与重试规矩见 common.proto 文件头。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+// 版本信息:与业务无关,数据源全没接上时也能答。手机配对后先调它确认连得上、令牌对、契约是同一代。
+// 第 2 步的骨架只注册这一个服务。
+service MetaService {
+  // 只回版本,不碰任何 Vela 模块。错误只有拦截器的两种。
+  rpc GetVersion(GetVersionRequest) returns (VersionReply);
+}
+
+message GetVersionRequest {}
+
+message VersionReply {
+  string app_version = 1;       // Vela 的 CFBundleShortVersionString
+  string build = 2;             // CFBundleVersion
+  string contract = 3;          // 固定 "vela.remote.v1"
+  int32 contract_revision = 4;  // v1 内只加不改的修订号,从 1 起;客户端据此判断服务端认不认某个新字段
+}

@@ -1,0 +1,83 @@
+// vela.remote.v1 — 手机 ↔ Mac 的遥控契约(ADR-0036)。本文件放传输、鉴权、错误表、重试规矩与几处共用的类型;
+// 各服务各一个文件(meta / conversation / tasks / approvals / commands),同一个包。两端共用这一份:
+// Mac 端由 scripts/gen-proto.sh 生成 Swift(RemoteBridgeProto target,生成文件提交进仓),Android 端由 gradle 插件构建时生成。
+// 改契约 = 改 proto + 重新生成 + 两端代码同步,同一个提交。只加不改:删掉的字段号与名字用 reserved 占住。
+//
+// ── 传输与鉴权 ──
+// 明文 HTTP/2(h2c),默认端口 7791;每个可连地址各起一个服务端,不绑 0.0.0.0。每次调用在 metadata「authorization」里
+// 放配对码给的令牌原文(64 位十六进制,不带「Bearer 」前缀),服务端常量时间比对;来源地址按网段准入(Tailscale、飞连、
+// 局域网私网段)。keepalive 服务端 30 秒、客户端 15 秒,两端消息上限 32 MiB。
+// 流式调用不设截止时间(客户端自己加「首个事件 15 秒」闸门),一元调用设截止时间快败。
+//
+// ── 显示名 ──
+// 要给人看的枚举(来源、标记、看板列、权限档、思考强度等)由 Mac 随枚举一起下发中文名(*_label、选项表),
+// 手机照着显示,不另写一份;枚举只拿来判断与选图标。按钮、标题这类界面文字归手机自己。
+//
+// ── 错误 → gRPC 状态码全表 ──
+// status message 以下面的前缀开头,冒号后是给人看的原因。服务端同时在 grpc-status-details-bin 里带一条 google.rpc.Status,
+// 其 details 里一条 google.rpc.ErrorInfo:reason = 前缀(如 "busy"),domain = "vela.remote.v1"。本契约不 import
+// google/rpc(protoc 不自带,要另配依赖),两端用各自 grpc 库带的那份;客户端先读 ErrorInfo.reason,读不到再认 message 前缀。
+//   unauthorized           → UNAUTHENTICATED     令牌缺失或不对(拦截器)
+//   not_admitted           → PERMISSION_DENIED   来源地址不在准入网段(拦截器)
+//   bad_request            → INVALID_ARGUMENT    参数不合法:空的话、编号为空、取值 UNSPECIFIED、任务号格式不对
+//                                                (只许 ASCII 字母、数字、连字符,1–64 个)、调用号为空等
+//   conversation_switched  → UNAVAILABLE         对话流收尾:换了一场对话(重新开始、切回、从没接上到接上),客户端重开
+//   stream_cancelled       → UNAVAILABLE         流因调用被取消收尾(客户端断开、服务端停机或「手机」页关掉监听);
+//                                                不以 OK 收尾——客户端把 OK 当终态、不再重开
+//   cursor_expired         → FAILED_PRECONDITION 翻页的代对不上或行号不在列表里:客户端重开对话流
+//   busy                   → FAILED_PRECONDITION 主 Agent 正在进行(在跑,或重新开始 / 压缩 / 切回还没做完):先停止再试
+//   not_saved              → INTERNAL            当前这场对话没写完盘,什么都没换(重新开始、切回)
+//   compact_failed         → INTERNAL            手动压缩没成:摘要失败或没写进盘,原因在后
+//   conversation_not_found → NOT_FOUND           切回的对话不在(编号不对、已清、就是当前这场)或读不回来
+//   no_such_task           → NOT_FOUND           没有这个任务号
+//   task_finished          → FAILED_PRECONDITION 任务已结束(完成、失败、已停止),停止不了
+//   step_unavailable       → FAILED_PRECONDITION 这一步取不到全文(没有调用号、会话记录读不出)
+//   approval_resolved      → ABORTED             这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
+//   always_not_offered     → FAILED_PRECONDITION 这次放行说不清范围,没有「始终允许」;请求仍挂着
+//   internal               → INTERNAL            兜底:其余没料到的错,原因在后
+// 服务还没接上数据源(实施中途的版本)时那个服务整个不注册,调用得 UNIMPLEMENTED。
+//
+// ── 重试规矩 ──
+// 流:以 UNAVAILABLE 收尾后退避重开,重开 = 重新拿首条整份。
+// 一元调用超时或 UNAVAILABLE 后:
+//   - 可以自动重试:读类(GetVersion、History、GetTask、ListFinished、GetStepDetail、ListResumable、ListSkills)、
+//     Stop、StopTask(重试遇 task_finished 当已停)、SetPermissionMode、SetEffort(都是幂等的);
+//     Send 用同一个 client_request_id 重发(服务端去重)。
+//   - 不自动重试:StartOver、Resume、Compact、Reload——做没做成看对话流(换了对话会以 conversation_switched 收尾,
+//     压缩、重读有提示行),由用户决定要不要再点。
+//   - Answer 可以重试;遇 ABORTED(approval_resolved)不算失败,结局以放行流上的 resolved 为准。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+// 权限档(ADR-0025):全机一份,只在内存,每次启动回「标准」;只管当面来的任务(语音、打字、手机)。
+enum PermissionMode {
+  PERMISSION_MODE_UNSPECIFIED = 0;
+  PERMISSION_MODE_STANDARD = 1;      // 标准
+  PERMISSION_MODE_AUTO_APPROVE = 2;  // 自动放行
+  PERMISSION_MODE_READ_ONLY = 3;     // 只读规划
+}
+
+// 权限档选择器的一项(Mac 的写法)
+message PermissionModeOption {
+  PermissionMode mode = 1;
+  string title = 2;   // 如「标准」
+  string detail = 3;  // 一句话说明,如「要确认的动作弹审批卡,其余直接做」
+}
+
+// 思考强度(/effort,设置里同一项)
+enum Effort {
+  EFFORT_UNSPECIFIED = 0;
+  EFFORT_LOW = 1;
+  EFFORT_HIGH = 2;
+  EFFORT_MAX = 3;
+}
+
+// 思考强度的一档(Mac 的写法)
+message EffortOption {
+  Effort effort = 1;
+  string label = 2;  // 低 / 高 / 最大
+}

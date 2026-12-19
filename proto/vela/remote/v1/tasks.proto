@@ -1,0 +1,169 @@
+// vela.remote.v1 · 任务看板与任务卡。传输、鉴权、错误表、重试规矩与显示名的约定见 common.proto 文件头。
+// 任务号的格式全系统一处定:ASCII 字母、数字、连字符,1–64 个;格式不对 → INVALID_ARGUMENT(bad_request)。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+service TaskService {
+  // 打开任务流。首条必为 snapshot,有上限:全部没结束的卡 + 最近结束的至多 finished_limit 张(按建卡先后取最近的),
+  // more_finished 说更早还有没有(经 ListFinished 翻)。之后任一张卡有变就推那张卡的整份(updated),
+  // 客户端按 task_id 覆盖、没见过的就加上,但只收 version 比手里那份大的(重复或过时的丢掉)。卡不会从流上消失。
+  // 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+  // 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
+  rpc Watch(WatchTasksRequest) returns (stream TaskEvent);
+
+  // 往下翻已结束的卡:建卡早于 before_task_id 的已结束卡(旧 → 新,紧挨在它之前)与 more。
+  // 没有这个任务号 → NOT_FOUND(no_such_task)。
+  rpc ListFinished(ListFinishedTasksRequest) returns (ListFinishedTasksReply);
+
+  // 一张卡的整份,带全部步进。没有这个任务号 → NOT_FOUND(no_such_task)。
+  rpc GetTask(GetTaskRequest) returns (TaskCard);
+
+  // 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
+  // 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
+  // 手机要知道没停成。
+  rpc StopTask(StopTaskRequest) returns (StopTaskReply);
+
+  // 一步的全文:按任务号与这一步的调用号,从干活 Agent 的会话记录里读工具结果全文与那条回复的用量
+  // (会话记录 id 不出 Mac)。call_id 为空 → INVALID_ARGUMENT(bad_request);没有这个任务号 → NOT_FOUND(no_such_task);
+  // 这一步不在、会话记录读不出 → FAILED_PRECONDITION(step_unavailable)。
+  rpc GetStepDetail(StepDetailRequest) returns (StepDetailReply);
+}
+
+message WatchTasksRequest {
+  int32 finished_limit = 1;  // 首条带几张已结束的;0 = 默认 50,超过 500 按 500
+}
+
+message TaskEvent {
+  oneof kind {
+    TaskSnapshot snapshot = 1;  // 首条
+    TaskCard updated = 2;       // 一张卡的整份
+  }
+}
+
+message TaskSnapshot {
+  repeated TaskCard cards = 1;  // 按建卡先后
+  bool more_finished = 2;       // 更早还有已结束的卡
+}
+
+message ListFinishedTasksRequest {
+  string before_task_id = 1;
+  int32 limit = 2;  // 0 = 默认 50,超过 500 按 500
+}
+
+message ListFinishedTasksReply {
+  repeated TaskCard cards = 1;  // 旧 → 新
+  bool more = 2;
+}
+
+message GetTaskRequest {
+  string task_id = 1;
+}
+
+message StopTaskRequest {
+  string task_id = 1;
+}
+
+message StopTaskReply {}
+
+message StepDetailRequest {
+  string task_id = 1;
+  string call_id = 2;  // TaskStep.call_id
+}
+
+message StepDetailReply {
+  string text = 1;       // 工具结果全文
+  TokenUsage usage = 2;  // 那条回复的用量;缺省 = 没有
+}
+
+// 一张任务卡(看板 TaskBoard.TaskCard 的字段;状态全由事件算出)。时刻都是 epoch 毫秒,0 = 没有。
+message TaskCard {
+  string task_id = 1;
+  // 版本 = 最后一笔经手的 seq(单调增):客户端只收比手里大的
+  int64 version = 2;
+  string kind = 3;          // 任务类型;空 = 读不出(结果先到、没有任务事件)
+  string instruction = 4;   // 任务说明;读不出时为「读不出」
+  TaskColumn column = 5;
+  string column_label = 6;  // 列名,如「进行中」
+  string worker = 7;        // 谁在做(干活 Agent 的节点 id);空 = 还没人开工
+  int64 dispatched_at_ms = 8;
+  int64 started_at_ms = 9;
+  int64 ended_at_ms = 10;
+  repeated TaskStep steps = 11;  // 流上只带最近 20 步(旧 → 新);GetTask 带全部
+  int32 step_count = 12;         // 一共几步
+  string conclusion = 13;        // 结论(完成时)
+  TaskFailure failure = 14;      // 失败或停止的原因;缺省 = 没有
+  TokenUsage usage = 15;         // 这件任务花掉的 token;缺省 = 没报
+  optional int32 notices_read = 16;    // 捎话读到几条(结果事件里报的)
+  optional int32 notices_unread = 17;  // 捎话没读几条
+  repeated TaskHandling handlings = 18; // 经手记录,按 seq 升序
+}
+
+// 看板的列:已派 → 进行中 ⇄ 等放行 → 完成 / 失败 / 已停止(名字随卡下发:column_label)
+enum TaskColumn {
+  TASK_COLUMN_UNSPECIFIED = 0;
+  TASK_COLUMN_DISPATCHED = 1;
+  TASK_COLUMN_RUNNING = 2;
+  TASK_COLUMN_AWAITING_APPROVAL = 3;
+  TASK_COLUMN_COMPLETED = 4;
+  TASK_COLUMN_FAILED = 5;
+  TASK_COLUMN_STOPPED = 6;
+}
+
+message TaskStep {
+  int64 seq = 1;
+  string tool = 2;
+  string note = 3;     // 一句话结果
+  int64 at_ms = 4;
+  string call_id = 5;  // 调用号,点开取全文用;空 = 早先的进度没有,不能点开
+}
+
+message TaskFailure {
+  TaskFailureReason reason = 1;
+  string raw = 2;     // reason 为 OTHER 时的原文
+  string detail = 3;  // 补充说明;可空
+  string text = 4;    // Mac 拼好的一句「原因:补充说明」,卡上直接显示
+}
+
+enum TaskFailureReason {
+  TASK_FAILURE_REASON_UNSPECIFIED = 0;
+  TASK_FAILURE_REASON_STEPS_EXHAUSTED = 1;  // 步数用尽
+  TASK_FAILURE_REASON_STUCK = 2;            // 原地打转
+  TASK_FAILURE_REASON_APPROVAL_DENIED = 3;  // 放行被拒(含超时)
+  TASK_FAILURE_REASON_ERROR = 4;            // 出错
+  TASK_FAILURE_REASON_STOPPED = 5;          // 已停止
+  TASK_FAILURE_REASON_PROCESS_RESTART = 6;  // 进程重启,没做完
+  TASK_FAILURE_REASON_TRUNCATED = 7;        // 输出被截断
+  TASK_FAILURE_REASON_OTHER = 8;            // 认不得的原文,见 raw
+}
+
+// 用量,口径同 Mac(输入含命中缓存的部分)
+message TokenUsage {
+  int64 input = 1;
+  int64 output = 2;
+  optional int64 cached_input = 3;      // 输入里命中缓存的部分
+  optional int64 reasoning_output = 4;  // 输出里是思考的部分
+  int64 total = 5;
+}
+
+// 一笔经手:谁(事件来源)、何时、做了什么;seq 对回事件日志里的那条事件
+message TaskHandling {
+  int64 seq = 1;
+  string actor = 2;
+  int64 at_ms = 3;
+  TaskHandlingAction action = 4;
+  TaskColumn moved_to = 5;  // action 为 MOVED 时推到哪一列(建卡也算:推进「已派」)
+  string text = 6;          // Mac 写好的一句,如「推到「进行中」」「捎话没送到」
+}
+
+enum TaskHandlingAction {
+  TASK_HANDLING_ACTION_UNSPECIFIED = 0;
+  TASK_HANDLING_ACTION_MOVED = 1;        // 换列
+  TASK_HANDLING_ACTION_STEPPED = 2;      // 走了一步
+  TASK_HANDLING_ACTION_NOTICE = 3;       // 捎话
+  TASK_HANDLING_ACTION_STOP = 4;         // 停止请求
+  TASK_HANDLING_ACTION_UNDELIVERED = 5;  // 捎话或停止没送到
+}
