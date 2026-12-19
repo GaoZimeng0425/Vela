@@ -37,10 +37,32 @@ final class TriggerRouteReloader: @unchecked Sendable {
     /// 组装根用:入口配置加载器与重载共用一条新队列
     static func make(routes: RouteTableLoader, triggersURL: URL,
                      workerKinds: [String] = BuiltinRoutes.workerKinds) -> TriggerRouteReloader {
-        TriggerRouteReloader(routes: routes,
-                             triggers: TriggerConfigLoader(url: triggersURL,
-                                                           queue: DispatchQueue(label: "vela.triggers.reload")),
-                             workerKinds: workerKinds)
+        // 设置页保存时写到一半被杀留下的临时文件(`.triggers.json.<UUID>.tmp`,里面有密钥)启动时清掉(ADR-0035)
+        RegularFile.removeLeftovers(of: triggersURL)
+        return TriggerRouteReloader(routes: routes,
+                                     triggers: TriggerConfigLoader(url: triggersURL,
+                                                                   queue: DispatchQueue(label: "vela.triggers.reload")),
+                                     workerKinds: workerKinds)
+    }
+
+    /// 设置页保存入口配置(ADR-0035):先看当前路由表接不接得住这份新配置——接不住就不写,问题带回去
+    /// (写下去也只是整份不采用);接得住才写文件,写完立刻按「triggers.json 变了」重读。
+    /// 重读前先记指纹:随后监视器那一下动静看出没变,不会再读一遍、再报一次
+    func save(_ config: TriggerConfig) -> Result<Outcome, TriggerConfigSaveError> {
+        queue.sync {
+            let gaps = config.routeGaps(in: routes.current, tableName: routes.userTableName)
+            guard gaps.isEmpty else { return .failure(.refused(gaps)) }
+            do {
+                try triggers.save(config)
+            } catch let error as TriggerConfigSaveError {
+                return .failure(error)
+            } catch {
+                return .failure(.unwritable(error.localizedDescription))
+            }
+            markSeen()
+            let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
+            return .success(Outcome(routes: ruleLoad, triggers: triggerLoad))
+        }
     }
 
     /// 最近一次新入口配置因路由表接不住而没采用的提示;没有就是空

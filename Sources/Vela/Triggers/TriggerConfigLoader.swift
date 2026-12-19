@@ -82,6 +82,32 @@ final class TriggerConfigLoader: @unchecked Sendable {
         }
     }
 
+    /// 设置页保存(ADR-0035):写出来的文本先按读的那一套过一遍,有问题不写;过了原子写(600,`RegularFile.write`)。
+    /// 只在 reload 那条队列上调。写完由调用方重新 `reload`(它换规则、报结果)。
+    /// 符号链接照读的一侧办——读按链接指向的目标判,写也写到那个目标,链接留着(dotfiles 链过来的配置不会被换成普通文件)
+    func save(_ config: TriggerConfig) throws(TriggerConfigSaveError) {
+        if let queue { dispatchPrecondition(condition: .onQueue(queue)) }
+        let data: Data
+        do {
+            data = try TriggerConfig.fileData(config)
+        } catch {
+            throw .unwritable("配置写不成文件:\(error.localizedDescription)")
+        }
+        if case .failure(let errors) = TriggerConfig.parse(data) { throw .refused(errors.problems) }
+        do {
+            try RegularFile.write(data, to: url.resolvingSymlinksInPath())
+        } catch let failure as RegularFile.Failure {
+            throw .unwritable(Self.describe(failure))
+        } catch {
+            throw .unwritable(error.localizedDescription)
+        }
+    }
+
+    private static func describe(_ failure: RegularFile.Failure) -> String {
+        if case .unwritable(let reason) = failure { return reason }
+        return "\(failure)"
+    }
+
     private enum ReadOutcome {
         case missing
         case rejected(String)
