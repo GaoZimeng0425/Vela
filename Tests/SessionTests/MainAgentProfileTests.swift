@@ -96,6 +96,13 @@ struct MainAgentProfileTests {
         return shown
     }
 
+    /// 等主 Agent 把收下的做完。它要是停在放行上(不该停的测试),到上限记一条失败并停掉这一轮——
+    /// 等放行不响应取消,不停掉这一轮,整套测试就一直挂着
+    private func settle(_ main: MainAgentRunner, sourceLocation: SourceLocation = #_sourceLocation) async {
+        let finished = await TestWaits.value(Task { @MainActor in await main.settle() }, sourceLocation: sourceLocation)
+        if finished == nil { main.stop() }
+    }
+
     private func recordedGateDecisions(_ session: SessionLog?) -> [String] {
         (session?.snapshotEvents() ?? []).compactMap { event in
             guard case .plugin(let record) = event.data, record.type == VelaRecordType.gate.rawValue else { return nil }
@@ -112,7 +119,7 @@ struct MainAgentProfileTests {
         let model = ControlledModel([ControlledModel.say("好")])
         let main = make(model, tools: RecordingTools(["click", "type_text"]))
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(model.requests[0].system == MainAgentPrompt.text)
         #expect(model.requests[0].tools.map(\.name) == ["click", "type_text"])
     }
@@ -127,7 +134,7 @@ struct MainAgentProfileTests {
             return "〔skill〕正文"
         })
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(model.requests[0].system == "照配置来〔skill〕正文" + MainAgentPrompt.mountedNote)
         #expect(asks.names == [["a", "b"]])
     }
@@ -139,7 +146,7 @@ struct MainAgentProfileTests {
         let tools = RecordingTools(["click", "type_text"])
         let main = make(model, tools: tools, profile: only)
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(model.requests[0].tools.map(\.name) == ["type_text"])
         #expect(tools.executed.isEmpty)
         #expect(toolResults(in: model.requests[1]) == ["这次运行里没有 click 这个工具:server 没连上,或它没有这个工具"])  // 目录核对先挡下
@@ -151,9 +158,9 @@ struct MainAgentProfileTests {
         let tools = RecordingTools(["click"])
         let main = make(model, tools: tools)
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         main.receive(typed(2))
-        await main.settle()
+        await settle(main)
         #expect(tools.preparations == 2)
     }
 
@@ -171,7 +178,7 @@ struct MainAgentProfileTests {
         #expect(approvals.pending[0].reason.contains("Safari"))  // 参数原文上卡
         #expect(approvals.pending[0].alwaysScope == nil)  // MCP 工具不给「始终允许」
         approvals.decide(taskID: "main", approved: true)
-        await main.settle()
+        await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
         #expect(approvals.pending.isEmpty)
         #expect(recordedGateDecisions(main.session) == ["approved", "remembered"])
@@ -187,7 +194,7 @@ struct MainAgentProfileTests {
         main.receive(typed(1))
         #expect(await waitMainApproval(approvals))
         approvals.decide(taskID: "main", approved: false)
-        await main.settle()
+        await settle(main)
         #expect(tools.executed.isEmpty)
         #expect(model.requests.count == 1)
         #expect(notices(feed) == ["已取消:放行被拒"])
@@ -202,7 +209,7 @@ struct MainAgentProfileTests {
         let tools = RecordingTools(["mcp__pulse__why"])
         let main = make(model, tools: tools, profile: profile(), feed: feed)
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(tools.executed.isEmpty)
         #expect(model.requests.count == 1)
         #expect(notices(feed) == ["已取消:放行被拒"])
@@ -218,7 +225,7 @@ struct MainAgentProfileTests {
         let approvals = TaskCardApprover()
         let main = make(model, tools: tools, approvals: approvals, permissions: permissions)
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(tools.executed == ["save_note"])
         #expect(approvals.pending.isEmpty)
         #expect(toolResults(in: model.requests[1])[0].contains("只读规划档"))
@@ -235,7 +242,7 @@ struct MainAgentProfileTests {
         let approvals = TaskCardApprover()
         let main = make(model, tools: tools, approvals: approvals, permissions: permissions)
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(tools.executed == ["mcp__pulse__why"])
         #expect(approvals.pending.isEmpty)
         #expect(recordedGateDecisions(main.session) == ["autoApproved"])
@@ -245,7 +252,7 @@ struct MainAgentProfileTests {
         #expect(asked)
         #expect(tools.executed == ["mcp__pulse__why"])
         approvals.decide(taskID: "main", approved: true)
-        await main.settle()
+        await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
         #expect(recordedGateDecisions(main.session) == ["autoApproved", "approved"])
     }
@@ -257,7 +264,7 @@ struct MainAgentProfileTests {
         let approvals = TaskCardApprover()
         let main = make(model, tools: tools, approvals: approvals)
         main.receive(typed(1))
-        await main.settle()
+        await settle(main)
         #expect(tools.executed.isEmpty)
         #expect(approvals.pending.isEmpty)
     }
@@ -274,14 +281,14 @@ struct MainAgentProfileTests {
         let changed = main.replace(profile(prompt: "新提示词")) { _ in RecordingTools(["type_text"]) }
         #expect(changed)
         model.release(1)
-        await main.settle()
+        await settle(main)
         #expect(model.requests.count == 2)  // 第一轮:调用,加上读到工具结果之后的回复
         #expect(model.requests[0].system == MainAgentPrompt.text)
         #expect(model.requests[1].system == MainAgentPrompt.text)  // 在跑的这一轮照旧用开工时那一刻的
         #expect(model.requests[1].tools.map(\.name) == ["click"])
 
         main.receive(typed(2))
-        await main.settle()
+        await settle(main)
         #expect(model.requests.count == 3)
         #expect(model.requests[2].system == "新提示词")
         #expect(model.requests[2].tools.map(\.name) == ["type_text"])
@@ -293,12 +300,12 @@ struct MainAgentProfileTests {
         let model = ControlledModel([ControlledModel.say("好")])
         let withTool = make(model, tools: RecordingTools(["click", "load_skill"]), skillCatalog: Catalog())
         withTool.receive(typed(1))
-        await withTool.settle()
+        await settle(withTool)
         #expect(model.requests[0].system == MainAgentPrompt.text + "〔skill 目录〕")
 
         let without = make(model, tools: RecordingTools(["click", "load_skill"]), profile: profile(tools: ["click"]), skillCatalog: Catalog())
         without.receive(typed(1))
-        await without.settle()
+        await settle(without)
         #expect(model.requests[1].system == "照配置来")
     }
 }
