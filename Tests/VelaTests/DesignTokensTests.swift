@@ -84,6 +84,13 @@ struct DesignTokensTests {
             ("名字数字打头", DesignDoc(entries: [.init(key: "spacing.2x", value: "8px")])),
             ("组名带下划线", DesignDoc(entries: [.init(key: "colors.glass_x.a", value: "#000000")])),
             ("转成代码名后重名", DesignDoc(entries: [.init(key: "colors.a-b", value: "#000000"), .init(key: "colors.a--b", value: "#FFFFFF")])),
+            ("组的代码名重名", DesignDoc(entries: [.init(key: "colors.a-b.x", value: "#000000"),
+                                               .init(key: "colors.a--b.y", value: "#FFFFFF")])),
+            ("rgba 分量是 nan", DesignDoc(entries: [.init(key: "colors.a", value: "rgba(nan, 0, 0, 1)")])),
+            ("时长是负数", motion("-200ms")),
+            ("字号是 inf", DesignDoc(entries: [.init(key: "typography.x.fontSize", value: "infpx"),
+                                              .init(key: "typography.x.fontWeight", value: "400")])),
+            ("圆角是负数", DesignDoc(entries: [.init(key: "rounded.sm", value: "-8px")])),
             ("手机缺一档字号", DesignDoc(entries: font("body"))),
             ("手机多一档字号", DesignDoc(entries: font("body") + font("mobile-body") + font("mobile-lead"))),
             ("圆角没有手机专用的档", DesignDoc(entries: [.init(key: "rounded.mobile-sm", value: "8px")])),
@@ -93,6 +100,12 @@ struct DesignTokensTests {
             #expect(throws: DesignTokensGenerator.Unsupported.self, "\(reason)") { try DesignTokensGenerator.render(doc) }
             #expect(throws: DesignTokensGenerator.Unsupported.self, "\(reason)") { try DesignTokensKotlinGenerator.render(doc) }
         }
+        // 手机颜色与顶层同名:Swift 那份不收手机的颜色、照旧出 amber;Kotlin 那份两个都进 Colors,同名报错
+        let mobileClash = DesignDoc(entries: [.init(key: "colors.amber", value: "#FFB340"),
+                                              .init(key: "colors.mobile.amber", value: "#000000")])
+        #expect(try DesignTokensGenerator.render(mobileClash)
+            .contains("public static let amber = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 1.0)"))
+        #expect(throws: DesignTokensGenerator.Unsupported.self) { try DesignTokensKotlinGenerator.render(mobileClash) }
         // 一档对一档就收:Mac 那份只出 body,Kotlin 那份的 body 取手机的值
         let paired = DesignDoc(entries: font("body") + [.init(key: "typography.mobile-body.fontSize", value: "16px"),
                                                          .init(key: "typography.mobile-body.fontWeight", value: "400")])

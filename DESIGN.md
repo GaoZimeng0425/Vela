@@ -78,7 +78,7 @@ typography:
     fontFamily: -apple-system
     fontSize: 18px
     fontWeight: 500
-  # 手机专用的字号档(见「Mobile (Android)」):与上面一档对一档,起点是 Mac 那档 +3,两端各自可调
+  # 手机专用的字号档(见「Mobile (Android)」):与上面一档对一档,起点是 Mac 那档 +3,两端各自可调;手机上文字档读作 sp、图标档读作 dp
   mobile-caption:
     fontFamily: sans-serif
     fontSize: 13px
@@ -111,20 +111,21 @@ typography:
     fontFamily: sans-serif
     fontSize: 20px
     fontWeight: 600
+  # 图标四档的 fontFamily 记的是导出矢量所用的字体(Material Symbols Rounded):运行时不按字体渲染,这一栏对图标的画法不起作用
   mobile-icon-xs:
-    fontFamily: sans-serif
+    fontFamily: Material Symbols Rounded
     fontSize: 13px
     fontWeight: 600
   mobile-icon-sm:
-    fontFamily: sans-serif
+    fontFamily: Material Symbols Rounded
     fontSize: 15px
     fontWeight: 600
   mobile-icon-md:
-    fontFamily: sans-serif
+    fontFamily: Material Symbols Rounded
     fontSize: 18px
     fontWeight: 500
   mobile-icon-lg:
-    fontFamily: sans-serif
+    fontFamily: Material Symbols Rounded
     fontSize: 21px
     fontWeight: 500
 rounded:
@@ -454,7 +455,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion &amp; Micro-interaction」里「减少动态效果」那一条处理。
 
-**图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
+**图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。图标走矢量图这条路:按用到的档把 Material Symbols Rounded 导出成 Compose 的 ImageVector,字重在导出时按档定好,手机照旧不打包任何字体;androidx 自带的 Icons.Rounded 是旧的 Material Icons,不是这一套,也不要混用。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
 
 **手机上不适用的**:
 

@@ -59,6 +59,7 @@ struct DesignDoc {
     }
 
     /// 颜色令牌:认 `#RRGGBB` 与 CSS 写法的 `rgba(r, g, b, a)`(分量本身就是 0–255);认不出的是 nil,让它报出来,而不是悄悄当成 0
+    /// nan、无穷、大到装不进整数的分量都算认不出(`Int(exactly:)` 对它们返回 nil,不会在整型转换处崩)
     func color(_ key: String) -> Color? {
         guard let value = self[key] else { return nil }
         if value.hasPrefix("#"), value.count == 7, let number = UInt32(value.dropFirst(), radix: 16) {
@@ -66,8 +67,10 @@ struct DesignDoc {
         }
         let parts = value.trimmingCharacters(in: CharacterSet(charactersIn: "rgba()"))
             .split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
-        guard parts.count == 4, let red = parts[0], let green = parts[1], let blue = parts[2], let alpha = parts[3] else { return nil }
-        return Color(red: Int(red.rounded()), green: Int(green.rounded()), blue: Int(blue.rounded()), opacity: alpha)
+        guard parts.count == 4, let red = parts[0], let green = parts[1], let blue = parts[2], let alpha = parts[3],
+              let red255 = Int(exactly: red.rounded()), let green255 = Int(exactly: green.rounded()),
+              let blue255 = Int(exactly: blue.rounded()) else { return nil }
+        return Color(red: red255, green: green255, blue: blue255, opacity: alpha)
     }
 
     /// 长度令牌(去掉 px)与不带单位的数字;认不出的是 nil
@@ -166,6 +169,8 @@ struct DesignTokenSet {
             + [motion.map { ($0.name, "motion.\($0.name)") }] {
             try Self.checkUnique(names)
         }
+        // 组名本身也按转名后的名字查重:两个组在生成文件里是同名的外层类型(`a-b` 与 `a--b` 都是 `AB`)
+        try Self.checkUnique(Dictionary(grouping: allColors, by: \.group).keys.compactMap { $0 }.map { ($0, "colors.\($0)") })
     }
 
     typealias Unsupported = DesignTokensGenerator.Unsupported
@@ -175,9 +180,16 @@ struct DesignTokenSet {
         guard name.range(of: "^[a-z][a-z0-9-]*$", options: .regularExpression) != nil else { throw Unsupported(key: key) }
     }
 
-    private static func checkUnique(_ names: [(name: String, key: String)]) throws {
+    /// 一组名字转成代码名后不得重名;Kotlin 把顶层颜色与 mobile 组合并到一处之后也调它查重
+    static func checkUnique(_ names: [(name: String, key: String)]) throws {
         var seen = Set<String>()
         for (name, key) in names where !seen.insert(DesignTokensGenerator.camelCase(name)).inserted { throw Unsupported(key: key) }
+    }
+
+    /// 数值要是有穷的非负数,上限 10000(与动效时长同一上限,现有的最大令牌 rounded.full 才 9999):
+    /// nan、无穷、负数要么生成坏代码(`nanf`、负字号),要么让整型转换崩,都在这里报出来
+    private static func checkNumber(_ value: Double, key: String) throws {
+        guard value.isFinite, (0...10_000).contains(value) else { throw Unsupported(key: key) }
     }
 
     private static func colors(_ doc: DesignDoc) throws -> [ColorToken] {
@@ -198,6 +210,7 @@ struct DesignTokenSet {
             let parts = entry.key.split(separator: ".").map(String.init)
             guard parts.count == 2, let value = doc.number(entry.key) else { throw Unsupported(key: entry.key) }
             try checkName(parts[1], key: entry.key)
+            try checkNumber(value, key: entry.key)
             // 圆角与间距两端同值,还没有只给手机的档
             guard !parts[1].hasPrefix(mobileGroup) else { throw Unsupported(key: entry.key) }
             return LengthToken(key: entry.key, raw: entry.value, name: parts[1], value: value)
@@ -209,6 +222,7 @@ struct DesignTokenSet {
             guard let size = fields["fontSize"].flatMap({ Double($0.replacingOccurrences(of: "px", with: "")) }),
                   let weight = fields["fontWeight"].flatMap(Int.init) else { throw Unsupported(key: "typography.\(name)") }
             guard (1...9).contains(weight / 100), weight % 100 == 0 else { throw Unsupported(key: "typography.\(name).fontWeight") }
+            try checkNumber(size, key: "typography.\(name).fontSize")
             let tier = name.hasPrefix(mobilePrefix) ? String(name.dropFirst(mobilePrefix.count)) : name
             try checkName(tier, key: "typography.\(name)")
             return FontToken(key: "typography.\(name)", name: tier, family: fields["fontFamily"] ?? "", size: size, weight: weight)

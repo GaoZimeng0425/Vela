@@ -38,7 +38,7 @@ enum DesignTokensKotlinGenerator {
             "    data class MotionSpec(val durationMillis: Int, val x1: Float, val y1: Float, val x2: Float, val y2: Float)",
             "",
         ]
-        lines += colors(tokens.colors, mobile: tokens.mobileColors)
+        lines += try colors(tokens.colors, mobile: tokens.mobileColors)
         lines += lengths(tokens.radius, objectName: "Radius")
         lines += lengths(tokens.spacing, objectName: "Spacing")
         lines += typography(tokens.mobileTypography, mac: tokens.typography)
@@ -49,12 +49,11 @@ enum DesignTokensKotlinGenerator {
 
     // MARK: - 各组
 
-    /// 两端共用的颜色照文档的先后;`colors.mobile.*` 去掉组名:与顶层同名的替换那一个,其余接在最后
-    private static func colors(_ shared: [DesignTokenSet.ColorToken], mobile: [DesignTokenSet.ColorToken]) -> [String] {
-        let replacing = Dictionary(uniqueKeysWithValues: mobile.map { ($0.name, $0) })
-        let topLevelNames = Set(shared.filter { $0.group == nil }.map(\.name))
-        let tokens = shared.map { $0.group == nil ? replacing[$0.name] ?? $0 : $0 }
-            + mobile.filter { !topLevelNames.contains($0.name) }
+    /// 两端共用的颜色照文档的先后;`colors.mobile.*` 去掉组名接在最后,与顶层颜色合在一起按转名后的代码名查重——
+    /// 同名直接报错,不搞「同名即覆盖」(嵌套组的颜色在各自的 object 里,撞不到顶层)
+    private static func colors(_ shared: [DesignTokenSet.ColorToken], mobile: [DesignTokenSet.ColorToken]) throws -> [String] {
+        let tokens = shared + mobile
+        try DesignTokenSet.checkUnique((shared.filter { $0.group == nil } + mobile).map { ($0.name, $0.key) })
         var lines = ["    object Colors {"]
         var openGroup: String?
         func closeGroup() {
@@ -105,7 +104,7 @@ enum DesignTokensKotlinGenerator {
         for token in mobile {
             let followsFontScale = !token.name.hasPrefix("icon-")
             lines.append("        /** \(token.key) · \(token.family) \(shown(token.size))px \(token.weight)"
-                         + "(Mac 那档 \(shown(macSizes[token.name] ?? 0))px) */")
+                         + " (Mac 那档 \(shown(macSizes[token.name] ?? 0))px) */")
             lines.append("        val \(kotlinName(token.name)) = FontSpec(size = \(float(token.size)), weight = \(token.weight),"
                          + " monospace = \(token.monospaced), followsFontScale = \(followsFontScale))")
         }

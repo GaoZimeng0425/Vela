@@ -131,29 +131,29 @@ object DesignTokens {
     }
 
     object Typography {
-        /** typography.mobile-caption · sans-serif 13px 400(Mac 那档 10px) */
+        /** typography.mobile-caption · sans-serif 13px 400 (Mac 那档 10px) */
         val caption = FontSpec(size = 13f, weight = 400, monospace = false, followsFontScale = true)
-        /** typography.mobile-label · sans-serif 14px 500(Mac 那档 11px) */
+        /** typography.mobile-label · sans-serif 14px 500 (Mac 那档 11px) */
         val label = FontSpec(size = 14f, weight = 500, monospace = false, followsFontScale = true)
-        /** typography.mobile-mono-caption · monospace 14px 400(Mac 那档 11px) */
+        /** typography.mobile-mono-caption · monospace 14px 400 (Mac 那档 11px) */
         val monoCaption = FontSpec(size = 14f, weight = 400, monospace = true, followsFontScale = true)
-        /** typography.mobile-mono · monospace 15px 400(Mac 那档 12px) */
+        /** typography.mobile-mono · monospace 15px 400 (Mac 那档 12px) */
         val mono = FontSpec(size = 15f, weight = 400, monospace = true, followsFontScale = true)
-        /** typography.mobile-body · sans-serif 16px 400(Mac 那档 13px) */
+        /** typography.mobile-body · sans-serif 16px 400 (Mac 那档 13px) */
         val body = FontSpec(size = 16f, weight = 400, monospace = false, followsFontScale = true)
-        /** typography.mobile-body-strong · sans-serif 16px 500(Mac 那档 13px) */
+        /** typography.mobile-body-strong · sans-serif 16px 500 (Mac 那档 13px) */
         val bodyStrong = FontSpec(size = 16f, weight = 500, monospace = false, followsFontScale = true)
-        /** typography.mobile-lead · sans-serif 19px 500(Mac 那档 16px) */
+        /** typography.mobile-lead · sans-serif 19px 500 (Mac 那档 16px) */
         val lead = FontSpec(size = 19f, weight = 500, monospace = false, followsFontScale = true)
-        /** typography.mobile-title · sans-serif 20px 600(Mac 那档 17px) */
+        /** typography.mobile-title · sans-serif 20px 600 (Mac 那档 17px) */
         val title = FontSpec(size = 20f, weight = 600, monospace = false, followsFontScale = true)
-        /** typography.mobile-icon-xs · sans-serif 13px 600(Mac 那档 10px) */
+        /** typography.mobile-icon-xs · Material Symbols Rounded 13px 600 (Mac 那档 10px) */
         val iconXs = FontSpec(size = 13f, weight = 600, monospace = false, followsFontScale = false)
-        /** typography.mobile-icon-sm · sans-serif 15px 600(Mac 那档 12px) */
+        /** typography.mobile-icon-sm · Material Symbols Rounded 15px 600 (Mac 那档 12px) */
         val iconSm = FontSpec(size = 15f, weight = 600, monospace = false, followsFontScale = false)
-        /** typography.mobile-icon-md · sans-serif 18px 500(Mac 那档 15px) */
+        /** typography.mobile-icon-md · Material Symbols Rounded 18px 500 (Mac 那档 15px) */
         val iconMd = FontSpec(size = 18f, weight = 500, monospace = false, followsFontScale = false)
-        /** typography.mobile-icon-lg · sans-serif 21px 500(Mac 那档 18px) */
+        /** typography.mobile-icon-lg · Material Symbols Rounded 21px 500 (Mac 那档 18px) */
         val iconLg = FontSpec(size = 21f, weight = 500, monospace = false, followsFontScale = false)
     }
 
