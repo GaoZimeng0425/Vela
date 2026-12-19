@@ -26,7 +26,9 @@ service ConversationService {
   // 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
   // 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
   // 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-  // 同一个 client_request_id 在 10 分钟内再到只收一次,照样回成功(超时重发不会发出两句)。
+  // 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+  // (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+  // 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
   // 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
   rpc Send(SendRequest) returns (SendReply);
 

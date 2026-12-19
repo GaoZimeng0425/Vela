@@ -7,6 +7,8 @@
 # 用法:scripts/gen-proto.sh [输出目录]
 #   输出目录默认 Sources/RemoteBridgeProto(相对仓库根);相对路径按调用时的当前目录解析。
 #   生成 proto/vela/remote/v1/ 下的全部 .proto,按包路径放:<输出目录>/vela/remote/v1/<名字>.pb.swift 与 <名字>.grpc.swift;
+#   没有 service 声明的 .proto(common.proto)不留 .grpc.swift:grpc 插件对没有 service 的文件也会生成一份空文件,
+#   生成后按 .proto 源文件里有没有 service 声明,把没有 service 的那份对应的 .grpc.swift 删掉。
 #   生成前先删掉那个目录里旧的 *.pb.swift、*.grpc.swift(删掉的 proto 不留生成物)。
 set -eu
 
@@ -56,5 +58,13 @@ protoc --proto_path="$root/proto" \
   --plugin=protoc-gen-grpc-swift-2="$grpc_plugin" \
   --grpc-swift-2_out="$out" --grpc-swift-2_opt=Visibility=Public \
   "$@"
+
+# grpc 插件对没有 service 的文件也会生成一份空的 .grpc.swift;按源文件里有没有 service 声明,把没有的那份删掉
+for src in "$root/proto/$package_dir"/*.proto; do
+  name=$(basename "$src" .proto)
+  if ! grep -q '^[[:space:]]*service[[:space:]]' "$src"; then
+    rm -f "$out/$package_dir/$name.grpc.swift"
+  fi
+done
 
 echo "已生成到 $out/$package_dir"

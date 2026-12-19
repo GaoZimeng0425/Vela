@@ -9,6 +9,7 @@ option java_package = "com.gaozimeng.vela.android.proto";
 
 service ApprovalService {
   // 打开放行流。首条必为 snapshot(此刻在等的全部);之后是新挂出的(pending)与已结束的(resolved)。
+  // 重连后的首条 snapshot 整份替换手里的:手里不再挂着的卡据此撤掉(Vela 重启后挂着的放行靠这条撤掉)。
   // 同一件任务一次只挂一张,前一张结束才挂下一张(新的请求编号)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
   rpc Watch(WatchApprovalsRequest) returns (stream ApprovalEvent);
 
@@ -52,6 +53,7 @@ message ApprovalResolved {
   string task_id = 2;
   ApprovalOutcome outcome = 3;
   ApprovalDecision decision = 4;  // 答了的(ANSWERED、ANSWERED_ON_MAC)是哪一个;超时与运行被停为 UNSPECIFIED(都按拒绝)
+  string text = 5;                // Mac 写好的一句结局,如「已在 Mac 上放行」「超时按拒绝」;卡上直接显示
 }
 
 enum ApprovalOutcome {

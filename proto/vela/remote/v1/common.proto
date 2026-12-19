@@ -64,7 +64,7 @@ enum PermissionMode {
 // 权限档选择器的一项(Mac 的写法)
 message PermissionModeOption {
   PermissionMode mode = 1;
-  string title = 2;   // 如「标准」
+  string label = 2;   // 如「标准」
   string detail = 3;  // 一句话说明,如「要确认的动作弹审批卡,其余直接做」
 }
 
