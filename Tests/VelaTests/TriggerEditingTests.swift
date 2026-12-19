@@ -136,7 +136,9 @@ struct TriggerEditingTests {
         let pages = SettingsPage.allCases
         #expect(SettingsPage.triggers.title == "Webhook 与定时")
         #expect(!SettingsPage.triggers.symbol.isEmpty)
-        #expect(pages.firstIndex(of: .triggers) == pages.firstIndex(of: .models).map { $0 + 1 })
+        // 模型与它之间 2026-12-20 插了「Agent 配置」(ADR-0038)
+        #expect(pages.firstIndex(of: .triggers) == pages.firstIndex(of: .agentConfig).map { $0 + 1 })
+        #expect(pages.firstIndex(of: .agentConfig) == pages.firstIndex(of: .models).map { $0 + 1 })
         #expect(Array(pages.suffix(2)) == [.preview, .general])
     }
 }

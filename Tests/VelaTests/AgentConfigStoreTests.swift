@@ -143,6 +143,42 @@ struct AgentConfigStoreTests {
         #expect(loaded.overridden == ["desktop"] && loaded.problems.isEmpty)
     }
 
+    @Test("表单来回:加载出来的配置填进表单,存回去的还是文件里那几项;工具的三种选法、选了的按清单的顺序")
+    func formRoundTrip() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = makeStore(dir, trash: Trash(bin: dir.appendingPathComponent("bin")))
+        try store.saveAgent(id: "desktop", draft: AgentProfileFile.Draft(skills: ["unslop"], mcp: ["pulse"]))
+        let loaded = AgentProfileStore.load(from: store.agentsDirectory)
+        let desktop = try #require(loaded.profiles.first { $0.id == "desktop" })
+
+        var form = AgentProfileDraft(id: "desktop", profile: desktop, base: AgentProfile.desktop)
+        #expect(form.tools == .inherit && form.skills == ["unslop"] && form.servers == ["pulse"])
+        #expect(form.observesScreen && form.usesScreen && form.maxConcurrent == "1")
+        let again = form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
+        #expect(again == AgentProfileFile.Draft(skills: ["unslop"], mcp: ["pulse"]))
+        #expect(AgentProfileStore.fileProblems(id: "desktop", draft: again).isEmpty)
+
+        // 显式选「全部执行工具」写 all;只留这几个写工具名;选了的按清单的顺序排
+        form.tools = .all
+        form.servers = ["files", "pulse"]
+        #expect(form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
+                == AgentProfileFile.Draft(tools: .all, skills: ["unslop"], mcp: ["pulse", "files"]))
+        form.tools = .only
+        form.toolNames = "  run_script \n\nmcp__pulse__*  "
+        form.servers = ["ghost"]
+        let only = form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
+        #expect(only.tools == .only(["mcp__pulse__*", "run_script"]) && only.mcp == ["ghost"] && only.skills == ["unslop"])
+
+        // 自定义的没有「沿用内建」:文件里没写工具的,表单里是全部执行工具;没选的 skill、server 不写
+        try store.saveAgent(id: "git", draft: AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……"))
+        let git = try #require(AgentProfileStore.load(from: store.agentsDirectory).profiles.first { $0.id == "git" })
+        let custom = AgentProfileDraft(id: "git", profile: git, base: nil)
+        #expect(custom.tools == .all)
+        #expect(custom.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse"], base: nil)
+                == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .all))
+    }
+
     @Test("没有一项与内建不同的不写文件:原样打开内建的再保存,目录里还是什么都没有;原先有文件的,那一份移进废纸篓")
     func savingNoChangeLeavesNoFile() throws {
         let dir = try tempDir()

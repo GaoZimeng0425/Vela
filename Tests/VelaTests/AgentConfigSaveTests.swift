@@ -220,4 +220,68 @@ struct AgentConfigSaveTests {
         #expect(error.texts == HookConfig.fileProblems(bad))
         #expect(HookConfig.parse(try Data(contentsOf: url)) == .success(config))
     }
+
+    // MARK: - 弹窗里的草稿
+
+    @Test("钩子规则的草稿:时限原样显示、原样读回(0.25 秒不会留成 0.2);不是数、出界的边填边报")
+    func ruleDraftKeepsTimeout() {
+        let event = HookWire.eventNames[0]
+        func shown(_ timeout: Duration) -> String { HookRuleDraft(existing: rule(event, "lint", "check", timeout: timeout)).timeout }
+        let quarter = HookRuleDraft(existing: rule(event, "lint", "check", timeout: .milliseconds(250)))
+        #expect(shown(.milliseconds(250)) == "0.25" && quarter.rule.timeout == .milliseconds(250))
+        #expect(shown(.milliseconds(1050)) == "1.05" && shown(.milliseconds(2500)) == "2.5" && shown(.seconds(3)) == "3")
+        #expect(shown(HookWire.defaultTimeout).isEmpty && shown(HookRule.maxTimeout) == "60")
+
+        var typed = HookRuleDraft(existing: nil)
+        typed.event = event
+        typed.server = "lint"
+        typed.tool = "check"
+        typed.input = "不是 JSON"
+        #expect(typed.localProblems == ["参数要是一个 JSON 对象({…})"])
+        typed.input = ""
+        for bad in ["0", "-1", "60.5", "abc", "inf"] {
+            typed.timeout = bad
+            #expect(typed.localProblems == ["时限要是正数(秒),最多 60"])
+            #expect(typed.rule.timeout == HookWire.defaultTimeout)
+        }
+        typed.timeout = "60"
+        #expect(typed.localProblems.isEmpty && typed.rule.timeout == HookRule.maxTimeout)
+        typed.timeout = " 0.5 "
+        #expect(typed.rule.timeout == .milliseconds(500))
+    }
+
+    @Test("MCP server 的草稿:环境变量与请求头切在第一个分隔符上,值里的 = 或 : 留在值里;定义填回表单再存还是同一个")
+    func serverDraftSplitsPairs() {
+        var draft = MCPServerDraft()
+        draft.name = " files "
+        draft.command = " npx "
+        draft.args = " -y \n\n server ~/Notes "
+        draft.env = "A=b=c\nTOKEN=${TOKEN}"
+        draft.startup = " 90 "
+        guard case .stdio(let command, let args, let env) = draft.server.transport else {
+            Issue.record("不是本地命令")
+            return
+        }
+        // 两边的空白去掉,空的行不要
+        #expect(command == "npx" && args == ["-y", "server ~/Notes"] && env == ["A": "b=c", "TOKEN": "${TOKEN}"])
+        #expect(draft.server.name == "files" && draft.server.startupSeconds == 90 && draft.localProblems.isEmpty)
+        let local = MCPServerDraft(existing: draft.server)
+        #expect(local.server == draft.server && local.args == "-y\nserver ~/Notes" && local.startup == "90")
+
+        draft.kind = .remote
+        draft.url = " https://example.com/mcp "
+        draft.headers = "Authorization: Bearer t=1\nX-Empty:\nx=y: z"
+        guard case .http(let url, let headers) = draft.server.transport else {
+            Issue.record("不是远程地址")
+            return
+        }
+        #expect(url.absoluteString == "https://example.com/mcp")
+        #expect(headers == ["Authorization": "Bearer t=1", "X-Empty": "", "x": "y: z"])
+        #expect(draft.localProblems.isEmpty)
+        #expect(MCPServerDraft(existing: draft.server).server == draft.server)
+
+        // 没有分隔符的行边填边报
+        draft.headers = "Authorization: Bearer t=1\n坏的一行"
+        #expect(draft.localProblems == ["请求头要写成 名字: 值,一行一个(没有冒号的:坏的一行)"])
+    }
 }
