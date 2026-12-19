@@ -1,10 +1,10 @@
 # Vela 架构总览
 
-> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 客户端(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法;2026-12-18 按 ADR-0026 各批次落地的情况同步(用量读记与显示、出错重试、输出被截断、被打断入账、一步多调用、空转识别三路信号、收尾一问);2026-12-19 补上入口配置的保存与「Webhook 与定时」设置页(ADR-0035),按 MCP 的钩子落地的情况(ADR-0028 第 12 节)同步第四节的速查与第五节,并订正速查里「用户 agent 配置」「skill」两行(运行中 /reload 重新读、主 Agent 也用 skill)。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。
+> 2026-11-17 整理；2026-12-13 按 ADR-0023 与 ADR-0024 已落地的部分（事件日志库、路由表、任务看板、总账、插队与排队、瘦身）同步；2026-12-16 补上第 6–8 步落地后的说法（Memory 模块、生产路由表、排队格的写入方）并订正第五节；2026-12-17 按循环的钩子落地的情况（ADR-0028 第 8 节第 1 步）补上第三节、第四节速查与第五节;同日补上 MCP 客户端(ADR-0018)与用户 agent 配置、skill 引用(ADR-0016)落地后的说法;2026-12-18 按 ADR-0026 各批次落地的情况同步(用量读记与显示、出错重试、输出被截断、被打断入账、一步多调用、空转识别三路信号、收尾一问);2026-12-19 补上入口配置的保存与「Webhook 与定时」设置页(ADR-0035),按 MCP 的钩子落地的情况(ADR-0028 第 12 节)同步第四节的速查与第五节,并订正速查里「用户 agent 配置」「skill」两行(运行中 /reload 重新读、主 Agent 也用 skill)。依据 `Package.swift`、`Sources/` 实际代码与 `docs/adr/` 决策记录；结构变动时同步本文。;2026-12-19 主 Agent 与干活 Agent 同一种配置落地(ADR-0037),改第三节第一条与速查「门控」「用户 agent 配置」「skill」「MCP」四行、第五节
 >
 > 2026-12-18 按会话核心切换(ADR-0033)落地后的样子同步:新增 `SessionCore`,账换成只追加的事件日志,收件口与消息列表是它的投影。
 >
-> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0033`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
+> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0037`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
 
 ## 一句话
 
@@ -90,7 +90,7 @@ flowchart TD
 读图的三个要点：
 
 - **`SessionCore` 是零依赖的叶子**(ADR-0033):会话日志 `SessionLog`(只追加的事件是唯一的事实)、收件口 `AgentInbox`(插队格 / 排队格)、投影与登记处、JSONL 持久化。`AgentCore` 只依赖它,全仓共享类型在这里:`AgentLoop`(唯一循环)、`LoopEvents`(循环的事件实例与 22 个事件,ADR-0028)、`ToolResultSlimming`（工具结果瘦身）、`LanguageModel`（模型中立协议）、`ToolCall / ToolResult / ToolSpec`、门控 `Gate`。`Provider`、`CommonTools`、`ComputerUse`、`ScreenContext` 都只是实现它的协议，彼此不互相 import。
-- **`Session` 是唯一同时认识能力模块的编排层**：`MainAgentRunner`(主 Agent,全机一场长期对话,只派活、转述)与 `WorkerAgentRunner`(干活 Agent,一次性运行、执行类工具只在它手里)把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入(两类 Agent 的接线在 `AgentAssembly`)。
+- **`Session` 是唯一同时认识能力模块的编排层**：`MainAgentRunner`(主 Agent,全机一场长期对话;默认只派活、转述)与 `WorkerAgentRunner`(干活 Agent,一次性运行,执行类工具默认只在它手里)是同一种引擎,各吃一份 `AgentProfile`、走同形的执行器链(ADR-0024 4.1、ADR-0037),把模型、工具、传感器、面板、门控都当协议吃进来；具体实现仍由 `AppEnvironment` 注入(两类 Agent 的接线在 `AgentAssembly`)。
 - **`EventCore` 与 `TaskBoard` 都在叶子**：`EventCore` 有 hub、SQLite 日志库（经 GRDB）、路由表与节点协议（ADR-0023 已落地），生产默认路由表里有任务看板、主 Agent、各干活 Agent 三类节点,语音、打字两个入口发 `input.*` 事件进主 Agent(ADR-0024 第 6 步)。`TaskBoard` 只依赖 Foundation、不认识 `EventCore`，它的节点适配器 `TaskBoardNode` 在组装根。`Memory` 同样是只依赖 Foundation 的叶子(任务档案、检查点存档、笔记),写入由组装根接线(ADR-0024 4.9)。
 - **`MCPServer` 是唯一带外部地基的新模块**(自带进程与官方 SDK,ADR-0022 第 1 条点名):只依赖 `AgentCore`,连本地或远程的 MCP server、把它们提供的工具变成一份 `ToolExecuting`。`Session` 与 `AgentCore` 不认识它:客户端的工具与内建工具注册表在组装根合成一份目录,门控按工具名前缀 `mcp__` 认出 MCP 工具(ADR-0018)。
 
@@ -178,11 +178,11 @@ sequenceDiagram
 | 决策模型 | `Provider.OpenAICompatibleClient` | OpenAI 兼容 SSE；大脑与视觉两个实例；状态块 `<vela:ctx>` 走 `runtimeContext` 沉到请求尾部（前缀缓存） |
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
 | 工具 | `CommonTools.ToolRegistry` + `Vela.CombinedTools` | 9 个动作工具 + `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错。干活 Agent 开工前先让工具目录就绪(`prepare()`):挂了 MCP server 的,内建目录后面接上它的 `mcp__<server>__<tool>` |
-| 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script` / `read_image` / MCP 工具(按 `mcp__` 前缀认;每件任务里第一次用都要放行,不给「始终允许」,卡上写明 server、工具与参数原文;模型编出来的工具名不弹审批;ADR-0018)；放行挂任务卡,恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
+| 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script` / `read_image` / MCP 工具(按 `mcp__` 前缀认;每件任务里第一次用都要放行,不给「始终允许」,卡上写明 server、工具与参数原文;模型编出来的工具名不弹审批;ADR-0018)；放行挂任务卡(主 Agent 自己调 MCP 工具的挂在主 Agent 名下,出在对话窗口里这一轮「进行中」的位置,拒绝或超时这一轮停,ADR-0037),恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
 | 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法、会去拿代码来跑的子命令、git 里丢弃改动与强推的写法不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
-| 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;每个文件配这种 agent 的系统提示词、能用哪些工具、引用哪些 skill、挂载哪些 MCP server;启动时读一次,运行中用 /reload 重新读,在跑的任务用开工时那份跑完(ADR-0031);坏文件不采用并提示(ADR-0016 第 1 条) |
-| skill | `Vela.SkillLibrary` + `SkillMount` | `~/.vela/skills/` 下 `<name>.md` 或 `<name>/SKILL.md`(Agent Skills 开放标准),front-matter 带 `name`、`description`;干活 Agent 按名引用,开工时现读、正文接在系统提示词后面;主 Agent 的系统提示词常驻 skill 目录,`load_skill` 按需取正文,消息里写 `$名字` 点名(ADR-0030);读不出的只报它自己,引用了却没有的也提示;不像 skill 的文件(README.md)不管(ADR-0016 第 3 条、ADR-0030) |
-| MCP | `MCPServer.MCPClient` + `Vela.MCPConfigLoader` / `MCPMounting` | `~/.vela/mcp.json` 按名字定义 server(本地 stdio:进程自管,在登录 shell 的 PATH 里找命令;远程 Streamable HTTP:写死的请求头),文件只认属主是自己、权限 600 的;agent 配置里按名挂载,每件任务开工时现读、按需拉起;拉不起或退出按 2、4、8…最多 60 秒退避重连,空闲 5 分钟断开,应用退出前全部断开,本地 server 进程拿登录 shell 的 PATH,多台一起连;出事记日志并弹状态浮窗(带 stderr 最后几行)(ADR-0018);server 上的工具还能当循环的钩子用(下一行「循环的钩子」) |
+| 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;同一个目录里的 `main.json` 是主 Agent 的配置(同一个格式,内建的默认不挂 MCP、不整篇引用 skill,`observesScreen` / `usesScreen` / `maxConcurrent` 在它里面写了算错;换配置下一轮生效,ADR-0037);内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;每个文件配这种 agent 的系统提示词、能用哪些工具、引用哪些 skill、挂载哪些 MCP server;启动时读一次,运行中用 /reload 重新读,在跑的任务用开工时那份跑完(ADR-0031);坏文件不采用并提示(ADR-0016 第 1 条) |
+| skill | `Vela.SkillLibrary` + `SkillMount` | `~/.vela/skills/` 下 `<name>.md` 或 `<name>/SKILL.md`(Agent Skills 开放标准),front-matter 带 `name`、`description`;干活 Agent 按名引用,开工时现读、正文接在系统提示词后面;主 Agent 一样能按名引用(配置里的 `skills`,ADR-0037),另有常驻在系统提示词里的 skill 目录,`load_skill` 按需取正文(目录跟着这个工具走),消息里写 `$名字` 点名(ADR-0030);读不出的只报它自己,引用了却没有的也提示;不像 skill 的文件(README.md)不管(ADR-0016 第 3 条、ADR-0030) |
+| MCP | `MCPServer.MCPClient` + `Vela.MCPConfigLoader` / `MCPMounting` | `~/.vela/mcp.json` 按名字定义 server(本地 stdio:进程自管,在登录 shell 的 PATH 里找命令;远程 Streamable HTTP:写死的请求头),文件只认属主是自己、权限 600 的;agent 配置里按名挂载(主 Agent 的配置也能挂,内建的默认没挂,ADR-0037),每件任务 / 每一轮开工时现读、按需拉起;拉不起或退出按 2、4、8…最多 60 秒退避重连,空闲 5 分钟断开,应用退出前全部断开,本地 server 进程拿登录 shell 的 PATH,多台一起连;出事记日志并弹状态浮窗(带 stderr 最后几行)(ADR-0018);server 上的工具还能当循环的钩子用(下一行「循环的钩子」) |
 | 改写选区 | `UtteranceCapture` + 干活 Agent `rewrite` | 选区随那句话作为资料(随机界符围栏)进主 Agent,由它派给 `rewrite`;原来的改写快路径随拆分退役 |
 | 文本注入 | `ComputerUse.Injection` | 三级回落；实时上屏走 AX 直写，粘贴只动一次剪贴板 |
 | 会话记录 | `SessionCore` 的 JSONL 持久化(经 `Session.AgentSessions` 建) | `~/.vela/sessions/` 一场一个 JSONL:首行会话头,之后一行一条会话事件;保留 30 天,原始录音 7 天;换成新格式之前的旧记录在新版第一次启动时转换,原文件挪进 `pre-0033/`、不删(ADR-0020、ADR-0033) |
@@ -202,7 +202,7 @@ sequenceDiagram
 
 - **事件驱动线**：ADR-0023 与 ADR-0024 第 6 节的 0–8 步已全部落地（2026-12-12 至 12-14，最后一步合并 bcc86df）。`VELA_EVENT_DEMO=1` 的示例 tick 在默认路由表里无人接、只记录。Webhook 与定时的设置界面 2026-12-19 落地(ADR-0035)。还开着的：没人在场时的三级门控（ADR-0017）、ADR-0024 第 8 节「第一版不做」的各项。
 - **只有 ADR、没有代码**：无人值守三级制（ADR-0017）。
-- **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地;主 Agent 用 skill 见 ADR-0030）还开着的:没有设置界面(手改 `~/.vela/agents/`、`~/.vela/skills/`、`~/.vela/mcp.json`;运行中用 `/reload` 重新读,不自动监视,ADR-0031);主 Agent 不挂 MCP server;远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
+- **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地;主 Agent 用 skill 见 ADR-0030）还开着的:没有设置界面(手改 `~/.vela/agents/`、`~/.vela/skills/`、`~/.vela/mcp.json`;运行中用 `/reload` 重新读,不自动监视,ADR-0031);主 Agent 调 MCP 工具的放行没在真机上验过(ADR-0037);远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
 - **循环的钩子与循环健壮性**：ADR-0028 第 8 节两步都已落地（2026-12-17 至 12-18）——事件实例、22 个事件、循环每个时刻一行调用;ADR-0026 的各批次也已合并:用量读记与显示、估算锚定、出错重试、输出被截断、被打断的半句入账、一步多调用、空转识别三路信号、收尾一问、思考内容回传(设置里默认开;实施记录见 ADR-0026 第 14–19 节与第 5 节)。MCP 的钩子 2026-12-19 已接上(规则写在 `~/.vela/hooks.json`,14 个点与 4 种播报都能挂,ADR-0028 第 12 节)。还开着的:用户配置的钩子来源、钩子的设置界面与自动重读(ADR-0028 第 9、12.8 节);真机复测还没做——重试、截断、并行读图都只在测试里用假模型验过(接口截断时流的原始形状探过了,应用怎么处理那条路没有);接口行为先按智谱官方文档核对过(2026-12-18,ADR-0026 第 18 节:补了结束原因里的「超出上下文窗口」与 429 里重试无用的一批),同日晚又做了一轮真实接口探针(第 19 节:截断时调用分片的样子、思考回传被接受且计入输入、32 路并发没有 429、没观察到缓存命中)。
 - **HandToken**：`EventCore.HandToken` 已有实现与测试，生产代码没有调用方。
 - **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。
