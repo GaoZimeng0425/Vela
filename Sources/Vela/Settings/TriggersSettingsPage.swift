@@ -177,53 +177,7 @@ private struct TriggerSettingsForm: View {
     }
 }
 
-/// 清单里的一条:标题(没配就是名字)、一行等宽的细节、任务说明;右边是这一条自己的按钮,再是编辑与删除
-private struct TriggerRow<Extra: View>: View {
-    let title: String
-    let detail: String
-    let instruction: String
-    let edit: () -> Void
-    let remove: () -> Void
-    @ViewBuilder let extra: () -> Extra
-
-    init(title: String, detail: String, instruction: String, edit: @escaping () -> Void, remove: @escaping () -> Void)
-        where Extra == EmptyView {
-        self.init(title: title, detail: detail, instruction: instruction, edit: edit, remove: remove) { EmptyView() }
-    }
-
-    init(title: String, detail: String, instruction: String, edit: @escaping () -> Void, remove: @escaping () -> Void,
-         @ViewBuilder extra: @escaping () -> Extra) {
-        self.title = title
-        self.detail = detail
-        self.instruction = instruction
-        self.edit = edit
-        self.remove = remove
-        self.extra = extra
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: DesignTokens.Spacing.sm) {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                Text(title)
-                Text(detail)
-                    .font(DesignTokens.Typography.monoCaption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                if !instruction.isEmpty {
-                    Text(instruction)
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
-            Spacer(minLength: DesignTokens.Spacing.sm)
-            extra()
-            Button("编辑", action: edit).controlSize(.small)
-            Button("删除", role: .destructive, action: remove).controlSize(.small)
-        }
-    }
-}
-
+/// 清单里的一条:标题(没配就是名字)、一行等宽的细节、任务说明;右边是这一条自己的按钮,再是编辑与删除(`SettingsRow`)
 private struct WebhookRow: View {
     let webhook: WebhookTrigger
     let port: UInt16
@@ -231,9 +185,9 @@ private struct WebhookRow: View {
     let remove: () -> Void
 
     var body: some View {
-        TriggerRow(title: webhook.title ?? webhook.name,
-                   detail: "\(webhook.name) · \(webhook.url(port: port))",
-                   instruction: webhook.instruction, edit: edit, remove: remove) {
+        SettingsRow(title: webhook.title ?? webhook.name,
+                    detail: "\(webhook.name) · \(webhook.url(port: port))",
+                    note: webhook.instruction, edit: edit, remove: remove) {
             Button("拷贝地址") { Clipboard.copy(webhook.url(port: port)) }
                 .controlSize(.small)
             Button("拷贝密钥") { Clipboard.copy(webhook.secret) }
@@ -249,8 +203,8 @@ private struct ScheduleRow: View {
     let remove: () -> Void
 
     var body: some View {
-        TriggerRow(title: schedule.title ?? schedule.name,
-                   detail: "\(schedule.name) · \(schedule.spec.summary)",
-                   instruction: schedule.instruction, edit: edit, remove: remove)
+        SettingsRow(title: schedule.title ?? schedule.name,
+                    detail: "\(schedule.name) · \(schedule.spec.summary)",
+                    note: schedule.instruction, edit: edit, remove: remove)
     }
 }

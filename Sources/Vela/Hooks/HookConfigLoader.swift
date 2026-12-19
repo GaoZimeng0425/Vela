@@ -69,6 +69,12 @@ final class HookConfigLoader: @unchecked Sendable {
         }
     }
 
+    /// 设置页保存(ADR-0038):写出来的文本先按读的那一套过一遍,有问题不写;过了原子写(`ConfigFile.save`)。
+    /// 写完由调用方重读(`HookMounting.save`)
+    func save(_ config: HookConfig) throws(ConfigFileSaveError) {
+        try ConfigFile.save({ try HookConfig.fileData(config) }, to: url, problems: HookConfig.problems(in:))
+    }
+
     /// 内容变了才换代:没改文件时每轮开头重读,不因此把挂着的钩子摘了重挂
     private func bump(_ data: Data?) {
         guard data != fingerprint else { return }

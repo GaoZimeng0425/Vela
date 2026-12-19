@@ -1,0 +1,150 @@
+import AgentCore
+import SwiftUI
+
+/// 添加或编辑一条钩子规则的弹窗里的草稿:文字照填的留着,落成规则时才收拾(`rule`)
+struct HookRuleDraft: Equatable {
+    var event: String
+    var server: String
+    var tool: String
+    /// JSON 对象的文本;留空 = 不传参数
+    var input = ""
+    /// 秒;留空 = 默认
+    var timeout = ""
+    var blocks = false
+
+    init(existing: HookRule?) {
+        event = existing?.event ?? HookWire.eventNames[0]
+        server = existing?.server ?? ""
+        tool = existing?.tool ?? ""
+        guard let existing else { return }
+        input = existing.input.map { String(decoding: (try? JSONEncoder().encode($0)) ?? Data(), as: UTF8.self) } ?? ""
+        timeout = existing.timeout == HookWire.defaultTimeout ? "" : Self.text(existing.timeoutSeconds)
+        blocks = existing.blockOnFailure
+    }
+
+    /// 落成一条规则。写不成结构的两处(参数不是 JSON 对象、时限不是数)在这里放一个能过的值,由 `localProblems` 另报
+    var rule: HookRule {
+        HookRule(event: event, server: server.trimmingCharacters(in: .whitespaces), tool: tool.trimmingCharacters(in: .whitespaces),
+                 input: Self.object(input), timeout: Self.duration(timeout) ?? HookWire.defaultTimeout, blockOnFailure: blocks)
+    }
+
+    /// 写不成结构的地方:读的那一套查不到(根本写不进文件),只能在这里查
+    var localProblems: [String] {
+        var problems: [String] = []
+        if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.object(input) == nil {
+            problems.append("参数要是一个 JSON 对象({…})")
+        }
+        if !timeout.trimmingCharacters(in: .whitespaces).isEmpty, Self.duration(timeout) == nil {
+            problems.append("时限要是正数(秒),最多 \(Int(HookRule.maxTimeout.components.seconds))")
+        }
+        return problems
+    }
+
+    private static func object(_ text: String) -> JSONValue? {
+        guard let data = text.data(using: .utf8), let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+              case .object = value else { return nil }
+        return value
+    }
+
+    /// 秒数换成时限(同解析的换算与范围:正数、不超过上限);不是数、出界的都是 nil
+    private static func duration(_ text: String) -> Duration? {
+        guard let seconds = Double(text.trimmingCharacters(in: .whitespaces)), seconds.isFinite, seconds > 0,
+              seconds <= Double(HookRule.maxTimeout.components.seconds) else { return nil }
+        return .milliseconds((seconds * 1000).rounded())
+    }
+
+    /// 秒数写成文字:原样读得回来的最短写法(0.25 写 0.25,不留成 0.2);整数不带小数点
+    static func text(_ seconds: Double) -> String {
+        seconds == seconds.rounded() ? String(Int(seconds)) : String(seconds)
+    }
+}
+
+/// 添加或编辑一条钩子规则
+struct HookRuleEditor: View {
+    @ObservedObject var model: AgentConfigSettingsModel
+    @State private var draft: HookRuleDraft
+    /// 保存被拦下时的问题;格子一改就清掉
+    @State private var failure: [String] = []
+    @Environment(\.dismiss) private var dismiss
+    /// 改已有的那一条时事件、server、工具不能改
+    private let isExisting: Bool
+
+    init(model: AgentConfigSettingsModel, existing: HookRule?) {
+        self.model = model
+        _draft = State(initialValue: HookRuleDraft(existing: existing))
+        isExisting = existing != nil
+    }
+
+    /// 换上(或加上)这一条之后的整份规则:校验查的是整份。「添加」时顶掉了现有的一条不算数——那由 `newRuleProblems` 另报
+    private var candidate: HookConfig {
+        let rule = draft.rule
+        var rules = model.hooks.config.rules
+        if let index = rules.firstIndex(where: { $0.identity == rule.identity }) {
+            rules[index] = rule
+        } else {
+            rules.append(rule)
+        }
+        return HookConfig(rules: rules)
+    }
+
+    private var problems: [String] {
+        draft.localProblems + (isExisting ? [] : model.newRuleProblems(draft.rule)) + HookConfig.fileProblems(candidate) + failure
+    }
+
+    /// 能选的 server:mcp.json 里现在生效的;这一条写着、清单里已经没有的也留着,让人看见它断了
+    private var serverNames: [String] {
+        let names = model.mcp.config.servers.map(\.name)
+        return draft.server.isEmpty || names.contains(draft.server) ? names : names + [draft.server]
+    }
+
+    var body: some View {
+        EditorFrame(title: isExisting ? "编辑钩子规则" : "添加钩子规则", isSaving: model.saving, problems: problems,
+                    cancel: { dismiss() }, save: { Task { await save() } }) {
+            Hinted(hint: "循环走到这个时刻时调用。事件、server、工具就是这一条的身份:要换,删掉重加。") {
+                Picker("事件", selection: $draft.event) {
+                    ForEach(HookWire.eventNames, id: \.self) { event in
+                        Text(HookEventLabel.menuTitle(event)).tag(event)
+                    }
+                }
+                .disabled(isExisting)
+            }
+            if serverNames.isEmpty {
+                LabeledContent("MCP server") {
+                    Text("还没有,先在上面添加")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Picker("MCP server", selection: $draft.server) {
+                    ForEach(serverNames, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+                .disabled(isExisting)
+            }
+            Hinted(hint: "这个 server 上的工具名,照它给的清单写。") {
+                TextField("工具", text: $draft.tool)
+                    .disabled(isExisting)
+            }
+            LongField(name: "参数", text: $draft.input, lines: 1...8, monospaced: true,
+                      hint: "JSON 对象,留空是不传。字符串里的 ${路径} 从事件载荷里取,如 ${call.name}、${step}。")
+            Hinted(hint: "一次调用最多等多久,最多 60。挂在每一步都走的时刻上,别给长了。") {
+                ShortField(name: "最多等(秒,留空是 \(HookWire.defaultTimeout.components.seconds))", text: $draft.timeout)
+            }
+            Hinted(hint: "钩子调用失败(超时、连不上、报错)时拦下;在这个时刻拦不了的话,当没意见。") {
+                Picker("失败时", selection: $draft.blocks) {
+                    Text("不拦").tag(false)
+                    Text("拦下").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+        .onChange(of: draft) { _, _ in failure = [] }
+    }
+
+    private func save() async {
+        switch await model.save(hooks: candidate) {
+        case .success: dismiss()
+        case .failure(let error): failure = error.texts
+        }
+    }
+}

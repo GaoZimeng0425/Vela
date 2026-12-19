@@ -1,0 +1,167 @@
+import StatusSurface
+import SwiftUI
+
+/// 表单弹窗共用的壳:要填的格子,底部「还不能保存」的问题清单;左上取消,右上保存(有问题或正在保存时点不了)。
+/// 设置窗口里的第一张弹窗是入口配置的(ADR-0035),照 macOS 的惯例摆;agent 配置那页(ADR-0038)的弹窗也用它
+struct EditorFrame<Fields: View>: View {
+    let title: String
+    let isSaving: Bool
+    let problems: [String]
+    let cancel: () -> Void
+    let save: () -> Void
+    @ViewBuilder let fields: () -> Fields
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { fields() }
+                if !problems.isEmpty {
+                    Section {
+                        ForEach(problems, id: \.self) { problem in
+                            Text(problem)
+                                .font(DesignTokens.Typography.caption)
+                                .foregroundStyle(DesignTokens.Colors.red)
+                        }
+                    } header: {
+                        Text("还不能保存")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存", action: save).disabled(!problems.isEmpty || isSaving)
+                }
+            }
+        }
+    }
+}
+
+/// 格子下面带一句说明(同模型页的数字项)
+struct Hinted<Control: View>: View {
+    let hint: String
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            control()
+            Text(hint)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 弹窗里要写整段文字的格子(系统提示词、参数、一行一条的清单):名字放在上面一行,格子占满一行、文字靠左,下面一句说明。
+/// 表单里带名字的格子会把名字排在左边、文字靠右,一两行的值好看,整段文字不行(离屏出图看过,ADR-0038)
+struct LongField: View {
+    let name: String
+    @Binding var text: String
+    /// 显示几行;到了上限在里面滚
+    var lines: ClosedRange<Int> = 2...8
+    /// 等宽字体(代码、一行一条的清单)
+    var monospaced = false
+    let hint: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            Text(name)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(.secondary)
+            // 名字只当格子里的占位:表单会给带名字的格子排一个左边的名字,这里把它藏掉
+            TextField(name, text: $text, axis: .vertical)
+                .labelsHidden()
+                .lineLimit(lines)
+                .multilineTextAlignment(.leading)
+                .font(monospaced ? DesignTokens.Typography.mono : nil)
+            Text(hint)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 弹窗里填一个数的格子:名字在左,右边一小格。留空时的默认值写进名字里(灰字的占位靠不住,离屏出图里不显示)
+struct ShortField: View {
+    let name: String
+    @Binding var text: String
+
+    var body: some View {
+        LabeledContent(name) {
+            TextField("", text: $text)
+                .labelsHidden()
+                .multilineTextAlignment(.leading)
+                .frame(width: 96)
+        }
+    }
+}
+
+/// 设置清单里的一条:标题、一行等宽的细节、一句说明;右边是这一条自己的按钮,再是编辑与删除(哪个没有就不出)。
+/// 入口配置那页(ADR-0035)先用的,agent 配置那页(ADR-0038)的四个清单也是它
+struct SettingsRow<Extra: View>: View {
+    let title: String
+    let detail: String
+    let note: String?
+    var edit: (() -> Void)?
+    var remove: (() -> Void)?
+    @ViewBuilder let extra: () -> Extra
+
+    init(title: String, detail: String, note: String?, edit: (() -> Void)?, remove: (() -> Void)?) where Extra == EmptyView {
+        self.init(title: title, detail: detail, note: note, edit: edit, remove: remove) { EmptyView() }
+    }
+
+    init(title: String, detail: String, note: String?, edit: (() -> Void)?, remove: (() -> Void)?,
+         @ViewBuilder extra: @escaping () -> Extra) {
+        self.title = title
+        self.detail = detail
+        self.note = note
+        self.edit = edit
+        self.remove = remove
+        self.extra = extra
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.sm) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                Text(title)
+                Text(detail)
+                    .font(DesignTokens.Typography.monoCaption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                if let note, !note.isEmpty {
+                    Text(note)
+                        .font(DesignTokens.Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+            }
+            Spacer(minLength: DesignTokens.Spacing.sm)
+            extra()
+            if let edit { Button("编辑", action: edit).controlSize(.small) }
+            if let remove { Button("删除", role: .destructive, action: remove).controlSize(.small) }
+        }
+    }
+}
+
+/// 设置页里打开一个配置文件、在 Finder 里显示它
+enum Reveal {
+    @MainActor
+    static func open(_ url: URL) { NSWorkspace.shared.open(url) }
+
+    @MainActor
+    static func showInFinder(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+}
+
+/// 弹窗里一段多行文字的行:空的不要
+enum SettingsText {
+    static func lines(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    /// 一行一个的名字或参数(工具名、MCP 的参数):空的行不要,每行两边的空白去掉——缩进一下不该变成带空格的参数
+    static func names(_ text: String) -> [String] {
+        lines(text).map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}

@@ -23,6 +23,8 @@ final class MCPMounting: @unchecked Sendable {
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
             notice("MCP server「\(problem.server)」\(problem.message)")
         })
+        // 设置页写到一半被杀留下的临时文件里有密钥,启动时清掉(同入口配置的做法)
+        RegularFile.removeLeftovers(of: configURL)
         // 启动时读一次:配置文件的错不等第一件任务就报出来。配置里有按名字写的本地命令(npx、uvx 这类),
         // 顺手提前问一次登录 shell 要 PATH:第一次拉它时不用现等
         let configured = loadConfig()
@@ -82,20 +84,35 @@ final class MCPMounting: @unchecked Sendable {
 
     /// 现读 mcp.json;有错合成一条提示,全文记日志(同一批问题只报一次,修好了下次再坏重新报)。
     /// MCP 的钩子也经它取配置(`HookMounting`):同一个客户端、同一份 mcp.json
-    func loadConfig() -> MCPConfig {
+    func loadConfig() -> MCPConfig { load().config }
+
+    /// 现读 mcp.json,带回整份结果(设置页打开、保存后对一遍用,ADR-0038);提示的做法同 `loadConfig`
+    func load() -> MCPConfigLoad {
         let load = loader.reload()
         guard load.origin == .previous else {
             lock.withLock { reportedConfigProblems = [] }
-            return load.config
+            return load
         }
         let fresh: Bool = lock.withLock {
             defer { reportedConfigProblems = load.problems }
             return reportedConfigProblems != load.problems
         }
-        guard fresh else { return load.config }
+        guard fresh else { return load }
         load.problems.forEach { DebugLog.write("MCP 配置:\($0)") }
         let rest = load.problems.count > 1 ? "(另有 \(load.problems.count - 1) 处,见日志)" : ""
         notice("\(loader.fileName) 没有采用,沿用上一份有效的定义(启动时即「没有 server」):\(load.problems[0])\(rest)")
-        return load.config
+        return load
+    }
+
+    /// 设置页保存(ADR-0038):写文件,再按 /reload 的做法重读、断开已开的 server(之后用到按新配置重新拉起)。
+    /// 写成了回读进来的结果;没写成带回原因,文件没动
+    func save(_ config: MCPConfig) async -> Result<MCPConfigLoad, ConfigFileSaveError> {
+        do {
+            try loader.save(config)
+        } catch let failure {
+            return .failure(failure)
+        }
+        _ = await reload()
+        return .success(load())
     }
 }

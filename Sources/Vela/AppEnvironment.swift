@@ -105,6 +105,8 @@ final class AppEnvironment: ObservableObject {
     let permissionOptions: PermissionOptions
     /// 运行中重新加载配置(/reload):见 reloadConfiguration
     let configReloader: ConfigReloader
+    /// 「Agent 配置」设置页的数据(ADR-0038):读四份配置、保存后重新加载
+    let agentConfigSettings: AgentConfigSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
@@ -437,6 +439,10 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
                                              routes: routeLoader)
+        // 「Agent 配置」页(ADR-0038):重新加载走 /reload 同一条路
+        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader] in
+            await configReloader.reload()
+        }
         Task { @MainActor [agents, taskBoardStartup] in
             await triggers.startWatching()
             await agents.start(after: taskBoardStartup)
