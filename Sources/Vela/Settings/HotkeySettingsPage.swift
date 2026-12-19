@@ -34,7 +34,7 @@ struct HotkeySettingsPage: View {
                      + "默认是 Agent 键的修饰键加数字;清掉就恢复默认。")
             }
             Section {
-                ChatWindowHotkeyRecorder { env.refreshHotkeyLabels() }
+                ChatWindowHotkeyRecorder { env.hotkeyComboChanged() }  // 与别的录制控件同一个收口:没录过的指点工具键跟着让路
             } header: {
                 Text("对话窗口")
             } footer: {

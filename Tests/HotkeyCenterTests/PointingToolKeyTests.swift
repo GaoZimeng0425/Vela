@@ -96,7 +96,23 @@ struct PointingToolKeyTests {
         #expect(KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { !KeyboardShortcuts.isEnabled(for: $0) })
     }
 
-    @Test("查重:主热键、对话窗口热键、另一个工具键占着的组合都认得出;重录自己的不算")
+    @Test("收音开始前重算默认:对话窗口键被录成了圈选的默认组合(没人触发刷新),启用时圈选让路")
+    func activationRecomputesDefaults() {
+        clearShortcuts()
+        defer { clearShortcuts() }
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.space, modifiers: .option), for: .velaAgent)
+        PointingToolKeys.refreshDefaults(defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        // 用户把对话窗口键录成了 ⌥2:录制控件放行(圈选只是默认),但这一次没有人触发刷新
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.two, modifiers: .option), for: .velaChatWindow)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        let keys = PointingToolKeys(onDown: { _ in }, onUp: { _ in })
+        keys.setActive(true)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: [.control, .option]))
+        keys.setActive(false)
+    }
+
+    @Test("查重:主热键、对话窗口热键、另一个亲手录过的工具键占着的组合都认得出;只是默认的兄弟键不算;重录自己的不算")
     func detectsTakenCombos() throws {
         clearShortcuts()
         defer { clearShortcuts() }
@@ -106,8 +122,10 @@ struct PointingToolKeyTests {
 
         let pin = KeyboardShortcuts.Shortcut(.two, modifiers: .option)
         KeyboardShortcuts.setShortcut(pin, for: .velaPointingPin)
-        #expect(PointingToolKeys.taken(by: pin, recording: .lasso) == PointingToolKey.pin.displayName)
-        #expect(PointingToolKeys.taken(by: pin, recording: .pin) == nil)
+        #expect(PointingToolKeys.taken(by: pin, recording: .lasso, defaults: flags) == nil)  // 图钉只是默认:不算占着
+        PointingToolKeys.userRecorded(.pin, shortcut: pin, defaults: flags)
+        #expect(PointingToolKeys.taken(by: pin, recording: .lasso, defaults: flags) == PointingToolKey.pin.displayName)
+        #expect(PointingToolKeys.taken(by: pin, recording: .pin, defaults: flags) == nil)
         #expect(PointingToolKeys.toolKey(with: pin) == .pin)
 
         let chat = KeyboardShortcuts.Shortcut(.k, modifiers: [.command, .shift])

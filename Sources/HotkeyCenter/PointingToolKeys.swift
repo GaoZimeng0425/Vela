@@ -90,9 +90,11 @@ public final class PointingToolKeys {
         }
     }
 
-    /// 会话开始启用、结束停用。启用前给没录过的补上默认组合(它跟着 Agent 键走,Agent 键改过就得重算)
+    /// 会话开始启用、结束停用。启用前把没录过的重算一遍默认组合:它跟着 Agent 键走,主热键或对话窗口键
+    /// 改过就得让路——在这里重算,不指望设置页每个录制控件都记得触发刷新(工具键空闲时是停用的,
+    /// 所以设置里一时显示着旧默认也不会有两个组合同时生效)
     public func setActive(_ active: Bool) {
-        if active { PointingToolKey.allCases.forEach(Self.ensureDefault) }
+        if active { Self.refreshDefaults() }
         for key in PointingToolKey.allCases {
             if active {
                 KeyboardShortcuts.enable(key.name)
@@ -110,16 +112,17 @@ public final class PointingToolKeys {
     /// 没有组合的补上默认的(没被别的热键占着的那个;都被占着就不补,这个键要用户自己录)
     static func ensureDefault(_ key: PointingToolKey) {
         guard KeyboardShortcuts.getShortcut(for: key.name) == nil else { return }
-        if let shortcut = freeDefault(key, agent: KeyboardShortcuts.getShortcut(for: .velaAgent)) {
+        if let shortcut = freeDefault(key, agent: KeyboardShortcuts.getShortcut(for: .velaAgent), defaults: .standard) {
             KeyboardShortcuts.setShortcut(shortcut, for: key.name)
         }
     }
 
     /// 没被别的热键占着的默认组合(查重时自己不算)
     private static func freeDefault(
-        _ key: PointingToolKey, agent: KeyboardShortcuts.Shortcut?
+        _ key: PointingToolKey, agent: KeyboardShortcuts.Shortcut?, defaults: UserDefaults
     ) -> KeyboardShortcuts.Shortcut? {
-        PointingToolKey.freeDefault(for: key, agent: agent, isTaken: { taken(by: $0, recording: key) != nil })
+        PointingToolKey.freeDefault(
+            for: key, agent: agent, isTaken: { taken(by: $0, recording: key, defaults: defaults) != nil })
     }
 
     /// 用户在设置里录了(`shortcut` 有值)或清掉了(nil)。录过的不再跟着 Agent 键走;清掉的当场恢复默认
@@ -140,20 +143,21 @@ public final class PointingToolKeys {
     static func refreshDefaults(defaults: UserDefaults) {
         let agent = KeyboardShortcuts.getShortcut(for: .velaAgent)
         for key in PointingToolKey.allCases where !defaults.bool(forKey: recordedKey(key)) {
-            KeyboardShortcuts.setShortcut(freeDefault(key, agent: agent), for: key.name)
+            KeyboardShortcuts.setShortcut(freeDefault(key, agent: agent, defaults: defaults), for: key.name)
         }
     }
 
-    /// `candidate` 已经是哪个热键的组合:三个主热键、对话窗口热键、另一个工具键。重录自己不算
+    /// `candidate` 已经是哪个热键的组合:三个主热键、对话窗口热键、另一个**用户亲手录过的**工具键。
+    /// 只跟着默认走的兄弟键不算(录完它会自己让路);重录自己不算
     static func taken(
-        by candidate: KeyboardShortcuts.Shortcut, recording key: PointingToolKey
+        by candidate: KeyboardShortcuts.Shortcut, recording key: PointingToolKey, defaults: UserDefaults = .standard
     ) -> String? {
         if let main = HotkeyAction.allCases.first(where: { KeyboardShortcuts.getShortcut(for: $0.registrationName) == candidate }) {
             return main.displayName
         }
         if KeyboardShortcuts.getShortcut(for: .velaChatWindow) == candidate { return ChatWindowHotkey.displayName }
         return PointingToolKey.allCases.first {
-            $0 != key && KeyboardShortcuts.getShortcut(for: $0.name) == candidate
+            $0 != key && defaults.bool(forKey: recordedKey($0)) && KeyboardShortcuts.getShortcut(for: $0.name) == candidate
         }?.displayName
     }
 
