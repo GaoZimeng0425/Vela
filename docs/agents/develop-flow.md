@@ -14,7 +14,7 @@
 3. 回主检出 `git feat-done <name>`:
    - 测试门禁按改动路径分流(规则在 `.githooks/change-plan.sh` 文件头):只动了文档与开发配置(`docs/`、`*.md` 但不含 `DESIGN.md`、`.claude/`、`.githooks/` 等)跳过门禁;动了 `android/` 跑 `./gradlew :app:testDebugUnitTest`;动了 `proto/` 或 Android 的令牌文件 `DesignTokens.kt` 两项都跑;其余一切跑 `swift test`。先 Swift 后 gradle,任一项不过不合并。分支里没有 `android/gradlew` 而 develop 上已有时中止,先把 develop 合进分支;两边都没有才跳过 gradle
    - 自动 stash/恢复主检出脏改动 → `merge --no-ff` 进 develop → 拆 worktree、删分支
-   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启);这次合并的改动全在 `android/` 下时不构建(Android 不自动装机,手动 `adb install -r`);只改了文档这类不进安装包的东西,合并时带 `VELA_HOOK_DEBUG=1`,不构建也不重启
+   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启);这次合并的改动全在 `android/` 下时不构建(Android 不自动装机,手动 `adb install -r`);只改了上面跳门禁的那类路径(文档与开发配置,不进安装包),合并时带 `VELA_HOOK_DEBUG=1`,不构建也不重启
 4. `git push origin develop` — 合并完直接推,不用问(2026-12-19 用户定);推之前重数一遍领先几笔,别的会话并行合进来的会一起推上去,汇报里照实写
 
 ## 逃生口(应急,别常用)
