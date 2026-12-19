@@ -3,7 +3,8 @@ import Foundation
 import Session
 
 extension ConfigReloader {
-    /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub
+    /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub;
+    /// 主 Agent 的配置也换(下一轮生效),挂了 MCP 的按新配置重新接工具目录
     static func live(mcp: MCPMounting, hooks: HookMounting,
                      makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
                      agents: AgentAssembly, triggers: TriggerSources, routes: RouteTableLoader) -> ConfigReloader {
@@ -23,6 +24,7 @@ extension ConfigReloader {
                     return routes.current
                 }
                 return (swap, routeProblem)
-            }))
+            },
+            replaceMain: { profile in agents.main.replace(profile) { mcp.tools(for: $0, local: agents.tools) } }))
     }
 }

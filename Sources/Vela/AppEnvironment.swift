@@ -270,9 +270,11 @@ final class AppEnvironment: ObservableObject {
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
         // 用户定义的干活 Agent(~/.vela/agents,ADR-0016 第 1 条):启动时读一次,内建的加用户的,同名覆盖内建的。
-        // 要在建路由表之前读:默认表里的节点、入口重载器换表用的 agent 类型清单都从它来
+        // 要在建路由表之前读:默认表里的节点、入口重载器换表用的 agent 类型清单都从它来。
+        // 同一个目录里的 main.json 是主 Agent 的配置(ADR-0037):默认不挂 MCP、不整篇引用 skill
         let agentStore = AgentProfileStore.load(from: VelaHome.url("agents"))
         let workerProfiles = agentStore.profiles
+        let mainProfile = agentStore.main
         agentStore.problems.forEach { DebugLog.write("Agent 配置:\($0)") }
         if let first = agentStore.problems.first {
             let rest = agentStore.problems.count > 1 ? "(另有 \(agentStore.problems.count - 1) 处,见日志)" : ""
@@ -337,7 +339,8 @@ final class AppEnvironment: ObservableObject {
                 await sessions.prune(ensureArchived: ensureArchived)
             }
         }
-        // 两类 Agent(ADR-0024 第 6 节第 6 步):主 Agent 只派活、转述;干活 Agent 一次性、执行类工具只在它们手里。
+        // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性、执行类工具在它们手里;主 Agent 是全机一份的长期会话,
+        // 用什么工具由它那份配置定(ADR-0037)——默认只派活、转述,不挂 MCP。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
         let chatFeed = ChatFeed(contextWindow: ModelPreferences.contextWindow)  // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
@@ -387,7 +390,9 @@ final class AppEnvironment: ObservableObject {
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
                                                 memory: MemoryAccess(store: memory, sessions: sessions), profiles: workerProfiles)
         let main = MainAgentRunner(
-            model: brainModel, tools: mainTools, status: statusArbiter.presenter(for: .mainAgent), sound: sound,
+            profile: mainProfile,
+            // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
+            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainTools), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions,  // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: ModelPreferences.brainModel, feed: chatFeed,
@@ -398,6 +403,10 @@ final class AppEnvironment: ObservableObject {
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
                 model: brainModel, modelName: ModelPreferences.brainModel),
+            // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
+            skillText: { names in await skills.prompt(named: names) },
+            // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档只管回应用户的话的那一轮
+            approvals: approvals, permissions: permissionState,
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) })
         self.main = main
@@ -425,7 +434,7 @@ final class AppEnvironment: ObservableObject {
         self.triggers = triggers
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers)  // 接在启动那一次 report 之前
         triggers.report(startupLoad)
-        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由
+        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
                                              routes: routeLoader)
         Task { @MainActor [agents, taskBoardStartup] in

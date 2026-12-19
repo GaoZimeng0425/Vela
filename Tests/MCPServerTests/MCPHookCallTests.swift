@@ -116,4 +116,18 @@ struct MCPHookCallTests {
         call.cancel()
         await #expect(throws: CancellationError.self) { try await call.value }
     }
+
+    @Test("开工前就已经被停止:连都不连,照样抛取消,不当「没连上」")
+    func cancelledBeforeItStarts() async throws {
+        let connection = FakeConnection(tools: []) { _ in self.text("晚了") }
+        let (client, _) = client(FakeConnector([.success(connection)]))
+        let config = MCPConfig(servers: [server("lab")])
+        let call = Task {
+            withUnsafeCurrentTask { $0?.cancel() }  // 一开工就已经被停止
+            return try await client.callHook(server: "lab", tool: "check", arguments: .object([:]), within: .seconds(30),
+                                             config: { config })
+        }
+        await #expect(throws: CancellationError.self) { try await call.value }
+        #expect(connection.received.isEmpty)
+    }
 }

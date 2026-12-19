@@ -3,7 +3,7 @@ import Foundation
 /// 一个 agent 的定义(ADR-0016 的 AgentProfile;ADR-0024 4.1 第 2 条):系统提示词、能用哪些工具、看不看屏幕、
 /// 同时能跑几个。它吃哪些事件不写在这里,写在路由表里——干活 Agent 的 `id` 就是路由表里的节点 id 与任务类型
 /// (`task.<id>`)。内建的几份写在这里;用户在 `~/.vela/agents/<id>.json` 里定义新的一种,或同名覆盖内建的
-/// (加载在组装根,ADR-0016 第 1 条)。
+/// (加载在组装根,ADR-0016 第 1 条)。主 Agent 也是其中一份(`main`,ADR-0037):同一个类型、同一个文件格式。
 public struct AgentProfile: Sendable, Equatable {
     /// 节点 id / 任务类型(如 desktop)
     public let id: String
@@ -40,8 +40,21 @@ public struct AgentProfile: Sendable, Equatable {
 }
 
 extension AgentProfile {
-    /// 内建的干活 Agent(按 id 排序)
+    /// 内建的干活 Agent(按 id 排序);主 Agent 不在其中,它在 `main`
     public static let builtinWorkers: [AgentProfile] = [desktop, rewrite]
+
+    /// 主 Agent 的 id:路由表里的主节点,也是它的配置文件名(`~/.vela/agents/main.json`)。组装根的路由规则从这里取
+    public static let mainID = "main"
+
+    /// 内建的主 Agent(ADR-0024 4.1 第 2 条、ADR-0037):与干活 Agent 同一种配置,`~/.vela/agents/main.json` 同名覆盖——
+    /// 写了的字段换掉,没写的沿用这里。工具是组装根给它那几个(派活、停止任务、翻记录、记下来、取 skill 正文),
+    /// `toolNames` 为 nil = 都给;不看屏幕、不动键鼠。默认不整篇引用 skill、不挂 MCP server:要用就在配置里写上。
+    /// 不写配置文件时,发给模型的请求与以前逐字相同
+    public static let main = AgentProfile(
+        id: mainID,
+        summary: "主 Agent:接用户的话与事件,派活、转述、记下来",
+        systemPrompt: MainAgentPrompt.text,
+        observesScreen: false, usesScreen: false)
 
     /// 按任务类型找内建的干活 Agent
     public static func worker(_ kind: String) -> AgentProfile? {
