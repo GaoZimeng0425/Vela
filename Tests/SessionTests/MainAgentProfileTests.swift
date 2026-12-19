@@ -73,9 +73,14 @@ struct MainAgentProfileTests {
         .event(id: "event:\(n)", source: .task, title: "任务 t-\(n) 完成", body: "结论:好了", speaks: false)
     }
 
-    /// 第二次请求里喂回去的工具结果
-    private func toolResults(in request: ModelRequest) -> [String] {
-        request.items.compactMap { item in
+    /// 第 n 次请求(没有就 nil):断言失败时不至于越界崩掉,整套测试还能跑完
+    private func request(_ model: ControlledModel, _ n: Int) -> ModelRequest? {
+        model.requests.count > n ? model.requests[n] : nil
+    }
+
+    /// 一次请求里喂回去的工具结果
+    private func toolResults(in request: ModelRequest?) -> [String] {
+        (request?.items ?? []).compactMap { item in
             guard case .toolResult(_, _, let result) = item else { return nil }
             return result.detail
         }
@@ -120,8 +125,8 @@ struct MainAgentProfileTests {
         let main = make(model, tools: RecordingTools(["click", "type_text"]))
         main.receive(typed(1))
         await settle(main)
-        #expect(model.requests[0].system == MainAgentPrompt.text)
-        #expect(model.requests[0].tools.map(\.name) == ["click", "type_text"])
+        #expect(request(model, 0)?.system == MainAgentPrompt.text)
+        #expect(request(model, 0)?.tools.map(\.name) == ["click", "type_text"])
     }
 
     @Test("配置里的系统提示词、整篇引用的 skill、挂载的 MCP server 都生效:每轮开工现读 skill 正文接在提示词后面,挂了 server 再接一段说明")
@@ -135,7 +140,7 @@ struct MainAgentProfileTests {
         })
         main.receive(typed(1))
         await settle(main)
-        #expect(model.requests[0].system == "照配置来〔skill〕正文" + MainAgentPrompt.mountedNote)
+        #expect(request(model, 0)?.system == "照配置来〔skill〕正文" + MainAgentPrompt.mountedNote)
         #expect(asks.names == [["a", "b"]])
     }
 
@@ -147,9 +152,9 @@ struct MainAgentProfileTests {
         let main = make(model, tools: tools, profile: only)
         main.receive(typed(1))
         await settle(main)
-        #expect(model.requests[0].tools.map(\.name) == ["type_text"])
+        #expect(request(model, 0)?.tools.map(\.name) == ["type_text"])
         #expect(tools.executed.isEmpty)
-        #expect(toolResults(in: model.requests[1]) == ["这次运行里没有 click 这个工具:server 没连上,或它没有这个工具"])  // 目录核对先挡下
+        #expect(toolResults(in: request(model, 1)) == ["这次运行里没有 click 这个工具:server 没连上,或它没有这个工具"])  // 目录核对先挡下
     }
 
     @Test("每轮开工让工具就绪一次(挂了 MCP 的这时才拉起 server、取工具清单);一轮里工具调了几次也只一次")
@@ -174,9 +179,9 @@ struct MainAgentProfileTests {
         main.receive(typed(1))
         #expect(await waitMainApproval(approvals))
         #expect(tools.executed.isEmpty)
-        #expect(approvals.pending[0].reason.contains("pulse / why"))
-        #expect(approvals.pending[0].reason.contains("Safari"))  // 参数原文上卡
-        #expect(approvals.pending[0].alwaysScope == nil)  // MCP 工具不给「始终允许」
+        #expect(approvals.pending.first?.reason.contains("pulse / why") == true)
+        #expect(approvals.pending.first?.reason.contains("Safari") == true)  // 参数原文上卡
+        #expect(approvals.pending.first?.alwaysScope == nil)  // MCP 工具不给「始终允许」
         approvals.decide(taskID: "main", approved: true)
         await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
@@ -228,8 +233,8 @@ struct MainAgentProfileTests {
         await settle(main)
         #expect(tools.executed == ["save_note"])
         #expect(approvals.pending.isEmpty)
-        #expect(toolResults(in: model.requests[1])[0].contains("只读规划档"))
-        #expect(toolResults(in: model.requests[1])[0].contains("mcp__pulse__why"))
+        #expect(toolResults(in: request(model, 1)).first?.contains("只读规划档") == true)
+        #expect(toolResults(in: request(model, 1)).first?.contains("mcp__pulse__why") == true)
     }
 
     @Test("权限档只管当面来的:回应用户的话那一轮,自动放行档不问就过;任务结果开的那一轮照旧要放行")
@@ -283,15 +288,15 @@ struct MainAgentProfileTests {
         model.release(1)
         await settle(main)
         #expect(model.requests.count == 2)  // 第一轮:调用,加上读到工具结果之后的回复
-        #expect(model.requests[0].system == MainAgentPrompt.text)
-        #expect(model.requests[1].system == MainAgentPrompt.text)  // 在跑的这一轮照旧用开工时那一刻的
-        #expect(model.requests[1].tools.map(\.name) == ["click"])
+        #expect(request(model, 0)?.system == MainAgentPrompt.text)
+        #expect(request(model, 1)?.system == MainAgentPrompt.text)  // 在跑的这一轮照旧用开工时那一刻的
+        #expect(request(model, 1)?.tools.map(\.name) == ["click"])
 
         main.receive(typed(2))
         await settle(main)
         #expect(model.requests.count == 3)
-        #expect(model.requests[2].system == "新提示词")
-        #expect(model.requests[2].tools.map(\.name) == ["type_text"])
+        #expect(request(model, 2)?.system == "新提示词")
+        #expect(request(model, 2)?.tools.map(\.name) == ["type_text"])
         #expect(main.profile.systemPrompt == "新提示词")
     }
 
@@ -301,11 +306,11 @@ struct MainAgentProfileTests {
         let withTool = make(model, tools: RecordingTools(["click", "load_skill"]), skillCatalog: Catalog())
         withTool.receive(typed(1))
         await settle(withTool)
-        #expect(model.requests[0].system == MainAgentPrompt.text + "〔skill 目录〕")
+        #expect(request(model, 0)?.system == MainAgentPrompt.text + "〔skill 目录〕")
 
         let without = make(model, tools: RecordingTools(["click", "load_skill"]), profile: profile(tools: ["click"]), skillCatalog: Catalog())
         without.receive(typed(1))
         await settle(without)
-        #expect(model.requests[1].system == "照配置来")
+        #expect(request(model, 1)?.system == "照配置来")
     }
 }
