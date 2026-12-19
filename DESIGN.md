@@ -27,6 +27,8 @@ colors:
     raised-bottom: "rgba(0, 0, 0, 0.46)"
     highlight: "rgba(255, 255, 255, 0.16)"
     edge: "rgba(255, 255, 255, 0.10)"
+  mobile:
+    backdrop: "#000000"
 typography:
   caption:
     fontFamily: -apple-system
@@ -75,6 +77,56 @@ typography:
   icon-lg:
     fontFamily: -apple-system
     fontSize: 18px
+    fontWeight: 500
+  # 手机专用的字号档(见「Mobile (Android)」):与上面一档对一档,起点是 Mac 那档 +3,两端各自可调;手机上文字档读作 sp、图标档读作 dp
+  mobile-caption:
+    fontFamily: sans-serif
+    fontSize: 13px
+    fontWeight: 400
+  mobile-label:
+    fontFamily: sans-serif
+    fontSize: 14px
+    fontWeight: 500
+  mobile-mono-caption:
+    fontFamily: monospace
+    fontSize: 14px
+    fontWeight: 400
+  mobile-mono:
+    fontFamily: monospace
+    fontSize: 15px
+    fontWeight: 400
+  mobile-body:
+    fontFamily: sans-serif
+    fontSize: 16px
+    fontWeight: 400
+  mobile-body-strong:
+    fontFamily: sans-serif
+    fontSize: 16px
+    fontWeight: 500
+  mobile-lead:
+    fontFamily: sans-serif
+    fontSize: 19px
+    fontWeight: 500
+  mobile-title:
+    fontFamily: sans-serif
+    fontSize: 20px
+    fontWeight: 600
+  # 图标四档的 fontFamily 记的是导出矢量所用的字体(Material Symbols Rounded):运行时不按字体渲染,这一栏对图标的画法不起作用
+  mobile-icon-xs:
+    fontFamily: Material Symbols Rounded
+    fontSize: 13px
+    fontWeight: 600
+  mobile-icon-sm:
+    fontFamily: Material Symbols Rounded
+    fontSize: 15px
+    fontWeight: 600
+  mobile-icon-md:
+    fontFamily: Material Symbols Rounded
+    fontSize: 18px
+    fontWeight: 500
+  mobile-icon-lg:
+    fontFamily: Material Symbols Rounded
+    fontSize: 21px
     fontWeight: 500
 rounded:
   sm: 8px
@@ -233,6 +285,9 @@ components:
     textColor: "{colors.primary}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
+  mobile-page:
+    backgroundColor: "{colors.mobile.backdrop}"
+    textColor: "{colors.primary}"
 ---
 
 ## Overview
@@ -241,7 +296,7 @@ components:
 
 用它的人是在这台 Mac 上干活的你:正在写东西、写代码、查资料的中途,按住热键说一句就能听写,或者把要动手的活派出去,人不用离开手头的应用。
 
-Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,所以必须安静:不抢前台应用的戏,不靠颜色喊人,靠明暗分层让人一眼看出哪里能点。只有两件事允许它亮起来——正在听你说话,正在等你放行。做完就退场。
+Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,所以必须安静:不抢前台应用的戏,不靠颜色喊人,靠明暗分层让人一眼看出哪里能点。只有两件事允许它亮起来——正在听你说话,正在等你放行。做完就退场。人离开 Mac 时,手机上是同一块仪表的遥控面板,照同一份规矩画(见「Mobile (Android)」)。
 
 - **玻璃**:所有的面是同一种深色玻璃——都是毛玻璃、一层中性深色、一圈细边,只差压暗的程度。不染色。
 - **白阶**:主次靠白色的不透明度,不靠色相。越重要的元素越白、越实。
@@ -375,3 +430,36 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **不要**在刻度之外新造圆角、字号、描边;不要用实心色块当按钮的底。
 - **不要**在回复里加载图片(渲染即联网)。
 - **不要**用「会话」「对话」指一轮或一次运行;用词以 CONTEXT.md 的词条为准。
+
+## Mobile (Android)
+
+人不在 Mac 前时,手机上的 Vela 看着它干活、替它放行(ADR-0036)。手机照这份文件画,不另起一套风格:同一种墨玻璃、同一盏琥珀、同一套用词。这一节只写上面的原则在手机上怎么兑现、哪些不适用;手机上各个界面怎么拼,写在各自的界面说明里。
+
+**令牌两端共用**:文件头的令牌是两端唯一的出处。同一次生成产出 Mac 的 `Sources/StatusSurface/DesignTokens.swift` 与手机的 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(纯 Kotlin 常量,Compose 主题在它上面包一层),都不要手改。只给手机的令牌带 `mobile` 记号,只进手机那份,现在有两样:字号档(`typography.mobile-*`,手机读的距离和习惯与 Mac 不同)和玻璃面身后的底色({colors.mobile.backdrop},Mac 身后是用户的桌面,用不着它)。再要一档只在手机上用的,同样先加进文件头并写明理由。界面代码只引用令牌,不写死数值。
+
+**单位**:文件头的 px 就是 Mac 上的 pt;圆角、间距、描边、点击区,连同正文里写的 pt,在手机上都是 1pt 读作 1dp。字号例外,见下一条。
+
+**字号**:手机有自己的字号档(`typography.mobile-*`),与 Mac 的档一档对一档、档名与用途相同,界面代码照样只引用档名。数值的起点是 Mac 那档 +3(正文 13 → 16,标题 17 → 20),两端各自可调,改一端不牵动另一端。文字的档读作 sp,跟着系统的字体大小设置缩放;图标的四档(`mobile-icon-*`)读作 dp,不随系统字体缩放(见「图标」)。只用系统字体:正文用系统默认的无衬线字体(中文随系统),代码与工具名用系统的等宽字体——SF Pro 与 SF Mono 只许用在苹果平台,手机不打包任何字体。
+
+**玻璃面身后:纯黑**。Mac 上玻璃浮在用户的桌面上;手机的页面铺满全屏,玻璃面身后是纯黑({colors.mobile.backdrop},页面的底就是 {components.mobile-page})。黑上再叠压暗的渐变看不出来,所以手机上的层次不靠压暗,靠白阶与细边:浮层、气泡、工具行照样叠 {colors.fill} 到 {colors.fill-emphasis} 的白阶,带 {colors.glass.edge} 的细边。身后固定是黑,不用在亮、暗两种桌面上分别看。
+
+**墨玻璃**:还是「Elevation & Depth」那一张方子、那三层,换成手机上的零件——
+
+1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开。更早的系统没有模糊,退成纯半透明:叠色、边与光照旧,只是不糊。
+2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
+3. **固定深色**:不跟随系统的浅色模式。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
+
+**触控**:画出来的样子照刻度,点得到的范围不小于 48dp(Android 的无障碍准则)。图形不到 48dp 的(图标按钮、胶囊按钮、权限档选择器)往外扩一圈透明的触控区,不把图形放大;相邻两个能点的东西之间至少留 {spacing.sm}。
+
+**控件的状态**:手机没有悬停。按下照「控件的状态」:整颗变淡(不透明度 0.65),带 {motion.micro-interaction} 的短淡入;不用 Material 的水波纹——同一个「按下」全应用一种做法。点不了的不响应按下。
+
+**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
+
+**图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。图标走矢量图这条路:按用到的档把 Material Symbols Rounded 导出成 Compose 的 ImageVector,字重在导出时按档定好,手机照旧不打包任何字体;androidx 自带的 Icons.Rounded 是旧的 Material Icons,不是这一套,也不要混用。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
+
+**手机上不适用的**:
+
+- **悬停与悬停提示**:图标按钮按了会怎样,写进它的无障碍说明里,读屏念得出来。
+- **窗口级的大卡**:手机的页面铺满全屏,没有卡边,{rounded.window} 与窗口的投影不用;浮层、下拉单、气泡这些卡照各自的圆角与投影。
+- **置顶、菜单栏、全局热键、状态浮窗**:都是 Mac 桌面上的东西。
+- **`.ultraThinMaterial` 与连续曲率圆角(`.continuous`)**:SwiftUI 的零件;手机上用系统的模糊与 Compose 的普通圆角兑现,不为它们引库。

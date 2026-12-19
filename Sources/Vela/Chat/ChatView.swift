@@ -31,6 +31,12 @@ struct ChatView: View {
     @State private var openGroups: Set<Int> = []
     /// 看着跑完的各轮用了几秒,按轮首条消息的号记(回填的历史没有时刻,量不到)
     @State private var clocks = TurnClocks()
+    /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
+    /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
+    @State private var sentTurnID: Int?
+    /// 列表可视范围的高:顶栏下沿到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
+    @State private var listHeight: CGFloat = 0
+    @State private var scrollScratch = ScrollScratch()
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
     /// 点窗口里任何别处都要收起;胶囊在输入卡片里,只把自己的位置报上来
     @State private var permissionMenu = PermissionMenuState()
@@ -125,32 +131,46 @@ struct ChatView: View {
     // MARK: - 消息列表
 
     private var messageList: some View {
-        ScrollViewReader { proxy in
+        let blocks = ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning)
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if feed.messages.isEmpty {
-                        Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
-                            .font(DesignTokens.Typography.body)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
-                    }
-                    // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
-                    ForEach(ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning), id: \.id) { block in
-                        switch block {
-                        case .loose(let messages):
-                            ForEach(messages) { message in row(message) }
-                        case .turn(let turn):
-                            turnBody(turn)
+                VStack(spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: Self.listSpacing) {
+                        if feed.messages.isEmpty {
+                            Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
+                                .font(DesignTokens.Typography.body)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 40)
                         }
+                        // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
+                        ForEach(blocks, id: \.id) { block in
+                            switch block {
+                            case .loose(let messages):
+                                ForEach(messages) { message in row(message) }
+                            case .turn(let turn):
+                                if let room = room(underSentTurn: turn, in: blocks) {
+                                    // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
+                                    // 所以回复没写满一屏时这一轮的顶正好在顶栏下沿、列表不动;写满了这一轮高出可视范围,就跟着底走。
+                                    // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        turnBody(turn)
+                                        if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
+                                    }
+                                    .frame(minHeight: room, alignment: .top)
+                                } else {
+                                    turnBody(turn)
+                                }
+                            }
+                        }
+                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
                     }
-                    if feed.isRunning {
-                        TypingIndicator().id(Self.runningID)
-                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, Self.listBottomInset)  // 滚到底时,最后一条消息与输入卡片之间留一道空
+                    // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
+                    Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
                 }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)  // 滚到底时,最后一条消息与输入卡片之间留一道空
             }
             .scrollIndicators(.automatic)
             // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(输入卡片不是条,底边的过渡在下面单独开)
@@ -159,17 +179,34 @@ struct ChatView: View {
             // 输入卡片浮在列表上:消息照常滚到它下面,滚近时由底边的柔和过渡糊开;卡片自己带底(见 inputCard)
             .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
             .scrollEdgeEffectStyle(.soft, for: .bottom)  // 与顶栏同一种过渡:消息滚近输入卡片时糊开
-            .onChange(of: feed.messages) { scrollToBottom(proxy) }
-            .onChange(of: feed.isRunning) { scrollToBottom(proxy) }
-            .onAppear { scrollToBottom(proxy) }
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in geometryChanged(from: old, to: new, proxy: proxy) }
+            .onChange(of: feed.messages) { old, new in
+                if scrollScratch.follow.messagesChanged(from: old, to: new) {
+                    historyOverrides = [:]  // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
+                    openGroups = []
+                }
+                syncSentTurn()
+                scrollToTarget(proxy)
+            }
+            .onChange(of: feed.isRunning) { scrollToTarget(proxy) }
+            .onAppear {
+                scrollScratch.follow.reappeared()
+                scrollToTarget(proxy)
+            }
         }
     }
+
+    /// 跑着的时候这一轮末尾的那一行:主 Agent 在等放行就出放行条(与任务卡上同一套零件,ADR-0037 第 5 条),
+    /// 不然是「进行中」。放行条自己观察放行中心,挂出来、收回去都跟着变
+    private var runningIndicator: some View { MainApprovalIndicator(approvals: taskActions.approvals) }
 
     /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
     @ViewBuilder
     private func row(_ message: ChatFeed.Message) -> some View {
         if case .task(let taskID) = message.kind {
-            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions).id(message.id)
+            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions,
+                        onExpansionChange: { open in toggleHistory("task-\(taskID)", open: open) })
+                .id(message.id)
         } else {
             ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
         }
@@ -187,7 +224,11 @@ struct ChatView: View {
                     // 组头只出一次,放在第一段过程前面
                     if index == firstHistory, !turn.isRunning {
                         HistoryHeader(label: ChatTurns.historyLabel(workedSeconds: clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now)),
-                                      open: historyOpen(turn)) { historyOverrides[turn.firstID] = !historyOpen(turn) }
+                                      open: historyOpen(turn)) {
+                            // 点开是用户在看历史,列表停住(见 toggleHistory)
+                            if historyOpen(turn) { historyClosed(of: turn) } else { toggleHistory("turn-\(turn.firstID)", open: true) }
+                            historyOverrides[turn.firstID] = !historyOpen(turn)
+                        }
                     }
                     if historyOpen(turn) { historyChunk(messages, done: !turn.isRunning) }
                 case .shown(let message):
@@ -196,10 +237,26 @@ struct ChatView: View {
             }
         }
         .stateChangeAnimation(value: historyOpen(turn))
+        // 跑完之后过程自动收起,里面点开的工具组跟着看不见了:用户点的那条路自己在点的时候报,这里管自动的这条
+        .onChange(of: historyOpen(turn)) { _, open in
+            if !open { historyClosed(of: turn) }
+        }
     }
 
     private func historyOpen(_ turn: ChatTurns.Turn) -> Bool {
         historyOverrides[turn.firstID] ?? (turn.isRunning || !turn.hasFinalReply)
+    }
+
+    /// 一轮的过程从摊开变成收起(跑完自动收起,或用户点的):里面点开的工具组跟着看不见了,替它们报收起。
+    /// 不报的话它们的记号一直在,「全收起来」永远等不到,列表就一直不跟着走(见 ChatScrollFollow.historyClosed)。
+    /// 工具组自己的开合记号(openGroups)不动:再点开这一轮时它们照旧是开着的
+    private func historyClosed(of turn: ChatTurns.Turn) {
+        toggleHistory("turn-\(turn.firstID)", open: false)
+        for case .history(let messages) in turn.items {
+            for case .group(let group, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
+                toggleHistory("group-\(group[0].id)", open: false)
+            }
+        }
     }
 
     /// 一段过程:连着的、认得类别的工具调用合成一组(组头报个数,点开才见每一行),其余各占一行
@@ -218,7 +275,14 @@ struct ChatView: View {
         }
     }
 
+    /// 点开一轮的过程、一个工具组、一张任务卡是用户在看历史:列表停住,展开出来的内容才出现在组头的下面;
+    /// 全收起来之后接着追(见 ChatScrollFollow.historyOpened)。`key` 是这一处的记号
+    private func toggleHistory(_ key: String, open: Bool) {
+        if open { scrollScratch.follow.historyOpened(key) } else { scrollScratch.follow.historyClosed(key) }
+    }
+
     private func toggleGroup(_ firstID: Int) {
+        toggleHistory("group-\(firstID)", open: !openGroups.contains(firstID))
         if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
     }
 
@@ -259,15 +323,65 @@ struct ChatView: View {
     /// 图标按钮(置顶、关闭)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
-    /// 「进行中」那一行的标识;与块的标识同为文字,不会撞
-    private static let runningID = "running"
+    /// 列表里行与块的间距
+    private static let listSpacing: CGFloat = 12
+    /// 滚到底时,最后一条消息与输入卡片之间留的空(DESIGN.md「卡的留白」:窗口级大卡的列表底 10–12)
+    private static let listBottomInset: CGFloat = 10
+    /// 列表最末那个看不见的记号的标识;与块的标识(「turn-」「loose-」开头)不会撞
+    static let listEndID = "list-end"
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        // 目标取列表最下面那个块,不取最后一条消息:块是滚动区直接认识的孩子,还没排出来的也定位得到;
-        // 消息行藏在块里面,滚动区在它排出来之前不知道有这么个号
-        let target = feed.isRunning ? Self.runningID : ChatTurns.blocks(messages: feed.messages, isRunning: true).last?.id
-        guard let target else { return }
-        proxy.scrollTo(target, anchor: .bottom)  // 不加动画:流式每个增量都滚,动画会抖
+    /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空。别的块不留(nil)
+    private func room(underSentTurn turn: ChatTurns.Turn, in blocks: [ChatTurns.Block]) -> CGFloat? {
+        guard turn.firstID == sentTurnID, sentTurnIsLast(in: blocks) else { return nil }
+        return max(0, listHeight - Self.listBottomInset)
+    }
+
+    /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下
+    private func sentTurnIsLast(in blocks: [ChatTurns.Block]) -> Bool {
+        sentTurnID.map { $0 == blocks.last?.firstID } ?? false
+    }
+
+    /// 贴顶的那一句换了才动视图状态(列表要重排);没换不惊动视图
+    private func syncSentTurn() {
+        if sentTurnID != scrollScratch.follow.sentID { sentTurnID = scrollScratch.follow.sentID }
+    }
+
+    /// 回到该在的位置:列表的最末对到可视范围的底部(发出的话为什么这样就贴在顶上,见 room(underSentTurn:in:))。
+    /// 不追时、用户的手还搭在列表上时什么都不做(见 ChatScrollFollow.handIsOn)。不加动画:流式每个增量都滚,动画会抖
+    private func scrollToTarget(_ proxy: ScrollViewProxy) {
+        guard scrollScratch.follow.follows, !scrollScratch.follow.handIsOn(now: .now) else { return }
+        scrollScratch.follow.noteScrollRequested()  // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
+        proxy.scrollTo(Self.listEndID, anchor: .bottom)
+    }
+
+    /// 列表的几何变了一拍:谁动的、该不该补由 ChatScrollFollow.geometryChanged 定,这里只照做
+    private func geometryChanged(from old: ScrollGeometry, to new: ScrollGeometry, proxy: ScrollViewProxy) {
+        if listHeight != new.containerSize.height { listHeight = new.containerSize.height }
+        scrollScratch.atEnd = ChatScrollFollow.atBottom(new)
+        switch scrollScratch.follow.geometryChanged(from: old, to: new, now: .now) {
+        case .none, .userMoved:
+            break
+        case .catchUp, .realign(againLater: false):
+            scrollToTarget(proxy)
+        case .realign(againLater: true):
+            scrollToTarget(proxy)
+            correctWhenSettled(proxy)
+        }
+    }
+
+    /// 窗口大小变了之后,系统后面还有几拍自己的更新;它们要是把列表带离了最末,几何那一拍不会补(认成系统的就不补)。
+    /// 所以过一会儿再看一眼:还该跟、用户没在滚、还没到底,就再补一次。离屏出图里用不上它(去掉它 ChatWindowScrollTests
+    /// 照样过),留着是防上屏才有的那几拍。只排一个,没触发之前不重复排
+    private func correctWhenSettled(_ proxy: ScrollViewProxy) {
+        guard !scrollScratch.settleCheckPending else { return }
+        scrollScratch.settleCheckPending = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            scrollScratch.settleCheckPending = false
+            let follow = scrollScratch.follow
+            guard follow.follows, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }
+            scrollToTarget(proxy)
+        }
     }
 
     // MARK: - 输入卡片
@@ -320,6 +434,17 @@ struct ChatView: View {
         input.draft = ""
         onSend(text)
     }
+}
+
+/// 对话窗口列表滚动的判定(ChatScrollFollow)和它旁边的零碎(见 ChatView.scrollScratch)。引用类型放进视图状态:
+/// 用户滚动时每拍都在改它,放视图状态里整个列表每拍都要重算;视图只认「贴顶的是哪一句」那一个状态(ChatView.syncSentTurn)
+@MainActor
+private final class ScrollScratch {
+    var follow = ChatScrollFollow()
+    /// 列表此刻在不在底
+    var atEnd = true
+    /// 已经排了一个「等系统更新完再补一次」,没触发之前不重复排
+    var settleCheckPending = false
 }
 
 /// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号、白阶、细线都从 `DesignTokens` 取
@@ -578,6 +703,33 @@ private struct ToolGroup: View {
         .stateChangeAnimation(value: open)
     }
 }
+/// 主 Agent 等放行时出放行条(挂在主 Agent 名下的那一张),不然是「进行中」的三个点。
+/// 没接放行中心(任务卡上不出按钮的装配)只有三个点
+private struct MainApprovalIndicator: View {
+    let approvals: TaskCardApprover?
+
+    var body: some View {
+        if let approvals {
+            MainApprovalBar(approvals: approvals)
+        } else {
+            TypingIndicator()
+        }
+    }
+}
+
+/// 观察放行中心:主 Agent 名下挂着放行就出放行条,挂出来、收回去都跟着变
+private struct MainApprovalBar: View {
+    @ObservedObject var approvals: TaskCardApprover
+
+    var body: some View {
+        if approvals.pending.contains(where: { $0.taskID == AgentProfile.mainID }) {
+            ApprovalBar(taskID: AgentProfile.mainID, indent: 0, approvals: approvals)
+        } else {
+            TypingIndicator()
+        }
+    }
+}
+
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)

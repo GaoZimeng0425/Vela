@@ -90,13 +90,13 @@ struct LoopHooksTests {
     func normalRunTrail() async throws {
         let trail = try await normalTrail()
         #expect(trail == [
-            "runDidStart", "inputDidArrive",
-            "stepBoundary", "compactionWillRun", "thinking", "observationWillRecord",
-            "requestWillSend", "textDelta", "replyWillRecord",
-            "planCalls", "callWillExecute", "executing", "resultWillRecord", "toolFinished",
-            "stepBoundary", "inputDidArrive", "compactionWillRun", "thinking", "observationWillRecord",
-            "requestWillSend", "textDelta", "textDelta", "replyWillRecord",
-            "turnWillEnd", "turnDidEnd", "runDidEnd",
+            "agent/run-start", "agent/inbox/claimed",
+            "agent/pre-step", "agent/pre-compaction", "agent/assistant-stream-start", "agent/observation",
+            "agent/request", "agent/assistant-stream-chunk", "agent/reply",
+            "tools/plan", "tools/pre-execute", "tools/executing", "tools/post-execute", "tools/result",
+            "agent/pre-step", "agent/inbox/claimed", "agent/pre-compaction", "agent/assistant-stream-start", "agent/observation",
+            "agent/request", "agent/assistant-stream-chunk", "agent/assistant-stream-chunk", "agent/reply",
+            "agent/turn-stopping", "agent/turn-end", "agent/run-end",
         ])
     }
 
@@ -104,20 +104,20 @@ struct LoopHooksTests {
     func failingRunTrail() async throws {
         let trail = try await failingTrail()
         #expect(trail == [
-            "runDidStart", "inputDidArrive",
-            "stepBoundary", "compactionWillRun", "thinking", "observationWillRecord",
-            "requestWillSend", "requestWillSend", "requestDidFail",
-            "runDidEnd",
+            "agent/run-start", "agent/inbox/claimed",
+            "agent/pre-step", "agent/pre-compaction", "agent/assistant-stream-start", "agent/observation",
+            "agent/request", "agent/request", "agent/request-error",
+            "agent/run-end",
         ])
     }
 
     @Test("一次被拦:「调用执行前」拦下,回喂一条被拦的结果,不执行")
     func blockedRunTrail() async throws {
         let trail = try await blockedTrail()
-        #expect(!trail.contains("executing"))
-        #expect(!trail.contains("resultWillRecord"))
-        #expect(!trail.contains("toolFinished"))
-        #expect(trail.suffix(3) == ["turnWillEnd", "turnDidEnd", "runDidEnd"])
+        #expect(!trail.contains("tools/executing"))
+        #expect(!trail.contains("tools/post-execute"))
+        #expect(!trail.contains("tools/result"))
+        #expect(trail.suffix(3) == ["agent/turn-stopping", "agent/turn-end", "agent/run-end"])
     }
 
     @Test("正常、出错、被拦三遍跑下来,还在发的 18 个事件每个都发到过")
@@ -143,7 +143,7 @@ struct LoopHooksTests {
         let session = try makeSession()
         _ = try await loop(model, events: events).run(session, opening: [OpeningInput(id: "e1", text: "第一句"),
                                                                         OpeningInput(id: nil, text: "第二句")])
-        #expect(Array(trail.all.prefix(3)) == ["runDidStart", "inputDidArrive", "inputDidArrive"])
+        #expect(Array(trail.all.prefix(3)) == ["agent/run-start", "agent/inbox/claimed", "agent/inbox/claimed"])
         #expect(!trail.all.contains("inputRead"))
         // 这场会话里轮开始是第 0 条、系统提示词是第 1 条,开头两句话依次是第 2、3 条
         #expect(arrived.all == ["2:e1:第一句:true", "3:-:第二句:true"])
@@ -298,12 +298,12 @@ struct LoopHooksTests {
             Issue.record("没有重试记录")
         }
         #expect(trail.all.prefix(9) == [
-            "runDidStart", "stepBoundary", "compactionWillRun", "thinking", "observationWillRecord",
-            "requestWillSend", "requestDidFail", "compactionWillRun", "thinking",
+            "agent/run-start", "agent/pre-step", "agent/pre-compaction", "agent/assistant-stream-start", "agent/observation",
+            "agent/request", "agent/request-error", "agent/pre-compaction", "agent/assistant-stream-start",
         ])
-        #expect(trail.all.filter { $0 == "requestDidFail" }.count == 1)
+        #expect(trail.all.filter { $0 == "agent/request-error" }.count == 1)
         // 两步各问一次步边界,重试的那次没有
-        #expect(trail.all.filter { $0 == "stepBoundary" }.count == 2)
+        #expect(trail.all.filter { $0 == "agent/pre-step" }.count == 2)
     }
 
     @Test("重试不重数上一步:连着被拦差一步到数、这一步请求出错重试后又给拦,要到下一步的步边界才收口")
@@ -397,7 +397,7 @@ struct LoopHooksTests {
             } catch let aborted as LoopAborted {
                 #expect(aborted.reason == "挂钩出错:挑刺的", Comment(rawValue: scene))
             }
-            #expect(!trail.all.contains("requestDidFail"), Comment(rawValue: scene))
+            #expect(!trail.all.contains("agent/request-error"), Comment(rawValue: scene))
         }
     }
 
@@ -489,7 +489,7 @@ struct LoopHooksTests {
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "挂钩出错:多事的")
         }
-        #expect(trail.all.last == "runDidEnd")
+        #expect(trail.all.last == "agent/run-end")
     }
 
     @Test("调用编排说不执行:那个调用不执行,回喂编排给的结果;其余照常")
@@ -560,7 +560,7 @@ struct LoopHooksTests {
         }
         #expect(ended.value?.outcome == nil)
         #expect(ended.value?.failure?.reason == "挂钩出错:出事的")
-        #expect(trail.all.last == "runDidEnd")
+        #expect(trail.all.last == "agent/run-end")
     }
 
     @Test("回复入账前的挂钩出错:同样按挂钩出错收尾")
@@ -672,8 +672,8 @@ struct LoopHooksTests {
             return nil
         } == [1, 2, 3])
         #expect(trail.all.suffix(8) == [
-            "turnWillEnd", "stepBoundary", "compactionWillRun", "thinking", "requestWillSend",
-            "replyWillRecord", "turnDidEnd", "runDidEnd",
+            "agent/turn-stopping", "agent/pre-step", "agent/pre-compaction", "agent/assistant-stream-start", "agent/request",
+            "agent/reply", "agent/turn-end", "agent/run-end",
         ])
         #expect(try requests(world.session) == model.requests)
     }

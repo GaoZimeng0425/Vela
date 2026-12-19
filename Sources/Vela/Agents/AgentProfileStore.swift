@@ -141,7 +141,7 @@ struct AgentProfileFileErrors: Error, Equatable {
     }
 }
 
-/// `~/.vela/agents/`:用户定义的干活 Agent(ADR-0016 第 1 条)。
+/// `~/.vela/agents/`:用户定义的干活 Agent(ADR-0016 第 1 条),以及主 Agent 的配置(ADR-0037)。
 ///
 /// 一个文件一种(`<id>.json`),文件名就是 id——任务类型、路由表里的节点 id。与内建的同名就覆盖它:写了的字段换掉,
 /// 没写的沿用内建的。认不得的字段一律算错(同 triggers.json);一个文件里的错一次报全。
@@ -160,22 +160,29 @@ struct AgentProfileFileErrors: Error, Equatable {
 /// }
 /// ```
 ///
+/// `main.json` 是主 Agent 的配置:同一个格式,覆盖内建的主 Agent。它默认不整篇引用 skill、不挂 MCP server,
+/// 只写 `{"mcp": ["pulse"]}` 就能给它挂上(调用要放行);它不看屏幕、不动键鼠、一次只跑一轮,
+/// 所以 `observesScreen`、`usesScreen`、`maxConcurrent` 在这个文件里写了算错。
+///
 /// 启动时读一次;运行中改了,用对话窗口的 /reload 重新读(ConfigReloader,ADR-0031),不用重启 app。
 enum AgentProfileStore {
     struct Loaded: Equatable {
-        /// 内建的加用户的,按 id 排
+        /// 内建的加用户的干活 Agent,按 id 排序(主 Agent 不在其中,在 `main`)
         var profiles: [AgentProfile]
+        /// 主 Agent 的配置:内建的那份,或 `main.json` 覆盖后的
+        var main: AgentProfile = .main
         /// 问题(`文件名:原因`),按文件名排
         var problems: [String]
         /// 用户新定义的
         var added: [String]
-        /// 覆盖了内建的
+        /// 覆盖了内建的(主 Agent 的 `main.json` 也算)
         var overridden: [String]
     }
 
-    /// 不许拿来当 agent id 的名字:路由表里系统占用的节点 id,与任务事件的保留后缀
+    /// 不许拿来当干活 Agent id 的名字:路由表里系统占用的节点 id,与任务事件的保留后缀。
+    /// 主 Agent 的 id(`main`)不在这里:它固定是主 Agent 自己那份配置的名字
     static var reservedIDs: Set<String> {
-        Set([TaskRouteRules.mainNodeID, TaskRouteRules.boardNodeID, BuiltinRoutes.appSource, BuiltinRoutes.voiceEntry,
+        Set([TaskRouteRules.boardNodeID, BuiltinRoutes.appSource, BuiltinRoutes.voiceEntry,
              BuiltinRoutes.keyboardEntry, TriggerConfig.webhookEntry, TriggerConfig.scheduleEntry])
             .union(TaskEventType.reservedSuffixes)
     }
@@ -208,6 +215,10 @@ enum AgentProfileStore {
                 loaded.problems.append("\(fileName):读不出(或超过 \(AgentProfileFile.maxFileBytes / 1024) KiB)")
                 continue
             }
+            if id == AgentProfile.mainID {
+                loadMain(data, fileName: fileName, into: &loaded)
+                continue
+            }
             let builtin = builtins.first { $0.id == id }
             let prefix: (String) -> String = { "\(fileName):\($0)" }
             switch AgentProfileFile.parse(data).mapError { AgentProfileFileErrors($0.problems.map(prefix)) } {
@@ -225,6 +236,38 @@ enum AgentProfileStore {
         }
         loaded.profiles = profiles.values.sorted { $0.id < $1.id }
         return loaded
+    }
+
+    /// 主 Agent 用不上的字段:在 `main.json` 里写了算错
+    static let mainUnusedFields = ["observesScreen", "usesScreen", "maxConcurrent"]
+
+    /// 读 `main.json`(ADR-0037):与干活 Agent 同一个格式、同一条落地的路,内建的换成主 Agent 那份。
+    /// 它不看屏幕、不动键鼠、一次只跑一轮,这几个字段写了整个文件不采用——不静默忽略
+    private static func loadMain(_ data: Data, fileName: String, into loaded: inout Loaded) {
+        let prefix: (String) -> String = { "\(fileName):\($0)" }
+        let prefixed: (AgentProfileFileErrors) -> AgentProfileFileErrors = { AgentProfileFileErrors($0.problems.map(prefix)) }
+        let draft: AgentProfileFile.Draft
+        switch AgentProfileFile.parse(data).mapError(prefixed) {
+        case .failure(let failure): loaded.problems += failure.problems; return
+        case .success(let parsed): draft = parsed
+        }
+        let unused = mainUnusedFields.filter { key in
+            switch key {
+            case "observesScreen": draft.observesScreen != nil
+            case "usesScreen": draft.usesScreen != nil
+            default: draft.maxConcurrent != nil
+            }
+        }
+        guard unused.isEmpty else {
+            loaded.problems.append("\(fileName):主 Agent 不看屏幕、不动键鼠、一次只跑一轮,\(unused.joined(separator: "、")) 用不上,写了不采用")
+            return
+        }
+        switch resolve(id: AgentProfile.mainID, draft: draft, builtin: .main).mapError(prefixed) {
+        case .failure(let failure): loaded.problems += failure.problems
+        case .success(let profile):
+            loaded.main = profile
+            loaded.overridden.append(AgentProfile.mainID)
+        }
     }
 
     /// 一份草稿落到一种 agent 上:`id` 固定取文件名,其余字段写了的用写的、没写的沿用内建的(没有内建的取默认)

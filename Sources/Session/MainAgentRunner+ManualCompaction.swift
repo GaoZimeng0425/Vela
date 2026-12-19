@@ -72,10 +72,11 @@ extension MainAgentRunner {
     }
 
     /// 摘要请求对话以外的部分:系统提示词取这场对话日志里生效的那条(与上一次请求同一份前缀,命中缓存),
-    /// 日志里没有就照运行时的拼法现拼(系统提示词 + skill 目录)。不带状态块——只影响记账,手动压缩不看触发线
+    /// 日志里没有就照运行时的拼法现拼(配置里的系统提示词 + skill 正文 + skill 目录;不为它拉起 server)。
+    /// 不带状态块——只影响记账,手动压缩不看触发线
     private func manualEnvelope(_ session: SessionLog) async -> RequestEnvelope {
         var system = (try? SessionRequestAssembly.history(of: session, images: NoSessionImages()))?.system
-        if system?.isEmpty != false { system = MainAgentPrompt.text + (await skillCatalog?.render() ?? "") }
-        return RequestEnvelope(system: system ?? MainAgentPrompt.text, tools: tools.specs, runtimeContext: nil, runFirstSeq: nil, observes: false)
+        if system?.isEmpty != false { system = await systemPrompt(for: profile, tools: tools) }
+        return RequestEnvelope(system: system ?? profile.systemPrompt, tools: tools.specs, runtimeContext: nil, runFirstSeq: nil, observes: false)
     }
 }

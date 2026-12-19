@@ -19,6 +19,12 @@ enum ChatTurns {
             case .turn(let turn): "turn-\(turn.firstID)"
             }
         }
+
+        /// 是一轮时它首条消息的号
+        var firstID: Int? {
+            if case .turn(let turn) = self { return turn.firstID }
+            return nil
+        }
     }
 
     struct Turn: Equatable {
