@@ -38,6 +38,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(20
 搬自 NemoNotch(2026-10-22),细节与逃生口见 `.githooks/` 各文件头注释与 `docs/agents/develop-flow.md`。**Agent 改完代码不要在主检出直接 commit —— pre-commit 会拦。**
 
 - 主检出常驻 `develop`,只接收合并;所有提交发生在 feature worktree:`git feat <name>` 开工 → `cd .worktree/<name>` 开发提交 → 回主检出 `git feat-done <name>` 收尾(测试门禁 → 合并 → 拆 worktree)。
+- **做完推送**(2026-12-19 用户定,不用问):`git feat-done` 合并完就 `git push origin develop`,只推 develop、不动 `main`。推之前在同一句命令里重数一遍领先几笔——别的会话会并行往 develop 合并,推的是当时 develop 上的全部;数字和先前汇报里的对不上,照实写明多出来的是谁的。
 - **测试怎么跑**(2026-12-16 用户定):编码期间只允许跑最小测试——正在写的这一条功能自己的测试,Swift 用 `swift test --filter` 定位到它,Android 在 `android/` 下用 `./gradlew :app:testDebugUnitTest --tests <类或方法>`;门禁测试(全量 `swift test`、全量 `:app:testDebugUnitTest`)只能由 git hook 触发,也就是 `git feat-done` 的测试门禁,不许自行跑。
 - 合并进 develop 触发 `post-merge` 钩子自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)。干跑验证:`VELA_HOOK_DEBUG=1`;跳过测试门禁:`VELA_SKIP_TESTS=1`(Swift 与 gradle 两项都跳过)。
 - **门禁与部署按改动路径分流**(ADR-0036 第 5 节,判断在 `.githooks/change-plan.sh`):`git feat-done` 看分支相对 develop 改了哪些路径(改名按「删旧 + 加新」两条算)。`swift test` 反着判:只有确定无关的路径不跑——`docs/`、`.claude/`、`.claude-flow/`、`.githooks/`、`research/`、`spikes/`、`.mcp.json`、`CAPABILITIES.md`、除根目录 `DESIGN.md` 外各处的 `*.md`,以及 `android/` 下的改动;其余一切(含 `DESIGN.md`、`Package.resolved`、`Tests/`、`Resources/`、`scripts/`)都跑。动了 `android/` 在 worktree 的 `android/` 下跑 `./gradlew :app:testDebugUnitTest`;`proto/` 与 Android 的令牌文件 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(检查它的测试在 `swift test` 里)两项都跑。分支里没有 `android/gradlew` 时:develop 上已有就中止,提示先把 develop 合进分支;两边都没有才跳过 gradle 并说明。两项都要跑时先 Swift 后 gradle,任一失败即中止;一项都不用跑就跳过门禁。`post-merge` 看这次合并带进来的改动(合并提交相对第一父提交):全在 `android/` 下就不跑 `scripts/build-app.sh`,只打印一行提示,其余照旧构建部署。
@@ -51,16 +52,16 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(20
 
 这些是用户对工作方式的要求,换任何流程都保留。
 
-- **先介绍背景再说事**:回答或提问前先用两三句说清涉及的机制、为什么现在要决定。
-- **提问带「现状 → 改后」对比**:需要用户决策时先给现状/改后对照(大改动用表),每个选项写清改了会怎样。
-- **决策给显式选项**:2–4 个、各带代价说明、推荐置顶、不代选;不要以「你定」收尾。
+- **不问,做完汇报**(2026-12-19 用户定:「以后不要询问我,做完推送」):做事途中不向用户提问、不弹选项、不以「要你定」收尾;拿不准的按推荐做法先做(几个做法里挑代价小、撤得回的那个),收尾汇报里写明替他定了什么、为什么、想改怎么改。撤不回的、动到这个仓库和这台机器以外的事(删数据、拿用户的密钥发请求、对外发消息)不在「不问」的范围里:不问,也不做,汇报里说明留给他。2026-12-19 之前「提问带对比」「决策给显式选项」「起名必须拍板」那三条自此作废,但它们要的内容照旧要写——写成汇报,不写成问题。
+- **先介绍背景再说事**:回答或汇报一个决定前,先用两三句说清涉及的机制、为什么现在要定。
+- **汇报带「现状 → 改后」对比**:替用户做了一个决定时,先给现状/改后对照(大改动用表),写清还有哪几个做法、各自的代价、为什么选了这个。
 - **说功能人话**:对用户用功能名和人话描述,不用工单编号、代号或内部缩写指代。
 - **看代码就贴代码**:用户要看代码时把代码段直接贴进对话、分段加简评;链接只作导航。
 - **发现≠定论**:汇报时把「新信息」与「适配度结论」分层;没数据就列缺口;被问「确定吗」先自核再答。
-- **起名、改名、迁移、大动作必须用户明确拍板**(「就用 X,改」);用户命名口味:非拼音、不用含义重叠的词。
+- **起名、改名**:任务里要起的名字按用户的命名口味定(非拼音、不用含义重叠的词),收尾汇报里列出来给他过目,他回一句就改;任务没要求的改名、迁移不做(2026-10-17 他只问了名字,我直接改了,已回滚)。
 - **先读规范再推惯例**:往既有系统放内容前先找权威规范文件,不从目录名和先例反推。
 - **每个改动都要评审**,「改动小」不豁免;装配类替换(接线、注册、环境变量)尤其靠评审兜底,脚本替换后必须 grep 验证落盘。
-- **先对齐再执行**:用户说「先对齐需求」就只做对齐不动手;「先不动手」四字进入纯讨论模式。
+- **先对齐再执行**:用户说「先对齐需求」就只做对齐不动手——把方案、取舍、推荐写清楚给他看,等他的一句话;「先不动手」四字进入纯讨论模式。
 - **设计口味**:争用先问能否结构性消除,消除不掉才上锁;给异质成员开特权通道说明层次放错了,重切层次而不是打补丁。
 - **界面风格以仓库根的 `DESIGN.md` 为准(2026-12-16 用户定,ADR-0027)**:它只写原则和能复用的原子组件——视觉参照、颜色、字号、圆角、玻璃的做法、组件、要做与不要做(2026-12-17 用户定收成这样,ADR-0027 第 9 节);格式是 Google Labs 开源的 DESIGN.md(正文讲意图,YAML 令牌给数值)。某个界面由哪些组件拼成、各块怎么摆,写在 `docs/design/` 里按界面分的说明中(对话窗口、状态浮窗、放行卡、任务卡;`DESIGN.md`「Components」末尾有清单);实现细节(为什么不用系统控件、实测得到的限制)写在对应代码的注释里,不进这两处文档。改任何界面之前先读它;对话窗口、状态浮窗、放行卡、任务卡这四处的说明也一起读(任务看板、设置窗口没有单独的说明);新元素从它的刻度里取值,要加新档先改它并写明理由;发现代码与它不一致就对齐代码,这次不对齐就在票里写明原因。改了玻璃上的东西,要在亮、暗两种桌面上上屏看过——它浮在用户的桌面上,桌面不受控。同一个视觉概念全应用只留一种做法,不要一处一种。`DESIGN.md` 文件头的令牌生成 `Sources/StatusSurface/DesignTokens.swift`(不要手改):改了文档里的数值就跑 `VELA_WRITE_DESIGN_TOKENS=1 swift test --filter DesignTokensTests` 重新生成,不重新生成那条测试会红。界面代码里不写死字号、圆角、白阶(`system(size:)`、`cornerRadius:`、`Color.white.opacity`),一律从 `DesignTokens` 里取,要加新的一档先给 `DESIGN.md` 加令牌;写了扫描测试(`Tests/VelaTests/DesignLiteralScanTests.swift`)会红,报出文件与行号(ADR-0029)。检查命令 `npx @google/design.md lint DESIGN.md` 不进合并门禁,动了 DESIGN.md 在评审时手动跑一次(它不懂半透明底的合成,对半透明底报的对比度警告都是误报,可以忽略;别的警告要处理)。
 - 中文交流;代码注释与标识符随代码库惯例。
