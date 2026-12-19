@@ -237,6 +237,7 @@ struct ConfigReloaderTests {
         let reloader = ConfigReloader(.init(
             agentsDirectory: agents, skillsDirectory: skills,
             reloadMCP: { .init(configured: 2, disconnected: 1, problems: []) },
+            reloadHooks: { .init(rules: 0, problems: []) },
             makeWorker: { profile in
                 WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
                                   sensors: nil, approvals: approvals, permissions: PermissionState(),
@@ -248,7 +249,7 @@ struct ConfigReloaderTests {
             }))
         let text = await reloader.reload()
         #expect(received == ["desktop", "notes", "rewrite"])
-        #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;skill 1 个;"
+        #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;钩子规则 0 条;skill 1 个;"
             + "Agent 配置 3 份(新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }
 
@@ -288,6 +289,7 @@ struct ConfigReloaderTests {
         let reloader = ConfigReloader(.init(
             agentsDirectory: agents, skillsDirectory: skills,
             reloadMCP: { .init(configured: 0, disconnected: 0, problems: []) },
+            reloadHooks: { .init(rules: 0, problems: []) },
             makeWorker: { profile in
                 WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
                                   sensors: nil, approvals: approvals, permissions: PermissionState(),
@@ -319,10 +321,12 @@ struct ConfigReloaderTests {
         skills.problems = ["a.md:没有 front-matter", "b.md:名字不对"]
         let text = ConfigReloader.summary(
             mcp: .init(configured: 1, disconnected: 0, problems: ["mcp.json:servers 要是数组", "mcp.json:第二处"]),
+            hooks: .init(rules: 3, problems: ["hooks.json:hooks 里有认不得的事件「PreToolUse」(能挂:…)", "第二处"]),
             skills: skills, agentProblems: [],
             swap: .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: ["rewrite"]),
             routeProblem: "routes.json 没采用,沿用上一份:节点 x app 不认得")
         #expect(text == "已重新加载:MCP 1 个 server(mcp.json 没采用,沿用上一份:mcp.json:servers 要是数组,另有 1 处见日志);"
+            + "钩子规则 3 条(hooks.json 没采用,沿用上一份:hooks.json:hooks 里有认不得的事件「PreToolUse」(能挂:…),另有 1 处见日志);"
             + "skill 0 个(2 处问题:a.md:没有 front-matter);"
             + "Agent 配置 2 份(rewrite 已从配置里去掉,但还有任务在跑,先留着,跑完后再重新加载才去掉;"
             + "routes.json 没采用,沿用上一份:节点 x app 不认得)")

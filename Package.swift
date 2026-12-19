@@ -109,13 +109,14 @@ let package = Package(
         // 它要用测试框架的「记一条失败」,所以是一个能 import Testing 的普通模块,哪个测试包要用就把自己加进 dependencies
         .target(name: "TestWaits", path: "Tests/TestWaits"),
         .testTarget(name: "TestWaitsTests", dependencies: ["TestWaits"]),
-        // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放)
+        // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放、MCP 的钩子)
         // 设计令牌的生成与源码扫描在这里(DesignTokensTests、DesignLiteralScanTests),所以只有它带 swift-syntax
         .testTarget(name: "VelaTests", dependencies: [
-            "Vela", "EventCore", "TaskBoard", "Memory", "TestWaits", .product(name: "GRDB", package: "GRDB.swift"),
+            "Vela", "EventCore", "TaskBoard", "Memory", "MCPServer", "TestWaits", .product(name: "GRDB", package: "GRDB.swift"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
+            .product(name: "MCP", package: "swift-sdk"),
         ]),
     ]
 )

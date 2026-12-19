@@ -198,4 +198,37 @@ struct LoopEventRegistrationTests {
         #expect(legacy.hook == nil)
         #expect(legacy.ledgerEntry?.hook == nil)
     }
+
+    // MARK: - 挂别的来源的挂钩(ADR-0028 第 12 节;MCP 的钩子经它挂上来)
+
+    @Test("主 Agent:每轮开头调一次,调的时候内建的都已注册(它排在后面)")
+    func mountHooksOnMain() async {
+        let seen = Notes()
+        let model = LedgerScriptedModel([AssistantMessage(text: "一"), AssistantMessage(text: "二")])
+        let main = MainAgentRunner(model: model, tools: LedgerQuickTools(), status: LedgerSilentPanel(), feed: ChatFeed(),
+                                   mountHooks: { events in
+                                       seen.note(events.hookNames(for: PlanCalls.self).joined(separator: ","))
+                                       events.on("外部") { (_: TextDelta) in }
+                                   })
+        await main.run(typed: "第一句")
+        await main.run(typed: "第二句")
+        // 两轮各调一次;每次调用规则(最后注册的内建)都已经在
+        #expect(seen.all == ["空转识别,调用规则", "空转识别,调用规则"])
+        #expect(main.events.hookNames(for: TextDelta.self) == ["主 Agent 运行器", "外部", "外部"])
+    }
+
+    @Test("干活 Agent:每件任务开工时调一次,调的时候内建的都已注册;实例随任务销毁")
+    func mountHooksOnWorker() async {
+        let seen = Notes()
+        let runner = WorkerAgentRunner(profile: .rewrite, model: ControlledModel([ControlledModel.say("好了")]),
+                                       tools: FakeWorkerTools(), sensors: nil, approvals: TaskCardApprover(),
+                                       permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 },
+                                       mountHooks: { events in
+                                           seen.note(events.hookNames(for: PlanCalls.self).joined(separator: ","))
+                                       })
+        for id in ["t-1", "t-2"] {
+            _ = await runner.run(WorkerTask(taskID: id, kind: "rewrite", instruction: "改得正式些", triggerSeq: 1, rootSeq: 1)) { _ in }
+        }
+        #expect(seen.all == ["空转识别,调用规则", "空转识别,调用规则"])
+    }
 }
