@@ -435,7 +435,7 @@ struct LoopBatchTests {
         // 吐了一半的那次不入回复,记一次没产出消息的尝试
         #expect(session.events(of: "assistant/attempt").count == 1)
         #expect(model.requests.count == 2)
-        #expect(trail.all.filter { $0 == "thinking" }.count == 2)
+        #expect(trail.all.filter { $0 == "agent/assistant-stream-start" }.count == 2)
     }
 
     // MARK: - 门控与空转识别

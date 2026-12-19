@@ -1,6 +1,6 @@
 # 循环的钩子
 
-2026-12-17。用户看了 DeepSeek Harness(本地克隆 `deepseek-harness`,HEAD 841f76d3c5)的钩子之后问 Vela 有没有,答「没有,只有编译时定好的注入点」,我判断现在不需要做,用户要。范围与做法 12-16 夜至 12-17 分十一轮逐项对齐:第五轮是读到 DSH 把「每次请求前改配置」标了废弃之后补问的;第六轮用户说「hook 不应该只有 4 个点」,我把循环从头到尾能挂钩的时刻列成 14 处,用户全选;第七轮定了事件的名字与执行者;第八轮用户把形态改成事件注册(生成实例、注册事件、事件调用),定了实例归谁、注册按什么认;第九轮用户问协议在事件注册里有没有用,定下去掉 `LoopHook` 协议、事件各是一个类型;第十轮定了现有的播报枚举让名;第十一轮用户指出旧的播报也是事件、应该并进来,第十轮的让名作废。第 8 节第 1 步已于 2026-12-17 实施完(由 ZCode 做;实施与第 3 节示意不一致的地方记在第 10 节),第 2 步未开工。各节里凡是用户没有逐条拍板的细节,都标了「执笔人补」。关联:ADR-0011(循环只做一件事、门控是执行器装饰)、ADR-0024(4.4 步边界、4.8 请求配置与请求戳、4.9 记忆目录)、ADR-0026(第一批挂钩的来源)。MCP 的钩子 2026-12-19 由 ZCode 接上(第 12 节);用户配置的钩子仍未定(第 9 节)。
+2026-12-17。用户看了 DeepSeek Harness(本地克隆 `deepseek-harness`,HEAD 841f76d3c5)的钩子之后问 Vela 有没有,答「没有,只有编译时定好的注入点」,我判断现在不需要做,用户要。范围与做法 12-16 夜至 12-17 分十一轮逐项对齐:第五轮是读到 DSH 把「每次请求前改配置」标了废弃之后补问的;第六轮用户说「hook 不应该只有 4 个点」,我把循环从头到尾能挂钩的时刻列成 14 处,用户全选;第七轮定了事件的名字与执行者;第八轮用户把形态改成事件注册(生成实例、注册事件、事件调用),定了实例归谁、注册按什么认;第九轮用户问协议在事件注册里有没有用,定下去掉 `LoopHook` 协议、事件各是一个类型;第十轮定了现有的播报枚举让名;第十一轮用户指出旧的播报也是事件、应该并进来,第十轮的让名作废。第 8 节第 1 步已于 2026-12-17 实施完(由 ZCode 做;实施与第 3 节示意不一致的地方记在第 10 节),第 2 步未开工。各节里凡是用户没有逐条拍板的细节,都标了「执笔人补」。关联:ADR-0011(循环只做一件事、门控是执行器装饰)、ADR-0024(4.4 步边界、4.8 请求配置与请求戳、4.9 记忆目录)、ADR-0026(第一批挂钩的来源)。MCP 的钩子 2026-12-19 由 ZCode 接上(第 12 节);用户配置的钩子仍未定(第 9 节)。 事件的名字 2026-12-19 换成了 DSH 的写法(第 13 节)。
 
 ## 1. 决策(用户拍板,2026-12-16 至 12-17)
 
@@ -37,6 +37,8 @@
 - **DSH 的钩子**:一张带类型的表(`packages/core/agent/src/runtime-types.ts`),每个钩子一段注释、一行签名,标明派发方式——问一圈(waterfall)、都跑一遍(serial)、只通知(emit)。循环里每个点都有一行显式的派发调用,通知也走它;注册在别处,插件用 `ctx.on` 按名字挂,监听器随插件的寿命自动摘掉。派发器在 `dispatch.ts`,一个 agent 建一次;只通知那种的出错隔离是它自己遍历写的。`agent/request`(每次请求前改配置)已标废弃。真正的串链算法在它依赖的 cordis 库里,本地克隆没装依赖,没读到。
 
 ## 3. 二十二个事件:十四个点与八种播报
+
+(两张表里的名字是当初定的那套;2026-12-19 换成了 DSH 的写法,现行的名字见第 13 节,类型名没有变。)
 
 **十四个点**(能做决定的;类型名是执笔人补的,评审时过目):
 
@@ -263,7 +265,7 @@ await events.emit(RunDidEnd(…))                                               
 ```json
 {
   "hooks": {
-    "callWillExecute": [
+    "tools/pre-execute": [
       {
         "type": "mcp_tool",
         "server": "guard",
@@ -286,30 +288,30 @@ await events.emit(RunDidEnd(…))                                               
 | `onFailure` | 否 | `continue`(默认)或 `block` |
 | `type` | 否 | 照 Claude Code 的写法;只认 `mcp_tool` |
 
-最外层只认 `hooks` 一个键。同一个事件上几条规则按写的先后挂、先挂的先收到;同一个事件上 `server`、`tool` 都相同的两条算重复,是错(写法不同也是)。认不得的字段、事件名、值都算错,一个文件里的错一次报全,带上位置(`hooks.callWillExecute[3] …`)。
+最外层只认 `hooks` 一个键。同一个事件上几条规则按写的先后挂、先挂的先收到;同一个事件上 `server`、`tool` 都相同的两条算重复,是错(写法不同也是)。认不得的字段、事件名、值都算错,一个文件里的错一次报全,带上位置(`hooks.tools/pre-execute[3] …`)。
 
 循环走到那个点时,Vela 调 `server` 上的 `tool`、把 `input` 代好传过去,回包里的文字按那个点的结论翻译:
 
 | 事件名 | 循环走到哪 | 载荷 | 回包(本点的形状) | 通用写法(12.4) | 失败时写了 `block` |
 |---|---|---|---|---|---|
-| `runDidStart` | 运行开始 | `stepLimit` | 不看 | — | — |
-| `inputDidArrive` | 用户的话进来时 | `text`、`seq`、`opening`、`id`(有才给) | `added`:字符串数组,紧跟这条话追加 | `additionalContext` | — |
-| `stepBoundary` | 步边界 | `step`、`stepLimit`、`hasSteer`、`last`、`previous`(第一步没有;每项是调用、结果、`delivered`) | `ending`:对象,`reason` 必给、`stuck` 可选,这一轮到此为止;`added`;`tail`:对象,`perStep`、`steady` 各是字符串数组。可以同时给 | `decision: "block"`、`continue: false` 收口;`additionalContext` | 收口,原因写钩子为什么失败 |
-| `compactionWillRun` | 压缩之前 | `step`、`envelope`:对象(`system`、`tools`、`observes`、`runtimeContext`、`runFirstSeq`) | `skip`:这次压不压;`false` 算没意见 | — | 这次不压 |
-| `observationWillRecord` | 取观察之后 | `step`、`observation`:对象(`text`、`capturedAt`、`image`) | `observation`:对象,`text` 必给、`image` 可选,换成的这份 | — | — |
-| `requestWillSend` | 请求发出前 | `step`、`request`:对象(`system`、`items`、`tools`、`runtimeContext`)、`controls` | `controls`:对象(`maxOutputTokens`、`thinking`、`thinkingEffort`),没写的项不动 | — | — |
-| `requestDidFail` | 请求出错后 | `step`、`attempt`、`error`:对象(`message`) | `retryAfterSeconds`:等这么久整步重发(0 到 3600 秒,再大当翻译不成);或 `giveUp`:明确不重试。都写以重试为准 | — | 明确不重试 |
-| `replyWillRecord` | 回复入账前 | `step`、`reply`:对象(`text`、`calls`、`reasoning`)、`wrapUp` | `keepCalls`:留下的调用在原回复里的序号;`text`:删过之后的文字。只许减,减得不对当翻译不成 | — | — |
-| `planCalls` | 调用编排 | `step`、`calls`、`declarations` | `verdicts`:对象,键是调用在回复里的序号,值是 `run`、`runTogether` 或对象 `{"skip": 回喂的话}` | `decision: "block"` | 这一步的调用全部不执行 |
-| `callWillExecute` | 调用执行前 | `step`、`index`、`call` | `block`:拦下,回喂给模型的话 | `decision: "block"`、`permissionDecision: "deny"` | 拦下 |
-| `resultWillRecord` | 工具结果入账前 | `step`、`call`、`result` | `detail`:改写后的回喂文字;`image`:base64 的 JPEG | — | — |
-| `turnWillEnd` | 一轮收尾 | `reason`(`modelDone`、`stepLimit`、`stuck`、`hook`、`truncated`)、`step` | `again`:对象(`perStep`、`steady`),再发一次;`added` | `additionalContext` | 再发一次,尾部带上失败原因 |
-| `turnDidEnd` | 一轮结束 | `outcome` | 不看 | — | — |
-| `runDidEnd` | 运行结束 | `outcome`、`failure`:对象(`reason`、`error`),出错才有 | 不看 | — | — |
-| `thinking` | 思考中 | `step` | 不看 | — | — |
-| `textDelta` | 文字增量 | `text` | 不看 | — | — |
-| `executing` | 执行中 | `step`、`call` | 不看 | — | — |
-| `toolFinished` | 执行完 | `call`、`result` | 不看 | — | — |
+| `agent/run-start` | 运行开始 | `stepLimit` | 不看 | — | — |
+| `agent/inbox/claimed` | 用户的话进来时 | `text`、`seq`、`opening`、`id`(有才给) | `added`:字符串数组,紧跟这条话追加 | `additionalContext` | — |
+| `agent/pre-step` | 步边界 | `step`、`stepLimit`、`hasSteer`、`last`、`previous`(第一步没有;每项是调用、结果、`delivered`) | `ending`:对象,`reason` 必给、`stuck` 可选,这一轮到此为止;`added`;`tail`:对象,`perStep`、`steady` 各是字符串数组。可以同时给 | `decision: "block"`、`continue: false` 收口;`additionalContext` | 收口,原因写钩子为什么失败 |
+| `agent/pre-compaction` | 压缩之前 | `step`、`envelope`:对象(`system`、`tools`、`observes`、`runtimeContext`、`runFirstSeq`) | `skip`:这次压不压;`false` 算没意见 | — | 这次不压 |
+| `agent/observation` | 取观察之后 | `step`、`observation`:对象(`text`、`capturedAt`、`image`) | `observation`:对象,`text` 必给、`image` 可选,换成的这份 | — | — |
+| `agent/request` | 请求发出前 | `step`、`request`:对象(`system`、`items`、`tools`、`runtimeContext`)、`controls` | `controls`:对象(`maxOutputTokens`、`thinking`、`thinkingEffort`),没写的项不动 | — | — |
+| `agent/request-error` | 请求出错后 | `step`、`attempt`、`error`:对象(`message`) | `retryAfterSeconds`:等这么久整步重发(0 到 3600 秒,再大当翻译不成);或 `giveUp`:明确不重试。都写以重试为准 | — | 明确不重试 |
+| `agent/reply` | 回复入账前 | `step`、`reply`:对象(`text`、`calls`、`reasoning`)、`wrapUp` | `keepCalls`:留下的调用在原回复里的序号;`text`:删过之后的文字。只许减,减得不对当翻译不成 | — | — |
+| `tools/plan` | 调用编排 | `step`、`calls`、`declarations` | `verdicts`:对象,键是调用在回复里的序号,值是 `run`、`runTogether` 或对象 `{"skip": 回喂的话}` | `decision: "block"` | 这一步的调用全部不执行 |
+| `tools/pre-execute` | 调用执行前 | `step`、`index`、`call` | `block`:拦下,回喂给模型的话 | `decision: "block"`、`permissionDecision: "deny"` | 拦下 |
+| `tools/post-execute` | 工具结果入账前 | `step`、`call`、`result` | `detail`:改写后的回喂文字;`image`:base64 的 JPEG | — | — |
+| `agent/turn-stopping` | 一轮收尾 | `reason`(`modelDone`、`stepLimit`、`stuck`、`hook`、`truncated`)、`step` | `again`:对象(`perStep`、`steady`),再发一次;`added` | `additionalContext` | 再发一次,尾部带上失败原因 |
+| `agent/turn-end` | 一轮结束 | `outcome` | 不看 | — | — |
+| `agent/run-end` | 运行结束 | `outcome`、`failure`:对象(`reason`、`error`),出错才有 | 不看 | — | — |
+| `agent/assistant-stream-start` | 思考中 | `step` | 不看 | — | — |
+| `agent/assistant-stream-chunk` | 文字增量 | `text` | 不看 | — | — |
+| `tools/executing` | 执行中 | `step`、`call` | 不看 | — | — |
+| `tools/result` | 执行完 | `call`、`result` | 不看 | — | — |
 
 回包里有一项的形状不对(该是数组的给了对象、序号越界、小数的 token 数、超过上限的秒数),整份当翻译不成:报一条、当没意见,不挑其中认得出的几项来用(评审时定:整份不用更稳,`{"ending": …, "added": 5}` 不该只收口、悄悄丢掉追加的话)。改写类的照第 4 节的边校验(回复只能减),不过的同样当翻译不成,不让整轮出错。同一步里同时跑的调用会同时调到「调用执行前」「工具结果入账前」上的钩子(第 4 节)。
 
@@ -319,10 +321,10 @@ await events.emit(RunDidEnd(…))                                               
 
 | 通用写法 | 挂在哪个事件上 | 翻译成 |
 |---|---|---|
-| `decision: "block"` 或 `permissionDecision: "deny"`(写在 `hookSpecificOutput` 里也认),理由取 `reason`、`permissionDecisionReason` | `callWillExecute` | 拦下这次调用,回喂理由 |
-| 同上 | `planCalls` | 这一步的调用全部不执行,回喂理由 |
-| `decision: "block"` 或 `continue: false` | `stepBoundary` | 这一轮到此为止,原因写理由 |
-| `additionalContext`(字符串或字符串数组;空串不追加) | `inputDidArrive`、`stepBoundary`、`turnWillEnd` | 追加一条话(第 4 节:只许在这三处) |
+| `decision: "block"` 或 `permissionDecision: "deny"`(写在 `hookSpecificOutput` 里也认),理由取 `reason`、`permissionDecisionReason` | `tools/pre-execute` | 拦下这次调用,回喂理由 |
+| 同上 | `tools/plan` | 这一步的调用全部不执行,回喂理由 |
+| `decision: "block"` 或 `continue: false` | `agent/pre-step` | 这一轮到此为止,原因写理由 |
+| `additionalContext`(字符串或字符串数组;空串不追加) | `agent/inbox/claimed`、`agent/pre-step`、`agent/turn-stopping` | 追加一条话(第 4 节:只许在这三处) |
 
 没给理由的用一句固定的话(「钩子拦下了这次调用」这种)。
 
@@ -330,18 +332,18 @@ await events.emit(RunDidEnd(…))                                               
 
 | Claude Code 的事件名 | Vela 的事件名 |
 |---|---|
-| `PreToolUse` | `callWillExecute` |
-| `PostToolUse` | `resultWillRecord` |
-| `UserPromptSubmit` | `inputDidArrive` |
-| `Stop` | `turnWillEnd` |
-| `PreCompact` | `compactionWillRun` |
+| `PreToolUse` | `tools/pre-execute` |
+| `PostToolUse` | `tools/post-execute` |
+| `UserPromptSubmit` | `agent/inbox/claimed` |
+| `Stop` | `agent/turn-stopping` |
+| `PreCompact` | `agent/pre-compaction` |
 
 搬得过来的只有处理器对象(哪个 server 的哪个工具、`input`、`timeout`、`onFailure`);外面一层的匹配组去掉,事件名要换(12.2)。三处语义对不上,回了也只报「翻译不成」:`Stop` 的 `decision: "block"`(不让它停、接着干)——Vela 的一轮收尾只许再发一次不带工具的请求(第 4 节),接不上;`PostToolUse` 的 `decision: "block"`(工具已经执行完,把理由当反馈回喂给模型)——Vela 这里是改写点,用本点的形状(`detail`)写得出来,通用写法不翻;`UserPromptSubmit` 的 `decision: "block"`(这句话不处理)——Vela 读了的话没有「退回」这一说,只能在后面追加一条话。
 
 ### 12.6 代价与注意
 
-- **钩子站在循环的路上,同步等它回**。挂在播报上要挑一次运行没几条的(`toolFinished`、`turnDidEnd`、`runDidEnd`);挂在 `textDelta`、`thinking` 上,每一条增量都要等一次 MCP 往返,上屏跟着慢,server 慢时每条最多等一个时限。
-- **载荷每调一次整份传过去**。`requestWillSend`、`compactionWillRun`、`observationWillRecord`、`resultWillRecord`、`toolFinished` 的载荷带着整段上下文或截图(base64),一步可能有几十上百 KB;规则里再用 `${request}` 这种整串占位符,就是每步把它发一遍给 server。只取要用的字段(`call.name`、`step`)。
+- **钩子站在循环的路上,同步等它回**。挂在播报上要挑一次运行没几条的(`tools/result`、`agent/turn-end`、`agent/run-end`);挂在 `agent/assistant-stream-chunk`、`agent/assistant-stream-start` 上,每一条增量都要等一次 MCP 往返,上屏跟着慢,server 慢时每条最多等一个时限。
+- **载荷每调一次整份传过去**。`agent/request`、`agent/pre-compaction`、`agent/observation`、`tools/post-execute`、`tools/result` 的载荷带着整段上下文或截图(base64),一步可能有几十上百 KB;规则里再用 `${request}` 这种整串占位符,就是每步把它发一遍给 server。只取要用的字段(`call.name`、`step`)。
 - **不过放行,给结论的权与内建挂钩同级**:改写观察、回复、结果都在权内(第 4 节:取观察之后是最大的一项权)。能写 `~/.vela/hooks.json` 的进程就能让 Vela 按它调工具——与 `mcp.json`、agent 配置同一个信任级。给谁配、挂哪些点,用户自己把关。
 - **外部挂钩排在内建之后**:内建给了定论的点不再问它(空转识别拦下同参数重复的调用之后,它的规则不会再看到这一步)。
 - **没有真实的 server 试过**:只用假 server 验过(12.7);上真机要用户自己配一份 `hooks.json`。
@@ -376,3 +378,49 @@ await events.emit(RunDidEnd(…))                                               
 - **设置界面;自动监视 `hooks.json`**(现在每轮开头现读,或 `/reload`)。
 - **12.5 里对不上的三处**(`Stop`、`PostToolUse`、`UserPromptSubmit` 的 `decision: "block"`)要不要另给译法。
 - **真机验证**:还没在用户的机器上配过真实的 `hooks.json`。
+
+## 13. 事件名换成 DSH 的写法(2026-12-19)
+
+用户看过 Vela 与 DSH 的钩子对照后定:「名字改成跟 DSH 一致」。只改名字:事件的切法、载荷、结论与 Swift 里的类型名都不动。对照时顺带核出的三层缺口记在 13.4。
+
+### 13.1 规矩(按默认处理)
+
+- **位置相同的点用 DSH 的原名**:「步边界」是 `agent/pre-step`,「用户的话进来时」是 `agent/inbox/claimed`(都是读走一条的时候)。后一个 Vela 还能往后追加话,是 DSH 那个通知的超集。
+- **DSH 没有的点照它的写法新起**:做到它之前、能改的点用动作名(同 `agent/request`),或加 `pre-`(同 `agent/pre-step`);边沿用 `-start`、`-end`(同 `subagent/start`、`subagent/end`)。
+- **DSH 有而 Vela 还没有的点,名字留着不占**:`tools/execute`(包住执行)、`tools/change`(工具目录变了)、`agent/created`、`agent/disposed`、`agent/status`、`agent/inbox/inserted`、`agent/inbox/discarded`、`agent/error`,以及 `agent/assistant-stream` 本身——DSH 是一个事件带 start、chunk、end 三种帧,Vela 是两个事件,没有 end 帧(入账是会话日志的事,ADR-0033)。
+- **不与会话日志的事件名相混**:日志用 `turn/start`、`tool/result` 这样的写法,钩子一律带 `agent/` 或 `tools/`。
+
+### 13.2 对照
+
+| 点 | 原名 | 现名 | 来历 |
+|---|---|---|---|
+| 运行开始 | `runDidStart` | `agent/run-start` | 新起 |
+| 用户的话进来时 | `inputDidArrive` | `agent/inbox/claimed` | DSH 原名 |
+| 步边界 | `stepBoundary` | `agent/pre-step` | DSH 原名 |
+| 压缩之前 | `compactionWillRun` | `agent/pre-compaction` | 新起 |
+| 取观察之后 | `observationWillRecord` | `agent/observation` | 新起 |
+| 请求发出前 | `requestWillSend` | `agent/request` | DSH 原名(DSH 已标废弃) |
+| 请求出错后 | `requestDidFail` | `agent/request-error` | DSH 原名 |
+| 回复入账前 | `replyWillRecord` | `agent/reply` | 新起 |
+| 调用编排 | `planCalls` | `tools/plan` | 新起 |
+| 调用执行前 | `callWillExecute` | `tools/pre-execute` | DSH 原名 |
+| 工具结果入账前 | `resultWillRecord` | `tools/post-execute` | DSH 原名 |
+| 一轮收尾 | `turnWillEnd` | `agent/turn-stopping` | DSH 原名 |
+| 一轮结束 | `turnDidEnd` | `agent/turn-end` | 新起 |
+| 运行结束 | `runDidEnd` | `agent/run-end` | 新起 |
+| 思考中 | `thinking` | `agent/assistant-stream-start` | DSH `agent/assistant-stream` 的 start 帧 |
+| 文字增量 | `textDelta` | `agent/assistant-stream-chunk` | 同上,chunk 帧 |
+| 执行中 | `executing` | `tools/executing` | 新起 |
+| 执行完 | `toolFinished` | `tools/result` | DSH 原名 |
+
+### 13.3 落点、验证与影响
+
+- **落点**:只有 `LoopPoints.swift` 与 `LoopBroadcasts.swift` 里 18 个 `name`。能挂的名字表(`HookWire.eventNames`)、按名字挂的表、`hooks.json` 的校验都从它们派生,没有第二处写死。
+- **验证**:钉着名字的测试先换成现名、跑一遍见红,再改常量、同一批见绿(97 条全过):`LoopHooksTests` 的整轮轨迹(18 个名字各有断言)、`HookWireTests` 的翻译失败文案、`HookConfigTests` 与 `HookMountingTests` 的 `hooks.json` 夹具与报错位置、`LoopBatchTests` 的一条计数。
+- **影响**:`hooks.json` 里的事件名跟着换。写了旧名的文件整份不采用,报「认不得的事件」并列出能挂的名字;改名时用户的机器上还没有 `hooks.json`,没有东西要迁。报错、通知与调试日志里的事件名跟着换;会话日志里记的是挂钩名(如 `MCP:<server>/<tool>`),旧记录读回不受影响。12.5 右列换成现名。
+
+### 13.4 没做的
+
+- Swift 里的类型名没改(`CallWillExecute` 这些):DSH 的事件是字符串键,没有类型可对;改类型名要动几十处调用与测试,不改变对外行为。
+- 只对齐了名字,没有对齐切法。DSH 有而 Vela 没有的三层——包住执行的 `tools/execute`(超时策略、检查点策略、按住输入都挂在这)、执行前转人工审批的结论、工具目录变化的 `tools/change`——另议;Vela 现在的「调用执行前」与「工具结果入账前」能把整条执行器链前后夹住,插不进执行中间。
+- 登记处的形态没有动:事件实例仍是每个 Agent 一个(第 1 节第 6 条),不是一个全局的服务。
