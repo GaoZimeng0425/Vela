@@ -139,7 +139,7 @@ struct HookMountingTests {
     func mountsAndBlocks() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "check_action", "input":
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "check_action", "input":
             #"{"tool": "${call.name}", "ref": "${call.arguments.ref}"}"#
             ]]]), to: kit.url)
         let events = LoopEvents()
@@ -169,18 +169,18 @@ struct HookMountingTests {
     func serverError() async throws {
         let kit = try make(reachable: ["lab"], reply: { tool in tool == "broken" ? ("参数不对", true) : (Self.block, nil) })
         defer { clean(kit) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "broken"], ["server": "lab", "tool": "guard"]]]),
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "broken"], ["server": "lab", "tool": "guard"]]]),
                   to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         let first = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
         // 前面那条报错只算没意见,后面的照样问
         #expect(first == .block(detail: "不许删"))
-        #expect(kit.notes.all == ["钩子 MCP:lab/broken(callWillExecute)失败:参数不对"])
+        #expect(kit.notes.all == ["钩子 MCP:lab/broken(tools/pre-execute)失败:参数不对"])
         // 都报错时:写了 block 的那条拦下
         let kit2 = try make(reachable: ["lab"], reply: { _ in ("超时", true) })
         defer { clean(kit2) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "guard", "onFailure": "block"]]]), to: kit2.url)
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "guard", "onFailure": "block"]]]), to: kit2.url)
         let events2 = LoopEvents()
         await kit2.mounting.mount(events2)
         let second = try await events2.emit(CallWillExecute(step: 1, index: 0, call: click()))
@@ -191,7 +191,7 @@ struct HookMountingTests {
     func missingInput() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "check_action", "input":
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "check_action", "input":
             #"{"tool": "${call.nope}"}"#
             ]]]), to: kit.url)
         let events = LoopEvents()
@@ -199,14 +199,14 @@ struct HookMountingTests {
         let verdict = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
         #expect(verdict == .noOpinion)
         #expect(kit.lab.calls.isEmpty)  // 参数代不进去,不调
-        #expect(kit.notes.all == ["钩子 MCP:lab/check_action(callWillExecute)失败:载荷里没有「call.nope」"])
+        #expect(kit.notes.all == ["钩子 MCP:lab/check_action(tools/pre-execute)失败:载荷里没有「call.nope」"])
     }
 
     @Test("连不上的 server 上的规则不挂,报一次;每轮开头再试,还是连不上不再报")
     func unreachable() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "ok"], ["server": "ghost", "tool": "far"]]]), to: kit.url)
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "ok"], ["server": "ghost", "tool": "far"]]]), to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:lab/ok"])
@@ -219,13 +219,13 @@ struct HookMountingTests {
     func remounts() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
-        let one = try rules(["callWillExecute": [["server": "lab", "tool": "one"]]])
+        let one = try rules(["tools/pre-execute": [["server": "lab", "tool": "one"]]])
         try write(one, to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:lab/one"])
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "one"], ["server": "lab", "tool": "two"]],
-                             "textDelta": [["server": "lab", "tool": "tap"]]]), to: kit.url)
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "one"], ["server": "lab", "tool": "two"]],
+                             "agent/assistant-stream-chunk": [["server": "lab", "tool": "tap"]]]), to: kit.url)
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:lab/one", "MCP:lab/two"])
         #expect(events.hookNames(for: TextDelta.self) == ["MCP:lab/tap"])
@@ -239,7 +239,7 @@ struct HookMountingTests {
     func keepsLastGood() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "one"]]]), to: kit.url)
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "one"]]]), to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         try write(#"{"hooks": {"PreToolUse": []}}"#, to: kit.url)
@@ -261,7 +261,7 @@ struct HookMountingTests {
             return (Self.block, nil)
         })
         defer { clean(kit) }
-        try write(try rules(["callWillExecute": [["server": "lab", "tool": "slow"]]]), to: kit.url)
+        try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "slow"]]]), to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         let emit = Task { try await events.emit(CallWillExecute(step: 1, index: 0, call: click())) }
@@ -279,13 +279,13 @@ struct HookMountingTests {
             return (Self.block, nil)
         })
         defer { clean(kit) }
-        try write(#"{"hooks": {"callWillExecute": [{"server": "lab", "tool": "slow", "timeout": 0.2}]}}"#, to: kit.url)
+        try write(#"{"hooks": {"tools/pre-execute": [{"server": "lab", "tool": "slow", "timeout": 0.2}]}}"#, to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         // 时限没接上的话,这里会等底层那次回话、回成「拦下」
         let verdict = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
         #expect(verdict == .noOpinion)
-        #expect(kit.notes.all == ["钩子 MCP:lab/slow(callWillExecute)失败:等了 不到 1 秒 没回话"])
+        #expect(kit.notes.all == ["钩子 MCP:lab/slow(tools/pre-execute)失败:等了 不到 1 秒 没回话"])
     }
 
     @Test("没挂上的规则:server 连上了就挂上;之后再断开,重挂时再报一次")
@@ -293,7 +293,7 @@ struct HookMountingTests {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
         let ghost = #"{"server": "ghost", "tool": "far"}"#
-        try write("{\"hooks\": {\"callWillExecute\": [\(ghost)]}}", to: kit.url)
+        try write("{\"hooks\": {\"tools/pre-execute\": [\(ghost)]}}", to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self).isEmpty)
@@ -307,7 +307,7 @@ struct HookMountingTests {
         // server 断了(全部会话收掉,像 /reload 那样)且连不回来:换了版重挂,这条没挂上,再报一次
         kit.lab.reachable = ["lab"]
         await kit.client.reconnectAll()
-        try write("{\"hooks\": {\"callWillExecute\": [\(ghost), {\"server\": \"lab\", \"tool\": \"near\"}]}}", to: kit.url)
+        try write("{\"hooks\": {\"tools/pre-execute\": [\(ghost), {\"server\": \"lab\", \"tool\": \"near\"}]}}", to: kit.url)
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:lab/near"])
         #expect(kit.notes.all.count == 2)
