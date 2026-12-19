@@ -160,9 +160,18 @@ enum LivePointHitTest {
     static let messagingTimeout: Float = 0.1
 
     /// `selfWindowBlocks`:自家窗口盖住该点时返回 nil(坐标点击用);默认越过(指点的覆盖层就是自家窗口)。
+    /// 自家「对点击不存在」的窗口(`ClickThroughWindows`,指点的覆盖窗)两条路都越过:
+    /// 它平时全穿透,挡住这一点的其实是它下面的窗口
     static func topmostForeignPID(at point: CGPoint, selfWindowBlocks: Bool = false) -> pid_t? {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return topmostForeignPID(at: point, in: windows, selfWindowBlocks: selfWindowBlocks,
+                                 clickThrough: ClickThroughWindows.current)
+    }
+
+    /// 纯函数(测试喂合成的窗口清单):清单前到后。`clickThrough`:对点击不存在的自家窗口号
+    static func topmostForeignPID(at point: CGPoint, in windows: [[String: Any]], selfWindowBlocks: Bool,
+                                  clickThrough: Set<CGWindowID>) -> pid_t? {
         for window in windows {  // 前到后
             guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
@@ -170,7 +179,8 @@ enum LivePointHitTest {
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
             else { continue }
             if FrontmostApp.isSelf(pid) {
-                if selfWindowBlocks { return nil }
+                let number = (window[kCGWindowNumber as String] as? NSNumber).map { CGWindowID($0.uint32Value) }
+                if selfWindowBlocks, number.map({ clickThrough.contains($0) }) != true { return nil }
                 continue
             }
             // 最上层盖住该点的是普通窗口(层 0)才查;菜单栏、Dock、浮动面板、悬浮覆盖层 → nil,

@@ -98,8 +98,8 @@ flowchart TD
 
 | 模块 | 职责 | 内部依赖 | 关键实现 |
 |---|---|---|---|
-| `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、`--selftest`、事件节点适配器与默认路由表 | 20 个库（`ProcessRunner` 经 ShortcutsBridge / CommonTools 传递） | `AppEnvironment`、`main.swift` |
-| `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`DictationFlow`、`AgentSessions`、`SessionReads`、`ChatFeed` |
+| `Vela`（可执行） | 组装根、菜单栏、设置、对话窗口、指点工具栏与覆盖窗、`--selftest`、事件节点适配器与默认路由表 | 20 个库（`ProcessRunner` 经 ShortcutsBridge / CommonTools 传递） | `AppEnvironment`、`main.swift` |
+| `Session` | 会话编排、会话记录、指点、对话消息流 | Transcriber / ComputerUse / StatusSurface / Speaker / UsageStats / ScreenContext / AgentCore | `SessionCoordinator`、`MainAgentRunner`、`WorkerAgentRunner`、`UtteranceCapture`、`PointingLoader`、`DictationFlow`、`AgentSessions`、`SessionReads`、`ChatFeed` |
 | `SessionCore` | 会话核心(ADR-0033):只追加的事件日志、收件口、投影与登记处、JSONL 持久化与投影缓存、旧记录转换要的补收尾 | —（零依赖） | `SessionLog`、`SessionEvent`、`AgentInbox`、`SessionStore`、`SessionPersistenceBinding`、`JSONLSessionPersistence` |
 | `AgentCore` | 决策内核与跨能力类型 | SessionCore | `AgentLoop`、`LoopEvents`、`HookWire` / `LoopExternal`(外部挂钩的线格式)、`SessionRequestAssembly`、`ToolResultSlimming`、`RuleTableGateKeeper`、`ContextState`、`PermissionState` |
 | `MCPServer` | MCP 客户端(ADR-0018):`mcp.json` 解析、本地 server 进程自管、远程 Streamable HTTP、工具投影与参数回转、会话(退避重连、调用超时、空闲断开)、钩子的两个入口(先连规则涉及的 server、按规则的时限调一次,ADR-0028 第 12 节) | AgentCore;MCP 官方 swift-sdk(外部) | `MCPClient`、`MCPClient+Hooks`、`MCPSession`、`MCPMountedTools`、`StdioServerProcess`、`LoginShellPath` |
@@ -131,6 +131,7 @@ sequenceDiagram
     participant HK as HotkeyCenter
     participant SC as SessionCoordinator
     participant UC as UtteranceCapture
+    participant PC as PointingController（指点）
     participant HUB as EventHub
     participant MAIN as 主 Agent（MainAgentRunner）
     participant W as 干活 Agent（WorkerAgentRunner）
@@ -140,8 +141,12 @@ sequenceDiagram
     用户->>HK: 按住 Agent 热键
     HK->>SC: press(.agent)
     SC->>UC: run(until: release)（只管收音，不取消主 Agent）
+    UC->>PC: begin（浮出指点工具栏与覆盖窗，工具键开始响应）
+    用户->>PC: 装填指点工具（点工具栏 / 按住工具键），在屏上指
+    PC->>PC: 手势 → 查元素、钉住（后台，各带预算）→ 屏上留记号
     用户->>HK: 松开
-    UC->>HUB: input.utterance（原话 + 选区；按住热键时指点栏为空）
+    PC-->>UC: 这一场的指点（按先后）
+    UC->>HUB: input.utterance（原话 + 选区 + 这一场的指点）
     UC->>J: utterance（含录音）
     HUB->>MAIN: 投递（在跑就进插队格，空闲就开一轮）
     MAIN->>MAIN: AgentLoop（不观察屏幕；工具只有派活 / 停止任务 / 翻记录 / 记下来）
@@ -205,7 +210,7 @@ sequenceDiagram
 - **MCP 与 skill**（ADR-0016 第 1、3 条、ADR-0018,2026-12-17 落地;主 Agent 用 skill 见 ADR-0030）设置界面 2026-12-20 落地(设置窗口的「Agent 配置」页,ADR-0038;文件仍可手改,运行中用 `/reload` 重新读,不自动监视,ADR-0031)。还开着的:主 Agent 调 MCP 工具的放行没在真机上验过(ADR-0037);远程 server 只支持写死的请求头,没有 OAuth;MCP 出了问题不进事件总线,主 Agent 不知道;SDK 0.12.1 的回包里没有 `structuredContent`。
 - **循环的钩子与循环健壮性**：ADR-0028 第 8 节两步都已落地（2026-12-17 至 12-18）——事件实例、22 个事件、循环每个时刻一行调用;ADR-0026 的各批次也已合并:用量读记与显示、估算锚定、出错重试、输出被截断、被打断的半句入账、一步多调用、空转识别三路信号、收尾一问、思考内容回传(设置里默认开;实施记录见 ADR-0026 第 14–19 节与第 5 节)。MCP 的钩子 2026-12-19 已接上(规则写在 `~/.vela/hooks.json`,14 个点与 4 种播报都能挂,ADR-0028 第 12 节)。钩子规则的设置界面 2026-12-20 有了(ADR-0038)。还开着的:用户配置的钩子来源(跑命令那一种)、钩子文件的自动重读(ADR-0028 第 9、12.8 节);真机复测还没做——重试、截断、并行读图都只在测试里用假模型验过(接口截断时流的原始形状探过了,应用怎么处理那条路没有);接口行为先按智谱官方文档核对过(2026-12-18,ADR-0026 第 18 节:补了结束原因里的「超出上下文窗口」与 429 里重试无用的一批),同日晚又做了一轮真实接口探针(第 19 节:截断时调用分片的样子、思考回传被接受且计入输入、32 路并发没有 429、没观察到缓存命中)。
 - **HandToken**：`EventCore.HandToken` 已有实现与测试，生产代码没有调用方。
-- **指点**：P1 已落地（hit-test → ref 钉住 → 「用户指了」）；覆盖窗、工具栏、工具键、圈选、截图工具属 P2/P3（ADR-0019）。
+- **指点**：P1 / P2 已落地（2026-12-20）——hit-test → ref 钉住 → 「用户指了」；收音期间浮出工具栏、覆盖窗收手势、工具键按住装填，图钉与圈选两件（ADR-0019）。还开着的：真机手感与观感、Electron 上的圈选命中率都没验；圈选的裁剪小图没做；截图工具属 P3。
 - 已有的调试入口：`VELA_AGENT_DEMO=1`（跳过收音跑全管道）、`VELA_AGENT_POINTS`（假指点）、`VELA_EVENT_DEMO=1`、`--selftest`。
 
 ## 六、构建与部署

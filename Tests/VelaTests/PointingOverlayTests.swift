@@ -6,8 +6,9 @@ import Testing
 
 /// 覆盖窗(ADR-0019 P2 第 2 条):坐标换算、手势判定、接管开关、屏幕插拔、会话外不建窗。
 /// 全程用假窗与假屏清单——测试进程跑在用户正在用的机器上,不建真窗盖屏。
+/// `.serialized`:「对点击不存在的窗口」登记表是进程里共用的一份,几条测试同时开关覆盖窗会互相覆盖
 @MainActor
-@Suite("PointingOverlay", .timeLimit(.minutes(1)))
+@Suite("PointingOverlay", .serialized, .timeLimit(.minutes(1)))
 struct PointingOverlayTests {
     // MARK: - 假件
 
@@ -26,11 +27,18 @@ struct PointingOverlayTests {
     @MainActor
     private final class FakeWindow: OverlayWindowing {
         let frame: NSRect
+        /// 假窗的号:从 1000 起一个一个发,登记表的测试要认它们
+        let overlayWindowID: CGWindowID
         var ignoresMouseEvents = true
         var contentView: NSView?
         private(set) var shown = false
         private(set) var out = false
-        init(frame: NSRect) { self.frame = frame }
+        private static var nextID: CGWindowID = 1000
+        init(frame: NSRect) {
+            self.frame = frame
+            self.overlayWindowID = Self.nextID
+            Self.nextID += 1
+        }
         func show() { shown = true; out = false }
         func orderOut() { out = true }
     }
@@ -186,6 +194,23 @@ struct PointingOverlayTests {
         #expect(primaryWindow?.out == true)
     }
 
+    @Test("对点击不存在:屏上的层登记进「这个点上盖着谁」的查询,装填着也照旧;end 清空")
+    func registersClickThrough() {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame), FakeScreen(Self.secondaryFrame)]), recorder)
+
+        overlay.begin()
+        let ids = Set(recorder.made.map(\.overlayWindowID))
+        #expect(ids.count == 2 && ClickThroughWindows.current == ids)
+
+        overlay.setLoaded(.pin)
+        #expect(ClickThroughWindows.current == ids)
+
+        overlay.end()
+        #expect(ClickThroughWindows.current.isEmpty)
+    }
+
     @Test("end 之后 setLoaded / show / cancelGesture 都不把窗口建回来;再 begin 才有")
     func afterEndStaysDown() {
         _ = NSApplication.shared
@@ -250,5 +275,31 @@ struct PointingOverlayTests {
         #expect(panel.collectionBehavior.contains(.ignoresCycle))
         #expect(panel.frame == Self.primaryFrame)
         #expect(panel.isVisible == false)  // 从不 orderFront:测试不往用户屏上盖窗
+    }
+
+    @Test("鼠标事件的位置经真窗口换算(建窗不显示):窗口里的点 → AppKit 全局 → 屏幕点,报出去的图钉落在按下处")
+    func eventLocationThroughRealWindow() throws {
+        _ = NSApplication.shared
+        // 窗口摆在 AppKit (300, 100) 起、800×600;主屏整块高 1000
+        let frame = NSRect(x: 300, y: 100, width: 800, height: 600)
+        let panel = try #require(PointingOverlay.makeWindow(frame: frame) as? NSPanel)
+        let view = PointingOverlayView(frame: NSRect(origin: .zero, size: frame.size))
+        panel.contentView = view
+        view.loadedTool = { .pin }
+        view.primaryHeight = { 1000 }
+        var reported: PointingGesture?
+        view.onGestureDone = { reported = $0 }
+
+        // 窗口里的点 (50, 500):AppKit 全局 (350, 600) → 屏幕点 (350, 400)
+        let location = NSPoint(x: 50, y: 500)
+        let number = Int(panel.windowNumber)
+        view.mouseDown(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0, windowNumber: number,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        view.mouseUp(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: location, modifierFlags: [], timestamp: 0, windowNumber: number,
+            context: nil, eventNumber: 2, clickCount: 1, pressure: 0)))
+        #expect(reported == .pin(CGPoint(x: 350, y: 400)))
+        #expect(panel.isVisible == false)
     }
 }

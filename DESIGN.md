@@ -420,6 +420,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - 状态浮窗 → `@docs/design/status-panel.md`
 - 放行卡 → `@docs/design/approval-card.md`
 - 任务卡 → `@docs/design/task-card.md`
+- 指点工具栏(与覆盖窗)→ `@docs/design/pointing-toolbar.md`
 
 ## Do's and Don'ts
 

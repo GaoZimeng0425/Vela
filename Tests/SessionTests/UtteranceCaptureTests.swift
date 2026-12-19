@@ -30,6 +30,11 @@ struct UtteranceCaptureTests {
         var captured: [CapturedUtterance] = []
     }
 
+    struct Failing: Transcribing {
+        func begin() async throws -> AsyncStream<PartialTranscript> { AsyncStream { $0.finish() } }
+        func endAndFinalize() async throws -> FinalTranscript { throw CancellationError() }
+    }
+
     /// 代替覆盖窗与工具栏(ADR-0019 P2):记下开、收、作废的先后,收的时候交出事先备好的指点
     final class Pointing: PointingCollecting {
         var log: [String] = []
@@ -41,6 +46,7 @@ struct UtteranceCaptureTests {
             return points
         }
         func cancel() async { log.append("cancel") }
+        func settle(handedOver: Bool) async { log.append("settle(\(handedOver))") }
     }
 
     private func capture(_ text: String, selection: String = "", sink: Sink, panel: Panel = Panel(),
@@ -165,7 +171,7 @@ struct UtteranceCaptureTests {
         let release = ReleaseSignal()
         release.fire()
         await capture("把这个删掉", sink: sink, pointing: pointing).run(until: release)
-        #expect(pointing.log == ["begin", "finish"])
+        #expect(pointing.log == ["begin", "finish", "settle(true)"])
         let captured = sink.captured.first
         #expect(captured?.pointedCount == 2)
         #expect(captured?.said == PointingMessage.render(transcript: "把这个删掉", pointed: pointing.points))
@@ -178,7 +184,21 @@ struct UtteranceCaptureTests {
         let release = ReleaseSignal()
         release.abandon()
         await capture("不要了", sink: Sink(), pointing: pointing).run(until: release)
-        #expect(pointing.log == ["begin", "cancel"])
+        #expect(pointing.log == ["begin", "cancel", "settle(false)"])  // 作废时放掉钉住的元素;之后的「没交出去」再放一次无事发生
+    }
+
+    @Test("收下了指点却没交出去(没听到内容、转写失败):钉住的元素放掉")
+    func notHandedOverReleasesPins() async {
+        let pointing = Pointing()
+        let release = ReleaseSignal()
+        release.fire()
+        await capture("  ", sink: Sink(), pointing: pointing).run(until: release)
+        #expect(pointing.log == ["begin", "finish", "settle(false)"])
+
+        let failing = UtteranceCapture(transcriber: Failing(), status: Panel(), pointing: pointing,
+                                       onUtterance: { _ in Issue.record("转写失败居然交了") })
+        await failing.run(until: release)
+        #expect(pointing.log == ["begin", "finish", "settle(false)", "begin", "finish", "settle(false)"])
     }
 }
 

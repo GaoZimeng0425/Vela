@@ -3,9 +3,10 @@ import KeyboardShortcuts
 import Testing
 @testable import HotkeyCenter
 
-/// 指点的工具键(ADR-0019 第 3 条):默认组合跟着 Agent 键的修饰键走;录过的不再跟着变;与别的热键不重复
+/// 指点的工具键(ADR-0019 第 3 条):默认组合跟着 Agent 键的修饰键走;录过的不再跟着变;与别的热键不重复。
+/// `.serialized`:几条测试读写的是同一份快捷键注册表
 @MainActor
-@Suite("PointingToolKey", .timeLimit(.minutes(1)))
+@Suite("PointingToolKey", .serialized, .timeLimit(.minutes(1)))
 struct PointingToolKeyTests {
     /// 录没录过的记号放这里,不碰真实的用户默认值
     private let flags = UserDefaults(suiteName: "vela-tests.pointing-tool-key.\(UUID().uuidString)")!
@@ -51,6 +52,30 @@ struct PointingToolKeyTests {
         PointingToolKeys.userRecorded(.pin, shortcut: nil, defaults: flags)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin)
                 == KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .shift]))
+    }
+
+    @Test("只在收音期间启用(验收 ⑤):装上监听就算空闲(重启之后也不占键);启用并装上监听后才响应;结束再停用")
+    func activeTogglesEnabling() async {
+        // 重启之后的状态:组合记在设置里,库里没有停用记录
+        PointingToolKey.allCases.forEach {
+            KeyboardShortcuts.setShortcut(PointingToolKey.defaultShortcut(for: $0, agent: nil), for: $0.name)
+        }
+        KeyboardShortcuts.enable(PointingToolKey.allCases.map(\.name))
+        let keys = PointingToolKeys(onDown: { _ in }, onUp: { _ in })
+        keys.install()
+        defer { clearShortcuts() }
+        // 装上监听、让出几拍(监听是异步装上的):空闲,不响应
+        for _ in 0..<20 { await Task.yield() }
+        #expect(KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { !KeyboardShortcuts.isEnabled(for: $0) })
+        keys.setActive(true)
+        var enabled = false
+        for _ in 0..<50 where !enabled {  // 监听是异步装上的,让出几拍
+            await Task.yield()
+            enabled = KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { KeyboardShortcuts.isEnabled(for: $0) }
+        }
+        #expect(enabled)
+        keys.setActive(false)
+        #expect(KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { !KeyboardShortcuts.isEnabled(for: $0) })
     }
 
     @Test("查重:主热键、对话窗口热键、另一个工具键占着的组合都认得出;重录自己的不算")

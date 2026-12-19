@@ -92,6 +92,7 @@ public final class UtteranceCapture: SessionMode {
         } catch {
             partials.cancel()
             _ = await finishing?.value
+            await pointing?.settle(handedOver: false)
             status.show(.error("收音失败:\(error.localizedDescription)"))
             sound.playError()
             return
@@ -102,7 +103,9 @@ public final class UtteranceCapture: SessionMode {
         if !Task.isCancelled, !release.isAbandoned {
             await hand(over: final.text, pointed: await finishing?.value ?? [])
         } else {
-            _ = await finishing?.value  // 松手之后才被打断的:指点收完了,只是这句不交
+            // 松手之后才被打断的:指点收完了,只是这句不交——钉住的元素放掉
+            _ = await finishing?.value
+            await pointing?.settle(handedOver: false)
             status.show(.idle)
         }
         await record(final, holdMs: holdMs, finalizeMs: finalizeMs)
@@ -119,12 +122,14 @@ public final class UtteranceCapture: SessionMode {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
             status.show(.idle)
+            await pointing?.settle(handedOver: false)  // 指了却没说出话:钉住的元素放掉
             return
         }
         let selection = await selectedText()
         // 取选区要等一会儿:这期间被打断(Esc / 点按)就不交
         guard !Task.isCancelled else {
             status.show(.idle)
+            await pointing?.settle(handedOver: false)
             return
         }
         let fits = selection.count <= Self.selectionLimit
@@ -132,6 +137,7 @@ public final class UtteranceCapture: SessionMode {
         onUtterance(CapturedUtterance(transcript: text, said: PointingMessage.render(transcript: text, pointed: pointed),
                                       selection: fits ? selection : "", omittedSelectionLength: fits ? 0 : selection.count,
                                       pointedCount: pointed.count))
+        await pointing?.settle(handedOver: true)
         status.show(.idle)  // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)
     }
 

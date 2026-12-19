@@ -63,9 +63,11 @@ public final class PointingToolKeys {
         self.onUp = onUp
     }
 
-    /// 开始听按下与松开(装一次)
+    /// 开始听按下与松开(装一次)。装上就是空闲:先停用——库的停用状态只在内存里、不跨启动保留,
+    /// 组合却记在设置里:不在这一步停用,下次启动 ⌥1 / ⌥2 一启动就占着,要等第一场收音结束才放
     public func install() {
         guard listeners.isEmpty else { return }
+        KeyboardShortcuts.disable(PointingToolKey.allCases.map(\.name))
         listeners = PointingToolKey.allCases.map { key in
             Task { @MainActor [weak self] in
                 for await type in KeyboardShortcuts.events(for: key.name) {

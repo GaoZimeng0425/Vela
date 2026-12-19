@@ -224,7 +224,8 @@ struct PointingToolbarView: View {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 Text("\(tool.number)")
                     .font(DesignTokens.Typography.lead)
-                Image(systemName: tool == .pin ? "pin" : "lasso")
+                // 圈选用虚线圆圈,不用 `lasso`:那个符号带个小尾巴,像个聊天气泡
+                Image(systemName: tool == .pin ? "pin" : "circle.dashed")
                     .font(DesignTokens.Typography.iconSm)
             }
             .foregroundStyle(loaded ? DesignTokens.Colors.primary : DesignTokens.Colors.textSecondary)

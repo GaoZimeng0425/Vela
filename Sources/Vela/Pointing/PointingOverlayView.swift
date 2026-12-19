@@ -11,6 +11,7 @@ private enum InkAlpha {
     static let markerBackdrop: CGFloat = 0.65  // 记号胶囊的底(黑)
     static let markerBorder: CGFloat = 0.2     // 记号胶囊一圈细边(白)
     static let markerLabel: CGFloat = 0.7      // 记号里「角色「标签」」的白
+    static let strokeHalo: CGFloat = 0.7      // 笔迹下面那层黑边的浓度(按笔迹自己的浓度等比)
 }
 
 /// 覆盖窗的内容视图(每块屏的层装一个):收鼠标手势(图钉 / 圈选)、画进行中的笔画、
@@ -40,6 +41,8 @@ final class PointingOverlayView: NSView {
     /// 描边宽度:`DESIGN.md` 没有对应的令牌(它只管玻璃卡上的东西),这里照工单定死
     private static let inFlightWidth: CGFloat = 2
     private static let finishedWidth: CGFloat = 1
+    /// 黑边往两侧各宽出多少
+    private static let haloWidth: CGFloat = 1
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -101,11 +104,10 @@ final class PointingOverlayView: NSView {
         needsDisplay = true
     }
 
-    /// 事件位置 → AppKit 全局坐标(底左原点);换算成屏幕点在各手势入口自己做
+    /// 事件位置 → AppKit 全局坐标(底左原点):窗口坐标 → 视图所在坐标系之外(即窗口)→ 屏幕;换算成屏幕点在各手势入口自己做
     private func appKitPoint(of event: NSEvent) -> CGPoint {
         guard let window else { return event.locationInWindow }
-        let base = convert(event.locationInWindow, from: nil)
-        return window.convertFromScreen(NSRect(origin: base, size: .zero)).origin
+        return window.convertPoint(toScreen: convert(event.locationInWindow, to: nil))
     }
 
     // MARK: - 画
@@ -131,6 +133,11 @@ final class PointingOverlayView: NSView {
             path.line(to: viewPoint(of: point))
         }
         if closed { path.close() }
+        // 先垫一层黑边:白笔迹画在浅色内容上(白底的文档、网页)也看得见
+        path.lineWidth = width + Self.haloWidth * 2
+        NSColor.black.withAlphaComponent(alpha * InkAlpha.strokeHalo).setStroke()
+        path.stroke()
+        path.lineWidth = width
         NSColor.white.withAlphaComponent(alpha).setStroke()
         path.stroke()
     }

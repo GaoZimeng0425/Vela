@@ -1,10 +1,13 @@
 import AppKit
+import ScreenContext
 import Session
 
 /// 覆盖窗的能力面:`PointingOverlay` 只依赖这个协议,测试注入假窗记录调用(不建真窗盖用户的屏)。
 @MainActor
 protocol OverlayWindowing: AnyObject {
     var frame: NSRect { get }
+    /// 系统窗口号(窗口清单里 `kCGWindowNumber` 的那个数):登记成「对点击不存在」用
+    var overlayWindowID: CGWindowID { get }
     var ignoresMouseEvents: Bool { get set }
     var contentView: NSView? { get set }
     /// 呈现:置前但绝不夺焦点
@@ -21,6 +24,8 @@ final class PointingOverlayPanel: NSPanel {
 }
 
 extension PointingOverlayPanel: OverlayWindowing {
+    var overlayWindowID: CGWindowID { CGWindowID(windowNumber) }
+
     func show() { orderFrontRegardless() }  // 只置前,不 makeKey、不激活 app
 
     func orderOut() { orderOut(nil) }  // NSWindow 只有带参的 orderOut(_:);协议收窄为无参
@@ -157,6 +162,7 @@ final class PointingOverlay {
             layer.window.show()
             layers.append(layer)
         }
+        registerClickThrough()
     }
 
     private func makeLayer(frame: NSRect) -> Layer {
@@ -179,6 +185,14 @@ final class PointingOverlay {
     private func tearAllDown() {
         for layer in layers { layer.window.orderOut() }
         layers = []
+        ClickThroughWindows.replace(with: [])
+    }
+
+    /// 现在屏上的层登记成「对点击不存在」:干活 Agent 查「这个点上盖着谁家的窗口」时越过它们,
+    /// 收音期间在跑的后台任务的坐标点击才不会丢了目标。装填着也照旧登记——它只在人正指点的片刻
+    /// 接管鼠标,平时全穿透(窗口号 0 = 假窗没有号,不登记)
+    private func registerClickThrough() {
+        ClickThroughWindows.replace(with: Set(layers.map(\.window.overlayWindowID).filter { $0 != 0 }))
     }
 
     /// 装填与手势一起定穿透:没装填全穿透;装填了都不穿透;手势进行中只有它所在的屏不穿透,
