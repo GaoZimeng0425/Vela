@@ -54,6 +54,8 @@ public struct JSONLSessionPersistenceOptions: Sendable {
     /// 警告的去处(名字与投影缓存那边一致):截撕裂尾之类的可恢复事件报在这里,
     /// 对应 DSH 的 logger.warn(index.ts:1030)。nil 时吞掉。
     public var warningHandler: (@Sendable (String) -> Void)?
+    /// 写得慢的报告(ADR-0024 4.7 第 8 条的「计时」):一批事件从进缓冲到落盘超过阈值时报一行;缺省只带钟、不报。
+    public var writeTiming = SessionWriteTiming()
 }
 
 // MARK: - 文件身份与修订
@@ -530,7 +532,8 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
             backend: self, id: sessionId, header: header, access: .write,
             cursor: 0, materialized: false, inheritedEventCount: entry.inheritedEventCount,
             windowMilliseconds: options.liveWriteBatchMaxDelayMilliseconds,
-            windowScheduler: options.windowScheduler)
+            windowScheduler: options.windowScheduler,
+            writeTiming: options.writeTiming)
         // 句柄就绪:当前席位还是自己那条 .constructing 才上岗。
         let adopted = stateLock.withLock { () -> Bool in
             if case .constructing? = writers[sessionId] {
@@ -559,7 +562,8 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
                     backend: self, id: id, header: entry.header, access: .read,
                     cursor: 0, materialized: false, inheritedEventCount: entry.inheritedEventCount,
                     windowMilliseconds: options.liveWriteBatchMaxDelayMilliseconds,
-                    windowScheduler: options.windowScheduler)
+                    windowScheduler: options.windowScheduler,
+                    writeTiming: options.writeTiming)
             }
             guard let path = try findLog(id) else {
                 throw SessionPersistenceError.notFound(sessionId: id)
@@ -569,7 +573,8 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
                 backend: self, id: id, header: stored.header, access: .read,
                 cursor: 0, materialized: true, inheritedEventCount: stored.inheritedEventCount,
                 windowMilliseconds: options.liveWriteBatchMaxDelayMilliseconds,
-                windowScheduler: options.windowScheduler)
+                windowScheduler: options.windowScheduler,
+                writeTiming: options.writeTiming)
         }
         // 写:先原子认领进程内席位(storage.ts:428-436);此后无论怎么失败都回滚认领,
         // 保留原始诊断(index.ts:539-557)。
@@ -595,7 +600,8 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
                     primed: stored.events,
                     lease: lease,
                     windowMilliseconds: options.liveWriteBatchMaxDelayMilliseconds,
-                    windowScheduler: options.windowScheduler)
+                    windowScheduler: options.windowScheduler,
+                    writeTiming: options.writeTiming)
                 // 句柄就绪:当前席位还是自己这条认领才上岗;不再属于自己时不动别人的席位,
                 // 放开自己的租约后按占用拒(防御,原子认领下不应发生)。
                 let adopted = stateLock.withLock { () -> Bool in
