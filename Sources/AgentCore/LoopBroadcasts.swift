@@ -14,7 +14,7 @@ public struct Thinking: LoopEvent, Equatable {
 
     public init(step: Int) { self.step = step }
 
-    public static let name = "thinking"
+    public static let name = "agent/assistant-stream-start"
 }
 
 /// 文字增量:模型每吐一段字
@@ -24,7 +24,7 @@ public struct TextDelta: LoopEvent, Equatable {
 
     public init(_ text: String) { self.text = text }
 
-    public static let name = "textDelta"
+    public static let name = "agent/assistant-stream-chunk"
 }
 
 /// 执行中:每个调用送进执行器之前
@@ -38,7 +38,7 @@ public struct Executing: LoopEvent, Equatable {
         self.call = call
     }
 
-    public static let name = "executing"
+    public static let name = "tools/executing"
 }
 
 /// 执行完:调用返回
@@ -52,7 +52,7 @@ public struct ToolFinished: LoopEvent, Equatable {
         self.result = result
     }
 
-    public static let name = "toolFinished"
+    public static let name = "tools/result"
 }
 
 /// 入账:账上每追加一条会话条目(含中止补配对)。带着账序号与模型回复的请求戳。
