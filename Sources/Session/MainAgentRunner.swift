@@ -105,6 +105,9 @@ public final class MainAgentRunner {
     let retryPolicy: RetryPolicy
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
     let events = LoopEvents()
+    /// 内建挂钩都注册完之后调,往事件实例上挂别的来源(MCP 的钩子,ADR-0028 第 12 节);每轮开头调一次
+    /// (开场那一轮与之后排队的每一轮;实例跨轮长住,所以每轮都要调)。不给就什么都不挂
+    let mountHooks: (@Sendable (LoopEvents) async -> Void)?
 
     /// 当前这场对话与它的收件口;一条输入都没收过、也没接回旧对话时为 nil
     public internal(set) var session: SessionLog?
@@ -198,7 +201,8 @@ public final class MainAgentRunner {
         skillCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int = 30,
-        retryPolicy: RetryPolicy = RetryPolicy()
+        retryPolicy: RetryPolicy = RetryPolicy(),
+        mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil
     ) {
         self.model = model
         self.tools = tools
@@ -214,6 +218,7 @@ public final class MainAgentRunner {
         self.compactor = compactor
         self.maxSteps = maxSteps
         self.retryPolicy = retryPolicy
+        self.mountHooks = mountHooks
         // 注册的先后就是收到的先后(ADR-0028 第 4 节):先是运行器自己的消息列表与浮窗,然后是挂在点上的——
         // 请求尾部的状态块与记忆目录、重试策略、收尾一问、空转识别、一步多调用的规则
         registerObservations(on: events)
@@ -375,6 +380,9 @@ public final class MainAgentRunner {
                 break
             }
             guard !opening.isEmpty else { break }
+            // 这一轮真要开了才挂(收件口已空、只来收尾的那一圈不连 server):别的来源的挂钩排在内建之后;
+            // 规则表换了版就摘掉重挂(ADR-0028 第 12 节)
+            await mountHooks?(events)
             beginTurn(opening)
             await runTurn(session, inbox: inbox, opening: opening)
             // 这一轮里落下的检查点与压缩失败都不改消息列表的视图(检查点那条不改样子,失败不出行),

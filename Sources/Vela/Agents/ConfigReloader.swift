@@ -10,6 +10,8 @@ final class ConfigReloader {
         let skillsDirectory: URL
         /// 现读 mcp.json、断开全部已开的 server
         let reloadMCP: @MainActor () async -> MCPMounting.ReloadReport
+        /// 现读 hooks.json(ADR-0028 第 12 节)。挂着的钩子不在这时换:主 Agent 下一轮开头按新表重挂
+        let reloadHooks: @MainActor () async -> HookMounting.Report
         /// 一份 profile 建一个干活 Agent(组装根接好模型、工具、MCP、skill)
         let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner
         /// 换干活 Agent 与路由;`routeProblem`:路由表因此没采用时的一句说明
@@ -44,17 +46,27 @@ final class ConfigReloader {
         agents.problems.forEach { DebugLog.write("Agent 配置:\($0)") }
         skills.problems.forEach { DebugLog.write("Skill 没加载成:\($0)") }
         let mcp = await parts.reloadMCP()
+        let hooks = await parts.reloadHooks()
         let (swap, routeProblem) = await parts.replaceWorkers(agents.profiles.map(parts.makeWorker))
-        let text = Self.summary(mcp: mcp, skills: skills, agentProblems: agents.problems, swap: swap, routeProblem: routeProblem)
+        let text = Self.summary(mcp: mcp, hooks: hooks, skills: skills, agentProblems: agents.problems, swap: swap,
+                                routeProblem: routeProblem)
         DebugLog.write(text)
         return text
     }
 
-    /// 摘要:「已重新加载:MCP …;skill …;Agent 配置 …」。问题只带第一条,其余见日志
-    static func summary(mcp: MCPMounting.ReloadReport, skills: SkillLibrary.Loaded, agentProblems: [String],
-                        swap: AgentAssembly.WorkerSwap, routeProblem: String?) -> String {
-        "已重新加载:" + [mcpPart(mcp), skillPart(skills), agentPart(agentProblems, swap: swap, routeProblem: routeProblem)]
-            .joined(separator: ";")
+    /// 摘要:「已重新加载:MCP …;钩子规则 …;skill …;Agent 配置 …」。问题只带第一条,其余见日志
+    static func summary(mcp: MCPMounting.ReloadReport, hooks: HookMounting.Report, skills: SkillLibrary.Loaded,
+                        agentProblems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?) -> String {
+        "已重新加载:" + [mcpPart(mcp), hookPart(hooks), skillPart(skills),
+                          agentPart(agentProblems, swap: swap, routeProblem: routeProblem)].joined(separator: ";")
+    }
+
+    private static func hookPart(_ report: HookMounting.Report) -> String {
+        var text = "钩子规则 \(report.rules) 条"
+        if let first = report.problems.first {
+            text += "(hooks.json 没采用,沿用上一份:\(first)\(more(report.problems)))"
+        }
+        return text
     }
 
     private static func mcpPart(_ report: MCPMounting.ReloadReport) -> String {

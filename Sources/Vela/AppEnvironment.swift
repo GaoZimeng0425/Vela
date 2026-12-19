@@ -97,6 +97,8 @@ final class AppEnvironment: ObservableObject {
     let mcp: MCPMounting
     /// skill 注入(ADR-0016 第 3 条):干活 Agent 开工时现读 ~/.vela/skills
     let skills: SkillMount
+    /// MCP 的钩子(ADR-0028 第 12 节):读 ~/.vela/hooks.json,把规则挂到主 Agent 与每个干活 Agent 的事件实例上
+    let hooks: HookMounting
     /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
     let permissionOptions: PermissionOptions
     /// 运行中重新加载配置(/reload):见 reloadConfiguration
@@ -280,6 +282,10 @@ final class AppEnvironment: ObservableObject {
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp
         self.skills = skills
+        // MCP 的钩子(ADR-0028 第 12 节):与 MCP 工具共用同一个客户端、同一份 mcp.json;出了事记日志并用状态浮窗提示
+        let hooks = HookMounting(configURL: VelaHome.url("hooks.json"), client: mcp.client, mcpConfig: { mcp.loadConfig() },
+                                 announce: { text in notice.announce(.error(text, area: .node)) })
+        self.hooks = hooks
         let workerKinds = workerProfiles.map(\.id)
         // 默认表与校验它的规则按同一份 agent 类型清单建(BuiltinRoutes.startup),入口重载器换规则时也用这份清单
         let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
@@ -370,7 +376,9 @@ final class AppEnvironment: ObservableObject {
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
                 skillText: { names in await skills.prompt(named: names) },
                 // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
-                status: statusArbiter.presenter(for: .workerRetry))
+                status: statusArbiter.presenter(for: .workerRetry),
+                // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
+                mountHooks: { events in await hooks.mount(events) })
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
@@ -387,7 +395,9 @@ final class AppEnvironment: ObservableObject {
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
-                model: brainModel, modelName: ModelPreferences.brainModel))
+                model: brainModel, modelName: ModelPreferences.brainModel),
+            // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
+            mountHooks: { events in await hooks.mount(events) })
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
@@ -413,7 +423,7 @@ final class AppEnvironment: ObservableObject {
         self.triggers = triggers
         triggers.report(startupLoad)
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由
-        configReloader = ConfigReloader.live(mcp: mcp, makeWorker: makeWorker, agents: agents, triggers: triggers,
+        configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
                                              routes: routeLoader)
         Task { @MainActor [agents, taskBoardStartup] in
             await triggers.startWatching()
