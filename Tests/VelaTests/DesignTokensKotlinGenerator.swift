@@ -22,39 +22,50 @@ enum DesignTokensKotlinGenerator {
             " * 每个常量上面一行是它在文档里的路径与原值。阴影、按下时的不透明度、细边的宽度只写在文档的正文里,不在这里。",
             " *",
             " * - 颜色是 0xAARRGGBB 的 Long,可以直接交给 Compose 的 `Color(Long)`;不透明度按 255 档取整。",
-            " * - 圆角与间距是 dp 的数值(文档里的 1px 在手机上读作 1dp)。",
-            " * - 字号是文档里的原值(Mac 上的 pt);在手机上换算成多少 sp,由 Compose 主题统一做一次(DESIGN.md「Mobile (Android)」)。",
+            " *   只给手机的 `colors.mobile.*` 去掉组名放进 Colors(如 `backdrop`)。",
+            " * - 圆角与间距是 dp 的数值(文档里 1px 就是 Mac 上的 1pt,在手机上读作 1dp)。",
+            " * - 字号取手机自己的档(文档的 `typography.mobile-*`),名字与 Mac 的档相同:文字档读作 sp、跟着系统字体大小缩放;",
+            " *   `icon-` 开头的四档是图标,读作 dp、不随系统字体缩放(`followsFontScale` 为假)。见 DESIGN.md「Mobile (Android)」。",
             " */",
             "object DesignTokens {",
-            "    /** 一档字号:size 是文档里的原值,weight 是 100–900 的字重,monospace 为真时用等宽字体 */",
-            "    data class FontSpec(val size: Float, val weight: Int, val monospace: Boolean)",
+            "    /**",
+            "     * 一档字号:size 是手机上的数值,weight 是 100–900 的字重,monospace 为真时用等宽字体;",
+            "     * followsFontScale 为真时 size 读作 sp、跟着系统字体大小缩放,为假时读作 dp(图标)",
+            "     */",
+            "    data class FontSpec(val size: Float, val weight: Int, val monospace: Boolean, val followsFontScale: Boolean)",
             "",
             "    /** 一档动效:时长(毫秒)与三次贝塞尔缓动的两个控制点——CSS 缓动名的标准定义,与 macOS 的同名曲线一致 */",
             "    data class MotionSpec(val durationMillis: Int, val x1: Float, val y1: Float, val x2: Float, val y2: Float)",
             "",
         ]
-        lines += try colors(tokens.colors)
+        lines += colors(tokens.colors, mobile: tokens.mobileColors)
         lines += lengths(tokens.radius, objectName: "Radius")
         lines += lengths(tokens.spacing, objectName: "Spacing")
-        lines += typography(tokens.typography)
-        lines += try motion(tokens.motion)
+        lines += typography(tokens.mobileTypography, mac: tokens.typography)
+        lines += motion(tokens.motion)
         lines += ["}", ""]
         return lines.joined(separator: "\n")
     }
 
     // MARK: - 各组
 
-    private static func colors(_ tokens: [DesignTokenSet.ColorToken]) throws -> [String] {
+    /// 两端共用的颜色照文档的先后;`colors.mobile.*` 去掉组名:与顶层同名的替换那一个,其余接在最后
+    private static func colors(_ shared: [DesignTokenSet.ColorToken], mobile: [DesignTokenSet.ColorToken]) -> [String] {
+        let replacing = Dictionary(uniqueKeysWithValues: mobile.map { ($0.name, $0) })
+        let topLevelNames = Set(shared.filter { $0.group == nil }.map(\.name))
+        let tokens = shared.map { $0.group == nil ? replacing[$0.name] ?? $0 : $0 }
+            + mobile.filter { !topLevelNames.contains($0.name) }
         var lines = ["    object Colors {"]
         var openGroup: String?
-        var seen = Set<String>()
         func closeGroup() {
-            if openGroup != nil { lines += ["        }", ""] }
+            guard openGroup != nil else { return }
+            lines.removeLast()
+            lines += ["        }", ""]
             openGroup = nil
         }
         for token in tokens {
             let indent: String
-            if let group = token.group {
+            if let group = token.group, group != DesignTokenSet.mobileGroup {
                 if openGroup != group {
                     closeGroup()
                     lines.append("        object \(DesignTokensGenerator.typeCase(group)) {")
@@ -65,10 +76,8 @@ enum DesignTokensKotlinGenerator {
                 closeGroup()
                 indent = "        "
             }
-            let name = kotlinName(token.name)
-            guard seen.insert(name).inserted else { throw DesignTokensGenerator.Unsupported(key: token.key) }
             lines.append("\(indent)/** \(token.key) · \(token.raw) */")
-            lines.append("\(indent)const val \(name): Long = \(argb(token.color))")
+            lines.append("\(indent)const val \(kotlinName(token.name)): Long = \(argb(token.color))")
             lines.append("")
         }
         closeGroup()
@@ -89,31 +98,32 @@ enum DesignTokensKotlinGenerator {
         return lines
     }
 
-    private static func typography(_ tokens: [DesignTokenSet.FontToken]) -> [String] {
+    /// 字号取手机的档(`typography.mobile-*`),名字与 Mac 的档相同;`icon-` 开头的四档是图标,用 dp、不随系统字体缩放
+    private static func typography(_ mobile: [DesignTokenSet.FontToken], mac: [DesignTokenSet.FontToken]) -> [String] {
+        let macSizes = Dictionary(uniqueKeysWithValues: mac.map { ($0.name, $0.size) })
         var lines = ["    object Typography {"]
-        for token in tokens {
-            lines.append("        /** typography.\(token.name) · \(token.family) \(shown(token.size))px \(token.weight) */")
+        for token in mobile {
+            let followsFontScale = !token.name.hasPrefix("icon-")
+            lines.append("        /** \(token.key) · \(token.family) \(shown(token.size))px \(token.weight)"
+                         + "(Mac 那档 \(shown(macSizes[token.name] ?? 0))px) */")
             lines.append("        val \(kotlinName(token.name)) = FontSpec(size = \(float(token.size)), weight = \(token.weight),"
-                         + " monospace = \(token.monospaced))")
+                         + " monospace = \(token.monospaced), followsFontScale = \(followsFontScale))")
         }
         lines.append("    }")
         lines.append("")
         return lines
     }
 
-    private static func motion(_ tokens: [DesignTokenSet.MotionToken]) throws -> [String] {
+    private static func motion(_ tokens: [DesignTokenSet.MotionToken]) -> [String] {
         // CSS 缓动名的标准控制点;macOS 的 easeIn / easeOut / easeInOut 是同一组
         let curves: [DesignTokenSet.Timing: [Double]] = [
             .easeInOut: [0.42, 0, 0.58, 1], .easeOut: [0, 0, 0.58, 1], .easeIn: [0.42, 0, 1, 1], .linear: [0, 0, 1, 1],
         ]
         var lines = ["    object Motion {"]
         for token in tokens {
-            guard token.milliseconds == token.milliseconds.rounded() else {
-                throw DesignTokensGenerator.Unsupported(key: "motion.\(token.name).duration")
-            }
             let points = curves[token.timing]!.map(float)
-            lines.append("        /** motion.\(token.name) · \(shown(token.milliseconds))ms \(token.timing.rawValue) */")
-            lines.append("        val \(kotlinName(token.name)) = MotionSpec(durationMillis = \(Int(token.milliseconds)),"
+            lines.append("        /** motion.\(token.name) · \(token.milliseconds)ms \(token.timing.rawValue) */")
+            lines.append("        val \(kotlinName(token.name)) = MotionSpec(durationMillis = \(token.milliseconds),"
                          + " x1 = \(points[0]), y1 = \(points[1]), x2 = \(points[2]), y2 = \(points[3]))")
         }
         lines.append("    }")

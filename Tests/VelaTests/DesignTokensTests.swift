@@ -44,8 +44,10 @@ struct DesignTokensTests {
         #expect(text.contains("public static let stateChange = Animation.easeInOut(duration: 0.2)"))
         #expect(text.contains("public static let surfaceFade = Animation.easeIn(duration: 0.35)"))
         #expect(text.contains("public static let surfaceFadeDuration: TimeInterval = 0.35"))
-        // components 不生成
+        // components 不生成;只给手机的令牌(colors.mobile.*、typography.mobile-*)也不生成
         #expect(!text.contains("glassCard"))
+        #expect(!text.contains("backdrop"))
+        #expect(!text.contains("mobile"))
     }
 
     @Test("生成器撞上不认识的写法就报出是哪个令牌,不悄悄跳过")
@@ -67,6 +69,36 @@ struct DesignTokensTests {
         #expect(throws: DesignTokensGenerator.Unsupported.self) { try DesignTokensKotlinGenerator.render(overOpaque) }
         let kotlinKeyword = DesignDoc(entries: [.init(key: "rounded.object", value: "8px")])
         #expect(try DesignTokensKotlinGenerator.render(kotlinKeyword).contains("const val `object`: Float = 8f"))
+        // 下面这些两端都要报出来
+        func motion(_ duration: String) -> DesignDoc {
+            DesignDoc(entries: [.init(key: "motion.pop.duration", value: duration), .init(key: "motion.pop.timingFunction", value: "ease-in")])
+        }
+        func font(_ name: String) -> [DesignDoc.Entry] {
+            [.init(key: "typography.\(name).fontSize", value: "12px"), .init(key: "typography.\(name).fontWeight", value: "400")]
+        }
+        let rejected: [(String, DesignDoc)] = [
+            ("小数毫秒", motion("200.5ms")),
+            ("时长过长", motion("10001ms")),
+            ("时长不写单位", motion("200")),
+            ("名字大写", DesignDoc(entries: [.init(key: "rounded.Big", value: "8px")])),
+            ("名字数字打头", DesignDoc(entries: [.init(key: "spacing.2x", value: "8px")])),
+            ("组名带下划线", DesignDoc(entries: [.init(key: "colors.glass_x.a", value: "#000000")])),
+            ("转成代码名后重名", DesignDoc(entries: [.init(key: "colors.a-b", value: "#000000"), .init(key: "colors.a--b", value: "#FFFFFF")])),
+            ("手机缺一档字号", DesignDoc(entries: font("body"))),
+            ("手机多一档字号", DesignDoc(entries: font("body") + font("mobile-body") + font("mobile-lead"))),
+            ("圆角没有手机专用的档", DesignDoc(entries: [.init(key: "rounded.mobile-sm", value: "8px")])),
+            ("顶层的 mobile- 颜色", DesignDoc(entries: [.init(key: "colors.mobile-page", value: "#000000")])),
+        ]
+        for (reason, doc) in rejected {
+            #expect(throws: DesignTokensGenerator.Unsupported.self, "\(reason)") { try DesignTokensGenerator.render(doc) }
+            #expect(throws: DesignTokensGenerator.Unsupported.self, "\(reason)") { try DesignTokensKotlinGenerator.render(doc) }
+        }
+        // 一档对一档就收:Mac 那份只出 body,Kotlin 那份的 body 取手机的值
+        let paired = DesignDoc(entries: font("body") + [.init(key: "typography.mobile-body.fontSize", value: "16px"),
+                                                         .init(key: "typography.mobile-body.fontWeight", value: "400")])
+        #expect(try DesignTokensGenerator.render(paired).contains("Font.system(size: 12, weight: .regular)"))
+        #expect(try DesignTokensKotlinGenerator.render(paired)
+            .contains("val body = FontSpec(size = 16f, weight = 400, monospace = false, followsFontScale = true)"))
     }
 
     @Test("Kotlin 那份认得这份文档用到的全部写法,不依赖 Android 与 Compose")
@@ -81,8 +113,16 @@ struct DesignTokensTests {
         #expect(text.contains("const val shadeTop: Long = 0x47000000L"))
         #expect(text.contains("const val window: Float = 30f"))
         #expect(text.contains("const val xxl: Float = 24f"))
-        #expect(text.contains("val label = FontSpec(size = 11f, weight = 500, monospace = false)"))
-        #expect(text.contains("val monoCaption = FontSpec(size = 11f, weight = 400, monospace = true)"))
+        // 只给手机的颜色去掉组名放进 Colors;嵌套组的末尾不留空行
+        #expect(text.contains("const val backdrop: Long = 0xFF000000L"))
+        #expect(text.contains("const val edge: Long = 0x1AFFFFFFL\n        }"))
+        // 字号取手机的档、名字同 Mac;文字档跟着系统字体缩放,图标档不跟
+        #expect(text.contains("val label = FontSpec(size = 14f, weight = 500, monospace = false, followsFontScale = true)"))
+        #expect(text.contains("val monoCaption = FontSpec(size = 14f, weight = 400, monospace = true, followsFontScale = true)"))
+        #expect(text.contains("val body = FontSpec(size = 16f, weight = 400, monospace = false, followsFontScale = true)"))
+        #expect(text.contains("val title = FontSpec(size = 20f, weight = 600, monospace = false, followsFontScale = true)"))
+        #expect(text.contains("val iconLg = FontSpec(size = 21f, weight = 500, monospace = false, followsFontScale = false)"))
+        #expect(!text.contains("mobileBody"))
         #expect(text.contains("val stateChange = MotionSpec(durationMillis = 200, x1 = 0.42f, y1 = 0f, x2 = 0.58f, y2 = 1f)"))
         #expect(text.contains("val surfaceFade = MotionSpec(durationMillis = 350, x1 = 0.42f, y1 = 0f, x2 = 1f, y2 = 1f)"))
         #expect(!text.contains("glassCard"))

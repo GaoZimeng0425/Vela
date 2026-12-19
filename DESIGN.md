@@ -27,6 +27,8 @@ colors:
     raised-bottom: "rgba(0, 0, 0, 0.46)"
     highlight: "rgba(255, 255, 255, 0.16)"
     edge: "rgba(255, 255, 255, 0.10)"
+  mobile:
+    backdrop: "#000000"
 typography:
   caption:
     fontFamily: -apple-system
@@ -75,6 +77,55 @@ typography:
   icon-lg:
     fontFamily: -apple-system
     fontSize: 18px
+    fontWeight: 500
+  # 手机专用的字号档(见「Mobile (Android)」):与上面一档对一档,起点是 Mac 那档 +3,两端各自可调
+  mobile-caption:
+    fontFamily: sans-serif
+    fontSize: 13px
+    fontWeight: 400
+  mobile-label:
+    fontFamily: sans-serif
+    fontSize: 14px
+    fontWeight: 500
+  mobile-mono-caption:
+    fontFamily: monospace
+    fontSize: 14px
+    fontWeight: 400
+  mobile-mono:
+    fontFamily: monospace
+    fontSize: 15px
+    fontWeight: 400
+  mobile-body:
+    fontFamily: sans-serif
+    fontSize: 16px
+    fontWeight: 400
+  mobile-body-strong:
+    fontFamily: sans-serif
+    fontSize: 16px
+    fontWeight: 500
+  mobile-lead:
+    fontFamily: sans-serif
+    fontSize: 19px
+    fontWeight: 500
+  mobile-title:
+    fontFamily: sans-serif
+    fontSize: 20px
+    fontWeight: 600
+  mobile-icon-xs:
+    fontFamily: sans-serif
+    fontSize: 13px
+    fontWeight: 600
+  mobile-icon-sm:
+    fontFamily: sans-serif
+    fontSize: 15px
+    fontWeight: 600
+  mobile-icon-md:
+    fontFamily: sans-serif
+    fontSize: 18px
+    fontWeight: 500
+  mobile-icon-lg:
+    fontFamily: sans-serif
+    fontSize: 21px
     fontWeight: 500
 rounded:
   sm: 8px
@@ -233,6 +284,9 @@ components:
     textColor: "{colors.primary}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
+  mobile-page:
+    backgroundColor: "{colors.mobile.backdrop}"
+    textColor: "{colors.primary}"
 ---
 
 ## Overview
@@ -380,26 +434,27 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 人不在 Mac 前时,手机上的 Vela 看着它干活、替它放行(ADR-0036)。手机照这份文件画,不另起一套风格:同一种墨玻璃、同一盏琥珀、同一套用词。这一节只写上面的原则在手机上怎么兑现、哪些不适用;手机上各个界面怎么拼,写在各自的界面说明里。
 
-**令牌两端共用**:文件头的令牌是两端唯一的出处。同一次生成产出 Mac 的 `Sources/StatusSurface/DesignTokens.swift` 与手机的 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(纯 Kotlin 常量,Compose 主题在它上面包一层),都不要手改。手机不另起颜色、圆角、字号、动效的档;真要一档只在手机上用的,先加进文件头并写明理由,同 Mac。界面代码只引用令牌,不写死数值。
+**令牌两端共用**:文件头的令牌是两端唯一的出处。同一次生成产出 Mac 的 `Sources/StatusSurface/DesignTokens.swift` 与手机的 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(纯 Kotlin 常量,Compose 主题在它上面包一层),都不要手改。只给手机的令牌带 `mobile` 记号,只进手机那份,现在有两样:字号档(`typography.mobile-*`,手机读的距离和习惯与 Mac 不同)和玻璃面身后的底色({colors.mobile.backdrop},Mac 身后是用户的桌面,用不着它)。再要一档只在手机上用的,同样先加进文件头并写明理由。界面代码只引用令牌,不写死数值。
 
-**单位**:圆角、间距、描边、点击区里的 px 在手机上读作 dp。字号用 sp,跟着系统的字体大小设置缩放。
+**单位**:文件头的 px 就是 Mac 上的 pt;圆角、间距、描边、点击区,连同正文里写的 pt,在手机上都是 1pt 读作 1dp。字号例外,见下一条。
 
-**字号**:档名、用途、字重两端一样,界面代码只引用档名。每档在手机上是多少 sp,在 Compose 主题里统一换算一次,不在界面里逐处调;换算的倍数待定(2026-12-19)。只用系统字体:正文用系统默认的字体(中文随系统),代码与工具名用系统的等宽字体——SF Pro 与 SF Mono 只许用在苹果平台,手机不打包任何字体。
+**字号**:手机有自己的字号档(`typography.mobile-*`),与 Mac 的档一档对一档、档名与用途相同,界面代码照样只引用档名。数值的起点是 Mac 那档 +3(正文 13 → 16,标题 17 → 20),两端各自可调,改一端不牵动另一端。文字的档读作 sp,跟着系统的字体大小设置缩放;图标的四档(`mobile-icon-*`)读作 dp,不随系统字体缩放(见「图标」)。只用系统字体:正文用系统默认的无衬线字体(中文随系统),代码与工具名用系统的等宽字体——SF Pro 与 SF Mono 只许用在苹果平台,手机不打包任何字体。
 
-**墨玻璃**:还是「Elevation & Depth」那一张方子、那三层,换成手机上的零件——
+**玻璃面身后:纯黑**。Mac 上玻璃浮在用户的桌面上;手机的页面铺满全屏,玻璃面身后是纯黑({colors.mobile.backdrop},页面的底就是 {components.mobile-page})。黑上再叠压暗的渐变看不出来,所以手机上的层次不靠压暗,靠白阶与细边:浮层、气泡、工具行照样叠 {colors.fill} 到 {colors.fill-emphasis} 的白阶,带 {colors.glass.edge} 的细边。身后固定是黑,不用在亮、暗两种桌面上分别看。
+
+**墨玻璃**:还是「Elevation &amp; Depth」那一张方子、那三层,换成手机上的零件——
 
 1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开。更早的系统没有模糊,退成纯半透明:叠色、边与光照旧,只是不糊。
-2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1px 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
+2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
 3. **固定深色**:不跟随系统的浅色模式。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
-4. **玻璃面身后是什么待定(2026-12-19)**:Mac 上是用户的桌面;手机的页面铺满全屏,身后可以是手机的桌面壁纸,也可以是一块纯深色的底。
 
 **触控**:画出来的样子照刻度,点得到的范围不小于 48dp(Android 的无障碍准则)。图形不到 48dp 的(图标按钮、胶囊按钮、权限档选择器)往外扩一圈透明的触控区,不把图形放大;相邻两个能点的东西之间至少留 {spacing.sm}。
 
 **控件的状态**:手机没有悬停。按下照「控件的状态」:整颗变淡(不透明度 0.65),带 {motion.micro-interaction} 的短淡入;不用 Material 的水波纹——同一个「按下」全应用一种做法。点不了的不响应按下。
 
-**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
+**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion &amp; Micro-interaction」里「减少动态效果」那一条处理。
 
-**图标**:SF Symbols 只许用在苹果平台,手机上换成一套开源的图标库,全应用只用一套,字号仍从四档里选;用哪一套待定(2026-12-19)。应用的标记仍是帆形 logo,做成白色的矢量图。
+**图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
 
 **手机上不适用的**:
 

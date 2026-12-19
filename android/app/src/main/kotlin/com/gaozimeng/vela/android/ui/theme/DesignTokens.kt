@@ -9,12 +9,17 @@ package com.gaozimeng.vela.android.ui.theme
  * 每个常量上面一行是它在文档里的路径与原值。阴影、按下时的不透明度、细边的宽度只写在文档的正文里,不在这里。
  *
  * - 颜色是 0xAARRGGBB 的 Long,可以直接交给 Compose 的 `Color(Long)`;不透明度按 255 档取整。
- * - 圆角与间距是 dp 的数值(文档里的 1px 在手机上读作 1dp)。
- * - 字号是文档里的原值(Mac 上的 pt);在手机上换算成多少 sp,由 Compose 主题统一做一次(DESIGN.md「Mobile (Android)」)。
+ *   只给手机的 `colors.mobile.*` 去掉组名放进 Colors(如 `backdrop`)。
+ * - 圆角与间距是 dp 的数值(文档里 1px 就是 Mac 上的 1pt,在手机上读作 1dp)。
+ * - 字号取手机自己的档(文档的 `typography.mobile-*`),名字与 Mac 的档相同:文字档读作 sp、跟着系统字体大小缩放;
+ *   `icon-` 开头的四档是图标,读作 dp、不随系统字体缩放(`followsFontScale` 为假)。见 DESIGN.md「Mobile (Android)」。
  */
 object DesignTokens {
-    /** 一档字号:size 是文档里的原值,weight 是 100–900 的字重,monospace 为真时用等宽字体 */
-    data class FontSpec(val size: Float, val weight: Int, val monospace: Boolean)
+    /**
+     * 一档字号:size 是手机上的数值,weight 是 100–900 的字重,monospace 为真时用等宽字体;
+     * followsFontScale 为真时 size 读作 sp、跟着系统字体大小缩放,为假时读作 dp(图标)
+     */
+    data class FontSpec(val size: Float, val weight: Int, val monospace: Boolean, val followsFontScale: Boolean)
 
     /** 一档动效:时长(毫秒)与三次贝塞尔缓动的两个控制点——CSS 缓动名的标准定义,与 macOS 的同名曲线一致 */
     data class MotionSpec(val durationMillis: Int, val x1: Float, val y1: Float, val x2: Float, val y2: Float)
@@ -89,8 +94,10 @@ object DesignTokens {
 
             /** colors.glass.edge · rgba(255, 255, 255, 0.10) */
             const val edge: Long = 0x1AFFFFFFL
-
         }
+
+        /** colors.mobile.backdrop · #000000 */
+        const val backdrop: Long = 0xFF000000L
     }
 
     object Radius {
@@ -124,30 +131,30 @@ object DesignTokens {
     }
 
     object Typography {
-        /** typography.caption · -apple-system 10px 400 */
-        val caption = FontSpec(size = 10f, weight = 400, monospace = false)
-        /** typography.label · -apple-system 11px 500 */
-        val label = FontSpec(size = 11f, weight = 500, monospace = false)
-        /** typography.mono-caption · SF Mono 11px 400 */
-        val monoCaption = FontSpec(size = 11f, weight = 400, monospace = true)
-        /** typography.mono · SF Mono 12px 400 */
-        val mono = FontSpec(size = 12f, weight = 400, monospace = true)
-        /** typography.body · -apple-system 13px 400 */
-        val body = FontSpec(size = 13f, weight = 400, monospace = false)
-        /** typography.body-strong · -apple-system 13px 500 */
-        val bodyStrong = FontSpec(size = 13f, weight = 500, monospace = false)
-        /** typography.lead · -apple-system 16px 500 */
-        val lead = FontSpec(size = 16f, weight = 500, monospace = false)
-        /** typography.title · -apple-system 17px 600 */
-        val title = FontSpec(size = 17f, weight = 600, monospace = false)
-        /** typography.icon-xs · -apple-system 10px 600 */
-        val iconXs = FontSpec(size = 10f, weight = 600, monospace = false)
-        /** typography.icon-sm · -apple-system 12px 600 */
-        val iconSm = FontSpec(size = 12f, weight = 600, monospace = false)
-        /** typography.icon-md · -apple-system 15px 500 */
-        val iconMd = FontSpec(size = 15f, weight = 500, monospace = false)
-        /** typography.icon-lg · -apple-system 18px 500 */
-        val iconLg = FontSpec(size = 18f, weight = 500, monospace = false)
+        /** typography.mobile-caption · sans-serif 13px 400(Mac 那档 10px) */
+        val caption = FontSpec(size = 13f, weight = 400, monospace = false, followsFontScale = true)
+        /** typography.mobile-label · sans-serif 14px 500(Mac 那档 11px) */
+        val label = FontSpec(size = 14f, weight = 500, monospace = false, followsFontScale = true)
+        /** typography.mobile-mono-caption · monospace 14px 400(Mac 那档 11px) */
+        val monoCaption = FontSpec(size = 14f, weight = 400, monospace = true, followsFontScale = true)
+        /** typography.mobile-mono · monospace 15px 400(Mac 那档 12px) */
+        val mono = FontSpec(size = 15f, weight = 400, monospace = true, followsFontScale = true)
+        /** typography.mobile-body · sans-serif 16px 400(Mac 那档 13px) */
+        val body = FontSpec(size = 16f, weight = 400, monospace = false, followsFontScale = true)
+        /** typography.mobile-body-strong · sans-serif 16px 500(Mac 那档 13px) */
+        val bodyStrong = FontSpec(size = 16f, weight = 500, monospace = false, followsFontScale = true)
+        /** typography.mobile-lead · sans-serif 19px 500(Mac 那档 16px) */
+        val lead = FontSpec(size = 19f, weight = 500, monospace = false, followsFontScale = true)
+        /** typography.mobile-title · sans-serif 20px 600(Mac 那档 17px) */
+        val title = FontSpec(size = 20f, weight = 600, monospace = false, followsFontScale = true)
+        /** typography.mobile-icon-xs · sans-serif 13px 600(Mac 那档 10px) */
+        val iconXs = FontSpec(size = 13f, weight = 600, monospace = false, followsFontScale = false)
+        /** typography.mobile-icon-sm · sans-serif 15px 600(Mac 那档 12px) */
+        val iconSm = FontSpec(size = 15f, weight = 600, monospace = false, followsFontScale = false)
+        /** typography.mobile-icon-md · sans-serif 18px 500(Mac 那档 15px) */
+        val iconMd = FontSpec(size = 18f, weight = 500, monospace = false, followsFontScale = false)
+        /** typography.mobile-icon-lg · sans-serif 21px 500(Mac 那档 18px) */
+        val iconLg = FontSpec(size = 21f, weight = 500, monospace = false, followsFontScale = false)
     }
 
     object Motion {

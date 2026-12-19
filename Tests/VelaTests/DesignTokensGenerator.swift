@@ -77,7 +77,8 @@ struct DesignDoc {
 }
 
 /// 文件头的令牌按组解析、校验好的样子(ADR-0029 第 3 节的映射,ADR-0036 第 3.8 节加了 Kotlin 一份)。
-/// Swift 与 Kotlin 两份生成文件都从这里取:写法认不认得只在这里判一次,两份不会一份收一份拒。
+/// Swift 与 Kotlin 两份生成文件都从这里取:写法认不认得、名字合不合规、有没有重名,只在这里判一次,两份不会一份收一份拒。
+/// 手机专用的令牌带 `mobile` 记号(`colors.mobile.*`、`typography.mobile-*`),单独放,只有 Kotlin 那份用。
 /// `components` 不解析——它是文档里的组合说明,没有独立的数值
 struct DesignTokenSet {
     struct ColorToken {
@@ -98,6 +99,8 @@ struct DesignTokenSet {
     }
 
     struct FontToken {
+        /// 文档里的路径(`typography.mobile-body`);name 是去掉 `mobile-` 之后的档名(`body`)
+        let key: String
         let name: String
         let family: String
         let size: Double
@@ -113,40 +116,77 @@ struct DesignTokenSet {
 
     struct MotionToken {
         let name: String
-        let milliseconds: Double
+        /// 整数毫秒,0–10000
+        let milliseconds: Int
         let timing: Timing
     }
 
+    /// 两端共用的颜色
     let colors: [ColorToken]
+    /// `colors.mobile.*`:只给手机的颜色
+    let mobileColors: [ColorToken]
     let radius: [LengthToken]
     let spacing: [LengthToken]
+    /// Mac 的字号档
     let typography: [FontToken]
+    /// `typography.mobile-*`:手机的字号档,与 `typography` 一档对一档(档名相同的集合)
+    let mobileTypography: [FontToken]
     let motion: [MotionToken]
 
+    static let mobileGroup = "mobile"
+    static let mobilePrefix = "mobile-"
+
     init(_ doc: DesignDoc) throws {
-        colors = try Self.colors(doc)
+        let allColors = try Self.colors(doc)
+        colors = allColors.filter { $0.group != Self.mobileGroup }
+        mobileColors = allColors.filter { $0.group == Self.mobileGroup }
         radius = try Self.lengths(doc, group: "rounded")
         spacing = try Self.lengths(doc, group: "spacing")
-        typography = try Self.records(doc, group: "typography").map { name, fields in
-            guard let size = fields["fontSize"].flatMap({ Double($0.replacingOccurrences(of: "px", with: "")) }),
-                  let weight = fields["fontWeight"].flatMap(Int.init) else { throw Unsupported(key: "typography.\(name)") }
-            guard (1...9).contains(weight / 100), weight % 100 == 0 else { throw Unsupported(key: "typography.\(name).fontWeight") }
-            return FontToken(name: name, family: fields["fontFamily"] ?? "", size: size, weight: weight)
-        }
+        let fonts = try Self.fonts(doc)
+        typography = fonts.filter { $0.key == "typography.\($0.name)" }
+        mobileTypography = fonts.filter { $0.key != "typography.\($0.name)" }
         motion = try Self.records(doc, group: "motion").map { name, fields in
-            guard let milliseconds = fields["duration"].flatMap({ Double($0.replacingOccurrences(of: "ms", with: "")) }),
-                  let timing = fields["timingFunction"] else { throw Unsupported(key: "motion.\(name)") }
+            guard let duration = fields["duration"], duration.hasSuffix("ms"),
+                  let milliseconds = Int(duration.dropLast(2)), (0...10_000).contains(milliseconds),
+                  let timing = fields["timingFunction"] else { throw Unsupported(key: "motion.\(name).duration") }
             guard let curve = Timing(rawValue: timing) else { throw Unsupported(key: "motion.\(name).timingFunction") }
             return MotionToken(name: name, milliseconds: milliseconds, timing: curve)
+        }
+        // 手机的字号档与 Mac 的一档对一档:缺了哪档、多了哪档都报出来
+        let macNames = typography.map(\.name), mobileNames = mobileTypography.map(\.name)
+        if let missing = macNames.first(where: { !mobileNames.contains($0) }) {
+            throw Unsupported(key: "typography.\(Self.mobilePrefix)\(missing)")
+        }
+        if let extra = mobileTypography.first(where: { !macNames.contains($0.name) }) { throw Unsupported(key: extra.key) }
+        // 各组之内转成代码里的名字后不能撞(`a-b` 与 `a--b` 都转成 `aB`)
+        let colorGroups = Dictionary(grouping: allColors, by: \.group).values
+        for names in colorGroups.map({ $0.map { ($0.name, $0.key) } })
+            + [radius, spacing].map({ $0.map { ($0.name, $0.key) } })
+            + [typography, mobileTypography].map({ $0.map { ($0.name, $0.key) } })
+            + [motion.map { ($0.name, "motion.\($0.name)") }] {
+            try Self.checkUnique(names)
         }
     }
 
     typealias Unsupported = DesignTokensGenerator.Unsupported
 
+    /// 令牌名与组名只许小写字母、数字、连字符,字母打头——两种语言转出来的名字才都合法
+    private static func checkName(_ name: String, key: String) throws {
+        guard name.range(of: "^[a-z][a-z0-9-]*$", options: .regularExpression) != nil else { throw Unsupported(key: key) }
+    }
+
+    private static func checkUnique(_ names: [(name: String, key: String)]) throws {
+        var seen = Set<String>()
+        for (name, key) in names where !seen.insert(DesignTokensGenerator.camelCase(name)).inserted { throw Unsupported(key: key) }
+    }
+
     private static func colors(_ doc: DesignDoc) throws -> [ColorToken] {
         try doc.entries.filter { $0.key.hasPrefix("colors.") }.map { entry in
             let path = entry.key.split(separator: ".").dropFirst().map(String.init)
-            guard (1...2).contains(path.count), let color = doc.color(entry.key),
+            for part in path { try checkName(part, key: entry.key) }
+            // `mobile` 只认作组名;顶层的 `mobile-…` 颜色读不出是不是只给手机,不收
+            guard (1...2).contains(path.count), path.count == 2 || !path[0].hasPrefix(mobileGroup),
+                  let color = doc.color(entry.key),
                   [color.red, color.green, color.blue].allSatisfy((0...255).contains), (0...1).contains(color.opacity)
             else { throw Unsupported(key: entry.key) }
             return ColorToken(key: entry.key, raw: entry.value, group: path.count == 2 ? path[0] : nil, name: path.last!, color: color)
@@ -157,7 +197,21 @@ struct DesignTokenSet {
         try doc.entries.filter { $0.key.hasPrefix("\(group).") }.map { entry in
             let parts = entry.key.split(separator: ".").map(String.init)
             guard parts.count == 2, let value = doc.number(entry.key) else { throw Unsupported(key: entry.key) }
+            try checkName(parts[1], key: entry.key)
+            // 圆角与间距两端同值,还没有只给手机的档
+            guard !parts[1].hasPrefix(mobileGroup) else { throw Unsupported(key: entry.key) }
             return LengthToken(key: entry.key, raw: entry.value, name: parts[1], value: value)
+        }
+    }
+
+    private static func fonts(_ doc: DesignDoc) throws -> [FontToken] {
+        try records(doc, group: "typography").map { name, fields in
+            guard let size = fields["fontSize"].flatMap({ Double($0.replacingOccurrences(of: "px", with: "")) }),
+                  let weight = fields["fontWeight"].flatMap(Int.init) else { throw Unsupported(key: "typography.\(name)") }
+            guard (1...9).contains(weight / 100), weight % 100 == 0 else { throw Unsupported(key: "typography.\(name).fontWeight") }
+            let tier = name.hasPrefix(mobilePrefix) ? String(name.dropFirst(mobilePrefix.count)) : name
+            try checkName(tier, key: "typography.\(name)")
+            return FontToken(key: "typography.\(name)", name: tier, family: fields["fontFamily"] ?? "", size: size, weight: weight)
         }
     }
 
@@ -168,6 +222,8 @@ struct DesignTokenSet {
         for entry in doc.entries where entry.key.hasPrefix("\(group).") {
             let parts = entry.key.split(separator: ".").map(String.init)
             guard parts.count == 3 else { throw Unsupported(key: entry.key) }
+            try checkName(parts[1], key: entry.key)
+            if group != "typography", parts[1].hasPrefix(mobileGroup) { throw Unsupported(key: entry.key) }
             if fields[parts[1]] == nil { names.append(parts[1]) }
             fields[parts[1], default: [:]][parts[2]] = entry.value
         }
@@ -177,7 +233,8 @@ struct DesignTokenSet {
 
 /// 把 `DESIGN.md` 文件头的令牌渲染成 `Sources/StatusSurface/DesignTokens.swift`(ADR-0029 第 3 节的映射)。
 /// 组名与顶层键一一对应;嵌套的组拼成嵌套的枚举(`colors.glass.shade-top` → `Colors.Glass.shadeTop`)。
-/// `components` 不生成——它是文档里的组合说明,没有独立的数值。Kotlin 那份见 `DesignTokensKotlinGenerator`
+/// `components` 不生成——它是文档里的组合说明,没有独立的数值;只给手机的令牌(`colors.mobile.*`、`typography.mobile-*`)也不生成。
+/// Kotlin 那份见 `DesignTokensKotlinGenerator`
 enum DesignTokensGenerator {
     struct Unsupported: Error, CustomStringConvertible {
         let key: String
@@ -197,7 +254,7 @@ enum DesignTokensGenerator {
             "/// 单位按 Web 的写法,在 Vela 里 1px 就是 1pt",
             "public enum DesignTokens {",
         ]
-        lines += try colors(tokens.colors)
+        lines += colors(tokens.colors)
         lines += lengths(tokens.radius, enumName: "Radius")
         lines += lengths(tokens.spacing, enumName: "Spacing")
         lines += typography(tokens.typography)
@@ -208,10 +265,9 @@ enum DesignTokensGenerator {
 
     // MARK: - 各组
 
-    private static func colors(_ tokens: [DesignTokenSet.ColorToken]) throws -> [String] {
+    private static func colors(_ tokens: [DesignTokenSet.ColorToken]) -> [String] {
         var lines = ["    public enum Colors {"]
         var openGroup: String?
-        var seen = Set<String>()
         func closeGroup() {
             if openGroup != nil { lines += ["        }", ""] }
             openGroup = nil
@@ -230,7 +286,6 @@ enum DesignTokensGenerator {
                 indent = "        "
             }
             let name = swiftName(token.name)
-            guard seen.insert(name).inserted else { throw Unsupported(key: token.key) }
             let color = token.color
             lines.append("\(indent)/// \(token.key) · \(token.raw)")
             lines.append("\(indent)public static let \(name) = Color(.sRGB, red: \(color.red) / 255, green: \(color.green) / 255,"
@@ -278,8 +333,8 @@ enum DesignTokensGenerator {
         let curves: [DesignTokenSet.Timing: String] = [.easeInOut: "easeInOut", .easeOut: "easeOut", .easeIn: "easeIn", .linear: "linear"]
         var lines = ["    public enum Motion {"]
         for token in tokens {
-            let seconds = shown(token.milliseconds / 1000)
-            lines.append("        /// motion.\(token.name) · \(shown(token.milliseconds))ms \(token.timing.rawValue)")
+            let seconds = shown(Double(token.milliseconds) / 1000)
+            lines.append("        /// motion.\(token.name) · \(token.milliseconds)ms \(token.timing.rawValue)")
             lines.append("        public static let \(swiftName(token.name)) = Animation.\(curves[token.timing]!)(duration: \(seconds))")
             lines.append("        /// motion.\(token.name) 的时长(秒):给 AppKit 那边自己起动画的地方用")
             lines.append("        public static let \(swiftName(token.name))Duration: TimeInterval = \(seconds)")
