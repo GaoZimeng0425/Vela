@@ -61,7 +61,7 @@ struct PointingOverlayTests {
         }
     }
 
-    /// 主屏(1512×982,origin 零点)+ 副屏(主屏右侧、上沿高出 300)
+    /// 主屏(1512×982,origin 零点)+ 副屏(主屏右侧、下沿比主屏低 300)
     private static let primaryFrame = NSRect(x: 0, y: 0, width: 1512, height: 982)
     private static let secondaryFrame = NSRect(x: 1512, y: -300, width: 1920, height: 1080)
 
@@ -168,6 +168,28 @@ struct PointingOverlayTests {
         overlay.cancelGesture()
         #expect(began == 2 && reported.count == 1)  // 作废的不报
         #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
+    }
+
+    @Test("画到一半装填变空(松开工具键):这一笔所在的屏照旧接管,做完才全穿透、这一笔照报")
+    func gestureSurvivesUnload() throws {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame), FakeScreen(Self.secondaryFrame)]), recorder)
+        var reported: [PointingGesture] = []
+        overlay.onGesture = { reported.append($0) }
+
+        overlay.begin()
+        overlay.setLoaded(.lasso)
+        let view = try #require(overlay.layerStates.first { $0.frame == Self.primaryFrame }?.view)
+        overlay.pressDidBegin(in: view)
+        overlay.setLoaded(nil)  // 画到一半松开工具键
+        #expect(overlay.layerStates.map(\.ignoresMouseEvents) == [false, true])  // 这一笔还在:主屏照旧接管,副屏穿透
+
+        overlay.gestureDidFinish(.lasso([CGPoint(x: 1, y: 1)]), in: view)
+        #expect(reported == [.lasso([CGPoint(x: 1, y: 1)])])
+        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents })  // 做完了:没装填,全穿透
+
+        overlay.end()
     }
 
     @Test("插拔显示器:begin 与每次 setLoaded 重取清单,少了的收掉、新加的补上")

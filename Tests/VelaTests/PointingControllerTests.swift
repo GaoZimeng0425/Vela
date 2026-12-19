@@ -185,6 +185,20 @@ struct PointingControllerTests {
         #expect(!controller.unloadIfLoaded())  // 收音外
     }
 
+    @Test("按住工具键画圈、画到一半松了键:不作废这一笔,它照做完交上去;做完才卸")
+    func gestureSurvivesKeyRelease() async {
+        let surface = Surface()
+        let keys = Keys()
+        let controller = make(surface, keys)
+        await controller.begin()
+        keys.onDown?(.lasso)
+        surface.onGestureBegan?()
+        keys.onUp?(.lasso)  // 画到一半
+        #expect(surface.log == ["begin", "loaded=2", "loaded=0"])
+        surface.onGesture?(.lasso(loop))
+        #expect(await controller.finish() == [PointingInput(tool: .lasso, point: CGPoint(x: 20, y: 20), target: nil)])
+    }
+
     @Test("会话结束时工具键还按着:归零、不带到下一场;下一场里它才松开也不算数")
     func heldKeyDoesNotLeakIntoNextSession() async {
         let surface = Surface()

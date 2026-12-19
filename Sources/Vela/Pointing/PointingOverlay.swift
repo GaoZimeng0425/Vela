@@ -99,7 +99,7 @@ final class PointingOverlay {
     /// 顺带重取屏幕清单(会话中途插拔显示器)
     func setLoaded(_ tool: PointingTool?) {
         loadedTool = tool
-        if tool == nil { NSCursor.arrow.set() }
+        if tool == nil, gesturingView == nil { NSCursor.arrow.set() }  // 在飞的一笔还画着,指针等它做完再复原
         guard active else { return }  // 会话外不存在覆盖窗:不建窗、不切穿透
         syncLayers()
         applyGating()
@@ -117,6 +117,7 @@ final class PointingOverlay {
         for layer in layers { layer.view.cancelStroke() }
         gesturingView = nil
         applyGating()
+        if loadedTool == nil { NSCursor.arrow.set() }
     }
 
     // MARK: - 内容视图的回调(视图在 makeLayer 里接线)
@@ -133,6 +134,7 @@ final class PointingOverlay {
         guard gesturingView === view else { return }  // 不是在做的那笔(end 收走后的迟到的 mouseUp):不报
         gesturingView = nil
         applyGating()
+        if loadedTool == nil { NSCursor.arrow.set() }  // 画到一半松了工具键:做完这一笔,指针复原
         onGesture?(gesture)
     }
 
@@ -196,11 +198,12 @@ final class PointingOverlay {
     }
 
     /// 装填与手势一起定穿透:没装填全穿透;装填了都不穿透;手势进行中只有它所在的屏不穿透,
-    /// 其余层暂时改回穿透。手势做完或作废后,按当前的装填恢复
+    /// 其余层暂时改回穿透。画到一半松开工具键(装填变空)也是这样:在飞的一笔照按下那一刻的工具做完,
+    /// 做完之前它那一层不能改回穿透(改了这一笔可能收不到松开)。手势做完或作废后,按当前的装填恢复
     private func applyGating() {
         for layer in layers {
             let takesOver: Bool
-            if let gesturingView, loadedTool != nil {
+            if let gesturingView {
                 takesOver = layer.view === gesturingView
             } else {
                 takesOver = loadedTool != nil

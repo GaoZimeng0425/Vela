@@ -48,6 +48,14 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
         if modifiers.isEmpty { modifiers = [.control, .option] }
         return KeyboardShortcuts.Shortcut(key.key, modifiers: modifiers)
     }
+
+    /// 默认组合里第一个没被别的热键占着的:Agent 键的修饰键 + 数字;撞了(用户把 Agent 键录成了 ⌥1、
+    /// 或听写键恰好是 ⌥2)换 ⌃⌥ + 数字;还撞就不给默认,留给用户录——默认不能跟用户亲手录的主热键抢键
+    public static func freeDefault(
+        for key: PointingToolKey, agent: KeyboardShortcuts.Shortcut?, isTaken: (KeyboardShortcuts.Shortcut) -> Bool
+    ) -> KeyboardShortcuts.Shortcut? {
+        [defaultShortcut(for: key, agent: agent), defaultShortcut(for: key, agent: nil)].first { !isTaken($0) }
+    }
 }
 
 /// 指点的两个工具键(ADR-0019 第 3 条):按下、松开各报一次;会话开始启用、结束停用;
@@ -99,11 +107,19 @@ public final class PointingToolKeys {
         KeyboardShortcuts.getShortcut(for: key.name)?.description
     }
 
-    /// 没有组合的补上默认的
+    /// 没有组合的补上默认的(没被别的热键占着的那个;都被占着就不补,这个键要用户自己录)
     static func ensureDefault(_ key: PointingToolKey) {
         guard KeyboardShortcuts.getShortcut(for: key.name) == nil else { return }
-        KeyboardShortcuts.setShortcut(PointingToolKey.defaultShortcut(for: key, agent: KeyboardShortcuts.getShortcut(for: .velaAgent)),
-                                      for: key.name)
+        if let shortcut = freeDefault(key, agent: KeyboardShortcuts.getShortcut(for: .velaAgent)) {
+            KeyboardShortcuts.setShortcut(shortcut, for: key.name)
+        }
+    }
+
+    /// 没被别的热键占着的默认组合(查重时自己不算)
+    private static func freeDefault(
+        _ key: PointingToolKey, agent: KeyboardShortcuts.Shortcut?
+    ) -> KeyboardShortcuts.Shortcut? {
+        PointingToolKey.freeDefault(for: key, agent: agent, isTaken: { taken(by: $0, recording: key) != nil })
     }
 
     /// 用户在设置里录了(`shortcut` 有值)或清掉了(nil)。录过的不再跟着 Agent 键走;清掉的当场恢复默认
@@ -124,7 +140,7 @@ public final class PointingToolKeys {
     static func refreshDefaults(defaults: UserDefaults) {
         let agent = KeyboardShortcuts.getShortcut(for: .velaAgent)
         for key in PointingToolKey.allCases where !defaults.bool(forKey: recordedKey(key)) {
-            KeyboardShortcuts.setShortcut(PointingToolKey.defaultShortcut(for: key, agent: agent), for: key.name)
+            KeyboardShortcuts.setShortcut(freeDefault(key, agent: agent), for: key.name)
         }
     }
 
@@ -141,9 +157,17 @@ public final class PointingToolKeys {
         }?.displayName
     }
 
-    /// `candidate` 已是某个工具键的当前组合:主热键与对话窗口热键的录制控件据此拒绝与它重复
+    /// `candidate` 已是某个工具键的当前组合
     static func toolKey(with candidate: KeyboardShortcuts.Shortcut) -> PointingToolKey? {
         PointingToolKey.allCases.first { KeyboardShortcuts.getShortcut(for: $0.name) == candidate }
+    }
+
+    /// `candidate` 已被**用户亲手录过**的工具键占着:主热键与对话窗口热键的录制控件据此拒绝与它重复。
+    /// 只跟着默认走的工具键不算——用户把 Agent 键录成 ⌥1 时,图钉的默认会自己让路(见 `freeDefault`)
+    static func recordedToolKey(
+        with candidate: KeyboardShortcuts.Shortcut, defaults: UserDefaults = .standard
+    ) -> PointingToolKey? {
+        toolKey(with: candidate).flatMap { defaults.bool(forKey: recordedKey($0)) ? $0 : nil }
     }
 
     private static func recordedKey(_ key: PointingToolKey) -> String { "vela.pointingToolKey.recorded.\(key.rawValue)" }

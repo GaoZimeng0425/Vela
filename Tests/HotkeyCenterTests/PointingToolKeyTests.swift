@@ -54,6 +54,24 @@ struct PointingToolKeyTests {
                 == KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .shift]))
     }
 
+    @Test("默认组合让路:撞上主热键就换 ⌃⌥ + 数字,还撞就不给默认;主热键的录制只跟亲手录过的工具键计较")
+    func defaultsYieldToRecordedHotkeys() {
+        clearShortcuts()
+        defer { clearShortcuts() }
+        // 用户把 Agent 键录成了 ⌥1:图钉的默认 ⌥1 撞车,换 ⌃⌥1;圈选照常 ⌥2
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.one, modifiers: .option), for: .velaAgent)
+        PointingToolKeys.refreshDefaults(defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .option]))
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        // 图钉只是跟着默认走:Agent 键要录成 ⌃⌥1 也不算跟它重复(它会让路)
+        #expect(PointingToolKeys.recordedToolKey(with: KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .option]), defaults: flags) == nil)
+        // ⌃⌥1 又被听写键占了:图钉没有可用的默认,等用户自己录
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .option]), for: .velaDictation)
+        PointingToolKeys.refreshDefaults(defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == nil)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+    }
+
     @Test("只在收音期间启用(验收 ⑤):装上监听就算空闲(重启之后也不占键);启用并装上监听后才响应;结束再停用")
     func activeTogglesEnabling() async {
         // 重启之后的状态:组合记在设置里,库里没有停用记录
