@@ -114,6 +114,9 @@ spotless {
             mapOf("ktlint_standard_function-naming" to "disabled"),
         )
         target("src/**/*.kt")
+        // DesignTokens.kt 是生成物:由仓库根 DESIGN.md 生成,不手改,也不归格式检查管。
+        // 它的对错由 Mac 侧的生成比对测试保证,这里的命名规则(常量要大写蛇形)不适用于它。
+        targetExclude("src/main/kotlin/**/ui/theme/DesignTokens.kt")
     }
     kotlinGradle {
         ktlint()
