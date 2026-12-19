@@ -76,9 +76,108 @@ struct DesignDoc {
     }
 }
 
+/// 文件头的令牌按组解析、校验好的样子(ADR-0029 第 3 节的映射,ADR-0036 第 3.8 节加了 Kotlin 一份)。
+/// Swift 与 Kotlin 两份生成文件都从这里取:写法认不认得只在这里判一次,两份不会一份收一份拒。
+/// `components` 不解析——它是文档里的组合说明,没有独立的数值
+struct DesignTokenSet {
+    struct ColorToken {
+        /// 文档里的路径与原值,如 `colors.glass.shade-top` 与 `rgba(0, 0, 0, 0.28)`
+        let key: String
+        let raw: String
+        /// 嵌套的组名(`glass`);顶层的颜色是 nil
+        let group: String?
+        let name: String
+        let color: DesignDoc.Color
+    }
+
+    struct LengthToken {
+        let key: String
+        let raw: String
+        let name: String
+        let value: Double
+    }
+
+    struct FontToken {
+        let name: String
+        let family: String
+        let size: Double
+        /// 100–900,整百
+        let weight: Int
+        var monospaced: Bool { family.lowercased().contains("mono") }
+    }
+
+    /// CSS 的缓动名;两端各自对应到自己的曲线
+    enum Timing: String {
+        case easeInOut = "ease-in-out", easeOut = "ease-out", easeIn = "ease-in", linear
+    }
+
+    struct MotionToken {
+        let name: String
+        let milliseconds: Double
+        let timing: Timing
+    }
+
+    let colors: [ColorToken]
+    let radius: [LengthToken]
+    let spacing: [LengthToken]
+    let typography: [FontToken]
+    let motion: [MotionToken]
+
+    init(_ doc: DesignDoc) throws {
+        colors = try Self.colors(doc)
+        radius = try Self.lengths(doc, group: "rounded")
+        spacing = try Self.lengths(doc, group: "spacing")
+        typography = try Self.records(doc, group: "typography").map { name, fields in
+            guard let size = fields["fontSize"].flatMap({ Double($0.replacingOccurrences(of: "px", with: "")) }),
+                  let weight = fields["fontWeight"].flatMap(Int.init) else { throw Unsupported(key: "typography.\(name)") }
+            guard (1...9).contains(weight / 100), weight % 100 == 0 else { throw Unsupported(key: "typography.\(name).fontWeight") }
+            return FontToken(name: name, family: fields["fontFamily"] ?? "", size: size, weight: weight)
+        }
+        motion = try Self.records(doc, group: "motion").map { name, fields in
+            guard let milliseconds = fields["duration"].flatMap({ Double($0.replacingOccurrences(of: "ms", with: "")) }),
+                  let timing = fields["timingFunction"] else { throw Unsupported(key: "motion.\(name)") }
+            guard let curve = Timing(rawValue: timing) else { throw Unsupported(key: "motion.\(name).timingFunction") }
+            return MotionToken(name: name, milliseconds: milliseconds, timing: curve)
+        }
+    }
+
+    typealias Unsupported = DesignTokensGenerator.Unsupported
+
+    private static func colors(_ doc: DesignDoc) throws -> [ColorToken] {
+        try doc.entries.filter { $0.key.hasPrefix("colors.") }.map { entry in
+            let path = entry.key.split(separator: ".").dropFirst().map(String.init)
+            guard (1...2).contains(path.count), let color = doc.color(entry.key),
+                  [color.red, color.green, color.blue].allSatisfy((0...255).contains), (0...1).contains(color.opacity)
+            else { throw Unsupported(key: entry.key) }
+            return ColorToken(key: entry.key, raw: entry.value, group: path.count == 2 ? path[0] : nil, name: path.last!, color: color)
+        }
+    }
+
+    private static func lengths(_ doc: DesignDoc, group: String) throws -> [LengthToken] {
+        try doc.entries.filter { $0.key.hasPrefix("\(group).") }.map { entry in
+            let parts = entry.key.split(separator: ".").map(String.init)
+            guard parts.count == 2, let value = doc.number(entry.key) else { throw Unsupported(key: entry.key) }
+            return LengthToken(key: entry.key, raw: entry.value, name: parts[1], value: value)
+        }
+    }
+
+    /// 两层的组(`typography.body.fontSize`)按第二层收成一条条记录,保留先后顺序
+    private static func records(_ doc: DesignDoc, group: String) throws -> [(name: String, fields: [String: String])] {
+        var names: [String] = []
+        var fields: [String: [String: String]] = [:]
+        for entry in doc.entries where entry.key.hasPrefix("\(group).") {
+            let parts = entry.key.split(separator: ".").map(String.init)
+            guard parts.count == 3 else { throw Unsupported(key: entry.key) }
+            if fields[parts[1]] == nil { names.append(parts[1]) }
+            fields[parts[1], default: [:]][parts[2]] = entry.value
+        }
+        return names.map { ($0, fields[$0] ?? [:]) }
+    }
+}
+
 /// 把 `DESIGN.md` 文件头的令牌渲染成 `Sources/StatusSurface/DesignTokens.swift`(ADR-0029 第 3 节的映射)。
 /// 组名与顶层键一一对应;嵌套的组拼成嵌套的枚举(`colors.glass.shade-top` → `Colors.Glass.shadeTop`)。
-/// `components` 不生成——它是文档里的组合说明,没有独立的数值
+/// `components` 不生成——它是文档里的组合说明,没有独立的数值。Kotlin 那份见 `DesignTokensKotlinGenerator`
 enum DesignTokensGenerator {
     struct Unsupported: Error, CustomStringConvertible {
         let key: String
@@ -86,6 +185,7 @@ enum DesignTokensGenerator {
     }
 
     static func render(_ doc: DesignDoc) throws -> String {
+        let tokens = try DesignTokenSet(doc)
         var lines: [String] = [
             "// 由 DESIGN.md 文件头的令牌生成,不要手改(ADR-0029)。",
             "// 改了 DESIGN.md 的数值后重新生成:VELA_WRITE_DESIGN_TOKENS=1 swift test --filter DesignTokensTests",
@@ -97,18 +197,18 @@ enum DesignTokensGenerator {
             "/// 单位按 Web 的写法,在 Vela 里 1px 就是 1pt",
             "public enum DesignTokens {",
         ]
-        lines += try colors(doc)
-        lines += try lengths(doc, group: "rounded", enumName: "Radius")
-        lines += try lengths(doc, group: "spacing", enumName: "Spacing")
-        lines += try typography(doc)
-        lines += try motion(doc)
+        lines += try colors(tokens.colors)
+        lines += lengths(tokens.radius, enumName: "Radius")
+        lines += lengths(tokens.spacing, enumName: "Spacing")
+        lines += typography(tokens.typography)
+        lines += motion(tokens.motion)
         lines += ["}", ""]
         return lines.joined(separator: "\n")
     }
 
     // MARK: - 各组
 
-    private static func colors(_ doc: DesignDoc) throws -> [String] {
+    private static func colors(_ tokens: [DesignTokenSet.ColorToken]) throws -> [String] {
         var lines = ["    public enum Colors {"]
         var openGroup: String?
         var seen = Set<String>()
@@ -116,27 +216,23 @@ enum DesignTokensGenerator {
             if openGroup != nil { lines += ["        }", ""] }
             openGroup = nil
         }
-        for entry in doc.entries where entry.key.hasPrefix("colors.") {
-            let path = entry.key.split(separator: ".").dropFirst().map(String.init)
-            guard let color = doc.color(entry.key) else { throw Unsupported(key: entry.key) }
+        for token in tokens {
             let indent: String
-            switch path.count {
-            case 1:
-                closeGroup()
-                indent = "        "
-            case 2:
-                if openGroup != path[0] {
+            if let group = token.group {
+                if openGroup != group {
                     closeGroup()
-                    lines.append("        public enum \(typeCase(path[0])) {")
-                    openGroup = path[0]
+                    lines.append("        public enum \(typeCase(group)) {")
+                    openGroup = group
                 }
                 indent = "            "
-            default:
-                throw Unsupported(key: entry.key)
+            } else {
+                closeGroup()
+                indent = "        "
             }
-            let name = swiftName(path.last!)
-            guard seen.insert(name).inserted else { throw Unsupported(key: entry.key) }
-            lines.append("\(indent)/// \(entry.key) · \(entry.value)")
+            let name = swiftName(token.name)
+            guard seen.insert(name).inserted else { throw Unsupported(key: token.key) }
+            let color = token.color
+            lines.append("\(indent)/// \(token.key) · \(token.raw)")
             lines.append("\(indent)public static let \(name) = Color(.sRGB, red: \(color.red) / 255, green: \(color.green) / 255,"
                          + " blue: \(color.blue) / 255, opacity: \(color.opacity))")
             lines.append("")
@@ -148,71 +244,48 @@ enum DesignTokensGenerator {
         return lines
     }
 
-    private static func lengths(_ doc: DesignDoc, group: String, enumName: String) throws -> [String] {
+    private static func lengths(_ tokens: [DesignTokenSet.LengthToken], enumName: String) -> [String] {
         var lines = ["    public enum \(enumName) {"]
-        for entry in doc.entries where entry.key.hasPrefix("\(group).") {
-            guard entry.key.split(separator: ".").count == 2, let value = doc.number(entry.key) else { throw Unsupported(key: entry.key) }
-            lines.append("        /// \(entry.key) · \(entry.value)")
-            lines.append("        public static let \(swiftName(String(entry.key.split(separator: ".").last!))): CGFloat = \(shown(value))")
+        for token in tokens {
+            lines.append("        /// \(token.key) · \(token.raw)")
+            lines.append("        public static let \(swiftName(token.name)): CGFloat = \(shown(token.value))")
         }
         lines.append("    }")
         lines.append("")
         return lines
     }
 
-    private static func typography(_ doc: DesignDoc) throws -> [String] {
-        var names: [String] = []
-        var fields: [String: [String: String]] = [:]
-        for entry in doc.entries where entry.key.hasPrefix("typography.") {
-            let parts = entry.key.split(separator: ".").map(String.init)
-            guard parts.count == 3 else { throw Unsupported(key: entry.key) }
-            if fields[parts[1]] == nil { names.append(parts[1]) }
-            fields[parts[1], default: [:]][parts[2]] = entry.value
-        }
+    private static func typography(_ tokens: [DesignTokenSet.FontToken]) -> [String] {
         var lines = ["    public enum Typography {"]
-        for name in names {
-            guard let size = fields[name]?["fontSize"].flatMap({ Double($0.replacingOccurrences(of: "px", with: "")) }),
-                  let weight = fields[name]?["fontWeight"].flatMap(Double.init) else { throw Unsupported(key: "typography.\(name)") }
-            let family = fields[name]?["fontFamily"] ?? ""
-            var call = "Font.system(size: \(shown(size)), weight: .\(try weightName(weight, key: "typography.\(name)"))"
-            if family.lowercased().contains("mono") { call += ", design: .monospaced" }
+        for token in tokens {
+            var call = "Font.system(size: \(shown(token.size)), weight: .\(weightName(token.weight))"
+            if token.monospaced { call += ", design: .monospaced" }
             call += ")"
-            lines.append("        /// typography.\(name) · \(family) \(shown(size))px \(shown(weight))")
-            lines.append("        public static let \(swiftName(name)) = \(call)")
-            lines.append("        /// typography.\(name) 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)")
-            lines.append("        public static let \(swiftName(name))Size: CGFloat = \(shown(size))")
+            lines.append("        /// typography.\(token.name) · \(token.family) \(shown(token.size))px \(token.weight)")
+            lines.append("        public static let \(swiftName(token.name)) = \(call)")
+            lines.append("        /// typography.\(token.name) 的字号(pt):给吃数字、拿不到 Font 的地方用(如 markdown 主题)")
+            lines.append("        public static let \(swiftName(token.name))Size: CGFloat = \(shown(token.size))")
             lines.append("")
         }
-        lines.removeLast()
+        if lines.count > 1 { lines.removeLast() }
         lines.append("    }")
         lines.append("")
         return lines
     }
 
-    private static func motion(_ doc: DesignDoc) throws -> [String] {
-        var names: [String] = []
-        var fields: [String: [String: String]] = [:]
-        for entry in doc.entries where entry.key.hasPrefix("motion.") {
-            let parts = entry.key.split(separator: ".").map(String.init)
-            guard parts.count == 3 else { throw Unsupported(key: entry.key) }
-            if fields[parts[1]] == nil { names.append(parts[1]) }
-            fields[parts[1], default: [:]][parts[2]] = entry.value
-        }
+    private static func motion(_ tokens: [DesignTokenSet.MotionToken]) -> [String] {
+        // CSS 的缓动名对应到 SwiftUI 的曲线
+        let curves: [DesignTokenSet.Timing: String] = [.easeInOut: "easeInOut", .easeOut: "easeOut", .easeIn: "easeIn", .linear: "linear"]
         var lines = ["    public enum Motion {"]
-        for name in names {
-            guard let milliseconds = fields[name]?["duration"].flatMap({ Double($0.replacingOccurrences(of: "ms", with: "")) }),
-                  let timing = fields[name]?["timingFunction"] else { throw Unsupported(key: "motion.\(name)") }
-            // CSS 的缓动名对应到 SwiftUI 的曲线
-            let curves = ["ease-in-out": "easeInOut", "ease-out": "easeOut", "ease-in": "easeIn", "linear": "linear"]
-            guard let curve = curves[timing] else { throw Unsupported(key: "motion.\(name).timingFunction") }
-            let seconds = shown(milliseconds / 1000)
-            lines.append("        /// motion.\(name) · \(shown(milliseconds))ms \(timing)")
-            lines.append("        public static let \(swiftName(name)) = Animation.\(curve)(duration: \(seconds))")
-            lines.append("        /// motion.\(name) 的时长(秒):给 AppKit 那边自己起动画的地方用")
-            lines.append("        public static let \(swiftName(name))Duration: TimeInterval = \(seconds)")
+        for token in tokens {
+            let seconds = shown(token.milliseconds / 1000)
+            lines.append("        /// motion.\(token.name) · \(shown(token.milliseconds))ms \(token.timing.rawValue)")
+            lines.append("        public static let \(swiftName(token.name)) = Animation.\(curves[token.timing]!)(duration: \(seconds))")
+            lines.append("        /// motion.\(token.name) 的时长(秒):给 AppKit 那边自己起动画的地方用")
+            lines.append("        public static let \(swiftName(token.name))Duration: TimeInterval = \(seconds)")
             lines.append("")
         }
-        lines.removeLast()
+        if lines.count > 1 { lines.removeLast() }
         lines.append("    }")
         return lines
     }
@@ -229,23 +302,26 @@ enum DesignTokensGenerator {
     ]
 
     static func swiftName(_ token: String) -> String {
-        var parts = token.split(separator: "-").map(String.init)
-        for index in parts.indices.dropFirst() { parts[index] = parts[index].prefix(1).uppercased() + parts[index].dropFirst() }
-        let name = parts.joined()
+        let name = camelCase(token)
         return keywords.contains(name) ? "`\(name)`" : name
     }
 
-    private static func typeCase(_ token: String) -> String {
-        swiftName(token).prefix(1).uppercased() + swiftName(token).dropFirst()
+    /// `shade-top` → `shadeTop`;两种语言的名字都由它转来,保证两端同名
+    static func camelCase(_ token: String) -> String {
+        var parts = token.split(separator: "-").map(String.init)
+        for index in parts.indices.dropFirst() { parts[index] = parts[index].prefix(1).uppercased() + parts[index].dropFirst() }
+        return parts.joined()
     }
 
-    private static func weightName(_ weight: Double, key: String) throws -> String {
-        let names: [(Double, String)] = [
-            (100, "ultraLight"), (200, "thin"), (300, "light"), (400, "regular"), (500, "medium"),
-            (600, "semibold"), (700, "bold"), (800, "heavy"), (900, "black"),
-        ]
-        guard let name = names.first(where: { $0.0 == weight })?.1 else { throw Unsupported(key: "\(key).fontWeight") }
-        return name
+    static func typeCase(_ token: String) -> String {
+        let name = camelCase(token)
+        return name.prefix(1).uppercased() + name.dropFirst()
+    }
+
+    private static func weightName(_ weight: Int) -> String {
+        let names = [100: "ultraLight", 200: "thin", 300: "light", 400: "regular", 500: "medium",
+                     600: "semibold", 700: "bold", 800: "heavy", 900: "black"]
+        return names[weight]!
     }
 
     /// 数字写成 Swift 字面量:整数不带小数点,其余原样
