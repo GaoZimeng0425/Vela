@@ -86,6 +86,8 @@ public enum VelaRecordType: String, CaseIterable, Sendable {
     case utterance = "vela/utterance"
     /// 听写终稿怎么输进去的
     case injection = "vela/injection"
+    /// 听写一场的收尾:做完、被打断、没听到内容,或失败与原因(只给人排查用,没有读它的地方)
+    case dictationEnd = "vela/dictation-end"
     /// 模型请求的一次重试
     case retry = "vela/retry"
     /// 改写快路径

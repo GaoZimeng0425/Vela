@@ -25,6 +25,8 @@ final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
     var script: Result<[String], Error> = .success([])
     /// endAndFinalize 的返回值
     var finalText = ""
+    /// 不为 nil 时 endAndFinalize 抛这个错(终稿失败)
+    var finalizeError: Error?
     var beginCalls: Int { beginCallsStorage }
 
     private var continuation: AsyncStream<PartialTranscript>.Continuation?
@@ -73,6 +75,7 @@ final class ScriptedTranscriber: Transcribing, @unchecked Sendable {
     func endAndFinalize() async throws -> FinalTranscript {
         continuation?.finish()
         continuation = nil
+        if let finalizeError { throw finalizeError }
         return FinalTranscript(text: finalText, degraded: false)
     }
 }
@@ -382,8 +385,9 @@ struct DictationFlowTests {
         #expect(status.phases.last == .idle)
     }
 
-    // MARK: - 会话记录(ADR-0033 第 11.3 节:一次听写一场会话,开场与收尾行没有了——分类在会话头,
-    // 记录是事件流里的 vela/utterance 与 vela/injection,载荷形状仍是 JournalEntry 那两份)
+    // MARK: - 会话记录(ADR-0033 第 11.3 节:一次听写一场会话,开场行没有了——分类在会话头;记录是事件流里的
+    // vela/utterance、vela/injection 与收尾的 vela/dictation-end(第 9 节第 5 条,2026-12-19 用户定加回来),
+    // 前两种的载荷形状仍是 JournalEntry 那两份)
 
     /// 听写的那场会话:盘上按种类只有这一场;交回分类与事件里的自有记录(按先后)
     private func dictationRecords(_ sessions: AgentSessions) async throws
@@ -413,9 +417,12 @@ struct DictationFlowTests {
         await flow.run(until: release)
 
         let (kind, records) = try await dictationRecords(sessions)
-        // 开场行换成了会话头的分类;不再有收尾行
+        // 开场行换成了会话头的分类;收尾是最后一条 vela/dictation-end
         #expect(kind == AgentSessions.dictationKind)
-        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue, VelaRecordType.injection.rawValue])
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue, VelaRecordType.injection.rawValue,
+                                        VelaRecordType.dictationEnd.rawValue])
+        let ended = try #require(decoded(records[2].data, as: DictationEnd.self))
+        #expect(ended.outcome == .done && ended.reason == nil && ended.totalMs >= 0)
         let said = try #require(decoded(records[0].data, as: JournalEntry.Utterance.self))
         #expect(said.text == "你好世界" && said.holdMs != nil && said.finalizeMs != nil)
         let injection = try #require(decoded(records[1].data, as: JournalEntry.Injection.self))
@@ -434,8 +441,10 @@ struct DictationFlowTests {
         _ = await TestWaits.finished(task)  // 打断后收麦收尾;实现退化时不挂死,到点报红
 
         let (_, records) = try await dictationRecords(sessions)
-        // 被打断也留下原话,但不输入(以前收尾行记 .interrupted)
-        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue])
+        // 被打断也留下原话,但不输入;收尾记 interrupted
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue, VelaRecordType.dictationEnd.rawValue])
+        let ended = try #require(decoded(records[1].data, as: DictationEnd.self))
+        #expect(ended.outcome == .interrupted && ended.reason == nil)
         let said = try #require(decoded(records[0].data, as: JournalEntry.Utterance.self))
         #expect(said.text == "不该出现")
     }
@@ -450,8 +459,10 @@ struct DictationFlowTests {
         release.fire()
         await flow.run(until: release)
         let (_, records) = try await dictationRecords(sessions)
-        // 没听到内容:留下原话(空),没有注入记录(以前收尾行记 .empty)
-        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue])
+        // 没听到内容:留下原话(空),没有注入记录;收尾记 empty
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue, VelaRecordType.dictationEnd.rawValue])
+        let ended = try #require(decoded(records[1].data, as: DictationEnd.self))
+        #expect(ended.outcome == .empty && ended.reason == nil)
         let said = try #require(decoded(records[0].data, as: JournalEntry.Utterance.self))
         #expect(said.text == "")
     }
@@ -471,6 +482,71 @@ struct DictationFlowTests {
         let (_, records) = try await dictationRecords(sessions)
         let record = try #require(records.first { $0.type == VelaRecordType.injection.rawValue })
         let injection = try #require(decoded(record.data, as: JournalEntry.Injection.self))
-        #expect(!injection.ok && injection.route == "failed")  // 失败的原因进浮窗,不再写收尾行
+        #expect(!injection.ok && injection.route == "failed")  // 失败的原因进浮窗
+        let ended = try endRecord(records)
+        #expect(ended.outcome == .failed && ended.reason == "目标拒收")  // 也进收尾记录
+    }
+
+    // MARK: 收尾记录(vela/dictation-end):切换前旧格式收尾行的规矩照搬——默认做完,第一次出错留底
+
+    private func endRecord(_ records: [(type: String, data: SessionCore.JSONValue)]) throws -> DictationEnd {
+        let record = try #require(records.first { $0.type == VelaRecordType.dictationEnd.rawValue })
+        return try #require(decoded(record.data, as: DictationEnd.self))
+    }
+
+    @Test func journalRecordsSecureFieldAsFailed() async throws {
+        let t = ScriptedTranscriber()
+        t.finalText = "密码"
+        let inj = RecordingInjector()
+        inj.liveAccepted = false
+        inj.injectOutcome = .skippedSecureField
+        let (sessions, root) = try tempSessions("dict-secure")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: inj, status: RecordingStatus(), sessions: sessions)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+
+        let (_, records) = try await dictationRecords(sessions)
+        // 没输进去也留一条注入记录(ok 为假、route 是 secure),收尾记失败与原因
+        #expect(records.map(\.type) == [VelaRecordType.utterance.rawValue, VelaRecordType.injection.rawValue,
+                                        VelaRecordType.dictationEnd.rawValue])
+        let injection = try #require(decoded(records[1].data, as: JournalEntry.Injection.self))
+        #expect(!injection.ok && injection.route == "secure")
+        let ended = try endRecord(records)
+        #expect(ended.outcome == .failed && ended.reason == "密码输入框")
+    }
+
+    @Test func journalRecordsBeginFailure_firstFailureWinsOverEmpty() async throws {
+        let t = ScriptedTranscriber()
+        t.script = .failure(StubError())
+        let (sessions, root) = try tempSessions("dict-begin-failed")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), sessions: sessions)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+
+        let (_, records) = try await dictationRecords(sessions)
+        // 启动失败在先、没听到内容在后:留先到的那条
+        let ended = try endRecord(records)
+        #expect(ended.outcome == .failed)
+        #expect(ended.reason?.hasPrefix("启动失败:") == true)
+    }
+
+    @Test func journalRecordsFinalizeFailureAsFailed() async throws {
+        let t = ScriptedTranscriber()
+        t.finalizeError = StubError()
+        let (sessions, root) = try tempSessions("dict-finalize-failed")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let flow = DictationFlow(transcriber: t, injector: RecordingInjector(), status: RecordingStatus(), sessions: sessions)
+        let release = ReleaseSignal()
+        release.fire()
+        await flow.run(until: release)
+
+        let (_, records) = try await dictationRecords(sessions)
+        let ended = try endRecord(records)
+        #expect(ended.outcome == .failed)
+        #expect(ended.reason?.hasPrefix("终稿失败:") == true)
     }
 }

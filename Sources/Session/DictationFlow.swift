@@ -40,6 +40,8 @@ public final class DictationFlow: SessionMode {
     private var holdMs: Int?
     /// 本场没听到内容(没有要输入的,不记输入方式)
     private var heardNothing = false
+    /// 本场怎么收的尾:默认做完,第一次出错留底,后面的不盖前面的;一场结束前记一条 `vela/dictation-end`
+    private var end: (outcome: DictationEnd.Outcome, reason: String?) = (.done, nil)
 
     public init(
         transcriber: any Transcribing,
@@ -65,6 +67,7 @@ public final class DictationFlow: SessionMode {
     public func run(until release: ReleaseSignal) async {
         let started = ContinuousClock.now
         heardNothing = false
+        end = (.done, nil)
         await startDictation()  // 先开麦,再建会话:落盘不挡第一个字
         session = try? sessions?.create(kind: AgentSessions.dictationKind)
         await release.wait()
@@ -72,9 +75,12 @@ public final class DictationFlow: SessionMode {
         holdMs = started.duration(to: .now).milliseconds
         if Task.isCancelled {
             await abandon()
+            fail(.interrupted)
         } else {
             await Task { await self.finishDictation() }.value
         }
+        note(.dictationEnd, DictationEnd(outcome: end.outcome, reason: end.reason,
+                                         totalMs: started.duration(to: .now).milliseconds))
         if let session { await sessions?.retire(session) }
         self.session = nil
         releasedAt = nil
@@ -90,6 +96,12 @@ public final class DictationFlow: SessionMode {
         } catch {
             DebugLog.write("听写记录 \(type.rawValue) 没写进会话:\(error)")
         }
+    }
+
+    /// 记下本场怎么收的尾;已经有收尾了就保留先到的
+    private func fail(_ outcome: DictationEnd.Outcome, _ reason: String? = nil) {
+        guard end.outcome == .done else { return }
+        end = (outcome, reason)
     }
 
     // MARK: - 阶段
@@ -110,6 +122,7 @@ public final class DictationFlow: SessionMode {
                 }
             }
         } catch {
+            fail(.failed, "启动失败:\(describe(error))")
             status.show(.error("听写启动失败:\(describe(error))"))
             sound.playError()
         }
@@ -127,6 +140,7 @@ public final class DictationFlow: SessionMode {
         } catch {
             Self.dbg("finish 抛错: \(error)")
             await stopPartials()
+            fail(.failed, "终稿失败:\(describe(error))")
             status.show(.error("终稿失败:\(describe(error))"))
             sound.playError()
             injectedText = ""
@@ -137,6 +151,7 @@ public final class DictationFlow: SessionMode {
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
         heardNothing = final.isEmpty && injectedText.isEmpty  // 没听到内容:没有要输入的,不记输入方式
+        if heardNothing { fail(.empty) }
         let (landed, route) = await syncToText(final)
         // 先出字再写记录(含录音落盘):记录的 I/O 不挡输入
         await recordUtterance(transcript, finalizeMs: finalizeMs)
@@ -230,9 +245,11 @@ public final class DictationFlow: SessionMode {
             injectedText = text
             return (true, "keystroke")
         case .skippedSecureField:
+            fail(.failed, "密码输入框")
             status.show(.error("密码输入框,不自动输入"))
             return (false, "secure")
         case .failed(let reason):
+            fail(.failed, reason)
             status.show(.error("注入失败:\(reason)"))
             sound.playError()
             return (false, "failed")
@@ -247,5 +264,31 @@ public final class DictationFlow: SessionMode {
 
     private func describe(_ error: Error) -> String {
         error is LocalizedError ? (error as? LocalizedError)?.errorDescription ?? "\(error)" : "\(error)"
+    }
+}
+
+/// 一场听写的收尾(ADR-0033 第 9 节第 5 条,2026-12-19 用户定加回来),记在 `vela/dictation-end` 里。
+/// 四个结果名沿用切换前旧格式收尾行里听写用到的那几个;只给人排查用,没有读它的地方。
+public struct DictationEnd: Codable, Equatable, Sendable {
+    public enum Outcome: String, Codable, Equatable, Sendable {
+        /// 做完
+        case done
+        /// 松键之前被打断
+        case interrupted
+        /// 没听到内容
+        case empty
+        /// 启动失败、终稿失败、密码输入框、注入失败;原因在 `reason`
+        case failed
+    }
+
+    public let outcome: Outcome
+    public let reason: String?
+    /// 按下 → 收尾
+    public let totalMs: Int
+
+    public init(outcome: Outcome, reason: String? = nil, totalMs: Int) {
+        self.outcome = outcome
+        self.reason = reason
+        self.totalMs = totalMs
     }
 }
