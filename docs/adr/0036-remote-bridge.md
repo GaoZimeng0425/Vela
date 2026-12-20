@@ -130,7 +130,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 
 - 路线图第 6 节删去「手机遥控」;第 3 节「还开着的」加一行。
 - Vela 第一次开放从网络来、却按当面算的入口。Webhook 只绑 `127.0.0.1`,经隧道从外网来的也只算资料、按无人值守管(权限档固定「标准」);手机来的受权限档管,选「自动放行」时连放行都不问。安全面靠令牌、网段准入与默认不监听,局域网与飞连两路明文。
-- 构建变重:新增 grpc 与 NIO 全家,首编约 15 分钟,`scripts/build-app.sh` 每次合并部署都会变慢。
+- 构建变重:新增 grpc 与 NIO 全家,首编估约 15 分钟(2026-12-20 实测:10 核的机器上冷编约 2.5 分钟,见实施记录第 7 条),`scripts/build-app.sh` 每次合并部署都会变慢。
 - `TaskCardApprover` 的接口与 Mac 端两处放行按钮跟着改成按请求编号;来源多一种「手机」。`CONTEXT.md` 里写死「语音、打字」的词条随实施更新:「来源标签」(手机归指令一侧)、「权限档」与「始终允许」(只管当面来的任务);`Sources/AgentCore/PermissionState.swift` 文件头的注释同改。
 - 仓库多一条 gradle 构建链,门禁按路径分流,Android 的改动不再触发 Mac 的构建部署。
 - herdr 里搬来的代码从此在两处各自演进,不建共享包(两边的业务契约不同,共享的只有约 1200 行通用层,不值得为它跨仓)。
@@ -156,3 +156,19 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
    - 「已工作 N 秒」的计时(`TurnClocks`)现在是对话窗口的视图状态,窗口没开就量不到;要挪到组装根的一个共享对象,对话窗口与适配器读同一份,两边的组头才对得上。
 5. **留给第 2 步(RemoteBridge 骨架)的注意**,本步不改代码:`Package.swift` 锁的运行库版本不能低于生成器版本——本机 protoc-gen-swift 1.44.0、protoc-gen-grpc-swift-2 2.5.0,swift-protobuf 与 grpc-swift-protobuf 锁的版本要分别不低于它们;生成代码提交进仓,锁了低版本要么把锁对齐上去,要么换旧插件把生成代码重出一遍(版本以 `scripts/gen-proto.sh` 每次打印的为准)。
 6. **第 1 步落地(2026-12-19)**:钩子分流(第 5 节)、契约、手机端令牌、Android 空壳分四支合入 develop。契约是 `proto/vela/remote/v1/` 六个文件与 `scripts/gen-proto.sh`;手机端令牌是 `DESIGN.md` 的 `mobile` 一组,与 Mac 那份由同一条命令生成;Android 空壳在 `android/`(Gradle 8.11.1 / AGP 8.9.1 / Kotlin 2.2.20),protobuf 插件直接读仓库根的 `proto/`,截图测试默认校验基线。契约与令牌此前各自单独验过,三块是合在一起才第一次一起编的:gradle 生成五个服务的桩,Kotlin 编译与单元测试通过。格式检查(spotless / ktlint)原本会管到生成的 `DesignTokens.kt`、嫌它的常量名不是大写蛇形——生成物不归格式检查管,已把它排除在外,对错由 Mac 侧的生成比对测试保证。`DesignTokens.kt` 只是纯常量,Compose 主题在第 3 步包一层;Swift 侧的 `RemoteBridgeProto` target 与生成代码在第 2 步建。手机专用记号 `mobile`、手机页面的纯黑底 `backdrop`、配套组件 `mobile-page` 三个名字是实施时起的,用户还没过目。
+7. **第 2 步落地(2026-12-20,RemoteBridge 骨架)**:依赖、两个模块、服务端通用层、设置窗口「手机」页都已合并;手机端(第 3 步起)还没开始,现在打开开关,手机连上来只能对上版本。
+   - **依赖与生成代码**:grpc-swift-2 2.4.4、grpc-swift-nio-transport 2.13.1、grpc-swift-protobuf 2.5.0、swift-protobuf 1.44.0、swift-nio 2.106.1,全部锁死版本(第 5 条的要求满足)。契约生成的 Swift 代码提交进仓(`Sources/RemoteBridgeProto/vela/remote/v1/`,约 1.07 万行);对账测试 `GeneratedCodeMatchesProtoTests` 逐个服务比对 proto 与生成代码的全名和方法清单,改了 `proto/` 没重新生成、或新增了服务没列上,都会红。含 grpc 与 NIO 全家的首次整体构建在这台 10 核的机器上实测约 2.5 分钟(冷编),不是 Consequences 里估的 15 分钟。
+   - **模块与对外接口**:`RemoteBridgeProto` 只有生成代码;`RemoteBridge` 不依赖任何 Vela 模块。组装根只认 `RemoteServing`(`status`、`onStatusChange`、`setListening`、`rotateToken`、`pairingCode`);状态是纯值 `RemoteStatus`(没在监听 / 正在监听 / 想听但听不了,加在听的地址与调过用的手机)。以后各步的服务经构造参数 `extraServices` 加进来,每次起服务端时算一遍。装配在 `AppEnvironment`:`RemoteBridge(version:tokenURL:deviceName:)`,令牌落在 `~/.vela/remote-token`;「手机」页的数据 `PhoneSettingsModel` 只经它。
+   - **搬来的通用层**:传输(明文 h2c;服务端 PING 30 秒、超时 20 秒、允许客户端 10 秒一次的空闲 PING;收方向 32 MiB;每个可连地址一个服务端,不绑 `0.0.0.0`)、令牌(32 字节、权限 0600、常量时间比对、令牌先于来源)、准入(Tailscale 网段加 `tailscale whois`;飞连与局域网只认 IPv4 私网三段)、监听方案(自动判本机在哪些网上;写死的地址得是本机的;空方案当 `.blocked`,不像 herdr 那样崩溃)、重听(先起缺的再停多的)、地址变化重判(`SCDynamicStore` 加节流)、代校验(关掉之后晚到的重判起不回服务端)、配对码与二维码。
+   - **相对 herdr 改了七处**(回环档、whois 超时、清单清扫三件是子代理交付时列出的待定点,其余是合并后通读时发现的):
+     1. **鉴权与准入没有「关掉」的档**:起服务端的鉴权配置、鉴权配置里的准入都是必填;每种网都有准入,新加「本机」一档(只放行回环)。测试要全放行,用测试目标里自己的替身。
+     2. **监听地址只记「在哪种网上」**(Tailscale / 飞连 / 局域网 / 本机),鉴权与「手机」页都按它写。herdr 把「种类」和准入档分开记;照搬时局域网地址会按准入档写成飞连。
+     3. **whois 子进程的超时**:到点先让等结果的一方带着超时错走人,再 `SIGTERM`,一秒没退就 `SIGKILL`。herdr 没有超时;搬来的第一版只发 `SIGTERM`,子进程无视它就一直挂着。
+     4. **「连着的手机」会翻**:5 分钟内有调用算连着,30 分钟没调用从清单去掉;监听期间每 30 秒清一遍(间隔可注入),有手机翻了线就再报一次状态。没有这一笔,手机断了以后标签会一直挂着。
+     5. **想开但听不了时地址监视也留着**,网络一变自动再试,不用再动开关。
+     6. **换令牌不清「在听的地址」**(重起前后听的是同一批地址;清了页面会闪一下)。
+     7. **拒绝按契约回**:状态码与 message 前缀照 `common.proto` 的错误表(`unauthorized` → `UNAUTHENTICATED`,`not_admitted` → `PERMISSION_DENIED`),另带 `ErrorInfo`(domain `vela.remote.v1`);herdr 的版本响应头删掉,版本走 `GetVersion`。
+   - **「手机」页**:排在「Webhook 与定时」之后。开关「允许手机连接」(记在设置里,重启照旧;默认不开)、没听成的原因、配对二维码与在听的地址、连着的手机、「换令牌」(先确认)。二维码每个模块 4 点(取 `DESIGN.md` 间距刻度最小的一档),四周留 4 个模块的静区,按屏幕倍率出整数像素,大小随配对码长短变(约 150–180 点见方)。页脚照第 3.6 节写明不加密的代价,并写明手机端还没做、现在只能对上版本。
+   - **测试**:远程服务 99 条(12 个套件),服务端只绑回环、端口由内核分配、网络事实与时间全部注入,不碰真网卡、不发真实网络请求;契约对账 2 条;「手机」页的数据 5 条、接线 2 条(页序;二维码画出来解得回原文)。
+   - **没验的**:真实网络下的全部——`SCDynamicStore` 的地址变化真的触发重判、真实 `tailscale whois`、飞连与局域网来源的准入、系统防火墙第一次监听的弹窗、GUI 进程里 tailscale 二进制的自动定位、keepalive 对真客户端的表现;「手机」页的上屏观感;Android 客户端读错误详情(第 3 步)。
+   - **留给后面几步的**:① `tailnetUser` 没地方配,whois 现在只认「在我的 tailnet 里的设备」,不认「我自己账号的设备」;② 端口写死 7791,页面不给改;③ 端口被占要等约 6 秒(5 次整体重建)才落 `.blocked`;④ 新地址起不来而旧地址还在听时,状态仍是「正在监听」,页面上看不出有地址没起来;⑤ 第 4 条留给对话那一步的注意不变。
