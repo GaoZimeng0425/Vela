@@ -64,7 +64,7 @@ public func tailscaleIPv4(binary: String = "tailscale", timeout: Duration = .sec
 
 /// 跑一个短命子进程拿 stdout;非零退出或超时抛 ``WhoisError``。
 /// terminationHandler 形(herdr 09 票:原「先读完再 waitUntilExit」的退出通知路径在满载并行下
-/// 会丢通知,实测 1.5h 挂死);退出回调时进程已退、stdout 写端已关,读到 EOF 必然立刻返回。
+/// 会丢通知,实测 1.5h 挂死);退出回调时进程已退、stdout 写端已关,读到 EOF 立刻返回(子进程不留孙进程时)。
 /// Vela 加超时(Vela 无此票,机制同源):起跑后挂一个看门狗,到点先让等结果的一方带着超时错走人
 /// (不等子进程退出),再对子进程 `SIGTERM`,一秒后还没退就 `SIGKILL`——子进程无视 SIGTERM 时那次调用也不挂着。
 /// 读管道直接用裸 fd——Pipe/FileHandle 不是 Sendable,
@@ -101,6 +101,7 @@ func runProcess(_ command: [String], timeout: Duration) async throws -> String {
 }
 
 /// 从 fd 读到 EOF(进程退出后写端已关;若被看门狗杀死同理)。裸 POSIX read,不带对象。
+/// 子进程自己再拉起、并继承了写端的孙进程会让这里一直读到它们也退出为止;等结果的那一方不等这里(看门狗到点先放人)。
 private func readAll(fd: Int32) -> Data {
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 65_536)
@@ -141,31 +142,38 @@ private final class ProcessOutcome: @unchecked Sendable {
 }
 
 /// 到点收摊的看门狗:到点先调 `onTimeout` 放等结果的一方走,再 `SIGTERM`;过了一小会儿还没退
-/// (terminationHandler 没调 `cancel`)就 `SIGKILL`。任务句柄存在一把锁后面,进程先退就取消,防误杀复用的 pid。
+/// (terminationHandler 没调 `cancel`)就 `SIGKILL`。
+/// 进程先退就取消。取消可能抢在 `arm` 前面(子进程刚起就退,退出回调先跑):所以另记一个「已经退了」,
+/// 之后再来的 `arm` 不装——装上去没人取消,到点会对一个可能已被别的进程复用的 pid 下手。
 private final class Watchdog: @unchecked Sendable {
     /// `SIGTERM` 之后留多久再升级到 `SIGKILL`
     private static let escalationGrace: Duration = .seconds(1)
 
     private let lock = NSLock()
     private var task: Task<Void, Never>?
+    /// 进程已经退了(`cancel` 来过)
+    private var finished = false
 
     func arm(pid: Int32, after timeout: Duration, onTimeout: @escaping @Sendable () -> Void) {
         let new = Task<Void, Never> {
-            let slept = try? await Task.sleep(for: timeout)
-            guard slept != nil, !Task.isCancelled else { return }
+            if (try? await Task.sleep(for: timeout)) == nil { return }  // 睡到一半被取消:进程先退了
             onTimeout()
             kill(pid, SIGTERM)
-            let graced = try? await Task.sleep(for: Self.escalationGrace)
-            guard graced != nil, !Task.isCancelled else { return }  // 这一会儿退了
+            if (try? await Task.sleep(for: Self.escalationGrace)) == nil { return }  // 这一会儿退了
             kill(pid, SIGKILL)
         }
         lock.lock()
-        task = new
+        if finished {
+            new.cancel()  // 退出回调已经先跑过:装上去就没人取消了
+        } else {
+            task = new
+        }
         lock.unlock()
     }
 
     func cancel() {
         lock.lock()
+        finished = true
         let current = task
         task = nil
         lock.unlock()

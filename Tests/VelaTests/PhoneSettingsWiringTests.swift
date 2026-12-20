@@ -1,7 +1,6 @@
 import AppKit
 import CoreImage
 import RemoteBridge
-import StatusSurface
 import Testing
 @testable import Vela
 
@@ -30,8 +29,10 @@ struct PhoneSettingsWiringTests {
         let modules = Int(code.extent.width)
 
         let image = try #require(PairingCodeImage.make(payload, scale: 2))
-        // 每个模块 4 点、四周各留 4 个模块:点数与倍率无关,像素数跟着倍率走
-        let side = CGFloat(modules + 8) * DesignTokens.Spacing.xs
+        // 每个模块 3 点、四周各留 4 个模块:点数与倍率无关,像素数跟着倍率走
+        let side = CGFloat(modules + 2 * PairingCodeImage.quietModules) * PairingCodeImage.modulePoints
+        // 这是一份三个地址的典型配对码(220 字节):一屏要放得下整张码,设置窗口默认才 460 点高
+        #expect(side <= 216)
         #expect(image.size == NSSize(width: side, height: side))
         let pixels = try #require(image.representations.first)
         #expect(pixels.pixelsWide == Int(side) * 2 && pixels.pixelsHigh == Int(side) * 2)

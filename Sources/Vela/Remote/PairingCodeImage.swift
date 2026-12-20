@@ -1,16 +1,17 @@
 import AppKit
 import CoreImage
 import RemoteBridge
-import StatusSurface
 
 /// 「手机」页上的配对二维码怎么出图(ADR-0036 第 3.7 节):配对码原文 → 白底位图,四周留静区,
 /// 每个模块整数个像素(放大也不糊)。出码本身在 `RemoteBridge` 的 `QrCode`,这里只管画成页面上用的图
 enum PairingCodeImage {
 
-    /// 每个模块几个点:取间距刻度里最小的一档。码的大小跟着内容长短走,大约 150–180 点见方
-    private static let modulePoints = DesignTokens.Spacing.xs
+    /// 每个模块几个点。3 是直接写的数,不在 `DESIGN.md` 的刻度里:间距最小一档是 4,取它的话典型配对码
+    /// (51–63 个模块)要 236–284 点,设置窗口(默认 640×460)一屏放不下整张码;取 3 是 177–213 点。
+    /// 同任务卡停止按钮 28pt 点击区的先例(ADR-0027 第 10 节),不属于字号、圆角、白阶三类
+    static let modulePoints: CGFloat = 3
     /// 四周留几个模块的静区(二维码规范的建议值;不留白手机认不出)
-    private static let quietModules = 4
+    static let quietModules = 4
 
     /// 给页面用的入口:按主屏的倍率出图
     @MainActor

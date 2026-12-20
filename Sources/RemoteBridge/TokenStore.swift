@@ -19,6 +19,8 @@ public enum TokenStore {
         if let existing = try? String(contentsOf: path, encoding: .utf8),
             !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
+            // 文件在、权限却被改宽过:收回 0600(尽力而为,改不动不挡监听)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
             return existing.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return try write(randomHexToken(), at: path)

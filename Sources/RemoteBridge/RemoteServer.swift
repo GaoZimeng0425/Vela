@@ -54,6 +54,7 @@ public struct RemoteServer: Sendable {
     /// auth:每次调用的鉴权与准入拦截器的配置;必带,没有「不鉴权」的服务端
     /// (测试只验传输时用测试目标自己的全放行准入)。
     /// herdr 09 票:两段满载竞态都收进这里——①serve 是分离 Task,其启动可晚于地址查询
+    /// (Vela 补:失败的那一次要先关监听再拆任务,只取消任务关不掉已经 bind 上的监听)
     /// (曾 1/20 抛 serverIsStopped);②同端口重启时旧 listener 的释放滞后于
     /// graceful shutdown(bind 一次 EADDRINUSE 即 serve 死掉,对着空转重试无效)。
     /// 修法=失败整体重建 transport/server(有界 5 次×~1s),生产「停止→启动」同吃这个健壮性。
@@ -98,7 +99,11 @@ public struct RemoteServer: Sendable {
                 }
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            serveTask.cancel()  // 本尝试失败(bind 被拒/未就绪):拆掉换下一轮
+            // 本尝试失败(bind 被拒 / 没等到监听地址):先关监听,再拆任务、换下一轮。
+            // 只取消任务关不掉已经 bind 上的监听(grpc-swift-2 的 serve() 不处理取消):bind 成功只是没及时拿到地址的那一个
+            // 会一直占着端口,后面的尝试全撞它,状态报「起不来」而其实有个服务端在听
+            transport.beginGracefulShutdown()
+            serveTask.cancel()
             if attempt < Self.startAttempts - 1 { try? await Task.sleep(for: .milliseconds(250)) }
         }
         throw RPCError(

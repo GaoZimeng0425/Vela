@@ -87,6 +87,20 @@ struct GuardTests {
         #expect(try TokenStore.ensureToken(at: path) == first)
     }
 
+    /// Vela 补:读已有的令牌时把权限收回 0600——文件被改宽过(比如 0644),也只让本机本人的账户读得到
+    @Test func readingAnExistingTokenTightensItsPermissions() throws {
+        let dir = try TestSupport.makeTempDir()
+        defer { TestSupport.cleanup(dir) }
+        let path = dir.appendingPathComponent("token")
+        let token = String(repeating: "ab", count: 32)
+        try token.write(to: path, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+
+        #expect(try TokenStore.ensureToken(at: path) == token)  // 内容不动
+        let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.uint16Value == 0o600)
+    }
+
     /// Vela 补:换令牌生成新的覆盖写入,旧的作废,权限仍是 0600
     @Test func replaceTokenOverwritesWithANewOne() throws {
         let dir = try TestSupport.makeTempDir()
