@@ -3,7 +3,7 @@ import StatusSurface
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, alwaysAllow, models, agentConfig, triggers, preview, general
+    case hotkeys, permissions, alwaysAllow, models, agentConfig, triggers, phone, preview, general
 
     var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: "模型"
         case .agentConfig: "Agent 配置"
         case .triggers: "Webhook 与定时"
+        case .phone: "手机"
         case .preview: "界面预览"
         case .general: "通用"
         }
@@ -28,6 +29,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: "brain"
         case .agentConfig: "person.text.rectangle"
         case .triggers: "clock.arrow.circlepath"
+        case .phone: "iphone"
         case .preview: "square.grid.2x2"
         case .general: "gearshape"
         }
@@ -102,6 +104,7 @@ struct SettingsView: View {
         case .models: ModelSettingsPage()
         case .agentConfig: AgentConfigSettingsPage()
         case .triggers: TriggersSettingsPage()
+        case .phone: PhoneSettingsPage()
         case .preview: CaptionStateGallery()
         case .general: GeneralSettingsPage()
         }
