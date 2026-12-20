@@ -17,12 +17,13 @@ struct RelistenTests {
     func serves(port: Int) async -> Bool {
         do {
             return try await withGRPCClient(
-                transport: .http2NIOPosix(target: .ipv4(host: "127.0.0.1", port: port), transportSecurity: .plaintext)
+                transport: .http2NIOPosix(target: .ipv4(address: "127.0.0.1", port: port), transportSecurity: .plaintext)
             ) { client in
                 var options = CallOptions.defaults
                 options.timeout = .seconds(10)
                 let reply = try await Vela_Remote_V1_MetaService.Client(wrapping: client).getVersion(
-                    request: GRPCCore.ClientRequest(message: Vela_Remote_V1_GetVersionRequest()), options: options
+                    request: GRPCCore.ClientRequest(
+            message: Vela_Remote_V1_GetVersionRequest(), metadata: tokenMetadata()), options: options
                 )
                 return !reply.contract.isEmpty
             }
@@ -31,11 +32,12 @@ struct RelistenTests {
         }
     }
 
-    func startServer() async throws -> RemoteServer {
+    /// 服务端的鉴权是必带的:真令牌 + 回环那一档的准入,探活也带令牌
+  func startServer() async throws -> RemoteServer {
         try await RemoteServer.start(
             host: "127.0.0.1", port: 0,
             services: [RemoteMetaService(version: AppVersion(version: "test", build: "1"))],
-            auth: nil)
+            auth: AuthServerInterceptor.Config(token: "test-token", admission: RemoteNetwork.loopback.admission))
     }
 
     /// 假地址名一律翻成回环上的一个真服务端
@@ -257,7 +259,7 @@ struct NetworkAddressWatcherTests {
     /// stop 在 watcher 自己的队列上还回那一份引用:没有别的东西抓着它,就该被释放
     @Test func stoppingLetsTheWatcherGo() async throws {
         var watcher: NetworkAddressWatcher? = NetworkAddressWatcher {}
-        weak var weakWatcher = watcher
+        weak let weakWatcher = watcher
         watcher?.start()
         watcher?.stop()
         watcher = nil
@@ -266,4 +268,11 @@ struct NetworkAddressWatcherTests {
         }
         #expect(weakWatcher == nil)
     }
+}
+
+/// 探活用的请求头:这个套件的服务端只认带令牌的调用
+private func tokenMetadata() -> Metadata {
+    var metadata = Metadata()
+    metadata.addString("test-token", forKey: "authorization")
+    return metadata
 }

@@ -51,7 +51,8 @@ public struct RemoteServer: Sendable {
 
     /// 起服务端并等监听地址就绪(port=0 时由内核分配)。
     /// services:要注册的服务清单(这层不认识任何具体业务);不认识的调用得 UNIMPLEMENTED。
-    /// auth:每次调用的鉴权与准入拦截器;nil = 不鉴权(测试只验传输时用)。
+    /// auth:每次调用的鉴权与准入拦截器的配置;必带,没有「不鉴权」的服务端
+    /// (测试只验传输时用测试目标自己的全放行准入)。
     /// herdr 09 票:两段满载竞态都收进这里——①serve 是分离 Task,其启动可晚于地址查询
     /// (曾 1/20 抛 serverIsStopped);②同端口重启时旧 listener 的释放滞后于
     /// graceful shutdown(bind 一次 EADDRINUSE 即 serve 死掉,对着空转重试无效)。
@@ -60,7 +61,7 @@ public struct RemoteServer: Sendable {
         host: String,
         port: Int,
         services: [any RegistrableRPCService],
-        auth: AuthServerInterceptor.Config?
+        auth: AuthServerInterceptor.Config
     ) async throws -> RemoteServer {
         let keepalive = Keepalive()
         for attempt in 0..<startAttempts {
@@ -83,7 +84,7 @@ public struct RemoteServer: Sendable {
             let server = GRPCServer(
                 transport: transport,
                 services: services,
-                interceptors: auth.map { [AuthServerInterceptor(config: $0)] } ?? []
+                interceptors: [AuthServerInterceptor(config: auth)]
             )
             let serveTask = Task { try await server.serve() }
             for _ in 0..<50 {  // 每次尝试 ~1s 等监听就绪

@@ -23,6 +23,8 @@ struct RemoteStatusTests {
         #expect(lan.hostAndPort == "192.168.1.5:7791")
         #expect(lan.network.describes(address: lan.address) == "192.168.1.5(局域网)")
         #expect(RemoteNetwork.feilian.title == "飞连" && RemoteNetwork.tailscale.title == "Tailscale")
+        // 给用户看的是地址所在的网,不是准入档:局域网地址写「局域网」,回环写「本机」
+        #expect(RemoteNetwork.loopback.describes(address: "127.0.0.1") == "127.0.0.1(本机)")
         // 同一个地址在两种网络上各听一份,是两个条目
         #expect(lan.id != RemoteListener(address: "192.168.1.5", port: 7791, network: .feilian).id)
     }

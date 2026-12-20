@@ -65,8 +65,9 @@ public func tailscaleIPv4(binary: String = "tailscale", timeout: Duration = .sec
 /// 跑一个短命子进程拿 stdout;非零退出或超时抛 ``WhoisError``。
 /// terminationHandler 形(herdr 09 票:原「先读完再 waitUntilExit」的退出通知路径在满载并行下
 /// 会丢通知,实测 1.5h 挂死);退出回调时进程已退、stdout 写端已关,读到 EOF 必然立刻返回。
-/// Vela 加超时(Vela 无此票,机制同源):起跑后挂一个看门狗,到点 `kill(pid, SIGTERM)`;
-/// 杀死的进程退出码非零,照失败处理。读管道直接用裸 fd——Pipe/FileHandle 不是 Sendable,
+/// Vela 加超时(Vela 无此票,机制同源):起跑后挂一个看门狗,到点先让等结果的一方带着超时错走人
+/// (不等子进程退出),再对子进程 `SIGTERM`,一秒后还没退就 `SIGKILL`——子进程无视 SIGTERM 时那次调用也不挂着。
+/// 读管道直接用裸 fd——Pipe/FileHandle 不是 Sendable,
 /// 进不了 @Sendable 的 terminationHandler。
 func runProcess(_ command: [String], timeout: Duration) async throws -> String {
     try await withCheckedThrowingContinuation { continuation in
@@ -90,7 +91,9 @@ func runProcess(_ command: [String], timeout: Duration) async throws -> String {
         }
         do {
             try process.run()
-            watchdog.arm(pid: process.processIdentifier, after: timeout)
+            watchdog.arm(
+                pid: process.processIdentifier, after: timeout,
+                onTimeout: { outcome.resume(throwing: WhoisError(message: "\(command[0]) 超时")) })
         } catch {
             outcome.resume(throwing: WhoisError(message: "spawn \(command[0]): \(error)"))
         }
@@ -109,7 +112,7 @@ private func readAll(fd: Int32) -> Data {
     return data
 }
 
-/// continuation 的单次放行:terminationHandler 是唯一的放行者,但防御一把(绝不双放)。
+/// continuation 的单次放行:进程退出与看门狗到点都会来放,谁先到谁放(绝不双放)。
 private final class ProcessOutcome: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<String, any Error>?
@@ -137,16 +140,24 @@ private final class ProcessOutcome: @unchecked Sendable {
     }
 }
 
-/// 到点杀子进程的看门狗:任务句柄存在一把锁后面,进程先退就取消,防误杀复用的 pid。
+/// 到点收摊的看门狗:到点先调 `onTimeout` 放等结果的一方走,再 `SIGTERM`;过了一小会儿还没退
+/// (terminationHandler 没调 `cancel`)就 `SIGKILL`。任务句柄存在一把锁后面,进程先退就取消,防误杀复用的 pid。
 private final class Watchdog: @unchecked Sendable {
+    /// `SIGTERM` 之后留多久再升级到 `SIGKILL`
+    private static let escalationGrace: Duration = .seconds(1)
+
     private let lock = NSLock()
     private var task: Task<Void, Never>?
 
-    func arm(pid: Int32, after timeout: Duration) {
+    func arm(pid: Int32, after timeout: Duration, onTimeout: @escaping @Sendable () -> Void) {
         let new = Task<Void, Never> {
             let slept = try? await Task.sleep(for: timeout)
             guard slept != nil, !Task.isCancelled else { return }
+            onTimeout()
             kill(pid, SIGTERM)
+            let graced = try? await Task.sleep(for: Self.escalationGrace)
+            guard graced != nil, !Task.isCancelled else { return }  // 这一会儿退了
+            kill(pid, SIGKILL)
         }
         lock.lock()
         task = new

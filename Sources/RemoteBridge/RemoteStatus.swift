@@ -35,7 +35,8 @@ public enum RemotePhase: Sendable, Equatable {
     case blocked(String)
 }
 
-/// 监听所在的那种网络,也是来源准入的档:同一种网络一个规矩(ADR-0036 第 3.6 节)
+/// 监听所在的那种网络,也是来源准入的档:同一种网络一个规矩(ADR-0036 第 3.6 节)。
+/// 「手机」页上「在听的地址」与「连着的手机」写的也是它
 public enum RemoteNetwork: String, Sendable, CaseIterable, Equatable {
     /// Tailscale:网段对得上还要过 `tailscale whois`
     case tailscale
@@ -43,6 +44,8 @@ public enum RemoteNetwork: String, Sendable, CaseIterable, Equatable {
     case feilian
     /// 局域网;与飞连同一个准入档(令牌对 + 来源在私网网段)
     case lan
+    /// 本机回环:只有写死了回环监听地址时才在这上面听(本机自测),只放行本机来源
+    case loopback
 
     /// 给人看的名字
     public var title: String {
@@ -50,6 +53,7 @@ public enum RemoteNetwork: String, Sendable, CaseIterable, Equatable {
         case .tailscale: "Tailscale"
         case .feilian: "飞连"
         case .lan: "局域网"
+        case .loopback: "本机"
         }
     }
 

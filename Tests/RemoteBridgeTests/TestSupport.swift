@@ -51,6 +51,36 @@ enum TestSupport {
             exec /bin/sleep \(seconds)
             """, in: dir, name: "hanging_tailscale.sh")
     }
+
+    /// fake `tailscale`:挂死还无视 SIGTERM(trap 把它设成忽略,exec 之后照旧忽略;exec 让进程本体就是 sleep)。
+    /// 给「看门狗到点先放行、再升级 SIGKILL」的测试用;`marker` 写进进程名,测试拿它查这个进程还在不在。
+    static func stubbornWhoisScript(seconds: Int, marker: String, in dir: URL) throws -> String {
+        try writeScript(
+            """
+            #!/bin/zsh
+            trap '' TERM
+            exec -a \(marker) /bin/sleep \(seconds)
+            """, in: dir, name: "stubborn_tailscale.sh")
+    }
+}
+
+/// 测试用的「全放行」准入:只验令牌与 whois、不按来源网段拦的测试拿它顶上。
+/// 鉴权配置里的准入是必填的,产品代码里没有「不拦」这一档,所以它只活在测试目标里
+struct OpenAdmission: Admission {
+    func admits(_ address: String) -> Bool { true }
+
+    var rejection: String { "" }
+}
+
+/// 系统里还有没有进程名带 `marker` 的进程(交给 pgrep 查)
+func processNamed(_ marker: String) -> Bool {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    process.arguments = ["-f", marker]
+    process.standardOutput = Pipe()
+    guard (try? process.run()) != nil else { return false }
+    process.waitUntilExit()
+    return process.terminationStatus == 0
 }
 
 /// 监听事实的造法:测试不碰真网卡,事实全部手造

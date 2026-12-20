@@ -7,14 +7,15 @@ public protocol Admission: Sendable {
     var rejection: String { get }
 }
 
-/// 监听地址所在的网(接缝里的 `RemoteNetwork`)到准入档的对应:Tailscale 一档,飞连与局域网同一个档。
-/// 加一种网只要加一个实现 ``Admission`` 的类型,在这里登记。
 extension RemoteNetwork {
-    /// 这种网的准入
+
+    /// 这种网的准入。加一种网 = 加一个实现 ``Admission`` 的类型,在这里登记一行;
+    /// 每种网都有准入,没有「不按来源拦」的档
     public var admission: any Admission {
         switch self {
         case .tailscale: TailscaleNetwork()
         case .feilian, .lan: FeilianNetwork()
+        case .loopback: LoopbackNetwork()
         }
     }
 }
@@ -52,4 +53,15 @@ public struct FeilianNetwork: Admission {
         if case .v4(let bytes) = address { return NetPolicy.isPrivateV4(bytes) }
         return false
     }
+}
+
+/// 本机回环上的监听(本机自测):只放行回环地址,别的一概不认
+public struct LoopbackNetwork: Admission {
+    public init() {}
+
+    public func admits(_ address: String) -> Bool {
+        NetPolicy.isLoopback(address)
+    }
+
+    public var rejection: String { "只接受来自本机的连接" }
 }

@@ -3,7 +3,7 @@ import RemoteBridge
 import Testing
 
 /// 准入按「网」问:监听地址在哪种网上,就放行那种网的网段(回环直接放行)。
-/// 自 herdr 的 AdmissionTests 改来:网络档用接缝的 `RemoteNetwork`(tailscale 一档,飞连与局域网同一个档)。
+/// 自 herdr 的 AdmissionTests 改来:网络档用接缝的 `RemoteNetwork`(tailscale 一档,飞连与局域网同一个档,回环只认本机)。
 @Suite(.timeLimit(.minutes(1)))
 struct AdmissionTests {
 
@@ -11,6 +11,20 @@ struct AdmissionTests {
         #expect(RemoteNetwork.tailscale.admission.rejection == "只接受来自 Tailscale 网络的连接")
         #expect(RemoteNetwork.feilian.admission.rejection == "只接受来自飞连或局域网的连接")
         #expect(RemoteNetwork.lan.admission.rejection == "只接受来自飞连或局域网的连接")
+        #expect(RemoteNetwork.loopback.admission.rejection == "只接受来自本机的连接")
+    }
+
+    /// 本机回环那一档:只放行回环地址,私网、Tailscale 网段都不认
+    @Test(arguments: ["127.0.0.1", "127.8.8.8", "::1", "::ffff:127.0.0.1"])
+    func loopbackAdmitsOnlyLoopback(host: String) {
+        #expect(RemoteNetwork.loopback.admission.admits(host))
+    }
+
+    @Test(arguments: [
+        "192.168.1.5", "10.0.0.1", "172.16.0.1", "100.64.0.1", "fd7a:115c:a1e0::1", "8.8.8.8", "example.com", "",
+    ])
+    func loopbackAdmitsNothingElse(host: String) {
+        #expect(!RemoteNetwork.loopback.admission.admits(host))
     }
 
     /// Tailscale 网段与私网三段互斥:同一个非回环地址最多只有一种准入档放行

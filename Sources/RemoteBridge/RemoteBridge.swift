@@ -29,6 +29,8 @@ public final class RemoteBridge: RemoteServing {
     private let tailscaleBinary: String
     private let tailnetUser: String?
     private let now: @Sendable () -> Date
+    /// 监听期间清一遍「连着的手机」清单的间隔(没有新调用进来时,过了线的也要掉下去)
+    private let sweepInterval: Duration
     /// 监听事实的注入口(测试不给它碰真网卡)
     private let probe: @Sendable () async -> ListenFacts
     /// 以后各步往服务清单里加服务的口子;每次起服务端时算一遍
@@ -45,6 +47,10 @@ public final class RemoteBridge: RemoteServing {
     /// 当前按哪个方案在听(重判时比较方案有没有变);blocked 时旧服务端还在,它不清
     private var currentPlan: ListenPlan?
     private var addressWatcher: NetworkAddressWatcher?
+    /// 连着的手机清单的清扫任务;只在想开的时候跑
+    private var sweepTask: Task<Void, Never>?
+    /// 上一次报出去的状态里算作「连着」的手机;清扫时拿它比,有手机翻了才再报
+    private var connectedWhenReported: Set<String> = []
     /// 地址变化的通知一次只判一件:判的时候(跑 tailscale 子进程、起服务端)又来了通知,合并成「判完再判一遍」
     private let addressChanges = Coalescer()
     /// 读进内存的令牌(监听期间用);落盘的原文在 `tokenURL`
@@ -59,6 +65,7 @@ public final class RemoteBridge: RemoteServing {
         tailscaleBinary: String? = nil,
         tailnetUser: String? = nil,
         now: @escaping @Sendable () -> Date = Date.init,
+        sweepInterval: Duration = .seconds(30),
         probe: (@Sendable () async -> ListenFacts)? = nil,
         extraServices: @escaping @Sendable () -> [any RegistrableRPCService] = { [] }
     ) {
@@ -69,6 +76,7 @@ public final class RemoteBridge: RemoteServing {
         self.deviceName = deviceName
         self.tailnetUser = tailnetUser
         self.now = now
+        self.sweepInterval = sweepInterval
         self.probe = probe ?? Self.standardProbe
         self.extraServices = extraServices
         self.tailscaleBinary =
@@ -87,16 +95,19 @@ public final class RemoteBridge: RemoteServing {
             wantsListening = true
             generation += 1
             await applyPlan(from: [], generation: generation)
-            // watcher 只要想开就留着(blocked 也在内):网络一变就重判一次,不用用户再动开关。
+            // watcher 与清扫只要想开就留着(blocked 也在内):网络一变就重判一次,不用用户再动开关。
             // 期间被关了的话关闭方已经把它停了
             guard wantsListening else { return }
             startAddressWatcher()
+            startSweeping()
         } else {
             guard wantsListening else { return }  // 幂等
             wantsListening = false
             generation += 1
             addressWatcher?.stop()
             addressWatcher = nil
+            sweepTask?.cancel()
+            sweepTask = nil
             currentPlan = nil
             endpoints.forEach { $0.stop() }
             endpoints = []
@@ -106,13 +117,13 @@ public final class RemoteBridge: RemoteServing {
 
     /// 换令牌:生成新的写盘(写不了盘抛错、状态不变),旧的配对全部作废;
     /// 正在监听就带着新令牌把服务端重起一遍(先全停再全起),`peers` 清空。
+    /// 在听的地址不动:重起前后听的是同一批地址,清了页面会闪一下「监听中但没有地址」。
     public func rotateToken() async throws {
         let newToken = try TokenStore.replaceToken(at: tokenURL)
         token = newToken
         generation += 1
         var cleared = status
         cleared.peers = []
-        cleared.listeners = []
         setStatus(cleared)
         guard wantsListening else { return }
         endpoints.forEach { $0.stop() }
@@ -195,14 +206,14 @@ public final class RemoteBridge: RemoteServing {
         }
     }
 
-    /// 正在监听的状态:`listeners` 按方案顺序;接缝里没有回环档,回环绑定的网按局域网记
+    /// 正在监听的状态:`listeners` 按方案顺序,每个地址带着它在哪种网上
     private func listeningStatus(plan: ListenPlan) -> RemoteStatus {
         let boundPort =
             plan.host.flatMap { planHost in
                 endpoints.first(where: { NetPolicy.sameAddress($0.host, planHost) })?.server.port
             } ?? port
         let listeners = plan.bindings.map {
-            RemoteListener(address: $0.host, port: boundPort, network: $0.network ?? .lan)
+            RemoteListener(address: $0.host, port: boundPort, network: $0.network)
         }
         return RemoteStatus(phase: .listening, listeners: listeners, peers: status.peers)
     }
@@ -243,23 +254,49 @@ public final class RemoteBridge: RemoteServing {
         setStatus(updated)
     }
 
+    /// 监听期间每隔 `sweepInterval` 清一遍清单:手机断了之后不会再有调用进来替它掉线,
+    /// 没有这一笔「连着」会一直挂着。关掉监听时停。
+    private func startSweeping() {
+        sweepTask?.cancel()
+        let interval = sweepInterval
+        sweepTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self else { return }
+                self.sweepPeers()
+            }
+        }
+    }
+
+    /// 这么久没调用的手机去掉;有手机从「连着」翻成「最近调用」、或清单有增减,就再报一次状态
+    /// (页面按报上来的状态改字)。什么都没变不报,配对二维码不白重画
+    private func sweepPeers() {
+        guard wantsListening else { return }
+        let at = now()
+        let kept = status.peers.filter { at.timeIntervalSince($0.lastCall) < RemotePeer.rememberedWindow }
+        let connected = Set(kept.filter { $0.isConnected(at: at) }.map(\.id))
+        guard kept != status.peers || connected != connectedWhenReported else { return }
+        status.peers = kept
+        setStatus(status)
+    }
+
     // MARK: - 起服务端
 
     /// 同一套配置,在每个要监听的地址上各起一个服务端(非隔离:serve 的闭包在并发上下文里跑,
-    /// 只读注入的常量)。鉴权跟着这个地址所在的网走:Tailscale 另有 whois;飞连与局域网只认「令牌对 + 来源在私网网段」。
+    /// 只读注入的常量)。鉴权跟着这个地址所在的网走:Tailscale 另有 whois;飞连与局域网只认「令牌对 + 来源在私网网段」;
+    /// 回环只认本机来源。
     nonisolated private func buildServer(
         plan: ListenPlan, host: String, token: String, generation gen: Int
     ) async throws -> RemoteServer {
-        let network = plan.network(of: host)
+        let recordedNetwork = plan.network(of: host) ?? .loopback  // 不在方案里的地址按最严的档配,只放行本机
         var peerVerify: (@Sendable (String) async throws -> Bool)?
-        if network == .tailscale {
+        if recordedNetwork == .tailscale {
             let whois = WhoisVerifier(command: [tailscaleBinary, "whois"], expectedUser: tailnetUser)
             peerVerify = { ip in try await whois.verify(ip: ip) }
         }
-        let recordedNetwork = network ?? .lan
         let auth = AuthServerInterceptor.Config(
             token: token,
-            admission: network?.admission,
+            admission: recordedNetwork.admission,
             peerVerify: peerVerify,
             onAuthenticated: { [weak self] ip in
                 Task { @MainActor [weak self] in
@@ -276,9 +313,10 @@ public final class RemoteBridge: RemoteServing {
 
     // MARK: - 内部
 
-    /// 状态变了报一次(本类在主线程上,满足「主线程」的要求)
+    /// 状态变了报一次(本类在主线程上,满足「主线程」的要求);记下这一报里谁算连着
     private func setStatus(_ new: RemoteStatus) {
         status = new
+        connectedWhenReported = Set(new.connectedPeers(at: now()).map(\.id))
         onStatusChange?(status)
     }
 

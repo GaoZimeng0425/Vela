@@ -37,9 +37,9 @@ struct AuthInterceptorTests {
         return GRPCCore.ClientRequest(message: Vela_Remote_V1_GetVersionRequest(), metadata: metadata)
     }
 
-    /// 起带鉴权的回环服务端 + 客户端跑 body。peerVerify 传 nil 时只验 token。
+    /// 起带鉴权的回环服务端 + 客户端跑 body。准入缺省用测试的全放行替身(来源由 SimulatedSource 另给);peerVerify 传 nil 时只验令牌。
     func withAuthedServer<R: Sendable>(
-        admission: (any Admission)? = nil,
+        admission: any Admission = OpenAdmission(),
         peerVerify: (@Sendable (String) async throws -> Bool)? = nil,
         isLoopback: @escaping @Sendable (String) -> Bool = isLoopbackIP,
         _ body: @Sendable (GRPCClient<HTTP2ClientTransport.Posix>) async throws -> R
@@ -53,7 +53,7 @@ struct AuthInterceptorTests {
         do {
             let result = try await withGRPCClient(
                 transport: .http2NIOPosix(
-                    target: .ipv4(host: server.host, port: server.port),
+                    target: .ipv4(address: server.host, port: server.port),
                     transportSecurity: .plaintext
                 )
             ) { client in

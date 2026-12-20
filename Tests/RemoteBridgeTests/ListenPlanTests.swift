@@ -3,22 +3,22 @@ import RemoteBridge
 import Testing
 
 /// 监听方案:绑哪些地址、每个地址按哪种网准入。自 herdr 的 ListenPlanTests 移植,
-/// 网络档换成接缝的 `RemoteNetwork`;空方案不再崩溃(判方案的一方给 `.blocked`)。
+/// 网络档换成接缝的 `RemoteNetwork`(地址只在哪种网上一种记法,鉴权与「手机」页都按它);空方案不再崩溃(判方案的一方给 `.blocked`)。
 @Suite(.timeLimit(.minutes(1)))
 struct ListenPlanTests {
     private func interface(_ name: String, _ address: String) -> InterfaceAddress {
         InterfaceAddress(name: name, address: address)
     }
 
-    private func binding(_ network: RemoteNetwork?, _ host: String, _ kind: ListenBinding.Kind) -> ListenBinding {
-        ListenBinding(network: network, host: host, kind: kind)
+    private func binding(_ network: RemoteNetwork, _ host: String) -> ListenBinding {
+        ListenBinding(network: network, host: host)
     }
 
     private let macOnFeilian = Facts.macOnFeilian
 
-    private let tunnel = ListenBinding(network: .feilian, host: "192.168.56.114", kind: .tunnel)
-    private let lan = ListenBinding(network: .feilian, host: "172.28.96.235", kind: .lan)
-    private let tailscale = ListenBinding(network: .tailscale, host: "100.119.43.15", kind: .tailscale)
+    private let tunnel = ListenBinding(network: .feilian, host: "192.168.56.114")
+    private let lan = ListenBinding(network: .lan, host: "172.28.96.235")
+    private let tailscale = ListenBinding(network: .tailscale, host: "100.119.43.15")
 
     /// 连着飞连:隧道地址与局域网地址都绑,隧道在前——手机开着飞连时到 Mac 的局域网地址会超时,
     /// 没开时到不了隧道地址(herdr 2026-12-17 手机实测)
@@ -41,7 +41,7 @@ struct ListenPlanTests {
             tailscaleIPs: nil,
             local: [interface("utun3", "100.100.1.1"), interface("en0", "192.168.1.2")],
             defaultInterface: "en0")
-        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.feilian, "192.168.1.2", .lan)])))
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.lan, "192.168.1.2")])))
     }
 
     /// 隧道与局域网上是同一个地址时只算一个(留排在前面的隧道那个)
@@ -50,7 +50,7 @@ struct ListenPlanTests {
             tailscaleIPs: nil,
             local: [interface("utun5", "192.168.1.9"), interface("en0", "192.168.1.9")],
             defaultInterface: "en0")
-        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.feilian, "192.168.1.9", .tunnel)])))
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.feilian, "192.168.1.9")])))
     }
 
     /// Tailscale、飞连、局域网都有:三口都绑,Tailscale 排第一(multi-network:不再二选一)
@@ -68,13 +68,13 @@ struct ListenPlanTests {
         #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [tailscale])))
     }
 
-    /// 没连飞连、只在局域网里 → 也是飞连档,绑默认网卡上的私网地址
+    /// 没连飞连、只在局域网里 → 绑默认网卡上的私网地址,记成局域网
     @Test func aLanAddressAloneServes() {
         let facts = ListenFacts(
             tailscaleIPs: nil,
             local: [interface("en7", "10.63.199.49"), interface("en0", "172.28.96.60")],
             defaultInterface: "en0")
-        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.feilian, "172.28.96.60", .lan)])))
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.lan, "172.28.96.60")])))
     }
 
     /// tailscale 读得到地址 → Tailscale 排第一,绑它的第一个 IPv4;装着但没连(读不出来)不算
@@ -90,7 +90,8 @@ struct ListenPlanTests {
         #expect(ListenPlan.resolve(configured: nil, installedButDown) == .success(ListenPlan(bindings: [tunnel, lan])))
     }
 
-    /// 每个地址认得自己在哪种网上:鉴权按它走(Tailscale 另有 whois,飞连与局域网只认令牌与私网来源)
+    /// 每个地址认得自己在哪种网上:鉴权按它走(Tailscale 另有 whois,飞连与局域网只认令牌与私网来源),
+    /// 给人看的也按它写(局域网地址是局域网,不因为和飞连同一个准入档就叫飞连)
     @Test func everyAddressKnowsItsOwnNetwork() {
         let facts = Facts.onTailscale()
         guard case .success(let plan) = ListenPlan.resolve(configured: nil, facts) else {
@@ -99,16 +100,8 @@ struct ListenPlanTests {
         }
         #expect(plan.network(of: "100.119.43.15") == .tailscale)
         #expect(plan.network(of: "192.168.56.114") == .feilian)
-        #expect(plan.network(of: "172.28.96.235") == .feilian)
+        #expect(plan.network(of: "172.28.96.235") == .lan)
         #expect(plan.network(of: "10.0.0.5") == nil)
-    }
-
-    /// 说明里用的叫法
-    @Test func theNamesShownInTheMenu() {
-        #expect(ListenBinding.Kind.tailscale.title == "Tailscale")
-        #expect(ListenBinding.Kind.tunnel.title == "飞连")
-        #expect(ListenBinding.Kind.lan.title == "局域网")
-        #expect(ListenBinding.Kind.loopback.title == "只监听回环")
     }
 
     /// 两样都没有:不给监听,说法写明该怎么办(Vela:空方案是 .blocked,不崩溃)
@@ -147,18 +140,18 @@ struct ListenPlanTests {
     @Test(arguments: [("127.0.0.1", "127.0.0.1"), ("localhost", "localhost")])
     func aConfiguredLoopbackHostNeedsNoNetwork(configured: String, host: String) {
         let offline = ListenFacts(tailscaleIPs: nil, local: [], defaultInterface: nil)
-        #expect(ListenPlan.resolve(configured: configured, offline) == .success(ListenPlan(bindings: [binding(nil, host, .loopback)])))
+        #expect(ListenPlan.resolve(configured: configured, offline) == .success(ListenPlan(bindings: [binding(.loopback, host)])))
     }
 
     /// 写死的地址得是本机在当前这种网上的地址:Tailscale 的几个 IPv4 之一;写死的只监听它一个
     @Test func aConfiguredTailscaleAddressIsOneOfTheMachinesOwn() {
         let onTailscale = ListenFacts(
             tailscaleIPs: ["100.119.43.15", "100.64.0.1"], local: macOnFeilian.local, defaultInterface: "en0")
-        #expect(ListenPlan.resolve(configured: "100.64.0.1", onTailscale) == .success(ListenPlan(bindings: [binding(.tailscale, "100.64.0.1", .tailscale)])))
+        #expect(ListenPlan.resolve(configured: "100.64.0.1", onTailscale) == .success(ListenPlan(bindings: [binding(.tailscale, "100.64.0.1")])))
     }
 
-    /// 写死的地址得是本机在当前这种网上的地址:飞连下可以是局域网的那个(不想走隧道时)
-    @Test func aConfiguredLanAddressPicksFeilianOnTheLan() {
+    /// 写死的地址得是本机在当前这种网上的地址:飞连下可以是局域网的那个(不想走隧道时),记成局域网
+    @Test func aConfiguredLanAddressIsTheLan() {
         #expect(ListenPlan.resolve(configured: "172.28.96.235", macOnFeilian) == .success(ListenPlan(bindings: [lan])))
     }
 

@@ -28,15 +28,24 @@ struct RemoteBridgeTests {
 
     // MARK: - 造件
 
-    /// 默认只监听回环、端口内核随机、时刻注入;事实给空的(回环绑定不看网络,不给测试碰真网卡)
+    /// 默认只监听回环、端口内核随机、时刻注入;事实给空的(回环绑定不看网络,不给测试碰真网卡)。
+    /// `clock` 给了就按它读「现在」(清扫的测试要拨时间)
     private func makeBridge(
         port: Int = 0,
         host: String? = "127.0.0.1",
+        clock: TestClock? = nil,
+        sweepInterval: Duration = .seconds(30),
         probe: (@Sendable () async -> ListenFacts)? = nil
     ) -> RemoteBridge {
-        RemoteBridge(
+        let now: @Sendable () -> Date
+        if let clock {
+            now = { clock.read }
+        } else {
+            now = { nowDate }
+        }
+        return RemoteBridge(
             version: version, tokenURL: tokenURL, port: port, host: host,
-            deviceName: "测试的 Mac", now: { nowDate },
+            deviceName: "测试的 Mac", now: now, sweepInterval: sweepInterval,
             probe: probe ?? { Facts.empty() })
     }
 
@@ -45,7 +54,7 @@ struct RemoteBridgeTests {
         _ body: @Sendable (Vela_Remote_V1_MetaService.Client<HTTP2ClientTransport.Posix>) async throws -> R
     ) async throws -> R {
         try await withGRPCClient(
-            transport: .http2NIOPosix(target: .ipv4(host: "127.0.0.1", port: port), transportSecurity: .plaintext)
+            transport: .http2NIOPosix(target: .ipv4(address: "127.0.0.1", port: port), transportSecurity: .plaintext)
         ) { client in
             try await body(Vela_Remote_V1_MetaService.Client(wrapping: client))
         }
@@ -78,6 +87,7 @@ struct RemoteBridgeTests {
         #expect(bridge.status.phase == .listening)
         #expect(bridge.status.listeners.count == 1)
         #expect(bridge.status.listeners.first?.address == "127.0.0.1")
+        #expect(bridge.status.listeners.first?.network == .loopback)  // 回环上听,记成「本机」而不是局域网
         #expect((bridge.status.listeners.first?.port ?? 0) > 0)
         #expect(reported.last?.phase == .listening)  // 每次变化都报了一次,最后一报就是现在的样子
 
@@ -166,7 +176,7 @@ struct RemoteBridgeTests {
         let token = try readTokenFile(at: tokenURL)
         do {
             try await withGRPCClient(
-                transport: .http2NIOPosix(target: .ipv4(host: "127.0.0.1", port: port), transportSecurity: .plaintext)
+                transport: .http2NIOPosix(target: .ipv4(address: "127.0.0.1", port: port), transportSecurity: .plaintext)
             ) { client in
                 let conversation = Vela_Remote_V1_ConversationService.Client(wrapping: client)
                 // 流式调用的状态要在读消息时才浮出来:得迭代,不能拿住响应不看
@@ -207,6 +217,7 @@ struct RemoteBridgeTests {
         #expect(await TestWaits.untilOnMain { bridge.status.peers.count == 1 })
         let peer = try #require(bridge.status.peers.first)
         #expect(peer.address == "127.0.0.1")
+        #expect(peer.network == .loopback)
         #expect(peer.lastCall == nowDate)
         // 同一部手机再调几次还是一条
         _ = try await withClient(port: port, token: token) { meta in
@@ -248,7 +259,14 @@ struct RemoteBridgeTests {
         let bridge = makeBridge()
         await bridge.setListening(true)
         let oldToken = try readTokenFile(at: tokenURL)
+        var reported: [RemoteStatus] = []
+        bridge.onStatusChange = { reported.append($0) }
         try await bridge.rotateToken()
+        // 重起的那一小段里在听的地址不清空(页面不会闪一下「监听中但没有地址」)
+        #expect(!reported.contains { status in
+            if case .listening = status.phase { return status.listeners.isEmpty }
+            return false
+        })
         #expect(bridge.status.phase == .listening)  // 带新令牌重起完毕
         #expect(bridge.status.peers.isEmpty)
         let newToken = try readTokenFile(at: tokenURL)
@@ -269,6 +287,37 @@ struct RemoteBridgeTests {
             try await meta.getVersion(request: self.versionRequest(token: newToken), options: self.options)
         }
         #expect(reply.contract == "vela.remote.v1")
+        await bridge.setListening(false)
+    }
+
+    // MARK: - 连着的手机清单的清扫
+
+    /// 13. 手机断了之后不会再有调用进来替它掉线,清单自己按时清:5 分钟没调用,从「连着」翻成「最近调用」
+    /// (再报一次状态,页面跟着改字);30 分钟没调用,从清单里去掉。时间按注入的钟拨
+    @Test func silentPeersAgeOutWithoutANewCall() async throws {
+        defer { TestSupport.cleanup(dir) }
+        let clock = TestClock(nowDate)
+        var reported: [RemoteStatus] = []
+        let bridge = makeBridge(clock: clock, sweepInterval: .milliseconds(20))
+        bridge.onStatusChange = { reported.append($0) }
+        await bridge.setListening(true)
+        let port = bridge.status.listeners.first?.port ?? 0
+        let token = try readTokenFile(at: tokenURL)
+        _ = try await withClient(port: port, token: token) { meta in
+            try await meta.getVersion(request: self.versionRequest(token: token), options: self.options)
+        }
+        #expect(await TestWaits.untilOnMain { bridge.status.peers.count == 1 })
+        let calls = reported.count  // 记账那一报已经到了
+
+        // 过了「连着」的窗口:还在清单里,但状态又报了一次
+        clock.advance(by: RemotePeer.connectedWindow + 60)
+        #expect(await TestWaits.untilOnMain { reported.count > calls })
+        #expect(bridge.status.peers.count == 1)
+        #expect(bridge.status.connectedPeers(at: clock.read).isEmpty)
+
+        // 再放一会儿,到了不再记着的窗口:从清单里去掉
+        clock.advance(by: RemotePeer.rememberedWindow)
+        #expect(await TestWaits.untilOnMain { bridge.status.peers.isEmpty })
         await bridge.setListening(false)
     }
 
@@ -339,6 +388,28 @@ struct RemoteBridgeTests {
         #expect(bridge.status == .off)
         #expect(bridge.status.listeners.isEmpty)
         #expect(bridge.status.peers.isEmpty)
+    }
+}
+
+/// 测试里可拨的「现在」:注入给 RemoteBridge 的 `now`
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) {
+        current = start
+    }
+
+    func advance(by interval: TimeInterval) {
+        lock.lock()
+        current = current.addingTimeInterval(interval)
+        lock.unlock()
+    }
+
+    var read: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
     }
 }
 

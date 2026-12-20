@@ -38,36 +38,14 @@ public struct ListenRefusal: Error, Sendable, Equatable, CustomStringConvertible
 
 /// 一个要监听的地址,和它在哪种网上(multi-network):准入与对端校验按网走,一个绑定一个服务端。
 public struct ListenBinding: Sendable, Equatable {
-    public enum Kind: Sendable, Equatable {
-        /// Tailscale 分的
-        case tailscale
-        /// 飞连这类 VPN 分给本机的(在隧道网卡上)
-        case tunnel
-        /// 普通网卡上的局域网地址
-        case lan
-        /// 配置里写死的回环(本机自测)
-        case loopback
-
-        /// 给人看的叫法
-        public var title: String {
-            switch self {
-            case .tailscale: "Tailscale"
-            case .tunnel: "飞连"
-            case .lan: "局域网"
-            case .loopback: "只监听回环"
-            }
-        }
-    }
-
-    /// 这个地址所在的网;nil = 回环(只给本机自测,不看有没有网)
-    public let network: RemoteNetwork?
+    /// 这个地址所在的网:鉴权按它配,「手机」页上「在听的地址」也按它写。
+    /// 回环那一种只出现在写死了回环监听地址的时候(本机自测)
+    public let network: RemoteNetwork
     public let host: String
-    public let kind: Kind
 
-    public init(network: RemoteNetwork?, host: String, kind: Kind) {
+    public init(network: RemoteNetwork, host: String) {
         self.network = network
         self.host = host
-        self.kind = kind
     }
 }
 
@@ -108,13 +86,13 @@ public struct ListenPlan: Sendable, Equatable {
             bindings.append(binding)
         }
         if let ip = facts.tailscaleIPs?.first {
-            add(ListenBinding(network: .tailscale, host: ip, kind: .tailscale))
+            add(ListenBinding(network: .tailscale, host: ip))
         }
         if let tunnel = LocalAddresses.tunnelPrivate(facts.local) {
-            add(ListenBinding(network: .feilian, host: tunnel, kind: .tunnel))
+            add(ListenBinding(network: .feilian, host: tunnel))
         }
         if let lan = LocalAddresses.lanPrivate(facts.local, defaultInterface: facts.defaultInterface) {
-            add(ListenBinding(network: .feilian, host: lan, kind: .lan))
+            add(ListenBinding(network: .lan, host: lan))
         }
         return bindings.isEmpty ? nil : ListenPlan(bindings: bindings)
     }
@@ -124,27 +102,23 @@ public struct ListenPlan: Sendable, Equatable {
     public static func resolve(configured host: String?, _ facts: ListenFacts) -> Result<ListenPlan, ListenRefusal> {
         guard let host else {
             guard let plan = detect(facts) else {
-                return .failure(
-                    ListenRefusal(
-                        message: "本机既没有 Tailscale 地址、也没有飞连或局域网的私网地址,没有可以监听的地址;连上其中一个再试"))
+                return .failure(ListenRefusal(
+                    message: "本机既没有 Tailscale 地址、也没有飞连或局域网的私网地址,没有可以监听的地址;连上其中一个再试"))
             }
             return .success(plan)
         }
         if NetPolicy.isIPAddress(host) ? NetPolicy.isLoopback(host) : host.lowercased() == "localhost" {
-            return .success(ListenPlan(bindings: [ListenBinding(network: nil, host: host, kind: .loopback)]))
+            return .success(ListenPlan(bindings: [ListenBinding(network: .loopback, host: host)]))
         }
         if let ip = facts.tailscaleIPs?.first(where: { NetPolicy.sameAddress($0, host) }) {
-            return .success(ListenPlan(bindings: [ListenBinding(network: .tailscale, host: ip, kind: .tailscale)]))
+            return .success(ListenPlan(bindings: [ListenBinding(network: .tailscale, host: ip)]))
         }
         if NetPolicy.isPrivateIPv4(host),
             let own = facts.local.first(where: { NetPolicy.sameAddress($0.address, host) })
         {
-            return .success(
-                ListenPlan(bindings: [
-                    ListenBinding(
-                        network: .feilian, host: own.address,
-                        kind: LocalAddresses.isTunnelInterface(own.name) ? .tunnel : .lan)
-                ]))
+            return .success(ListenPlan(bindings: [ListenBinding(
+                network: LocalAddresses.isTunnelInterface(own.name) ? .feilian : .lan,
+                host: own.address)]))
         }
         return .failure(ListenRefusal(message: Self.notAnAddressOfThisMachine(host)))
     }

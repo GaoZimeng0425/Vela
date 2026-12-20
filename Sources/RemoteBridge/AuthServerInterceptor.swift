@@ -7,18 +7,18 @@ import GRPCCore
 /// - 来源准入:来源地址不在监听地址所在网的网段里 → PERMISSION_DENIED,message 前缀 `not_admitted:`。
 ///   回环直接放行、跳过 whois。
 /// - Tailscale 下的对端校验:对端 IP 非回环时跑 `tailscale whois`:未通过/失败/超时一律拒绝,绝不静默放行。
-///   通过的对端按 IP 缓存(服务端进程内不重复跑;失败不缓存,tailscale 恢复即可进)。
+///   通过的对端按 IP 缓存(同一个监听地址的服务端内不重复跑;失败不缓存,tailscale 恢复即可进)。
 ///   飞连与局域网下没有可查的,只认「令牌对 + 来源在私网网段」。
 /// - 响应不带版本头(herdr 的 x-bridge-version / x-hc-version 已删;Vela 的版本走 `GetVersion`)。
 public struct AuthServerInterceptor: ServerInterceptor {
 
     public struct Config: Sendable {
         public var token: String
-        /// 来源准入:按来源地址所在的网段判放不放行(回环放行)。
-        /// nil = 不按网段拦(测试只验 whois 时;回环监听也没有这一档)。
-        public var admission: (any Admission)?
+        /// 来源准入:按来源地址所在的网段判放不放行(回环放行)。监听地址在哪种网上就配那种网的
+        /// (`RemoteNetwork.admission`);必填,没有「不按来源拦」这一档(测试要全放行用测试目标自己的替身)。
+        public var admission: any Admission
         /// 对端校验闭包(ip → 放行否;抛错 = whois 命令失败,按 PERMISSION_DENIED 拒)。
-        /// 缺省 nil = 跳过对端校验(本机演示/测试)。生产用 ``WhoisVerifier`` 的 `verify`。
+        /// 缺省 nil = 这种网没有对端校验(飞连、局域网、回环)。Tailscale 用 ``WhoisVerifier`` 的 `verify`。
         public var peerVerify: (@Sendable (String) async throws -> Bool)?
         /// IP 是否本机(缺省真判定;测试注入恒 false 以强制走对端校验路径)。
         public var isLoopback: @Sendable (String) -> Bool
@@ -27,7 +27,7 @@ public struct AuthServerInterceptor: ServerInterceptor {
 
         public init(
             token: String,
-            admission: (any Admission)? = nil,
+            admission: any Admission,
             peerVerify: (@Sendable (String) async throws -> Bool)? = nil,
             isLoopback: @escaping @Sendable (String) -> Bool = isLoopbackIP,
             onAuthenticated: (@Sendable (String) -> Void)? = nil
@@ -88,21 +88,21 @@ public struct AuthServerInterceptor: ServerInterceptor {
     }
 }
 
-/// 对端的准入与校验。先按来源地址所在的网段判(``Admission``,回环放行;不放行回 PERMISSION_DENIED,
-/// 说法是那种网自己的),再走这种网自己的对端校验(Tailscale 的 whois;飞连与局域网没有,`verify` 传 nil)。
-/// **生命周期 = server 进程**(非单条连接):
-/// tailnet 里撤销某设备权限后,同 IP 在服务端重启前仍过第二层校验
-/// (token 每次调用仍校验,非直接放行);要即时收回须重启服务端或换令牌(`rotateToken`)。
+/// 对端的准入与校验。先按来源地址所在的网段判(``Admission``;不放行回 PERMISSION_DENIED,
+/// 说法是那种网自己的;哪一档都放行回环),再走这种网自己的对端校验(Tailscale 的 whois;其余几种没有,`verify` 传 nil)。
+/// **生命周期 = 一个监听地址的服务端**(每个 `RemoteServer` 一个拦截器实例,非单条连接):
+/// tailnet 里撤销某设备权限后,同 IP 在这个服务端重起前仍过第二层校验
+/// (令牌每次调用仍验,不是直接放行);要即时收回须换令牌(`rotateToken`)或关掉再打开监听。
 actor PeerGate {
     private var verified: Set<String> = []
 
     func authorize(
         ip: String,
-        admission: (any Admission)?,
+        admission: any Admission,
         isLoopback: @Sendable (String) -> Bool,
         verify: (@Sendable (String) async throws -> Bool)?
     ) async throws {
-        if let admission, !admission.admits(ip) {
+        guard admission.admits(ip) else {
             throw remoteRejection(.notAdmitted, detail: admission.rejection)
         }
         guard let verify else { return }
