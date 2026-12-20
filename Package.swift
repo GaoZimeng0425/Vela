@@ -26,6 +26,8 @@ let package = Package(
         .library(name: "TaskBoard", targets: ["TaskBoard"]),
         .library(name: "Memory", targets: ["Memory"]),
         .library(name: "MCPServer", targets: ["MCPServer"]),
+        .library(name: "RemoteBridgeProto", targets: ["RemoteBridgeProto"]),
+        .library(name: "RemoteBridge", targets: ["RemoteBridge"]),
     ],
     dependencies: [
         // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
@@ -38,6 +40,15 @@ let package = Package(
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk", exact: "0.12.1"),
         // 测试里解析源码,扫出写死的样式数值(ADR-0029):只给测试目标;版本跟着工具链走(604 对应 Swift 6.4)
         .package(url: "https://github.com/apple/swift-syntax", exact: "604.0.0"),
+        // 手机遥控的 Mac 端远程服务(ADR-0036):gRPC 服务端一族,版本照 herdr-chat-bridge 的组合起步。
+        // swift-protobuf 与 grpc-swift-protobuf 不低于本机生成器的版本(protoc-gen-swift 1.44.0、protoc-gen-grpc-swift-2 2.5.0):
+        // 生成的代码提交进仓,换了插件先对一下版本(scripts/gen-proto.sh 每次打印)
+        .package(url: "https://github.com/grpc/grpc-swift-2.git", exact: "2.4.4"),
+        .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", exact: "2.13.1"),
+        .package(url: "https://github.com/grpc/grpc-swift-protobuf.git", exact: "2.5.0"),
+        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.44.0"),
+        // RemoteBridge 直接用 NIO 起服务端(此前 swift-nio 只经 MCP 的 SDK 间接进来):锁在已解析的版本上,不动既有的一批
+        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.1"),
     ],
     targets: [
         .executableTarget(name: "Vela", dependencies: [
@@ -45,7 +56,7 @@ let package = Package(
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory",
-            "MCPServer",
+            "MCPServer", "RemoteBridge",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
@@ -80,6 +91,32 @@ let package = Package(
         // MCP 客户端(ADR-0018、ADR-0022 第 1 条:自带进程与网络两块基座,自成模块):官方 swift-sdk + 自管 server 进程,
         // server 的工具投影成 ToolSpec,与内建工具目录并列合成一份,不进注册表;只在组装根接线,Session 与 AgentCore 不认识它
         .target(name: "MCPServer", dependencies: ["AgentCore", .product(name: "MCP", package: "swift-sdk")]),
+        // 手机遥控的契约(ADR-0036 第 3.1 节):proto 生成的 Swift,单独一个 target,生成文件提交进仓(scripts/gen-proto.sh 重新生成)
+        .target(name: "RemoteBridgeProto", dependencies: [
+            .product(name: "GRPCCore", package: "grpc-swift-2"),
+            .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+            .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+        ]),
+        // 手机遥控的 Mac 端远程服务(ADR-0036):gRPC 服务端、鉴权与准入、多网络监听、令牌与配对码。
+        // 不依赖任何 Vela 模块,只认识契约与自己定义的数据源协议;把 Vela 的数据接上来的适配器在组装根(Sources/Vela/Remote/)
+        .target(name: "RemoteBridge", dependencies: [
+            "RemoteBridgeProto",
+            .product(name: "GRPCCore", package: "grpc-swift-2"),
+            .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
+            .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+            .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+            .product(name: "NIOCore", package: "swift-nio"),
+            .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOHTTP1", package: "swift-nio"),
+        ]),
+        .testTarget(name: "RemoteBridgeProtoTests", dependencies: ["RemoteBridgeProto"]),
+        .testTarget(name: "RemoteBridgeTests", dependencies: [
+            "RemoteBridge", "RemoteBridgeProto", "TestWaits",
+            .product(name: "GRPCCore", package: "grpc-swift-2"),
+            .product(name: "GRPCNIOTransportHTTP2", package: "grpc-swift-nio-transport"),
+            .product(name: "GRPCProtobuf", package: "grpc-swift-protobuf"),
+            .product(name: "NIOEmbedded", package: "swift-nio"),
+        ]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
             "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
