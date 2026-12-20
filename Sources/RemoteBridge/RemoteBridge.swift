@@ -71,8 +71,10 @@ public final class RemoteBridge: RemoteServing {
         self.now = now
         self.probe = probe ?? Self.standardProbe
         self.extraServices = extraServices
-        self.tailscaleBinary = tailscaleBinary ?? BridgeBinary.resolveBinary(
-            "tailscale", extra: ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"])
+        self.tailscaleBinary =
+            tailscaleBinary
+            ?? BridgeBinary.resolveBinary(
+                "tailscale", extra: ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"])
     }
 
     // MARK: - RemoteServing
@@ -121,7 +123,7 @@ public final class RemoteBridge: RemoteServing {
     /// 配对码:监听着且至少一个地址才有;`host` 是方案里第一个地址,`hosts` 是全部 `ip:port` 按优先级
     public func pairingCode() -> RemotePairingCode? {
         guard wantsListening, case .listening = status.phase,
-              let plan = currentPlan, let planHost = plan.host
+            let plan = currentPlan, let planHost = plan.host
         else { return nil }
         let boundPort = endpoints.first(where: { NetPolicy.sameAddress($0.host, planHost) })?.server.port ?? port
         let hosts = plan.hosts.map { "\($0):\(boundPort)" }
@@ -163,8 +165,9 @@ public final class RemoteBridge: RemoteServing {
                 self.token = token
             } catch {
                 guard gen == generation else { return }
-                setStatus(RemoteStatus(
-                    phase: .blocked("令牌写不了盘,没法监听:\(error)"), listeners: [], peers: status.peers))
+                setStatus(
+                    RemoteStatus(
+                        phase: .blocked("令牌写不了盘,没法监听:\(error)"), listeners: [], peers: status.peers))
                 return
             }
             guard gen == generation else { return }
@@ -184,8 +187,9 @@ public final class RemoteBridge: RemoteServing {
                 guard gen == generation, wantsListening else { return }
                 // 新的没起来,旧的不动(还在 endpoints 里);一个都没在听才算 blocked
                 if old.isEmpty, endpoints.isEmpty {
-                    setStatus(RemoteStatus(
-                        phase: .blocked("遥控服务端起不来:\(error)"), listeners: [], peers: status.peers))
+                    setStatus(
+                        RemoteStatus(
+                            phase: .blocked("遥控服务端起不来:\(error)"), listeners: [], peers: status.peers))
                 }
             }
         }
@@ -193,9 +197,10 @@ public final class RemoteBridge: RemoteServing {
 
     /// 正在监听的状态:`listeners` 按方案顺序;接缝里没有回环档,回环绑定的网按局域网记
     private func listeningStatus(plan: ListenPlan) -> RemoteStatus {
-        let boundPort = plan.host.flatMap { planHost in
-            endpoints.first(where: { NetPolicy.sameAddress($0.host, planHost) })?.server.port
-        } ?? port
+        let boundPort =
+            plan.host.flatMap { planHost in
+                endpoints.first(where: { NetPolicy.sameAddress($0.host, planHost) })?.server.port
+            } ?? port
         let listeners = plan.bindings.map {
             RemoteListener(address: $0.host, port: boundPort, network: $0.network ?? .lan)
         }

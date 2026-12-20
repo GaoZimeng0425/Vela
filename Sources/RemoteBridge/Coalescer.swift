@@ -5,21 +5,21 @@ import Foundation
 /// 各起一个服务端。只是个 actor 不够:它在 await 处让出,后面的调用照样进来。
 /// 自 herdr 的 Coalescer.swift 原样搬来。
 public actor Coalescer {
-  private var busy = false
-  private var pending = false
+    private var busy = false
+    private var pending = false
 
-  public init() {}
+    public init() {}
 
-  public func run(_ work: @Sendable () async -> Void) async {
-    if busy {
-      pending = true
-      return
+    public func run(_ work: @Sendable () async -> Void) async {
+        if busy {
+            pending = true
+            return
+        }
+        busy = true
+        defer { busy = false }
+        repeat {
+            pending = false
+            await work()
+        } while pending
     }
-    busy = true
-    defer { busy = false }
-    repeat {
-      pending = false
-      await work()
-    } while pending
-  }
 }

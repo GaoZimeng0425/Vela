@@ -6,23 +6,23 @@ import Foundation
 /// 这里输出的原生 CIImage 是每模块 1px。自 herdr 的 QrCode.swift 原样搬来。
 public enum QrCode {
 
-  public static func image(for text: String) -> CIImage? {
-    let filter = CIFilter(name: "CIQRCodeGenerator")
-    // kCIInputMessageKey 未对 Swift 暴露,用字面量(CIQRCodeGenerator 的入参名)
-    filter?.setValue(Data(text.utf8), forKey: "inputMessage")
-    filter?.setValue("M", forKey: "inputCorrectionLevel")
-    return filter?.outputImage
-  }
+    public static func image(for text: String) -> CIImage? {
+        let filter = CIFilter(name: "CIQRCodeGenerator")
+        // kCIInputMessageKey 未对 Swift 暴露,用字面量(CIQRCodeGenerator 的入参名)
+        filter?.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter?.setValue("M", forKey: "inputCorrectionLevel")
+        return filter?.outputImage
+    }
 
-  public static func decode(_ image: CIImage) -> String? {
-    guard
-      let detector = CIDetector(
-        ofType: CIDetectorTypeQRCode,
-        context: nil,
-        options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
-      )
-    else { return nil }
-    let features = detector.features(in: image)
-    return features.compactMap { $0 as? CIQRCodeFeature }.first?.messageString
-  }
+    public static func decode(_ image: CIImage) -> String? {
+        guard
+            let detector = CIDetector(
+                ofType: CIDetectorTypeQRCode,
+                context: nil,
+                options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+            )
+        else { return nil }
+        let features = detector.features(in: image)
+        return features.compactMap { $0 as? CIQRCodeFeature }.first?.messageString
+    }
 }

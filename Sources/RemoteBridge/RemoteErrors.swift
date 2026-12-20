@@ -30,9 +30,10 @@ extension RemoteErrorReason {
 /// 带一条 google.rpc.Status,details 里一条 ErrorInfo{reason = 前缀, domain = "vela.remote.v1"}。
 /// 抛出这个就能被 gRPC 框架照 metadata 送回到手机上。
 func remoteRejection(_ reason: RemoteErrorReason, detail: String) -> RPCError {
-    RPCError(GoogleRPCStatus(
-        code: reason.statusCode,
-        message: "\(reason.rawValue): \(detail)",
-        details: .errorInfo(.init(reason: reason.rawValue, domain: RemoteErrorReason.domain))
-    ))
+    RPCError(
+        GoogleRPCStatus(
+            code: reason.statusCode,
+            message: "\(reason.rawValue): \(detail)",
+            details: .errorInfo(.init(reason: reason.rawValue, domain: RemoteErrorReason.domain))
+        ))
 }
