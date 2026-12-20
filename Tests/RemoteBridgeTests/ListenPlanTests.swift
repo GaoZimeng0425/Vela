@@ -1,0 +1,197 @@
+import Foundation
+import RemoteBridge
+import Testing
+
+/// 监听方案:绑哪些地址、每个地址按哪种网准入。自 herdr 的 ListenPlanTests 移植,
+/// 网络档换成接缝的 `RemoteNetwork`(地址只在哪种网上一种记法,鉴权与「手机」页都按它);空方案不再崩溃(判方案的一方给 `.blocked`)。
+@Suite(.timeLimit(.minutes(1)))
+struct ListenPlanTests {
+    private func interface(_ name: String, _ address: String) -> InterfaceAddress {
+        InterfaceAddress(name: name, address: address)
+    }
+
+    private func binding(_ network: RemoteNetwork, _ host: String) -> ListenBinding {
+        ListenBinding(network: network, host: host)
+    }
+
+    private let macOnFeilian = Facts.macOnFeilian
+
+    private let tunnel = ListenBinding(network: .feilian, host: "192.168.56.114")
+    private let lan = ListenBinding(network: .lan, host: "172.28.96.235")
+    private let tailscale = ListenBinding(network: .tailscale, host: "100.119.43.15")
+
+    /// 连着飞连:隧道地址与局域网地址都绑,隧道在前——手机开着飞连时到 Mac 的局域网地址会超时,
+    /// 没开时到不了隧道地址(herdr 2026-12-17 手机实测)
+    @Test func feilianWithATunnelAlsoServesTheLan() {
+        let plan = ListenPlan.resolve(configured: nil, macOnFeilian)
+        #expect(plan == .success(ListenPlan(bindings: [tunnel, lan])))
+        guard case .success(let it) = plan else { return }
+        #expect(it.hosts == ["192.168.56.114", "172.28.96.235"])
+    }
+
+    /// 连着飞连、但本机没有局域网地址:只有隧道这一个
+    @Test func feilianWithATunnelAndNoLanServesTheTunnelOnly() {
+        let facts = ListenFacts(tailscaleIPs: nil, local: [interface("utun4", "192.168.56.114")], defaultInterface: nil)
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [tunnel])))
+    }
+
+    /// 隧道网卡上没有私网地址(比如 Tailscale 的 100.x)、只有局域网地址:绑的是局域网的
+    @Test func aLanAddressWithoutATunnelIsNotViaTunnel() {
+        let facts = ListenFacts(
+            tailscaleIPs: nil,
+            local: [interface("utun3", "100.100.1.1"), interface("en0", "192.168.1.2")],
+            defaultInterface: "en0")
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.lan, "192.168.1.2")])))
+    }
+
+    /// 隧道与局域网上是同一个地址时只算一个(留排在前面的隧道那个)
+    @Test func theSameAddressOnTunnelAndLanCountsOnce() {
+        let facts = ListenFacts(
+            tailscaleIPs: nil,
+            local: [interface("utun5", "192.168.1.9"), interface("en0", "192.168.1.9")],
+            defaultInterface: "en0")
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.feilian, "192.168.1.9")])))
+    }
+
+    /// Tailscale、飞连、局域网都有:三口都绑,Tailscale 排第一(multi-network:不再二选一)
+    @Test func tailscaleFeilianAndTheLanAreAllBound() {
+        let facts = Facts.onTailscale()
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [tailscale, tunnel, lan])))
+    }
+
+    /// 只有 Tailscale(别的网卡上没有私网地址):只绑它
+    @Test func tailscaleAloneBindsOnlyItself() {
+        let facts = ListenFacts(
+            tailscaleIPs: ["100.119.43.15"],
+            local: [interface("utun3", "100.100.1.1"), interface("en0", "203.0.113.9")],
+            defaultInterface: "en0")
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [tailscale])))
+    }
+
+    /// 没连飞连、只在局域网里 → 绑默认网卡上的私网地址,记成局域网
+    @Test func aLanAddressAloneServes() {
+        let facts = ListenFacts(
+            tailscaleIPs: nil,
+            local: [interface("en7", "10.63.199.49"), interface("en0", "172.28.96.60")],
+            defaultInterface: "en0")
+        #expect(ListenPlan.resolve(configured: nil, facts) == .success(ListenPlan(bindings: [binding(.lan, "172.28.96.60")])))
+    }
+
+    /// tailscale 读得到地址 → Tailscale 排第一,绑它的第一个 IPv4;装着但没连(读不出来)不算
+    @Test func tailscaleIsFirstWheneverItHasAnAddress() {
+        let onTailscale = ListenFacts(
+            tailscaleIPs: ["100.119.43.15", "100.64.0.1"], local: macOnFeilian.local, defaultInterface: "en0")
+        guard case .success(let plan) = ListenPlan.resolve(configured: nil, onTailscale) else {
+            Issue.record("应判出监听方案")
+            return
+        }
+        #expect(plan.host == "100.119.43.15")
+        let installedButDown = ListenFacts(tailscaleIPs: [], local: macOnFeilian.local, defaultInterface: "en0")
+        #expect(ListenPlan.resolve(configured: nil, installedButDown) == .success(ListenPlan(bindings: [tunnel, lan])))
+    }
+
+    /// 每个地址认得自己在哪种网上:鉴权按它走(Tailscale 另有 whois,飞连与局域网只认令牌与私网来源),
+    /// 给人看的也按它写(局域网地址是局域网,不因为和飞连同一个准入档就叫飞连)
+    @Test func everyAddressKnowsItsOwnNetwork() {
+        let facts = Facts.onTailscale()
+        guard case .success(let plan) = ListenPlan.resolve(configured: nil, facts) else {
+            Issue.record("应判出监听方案")
+            return
+        }
+        #expect(plan.network(of: "100.119.43.15") == .tailscale)
+        #expect(plan.network(of: "192.168.56.114") == .feilian)
+        #expect(plan.network(of: "172.28.96.235") == .lan)
+        #expect(plan.network(of: "10.0.0.5") == nil)
+    }
+
+    /// 两样都没有:不给监听,说法写明该怎么办(Vela:空方案是 .blocked,不崩溃)
+    @Test func nothingToBindOnIsRefusedWithWhatToDo() {
+        let offline = ListenFacts(
+            tailscaleIPs: nil, local: [interface("lo0", "127.0.0.1")], defaultInterface: nil)
+        let plan = ListenPlan.resolve(configured: nil, offline)
+        guard case .failure(let refusal) = plan else {
+            Issue.record("没有可用地址时应拒绝,实际:\(plan)")
+            return
+        }
+        #expect(refusal.message.contains("Tailscale"))
+        #expect(refusal.message.contains("飞连"))
+    }
+
+    /// Vela 改:空方案可失败——init 不再 precondition 崩溃,detect 给 nil
+    @Test func anEmptyPlanDoesNotCrash() {
+        let plan = ListenPlan(bindings: [])
+        #expect(plan.bindings.isEmpty)
+        #expect(plan.hosts.isEmpty)
+        #expect(plan.host == nil)
+        #expect(ListenPlan.detect(Facts.loopbackOnly()) == nil)
+    }
+
+    /// 绝不监听所有网卡
+    @Test(arguments: ["0.0.0.0", "::"])
+    func allInterfacesIsNeverBound(host: String) {
+        let plan = ListenPlan.resolve(configured: host, macOnFeilian)
+        guard case .failure = plan else {
+            Issue.record("监听所有网卡应被拒,实际:\(plan)")
+            return
+        }
+    }
+
+    /// 写死回环:只给本机自测,不看有没有网
+    @Test(arguments: [("127.0.0.1", "127.0.0.1"), ("localhost", "localhost")])
+    func aConfiguredLoopbackHostNeedsNoNetwork(configured: String, host: String) {
+        let offline = ListenFacts(tailscaleIPs: nil, local: [], defaultInterface: nil)
+        #expect(ListenPlan.resolve(configured: configured, offline) == .success(ListenPlan(bindings: [binding(.loopback, host)])))
+    }
+
+    /// 写死的地址得是本机在当前这种网上的地址:Tailscale 的几个 IPv4 之一;写死的只监听它一个
+    @Test func aConfiguredTailscaleAddressIsOneOfTheMachinesOwn() {
+        let onTailscale = ListenFacts(
+            tailscaleIPs: ["100.119.43.15", "100.64.0.1"], local: macOnFeilian.local, defaultInterface: "en0")
+        #expect(ListenPlan.resolve(configured: "100.64.0.1", onTailscale) == .success(ListenPlan(bindings: [binding(.tailscale, "100.64.0.1")])))
+    }
+
+    /// 写死的地址得是本机在当前这种网上的地址:飞连下可以是局域网的那个(不想走隧道时),记成局域网
+    @Test func aConfiguredLanAddressIsTheLan() {
+        #expect(ListenPlan.resolve(configured: "172.28.96.235", macOnFeilian) == .success(ListenPlan(bindings: [lan])))
+    }
+
+    /// 写法不同也算同一个地址,绑的时候用网卡上的规范写法
+    @Test func aConfiguredAddressIsComparedInCanonicalForm() {
+        #expect(ListenPlan.resolve(configured: "172.28.096.235", macOnFeilian) == .success(ListenPlan(bindings: [lan])))
+    }
+
+    /// 写死的正好是飞连的隧道地址:按隧道那个绑
+    @Test func aConfiguredTunnelAddressIsMarkedAsTheTunnel() {
+        #expect(ListenPlan.resolve(configured: "192.168.56.114", macOnFeilian) == .success(ListenPlan(bindings: [tunnel])))
+    }
+
+    /// 写死的地址不是本机的(飞连上次分的、别人的)→ 拒绝,说法里带地址
+    @Test(arguments: ["192.168.58.204", "10.0.0.5", "100.119.43.15"])
+    func anAddressThisMachineDoesNotHaveIsRefused(host: String) {
+        let plan = ListenPlan.resolve(configured: host, macOnFeilian)
+        guard case .failure(let refusal) = plan else {
+            Issue.record("不是本机的地址应被拒,实际:\(plan)")
+            return
+        }
+        #expect(refusal.message.contains(host))
+    }
+
+    /// 自动判定到的就是不写监听地址时判出来的
+    @Test func autoDetectionIsWhatAnUnconfiguredListenResolvesTo() {
+        let auto = ListenPlan.detect(macOnFeilian)
+        #expect(auto == ListenPlan(bindings: [tunnel, lan]))
+        #expect(ListenPlan.detect(ListenFacts(tailscaleIPs: nil, local: [interface("lo0", "127.0.0.1")], defaultInterface: nil)) == nil)
+    }
+
+    /// 现读一遍:tailscale 命令跑不起来按「没有」算,不抛
+    @Test func probingSwallowsATailscaleThatCannotRun() async {
+        let facts = await ListenFacts.probe(tailscaleIPv4: { throw WhoisError(message: "tailscale down") })
+        #expect(facts.tailscaleIPs == nil)
+        #expect(facts.local.contains { $0.name == "lo0" && $0.address == "127.0.0.1" })
+    }
+
+    @Test func probingReadsWhatTheTailscaleCommandPrints() async {
+        let facts = await ListenFacts.probe(tailscaleIPv4: { ["100.119.43.15"] })
+        #expect(facts.tailscaleIPs == ["100.119.43.15"])
+    }
+}
