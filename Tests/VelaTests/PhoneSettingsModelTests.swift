@@ -96,7 +96,7 @@ struct PhoneSettingsModelTests {
         #expect(model.blockedReason == "本机现在没有可连的地址" && model.listenerTexts.isEmpty)
     }
 
-    @Test("配对二维码:远程服务给出配对码才有;没在监听没有")
+    @Test("配对二维码:远程服务给出配对码才有;没在监听没有;码没换不重画")
     func pairingImage() {
         let remote = FakeRemote()
         var drawn: [String] = []
@@ -109,6 +109,12 @@ struct PhoneSettingsModelTests {
         remote.code = RemotePairingCode(payload: "{\"v\":1}", hosts: ["192.168.1.5:7791"])
         remote.status = listening
         #expect(model.pairingImage?.size == NSSize(width: 2, height: 2) && drawn == ["{\"v\":1}"])
+
+        // 手机调了用,状态又报了一次,配对码没变:不重画
+        remote.status = RemoteStatus(
+            phase: .listening, listeners: listening.listeners,
+            peers: [RemotePeer(address: "192.168.1.8", network: .lan, lastCall: self.now)])
+        #expect(model.peerRows.first?.detail == "局域网 · 连着" && drawn.count == 1)
 
         remote.code = nil
         remote.status = .off

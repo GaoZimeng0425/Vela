@@ -32,7 +32,10 @@ private struct PhoneSettingsForm: View {
             }
 
             if model.listening {
-                pairing
+                // 想开但没听成时没有地址也没有二维码,这一节整个不出,只留上面那行原因
+                if !model.listenerTexts.isEmpty {
+                    pairing
+                }
                 phones
             }
 

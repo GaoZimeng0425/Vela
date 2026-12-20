@@ -30,6 +30,8 @@ final class PhoneSettingsModel: ObservableObject {
     @Published private(set) var peerRows: [PeerRow] = []
     /// 配对二维码;没在监听是 nil
     @Published private(set) var pairingImage: NSImage?
+    /// `pairingImage` 是按哪一段配对码画的:码没变就不重画(状态每报一次都会重新算一遍)
+    private var pairingPayload: String?
     /// 上一次换令牌没成的原因;成了或下一次尝试时清掉
     @Published private(set) var tokenFailure: String?
 
@@ -87,7 +89,8 @@ final class PhoneSettingsModel: ObservableObject {
         derive()
     }
 
-    /// 给人看的几样都从当前状态算;换令牌后再算一遍(配对码里的令牌换了)
+    /// 给人看的几样都从当前状态算;换令牌后再算一遍(配对码里的令牌换了)。
+    /// 二维码只跟着配对码走:码没换就不重画
     private func derive() {
         listenerTexts = status.listeners.map { "\($0.address):\($0.port)(\($0.network.title))" }
         let now = now()
@@ -96,6 +99,9 @@ final class PhoneSettingsModel: ObservableObject {
                 address: peer.address,
                 detail: "\(peer.network.title) · " + (peer.isConnected(at: now) ? "连着" : "最近调用 \(peer.lastCall.formatted(timeFormat))"))
         }
-        pairingImage = remote.pairingCode().flatMap { makeCodeImage($0.payload) }
+        let payload = remote.pairingCode()?.payload
+        guard payload != pairingPayload else { return }
+        pairingPayload = payload
+        pairingImage = payload.flatMap(makeCodeImage)
     }
 }
