@@ -39,9 +39,9 @@ import com.gaozimeng.vela.android.proto.TaskStep
 import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskNotice
 import com.gaozimeng.vela.android.tasks.TaskStepDetail
-import com.gaozimeng.vela.android.tasks.cardTimeLine
 import com.gaozimeng.vela.android.tasks.instantText
 import com.gaozimeng.vela.android.tasks.stepUsageLine
+import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.IconAction
@@ -281,18 +281,6 @@ private fun CardLine(
         overflow = TextOverflow.Ellipsis,
     )
 }
-
-/** 卡的元信息一行:类型 · 谁在做 · 步数 · 用时(空的字段略去) */
-internal fun taskMetaLine(
-    card: TaskCard,
-    now: Long,
-): String =
-    listOf(
-        card.kind,
-        card.worker,
-        if (card.stepCount > 0) "${card.stepCount} 步" else "",
-        cardTimeLine(card, now),
-    ).filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** 看板的一节:一列的组头(列名与张数)加这一列的卡 */
 @Composable

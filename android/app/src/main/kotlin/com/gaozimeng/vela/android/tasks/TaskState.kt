@@ -31,7 +31,14 @@ data class TaskState(
     val olderFinished: List<TaskCard> = emptyList(),
     /** 更早的还有没有(最后一次翻页的 more) */
     val olderMore: Boolean = false,
-)
+) {
+    /**
+     * 还翻不翻得动:有游标,并且要么还没翻过、快照说更早还有,要么上一页说还有下一页。
+     * 翻到头(more = false)之后游标留在手里是旧的,不能再拿去翻。
+     */
+    val canPageFinished: Boolean
+        get() = finishedCursor.isNotEmpty() && ((olderFinished.isEmpty() && moreFinished) || olderMore)
+}
 
 /** 把流上的一条事件应用在状态上,返回新状态 */
 fun TaskState.reduce(event: TaskEvent): TaskState =

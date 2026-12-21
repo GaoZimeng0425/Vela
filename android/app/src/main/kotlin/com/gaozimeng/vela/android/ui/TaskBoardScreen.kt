@@ -35,6 +35,7 @@ import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.tasks.boardGroups
+import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.GlassCard
@@ -201,7 +202,7 @@ private fun BoardList(
                 )
             }
         }
-        if (state.olderFinished.isNotEmpty() || state.olderMore) {
+        if (state.olderFinished.isNotEmpty() || state.moreFinished) {
             item(key = "older-header") {
                 TaskSectionHeader(
                     text = "更早的已结束任务",
@@ -215,7 +216,7 @@ private fun BoardList(
                     onOpen = { onOpenTask(card.taskId) },
                 )
             }
-            if (state.olderMore) {
+            if (state.canPageFinished) {
                 item(key = "older-more") {
                     CapsuleButton(text = "翻更早的", onClick = onLoadOlder)
                 }

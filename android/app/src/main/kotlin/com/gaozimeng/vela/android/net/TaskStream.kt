@@ -306,6 +306,8 @@ class TaskStream(
         if (!pageInFlight.compareAndSet(false, true)) return PageOutcome.Failed
         try {
             val session = link.session.value ?: return PageOutcome.Failed
+            // 没有可翻的了(没翻过且快照说没有了,或已翻到头):不动
+            if (!tasks.value.canPageFinished) return PageOutcome.Failed
             var cursor = tasks.value.finishedCursor
             var transientRetries = 0
             var expiryRetried = false

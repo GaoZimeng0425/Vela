@@ -163,8 +163,9 @@ class TaskBoardModel(
         }
     }
 
-    /** 「更早的已结束任务」翻一页;翻页期间不重复触发,游标过期由 [TaskStream.listFinished] 自己接 */
+    /** 「更早的已结束任务」翻一页;没有可翻的就一声不响,翻页期间不重复触发,游标过期由 [TaskStream.listFinished] 自己接 */
     fun loadOlderFinished() {
+        if (!stream.tasks.value.canPageFinished) return
         if (!loadingOlder.compareAndSet(false, true)) return
         scope.launch {
             try {
@@ -279,3 +280,15 @@ fun cardTimeLine(card: TaskCard, now: Long): String =
         card.dispatchedAtMs > 0 -> "派于 ${instantText(card.dispatchedAtMs)}"
         else -> ""
     }
+
+/** 卡的元信息一行:类型 · 谁在做 · 步数 · 用时(空的字段略去) */
+fun taskMetaLine(
+    card: TaskCard,
+    now: Long,
+): String =
+    listOf(
+        card.kind,
+        card.worker,
+        if (card.stepCount > 0) "${card.stepCount} 步" else "",
+        cardTimeLine(card, now),
+    ).filter { it.isNotEmpty() }.joinToString(" · ")
