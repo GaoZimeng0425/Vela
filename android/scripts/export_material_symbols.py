@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""把用到的 Material Symbols Rounded 导出成 Compose 的 ImageVector(DESIGN.md「Mobile (Android)」的「图标」)。
+
+手机不打包图标字体:图标是矢量图。按用到的档(名字 + 字重)从 npm 包 @material-symbols 的 SVG 里取路径,
+写进 ui/icons/MaterialSymbols.kt。要新图标:在 ICONS 里加一行(名字、字重、用它的图标档),重跑这个脚本。
+
+    python3 scripts/export_material_symbols.py
+
+SVG 取自 jsDelivr 上的 @material-symbols/svg-<字重>(要联网),画布是 0 -960 960 960。只认 <path>;
+字重跟图标档走(icon-xs / icon-sm 是 600,icon-md / icon-lg 是 500,见 DESIGN.md 文件头的 typography.mobile-icon-*)。
+"""
+
+import pathlib
+import re
+import sys
+import urllib.request
+
+# (符号名, 字重, 用它的图标档)
+ICONS = [
+    ("qr_code_scanner", 500, "icon-lg"),
+    ("arrow_back", 500, "icon-md"),
+    ("refresh", 500, "icon-md"),
+    ("link_off", 500, "icon-md"),
+    ("settings", 500, "icon-md"),
+]
+
+OUT = (
+    pathlib.Path(__file__).resolve().parent.parent
+    / "app/src/main/kotlin/com/gaozimeng/vela/android/ui/icons/MaterialSymbols.kt"
+)
+
+
+def fetch(symbol: str, weight: int) -> str:
+    url = f"https://cdn.jsdelivr.net/npm/@material-symbols/svg-{weight}/rounded/{symbol}.svg"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return response.read().decode("utf-8")
+
+
+def paths_of(svg: str) -> list[str]:
+    viewBox = re.search(r'viewBox="([^"]+)"', svg)
+    if not viewBox or viewBox.group(1).split() != ["0", "-960", "960", "960"]:
+        sys.exit(f"画布不是 0 -960 960 960:{viewBox.group(1) if viewBox else '没有 viewBox'}")
+    body = re.sub(r"<path\b[^>]*>", "", svg)
+    leftover = re.sub(r"<[^>]+>", "", body).strip()
+    if leftover:
+        sys.exit(f"SVG 里有 <path> 以外的东西,先看清楚再导出:{leftover[:80]}")
+    return re.findall(r'<path\b[^>]*\bd="([^"]+)"', svg)
+
+
+def kotlin_string(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def main() -> None:
+    entries = []
+    for symbol, weight, tier in ICONS:
+        paths = paths_of(fetch(symbol, weight))
+        if not paths:
+            sys.exit(f"{symbol} 里没有路径")
+        name = "".join(part.capitalize() for part in symbol.split("_"))
+        adds = "\n".join(
+            f"            addPath(pathData = addPathNodes({kotlin_string(path)}), fill = SolidColor(Color.Black))"
+            for path in paths
+        )
+        entries.append(
+            f"    /** {tier} · 字重 {weight} · {symbol} */\n"
+            f"    val {name}: ImageVector by lazy {{ materialSymbol(\"{name}\") {{\n{adds}\n    }} }}\n"
+        )
+        print(f"{symbol} ({weight}):{len(paths)} 条路径")
+
+    header = '''// 由 scripts/export_material_symbols.py 生成,不要手改(DESIGN.md「Mobile (Android)」的「图标」)。
+package com.gaozimeng.vela.android.ui.icons
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.vector.group
+import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
+
+/**
+ * Material Symbols Rounded:圆头收笔,最接近 Mac 上的 SF Symbols;全应用只用这一种样式。
+ * 每个图标按用到的档导出(字重定在路径里),大小在用的时候用 `iconSize(DesignTokens.Typography.icon*)` 给。
+ * 取自 npm 包 `@material-symbols/svg-<字重>` 的 `rounded/<名字>.svg`(画布 0 -960 960 960)。
+ * 颜色由用它的地方染(`Icon` 的 tint),这里填黑只是占位。
+ */
+object MaterialSymbols {
+
+'''
+    footer = '''}
+
+/**
+ * 画布原点在 (0, -960):整组往下挪 960,路径原样照抄(Compose 1.9 起 addPath 是 Builder 的成员,group 是扩展)。
+ * 固有大小取 icon-md 那一档占位:用的时候都另给大小,不走这个数。
+ */
+private fun materialSymbol(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
+    ImageVector.Builder(
+        name = name,
+        defaultWidth = DesignTokens.Typography.iconMd.size.dp,
+        defaultHeight = DesignTokens.Typography.iconMd.size.dp,
+        viewportWidth = 960f,
+        viewportHeight = 960f,
+    ).apply {
+        group(translationY = -960f) { block() }
+    }.build()
+'''
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(header + "\n".join(entries) + footer, encoding="utf-8")
+    print(f"写入 {OUT.name}")
+
+
+if __name__ == "__main__":
+    main()

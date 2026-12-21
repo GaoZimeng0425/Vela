@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        与 DESIGN.md 的 colors.mobile.backdrop 是同一个值(#000000)。
+        窗口主题(res/values/themes.xml)引用不到 Kotlin 常量,所以在这里另写一份;
+        改了那个令牌要跟着改这里。两处手抄互认,同帆形 logo 的路径。
+    -->
+    <color name="backdrop">#000000</color>
+</resources>
