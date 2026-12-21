@@ -1,3 +1,4 @@
+import AgentCore
 import Session
 import StatusSurface
 import SwiftUI
@@ -173,7 +174,9 @@ private struct StageBadge: View {
 /// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
 /// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断。
 /// 任务卡上出在收起行之下、缩进到文字那儿;主 Agent 自己调工具要放行时出在对话窗口里这一轮「进行中」的位置
-/// (ADR-0037 第 5 条),贴着回复那一侧、不缩进
+/// (ADR-0037 第 5 条),贴着回复那一侧、不缩进。
+/// 答案按请求编号寻址(ADR-0036 第 3.5 节):按任务号找到挂着的请求,取它的编号交回去;请求已经换了一张的话,
+/// 旧的编号答了也不生效(先到者生效,这里的「后到」无事发生)
 struct ApprovalBar: View {
     let taskID: String
     var indent: CGFloat = 20
@@ -188,9 +191,9 @@ struct ApprovalBar: View {
                 }
                 GateButtons(
                     size: .compact, shortcuts: false,
-                    deny: { approvals.decide(taskID: taskID, approved: false) },
-                    alwaysAllow: pending.alwaysScope.map { _ in { approvals.alwaysAllow(taskID: taskID) } },
-                    approve: { approvals.decide(taskID: taskID, approved: true) })
+                    deny: { _ = approvals.answer(requestID: pending.requestID, decision: .denied, from: .mac) },
+                    alwaysAllow: pending.alwaysScope.map { _ in { _ = approvals.answer(requestID: pending.requestID, decision: .always, from: .mac) } },
+                    approve: { _ = approvals.answer(requestID: pending.requestID, decision: .allowed, from: .mac) })
             }
             .padding(.leading, indent)
         }

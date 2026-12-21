@@ -49,6 +49,7 @@ fun noticeText(notice: ChatNotice): String =
         ChatNotice.SendFailed -> "没发出去,请再说一次"
         ChatNotice.SendRejected -> "出错:这句话没发出去,请再说一次"
         ChatNotice.StopFailed -> "没停下来,再试一次"
+        is ChatNotice.Text -> notice.text
     }
 
 /** 一条 [FeedItem] */

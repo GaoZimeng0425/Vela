@@ -359,7 +359,7 @@ struct WorkerAgentPoolTests {
         await dispatch(rig.hub, "t1")
         // 等放行登记到放行中心(卡上的按钮也按它出),不等看板列:列由进度事件推,可能先于登记一拍
         try await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] && column(rig, "t1") == .awaitingApproval }
-        rig.approvals.decide(taskID: "t1", approved: true)
+        answerApproval(rig.approvals, taskID: "t1", approved: true)
         try await rig.until { column(rig, "t1") == .completed }
         let moves = rig.board.card(taskID: "t1")?.handlings.compactMap { if case .moved(let c) = $0.action { c } else { nil } }
         #expect(moves == [.dispatched, .running, .awaitingApproval, .running, .completed])
@@ -455,4 +455,11 @@ struct WorkerAgentPoolTests {
         #expect(rig.nodes["desktop"]?.failures == ["进程重启时丢弃"])
         #expect(model.requests.isEmpty)
     }
+}
+
+/// 按任务号找到挂着的请求、按编号答(ADR-0036 第 3.5 节;这件任务没挂着就什么都不做)
+@MainActor
+private func answerApproval(_ approvals: TaskCardApprover, taskID: String, approved: Bool) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
 }

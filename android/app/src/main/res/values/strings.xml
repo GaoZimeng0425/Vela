@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vela</string>
+
+    <!-- 放行的通知(文案放这里,好换语言):
+         卡通知 = 任务说明一行 + 问的话的头一行 +「点开处理」;任务说明读不出时用「读不出」。
+         常驻那条是前台服务自己的,最低调。 -->
+    <string name="notification_channel_approvals">有要放行的</string>
+    <string name="notification_channel_watcher">守放行</string>
+    <string name="notification_task_unknown">读不出</string>
+    <string name="notification_approvals_open">点开处理</string>
+    <string name="notification_watcher_text">配对着 Mac,有要放行的会提醒</string>
 </resources>

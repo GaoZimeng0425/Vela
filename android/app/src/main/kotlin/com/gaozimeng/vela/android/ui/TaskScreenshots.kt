@@ -1,0 +1,420 @@
+package com.gaozimeng.vela.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import com.gaozimeng.vela.android.data.Pairing
+import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.net.RemoteLink
+import com.gaozimeng.vela.android.net.RemoteSession
+import com.gaozimeng.vela.android.net.TaskStream
+import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.proto.TaskCard
+import com.gaozimeng.vela.android.proto.TaskColumn
+import com.gaozimeng.vela.android.proto.TaskFailure
+import com.gaozimeng.vela.android.proto.TaskFailureReason
+import com.gaozimeng.vela.android.proto.TaskHandling
+import com.gaozimeng.vela.android.proto.TaskHandlingAction
+import com.gaozimeng.vela.android.proto.TaskStep
+import com.gaozimeng.vela.android.proto.TokenUsage
+import com.gaozimeng.vela.android.tasks.TaskBoardModel
+import com.gaozimeng.vela.android.tasks.TaskState
+import com.gaozimeng.vela.android.tasks.TaskStepDetail
+import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.ui.theme.VelaTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * 看板、卡详情与步全文的几种状态,给截图回归用(Roborazzi 的预览扫描把它们变成测试,基线在
+ * src/test/resources/roborazzi)。时间与用量都在这里定死。界面有意改了才重录(做法见 android/README.md)。
+ * 尺寸取一台常见的手机:360 × 760dp
+ */
+
+private const val PHONE_WIDTH_DP = 360
+private const val PHONE_HEIGHT_DP = 760
+
+/** 定死的「此刻」:2026-12-21 14:00 前后,截图不随真实时刻变 */
+private const val NOW = 1_766_300_000_000L
+
+/** 什么都不连的连接:预览里状态保持种子那份,流也不会开、不会发调用 */
+private class IdleTasksLink : RemoteLink {
+    override val state = MutableStateFlow(LinkState.Unpaired)
+    override val session = MutableStateFlow<RemoteSession?>(null)
+
+    override fun start(pairing: Pairing) {}
+
+    override fun stop() {}
+}
+
+/** 种一份看板状态的模型(流不开,状态不被覆盖) */
+private fun seededTasks(state: TaskState): TaskBoardModel {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    return TaskBoardModel(scope, TaskStream(scope, IdleTasksLink(), initialState = state))
+}
+
+/** 一张卡:时间、用量、失败那句、经手记录都按需给 */
+private fun card(
+    id: String,
+    column: TaskColumn,
+    label: String,
+    instruction: String,
+    kind: String,
+    version: Long = 1,
+    worker: String? = null,
+    dispatchedAtMs: Long = 0,
+    startedAtMs: Long = 0,
+    endedAtMs: Long = 0,
+    stepCount: Int = 0,
+    conclusion: String? = null,
+    failureText: String? = null,
+    usageInput: Long? = null,
+    usageOutput: Long? = null,
+    handlings: List<TaskHandling> = emptyList(),
+): TaskCard {
+    val builder =
+        TaskCard
+            .newBuilder()
+            .setTaskId(id)
+            .setVersion(version)
+            .setColumn(column)
+            .setColumnLabel(label)
+            .setInstruction(instruction)
+            .setKind(kind)
+            .setStepCount(stepCount)
+    worker?.let { builder.setWorker(it) }
+    if (dispatchedAtMs > 0) builder.setDispatchedAtMs(dispatchedAtMs)
+    if (startedAtMs > 0) builder.setStartedAtMs(startedAtMs)
+    if (endedAtMs > 0) builder.setEndedAtMs(endedAtMs)
+    conclusion?.let { builder.setConclusion(it) }
+    if (failureText != null) {
+        builder.setFailure(
+            TaskFailure
+                .newBuilder()
+                .setReason(TaskFailureReason.TASK_FAILURE_REASON_ERROR)
+                .setText(failureText),
+        )
+    }
+    if (usageInput != null && usageOutput != null) {
+        builder.setUsage(
+            TokenUsage
+                .newBuilder()
+                .setInput(usageInput)
+                .setOutput(usageOutput)
+                .setTotal(usageInput + usageOutput)
+                .setCachedInput(usageInput * 7 / 10),
+        )
+    }
+    handlings.forEach { builder.addHandlings(it) }
+    return builder.build()
+}
+
+/** 一笔经手 */
+private fun handling(
+    seq: Long,
+    text: String,
+    actor: String = "手机",
+    atMs: Long = NOW,
+    action: TaskHandlingAction = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED,
+): TaskHandling =
+    TaskHandling
+        .newBuilder()
+        .setSeq(seq)
+        .setActor(actor)
+        .setAtMs(atMs)
+        .setAction(action)
+        .setText(text)
+        .build()
+
+/** 一张挂着的放行:问的话、命令块、可记的范围、挂出与截止时刻 */
+private fun approval(taskId: String): ApprovalRequest =
+    ApprovalRequest
+        .newBuilder()
+        .setRequestId("req-1")
+        .setTaskId(taskId)
+        .setTaskInstruction("清一圈缓存,把角落的临时文件也扫掉")
+        .setTaskKind("清理")
+        .setQuestion("要在写入方式里跑一条命令")
+        .setCommand("rm -rf \"\$HOME/Library/Caches/Vela/scratch\"")
+        .setAlwaysScope("对 Vela 的缓存目录,这次运行内不再问")
+        .setCreatedAtMs(NOW - 90_000)
+        .setDeadlineMs(NOW + 20 * 60_000)
+        .build()
+
+/** 看板:等放行(带放行条)、进行中、已派、完成、失败(带原因)、已停止,末尾更早的已结束任务 */
+@Preview(name = "Tasks · Board", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun TaskBoardPreview() {
+    val state =
+        TaskState(
+            cards =
+            listOf(
+                card(
+                    "t-approval",
+                    TaskColumn.TASK_COLUMN_AWAITING_APPROVAL,
+                    "等放行",
+                    "清一圈缓存,把角落的临时文件也扫掉",
+                    "清理",
+                    worker = "worker-tidy",
+                    dispatchedAtMs = NOW - 240_000,
+                    startedAtMs = NOW - 200_000,
+                    stepCount = 3,
+                    handlings =
+                    listOf(
+                        handling(1, "推到「已派」", actor = "定时", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
+                        handling(2, "推到「进行中」", actor = "worker-tidy", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
+                        handling(3, "走了一步", actor = "worker-tidy", action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
+                    ),
+                ),
+                card(
+                    "t-running",
+                    TaskColumn.TASK_COLUMN_RUNNING,
+                    "进行中",
+                    "把周报写了吧,数据用这周的看板",
+                    "写作",
+                    worker = "worker-write",
+                    dispatchedAtMs = NOW - 320_000,
+                    startedAtMs = NOW - 300_000,
+                    stepCount = 7,
+                    usageInput = 28_000,
+                    usageOutput = 3_000,
+                ),
+                card(
+                    "t-queued",
+                    TaskColumn.TASK_COLUMN_DISPATCHED,
+                    "已派",
+                    "晚上八点提醒我交周报",
+                    "提醒",
+                    dispatchedAtMs = NOW - 60_000,
+                ),
+                card(
+                    "t-done",
+                    TaskColumn.TASK_COLUMN_COMPLETED,
+                    "完成",
+                    "查一下明天的天气再报给我",
+                    "查询",
+                    worker = "worker-look",
+                    dispatchedAtMs = NOW - 3_600_000,
+                    startedAtMs = NOW - 3_590_000,
+                    endedAtMs = NOW - 3_570_000,
+                    stepCount = 4,
+                    conclusion = "明天晴,12 到 19 度,风不大,适合骑车。",
+                    usageInput = 41_000,
+                    usageOutput = 1_100,
+                ),
+                card(
+                    "t-failed",
+                    TaskColumn.TASK_COLUMN_FAILED,
+                    "失败",
+                    "把这三张表整理成一个文件",
+                    "整理",
+                    worker = "worker-tidy",
+                    dispatchedAtMs = NOW - 7_200_000,
+                    startedAtMs = NOW - 7_100_000,
+                    endedAtMs = NOW - 7_000_000,
+                    stepCount = 12,
+                    failureText = "步数用尽:表格对不齐,停下来等你",
+                    usageInput = 96_000,
+                    usageOutput = 8_400,
+                ),
+                card(
+                    "t-stopped",
+                    TaskColumn.TASK_COLUMN_STOPPED,
+                    "已停止",
+                    "把相册里的截图都归档",
+                    "整理",
+                    worker = "worker-tidy",
+                    dispatchedAtMs = NOW - 10_800_000,
+                    startedAtMs = NOW - 10_700_000,
+                    endedAtMs = NOW - 10_650_000,
+                    stepCount = 5,
+                ),
+            ),
+            moreFinished = true,
+            finishedCursor = "c-1",
+            olderFinished =
+            listOf(
+                card("t-old-1", TaskColumn.TASK_COLUMN_COMPLETED, "完成", "上周的账目对一遍", "整理", endedAtMs = NOW - 86_400_000),
+                card("t-old-2", TaskColumn.TASK_COLUMN_FAILED, "失败", "抓一次首页的截图", "查询", failureText = "出错:目标站点没响应"),
+            ),
+            olderMore = true,
+        )
+    VelaTheme {
+        TaskBoardScreen(
+            model = seededTasks(state),
+            macName = "测试的 Mac",
+            now = NOW,
+            pendingApproval = approval("t-approval"),
+            onAnswerApproval = {},
+        )
+    }
+}
+
+/** 卡详情 · 在跑:26 步(流上只有最近 20 步,详情取整份),带停止;带 call_id 的步可点开 */
+@Preview(name = "Tasks · Detail running", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun TaskDetailRunningPreview() {
+    val builder =
+        card(
+            "t-running",
+            TaskColumn.TASK_COLUMN_RUNNING,
+            "进行中",
+            "把周报写了吧,数据用这周的看板",
+            "写作",
+            worker = "worker-write",
+            dispatchedAtMs = NOW - 320_000,
+            startedAtMs = NOW - 300_000,
+            stepCount = 26,
+            usageInput = 28_000,
+            usageOutput = 3_000,
+        ).toBuilder()
+    for (seq in 1L..26L) {
+        val step =
+            TaskStep
+                .newBuilder()
+                .setSeq(seq)
+                .setTool(if (seq % 3 == 0L) "翻记录" else "写")
+                .setNote(if (seq % 3 == 0L) "查了第 $seq 项数据" else "写到第 $seq 段")
+                .setAtMs(NOW - 300_000 + seq * 9_000)
+        // 早先的进度没有调用号(点不开),最近的有
+        if (seq >= 7) step.setCallId("call-$seq")
+        builder.addSteps(step)
+    }
+    VelaTheme {
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            TaskDetailList(
+                card = builder.build(),
+                now = NOW,
+                loadedFull = true,
+                loadFailed = false,
+                pendingApproval = null,
+                onAnswerApproval = null,
+                onStop = {},
+                onOpenStep = {},
+            )
+        }
+    }
+}
+
+/** 卡详情 · 等放行:放行条(三个按钮,中间那个出在说得清范围的时候)、经手记录 */
+@Preview(name = "Tasks · Detail approval", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun TaskDetailApprovalPreview() {
+    val card =
+        card(
+            "t-approval",
+            TaskColumn.TASK_COLUMN_AWAITING_APPROVAL,
+            "等放行",
+            "清一圈缓存,把角落的临时文件也扫掉",
+            "清理",
+            worker = "worker-tidy",
+            dispatchedAtMs = NOW - 240_000,
+            startedAtMs = NOW - 200_000,
+            stepCount = 3,
+            handlings =
+            listOf(
+                handling(1, "推到「已派」", actor = "定时", atMs = NOW - 240_000),
+                handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 200_000),
+                handling(3, "走了一步", actor = "worker-tidy", atMs = NOW - 120_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
+                handling(4, "捎话没送到", actor = "定时", atMs = NOW - 60_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_UNDELIVERED),
+            ),
+        ).toBuilder()
+            .addSteps(
+                TaskStep.newBuilder().setSeq(1).setTool("翻记录").setNote("清点了缓存目录").setAtMs(NOW - 190_000),
+            )
+            .addSteps(
+                TaskStep
+                    .newBuilder()
+                    .setSeq(2)
+                    .setTool("写入")
+                    .setNote("要删缓存,先问一句")
+                    .setAtMs(NOW - 90_000)
+                    .setCallId("call-2"),
+            )
+            .build()
+    VelaTheme {
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            TaskDetailList(
+                card = card,
+                now = NOW,
+                loadedFull = true,
+                loadFailed = false,
+                pendingApproval = approval("t-approval"),
+                onAnswerApproval = {},
+                onStop = {},
+                onOpenStep = {},
+            )
+        }
+    }
+}
+
+/** 单步全文的底部弹层:全文可以选,下面一行那一步的用量 */
+@Preview(name = "Tasks · Step detail", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun TaskStepDetailPreview() {
+    VelaTheme {
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            TaskStepDetailSheet(
+                detail =
+                TaskStepDetail(
+                    loading = false,
+                    text =
+                    "已清点缓存目录:scratch 下有 3 项,共 412 MB。\n" +
+                        "weekly-2026-12-14/\nweekly-2026-12-07/\nscan-leftovers/\n" +
+                        "都可以删,等放行。",
+                    usage = TokenUsage.newBuilder().setInput(2_400).setOutput(180).setTotal(2_580).build(),
+                ),
+                onClose = {},
+            )
+        }
+    }
+}
+
+/** 失败那张卡的详情:失败那句是红的,结论不出,用量照在 */
+@Preview(name = "Tasks · Detail failed", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun TaskDetailFailedPreview() {
+    val card =
+        card(
+            "t-failed",
+            TaskColumn.TASK_COLUMN_FAILED,
+            "失败",
+            "把这三张表整理成一个文件",
+            "整理",
+            worker = "worker-tidy",
+            dispatchedAtMs = NOW - 7_200_000,
+            startedAtMs = NOW - 7_100_000,
+            endedAtMs = NOW - 7_000_000,
+            stepCount = 12,
+            failureText = "步数用尽:表格对不齐,停下来等你",
+            usageInput = 96_000,
+            usageOutput = 8_400,
+            handlings =
+            listOf(
+                handling(1, "推到「已派」", actor = "手机", atMs = NOW - 7_200_000),
+                handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 7_100_000),
+            ),
+        ).toBuilder()
+            .addSteps(TaskStep.newBuilder().setSeq(11).setTool("翻记录").setNote("读了第三张表").setAtMs(NOW - 7_010_000).setCallId("call-11"))
+            .addSteps(TaskStep.newBuilder().setSeq(12).setTool("写入").setNote("表格对不齐").setAtMs(NOW - 7_005_000).setCallId("call-12"))
+            .build()
+    VelaTheme {
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            TaskDetailList(
+                card = card,
+                now = NOW,
+                loadedFull = true,
+                loadFailed = false,
+                pendingApproval = null,
+                onAnswerApproval = null,
+                onStop = null,
+                onOpenStep = {},
+            )
+        }
+    }
+}

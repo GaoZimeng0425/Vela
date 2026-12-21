@@ -23,59 +23,22 @@ import Testing
 struct ConversationFlowFixtureTests {
     private typealias Client = Vela_Remote_V1_ConversationService.Client<HTTP2ClientTransport.Posix>
     private typealias Rig = PhoneConversationSourceTests.Rig
+    // 录制的共用件在 RemoteFixtureRecording(三个录制测试共用)
+    private typealias StreamEnd = RemoteFixtureRecording.StreamEnd
+    private typealias EventBox = RemoteFixtureRecording.EventBox<Vela_Remote_V1_ConversationEvent>
 
-    /// Tests/VelaTests/本文件 → 仓库根
-    private static let repoRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     private static let fixturePath = "proto/vela/remote/v1/testdata/conversation.json"
     /// 首条整份的 limit:取小值,让快照页之外还有行,翻页走得到
     nonisolated private static let limit: Int32 = 3
     nonisolated private static let token = "test-token"
-
-    /// gRPC 状态码的名字(按数值;与语言无关)
-    nonisolated private static let codeNames: [Int: String] = [
-        1: "CANCELLED", 2: "UNKNOWN", 3: "INVALID_ARGUMENT", 4: "DEADLINE_EXCEEDED", 5: "NOT_FOUND",
-        6: "ALREADY_EXISTS", 7: "PERMISSION_DENIED", 8: "RESOURCE_EXHAUSTED", 9: "FAILED_PRECONDITION",
-        10: "ABORTED", 11: "OUT_OF_RANGE", 12: "UNIMPLEMENTED", 13: "INTERNAL", 14: "UNAVAILABLE",
-        15: "DATA_LOSS", 16: "UNAUTHENTICATED",
-    ]
 
     // MARK: - 场景
 
     @Test("对话流的夹具:重跑场景,与 proto/vela/remote/v1/testdata/conversation.json 逐步一致")
     func recordedFlowMatchesTheFixture() async throws {
         let steps = try await recordScenario()
-        let fresh = try Self.tree(from: steps)
-        let url = Self.repoRoot.appendingPathComponent(Self.fixturePath)
-        if ProcessInfo.processInfo.environment["VELA_WRITE_CONVERSATION_FIXTURE"] != nil {
-            let data = try JSONSerialization.data(withJSONObject: fresh, options: [.prettyPrinted, .sortedKeys])
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try (data + Data("\n".utf8)).write(to: url)
-            return
-        }
-
-        guard let recorded = try? Data(contentsOf: url) else {
-            Issue.record("夹具文件还没有(\(Self.fixturePath)):带 VELA_WRITE_CONVERSATION_FIXTURE=1 重跑本测试生成")
-            return
-        }
-        let recordedTree = try #require(
-            try JSONSerialization.jsonObject(with: recorded) as? [String: Any], "夹具文件的顶层应是一个对象")
-        #expect((fresh["scenario"] as? String) == (recordedTree["scenario"] as? String))
-        #expect((fresh["limit"] as? Int) == (recordedTree["limit"] as? Int))
-        let freshSteps = try Self.stepTrees(fresh["steps"])
-        let recordedSteps = try Self.stepTrees(recordedTree["steps"])
-        #expect(freshSteps.count == recordedSteps.count, "步数变了:\(recordedSteps.count) → \(freshSteps.count)")
-        for (index, pair) in zip(freshSteps, recordedSteps).enumerated() {
-            let freshData = try JSONSerialization.data(withJSONObject: pair.0, options: .sortedKeys)
-            let recordedData = try JSONSerialization.data(withJSONObject: pair.1, options: .sortedKeys)
-            if freshData != recordedData {
-                Issue.record("""
-                    第 \(index + 1) 步与夹具不一致(\(steps[index].note)):Mac 端的行为有意变了,\
-                    就带 VELA_WRITE_CONVERSATION_FIXTURE=1 重跑本测试重录
-                    """)
-            }
-        }
+        try RemoteFixtureRecording.writeOrCompare(
+            try Self.tree(from: steps), fixturePath: Self.fixturePath, envKey: "VELA_WRITE_CONVERSATION_FIXTURE")
     }
 
     /// 跑一遍场景,记下每一步手机收到的内容
@@ -129,12 +92,6 @@ struct ConversationFlowFixtureTests {
         var streamEnded: StreamEnd? = nil
         /// 这一步之后手机应有的列表
         var after: Phone
-    }
-
-    /// 流收尾的状态
-    private struct StreamEnd: Equatable, Sendable {
-        var code: String
-        var reason: String
     }
 
     /// 手机上的列表:按契约注释里的客户端规矩收事件(与 Android 端的归约各写各的,在夹具上碰面)
@@ -383,8 +340,9 @@ struct ConversationFlowFixtureTests {
                 $0.limit = limit
             }
             let reply = try await conversation.history(
-                request: GRPCCore.ClientRequest(message: request, metadata: ConversationFlowFixtureTests.metadata(ConversationFlowFixtureTests.token)),
-                options: ConversationFlowFixtureTests.options)
+                request: GRPCCore.ClientRequest(
+                    message: request, metadata: RemoteFixtureRecording.metadata(ConversationFlowFixtureTests.token)),
+                options: RemoteFixtureRecording.options)
             phone.applyHistory(reply)
             steps.append(Step(note: note, history: (request, reply), after: phone))
         }
@@ -405,58 +363,22 @@ struct ConversationFlowFixtureTests {
 
     // MARK: - 客户端
 
-    nonisolated private static func metadata(_ token: String) -> Metadata {
-        var metadata = Metadata()
-        metadata.addString(token, forKey: "authorization")
-        return metadata
-    }
-
-    nonisolated private static var options: CallOptions {
-        var options = CallOptions.defaults
-        options.timeout = .seconds(10)
-        return options
-    }
-
     /// 一条流读到收尾为止:收到的事件放进箱子,返回收尾的状态;以 OK 收尾返回 nil(不该发生)
     nonisolated private static func readStream(
         _ conversation: Client, token: String, limit: Int32, into box: EventBox
     ) async throws -> StreamEnd? {
         try await conversation.open(
-            request: GRPCCore.ClientRequest(message: .with { $0.limit = limit }, metadata: metadata(token)),
-            options: options
+            request: GRPCCore.ClientRequest(message: .with { $0.limit = limit },
+                                            metadata: RemoteFixtureRecording.metadata(token)),
+            options: RemoteFixtureRecording.options
         ) { response in
             do {
                 for try await event in response.messages { box.append(event) }
                 return nil
             } catch let error as RPCError {
-                return end(of: error)
+                return RemoteFixtureRecording.end(of: error)
             }
         }
-    }
-
-    /// 收尾的状态:码按数值写成 gRPC 的名字;reason 取 ErrorInfo 里的(conversation_switched / stream_cancelled)
-    nonisolated private static func end(of error: RPCError) -> StreamEnd {
-        var reason = String(error.message.prefix(while: { $0 != ":" }))
-        if let status = try? error.unpackGoogleRPCStatus(),
-           let info = status.details.compactMap(\.errorInfo).first {
-            reason = info.reason
-        }
-        return StreamEnd(code: codeNames[error.code.rawValue] ?? "UNKNOWN(\(error.code.rawValue))", reason: reason)
-    }
-
-    /// 事件收集箱(转发闭包往里放,测试在主线程上读)
-    private final class EventBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: [Vela_Remote_V1_ConversationEvent] = []
-
-        func append(_ event: Vela_Remote_V1_ConversationEvent) {
-            lock.withLock { stored.append(event) }
-        }
-
-        var count: Int { lock.withLock { stored.count } }
-
-        /// 收到的全部
-        var events: [Vela_Remote_V1_ConversationEvent] { lock.withLock { stored } }
     }
 
     // MARK: - 文件的形状
@@ -473,14 +395,16 @@ struct ConversationFlowFixtureTests {
                 var tree: [String: Any] = ["note": step.note, "after": after(step.after, names: &names)]
                 if let open = step.open { tree["open"] = ["limit": Int(open)] }
                 let events = step.events.map { names.event($0) }
-                tree["events"] = try events.map { try object($0) }
-                tree["events_b64"] = try events.map { try base64($0) }
+                tree["events"] = try events.map { try RemoteFixtureRecording.object($0) }
+                tree["events_b64"] = try events.map { try RemoteFixtureRecording.base64($0) }
                 if let history = step.history {
                     var request = history.request
                     request.generation = names.generation(request.generation)
                     tree["history"] = [
-                        "request": try object(request), "reply": try object(history.reply),
-                        "request_b64": try base64(request), "reply_b64": try base64(history.reply),
+                        "request": try RemoteFixtureRecording.object(request),
+                        "reply": try RemoteFixtureRecording.object(history.reply),
+                        "request_b64": try RemoteFixtureRecording.base64(request),
+                        "reply_b64": try RemoteFixtureRecording.base64(history.reply),
                     ]
                 }
                 if let end = step.streamEnded {
@@ -506,10 +430,6 @@ struct ConversationFlowFixtureTests {
         return tree
     }
 
-    private static func stepTrees(_ value: Any?) throws -> [[String: Any]] {
-        try #require(value as? [[String: Any]], "夹具文件的 steps 应是对象数组")
-    }
-
     /// 随机编号换成固定占位:本次启动的编号;会话编号按首次出现的次序记成 c1、c2 …
     private struct Names {
         private var conversations: [String: String] = [:]
@@ -530,15 +450,5 @@ struct ConversationFlowFixtureTests {
             snapshot.generation = generation(snapshot.generation)
             return .with { $0.snapshot = snapshot }
         }
-    }
-
-    /// 契约消息 → JSON 对象树(经 proto3 JSON 文本)
-    nonisolated private static func object<M: SwiftProtobuf.Message>(_ message: M) throws -> Any {
-        try JSONSerialization.jsonObject(with: Data(message.jsonString().utf8))
-    }
-
-    /// 契约消息 → 序列化后的 base64(Android 端读这一份)
-    nonisolated private static func base64<M: SwiftProtobuf.Message>(_ message: M) throws -> String {
-        try message.serializedData().base64EncodedString()
     }
 }

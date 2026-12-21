@@ -61,6 +61,8 @@ final class AppEnvironment: ObservableObject {
     let phoneSettings: PhoneSettingsModel
     /// 手机端对话的数据源(ADR-0036 第 3.3 节):消息列表折成契约的整份,对话服务经它取数
     let phoneConversation: PhoneConversationSource
+    /// 手机遥控的命令数据源(ADR-0036 第 4 节):配置重读后作废它手里的 skill 候选
+    let phoneCommands: PhoneCommandSource
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -366,6 +368,8 @@ final class AppEnvironment: ObservableObject {
         turnClocks.observe(chatFeed)
         self.turnClocks = turnClocks
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
+        // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
+        let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
         // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
         // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
         let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
@@ -477,26 +481,57 @@ final class AppEnvironment: ObservableObject {
             coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
             setEscape: { SessionEscape.setActive($0) })
         self.commands = commands
+        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
+        // 建在手机遥控的接线之前:手机来的 /reload 也走它
+        let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
+                                             routes: routeLoader)
+        self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
             feed: chatFeed, clocks: turnClocks, permissions: permissionState,
             send: { [weak agents] text in agents?.entries.typed(text, via: InputEntries.phoneVia) },
             stop: { [commands] in commands.interruptAll() })
+        // 命令服务(ADR-0036 第 4 节):新开、切回、压缩走主 Agent 的运行器,成败经状态码回手机;
+        // 重读的摘要照 Mac 一样作提示行进消息列表;权限档与思考强度全机一份
+        let phoneCommands = PhoneCommandSource.wired(
+            main: main, permissions: permissionState,
+            reload: { [configReloader, chatFeed] in
+                let summary = await configReloader.reload()
+                chatFeed.addNotice(summary)
+                return summary
+            })
+        // 任务服务(第 3.3 节):卡经账本下发;停止与一步全文走任务卡上那几个入口,不另写一份
+        let taskActions = agents.taskActions
+        let phoneTasks = PhoneTaskSource.wired(
+            ledger: agents.board,
+            // 干活 Agent 还没接上时如实回没停成(契约:返回 = 已发出)
+            stop: { [weak agents] taskID in
+                guard let agents, agents.pool != nil else { return false }
+                taskActions.stop?(taskID)
+                return true
+            },
+            stepDetail: taskActions.stepDetail, stepUsage: taskActions.stepUsage)
+        // 服务实例全机一份,每次起服务端时算一遍清单:每个监听地址各起一个服务端,注册的是同一份
+        let conversationServices = phoneConversation.services
+        let commandServices = phoneCommands.services
+        let taskServices = phoneTasks.services
+        let approvalServices = phoneApprovals.services
         let remote = RemoteBridge(
             version: .runningApp, tokenURL: VelaHome.url("remote-token"),
             deviceName: Host.current().localizedName ?? "Mac",
-            extraServices: phoneConversation.services)
+            extraServices: { conversationServices() + commandServices() + taskServices() + approvalServices() })
         self.remote = remote
         self.phoneConversation = phoneConversation.source
+        self.phoneCommands = phoneCommands.source
         phoneSettings = PhoneSettingsModel(remote: remote, makeCodeImage: { PairingCodeImage.makeForScreen($0) })
         triggers.report(startupLoad)
-        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
-        configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
-                                             routes: routeLoader)
         // 「Agent 配置」页(ADR-0038):重新加载走 /reload 同一条路
-        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader] in
-            await configReloader.reload()
+        let phoneCommandSource = phoneCommands.source
+        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader, phoneCommandSource] in
+            let summary = await configReloader.reload()
+            phoneCommandSource.forgetSkills()
+            return summary
         }
         Task { @MainActor [agents, taskBoardStartup, hooks] in
             await triggers.startWatching()
