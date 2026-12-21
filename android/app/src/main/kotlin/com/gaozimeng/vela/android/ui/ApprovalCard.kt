@@ -116,6 +116,16 @@ fun ApprovalCard(
     GlassCard(modifier = modifier.fillMaxWidth(), fill = if (highlighted) VelaColors.fillActive else VelaColors.fill) {
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
             PendingBadge()
+            // 那件任务的说明一行(通知上也是它);读不出时 Mac 给「读不出」,再空就不出这行
+            if (card.taskInstruction.isNotEmpty()) {
+                Text(
+                    text = card.taskInstruction,
+                    style = VelaType.caption,
+                    color = VelaColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(text = card.question, style = VelaType.body, color = VelaColors.primary)
             if (card.command.isNotEmpty()) CommandBlock(card.command)
             if (card.hasAlwaysScope()) {
