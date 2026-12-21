@@ -251,7 +251,8 @@ final class AppEnvironment: ObservableObject {
         }
         let sessions: AgentSessions
         do {
-            sessions = try AgentSessions(root: sessionsRoot, warnings: reportSessionProblem)
+            // 会话记录落盘前抹密钥(ADR-0024 4.9 第 13 条同一套规则,ADR-0033 第 12 节):只在写盘这一处
+            sessions = try AgentSessions(root: sessionsRoot, warnings: reportSessionProblem, textRedactor: SecretRedactor.redact)
         } catch {
             reportSessionProblem("会话目录建不出来,这次启动的对话不会保存:\(error)")
             sessions = AgentSessions()

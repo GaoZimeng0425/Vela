@@ -54,10 +54,11 @@ struct LedgerSilentTranscriber: Transcribing {
     func endAndFinalize() async throws -> FinalTranscript { FinalTranscript(text: "", degraded: false) }
 }
 
-/// 落到临时目录的一套会话核心(测试用)。交回这套与它的根目录;根目录名带随机后缀,几个测试互不相干
-func tempSessions(_ name: String = "sessions") throws -> (sessions: AgentSessions, root: URL) {
+/// 落到临时目录的一套会话核心(测试用)。交回这套与它的根目录;根目录名带随机后缀,几个测试互不相干。
+/// `textRedactor`:落盘抹密钥的抹除器(ADR-0033 第 12 节),不传原样
+func tempSessions(_ name: String = "sessions", textRedactor: (@Sendable (String) -> String)? = nil) throws -> (sessions: AgentSessions, root: URL) {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-\(name)-\(UUID().uuidString)")
-    return (try AgentSessions(root: root) { _ in }, root)
+    return (try AgentSessions(root: root, warnings: { _ in }, textRedactor: textRedactor), root)
 }
 
 /// 一场会话的 id:给定时刻加固定后缀(测试里可预知,按字典序就是时间序)

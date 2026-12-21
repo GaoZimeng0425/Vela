@@ -155,6 +155,8 @@ public final class SessionProjectionCache: Sendable {
     /// 与旧会话的收尾写各记各的,旧会话晚到的写不会清掉新会话的计数与计时器。
     nonisolated(unsafe) private var dirty: [ObjectIdentifier: DirtyState] = [:]
     nonisolated(unsafe) private var warningHandler: (@Sendable (String) -> Void)?
+    /// 缓存行值自由文本的抹除器(构造参数);nil 原样
+    private let textRedactor: (@Sendable (String) -> String)?
 
     /// 每会话的写 behind 簿记(只给活会话;处置时清掉;DSH DirtyState,index.ts:89-94)。
     private struct DirtyState {
@@ -175,13 +177,16 @@ public final class SessionProjectionCache: Sendable {
     ///   - clock: 间隔触发用的时钟。
     ///   - warningHandler: 警告的去处。**接线时必须传**:装载告警、fail-soft 落盘失败、冷读写回
     ///     失败都只走这个口子(DSH 一律走 logger.warn),不传就是静默丢弃。
+    ///   - textRedactor: 落盘前对缓存行值里自由文本的抹除器(nil 原样),与 JSONL 同一份(ADR-0033 第 12 节)。
+    ///     切回与回填读的就是这份文档,不抹的话日志里抹掉的密钥从这里又回来。
     public init(registry: SessionProjectionRegistry,
                 store: SessionStore,
                 root: URL,
                 writeEveryEvents: Int = 200,
                 writeIntervalMilliseconds: Int64 = 5000,
                 clock: any ProjectionCacheClock = ProjectionCacheWallClock(),
-                warningHandler: (@Sendable (String) -> Void)? = nil) throws {
+                warningHandler: (@Sendable (String) -> Void)? = nil,
+                textRedactor: (@Sendable (String) -> String)? = nil) throws {
         precondition(writeEveryEvents >= 1 && writeIntervalMilliseconds >= 1,
                      "session projection cache: writeEveryEvents and writeIntervalMs must be at least 1")
         self.registry = registry
@@ -189,6 +194,7 @@ public final class SessionProjectionCache: Sendable {
         self.writeEveryEvents = writeEveryEvents
         self.writeIntervalMilliseconds = writeIntervalMilliseconds
         self.clock = clock
+        self.textRedactor = textRedactor
         let sessions = root.appendingPathComponent("session_projcache", isDirectory: true)
             .appendingPathComponent("sessions", isDirectory: true)
         try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true,
@@ -425,7 +431,17 @@ public final class SessionProjectionCache: Sendable {
     /// 整份替换一场会话的存量记录(DSH `put`,index.ts:389-396):经写链先落盘、后改内存。
     /// 行进文档前已是无损 JSON(登记处的检查点把状态编码成 JSONValue,做不到当场抛)。
     private func put(_ id: SessionId, identity: ProjectionCacheIdentity, rows: ProjectionCheckpoint) async throws {
-        let record = ProjectionCacheRecord(identity: identity, rows: Self.cacheRows(rows))
+        // 缓存文档与日志同一套抹除(ADR-0033 第 12 节):折好的状态里的自由文本按键名替换;
+        // 切回的回填与列表读的就是这份文档,不抹的话日志里抹掉的密钥从这里又回来
+        let prepared: ProjectionCheckpoint
+        if let redactor = textRedactor {
+            prepared = rows.mapValues {
+                ProjectionCheckpointRow(ver: $0.ver, seq: $0.seq, val: SessionStateRedaction.redacting($0.val, redactor))
+            }
+        } else {
+            prepared = rows
+        }
+        let record = ProjectionCacheRecord(identity: identity, rows: Self.cacheRows(prepared))
         let data = try Self.encodeDocument(ProjectionCacheDocument(version: Self.documentVersion, record: record))
         let path = try Self.recordPath(directory: sessionsDir, id: id)
         let task = writeChain.enqueue {
