@@ -97,12 +97,8 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
         context: ServerContext
     ) async throws {
         let limit = Self.clampLimit(request.limit)
-        // 打开时先记一次代,再算整份:算出来时代变了(刚换了一场对话)→ 以 conversation_switched 收尾,客户端重开
-        let generationAtOpen = source.snapshot().generation
+        // 整份在主线程上同步算完,算的这一刻与打开是同一拍:之后代变了由 broadcast 对出、以 conversation_switched 收尾
         let current = source.snapshot()
-        guard current.generation == generationAtOpen else {
-            throw remoteRejection(.conversationSwitched, detail: "对话刚换了,请重开")
-        }
         let page = RemoteConversationPages.snapshotPage(limit: limit, rows: current.rows, blockStarts: current.blockStarts)
         var snapshot = Vela_Remote_V1_ConversationSnapshot()
         RemoteConversationDelta.fill(&snapshot, from: current)
