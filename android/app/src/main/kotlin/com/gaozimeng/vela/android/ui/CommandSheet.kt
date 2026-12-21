@@ -81,13 +81,8 @@ fun CommandSheet(
                 ComposerTrigger.Skills ->
                     SheetGroup(title = ComposerHints.GROUP_SKILLS) {
                         when {
-                            skills.loading -> SheetHint(ComposerHints.LOADING_SKILLS)
-
-                            skills.failed && skills.items.isEmpty() -> SheetHint(ComposerHints.FAILED_SKILLS)
-
-                            skills.items.isEmpty() -> SheetHint(ComposerHints.NO_SKILLS)
-
-                            else ->
+                            // 上次读到的先给着(照 Mac:重读时不闪占位);占位只在没有东西可给时出
+                            skills.items.isNotEmpty() ->
                                 skills.items.forEach { skill ->
                                     SheetRow(
                                         title = "$" + skill.name,
@@ -97,6 +92,12 @@ fun CommandSheet(
                                         onClick = { onPickSkill(skill) },
                                     )
                                 }
+
+                            skills.loading -> SheetHint(ComposerHints.LOADING_SKILLS)
+
+                            skills.failed -> SheetHint(ComposerHints.FAILED_SKILLS)
+
+                            else -> SheetHint(ComposerHints.NO_SKILLS)
                         }
                     }
             }
@@ -175,7 +176,7 @@ private fun SheetHint(text: String) {
     )
 }
 
-/** 旧对话列表(/resume 的两步选):一行是第一句原话加「时刻 · 条数」 */
+/** 旧对话列表(/resume 的两步选):一行是第一句原话加「时刻 · 条数」;占位只在没东西可给时出 */
 @Composable
 private fun ResumeListContent(
     resumes: ResumeList,
@@ -183,13 +184,7 @@ private fun ResumeListContent(
 ) {
     SheetGroup(title = ComposerHints.GROUP_RESUMES) {
         when {
-            resumes.loading -> SheetHint(ComposerHints.LOADING_RESUMES)
-
-            resumes.failed && resumes.items.isEmpty() -> SheetHint(ComposerHints.FAILED_RESUMES)
-
-            resumes.items.isEmpty() -> SheetHint(ComposerHints.NO_RESUMES)
-
-            else ->
+            resumes.items.isNotEmpty() ->
                 resumeRows(resumes.items).forEach { row ->
                     SheetRow(
                         title = row.title,
@@ -199,6 +194,12 @@ private fun ResumeListContent(
                         onClick = { onPick(row) },
                     )
                 }
+
+            resumes.loading -> SheetHint(ComposerHints.LOADING_RESUMES)
+
+            resumes.failed -> SheetHint(ComposerHints.FAILED_RESUMES)
+
+            else -> SheetHint(ComposerHints.NO_RESUMES)
         }
     }
 }
