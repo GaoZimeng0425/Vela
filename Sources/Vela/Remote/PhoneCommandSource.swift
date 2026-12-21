@@ -25,8 +25,8 @@ final class PhoneCommandSource: RemoteCommandSource {
     /// 思考强度的写入口(设置页同一处:写 `ModelPreferences.effortKey`)
     private let writeEffort: @MainActor (String) -> Void
 
-    /// 上一次读到的 skill 候选(nil = 第一次读还没读完):与 Mac 输入 $ 同一个口径,
-    /// 读完一次就记下,之后不再重读(改了文件 Mac 上下一次弹窗会重读,手机端下次启动 Vela 后是新的一份)
+    /// 上一次读到的 skill 候选(nil = 第一次读还没读完,或 /reload 之后待重读):
+    /// 与 Mac 输入 $ 同一个口径,读完记下不再重读;Mac 的弹窗每次现读,手机这边由 /reload 作废重读
     private var skillCache: [Vela_Remote_V1_SkillCandidate]?
     /// 正在读的那一趟(同一时间只读一遍;测试等它读完)
     private var skillLoad: Task<Void, Never>?
@@ -88,7 +88,12 @@ final class PhoneCommandSource: RemoteCommandSource {
     }
 
     func reload() async -> String {
-        await reloadConfig()
+        let summary = await reloadConfig()
+        // /reload 在 Mac 上连 skill 一起重扫:作废候选,下一次 ListSkills 现读(同「弹窗列出的是最新的」)
+        skillCache = nil
+        skillLoad?.cancel()
+        skillLoad = nil
+        return summary
     }
 
     func setPermissionMode(_ mode: Vela_Remote_V1_PermissionMode) async {

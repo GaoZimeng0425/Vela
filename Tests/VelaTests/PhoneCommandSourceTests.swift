@@ -214,7 +214,7 @@ struct PhoneCommandSourceTests {
         #expect(!none.loading && none.candidates.isEmpty)
     }
 
-    @Test("还在读时不另起一趟:几次调用只有一次读;读完再用缓存不再读")
+    @Test("还在读时不另起一趟:几次调用只有一次读;读完再用缓存不再读;/reload 作废候选,下次现读")
     func singleLoadWhilePending() async throws {
         let rig = Rig()
         _ = await rig.source.listSkills()
@@ -227,6 +227,16 @@ struct PhoneCommandSourceTests {
         let listing = await rig.source.listSkills()
         #expect(!listing.loading)
         #expect(rig.reads.value == 1)  // 全程只有最初那一趟:开着门之后若另起过一趟,这里就是 2
+
+        // /reload 在 Mac 上连 skill 一起重扫:候选作废,下一次现读(答「还在读」,读完了换上新的)
+        _ = await rig.source.reload()
+        #expect(!rig.source.skillsLoaded)
+        let after = await rig.source.listSkills()
+        #expect(after.loading && after.candidates.isEmpty)
+        rig.gate.open()
+        #expect(await waitReads(rig, atLeast: 2))
+        #expect(await TestWaits.untilOnMain { rig.source.skillsLoaded })
+        #expect(!(await rig.source.listSkills()).loading)
     }
 
     // MARK: - 装配
