@@ -1,0 +1,1028 @@
+{
+  "limit" : 3,
+  "scenario" : "phone-conversation",
+  "steps" : [
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "snapshot" : {
+            "effort" : "EFFORT_LOW",
+            "efforts" : [
+              {
+                "effort" : "EFFORT_LOW",
+                "label" : "低"
+              },
+              {
+                "effort" : "EFFORT_HIGH",
+                "label" : "高"
+              },
+              {
+                "effort" : "EFFORT_MAX",
+                "label" : "最大"
+              }
+            ],
+            "generation" : {
+              "bootId" : "boot-1",
+              "conversationId" : "c1"
+            },
+            "more" : true,
+            "permissionMode" : "PERMISSION_MODE_STANDARD",
+            "permissionModes" : [
+              {
+                "detail" : "要确认的动作弹审批卡,其余直接做",
+                "label" : "标准",
+                "mode" : "PERMISSION_MODE_STANDARD"
+              },
+              {
+                "detail" : "要确认的动作也不问,直接做",
+                "label" : "自动放行",
+                "mode" : "PERMISSION_MODE_AUTO_APPROVE"
+              },
+              {
+                "detail" : "只看屏幕、读图、查控件、查应用、打开应用,别的都不做",
+                "label" : "只读规划",
+                "mode" : "PERMISSION_MODE_READ_ONLY"
+              }
+            ],
+            "rows" : [
+              {
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_SHOWN",
+                  "turn" : {
+                    "hasFinalReply" : true,
+                    "label" : "已处理"
+                  },
+                  "turnId" : "2"
+                },
+                "id" : "2",
+                "user" : {
+                  "source" : "SOURCE_PHONE",
+                  "sourceLabel" : "手机",
+                  "text" : "查一下最近的提交"
+                }
+              },
+              {
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_PROCESS",
+                  "segmentId" : "3",
+                  "toolGroup" : {
+                    "groupId" : "3",
+                    "icon" : "TOOL_CATEGORY_LOOK_UP",
+                    "summary" : "已查阅 2 项"
+                  },
+                  "turnId" : "2"
+                },
+                "id" : "3",
+                "tool" : {
+                  "callId" : "c1",
+                  "name" : "search_history",
+                  "result" : "最近三笔都是手机遥控的改动",
+                  "status" : "TOOL_STATUS_OK",
+                  "summary" : "最近的提交"
+                }
+              },
+              {
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_PROCESS",
+                  "segmentId" : "3",
+                  "toolGroup" : {
+                    "groupId" : "3",
+                    "icon" : "TOOL_CATEGORY_LOOK_UP",
+                    "summary" : "已查阅 2 项"
+                  },
+                  "turnId" : "2"
+                },
+                "id" : "4",
+                "tool" : {
+                  "callId" : "c2",
+                  "name" : "search_history",
+                  "result" : "都推送了",
+                  "status" : "TOOL_STATUS_OK",
+                  "summary" : "没推送的提交"
+                }
+              },
+              {
+                "assistant" : {
+                  "markdown" : "最近三笔都是手机遥控的改动,都已推送。"
+                },
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_SHOWN",
+                  "turnId" : "2"
+                },
+                "id" : "5"
+              },
+              {
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_SHOWN",
+                  "turn" : {
+                    "hasFinalReply" : true,
+                    "label" : "已处理"
+                  },
+                  "turnId" : "6"
+                },
+                "id" : "6",
+                "user" : {
+                  "source" : "SOURCE_PHONE",
+                  "sourceLabel" : "手机",
+                  "text" : "谢谢"
+                }
+              },
+              {
+                "assistant" : {
+                  "markdown" : "不客气。"
+                },
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_SHOWN",
+                  "turnId" : "6"
+                },
+                "id" : "7"
+              }
+            ]
+          }
+        }
+      ],
+      "note" : "开流:首条是整份,只带末尾一页,前面还有",
+      "open" : {
+        "limit" : 3
+      }
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "added" : {
+            "afterId" : "7",
+            "row" : {
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_SHOWN",
+                "turn" : {
+                  "label" : "已处理"
+                },
+                "turnId" : "8"
+              },
+              "id" : "8",
+              "mark" : "INPUT_MARK_PENDING",
+              "markLabel" : "待处理",
+              "user" : {
+                "source" : "SOURCE_PHONE",
+                "sourceLabel" : "手机",
+                "text" : "帮我把这一段整理成三点"
+              }
+            }
+          }
+        }
+      ],
+      "note" : "手机发了一句:进收件口,先以「待处理」的行上屏"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_SHOWN",
+              "turn" : {
+                "label" : "已处理"
+              },
+              "turnId" : "8"
+            },
+            "id" : "8",
+            "user" : {
+              "source" : "SOURCE_PHONE",
+              "sourceLabel" : "手机",
+              "text" : "帮我把这一段整理成三点"
+            }
+          }
+        }
+      ],
+      "note" : "主 Agent 读走那句话:入账成日志行,行上的「待处理」标记去掉"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_SHOWN",
+              "turn" : {
+                "running" : true,
+                "startedAtMs" : "1000000"
+              },
+              "turnId" : "8"
+            },
+            "id" : "8",
+            "user" : {
+              "source" : "SOURCE_PHONE",
+              "sourceLabel" : "手机",
+              "text" : "帮我把这一段整理成三点"
+            }
+          }
+        },
+        {
+          "running" : true
+        }
+      ],
+      "note" : "主 Agent 开跑:这一轮的组头转成正在跑、带起跑时刻"
+    },
+    {
+      "after" : {
+        "draft" : {
+          "id" : -1,
+          "text" : "好的,"
+        },
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "draftReset" : {
+            "draft" : {
+              "id" : "-1",
+              "text" : "好的,"
+            }
+          }
+        }
+      ],
+      "note" : "草稿开写:整段重设"
+    },
+    {
+      "after" : {
+        "draft" : {
+          "id" : -1,
+          "text" : "好的,我先看一遍。"
+        },
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "draftDelta" : {
+            "id" : "-1",
+            "text" : "我先看一遍。"
+          }
+        }
+      ],
+      "note" : "草稿接字"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "draftReset" : {
+
+          }
+        },
+        {
+          "added" : {
+            "afterId" : "8",
+            "row" : {
+              "assistant" : {
+                "markdown" : "好的,我先看一遍。"
+              },
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_PROCESS",
+                "segmentId" : "9",
+                "turnId" : "8"
+              },
+              "id" : "9"
+            }
+          }
+        },
+        {
+          "added" : {
+            "afterId" : "9",
+            "row" : {
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_PROCESS",
+                "segmentId" : "9",
+                "turnId" : "8"
+              },
+              "id" : "10",
+              "tool" : {
+                "callId" : "c3",
+                "name" : "search_history",
+                "status" : "TOOL_STATUS_RUNNING",
+                "summary" : "这一段的要点"
+              }
+            }
+          }
+        }
+      ],
+      "note" : "第一步入账:带工具调用的消息——草稿撤掉、文字成过程行、工具调用行在跑"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "turnId" : "8"
+            },
+            "id" : "10",
+            "tool" : {
+              "callId" : "c3",
+              "name" : "search_history",
+              "result" : "找到三段",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "这一段的要点"
+            }
+          }
+        }
+      ],
+      "note" : "工具结果到:那一行改成已完成"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "toolGroup" : {
+                "groupId" : "10",
+                "icon" : "TOOL_CATEGORY_LOOK_UP",
+                "summary" : "查阅 2 项"
+              },
+              "turnId" : "8"
+            },
+            "id" : "10",
+            "tool" : {
+              "callId" : "c3",
+              "name" : "search_history",
+              "result" : "找到三段",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "这一段的要点"
+            }
+          }
+        },
+        {
+          "added" : {
+            "afterId" : "10",
+            "row" : {
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_PROCESS",
+                "segmentId" : "9",
+                "toolGroup" : {
+                  "groupId" : "10",
+                  "icon" : "TOOL_CATEGORY_LOOK_UP",
+                  "summary" : "查阅 2 项"
+                },
+                "turnId" : "8"
+              },
+              "id" : "11",
+              "tool" : {
+                "callId" : "c4",
+                "name" : "search_history",
+                "status" : "TOOL_STATUS_RUNNING",
+                "summary" : "每一段的中心句"
+              }
+            }
+          }
+        }
+      ],
+      "note" : "第二步:又一次工具调用——两次调用连成一段、合成工具组"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "toolGroup" : {
+                "groupId" : "10",
+                "icon" : "TOOL_CATEGORY_LOOK_UP",
+                "summary" : "查阅 2 项"
+              },
+              "turnId" : "8"
+            },
+            "id" : "11",
+            "tool" : {
+              "callId" : "c4",
+              "name" : "search_history",
+              "result" : "都找到了",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "每一段的中心句"
+            }
+          }
+        }
+      ],
+      "note" : "第二次的结果到"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "running" : true
+      },
+      "events" : [
+        {
+          "added" : {
+            "afterId" : "11",
+            "row" : {
+              "assistant" : {
+                "markdown" : "整理成三点:要点、中心句、下一步。"
+              },
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_PROCESS",
+                "segmentId" : "9",
+                "turnId" : "8"
+              },
+              "id" : "12"
+            }
+          }
+        }
+      ],
+      "note" : "最终回复入账"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : true,
+        "permission_mode" : 1,
+        "row_ids" : [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          -2
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_SHOWN",
+              "turn" : {
+                "hasFinalReply" : true,
+                "label" : "已工作 1 秒"
+              },
+              "turnId" : "8"
+            },
+            "id" : "8",
+            "user" : {
+              "source" : "SOURCE_PHONE",
+              "sourceLabel" : "手机",
+              "text" : "帮我把这一段整理成三点"
+            }
+          }
+        },
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "toolGroup" : {
+                "groupId" : "10",
+                "icon" : "TOOL_CATEGORY_LOOK_UP",
+                "summary" : "已查阅 2 项"
+              },
+              "turnId" : "8"
+            },
+            "id" : "10",
+            "tool" : {
+              "callId" : "c3",
+              "name" : "search_history",
+              "result" : "找到三段",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "这一段的要点"
+            }
+          }
+        },
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "toolGroup" : {
+                "groupId" : "10",
+                "icon" : "TOOL_CATEGORY_LOOK_UP",
+                "summary" : "已查阅 2 项"
+              },
+              "turnId" : "8"
+            },
+            "id" : "11",
+            "tool" : {
+              "callId" : "c4",
+              "name" : "search_history",
+              "result" : "都找到了",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "每一段的中心句"
+            }
+          }
+        },
+        {
+          "updated" : {
+            "assistant" : {
+              "markdown" : "整理成三点:要点、中心句、下一步。"
+            },
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_SHOWN",
+              "turnId" : "8"
+            },
+            "id" : "12"
+          }
+        },
+        {
+          "added" : {
+            "afterId" : "12",
+            "row" : {
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_SHOWN",
+                "turnId" : "8"
+              },
+              "id" : "-2",
+              "notice" : {
+                "text" : "出错:模型超时"
+              }
+            }
+          }
+        },
+        {
+          "running" : false
+        }
+      ],
+      "note" : "这一轮出错收尾:出一行提示、组头写已工作 1 秒、不再在跑"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : false,
+        "permission_mode" : 1,
+        "row_ids" : [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          -2
+        ],
+        "running" : false
+      },
+      "events" : [
+
+      ],
+      "history" : {
+        "reply" : {
+          "rows" : [
+            {
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_SHOWN",
+                "turn" : {
+                  "hasFinalReply" : true,
+                  "label" : "已处理"
+                }
+              },
+              "user" : {
+                "source" : "SOURCE_PHONE",
+                "sourceLabel" : "手机",
+                "text" : "帮我看一眼今天的日程"
+              }
+            },
+            {
+              "assistant" : {
+                "markdown" : "下午三点有一个评审,其余没有安排。"
+              },
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_SHOWN"
+              },
+              "id" : "1"
+            }
+          ]
+        },
+        "request" : {
+          "beforeId" : "2",
+          "generation" : {
+            "bootId" : "boot-1",
+            "conversationId" : "c1"
+          },
+          "limit" : 3
+        }
+      },
+      "note" : "往前翻页:更早的行接在最前,翻到头了"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : false,
+        "permission_mode" : 2,
+        "row_ids" : [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          -2
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "permissionMode" : "PERMISSION_MODE_AUTO_APPROVE"
+        }
+      ],
+      "note" : "Mac 上换了权限档"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : false,
+        "permission_mode" : 2,
+        "row_ids" : [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          -2,
+          -3
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "added" : {
+            "afterId" : "-2",
+            "row" : {
+              "grouping" : {
+                "placement" : "ROW_PLACEMENT_SHOWN",
+                "turn" : {
+                  "label" : "已处理"
+                },
+                "turnId" : "-3"
+              },
+              "id" : "-3",
+              "mark" : "INPUT_MARK_UNSENT",
+              "markLabel" : "待发送",
+              "user" : {
+                "source" : "SOURCE_PHONE",
+                "sourceLabel" : "手机",
+                "text" : "先攒着的一句"
+              }
+            }
+          }
+        }
+      ],
+      "note" : "启动期攒着的话上屏:标「待发送」"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : false,
+        "permission_mode" : 2,
+        "row_ids" : [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          -2
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "removed" : "-3"
+        }
+      ],
+      "note" : "攒着的话发出去了:那一行删掉"
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c1",
+        "more" : false,
+        "permission_mode" : 2,
+        "row_ids" : [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          -2
+        ],
+        "running" : false
+      },
+      "events" : [
+
+      ],
+      "note" : "换了一场对话:这条流以 UNAVAILABLE(conversation_switched)收尾",
+      "stream_ended" : {
+        "code" : "UNAVAILABLE",
+        "reason" : "conversation_switched"
+      }
+    },
+    {
+      "after" : {
+        "draft" : null,
+        "effort" : 1,
+        "generation" : "c2",
+        "more" : false,
+        "permission_mode" : 2,
+        "row_ids" : [
+          -4
+        ],
+        "running" : false
+      },
+      "events" : [
+        {
+          "snapshot" : {
+            "effort" : "EFFORT_LOW",
+            "efforts" : [
+              {
+                "effort" : "EFFORT_LOW",
+                "label" : "低"
+              },
+              {
+                "effort" : "EFFORT_HIGH",
+                "label" : "高"
+              },
+              {
+                "effort" : "EFFORT_MAX",
+                "label" : "最大"
+              }
+            ],
+            "generation" : {
+              "bootId" : "boot-1",
+              "conversationId" : "c2"
+            },
+            "permissionMode" : "PERMISSION_MODE_AUTO_APPROVE",
+            "permissionModes" : [
+              {
+                "detail" : "要确认的动作弹审批卡,其余直接做",
+                "label" : "标准",
+                "mode" : "PERMISSION_MODE_STANDARD"
+              },
+              {
+                "detail" : "要确认的动作也不问,直接做",
+                "label" : "自动放行",
+                "mode" : "PERMISSION_MODE_AUTO_APPROVE"
+              },
+              {
+                "detail" : "只看屏幕、读图、查控件、查应用、打开应用,别的都不做",
+                "label" : "只读规划",
+                "mode" : "PERMISSION_MODE_READ_ONLY"
+              }
+            ],
+            "rows" : [
+              {
+                "grouping" : {
+                  "placement" : "ROW_PLACEMENT_LOOSE"
+                },
+                "id" : "-4",
+                "notice" : {
+                  "text" : "已切回 今天 11:42 的对话"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "note" : "重开:新的一场,整份换掉",
+      "open" : {
+        "limit" : 3
+      }
+    }
+  ]
+}
