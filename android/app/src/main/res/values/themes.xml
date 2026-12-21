@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    窗口级的样子,交给系统的窗口主题:固定深色、纯黑的底、系统栏透明、系统栏的图标用浅色
+    (DESIGN.md「Mobile (Android)」)。启动那一瞬 Compose 还没画,窗口先铺这个底。
+    Compose 里的颜色、字号、圆角都从 ui/theme/DesignTokens.kt 来,不在这里重复。
+-->
+<resources>
+    <style name="Theme.Vela" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/backdrop</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

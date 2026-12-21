@@ -17,12 +17,56 @@ export ANDROID_HOME=~/Library/Android/sdk
 截图基线在 `app/src/test/resources/roborazzi`，随仓库提交。界面改了要重录：删掉对应 png，跑
 `./gradlew :app:recordRoborazziDebug`，再跑 `testDebugUnitTest` 确认是绿的。
 校验失败后，先清掉基线目录里的 `*_actual.png` 与 `*_compare.png` 两类文件（失败时生成的实际图与对比图）再重录。
+预览写在 `ui/Screenshots.kt`(每个页面各几种状态,时间之类会变的东西在那里定死),预览函数改名或改名里的名字,基线文件名跟着变。
+
+编码期间只跑手头这一块的测试,用 `--tests` 定位:
+
+```sh
+./gradlew :app:testDebugUnitTest --tests 'com.gaozimeng.vela.android.net.*'
+```
 
 ## 装机
 
 ```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+## 代码怎么分
+
+都在 `app/src/main/kotlin/com/gaozimeng/vela/android/` 下：
+
+- `data/`:配对(`Pairing`)、配对码怎么解(`PairPayload`)、配对存在哪(`PairingStore`,实现在 DataStore Preferences)。
+- `net/`:到 Mac 的连接(`RemoteLink` 与它的实现 `GrpcRemoteLink`,状态是 `LinkState`)、通道与令牌 metadata(`Transport`)、二维码解码(`QrDecode`)。
+- `ui/`:开始、扫码配对、连接状态三个页面,把连接状态翻成话的 `LinkLabel`,`Screenshots.kt` 是给截图回归用的预览。
+  - `theme/`:`DesignTokens.kt` 是仓库根 `DESIGN.md` 生成的,不手改;`VelaTheme.kt` 包在它外面,界面只从这里取颜色、字号、间距与动效。
+  - `components/`:胶囊按钮、图标按钮、状态点、玻璃卡、按下反馈。
+  - `icons/`:Material Symbols 导出的图标与帆形标记。
+  - `scan/`:CameraX 取帧认二维码。
+- `AppViewModel.kt`:在哪个页面、扫到的码怎么处置、回到前台就连、退到后台就停。
+- `VelaApplication.kt`:配对存储、连接、应用级的协程作用域,各一份。
+
+## 图标
+
+手机不打包图标字体。图标是 Material Symbols Rounded 导出的 `ImageVector`,由脚本生成 `ui/icons/MaterialSymbols.kt`(不要手改)。要新图标:在 `scripts/export_material_symbols.py` 的 `ICONS` 里加一行(符号名、字重、用它的图标档),再跑
+
+```sh
+python3 scripts/export_material_symbols.py
+```
+
+(要联网,从 jsDelivr 取 `@material-symbols/svg-<字重>` 的 SVG。)字重跟图标档走:`icon-xs` / `icon-sm` 用 600,`icon-md` / `icon-lg` 用 500。
+
+## 调试用钩子
+
+debug 包里多一个 `DebugPairActivity`(`app/src/debug/`,release 包没有):不经相机把一份配对直接存下来,再进主界面。手机对着屏幕扫码不方便时用它验连接:
+
+```sh
+adb shell am start -n com.gaozimeng.vela.android/.DebugPairActivity \
+  --es token <配对令牌> --es host <地址> --ei port 7791 --es name "机器名"
+# 多个地址用 --es hosts "a:7791,b:7791"(给了 hosts 就不看 host / port)
+```
+
+Mac 端只在回环地址上听时,先 `adb reverse tcp:7791 tcp:7791`,地址给 `127.0.0.1`。验完
+`adb shell pm clear com.gaozimeng.vela.android` 清掉应用数据(配对一并清掉)。
 
 ## proto
 

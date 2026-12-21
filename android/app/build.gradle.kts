@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.spotless)
     alias(libs.plugins.roborazzi)
     alias(libs.plugins.protobuf)
@@ -38,6 +39,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                // Robolectric、Compose 与进程内的 gRPC 假服务端在同一个 JVM 里,默认的堆不够
+                it.maxHeapSize = "2g"
                 it.systemProperties["robolectric.pixelCopyRenderMode"] = "hardware"
                 // 截图回归守门：默认 verify（基线不符即红）。重录基线 = 删旧 png 后跑 recordRoborazziDebug。
                 // 规则从 roborazzi.output.dir 找基线（roborazzi{} 的 outputDir 只作用于
@@ -114,9 +117,10 @@ spotless {
             mapOf("ktlint_standard_function-naming" to "disabled"),
         )
         target("src/**/*.kt")
-        // DesignTokens.kt 是生成物:由仓库根 DESIGN.md 生成,不手改,也不归格式检查管。
-        // 它的对错由 Mac 侧的生成比对测试保证,这里的命名规则(常量要大写蛇形)不适用于它。
-        targetExclude("src/main/kotlin/**/ui/theme/DesignTokens.kt")
+        // DesignTokens.kt 与 MaterialSymbols.kt 是生成物:前者由仓库根 DESIGN.md 生成,后者由
+        // android/scripts/export_material_symbols.py 生成,都不手改,也不归格式检查管。
+        // DesignTokens.kt 的对错由 Mac 侧的生成比对测试保证,这里的命名规则(常量要大写蛇形)不适用于它。
+        targetExclude("src/main/kotlin/**/ui/theme/DesignTokens.kt", "src/main/kotlin/**/ui/icons/MaterialSymbols.kt")
     }
     kotlinGradle {
         ktlint()
@@ -129,6 +133,17 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    // 配对令牌与地址存在 DataStore(应用私有目录,清单里关了备份)
+    implementation(libs.androidx.datastore.preferences)
+    // 配对码是一行 JSON
+    implementation(libs.kotlinx.serialization.json)
+    // 扫码配对:CameraX 取帧,zxing 解码(自 herdr 的安卓端搬来)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.zxing.core)
     implementation(libs.grpc.kotlin.stub)
     implementation(libs.grpc.okhttp)
     implementation(libs.grpc.protobuf)
@@ -142,4 +157,6 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.compose.preview.scanner)
     testImplementation(libs.roborazzi.scanner.support)
+    // 网络层的测试拿进程内的 gRPC 服务端当 Mac,不碰真网络:这组类在 grpc 1.57 里随 grpc-core 一起来,不另加依赖
+    testImplementation(libs.kotlinx.coroutines.test)
 }
