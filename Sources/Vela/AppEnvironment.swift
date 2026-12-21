@@ -221,7 +221,7 @@ final class AppEnvironment: ObservableObject {
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
-        // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
+        // 工具注册表(九个动作工具 + wait_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
