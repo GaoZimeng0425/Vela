@@ -118,6 +118,9 @@ class ConversationFixtureTest {
             }
 
             val after = step.getValue("after").jsonObject
+            // 样例里的随机编号在 Mac 端写盘前换成了占位(会话编号 c1、c2 …,本次启动的编号 boot-1),两种写法出自同一条消息
+            expect("代里的对话编号", after.getValue("generation").jsonPrimitive.content, state.generation.conversationId)
+            expect("代里的启动编号", "boot-1", state.generation.bootId)
             expect("行", after.getValue("row_ids").jsonArray.map { it.jsonPrimitive.long }, state.rows.map { it.id })
             expect("more", after.getValue("more").jsonPrimitive.boolean, state.more)
             expect("草稿", draft(after["draft"]), state.draft)
