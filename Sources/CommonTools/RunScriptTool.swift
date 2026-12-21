@@ -20,24 +20,38 @@ public protocol ScriptRunning: Sendable {
 }
 
 /// 真实现:用户的登录 shell(`$SHELL -l -c`,拿到 Homebrew 等 PATH),工作目录 = 主目录。
+/// 子进程套 Seatbelt 沙箱(`ScriptSandbox`,ADR-0025 二期·甲):只封敏感路径的写,其余照旧;
+/// 套不上退回不套(经 `announce` 报一次)。前台 run_script、放后台的命令(ScriptJobs)、
+/// 跑命令的挂钩都从这一个口子起子进程,沙箱只在这里套。
 public struct ShellScriptRunner: ScriptRunning {
     /// 拿不到 `$SHELL` 时用的 shell(macOS 默认)
     public static let fallbackShell = "/bin/zsh"
 
     private let shell: String
     private let home: URL
+    private let sandbox: ScriptSandbox
 
     public init(
         shell: String = ProcessInfo.processInfo.environment["SHELL"] ?? ShellScriptRunner.fallbackShell,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        announce: (@Sendable (String) -> Void)? = nil
     ) {
         self.shell = shell
         self.home = home
+        self.sandbox = ScriptSandbox(home: home, announce: announce)
+    }
+
+    /// 测试与装配用:注入一份现成的沙箱(环境变量、自检命令、回报都可换)
+    init(shell: String, home: URL, sandbox: ScriptSandbox) {
+        self.shell = shell
+        self.home = home
+        self.sandbox = sandbox
     }
 
     public func run(command: String, timeout: Duration) async throws -> ScriptResult {
+        let target = await sandbox.launch(of: shell, command: command)
         let process = try SystemProcess(
-            executable: shell, arguments: ["-l", "-c", command], currentDirectory: home, mergeOutput: true)
+            executable: target.executable, arguments: target.arguments, currentDirectory: home, mergeOutput: true)
         let output = try await process.output(within: timeout)
         return ScriptResult(exitCode: output.exitCode, output: output.stdout)
     }
@@ -51,7 +65,7 @@ public struct ShellScriptRunner: ScriptRunning {
 /// 后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
 public struct RunScriptTool: AgentTool {
     public let name = "run_script"
-    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果。"
+    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果。"
     public let parameters = [
         ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status"),
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),
@@ -87,7 +101,8 @@ public struct RunScriptTool: AgentTool {
         do {
             let result = try await runner.run(command: command, timeout: .seconds(seconds))
             // 退出码 + 输出即证据 → confirmed
-            return ToolResult(effect: .confirmed, detail: "退出码 \(result.exitCode)\n\(Self.tail(of: result.output))")
+            let hint = Self.sandboxHintIfLikely(exitCode: result.exitCode, output: result.output)
+            return ToolResult(effect: .confirmed, detail: "退出码 \(result.exitCode)\n\(Self.tail(of: result.output))\(hint)")
         } catch ProcessRunError.timedOut {
             // 命令跑了一段才被杀:可能已做事 → uncertain(照旧报失败);顺带告诉模型长命令的出路
             return ToolResult(ok: false, detail: "超时:\(Int(seconds))s 内没结束,已终止。要跑更久的命令用 background 放后台,再用 wait_script 取结果",
@@ -132,6 +147,14 @@ public struct RunScriptTool: AgentTool {
         guard output.count > outputTailLimit else { return output }
         return "…(前略 \(output.count - outputTailLimit) 字)\n" + output.suffix(outputTailLimit)
     }
+
+    /// 便宜的区别(不求精确):命令退出码非零、输出里有 operation not permitted,提示可能是沙箱拦的。
+    /// 大小写不敏感地找:zsh 对重定向报小写,外层命令报首字母大写。前台与后台(wait_script)的结果都用它
+    static func sandboxHintIfLikely(exitCode: Int32, output: String) -> String {
+        guard exitCode != 0,
+              output.range(of: "operation not permitted", options: .caseInsensitive) != nil else { return "" }
+        return "\n(注:输出里有 operation not permitted,可能是沙箱拦的——敏感路径(~/.vela、~/.ssh、~/.gnupg、~/.aws、钥匙串、LaunchAgents、shell 启动文件)只能读不能写)"
+    }
 }
 
 /// wait_script:等一条放后台的命令(run_script 的 `background`)跑完,取退出码与输出末尾。只等不执行,不过门控;
@@ -165,7 +188,8 @@ public struct WaitScriptTool: AgentTool {
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
         switch await scripts.wait(job, for: .seconds(seconds)) {
         case .finished(let exitCode, let output):
-            return ToolResult(effect: .confirmed, detail: "退出码 \(exitCode)\n\(RunScriptTool.tail(of: output))")
+            let hint = RunScriptTool.sandboxHintIfLikely(exitCode: exitCode, output: output)
+            return ToolResult(effect: .confirmed, detail: "退出码 \(exitCode)\n\(RunScriptTool.tail(of: output))\(hint)")
         case .failed(let reason):
             // 命令跑了一段才断:可能已做事 → uncertain(与前台超时同一个口径)
             return ToolResult(ok: false, detail: reason, effect: .uncertain)

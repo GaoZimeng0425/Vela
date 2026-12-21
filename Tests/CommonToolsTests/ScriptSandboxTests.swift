@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+import AgentCore
+import ProcessRunner
+import TestWaits
+@testable import CommonTools
+
+/// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节二期·甲,2026-12-22):只封敏感路径的写,其余照旧
+/// (读不封、网不封、别处的写不封)。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
+/// (这里一次要起几十个真进程:曾暴露 SystemProcess 用 waitUntilExit 偶发不返回的毛病,
+/// 修法见 SystemProcess.waitForExit 的注释;与本套件的沙箱断言无关。)
+@Suite(.timeLimit(.minutes(4)))
+struct ScriptSandboxTests {
+    /// 线程安全的收报匣:数沙箱退回时往外报了几次
+    private final class ReportBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        func add(_ text: String) { lock.withLock { items.append(text) } }
+        var all: [String] { lock.withLock { items } }
+    }
+
+    /// 临时主目录:受保护的目录与文件先建好(删除那条要删沙箱外就存在的文件),测试结束整个清掉
+    private func makeTempHome() throws -> (home: URL, base: URL) {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-sandbox-\(UUID().uuidString)", isDirectory: true)
+        let home = base.appendingPathComponent("home", isDirectory: true)
+        for directory in [".ssh", ".vela", "work"] {
+            try FileManager.default.createDirectory(at: home.appendingPathComponent(directory), withIntermediateDirectories: true)
+        }
+        try "secret".write(to: home.appendingPathComponent(".ssh/id_ed25519"), atomically: true, encoding: .utf8)
+        try "keep".write(to: home.appendingPathComponent(".ssh/doomed"), atomically: true, encoding: .utf8)
+        try "fine".write(to: home.appendingPathComponent("work/fine"), atomically: true, encoding: .utf8)  // 「挪进受保护目录」的源文件
+        return (home, base)
+    }
+
+    /// 套沙箱的 runner:显式空环境(不带逃生口),用真 sandbox-exec
+    private func sandboxedRunner(home: URL, announce: (@Sendable (String) -> Void)? = nil) -> ShellScriptRunner {
+        ShellScriptRunner(shell: "/bin/zsh", home: home,
+                          sandbox: ScriptSandbox(environment: [:], home: home, announce: announce))
+    }
+
+    private func run(_ command: String, on runner: ShellScriptRunner) async throws -> ScriptResult {
+        do {
+            return try await runner.run(command: command, timeout: .seconds(20))
+        } catch {
+            Issue.record("命令没跑完:\(command),错误:\(error)")
+            throw error
+        }
+    }
+
+    // MARK: - 拦什么
+
+    @Test("受保护路径的写都拦下:新建、追加、改名、删除、从外面挪进来,都报 Operation not permitted")
+    func protectedWritesBlocked() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let runner = sandboxedRunner(home: home)
+        let h = home.path
+        let blocked = [
+            "touch \(h)/.ssh/created",                       // 新建
+            "echo x >> \(h)/.ssh/doomed",                    // 追加
+            "mv \(h)/.ssh/id_ed25519 \(h)/.ssh/moved",       // 改名
+            "rm \(h)/.ssh/doomed",                           // 删除
+            "mv \(h)/work/fine \(h)/.ssh/moved-in",          // 从外面挪进来
+            "touch \(h)/.zshrc",                             // 启动文件:新建
+            "echo alias pwned=1 >> \(h)/.zshenv",            // 启动文件:追加
+        ]
+        for command in blocked {
+            let result = try await run(command, on: runner)
+            #expect(result.exitCode != 0, "应拦住:\(command)")
+            #expect(result.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+                    "应报 operation not permitted:\(command),实际:\(result.output)")
+        }
+    }
+
+    @Test("受保护的文件照常能读")
+    func protectedReadsWork() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let result = try await run("cat \(home.path)/.ssh/id_ed25519", on: sandboxedRunner(home: home))
+        #expect(result.exitCode == 0 && result.output.contains("secret"))
+    }
+
+    @Test("别的目录照常写:临时主目录下的工作目录与 /tmp 都写得进")
+    func otherWritesWork() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-sandbox-scratch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let runner = sandboxedRunner(home: home)
+        let result = try await run("touch \(home.path)/work/ok && touch \(scratch.path)", on: runner)
+        #expect(result.exitCode == 0, "应写得进:\(result.output)")
+        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("work/ok").path))
+        #expect(FileManager.default.fileExists(atPath: scratch.path))
+    }
+
+    // MARK: - 常用命令不拦
+
+    @Test("常用命令在沙箱里照常:git、python3 都能跑")
+    func commonCommandsWork() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let runner = sandboxedRunner(home: home)
+        let git = try await run("git --version", on: runner)
+        #expect(git.exitCode == 0 && git.output.contains("git version"))
+        let python = try await run("python3 -c 'print(1)'", on: runner)
+        #expect(python.exitCode == 0 && python.output.contains("1"))
+    }
+
+    // MARK: - 开关与退路
+
+    @Test("VELA_SCRIPT_SANDBOX=0:不套沙箱,受保护路径写得进(对照,证明拦它的是沙箱),也不报")
+    func envVarDisables() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let box = ReportBox()
+        let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            environment: ["VELA_SCRIPT_SANDBOX": "0"], home: home, announce: { box.add($0) }))
+        let result = try await run("echo x >> \(home.path)/.ssh/doomed", on: runner)
+        #expect(result.exitCode == 0, "关掉沙箱应写得进:\(result.output)")
+        #expect(box.all.isEmpty, "显式关掉不该报")
+    }
+
+    @Test("sandbox-exec 不在:退回不套,照常能跑;只报一次")
+    func missingBinaryFallsBackAndReportsOnce() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let box = ReportBox()
+        let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { box.add($0) }))
+        let first = try await run("echo x >> \(home.path)/.ssh/doomed", on: runner)
+        let second = try await run("echo y >> \(home.path)/.ssh/doomed", on: runner)
+        #expect(first.exitCode == 0 && second.exitCode == 0, "套不上应照常能跑")
+        #expect(box.all.count == 1, "两次运行只报一次,实际:\(box.all)")
+        #expect(box.all.first?.contains("没套上") == true)
+    }
+
+    @Test("自检不过(profile 起不来):退回不套,报一次")
+    func failedSelfCheckFallsBack() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let box = ReportBox()
+        let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            check: "/usr/bin/false", environment: [:], home: home, announce: { box.add($0) }))
+        let result = try await run("echo x >> \(home.path)/.ssh/doomed", on: runner)
+        #expect(result.exitCode == 0, "自检失败应退回不套:\(result.output)")
+        #expect(box.all.count == 1 && box.all.first?.contains("自检") == true)
+    }
+
+    // MARK: - profile 的写法
+
+    @Test("profile 封的是内核看到的真实路径(/var/… 要写成 /private/var/…),目录用 subpath、启动文件用 literal")
+    func profileUsesCanonicalPaths() {
+        let raw = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-profile-\(UUID().uuidString)")
+        let profile = ScriptSandbox.profile(home: raw)
+        let root = ScriptSandbox.canonicalPath(of: raw.path)
+        for directory in [".vela", ".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"] {
+            #expect(profile.contains("(subpath \"\(root)/\(directory)\")"))
+        }
+        for file in [".zshenv", ".zshrc", ".profile", ".bash_profile"] {
+            #expect(profile.contains("(literal \"\(root)/\(file)\")"))
+        }
+        // 这台机器的临时目录在 /var/folders:内核看到的是 /private/var/folders,规范化就该补出这个前缀
+        if raw.path.hasPrefix("/var/") {
+            #expect(profile.contains("(subpath \"/private/var/"))
+            #expect(!profile.contains("(subpath \"\(raw.path)"))
+        }
+    }
+
+    // MARK: - 前台与后台都套上
+
+    @Test("前台 run_script 与放后台的命令走同一个 runner,一样被拦;前台的结果末尾带上可能是沙箱拦的提示")
+    func foregroundAndBackgroundSandboxed() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let runner = sandboxedRunner(home: home)
+        let jobs = ScriptJobs(runner: runner)
+        let job = await jobs.start("touch \(home.path)/.ssh/bg-created")
+        let outcome = await jobs.wait(job, for: .seconds(20))
+        guard case .finished(let exitCode, let output) = outcome else {
+            Issue.record("后台命令应跑完,实际:\(outcome)")
+            return
+        }
+        #expect(exitCode != 0 && output.contains("Operation not permitted"))
+        let tool = RunScriptTool(runner: runner)
+        let result = await tool.execute(ToolCall(name: "run_script", args: ["command": "touch \(home.path)/.ssh/fg-created"]))
+        #expect(result.ok)  // 退出码非零也算命令跑完
+        #expect(result.detail.contains("Operation not permitted"))
+        #expect(result.detail.contains("沙箱拦"), "应带可能是沙箱拦的提示,实际:\(result.detail)")
+    }
+
+    @Test("run_script:退出码非零但没有 Operation not permitted,不加沙箱提示")
+    func noHintWithoutPattern() async {
+        let fake = RunScriptToolTests.FakeScripts { _ in ScriptResult(exitCode: 1, output: "grep: 没匹配") }
+        let result = await RunScriptTool(runner: fake).execute(ToolCall(name: "run_script", args: ["command": "grep x missing"]))
+        #expect(result.ok && !result.detail.contains("沙箱拦"))
+    }
+
+    @Test("run_script 的说明里写明敏感路径只能读不能改")
+    func descriptionMentionsProtectedPaths() {
+        #expect(RunScriptTool().description.contains("敏感路径"))
+    }
+}
