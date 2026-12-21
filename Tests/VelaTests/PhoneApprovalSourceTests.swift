@@ -153,7 +153,8 @@ struct PhoneApprovalSourceTests {
         let rig = Rig(timeout: .milliseconds(40))
         // 超时:40ms 到点没人答,按拒绝收尾
         Task { await rig.approvals.approver(for: "t-1").approve(reason: "执行命令?\nls", alwaysRule: nil) }
-        #expect(await TestWaits.untilOnMain { rig.events.count >= 2 })
+        // 没等到就停:等待自己已经记了失败,接着下标会越界,把整个测试进程带崩(高负载的门禁下踩到过)
+        guard await TestWaits.untilOnMain({ rig.events.count >= 2 }) else { return }
         guard case .resolved(let resolved) = rig.events[1].kind else {
             Issue.record("第二笔应是 resolved"); return
         }
@@ -164,7 +165,7 @@ struct PhoneApprovalSourceTests {
         let waiting = Task { await rig.approvals.approver(for: "t-2").approve(reason: "执行命令?\nls", alwaysRule: nil) }
         #expect(await TestWaits.first(of: rig.approvals.$pending) { !$0.isEmpty } != nil)
         waiting.cancel()
-        #expect(await TestWaits.untilOnMain { rig.events.count >= 4 })
+        guard await TestWaits.untilOnMain({ rig.events.count >= 4 }) else { return }
         guard case .resolved(let stop) = rig.events[3].kind else {
             Issue.record("第四笔应是 resolved"); return
         }
