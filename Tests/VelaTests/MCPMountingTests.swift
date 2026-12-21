@@ -184,7 +184,9 @@ struct MCPMountingTests {
 
     @Test("任务收尾取问题:只取这段时间里、挂载的 server 的;同一 server 同类留最新一条;太久前的丢弃")
     func recentProblems() throws {
-        let mounting = MCPMounting(configURL: try tempDirectory().appendingPathComponent("mcp.json")) { _ in }
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let mounting = MCPMounting(configURL: directory.appendingPathComponent("mcp.json")) { _ in }
         let old = MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(旧),2秒后再试")
         mounting.record(old, at: Date(timeIntervalSinceNow: -3_600))
         mounting.record(MCPProblem(server: "other", kind: .crashed, message: "进程退出了"), at: Date(timeIntervalSinceNow: -30))
