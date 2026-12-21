@@ -34,6 +34,8 @@ ICONS = [
     ("close", 500, "icon-sm"),
     ("more_horiz", 500, "icon-sm"),
     ("sailing", 500, "icon-md"),
+    # 第 7 步(命令与输入辅助)用的
+    ("mic", 500, "icon-md"),
 ]
 
 OUT = (

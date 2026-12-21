@@ -27,10 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
-import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -244,7 +240,7 @@ fun VoiceButton(
                 VoiceBars(level = state.level)
             } else {
                 Icon(
-                    imageVector = MicGlyph,
+                    imageVector = MaterialSymbols.Mic,
                     contentDescription = "听写",
                     tint = VelaColors.primary,
                     modifier = Modifier.size(glyphSize),
@@ -277,38 +273,4 @@ private fun VoiceBars(level: Float) {
             )
         }
     }
-}
-
-/**
- * 话筒(Material Symbols Rounded 的 mic,字重 500,与 icon-md 同档;画法同 [MaterialSymbols])。
- * 这枚不在 [MaterialSymbols] 里:那份是生成物,要加图标得改 android/scripts/export_material_symbols.py
- * 重跑——本步不许动它,先把同源 SVG 的路径手抄在这里;整合时把它挪进脚本与生成物,这一份删掉。
- */
-private val MicGlyph: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "Mic",
-        defaultWidth = iconSize(DesignTokens.Typography.iconMd),
-        defaultHeight = iconSize(DesignTokens.Typography.iconMd),
-        viewportWidth = 960f,
-        viewportHeight = 960f,
-    ).apply {
-        // 画布 y 从 -960 起:整组往下挪 960,进 0 到 960 的可视区(与 MaterialSymbols.kt 同一步)
-        group(translationY = 960f) {
-            addPath(
-                pathData = addPathNodes(
-                    "M403.22-447.74q-30.92-32.87-30.92-79.83v-249.8q0-44.26 31.41-75.48 31.42-31.22 76.29-31.22 " +
-                        "44.87 0 76.4 31.22 31.53 31.22 31.53 75.48v249.8q0 46.96-31.01 79.83-31.02 32.87-76.91 32.87" +
-                        " -45.88 0-76.79-32.87ZM480-649.09Zm-32.63 507.22v-103.85q-98.63-11-170.69-79.41-72.05-68.41" +
-                        " -83.77-168.8-2.24-13.81 7.07-23.73 9.31-9.91 23.42-9.91 14.1 0 23.56 9.84 9.45 9.84 11.93 24.03" +
-                        " 12.72 81.72 76.29 133.34 63.56 51.62 144.46 51.62 82.32 0 145.53-51.62 63.22-51.62 76.18-133.34" +
-                        " 2.24-14.19 11.87-24.03 9.63-9.84 23.65-9.84 14.02 0 23.12 10.03 9.1 10.03 7.1 23.84-11.96 99.16" +
-                        " -83.39 168.07-71.44 68.91-171.07 79.91v103.85q0 13.97-9.46 23.42-9.46 9.45-23.3 9.45-13.83 0" +
-                        " -23.16-9.45-9.34-9.45-9.34-23.42Zm61.17-354.22q11.03-13.08 11.03-31.48v-249.77q0-16.22-11.43" +
-                        " -27.41-11.43-11.18-28.14-11.18t-28.14 11.18q-11.43 11.19-11.43 27.41v249.77q0 18.4 11.05 31.48" +
-                        "Q462.53-483 480.03-483q17.49 0 28.51-13.09Z",
-                ),
-                fill = SolidColor(Color.Black),
-            )
-        }
-    }.build()
 }
