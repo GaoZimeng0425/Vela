@@ -234,7 +234,8 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
     // MARK: - 游标(不透明:客户端只原样交回)
 
     /// 编一个游标:本次启动的标识 + 边界任务号(这一页已结束卡里最早的那张);Vela 重启后标识对不上
-    private func cursor(_ boundaryTaskID: String) -> String {
+    /// (不私有:测试要照真编法造一个「别次启动」的游标)
+    func cursor(_ boundaryTaskID: String) -> String {
         "finished|\(bootID)|\(boundaryTaskID)"
     }
 
