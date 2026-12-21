@@ -3,10 +3,11 @@ import KeyboardShortcuts
 import SwiftUI
 
 extension KeyboardShortcuts.Name {
-    /// 指点的两个工具键(ADR-0019 第 3 条)。不设 `initial`:默认组合跟着 Agent 热键的修饰键走,
+    /// 指点的三个工具键(ADR-0019 第 3 条)。不设 `initial`:默认组合跟着 Agent 热键的修饰键走,
     /// 由 `PointingToolKeys` 在会话开始时补上
     static let velaPointingPin = Self("velaPointingPin")
     static let velaPointingLasso = Self("velaPointingLasso")
+    static let velaPointingScreenshot = Self("velaPointingScreenshot")
 }
 
 /// 指点的工具键(ADR-0019 第 3 条):Agent 修饰键 + 数字,按住即装填、松手即卸。只在 Agent 收音期间启用,
@@ -14,11 +15,13 @@ extension KeyboardShortcuts.Name {
 public enum PointingToolKey: Int, CaseIterable, Sendable {
     case pin = 1
     case lasso = 2
+    case screenshot = 3
 
     public var displayName: String {
         switch self {
         case .pin: "图钉"
         case .lasso: "圈选"
+        case .screenshot: "截图"
         }
     }
 
@@ -29,6 +32,7 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
         switch self {
         case .pin: .velaPointingPin
         case .lasso: .velaPointingLasso
+        case .screenshot: .velaPointingScreenshot
         }
     }
 
@@ -36,6 +40,7 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
         switch self {
         case .pin: .one
         case .lasso: .two
+        case .screenshot: .three
         }
     }
 
