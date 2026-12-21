@@ -93,6 +93,36 @@ struct RemoteConversationDeltaTests {
         #expect(add.row.id == 4 && add.afterID == 2)
     }
 
+    @Test("账里只有快照页时,页之前(手机没翻到)的行不发 added:手机按契约会忽略,翻页时带回")
+    func rowsBeforeTheOldestKnownAreNotAnnounced() {
+        // 首份快照只带了末尾 50–52;更早的 1、2 不在账里,手机也没有
+        let base = Self.conversation(rows: [Self.row(50), Self.row(51), Self.row(52)])
+        let next = Self.conversation(rows: [Self.row(1), Self.row(2), Self.row(50), Self.row(51), Self.row(52), Self.row(53)])
+        guard case .events(let events) = Self.delta(from: base, to: next) else {
+            Issue.record("应是 events"); return
+        }
+        let kinds = events.map(\.kind)
+        guard kinds.count == 1, case .added(let add) = kinds[0] else {
+            Issue.record("只应有一条 added(53),实际:\(kinds)"); return
+        }
+        #expect(add.row == Self.row(53) && add.afterID == 52)
+    }
+
+    @Test("账是空的(空列表上开的流):没有可比的最老一行,新行照发")
+    func rowsAreAnnouncedWhenTheLedgerIsEmpty() {
+        let base = Self.conversation(rows: [])
+        let next = Self.conversation(rows: [Self.row(1), Self.row(2)])
+        guard case .events(let events) = Self.delta(from: base, to: next) else {
+            Issue.record("应是 events"); return
+        }
+        let kinds = events.map(\.kind)
+        guard kinds.count == 2, case .added(let first) = kinds[0], case .added(let second) = kinds[1] else {
+            Issue.record("应有两条 added(1、2),实际:\(kinds)"); return
+        }
+        #expect(first.row == Self.row(1) && first.hasAfterID == false)
+        #expect(second.row == Self.row(2) && second.afterID == 1)
+    }
+
     @Test("改一条:内容与分组变了都按整行替换(updated)")
     func changedRow() {
         let base = Self.conversation(rows: [Self.row(1), Self.row(2, user: "问")])

@@ -17,6 +17,9 @@ struct TurnClockMonitorTests {
     private let firstRow = -1
     private let secondRow = -2
 
+    /// 入账的一句用户话(不带来源标签):投影里折成用户行,开一轮
+    private static func said(_ text: String) -> String { "用户说:「\(text)」" }
+
     /// 跟着一场真会话的列表,先摆一句开着头的输入(轮首行),这样「正在跑的那一轮」有名字
     private func feedWithOpeningInput() throws -> ChatFeed {
         let store = SessionStore()
@@ -54,6 +57,42 @@ struct TurnClockMonitorTests {
         feed.endTurn(.done, reason: nil)
         #expect(await TestWaits.untilOnMain { monitor.startedAtMs(of: self.firstRow) == 0 })
         #expect(monitor.workedSeconds(of: firstRow, isLive: false, now: clock.read) == 32)
+    }
+
+    @Test("换了一场对话:行号从头排,上一场的账清掉,同号的轮不冒用上一场的时长")
+    func clearsTheLedgerWhenTheConversationChanges() async throws {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let chat = try registry.register(ChatProjection())
+        let inbox = try registry.register(InboxProjection())
+        // 往会话里写一句用户话:投影行,两场会话都从行号 0 起
+        func say(_ session: SessionLog, _ text: String) throws {
+            try session.append(
+                .userMessage(UserMessage(id: UUID().uuidString,
+                                         content: [.text(TextBlock(text: Self.said(text)))], source: .user)),
+                surfaceOp: .append)
+        }
+        let clock = TestClock(t0)
+        let monitor = TurnClockMonitor(now: { clock.read })
+        let feed = ChatFeed()
+        let openingRow = 0
+
+        let first = try store.create("clock-first-\(UUID().uuidString.prefix(8))")
+        try feed.follow(first, chat: chat, inbox: inbox, registry: registry)
+        try say(first, "第一场的第一句")
+        monitor.observe(feed)
+        feed.turnBegan()
+        #expect(await TestWaits.untilOnMain { monitor.startedAtMs(of: openingRow) != 0 })
+        clock.advance(by: 32)
+        feed.endTurn(.done, reason: nil)
+        #expect(await TestWaits.untilOnMain { monitor.workedSeconds(of: openingRow, isLive: false, now: clock.read) == 32 })
+
+        // 换一场对话:跟上一场新会话,第一句输入落在同一个行号上
+        let second = try store.create("clock-second-\(UUID().uuidString.prefix(8))")
+        try feed.follow(second, chat: chat, inbox: inbox, registry: registry)
+        try say(second, "第二场的第一句")
+        monitor.trackWithFeed()
+        #expect(monitor.workedSeconds(of: openingRow, isLive: false, now: clock.read) == nil)
     }
 
     @Test("运行中轮到下一句(同一拍里只有列表变了):给前一轮结账,同时给新一轮起表")

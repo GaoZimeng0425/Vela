@@ -10,6 +10,8 @@ import RemoteBridgeProto
 ///   新行(`added`,`after_id` 是这一行在完整列表里前一行)→ 运行状态 → 权限档 → 思考强度。
 ///   落定的回复(新行到来 + 草稿清空)先发 `draft_reset` 再发 `added`,手机上同一句话不会既在行里又在草稿里。
 /// - 草稿:编号相同且新文本以旧文本为前缀 → `draft_delta` 接多出来的那截;否则 `draft_reset`
+/// - 比账里最老的一行还靠前的新行不发:手机没翻到那里,按契约会忽略,翻页时带回。账在广播之后按整份对齐,
+///   所以账里会有手机没收下的行:插在快照页之前的中段行(如压缩的分隔行)不翻页就不补,翻页或整份替换时补齐。
 ///   (这次有草稿就带,没有就缺省 = 撤了)。
 public enum RemoteConversationDelta {
 
@@ -47,12 +49,16 @@ public enum RemoteConversationDelta {
         for id in ledgerIDs where currentByID[id] == nil {
             removed.append(.with { $0.removed = id })
         }
+        // 比账里最老的一行还靠前的新行不发(账里一行都没有就没有可比的,照发):手机没翻到那里,
+        // 按契约会忽略(after_id 不在手里,或插在最前而 more 为真),翻页时带回
+        let oldestIndex =
+            ledger.rows.map(\.id).first(where: { currentByID[$0] != nil }).flatMap { currentIDs.firstIndex(of: $0) } ?? 0
         for (index, id) in currentIDs.enumerated() {
             if let old = ledgerByID[id] {
                 if old != currentByID[id] {
                     updated.append(.with { $0.updated = currentByID[id]! })
                 }
-            } else {
+            } else if index >= oldestIndex {
                 // after_id 是这一行在完整列表里前一行;插在最前(前面没有行)时缺省
                 let previous = index > 0 ? currentIDs[index - 1] : nil
                 added.append(.with {
