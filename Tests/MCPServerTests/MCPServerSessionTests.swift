@@ -315,6 +315,18 @@ struct MCPServerSessionTests {
         #expect(!unknown.ok && unknown.detail.contains("不可用"))
     }
 
+    @Test("给 agent 读的一句话:说清是哪个 server、出了什么事、它的工具这次用不用得了")
+    func agentNoticeLines() {
+        #expect(MCPProblem(server: "lab", kind: .notConfigured, message: "agent 挂载了它,mcp.json 里没有这个 server").agentNotice
+                == "MCP server「lab」在 mcp.json 里找不到,挂载它的工具这次没挂上。")
+        #expect(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(找不到命令「npx」),2秒后再试").agentNotice
+                == "MCP server「lab」没启动好(找不到命令「npx」),2秒后再试,挂载它的工具这次没挂上。")
+        #expect(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了").agentNotice
+                == "MCP server「lab」进程退出了,它的工具现在用不了,要等它重新连上。")
+        #expect(MCPProblem(server: "lab", kind: .timedOut, message: "调用「echo」60 秒没回话,已断开").agentNotice
+                == "MCP server「lab」调用「echo」60 秒没回话,已断开,它的工具现在用不了,要等它重新连上。")
+    }
+
     @Test("agent 挂了 mcp.json 里没有的 server:报一次「没配置」,不每个任务都报;配上之后清掉")
     func notConfiguredReportedOnce() async throws {
         let log = ProblemLog()
