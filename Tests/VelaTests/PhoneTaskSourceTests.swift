@@ -260,6 +260,24 @@ struct PhoneTaskSourceTests {
         #expect(card.version == 7)
     }
 
+    @Test("折卡:没结束的三列(已派、进行中、等放行)的列与列名、谁在做")
+    func foldOpenColumns() throws {
+        let rig = Rig()
+        try rig.apply { $0.dispatch("t-1", instruction: "还没开工") }
+        var card = try rig.contract("t-1")
+        #expect(card.column == .dispatched && card.columnLabel == "已派" && card.worker.isEmpty)
+
+        try rig.apply { $0.progress("t-1", "start", journalID: "j-1") }
+        card = try rig.contract("t-1")
+        #expect(card.column == .running && card.columnLabel == "进行中" && card.worker == "desktop")
+
+        try rig.apply { $0.progress("t-1", "approvalPending") }
+        card = try rig.contract("t-1")
+        #expect(card.column == .awaitingApproval && card.columnLabel == "等放行")
+        try rig.apply { $0.progress("t-1", "approvalSettled") }
+        #expect(try rig.contract("t-1").column == .running)
+    }
+
     @Test("version 单调:每一笔事件都让契约卡上的 version 变大")
     func versionIncreasesWithEveryEvent() throws {
         let rig = Rig()
