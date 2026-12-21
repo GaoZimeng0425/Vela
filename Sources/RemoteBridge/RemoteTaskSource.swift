@@ -1,5 +1,3 @@
-import Foundation
-import GRPCCore
 import RemoteBridgeProto
 
 /// 任务服务的数据源(ADR-0036 第 3.1 节:RemoteBridge 不依赖任何 Vela 模块,看板的卡由组装根折成契约的形状)。
