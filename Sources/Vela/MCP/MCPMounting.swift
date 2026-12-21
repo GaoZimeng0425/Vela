@@ -7,6 +7,8 @@ import Session
 /// 只有这里认识 MCPServer——Session 与 AgentCore 不认识它(ADR-0022 第 6 条)
 final class MCPMounting: @unchecked Sendable {
     let client: MCPClient
+    /// 报上来的问题去哪(见 `ProblemSink`)
+    private let sink: ProblemSink
     private let loader: MCPConfigLoader
     private let notice: @Sendable (String) -> Void
     private let lock = NSLock()
@@ -16,12 +18,17 @@ final class MCPMounting: @unchecked Sendable {
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
     /// stderr 的最后几行只记日志
     init(configURL: URL, notice: @escaping @Sendable (String) -> Void) {
+        let sink = ProblemSink()
+        self.sink = sink
         loader = MCPConfigLoader(url: configURL)
         self.notice = notice
         client = MCPClient(onProblem: { problem in
             DebugLog.write("MCP server「\(problem.server)」出问题(\(problem.kind.rawValue)):\(problem.message)")
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
             notice("MCP server「\(problem.server)」\(problem.message)")
+            // 给 agent 的事实也记下、送去(主 Agent 在跑的插队格、干活 Agent 池;ADR-0018,2026-12-21)
+            sink.record(problem)
+            sink.onAgentProblem?(problem)
         })
         // 设置页写到一半被杀留下的临时文件里有密钥,启动时清掉(同入口配置的做法)
         RegularFile.removeLeftovers(of: configURL)
@@ -29,6 +36,22 @@ final class MCPMounting: @unchecked Sendable {
         // 顺手提前问一次登录 shell 要 PATH:第一次拉它时不用现等
         let configured = loadConfig()
         if configured.servers.contains(where: Self.needsShellPath) { client.prewarm() }
+    }
+
+    /// 这段时间里这些 server 报过的问题(给 agent 的事实;任务收尾时取,带进结果)
+    func problems(since: Date, servers: [String]) -> [MCPProblem] {
+        sink.problems(since: since, servers: servers)
+    }
+
+    /// 记一条问题(测试直接塞;平时客户端的回调记)
+    func record(_ problem: MCPProblem, at: Date = Date()) {
+        sink.record(problem, at: at)
+    }
+
+    /// 出了问题让该知道的 agent 知道(组装根接:主 Agent 与干活 Agent 池的路由)
+    var onAgentProblem: (@Sendable (MCPProblem) -> Void)? {
+        get { sink.onAgentProblem }
+        set { sink.onAgentProblem = newValue }
     }
 
     /// 这台 server 的命令要不要去登录 shell 的 PATH 里找(按名字写的才要;带路径的直接用)
@@ -114,5 +137,42 @@ final class MCPMounting: @unchecked Sendable {
         }
         _ = await reload()
         return .success(load())
+    }
+}
+
+/// 报上来的 MCP 问题的一份近期记录,外加「让该知道的 agent 知道」的一个出口(2026-12-21):
+/// 客户端要它在 init 里就交出回调,而 mounting 自己那时还没建好,所以拆成这个先建的小盒子。
+/// 任务收尾时从记录里取这段时间的问题带进结果;出口由组装根接(主 Agent 与干活 Agent 池)
+final class ProblemSink: @unchecked Sendable {
+    private let lock = NSLock()
+    /// 近来报过的,带时刻
+    private var recent: [(problem: MCPProblem, at: Date)] = []
+    /// 给该知道的 agent 送(调用在客户端的回调线程上,接线方自己跳回主线程)
+    var onAgentProblem: (@Sendable (MCPProblem) -> Void)?
+
+    /// 问题记多久、最多记几条:任务结果只带这段时间里的,更早的当成以前的事
+    static let memory: TimeInterval = 900
+    static let capacity = 20
+
+    func record(_ problem: MCPProblem, at: Date = Date()) {
+        lock.withLock {
+            recent.append((problem, at))
+            let cutoff = at.addingTimeInterval(-Self.memory)
+            recent = Array(recent.filter { $0.at > cutoff }.suffix(Self.capacity))
+        }
+    }
+
+    /// 这段时间里这些 server 报过的问题:每对 server、同类留最新一条,按时刻先后
+    func problems(since: Date, servers: [String]) -> [MCPProblem] {
+        let entries: [(problem: MCPProblem, at: Date)] = lock.withLock {
+            recent.filter { $0.at >= since && servers.contains($0.problem.server) }
+        }
+        var latest: [String: (problem: MCPProblem, at: Date)] = [:]
+        for entry in entries {
+            let key = "\(entry.problem.server):\(entry.problem.kind.rawValue)"
+            if let kept = latest[key], kept.at > entry.at { continue }
+            latest[key] = entry
+        }
+        return latest.values.sorted { $0.at < $1.at }.map(\.problem)
     }
 }
