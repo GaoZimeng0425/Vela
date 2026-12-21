@@ -444,7 +444,8 @@ final class AppEnvironment: ObservableObject {
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
             releasePointing: { snapshotter.releasePointing() },
-            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver))
+            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
+            power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
         self.agents = agents
         // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
         // 派出去的活,任务结果带上这段时间的问题
@@ -558,9 +559,7 @@ final class AppEnvironment: ObservableObject {
         // Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话、或手动压缩在进行时占着(转述任务结果等不占)
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
-        main.onRunningChanged = { [weak agents] running in
-            if !running { agents?.settlePointing() }
-        }
+        // 主 Agent 忙闲的接线(放指点、防睡保跑)在 AgentAssembly 里;AppEnvironment 不另挂一遍
         if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
             let hub = eventHub
             Task.detached {

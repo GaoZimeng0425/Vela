@@ -33,6 +33,8 @@ final class AgentAssembly {
     private var settling: Task<Void, Never>?
     /// 程序写的记忆(任务档案、检查点存档);nil = 不写记忆(测试)
     private let archiver: MemoryArchiver?
+    /// 防睡保跑(ADR-0017 第 5 条前半句)的断言持有者;nil = 不持(测试)
+    private let power: PowerAssertionKeeper?
     /// 跟着看板写任务档案(同步观察看板)
     private var archiving: CardObservation?
     /// 看板重放完才知道启动界线,池子与主 Agent 的口在那之后建
@@ -63,6 +65,8 @@ final class AgentAssembly {
         var startupTimeout: Duration = .seconds(30)
         /// 程序写的记忆(ADR-0024 4.9 第 2 条):任务结束写档案、检查点入账留存档;nil = 不写
         var archiver: MemoryArchiver?
+        /// 防睡保跑(ADR-0017 第 5 条前半句):有在跑的事持「阻止空闲睡眠」断言;nil = 不持(测试)
+        var power: PowerAssertionKeeper? = nil
     }
 
     init(_ parts: Parts) {
@@ -77,6 +81,7 @@ final class AgentAssembly {
         feed = parts.feed
         archiver = parts.archiver
         clearScreenshots = parts.clearScreenshots
+        power = parts.power
         bridge = TaskFeedBridge(feed: parts.feed)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
@@ -102,7 +107,20 @@ final class AgentAssembly {
             for line in await upgrade.value { feed.addNotice(line) }
             await main.recover()
         }
-        entries.onDrained { [weak self] in self?.settlePointing() }
+        entries.onDrained { [weak self] in
+            self?.settlePointing()
+            self?.updatePowerAssertion()
+        }
+        // 主 Agent 忙闲(ADR-0017 第 5 条前半句):开跑当场重算;收尾汇到下一拍再算——一轮收尾紧跟下一轮开跑
+        // (false 后马上 true)时不在中间放掉又建上。收尾也照旧放指点钉住的元素
+        main.onRunningChanged = { [weak self] running in
+            guard running else {
+                Task { @MainActor [weak self] in self?.updatePowerAssertion() }
+                self?.settlePointing()
+                return
+            }
+            self?.updatePowerAssertion()
+        }
     }
 
     /// 说出的一句话:钉住它带的指点,交给语音入口
@@ -135,6 +153,18 @@ final class AgentAssembly {
         let drained = entries.isDrained
         pins.releaseIfSettled(mainRunning: mainRunning, tasksInFlight: tasksInFlight, entriesDrained: drained)
         if !mainRunning, !tasksInFlight, drained { clearScreenshots?() }
+    }
+
+    /// 防睡保跑(ADR-0017 第 5 条前半句):主 Agent 在跑一轮、看板上有没结束的任务、入口里还有没交完的话,
+    /// 任一在就持一个「阻止空闲睡眠」断言,全部结束立刻放(停在等放行上的卡也算在途)
+    private func updatePowerAssertion() {
+        let tasksInFlight = board.allCards.contains { !$0.column.isFinished }
+        power?.setActive(main.isRunning || tasksInFlight || !entries.isDrained)
+    }
+
+    /// 应用退出前放掉电源断言(绝不常驻;进程没了系统也会收走,这里显式放)
+    func releasePowerForExit() {
+        power?.releaseForExit()
     }
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。
@@ -185,7 +215,10 @@ final class AgentAssembly {
         bridge.start(board: board)
         let changes = board.cardChanges()
         settling = Task { @MainActor [weak self] in
-            for await card in changes where card.column.isFinished { self?.settlePointing() }
+            for await card in changes {
+                if card.column.isFinished { self?.settlePointing() }
+                self?.updatePowerAssertion()  // 防睡保跑:卡一走就重算(派下就持,收尾放)
+            }
         }
         entries.open()
         // 重启前收下、还没读的输入接着处理(ADR-0033 第 1 节第 8 条)
