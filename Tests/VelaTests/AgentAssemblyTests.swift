@@ -148,6 +148,20 @@ struct AgentAssemblyTests {
         await rig.main.settle()
     }
 
+    @Test("主 Agent 侧的插话节流:插话成功才记时刻——没插进去的,同一件事再报照放;窗口内拦、窗口外放;别的事不受影响")
+    func steerThrottleMarksOnlyOnSuccess() {
+        var throttle = SteerThrottle()
+        let now = Date()
+        #expect(throttle.shouldSteer(key: "lab:failedToStart", now: now))
+        // 第一次没插进去(这一轮刚好收尾、没放进插队格):不记时刻,同一件事再报照放
+        #expect(throttle.shouldSteer(key: "lab:failedToStart", now: now))
+        throttle.mark(key: "lab:failedToStart", at: now)
+        // 插进去了:窗口内不再放,窗口外放
+        #expect(!throttle.shouldSteer(key: "lab:failedToStart", now: now.addingTimeInterval(1_799)))
+        #expect(throttle.shouldSteer(key: "lab:failedToStart", now: now.addingTimeInterval(1_801)))
+        #expect(throttle.shouldSteer(key: "lab:crashed", now: now))  // 另一件事不受影响
+    }
+
     @Test("接上记忆:看板重放完开始跟着写任务档案,主 Agent 的检查点入账交给记忆存一份")
     func wiresMemoryArchiver() async throws {
         let memory = MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-assembly-memory-\(UUID().uuidString)"))
