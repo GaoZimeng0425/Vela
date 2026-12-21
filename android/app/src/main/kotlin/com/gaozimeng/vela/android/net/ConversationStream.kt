@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.net
 
+import android.util.Log
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.chat.applyHistory
 import com.gaozimeng.vela.android.chat.reduce
@@ -142,22 +143,27 @@ class ConversationStream(
         while (coroutineContext.isActive && link.session.value === session) {
             _health.value = Health.Reconnecting
             when (val outcome = openStream(session)) {
-                StreamOutcome.Switched -> Unit // 立即重开,间隔不涨
+                StreamOutcome.Switched -> Log.i(TAG, "换了一场对话,立即重开") // 立即重开,间隔不涨
 
                 is StreamOutcome.Dropped -> {
                     // 流活过又断的,退避从头算
                     if (outcome.gotFirst) backoff = reopenBackoffMs
                     _health.value = Health.Reconnecting
+                    Log.i(TAG, "对话流断了,${backoff} 毫秒后重开")
                     delay(backoff)
                     backoff = (backoff * 2).coerceAtMost(maxReopenBackoffMs)
                 }
 
                 StreamOutcome.MacTooOld -> {
+                    Log.w(TAG, "Mac 上的 Vela 太旧(对话服务没注册),不重开")
                     _health.value = Health.MacTooOld
                     return
                 }
 
-                StreamOutcome.Terminal -> return
+                StreamOutcome.Terminal -> {
+                    Log.w(TAG, "对话流以 OK 收尾(契约说不该有),不再重开")
+                    return
+                }
             }
         }
     }
@@ -170,25 +176,33 @@ class ConversationStream(
         val call = session.newCall(ConversationServiceGrpc.getOpenMethod())
         currentCall = call
         val gotFirst = AtomicBoolean(false)
+        val startedAtNanos = System.nanoTime()
+        Log.i(TAG, "开对话流")
         // 首个事件的闸门:到点没等到就取消,按断开处理
         val gate =
             scope.launch {
                 delay(firstEventTimeoutMs)
-                if (!gotFirst.get()) call.cancel("首个事件超时", null)
+                if (!gotFirst.get()) {
+                    Log.w(TAG, "$firstEventTimeoutMs 毫秒没等到首个事件,取消这条流")
+                    call.cancel("首个事件超时", null)
+                }
             }
         try {
             return suspendCancellableCoroutine { cont ->
                 call.start(
                     object : ClientCall.Listener<com.gaozimeng.vela.android.proto.ConversationEvent>() {
                         override fun onMessage(message: com.gaozimeng.vela.android.proto.ConversationEvent) {
-                            gotFirst.compareAndSet(false, true)
-                            _health.value = Health.Live
+                            if (gotFirst.compareAndSet(false, true)) {
+                                Log.i(TAG, "首条事件到达,距开流 ${(System.nanoTime() - startedAtNanos) / 1_000_000} 毫秒")
+                                _health.value = Health.Live
+                            }
                             updateChat { it.reduce(message) }
                             // 底层接口要自己要消息:不 request 的话只送来第一条
                             call.request(1)
                         }
 
                         override fun onClose(status: Status, trailers: Metadata) {
+                            Log.i(TAG, "对话流收尾:${status.code}${status.description.orEmpty().ifBlank { "" }}")
                             cont.resume(outcomeFrom(status, trailers, gotFirst.get())) {}
                         }
                     },
@@ -286,16 +300,21 @@ class ConversationStream(
             val reply = result.message
             return when {
                 result.status.isOk && reply != null -> {
+                    Log.i(TAG, "翻页:${reply.rowsList.size} 条,more=${reply.more}")
                     updateChat { it.applyHistory(reply) }
                     true
                 }
 
                 reasonFrom(result.status, result.trailers) == "cursor_expired" -> {
+                    Log.w(TAG, "翻页的游标过期,重开对话流")
                     currentCall?.cancel("翻页的游标过期", null)
                     false
                 }
 
-                else -> false
+                else -> {
+                    Log.w(TAG, "翻页失败:${result.status.code}")
+                    false
+                }
             }
         } finally {
             historyInFlight.set(false)
@@ -318,10 +337,17 @@ class ConversationStream(
         repeat(2) {
             val result = unaryCall(session, ConversationServiceGrpc.getSendMethod(), request)
             when {
-                result.status.isOk -> return SendOutcome.Delivered
-                result.status.code == Status.Code.INVALID_ARGUMENT -> return SendOutcome.Rejected
+                result.status.isOk -> {
+                    Log.i(TAG, "发话已收下($clientRequestId)")
+                    return SendOutcome.Delivered
+                }
+                result.status.code == Status.Code.INVALID_ARGUMENT -> {
+                    Log.w(TAG, "发话被拒(bad_request):$clientRequestId")
+                    return SendOutcome.Rejected
+                }
             }
         }
+        Log.w(TAG, "发话没发出去(超时重发过一次):$clientRequestId")
         return SendOutcome.Failed
     }
 
@@ -330,8 +356,12 @@ class ConversationStream(
         val session = link.session.value ?: return false
         repeat(2) {
             val result = unaryCall(session, ConversationServiceGrpc.getStopMethod(), StopRequest.getDefaultInstance())
-            if (result.status.isOk) return true
+            if (result.status.isOk) {
+                Log.i(TAG, "停止已收到")
+                return true
+            }
         }
+        Log.w(TAG, "没停成(重试过一次)")
         return false
     }
 
@@ -385,5 +415,8 @@ class ConversationStream(
 
         /** 一元调用的截止时间(与对版本的 8 秒同量级) */
         const val CALL_TIMEOUT_MS = 8_000L
+
+        /** 诊断日志的 tag */
+        const val TAG = "VelaChat"
     }
 }
