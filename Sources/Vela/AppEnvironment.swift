@@ -102,6 +102,8 @@ final class AppEnvironment: ObservableObject {
     let statusArbiter: StatusArbiter
     /// 对话窗口的消息列表(语音与文字同一条对话,ADR-0021)
     let chatFeed: ChatFeed
+    /// 各轮计时的共享对象(ADR-0036 留给第 4 步的注意 ③):对话窗口与远程适配器读同一份,窗口没开也照常量
+    let turnClocks: TurnClockMonitor
     /// MCP 这一路的接线(ADR-0018):客户端、mcp.json 的读取、给每件 agent 配 MCP 工具;退出时收进程
     let mcp: MCPMounting
     /// skill 注入(ADR-0016 第 3 条):干活 Agent 开工时现读 ~/.vela/skills
@@ -116,7 +118,7 @@ final class AppEnvironment: ObservableObject {
     let agentConfigSettings: AgentConfigSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
+        feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
             self?.sendTyped(text)
         }
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
@@ -356,6 +358,10 @@ final class AppEnvironment: ObservableObject {
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
         let chatFeed = ChatFeed(contextWindow: ModelPreferences.contextWindow)  // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
+        // 各轮的计时(ADR-0036):订阅列表、合并到下一拍再 track,窗口没开也照常量;远程适配器读同一份
+        let turnClocks = TurnClockMonitor()
+        turnClocks.observe(chatFeed)
+        self.turnClocks = turnClocks
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
         // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘

@@ -136,13 +136,20 @@ enum ChatTurns {
     }
 }
 
-/// 看着跑的计时:只算窗口开着、从开跑起看着的那些轮(回填的历史没有时刻,半路才打开窗口的没看到开头,都量不到)。
-/// 记着正在跑的那一轮的起跑时刻;正在跑的轮换了就给前一轮结账、给新一轮起表,跑完结账
-struct TurnClocks {
+/// 看着跑的计时:只算从开跑起看着的那些轮(回填的历史没有时刻,半路才开始看的没看到开头,都量不到)。
+/// 记着正在跑的那一轮的起跑时刻;正在跑的轮换了就给前一轮结账、给新一轮起表,跑完结账。
+/// 纯状态,放在 ``TurnClockMonitor`` 这个共享对象里:对话窗口与远程适配器读同一份(ADR-0036 留给第 4 步的注意 ③)
+struct TurnClocks: Equatable {
+    /// 正在跑的那一轮的表:轮首条消息的号、起跑时刻
+    struct RunningTurn: Equatable {
+        let firstID: Int
+        let startedAt: Date
+    }
+
     /// 各轮用了几秒,按轮首条消息的号
     private(set) var workedFor: [Int: TimeInterval] = [:]
-    /// 正在跑的那一轮的表:轮首条消息的号、起跑时刻
-    private(set) var running: (firstID: Int, startedAt: Date)?
+    /// 正在跑的那一轮的表
+    private(set) var running: RunningTurn?
 
     /// 跟着正在跑的那一轮走(`runningTurnID` 为 nil 是没在跑)。`allowStart`:这次是因为开跑才来的,允许从没表起一张;
     /// 运行中来的调用只换表——原来有表的换到新一轮上接着计,原来没表的(半路打开窗口)照旧不起
@@ -152,7 +159,7 @@ struct TurnClocks {
             workedFor[clock.firstID] = now.timeIntervalSince(clock.startedAt)
             running = nil
         }
-        if running == nil, let runningTurnID, allowStart || hadClock { running = (runningTurnID, now) }
+        if running == nil, let runningTurnID, allowStart || hadClock { running = RunningTurn(firstID: runningTurnID, startedAt: now) }
     }
 
     /// 这一轮用了几秒。落了账的用账上的;刚跑完、账还没结的那一帧按此刻现算,组头不至于先闪一下「已处理」
