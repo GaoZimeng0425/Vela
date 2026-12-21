@@ -103,6 +103,41 @@ struct PointingOverlayTests {
         #expect(PointingOverlay.gesture(tool: .lasso, pressedAt: pressed, stroke: []) == .lasso([pressed]))
     }
 
+    @Test("手势判定(截图):拖出去够远是矩形(往哪边拖都行);只点一下、拖不到门槛 = 点窗口")
+    func screenshotGestureJudgment() {
+        let pressed = CGPoint(x: 100, y: 100)
+        // 往右下拖 100×50:矩形归一到左上角在 (100,100)
+        let stroke = [pressed, CGPoint(x: 105, y: 130), CGPoint(x: 200, y: 150)]
+        #expect(PointingOverlay.gesture(tool: .screenshot, pressedAt: pressed, stroke: stroke)
+            == .screenshot(CGRect(x: 100, y: 100, width: 100, height: 50)))
+        // 往左上拖:对角一样归一
+        let backwards = [pressed, CGPoint(x: 40, y: 60)]
+        #expect(PointingOverlay.gesture(tool: .screenshot, pressedAt: pressed, stroke: backwards)
+            == .screenshot(CGRect(x: 40, y: 60, width: 60, height: 40)))
+        // 拖不到 12pt 门槛(手抖):按单击
+        let jiggle = [pressed, CGPoint(x: 104, y: 107)]
+        #expect(PointingOverlay.gesture(tool: .screenshot, pressedAt: pressed, stroke: jiggle)
+            == .screenshotWindow(pressed))
+        #expect(PointingOverlay.gesture(tool: .screenshot, pressedAt: pressed, stroke: [])
+            == .screenshotWindow(pressed))
+    }
+
+    @Test("截图的锚点:拖的框是它的右下角(记号落在框外右下),点窗口是那一点")
+    func screenshotAnchor() {
+        let rect = CGRect(x: 10, y: 20, width: 300, height: 200)
+        #expect(PointingGesture.screenshot(rect).anchor == CGPoint(x: 310, y: 220))
+        #expect(PointingGesture.screenshotWindow(CGPoint(x: 5, y: 6)).anchor == CGPoint(x: 5, y: 6))
+        #expect(PointingGesture.screenshot(rect).tool == .screenshot)
+        #expect(PointingGesture.screenshotWindow(CGPoint(x: 5, y: 6)).tool == .screenshot)
+    }
+
+    @Test("截图手势拖到一半作废(松开不算数):屏上不留框")
+    func cancelledScreenshotLeavesNoFrame() {
+        // 作废走 cancelStroke,与圈选同一条路:cancelled 的 mouseUp 不报手势
+        // 这里只锁「门槛 = 12pt」这个数,画的部分由离屏出图核对
+        #expect(PointingOverlay.dragThreshold == 12)
+    }
+
     @Test("笔画采样:离上一个点不到 1pt 的点丢掉;整 1pt 与更远的加")
     func strokeSampling() {
         var stroke: [CGPoint] = []

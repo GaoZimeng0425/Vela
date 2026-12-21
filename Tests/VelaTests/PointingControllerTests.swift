@@ -100,6 +100,7 @@ struct PointingControllerTests {
         switch gesture {
         case .pin(let point): ResolvedPointing(target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"), point: point)
         case .lasso(let loop): ResolvedPointing(target: nil, point: LassoSampling.centroid(of: loop) ?? .zero)
+        case .screenshot, .screenshotWindow: ResolvedPointing(target: nil, point: gesture.anchor)
         }
     }
 

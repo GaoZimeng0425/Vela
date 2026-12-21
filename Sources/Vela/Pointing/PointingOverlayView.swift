@@ -36,6 +36,7 @@ final class PointingOverlayView: NSView {
 
     // 屏上留着的东西(overlay 推过来;进行中的笔画只有自己知道)
     private var finishedLoops: [[CGPoint]] = []
+    private var finishedFrames: [CGRect] = []  // 截图截过的框,留到会话结束
     private var markers: [Int: PointingMarker] = [:]
 
     /// 描边宽度:`DESIGN.md` 没有对应的令牌(它只管玻璃卡上的东西),这里照工单定死
@@ -76,8 +77,13 @@ final class PointingOverlayView: NSView {
         guard !cancelled, let tool = pressTool, let pressedAt else { return }  // 作废过的松开不算数
         // 按下点与笔画在 mouseDown / dragged 时已换算成屏幕点,这里只做判定
         let gesture = PointingOverlay.gesture(tool: tool, pressedAt: pressedAt, stroke: stroke)
-        if case .lasso(let loop) = gesture {
+        switch gesture {
+        case .lasso(let loop):
             finishedLoops.append(loop)  // 圈的轮廓留到会话结束,用户看得到自己圈了什么
+        case .screenshot(let frame):
+            finishedFrames.append(frame)  // 截过的框留到会话结束,用户看得到自己截了哪块
+        case .pin, .screenshotWindow:
+            break  // 没有轮廓可留;记号由记号那步放
         }
         needsDisplay = true
         onGestureDone?(gesture)
@@ -116,10 +122,31 @@ final class PointingOverlayView: NSView {
         for loop in finishedLoops {
             strokeOutline(loop, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth, closed: true)
         }
-        if stroke.count > 1 {
+        for frame in finishedFrames {
+            rectOutline(frame, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth)
+        }
+        if pressTool == .screenshot, let start = pressedAt, let last = stroke.last {
+            // 截图拖框:画的是按下点到最后一笔的矩形,不是笔迹
+            rectOutline(PointingOverlay.frame(from: start, to: last), alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth)
+        } else if stroke.count > 1 {
             strokeOutline(stroke, alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth, closed: false)
         }
         drawMarkers()
+    }
+
+    /// 矩形描边(截图的框):与笔迹同一张方子——白线垫黑边,亮暗桌面都看得见
+    private func rectOutline(_ rect: CGRect, alpha: CGFloat, width: CGFloat) {
+        let topLeft = viewPoint(of: CGPoint(x: rect.minX, y: rect.minY))
+        let bottomRight = viewPoint(of: CGPoint(x: rect.maxX, y: rect.maxY))
+        let path = NSBezierPath(rect: NSRect(
+            x: min(topLeft.x, bottomRight.x), y: min(topLeft.y, bottomRight.y),
+            width: abs(bottomRight.x - topLeft.x), height: abs(bottomRight.y - topLeft.y)))
+        path.lineWidth = width + Self.haloWidth * 2
+        NSColor.black.withAlphaComponent(alpha * InkAlpha.strokeHalo).setStroke()
+        path.stroke()
+        path.lineWidth = width
+        NSColor.white.withAlphaComponent(alpha).setStroke()
+        path.stroke()
     }
 
     private func strokeOutline(_ points: [CGPoint], alpha: CGFloat, width: CGFloat, closed: Bool) {
@@ -219,11 +246,11 @@ final class PointingOverlayView: NSView {
         cursor(for: tool).set()
     }
 
-    /// 图钉用自绘指针(SF Symbol「pin」,热点在针尖),做不出来退回十字;圈选十字
+    /// 图钉用自绘指针(SF Symbol「pin」,热点在针尖),做不出来退回十字;圈选与截图(拖框)十字
     private func cursor(for tool: PointingTool) -> NSCursor {
         switch tool {
         case .pin: Self.pinCursor ?? .crosshair
-        case .lasso: .crosshair
+        case .lasso, .screenshot: .crosshair
         }
     }
 

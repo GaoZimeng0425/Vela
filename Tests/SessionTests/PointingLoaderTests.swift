@@ -90,6 +90,31 @@ struct PointingLoaderTests {
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .key))
     }
 
+    @Test("截图截完就卸(与圈选同口径):按着的键也算卸了;只卸截图,同时按着的图钉还在")
+    func screenshotUnloadsWhenDone() {
+        var loader = PointingLoader()
+        loader.keyDown(.screenshot)
+        let byKey = loader.gestureBegan()
+        #expect(byKey)
+        loader.gestureEnded(with: .screenshot)
+        #expect(loader.loaded == nil)
+        loader.keyUp(.screenshot)
+        #expect(loader.loaded == nil)
+
+        loader.toolbarTapped(.screenshot)
+        let byToolbar = loader.gestureBegan()
+        #expect(byToolbar)
+        loader.gestureEnded(with: .screenshot)
+        #expect(loader.loaded == nil && loader.sticky == nil)
+
+        loader.keyDown(.pin)
+        loader.keyDown(.screenshot)
+        let besidePin = loader.gestureBegan()
+        #expect(besidePin)
+        loader.gestureEnded(with: .screenshot)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .key))
+    }
+
     @Test("Esc 全部卸下;会话结束归零——工具键还按着也不带到下一场,下一场松开它不吞")
     func escapeAndReset() {
         var loader = PointingLoader()

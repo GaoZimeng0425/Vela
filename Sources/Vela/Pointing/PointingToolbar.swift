@@ -245,6 +245,7 @@ struct PointingToolbarView: View {
         switch tool {
         case .pin: return "图钉\(key):点一个元素,可以连点几个;再点一下卸下"
         case .lasso: return "圈选\(key):围着它画一圈,画完自动卸下"
+        case .screenshot: return "截图\(key):拖一个框截那一块,点一下截整个窗口;截一张自动卸下"
         }
     }
 }
