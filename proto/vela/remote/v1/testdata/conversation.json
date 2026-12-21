@@ -157,6 +157,9 @@
           }
         }
       ],
+      "events_b64" : [
+        "CqQFCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYScwgDIlAKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqFIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESWwgEIjgKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hlIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESQwgFGjkKN+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqCzpg73lt7LmjqjpgIHjgIJSBAgCEAISKwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIYSGAgHGg4KDOS4jeWuouawlOOAglIECAIQBhgBMAE4AUI6CAESBuagh+WHhhou6KaB56Gu6K6k55qE5Yqo5L2c5by55a6h5om55Y2hLOWFtuS9meebtOaOpeWBmkI3CAISDOiHquWKqOaUvuihjBol6KaB56Gu6K6k55qE5Yqo5L2c5Lmf5LiN6ZeuLOebtOaOpeWBmkJeCAMSDOWPquivu+inhOWIkhpM5Y+q55yL5bGP5bmV44CB6K+75Zu+44CB5p+l5o6n5Lu244CB5p+l5bqU55So44CB5omT5byA5bqU55SoLOWIq+eahOmDveS4jeWBmkoHCAESA+S9jkoHCAISA+mrmEoKCAMSBuacgOWkpw=="
+      ],
       "note" : "开流:首条是整份,只带末尾一页,前面还有",
       "open" : {
         "limit" : 3
@@ -204,6 +207,9 @@
           }
         }
       ],
+      "events_b64" : [
+        "ElUKUQgIEi0KIeW4ruaIkeaKiui\/meS4gOauteaVtOeQhuaIkOS4ieeCuRAGGgbmiYvmnLpAAUoJ5b6F5aSE55CGUhEIAhAIKgsaCeW3suWkhOeQhhAH"
+      ],
       "note" : "手机发了一句:进收件口,先以「待处理」的行上屏"
     },
     {
@@ -242,6 +248,9 @@
             }
           }
         }
+      ],
+      "events_b64" : [
+        "GkQICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UhEIAhAIKgsaCeW3suWkhOeQhg=="
       ],
       "note" : "主 Agent 读走那句话:入账成日志行,行上的「待处理」标记去掉"
     },
@@ -286,6 +295,10 @@
           "running" : true
         }
       ],
+      "events_b64" : [
+        "Gj8ICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UgwIAhAIKgYIASDAhD0=",
+        "OAE="
+      ],
       "note" : "主 Agent 开跑:这一轮的组头转成正在跑、带起跑时刻"
     },
     {
@@ -319,6 +332,9 @@
           }
         }
       ],
+      "events_b64" : [
+        "MhYKFAj\/\/\/\/\/\/\/\/\/\/\/8BEgflpb3nmoQs"
+      ],
       "note" : "草稿开写:整段重设"
     },
     {
@@ -349,6 +365,9 @@
             "text" : "我先看一遍。"
           }
         }
+      ],
+      "events_b64" : [
+        "Kh8I\/\/\/\/\/\/\/\/\/\/\/\/ARIS5oiR5YWI55yL5LiA6YGN44CC"
       ],
       "note" : "草稿接字"
     },
@@ -414,6 +433,11 @@
           }
         }
       ],
+      "events_b64" : [
+        "MgA=",
+        "EisKJwgJGhsKGeWlveeahCzmiJHlhYjnnIvkuIDpgY3jgIJSBggDEAgYCRAI",
+        "EjoKNggKIioKAmMzEg5zZWFyY2hfaGlzdG9yeRoS6L+Z5LiA5q6155qE6KaB54K5IAFSBggDEAgYCRAJ"
+      ],
       "note" : "第一步入账:带工具调用的消息——草稿撤掉、文字成过程行、工具调用行在跑"
     },
     {
@@ -454,6 +478,9 @@
             }
           }
         }
+      ],
+      "events_b64" : [
+        "GkQICiI4CgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrVSBggDEAgYCQ=="
       ],
       "note" : "工具结果到:那一行改成已完成"
     },
@@ -526,6 +553,10 @@
           }
         }
       ],
+      "events_b64" : [
+        "GlgICiI4CgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrVSGggDEAgYCSISCAoSDOafpemYhSAyIOmhuRgB",
+        "ElEKTQgLIi0KAmM0Eg5zZWFyY2hfaGlzdG9yeRoV5q+P5LiA5q6155qE5Lit5b+D5Y+lIAFSGggDEAgYCSISCAoSDOafpemYhSAyIOmhuRgBEAo="
+      ],
       "note" : "第二步:又一次工具调用——两次调用连成一段、合成工具组"
     },
     {
@@ -573,6 +604,9 @@
           }
         }
       ],
+      "events_b64" : [
+        "GlsICyI7CgJjNBIOc2VhcmNoX2hpc3RvcnkaFeavj+S4gOauteeahOS4reW\/g+WPpSACKgzpg73mib7liLDkuoZSGggDEAgYCSISCAoSDOafpemYhSAyIOmhuRgB"
+      ],
       "note" : "第二次的结果到"
     },
     {
@@ -614,6 +648,9 @@
             }
           }
         }
+      ],
+      "events_b64" : [
+        "EkMKPwgMGjMKMeaVtOeQhuaIkOS4ieeCuTropoHngrnjgIHkuK3lv4Plj6XjgIHkuIvkuIDmraXjgIJSBggDEAgYCRAL"
       ],
       "note" : "最终回复入账"
     },
@@ -734,6 +771,14 @@
           "running" : false
         }
       ],
+      "events_b64" : [
+        "GkwICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UhkIAhAIKhMQARoP5bey5bel5L2cIDEg56eS",
+        "GlsICiI4CgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrVSHQgDEAgYCSIVCAoSD+W3suafpemYhSAyIOmhuRgB",
+        "Gl4ICyI7CgJjNBIOc2VhcmNoX2hpc3RvcnkaFeavj+S4gOauteeahOS4reW\/g+WPpSACKgzpg73mib7liLDkuoZSHQgDEAgYCSIVCAoSD+W3suafpemYhSAyIOmhuRgB",
+        "Gj0IDBozCjHmlbTnkIbmiJDkuInngrk66KaB54K544CB5Lit5b+D5Y+l44CB5LiL5LiA5q2l44CCUgQIAhAI",
+        "EiwKKAj+\/\/\/\/\/\/\/\/\/\/8BKhUKE+WHuumUmTrmqKHlnovotoXml7ZSBAgCEAgQDA==",
+        "OAA="
+      ],
       "note" : "这一轮出错收尾:出一行提示、组头写已工作 1 秒、不再在跑"
     },
     {
@@ -764,6 +809,9 @@
       "events" : [
 
       ],
+      "events_b64" : [
+
+      ],
       "history" : {
         "reply" : {
           "rows" : [
@@ -792,6 +840,7 @@
             }
           ]
         },
+        "reply_b64" : "Cj8SKgoe5biu5oiR55yL5LiA55y85LuK5aSp55qE5pel56iLEAYaBuaJi+aculIRCAIqDRABGgnlt7LlpITnkIYKOwgBGjMKMeS4i+WNiOS4ieeCueacieS4gOS4quivhOWuoSzlhbbkvZnmsqHmnInlronmjpLjgIJSAggC",
         "request" : {
           "beforeId" : "2",
           "generation" : {
@@ -799,7 +848,8 @@
             "conversationId" : "c1"
           },
           "limit" : 3
-        }
+        },
+        "request_b64" : "CgwKAmMxEgZib290LTEQAhgD"
       },
       "note" : "往前翻页:更早的行接在最前,翻到头了"
     },
@@ -832,6 +882,9 @@
         {
           "permissionMode" : "PERMISSION_MODE_AUTO_APPROVE"
         }
+      ],
+      "events_b64" : [
+        "QAI="
       ],
       "note" : "Mac 上换了权限档"
     },
@@ -885,6 +938,9 @@
           }
         }
       ],
+      "events_b64" : [
+        "EmEKVAj9\/\/\/\/\/\/\/\/\/\/8BEh4KEuWFiOaUkuedgOeahOS4gOWPpRAGGgbmiYvmnLpAA0oJ5b6F5Y+R6YCBUhoIAhD9\/\/\/\/\/\/\/\/\/\/8BKgsaCeW3suWkhOeQhhD+\/\/\/\/\/\/\/\/\/\/8B"
+      ],
       "note" : "启动期攒着的话上屏:标「待发送」"
     },
     {
@@ -917,6 +973,9 @@
           "removed" : "-3"
         }
       ],
+      "events_b64" : [
+        "IP3\/\/\/\/\/\/\/\/\/\/wE="
+      ],
       "note" : "攒着的话发出去了:那一行删掉"
     },
     {
@@ -945,6 +1004,9 @@
         "running" : false
       },
       "events" : [
+
+      ],
+      "events_b64" : [
 
       ],
       "note" : "换了一场对话:这条流以 UNAVAILABLE(conversation_switched)收尾",
@@ -1018,6 +1080,9 @@
             ]
           }
         }
+      ],
+      "events_b64" : [
+        "CroCCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCNwgCEgzoh6rliqjmlL7ooYwaJeimgeehruiupOeahOWKqOS9nOS5n+S4jemXriznm7TmjqXlgZpCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
       ],
       "note" : "重开:新的一场,整份换掉",
       "open" : {
