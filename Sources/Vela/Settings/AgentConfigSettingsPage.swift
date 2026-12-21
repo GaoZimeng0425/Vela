@@ -134,7 +134,7 @@ struct AgentConfigForm: View {
                                 .disabled(model.saving)
                 }
                 if model.hooks.config.rules.isEmpty {
-                    Text("还没有钩子规则。添加后,循环走到那个时刻时,就调那个 MCP server 的那个工具。")
+                    Text("还没有钩子规则。添加后,循环走到那个时刻时,调一个 MCP 工具或跑一条命令。")
                         .foregroundStyle(.secondary)
                 }
                 Button("添加钩子规则…") { editor = .rule(nil) }

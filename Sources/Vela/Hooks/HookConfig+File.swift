@@ -31,20 +31,31 @@ private struct File: Encodable {
 }
 
 private struct FileRule: Encodable {
-    let server: String
-    let tool: String
+    let server: String?
+    let tool: String?
     let input: JSONValue?
+    /// 跑命令的规则才有;有它就不是 MCP 的规则
+    let command: String?
     /// 秒
     let timeout: Double?
     /// 只有「拦下」才写
     let onFailure: String?
 
     init(_ rule: HookRule) {
-        server = rule.server
-        tool = rule.tool
-        input = rule.input
         // 默认时限不写
         timeout = rule.timeout == HookWire.defaultTimeout ? nil : rule.timeoutSeconds
         onFailure = rule.blockOnFailure ? "block" : nil
+        switch rule.action {
+        case .mcpTool(let server, let tool, let input):
+            self.server = server
+            self.tool = tool
+            self.input = input
+            command = nil
+        case .command(let command):
+            server = nil
+            tool = nil
+            input = nil
+            self.command = command
+        }
     }
 }
