@@ -2,17 +2,15 @@ package com.gaozimeng.vela.android.approvals
 
 import com.gaozimeng.vela.android.net.ApprovalStream
 import com.gaozimeng.vela.android.net.SERVER_NOW_MS
-import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.net.approvalRequest
 import com.gaozimeng.vela.android.net.pendingEvent
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After

@@ -381,4 +381,43 @@ class AppViewModelTest {
 
             assertEquals(Page.Start, model.page.value)
         }
+
+    /** 点开了放行通知:那张卡亮出来,亮几秒没人理就收 */
+    @Test
+    fun aTappedApprovalIsHighlightedForAWhileThenForgotten() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+
+            model.onApprovalTapped("req-1")
+            assertEquals("req-1", model.highlight.value)
+
+            // 没到点还在
+            advanceTimeBy(6_000 - 1)
+            assertEquals("req-1", model.highlight.value)
+
+            // 到点收掉
+            advanceTimeBy(1)
+            advanceUntilIdle()
+            assertNull(model.highlight.value)
+        }
+
+    /** 又点了一张通知:亮新的那张 */
+    @Test
+    fun anotherTappedApprovalReplacesTheHighlight() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+
+            model.onApprovalTapped("req-1")
+            advanceTimeBy(6_000 - 1)
+            model.onApprovalTapped("req-2")
+
+            assertEquals("req-2", model.highlight.value)
+
+            // 新的那张按它自己的时刻收
+            advanceTimeBy(1)
+            advanceUntilIdle()
+            assertNull(model.highlight.value)
+        }
 }

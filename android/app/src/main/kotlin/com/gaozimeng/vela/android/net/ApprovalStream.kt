@@ -7,7 +7,6 @@ import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.approvals.ENDING_DISPLAY_MS
 import com.gaozimeng.vela.android.approvals.applyEvent
 import com.gaozimeng.vela.android.approvals.expireEnding
-import com.gaozimeng.vela.android.proto.AnswerApprovalReply
 import com.gaozimeng.vela.android.proto.AnswerApprovalRequest
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalEvent

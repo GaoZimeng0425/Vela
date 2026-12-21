@@ -2,20 +2,28 @@ package com.gaozimeng.vela.android
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.util.Log
 import androidx.datastore.preferences.preferencesDataStore
+import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.data.PreferencesPairingStore
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.RemoteLink
+import com.gaozimeng.vela.android.service.ApprovalWatchService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 private val Context.dataStore by preferencesDataStore(name = "vela")
 
-/** 应用级的几样单例:配对存在哪、到 Mac 的连接、对话流与对话页的状态、一个比页面活得久的协程作用域 */
+/** 应用级的几样单例:配对存在哪、到 Mac 的连接、对话流与对话页的状态、放行中心、一个比页面活得久的协程作用域 */
 class VelaApplication : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -27,4 +35,53 @@ class VelaApplication : Application() {
 
     /** 对话流跟着连接的会话走(会话来了开流,会话没了收尾);对话页要的东西在 ChatModel 上 */
     val chat: ChatModel by lazy { ChatModel(appScope, ConversationStream(appScope, link)) }
+
+    /** 放行中心:放行流只有一条(前台服务那条),前台界面读这里的状态、经这里回答 */
+    val approvals: ApprovalCenter by lazy { ApprovalCenter(appScope) }
+
+    /** App 在不在前台:放行通知看它(前台不弹通知,卡在眼前);对话页与放行服务共用 */
+    val foreground = MutableStateFlow(false)
+
+    /** 配对着没有:前台服务只配对着才起 */
+    private val paired = MutableStateFlow(false)
+
+    override fun onCreate() {
+        super.onCreate()
+        // 配对过了起放行的前台服务,解除配对才停;服务的连接与流都归服务自己管
+        appScope.launch {
+            pairingStore.pairing
+                .map { it != null }
+                .distinctUntilChanged()
+                .collect { nowPaired ->
+                    paired.value = nowPaired
+                    val intent = Intent(this@VelaApplication, ApprovalWatchService::class.java)
+                    if (nowPaired) {
+                        startApprovals()
+                    } else {
+                        Log.i(APPROVAL_TAG, "停放行服务")
+                        stopService(intent)
+                    }
+                }
+        }
+    }
+
+    /** 起放行服务;App 在后台时系统不让起前台服务,拒了就先收着,回前台时再试([pulseApprovals]) */
+    fun startApprovals() {
+        val intent = Intent(this, ApprovalWatchService::class.java)
+        try {
+            Log.i(APPROVAL_TAG, "起放行服务")
+            startForegroundService(intent)
+        } catch (e: Exception) {
+            Log.w(APPROVAL_TAG, "放行服务没起来(后台启动限制?):${e.javaClass.simpleName}")
+        }
+    }
+
+    /** 回到前台时补一次:后台起服务被拒过的话,这里把它补上 */
+    fun pulseApprovals() {
+        if (paired.value) startApprovals()
+    }
+
+    private companion object {
+        const val APPROVAL_TAG = "VelaApproval"
+    }
 }

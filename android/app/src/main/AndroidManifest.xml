@@ -3,6 +3,12 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 放行的常驻前台服务(ADR-0036 第 3.8 节):类型 remoteMessaging 没有时限、语义也对
+         (设备之间传消息的连续性;dataSync 在 Android 15 上只有 6 小时,不适合常驻)。
+         POST_NOTIFICATIONS 是 Android 13 起的运行时权限:配对完成后的对话页请求一次,不给就只是不弹通知。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- 扫码配对用相机;没有摄像头的设备也装得上 -->
     <uses-feature
@@ -25,12 +31,20 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 放行的常驻前台服务:配对过就起着、解除配对才停;点通知直达那张卡。
+             不导出:只有应用自己起它。 -->
+        <service
+            android:name=".service.ApprovalWatchService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
     </application>
 
 </manifest>
