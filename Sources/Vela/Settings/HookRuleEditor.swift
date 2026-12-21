@@ -148,7 +148,7 @@ struct HookRuleEditor: View {
             if draft.runsCommand {
                 LongField(name: "命令", text: $draft.command, lines: 1...8, monospaced: true,
                           hint: "在用户的登录 shell 里跑。事件载荷的 JSON 写在它的标准输入上;"
-                              + "输出一个 JSON 对象回给循环,不输出就是没有意见。")
+                              + "输出一个 JSON 对象回给循环,不输出就是没有意见。标准错误会并进回执,日志写文件。")
                     .disabled(isExisting)
             } else {
                 if serverNames.isEmpty {
