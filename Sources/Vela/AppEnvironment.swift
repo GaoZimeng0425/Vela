@@ -500,8 +500,8 @@ final class AppEnvironment: ObservableObject {
         let phoneTasks = PhoneTaskSource.wired(
             ledger: agents.board,
             // 干活 Agent 还没接上时如实回没停成(契约:返回 = 已发出)
-            stop: { taskID in
-                guard agents.pool != nil else { return false }
+            stop: { [weak agents] taskID in
+                guard let agents, agents.pool != nil else { return false }
                 taskActions.stop?(taskID)
                 return true
             },

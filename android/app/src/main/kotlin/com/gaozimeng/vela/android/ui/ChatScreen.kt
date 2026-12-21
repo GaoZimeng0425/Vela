@@ -576,16 +576,17 @@ private fun ChatInputBar(
                 onClick = {
                     if (text.isNotBlank()) {
                         // 命令弹窗开着、末尾那个词正好是它列出的一条命令时,发送键照 Mac 的回车:执行那条命令,
-                        // 不把「/new」当一句话发出去;对上好几行(/effort 后面没写档位)就什么都不发,等人从弹窗里挑;
+                        // 不把「/new」当一句话发出去;对上好几行(/effort 后面没写档位)就执行排在最前的那一行;
                         // 弹窗收着(按过返回)或对不上的照常发送——同 Mac 上按 Esc 收掉弹窗之后回车照发
                         val matched =
                             if (open && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
-                        when (matched.size) {
-                            0 -> {
+                        when {
+                            matched.isEmpty() -> {
                                 onSend(text)
                                 setText("")
                             }
-                            1 -> runCommand(matched.single())
+                            // 对上好几行(/effort 后面没写档位)就执行排在最前的那一行,同 Mac 的回车挑高亮的那一行
+                            else -> runCommand(matched.first())
                         }
                     }
                 },
