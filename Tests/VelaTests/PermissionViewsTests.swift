@@ -78,7 +78,7 @@ struct PermissionViewsTests {
             let waiting = Task { await approvals.approver(for: "t1").approve(reason: "执行命令?\ngit status -s", alwaysRule: alwaysRule) }
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 400).height
-            approvals.decide(taskID: "t1", approved: false)
+            answerApproval(approvals, taskID: "t1", approved: false)
             #expect(await TestWaits.value(waiting) == .denied)
             return height
         }
@@ -101,7 +101,7 @@ struct PermissionViewsTests {
             let waiting = Task { await approvals.approver(for: "t1").approve(reason: reason, alwaysRule: nil) }
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
-            approvals.decide(taskID: "t1", approved: false)
+            answerApproval(approvals, taskID: "t1", approved: false)
             #expect(await TestWaits.value(waiting) == .denied)
             return height
         }
@@ -125,7 +125,7 @@ struct PermissionViewsTests {
             let waiting = Task { await approvals.approver(for: "t1").approve(reason: reason, alwaysRule: rule) }
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
-            approvals.decide(taskID: "t1", approved: false)
+            answerApproval(approvals, taskID: "t1", approved: false)
             #expect(await TestWaits.value(waiting) == .denied)
             return height
         }
@@ -135,4 +135,11 @@ struct PermissionViewsTests {
         let long = try await height(scope: "快捷指令「" + String(repeating: "每天早上整理下载目录并归档", count: 6) + "」")
         #expect(long > short + 15)
     }
+}
+
+/// 按任务号找到挂着的请求、按编号答(ADR-0036 第 3.5 节;这件任务没挂着就什么都不做)
+@MainActor
+private func answerApproval(_ approvals: TaskCardApprover, taskID: String, approved: Bool) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
 }

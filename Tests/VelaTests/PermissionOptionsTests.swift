@@ -296,7 +296,14 @@ struct PermissionOptionsTests {
                           from: TriggerConfig.scheduleEntry)
         try await signal.until { approvals.pending.map(\.taskID) == ["t-cron"] }
         #expect(approvals.pending.first?.alwaysScope == nil)
-        approvals.decide(taskID: "t-cron", approved: true)
+        answerApproval(approvals, taskID: "t-cron", approved: true)
         try await signal.until { board.card(taskID: "t-cron")?.column == .completed }
     }
+}
+
+/// 按任务号找到挂着的请求、按编号答(ADR-0036 第 3.5 节;这件任务没挂着就什么都不做)
+@MainActor
+private func answerApproval(_ approvals: TaskCardApprover, taskID: String, approved: Bool) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
 }
