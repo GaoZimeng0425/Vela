@@ -156,7 +156,7 @@ enum PointResolver {
 /// 系统级 hit-test:点 → 该点下最上层**非本进程**窗口所属应用 → 该应用里的元素。
 /// 先查窗口列表定应用(覆盖层是自家窗口时自然越过),再在应用元素上 hit-test——
 /// 消息超时只设在这个应用元素上(0.1s),不动全局超时;卡死的 app 拖不住会话。
-enum LivePointHitTest {
+public enum LivePointHitTest {
     static let messagingTimeout: Float = 0.1
 
     /// `selfWindowBlocks`:自家窗口盖住该点时返回 nil(坐标点击用);默认越过(指点的覆盖层就是自家窗口)。
@@ -196,6 +196,43 @@ enum LivePointHitTest {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { return nil }
         return hit
+    }
+
+    // MARK: 截图取窗(ADR-0019 决策 4:点一下 = 取点下窗口的整窗)
+
+    /// 该点下最上层**非本进程**普通窗口(层 0)的范围(CG 窗口坐标,与指点手势同系),规则与
+    /// `topmostForeignPID` 相同:自家的窗口越过(覆盖窗、工具栏不在图里也不算点到的),最上层是浮动层
+    /// (菜单栏、Dock、面板)就不认,调用方回整屏。查不到 = nil
+    public static func topmostForeignWindowBounds(at point: CGPoint) -> CGRect? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return topmostForeignWindowBounds(at: point, in: windows)
+    }
+
+    /// 纯函数(测试喂合成的窗口清单):清单前到后
+    static func topmostForeignWindowBounds(at point: CGPoint, in windows: [[String: Any]]) -> CGRect? {
+        for window in windows {  // 前到后
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
+            else { continue }
+            if FrontmostApp.isSelf(pid) { continue }  // 自家的越过,看底下的
+            return (window[kCGWindowLayer as String] as? Int) == 0 ? rect : nil
+        }
+        return nil
+    }
+}
+
+/// 显示器整块范围(CG 全局坐标,与指点手势同系):截图「点不到窗口就取整屏」用
+public enum DisplayFrames {
+    /// 包住这个屏幕点的显示器;没有就 nil。用在线清单不用活动清单:显示器睡眠时活动清单数出 0 块,
+    /// 在线的还能给出范围(截图由 ScreenCaptureKit 那头自己失败)
+    public static func frame(containing point: CGPoint) -> CGRect? {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(16, &ids, &count) == .success, count > 0 else { return nil }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }.first { $0.contains(point) }
     }
 }
 

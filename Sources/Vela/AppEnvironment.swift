@@ -385,8 +385,11 @@ final class AppEnvironment: ObservableObject {
             chatFeed.addNotice(problem)
             notice.announce(.error(problem, area: .storage))
         }
-        // 文本优先:观察不带图。快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
-        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })
+        // 文本优先:观察平时不带图;只有用户指点的截图(PointingScreenshots)在下一次观察带一次。
+        // 快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
+        let pointingScreenshots = PointingScreenshots()
+        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() },
+                                         screenshot: { [pointingScreenshots] in await pointingScreenshots.take() })
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
@@ -440,7 +443,8 @@ final class AppEnvironment: ObservableObject {
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
-            releasePointing: { snapshotter.releasePointing() }, archiver: memoryArchiver,
+            releasePointing: { snapshotter.releasePointing() },
+            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
             power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
         self.agents = agents
         // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
@@ -458,7 +462,10 @@ final class AppEnvironment: ObservableObject {
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
                             releasePrevious: { [agents] in agents.pins.replaceBeforeNewPointing() },  // 上一句钉住的先放,再认这一句的
-                            drop: { snapshotter.releasePointing() }))
+                            drop: { snapshotter.releasePointing() },
+                            // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
+                            captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
+            screenshots: pointingScreenshots)
         self.pointing = pointing
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, sessions: sessions,

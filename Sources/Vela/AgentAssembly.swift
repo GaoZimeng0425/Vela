@@ -28,6 +28,8 @@ final class AgentAssembly {
     private let feed: ChatFeed
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
     let pins: PointingPins
+    /// 指点截图的槽清空(ADR-0019 P3,与钉住的元素同一套收尾口径;nil = 没接)
+    private let clearScreenshots: (@MainActor () -> Void)?
     private var settling: Task<Void, Never>?
     /// 程序写的记忆(任务档案、检查点存档);nil = 不写记忆(测试)
     private let archiver: MemoryArchiver?
@@ -56,6 +58,9 @@ final class AgentAssembly {
         /// 各占一行的报告(没有旧记录、或转过一次了就是空)。nil = 不转(测试)
         var upgrade: Task<[String], Never>?
         let releasePointing: @MainActor () -> Void
+        /// 指点截图的槽(ADR-0019 P3):全部收尾时清一次——这句话没引发任何观察的话,图不留给以后不相干的任务。
+        /// nil = 没接(测试)
+        var clearScreenshots: (@MainActor () -> Void)? = nil
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
         /// 程序写的记忆(ADR-0024 4.9 第 2 条):任务结束写档案、检查点入账留存档;nil = 不写
@@ -75,6 +80,7 @@ final class AgentAssembly {
         mcp = parts.mcp
         feed = parts.feed
         archiver = parts.archiver
+        clearScreenshots = parts.clearScreenshots
         power = parts.power
         bridge = TaskFeedBridge(feed: parts.feed)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
@@ -139,10 +145,14 @@ final class AgentAssembly {
         steerThrottle.mark(key: key, at: Date())
     }
 
-    /// 主 Agent 闲下来、看板上没有在途任务、入口也没有还没交给 hub 的话:放掉指点钉住的元素
+    /// 主 Agent 闲下来、看板上没有在途任务、入口也没有还没交给 hub 的话:放掉指点钉住的元素;
+    /// 指点截图的槽同口径清一次(ADR-0019 P3)——全收尾了还没被观察取走,就是这句话没引发任何观察
     func settlePointing() {
-        pins.releaseIfSettled(mainRunning: main.isRunning, tasksInFlight: board.allCards.contains { !$0.column.isFinished },
-                              entriesDrained: entries.isDrained)
+        let mainRunning = main.isRunning
+        let tasksInFlight = board.allCards.contains { !$0.column.isFinished }
+        let drained = entries.isDrained
+        pins.releaseIfSettled(mainRunning: mainRunning, tasksInFlight: tasksInFlight, entriesDrained: drained)
+        if !mainRunning, !tasksInFlight, drained { clearScreenshots?() }
     }
 
     /// 防睡保跑(ADR-0017 第 5 条前半句):主 Agent 在跑一轮、看板上有没结束的任务、入口里还有没交完的话,

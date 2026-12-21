@@ -62,10 +62,10 @@ final class AgentConfigSettingsModel: ObservableObject {
         mcp.config.servers.contains { $0.name == name } ? ["已经有「\(name)」这个 MCP server 了,要改它请点它的「编辑」"] : []
     }
 
-    /// 新建一条钩子规则时身份能不能用:这个事件上已经有同一个 server 的同一个工具,要改请点它的「编辑」
+    /// 新建一条钩子规则时身份能不能用:这个事件上已经有同一条(同一个 server 的同一个工具,或同一条命令),要改请点它的「编辑」
     func newRuleProblems(_ rule: HookRule) -> [String] {
         hooks.config.rules.contains { $0.identity == rule.identity }
-            ? ["这个事件上已经有 \(rule.server)/\(rule.tool) 这一条了,要改它请点它的「编辑」"] : []
+            ? ["这个事件上已经有 \(rule.hookName) 这一条了,要改它请点它的「编辑」"] : []
     }
 
     /// 现在读四份配置(打开页面时对一遍,文件手改了跟着变)。读盘放后台,不卡主线程
