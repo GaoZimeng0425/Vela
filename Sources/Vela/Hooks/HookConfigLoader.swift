@@ -42,6 +42,11 @@ final class HookConfigLoader: @unchecked Sendable {
     /// 规则文件名(提示里用)
     var fileName: String { url.lastPathComponent }
 
+    /// 现在生效的规则是第几版(不重读文件;自动重读有没有发生,看它动没动)
+    var currentGeneration: Int {
+        lock.withLock { generation }
+    }
+
     /// 重新读 hooks.json;失败保留上一份有效的
     func reload() -> HookConfigLoad {
         let loaded = read()

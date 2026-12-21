@@ -527,8 +527,10 @@ final class AppEnvironment: ObservableObject {
             phoneCommandSource.forgetSkills()
             return summary
         }
-        Task { @MainActor [agents, taskBoardStartup] in
+        Task { @MainActor [agents, taskBoardStartup, hooks] in
             await triggers.startWatching()
+            // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload
+            hooks.startWatching()
             await agents.start(after: taskBoardStartup)
             triggers.start()
         }
