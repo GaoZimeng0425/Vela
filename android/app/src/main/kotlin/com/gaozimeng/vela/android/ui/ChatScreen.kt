@@ -89,6 +89,7 @@ fun ChatScreen(
     onOpenStatus: () -> Unit,
     modifier: Modifier = Modifier,
     now: Long = System.currentTimeMillis(),
+    onOpenBoard: () -> Unit = {},
     approvals: ApprovalState = ApprovalState(),
     answeringIds: Set<String> = emptySet(),
     approvalNotice: ApprovalNotice? = null,
@@ -162,6 +163,7 @@ fun ChatScreen(
                 macName = macName,
                 now = now,
                 onOpenStatus = onOpenStatus,
+                onOpenBoard = onOpenBoard,
             )
         }
 
@@ -260,7 +262,10 @@ private fun feedKey(item: FeedItem): Any =
         is FeedItem.Notice -> "notice"
     }
 
-/** 顶栏:帆形标记、机器名、状态点与一句话;点它进连接状态页 */
+/**
+ * 顶栏:帆形标记、机器名、状态点与一句话;整条点得动,进连接状态页。
+ * 右边多一枚看板的图标按钮(第 7 步接进导航):点它进任务看板,不再进连接状态页。
+ */
 @Composable
 private fun ChatTopBar(
     linkState: LinkState,
@@ -269,6 +274,7 @@ private fun ChatTopBar(
     now: Long,
     onOpenStatus: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenBoard: () -> Unit = {},
 ) {
     val label = chatStatusLabel(linkState, health, now)
     Box(modifier.fillMaxWidth().statusBarsPadding()) {
@@ -310,6 +316,14 @@ private fun ChatTopBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                PressTarget(onClick = onOpenBoard) {
+                    Icon(
+                        imageVector = MaterialSymbols.Checklist,
+                        contentDescription = "任务看板",
+                        tint = VelaColors.textSecondary,
+                        modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
+                    )
                 }
                 Icon(
                     imageVector = MaterialSymbols.ChevronRight,

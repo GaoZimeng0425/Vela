@@ -42,6 +42,15 @@ sealed interface Page {
 
     /** 连接状态:从对话页顶栏进的次级页 */
     data class Status(val pairing: Pairing) : Page
+
+    /** 任务看板:从对话页顶栏进的次级页(第 7 步接进导航) */
+    data class Board(val pairing: Pairing) : Page
+
+    /** 一件任务的卡详情:从看板的卡上点进去,返回回看板 */
+    data class TaskDetail(
+        val pairing: Pairing,
+        val taskId: String,
+    ) : Page
 }
 
 /** 扫到一枚码、还没配上时留在扫码页的提示 */
@@ -77,6 +86,12 @@ class AppViewModel(
     /** 连接状态页开着吗(从对话页顶栏进,返回回对话页) */
     private val statusOpen = MutableStateFlow(false)
 
+    /** 任务看板开着吗(从对话页顶栏进,返回回对话页) */
+    private val boardOpen = MutableStateFlow(false)
+
+    /** 看板里点开的那件任务;null = 没开着详情 */
+    private val openTaskId = MutableStateFlow<String?>(null)
+
     private val _notice = MutableStateFlow<ScanNotice?>(null)
 
     private val stored: StateFlow<Stored> =
@@ -94,12 +109,14 @@ class AppViewModel(
     val pairing: StateFlow<Pairing?> = stored.map { it.pairing }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val page: StateFlow<Page> =
-        combine(stored, scanning, statusOpen) { saved, scanning, statusOpen ->
+        combine(stored, scanning, statusOpen, boardOpen, openTaskId) { saved, scanning, statusOpen, boardOpen, taskId ->
             when {
                 !saved.loaded -> Page.Loading
                 scanning -> Page.Scan
                 saved.pairing == null -> Page.Start
                 statusOpen -> Page.Status(saved.pairing)
+                taskId != null -> Page.TaskDetail(saved.pairing, taskId)
+                boardOpen -> Page.Board(saved.pairing)
                 else -> Page.Chat(saved.pairing)
             }
         }
@@ -154,6 +171,27 @@ class AppViewModel(
     /** 从连接状态页回到对话页 */
     fun closeStatus() {
         statusOpen.value = false
+    }
+
+    /** 从对话页顶栏进任务看板 */
+    fun openBoard() {
+        boardOpen.value = true
+    }
+
+    /** 从任务看板回到对话页 */
+    fun closeBoard() {
+        boardOpen.value = false
+        openTaskId.value = null
+    }
+
+    /** 看板里点开一张卡:进卡详情 */
+    fun openTask(taskId: String) {
+        openTaskId.value = taskId
+    }
+
+    /** 从卡详情回到看板 */
+    fun closeTask() {
+        openTaskId.value = null
     }
 
     fun closeScanner() {
@@ -231,6 +269,8 @@ class AppViewModel(
         viewModelScope.launch {
             link.stop()
             statusOpen.value = false
+            boardOpen.value = false
+            openTaskId.value = null
             // 没删掉(盘写不进去):配对还在,就照旧连着,别停在一次也不会发的「连接中」
             if (store.clear()) scanning.value = false else stored.value.pairing?.let(link::start)
         }

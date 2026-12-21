@@ -282,7 +282,7 @@ private fun CardLine(
     )
 }
 
-/** 看板的一节:一列的组头(列名与张数)加这一列的卡 */
+/** 看板的一节:一列的组头(列名与张数)加这一列的卡。[pendings] 按任务号对到各自的卡上出放行条 */
 @Composable
 fun TaskColumnSection(
     group: TaskColumnGroup,
@@ -290,8 +290,8 @@ fun TaskColumnSection(
     onOpenTask: (String) -> Unit,
     onStopTask: (String) -> Unit,
     modifier: Modifier = Modifier,
-    pendingApproval: ApprovalRequest? = null,
-    onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
+    pendings: List<ApprovalRequest> = emptyList(),
+    onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
@@ -299,6 +299,7 @@ fun TaskColumnSection(
             Text(text = "${group.cards.size}", style = VelaType.caption, color = VelaColors.textTertiary)
         }
         group.cards.forEach { card ->
+            val pending = pendings.firstOrNull { it.taskId == card.taskId }
             TaskCardView(
                 card = card,
                 now = now,
@@ -308,8 +309,13 @@ fun TaskColumnSection(
                 } else {
                     null
                 },
-                pendingApproval = pendingApproval,
-                onAnswerApproval = onAnswerApproval,
+                pendingApproval = pending,
+                onAnswerApproval = if (pending != null && onAnswer != null) {
+                    val request = pending
+                    { decision: ApprovalDecision -> onAnswer(request, decision) }
+                } else {
+                    null
+                },
             )
         }
     }

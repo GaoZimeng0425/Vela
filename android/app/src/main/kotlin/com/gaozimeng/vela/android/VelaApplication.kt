@@ -12,7 +12,9 @@ import com.gaozimeng.vela.android.data.PreferencesPairingStore
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.RemoteLink
+import com.gaozimeng.vela.android.net.TaskStream
 import com.gaozimeng.vela.android.service.ApprovalWatchService
+import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +25,7 @@ import kotlinx.coroutines.launch
 
 private val Context.dataStore by preferencesDataStore(name = "vela")
 
-/** 应用级的几样单例:配对存在哪、到 Mac 的连接、对话流与对话页的状态、放行中心、一个比页面活得久的协程作用域 */
+/** 应用级的几样单例:配对存在哪、到 Mac 的连接、对话流与对话页的状态、任务看板、放行中心、一个比页面活得久的协程作用域 */
 class VelaApplication : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -35,6 +37,9 @@ class VelaApplication : Application() {
 
     /** 对话流跟着连接的会话走(会话来了开流,会话没了收尾);对话页要的东西在 ChatModel 上 */
     val chat: ChatModel by lazy { ChatModel(appScope, ConversationStream(appScope, link)) }
+
+    /** 任务流同一条会话上开(连接开着就跟着走);看板页要的东西在 TaskBoardModel 上 */
+    val taskBoard: TaskBoardModel by lazy { TaskBoardModel(appScope, TaskStream(appScope, link)) }
 
     /** 放行中心:放行流只有一条(前台服务那条),前台界面读这里的状态、经这里回答 */
     val approvals: ApprovalCenter by lazy { ApprovalCenter(appScope) }
