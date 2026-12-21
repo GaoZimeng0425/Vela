@@ -132,6 +132,9 @@ public final class WorkerAgentRunner {
     private let status: (any StatusPresenting)?
     /// 内建挂钩都注册完之后调,往这次运行的事件实例上挂别的来源(MCP 的钩子,ADR-0028 第 12 节);不给就什么都不挂
     private let mountHooks: (@Sendable (LoopEvents) async -> Void)?
+    /// 后台命令的登记处(ADR-0039):每次运行新建一份(run_script 放后台的命令记在这里),运行结束全部终止;
+    /// 不给 = 这次运行的 run_script 放不了后台
+    private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
 
     public init(
         profile: AgentProfile,
@@ -153,7 +156,8 @@ public final class WorkerAgentRunner {
         skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
         retryPolicy: RetryPolicy = RetryPolicy(),
         status: (any StatusPresenting)? = nil,
-        mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil
+        mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
+        backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil
     ) {
         self.profile = profile
         self.model = model
@@ -175,6 +179,7 @@ public final class WorkerAgentRunner {
         self.retryPolicy = retryPolicy
         self.status = status
         self.mountHooks = mountHooks
+        self.backgroundScripts = backgroundScripts
     }
 
     /// 开着的那几次运行(同一时间可能并发几件),按任务号
@@ -240,7 +245,9 @@ public final class WorkerAgentRunner {
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events)
         let outcome = await withTaskTarget {
-            await drive(loop, session, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
+            await withBackgroundScripts {
+                await drive(loop, session, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
+            }
         }
         // 没读的捎话:先读出条数,再作废剩下的(ADR-0033 第 11.4 节)
         let unread = (try? inbox.nextStep) ?? []
@@ -310,6 +317,17 @@ public final class WorkerAgentRunner {
     private func withTaskTarget<R>(_ body: () async -> R) async -> R {
         guard profile.observesScreen else { return await body() }
         return await TaskTarget.$current.withValue(TaskTarget()) { await body() }
+    }
+
+    /// 后台命令按运行隔离(ADR-0039,与 `withTaskTarget` 同一个做法):每次运行新建一份登记处,包进这次运行的任务树,
+    /// 工具里读得到;运行结束——完成、失败、被停都一样——把它起的后台命令全部终止(半路停下的命令不知道做到了哪一步)。
+    /// 装配没给工厂的运行不包,工具里读到 nil:run_script 那时放不了后台
+    private func withBackgroundScripts<R>(_ body: () async -> R) async -> R {
+        guard let backgroundScripts else { return await body() }
+        let scripts = backgroundScripts()
+        let result = await BackgroundScripts.$current.withValue(scripts) { await body() }
+        await scripts.terminateAll()
+        return result
     }
 
     /// 执行器链:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具

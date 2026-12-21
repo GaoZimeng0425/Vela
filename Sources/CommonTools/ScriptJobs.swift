@@ -1,0 +1,58 @@
+import AgentCore
+import Foundation
+import ProcessRunner
+
+/// `BackgroundScripting` 的真实现:后台命令在 `runner` 上跑,活多久看这次运行——没有超时,
+/// `terminateAll()`(运行结束时调)终止还在跑的。一条命令一个任务,任务号在这次运行里递增(job-1、job-2…)。
+public actor ScriptJobs: BackgroundScripting {
+    /// 后台命令交给 runner 的超时:等于「不限」——它活到这次运行结束
+    public static let lifetime: Duration = .seconds(24 * 60 * 60)
+
+    private struct Job {
+        let startedAt: ContinuousClock.Instant
+        /// 结果一出来就定下;等它用 `value(within:)`,等到上限不取消它
+        let outcome: Task<BackgroundScriptOutcome, Never>
+    }
+
+    private let runner: any ScriptRunning
+    private var jobs: [String: Job] = [:]
+    private var next = 1
+
+    public init(runner: any ScriptRunning) {
+        self.runner = runner
+    }
+
+    public func start(_ command: String) async -> String {
+        let id = "job-\(next)"
+        next += 1
+        let runner = runner
+        // detached:命令属于这次运行,不属于调它的那一方——那次调用返回、被取消,都不影响它;
+        // 只有 terminateAll() 取消这个任务(取消传进 runner → 终止整个进程组)
+        jobs[id] = Job(startedAt: .now, outcome: Task.detached(priority: .utility) {
+            do {
+                let result = try await runner.run(command: command, timeout: ScriptJobs.lifetime)
+                return .finished(exitCode: result.exitCode, output: result.output)
+            } catch is CancellationError {
+                return .failed("已被终止:这次任务结束时它还没跑完")
+            } catch ProcessRunError.launchFailed(let reason) {
+                return .failed("启动 shell 失败:\(reason)")
+            } catch {
+                return .failed("执行失败:\(error.localizedDescription)")
+            }
+        })
+        return id
+    }
+
+    public func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome {
+        guard let entry = jobs[job] else { return .unknown }
+        guard let outcome = await entry.outcome.value(within: timeout) else {
+            return .stillRunning(elapsed: entry.startedAt.duration(to: .now))
+        }
+        return outcome
+    }
+
+    public func terminateAll() async {
+        // 已结束的任务取消是空操作:一条条取消过去即可,不必先分清谁还在跑
+        for job in jobs.values { job.outcome.cancel() }
+    }
+}

@@ -221,7 +221,7 @@ final class AppEnvironment: ObservableObject {
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
-        // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
+        // 工具注册表(九个动作工具 + wait_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
@@ -408,7 +408,9 @@ final class AppEnvironment: ObservableObject {
                 // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
                 status: statusArbiter.presenter(for: .workerRetry),
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
-                mountHooks: { events in await hooks.mount(events) })
+                mountHooks: { events in await hooks.mount(events) },
+                // 后台命令(ADR-0039):每件任务一份登记处,run_script 放后台的命令记在这里,任务结束全部终止
+                backgroundScripts: { ScriptJobs(runner: ShellScriptRunner()) })
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
