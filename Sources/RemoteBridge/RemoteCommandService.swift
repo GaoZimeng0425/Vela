@@ -100,8 +100,11 @@ public final class RemoteCommandService: Vela_Remote_V1_CommandService.SimpleSer
         request: Vela_Remote_V1_SetPermissionModeRequest,
         context: ServerContext
     ) async throws -> Vela_Remote_V1_SetPermissionModeReply {
-        guard request.mode != .unspecified else {
-            throw remoteRejection(.badRequest, detail: "权限档没有给,不知道切到哪一档")
+        // 认不得的值(比这台 Mac 新的契约加的档)同拒:不然会被当成某一档写进去(同 Answer 的做法)
+        switch request.mode {
+        case .standard, .autoApprove, .readOnly: break
+        case .unspecified, .UNRECOGNIZED:
+            throw remoteRejection(.badRequest, detail: "权限档没有给(UNSPECIFIED)或这台 Mac 不认得")
         }
         await source.setPermissionMode(request.mode)
         return Vela_Remote_V1_SetPermissionModeReply()
@@ -113,8 +116,10 @@ public final class RemoteCommandService: Vela_Remote_V1_CommandService.SimpleSer
         request: Vela_Remote_V1_SetEffortRequest,
         context: ServerContext
     ) async throws -> Vela_Remote_V1_SetEffortReply {
-        guard request.effort != .unspecified else {
-            throw remoteRejection(.badRequest, detail: "思考强度没有给,不知道切到哪一档")
+        switch request.effort {
+        case .low, .high, .max: break
+        case .unspecified, .UNRECOGNIZED:
+            throw remoteRejection(.badRequest, detail: "思考强度没有给(UNSPECIFIED)或这台 Mac 不认得")
         }
         await source.setEffort(request.effort)
         return Vela_Remote_V1_SetEffortReply()

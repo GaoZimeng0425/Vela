@@ -26,12 +26,16 @@ struct RemoteTaskServiceTests {
         var onChange: (@MainActor () -> Void)?
         var stepAnswers: [String: RemoteTaskStepDetail] = [:]
         private(set) var stopped: [String] = []
+        /// 干活 Agent 接上了没有(没接上时停止发不出去)
+        private var stoppable = true
 
         init(_ cards: [Vela_Remote_V1_TaskCard]) {
             self.allCards = cards
         }
 
         func cards() -> [Vela_Remote_V1_TaskCard] { allCards }
+
+        func setStoppable(_ value: Bool) { stoppable = value }
 
         /// 改卡并通知(变化经适配器合并到下一拍,假件同步叫)
         func change(_ transform: @MainActor (inout [Vela_Remote_V1_TaskCard]) -> Void) {
@@ -42,6 +46,7 @@ struct RemoteTaskServiceTests {
         func stop(taskID: String) -> RemoteTaskStopOutcome {
             guard let card = allCards.first(where: { $0.taskID == taskID }) else { return .noSuchTask }
             guard !RemoteTaskService.isFinished(card.column) else { return .finished }
+            guard stoppable else { return .notReady }
             stopped.append(taskID)
             return .issued
         }
@@ -453,6 +458,18 @@ struct RemoteTaskServiceTests {
                 request: GRPCCore.ClientRequest(message: .with { $0.taskID = "t-run" }, metadata: self.metadata(token)),
                 options: self.options)
             #expect(await TestWaits.untilOnMain { source.stopped == ["t-run"] })
+            // 干活 Agent 还没接上:没发出去,INTERNAL(internal)
+            await source.setStoppable(false)
+            do {
+                _ = try await tasks.stopTask(
+                    request: GRPCCore.ClientRequest(message: .with { $0.taskID = "t-run" }, metadata: self.metadata(token)),
+                    options: self.options)
+                Issue.record("没接上时应被拒")
+            } catch let error as RPCError {
+                #expect(error.code == .internalError)
+                #expect(error.message.hasPrefix("internal: "))
+            }
+            #expect(await TestWaits.untilOnMain { source.stopped == ["t-run"] })  // 没有多发一次
             // 已结束:发出之前就拒,不落到停止那一路
             do {
                 _ = try await tasks.stopTask(

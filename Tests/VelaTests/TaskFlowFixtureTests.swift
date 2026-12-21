@@ -49,7 +49,7 @@ struct TaskFlowFixtureTests {
         let recorder = Recorder()
         let wired = PhoneTaskSource.wired(
             ledger: ledger,
-            stop: { recorder.stopped.append($0) },
+            stop: { recorder.stopped.append($0); return true },
             stepDetail: { _, _ in nil },
             stepUsage: { _, _ in nil })
         let server = try await RemoteServer.start(

@@ -14,7 +14,7 @@ enum PhoneOptionMapping {
         }
     }
 
-    /// 契约的权限档 → Mac 的(UNSPECIFIED 落回「标准」:服务已把 UNSPECIFIED 拒在前面,这里到不了)
+    /// 契约的权限档 → Mac 的(UNSPECIFIED 与认不得的落回「标准」:服务已把这两种拒在前面,这里到不了)
     static func mac(_ mode: Vela_Remote_V1_PermissionMode) -> PermissionMode {
         switch mode {
         case .autoApprove: .autoApprove
@@ -32,7 +32,7 @@ enum PhoneOptionMapping {
         }
     }
 
-    /// 契约的思考强度 → Mac 的(UNSPECIFIED 落回 low:服务已把 UNSPECIFIED 拒在前面,这里到不了)
+    /// 契约的思考强度 → Mac 的(UNSPECIFIED 与认不得的落回 low:服务已把这两种拒在前面,这里到不了)
     static func mac(_ effort: Vela_Remote_V1_Effort) -> String {
         switch effort {
         case .high: "high"

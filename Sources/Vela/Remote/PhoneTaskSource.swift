@@ -15,7 +15,8 @@ import TaskBoard
 final class PhoneTaskSource: RemoteTaskSource {
     private let ledger: TaskLedger
     /// 卡上的停止按钮那一路(在跑的取消、排队中的拿掉;已结束的它自己也不做)
-    private let stopTask: @MainActor (String) -> Void
+    /// 停止的入口;回 false = 干活 Agent 还没接上,停止没发出去
+    private let stopTask: @MainActor (String) -> Bool
     /// 一步的工具结果全文(会话记录 id、调用 id;后台读,读不出为 nil)
     private let readStepDetail: @Sendable (String, String) async -> String?
     /// 一步那条回复的用量(同上两个号;读不出为 nil)
@@ -25,7 +26,7 @@ final class PhoneTaskSource: RemoteTaskSource {
     private var watching: Task<Void, Never>?
 
     init(ledger: TaskLedger,
-         stop: @escaping @MainActor (String) -> Void,
+         stop: @escaping @MainActor (String) -> Bool,
          stepDetail: @escaping @Sendable (String, String) async -> String?,
          stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?) {
         self.ledger = ledger
@@ -52,8 +53,7 @@ final class PhoneTaskSource: RemoteTaskSource {
     func stop(taskID: String) -> RemoteTaskStopOutcome {
         guard let card = ledger.card(taskID: taskID) else { return .noSuchTask }
         guard !card.column.isFinished else { return .finished }
-        stopTask(taskID)
-        return .issued
+        return stopTask(taskID) ? .issued : .notReady
     }
 
     /// 一步的全文:会话记录 id 与这一步的调用号都在卡上,按它们读;哪一段缺了都取不到
@@ -186,7 +186,7 @@ final class PhoneTaskSource: RemoteTaskSource {
     /// 复用同一份,不复制逻辑。单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)
     @MainActor
     static func wired(ledger: TaskLedger,
-                      stop: @escaping @MainActor (String) -> Void,
+                      stop: @escaping @MainActor (String) -> Bool,
                       stepDetail: @escaping @Sendable (String, String) async -> String?,
                       stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?
     ) -> (source: PhoneTaskSource, service: RemoteTaskService,

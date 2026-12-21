@@ -26,6 +26,8 @@ public enum RemoteTaskStopOutcome: Sendable, Equatable {
     case noSuchTask
     /// 任务已结束(完成、失败、已停止),停止不了
     case finished
+    /// 干活 Agent 还没接上(刚启动、看板还没重放完):停止发不出去,什么都没做
+    case notReady
 }
 
 /// ``RemoteTaskSource/stepDetail(taskID:callID:)`` 的结果

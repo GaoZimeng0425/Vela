@@ -121,6 +121,7 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
         case .issued: return Vela_Remote_V1_StopTaskReply()
         case .noSuchTask: throw remoteRejection(.noSuchTask, detail: "没有任务 \(request.taskID)")
         case .finished: throw remoteRejection(.taskFinished, detail: "任务 \(request.taskID) 已结束,停止不了")
+        case .notReady: throw remoteRejection(.internal, detail: "任务还没接上,稍后再试")
         }
     }
 

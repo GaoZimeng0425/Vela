@@ -17,6 +17,8 @@ struct PhoneTaskSourceTests {
     @MainActor
     private final class Recorder {
         var stopped: [String] = []
+        /// 干活 Agent 接上了没有(没接上时停止发不出去)
+        var stoppable = true
         var changes = 0
         var detailCalls: [(journalID: String, callID: String)] = []
         /// 会话记录 id|调用号 → (全文, 用量)
@@ -40,6 +42,7 @@ struct PhoneTaskSourceTests {
         let ledger = TaskLedger()
         private let recorder = Recorder()
         var stopped: [String] { recorder.stopped }
+        func setStoppable(_ value: Bool) { recorder.stoppable = value }
         var changes: Int { recorder.changes }
         var detailCalls: [(journalID: String, callID: String)] { recorder.detailCalls }
         let source: PhoneTaskSource
@@ -48,7 +51,11 @@ struct PhoneTaskSourceTests {
             let recorder = self.recorder
             source = PhoneTaskSource.wired(
                 ledger: ledger,
-                stop: { recorder.stopped.append($0) },
+                stop: { taskID in
+                    guard recorder.stoppable else { return false }
+                    recorder.stopped.append(taskID)
+                    return true
+                },
                 stepDetail: { journalID, callID in await recorder.stepDetail(journalID: journalID, callID: callID) },
                 stepUsage: { journalID, callID in await recorder.stepUsage(journalID: journalID, callID: callID) }).source
             source.onChange = { recorder.changes += 1 }
@@ -325,6 +332,9 @@ struct PhoneTaskSourceTests {
         #expect(rig.source.stop(taskID: "t-wait") == .issued)
         #expect(rig.source.stop(taskID: "t-done") == .finished)
         #expect(rig.source.stop(taskID: "t-none") == .noSuchTask)
+        // 干活 Agent 还没接上:停止发不出去,如实回没接上(不说成已发出)
+        rig.setStoppable(false)
+        #expect(rig.source.stop(taskID: "t-run") == .notReady)
         #expect(rig.stopped == ["t-run", "t-wait"])  // 已结束的没落到停止那一路
     }
 
@@ -360,7 +370,7 @@ struct PhoneTaskSourceTests {
     func wiring() throws {
         let rig = Rig()
         let wired = PhoneTaskSource.wired(
-            ledger: rig.ledger, stop: { _ in }, stepDetail: { _, _ in nil }, stepUsage: { _, _ in nil })
+            ledger: rig.ledger, stop: { _ in true }, stepDetail: { _, _ in nil }, stepUsage: { _, _ in nil })
         let first = wired.services()
         let second = wired.services()
         #expect(first.count == 1 && second.count == 1)

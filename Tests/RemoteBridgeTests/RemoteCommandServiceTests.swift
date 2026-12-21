@@ -300,7 +300,7 @@ struct RemoteCommandServiceTests {
         defer { server.stop() }
         let token = "test-token"
 
-        let (badMode, badEffort, modes, efforts) = try await withClient(port: port, token: token) { commands in
+        let (rejected, modes, efforts) = try await withClient(port: port, token: token) { commands in
             let badMode = await self.rejection {
                 try await commands.setPermissionMode(
                     request: GRPCCore.ClientRequest(
@@ -319,12 +319,28 @@ struct RemoteCommandServiceTests {
             _ = try await commands.setEffort(
                 request: GRPCCore.ClientRequest(message: .with { $0.effort = .max }, metadata: self.metadata(token)),
                 options: self.options)
+            // 认不得的值(比这台 Mac 新的契约加的档)同拒,不落成某一档写进去
+            let unknownMode = await self.rejection {
+                try await commands.setPermissionMode(
+                    request: GRPCCore.ClientRequest(
+                        message: .with { $0.mode = Vela_Remote_V1_PermissionMode(rawValue: 99)! }, metadata: self.metadata(token)),
+                    options: self.options)
+            }
+            let unknownEffort = await self.rejection {
+                try await commands.setEffort(
+                    request: GRPCCore.ClientRequest(
+                        message: .with { $0.effort = Vela_Remote_V1_Effort(rawValue: 99)! }, metadata: self.metadata(token)),
+                    options: self.options)
+            }
             let calls = await source.calls()
-            return (badMode, badEffort, calls.modes, calls.efforts)
+            return ([badMode, badEffort, unknownMode, unknownEffort], calls.modes, calls.efforts)
         }
 
-        #expect(badMode?.0 == .invalidArgument && badMode?.1 == "bad_request")
-        #expect(badEffort?.0 == .invalidArgument && badEffort?.1 == "bad_request")
+        // 四种都是 INVALID_ARGUMENT(bad_request),都没落到数据源上
+        #expect(rejected.count == 4)
+        for rejection in rejected {
+            #expect(rejection?.0 == .invalidArgument && rejection?.1 == "bad_request")
+        }
         #expect(modes == [.autoApprove])
         #expect(efforts == [.max])
     }
