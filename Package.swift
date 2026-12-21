@@ -56,7 +56,7 @@ let package = Package(
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory",
-            "MCPServer", "RemoteBridge",
+            "MCPServer", "RemoteBridge", "ProcessRunner",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
@@ -149,7 +149,8 @@ let package = Package(
         // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放、MCP 的钩子)
         // 设计令牌的生成与源码扫描在这里(DesignTokensTests、DesignLiteralScanTests),所以只有它带 swift-syntax
         .testTarget(name: "VelaTests", dependencies: [
-            "Vela", "EventCore", "TaskBoard", "Memory", "MCPServer", "TestWaits", .product(name: "GRDB", package: "GRDB.swift"),
+            "Vela", "EventCore", "TaskBoard", "Memory", "MCPServer", "TestWaits", "CommonTools",
+            .product(name: "GRDB", package: "GRDB.swift"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
