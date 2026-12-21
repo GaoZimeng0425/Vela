@@ -422,6 +422,8 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - 任务卡 → `@docs/design/task-card.md`
 - 指点工具栏(与覆盖窗)→ `@docs/design/pointing-toolbar.md`
 - 手机上的对话页 → `@docs/design/chat-window.md`「手机上的对话页」
+- 手机上的放行卡 → `@docs/design/approval-card.md`「手机上的放行卡」
+- 手机上的任务看板与任务卡 → `@docs/design/task-card.md`「手机上的任务看板与任务卡」
 
 ## Do's and Don'ts
 

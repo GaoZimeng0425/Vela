@@ -111,7 +111,7 @@ struct TaskTargetRunTests {
             await runner.run(WorkerTask(taskID: "t-term", kind: "desktop", instruction: "回车", triggerSeq: 1, rootSeq: 1)) { _ in }
         }
         await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-term"] }  // 弹了确认
-        approvals.decide(taskID: "t-term", approved: true)
+        answerApproval(approvals, taskID: "t-term", approved: true)
         _ = await TestWaits.finished(run)  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(scene.recent == safari)
     }
@@ -156,7 +156,7 @@ struct TaskTargetRunTests {
         await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-land"] }
         #expect(probe.all.count == 1)  // 第一步(落在备忘录)没问就执行了;第二步落在终端,停在确认上
         #expect(approvals.pending.first?.reason.contains("终端") == true)
-        approvals.decide(taskID: "t-land", approved: true)
+        answerApproval(approvals, taskID: "t-land", approved: true)
         _ = await TestWaits.finished(run)  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(probe.all.count == 2)
     }
@@ -166,4 +166,11 @@ struct TaskTargetRunTests {
         let probe = await run(profile: .rewrite, kind: "rewrite", call: "type_text")
         #expect(probe.all == [nil])
     }
+}
+
+/// 按任务号找到挂着的请求、按编号答(ADR-0036 第 3.5 节;这件任务没挂着就什么都不做)
+@MainActor
+private func answerApproval(_ approvals: TaskCardApprover, taskID: String, approved: Bool) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
 }
