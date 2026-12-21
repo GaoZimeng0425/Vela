@@ -1,0 +1,1723 @@
+{
+  "scenario" : "phone-tasks",
+  "steps" : [
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "snapshot" : {
+            "cards" : [
+              {
+                "column" : "TASK_COLUMN_RUNNING",
+                "columnLabel" : "进行中",
+                "dispatchedAtMs" : "1001000",
+                "handlings" : [
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "main",
+                    "atMs" : "1001000",
+                    "movedTo" : "TASK_COLUMN_DISPATCHED",
+                    "seq" : "1",
+                    "text" : "推到「已派」"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "desktop",
+                    "atMs" : "1002000",
+                    "movedTo" : "TASK_COLUMN_RUNNING",
+                    "seq" : "2",
+                    "text" : "推到「进行中」"
+                  }
+                ],
+                "instruction" : "把桌面整理一遍",
+                "kind" : "desktop",
+                "startedAtMs" : "1002000",
+                "taskId" : "t1",
+                "version" : "2",
+                "worker" : "desktop"
+              },
+              {
+                "column" : "TASK_COLUMN_AWAITING_APPROVAL",
+                "columnLabel" : "等放行",
+                "dispatchedAtMs" : "1003000",
+                "handlings" : [
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "main",
+                    "atMs" : "1003000",
+                    "movedTo" : "TASK_COLUMN_DISPATCHED",
+                    "seq" : "3",
+                    "text" : "推到「已派」"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "desktop",
+                    "atMs" : "1004000",
+                    "movedTo" : "TASK_COLUMN_RUNNING",
+                    "seq" : "4",
+                    "text" : "推到「进行中」"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "desktop",
+                    "atMs" : "1005000",
+                    "movedTo" : "TASK_COLUMN_AWAITING_APPROVAL",
+                    "seq" : "5",
+                    "text" : "推到「等放行」"
+                  }
+                ],
+                "instruction" : "先等放行再动手",
+                "kind" : "desktop",
+                "startedAtMs" : "1004000",
+                "taskId" : "t2",
+                "version" : "5",
+                "worker" : "desktop"
+              },
+              {
+                "column" : "TASK_COLUMN_FAILED",
+                "columnLabel" : "失败",
+                "dispatchedAtMs" : "1010000",
+                "endedAtMs" : "1011000",
+                "failure" : {
+                  "detail" : "试了 3 次",
+                  "reason" : "TASK_FAILURE_REASON_STEPS_EXHAUSTED",
+                  "text" : "步数用尽:试了 3 次"
+                },
+                "handlings" : [
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "main",
+                    "atMs" : "1010000",
+                    "movedTo" : "TASK_COLUMN_DISPATCHED",
+                    "seq" : "10",
+                    "text" : "推到「已派」"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "desktop",
+                    "atMs" : "1011000",
+                    "movedTo" : "TASK_COLUMN_FAILED",
+                    "seq" : "11",
+                    "text" : "推到「失败」"
+                  }
+                ],
+                "instruction" : "早先的失败",
+                "kind" : "desktop",
+                "taskId" : "t4",
+                "version" : "11",
+                "worker" : "desktop"
+              },
+              {
+                "column" : "TASK_COLUMN_COMPLETED",
+                "columnLabel" : "完成",
+                "conclusion" : "批量做完了",
+                "dispatchedAtMs" : "1012000",
+                "endedAtMs" : "1037000",
+                "handlings" : [
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "main",
+                    "atMs" : "1012000",
+                    "movedTo" : "TASK_COLUMN_DISPATCHED",
+                    "seq" : "12",
+                    "text" : "推到「已派」"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "desktop",
+                    "atMs" : "1013000",
+                    "movedTo" : "TASK_COLUMN_RUNNING",
+                    "seq" : "13",
+                    "text" : "推到「进行中」"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1014000",
+                    "seq" : "14",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1015000",
+                    "seq" : "15",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1016000",
+                    "seq" : "16",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1017000",
+                    "seq" : "17",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1018000",
+                    "seq" : "18",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1019000",
+                    "seq" : "19",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1020000",
+                    "seq" : "20",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1021000",
+                    "seq" : "21",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1022000",
+                    "seq" : "22",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1023000",
+                    "seq" : "23",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1024000",
+                    "seq" : "24",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1025000",
+                    "seq" : "25",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1026000",
+                    "seq" : "26",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1027000",
+                    "seq" : "27",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1028000",
+                    "seq" : "28",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1029000",
+                    "seq" : "29",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1030000",
+                    "seq" : "30",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1031000",
+                    "seq" : "31",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1032000",
+                    "seq" : "32",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1033000",
+                    "seq" : "33",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1034000",
+                    "seq" : "34",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1035000",
+                    "seq" : "35",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_STEPPED",
+                    "actor" : "desktop",
+                    "atMs" : "1036000",
+                    "seq" : "36",
+                    "text" : "走了一步"
+                  },
+                  {
+                    "action" : "TASK_HANDLING_ACTION_MOVED",
+                    "actor" : "desktop",
+                    "atMs" : "1037000",
+                    "movedTo" : "TASK_COLUMN_COMPLETED",
+                    "seq" : "37",
+                    "text" : "推到「完成」"
+                  }
+                ],
+                "instruction" : "早先的批量",
+                "kind" : "desktop",
+                "startedAtMs" : "1013000",
+                "stepCount" : 23,
+                "steps" : [
+                  {
+                    "atMs" : "1017000",
+                    "note" : "第 4 批",
+                    "seq" : "17",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1018000",
+                    "note" : "第 5 批",
+                    "seq" : "18",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1019000",
+                    "note" : "第 6 批",
+                    "seq" : "19",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1020000",
+                    "note" : "第 7 批",
+                    "seq" : "20",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1021000",
+                    "note" : "第 8 批",
+                    "seq" : "21",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1022000",
+                    "note" : "第 9 批",
+                    "seq" : "22",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1023000",
+                    "note" : "第 10 批",
+                    "seq" : "23",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1024000",
+                    "note" : "第 11 批",
+                    "seq" : "24",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1025000",
+                    "note" : "第 12 批",
+                    "seq" : "25",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1026000",
+                    "note" : "第 13 批",
+                    "seq" : "26",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1027000",
+                    "note" : "第 14 批",
+                    "seq" : "27",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1028000",
+                    "note" : "第 15 批",
+                    "seq" : "28",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1029000",
+                    "note" : "第 16 批",
+                    "seq" : "29",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1030000",
+                    "note" : "第 17 批",
+                    "seq" : "30",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1031000",
+                    "note" : "第 18 批",
+                    "seq" : "31",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1032000",
+                    "note" : "第 19 批",
+                    "seq" : "32",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1033000",
+                    "note" : "第 20 批",
+                    "seq" : "33",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1034000",
+                    "note" : "第 21 批",
+                    "seq" : "34",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1035000",
+                    "note" : "第 22 批",
+                    "seq" : "35",
+                    "tool" : "look_up"
+                  },
+                  {
+                    "atMs" : "1036000",
+                    "note" : "第 23 批",
+                    "seq" : "36",
+                    "tool" : "look_up"
+                  }
+                ],
+                "taskId" : "t5",
+                "version" : "37",
+                "worker" : "desktop"
+              }
+            ],
+            "moreFinished" : true,
+            "nextCursor" : "cursor-1"
+          }
+        }
+      ],
+      "events_b64" : [
+        "CsoQCpgBCgJ0MRACGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oAjIJ6L+b6KGM5LitOgdkZXNrdG9wQKiMPUiQlD2SASQIARIEbWFpbhiojD0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIAhIHZGVza3RvcBiQlD0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI0KxQEKAnQyEAUaB2Rlc2t0b3AiFeWFiOetieaUvuihjOWGjeWKqOaJiygDMgnnrYnmlL7ooYw6B2Rlc2t0b3BA+Js9SOCjPZIBJAgDEgRtYWluGPibPSABKAEyEuaOqOWIsOOAjOW3sua0vuOAjZIBKggEEgdkZXNrdG9wGOCjPSABKAIyFeaOqOWIsOOAjOi\/m+ihjOS4reOAjZIBKggFEgdkZXNrdG9wGMirPSABKAMyFeaOqOWIsOOAjOetieaUvuihjOOAjQq5AQoCdDQQCxoHZGVza3RvcCIP5pep5YWI55qE5aSx6LSlKAUyBuWksei0pToHZGVza3RvcEDQ0j1QuNo9cisIARoM6K+V5LqGIDMg5qyhIhnmraXmlbDnlKjlsL066K+V5LqGIDMg5qyhkgEkCAoSBG1haW4Y0NI9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEnCAsSB2Rlc2t0b3AYuNo9IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CNCpwMCgJ0NRAlGgdkZXNrdG9wIg\/ml6nlhYjnmoTmibnph48oBDIG5a6M5oiQOgdkZXNrdG9wQKDiPUiI6j1QyKU\/WhoIERIHbG9va191cBoJ56ysIDQg5om5IKiJPloaCBISB2xvb2tfdXAaCeesrCA1IOaJuSCQkT5aGggTEgdsb29rX3VwGgnnrKwgNiDmibkg+Jg+WhoIFBIHbG9va191cBoJ56ysIDcg5om5IOCgPloaCBUSB2xvb2tfdXAaCeesrCA4IOaJuSDIqD5aGggWEgdsb29rX3VwGgnnrKwgOSDmibkgsLA+WhsIFxIHbG9va191cBoK56ysIDEwIOaJuSCYuD5aGwgYEgdsb29rX3VwGgrnrKwgMTEg5om5IIDAPlobCBkSB2xvb2tfdXAaCuesrCAxMiDmibkg6Mc+WhsIGhIHbG9va191cBoK56ysIDEzIOaJuSDQzz5aGwgbEgdsb29rX3VwGgrnrKwgMTQg5om5ILjXPlobCBwSB2xvb2tfdXAaCuesrCAxNSDmibkgoN8+WhsIHRIHbG9va191cBoK56ysIDE2IOaJuSCI5z5aGwgeEgdsb29rX3VwGgrnrKwgMTcg5om5IPDuPlobCB8SB2xvb2tfdXAaCuesrCAxOCDmibkg2PY+WhsIIBIHbG9va191cBoK56ysIDE5IOaJuSDA\/j5aGwghEgdsb29rX3VwGgrnrKwgMjAg5om5IKiGP1obCCISB2xvb2tfdXAaCuesrCAyMSDmibkgkI4\/WhsIIxIHbG9va191cBoK56ysIDIyIOaJuSD4lT9aGwgkEgdsb29rX3VwGgrnrKwgMjMg5om5IOCdP2AXag\/mibnph4\/lgZrlrozkuoaSASQIDBIEbWFpbhig4j0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIDRIHZGVza3RvcBiI6j0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IDhIHZGVza3RvcBjw8T0gAjIM6LWw5LqG5LiA5q2lkgEfCA8SB2Rlc2t0b3AY2Pk9IAIyDOi1sOS6huS4gOatpZIBHwgQEgdkZXNrdG9wGMCBPiACMgzotbDkuobkuIDmraWSAR8IERIHZGVza3RvcBioiT4gAjIM6LWw5LqG5LiA5q2lkgEfCBISB2Rlc2t0b3AYkJE+IAIyDOi1sOS6huS4gOatpZIBHwgTEgdkZXNrdG9wGPiYPiACMgzotbDkuobkuIDmraWSAR8IFBIHZGVza3RvcBjgoD4gAjIM6LWw5LqG5LiA5q2lkgEfCBUSB2Rlc2t0b3AYyKg+IAIyDOi1sOS6huS4gOatpZIBHwgWEgdkZXNrdG9wGLCwPiACMgzotbDkuobkuIDmraWSAR8IFxIHZGVza3RvcBiYuD4gAjIM6LWw5LqG5LiA5q2lkgEfCBgSB2Rlc2t0b3AYgMA+IAIyDOi1sOS6huS4gOatpZIBHwgZEgdkZXNrdG9wGOjHPiACMgzotbDkuobkuIDmraWSAR8IGhIHZGVza3RvcBjQzz4gAjIM6LWw5LqG5LiA5q2lkgEfCBsSB2Rlc2t0b3AYuNc+IAIyDOi1sOS6huS4gOatpZIBHwgcEgdkZXNrdG9wGKDfPiACMgzotbDkuobkuIDmraWSAR8IHRIHZGVza3RvcBiI5z4gAjIM6LWw5LqG5LiA5q2lkgEfCB4SB2Rlc2t0b3AY8O4+IAIyDOi1sOS6huS4gOatpZIBHwgfEgdkZXNrdG9wGNj2PiACMgzotbDkuobkuIDmraWSAR8IIBIHZGVza3RvcBjA\/j4gAjIM6LWw5LqG5LiA5q2lkgEfCCESB2Rlc2t0b3AYqIY\/IAIyDOi1sOS6huS4gOatpZIBHwgiEgdkZXNrdG9wGJCOPyACMgzotbDkuobkuIDmraWSAR8IIxIHZGVza3RvcBj4lT8gAjIM6LWw5LqG5LiA5q2lkgEfCCQSB2Rlc2t0b3AY4J0\/IAIyDOi1sOS6huS4gOatpZIBJwglEgdkZXNrdG9wGMilPyABKAQyEuaOqOWIsOOAjOWujOaIkOOAjRABGghjdXJzb3ItMQ=="
+      ],
+      "note" : "开流:首条是全部没结束的 + 最近的 2 张已结束,更早还有",
+      "open" : {
+        "finished_limit" : 2
+      }
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 1,
+            "column_label" : "已派",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t6",
+            "version" : 38
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_COMPLETED",
+            "columnLabel" : "完成",
+            "conclusion" : "整理完了",
+            "dispatchedAtMs" : "1006000",
+            "endedAtMs" : "1009000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1006000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "6",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1007000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "7",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1008000",
+                "seq" : "8",
+                "text" : "走了一步"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1009000",
+                "movedTo" : "TASK_COLUMN_COMPLETED",
+                "seq" : "9",
+                "text" : "推到「完成」"
+              }
+            ],
+            "instruction" : "早先的完成",
+            "kind" : "desktop",
+            "startedAtMs" : "1007000",
+            "stepCount" : 1,
+            "steps" : [
+              {
+                "atMs" : "1008000",
+                "callId" : "c3-1",
+                "note" : "查好了",
+                "seq" : "8",
+                "tool" : "look_up"
+              }
+            ],
+            "taskId" : "t3",
+            "version" : "9",
+            "worker" : "desktop"
+          }
+        },
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_DISPATCHED",
+            "columnLabel" : "已派",
+            "dispatchedAtMs" : "1038000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1038000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "38",
+                "text" : "推到「已派」"
+              }
+            ],
+            "instruction" : "把下载目录归档",
+            "kind" : "desktop",
+            "taskId" : "t6",
+            "version" : "38"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EpECCgJ0MxAJGgdkZXNrdG9wIg\/ml6nlhYjnmoTlrozmiJAoBDIG5a6M5oiQOgdkZXNrdG9wQLCzPUiYuz1Q6Mo9WiAICBIHbG9va191cBoJ5p+l5aW95LqGIIDDPSoEYzMtMWABagzmlbTnkIblrozkuoaSASQIBhIEbWFpbhiwsz0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIBxIHZGVza3RvcBiYuz0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8ICBIHZGVza3RvcBiAwz0gAjIM6LWw5LqG5LiA5q2lkgEnCAkSB2Rlc2t0b3AY6Mo9IAEoBDIS5o6o5Yiw44CM5a6M5oiQ44CN",
+        "ElsKAnQ2ECYaB2Rlc2t0b3AiFeaKiuS4i+i9veebruW9leW9kuahoygBMgblt7LmtL5AsK0\/kgEkCCYSBG1haW4YsK0\/IAEoATIS5o6o5Yiw44CM5bey5rS+44CN"
+      ],
+      "note" : "新派一件:没见过的卡,加上"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t6",
+            "version" : 39
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_RUNNING",
+            "columnLabel" : "进行中",
+            "dispatchedAtMs" : "1038000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1038000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "38",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1039000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "39",
+                "text" : "推到「进行中」"
+              }
+            ],
+            "instruction" : "把下载目录归档",
+            "kind" : "desktop",
+            "startedAtMs" : "1039000",
+            "taskId" : "t6",
+            "version" : "39",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EpgBCgJ0NhAnGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT+SASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI0="
+      ],
+      "note" : "开跑:已派进「进行中」,谁在做随进度来"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t6",
+            "version" : 40
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_RUNNING",
+            "columnLabel" : "进行中",
+            "dispatchedAtMs" : "1038000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1038000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "38",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1039000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "39",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1040000",
+                "seq" : "40",
+                "text" : "走了一步"
+              }
+            ],
+            "instruction" : "把下载目录归档",
+            "kind" : "desktop",
+            "startedAtMs" : "1039000",
+            "stepCount" : 1,
+            "steps" : [
+              {
+                "atMs" : "1040000",
+                "callId" : "c6-1",
+                "note" : "查好了",
+                "seq" : "40",
+                "tool" : "look_up"
+              }
+            ],
+            "taskId" : "t6",
+            "version" : "40",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "Et4BCgJ0NhAoGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aIAgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xYAGSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2l"
+      ],
+      "note" : "步进一步:一步的工具与一句话结果、这一步的调用号都随卡下发"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 41
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_RUNNING",
+            "columnLabel" : "进行中",
+            "dispatchedAtMs" : "1038000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1038000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "38",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1039000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "39",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1040000",
+                "seq" : "40",
+                "text" : "走了一步"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1041000",
+                "seq" : "41",
+                "text" : "走了一步"
+              }
+            ],
+            "instruction" : "把下载目录归档",
+            "kind" : "desktop",
+            "startedAtMs" : "1039000",
+            "stepCount" : 2,
+            "steps" : [
+              {
+                "atMs" : "1040000",
+                "callId" : "c6-1",
+                "note" : "查好了",
+                "seq" : "40",
+                "tool" : "look_up"
+              },
+              {
+                "atMs" : "1041000",
+                "callId" : "c6-2",
+                "note" : "归档好了",
+                "seq" : "41",
+                "tool" : "act"
+              }
+            ],
+            "taskId" : "t6",
+            "version" : "41",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EqECCgJ0NhApGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aIAgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xWh8IKRIDYWN0GgzlvZLmoaPlpb3kuoYg6MQ\/KgRjNi0yYAKSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2lkgEfCCkSB2Rlc2t0b3AY6MQ\/IAIyDOi1sOS6huS4gOatpQ=="
+      ],
+      "note" : "再走一步"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_COMPLETED",
+            "columnLabel" : "完成",
+            "conclusion" : "下载目录归档完成",
+            "dispatchedAtMs" : "1038000",
+            "endedAtMs" : "1042000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1038000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "38",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1039000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "39",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1040000",
+                "seq" : "40",
+                "text" : "走了一步"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1041000",
+                "seq" : "41",
+                "text" : "走了一步"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1042000",
+                "movedTo" : "TASK_COLUMN_COMPLETED",
+                "seq" : "42",
+                "text" : "推到「完成」"
+              }
+            ],
+            "instruction" : "把下载目录归档",
+            "kind" : "desktop",
+            "noticesRead" : 2,
+            "noticesUnread" : 1,
+            "startedAtMs" : "1039000",
+            "stepCount" : 2,
+            "steps" : [
+              {
+                "atMs" : "1040000",
+                "callId" : "c6-1",
+                "note" : "查好了",
+                "seq" : "40",
+                "tool" : "look_up"
+              },
+              {
+                "atMs" : "1041000",
+                "callId" : "c6-2",
+                "note" : "归档好了",
+                "seq" : "41",
+                "tool" : "act"
+              }
+            ],
+            "taskId" : "t6",
+            "usage" : {
+              "cachedInput" : "80",
+              "input" : "100",
+              "output" : "20",
+              "reasoningOutput" : "5",
+              "total" : "120"
+            },
+            "version" : "42",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EvgCCgJ0NhAqGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoBDIG5a6M5oiQOgdkZXNrdG9wQLCtP0iYtT9Q0Mw\/WiAIKBIHbG9va191cBoJ5p+l5aW95LqGIIC9PyoEYzYtMVofCCkSA2FjdBoM5b2S5qGj5aW95LqGIOjEPyoEYzYtMmACahjkuIvovb3nm67lvZXlvZLmoaPlrozmiJB6CghkEBQYUCAFKHiAAQKIAQGSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2lkgEfCCkSB2Rlc2t0b3AY6MQ\/IAIyDOi1sOS6huS4gOatpZIBJwgqEgdkZXNrdG9wGNDMPyABKAQyEuaOqOWIsOOAjOWujOaIkOOAjQ=="
+      ],
+      "note" : "结束:结论与用量随卡下发,卡进「完成」"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 43
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_RUNNING",
+            "columnLabel" : "进行中",
+            "dispatchedAtMs" : "1001000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1001000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "1",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1002000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "2",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STOP",
+                "actor" : "main",
+                "atMs" : "1043000",
+                "seq" : "43",
+                "text" : "要求停止"
+              }
+            ],
+            "instruction" : "把桌面整理一遍",
+            "kind" : "desktop",
+            "startedAtMs" : "1002000",
+            "taskId" : "t1",
+            "version" : "43",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "ErcBCgJ0MRArGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oAjIJ6L+b6KGM5LitOgdkZXNrdG9wQKiMPUiQlD2SASQIARIEbWFpbhiojD0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIAhIHZGVza3RvcBiQlD0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SARwIKxIEbWFpbhi41D8gBDIM6KaB5rGC5YGc5q2i"
+      ],
+      "note" : "手机在在跑的卡上点停止(一元调用不进样例):卡先记一笔「要求停止」,还不换列"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 6,
+            "column_label" : "已停止",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 44
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_STOPPED",
+            "columnLabel" : "已停止",
+            "dispatchedAtMs" : "1001000",
+            "endedAtMs" : "1044000",
+            "failure" : {
+              "detail" : "用户在手机上停的",
+              "reason" : "TASK_FAILURE_REASON_STOPPED",
+              "text" : "已停止:用户在手机上停的"
+            },
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1001000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "1",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1002000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "2",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STOP",
+                "actor" : "main",
+                "atMs" : "1043000",
+                "seq" : "43",
+                "text" : "要求停止"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1044000",
+                "movedTo" : "TASK_COLUMN_STOPPED",
+                "seq" : "44",
+                "text" : "推到「已停止」"
+              }
+            ],
+            "instruction" : "把桌面整理一遍",
+            "kind" : "desktop",
+            "startedAtMs" : "1002000",
+            "taskId" : "t1",
+            "version" : "44",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EqoCCgJ0MRAsGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oBjIJ5bey5YGc5q2iOgdkZXNrdG9wQKiMPUiQlD1QoNw\/ckAIBRoY55So5oi35Zyo5omL5py65LiK5YGc55qEIiLlt7LlgZzmraI655So5oi35Zyo5omL5py65LiK5YGc55qEkgEkCAESBG1haW4YqIw9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAISB2Rlc2t0b3AYkJQ9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEcCCsSBG1haW4YuNQ\/IAQyDOimgeaxguWBnOatopIBKggsEgdkZXNrdG9wGKDcPyABKAYyFeaOqOWIsOOAjOW3suWBnOatouOAjQ=="
+      ],
+      "note" : "干活 Agent 收到停止:卡经流进「已停止」,原因写用户停的"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 6,
+            "column_label" : "已停止",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 44
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 45
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_FAILED",
+            "columnLabel" : "失败",
+            "dispatchedAtMs" : "1003000",
+            "endedAtMs" : "1045000",
+            "failure" : {
+              "detail" : "超时按拒绝",
+              "reason" : "TASK_FAILURE_REASON_APPROVAL_DENIED",
+              "text" : "放行被拒:超时按拒绝"
+            },
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1003000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "3",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1004000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "4",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1005000",
+                "movedTo" : "TASK_COLUMN_AWAITING_APPROVAL",
+                "seq" : "5",
+                "text" : "推到「等放行」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1045000",
+                "movedTo" : "TASK_COLUMN_FAILED",
+                "seq" : "45",
+                "text" : "推到「失败」"
+              }
+            ],
+            "instruction" : "先等放行再动手",
+            "kind" : "desktop",
+            "startedAtMs" : "1004000",
+            "taskId" : "t2",
+            "version" : "45",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EqMCCgJ0MhAtGgdkZXNrdG9wIhXlhYjnrYnmlL7ooYzlho3liqjmiYsoBTIG5aSx6LSlOgdkZXNrdG9wQPibPUjgoz1QiOQ\/cjEIAxoP6LaF5pe25oyJ5ouS57udIhzmlL7ooYzooqvmi5I66LaF5pe25oyJ5ouS57udkgEkCAMSBG1haW4Y+Js9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAQSB2Rlc2t0b3AY4KM9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEqCAUSB2Rlc2t0b3AYyKs9IAEoAzIV5o6o5Yiw44CM562J5pS+6KGM44CNkgEnCC0SB2Rlc2t0b3AYiOQ\/IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CN"
+      ],
+      "note" : "一件失败:等放行的那张超时被拒,原因与 Mac 拼好的那句随卡下发"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 6,
+            "column_label" : "已停止",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 44
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 45
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+          "t2",
+          "t3"
+        ],
+        "older_more" : true
+      },
+      "events" : [
+
+      ],
+      "events_b64" : [
+
+      ],
+      "finished" : {
+        "reply" : {
+          "cards" : [
+            {
+              "column" : "TASK_COLUMN_FAILED",
+              "columnLabel" : "失败",
+              "dispatchedAtMs" : "1003000",
+              "endedAtMs" : "1045000",
+              "failure" : {
+                "detail" : "超时按拒绝",
+                "reason" : "TASK_FAILURE_REASON_APPROVAL_DENIED",
+                "text" : "放行被拒:超时按拒绝"
+              },
+              "handlings" : [
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "main",
+                  "atMs" : "1003000",
+                  "movedTo" : "TASK_COLUMN_DISPATCHED",
+                  "seq" : "3",
+                  "text" : "推到「已派」"
+                },
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "desktop",
+                  "atMs" : "1004000",
+                  "movedTo" : "TASK_COLUMN_RUNNING",
+                  "seq" : "4",
+                  "text" : "推到「进行中」"
+                },
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "desktop",
+                  "atMs" : "1005000",
+                  "movedTo" : "TASK_COLUMN_AWAITING_APPROVAL",
+                  "seq" : "5",
+                  "text" : "推到「等放行」"
+                },
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "desktop",
+                  "atMs" : "1045000",
+                  "movedTo" : "TASK_COLUMN_FAILED",
+                  "seq" : "45",
+                  "text" : "推到「失败」"
+                }
+              ],
+              "instruction" : "先等放行再动手",
+              "kind" : "desktop",
+              "startedAtMs" : "1004000",
+              "taskId" : "t2",
+              "version" : "45",
+              "worker" : "desktop"
+            },
+            {
+              "column" : "TASK_COLUMN_COMPLETED",
+              "columnLabel" : "完成",
+              "conclusion" : "整理完了",
+              "dispatchedAtMs" : "1006000",
+              "endedAtMs" : "1009000",
+              "handlings" : [
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "main",
+                  "atMs" : "1006000",
+                  "movedTo" : "TASK_COLUMN_DISPATCHED",
+                  "seq" : "6",
+                  "text" : "推到「已派」"
+                },
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "desktop",
+                  "atMs" : "1007000",
+                  "movedTo" : "TASK_COLUMN_RUNNING",
+                  "seq" : "7",
+                  "text" : "推到「进行中」"
+                },
+                {
+                  "action" : "TASK_HANDLING_ACTION_STEPPED",
+                  "actor" : "desktop",
+                  "atMs" : "1008000",
+                  "seq" : "8",
+                  "text" : "走了一步"
+                },
+                {
+                  "action" : "TASK_HANDLING_ACTION_MOVED",
+                  "actor" : "desktop",
+                  "atMs" : "1009000",
+                  "movedTo" : "TASK_COLUMN_COMPLETED",
+                  "seq" : "9",
+                  "text" : "推到「完成」"
+                }
+              ],
+              "instruction" : "早先的完成",
+              "kind" : "desktop",
+              "startedAtMs" : "1007000",
+              "stepCount" : 1,
+              "steps" : [
+                {
+                  "atMs" : "1008000",
+                  "callId" : "c3-1",
+                  "note" : "查好了",
+                  "seq" : "8",
+                  "tool" : "look_up"
+                }
+              ],
+              "taskId" : "t3",
+              "version" : "9",
+              "worker" : "desktop"
+            }
+          ],
+          "more" : true,
+          "nextCursor" : "cursor-2"
+        },
+        "reply_b64" : "CqMCCgJ0MhAtGgdkZXNrdG9wIhXlhYjnrYnmlL7ooYzlho3liqjmiYsoBTIG5aSx6LSlOgdkZXNrdG9wQPibPUjgoz1QiOQ\/cjEIAxoP6LaF5pe25oyJ5ouS57udIhzmlL7ooYzooqvmi5I66LaF5pe25oyJ5ouS57udkgEkCAMSBG1haW4Y+Js9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAQSB2Rlc2t0b3AY4KM9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEqCAUSB2Rlc2t0b3AYyKs9IAEoAzIV5o6o5Yiw44CM562J5pS+6KGM44CNkgEnCC0SB2Rlc2t0b3AYiOQ\/IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CNCpECCgJ0MxAJGgdkZXNrdG9wIg\/ml6nlhYjnmoTlrozmiJAoBDIG5a6M5oiQOgdkZXNrdG9wQLCzPUiYuz1Q6Mo9WiAICBIHbG9va191cBoJ5p+l5aW95LqGIIDDPSoEYzMtMWABagzmlbTnkIblrozkuoaSASQIBhIEbWFpbhiwsz0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIBxIHZGVza3RvcBiYuz0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8ICBIHZGVza3RvcBiAwz0gAjIM6LWw5LqG5LiA5q2lkgEnCAkSB2Rlc2t0b3AY6Mo9IAEoBDIS5o6o5Yiw44CM5a6M5oiQ44CNEAEaCGN1cnNvci0y",
+        "request" : {
+          "cursor" : "cursor-1",
+          "limit" : 2
+        },
+        "request_b64" : "EAIaCGN1cnNvci0x"
+      },
+      "note" : "顺着首条给的游标翻已结束的:更早的一批(旧 → 新)到头了"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 6,
+            "column_label" : "已停止",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 44
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 45
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 1,
+            "steps_in_hand" : 1,
+            "task_id" : "t3",
+            "version" : 9
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+          "t2",
+          "t3"
+        ],
+        "older_more" : true
+      },
+      "events" : [
+
+      ],
+      "events_b64" : [
+
+      ],
+      "note" : "服务端停机:流以 UNAVAILABLE(stream_cancelled) 收尾",
+      "stream_ended" : {
+        "code" : "UNAVAILABLE",
+        "reason" : "stream_cancelled"
+      }
+    }
+  ]
+}
