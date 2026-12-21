@@ -46,11 +46,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.approvals.ApprovalNotice
+import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.FeedItem
 import com.gaozimeng.vela.android.chat.buildFeed
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.components.ScrimBack
 import com.gaozimeng.vela.android.ui.components.StatusDot
@@ -72,6 +75,9 @@ import kotlinx.coroutines.launch
  * 对话页:配对过之后的主页(第 4 步起)。消息列表按轮分组铺满整屏,顶栏与输入条浮在它上面
  * (照 Mac 对话窗口的拼法,docs/design/chat-window.md);连接状态页从顶栏进。
  *
+ * 输入卡片的上方出一叠放行卡([ApprovalStack],docs/design/chat-window.md「手机上的对话页」):
+ * 状态由进程级的放行中心镜像前台服务那条流,这里只读。
+ *
  * 列表是反向的:最末一条钉在屏幕底,流式的新内容自己把它顶上去(Mac 的做法:自动滚动不加动画),
  * 用户往上翻就不动,翻回底接着跟;点「进行中」那行也是滚回底。翻页在接近最顶(反向列表的高号端)时触发。
  */
@@ -83,6 +89,12 @@ fun ChatScreen(
     onOpenStatus: () -> Unit,
     modifier: Modifier = Modifier,
     now: Long = System.currentTimeMillis(),
+    approvals: ApprovalState = ApprovalState(),
+    answeringIds: Set<String> = emptySet(),
+    approvalNotice: ApprovalNotice? = null,
+    highlightId: String? = null,
+    onAnswer: (String, ApprovalDecision) -> Unit = { _, _ -> },
+    onDismissApprovalNotice: () -> Unit = {},
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -107,14 +119,17 @@ fun ChatScreen(
 
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         if (chatState.rows.isEmpty() && pending.isEmpty()) {
-            // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)
-            Text(
-                text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
-                style = VelaType.body,
-                color = VelaColors.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
-            )
+            // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
+            // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
+            Box(Modifier.fillMaxSize().padding(bottom = bottomClear)) {
+                Text(
+                    text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
+                    style = VelaType.body,
+                    color = VelaColors.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
+                )
+            }
         }
         FeedList(
             feed = feed,
@@ -161,11 +176,23 @@ fun ChatScreen(
                 .heightIn(min = InputFadeHeight)
                 .onSizeChanged { inputBarHeight = it.height },
         ) {
-            ChatInputBar(
-                running = chatState.running,
-                onSend = chat::send,
-                onStop = chat::stop,
-            )
+            Column {
+                ApprovalStack(
+                    state = approvals,
+                    answeringIds = answeringIds,
+                    notice = approvalNotice,
+                    highlightId = highlightId,
+                    onAnswer = onAnswer,
+                    onDismissNotice = onDismissApprovalNotice,
+                    now = now,
+                    modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp),
+                )
+                ChatInputBar(
+                    running = chatState.running,
+                    onSend = chat::send,
+                    onStop = chat::stop,
+                )
+            }
         }
     }
 }
