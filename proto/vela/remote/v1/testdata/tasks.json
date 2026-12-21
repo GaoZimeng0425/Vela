@@ -521,14 +521,6 @@
             "version" : 37
           },
           {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
-          },
-          {
             "column" : 1,
             "column_label" : "已派",
             "step_count" : 0,
@@ -545,64 +537,6 @@
         "older_more" : false
       },
       "events" : [
-        {
-          "updated" : {
-            "column" : "TASK_COLUMN_COMPLETED",
-            "columnLabel" : "完成",
-            "conclusion" : "整理完了",
-            "dispatchedAtMs" : "1006000",
-            "endedAtMs" : "1009000",
-            "handlings" : [
-              {
-                "action" : "TASK_HANDLING_ACTION_MOVED",
-                "actor" : "main",
-                "atMs" : "1006000",
-                "movedTo" : "TASK_COLUMN_DISPATCHED",
-                "seq" : "6",
-                "text" : "推到「已派」"
-              },
-              {
-                "action" : "TASK_HANDLING_ACTION_MOVED",
-                "actor" : "desktop",
-                "atMs" : "1007000",
-                "movedTo" : "TASK_COLUMN_RUNNING",
-                "seq" : "7",
-                "text" : "推到「进行中」"
-              },
-              {
-                "action" : "TASK_HANDLING_ACTION_STEPPED",
-                "actor" : "desktop",
-                "atMs" : "1008000",
-                "seq" : "8",
-                "text" : "走了一步"
-              },
-              {
-                "action" : "TASK_HANDLING_ACTION_MOVED",
-                "actor" : "desktop",
-                "atMs" : "1009000",
-                "movedTo" : "TASK_COLUMN_COMPLETED",
-                "seq" : "9",
-                "text" : "推到「完成」"
-              }
-            ],
-            "instruction" : "早先的完成",
-            "kind" : "desktop",
-            "startedAtMs" : "1007000",
-            "stepCount" : 1,
-            "steps" : [
-              {
-                "atMs" : "1008000",
-                "callId" : "c3-1",
-                "note" : "查好了",
-                "seq" : "8",
-                "tool" : "look_up"
-              }
-            ],
-            "taskId" : "t3",
-            "version" : "9",
-            "worker" : "desktop"
-          }
-        },
         {
           "updated" : {
             "column" : "TASK_COLUMN_DISPATCHED",
@@ -626,7 +560,6 @@
         }
       ],
       "events_b64" : [
-        "EpECCgJ0MxAJGgdkZXNrdG9wIg\/ml6nlhYjnmoTlrozmiJAoBDIG5a6M5oiQOgdkZXNrdG9wQLCzPUiYuz1Q6Mo9WiAICBIHbG9va191cBoJ5p+l5aW95LqGIIDDPSoEYzMtMWABagzmlbTnkIblrozkuoaSASQIBhIEbWFpbhiwsz0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIBxIHZGVza3RvcBiYuz0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8ICBIHZGVza3RvcBiAwz0gAjIM6LWw5LqG5LiA5q2lkgEnCAkSB2Rlc2t0b3AY6Mo9IAEoBDIS5o6o5Yiw44CM5a6M5oiQ44CN",
         "ElsKAnQ2ECYaB2Rlc2t0b3AiFeaKiuS4i+i9veebruW9leW9kuahoygBMgblt7LmtL5AsK0\/kgEkCCYSBG1haW4YsK0\/IAEoATIS5o6o5Yiw44CM5bey5rS+44CN"
       ],
       "note" : "新派一件:没见过的卡,加上"
@@ -665,14 +598,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 2,
@@ -762,14 +687,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 2,
@@ -876,14 +793,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 2,
@@ -1004,14 +913,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 4,
@@ -1155,14 +1056,6 @@
           {
             "column" : 4,
             "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
@@ -1255,14 +1148,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 4,
@@ -1377,14 +1262,6 @@
           {
             "column" : 4,
             "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
@@ -1492,14 +1369,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 4,
@@ -1681,14 +1550,6 @@
             "steps_in_hand" : 20,
             "task_id" : "t5",
             "version" : 37
-          },
-          {
-            "column" : 4,
-            "column_label" : "完成",
-            "step_count" : 1,
-            "steps_in_hand" : 1,
-            "task_id" : "t3",
-            "version" : 9
           },
           {
             "column" : 4,

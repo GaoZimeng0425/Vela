@@ -248,7 +248,8 @@ struct TaskFlowFixtureTests {
             applied = events.count
         }
 
-        /// 开一条流:首条是整份,手机整份换掉;账从它起(每张已下发的卡的版本记下,服务端也这样对齐)
+        /// 开一条流:首条是整份,手机整份换掉。版本账从全部的卡起(首份没带上的更早已结束卡也记下:
+        /// 没变就不推,变了才推),服务端也这样对齐
         private func open(_ client: Client, note: String) async throws {
             let before = box.count
             let box = self.box
@@ -262,7 +263,7 @@ struct TaskFlowFixtureTests {
             guard case .snapshot(let snapshot) = first.kind else {
                 Issue.record("首条应是整份,实际:\(first.kind)"); return
             }
-            known = Dictionary(snapshot.cards.map { ($0.taskID, $0.version) },
+            known = Dictionary(source.cards().map { ($0.taskID, $0.version) },
                                uniquingKeysWith: { first, _ in first })
             phone.apply(first)
             steps.append(Step(note: note, open: limit, events: [first], after: phone))

@@ -46,7 +46,8 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
     ) async throws {
         let finishedLimit = Self.clampLimit(request.finishedLimit)
         // 整份在主线程上同步算完,算的这一刻与打开是同一拍:之后卡变了由 broadcast 对账、逐条推整份
-        let page = Self.snapshotPage(source.cards(), finishedLimit: finishedLimit)
+        let current = source.cards()
+        let page = Self.snapshotPage(current, finishedLimit: finishedLimit)
         var snapshot = Vela_Remote_V1_TaskSnapshot()
         snapshot.cards = page.cards.map(Self.streamCard)
         snapshot.moreFinished = page.moreFinished
@@ -54,7 +55,9 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
             snapshot.nextCursor = cursor(oldest)
         }
 
-        let stream = registerStream(known: Dictionary(uniqueKeysWithValues: page.cards.map { ($0.taskID, $0.version) }))
+        // 版本账从全部的卡起,不只首份带上的那些:更早的已结束卡这次没带,但没变就不推(契约:任一张卡有变才推)
+        let stream = registerStream(known: Dictionary(
+            current.map { ($0.taskID, $0.version) }, uniquingKeysWith: { first, _ in first }))
         defer { unregisterStream(id: stream.id) }
 
         try await relayRemoteStream(
