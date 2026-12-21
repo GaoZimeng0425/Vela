@@ -38,6 +38,10 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            // 连接层与视图模型的诊断日志走 android.util.Log;JVM 单元测试没有框架,
+            // 让未 mock 的 android.* 调用安全地回默认值(不抛「not mocked」)。
+            // 这里的测试不依赖 android.* 的返回值,风险只在「漏 mock 却没被发现」,现有测试不受影响。
+            isReturnDefaultValues = true
             all {
                 // Robolectric、Compose 与进程内的 gRPC 假服务端在同一个 JVM 里,默认的堆不够
                 it.maxHeapSize = "2g"
@@ -144,6 +148,8 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.zxing.core)
+    // 回复正文是 markdown:commonmark 同步解析,渲染自己写最小集(结构借 herdr 的 ui/markdown,不整份搬)
+    implementation(libs.commonmark)
     implementation(libs.grpc.kotlin.stub)
     implementation(libs.grpc.okhttp)
     implementation(libs.grpc.protobuf)

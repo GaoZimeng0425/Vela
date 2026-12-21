@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.net
 
+import android.util.Log
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.data.Target
 import com.gaozimeng.vela.android.data.splitTarget
@@ -65,12 +66,15 @@ class GrpcRemoteLink(
 
         data class Refused(val reason: String) : Probe
 
-        /** 其余的错:多半是连接断了 */
-        data object Failed : Probe
+        /** 其余的错:多半是连接断了(带上 gRPC 状态码,给日志) */
+        data class Failed(val status: String) : Probe
     }
 
     private val _state = MutableStateFlow<LinkState>(LinkState.Unpaired)
     override val state: StateFlow<LinkState> = _state.asStateFlow()
+
+    private val _session = MutableStateFlow<RemoteSession?>(null)
+    override val session: StateFlow<RemoteSession?> = _session.asStateFlow()
 
     /** 在跑的那一轮;停的时候取消 */
     private var run: Job? = null
@@ -81,6 +85,7 @@ class GrpcRemoteLink(
     }
 
     override fun stop() {
+        Log.i(TAG, "停:不再连 Mac")
         stopRun()
         _state.value = LinkState.Unpaired
     }
@@ -96,12 +101,14 @@ class GrpcRemoteLink(
         while (coroutineContext.isActive) {
             for ((index, address) in pairing.hosts.withIndex()) {
                 val target = splitTarget(address) ?: continue
+                Log.i(TAG, "试地址 $address(第 ${index + 1}/${pairing.hosts.size} 个)")
                 // 第一轮挨个报「正在连」;已经有一轮没成之后保持「连不上」,直到哪个地址真的连上
                 if (failedRounds == 0) _state.value = LinkState.Connecting(address, index + 1, pairing.hosts.size)
                 if (hold(pairing.token, address, target, index, pairing.hosts.size) == HoldOutcome.Terminal) return
             }
             failedRounds += 1
             _state.value = LinkState.Unreachable(pairing.hosts.size)
+            Log.i(TAG, "${pairing.hosts.size} 个地址都没连上,歇 $backoff 毫秒再来")
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(maxBackoffMs)
         }
@@ -116,9 +123,13 @@ class GrpcRemoteLink(
         total: Int,
     ): HoldOutcome {
         var channel: ManagedChannel? = null
+        var published = false
         try {
             channel = dial(target.host, target.port)
-            if (!awaitReady(channel, switchAfterMs)) return HoldOutcome.Rotate
+            if (!awaitReady(channel, switchAfterMs)) {
+                Log.i(TAG, "地址 $address $switchAfterMs 毫秒没就绪,换下一个")
+                return HoldOutcome.Rotate
+            }
             _state.value = LinkState.Connecting(address, index + 1, total)
             var since = 0L
             var failingSince = -1L
@@ -129,29 +140,43 @@ class GrpcRemoteLink(
                         if (since == 0L) {
                             since = now()
                             onAddressProven(address)
+                            // 对上版本才算连上:对话流从这一刻起共用这条通道与令牌
+                            _session.value = RemoteSession(channel, token)
+                            published = true
+                            Log.i(
+                                TAG,
+                                "会话发布($address):对上版本 ${result.version.appVersion}(构建 ${result.version.build}," +
+                                    "契约 ${result.version.contract} 第 ${result.version.contractRevision} 版)",
+                            )
                         }
                         _state.value = LinkState.Connected(address, result.version, since, now())
                         delay(probeEveryMs)
                     }
 
                     Probe.TokenRejected -> {
+                        Log.w(TAG, "令牌被拒($address):Mac 不认这枚配对令牌,停下等重新配对")
                         _state.value = LinkState.TokenRejected(address)
                         return HoldOutcome.Terminal
                     }
 
                     is Probe.Refused -> {
+                        Log.w(TAG, "来源被拒($address):${result.reason}")
                         failingSince = -1
                         _state.value = LinkState.Refused(address, result.reason)
                         delay(probeEveryMs)
                     }
 
-                    Probe.Failed -> {
+                    is Probe.Failed -> {
                         // 连着的那头断了,或者通道是好的、调用却成不了:留在这个地址上等它恢复,
                         // 断了超过 switchAfterMs 才换下一个
+                        Log.w(TAG, "对版本没成($address):${result.status}")
                         if (failingSince < 0) failingSince = now()
                         _state.value = LinkState.Connecting(address, index + 1, total)
                         val left = switchAfterMs - (now() - failingSince)
-                        if (left <= 0) return HoldOutcome.Rotate
+                        if (left <= 0) {
+                            Log.i(TAG, "地址 $address 连不上超过 $switchAfterMs 毫秒,换下一个")
+                            return HoldOutcome.Rotate
+                        }
                         if (!awaitReady(channel, left)) return HoldOutcome.Rotate
                         delay(RETRY_PAUSE_MS)
                     }
@@ -159,7 +184,10 @@ class GrpcRemoteLink(
             }
             return HoldOutcome.Rotate
         } finally {
+            // 离开这个地址:先停通道(在途调用一并取消),再撤会话
             channel?.shutdownNow()
+            _session.value = null
+            if (published) Log.i(TAG, "会话撤销($address)")
         }
     }
 
@@ -226,7 +254,7 @@ class GrpcRemoteLink(
 
             // MetaService 整个没注册:Mac 上的 Vela 比这一版旧
             Status.Code.UNIMPLEMENTED -> Probe.Refused(OLD_MAC_REASON)
-            else -> Probe.Failed
+            else -> Probe.Failed(status.code.toString())
         }
 
     private companion object {
@@ -246,6 +274,9 @@ class GrpcRemoteLink(
 
         /** 通道是好的、调用却成不了时,两次之间歇一下 */
         const val RETRY_PAUSE_MS = 1_000L
+
+        /** 诊断日志的 tag */
+        const val TAG = "VelaLink"
 
         const val DEFAULT_REFUSED_REASON = "Mac 不接受来自这个地址的连接"
         const val OLD_MAC_REASON = "Mac 上的 Vela 版本太旧,不支持手机遥控"
