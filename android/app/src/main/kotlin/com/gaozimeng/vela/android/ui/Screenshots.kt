@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -402,8 +403,10 @@ internal fun ChatDisconnectedPreview() {
 }
 
 /**
- * 应用图标(自适应图标,`mipmap-anydpi-v26/ic_launcher.xml`):背景与前景按 216dp 画出来,
- * 套圆形 mask(启动器最常见的形状)。守构图与用色:帆居中、完整没被裁、渐变方向对。
+ * 应用图标(自适应图标,`mipmap-anydpi-v26/ic_launcher.xml`)按启动器的裁法画:
+ * 画布 216dp,外层可见圆取画布的 2/3(自适应图标规范:108dp 画布、可见 72dp、66dp 安全区;
+ * 2 倍下即画布 216、可见 144),两层 Image 用 requiredSize 画满 216dp、居中,超出可见圆的被裁掉:父容器只有可见圆那么大,普通 size 会被父约束夹回去,画布就整个缩进了可见圆里。
+ * 守构图与用色:帆约占可见圆直径的 64%(46/72,与 Mac 的 530/824 一致)、完整没被裁、渐变方向对。
  * Robolectric 画不出系统对 adaptive icon 的真实渲染(mask 由启动器套),真机桌面上的样子没验。
  */
 @Preview(name = "Launcher icon", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
@@ -411,20 +414,24 @@ internal fun ChatDisconnectedPreview() {
 internal fun LauncherIconPreview() {
     VelaTheme {
         Box(Modifier.fillMaxSize().padding(DesignTokens.Spacing.xl.dp), contentAlignment = Alignment.Center) {
+            // 画布与可见圆:216 = 108dp 画布的 2 倍;可见 144 = 216 × 2/3
+            val iconCanvas = 216.dp
+            val iconVisible = iconCanvas * 2 / 3
             Box(
                 Modifier
-                    .size(216.dp)
+                    .size(iconVisible)
                     .clip(CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_background),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.requiredSize(iconCanvas),
                 )
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.requiredSize(iconCanvas),
                 )
             }
         }
