@@ -432,9 +432,14 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, sessions: sessions, upgrade: upgrade, releasePointing: { snapshotter.releasePointing() },
-            archiver: memoryArchiver))
+            approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
+            releasePointing: { snapshotter.releasePointing() }, archiver: memoryArchiver))
         self.agents = agents
+        // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
+        // 派出去的活,任务结果带上这段时间的问题
+        mcp.onAgentProblem = { [weak agents] problem in
+            Task { @MainActor in agents?.noteMCPProblem(problem) }
+        }
         // 收音期间的指点(ADR-0019 P2):工具栏浮在状态浮窗旁(浮窗的玻璃卡摆定了就通知它挪),覆盖窗收手势,
         // 工具键按住装填。这一场的指点钉住的元素:话交出去了归 PointingPins 管,没交出去由控制器当场放掉
         let pointingKeys = PointingKeySource()

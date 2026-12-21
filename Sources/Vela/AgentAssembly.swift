@@ -1,6 +1,7 @@
 import AgentCore
 import EventCore
 import Foundation
+import MCPServer
 import Memory
 import Session
 import TaskBoard
@@ -20,6 +21,11 @@ final class AgentAssembly {
     let hub: EventHub
     let board: TaskLedger
     private let sessions: AgentSessions
+    /// MCP 这一路的接线:问题路由到主 Agent、任务收尾取事实交给池子(ADR-0018)
+    private let mcp: MCPMounting?
+    /// 主 Agent 最近一次为同一件 MCP 问题插话的时刻(键 = server:类别);窗口内不重复插——
+    /// 那句话已在账上,反复插只是吵
+    private var steered: [String: Date] = [:]
     private let feed: ChatFeed
     /// 指点钉住的元素什么时候放(ADR-0024 第 6 步:钉到下一句带指点的话或这件事做完)
     let pins: PointingPins
@@ -43,6 +49,8 @@ final class AgentAssembly {
         let workers: [WorkerAgentRunner]
         let approvals: TaskCardApprover
         let sessions: AgentSessions
+        /// MCP 这一路的接线(ADR-0018):任务收尾取这段时间的问题带进结果;nil = 不接(测试)
+        var mcp: MCPMounting? = nil
         /// 首次启动把旧记录转成事件日志(ADR-0033 第 6 节):在主 Agent 接回上一场对话之前做完,交回要在对话窗口里
         /// 各占一行的报告(没有旧记录、或转过一次了就是空)。nil = 不转(测试)
         var upgrade: Task<[String], Never>?
@@ -61,6 +69,7 @@ final class AgentAssembly {
         workers = parts.workers
         approvals = parts.approvals
         sessions = parts.sessions
+        mcp = parts.mcp
         feed = parts.feed
         archiver = parts.archiver
         bridge = TaskFeedBridge(feed: parts.feed)
@@ -95,6 +104,24 @@ final class AgentAssembly {
     func utterance(_ captured: CapturedUtterance) {
         pins.hold(captured.pointedCount)
         entries.utterance(captured)
+    }
+
+    // MARK: - MCP 出了问题(2026-12-21,ADR-0018)
+
+    /// 同一件事多久内不往主 Agent 的账上重复插
+    static let steerRepeatWindow: TimeInterval = 1_800
+
+    /// MCP 出了问题让该知道的 agent 知道:挂了这个 server 的干活 Agent,正在跑的往那次运行的插队格捎一句事实
+    /// (池子自己按 profile 过滤);主 Agent 自己挂了这个 server、且正在一轮里跑的,同样捎一句——
+    /// 同一件事半个钟内不重复(那句话已在账上,反复插只是吵)。都不在跑就不动:问题记在 MCP 接线里,
+    /// 任务结果会带上,主 Agent 下一轮开工准备也会再遇一次、再捎一次。只给事实,不替它决定下一步
+    func noteMCPProblem(_ problem: MCPProblem) {
+        pool?.noteMCPProblem(problem)
+        guard main.profile.mcpServers.contains(problem.server), main.isRunning else { return }
+        let key = "\(problem.server):\(problem.kind.rawValue)"
+        if let last = steered[key], last.timeIntervalSinceNow > -Self.steerRepeatWindow { return }
+        steered[key] = Date()
+        main.steer(title: "MCP server「\(problem.server)」", text: problem.agentNotice)
     }
 
     /// 主 Agent 闲下来、看板上没有在途任务、入口也没有还没交给 hub 的话:放掉指点钉住的元素
@@ -132,7 +159,7 @@ final class AgentAssembly {
         let hub = self.hub
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary, eventsUnderRoot: { root in
             (try? await hub.store?.events(rootSeq: root).events) ?? []
-        })
+        }, mcp: mcp)
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook)

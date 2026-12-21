@@ -1,4 +1,5 @@
 import Foundation
+import MCPServer
 import Testing
 @testable import AgentCore
 @testable import EventCore
@@ -57,6 +58,7 @@ struct AgentAssemblyTests {
     }
 
     private func makeRig(store: EventStore, sessions: AgentSessions = AgentSessions(), main mainModel: Model, worker workerModel: Model,
+                         mainProfile: AgentProfile = .main, mcp: MCPMounting? = nil,
                          said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -74,10 +76,11 @@ struct AgentAssemblyTests {
                               frontmostBundleID: { nil }, landing: { $0 })
         }
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
-        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), sessions: sessions, feed: feed,
-                                   context: InFlightTasksContext(board: board))
+        let main = MainAgentRunner(profile: mainProfile, model: mainModel, tools: tools, status: Panel(), sessions: sessions,
+                                   feed: feed, context: InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, sessions: sessions, releasePointing: {}, archiver: archiver))
+                                         approvals: approvals, sessions: sessions, mcp: mcp, releasePointing: {},
+                                         archiver: archiver))
         let capture = UtteranceCapture(transcriber: Transcriber(said), status: Panel(), selectedText: { selection },
                                        onUtterance: { agents.utterance($0) })
         let dictation = HoldingDictation()
@@ -98,6 +101,51 @@ struct AgentAssemblyTests {
         signal.watch(feed.objectWillChange)
         entries.onDrained { signal.fire() }
         return signal
+    }
+
+    @Test("MCP 出了问题让主 Agent 知道:挂了这个 server、正在跑,下一步读到一句事实;同一件在窗口内不重复插;窗口内另一件照插")
+    func mcpProblemReachesMain() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-assembly-mcp-\(UUID().uuidString)").appendingPathComponent("mcp.json")
+        let mounting = MCPMounting(configURL: url) { _ in }
+        let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "你是测试", mcpServers: ["lab"])
+        let mainModel = Model([MainAgentNodeTests.call("search_history", ["query": "x"]),
+                               MainAgentNodeTests.call("search_history", ["query": "y"]),
+                               WorkerAgentPoolTests.say("查好了")], holding: [2])
+        let rig = await makeRig(store: .inMemory(), main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]),
+                                mainProfile: profile, mcp: mounting)
+        rig.main.receive(MainAgentInput.person(id: "event:1", source: .text, transcript: "你好"))
+        try await rig.until { mainModel.requests.count == 1 }
+        // 第一次:进插队格,下一步读到
+        rig.agents.noteMCPProblem(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(x),2秒后再试"))
+        mainModel.release(2)
+        try await rig.until { mainModel.requests.count == 2 }
+        #expect(userTexts(mainModel.requests[1]).last
+                == "〔系统 · MCP server「lab」〕\nMCP server「lab」没启动好(x),2秒后再试,挂载它的工具这次没挂上。")
+        // 同一件事再来:半个钟内不重复;换一种事(进程退出)是另一件,照插
+        rig.agents.noteMCPProblem(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(x),4秒后再试"))
+        rig.agents.noteMCPProblem(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了"))
+        await rig.main.settle()
+        let third = userTexts(mainModel.requests[2])
+        #expect(third.last
+                == "〔系统 · MCP server「lab」〕\nMCP server「lab」进程退出了,它的工具现在用不了,要等它重新连上。")
+        // 同一件事只插过一次:这里只有第 2 步读到的那条,没有第二回插的
+        #expect(third.filter { $0.contains("没启动好") }.count == 1)
+    }
+
+    @Test("MCP 出了问题,主 Agent 没挂这个 server、或没在跑:不插话")
+    func mcpProblemSkippedForMain() async throws {
+        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        let rig = await makeRig(store: .inMemory(), main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]))
+        let problem = MCPProblem(server: "lab", kind: .crashed, message: "进程退出了")
+        rig.agents.noteMCPProblem(problem)  // 空闲
+        #expect(rig.main.pendingInputIDs.isEmpty)
+        rig.main.receive(MainAgentInput.person(id: "event:1", source: .text, transcript: "你好"))
+        try await rig.until { mainModel.requests.count == 1 }
+        rig.agents.noteMCPProblem(problem)  // 在跑,但内建的 main 不挂 lab
+        #expect(rig.main.pendingInputIDs.isEmpty)
+        mainModel.release(1)
+        await rig.main.settle()
     }
 
     @Test("接上记忆:看板重放完开始跟着写任务档案,主 Agent 的检查点入账交给记忆存一份")
