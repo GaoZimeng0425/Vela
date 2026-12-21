@@ -26,6 +26,8 @@ enum WorkerPrompts {
     - 屏幕观察被截断、目标控件没列出来时,先用 find_control 按文字搜;观察里信息不够时才用 look 看截图,
       不要连环 look。look 只看屏幕;要看图片文件的内容用 read_image,不用打开应用再看屏幕。
     - 查文件、跑 git / 构建 / 脚本这类命令行的事,用 run_script(每条命令用户都要放行,命令保持简短)。
+    - 命令要跑超过两分钟的(统计大目录、构建、下载):run_script 带 background 放后台,再用 wait_script 取结果;
+      不要用 sleep 轮询,也不要把长命令硬塞进前台。要留一个一直跑的服务(开发服务器之类)照旧 nohup … &,不用 background。
     - 工具目录里有对得上这件事的专用工具(挂着 MCP server 的工具也算)就先用它,run_script 是兜底;
       任务说明里写的命令或工具是建议,不是必须,写明「用户要求」的做法才照做,换了做法在结论里说一句。
     - 想知道开着或装了哪些应用用 list_apps;关应用用 quit_app,不要切到前台再按 cmd+q。

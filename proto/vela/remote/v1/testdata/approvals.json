@@ -1,0 +1,565 @@
+{
+  "scenario" : "phone-approvals",
+  "steps" : [
+    {
+      "after" : {
+        "endings" : [
+
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r1"
+        ]
+      },
+      "events" : [
+        {
+          "serverTimeMs" : "1000000000",
+          "snapshot" : {
+            "pending" : [
+              {
+                "alwaysScope" : "命令头「git status」",
+                "command" : "git status -s --long",
+                "createdAtMs" : "1000000000",
+                "deadlineMs" : "1000002000",
+                "question" : "执行命令?",
+                "requestId" : "r1",
+                "taskId" : "t-1",
+                "taskInstruction" : "整理下载目录",
+                "taskKind" : "desktop"
+              }
+            ]
+          }
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "CnQKcgoCcjESA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MhRnaXQgc3RhdHVzIC1zIC0tbG9uZzoZ5ZG95Luk5aS044CMZ2l0IHN0YXR1c+OAjUCAlOvcA0jQo+vcAyCAlOvcAw=="
+      ],
+      "note" : "开流:首条是此刻在等的全部,已有一张挂着的卡",
+      "open" : {
+
+      }
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
+            "requestId" : "r1",
+            "taskId" : "t-1",
+            "text" : "已在 Mac 上放行"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "GiMKAnIxEgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuaUvuihjCCAlOvcAw=="
+      ],
+      "note" : "在 Mac 上放行:结局写明是 Mac 答的"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r2"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "createdAtMs" : "1000060000",
+            "deadlineMs" : "1000062000",
+            "question" : "调用 MCP 工具?",
+            "requestId" : "r2",
+            "taskId" : "main",
+            "taskInstruction" : "读不出"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "EjUKAnIyEgRtYWluGgnor7vkuI3lh7oqEuiwg+eUqCBNQ1Ag5bel5YW3P0Dg6O7cA0iw+O7cAyCAlOvcAw=="
+      ],
+      "note" : "新挂一张:主 Agent 的放行,没有任务卡(说明「读不出」、没有「始终允许」)"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED",
+            "requestId" : "r2",
+            "taskId" : "main",
+            "text" : "已在手机上放行"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "GiUKAnIyEgRtYWluGAEgAioV5bey5Zyo5omL5py65LiK5pS+6KGMIICU69wD"
+      ],
+      "note" : "手机经 Answer 放行(一元调用不进样例):结局写明是手机答的"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r3"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "command" : "rm -rf ~\/Library\/Caches\/VelaFixtureDemo",
+            "createdAtMs" : "1000120000",
+            "deadlineMs" : "1000122000",
+            "question" : "执行命令?",
+            "requestId" : "r3",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "EmoKAnIzEgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIncm0gLXJmIH4vTGlicmFyeS9DYWNoZXMvVmVsYUZpeHR1cmVEZW1vQMC98twDSJDN8twDIICU69wD"
+      ],
+      "note" : "新挂一张:时限拨得很短,先记下它挂出来"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "outcome" : "APPROVAL_OUTCOME_TIMED_OUT",
+            "requestId" : "r3",
+            "taskId" : "t-1",
+            "text" : "超时按拒绝"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "GhwKAnIzEgN0LTEYAyoP6LaF5pe25oyJ5ouS57udIIDxxt4D"
+      ],
+      "note" : "把时钟拨过时限,没人答:按拒绝收尾"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r4"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "command" : "make clean",
+            "createdAtMs" : "1000180000",
+            "deadlineMs" : "1000182000",
+            "question" : "执行命令?",
+            "requestId" : "r4",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "Ek0KAnI0EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIKbWFrZSBjbGVhbkCgkvbcA0jwofbcAyCA8cbeAw=="
+      ],
+      "note" : "新挂一张"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "outcome" : "APPROVAL_OUTCOME_RUN_STOPPED",
+            "requestId" : "r4",
+            "taskId" : "t-1",
+            "text" : "任务被停止,按拒绝"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "GiYKAnI0EgN0LTEYBCoZ5Lu75Yqh6KKr5YGc5q2iLOaMieaLkue7nSCA8cbeAw=="
+      ],
+      "note" : "运行被停:挂着的卡立即按拒绝收尾,不白挂"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r5"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "alwaysScope" : "命令头「ls」",
+            "command" : "ls -la",
+            "createdAtMs" : "1000240000",
+            "deadlineMs" : "1000242000",
+            "question" : "执行命令?",
+            "requestId" : "r5",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "ElwKAnI1EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIGbHMgLWxhOhHlkb3ku6TlpLTjgIxsc+OAjUCA5\/ncA0jQ9vncAyCA8cbeAw=="
+      ],
+      "note" : "新挂一张:第二条流打开之前,第一条流上先有它"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r5"
+        ]
+      },
+      "events" : [
+
+      ],
+      "events_2" : [
+        {
+          "serverTimeMs" : "1003600000",
+          "snapshot" : {
+            "pending" : [
+              {
+                "alwaysScope" : "命令头「ls」",
+                "command" : "ls -la",
+                "createdAtMs" : "1000240000",
+                "deadlineMs" : "1000242000",
+                "question" : "执行命令?",
+                "requestId" : "r5",
+                "taskId" : "t-1",
+                "taskInstruction" : "整理下载目录",
+                "taskKind" : "desktop"
+              }
+            ]
+          }
+        }
+      ],
+      "events_2_b64" : [
+        "Cl4KXAoCcjUSA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MgZscyAtbGE6EeWRveS7pOWktOOAjGxz44CNQIDn+dwDSND2+dwDIIDxxt4D"
+      ],
+      "events_b64" : [
+
+      ],
+      "note" : "第二条流中途打开:它的首条是此刻在等的全部,与第一条此刻的一致",
+      "open_2" : {
+
+      }
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
+            "requestId" : "r5",
+            "taskId" : "t-1",
+            "text" : "已在 Mac 上放行"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
+            "requestId" : "r5",
+            "taskId" : "t-1",
+            "text" : "已在 Mac 上放行"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "GiMKAnI1EgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuaUvuihjCCA8cbeAw=="
+      ],
+      "events_b64" : [
+        "GiMKAnI1EgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuaUvuihjCCA8cbeAw=="
+      ],
+      "note" : "在 Mac 上放行:两条流各收各的,同一笔结局"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+
+      ],
+      "note" : "服务端停机:两条流各以 UNAVAILABLE(stream_cancelled) 收尾",
+      "stream_ended" : {
+        "code" : "UNAVAILABLE",
+        "reason" : "stream_cancelled"
+      },
+      "stream_ended_2" : {
+        "code" : "UNAVAILABLE",
+        "reason" : "stream_cancelled"
+      }
+    }
+  ]
+}

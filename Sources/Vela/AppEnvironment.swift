@@ -61,6 +61,8 @@ final class AppEnvironment: ObservableObject {
     let phoneSettings: PhoneSettingsModel
     /// 手机端对话的数据源(ADR-0036 第 3.3 节):消息列表折成契约的整份,对话服务经它取数
     let phoneConversation: PhoneConversationSource
+    /// 手机遥控的命令数据源(ADR-0036 第 4 节):配置重读后作废它手里的 skill 候选
+    let phoneCommands: PhoneCommandSource
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -125,11 +127,12 @@ final class AppEnvironment: ObservableObject {
         }
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
-    /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
+    /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
         onText: { [weak self] text in self?.chatWindow.insertDictation(text) },
-        onError: { [weak self] message in self?.chatFeed.addNotice(message) })
+        onError: { [weak self] message in self?.chatFeed.addNotice(message) },
+        stats: stats)
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -218,7 +221,7 @@ final class AppEnvironment: ObservableObject {
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
-        // 工具注册表(九个动作工具 + look);打字走 TextInjector 三级回落
+        // 工具注册表(九个动作工具 + wait_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
@@ -365,6 +368,8 @@ final class AppEnvironment: ObservableObject {
         turnClocks.observe(chatFeed)
         self.turnClocks = turnClocks
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
+        // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
+        let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
         // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
         // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
         let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
@@ -406,7 +411,9 @@ final class AppEnvironment: ObservableObject {
                 // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
                 status: statusArbiter.presenter(for: .workerRetry),
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
-                mountHooks: { events in await hooks.mount(events) })
+                mountHooks: { events in await hooks.mount(events) },
+                // 后台命令(ADR-0039):每件任务一份登记处,run_script 放后台的命令记在这里,任务结束全部终止
+                backgroundScripts: { ScriptJobs(runner: ShellScriptRunner()) })
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
@@ -435,10 +442,15 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, sessions: sessions, upgrade: upgrade, releasePointing: { snapshotter.releasePointing() },
-            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() },
-            archiver: memoryArchiver))
+            approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
+            releasePointing: { snapshotter.releasePointing() },
+            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver))
         self.agents = agents
+        // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
+        // 派出去的活,任务结果带上这段时间的问题
+        mcp.onAgentProblem = { [weak agents] problem in
+            Task { @MainActor in agents?.noteMCPProblem(problem) }
+        }
         // 收音期间的指点(ADR-0019 P2):工具栏浮在状态浮窗旁(浮窗的玻璃卡摆定了就通知它挪),覆盖窗收手势,
         // 工具键按住装填。这一场的指点钉住的元素:话交出去了归 PointingPins 管,没交出去由控制器当场放掉
         let pointingKeys = PointingKeySource()
@@ -478,26 +490,57 @@ final class AppEnvironment: ObservableObject {
             coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
             setEscape: { SessionEscape.setActive($0) })
         self.commands = commands
+        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
+        // 建在手机遥控的接线之前:手机来的 /reload 也走它
+        let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
+                                             routes: routeLoader)
+        self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
             feed: chatFeed, clocks: turnClocks, permissions: permissionState,
             send: { [weak agents] text in agents?.entries.typed(text, via: InputEntries.phoneVia) },
             stop: { [commands] in commands.interruptAll() })
+        // 命令服务(ADR-0036 第 4 节):新开、切回、压缩走主 Agent 的运行器,成败经状态码回手机;
+        // 重读的摘要照 Mac 一样作提示行进消息列表;权限档与思考强度全机一份
+        let phoneCommands = PhoneCommandSource.wired(
+            main: main, permissions: permissionState,
+            reload: { [configReloader, chatFeed] in
+                let summary = await configReloader.reload()
+                chatFeed.addNotice(summary)
+                return summary
+            })
+        // 任务服务(第 3.3 节):卡经账本下发;停止与一步全文走任务卡上那几个入口,不另写一份
+        let taskActions = agents.taskActions
+        let phoneTasks = PhoneTaskSource.wired(
+            ledger: agents.board,
+            // 干活 Agent 还没接上时如实回没停成(契约:返回 = 已发出)
+            stop: { [weak agents] taskID in
+                guard let agents, agents.pool != nil else { return false }
+                taskActions.stop?(taskID)
+                return true
+            },
+            stepDetail: taskActions.stepDetail, stepUsage: taskActions.stepUsage)
+        // 服务实例全机一份,每次起服务端时算一遍清单:每个监听地址各起一个服务端,注册的是同一份
+        let conversationServices = phoneConversation.services
+        let commandServices = phoneCommands.services
+        let taskServices = phoneTasks.services
+        let approvalServices = phoneApprovals.services
         let remote = RemoteBridge(
             version: .runningApp, tokenURL: VelaHome.url("remote-token"),
             deviceName: Host.current().localizedName ?? "Mac",
-            extraServices: phoneConversation.services)
+            extraServices: { conversationServices() + commandServices() + taskServices() + approvalServices() })
         self.remote = remote
         self.phoneConversation = phoneConversation.source
+        self.phoneCommands = phoneCommands.source
         phoneSettings = PhoneSettingsModel(remote: remote, makeCodeImage: { PairingCodeImage.makeForScreen($0) })
         triggers.report(startupLoad)
-        // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
-        configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
-                                             routes: routeLoader)
         // 「Agent 配置」页(ADR-0038):重新加载走 /reload 同一条路
-        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader] in
-            await configReloader.reload()
+        let phoneCommandSource = phoneCommands.source
+        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader, phoneCommandSource] in
+            let summary = await configReloader.reload()
+            phoneCommandSource.forgetSkills()
+            return summary
         }
         Task { @MainActor [agents, taskBoardStartup, hooks] in
             await triggers.startWatching()
