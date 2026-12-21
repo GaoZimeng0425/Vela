@@ -1,4 +1,5 @@
 import Foundation
+import RemoteBridge
 import Session
 import StatusSurface
 
@@ -66,19 +67,20 @@ final class AgentCommands {
     }
 
     /// 对话窗口 /compact:把当前这场对话手动压一次(ADR-0033 第 11.3 节:事件追加进日志,不再有「没存下」这一分支,
-    /// 写不进盘按出错提示);在跑时不做,提示先停止。成功与没东西可压是一句告知(念出式样、随后淡出),其余按错误提示
+    /// 写不进盘按出错提示);在跑时不做,提示先停止。成功与没东西可压是一句告知(念出式样、随后淡出),其余按错误提示。
+    /// 三句告知的文案与手机回复共用(RemoteCompactText),一句话只写一处
     func compact() async {
         switch await main.compact() {
         case .done:
-            notify("已压缩对话上下文")
+            notify(RemoteCompactText.done)
         case .nothingToCompact:
-            notify("对话还短,没有可压缩的")
+            notify(RemoteCompactText.nothingToCompact)
         case .busy:
             status.show(.error("正在进行中:先按 Esc 停下来,再压缩"))
         case .failed(let why):
             status.show(.error("没能压缩:\(why)"))
         case .cancelled:
-            notify("已取消压缩")
+            notify(RemoteCompactText.cancelled)
         }
     }
 

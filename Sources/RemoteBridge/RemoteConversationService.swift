@@ -3,55 +3,6 @@ import GRPCCore
 import GRPCProtobuf
 import RemoteBridgeProto
 
-/// 流收尾时记下的错(只认第一笔):转发端走完后以它收尾,而不是当成「流正常结束」——
-/// 对话流不以 OK 收尾,客户端把正常结束当终态、不再重开。
-final class RemoteStreamFailure: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: RPCError?
-
-    /// 记下收尾的错;已有就不改(第一笔算数)
-    func fail(_ error: RPCError) {
-        lock.lock()
-        if stored == nil { stored = error }
-        lock.unlock()
-    }
-
-    var error: RPCError? {
-        lock.lock()
-        defer { lock.unlock() }
-        return stored
-    }
-}
-
-/// 在途流的收尾通道(锁保护):账只在主线程动,收尾用的续体与错是 Sendable 的——
-/// 停机从任何线程都能同步收尾(RemoteServer.stop() 先逐个 shutdown 再关监听,中间不能 await)
-private final class OpenStreamClosers: @unchecked Sendable {
-    private let lock = NSLock()
-    private var closers: [UUID: (continuation: AsyncStream<Vela_Remote_V1_ConversationEvent>.Continuation,
-                                 failure: RemoteStreamFailure)] = [:]
-
-    func add(id: UUID, continuation: AsyncStream<Vela_Remote_V1_ConversationEvent>.Continuation,
-             failure: RemoteStreamFailure) {
-        lock.withLock { closers[id] = (continuation, failure) }
-    }
-
-    func remove(id: UUID) {
-        lock.withLock { _ = closers.removeValue(forKey: id) }
-    }
-
-    var isEmpty: Bool { lock.withLock { closers.isEmpty } }
-
-    /// 停机收尾:每条在途的流记一笔错、结束事件流(转发端走完后以这笔错收尾)。幂等:错只认第一笔,
-    /// 续体重复 finish 无妨
-    func failAllAndFinish(_ error: RPCError) {
-        let snapshot = lock.withLock { Array(closers.values) }
-        for closer in snapshot {
-            closer.failure.fail(error)
-            closer.continuation.finish()
-        }
-    }
-}
-
 /// 契约的对话服务(ADR-0036 第 3.2 节):消息列表、草稿、发送与停止。数据源由组装根适配
 /// (``RemoteConversationSource``);每条 Open 流自己一份「已下发」的账,增量与取页都是纯函数
 /// (``RemoteConversationDelta``、``RemoteConversationPages``)。
@@ -73,7 +24,7 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
     private var sentRequests: [String: (text: String, at: Date)] = [:]
     /// 在途的流(多台手机各开各的):账与续体在主线程上广播用,收尾通道给停机用
     private var streams: [OpenStream] = []
-    private let closers = OpenStreamClosers()
+    private let closers = RemoteOpenStreams<Vela_Remote_V1_ConversationEvent>()
 
     /// 一条在途的流:它的账、事件流(转发端迭代)与续体(广播端喂)、收尾的错
     private struct OpenStream {
@@ -111,36 +62,10 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
         let stream = registerStream(ledger: ledger)
         defer { unregisterStream(id: stream.id) }
 
-        // 转发在非隔离上下文里跑:写响应与迭代事件流不需要主线程,主线程只管广播(见 broadcast)
-        try await Self.relay(
+        try await relayRemoteStream(
             response, first: .with { $0.snapshot = snapshot }, events: stream.events,
-            context: context, finish: { stream.continuation.finish() }, failure: stream.failure)
-    }
-
-    /// 把事件流转发给流式响应,直到事件流走完或 RPC 被取消;两条出路都结束事件流。
-    /// 客户端断开、服务端停机都经取消回调报告(gRPC 不取消处理任务)。
-    /// 到这里流已走完:被取消的以 stream_cancelled 收尾,换对话的以记账里的错收尾;不以 OK 收尾
-    nonisolated private static func relay(
-        _ response: RPCWriter<Vela_Remote_V1_ConversationEvent>,
-        first: Vela_Remote_V1_ConversationEvent,
-        events: AsyncStream<Vela_Remote_V1_ConversationEvent>,
-        context: ServerContext,
-        finish: @escaping @Sendable () -> Void,
-        failure: RemoteStreamFailure
-    ) async throws {
-        try await withRPCCancellationHandler {
-            try await response.write(first)
-            for await event in events {
-                try await response.write(event)
-            }
-        } onCancelRPC: {
-            finish()
-        }
-        if context.cancellation.isCancelled {
-            throw remoteRejection(.streamCancelled, detail: "客户端断开或服务端停机")
-        }
-        if let error = failure.error { throw error }
-        throw remoteRejection(.streamCancelled, detail: "对话流意外结束,请重开")
+            context: context, finish: { stream.continuation.finish() }, failure: stream.failure,
+            unexpectedEnded: "对话流意外结束,请重开")
     }
 
     /// 首份之后的增量:算新的整份,按每条流的账对出事件喂进流里(数据源已合并到下一拍)

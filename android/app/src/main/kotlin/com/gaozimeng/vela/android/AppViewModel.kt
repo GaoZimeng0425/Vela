@@ -10,6 +10,7 @@ import com.gaozimeng.vela.android.data.parsePairPayload
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +42,15 @@ sealed interface Page {
 
     /** 连接状态:从对话页顶栏进的次级页 */
     data class Status(val pairing: Pairing) : Page
+
+    /** 任务看板:从对话页顶栏进的次级页(第 7 步接进导航) */
+    data class Board(val pairing: Pairing) : Page
+
+    /** 一件任务的卡详情:从看板的卡上点进去,返回回看板 */
+    data class TaskDetail(
+        val pairing: Pairing,
+        val taskId: String,
+    ) : Page
 }
 
 /** 扫到一枚码、还没配上时留在扫码页的提示 */
@@ -58,12 +68,15 @@ enum class ScanNotice {
 /**
  * 整个应用的状态:配对在哪一页、连接是什么状态。
  * 页面由两样东西定:有没有配对、是不是正在扫码。扫成了就自动翻到连接状态页,解除了就回到开始页。
- * 连接只在有配对、又在前台时才连;两样里任何一样后到,都由后到的那个补上
+ * 连接只在有配对、又在前台时才连;两样里任何一样后到,都由后到的那个补上。
+ * 前后台标记与放行服务共用([foreground],放行通知看它);点开放行通知要亮的卡在 [highlight] 里。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModel(
     private val store: PairingStore,
     private val link: RemoteLink,
+    /** 与放行服务共用的前后台标记:回前台连、退后台停,同处更新 */
+    private val foreground: MutableStateFlow<Boolean> = MutableStateFlow(false),
 ) : ViewModel() {
     /** 盘上的配对;`loaded` 之前不知道有没有 */
     private data class Stored(val loaded: Boolean = false, val pairing: Pairing? = null)
@@ -72,6 +85,12 @@ class AppViewModel(
 
     /** 连接状态页开着吗(从对话页顶栏进,返回回对话页) */
     private val statusOpen = MutableStateFlow(false)
+
+    /** 任务看板开着吗(从对话页顶栏进,返回回对话页) */
+    private val boardOpen = MutableStateFlow(false)
+
+    /** 看板里点开的那件任务;null = 没开着详情 */
+    private val openTaskId = MutableStateFlow<String?>(null)
 
     private val _notice = MutableStateFlow<ScanNotice?>(null)
 
@@ -90,12 +109,14 @@ class AppViewModel(
     val pairing: StateFlow<Pairing?> = stored.map { it.pairing }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val page: StateFlow<Page> =
-        combine(stored, scanning, statusOpen) { saved, scanning, statusOpen ->
+        combine(stored, scanning, statusOpen, boardOpen, openTaskId) { saved, scanning, statusOpen, boardOpen, taskId ->
             when {
                 !saved.loaded -> Page.Loading
                 scanning -> Page.Scan
                 saved.pairing == null -> Page.Start
                 statusOpen -> Page.Status(saved.pairing)
+                taskId != null -> Page.TaskDetail(saved.pairing, taskId)
+                boardOpen -> Page.Board(saved.pairing)
                 else -> Page.Chat(saved.pairing)
             }
         }
@@ -111,8 +132,11 @@ class AppViewModel(
     private var lastCode: String? = null
     private var lastCodeAt = 0L
 
-    /** 现在在前台 */
-    private var inForeground = false
+    /** 点了放行通知、要亮出来的那张卡;亮几秒没人理就收 */
+    private val _highlight = MutableStateFlow<String?>(null)
+    val highlight: StateFlow<String?> = _highlight.asStateFlow()
+
+    private var highlightJob: Job? = null
 
     init {
         // 配对读出来、或者换了一份:在前台就连。冷启动时「回到前台」的回调先于配对读出来,
@@ -129,7 +153,7 @@ class AppViewModel(
                 .collect { pairing ->
                     // 不记令牌;地址只记个数(地址可以是内网信息,机器名是给人看的)
                     Log.i(PAIR_TAG, "配对读出:${pairing.macName ?: "Mac"},${pairing.hosts.size} 个地址")
-                    if (inForeground) link.start(pairing)
+                    if (foreground.value) link.start(pairing)
                 }
         }
     }
@@ -147,6 +171,27 @@ class AppViewModel(
     /** 从连接状态页回到对话页 */
     fun closeStatus() {
         statusOpen.value = false
+    }
+
+    /** 从对话页顶栏进任务看板 */
+    fun openBoard() {
+        boardOpen.value = true
+    }
+
+    /** 从任务看板回到对话页 */
+    fun closeBoard() {
+        boardOpen.value = false
+        openTaskId.value = null
+    }
+
+    /** 看板里点开一张卡:进卡详情 */
+    fun openTask(taskId: String) {
+        openTaskId.value = taskId
+    }
+
+    /** 从卡详情回到看板 */
+    fun closeTask() {
+        openTaskId.value = null
     }
 
     fun closeScanner() {
@@ -192,15 +237,27 @@ class AppViewModel(
     /** 回到前台:配对过就连 */
     fun onForeground() {
         Log.i(PAIR_TAG, "回到前台,连")
-        inForeground = true
+        foreground.value = true
         stored.value.pairing?.let(link::start)
     }
 
     /** 退到后台:不占着连接 */
     fun onBackground() {
         Log.i(PAIR_TAG, "退到后台,停")
-        inForeground = false
+        foreground.value = false
         link.stop()
+    }
+
+    /** 点开了放行通知:把那张卡亮出来,亮几秒没人理就收 */
+    fun onApprovalTapped(requestId: String) {
+        Log.i(PAIR_TAG, "点开放行通知,亮那张卡")
+        _highlight.value = requestId
+        highlightJob?.cancel()
+        highlightJob =
+            viewModelScope.launch {
+                delay(HIGHLIGHT_MS)
+                if (_highlight.value == requestId) _highlight.value = null
+            }
     }
 
     /** 立刻重来一次,重试的间隔从头算 */
@@ -212,6 +269,8 @@ class AppViewModel(
         viewModelScope.launch {
             link.stop()
             statusOpen.value = false
+            boardOpen.value = false
+            openTaskId.value = null
             // 没删掉(盘写不进去):配对还在,就照旧连着,别停在一次也不会发的「连接中」
             if (store.clear()) scanning.value = false else stored.value.pairing?.let(link::start)
         }
@@ -228,5 +287,8 @@ class AppViewModel(
 
         /** 「不是配对码」这句话停多久 */
         const val NOTICE_MS = 3_000L
+
+        /** 点开通知亮出的那张卡,亮多久(测试按 6 秒推进时钟) */
+        const val HIGHLIGHT_MS = 6_000L
     }
 }

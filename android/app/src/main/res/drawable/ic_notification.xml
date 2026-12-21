@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    通知的小图标:帆(Vela 的 logo),与下面四处是同一条路径,手抄互认:
+    Mac 应用图标 Resources/AppIcon.icon/Assets/mark.svg(出处)、菜单栏 Sources/StatusSurface/MenuBarSail.swift、
+    启动器前景 res/drawable/ic_launcher_foreground.xml、应用内 ui/icons/SailMark.kt。
+    通知的小图标只认 alpha:填色随意,系统按主题着色。帧取 mark.svg 的 path(外接框 470 × 530),
+    缩放 0.0377(≈20/530)后帆高约 20dp、宽约 17.7dp,translate 把 path 坐标原点居中到 24dp 画布。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.0377"
+        android:scaleY="0.0377"
+        android:translateX="11.62"
+        android:translateY="12.57">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M -225,-250 L -225,220 Q -225,250 -195,250 L 215,250 Q 245,250 239,221 C 185,-40 -85,-150 -203,-260 Q -225,-280 -225,-250 Z" />
+    </group>
+</vector>

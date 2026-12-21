@@ -135,13 +135,13 @@ final class PhoneConversationSource: RemoteConversationSource {
         }
         return RemoteConversation(
             rows: rows, blockStarts: blockStarts, draft: draft, running: isRunning,
-            generation: generation, permissionMode: Self.proto(permissions.mode),
+            generation: generation, permissionMode: PhoneOptionMapping.proto(permissions.mode),
             permissionOptions: PermissionMode.allCases.map { mode in
-                .with { $0.mode = Self.proto(mode); $0.label = mode.title; $0.detail = mode.detail }
+                .with { $0.mode = PhoneOptionMapping.proto(mode); $0.label = mode.title; $0.detail = mode.detail }
             },
-            effort: Self.proto(ModelPreferences.reasoningEffort),
+            effort: PhoneOptionMapping.proto(ModelPreferences.reasoningEffort),
             effortOptions: ModelPreferences.effortLevels.map { level in
-                .with { $0.effort = Self.proto(level); $0.label = ComposerCommands.effortLabel(level) }
+                .with { $0.effort = PhoneOptionMapping.proto(level); $0.label = ComposerCommands.effortLabel(level) }
             })
     }
 
@@ -279,21 +279,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         }
     }
 
-    private static func proto(_ mode: PermissionMode) -> Vela_Remote_V1_PermissionMode {
-        switch mode {
-        case .standard: .standard
-        case .autoApprove: .autoApprove
-        case .readOnly: .readOnly
-        }
-    }
-
-    private static func proto(_ level: String) -> Vela_Remote_V1_Effort {
-        switch level {
-        case "high": .high
-        case "max": .max
-        default: .low
-        }
-    }
+    // 权限档与思考强度的换算在 PhoneOptionMapping(与手机的命令写回共用一份)
 
     // MARK: - 组装根的装配
 

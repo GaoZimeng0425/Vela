@@ -252,6 +252,15 @@ class ChatModelTest {
             assertNull(model.notice.value)
         }
 
+    /** 命令的一句告知(如 /compact 做成了 Mac 回的那句):从现成的末尾提示行走 */
+    @Test
+    fun anAnnouncedLineShowsAsTheNotice() =
+        runBlocking {
+            model.announce("已压缩对话上下文")
+
+            assertEquals(ChatNotice.Text("已压缩对话上下文"), model.notice.value)
+        }
+
     /** 让现在这条流以 conversation_switched 收尾(重开走立即重开) */
     private fun currentStreamEndsWithSwitch() {
         mac.openMode = FakeConversationMac.OpenMode.Scripted

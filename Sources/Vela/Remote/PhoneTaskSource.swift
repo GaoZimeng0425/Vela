@@ -1,0 +1,198 @@
+import Foundation
+import GRPCCore
+import RemoteBridge
+import RemoteBridgeProto
+import TaskBoard
+
+/// 手机端任务看板的数据源(ADR-0036 第 3.3 节):把看板(`TaskLedger`)的卡折成 ``RemoteBridge``
+/// 认的契约形状,任一张卡有变叫一次。列名用 Mac 同一份(`TaskFeedBridge.stage(...).title`),
+/// 失败那句也用 Mac 现成的拼法(`TaskFeedBridge.failure(...)`)——手机不另写一版文案。
+/// 停止接任务卡上那个停止按钮的同一路(`WorkerAgentPool.stopFromCard`),一步全文与那条回复的用量
+/// 接会话核心同一对读法(`AgentSessions.taskStepResult` / `stepUsage`),都由组装根注入;会话记录 id
+/// 从卡上取(journalID 不出 Mac)。
+/// 活在进程全程(组装根持有),订阅不用手摘:退订靠看板的流终止与 deinit。
+@MainActor
+final class PhoneTaskSource: RemoteTaskSource {
+    private let ledger: TaskLedger
+    /// 卡上的停止按钮那一路(在跑的取消、排队中的拿掉;已结束的它自己也不做)
+    /// 停止的入口;回 false = 干活 Agent 还没接上,停止没发出去
+    private let stopTask: @MainActor (String) -> Bool
+    /// 一步的工具结果全文(会话记录 id、调用 id;后台读,读不出为 nil)
+    private let readStepDetail: @Sendable (String, String) async -> String?
+    /// 一步那条回复的用量(同上两个号;读不出为 nil)
+    private let readStepUsage: @Sendable (String, String) async -> TaskTokenUsage?
+    var onChange: (@MainActor () -> Void)?
+    /// 跟看板的卡变化;deinit 摘掉(组装根整份换掉适配器时不再看旧账本)
+    private var watching: Task<Void, Never>?
+
+    init(ledger: TaskLedger,
+         stop: @escaping @MainActor (String) -> Bool,
+         stepDetail: @escaping @Sendable (String, String) async -> String?,
+         stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?) {
+        self.ledger = ledger
+        self.stopTask = stop
+        self.readStepDetail = stepDetail
+        self.readStepUsage = stepUsage
+        let changes = ledger.cardChanges()
+        watching = Task { @MainActor [weak self] in
+            for await _ in changes { self?.onChange?() }
+        }
+    }
+
+    isolated deinit { watching?.cancel() }
+
+    // MARK: - RemoteTaskSource
+
+    /// 此刻全部的卡(看板按建卡先后给),折成契约的整份
+    func cards() -> [Vela_Remote_V1_TaskCard] {
+        ledger.allCards.map(Self.contractCard)
+    }
+
+    /// 停止:卡不在 → 没有这个任务号;已结束(完成、失败、已停止)→ 停不了;
+    /// 其余照 Mac 的按钮把停止发出去(`stopFromCard` 对已结束的本就静默不做)
+    func stop(taskID: String) -> RemoteTaskStopOutcome {
+        guard let card = ledger.card(taskID: taskID) else { return .noSuchTask }
+        guard !card.column.isFinished else { return .finished }
+        return stopTask(taskID) ? .issued : .notReady
+    }
+
+    /// 一步的全文:会话记录 id 与这一步的调用号都在卡上,按它们读;哪一段缺了都取不到
+    func stepDetail(taskID: String, callID: String) async -> RemoteTaskStepDetail {
+        guard let card = ledger.card(taskID: taskID) else { return .noSuchTask }
+        guard let journalID = card.journalID, card.steps.contains(where: { $0.callID == callID }) else {
+            return .unavailable
+        }
+        async let text = readStepDetail(journalID, callID)
+        async let usage = readStepUsage(journalID, callID)
+        guard let full = await text else { return .unavailable }  // 会话记录读不出
+        return .found(text: full, usage: await usage.map(Self.usage))
+    }
+
+    // MARK: - 折卡(TaskCard → 契约)
+
+    /// 看板上的一张卡 → 契约的卡(整份,全部步进;流上的截法归服务)。version = 最后一笔经手的 seq:
+    /// 看板每一处改动(换列、步进、结论、失败、用量、捎话计数、经手记录)都来自一笔事件、都记一笔经手,
+    /// 最后一笔经手的序号随之单调变大
+    static func contractCard(_ card: TaskCard) -> Vela_Remote_V1_TaskCard {
+        .with {
+            $0.taskID = card.taskID
+            $0.version = Int64(card.handlings.last?.seq ?? 0)
+            $0.kind = card.kind ?? ""  // 空 = 读不出(结果先到、没有任务事件)
+            $0.instruction = card.instruction
+            $0.column = column(card.column)
+            $0.columnLabel = TaskFeedBridge.stage(card.column).title
+            $0.worker = card.worker ?? ""  // 空 = 还没人开工
+            $0.dispatchedAtMs = ms(card.dispatchedAt)
+            $0.startedAtMs = ms(card.startedAt)
+            $0.endedAtMs = ms(card.endedAt)
+            $0.steps = card.steps.map { step in
+                .with {
+                    $0.seq = Int64(step.seq)
+                    $0.tool = step.tool
+                    $0.note = step.note
+                    $0.atMs = ms(step.at)
+                    $0.callID = step.callID ?? ""  // 空 = 不能点开
+                }
+            }
+            $0.stepCount = Int32(card.steps.count)
+            $0.conclusion = card.conclusion ?? ""
+            if let reason = card.failureReason {
+                $0.failure = failure(reason, detail: card.failureDetail)
+            }  // 缺省 = 没有失败
+            if let usage = card.usage { $0.usage = Self.usage(usage) }  // 缺省 = 没报
+            if let read = card.noticesRead { $0.noticesRead = Int32(read) }
+            if let unread = card.noticesUnread { $0.noticesUnread = Int32(unread) }
+            $0.handlings = card.handlings.map { handling in
+                .with {
+                    $0.seq = Int64(handling.seq)
+                    $0.actor = handling.actor
+                    $0.atMs = ms(handling.at)
+                    switch handling.action {
+                    case .moved(let to):
+                        $0.action = .moved
+                        $0.movedTo = column(to)
+                        $0.text = "推到「\(TaskFeedBridge.stage(to).title)」"
+                    case .stepped:
+                        $0.action = .stepped
+                        $0.text = "走了一步"
+                    case .notice:
+                        $0.action = .notice
+                        $0.text = "捎话"
+                    case .stop:
+                        $0.action = .stop
+                        $0.text = "要求停止"
+                    case .undelivered:
+                        $0.action = .undelivered
+                        $0.text = "捎话或停止没送到"
+                    }
+                }
+            }
+        }
+    }
+
+    private static func column(_ column: TaskColumn) -> Vela_Remote_V1_TaskColumn {
+        switch column {
+        case .dispatched: .dispatched
+        case .running: .running
+        case .awaitingApproval: .awaitingApproval
+        case .completed: .completed
+        case .failed: .failed
+        case .stopped: .stopped
+        }
+    }
+
+    /// 时刻 → epoch 毫秒(0 = 没有)
+    private static func ms(_ at: TimeInterval?) -> Int64 {
+        at.map { Int64(($0 * 1000).rounded()) } ?? 0
+    }
+
+    /// 失败:reason / 原文(.other 时)/ 补充说明,外加 Mac 拼好的那句「原因:补充说明」(卡上直接显示)
+    private static func failure(_ reason: TaskFailureReason, detail: String?) -> Vela_Remote_V1_TaskFailure {
+        .with {
+            switch reason {
+            case .stepsExhausted: $0.reason = .stepsExhausted
+            case .stuck: $0.reason = .stuck
+            case .approvalDenied: $0.reason = .approvalDenied
+            case .error: $0.reason = .error
+            case .stopped: $0.reason = .stopped
+            case .processRestart: $0.reason = .processRestart
+            case .truncated: $0.reason = .truncated
+            case .other(let raw):
+                $0.reason = .other
+                $0.raw = raw  // 认不得的原文
+            }
+            $0.detail = detail ?? ""
+            $0.text = TaskFeedBridge.failure(reason, detail: detail)
+        }
+    }
+
+    /// 用量,口径同 Mac(输入含命中缓存的部分);哪项没报就是缺省
+    private static func usage(_ usage: TaskTokenUsage) -> Vela_Remote_V1_TokenUsage {
+        .with {
+            $0.input = Int64(usage.input)
+            $0.output = Int64(usage.output)
+            if let cached = usage.cachedInput { $0.cachedInput = Int64(cached) }
+            if let reasoning = usage.reasoningOutput { $0.reasoningOutput = Int64(reasoning) }
+            $0.total = Int64(usage.total)
+        }
+    }
+
+    // MARK: - 组装根的装配
+
+    /// 接线(ADR-0036 第 3.1 节):数据源适配 + 任务服务,`services` 每次起服务端时算一遍、
+    /// 返回同一个服务实例——每个监听地址各起一个服务端,注册的是同一份(流注册表全机一份)。
+    /// 停止接 `pool.stopFromCard(taskID:)`;一步全文与用量接 `AgentAssembly.taskActions` 里那两个
+    /// 按会话记录 id + 调用号读的闭包(`sessions.taskStepResult(...)?.detail`、`sessions.stepUsage(...)`),
+    /// 复用同一份,不复制逻辑。单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)
+    @MainActor
+    static func wired(ledger: TaskLedger,
+                      stop: @escaping @MainActor (String) -> Bool,
+                      stepDetail: @escaping @Sendable (String, String) async -> String?,
+                      stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?
+    ) -> (source: PhoneTaskSource, service: RemoteTaskService,
+          services: @Sendable () -> [any RegistrableRPCService]) {
+        let source = PhoneTaskSource(ledger: ledger, stop: stop, stepDetail: stepDetail, stepUsage: stepUsage)
+        let service = RemoteTaskService(source: source)
+        return (source, service, { [service] in [service] })
+    }
+}
