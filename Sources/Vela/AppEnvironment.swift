@@ -61,6 +61,8 @@ final class AppEnvironment: ObservableObject {
     let phoneSettings: PhoneSettingsModel
     /// 手机端对话的数据源(ADR-0036 第 3.3 节):消息列表折成契约的整份,对话服务经它取数
     let phoneConversation: PhoneConversationSource
+    /// 手机遥控的命令数据源(ADR-0036 第 4 节):配置重读后作废它手里的 skill 候选
+    let phoneCommands: PhoneCommandSource
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -507,11 +509,15 @@ final class AppEnvironment: ObservableObject {
             extraServices: { conversationServices() + commandServices() + taskServices() })
         self.remote = remote
         self.phoneConversation = phoneConversation.source
+        self.phoneCommands = phoneCommands.source
         phoneSettings = PhoneSettingsModel(remote: remote, makeCodeImage: { PairingCodeImage.makeForScreen($0) })
         triggers.report(startupLoad)
         // 「Agent 配置」页(ADR-0038):重新加载走 /reload 同一条路
-        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader] in
-            await configReloader.reload()
+        let phoneCommandSource = phoneCommands.source
+        agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader, phoneCommandSource] in
+            let summary = await configReloader.reload()
+            phoneCommandSource.forgetSkills()
+            return summary
         }
         Task { @MainActor [agents, taskBoardStartup] in
             await triggers.startWatching()

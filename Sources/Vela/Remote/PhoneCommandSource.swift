@@ -89,11 +89,16 @@ final class PhoneCommandSource: RemoteCommandSource {
 
     func reload() async -> String {
         let summary = await reloadConfig()
-        // /reload 在 Mac 上连 skill 一起重扫:作废候选,下一次 ListSkills 现读(同「弹窗列出的是最新的」)
+        forgetSkills()
+        return summary
+    }
+
+    /// 配置在 Mac 上被重读(对话窗口的 /reload、「Agent 配置」页保存之后,组装根调):/reload 在 Mac 上连 skill
+    /// 一起重扫,候选随之作废,下一次 ListSkills 现读(同「弹窗列出的是最新的」)
+    func forgetSkills() {
         skillCache = nil
         skillLoad?.cancel()
         skillLoad = nil
-        return summary
     }
 
     func setPermissionMode(_ mode: Vela_Remote_V1_PermissionMode) async {
