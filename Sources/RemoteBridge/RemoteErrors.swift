@@ -10,6 +10,14 @@ enum RemoteErrorReason: String, Sendable {
     case unauthorized
     /// PERMISSION_DENIED:来源地址不在准入网段(鉴权拦截器)
     case notAdmitted = "not_admitted"
+    /// UNAVAILABLE:对话流收尾——换了一场对话(重新开始、切回、从没接上到接上),客户端重开
+    case conversationSwitched = "conversation_switched"
+    /// UNAVAILABLE:流因调用被取消收尾(客户端断开、服务端停机或「手机」页关掉监听);不以 OK 收尾
+    case streamCancelled = "stream_cancelled"
+    /// FAILED_PRECONDITION:翻页的游标认不得(代对不上或行号不在列表里),客户端重开对话流
+    case cursorExpired = "cursor_expired"
+    /// INVALID_ARGUMENT:参数不合法(空的话、空编号、同编号配不同文字)
+    case badRequest = "bad_request"
     // 以后各步:busy(FAILED_PRECONDITION)、not_saved(INTERNAL)…
 
     /// 前缀对应的 gRPC 状态码,照 common.proto 文件头的全表
@@ -17,6 +25,10 @@ enum RemoteErrorReason: String, Sendable {
         switch self {
         case .unauthorized: .unauthenticated
         case .notAdmitted: .permissionDenied
+        case .conversationSwitched: .unavailable
+        case .streamCancelled: .unavailable
+        case .cursorExpired: .failedPrecondition
+        case .badRequest: .invalidArgument
         }
     }
 }

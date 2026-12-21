@@ -1,7 +1,7 @@
 import Foundation
 
 /// 权限档(ADR-0025):干活 Agent 的调用按哪一档把关。用户在对话窗口上现选,每次启动回到「标准」;
-/// 只管当面来的任务(语音、打字),Webhook、定时起头的一律按「标准」。
+/// 只管当面来的任务(语音、打字、手机),Webhook、定时起头的一律按「标准」。
 public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard

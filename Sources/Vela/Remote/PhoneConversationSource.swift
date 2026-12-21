@@ -1,0 +1,313 @@
+import Combine
+import Foundation
+import AgentCore
+import GRPCCore
+import RemoteBridge
+import RemoteBridgeProto
+import Session
+
+extension ChatFeed.InputMark {
+    /// 标记的名字(消息列表与手机端同一份文案,契约的 `mark_label`)
+    var labelName: String {
+        switch self {
+        case .pending: "待处理"
+        case .unprocessed: "未处理"
+        case .unsent: "待发送"
+        }
+    }
+}
+
+/// 手机端对话的数据源(ADR-0036 第 3.3 节):把对话窗口的消息列表(`ChatFeed`)折成 ``RemoteBridge``
+/// 认的整份,变化合并到下一拍叫一次。行的分组按 Mac 窗口同一份逻辑(`ChatTurns`、`ChatToolGroups`)
+/// 算好随行下发,手机不另写一份;计时读共享的 ``TurnClockMonitor``(窗口与手机两边的组头才对得上)。
+///
+/// 下发的行剔除草稿那行(草稿单独给,手机上同一句话不会既在行里又在草稿里);订阅列表、权限档与
+/// 思考强度三处:任务卡与标题栏用量变了不算变化,不叫。
+/// 活在进程全程(组装根持有),订阅不用手摘:退订令牌与观察者块都只 weak 住自己。
+@MainActor
+final class PhoneConversationSource: RemoteConversationSource {
+    private let feed: ChatFeed
+    private let clocks: TurnClockMonitor
+    private let permissions: PermissionState
+    /// 发话与停止,组装根接的(入口与 Esc 同一路)
+    private let sendText: @MainActor (String) -> Void
+    private let stopAll: @MainActor () -> Void
+    /// Vela 这次启动的随机编号(代里的 `boot_id`,适配器建一次)
+    private let bootID = UUID().uuidString
+
+    var onChange: (@MainActor () -> Void)?
+
+    private var subscription: AnyCancellable?
+    private var permissionToken: UUID?
+    private var defaultsObserver: NSObjectProtocol?
+    private var beatScheduled = false
+    /// 上一拍读到的样子:四样有变才叫变化
+    private var lastMessages: [ChatFeed.Message] = []
+    private var lastDraftID: Int?
+    private var lastRunning = false
+    private var lastConversationID: String?
+    /// 上一次通知出去的思考强度(设置里切了才叫)
+    private var lastEffort: String
+
+    init(feed: ChatFeed, clocks: TurnClockMonitor, permissions: PermissionState,
+         send: @escaping @MainActor (String) -> Void, stop: @escaping @MainActor () -> Void) {
+        self.feed = feed
+        self.clocks = clocks
+        self.permissions = permissions
+        self.sendText = send
+        self.stopAll = stop
+        lastMessages = feed.messages
+        lastDraftID = feed.draftID
+        lastRunning = feed.isRunning
+        lastConversationID = feed.conversationID
+        lastEffort = ModelPreferences.reasoningEffort
+        subscription = feed.objectWillChange.sink { [weak self] _ in self?.scheduleBeat() }
+        permissionToken = permissions.onChange { [weak self] change in
+            guard case .mode = change else { return }
+            Task { @MainActor [weak self] in self?.onChange?() }
+        }
+        // 思考强度没有现成的变化通知:设置页写 UserDefaults,拿它的变化通知比一比,值变了才叫
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.effortChanged() }
+        }
+    }
+
+    // MARK: - RemoteConversationSource
+
+    /// 此刻的整份(完整可见行,分组算好;草稿那行剔除、单独给)
+    func snapshot() -> RemoteConversation {
+        // 读行之前先 track:组头的起跑时刻要是 track 之后的值(计时账与窗口同读一份)
+        clocks.trackWithFeed()
+        let isRunning = feed.isRunning
+        let messages = feed.messages
+        var rows: [Vela_Remote_V1_Row] = []
+        var blockStarts = Set<Int64>()
+        for block in ChatTurns.blocks(messages: messages, isRunning: isRunning) {
+            switch block {
+            case .loose(let loose):
+                // 散行:照原样排,不折叠(开头被截断的历史、「已重新开始」提示等)
+                if let first = loose.first { blockStarts.insert(Int64(first.id)) }
+                rows += loose.map { row($0, placement: .loose) }
+            case .turn(let turn):
+                blockStarts.insert(Int64(turn.firstID))
+                for item in turn.items {
+                    switch item {
+                    case .shown(let message):
+                        rows.append(row(message, placement: .shown, turnID: Int64(turn.firstID)))
+                    case .history(let segment):
+                        // 一段过程:连着的、认得类别的工具行(≥2 行)合成一组,组里每行带 ToolGroup
+                        let segmentID = Int64(segment.first?.id ?? 0)
+                        for grouped in ChatToolGroups.items(in: segment) {
+                            switch grouped {
+                            case .row(let message):
+                                rows.append(row(message, placement: .process, turnID: Int64(turn.firstID), segmentID: segmentID))
+                            case .group(let groupMessages, let categories):
+                                let group = Vela_Remote_V1_ToolGroup.with {
+                                    $0.groupID = Int64(groupMessages[0].id)
+                                    $0.summary = ChatToolCategory.summary(of: categories, done: !turn.isRunning)
+                                    if let category = ChatToolCategory.leadingCategory(for: categories) {
+                                        $0.icon = Self.proto(category)
+                                    }
+                                }
+                                rows += groupMessages.map {
+                                    row($0, placement: .process, turnID: Int64(turn.firstID), segmentID: segmentID, toolGroup: group)
+                                }
+                            }
+                        }
+                    }
+                }
+                // 轮首行带组头(没有过程行的轮照样带,手机决定出不出):label 跑完的才有,计时读共享的那份
+                if let index = rows.lastIndex(where: { $0.id == Int64(turn.firstID) }) {
+                    rows[index].grouping.turn = Vela_Remote_V1_TurnHeader.with {
+                        $0.running = turn.isRunning
+                        $0.hasFinalReply_p = turn.hasFinalReply
+                        $0.label = turn.isRunning ? "" : ChatTurns.historyLabel(
+                            workedSeconds: clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now))
+                        $0.startedAtMs = clocks.startedAtMs(of: turn.firstID)
+                    }
+                }
+            }
+        }
+        // 草稿那行不进行里:编号、正文单列(草稿总在末尾,剔掉它不动别的行的分组)
+        if let draftID = feed.draftID {
+            rows.removeAll { $0.id == Int64(draftID) }
+        }
+        return RemoteConversation(
+            rows: rows, blockStarts: blockStarts, draft: draft, running: isRunning,
+            generation: generation, permissionMode: Self.proto(permissions.mode),
+            permissionOptions: PermissionMode.allCases.map { mode in
+                .with { $0.mode = Self.proto(mode); $0.label = mode.title; $0.detail = mode.detail }
+            },
+            effort: Self.proto(ModelPreferences.reasoningEffort),
+            effortOptions: ModelPreferences.effortLevels.map { level in
+                .with { $0.effort = Self.proto(level); $0.label = ComposerCommands.effortLabel(level) }
+            })
+    }
+
+    func send(text: String) {
+        sendText(text)
+    }
+
+    func stop() {
+        stopAll()
+    }
+
+    // MARK: - 变化
+
+    /// 列表变了一拍:合并到下一拍再读(同一拍几次改动只算一次)
+    private func scheduleBeat() {
+        guard !beatScheduled else { return }
+        beatScheduled = true
+        Task { @MainActor [weak self] in
+            self?.beatScheduled = false
+            self?.beat()
+        }
+    }
+
+    /// 计时先 track 再读;消息列表、草稿、运行状态、当前对话四样有变才叫(任务卡、用量变了不算)
+    private func beat() {
+        clocks.trackWithFeed()
+        let messages = feed.messages
+        let draftID = feed.draftID
+        let running = feed.isRunning
+        let conversationID = feed.conversationID
+        guard messages != lastMessages || draftID != lastDraftID
+                || running != lastRunning || conversationID != lastConversationID else { return }
+        lastMessages = messages
+        lastDraftID = draftID
+        lastRunning = running
+        lastConversationID = conversationID
+        onChange?()
+    }
+
+    /// 设置里切了思考强度:值变了才叫
+    private func effortChanged() {
+        let effort = ModelPreferences.reasoningEffort
+        guard effort != lastEffort else { return }
+        lastEffort = effort
+        onChange?()
+    }
+
+    // MARK: - 折行
+
+    /// 正在流式写的草稿(nil = 没有):编号是那行的负数行号,正文是助手文字
+    private var draft: Vela_Remote_V1_Draft? {
+        guard let draftID = feed.draftID,
+              let row = feed.messages.first(where: { $0.id == draftID }),
+              case .assistant(let text) = row.kind else { return nil }
+        return .with { $0.id = Int64(draftID); $0.text = text }
+    }
+
+    /// 代:对话编号取列表跟着的会话(nil = 还没接上,发空),启动编号是适配器建的那份
+    private var generation: Vela_Remote_V1_Generation {
+        .with {
+            $0.conversationID = feed.conversationID ?? ""
+            $0.bootID = bootID
+        }
+    }
+
+    /// 一行:种类、标记与分组照折
+    private func row(_ message: ChatFeed.Message, placement: Vela_Remote_V1_RowPlacement,
+                     turnID: Int64 = 0, segmentID: Int64 = 0,
+                     toolGroup: Vela_Remote_V1_ToolGroup? = nil) -> Vela_Remote_V1_Row {
+        .with {
+            $0.id = Int64(message.id)
+            $0.grouping.placement = placement
+            $0.grouping.turnID = turnID
+            $0.grouping.segmentID = segmentID
+            if let toolGroup { $0.grouping.toolGroup = toolGroup }
+            switch message.kind {
+            case .user(let text, let source):
+                $0.user.text = text
+                $0.user.source = Self.proto(source)
+                $0.user.sourceLabel = source.labelName
+            case .assistant(let text):
+                $0.assistant.markdown = text
+            case .tool(let callID, let name, let summary, let status):
+                $0.tool.callID = callID
+                $0.tool.name = name
+                $0.tool.summary = summary
+                switch status {
+                case .running:
+                    $0.tool.status = .running  // RUNNING 的 result 为空
+                case .ok(let detail):
+                    $0.tool.status = .ok
+                    $0.tool.result = detail
+                case .failed(let detail):
+                    $0.tool.status = .failed
+                    $0.tool.result = detail
+                }
+            case .notice(let text):
+                $0.notice.text = text
+            case .eventLabel(let title, let source):
+                $0.eventLabel.title = title
+                $0.eventLabel.source = Self.proto(source)
+                $0.eventLabel.sourceLabel = source.labelName
+            case .task(let taskID):
+                $0.task.taskID = taskID
+            }
+            if let mark = message.mark {
+                switch mark {
+                case .pending: $0.mark = .pending
+                case .unprocessed: $0.mark = .unprocessed
+                case .unsent: $0.mark = .unsent
+                }
+                $0.markLabel = mark.labelName
+            }
+        }
+    }
+
+    // MARK: - 契约的枚举
+
+    private static func proto(_ source: ChatFeed.Source) -> Vela_Remote_V1_Source {
+        switch source {
+        case .voice: .voice
+        case .text: .text
+        case .phone: .phone
+        case .webhook: .webhook
+        case .schedule: .schedule
+        case .task: .task
+        }
+    }
+
+    private static func proto(_ category: ChatToolCategory) -> Vela_Remote_V1_ToolCategory {
+        switch category {
+        case .lookUp: .lookUp
+        case .task: .task
+        case .note: .note
+        }
+    }
+
+    private static func proto(_ mode: PermissionMode) -> Vela_Remote_V1_PermissionMode {
+        switch mode {
+        case .standard: .standard
+        case .autoApprove: .autoApprove
+        case .readOnly: .readOnly
+        }
+    }
+
+    private static func proto(_ level: String) -> Vela_Remote_V1_Effort {
+        switch level {
+        case "high": .high
+        case "max": .max
+        default: .low
+        }
+    }
+
+    // MARK: - 组装根的装配
+
+    /// 接线(ADR-0036 第 3.1 节):数据源适配 + 对话服务,`extraServices` 每次起服务端时算一遍、
+    /// 返回同一个服务实例——每个监听地址各起一个服务端,注册的是同一份(去重表、流注册表全机一份)。
+    /// 单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)
+    @MainActor
+    static func wired(feed: ChatFeed, clocks: TurnClockMonitor, permissions: PermissionState,
+                      send: @escaping @MainActor (String) -> Void,
+                      stop: @escaping @MainActor () -> Void
+    ) -> (source: PhoneConversationSource, service: RemoteConversationService,
+          services: @Sendable () -> [any RegistrableRPCService]) {
+        let source = PhoneConversationSource(feed: feed, clocks: clocks, permissions: permissions, send: send, stop: stop)
+        let service = RemoteConversationService(source: source)
+        return (source, service, { [service] in [service] })
+    }
+}

@@ -91,6 +91,21 @@ struct ChatFeedTasksTests {
         #expect(TaskDispatchReceipt.taskID(in: "已完成") == nil)
     }
 
+    @Test("手机来源(ADR-0036 第 3.4 节):〔手机 · …〕解析回 .phone,投影里是用户行;主 Agent 的输入不念、照常插队")
+    func phoneSourceRoundTrip() {
+        let text = EventInputLabel.render(source: .phone, title: "event:12", body: "用户说:「看一眼日志」")
+        let label = EventInputLabel.parse(text)
+        #expect(label?.source == .phone)
+        #expect(label?.title == "event:12")
+        #expect(ChatProjection.kind(for: text) == .user("看一眼日志", .phone))
+        #expect(ChatFeed.Source(rawValue: "phone") == .phone)  // String-rawValue:旧账里的旧值解码不受影响
+
+        let input = MainAgentInput.person(id: "event:12", source: .phone, transcript: "看一眼日志")
+        #expect(!input.speaks)  // 手机的回应不在 Mac 上念(只有语音的念)
+        #expect(input.target == .nextStep)  // 人说的照常进插队格
+        #expect(input.text.hasPrefix("〔手机 · event:12〕"))
+    }
+
     @Test("一回复两调用(只执行第一个,第二个补「未执行」):卡上的步与按调用 id 读出的结果逐条对上")
     func stepResultsByCallID() async throws {
         let (sessions, root) = try tempSessions("feed-steps")

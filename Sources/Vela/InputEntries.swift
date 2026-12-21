@@ -3,6 +3,7 @@ import Foundation
 import Session
 
 /// 语音、打字两个入口(ADR-0023 第 9 节第 1 条):说的话、打的字各发成一条事件进 EventHub,由路由表投给主 Agent。
+/// 手机来的话(ADR-0036 第 3.4 节)也走打字入口,事件体里带 `via` 自报来路,来源章仍是打字入口的。
 /// 两类 Agent 都接上之前不收(启动顺序的最后一步):这期间来的先上屏标「待发送」攒着,开了按先后发出;
 /// 过了启动时限还没开,攒着的标「未处理」并提示重说。
 /// 发往 hub 的都排在同一条队尾上,前一句没收下,后一句不会先到。
@@ -15,6 +16,9 @@ final class InputEntries {
         let display: String
         let inputSource: ChatFeed.Source
     }
+
+    /// 手机来路在事件体里的写法(`via` 字段的取值;ADR-0036 第 3.4 节)
+    static let phoneVia = "phone"
 
     private let hub: EventHub
     private let feed: ChatFeed?
@@ -54,11 +58,15 @@ final class InputEntries {
                       source: BuiltinRoutes.voiceEntry, display: captured.transcript, inputSource: .voice))
     }
 
-    /// 对话窗口打的字 → input.typed
-    func typed(_ text: String) {
+    /// 对话窗口打的字 → input.typed;`via` 是发话方自报的来路(ADR-0036 第 3.4 节):`phone` = 手机来的。
+    /// 它只决定来源标签与「待发送」行的来源显示,不参与信任与路由判断(来源章照旧是打字入口,
+    /// hub 按章认「当面」;ADR-0023 第 7、8 条)。不带 `via` 的(窗口自己发的)行为不变
+    func typed(_ text: String, via: String? = nil) {
+        var body: [String: JSON] = ["text": .string(text)]
+        if let via { body["via"] = .string(via) }
         send(Outgoing(event: SourceEvent(id: UUID().uuidString, type: "input.typed", summary: String(text.prefix(80)),
-                                         body: .object(["text": .string(text)])),
-                      source: BuiltinRoutes.keyboardEntry, display: text, inputSource: .text))
+                                         body: .object(body)),
+                      source: BuiltinRoutes.keyboardEntry, display: text, inputSource: via == Self.phoneVia ? .phone : .text))
     }
 
     /// 对话窗口发来的文字(ADR-0024 4.4 / 4.10 第 2 条):作为一条 input.typed 交给主 Agent——在跑就插队,否则开一轮。

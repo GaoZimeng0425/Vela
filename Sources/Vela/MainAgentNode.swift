@@ -106,7 +106,9 @@ final class MainAgentPort {
                            omittedSelectionLength: body["selectionOmitted"].flatMap { Int($0) } ?? 0)
         case "input.typed":
             let text = body["text"] ?? event.summary
-            return .person(id: id, source: .text, transcript: text, skillNote: await skillNote(for: text))
+            // `via` 是事件体里自报的来路:只定来源标签,不参与信任与路由(来源章已由 hub 盖了,ADR-0036 第 3.4 节)
+            let source: ChatFeed.Source = body["via"] == InputEntries.phoneVia ? .phone : .text
+            return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text))
         case "task.completed", "task.failed", "task.undelivered":
             guard let (title, text) = Self.result(event, body) else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
