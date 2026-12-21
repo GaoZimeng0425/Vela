@@ -86,6 +86,9 @@ class TaskBoardModel(
     /** 翻页一次只翻一页 */
     private val loadingOlder = AtomicBoolean(false)
 
+    /** details 与 stepDetail 的改动都在这把锁里做(init 的协程在 Main.immediate 下会随构造当场跑起来,锁要在 init 之前就绪) */
+    private val detailsLock = Any()
+
     init {
         // 流上的卡比手里整份新的话,把详情页那份也跟上:其余字段以流上的为准,
         // 步进两边并起来(流上只带最近 20 步,详情页要保全的)
@@ -183,8 +186,6 @@ class TaskBoardModel(
     fun dismissNotice() {
         _notice.value = null
     }
-
-    private val detailsLock = Any()
 
     /** 流上的卡有比详情新的:并进去(步进取两份的并集,其余字段以流上的为准) */
     private fun refreshDetails(state: TaskState) {

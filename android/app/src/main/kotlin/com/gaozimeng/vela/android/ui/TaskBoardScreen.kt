@@ -278,7 +278,7 @@ fun TaskDetailScreen(
                     modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
                 )
             } else {
-                DetailList(
+                TaskDetailList(
                     card = card,
                     now = now,
                     loadedFull = details.containsKey(taskId),
@@ -311,13 +311,13 @@ fun TaskDetailScreen(
 }
 
 @Composable
-private fun DetailList(
+internal fun TaskDetailList(
     card: TaskCard,
     now: Long,
     loadedFull: Boolean,
     pendingApproval: ApprovalRequest?,
     onAnswerApproval: ((ApprovalDecision) -> Unit)?,
-    onStop: () -> Unit,
+    onStop: (() -> Unit)?,
     onOpenStep: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -349,7 +349,7 @@ private fun DetailList(
                     Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                     Text(text = taskUsageLine(card.usage), style = VelaType.caption, color = VelaColors.textTertiary)
                 }
-                if (isUnfinished(card.column)) {
+                if (isUnfinished(card.column) && onStop != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
                         CapsuleButton(text = "停止这件任务", onClick = onStop, icon = MaterialSymbols.Stop)
