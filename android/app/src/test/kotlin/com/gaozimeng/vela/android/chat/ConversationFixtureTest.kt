@@ -37,7 +37,7 @@ class ConversationFixtureTest {
 
     /** 从测试进程的工作目录往上找,直到仓库根 */
     private fun locateFixture(): File {
-        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {
             val candidate = File(dir, fixturePath)
             if (candidate.isFile) return candidate
