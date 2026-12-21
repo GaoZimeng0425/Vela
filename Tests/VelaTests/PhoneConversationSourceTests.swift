@@ -76,9 +76,9 @@ struct PhoneConversationSourceTests {
                                surfaceOp: .append)
         }
 
-        func reply(_ text: String, calls: [AgentCore.ToolCall] = [], step: Int = 1) throws {
+        func reply(_ text: String, calls: [AgentCore.ToolCall] = [], step: Int = 1, turn: Int = 1) throws {
             try session.append(.assistantMessage(AssistantMessageData(
-                turn: 1, step: step,
+                turn: turn, step: step,
                 message: SessionCore.AssistantMessage(
                     id: UUID().uuidString, content: SessionRequestAssembly.content(of: AgentCore.AssistantMessage(text: text, calls: calls)),
                     source: ModelMessageSource(provider: "p", model: "m")),
@@ -86,11 +86,11 @@ struct PhoneConversationSourceTests {
                surfaceOp: .append)
         }
 
-        func result(callID: String, _ detail: String, ok: Bool = true, step: Int = 1) throws {
+        func result(callID: String, _ detail: String, ok: Bool = true, step: Int = 1, turn: Int = 1) throws {
             let message = ToolResultMessage(
                 id: UUID().uuidString, content: [.text(TextBlock(text: detail))],
                 source: ToolMessageSource(callId: callID), toolCallId: callID, isError: ok ? nil : true)
-            try session.append(.toolResult(ToolResultData(turn: 1, step: step, message: message)), surfaceOp: .append)
+            try session.append(.toolResult(ToolResultData(turn: turn, step: step, message: message)), surfaceOp: .append)
         }
 
         /// 手机上的一句进列表的话(入账写法:〔手机 · …〕)
