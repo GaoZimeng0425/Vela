@@ -42,7 +42,7 @@ flowchart TD
         PERM["Permissions<br/>TCC 检测与引导"]
         STATS["UsageStats<br/>JSON 用量统计"]
         PROVIDER["Provider<br/>OpenAI 兼容 SSE 客户端<br/>大脑 + 视觉两个实例"]
-        COMMON["CommonTools<br/>9 个动作工具 + find_control + look<br/>ToolRegistry"]
+        COMMON["CommonTools<br/>9 个动作工具 + wait_script + find_control + look<br/>ToolRegistry"]
         CUA["ComputerUse<br/>CGEvent 合成<br/>Injection 文本注入"]
         SCREEN["ScreenContext<br/>AX 快照 / ref 表<br/>截图 / 点位解析"]
         BRIDGE["ShortcutsBridge → ProcessRunner<br/>有界子进程运行"]
@@ -193,7 +193,7 @@ sequenceDiagram
 | 会话延续 | `MainAgentRunner.recover()` + `Session.AgentSessions` | 主 Agent 全机一场长期对话;重启接回最近一场有内容的对话,读回同一条会话日志、补上崩溃留下的收尾,收件口里没读的输入接着处理(ADR-0024 4.3、ADR-0033 第 11.6 节);干活 Agent 一次性,放行记忆按一次运行隔离 |
 | 决策模型 | `Provider.OpenAICompatibleClient` | OpenAI 兼容 SSE；大脑与视觉两个实例；状态块 `<vela:ctx>` 走 `runtimeContext` 沉到请求尾部（前缀缓存） |
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
-| 工具 | `CommonTools.ToolRegistry` + `Vela.CombinedTools` | 9 个动作工具 + `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错。干活 Agent 开工前先让工具目录就绪(`prepare()`):挂了 MCP server 的,内建目录后面接上它的 `mcp__<server>__<tool>` |
+| 工具 | `CommonTools.ToolRegistry` + `Vela.CombinedTools` | 9 个动作工具 + `wait_script`(等 `run_script` 放后台的命令,ADR-0039)+ `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错。干活 Agent 开工前先让工具目录就绪(`prepare()`):挂了 MCP server 的,内建目录后面接上它的 `mcp__<server>__<tool>` |
 | 门控 | `AgentCore.Gate` + `GatedExecutor` + `TaskCardApprover` | 规则表：终端回车 / 任意 ⌘Q / `run_shortcut` / `quit_app` / `run_script` / `read_image` / MCP 工具(按 `mcp__` 前缀认;每件任务里第一次用都要放行,不给「始终允许」,卡上写明 server、工具与参数原文;模型编出来的工具名不弹审批;ADR-0018)；放行挂任务卡(主 Agent 自己调 MCP 工具的挂在主 Agent 名下,出在对话窗口里这一轮「进行中」的位置,拒绝或超时这一轮停,ADR-0037),恰好一件在等时浮窗也出按钮,30 分钟没人处理按拒绝；拒绝 = 该任务失败(ADR-0024 4.2 第 6 条) |
 | 权限档与「始终允许」 | `AgentCore.PermissionState` + `ScriptHead` + `Vela.PermissionOptions` | 三档(标准 / 自动放行 / 只读规划),对话窗口上现选,每次启动回「标准」;只管当面来的任务(按事件链根事件的类型认,Webhook、定时起头的一律按标准);「始终允许」按规则记进 `~/.vela/always-allow.json`(跑脚本按命令头,拼接写法、会去拿代码来跑的子命令、git 里丢弃改动与强推的写法不给),带指纹,被外部改过的整份不加载;设置页可撤销(ADR-0025) |
 | 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;同一个目录里的 `main.json` 是主 Agent 的配置(同一个格式,内建的默认不挂 MCP、不整篇引用 skill,`observesScreen` / `usesScreen` / `maxConcurrent` 在它里面写了算错;换配置下一轮生效,ADR-0037);内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;每个文件配这种 agent 的系统提示词、能用哪些工具、引用哪些 skill、挂载哪些 MCP server;启动时读一次,运行中用 /reload 重新读,在跑的任务用开工时那份跑完(ADR-0031);坏文件不采用并提示(ADR-0016 第 1 条) |

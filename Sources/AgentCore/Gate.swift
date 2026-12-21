@@ -106,7 +106,9 @@ public struct RuleTableGateKeeper: GateKeeping {
         if call.name == "run_script" {
             guard let command = ScriptCommand.text(of: call) else { return .reject(reason: "run_script 缺少命令") }
             if let problem = ScriptCommand.undisplayableReason(command) { return .reject(reason: problem) }
-            return .confirm(ruleID: "\(Self.scriptRulePrefix)\(command)", reason: "执行命令?\n\(command)")
+            // 放后台的(命令活到这次任务结束)在卡上写明:用户看到的就是将要发生的。规则 id 不变,放行记忆照旧按命令原文
+            let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
+            return .confirm(ruleID: "\(Self.scriptRulePrefix)\(command)", reason: "执行命令?\(background)\n\(command)")
         }
         // 规则 8:MCP 工具(ADR-0018 第 5 条)。server 是外部程序,它自报的「只读」不可信,所以每个工具都要放行;
         // 放行记忆按 server 加工具记:同一件任务里同一个工具只问一次,换参数不重问。不给「始终允许」

@@ -71,11 +71,15 @@ public struct CallRule {
 ///
 /// 只数真执行了的调用;中间执行了别的工具、或读进用户的话,都从零重数——纠正了方向,给新做法机会。
 /// 收口之后照 ADR-0026 第 6 节收尾一问(由挂在「一轮收尾」上的挂钩发)。最多空转 6 步(同参数执行 3 步 + 被拦 3 步)。
-/// 已知的副作用:轮询类用法(同一条命令反复跑、反复看屏幕等窗口出来)会被认成重复;现在没有这类用法,
-/// 真遇到给个别工具豁免,届时报用户。`look` 最多连 2 次的连环预算(`StreakBudgetExecutor`)不在这里,照旧
+/// 已知的副作用:轮询类用法(同一条命令反复跑、反复看屏幕等窗口出来)会被认成重复。
+/// 已有的轮询类用法(等后台命令的 wait_script,ADR-0039)列在 `pollingTools` 里豁免这一路,连续失败与「连着被拦」照数;
+/// 以后再遇到别的,照这个办法加。`look` 最多连 2 次的连环预算(`StreakBudgetExecutor`)不在这里,照旧
 public final class SpinDetection: Sendable {
     /// 同一个调用最多连着执行几次;同一个工具最多连着失败几次
     public static let repeatLimit = 3
+    /// 轮询类工具:本来就反复调同一个任务号,不算「同参数重复」(ADR-0039)。按名字判,与规则表、连环预算同一个办法;
+    /// 中间插了它们的调用,别的前后两个相同调用不算连着
+    public static let pollingTools: Set<String> = ["wait_script"]
 
     private let count = Counter()
 
@@ -131,6 +135,10 @@ public final class SpinDetection: Sendable {
                 var runs = lastRuns
                 var verdicts: [Int: CallVerdict] = [:]
                 for (index, call) in calls.enumerated() {
+                    if SpinDetection.pollingTools.contains(call.name) {
+                        key = nil
+                        continue
+                    }
                     let this = Self.key(call)
                     if this == key { runs += 1 } else { key = this; runs = 1 }
                     if runs > SpinDetection.repeatLimit {
@@ -150,8 +158,14 @@ public final class SpinDetection: Sendable {
                 repeatBlocked = false
                 if let step, !step.isEmpty {
                     for outcome in step where outcome.delivered && outcome.result.effect != .refused {
-                        let key = Self.key(outcome.call)
-                        if key == lastRun { lastRuns += 1 } else { lastRun = key; lastRuns = 1 }
+                        // 轮询类工具不算同参数重复,它还隔开了前后两个相同的调用;连续失败照数
+                        if SpinDetection.pollingTools.contains(outcome.call.name) {
+                            lastRun = nil
+                            lastRuns = 0
+                        } else {
+                            let key = Self.key(outcome.call)
+                            if key == lastRun { lastRuns += 1 } else { lastRun = key; lastRuns = 1 }
+                        }
                         if outcome.result.ok {
                             failing = nil
                             failures = 0

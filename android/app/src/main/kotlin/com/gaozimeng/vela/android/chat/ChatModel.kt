@@ -114,6 +114,16 @@ class ChatModel(
         _notice.value = null
     }
 
+    /** 出一条本地提示(命令的告知与错误从这里走对话页现成的末尾提示行) */
+    fun showNotice(notice: ChatNotice) {
+        _notice.value = notice
+    }
+
+    /** 出一句现成的话(如 /compact 做成了 Mac 回的那句告知) */
+    fun announce(text: String) {
+        showNotice(ChatNotice.Text(text))
+    }
+
     private fun withdraw(requestId: String) {
         _pending.value = _pending.value.filterNot { it.requestId == requestId }
     }

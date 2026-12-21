@@ -1,6 +1,7 @@
 import AgentCore
 import Darwin
 import Foundation
+import MCPServer
 import Session
 import Testing
 @testable import Vela
@@ -177,6 +178,26 @@ struct MCPMountingTests {
         try write(#"{"colour":"red"}"#, to: url)
         await tools.prepare()
         #expect(notes.all.count == 4, "修好之后再坏要重新报;实际:\(notes.all)")
+    }
+
+    // MARK: - 给 agent 的问题记录
+
+    @Test("任务收尾取问题:只取这段时间里、挂载的 server 的;同一 server 同类留最新一条;太久前的丢弃")
+    func recentProblems() throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let mounting = MCPMounting(configURL: directory.appendingPathComponent("mcp.json")) { _ in }
+        let old = MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(旧),2秒后再试")
+        mounting.record(old, at: Date(timeIntervalSinceNow: -3_600))
+        mounting.record(MCPProblem(server: "other", kind: .crashed, message: "进程退出了"), at: Date(timeIntervalSinceNow: -30))
+        mounting.record(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了(头一回)"), at: Date(timeIntervalSinceNow: -20))
+        mounting.record(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了(第二回)"), at: Date(timeIntervalSinceNow: -10))
+        let since = Date(timeIntervalSinceNow: -60)
+        let problems = mounting.problems(since: since, servers: ["lab", "other"])
+        #expect(problems.map { "\($0.server):\($0.kind.rawValue)" } == ["other:crashed", "lab:crashed"])
+        #expect(problems.last?.message == "进程退出了(第二回)")
+        #expect(mounting.problems(since: Date(), servers: ["lab", "other"]).isEmpty)  // 只取这之后的
+        #expect(mounting.problems(since: since, servers: ["ghost"]).isEmpty)  // 没挂的不带
     }
 
     // MARK: - 合成的工具目录

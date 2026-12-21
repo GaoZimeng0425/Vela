@@ -1,0 +1,37 @@
+import Foundation
+
+/// 一次运行里放后台跑的命令(run_script 的 `background`):起完就回来,之后再来取结果。
+/// 起因是真实任务里的两处空等(2026-12-21 量 12-14 到 12-18 的 46 场会话记录):超过 120 秒上限的命令被杀掉、
+/// 换个写法再来(一件任务里 7 次,约 13 分钟);模型为了等后台的活用 `sleep 100` 轮询(6 次,约 9 分钟)。
+/// 有了它,长命令放后台跑到完为止,取结果用 wait_script。
+///
+/// 按运行隔离,与 `TaskTarget` 同一个做法:干活 Agent 把整次运行包进 `BackgroundScripts.$current.withValue(…)`,
+/// 运行结束(完成、失败、被停都一样)时调 `terminateAll()`——半路停下的命令不知道做到了哪一步,不能替用户接着跑;
+/// 要留一个一直跑的服务(开发服务器之类),模型照旧用 `nohup … &` 自己放,不走这里。
+/// 没包的运行里 current 为 nil:那时 run_script 放不了后台。
+public protocol BackgroundScripting: Sendable {
+    /// 起一条后台命令,立刻返回任务号(同一次运行里唯一,wait_script 按它取结果)。
+    /// 起不成的(shell 起不来)不在这里报:第一次取结果时才看得到
+    func start(_ command: String) async -> String
+    /// 等一条后台命令出结果,最多 `timeout`;到点还没完就回来,命令照跑、不终止
+    func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome
+    /// 终止这次运行起的、还在跑的后台命令(已结束的不动);幂等
+    func terminateAll() async
+}
+
+/// 取后台命令结果的情形。
+public enum BackgroundScriptOutcome: Sendable, Equatable {
+    /// 跑完了:退出码 + 输出(stdout / stderr 按写入顺序合并;退出码不论成败都算跑完,交给模型判断)
+    case finished(exitCode: Int32, output: String)
+    /// 没跑完就断了:被终止(运行结束、被停止)或 shell 起不来
+    case failed(String)
+    /// 等到上限还没完(已跑了多久一并给)
+    case stillRunning(elapsed: Duration)
+    /// 没有这个任务号(不是这次运行起的,或写错了)
+    case unknown
+}
+
+/// 当前运行的后台命令登记处(nil = 不在能放后台的运行里)
+public enum BackgroundScripts {
+    @TaskLocal public static var current: (any BackgroundScripting)?
+}

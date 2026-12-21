@@ -18,6 +18,7 @@ import io.grpc.Status
 import io.grpc.protobuf.StatusProto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,8 +126,9 @@ class ConversationStream(
         coroutineScope {
             var current: Job? = null
             link.session.collect { session ->
-                // 新的开之前先取消旧的
-                current?.cancel()
+                // 新的开之前先取消旧的,并等它真的停下再动状态:取消是合作的,它可能正要把自己那一档状态写回去,
+                // 不等的话会话没了之后 Offline 会被盖成 Reconnecting,界面一直显示在重连
+                current?.cancelAndJoin()
                 if (session == null) {
                     _health.value = Health.Offline
                     current = null
@@ -141,14 +143,14 @@ class ConversationStream(
     private suspend fun runSession(session: RemoteSession) {
         var backoff = reopenBackoffMs
         while (coroutineContext.isActive && link.session.value === session) {
-            _health.value = Health.Reconnecting
+            if (link.session.value === session) _health.value = Health.Reconnecting
             when (val outcome = openStream(session)) {
                 StreamOutcome.Switched -> Log.i(TAG, "换了一场对话,立即重开") // 立即重开,间隔不涨
 
                 is StreamOutcome.Dropped -> {
                     // 流活过又断的,退避从头算
                     if (outcome.gotFirst) backoff = reopenBackoffMs
-                    _health.value = Health.Reconnecting
+                    if (link.session.value === session) _health.value = Health.Reconnecting
                     Log.i(TAG, "对话流断了,$backoff 毫秒后重开")
                     delay(backoff)
                     backoff = (backoff * 2).coerceAtMost(maxReopenBackoffMs)
@@ -156,7 +158,7 @@ class ConversationStream(
 
                 StreamOutcome.MacTooOld -> {
                     Log.w(TAG, "Mac 上的 Vela 太旧(对话服务没注册),不重开")
-                    _health.value = Health.MacTooOld
+                    if (link.session.value === session) _health.value = Health.MacTooOld
                     return
                 }
 
@@ -194,7 +196,7 @@ class ConversationStream(
                         override fun onMessage(message: com.gaozimeng.vela.android.proto.ConversationEvent) {
                             if (gotFirst.compareAndSet(false, true)) {
                                 Log.i(TAG, "首条事件到达,距开流 ${(System.nanoTime() - startedAtNanos) / 1_000_000} 毫秒")
-                                _health.value = Health.Live
+                                if (link.session.value === session) _health.value = Health.Live
                             }
                             updateChat { it.reduce(message) }
                             // 底层接口要自己要消息:不 request 的话只送来第一条

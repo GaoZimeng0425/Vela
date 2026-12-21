@@ -4,7 +4,7 @@ import GRPCProtobuf
 /// 契约错误表的前缀(`proto/vela/remote/v1/common.proto` 文件头):status message 以前缀开头、
 /// 冒号后是给人看的原因,同时 grpc-status-details-bin 里带一条 google.rpc.Status,
 /// details 里一条 ErrorInfo{reason = 前缀, domain = "vela.remote.v1"}。客户端先读 reason、
-/// 读不到再认 message 前缀。前缀常量放在这一处;以后各步还会加 busy、not_saved 等,加在这里。
+/// 读不到再认 message 前缀。前缀常量放在这一处;三个服务的全在这一张表里。
 enum RemoteErrorReason: String, Sendable {
     /// UNAUTHENTICATED:令牌缺失或不对(鉴权拦截器)
     case unauthorized
@@ -18,7 +18,26 @@ enum RemoteErrorReason: String, Sendable {
     case cursorExpired = "cursor_expired"
     /// INVALID_ARGUMENT:参数不合法(空的话、空编号、同编号配不同文字)
     case badRequest = "bad_request"
-    // 以后各步:busy(FAILED_PRECONDITION)、not_saved(INTERNAL)…
+    /// FAILED_PRECONDITION:主 Agent 正在进行(在跑,或重新开始 / 压缩 / 切回还没做完):先停止再试
+    case busy
+    /// INTERNAL:当前这场对话没写完盘,什么都没换(重新开始、切回)
+    case notSaved = "not_saved"
+    /// INTERNAL:手动压缩没成(摘要失败或没写进盘),原因在后
+    case compactFailed = "compact_failed"
+    /// NOT_FOUND:切回的对话不在(编号不对、已清、就是当前这场)或读不回来
+    case conversationNotFound = "conversation_not_found"
+    /// NOT_FOUND:没有这个任务号
+    case noSuchTask = "no_such_task"
+    /// FAILED_PRECONDITION:任务已结束(完成、失败、已停止),停止不了
+    case taskFinished = "task_finished"
+    /// FAILED_PRECONDITION:这一步取不到全文(没有调用号、会话记录读不出)
+    case stepUnavailable = "step_unavailable"
+    /// ABORTED:这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
+    case approvalResolved = "approval_resolved"
+    /// FAILED_PRECONDITION:这次放行说不清范围,没有「始终允许」;请求仍挂着
+    case alwaysNotOffered = "always_not_offered"
+    /// INTERNAL:兜底,其余没料到的错,原因在后
+    case `internal`
 
     /// 前缀对应的 gRPC 状态码,照 common.proto 文件头的全表
     var statusCode: RPCError.Code {
@@ -29,6 +48,16 @@ enum RemoteErrorReason: String, Sendable {
         case .streamCancelled: .unavailable
         case .cursorExpired: .failedPrecondition
         case .badRequest: .invalidArgument
+        case .busy: .failedPrecondition
+        case .notSaved: .internalError
+        case .compactFailed: .internalError
+        case .conversationNotFound: .notFound
+        case .noSuchTask: .notFound
+        case .taskFinished: .failedPrecondition
+        case .stepUnavailable: .failedPrecondition
+        case .approvalResolved: .aborted
+        case .alwaysNotOffered: .failedPrecondition
+        case .internal: .internalError
         }
     }
 }

@@ -42,6 +42,19 @@ public struct MCPProblem: Sendable, Equatable {
         self.message = message
         self.stderrTail = stderrTail
     }
+
+    /// 给 agent(模型)读的一句话:是哪个 server、出了什么事、它的工具这次用不用得了(2026-12-21,
+    /// 「MCP 出了问题让主 Agent 知道」)。只说事实,不提下一步怎么做;一行,进账、任务结果都用它
+    public var agentNotice: String {
+        switch kind {
+        case .notConfigured:
+            "MCP server「\(server)」在 mcp.json 里找不到,挂载它的工具这次没挂上。"
+        case .failedToStart:
+            "MCP server「\(server)」\(message),挂载它的工具这次没挂上。"
+        case .crashed, .timedOut:
+            "MCP server「\(server)」\(message),它的工具现在用不了,要等它重新连上。"
+        }
+    }
 }
 
 /// 最多等 `timeout` 这么久:`operation` 先完成就把它的结果给调用方,到点先到就抛 `MCPClientError.timedOut`;

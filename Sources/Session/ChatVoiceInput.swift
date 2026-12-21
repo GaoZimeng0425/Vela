@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Transcriber
+import UsageStats
 
 /// 对话窗口的语音输入按钮:点一下开录、再点一下停录并识别,识别出的文字交给输入框(不直接发送)。
 /// 收音走会话协调器(与热键同一套仲裁、同一个转写器):正在进行的会话先收尾再占麦;
@@ -21,6 +22,7 @@ public final class ChatVoiceInput: ObservableObject {
 
     private let transcriber: any Transcribing
     private let coordinator: SessionCoordinator
+    private let stats: (any UsageStatsRecording)?
     /// 识别出的文字(非空才回调)
     private let onText: @MainActor (String) -> Void
     /// 开麦或识别失败的说明
@@ -30,10 +32,12 @@ public final class ChatVoiceInput: ObservableObject {
         transcriber: any Transcribing,
         coordinator: SessionCoordinator,
         onText: @escaping @MainActor (String) -> Void,
-        onError: @escaping @MainActor (String) -> Void
+        onError: @escaping @MainActor (String) -> Void,
+        stats: (any UsageStatsRecording)? = nil
     ) {
         self.transcriber = transcriber
         self.coordinator = coordinator
+        self.stats = stats
         self.onText = onText
         self.onError = onError
     }
@@ -97,7 +101,11 @@ public final class ChatVoiceInput: ObservableObject {
         switch result {
         case .success(let transcript):
             let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { onText(text) }
+            if !text.isEmpty {
+                onText(text)
+                // 先出字再记账(同 DictationFlow):这条路不经 DictationFlow,不接这里听写就漏记
+                await stats?.record(dictationFinal: text)
+            }
         case .failure(let error):
             onError("语音识别失败:\(error)")
         }

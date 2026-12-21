@@ -160,7 +160,7 @@ struct WorkerAgentRunnerTests {
         let worker = runner(model, approvals: approvals)
         let run = Task { await worker.run(task) { log.all.append($0) } }
         await TestWaits.first(of: approvals.$pending) { $0.map(\.taskID) == ["t-1"] }
-        approvals.decide(taskID: "t-1", approved: true)
+        answerApproval(approvals, taskID: "t-1", approved: true)
         let result = try #require(await TestWaits.value(run))  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "列好了"))
         #expect(log.all == [.started(journalID: result.journalID), .approvalPending, .approvalSettled,
@@ -234,7 +234,7 @@ struct WorkerAgentRunnerTests {
         let worker = runner(script("brew list"), approvals: approvals, permissions: permissions)
         let asked = Task { await worker.run(task, origin: .person) { _ in } }
         await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
-        approvals.decide(taskID: "t-1", approved: true)
+        answerApproval(approvals, taskID: "t-1", approved: true)
         let result = await TestWaits.value(asked)  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result?.outcome == .completed(conclusion: "好了"))
     }
@@ -252,7 +252,7 @@ struct WorkerAgentRunnerTests {
             }
             await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
             #expect(approvals.pending.first?.alwaysScope == nil)
-            approvals.decide(taskID: "t-1", approved: true)
+            answerApproval(approvals, taskID: "t-1", approved: true)
             let result = await TestWaits.value(run)  // 实现退化、运行不收尾时当场报红,而不是挂死
             #expect(result?.outcome == .completed(conclusion: "好了"))
         }
@@ -271,7 +271,7 @@ struct WorkerAgentRunnerTests {
         let run = Task { await worker.run(task, origin: .person) { _ in } }
         await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
         #expect(approvals.pending.first?.alwaysScope == "命令头「git status」")
-        approvals.alwaysAllow(taskID: "t-1")
+        alwaysAllowApproval(approvals, taskID: "t-1")
         let result = try #require(await TestWaits.value(run))  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "好"))
         // 门控裁决记在会话日志的 vela/gate 记录里(ADR-0033 第 11.3 节)
@@ -316,8 +316,22 @@ struct WorkerAgentRunnerTests {
         let worker = runner(script("ls"), approvals: approvals, permissions: permissions)
         let run = Task { await worker.run(task) { _ in } }
         await TestWaits.first(of: approvals.$pending) { $0.count == 1 }  // 后台任务照旧能跑脚本:弹了审批
-        approvals.decide(taskID: "t-1", approved: true)
+        answerApproval(approvals, taskID: "t-1", approved: true)
         let result = await TestWaits.value(run)  // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result?.outcome == .completed(conclusion: "好了"))
     }
+}
+
+/// 按任务号找到挂着的请求、按编号答(ADR-0036 第 3.5 节;这件任务没挂着就什么都不做)
+@MainActor
+private func answerApproval(_ approvals: TaskCardApprover, taskID: String, approved: Bool) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
+}
+
+/// 同上,「始终允许」
+@MainActor
+private func alwaysAllowApproval(_ approvals: TaskCardApprover, taskID: String) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: .always, from: .mac)
 }

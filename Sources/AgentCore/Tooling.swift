@@ -116,6 +116,20 @@ public struct ToolCall: Sendable, Equatable, Codable {
     /// 数字参数(字符串里的数字也认)。
     public func number(_ key: String) -> Double? { arguments[key]?.doubleValue }
 
+    /// 布尔参数(字符串 "true" / "false" 也认)。
+    public func bool(_ key: String) -> Bool? {
+        switch arguments[key] {
+        case .bool(let value): return value
+        case .string(let value):
+            switch value.lowercased() {
+            case "true": return true
+            case "false": return false
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
     /// 面板展示用:参数值按键序拼接。
     public var argumentSummary: String {
         guard case .object(let object) = arguments else { return "" }
