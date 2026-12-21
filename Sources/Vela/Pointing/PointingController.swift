@@ -32,6 +32,8 @@ final class PointingController: PointingCollecting {
     private let surface: any PointingSurfacing
     private let keys: any PointingKeySourcing
     private let resolver: Resolver
+    /// 指点截的区域图放哪(ADR-0019 P3;nil = 没接,截图只进消息):话交出去才交给它,下一次屏幕观察带上
+    private let screenshots: PointingScreenshots?
     private var loader = PointingLoader()
     /// 收音进行中:手势、工具键、工具栏才起作用
     private var active = false
@@ -47,10 +49,11 @@ final class PointingController: PointingCollecting {
     /// 开到第几场了:在途的查找只认它出发时的那一场
     private var session = 0
 
-    init(surface: any PointingSurfacing, keys: any PointingKeySourcing, resolver: Resolver) {
+    init(surface: any PointingSurfacing, keys: any PointingKeySourcing, resolver: Resolver, screenshots: PointingScreenshots? = nil) {
         self.surface = surface
         self.keys = keys
         self.resolver = resolver
+        self.screenshots = screenshots
         surface.onGestureBegan = { [weak self] in self?.gestureBegan() }
         surface.onGesture = { [weak self] in self?.gestureDone($0) }
         surface.onToolbarTap = { [weak self] in self?.toolbarTapped($0) }
@@ -103,7 +106,16 @@ final class PointingController: PointingCollecting {
     }
 
     func settle(handedOver: Bool) async {
-        if !handedOver { dropPins() }
+        if handedOver {
+            // 截的区域图这时候才交给传感器(ADR-0019 P3):图必须是手势那一刻的屏幕,所以取图在手势那步做,
+            // 交出去等这一场跟着话交出去——收音里在跑的别的任务不会把图吃到它们自己的观察里。
+            // 观察只带得下一张,交最后截的一张,其余的坐标都在「用户指了」里
+            if let jpeg = inputs.sorted(by: { $0.order < $1.order }).compactMap(\.input.imageJPEG).last {
+                screenshots?.publish(jpeg)
+            }
+        } else {
+            dropPins()
+        }
         ownsPins = false
     }
 
@@ -177,7 +189,8 @@ final class PointingController: PointingCollecting {
     private func settled(_ order: Int, _ gesture: PointingGesture, _ resolved: ResolvedPointing, from session: Int) {
         // 作废的那一场、或已经换了场:结果到了也不收(窗口已经收走,记号也不放)
         guard collecting, session == self.session else { return }
-        inputs.append((order, PointingInput(tool: gesture.tool, point: resolved.point, target: resolved.target)))
+        inputs.append((order, PointingInput(tool: gesture.tool, point: resolved.point, target: resolved.target,
+                                            region: resolved.region, imageJPEG: resolved.imageJPEG)))
         surface.show(marker: PointingMarker(ordinal: order, gesture: gesture, target: resolved.target))
     }
 
@@ -189,10 +202,12 @@ final class PointingController: PointingCollecting {
 }
 
 extension PointingController.Resolver {
-    /// 组装根用:查元素走 `AXSnapshotter`(同步 AX IPC,挪到后台线程跑);
-    /// 放掉上一句钉住的走 `releasePrevious`,这一场没交出去要放掉的走 `drop`
+    /// 组装根用:查元素走 `AXSnapshotter`(同步 AX IPC,挪到后台线程跑);截图走取图路(`captureRegion`,
+    /// look 同一条截图路:排除自家窗口的整幅里裁出范围);放掉上一句钉住的走 `releasePrevious`,
+    /// 这一场没交出去要放掉的走 `drop`
     static func live(snapshotter: AXSnapshotter, releasePrevious: @escaping @MainActor () -> Void,
-                     drop: @escaping @MainActor () -> Void) -> PointingController.Resolver {
+                     drop: @escaping @MainActor () -> Void,
+                     captureRegion: @escaping @Sendable (_ rect: CGRect) async -> Data?) -> PointingController.Resolver {
         .init(
             prepare: {
                 releasePrevious()
@@ -200,7 +215,17 @@ extension PointingController.Resolver {
             },
             discard: drop,
             resolve: { gesture, generation in
-                await Task.detached { PointingResolving.resolve(gesture, generation: generation, with: snapshotter) }.value
+                switch gesture {
+                case .screenshot, .screenshotWindow:
+                    // 截图不查元素:点窗口的范围用窗口清单(CG 窗口坐标与手势同系),点不到窗口回整屏
+                    return await PointingResolving.resolveScreenshot(
+                        gesture,
+                        windowBounds: { LivePointHitTest.topmostForeignWindowBounds(at: $0) },
+                        displayFrame: { DisplayFrames.frame(containing: $0) },
+                        capture: captureRegion)
+                case .pin, .lasso:
+                    return await Task.detached { PointingResolving.resolve(gesture, generation: generation, with: snapshotter) }.value
+                }
             })
     }
 }

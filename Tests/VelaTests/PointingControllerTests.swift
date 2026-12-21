@@ -47,6 +47,22 @@ struct PointingControllerTests {
         func noteResolved() { resolved += 1 }
     }
 
+    /// 测试侧引用盒子(闭包要往里写,得有引用语义);@Sendable 闭包也够得着,所以是 actor
+    actor Counter {
+        private var nth = 0
+        func nextJPEG() -> Data {
+            nth += 1
+            return Data([UInt8(nth)])
+        }
+    }
+
+    /// 假取图路记下的范围(前到后)
+    actor RectLog {
+        private var rects: [CGRect] = []
+        func record(_ rect: CGRect) { rects.append(rect) }
+        var last: CGRect? { rects.last }
+    }
+
     /// 可控闸门:让「查元素」停住,好确认结束、作废时它在等什么
     actor Gate {
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -84,6 +100,7 @@ struct PointingControllerTests {
     private let loop = [CGPoint(x: 0, y: 0), CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40), CGPoint(x: 0, y: 40)]
 
     private func make(_ surface: Surface = Surface(), _ keys: Keys = Keys(), probes: Probes = Probes(),
+                      screenshots: PointingScreenshots? = nil,
                       resolve: @escaping @Sendable (PointingGesture) async -> ResolvedPointing = { await Self.resolved($0) })
         -> PointingController {
         PointingController(surface: surface, keys: keys, resolver: .init(
@@ -92,7 +109,8 @@ struct PointingControllerTests {
                 return 7
             },
             discard: { probes.discarded += 1 },
-            resolve: { gesture, _ in await resolve(gesture) }))
+            resolve: { gesture, _ in await resolve(gesture) }),
+            screenshots: screenshots)
     }
 
     /// 图钉认出「删除」、落点就是那一点;圈选认不出、落点是环的重心
@@ -278,5 +296,135 @@ struct PointingControllerTests {
         let inputs = await TestWaits.value(finishing)  // 不等在途的、或等不完:当场报红,不挂死
         #expect(inputs == [PointingInput(tool: .pin, point: at, target: delete)])
         #expect(surface.log.last == "end")
+    }
+
+    // MARK: - 截图(ADR-0019 P3)
+
+    private let region = CGRect(x: 100, y: 200, width: 300, height: 150)
+    private let jpeg = Data([9, 9, 9])
+
+    @Test("截图手势:范围与那张图随输入交出去;话交出去了(settle)才把最后一张给传感器")
+    func screenshotHandOver() async {
+        let surface = Surface()
+        let shots = PointingScreenshots()
+        let controller = make(surface, screenshots: shots) { gesture in
+            ResolvedPointing(target: nil, point: gesture.anchor, region: self.region, imageJPEG: self.jpeg)
+        }
+        await controller.begin()
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        #expect(shots.take() == nil)  // 还没交出去:传感器取不到
+        let inputs = await controller.finish()
+        #expect(inputs == [PointingInput(tool: .screenshot, point: CGPoint(x: 400, y: 350),
+                                         target: nil, region: region, imageJPEG: jpeg)])
+        #expect(shots.take() == nil)  // finish 不交,settle 才交
+        await controller.settle(handedOver: true)
+        #expect(shots.take() == jpeg)
+        #expect(shots.take() == nil)
+    }
+
+    @Test("一场截了几张:交最后截的一张")
+    func multipleScreenshotsHandOverLast() async {
+        let surface = Surface()
+        let shots = PointingScreenshots()
+        let counter = Counter()  // 假取图路:第几张给第几号图
+        let controller = make(surface, screenshots: shots) { _ in
+            ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: await counter.nextJPEG())
+        }
+        await controller.begin()
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        surface.onToolbarTap?(.screenshot)  // 截一张自动卸:再截要再装填
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(CGRect(x: 0, y: 0, width: 10, height: 10)))
+        let inputs = await controller.finish()
+        var images: [Data] = []
+        for input in inputs { if let jpeg = input.imageJPEG { images.append(jpeg) } }
+        #expect(images == [Data([1]), Data([2])])
+        await controller.settle(handedOver: true)
+        #expect(shots.take() == Data([2]))  // 只带得下一张:最后截的
+        #expect(shots.take() == nil)
+    }
+
+    @Test("截图这一场没交出去(没听到内容、作废):不 publish,传感器取不到")
+    func screenshotNotHandedOverStaysUnpublished() async {
+        let surface = Surface()
+        let shots = PointingScreenshots()
+        let controller = make(surface, screenshots: shots) { _ in
+            ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: self.jpeg)
+        }
+        await controller.begin()
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        _ = await controller.finish()
+        await controller.settle(handedOver: false)
+        #expect(shots.take() == nil)
+
+        // 作废的一场:同样不交
+        await controller.begin()
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        await controller.cancel()
+        #expect(shots.take() == nil)
+    }
+
+    @Test("截图没截出来(范围定下了、图没截到):输入带范围不带图,消息写得明白")
+    func screenshotWithoutImage() async {
+        let surface = Surface()
+        let shots = PointingScreenshots()
+        let controller = make(surface, screenshots: shots) { _ in
+            ResolvedPointing(target: nil, point: CGPoint(x: 400, y: 350), region: self.region, imageJPEG: nil)
+        }
+        await controller.begin()
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        let inputs = await controller.finish()
+        #expect(inputs == [PointingInput(tool: .screenshot, point: CGPoint(x: 400, y: 350),
+                                         target: nil, region: region, imageJPEG: nil)])
+        await controller.settle(handedOver: true)
+        #expect(shots.take() == nil)  // 没截到:没有图可交
+    }
+
+    /// 截图取图路(纯几何之外的分流逻辑):拖矩形、点窗口、点不到窗口回整屏、截不出来如实返回
+    @Test("截图取图:拖矩形取那一块;单击取点下窗口整窗,点不到窗口取整屏;截不出来带范围不带图")
+    func resolveScreenshotPaths() async {
+        let wholeScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let windowFrame = CGRect(x: 20, y: 30, width: 800, height: 600)
+        let seen = RectLog()
+        func capture(_ rect: CGRect) async -> Data? {
+            await seen.record(rect)
+            return jpeg
+        }
+        // 拖矩形:取那一块,锚点是右下角
+        let drag = await PointingResolving.resolveScreenshot(
+            .screenshot(region), windowBounds: { _ in nil }, displayFrame: { _ in nil }, capture: capture)
+        #expect(drag.region == region && drag.imageJPEG == jpeg && drag.target == nil)
+        #expect(drag.point == CGPoint(x: region.maxX, y: region.maxY))
+        #expect(await seen.last == region)
+        // 单击点下窗口:取整窗
+        let tap = await PointingResolving.resolveScreenshot(
+            .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in windowFrame },
+            displayFrame: { _ in wholeScreen }, capture: capture)
+        #expect(tap.region == windowFrame && tap.imageJPEG == jpeg)
+        #expect(tap.point == CGPoint(x: 100, y: 100))  // 点窗口的锚点还是那一点
+        #expect(await seen.last == windowFrame)
+        // 点不到窗口:取整屏(显示器帧)
+        let miss = await PointingResolving.resolveScreenshot(
+            .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in nil },
+            displayFrame: { _ in wholeScreen }, capture: capture)
+        #expect(miss.region == wholeScreen && miss.imageJPEG == jpeg)
+        // 截不出来:范围照给,图是 nil
+        let failed = await PointingResolving.resolveScreenshot(
+            .screenshot(region), windowBounds: { _ in nil }, displayFrame: { _ in nil }, capture: { _ in nil })
+        #expect(failed.region == region && failed.imageJPEG == nil)
+        // 连范围都没定下来(点不到窗口、也没有显示器帧):只有锚点
+        let nothing = await PointingResolving.resolveScreenshot(
+            .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in nil },
+            displayFrame: { _ in nil }, capture: capture)
+        #expect(nothing.region == nil && nothing.imageJPEG == nil && nothing.point == CGPoint(x: 100, y: 100))
     }
 }
