@@ -152,7 +152,7 @@ enum SessionUpgradePlanner {
     /// 旁注的来源按 note.source(设计报告 3.7)。
     static func noteSource(_ source: ChatFeed.Source, id: String) -> MessageSource {
         switch source {
-        case .voice, .text:
+        case .voice, .text, .phone:
             return .user
         case .task, .webhook, .schedule:
             return .unknown(kind: "vela/event", fields: .object([

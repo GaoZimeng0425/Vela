@@ -852,6 +852,7 @@ private struct ChatRow: View {
         switch source {
         case .voice: "mic.fill"
         case .text: "keyboard"
+        case .phone: "iphone"
         case .webhook: "link"
         case .schedule: "clock"
         case .task: "checklist"

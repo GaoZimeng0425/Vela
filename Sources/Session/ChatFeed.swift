@@ -3,7 +3,7 @@ import Foundation
 import AgentCore
 import SessionCore
 
-/// 对话窗口的消息列表(ADR-0021):Agent 会话的完整视图,语音与文字发起的都在这里。
+/// 对话窗口的消息列表(ADR-0021):Agent 会话的完整视图,语音、打字与手机发起的都在这里。
 /// 纯数据,会话层产出、组装层渲染;运行器不认识界面。
 /// 用 ObservableObject 而非 @Observable:AgentCore 的 `Observation` 类型会遮住同名系统模块。
 ///
@@ -12,9 +12,9 @@ import SessionCore
 /// 最后一条投影的行之后,草稿总是最后一行。显示的列表每次从这两份拼出来。
 @MainActor
 public final class ChatFeed: ObservableObject {
-    /// 一轮输入从哪来(ADR-0024 4.7 第 2 条):语音、打字两种人说的,外加 Webhook、定时、任务结果三种事件
+    /// 一轮输入从哪来(ADR-0024 4.7 第 2 条;ADR-0036 第 3.4 节):语音、打字、手机三种人说的,外加 Webhook、定时、任务结果三种事件
     public enum Source: String, Sendable, Equatable, Codable, CaseIterable {
-        case voice, text, webhook, schedule, task
+        case voice, text, phone, webhook, schedule, task
     }
 
     public enum ToolStatus: Sendable, Equatable, Codable {
@@ -66,6 +66,9 @@ public final class ChatFeed: ObservableObject {
     @Published public internal(set) var messages: [Message] = []
     /// 有一轮正在进行(窗口显示进行中;这时发送的话插队,不打断这一轮)
     @Published public private(set) var isRunning = false
+
+    /// 当前对话的编号(nil = 还没接上对话,刚启动):代里的 `conversation_id`(ADR-0036),手机端凭它认出换了一场对话
+    public var conversationID: String? { followed?.session.id }
 
     /// 正在流式写入的回复草稿(界面可先用轻量排版,完整回复到来再按 markdown 渲染)
     @Published public private(set) var draftID: Int?

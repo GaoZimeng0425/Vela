@@ -108,6 +108,7 @@ public enum TaskDispatchReceipt {
 
 /// 事件进主 Agent 账时的首行标签(ADR-0024 4.7 第 2 条「来源标签」;入账仍是 user 条目):
 /// 「〔<来源> · <标题>〕」一行,下面接正文。消息列表认出它,在用户消息的位置显示一行来源标签。
+/// 手机来的话(ADR-0036 第 3.4 节)走同一写法,标签写「手机」、读回认得出。
 ///
 /// 约定:主 Agent 账上的 user 条目一律经这里写(人说的话正文是「用户说:「…」」)。标签只在第一行:
 /// 标题去掉换行与〔〕;正文里以〔或反斜杠开头的行前面补一个反斜杠(读回时去掉),
@@ -181,14 +182,15 @@ public enum EventInputLabel {
 }
 
 extension ChatFeed.Source {
-    /// 人说的(语音、打字):主 Agent 运行中来的进插队格、上屏标「待处理」;其余是事件,进排队格、出来源标签
-    public var isPerson: Bool { self == .voice || self == .text }
+    /// 人说的(语音、打字、手机):主 Agent 运行中来的进插队格、上屏标「待处理」;其余是事件,进排队格、出来源标签
+    public var isPerson: Bool { self == .voice || self == .text || self == .phone }
 
     /// 来源标签上的名字
     public var labelName: String {
         switch self {
         case .voice: "语音"
         case .text: "打字"
+        case .phone: "手机"
         case .webhook: "Webhook"
         case .schedule: "定时"
         case .task: "任务结果"
