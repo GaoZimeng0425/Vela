@@ -147,7 +147,9 @@ final class PhoneCommandSource: RemoteCommandSource {
 
     /// 接线(ADR-0036 第 3.1 节):数据源适配 + 命令服务,`services` 每次起服务端时算一遍、
     /// 返回同一个服务实例——每个监听地址各起一个服务端,注册的是同一份。
-    /// 单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)
+    /// 单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)。
+    /// `reload` 是 /reload 的完整动作:重读并回摘要,摘要照 Mac 一样作提示行进消息列表
+    /// (AppEnvironment.reloadConfiguration 之后再 addChatNotice,同 ComposerCommandActions 的接法)
     @MainActor
     static func wired(
         main: MainAgentRunner, permissions: PermissionState,
