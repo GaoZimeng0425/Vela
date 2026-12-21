@@ -457,7 +457,8 @@ struct ConversationFlowFixtureTests {
     // MARK: - 文件的形状
 
     /// 夹具文件:{scenario, limit, steps:[{note, open?, events, history?, stream_ended?, after}]}。
-    /// 事件、请求与回复是契约消息的 proto3 JSON(int64 按 proto 的 JSON 映射写成字符串)
+    /// 事件、请求与回复是契约消息的 proto3 JSON(给人看的;缺省值不写、int64 写成字符串),旁边各带一份
+    /// 序列化后的 base64(`*_b64`):Android 端没有 proto3 JSON 的解析库,读这一份;两份出自同一条消息
     private static func tree(from steps: [Step]) throws -> [String: Any] {
         var names = Names()
         return [
@@ -465,12 +466,17 @@ struct ConversationFlowFixtureTests {
             "limit": Int(limit),
             "steps": try steps.map { step in
                 var tree: [String: Any] = ["note": step.note, "after": after(step.after, names: &names)]
-                if let open = step.open { tree["open"] = ["limit": open] }
-                tree["events"] = try step.events.map { try object(names.event($0)) }
+                if let open = step.open { tree["open"] = ["limit": Int(open)] }
+                let events = step.events.map { names.event($0) }
+                tree["events"] = try events.map { try object($0) }
+                tree["events_b64"] = try events.map { try base64($0) }
                 if let history = step.history {
                     var request = history.request
                     request.generation = names.generation(request.generation)
-                    tree["history"] = ["request": try object(request), "reply": try object(history.reply)]
+                    tree["history"] = [
+                        "request": try object(request), "reply": try object(history.reply),
+                        "request_b64": try base64(request), "reply_b64": try base64(history.reply),
+                    ]
                 }
                 if let end = step.streamEnded {
                     tree["stream_ended"] = ["code": end.code, "reason": end.reason]
@@ -524,5 +530,10 @@ struct ConversationFlowFixtureTests {
     /// 契约消息 → JSON 对象树(经 proto3 JSON 文本)
     nonisolated private static func object<M: SwiftProtobuf.Message>(_ message: M) throws -> Any {
         try JSONSerialization.jsonObject(with: Data(message.jsonString().utf8))
+    }
+
+    /// 契约消息 → 序列化后的 base64(Android 端读这一份)
+    nonisolated private static func base64<M: SwiftProtobuf.Message>(_ message: M) throws -> String {
+        try message.serializedData().base64EncodedString()
     }
 }
