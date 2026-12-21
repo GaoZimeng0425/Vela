@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 import AgentCore
-import SessionCore
 @testable import SessionCore
 @testable import Session
 
