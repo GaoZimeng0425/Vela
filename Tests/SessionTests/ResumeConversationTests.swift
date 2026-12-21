@@ -1,6 +1,8 @@
 import Foundation
+import Memory
 import Testing
 import AgentCore
+import TestWaits
 @testable import Session
 
 /// 切回旧对话(/resume,ADR-0032;ADR-0033 第 11.4 节):一场对话一条会话——「重新开始」归档当前那一场,
@@ -87,6 +89,45 @@ struct ResumeConversationTests {
         // 翻记录查账:切回时归档的那一场照样查得到
         let hits = await sessions.search("新的事", in: DateInterval(start: .distantPast, end: .distantFuture)).hits
         #expect(hits.contains { $0.text.contains("新的事") && $0.book > 0 })
+    }
+
+    @Test("切回后读到的旧对话是抹过密钥的;运行中手里的那份还是原文(ADR-0033 第 12 节)")
+    func resumeReadsRedactedText() async throws {
+        let (sessions, root) = try tempSessions("resume-redact", textRedactor: SecretRedactor.redact)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sentence = "我的令牌是 abcd1234efgh 收好"
+        let feed = ChatFeed()
+        let model = LedgerScriptedModel([AssistantMessage(text: "好")])
+        let flow = makeMainRunner(model, sessions: sessions, feed: feed)
+        // 生产形状的输入(id 是 event:<序号>,不带原文;`run(typed:)` 助手的 id 约定会带原文,那不是落盘泄露面)
+        flow.receive(.person(id: "event:1", source: .text, transcript: sentence))
+        await flow.settle()
+        // 运行中:上屏与发给模型的历史都是原文
+        #expect(Self.said(feed).first?.contains("abcd1234efgh") == true)
+        _ = await flow.startOver()
+        let target = try #require(await flow.resumableConversations().first)
+        // 列表的「第一句原话」读的是盘上的缓存,已是占位符
+        #expect(target.firstSaid?.contains(SecretRedactor.placeholder) == true)
+        #expect(target.firstSaid?.contains("abcd1234efgh") == false)
+        #expect(await flow.resume(target.id) == .done)
+        // 切回后:回填的历史是占位符,原钥不再出现
+        let resumed = Self.said(feed).joined(separator: "\n")
+        #expect(resumed.contains(SecretRedactor.placeholder))
+        #expect(resumed.contains("abcd1234efgh") == false)
+        // 切回的这场接着说:再发请求给模型的历史也是盘上抹过的那份
+        await flow.run(typed: "接着说")
+        #expect(Self.firstUser(model.requests.last)?.contains(SecretRedactor.placeholder) == true)
+        #expect(Self.firstUser(model.requests.last)?.contains("abcd1234efgh") == false)
+        // 会话文件本身也找不到原钥
+        let disk = try String(decoding: Data(contentsOf: root.appendingPathComponent("\(target.id).jsonl")), as: UTF8.self)
+        #expect(disk.contains("abcd1234efgh") == false)
+        #expect(disk.contains(SecretRedactor.placeholder))
+        // 投影缓存文档(chat 投影的行)同样没有原钥
+        let cachePath = root.appendingPathComponent("session_projcache/sessions/\(target.id).json")
+        #expect(await TestWaits.untilOnMain { FileManager.default.fileExists(atPath: cachePath.path) })
+        let cacheDoc = try String(decoding: Data(contentsOf: cachePath), as: UTF8.self)
+        #expect(cacheDoc.contains("abcd1234efgh") == false)
+        #expect(cacheDoc.contains(SecretRedactor.placeholder))
     }
 
     @Test("切回后对话列表显示整场历史:压缩前的原话也在,压缩点有分隔")
