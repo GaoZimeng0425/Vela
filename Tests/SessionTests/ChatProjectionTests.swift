@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import AgentCore
-import SessionCore
+@testable import SessionCore
 @testable import Session
 
 /// 一场会话、收件口与 `chat` 投影的登记(投影测试与跟着投影走的列表测试共用)。事件都经 `put` 追加进日志,
@@ -117,6 +117,38 @@ struct ChatProjectionTests {
 
     private static func usage(_ input: Int) -> TokenUsage {
         TokenUsage(input: input, output: 10, cachedInput: 50, reasoningOutput: 0, total: input + 10)
+    }
+
+    // MARK: - 落盘抹密钥的键名表对得上合成编码(ADR-0033 第 12 节)
+
+    /// ChatFeed.Kind 靠 Swift 合成 Codable 落进缓存文档:关联值都嵌在 case 键下一层——
+    /// 无标签的是 `_0`/`_1`,带标签的用标签名。缓存那边(`SessionStateRedaction`)按键名挑,
+    /// 这里把真实形状钉住,键名表和编码两边谁先变了这条先红
+    @Test("抹密钥的缓存键名表盖住 Kind 的合成编码:文本替换,调用 id 与任务号不动")
+    func kindEncodingMatchesRedactionKeys() throws {
+        let secret = "S3cr3tValue99"
+        let mark = "[已抹]"
+        func redacted(_ kind: ChatFeed.Kind) throws -> JSONValue {
+            let data = try JSONEncoder().encode(kind)
+            return SessionStateRedaction.redacting(try JSONDecoder().decode(JSONValue.self, from: data)) { text in
+                text.replacingOccurrences(of: secret, with: mark)
+            }
+        }
+        // 关联值文本坐在 case 键下的 `_0`(无标签多关联值是 `_0`/`_1`),由 `_0` 命中
+        #expect(try redacted(.assistant("回复里提到 \(secret)")) == .object(["assistant": .object(["_0": .string("回复里提到 \(mark)")])]))
+        #expect(try redacted(.notice("提示 \(secret)")) == .object(["notice": .object(["_0": .string("提示 \(mark)")])]))
+        #expect(try redacted(.user("说 \(secret)", .text)) == .object(["user": .object(["_0": .string("说 \(mark)"), "_1": .string("text")])]))
+        // 带标签:summary(调用参数摘要)直接命中;status 的 ok/failed 下嵌 `_0`(工具结果正文)
+        let tool = try redacted(.tool(callID: "c9", name: "run_script", summary: "参数 \(secret)", status: .failed("输出 \(secret)")))
+        #expect(tool == .object(["tool": .object([
+            "callID": .string("c9"), "name": .string("run_script"), "summary": .string("参数 \(mark)"),
+            "status": .object(["failed": .object(["_0": .string("输出 \(mark)")])])])]))
+        let okTool = try redacted(.tool(callID: "c9", name: "read", summary: "参数", status: .ok("结果 \(secret)")))
+        #expect(okTool == .object(["tool": .object([
+            "callID": .string("c9"), "name": .string("read"), "summary": .string("参数"),
+            "status": .object(["ok": .object(["_0": .string("结果 \(mark)")])])])]))
+        // 任务卡行只有任务号,没有文本(带标签的单关联值按标签嵌一层)
+        #expect(try redacted(.task(taskID: "t-1")) == .object(["task": .object(["taskID": .string("t-1")])]))
     }
 
     // MARK: - 一轮

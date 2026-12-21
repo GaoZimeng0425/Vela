@@ -40,10 +40,13 @@ public final class AgentSessions: Sendable {
     private let warnings: @Sendable (String) -> Void
 
     /// 落到盘上。`root` 是会话目录(新格式与 `pre-0033/` 下的旧文件同在)。首次启动的旧记录转换(`SessionUpgrade.run`)
-    /// 与它并行起跑:建这一套只列目录、不动文件,接回对话与清理都排在转换之后。`warnings` 是装载告警、后台写失败的去处,必须给
-    public convenience init(root: URL, warnings: @escaping @Sendable (String) -> Void) throws {
+    /// 与它并行起跑:建这一套只列目录、不动文件,接回对话与清理都排在转换之后。`warnings` 是装载告警、后台写失败的去处,必须给。
+    /// `textRedactor` 是落盘抹密钥的抹除器(ADR-0033 第 12 节),JSONL 与投影缓存同一份;nil 原样
+    public convenience init(root: URL, warnings: @escaping @Sendable (String) -> Void,
+                            textRedactor: (@Sendable (String) -> String)? = nil) throws {
         var options = JSONLSessionPersistenceOptions()
         options.warningHandler = warnings
+        options.textRedactor = textRedactor
         // 写得慢只进调试日志(ADR-0024 4.7 第 8 条的「计时」):开 `VELA_DEBUG_EVENTS=1` 才看得到
         options.writeTiming.report = { DebugLog.write($0) }
         let persistence = try JSONLSessionPersistence(root: root, options: options)
@@ -55,7 +58,8 @@ public final class AgentSessions: Sendable {
         }
         let binding = SessionPersistenceBinding(store: store, persistence: persistence,
                                                 onBackgroundFailure: { id, error in warnings("会话 \(id) 后台写盘失败:\(error)") })
-        let cache = try SessionProjectionCache(registry: registry, store: store, root: root, warningHandler: warnings)
+        let cache = try SessionProjectionCache(registry: registry, store: store, root: root, warningHandler: warnings,
+                                               textRedactor: textRedactor)
         self.init(store: store, registry: registry, checkpointPolicy: SessionCheckpointPolicy(store: store), binding: binding,
                   persistence: persistence, cache: cache, root: root, warnings: warnings)
     }
