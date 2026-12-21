@@ -91,15 +91,23 @@ struct MCPServerRow: View {
     }
 }
 
-/// 清单里一条钩子规则那一行:调哪个 server 的哪个工具、挂在哪个时刻、带不带参数
+/// 清单里一条钩子规则那一行:调哪个 server 的哪个工具(或跑哪条命令)、挂在哪个时刻、带不带参数
 struct HookRuleRow: View {
     let rule: HookRule
     let edit: () -> Void
     let remove: () -> Void
 
     var body: some View {
-        SettingsRow(title: "\(rule.server)/\(rule.tool)", detail: HookEventLabel.menuTitle(rule.event),
+        SettingsRow(title: Self.title(rule), detail: HookEventLabel.menuTitle(rule.event),
                     note: Self.note(rule), edit: edit, remove: remove)
+    }
+
+    /// 跑命令的那条标题就是命令本身
+    private static func title(_ rule: HookRule) -> String {
+        switch rule.action {
+        case .mcpTool(let server, let tool, _): "\(server)/\(tool)"
+        case .command(let command): command
+        }
     }
 
     private static func note(_ rule: HookRule) -> String {

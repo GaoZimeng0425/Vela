@@ -138,7 +138,8 @@ struct AgentConfigSaveTests {
 
     private func rule(_ event: String, _ server: String, _ tool: String, input: JSONValue? = nil,
                       timeout: Duration = HookWire.defaultTimeout, block: Bool = false) -> HookRule {
-        HookRule(event: event, server: server, tool: tool, input: input, timeout: timeout, blockOnFailure: block)
+        HookRule(event: event, action: .mcpTool(server: server, tool: tool, input: input),
+                 timeout: timeout, blockOnFailure: block)
     }
 
     @Test("hooks.json 的文件文本读回来是同一份;同一个事件上的先后照旧;可省的(默认时限、不拦)不写")
@@ -248,6 +249,60 @@ struct AgentConfigSaveTests {
         #expect(typed.localProblems.isEmpty && typed.rule.timeout == HookRule.maxTimeout)
         typed.timeout = " 0.5 "
         #expect(typed.rule.timeout == .milliseconds(500))
+    }
+
+    @Test("跑命令规则的草稿:落成规则、填回表单还是同一条;空白的命令由整份校验按「缺 command」报")
+    func commandRuleDraft() {
+        var typed = HookRuleDraft(existing: nil)
+        typed.runsCommand = true
+        typed.event = HookWire.eventNames[1]
+        typed.command = " vela-hook guard "
+        typed.timeout = "2.5"
+        typed.blocks = true
+        typed.input = "不是 JSON"
+        // 跑命令的那种没有参数可写,参数的错不在这里报
+        #expect(typed.localProblems.isEmpty)
+        let written = typed.rule
+        #expect(written.hookName == "命令:vela-hook guard" && written.timeout == .milliseconds(2500) && written.blockOnFailure)
+        let read = HookRuleDraft(existing: written)
+        #expect(read.runsCommand && read.command == "vela-hook guard" && read.timeout == "2.5" && read.blocks)
+        #expect(read.rule == written)
+
+        // MCP 的那条照旧:不是跑命令的
+        let mcp = HookRuleDraft(existing: rule(HookWire.eventNames[2], "lint", "check"))
+        #expect(!mcp.runsCommand && mcp.rule == rule(HookWire.eventNames[2], "lint", "check"))
+
+        // 空白的命令写不成文件,保存前由读的那一套报出来
+        var blank = HookRuleDraft(existing: nil)
+        blank.runsCommand = true
+        #expect(HookConfig.fileProblems(HookConfig(rules: [blank.rule])).contains { $0.contains("缺 command") })
+    }
+
+    @Test("编辑已有规则:身份(事件、类型、server、工具、命令)以原规则为准,改了也落回原来那一条;参数、时限、拦不拦照改")
+    func editingLocksIdentity() {
+        // 命令那条:弹窗里身份的格子都禁用了;这里装作用户改到了,落回去的也还是原来那一条,不会多出一条
+        let original = HookRule(event: HookWire.eventNames[1], action: .command("vela-hook guard"),
+                                timeout: .seconds(5), blockOnFailure: false)
+        var draft = HookRuleDraft(existing: original)
+        draft.command = "vela-hook hacked"
+        draft.event = HookWire.eventNames[2]
+        draft.timeout = "2.5"
+        draft.blocks = true
+        let amended = draft.amended(existing: original)
+        #expect(amended.identity == original.identity)
+        #expect(amended.command == "vela-hook guard")
+        #expect(amended.timeout == .milliseconds(2500) && amended.blockOnFailure)
+
+        // MCP 的那条:server、工具锁住,参数(不禁用)照草稿的
+        let mcpOriginal = rule(HookWire.eventNames[3], "lint", "check", input: .object(["a": .string("1")]))
+        var mcpDraft = HookRuleDraft(existing: mcpOriginal)
+        mcpDraft.server = "other"
+        mcpDraft.tool = "else"
+        mcpDraft.input = #"{"a": "2"}"#
+        let mcpAmended = mcpDraft.amended(existing: mcpOriginal)
+        #expect(mcpAmended.identity == mcpOriginal.identity)
+        #expect(mcpAmended.server == "lint" && mcpAmended.tool == "check")
+        #expect(mcpAmended.input == .object(["a": .string("2")]))
     }
 
     @Test("MCP server 的草稿:环境变量与请求头切在第一个分隔符上,值里的 = 或 : 留在值里;定义填回表单再存还是同一个")

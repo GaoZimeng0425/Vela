@@ -1,11 +1,12 @@
 import AgentCore
+import CommonTools
 import Darwin
 import Foundation
 import MCPServer
 import Session
 
-/// MCP 的钩子往循环的事件实例上挂(ADR-0028 第 12 节):读 hooks.json、先连规则涉及的 server、逐条按事件名挂上。
-/// 两个运行器都在内建挂钩注册完之后才调 `mount`,所以它排在后面:给结论的点上内建已经给了定论的它不再问,
+/// 钩子往循环的事件实例上挂(ADR-0028 第 12、15 节):读 hooks.json、逐条按事件名挂上——MCP 的规则先连规则涉及的 server,
+/// 跑命令的规则不用连,直接挂。两个运行器都在内建挂钩注册完之后才调 `mount`,所以它排在后面:给结论的点上内建已经给了定论的它不再问,
 /// 改写类的点上它看到的是内建改过的。主 Agent 的事件实例长住,每轮开头调一次;干活 Agent 每件任务新建实例,
 /// 开工时调一次,之后随实例销毁。钩子调用不过门控:规则是用户自己写在配置里的,钩子做不了动作,只能给结论、改写、加话
 final class HookMounting: @unchecked Sendable {
@@ -22,6 +23,8 @@ final class HookMounting: @unchecked Sendable {
     private let mcpConfig: @Sendable () -> MCPConfig
     /// 出事时报到这里(状态浮窗;同类 30 秒内一条由它做)
     private let announce: @Sendable (String) -> Void
+    /// 跑命令那种规则的命令执行器(ADR-0028 第 15 节):真实现是用户的登录 shell,测试注入假的
+    private let runner: any ScriptRunning
     private let mounts = MountTable()
     private let lock = NSLock()
     /// 上次报过的 hooks.json 问题(同一批不重复报)
@@ -33,11 +36,13 @@ final class HookMounting: @unchecked Sendable {
 
     /// userID:hooks.json 的属主必须是它(测试可注入别的 uid 模拟「不是自己的文件」)
     init(configURL: URL, client: MCPClient, mcpConfig: @escaping @Sendable () -> MCPConfig,
-         announce: @escaping @Sendable (String) -> Void, userID: uid_t = getuid()) {
+         announce: @escaping @Sendable (String) -> Void, runner: any ScriptRunning = ShellScriptRunner(),
+         userID: uid_t = getuid()) {
         loader = HookConfigLoader(url: configURL, userID: userID)
         self.client = client
         self.mcpConfig = mcpConfig
         self.announce = announce
+        self.runner = runner
         // 设置页写到一半被杀留下的临时文件,启动时清掉(同入口配置的做法)
         RegularFile.removeLeftovers(of: configURL)
         // 启动时读一次:配置文件的错不等第一次运行就报出来
@@ -50,20 +55,22 @@ final class HookMounting: @unchecked Sendable {
         let load = loader.reload()
         reportConfigProblems(load)
         if let mounted = mounts[events], mounted.generation == load.generation, !mounted.incomplete {
-            if !load.config.isEmpty { _ = await connect(load.config) }
+            if !load.config.servers.isEmpty { _ = await connect(load.config) }
             return
         }
         mounts[events]?.handles.forEach { $0.remove() }
         var handles: [LoopEvents.Handle] = []
         var unmounted = 0
         if !load.config.isEmpty {
-            let connected = await connect(load.config)
+            // 跑命令的规则不占 server:没有它就不连
+            let connected = load.config.servers.isEmpty ? [] : await connect(load.config)
             for rule in load.config.rules {
                 let key = "\(rule.event) \(rule.hookName)"
-                guard connected.contains(rule.server) else {
+                // 跑命令的规则不用连 server,直接挂(ADR-0028 第 15 节)
+                if case .mcpTool(let server, _, _) = rule.action, !connected.contains(server) {
                     unmounted += 1
                     let fresh: Bool = lock.withLock { reportedUnmounted.insert(key).inserted }
-                    if fresh { announce("钩子 \(rule.hookName) 没挂上:「\(rule.server)」没连上,下一轮再试") }
+                    if fresh { announce("钩子 \(rule.hookName) 没挂上:「\(server)」没连上,下一轮再试") }
                     continue
                 }
                 _ = lock.withLock { reportedUnmounted.remove(key) }
@@ -138,6 +145,16 @@ final class HookMounting: @unchecked Sendable {
     }
 
     private func caller(for rule: HookRule) -> LoopExternalCaller {
+        // 跑命令的钩子由 HookCommand 包(ADR-0028 第 15 节);MCP 的调 server 上的工具
+        switch rule.action {
+        case .command(let command):
+            return HookCommand.caller(rule: rule, command: command, runner: runner, announce: announce)
+        case .mcpTool(let server, let tool, _):
+            return mcpCaller(rule: rule, server: server, tool: tool)
+        }
+    }
+
+    private func mcpCaller(rule: HookRule, server: String, tool: String) -> LoopExternalCaller {
         LoopExternalCaller(call: { [self] input in
             let arguments: JSONValue
             do {
@@ -147,7 +164,7 @@ final class HookMounting: @unchecked Sendable {
             }
             let reply: MCPHookReply
             do {
-                reply = try await client.callHook(server: rule.server, tool: rule.tool, arguments: arguments,
+                reply = try await client.callHook(server: server, tool: tool, arguments: arguments,
                                                   within: rule.timeout, config: mcpConfig)
             } catch let cancelled as CancellationError {
                 throw cancelled
@@ -160,9 +177,10 @@ final class HookMounting: @unchecked Sendable {
         }, report: { [announce] problem in announce("钩子 \(rule.hookName)(\(rule.event)):\(problem)") })
     }
 
-    /// 一次调用失败:报一条;规则写了「失败时拦下」且这个点拦得了,交回拦下的回包,否则没有结论
-    private static func failed(_ rule: HookRule, input: JSONValue, reason: String,
-                               announce: @Sendable (String) -> Void) -> String? {
+    /// 一次调用失败:报一条;规则写了「失败时拦下」且这个点拦得了,交回拦下的回包,否则没有结论。
+    /// MCP 的钩子与跑命令的钩子走同一条(HookCommand 也用它)
+    static func failed(_ rule: HookRule, input: JSONValue, reason: String,
+                       announce: @Sendable (String) -> Void) -> String? {
         announce("钩子 \(rule.hookName)(\(rule.event))失败:\(reason)")
         guard rule.blockOnFailure else { return nil }
         return HookWire.blockReply(event: rule.event, reason: "钩子 \(rule.hookName) 失败:\(reason)", input: input)

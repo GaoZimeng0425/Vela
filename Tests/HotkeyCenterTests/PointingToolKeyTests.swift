@@ -24,9 +24,12 @@ struct PointingToolKeyTests {
         let agent = KeyboardShortcuts.Shortcut(.space, modifiers: .option)
         #expect(PointingToolKey.defaultShortcut(for: .pin, agent: agent) == KeyboardShortcuts.Shortcut(.one, modifiers: .option))
         #expect(PointingToolKey.defaultShortcut(for: .lasso, agent: agent) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        #expect(PointingToolKey.defaultShortcut(for: .screenshot, agent: agent) == KeyboardShortcuts.Shortcut(.three, modifiers: .option))
         let bare = KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .option])
         #expect(PointingToolKey.defaultShortcut(for: .pin, agent: nil) == bare)
         #expect(PointingToolKey.defaultShortcut(for: .pin, agent: KeyboardShortcuts.Shortcut(.space)) == bare)
+        #expect(PointingToolKey.defaultShortcut(for: .screenshot, agent: nil)
+            == KeyboardShortcuts.Shortcut(.three, modifiers: [.control, .option]))
     }
 
     @Test("录过的工具键不跟着 Agent 键变;没录过的跟着换;清掉的当场恢复默认")
@@ -37,6 +40,7 @@ struct PointingToolKeyTests {
         PointingToolKeys.refreshDefaults(defaults: flags)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == KeyboardShortcuts.Shortcut(.one, modifiers: .option))
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingScreenshot) == KeyboardShortcuts.Shortcut(.three, modifiers: .option))
 
         // 用户把图钉的工具键改成 ⌘1
         let custom = KeyboardShortcuts.Shortcut(.one, modifiers: .command)
@@ -47,6 +51,8 @@ struct PointingToolKeyTests {
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == custom)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso)
                 == KeyboardShortcuts.Shortcut(.two, modifiers: [.control, .shift]))
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingScreenshot)
+                == KeyboardShortcuts.Shortcut(.three, modifiers: [.control, .shift]))
 
         KeyboardShortcuts.setShortcut(nil, for: .velaPointingPin)
         PointingToolKeys.userRecorded(.pin, shortcut: nil, defaults: flags)
@@ -70,6 +76,11 @@ struct PointingToolKeyTests {
         PointingToolKeys.refreshDefaults(defaults: flags)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == nil)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso) == KeyboardShortcuts.Shortcut(.two, modifiers: .option))
+        // 截图的默认 ⌥3 被对话窗口键占了:换 ⌃⌥3
+        KeyboardShortcuts.setShortcut(KeyboardShortcuts.Shortcut(.three, modifiers: .option), for: .velaChatWindow)
+        PointingToolKeys.refreshDefaults(defaults: flags)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaPointingScreenshot)
+            == KeyboardShortcuts.Shortcut(.three, modifiers: [.control, .option]))
     }
 
     @Test("只在收音期间启用(验收 ⑤):装上监听就算空闲(重启之后也不占键);启用并装上监听后才响应;结束再停用")

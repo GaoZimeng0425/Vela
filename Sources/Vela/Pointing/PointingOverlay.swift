@@ -253,12 +253,33 @@ final class PointingOverlay {
     }
 
     /// 手势判定:按**按下那一刻**装填的工具交出手势。图钉钉在按下处(按住拖走也算);
-    /// 圈选交整笔,只点了一下没拖就是只有一个点的圈(首尾自动闭合由消费方处理)
+    /// 圈选交整笔,只点了一下没拖就是只有一个点的圈(首尾自动闭合由消费方处理);
+    /// 截图拖出去够远是矩形(往哪边拖都行),只点一下、或拖不到门槛(手抖)按单击——取点下窗口的整窗
     static func gesture(tool: PointingTool, pressedAt: CGPoint, stroke: [CGPoint]) -> PointingGesture {
         switch tool {
         case .pin: .pin(pressedAt)
         case .lasso: .lasso(stroke.isEmpty ? [pressedAt] : stroke)
+        case .screenshot:
+            if isDrag(from: pressedAt, stroke: stroke) {
+                .screenshot(frame(from: pressedAt, to: stroke.last ?? pressedAt))
+            } else {
+                .screenshotWindow(pressedAt)
+            }
         }
+    }
+
+    /// 拖出去多远才算「拖了一个框」:不到这个距离按单击处理——手抖不该变成一条细缝
+    static let dragThreshold: CGFloat = 12
+
+    /// 最后一笔离按下处够远才算拖
+    static func isDrag(from pressedAt: CGPoint, stroke: [CGPoint]) -> Bool {
+        guard let last = stroke.last else { return false }
+        return hypot(last.x - pressedAt.x, last.y - pressedAt.y) >= dragThreshold
+    }
+
+    /// 两个对角点 → 正矩形(往哪边拖都行)
+    static func frame(from a: CGPoint, to b: CGPoint) -> CGRect {
+        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
     /// 主显示器是哪块、整块多高:`NSScreen.screens` 里 `frame.origin == .zero` 的那块,找不到取 `.main`
