@@ -133,13 +133,13 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 
 第 6 节的沙箱分甲乙两步走(主会话替用户定的,依据是真机任务的实况:模型跑的命令 `du` / `ls` / `find` / `mv` / `git` 都要写自己的目录,「写目录限工作区」与断网一刀切上去会立刻拦死常用命令):
 
-- **甲(本次已做)**:只封「敏感路径的写」,其余一切照旧——读不封、网不封、别处的写不封。直接解决第 4 节的局限:`~/.vela` 里的「始终允许」清单、hooks.json、mcp.json、agent 配置,模型跑的命令改不了了。
+- **甲(本次已做)**:只封「敏感路径的写」,其余一切照旧——读不封、网不封、别处的写不封。第 4 节的局限收到一半:`~/.vela` 里的「始终允许」清单、hooks.json、mcp.json、agent 配置,模型跑的命令**直接改写**不再可能;绕道别的进程代写(cfprefsd 代写偏好、AppleScript 让 Finder 挪文件——写发生在沙箱外进程,不在 `file-write*` 射程内)不在本次射程,留给乙一并考虑。
 - **乙(不做,留待有数据再定)**:断网、只读规划档用的只读 profile(第 5 节说好的「等沙箱落地再放开只读命令」)、写目录限工作区。等真机用一段时间,看看哪些命令被拦了、工作区该指哪里,再定范围。
 
 ### 做了什么
 
 - **只在一处套**:`ShellScriptRunner.run()` 里,`sandbox-exec -p <profile> "$SHELL" -l -c <命令>`——命令照旧作为单独一个 argv 元素交给 SystemProcess,不拼进任何字符串。前台 `run_script`、放后台的命令(`ScriptJobs`,ADR-0039)、跑命令的挂钩(另一分支在接的 HookCommand 也走 `ShellScriptRunner`)自动全部套上。
-- **新的 `ScriptSandbox`**(`Sources/CommonTools/ScriptSandbox.swift`,internal):profile 生成、封写路径表、一次性自检(sandbox-exec 起不来或自检不过 → 这次运行退回不套,经 `announce` 闭包报一次,装配处接到状态浮窗的 `notice.announce` 与调试日志)、逃生口环境变量 `VELA_SCRIPT_SANDBOX=0`(调试用,第一次用时读一次)。
+- **新的 `ScriptSandbox`**(`Sources/CommonTools/ScriptSandbox.swift`,internal):profile 生成、封写路径表、自检(sandbox-exec 起不来或自检不过 → 这次运行退回不套,经 `announce` 闭包报一次,装配处接到状态浮窗的 `notice.announce` 与调试日志)、逃生口环境变量 `VELA_SCRIPT_SANDBOX=0`(调试用,第一次用时读一次)。自检与回报按**进程**只做一次(按沙箱配置为键共享;后台命令的登记处每轮运行新建一份 runner 是 ADR-0039 定的隔离,不动,共享的是沙箱自己的自检结果)。
 - **告诉模型**:`run_script` 工具说明加了一句「敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改」;命令退出码非零且输出里有 operation not permitted(大小写不敏感;zsh 对重定向报小写)时,结果末尾追加一行「可能是沙箱拦的」并列出封的路径。前台与 wait_script 的结果都带。
 - **顺手修了一个现存 bug**:`SystemProcess.waitForExit` 原来用 `waitUntilExit()`,满载并行下偶发不返回(沙箱测试几十个真进程把它稳定暴露出来;本仓 `RemoteBridge/Whois.swift` 的 herdr 09 票早就踩过同一坑,当时实测挂死 1.5 小时)。改成起跑前装 `terminationHandler` 发信号量,`waitUntilExit` 不再参与。生产上这条路径就是 `run_script`,修的是「偶发假超时」。
 
@@ -147,6 +147,7 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 
 | 类别 | 路径(主目录展开成绝对路径) | 理由 |
 |---|---|---|
+| 家目录自身 | `<家目录>`(literal) | 整个家目录改名往返(`mv ~ ~x` 写完再改回来)能绕开全部封写;literal 管住家目录自身的改名 / 删除 / 改权限 / 扩展属性,家目录里面的正常写不受影响 |
 | 目录 | `~/.vela` | 「始终允许」清单、hooks、mcp、agent 配置都在这里,被改 = 门控被绕(第 4 节同一个理由) |
 | 目录 | `~/.ssh` | ADR 第 6 节点名;SSH 凭据与 known_hosts |
 | 目录 | `~/.gnupg`、`~/.aws` | 同类凭据目录,一并封 |
@@ -160,17 +161,23 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
 (version 1)
 (allow default)
 (deny file-write*
-  (subpath "<home>/.vela")
-  …(六个目录一行一个)…
-  (literal "<home>/.zshenv")
-  …(九个启动文件一行一个)…)
+  (literal "<规范化后的家目录>")
+  (subpath "<家目录>/.vela")
+  …(每个受保护路径:原位置一条,解析后一条)…
+  (literal "<家目录>/.zshenv")
+  …(九个启动文件一行一对)…)
 ```
 
-两条本机实测才知道的细节,都进了测试:profile 里的路径必须是内核看到的规范化路径(`realpath(3)`;`/var/folders` 要写成 `/private/var/folders` 才拦得住,`URL.resolvingSymlinksInPath` 会把 `/private` 前缀剥回去,不能用);整份 profile 不能只有 deny——不写 `(allow default)` 连 exec 都起不来(默认全拒)。
+本机实测才知道的细节,都进了测试:
+
+- 路径必须是内核看到的规范化路径(`realpath(3)`;`/var/folders` 要写成 `/private/var/folders` 才拦得住,`URL.resolvingSymlinksInPath` 会把 `/private` 前缀剥回去,不能用);
+- 整份 profile 不能只有 deny——不写 `(allow default)` 连 exec 都起不来(默认全拒);
+- 每条受保护路径**原位置与解析后各写一条**:条目本身是指向别处的符号链接时(dotfile 管理器把 `~/.ssh` 链进仓库是常见布局),只写链接位置管不住写进目标(Seatbelt 按解析后的最终路径匹配);解析后那条管写进目标,原位置那条管替换 / 删除链接本身(实测 `rm ~/.ssh`、对受保护路径建新链接都被拦);目标处的兄弟路径不受影响;
+- SBPL 字面量的转义是 C 风格,反斜杠与双引号都要转义(不转义会把路径读歪,实测反斜杠目录的 deny 形同虚设);路径含这两个字符时自检可过、拦截有效。
 
 ### 套不上时
 
-`/usr/bin/sandbox-exec` 不存在或自检(用这份 profile 跑一条 `/usr/bin/true`)不过 → 这次运行退回不套,命令照旧能跑;经装配处给的闭包记一行调试日志并在状态浮窗报一次(多个 runner 各有一份沙箱时也只报一次)。弃用提示:本机(macOS 27.2)sandbox-exec 对 `-p` 不往 stderr 打任何弃用行(0 字节),回读输出不用剥。
+`/usr/bin/sandbox-exec` 不存在或自检(用这份 profile 跑一条 `/usr/bin/true`)不过 → 这次运行退回不套,命令照旧能跑;经装配处给的闭包记一行调试日志并在状态浮窗报一次。自检与回报按进程只做一次(按沙箱配置为键共享):后台命令的登记处每轮运行新建一份 runner(ADR-0039 定的运行隔离,不动),沙箱自检的结果全进程共享,不会每轮多起一个探针、多报一次。弃用提示:本机(macOS 27.2)sandbox-exec 对 `-p` 不往 stderr 打任何弃用行(0 字节),回读输出不用剥。
 
 ### 验证
 
@@ -184,4 +191,23 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
 - Homebrew 装包会往 `/opt/homebrew` 写,不在封的路径里,没专门验过装包全流程。
 - `VELA_SCRIPT_SANDBOX=0` 只在第一次用时读一次,不是严格意义的「启动时」;运行中改环境变量不生效(本来也改不了别人的环境)。
 - 乙(断网、只读 profile、写目录限工作区)未做,见上。
+
+### 没封的 / 留给乙的
+
+独立评审(2026-12-22)点了一轮同类遗漏,这次都不封,逐条记下风险类别与不封的理由:
+
+| 路径 | 风险类别 | 为什么这次不封 |
+|---|---|---|
+| 用户 crontab(`/usr/lib/cron` → `/var/at`) | 持久化:定时执行攻击者放的命令 | 走系统目录,常规命令碰不到;乙定「持久化路」清单时一并定 |
+| `/Library/LaunchAgents` | 持久化:跨用户的启动项(admin 组可写) | 与用户级 LaunchAgents 同一条路,但它是系统共享目录,封它影响别的管理操作,乙再权衡 |
+| `/opt/homebrew/bin` | 送代码进用户下次的终端:用户可写、排在 PATH 最前,替换 `git` 等即可 | 与登录启动文件同一类风险;封了它 `brew install` 就废,乙拿数据定 |
+| `~/.gitconfig`(`core.sshCommand` / `alias`) | 送代码进下次的 git 调用 | 工具配置类,按条补容易漏,乙考虑统一的可执行配置清单 |
+| `~/.netrc`、`~/.npmrc`、`~/.pypirc`、`~/.curlrc` | 凭据外带 / 送代码(curl 的 .curlrc、npm 的 hook) | 同上,工具配置类 |
+| fish 的 `~/.config/fish/config.fish` | 与登录启动文件同一类(用户 shell 是 fish 时九个 zsh / bash 启动文件全落空) | 乙按实际 shell 扩表 |
+| `~/Library/Application Support` 下各家令牌 | 凭据外带 | 面太大,乙按需求挑具体的几条 |
+
+另两条边界,写明而不是封:
+
+- **更上层祖先目录的改名**(`mv /Users /Users-x` 这种)靠文件系统权限兜底:`/Users` 是 root:wheel 755,同用户进程改不动那一层目录项。家目录在非标准位置(外置卷、自定义布局)时,家目录自身的 literal 一条拦得住,祖先目录的权限要用户自己保证。
+- **绕道别的进程代写**(cfprefsd 代写偏好、AppleScript 让 Finder 挪文件):写发生在沙箱外进程,`file-write*` 射程外,留给乙。
 

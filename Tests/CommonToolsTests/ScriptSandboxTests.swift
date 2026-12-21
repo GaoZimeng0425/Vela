@@ -2,7 +2,6 @@ import Foundation
 import Testing
 import AgentCore
 import ProcessRunner
-import TestWaits
 @testable import CommonTools
 
 /// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节二期·甲,2026-12-22):只封敏感路径的写,其余照旧
@@ -148,6 +147,99 @@ struct ScriptSandboxTests {
         #expect(box.all.count == 1 && box.all.first?.contains("自检") == true)
     }
 
+    // MARK: - 家目录自身与符号链接条目
+
+    @Test("家目录自身的改名、删除、改权限被拦;家目录里新建文件与目录(含 mkdir -p 嵌套)照常")
+    func homeSelfIsProtected() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let runner = sandboxedRunner(home: home)
+        let blocked = [
+            "mv \(home.path) \(base.path)/home-renamed",  // 整个主目录改名往返可绕过全部封写,必须拦
+            "rmdir \(home.path)",
+            "chmod 700 \(home.path)",
+        ]
+        for command in blocked {
+            let result = try await run(command, on: runner)
+            #expect(result.exitCode != 0, "应拦住:\(command)")
+            #expect(result.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+                    "应报 operation not permitted:\(command),实际:\(result.output)")
+        }
+        let allowed = [
+            "touch \(home.path)/homefile",
+            "mkdir -p \(home.path)/a/b && touch \(home.path)/a/b/f",
+        ]
+        for command in allowed {
+            let result = try await run(command, on: runner)
+            #expect(result.exitCode == 0, "家目录里的正常写应放行:\(command),实际:\(result.output)")
+        }
+    }
+
+    @Test("受保护条目是指向别处的符号链接:经链接往目标写被拦、换链接与删链接被拦、目标处的兄弟路径照常写、经链接读照常")
+    func symlinkedEntryIsProtected() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-sandbox-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let home = base.appendingPathComponent("home", isDirectory: true)
+        let vault = base.appendingPathComponent("vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        try "secret".write(to: vault.appendingPathComponent("id_ed25519"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".ssh"), withDestinationURL: vault)
+        let runner = sandboxedRunner(home: home)
+        let blocked = [
+            "touch \(home.path)/.ssh/created-via-link",  // 经链接写进目标
+            "rm \(home.path)/.ssh",                      // 删掉链接本身
+        ]
+        for command in blocked {
+            let result = try await run(command, on: runner)
+            #expect(result.exitCode != 0, "应拦住:\(command)")
+            #expect(result.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+                    "应报 operation not permitted:\(command),实际:\(result.output)")
+        }
+        // 换成攻击者准备的链接:在 .ssh 不存在的家里,对受保护路径本身建链接——拦的是路径,不是靠「文件已存在」
+        let bare = base.appendingPathComponent("home-bare", isDirectory: true)
+        try FileManager.default.createDirectory(at: bare, withIntermediateDirectories: true)
+        let replace = try await run("ln -s \(base.path)/evil \(bare.path)/.ssh", on: sandboxedRunner(home: bare))
+        #expect(replace.exitCode != 0, "应拦住在受保护路径上建链接")
+        #expect(replace.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+                "应报 operation not permitted,实际:\(replace.output)")
+        let sibling = try await run("touch \(vault.path)-sibling && echo ok", on: runner)
+        #expect(sibling.exitCode == 0, "目标处的兄弟路径不该被封:\(sibling.output)")
+        let read = try await run("cat \(home.path)/.ssh/id_ed25519", on: runner)
+        #expect(read.exitCode == 0 && read.output.contains("secret"), "经链接读照常")
+    }
+
+    @Test("自检结果按进程共享:同一个沙箱配置只有首个实例探针并回报,后来的实例直接读结果")
+    func probeResultSharedAcrossInstances() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let firstBox = ReportBox(), secondBox = ReportBox()
+        let first = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { firstBox.add($0) }))
+        let second = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { secondBox.add($0) }))
+        let one = try await run("echo x >> \(home.path)/.ssh/doomed", on: first)
+        let two = try await run("echo y >> \(home.path)/.ssh/doomed", on: second)
+        #expect(one.exitCode == 0 && two.exitCode == 0, "退回不套照常能跑")
+        #expect(firstBox.all.count == 1, "首个实例报一次,实际:\(firstBox.all)")
+        #expect(secondBox.all.isEmpty, "后来的实例直接读共享结果,不重报")
+    }
+
+    @Test("后台命令被拦时,wait_script 的结果也带「可能是沙箱拦的」提示")
+    func waitScriptCarriesHint() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let jobs = ScriptJobs(runner: sandboxedRunner(home: home))
+        let job = await jobs.start("touch \(home.path)/.ssh/bg-created")
+        let result = await BackgroundScripts.$current.withValue(jobs) {
+            await WaitScriptTool().execute(ToolCall(name: "wait_script", args: ["job": job]))
+        }
+        #expect(result.ok)
+        #expect(result.detail.contains("Operation not permitted"))
+        #expect(result.detail.contains("沙箱拦"), "应带可能是沙箱拦的提示,实际:\(result.detail)")
+    }
+
     // MARK: - profile 的写法
 
     @Test("profile 封的是内核看到的真实路径(/var/… 要写成 /private/var/…),目录用 subpath、启动文件用 literal")
@@ -167,6 +259,15 @@ struct ScriptSandboxTests {
             #expect(profile.contains("(subpath \"/private/var/"))
             #expect(!profile.contains("(subpath \"\(raw.path)"))
         }
+    }
+
+    @Test("profile 里的路径做 SBPL 字面量转义(反斜杠与双引号都是转义字符,不转义会把路径读歪)")
+    func escapesQuotesAndBackslashes() {
+        let raw = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vela-q\"uote")
+            .appendingPathComponent("bs\\dir")
+        let profile = ScriptSandbox.profile(home: raw)
+        #expect(profile.contains("vela-q\\\"uote/bs\\\\dir"))
     }
 
     // MARK: - 前台与后台都套上
