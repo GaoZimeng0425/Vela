@@ -97,7 +97,7 @@ struct MainAgentProfileTests {
     /// 别让这一轮一直挂在放行上,把整套测试拖到时限
     private func waitMainApproval(_ approvals: TaskCardApprover) async -> Bool {
         let shown = await TestWaits.untilOnMain { approvals.pending.map(\.taskID) == ["main"] }
-        if !shown { approvals.decide(taskID: "main", approved: false) }
+        if !shown { answerApproval(approvals, taskID: "main", approved: false) }
         return shown
     }
 
@@ -182,7 +182,7 @@ struct MainAgentProfileTests {
         #expect(approvals.pending.first?.reason.contains("pulse / why") == true)
         #expect(approvals.pending.first?.reason.contains("Safari") == true)  // 参数原文上卡
         #expect(approvals.pending.first?.alwaysScope == nil)  // MCP 工具不给「始终允许」
-        approvals.decide(taskID: "main", approved: true)
+        answerApproval(approvals, taskID: "main", approved: true)
         await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
         #expect(approvals.pending.isEmpty)
@@ -198,7 +198,7 @@ struct MainAgentProfileTests {
         let main = make(model, tools: tools, profile: profile(), feed: feed, approvals: approvals)
         main.receive(typed(1))
         #expect(await waitMainApproval(approvals))
-        approvals.decide(taskID: "main", approved: false)
+        answerApproval(approvals, taskID: "main", approved: false)
         await settle(main)
         #expect(tools.executed.isEmpty)
         #expect(model.requests.count == 1)
@@ -256,7 +256,7 @@ struct MainAgentProfileTests {
         let asked = await waitMainApproval(approvals)
         #expect(asked)
         #expect(tools.executed == ["mcp__pulse__why"])
-        approvals.decide(taskID: "main", approved: true)
+        answerApproval(approvals, taskID: "main", approved: true)
         await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
         #expect(recordedGateDecisions(main.session) == ["autoApproved", "approved"])
@@ -324,4 +324,11 @@ struct MainAgentProfileTests {
         await settle(without)
         #expect(request(model, 1)?.system == "照配置来")
     }
+}
+
+/// 按任务号找到挂着的请求、按编号答(ADR-0036 第 3.5 节;这件任务没挂着就什么都不做)
+@MainActor
+private func answerApproval(_ approvals: TaskCardApprover, taskID: String, approved: Bool) {
+    guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
+    approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
 }
