@@ -278,6 +278,33 @@ struct AgentConfigSaveTests {
         #expect(HookConfig.fileProblems(HookConfig(rules: [blank.rule])).contains { $0.contains("缺 command") })
     }
 
+    @Test("编辑已有规则:身份(事件、类型、server、工具、命令)以原规则为准,改了也落回原来那一条;参数、时限、拦不拦照改")
+    func editingLocksIdentity() {
+        // 命令那条:弹窗里身份的格子都禁用了;这里装作用户改到了,落回去的也还是原来那一条,不会多出一条
+        let original = HookRule(event: HookWire.eventNames[1], action: .command("vela-hook guard"),
+                                timeout: .seconds(5), blockOnFailure: false)
+        var draft = HookRuleDraft(existing: original)
+        draft.command = "vela-hook hacked"
+        draft.event = HookWire.eventNames[2]
+        draft.timeout = "2.5"
+        draft.blocks = true
+        let amended = draft.amended(existing: original)
+        #expect(amended.identity == original.identity)
+        #expect(amended.command == "vela-hook guard")
+        #expect(amended.timeout == .milliseconds(2500) && amended.blockOnFailure)
+
+        // MCP 的那条:server、工具锁住,参数(不禁用)照草稿的
+        let mcpOriginal = rule(HookWire.eventNames[3], "lint", "check", input: .object(["a": .string("1")]))
+        var mcpDraft = HookRuleDraft(existing: mcpOriginal)
+        mcpDraft.server = "other"
+        mcpDraft.tool = "else"
+        mcpDraft.input = #"{"a": "2"}"#
+        let mcpAmended = mcpDraft.amended(existing: mcpOriginal)
+        #expect(mcpAmended.identity == mcpOriginal.identity)
+        #expect(mcpAmended.server == "lint" && mcpAmended.tool == "check")
+        #expect(mcpAmended.input == .object(["a": .string("2")]))
+    }
+
     @Test("MCP server 的草稿:环境变量与请求头切在第一个分隔符上,值里的 = 或 : 留在值里;定义填回表单再存还是同一个")
     func serverDraftSplitsPairs() {
         var draft = MCPServerDraft()

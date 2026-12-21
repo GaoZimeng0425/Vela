@@ -54,6 +54,19 @@ struct HookRuleDraft: Equatable {
         return problems
     }
 
+    /// 改已有的那条落回去的样子:身份(事件、类型、server、工具、命令)以原规则为准——弹窗里这些格子禁用了,
+    /// 这里再兜一道:就算它们变了,落回去的还是原来那一条,不会多出一条;能改的只有参数、时限、失败拦不拦
+    func amended(existing: HookRule) -> HookRule {
+        let action: HookAction
+        switch existing.action {
+        case .command:
+            action = existing.action
+        case .mcpTool(let server, let tool, _):
+            action = .mcpTool(server: server, tool: tool, input: rule.input)
+        }
+        return HookRule(event: existing.event, action: action, timeout: rule.timeout, blockOnFailure: rule.blockOnFailure)
+    }
+
     private static func object(_ text: String) -> JSONValue? {
         guard let data = text.data(using: .utf8), let value = try? JSONDecoder().decode(JSONValue.self, from: data),
               case .object = value else { return nil }
@@ -80,18 +93,20 @@ struct HookRuleEditor: View {
     /// 保存被拦下时的问题;格子一改就清掉
     @State private var failure: [String] = []
     @Environment(\.dismiss) private var dismiss
-    /// 改已有的那一条时类型、事件、server、工具、命令不能改(都是这一条的身份)
-    private let isExisting: Bool
+    /// 改已有的那一条(非 nil):身份字段不能改,落回时以原规则为准
+    private let existing: HookRule?
+    private var isExisting: Bool { existing != nil }
 
     init(model: AgentConfigSettingsModel, existing: HookRule?) {
         self.model = model
         _draft = State(initialValue: HookRuleDraft(existing: existing))
-        isExisting = existing != nil
+        self.existing = existing
     }
 
-    /// 换上(或加上)这一条之后的整份规则:校验查的是整份。「添加」时顶掉了现有的一条不算数——那由 `newRuleProblems` 另报
+    /// 换上(或加上)这一条之后的整份规则:校验查的是整份。「添加」时顶掉了现有的一条不算数——那由 `newRuleProblems` 另报。
+    /// 改已有的那条身份以原规则为准(`amended`),按身份落回原位,不会多出一条
     private var candidate: HookConfig {
-        let rule = draft.rule
+        let rule = existing.map { draft.amended(existing: $0) } ?? draft.rule
         var rules = model.hooks.config.rules
         if let index = rules.firstIndex(where: { $0.identity == rule.identity }) {
             rules[index] = rule
@@ -134,6 +149,7 @@ struct HookRuleEditor: View {
                 LongField(name: "命令", text: $draft.command, lines: 1...8, monospaced: true,
                           hint: "在用户的登录 shell 里跑。事件载荷的 JSON 写在它的标准输入上;"
                               + "输出一个 JSON 对象回给循环,不输出就是没有意见。")
+                    .disabled(isExisting)
             } else {
                 if serverNames.isEmpty {
                     LabeledContent("MCP server") {
