@@ -400,4 +400,21 @@ struct MainAgentNodeTests {
         try await port.receive(event, emit: EmitHandle(nodeID: "main", event: event, hub: hub))
         #expect(port.heldHandleCount == 0)
     }
+
+    @Test("手机发话(via=phone,ADR-0036 第 3.4 节):来源记「手机」、回应不念;不带 via 的打字照旧记「打字」")
+    func phoneTypedInput() async throws {
+        let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
+        await rig.hub.receive(
+            SourceEvent(id: UUID().uuidString, type: "input.typed",
+                        body: .object(["text": .string("看一眼日志"), "via": .string(InputEntries.phoneVia)])),
+            from: BuiltinRoutes.keyboardEntry)
+        try await rig.until { rig.feed.messages.contains { $0.kind == .user("看一眼日志", .phone) } }
+        await rig.hub.receive(
+            SourceEvent(id: UUID().uuidString, type: "input.typed", body: .object(["text": .string("再看一眼")])),
+            from: BuiltinRoutes.keyboardEntry)
+        try await rig.until { rig.feed.messages.contains { $0.kind == .user("再看一眼", .text) } }
+        // 入账文本写「手机」标签(EventInputLabel),手机的那条不念(speaks 由来源定,Session 层钉过);两条都照常进了模型
+        await rig.main.settle()
+        #expect(rig.main.turnUserInputs.map(\.said).contains("看一眼日志"))
+    }
 }

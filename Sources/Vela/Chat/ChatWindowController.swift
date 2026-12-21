@@ -20,12 +20,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let pin: ChatPinModel
     /// 输入框的「/ 与 $ 命令弹窗」:置顶在这里接,其余命令由组装根经 `commands` 接
     let composerMenu: ComposerMenuModel
+    /// 各轮计时的共享对象(ADR-0036):窗口与远程适配器读同一份;没接(测试)就自己造一份不看着列表的
+    let clocks: TurnClockMonitor
 
-    init(feed: ChatFeed, voice: ChatVoiceInput, permissions: PermissionOptions? = nil,
+    init(feed: ChatFeed, voice: ChatVoiceInput, clocks: TurnClockMonitor? = nil, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
          commands: ComposerCommandActions = .inert, onSend: @escaping (String) -> Void) {
         self.feed = feed
         self.voice = voice
+        self.clocks = clocks ?? TurnClockMonitor()
         self.permissions = permissions
         self.taskActions = taskActions
         self.pin = ChatPinModel(defaults: pinDefaults)  // 自己造:一个开关只归这一扇窗口
@@ -89,7 +92,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
                                onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions,
-                               permissions: permissions, composerMenu: composerMenu)
+                               permissions: permissions, composerMenu: composerMenu, clocks: clocks)
         window.contentView = NSHostingView(rootView: content)
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }

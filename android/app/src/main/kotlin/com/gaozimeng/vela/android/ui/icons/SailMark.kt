@@ -9,8 +9,9 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 应用自己的标记:帆形 logo,在手机上染成白色。
- * 轮廓与应用图标(Resources/AppIcon.icon/Assets/mark.svg)、菜单栏常驻图标
- * (Sources/StatusSurface/MenuBarSail.swift)是同一条路径:三处手抄互认,改一处要同步另两处。
+ * 轮廓与另外三处是同一条路径,四处手抄互认、改一处要同步其余三处:Mac 应用图标
+ * (Resources/AppIcon.icon/Assets/mark.svg,启动器图标前景 android/app/src/main/res/drawable/ic_launcher_foreground.xml
+ * 与它同一条)、菜单栏常驻图标(Sources/StatusSurface/MenuBarSail.swift)、应用图标(本文件,白色)。
  * 画布取轮廓的外接框(x -225…245、y -280…250,470 × 530),长宽比是 47 : 53。
  * 固有的默认大小(47 × 53dp)只是 ImageVector 要求的一个占位,按画布十分之一取:用的时候都另给大小。
  * 颜色跟着用它的地方染。

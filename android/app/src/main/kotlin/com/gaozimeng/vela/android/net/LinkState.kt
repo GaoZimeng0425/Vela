@@ -1,6 +1,11 @@
 package com.gaozimeng.vela.android.net
 
 import com.gaozimeng.vela.android.data.Pairing
+import io.grpc.CallOptions
+import io.grpc.ClientCall
+import io.grpc.ManagedChannel
+import io.grpc.Metadata
+import io.grpc.MethodDescriptor
 import kotlinx.coroutines.flow.StateFlow
 
 /** 连上之后对到的那一次版本 */
@@ -47,9 +52,35 @@ sealed interface LinkState {
 interface RemoteLink {
     val state: StateFlow<LinkState>
 
+    /**
+     * 现在这条连着的会话,对话流从这里共用连接(任意时刻只留一条连接):
+     * 对上版本(进入 [LinkState.Connected])时发布,离开这个地址(换地址、停止、终端态)时
+     * 先停掉旧通道(在途调用一并取消)再回 null。连回同一个地址也是新的一份。
+     */
+    val session: StateFlow<RemoteSession?>
+
     /** 用这份配对连。已经在连时等于立刻重来一次(重试的间隔从头算) */
     fun start(pairing: Pairing)
 
     /** 不连了 */
     fun stop()
+}
+
+/**
+ * 一段连着的会话:一条通道与一枚令牌。对话流、翻页、发话都从它建调用,
+ * 每次调用把 [metadata] 带上(`authorization` = 令牌,`Transport.kt` 的约定)。
+ * 通道由连接管:离开这个地址时 `shutdownNow()`,这里的在途调用一并取消。
+ */
+class RemoteSession(
+    val channel: ManagedChannel,
+    val token: String,
+) {
+    /** 在这条会话的通道上建一个调用;`start(listener, headers)` 时把 [metadata] 递进去 */
+    fun <ReqT, RespT> newCall(
+        method: MethodDescriptor<ReqT, RespT>,
+        options: CallOptions = CallOptions.DEFAULT,
+    ): ClientCall<ReqT, RespT> = channel.newCall(method, options)
+
+    /** 这次调用要带的鉴权 metadata */
+    fun metadata(): Metadata = authMetadataFor(token)
 }

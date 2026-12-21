@@ -1,9 +1,18 @@
+import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 
 /// Mac 侧 gRPC 服务端(herdr 的 BridgeServer,搬来后业务不再写死在参数里,改成「服务清单 + 拦截器配置」):
 /// 明文 h2c(Tailscale / 飞连 / 局域网链路已有或接受的加密前提,ADR-0036 第 3.6 节)+ keepalive 参数。
 /// 每个可连地址各起一个,不绑 0.0.0.0。
+/// 常开流的服务要实现的停机口(ADR-0036 实施记录第 7 条留给这一步的 ⑤):优雅停机只关监听、
+/// 不断开已经连着的连接,常开的流不会被它结束——所以 ``RemoteServer/stop()`` 先逐个 ``shutdown()``
+/// 让在途的流以 UNAVAILABLE(stream_cancelled) 收尾,再关监听。实现必须幂等
+protocol RemoteServiceLifecycle: Sendable {
+    /// 停机收尾:在途的流以 UNAVAILABLE 收尾,订阅清掉;再调一次无妨
+    func shutdown()
+}
+
 public struct RemoteServer: Sendable {
     /// 监听与 keepalive 参数。默认值对齐 herdr 实测调参:
     /// 服务端 PING 周期 30s、超时 20s;手机客户端 keepalive 15s,
@@ -48,6 +57,10 @@ public struct RemoteServer: Sendable {
 
     private let transport: HTTP2ServerTransport.Posix
     private let serveTask: Task<Void, Error>
+    /// 服务清单里实现了 ``RemoteServiceLifecycle`` 的:停机先逐个收尾再关监听
+    private let lifecycles: [any RemoteServiceLifecycle]
+    /// stop() 幂等的记号(关监听、收尾都只做一遍)
+    private let stopState = StopState()
 
     /// 起服务端并等监听地址就绪(port=0 时由内核分配)。
     /// services:要注册的服务清单(这层不认识任何具体业务);不认识的调用得 UNIMPLEMENTED。
@@ -94,7 +107,8 @@ public struct RemoteServer: Sendable {
                         host: ipv4.host,
                         port: ipv4.port,
                         transport: transport,
-                        serveTask: serveTask
+                        serveTask: serveTask,
+                        lifecycles: services.compactMap { $0 as? any RemoteServiceLifecycle }
                     )
                 }
                 try? await Task.sleep(for: .milliseconds(20))
@@ -114,18 +128,38 @@ public struct RemoteServer: Sendable {
         host: String,
         port: Int,
         transport: HTTP2ServerTransport.Posix,
-        serveTask: Task<Void, Error>
+        serveTask: Task<Void, Error>,
+        lifecycles: [any RemoteServiceLifecycle]
     ) {
         self.host = host
         self.port = port
         self.transport = transport
         self.serveTask = serveTask
+        self.lifecycles = lifecycles
     }
 
-    /// 停机:关监听(新连接被拒)。不等 serve() 返回——连接上若仍有
+    /// 停机(幂等):先逐个让常开的流收尾(在途的流式调用以 UNAVAILABLE(stream_cancelled) 结束,
+    /// 手机的流会跟着收尾并重开),再关监听(新连接被拒)。不等 serve() 返回——连接上若仍有
     /// 未收尾的流式 handler,serve 不会结束,死等会挂死 teardown;
     /// 残留连接由进程退出回收(桌面 app 的服务端本就随进程走)。
     public func stop() {
+        guard stopState.markStopped() else { return }
+        for lifecycle in lifecycles { lifecycle.shutdown() }
         transport.beginGracefulShutdown()
+    }
+}
+
+/// stop() 只做一遍的记号:多路停机(关开关、换令牌、重听)都会走到
+private final class StopState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+
+    /// 第一次返回 true,之后 false
+    func markStopped() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if stopped { return false }
+        stopped = true
+        return true
     }
 }

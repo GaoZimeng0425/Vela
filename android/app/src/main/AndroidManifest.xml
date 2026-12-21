@@ -13,12 +13,13 @@
          能连谁由 Mac 端的来源网段准入与令牌挡,不在这里逐个放行地址(ADR-0036 第 3.6 节)。
          allowBackup="false":配对令牌存在应用私有目录里,不让系统备份带走。
          窗口主题见 res/values/themes.xml:纯黑的底、透明的系统栏(DESIGN.md「Mobile (Android)」)。
-         启动器图标先用系统默认。 -->
+         启动器图标是自适应图标(帆形 logo,见 res/drawable/ic_launcher_foreground.xml 的互认注释)。 -->
     <application
         android:name=".VelaApplication"
         android:allowBackup="false"
         android:label="@string/app_name"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Vela">
 

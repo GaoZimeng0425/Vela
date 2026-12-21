@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gaozimeng.vela.android.data.PairParseOutcome
@@ -16,9 +17,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -33,7 +36,10 @@ sealed interface Page {
     /** 扫码配对 */
     data object Scan : Page
 
-    /** 配对过了:看连接状态 */
+    /** 配对过了:对话页是主页(第 4 步起) */
+    data class Chat(val pairing: Pairing) : Page
+
+    /** 连接状态:从对话页顶栏进的次级页 */
     data class Status(val pairing: Pairing) : Page
 }
 
@@ -64,27 +70,38 @@ class AppViewModel(
 
     private val scanning = MutableStateFlow(false)
 
+    /** 连接状态页开着吗(从对话页顶栏进,返回回对话页) */
+    private val statusOpen = MutableStateFlow(false)
+
     private val _notice = MutableStateFlow<ScanNotice?>(null)
 
     private val stored: StateFlow<Stored> =
         store.pairing
             .map { Stored(loaded = true, pairing = it) }
-            // 读不出来(磁盘坏了之类)当没配对:让人重新扫,不卡在加载
-            .catch { emit(Stored(loaded = true)) }
+            // 读不出来(磁盘坏了之类)当没配对:让人重新扫,不卡在加载。
+            // 这里必须留痕:界面回「没配对」而盘上明明有配对时,只有这一条日志能对出来
+            .catch {
+                Log.w(PAIR_TAG, "配对读盘失败,当没配对:${it.javaClass.simpleName}: ${it.message}")
+                emit(Stored(loaded = true))
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, Stored())
 
     /** 现在的配对;还没读出来之前也是 null,要知道读没读出来得看 [page] 是不是 Loading */
     val pairing: StateFlow<Pairing?> = stored.map { it.pairing }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val page: StateFlow<Page> =
-        combine(stored, scanning) { saved, scanning ->
+        combine(stored, scanning, statusOpen) { saved, scanning, statusOpen ->
             when {
                 !saved.loaded -> Page.Loading
                 scanning -> Page.Scan
-                saved.pairing != null -> Page.Status(saved.pairing)
-                else -> Page.Start
+                saved.pairing == null -> Page.Start
+                statusOpen -> Page.Status(saved.pairing)
+                else -> Page.Chat(saved.pairing)
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, Page.Loading)
+        }
+            .distinctUntilChanged()
+            .onEach { Log.i(PAIR_TAG, "页面:${it::class.simpleName}") }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, Page.Loading)
 
     val notice: StateFlow<ScanNotice?> = _notice.asStateFlow()
 
@@ -107,8 +124,11 @@ class AppViewModel(
                 // 去重要把「没有配对」也算进去:解除配对发的是空值,不清掉去重的键,
                 // 之后重扫同一台 Mac(令牌、地址都没变)会被当成没变、不去连
                 .distinctUntilChangedBy { it?.token to it?.hosts?.toSet() }
+                .onEach { if (it == null) Log.i(PAIR_TAG, "没配对") }
                 .filterNotNull()
                 .collect { pairing ->
+                    // 不记令牌;地址只记个数(地址可以是内网信息,机器名是给人看的)
+                    Log.i(PAIR_TAG, "配对读出:${pairing.macName ?: "Mac"},${pairing.hosts.size} 个地址")
                     if (inForeground) link.start(pairing)
                 }
         }
@@ -117,6 +137,16 @@ class AppViewModel(
     fun openScanner() {
         _notice.value = null
         scanning.value = true
+    }
+
+    /** 从对话页顶栏进连接状态页 */
+    fun openStatus() {
+        statusOpen.value = true
+    }
+
+    /** 从连接状态页回到对话页 */
+    fun closeStatus() {
+        statusOpen.value = false
     }
 
     fun closeScanner() {
@@ -161,12 +191,14 @@ class AppViewModel(
 
     /** 回到前台:配对过就连 */
     fun onForeground() {
+        Log.i(PAIR_TAG, "回到前台,连")
         inForeground = true
         stored.value.pairing?.let(link::start)
     }
 
     /** 退到后台:不占着连接 */
     fun onBackground() {
+        Log.i(PAIR_TAG, "退到后台,停")
         inForeground = false
         link.stop()
     }
@@ -179,6 +211,7 @@ class AppViewModel(
     fun unpair() {
         viewModelScope.launch {
             link.stop()
+            statusOpen.value = false
             // 没删掉(盘写不进去):配对还在,就照旧连着,别停在一次也不会发的「连接中」
             if (store.clear()) scanning.value = false else stored.value.pairing?.let(link::start)
         }
@@ -187,6 +220,9 @@ class AppViewModel(
     private var noticeTicket = 0
 
     private companion object {
+        /** 诊断日志的 tag */
+        const val PAIR_TAG = "VelaPair"
+
         /** 同一个码两次处置之间至少隔这么久 */
         const val SAME_CODE_WINDOW_MS = 2_000L
 

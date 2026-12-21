@@ -22,6 +22,18 @@ ICONS = [
     ("refresh", 500, "icon-md"),
     ("link_off", 500, "icon-md"),
     ("settings", 500, "icon-md"),
+    # 第 4 步(对话)用的
+    ("send", 500, "icon-md"),
+    ("stop", 500, "icon-md"),
+    ("expand_more", 500, "icon-sm"),
+    ("chevron_right", 500, "icon-sm"),
+    ("search", 500, "icon-sm"),
+    ("checklist", 500, "icon-sm"),
+    ("edit_note", 500, "icon-sm"),
+    ("check", 500, "icon-sm"),
+    ("close", 500, "icon-sm"),
+    ("more_horiz", 500, "icon-sm"),
+    ("sailing", 500, "icon-md"),
 ]
 
 OUT = (

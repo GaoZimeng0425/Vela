@@ -27,9 +27,9 @@ public struct MainAgentInput: Sendable, Equatable {
     /// 运行中来时进哪一格(4.4 第 1 条):人说的插队(next-step,下一个步边界读到),其余排队(next-turn,这一轮做完一条开一轮)
     public var target: InboxTarget { source.isPerson ? .nextStep : .nextTurn }
 
-    /// 用户的话(语音或打字):入账写成「用户说」,`said` 是已带指点的写法(语音入口给;没有就只写原话)。
+    /// 用户的话(语音、打字或手机):入账写成「用户说」,`said` 是已带指点的写法(语音入口给;没有就只写原话)。
     /// 说话时的选区按资料夹在后面(随机界符围栏,原文换行保留);选了却超过上限没带的,只记一句字数。
-    /// 语音的回应念出来,打字的只上屏。
+    /// 语音的回应念出来,打字与手机的只上屏(ADR-0036 第 3.4 节)。
     /// `skillNote`:用户在这句话里用 `$名字` 点名的 skill 那一段(ADR-0030,`skillHeader` 起头),接在「用户说」之后;
     /// 只进账,消息列表与记笔记认的原话不带它。
     public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil,
@@ -58,7 +58,7 @@ public struct MainAgentInput: Sendable, Equatable {
     }
 }
 
-/// 一轮里读进账的一条用户的话(语音或打字):事件序号、输入 id、原话(不带指点、选区)
+/// 一轮里读进账的一条用户的话(语音、打字或手机):事件序号、输入 id、原话(不带指点、选区)
 public struct TurnUserInput: Sendable, Equatable {
     /// 那条 `user/message` 事件的序号(记笔记时的出处)
     public let ledgerSeq: Int

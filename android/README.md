@@ -55,6 +55,8 @@ python3 scripts/export_material_symbols.py
 
 (要联网,从 jsDelivr 取 `@material-symbols/svg-<字重>` 的 SVG。)字重跟图标档走:`icon-xs` / `icon-sm` 用 600,`icon-md` / `icon-lg` 用 500。
 
+启动器上的应用图标是另一套东西——自适应图标(minSdk 29,只放 `res/mipmap-anydpi-v26/`,没有各密度的 png):背景 `res/drawable/ic_launcher_background.xml`(108dp 矢量,线性渐变 `#25282F → #0A0B0E`,左上到右下,同 Mac 应用图标 `icon.json` 的 fill),前景 `res/drawable/ic_launcher_foreground.xml`(108dp 矢量:帆居中,缩放 46 / 530 ≈ 0.087,对角落在中心 66dp 安全圆里)。帆的路径四处手抄互认:Mac 应用图标 `Resources/AppIcon.icon/Assets/mark.svg`、菜单栏 `Sources/StatusSurface/MenuBarSail.swift`、应用内 `ui/icons/SailMark.kt`(白色)、图标前景(琥珀渐变)——改一处要同步其余三处;前景文件头注释里写明互认与几何。启动器图标的构图守在截图回归里(`ui/Screenshots.kt` 的 `LauncherIconPreview`,套圆形 mask);真机桌面上的样子(mask 由启动器套)没验。
+
 ## 调试用钩子
 
 debug 包里多一个 `DebugPairActivity`(`app/src/debug/`,release 包没有):不经相机把一份配对直接存下来,再进主界面。手机对着屏幕扫码不方便时用它验连接:

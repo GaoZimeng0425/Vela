@@ -23,14 +23,14 @@ struct ChatView: View {
     var permissions: PermissionOptions? = nil
     /// 输入框的「/ 与 $ 命令弹窗」(窗口控制器持有;不给就不出;接线在 ComposerMenuHookup)
     var composerMenu: ComposerMenuModel? = nil
+    /// 各轮计时的共享对象(组装根接线):窗口与远程适配器读同一份,组头才对得上(ADR-0036)
+    var clocks: TurnClockMonitor = TurnClockMonitor()
 
     @State private var inputHeight: CGFloat = 26
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State private var historyOverrides: [Int: Bool] = [:]
     /// 展开着的工具组(按组里第一条消息的号)
     @State private var openGroups: Set<Int> = []
-    /// 看着跑完的各轮用了几秒,按轮首条消息的号记(回填的历史没有时刻,量不到)
-    @State private var clocks = TurnClocks()
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State private var sentTurnID: Int?
@@ -53,8 +53,7 @@ struct ChatView: View {
         .environment(\.colorScheme, .dark)
         .frame(minWidth: 360, minHeight: 360)
         .ignoresSafeArea()  // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
-        .onChange(of: feed.isRunning) { _, _ in trackTurnClock(allowStart: true) }
-        .onChange(of: feed.messages) { _, _ in trackTurnClock(allowStart: false) }  // 运行中轮到下一句输入时换表
+        // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
         .onChange(of: permissionMenu.isOpen) { _, open in
             if open {
                 permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
@@ -284,12 +283,6 @@ struct ChatView: View {
     private func toggleGroup(_ firstID: Int) {
         toggleHistory("group-\(firstID)", open: !openGroups.contains(firstID))
         if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
-    }
-
-    /// 计时跟着正在跑的那一轮走(逻辑在 TurnClocks)
-    private func trackTurnClock(allowStart: Bool) {
-        clocks.track(runningTurnID: ChatTurns.runningTurnID(messages: feed.messages, isRunning: feed.isRunning),
-                     now: .now, allowStart: allowStart)
     }
 
     /// 权限档的下拉单(照 ZCode 的模式菜单):盖在整个窗口内容之上,锚在胶囊上方;底下垫一层透明的,接住「点别处」
@@ -794,7 +787,7 @@ private struct ChatRow: View {
                             .foregroundStyle(.tertiary)
                     }
                     if let mark {
-                        Label(Self.markText(mark), systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
+                        Label(mark.labelName, systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
                             .font(DesignTokens.Typography.caption)
                             .foregroundStyle(.tertiary)
                     }
@@ -823,8 +816,8 @@ private struct ChatRow: View {
                     .font(DesignTokens.Typography.label)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-                if mark == .unprocessed {
-                    Label("未处理", systemImage: "exclamationmark.circle")
+                if let mark, mark == .unprocessed {
+                    Label(mark.labelName, systemImage: "exclamationmark.circle")
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -840,18 +833,11 @@ private struct ChatRow: View {
         }
     }
 
-    private static func markText(_ mark: ChatFeed.InputMark) -> String {
-        switch mark {
-        case .pending: "待处理"
-        case .unprocessed: "未处理"
-        case .unsent: "待发送"
-        }
-    }
-
     private static func icon(for source: ChatFeed.Source) -> String {
         switch source {
         case .voice: "mic.fill"
         case .text: "keyboard"
+        case .phone: "iphone"
         case .webhook: "link"
         case .schedule: "clock"
         case .task: "checklist"
