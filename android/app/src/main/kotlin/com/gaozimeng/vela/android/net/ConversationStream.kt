@@ -149,7 +149,7 @@ class ConversationStream(
                     // 流活过又断的,退避从头算
                     if (outcome.gotFirst) backoff = reopenBackoffMs
                     _health.value = Health.Reconnecting
-                    Log.i(TAG, "对话流断了,${backoff} 毫秒后重开")
+                    Log.i(TAG, "对话流断了,$backoff 毫秒后重开")
                     delay(backoff)
                     backoff = (backoff * 2).coerceAtMost(maxReopenBackoffMs)
                 }
