@@ -27,16 +27,23 @@ class AppViewModelTest {
         val current = MutableStateFlow(initial)
         var cleared = 0
 
+        /** 盘写不进去 */
+        var failWrites = false
+
         override val pairing: Flow<Pairing?> = current
 
-        override suspend fun save(pairing: Pairing) {
+        override suspend fun save(pairing: Pairing): Boolean {
+            if (failWrites) return false
             saved += pairing
             current.value = pairing
+            return true
         }
 
-        override suspend fun clear() {
+        override suspend fun clear(): Boolean {
+            if (failWrites) return false
             cleared += 1
             current.value = null
+            return true
         }
 
         override suspend fun rememberHost(address: String) = Unit
@@ -259,6 +266,70 @@ class AppViewModelTest {
             assertEquals(listOf(pairing), link.started)
         }
 
+    /** 解除配对之后再扫同一台 Mac 的码(令牌、地址都没变):也要连上 */
+    @Test
+    fun scanningTheSameMacAgainAfterUnpairingConnects() =
+        runTest {
+            useTestMain()
+            val store = FakeStore(pairing)
+            val link = FakeLink()
+            val model = AppViewModel(store, link)
+            model.onForeground()
+            assertEquals(1, link.started.size)
+
+            model.unpair()
+            advanceUntilIdle()
+            assertEquals(1, link.stopped)
+            assertEquals(Page.Start, model.page.value)
+
+            model.openScanner()
+            model.onPairCode(golden)
+            advanceUntilIdle()
+
+            assertEquals(listOf(pairing, pairing), link.started)
+            assertEquals(Page.Status(pairing), model.page.value)
+        }
+
+    /** 配对没存进手机的存储(空间满了之类):说一声,留在扫码页,不崩也不去连 */
+    @Test
+    fun aPairingThatCannotBeSavedIsReportedAndTheScannerStays() =
+        runTest {
+            useTestMain()
+            val store =
+                FakeStore(null).apply { failWrites = true }
+            val link = FakeLink()
+            val model = AppViewModel(store, link)
+            model.onForeground()
+            model.openScanner()
+
+            model.onPairCode(golden)
+            advanceUntilIdle()
+
+            assertEquals(ScanNotice.NotSaved, model.notice.value)
+            assertEquals(Page.Scan, model.page.value)
+            assertEquals(emptyList<Pairing>(), link.started)
+        }
+
+    /** 解除配对没删掉(存储写不进去):配对还在,就照旧连上,别停在一次也不会发的「连接中」 */
+    @Test
+    fun whenUnpairingCannotBeWrittenDownTheLinkComesBack() =
+        runTest {
+            useTestMain()
+            val store =
+                FakeStore(pairing).apply { failWrites = true }
+            val link = FakeLink()
+            val model = AppViewModel(store, link)
+            model.onForeground()
+            assertEquals(1, link.started.size)
+
+            model.unpair()
+            advanceUntilIdle()
+
+            assertEquals(1, link.stopped)
+            assertEquals(listOf(pairing, pairing), link.started)
+            assertEquals(Page.Status(pairing), model.page.value)
+        }
+
     @Test
     fun unpairingStopsTheLinkClearsTheStoreAndGoesBackToTheStart() =
         runTest {
@@ -283,9 +354,9 @@ class AppViewModelTest {
                 object : PairingStore {
                     override val pairing: Flow<Pairing?> = kotlinx.coroutines.flow.flow { throw java.io.IOException("读不出来") }
 
-                    override suspend fun save(pairing: Pairing) = Unit
+                    override suspend fun save(pairing: Pairing): Boolean = true
 
-                    override suspend fun clear() = Unit
+                    override suspend fun clear(): Boolean = true
 
                     override suspend fun rememberHost(address: String) = Unit
                 }

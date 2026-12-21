@@ -44,6 +44,9 @@ enum class ScanNotice {
 
     /** 是配对码,但版本比这个 app 新 */
     NewerVersion,
+
+    /** 是配对码,但没存进手机的存储 */
+    NotSaved,
 }
 
 /**
@@ -101,8 +104,10 @@ class AppViewModel(
         viewModelScope.launch {
             stored
                 .map { it.pairing }
+                // 去重要把「没有配对」也算进去:解除配对发的是空值,不清掉去重的键,
+                // 之后重扫同一台 Mac(令牌、地址都没变)会被当成没变、不去连
+                .distinctUntilChangedBy { it?.token to it?.hosts?.toSet() }
                 .filterNotNull()
-                .distinctUntilChangedBy { it.token to it.hosts.toSet() }
                 .collect { pairing ->
                     if (inForeground) link.start(pairing)
                 }
@@ -134,9 +139,12 @@ class AppViewModel(
         when (val outcome = parsePairPayload(text)) {
             is PairParseOutcome.Ok -> {
                 // 存下来之后由上面那段看见新配对就去连
-                store.save(outcome.pairing)
-                _notice.value = null
-                scanning.value = false
+                if (store.save(outcome.pairing)) {
+                    _notice.value = null
+                    scanning.value = false
+                } else {
+                    _notice.value = ScanNotice.NotSaved
+                }
             }
 
             PairParseOutcome.NewerVersion -> _notice.value = ScanNotice.NewerVersion
@@ -171,8 +179,8 @@ class AppViewModel(
     fun unpair() {
         viewModelScope.launch {
             link.stop()
-            store.clear()
-            scanning.value = false
+            // 没删掉(盘写不进去):配对还在,就照旧连着,别停在一次也不会发的「连接中」
+            if (store.clear()) scanning.value = false else stored.value.pairing?.let(link::start)
         }
     }
 

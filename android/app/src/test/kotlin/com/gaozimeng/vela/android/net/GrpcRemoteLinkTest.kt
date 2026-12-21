@@ -22,6 +22,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -44,6 +45,9 @@ class GrpcRemoteLinkTest {
             Accept,
             RejectToken,
             RefuseSource,
+
+            /** 回包送出去了,流却以失败收尾 */
+            MessageThenDrop,
         }
 
         @Volatile
@@ -77,6 +81,11 @@ class GrpcRemoteLinkTest {
                             .withDescription("not_admitted: 只接受来自 Tailscale 网络的连接")
                             .asRuntimeException(),
                     )
+
+                Answer.MessageThenDrop -> {
+                    responseObserver.onNext(VersionReply.newBuilder().setAppVersion("半截").build())
+                    responseObserver.onError(Status.UNAVAILABLE.withDescription("internal: 流断在半路").asRuntimeException())
+                }
 
                 Answer.Accept -> {
                     responseObserver.onNext(
@@ -254,6 +263,27 @@ class GrpcRemoteLinkTest {
                 LinkState.TokenRejected("live:7791"),
                 link.awaitState { it is LinkState.TokenRejected },
             )
+        }
+    }
+
+    /** 回包到了、流却以失败收尾:不算连上(恢复协程只在一处,不会因为消息到了又来个失败而恢复两次),之后照常重试 */
+    @Test
+    fun aReplyFollowedByAFailedCloseDoesNotCountAsConnected() {
+        runBlocking {
+            mac.answer = FakeMac.Answer.MessageThenDrop
+            val link = link()
+            val seen = java.util.concurrent.CopyOnWriteArrayList<LinkState>()
+
+            val watcher = scope.launch { link.state.collect { seen += it } }
+            link.start(Pairing("good-token", listOf("live:7791")))
+
+            // 等它对着这个半截的回包试过几轮
+            link.awaitState { mac.tokens.size >= 3 && seen.none { it is LinkState.Connected } }
+            assertEquals("半截的回包不算连上", emptyList<LinkState.Connected>(), seen.filterIsInstance<LinkState.Connected>())
+
+            mac.answer = FakeMac.Answer.Accept
+            assertTrue(link.awaitState { it is LinkState.Connected } is LinkState.Connected)
+            watcher.cancel()
         }
     }
 

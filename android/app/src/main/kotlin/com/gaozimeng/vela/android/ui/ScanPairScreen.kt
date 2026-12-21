@@ -220,4 +220,5 @@ fun ScanNotice.text(): String =
     when (this) {
         ScanNotice.NotPairCode -> "这不是 Vela 的配对码。扫 Mac 上 Vela 设置「手机」页里的那一个。"
         ScanNotice.NewerVersion -> "这个配对码来自更新版本的 Vela。先升级手机上的 Vela,再扫一次。"
+        ScanNotice.NotSaved -> "配对没存上:手机的存储这会儿写不进去。清一清空间,再扫一次。"
     }

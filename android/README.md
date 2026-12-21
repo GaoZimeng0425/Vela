@@ -62,7 +62,7 @@ debug 包里多一个 `DebugPairActivity`(`app/src/debug/`,release 包没有):�
 ```sh
 adb shell am start -n com.gaozimeng.vela.android/.DebugPairActivity \
   --es token <配对令牌> --es host <地址> --ei port 7791 --es name "机器名"
-# 多个地址用 --es hosts "a:7791,b:771"(给了 hosts 就不看 host / port)
+# 多个地址用 --es hosts "a:7791,b:7791"(给了 hosts 就不看 host / port)
 ```
 
 Mac 端只在回环地址上听时,先 `adb reverse tcp:7791 tcp:7791`,地址给 `127.0.0.1`。验完

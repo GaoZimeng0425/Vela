@@ -191,22 +191,19 @@ class GrpcRemoteLink(
                 )
             call.start(
                 object : ClientCall.Listener<VersionReply>() {
+                    private var reply: VersionReply? = null
+
                     override fun onMessage(message: VersionReply) {
-                        cont.resume(
-                            Probe.Ok(
-                                VersionInfo(
-                                    message.appVersion,
-                                    message.build,
-                                    message.contract,
-                                    message.contractRevision,
-                                ),
-                            ),
-                        )
+                        reply = message
                     }
 
                     override fun onClose(status: Status, trailers: Metadata) {
-                        // 没回消息就收尾了才是失败;OK 一定在 onMessage 之后,不用再管
-                        if (!status.isOk) cont.resume(probeFrom(status))
+                        // 只在流收尾时恢复,回包先存着:消息到了之后流再断(状态不是 OK),或者 OK 却没有消息,都按没对上算。
+                        // 收到消息就恢复一次、收尾再恢复一次的话,消息到了又来一个失败的状态就恢复两次,会抛异常
+                        val message = reply
+                        cont.resume(
+                            if (status.isOk && message != null) Probe.Ok(message.toVersionInfo()) else probeFrom(status),
+                        )
                     }
                 },
                 authMetadataFor(token),
@@ -217,6 +214,9 @@ class GrpcRemoteLink(
             call.halfClose()
             cont.invokeOnCancellation { call.cancel("连接已停", null) }
         }
+
+    private fun VersionReply.toVersionInfo() =
+        VersionInfo(appVersion, build, contract, contractRevision)
 
     private fun probeFrom(status: Status): Probe =
         when (status.code) {

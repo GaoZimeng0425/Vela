@@ -1,11 +1,13 @@
 package com.gaozimeng.vela.android.data
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 /** 配对存下来的东西:配对令牌、这台 Mac 全部能连的地址、机器名 */
 data class Pairing(
@@ -34,13 +36,13 @@ interface PairingStore {
     /** 现在的配对;没配对是 null */
     val pairing: Flow<Pairing?>
 
-    /** 扫码之后存下来,覆盖原来的 */
-    suspend fun save(pairing: Pairing)
+    /** 扫码之后存下来,覆盖原来的。写不进盘(空间满了、文件坏了)返回 false,原来存的不动 */
+    suspend fun save(pairing: Pairing): Boolean
 
-    /** 解除配对 */
-    suspend fun clear()
+    /** 解除配对。删不掉返回 false,配对还在 */
+    suspend fun clear(): Boolean
 
-    /** 记下这个地址连上过:下次它排第一 */
+    /** 记下这个地址连上过:下次它排第一。记不住就算了 */
     suspend fun rememberHost(address: String)
 }
 
@@ -74,26 +76,37 @@ fun Preferences.toPairing(): Pairing? {
 class PreferencesPairingStore(private val prefs: DataStore<Preferences>) : PairingStore {
     override val pairing: Flow<Pairing?> = prefs.data.map { it.toPairing() }
 
-    override suspend fun save(pairing: Pairing) {
-        prefs.edit {
+    override suspend fun save(pairing: Pairing): Boolean =
+        write {
             it[tokenKey] = pairing.token
             it[hostsKey] = encodeAddresses(pairing.hosts)
             if (pairing.macName == null) it.remove(nameKey) else it[nameKey] = pairing.macName
         }
-    }
 
-    override suspend fun clear() {
-        prefs.edit {
+    override suspend fun clear(): Boolean =
+        write {
             it.remove(tokenKey)
             it.remove(hostsKey)
             it.remove(nameKey)
         }
-    }
 
     override suspend fun rememberHost(address: String) {
-        prefs.edit {
-            val hosts = decodeAddresses(it[hostsKey].orEmpty())
-            if (hosts.size > 1) it[hostsKey] = encodeAddresses(prioritize(hosts, address))
+        try {
+            prefs.edit {
+                val hosts = decodeAddresses(it[hostsKey].orEmpty())
+                if (hosts.size > 1) it[hostsKey] = encodeAddresses(prioritize(hosts, address))
+            }
+        } catch (_: IOException) {
+            // 记不住就算了:下次照原来的顺序试
         }
     }
+
+    /** 写一回;盘写不进去(空间满了、文件坏了)不往上抛,只告诉调用方没写成 */
+    private suspend fun write(change: (MutablePreferences) -> Unit): Boolean =
+        try {
+            prefs.edit(change)
+            true
+        } catch (_: IOException) {
+            false
+        }
 }

@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +93,30 @@ class PairingStoreTest {
             store.rememberHost("a:1")
 
             assertEquals(listOf("a:1"), store.pairing.first()?.hosts)
+        }
+
+    /** 盘写不进去(目录只读):存、删都回 false,不往上抛;原来存的那份不变 */
+    @Test
+    fun aStoreThatCannotBeWrittenToReportsItInsteadOfThrowing() =
+        runBlocking {
+            val dir = tmp.newFolder("locked")
+            val prefs =
+                PreferenceDataStoreFactory.create(scope = scope) {
+                    File(dir, "pairing.preferences_pb")
+                }
+            val store = PreferencesPairingStore(prefs)
+            val saved = Pairing("ab12", listOf("a:1", "b:2"), "测试的 Mac")
+            assertTrue(store.save(saved))
+
+            dir.setWritable(false)
+            try {
+                assertFalse(store.save(Pairing("cd34", listOf("c:3"))))
+                assertFalse(store.clear())
+                store.rememberHost("b:2")
+                assertEquals(saved, store.pairing.first())
+            } finally {
+                dir.setWritable(true)
+            }
         }
 
     @Test
