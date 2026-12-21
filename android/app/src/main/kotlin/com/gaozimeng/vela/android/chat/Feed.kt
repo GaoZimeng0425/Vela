@@ -5,7 +5,7 @@ import com.gaozimeng.vela.android.proto.RowPlacement
 import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.TurnHeader
 
-/** 发出去、还没等到 `Send` 回来的那句:列表末尾的本地占位,不在 [ChatState] 的行序列里 */
+/** 发出去、还没等到 `Send` 回来的那句:列表末尾的本地占位,不在 [ConversationState] 的行序列里 */
 data class PendingSend(
     val requestId: String,
     val text: String,
@@ -35,13 +35,12 @@ sealed interface FeedItem {
         val expanded: Boolean,
     ) : FeedItem
 
-    /** 一组工具(一段过程里连着的同类行):默认收起,点开见每一行 */
+    /** 一组工具(一段过程里连着的同类行):默认收起;点开了的是逐行 `RowItem`,不产这条 */
     data class ToolGroup(
         val groupId: Long,
         val summary: String,
         val icon: ToolCategory,
         val rows: List<Row>,
-        val expanded: Boolean,
     ) : FeedItem
 
     /** 正在流式写的草稿:总在列表末尾 */
@@ -66,7 +65,7 @@ sealed interface FeedItem {
  * 由外面带进来。末尾依次是:进行中、草稿、本地占位、本地提示。
  */
 fun buildFeed(
-    state: ChatState,
+    state: ConversationState,
     pending: List<PendingSend>,
     notice: ChatNotice?,
     expanded: Set<Long>,
@@ -182,7 +181,6 @@ private fun flushGroup(
                 summary = info.summary,
                 icon = info.icon,
                 rows = group.toList(),
-                expanded = false,
             )
     }
 }

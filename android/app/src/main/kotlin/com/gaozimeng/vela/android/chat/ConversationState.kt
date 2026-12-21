@@ -17,7 +17,7 @@ import com.gaozimeng.vela.android.proto.Row
  *
  * 改动只经 [reduce](流上的一条事件)与 [applyHistory](翻页的一页),都是纯函数。
  */
-data class ChatState(
+data class ConversationState(
     /** 手里这份列表的代;快照来一次换一次 */
     val generation: Generation = Generation.getDefaultInstance(),
     /** 行,旧 → 新(顺序以服务端下发为准,不按行号排) */
@@ -37,7 +37,7 @@ data class ChatState(
 )
 
 /** 把流上的一条事件应用在状态上,返回新状态;规矩照契约(conversation.proto)的注释 */
-fun ChatState.reduce(event: ConversationEvent): ChatState =
+fun ConversationState.reduce(event: ConversationEvent): ConversationState =
     when (event.kindCase) {
         // 整份替换:代变了丢掉旧行,重开流后即使代相同也以服务端为准
         ConversationEvent.KindCase.SNAPSHOT -> {
@@ -118,5 +118,5 @@ fun ChatState.reduce(event: ConversationEvent): ChatState =
     }
 
 /** 翻页的一页:更早的行(旧 → 新)插到最前,more 换成回复里的 */
-fun ChatState.applyHistory(reply: HistoryReply): ChatState =
+fun ConversationState.applyHistory(reply: HistoryReply): ConversationState =
     copy(rows = reply.rowsList + rows, more = reply.more)

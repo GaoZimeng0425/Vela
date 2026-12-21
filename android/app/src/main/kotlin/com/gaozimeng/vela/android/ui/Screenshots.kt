@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.gaozimeng.vela.android.ScanNotice
 import com.gaozimeng.vela.android.chat.ChatModel
-import com.gaozimeng.vela.android.chat.ChatState
+import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.LinkState
@@ -183,9 +183,9 @@ private class IdleLink : RemoteLink {
 }
 
 /** 种一份列表状态的对话模型(流不开,状态不被覆盖) */
-private fun seededChat(chat: ChatState): ChatModel {
+private fun seededChat(chat: ConversationState): ChatModel {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    return ChatModel(scope, ConversationStream(scope, IdleLink(), initialChat = chat))
+    return ChatModel(scope, ConversationStream(scope, IdleLink(), initialState = chat))
 }
 
 private val previewGeneration = Generation.newBuilder().setConversationId("c1").setBootId("boot-1").build()
@@ -254,23 +254,18 @@ private fun finishedHeader(label: String) =
     TurnHeader.newBuilder().setRunning(false).setHasFinalReply(true).setLabel(label).build()
 
 /** 跑完的一场历史:两轮,第一轮的工具合成了组,都收着 */
-private fun historyState() =
-    ChatState(
+private fun historyState(): ConversationState {
+    // 工具组:合进同一组的每一行都带同一个 tool_group,group_id = 组首行(第 3 行)的行号
+    val lookUp =
+        ToolGroup.newBuilder().setGroupId(3).setSummary("已查阅 2 项").setIcon(ToolCategory.TOOL_CATEGORY_LOOK_UP).build()
+    return ConversationState(
         generation = previewGeneration,
         rows =
         listOf(
             noticeRow(1, "以上内容已压缩成摘要"),
             userRow(2, "看看今天的安排", turnId = 2, header = finishedHeader("已工作 12 秒")),
-            toolRow(3, turnId = 2, "翻记录", "查了今天的任务", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, result = "3 项"),
-            toolRow(
-                4,
-                turnId = 2,
-                "翻记录",
-                "查了下午的会",
-                com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK,
-                result = "2 项",
-                group = ToolGroup.newBuilder().setGroupId(3).setSummary("已查阅 2 项").setIcon(ToolCategory.TOOL_CATEGORY_LOOK_UP).build(),
-            ),
+            toolRow(3, turnId = 2, "翻记录", "查了今天的任务", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, result = "3 项", group = lookUp),
+            toolRow(4, turnId = 2, "翻记录", "查了下午的会", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, result = "2 项", group = lookUp),
             replyRow(5, turnId = 2, "今天有 3 件安排:\n\n1. 上午写周报\n2. 下午两点评审\n3. 傍晚同步\n\n> 细节都在看板上"),
             eventLabelRow(6, "定时", "每晚的盘点"),
             userRow(7, "都推到明天", turnId = 7, header = finishedHeader("已处理")),
@@ -280,6 +275,7 @@ private fun historyState() =
         more = true,
         permissionMode = com.gaozimeng.vela.android.proto.PermissionMode.PERMISSION_MODE_STANDARD,
     )
+}
 
 /** 对话页 · 空列表 */
 @Preview(name = "Chat · Empty", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
@@ -287,7 +283,7 @@ private fun historyState() =
 internal fun ChatEmptyPreview() {
     VelaTheme {
         ChatScreen(
-            chat = seededChat(ChatState()),
+            chat = seededChat(ConversationState()),
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
@@ -311,10 +307,27 @@ internal fun ChatHistoryCollapsedPreview() {
     }
 }
 
-/** 对话页 · 点开了一轮的过程:组头下面见每一行,工具组也点开了 */
+/** 对话页 · 点开了一轮的过程:组头下面是逐行过程,工具组还收着(一条组头) */
 @Preview(name = "Chat · Turn expanded", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ChatTurnExpandedPreview() {
+    VelaTheme {
+        val chat = seededChat(historyState())
+        chat.toggle(2)
+        ChatScreen(
+            chat = chat,
+            linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
+            macName = "测试的 Mac",
+            onOpenStatus = {},
+            now = SINCE + 125_000L,
+        )
+    }
+}
+
+/** 对话页 · 工具组也点开了:组头下面见每一行 */
+@Preview(name = "Chat · Tool group expanded", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ChatToolGroupExpandedPreview() {
     VelaTheme {
         val chat = seededChat(historyState())
         chat.toggle(2)
@@ -344,7 +357,7 @@ internal fun ChatRunningDraftPreview() {
             toolRow(21, turnId = 20, "派活", "叫 rewrite 起草", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_RUNNING),
         )
     val state =
-        ChatState(
+        ConversationState(
             generation = previewGeneration,
             rows = rows,
             running = true,

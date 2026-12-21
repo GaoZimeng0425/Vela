@@ -22,7 +22,7 @@ class ChatModel(
     private val stream: ConversationStream,
 ) {
     /** 对话页的列表状态(整份,旧 → 新) */
-    val chat: StateFlow<ChatState> get() = stream.chat
+    val chat: StateFlow<ConversationState> get() = stream.chat
 
     /** 对话流的健康度(顶栏用) */
     val health: StateFlow<ConversationStream.Health> get() = stream.health

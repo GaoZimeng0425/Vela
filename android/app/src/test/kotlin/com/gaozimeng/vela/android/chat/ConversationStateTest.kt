@@ -28,7 +28,7 @@ import org.junit.Test
  * 把流上的事件一条条应用在列表状态上的规矩(proto/vela/remote/v1/conversation.proto 的注释)。
  * 状态是纯值,归约是纯函数:每条规则一颗测试。
  */
-class ChatStateTest {
+class ConversationStateTest {
     /** 一行用户话 */
     private fun userRow(id: Long, text: String) =
         Row.newBuilder().setId(id).setUser(UserInput.newBuilder().setText(text)).build()
@@ -78,7 +78,7 @@ class ChatStateTest {
     @Test
     fun aSnapshotReplacesEverything() {
         val before =
-            ChatState(
+            ConversationState(
                 generation = gen1,
                 rows = listOf(userRow(1, "旧")),
                 more = true,
@@ -101,7 +101,7 @@ class ChatStateTest {
     @Test
     fun aSnapshotWithANewGenerationDropsTheOldRows() {
         val before =
-            ChatState(generation = gen1, rows = listOf(userRow(1, "旧")), more = true, running = true)
+            ConversationState(generation = gen1, rows = listOf(userRow(1, "旧")), more = true, running = true)
 
         val after = before.reduce(snapshot(generation = gen2))
 
@@ -124,7 +124,7 @@ class ChatStateTest {
             PermissionModeOption.newBuilder().setMode(PermissionMode.PERMISSION_MODE_AUTO_APPROVE).setLabel("自动放行"),
         )
         builder.addEfforts(EffortOption.newBuilder().setEffort(Effort.EFFORT_MAX).setLabel("最大"))
-        val state = ChatState().reduce(ConversationEvent.newBuilder().setSnapshot(builder).build())
+        val state = ConversationState().reduce(ConversationEvent.newBuilder().setSnapshot(builder).build())
 
         assertEquals("正在写", state.draft?.text)
         assertTrue(state.running)
@@ -135,7 +135,7 @@ class ChatStateTest {
     /** `added`:after_id 缺省、前面没有没翻到的,插在最前 */
     @Test
     fun anAddWithoutAfterIdGoesToTheFront() {
-        val state = ChatState(rows = listOf(userRow(2, "第二"), userRow(3, "第三")), more = false)
+        val state = ConversationState(rows = listOf(userRow(2, "第二"), userRow(3, "第三")), more = false)
 
         val after = state.reduce(added(userRow(1, "第一")))
 
@@ -145,7 +145,7 @@ class ChatStateTest {
     /** `added`:接在 after_id 之后(多数接在末尾) */
     @Test
     fun anAddAfterIdAppendsAfterThatRow() {
-        val state = ChatState(rows = listOf(userRow(1, "一"), userRow(3, "三")))
+        val state = ConversationState(rows = listOf(userRow(1, "一"), userRow(3, "三")))
 
         val after = state.reduce(added(userRow(2, "二"), afterId = 1))
 
@@ -155,7 +155,7 @@ class ChatStateTest {
     /** `added`:after_id 给了而手里没有那一行 → 忽略 */
     @Test
     fun anAddWhoseAfterIdIsNotInHandIsIgnored() {
-        val state = ChatState(rows = listOf(userRow(1, "一")))
+        val state = ConversationState(rows = listOf(userRow(1, "一")))
         val after = state.reduce(added(userRow(9, "九"), afterId = 42))
 
         assertEquals(listOf(userRow(1, "一")), after.rows)
@@ -164,7 +164,7 @@ class ChatStateTest {
     /** `added`:after_id 缺省而手里 more = true(前面还有没翻到的)→ 忽略,翻页时会带上它 */
     @Test
     fun aFrontInsertWhileMoreHistoryExistsIsIgnored() {
-        val state = ChatState(rows = listOf(userRow(5, "五")), more = true)
+        val state = ConversationState(rows = listOf(userRow(5, "五")), more = true)
 
         val after = state.reduce(added(userRow(0, "压缩的分隔行")))
 
@@ -181,7 +181,7 @@ class ChatStateTest {
                 .setId(2)
                 .setTool(ToolCall.newBuilder().setCallId("call-2").setName("旧名"))
                 .build()
-        val state = ChatState(rows = listOf(userRow(1, "一"), original, userRow(3, "三")))
+        val state = ConversationState(rows = listOf(userRow(1, "一"), original, userRow(3, "三")))
         val replacement =
             Row
                 .newBuilder()
@@ -198,7 +198,7 @@ class ChatStateTest {
 
     @Test
     fun anUpdateForARowNotInHandIsIgnored() {
-        val state = ChatState(rows = listOf(userRow(1, "一")))
+        val state = ConversationState(rows = listOf(userRow(1, "一")))
 
         val after = state.reduce(ConversationEvent.newBuilder().setUpdated(replyRow(7, "不在")).build())
 
@@ -208,7 +208,7 @@ class ChatStateTest {
     /** `removed`:手里有就删,没有就忽略 */
     @Test
     fun aRemovalDeletesOnlyRowsInHand() {
-        val state = ChatState(rows = listOf(userRow(1, "一"), userRow(2, "二")))
+        val state = ConversationState(rows = listOf(userRow(1, "一"), userRow(2, "二")))
 
         val afterOne = state.reduce(ConversationEvent.newBuilder().setRemoved(1).build())
         assertEquals(listOf(userRow(2, "二")), afterOne.rows)
@@ -221,7 +221,7 @@ class ChatStateTest {
     @Test
     fun aDraftDeltaAppendsOnlyWhenTheIdMatches() {
         val withDraft =
-            ChatState(draft = Draft.newBuilder().setId(-4).setText("你好").build())
+            ConversationState(draft = Draft.newBuilder().setId(-4).setText("你好").build())
 
         val appended = withDraft.reduce(
             ConversationEvent
@@ -239,7 +239,7 @@ class ChatStateTest {
         )
         assertEquals("你好", wrongId.draft?.text)
 
-        val noDraft = ChatState().reduce(
+        val noDraft = ConversationState().reduce(
             ConversationEvent
                 .newBuilder()
                 .setDraftDelta(DraftDelta.newBuilder().setId(-4).setText("别的"))
@@ -251,7 +251,7 @@ class ChatStateTest {
     /** `draft_reset`:带草稿就设(新起一段),缺省就撤 */
     @Test
     fun aDraftResetSetsOrWithdrawsTheDraft() {
-        val state = ChatState(draft = Draft.newBuilder().setId(-4).setText("旧的").build())
+        val state = ConversationState(draft = Draft.newBuilder().setId(-4).setText("旧的").build())
 
         val replaced =
             state.reduce(
@@ -271,7 +271,7 @@ class ChatStateTest {
     @Test
     fun runningAndTheTwoModesUpdateInPlace() {
         val state =
-            ChatState(
+            ConversationState(
                 rows = listOf(userRow(1, "一")),
                 running = false,
                 permissionMode = PermissionMode.PERMISSION_MODE_STANDARD,
@@ -293,7 +293,7 @@ class ChatStateTest {
     /** 翻页的结果:旧行(旧 → 新)插到最前,more 换成回复里的 */
     @Test
     fun historyPrependsOlderRowsAndReplacesMore() {
-        val state = ChatState(rows = listOf(userRow(3, "三"), userRow(4, "四")), more = true)
+        val state = ConversationState(rows = listOf(userRow(3, "三"), userRow(4, "四")), more = true)
 
         val after =
             state.applyHistory(

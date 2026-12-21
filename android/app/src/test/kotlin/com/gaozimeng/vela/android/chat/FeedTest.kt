@@ -86,7 +86,7 @@ class FeedTest {
         expanded: Set<Long> = emptySet(),
     ): List<FeedItem> =
         buildFeed(
-            ChatState(rows = rows.toList(), running = running, draft = draft?.let { com.gaozimeng.vela.android.proto.Draft.newBuilder().setId(-1).setText(it).build() }),
+            ConversationState(rows = rows.toList(), running = running, draft = draft?.let { com.gaozimeng.vela.android.proto.Draft.newBuilder().setId(-1).setText(it).build() }),
             pending,
             notice,
             expanded,
@@ -214,7 +214,7 @@ class FeedTest {
             listOf(
                 FeedItem.RowItem(rows[0]),
                 FeedItem.TurnHeader(turnId = 1, label = "已处理", expanded = false),
-                FeedItem.ToolGroup(groupId = 2, summary = "已查阅 2 项", icon = ToolCategory.TOOL_CATEGORY_LOOK_UP, rows = listOf(rows[1], rows[2]), expanded = false),
+                FeedItem.ToolGroup(groupId = 2, summary = "已查阅 2 项", icon = ToolCategory.TOOL_CATEGORY_LOOK_UP, rows = listOf(rows[1], rows[2])),
                 FeedItem.RowItem(rows[3]),
             ),
             feed(*rows),

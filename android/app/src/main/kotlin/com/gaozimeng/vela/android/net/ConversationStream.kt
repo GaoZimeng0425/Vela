@@ -1,6 +1,6 @@
 package com.gaozimeng.vela.android.net
 
-import com.gaozimeng.vela.android.chat.ChatState
+import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.chat.applyHistory
 import com.gaozimeng.vela.android.chat.reduce
 import com.gaozimeng.vela.android.proto.ConversationServiceGrpc
@@ -55,7 +55,7 @@ class ConversationStream(
     /** 一元调用(翻页、发话、停止)的截止时间 */
     private val callTimeoutMs: Long = CALL_TIMEOUT_MS,
     /** 起点的状态:测试与截图预览用,种子一份假的列表;正式跑从空开始 */
-    initialChat: ChatState = ChatState(),
+    initialState: ConversationState = ConversationState(),
 ) {
     /** 对话流此刻的健康度,给界面(顶栏)用 */
     enum class Health {
@@ -99,8 +99,8 @@ class ConversationStream(
         data object Terminal : StreamOutcome
     }
 
-    private val _chat = MutableStateFlow(initialChat)
-    val chat: StateFlow<ChatState> = _chat.asStateFlow()
+    private val _chat = MutableStateFlow(initialState)
+    val chat: StateFlow<ConversationState> = _chat.asStateFlow()
 
     private val _health = MutableStateFlow(Health.Offline)
     val health: StateFlow<Health> = _health.asStateFlow()
@@ -206,7 +206,7 @@ class ConversationStream(
     }
 
     /** chat 的一处改动(流上的归约、翻页的插入) */
-    private fun updateChat(change: (ChatState) -> ChatState) {
+    private fun updateChat(change: (ConversationState) -> ConversationState) {
         synchronized(chatLock) { _chat.value = change(_chat.value) }
     }
 

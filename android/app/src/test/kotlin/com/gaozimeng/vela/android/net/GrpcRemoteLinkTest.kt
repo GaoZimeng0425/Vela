@@ -394,20 +394,22 @@ class GrpcRemoteLinkTest {
         }
     }
 
-    private suspend fun RemoteLink.awaitState(timeoutMs: Long = 5_000, predicate: (LinkState) -> Boolean): LinkState =
+    // 等待都带上限:全量重编 + Robolectric 同 JVM 抢线程时调度可能饿上十几秒,平时毫秒级就回;
+    // 超时 withTimeout 照常抛,判失败并停掉那一轮,不无限等
+    private suspend fun RemoteLink.awaitState(timeoutMs: Long = 30_000, predicate: (LinkState) -> Boolean): LinkState =
         withTimeout(timeoutMs) { state.first { predicate(it) } }
 
-    private suspend fun RemoteLink.awaitSession(timeoutMs: Long = 5_000): RemoteSession =
+    private suspend fun RemoteLink.awaitSession(timeoutMs: Long = 30_000): RemoteSession =
         withTimeout(timeoutMs) { session.filterNotNull().first() }
 
     /** 等当前这个会话撤掉(换成 null 或别的会话) */
-    private suspend fun RemoteLink.awaitSessionGone(older: RemoteSession, timeoutMs: Long = 5_000): Boolean =
+    private suspend fun RemoteLink.awaitSessionGone(older: RemoteSession, timeoutMs: Long = 30_000): Boolean =
         withTimeout(timeoutMs) {
             session.first { it == null || it !== older }
             true
         }
 
-    private suspend fun awaitUntil(timeoutMs: Long = 5_000, predicate: () -> Boolean) {
+    private suspend fun awaitUntil(timeoutMs: Long = 30_000, predicate: () -> Boolean) {
         withTimeout(timeoutMs) {
             while (!predicate()) delay(20)
         }
