@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import AgentCore
+import ProcessRunner
 import ScreenContext
 import ComputerUse
 
@@ -25,6 +26,14 @@ public struct OpenAppTool: AgentTool {
 
     /// 启动动作(注入点;默认 open -a 阶梯)——测试不真启应用
     private let launch: @Sendable (String) async -> Launch
+    /// 起子进程的工厂(注入点;默认 SystemProcess):测试换成会卡住的真进程(/bin/sleep),
+    /// 不真启应用也能测「到上限就返回」。只服务本类型的三处子进程调用(open -a / open <路径> / mdfind)
+    typealias SpawnProcess = @Sendable (String, [String]) throws -> any RunningProcess
+    /// 默认起法:stdout / stderr 分两路管道(SystemProcess 并发读,写满不会互相等死)
+    static let systemSpawn: SpawnProcess = { try SystemProcess(executable: $0, arguments: $1) }
+    /// 子进程等待上限:open 平时亚秒返回,mdfind 是索引查询(亚秒到秒级),10 秒给慢机器留足余量;
+    /// 上限的意义是防挂死占住会话线程,不是精确计时,再宽只是拖长最坏路径的反馈
+    static let subprocessTimeout: Duration = .seconds(10)
     /// 状态块回执(状态块 v1):打开过的应用名进 <vela:ctx>
     private let context: ContextState?
     /// 打开的应用是哪个进程(注入点;默认按 bundleID / 名字查运行中的应用)——记成这件任务的目标
@@ -40,7 +49,7 @@ public struct OpenAppTool: AgentTool {
         frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
-        self.launch = launch ?? Self.open
+        self.launch = launch ?? { await Self.open($0) }
         self.context = context
         self.runningApp = runningApp ?? Self.findRunningApp
         self.frontmostApp = frontmostApp ?? Self.foreignFrontmostApp
@@ -59,8 +68,10 @@ public struct OpenAppTool: AgentTool {
             return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
         }
         await context?.note(apps: [name])  // 回执:成功打开的应用
-        // bundleID:打开时定位到的 .app 优先,否则按名字解析(解析不到不碍事,open -a 自己还认得更多名字)
-        let bundleID = appPath.flatMap(Self.bundleID(atPath:)) ?? Self.knownBundleID(named: name)
+        // bundleID:打开时定位到的 .app 优先,否则按名字解析(解析不到不碍事,open -a 自己还认得更多名字);
+        // await 进不了 ?? 的自动闭包:定位不到才走异步解析
+        var bundleID = appPath.flatMap(Self.bundleID(atPath:))
+        if bundleID == nil { bundleID = await Self.knownBundleID(named: name) }
         // 票 D4:open 退出码 0 ≠ 就绪——应用还在启动时下一个观察是空屏/启动画面,模型只能瞎猜。
         // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
         let readied = await readiness(name, bundleID)
@@ -98,8 +109,11 @@ public struct OpenAppTool: AgentTool {
     }
 
     /// 解析名字 → bundleID(路径解析 + Spotlight 显示名;只为识别等待目标)。
-    static func knownBundleID(named name: String) -> String? {
-        guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return nil }
+    /// await 进不了 ?? 的自动闭包:目录扫描未中才走 mdfind(保持短路)
+    static func knownBundleID(named name: String) async -> String? {
+        var path = resolveAppPath(named: name)
+        if path == nil { path = await spotlightAppPath(named: name) }
+        guard let path else { return nil }
         return bundleID(atPath: path)
     }
 
@@ -141,27 +155,34 @@ public struct OpenAppTool: AgentTool {
     }
 
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
-    static func open(_ name: String) async -> Launch {
-        let first = Process()
-        first.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        first.arguments = ["-a", name]
+    /// 三处子进程等待都有上限(output(within:)):open 平时亚秒返回,上限只在机器满载把它挂住这类
+    /// 异常时兜底,防它占死一个并发线程、不响应取消(SystemProcess 到点整组 SIGTERM,1 秒后 SIGKILL)。
+    /// await 进不了 ?? 的自动闭包:目录扫描未中才走 mdfind(保持短路)。
+    @Sendable static func open(_ name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> Launch {
         do {
-            try await first.run()
-            first.waitUntilExit()
-            if first.terminationStatus == 0 { return .opened(appPath: nil) }  // open -a 自己认的名字:路径交给 knownBundleID
-        } catch {}
-        guard let path = resolveAppPath(named: name) ?? spotlightAppPath(named: name) else { return .notFound }
-        return await openPath(path) ? .opened(appPath: path) : .notFound
+            let out = try await spawn("/usr/bin/open", ["-a", name]).output(within: timeout)
+            if out.exitCode == 0 { return .opened(appPath: nil) }  // open -a 自己认的名字:路径交给 knownBundleID
+        } catch ProcessRunError.timedOut, is CancellationError {
+            // 上限到点 / 会话被打断:open -a 的请求多半已送达 LaunchServices(平时亚秒返回,
+            // 卡到上限只剩系统级异常)——按已打开返回;别落回目录扫描再拉起一次,重复打开比误报「已打开」糟
+            return .opened(appPath: nil)
+        } catch {
+            // 起不来(进程创建失败):落回目录扫描,与现状 catch 一致
+        }
+        var path = resolveAppPath(named: name)
+        if path == nil { path = await spotlightAppPath(named: name, spawn: spawn, timeout: timeout) }
+        guard let path else { return .notFound }
+        return await openPath(path, spawn: spawn, timeout: timeout) ? .opened(appPath: path) : .notFound
     }
 
-    @Sendable static func openPath(_ path: String) async -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = [path]
+    /// `open <路径>`:把解析出的 .app 路径交给 LaunchServices。
+    @Sendable static func openPath(_ path: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> Bool {
         do {
-            try await process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
+            return try await spawn("/usr/bin/open", [path]).output(within: timeout).exitCode == 0
+        } catch ProcessRunError.timedOut, is CancellationError {
+            // 上限到点 / 会话被打断:请求多半已送达 LaunchServices,按已打开(true)返回,不重复拉起;
+            // 起不来 → false(与现状 catch 一致)
+            return true
         } catch {
             return false
         }
@@ -215,25 +236,16 @@ public struct OpenAppTool: AgentTool {
         return aliases
     }
 
-    /// Spotlight 显示名查询(系统 App 中文名只在这里)。
-    @Sendable static func spotlightAppPath(named name: String) -> String? {
+    /// Spotlight 显示名查询(系统 App 中文名只在这里)。mdfind 只读;输出由 SystemProcess 并发读——
+    /// 旧写法 waitUntilExit 之后才 readDataToEndOfFile,输出写满 64KB 管道就互相等死(本机 427KB
+    /// 输出实测挂死);上限防慢查询挂住。超时 / 被打断 / 退出码非 0 / 起不来 → nil:
+    /// 查询失败只是少一条解析路径,目录扫描兜底。
+    @Sendable static func spotlightAppPath(named name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> String? {
         let escaped = name.replacingOccurrences(of: "'", with: "\\'")
         let query = "kMDItemDisplayName == '\(escaped)' && kMDItemContentType == 'com.apple.application-bundle'"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-        process.arguments = [query]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return nil }
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            return out.split(separator: "\n").first { $0.hasSuffix(".app") }.map(String.init)
-        } catch {
-            return nil
-        }
+        guard let out = try? await spawn("/usr/bin/mdfind", [query]).output(within: timeout),
+              out.exitCode == 0 else { return nil }
+        return out.stdout.split(separator: "\n").first { $0.hasSuffix(".app") }.map(String.init)
     }
 }
 
