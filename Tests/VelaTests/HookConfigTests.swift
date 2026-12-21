@@ -155,6 +155,22 @@ struct HookConfigTests {
         #expect(all.contains { $0.contains("hooks.agent/pre-step[5] 与同一事件上的另一条重复了(vela-hook)") })
     }
 
+    @Test("命令规则写成文件、读回来是同一份;可省的(默认时限、不拦)不写")
+    func commandFileRoundtrip() throws {
+        let config = HookConfig(rules: [
+            HookRule(event: CompactionWillRun.name, action: .command("vela-hook guard"),
+                     timeout: .milliseconds(2500), blockOnFailure: true),
+            HookRule(event: CompactionWillRun.name, action: .command("vela-hook start"),
+                     timeout: HookWire.defaultTimeout, blockOnFailure: false),
+        ])
+        let written = String(decoding: try HookConfig.fileData(config), as: UTF8.self)
+        #expect(HookConfig.parse(Data(written.utf8)) == .success(config))
+        #expect(written.contains("vela-hook guard"))
+        // 只有时限到了上限的那条写了 timeout;只有拦下的那条写了 onFailure
+        #expect(written.components(separatedBy: "timeout").count == 2)
+        #expect(written.components(separatedBy: "onFailure").count == 2)
+    }
+
     // MARK: - 读文件
 
     private func loader(in dir: URL, userID: uid_t = getuid()) -> HookConfigLoader {

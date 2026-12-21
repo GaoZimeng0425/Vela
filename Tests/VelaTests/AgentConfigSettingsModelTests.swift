@@ -104,7 +104,7 @@ struct AgentConfigSettingsModelTests {
                            rig.model.newRuleProblems(rule))
         #expect(taken.0 == ["已经有「files」这个 MCP server 了,要改它请点它的「编辑」"])
         #expect(taken.1.isEmpty)
-        #expect(taken.2 == ["这个事件上已经有 files/check 这一条了,要改它请点它的「编辑」"])
+        #expect(taken.2 == ["这个事件上已经有 MCP:files/check 这一条了,要改它请点它的「编辑」"])
 
         let another = HookRule(event: HookWire.eventNames[1], action: .mcpTool(server: "files", tool: "check", input: nil),
                                timeout: HookWire.defaultTimeout, blockOnFailure: false)

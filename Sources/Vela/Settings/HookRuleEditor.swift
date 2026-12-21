@@ -1,12 +1,17 @@
 import AgentCore
 import SwiftUI
 
-/// 添加或编辑一条钩子规则的弹窗里的草稿:文字照填的留着,落成规则时才收拾(`rule`)
+/// 添加或编辑一条钩子规则的弹窗里的草稿:文字照填的留着,落成规则时才收拾(`rule`)。
+/// 两种:调 MCP 工具(server、tool、参数),或跑一条命令(事件载荷的 JSON 写在它的标准输入上,ADR-0028 第 15 节)
 struct HookRuleDraft: Equatable {
+    /// 跑命令的那种(true)还是调 MCP 工具的那种(false);也是身份的一部分,改已有的那条时不能换
+    var runsCommand = false
     var event: String
     var server: String
     var tool: String
-    /// JSON 对象的文本;留空 = 不传参数
+    /// 要跑的那条命令
+    var command = ""
+    /// JSON 对象的文本;留空 = 不传参数。跑命令的那种没有参数可写
     var input = ""
     /// 秒;留空 = 默认
     var timeout = ""
@@ -17,6 +22,10 @@ struct HookRuleDraft: Equatable {
         server = existing?.server ?? ""
         tool = existing?.tool ?? ""
         guard let existing else { return }
+        runsCommand = existing.command != nil
+        server = existing.server ?? ""
+        tool = existing.tool ?? ""
+        command = existing.command ?? ""
         input = existing.input.map { String(decoding: (try? JSONEncoder().encode($0)) ?? Data(), as: UTF8.self) } ?? ""
         timeout = existing.timeout == HookWire.defaultTimeout ? "" : Self.text(existing.timeoutSeconds)
         blocks = existing.blockOnFailure
@@ -25,15 +34,18 @@ struct HookRuleDraft: Equatable {
     /// 落成一条规则。写不成结构的两处(参数不是 JSON 对象、时限不是数)在这里放一个能过的值,由 `localProblems` 另报
     var rule: HookRule {
         HookRule(event: event,
-                 action: .mcpTool(server: server.trimmingCharacters(in: .whitespaces),
-                                  tool: tool.trimmingCharacters(in: .whitespaces), input: Self.object(input)),
+                 action: runsCommand
+                     ? .command(command.trimmingCharacters(in: .whitespacesAndNewlines))
+                     : .mcpTool(server: server.trimmingCharacters(in: .whitespaces),
+                                tool: tool.trimmingCharacters(in: .whitespaces), input: Self.object(input)),
                  timeout: Self.duration(timeout) ?? HookWire.defaultTimeout, blockOnFailure: blocks)
     }
 
-    /// 写不成结构的地方:读的那一套查不到(根本写不进文件),只能在这里查
+    /// 写不成结构的地方:读的那一套查不到(根本写不进文件),只能在这里查。
+    /// 空白的命令不在这里报:读的那一套按「缺 command」报
     var localProblems: [String] {
         var problems: [String] = []
-        if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.object(input) == nil {
+        if !runsCommand, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Self.object(input) == nil {
             problems.append("参数要是一个 JSON 对象({…})")
         }
         if !timeout.trimmingCharacters(in: .whitespaces).isEmpty, Self.duration(timeout) == nil {
@@ -68,7 +80,7 @@ struct HookRuleEditor: View {
     /// 保存被拦下时的问题;格子一改就清掉
     @State private var failure: [String] = []
     @Environment(\.dismiss) private var dismiss
-    /// 改已有的那一条时事件、server、工具不能改
+    /// 改已有的那一条时类型、事件、server、工具、命令不能改(都是这一条的身份)
     private let isExisting: Bool
 
     init(model: AgentConfigSettingsModel, existing: HookRule?) {
@@ -102,7 +114,15 @@ struct HookRuleEditor: View {
     var body: some View {
         EditorFrame(title: isExisting ? "编辑钩子规则" : "添加钩子规则", isSaving: model.saving, problems: problems,
                     cancel: { dismiss() }, save: { Task { await save() } }) {
-            Hinted(hint: "循环走到这个时刻时调用。事件、server、工具就是这一条的身份:要换,删掉重加。") {
+            Hinted(hint: "调 MCP 工具,还是跑一条命令。也是这一条的身份:要换,删掉重加。") {
+                Picker("类型", selection: $draft.runsCommand) {
+                    Text("调 MCP 工具").tag(false)
+                    Text("跑命令").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .disabled(isExisting)
+            }
+            Hinted(hint: "循环走到这个时刻时调用。") {
                 Picker("事件", selection: $draft.event) {
                     ForEach(HookWire.eventNames, id: \.self) { event in
                         Text(HookEventLabel.menuTitle(event)).tag(event)
@@ -110,29 +130,35 @@ struct HookRuleEditor: View {
                 }
                 .disabled(isExisting)
             }
-            if serverNames.isEmpty {
-                LabeledContent("MCP server") {
-                    Text("还没有,先在上面添加")
-                        .foregroundStyle(.secondary)
-                }
+            if draft.runsCommand {
+                LongField(name: "命令", text: $draft.command, lines: 1...8, monospaced: true,
+                          hint: "在用户的登录 shell 里跑。事件载荷的 JSON 写在它的标准输入上;"
+                              + "输出一个 JSON 对象回给循环,不输出就是没有意见。")
             } else {
-                Picker("MCP server", selection: $draft.server) {
-                    ForEach(serverNames, id: \.self) { name in
-                        Text(name).tag(name)
+                if serverNames.isEmpty {
+                    LabeledContent("MCP server") {
+                        Text("还没有,先在上面添加")
+                            .foregroundStyle(.secondary)
                     }
-                }
-                .disabled(isExisting)
-            }
-            Hinted(hint: "这个 server 上的工具名,照它给的清单写。") {
-                TextField("工具", text: $draft.tool)
+                } else {
+                    Picker("MCP server", selection: $draft.server) {
+                        ForEach(serverNames, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
                     .disabled(isExisting)
+                }
+                Hinted(hint: "这个 server 上的工具名,照它给的清单写。") {
+                    TextField("工具", text: $draft.tool)
+                        .disabled(isExisting)
+                }
+                LongField(name: "参数", text: $draft.input, lines: 1...8, monospaced: true,
+                          hint: "JSON 对象,留空是不传。字符串里的 ${路径} 从事件载荷里取,如 ${call.name}、${step}。")
             }
-            LongField(name: "参数", text: $draft.input, lines: 1...8, monospaced: true,
-                      hint: "JSON 对象,留空是不传。字符串里的 ${路径} 从事件载荷里取,如 ${call.name}、${step}。")
             Hinted(hint: "一次调用最多等多久,最多 60。挂在每一步都走的时刻上,别给长了。") {
                 ShortField(name: "最多等(秒,留空是 \(HookWire.defaultTimeout.components.seconds))", text: $draft.timeout)
             }
-            Hinted(hint: "钩子调用失败(超时、连不上、报错)时拦下;在这个时刻拦不了的话,当没意见。") {
+            Hinted(hint: "钩子失败(超时、没跑成、连不上)时拦下;在这个时刻拦不了的话,当没意见。") {
                 Picker("失败时", selection: $draft.blocks) {
                     Text("不拦").tag(false)
                     Text("拦下").tag(true)

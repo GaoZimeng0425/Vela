@@ -251,6 +251,33 @@ struct AgentConfigSaveTests {
         #expect(typed.rule.timeout == .milliseconds(500))
     }
 
+    @Test("跑命令规则的草稿:落成规则、填回表单还是同一条;空白的命令由整份校验按「缺 command」报")
+    func commandRuleDraft() {
+        var typed = HookRuleDraft(existing: nil)
+        typed.runsCommand = true
+        typed.event = HookWire.eventNames[1]
+        typed.command = " vela-hook guard "
+        typed.timeout = "2.5"
+        typed.blocks = true
+        typed.input = "不是 JSON"
+        // 跑命令的那种没有参数可写,参数的错不在这里报
+        #expect(typed.localProblems.isEmpty)
+        let written = typed.rule
+        #expect(written.hookName == "命令:vela-hook guard" && written.timeout == .milliseconds(2500) && written.blockOnFailure)
+        let read = HookRuleDraft(existing: written)
+        #expect(read.runsCommand && read.command == "vela-hook guard" && read.timeout == "2.5" && read.blocks)
+        #expect(read.rule == written)
+
+        // MCP 的那条照旧:不是跑命令的
+        let mcp = HookRuleDraft(existing: rule(HookWire.eventNames[2], "lint", "check"))
+        #expect(!mcp.runsCommand && mcp.rule == rule(HookWire.eventNames[2], "lint", "check"))
+
+        // 空白的命令写不成文件,保存前由读的那一套报出来
+        var blank = HookRuleDraft(existing: nil)
+        blank.runsCommand = true
+        #expect(HookConfig.fileProblems(HookConfig(rules: [blank.rule])).contains { $0.contains("缺 command") })
+    }
+
     @Test("MCP server 的草稿:环境变量与请求头切在第一个分隔符上,值里的 = 或 : 留在值里;定义填回表单再存还是同一个")
     func serverDraftSplitsPairs() {
         var draft = MCPServerDraft()
