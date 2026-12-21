@@ -15,7 +15,7 @@ import Synchronization
 ///
 /// 套不上(sandbox-exec 不在 / 自检不过)时退回不套:命令照旧能跑,经 `announce` 报一次
 /// (装配处接到状态浮窗与调试日志);不让命令因为沙箱本身起不来而全挂。
-/// 逃生口:环境变量 `VELA_SCRIPT_SANDBOX=0` 显式关掉(调试用;第一次用时读一次,之后这份决定全程不变)。
+/// 逃生口:环境变量 `VELA_SCRIPT_SANDBOX=0` 显式关掉(调试用;每个实例每次用时现读,这个决定不进共享表)。
 /// 弃用提示:本机(macOS 27.2)sandbox-exec 对 `-p` 不往 stderr 打任何弃用行,回读输出不用剥。
 final class ScriptSandbox: @unchecked Sendable {
     /// 自检用的命令:这份 profile 起得来它(退出 0)才算套上
@@ -61,6 +61,11 @@ final class ScriptSandbox: @unchecked Sendable {
     /// 自检(一份 profile 跑一条 /usr/bin/true)按进程只做一次,之后各实例直接读结果;
     /// 并发首跑最多把自检做两遍,结果一致,回报仍只出一次。
     func launch(of shell: String, command: String) async -> (executable: String, arguments: [String]) {
+        // 逃生口每个实例自己现读,在查共享表之前就短路:显式关掉只管这个实例,
+        // 既不被同配置别人的「套上」带偏,也不把自己的「关」留给别人
+        if environment["VELA_SCRIPT_SANDBOX"] == "0" {
+            return target(for: .off(reason: nil), shell: shell, command: command)
+        }
         let settled = await Self.sharedPlan(for: self)
         return target(for: settled, shell: shell, command: command)
     }
@@ -69,6 +74,8 @@ final class ScriptSandbox: @unchecked Sendable {
         let key = sandbox.cacheKey
         if let cached = sharedPlans.withLock({ $0[key] }) { return cached }
         let plan = await sandbox.decide()
+        // 显式关掉的决定不进共享表(launch 已经短路过,这里是防御:真到了这里也不留)
+        if case .off(nil) = plan { return plan }
         sharedPlans.withLock { $0[key] = plan }
         // 退回的报一次(全进程、按配置键):显式关掉(reason 为 nil)不算,不报
         if case .off(let reason) = plan, let reason {
@@ -90,7 +97,7 @@ final class ScriptSandbox: @unchecked Sendable {
     }
 
     private func decide() async -> Plan {
-        // 逃生口:用户显式关掉,不算「套不上」,不报、不进共享缓存(别的实例可能没关)
+        // 逃生口在这里也拦一道(launch 已先短路过):不算「套不上」,不报;sharedPlan 不会把它写进共享表
         guard environment["VELA_SCRIPT_SANDBOX"] != "0" else { return .off(reason: nil) }
         guard FileManager.default.isExecutableFile(atPath: executable) else {
             return .off(reason: "没找到 \(executable)")

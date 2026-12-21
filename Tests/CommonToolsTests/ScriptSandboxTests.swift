@@ -226,6 +226,38 @@ struct ScriptSandboxTests {
         #expect(secondBox.all.isEmpty, "后来的实例直接读共享结果,不重报")
     }
 
+    @Test("逃生口不进共享表:显式关掉的决定只管那个实例,同配置没关的实例随后照常自检、照常回报")
+    func escapeHatchStaysPerInstance() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let offBox = ReportBox(), onBox = ReportBox()
+        let off = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            executable: "/nonexistent/sandbox-exec", environment: ["VELA_SCRIPT_SANDBOX": "0"], home: home, announce: { offBox.add($0) }))
+        let on = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { onBox.add($0) }))
+        // 先用关掉的那个:它不探针、不报,也不该把「关」留进共享表
+        _ = try await run("true", on: off)
+        #expect(offBox.all.isEmpty, "显式关掉不算套不上,不报,实际:\(offBox.all)")
+        // 同一份配置、没关的实例随后照常自检,退回时照常报一次
+        _ = try await run("true", on: on)
+        #expect(onBox.all.count == 1, "没关的实例不被别人的「关」带偏,实际:\(onBox.all)")
+    }
+
+    @Test("逃生口每个实例自己现读:同配置先套上的共享结果,管不到显式关掉的那个实例")
+    func escapeHatchOverridesSharedPlan() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let on = sandboxedRunner(home: home)
+        let off = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(environment: ["VELA_SCRIPT_SANDBOX": "0"], home: home))
+        let blocked = try await run("echo x > \(home.path)/.ssh/blocked", on: on)
+        #expect(blocked.exitCode != 0
+                && blocked.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+                "没关的实例套上沙箱,受保护路径的写被拦,实际:\(blocked.output)")
+        let allowed = try await run("echo y > \(home.path)/.ssh/allowed", on: off)
+        #expect(allowed.exitCode == 0 && FileManager.default.fileExists(atPath: "\(home.path)/.ssh/allowed"),
+                "显式关掉的实例不套,写得进,实际:\(allowed.output)")
+    }
+
     @Test("后台命令被拦时,wait_script 的结果也带「可能是沙箱拦的」提示")
     func waitScriptCarriesHint() async throws {
         let (home, base) = try makeTempHome()
