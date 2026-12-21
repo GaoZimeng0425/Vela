@@ -51,6 +51,9 @@ final class WorkerAgentPool {
         let profile: AgentProfile
         /// 开工时刻(任务收尾时从 MCP 的问题记录里取这段时间的事实,ADR-0018)
         let startedAt = Date()
+        /// 已经往这次运行插过的事实(server:类别):一次运行里同一件只插一条,插进去了才记——
+        /// 放不进的(收尾中)不记,事实会由结果事件带上
+        var steeredProblems: Set<String> = []
         var run: Task<Void, Never>?
         /// 收尾时才到、等结果发出后再回「没送到」的捎话与停止
         var late: [(handle: EmitHandle, of: Undelivered)] = []
@@ -236,12 +239,16 @@ final class WorkerAgentPool {
     // MARK: - MCP 出了问题(2026-12-21,ADR-0018)
 
     /// MCP 出了问题:挂了这个 server 的干活 Agent,正在跑的那几件往各自运行的插队格捎一句事实(哪个 server、
-    /// 出了什么事、它的工具用不用得了),下一个步边界读到。排队的不附——它开工时自己的开工准备会现报一次,
-    /// 那时的事实才是新的;收尾中放不进的就算了,结果事件会带上这段时间的问题
+    /// 出了什么事、它的工具用不用得了),下一个步边界读到。一次运行里同一件(server、类别)只插一条;
+    /// 排队的不附——它开工时自己的开工准备会现报一次,那时的事实才是新的;收尾中放不进的就算了,结果事件会带上
     func noteMCPProblem(_ problem: MCPProblem) {
+        let key = "\(problem.server):\(problem.kind.rawValue)"
         for (taskID, run) in running {
             guard runners[run.task.kind]?.profile.mcpServers.contains(problem.server) == true else { continue }
-            _ = runners[run.task.kind]?.steer(taskID: taskID, Self.systemProblemMessage(problem))
+            guard !run.steeredProblems.contains(key) else { continue }
+            if runners[run.task.kind]?.steer(taskID: taskID, Self.systemProblemMessage(problem)) == true {
+                running[taskID]?.steeredProblems.insert(key)
+            }
         }
     }
 

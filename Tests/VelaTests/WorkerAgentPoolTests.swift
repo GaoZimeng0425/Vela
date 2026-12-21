@@ -152,6 +152,11 @@ struct WorkerAgentPoolTests {
 
     private func column(_ rig: Rig, _ taskID: String) -> TaskColumn? { rig.board.card(taskID: taskID)?.column }
 
+    /// 一次请求里读进的 user 条目
+    private func userTexts(_ request: ModelRequest) -> [String] {
+        request.items.compactMap { item -> String? in if case .user(let t) = item { t } else { nil } }
+    }
+
     /// 每张卡的经手记录与事件日志逐条对得上:序号指向的那条事件,来源与收到时刻就是经手人与时刻
     private func handlingsMatchLog(_ rig: Rig) throws {
         let events = try rig.store.events(in: 0...Int.max).events
@@ -230,6 +235,33 @@ struct WorkerAgentPoolTests {
         let fact = "MCP server「lab」没启动好(找不到命令「x」),2秒后再试,挂载它的工具这次没挂上。"
         #expect(model.lastUser(2) == "〔系统 · MCP server「lab」〕\n\(fact)")
         #expect(rig.board.card(taskID: "t1")?.conclusion == "建好了\n\(fact)")
+    }
+
+    @Test("同一件任务对同一 server 同类问题只插一条;换一种事、换一台 server 照插")
+    func mcpProblemSteersOncePerRun() async throws {
+        let mounting = mcpMounting()
+        let model = Model([Self.click, Self.click, Self.say("做完了")], holding: [1, 2])
+        let rig = await makeRig(model, profiles: [AgentProfile(id: "desktop", summary: "测试", systemPrompt: "你是测试",
+                                                               mcpServers: ["lab", "other"])], mcp: mounting)
+        await dispatch(rig.hub, "t1")
+        try await rig.until { model.requests.count == 1 }
+        // 头一回照插;第二回同一 server 同类:一次运行里不再插
+        rig.pool.noteMCPProblem(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(头一回),2秒后再试"))
+        rig.pool.noteMCPProblem(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(第二回),4秒后再试"))
+        model.release(1)
+        try await rig.until { model.requests.count == 2 }
+        #expect(model.lastUser(2)
+                == "〔系统 · MCP server「lab」〕\nMCP server「lab」没启动好(头一回),2秒后再试,挂载它的工具这次没挂上。")
+        // 换一种事(进程退出)、换一台 server:照插,下一步读到
+        rig.pool.noteMCPProblem(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了"))
+        rig.pool.noteMCPProblem(MCPProblem(server: "other", kind: .failedToStart, message: "没启动好(x),2秒后再试"))
+        model.release(2)
+        try await rig.until { column(rig, "t1") == .completed }
+        let third = userTexts(model.requests[2])
+        #expect(third.filter { $0.contains("〔系统") }.count == 3, "头一回那条(在账上)+ 进程退出 + other;实际:\(third)")
+        #expect(!third.contains { $0.contains("第二回") })  // 同类的第二回没有再插
+        #expect(third.last
+                == "〔系统 · MCP server「other」〕\nMCP server「other」没启动好(x),2秒后再试,挂载它的工具这次没挂上。")
     }
 
     @Test("没挂这个 server 的任务:不捎话,结果里也不带")
