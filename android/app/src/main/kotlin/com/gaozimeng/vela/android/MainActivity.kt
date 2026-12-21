@@ -28,11 +28,16 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.chat.ChatModel
+import com.gaozimeng.vela.android.commands.CommandModel
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
+import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.ui.ChatScreen
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
 import com.gaozimeng.vela.android.ui.StatusScreen
+import com.gaozimeng.vela.android.ui.TaskBoardScreen
+import com.gaozimeng.vela.android.ui.TaskDetailScreen
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 
@@ -66,6 +71,8 @@ class MainActivity : ComponentActivity() {
                 VelaApp(
                     model = model,
                     chat = app.chat,
+                    tasks = app.taskBoard,
+                    commands = app.commands,
                     approvals = app.approvals,
                     onChatPage = { ensureNotificationPermission() },
                     onPulseApprovals = app::pulseApprovals,
@@ -102,6 +109,8 @@ class MainActivity : ComponentActivity() {
 fun VelaApp(
     model: AppViewModel,
     chat: ChatModel,
+    tasks: TaskBoardModel,
+    commands: CommandModel,
     approvals: ApprovalCenter,
     onChatPage: () -> Unit = {},
     onPulseApprovals: () -> Unit = {},
@@ -138,9 +147,11 @@ fun VelaApp(
         if (page is Page.Chat) onChatPage()
     }
 
-    // 返回键:扫码页与连接状态页都退一层,其余交给系统
+    // 返回键:扫码页、连接状态页、看板与卡详情各退一层,其余交给系统
     BackHandler(enabled = page is Page.Scan) { model.closeScanner() }
     BackHandler(enabled = page is Page.Status) { model.closeStatus() }
+    BackHandler(enabled = page is Page.TaskDetail) { model.closeTask() }
+    BackHandler(enabled = page is Page.Board) { model.closeBoard() }
 
     Box(
         Modifier
@@ -157,6 +168,8 @@ fun VelaApp(
                     linkState = linkState,
                     macName = current.pairing.macName,
                     onOpenStatus = model::openStatus,
+                    onOpenBoard = model::openBoard,
+                    commands = commands,
                     approvals = approvalState,
                     answeringIds = answering,
                     approvalNotice = approvalNotice,
@@ -174,6 +187,32 @@ fun VelaApp(
                     onUnpair = model::unpair,
                     onBack = model::closeStatus,
                 )
+
+            // 任务看板(从对话页顶栏进):在等的放行卡按任务号对到卡上,回答走放行中心
+            is Page.Board ->
+                TaskBoardScreen(
+                    model = tasks,
+                    macName = current.pairing.macName,
+                    onBack = model::closeBoard,
+                    onOpenTask = model::openTask,
+                    pendingApprovals = approvalState.pending,
+                    onAnswerRequest = { request, decision -> approvals.answer(request.requestId, decision) },
+                )
+
+            // 一件任务的卡详情(从看板的卡上进):那张卡挂着的放行也在这里答
+            is Page.TaskDetail -> {
+                val pending = approvalState.pending.firstOrNull { it.taskId == current.taskId }
+                TaskDetailScreen(
+                    model = tasks,
+                    taskId = current.taskId,
+                    onBack = model::closeTask,
+                    pendingApproval = pending,
+                    onAnswerApproval =
+                    pending?.let { request ->
+                        { decision: ApprovalDecision -> approvals.answer(request.requestId, decision) }
+                    },
+                )
+            }
         }
     }
 }

@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 语音听写(ADR-0036 第 3.4 节):输入条左边的语音按钮,系统的语音识别要它;
+         首次按下时请求一次,不给就听写不了,其余照旧。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 放行的常驻前台服务(ADR-0036 第 3.8 节):类型 remoteMessaging 没有时限、语义也对
          (设备之间传消息的连续性;dataSync 在 Android 15 上只有 6 小时,不适合常驻)。
          POST_NOTIFICATIONS 是 Android 13 起的运行时权限:配对完成后的对话页请求一次,不给就只是不弹通知。 -->

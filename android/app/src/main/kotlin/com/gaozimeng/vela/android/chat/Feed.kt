@@ -12,15 +12,18 @@ data class PendingSend(
 )
 
 /** 本地提示(列表末尾出的一行,与流上的提示行不同) */
-enum class ChatNotice {
+sealed interface ChatNotice {
     /** 没发出去(超时重发一次也不成) */
-    SendFailed,
+    data object SendFailed : ChatNotice
 
     /** 服务端拒了(空话、编号对不上):原文不发 */
-    SendRejected,
+    data object SendRejected : ChatNotice
 
     /** 没停成 */
-    StopFailed,
+    data object StopFailed : ChatNotice
+
+    /** 带一句现成的话:命令的结果(如 /compact 做成了 Mac 回的那句告知)或命令没做成的一句 */
+    data class Text(val text: String) : ChatNotice
 }
 
 /** 消息列表上的一条:一行,或几行合出的一个组,或列表末尾的本地几样 */

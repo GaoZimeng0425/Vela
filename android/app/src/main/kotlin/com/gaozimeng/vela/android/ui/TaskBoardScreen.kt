@@ -48,8 +48,10 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 /**
  * 任务看板页(第 6 步):没结束的卡按「等放行 / 进行中 / 已派」分组排在前面(等放行最前),
  * 已结束的按「完成 / 失败 / 已停止」排在后面,末尾「更早的已结束任务」往下翻。列名是 Mac 下发的。
- * 点卡进卡详情:[onOpenTask] 给了就交给导航(整合时用),没给就在本页内翻,详情盖在看板上。
- * [pendingApproval] 与 [onAnswerApproval] 给了就在等放行的卡上出放行条(放行的接线在整合时做)。
+ * 点卡进卡详情:[onOpenTask] 给了就交给导航(第 7 步接进导航),没给就在本页内翻,详情盖在看板上。
+ * [pendingApproval] 与 [onAnswerApproval] 是放行的接线(第 7 步接放行中心):多张卡在等放行时用
+ * [pendingApprovals] 与 [onAnswerRequest](按任务号对到各自的卡上,回答时带回那张卡);
+ * 单卡的两个参数照旧,给的是预览与页内翻的旧写法。
  */
 @Composable
 fun TaskBoardScreen(
@@ -61,9 +63,19 @@ fun TaskBoardScreen(
     onOpenTask: ((String) -> Unit)? = null,
     pendingApproval: ApprovalRequest? = null,
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
+    pendingApprovals: List<ApprovalRequest> = emptyList(),
+    onAnswerRequest: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
 ) {
     val state by model.tasks.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+
+    // 在等的放行卡与回答的入口:多卡的新写法优先,没给就退回单卡的旧参数
+    val pendings = if (pendingApprovals.isNotEmpty()) pendingApprovals else listOfNotNull(pendingApproval)
+    val answer: ((ApprovalRequest, ApprovalDecision) -> Unit)? =
+        onAnswerRequest
+            ?: onAnswerApproval?.let { onAnswer ->
+                { request, decision -> onAnswer(decision) }
+            }
 
     // 页内翻详情(导航没接的时候);接了导航就交给外面
     var selected by remember { mutableStateOf<String?>(null) }
@@ -77,8 +89,8 @@ fun TaskBoardScreen(
                 BoardList(
                     state = state,
                     now = now,
-                    pendingApproval = pendingApproval,
-                    onAnswerApproval = onAnswerApproval,
+                    pendings = pendings,
+                    onAnswer = answer,
                     onOpenTask = { taskId ->
                         // 交给导航(整合时)或让详情页自己取整份;这里只记下点开的任务号
                         onOpenTask?.invoke(taskId)
@@ -111,8 +123,11 @@ fun TaskBoardScreen(
                     taskId = taskId,
                     now = now,
                     onBack = { selected = null },
-                    pendingApproval = pendingApproval,
-                    onAnswerApproval = onAnswerApproval,
+                    pendingApproval = pendings.firstOrNull { it.taskId == taskId },
+                    onAnswerApproval = answer?.let { onAnswer ->
+                        val request = pendings.firstOrNull { it.taskId == taskId }
+                        request?.let { req -> { decision: ApprovalDecision -> onAnswer(req, decision) } }
+                    },
                     modifier = Modifier.fillMaxSize().background(VelaColors.backdrop),
                 )
             }
@@ -166,14 +181,15 @@ private fun EmptyBoard(modifier: Modifier = Modifier) {
 
 /**
  * 看板的列表:各列的组在前(等放行最前),更早的已结束任务一节在后,末尾有更早的就出「翻更早的」。
- * [onOpenTask] 收点开的任务号:外面记下来翻详情(页内的或导航的)。
+ * [onOpenTask] 收点开的任务号:外面记下来翻详情(页内的或导航的)。[pendings] 是在等的放行卡,
+ * [onAnswer] 回答时带回那张卡(放行中心按请求编号收)。
  */
 @Composable
 private fun BoardList(
     state: TaskState,
     now: Long,
-    pendingApproval: ApprovalRequest?,
-    onAnswerApproval: ((ApprovalDecision) -> Unit)?,
+    pendings: List<ApprovalRequest>,
+    onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)?,
     onOpenTask: (String) -> Unit,
     onStopTask: (String) -> Unit,
     onLoadOlder: () -> Unit,
@@ -197,8 +213,8 @@ private fun BoardList(
                     now = now,
                     onOpenTask = onOpenTask,
                     onStopTask = onStopTask,
-                    pendingApproval = pendingApproval,
-                    onAnswerApproval = onAnswerApproval,
+                    pendings = pendings,
+                    onAnswer = onAnswer,
                 )
             }
         }

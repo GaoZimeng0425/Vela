@@ -420,4 +420,58 @@ class AppViewModelTest {
             advanceUntilIdle()
             assertNull(model.highlight.value)
         }
+
+    /** 任务看板:从对话页顶栏进,返回回对话页 */
+    @Test
+    fun theBoardOpensFromTheChatTopBarAndClosesBack() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+
+            model.openBoard()
+            assertEquals(Page.Board(pairing), model.page.value)
+
+            model.closeBoard()
+            assertEquals(Page.Chat(pairing), model.page.value)
+        }
+
+    /** 看板里点开一张卡:进卡详情;返回回看板,再返回回对话页 */
+    @Test
+    fun aTaskDetailOpensOverTheBoardAndStepsBackThroughIt() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+
+            model.openBoard()
+            model.openTask("t-1")
+            assertEquals(Page.TaskDetail(pairing, "t-1"), model.page.value)
+
+            model.closeTask()
+            assertEquals(Page.Board(pairing), model.page.value)
+
+            model.closeBoard()
+            assertEquals(Page.Chat(pairing), model.page.value)
+        }
+
+    /** 解除配对:看板与详情都收掉,页面回到开始 */
+    @Test
+    fun unpairingClosesTheBoardAndTheTaskDetail() =
+        runTest {
+            useTestMain()
+            val store = FakeStore(pairing)
+            val model = AppViewModel(store, FakeLink())
+
+            model.openBoard()
+            model.openTask("t-1")
+            model.unpair()
+            advanceUntilIdle()
+
+            assertEquals(Page.Start, model.page.value)
+
+            // 重扫连上后直接回对话页,不再落在看板上
+            model.openScanner()
+            model.onPairCode(golden)
+            advanceUntilIdle()
+            assertEquals(Page.Chat(pairing), model.page.value)
+        }
 }
