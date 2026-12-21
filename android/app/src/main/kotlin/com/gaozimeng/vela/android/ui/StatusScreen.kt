@@ -34,8 +34,9 @@ import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 
 /**
- * 连接状态页:配对之后的主界面(第 3 步只有这些)。机器名、状态点与一句话说明、连到的是哪个地址、
+ * 连接状态页:从对话页顶栏进的次级页(第 4 步起)。机器名、状态点与一句话说明、连到的是哪个地址、
  * Mac 上 Vela 的版本;按状态给「重试」或「重新配对」。解除配对在右上角,先在原处问一句,不用弹窗。
+ * [onBack] 给了就在左上角出返回(从对话页进来时),没给是老的主页样子。
  */
 @Composable
 fun StatusScreen(
@@ -46,6 +47,7 @@ fun StatusScreen(
     onUnpair: () -> Unit,
     modifier: Modifier = Modifier,
     now: Long = System.currentTimeMillis(),
+    onBack: (() -> Unit)? = null,
 ) {
     // 配对还在、连接却停了:只出现在退到后台的那一瞬,按「连接中」显示
     val label =
@@ -63,6 +65,14 @@ fun StatusScreen(
             .padding(DesignTokens.Spacing.xl.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconAction(
+                    icon = MaterialSymbols.ArrowBack,
+                    contentDescription = "回到对话",
+                    onClick = onBack,
+                )
+                Spacer(Modifier.width(DesignTokens.Spacing.xs.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(text = "Mac", style = VelaType.caption, color = VelaColors.textTertiary)
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))

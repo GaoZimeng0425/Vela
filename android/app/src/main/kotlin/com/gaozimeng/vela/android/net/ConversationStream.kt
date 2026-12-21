@@ -8,6 +8,7 @@ import com.gaozimeng.vela.android.proto.HistoryRequest
 import com.gaozimeng.vela.android.proto.OpenConversationRequest
 import com.gaozimeng.vela.android.proto.SendRequest
 import com.gaozimeng.vela.android.proto.StopRequest
+import com.google.rpc.ErrorInfo
 import io.grpc.CallOptions
 import io.grpc.ClientCall
 import io.grpc.Metadata
@@ -24,7 +25,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import com.google.rpc.ErrorInfo
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
@@ -54,6 +54,8 @@ class ConversationStream(
     private val maxReopenBackoffMs: Long = MAX_REOPEN_BACKOFF_MS,
     /** 一元调用(翻页、发话、停止)的截止时间 */
     private val callTimeoutMs: Long = CALL_TIMEOUT_MS,
+    /** 起点的状态:测试与截图预览用,种子一份假的列表;正式跑从空开始 */
+    initialChat: ChatState = ChatState(),
 ) {
     /** 对话流此刻的健康度,给界面(顶栏)用 */
     enum class Health {
@@ -97,7 +99,7 @@ class ConversationStream(
         data object Terminal : StreamOutcome
     }
 
-    private val _chat = MutableStateFlow(ChatState())
+    private val _chat = MutableStateFlow(initialChat)
     val chat: StateFlow<ChatState> = _chat.asStateFlow()
 
     private val _health = MutableStateFlow(Health.Offline)
@@ -215,28 +217,28 @@ class ConversationStream(
     ): StreamOutcome {
         val outcome: StreamOutcome =
             when (status.code) {
-            // 契约:流不以 OK 收尾,客户端把 OK 当终态
-            Status.Code.OK -> StreamOutcome.Terminal
+                // 契约:流不以 OK 收尾,客户端把 OK 当终态
+                Status.Code.OK -> StreamOutcome.Terminal
 
-            Status.Code.UNIMPLEMENTED -> StreamOutcome.MacTooOld
+                Status.Code.UNIMPLEMENTED -> StreamOutcome.MacTooOld
 
-            Status.Code.UNAVAILABLE ->
-                if (reasonFrom(status, trailers) == "conversation_switched") {
-                    StreamOutcome.Switched
-                } else {
-                    StreamOutcome.Dropped(gotFirst)
-                }
+                Status.Code.UNAVAILABLE ->
+                    if (reasonFrom(status, trailers) == "conversation_switched") {
+                        StreamOutcome.Switched
+                    } else {
+                        StreamOutcome.Dropped(gotFirst)
+                    }
 
-            // 自己取消的(闸门、翻页游标过期、会话换了):没等到首条的按断开算,活过的当「换对话」立即重开
-            // (会话换了的话外层循环自己会退出)
-            Status.Code.CANCELLED ->
-                if (gotFirst) {
-                    StreamOutcome.Switched
-                } else {
-                    StreamOutcome.Dropped(gotFirst)
-                }
+                // 自己取消的(闸门、翻页游标过期、会话换了):没等到首条的按断开算,活过的当「换对话」立即重开
+                // (会话换了的话外层循环自己会退出)
+                Status.Code.CANCELLED ->
+                    if (gotFirst) {
+                        StreamOutcome.Switched
+                    } else {
+                        StreamOutcome.Dropped(gotFirst)
+                    }
 
-            else -> StreamOutcome.Dropped(gotFirst)
+                else -> StreamOutcome.Dropped(gotFirst)
             }
         return outcome
     }

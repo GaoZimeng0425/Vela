@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.gaozimeng.vela.android.chat.ChatModel
+import com.gaozimeng.vela.android.ui.ChatScreen
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
 import com.gaozimeng.vela.android.ui.StatusScreen
@@ -34,14 +36,17 @@ class MainActivity : ComponentActivity() {
             viewModelFactory { initializer { AppViewModel(app.pairingStore, app.link) } }
         }
         setContent {
-            VelaTheme { VelaApp(model) }
+            VelaTheme { VelaApp(model, app.chat) }
         }
     }
 }
 
 /** 根:按页切换,并跟着前后台开关连接 */
 @Composable
-fun VelaApp(model: AppViewModel) {
+fun VelaApp(
+    model: AppViewModel,
+    chat: ChatModel,
+) {
     val page by model.page.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
     val linkState by model.linkState.collectAsStateWithLifecycle()
@@ -61,7 +66,9 @@ fun VelaApp(model: AppViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // 返回键:扫码页与连接状态页都退一层,其余交给系统
     BackHandler(enabled = page is Page.Scan) { model.closeScanner() }
+    BackHandler(enabled = page is Page.Status) { model.closeStatus() }
 
     Box(
         Modifier
@@ -72,6 +79,14 @@ fun VelaApp(model: AppViewModel) {
             Page.Loading -> Unit
             Page.Start -> StartScreen(onScan = model::openScanner)
             Page.Scan -> ScanPairScreen(notice = notice, onBack = model::closeScanner, onPairCode = model::onPairCode)
+            is Page.Chat ->
+                ChatScreen(
+                    chat = chat,
+                    linkState = linkState,
+                    macName = current.pairing.macName,
+                    onOpenStatus = model::openStatus,
+                )
+
             is Page.Status ->
                 StatusScreen(
                     state = linkState,
@@ -79,6 +94,7 @@ fun VelaApp(model: AppViewModel) {
                     onScanAgain = model::openScanner,
                     onRetry = model::retry,
                     onUnpair = model::unpair,
+                    onBack = model::closeStatus,
                 )
         }
     }

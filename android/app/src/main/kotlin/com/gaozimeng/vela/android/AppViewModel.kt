@@ -33,7 +33,10 @@ sealed interface Page {
     /** 扫码配对 */
     data object Scan : Page
 
-    /** 配对过了:看连接状态 */
+    /** 配对过了:对话页是主页(第 4 步起) */
+    data class Chat(val pairing: Pairing) : Page
+
+    /** 连接状态:从对话页顶栏进的次级页 */
     data class Status(val pairing: Pairing) : Page
 }
 
@@ -64,6 +67,9 @@ class AppViewModel(
 
     private val scanning = MutableStateFlow(false)
 
+    /** 连接状态页开着吗(从对话页顶栏进,返回回对话页) */
+    private val statusOpen = MutableStateFlow(false)
+
     private val _notice = MutableStateFlow<ScanNotice?>(null)
 
     private val stored: StateFlow<Stored> =
@@ -77,12 +83,13 @@ class AppViewModel(
     val pairing: StateFlow<Pairing?> = stored.map { it.pairing }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val page: StateFlow<Page> =
-        combine(stored, scanning) { saved, scanning ->
+        combine(stored, scanning, statusOpen) { saved, scanning, statusOpen ->
             when {
                 !saved.loaded -> Page.Loading
                 scanning -> Page.Scan
-                saved.pairing != null -> Page.Status(saved.pairing)
-                else -> Page.Start
+                saved.pairing == null -> Page.Start
+                statusOpen -> Page.Status(saved.pairing)
+                else -> Page.Chat(saved.pairing)
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, Page.Loading)
 
@@ -117,6 +124,16 @@ class AppViewModel(
     fun openScanner() {
         _notice.value = null
         scanning.value = true
+    }
+
+    /** 从对话页顶栏进连接状态页 */
+    fun openStatus() {
+        statusOpen.value = true
+    }
+
+    /** 从连接状态页回到对话页 */
+    fun closeStatus() {
+        statusOpen.value = false
     }
 
     fun closeScanner() {
@@ -179,6 +196,7 @@ class AppViewModel(
     fun unpair() {
         viewModelScope.launch {
             link.stop()
+            statusOpen.value = false
             // 没删掉(盘写不进去):配对还在,就照旧连着,别停在一次也不会发的「连接中」
             if (store.clear()) scanning.value = false else stored.value.pairing?.let(link::start)
         }

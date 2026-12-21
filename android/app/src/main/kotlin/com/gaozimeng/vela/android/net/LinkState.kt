@@ -2,7 +2,6 @@ package com.gaozimeng.vela.android.net
 
 import com.gaozimeng.vela.android.data.Pairing
 import io.grpc.CallOptions
-import io.grpc.Channel
 import io.grpc.ClientCall
 import io.grpc.ManagedChannel
 import io.grpc.Metadata

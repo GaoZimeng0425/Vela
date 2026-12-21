@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
+import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.ui.components.Tone
 
@@ -42,6 +43,27 @@ fun linkLabel(state: LinkState, now: Long = System.currentTimeMillis()): LinkLab
                 },
                 Tone.Failed,
             )
+    }
+
+/**
+ * 对话页顶栏的状态:连接状态,加上对话流自己的事。Mac 太旧(对话服务整个没注册)时
+ * 如实说、不重开;连接停了一瞬(退到后台)按「连接中」显示,与连接状态页同。
+ */
+fun chatStatusLabel(
+    state: LinkState,
+    health: ConversationStream.Health,
+    now: Long = System.currentTimeMillis(),
+): LinkLabel =
+    when {
+        health == ConversationStream.Health.MacTooOld ->
+            LinkLabel("Mac 太旧", "Mac 上的 Vela 版本太旧,不支持手机遥控。把 Mac 上的 Vela 升级后,这里就能看到对话", Tone.Failed)
+
+        else ->
+            if (state == LinkState.Unpaired) {
+                LinkLabel("连接中", "正在连 Mac", Tone.Busy)
+            } else {
+                linkLabel(state, now)
+            }
     }
 
 /** 过了多久,照 DESIGN.md「Voice」的时间写法:不到一分钟写秒,再往上最多两节 */

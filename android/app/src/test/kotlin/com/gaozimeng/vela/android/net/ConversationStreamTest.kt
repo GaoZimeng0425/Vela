@@ -3,25 +3,12 @@ package com.gaozimeng.vela.android.net
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.proto.AssistantReply
 import com.gaozimeng.vela.android.proto.ConversationEvent
-import com.gaozimeng.vela.android.proto.ConversationServiceGrpc
 import com.gaozimeng.vela.android.proto.ConversationSnapshot
 import com.gaozimeng.vela.android.proto.DraftDelta
 import com.gaozimeng.vela.android.proto.Generation
-import com.gaozimeng.vela.android.proto.GetVersionRequest
-import com.gaozimeng.vela.android.proto.HistoryReply
-import com.gaozimeng.vela.android.proto.HistoryRequest
-import com.gaozimeng.vela.android.proto.MetaServiceGrpc
-import com.gaozimeng.vela.android.proto.OpenConversationRequest
 import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.RowAdded
-import com.gaozimeng.vela.android.proto.SendReply
-import com.gaozimeng.vela.android.proto.SendRequest
-import com.gaozimeng.vela.android.proto.StopReply
-import com.gaozimeng.vela.android.proto.StopRequest
-import com.gaozimeng.vela.android.proto.UserInput
-import com.gaozimeng.vela.android.proto.VersionReply
 import io.grpc.Server
-import io.grpc.ServerInterceptors
 import io.grpc.Status
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
@@ -41,9 +28,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 对话流的走向,对着进程内的假 Mac 钉住:共用连接上的一条服务端流,断了按原因重开;
@@ -282,7 +267,12 @@ class ConversationStreamTest {
 
             link.stop()
 
-            assertEquals(ConversationStream.Health.Offline, stream.awaitHealth { it == ConversationStream.Health.Offline })
+            // 收尾链路是异步的(通道停掉、会话撤下、观察者醒过来);全量重编加 Robolectric 同 JVM 抢线程时,
+            // 调度可能饿上十几秒,给到 30 秒
+            assertEquals(
+                ConversationStream.Health.Offline,
+                stream.awaitHealth(timeoutMs = 30_000) { it == ConversationStream.Health.Offline },
+            )
             val opensAtLoss = mac.opens.get()
             delay(400)
             assertEquals("会话没了不再开流", opensAtLoss, mac.opens.get())

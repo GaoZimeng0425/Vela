@@ -33,7 +33,11 @@ class DebugPairActivity : ComponentActivity() {
         val app = application as VelaApplication
         app.appScope.launch {
             app.pairingStore.save(pairing)
-            startActivity(Intent(this@DebugPairActivity, MainActivity::class.java))
+            // CLEAR_TOP:主界面已在栈顶就复用它,再 am start 一次不多开一个实例
+            startActivity(
+                Intent(this@DebugPairActivity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
             finish()
         }
     }

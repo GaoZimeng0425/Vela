@@ -69,14 +69,28 @@ fun ChatState.reduce(event: ConversationEvent): ChatState =
                     if (more) return this
                     0
                 }
-            copy(rows = buildList(rows.size + 1) { addAll(rows); add(at, added.row) })
+            copy(
+                rows = buildList(rows.size + 1) {
+                    addAll(rows)
+                    add(at, added.row)
+                },
+            )
         }
 
         // 手里有这一行就整行替换(内容与分组),没有就忽略
         ConversationEvent.KindCase.UPDATED -> {
             val row = event.updated
             val i = rows.indexOfFirst { it.id == row.id }
-            if (i < 0) this else copy(rows = buildList(rows.size) { addAll(rows); set(i, row) })
+            if (i < 0) {
+                this
+            } else {
+                copy(
+                    rows = buildList(rows.size) {
+                        addAll(rows)
+                        set(i, row)
+                    },
+                )
+            }
         }
 
         // 按行号删一行;手里没有就忽略(filterNot 天然跳过)

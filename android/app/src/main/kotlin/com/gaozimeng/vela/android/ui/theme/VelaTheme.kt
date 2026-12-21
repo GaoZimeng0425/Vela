@@ -133,6 +133,21 @@ val Hairline: Dp = 1.dp
 /** 卡顶受光那一条线两头各让开的距离:与 Mac 的 GlassStyle.highlightInset 同值,两处手抄互认 */
 val HighlightInset: Dp = 10.dp
 
+/**
+ * 浮在内容上的层(对话页的顶栏、输入条)身后真模糊的半径(API 31+ 才生效):
+ * DESIGN.md 没给手机的模糊半径档,参照 Mac 的 `.ultraThinMaterial` 的观感取 20dp 一档;
+ * 真机看过再调(截图基线是 Robolectric 画的,画不出 RenderEffect 的真实效果)。
+ */
+val GlassBlurRadius: Dp = 20.dp
+
+/**
+ * 没有模糊的那一档(API 30 及以下),浮层身后「从透明到底色 backdrop」的渐变高度:
+ * 顶栏一档、输入条一档(输入条底下要垫得更深),都从间距刻度推出。
+ */
+val TopFadeHeight: Dp = DesignTokens.Spacing.xxl.dp * 2
+
+val InputFadeHeight: Dp = DesignTokens.Spacing.xxl.dp * 3
+
 private val VelaColorScheme: ColorScheme = darkColorScheme(
     primary = VelaColors.primary,
     onPrimary = VelaColors.backdrop,

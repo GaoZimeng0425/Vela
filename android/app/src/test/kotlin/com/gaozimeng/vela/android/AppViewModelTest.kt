@@ -20,7 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** 页面怎么翻、扫到的码怎么处置、前后台怎么开关连接。存储与连接都换成记下每次调用的替身 */
+/** 页面怎么翻(对话页是主页,连接状态页从顶栏进)、扫到的码怎么处置、前后台怎么开关连接。存储与连接都换成记下每次调用的替身 */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModelTest {
     private class FakeStore(initial: Pairing?) : PairingStore {
@@ -95,12 +95,12 @@ class AppViewModelTest {
         }
 
     @Test
-    fun aSavedPairingOpensOnTheStatusPage() =
+    fun aSavedPairingOpensOnTheChatPage() =
         runTest {
             useTestMain()
             val model = AppViewModel(FakeStore(pairing), FakeLink())
 
-            assertEquals(Page.Status(pairing), model.page.value)
+            assertEquals(Page.Chat(pairing), model.page.value)
             assertEquals(pairing, model.pairing.value)
         }
 
@@ -114,7 +114,7 @@ class AppViewModelTest {
             assertEquals(Page.Scan, model.page.value)
 
             model.closeScanner()
-            assertEquals(Page.Status(pairing), model.page.value)
+            assertEquals(Page.Chat(pairing), model.page.value)
         }
 
     @Test
@@ -131,8 +131,22 @@ class AppViewModelTest {
 
             assertEquals(listOf(pairing), store.saved)
             assertEquals(listOf(pairing), link.started)
-            assertEquals(Page.Status(pairing), model.page.value)
+            assertEquals(Page.Chat(pairing), model.page.value)
             assertNull(model.notice.value)
+        }
+
+    /** 连接状态页:从对话页顶栏进,返回回对话页 */
+    @Test
+    fun theStatusPageOpensFromTheChatTopBarAndClosesBack() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+
+            model.openStatus()
+            assertEquals(Page.Status(pairing), model.page.value)
+
+            model.closeStatus()
+            assertEquals(Page.Chat(pairing), model.page.value)
         }
 
     @Test
@@ -209,7 +223,7 @@ class AppViewModelTest {
             store.current.value = pairing
 
             assertEquals(listOf(pairing), link.started)
-            assertEquals(Page.Status(pairing), model.page.value)
+            assertEquals(Page.Chat(pairing), model.page.value)
         }
 
     /** 连上之后地址的先后变了(记住连上的那个地址):不算换配对,不重连 */
@@ -289,7 +303,7 @@ class AppViewModelTest {
             advanceUntilIdle()
 
             assertEquals(listOf(pairing, pairing), link.started)
-            assertEquals(Page.Status(pairing), model.page.value)
+            assertEquals(Page.Chat(pairing), model.page.value)
         }
 
     /** 配对没存进手机的存储(空间满了之类):说一声,留在扫码页,不崩也不去连 */
@@ -329,7 +343,7 @@ class AppViewModelTest {
 
             assertEquals(1, link.stopped)
             assertEquals(listOf(pairing, pairing), link.started)
-            assertEquals(Page.Status(pairing), model.page.value)
+            assertEquals(Page.Chat(pairing), model.page.value)
         }
 
     @Test

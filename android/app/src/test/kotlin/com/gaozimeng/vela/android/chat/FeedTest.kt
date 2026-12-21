@@ -176,11 +176,12 @@ class FeedTest {
     /** 组头出在第一段过程前面:被露出来的行隔开的两段也只出一次、在最前 */
     @Test
     fun theHeaderSitsBeforeTheFirstSegmentOnly() {
+        // loose(3) 是一条露在外面的行,把两段过程隔开
         val rows =
             arrayOf(
                 input(1, turnId = 1, header = turnHeader(running = false, hasFinalReply = false)),
                 tool(2, turnId = 1),
-                loose(3), // 一条露在外面的行隔开两段
+                loose(3),
                 tool(4, turnId = 1),
             )
 
@@ -200,12 +201,13 @@ class FeedTest {
     @Test
     fun adjacentGroupedToolsMergeAndExpand() {
         val group = toolGroup(groupId = 2)
+        // tool(4) 不在组里
         val rows =
             arrayOf(
                 input(1, turnId = 1, header = turnHeader(running = false, hasFinalReply = false)),
                 tool(2, turnId = 1, group = group),
                 tool(3, turnId = 1, group = group),
-                tool(4, turnId = 1, group = null), // 不在组里的一行
+                tool(4, turnId = 1, group = null),
             )
 
         assertEquals(
