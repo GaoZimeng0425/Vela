@@ -44,5 +44,5 @@ M2 迭代后编排层集中在两个类:`AgentFlow`(循环、历史、门控等�
   - **2026-10-21 基准实测(工单 10,`--selftest llm`)**:5 场景 × 3 次 × 3 候选,两轮。glm-5.3-flashx 22/30 正确、中位 ~4.5s(最快);glm-5.3 20/30、~4.8s;glm-5-turbo 24/30(press-enter 3/3 最稳)、~5.2s。基准判据原选 flashx;**用户拍板默认 = glm-5.3-flash**(第三轮补测 13/15 本轮最准、press-enter 3/3,与拍板同向)——chat-only 场景三家普遍过度调工具(0~1/3),提示词已含「无需工具直接答」,真机 system prompt 里有对应约束。模型可运行时改(设置→模型)。
   - ~~热键无组合键识别:fn+方向键、⌃⌥+方向键会触发会话;⌘⌥Space 与访达搜索冲突~~ → 已由 ADR-0012 解决(用户录制的独占组合键 + 确认式按下)。
   - ~~中止(拒绝放行/取消)时日志被丢弃、同批余下调用无结果~~ → 已由工单 13 解决(2026-10-21):中止以 `LoopAborted` 交付,conversation 已配对(未执行补「已取消:原因」),AgentFlow 存 `lastLog`;契约 = 每个 tool_calls 都有对应 toolResult。
-  - 不可打断的长工具会拖住下一个会话:~~`run_shortcut`(≤30s)~~(工单 20 已改为可打断)、`open_app` 内同步 `waitUntilExit`。
+  - 不可打断的长工具会拖住下一个会话:~~`run_shortcut`(≤30s)~~(工单 20 已改为可打断)、~~`open_app` 内同步 `waitUntilExit`~~(2026-12-22 已改为 ProcessRunner 的有界等待:open -a / open <路径> / mdfind 三处到 10 秒上限或会话取消即返回并终止子进程)。
   - 删除 move_mouse 后,只在悬停时出现的界面要借 `scroll` 的 x/y 或 look 变通。
