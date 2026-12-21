@@ -4,6 +4,7 @@ import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.proto.GetVersionRequest
 import com.gaozimeng.vela.android.proto.MetaServiceGrpc
 import com.gaozimeng.vela.android.proto.VersionReply
+import io.grpc.ClientCall
 import io.grpc.Context
 import io.grpc.Contexts
 import io.grpc.Metadata
@@ -21,9 +22,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -313,8 +316,96 @@ class GrpcRemoteLinkTest {
         }
     }
 
+    /** 对上版本发布会话:同一枚令牌,经它建的调用能到假 Mac(对话流从这里共用连接) */
+    @Test
+    fun aSessionIsPublishedWhenConnectedAndItsCallsReachTheMac() {
+        runBlocking {
+            val link = link()
+
+            link.start(Pairing("good-token", listOf("live:7791")))
+            link.awaitState { it is LinkState.Connected }
+
+            val session = link.session.value
+            assertTrue("连上之后要有会话", session != null)
+            assertEquals("good-token", session?.token)
+
+            // 经会话调一次版本:令牌要带到服务端
+            val reply =
+                suspendCancellableCoroutine<VersionReply?> { cont ->
+                    val call = session!!.newCall(MetaServiceGrpc.getGetVersionMethod())
+                    call.start(
+                        object : ClientCall.Listener<VersionReply>() {
+                            private var message: VersionReply? = null
+
+                            override fun onMessage(message: VersionReply) {
+                                this.message = message
+                            }
+
+                            override fun onClose(status: Status, trailers: Metadata) {
+                                // 只在收尾时恢复一次(与 getVersion 同一处恢复的规矩)
+                                cont.resume(if (status.isOk) message else null) { }
+                            }
+                        },
+                        session.metadata(),
+                    )
+                    call.request(1)
+                    call.sendMessage(GetVersionRequest.getDefaultInstance())
+                    call.halfClose()
+                    cont.invokeOnCancellation { call.cancel("测试结束", null) }
+                }
+            assertEquals("0.9.0", reply?.appVersion)
+            assertTrue("经会话的调用也带令牌", mac.tokens.contains("good-token"))
+        }
+    }
+
+    /** 换地址(轮换、重连)时旧会话先撤:通道已停、会话回 null,连上下一个地址再发新的 */
+    @Test
+    fun rotatingAwayWithdrawsTheOldSessionBeforeTheNextOne() {
+        runBlocking {
+            val link = link()
+            link.start(Pairing("good-token", listOf("live:7791")))
+            val first = link.awaitSession()
+            link.awaitState { it is LinkState.Connected }
+
+            // 对版本改成半截的答法:连续失败超过 switchAfterMs 就轮换;没有第二个地址,歇完再连回来
+            mac.answer = FakeMac.Answer.MessageThenDrop
+            assertTrue("旧会话要撤掉", link.awaitSessionGone(first))
+
+            mac.answer = FakeMac.Answer.Accept
+            val second = link.awaitSession()
+            link.awaitState { it is LinkState.Connected }
+            assertTrue("重连之后是新的会话", second !== first)
+            assertTrue("旧通道已停", first.channel.isShutdown)
+        }
+    }
+
+    /** 令牌被拒(Mac 换了令牌):终端态,会话一并撤掉 */
+    @Test
+    fun aRejectedTokenWithdrawsTheSession() {
+        runBlocking {
+            val link = link()
+            link.start(Pairing("good-token", listOf("live:7791")))
+            val session = link.awaitSession()
+
+            mac.answer = FakeMac.Answer.RejectToken
+            link.awaitState { it is LinkState.TokenRejected }
+
+            assertTrue(link.awaitSessionGone(session))
+        }
+    }
+
     private suspend fun RemoteLink.awaitState(timeoutMs: Long = 5_000, predicate: (LinkState) -> Boolean): LinkState =
         withTimeout(timeoutMs) { state.first { predicate(it) } }
+
+    private suspend fun RemoteLink.awaitSession(timeoutMs: Long = 5_000): RemoteSession =
+        withTimeout(timeoutMs) { session.filterNotNull().first() }
+
+    /** 等当前这个会话撤掉(换成 null 或别的会话) */
+    private suspend fun RemoteLink.awaitSessionGone(older: RemoteSession, timeoutMs: Long = 5_000): Boolean =
+        withTimeout(timeoutMs) {
+            session.first { it == null || it !== older }
+            true
+        }
 
     private suspend fun awaitUntil(timeoutMs: Long = 5_000, predicate: () -> Boolean) {
         withTimeout(timeoutMs) {

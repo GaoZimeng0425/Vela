@@ -4,6 +4,7 @@ import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
+import com.gaozimeng.vela.android.net.RemoteSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +55,7 @@ class AppViewModelTest {
         var stopped = 0
 
         override val state = MutableStateFlow<LinkState>(LinkState.Unpaired)
+        override val session = MutableStateFlow<RemoteSession?>(null)
 
         override fun start(pairing: Pairing) {
             started += pairing

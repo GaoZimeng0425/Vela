@@ -72,6 +72,9 @@ class GrpcRemoteLink(
     private val _state = MutableStateFlow<LinkState>(LinkState.Unpaired)
     override val state: StateFlow<LinkState> = _state.asStateFlow()
 
+    private val _session = MutableStateFlow<RemoteSession?>(null)
+    override val session: StateFlow<RemoteSession?> = _session.asStateFlow()
+
     /** 在跑的那一轮;停的时候取消 */
     private var run: Job? = null
 
@@ -129,6 +132,8 @@ class GrpcRemoteLink(
                         if (since == 0L) {
                             since = now()
                             onAddressProven(address)
+                            // 对上版本才算连上:对话流从这一刻起共用这条通道与令牌
+                            _session.value = RemoteSession(channel, token)
                         }
                         _state.value = LinkState.Connected(address, result.version, since, now())
                         delay(probeEveryMs)
@@ -159,7 +164,9 @@ class GrpcRemoteLink(
             }
             return HoldOutcome.Rotate
         } finally {
+            // 离开这个地址:先停通道(在途调用一并取消),再撤会话
             channel?.shutdownNow()
+            _session.value = null
         }
     }
 
