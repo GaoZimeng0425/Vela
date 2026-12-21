@@ -121,9 +121,9 @@ fun PermissionModeSelector(
     }
 }
 
-/** 权限档的下拉单:每行是名字(按档用色)与一句说明,当前档打勾 */
+/** 权限档的下拉单:每行是名字(按档用色)与一句说明,当前档打勾(预览直接画它) */
 @Composable
-private fun PermissionModeMenu(
+internal fun PermissionModeMenu(
     mode: PermissionMode,
     options: List<PermissionModeOption>,
     onPick: (PermissionMode) -> Unit,
