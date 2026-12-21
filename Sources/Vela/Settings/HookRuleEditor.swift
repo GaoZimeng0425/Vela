@@ -24,8 +24,10 @@ struct HookRuleDraft: Equatable {
 
     /// 落成一条规则。写不成结构的两处(参数不是 JSON 对象、时限不是数)在这里放一个能过的值,由 `localProblems` 另报
     var rule: HookRule {
-        HookRule(event: event, server: server.trimmingCharacters(in: .whitespaces), tool: tool.trimmingCharacters(in: .whitespaces),
-                 input: Self.object(input), timeout: Self.duration(timeout) ?? HookWire.defaultTimeout, blockOnFailure: blocks)
+        HookRule(event: event,
+                 action: .mcpTool(server: server.trimmingCharacters(in: .whitespaces),
+                                  tool: tool.trimmingCharacters(in: .whitespaces), input: Self.object(input)),
+                 timeout: Self.duration(timeout) ?? HookWire.defaultTimeout, blockOnFailure: blocks)
     }
 
     /// 写不成结构的地方:读的那一套查不到(根本写不进文件),只能在这里查

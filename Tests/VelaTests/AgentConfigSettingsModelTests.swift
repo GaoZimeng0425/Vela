@@ -87,7 +87,7 @@ struct AgentConfigSettingsModelTests {
     private let event = HookWire.eventNames[0]
     private let server = MCPServerConfig(name: "files", transport: .stdio(command: "npx", args: ["server"], env: ["KEY": "值"]))
     private let broken = MCPConfig(servers: [MCPServerConfig(name: "x", transport: .stdio(command: "", args: [], env: [:]))])
-    private let rule = HookRule(event: HookWire.eventNames[0], server: "files", tool: "check", input: nil,
+    private let rule = HookRule(event: HookWire.eventNames[0], action: .mcpTool(server: "files", tool: "check", input: nil),
                                 timeout: HookWire.defaultTimeout, blockOnFailure: true)
 
     @Test("添加时查重:MCP server 按名字、钩子规则按身份(事件、server、工具);换了其中一样的算新的一条")
@@ -106,9 +106,9 @@ struct AgentConfigSettingsModelTests {
         #expect(taken.1.isEmpty)
         #expect(taken.2 == ["这个事件上已经有 files/check 这一条了,要改它请点它的「编辑」"])
 
-        let another = HookRule(event: HookWire.eventNames[1], server: "files", tool: "check", input: nil,
+        let another = HookRule(event: HookWire.eventNames[1], action: .mcpTool(server: "files", tool: "check", input: nil),
                                timeout: HookWire.defaultTimeout, blockOnFailure: false)
-        let others = await (rig.model.newRuleProblems(HookRule(event: event, server: "files", tool: "format", input: nil,
+        let others = await (rig.model.newRuleProblems(HookRule(event: event, action: .mcpTool(server: "files", tool: "format", input: nil),
                                                                  timeout: HookWire.defaultTimeout, blockOnFailure: false)),
                             rig.model.newRuleProblems(another))
         #expect(others.0.isEmpty && others.1.isEmpty)
@@ -124,7 +124,7 @@ struct AgentConfigSettingsModelTests {
 
         let config = MCPConfig(servers: [server])
         guard case .success = await rig.model.save(mcp: config) else { Issue.record("合格的没存上"); return }
-        let rules = HookConfig(rules: [HookRule(event: event, server: "files", tool: "check", input: nil,
+        let rules = HookConfig(rules: [HookRule(event: event, action: .mcpTool(server: "files", tool: "check", input: nil),
                                                 timeout: HookWire.defaultTimeout, blockOnFailure: true)])
         guard case .success = await rig.model.save(hooks: rules) else { Issue.record("合格的没存上"); return }
         state = await shown(rig)

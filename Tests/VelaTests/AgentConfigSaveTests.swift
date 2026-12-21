@@ -138,7 +138,8 @@ struct AgentConfigSaveTests {
 
     private func rule(_ event: String, _ server: String, _ tool: String, input: JSONValue? = nil,
                       timeout: Duration = HookWire.defaultTimeout, block: Bool = false) -> HookRule {
-        HookRule(event: event, server: server, tool: tool, input: input, timeout: timeout, blockOnFailure: block)
+        HookRule(event: event, action: .mcpTool(server: server, tool: tool, input: input),
+                 timeout: timeout, blockOnFailure: block)
     }
 
     @Test("hooks.json 的文件文本读回来是同一份;同一个事件上的先后照旧;可省的(默认时限、不拦)不写")

@@ -105,6 +105,56 @@ struct HookConfigTests {
         #expect(all.contains { $0.contains("hooks.agent/assistant-stream-chunk[10] 与同一事件上的另一条重复了(a/g)") })
     }
 
+    // MARK: - 跑命令的规则(ADR-0028 第 15 节)
+
+    @Test("跑命令的规则:command 带一条命令,type 写 command 才认;不占 server 清单")
+    func parsesCommandRules() throws {
+        let config = try #require(try parse(#"""
+            {"hooks": {"agent/pre-compaction": [
+                {"type": "command", "command": "vela-hook guard", "timeout": 2.5, "onFailure": "block"}
+            ]}}
+            """#).get())
+        let rule = try #require(config.rules.first)
+        #expect(rule.event == CompactionWillRun.name)
+        #expect(rule.hookName == "命令:vela-hook guard")
+        #expect(rule.timeout == .milliseconds(2500))
+        #expect(rule.blockOnFailure == true)
+        #expect(config.servers.isEmpty)
+    }
+
+    @Test("命令与 MCP 的规则混着写,按写的先后;省了 type 与时限的也认")
+    func mixesKinds() throws {
+        let config = try #require(try parse(#"""
+            {"hooks": {"tools/pre-execute": [
+                {"command": "vela-hook start"},
+                {"server": "guard", "tool": "check_action"}
+            ]}}
+            """#).get())
+        #expect(config.rules.map(\.hookName) == ["命令:vela-hook start", "MCP:guard/check_action"])
+        #expect(config.rules.map(\.timeout) == [HookWire.defaultTimeout, HookWire.defaultTimeout])
+        #expect(config.servers == ["guard"])
+    }
+
+    @Test("命令规则写法错了也报出来:缺 command、空白 command、带 server、type 写 mcp_tool、两条同命令重复")
+    func rejectsCommandRules() {
+        let all = problems(#"""
+            {"hooks": {"agent/pre-step": [
+                {"type": "command"},
+                {"command": "  "},
+                {"command": "vela-hook", "server": "guard"},
+                {"command": "vela-hook", "type": "mcp_tool"},
+                {"command": "vela-hook"},
+                {"command": "vela-hook"}
+            ]}}
+            """#)
+        #expect(all.count == 5)
+        #expect(all.contains { $0.contains("hooks.agent/pre-step[0] 缺 command") })
+        #expect(all.contains { $0.contains("hooks.agent/pre-step[1] 缺 command") })
+        #expect(all.contains { $0.contains("有认不得的字段「server」(只认 type、command、timeout、onFailure)") })
+        #expect(all.contains { $0.contains(#"hooks.agent/pre-step[3] 的 type 只认 "command""#) })
+        #expect(all.contains { $0.contains("hooks.agent/pre-step[5] 与同一事件上的另一条重复了(vela-hook)") })
+    }
+
     // MARK: - 读文件
 
     private func loader(in dir: URL, userID: uid_t = getuid()) -> HookConfigLoader {
