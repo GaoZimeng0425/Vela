@@ -169,7 +169,7 @@ struct TaskCardApproverTests {
     }
 
     @Test("说不清范围的规则:卡上没有范围说明、浮窗也没有「始终允许」回调;编号不认识 / 答「始终允许」而没范围都不生效")
-    func noAlwaysOption() async {
+    func noAlwaysOption() async throws {
         let panel = Panel()
         let center = TaskCardApprover(status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?\ngit status; rm -rf ~", alwaysRule: nil) }
@@ -301,7 +301,7 @@ struct TaskCardApproverTests {
     // MARK: - 按请求编号(ADR-0036 第 3.5 节)
 
     @Test("每挂一张卡一个新编号:同一件任务连挂两张编号不同;编号是小写")
-    func freshIDPerCard() async {
+    func freshIDPerCard() async throws {
         let center = TaskCardApprover()
         let first = Task { await center.approver(for: "a").approve(reason: "第一张", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
@@ -317,7 +317,7 @@ struct TaskCardApproverTests {
     }
 
     @Test("按编号答、先到者生效:Mac 与手机同时答,只有第一个生效,后来的回没生效")
-    func firstAnswerWins() async {
+    func firstAnswerWins() async throws {
         let center = TaskCardApprover()
         let log = Log()
         center.onSettled = { log.settled.append(($0, $1)) }
@@ -347,7 +347,7 @@ struct TaskCardApproverTests {
     }
 
     @Test("超时:推一次 .timedOut;之后按编号答不生效")
-    func timeoutPushesTimedOutOnce() async {
+    func timeoutPushesTimedOutOnce() async throws {
         let center = TaskCardApprover(timeout: .milliseconds(30))
         let log = Log()
         center.onSettled = { log.settled.append(($0, $1)) }
@@ -362,7 +362,7 @@ struct TaskCardApproverTests {
     }
 
     @Test("运行被停止:推一次 .runStopped,不是超时;之后再答不生效")
-    func stopPushesRunStoppedOnce() async {
+    func stopPushesRunStoppedOnce() async throws {
         let center = TaskCardApprover()
         let log = Log()
         center.onSettled = { log.settled.append(($0, $1)) }
@@ -378,7 +378,7 @@ struct TaskCardApproverTests {
     }
 
     @Test("每张挂出的卡恰好推一次挂出与一次结局:排队三张,流水顺序对")
-    func oneOutcomePerCard() async {
+    func oneOutcomePerCard() async throws {
         let center = TaskCardApprover()
         let log = Log()
         center.onPending = { log.pending.append($0); log.flow.append("p \($0.requestID)") }
@@ -414,7 +414,7 @@ struct TaskCardApproverTests {
     }
 
     @Test("卡上带挂出时刻与时限:时限是挂出后一个缺省时限(30 分钟)")
-    func cardCarriesTimes() async {
+    func cardCarriesTimes() async throws {
         let center = TaskCardApprover()
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
