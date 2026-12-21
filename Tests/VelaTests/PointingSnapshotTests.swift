@@ -13,7 +13,7 @@ struct PointingSnapshotTests {
     @Test("截图的框:亮底上黑边压得住,暗底上白线提得起")
     func frameVisibleOnBrightAndDarkDesktops() throws {
         let size = NSSize(width: 400, height: 300)
-        let view = try makeViewWithFinishedFrame(size: size)
+        let view = try makeScreenshotView(size: size)
 
         let bright = try render(view, size: size, background: NSColor.white)
         let dark = try render(view, size: size, background: NSColor.black)
@@ -30,6 +30,24 @@ struct PointingSnapshotTests {
         // 暗底:白线提亮,不再接近黑
         let onDark = try #require(dark.colorAt(x: x, y: y))
         #expect(brightness(onDark) > 0.15, "暗底上框线提不起(白线丢了?):\(onDark)")
+    }
+
+    @Test("截图手势拖到一半作废(Esc、收音结束):屏上不留框")
+    func cancelledScreenshotLeavesNoFrame() throws {
+        let size = NSSize(width: 400, height: 300)
+        let view = try makeScreenshotView(size: size) { $0.cancelStroke() }
+        let bright = try render(view, size: size, background: NSColor.white)
+        if let dir = ProcessInfo.processInfo.environment["VELA_OFFSCREEN_DIR"] {
+            try writePNG(bright, to: URL(fileURLWithPath: dir).appendingPathComponent("pointing-screenshot-frame-cancelled.png"))
+        }
+        // 作废过的松开不算数:框没进 finishedFrames,在飞的笔迹也清了——整张画布还是那张白底。
+        // 每 8 个像素采一个(横竖都覆盖到框沿):画出任何东西(框、笔迹、记号)都逃不过
+        for y in stride(from: 0, to: bright.pixelsHigh, by: 8) {
+            for x in stride(from: 0, to: bright.pixelsWide, by: 8) {
+                let color = try #require(bright.colorAt(x: x, y: y))
+                #expect(brightness(color) >= 0.999, "作废的截图手势在屏上留了东西:(\(x),\(y)) \(color)")
+            }
+        }
     }
 
     @Test("工具栏:三粒胶囊横排,渲染出来是比高宽的一条")
@@ -52,9 +70,10 @@ struct PointingSnapshotTests {
 
     // MARK: - 工装
 
-    /// 一块带「截完的框」的覆盖窗视图(窗口不 orderUp,不往用户屏上盖):
-    /// 装填截图工具,拖 (100,60) → (250,240) 一笔,松开——框留在 finishedFrames
-    private func makeViewWithFinishedFrame(size: NSSize) throws -> PointingOverlayView {
+    /// 一块装填截图工具、把框拖到终点的覆盖窗视图(窗口不 orderUp,不往用户屏上盖):
+    /// 拖 (100,60) → (250,240) 一笔。`beforeUp` 在松开前插一步(作废传 `cancelStroke`);
+    /// 正常松开时框留在 finishedFrames
+    private func makeScreenshotView(size: NSSize, beforeUp: ((PointingOverlayView) -> Void)? = nil) throws -> PointingOverlayView {
         let panel = PointingOverlay.makeWindow(frame: NSRect(origin: .zero, size: size)) as! NSPanel
         let view = PointingOverlayView(frame: NSRect(origin: .zero, size: size))
         panel.contentView = view
@@ -72,6 +91,7 @@ struct PointingSnapshotTests {
         view.mouseDown(with: try event(.leftMouseDown, at: down))
         view.mouseDragged(with: try event(.leftMouseDragged, at: NSPoint(x: down.x + 20, y: down.y - 30)))
         view.mouseDragged(with: try event(.leftMouseDragged, at: up))  // 拖到终点再松开(真手势是连着的)
+        beforeUp?(view)
         view.mouseUp(with: try event(.leftMouseUp, at: up))
         return view
     }

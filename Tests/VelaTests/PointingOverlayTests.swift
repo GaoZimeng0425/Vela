@@ -131,11 +131,16 @@ struct PointingOverlayTests {
         #expect(PointingGesture.screenshotWindow(CGPoint(x: 5, y: 6)).tool == .screenshot)
     }
 
-    @Test("截图手势拖到一半作废(松开不算数):屏上不留框")
-    func cancelledScreenshotLeavesNoFrame() {
-        // 作废走 cancelStroke,与圈选同一条路:cancelled 的 mouseUp 不报手势
-        // 这里只锁「门槛 = 12pt」这个数,画的部分由离屏出图核对
-        #expect(PointingOverlay.dragThreshold == 12)
+    @Test("截图拖框门槛 = 12pt:拖出去恰好 12pt 算拖框,差一点按点窗口(手抖不该变成细缝)")
+    func screenshotDragThreshold() {
+        let pressed = CGPoint(x: 100, y: 100)
+        #expect(PointingOverlay.isDrag(from: pressed, stroke: [CGPoint(x: pressed.x + 12, y: pressed.y)]))
+        #expect(!PointingOverlay.isDrag(from: pressed, stroke: [CGPoint(x: pressed.x + 11.9, y: pressed.y)]))
+        // 门槛之上交矩形,之下交「点窗口」
+        #expect(PointingOverlay.gesture(tool: .screenshot, pressedAt: pressed, stroke: [CGPoint(x: pressed.x + 13, y: pressed.y)])
+            == .screenshot(CGRect(x: 100, y: 100, width: 13, height: 0)))
+        #expect(PointingOverlay.gesture(tool: .screenshot, pressedAt: pressed, stroke: [CGPoint(x: pressed.x + 11.9, y: pressed.y)])
+            == .screenshotWindow(pressed))
     }
 
     @Test("笔画采样:离上一个点不到 1pt 的点丢掉;整 1pt 与更远的加")
