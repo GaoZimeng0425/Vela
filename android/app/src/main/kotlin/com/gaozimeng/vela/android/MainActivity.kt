@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.chat.ChatModel
+import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
                     model = model,
                     chat = app.chat,
                     tasks = app.taskBoard,
+                    commands = app.commands,
                     approvals = app.approvals,
                     onChatPage = { ensureNotificationPermission() },
                     onPulseApprovals = app::pulseApprovals,
@@ -108,6 +110,7 @@ fun VelaApp(
     model: AppViewModel,
     chat: ChatModel,
     tasks: TaskBoardModel,
+    commands: CommandModel,
     approvals: ApprovalCenter,
     onChatPage: () -> Unit = {},
     onPulseApprovals: () -> Unit = {},
@@ -166,6 +169,7 @@ fun VelaApp(
                     macName = current.pairing.macName,
                     onOpenStatus = model::openStatus,
                     onOpenBoard = model::openBoard,
+                    commands = commands,
                     approvals = approvalState,
                     answeringIds = answering,
                     approvalNotice = approvalNotice,
