@@ -1,7 +1,19 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.R
 import com.gaozimeng.vela.android.ScanNotice
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ConversationState
@@ -26,6 +38,7 @@ import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.ToolGroup
 import com.gaozimeng.vela.android.proto.TurnHeader
 import com.gaozimeng.vela.android.proto.UserInput
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -385,5 +398,35 @@ internal fun ChatDisconnectedPreview() {
             macName = "测试的 Mac",
             onOpenStatus = {},
         )
+    }
+}
+
+/**
+ * 应用图标(自适应图标,`mipmap-anydpi-v26/ic_launcher.xml`):背景与前景按 216dp 画出来,
+ * 套圆形 mask(启动器最常见的形状)。守构图与用色:帆居中、完整没被裁、渐变方向对。
+ * Robolectric 画不出系统对 adaptive icon 的真实渲染(mask 由启动器套),真机桌面上的样子没验。
+ */
+@Preview(name = "Launcher icon", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun LauncherIconPreview() {
+    VelaTheme {
+        Box(Modifier.fillMaxSize().padding(DesignTokens.Spacing.xl.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(216.dp)
+                    .clip(CircleShape),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_background),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
     }
 }

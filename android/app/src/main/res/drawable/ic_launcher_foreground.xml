@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    应用图标的前景:帆(Vela 的 logo),与下面三处是同一条路径,四处手抄互认、改一处要同步其余三处:
+    Mac 应用图标 Resources/AppIcon.icon/Assets/mark.svg(本文件的出处)、菜单栏常驻图标
+    Sources/StatusSurface/MenuBarSail.swift、应用内图标 ui/icons/SailMark.kt(白色)。
+    自适应图标画布 108dp,系统按启动器形状裁,只有中心直径 66dp 的圆保证不被裁:
+    帧取 mark.svg 的 path 坐标(外接框 470 × 530,对角约 708),缩放 46 / 530 ≈ 0.0868 后
+    帆高 46dp、宽 41dp、对角约 61dp,落在安全圆里;translate(54,54) 把 path 坐标原点
+    (帆的锚点,与 Mac 图标 translate(512,512) 同一取法)放到画布中心,画出的内容即居中。
+    两条 path 的渐变在 SVG 里是 objectBoundingBox(各 path 外接框左上 → 右下),
+    VectorDrawable 是用户坐标系,按精确算出的外接框换算:
+    后帆 x -225…240、y -268…250 → (-225,-268)→(240,250);前帆 x -225…-24.64 → (-225,-268)→(-24.64,250)。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.0868"
+        android:scaleY="0.0868"
+        android:translateX="54"
+        android:translateY="54">
+        <path android:pathData="M -225,-250 L -225,220 Q -225,250 -195,250 L 215,250 Q 245,250 239,221 C 185,-40 -85,-150 -203,-260 Q -225,-280 -225,-250 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endColor="#F08A1C"
+                    android:endX="240"
+                    android:endY="250"
+                    android:startColor="#FFCB6B"
+                    android:startX="-225"
+                    android:startY="-268"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M -225,-250 L -225,220 Q -225,250 -195,250 L -65,250 C 45,110 -93,-157 -203,-260 Q -225,-280 -225,-250 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endColor="#FFC75E"
+                    android:endX="-24.64"
+                    android:endY="250"
+                    android:startColor="#FFDD9E"
+                    android:startX="-225"
+                    android:startY="-268"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>
