@@ -358,6 +358,11 @@ struct ConversationFlowFixtureTests {
                     rows: current.rows, draft: current.draft, running: current.running,
                     permissionMode: current.permissionMode, effort: current.effort, generation: current.generation)
             }
+            // 循环走满了(一步里变了十拍以上)还没收敛:如实报出来,不静默少记
+            switch RemoteConversationDelta.delta(from: mirror, to: rig.source.snapshot()) {
+            case .events(let left) where left.isEmpty: break
+            case let left: Issue.record("这一步变了十拍还没变完,还有没记下的:\(note) — \(left)")
+            }
             #expect(!received.isEmpty, "这一步什么都没变:\(note)")
             self.ledger = mirror
             for event in received { phone.apply(event) }

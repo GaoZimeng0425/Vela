@@ -50,7 +50,9 @@ public enum RemoteConversationDelta {
             removed.append(.with { $0.removed = id })
         }
         // 比账里最老的一行还靠前的新行不发(账里一行都没有就没有可比的,照发):手机没翻到那里,
-        // 按契约会忽略(after_id 不在手里,或插在最前而 more 为真),翻页时带回
+        // 按契约会忽略(after_id 不在手里,或插在最前而 more 为真),翻页时带回。
+        // 立论:比开流那一页更早的行不会从列表里消失(日志行不删,压缩只插分隔行;会删的本地行都排在末尾),
+        // 所以「账里最老的幸存行」就是那一页的第一行。哪天有删行落在那一页之前,这里的边界要重算
         let oldestIndex =
             ledger.rows.map(\.id).first(where: { currentByID[$0] != nil }).flatMap { currentIDs.firstIndex(of: $0) } ?? 0
         for (index, id) in currentIDs.enumerated() {
