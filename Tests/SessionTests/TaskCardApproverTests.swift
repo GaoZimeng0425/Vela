@@ -280,6 +280,9 @@ struct TaskCardApproverTests {
         second.cancel()
         third.cancel()
         #expect(await TestWaits.value(first) == .denied)
+        // 重负载下第二、三张的请求可能还没排上队(那时它们还不会挂出来):等第一张收完再补一刀
+        second.cancel()
+        third.cancel()
         #expect(await TestWaits.value(second) == .denied)
         #expect(await TestWaits.value(third) == .denied)
         #expect(center.pending.isEmpty)
@@ -389,8 +392,8 @@ struct TaskCardApproverTests {
         let id1 = try #require(center.pending.first?.requestID)
         let second = Task { await center.approver(for: "a").approve(reason: "r2", alwaysRule: nil) }
         let third = Task { await center.approver(for: "a").approve(reason: "r3", alwaysRule: nil) }
-        try? await Task.sleep(for: .milliseconds(30))
 
+        // 逐张处理:每一张都等到它挂出来再动手(排上的与没排上的,挂出来的次序一样)
         decide(center, taskID: "a", approved: true)  // 第一张:放行
         #expect(await TestWaits.value(first) == .allowed)
         await TestWaits.first(of: center.$pending) { $0.first?.reason == "r2" }
