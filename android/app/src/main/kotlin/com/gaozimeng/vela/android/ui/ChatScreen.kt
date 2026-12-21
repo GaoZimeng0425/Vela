@@ -119,14 +119,17 @@ fun ChatScreen(
 
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         if (chatState.rows.isEmpty() && pending.isEmpty()) {
-            // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)
-            Text(
-                text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
-                style = VelaType.body,
-                color = VelaColors.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
-            )
+            // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
+            // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
+            Box(Modifier.fillMaxSize().padding(bottom = bottomClear)) {
+                Text(
+                    text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
+                    style = VelaType.body,
+                    color = VelaColors.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
+                )
+            }
         }
         FeedList(
             feed = feed,
