@@ -43,12 +43,15 @@ public final class EventStore: Sendable {
     let db: DatabaseQueue
     /// 启动界线:打开库时库里最大的序号;不大于它的记录是上次进程留下的(第 10 节第 5 条)
     public let startupBoundary: Int
+    /// 落库前对 `summary` 与 `body` 字符串做的改写(ADR-0023 第 11 节);nil = 原样落库。装配根传
+    /// `SecretRedactor.redact`(与记忆、会话记录同一套规则);EventCore 不认识 Memory,只认这个闭包
+    private let textRedactor: (@Sendable (String) -> String)?
     /// 写入提交后的通知(见 `changes()`):只留最新一次,订阅方慢时合并成一次
     let writes = ChangeBroadcast<Void>(buffering: .bufferingNewest(1))
 
     /// 打开(必要时新建)日志库文件;目录不存在会先建。
     /// WAL + synchronous=NORMAL:每次事务只追加 -wal,不再反复建删 -journal;忙时最多等 2 秒。
-    public convenience init(url: URL) throws {
+    public convenience init(url: URL, textRedactor: (@Sendable (String) -> String)? = nil) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var configuration = Configuration()
         configuration.journalMode = .wal
@@ -56,20 +59,21 @@ public final class EventStore: Sendable {
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
         }
-        try self.init(queue: DatabaseQueue(path: url.path, configuration: configuration))
+        try self.init(queue: DatabaseQueue(path: url.path, configuration: configuration), textRedactor: textRedactor)
     }
 
     /// 内存库(只给测试用;进程退出即丢,组装根不拿它兜底——没落盘就不投递)
-    public static func inMemory() -> EventStore {
+    public static func inMemory(textRedactor: (@Sendable (String) -> String)? = nil) -> EventStore {
         do {
-            return try EventStore(queue: DatabaseQueue())
+            return try EventStore(queue: DatabaseQueue(), textRedactor: textRedactor)
         } catch {
             preconditionFailure("内存日志库打不开:\(error)")
         }
     }
 
-    private init(queue: DatabaseQueue) throws {
+    private init(queue: DatabaseQueue, textRedactor: (@Sendable (String) -> String)? = nil) throws {
         db = queue
+        self.textRedactor = textRedactor
         try Self.migrator.migrate(queue)
         startupBoundary = try queue.read { try Self.maxSeq($0) }
     }
@@ -128,11 +132,15 @@ public final class EventStore: Sendable {
     /// 一次事务:去重 → 取序号 → 写 event + 它的全部 delivery(待取)。
     /// 返回盖过章的事件;同 (source, id) 已收过返回 nil(不占序号)。其他失败抛错,什么都没写。
     /// rootSeq 为 nil = 入口事件,根就是自己。
+    /// 落库前抹密钥(ADR-0023 第 11 节):`summary` 与 `body` 的字符串叶子过一遍 `textRedactor`,写进库里的这份是占位符;
+    /// 返回的盖章事件仍是原值——内存里的流转、来源手里的回执不受影响。旧数据不回溯。
     func append(
         _ event: SourceEvent, source: String, hops: Int, rootSeq: Int?,
         recordedAt: TimeInterval, targets: [String]
     ) throws -> SubscriberEvent? {
-        let body = try String(decoding: JSONEncoder().encode(event.body), as: UTF8.self)
+        let summary = textRedactor.map { $0(event.summary) } ?? event.summary
+        let bodyValue = textRedactor.map { Self.redactLeaves(event.body, with: $0) } ?? event.body
+        let body = try String(decoding: JSONEncoder().encode(bodyValue), as: UTF8.self)
         do {
             let stamped = try db.write { db -> SubscriberEvent? in
                 let duplicate = try Bool.fetchOne(db, sql: "SELECT 1 FROM event WHERE source = ? AND id = ?",
@@ -145,7 +153,7 @@ public final class EventStore: Sendable {
                     INSERT INTO event (seq, source, id, type, subject, summary, body, link, occurredAt, recordedAt, hops, rootSeq)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, arguments: [
-                        seq, source, stamped.id, stamped.type, stamped.subject, stamped.summary, body,
+                        seq, source, stamped.id, stamped.type, stamped.subject, summary, body,
                         stamped.link?.absoluteString, stamped.occurredAt, recordedAt, hops, stamped.rootSeq,
                     ])
                 for node in targets {
@@ -158,6 +166,17 @@ public final class EventStore: Sendable {
             return stamped
         } catch let error as DatabaseError where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE {
             return nil  // 并发写入撞上唯一索引:同样算重复
+        }
+    }
+
+    /// 对 body 的所有字符串叶子过一遍抹除器(ADR-0023 第 11 节):解码后再逐叶子改写、最后整体编码——
+    /// 不在编码后的 JSON 文本上直接替换:键名、转义(`\uXXXX`)、JSON 结构不会被伤到。键名、数字、布尔、null 不动。
+    private static func redactLeaves(_ value: JSON, with redactor: @Sendable (String) -> String) -> JSON {
+        switch value {
+        case .null, .bool, .number: return value
+        case .string(let text): return .string(redactor(text))
+        case .array(let items): return .array(items.map { redactLeaves($0, with: redactor) })
+        case .object(let fields): return .object(fields.mapValues { redactLeaves($0, with: redactor) })
         }
     }
 

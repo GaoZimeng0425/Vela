@@ -324,7 +324,9 @@ final class AppEnvironment: ObservableObject {
         let startupLoad = triggerReloader.reloadRoutes()
         let initialTable = routeLoader.current
         do {
-            let eventStore = try EventStore(url: VelaHome.url("events.sqlite"))
+            // 落库前抹密钥(ADR-0023 第 11 节):与记忆、会话记录同一套规则(SecretRedactor);hub 内存里的流转仍是原值,
+            // 节点取件与查询读回的是占位符。旧数据不回溯
+            let eventStore = try EventStore(url: VelaHome.url("events.sqlite"), textRedactor: SecretRedactor.redact)
             self.eventHub = EventHub(store: eventStore, routes: initialTable, onProblem: reportEventProblem)
         } catch {
             // 不拿内存库兜底:没落盘就不投递。hub 照常构造,但所有事件拒收并报错

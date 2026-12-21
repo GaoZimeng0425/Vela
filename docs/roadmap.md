@@ -26,6 +26,7 @@
 | 任务看板 | 每件任务一张卡,由事件重放算出,列 = 已派 → 进行中 ⇄ 等放行 → 完成 / 失败 / 已停止;卡上记谁推的、何时推的(ADR-0024 4.6) |
 | 记忆 | `~/.vela/memory/` 下的 Markdown,三类:任务档案(任务结束时程序写)、检查点存档、笔记(主 Agent 经工具写);每次请求带一份记忆目录;像密钥的字符串换成占位符(ADR-0024 4.9) |
 | 会话记录 | 听写与语音原话按场记成 JSONL 落 `~/.vela/sessions/`(语音一句一个文件),保留 30 天、录音 7 天;主 Agent 的记录是分段的一本账(ADR-0020、ADR-0024) |
+| 事件日志 | hub 的事件逐条落 `~/.vela/events.sqlite`(ADR-0023 第 10 节),任务看板由它重放、重启的投递靠它不丢;落库前把 `summary` 与 `body` 里像密钥的串换成占位符,与记忆同一套规则(ADR-0023 第 11 节) |
 | MCP 与 skill | 2026-12-17 起(ADR-0016 第 1、3 条、ADR-0018)。用户可以在 `~/.vela/agents/<id>.json` 里定义新的干活 Agent,或覆盖内建的;`~/.vela/skills/` 放 skill(一份 markdown 指令文档),按名引用,开工时拼进系统提示词;`~/.vela/mcp.json` 定义 MCP server(本地的或远程的),按名挂载,工具以 `mcp__<server>__<tool>` 进该 agent 的工具目录,每件任务里第一次用都要放行。设置界面 2026-12-20 起在设置窗口的「Agent 配置」页(ADR-0038):agent 的配置文件、skill、MCP server 的定义、钩子规则都能在那里增删改,保存后立刻生效;运行中也可用 `/reload` 重新读(手动,不自动监视,ADR-0031)。主 Agent 也能用 skill(ADR-0030):系统提示词常驻 skill 目录,`load_skill` 按需取正文,消息里写 `$名字` 点名。2026-12-19 起主 Agent 与干活 Agent 同一种配置(ADR-0037):`~/.vela/agents/main.json` 同名覆盖内建的主 Agent,提示词、工具名单、skill、MCP 都能配,内建的默认 `mcp` 为空;挂上的 MCP 工具调用要放行,放行条出在对话窗口里(没在真机上验过) |
 
 **有代码、未接线**:HandToken(实现在 `EventCore`,生产代码没有调用方);`VELA_EVENT_DEMO=1` 的示例 tick(默认路由表里无人接,只记录不唤醒)。
