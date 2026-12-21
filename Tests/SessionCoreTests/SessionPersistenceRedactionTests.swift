@@ -84,6 +84,17 @@ struct SessionPersistenceRedactionTests {
         return nil
     }
 
+    /// 自有记录载荷里某个键的字符串数组元素
+    private func pluginArrayTexts(_ events: [SessionEvent], type: String, key: String) -> [String] {
+        for event in events {
+            if case .plugin(let record) = event.data, record.type == type,
+               case .object(let fields) = record.data, case .array(let items) = fields[key] {
+                return items.compactMap { if case .string(let text) = $0 { return text } else { return nil } }
+            }
+        }
+        return []
+    }
+
     private func firstToolCall(_ events: [SessionEvent]) -> ToolCallData? {
         for event in events {
             if case .toolCall(let data) = event.data { return data }
@@ -124,7 +135,7 @@ struct SessionPersistenceRedactionTests {
         // 内存里的日志还是原文(运行中循环手里的那份不动)
         let memory = session.snapshotEvents()
         #expect(messageTexts(memory).allSatisfy { $0.contains(Self.secret) })
-        #expect(streamChunkTexts(memory).contains(Self.secret))
+        #expect(streamChunkTexts(memory).contains { $0.contains(Self.secret) })
         #expect(pluginText(memory, type: "vela/observation", key: "text")?.contains(Self.secret) == true)
         #expect(pluginText(memory, type: "vela/gate", key: "reason")?.contains(Self.secret) == true)
         #expect(firstToolCall(memory)?.arguments.contains(Self.secret) == true)
@@ -248,6 +259,57 @@ struct SessionPersistenceRedactionTests {
         try await handle.close()
         // 一万字整段过一次抹除器,不切块、不逐字节、不重复;SecretRedactor.redact 自身的线性由 MemoryTests 钉住
         #expect(recorder.lengths == [10_000])
+    }
+
+    @Test("收尾与错误记录也抹:task-run-end 的结论/补充/没读捎话,retry 的错误,dictation-end 的原因")
+    func runEndAndErrorRecordsRedacted() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, binding) = try makeStack(root, redactor: Self.fakeRedactor)
+        let session = try store.create("e")
+        try session.append(.plugin(PluginRecord(type: "vela/task-run-end", data: .object([
+            "result": .string("completed"), "conclusion": .string("结论:口令 \(Self.secret) 已改好"),
+            "failureReason": .null, "detail": .null, "noticesRead": .number(1),
+            "unreadNotices": .array([.string("捎话里有 \(Self.secret)"), .string("没有密钥的一条")]),
+            "usage": .null]))))
+        try session.append(.plugin(PluginRecord(type: "vela/task-run-end", data: .object([
+            "result": .string("failed"), "failureReason": .string("error"), "detail": .string("命令 \(Self.secret) 跑挂了"),
+            "noticesRead": .number(0), "unreadNotices": .array([])]))))
+        try session.append(.plugin(PluginRecord(type: "vela/retry", data: .object([
+            "attempt": .number(1), "delayMs": .number(500), "error": .string("请求挂着 \(Self.secret) 被拒")]))))
+        try session.append(.plugin(PluginRecord(type: "vela/dictation-end", data: .object([
+            "outcome": .string("failed"), "reason": .string("注入失败:\(Self.secret)"), "totalMs": .number(9)]))))
+        #expect(try await store.flush(session) == true)
+
+        // 内存里的日志还是原文(数组元素也是)
+        let memory = session.snapshotEvents()
+        #expect(pluginText(memory, type: "vela/task-run-end", key: "conclusion")?.contains(Self.secret) == true)
+        #expect(pluginText(memory, type: "vela/task-run-end", key: "detail")?.contains(Self.secret) == true)
+        let notices = pluginArrayTexts(memory, type: "vela/task-run-end", key: "unreadNotices")
+        #expect(notices.count == 2)
+        #expect(notices.contains { $0.contains(Self.secret) })
+        #expect(pluginText(memory, type: "vela/retry", key: "error")?.contains(Self.secret) == true)
+        #expect(pluginText(memory, type: "vela/dictation-end", key: "reason")?.contains(Self.secret) == true)
+
+        // 盘上:自由文本全换成占位符;结构字段(failureReason 的枚举写法)原样
+        let disk = try logFile(root, "e")
+        #expect(!disk.contains(Self.secret))
+        #expect(disk.contains(Self.mark))
+        #expect(disk.contains("\"failureReason\":\"error\""))
+        #expect(disk.contains("没有密钥的一条"))
+
+        // 读回来是抹过的
+        let reborn = try makeBackend(root, redactor: Self.fakeRedactor)
+        let reader = try await reborn.open("e", access: .read)
+        let back = try await reader.read()
+        #expect(pluginText(back, type: "vela/task-run-end", key: "conclusion")?.contains(Self.mark) == true)
+        #expect(pluginArrayTexts(back, type: "vela/task-run-end", key: "unreadNotices").contains { $0.contains(Self.mark) })
+        #expect(pluginArrayTexts(back, type: "vela/task-run-end", key: "unreadNotices").contains("没有密钥的一条"))
+        #expect(pluginText(back, type: "vela/retry", key: "error")?.contains(Self.mark) == true)
+        #expect(pluginText(back, type: "vela/dictation-end", key: "reason")?.contains(Self.mark) == true)
+        try await reader.close()
+        store.remove("e")
+        await waitUntilClosed(binding, "e")
     }
 
     // MARK: 投影缓存文档

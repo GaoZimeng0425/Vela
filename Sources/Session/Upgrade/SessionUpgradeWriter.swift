@@ -87,6 +87,8 @@ enum SessionUpgradeWriter {
     }
 
     /// 写暂存:create → append(含自动补的尾标记)→ flush → close。返回暂存文件的路径。
+    /// 有意不接落盘抹除器(ADR-0033 第 12 节):这里写的内容都是升级前的旧记录转出来的,
+    /// 口径是旧数据不回溯改写;接了会把核对用的模型历史也抹乱。别当漏洞修。
     static func stage(root: URL, log: SessionLog) async throws -> URL {
         let persistence = try JSONLSessionPersistence(root: root)
         let handle = try await persistence.create(header: log.header, inheritedEventCount: nil)

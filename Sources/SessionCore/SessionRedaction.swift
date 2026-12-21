@@ -99,12 +99,16 @@ extension SessionEventData {
     }
 
     /// 自有记录载荷里的自由文本键。键名表只覆盖有正文的记录:观察的文字(给模型看的那份是
-    /// user/message,上面已抹)、门控的理由(里面有命令原文)、听写终稿;谱系、重试、请求尾部
-    /// 等结构或机器文本不动
+    /// user/message,上面已抹)、门控的理由(里面有命令原文)、听写终稿、任务收尾的结论与失败
+    /// 补充及没读的捎话原文(同样的捎话在 user/message 与收件口缓存里都抹了)、重试与听写收尾
+    /// 的错误描述(提供方/应用的报错偶尔回显请求内容)。谱系、请求尾部等结构或机器文本不动
     private static let pluginTextKeys: [String: Set<String>] = [
         "vela/observation": ["text"],
         "vela/gate": ["reason"],
         "vela/utterance": ["text"],
+        "vela/task-run-end": ["conclusion", "detail", "unreadNotices"],
+        "vela/retry": ["error"],
+        "vela/dictation-end": ["reason"],
     ]
 }
 
@@ -152,26 +156,29 @@ extension AssistantToolCallChunkRun {
 }
 
 /// 投影缓存行值(折好的状态的 JSONValue)的自由文本替换:收件口队列里的消息、聊天行的文本、
-/// 任务步的一句话结果。键名表跨投影取并集——这些键在五份投影的状态里只挂在自由文本上
-/// (「assistant」「notice」是 ChatFeed.Kind(Sources/Session)合成 Codable 的 case 键,
-/// 「_0」是它无标签关联值的键;本模块在 Session 下面,类型引不到,键名写死在这里)。
+/// 任务步的一句话结果。键名表跨投影取并集——这些键在五份投影的状态里只挂在自由文本上。
+/// ChatFeed.Kind 与 ToolStatus(Sources/Session)的合成 Codable 把关联值文本嵌在 case 键下的
+/// `_0` 里(工具行的 status 装的是工具结果正文),由 `_0` 命中;「assistant」「notice」「ok」
+/// 「failed」是同一条规则的兜底——万一哪天 case 名下直接是字符串也盖住。本模块在 Session 下面,
+/// 类型引不到,键名写死在这里;真实形状由 ChatProjectionTests 的钉子测试钉住。
 enum SessionStateRedaction {
-    static let freeTextKeys: Set<String> = ["text", "arguments", "summary", "note", "assistant", "notice", "_0"]
+    static let freeTextKeys: Set<String> = ["text", "arguments", "summary", "note", "assistant", "notice", "_0", "ok", "failed"]
 
     static func redacting(_ value: JSONValue, _ transform: (String) -> String) -> JSONValue {
         redactingJSONValue(value, keys: freeTextKeys, transform)
     }
 
-    /// 键名在 keys 里的字符串值过一遍抹除器;对象与数组照常递归,其余原样。
-    /// 自有记录的载荷也走它(键由各记录类型自己的表给)
+    /// 键名在 keys 里的那一层:字符串值过一遍抹除器,字符串数组的每个元素也过(vela/task-run-end 的
+    /// unreadNotices 是捎话原文数组);命中的键下若是对象(合成编码把文本嵌在 case 键下的 `_0` 里),
+    /// 里面的键照常按表判。没命中的键原样或照常递归。自有记录的载荷也走它(键由各记录类型自己的表给)
     static func redactingJSONValue(_ value: JSONValue, keys: Set<String>, _ transform: (String) -> String) -> JSONValue {
         switch value {
         case .object(let fields):
             var result: [String: JSONValue] = [:]
             result.reserveCapacity(fields.count)
             for (key, item) in fields {
-                if keys.contains(key), case .string(let text) = item {
-                    result[key] = .string(transform(text))
+                if keys.contains(key) {
+                    result[key] = redactingKeyedValue(item, keys: keys, transform)
                 } else {
                     result[key] = redactingJSONValue(item, keys: keys, transform)
                 }
@@ -181,6 +188,22 @@ enum SessionStateRedaction {
             return .array(items.map { redactingJSONValue($0, keys: keys, transform) })
         case .null, .bool, .string, .number:
             return value
+        }
+    }
+
+    /// 键名命中那一层的值:字符串抹;字符串数组逐元素抹(只这一层);其余(对象、数字、null)
+    /// 照常递归,里面的键再按表判
+    private static func redactingKeyedValue(_ value: JSONValue, keys: Set<String>, _ transform: (String) -> String) -> JSONValue {
+        switch value {
+        case .string(let text):
+            return .string(transform(text))
+        case .array(let items):
+            return .array(items.map { item in
+                if case .string(let text) = item { return .string(transform(text)) }
+                return redactingJSONValue(item, keys: keys, transform)
+            })
+        case .null, .bool, .number, .object:
+            return redactingJSONValue(value, keys: keys, transform)
         }
     }
 }
