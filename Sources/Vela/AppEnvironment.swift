@@ -221,21 +221,27 @@ final class AppEnvironment: ObservableObject {
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
+        // 事件地基的问题怎么告诉用户(下面建会话核心就要用)
+        let notice = EventProblemNotice { text in
+            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
+        }
+        // 跑脚本的沙箱(ADR-0025 二期·甲)套不上时:记一行调试日志 + 状态浮窗报一次
+        let scriptSandboxAnnounce: @Sendable (String) -> Void = { text in
+            DebugLog.write("ScriptSandbox \(text)")
+            notice.announce(.error(text, area: .node))
+        }
         // 工具注册表(九个动作工具 + wait_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
+            scripts: ShellScriptRunner(announce: scriptSandboxAnnounce),
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
             context: contextState,
             // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作之前,
             // 前台不是动作目标就先等用户停手、把它切过来
             foreground: .live(target: actionTarget))
-        // 事件地基的问题怎么告诉用户(下面建会话核心就要用)
-        let notice = EventProblemNotice { text in
-            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
-        }
         // 会话核心(ADR-0033):~/.vela/sessions 下一场会话一个 JSONL——主 Agent 的对话、干活任务、听写都在这里;
         // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
         let sessionsRoot = VelaHome.url("sessions")
@@ -386,8 +392,11 @@ final class AppEnvironment: ObservableObject {
             chatFeed.addNotice(problem)
             notice.announce(.error(problem, area: .storage))
         }
-        // 文本优先:观察不带图。快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
-        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() })
+        // 文本优先:观察平时不带图;只有用户指点的截图(PointingScreenshots)在下一次观察带一次。
+        // 快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
+        let pointingScreenshots = PointingScreenshots()
+        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() },
+                                         screenshot: { [pointingScreenshots] in await pointingScreenshots.take() })
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
@@ -411,7 +420,7 @@ final class AppEnvironment: ObservableObject {
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
                 // 后台命令(ADR-0039):每件任务一份登记处,run_script 放后台的命令记在这里,任务结束全部终止
-                backgroundScripts: { ScriptJobs(runner: ShellScriptRunner()) })
+                backgroundScripts: { ScriptJobs(runner: ShellScriptRunner(announce: scriptSandboxAnnounce)) })
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
@@ -441,7 +450,9 @@ final class AppEnvironment: ObservableObject {
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
-            releasePointing: { snapshotter.releasePointing() }, archiver: memoryArchiver))
+            releasePointing: { snapshotter.releasePointing() },
+            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
+            power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
         self.agents = agents
         // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
         // 派出去的活,任务结果带上这段时间的问题
@@ -458,7 +469,10 @@ final class AppEnvironment: ObservableObject {
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
                             releasePrevious: { [agents] in agents.pins.replaceBeforeNewPointing() },  // 上一句钉住的先放,再认这一句的
-                            drop: { snapshotter.releasePointing() }))
+                            drop: { snapshotter.releasePointing() },
+                            // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
+                            captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
+            screenshots: pointingScreenshots)
         self.pointing = pointing
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, sessions: sessions,
@@ -552,9 +566,7 @@ final class AppEnvironment: ObservableObject {
         // Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话、或手动压缩在进行时占着(转述任务结果等不占)
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
-        main.onRunningChanged = { [weak agents] running in
-            if !running { agents?.settlePointing() }
-        }
+        // 主 Agent 忙闲的接线(放指点、防睡保跑)在 AgentAssembly 里;AppEnvironment 不另挂一遍
         if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
             let hub = eventHub
             Task.detached {

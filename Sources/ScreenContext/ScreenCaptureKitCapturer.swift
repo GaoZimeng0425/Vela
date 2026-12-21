@@ -24,7 +24,7 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
         } else {
             title = ""
         }
-        let shot = await screenshotJPEG()
+        let shot = await screenshotJPEG(crop: nil)
         return ContextPack(
             frontmostApp: app?.localizedName ?? "(未知)",
             frontmostBundleID: app?.bundleID ?? "",
@@ -36,17 +36,35 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
 
     /// 只截图(look 用):不碰 AX——前台应用卡死时也不会在主线程上挂住(评审 L1)。
     public func screenshot() async -> Data? {
-        await screenshotJPEG()
+        await screenshotJPEG(crop: nil)
     }
 
-    /// 主屏(优先 origin==zero)截图 → JPEG;失败返回 nil(大脑降级纯文本)。
-    private func screenshotJPEG() async -> Data? {
+    /// 只截一块(指点的截图工具用,ADR-0019 决策 4):与整屏同一条路——排除 Vela 自己的窗口、
+    /// 点分辨率 1:1、JPEG 0.35。rect 是屏幕点(CG 全局坐标):取与它相交最大的那块屏、裁到相交部分,
+    /// 跨两块屏时拿到的是它大部分所在的那块。没有相交的屏 = nil
+    public func screenshot(in rect: CGRect) async -> Data? {
+        await screenshotJPEG(crop: rect)
+    }
+
+    /// 主屏(优先 origin==zero)或给定范围截图 → JPEG;失败返回 nil(大脑降级纯文本)。
+    private func screenshotJPEG(crop: CGRect?) async -> Data? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = content.displays.first(where: { $0.frame.origin == .zero }) ?? content.displays.first else {
-                return nil
+            let display: SCDisplay
+            if let crop {
+                // 与范围相交最大的那块屏;完全不相交 = 范围不在任何屏上
+                guard let picked = content.displays
+                    .map({ ($0, $0.frame.intersection(crop)) })
+                    .max(by: { $0.1.width * $0.1.height < $1.1.width * $1.1.height }),
+                    picked.1.width > 0, picked.1.height > 0 else { return nil }
+                display = picked.0
+            } else {
+                guard let primary = content.displays.first(where: { $0.frame.origin == .zero }) ?? content.displays.first else {
+                    return nil
+                }
+                display = primary
             }
-            // 排除 Vela 自己(对话窗口、状态浮窗):对话窗口留在前面时截到的仍是底下要操作的应用
+            // 排除 Vela 自己(对话窗口、状态浮窗、指点的覆盖窗与工具栏):对话窗口留在前面时截到的仍是底下要操作的应用
             let ownPID = ProcessInfo.processInfo.processIdentifier
             let own = content.applications.filter { $0.processID == ownPID }
             let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
@@ -56,12 +74,28 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
             config.showsCursor = true
             config.capturesAudio = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            // 票 C1:锁屏/显示器切换瞬间的整幅同色假帧按采集失败处理,不喂给视觉模型
-            guard !FrameVitality.isUniformFrame(image) else { return nil }
-            let rep = NSBitmapImageRep(cgImage: image)
+            // 票 C1:锁屏/显示器切换瞬间的整幅同色假帧按采集失败处理,不喂给视觉模型;
+            // 裁块不查——用户框住一块纯色的窗口是正常内容,不是假帧
+            if crop == nil, FrameVitality.isUniformFrame(image) { return nil }
+            let rep = NSBitmapImageRep(cgImage: Self.cropped(image: image, display: display.frame, crop: crop))
             return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.35])
         } catch {
             return nil
         }
+    }
+
+    /// 裁剪的像素范围:屏幕点 rect 与显示器相交的部分换到图像像素——图像 = 显示器点 1:1,
+    /// 原点是显示器左上(与 CG 窗口坐标同向)。不相交 = nil。纯函数,测试直接打
+    nonisolated static func cropRect(for crop: CGRect, in display: CGRect) -> CGRect? {
+        let visible = display.intersection(crop)
+        guard visible.width > 0, visible.height > 0 else { return nil }
+        return CGRect(x: visible.minX - display.minX, y: visible.minY - display.minY,
+                      width: visible.width, height: visible.height)
+    }
+
+    /// 整幅或裁到范围;兜底裁不出时给整幅(有图总比没图强)
+    private static func cropped(image: CGImage, display: CGRect, crop: CGRect?) -> CGImage {
+        guard let crop, let pixel = cropRect(for: crop, in: display) else { return image }
+        return image.cropping(to: pixel) ?? image
     }
 }

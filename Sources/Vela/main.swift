@@ -85,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !CommandLine.arguments.contains("--selftest") else { return }
         AppEnvironment.shared.agents.waitForMemoryWrites(timeout: .seconds(2))
+        // 放掉防睡保跑的电源断言(ADR-0017 第 5 条前半句:绝不常驻)
+        AppEnvironment.shared.agents.releasePowerForExit()
         // 停掉 hooks.json 的监视(自动重读)
         AppEnvironment.shared.hooks.stopWatching()
         // 断开 Webhook 连接、撤定时闹钟,最多等 1 秒
