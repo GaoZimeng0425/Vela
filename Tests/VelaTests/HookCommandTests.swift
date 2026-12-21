@@ -112,6 +112,35 @@ struct HookCommandTests {
         #expect(captured.current == event.hookInput.encoded())
     }
 
+    @Test("载荷临时文件只有本人可读写(0600)")
+    func tempFilePermissions() async throws {
+        let captured = Captured()
+        let kit = try make { command in
+            guard let path = Self.payloadPath(of: command) else { return ScriptResult(exitCode: 0, output: "") }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+            let mode = (attrs?[.posixPermissions] as? NSNumber)?.uint16Value ?? 0
+            captured.set(String(mode, radix: 8))
+            return ScriptResult(exitCode: 0, output: "")
+        }
+        defer { clean(kit) }
+        try write(#"{"hooks": {"tools/pre-execute": [{"command": "cat"}]}}"#, to: kit.url)
+        let events = LoopEvents()
+        await kit.mounting.mount(events)
+        _ = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
+        #expect(captured.current == "600")
+    }
+
+    @Test("非零退出的报错带输出尾部:超过 200 字截断,前面带省略号")
+    func exitReasonTail() async throws {
+        let kit = try make { _ in ScriptResult(exitCode: 1, output: String(repeating: "x", count: 300)) }
+        defer { clean(kit) }
+        try write(#"{"hooks": {"tools/pre-execute": [{"command": "guard"}]}}"#, to: kit.url)
+        let events = LoopEvents()
+        await kit.mounting.mount(events)
+        _ = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
+        #expect(kit.notes.all == ["钩子 命令:guard(tools/pre-execute)失败:退出码 1:…\(String(repeating: "x", count: 200))"])
+    }
+
     @Test("标准输出按 MCP 钩子同一条路翻译:回执 JSON 成结论;翻译不成报一条当没意见")
     func replyTranslation() async throws {
         let kit = try make { _ in ScriptResult(exitCode: 0, output: #"{"block": "不许删"}"#) }

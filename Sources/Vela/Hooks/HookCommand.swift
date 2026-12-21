@@ -14,11 +14,12 @@ enum HookCommand {
         LoopExternalCaller(
             call: { [announce] input in
                 // 载荷经临时文件进标准输入:`exec < 文件` 把当前 shell 的 stdin 换成它,换行后的命令不论什么结构都读得到。
-                // 走文件不走命令串:载荷可能有几十上百 KB,塞进 argv 会撞上参数长度的上限
+                // 走文件不走命令串:载荷可能有几十上百 KB,塞进 argv 会撞上参数长度的上限。
+                // 原子写,创建时就是 0600:载荷里有会话内容,别的用户读不得
                 let file = FileManager.default.temporaryDirectory
                     .appendingPathComponent("vela-hook-\(UUID().uuidString)")
                 do {
-                    try Data(input.encoded().utf8).write(to: file)
+                    try RegularFile.write(Data(input.encoded().utf8), to: file)
                 } catch {
                     return Self.failed(rule, input: input, reason: "载荷写不成临时文件:\(error)", announce: announce)
                 }
