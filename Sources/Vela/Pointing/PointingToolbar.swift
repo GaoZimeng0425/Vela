@@ -224,8 +224,7 @@ struct PointingToolbarView: View {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 Text("\(tool.number)")
                     .font(DesignTokens.Typography.lead)
-                // 圈选用虚线圆圈,不用 `lasso`:那个符号带个小尾巴,像个聊天气泡
-                Image(systemName: tool == .pin ? "pin" : "circle.dashed")
+                Image(systemName: Self.icon(for: tool))
                     .font(DesignTokens.Typography.iconSm)
             }
             .foregroundStyle(loaded ? DesignTokens.Colors.primary : DesignTokens.Colors.textSecondary)
@@ -239,12 +238,22 @@ struct PointingToolbarView: View {
         .help(help(for: tool))
     }
 
+    /// 圈选用虚线圆圈,不用 `lasso`:那个符号带个小尾巴,像个聊天气泡(2026-12-20 定)
+    private static func icon(for tool: PointingTool) -> String {
+        switch tool {
+        case .pin: "pin"
+        case .lasso: "circle.dashed"
+        case .screenshot: "camera.viewfinder"
+        }
+    }
+
     /// 悬停提示写清按了会怎样,带上工具键(DESIGN.md「Voice & Content Strategy」:动词短语、半角标点)
     private func help(for tool: PointingTool) -> String {
         let key = model.keyLabels[tool].map { "(\($0))" } ?? ""
         switch tool {
         case .pin: return "图钉\(key):点一个元素,可以连点几个;再点一下卸下"
         case .lasso: return "圈选\(key):围着它画一圈,画完自动卸下"
+        case .screenshot: return "截图\(key):拖一个框截那一块,点一下截整个窗口;截一张自动卸下"
         }
     }
 }

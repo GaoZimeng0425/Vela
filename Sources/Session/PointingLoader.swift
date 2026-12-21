@@ -61,14 +61,14 @@ public struct PointingLoader: Equatable, Sendable {
         return true
     }
 
-    /// 手势做完,`tool` 是开始时装填着的那个。圈选画完一圈就卸(两路都卸,键还按着也算卸了:
-    /// 要再圈一处得再按一次);图钉留着——工具栏点的、按住工具键的都能连点几个,前者再点一下卸,后者松键卸
+    /// 手势做完,`tool` 是开始时装填着的那个。圈选画完一圈、截图截完一张就卸(两路都卸,键还按着也算卸了:
+    /// 要再做一处得再按一次);图钉留着——工具栏点的、按住工具键的都能连点几个,前者再点一下卸,后者松键卸
     public mutating func gestureEnded(with tool: PointingTool) {
         guard gesturing else { return }
         gesturing = false
-        guard tool == .lasso else { return }
+        guard tool == .lasso || tool == .screenshot else { return }
         sticky = nil
-        held.removeAll { $0 == .lasso }
+        held.removeAll { $0 == tool }
     }
 
     /// 手势作废(Esc、会话结束):什么都不卸,装填照旧,由调用方接着处理
