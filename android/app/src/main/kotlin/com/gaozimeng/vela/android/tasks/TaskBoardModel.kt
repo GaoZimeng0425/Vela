@@ -97,17 +97,31 @@ class TaskBoardModel(
         }
     }
 
+    private val _detailMisses = MutableStateFlow<Set<String>>(emptySet())
+
+    /** 整份没取到的任务号(详情页用它把「正在取全部」那句换成如实的话);取到了就摘掉 */
+    val detailMisses: StateFlow<Set<String>> = _detailMisses.asStateFlow()
+
     /** 点开一张卡:取整份(全部步进);详情页开着时也会因流上的更新被 [refreshDetails] 跟上 */
     fun openTask(taskId: String) {
         _notice.value = null
         scope.launch {
             when (val outcome = stream.getTask(taskId)) {
                 is TaskStream.TaskOutcome.Loaded ->
-                    synchronized(detailsLock) { _details.value = _details.value + (taskId to outcome.card) }
+                    synchronized(detailsLock) {
+                        _details.value = _details.value + (taskId to outcome.card)
+                        _detailMisses.value = _detailMisses.value - taskId
+                    }
 
-                TaskStream.TaskOutcome.NoSuchTask -> _notice.value = TaskNotice.NoSuchTask
+                TaskStream.TaskOutcome.NoSuchTask -> {
+                    synchronized(detailsLock) { _detailMisses.value = _detailMisses.value + taskId }
+                    _notice.value = TaskNotice.NoSuchTask
+                }
 
-                TaskStream.TaskOutcome.Failed -> _notice.value = TaskNotice.DetailFailed
+                TaskStream.TaskOutcome.Failed -> {
+                    synchronized(detailsLock) { _detailMisses.value = _detailMisses.value + taskId }
+                    _notice.value = TaskNotice.DetailFailed
+                }
             }
         }
     }

@@ -243,9 +243,11 @@ fun TaskDetailScreen(
     LaunchedEffect(taskId) { model.openTask(taskId) }
     val state by model.tasks.collectAsStateWithLifecycle()
     val details by model.details.collectAsStateWithLifecycle()
+    val misses by model.detailMisses.collectAsStateWithLifecycle()
     val stepDetail by model.stepDetail.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
 
+    val loadFailed = taskId in misses
     val streamCard = state.cards.firstOrNull { it.taskId == taskId } ?: state.olderFinished.firstOrNull { it.taskId == taskId }
     val card = details[taskId] ?: streamCard
 
@@ -272,7 +274,7 @@ fun TaskDetailScreen(
             }
             if (card == null) {
                 Text(
-                    text = "读取中…",
+                    text = if (loadFailed) "读不出这件任务的详情。" else "读取中…",
                     style = VelaType.body,
                     color = VelaColors.textSecondary,
                     modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
@@ -282,6 +284,7 @@ fun TaskDetailScreen(
                     card = card,
                     now = now,
                     loadedFull = details.containsKey(taskId),
+                    loadFailed = loadFailed,
                     pendingApproval = pendingApproval,
                     onAnswerApproval = onAnswerApproval,
                     onStop = { model.stop(taskId) },
@@ -315,6 +318,7 @@ internal fun TaskDetailList(
     card: TaskCard,
     now: Long,
     loadedFull: Boolean,
+    loadFailed: Boolean,
     pendingApproval: ApprovalRequest?,
     onAnswerApproval: ((ApprovalDecision) -> Unit)?,
     onStop: (() -> Unit)?,
@@ -361,10 +365,14 @@ internal fun TaskDetailList(
                 }
             }
         }
-        // 整份还没到、流上的卡又只带了部分步进:说一声正在取全部
+        // 整份还没到、流上的卡又只带了部分步进:说一声(取不到就照实说)
         if (!loadedFull && card.stepsList.size < card.stepCount) {
             item(key = "loading-steps") {
-                Text(text = "正在取全部步骤…", style = VelaType.caption, color = VelaColors.textTertiary)
+                Text(
+                    text = if (loadFailed) "整份没取到,这里只有流上最近的步骤。" else "正在取全部步骤…",
+                    style = VelaType.caption,
+                    color = VelaColors.textTertiary,
+                )
             }
         }
         item(key = "steps-header") {

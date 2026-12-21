@@ -152,7 +152,7 @@ class TaskBoardModelTest {
             assertEquals("t1", mac.getTaskRequests.single().taskId)
         }
 
-    /** 点开不在流上的任务号:提示没有这件任务 */
+    /** 点开不在流上的任务号:提示没有这件任务,并记下整份没取到(取到了就摘掉) */
     @Test
     fun openingAnUnknownTaskReportsIt() =
         runBlocking {
@@ -162,6 +162,14 @@ class TaskBoardModelTest {
 
             awaitUntil { model.notice.value == TaskNotice.NoSuchTask }
             assertTrue(model.details.value.isEmpty())
+            assertEquals(setOf("nope"), model.detailMisses.value)
+
+            // 再点开、这次取到了:记号摘掉
+            mac.getTaskAnswer = FakeTaskMac.GetTaskAnswer.Ok
+            mac.getTaskReply = GetTaskReply.newBuilder().setCard(taskCard("nope")).build()
+            model.openTask("nope")
+            awaitUntil { model.details.value.containsKey("nope") }
+            awaitUntil { model.detailMisses.value.isEmpty() }
         }
 
     /** 流上的更新:详情那份跟着长(其余字段以流上的为准,步进两边并起来) */
