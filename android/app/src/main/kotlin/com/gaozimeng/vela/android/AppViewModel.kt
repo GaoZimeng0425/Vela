@@ -1,0 +1,188 @@
+package com.gaozimeng.vela.android
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.gaozimeng.vela.android.data.PairParseOutcome
+import com.gaozimeng.vela.android.data.Pairing
+import com.gaozimeng.vela.android.data.PairingStore
+import com.gaozimeng.vela.android.data.parsePairPayload
+import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.net.RemoteLink
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** 现在该显示哪一页 */
+sealed interface Page {
+    /** 配对还没从盘上读出来 */
+    data object Loading : Page
+
+    /** 还没配对 */
+    data object Start : Page
+
+    /** 扫码配对 */
+    data object Scan : Page
+
+    /** 配对过了:看连接状态 */
+    data class Status(val pairing: Pairing) : Page
+}
+
+/** 扫到一枚码、还没配上时留在扫码页的提示 */
+enum class ScanNotice {
+    /** 扫到的是别的码 */
+    NotPairCode,
+
+    /** 是配对码,但版本比这个 app 新 */
+    NewerVersion,
+}
+
+/**
+ * 整个应用的状态:配对在哪一页、连接是什么状态。
+ * 页面由两样东西定:有没有配对、是不是正在扫码。扫成了就自动翻到连接状态页,解除了就回到开始页。
+ * 连接只在有配对、又在前台时才连;两样里任何一样后到,都由后到的那个补上
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModel(
+    private val store: PairingStore,
+    private val link: RemoteLink,
+) : ViewModel() {
+    /** 盘上的配对;`loaded` 之前不知道有没有 */
+    private data class Stored(val loaded: Boolean = false, val pairing: Pairing? = null)
+
+    private val scanning = MutableStateFlow(false)
+
+    private val _notice = MutableStateFlow<ScanNotice?>(null)
+
+    private val stored: StateFlow<Stored> =
+        store.pairing
+            .map { Stored(loaded = true, pairing = it) }
+            // 读不出来(磁盘坏了之类)当没配对:让人重新扫,不卡在加载
+            .catch { emit(Stored(loaded = true)) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, Stored())
+
+    /** 现在的配对;还没读出来之前也是 null,要知道读没读出来得看 [page] 是不是 Loading */
+    val pairing: StateFlow<Pairing?> = stored.map { it.pairing }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val page: StateFlow<Page> =
+        combine(stored, scanning) { saved, scanning ->
+            when {
+                !saved.loaded -> Page.Loading
+                scanning -> Page.Scan
+                saved.pairing != null -> Page.Status(saved.pairing)
+                else -> Page.Start
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, Page.Loading)
+
+    val notice: StateFlow<ScanNotice?> = _notice.asStateFlow()
+
+    val linkState: StateFlow<LinkState>
+        get() = link.state
+
+    private var lastCode: String? = null
+    private var lastCodeAt = 0L
+
+    /** 现在在前台 */
+    private var inForeground = false
+
+    init {
+        // 配对读出来、或者换了一份:在前台就连。冷启动时「回到前台」的回调先于配对读出来,
+        // 光靠 onForeground 会漏掉这一次,真机上就是停在一次也不发的「连接中」(2026-12-21 真机实测)。
+        // 地址的先后变了不算换配对(那是连上之后记住的排序),不重连
+        viewModelScope.launch {
+            stored
+                .map { it.pairing }
+                .filterNotNull()
+                .distinctUntilChangedBy { it.token to it.hosts.toSet() }
+                .collect { pairing ->
+                    if (inForeground) link.start(pairing)
+                }
+        }
+    }
+
+    fun openScanner() {
+        _notice.value = null
+        scanning.value = true
+    }
+
+    fun closeScanner() {
+        scanning.value = false
+        _notice.value = null
+    }
+
+    /** 扫码页每读到一串字就交进来;在相机的线程上调用也行 */
+    fun onPairCode(text: String) {
+        viewModelScope.launch { handlePairCode(text) }
+    }
+
+    private suspend fun handlePairCode(text: String) {
+        // 相机一秒给好几帧,同一个码会连着读到:隔一小会儿只处置一次
+        val at = System.currentTimeMillis()
+        if (text == lastCode && at - lastCodeAt < SAME_CODE_WINDOW_MS) return
+        lastCode = text
+        lastCodeAt = at
+
+        when (val outcome = parsePairPayload(text)) {
+            is PairParseOutcome.Ok -> {
+                // 存下来之后由上面那段看见新配对就去连
+                store.save(outcome.pairing)
+                _notice.value = null
+                scanning.value = false
+            }
+
+            PairParseOutcome.NewerVersion -> _notice.value = ScanNotice.NewerVersion
+
+            PairParseOutcome.NotPairCode -> {
+                val ticket = ++noticeTicket
+                _notice.value = ScanNotice.NotPairCode
+                delay(NOTICE_MS)
+                // 这中间要是换了别的提示(又扫到别的码),这一张就不作数了
+                if (noticeTicket == ticket && _notice.value == ScanNotice.NotPairCode) _notice.value = null
+            }
+        }
+    }
+
+    /** 回到前台:配对过就连 */
+    fun onForeground() {
+        inForeground = true
+        stored.value.pairing?.let(link::start)
+    }
+
+    /** 退到后台:不占着连接 */
+    fun onBackground() {
+        inForeground = false
+        link.stop()
+    }
+
+    /** 立刻重来一次,重试的间隔从头算 */
+    fun retry() {
+        stored.value.pairing?.let(link::start)
+    }
+
+    fun unpair() {
+        viewModelScope.launch {
+            link.stop()
+            store.clear()
+            scanning.value = false
+        }
+    }
+
+    private var noticeTicket = 0
+
+    private companion object {
+        /** 同一个码两次处置之间至少隔这么久 */
+        const val SAME_CODE_WINDOW_MS = 2_000L
+
+        /** 「不是配对码」这句话停多久 */
+        const val NOTICE_MS = 3_000L
+    }
+}

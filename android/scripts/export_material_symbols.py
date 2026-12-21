@@ -91,7 +91,8 @@ object MaterialSymbols {
     footer = '''}
 
 /**
- * 画布原点在 (0, -960):整组往下挪 960,路径原样照抄(Compose 1.9 起 addPath 是 Builder 的成员,group 是扩展)。
+ * 画布是 y 从 -960 到 0(画布原点在左下):整组往下挪 960,进 0 到 960 的可视区,路径原样照抄
+ * (Compose 1.9 起 addPath 是 Builder 的成员,group 是扩展)。
  * 固有大小取 icon-md 那一档占位:用的时候都另给大小,不走这个数。
  */
 private fun materialSymbol(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
@@ -102,7 +103,7 @@ private fun materialSymbol(name: String, block: ImageVector.Builder.() -> Unit):
         viewportWidth = 960f,
         viewportHeight = 960f,
     ).apply {
-        group(translationY = -960f) { block() }
+        group(translationY = 960f) { block() }
     }.build()
 '''
     OUT.parent.mkdir(parents=True, exist_ok=True)

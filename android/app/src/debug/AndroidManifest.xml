@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 只进 debug 包:不经相机把配对直接送进应用,真机上没屏可扫、或者相机扫不了时用它验连接。
+         release 包里没有这个 activity。用法见 android/README.md「调试用的配对钩子」。 -->
+    <application>
+        <activity
+            android:name=".DebugPairActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/Theme.Vela" />
+    </application>
+
+</manifest>

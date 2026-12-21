@@ -130,6 +130,9 @@ val StatusDotSize: Dp = 7.dp
 /** 细边与受光那一道的宽度(DESIGN.md「Elevation & Depth」;1pt 在手机上读作 1dp) */
 val Hairline: Dp = 1.dp
 
+/** 卡顶受光那一条线两头各让开的距离:与 Mac 的 GlassStyle.highlightInset 同值,两处手抄互认 */
+val HighlightInset: Dp = 10.dp
+
 private val VelaColorScheme: ColorScheme = darkColorScheme(
     primary = VelaColors.primary,
     onPrimary = VelaColors.backdrop,
