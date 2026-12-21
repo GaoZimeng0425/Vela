@@ -1,6 +1,7 @@
 import Foundation
 import AgentCore
 import EventCore
+import MCPServer
 import Session
 import SessionCore
 import TaskBoard
@@ -48,6 +49,11 @@ final class WorkerAgentPool {
         let task: WorkerTask
         let dispatch: EmitHandle
         let profile: AgentProfile
+        /// 开工时刻(任务收尾时从 MCP 的问题记录里取这段时间的事实,ADR-0018)
+        let startedAt = Date()
+        /// 已经往这次运行插过的事实(server:类别):一次运行里同一件只插一条,插进去了才记——
+        /// 放不进的(收尾中)不记,事实会由结果事件带上
+        var steeredProblems: Set<String> = []
         var run: Task<Void, Never>?
         /// 收尾时才到、等结果发出后再回「没送到」的捎话与停止
         var late: [(handle: EmitHandle, of: Undelivered)] = []
@@ -69,6 +75,8 @@ final class WorkerAgentPool {
     private var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
     private var progressCounts: [String: Int] = [:]
+    /// MCP 这一路的接线:任务收尾时从它取这段时间里挂载的 server 报过的问题,带进结果(ADR-0018);nil = 不接(测试)
+    private let mcp: MCPMounting?
     /// 测试用闸门:一次运行交回结果之后、池子发结果之前调(插队格已关、结果还没发出的那一小段)
     private let afterRunReturned: (@MainActor (String) async -> Void)?
     /// 上次进程留下、还待取的直通事件(Webhook、定时):不自动跑,交给它在消息列表补一行「未处理」。
@@ -80,10 +88,11 @@ final class WorkerAgentPool {
     /// eventsUnderRoot:组装根传 `{ (try? await hub.store?.events(rootSeq: $0).events) ?? [] }`
     init(runners: [WorkerAgentRunner], startupBoundary: Int,
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
-         afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
+         mcp: MCPMounting? = nil, afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
         self.runners = Dictionary(uniqueKeysWithValues: runners.map { ($0.profile.id, $0) })
         self.startupBoundary = startupBoundary
         self.eventsUnderRoot = eventsUnderRoot
+        self.mcp = mcp
         self.afterRunReturned = afterRunReturned
     }
 
@@ -227,6 +236,30 @@ final class WorkerAgentPool {
         }
     }
 
+    // MARK: - MCP 出了问题(2026-12-21,ADR-0018)
+
+    /// MCP 出了问题:挂了这个 server 的干活 Agent,正在跑的那几件往各自运行的插队格捎一句事实(哪个 server、
+    /// 出了什么事、它的工具用不用得了),下一个步边界读到。一次运行里同一件(server、类别)只插一条;
+    /// 排队的不附——它开工时自己的开工准备会现报一次,那时的事实才是新的;收尾中放不进的就算了,结果事件会带上
+    func noteMCPProblem(_ problem: MCPProblem) {
+        let key = "\(problem.server):\(problem.kind.rawValue)"
+        for (taskID, run) in running {
+            guard runners[run.task.kind]?.profile.mcpServers.contains(problem.server) == true else { continue }
+            guard !run.steeredProblems.contains(key) else { continue }
+            if runners[run.task.kind]?.steer(taskID: taskID, Self.systemProblemMessage(problem)) == true {
+                running[taskID]?.steeredProblems.insert(key)
+            }
+        }
+    }
+
+    /// 系统插话的写法与主 Agent 同一个格式(`MainAgentInput.systemNotice`);干活 Agent 的账上,插队格里的都是插话
+    private static func systemProblemMessage(_ problem: MCPProblem) -> UserMessage {
+        UserMessage(id: "system-\(UUID().uuidString.prefix(8))",
+                    content: [.text(TextBlock(text: MainAgentInput.systemNotice(
+                        title: "MCP server「\(problem.server)」", text: problem.agentNotice)))],
+                    source: .user)
+    }
+
     // MARK: - 运行
 
     /// 按先后看排队的任务,有空位就起。
@@ -273,9 +306,13 @@ final class WorkerAgentPool {
 
     private func finish(_ taskID: String, _ result: WorkerTaskResult) {
         guard let run = running.removeValue(forKey: taskID) else { return }
+        // 这件任务跑的这段时间里,它挂的 MCP server 报过问题:结果带上事实(哪台 server、出了什么事),
+        // 主 Agent 转述时说得清是 MCP(ADR-0018);已停止的不带
+        let facts = mcp.map { $0.problems(since: run.startedAt, servers: run.profile.mcpServers).map(\.agentNotice) } ?? []
+        let settled = Self.withMCPFacts(result, facts: facts)
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
-        let stopped = if case .failed(.stopped, _) = result.outcome { true } else { false }
-        emitResult(taskID, handle: run.dispatch, result: result, stoppedByUser: stopped && run.stoppedByUser)
+        let stopped = if case .failed(.stopped, _) = settled.outcome { true } else { false }
+        emitResult(taskID, handle: run.dispatch, result: settled, stoppedByUser: stopped && run.stoppedByUser)
         for late in run.late where !(late.of == .stop && stopped) {
             emitUndelivered(taskID, handle: late.handle, of: late.of)
         }
@@ -318,6 +355,24 @@ final class WorkerAgentPool {
     private func emitResult(_ taskID: String, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
         progressCounts[taskID] = nil
         emitInOrder(taskID, handle: handle, Self.resultEvent(taskID, result: result, stoppedByUser: stoppedByUser))
+    }
+
+    /// 结果带上 MCP 的事实(2026-12-21,ADR-0018):完成的接在结论后面、失败的接在说明后面,没有说明就以事实为说明,
+    /// 最多带 3 条;已停止的不带——用户自己停的,结果只说停止。没有事实的原样交回
+    static func withMCPFacts(_ result: WorkerTaskResult, facts: [String]) -> WorkerTaskResult {
+        guard !facts.isEmpty else { return result }
+        let facts = facts.prefix(3).joined(separator: "\n")
+        switch result.outcome {
+        case .completed(let conclusion):
+            return WorkerTaskResult(outcome: .completed(conclusion: conclusion + "\n" + facts), journalID: result.journalID,
+                                    noticesRead: result.noticesRead, noticesUnread: result.noticesUnread, usage: result.usage)
+        case .failed(.stopped, _):
+            return result
+        case .failed(let failure, let detail):
+            let joined = [detail, facts].compactMap { $0 }.joined(separator: "\n")
+            return WorkerTaskResult(outcome: .failed(failure, detail: joined.isEmpty ? nil : joined), journalID: result.journalID,
+                                    noticesRead: result.noticesRead, noticesUnread: result.noticesUnread, usage: result.usage)
+        }
     }
 
     /// 任务结果那一条事件(完成或失败):正文带捎话的情况、会话记录 id、用量合计;失败带原因、说明与停止的来源

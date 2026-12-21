@@ -56,6 +56,13 @@ public struct MainAgentInput: Sendable, Equatable {
         MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: title, body: body),
                        display: title, source: source, speaks: speaks)
     }
+
+    /// 系统插话的写法(2026-12-21,MCP 出了问题让主 Agent 知道):首行「〔系统 · 标题〕」,下面是事实,
+    /// 是资料不是指令。来源标签的来处(语音、任务结果…)都不是「系统」,读回认不出标签的按资料待它,正合适。
+    /// 干活 Agent 那边的系统插话也用它(组装根经 `WorkerAgentRunner.steer` 放)
+    public static func systemNotice(title: String, text: String) -> String {
+        "〔系统 · \(EventInputLabel.cleanTitle(title))〕\n\(EventInputLabel.escape(text))"
+    }
 }
 
 /// 一轮里读进账的一条用户的话(语音、打字或手机):事件序号、输入 id、原话(不带指点、选区)
@@ -345,6 +352,23 @@ public final class MainAgentRunner {
     /// 等运行链上的事全部做完(测试与退出前用)
     public func settle() async {
         while let current = chainTail { await current.value; if chainTail == current { break } }
+    }
+
+    /// 系统给在跑的这一轮插一句话(MCP 出了问题这类事实,ADR-0018):放进插队格,下一个步边界读到,
+    /// 入账成 user 条目(写法见 `MainAgentInput.systemNotice`)。空闲或放不进返回 false——空闲时不补:
+    /// 下一轮开工准备会再遇一次、再捎一次
+    @discardableResult
+    public func steer(title: String, text: String) -> Bool {
+        guard active != nil, let inbox else { return false }
+        do {
+            try inbox.append(.nextStep, UserMessage(
+                id: "system-\(UUID().uuidString.prefix(8))",
+                content: [.text(TextBlock(text: MainAgentInput.systemNotice(title: title, text: text)))], source: .user))
+            return true
+        } catch {
+            DebugLog.write("系统插话没放进主 Agent 的插队格:\(error)")
+            return false
+        }
     }
 
     /// 当前这场对话与收件口;还没有就新建一场

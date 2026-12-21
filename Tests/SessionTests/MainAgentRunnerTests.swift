@@ -77,6 +77,20 @@ struct MainAgentRunnerTests {
         #expect(!feed.messages.contains { $0.mark != nil })
     }
 
+    @Test("系统插话(MCP 出了问题这类事实):在跑的进插队格,下一步读到;空闲时收不进")
+    func systemSteer() async {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
+        let main = runner(model)
+        #expect(!main.steer(title: "MCP server「lab」", text: "没启动好,它的工具这次没挂上。"))  // 空闲:没有在跑的轮
+        main.receive(Self.typed)
+        await model.waitForRequests(1)
+        #expect(main.steer(title: "MCP server「lab」", text: "没启动好,它的工具这次没挂上。"))
+        model.release(1)
+        await main.settle()
+        #expect(model.requests.count == 2)
+        #expect(userTexts(model.requests[1]).last == "〔系统 · MCP server「lab」〕\n没启动好,它的工具这次没挂上。")
+    }
+
     @Test("读走进账就去掉「待处理」:第一次请求还挂着、回复没落定时就不标了(开轮去标记)")
     func markDropsWhenRecorded() async {
         let model = ControlledModel([ControlledModel.say("好")], holding: [1])
