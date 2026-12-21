@@ -27,8 +27,7 @@ final class MCPMounting: @unchecked Sendable {
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
             notice("MCP server「\(problem.server)」\(problem.message)")
             // 给 agent 的事实也记下、送去(主 Agent 在跑的插队格、干活 Agent 池;ADR-0018,2026-12-21)
-            sink.record(problem)
-            sink.onAgentProblem?(problem)
+            sink.forward(problem)
         })
         // 设置页写到一半被杀留下的临时文件里有密钥,启动时清掉(同入口配置的做法)
         RegularFile.removeLeftovers(of: configURL)
@@ -147,8 +146,15 @@ final class ProblemSink: @unchecked Sendable {
     private let lock = NSLock()
     /// 近来报过的,带时刻
     private var recent: [(problem: MCPProblem, at: Date)] = []
-    /// 给该知道的 agent 送(调用在客户端的回调线程上,接线方自己跳回主线程)
-    var onAgentProblem: (@Sendable (MCPProblem) -> Void)?
+    /// 给该知道的 agent 送(调用在客户端的回调线程上,接线方自己跳回主线程)。
+    /// 写发生在装配时、读在回调线程:与 recent 同一把锁,取出来在锁外调
+    private var agentProblemHandler: (@Sendable (MCPProblem) -> Void)?
+
+    /// 出了问题让该知道的 agent 知道(组装根接:主 Agent 与干活 Agent 池的路由)
+    var onAgentProblem: (@Sendable (MCPProblem) -> Void)? {
+        get { lock.withLock { agentProblemHandler } }
+        set { lock.withLock { agentProblemHandler = newValue } }
+    }
 
     /// 问题记多久、最多记几条:任务结果只带这段时间里的,更早的当成以前的事
     static let memory: TimeInterval = 900
@@ -174,5 +180,11 @@ final class ProblemSink: @unchecked Sendable {
             latest[key] = entry
         }
         return latest.values.sorted { $0.at < $1.at }.map(\.problem)
+    }
+
+    /// 记下并送出去:出口的调用在锁外(接线方那边可能要跳线程、做主线程上的活)
+    func forward(_ problem: MCPProblem) {
+        record(problem)
+        lock.withLock { agentProblemHandler }?(problem)
     }
 }

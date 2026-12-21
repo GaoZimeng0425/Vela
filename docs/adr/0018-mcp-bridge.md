@@ -35,7 +35,7 @@
 
 1. **一句事实**:`MCPProblem.agentNotice`(MCPServer)把一条问题渲染成给模型读的一行。插队格里的插话与任务结果里带的事实都用它。
 2. **插话的写法**:`MainAgentInput.systemNotice`(Session)定「〔系统 · 标题〕\n事实」一种写法。主 Agent 在跑的这一轮由 `MainAgentRunner.steer(title:text:)` 放进插队格,下一个步边界读到;干活 Agent 在跑的那次运行由池子经 `WorkerAgentRunner.steer`(已有的)放。来源标签的来处(语音、任务结果……)里没有「系统」,读回认不出标签的按资料待它——正是要的口径。
-3. **路由与节流**:`AgentAssembly.noteMCPProblem`(组装根)接 MCP 接线的出口 `MCPMounting.onAgentProblem`:挂了这个 server 的干活 Agent、正在跑的那几件各捎一句(排在队列里没开工的不捎——它开工时自己的开工准备会现报,那时的事实才是新的);主 Agent 自己挂了这个 server、且正在一轮里跑的,同样捎一句,同一件事(server、类别)半个钟内不重复——那句话已在账上,反复插只是吵。都不在跑就不动:下一轮开工准备会再遇一次、再捎一次。
+3. **路由与节流**:`AgentAssembly.noteMCPProblem`(组装根)接 MCP 接线的出口 `MCPMounting.onAgentProblem`:挂了这个 server 的干活 Agent、正在跑的那几件各捎一句(排在队列里没开工的不捎——它开工时自己的开工准备会现报,那时的事实才是新的);主 Agent 自己挂了这个 server、且正在一轮里跑的,同样捎一句,同一件事(server、类别)半个钟内不重复——那句话已在账上,反复插只是吵。两边都是插进去了才记「已插」:没放进去的(正在收尾的那一瞬),同一件事再来照插;干活 Agent 的一次运行里同一件也只插一条。都不在跑就不动:下一轮开工准备会再遇一次、再捎一次。
 4. **结果带事实**:`MCPMounting` 里的 `ProblemSink` 记近 15 分钟的问题(最多 20 条);干活 Agent 的池子收尾时取「这次运行的这段时间、它挂的 server」报过的问题,完成的接在结论后面、失败的接在说明后面(没有说明就以事实为说明),最多 3 条;已停止的不带(用户自己停的,结果只说停止)。失败详情由此写明是哪个 server、什么问题,不再只剩「工具不存在」。
 5. **默认(用户没拍板、按「代价小、撤得回」定的)**:半钟的重复窗口;主 Agent 空闲时不叫醒,只在它跑着的轮里插;排队任务不预先捎;结果最多带 3 条;系统插话不占新的来源标签,消息列表按普通资料出行。要改都是一条常数或一条路由的事。
 6. **没验的**:全部用假 server 在测试里验(MCPServerSessionTests、MCPMountingTests、WorkerAgentPoolTests、AgentAssemblyTests、MainAgentRunnerTests),真 server 没接过。已知覆盖不到的:任务在退避窗口里开工时,开工准备不报(退避期间不重报是上面第 5 条定的老规矩)、那一次运行拿不到事实;「没配置」的报法带去重,同一 app 运行里第二件起的任务同样拿不到——只有结果查询窗口里有问题的才有。
