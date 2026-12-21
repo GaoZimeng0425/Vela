@@ -56,6 +56,9 @@ public struct JSONLSessionPersistenceOptions: Sendable {
     public var warningHandler: (@Sendable (String) -> Void)?
     /// 写得慢的报告(ADR-0024 4.7 第 8 条的「计时」):一批事件从进缓冲到落盘超过阈值时报一行;缺省只带钟、不报。
     public var writeTiming = SessionWriteTiming()
+    /// 落盘前对自由文本字段的抹除器(nil 原样):装配根把 `SecretRedactor.redact` 接进来(ADR-0033 第 12 节)。
+    /// 只改写进文件的字节,内存里的事件不动;对不含密钥的文本是恒等,同一批事件接与不接读回的内容逐字相同
+    public var textRedactor: (@Sendable (String) -> String)?
 }
 
 // MARK: - 文件身份与修订
@@ -851,10 +854,18 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
 
     /// 持久追加一批校验过的事件,首次写时物化(index.ts:987-1008)。
     func persistBatch(header: SessionHeader, events: [SessionEvent], isMaterialized: Bool, inheritedEventCount: SessionLogOffset) async throws {
-        if isMaterialized {
-            try await appendLines(header: header, events: events)
+        // 只在落盘这一处抹(ADR-0033 第 12 节):首批物化、追加、撕裂尾重写三种写入都汇到这里,
+        // 内存里的日志不动;没接抹除器时一个字节都不变
+        let prepared: [SessionEvent]
+        if let redactor = options.textRedactor {
+            prepared = events.map { $0.redactingFreeText(redactor) }
         } else {
-            try await materialize(header: header, inheritedEventCount: inheritedEventCount, events: events)
+            prepared = events
+        }
+        if isMaterialized {
+            try await appendLines(header: header, events: prepared)
+        } else {
+            try await materialize(header: header, inheritedEventCount: inheritedEventCount, events: prepared)
             _ = stateLock.withLock { pending.removeValue(forKey: header.id) }
         }
     }
