@@ -18,4 +18,9 @@ public final class PointingScreenshots {
         pending = nil
         return data
     }
+
+    /// 清空:话交出去了却没被取走(这句话没引发任何观察——主 Agent 纯文本回复、没派活),别让
+    /// 以后不相干的任务把它吃进自己的上下文。下一场收音开始、全部收尾(主 Agent 闲、看板没有在途任务、
+    /// 入口交完)时各清一次
+    public func clear() { pending = nil }
 }

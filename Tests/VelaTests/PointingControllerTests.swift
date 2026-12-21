@@ -348,6 +348,26 @@ struct PointingControllerTests {
         #expect(shots.take() == nil)
     }
 
+    @Test("交出去了没人取(这句话没引发任何观察):下一场收音开始时槽清空,图不留给不相干的任务")
+    func beginClearsStaleScreenshot() async {
+        let surface = Surface()
+        let shots = PointingScreenshots()
+        let controller = make(surface, screenshots: shots) { _ in
+            ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: self.jpeg)
+        }
+        await controller.begin()
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        _ = await controller.finish()
+        await controller.settle(handedOver: true)
+        #expect(shots.take() != nil)  // 这一场正常交付
+        // 没人取(主 Agent 纯文本回复、没派活):图停在槽里
+        shots.publish(jpeg)
+        await controller.begin()  // 下一场收音开始
+        #expect(shots.take() == nil)
+    }
+
     @Test("截图这一场没交出去(没听到内容、作废):不 publish,传感器取不到")
     func screenshotNotHandedOverStaysUnpublished() async {
         let surface = Surface()

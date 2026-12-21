@@ -57,7 +57,8 @@ struct AgentAssemblyTests {
     }
 
     private func makeRig(store: EventStore, sessions: AgentSessions = AgentSessions(), main mainModel: Model, worker workerModel: Model,
-                         said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil) async -> Rig {
+                         said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil,
+                         screenshots: PointingScreenshots? = nil) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
@@ -76,8 +77,11 @@ struct AgentAssemblyTests {
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
         let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), sessions: sessions, feed: feed,
                                    context: InFlightTasksContext(board: board))
+        let clearScreenshots: (@MainActor () -> Void)?
+        if let screenshots { clearScreenshots = { screenshots.clear() } } else { clearScreenshots = nil }
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, sessions: sessions, releasePointing: {}, archiver: archiver))
+                                         approvals: approvals, sessions: sessions, releasePointing: {},
+                                         clearScreenshots: clearScreenshots, archiver: archiver))
         let capture = UtteranceCapture(transcriber: Transcriber(said), status: Panel(), selectedText: { selection },
                                        onUtterance: { agents.utterance($0) })
         let dictation = HoldingDictation()
@@ -292,5 +296,15 @@ struct AgentAssemblyTests {
     struct FakeTools: ToolExecuting {
         let specs: [ToolSpec] = []
         func execute(_ call: ToolCall) async throws -> ToolResult { .success("") }
+    }
+
+    @Test("指点截图的槽在全部收尾时清空:这句话没引发任何观察,图不留给以后不相干的任务")
+    func staleScreenshotClearedWhenSettled() async throws {
+        let shots = PointingScreenshots()
+        shots.publish(Data([1]))  // 话交出去了,图停在槽里等观察
+        let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好")]),
+                                worker: Model([WorkerAgentPoolTests.say("x")]), screenshots: shots)
+        rig.agents.settlePointing()  // 主 Agent 闲、看板没有在途任务、入口交完
+        #expect(shots.take() == nil)
     }
 }

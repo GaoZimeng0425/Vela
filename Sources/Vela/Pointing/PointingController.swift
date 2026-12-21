@@ -72,6 +72,7 @@ final class PointingController: PointingCollecting {
         ownsPins = false
         ordinal = 0
         inputs = []
+        screenshots?.clear()  // 上一场的图没人取(没引发观察):清掉,不带进这一场
         surface.begin()
         keys.setActive(true)
     }

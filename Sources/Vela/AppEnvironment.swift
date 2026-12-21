@@ -436,6 +436,7 @@ final class AppEnvironment: ObservableObject {
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, upgrade: upgrade, releasePointing: { snapshotter.releasePointing() },
+            clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() },
             archiver: memoryArchiver))
         self.agents = agents
         // 收音期间的指点(ADR-0019 P2):工具栏浮在状态浮窗旁(浮窗的玻璃卡摆定了就通知它挪),覆盖窗收手势,

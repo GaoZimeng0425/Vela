@@ -63,7 +63,7 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
     }
 }
 
-/// 指点的两个工具键(ADR-0019 第 3 条):按下、松开各报一次;会话开始启用、结束停用;
+/// 指点的三个工具键(ADR-0019 第 3 条):按下、松开各报一次;会话开始启用、结束停用;
 /// 没录过的补默认组合。按住判定用松开事件,与 `GlobalHotkeySource` 同款机制
 @MainActor
 public final class PointingToolKeys {
