@@ -21,6 +21,8 @@ final class TurnClockMonitor: ObservableObject {
     private var beatScheduled = false
     /// 看着的那条消息列表(weak:列表归组装根所有)
     private weak var feed: ChatFeed?
+    /// 列表现在跟的那一场对话:换了一场就清账(行号从头排,上一场记下的轮号会被这一场同号的轮撞上)
+    private var conversationID: String?
     private let now: () -> Date
 
     /// - Parameter now: 时刻的注入口(测试拨表)
@@ -35,6 +37,7 @@ final class TurnClockMonitor: ObservableObject {
         subscription = nil
         beatScheduled = false
         lastIsRunning = feed.isRunning
+        conversationID = feed.conversationID
         self.feed = feed
         subscription = feed.objectWillChange.sink { [weak self] _ in self?.scheduleTrack() }
     }
@@ -52,6 +55,11 @@ final class TurnClockMonitor: ObservableObject {
     /// 按眼前的消息列表 track 一次。没有看着的列表就不动;眼前没有正在跑的轮就只结账
     func trackWithFeed() {
         guard let feed else { return }
+        // 换了一场对话:上一场的账不留给这一场(同号的轮会冒用上一场的时长)
+        if feed.conversationID != conversationID {
+            conversationID = feed.conversationID
+            clocks = TurnClocks()
+        }
         track(runningTurnID: ChatTurns.runningTurnID(messages: feed.messages, isRunning: feed.isRunning),
               isRunning: feed.isRunning)
     }
@@ -67,7 +75,9 @@ final class TurnClockMonitor: ObservableObject {
         return Int64((running.startedAt.timeIntervalSince1970 * 1000).rounded())
     }
 
-    /// track 一次:开跑的判定按 isRunning 的翻转(窗口两条 onChange 的合并语义);状态变了报一声,窗口跟着重画
+    /// track 一次:开跑的判定按 isRunning 的翻转(窗口两条 onChange 的合并语义)。
+    /// 状态变了报一声(objectWillChange),不过窗口没有订阅它:窗口在列表变化的那一拍自己重画,组头文字按渲染时刻算——
+    /// 先结了账的读账上的,没结的按正在跑的现算(ChatTurns.workedSeconds),两种次序都是对的
     private func track(runningTurnID: Int?, isRunning: Bool) {
         let allowStart = lastIsRunning != isRunning
         lastIsRunning = isRunning
