@@ -125,7 +125,7 @@ let package = Package(
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore", "TestWaits"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface", "TestWaits"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
-        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits"]),
+        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "UsageStats"]),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
         .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge", "ProcessRunner", "TestWaits"]),
