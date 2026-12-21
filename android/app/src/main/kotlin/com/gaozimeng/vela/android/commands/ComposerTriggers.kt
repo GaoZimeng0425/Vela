@@ -35,6 +35,28 @@ fun sheetTrigger(text: String): ComposerTrigger? {
     }
 }
 
+/** 一条命令在输入框里的写法(思考强度那几行都是「/effort」,后面跟档位) */
+private fun commandWord(kind: CommandKind): String =
+    when (kind) {
+        CommandKind.StartOver -> "/new"
+        CommandKind.Resume -> "/resume"
+        CommandKind.Compact -> "/compact"
+        CommandKind.Reload -> "/reload"
+        is CommandKind.SetEffort -> "/effort"
+    }
+
+/**
+ * 输入框末尾那个词对上了命令弹窗里的哪几行:「/new」对上一行,「/effort」对上好几行,对不上是空的。
+ * 弹窗开着时按发送键照 Mac 的回车用:恰好一行就执行它,不把「/new」当一句话发出去
+ */
+fun matchingCommands(
+    text: String,
+    rows: List<CommandRow>,
+): List<CommandKind> {
+    val token = trailingToken(text)
+    return rows.filter { commandWord(it.kind) == token }.map { it.kind }
+}
+
 /** 把末尾的触发词换掉,得新的整段输入(前面有别的字时留着) */
 fun replaceTrailingToken(
     text: String,

@@ -290,6 +290,16 @@ class ComposerRowsTest {
     }
 
     @Test
+    fun matchingCommandsPickTheRowsWhoseWordIsTheTrailingToken() {
+        val rows = commandRows(Effort.EFFORT_HIGH, efforts)
+        assertEquals(listOf(CommandKind.StartOver), matchingCommands("/new", rows))
+        assertEquals(listOf(CommandKind.StartOver), matchingCommands("先不管这个\n/new", rows))
+        assertEquals(3, matchingCommands("/effort", rows).size)
+        assertEquals(emptyList<CommandKind>(), matchingCommands("/newer", rows))
+        assertEquals(emptyList<CommandKind>(), matchingCommands("你好", rows))
+    }
+
+    @Test
     fun theCurrentEffortRowIsMarked() {
         val rows = commandRows(Effort.EFFORT_HIGH, efforts)
         assertEquals(listOf(false, false, false, false, false, true, false), rows.map { it.current })

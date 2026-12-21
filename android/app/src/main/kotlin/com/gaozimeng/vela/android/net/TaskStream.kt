@@ -20,6 +20,7 @@ import io.grpc.Status
 import io.grpc.protobuf.StatusProto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -157,8 +158,9 @@ class TaskStream(
         coroutineScope {
             var current: Job? = null
             link.session.collect { session ->
-                // 新的开之前先取消旧的
-                current?.cancel()
+                // 新的开之前先取消旧的,并等它真的停下再动状态:取消是合作的,它可能正要把自己那一档状态写回去,
+                // 不等的话会话没了之后 Offline 会被盖成 Reconnecting,界面一直显示在重连
+                current?.cancelAndJoin()
                 if (session == null) {
                     _health.value = Health.Offline
                     current = null
@@ -173,16 +175,20 @@ class TaskStream(
     private suspend fun runSession(session: RemoteSession) {
         var backoff = reopenBackoffMs
         while (coroutineContext.isActive && link.session.value === session) {
-            _health.value = Health.Reconnecting
+            if (link.session.value === session) _health.value = Health.Reconnecting
             when (val outcome = openStream(session)) {
                 // 自己取消的(闸门、翻页游标过期)或别的没认出的收尾里,活过的这条立即重开:
                 // 任务流没有「换了一场」的概念,重开都是重新拿首条整份
-                StreamOutcome.Reopen -> Log.i(TAG, "任务流重开") // 立即重开,间隔不涨
+                StreamOutcome.Reopen -> {
+                    // 活过的那条被取消后重开,间隔不涨;只垫一个最小间隔,服务端反复取消时才不会紧循环
+                    delay(REOPEN_GAP_MS)
+                    Log.i(TAG, "任务流重开")
+                }
 
                 is StreamOutcome.Dropped -> {
                     // 流活过又断的,退避从头算
                     if (outcome.gotFirst) backoff = reopenBackoffMs
-                    _health.value = Health.Reconnecting
+                    if (link.session.value === session) _health.value = Health.Reconnecting
                     Log.i(TAG, "任务流断了,$backoff 毫秒后重开")
                     delay(backoff)
                     backoff = (backoff * 2).coerceAtMost(maxReopenBackoffMs)
@@ -190,7 +196,7 @@ class TaskStream(
 
                 StreamOutcome.MacTooOld -> {
                     Log.w(TAG, "Mac 上的 Vela 太旧(任务服务没注册),不重开")
-                    _health.value = Health.MacTooOld
+                    if (link.session.value === session) _health.value = Health.MacTooOld
                     return
                 }
 
@@ -243,7 +249,7 @@ class TaskStream(
                         override fun onMessage(message: TaskEvent) {
                             if (gotFirst.compareAndSet(false, true)) {
                                 Log.i(TAG, "首条事件到达,距开流 ${(System.nanoTime() - startedAtNanos) / 1_000_000} 毫秒")
-                                _health.value = Health.Live
+                                if (link.session.value === session) _health.value = Health.Live
                             }
                             updateTasks { it.reduce(message) }
                             if (message.kindCase == TaskEvent.KindCase.SNAPSHOT) _snapshots.value += 1
@@ -540,6 +546,9 @@ class TaskStream(
         const val REOPEN_BACKOFF_MS = 1_000L
 
         const val MAX_REOPEN_BACKOFF_MS = 15_000L
+
+        /** 被取消的那条流重开之前至少歇这么久 */
+        const val REOPEN_GAP_MS = 250L
 
         /** 一元调用的截止时间(与对话流的 8 秒同量级) */
         const val CALL_TIMEOUT_MS = 8_000L

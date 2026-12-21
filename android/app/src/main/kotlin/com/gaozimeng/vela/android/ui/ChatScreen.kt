@@ -56,9 +56,11 @@ import com.gaozimeng.vela.android.chat.FeedItem
 import com.gaozimeng.vela.android.chat.buildFeed
 import com.gaozimeng.vela.android.commands.CommandKind
 import com.gaozimeng.vela.android.commands.CommandModel
+import com.gaozimeng.vela.android.commands.ComposerTrigger
 import com.gaozimeng.vela.android.commands.ResumeList
 import com.gaozimeng.vela.android.commands.SkillList
 import com.gaozimeng.vela.android.commands.commandRows
+import com.gaozimeng.vela.android.commands.matchingCommands
 import com.gaozimeng.vela.android.commands.replaceTrailingToken
 import com.gaozimeng.vela.android.commands.sheetTrigger
 import com.gaozimeng.vela.android.net.ConversationStream
@@ -452,6 +454,36 @@ private fun ChatInputBar(
     val dictationState by dictation.state.collectAsStateWithLifecycle()
 
     val shape = RoundedCornerShape(DesignTokens.Radius.xl.dp)
+    // 选中一条命令之后做的事:弹窗里点一行、或弹窗开着时按发送键(照 Mac 的回车),都走这里
+    val runCommand: (CommandKind) -> Unit = { kind ->
+        when (kind) {
+            CommandKind.Resume -> {
+                // 两步选:输入框里的词留着,弹窗原地换成旧对话列表
+                stage = SheetStage.Resumes
+            }
+
+            is CommandKind.SetEffort -> {
+                commands?.setEffort(kind.effort)
+                setText(replaceTrailingToken(text, ""))
+            }
+
+            CommandKind.StartOver -> {
+                commands?.startOver()
+                setText(replaceTrailingToken(text, ""))
+            }
+
+            CommandKind.Compact -> {
+                commands?.compact()
+                setText(replaceTrailingToken(text, ""))
+            }
+
+            CommandKind.Reload -> {
+                commands?.reload()
+                setText(replaceTrailingToken(text, ""))
+            }
+        }
+    }
+
     Column(
         modifier
             .fillMaxWidth()
@@ -470,34 +502,7 @@ private fun ChatInputBar(
                 skills = skills,
                 resumes = resumes,
                 working = working,
-                onPickCommand = { kind ->
-                    when (kind) {
-                        CommandKind.Resume -> {
-                            // 两步选:输入框里的词留着,弹窗原地换成旧对话列表
-                            stage = SheetStage.Resumes
-                        }
-
-                        is CommandKind.SetEffort -> {
-                            commands?.setEffort(kind.effort)
-                            setText(replaceTrailingToken(text, ""))
-                        }
-
-                        CommandKind.StartOver -> {
-                            commands?.startOver()
-                            setText(replaceTrailingToken(text, ""))
-                        }
-
-                        CommandKind.Compact -> {
-                            commands?.compact()
-                            setText(replaceTrailingToken(text, ""))
-                        }
-
-                        CommandKind.Reload -> {
-                            commands?.reload()
-                            setText(replaceTrailingToken(text, ""))
-                        }
-                    }
-                },
+                onPickCommand = runCommand,
                 onPickSkill = { skill ->
                     // skill 点名:把触发词换成「$名字 」(带空格),不发送,照 Mac
                     setText(replaceTrailingToken(text, "$${skill.name} "))
@@ -570,8 +575,18 @@ private fun ChatInputBar(
             PressTarget(
                 onClick = {
                     if (text.isNotBlank()) {
-                        onSend(text)
-                        setText("")
+                        // 命令弹窗开着、末尾那个词正好是它列出的一条命令时,发送键照 Mac 的回车:执行那条命令,
+                        // 不把「/new」当一句话发出去;对上好几行(/effort 后面没写档位)就什么都不发,等人从弹窗里挑;
+                        // 弹窗收着(按过返回)或对不上的照常发送——同 Mac 上按 Esc 收掉弹窗之后回车照发
+                        val matched =
+                            if (open && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
+                        when (matched.size) {
+                            0 -> {
+                                onSend(text)
+                                setText("")
+                            }
+                            1 -> runCommand(matched.single())
+                        }
                     }
                 },
                 enabled = text.isNotBlank(),
