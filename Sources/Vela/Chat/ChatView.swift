@@ -787,7 +787,7 @@ private struct ChatRow: View {
                             .foregroundStyle(.tertiary)
                     }
                     if let mark {
-                        Label(Self.markText(mark), systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
+                        Label(mark.labelName, systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
                             .font(DesignTokens.Typography.caption)
                             .foregroundStyle(.tertiary)
                     }
@@ -816,8 +816,8 @@ private struct ChatRow: View {
                     .font(DesignTokens.Typography.label)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-                if mark == .unprocessed {
-                    Label("未处理", systemImage: "exclamationmark.circle")
+                if let mark, mark == .unprocessed {
+                    Label(mark.labelName, systemImage: "exclamationmark.circle")
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -830,14 +830,6 @@ private struct ChatRow: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-        }
-    }
-
-    private static func markText(_ mark: ChatFeed.InputMark) -> String {
-        switch mark {
-        case .pending: "待处理"
-        case .unprocessed: "未处理"
-        case .unsent: "待发送"
         }
     }
 

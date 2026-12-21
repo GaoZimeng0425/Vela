@@ -231,12 +231,18 @@ enum ChatToolCategory: Equatable {
         }
     }
 
+    /// 一组里排在前面的那一类(任务 > 记下 > 查阅):窗口组头的图标与手机端 `ToolGroup.icon` 同一取舍。
+    /// 一类都认不出返回 nil(组里全是不认识的工具,不成组,走不到这里)
+    static func leadingCategory<R: Sequence>(for categories: R) -> ChatToolCategory? where R.Element == ChatToolCategory {
+        for category in [ChatToolCategory.task, .note, .lookUp] where categories.contains(category) {
+            return category
+        }
+        return nil
+    }
+
     /// 组头左边的图标;一组里有好几类时取排在前面的那类(任务 > 记下 > 查阅)
     static func symbol<R: Sequence>(for categories: R) -> String where R.Element == ChatToolCategory {
-        for category in [ChatToolCategory.task, .note, .lookUp] where categories.contains(category) {
-            return category.symbol
-        }
-        return ChatToolCategory.lookUp.symbol
+        leadingCategory(for: categories)?.symbol ?? ChatToolCategory.lookUp.symbol
     }
 
     var symbol: String {

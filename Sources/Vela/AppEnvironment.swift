@@ -59,6 +59,8 @@ final class AppEnvironment: ObservableObject {
     let remote: any RemoteServing
     /// 「手机」页的数据(ADR-0036 第 3.7 节):开关、配对二维码、在听的地址、连着的手机、换令牌
     let phoneSettings: PhoneSettingsModel
+    /// 手机端对话的数据源(ADR-0036 第 3.3 节):消息列表折成契约的整份,对话服务经它取数
+    let phoneConversation: PhoneConversationSource
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -464,11 +466,23 @@ final class AppEnvironment: ObservableObject {
             stateURL: VelaHome.url("schedule-state.json"))
         self.triggers = triggers
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers)  // 接在启动那一次 report 之前
-        // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开
+        // 停止(Esc / /stop / 手机上的 Stop 同一路):先建,手机的停止闭包接它
+        let commands = AgentCommands(
+            coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
+            setEscape: { SessionEscape.setActive($0) })
+        self.commands = commands
+        // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
+        // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
+        let phoneConversation = PhoneConversationSource.wired(
+            feed: chatFeed, clocks: turnClocks, permissions: permissionState,
+            send: { [weak agents] text in agents?.entries.typed(text, via: InputEntries.phoneVia) },
+            stop: { [commands] in commands.interruptAll() })
         let remote = RemoteBridge(
             version: .runningApp, tokenURL: VelaHome.url("remote-token"),
-            deviceName: Host.current().localizedName ?? "Mac")
+            deviceName: Host.current().localizedName ?? "Mac",
+            extraServices: phoneConversation.services)
         self.remote = remote
+        self.phoneConversation = phoneConversation.source
         phoneSettings = PhoneSettingsModel(remote: remote, makeCodeImage: { PairingCodeImage.makeForScreen($0) })
         triggers.report(startupLoad)
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
@@ -483,10 +497,6 @@ final class AppEnvironment: ObservableObject {
             await agents.start(after: taskBoardStartup)
             triggers.start()
         }
-        let commands = AgentCommands(
-            coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
-            setEscape: { SessionEscape.setActive($0) })
-        self.commands = commands
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
         // 装填着指点工具的时候 Esc 先卸下装填、不打断这一句(ADR-0019「Esc → 卸下」);没装填才是停
         SessionEscape.install { [weak commands, weak pointing] in
