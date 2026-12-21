@@ -42,6 +42,8 @@ final class ConfigFileWatcher: @unchecked Sendable {
     private let directory: URL
     private let files: [URL]
     private let onChange: @Sendable () -> Void
+    /// 合并窗口;时钟可注入(测试用更长的窗口,等待交由 TestWaits 带上限地等)
+    private let debounce: DispatchTimeInterval
     private let queue = DispatchQueue(label: "vela.triggers.watch")
     private let lock = NSLock()
     // 以下由 lock 保护
@@ -51,10 +53,16 @@ final class ConfigFileWatcher: @unchecked Sendable {
     private var pending = false
 
     /// files 须在同一目录下
-    init(files: [URL], onChange: @escaping @Sendable () -> Void) {
+    init(files: [URL], debounce: Duration = .milliseconds(50), onChange: @escaping @Sendable () -> Void) {
         self.files = files
         self.directory = files.first?.deletingLastPathComponent() ?? URL(fileURLWithPath: "/")
         self.onChange = onChange
+        self.debounce = Self.interval(debounce)
+    }
+
+    private static func interval(_ duration: Duration) -> DispatchTimeInterval {
+        let components = duration.components
+        return .nanoseconds(Int(components.seconds) &* 1_000_000_000 &+ Int(components.attoseconds / 1_000_000_000))
     }
 
     deinit {
@@ -105,7 +113,7 @@ final class ConfigFileWatcher: @unchecked Sendable {
         return source
     }
 
-    /// 在 queue 上调用:合并 50ms 内的连串事件(原子写是「建临时文件 + 改名」两下)
+    /// 在 queue 上调用:合并去抖窗口里的连串事件(原子写是「建临时文件 + 改名」两下)
     private func changed() {
         let first = lock.withLock { () -> Bool in
             guard !stopped, !pending else { return false }
@@ -113,7 +121,7 @@ final class ConfigFileWatcher: @unchecked Sendable {
             return true
         }
         guard first else { return }
-        queue.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+        queue.asyncAfter(deadline: .now() + debounce) { [weak self] in
             guard let self else { return }
             let live = self.lock.withLock { () -> Bool in
                 self.pending = false

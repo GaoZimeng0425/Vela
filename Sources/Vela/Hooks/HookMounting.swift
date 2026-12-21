@@ -28,6 +28,8 @@ final class HookMounting: @unchecked Sendable {
     private var reportedConfigProblems: [String] = []
     /// 报过「没挂上」的规则:没连上时每轮开头都会再试,同一条只报一次
     private var reportedUnmounted = Set<String>()
+    /// hooks.json 的监视(自动重读);没开就是 nil
+    private var watcher: ConfigFileWatcher?
 
     /// userID:hooks.json 的属主必须是它(测试可注入别的 uid 模拟「不是自己的文件」)
     init(configURL: URL, client: MCPClient, mcpConfig: @escaping @Sendable () -> MCPConfig,
@@ -89,6 +91,34 @@ final class HookMounting: @unchecked Sendable {
         let load = loader.reload()
         reportConfigProblems(load)
         return load
+    }
+
+    /// 现在生效的规则是第几版(不重读文件)
+    var generation: Int { loader.currentGeneration }
+
+    /// 盯住 hooks.json,文件被外部改了就自动重读一遍(2026-12-21):走与 /reload、设置页保存同一条 reload(),
+    /// 有问题照旧经状态浮窗报。挂着的钩子不在这时换,口径同 /reload:主 Agent 下一轮开头、干活 Agent 下一件任务按新表重挂。
+    /// 编辑器多是写临时文件再改名覆盖,盯文件本身的监听会在覆盖后失效,所以用盯目录的 ConfigFileWatcher(与入口配置同一个);
+    /// ~/.vela 里事件日志这些写盘带来的目录动静,由 reload 里的换代兜住:内容没变版本就不动,钩子不重挂、问题不重报
+    func startWatching(debounce: Duration = .milliseconds(50)) {
+        let watcher = ConfigFileWatcher(files: [loader.url], debounce: debounce) { [weak self] in
+            _ = self?.reload()
+        }
+        let previous: ConfigFileWatcher? = lock.withLock {
+            defer { self.watcher = watcher }
+            return self.watcher
+        }
+        previous?.stop()
+        watcher.start()
+    }
+
+    /// 停止监视(应用退出)。停了之后到点的去抖回调自己发现已停,不再重读
+    func stopWatching() {
+        let watcher: ConfigFileWatcher? = lock.withLock {
+            defer { self.watcher = nil }
+            return self.watcher
+        }
+        watcher?.stop()
     }
 
     /// 设置页保存(ADR-0038):写文件,再重读一遍。挂着的钩子照旧在下一轮开头按新表换。

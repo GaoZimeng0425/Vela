@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import Transcriber
+import UsageStats
 @testable import Session
 
 /// 对话窗口语音按钮:点一下开录、再点一下停录识别、文字交给输入框;与热键同一套仲裁。
@@ -69,10 +70,20 @@ struct ChatVoiceInputTests {
         }
     }
 
+    /// 假记账:只收下记进来的终稿,给断言用
+    @MainActor
+    final class SpyStats: UsageStatsRecording, @unchecked Sendable {
+        var finals: [String] = []
+        func record(dictationFinal text: String) async { finals.append(text) }
+        func today() async -> DayStats { DayStats() }
+        func total() async -> DayStats { DayStats() }
+    }
+
     private struct Harness {
         let voice: ChatVoiceInput
         let coordinator: SessionCoordinator
         let transcriber: StrictTranscriber
+        let stats: SpyStats
         let log: Log
         let texts: Box
         let errors: Box
@@ -93,14 +104,15 @@ struct ChatVoiceInputTests {
         if beginFails { transcriber.beginError = TranscriberError.speechEngineFailed(underlying: "no mic") }
         let texts = Box()
         let errors = Box()
+        let stats = SpyStats()
         let voice = ChatVoiceInput(
             transcriber: transcriber, coordinator: coordinator,
-            onText: { texts.items.append($0) }, onError: { errors.items.append($0) })
+            onText: { texts.items.append($0) }, onError: { errors.items.append($0) }, stats: stats)
         // 一个信号收三路:转写器自己发,按钮状态与模式记录接进来
         let signal = transcriber.changes
         signal.watch(voice.$phase)
         log.onAdd = { signal.fire() }
-        return Harness(voice: voice, coordinator: coordinator, transcriber: transcriber, log: log, texts: texts, errors: errors,
+        return Harness(voice: voice, coordinator: coordinator, transcriber: transcriber, stats: stats, log: log, texts: texts, errors: errors,
                        signal: signal)
     }
 
@@ -122,6 +134,17 @@ struct ChatVoiceInputTests {
         #expect(!h.coordinator.isActive)
     }
 
+    @Test("语音听写也记账:识别完记一次,与热键听写同一本账")
+    func successfulDictationRecordsUsage() async {
+        let h = makeHarness(finalText: " 记一笔 ")
+        h.voice.toggle()
+        await h.signal.until { h.transcriber.beginCalls == 1 }
+        h.voice.toggle()
+        await h.signal.until { h.voice.phase == .idle }
+        #expect(h.texts.items == ["记一笔"])
+        #expect(h.stats.finals == ["记一笔"])
+    }
+
     @Test("什么都没识别出来:不往输入框塞空文字")
     func emptyResultInsertsNothing() async {
         let h = makeHarness(finalText: "  ")
@@ -130,6 +153,7 @@ struct ChatVoiceInputTests {
         h.voice.toggle()
         await h.signal.until { h.voice.phase == .idle }
         #expect(h.texts.items.isEmpty)
+        #expect(h.stats.finals.isEmpty)
     }
 
     @Test("开麦失败:报错并回到麦克风")
@@ -216,6 +240,7 @@ struct ChatVoiceInputTests {
         #expect(h.transcriber.endCalls == 1)
         #expect(h.texts.items.isEmpty)
         #expect(h.errors.items.isEmpty)
+        #expect(h.stats.finals.isEmpty)
     }
 
     @Test("录音中关窗(discard):关麦,丢弃已录内容;之后还能再录")
@@ -235,6 +260,7 @@ struct ChatVoiceInputTests {
         await h.coordinator.waitForIdle()
         #expect(h.texts.items == ["你好"])
         #expect(h.errors.items.isEmpty)
+        #expect(h.stats.finals == ["你好"])  // 作废的那场不记账,重录的这场只记一次
     }
 
     @Test("排队时就关窗:不开麦,不提示没录上")

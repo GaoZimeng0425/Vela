@@ -125,11 +125,12 @@ final class AppEnvironment: ObservableObject {
         }
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
-    /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框
+    /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
         onText: { [weak self] text in self?.chatWindow.insertDictation(text) },
-        onError: { [weak self] message in self?.chatFeed.addNotice(message) })
+        onError: { [weak self] message in self?.chatFeed.addNotice(message) },
+        stats: stats)
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -497,8 +498,10 @@ final class AppEnvironment: ObservableObject {
         agentConfigSettings = AgentConfigSettingsModel.live(mcp: mcp, hooks: hooks) { [configReloader] in
             await configReloader.reload()
         }
-        Task { @MainActor [agents, taskBoardStartup] in
+        Task { @MainActor [agents, taskBoardStartup, hooks] in
             await triggers.startWatching()
+            // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload
+            hooks.startWatching()
             await agents.start(after: taskBoardStartup)
             triggers.start()
         }
