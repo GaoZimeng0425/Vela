@@ -6,15 +6,10 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.Result
-import com.google.zxing.ResultMetadataType
 import com.google.zxing.common.HybridBinarizer
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 
 /**
- * Y 平面(相机亮度图)的旋转与 QR 解码(自 herdr 的 QrDecode.kt 搬来,只改了 [textOf] 一处)。不依赖 Android,可以单测。
+ * Y 平面(相机亮度图)的旋转与 QR 解码(自 herdr 的 QrDecode.kt 搬来)。不依赖 Android,可以单测。
  *
  * 旋转语义对齐 CameraX `ImageProxy.imageInfo.rotationDegrees`:顺时针转这么多度之后图像才是正的,
  * 所以 [rotateCw] 一律顺时针。
@@ -62,34 +57,26 @@ object QrDecode {
         }
     }
 
-    /** QR 解码;没对准码(NotFoundException)是常态,返回 null 不抛。只在一个线程上用(扫码页用单线程 executor) */
+    /**
+     * QR 解码,读的是整段;没对准码(NotFoundException)是常态,返回 null 不抛。只在一个线程上用(扫码页用单线程 executor)。
+     *
+     * 必须读整段、不能只拼字节模式的段:Mac 的「手机」页用系统出码器出的是混合模式的码——连续的数字、字母数字
+     * (`192.168.56.114:7791` 这种)单独成段,用数字 / 字母数字模式编码,其余才是字节模式。zxing 只把字节模式的段
+     * 放进元数据 `BYTE_SEGMENTS`,2026-12-22 之前这里只拼它(为的是把中文的机器名按 UTF-8 读对),地址清单读成空串、
+     * 令牌里的连续数字也被吃掉,真机上「扫码没连上」就是它。中文交给 zxing 自己猜字符集就读得对(实测带重音的
+     * 拉丁字母、单个与多个汉字都对,Latin-1 的码也照旧读对),不用另解。
+     * Mac 端用系统解码器读回自己的码读的是整段,它那边的自证抓不到,靠跨端的样例
+     * `proto/vela/remote/v1/testdata/pairing-code.json`(系统出码器出的模块图)守,QrDecodeTest
+     */
     fun decode(plane: YPlane): String? {
         val source =
             PlanarYUVLuminanceSource(plane.data, plane.stride, plane.height, 0, 0, plane.width, plane.height, false)
         return try {
-            textOf(reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))))
+            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
         } catch (_: NotFoundException) {
             null
         } finally {
             reader.reset()
-        }
-    }
-
-    /**
-     * 码里的字。Mac 出的码是 UTF-8,而 zxing 猜字符集只猜得到 ISO-8859-1:字节模式的内容先按 UTF-8 严格解一遍
-     * (中文的机器名才读得对);解不出来,或者不是字节模式(纯数字、纯字母的码),才用 zxing 猜的。
-     * 这是相对 herdr 原版改的唯一一处
-     */
-    internal fun textOf(result: Result): String {
-        // 字节模式的码把原始字节段放在元数据里;别的模式(纯数字、纯字母)没有这一项
-        @Suppress("UNCHECKED_CAST")
-        val segments = result.resultMetadata?.get(ResultMetadataType.BYTE_SEGMENTS) as? List<ByteArray>
-        val bytes = segments?.flatMap { it.asIterable() }?.toByteArray() ?: ByteArray(0)
-        if (bytes.isEmpty()) return result.text
-        return try {
-            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-        } catch (_: CharacterCodingException) {
-            result.text
         }
     }
 

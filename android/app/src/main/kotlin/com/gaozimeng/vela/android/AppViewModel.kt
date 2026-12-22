@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.gaozimeng.vela.android.data.PairParseOutcome
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.data.PairingStore
+import com.gaozimeng.vela.android.data.describePairCode
 import com.gaozimeng.vela.android.data.parsePairPayload
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
@@ -144,11 +145,12 @@ class AppViewModel(
         // 地址的先后变了不算换配对(那是连上之后记住的排序),不重连
         viewModelScope.launch {
             stored
+                // 「没配对」只在读完了之后说:刚起步那一下的空值只是占位,不是盘上的答案
+                .onEach { if (it.loaded && it.pairing == null) Log.i(PAIR_TAG, "没配对:盘上没有,或者存下的配对里地址清单是空的") }
                 .map { it.pairing }
                 // 去重要把「没有配对」也算进去:解除配对发的是空值,不清掉去重的键,
                 // 之后重扫同一台 Mac(令牌、地址都没变)会被当成没变、不去连
                 .distinctUntilChangedBy { it?.token to it?.hosts?.toSet() }
-                .onEach { if (it == null) Log.i(PAIR_TAG, "没配对") }
                 .filterNotNull()
                 .collect { pairing ->
                     // 不记令牌;地址只记个数(地址可以是内网信息,机器名是给人看的)
@@ -210,21 +212,31 @@ class AppViewModel(
         if (text == lastCode && at - lastCodeAt < SAME_CODE_WINDOW_MS) return
         lastCode = text
         lastCodeAt = at
+        // 这几条日志只记码的结构(键、类型、长度),不记原码:里面有配对令牌
+        Log.i(PAIR_TAG, "扫到一个码:${describePairCode(text)}")
 
         when (val outcome = parsePairPayload(text)) {
             is PairParseOutcome.Ok -> {
+                val lengths = outcome.pairing.hosts.joinToString("/") { "${it.length} 个字符" }
+                Log.i(PAIR_TAG, "配对码认下了:${outcome.pairing.hosts.size} 个地址($lengths)")
                 // 存下来之后由上面那段看见新配对就去连
                 if (store.save(outcome.pairing)) {
+                    Log.i(PAIR_TAG, "配对已存盘")
                     _notice.value = null
                     scanning.value = false
                 } else {
+                    Log.w(PAIR_TAG, "配对没存进盘")
                     _notice.value = ScanNotice.NotSaved
                 }
             }
 
-            PairParseOutcome.NewerVersion -> _notice.value = ScanNotice.NewerVersion
+            PairParseOutcome.NewerVersion -> {
+                Log.i(PAIR_TAG, "配对码的版本比这个 app 新")
+                _notice.value = ScanNotice.NewerVersion
+            }
 
             PairParseOutcome.NotPairCode -> {
+                Log.i(PAIR_TAG, "扫到的不是配对码")
                 val ticket = ++noticeTicket
                 _notice.value = ScanNotice.NotPairCode
                 delay(NOTICE_MS)

@@ -26,9 +26,13 @@ data class PairPayload(
      */
     val hosts: List<String>? = null,
 ) {
-    /** 手机挨个试的地址 */
+    /**
+     * 手机挨个试的地址。清单里的空白项跳过,跳完一个不剩就只剩 `host:port`:这是兜底,不靠它。
+     * 成因在 2026-12-22 查清并修掉——Mac 的系统出码器出的是混合模式的码,旧版读码只拼字节模式的段,
+     * 地址清单读成两个空串,2026-12-21 真机上存下来过一份这样的配对,读出来像没配对(见 QrDecode.decode)
+     */
     val addresses: List<String>
-        get() = hosts?.takeIf { it.isNotEmpty() } ?: listOf("$host:$port")
+        get() = hosts?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() } ?: listOf("$host:$port")
 
     companion object {
         const val VERSION = 1
@@ -90,4 +94,32 @@ private fun hasThePairCodeShape(root: JsonElement): Boolean {
         string("token") &&
         optionalString("name") &&
         (hosts == null || hosts is JsonNull || (hosts is JsonArray && hosts.all { it is JsonPrimitive && it.isString }))
+}
+
+/**
+ * 诊断用:一串扫到的码长什么样——只说每个键的类型与长度(数组再说几项、每项多长),不记字串与数字的原值
+ * (数字只说几位:现在的配对码里敏感的字段都是字串,将来的码难说)。原码里有配对令牌,日志里不能出现它
+ */
+fun describePairCode(text: String): String {
+    val root =
+        try {
+            json.parseToJsonElement(text)
+        } catch (_: SerializationException) {
+            return "不是 JSON,${text.length} 个字符"
+        }
+    // 不带引号的裸字(hello 这种)kotlinx 也收得下,当它不是 JSON
+    if (root is JsonPrimitive && !root.isString) return "不是 JSON,${text.length} 个字符"
+    val obj = root as? JsonObject ?: return "JSON 但不是对象(${root::class.simpleName})"
+    return obj.entries.joinToString(prefix = "JSON 的键:", separator = ", ") { (key, value) ->
+        when (value) {
+            is JsonPrimitive -> if (value.isString) "$key:字串 ${value.content.length} 字符" else "$key:数 ${value.content.length} 位"
+            is JsonArray ->
+                "$key:数组 ${value.size} 项(" +
+                    value.joinToString("/") {
+                        (it as? JsonPrimitive)?.let { item -> if (item.isString) "${item.content.length} 字符" else "${item.content.length} 位" }
+                            ?: it::class.simpleName.orEmpty()
+                    } + ")"
+            else -> "$key:${value::class.simpleName}"
+        }
+    }
 }
