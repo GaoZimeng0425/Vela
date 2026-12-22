@@ -5,8 +5,7 @@
         "type": "stdio",
         "command": "/bin/sh",
         "args": [
-          "-c",
-          "P=\"${ZCODE_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}\"; cd \"$P\" 2>/dev/null; G=\"$(git rev-parse --git-common-dir 2>/dev/null)\"; [ -n \"$G\" ] && cd \"$G/..\" 2>/dev/null; exec \"${HOME}/.bun/bin/ruflo\" mcp start"
+          ".zcode/ruflo-mcp.sh"
         ],
         "env": {
           "CLAUDE_FLOW_MODE": "v3",
