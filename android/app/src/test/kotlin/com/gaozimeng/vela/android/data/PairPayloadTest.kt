@@ -1,7 +1,9 @@
 package com.gaozimeng.vela.android.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -17,6 +19,35 @@ class PairPayloadTest {
         """{"host":"192.168.56.114","hosts":["192.168.56.114:7791","172.28.96.235:7791"],"name":"测试的 Mac","port":7791,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","v":1}"""
 
     private val token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+    /** `hosts` 里的空白项跳过;全是空白就只剩 `host:port`(2026-12-21 真机上存下过一份地址全是空串的配对) */
+    @Test
+    fun blankAddressesAreSkipped() {
+        val allBlank = """{"host":"192.168.56.114","hosts":["", " "],"port":7791,"token":"$token","v":1}"""
+        assertEquals(PairParseOutcome.Ok(Pairing(token, listOf("192.168.56.114:7791"))), parsePairPayload(allBlank))
+
+        val partlyBlank = """{"host":"192.168.56.114","hosts":["", "172.28.96.235:7791"],"port":7791,"token":"$token","v":1}"""
+        assertEquals(PairParseOutcome.Ok(Pairing(token, listOf("172.28.96.235:7791"))), parsePairPayload(partlyBlank))
+    }
+
+    /** 诊断用的描述只说结构,不带字串的原值(原码里有令牌) */
+    @Test
+    fun theDescriptionNeverCarriesTheValues() {
+        val described = describePairCode(goldenWithHosts)
+
+        assertFalse(described.contains(token))
+        assertFalse(described.contains("192.168.56.114"))
+        assertFalse(described.contains("测试的 Mac"))
+        assertTrue(described, described.contains("hosts:数组 2 项(19 字符/18 字符)"))
+        assertTrue(described, described.contains("port:数 7791"))
+    }
+
+    /** 不是配对码的东西也说得出个样子 */
+    @Test
+    fun theDescriptionCoversThingsThatAreNotPairCodes() {
+        assertEquals("不是 JSON,5 个字符", describePairCode("hello"))
+        assertEquals("JSON 但不是对象(JsonArray)", describePairCode("[1,2]"))
+    }
 
     @Test
     fun decodesTheGoldenPairCode() {

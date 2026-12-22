@@ -102,15 +102,30 @@ fun PairCamera(
 
 /** 取帧分析器:只看 Y 平面(亮度),按相机的转向转正了再认码 */
 private class QrAnalyzer(private val onText: (String) -> Unit) : ImageAnalysis.Analyzer {
+    /** 第一帧到没到(诊断:相机给了多大的帧、要转多少度) */
+    private var loggedFirstFrame = false
+
+    /** 上一次报过的码:同一个码连着好几帧都读得到,只报一次 */
+    private var lastReported: String? = null
+
     override fun analyze(image: ImageProxy) {
         try {
+            if (!loggedFirstFrame) {
+                loggedFirstFrame = true
+                Log.i(TAG, "相机开始出帧:${image.width}x${image.height},转 ${image.imageInfo.rotationDegrees} 度才正")
+            }
             val plane = image.planes[0]
             // 帧的末一行常常没填满一行步长:按「行步长 × 高」开数组,缺的留 0
             val data = ByteArray(plane.rowStride * image.height)
             plane.buffer.get(data, 0, plane.buffer.remaining())
             val luminance =
                 YPlane(data = data, width = image.width, height = image.height, stride = plane.rowStride)
-            QrDecode.decode(QrDecode.rotateCw(luminance, image.imageInfo.rotationDegrees))?.let(onText)
+            val text = QrDecode.decode(QrDecode.rotateCw(luminance, image.imageInfo.rotationDegrees))
+            if (text != null && text != lastReported) {
+                lastReported = text
+                Log.i(TAG, "读到一个码,${text.length} 个字符")
+            }
+            text?.let(onText)
         } finally {
             image.close()
         }
