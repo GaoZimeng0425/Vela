@@ -14,6 +14,8 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
     private let stdoutPipe: Pipe
     /// 合并输出时为 nil(没交给子进程的管道写端留在本进程,读它永远等不到 EOF)
     private let stderrPipe: Pipe?
+    /// 退出通知:terminationHandler 里 signal(为什么不用 waitUntilExit 见 waitForExit)
+    private let exited: DispatchSemaphore
     /// 信号目标:自成一组 → 负的组号(整组);否则只发给它本身
     private let signalTarget: pid_t
     private let killGrace: Duration
@@ -32,12 +34,17 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         let process = Process()
         let stdoutPipe = Pipe()
         let stderrPipe = mergeOutput ? nil : Pipe()
+        let exited = DispatchSemaphore(value: 0)
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe ?? stdoutPipe
+        // 起跑前装退出通知(装晚了会错过):通知与 waitUntilExit 走的是同一套收割,
+        // 但 waitUntilExit 在满载并行下会偶发不返回(本仓 Whois 实测挂死 1.5h,2026-12-22 的
+        // 沙箱测试又复现:EOF 都到了它也不醒),terminationHandler 没这个毛病
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
@@ -47,6 +54,7 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         self.process = process
         self.stdoutPipe = stdoutPipe
         self.stderrPipe = stderrPipe
+        self.exited = exited
         self.signalTarget = getpgid(pid) == pid ? -pid : pid
         self.killGrace = killGrace
         self.outputLimitBytes = outputLimitBytes
@@ -54,7 +62,7 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
 
     public func waitForExit() async -> ProcessOutput {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async { [process, stdoutPipe, stderrPipe, outputLimitBytes] in
+            DispatchQueue.global(qos: .utility).async { [process, stdoutPipe, stderrPipe, outputLimitBytes, exited] in
                 let stderr = DataBox()
                 let group = DispatchGroup()
                 if let stderrPipe {
@@ -64,7 +72,7 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
                 }
                 let stdout = Self.readTail(of: stdoutPipe.fileHandleForReading, limit: outputLimitBytes)
                 group.wait()
-                process.waitUntilExit()
+                exited.wait()
                 continuation.resume(returning: ProcessOutput(
                     exitCode: process.terminationStatus,
                     stdout: String(decoding: stdout, as: UTF8.self),

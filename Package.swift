@@ -125,7 +125,8 @@ let package = Package(
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore", "TestWaits"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface", "TestWaits"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
-        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "UsageStats"]),
+        // SessionTests 里多一个 Memory:切回旧对话的测试要接真正的密钥抹除器(ADR-0033 第 12 节)
+        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "UsageStats", "Memory"]),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats"]),
         .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge", "ProcessRunner", "TestWaits"]),
