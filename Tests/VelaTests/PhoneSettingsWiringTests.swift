@@ -92,7 +92,7 @@ struct PhoneSettingsWiringTests {
         context.draw(raw, in: CGRect(x: 0, y: 0, width: side, height: side))
         let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
         return (0..<side).map { y in
-            String((0..<side).map { x in pixels[(y * side + x) * 4] < 128 ? "#" : "." })
+            String((0..<side).map { x in pixels[y * side + x] < 128 ? "#" : "." })
         }
     }
 
@@ -116,13 +116,13 @@ struct PhoneSettingsWiringTests {
         return CIImage(cgImage: try #require(context.makeImage()))
     }
 
-    /// 不带透明通道的 8 位 RGB 位图(取红通道当亮度就够:图里只有黑与白)
+    /// 8 位灰度位图,一个像素一个字节:图里只有黑与白,读哪个像素都是亮度本身,不用管通道的先后
     private static func bitmapContext(side: Int) throws -> CGContext {
         try #require(
             CGContext(
-                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
     }
 
     /// NSImage 里的位图,交给二维码解码器

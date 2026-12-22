@@ -97,8 +97,8 @@ private fun hasThePairCodeShape(root: JsonElement): Boolean {
 }
 
 /**
- * 诊断用:一串扫到的码长什么样——只说每个键的类型与长度(数组再说几项、每项多长),不记字串的原值。
- * 原码里有配对令牌,日志里不能出现它
+ * 诊断用:一串扫到的码长什么样——只说每个键的类型与长度(数组再说几项、每项多长),不记字串与数字的原值
+ * (数字只说几位:现在的配对码里敏感的字段都是字串,将来的码难说)。原码里有配对令牌,日志里不能出现它
  */
 fun describePairCode(text: String): String {
     val root =
@@ -112,11 +112,11 @@ fun describePairCode(text: String): String {
     val obj = root as? JsonObject ?: return "JSON 但不是对象(${root::class.simpleName})"
     return obj.entries.joinToString(prefix = "JSON 的键:", separator = ", ") { (key, value) ->
         when (value) {
-            is JsonPrimitive -> if (value.isString) "$key:字串 ${value.content.length} 字符" else "$key:数 ${value.content}"
+            is JsonPrimitive -> if (value.isString) "$key:字串 ${value.content.length} 字符" else "$key:数 ${value.content.length} 位"
             is JsonArray ->
                 "$key:数组 ${value.size} 项(" +
                     value.joinToString("/") {
-                        (it as? JsonPrimitive)?.let { item -> if (item.isString) "${item.content.length} 字符" else item.content }
+                        (it as? JsonPrimitive)?.let { item -> if (item.isString) "${item.content.length} 字符" else "${item.content.length} 位" }
                             ?: it::class.simpleName.orEmpty()
                     } + ")"
             else -> "$key:${value::class.simpleName}"

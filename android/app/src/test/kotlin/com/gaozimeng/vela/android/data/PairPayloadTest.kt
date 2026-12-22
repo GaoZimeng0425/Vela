@@ -30,7 +30,7 @@ class PairPayloadTest {
         assertEquals(PairParseOutcome.Ok(Pairing(token, listOf("172.28.96.235:7791"))), parsePairPayload(partlyBlank))
     }
 
-    /** 诊断用的描述只说结构,不带字串的原值(原码里有令牌) */
+    /** 诊断用的描述只说结构,不带字串的原值(原码里有令牌);数字也只说几位 */
     @Test
     fun theDescriptionNeverCarriesTheValues() {
         val described = describePairCode(goldenWithHosts)
@@ -38,8 +38,13 @@ class PairPayloadTest {
         assertFalse(described.contains(token))
         assertFalse(described.contains("192.168.56.114"))
         assertFalse(described.contains("测试的 Mac"))
+        assertFalse(described.contains("7791"))
         assertTrue(described, described.contains("hosts:数组 2 项(19 字符/18 字符)"))
-        assertTrue(described, described.contains("port:数 7791"))
+        assertTrue(described, described.contains("port:数 4 位"))
+
+        val numeric = describePairCode("""{"v":1,"secret":123456,"items":[12,"ab"]}""")
+
+        assertEquals("JSON 的键:v:数 1 位, secret:数 6 位, items:数组 2 项(2 位/2 字符)", numeric)
     }
 
     /** 不是配对码的东西也说得出个样子 */
