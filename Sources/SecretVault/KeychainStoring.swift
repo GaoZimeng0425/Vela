@@ -46,3 +46,13 @@ public struct KeychainError: Error, Sendable {
         self.status = status
     }
 }
+
+/// 金库自己的错(与存取层的状态码分开)
+public enum VaultError: Error, Sendable {
+    /// 计数条目读出来不是 0 或正整数。不归零重来:归零之后新发的号会指到旧对话里已经删掉的那些号上,
+    /// 旧引用就指到了另一条密钥(`VaultAccounts` 承诺过不会这样)
+    case counterInvalid
+
+    /// 序号发到了 Int 的上限
+    case idsExhausted
+}

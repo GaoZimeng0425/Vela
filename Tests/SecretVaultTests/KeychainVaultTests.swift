@@ -7,12 +7,17 @@ import Testing
 /// 真钥匙串的调用本身不写单测——真机首次访问会弹系统授权,验证留给用户在设置里点的时候。
 /// 这里只用 Security 的状态码常量,不调 SecItem。
 private final class StubKeychain: KeychainStoring, @unchecked Sendable {
+    /// 让下一次某一种操作抛错(测失败路径)
+    enum Fault { case add, read, delete }
+
     private let lock = NSLock()
     private var items: [String: KeychainItem] = [:]
+    private var fault: Fault?
 
     func add(_ item: KeychainItem) throws {
         lock.lock()
         defer { lock.unlock() }
+        try trip(.add)
         if items[item.account] != nil { throw KeychainError(status: errSecDuplicateItem) }
         items[item.account] = item
     }
@@ -26,22 +31,39 @@ private final class StubKeychain: KeychainStoring, @unchecked Sendable {
     func fetchAccounts() throws -> [String] {
         lock.lock()
         defer { lock.unlock() }
+        try trip(.read)
         return items.keys.sorted()
     }
 
     func data(forAccount account: String) throws -> Data? {
         lock.lock()
         defer { lock.unlock() }
+        try trip(.read)
         return items[account]?.data
     }
 
     func delete(account: String) throws {
         lock.lock()
         defer { lock.unlock() }
+        try trip(.delete)
         items.removeValue(forKey: account)
     }
 
-    // 测试用的观察口
+    func inject(_ fault: Fault) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.fault = fault
+    }
+
+    /// 调用时已持有锁
+    private func trip(_ kind: Fault) throws {
+        if fault == kind {
+            fault = nil
+            throw KeychainError(status: errSecIO)
+        }
+    }
+
+    // 测试用的观察口(不抛错,不受注入影响)
     func item(_ account: String) -> KeychainItem? {
         lock.lock()
         defer { lock.unlock() }
@@ -91,6 +113,62 @@ struct KeychainVaultTests {
         }
         let old = try #require(stub.item("session/5"))
         #expect(String(decoding: old.data, as: UTF8.self) == "old")
+    }
+
+    @Test("计数条目不是 0 或正整数:报错,不归零重来;计数与条目都不动")
+    func counterInvalid() async throws {
+        for text in ["abc", "-5", ""] {
+            let stub = StubKeychain()
+            try stub.add(KeychainItem(account: VaultAccounts.counter, label: "x", data: Data(text.utf8)))
+            await #expect(throws: VaultError.self) {
+                _ = try await KeychainVault(store: stub).store("new", label: "")
+            }
+            #expect(stub.allAccounts == [VaultAccounts.counter], "计数内容「\(text)」")
+        }
+    }
+
+    @Test("序号发到 Int 的上限:报错,计数不动")
+    func idsExhausted() async throws {
+        let stub = StubKeychain()
+        try stub.add(KeychainItem(account: VaultAccounts.counter, label: "x", data: Data(String(Int.max).utf8)))
+        await #expect(throws: VaultError.self) {
+            _ = try await KeychainVault(store: stub).store("new", label: "")
+        }
+        let counter = stub.item(VaultAccounts.counter)
+        #expect(counter.map { String(decoding: $0.data, as: UTF8.self) } == String(Int.max))
+    }
+
+    @Test("存条目时存取层抛错:错误原样抛出;计数已经前进,空出的号不复用,下一次接着发")
+    func addFailsAfterCounterMoved() async throws {
+        let stub = StubKeychain()
+        let vault = KeychainVault(store: stub)
+        stub.inject(.add)
+        await #expect(throws: KeychainError.self) {
+            _ = try await vault.store("first", label: "")
+        }
+        #expect(stub.allAccounts == [VaultAccounts.counter])
+        let second = try await vault.store("second", label: "")
+        #expect(second.id == 2)
+        #expect(try await vault.resolve(SecretRef(id: 1)!) == nil)
+    }
+
+    @Test("读与删时存取层抛错:错误原样抛出")
+    func readAndDeleteFailures() async throws {
+        let stub = StubKeychain()
+        let vault = KeychainVault(store: stub)
+        let ref = try await vault.store("s", label: "")
+        stub.inject(.read)
+        await #expect(throws: KeychainError.self) {
+            _ = try await vault.resolve(ref)
+        }
+        stub.inject(.read)
+        await #expect(throws: KeychainError.self) {
+            _ = try await vault.store("t", label: "")
+        }
+        stub.inject(.delete)
+        await #expect(throws: KeychainError.self) {
+            try await vault.delete(ref)
+        }
     }
 
     @Test("删:删完取不到,再删一次不报错")

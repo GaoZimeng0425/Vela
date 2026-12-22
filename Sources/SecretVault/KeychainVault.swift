@@ -41,14 +41,20 @@ public actor KeychainVault: SecretVault {
         }
     }
 
-    /// 发一个新号,先写计数再存条目;account 撞上(计数被手动动过、备份回滚)如实报错,不覆盖
+    /// 发一个新号,先写计数再存条目;account 撞上(计数被动过、备份回滚)如实报错,不覆盖
     private func put(_ secret: String, label: String, scope: SecretScope) async throws -> SecretRef {
-        let last = try store.data(forAccount: VaultAccounts.counter)
-            .flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0
-        // last ≥ 0,序号从 1 起,这里不会败;败了是代码错误
-        let ref = SecretRef(id: last + 1)!
+        let last = try readCounter()
+        let (next, overflow) = last.addingReportingOverflow(1)
+        guard !overflow, let ref = SecretRef(id: next) else { throw VaultError.idsExhausted }
         try store.upsert(KeychainItem(account: VaultAccounts.counter, label: "金库序号", data: Data(String(ref.id).utf8)))
         try store.add(KeychainItem(account: VaultAccounts.account(for: scope, id: ref.id), label: label, data: Data(secret.utf8)))
         return ref
+    }
+
+    /// 上次发出的序号:没有计数条目是第一次用,从 0 起;有而不是 0 或正整数就报错,不猜
+    private func readCounter() throws -> Int {
+        guard let data = try store.data(forAccount: VaultAccounts.counter) else { return 0 }
+        guard let last = Int(String(decoding: data, as: UTF8.self)), last >= 0 else { throw VaultError.counterInvalid }
+        return last
     }
 }

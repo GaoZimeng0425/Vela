@@ -77,6 +77,15 @@ struct SecretRefTests {
         #expect(calls == 1)
     }
 
+    @Test("两个引用紧挨着各认各的;闭标多一个只留多的那个;全角数字不算序号")
+    func adjacencyAndLookalikes() {
+        #expect(SecretRef.all(in: "⟦secret:1⟧⟦secret:2⟧") == [SecretRef(id: 1)!, SecretRef(id: 2)!])
+        #expect(SecretRef.replacing(in: "⟦secret:1⟧⟦secret:2⟧") { "<\($0.id)>" } == "<1><2>")
+        #expect(SecretRef.all(in: "⟦secret:1⟧⟧") == [SecretRef(id: 1)!])
+        #expect(SecretRef.replacing(in: "⟦secret:1⟧⟧") { _ in "X" } == "X⟧")
+        #expect(SecretRef.all(in: "⟦secret:１２⟧").isEmpty)
+    }
+
     @Test("没有引用的文本原样返回")
     func plain() {
         let text = "普通一句话,123 与 abc,没有引用"
