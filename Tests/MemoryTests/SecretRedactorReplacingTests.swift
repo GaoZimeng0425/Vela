@@ -2,12 +2,12 @@ import Testing
 @testable import Memory
 
 /// 「认出来」与「换成什么」分开的新入口(ADR-0040 批次 1):置信圈规则、闭包给替换、nil 拒绝。
-/// `redact(_:)` 走同一条路(全部规则、全换成占位符),行为逐字不变——末尾拿代表语料逐字对账兜底。
+/// `redact(_:)` 走同一条路(全部规则、全换成占位符);它自己的行为由 SecretRedactorTests 里那份没动过的语料钉着。
 @Suite("SecretRedactorReplacing", .timeLimit(.minutes(1)))
 struct SecretRedactorReplacingTests {
     private static let mark = SecretRedactor.placeholder
 
-    @Test("高置信:前缀令牌与键值的值分别交给闭包,闭包的串插到值的位置")
+    @Test("高置信:前缀令牌与键值的值分别交给闭包,闭包的串插到值的位置;值到哪为止与占位符下一致(`!` 算值的一部分)")
     func highConfidenceReplaced() {
         var values: [String] = []
         var n = 0
@@ -18,7 +18,7 @@ struct SecretRedactorReplacingTests {
                 n += 1
                 return "⟦secret:\(n)⟧"
             }
-        #expect(out == "配置里 ⟦secret:1⟧ 与 DB_PASSWORD=⟦secret:2⟧!")
+        #expect(out == "配置里 ⟦secret:1⟧ 与 DB_PASSWORD=⟦secret:2⟧")
         #expect(values == ["sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv", "Sup3rS3cret!"])
     }
 
@@ -77,27 +77,44 @@ struct SecretRedactorReplacingTests {
         #expect(out == "password=\"⟦secret:1⟧\"")
     }
 
-    /// 现有语料的代表样:键值、网址、请求头、中文说法、多行 YAML、私钥块、误伤豁免、
-    /// 文本里本来就有占位符(前缀式与值中段)——`redact(_:)` 走新入口,这些逐字不变
-    @Test("占位符下与 redact(_:) 逐字相同", arguments: [
-        "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv 记得换掉",
-        "DB_PASSWORD=Sup3rS3cret!",
-        "{\"api_key\": \"abcd1234efgh\", \"user\": \"bob\"}",
-        "postgres://admin:hunter22@db.local:5432/app",
-        "Authorization: Bearer abcdefghijklmnop123456",
-        "我的密码是 Pa55word,别告诉别人",
-        "密码:「Pa55word9」",
-        "db:\n  password: |\n    line1abc\n    line2def\n  user: bob",
-        "钥匙:\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAB3Nza\nC1yc2E=\n-----END OPENSSH PRIVATE KEY-----\n完",
-        "前\n-----BEGIN RSA PRIVATE KEY-----\nMIIE半截",
-        "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nb",
-        "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
-        "password_length=12",
-        "password=〔已抹掉的密钥〕 别再抹",
-        "password=\"abc〔已抹掉的密钥〕def\"",
-        "password=\"sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv\"",
-    ])
-    func parityWithRedact(_ text: String) {
-        #expect(SecretRedactor.replacingSecrets(in: text) { _ in SecretRedactor.placeholder } == SecretRedactor.redact(text))
+    @Test("引用只是夹在值里(不是起头)时不保护:闭包照样拿到整段,门 A 再存一条,它的真值里带着另一个引用")
+    func insertedRefInsideValue() {
+        var values: [String] = []
+        let out = SecretRedactor.replacingSecrets(
+            in: "PASSPHRASE=\"correct sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv staple\"", minimumConfidence: .high) { value in
+                values.append(value)
+                return "⟦secret:\(values.count)⟧"
+            }
+        #expect(values == ["sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv", "correct ⟦secret:1⟧ staple"])
+        #expect(out == "PASSPHRASE=\"⟦secret:2⟧\"")
+    }
+
+    /// 门 A 按高置信门槛跑时,在代表语料上会拿到哪些值(按出现顺序):每一行是「文本 → 交给闭包的值」。
+    /// 拿不到的是空表:证书、不是密钥的键名、已经抹过的占位符,以及只看长相的裸长串(低置信,留给落盘抹除)
+    private static let gateASamples: [(String, [String])] = [
+        ("sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv 记得换掉", ["sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"]),
+        ("DB_PASSWORD=Sup3rS3cret!", ["Sup3rS3cret!"]),
+        ("{\"api_key\": \"abcd1234efgh\", \"user\": \"bob\"}", ["abcd1234efgh"]),
+        ("postgres://admin:hunter22@db.local:5432/app", ["hunter22"]),
+        ("Authorization: Bearer abcdefghijklmnop123456", ["abcdefghijklmnop123456"]),
+        ("我的密码是 Pa55word,别告诉别人", ["Pa55word"]),
+        ("密码:「Pa55word9」", ["Pa55word9"]),
+        ("db:\n  password: |\n    line1abc\n    line2def\n  user: bob", ["line1abc\n    line2def"]),
+        ("前\n-----BEGIN RSA PRIVATE KEY-----\nMIIE半截", ["-----BEGIN RSA PRIVATE KEY-----\nMIIE半截"]),
+        ("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", []),
+        ("password_length=12", []),
+        ("password=〔已抹掉的密钥〕 别再抹", []),
+        ("password=\"sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv\"", ["sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"]),
+        ("aws key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY ok", []),
+    ]
+
+    @Test("高置信门槛下交给闭包的值", arguments: Self.gateASamples)
+    func valuesHandedToClosure(_ text: String, _ expected: [String]) {
+        var values: [String] = []
+        _ = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { value in
+            values.append(value)
+            return "⟦secret:\(values.count)⟧"
+        }
+        #expect(values == expected)
     }
 }

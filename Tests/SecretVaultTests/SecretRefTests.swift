@@ -13,13 +13,14 @@ struct SecretRefTests {
         #expect(SecretRef(id: -1) == nil)
     }
 
-    @Test("认出:全文的引用按首次出现顺序去重")
+    @Test("认出:全文的引用按首次出现顺序去重;前导零照认,007 与 7 是同一个引用")
     func allRefs() {
         let three = SecretRef(id: 3)!
         let twelve = SecretRef(id: 12)!
         let text = "开头 ⟦secret:3⟧ 中间 ⟦secret:12⟧ 重复 ⟦secret:3⟧ 结尾"
         #expect(SecretRef.all(in: text) == [three, twelve])
         #expect(SecretRef.all(in: "没有引用的一句话") == [])
+        #expect(SecretRef.all(in: "⟦secret:007⟧ 与 ⟦secret:7⟧") == [SecretRef(id: 7)!])
     }
 
     @Test("嵌套:外层不成引用,内层照认")

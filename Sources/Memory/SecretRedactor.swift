@@ -13,7 +13,7 @@ public enum SecretRedactor {
     /// 一条规则的置信(ADR-0040 第 3 节第 4 条):高 = 认出来的几乎真是密钥——带固定前缀的、
     /// 键值式的、请求头、说出来的键名、私钥块;低 = 只看长相的裸长串(恰好 40 位、32 位以上
     /// 大小写数字混合),误伤多。门 A(存金库、换引用)只对高置信做;落盘抹除全部规则都做
-    public enum Confidence: Comparable {
+    public enum Confidence: Comparable, Sendable {
         case low
         case high
     }
@@ -68,7 +68,9 @@ public enum SecretRedactor {
     /// `replacement`,返回的新串插到值的位置(门 A 用它把密钥存进金库后换成引用);返回 nil =
     /// 这一条不换,原样留着,同一处后面的密钥照常往下找。`minimumConfidence` 圈规则:门 A 只对
     /// 高置信做引用,低置信的裸长串留给落盘时的抹除(`redact(_:)` 即默认值下的占位符版本)。
-    /// 换进来的串受保护:后套的规则不再碰以它起头的值。闭包应返回有辨识度的串(引用、占位符),
+    /// 换进来的串受保护:后套的规则不再碰以它起头的值;只是夹在值里(不是起头)的不保护,闭包照样拿到
+    /// 整段——门 A 会把这种值再存一条,它的真值里带着另一个引用,门 B 取真值时要再解一层(ADR-0040 实施记录)。
+    /// 闭包应返回有辨识度的串(引用、占位符),
     /// 返回空串按删掉处理、不受保护
     public static func replacingSecrets(
         in text: String,
