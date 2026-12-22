@@ -10,6 +10,14 @@ public enum SecretRedactor {
     /// 占位符
     public static let placeholder = "〔已抹掉的密钥〕"
 
+    /// 一条规则的置信(ADR-0040 第 3 节第 4 条):高 = 认出来的几乎真是密钥——带固定前缀的、
+    /// 键值式的、请求头、说出来的键名、私钥块;低 = 只看长相的裸长串(恰好 40 位、32 位以上
+    /// 大小写数字混合),误伤多。门 A(存金库、换引用)只对高置信做;落盘抹除全部规则都做
+    public enum Confidence: Comparable {
+        case low
+        case high
+    }
+
     /// 正则按块套用,一块最多这么多 UTF-16 单元(按行切;单行超长时硬切)
     static let chunkLimit = 16 * 1024
 
@@ -32,15 +40,50 @@ public enum SecretRedactor {
     /// 当前任务上的工作量计数;nil(平时)不记
     @TaskLocal static var workload: Workload?
 
-    /// 抹掉密钥后的文本;没有像密钥的就原样返回
+    /// 这次替换里已经插进文本的串(占位符、引用)。后套的规则不再碰以它们起头的值——否则
+    /// `password="sk-…"` 先被前缀规则换成引用,键值规则会把引用再包一层(占位符靠 `isSecretValue`
+    /// 的拒收兜着,引用靠这里)。只在单次替换的顺序执行里用(规则逐条套、块与块串行),不跨线程
+    final class Insertions {
+        private var marks: [String] = []
+
+        /// 空串不记:它会让所有值都算「受保护」
+        func insert(_ mark: String) {
+            guard !mark.isEmpty else { return }
+            marks.append(mark)
+        }
+
+        /// 这个将要被换的值是否以某个插进去的串起头(是就跳过,原样留着)
+        func protects(_ value: String) -> Bool {
+            marks.contains { value.hasPrefix($0) }
+        }
+    }
+
+    /// 抹掉密钥后的文本;没有像密钥的就原样返回。等价于「全部规则、全换成占位符」,
+    /// 与逐字定制的入口走同一条路(见 `replacingSecrets`)
     public static func redact(_ text: String) -> String {
-        let withoutKeys = redactPrivateKeyBlocks(text)
+        replacingSecrets(in: text) { _ in placeholder }
+    }
+
+    /// 「认出来」与「换成什么」分开的入口(ADR-0040 批次 1):对每个认出来的密钥值调一次
+    /// `replacement`,返回的新串插到值的位置(门 A 用它把密钥存进金库后换成引用);返回 nil =
+    /// 这一条不换,原样留着,同一处后面的密钥照常往下找。`minimumConfidence` 圈规则:门 A 只对
+    /// 高置信做引用,低置信的裸长串留给落盘时的抹除(`redact(_:)` 即默认值下的占位符版本)。
+    /// 换进来的串受保护:后套的规则不再碰以它起头的值。闭包应返回有辨识度的串(引用、占位符),
+    /// 返回空串按删掉处理、不受保护
+    public static func replacingSecrets(
+        in text: String,
+        minimumConfidence: Confidence = .low,
+        using replacement: (_ secret: String) -> String?
+    ) -> String {
+        let inserted = Insertions()
+        let withoutKeys = redactPrivateKeyBlocks(text, using: replacement, tracking: inserted)
+        let applicable = rules.filter { $0.confidence >= minimumConfidence }
         return chunks(withoutKeys).map { chunk in
-            // 预筛查在原块上做(规则只往里换占位符,不会添出新的字样);每个字样每块只查一次
+            // 预筛查在原块上做(规则只往里换占位符或引用,不会添出需要预筛的新字样);每个字样每块只查一次
             let present = presentWords(in: chunk)
-            return rules.reduce(chunk) { current, rule in
+            return applicable.reduce(chunk) { current, rule in
                 guard rule.applies(present: present) else { return current }
-                return apply(rule, to: current)
+                return apply(rule, to: current, using: replacement, tracking: inserted)
             }
         }.joined()
     }
@@ -61,9 +104,14 @@ public enum SecretRedactor {
 
     // MARK: - 私钥块(PEM / PGP)
 
-    /// `-----BEGIN <…PRIVATE KEY…>-----` 到配对的 `-----END …-----`;没有 END 的抹到文末(半截私钥也是私钥)。
-    /// 只认标签里带 PRIVATE KEY 的块,证书、公钥不动。
-    static func redactPrivateKeyBlocks(_ text: String) -> String {
+    /// `-----BEGIN <…PRIVATE KEY…>-----` 到配对的 `-----END …-----`;没有 END 的算到文末(半截私钥也是私钥)。
+    /// 只认标签里带 PRIVATE KEY 的块,证书、公钥不动。整块交给 `replacement`(闭包拒绝就原样留着)。
+    /// 私钥块是高置信,任何置信门槛下都过这一道
+    static func redactPrivateKeyBlocks(
+        _ text: String,
+        using replacement: (String) -> String?,
+        tracking inserted: Insertions
+    ) -> String {
         let begin = "-----BEGIN "
         var result = ""
         var cursor = text.startIndex
@@ -76,12 +124,16 @@ public enum SecretRedactor {
                 continue
             }
             let label = text[start.upperBound..<labelEnd.lowerBound]
-            result += text[cursor..<start.lowerBound] + placeholder
-            if let end = privateKeyEnd(in: text, from: labelEnd.upperBound, label: label) {
-                cursor = end.upperBound
+            let blockEnd = privateKeyEnd(in: text, from: labelEnd.upperBound, label: label).map { $0.upperBound } ?? text.endIndex
+            let block = text[start.lowerBound..<blockEnd]
+            result += text[cursor..<start.lowerBound]
+            if let mark = replacement(String(block)) {
+                result += mark
+                inserted.insert(mark)
             } else {
-                return result
+                result += block
             }
+            cursor = blockEnd
         }
         workload?.record(scanned: text.utf16.distance(from: cursor, to: text.endIndex))
         return result + text[cursor...]
@@ -106,10 +158,10 @@ public enum SecretRedactor {
 
     // MARK: - 正则
 
-    /// 一条规则:整段匹配换成占位符;`keep` 不为 nil 时保留这一组(键名、分隔符、网址前段),只换其后;
+    /// 一条规则:整段匹配交给替换(占位符或引用);`keep` 不为 nil 时保留这一组(键名、分隔符、网址前段),只换其后;
     /// `accept` 对匹配再核一遍(键名是不是密钥一类、值像不像密钥),不认的原样留着。
-    /// 匹配被 `accept` 否掉时,不让它占住整段:从保留组(键名 + 分隔符)之后接着找,值里若还有「键=值」照样抹
-    /// (`password_hint=dog password=…`);没有保留组的从匹配末尾接着找。
+    /// 匹配被否掉时(accept 不过、替换闭包拒绝),不让它占住整段:从保留组(键名 + 分隔符)之后接着找,
+    /// 值里若还有「键=值」照样抹(`password_hint=dog password=…`);没有保留组的从匹配末尾接着找。
     /// 建好后只读(NSRegularExpression 匹配是线程安全的),所以可以跨线程共用。
     struct Rule: @unchecked Sendable {
         let regex: NSRegularExpression
@@ -120,6 +172,8 @@ public enum SecretRedactor {
         let requires: [String]?
         /// 另外还得含有其中之一(大小写照原样比;nil = 不另要求)。带引号的键值规则据此要求块里有那种开引号
         let alsoRequires: [String]?
+        /// 这条规则认得有多准(见 `Confidence`)
+        let confidence: Confidence
 
         /// 这一块值不值得套这条规则
         /// `present`:这一块里出现了的字样(`requires` 按小写比,`alsoRequires` 按原样比,见 `presentWords`)
@@ -129,9 +183,10 @@ public enum SecretRedactor {
     }
 
     static func rule(_ pattern: String, keep: Int? = nil, requires: [String]? = nil, alsoRequires: [String]? = nil,
-                             accept: (@Sendable (NSString, NSTextCheckingResult) -> Bool)? = nil) -> Rule {
+                     confidence: Confidence = .high,
+                     accept: (@Sendable (NSString, NSTextCheckingResult) -> Bool)? = nil) -> Rule {
         // 规则是写死的常量,编不过是代码错误
-        Rule(regex: try! NSRegularExpression(pattern: pattern), keep: keep, accept: accept, requires: requires, alsoRequires: alsoRequires)
+        Rule(regex: try! NSRegularExpression(pattern: pattern), keep: keep, accept: accept, requires: requires, alsoRequires: alsoRequires, confidence: confidence)
     }
 
     static func hasAlphanumeric(_ text: String) -> Bool {
@@ -144,9 +199,15 @@ public enum SecretRedactor {
             && scalars.contains { ("0"..."9").contains($0) }
     }
 
-    /// 逐个找(`firstMatch` 往后推进):接受的换成占位符,从匹配末尾接着找;否掉的从保留组之后(没有保留组从匹配末尾)接着找。
+    /// 逐个找(`firstMatch` 往后推进):接受的交给 `replacement`(闭包拒绝同否掉处理),从匹配末尾接着找;
+    /// 否掉的、闭包拒绝的、值以已插进去的串起头的,都从保留组之后(没有保留组从匹配末尾)接着找。
     /// 透明边界、不锚定边界:从中间接着找时,前看后看与 ^ 都按整块文本判,不把起点当成行首或文本开头
-    static func apply(_ rule: Rule, to text: String) -> String {
+    static func apply(
+        _ rule: Rule,
+        to text: String,
+        using replacement: (String) -> String?,
+        tracking inserted: Insertions
+    ) -> String {
         let source = text as NSString
         let length = source.length
         var result = ""
@@ -158,15 +219,25 @@ public enum SecretRedactor {
             let end = match.range.location + match.range.length
             workload?.record(scanned: end - location)
             if let accept = rule.accept, !accept(source, match) {
-                let kept = rule.keep.map { match.range(at: $0) }.flatMap { $0.location == NSNotFound ? nil : $0.location + $0.length }
-                location = max(kept ?? end, match.range.location + 1)
+                location = advanceAfterRejection(rule, match: match, end: end)
+                continue
+            }
+            // 这次要换成什么:保留组之外的那段(没有保留组就是整段),与原来占位符盖住的范围一致
+            let value = rule.keep.map { valueAfterKeep(source, match, keep: $0) } ?? source.substring(with: match.range)
+            if inserted.protects(value) {
+                location = advanceAfterRejection(rule, match: match, end: end)
+                continue
+            }
+            guard let mark = replacement(value) else {
+                location = advanceAfterRejection(rule, match: match, end: end)
                 continue
             }
             result += source.substring(with: NSRange(location: copied, length: match.range.location - copied))
             if let keep = rule.keep, match.range(at: keep).location != NSNotFound {
                 result += source.substring(with: match.range(at: keep))
             }
-            result += placeholder
+            result += mark
+            inserted.insert(mark)
             copied = end
             location = max(end, match.range.location + 1)
         }
@@ -174,6 +245,13 @@ public enum SecretRedactor {
         if location < length { workload?.record(scanned: length - location) }
         guard copied > 0 else { return text }
         return result + source.substring(from: copied)
+    }
+
+    /// 匹配没被换掉(accept 不过、闭包拒绝、值已被前面的替换保护)之后从哪接着找:
+    /// 有保留组就从它之后(值里若还有「键=值」照样找),没有就从匹配末尾
+    private static func advanceAfterRejection(_ rule: Rule, match: NSTextCheckingResult, end: Int) -> Int {
+        let kept = rule.keep.map { match.range(at: $0) }.flatMap { $0.location == NSNotFound ? nil : $0.location + $0.length }
+        return max(kept ?? end, match.range.location + 1)
     }
 
     /// 保留组之后到匹配末尾的那段(值)

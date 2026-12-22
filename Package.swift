@@ -25,6 +25,7 @@ let package = Package(
         .library(name: "EventCore", targets: ["EventCore"]),
         .library(name: "TaskBoard", targets: ["TaskBoard"]),
         .library(name: "Memory", targets: ["Memory"]),
+        .library(name: "SecretVault", targets: ["SecretVault"]),
         .library(name: "MCPServer", targets: ["MCPServer"]),
         .library(name: "RemoteBridgeProto", targets: ["RemoteBridgeProto"]),
         .library(name: "RemoteBridge", targets: ["RemoteBridge"]),
@@ -88,6 +89,8 @@ let package = Package(
         .target(name: "TaskBoard"),
         // 主 Agent 的记忆(ADR-0024 4.9):叶子,只依赖 Foundation;~/.vela/memory/ 下的 Markdown,写入由组装根接线
         .target(name: "Memory"),
+        // 密钥金库(ADR-0040):叶子,只依赖 Foundation 与 Security;统一存取密钥,发给模型的文本里只留引用
+        .target(name: "SecretVault"),
         // MCP 客户端(ADR-0018、ADR-0022 第 1 条:自带进程与网络两块基座,自成模块):官方 swift-sdk + 自管 server 进程,
         // server 的工具投影成 ToolSpec,与内建工具目录并列合成一份,不进注册表;只在组装根接线,Session 与 AgentCore 不认识它
         .target(name: "MCPServer", dependencies: ["AgentCore", .product(name: "MCP", package: "swift-sdk")]),
@@ -139,6 +142,7 @@ let package = Package(
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", "TestWaits", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard", "TestWaits"]),
         .testTarget(name: "MemoryTests", dependencies: ["Memory"]),
+        .testTarget(name: "SecretVaultTests", dependencies: ["SecretVault"]),
         .testTarget(name: "MCPServerTests", dependencies: ["MCPServer", "MCPLabServer", "TestWaits"]),
         // 测试用的 MCP server(客户端的端到端测试拿它当对端):stdio 与极简 HTTP 两种模式
         .executableTarget(name: "MCPLabServer", dependencies: [.product(name: "MCP", package: "swift-sdk")],
