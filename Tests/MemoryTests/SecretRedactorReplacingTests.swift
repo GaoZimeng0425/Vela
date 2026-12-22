@@ -89,6 +89,25 @@ struct SecretRedactorReplacingTests {
         #expect(out == "PASSPHRASE=\"⟦secret:2⟧\"")
     }
 
+    /// 评审用新旧实现的差分找出的角落(2026-12-22):前缀规则先换出的占位符不受保护,后面没有 `accept` 的宽值规则
+    /// 照旧把「占位符 + 后缀」整段再抹一遍。期望值是改动之前那个实现的输出;改动前后两个实现各编一份、
+    /// 四千多个输入逐条比对,0 处不同
+    @Test("占位符不受保护:后缀照旧被宽值规则一起抹掉,与改动之前逐字相同", arguments: [
+        ("postgres://u:AKIAIOSFODNN7EXAMPLE!@h", "postgres://u:〔已抹掉的密钥〕@h"),
+        ("session=AKIAIOSFODNN7EXAMPLE!x", "session=〔已抹掉的密钥〕"),
+        ("x?sig=AKIAIOSFODNN7EXAMPLE!x", "x?sig=〔已抹掉的密钥〕"),
+        ("SharedAccessSignature=AKIAIOSFODNN7EXAMPLE!x", "SharedAccessSignature=〔已抹掉的密钥〕"),
+    ])
+    func placeholderNotProtected(_ input: String, _ expected: String) {
+        #expect(SecretRedactor.redact(input) == expected)
+    }
+
+    @Test("引用受保护时后缀留着:门 B 把引用解回真值,拼起来就是原文")
+    func refKeepsSuffix() {
+        let out = SecretRedactor.replacingSecrets(in: "postgres://u:AKIAIOSFODNN7EXAMPLE!@h", minimumConfidence: .high) { _ in "⟦secret:1⟧" }
+        #expect(out == "postgres://u:⟦secret:1⟧!@h")
+    }
+
     /// 门 A 按高置信门槛跑时,在代表语料上会拿到哪些值(按出现顺序):每一行是「文本 → 交给闭包的值」。
     /// 拿不到的是空表:证书、不是密钥的键名、已经抹过的占位符,以及只看长相的裸长串(低置信,留给落盘抹除)
     private static let gateASamples: [(String, [String])] = [

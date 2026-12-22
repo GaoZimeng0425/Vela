@@ -40,15 +40,17 @@ public enum SecretRedactor {
     /// 当前任务上的工作量计数;nil(平时)不记
     @TaskLocal static var workload: Workload?
 
-    /// 这次替换里已经插进文本的串(占位符、引用)。后套的规则不再碰以它们起头的值——否则
-    /// `password="sk-…"` 先被前缀规则换成引用,键值规则会把引用再包一层(占位符靠 `isSecretValue`
-    /// 的拒收兜着,引用靠这里)。只在单次替换的顺序执行里用(规则逐条套、块与块串行),不跨线程
+    /// 这次替换里插进文本的引用。后套的规则不再碰以它们起头的值——否则 `password="sk-…"` 先被前缀规则
+    /// 换成引用,键值规则会把引用再包一层。只记引用,不记占位符:落盘抹除(`redact(_:)`,全换成占位符)的行为
+    /// 要与以前逐字相同,占位符之后怎么处理照旧——有 `accept` 的规则靠 `isSecretValue` 拒收,没有 `accept` 的
+    /// 宽值规则(网址密码、`sig=`、`SharedAccessSignature=`)照旧把「占位符 + 后缀」整段再抹一遍。
+    /// 只在单次替换的顺序执行里用(规则逐条套、块与块串行),不跨线程
     final class Insertions {
         private var marks: [String] = []
 
-        /// 空串不记:它会让所有值都算「受保护」
+        /// 空串不记:它会让所有值都算「受保护」;占位符也不记(见上)
         func insert(_ mark: String) {
-            guard !mark.isEmpty else { return }
+            guard !mark.isEmpty, mark != placeholder else { return }
             marks.append(mark)
         }
 
@@ -81,7 +83,7 @@ public enum SecretRedactor {
         let withoutKeys = redactPrivateKeyBlocks(text, using: replacement, tracking: inserted)
         let applicable = rules.filter { $0.confidence >= minimumConfidence }
         return chunks(withoutKeys).map { chunk in
-            // 预筛查在原块上做(规则只往里换占位符或引用,不会添出需要预筛的新字样);每个字样每块只查一次
+            // 预筛查在原块上做:规则按原块的文字决定套不套,换进去的占位符或引用不会让哪条规则因为多出字样而被套上
             let present = presentWords(in: chunk)
             return applicable.reduce(chunk) { current, rule in
                 guard rule.applies(present: present) else { return current }
