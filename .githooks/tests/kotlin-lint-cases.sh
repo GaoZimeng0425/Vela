@@ -40,6 +40,14 @@ git -C "$KN" add -A
 kt_commit good
 check "改好后应放行 rc=$rc" [ "$rc" = 0 ]
 
+begin "kotlin: 提交里带构建脚本(.kts)也照常查" "$K"
+: >"$KT_LOG"
+echo '// changed' >"$KN/android/build.gradle.kts"
+git -C "$KN" add -A
+kt_commit kts
+check "应放行 rc=$rc" [ "$rc" = 0 ]
+check "没查" grep -q spotlessCheck "$KT_LOG"
+
 begin "kotlin: 没动 Kotlin 的提交不启动 gradle" "$K"
 : >"$KT_LOG"
 echo doc >"$KN/android/README.md"

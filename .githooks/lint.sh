@@ -165,7 +165,7 @@ vela_android_missing() {
 }
 
 vela_spotless_fix() {
-  echo "   修复: (cd android && JAVA_HOME=$(vela_java_home) ./gradlew spotlessApply)"
+  echo "   修复: (cd android && JAVA_HOME=$(vela_java_home) ANDROID_HOME=$(vela_android_home) ./gradlew spotlessApply)"
 }
 
 # vela_kotlin_staged <worktree>:只查排版(热启动约一秒)。同 Swift,查暂存内容:把构建
@@ -185,7 +185,7 @@ vela_kotlin_staged() (
   fi
   git -C "$1" ls-files -z -- 'android/*.kts' android/gradlew android/gradle android/gradle.properties \
     ':(glob)android/**/.editorconfig' >>"$tmp/list" &&
-    git -C "$1" checkout-index --prefix="$tmp/tree/" -z --stdin <"$tmp/list" || exit 1
+    git -C "$1" checkout-index -f --prefix="$tmp/tree/" -z --stdin <"$tmp/list" || exit 1 # -f:暂存的 .kts 会在清单里出现两次
   if ! vela_gradle "$tmp/tree/android" "${VELA_KOTLIN_LINT_LIMIT:-300}" "Kotlin 排版检查" spotlessCheck >&2; then
     vela_spotless_fix >&2
     echo "" >&2
