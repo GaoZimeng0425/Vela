@@ -218,8 +218,10 @@ extension AppDelegate {
     fileprivate func runLLMSelftest() {
         Task {
             print("== Vela LLM selftest(合成数据)==")
-            guard let key = APIKeys.zai else {
-                print("llm: 未配置 ZAI_API_KEY")
+            let resolved = ModelKeyResolver.live().resolve(.default)
+            resolved.problem.map { print("llm: \($0)") }
+            guard let key = resolved.key else {
+                print("llm: 智谱地址没有可用的 key(设置的「模型」页或 ZAI_API_KEY)")
                 NSApp.terminate(nil)
                 return
             }
@@ -257,8 +259,15 @@ extension AppDelegate {
     fileprivate func runThinkingSelftest(scope: String?) {
         Task {
             print("== Vela thinking selftest(思考回传开 / 关对照;模拟桌面,只发合成数据)==")
-            guard let key = APIKeys.zai else {
-                print("thinking: 未配置 ZAI_API_KEY")
+            guard case .success(let endpoint) = ModelEndpoint.parse(ModelChoices.current.brainEndpointText.orDefaultEndpoint) else {
+                print("thinking: 设置里的决策模型接口地址不对")
+                NSApp.terminate(nil)
+                return
+            }
+            let resolved = ModelKeyResolver.live().resolve(endpoint)
+            resolved.problem.map { print("thinking: \($0)") }
+            guard let key = resolved.key else {
+                print("thinking: 决策模型的接口地址没有可用的 key")
                 NSApp.terminate(nil)
                 return
             }
@@ -276,7 +285,7 @@ extension AppDelegate {
             var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: MainAgentTools.specs(kinds: kinds),
                                              dispatchKinds: kinds.map(\.id)) { mode in
                 // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
-                var config = OpenAICompatibleClient.Config(apiKey: key)
+                var config = OpenAICompatibleClient.Config(apiKey: key, baseURL: endpoint.requestURL)
                 config.model = ModelPreferences.brainModel
                 config.reasoningEffort = effort
                 config.maxTokens = ModelPreferences.maxOutputTokens
@@ -357,7 +366,6 @@ extension AppDelegate {
     private static func probeVision(key: String) async {
         var config = OpenAICompatibleClient.Config(apiKey: key)
         config.model = "glm-5.3-flash"
-        config.visionModel = nil
         let look = LookTool(vision: OpenAICompatibleClient(config: config), screenshot: { Self.syntheticJPEG() })
         let started = ContinuousClock.now
         let result = await look.execute(ToolCall(name: "look", args: ["question": "红色方块的中心坐标是多少?"]))

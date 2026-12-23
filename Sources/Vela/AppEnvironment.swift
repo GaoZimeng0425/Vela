@@ -158,7 +158,8 @@ final class AppEnvironment: ObservableObject {
         dictation: (any SessionMode)? = nil,
         sound: any FeedbackSounding = NSSoundFeedback(),
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
-        shortcuts: any ShortcutsRunning = CLIShortcutsRunner()
+        shortcuts: any ShortcutsRunning = CLIShortcutsRunner(),
+        modelKeychain: any KeychainStoring = SecItemKeychainStore(service: ModelKeyStore.service)
     ) {
         // 全局热键:KeyboardShortcuts 注册用户在设置里录的组合(无需权限,ADR-0012)
         let hotkeyPrefs = HotkeyPreferences()
@@ -200,27 +201,14 @@ final class AppEnvironment: ObservableObject {
         let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost, target: actionTarget)
         self.snapshotter = snapshotter
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
-        // 名称/强度/多模态开关来自设置(工单 10,ModelPreferences);无 key 装「一用就报错」占位;
-        // 多模态关 → vision 传 nil,look 从工具目录摘除(纯文本决策)。
-        // 密钥不进模型(ADR-0040):两个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
+        // 接口地址、名称、能不能看图来自设置(ModelPreferences),key 按地址来源取(ModelKeyResolver);
+        // 没有 key 装「一用就报错」占位;没有能看图的模型时 look 从工具目录摘除、带图请求去掉图。
+        // 解析器一建就取走 ZAI_API_KEY(ADR-0040),钥匙串里有 key 也照取
+        let modelKeys = ModelKeyResolver.live(keychain: modelKeychain)
+        let modelPlan = ModelPlan(choices: .current, keys: modelKeys)
+        // 密钥不进模型(ADR-0040):每个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
         let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
-        let brainModel: any LanguageModel
-        let visionModel: (any LanguageModel)?
-        if let key = APIKeys.zai {
-            brainModel = MaskingModel(inner: OpenAICompatibleClient(config: Self.brainConfig(apiKey: key)), masker: secrets)
-            if ModelPreferences.multimodal {
-                var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
-                visionConfig.model = ModelPreferences.visionModel
-                visionConfig.visionModel = nil
-                visionConfig.maxTokens = ModelPreferences.maxOutputTokens
-                visionModel = MaskingModel(inner: OpenAICompatibleClient(config: visionConfig), masker: secrets)
-            } else {
-                visionModel = nil
-            }
-        } else {
-            brainModel = UnconfiguredModel()
-            visionModel = nil
-        }
+        let (brainModel, visionModel) = modelPlan.models { MaskingModel(inner: $0, masker: secrets) }
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
@@ -228,6 +216,7 @@ final class AppEnvironment: ObservableObject {
         let notice = EventProblemNotice { text in
             Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
         }
+        modelPlan.problems.forEach { notice.announce(.error($0, area: .node)) }  // 钥匙串读失败、地址非法
         // 跑脚本的沙箱(ADR-0025 二期·甲)套不上时:记一行调试日志 + 状态浮窗报一次
         let scriptSandboxAnnounce: @Sendable (String) -> Void = { text in
             DebugLog.write("ScriptSandbox \(text)")
@@ -314,7 +303,7 @@ final class AppEnvironment: ObservableObject {
         // MCP 客户端(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
         // 出了事记日志并用状态浮窗提示(同类 30 秒内只弹一次)
         let mcp = MCPMounting(configURL: VelaHome.url("mcp.json"),
-                              namedVariables: APIKeys.zai.map { [APIKeys.zaiVariable: $0] } ?? [:],
+                              namedVariables: modelKeys.resolve(.default).key.map { [APIKeys.zaiVariable: $0] } ?? [:],
                               wrapping: { SecretResolvingTools(inner: $0, masker: secrets) }) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp
@@ -623,9 +612,10 @@ final class AppEnvironment: ObservableObject {
 
     /// 决策模型的客户端配置:名称、思考强度、思考回传、单次输出上限、保留式思考都从设置读(工单 10,ADR-0026 第 3、5 节)。
     /// 思考强度与思考回传每次请求现读,设置里切了立即生效;其余几项启动时读一次。单独成一个函数,测试从这里核对接线
-    nonisolated static func brainConfig(apiKey: String) -> OpenAICompatibleClient.Config {
-        var config = OpenAICompatibleClient.Config(apiKey: apiKey)
-        config.model = ModelPreferences.brainModel
+    nonisolated static func brainConfig(apiKey: String, endpoint: ModelEndpoint = .default,
+                                        model: String = ModelPreferences.brainModel) -> OpenAICompatibleClient.Config {
+        var config = OpenAICompatibleClient.Config(apiKey: apiKey, baseURL: endpoint.requestURL)
+        config.model = model
         config.reasoningEffortSource = { ModelPreferences.reasoningEffort }
         config.maxTokens = ModelPreferences.maxOutputTokens
         config.clearThinking = ModelPreferences.preservesThinking

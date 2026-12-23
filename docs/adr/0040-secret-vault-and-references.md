@@ -105,14 +105,14 @@
 
 ### 批次 1,地基(2026-12-22)
 
-1. **`SecretVault` 模块**(叶子,只依赖 Foundation 与 Security):协议 `SecretVault`(`store` 存会话类、`storePermanent` 存长期类、`resolve`、`delete`、`deleteAll(in:)`);`KeychainVault`(actor,经可注入的 `KeychainStoring` 进钥匙串)与 `InMemoryVault`(测试与没接钥匙串的场合);`SecItemKeychainStore`(generic password 条目,data protection 钥匙串,service 固定)。account 的形态在 `VaultAccounts`:两类条目的前缀是 `session/` 与 `permanent/`,另有一条计数控条目。序号全库一支、只增不减,先写计数再存条目,半路崩掉只空出一个号;计数被动过之后撞号,报错、不覆盖;计数条目读出来不是 0 或正整数也报错,不归零重来(归零会让旧对话里的引用指到新存的密钥);发到 Int 的上限报错。
+1. **`SecretVault` 模块**(叶子,只依赖 Foundation 与 Security):协议 `SecretVault`(`store` 存会话类、`storePermanent` 存长期类、`resolve`、`delete`、`deleteAll(in:)`);`KeychainVault`(actor,经可注入的 `KeychainStoring` 进钥匙串)与 `InMemoryVault`(测试与没接钥匙串的场合);`SecItemKeychainStore`(generic password 条目,data protection 钥匙串,service 固定;2026-12-23 起改走普通钥匙串,见末尾「模型接口地址与 key 进设置页」)。account 的形态在 `VaultAccounts`:两类条目的前缀是 `session/` 与 `permanent/`,另有一条计数控条目。序号全库一支、只增不减,先写计数再存条目,半路崩掉只空出一个号;计数被动过之后撞号,报错、不覆盖;计数条目读出来不是 0 或正整数也报错,不归零重来(归零会让旧对话里的引用指到新存的密钥);发到 Int 的上限报错。
 2. **引用 `SecretRef`**:`⟦secret:N⟧`,N 从 1 起。数字紧跟开标、闭标紧跟数字才算;嵌套认内层,残缺、负数、非数字、超出整数范围的原样留着。`replacing(in:using:)` 单遍扫描,换进去的真值不再回扫。
 3. **`SecretRedactor.replacingSecrets(in:minimumConfidence:using:)`**(`Sources/Memory`,不依赖 `SecretVault`):每个认出来的密钥值调一次闭包,返回的串插到值的位置,nil 表示这一条不换。规则带置信(`Confidence`):带固定前缀的、键值式、请求头、说出来的键名、私钥块是高置信,两条裸长串(恰好 40 位、32 位以上混合)是低置信;门 A 用 `.high`,落盘抹除用全部规则。`redact(_:)` 现在就是「全部规则、全换成占位符」这一个入口,SecretRedactorTests 那份语料一条没动,全过。以换进去的引用起头的值受保护,后面的规则不再包一层;占位符不受保护,落盘抹除的行为与改动之前逐字相同。核的办法:改动前后两个实现各编一份小程序,四千多个输入(各家密钥 × 三十多种上下文 × 九种后缀,加多行值与私钥块)逐条比对,0 处不同。评审第一轮抓到过 55 处不同(占位符也受保护时,`postgres://u:AKIA…!@h` 的后缀留在盘上),已修并钉成测试。
 4. **测试**:`SecretVaultTests`(`SecretRef` 9 条、`KeychainVault` 9 条经替身、`InMemoryVault` 4 条),`MemoryTests/SecretRedactorReplacingTests` 10 条(含一张 14 行的表:高置信门槛下门 A 在代表语料上会拿到哪些值)。真钥匙串的调用不写单测。
 5. **这一批里替用户定的,给用户过目**:
    - 前导零照认:`⟦secret:007⟧` 与 `⟦secret:7⟧` 是同一个引用。
    - 引用只是夹在值里(不是起头)时不保护,闭包照样拿到整段,门 A 会把它再存一条(例:`PASSPHRASE="correct sk-… staple"` 存成两条,第二条的真值是 `correct ⟦secret:1⟧ staple`)。试过让闭包拒绝这种值:开头那个词会被后面的规则当成值再换一次,引号也乱了(实测得到 `PASSPHRASE="⟦secret:3⟧ ⟦secret:1⟧ staple"`),更差。所以留着;代价是**门 B 取真值之后要再解一层引用**,解到没有引用为止、设次数上限,这一条归批次 2。
-6. **没验的**:`SecItemKeychainStore` 在真钥匙串上、VelaDev 这个签名身份下存取通不通(data protection 钥匙串按应用的签名认人,自签证书下没实测;探针要动用户真实的钥匙串、可能弹授权框,留给接线那一批、用户在场时验)。
+6. **没验的**:`SecItemKeychainStore` 在真钥匙串上、VelaDev 这个签名身份下存取通不通(data protection 钥匙串按应用的签名认人,自签证书下没实测;探针要动用户真实的钥匙串、可能弹授权框,留给接线那一批、用户在场时验)。(2026-12-23 量过临时钥匙串并已改实现,见末尾「模型接口地址与 key 进设置页」。)
 7. **留给后面两批的**:
    - 会话类条目怎么跟着那场会话清(现在 `deleteAll(in: .session)` 是整类一起清);门 B 的再解一层(见第 5 条)。
    - **序号到 8 位起,落盘抹除会把引用拆坏**:`redact("password=⟦secret:12345678⟧")` 得 `password=⟦secret:〔已抹掉的密钥〕⟧`,行内键值规则把 `secret:` 当键名、数字段当值。这是改动之前就有的行为,现在盘上没有引用所以不要紧;批次 2 让落盘记录里出现引用之前要修(键名规则不认 `⟦` 起头的串,或保护条件放宽成「含插进去的引用」)。
@@ -135,7 +135,7 @@
 
 由 Claude Code 实施,分支 `feature/secret-refs`。门 A、门 B 与 `run_script` 的环境变量接上了;真钥匙串、设置页里的管理与迁移还没有。代码在 `Sources/Vela/Secrets/`。
 
-1. **门 A 只有一个口子**。第 3 节第 4 条列的是一处处来源;实际做法是在模型客户端外面套一层(`MaskingModel`),整个应用只有两处建客户端(决策、看图),发出去的全部文字都要经过它,以后新加的来源不用再接。请求里有引用时,尾部状态里接一段说明告诉模型引用是什么、怎么用;不写进系统提示词,免得整段前缀缓存重来。
+1. **门 A 只有一个口子**。第 3 节第 4 条列的是一处处来源;实际做法是在模型客户端外面套一层(`MaskingModel`),整个应用只有一处建客户端(`ModelPlan.models`:决策、带图的决策、看图),发出去的全部文字都要经过它,以后新加的来源不用再接。请求里有引用时,尾部状态里接一段说明告诉模型引用是什么、怎么用;不写进系统提示词,免得整段前缀缓存重来。
 2. **外来事件在落库之前先换一次**(`EventHub` 的 `preparing`)。总线投递的是从日志库读回的那份(ADR-0023 第 11 节第 4 条),落库的抹除排在门 A 前面:不先换的话,用户打的「用这个 key」到主 Agent 手里已经是占位符,没有东西可引用。几条同时在路上时按到达先后排队。节点产出的事件不过这一道,那些字来自模型。
 3. **见过的密钥单独出现也换**(`KnownSecrets`):命令把它 `echo` 出来、输入框里显示着它时没有键名可认,按原样全文找。先按规则认、再在剩下的地方找;只找字母数字都有、8 个字以上的值(只带一个数字的还要有大写);全是小写字母加数字的短值(像 `api2token`)挨着别的字母数字时不算,别的不看左右(`mysql -p密码` 里它就紧贴着 `-p`)。反过来做评审复现过:`"password": "password"` 之后「password」成了密钥,正文里的键名被换掉,后面真的密码就认不出了。已知密钥截短剩下的一截(20 个字以上)换成占位符;规则自己认出来的不管像不像一截都照存,免得真的那条用不了。
    - 屏幕观察在入账之前换(`MaskingSensor`),不等到发给模型:落盘的抹除只认规则,打进输入框的密码会明文写进会话记录。
@@ -160,3 +160,14 @@
    - Go 默认的 JSON 写法(`&`、`<`、`>` 写成 `\u0026` 之类)。
    - `! . 文件`、`A=1 . 文件` 这样前面还有东西的 source,不算「再解析一遍」。
    - 命令把密钥变了样再打印(base64、拆开、倒过来)。
+
+### 模型接口地址与 key 进设置页(2026-12-23)
+
+由 Claude Code 实施,分支 `feature/model-endpoint`。落实第 3 节第 8 条「模型 key:设置里填,存钥匙串」,接口地址同时可改。
+
+1. **钥匙串实测**:data protection 钥匙串(`kSecUseDataProtectionKeychain`)在 VelaDev 自签证书下 `SecItemAdd` 返回 -34018,用不了。`SecItemKeychainStore` 去掉这个标志,走普通钥匙串:同一证书重新构建重签后能读能改、不弹窗,换身份的程序读不到(-25293)。以上在临时钥匙串上量的。
+2. **按来源存**:service `com.gaozimeng.vela.model-key`,account 是 `model-key/<scheme://host[:port]>`。换了地址拿不到旧地址的 key;决策与视觉同来源时共用。不经 `KeychainVault`、不领序号。
+3. **退路**:钥匙串优先;环境变量与 `~/.zshrc` 里的 `ZAI_API_KEY` 只给默认智谱来源。变量仍在每次启动时取走一次(批次 2 第一步),钥匙串里有 key 也照取。`mcp.json` 的 `${ZAI_API_KEY}` 拿到的是默认智谱来源解析出的 key。钥匙串读失败会提示,不当成没配。
+4. **行为变化**:多模态关着时,指点截图不再发(以前仍发给写死的 `glm-5.3-flash`),观察末尾注明;自定义过视觉模型名的,带图的决策请求改用那个模型。视觉请求实际去的不是智谱、视觉模型名又没填时,按没有视觉模型处理。
+5. **发请求的约束**:重定向一律不跟(307 / 308 会把整段对话转给新主机),3xx 按 HTTP 错误报;回环主机不经系统代理;服务器回的错误文字里出现本次用的 key(8 个字符以上)时换成占位符;地址的查询参数名像密钥的拒收。本机 http 不用在 Info.plist 里加 `NSAllowsLocalNetworking`:macOS 27.3 上打成应用包实测,加与不加 `127.0.0.1`、`localhost`、`[::1]` 都放行,对照用的 `http://foo.localhost` 两边都被拦。
+6. **没验的**:登录钥匙串上未实测(单测只用内存替身)。
