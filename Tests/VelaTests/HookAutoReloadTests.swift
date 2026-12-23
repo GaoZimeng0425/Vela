@@ -73,7 +73,7 @@ struct HookAutoReloadTests {
     func inPlaceRewrite() async throws {
         let kit = try make(initial: Self.rules(tool: "one"))
         defer { clean(kit) }
-        #expect(kit.mounting.generation == 1)  // 启动时读过一次
+        #expect(kit.mounting.generation == 1) // 启动时读过一次
         kit.mounting.startWatching(debounce: debounce)
         try write(Self.rules(tool: "two"), to: kit.url)
         // 版本 +1 是监视器重读的痕迹:测试自己没调过任何重读

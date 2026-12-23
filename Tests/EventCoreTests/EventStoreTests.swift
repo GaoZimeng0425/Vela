@@ -18,7 +18,7 @@ struct EventStoreTests {
         let a = try #require(try append(store, "a", targets: ["x", "y"]))
         #expect(a.seq == 1 && a.rootSeq == 1 && a.hops == 0)
         #expect(try append(store, "a") == nil)
-        #expect(try append(store, "a", source: "other")?.seq == 2)  // 去重按来源区分
+        #expect(try append(store, "a", source: "other")?.seq == 2) // 去重按来源区分
         #expect(try store.deliveries(for: "x").map(\.seq) == [1])
         #expect(try store.deliveries(for: "y").first?.state == .pending)
         let child = try #require(try append(store, "c", hops: 3, rootSeq: 1))
@@ -42,7 +42,7 @@ struct EventStoreTests {
         #expect(try store.cursor(for: "n") == nil)
         try store.markTaken(node: "n", seq: 1)
         try store.markFailed(node: "n", seq: 3, reason: "坏了")
-        try store.markTaken(node: "n", seq: 2)  // 重放时可能往回记:处理位置不倒退
+        try store.markTaken(node: "n", seq: 2) // 重放时可能往回记:处理位置不倒退
         #expect(try store.cursor(for: "n") == 3)
         let all = try store.deliveries(for: "n")
         #expect(all.map(\.state) == [.taken, .taken, .failed])
@@ -139,7 +139,7 @@ struct EventStoreTests {
         let url = tempURL("jsonl")
         try store.export(seqs: 1...1, to: url)
         var data = try Data(contentsOf: url)
-        data.append(Data("\n{garbage\n".utf8))  // 空行也计行号
+        data.append(Data("\n{garbage\n".utf8)) // 空行也计行号
         try data.write(to: url)
         let read = try EventStore.readExport(url)
         #expect(read.events.map(\.id) == ["a"])

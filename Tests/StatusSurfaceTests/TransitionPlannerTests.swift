@@ -18,7 +18,7 @@ struct TransitionPlannerTests {
         let plan = TransitionPlanner.plan(from: .dictating(partial: "你"), to: .dictating(partial: "你好"))
         #expect(!plan.presentPanel)
         #expect(!plan.cancelFade)
-        #expect(plan.cancelErrorReset)  // 防御:若有残留错误复位一并清掉
+        #expect(plan.cancelErrorReset) // 防御:若有残留错误复位一并清掉
     }
 
     @Test func dictatingToIdleSchedulesFiveSecondFade() {
@@ -39,7 +39,7 @@ struct TransitionPlannerTests {
         #expect(plan.presentPanel)
         #expect(plan.errorResetAfter == 10)
         #expect(plan.fadeAfter == nil)
-        #expect(plan.cancelFade)  // 挂起的淡出不能在错误展示期间突然收窗
+        #expect(plan.cancelFade) // 挂起的淡出不能在错误展示期间突然收窗
     }
 
     @Test func errorToErrorReplacesResetTimer() {

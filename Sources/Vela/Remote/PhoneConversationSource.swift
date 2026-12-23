@@ -1,6 +1,6 @@
+import AgentCore
 import Combine
 import Foundation
-import AgentCore
 import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
@@ -69,8 +69,8 @@ final class PhoneConversationSource: RemoteConversationSource {
         // 思考强度没有现成的变化通知:设置页写 UserDefaults,拿它的变化通知比一比,值变了才叫
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.effortChanged() }
-        }
+                Task { @MainActor [weak self] in self?.effortChanged() }
+            }
     }
 
     // MARK: - RemoteConversationSource
@@ -173,7 +173,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         let running = feed.isRunning
         let conversationID = feed.conversationID
         guard messages != lastMessages || draftID != lastDraftID
-                || running != lastRunning || conversationID != lastConversationID else { return }
+            || running != lastRunning || conversationID != lastConversationID else { return }
         lastMessages = messages
         lastDraftID = draftID
         lastRunning = running
@@ -230,7 +230,7 @@ final class PhoneConversationSource: RemoteConversationSource {
                 $0.tool.summary = summary
                 switch status {
                 case .running:
-                    $0.tool.status = .running  // RUNNING 的 result 为空
+                    $0.tool.status = .running // RUNNING 的 result 为空
                 case .ok(let detail):
                     $0.tool.status = .ok
                     $0.tool.result = detail

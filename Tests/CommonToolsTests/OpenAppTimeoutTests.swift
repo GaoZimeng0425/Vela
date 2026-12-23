@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import ProcessRunner
+import Testing
 import TestWaits
 @testable import CommonTools
 
@@ -91,11 +91,11 @@ struct OpenAppTimeoutTests {
     func openCancelledAsOpened() async throws {
         let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["30"])
         let task = Task { await OpenAppTool.open("卡住的应用", spawn: stuck.spawn, timeout: .seconds(10)) }
-        try await Task.sleep(for: .milliseconds(150))  // 先让它起进程、进等待;取消早到也同理(onCancel 立即触发终止)
+        try await Task.sleep(for: .milliseconds(150)) // 先让它起进程、进等待;取消早到也同理(onCancel 立即触发终止)
         task.cancel()
         let result = await TestWaits.bounded(within: .seconds(10)) { await task.value }
         #expect(result == .opened(appPath: nil))
-        #expect(stuck.pids.count == 1)  // 取消后没再走目录扫描 / mdfind 回退,只起过被拦的这一个
+        #expect(stuck.pids.count == 1) // 取消后没再走目录扫描 / mdfind 回退,只起过被拦的这一个
         for pid in stuck.pids { await Self.waitForExit(pid) }
     }
 

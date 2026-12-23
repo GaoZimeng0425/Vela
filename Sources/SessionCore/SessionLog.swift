@@ -23,27 +23,27 @@ public final class SessionLog: Sendable {
     private let lock = NSRecursiveLock()
     /// 重入检测的轻量锁:append 先查「发布线程是不是自己」再拿主锁。
     private let stateLock = NSLock()
-    nonisolated(unsafe) private var publishingThread: Thread?
-    nonisolated(unsafe) private var logEvents: [SessionEvent] = []
-    nonisolated(unsafe) private var observers: [Observer] = []
-    nonisolated(unsafe) private var nextObserverID: UInt64 = 0
+    private nonisolated(unsafe) var publishingThread: Thread?
+    private nonisolated(unsafe) var logEvents: [SessionEvent] = []
+    private nonisolated(unsafe) var observers: [Observer] = []
+    private nonisolated(unsafe) var nextObserverID: UInt64 = 0
     /// 整段日志的缓存快照;下一次追加作废(index.ts:434-467)。
-    nonisolated(unsafe) private var eventsSnapshot: [SessionEvent]?
+    private nonisolated(unsafe) var eventsSnapshot: [SessionEvent]?
     /// 正在同步通知观察者的那条事件(index.ts:306、494-497)。
-    nonisolated(unsafe) private var batchPublication: SessionEvent?
+    private nonisolated(unsafe) var batchPublication: SessionEvent?
     /// requestHeader 的增量折叠缓存(index.ts:693-716)。
-    nonisolated(unsafe) private var headerFold: EpochHeader?
-    nonisolated(unsafe) private var headerFoldSeq = 0
+    private nonisolated(unsafe) var headerFold: EpochHeader?
+    private nonisolated(unsafe) var headerFoldSeq = 0
     /// requestContext 的增量折叠缓存(index.ts:718-735)。
-    nonisolated(unsafe) private var contextFold: RequestContext?
-    nonisolated(unsafe) private var contextFoldSeq = 0
+    private nonisolated(unsafe) var contextFold: RequestContext?
+    private nonisolated(unsafe) var contextFoldSeq = 0
     /// toolHistory 的增量折叠(index.ts:737-751)。
     private let toolHistoryProjection = ToolHistoryProjection()
-    nonisolated(unsafe) private var toolHistorySeq = 0
+    private nonisolated(unsafe) var toolHistorySeq = 0
     /// 派生历史缓存,按 contentGeneration 失效(index.ts:753-799)。
-    nonisolated(unsafe) private var derived: [SessionMessage] = []
-    nonisolated(unsafe) private var derivedNodes = 0
-    nonisolated(unsafe) private var derivedGeneration = 0
+    private nonisolated(unsafe) var derived: [SessionMessage] = []
+    private nonisolated(unsafe) var derivedNodes = 0
+    private nonisolated(unsafe) var derivedGeneration = 0
 
     private struct Observer {
         let id: UInt64
@@ -62,7 +62,7 @@ public final class SessionLog: Sendable {
         case closed
     }
 
-    nonisolated(unsafe) private var gate: StoreGate = .independent
+    private nonisolated(unsafe) var gate: StoreGate = .independent
 
     private let surfaceManager: SurfaceManager
 

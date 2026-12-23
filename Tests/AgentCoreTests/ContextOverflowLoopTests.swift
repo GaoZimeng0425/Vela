@@ -1,12 +1,11 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 接口报「上下文超长」(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次,仍超长才按模型出错收尾。
 @Suite("上下文超长强制压缩", .timeLimit(.minutes(1)))
 struct ContextOverflowLoopTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -20,6 +19,7 @@ struct ContextOverflowLoopTests {
             remaining = overflows
             self.reply = reply
         }
+
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             let overflow = lock.withLock { () -> Bool in
                 seen.append(request.items)
@@ -33,6 +33,7 @@ struct ContextOverflowLoopTests {
                 $0.finish()
             }
         }
+
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
@@ -47,6 +48,7 @@ struct ContextOverflowLoopTests {
             guard reason == .contextOverflow, appendsOnOverflow else { return false }
             return (try? replaceFirstUserMessage(in: session, with: "〔短〕")) ?? false
         }
+
         var reasons: [CompactionReason] { lock.withLock { seen } }
     }
 
@@ -110,6 +112,7 @@ struct ContextOverflowLoopTests {
                 lock.withLock { seen.append(envelope) }
                 return false
             }
+
             var envelopes: [RequestEnvelope] { lock.withLock { seen } }
         }
         let state = ContextState()
@@ -142,6 +145,7 @@ struct ContextOverflowLoopTests {
                 $0.finish()
             }
         }
+
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
@@ -167,10 +171,10 @@ struct ContextOverflowLoopTests {
         let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(outcome.finalText == "再回")
         #expect(model.requests.count == 3)
-        #expect(!model.requests[1].contains(.user("插一句")))  // 重发不夹插话
+        #expect(!model.requests[1].contains(.user("插一句"))) // 重发不夹插话
         #expect(model.requests[2].filter { $0 == .user("插一句") }.count == 1)
         #expect(world.session.userTexts.filter { $0 == "插一句" }.count == 1)
-        #expect(try inbox.nextStep.isEmpty)  // 读走的那条不留在插队格
+        #expect(try inbox.nextStep.isEmpty) // 读走的那条不留在插队格
     }
 
     @Test("强制压缩期间被取消:走打断收尾,不重发")
@@ -213,7 +217,7 @@ struct ContextOverflowLoopTests {
         func results(_ items: [ConversationItem]) -> [String] {
             items.compactMap { if case .toolResult(_, _, let r) = $0 { return r.detail } else { return nil } }
         }
-        #expect(results(model.requests[1]) == [big])  // 被拒的那次带的是原文
+        #expect(results(model.requests[1]) == [big]) // 被拒的那次带的是原文
         let resent = try #require(results(model.requests[2]).first)
         // 「完整内容见 #序号」指的是原结果那条事件的序号
         let full = try #require(session.events(of: "tool/result").first)

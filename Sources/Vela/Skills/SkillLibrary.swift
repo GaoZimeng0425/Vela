@@ -79,7 +79,7 @@ enum SkillLibrary {
                 file = entry
                 label = entryName
             } else {
-                continue  // 别的文件不管
+                continue // 别的文件不管
             }
             guard seen.insert(expected).inserted else {
                 loaded.problems.append("\(label):与另一个 \(expected) 重名,只用了先读到的那个")
@@ -111,7 +111,7 @@ enum SkillLibrary {
         // 换行先归成 \n:CRLF 在 Swift 里是一个字符,按 \n 切不开
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if lines.first?.hasPrefix("\u{FEFF}") == true { lines[0].removeFirst() }  // 带 BOM 的文件
+        if lines.first?.hasPrefix("\u{FEFF}") == true { lines[0].removeFirst() } // 带 BOM 的文件
         guard let open = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
               isDelimiter(lines[open]) else {
             return .failure(SkillFileProblem(reason: "开头不是 front-matter(第一行要是 ---)"))

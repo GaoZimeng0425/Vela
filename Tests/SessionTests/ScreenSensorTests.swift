@@ -1,8 +1,8 @@
+import AgentCore
 import CoreGraphics
 import Foundation
-import Testing
-import AgentCore
 import ScreenContext
+import Testing
 @testable import Session
 
 /// 屏幕观察渲染:给模型读的文本(ref 清单/焦点/选区/窗口文字/预算/注入防护)。
@@ -25,7 +25,7 @@ struct ScreenSensorTests {
         #expect(text.contains("微信"))
         #expect(text.contains("「文件传输助手」"))
         #expect(text.contains("[e1] button「发送」\n"))
-        #expect(!text.contains("@("))  // ADR-0019:元素表不给坐标
+        #expect(!text.contains("@(")) // ADR-0019:元素表不给坐标
         #expect(text.contains("* [e2] textfield「输入」=「你好」"))
         #expect(text.contains("选中文字:「选中的字」"))
         #expect(text.contains("收到"))
@@ -84,7 +84,7 @@ struct ScreenSensorTests {
         #expect(text.contains("✓ [e2] tab「高级」"))
         #expect(text.contains("✓ = 选中项"))
         #expect(text.contains("[e1] tab「常规」"))
-        #expect(text.contains("[e3] other「自造角色」"))  // 封闭词表:未知角色归 other
+        #expect(text.contains("[e3] other「自造角色」")) // 封闭词表:未知角色归 other
 
         let plain = ScreenSensor.render(AXSnapshot(appName: "设置", elements: [element("e1", "AXTab", "常规")]))
         #expect(!plain.contains("✓"))
@@ -97,7 +97,7 @@ struct ScreenSensorTests {
             elements: [element("e1", "AXGroup", "卡片", pressable: true), element("e2", "AXButton", "发送")])
         let text = ScreenSensor.render(snapshot)
         #expect(text.contains("[e1] group「卡片」 [可press]"))
-        #expect(text.contains("[可press] = 该区域可点击"))  // 表头图例(只在有用到时出现)
+        #expect(text.contains("[可press] = 该区域可点击")) // 表头图例(只在有用到时出现)
         #expect(!text.contains("[e2] button「发送」 [可press]"))
 
         let plain = ScreenSensor.render(AXSnapshot(appName: "网页", elements: [element("e1", "AXButton", "发送")]))

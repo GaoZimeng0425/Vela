@@ -106,7 +106,7 @@ public enum ASRBaselineRunner {
                 await metrics.note(ASRSelftest.elapsedMs(since: beginAt))
             }
         }
-        defer { consumer.cancel() }  // 成功路径已 await,此处只兜异常路径
+        defer { consumer.cancel() } // 成功路径已 await,此处只兜异常路径
         // 与 --selftest asr 同拍:给实时段出部分结果的时间(文件模式音频已绑定)
         try? await Task.sleep(for: .milliseconds(1_500))
         let finalBeginAt = clock.now
@@ -135,9 +135,9 @@ public enum ASRBaselineRunner {
         let meanRate = stats.rates.isEmpty ? nil : stats.rates.reduce(0, +) / Double(stats.rates.count)
         let rateLabel = meanRate.map { String(format: "%.1f%%", $0 * 100) } ?? "n/a"
         print("[asr-baseline] 汇总(\(module.label)):共 \(total) 条,失败 \(failures);" +
-              " 字错率均值 \(rateLabel)(计入 \(stats.rates.count) 条,\(stats.withoutReference) 条参考为空不计);" +
-              " 首字中位 \(median(stats.firsts).map { String(format: "%.0fms", $0) } ?? "n/a");" +
-              " 终稿中位 \(median(stats.finals).map { String(format: "%.0fms", $0) } ?? "n/a")\n")
+            " 字错率均值 \(rateLabel)(计入 \(stats.rates.count) 条,\(stats.withoutReference) 条参考为空不计);" +
+            " 首字中位 \(median(stats.firsts).map { String(format: "%.0fms", $0) } ?? "n/a");" +
+            " 终稿中位 \(median(stats.finals).map { String(format: "%.0fms", $0) } ?? "n/a")\n")
     }
 
     // MARK: - 私有

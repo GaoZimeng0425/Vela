@@ -91,7 +91,7 @@ struct BoundedWaitTests {
         let process = FakeProcess(exitsAtOnce: false)
         defer { process.finish() }
         let waiting = Task { try await process.output(within: .seconds(30)) }
-        await process.waitUntilWaiting()  // 已经在等子进程退出,再取消
+        await process.waitUntilWaiting() // 已经在等子进程退出,再取消
         waiting.cancel()
         await #expect(throws: CancellationError.self) { try await TestWaits.result(waiting) }
         #expect(process.terminated == 1)

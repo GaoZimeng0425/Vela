@@ -1,9 +1,9 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
-import Transcriber
-import StatusSurface
 import Speaker
+import StatusSurface
+import Transcriber
 
 /// 按住 Agent 热键说的一句话(ADR-0024 4.4 第 10 条):收音识别出的文字,连同说话时的选区与指点。
 /// 交给语音入口发成一条 `input.utterance` 事件,进主 Agent(运行中就插队)。
@@ -87,7 +87,7 @@ public final class UtteranceCapture: SessionMode {
         if abandoned { await pointing?.cancel() }
         let final: FinalTranscript
         do {
-            final = try await transcriber.endAndFinalize()  // 取消也要关麦,释放给下一个会话
+            final = try await transcriber.endAndFinalize() // 取消也要关麦,释放给下一个会话
             await partials.value
         } catch {
             partials.cancel()
@@ -122,7 +122,7 @@ public final class UtteranceCapture: SessionMode {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
             status.show(.idle)
-            await pointing?.settle(handedOver: false)  // 指了却没说出话:钉住的元素放掉
+            await pointing?.settle(handedOver: false) // 指了却没说出话:钉住的元素放掉
             return
         }
         let selection = await selectedText()
@@ -133,12 +133,12 @@ public final class UtteranceCapture: SessionMode {
             return
         }
         let fits = selection.count <= Self.selectionLimit
-        status.showHeard(text)  // 松手后原话常驻浮窗顶部
+        status.showHeard(text) // 松手后原话常驻浮窗顶部
         onUtterance(CapturedUtterance(transcript: text, said: PointingMessage.render(transcript: text, pointed: pointed),
                                       selection: fits ? selection : "", omittedSelectionLength: fits ? 0 : selection.count,
                                       pointedCount: pointed.count))
         await pointing?.settle(handedOver: true)
-        status.show(.idle)  // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)
+        status.show(.idle) // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)
     }
 
     /// 原话与录音记进会话记录(一句话一场会话;不是主 Agent 的对话)。载荷的形状与转换器给旧数据写的一致

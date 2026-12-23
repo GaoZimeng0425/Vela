@@ -161,7 +161,7 @@ struct SecretMaskerTests {
     @Test("值里夹着另一个密钥:里外都换掉,解回来是完整原文")
     func nested() async throws {
         let masker = SecretMasker(vault: InMemoryVault())
-        _ = await masker.mask("password=An0therOne!")  // 占掉 1 号:里外两个号不能靠凑巧对上
+        _ = await masker.mask("password=An0therOne!") // 占掉 1 号:里外两个号不能靠凑巧对上
         let masked = await masker.mask(#"PASSPHRASE="correct \#(Self.token) staple""#)
         #expect(!masked.contains("sk-ant"))
         let ref = try #require(SecretRef.all(in: masked).first)

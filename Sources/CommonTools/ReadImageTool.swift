@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import ImageIO
-import AgentCore
 
 /// read_image:读一张图片文件,由视觉模型回答(不截屏、不开应用)。
 /// 起因(2026-12-16):look 只能截屏,要看图片文件只能先用应用打开再截屏;看图应用的窗口不在主屏、
@@ -79,7 +79,7 @@ public enum ImageFileLoader {
             let code = ((error as NSError).underlyingErrors.first as NSError? ?? error as NSError).code
             let denied = [Int(EACCES), Int(EPERM), NSFileReadNoPermissionError].contains(code)
             return .failed(denied ? "读不了这个文件(没有权限,要在系统设置里给 Vela 文件访问权限)"
-                                  : "读不了这个文件(\(error.localizedDescription))")
+                : "读不了这个文件(\(error.localizedDescription))")
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetType(source) != nil, CGImageSourceGetCount(source) > 0 else {

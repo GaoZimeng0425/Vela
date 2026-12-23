@@ -220,7 +220,7 @@ private final class MountTable: @unchecked Sendable {
 
     private let lock = NSLock()
     private let table = NSMapTable<LoopEvents, MountRecord>(keyOptions: [.weakMemory, .objectPointerPersonality],
-                                                             valueOptions: .strongMemory)
+                                                            valueOptions: .strongMemory)
 
     subscript(_ events: LoopEvents) -> MountRecord? {
         get { lock.withLock { table.object(forKey: events) } }

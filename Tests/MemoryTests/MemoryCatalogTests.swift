@@ -65,10 +65,10 @@ struct MemoryCatalogTests {
         try store.archiveTask(sampleArchive())
         try store.saveNote(MemoryNote(text: "记住:周五下午不开会", ledgerSeq: 1, inputID: nil, savedAt: at(200)))
         #expect(store.catalog().render() == """
-            <vela:memory>
-            n-0000e1 2026-12-12 笔记:记住:周五下午不开会
-            t-8f3a00000000 2026-12-12 任务:扫下载文件夹,列出上个月的安装包和大小;
-            </vela:memory>
-            """)
+        <vela:memory>
+        n-0000e1 2026-12-12 笔记:记住:周五下午不开会
+        t-8f3a00000000 2026-12-12 任务:扫下载文件夹,列出上个月的安装包和大小;
+        </vela:memory>
+        """)
     }
 }

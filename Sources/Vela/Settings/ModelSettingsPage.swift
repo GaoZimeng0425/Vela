@@ -1,6 +1,6 @@
-import SwiftUI
 import Provider
 import StatusSurface
+import SwiftUI
 
 /// 模型页(工单 10):决策模型与它的接口地址、key、能不能看图 / 思考强度 / 思考回传 / 多模态开关与视觉模型,外加上下文窗口与单次输出上限
 /// (ADR-0026 第 3、5 节)。模型实例与压缩器随 AppEnvironment 常驻:思考强度与思考回传即时生效,其余改动重启生效(页脚注明)。
@@ -82,12 +82,12 @@ struct ModelSettingsPage: View {
                 Text("决策(文本轮)")
             } footer: {
                 Text("听到指令后做决策的模型,如 glm-5.3、glm-5.3-flashx、glm-5-turbo;思考强度影响速度与深谋。"
-                     + (brainEndpoint?.isGLM == false
+                    + (brainEndpoint?.isGLM == false
                         ? "这个地址不是智谱:思考强度不发;对方返回过的思考在「思考回传」开着时仍会带回,接口不认就关掉它;"
-                          + "单次输出上限要不超过那个模型的上限。"
+                        + "单次输出上限要不超过那个模型的上限。"
                         : "")
-                     + (seesImages ? "能看图:look、read_image 和带截图的请求都用它。" : "")
-                     + (carryReasoning
+                    + (seesImages ? "能看图:look、read_image 和带截图的请求都用它。" : "")
+                    + (carryReasoning
                         ? "思考回传:每次请求把模型之前想过的内容原样带回,让它接着上一步想;多带的思考占不到输入的 1%。"
                         : "思考回传已关:每次请求不带之前想过的内容。"))
             }
@@ -109,7 +109,7 @@ struct ModelSettingsPage: View {
                 // 生效时机按代码核对过(2026-12-17):两项都在启动装配时读一次;
                 // 干活 Agent 的压缩器随 /reload 重建时也会按新窗口重读,单次输出上限只有重启才重读
                 Text("两项都是启动装配时读的,重启 Vela 后生效;干活 Agent 在运行中 /reload 时也会按新窗口重建。"
-                     + "glm-5.3 系列最大输出 128K,再大接口会拒。")
+                    + "glm-5.3 系列最大输出 128K,再大接口会拒。")
             }
 
             Section {
@@ -154,8 +154,8 @@ struct ModelSettingsPage: View {
             Text("视觉")
         } footer: {
             Text(multimodal
-                 ? (effectiveVision == nil ? "还没有视觉模型:look 工具不装,指点截的图也不发。" : "look 工具看截图用的多模态模型。")
-                 : "已关闭:look 工具从目录摘除,大脑纯文本决策(靠屏幕观察的文字版),指点截的图也不发。")
+                ? (effectiveVision == nil ? "还没有视觉模型:look 工具不装,指点截的图也不发。" : "look 工具看截图用的多模态模型。")
+                : "已关闭:look 工具从目录摘除,大脑纯文本决策(靠屏幕观察的文字版),指点截的图也不发。")
         }
     }
 

@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 主 Agent 的长期会话(ADR-0024 4.3、4.8;ADR-0033 第 11.1 节第 10 条:一场对话一条会话,不再换段换文件):
@@ -48,7 +48,7 @@ struct LongSessionFlowTests {
             return true
         }
         #expect(fillers.count == 1)
-        #expect(events.map(\.seq.value) == Array(0..<events.count))  // 序号连续:补收尾与接着的一轮顺排
+        #expect(events.map(\.seq.value) == Array(0..<events.count)) // 序号连续:补收尾与接着的一轮顺排
         // 再接回(模拟再重启):落盘的字节与内存里一致,补的还是只有这一条
         try await sessions.store.flush(session)
         await sessions.retire(session)

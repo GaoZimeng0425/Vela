@@ -112,9 +112,9 @@ enum RemoteFixtureRecording {
             if freshData != recordedData {
                 let note = (pair.0["note"] as? String) ?? ""
                 Issue.record("""
-                    第 \(index + 1) 步与夹具不一致(\(note)):Mac 端的行为有意变了,\
-                    就带 \(envKey)=1 重跑本测试重录
-                    """)
+                第 \(index + 1) 步与夹具不一致(\(note)):Mac 端的行为有意变了,\
+                就带 \(envKey)=1 重跑本测试重录
+                """)
             }
         }
     }

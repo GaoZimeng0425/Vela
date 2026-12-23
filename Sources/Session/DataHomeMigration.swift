@@ -59,7 +59,7 @@ public enum DataHomeMigration {
     private static func days(_ url: URL) -> [String: [String: Int]]? {
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return object["days"] as? [String: [String: Int]]  // 结构不对 = 读不出,走改名留底,不当空数据合并
+        return object["days"] as? [String: [String: Int]] // 结构不对 = 读不出,走改名留底,不当空数据合并
     }
 
     /// 目录:目标不存在整体搬;否则逐个文件搬,同名的保留目标那份(旧的留在原处)。

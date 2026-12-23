@@ -6,8 +6,8 @@ import GRPCProtobuf
 import RemoteBridge
 import RemoteBridgeProto
 import SwiftProtobuf
-import TestWaits
 import Testing
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -29,8 +29,8 @@ struct ConversationFlowFixtureTests {
 
     private static let fixturePath = "proto/vela/remote/v1/testdata/conversation.json"
     /// 首条整份的 limit:取小值,让快照页之外还有行,翻页走得到
-    nonisolated private static let limit: Int32 = 3
-    nonisolated private static let token = "test-token"
+    private nonisolated static let limit: Int32 = 3
+    private nonisolated static let token = "test-token"
 
     // MARK: - 场景
 
@@ -84,12 +84,12 @@ struct ConversationFlowFixtureTests {
     private struct Step {
         var note: String
         /// 这一步开了一条新流(值是首条整份的 limit)
-        var open: Int32? = nil
+        var open: Int32?
         var events: [Vela_Remote_V1_ConversationEvent] = []
         /// 这一步翻的一页(请求与回复)
-        var history: (request: Vela_Remote_V1_HistoryRequest, reply: Vela_Remote_V1_HistoryReply)? = nil
+        var history: (request: Vela_Remote_V1_HistoryRequest, reply: Vela_Remote_V1_HistoryReply)?
         /// 这一步流收尾了(状态码与 ErrorInfo 的 reason)
-        var streamEnded: StreamEnd? = nil
+        var streamEnded: StreamEnd?
         /// 这一步之后手机应有的列表
         var after: Phone
     }
@@ -222,7 +222,8 @@ struct ConversationFlowFixtureTests {
             }
             try await step("这一轮出错收尾:出一行提示、组头写已工作 1 秒、不再在跑", until: {
                 !self.rig.feed.isRunning && self.rig.feed.messages.contains { if case .notice = $0.kind { return true }
-                    return false }
+                    return false
+                }
             }) {
                 self.clock.advance(by: 1)
                 self.rig.feed.endTurn(.failed, reason: "模型超时")
@@ -252,7 +253,8 @@ struct ConversationFlowFixtureTests {
         /// 列表上的工具调用行
         private var toolRows: [Vela_Remote_V1_Row] {
             rig.source.snapshot().rows.filter { if case .tool = $0.kind { return true }
-                return false }
+                return false
+            }
         }
 
         /// 编号为 `callID` 的工具调用行
@@ -288,9 +290,9 @@ struct ConversationFlowFixtureTests {
             let before = box.count
             try body()
             #expect(await TestWaits.untilOnMain { settled() }, """
-                等不到这一步在列表上的结果:\(note);列表此刻 \(rig.feed.messages.map { "\($0.id):\($0.kind)" }),\
-                草稿 \(String(describing: rig.feed.draftID)),在跑 \(rig.feed.isRunning)
-                """)
+            等不到这一步在列表上的结果:\(note);列表此刻 \(rig.feed.messages.map { "\($0.id):\($0.kind)" }),\
+            草稿 \(String(describing: rig.feed.draftID)),在跑 \(rig.feed.isRunning)
+            """)
             guard var mirror = ledger else {
                 Issue.record("流没开:\(note)"); return
             }
@@ -364,7 +366,7 @@ struct ConversationFlowFixtureTests {
     // MARK: - 客户端
 
     /// 一条流读到收尾为止:收到的事件放进箱子,返回收尾的状态;以 OK 收尾返回 nil(不该发生)
-    nonisolated private static func readStream(
+    private nonisolated static func readStream(
         _ conversation: Client, token: String, limit: Int32, into box: EventBox
     ) async throws -> StreamEnd? {
         try await conversation.open(

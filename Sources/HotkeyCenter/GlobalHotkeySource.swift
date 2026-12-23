@@ -50,7 +50,7 @@ public final class GlobalHotkeySource: HotkeySourcing {
         let now = Self.nowMs()
         let delayMs = deadline > now ? deadline - now : 0
         tickTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(delayMs + 1))  // +1:落在截止之后,免得早到再排一轮
+            try? await Task.sleep(for: .milliseconds(delayMs + 1)) // +1:落在截止之后,免得早到再排一轮
             guard !Task.isCancelled, let self else { return }
             self.emit(self.engine.tick(at: Self.nowMs()))
         }

@@ -29,17 +29,17 @@ struct HookConfigTests {
     @Test("一条处理器照 Claude Code 的写法:server、tool、input;type 可写可不写")
     func parsesRules() throws {
         let config = try #require(try parse(#"""
-            {"hooks": {"tools/pre-execute": [
-                {"type": "mcp_tool", "server": "guard", "tool": "check_action",
-                 "input": {"tool": "${call.name}", "arguments": "${call.arguments}", "step": "${step}"}}
-            ]}}
-            """#).get())
+        {"hooks": {"tools/pre-execute": [
+            {"type": "mcp_tool", "server": "guard", "tool": "check_action",
+             "input": {"tool": "${call.name}", "arguments": "${call.arguments}", "step": "${step}"}}
+        ]}}
+        """#).get())
         let rule = try #require(config.rules.first)
         #expect(rule.event == CallWillExecute.name)
         #expect(rule.server == "guard")
         #expect(rule.tool == "check_action")
         #expect(rule.input == .object(["tool": .string("${call.name}"), "arguments": .string("${call.arguments}"),
-                                      "step": .string("${step}")]))
+                                       "step": .string("${step}")]))
         #expect(rule.timeout == .seconds(10))
         #expect(rule.blockOnFailure == false)
         #expect(rule.hookName == "MCP:guard/check_action")
@@ -49,12 +49,12 @@ struct HookConfigTests {
     @Test("timeout 是秒(可以是小数);onFailure 写 block 才在失败时拦;同一个事件上几条规则按先后")
     func defaultsAndOptions() throws {
         let config = try #require(try parse(#"""
-            {"hooks": {"agent/pre-step": [
-                {"server": "a", "tool": "one", "timeout": 2.5, "onFailure": "block"},
-                {"server": "b", "tool": "two", "onFailure": "continue"},
-                {"server": "b", "tool": "cap", "timeout": 60}
-            ]}}
-            """#).get())
+        {"hooks": {"agent/pre-step": [
+            {"server": "a", "tool": "one", "timeout": 2.5, "onFailure": "block"},
+            {"server": "b", "tool": "two", "onFailure": "continue"},
+            {"server": "b", "tool": "cap", "timeout": 60}
+        ]}}
+        """#).get())
         #expect(config.rules.map(\.hookName) == ["MCP:a/one", "MCP:b/two", "MCP:b/cap"])
         #expect(config.rules[0].timeout == .milliseconds(2500))
         // 上限 60 秒:会话层给每次调用的时限就是它(再长的写在规则里是错,见 rejects)
@@ -75,24 +75,24 @@ struct HookConfigTests {
         #expect(problems("[]") == ["最外层要是一个对象 {…}"])
         #expect(problems(#"{"hooks": [], "extra": 1}"#).count == 2)
         let all = problems(#"""
-            {"hooks": {
-              "PreToolUse": [{"server": "a", "tool": "b"}],
-              "tools/pre-execute": {"server": "a", "tool": "b"},
-              "agent/assistant-stream-chunk": [
-                {"server": "a", "tool": "b", "mcp_server": "x"},
-                {"server": "a", "tool": "b", "type": "http"},
-                {"server": "", "tool": "b"},
-                {"server": "a"},
-                {"server": "a", "tool": "b", "input": [1]},
-                {"server": "a", "tool": "c", "timeout": 0},
-                {"server": "a", "tool": "d", "timeout": "5"},
-                {"server": "a", "tool": "e", "timeout": 61},
-                {"server": "a", "tool": "f", "onFailure": "maybe"},
-                {"server": "a", "tool": "g"},
-                {"server": "a", "tool": "g"}
-              ]
-            }}
-            """#)
+        {"hooks": {
+          "PreToolUse": [{"server": "a", "tool": "b"}],
+          "tools/pre-execute": {"server": "a", "tool": "b"},
+          "agent/assistant-stream-chunk": [
+            {"server": "a", "tool": "b", "mcp_server": "x"},
+            {"server": "a", "tool": "b", "type": "http"},
+            {"server": "", "tool": "b"},
+            {"server": "a"},
+            {"server": "a", "tool": "b", "input": [1]},
+            {"server": "a", "tool": "c", "timeout": 0},
+            {"server": "a", "tool": "d", "timeout": "5"},
+            {"server": "a", "tool": "e", "timeout": 61},
+            {"server": "a", "tool": "f", "onFailure": "maybe"},
+            {"server": "a", "tool": "g"},
+            {"server": "a", "tool": "g"}
+          ]
+        }}
+        """#)
         #expect(all.count == 12)
         #expect(all.contains { $0.contains("认不得的事件「PreToolUse」") })
         #expect(all.contains { $0.contains("hooks.tools/pre-execute 要是数组") })
@@ -111,10 +111,10 @@ struct HookConfigTests {
     @Test("跑命令的规则:command 带一条命令,type 写 command 才认;不占 server 清单")
     func parsesCommandRules() throws {
         let config = try #require(try parse(#"""
-            {"hooks": {"agent/pre-compaction": [
-                {"type": "command", "command": "vela-hook guard", "timeout": 2.5, "onFailure": "block"}
-            ]}}
-            """#).get())
+        {"hooks": {"agent/pre-compaction": [
+            {"type": "command", "command": "vela-hook guard", "timeout": 2.5, "onFailure": "block"}
+        ]}}
+        """#).get())
         let rule = try #require(config.rules.first)
         #expect(rule.event == CompactionWillRun.name)
         #expect(rule.hookName == "命令:vela-hook guard")
@@ -126,11 +126,11 @@ struct HookConfigTests {
     @Test("命令与 MCP 的规则混着写,按写的先后;省了 type 与时限的也认")
     func mixesKinds() throws {
         let config = try #require(try parse(#"""
-            {"hooks": {"tools/pre-execute": [
-                {"command": "vela-hook start"},
-                {"server": "guard", "tool": "check_action"}
-            ]}}
-            """#).get())
+        {"hooks": {"tools/pre-execute": [
+            {"command": "vela-hook start"},
+            {"server": "guard", "tool": "check_action"}
+        ]}}
+        """#).get())
         #expect(config.rules.map(\.hookName) == ["命令:vela-hook start", "MCP:guard/check_action"])
         #expect(config.rules.map(\.timeout) == [HookWire.defaultTimeout, HookWire.defaultTimeout])
         #expect(config.servers == ["guard"])
@@ -139,15 +139,15 @@ struct HookConfigTests {
     @Test("命令规则写法错了也报出来:缺 command、空白 command、带 server、type 写 mcp_tool、两条同命令重复")
     func rejectsCommandRules() {
         let all = problems(#"""
-            {"hooks": {"agent/pre-step": [
-                {"type": "command"},
-                {"command": "  "},
-                {"command": "vela-hook", "server": "guard"},
-                {"command": "vela-hook", "type": "mcp_tool"},
-                {"command": "vela-hook"},
-                {"command": "vela-hook"}
-            ]}}
-            """#)
+        {"hooks": {"agent/pre-step": [
+            {"type": "command"},
+            {"command": "  "},
+            {"command": "vela-hook", "server": "guard"},
+            {"command": "vela-hook", "type": "mcp_tool"},
+            {"command": "vela-hook"},
+            {"command": "vela-hook"}
+        ]}}
+        """#)
         #expect(all.count == 5)
         #expect(all.contains { $0.contains("hooks.agent/pre-step[0] 缺 command") })
         #expect(all.contains { $0.contains("hooks.agent/pre-step[1] 缺 command") })

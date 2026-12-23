@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 摘要压缩(ADR-0024 4.8 第 4–7 条):瘦身之后仍超线才做;四条按序;保留尾部、不拆调用与结果;
@@ -9,7 +9,6 @@ import SessionCore
 /// surface 替换盖住被压的那一段)→ `compaction/end`。
 @Suite("摘要压缩", .timeLimit(.minutes(1)))
 struct SummaryCompactionTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -23,6 +22,7 @@ struct SummaryCompactionTests {
             self.script = script
             self.timeline = timeline
         }
+
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             timeline?.note("summary")
             let next = lock.withLock {
@@ -36,6 +36,7 @@ struct SummaryCompactionTests {
                 }
             }
         }
+
         var requests: [ModelRequest] { lock.withLock { seen } }
     }
 
@@ -100,7 +101,7 @@ struct SummaryCompactionTests {
         let seeded = session.events.count
         #expect(await compact(compactor(model, window: 12_000), session))
         #expect(model.requests.isEmpty)
-        #expect(session.events.count == seeded + 1)  // 只多一条瘦身短版
+        #expect(session.events.count == seeded + 1) // 只多一条瘦身短版
     }
 
     @Test("瘦完仍超线:日志尾按序追加四条,检查点盖住保留尾部之前的全部,尾部原样")
@@ -130,7 +131,7 @@ struct SummaryCompactionTests {
         #expect(SessionRequestAssembly.text(of: message.content) == checkpoint())
         #expect(end.error == nil)
         #expect(session.modelItems == [.user(checkpoint())] + users(9...10))
-        #expect(session.loggedItems == users(1...10) + [.user(checkpoint())])  // 被压的仍在日志里
+        #expect(session.loggedItems == users(1...10) + [.user(checkpoint())]) // 被压的仍在日志里
         // 摘要请求:系统提示词 + 工具定义 + 被压那段 + 整理指令,不带状态块
         let request = try #require(model.requests.first)
         #expect(request.system == "sys" && request.tools == envelope.tools && request.runtimeContext == nil)
@@ -156,9 +157,9 @@ struct SummaryCompactionTests {
         }
         // 检查点盖住第 1 到第 8 条长话,中间的两份旧观察(第 2、5 条之后)也在被盖的节点里
         let nodes = try session.surface().nodes
-        #expect(nodes.count == 4)  // 检查点、第 9 条、观察、第 10 条
+        #expect(nodes.count == 4) // 检查点、第 9 条、观察、第 10 条
         #expect(summary.shadowedSeqs.count == 8 + 2)
-        #expect(session.events(of: "vela/observation").count == 3)  // 观察记录一条不少
+        #expect(session.events(of: "vela/observation").count == 3) // 观察记录一条不少
     }
 
     @Test("切点不拆工具调用与它的结果:落在结果上就往前挪到调用之前")
@@ -224,7 +225,7 @@ struct SummaryCompactionTests {
         let model = DraftModel([.failure(ContextWindowExceeded(detail: "too long")), .success(Self.goodDraft)])
         let session = try tenLongUsers()
         _ = await compact(compactor(model), session)
-        #expect(model.requests.map(\.items.count) == [9, 5])  // 8 条 + 指令 → 4 条 + 指令
+        #expect(model.requests.map(\.items.count) == [9, 5]) // 8 条 + 指令 → 4 条 + 指令
         #expect(session.modelItems.count == 1 + 6)
     }
 
@@ -260,6 +261,7 @@ struct SummaryCompactionTests {
             self.toolSteps = toolSteps
             self.timeline = timeline
         }
+
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             timeline?.note("decide")
             let reply: AssistantMessage = lock.withLock {
@@ -271,6 +273,7 @@ struct SummaryCompactionTests {
             }
             return AsyncThrowingStream { $0.yield(.done(reply)); $0.finish() }
         }
+
         var requests: [ModelRequest] { lock.withLock { seen } }
     }
 
@@ -348,6 +351,7 @@ struct SummaryCompactionTests {
             lock.withLock { count += 1 }
             return AsyncThrowingStream { $0.finish(throwing: ContextWindowExceeded(detail: "too long")) }
         }
+
         var calls: Int { lock.withLock { count } }
     }
 

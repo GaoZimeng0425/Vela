@@ -2,16 +2,16 @@
 /// I1 真实现:检测闭包可注入的 `PermissionDetectors.system()` + `PermissionCenter`(@MainActor)。
 /// 本文件只放协议与 DTO;文案/锚点/检测器/中枢见同目录其余文件。
 public enum PermissionItem: String, CaseIterable, Sendable {
-    case screenRecording   // 录屏与系统录音
-    case deviceControl     // 设备控制和数据访问(旧「辅助功能」)
+    case screenRecording // 录屏与系统录音
+    case deviceControl // 设备控制和数据访问(旧「辅助功能」)
     case microphone
-    case globeKeyHint      // 🌐键→无操作:无法检测,只能引导
+    case globeKeyHint // 🌐键→无操作:无法检测,只能引导
 }
 
 public enum PermissionState: Sendable, Equatable {
     case ok
     case undetermined
-    case denied   // 拒绝过 → 系统不再弹窗,必须手动开
+    case denied // 拒绝过 → 系统不再弹窗,必须手动开
     case needsManualCheck
 }
 

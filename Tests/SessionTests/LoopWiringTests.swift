@@ -1,10 +1,10 @@
+import AgentCore
 import Foundation
+import SessionCore
 import Speaker
+import StatusSurface
 import Testing
 import TestWaits
-import AgentCore
-import SessionCore
-import StatusSurface
 @testable import Session
 
 /// 二·丙接线(ADR-0026 第 10 节):重试策略挂钩(4.1)、收尾一问(第 6 节)、截断与原地打转的结局映射(4.2、第 8 节)、
@@ -79,7 +79,7 @@ struct LoopWiringTests {
                 let beat = beats.count > 1 ? beats.removeFirst() : beats[0]
                 return (beat, reached)
             }
-            reached.forEach { $0.resume() }  // 锁外放开等「问到第几次」的
+            reached.forEach { $0.resume() } // 锁外放开等「问到第几次」的
             return AsyncThrowingStream { continuation in
                 switch beat {
                 case .say(let text):
@@ -88,7 +88,7 @@ struct LoopWiringTests {
                 case .call(let name, let args, let usage):
                     if let usage { continuation.yield(.usage(usage)) }
                     continuation.yield(.done(AssistantMessage(text: "", calls: [ToolCall(id: "c-\(name)", name: name,
-                                                                                          arguments: .object(args.mapValues { .string($0) }))])))
+                                                                                         arguments: .object(args.mapValues { .string($0) }))])))
                     continuation.finish()
                 case .fail(let failure):
                     continuation.finish(throwing: CarriedFailure(failure: failure))
@@ -283,10 +283,10 @@ struct LoopWiringTests {
         let panel = Panel()
         let run = Task { await worker(model, sessions: sessions, panel: panel, policy: policy).run(task) { _ in } }
         await model.waitForRequests(1)
-        try? await clock.sleep(for: .milliseconds(80))  // 已在等 3 秒的退避
+        try? await clock.sleep(for: .milliseconds(80)) // 已在等 3 秒的退避
         let stopped = clock.now
         run.cancel()
-        let result = try #require(await TestWaits.value(run))  // 停止要立刻交回;退化时不挂死,到点报红
+        let result = try #require(await TestWaits.value(run)) // 停止要立刻交回;退化时不挂死,到点报红
         let elapsed = clock.now - stopped
         guard case .failed(.stopped, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(elapsed < .seconds(1))
@@ -311,7 +311,7 @@ struct LoopWiringTests {
         let model = ScriptedModel([.fail(ModelFailure(kind: .rejected))])
         let result = await worker(model, panel: panel).run(task) { _ in }
         guard case .failed(.error, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
-        #expect(panel.shown.isEmpty)  // 没重试过就没报过浮窗
+        #expect(panel.shown.isEmpty) // 没重试过就没报过浮窗
         // 重试过再放弃的:交回空闲,不挂着
         let retriedPanel = Panel()
         let retried = ScriptedModel([.fail(ModelFailure(kind: .network)), .fail(ModelFailure(kind: .rejected))])
@@ -357,8 +357,8 @@ struct LoopWiringTests {
         guard case .failed(.stepsExhausted, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(detail == "已完成:擦了桌面 进行到:一半 还剩:排序 卡在:有张图打不开")
         let last = try #require(model.requests.last)
-        #expect(last.tools.isEmpty)  // 收尾那一问不带工具
-        #expect(last.runtimeContext == WrapUpPrompt.instruction)  // 记成 perStep,进请求戳
+        #expect(last.tools.isEmpty) // 收尾那一问不带工具
+        #expect(last.runtimeContext == WrapUpPrompt.instruction) // 记成 perStep,进请求戳
     }
 
     @Test("原地打转:同样收尾,详情照信号写并接收尾")
@@ -371,7 +371,7 @@ struct LoopWiringTests {
                                        approvals: TaskCardApprover(), permissions: PermissionState(),
                                        frontmostBundleID: { nil }, landing: { $0 }, maxSteps: 30)
         let result = await runner.run(task) { _ in }
-        #expect(model.requests.count == 6)  // 5 步空转 + 1 次收尾
+        #expect(model.requests.count == 6) // 5 步空转 + 1 次收尾
         guard case .failed(.stuck, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(detail == "连着 3 步调用都被拦下、没有执行,先停下了:卡在:找不到那张图")
         #expect(try #require(model.requests.last).tools.isEmpty)
@@ -512,7 +512,7 @@ struct LoopWiringTests {
         stopped.stop()
         await stopped.settle()
         let rows = stopFeed.messages.filter { if case .user = $0.kind { true } else { false } }
-        #expect(rows.count == 1)  // 开头那句读进账了:不再标「未处理」
+        #expect(rows.count == 1) // 开头那句读进账了:不再标「未处理」
         #expect(rows.allSatisfy { $0.mark == nil })
     }
 
@@ -565,7 +565,7 @@ struct LoopWiringTests {
         #expect(await feedSettled { feed.messages.last?.mark == .pending })
         try script.inbox.claim(.nextTurn, turn: 1)
         try script.record(id: "event:5", text: "〔打字 · event:5〕\n用户说:「帮我整理」")
-        #expect(await feedSettled { feed.messages.last?.mark == nil })  // 开轮读走去掉「待处理」
+        #expect(await feedSettled { feed.messages.last?.mark == nil }) // 开轮读走去掉「待处理」
         feed.markInputsUnprocessed(["event:5"])
         #expect(feed.messages.last?.mark == .unprocessed)
     }

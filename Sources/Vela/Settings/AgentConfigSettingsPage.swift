@@ -86,12 +86,12 @@ struct AgentConfigForm: View {
                              open: { Reveal.open(skill.file) },
                              show: { Reveal.showInFinder(skill.file) },
                              remove: { removal = .skill(skill) })
-                         .disabled(model.saving)
+                        .disabled(model.saving)
                 }
                 if model.skills.skills.isEmpty {
                     Text(model.skills.directoryExists
-                         ? "还没有 skill。添加后,agent 就能在自己的配置里引用它。"
-                         : "还没有 skill:~/.vela/skills 目录还不存在,添加第一个时会建。")
+                        ? "还没有 skill。添加后,agent 就能在自己的配置里引用它。"
+                        : "还没有 skill:~/.vela/skills 目录还不存在,添加第一个时会建。")
                         .foregroundStyle(.secondary)
                 }
                 Button("添加 skill…") { editor = .skill }
@@ -100,7 +100,7 @@ struct AgentConfigForm: View {
                 Text("skill")
             } footer: {
                 Text("一份 markdown 指令文档,放在 ~/.vela/skills:开头写名字与一句说明,正文是要照做的做法。"
-                     + "正文在自己的编辑器里改,改完点「重新加载」。")
+                    + "正文在自己的编辑器里改,改完点「重新加载」。")
             }
             problems(model.skillProblems, titled: "有 skill 没加载成", note: "改好文件后点下面的「重新加载」。")
 
@@ -109,7 +109,7 @@ struct AgentConfigForm: View {
                     MCPServerRow(server: server,
                                  edit: { editor = .server(server) },
                                  remove: { removal = .server(server.name) })
-                                 .disabled(model.saving)
+                        .disabled(model.saving)
                 }
                 if model.mcp.config.servers.isEmpty {
                     Text("还没有 MCP server。添加后,agent 能挂上它的工具,钩子规则也能调它。")
@@ -121,7 +121,7 @@ struct AgentConfigForm: View {
                 Text("MCP server")
             } footer: {
                 Text("定义在 ~/.vela/mcp.json。本地的由 Vela 拉起进程,远程的是一个 HTTP 地址;"
-                     + "文件里可能写着 token,存成只有自己能读写的。")
+                    + "文件里可能写着 token,存成只有自己能读写的。")
             }
             problems(model.mcpProblems, titled: "mcp.json 没有采用",
                      note: "上面显示的是上一份有效的定义;在这里保存会覆盖这个文件。")
@@ -131,7 +131,7 @@ struct AgentConfigForm: View {
                     HookRuleRow(rule: rule,
                                 edit: { editor = .rule(rule) },
                                 remove: { removal = .rule(rule) })
-                                .disabled(model.saving)
+                        .disabled(model.saving)
                 }
                 if model.hooks.config.rules.isEmpty {
                     Text("还没有钩子规则。添加后,循环走到那个时刻时,调一个 MCP 工具或跑一条命令。")
@@ -175,7 +175,7 @@ struct AgentConfigForm: View {
                 }
             } footer: {
                 Text("在界面上保存后立刻生效。文件也都可以手改:改了 agent 的配置或 skill 之后点「重新加载」,"
-                     + "与对话窗口里的 /reload 相同。")
+                    + "与对话窗口里的 /reload 相同。")
             }
         }
         .formStyle(.grouped)
@@ -233,7 +233,7 @@ struct AgentConfigForm: View {
             let users = profiles.filter { $0.mcpServers.contains(name) }.map(\.id)
             let rules = model.hooks.config.rules.filter { $0.server == name }
             return ("删除 MCP server「\(name)」?", "从 mcp.json 里去掉。" + referenced(users, by: "Agent")
-                    + referenced(rules.map(\.hookName), by: "钩子规则"))
+                + referenced(rules.map(\.hookName), by: "钩子规则"))
         case .rule(let rule):
             return ("删除钩子规则「\(rule.hookName)」?", "它挂在\(HookEventLabel.menuTitle(rule.event))上。")
         }

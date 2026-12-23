@@ -71,10 +71,10 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
     private let persistence: any SessionPersistence
     private let onBackgroundFailure: BackgroundFailureHandler?
     private let stateLock = NSLock()
-    nonisolated(unsafe) private var routes: [SessionId: LiveRoute] = [:]
+    private nonisolated(unsafe) var routes: [SessionId: LiveRoute] = [:]
     /// 已拿到写句柄、还没被活会话认领的接续,按 id。
-    nonisolated(unsafe) private var attachments: [SessionId: Attachment] = [:]
-    nonisolated(unsafe) private var registrations: [SessionStoreRegistration] = []
+    private nonisolated(unsafe) var attachments: [SessionId: Attachment] = [:]
+    private nonisolated(unsafe) var registrations: [SessionStoreRegistration] = []
 
     /// - Parameters:
     ///   - store: 要接线的会话登记处;绑定之后创建的会话才会持久化。

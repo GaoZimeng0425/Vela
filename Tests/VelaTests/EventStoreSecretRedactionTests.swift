@@ -29,7 +29,7 @@ struct EventStoreSecretRedactionTests {
         let event = SourceEvent(id: "s1", type: "test.tick", summary: secret,
                                 body: .object(["note": .string("password=Hunter22abc")]))
         let stamped = try append(store, event)
-        #expect(stamped.summary == secret)  // 内存里(盖章返回值)是原值
+        #expect(stamped.summary == secret) // 内存里(盖章返回值)是原值
         let read = try #require(try store.events(in: stamped.seq...stamped.seq).events.first)
         #expect(read.summary.contains(SecretRedactor.placeholder))
         #expect(!read.summary.contains("sk-"))
@@ -76,7 +76,7 @@ struct EventStoreSecretRedactionTests {
         try await signal.until { board.card(taskID: "t1")?.column == .completed }
         let card = try #require(board.card(taskID: "t1"))
         #expect(card.column == .completed)
-        #expect(card.handlings.map(\.seq) == [1, 2, 3])  // 序号照常:三条事件按先后记经手
+        #expect(card.handlings.map(\.seq) == [1, 2, 3]) // 序号照常:三条事件按先后记经手
         #expect(card.instruction.contains(SecretRedactor.placeholder))
         #expect(!card.instruction.contains("Hunter22abc"))
         #expect(card.conclusion?.contains(SecretRedactor.placeholder) == true)

@@ -66,15 +66,16 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     private let levelMeter: AudioLevelMeter?
 
     // MARK: 会话状态(beginSession 建立,endSession 清空)
+
     private var active = false
     private var audioEngine: AVAudioEngine?
     private var analyzer: SpeechAnalyzer?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var analyzerConverter: PCM.SerialConverter? // 规范格式 → analyzer 格式(不同才建)
     private var pcmContinuation: AsyncStream<[Float]>.Continuation? // 泵入口(mic tap / 合成输入写这里)
-    private var pumpTask: Task<Void, Never>?            // 16k 采样流 → AnalyzerInput
-    private var startTask: Task<Void, Never>?           // analyzer.start(inputSequence:)
-    private var resultsTask: Task<Void, Never>?         // transcriber.results → 部分结果流
+    private var pumpTask: Task<Void, Never>? // 16k 采样流 → AnalyzerInput
+    private var startTask: Task<Void, Never>? // analyzer.start(inputSequence:)
+    private var resultsTask: Task<Void, Never>? // transcriber.results → 部分结果流
     private var partialContinuation: AsyncStream<PartialTranscript>.Continuation?
     private var pcm: [Float] = []
     private var merger = TranscriptMerger()
@@ -391,7 +392,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         extract: (Results.Element) -> (text: AttributedString, range: CMTimeRange, isFinal: Bool)
     ) async throws {
         for try await element in results {
-            guard !Task.isCancelled else { break }  // 收尾超时被弃的旧会话:迟到结果不能写进下一会话
+            guard !Task.isCancelled else { break } // 收尾超时被弃的旧会话:迟到结果不能写进下一会话
             let piece = extract(element)
             apply(text: piece.text, range: piece.range, isFinal: piece.isFinal)
         }

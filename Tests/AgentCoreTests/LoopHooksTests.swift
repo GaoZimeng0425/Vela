@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 循环上每个点的权与边(ADR-0028 第 3、4 节;第 8 节第 1 步的验收)。循环的默认行为不变由 `LoopGoldenTests` 对照样本兜着。
@@ -8,7 +8,6 @@ import SessionCore
 /// 这里直接读日志断言。
 @Suite("循环上的挂钩", .timeLimit(.minutes(1)))
 struct LoopHooksTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -142,7 +141,7 @@ struct LoopHooksTests {
         let model = ScriptedLoopModel([.say("好")])
         let session = try makeSession()
         _ = try await loop(model, events: events).run(session, opening: [OpeningInput(id: "e1", text: "第一句"),
-                                                                        OpeningInput(id: nil, text: "第二句")])
+                                                                         OpeningInput(id: nil, text: "第二句")])
         #expect(Array(trail.all.prefix(3)) == ["agent/run-start", "agent/inbox/claimed", "agent/inbox/claimed"])
         #expect(!trail.all.contains("inputRead"))
         // 这场会话里轮开始是第 0 条、系统提示词是第 1 条,开头两句话依次是第 2、3 条
@@ -232,7 +231,7 @@ struct LoopHooksTests {
         #expect(tails.map(\.perStep) == ["状态\n每步的话", "状态\n每步的话"])
         #expect(tails.map(\.catalog) == ["目录", "目录"])
         #expect(tails.map(\.steady) == ["不常变的话", "不常变的话"])
-        #expect(session.events(of: "request/header").count == 1)  // 配置没变:只记一条
+        #expect(session.events(of: "request/header").count == 1) // 配置没变:只记一条
         #expect(try requests(session) == model.requests)
     }
 
@@ -321,7 +320,7 @@ struct LoopHooksTests {
         let outcome = try await loop(model, events: events).run(session)
         #expect(outcome.stuck)
         #expect(!outcome.hitStepLimit)
-        #expect(model.requests.count == limit + 1)  // 出错前 limit 次,重试那次算上
+        #expect(model.requests.count == limit + 1) // 出错前 limit 次,重试那次算上
         #expect(results(session).count == limit)
     }
 
@@ -380,7 +379,7 @@ struct LoopHooksTests {
     func requestChainHookFailure() async throws {
         let troublemakers: [(String, (LoopEvents) -> Void)] = [
             ("请求发出前的挂钩", { events in events.on("挑刺的") { (_: RequestWillSend) -> RequestControls in throw Bang() } }),
-            ("文字增量的接的人", { events in events.on("挑刺的") { (_: TextDelta) -> Void in throw Bang() } }),
+            ("文字增量的接的人", { events in events.on("挑刺的") { (_: TextDelta) in throw Bang() } }),
             ("压缩之前的接的人", { events in events.on("挑刺的") { (_: CompactionWillRun) -> CompactionDecision in throw Bang() } }),
         ]
         for (scene, register) in troublemakers {

@@ -123,7 +123,7 @@ struct MCPHookCallTests {
         let (client, _) = client(FakeConnector([.success(connection)]))
         let config = MCPConfig(servers: [server("lab")])
         let call = Task {
-            withUnsafeCurrentTask { $0?.cancel() }  // 一开工就已经被停止
+            withUnsafeCurrentTask { $0?.cancel() } // 一开工就已经被停止
             return try await client.callHook(server: "lab", tool: "check", arguments: .object([:]), within: .seconds(30),
                                              config: { config })
         }

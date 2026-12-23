@@ -60,7 +60,7 @@ enum ChatTurns {
         var blocks: [Block] = []
         var loose: [ChatFeed.Message] = []
         var turn: [ChatFeed.Message] = []
-        var live = false  // 走到正在跑的那一轮起为真
+        var live = false // 走到正在跑的那一轮起为真
         for message in messages {
             if startsTurn(message) {
                 if !turn.isEmpty { blocks.append(.turn(make(turn, running: live))) }
@@ -83,7 +83,7 @@ enum ChatTurns {
     static func runningTurnID(messages: [ChatFeed.Message], isRunning: Bool) -> Int? {
         guard isRunning else { return nil }
         for message in messages.reversed() where startsTurn(message) && message.mark != .pending { return message.id }
-        return messages.last(where: startsTurn)?.id  // 一句开了头的都没有(不该出现):照旧算最后一轮
+        return messages.last(where: startsTurn)?.id // 一句开了头的都没有(不该出现):照旧算最后一轮
     }
 
     /// 组头的文案:量到了时长写「已工作 N 秒」,量不到(回填的历史)写「已处理」

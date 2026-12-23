@@ -1,7 +1,7 @@
-import Testing
 import AppKit
-import StatusSurface
 import Session
+import StatusSurface
+import Testing
 @testable import Vela
 
 // MARK: - 假件
@@ -90,10 +90,10 @@ struct PointingToolbarFrameTests {
 
     @Test("卡贴着屏边:贴右屏边的宽卡走左边;贴左屏边的窄卡照常走右边")
     func cardFlushWithScreenEdge() {
-        let flushRight = NSRect(x: 520, y: 300, width: 480, height: 100)  // maxX == visible.maxX
+        let flushRight = NSRect(x: 520, y: 300, width: 480, height: 100) // maxX == visible.maxX
         #expect(PointingToolbar.frame(beside: flushRight, in: visible, size: size)
             == NSRect(x: 388, y: 328, width: 120, height: 44))
-        let flushLeft = NSRect(x: 0, y: 300, width: 200, height: 100)     // minX == visible.minX
+        let flushLeft = NSRect(x: 0, y: 300, width: 200, height: 100) // minX == visible.minX
         #expect(PointingToolbar.frame(beside: flushLeft, in: visible, size: size)
             == NSRect(x: 212, y: 328, width: 120, height: 44))
     }
@@ -118,7 +118,7 @@ struct PointingToolbarTests {
     func beginWithoutPlacementWaitsForCardFrame() {
         let (toolbar, panels) = makeToolbar(size: size)
         toolbar.begin(keyLabels: [.pin: "⌥1", .lasso: "⌥2"])
-        #expect(panels.value.isEmpty)  // 没位置:连面板都不建
+        #expect(panels.value.isEmpty) // 没位置:连面板都不建
 
         let card = NSRect(x: 100, y: 300, width: 400, height: 100)
         toolbar.layout(beside: card, in: visible)
@@ -134,7 +134,7 @@ struct PointingToolbarTests {
         let (toolbar, panels) = makeToolbar(size: size)
         let card = NSRect(x: 100, y: 300, width: 400, height: 100)
         toolbar.layout(beside: card, in: visible)
-        #expect(panels.value.isEmpty)  // 没浮出:不建面板、不显示
+        #expect(panels.value.isEmpty) // 没浮出:不建面板、不显示
 
         toolbar.begin(keyLabels: [:])
         #expect(panels.value.count == 1)
@@ -150,10 +150,10 @@ struct PointingToolbarTests {
         toolbar.layout(beside: first, in: visible)
         #expect(panels.value[0].showCount == 1)
 
-        let second = NSRect(x: -1000, y: 400, width: 380, height: 90)  // 换到左边一块窄卡
+        let second = NSRect(x: -1000, y: 400, width: 380, height: 90) // 换到左边一块窄卡
         let secondVisible = NSRect(x: -2000, y: 0, width: 2000, height: 1000)
         toolbar.layout(beside: second, in: secondVisible)
-        #expect(panels.value[0].showCount == 1)  // 已在屏上:只挪位
+        #expect(panels.value[0].showCount == 1) // 已在屏上:只挪位
         #expect(panels.value[0].frames.count == 2)
         #expect(panels.value[0].frames[1] == PointingToolbar.frame(beside: second, in: secondVisible, size: size))
     }
@@ -171,8 +171,8 @@ struct PointingToolbarTests {
         let newCard = NSRect(x: 600, y: 300, width: 380, height: 100)
         toolbar.layout(beside: newCard, in: visible)
         let panel = try #require(panels.value.first)
-        #expect(!panel.isVisible)          // 没浮出:只记下位置
-        #expect(panel.frames.count == 1)   // 没有新的摆位
+        #expect(!panel.isVisible) // 没浮出:只记下位置
+        #expect(panel.frames.count == 1) // 没有新的摆位
 
         toolbar.begin(keyLabels: [:])
         #expect(panel.isVisible)
@@ -223,11 +223,11 @@ struct PointingToolbarPanelTests {
         #expect(panel.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary])
         #expect(!panel.isOpaque)
         #expect(panel.backgroundColor == .clear)
-        #expect(panel.hasShadow)  // 卡自己不画投影,系统跟着卡的轮廓画
+        #expect(panel.hasShadow) // 卡自己不画投影,系统跟着卡的轮廓画
         #expect(!panel.ignoresMouseEvents)
         #expect(!panel.isReleasedWhenClosed)
         #expect(!panel.isVisible)
-        #expect(hosting.acceptsFirstMouse(for: nil))  // 不成 key 的窗口第一下点击不被吞
+        #expect(hosting.acceptsFirstMouse(for: nil)) // 不成 key 的窗口第一下点击不被吞
     }
 
     @Test("内容尺寸取自 SwiftUI 内容的理想尺寸")

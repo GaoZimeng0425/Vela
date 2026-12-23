@@ -46,8 +46,8 @@ struct FrameContractTests {
         let own = ProcessInfo.processInfo.processIdentifier
         let first = ProcessIdentity.startToken(pid: own)
         #expect(first != nil)
-        #expect(ProcessIdentity.startToken(pid: own) == first)  // 稳定
-        #expect(ProcessIdentity.startToken(pid: 999_996) == nil)  // 幽灵 pid
+        #expect(ProcessIdentity.startToken(pid: own) == first) // 稳定
+        #expect(ProcessIdentity.startToken(pid: 999_996) == nil) // 幽灵 pid
     }
 
     @Test("前台存储:pid 被回收(同 pid 换代)→ 不认;pid 已死 → 旧语义照常返回")
@@ -67,13 +67,13 @@ struct FrameContractTests {
 
         identity.set(500, 101)
         store.noteActivation(app)
-        #expect(store.effective() == app)  // 同代:认
+        #expect(store.effective() == app) // 同代:认
 
         identity.set(500, nil)
-        #expect(store.effective() == app)  // pid 已死:旧语义(AX 自己优雅失败)
+        #expect(store.effective() == app) // pid 已死:旧语义(AX 自己优雅失败)
 
         identity.set(500, 202)
-        #expect(store.effective() == nil)  // pid 被回收:不认,等下一次激活
+        #expect(store.effective() == nil) // pid 被回收:不认,等下一次激活
     }
 
     @Test("前台存储:激活时进程已死(代记为空),pid 之后被回收复活 → 不认(评审 P1-1)")
@@ -90,12 +90,12 @@ struct FrameContractTests {
         let app = FrontmostApp(pid: 501, localizedName: "B", bundleID: "b.app")
         let store = ForeignFrontmostStore(ownPID: 1, identity: identity.callAsFunction)
 
-        identity.set(501, nil)  // 激活通知与读代之间进程退出:代记为空
+        identity.set(501, nil) // 激活通知与读代之间进程退出:代记为空
         store.noteActivation(app)
-        #expect(store.effective() == app)  // pid 仍无人用:旧语义
+        #expect(store.effective() == app) // pid 仍无人用:旧语义
 
-        identity.set(501, 303)  // 该 pid 被新进程回收
-        #expect(store.effective() == nil)  // 复活换代:不认(此前是粘滞漏洞)
+        identity.set(501, 303) // 该 pid 被新进程回收
+        #expect(store.effective() == nil) // 复活换代:不认(此前是粘滞漏洞)
     }
 
     @Test("primedPIDs:pid 被回收 → 重新 prime 新进程;同代只 prime 一次")
@@ -126,13 +126,13 @@ struct FrameContractTests {
         tokens.set(999_995, 1)
         _ = await snapshotter.capture()
         _ = await snapshotter.capture()
-        #expect(counter.count == 1)  // 同一代:一次
+        #expect(counter.count == 1) // 同一代:一次
 
-        tokens.set(999_995, 2)  // pid 回收:新进程
+        tokens.set(999_995, 2) // pid 回收:新进程
         _ = await snapshotter.capture()
-        #expect(counter.count == 2)  // 重新 prime
+        #expect(counter.count == 2) // 重新 prime
 
-        tokens.set(999_995, nil)  // pid 已死:保持旧语义
+        tokens.set(999_995, nil) // pid 已死:保持旧语义
         _ = await snapshotter.capture()
         #expect(counter.count == 2)
     }

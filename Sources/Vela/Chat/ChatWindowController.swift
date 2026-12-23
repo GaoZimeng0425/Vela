@@ -31,7 +31,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.clocks = clocks ?? TurnClockMonitor()
         self.permissions = permissions
         self.taskActions = taskActions
-        self.pin = ChatPinModel(defaults: pinDefaults)  // 自己造:一个开关只归这一扇窗口
+        self.pin = ChatPinModel(defaults: pinDefaults) // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
         self.composerMenu = ComposerMenuModel(actions: commands)
         super.init()
@@ -76,13 +76,13 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
             // 不可最小化:最小化后不算「开着」,可能被切回菜单栏应用后找不回
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "Vela 对话"  // 标题栏隐藏,标题仍供窗口菜单与辅助功能使用
+        window.title = "Vela 对话" // 标题栏隐藏,标题仍供窗口菜单与辅助功能使用
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(button)?.isHidden = true  // 关闭按钮由卡片右上角提供
+            window.standardWindowButton(button)?.isHidden = true // 关闭按钮由卡片右上角提供
         }
-        window.standardWindowButton(.zoomButton)?.isEnabled = false  // 隐藏的标题栏区域双击不再铺满屏幕
+        window.standardWindowButton(.zoomButton)?.isEnabled = false // 隐藏的标题栏区域双击不再铺满屏幕
         // 透明窗口:圆角卡片与底色由 SwiftUI 画,阴影跟着卡片轮廓
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -109,7 +109,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     static let pinnedBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
     private func applyPin(_ pinned: Bool) {
-        guard let window else { return }  // 还没建窗:建窗时按当前开关设一次
+        guard let window else { return } // 还没建窗:建窗时按当前开关设一次
         window.level = pinned ? Self.pinnedLevel : .normal
         window.collectionBehavior = pinned ? Self.pinnedBehavior : []
     }
@@ -117,7 +117,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private static let autosaveName = "VelaChatWindow"
 
     func windowWillClose(_ notification: Notification) {
-        voice.discard()  // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
+        voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         AppWindows.restoreAccessoryIfNoWindows()
     }
 }

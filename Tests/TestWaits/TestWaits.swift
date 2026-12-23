@@ -43,7 +43,7 @@ public enum TestWaits {
 
     /// 等会抛的任务的结果:任务抛什么就抛什么。到上限抛 `TimedOut` 并取消那个任务;测试被取消时同样取消它、抛 `CancellationError`
     public static func result<Success: Sendable>(_ task: Task<Success, Error>, within limit: Duration = standardLimit,
-                                                sourceLocation: SourceLocation = #_sourceLocation) async throws -> Success {
+                                                 sourceLocation: SourceLocation = #_sourceLocation) async throws -> Success {
         let verdict = await resultVerdict(task, within: limit)
         switch verdict {
         case .done(let value): return value
@@ -114,7 +114,7 @@ public enum TestWaits {
     @MainActor
     public static func first<P: Publisher>(of publisher: P, where condition: @escaping (P.Output) -> Bool, within limit: Duration = standardLimit,
                                            sourceLocation: SourceLocation = #_sourceLocation) async -> P.Output?
-    where P.Failure == Never, P.Output: Sendable {
+        where P.Failure == Never, P.Output: Sendable {
         let verdict = await firstVerdict(of: publisher, where: condition, within: limit)
         report(verdict, awaiting: "满足条件的值", within: limit, sourceLocation: sourceLocation)
         return verdict.value
@@ -212,7 +212,7 @@ public enum TestWaits {
 
     @MainActor
     static func firstVerdict<P: Publisher>(of publisher: P, where condition: @escaping (P.Output) -> Bool, within limit: Duration) async -> Verdict<P.Output>
-    where P.Failure == Never, P.Output: Sendable {
+        where P.Failure == Never, P.Output: Sendable {
         let outcome = Outcome<P.Output>()
         let watch = publisher.sink { value in if condition(value) { outcome.settle(.done(value)) } }
         defer { watch.cancel() }
@@ -235,12 +235,12 @@ public enum TestWaits {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Verdict<Value>, Never>) in
                 outcome.attach(continuation)
-                guard !outcome.isSettled else { return }  // 进来前已被取消
+                guard !outcome.isSettled else { return } // 进来前已被取消
                 let timer = Task {
-                    do { try await Task.sleep(for: limit) } catch { return }  // 已经有人定了结果,计时器被取消
+                    do { try await Task.sleep(for: limit) } catch { return } // 已经有人定了结果,计时器被取消
                     outcome.settle(.timedOut)
                 }
-                outcome.cancelOnSettle(timer)  // 先等到结果 / 先被取消时,计时器不再空睡到上限
+                outcome.cancelOnSettle(timer) // 先等到结果 / 先被取消时,计时器不再空睡到上限
             }
         } onCancel: {
             outcome.settle(.cancelled)

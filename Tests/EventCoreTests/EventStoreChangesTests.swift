@@ -37,9 +37,9 @@ struct EventStoreChangesTests {
         var store: EventStore? = EventStore.inMemory()
         _ = try append(store!, "a")
         let changes = store!.changes()
-        #expect(try append(store!, "a") == nil)  // 重复
+        #expect(try append(store!, "a") == nil) // 重复
         #expect(try store!.failPending(node: "nobody", upTo: 100, reason: "丢弃") == 0)
-        store = nil  // 日志库释放:流结束,数得清推过几次
+        store = nil // 日志库释放:流结束,数得清推过几次
         // 等流结束:日志库一直不释放(实现退化)时到上限报红、按「数不清」记一条,不再挂住
         let counted = await TestWaits.bounded { () -> Int in
             var count = 0
@@ -58,7 +58,7 @@ struct EventStoreChangesTests {
         listening.cancel()
         _ = await TestWaits.finished(listening)
         #expect(store.writes.subscriberCount == 0)
-        _ = try append(store, "a")  // 注销后写入照常
+        _ = try append(store, "a") // 注销后写入照常
         #expect(try store.events(in: 0...10).events.count == 1)
     }
 }

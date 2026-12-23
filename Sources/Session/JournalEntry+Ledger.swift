@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 // 账上不是会话条目的几类记录怎么落盘(ADR-0024 4.8 第 6、9 条;修订 ADR-0020 第 2 条):
 // 一行一条,公共字段之外平铺 `ledgerSeq` 与记录本身的字段;`type` 区分种类。

@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 重启接回的正确性(ADR-0024 4.8;ADR-0033 第 11.6 节):补的收尾不让链分叉;
@@ -77,7 +77,7 @@ struct LongSessionRestartTests {
         let session = try #require(flow.session)
         let events = session.snapshotEvents()
         try await sessions.store.flush(session)
-        await sessions.retire(session)  // 放开写盘句柄
+        await sessions.retire(session) // 放开写盘句柄
         // 重启接回:落盘的字节与内存里逐条相同(拼回的内容就是它)
         #expect(try await diskEvents(sessions, session.id) == events)
         let filler = Self.filler(in: events)

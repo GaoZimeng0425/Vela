@@ -1,9 +1,9 @@
 import AgentCore
 import Foundation
 import Memory
+import SecretVault
 import Session
 import TaskBoard
-import SecretVault
 
 /// 主 Agent 翻记录、记笔记要用的记忆与会话记录(ADR-0024 4.9 第 2、3 条)
 struct MemoryAccess: Sendable {
@@ -119,7 +119,7 @@ extension MainAgentTools {
         var lines: [String] = []
         if let list, !list.entries.isEmpty {
             lines.append("记忆候选(\(days),共 \(list.totalInRange) 条" + (query == nil ? "" : ",字面对得上 \(list.matchedCount) 条")
-                         + (list.isTruncated ? ",只列前 \(list.entries.count) 条;对不上的太多就缩小时间范围" : "") + "):")
+                + (list.isTruncated ? ",只列前 \(list.entries.count) 条;对不上的太多就缩小时间范围" : "") + "):")
             lines += list.entries.map { "记忆 · " + MemoryCatalog.row($0) }
             lines.append("按编号取正文:search_history 只填 entry")
         }
@@ -279,7 +279,7 @@ extension MainAgentTools {
     nonisolated static func excerpt(_ needle: String, in original: String) -> String? {
         let characters = Array(original)
         var flat = ""
-        var origin: [Int] = []  // 压平后的第 i 个字符在原句里的位置
+        var origin: [Int] = [] // 压平后的第 i 个字符在原句里的位置
         var gap = false
         for (index, character) in characters.enumerated() {
             if character.isWhitespace {

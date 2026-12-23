@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 核对(设计报告第 4 节):先写新文件读回核对,通过才动旧文件。
@@ -135,7 +135,7 @@ enum SessionUpgradeVerifier {
             }
             if result.ok == (message.isError == true) { return "\(position) ok/isError 不一致" }
             if result.detail != textOf(message.content) { return "\(position) 工具结果正文不等" }
-            // effect 与截图文件名在 meta 里,不进模型内容,忽略(设计报告第 4 节)。
+        // effect 与截图文件名在 meta 里,不进模型内容,忽略(设计报告第 4 节)。
         default:
             return "\(position) 角色对不上:旧 \(roleName(old)) 新 \(new.role)"
         }

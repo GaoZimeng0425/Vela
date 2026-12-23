@@ -8,7 +8,7 @@ import Testing
 struct UsageTypesTests {
     private func json<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys  // 键按字序:方便拿整串字符串对落盘的样子
+        encoder.outputFormatting = .sortedKeys // 键按字序:方便拿整串字符串对落盘的样子
         return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 

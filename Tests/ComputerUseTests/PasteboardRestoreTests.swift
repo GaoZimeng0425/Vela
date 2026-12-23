@@ -7,7 +7,6 @@ import Testing
 /// 写入带 nspasteboard.org 隐私标记。
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct PasteboardRestoreTests {
-
     @Test func pastePath_snapshotsThenRestoresOriginalContents() async {
         let initial = [
             PasteboardEntry(type: "public.utf8-plain-text", data: Data("旧文本".utf8)),
@@ -118,9 +117,9 @@ struct PasteboardRestoreTests {
 
         #expect(poster.pastedTexts == ["把这个", "删掉", "吧"])
         #expect(restores.pendingCount == 3)
-        restores.runAll()  // 前两次的还原已被后一次粘贴作废,只有最后那次生效
-        #expect(pasteboard.currentEntries == original)  // 最终还原成用户原来的剪贴板,而不是某段中间文字
-        #expect(pasteboard.snapshotCount == 1)  // 一轮连续粘贴只暂存一次原件
+        restores.runAll() // 前两次的还原已被后一次粘贴作废,只有最后那次生效
+        #expect(pasteboard.currentEntries == original) // 最终还原成用户原来的剪贴板,而不是某段中间文字
+        #expect(pasteboard.snapshotCount == 1) // 一轮连续粘贴只暂存一次原件
         #expect(pasteboard.restoreCount == 1)
     }
 
@@ -153,17 +152,17 @@ struct PasteboardRestoreTests {
         injector.captureTarget()
 
         _ = await injector.inject("前半句")
-        pasteboard.userCopies("用户刚复制的")      // 还原之前用户自己复制
-        _ = await injector.inject("后半句")         // 下一段粘贴:以用户新内容为原件
+        pasteboard.userCopies("用户刚复制的") // 还原之前用户自己复制
+        _ = await injector.inject("后半句") // 下一段粘贴:以用户新内容为原件
         #expect(poster.pastedTexts == ["前半句", "后半句"])
         restores.runAll()
         #expect(pasteboard.restoreCount == 1)
         #expect(pasteboard.currentText == "用户刚复制的")
 
         _ = await injector.inject("再来一句")
-        pasteboard.userCopies("最后复制的")          // 最后一次粘贴之后、还原之前复制:不还原,用户内容为准
-        restores.runAll()                            // 还原任务就地跑完并主动跳过
+        pasteboard.userCopies("最后复制的") // 最后一次粘贴之后、还原之前复制:不还原,用户内容为准
+        restores.runAll() // 还原任务就地跑完并主动跳过
         #expect(pasteboard.currentText == "最后复制的")
-        #expect(pasteboard.restoreCount == 1)  // 只有第一轮那次还原
+        #expect(pasteboard.restoreCount == 1) // 只有第一轮那次还原
     }
 }

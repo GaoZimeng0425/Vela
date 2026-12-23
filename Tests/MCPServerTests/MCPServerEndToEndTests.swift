@@ -131,7 +131,7 @@ final class LabRun: Sendable {
             return environment
         }
         options.resolveExecutable = settings.resolve
-        options.searchPath = { $0["PATH"] ?? "" }  // 测试不碰真的登录 shell
+        options.searchPath = { $0["PATH"] ?? "" } // 测试不碰真的登录 shell
         client = MCPClient(options: options, onProblem: { [log] in log.add($0) })
         let server = MCPServerConfig(name: "lab", transport: .stdio(command: executable, args: [], env: [:]),
                                      startupSeconds: settings.startupSeconds)
@@ -351,7 +351,7 @@ struct MCPServerEndToEndTests {
     @Test("本地 server:命令找不到 → 这次没有工具,报一次没启动好(说清找过哪里),不拉进程")
     func commandNotFound() async throws {
         let run = try LabRun(settings: .init(command: "/nonexistent/lab-server",
-                                resolve: { try await LoginShellPath().resolve($0, environment: $1) }))
+                                             resolve: { try await LoginShellPath().resolve($0, environment: $1) }))
         await run.tools.prepare()
         #expect(run.tools.specs.isEmpty)
 
@@ -436,26 +436,26 @@ struct MCPServerEndToEndTests {
         let server = try await LabHTTPServer.start(executable: LabFixture.locate(),
                                                    pidFile: TestTempRoot.url.appending(path: "vela-mcp-http-" + UUID().uuidString).path)
         try await finishing { await server.stop() } body: {
-        let log = ProblemLog()
-        var options = MCPClient.Options()
-        options.environment = { ["LAB_KEY": "secret-42"] }
-        let client = MCPClient(options: options, onProblem: { log.add($0) })
-        let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/mcp"))
-        let config = MCPConfig(servers: [MCPServerConfig(
-            name: "lab",
-            transport: .http(url: url, headers: ["Authorization": "Bearer ${LAB_KEY}", "X-From-Vela": "yes"]),
-            startupSeconds: 10)])
-        let tools = client.tools(servers: ["lab"], config: { config })
-        await tools.prepare()
+            let log = ProblemLog()
+            var options = MCPClient.Options()
+            options.environment = { ["LAB_KEY": "secret-42"] }
+            let client = MCPClient(options: options, onProblem: { log.add($0) })
+            let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/mcp"))
+            let config = MCPConfig(servers: [MCPServerConfig(
+                name: "lab",
+                transport: .http(url: url, headers: ["Authorization": "Bearer ${LAB_KEY}", "X-From-Vela": "yes"]),
+                startupSeconds: 10)])
+            let tools = client.tools(servers: ["lab"], config: { config })
+            await tools.prepare()
 
-        #expect(tools.specs.map(\.name) == toolNames)
-        let reply = try await tools.execute(call("mcp__lab__echo", json(#"{"text":"远程"}"#)))
-        #expect(reply.ok)
-        #expect(reply.detail.contains(#""text":"远程""#))
-        #expect(reply.detail.contains(#""authorization":"Bearer secret-42""#))
-        #expect(reply.detail.contains(#""x-from-vela":"yes""#))
-        #expect(log.all.isEmpty)
-        await client.shutdown()
+            #expect(tools.specs.map(\.name) == toolNames)
+            let reply = try await tools.execute(call("mcp__lab__echo", json(#"{"text":"远程"}"#)))
+            #expect(reply.ok)
+            #expect(reply.detail.contains(#""text":"远程""#))
+            #expect(reply.detail.contains(#""authorization":"Bearer secret-42""#))
+            #expect(reply.detail.contains(#""x-from-vela":"yes""#))
+            #expect(log.all.isEmpty)
+            await client.shutdown()
         }
     }
 

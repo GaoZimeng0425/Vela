@@ -228,7 +228,7 @@ public final class WorkerAgentRunner {
         // 工具目录到开工才定得下来:挂了 MCP 的,这时按需拉起 server、取工具清单(ADR-0018 第 2 条)。
         // 之后的执行器链照这份目录建,这次运行中途不变
         await tools.prepare()
-        await context?.beginNewConversation()  // 任务态从零开始,已知应用保留(机器事实)
+        await context?.beginNewConversation() // 任务态从零开始,已知应用保留(机器事实)
 
         let (events, counter) = makeEvents(progress: progress)
         // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
@@ -236,7 +236,7 @@ public final class WorkerAgentRunner {
 
         // 日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条)
         let instruction = Self.render(task)
-        let memory = ApprovalMemory()  // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
+        let memory = ApprovalMemory() // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let loop = AgentLoop(
@@ -339,9 +339,9 @@ public final class WorkerAgentRunner {
         let live = origin == .person ? permissions : nil
         let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
                                   memory: memory, permissions: live,
-                                  onDecision: { GateRecording.append($0, to: session) })  // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
+                                  onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
         let listed = KnownTools(inner: gated)
-        let landed = landing(listed)  // 门控按这次的落点应用判(带 ref 按元素属主)
+        let landed = landing(listed) // 门控按这次的落点应用判(带 ref 按元素属主)
         let tracked: any ToolExecuting = context.map {
             ContextTrackingExecutor(inner: landed, state: $0, frontmostName: frontmostName, targetName: targetName)
         } ?? landed
@@ -388,7 +388,7 @@ public final class WorkerAgentRunner {
             let usage = Self.usageSum(in: session)
             // 先看停止:等放行时被停止,放行以拒绝返回、循环报的是放行被拒,但这次运行是被停下的
             if aborted.underlying is CancellationError || Task.isCancelled {
-                _ = approvals.takeTimedOut(taskID: taskID)  // 等过时限后又被停止:记号也清掉,不留给同号的下一次
+                _ = approvals.takeTimedOut(taskID: taskID) // 等过时限后又被停止:记号也清掉,不留给同号的下一次
                 return Ending(result: .failed(.stopped, detail: nil), reason: "已停止", usage: usage)
             }
             if let denied = aborted.underlying as? GateDenied {

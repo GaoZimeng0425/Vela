@@ -92,7 +92,7 @@ struct DesignLiteralScanTests {
 
     @Test("源码里不写死字号、圆角、白阶:这三类数值只从 DesignTokens.swift 来", .timeLimit(.minutes(1)))
     func noStyleLiteralsOutsideTokens() throws {
-        let root = URL(fileURLWithPath: #filePath)  // Tests/VelaTests/本文件 → 仓库根
+        let root = URL(fileURLWithPath: #filePath) // Tests/VelaTests/本文件 → 仓库根
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let sources = root.appendingPathComponent("Sources")
         let generated = sources.appendingPathComponent("StatusSurface/DesignTokens.swift").standardizedFileURL

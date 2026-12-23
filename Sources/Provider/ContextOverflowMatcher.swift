@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 识别「请求超出上下文窗口」类拒收(ADR-0024 4.8 第 3 条:接口报上下文超长则强制触发压缩)。
 /// 认不准的一律不算——误判只会多压一次再重发,漏判就按模型出错收尾,都不丢历史。

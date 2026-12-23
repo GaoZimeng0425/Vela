@@ -62,17 +62,17 @@ public final class SessionStore: Sendable {
     /// 登记处的锁。它不与日志的锁嵌套:日志锁内会经 `projectionsProvider` 回到这把锁,所以凡是「拿着
     /// 这把锁再去碰一场会话」的写法都禁止——要碰会话,先在锁内把要用的东西取出来。
     private let lock = NSLock()
-    nonisolated(unsafe) private var entries: [SessionId: Entry] = [:]
-    nonisolated(unsafe) private var creationOrder: [SessionId] = []
-    nonisolated(unsafe) private var counter = 0
-    nonisolated(unsafe) private var projections: [SessionMessageProjection] = []
-    nonisolated(unsafe) private var creationHandlers: [(id: UInt64, handler: @Sendable (SessionLog) throws -> Void)] = []
-    nonisolated(unsafe) private var disposalHandlers: [(id: UInt64, handler: @Sendable (SessionLog) -> Void)] = []
-    nonisolated(unsafe) private var flushHandlers: [(id: UInt64, handler: @Sendable (SessionLog) async throws -> Void)] = []
-    nonisolated(unsafe) private var eventObservers: [(id: UInt64, handler: @Sendable (SessionLog, SessionEvent) -> Void)] = []
+    private nonisolated(unsafe) var entries: [SessionId: Entry] = [:]
+    private nonisolated(unsafe) var creationOrder: [SessionId] = []
+    private nonisolated(unsafe) var counter = 0
+    private nonisolated(unsafe) var projections: [SessionMessageProjection] = []
+    private nonisolated(unsafe) var creationHandlers: [(id: UInt64, handler: @Sendable (SessionLog) throws -> Void)] = []
+    private nonisolated(unsafe) var disposalHandlers: [(id: UInt64, handler: @Sendable (SessionLog) -> Void)] = []
+    private nonisolated(unsafe) var flushHandlers: [(id: UInt64, handler: @Sendable (SessionLog) async throws -> Void)] = []
+    private nonisolated(unsafe) var eventObservers: [(id: UInt64, handler: @Sendable (SessionLog, SessionEvent) -> Void)] = []
     /// 每个事件观察者已经接进去(或正在接)的会话:同一场只接一次,注销时一并摘掉。
-    nonisolated(unsafe) private var observerAttachments: [UInt64: [ObjectIdentifier: ObserverAttachment]] = [:]
-    nonisolated(unsafe) private var nextHandlerID: UInt64 = 0
+    private nonisolated(unsafe) var observerAttachments: [UInt64: [ObjectIdentifier: ObserverAttachment]] = [:]
+    private nonisolated(unsafe) var nextHandlerID: UInt64 = 0
 
     public init() {}
 

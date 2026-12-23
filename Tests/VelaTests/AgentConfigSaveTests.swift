@@ -31,7 +31,7 @@ struct AgentConfigSaveTests {
     private var remote: MCPServerConfig {
         MCPServerConfig(name: "github",
                         transport: .http(url: URL(string: "https://api.githubcopilot.com/mcp/")!,
-                                        headers: ["Authorization": "Bearer ${GITHUB_TOKEN}"]))
+                                         headers: ["Authorization": "Bearer ${GITHUB_TOKEN}"]))
     }
 
     /// 命令是空的:解析不收

@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
@@ -48,8 +48,8 @@ final class PhoneApprovalSource: RemoteApprovalSource {
     }
 
     func events(after sequence: UInt64) -> [RemoteApprovalEvent]? {
-        guard let first = log.first else { return [] }  // 一条都没发过:不存在缺的,算已追平
-        guard first.sequence <= sequence + 1 else { return nil }  // 中间翻出去了:给不出完整的增量
+        guard let first = log.first else { return [] } // 一条都没发过:不存在缺的,算已追平
+        guard first.sequence <= sequence + 1 else { return nil } // 中间翻出去了:给不出完整的增量
         return log.filter { $0.sequence > sequence }
     }
 
@@ -112,7 +112,7 @@ final class PhoneApprovalSource: RemoteApprovalSource {
             $0.taskKind = info?.kind ?? ""
             $0.question = lines.question
             $0.command = lines.command
-            if let scope = card.alwaysScope { $0.alwaysScope = scope }  // 缺省 = 说不清范围,不出「始终允许」
+            if let scope = card.alwaysScope { $0.alwaysScope = scope } // 缺省 = 说不清范围,不出「始终允许」
             $0.createdAtMs = milliseconds(card.createdAt)
             $0.deadlineMs = milliseconds(card.deadline)
         }

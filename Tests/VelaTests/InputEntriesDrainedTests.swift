@@ -1,9 +1,9 @@
 import EventCore
 import Foundation
+import TaskBoard
 import Testing
 import TestWaits
 @testable import Session
-import TaskBoard
 @testable import Vela
 
 /// 入口「交完了」的多方订阅:按登记先后同步调用;组装根那条(放指点)先登记,仍按原来的时机、排在后来者之前。
@@ -21,6 +21,7 @@ struct InputEntriesDrainedTests {
             waiters = []
             ready.forEach { $0.resume() }
         }
+
         /// 等到条件成立。条件一直不成立(实现退化)时,到上限(默认 5 秒)记一条失败、不再等
         func until(_ condition: @escaping () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
             _ = await TestWaits.boundedOnMain(sourceLocation: sourceLocation) { await self.unboundedUntil(condition) }
@@ -38,7 +39,7 @@ struct InputEntriesDrainedTests {
         let log = Log()
         entries.onDrained { log.add("甲:\(entries.isDrained)") }
         entries.onDrained { log.add("乙:\(entries.isDrained)") }
-        entries.open()  // 没攒着的:开了就算交完
+        entries.open() // 没攒着的:开了就算交完
         #expect(log.entries == ["甲:true", "乙:true"])
         entries.typed("一")
         await log.until { log.entries.count == 4 }

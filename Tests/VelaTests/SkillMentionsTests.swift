@@ -114,7 +114,7 @@ struct SkillMentionsTests {
         #expect(text.contains("- multi:第一行 第二行"))
         #expect(text.contains("load_skill"))
         #expect(text.contains("broken.md"))
-        #expect(!text.contains("按三段写"))  // 只列目录,正文不进系统提示词
+        #expect(!text.contains("按三段写")) // 只列目录,正文不进系统提示词
     }
 
     @Test("一个 skill 都没有(目录不存在、只有坏文件):不加这段")

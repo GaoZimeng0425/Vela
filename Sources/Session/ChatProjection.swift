@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 消息列表投影:Vela 自有,DSH 没有对应物。切换前对话窗口的消息列表由运行器与循环的播报一条条往 `ChatFeed` 里推
@@ -165,7 +165,7 @@ public struct ChatProjection: SessionProjectionWiring {
         }
         if let label = EventInputLabel.parse(text) {
             return label.source.isPerson ? .user(ChatFeed.said(in: label.body) ?? label.body, label.source)
-                                         : .eventLabel(label.title, label.source)
+                : .eventLabel(label.title, label.source)
         }
         return .notice(text.trimmingCharacters(in: CharacterSet(charactersIn: "〔〕")))
     }

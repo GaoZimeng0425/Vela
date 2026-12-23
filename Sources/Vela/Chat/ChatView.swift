@@ -20,9 +20,9 @@ struct ChatView: View {
     /// 任务卡上的放行、停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
-    var permissions: PermissionOptions? = nil
+    var permissions: PermissionOptions?
     /// 输入框的「/ 与 $ 命令弹窗」(窗口控制器持有;不给就不出;接线在 ComposerMenuHookup)
-    var composerMenu: ComposerMenuModel? = nil
+    var composerMenu: ComposerMenuModel?
     /// 各轮计时的共享对象(组装根接线):窗口与远程适配器读同一份,组头才对得上(ADR-0036)
     var clocks: TurnClockMonitor = TurnClockMonitor()
 
@@ -44,31 +44,31 @@ struct ChatView: View {
 
     var body: some View {
         messageList
-        .overlayPreferenceValue(PermissionMenuAnchorKey.self) { permissionMenuLayer($0) }
-        .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
-        // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
-        .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
-        // GlassCard 只画底:滚过的消息内容自己裁进圆角
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.window, style: .continuous))
-        .environment(\.colorScheme, .dark)
-        .frame(minWidth: 360, minHeight: 360)
-        .ignoresSafeArea()  // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
-        // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
-        .onChange(of: permissionMenu.isOpen) { _, open in
-            if open {
-                permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
-                permissionMenuKeys.install { action in
-                    if let mode = permissionMenu.apply(action) { permissions?.select(mode) }
+            .overlayPreferenceValue(PermissionMenuAnchorKey.self) { permissionMenuLayer($0) }
+            .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
+            // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
+            .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
+            // GlassCard 只画底:滚过的消息内容自己裁进圆角
+            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.window, style: .continuous))
+            .environment(\.colorScheme, .dark)
+            .frame(minWidth: 360, minHeight: 360)
+            .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
+            // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
+            .onChange(of: permissionMenu.isOpen) { _, open in
+                if open {
+                    permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
+                    permissionMenuKeys.install { action in
+                        if let mode = permissionMenu.apply(action) { permissions?.select(mode) }
+                    }
+                } else {
+                    permissionMenuKeys.remove()
                 }
-            } else {
-                permissionMenuKeys.remove()
             }
-        }
-        .onDisappear { permissionMenuKeys.remove() }
-        // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            permissionMenu.isOpen = false
-        }
+            .onDisappear { permissionMenuKeys.remove() }
+            // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                permissionMenu.isOpen = false
+            }
     }
 
     // MARK: - 顶部身份栏
@@ -166,7 +166,7 @@ struct ChatView: View {
                         if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, Self.listBottomInset)  // 滚到底时,最后一条消息与输入卡片之间留一道空
+                    .padding(.bottom, Self.listBottomInset) // 滚到底时,最后一条消息与输入卡片之间留一道空
                     // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
                     Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
                 }
@@ -174,14 +174,14 @@ struct ChatView: View {
             .scrollIndicators(.automatic)
             // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(输入卡片不是条,底边的过渡在下面单独开)
             .safeAreaBar(edge: .top, spacing: 0) { header }
-            .scrollEdgeEffectStyle(.soft, for: .top)  // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
+            .scrollEdgeEffectStyle(.soft, for: .top) // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
             // 输入卡片浮在列表上:消息照常滚到它下面,滚近时由底边的柔和过渡糊开;卡片自己带底(见 inputCard)
             .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)  // 与顶栏同一种过渡:消息滚近输入卡片时糊开
+            .scrollEdgeEffectStyle(.soft, for: .bottom) // 与顶栏同一种过渡:消息滚近输入卡片时糊开
             .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in geometryChanged(from: old, to: new, proxy: proxy) }
             .onChange(of: feed.messages) { old, new in
                 if scrollScratch.follow.messagesChanged(from: old, to: new) {
-                    historyOverrides = [:]  // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
+                    historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
                     openGroups = []
                 }
                 syncSentTurn()
@@ -343,7 +343,7 @@ struct ChatView: View {
     /// 不追时、用户的手还搭在列表上时什么都不做(见 ChatScrollFollow.handIsOn)。不加动画:流式每个增量都滚,动画会抖
     private func scrollToTarget(_ proxy: ScrollViewProxy) {
         guard scrollScratch.follow.follows, !scrollScratch.follow.handIsOn(now: .now) else { return }
-        scrollScratch.follow.noteScrollRequested()  // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
+        scrollScratch.follow.noteScrollRequested() // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
         proxy.scrollTo(Self.listEndID, anchor: .bottom)
     }
 
@@ -384,11 +384,11 @@ struct ChatView: View {
             ChatInputField(
                 text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu)
                 .frame(height: inputHeight)
-                .anchorPreference(key: ComposerMenuAnchorKey.self, value: .bounds) { $0 }  // 命令弹窗按它定位
+                .anchorPreference(key: ComposerMenuAnchorKey.self, value: .bounds) { $0 } // 命令弹窗按它定位
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
-                            .font(DesignTokens.Typography.body)  // 与输入框同一个字号(ChatInputField.font)
+                            .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
                             .foregroundStyle(.tertiary)
                             .padding(.leading, 5)
                             .padding(.top, 4)
@@ -550,7 +550,7 @@ private struct ReplyCodeBlock: View {
                 }
                 .padding(12)
         }
-        .background(DesignTokens.Colors.fillHover)  // 比气泡底(fill,6%)再亮一档,才看得出是独立的一块
+        .background(DesignTokens.Colors.fillHover) // 比气泡底(fill,6%)再亮一档,才看得出是独立的一块
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)
     }
@@ -631,7 +631,7 @@ private struct HistoryHeader: View {
                     .rotationEffect(.degrees(open ? 90 : 0))
             }
             .font(DesignTokens.Typography.body)
-            .modifier(HoverBrightenedText())  // 悬停时字亮一档(DESIGN.md「控件的状态」)
+            .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -696,6 +696,7 @@ private struct ToolGroup: View {
         .stateChangeAnimation(value: open)
     }
 }
+
 /// 主 Agent 等放行时出放行条(挂在主 Agent 名下的那一张),不然是「进行中」的三个点。
 /// 没接放行中心(任务卡上不出按钮的装配)只有三个点
 private struct MainApprovalIndicator: View {
@@ -776,7 +777,7 @@ private struct ChatRow: View {
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(text)
                         .font(DesignTokens.Typography.body)
-                        .multilineTextAlignment(.leading)  // 气泡靠右,气泡里的字逐行靠左
+                        .multilineTextAlignment(.leading) // 气泡靠右,气泡里的字逐行靠左
                         .textSelection(.enabled)
                         .padding(.horizontal, ChatStyle.bubbleInset)
                         .padding(.vertical, ChatStyle.bubbleVerticalInset)
@@ -809,7 +810,7 @@ private struct ChatRow: View {
         case .tool(_, let name, let summary, let status):
             ToolLine(name: name, summary: summary, status: status)
         case .task:
-            EmptyView()  // 任务卡在列表那一层直接画(见 messageList)
+            EmptyView() // 任务卡在列表那一层直接画(见 messageList)
         case .eventLabel(let title, let source):
             HStack(spacing: 8) {
                 Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))

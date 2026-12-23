@@ -165,7 +165,7 @@ struct MCPServerSessionTests {
     func preparesOnce() async throws {
         let connector = FakeConnector([.success(FakeConnection(tools: [tool("echo"), tool("fail")]) { _ in self.text("好") })])
         let tools = await mount(client(connector, clock: ManualClock(), log: ProblemLog()))
-        #expect(tools.specs.isEmpty)  // 还没开工
+        #expect(tools.specs.isEmpty) // 还没开工
         await tools.prepare()
         #expect(tools.specs.map(\.name) == ["mcp__lab__echo", "mcp__lab__fail"])
         #expect(tools.specs[0].description == "echo 的说明")
@@ -185,7 +185,7 @@ struct MCPServerSessionTests {
         #expect(tools.specs.isEmpty)
         #expect(connector.connectCount == 1)
         #expect(log.all == [MCPProblem(server: "lab", kind: .failedToStart,
-                                      message: "没启动好(找不到命令「npx」(找过:/usr/bin)),2秒后再试")])
+                                       message: "没启动好(找不到命令「npx」(找过:/usr/bin)),2秒后再试")])
         await tools.prepare()
         #expect(connector.connectCount == 1 && log.all.count == 1)
         clock.advance(.seconds(3))
@@ -200,7 +200,7 @@ struct MCPServerSessionTests {
         let log = ProblemLog()
         let connector = FakeConnector([.failure(MCPConfigProblem.unresolvedVariables(["TOKEN", "HOME_X"]))])
         let server = MCPServerConfig(name: "lab", transport: .http(url: URL(string: "https://a.example/")!,
-                                                                    headers: ["Authorization": "Bearer ${TOKEN}"]))
+                                                                   headers: ["Authorization": "Bearer ${TOKEN}"]))
         let tools = await mount(client(connector, clock: ManualClock(), log: log), config: MCPConfig(servers: [server]))
         await tools.prepare()
         #expect(log.all.first?.message == "没启动好(环境变量没定义:TOKEN、HOME_X"
@@ -226,12 +226,12 @@ struct MCPServerSessionTests {
         let refused = try await tools.execute(ToolCall(id: "", name: name, arguments: .object(["text": .string("a")])))
         #expect(!refused.ok && refused.detail.contains("没连上"))
         await tools.prepare()
-        #expect(connector.connectCount == 1)  // 退避中不重连
+        #expect(connector.connectCount == 1) // 退避中不重连
         clock.advance(.seconds(3))
         await tools.prepare()
         #expect(connector.connectCount == 2)
         #expect(try await tools.execute(ToolCall(id: "", name: name, arguments: .object(["text": .string("a")]))).detail == "新连接")
-        #expect(first.disconnectCount == 0)  // 已经没了的那条不用再断
+        #expect(first.disconnectCount == 0) // 已经没了的那条不用再断
     }
 
     @Test("调用超时:结果标「不确定」并说别盲目重试,报超时并断开;下次开工重连")
@@ -290,12 +290,12 @@ struct MCPServerSessionTests {
         let tools = await mount(client(connector, clock: ManualClock(), log: ProblemLog()))
         await tools.prepare()
         let echo = try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo",
-                                                arguments: .object(["text": .string("你好"), "count": .string("3")])))
+                                                    arguments: .object(["text": .string("你好"), "count": .string("3")])))
         #expect(echo == .success("收到"))
         #expect(connector.connectCount == 1)
         // schema 里没有的参数原样带上
         let extra = try await tools.execute(ToolCall(id: "", name: "mcp__lab__echo",
-                                                 arguments: .object(["text": .string("x"), "other": .array([.bool(true)])])))
+                                                     arguments: .object(["text": .string("x"), "other": .array([.bool(true)])])))
         #expect(extra.ok)
         #expect(connection.received.map(\.name) == ["echo", "echo"])
         #expect(connection.received[0].arguments == ["text": .string("你好"), "count": .int(3)])
@@ -318,13 +318,13 @@ struct MCPServerSessionTests {
     @Test("给 agent 读的一句话:说清是哪个 server、出了什么事、它的工具这次用不用得了")
     func agentNoticeLines() {
         #expect(MCPProblem(server: "lab", kind: .notConfigured, message: "agent 挂载了它,mcp.json 里没有这个 server").agentNotice
-                == "MCP server「lab」在 mcp.json 里找不到,挂载它的工具这次没挂上。")
+            == "MCP server「lab」在 mcp.json 里找不到,挂载它的工具这次没挂上。")
         #expect(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(找不到命令「npx」),2秒后再试").agentNotice
-                == "MCP server「lab」没启动好(找不到命令「npx」),2秒后再试,挂载它的工具这次没挂上。")
+            == "MCP server「lab」没启动好(找不到命令「npx」),2秒后再试,挂载它的工具这次没挂上。")
         #expect(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了").agentNotice
-                == "MCP server「lab」进程退出了,它的工具现在用不了,要等它重新连上。")
+            == "MCP server「lab」进程退出了,它的工具现在用不了,要等它重新连上。")
         #expect(MCPProblem(server: "lab", kind: .timedOut, message: "调用「echo」60 秒没回话,已断开").agentNotice
-                == "MCP server「lab」调用「echo」60 秒没回话,已断开,它的工具现在用不了,要等它重新连上。")
+            == "MCP server「lab」调用「echo」60 秒没回话,已断开,它的工具现在用不了,要等它重新连上。")
     }
 
     @Test("agent 挂了 mcp.json 里没有的 server:报一次「没配置」,不每个任务都报;配上之后清掉")
@@ -365,7 +365,7 @@ struct MCPServerSessionTests {
         await tools.prepare()
         clock.advance(.seconds(30))
         await client.reapIdle()
-        #expect(first.disconnectCount == 0)  // 还没到
+        #expect(first.disconnectCount == 0) // 还没到
         clock.advance(.seconds(31))
         await client.reapIdle()
         #expect(first.disconnectCount == 1)
@@ -398,7 +398,7 @@ struct MCPServerSessionTests {
         var options = MCPClient.Options()
         options.clock = clock
         let connector = StallingConnector([FakeConnection(tools: [tool("echo")]) { _ in self.text("好") },
-                                          FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }])
+                                           FakeConnection(tools: [tool("echo")]) { _ in self.text("好") }])
         let client = MCPClient(options: options, connector: connector, onProblem: { log.add($0) })
         let tools = client.tools(servers: ["lab"], config: { MCPConfig(servers: [self.lab]) })
 

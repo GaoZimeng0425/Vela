@@ -64,7 +64,7 @@ struct ChatVoiceInputTests {
         private func endOnMain() -> Bool {
             endCalls += 1
             inSession = false
-            continuation?.finish()  // 契约:返回前终止部分结果流
+            continuation?.finish() // 契约:返回前终止部分结果流
             continuation = nil
             return holdFinal
         }
@@ -186,7 +186,7 @@ struct ChatVoiceInputTests {
         let h = makeHarness()
         h.voice.toggle()
         await h.signal.until { h.transcriber.beginCalls == 1 }
-        h.coordinator.release(.dictation)  // 松键同步路由,当场就定了不转给语音按钮那一场(见 SessionCoordinatorTests)
+        h.coordinator.release(.dictation) // 松键同步路由,当场就定了不转给语音按钮那一场(见 SessionCoordinatorTests)
         #expect(h.voice.phase == .recording)
         #expect(h.texts.items.isEmpty)
         h.voice.toggle()
@@ -201,8 +201,8 @@ struct ChatVoiceInputTests {
         h.coordinator.onMissedUtterance = { missed += 1 }
         h.coordinator.press(.agent)
         await h.signal.until { h.log.entries.contains("agent:start") }
-        h.voice.toggle()   // 打断 agent,排队
-        h.voice.toggle()   // 还没开录就停
+        h.voice.toggle() // 打断 agent,排队
+        h.voice.toggle() // 还没开录就停
         await h.coordinator.waitForIdle()
         #expect(h.voice.phase == .idle)
         #expect(h.transcriber.beginCalls == 0)
@@ -260,7 +260,7 @@ struct ChatVoiceInputTests {
         await h.coordinator.waitForIdle()
         #expect(h.texts.items == ["你好"])
         #expect(h.errors.items.isEmpty)
-        #expect(h.stats.finals == ["你好"])  // 作废的那场不记账,重录的这场只记一次
+        #expect(h.stats.finals == ["你好"]) // 作废的那场不记账,重录的这场只记一次
     }
 
     @Test("排队时就关窗:不开麦,不提示没录上")

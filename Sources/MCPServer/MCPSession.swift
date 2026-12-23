@@ -230,7 +230,7 @@ actor MCPSession {
     /// 再断开连接、收掉本地进程。不打断在途调用:断开会让它以「server 退出了、可能已执行」收场,比等它做完更糟
     func retire() async {
         retired = true
-        connecting?.task.cancel()  // 还在连的不等:连上了也会被 connectOnce 当场断开
+        connecting?.task.cancel() // 还在连的不等:连上了也会被 connectOnce 当场断开
         while inFlight > 0 {
             await withCheckedContinuation { idleWaiters.append($0) }
         }

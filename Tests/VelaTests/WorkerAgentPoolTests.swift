@@ -27,6 +27,7 @@ struct WorkerAgentPoolTests {
             self.replies = replies
             self.holds = holds
         }
+
         var requests: [ModelRequest] { lock.withLock { seen } }
         /// 每收到一次请求、每放开一次都发信号
         func notify(_ signal: ChangeSignal) { lock.withLock { signals.append(signal) } }
@@ -37,6 +38,7 @@ struct WorkerAgentPoolTests {
             }
             waiting?.resume()
         }
+
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             let (n, reply, listeners) = lock.withLock { () -> (Int, AssistantMessage, [ChangeSignal]) in
                 seen.append(request)
@@ -57,6 +59,7 @@ struct WorkerAgentPoolTests {
                 continuation.onTermination = { _ in task.cancel() }
             }
         }
+
         /// 挂住第 n 次请求,直到 release(n) 或被取消
         private func hold(_ n: Int) async {
             await withTaskCancellationHandler {
@@ -72,6 +75,7 @@ struct WorkerAgentPoolTests {
                 lock.withLock { holding.removeValue(forKey: n) }?.resume()
             }
         }
+
         /// 第 n 次请求里最后一条 user 条目
         func lastUser(_ n: Int) -> String? {
             requests[n - 1].items.compactMap { item -> String? in if case .user(let t) = item { t } else { nil } }.last
@@ -110,10 +114,10 @@ struct WorkerAgentPoolTests {
 
     /// 直通的测试(WorkerPassThroughTests)也用它;store 不给就用内存库
     func makeRig(_ model: Model, routes: RouteTable = BuiltinRoutes.table, store given: EventStore? = nil,
-                         approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
-                     profiles: [AgentProfile]? = nil, mcp: MCPMounting? = nil,
-                     before: (EventHub) async -> Void = { _ in },
-                     afterRunReturned: (@MainActor (String) async -> Void)? = nil) async -> Rig {
+                 approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
+                 profiles: [AgentProfile]? = nil, mcp: MCPMounting? = nil,
+                 before: (EventHub) async -> Void = { _ in },
+                 afterRunReturned: (@MainActor (String) async -> Void)? = nil) async -> Rig {
         let store = given ?? EventStore.inMemory()
         let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -184,7 +188,7 @@ struct WorkerAgentPoolTests {
         model.release(1)
         try await rig.until { column(rig, "t1") == .completed }
         await rig.pool.drainEmits()
-        #expect(model.requests.count == 2)  // t2 从没问过模型
+        #expect(model.requests.count == 2) // t2 从没问过模型
         #expect(rig.board.card(taskID: "t1")?.conclusion == "建好了")
         #expect(rig.board.card(taskID: "t1")?.steps.map(\.tool) == ["click"])
         #expect(rig.board.card(taskID: "t2")?.failureReason == .stopped)
@@ -252,7 +256,7 @@ struct WorkerAgentPoolTests {
         model.release(1)
         try await rig.until { model.requests.count == 2 }
         #expect(model.lastUser(2)
-                == "〔系统 · MCP server「lab」〕\nMCP server「lab」没启动好(头一回),2秒后再试,挂载它的工具这次没挂上。")
+            == "〔系统 · MCP server「lab」〕\nMCP server「lab」没启动好(头一回),2秒后再试,挂载它的工具这次没挂上。")
         // 换一种事(进程退出)、换一台 server:照插,下一步读到
         rig.pool.noteMCPProblem(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了"))
         rig.pool.noteMCPProblem(MCPProblem(server: "other", kind: .failedToStart, message: "没启动好(x),2秒后再试"))
@@ -260,24 +264,24 @@ struct WorkerAgentPoolTests {
         try await rig.until { column(rig, "t1") == .completed }
         let third = userTexts(model.requests[2])
         #expect(third.filter { $0.contains("〔系统") }.count == 3, "头一回那条(在账上)+ 进程退出 + other;实际:\(third)")
-        #expect(!third.contains { $0.contains("第二回") })  // 同类的第二回没有再插
+        #expect(!third.contains { $0.contains("第二回") }) // 同类的第二回没有再插
         #expect(third.last
-                == "〔系统 · MCP server「other」〕\nMCP server「other」没启动好(x),2秒后再试,挂载它的工具这次没挂上。")
+            == "〔系统 · MCP server「other」〕\nMCP server「other」没启动好(x),2秒后再试,挂载它的工具这次没挂上。")
     }
 
     @Test("没挂这个 server 的任务:不捎话,结果里也不带")
     func mcpProblemIgnoredWithoutMount() async throws {
         let mounting = mcpMounting()
         let model = Model([Self.click, Self.say("建好了")], holding: [1])
-        let rig = await makeRig(model, mcp: mounting)  // 内建的 profile 不挂 lab
+        let rig = await makeRig(model, mcp: mounting) // 内建的 profile 不挂 lab
         await dispatch(rig.hub, "t1")
         try await rig.until { model.requests.count == 1 }
         mounting.record(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了"))
         rig.pool.noteMCPProblem(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了"))
         model.release(1)
         try await rig.until { column(rig, "t1") == .completed }
-        #expect(model.lastUser(2)?.contains("〔系统") != true)  // 没捎话:下一步与以前一样,只有任务说明
-        #expect(rig.board.card(taskID: "t1")?.conclusion == "建好了")  // 结果里也没带事实
+        #expect(model.lastUser(2)?.contains("〔系统") != true) // 没捎话:下一步与以前一样,只有任务说明
+        #expect(rig.board.card(taskID: "t1")?.conclusion == "建好了") // 结果里也没带事实
     }
 
     @Test("结果带 MCP 的事实:完成的接在结论后、失败的接在说明后,没说明就以事实为说明;已停止的不带;没有事实的原样")
@@ -287,15 +291,15 @@ struct WorkerAgentPoolTests {
             WorkerTaskResult(outcome: outcome, journalID: "j-1", noticesRead: 1, noticesUnread: 0)
         }
         #expect(WorkerAgentPool.withMCPFacts(result(.completed(conclusion: "建好了")), facts: [])
-                == result(.completed(conclusion: "建好了")))
+            == result(.completed(conclusion: "建好了")))
         #expect(WorkerAgentPool.withMCPFacts(result(.completed(conclusion: "建好了")), facts: [fact])
-                == result(.completed(conclusion: "建好了\n\(fact)")))
+            == result(.completed(conclusion: "建好了\n\(fact)")))
         #expect(WorkerAgentPool.withMCPFacts(result(.failed(.error, detail: nil)), facts: [fact])
-                == result(.failed(.error, detail: fact)))
+            == result(.failed(.error, detail: fact)))
         #expect(WorkerAgentPool.withMCPFacts(result(.failed(.stepsExhausted, detail: "做到一半")), facts: [fact])
-                == result(.failed(.stepsExhausted, detail: "做到一半\n\(fact)")))
+            == result(.failed(.stepsExhausted, detail: "做到一半\n\(fact)")))
         #expect(WorkerAgentPool.withMCPFacts(result(.failed(.stopped, detail: "还没开工就被停止")), facts: [fact])
-                == result(.failed(.stopped, detail: "还没开工就被停止")))
+            == result(.failed(.stopped, detail: "还没开工就被停止")))
     }
 
     @Test("对排在队列里还没开工的任务捎话:它开工后第一件事就读到")

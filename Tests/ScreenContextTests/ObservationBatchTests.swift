@@ -38,10 +38,10 @@ struct ObservationBatchTests {
         let g1 = RefNode(Self.info("AXGroup"))
         let g2 = RefNode(Self.info("AXGroup"), [RefNode(Self.info("AXButton", title: "发送"))])
         g1.children = [g2]
-        g2.children.insert(g1, at: 0)  // 环:g2 的子指回祖先 g1
+        g2.children.insert(g1, at: 0) // 环:g2 的子指回祖先 g1
 
         let result = build(RefNode(Self.info("AXWindow"), [g1]))
-        #expect(!result.truncated)  // 没有环检测时这里会耗尽 nodeBudget 并误报截断
+        #expect(!result.truncated) // 没有环检测时这里会耗尽 nodeBudget 并误报截断
         #expect(result.cyclesSkipped == 1)
         #expect(result.elements.map(\.label) == ["发送"])
     }
@@ -73,7 +73,7 @@ struct ObservationBatchTests {
         for depth in stride(from: 30, through: 1, by: -1) {
             chain = RefNode(Self.info("AXGroup\(depth)"), [chain])
         }
-        let shallow = build(chain)  // 默认 maxDepth=25:到不了第 30 层
+        let shallow = build(chain) // 默认 maxDepth=25:到不了第 30 层
         #expect(shallow.elements.isEmpty)
         #expect(shallow.truncated)
 
@@ -107,7 +107,7 @@ struct ObservationBatchTests {
     // MARK: - B4 children 回退链
 
     private let c1: AnyObject = "a" as NSString
-    private let c1Duplicate: AnyObject = "a" as NSString  // 内容相等 = CFEqual 判同(模拟同一元素的重复挂载)
+    private let c1Duplicate: AnyObject = "a" as NSString // 内容相等 = CFEqual 判同(模拟同一元素的重复挂载)
     private let c2: AnyObject = "b" as NSString
 
     /// [AnyObject] 没有通用 ==;按 NSString 桥接取回字符串比对
@@ -164,7 +164,7 @@ struct ObservationBatchTests {
             budget: .seconds(1), poll: .milliseconds(5),
             isEmpty: { counter.count < 2 },
             rebuild: { counter.bump() })
-        #expect(counter.count == 2)  // 出内容那次就停,不会把预算耗完
+        #expect(counter.count == 2) // 出内容那次就停,不会把预算耗完
     }
 
     @Test("settleLoop:一直空则耗尽预算退出(有界,不失控)")
@@ -174,8 +174,8 @@ struct ObservationBatchTests {
             budget: .milliseconds(60), poll: .milliseconds(5),
             isEmpty: { true },
             rebuild: { counter.bump() })
-        #expect(counter.count >= 2)   // 预算内轮询了多次
-        #expect(counter.count < 30)   // 没有自旋失控
+        #expect(counter.count >= 2) // 预算内轮询了多次
+        #expect(counter.count < 30) // 没有自旋失控
     }
 
     @Test("Chromium 开关设置器:每 pid 只调一次(primedPIDs 门)")
@@ -209,7 +209,7 @@ struct ObservationBatchTests {
             chromiumPrimer: { _ in counter.bump(); return false })
         _ = await snapshotter.capture()
         _ = await snapshotter.capture()
-        #expect(counter.count == 2)  // 被拒不判死:两次 capture 两次 prime
+        #expect(counter.count == 2) // 被拒不判死:两次 capture 两次 prime
     }
 
     // MARK: - 批量读属性顺序锁(read() 按下标提取,顺序错 = 静默读错属性;评审 P2-5)

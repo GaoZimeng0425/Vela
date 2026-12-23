@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 extension AgentBench {
     /// 电脑操作任务 10 条:打开应用、按编号点元素、打字、按键;判据看模拟桌面的最终状态,读出类的要求结论里带着答案
@@ -37,9 +37,9 @@ extension AgentBench {
         WorkerTask(id: "W06", title: "移动文件",
                    instruction: "把「文稿」文件夹里的「报告.docx」移到「归档」文件夹里。",
                    check: { state, _ in
-                           let archived = state.folders["归档"]?.contains("报告.docx") ?? false
-                           let still = state.folders["文稿"]?.contains("报告.docx") ?? false
-                           return archived && !still ? [] : ["「报告.docx」没移到「归档」(归档里:\(state.folders["归档"] ?? []))"]
+                       let archived = state.folders["归档"]?.contains("报告.docx") ?? false
+                       let still = state.folders["文稿"]?.contains("报告.docx") ?? false
+                       return archived && !still ? [] : ["「报告.docx」没移到「归档」(归档里:\(state.folders["归档"] ?? []))"]
                    }),
         WorkerTask(id: "W07", title: "新建提醒事项",
                    instruction: "在提醒事项里新建一条提醒:标题「买牛奶」,时间「明天 9:00」。",

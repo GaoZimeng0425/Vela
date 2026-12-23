@@ -34,7 +34,7 @@ final class FlakyAppender: @unchecked Sendable {
     struct Boom: Error {}
 
     private let lock = NSLock()
-    nonisolated(unsafe) private var failing = false
+    private nonisolated(unsafe) var failing = false
 
     var isFailing: Bool {
         get { lock.withLock { failing } }
@@ -57,8 +57,8 @@ final class FlakyAppender: @unchecked Sendable {
 final class CreateGate: SessionPersistence, @unchecked Sendable {
     private let inner: JSONLSessionPersistence
     private let lock = NSLock()
-    nonisolated(unsafe) private var gated = true
-    nonisolated(unsafe) private var waiters: [CheckedContinuation<Void, Never>] = []
+    private nonisolated(unsafe) var gated = true
+    private nonisolated(unsafe) var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(_ inner: JSONLSessionPersistence) {
         self.inner = inner
@@ -981,8 +981,8 @@ struct JSONLSessionPersistenceTests {
                   message.contains("tool/result"),
                   message.contains("requires a surfaceOp marker"),
                   message.contains("(raw log:") else {
-                    Issue.record("错误的失败: \(error)")
-                    return
+                Issue.record("错误的失败: \(error)")
+                return
             }
         }
     }

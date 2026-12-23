@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 // 读一本旧账(ADR-0024 4.8 第 8 条):从最新一段沿 `continuation` 往前,把这条链上的记录文件读全。
 
@@ -10,7 +10,7 @@ extension SessionJournal {
     func loadLedger(head: String, maxFiles: Int = 100_000) -> [ParsedSession]? {
         guard Self.isWellFormedID(head), let lines = try? Self.readLines(fileURL(for: head)),
               let newest = Self.parse(lines, id: head), newest.kind == .agent else { return nil }
-        var chain = [newest]  // 从新到旧
+        var chain = [newest] // 从新到旧
         var visited: Set<String> = [head]
         while let oldest = chain.last, !oldest.restartsLedger, let from = oldest.continues, chain.count < maxFiles,
               visited.insert(from).inserted,

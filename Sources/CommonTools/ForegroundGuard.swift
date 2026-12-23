@@ -1,7 +1,7 @@
+import AgentCore
 import AppKit
 import CoreGraphics
 import Foundation
-import AgentCore
 import ScreenContext
 
 /// 发往前台的动作之前,确保前台是这件任务要操作的应用。
@@ -109,7 +109,7 @@ public struct ForegroundGuard: Sendable {
         let owner = pointerOwnerPID()
         switch landing(owner: nil) {
         case .app(let app) where owner == app.pid: return nil
-        case .none where owner != nil: return nil  // 没有可认的目标:鼠标下是别的应用就照旧滚
+        case .none where owner != nil: return nil // 没有可认的目标:鼠标下是别的应用就照旧滚
         default: break
         }
         return ToolResult(effect: .refused,

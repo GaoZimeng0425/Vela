@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 从会话事件读出来的几样(ADR-0033 第 11.6 节):切回列表要的对话摘要、翻记录查账、任务卡某一步的全文与整份任务的原料、
@@ -410,14 +410,14 @@ extension AgentSessions {
                 if stored.contains(where: { id($0) == fileID }) {
                     if doomed.contains(fileID) {
                         remove(url)
-                        remove(URL(fileURLWithPath: "\(directory.path)/\(fileID).jsonl.lock"))  // 写所有权的锁文件跟着走
+                        remove(URL(fileURLWithPath: "\(directory.path)/\(fileID).jsonl.lock")) // 写所有权的锁文件跟着走
                         remove(directory.appendingPathComponent("session_projcache/sessions/\(fileID).json", isDirectory: false))
                     }
                 } else if expiring.contains(fileID), modified(url).map({ $0 < giveUp }) == true {
                     // 头坏了的会话文件:过了两倍保留期照删(没有原料可对账)
                     DebugLog.write("会话文件 \(fileID) 读不出一场会话,已超过 \(days * 2) 天,照删")
                     remove(url)
-                    remove(URL(fileURLWithPath: "\(directory.path)/\(fileID).jsonl.lock"))  // 写所有权的锁文件跟着走
+                    remove(URL(fileURLWithPath: "\(directory.path)/\(fileID).jsonl.lock")) // 写所有权的锁文件跟着走
                 }
                 continue
             }

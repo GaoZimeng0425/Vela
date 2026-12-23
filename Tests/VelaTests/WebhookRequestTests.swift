@@ -135,10 +135,10 @@ struct WebhookRequestTests {
         #expect(status(head(noLength + ["Transfer-Encoding: chunked"])) == 400)
         #expect(status(head(noLength + ["Content-Length: \(WebhookRequest.maxBodyBytes + 1)"])) == 413)
         #expect((try? prepare(head(noLength + ["Content-Length: \(WebhookRequest.maxBodyBytes)"])).get())?.bodyLength
-                == WebhookRequest.maxBodyBytes)
+            == WebhookRequest.maxBodyBytes)
         #expect(status(head(noLength + ["Content-Length: -1"])) == 400)
-        #expect(status(head(ok + ["Content-Length: 2"])) == 400)  // 两个 Content-Length
-        #expect(status(head(ok + ["X-Vela-Signature: sha256=00"])) == 400)  // 两个签名
+        #expect(status(head(ok + ["Content-Length: 2"])) == 400) // 两个 Content-Length
+        #expect(status(head(ok + ["X-Vela-Signature: sha256=00"])) == 400) // 两个签名
         let noDelivery = ok.filter { !$0.hasPrefix("X-Vela-Delivery") }
         #expect(status(head(noDelivery)) == 400)
         #expect(status(head(noDelivery + ["X-Vela-Delivery: has space"])) == 400)

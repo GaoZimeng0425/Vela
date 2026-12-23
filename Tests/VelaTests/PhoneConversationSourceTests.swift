@@ -1,11 +1,11 @@
-import Foundation
 import AgentCore
+import Foundation
+import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
 import SessionCore
-import TestWaits
 import Testing
-import GRPCCore
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -14,7 +14,6 @@ import GRPCCore
 @MainActor
 @Suite("PhoneConversationSource", .timeLimit(.minutes(1)))
 struct PhoneConversationSourceTests {
-
     /// 发话与停止的记号(闭包在 Rig 初始化里创建,捕获它而不是未初始化完的 self)
     @MainActor
     private final class Recorder {
@@ -83,7 +82,7 @@ struct PhoneConversationSourceTests {
                     id: UUID().uuidString, content: SessionRequestAssembly.content(of: AgentCore.AssistantMessage(text: text, calls: calls)),
                     source: ModelMessageSource(provider: "p", model: "m")),
                 stream: [], usage: nil)),
-               surfaceOp: .append)
+            surfaceOp: .append)
         }
 
         func result(callID: String, _ detail: String, ok: Bool = true, step: Int = 1, turn: Int = 1) throws {
@@ -121,7 +120,7 @@ struct PhoneConversationSourceTests {
             feed: feed, clocks: clocks, permissions: PermissionState(),
             send: { _ in }, stop: {}).source
         #expect(feed.conversationID == nil)
-        #expect(source.snapshot().generation.conversationID == "")  // 还没接上
+        #expect(source.snapshot().generation.conversationID == "") // 还没接上
         let store = SessionStore()
         let registry = SessionProjectionRegistry(store: store)
         let chat = try registry.register(ChatProjection())
@@ -188,7 +187,7 @@ struct PhoneConversationSourceTests {
 
         var snapshot = rig.source.snapshot()
         let draftID = try #require(rig.feed.draftID)
-        #expect(snapshot.rows.contains { $0.id == Int64(draftID) } == false)  // 行里不含草稿
+        #expect(snapshot.rows.contains { $0.id == Int64(draftID) } == false) // 行里不含草稿
         let draft = try #require(snapshot.draft)
         #expect(draft.id == Int64(draftID) && draft.text == "你好")
 
@@ -218,9 +217,9 @@ struct PhoneConversationSourceTests {
     func groupingAndToolGroups() async throws {
         let rig = try Rig(clock: TestClock(Date(timeIntervalSince1970: 1_000)))
         try rig.splice(id: "e1", text: Rig.phoneSaid("e1", "查一下"))
-        #expect(await TestWaits.untilOnMain { rig.feed.messages.contains { $0.kind == .user("查一下", .phone) } })  // 真实运行里行先落,才开跑
+        #expect(await TestWaits.untilOnMain { rig.feed.messages.contains { $0.kind == .user("查一下", .phone) } }) // 真实运行里行先落,才开跑
         rig.feed.turnBegan()
-        #expect(await TestWaits.untilOnMain { rig.source.snapshot().running })  // 真实运行里起跑与收尾隔着一拍
+        #expect(await TestWaits.untilOnMain { rig.source.snapshot().running }) // 真实运行里起跑与收尾隔着一拍
         try rig.inbox.claim(.nextTurn, turn: 1)
         try rig.record(id: "e1", text: Rig.phoneSaid("e1", "查一下"))
         let tool = AgentCore.ToolCall(id: "c1", name: MainAgentTools.searchToolName, args: ["query": "日志"])
@@ -241,7 +240,7 @@ struct PhoneConversationSourceTests {
         #expect(toolRows.count == 2)
         for tool in toolRows {
             #expect(tool.grouping.placement == .process && tool.grouping.turnID == userRowID)
-            #expect(tool.grouping.segmentID == toolRows[0].id)  // 相邻过程行连成一段
+            #expect(tool.grouping.segmentID == toolRows[0].id) // 相邻过程行连成一段
             #expect(tool.grouping.hasToolGroup)
             #expect(tool.grouping.toolGroup.groupID == toolRows[0].id)
             #expect(tool.grouping.toolGroup.summary == "已查阅 2 项")
@@ -264,7 +263,7 @@ struct PhoneConversationSourceTests {
         let snapshot = rig.source.snapshot()
         let header = try #require(snapshot.rows.first { $0.grouping.hasTurn }).grouping.turn
         #expect(header.running && header.label.isEmpty)
-        #expect(header.startedAtMs == 1_000_000)  // 与 TurnClockMonitorTests 同读一份账
+        #expect(header.startedAtMs == 1_000_000) // 与 TurnClockMonitorTests 同读一份账
     }
 
     @Test("follow 换了对话:代的 conversation_id 变了")
@@ -343,7 +342,7 @@ struct PhoneConversationSourceTests {
         let second = wired.services()
         #expect(first.count == 1 && second.count == 1)
         let service = try #require(first.first as? RemoteConversationService)
-        #expect(second.first as? RemoteConversationService === wired.service)  // 每次起服务端算一遍,拿到的都是同一份(去重表全机一份)
+        #expect(second.first as? RemoteConversationService === wired.service) // 每次起服务端算一遍,拿到的都是同一份(去重表全机一份)
         #expect(first.first is any RegistrableRPCService)
         #expect(first.first is Vela_Remote_V1_ConversationService.SimpleServiceProtocol)
     }

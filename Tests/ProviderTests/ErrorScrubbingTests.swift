@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Provider
 
 @Suite("带服务器文字的错误里不留 key")

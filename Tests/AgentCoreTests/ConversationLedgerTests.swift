@@ -42,7 +42,7 @@ struct ConversationLedgerTests {
         ]
         for items in cases {
             #expect(Conversation(items: items).compactedForModel(keepingLatestObservations: keep)
-                    == legacyCompacted(items, keep: keep))
+                == legacyCompacted(items, keep: keep))
         }
     }
 

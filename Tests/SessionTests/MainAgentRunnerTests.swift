@@ -1,8 +1,8 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import Speaker
 import StatusSurface
+import Testing
 @testable import Session
 
 /// 主 Agent 的长期会话与收件口(ADR-0024 4.3、4.4;ADR-0033 第 11.4 节):假模型,断言发给模型的历史、消息列表、播报。
@@ -52,8 +52,8 @@ struct MainAgentRunnerTests {
         #expect(feed.messages.map(\.kind) == [.user("你好", .text), .assistant("你好呀")])
         #expect(speech.spoken.isEmpty)
         #expect(!main.isRunning)
-        #expect(model.requests[0].tools.map(\.name) == ["click", "type_text", "run_script"])  // 工具由组装根给,原样带上
-        #expect(!model.requests[0].items.contains { if case .observation = $0 { true } else { false } })  // 不观察屏幕
+        #expect(model.requests[0].tools.map(\.name) == ["click", "type_text", "run_script"]) // 工具由组装根给,原样带上
+        #expect(!model.requests[0].items.contains { if case .observation = $0 { true } else { false } }) // 不观察屏幕
     }
 
     @Test("运行中来的用户的话进插队格:不打断,下一步读到;任务结果进排队格,这一轮做完再开一轮")
@@ -71,8 +71,8 @@ struct MainAgentRunnerTests {
         model.release(1)
         await main.settle()
         #expect(model.requests.count == 3)
-        #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「顺便」")  // 插队:下一步
-        #expect(userTexts(model.requests[2]).last == "〔任务结果 · 任务 t-3 完成〕\n结论:好了")  // 排队:新一轮
+        #expect(userTexts(model.requests[1]).last == "〔打字 · event:2〕\n用户说:「顺便」") // 插队:下一步
+        #expect(userTexts(model.requests[2]).last == "〔任务结果 · 任务 t-3 完成〕\n结论:好了") // 排队:新一轮
         #expect(feed.messages.contains { $0.kind == .eventLabel("任务 t-3 完成", .task) })
         #expect(!feed.messages.contains { $0.mark != nil })
     }
@@ -81,7 +81,7 @@ struct MainAgentRunnerTests {
     func systemSteer() async {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
         let main = runner(model)
-        #expect(!main.steer(title: "MCP server「lab」", text: "没启动好,它的工具这次没挂上。"))  // 空闲:没有在跑的轮
+        #expect(!main.steer(title: "MCP server「lab」", text: "没启动好,它的工具这次没挂上。")) // 空闲:没有在跑的轮
         main.receive(Self.typed)
         await model.waitForRequests(1)
         #expect(main.steer(title: "MCP server「lab」", text: "没启动好,它的工具这次没挂上。"))
@@ -162,7 +162,7 @@ struct MainAgentRunnerTests {
         let restarted = runner(second, feed: feed, sessions: reborn)
         let session = try #require(await reborn.latestDialogue())
         restarted.restore(session)
-        #expect(!restarted.isRunning)  // 两类 Agent 接上之前不开始处理
+        #expect(!restarted.isRunning) // 两类 Agent 接上之前不开始处理
         #expect(await feedSettled { feed.messages.filter { $0.mark == .pending }.count == 4 })
         #expect(feed.messages.contains { $0.kind == .user("没来得及读", .text) })
         #expect(feed.messages.contains { $0.kind == .eventLabel("新 issue", .webhook) })

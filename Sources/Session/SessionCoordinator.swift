@@ -25,7 +25,7 @@ public final class SessionCoordinator {
     /// 会话入口来源(热键与对话窗口的语音按钮;打字与其余事件不经会话协调器,走 EventHub)
     public enum SessionOrigin: Sendable, Equatable {
         case hotkey
-        case chatVoice  // 对话窗口的语音按钮:点一下开录、再点一下收,只认 `finishChatVoice`
+        case chatVoice // 对话窗口的语音按钮:点一下开录、再点一下收,只认 `finishChatVoice`
     }
 
     private let dictation: any SessionMode
@@ -75,7 +75,7 @@ public final class SessionCoordinator {
 
     /// 打断当前会话,不开新会话(热键点按即此);空闲时什么都不发生。
     public func interrupt() {
-        active?.release.abandon()  // 标明是用户作废(区别于被新会话抢占)
+        active?.release.abandon() // 标明是用户作废(区别于被新会话抢占)
         active?.task.cancel()
     }
 
@@ -128,18 +128,18 @@ public final class SessionCoordinator {
             if let previous {
                 // 旧会话先收尾;排队期间自己被取消(打断 / 被抢占)时连带取消它
                 await withTaskCancellationHandler { await previous.value } onCancel: { previous.cancel() }
-                if release.isAbandoned { return }  // 排队期间被打断 / 作废:永不开始(不开麦)
+                if release.isAbandoned { return } // 排队期间被打断 / 作废:永不开始(不开麦)
                 if release.isFired {
                     // 热键按住却没录上才提示重说;语音按钮在排队时就点了停,是用户自己收的
                     if origin != .chatVoice { self?.onMissedUtterance?() }
                     return
                 }
             }
-            guard !Task.isCancelled else { return }  // 排队期间又被抢占:永不开始
+            guard !Task.isCancelled else { return } // 排队期间又被抢占:永不开始
             await body(mode, release)
         }
         active = Active(id: id, kind: kind, handsFree: handsFree, release: release, task: task, origin: origin)
-        if wasIdle { onActivityChanged?(true) }  // 记好之后再回调:回调里读 isActive 已是 true
+        if wasIdle { onActivityChanged?(true) } // 记好之后再回调:回调里读 isActive 已是 true
     }
 
     private func finished(_ id: UUID) {

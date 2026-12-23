@@ -90,13 +90,13 @@ final class ConfigFileWatcher: @unchecked Sendable {
             }
             return [directorySource].compactMap { $0 } + fileSources
         }
-        sources.forEach { $0.cancel() }  // 取消处理器里关 fd
+        sources.forEach { $0.cancel() } // 取消处理器里关 fd
     }
 
     private func attachFileSources() {
         let fresh = files.compactMap { makeSource(path: $0.path, events: [.write, .extend, .attrib, .rename, .delete]) }
         let old = lock.withLock { () -> [DispatchSourceFileSystemObject] in
-            guard !stopped else { return fresh }  // 已停:新挂的也不要
+            guard !stopped else { return fresh } // 已停:新挂的也不要
             defer { fileSources = fresh }
             return fileSources
         }

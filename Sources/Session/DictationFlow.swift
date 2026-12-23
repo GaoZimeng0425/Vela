@@ -1,10 +1,10 @@
 import AgentCore
+import ComputerUse
 import Foundation
 import SessionCore
-import Transcriber
-import ComputerUse
-import StatusSurface
 import Speaker
+import StatusSurface
+import Transcriber
 import UsageStats
 
 /// 听写编排(spec §3.2 听写数据流;工单 I7)。
@@ -68,7 +68,7 @@ public final class DictationFlow: SessionMode {
         let started = ContinuousClock.now
         heardNothing = false
         end = (.done, nil)
-        await startDictation()  // 先开麦,再建会话:落盘不挡第一个字
+        await startDictation() // 先开麦,再建会话:落盘不挡第一个字
         session = try? sessions?.create(kind: AgentSessions.dictationKind)
         await release.wait()
         releasedAt = .now
@@ -150,7 +150,7 @@ public final class DictationFlow: SessionMode {
         let finalizeMs = releasedAt.map { $0.duration(to: .now).milliseconds }
         await joinPartials()
         Self.dbg("finish 终稿=\(final.count)字")
-        heardNothing = final.isEmpty && injectedText.isEmpty  // 没听到内容:没有要输入的,不记输入方式
+        heardNothing = final.isEmpty && injectedText.isEmpty // 没听到内容:没有要输入的,不记输入方式
         if heardNothing { fail(.empty) }
         let (landed, route) = await syncToText(final)
         // 先出字再写记录(含录音落盘):记录的 I/O 不挡输入
@@ -167,7 +167,7 @@ public final class DictationFlow: SessionMode {
     private func abandon() async {
         isFinishing = true
         if let transcript = try? await transcriber.endAndFinalize() {
-            await recordUtterance(transcript, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds })  // 被打断也留下说了什么(不输入)
+            await recordUtterance(transcript, finalizeMs: releasedAt.map { $0.duration(to: .now).milliseconds }) // 被打断也留下说了什么(不输入)
             await joinPartials()
         } else {
             await stopPartials()

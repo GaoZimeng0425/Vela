@@ -188,7 +188,7 @@ struct MCPReconnectTests {
 
         let reconnection = await client.reconnectAll()
         #expect(reconnection.disconnected == 1)
-        #expect(first.disconnectCount == 0)  // 调用还在途:旧进程先不断
+        #expect(first.disconnectCount == 0) // 调用还在途:旧进程先不断
         release.open()
         #expect(try await TestWaits.result(call).detail == "旧的做完了")
         _ = await TestWaits.finished(reconnection.drained)
@@ -243,7 +243,7 @@ struct MCPReconnectTests {
         await connector.entered.wait()
 
         let reconnection = await client.reconnectAll()
-        #expect(reconnection.disconnected == 0)  // 还没连上,不算断开
+        #expect(reconnection.disconnected == 0) // 还没连上,不算断开
         connector.gate.open()
         _ = await TestWaits.finished(preparing)
         _ = await TestWaits.finished(reconnection.drained)

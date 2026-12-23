@@ -118,11 +118,11 @@ struct SessionPersistenceRedactionTests {
                                                       message: makeToolResult("c1", "查询输出 \(Self.secret)", isError: true),
                                                       error: ToolResultError(name: "run_script", code: "boom",
                                                                              reason: "命令 \(Self.secret) 跑挂了"))),
-                                       surfaceOp: .append)
+                           surfaceOp: .append)
         try session.append(.assistantMessage(AssistantMessageData(
             turn: 0, step: 0, message: makeAssistant("回复提到 \(Self.secret)"),
             stream: [.textChunks(AssistantTextChunkRun(time0: 1, index: 0, dt: [4], texts: ["回复提到 ", Self.secret]))])),
-            surfaceOp: .append)
+        surfaceOp: .append)
         try session.append(.plugin(PluginRecord(type: "vela/observation", data: .object([
             "text": .string("屏幕上写着 \(Self.secret)"), "capturedAt": .number(1), "ms": .number(2)]))))
         try session.append(.plugin(PluginRecord(type: "vela/gate", data: .object([
@@ -341,7 +341,7 @@ struct SessionPersistenceRedactionTests {
                          as: UTF8.self)
         #expect(doc.contains(Self.mark))
         #expect(!doc.contains(Self.secret))
-        #expect(doc.contains("\"c9\""))  // 结构字段(调用 id)不动,任务卡按它找全文
+        #expect(doc.contains("\"c9\"")) // 结构字段(调用 id)不动,任务卡按它找全文
         store.remove("c")
         await waitUntilClosed(binding, "c")
     }

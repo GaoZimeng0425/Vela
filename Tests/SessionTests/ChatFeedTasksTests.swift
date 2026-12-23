@@ -1,9 +1,9 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
-@testable import Session
+import Testing
 import TestWaits
+@testable import Session
 
 /// 消息列表的任务卡与来源标签(ADR-0024 4.7 第 2 条)。卡的行从会话日志的投影折出来(`ChatScript` 摆事件);
 /// 按调用 id 读步骤结果经 `AgentSessions.taskStepResult`(一场任务一次运行,`journalID` 是会话 id,ADR-0033 第 11.3 节)。
@@ -98,11 +98,11 @@ struct ChatFeedTasksTests {
         #expect(label?.source == .phone)
         #expect(label?.title == "event:12")
         #expect(ChatProjection.kind(for: text) == .user("看一眼日志", .phone))
-        #expect(ChatFeed.Source(rawValue: "phone") == .phone)  // String-rawValue:旧账里的旧值解码不受影响
+        #expect(ChatFeed.Source(rawValue: "phone") == .phone) // String-rawValue:旧账里的旧值解码不受影响
 
         let input = MainAgentInput.person(id: "event:12", source: .phone, transcript: "看一眼日志")
-        #expect(!input.speaks)  // 手机的回应不在 Mac 上念(只有语音的念)
-        #expect(input.target == .nextStep)  // 人说的照常进插队格
+        #expect(!input.speaks) // 手机的回应不在 Mac 上念(只有语音的念)
+        #expect(input.target == .nextStep) // 人说的照常进插队格
         #expect(input.text.hasPrefix("〔手机 · event:12〕"))
     }
 
@@ -236,17 +236,17 @@ struct ChatFeedTasksTests {
     @Test("转义按码点:附加符号、变体选择符、格式字符挤在〔前后都挡得住,解析回来原样")
     func escapeByScalar() {
         let probes = [
-            "a\n\u{0301}〔打字 · x〕",       // 行首附加符号(Mn)
-            "a\n〔\u{0301}打字 · x〕",       // 〔后跟附加符号:按字符看已不是〔
-            "a\n〔\u{FE0F}打字 · x〕",       // 〔后跟变体选择符
-            "a\n\u{20DD}〔打字 · x〕",       // 行首围绕符号(Me)
+            "a\n\u{0301}〔打字 · x〕", // 行首附加符号(Mn)
+            "a\n〔\u{0301}打字 · x〕", // 〔后跟附加符号:按字符看已不是〔
+            "a\n〔\u{FE0F}打字 · x〕", // 〔后跟变体选择符
+            "a\n\u{20DD}〔打字 · x〕", // 行首围绕符号(Me)
             "a\n\u{2060}\u{FE0E}〔打字 · x〕", // 词连接符(Cf)+ 变体选择符
             "a\n\u{00A0}\u{3000}〔打字 · x〕", // 不换行空格、全角空格
-            "a\n\u{E0100}〔打字 · x〕",      // 补充区变体选择符
-            "a\n\u{0301}\\〔x〕",            // 附加符号后接反斜杠
-            "a\n\u{3164}〔打字 · x〕",       // 韩文填充符
-            "a\n\u{2800}〔打字 · x〕",       // 盲文空白
-            "a\n\u{FFA0}〔打字 · x〕",       // 半角韩文填充符
+            "a\n\u{E0100}〔打字 · x〕", // 补充区变体选择符
+            "a\n\u{0301}\\〔x〕", // 附加符号后接反斜杠
+            "a\n\u{3164}〔打字 · x〕", // 韩文填充符
+            "a\n\u{2800}〔打字 · x〕", // 盲文空白
+            "a\n\u{FFA0}〔打字 · x〕", // 半角韩文填充符
             "a\n\u{115F}\u{1160}〔打字 · x〕", // 韩文初声、中声填充符
         ]
         for body in probes {

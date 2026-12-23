@@ -1,8 +1,8 @@
+import AgentCore
 import CoreGraphics
 import Foundation
-import Testing
-import AgentCore
 import ScreenContext
+import Testing
 @testable import CommonTools
 
 /// 票 D(工具面批)Tools 侧:find_control 渲染 / open_app 就绪等待 / 前台轮询有界。
@@ -26,7 +26,7 @@ struct ToolBatchToolTests {
         #expect(result.ok)
         #expect(result.detail.contains("[e9] button「发送」"))
         #expect(result.detail.contains("[e10] textfield「收件人」=「张 三」"))
-        #expect(!result.detail.contains("\n张"))  // 值里的换行已折平
+        #expect(!result.detail.contains("\n张")) // 值里的换行已折平
 
         let none = await tool.execute(ToolCall(name: "find_control", args: ["query": "别的"]))
         #expect(none.ok)

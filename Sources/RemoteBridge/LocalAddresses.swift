@@ -31,8 +31,7 @@ public enum LocalAddresses {
     /// 地址时,按传入顺序取第一个
     public static func lanPrivate(_ addresses: [InterfaceAddress], defaultInterface: String? = nil) -> String? {
         if let defaultInterface,
-            let onDefault = addresses.first(where: { $0.name == defaultInterface && !isLoopback($0) && isPrivate($0) })
-        {
+           let onDefault = addresses.first(where: { $0.name == defaultInterface && !isLoopback($0) && isPrivate($0) }) {
             return onDefault.address
         }
         return addresses.first { !isTunnel($0) && !isLoopback($0) && isPrivate($0) }?.address
@@ -55,7 +54,7 @@ public enum LocalAddresses {
             current = entry.pointee.ifa_next
             let flags = Int32(entry.pointee.ifa_flags)
             guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0,
-                let socket = entry.pointee.ifa_addr, socket.pointee.sa_family == UInt8(AF_INET)
+                  let socket = entry.pointee.ifa_addr, socket.pointee.sa_family == UInt8(AF_INET)
             else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(socket, socklen_t(socket.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
@@ -69,8 +68,8 @@ public enum LocalAddresses {
     #if os(macOS)
         public static func defaultInterfaceName() -> String? {
             guard let store = SCDynamicStoreCreate(nil, "VelaRemoteBridge" as CFString, nil, nil),
-                let value = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
-                let name = value["PrimaryInterface"] as? String
+                  let value = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+                  let name = value["PrimaryInterface"] as? String
             else { return nil }
             return name
         }

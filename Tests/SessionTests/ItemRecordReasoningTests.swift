@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Session
 
 /// 思考回传(ADR-0026 第 5 节):会话记录里带思考的回复原样落盘、读回不丢;没开回传的回复与旧记录没有这一键

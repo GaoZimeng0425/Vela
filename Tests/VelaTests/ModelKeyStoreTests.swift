@@ -1,7 +1,7 @@
 import Foundation
-import Testing
 import Provider
 import SecretVault
+import Testing
 @testable import Vela
 
 /// 内存里的钥匙串替身:测试绝不碰真钥匙串

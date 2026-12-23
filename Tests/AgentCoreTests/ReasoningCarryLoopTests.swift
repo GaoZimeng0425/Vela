@@ -1,12 +1,11 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 思考回传(ADR-0026 第 5 节):循环这边重建回复的两处(截断丢调用、调用编号去重)不丢思考;估算把思考算进去
 @Suite("思考回传:循环不丢思考", .timeLimit(.minutes(1)))
 struct ReasoningCarryLoopTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage

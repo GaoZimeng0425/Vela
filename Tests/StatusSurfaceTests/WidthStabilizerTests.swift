@@ -1,5 +1,5 @@
-import Testing
 import CoreGraphics
+import Testing
 @testable import StatusSurface
 
 /// 宽度稳定策略(纯逻辑):历史最大宽度,永不收缩,会话边界重置。
@@ -9,7 +9,7 @@ struct WidthStabilizerTests {
         #expect(s.stableWidth == 0)
         s.note(120)
         #expect(s.stableWidth == 120)
-        s.note(80)   // partial→终稿变短:不收缩
+        s.note(80) // partial→终稿变短:不收缩
         #expect(s.stableWidth == 120)
         s.note(200)
         #expect(s.stableWidth == 200)
@@ -21,7 +21,7 @@ struct WidthStabilizerTests {
         s.reset()
         #expect(s.stableWidth == 0)
         s.note(50)
-        #expect(s.stableWidth == 50)  // 新会话从当前内容重新积累
+        #expect(s.stableWidth == 50) // 新会话从当前内容重新积累
     }
 
     @Test func ignoresNonPositiveMeasurements() {
@@ -43,7 +43,7 @@ struct CaptionModelTests {
         m.beginSession(text: "新")
         #expect(m.text == "新")
         #expect(m.stableMinWidth == 0)
-        #expect(!m.showGateButtons)  // form 由控制器按形态设置,模型只清内容
+        #expect(!m.showGateButtons) // form 由控制器按形态设置,模型只清内容
     }
 
     @Test func noteOnlyRaisesStableWidth() {

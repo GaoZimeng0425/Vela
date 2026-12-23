@@ -28,6 +28,7 @@ struct SessionCoordinatorTests {
             self.failsToStart = failsToStart
             self.uncancellableWork = uncancellableWork
         }
+
         func run(until release: ReleaseSignal) async {
             log.add("\(name):start", release: release)
             guard !failsToStart else { log.add("\(name):failed"); return }
@@ -36,7 +37,7 @@ struct SessionCoordinatorTests {
             log.add("\(name):released")
             if worksUntilInterrupted {
                 let (never, continuation) = AsyncStream<Void>.makeStream()
-                for await _ in never {}  // 取消时结束
+                for await _ in never {} // 取消时结束
                 withExtendedLifetime(continuation) {}
             }
             if let gate = uncancellableWork { await Task { await gate.wait() }.value }
@@ -99,7 +100,7 @@ struct SessionCoordinatorTests {
         let log = Log()
         let c = makeCoordinator(log: log)
         c.press(.agent)
-        c.release(.agent)  // 此时 run 可能还没开始等
+        c.release(.agent) // 此时 run 可能还没开始等
         await c.waitForIdle()
         #expect(log.entries.contains("agent:done"))
     }
@@ -137,7 +138,7 @@ struct SessionCoordinatorTests {
         let c = makeCoordinator(log: log)
         c.press(.agent)
         await log.until { log.entries.contains("agent:start") }
-        c.release(.dictation)  // 不相干的松键:松键是同步转给当前会话的,没转就是没送到
+        c.release(.dictation) // 不相干的松键:松键是同步转给当前会话的,没转就是没送到
         #expect(log.releases["agent"]?.isFired == false)
         c.release(.agent)
         await c.waitForIdle()
@@ -168,7 +169,7 @@ struct SessionCoordinatorTests {
         c.onMissedUtterance = { missed += 1 }
         c.press(.agent)
         c.release(.agent)
-        await gate.waitUntilWaiting()  // 旧会话停在不可打断的收尾上
+        await gate.waitUntilWaiting() // 旧会话停在不可打断的收尾上
         c.press(.dictation)
         c.release(.dictation)
         await gate.open()
@@ -212,7 +213,7 @@ struct SessionCoordinatorTests {
         let c = makeCoordinator(log: log)
         c.toggleHandsFree()
         await log.until { log.entries.contains("agent:start") }
-        c.release(.agent)  // 不该收掉免提会话(松键同步转给当前会话)
+        c.release(.agent) // 不该收掉免提会话(松键同步转给当前会话)
         #expect(log.releases["agent"]?.isFired == false)
         c.toggleHandsFree()
         await c.waitForIdle()
@@ -237,7 +238,7 @@ struct SessionCoordinatorTests {
     func tapInterrupts() async {
         let log = Log()
         let c = makeCoordinator(log: log, agentWorksUntilInterrupted: true)
-        c.interrupt()                       // 空闲点按:无事
+        c.interrupt() // 空闲点按:无事
         await c.waitForIdle()
         #expect(log.entries.isEmpty)
 
@@ -248,7 +249,6 @@ struct SessionCoordinatorTests {
         await c.waitForIdle()
         #expect(log.entries == ["agent:start", "agent:released", "agent:interrupted"])
     }
-
 }
 
 // MARK: - 忙闲与卡住(组装根据此占用 Esc)
@@ -262,7 +262,7 @@ extension SessionCoordinatorTests {
         coordinator.onActivityChanged = { changes.append($0) }
         coordinator.press(.agent)
         await log.until { log.entries.contains("agent:start") }
-        coordinator.press(.dictation)  // 抢占:旧的收尾、新的接上
+        coordinator.press(.dictation) // 抢占:旧的收尾、新的接上
         await log.until { log.entries.contains("dictation:start") }
         coordinator.release(.dictation)
         await coordinator.waitForIdle()
@@ -276,13 +276,13 @@ extension SessionCoordinatorTests {
         coordinator.press(.agent)
         await log.until { log.entries.contains("agent:start") }
         let count = coordinator.sessionCount
-        #expect(coordinator.isStuck(since: count))  // 打断前:同一场还在
+        #expect(coordinator.isStuck(since: count)) // 打断前:同一场还在
         coordinator.interrupt()
         await coordinator.waitForIdle()
-        #expect(!coordinator.isStuck(since: count))  // 已收尾
-        coordinator.press(.agent)  // 马上重说
+        #expect(!coordinator.isStuck(since: count)) // 已收尾
+        coordinator.press(.agent) // 马上重说
         await log.until { log.entries.filter { $0 == "agent:start" }.count == 2 }
-        #expect(!coordinator.isStuck(since: count))  // 新会话,不算卡住
+        #expect(!coordinator.isStuck(since: count)) // 新会话,不算卡住
         coordinator.release(.agent)
         await coordinator.waitForIdle()
     }

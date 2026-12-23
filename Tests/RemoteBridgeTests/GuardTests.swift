@@ -7,7 +7,6 @@ import TestWaits
 /// 另加 Vela 补的三条:whois 子进程超时、超时后无视 SIGTERM 的子进程被强杀、replaceToken。
 @Suite(.timeLimit(.minutes(1)))
 struct GuardTests {
-
     private func makeWhoisScript() throws -> (dir: URL, path: String) {
         let dir = try TestSupport.makeTempDir()
         let path = try TestSupport.writeScript(TestSupport.whoisOutputScript, in: dir)
@@ -27,7 +26,7 @@ struct GuardTests {
         let fixture = try makeWhoisScript()
         defer { TestSupport.cleanup(fixture.dir) }
         let verify = WhoisVerifier(command: ["/bin/zsh", fixture.path])
-        #expect(try await verify.verify(ip: "100.119.43.15"))  // fake 输出 gaozimeng0425@gmail.com
+        #expect(try await verify.verify(ip: "100.119.43.15")) // fake 输出 gaozimeng0425@gmail.com
         let strict = WhoisVerifier(command: ["/bin/zsh", fixture.path], expectedUser: "gaozimeng0425@gmail.com")
         #expect(try await strict.verify(ip: "100.119.43.15"))
         let wrong = WhoisVerifier(command: ["/bin/zsh", fixture.path], expectedUser: "other@x.com")
@@ -96,7 +95,7 @@ struct GuardTests {
         try token.write(to: path, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
 
-        #expect(try TokenStore.ensureToken(at: path) == token)  // 内容不动
+        #expect(try TokenStore.ensureToken(at: path) == token) // 内容不动
         let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
         #expect((attrs[.posixPermissions] as? NSNumber)?.uint16Value == 0o600)
     }

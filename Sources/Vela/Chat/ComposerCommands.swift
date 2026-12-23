@@ -66,7 +66,7 @@ enum ComposerCommands {
     static func suggestions(currentEffort: String, compactAvailable: Bool, reloadAvailable: Bool = false,
                             permissionAvailable: Bool = true, resumeAvailable: Bool = false) -> [ComposerSuggestion] {
         var commands: [ComposerCommand] = [.new]
-        if resumeAvailable { commands.append(.resume) }  // 紧跟 /new(重新开始与切回是一对)
+        if resumeAvailable { commands.append(.resume) } // 紧跟 /new(重新开始与切回是一对)
         commands.append(.stop)
         if compactAvailable { commands.append(.compact) }
         commands.append(.settings)

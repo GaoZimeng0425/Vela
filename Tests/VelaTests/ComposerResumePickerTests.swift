@@ -134,7 +134,7 @@ struct ComposerResumePickerTests {
         type("/resume 没有这句", into: textView, model: model)
         #expect(model.state.candidates.isEmpty)
         #expect(model.state.sections.first?.hint == ComposerCommands.noMatchingResumesHint)
-        #expect(model.handle(#selector(NSResponder.insertNewline(_:))))  // 没有可选的:回车也不发出去
+        #expect(model.handle(#selector(NSResponder.insertNewline(_:)))) // 没有可选的:回车也不发出去
         type("/resume", into: textView, model: model)
         #expect(model.state.candidates.count == 2)
         type("/resum", into: textView, model: model)

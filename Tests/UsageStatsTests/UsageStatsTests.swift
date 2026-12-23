@@ -43,7 +43,7 @@ import UsageStats
         let clock = Clock()
         let store = JSONUsageStatsStore(fileURL: tempURL(), now: { clock.value })
         await store.record(dictationFinal: "aaaa")
-        clock.value += 86_400  // 次日
+        clock.value += 86_400 // 次日
         await store.record(dictationFinal: "bb")
         let today = await store.today()
         let total = await store.total()

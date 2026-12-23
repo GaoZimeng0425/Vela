@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import ShortcutsBridge
 
 /// run_shortcut:执行 macOS 快捷指令(门控规则 3 放行后执行;快捷指令内容不可见,

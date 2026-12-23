@@ -61,7 +61,7 @@ struct AlwaysAllowStore: @unchecked Sendable {
                 return "\(fileName) 的权限是 \(String(mode, radix: 8)),别的用户也改得了,不采用;要改成只有自己能读写:chmod 600 \(url.path)"
             }
             return nil
-        }) else { return Loaded() }  // 没有这个文件 = 空清单
+        }) else { return Loaded() } // 没有这个文件 = 空清单
 
         let name = fileName
         let data: Data

@@ -7,7 +7,6 @@ import TestWaits
 /// I3 验收:拼接完整性、重入 100 次、空按不抛错、幂等 start、
 /// 权限结构化错误、中断通知转发。真引擎层(SystemAudioEngine)为薄层不单测。
 @Suite(.timeLimit(.minutes(1))) struct AudioEngineSourceTests {
-
     // MARK: - 拼接纯逻辑(注入假 PCM 块)
 
     @Test func assemblerConcatenatesBlocksInOrder() {
@@ -153,8 +152,8 @@ import TestWaits
 
         let session = await source.stop()
         #expect(session.samples.count == 128) // 数据只计一次
-        #expect(engine.installCount == 1)     // tap 只装一次
-        #expect(engine.startCount == 1)       // 引擎只启一次
+        #expect(engine.installCount == 1) // tap 只装一次
+        #expect(engine.startCount == 1) // 引擎只启一次
     }
 
     // MARK: - 重入 100 次(I3 验收:≥ 数百次可重入,单测跑 100)
@@ -223,6 +222,7 @@ import TestWaits
     }
 
     // MARK: - 中断通知转发(macOS 无 AVAudioSession → AVAudioEngineConfigurationChange)
+
     // 用私有通知中心隔离:并行测试共享 .default 会互相串事件
 
     @Test func interruptionNotificationForwardsToStream() async throws {

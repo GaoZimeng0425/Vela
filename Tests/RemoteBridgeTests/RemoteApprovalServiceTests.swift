@@ -3,9 +3,8 @@ import GRPCCore
 import GRPCNIOTransportHTTP2
 import GRPCProtobuf
 import RemoteBridgeProto
-import TestWaits
 import Testing
-
+import TestWaits
 @testable import RemoteBridge
 
 /// 放行服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot、挂出与结束按序号逐条到、
@@ -14,7 +13,6 @@ import Testing
 @Suite(.timeLimit(.minutes(2)))
 @MainActor
 struct RemoteApprovalServiceTests {
-
     // MARK: - 造件
 
     /// 数据源的假件:一份可改的日志与在等的表,变化时叫订阅方
@@ -138,7 +136,7 @@ struct RemoteApprovalServiceTests {
         ) { response in
             do {
                 for try await _ in response.messages {}
-                return nil  // OK 收尾
+                return nil // OK 收尾
             } catch let error as RPCError {
                 var reason = String(error.message.prefix(while: { $0 != ":" }))
                 if let status = try? error.unpackGoogleRPCStatus(),
@@ -206,7 +204,7 @@ struct RemoteApprovalServiceTests {
             Issue.record("首条应是 snapshot"); return
         }
         #expect(snapshot.pending.map(\.requestID) == ["r-2", "r-1"])
-        #expect(events[0].serverTimeMs == 1_777_777_000)  // 拨过的表,毫秒
+        #expect(events[0].serverTimeMs == 1_777_777_000) // 拨过的表,毫秒
     }
 
     @Test("挂出与结束按序号逐条到,各带 server_time_ms;没有流打开时不订阅数据源")
@@ -224,7 +222,7 @@ struct RemoteApprovalServiceTests {
             try await self.collect(approvals, token: token, into: box)
         }
         #expect(await TestWaits.untilOnMain { box.count >= 1 })
-        #expect(source.onChange != nil)  // 流开了才订阅
+        #expect(source.onChange != nil) // 流开了才订阅
 
         source.pending = [Self.request("r-1")]
         source.record(.pending(Self.request("r-1")))
@@ -313,7 +311,7 @@ struct RemoteApprovalServiceTests {
         #expect(code == .unavailable)
         #expect(reason == "stream_cancelled")
         #expect(await TestWaits.untilOnMain { !service.hasOpenStreams })
-        service.shutdown()  // 幂等
+        service.shutdown() // 幂等
     }
 
     @Test("客户端取消后服务端清掉这条流,不再订阅数据源")
@@ -325,7 +323,7 @@ struct RemoteApprovalServiceTests {
 
         let box = EventBox(wanted: 1)
         _ = try await withClient(port: port, token: token) { approvals in
-            try await self.collect(approvals, token: token, into: box)  // 收够就返回 = 客户端取消
+            try await self.collect(approvals, token: token, into: box) // 收够就返回 = 客户端取消
         }
         #expect(await TestWaits.untilOnMain { !service.hasOpenStreams && source.onChange == nil })
         // 之后源变化不再发给谁,也不崩
@@ -389,7 +387,7 @@ struct RemoteApprovalServiceTests {
         let precondition = try #require(await answer("r-1", .always), "应被拒")
         #expect(precondition.code == .failedPrecondition)
         #expect(precondition.message.hasPrefix("always_not_offered: "))
-        #expect(source.answered.count == 3)  // 空编号与 UNSPECIFIED 在进数据源之前就被拒了
+        #expect(source.answered.count == 3) // 空编号与 UNSPECIFIED 在进数据源之前就被拒了
     }
 
     @Test("答了之后流上出 resolved:决定与文案随增量走")

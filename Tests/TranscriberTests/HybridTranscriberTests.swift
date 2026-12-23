@@ -28,7 +28,7 @@ actor FakeRealtimeEngine: RealtimeTranscribingEngine {
     }
 
     func prewarm() async {
-        guard prewarmCount == 0 else { return }  // 幂等:与真引擎的 prewarmTask 守卫同语义
+        guard prewarmCount == 0 else { return } // 幂等:与真引擎的 prewarmTask 守卫同语义
         prewarmCount += 1
     }
 

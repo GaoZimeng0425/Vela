@@ -75,10 +75,10 @@ struct SnapshotBuilderTests {
     @Test("过滤:无标签按钮、禁用、零尺寸都不进清单;无标签输入框保留")
     func filtering() {
         let tree = Self.node("win", "AXWindow", children: [
-            Self.node("b0", "AXButton"),                                   // 无标签
-            Self.node("b1", "AXButton", title: "灰的", enabled: false),     // 禁用
-            Self.node("b2", "AXButton", title: "隐形", frame: .zero),       // 零尺寸
-            Self.node("t0", "AXTextArea"),                                  // 无标签输入框:保留
+            Self.node("b0", "AXButton"), // 无标签
+            Self.node("b1", "AXButton", title: "灰的", enabled: false), // 禁用
+            Self.node("b2", "AXButton", title: "隐形", frame: .zero), // 零尺寸
+            Self.node("t0", "AXTextArea"), // 无标签输入框:保留
         ])
         let result = build(tree)
         #expect(result.elements.map(\.ref) == ["e1"])
@@ -128,7 +128,7 @@ struct SnapshotBuilderTests {
         #expect(byElements.truncated)
 
         let byNodes = build(tree, builder: SnapshotBuilder(nodeBudget: 4, elementBudget: 100))
-        #expect(byNodes.elements.count == 3)  // 窗口本身占一个节点
+        #expect(byNodes.elements.count == 3) // 窗口本身占一个节点
         #expect(byNodes.truncated)
 
         #expect(!build(tree).truncated)
@@ -184,8 +184,8 @@ struct SnapshotBuilderTests {
     func refAllocator() {
         var allocator = RefAllocator<String>()
         #expect(allocator.refs(for: ["a", "b"]) == ["e1", "e2"])
-        #expect(allocator.refs(for: ["b", "c"]) == ["e2", "e3"])   // b 保号,c 新号
-        #expect(allocator.refs(for: ["a"]) == ["e4"])              // a 消失过一轮:不复活旧号
+        #expect(allocator.refs(for: ["b", "c"]) == ["e2", "e3"]) // b 保号,c 新号
+        #expect(allocator.refs(for: ["a"]) == ["e4"]) // a 消失过一轮:不复活旧号
     }
 
     @Test("角色短名:AXButton → button,输入类统一 textfield")

@@ -159,7 +159,7 @@ public actor HybridTranscriber: Transcribing {
             recording: ended.recording, realtimeTail: ended.tail, realtimeSegments: ended.segments,
             systemFinalization: ended.finalization)
             .with(audio: RecordedAudio(samples: ended.recording.samples, sampleRate: ended.recording.sampleRate))
-        lastFinal = FinalTranscript(text: outcome.text, degraded: outcome.degraded, segments: outcome.segments)  // 不长期持有录音
+        lastFinal = FinalTranscript(text: outcome.text, degraded: outcome.degraded, segments: outcome.segments) // 不长期持有录音
         return outcome
     }
 }

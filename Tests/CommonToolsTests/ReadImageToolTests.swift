@@ -1,8 +1,8 @@
+import AgentCore
 import Foundation
 import ImageIO
 import Testing
 import TestTempRoot
-import AgentCore
 @testable import CommonTools
 
 /// read_image(2026-12-16):读图片文件 → 长边缩到 2048 以内 → JPEG → 视觉模型;不截屏、不开应用。
@@ -15,6 +15,7 @@ struct ReadImageToolTests {
             lock.withLock { seen.append(request) }
             return AsyncThrowingStream { $0.yield(.done(AssistantMessage(text: "一只橘猫趴在键盘上"))); $0.finish() }
         }
+
         var requests: [ModelRequest] { lock.withLock { seen } }
     }
 
@@ -97,7 +98,8 @@ struct ReadImageToolTests {
     func unreadable() async throws {
         let dir = try tempDir()
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dir.appendingPathComponent("x.png").path)
-                try? FileManager.default.removeItem(at: dir) }
+            try? FileManager.default.removeItem(at: dir)
+        }
         let file = dir.appendingPathComponent("x.png")
         try png(file, width: 10, height: 10)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)

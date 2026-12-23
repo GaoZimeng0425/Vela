@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Session
 
 /// 干活 Agent 的挂载(ADR-0016 第 3 条、ADR-0018):开工前让工具就绪、skill 接在系统提示词后面、
@@ -25,6 +25,7 @@ struct WorkerMountTests {
             lock.withLock { calls.append(call.name) }
             return .success("\(call.name) 完成")
         }
+
         var prepareCount: Int { lock.withLock { prepared } }
         var executed: [String] { lock.withLock { calls } }
     }
@@ -42,6 +43,7 @@ struct WorkerMountTests {
             lock.withLock { names.append(call.name) }
             return .confirm(ruleID: "ask", reason: "放行?")
         }
+
         var asked: [String] { lock.withLock { names } }
     }
 
@@ -52,6 +54,7 @@ struct WorkerMountTests {
             lock.withLock { names.append(requested) }
             return "\n\n## skill:\(requested.joined(separator: ","))\n照这个做"
         }
+
         var asked: [[String]] { lock.withLock { names } }
     }
 
@@ -74,7 +77,7 @@ struct WorkerMountTests {
         #expect(tools.prepareCount == 1)
         #expect(tools.executed == ["mcp__lab__echo"])
         #expect(model.requests.first?.tools.map(\.name) == ["click", "mcp__lab__echo"])
-        #expect(skills.asked.isEmpty)  // 没引用 skill 就不去读
+        #expect(skills.asked.isEmpty) // 没引用 skill 就不去读
     }
 
     @Test("skill:profile 引用的名字交给组装根渲染,渲染结果接在系统提示词后面")
@@ -91,7 +94,7 @@ struct WorkerMountTests {
     func allowlistWildcard() async throws {
         let inner = LateTools()
         let limited = AllowlistedTools(inner: inner, names: ["click", "mcp__lab__*"])
-        #expect(limited.specs.map(\.name) == ["click"])  // 还没就绪
+        #expect(limited.specs.map(\.name) == ["click"]) // 还没就绪
         await limited.prepare()
         #expect(inner.prepareCount == 1)
         #expect(limited.specs.map(\.name) == ["click", "mcp__lab__echo"])

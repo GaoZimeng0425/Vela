@@ -14,11 +14,11 @@ enum FrameVitality {
     /// 帧是否「无有效画面」(纯黑是纯色的特例)。
     static func isUniformFrame(_ image: CGImage) -> Bool {
         guard let context = CGContext(
-            data: nil, width: sampleSize, height: sampleSize,  // CG 自管缓冲(评审 P2-2:
-            bitsPerComponent: 8, bytesPerRow: sampleSize,      // 数组指针喂 data 是形式 UB)
+            data: nil, width: sampleSize, height: sampleSize, // CG 自管缓冲(评审 P2-2:
+            bitsPerComponent: 8, bytesPerRow: sampleSize, // 数组指针喂 data 是形式 UB)
             space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ) else { return false }  // 缩不出来 ≠ 无效帧:宁可放行交给视觉模型判「看不清」
+        ) else { return false } // 缩不出来 ≠ 无效帧:宁可放行交给视觉模型判「看不清」
         context.interpolationQuality = .low
         context.draw(image, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
         guard let base = context.data else { return false }

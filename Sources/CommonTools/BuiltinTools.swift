@@ -1,8 +1,8 @@
-import AppKit
-import Foundation
 import AgentCore
-import ScreenContext
+import AppKit
 import ComputerUse
+import Foundation
+import ScreenContext
 
 // MARK: - 五个工具(ADR-0011:ref 语义定位优先,坐标兜底)
 
@@ -56,7 +56,7 @@ public struct TypeTextTool: AgentTool {
                 try? await Task.sleep(for: .milliseconds(80))
             }
         } else if let refusal = await foreground.prepare() {
-            return refusal  // 不带 ref 打进当前焦点:前台不是动作目标时先切过去
+            return refusal // 不带 ref 打进当前焦点:前台不是动作目标时先切过去
         }
         return await typing.type(text)
     }
@@ -68,7 +68,7 @@ public struct TypeTextTool: AgentTool {
         while ContinuousClock.now < deadline {
             if await frontmost() == pid { return }
             try? await Task.sleep(for: .milliseconds(50))
-            if Task.isCancelled { return }  // 取消后别空转到 deadline(评审 P2-3)
+            if Task.isCancelled { return } // 取消后别空转到 deadline(评审 P2-3)
         }
     }
 }
@@ -99,8 +99,8 @@ public struct FindControlTool: AgentTool {
         let search = await find(query)
         await context?.note(refs: search.elements.map { hit in
             ContextState.KnownRef(ref: hit.ref,
-                                   label: String(hit.label.replacingOccurrences(of: "\n", with: " ").prefix(20)),
-                                   source: query)
+                                  label: String(hit.label.replacingOccurrences(of: "\n", with: " ").prefix(20)),
+                                  source: query)
         })
         guard !search.elements.isEmpty else {
             return .success("没搜到「\(query)」:换个关键词(按钮上的字/输入框提示),或它可能不在前台窗口(用 look 看截图确认)")
@@ -108,7 +108,7 @@ public struct FindControlTool: AgentTool {
         let lines = search.elements.map { hit in
             let label = hit.label.replacingOccurrences(of: "\n", with: " ")
             let value = hit.value.isEmpty ? "" : "=「\(hit.value.prefix(40).replacingOccurrences(of: "\n", with: " "))」"
-            let state = (hit.focused ? "* " : "") + (hit.selected ? "✓ " : "")  // 与 [eN] 表同款:标记在编号前(评审复验 P2)
+            let state = (hit.focused ? "* " : "") + (hit.selected ? "✓ " : "") // 与 [eN] 表同款:标记在编号前(评审复验 P2)
             let press = hit.pressable ? " [可press]" : ""
             return "\(state)[\(hit.ref)] \(AXSnapshot.Element.shortRole(hit.role))「\(label)」\(value)\(press)"
         }
@@ -148,11 +148,11 @@ public struct PressKeyTool: AgentTool {
             // 票 A-3:Secure Input 期间合成键盘被系统丢弃,诚实拒绝(这类输入请用户自己来)
             return ToolResult(effect: .rejected, detail: "系统安全输入开启中(可能有密码框持有焦点),按键会被系统丢弃;这类输入请让用户自己来")
         }
-        if let refusal = await foreground.prepare() { return refusal }  // 参数与权限都过了才切前台
+        if let refusal = await foreground.prepare() { return refusal } // 参数与权限都过了才切前台
         let ok = await poster.pressKeyChord(key)
         // CGEvent 无回执 → delivered;序列中途失败(修饰键已按下等)可能已部分上屏 → uncertain(评审 A-2 P2-2)
         return ok ? ToolResult(effect: .delivered, detail: "已按 \(key)")
-                  : ToolResult(ok: false, detail: "按键发送失败:\(key)", effect: .uncertain)
+            : ToolResult(ok: false, detail: "按键发送失败:\(key)", effect: .uncertain)
     }
 }
 
@@ -223,14 +223,14 @@ public struct ClickTool: AgentTool {
                         // 绝不补坐标点击:动作可能已入队,补一次就是双击
                         return ToolResult(effect: .uncertain, detail: "已触发 \(ref) \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
                     case .unsupported:
-                        break  // 落到坐标点击
+                        break // 落到坐标点击
                     }
                 }
             }
             guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
             target = "\(ref) \(handle.summary)"
-            owner = handle.ownerPID  // 退回坐标点击:切到元素属主
+            owner = handle.ownerPID // 退回坐标点击:切到元素属主
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
             target = "(\(Int(x)),\(Int(y)))"
@@ -256,7 +256,7 @@ public struct ClickTool: AgentTool {
             case .uncertain:
                 return ToolResult(effect: .uncertain, detail: "已触发 \(target) 处的 \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
             case .unsupported:
-                break  // 照原坐标点
+                break // 照原坐标点
             }
         }
         // 票 A-3 点击阶梯:hit-test 改道(上方)→ 定向投递(不动鼠标)→ 物理点击(显式)。
@@ -265,7 +265,7 @@ public struct ClickTool: AgentTool {
         // 票 C4:定向目标优先取**该点的属主**(坐标可能属于截图里非前台的可见窗口),
         // 解析不出(自家窗口盖住/浮动层)才回退前台。
         let wantPhysical = nonEmpty(call.string("move_cursor")) == "true"
-        let expectedEvents = 1 + Int64(max(1, count)) * 2  // move + 每击 down/up(竞争检测扣除自报数)
+        let expectedEvents = 1 + Int64(max(1, count)) * 2 // move + 每击 down/up(竞争检测扣除自报数)
         let inputBefore = physical()
         // await 不能进 ?? 的自动闭包:先取前台,再合成目标(属主优先,前台回退)
         let frontmost = await frontmostPID()
@@ -279,7 +279,7 @@ public struct ClickTool: AgentTool {
         let ok = await poster.click(x: point.x, y: point.y, button: button, clickCount: count)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected
         let result = ok ? ToolResult(effect: .delivered, detail: "已\(count == 2 ? "双击" : "点击") \(target)")
-                        : ToolResult(effect: .rejected, detail: "点击失败")
+            : ToolResult(effect: .rejected, detail: "点击失败")
         return Self.notingPhysicalInput(result, since: inputBefore, expectedEvents: expectedEvents, counter: physical)
     }
 
@@ -383,12 +383,12 @@ public struct ScrollTool: AgentTool {
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
         } else if let refusal = foreground.refuseIfPointerNotOverTarget() {
-            return refusal  // 没给位置、鼠标下不是落点应用的窗口:滚的会是别人
+            return refusal // 没给位置、鼠标下不是落点应用的窗口:滚的会是别人
         }
         let ok = await poster.scroll(dyLines: dy)
         // CGEvent 无回执 → delivered;发送失败 = 确定未投递 → rejected
         return ok ? ToolResult(effect: .delivered, detail: "已滚动 \(Int(dy)) 行")
-                  : ToolResult(effect: .rejected, detail: "滚动失败")
+            : ToolResult(effect: .rejected, detail: "滚动失败")
     }
 }
 

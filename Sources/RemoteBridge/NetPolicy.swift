@@ -77,7 +77,7 @@ public enum NetPolicy {
     enum IPv4 {
         static func mapped(from v6: [UInt8]) -> [UInt8]? {
             guard v6.count == 16, Array(v6[0...9]).allSatisfy({ $0 == 0 }),
-                v6[10] == 0xff, v6[11] == 0xff
+                  v6[10] == 0xff, v6[11] == 0xff
             else { return nil }
             return Array(v6[12...15])
         }

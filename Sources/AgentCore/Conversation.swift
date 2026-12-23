@@ -113,7 +113,7 @@ public struct Conversation: Sendable, Equatable, Codable {
         }
         let seq = nextSeq
         entries.append(LedgerEntry(seq: seq, kind: .item(item, .replace(firstSeq: first, lastSeq: last, anchorSeq: anchor,
-                                                                          summarySeq: summarySeq))))
+                                                                        summarySeq: summarySeq))))
         return seq
     }
 
@@ -130,10 +130,10 @@ public struct Conversation: Sendable, Equatable, Codable {
     /// 只给本模块的循环与压缩器用:替换必须走 `appendReplacement` 校验。
     @discardableResult
     mutating func appendUnchecked(_ kind: LedgerEntry.Kind, requestStamp: RequestStamp? = nil, hook: String? = nil,
-                                 usage: TokenUsage? = nil, interrupted: Bool = false) -> Int {
+                                  usage: TokenUsage? = nil, interrupted: Bool = false) -> Int {
         let seq = nextSeq
         entries.append(LedgerEntry(seq: seq, kind: kind, requestStamp: requestStamp, hook: hook,
-                                      usage: usage, interrupted: interrupted))
+                                   usage: usage, interrupted: interrupted))
         return seq
     }
 

@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 模拟桌面的最终状态:任务判据看的就是它
 public struct SimState: Sendable, Equatable {
@@ -79,7 +79,7 @@ struct SimCalculator {
                 display = Self.show(Self.apply(left, pendingOp, current))
                 guard display != "错误" else {
                     pending = nil
-                    fresh = true  // 出错之后显示栏是「错误」:下一个数字顶掉它,不是拼在后面
+                    fresh = true // 出错之后显示栏是「错误」:下一个数字顶掉它,不是拼在后面
                     return
                 }
             }
@@ -132,12 +132,12 @@ actor SimDesktop: ToolExecuting, Sensing {
         var fields: [String: String] = [:]
         var focus: String?
         var selected: String?
-        var note = -1         // 备忘录:打开的是第几条
-        var menu = false      // 系统设置:分辨率的菜单展没展开
-        var contact: String?  // 信息:当前对话的收件人
-        var draft = ""        // 信息:没发出去的那句
-        var calc = SimCalculator()  // 计算器
-        var paused = false    // 音乐:暂停着
+        var note = -1 // 备忘录:打开的是第几条
+        var menu = false // 系统设置:分辨率的菜单展没展开
+        var contact: String? // 信息:当前对话的收件人
+        var draft = "" // 信息:没发出去的那句
+        var calc = SimCalculator() // 计算器
+        var paused = false // 音乐:暂停着
     }
 
     enum App: String, CaseIterable, Sendable, Hashable {
@@ -170,6 +170,7 @@ actor SimDesktop: ToolExecuting, Sensing {
         var focused = false
         var enabled = true
     }
+
     struct Pane { var title: String; var controls: [Control]; var texts: [String] }
 
     private var state = SimState()
@@ -240,7 +241,7 @@ actor SimDesktop: ToolExecuting, Sensing {
             guard let app = Self.app(named: raw) else { return reject("没有叫「\(raw)」的应用") }
             opened.remove(app)
             if front == app { front = opened.first }
-            return confirmed("已退出 \(app.rawValue)")  // 真的工具退出前轮询核实过,所以是 confirmed
+            return confirmed("已退出 \(app.rawValue)") // 真的工具退出前轮询核实过,所以是 confirmed
         case "click":
             return click(call)
         case "type_text":
@@ -277,7 +278,7 @@ actor SimDesktop: ToolExecuting, Sensing {
         var v = view(front)
         // 真工具只认 1 和 2(别的拒收);这里 2 以上都当双击,没有任务踩到,不另校验
         let twice = (Int(call.arg("count") ?? "") ?? 1) >= 2
-        let row = Int(ref.dropFirst())  // [eN] 的 N
+        let row = Int(ref.dropFirst()) // [eN] 的 N
         switch (front, v.pane) {
         case (.notes, "list"):
             if ref == "e2" {
@@ -351,7 +352,7 @@ actor SimDesktop: ToolExecuting, Sensing {
                 v.selected = hits[index].title
                 if twice {
                     state.playing = hits[index]
-                    v.paused = false  // 放另一首就是播放状态,不接着暂停
+                    v.paused = false // 放另一首就是播放状态,不接着暂停
                 }
             } else if ref == "e1" {
                 v.focus = "e1"
@@ -472,7 +473,7 @@ actor SimDesktop: ToolExecuting, Sensing {
             case (.music, "results"):
                 if let title = v.selected {
                     state.playing = Self.tracks(search: v.fields["e1"] ?? "").first { $0.title == title }
-                    v.paused = false  // 放另一首就是播放状态,不接着暂停
+                    v.paused = false // 放另一首就是播放状态,不接着暂停
                 }
             case (.finder, _), (.settings, _), (.notes, _), (.reminders, _), (.music, _), (.calculator, _):
                 break
@@ -521,7 +522,7 @@ actor SimDesktop: ToolExecuting, Sensing {
                 v.fields = [:]
             }
         default:
-            break  // 其余按键在这个桌面上没有可见效果
+            break // 其余按键在这个桌面上没有可见效果
         }
         ui[front] = v
         return ToolResult(effect: .delivered, detail: "已按 \(raw)")

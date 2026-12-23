@@ -1,12 +1,11 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 记账(ADR-0024 4.8 第 3 条):按字符估算给模型的历史 + 系统提示词 + 工具定义 + 状态块 + 新观察余量;触发线 80%。
 @Suite("记账", .timeLimit(.minutes(1)))
 struct TokenEstimatorTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -44,7 +43,7 @@ struct TokenEstimatorTests {
         #expect(estimator.tokens(of: "abcd") == 2)
         #expect(estimator.tokens(of: "中文") == 2)
         #expect(estimator.tokens(of: "ab中") == 2)
-        #expect(estimator.tokens(of: "😀") == 1)  // 一个码点
+        #expect(estimator.tokens(of: "😀") == 1) // 一个码点
     }
 
     @Test("条目按发给模型的内容估:截图另计、调用参数计入、工具结果连带效果标签")
@@ -53,10 +52,10 @@ struct TokenEstimatorTests {
         #expect(estimator.tokens(of: .observation(Observation(text: "屏幕"))) == 2)
         let call = ToolCall(id: "c1", name: "open", arguments: .object(["app": .string("微信")]))
         #expect(estimator.tokens(of: .assistant(AssistantMessage(text: "好", calls: [call])))
-                == 1 + estimator.tokens(of: "c1") + estimator.tokens(of: "open") + estimator.tokens(of: call.arguments.encoded()))
+            == 1 + estimator.tokens(of: "c1") + estimator.tokens(of: "open") + estimator.tokens(of: call.arguments.encoded()))
         let tagged = ToolResult(effect: .uncertain, detail: "已点")
         #expect(estimator.tokens(of: .toolResult(callID: "c1", name: "k", result: tagged))
-                == 1 + 1 + 2 + estimator.tokens(of: ActionEffect.uncertain.modelTag!))
+            == 1 + 1 + 2 + estimator.tokens(of: ActionEffect.uncertain.modelTag!))
     }
 
     @Test("每条消息与每个工具定义加结构开销")
@@ -125,7 +124,7 @@ struct TokenEstimatorTests {
         try session.append(.systemMessage(SystemMessageData(turn: 1, step: 0, message: SystemMessage(
             id: "sys", content: [.text(TextBlock(text: system))], source: SystemPromptMessageSource()))), surfaceOp: .append)
         try session.append(.requestHeader(RequestHeaderData(header: EpochHeader(
-            config: LlmCallConfig(provider: "vela", model: model), tools: tools.isEmpty ? nil : tools.map(SessionRequestAssembly.schema(of:))),
+                config: LlmCallConfig(provider: "vela", model: model), tools: tools.isEmpty ? nil : tools.map(SessionRequestAssembly.schema(of:))),
             reason: .initial)))
         try session.append(.assistantMessage(AssistantMessageData(
             turn: 1, step: 1,
@@ -209,9 +208,9 @@ struct TokenEstimatorTests {
     func scaleClamped() throws {
         let envelope = RequestEnvelope(system: "系统", observes: false)
         let huge = try anchored([.user("一二三四五六")], usage: TokenUsage(input: 110, output: 1))
-        #expect(try estimator.calibrationScale(huge, envelope: envelope) == 4.0)  // 110 ÷ 11 = 10
+        #expect(try estimator.calibrationScale(huge, envelope: envelope) == 4.0) // 110 ÷ 11 = 10
         let tiny = try anchored([.user("一二三四五六")], usage: TokenUsage(input: 1, output: 1))
-        #expect(try estimator.calibrationScale(tiny, envelope: envelope) == 0.25)  // 1 ÷ 11 ≈ 0.09
+        #expect(try estimator.calibrationScale(tiny, envelope: envelope) == 0.25) // 1 ÷ 11 ≈ 0.09
     }
 
     @Test("锚点不可用:输入为 0,回到纯估算")

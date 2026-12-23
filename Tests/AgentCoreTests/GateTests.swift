@@ -49,7 +49,7 @@ struct RuleTableGateKeeperTests {
             Issue.record("run_shortcut 应触发 confirm"); return
         }
         #expect(other != "run-shortcut:倒计时")
-        #expect(padded == "run-shortcut:倒计时")  // 规则 id 按去掉首尾空白的名字
+        #expect(padded == "run-shortcut:倒计时") // 规则 id 按去掉首尾空白的名字
         #expect(verdict("run_shortcut", [:], nil) == .reject(reason: "run_shortcut 缺少快捷指令名"))
         #expect(verdict("run_shortcut", ["name": "  "], nil) == .reject(reason: "run_shortcut 缺少快捷指令名"))
         for name in ["倒计时\u{202E}x", "倒计时\n", String(repeating: "长", count: 81)] {
@@ -107,7 +107,7 @@ struct RuleTableGateKeeperTests {
         for key in ["cmd+\tq", "cmd+\u{3000}q", "cmd+shift+q", "CMD+Q"] {
             #expect(verdict("press_key", ["key": key], "com.apple.Safari") == quit, "\(key)")
         }
-        #expect(verdict("press_key", ["key": "ctrl+m"], "com.apple.Safari") == .pass)  // 非终端不拦
+        #expect(verdict("press_key", ["key": "ctrl+m"], "com.apple.Safari") == .pass) // 非终端不拦
         #expect(verdict("press_key", ["key": "q"], "com.apple.Safari") == .pass)
     }
 
@@ -128,7 +128,7 @@ struct RuleTableGateKeeperTests {
     @Test("其他工具默认直通")
     func defaultPass() {
         #expect(verdict("open_app", ["name": "微信"], nil) == .pass)
-        #expect(verdict("type_text", ["text": "rm -rf"], "com.apple.Terminal") == .pass)  // 没回车不执行
+        #expect(verdict("type_text", ["text": "rm -rf"], "com.apple.Terminal") == .pass) // 没回车不执行
         #expect(verdict("click", ["ref": "e1"], "com.apple.Terminal") == .pass)
     }
 }
@@ -143,6 +143,7 @@ struct GatedExecutorTests {
             lock.withLock { n += 1 }
             return .success("ok")
         }
+
         var count: Int { lock.withLock { n } }
     }
 
@@ -159,6 +160,7 @@ struct GatedExecutorTests {
             }
             return answer
         }
+
         var reasons: [String] { lock.withLock { asked } }
         /// 每次被问时给的「始终允许」范围(nil = 这次没给这个按钮)
         var alwaysScopes: [String?] { lock.withLock { scopes } }
@@ -180,7 +182,7 @@ struct GatedExecutorTests {
         #expect(try await gated.execute(call).ok)
         #expect(inner.count == 1)
         #expect(approver.reasons.isEmpty)
-        #expect(gated.specs == inner.specs)  // 目录原样透传
+        #expect(gated.specs == inner.specs) // 目录原样透传
     }
 
     @Test("confirm + 放行:执行;同规则本会话只问一次")
@@ -246,7 +248,7 @@ struct GatedExecutorTests {
         _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
         _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
         #expect(inner.count == 2)
-        #expect(approver.reasons == ["测试拦截"])  // 只问了一次
+        #expect(approver.reasons == ["测试拦截"]) // 只问了一次
     }
 
     @Test("reset:新对话清链后重新问")

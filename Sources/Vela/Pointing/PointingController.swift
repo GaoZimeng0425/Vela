@@ -72,7 +72,7 @@ final class PointingController: PointingCollecting {
         ownsPins = false
         ordinal = 0
         inputs = []
-        screenshots?.clear()  // 上一场的图没人取(没引发观察):清掉,不带进这一场
+        screenshots?.clear() // 上一场的图没人取(没引发观察):清掉,不带进这一场
         surface.begin()
         keys.setActive(true)
     }
@@ -81,7 +81,7 @@ final class PointingController: PointingCollecting {
         guard active else { return [] }
         active = false
         loader.reset()
-        surface.cancelGesture()  // 先作废在飞的那一笔,再卸装填
+        surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
         surface.setLoaded(nil)
         surface.end()
         keys.setActive(false)
@@ -98,11 +98,11 @@ final class PointingController: PointingCollecting {
         active = false
         collecting = false
         loader.reset()
-        surface.cancelGesture()  // 先作废在飞的那一笔,再卸装填
+        surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
         surface.setLoaded(nil)
         surface.end()
         keys.setActive(false)
-        pending = []  // 在途的查找结果到了也不再收(collecting 已是 false)
+        pending = [] // 在途的查找结果到了也不再收(collecting 已是 false)
         dropPins()
     }
 
@@ -128,7 +128,7 @@ final class PointingController: PointingCollecting {
     func unloadIfLoaded() -> Bool {
         guard active, loader.loaded != nil else { return false }
         loader.unloadAll()
-        surface.cancelGesture()  // 先作废在飞的那一笔,再卸装填
+        surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
         apply()
         return true
     }
@@ -242,7 +242,7 @@ enum PointingResolving {
             let found = snapshotter.resolveLasso(loop, generation: generation)
             return ResolvedPointing(target: found.winner, point: found.anchor)
         case .screenshot, .screenshotWindow:
-            return ResolvedPointing(target: nil, point: gesture.anchor)  // `.live` 已把截图分流,这里到不了
+            return ResolvedPointing(target: nil, point: gesture.anchor) // `.live` 已把截图分流,这里到不了
         }
     }
 
@@ -264,11 +264,11 @@ enum PointingResolving {
             point = tapped
             rect = windowBounds(tapped) ?? displayFrame(tapped)
         case .pin, .lasso:
-            return ResolvedPointing(target: nil, point: gesture.anchor)  // 只有截图手势会到这里
+            return ResolvedPointing(target: nil, point: gesture.anchor) // 只有截图手势会到这里
         }
         guard let rect else { return ResolvedPointing(target: nil, point: point) }
         guard let jpeg = await capture(rect) else {
-            return ResolvedPointing(target: nil, point: point, region: rect)  // 范围定下了、图没截出来
+            return ResolvedPointing(target: nil, point: point, region: rect) // 范围定下了、图没截出来
         }
         return ResolvedPointing(target: nil, point: point, region: rect, imageJPEG: jpeg)
     }

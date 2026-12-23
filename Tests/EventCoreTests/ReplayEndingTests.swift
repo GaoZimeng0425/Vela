@@ -16,6 +16,7 @@ struct ReplayEndingTests {
                 TestPulse.shared.fire()
             }
         }
+
         var all: [ReplayEnding] { lock.withLock { items } }
     }
 
@@ -57,7 +58,7 @@ struct ReplayEndingTests {
         let hub = EventHub(unavailable: "坏了")
         let box = EndingBox()
         await hub.connect(RecordingNode("n"), start: .replay(from: 0), onReplayEnded: box.handler)
-        await until { box.all == [.interrupted] }  // 回调在后台任务里调
+        await until { box.all == [.interrupted] } // 回调在后台任务里调
     }
 
     @Test("重放途中被断开:节点交完手上那条后回报 .interrupted,只一次")
@@ -71,7 +72,7 @@ struct ReplayEndingTests {
         await hub.connect(blocking, start: .replay(from: 0), onReplayEnded: box.handler)
         await until { blocking.handled.count == 1 }
         await hub.disconnect("n")
-        #expect(box.all.isEmpty)  // handle 还没结束:这一遍没结束,不回报
+        #expect(box.all.isEmpty) // handle 还没结束:这一遍没结束,不回报
         await gate.open()
         await until { box.all == [.interrupted] }
         // 哨兵:同 id 重连的新循环要等旧循环整个退出才开始(见 EventHub 重连用例);新节点取完剩下两条时旧循环早已结束,

@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
-import Testing
 import ScreenContext
+import Testing
 @testable import Session
 
 /// 「用户指了」消息(ADR-0019 第 5 条):文本层不写坐标,只写 ref + 角色 + 标签。

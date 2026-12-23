@@ -1,8 +1,8 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import ProcessRunner
 import ShortcutsBridge
+import Testing
 import TestWaits
 @testable import CommonTools
 
@@ -151,7 +151,7 @@ struct LongRunningToolInterruptTests {
         }
         let registry = ToolRegistry(tools: [RunScriptTool(runner: scripts), RunShortcutTool(runner: HangingShortcuts(hang))])
         let running = Task { try await registry.execute(call) }
-        await hang.waitUntilStarted()  // 已经卡在执行里,再取消
+        await hang.waitUntilStarted() // 已经卡在执行里,再取消
         let start = ContinuousClock.now
         running.cancel()
         let result = try await TestWaits.result(running)
@@ -172,4 +172,3 @@ struct ShellScriptRunnerTests {
         #expect(result.output.hasSuffix("vela-ok\n\(home)\n"))
     }
 }
-

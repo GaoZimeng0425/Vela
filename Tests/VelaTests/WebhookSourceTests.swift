@@ -54,10 +54,10 @@ struct WebhookSourceTests {
         let body = Data(#"{"ref": "main"}"#.utf8)
         #expect(try await post(port, body: body, delivery: "d-1").0 == 202)
         #expect(try await post(port, body: body, delivery: "d-1").0 == 200)
-        #expect(try await post(port, name: "ci", body: body, delivery: "d-1").0 == 202)  // 别的名字同一投递号
+        #expect(try await post(port, name: "ci", body: body, delivery: "d-1").0 == 202) // 别的名字同一投递号
         let bad = try await post(port, body: body, delivery: "d-2", signature: WebhookSignature.header(body: body, secret: "wrong-secret-000000"))
         #expect(bad.0 == 401 && !bad.1.contains(secret))
-        #expect(try await post(port, name: "ci", body: body, signature: "sha256=00").0 == 401)  // 写法不对,不读正文
+        #expect(try await post(port, name: "ci", body: body, signature: "sha256=00").0 == 401) // 写法不对,不读正文
         #expect(try await post(port, name: "gitlab", body: body).0 == 404)
         #expect(rejected.names == ["github", "ci"])
         let events = try store.events(ofType: "webhook.*").events
@@ -93,7 +93,7 @@ struct WebhookSourceTests {
         let port = try await source.start(port: 0)
         let body = Data("{}".utf8)
         let client = try await RawClient.connect(port)
-        await client.send(rawHead(body))  // 正文一直不发
+        await client.send(rawHead(body)) // 正文一直不发
         #expect(await client.readAll().hasPrefix("HTTP/1.1 408 "))
         #expect(try store.events(ofType: "webhook.*").events.isEmpty)
     }
@@ -136,9 +136,9 @@ struct WebhookSourceTests {
         let stoppedPort = try await stopped.start(port: 0)
         let client = try await RawClient.connect(stoppedPort)
         await client.send(rawHead(body) + body)
-        await gate.untilWaiting(2)  // 第二个请求已交到 hub
+        await gate.untilWaiting(2) // 第二个请求已交到 hub
         stopped.stop()
-        #expect(await client.readAll().isEmpty)  // 断开,不回包
+        #expect(await client.readAll().isEmpty) // 断开,不回包
     }
 
     @Test("交出未回的请求攒到上限:新请求直接 503,不再交 hub")
@@ -155,7 +155,7 @@ struct WebhookSourceTests {
         for _ in 0..<WebhookSource.maxPendingHandOvers {
             let client = try await RawClient.connect(port)
             await client.send(rawHead(body) + body)
-            #expect(await client.readAll().hasPrefix("HTTP/1.1 503 "))  // 交付时限到,hub 还挂着
+            #expect(await client.readAll().hasPrefix("HTTP/1.1 503 ")) // 交付时限到,hub 还挂着
         }
         await gate.untilWaiting(WebhookSource.maxPendingHandOvers)
         let extra = try await RawClient.connect(port)
@@ -214,7 +214,7 @@ struct WebhookSourceTests {
         let source = makeSource(EventHub(store: EventStore.inMemory(), routes: BuiltinRoutes.table))
         defer { source.stop() }
         let port = try await source.start(port: 0)
-        guard let address = Self.nonLoopbackIPv4() else { return }  // 没有别的网卡地址:无从验证
+        guard let address = Self.nonLoopbackIPv4() else { return } // 没有别的网卡地址:无从验证
         let connection = NWConnection(host: NWEndpoint.Host(address), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         let outcome = Once<Reach>()
         let reached = await withTaskCancellationHandler {

@@ -131,10 +131,10 @@ final class PermissionMenuKeys {
     /// 这个按键对应哪个动作;不是下拉单管的键返回 nil
     nonisolated static func action(for event: NSEvent) -> Action? {
         switch event.keyCode {
-        case 53: .close  // Esc
+        case 53: .close // Esc
         case 125: .down
         case 126: .up
-        case 36, 76: .confirm  // 回车、小键盘回车
+        case 36, 76: .confirm // 回车、小键盘回车
         default: nil
         }
     }
@@ -145,7 +145,7 @@ final class PermissionMenuKeys {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let action = Self.action(for: event) else { return event }
             MainActor.assumeIsolated { handle(action) }
-            return nil  // 接管的键不再往下发
+            return nil // 接管的键不再往下发
         }
     }
 

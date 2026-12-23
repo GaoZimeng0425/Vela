@@ -6,8 +6,8 @@ import RemoteBridge
 import RemoteBridgeProto
 import SwiftProtobuf
 import TaskBoard
-import TestWaits
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 跨端对账的夹具(ADR-0036 第 6 步):Mac 端用真的任务看板(`TaskLedger`)、真的适配器、真的服务端与
@@ -27,9 +27,9 @@ struct TaskFlowFixtureTests {
     private typealias EventBox = RemoteFixtureRecording.EventBox<Vela_Remote_V1_TaskEvent>
 
     private static let fixturePath = "proto/vela/remote/v1/testdata/tasks.json"
-    nonisolated private static let token = "test-token"
+    private nonisolated static let token = "test-token"
     /// 首条整份带几张已结束的:取小值,让已结束的卡之外还有,翻页走得到
-    nonisolated private static let finishedLimit: Int32 = 2
+    private nonisolated static let finishedLimit: Int32 = 2
 
     /// 用量(任务的结论事件里报的;照真事件的 JSON 写法)
     private static let usageJSON = #"{"input":100,"output":20,"cachedInput":80,"reasoningOutput":5,"total":120}"#
@@ -78,12 +78,12 @@ struct TaskFlowFixtureTests {
     private struct Step {
         var note: String
         /// 这一步开了一条新流(值是首条整份的 finished_limit)
-        var open: Int32? = nil
+        var open: Int32?
         var events: [Vela_Remote_V1_TaskEvent] = []
         /// 这一步翻的一页(请求与回复)
-        var finished: (request: Vela_Remote_V1_ListFinishedTasksRequest, reply: Vela_Remote_V1_ListFinishedTasksReply)? = nil
+        var finished: (request: Vela_Remote_V1_ListFinishedTasksRequest, reply: Vela_Remote_V1_ListFinishedTasksReply)?
         /// 这一步流收尾了(状态码与 ErrorInfo 的 reason)
-        var streamEnded: StreamEnd? = nil
+        var streamEnded: StreamEnd?
         /// 这一步之后手机应有的看板
         var after: Phone
     }

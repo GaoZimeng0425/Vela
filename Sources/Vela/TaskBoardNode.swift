@@ -1,5 +1,5 @@
-import Foundation
 import EventCore
+import Foundation
 import TaskBoard
 
 /// 任务看板的节点适配器(ADR-0024 4.6):把投递来的事件转成看板自己的值类型交给它。

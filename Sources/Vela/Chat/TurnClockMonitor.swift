@@ -29,6 +29,7 @@ final class TurnClockMonitor: ObservableObject {
     init(now: @escaping () -> Date = Date.init) {
         self.now = now
     }
+
     // 退订不用手写:AnyCancellable 消失时自己 cancel
 
     /// 开始看着一条消息列表(组装根接线)。换一条先停旧的:记下这一场的对话编号,上一场的计时账

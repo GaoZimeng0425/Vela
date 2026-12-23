@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import ProcessRunner
+import Testing
 import TestWaits
 @testable import CommonTools
 
@@ -39,6 +39,7 @@ struct BackgroundScriptTests {
             lock.withLock { asks.append((job, timeout)) }
             return reply
         }
+
         func terminateAll() async {}
 
         var asked: [(job: String, timeout: Duration)] { lock.withLock { asks } }

@@ -13,7 +13,7 @@ struct ChatStyleTests {
     @Test("回复主题的正文不带整块底色:GitHub 主题原样带一块近黑色,放到深色卡片上就是一块黑")
     func replyTextHasNoBackground() {
         #expect(ChatStyle.replyTheme.textBackgroundColor == nil)
-        #expect(Theme.gitHub.textBackgroundColor != nil)  // 对照:这项检查认得出那块底色
+        #expect(Theme.gitHub.textBackgroundColor != nil) // 对照:这项检查认得出那块底色
     }
 
     /// 离屏渲染一块 100×100 的图,取几个点上的颜色(0–255)。毛玻璃那一层离屏画不出模糊,只画得出它自己的底色
@@ -37,10 +37,10 @@ struct ChatStyleTests {
         for color in [top, bottom] {
             // 分量相等(留 1/255 的换算余量)就是中性:黑没有色相
             #expect(abs(color.redComponent - color.greenComponent) <= 0.004
-                    && abs(color.greenComponent - color.blueComponent) <= 0.004)
+                && abs(color.greenComponent - color.blueComponent) <= 0.004)
         }
-        #expect(bottom.alphaComponent > top.alphaComponent)  // 纵深:上浅下深
-        #expect(bottom.alphaComponent < 1)  // 压不满:桌面透得进来才是玻璃
+        #expect(bottom.alphaComponent > top.alphaComponent) // 纵深:上浅下深
+        #expect(bottom.alphaComponent < 1) // 压不满:桌面透得进来才是玻璃
         // 叠色不许调得太轻:卡是暗的,最浅处(卡顶)的字在亮的桌面上才读得清。这两个下限是离屏验得到的那一半,
         // 真正的检查还是上屏看(AGENTS.md:亮、暗两种桌面)
         #expect(top.alphaComponent >= 0.25)
@@ -53,7 +53,7 @@ struct ChatStyleTests {
         let shade = LinearGradient(colors: [DesignTokens.Colors.Glass.shadeTop, DesignTokens.Colors.Glass.shadeBottom],
                                    startPoint: .top, endPoint: .bottom)
         let colors = sample(ZStack { Color.white; Rectangle().fill(shade) }, at: [(50, 4), (50, 96)])
-        #expect(colors[0].0 > 170, "\(colors)")  // 实测约 184
-        #expect(colors[1].0 > 110, "\(colors)")  // 实测约 115(黑 55%)
+        #expect(colors[0].0 > 170, "\(colors)") // 实测约 184
+        #expect(colors[1].0 > 110, "\(colors)") // 实测约 115(黑 55%)
     }
 }

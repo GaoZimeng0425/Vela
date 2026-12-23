@@ -4,7 +4,6 @@ import GRPCNIOTransportHTTP2
 import GRPCProtobuf
 import RemoteBridgeProto
 import Testing
-
 @testable import RemoteBridge
 
 /// 鉴权拦截器——令牌/准入语义(错/无 token → UNAUTHENTICATED 前缀 `unauthorized:`,
@@ -12,7 +11,6 @@ import Testing
 /// 自 herdr 的 AuthInterceptorTests 移植:错误按 Vela 契约带前缀与 ErrorInfo,版本回传头已删。
 @Suite(.timeLimit(.minutes(1)))
 struct AuthInterceptorTests {
-
     /// grpc remotePeer 串 → 裸 IP 的解析形状(格式演进时这里先红)。
     @Test func peerStringParsing() {
         #expect(AuthServerInterceptor.ip(fromPeer: "ipv4:100.64.0.1:52341") == "100.64.0.1")
@@ -134,7 +132,7 @@ struct AuthInterceptorTests {
                 #expect(reply.contract == "vela.remote.v1")
             }
             let n = await calls.n
-            #expect(n == 1)  // 第二次走缓存
+            #expect(n == 1) // 第二次走缓存
         }
     }
 

@@ -26,7 +26,7 @@ public struct NoSessionImages: SessionImageStoring {
 /// 存在内存里(测试、单独跑循环用)。
 public final class InMemorySessionImages: SessionImageStoring, @unchecked Sendable {
     private let lock = NSLock()
-    nonisolated(unsafe) private var files: [String: Data] = [:]
+    private nonisolated(unsafe) var files: [String: Data] = [:]
 
     public init() {}
     public func put(_ jpeg: Data, session: SessionId, seq: Int) throws -> String {
@@ -34,6 +34,7 @@ public final class InMemorySessionImages: SessionImageStoring, @unchecked Sendab
         lock.withLock { files[session + "/" + name] = jpeg }
         return name
     }
+
     public func get(_ name: String, session: SessionId) -> Data? {
         lock.withLock { files[session + "/" + name] }
     }
@@ -157,7 +158,7 @@ public enum SessionRequestAssembly {
             }
         }
         return SessionHistory(system: system, items: items, seqs: seqs, latestObservation: latestObservation,
-                               usedCallIDs: Set(names.keys))
+                              usedCallIDs: Set(names.keys))
     }
 
     /// 某一条事件之前那一刻给模型看的历史(`seq` 那条不算):把那一时刻的 surface 原样倒出来——从现在的面上把它之后的

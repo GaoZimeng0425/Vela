@@ -12,14 +12,17 @@ struct ToolBatchSearchTests {
         var info: AXNodeInfo
         var children: [FakeNode] = []
     }
+
     struct FakeReader: AXTreeReading {
         func read(_ node: FakeNode) -> (info: AXNodeInfo, children: [FakeNode]) { (node.info, node.children) }
     }
+
     final class RefNode {
         let info: AXNodeInfo
         var children: [RefNode]
         init(_ info: AXNodeInfo, _ children: [RefNode] = []) { self.info = info; self.children = children }
     }
+
     struct RefReader: AXTreeReading {
         func read(_ node: RefNode) -> (info: AXNodeInfo, children: [RefNode]) { (node.info, node.children) }
     }
@@ -59,13 +62,13 @@ struct ToolBatchSearchTests {
             role: "AXButton", title: "目标", frame: CGRect(x: 0, y: 0, width: 10, height: 10), enabled: false))
         let tree = Self.node("AXWindow", children: [
             Self.node("AXButton", "Save Draft"),
-            disabled,  // 名字命中但不可操作:不进结果(与 [eN] 表同一套候选过滤)
+            disabled, // 名字命中但不可操作:不进结果(与 [eN] 表同一套候选过滤)
         ])
         let hit = SnapshotBuilder().search(root: tree, reader: FakeReader(), query: "draft", ref: { _ in "e1" })
         #expect(hit.elements.map(\.label) == ["Save Draft"])
 
         let none = SnapshotBuilder().search(root: tree, reader: FakeReader(), query: "目标", ref: { _ in "e1" })
-        #expect(none.elements.isEmpty && !none.truncated)  // 禁用的那个不算命中
+        #expect(none.elements.isEmpty && !none.truncated) // 禁用的那个不算命中
     }
 
     @Test("搜索:收满 maxResults 即停并诚实标注截断")
@@ -73,7 +76,7 @@ struct ToolBatchSearchTests {
         let tree = Self.node("AXWindow", children: (0..<20).map { Self.node("AXButton", "按钮\($0)号") })
         let result = SnapshotBuilder().search(root: tree, reader: FakeReader(), query: "按钮", ref: { _ in "e1" }, maxResults: 5)
         #expect(result.elements.count == 5)
-        #expect(result.truncated)  // 可能还有,如实说
+        #expect(result.truncated) // 可能还有,如实说
     }
 
     @Test("搜索:环不炸(身份集合生效),预算与整窗快照同套护栏")

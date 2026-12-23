@@ -26,11 +26,13 @@ struct ComposerCommandWiringTests {
             calls.append("compact")
             onCompact?()
         }
+
         func reloadConfiguration() async -> String { "已重新加载" }
         func addChatNotice(_ text: String) {
             notices.append(text)
             onNotice?(text)
         }
+
         func openSettings(at page: SettingsPage?) { calls.append("settings:\(page?.rawValue ?? "-")") }
         /// 为真时读旧对话停在半路,等测试放行(`releaseList`)
         var holdList = false
@@ -52,6 +54,7 @@ struct ComposerCommandWiringTests {
             listGate?.resume()
             listGate = nil
         }
+
         func resumeConversation(_ id: String) async {
             calls.append("resume:\(id)")
             onResume?()
@@ -185,7 +188,7 @@ struct ComposerCommandWiringTests {
         target.holdList = true
         #expect(await signal { done in
             target.onListHeld = done
-            model.close()  // 收起再弹出才重读
+            model.close() // 收起再弹出才重读
             type("/resume", into: textView, model: model)
         })
         let stale = try #require(model.resumeLoad)
@@ -200,7 +203,7 @@ struct ComposerCommandWiringTests {
         target.releaseList()
         _ = await TestWaits.finished(stale)
         try pickResume(textView, model)
-        #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint)  // 旧表没写回
+        #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint) // 旧表没写回
         if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
 
         // 收起弹窗:正在读的那趟作废

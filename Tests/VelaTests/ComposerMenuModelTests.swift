@@ -101,7 +101,7 @@ struct ComposerMenuModelTests {
         await typeLoaded("/zzz", into: textView, model: model)
         #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(!model.handle(#selector(NSResponder.moveDown(_:))))
-        await typeLoaded("$", into: textView, model: model)  // 没有 skill:只有提示,不是候选
+        await typeLoaded("$", into: textView, model: model) // 没有 skill:只有提示,不是候选
         #expect(model.state.sections.first?.hint == ComposerCommands.noSkillsHint)
         #expect(model.state.isOpen)
         #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
@@ -119,7 +119,7 @@ struct ComposerMenuModelTests {
         #expect(log.yields == [true, false])
         model.textChanged(in: textView)
         #expect(!model.state.isOpen)
-        #expect(!model.handle(#selector(NSResponder.cancelOperation(_:))))  // 关着时 Esc 不接管
+        #expect(!model.handle(#selector(NSResponder.cancelOperation(_:)))) // 关着时 Esc 不接管
     }
 
     @Test("/effort 几档:当前档标出来,选中写进思考强度")
@@ -130,7 +130,7 @@ struct ComposerMenuModelTests {
         let textView = NSTextView()
         type("/effort", into: textView, model: model)
         let efforts = model.state.candidates.filter { $0.title.hasPrefix("/effort") }
-        #expect(Set(efforts.map(\.title)) == ["/effort low", "/effort high", "/effort max"])  // 按分数排,短的在前
+        #expect(Set(efforts.map(\.title)) == ["/effort low", "/effort high", "/effort max"]) // 按分数排,短的在前
         #expect(efforts.filter(\.isCurrent).map(\.title) == ["/effort high"])
         model.pick(efforts.first { $0.title == "/effort max" }!)
         #expect(defaults.string(forKey: ModelPreferences.effortKey) == "max")
@@ -196,7 +196,7 @@ struct ComposerMenuModelTests {
         let textView = NSTextView()
         await typeLoaded("先 $no", into: textView, model: model)
         model.editingEnded()
-        #expect(model.state.isOpen)  // 还没收:点击在路上
+        #expect(model.state.isOpen) // 还没收:点击在路上
         model.pick(model.state.selected!)
         #expect(textView.string == "先 $notes ")
         log.ticks.forEach { $0() }
@@ -238,7 +238,7 @@ struct ComposerMenuModelTests {
         let textView = NSTextView()
         await typeLoaded("$", into: textView, model: model)
         model.setPointerInside(true)
-        model.pick(model.state.selected!)  // 弹窗随之消失,不会再有 hover(false)
+        model.pick(model.state.selected!) // 弹窗随之消失,不会再有 hover(false)
         type("/", into: textView, model: model)
         model.editingEnded()
         log.ticks.forEach { $0() }
@@ -255,7 +255,7 @@ struct ComposerMenuModelTests {
         model.textChanged(in: textView)
         model.close()
         model.close()
-        #expect(changes == 1)  // 只有第一次收起算变化
+        #expect(changes == 1) // 只有第一次收起算变化
         token.cancel()
     }
 
@@ -292,7 +292,7 @@ struct ComposerMenuModelTests {
         #expect(model.state.candidates.map(\.title) == ["$notes"])
         type("", into: textView, model: model)
         type("$", into: textView, model: model)
-        #expect(model.state.candidates.map(\.title) == ["$notes"])  // 不等读盘
+        #expect(model.state.candidates.map(\.title) == ["$notes"]) // 不等读盘
         if let load = model.skillLoad { _ = await TestWaits.finished(load) }
     }
 

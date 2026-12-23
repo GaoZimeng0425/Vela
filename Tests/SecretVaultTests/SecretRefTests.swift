@@ -29,15 +29,15 @@ struct SecretRefTests {
     }
 
     @Test("残缺与非数字都算没有引用,替换时原样保留", arguments: [
-        "⟦secret:12",                     // 没闭合
-        "⟦secret:⟧",                      // 空序号
-        "⟦secret:-1⟧",                    // 负数
-        "⟦secret:0⟧",                     // 序号从 1 起
-        "⟦secret:abc⟧",                   // 非数字
-        "⟦secret:1.5⟧",                   // 数字后面夹着别的字符
-        "⟦secret: 7⟧",                    // 数字前有空白
-        "⟦secret:99999999999999999999⟧",  // 超出整数范围
-        "⟦secret7⟧",                      // 少了冒号
+        "⟦secret:12", // 没闭合
+        "⟦secret:⟧", // 空序号
+        "⟦secret:-1⟧", // 负数
+        "⟦secret:0⟧", // 序号从 1 起
+        "⟦secret:abc⟧", // 非数字
+        "⟦secret:1.5⟧", // 数字后面夹着别的字符
+        "⟦secret: 7⟧", // 数字前有空白
+        "⟦secret:99999999999999999999⟧", // 超出整数范围
+        "⟦secret7⟧", // 少了冒号
     ])
     func malformed(_ text: String) {
         #expect(SecretRef.all(in: text).isEmpty)

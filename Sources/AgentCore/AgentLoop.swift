@@ -270,7 +270,7 @@ public struct AgentLoop: Sendable {
         func recordUser(_ text: String, id: String, hook: String? = nil) throws {
             try put(.userMessage(UserMessage(id: id, content: [.text(TextBlock(text: text))],
                                              source: SessionRequestAssembly.userSource(hook: hook))),
-                   surfaceOp: .append)
+                    surfaceOp: .append)
         }
 
         /// 挂钩追加的条目(只许是用户角色的话,带是哪个挂钩加的)
@@ -286,7 +286,7 @@ public struct AgentLoop: Sendable {
                 message: SessionCore.AssistantMessage(id: UUID().uuidString, content: SessionRequestAssembly.content(of: message),
                                                       source: ModelMessageSource(provider: providerName, model: modelLabel)),
                 stream: stream, usage: usage.map(SessionRequestAssembly.usage), interrupted: interrupted ? true : nil)),
-                   surfaceOp: .append)
+            surfaceOp: .append)
         }
 
         /// 没产出消息的一次尝试入账(`assistant/attempt`):被打断且没说出字、或请求出错。
@@ -308,7 +308,7 @@ public struct AgentLoop: Sendable {
                                            source: ToolMessageSource(callId: call.id), toolCallId: call.id,
                                            isError: result.ok ? nil : true),
                 meta: meta.isEmpty ? nil : .object(meta))),
-                   surfaceOp: .append)
+            surfaceOp: .append)
         }
 
         /// 中止时补配对:日志照记。
@@ -373,7 +373,7 @@ public struct AgentLoop: Sendable {
                     var milliseconds: Int64?
                     do {
                         let result = try await perform(item.call, step: number, at: item.index, executed: &executed,
-                                                        session: session, turn: turn, milliseconds: &milliseconds)
+                                                       session: session, turn: turn, milliseconds: &milliseconds)
                         return Returned(slot: slot, result: .success((result, milliseconds)), executed: executed)
                     } catch {
                         return Returned(slot: slot, result: .failure(error), executed: executed)
@@ -393,7 +393,7 @@ public struct AgentLoop: Sendable {
                     returned[came.slot] = came
                     if case .failure(let error)? = came.result, first == nil {
                         first = (came.slot, error, came.executed)
-                        group.cancelAll()  // 在跑的取消;取消后自己收手,结果照常回来
+                        group.cancelAll() // 在跑的取消;取消后自己收手,结果照常回来
                     }
                     // 出了要中止的错就不再排后面的:它们还没开始,收场时补配对
                     if first == nil, next < batch.count {
@@ -563,7 +563,7 @@ public struct AgentLoop: Sendable {
             try put(.userMessage(UserMessage(id: UUID().uuidString,
                                              content: SessionRequestAssembly.observationContent(text: observation.text, image: image),
                                              source: .runtimeContext(RuntimeContextMessageSource()))),
-                   surfaceOp: .append)
+                    surfaceOp: .append)
         }
 
         /// 压缩检查口:压缩只在会话日志上追加。交回给模型的历史有没有变——只记了失败警告(开始 + 带原因的结束)不算,
@@ -577,7 +577,7 @@ public struct AgentLoop: Sendable {
             let history = try SessionRequestAssembly.history(of: session, images: images)
             let items = history.items
             let asked = RequestWillSend(step: number, request: ModelRequest(system: system, items: items, tools: specs, runtimeContext: tail.text),
-                                       controls: RequestControls())
+                                        controls: RequestControls())
             let controls = try await events.emit(asked)
             try ensureRequestHeader(specs: specs, controls: controls)
             try recordRequestTail(tail, controls: controls)
@@ -623,7 +623,7 @@ public struct AgentLoop: Sendable {
                         reasoningFirst = !(message.reasoning ?? "").isEmpty
                         if reasoningFirst {
                             reply.stream.append(.reasoningChunks(AssistantTextChunkRun(time0: now, index: 0, dt: [],
-                                                                                         texts: [message.reasoning ?? ""])))
+                                                                                       texts: [message.reasoning ?? ""])))
                         }
                         reply.stream = textRecords() + reply.stream
                         return reply
@@ -771,7 +771,7 @@ public struct AgentLoop: Sendable {
                 let dropped = wrapping || truncated ? reply.message.calls.count : 0
                 // 丢的只是调用:思考照旧留着——回传时下次请求还带着它(ADR-0026 第 5 节)
                 var message = dropped > 0 ? AssistantMessage(text: reply.message.text, reasoning: reply.message.reasoning)
-                                          : Self.uniquingCallIDs(reply.message, used: &usedCallIDs)
+                    : Self.uniquingCallIDs(reply.message, used: &usedCallIDs)
                 let willRecord = ReplyWillRecord(step: number, reply: message, wrapUp: wrapping)
                 let edit = try await events.emit(willRecord)
                 // 只能减不能加:改完循环校验,不过按挂钩出错算
@@ -929,8 +929,7 @@ public struct AgentLoop: Sendable {
                                               stuck: done.stuck, boundaryEnding: done.boundaryEnding, usage: usage, turn: turn,
                                               lastStep: lastStep)
                     }
-                } catch let aborted as LoopAborted where aborted.reason == LoopAborted.modelErrorReason {
-                }
+                } catch let aborted as LoopAborted where aborted.reason == LoopAborted.modelErrorReason {}
             }
             try put(.turnEnd(TurnEndData(turn: turn, reason: Self.endReason(of: reason, ending: outcome.boundaryEnding))))
             try await events.emit(TurnDidEnd(outcome: outcome))
@@ -1031,7 +1030,7 @@ extension AgentLoop {
                  session: SessionLog, turn: Int, milliseconds: inout Int64?) async throws -> ToolResult {
         let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
         if let refused = verdict.result { return refused }
-        try Task.checkCancellation()  // 执行前打断:本调用与同批余下都要配对(工单 13)
+        try Task.checkCancellation() // 执行前打断:本调用与同批余下都要配对(工单 13)
         try await events.emit(Executing(step: number, call: call))
         try session.append(.toolCall(ToolCallData(turn: turn, step: number, callId: call.id, name: call.name,
                                                   arguments: call.arguments.encoded())))
@@ -1039,7 +1038,7 @@ extension AgentLoop {
         let startedAt = Date()
         let came = ResultWillRecord(step: number, call: call, result: try await tools.execute(call))
         milliseconds = Int64(Date().timeIntervalSince(startedAt) * 1000)
-        executed = true  // 从这里起动作已经做了:再出错,配对的文字不能写「未执行」
+        executed = true // 从这里起动作已经做了:再出错,配对的文字不能写「未执行」
         let result = came.amended(by: try await events.emit(came)).result
         try await events.emit(ToolFinished(call: call, result: result))
         return result

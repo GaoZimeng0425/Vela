@@ -69,7 +69,7 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
             let own = content.applications.filter { $0.processID == ownPID }
             let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
             let config = SCStreamConfiguration()
-            config.width = Int(display.frame.width)   // 点分辨率,不降采样
+            config.width = Int(display.frame.width) // 点分辨率,不降采样
             config.height = Int(display.frame.height)
             config.showsCursor = true
             config.capturesAudio = false

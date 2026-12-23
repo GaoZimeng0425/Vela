@@ -11,7 +11,7 @@ import Foundation
 /// (storage.ts:360-365 的 enqueueChain)。
 final class MutationChain: Sendable {
     private let lock = NSLock()
-    nonisolated(unsafe) private var tail: Task<Void, Never> = Task {}
+    private nonisolated(unsafe) var tail: Task<Void, Never> = Task {}
 
     /// 把操作排到链尾并等它结算;返回给调用方的是操作自己的错误。
     func enqueue(_ op: @escaping @Sendable () async throws -> Void) async throws {
@@ -51,28 +51,28 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
 
     private let lock = NSLock()
     /// 存储的下一个序号——本句柄知道的逻辑终点。
-    nonisolated(unsafe) private var cursor: Int
+    private nonisolated(unsafe) var cursor: Int
     /// 会话是否已有持久产物。
-    nonisolated(unsafe) private var materialized: Bool
+    private nonisolated(unsafe) var materialized: Bool
     /// 撕裂尾的截断点,第一次新追加时消费。
-    nonisolated(unsafe) private var tornTruncateTo: Int?
+    private nonisolated(unsafe) var tornTruncateTo: Int?
     /// 从撕裂尾恢复出的完整事件;第一次变更时持久重写( compression 'none' 的撕裂尾是
     /// 一个不完整的 JSONL 行,没有可恢复的完整记录,恒为空数组)。
-    nonisolated(unsafe) private var recoveredTail: [SessionEvent]?
+    private nonisolated(unsafe) var recoveredTail: [SessionEvent]?
     /// 写 open 带回的已校验存储前缀,第一次追加之前供给读。
-    nonisolated(unsafe) private var primed: [SessionEvent]?
+    private nonisolated(unsafe) var primed: [SessionEvent]?
     /// 本句柄已观察到的最大日志长度;读的单调性靠它(storage.ts:89)。
-    nonisolated(unsafe) private var observedLength: Int
+    private nonisolated(unsafe) var observedLength: Int
     // 写 behind(storage.ts:90-95)
-    nonisolated(unsafe) private var buffered: [Buffered] = []
+    private nonisolated(unsafe) var buffered: [Buffered] = []
     /// 递增的窗口代号;`armedWindowID` 是还在等的那一代。到期火对着代号核对——显式排空或
     /// 更新一代已接管时,旧火静默(DSH 的 clearTimeout 的等价物,storage.ts:299-302)。
-    nonisolated(unsafe) private var windowCounter: UInt64 = 0
-    nonisolated(unsafe) private var armedWindowID: UInt64?
-    nonisolated(unsafe) private var drainPaused = false
-    nonisolated(unsafe) private var draining: DrainTask?
-    nonisolated(unsafe) private var closing: CloseTask?
-    nonisolated(unsafe) private var lease: SessionWriteLease?
+    private nonisolated(unsafe) var windowCounter: UInt64 = 0
+    private nonisolated(unsafe) var armedWindowID: UInt64?
+    private nonisolated(unsafe) var drainPaused = false
+    private nonisolated(unsafe) var draining: DrainTask?
+    private nonisolated(unsafe) var closing: CloseTask?
+    private nonisolated(unsafe) var lease: SessionWriteLease?
 
     /// 写缓冲里的一条:事件,与它进缓冲的时刻(单调毫秒;写得慢的报告从这里量起,写失败放回时原样带着)
     private struct Buffered: Sendable {
@@ -399,7 +399,7 @@ public final class JSONLSessionHandle: SessionHandle, @unchecked Sendable {
         guard let report = writeTiming.report, let first = since.min(), written - first > writeTiming.slowAfterMilliseconds,
               let head = events.first, let tail = events.last else { return }
         report("会话 \(id) 的事件 #\(head.seq.value)-#\(tail.seq.value)(\(events.count) 条)等了 \(written - first) ms 才落盘:"
-               + "最久的那条 \(started - first) ms 后才开始写,写盘用了 \(written - started) ms")
+            + "最久的那条 \(started - first) ms 后才开始写,写盘用了 \(written - started) ms")
     }
 
     /// 第一笔持久写之前拿到跨进程写锁(storage.ts:349-358):open 出来的写句柄在 open 时已持有;

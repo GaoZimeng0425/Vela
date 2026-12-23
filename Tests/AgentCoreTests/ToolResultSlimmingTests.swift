@@ -1,13 +1,12 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 工具结果瘦身(ADR-0024 4.8 第 4 条;第 6 节第 2 步验收:一条超长工具结果瘦身后,
 /// 记账数字随之下降,原结果仍在日志里)。
 @Suite("工具结果瘦身", .timeLimit(.minutes(1)))
 struct ToolResultSlimmingTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -59,7 +58,7 @@ struct ToolResultSlimmingTests {
     func acceptance() async throws {
         let session = try seededSession([.user("查日志"), call("c1"), result("c1", long(5_000)), .assistant(AssistantMessage(text: "看完了"))])
         let full = try resultEvent(session, "c1").seq
-        let slimmer = slimming(window: 4_000)  // 触发线 3200:瘦前约 7000(含新观察余量 2000),瘦后约 2100
+        let slimmer = slimming(window: 4_000) // 触发线 3200:瘦前约 7000(含新观察余量 2000),瘦后约 2100
         let before = session.events.count
         let report = slimmer.check(session, envelope: envelope)
         #expect(report.triggered)
@@ -113,8 +112,8 @@ struct ToolResultSlimmingTests {
         ])
         let report = slimming(window: 10).check(session, envelope: envelope)
         #expect(report.slimmedSeqs == [try resultEvent(session, "c2").seq])
-        #expect(report.stillOverTrigger)  // 还超:交给摘要(第 3 步)
-        #expect(session.events(of: "tool/result").count == 3)  // 两条原结果 + 一条短版
+        #expect(report.stillOverTrigger) // 还超:交给摘要(第 3 步)
+        #expect(session.events(of: "tool/result").count == 3) // 两条原结果 + 一条短版
     }
 
     @Test("历史里超阈值的一次全瘦,按历史顺序入账;效果分档与成败保留")
@@ -173,7 +172,7 @@ struct ToolResultSlimmingTests {
         let wide = ToolResultSlimming(budget: ContextBudget(windowTokens: 1),
                                       rules: .init(thresholdScalars: 10, headScalars: 50, tailScalars: 50))
         #expect(wide.shortVersion(of: String(repeating: "a", count: 60), fullAt: 1) == nil)
-        #expect(wide.shortVersion(of: String(repeating: "a", count: 10), fullAt: 1) == nil)  // 不超阈值
+        #expect(wide.shortVersion(of: String(repeating: "a", count: 10), fullAt: 1) == nil) // 不超阈值
     }
 
     @Test("接口报超长时不看触发线,超阈值的照样瘦")
@@ -235,13 +234,13 @@ struct ToolResultSlimmingTests {
     @Test("验收:同一场会话不再过早触发压缩(ADR-0026 第 10 节第 1 步);真实用量与估算同水平时照旧触发")
     func calibrationAvoidsEarlyCompaction() throws {
         let estimator = TokenEstimator()
-        let slimmer = slimming(window: 5_000)  // 触发线 4000
+        let slimmer = slimming(window: 5_000) // 触发线 4000
         let estimate = try anchorEstimate()
         // 锚点记的真实输入约为估算量的一半:校准后到不了触发线,什么都不动。
         // 改前只按字符估算:纯估算约 7000(含 2000 的新观察截图余量)过了线,这条会触发瘦身
         let source = try anchored(usageInput: estimate / 2)
         let calibrated = slimmer.check(source, envelope: envelope)
-        #expect(estimator.nextRequestTokens(try history(source), envelope: envelope) > slimmer.budget.triggerTokens)  // 纯估算确实过了线
+        #expect(estimator.nextRequestTokens(try history(source), envelope: envelope) > slimmer.budget.triggerTokens) // 纯估算确实过了线
         #expect(!calibrated.triggered)
         #expect(calibrated.slimmedSeqs.isEmpty)
         #expect(calibrated.tokensAfter == calibrated.tokensBefore)
@@ -262,6 +261,7 @@ struct ToolResultSlimmingTests {
             let reply = lock.withLock { seen.append(request.items); return replies.count > 1 ? replies.removeFirst() : replies[0] }
             return AsyncThrowingStream { $0.yield(.done(reply)); $0.finish() }
         }
+
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
@@ -288,12 +288,12 @@ struct ToolResultSlimmingTests {
         let session = try makeSession()
         _ = try await loop.run(session, opening: [OpeningInput(id: nil, text: "看日志")])
         #expect(model.requests.count == 2)
-        #expect(detail(model.requests[0].last) == nil)  // 第一步还没有工具结果
+        #expect(detail(model.requests[0].last) == nil) // 第一步还没有工具结果
         let secondResult = model.requests[1].first { if case .toolResult = $0 { return true }; return false }
         let full = try resultEvent(session, "c1").seq
         #expect(detail(secondResult) == Self.expectedShort(big, seq: full.value))
         #expect(session.loggedItems.contains(result("c1", big)))
-        #expect(session.loggedItems.filter { detail($0)?.contains("完整内容见") == true }.count == 1)  // 短版只有一条
+        #expect(session.loggedItems.filter { detail($0)?.contains("完整内容见") == true }.count == 1) // 短版只有一条
         let results = session.events(of: "tool/result")
         #expect(results.count == 2)
         #expect(results.last?.surfaceOp == .replace(startSeq: full, endSeq: full))

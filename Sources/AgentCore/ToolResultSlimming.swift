@@ -121,7 +121,7 @@ public struct ToolResultSlimming: Compacting {
 
     /// 短版正文:开头 + 「中间省略 N 字,完整内容见 #序号」+ 结尾。不超阈值、或短版不比原文短时返回 nil。
     func shortVersion(of detail: String, fullAt seq: Int) -> String? {
-        let count = detail.unicodeScalars.count  // 先数,超阈值才建数组(多数结果到这里就返回)
+        let count = detail.unicodeScalars.count // 先数,超阈值才建数组(多数结果到这里就返回)
         guard count > rules.thresholdScalars else { return nil }
         let scalars = Array(detail.unicodeScalars)
         let head = min(rules.headScalars, count)

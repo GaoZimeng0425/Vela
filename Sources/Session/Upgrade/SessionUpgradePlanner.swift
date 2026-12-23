@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 逐行 → 事件的规划(设计报告第 3 节的全部规则)。纯规划:不改盘、不改任何共享状态,
@@ -619,8 +619,8 @@ enum SessionUpgradePlanner {
             var anomaly: UpgradePlannedEvent?
             if let reason = degradeReason ?? (contiguous ? nil : "被盖清单在模型视图里不连续") {
                 anomaly = SessionUpgradePlanner.pluginEvent(.compactionAnomaly,
-                    .object(["detail": .string("替换条目 #\(ledgerSeq.map(String.init) ?? "?") 降级为普通追加:\(reason)")]),
-                    time: time)
+                                                            .object(["detail": .string("替换条目 #\(ledgerSeq.map(String.init) ?? "?") 降级为普通追加:\(reason)")]),
+                                                            time: time)
                 warnings.append("压缩映射降级:\(segmentID) #\(ledgerSeq.map(String.init) ?? "?"):\(reason)")
             }
             var surfaceOp: SurfaceOp?
@@ -677,7 +677,7 @@ enum SessionUpgradePlanner {
                     data: .assistantMessage(AssistantMessageData(
                         turn: turnStep.turn, step: turnStep.step,
                         message: SessionCore.AssistantMessage(id: messageID, content: content,
-                                                  source: ModelMessageSource(provider: "vela", model: model)),
+                                                              source: ModelMessageSource(provider: "vela", model: model)),
                         stream: [])),
                     surfaceOp: surfaceOp, sourceEventSeqs: sourceEventSeqs, time: time, ledgerSeq: ledgerSeq)
             case .toolResult(let callID, let name, let result):
@@ -736,7 +736,7 @@ enum SessionUpgradePlanner {
                     model: summary.model ?? "",
                     rawOutput: rawOutput,
                     llmStreamCall: llmStreamCall)),
-                    surfaceOp: nil, sourceEventSeqs: nil, time: time, ledgerSeq: entry.seq)
+                surfaceOp: nil, sourceEventSeqs: nil, time: time, ledgerSeq: entry.seq)
                 pendingSummaries[entry.seq] = (covered: summary.covered, eventSeq: eventSeq)
             case .compactionEnd(let end):
                 flushStep()

@@ -1,7 +1,7 @@
 import EventCore
 import Foundation
-import TestWaits
 import Testing
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -10,7 +10,6 @@ import Testing
 @MainActor
 @Suite("手机入口经打字", .timeLimit(.minutes(1)))
 struct PhoneInputViaTests {
-
     @Test("攒着的「待发送」行:手机来的标手机来源,窗口打的字照旧标打字")
     func unsentRowFollowsVia() {
         let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
@@ -35,7 +34,7 @@ struct PhoneInputViaTests {
         let byText = Dictionary(uniqueKeysWithValues: stored.map { (MainAgentPort.fields($0.body)["text"] ?? "", $0) })
         let phone = try #require(byText["手机说的一句"])
         #expect(MainAgentPort.fields(phone.body)["via"] == InputEntries.phoneVia)
-        #expect(phone.source == BuiltinRoutes.keyboardEntry)  // 来源章不变:信任与路由判断照旧
+        #expect(phone.source == BuiltinRoutes.keyboardEntry) // 来源章不变:信任与路由判断照旧
         let window = try #require(byText["窗口打的一句"])
         #expect(MainAgentPort.fields(window.body)["via"] == nil)
         #expect(window.source == BuiltinRoutes.keyboardEntry)

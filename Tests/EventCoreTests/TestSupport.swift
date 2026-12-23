@@ -53,7 +53,7 @@ func until(_ store: EventStore? = nil, _ condition: () async throws -> Bool,
            sourceLocation: SourceLocation = #_sourceLocation) async rethrows {
     let pulse = TestPulse.shared
     let forwarding = store.map { store in
-        let changes = store.changes()  // 先订阅再查条件:查完之后的写入一定叫得醒
+        let changes = store.changes() // 先订阅再查条件:查完之后的写入一定叫得醒
         return Task { for await _ in changes { pulse.fire() } }
     }
     defer { forwarding?.cancel() }
@@ -75,6 +75,7 @@ final class ProblemSink: @unchecked Sendable {
             TestPulse.shared.fire()
         }
     }
+
     var all: [EventCoreProblem] { lock.withLock { items } }
     var errors: [EventCoreProblem] { all.filter { $0.severity == .error } }
     var warnings: [EventCoreProblem] { all.filter { $0.severity == .warning } }

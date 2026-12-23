@@ -5,7 +5,6 @@ import Foundation
 /// CIDetector 解码(测试自证用)。视图层负责白底静区与最近邻放大——
 /// 这里输出的原生 CIImage 是每模块 1px。自 herdr 的 QrCode.swift 原样搬来。
 public enum QrCode {
-
     public static func image(for text: String) -> CIImage? {
         let filter = CIFilter(name: "CIQRCodeGenerator")
         // kCIInputMessageKey 未对 Swift 暴露,用字面量(CIQRCodeGenerator 的入参名)

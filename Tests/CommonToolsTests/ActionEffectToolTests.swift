@@ -1,11 +1,11 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import ProcessRunner
 import ScreenContext
 import ShortcutsBridge
-@testable import ComputerUse
+import Testing
 @testable import CommonTools
+@testable import ComputerUse
 
 /// 动作工具的效果分档接线(票 A-1):只断言 ToolResult.effect;
 /// ok 与 detail 的行为由既有测试钉住,这里不重复。
@@ -157,7 +157,7 @@ struct ActionEffectToolTests {
     @Test("ref 失效(快照已换代)→ rejected:换法重试安全")
     func staleRefIsRejected() async {
         let poster = StubPoster()
-        let empty = StubElements()  // 表里没有 e1 → staleRef
+        let empty = StubElements() // 表里没有 e1 → staleRef
         let result = await ClickTool(poster: poster, elements: empty).execute(
             ToolCall(name: "click", args: ["ref": "e1"]))
         #expect(result.effect == .rejected && !result.ok)
@@ -184,12 +184,12 @@ struct ActionEffectToolTests {
     @Test("quit_app 名字解析失败(没在运行/多个匹配)→ rejected,可换法")
     func quitMatchFailuresRejected() async {
         let catalog = StubCatalog()
-        catalog.running = []  // 没在运行
+        catalog.running = [] // 没在运行
         var result = await QuitAppTool(catalog: catalog).execute(
             ToolCall(name: "quit_app", args: ["name": "微信"]))
         #expect(result.effect == .rejected && !result.ok)
 
-        catalog.running = [  // 两个不同 app 都叫得上来 → 多匹配
+        catalog.running = [ // 两个不同 app 都叫得上来 → 多匹配
             RunningApp(pid: 1, name: "微信", aliases: ["chat"], isActive: false),
             RunningApp(pid: 2, name: "ChatApp", aliases: ["chat"], isActive: false),
         ]

@@ -57,8 +57,8 @@ struct PointingSnapshotTests {
         model.loaded = .screenshot
         let hosting = PointingToolbarHostingView(rootView: PointingToolbarView(model: model))
         let size = hosting.fittingSize
-        hosting.frame = NSRect(origin: .zero, size: size)  // 不铺满画布会裁成一角
-        #expect(size.width > size.height && size.width > 100)  // 三粒排开的一条
+        hosting.frame = NSRect(origin: .zero, size: size) // 不铺满画布会裁成一角
+        #expect(size.width > size.height && size.width > 100) // 三粒排开的一条
         let image = try render(hosting, size: size, background: NSColor.black)
         if let dir = ProcessInfo.processInfo.environment["VELA_OFFSCREEN_DIR"] {
             try writePNG(image, to: URL(fileURLWithPath: dir).appendingPathComponent("pointing-toolbar.png"))
@@ -78,7 +78,7 @@ struct PointingSnapshotTests {
         let view = PointingOverlayView(frame: NSRect(origin: .zero, size: size))
         panel.contentView = view
         view.loadedTool = { .screenshot }
-        view.primaryHeight = { size.height }  // 主屏高 = 画布高:屏幕点 (x,y) → 视图 (x, 高-y)
+        view.primaryHeight = { size.height } // 主屏高 = 画布高:屏幕点 (x,y) → 视图 (x, 高-y)
         var number = 0
         func event(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
             number += 1
@@ -86,11 +86,11 @@ struct PointingSnapshotTests {
                 with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
                 context: nil, eventNumber: number, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
         }
-        let down = NSPoint(x: 100, y: size.height - 60)    // 屏幕点 (100,60)
-        let up = NSPoint(x: 250, y: size.height - 240)     // 屏幕点 (250,240)
+        let down = NSPoint(x: 100, y: size.height - 60) // 屏幕点 (100,60)
+        let up = NSPoint(x: 250, y: size.height - 240) // 屏幕点 (250,240)
         view.mouseDown(with: try event(.leftMouseDown, at: down))
         view.mouseDragged(with: try event(.leftMouseDragged, at: NSPoint(x: down.x + 20, y: down.y - 30)))
-        view.mouseDragged(with: try event(.leftMouseDragged, at: up))  // 拖到终点再松开(真手势是连着的)
+        view.mouseDragged(with: try event(.leftMouseDragged, at: up)) // 拖到终点再松开(真手势是连着的)
         beforeUp?(view)
         view.mouseUp(with: try event(.leftMouseUp, at: up))
         return view
@@ -116,7 +116,7 @@ struct PointingSnapshotTests {
     private func brightness(_ color: NSColor) -> CGFloat {
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         color.usingColorSpace(.deviceRGB)?.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        return brightness * alpha  // 全透明按最暗算
+        return brightness * alpha // 全透明按最暗算
     }
 
     /// 亮度超过门槛的像素占比

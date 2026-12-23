@@ -1,5 +1,5 @@
-import SwiftUI
 import Speaker
+import SwiftUI
 
 /// 通用页:声音反馈开关。
 struct GeneralSettingsPage: View {

@@ -79,7 +79,7 @@ struct SystemProcessTests {
             try await process.output(within: .milliseconds(150))
         }
         if Self.perf { #expect(ContinuousClock.now - start < .seconds(1)) }
-        await Self.waitForExit(pid)  // 睡 600 秒的进程退出了:被杀了(没被杀则等不到,这个等待自己到点报红)
+        await Self.waitForExit(pid) // 睡 600 秒的进程退出了:被杀了(没被杀则等不到,这个等待自己到点报红)
     }
 
     @Test("忽略 TERM 的子孙进程:宽限期后整组强杀,一个都不留")

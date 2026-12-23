@@ -76,7 +76,7 @@ struct AgentProfileStoreTests {
             id: "x", draft: AgentProfileFile.parse(#"{"summary": "s", "systemPrompt": "p", "tools": ["type_text"], "mcp": ["notes"], "observesScreen": false, "maxConcurrent": 4}"#
                 .data(using: .utf8)!).get(), builtin: nil).get()
         #expect(limited == AgentProfile(id: "x", summary: "s", systemPrompt: "p", toolNames: ["type_text"], observesScreen: false,
-                                       maxConcurrent: 4, mcpServers: ["notes"]))
+                                        maxConcurrent: 4, mcpServers: ["notes"]))
     }
 
     @Test("skills、mcp 里重复的名字只留一个(同一个 skill 不拼两遍、同一台 server 不连两次)")
@@ -92,13 +92,13 @@ struct AgentProfileStoreTests {
         let draft = try AgentProfileFile.parse(#"{"skills": ["keep-case"]}"#.data(using: .utf8)!).get()
         let only = try AgentProfileStore.resolve(id: "rewrite", draft: draft, builtin: builtin).get()
         #expect(only == AgentProfile(id: "rewrite", summary: builtin.summary, systemPrompt: builtin.systemPrompt,
-                                    toolNames: ["type_text"], observesScreen: false, skillNames: ["keep-case"]))
+                                     toolNames: ["type_text"], observesScreen: false, skillNames: ["keep-case"]))
 
         let replaced = try AgentProfileStore.resolve(
             id: "rewrite", draft: AgentProfileFile.parse(#"{"systemPrompt": "新的提示词", "tools": "all", "mcp": ["dict"]}"#.data(using: .utf8)!).get(),
             builtin: builtin).get()
         #expect(replaced.systemPrompt == "新的提示词")
-        #expect(replaced.summary == builtin.summary)  // 没写的沿用
+        #expect(replaced.summary == builtin.summary) // 没写的沿用
         #expect(replaced.toolNames == nil)
         #expect(replaced.observesScreen == false)
         #expect(replaced.mcpServers == ["dict"])
@@ -118,10 +118,10 @@ struct AgentProfileStoreTests {
         let loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.added == ["research", "writer"])
         #expect(loaded.overridden == ["desktop"])
-        #expect(loaded.main == AgentProfile.main)  // 没有 main.json:内建的那份
+        #expect(loaded.main == AgentProfile.main) // 没有 main.json:内建的那份
         #expect(loaded.profiles.map(\.id) == ["desktop", "research", "rewrite", "writer"])
         #expect(loaded.profiles.first { $0.id == "desktop" }?.mcpServers == ["github"])
-        #expect(loaded.profiles.first { $0.id == "rewrite" } == AgentProfile.rewrite)  // 坏的没采用,内建的原样
+        #expect(loaded.profiles.first { $0.id == "rewrite" } == AgentProfile.rewrite) // 坏的没采用,内建的原样
         #expect(loaded.problems == [
             "board.json:「board」是系统留着的名字,换一个",
             "notes.txt:只认 .json 文件,一个文件一种 agent",
@@ -130,7 +130,7 @@ struct AgentProfileStoreTests {
         #expect(AgentProfileStore.load(from: dir.appendingPathComponent("nope")).profiles == AgentProfile.builtinWorkers)
         #expect(AgentProfileStore.reservedIDs.isSuperset(of: ["board", "app", "voice", "keyboard", "webhook", "schedule",
                                                               "progress", "completed", "stop"]))
-        #expect(!AgentProfileStore.reservedIDs.contains("main"))  // 它固定是主 Agent 自己那份配置的名字
+        #expect(!AgentProfileStore.reservedIDs.contains("main")) // 它固定是主 Agent 自己那份配置的名字
     }
 
     @Test("main.json 是主 Agent 的配置(ADR-0037):同一个格式,写了的换掉、没写的沿用内建;坏的不采用;用不上的字段写了算错;它不当干活 Agent")
@@ -143,8 +143,8 @@ struct AgentProfileStoreTests {
                   named: "main.json", in: dir)
         var loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.main == AgentProfile(id: "main", summary: builtin.summary, systemPrompt: "自己能做的自己做",
-                                           toolNames: ["dispatch_task", "mcp__pulse__*"], observesScreen: false, usesScreen: false,
-                                           skillNames: ["unslop"], mcpServers: ["pulse"]))
+                                            toolNames: ["dispatch_task", "mcp__pulse__*"], observesScreen: false, usesScreen: false,
+                                            skillNames: ["unslop"], mcpServers: ["pulse"]))
         #expect(loaded.overridden == ["main"])
         #expect(!loaded.profiles.contains { $0.id == "main" })
         #expect(loaded.problems.isEmpty)
@@ -153,7 +153,7 @@ struct AgentProfileStoreTests {
         try write(#"{"mcp": ["pulse"]}"#, named: "main.json", in: dir)
         loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.main == AgentProfile(id: "main", summary: builtin.summary, systemPrompt: builtin.systemPrompt,
-                                           observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
+                                            observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
 
         // 坏的:不采用,内建的原样,问题带文件名
         try write(#"{"mcp": ["Bad Name"]}"#, named: "main.json", in: dir)
@@ -190,7 +190,7 @@ struct AgentProfileStoreTests {
             userTableURL: TestTempRoot.url.appendingPathComponent("vela-none-\(UUID().uuidString)/routes.json"),
             rules: startup.rules)
         let load = loader.reload()
-        #expect(load.problems.filter { $0.severity == .error }.isEmpty)  // 「路由成环」的警告照旧有,不算错
+        #expect(load.problems.filter { $0.severity == .error }.isEmpty) // 「路由成环」的警告照旧有,不算错
         #expect(load.origin == .builtin)
         #expect(load.table.targets(forType: "task.research", source: "main").contains("research"))
 
