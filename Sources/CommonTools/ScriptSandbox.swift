@@ -60,20 +60,21 @@ final class ScriptSandbox: @unchecked Sendable {
     /// 这条命令的启动目标:套得上返回 sandbox-exec 的 argv,套不上退回 shell 本身。
     /// 自检(一份 profile 跑一条 /usr/bin/true)按进程只做一次,之后各实例直接读结果;
     /// 并发首跑最多把自检做两遍,结果一致,回报仍只出一次。
-    func launch(of shell: String, command: String) async -> (executable: String, arguments: [String]) {
+    /// 自检途中任务被取消就抛 `CancellationError`(命令也不用起了):没有结论,不记进共享表,下一条命令重新自检。
+    func launch(of shell: String, command: String) async throws -> (executable: String, arguments: [String]) {
         // 逃生口每个实例自己现读,在查共享表之前就短路:显式关掉只管这个实例,
         // 既不被同配置别人的「套上」带偏,也不把自己的「关」留给别人
         if environment["VELA_SCRIPT_SANDBOX"] == "0" {
             return target(for: .off(reason: nil), shell: shell, command: command)
         }
-        let settled = await Self.sharedPlan(for: self)
+        let settled = try await Self.sharedPlan(for: self)
         return target(for: settled, shell: shell, command: command)
     }
 
-    private static func sharedPlan(for sandbox: ScriptSandbox) async -> Plan {
+    private static func sharedPlan(for sandbox: ScriptSandbox) async throws -> Plan {
         let key = sandbox.cacheKey
         if let cached = sharedPlans.withLock({ $0[key] }) { return cached }
-        let plan = await sandbox.decide()
+        let plan = try await sandbox.decide()
         // 显式关掉的决定不进共享表(launch 已经短路过,这里是防御:真到了这里也不留)
         if case .off(nil) = plan { return plan }
         sharedPlans.withLock { $0[key] = plan }
@@ -96,7 +97,7 @@ final class ScriptSandbox: @unchecked Sendable {
         }
     }
 
-    private func decide() async -> Plan {
+    private func decide() async throws -> Plan {
         // 逃生口在这里也拦一道(launch 已先短路过):不算「套不上」,不报;sharedPlan 不会把它写进共享表
         guard environment["VELA_SCRIPT_SANDBOX"] != "0" else { return .off(reason: nil) }
         guard FileManager.default.isExecutableFile(atPath: executable) else {
@@ -108,6 +109,9 @@ final class ScriptSandbox: @unchecked Sendable {
             guard output.exitCode == 0 else {
                 return .off(reason: "自检没过(\(checkCommand) 退出 \(output.exitCode))")
             }
+        } catch let cancelled as CancellationError {
+            // 是这条命令不跑了,不是沙箱起不来:当成起不来会让之后的命令都不套
+            throw cancelled
         } catch {
             return .off(reason: "自检起不来:\(error.localizedDescription)")
         }

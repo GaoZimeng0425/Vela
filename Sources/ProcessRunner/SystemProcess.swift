@@ -16,8 +16,8 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
     private let stderrPipe: Pipe?
     /// 退出通知:terminationHandler 里 signal(为什么不用 waitUntilExit 见 waitForExit)
     private let exited: DispatchSemaphore
-    /// 信号目标:自成一组 → 负的组号(整组);否则只发给它本身
-    private let signalTarget: pid_t
+    /// 信号发给它(整组)
+    let group: ProcessGroup
     private let killGrace: Duration
     private let outputLimitBytes: Int
 
@@ -36,6 +36,7 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         let stdoutPipe = Pipe()
         let stderrPipe = mergeOutput ? nil : Pipe()
         let exited = DispatchSemaphore(value: 0)
+        let exitMark = ExitMark()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
@@ -49,18 +50,20 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         // 起跑前装退出通知(装晚了会错过):通知与 waitUntilExit 走的是同一套收割,
         // 但 waitUntilExit 在满载并行下会偶发不返回(本仓 Whois 实测挂死 1.5h,2026-12-22 的
         // 沙箱测试又复现:EOF 都到了它也不醒),terminationHandler 没这个毛病
-        process.terminationHandler = { _ in exited.signal() }
+        process.terminationHandler = { _ in
+            exitMark.set()
+            exited.signal()
+        }
         do {
             try process.run()
         } catch {
             throw ProcessRunError.launchFailed("\(executable): \(error.localizedDescription)")
         }
-        let pid = process.processIdentifier
         self.process = process
         self.stdoutPipe = stdoutPipe
         self.stderrPipe = stderrPipe
         self.exited = exited
-        self.signalTarget = getpgid(pid) == pid ? -pid : pid
+        self.group = ProcessGroup(leader: process.processIdentifier, leaderExit: exitMark)
         self.killGrace = killGrace
         self.outputLimitBytes = outputLimitBytes
     }
@@ -89,11 +92,11 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
 
     /// 整组 SIGTERM;`killGrace` 后整组 SIGKILL(组里没人了就是空操作)。
     public func terminate() {
-        let target = signalTarget
-        kill(target, SIGTERM)
+        let group = group
+        group.signal(SIGTERM)
         let graceNanos = Int(killGrace / .nanoseconds(1))
         DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(graceNanos)) {
-            kill(target, SIGKILL)
+            group.signal(SIGKILL)
         }
     }
 

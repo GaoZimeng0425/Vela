@@ -82,8 +82,17 @@ echo "==> 验证"
 codesign -dv "$APP" 2>&1 | grep -E "Identifier|TeamIdentifier|CDHash" || true
 echo "==> 退出正在运行的 Vela"
 osascript -e 'tell application id "com.gaozimeng.vela" to quit' 2>/dev/null || true
-sleep 1
-pkill -x Vela 2>/dev/null || true
+# 等它自己退完:退出时要先收掉还在跑的脚本命令(不理终止信号的满 1 秒才强杀)、写完记忆。
+# 最多等 8 秒,到点还在就强行结束
+waited=0
+while pgrep -x Vela >/dev/null && [ "$waited" -lt 40 ]; do
+  sleep 0.2
+  waited=$((waited + 1))
+done
+if pgrep -x Vela >/dev/null; then
+  echo "等了 8 秒 Vela 还没退完,强行结束"
+  pkill -x Vela 2>/dev/null || true
+fi
 
 echo "==> 安装到 $INSTALL_PATH"
 rm -rf "$INSTALL_PATH"

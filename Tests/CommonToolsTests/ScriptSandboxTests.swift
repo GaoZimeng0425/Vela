@@ -3,6 +3,7 @@ import Foundation
 import ProcessRunner
 import Testing
 import TestTempRoot
+import TestWaits
 @testable import CommonTools
 
 /// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节二期·甲,2026-12-22):只封敏感路径的写,其余照旧
@@ -146,6 +147,33 @@ struct ScriptSandboxTests {
         let result = try await run("echo x >> \(home.path)/.ssh/doomed", on: runner)
         #expect(result.exitCode == 0, "自检失败应退回不套:\(result.output)")
         #expect(box.all.count == 1 && box.all.first?.contains("自检") == true)
+    }
+
+    @Test("自检做到一半任务被取消:不算数、不报;下一条命令重新自检,照样套上")
+    func cancelledSelfCheckIsNotRemembered() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        // 自检命令换成一个脚本:头一回报个到就挂住(自己有 40 秒上限),放行以后一跑就过
+        let arrived = base.appendingPathComponent("arrived"), go = base.appendingPathComponent("go")
+        let check = base.appendingPathComponent("check.sh")
+        try "#!/bin/sh\n[ -e '\(go.path)' ] && exit 0\ntouch '\(arrived.path)'\nsleep 40\n"
+            .write(to: check, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: check.path)
+        let box = ReportBox()
+        let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            check: check.path, environment: [:], home: home, announce: { box.add($0) }))
+        let doomed = home.appendingPathComponent(".ssh/doomed")
+
+        let first = Task { try await runner.run(command: "echo x >> \(doomed.path)", timeout: .seconds(20)) }
+        #expect(await TestWaits.until(within: .seconds(9)) { FileManager.default.fileExists(atPath: arrived.path) })
+        first.cancel()
+        await #expect(throws: CancellationError.self) { try await TestWaits.result(first) }
+
+        try Data().write(to: go)
+        let second = try await run("echo y >> \(doomed.path)", on: runner)
+        #expect(second.exitCode != 0, "之后的命令应照样套上沙箱,实际写进去了:\(second.output)")
+        #expect(try String(contentsOf: doomed, encoding: .utf8) == "keep")
+        #expect(box.all.isEmpty, "取消不是沙箱起不来,不该报,实际:\(box.all)")
     }
 
     // MARK: - 家目录自身与符号链接条目

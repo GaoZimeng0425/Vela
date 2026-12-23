@@ -48,7 +48,7 @@ public struct ToolRegistry: ToolExecuting {
         self.specs = tools.map(\.spec).sorted { $0.name < $1.name }
     }
 
-    /// 全家桶(真机装配入口):九个动作工具 + wait_script(等 run_script 放后台的命令)+ 可选的 look 与 read_image
+    /// 全家桶(真机装配入口):九个动作工具 + wait_script 与 stop_script(等、停 run_script 放后台的命令)+ 可选的 look 与 read_image
     /// (给了视觉模型才有)与 find_control(给了查询器才有)。
     /// 元素操作按 ref 走 `elements`(与传感器共享同一快照器);
     /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
@@ -78,6 +78,7 @@ public struct ToolRegistry: ToolExecuting {
             RunShortcutTool(runner: shortcuts, foreground: foreground),
             RunScriptTool(runner: scripts, foreground: foreground),
             WaitScriptTool(),
+            StopScriptTool(),
         ]
         if let finder { actions.append(FindControlTool(find: finder, context: context)) } // 票 D1:定向查询
         let seeing: [any AgentTool] = vision.map { [LookTool(vision: $0, screenshot: screenshot), ReadImageTool(vision: $0)] } ?? []
