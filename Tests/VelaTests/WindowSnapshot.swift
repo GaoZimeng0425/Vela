@@ -6,7 +6,7 @@ import TestWaits
 /// 上屏留影:玻璃与渐变模糊离屏画不出来,得真的开窗。背后垫一扇自己的底窗(白 / 黑),只截本进程自己的窗口,
 /// 走系统给本进程自截的入口(`SCShareableContent.currentProcess`),不要录屏权限。
 /// 平时不跑:给了环境变量 VELA_CHAT_SHOTS(存图的目录)才开窗,窗口在屏幕右下角闪几秒。
-/// 用 `--filter WindowSnapshotTests` 单独跑:它真的开设置窗口、改层级,与比窗口次序的测试(ChatWindowPinTests)一起跑会互相干扰
+/// 用 `--filter SnapshotTests` 单独跑:它真的开设置窗口、改层级,与比窗口次序的测试(ChatWindowPinTests)一起跑会互相干扰
 @MainActor
 enum WindowSnapshot {
     nonisolated static let directory = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS"].map { URL(fileURLWithPath: $0) }

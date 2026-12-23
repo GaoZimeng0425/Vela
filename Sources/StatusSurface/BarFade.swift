@@ -90,11 +90,11 @@ private final class BarBlurAnchor: NSView {
         }
     }
 
-    /// 铺在这一段底下的滚动视图。遇到一个就不再往里找:回复里的代码块自己也是滚动视图;占不到一半宽的(侧栏)不算
+    /// 铺在这一段底下的滚动视图:把这一段整个铺满的才算。侧栏在旁边;浮在上面的卡片(审批卡、弹窗)长高了会伸进来一截,
+    /// 卡里的字不该跟着糊。遇到一个就不再往里找:回复里的代码块自己也是滚动视图
     private func scrollViews(in view: NSView) -> [NSScrollView] {
         if let scroll = view as? NSScrollView {
-            let covered = convert(scroll.bounds, from: scroll).intersection(bounds)
-            return covered.width > bounds.width / 2 && covered.height > 0 ? [scroll] : []
+            return convert(scroll.bounds, from: scroll).contains(bounds.insetBy(dx: 1, dy: 1)) ? [scroll] : []
         }
         return view.subviews.flatMap(scrollViews(in:))
     }

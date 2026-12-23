@@ -6,7 +6,7 @@ import TestWaits
 
 /// 条底下的过渡:内容往上滚进条里时一路变淡、同时糊开;停在最上面时不碰到过渡。
 /// 量的是离屏画出来的亮度:黑底上铺一整片白的内容,某一行有多亮就是内容在那儿剩几成。
-/// 糊开由系统合成,离屏画不出来,这里只认它铺在哪一段;糊成什么样看上屏留影(ChatWindowSnapshotTests)
+/// 糊开由系统合成,离屏画不出来,这里只认它铺在哪一段;糊成什么样看上屏留影(BarFadeSnapshotTests)
 @MainActor
 @Suite("条底下的过渡", .timeLimit(.minutes(1)))
 struct BarFadeTests {
@@ -47,9 +47,19 @@ struct BarFadeTests {
         #expect(await TestWaits.untilOnMain { blurs(in: window) == [CGRect(x: 0, y: 0, width: 520, height: 90)] }, "\(blurs(in: window))")
     }
 
+    @Test("浮在上面的卡片伸进这一段,卡里自己的滚动区不跟着糊")
+    func floatingCardStaysSharp() async throws {
+        // 离窗口顶 12、几乎一样宽:对话窗口里长到顶的审批卡、小窗口里的命令弹窗
+        let window = makeWindow(card: ScrollView { Color.gray.frame(height: 900) }.padding(12))
+        defer { window.close() }
+        #expect(await TestWaits.untilOnMain { !blurs(in: window).isEmpty })
+        window.setContentSize(NSSize(width: 520, height: 400)) // 再摆一次:卡片这时一定已经在窗口里了
+        #expect(await TestWaits.untilOnMain { blurs(in: window) == [CGRect(x: 0, y: 0, width: 520, height: 90)] }, "\(blurs(in: window))")
+    }
+
     // MARK: - 道具
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow(card: some View = EmptyView()) -> NSWindow {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 580), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -59,7 +69,8 @@ struct BarFadeTests {
         .scrollIndicators(.never)
         .modifier(BarFade())
         .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: barHeight) }
-        .background(.black))
+        .background(.black)
+        .overlay { card })
         window.contentView?.layoutSubtreeIfNeeded()
         return window
     }
