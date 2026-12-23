@@ -1,8 +1,8 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
 import StatusSurface
+import Testing
 @testable import Session
 
 /// 主 Agent 运行的生命周期:重新开始排进运行链、手动停止作废有记录、同一条输入只一轮、步数上限时插队格挪排队格。
@@ -36,7 +36,7 @@ struct MainAgentRunnerLifecycleTests {
         main.onRunningChanged = { running in
             guard !running, !injected else { return }
             injected = true
-            main.receive(Self.typed(2, "收尾时来的"))  // 上一次运行还在收尾
+            main.receive(Self.typed(2, "收尾时来的")) // 上一次运行还在收尾
         }
         main.receive(Self.typed(1, "第一句"))
         await main.settle()
@@ -117,9 +117,9 @@ struct MainAgentRunnerLifecycleTests {
         main.receive(Self.typed(2, "插一句"))
         model.release(1)
         await main.settle()
-        #expect(model.requests.count == 3)  // 第一步 → 收尾一问 → 新一轮
-        #expect(model.requests[1].tools.isEmpty)  // 收尾那一问不带工具,也还没读到插话:账上只有开头那句
-        #expect(userTexts(model.requests[1]).last == "〔打字 · event:1〕\n用户说:「做一步」")  // 账上只有开头那句
+        #expect(model.requests.count == 3) // 第一步 → 收尾一问 → 新一轮
+        #expect(model.requests[1].tools.isEmpty) // 收尾那一问不带工具,也还没读到插话:账上只有开头那句
+        #expect(userTexts(model.requests[1]).last == "〔打字 · event:1〕\n用户说:「做一步」") // 账上只有开头那句
         #expect(userTexts(model.requests[2]).last == "〔打字 · event:2〕\n用户说:「插一句」")
         #expect(!feed.messages.contains { $0.mark != nil })
     }
@@ -136,7 +136,7 @@ struct MainAgentRunnerLifecycleTests {
         let main = runner(model, feed: feed, tools: Refusing())
         main.receive(Self.typed(1, "做一步"))
         await model.waitForRequests(3)
-        main.receive(Self.typed(2, "插一句"))  // 第 3 步的回复还没交:插话要到下一个步边界才读,而第 3 步之后就收口了
+        main.receive(Self.typed(2, "插一句")) // 第 3 步的回复还没交:插话要到下一个步边界才读,而第 3 步之后就收口了
         model.release(3)
         await main.settle()
         // 连着 3 步被拦收口,发收尾一问(没读到插话);没读的插话挪到排队格,开新一轮读到
@@ -185,7 +185,7 @@ struct MainAgentRunnerLifecycleTests {
         main.afterLastTurn = {
             guard !injected else { return }
             injected = true
-            main.receive(Self.typed(2, "关口上来的"))  // 这次运行还没退出(active 仍是它)
+            main.receive(Self.typed(2, "关口上来的")) // 这次运行还没退出(active 仍是它)
         }
         main.receive(Self.typed(1, "第一句"))
         await main.settle()
@@ -201,7 +201,7 @@ struct MainAgentRunnerLifecycleTests {
         main.afterLastTurn = {
             guard !injected else { return }
             injected = true
-            main.receive(Self.typed(2, "收尾时插的"))  // 人说的话进插队格,可这时已经没有下一步了
+            main.receive(Self.typed(2, "收尾时插的")) // 人说的话进插队格,可这时已经没有下一步了
         }
         main.receive(Self.typed(1, "第一句"))
         await main.settle()
@@ -256,7 +256,7 @@ struct MainAgentRunnerLifecycleTests {
         await model.waitForRequests(1)
         #expect(!main.isAnsweringPerson)
         main.receive(Self.typed(2, "插一句"))
-        #expect(main.isAnsweringPerson)  // 同步:收下即占,不等循环读到
+        #expect(main.isAnsweringPerson) // 同步:收下即占,不等循环读到
         main.stop()
         model.release(1)
         await main.settle()
@@ -295,7 +295,7 @@ struct MainAgentRunnerLifecycleTests {
         let model = ControlledModel([ControlledModel.say("不该到这")])
         let main = runner(model, feed: feed)
         main.receive(Self.typed(1, "A"))
-        main.stop()  // 同一段同步代码里:这次运行排在运行链上,还没开始
+        main.stop() // 同一段同步代码里:这次运行排在运行链上,还没开始
         await main.settle()
         #expect(model.requests.isEmpty)
         #expect(await feedSettled { feed.messages.first?.mark == .unprocessed })
@@ -308,8 +308,8 @@ struct MainAgentRunnerLifecycleTests {
         let main = runner(ControlledModel([]))
         let limit = MainAgentRunner.receivedIDLimit
         for n in 1...(limit * 2 + 1) { #expect(main.remember("event:\(n)")) }
-        #expect(!main.remember("event:\(limit * 2 + 1)"))  // 最近的仍认得
-        #expect(main.remember("event:1"))  // 很早的已修剪掉
+        #expect(!main.remember("event:\(limit * 2 + 1)")) // 最近的仍认得
+        #expect(main.remember("event:1")) // 很早的已修剪掉
     }
 
     @Test("同一 id 第二次收:返回 false;第一次返回 true")

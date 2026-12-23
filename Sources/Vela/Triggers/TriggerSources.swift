@@ -327,7 +327,7 @@ final class TriggerSources: @unchecked Sendable {
                 DebugLog.write("Webhook 开始监听 127.0.0.1:\(actual)")
                 listened?(actual)
             } catch is CancellationError {
-                return  // 被停掉(退出或换端口时取消):不算没开起来,不提示
+                return // 被停掉(退出或换端口时取消):不算没开起来,不提示
             } catch {
                 // 没开起来:记成没在听,之后配置再变(哪怕端口没改)就再试一次
                 await withCheckedContinuation { continuation in

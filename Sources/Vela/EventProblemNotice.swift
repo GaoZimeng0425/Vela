@@ -1,5 +1,5 @@
-import Foundation
 import EventCore
+import Foundation
 import Session
 
 /// 事件地基的问题怎么告诉用户:一律记日志;只有路由表加载的错误与日志库读写错误弹浮窗,
@@ -47,7 +47,7 @@ final class EventProblemNotice: @unchecked Sendable {
         }
         guard let first = shown.first else { return }
         notify(shown.count == 1 ? first
-               : .error("路由表有 \(shown.count) 处错误:\(first.message)(其余见日志)", area: first.area))
+            : .error("路由表有 \(shown.count) 处错误:\(first.message)(其余见日志)", area: first.area))
     }
 
     private static func shouldShow(_ problem: EventCoreProblem) -> Bool {

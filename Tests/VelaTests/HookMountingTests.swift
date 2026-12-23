@@ -141,8 +141,8 @@ struct HookMountingTests {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
         try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "check_action", "input":
-            #"{"tool": "${call.name}", "ref": "${call.arguments.ref}"}"#
-            ]]]), to: kit.url)
+                #"{"tool": "${call.name}", "ref": "${call.arguments.ref}"}"#
+        ]]]), to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self) == ["MCP:lab/check_action"])
@@ -193,13 +193,13 @@ struct HookMountingTests {
         let kit = try make(reachable: ["lab"], reply: { _ in (Self.block, nil) })
         defer { clean(kit) }
         try write(try rules(["tools/pre-execute": [["server": "lab", "tool": "check_action", "input":
-            #"{"tool": "${call.nope}"}"#
-            ]]]), to: kit.url)
+                #"{"tool": "${call.nope}"}"#
+        ]]]), to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         let verdict = try await events.emit(CallWillExecute(step: 1, index: 0, call: click()))
         #expect(verdict == .noOpinion)
-        #expect(kit.lab.calls.isEmpty)  // 参数代不进去,不调
+        #expect(kit.lab.calls.isEmpty) // 参数代不进去,不调
         #expect(kit.notes.all == ["钩子 MCP:lab/check_action(tools/pre-execute)失败:载荷里没有「call.nope」"])
     }
 

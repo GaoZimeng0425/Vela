@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 主 Agent 的模拟工具:派活、停任务、翻记录、记笔记都记下来,交回一句与真实现同口吻的话。
 /// 活的结果不在这里出——任务剧本把「任务 t-N 完成:…」当下一轮的输入喂回去(真机上也是结果回来才叫醒主 Agent 开新的一轮)

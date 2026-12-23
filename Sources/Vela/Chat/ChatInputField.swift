@@ -19,7 +19,7 @@ struct ChatInputField: NSViewRepresentable {
     let onSubmit: () -> Void
     @Binding var height: CGFloat
     /// 「/ 与 $ 命令弹窗」:上报光标前的文字与失焦,弹窗开着时把上下键、回车、Tab、Esc 交给它(nil = 不接)
-    var menu: ComposerMenuModel? = nil
+    var menu: ComposerMenuModel?
 
     static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
     static let maxLines: CGFloat = 6
@@ -55,7 +55,7 @@ struct ChatInputField: NSViewRepresentable {
             textView.string = text
             coordinator.isProgrammatic = false
             if let menu, menu.state.isOpen { DispatchQueue.main.async { menu.close() } }
-            DispatchQueue.main.async { coordinator.recalculateHeight() }  // 不在视图更新中改高度状态
+            DispatchQueue.main.async { coordinator.recalculateHeight() } // 不在视图更新中改高度状态
         }
         if coordinator.lastFocusToken != focusToken {
             coordinator.lastFocusToken = focusToken
@@ -93,11 +93,11 @@ struct ChatInputField: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            if textView.hasMarkedText() { return false }  // 输入法还在组字:交给输入法
-            if parent.menu?.handle(selector) == true { return true }  // 命令弹窗开着:上下键、回车、Tab、Esc 归它
+            if textView.hasMarkedText() { return false } // 输入法还在组字:交给输入法
+            if parent.menu?.handle(selector) == true { return true } // 命令弹窗开着:上下键、回车、Tab、Esc 归它
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                textView.insertNewlineIgnoringFieldEditor(nil)  // ⇧回车:在光标处换行
+                textView.insertNewlineIgnoringFieldEditor(nil) // ⇧回车:在光标处换行
                 return true
             }
             parent.onSubmit()

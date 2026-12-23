@@ -14,7 +14,7 @@ struct AXUnverifiedTests {
         let outcome = await injector.inject("新文本")
 
         #expect(outcome == .injectedAXUnverified)
-        #expect(pasteboard.writeCalls.isEmpty)  // 未验证 ≠ 假成功:不降级回落
+        #expect(pasteboard.writeCalls.isEmpty) // 未验证 ≠ 假成功:不降级回落
         #expect(poster.cmdVCount == 0)
         #expect(poster.typedTexts.isEmpty)
     }

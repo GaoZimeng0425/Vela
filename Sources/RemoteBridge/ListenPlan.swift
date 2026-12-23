@@ -114,8 +114,7 @@ public struct ListenPlan: Sendable, Equatable {
             return .success(ListenPlan(bindings: [ListenBinding(network: .tailscale, host: ip)]))
         }
         if NetPolicy.isPrivateIPv4(host),
-            let own = facts.local.first(where: { NetPolicy.sameAddress($0.address, host) })
-        {
+           let own = facts.local.first(where: { NetPolicy.sameAddress($0.address, host) }) {
             return .success(ListenPlan(bindings: [ListenBinding(
                 network: LocalAddresses.isTunnelInterface(own.name) ? .feilian : .lan,
                 host: own.address)]))

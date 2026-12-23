@@ -35,10 +35,10 @@ struct PermissionStateTests {
         state.onChange { recorder.add($0) }
         #expect(state.alwaysRules == ["cmd-q"])
         #expect(state.allowAlways("run-script:git status"))
-        #expect(!state.allowAlways("run-script:git status"))  // 已经在清单里:不重复、不通知
+        #expect(!state.allowAlways("run-script:git status")) // 已经在清单里:不重复、不通知
         #expect(state.alwaysRules == ["cmd-q", "run-script:git status"])
         state.replaceAlwaysRules(["cmd-q"])
-        state.replaceAlwaysRules(["cmd-q"])  // 没变:不通知
+        state.replaceAlwaysRules(["cmd-q"]) // 没变:不通知
         state.replaceAlwaysRules([])
         #expect(state.alwaysRules.isEmpty)
         #expect(recorder.all == [
@@ -80,6 +80,7 @@ struct GatedPermissionsTests {
             lock.withLock { n += 1 }
             return .success("ok")
         }
+
         var count: Int { lock.withLock { n } }
     }
 
@@ -93,6 +94,7 @@ struct GatedPermissionsTests {
             lock.withLock { asked.append(alwaysRule) }
             return answer
         }
+
         var askedRules: [AlwaysRule?] { lock.withLock { asked } }
     }
 
@@ -116,7 +118,7 @@ struct GatedPermissionsTests {
     @Test("自动放行档:要确认的不问就过,记「自动放行」;规则表直接拒的照旧拒")
     func autoApprove() async throws {
         let inner = Inner()
-        let approver = Approver(.denied)  // 要是问了就会被拒
+        let approver = Approver(.denied) // 要是问了就会被拒
         let log = DecisionLog()
         let state = PermissionState()
         state.setMode(.autoApprove)
@@ -136,7 +138,7 @@ struct GatedPermissionsTests {
         let log = DecisionLog()
         let state = PermissionState(alwaysRules: ["run-script:git status"])
         let gated = executor(inner, approver, state, log: log)
-        #expect(try await gated.execute(script("git status -s")).ok)  // 同命令头
+        #expect(try await gated.execute(script("git status -s")).ok) // 同命令头
         #expect(approver.askedRules.isEmpty)
         #expect(log.all.map(\.outcome) == [.alwaysAllowed])
         #expect(log.all[0].ruleID == "run-script:git status")
@@ -163,10 +165,10 @@ struct GatedPermissionsTests {
         state.replaceAlwaysRules([])
         #expect(try await gated.execute(script("brew list", id: "e")).ok)
         #expect(log.all.last?.outcome == .remembered)
-        #expect(try await gated.execute(script("brew list --cask", id: "f")).ok)  // 清单已撤销、记忆里没有这一条:又问了
+        #expect(try await gated.execute(script("brew list --cask", id: "f")).ok) // 清单已撤销、记忆里没有这一条:又问了
         #expect(log.all.last?.outcome == .approved)
         #expect(log.all.last?.always == true)
-        #expect(state.alwaysRules == ["run-script:brew list"])  // 重新记进去的只有命令头
+        #expect(state.alwaysRules == ["run-script:brew list"]) // 重新记进去的只有命令头
     }
 
     @Test("点「放行」只记这次运行;清单不变")
@@ -198,10 +200,10 @@ struct GatedPermissionsTests {
         let approver = AnswersAfterStop()
         let log = DecisionLog()
         let state = PermissionState()
-        let memory = ApprovalMemory()  // 两次执行共用:记没记进运行内记忆看得出来
+        let memory = ApprovalMemory() // 两次执行共用:记没记进运行内记忆看得出来
         let gated = executor(inner, approver, state, log: log, memory: memory)
         let run = Task { try await gated.execute(script("git status", id: "a")) }
-        _ = await TestWaits.until { approver.isWaiting }  // 实现退化、一直不问时当场报红,而不是空转挂死
+        _ = await TestWaits.until { approver.isWaiting } // 实现退化、一直不问时当场报红,而不是空转挂死
         run.cancel()
         await #expect(throws: CancellationError.self) { try await TestWaits.result(run) }
         #expect(inner.count == 0)
@@ -238,9 +240,9 @@ struct GatedPermissionsTests {
         state.setMode(.autoApprove)
         let gated = executor(inner, approver, nil, log: log)
         #expect(try await gated.execute(script("git status", id: "a")).ok)
-        #expect(try await gated.execute(script("git status", id: "b")).ok)  // 这次运行内记住,不问
+        #expect(try await gated.execute(script("git status", id: "b")).ok) // 这次运行内记住,不问
         #expect(approver.askedRules.count == 1)
-        #expect(approver.askedRules.first.flatMap { $0 } == nil)  // 被问的那一次:没给「始终允许」
+        #expect(approver.askedRules.first.flatMap { $0 } == nil) // 被问的那一次:没给「始终允许」
         #expect(log.all.map(\.outcome) == [.approved, .remembered])
     }
 

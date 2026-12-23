@@ -1,12 +1,11 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 原地打转(2026-12-16):执行前被拦的调用记 refused;连着 3 步都没有执行就提前收口,结局 stuck。
 @Suite("原地打转提前收口", .timeLimit(.minutes(1)))
 struct StuckLoopTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -25,6 +24,7 @@ struct StuckLoopTests {
             }
             return AsyncThrowingStream { $0.yield(.done(reply)); $0.finish() }
         }
+
         var steps: Int { lock.withLock { n } }
     }
 
@@ -78,7 +78,7 @@ struct StuckLoopTests {
         let names = ["click", "click", "look", "click", "click", "look"]
         let (outcome, steps, _) = try await run(names, tools: Tools(refusing: ["click"]))
         #expect(!outcome.stuck)
-        #expect(steps == 7)  // 六步调用 + 收口
+        #expect(steps == 7) // 六步调用 + 收口
     }
 
     @Test("第 30 步恰好凑满 3 步被拦:报原地打转,不报到步数上限")
@@ -103,6 +103,7 @@ struct StuckLoopTests {
                 let reply = k > 5 ? AssistantMessage(text: "好") : AssistantMessage(text: "", calls: [ToolCall(id: "c\(k)", name: "click", args: [:])])
                 return AsyncThrowingStream { $0.yield(.done(reply)); $0.finish() }
             }
+
             var steps: Int { lock.withLock { n } }
         }
         let model = SteerAfterTwo(world.inbox)
@@ -122,7 +123,7 @@ struct StuckLoopTests {
         let (outcome, steps, session) = try await run(Array(repeating: "click", count: 5), tools: Failing())
         #expect(outcome.stuck && !outcome.hitStepLimit)
         #expect(outcome.stuckReason == .repeatedFailure)
-        #expect(steps == 3)  // 第 3 次失败后的步边界上收口
+        #expect(steps == 3) // 第 3 次失败后的步边界上收口
         #expect(paired(session))
     }
 

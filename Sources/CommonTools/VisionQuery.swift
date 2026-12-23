@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 把一张图连同问题发给视觉模型(look 与 read_image 共用):图从哪来、结果怎么措辞由各工具自己定。
 enum VisionQuery {

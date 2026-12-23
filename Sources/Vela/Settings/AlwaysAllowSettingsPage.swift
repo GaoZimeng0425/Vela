@@ -11,8 +11,8 @@ struct AlwaysAllowSettingsPage: View {
         Form {
             Section {
                 Text("权限档在对话窗口输入框下方切换:标准(要确认的动作弹审批卡)、自动放行(要确认的也不问)、"
-                     + "只读规划(只留看屏、查控件、查应用、打开应用)。每次启动回到「标准」;"
-                     + "定时与 Webhook 起头的任务始终按「标准」,也不套用下面的清单。")
+                    + "只读规划(只留看屏、查控件、查应用、打开应用)。每次启动回到「标准」;"
+                    + "定时与 Webhook 起头的任务始终按「标准」,也不套用下面的清单。")
                     .font(DesignTokens.Typography.body)
             } header: {
                 Text("权限档")
@@ -59,8 +59,8 @@ private struct RulesSection: View {
             Text("始终允许的规则")
         } footer: {
             Text("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后对得上的动作不再问。"
-                 + "撤销后这类动作下一次照旧弹审批卡。清单存在 ~/.vela/always-allow.json;"
-                 + "在 Vela 之外改过的不加载。")
+                + "撤销后这类动作下一次照旧弹审批卡。清单存在 ~/.vela/always-allow.json;"
+                + "在 Vela 之外改过的不加载。")
         }
     }
 }

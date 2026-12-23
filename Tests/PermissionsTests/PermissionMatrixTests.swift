@@ -4,7 +4,6 @@ import Testing
 /// 工单验收:状态判定矩阵(注入假 detector 闭包,覆盖 ok/undetermined/denied × 文案)。
 @MainActor
 struct PermissionMatrixTests {
-
     nonisolated static let triStates: [PermissionState] = [.ok, .undetermined, .denied]
 
     @Test(arguments: PermissionItem.allCases, triStates)

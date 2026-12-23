@@ -137,14 +137,14 @@ check "收尾应通过 rc=$rc" [ "$rc" = 0 ]
 check "收尾没提示" has "先把 develop 合进分支"
 refute "退回默认规则跑了 lint" [ -s "$LINT_LOG" ]
 
-# ── 格式检查(假的 swiftformat:含 BADFMT 的文件算没排版)──
+# ── 格式检查(假的 swiftformat:含 BADFMT 的文件算没排版;同真的一样报不带 /private 的路径)──
 cat >"$T/lintbin/swiftformat" <<'FAKE'
 #!/bin/sh
 rc=0
 for f; do
   case "$f" in *.swift) ;; *) continue ;; esac
   echo "fmt=$f" >>"$LINT_LOG"
-  if grep -q BADFMT "$f"; then echo "$PWD/$f:1:1: error: (indent) bad"; rc=1; fi
+  if grep -q BADFMT "$f"; then echo "${PWD#/private}/$f:1:1: error: (indent) bad"; rc=1; fi
 done
 exit $rc
 FAKE
@@ -161,6 +161,12 @@ git -C "$F" add -A
 commit_in "$F" bad
 check "应拦下" [ "$rc" != 0 ]
 check "没给修复命令" has "修复: swiftformat 'Sources/a b/c d.swift'"
+refute "输出里漏出临时目录" has "vela-lint."
+
+begin "install: 没有 .git-blame-ignore-revs 时 git blame 照常" "$L"
+check "没配 blame.ignoreRevsFile" git -C "$L" config blame.ignoreRevsFile
+refute "临时仓库不该有这个文件" [ -e "$L/.git-blame-ignore-revs" ]
+check "git blame 报错" git -C "$L" blame .swiftformat
 
 begin "format: 没装时提交放行、收尾中止;VELA_SKIP_LINT 跳过" "$L"
 run env PATH="$NO_LINT_PATH" git -C "$F" commit -qm nofmt

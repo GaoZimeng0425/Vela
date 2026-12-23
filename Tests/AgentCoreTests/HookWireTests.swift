@@ -7,7 +7,6 @@ import Testing
 /// MCP 那一侧(调 server、代入字段、hooks.json)在 `VelaTests` 里
 @Suite("外部挂钩的线格式", .timeLimit(.minutes(1)))
 struct HookWireTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     struct Bang: Error {}
@@ -85,15 +84,15 @@ struct HookWireTests {
     func callInput() {
         let call = ToolCall(id: "c1", name: "click", arguments: .object(["ref": .string("e3"), "n": .number(2)]))
         #expect(CallWillExecute(step: 3, index: 0, call: call).hookInput
-                == json(["step": .number(3), "index": .number(0),
-                         "call": json(["id": .string("c1"), "name": .string("click"),
-                                       "arguments": json(["ref": .string("e3"), "n": .number(2)])])]))
+            == json(["step": .number(3), "index": .number(0),
+                     "call": json(["id": .string("c1"), "name": .string("click"),
+                                   "arguments": json(["ref": .string("e3"), "n": .number(2)])])]))
     }
 
     @Test("没有值的可选字段不出现在载荷里;观察的截图是 base64")
     func optionalInput() {
         #expect(InputDidArrive(text: "任务", id: nil, seq: 4, opening: true).hookInput
-                == json(["text": .string("任务"), "seq": .number(4), "opening": .bool(true)]))
+            == json(["text": .string("任务"), "seq": .number(4), "opening": .bool(true)]))
         let jpeg = Data([0xFF, 0xD8, 0xFF])
         let input = ObservationWillRecord(step: 1, observation: Observation(text: "屏", imageJPEG: jpeg, capturedAt: 9)).hookInput
         #expect(input["observation"] == json(["text": .string("屏"), "capturedAt": .number(9),
@@ -117,14 +116,14 @@ struct HookWireTests {
         let ok = ToolResult(effect: .delivered, detail: "点了")
         #expect(RunDidStart(stepLimit: 30).hookInput == json(["stepLimit": .number(30)]))
         #expect(StepBoundary(step: 3, stepLimit: 30, previous: [CallOutcome(call: look, result: ok, delivered: true)],
-                            hasSteer: true, last: true).hookInput
+                             hasSteer: true, last: true).hookInput
                 == json(["step": .number(3), "stepLimit": .number(30),
                          "previous": .array([json(["call": HookWire.json(look), "result": HookWire.json(ok), "delivered": .bool(true)])]),
                          "hasSteer": .bool(true), "last": .bool(true)]))
         #expect(StepBoundary(step: 1, stepLimit: 30, previous: nil, hasSteer: false).hookInput["previous"] == nil)
         #expect(CompactionWillRun(step: 4, envelope: RequestEnvelope(system: "系统", runtimeContext: "状态", runFirstSeq: 7)).hookInput
-                == json(["step": .number(4), "envelope": json(["system": .string("系统"), "tools": .array([]), "observes": .bool(true),
-                                                              "runtimeContext": .string("状态"), "runFirstSeq": .number(7)])]))
+            == json(["step": .number(4), "envelope": json(["system": .string("系统"), "tools": .array([]), "observes": .bool(true),
+                                                           "runtimeContext": .string("状态"), "runFirstSeq": .number(7)])]))
         let controls = RequestControls(maxOutputTokens: 4096)
         let request = ModelRequest(system: "系统", items: [
             .user("任务"),
@@ -133,23 +132,23 @@ struct HookWireTests {
             .toolResult(callID: "b", name: "click", result: ok),
         ], controls: controls)
         #expect(RequestWillSend(step: 2, request: request, controls: controls).hookInput
-                == json(["step": .number(2), "controls": HookWire.json(controls),
-                         "request": json(["system": .string("系统"), "tools": .array([]), "items": .array([
-                             json(["role": .string("user"), "text": .string("任务")]),
-                             json(["role": .string("observation"), "text": .string("屏"), "capturedAt": .number(5)]),
-                             json(["role": .string("assistant"), "text": .string("看"), "calls": .array([HookWire.json(click)])]),
-                             json(["role": .string("toolResult"), "callID": .string("b"), "name": .string("click"), "result": HookWire.json(ok)]),
-                         ])])]))
+            == json(["step": .number(2), "controls": HookWire.json(controls),
+                     "request": json(["system": .string("系统"), "tools": .array([]), "items": .array([
+                         json(["role": .string("user"), "text": .string("任务")]),
+                         json(["role": .string("observation"), "text": .string("屏"), "capturedAt": .number(5)]),
+                         json(["role": .string("assistant"), "text": .string("看"), "calls": .array([HookWire.json(click)])]),
+                         json(["role": .string("toolResult"), "callID": .string("b"), "name": .string("click"), "result": HookWire.json(ok)]),
+                     ])])]))
         #expect(RequestDidFail(step: 2, attempt: 1, error: Bang()).hookInput
-                == json(["step": .number(2), "attempt": .number(1), "error": json(["message": .string("Bang()")])]))
+            == json(["step": .number(2), "attempt": .number(1), "error": json(["message": .string("Bang()")])]))
         #expect(ReplyWillRecord(step: 5, reply: AssistantMessage(text: "先看", calls: [click], reasoning: "想一想"), wrapUp: true).hookInput
-                == json(["step": .number(5), "wrapUp": .bool(true),
-                         "reply": json(["text": .string("先看"), "calls": .array([HookWire.json(click)]), "reasoning": .string("想一想")])]))
+            == json(["step": .number(5), "wrapUp": .bool(true),
+                     "reply": json(["text": .string("先看"), "calls": .array([HookWire.json(click)]), "reasoning": .string("想一想")])]))
         #expect(PlanCalls(step: 1, calls: [look, click], declarations: [CallDeclaration(needsFreshObservation: true, runsConcurrently: false)]).hookInput
-                == json(["step": .number(1), "calls": .array([HookWire.json(look), HookWire.json(click)]),
-                         "declarations": .array([json(["needsFreshObservation": .bool(true), "runsConcurrently": .bool(false)])])]))
+            == json(["step": .number(1), "calls": .array([HookWire.json(look), HookWire.json(click)]),
+                     "declarations": .array([json(["needsFreshObservation": .bool(true), "runsConcurrently": .bool(false)])])]))
         #expect(ResultWillRecord(step: 1, call: click, result: ok).hookInput
-                == json(["step": .number(1), "call": HookWire.json(click), "result": HookWire.json(ok)]))
+            == json(["step": .number(1), "call": HookWire.json(click), "result": HookWire.json(ok)]))
         #expect(Executing(step: 1, call: click).hookInput == json(["step": .number(1), "call": HookWire.json(click)]))
         #expect(ToolFinished(call: click, result: ok).hookInput == json(["call": HookWire.json(click), "result": HookWire.json(ok)]))
         #expect(Thinking(step: 1).hookInput == json(["step": .number(1)]))
@@ -207,7 +206,7 @@ struct HookWireTests {
         let swapped = ObservationEdit(hookJSON: json(["observation": json(["text": .string("换成这个"), "image": .string(encoded)])]))
         #expect(swapped?.replacement == Observation(text: "换成这个", imageJPEG: jpeg))
         #expect(ObservationEdit(hookJSON: json(["observation": json(["text": .string("只有字")])]))?.replacement
-                == Observation(text: "只有字"))
+            == Observation(text: "只有字"))
         #expect(ObservationEdit(hookJSON: json(["observation": json(["text": .string("图坏了"), "image": .string("%%%")])])) == nil)
         #expect(ObservationEdit(hookJSON: json(["observation": json(["image": .string(encoded)])])) == nil)
     }
@@ -215,8 +214,8 @@ struct HookWireTests {
     @Test("请求发出前:只认三项控制项;小数、非正数的上限翻译不成")
     func controls() {
         #expect(RequestControls(hookJSON: json(["controls": json(["maxOutputTokens": .number(4096), "thinking": .bool(false),
-                                                                "thinkingEffort": .string("low")])]))
-                == RequestControls(maxOutputTokens: 4096, thinking: false, thinkingEffort: "low"))
+                                                                  "thinkingEffort": .string("low")])]))
+            == RequestControls(maxOutputTokens: 4096, thinking: false, thinkingEffort: "low"))
         #expect(RequestControls(hookJSON: json(["controls": nothing])) == nil)
         #expect(RequestControls(hookJSON: json(["controls": json(["maxOutputTokens": .number(1.5)])])) == nil)
         #expect(RequestControls(hookJSON: json(["controls": json(["maxOutputTokens": .number(0)])])) == nil)
@@ -240,7 +239,7 @@ struct HookWireTests {
     @Test("回复入账前只能减:留下的调用是原回复里的一段,文字是原文删出来的")
     func replyEdit() {
         let original = AssistantMessage(text: "先看,再点", calls: [ToolCall(id: "a", name: "look"), ToolCall(id: "b", name: "click"),
-                                                                   ToolCall(id: "c", name: "type_text")])
+                                                               ToolCall(id: "c", name: "type_text")])
         let kept = ReplyEdit(hookJSON: json(["keepCalls": .array([.number(0), .number(2)])]), keeping: original)
         #expect(kept?.replacement?.calls.map(\.name) == ["look", "type_text"])
         #expect(ReplyEdit(hookJSON: json(["text": .string("看点")]), keeping: original)?.replacement?.text == "看点")
@@ -248,14 +247,14 @@ struct HookWireTests {
         // 序号越界取不到;先后颠倒、文字不是原文删出来的,取得到但校验不过(挂的那一层当翻译不成)
         #expect(ReplyEdit(hookJSON: json(["keepCalls": .array([.number(3)])]), keeping: original) == nil)
         #expect(ReplyEdit(hookJSON: json(["keepCalls": .array([.number(2), .number(0)])]), keeping: original)?
-                .validates(against: original) == false)
+            .validates(against: original) == false)
         #expect(ReplyEdit(hookJSON: json(["text": .string("加了一句")]), keeping: original)?.validates(against: original) == false)
     }
 
     @Test("调用编排:每个调用执行、一起执行或不执行;序号越界、别的写法翻译不成")
     func callPlan() {
         let plan = CallPlan(hookJSON: json(["verdicts": json(["0": .string("run"), "1": .string("runTogether"),
-                                                            "2": json(["skip": .string("排在会改屏幕的动作后面")])])]), total: 3)
+                                                              "2": json(["skip": .string("排在会改屏幕的动作后面")])])]), total: 3)
         #expect(plan?.verdicts[0] == .run)
         #expect(plan?.verdicts[1] == .runTogether)
         #expect(plan?.verdicts[2] == .skip(ToolResult(effect: .refused, detail: "排在会改屏幕的动作后面")))
@@ -271,7 +270,7 @@ struct HookWireTests {
         #expect(CallBlock(hookJSON: nothing) == nil)
         let encoded = Data([0x03]).base64EncodedString()
         #expect(ResultEdit(hookJSON: json(["detail": .string("改过的回喂"), "image": .string(encoded)]))
-                == ResultEdit(detail: "改过的回喂", image: Data([0x03])))
+            == ResultEdit(detail: "改过的回喂", image: Data([0x03])))
         #expect(ResultEdit(hookJSON: json(["image": .string("%%%")])) == nil)
         #expect(ResultEdit(hookJSON: nothing) == nil)
         let again = TurnEndDecision(hookJSON: json(["again": json(["perStep": .array([.string("再查一遍")])]),
@@ -290,20 +289,20 @@ struct HookWireTests {
         let modern = json(["hookSpecificOutput": json(["permissionDecision": .string("deny"),
                                                        "permissionDecisionReason": .string("新写法")])])
         #expect(CallBlock(hookJSON: HookWire.compat(modern, event: CallWillExecute.name, input: nothing))
-                == .block(detail: "新写法"))
+            == .block(detail: "新写法"))
         let input = PlanCalls(step: 1, calls: [ToolCall(id: "a", name: "look"), ToolCall(id: "b", name: "click")]).hookInput
         #expect(CallPlan(hookJSON: HookWire.compat(blocked, event: PlanCalls.name, input: input), total: 2)?.closes == true)
         let stopped = json(["continue": .bool(false)])
         #expect(StepDecision(hookJSON: HookWire.compat(stopped, event: StepBoundary.name, input: nothing))?.ending?.reason
-                == "钩子要求这一轮到此为止")
+            == "钩子要求这一轮到此为止")
         let context = json(["additionalContext": .array([.string("甲"), .string("乙")])])
         #expect(AddedEntries(hookJSON: HookWire.compat(context, event: InputDidArrive.name, input: nothing))
-                == AddedEntries(["甲", "乙"]))
+            == AddedEntries(["甲", "乙"]))
         // 空的话不追加:只给了一个空串就是追加零条;夹在中间的空串略过
         #expect(AddedEntries(hookJSON: HookWire.compat(json(["additionalContext": .string("")]), event: InputDidArrive.name, input: nothing))
-                == .noOpinion)
+            == .noOpinion)
         #expect(AddedEntries(hookJSON: HookWire.compat(json(["additionalContext": .array([.string(""), .string("甲")])]),
-                                                      event: InputDidArrive.name, input: nothing)) == AddedEntries(["甲"]))
+                                                       event: InputDidArrive.name, input: nothing)) == AddedEntries(["甲"]))
         // 别的点不映射:原样交回,翻译不出就是没有结论
         #expect(ResultEdit(hookJSON: HookWire.compat(blocked, event: ResultWillRecord.name, input: nothing)) == nil)
     }
@@ -333,7 +332,7 @@ struct HookWireTests {
         #expect(StepDecision(hookJSON: try #require(try decoded(StepBoundary.name)))?.ending?.reason == "钩子没回话")
         #expect(CompactionDecision(hookJSON: try #require(try decoded(CompactionWillRun.name))) == .skipCompaction)
         #expect(TurnEndDecision(hookJSON: try #require(try decoded(TurnWillEnd.name)))
-                == .onceMore(tail: TailAddition(perStep: ["钩子没回话"]), added: .noOpinion))
+            == .onceMore(tail: TailAddition(perStep: ["钩子没回话"]), added: .noOpinion))
         #expect(RetryDecision(hookJSON: try #require(try decoded(RequestDidFail.name))) == .giveUp)
     }
 

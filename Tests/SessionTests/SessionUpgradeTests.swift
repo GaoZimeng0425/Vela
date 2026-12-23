@@ -1,8 +1,8 @@
-import XCTest
-import Foundation
-import TestTempRoot
 import AgentCore
+import Foundation
 import SessionCore
+import TestTempRoot
+import XCTest
 @testable import Session
 
 // 旧记录 → 新事件日志转换器的手造测试(设计报告第 5 节):fixture 用现有的 JournalLine 等 Codable
@@ -196,7 +196,7 @@ final class SessionUpgradeTests: XCTestCase {
             line(a, 2, userItem(said("你好"), inboxId: "event:1", ledgerSeq: 1), at(2)),
             line(a, 3, requestEntry(2, system: "SYS", tools: [tool], memoryCatalog: "MEMORY"), at(3)),
             line(a, 4, assistantItem("好的,我看一下", calls: [ToolCall(id: "call-1", name: "look",
-                                                                      arguments: .object(["what": .string("screen")]))],
+                                                                 arguments: .object(["what": .string("screen")]))],
                                      ledgerSeq: 3, requestSeq: 2, sentSeqs: [1], usage: .init(input: 100, output: 10),
                                      runtimeContext: "RUNTIME"), at(4)),
             line(a, 5, .gate(GateDecision(callID: "call-1", tool: "look", ruleID: "r1", reason: "需要放行",
@@ -960,7 +960,7 @@ final class SessionUpgradeTests: XCTestCase {
         for id in [older, head] {
             XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("\(id).jsonl").path), id)
             XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(id, isDirectory: true)
-                .appendingPathComponent("utterance-0.wav").path), id)
+                    .appendingPathComponent("utterance-0.wav").path), id)
             XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent(id, isDirectory: true).path), id)
         }
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(head).jsonl").path))
@@ -1000,7 +1000,7 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertTrue(report.succeeded, "按正常流程重转应当通过:\(report.failures.map(\.sessionID))")
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent(SessionUpgrade.archiveDirName)
-            .appendingPathComponent("\(a).jsonl").path))
+                .appendingPathComponent("\(a).jsonl").path))
         XCTAssertFalse(fm.fileExists(atPath: staging.appendingPathComponent("\(a).jsonl").path))
     }
 
@@ -1033,7 +1033,7 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertTrue(report.warnings.contains { $0.contains("恢复:补做提交") }, "\(report.warnings)")
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent("\(a).jsonl").path))
         XCTAssertTrue(fm.fileExists(atPath: archive.appendingPathComponent(a, isDirectory: true)
-            .appendingPathComponent("utterance-0.wav").path))
+                .appendingPathComponent("utterance-0.wav").path))
         XCTAssertFalse(fm.fileExists(atPath: attachments.path))
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("\(a).jsonl").path))
     }
@@ -1071,8 +1071,8 @@ final class SessionUpgradeTests: XCTestCase {
             // 瘦身短版:只盖一条、无留底序号;替换事件除 content 外逐字段必须与被盖节点一致。
             line(a, 5, .item(ItemRecord(item: .toolResult(callID: "c1", name: "look",
                                                           result: ToolResult(ok: true, detail: "退出码 0(已瘦身)")),
-                                        ms: 55, ledgerSeq: 5,
-                                        mark: .replace(firstSeq: 4, lastSeq: 4, anchorSeq: 4))), at(5)),
+                ms: 55, ledgerSeq: 5,
+                mark: .replace(firstSeq: 4, lastSeq: 4, anchorSeq: 4))), at(5)),
             line(a, 6, sessionEnd(.done), at(6)),
         ])
         let (items, events, staging) = try await convert(root)
@@ -1269,7 +1269,7 @@ final class SessionUpgradeTests: XCTestCase {
         let staging = root.appendingPathComponent(UpgradePaths.stagingDirectoryName, isDirectory: true)
         // 提交第一步就失败(磁盘满这类):核对都过了,这一场在报告里单列成「做到一半」;旧文件一个没动
         let report = try await SessionUpgrade.process(journalRoot: root, stagingRoot: staging,
-                                                       archiveDirName: SessionUpgrade.archiveDirName) { _, _ in
+                                                      archiveDirName: SessionUpgrade.archiveDirName) { _, _ in
             throw CocoaError(.fileWriteOutOfSpace)
         }
         XCTAssertTrue(report.succeeded, "\(report.warnings)")
@@ -1286,4 +1286,3 @@ final class SessionUpgradeTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent(SessionUpgrade.archiveDirName).appendingPathComponent("\(older).jsonl").path))
     }
 }
-

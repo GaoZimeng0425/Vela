@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Provider
 
 /// 思考回传(ADR-0026 第 5 节):开关默认关,关着时与从前逐字相同;开着时流里的 reasoning_content 原样存进回复,

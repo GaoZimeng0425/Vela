@@ -40,8 +40,8 @@ struct SecretRedactorReplacingTests {
 
     @Test("低置信:.high 圈不住裸长串,原样留着;默认(.low)照换")
     func lowConfidenceBareStrings() {
-        let mixed32 = "一段 RhK9m2XpQvB7nLw3Jc8TdF5sYhG4uA1z 结束"  // 32 位大小写数字混合,前后没有键名
-        let forty = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"      // 恰好 40 位
+        let mixed32 = "一段 RhK9m2XpQvB7nLw3Jc8TdF5sYhG4uA1z 结束" // 32 位大小写数字混合,前后没有键名
+        let forty = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" // 恰好 40 位
         for text in [mixed32, forty] {
             let kept = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { _ in "X" }
             #expect(kept == text)

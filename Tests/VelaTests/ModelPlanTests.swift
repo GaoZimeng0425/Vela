@@ -1,8 +1,8 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import Provider
 import SecretVault
+import Testing
 @testable import Vela
 
 @Suite("模型装配:用哪个地址、key、名字")

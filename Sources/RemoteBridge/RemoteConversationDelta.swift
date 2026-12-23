@@ -14,7 +14,6 @@ import RemoteBridgeProto
 ///   所以账里会有手机没收下的行:插在快照页之前的中段行(如压缩的分隔行)不翻页就不补,翻页或整份替换时补齐。
 ///   (这次有草稿就带,没有就缺省 = 撤了)。
 public enum RemoteConversationDelta {
-
     /// 对一次的结果
     public enum Outcome: Equatable, Sendable {
         /// 按序下发的事件(空 = 什么都没变)

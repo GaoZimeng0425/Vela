@@ -176,10 +176,10 @@ struct MemoryStoreTests {
     func lastCompleteSectionWins() throws {
         let store = makeStore()
         let full = MemoryMarkdown.render(sampleArchive(), archivedAt: at())
-        let half = String(full.prefix { $0 != "步" })  // 截在「步骤」之前:没有「原文」一行
+        let half = String(full.prefix { $0 != "步" }) // 截在「步骤」之前:没有「原文」一行
         try FileManager.default.createDirectory(at: store.tasksDirectory, withIntermediateDirectories: true)
         try (half + "\n" + full + "\n" + half).write(to: store.tasksDirectory.appendingPathComponent("2026-12.md"),
-                                                       atomically: false, encoding: .utf8)
+                                                     atomically: false, encoding: .utf8)
         #expect(store.entries().count == 1)
         #expect(store.taskArchive(taskID: "t-8f3a00000000") == sampleArchive())
     }

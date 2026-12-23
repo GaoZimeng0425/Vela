@@ -9,9 +9,9 @@ struct MixedTextMetricTests {
     @Test("分词:中文按字、连续拉丁/数字按词、标点(含连字符与全角)忽略、大小写不敏感")
     func tokens() {
         #expect(MixedTextMetric.tokens("把 SwiftUI 的 view 重构一下") ==
-                ["把", "swiftui", "的", "view", "重", "构", "一", "下"])
+            ["把", "swiftui", "的", "view", "重", "构", "一", "下"])
         #expect(MixedTextMetric.tokens("你好,世界!Hello, GPT-4。") ==
-                ["你", "好", "世", "界", "hello", "gpt", "4"])
+            ["你", "好", "世", "界", "hello", "gpt", "4"])
         #expect(MixedTextMetric.tokens("") == [])
         #expect(MixedTextMetric.tokens("…—「」") == [])
     }
@@ -60,12 +60,12 @@ struct BaselineCorpusTests {
         let dir = try makeDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         try Data([0]).write(to: dir.appending(path: "02-b.wav"))
-        try Data([0]).write(to: dir.appending(path: "10-c.wav"))   // 排序按名:10 在 02 后
+        try Data([0]).write(to: dir.appending(path: "10-c.wav")) // 排序按名:10 在 02 后
         try write("打开备忘录\n", "02-b.txt", to: dir)
         try write("重构一下", "10-c.txt", to: dir)
         try Data([0]).write(to: dir.appending(path: "03-孤儿.wav"))
         try write("没有录音", "04-孤儿.txt", to: dir)
-        try write("不是语料", "README.md", to: dir)                  // 无关扩展名忽略
+        try write("不是语料", "README.md", to: dir) // 无关扩展名忽略
 
         let (items, orphans) = try BaselineCorpus.load(dir: dir)
         #expect(items.map(\.id) == ["02-b", "10-c"])
@@ -90,7 +90,7 @@ struct BaselineCorpusTests {
         let dir = try makeDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         try Data([0xFF, 0xFE, 0x00]).write(to: dir.appending(path: "a.wav"))
-        try Data([0xFF, 0xFE, 0xD8, 0x00]).write(to: dir.appending(path: "a.txt"))  // 非 UTF-8
+        try Data([0xFF, 0xFE, 0xD8, 0x00]).write(to: dir.appending(path: "a.txt")) // 非 UTF-8
         #expect(throws: (any Error).self) { _ = try BaselineCorpus.load(dir: dir) }
     }
 

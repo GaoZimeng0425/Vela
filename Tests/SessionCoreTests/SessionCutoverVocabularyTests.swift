@@ -72,7 +72,7 @@ struct CutoverRuntimeContextSourceTests {
         let message = observation("屏幕 A", id: "o1")
         #expect(try encodedJSON(message.source) == .object(["kind": .string("runtime-context")]))
         #expect(try encodedJSON(message.source)
-                == (try encodedJSON(MessageSource.unknown(kind: "runtime-context", fields: .object(["kind": .string("runtime-context")])))))
+            == (try encodedJSON(MessageSource.unknown(kind: "runtime-context", fields: .object(["kind": .string("runtime-context")])))))
         let back = try JSONDecoder().decode(UserMessage.self, from: JSONEncoder().encode(message))
         guard case .runtimeContext(let source) = back.source else { return #expect(Bool(false)) }
         #expect(source.form == nil && source.sections == nil && source.summary == nil)
@@ -86,11 +86,11 @@ struct CutoverRuntimeContextSourceTests {
         guard case .unknown(let kind, let fields) = message.source else { return #expect(Bool(false)) }
         #expect(kind == "runtime-context")
         let session = try SessionLog(id: "s")
-        try session.append(.userMessage(message), surfaceOp: .append)  // 不按不认识的形态校验字段
+        try session.append(.userMessage(message), surfaceOp: .append) // 不按不认识的形态校验字段
         let back = try JSONDecoder().decode(UserMessage.self, from: JSONEncoder().encode(message))
         #expect(back == message)
         #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(fields))
-                == JSONValue.parse(#"{"kind":"runtime-context","form":"timeline","events":[1,2]}"#))
+            == JSONValue.parse(#"{"kind":"runtime-context","form":"timeline","events":[1,2]}"#))
     }
 
     @Test("带形态的来源往返不丢字段")
@@ -133,8 +133,8 @@ struct CutoverRuntimeContextSourceTests {
         _ = try session.append(.userMessage(makeUser("查一下屏幕", id: "u1")), surfaceOp: .append)
         let first = try session.append(.userMessage(observation("屏幕 A", id: "o1")), surfaceOp: .append)
         let second = try session.append(.userMessage(observation("屏幕 B", id: "o2")),
-                                         surfaceOp: .replace(startSeq: first.seq, endSeq: first.seq),
-                                         sourceEventSeqs: [first.seq])
+                                        surfaceOp: .replace(startSeq: first.seq, endSeq: first.seq),
+                                        sourceEventSeqs: [first.seq])
         let third = try session.append(.userMessage(observation("屏幕 C", id: "o3")),
                                        surfaceOp: .replace(startSeq: second.seq, endSeq: second.seq),
                                        sourceEventSeqs: [second.seq])
@@ -177,7 +177,7 @@ struct TurnBoundaryProjectionTests {
         #expect(TurnBoundaryProjection.key == "turnBoundary")
         #expect(TurnBoundaryProjection.stateVersion == 2)
         #expect(TurnBoundaryProjection.initialState(header: header, inheritedEventCount: SessionLogOffset(unvalidated: 0))
-                == TurnBoundaryState())
+            == TurnBoundaryState())
     }
 
     @Test("折算逐条对照 projection.ts:35-54")
@@ -224,12 +224,12 @@ struct TurnBoundaryProjectionTests {
         try appendTurnStart(session, turn: 2)
         let state = try handle.stateOf(session)
         #expect(state == TurnBoundaryState(openTurnStartSeq: 4, lastStepStartSeq: 1,
-                                          lastStepBoundary: StepBoundaryMark(kind: .end, seq: 2), lastTurn: 2))
+                                           lastStepBoundary: StepBoundaryMark(kind: .end, seq: 2), lastTurn: 2))
         #expect(state.lastTurn + 1 == 3)
         #expect(try registry.state(of: session, key: "turnBoundary")
-                == .object(["openTurnStartSeq": .number(4), "lastStepStartSeq": .number(1),
-                            "lastStepBoundary": .object(["kind": .string("end"), "seq": .number(2)]),
-                            "lastTurn": .number(2)]))
+            == .object(["openTurnStartSeq": .number(4), "lastStepStartSeq": .number(1),
+                        "lastStepBoundary": .object(["kind": .string("end"), "seq": .number(2)]),
+                        "lastTurn": .number(2)]))
     }
 
     @Test("晚登记从头折整段日志;检查点行 ver 2,拿它冷读与从头折得到同一个状态")
@@ -253,10 +253,10 @@ struct TurnBoundaryProjectionTests {
         let fromRows = try registry.restore(rows, events: [], baseSeq: SessionLogOffset(unvalidated: 5),
                                             header: session.header, inheritedEventCount: session.inheritedEventCount)
         let expected: JSONValue = .object(["openTurnStartSeq": .number(3), "lastStepStartSeq": .number(4),
-                                "lastStepBoundary": .object(["kind": .string("start"), "seq": .number(4)]),
-                                "lastTurn": .number(2)])
+                                           "lastStepBoundary": .object(["kind": .string("start"), "seq": .number(4)]),
+                                           "lastTurn": .number(2)])
         #expect(live == TurnBoundaryState(openTurnStartSeq: 3, lastStepStartSeq: 4,
-                                         lastStepBoundary: StepBoundaryMark(kind: .start, seq: 4), lastTurn: 2))
+                                          lastStepBoundary: StepBoundaryMark(kind: .start, seq: 4), lastTurn: 2))
         #expect(fromScratch.checkpoint["turnBoundary"]?.val == expected)
         #expect(fromRows.checkpoint["turnBoundary"]?.val == expected)
     }

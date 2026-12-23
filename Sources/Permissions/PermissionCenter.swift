@@ -8,7 +8,6 @@ import Foundation
 /// - `startPatrol` 定时巡检:用户在系统设置手动开启后,红点/清单自动消。
 @MainActor
 public final class PermissionCenter: PermissionSourcing {
-
     public typealias URLOpener = @MainActor @Sendable (URL) -> Bool
 
     private let detectors: PermissionDetectors
@@ -17,7 +16,7 @@ public final class PermissionCenter: PermissionSourcing {
     private var patrolTask: Task<Void, Never>?
 
     /// 最近一次汇总快照(广播与回放用)。
-    private(set) public var latest: [PermissionReport] = []
+    public private(set) var latest: [PermissionReport] = []
 
     public init(
         detectors: PermissionDetectors = .system(),

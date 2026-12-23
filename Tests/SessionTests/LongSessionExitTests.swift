@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 长期会话的出口(ADR-0024 4.3 第 7 条、4.8 第 7 条;ADR-0033 第 11.6 节):摘要连续失败提示用户;
@@ -84,18 +84,18 @@ struct LongSessionExitTests {
         let old = try sessions.create(kind: AgentSessions.dialogueKind, model: "glm")
         try old.append(.userMessage(UserMessage(id: "typed:旧的事", content: [.text(TextBlock(text: "〔打字 · typed:旧的事〕\n用户说:「旧的事」"))],
                                                 source: .user)), surfaceOp: .append)
-        await sessions.retire(old)  // 落盘并放开(模拟进程退出)
+        await sessions.retire(old) // 落盘并放开(模拟进程退出)
 
         let reborn = try AgentSessions(root: root) { _ in }
         let model = LedgerScriptedModel([AssistantMessage(text: "好")])
         let flow = Self.makeFlow(model, sessions: reborn)
-        await flow.recover()  // 启动恢复排在运行链上
+        await flow.recover() // 启动恢复排在运行链上
         await flow.run(typed: "新的事")
         let first = try #require(model.requests.first)
         #expect(first.items.first == Self.typedEntry("旧的事"))
         let session = try #require(flow.session)
         #expect(session.userTexts.first == "〔打字 · typed:旧的事〕\n用户说:「旧的事」")
-        #expect(session.userTexts.count == 2)  // 旧的一句 + 新的一句,接着同一场记
+        #expect(session.userTexts.count == 2) // 旧的一句 + 新的一句,接着同一场记
     }
 
     @Test("重新开始:旧对话搁下(文件还在),另起一场、记谱系;新的一场还没说话就重启,接回的是上一场有内容的旧对话(ADR-0033 第 11.6 节)")
@@ -126,7 +126,7 @@ struct LongSessionExitTests {
         #expect(first.items.first == Self.typedEntry("新的事"))
         #expect(!first.items.contains(Self.typedEntry("旧的事")))
         _ = try await sessions.store.flush(try #require(flow.session))
-        await sessions.retire(try #require(flow.session))  // 放开写盘句柄
+        await sessions.retire(try #require(flow.session)) // 放开写盘句柄
         // 落盘的字节与内存里一致;重启接回读到的是新的一场
         #expect(try await diskEvents(sessions, fresh.id) == flow.session?.snapshotEvents())
         let restarted = try AgentSessions(root: root) { _ in }

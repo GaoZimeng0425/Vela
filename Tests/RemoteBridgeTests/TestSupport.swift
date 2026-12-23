@@ -27,21 +27,21 @@ enum TestSupport {
 
     /// fake `tailscale whois`:输出 herdr 实测的人读格式;`--deny` 以非零退出(模拟未知对端)。
     static let whoisOutputScript = """
-        #!/bin/zsh
-        for a in "$@"; do
-          if [[ "$a" == "--deny" ]]; then
-            print -u2 "no matching peer"
-            exit 1
-          fi
-        done
-        print -r -- "Machine:
-          Name:          macbook-pro.tail31b91.ts.net
-          ID:            njpXpjNee711CNTRL
-          Addresses:     [100.119.43.15/32]
-        User:
-          Name:     gaozimeng0425@gmail.com
-          ID:       1466102829001608"
-        """
+    #!/bin/zsh
+    for a in "$@"; do
+      if [[ "$a" == "--deny" ]]; then
+        print -u2 "no matching peer"
+        exit 1
+      fi
+    done
+    print -r -- "Machine:
+      Name:          macbook-pro.tail31b91.ts.net
+      ID:            njpXpjNee711CNTRL
+      Addresses:     [100.119.43.15/32]
+    User:
+      Name:     gaozimeng0425@gmail.com
+      ID:       1466102829001608"
+    """
 
     /// fake `tailscale`:whois 挂住不退出(exec 让进程本体就是 sleep,看门狗能直接杀掉它)。
     /// 给 whois 超时的测试用;超时做成注入的小值,别真等 5 秒。

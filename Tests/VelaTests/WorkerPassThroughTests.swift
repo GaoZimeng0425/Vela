@@ -87,7 +87,7 @@ struct WorkerPassThroughTests {
         let outcome = await TaskBoardStartup.run(hub: reopened, board: board, onProblem: { _ in })
         #expect(Set(outcome.reissued) == Set(ids))
         #expect(ids.map { board.card(taskID: $0)?.failureReason } == [.processRestart, .processRestart])
-        rig.pool.stopFromCard(taskID: ids[0])  // 收尾:第一次运行停掉,排队的那件也停掉
+        rig.pool.stopFromCard(taskID: ids[0]) // 收尾:第一次运行停掉,排队的那件也停掉
         rig.pool.stopFromCard(taskID: ids[1])
     }
 
@@ -109,7 +109,7 @@ struct WorkerPassThroughTests {
         let logged = WorkerAgentPool(runners: [], startupBoundary: 10, eventsUnderRoot: { _ in [alreadyDispatched] })
         logged.onDiscardedEntry = { discarded.append($0.seq) }
         try await logged.passThrough(old, emit: EmitHandle(nodeID: "desktop", event: old, hub: rig.hub), node: "desktop")
-        #expect(discarded == [5])  // 没再报
+        #expect(discarded == [5]) // 没再报
 
         await rig.hub.submit(Self.entry("ci/empty", instruction: nil), from: TriggerConfig.webhookEntry)
         try await rig.until { rig.nodes["desktop"]?.failures.isEmpty == false }

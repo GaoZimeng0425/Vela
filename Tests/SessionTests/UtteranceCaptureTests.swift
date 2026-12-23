@@ -1,10 +1,10 @@
+import AgentCore
 import Foundation
+import ScreenContext
+import SessionCore
+import StatusSurface
 import Testing
 import TestWaits
-import AgentCore
-import SessionCore
-import ScreenContext
-import StatusSurface
 import Transcriber
 @testable import Session
 
@@ -45,6 +45,7 @@ struct UtteranceCaptureTests {
             log.append("finish")
             return points
         }
+
         func cancel() async { log.append("cancel") }
         func settle(handedOver: Bool) async { log.append("settle(\(handedOver))") }
     }
@@ -99,7 +100,7 @@ struct UtteranceCaptureTests {
         #expect(marker.hasPrefix("⟦") && marker.hasSuffix("⟧"))
         #expect(lines.last == marker)
         let fencedLines = lines[(header + 2)..<(lines.count - 1)]
-        #expect(fencedLines.count == 5)  // 原文的换行保留
+        #expect(fencedLines.count == 5) // 原文的换行保留
         // 围栏外只有一处「用户说」;围栏里没有一行以〔开头(转义过),整条只认出一个标签
         #expect(lines[..<header].filter { $0.hasPrefix("用户说") }.count == 1)
         #expect(lines.dropFirst().allSatisfy { !$0.hasPrefix("〔") })
@@ -120,7 +121,7 @@ struct UtteranceCaptureTests {
         await gate.waitUntilWaiting()
         run.cancel()
         await gate.open()
-        _ = await TestWaits.finished(run)  // 实现退化、取消传不到时当场报红,而不是挂死
+        _ = await TestWaits.finished(run) // 实现退化、取消传不到时当场报红,而不是挂死
         #expect(sink.captured.isEmpty)
     }
 
@@ -131,9 +132,9 @@ struct UtteranceCaptureTests {
         var filesAtHandOver: [String]?
         let mode = UtteranceCapture(transcriber: Transcriber(text: "说一句"), status: Panel(), sessions: sessions,
                                     onUtterance: { _ in
-            filesAtHandOver = (try? FileManager.default.contentsOfDirectory(atPath: root.path))?
-                .filter { $0.hasSuffix(".jsonl") } ?? []
-        })
+                                        filesAtHandOver = (try? FileManager.default.contentsOfDirectory(atPath: root.path))?
+                                            .filter { $0.hasSuffix(".jsonl") } ?? []
+                                    })
         let release = ReleaseSignal()
         release.fire()
         await mode.run(until: release)
@@ -184,7 +185,7 @@ struct UtteranceCaptureTests {
         let release = ReleaseSignal()
         release.abandon()
         await capture("不要了", sink: Sink(), pointing: pointing).run(until: release)
-        #expect(pointing.log == ["begin", "cancel", "settle(false)"])  // 作废时放掉钉住的元素;之后的「没交出去」再放一次无事发生
+        #expect(pointing.log == ["begin", "cancel", "settle(false)"]) // 作废时放掉钉住的元素;之后的「没交出去」再放一次无事发生
     }
 
     @Test("收下了指点却没交出去(没听到内容、转写失败):钉住的元素放掉")

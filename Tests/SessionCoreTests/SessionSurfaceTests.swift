@@ -113,8 +113,8 @@ struct SessionSurfaceContractTests {
         #expect(throws: SessionError.self) {
             try log.append(.assistantMessage(AssistantMessageData(
                 turn: 0, step: 0, message: makeAssistant("回复"), stream: [])),
-                surfaceOp: .append,
-                sourceEventSeqs: [SessionSeq(unvalidated: 0)])
+            surfaceOp: .append,
+            sourceEventSeqs: [SessionSeq(unvalidated: 0)])
         }
     }
 
@@ -129,29 +129,29 @@ struct SessionSurfaceContractTests {
         #expect(throws: SessionError.self) {
             try log.append(.toolResult(ToolResultData(
                 turn: 1, step: 0, message: makeToolResult("c1", "新内容", id: "t1"))),
-                surfaceOp: .replace(startSeq: original.seq, endSeq: original.seq),
-                sourceEventSeqs: [original.seq])
+            surfaceOp: .replace(startSeq: original.seq, endSeq: original.seq),
+            sourceEventSeqs: [original.seq])
         }
         // 改了消息 id(消息身份必须保留):拒。
         #expect(throws: SessionError.self) {
             try log.append(.toolResult(ToolResultData(
                 turn: 0, step: 0, message: makeToolResult("c1", "新内容", id: "另一个id"))),
-                surfaceOp: .replace(startSeq: original.seq, endSeq: original.seq),
-                sourceEventSeqs: [original.seq])
+            surfaceOp: .replace(startSeq: original.seq, endSeq: original.seq),
+            sourceEventSeqs: [original.seq])
         }
         // 替换的目标不止一个节点(tool/result 必须恰好重写一个当前节点):拒。
         try appendUser(log, text: "顺带一条")
         #expect(throws: SessionError.self) {
             try log.append(.toolResult(ToolResultData(
                 turn: 0, step: 0, message: makeToolResult("c1", "新内容"))),
-                surfaceOp: .replace(startSeq: original.seq, endSeq: try SessionSeq(3)),
-                sourceEventSeqs: [original.seq, try SessionSeq(3)])
+            surfaceOp: .replace(startSeq: original.seq, endSeq: try SessionSeq(3)),
+            sourceEventSeqs: [original.seq, try SessionSeq(3)])
         }
         // 只改内容:放行,原位插入;后来追加的 user 节点跟在新节点之后。
         let replacement = try log.append(.toolResult(ToolResultData(
             turn: 0, step: 0, message: makeToolResult("c1", "新内容"))),
-            surfaceOp: .replace(startSeq: original.seq, endSeq: original.seq),
-            sourceEventSeqs: [original.seq])
+        surfaceOp: .replace(startSeq: original.seq, endSeq: original.seq),
+        sourceEventSeqs: [original.seq])
         let snapshot = try log.surface()
         #expect(snapshot.nodes == [replacement.seq, SessionSeq(unvalidated: 3)])
     }
@@ -192,10 +192,10 @@ struct DeriveMessagesTests {
         try appendStepStart(log, turn: 0, step: 0)
         try log.append(.developerMessage(DeveloperMessageData(
             turn: 0, step: 0, message: DeveloperMessage(id: "d", content: [], source: .user))),
-            surfaceOp: .append)
+        surfaceOp: .append)
         try log.append(.assistantMessage(AssistantMessageData(
             turn: 0, step: 0, message: makeAssistant("", calls: []), stream: [])),
-            surfaceOp: .append)
+        surfaceOp: .append)
         let messages = try log.deriveMessages()
         // 只有空内容的 user 产出消息(空数组内容原样进历史)。
         #expect(messages.count == 1)
@@ -313,7 +313,7 @@ struct RequestFoldTests {
             turn: 0, step: 0,
             message: DeveloperMessage(id: "d1", content: [ContentBlock.toolAddition(ToolAdditionBlock(toolName: "a"))], source: .user),
             headerSeq: try SessionSeq(1))),
-            surfaceOp: .append)
+        surfaceOp: .append)
         var history = try log.toolHistory()
         #expect(history.tools == [toolA])
         #expect(history.updates.count == 1)

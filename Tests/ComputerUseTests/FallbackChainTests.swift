@@ -4,7 +4,6 @@ import Testing
 /// 三级回落顺序与各失败模式的终局判定(Mock AX 树 + mock 剪贴板/事件)。
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct FallbackChainTests {
-
     // MARK: 第 1 级:AX 直写
 
     @Test func axWriteLands_returnsInjectedAX_andNeverTouchesPasteboard() async {
@@ -123,7 +122,7 @@ struct FallbackChainTests {
         let (_, _, _, pasteboard, poster) = makeInjector(element: nil)
         poster.cmdVResult = false
         let injector = TextInjector(system: MockAXSystem(appInfo: .init(pid: 1, bundleID: "x", chromiumFramework: false),
-                                                          focused: nil),
+                                                         focused: nil),
                                     pasteboard: pasteboard, poster: poster, timing: .fast)
         injector.captureTarget()
 

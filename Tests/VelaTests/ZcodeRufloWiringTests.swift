@@ -6,7 +6,7 @@ import Testing
 /// Ruflo 升级改写了那边,这边就悄悄落后——所以照着源头逐条比
 @Suite("ZCode 接 Ruflo 的接线与 Claude Code 那边一致", .timeLimit(.minutes(1)))
 struct ZcodeRufloWiringTests {
-    private static let root = URL(fileURLWithPath: #filePath)  // Tests/VelaTests/本文件 → 仓库根
+    private static let root = URL(fileURLWithPath: #filePath) // Tests/VelaTests/本文件 → 仓库根
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// ZCode 认的钩子事件只有这 7 种(它自带的配置指南里写死的)。Ruflo 另用的压缩前、会话结束、子代理结束挂不上

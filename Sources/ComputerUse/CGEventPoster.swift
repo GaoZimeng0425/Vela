@@ -1,8 +1,8 @@
+import AgentCore
 import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
-import AgentCore
 
 // MARK: - 输入合成抽象(注入点:单测记参数不发事件)
 
@@ -59,7 +59,7 @@ public struct RealKeyboardTyping: TextTyping {
         let ok = await Self.typeUnicode(text, poster: poster)
         // CGEvent 无回执 → delivered;多段中途失败可能已部分上屏 → uncertain(评审 A-2 P2-2)
         return ok ? ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字")
-                  : ToolResult(ok: false, detail: "键盘输入失败", effect: .uncertain)
+            : ToolResult(ok: false, detail: "键盘输入失败", effect: .uncertain)
     }
 
     /// 分批 0xCC:一次挂全串对部分 app 不可靠,按 ≤32 字符分段发。
@@ -186,7 +186,7 @@ public struct CGEventPoster: EventSynthesizing {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return posted  // 票 A-2:事件构造失败不再谎报成功
+        return posted // 票 A-2:事件构造失败不再谎报成功
     }
 
     /// 击数 → (事件类型, clickState) 序列:单击 = down/up(1);双击 = down/up(1), down/up(2)。
@@ -214,7 +214,7 @@ public struct CGEventPoster: EventSynthesizing {
         guard let event = CGEvent(
             mouseEventSource: CGEventSource(stateID: .hidSystemState),
             mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left
-        ) else { return false }  // 票 A-2:构造失败不再谎报成功
+        ) else { return false } // 票 A-2:构造失败不再谎报成功
         event.post(tap: .cghidEventTap)
         return true
     }
@@ -223,7 +223,7 @@ public struct CGEventPoster: EventSynthesizing {
         guard canPostEvents else { return false }
         // 离散滚轮;dy1 正=向上(Cocoa 惯例)
         guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState), units: .line, wheelCount: 1, wheel1: Int32(dyLines), wheel2: 0, wheel3: 0) else {
-            return false  // 票 A-2:构造失败不再谎报成功
+            return false // 票 A-2:构造失败不再谎报成功
         }
         event.post(tap: .cghidEventTap)
         return true
@@ -238,7 +238,7 @@ public struct CGEventPoster: EventSynthesizing {
         var ok = true
         for keyDown in [true, false] {
             guard let event = Self.makeTypeEvent(source: source, keyDown: keyDown) else {
-                ok = false  // 票 A-2:构造失败不再谎报成功
+                ok = false // 票 A-2:构造失败不再谎报成功
                 continue
             }
             units.withUnsafeBufferPointer { buffer in

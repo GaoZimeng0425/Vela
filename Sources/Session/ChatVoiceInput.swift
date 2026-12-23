@@ -97,7 +97,7 @@ public final class ChatVoiceInput: ObservableObject {
             }
         }.value
         await drain.value
-        guard !release.isAbandoned else { return }  // 用户作废:麦已关,结果不要
+        guard !release.isAbandoned else { return } // 用户作废:麦已关,结果不要
         switch result {
         case .success(let transcript):
             let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)

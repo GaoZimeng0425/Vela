@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Session
 
 /// 票 A-2:journal 落盘携带 effect(评审 P2-1);旧记录(A-1 之前)无 effect 键可解码。

@@ -1,8 +1,8 @@
+import AgentCore
 import Foundation
+import SessionCore
 import Testing
 import TestTempRoot
-import AgentCore
-import SessionCore
 @testable import Session
 @testable import TaskBoard
 @testable import Vela
@@ -20,27 +20,27 @@ struct TaskCardUsageTests {
     @Test("写法:token 输入 28K(缓存 72%)· 输出 3K;数目是 TokenCount.short,占比取整到百分数")
     func usageLineText() {
         #expect(TaskUsageLine.text(TaskTokenUsage(input: 28_000, output: 3_000, cachedInput: 20_160, total: 31_000))
-                == "token 输入 28K(缓存 72%)· 输出 3K")
+            == "token 输入 28K(缓存 72%)· 输出 3K")
         // 没回报缓存不写括号
         #expect(TaskUsageLine.text(TaskTokenUsage(input: 28_000, output: 3_000, total: 31_000))
-                == "token 输入 28K· 输出 3K")
+            == "token 输入 28K· 输出 3K")
         // 占比四舍五入:73.2% → 73
         #expect(TaskUsageLine.text(TaskTokenUsage(input: 28_000, output: 3_000, cachedInput: 20_500, total: 31_500))
-                == "token 输入 28K(缓存 73%)· 输出 3K")
+            == "token 输入 28K(缓存 73%)· 输出 3K")
         // 数目的刻度:K / M,不到一千原样
         #expect(TaskUsageLine.text(TaskTokenUsage(input: 2_800, output: 500, cachedInput: 2_000, total: 3_300))
-                == "token 输入 2.8K(缓存 71%)· 输出 500")
+            == "token 输入 2.8K(缓存 71%)· 输出 500")
         #expect(TaskUsageLine.text(TaskTokenUsage(input: 1_000_000, output: 128_000, cachedInput: 1_000_000, total: 1_128_000))
-                == "token 输入 1M(缓存 100%)· 输出 128K")
+            == "token 输入 1M(缓存 100%)· 输出 128K")
         // 输入为 0:占比除不出来,不写括号
         #expect(TaskUsageLine.text(TaskTokenUsage(input: 0, output: 3, cachedInput: 0, total: 3))
-                == "token 输入 0· 输出 3")
+            == "token 输入 0· 输出 3")
     }
 
     @Test("会话记录的中立用量换成看板的形状:字段同形,没回报的可选项为 nil")
     func tokenUsageConversion() {
         #expect(TaskTokenUsage(TokenUsage(input: 120, output: 30, cachedInput: 80, reasoningOutput: 12, total: 150))
-                == TaskTokenUsage(input: 120, output: 30, cachedInput: 80, reasoningOutput: 12, total: 150))
+            == TaskTokenUsage(input: 120, output: 30, cachedInput: 80, reasoningOutput: 12, total: 150))
         let bare = TaskTokenUsage(TokenUsage(input: 5, output: 2))
         #expect(bare.cachedInput == nil && bare.reasoningOutput == nil && bare.total == 7)
     }
@@ -73,7 +73,7 @@ struct TaskCardUsageTests {
         let board = TaskLedger()
         try? board.apply(event(1, "task.desktop", "t-1", source: "main", body: #"{"instruction":"干"}"#))
         try? board.apply(event(2, "task.completed", "t-1", source: "desktop",
-                              body: #"{"conclusion":"好","usage":{"input":28000,"output":3000,"cachedInput":20160,"total":31000}}"#))
+                               body: #"{"conclusion":"好","usage":{"input":28000,"output":3000,"cachedInput":20160,"total":31000}}"#))
         try? board.apply(event(3, "task.desktop", "t-2", source: "main", body: #"{"instruction":"旧任务"}"#))
         try? board.apply(event(4, "task.completed", "t-2", source: "desktop", body: #"{"conclusion":"没报用量"}"#))
         let feed = ChatFeed()
@@ -101,7 +101,7 @@ struct TaskCardUsageTests {
                 content: [ContentBlock.toolCall(ToolCallBlock(id: reply.callID, name: "look", arguments: "{}"))],
                 source: ModelMessageSource(provider: "p", model: "m"))
             try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: step, message: message,
-                                                                     stream: [], usage: reply.usage.map(SessionRequestAssembly.usage))),
+                                                                      stream: [], usage: reply.usage.map(SessionRequestAssembly.usage))),
                                surfaceOp: .append)
             try session.append(.toolResult(ToolResultData(turn: 1, step: step, message: ToolResultMessage(
                 id: "r\(step)", content: [.text(TextBlock(text: "屏幕"))],
@@ -134,11 +134,11 @@ struct TaskCardUsageTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let id = "20261212-140310-a1b2c3"
         try await storeSteps(sessions, id: id, replies: [
-            (callID: "c1", usage: nil),  // 没回报
+            (callID: "c1", usage: nil), // 没回报
         ])
         #expect(await sessions.stepUsage(sessionID: id, callID: "c1") == nil)
-        #expect(await sessions.stepUsage(sessionID: "坏掉的 id", callID: "c1") == nil)  // id 写法不对,连文件都不去拼
-        #expect(await sessions.stepUsage(sessionID: "20261212-140310-ffffff", callID: "c1") == nil)  // 合法写法,文件不在
+        #expect(await sessions.stepUsage(sessionID: "坏掉的 id", callID: "c1") == nil) // id 写法不对,连文件都不去拼
+        #expect(await sessions.stepUsage(sessionID: "20261212-140310-ffffff", callID: "c1") == nil) // 合法写法,文件不在
         // 旧账还有一条「回复被压缩改写过、不算」:新格式里这个形状造不出来——压缩盖成一条检查点消息,不再改写回复;
         // 日志也不收替换进来的回复(`assistant/message` 不能带 sourceEventSeqs,替换又必须点名被盖的节点,两头都拒,
         // `SessionSurface` 的合同测试盖着)。「只认原样追加」对回复是纯防御,没有可摆的场景

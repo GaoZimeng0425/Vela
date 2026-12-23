@@ -1,12 +1,11 @@
-import Testing
 import AppKit
+import Testing
 @testable import StatusSurface
 
 /// 玻璃卡摆定的回调(ADR-0019 决策 2):容器每次布局摆定报出卡的屏幕矩形与可用区域,
 /// 控制器往上传、浮窗隐藏时不报。指点工具栏靠这条把自己摆在卡旁
 @MainActor
 struct CardLayoutCallbackTests {
-
     /// 宿主是左上原点(NSHostingView 同款);卡片区域按宿主坐标给
     private final class FlippedView: NSView {
         override var isFlipped: Bool { true }
@@ -22,7 +21,7 @@ struct CardLayoutCallbackTests {
     @Test func containerReportsCardScreenFrameOnLayout() {
         let window = NSWindow(
             contentRect: NSRect(x: 40, y: 60, width: 300, height: 120),
-            styleMask: [.borderless], backing: .buffered, defer: false)  // 不上屏
+            styleMask: [.borderless], backing: .buffered, defer: false) // 不上屏
         let container = PanelContentContainerView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
         window.contentView = container
         let hosting = FlippedView(frame: container.bounds)
@@ -64,7 +63,7 @@ struct CardLayoutCallbackTests {
         container.needsLayout = true
         container.layoutSubtreeIfNeeded()
 
-        #expect(reports.entries.isEmpty)  // 没上窗口:卡的屏幕矩形算不出
+        #expect(reports.entries.isEmpty) // 没上窗口:卡的屏幕矩形算不出
     }
 
     // MARK: 控制器:转发与隐藏时不用报

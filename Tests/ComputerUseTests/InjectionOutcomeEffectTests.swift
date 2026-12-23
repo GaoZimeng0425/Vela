@@ -1,6 +1,6 @@
-import Testing
 import AgentCore
 import ComputerUse
+import Testing
 
 /// InjectionOutcome → ActionEffect 映射(票 A-1)。
 @Suite("InjectionOutcome 效果映射", .timeLimit(.minutes(1)))

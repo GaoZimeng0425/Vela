@@ -10,7 +10,6 @@ import GRPCCore
 /// 监听期间 watcher 一直留着(方案判空时状态 `.blocked`,旧服务端继续听,等下一次变化)。
 @MainActor
 public final class RemoteBridge: RemoteServing {
-
     // MARK: - 现在的状态
 
     public private(set) var status: RemoteStatus = .off
@@ -81,8 +80,8 @@ public final class RemoteBridge: RemoteServing {
         self.extraServices = extraServices
         self.tailscaleBinary =
             tailscaleBinary
-            ?? BridgeBinary.resolveBinary(
-                "tailscale", extra: ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"])
+                ?? BridgeBinary.resolveBinary(
+                    "tailscale", extra: ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"])
     }
 
     // MARK: - RemoteServing
@@ -91,7 +90,7 @@ public final class RemoteBridge: RemoteServing {
     /// 判不出方案、起不了服务端都是 `.blocked(原因)`,网络一变(watcher 还在)会再试。
     public func setListening(_ listening: Bool) async {
         if listening {
-            guard !wantsListening else { return }  // 幂等
+            guard !wantsListening else { return } // 幂等
             wantsListening = true
             generation += 1
             await applyPlan(from: [], generation: generation)
@@ -101,7 +100,7 @@ public final class RemoteBridge: RemoteServing {
             startAddressWatcher()
             startSweeping()
         } else {
-            guard wantsListening else { return }  // 幂等
+            guard wantsListening else { return } // 幂等
             wantsListening = false
             generation += 1
             addressWatcher?.stop()
@@ -111,7 +110,7 @@ public final class RemoteBridge: RemoteServing {
             currentPlan = nil
             endpoints.forEach { $0.stop() }
             endpoints = []
-            setStatus(.off)  // peers 清空
+            setStatus(.off) // peers 清空
         }
     }
 
@@ -134,7 +133,7 @@ public final class RemoteBridge: RemoteServing {
     /// 配对码:监听着且至少一个地址才有;`host` 是方案里第一个地址,`hosts` 是全部 `ip:port` 按优先级
     public func pairingCode() -> RemotePairingCode? {
         guard wantsListening, case .listening = status.phase,
-            let plan = currentPlan, let planHost = plan.host
+              let plan = currentPlan, let planHost = plan.host
         else { return nil }
         let boundPort = endpoints.first(where: { NetPolicy.sameAddress($0.host, planHost) })?.server.port ?? port
         let hosts = plan.hosts.map { "\($0):\(boundPort)" }
@@ -285,10 +284,10 @@ public final class RemoteBridge: RemoteServing {
     /// 同一套配置,在每个要监听的地址上各起一个服务端(非隔离:serve 的闭包在并发上下文里跑,
     /// 只读注入的常量)。鉴权跟着这个地址所在的网走:Tailscale 另有 whois;飞连与局域网只认「令牌对 + 来源在私网网段」;
     /// 回环只认本机来源。
-    nonisolated private func buildServer(
+    private nonisolated func buildServer(
         plan: ListenPlan, host: String, token: String, generation gen: Int
     ) async throws -> RemoteServer {
-        let recordedNetwork = plan.network(of: host) ?? .loopback  // 不在方案里的地址按最严的档配,只放行本机
+        let recordedNetwork = plan.network(of: host) ?? .loopback // 不在方案里的地址按最严的档配,只放行本机
         var peerVerify: (@Sendable (String) async throws -> Bool)?
         if recordedNetwork == .tailscale {
             let whois = WhoisVerifier(command: [tailscaleBinary, "whois"], expectedUser: tailnetUser)
@@ -340,7 +339,7 @@ enum BridgeBinary {
             candidates += path.split(separator: ":").map { "\($0)/\(name)" }
         }
         for candidate in candidates
-        where FileManager.default.isExecutableFile(atPath: candidate) {
+            where FileManager.default.isExecutableFile(atPath: candidate) {
             return candidate
         }
         return name

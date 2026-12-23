@@ -1,6 +1,6 @@
+import AgentCore
 import AppKit
 import Foundation
-import AgentCore
 import ProcessRunner
 
 /// open_app:按名字(英文名/中文名/mdfind 兜底)打开应用。
@@ -63,7 +63,7 @@ public struct OpenAppTool: AgentTool {
         guard case .opened(let appPath) = await launch(name) else {
             return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
         }
-        await context?.note(apps: [name])  // 回执:成功打开的应用
+        await context?.note(apps: [name]) // 回执:成功打开的应用
         // bundleID:打开时定位到的 .app 优先,否则按名字解析(解析不到不碍事,open -a 自己还认得更多名字);
         // await 进不了 ?? 的自动闭包:定位不到才走异步解析
         var bundleID = appPath.flatMap(Self.bundleID(atPath:))
@@ -128,18 +128,18 @@ public struct OpenAppTool: AgentTool {
         let giveUpLooking = bundleID == nil ? ContinuousClock.now.advanced(by: .seconds(1.5)) : deadline
         var sawCandidate = false
         while ContinuousClock.now < deadline {
-            if Task.isCancelled { return nil }  // 取消后别空转到 deadline(评审 P2-3)
+            if Task.isCancelled { return nil } // 取消后别空转到 deadline(评审 P2-3)
             let found = await MainActor.run { () -> Bool? in
                 let app = NSWorkspace.shared.runningApplications.first {
                     $0.activationPolicy == .regular && !$0.isTerminated &&
                         (bundleID != nil ? $0.bundleIdentifier == bundleID : $0.localizedName?.lowercased() == needle)
                 }
-                return app.map { $0.isFinishedLaunching }  // nil = 没找到候选
+                return app.map { $0.isFinishedLaunching } // nil = 没找到候选
             }
             if let found {
                 sawCandidate = true
                 if found {
-                    try? await Task.sleep(for: .milliseconds(1500))  // 宽限:窗口搭建
+                    try? await Task.sleep(for: .milliseconds(1500)) // 宽限:窗口搭建
                     return .ready
                 }
             } else if ContinuousClock.now > giveUpLooking {
@@ -157,7 +157,7 @@ public struct OpenAppTool: AgentTool {
     @Sendable static func open(_ name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> Launch {
         do {
             let out = try await spawn("/usr/bin/open", ["-a", name]).output(within: timeout)
-            if out.exitCode == 0 { return .opened(appPath: nil) }  // open -a 自己认的名字:路径交给 knownBundleID
+            if out.exitCode == 0 { return .opened(appPath: nil) } // open -a 自己认的名字:路径交给 knownBundleID
         } catch ProcessRunError.timedOut, is CancellationError {
             // 上限到点 / 会话被打断:open -a 的请求多半已送达 LaunchServices(平时亚秒返回,
             // 卡到上限只剩系统级异常)——按已打开返回;别落回目录扫描再拉起一次,重复打开比误报「已打开」糟

@@ -35,7 +35,7 @@ public func relisten(
     let kept = old.filter { endpoint in hosts.contains { binds(endpoint, to: $0) } }
     var started: [RemoteEndpoint] = []
     for host in hosts
-    where !kept.contains { binds($0, to: host) } && !started.contains { binds($0, to: host) } {
+        where !kept.contains { binds($0, to: host) } && !started.contains { binds($0, to: host) } {
         do {
             started.append(RemoteEndpoint(host: host, server: try await serve(host)))
         } catch {

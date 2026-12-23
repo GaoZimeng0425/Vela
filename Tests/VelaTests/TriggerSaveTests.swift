@@ -189,7 +189,7 @@ struct TriggerSaveTests {
         let unrelated = dir.appendingPathComponent("triggers.json.backup")
         for url in [leftover, unrelated] { try Data("x".utf8).write(to: url) }
         _ = TriggerRouteReloader.make(routes: RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: nil),
-                                       triggersURL: dir.appendingPathComponent("triggers.json"))
+                                      triggersURL: dir.appendingPathComponent("triggers.json"))
         #expect(!FileManager.default.fileExists(atPath: leftover.path))
         #expect(FileManager.default.fileExists(atPath: unrelated.path))
     }

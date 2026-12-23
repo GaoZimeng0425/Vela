@@ -37,14 +37,14 @@ public final class TextInjector: TextInjecting, @unchecked Sendable {
     /// Electron, `chromiumFramework` also catches unlisted apps —— framework
     /// detection lives in the provider.
     private static let axHostileBundleIDs: Set<String> = [
-        "com.tinyspeck.slackmacgap",        // Slack            (Electron)
-        "com.microsoft.VSCode",              // VS Code          (Electron)
-        "com.hnc.Discord",                   // Discord          (Electron)
-        "notion.id",                         // Notion           (Electron)
-        "com.figma.Desktop",                 // Figma            (Electron)
-        "com.linear",                        // Linear           (Electron)
-        "com.github.GitHubClient",           // GitHub Desktop   (Electron)
-        "com.tencent.xinWeChat",             // WeChat for Mac   (hybrid native)
+        "com.tinyspeck.slackmacgap", // Slack            (Electron)
+        "com.microsoft.VSCode", // VS Code          (Electron)
+        "com.hnc.Discord", // Discord          (Electron)
+        "notion.id", // Notion           (Electron)
+        "com.figma.Desktop", // Figma            (Electron)
+        "com.linear", // Linear           (Electron)
+        "com.github.GitHubClient", // GitHub Desktop   (Electron)
+        "com.tencent.xinWeChat", // WeChat for Mac   (hybrid native)
     ]
 
     public convenience init() {

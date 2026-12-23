@@ -100,7 +100,7 @@ final class MCPConfigLoader: @unchecked Sendable {
             case .notRegular: return .rejected("\(fileName) 不是普通文件,不采用")
             case .tooLarge(let limit): return .rejected("\(fileName) 超过 \(limit / 1024) KiB,不采用")
             case .refused(let text): return .rejected(text)
-            case .unwritable(let reason): return .rejected("\(fileName) 没有采用(\(reason)),沿用上一份有效的定义")  // 读的一侧不会出现写的失败
+            case .unwritable(let reason): return .rejected("\(fileName) 没有采用(\(reason)),沿用上一份有效的定义") // 读的一侧不会出现写的失败
             }
         }
     }

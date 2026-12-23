@@ -134,8 +134,8 @@ struct ShellSecretRewriter {
         case "$" where follows("$["): unsure = true; copy(1)
         case "$" where follows("${"): copyParameter()
         case "(" where follows("(("): unsure = true; copy(1)
-        case "(" where follows("(#"): unsure = true; copy(1)  // zsh 的匹配选项,不是注释
-        case "c" where startsWord && quoting == .group && followsWord("case"): unsure = true; copy(1)  // 模式后面的 ) 不成对
+        case "(" where follows("(#"): unsure = true; copy(1) // zsh 的匹配选项,不是注释
+        case "c" where startsWord && quoting == .group && followsWord("case"): unsure = true; copy(1) // 模式后面的 ) 不成对
         case "'": stack.append(.single); copy(1)
         case "\"": stack.append(.double); copy(1)
         case "$" where follows("$'"): stack.append(.ansi); copy(2)
@@ -143,7 +143,7 @@ struct ShellSecretRewriter {
         case ")":
             if quoting == .group { stack.removeLast() }
             copy(1)
-        case "#" where startsWord: try copyComment()  // 注释里的撇号不算引号
+        case "#" where startsWord: try copyComment() // 注释里的撇号不算引号
         case "<" where follows("<<<"): copy(3)
         case "<" where follows("<<"): openHeredoc()
         case "\n":

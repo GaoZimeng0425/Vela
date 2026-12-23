@@ -38,7 +38,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     /// 按开关把窗口摆成该有的样子(启动时调一次:上次开着就开)
     func apply() {
         let floatingOpen = settings.isOpen && settings.style == .floating
-        if floatingOpen && !wasFloatingOpen { dismissed.removeAll() }  // 重新打开 = 再给我看一遍
+        if floatingOpen && !wasFloatingOpen { dismissed.removeAll() } // 重新打开 = 再给我看一遍
         wasFloatingOpen = floatingOpen
         guard settings.isOpen else {
             watching = nil
@@ -72,7 +72,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     // MARK: - 列表 / 分列
 
     private func showMain(_ style: TaskPanelStyle) {
-        if let window = mainWindow, mainStyle == style {  // 已经开着同一种样式:不重建内容(保住滚动位置与展开状态)
+        if let window = mainWindow, mainStyle == style { // 已经开着同一种样式:不重建内容(保住滚动位置与展开状态)
             show(window)
             return
         }
@@ -157,13 +157,13 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(button)?.isHidden = true  // 关闭键由外框右上角提供
+            panel.standardWindowButton(button)?.isHidden = true // 关闭键由外框右上角提供
         }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
-        panel.hidesOnDeactivate = false  // Vela 平时不在前台,面板要一直看得见
+        panel.hidesOnDeactivate = false // Vela 平时不在前台,面板要一直看得见
         panel.becomesKeyOnlyIfNeeded = true
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false

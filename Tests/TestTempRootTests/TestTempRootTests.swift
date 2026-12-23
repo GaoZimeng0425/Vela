@@ -41,12 +41,12 @@ struct TestTempRootTests {
 
     @Test("测试代码不直接用系统的临时目录,一律经 TestTempRoot.url")
     func noDirectSystemTemporaryDirectory() throws {
-        let tests = URL(fileURLWithPath: #filePath)  // Tests/TestTempRootTests/本文件 → Tests
+        let tests = URL(fileURLWithPath: #filePath) // Tests/TestTempRootTests/本文件 → Tests
             .deletingLastPathComponent().deletingLastPathComponent()
         let skipped = ["TestTempRoot/", "TestTempRootTests/"]
         let files = try #require(FileManager.default.enumerator(atPath: tests.path)).compactMap { $0 as? String }
             .filter { path in path.hasSuffix(".swift") && !skipped.contains { path.hasPrefix($0) } }
-        #expect(files.count > 100)  // 路径算错时别静默放过
+        #expect(files.count > 100) // 路径算错时别静默放过
         var wrong: [String] = []
         for file in files.sorted() {
             let text = try String(contentsOf: tests.appendingPathComponent(file), encoding: .utf8)

@@ -26,9 +26,9 @@ final class PointingOverlayPanel: NSPanel {
 extension PointingOverlayPanel: OverlayWindowing {
     var overlayWindowID: CGWindowID { CGWindowID(windowNumber) }
 
-    func show() { orderFrontRegardless() }  // 只置前,不 makeKey、不激活 app
+    func show() { orderFrontRegardless() } // 只置前,不 makeKey、不激活 app
 
-    func orderOut() { orderOut(nil) }  // NSWindow 只有带参的 orderOut(_:);协议收窄为无参
+    func orderOut() { orderOut(nil) } // NSWindow 只有带参的 orderOut(_:);协议收窄为无参
 }
 
 /// 覆盖窗(ADR-0019 P2 第 2 条):收音期间每块屏一层、完全透明的窗。没装填指点工具时对鼠标
@@ -80,7 +80,7 @@ final class PointingOverlay {
         loadedTool = nil
         gesturingView = nil
         markers = [:]
-        tearAllDown()  // 上一场的层与笔迹全收:新的一场从干净开始
+        tearAllDown() // 上一场的层与笔迹全收:新的一场从干净开始
         syncLayers()
         applyGating()
     }
@@ -99,8 +99,8 @@ final class PointingOverlay {
     /// 顺带重取屏幕清单(会话中途插拔显示器)
     func setLoaded(_ tool: PointingTool?) {
         loadedTool = tool
-        if tool == nil, gesturingView == nil { NSCursor.arrow.set() }  // 在飞的一笔还画着,指针等它做完再复原
-        guard active else { return }  // 会话外不存在覆盖窗:不建窗、不切穿透
+        if tool == nil, gesturingView == nil { NSCursor.arrow.set() } // 在飞的一笔还画着,指针等它做完再复原
+        guard active else { return } // 会话外不存在覆盖窗:不建窗、不切穿透
         syncLayers()
         applyGating()
     }
@@ -131,10 +131,10 @@ final class PointingOverlay {
 
     /// 视图把一笔做完了(已按按下那一刻的工具判定过):恢复穿透,把手势交出去
     func gestureDidFinish(_ gesture: PointingGesture, in view: PointingOverlayView) {
-        guard gesturingView === view else { return }  // 不是在做的那笔(end 收走后的迟到的 mouseUp):不报
+        guard gesturingView === view else { return } // 不是在做的那笔(end 收走后的迟到的 mouseUp):不报
         gesturingView = nil
         applyGating()
-        if loadedTool == nil { NSCursor.arrow.set() }  // 画到一半松了工具键:做完这一笔,指针复原
+        if loadedTool == nil { NSCursor.arrow.set() } // 画到一半松了工具键:做完这一笔,指针复原
         onGesture?(gesture)
     }
 
@@ -226,11 +226,11 @@ final class PointingOverlay {
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
-        panel.hidesOnDeactivate = false  // Vela 平时不在前台,会话期间要一直盖着
+        panel.hidesOnDeactivate = false // Vela 平时不在前台,会话期间要一直盖着
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false  // 全透明层:留着阴影会把整块屏圈出一圈矩形边
+        panel.hasShadow = false // 全透明层:留着阴影会把整块屏圈出一圈矩形边
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.ignoresMouseEvents = true

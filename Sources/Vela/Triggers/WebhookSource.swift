@@ -93,7 +93,7 @@ final class WebhookSource: @unchecked Sendable {
         queue.sync {
             listener?.cancel()
             listener = nil
-            for exchange in exchanges.values { exchange.close(nil, force: true) }  // 已交 hub 的也断
+            for exchange in exchanges.values { exchange.close(nil, force: true) } // 已交 hub 的也断
             exchanges = [:]
         }
     }

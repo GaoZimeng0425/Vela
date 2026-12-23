@@ -1,6 +1,6 @@
-import SwiftUI
 import HotkeyCenter
 import Permissions
+import SwiftUI
 import UsageStats
 
 /// 菜单栏菜单:状态 / 热键 / 今日统计 + 快捷指令 + 设置… + 退出。
@@ -25,7 +25,7 @@ struct AppMenu: View {
             settingsButton
             quitButton
         }
-        .registersSettingsOpener()  // 对话窗口的 /settings、/model 经它打开设置
+        .registersSettingsOpener() // 对话窗口的 /settings、/model 经它打开设置
         .task {
             await env.permissions.refresh()
             todayStats = await env.stats.today()
@@ -115,7 +115,6 @@ struct AppMenu: View {
         Button("退出 Vela") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
-
 }
 
 /// 任务面板子菜单:开关 + 三种显示样式(记住上次选的)

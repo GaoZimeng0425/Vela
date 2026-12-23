@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 用量与「被打断」标记随会话日志落盘、读回(ADR-0026 第 3 节、4.3;ADR-0033 第 11.3 节:用量记在 `assistant/message` 上)。
@@ -18,7 +18,7 @@ struct UsagePassThroughTests {
     /// 条目的落盘样子(与公共字段平铺在同一个对象里,这里只编条目本身)
     private func line(_ record: ItemRecord) throws -> String {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys  // 键按字序:方便拿整串字符串对落盘的样子
+        encoder.outputFormatting = .sortedKeys // 键按字序:方便拿整串字符串对落盘的样子
         return String(decoding: try encoder.encode(record), as: UTF8.self)
     }
 
@@ -57,10 +57,10 @@ struct UsagePassThroughTests {
             message: SessionCore.AssistantMessage(id: "a1", content: [.text(TextBlock(text: "说到"))],
                                                   source: ModelMessageSource(provider: "vela", model: "glm")),
             stream: [], usage: SessionRequestAssembly.usage(Self.usage), interrupted: true)),
-            surfaceOp: .append)
+        surfaceOp: .append)
         try session.append(.userMessage(UserMessage(id: "event:2", content: [.text(TextBlock(text: "第二句"))], source: .user)),
                            surfaceOp: .append)
-        await sessions.retire(session)  // 模拟进程退出:从盘上冷读
+        await sessions.retire(session) // 模拟进程退出:从盘上冷读
 
         let events = try await sessions.events(of: session.id)
         let replies = events.compactMap { event -> AssistantMessageData? in

@@ -59,7 +59,7 @@ struct AgentConfigStoreTests {
                                            skills: ["unslop"], mcp: [], observesScreen: false, usesScreen: false,
                                            maxConcurrent: 1, base: nil)
         #expect(fresh == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .only(["run_script"]),
-                                               skills: ["unslop"], observesScreen: false, usesScreen: false))
+                                                skills: ["unslop"], observesScreen: false, usesScreen: false))
 
         // 主 Agent 不看屏幕、不动键鼠、一次只跑一轮:这三个字段永远不写;文字留空的也不写
         let main = AgentProfileFile.Draft(summary: AgentProfile.main.summary, systemPrompt: "", tools: .all, skills: [],
@@ -164,7 +164,7 @@ struct AgentConfigStoreTests {
         form.tools = .all
         form.servers = ["files", "pulse"]
         #expect(form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
-                == AgentProfileFile.Draft(tools: .all, skills: ["unslop"], mcp: ["pulse", "files"]))
+            == AgentProfileFile.Draft(tools: .all, skills: ["unslop"], mcp: ["pulse", "files"]))
         form.tools = .only
         form.toolNames = "  run_script \n\nmcp__pulse__*  "
         form.servers = ["ghost"]
@@ -177,7 +177,7 @@ struct AgentConfigStoreTests {
         let custom = AgentProfileDraft(id: "git", profile: git, base: nil)
         #expect(custom.tools == .all)
         #expect(custom.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse"], base: nil)
-                == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .all))
+            == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .all))
     }
 
     @Test("没有一项与内建不同的不写文件:原样打开内建的再保存,目录里还是什么都没有;原先有文件的,那一份移进废纸篓")
@@ -256,7 +256,7 @@ struct AgentConfigStoreTests {
         let loaded = SkillLibrary.load(from: store.skillsDirectory)
         let skill = try #require(loaded.skill(named: "commit-style"))
         #expect(skill.file.lastPathComponent == "commit-style.md" && !skill.description.isEmpty && !skill.body.isEmpty
-               && loaded.problems.isEmpty)
+            && loaded.problems.isEmpty)
         #expect(store.newSkillProblems(name: "commit-style") == ["已经有「commit-style」这个 skill 了"])
         #expect(throws: ConfigFileSaveError.refused(["已经有「commit-style」这个 skill 了"])) { try store.createSkill(name: "commit-style") }
 

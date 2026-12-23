@@ -15,7 +15,7 @@ extension ScheduleSpec {
             return Date(timeIntervalSince1970: (date.timeIntervalSince1970 / step).rounded(.down) * step + step)
         case .daily(let hour, let minute, let weekdays):
             var cursor = date
-            for _ in 0..<9 {  // 一周内必有一个合格的日子;多走两步兜夏令时
+            for _ in 0..<9 { // 一周内必有一个合格的日子;多走两步兜夏令时
                 guard let candidate = calendar.nextDate(after: cursor, matching: Self.components(hour, minute),
                                                         matchingPolicy: .nextTime, repeatedTimePolicy: .first) else { return nil }
                 // 不是当天第一次的候选(回拨日两次之间往后找到的第二次)跳过:第一次已经在 date 之前
@@ -65,7 +65,7 @@ extension ScheduleSpec {
         let dayStart = calendar.startOfDay(for: candidate)
         guard let first = calendar.nextDate(after: dayStart.addingTimeInterval(-0.001), matching: components(hour, minute),
                                             matchingPolicy: .nextTime, repeatedTimePolicy: .first),
-              first <= candidate, calendar.isDate(first, inSameDayAs: candidate) else { return candidate }
+            first <= candidate, calendar.isDate(first, inSameDayAs: candidate) else { return candidate }
         return first
     }
 
@@ -76,7 +76,7 @@ extension ScheduleSpec {
     /// 1 = 周一 … 7 = 周日;空 = 每天
     private static func allows(_ weekdays: Set<Int>, _ date: Date, _ calendar: Calendar) -> Bool {
         guard !weekdays.isEmpty else { return true }
-        let weekday = calendar.component(.weekday, from: date)  // 1 = 周日
+        let weekday = calendar.component(.weekday, from: date) // 1 = 周日
         return weekdays.contains(weekday == 1 ? 7 : weekday - 1)
     }
 }

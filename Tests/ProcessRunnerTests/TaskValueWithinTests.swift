@@ -17,7 +17,7 @@ struct TaskValueWithinTests {
         let slow = Task { try? await Task.sleep(for: .seconds(60)); return 1 }
         #expect(await slow.value(within: .milliseconds(100)) == nil)
         #expect(!slow.isCancelled)
-        slow.cancel()  // 收尾,不留空睡的任务
+        slow.cancel() // 收尾,不留空睡的任务
     }
 
     @Test("等的这一方被取消:立即给 nil,被等的照跑")
@@ -25,7 +25,7 @@ struct TaskValueWithinTests {
         let never = Task { try? await Task.sleep(for: .seconds(60)); return 1 }
         let waiter = Task { await never.value(within: .seconds(60)) }
         waiter.cancel()
-        let got = await TestWaits.value(waiter)  // 结果本身是 Int?,TestWaits.value 外面还包一层
+        let got = await TestWaits.value(waiter) // 结果本身是 Int?,TestWaits.value 外面还包一层
         #expect(got.flatMap { $0 } == nil)
         #expect(!never.isCancelled)
         never.cancel()

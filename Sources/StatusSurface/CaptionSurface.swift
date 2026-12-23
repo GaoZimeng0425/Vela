@@ -24,6 +24,7 @@ final class CaptionModel {
         // 卡片形状要变:旧位置作废,新位置量到之前整块可点(不至于按钮点不到)
         didSet { if oldValue != showGateButtons { cardFrame = .zero } }
     }
+
     var approveAction: (@MainActor () -> Void)?
     var denyAction: (@MainActor () -> Void)?
     /// 「始终允许」这一项(ADR-0025);nil = 这条规则不能始终允许,放行卡上不出这一项
@@ -31,6 +32,7 @@ final class CaptionModel {
         // 多了、少了范围说明这一行:卡片形状要变,旧位置作废,新位置量到之前整块可点
         didSet { if oldValue?.scope != alwaysOption?.scope { cardFrame = .zero } }
     }
+
     /// 换行宽度上限(主屏 visibleFrame 宽的 60%,控制器注入)
     var maxWidth: CGFloat = 800
     /// 历史最大文本宽度(防 partial→终稿收缩跳跳闪;会话边界重置)
@@ -125,10 +127,10 @@ struct CaptionSurfaceView: View {
         .modifier(GlassCard(radius: DesignTokens.Radius.xl))
         // 报卡片位置给容器做点击区域;换出/撤掉放行按钮时重建读取器,置零后哪怕位置没变也重新量一次
         .background(CardFrameReader(model: model).id(model.showGateButtons))
-        .padding(Self.bleed)   // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
+        .padding(Self.bleed) // 出血:投影画布,窗口尺寸含它(尺寸回归测试按整树断言)
         .frame(maxWidth: model.maxWidth)
-        .background(WidthReader(model: model))   // 量换行后的实际宽度
-        .frame(minWidth: model.stableMinWidth)   // 历史最大宽:终稿变短也不收缩
+        .background(WidthReader(model: model)) // 量换行后的实际宽度
+        .frame(minWidth: model.stableMinWidth) // 历史最大宽:终稿变短也不收缩
         .coordinateSpace(.named(Self.rootSpace))
     }
 
@@ -192,7 +194,7 @@ private struct StateIcon: View {
             // 琥珀声纹逐条跳动:录音进行中的活性。声纹视觉重,吃 iconLg 那一档;其余图标 iconMd
             Image(systemName: "waveform")
                 .font(DesignTokens.Typography.iconLg)
-                .frame(width: 26)   // 定宽:换形态时文字不横跳
+                .frame(width: 26) // 定宽:换形态时文字不横跳
                 .foregroundStyle(DesignTokens.Colors.amber)
                 .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: !reduceMotion)
         case .thinking:
@@ -235,8 +237,8 @@ private struct ToolRoll: View {
                         // 正在执行的那一条靠字重区分(bodyStrong),旧的两条退到说明文字的灰
                         .font(isCurrent ? DesignTokens.Typography.bodyStrong : DesignTokens.Typography.body)
                         .foregroundStyle(isCurrent ? DesignTokens.Colors.primary
-                                         : index == lines.count - 2 ? DesignTokens.Colors.textSecondary
-                                         : DesignTokens.Colors.textTertiary)
+                            : index == lines.count - 2 ? DesignTokens.Colors.textSecondary
+                            : DesignTokens.Colors.textTertiary)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .transition(.opacity)
@@ -278,7 +280,7 @@ private struct GateCard: View {
     private var pendingBadge: some View {
         Label("待放行", systemImage: "hand.raised.fill")
             .font(DesignTokens.Typography.label)
-            .frame(height: 15)   // 定高,理由同按钮
+            .frame(height: 15) // 定高,理由同按钮
             .foregroundStyle(DesignTokens.Colors.amber)
             .padding(.horizontal, 9)
             .padding(.vertical, 3)

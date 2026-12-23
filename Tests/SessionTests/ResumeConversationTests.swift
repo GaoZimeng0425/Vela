@@ -1,7 +1,7 @@
+import AgentCore
 import Foundation
 import Memory
 import Testing
-import AgentCore
 import TestWaits
 @testable import Session
 
@@ -141,12 +141,12 @@ struct ResumeConversationTests {
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions, feed: feed, compactor: compaction)
         for n in 1...6 { await flow.run(typed: "第\(n)句" + long) }
         let old = try #require(flow.session)
-        #expect(old.snapshotEvents().contains { if case .compactionSummary = $0.data { true } else { false } })  // 压缩过
+        #expect(old.snapshotEvents().contains { if case .compactionSummary = $0.data { true } else { false } }) // 压缩过
         _ = await flow.startOver()
         await flow.run(typed: "新的事")
         let target = try #require(await flow.resumableConversations().first)
         #expect(await flow.resume(target.id) == .done)
-        #expect(flow.session?.id == old.id)  // 同一份日志,进程里换了个对象
+        #expect(flow.session?.id == old.id) // 同一份日志,进程里换了个对象
         #expect(await feedSettled { Self.said(feed) == (1...6).map { "第\($0)句" + long } })
         #expect(Self.notices(feed).contains(ChatFeed.compactedDivider))
     }
@@ -191,7 +191,7 @@ struct ResumeConversationTests {
         try? FileManager.default.removeItem(at: root.appendingPathComponent("session_projcache"))
         #expect(await flow.resume(target.id) == .notFound)
         #expect(flow.session?.id == before.0)
-        #expect(flow.session?.snapshotEvents().count == before.2)  // 当前这场一个事件都没多
+        #expect(flow.session?.snapshotEvents().count == before.2) // 当前这场一个事件都没多
         #expect(Self.said(feed) == before.1)
         #expect(Self.notices(feed).last == "这场对话读不回来,没有切回")
         // 重启接回的还是当前这场(坏了的那场账上没有话,跳过)
@@ -208,7 +208,7 @@ struct ResumeConversationTests {
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
                                            model: LedgerScriptedModel([AssistantMessage(text: Self.goodDraft)]), modelName: "cheap")
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions, compactor: compaction)
-        for n in 1...6 { await flow.run(typed: "第\(n)句" + long) }  // 第一场,带压缩
+        for n in 1...6 { await flow.run(typed: "第\(n)句" + long) } // 第一场,带压缩
         _ = await flow.startOver()
         await flow.run(typed: "第二场")
         await flow.flush()

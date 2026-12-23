@@ -4,16 +4,15 @@ import Testing
 
 /// 工单验收:deepLink 锚点字符串 + 路由(注入假 opener,不真开系统设置)。
 struct PermissionDeepLinkTests {
-
     @Test func anchorStrings() {
         #expect(PermissionDeepLink.anchor(for: .screenRecording)
-                == "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            == "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         #expect(PermissionDeepLink.anchor(for: .deviceControl)
-                == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         #expect(PermissionDeepLink.anchor(for: .microphone)
-                == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+            == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
         #expect(PermissionDeepLink.anchor(for: .globeKeyHint)
-                == "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
+            == "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
     }
 
     @Test func urlsResolveToExactAnchor() {

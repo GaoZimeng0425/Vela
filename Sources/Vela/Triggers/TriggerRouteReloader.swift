@@ -40,9 +40,9 @@ final class TriggerRouteReloader: @unchecked Sendable {
         // 设置页保存时写到一半被杀留下的临时文件(`.triggers.json.<UUID>.tmp`,里面有密钥)启动时清掉(ADR-0035)
         RegularFile.removeLeftovers(of: triggersURL)
         return TriggerRouteReloader(routes: routes,
-                                     triggers: TriggerConfigLoader(url: triggersURL,
-                                                                   queue: DispatchQueue(label: "vela.triggers.reload")),
-                                     workerKinds: workerKinds)
+                                    triggers: TriggerConfigLoader(url: triggersURL,
+                                                                  queue: DispatchQueue(label: "vela.triggers.reload")),
+                                    workerKinds: workerKinds)
     }
 
     /// 设置页保存入口配置(ADR-0035):先看当前路由表接不接得住这份新配置——接不住就不写,问题带回去

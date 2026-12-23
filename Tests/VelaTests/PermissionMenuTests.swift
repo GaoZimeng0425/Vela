@@ -33,9 +33,9 @@ struct PermissionMenuTests {
         _ = state.apply(.down)
         #expect(state.highlighted == 2)
         _ = state.apply(.down)
-        #expect(state.highlighted == 0)  // 到底再往下,绕回第一档
+        #expect(state.highlighted == 0) // 到底再往下,绕回第一档
         _ = state.apply(.up)
-        #expect(state.highlighted == 2)  // 到顶再往上,绕到最后一档
+        #expect(state.highlighted == 2) // 到顶再往上,绕到最后一档
         #expect(state.apply(.close) == nil)
         #expect(!state.isOpen)
     }

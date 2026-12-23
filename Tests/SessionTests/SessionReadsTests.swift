@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 从会话事件读出来的几样(ADR-0033 第 11.6 节):翻记录查账、任务卡与档案的读法、切回摘要与启动时接回哪一场、保留期清理。
@@ -31,6 +31,7 @@ struct SessionReadsTests {
             self.watch = watch
             self.failing = failing
         }
+
         func ensure(_ collect: ArchiveCollector) -> Set<String> {
             let sources = collect { _ in true }
             lock.withLock {
@@ -39,6 +40,7 @@ struct SessionReadsTests {
             }
             return failing
         }
+
         var sources: [ArchiveSources] { lock.withLock { seen } }
         var presentWhenAsked: [String: Bool] { lock.withLock { presence } }
     }
@@ -90,7 +92,7 @@ struct SessionReadsTests {
         var script = try ChatScript()
         try script.say("〔任务 \(taskID) · desktop〕\n扫下载文件夹\n只列不删")
         try script.reply(AgentCore.AssistantMessage(text: "", calls: [ToolCall(id: "c1", name: "run_script", args: [:]),
-                                                                     ToolCall(id: "c2", name: "look", args: [:])]))
+                                                                      ToolCall(id: "c2", name: "look", args: [:])]))
         try script.put(.toolCall(ToolCallData(turn: 1, step: 1, callId: "c1", name: "run_script", arguments: "{}")))
         try script.result(callID: "c1", "列出了 7 个文件\n第二行")
         try script.result(callID: "c2", "未执行:一次只执行一个动作", ok: false)
@@ -150,11 +152,11 @@ struct SessionReadsTests {
         try script.receive(id: "event:5", text: "〔任务结果 · 任务 t-1 完成〕\n结论:清理好了")
         try script.record(id: "event:5", text: "〔任务结果 · 任务 t-1 完成〕\n结论:清理好了")
         try script.say("顺手清理一下桌面", hook: "跟着说")
-        try script.observe()  // 文字是「屏幕」
+        try script.observe() // 文字是「屏幕」
         let range = DateInterval(start: .distantPast, end: .distantFuture)
         let events = script.session.snapshotEvents()
         #expect(AgentSessions.hits(in: events, book: 0, matching: "清理", range: range, skippingTools: []).map(\.text)
-                == ["〔任务结果 · 任务 t-1 完成〕\n结论:清理好了", "顺手清理一下桌面"])
+            == ["〔任务结果 · 任务 t-1 完成〕\n结论:清理好了", "顺手清理一下桌面"])
         #expect(AgentSessions.hits(in: events, book: 0, matching: "屏幕", range: range, skippingTools: []).isEmpty)
     }
 
@@ -209,7 +211,7 @@ struct SessionReadsTests {
         try await twoDialogues(sessions, root: root)
         let path = file(root, sessionID(Self.base, suffix: "aaaaaa"))
         let whole = try String(contentsOf: path, encoding: .utf8)
-        let torn = String(decoding: Data(#"{"ts":"中"#.utf8).dropLast(1), as: UTF8.self)  // 最后半个字符
+        let torn = String(decoding: Data(#"{"ts":"中"#.utf8).dropLast(1), as: UTF8.self) // 最后半个字符
         try Data((whole + torn).utf8).write(to: path)
         let result = await sessions.search("清理", in: wholeRange, skippingTools: ["search_history"])
         #expect(!result.incomplete)
@@ -243,7 +245,7 @@ struct SessionReadsTests {
         let detail = await sessions.taskStepResult(sessionID: old.journalID, callID: "c1")
         #expect(detail?.ok == true && detail?.detail == "列出了 7 个文件\n第二行")
         #expect(await sessions.taskStepResult(sessionID: old.journalID, callID: "没有这个调用") == nil)
-        #expect(await sessions.stepUsage(sessionID: old.journalID, callID: "c1") == nil)  // 接口没回报用量
+        #expect(await sessions.stepUsage(sessionID: old.journalID, callID: "c1") == nil) // 接口没回报用量
     }
 
     @Test("某一步那条回复回报过用量:按调用 id 找到那条回复")
@@ -258,7 +260,7 @@ struct SessionReadsTests {
         let id = sessionID(Self.base, suffix: "000001")
         try await store(script, as: id, kind: AgentSessions.taskKind, at: Self.base, in: sessions, root: root)
         #expect(await sessions.stepUsage(sessionID: id, callID: "c1") == AgentCore.TokenUsage(input: 1200, output: 30, cachedInput: 100,
-                                                                                            reasoningOutput: nil, total: 1230))
+                                                                                              reasoningOutput: nil, total: 1230))
     }
 
     @Test("外来的 id(../../x 这类)不读盘:按任务号取为 nil、记录状况当作不在")
@@ -268,11 +270,11 @@ struct SessionReadsTests {
         let id = sessionID(Self.base, suffix: "aaaaaa")
         try await store(run, as: id, kind: AgentSessions.taskKind, at: Self.base,
                         taskRun: TaskRunHeader(taskID: "t-1", profile: "desktop", triggerSeq: 1, rootSeq: 1), in: sessions, root: root)
-        #expect(await sessions.taskRun(sessionID: id) != nil)  // 对照:正常 id 读得出
+        #expect(await sessions.taskRun(sessionID: id) != nil) // 对照:正常 id 读得出
         #expect(await sessions.segmentState(id: id) == .readable)
         #expect(await sessions.taskRun(sessionID: "../../x") == nil)
         #expect(await sessions.segmentState(id: "../../x") == .missing)
-        await #expect(throws: SessionError.self) { try await sessions.events(of: "../../x") }  // 冷读也先核对写法
+        await #expect(throws: SessionError.self) { try await sessions.events(of: "../../x") } // 冷读也先核对写法
     }
 
     // MARK: - 切回列表与启动时接回哪一场
@@ -308,8 +310,8 @@ struct SessionReadsTests {
         let stored = await sessions.stored(kind: AgentSessions.dialogueKind)
         #expect(stored.count == 1)
         #expect(await sessions.dialogueSummary(try #require(stored.first))
-                == ResumableConversation(id: sessionID(Self.base, suffix: "000001"), lastAt: Self.base.addingTimeInterval(Self.day),
-                                         firstSaid: "一", messageCount: 2))
+            == ResumableConversation(id: sessionID(Self.base, suffix: "000001"), lastAt: Self.base.addingTimeInterval(Self.day),
+                                     firstSaid: "一", messageCount: 2))
     }
 
     // MARK: - 保留期清理
@@ -354,7 +356,7 @@ struct SessionReadsTests {
         #expect(FileManager.default.fileExists(atPath: attachments.path))
         await sessions.prune()
         #expect(!exists(root, second))
-        #expect(!FileManager.default.fileExists(atPath: attachments.path))  // 会话删了,附件目录跟着删
+        #expect(!FileManager.default.fileExists(atPath: attachments.path)) // 会话删了,附件目录跟着删
     }
 
     @Test("要删的对话里的检查点先交给对账(出处 = 会话 id + 事件序号);最新那场对话里的不交,补不进的那场这次不删")
@@ -448,7 +450,7 @@ struct SessionReadsTests {
         await sessions.prune()
         #expect(FileManager.default.fileExists(atPath: archive.appendingPathComponent("keep.txt").path))
         #expect(FileManager.default.fileExists(atPath: staging.appendingPathComponent("keep.txt").path))
-        #expect(!FileManager.default.fileExists(atPath: orphan.path))  // 同样旧的、会话文件已经不在的附件目录照常被清
+        #expect(!FileManager.default.fileExists(atPath: orphan.path)) // 同样旧的、会话文件已经不在的附件目录照常被清
         #expect(FileManager.default.fileExists(atPath: legacy.path))
     }
 

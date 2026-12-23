@@ -1,5 +1,5 @@
-import SwiftUI
 import StatusSurface
+import SwiftUI
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {

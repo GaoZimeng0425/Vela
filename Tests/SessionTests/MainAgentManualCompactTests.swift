@@ -1,8 +1,8 @@
 import Foundation
+import SessionCore
 import Testing
 import TestWaits
 @testable import AgentCore
-import SessionCore
 @testable import Session
 
 /// 主 Agent 的手动压缩(对话窗口 /compact):空闲时把当前这场对话压一次、落盘、重启接得回;
@@ -64,13 +64,13 @@ struct MainAgentManualCompactTests {
         await flow.run(typed: "第一句" + Self.long)
         await flow.run(typed: "第二句" + Self.long)
         let session = try #require(flow.session)
-        #expect(lastEnd(session) == nil)  // 例行检查没压
+        #expect(lastEnd(session) == nil) // 例行检查没压
 
         #expect(await flow.compact() == .done)
         let events = session.snapshotEvents()
         let start = events.first { if case .compactionStart = $0.data { return true } else { return false } }
         guard case .compactionStart(let record)? = start?.data else { Issue.record("没有压缩开始"); return }
-        #expect(record.turn == nil)  // 手动压缩在两次运行之间做:压缩开始不带轮号(自动的带)
+        #expect(record.turn == nil) // 手动压缩在两次运行之间做:压缩开始不带轮号(自动的带)
         #expect(lastEnd(session)?.error == nil)
         #expect(await eventually { checkpoints.count == 1 })
 
@@ -89,7 +89,7 @@ struct MainAgentManualCompactTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions,
                                   compactor: Self.compaction())
-        #expect(await flow.compact() == .nothingToCompact)  // 一句都还没说
+        #expect(await flow.compact() == .nothingToCompact) // 一句都还没说
         #expect(flow.session == nil)
         await flow.run(typed: "你好")
         let session = try #require(flow.session)
@@ -99,7 +99,7 @@ struct MainAgentManualCompactTests {
         #expect(await flow.compact() == .nothingToCompact)
         #expect(session.snapshotEvents() == before)
         try await sessions.store.flush(session)
-        #expect(try fileBytes(root, session.id) == bytes)  // 没有新的字节:连压缩开始都没记
+        #expect(try fileBytes(root, session.id) == bytes) // 没有新的字节:连压缩开始都没记
     }
 
     @Test("主 Agent 在跑时不压:返回 busy,日志不动")
@@ -145,7 +145,7 @@ struct MainAgentManualCompactTests {
         try await sessions.store.flush(session)
         var checkpoints: [CheckpointRecord] = []
         flow.onCheckpointRecorded = { checkpoints.append($0) }
-        try FileManager.default.removeItem(at: root.appendingPathComponent("\(session.id).jsonl"))  // 一行也写不进
+        try FileManager.default.removeItem(at: root.appendingPathComponent("\(session.id).jsonl")) // 一行也写不进
         guard case .failed(let why) = await flow.compact() else { Issue.record("应当报错"); return }
         #expect(why.hasPrefix("会话记录没写进"))
         // 压缩在内存里已经做完:开始与结束照常记了;检查点照报(内存里的日志是事实,盘上的失败另行响亮提示)
@@ -170,7 +170,7 @@ struct MainAgentManualCompactTests {
         await summarizer.waitForRequests(1)
         flow.receive(.person(id: "typed:第三句", source: .text, transcript: "第三句"))
         summarizer.release(1)
-        #expect(await TestWaits.value(work) == .done)  // 实现退化、压缩不收尾时当场报红,而不是挂死
+        #expect(await TestWaits.value(work) == .done) // 实现退化、压缩不收尾时当场报红,而不是挂死
         await flow.settle()
         let session = try #require(flow.session)
         // 收下的那句进了收件口,下一轮开轮才入账;日志最后落在这轮的回复上
@@ -202,7 +202,7 @@ struct MainAgentManualCompactTests {
         await summarizer.waitForRequests(1)
         #expect(flow.isCompacting)
         flow.stop()
-        #expect(await TestWaits.value(work) == .cancelled)  // 实现退化、压缩不收尾时当场报红,而不是挂死
+        #expect(await TestWaits.value(work) == .cancelled) // 实现退化、压缩不收尾时当场报红,而不是挂死
         #expect(!flow.isCompacting)
         #expect(compacting == [true, false])
         // 压缩开始是当作锁先落的(读到「有开始没结束」就是上次没做完的压缩),结束没落;检查点没入账、没报
@@ -212,7 +212,7 @@ struct MainAgentManualCompactTests {
         #expect(lastEnd(session) == nil)
         #expect(checkpoints.isEmpty)
 
-        #expect(await flow.compact() == .done)  // 第二次请求不挂住
+        #expect(await flow.compact() == .done) // 第二次请求不挂住
         #expect(await eventually { checkpoints.count == 1 })
     }
 }

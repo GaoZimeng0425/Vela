@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import Provider
+import Testing
 @testable import Vela
 
 @Suite("设置页:接口地址与 key")

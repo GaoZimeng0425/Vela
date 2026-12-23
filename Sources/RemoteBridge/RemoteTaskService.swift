@@ -12,10 +12,10 @@ import RemoteBridgeProto
 @MainActor
 public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServiceProtocol, RemoteServiceLifecycle {
     /// limit 的缺省与上限(契约:0 = 默认 50,超过 500 按 500)
-    nonisolated public static let defaultLimit = 50
-    nonisolated public static let maxLimit = 500
+    public nonisolated static let defaultLimit = 50
+    public nonisolated static let maxLimit = 500
     /// 流上的卡只带最近几步(契约:20;GetTask 带全部)
-    nonisolated public static let streamStepTail = 20
+    public nonisolated static let streamStepTail = 20
 
     private let source: any RemoteTaskSource
     /// 本次启动的标识(游标里带上;Vela 重启后游标作废):每个进程的组装根新建服务,各带各的
@@ -107,7 +107,7 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
         guard let card = source.cards().first(where: { $0.taskID == request.taskID }) else {
             throw remoteRejection(.noSuchTask, detail: "没有任务 \(request.taskID)")
         }
-        return .with { $0.card = card }  // 整份:全部步进,不截
+        return .with { $0.card = card } // 整份:全部步进,不截
     }
 
     // MARK: - StopTask
@@ -150,7 +150,7 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
 
     /// 停机:让所有在途的流以 `UNAVAILABLE`(stream_cancelled)收尾,客户端重开。
     /// 非隔离、同步(RemoteServer.stop() 逐个收尾后立刻关监听);续体与错都在锁保护的收尾通道里。幂等
-    nonisolated public func shutdown() {
+    public nonisolated func shutdown() {
         closers.failAllAndFinish(remoteRejection(.streamCancelled, detail: "服务端停机,请重连"))
     }
 
@@ -245,7 +245,7 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
 
     /// 解一个游标:认不得(写法不对、不是本次启动的)抛 cursor_expired;认得出交回边界任务号
     private func boundary(ofCursor cursor: String) throws -> String? {
-        guard !cursor.isEmpty else { return nil }  // 缺省 = 第一页
+        guard !cursor.isEmpty else { return nil } // 缺省 = 第一页
         let parts = cursor.split(separator: "|", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == "finished", parts[1] == bootID else {
             throw remoteRejection(.cursorExpired, detail: "翻页的游标认不得(Vela 重启后作废),请重开任务流")

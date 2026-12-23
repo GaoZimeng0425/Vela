@@ -1,6 +1,6 @@
+import AgentCore
 import Combine
 import Foundation
-import AgentCore
 import SessionCore
 
 /// 对话窗口的消息列表(ADR-0021):Agent 会话的完整视图,语音、打字与手机发起的都在这里。
@@ -272,7 +272,7 @@ public final class ChatFeed: ObservableObject {
         case .rewritten: addNotice("已改写选中文字")
         case .stepLimit: addNotice("到步数上限了")
         case .stuck: addNotice("原地打转,先停下了")
-        case .truncated: addNotice("输出被截断")  // 已写的内容照常上屏,这里只出一行提示(ADR-0026 4.2)
+        case .truncated: addNotice("输出被截断") // 已写的内容照常上屏,这里只出一行提示(ADR-0026 4.2)
         case .done, .empty: break
         }
         dropDraft()
@@ -347,7 +347,7 @@ public final class ChatFeed: ObservableObject {
     /// 重新开始(ADR-0024 4.3 第 7 条):旧账归档,列表清空,只留一行提示
     public func startOver() {
         reset()
-        addNotice("已重新开始:旧的归档,照常保留 30 天")  // 另起一本账:标题栏那截等新账有了带用量的回复再显示
+        addNotice("已重新开始:旧的归档,照常保留 30 天") // 另起一本账:标题栏那截等新账有了带用量的回复再显示
     }
 
     /// 压缩点处的分隔行:`chat` 投影在每次压缩成功处加一行(ADR-0033 第 11.5 节);启动回填不显示分隔,切回旧对话才显示

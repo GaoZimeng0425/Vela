@@ -1,6 +1,6 @@
-import Testing
 import AgentCore
 import TaskBoard
+import Testing
 @testable import Vela
 
 /// 主 Agent 的工具清单是手工构造的 ToolSpec,不走 `AgentTool.spec`(ADR-0026 第 14 节末尾的提示):

@@ -3,8 +3,8 @@ import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
 import TaskBoard
-import TestWaits
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 手机端任务看板的数据源(ADR-0036 第 3.3 节):对着真的 `TaskLedger` 折卡(每种列、每种失败原因、
@@ -12,7 +12,6 @@ import Testing
 @MainActor
 @Suite("PhoneTaskSource", .timeLimit(.minutes(1)))
 struct PhoneTaskSourceTests {
-
     /// 停止与读步骤的记号(闭包在 Rig 初始化里创建,捕获它而不是未初始化完的 self)
     @MainActor
     private final class Recorder {
@@ -170,9 +169,9 @@ struct PhoneTaskSourceTests {
         #expect(card.steps[0].atMs == 1_003_000 && card.steps[0].callID == "c-1")
         #expect(card.steps[1].callID == "c-2")
         #expect(card.conclusion == "桌面已整理")
-        #expect(!card.hasFailure)  // 完成的卡没有失败
+        #expect(!card.hasFailure) // 完成的卡没有失败
         #expect(card.hasUsage && card.usage.input == 100 && card.usage.output == 20)
-        #expect(card.usage.hasCachedInput && card.usage.cachedInput == 80)  // 输入含命中缓存的部分,原样带
+        #expect(card.usage.hasCachedInput && card.usage.cachedInput == 80) // 输入含命中缓存的部分,原样带
         #expect(card.usage.hasReasoningOutput && card.usage.reasoningOutput == 5)
         #expect(card.usage.total == 120)
         #expect(card.hasNoticesRead && card.noticesRead == 1)
@@ -222,7 +221,7 @@ struct PhoneTaskSourceTests {
         let failed = try rig.contract("t-1")
         #expect(!failed.hasUsage && !failed.hasNoticesRead && !failed.hasNoticesUnread)
         #expect(failed.dispatchedAtMs > 0 && failed.startedAtMs > 0 && failed.endedAtMs > 0)
-        #expect(failed.steps[0].callID.isEmpty)  // 早先的进度没有调用号,不能点开
+        #expect(failed.steps[0].callID.isEmpty) // 早先的进度没有调用号,不能点开
         #expect(failed.failure.detail.isEmpty)
 
         let orphan = try rig.contract("t-x")
@@ -235,18 +234,18 @@ struct PhoneTaskSourceTests {
     func foldHandlings() throws {
         let rig = Rig()
         try rig.apply { script in
-            script.dispatch("t-1", instruction: "全动作")                    // 1 moved 已派(main)
-            script.progress("t-1", "start", journalID: "j-1")                // 2 moved 进行中(desktop)
-            script.progress("t-1", "step", tool: "act", note: "走一步")       // 3 stepped
-            script.notice("t-1", text: "带的话")                              // 4 notice(main)
-            script.stop("t-1")                                               // 5 stop(main)
-            script.failed("t-1", reason: "stopped")                          // 6 moved 已停止(desktop)
-            script.undelivered("t-1")                                        // 7 undelivered(任务已结束)
+            script.dispatch("t-1", instruction: "全动作") // 1 moved 已派(main)
+            script.progress("t-1", "start", journalID: "j-1") // 2 moved 进行中(desktop)
+            script.progress("t-1", "step", tool: "act", note: "走一步") // 3 stepped
+            script.notice("t-1", text: "带的话") // 4 notice(main)
+            script.stop("t-1") // 5 stop(main)
+            script.failed("t-1", reason: "stopped") // 6 moved 已停止(desktop)
+            script.undelivered("t-1") // 7 undelivered(任务已结束)
         }
         let card = try rig.contract("t-1")
         let handlings = card.handlings
         #expect(handlings.count == 7)
-        #expect(handlings.map(\.seq) == [1, 2, 3, 4, 5, 6, 7])  // 按 seq 升序
+        #expect(handlings.map(\.seq) == [1, 2, 3, 4, 5, 6, 7]) // 按 seq 升序
         // 建卡:推进「已派」
         #expect(handlings[0].action == .moved && handlings[0].movedTo == .dispatched)
         #expect(handlings[0].actor == "main" && handlings[0].atMs == 1_001_000)
@@ -294,7 +293,7 @@ struct PhoneTaskSourceTests {
         script.progress("t-1", "start", journalID: "j-1")
         script.progress("t-1", "step", tool: "act", note: "一步")
         script.notice("t-1", text: "带的话")
-        script.completed("t-1", conclusion: "好了", usage: Self.usageJSON)  // 用量随结果事件到卡上
+        script.completed("t-1", conclusion: "好了", usage: Self.usageJSON) // 用量随结果事件到卡上
         for event in script.events {
             try rig.ledger.apply(event)
             versions.append(try rig.contract("t-1").version)
@@ -335,7 +334,7 @@ struct PhoneTaskSourceTests {
         // 干活 Agent 还没接上:停止发不出去,如实回没接上(不说成已发出)
         rig.setStoppable(false)
         #expect(rig.source.stop(taskID: "t-run") == .notReady)
-        #expect(rig.stopped == ["t-run", "t-wait"])  // 已结束的没落到停止那一路
+        #expect(rig.stopped == ["t-run", "t-wait"]) // 已结束的没落到停止那一路
     }
 
     @Test("一步全文:按卡上的会话记录 id 与调用号读;缺会话记录、调用号不在卡上、读不出都取不到;任务号没有回没有")
@@ -355,7 +354,7 @@ struct PhoneTaskSourceTests {
         #expect(text == "工具结果全文")
         #expect(usage?.input == 10 && usage?.output == 2)
         #expect(rig.detailCalls.count == 1 && rig.detailCalls[0].journalID == "j-1"
-                && rig.detailCalls[0].callID == "c-1")  // 复用同一对读法,原号原样递进去
+            && rig.detailCalls[0].callID == "c-1") // 复用同一对读法,原号原样递进去
 
         // 卡上没有会话记录 id(旧进度)、调用号不在卡上、任务号没有
         try rig.apply { $0.dispatch("t-2", instruction: "没有会话记录的任务") }
@@ -375,7 +374,7 @@ struct PhoneTaskSourceTests {
         let second = wired.services()
         #expect(first.count == 1 && second.count == 1)
         let service = try #require(first.first as? RemoteTaskService)
-        #expect(try #require(second.first as? RemoteTaskService) === wired.service)  // 每次起服务端算一遍,拿到的都是同一份
+        #expect(try #require(second.first as? RemoteTaskService) === wired.service) // 每次起服务端算一遍,拿到的都是同一份
         #expect(first.first is any RegistrableRPCService)
         #expect(first.first is Vela_Remote_V1_TaskService.SimpleServiceProtocol)
         _ = service

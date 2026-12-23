@@ -300,7 +300,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         lock.withLock {
             for (key, node) in result.handles {
                 if let existing = table[key] {
-                    searched[key] = existing  // 已有句柄照搬:保活过下一次整表替换(评审 P0-1)
+                    searched[key] = existing // 已有句柄照搬:保活过下一次整表替换(评审 P0-1)
                 } else {
                     let element = result.elements.first { $0.ref == key }
                     let handle = AXElementHandle(
@@ -372,7 +372,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
                     isTextInput: SnapshotBuilder.textInputRoles.contains(found.info.role)),
                 role: found.info.role, label: found.info.label)
             pinned[ref] = entry
-            table[ref] = entry.handle  // 立即可用,不等下一次快照
+            table[ref] = entry.handle // 立即可用,不等下一次快照
             return PointedElement(ref: ref, role: found.info.role, label: found.info.label, appName: found.appName)
         }
     }
@@ -547,11 +547,11 @@ struct LiveAXReader: AXTreeReading {
         kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
         kAXPlaceholderValueAttribute, kAXPositionAttribute, kAXSizeAttribute,
         kAXEnabledAttribute, kAXFocusedAttribute, kAXChildrenAttribute,
-        kAXSubroleAttribute,  // 票 E4:密码框识别(网页密码框常是 AXTextField + secure subrole)
-        kAXSelectedAttribute,        // 票 B3:菜单栏折叠判定
+        kAXSubroleAttribute, // 票 E4:密码框识别(网页密码框常是 AXTextField + secure subrole)
+        kAXSelectedAttribute, // 票 B3:菜单栏折叠判定
         kAXVisibleChildrenAttribute, // 票 B4:子节点回退链(大列表只吐可见行)
-        kAXRowsAttribute,            // 票 B4:Outline/Table 的行常挂这里而不是 AXChildren
-        kAXContentsAttribute,        // 票 B4:滚动区内容
+        kAXRowsAttribute, // 票 B4:Outline/Table 的行常挂这里而不是 AXChildren
+        kAXContentsAttribute, // 票 B4:滚动区内容
     ]
     /// 只对这些「可能可点」的容器角色额外查 action(每查一次多一次 IPC)
     private static let pressProbeRoles: Set<String> = ["AXGroup", "AXImage", "AXCell", "AXRow", "AXStaticText"]
@@ -564,7 +564,7 @@ struct LiveAXReader: AXTreeReading {
 
         func string(_ i: Int) -> String {
             if let s = values[i] as? String { return s }
-            if let n = values[i] as? NSNumber { return n.stringValue }  // 滑块/复选框的值是数字
+            if let n = values[i] as? NSNumber { return n.stringValue } // 滑块/复选框的值是数字
             return ""
         }
         func bool(_ i: Int, default fallback: Bool) -> Bool {
@@ -579,7 +579,7 @@ struct LiveAXReader: AXTreeReading {
             value: secure || Self.isAXValue(values[3]) ? "" : string(3),
             placeholder: string(4), frame: Self.frame(position: values[5], size: values[6]),
             enabled: bool(7, default: true), focused: bool(8, default: false),
-            selected: bool(11, default: false))  // 票 D3:选中态进表(菜单项/标签页当前项)
+            selected: bool(11, default: false)) // 票 D3:选中态进表(菜单项/标签页当前项)
         if Self.pressProbeRoles.contains(role), !(info.title.isEmpty && info.desc.isEmpty) {
             var names: CFArray?
             info.pressable = AXUIElementCopyActionNames(node, &names) == .success

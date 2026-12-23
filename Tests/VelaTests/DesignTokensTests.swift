@@ -85,11 +85,11 @@ struct DesignTokensTests {
             ("组名带下划线", DesignDoc(entries: [.init(key: "colors.glass_x.a", value: "#000000")])),
             ("转成代码名后重名", DesignDoc(entries: [.init(key: "colors.a-b", value: "#000000"), .init(key: "colors.a--b", value: "#FFFFFF")])),
             ("组的代码名重名", DesignDoc(entries: [.init(key: "colors.a-b.x", value: "#000000"),
-                                               .init(key: "colors.a--b.y", value: "#FFFFFF")])),
+                                            .init(key: "colors.a--b.y", value: "#FFFFFF")])),
             ("rgba 分量是 nan", DesignDoc(entries: [.init(key: "colors.a", value: "rgba(nan, 0, 0, 1)")])),
             ("时长是负数", motion("-200ms")),
             ("字号是 inf", DesignDoc(entries: [.init(key: "typography.x.fontSize", value: "infpx"),
-                                              .init(key: "typography.x.fontWeight", value: "400")])),
+                                            .init(key: "typography.x.fontWeight", value: "400")])),
             ("圆角是负数", DesignDoc(entries: [.init(key: "rounded.sm", value: "-8px")])),
             ("圆角超过上限", DesignDoc(entries: [.init(key: "rounded.sm", value: "10001px")])),
             ("手机缺一档字号", DesignDoc(entries: font("body"))),
@@ -109,7 +109,7 @@ struct DesignTokensTests {
         #expect(throws: DesignTokensGenerator.Unsupported.self) { try DesignTokensKotlinGenerator.render(mobileClash) }
         // 一档对一档就收:Mac 那份只出 body,Kotlin 那份的 body 取手机的值
         let paired = DesignDoc(entries: font("body") + [.init(key: "typography.mobile-body.fontSize", value: "16px"),
-                                                         .init(key: "typography.mobile-body.fontWeight", value: "400")])
+                                                        .init(key: "typography.mobile-body.fontWeight", value: "400")])
         #expect(try DesignTokensGenerator.render(paired).contains("Font.system(size: 12, weight: .regular)"))
         #expect(try DesignTokensKotlinGenerator.render(paired)
             .contains("val body = FontSpec(size = 16f, weight = 400, monospace = false, followsFontScale = true)"))

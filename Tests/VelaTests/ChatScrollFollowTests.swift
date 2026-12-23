@@ -1,5 +1,5 @@
-import Testing
 import SwiftUI
+import Testing
 @testable import Session
 @testable import Vela
 
@@ -94,7 +94,7 @@ struct ChatScrollFollowTests {
         scroll.messagesChanged(from: history, to: history + [said(3)])
         #expect(scroll.sentID == 3)
         #expect(scroll.follows)
-        scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1040), now: .now)  // 回复在写,跟到底
+        scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1040), now: .now) // 回复在写,跟到底
         #expect(scroll.geometryChanged(from: list(564, content: 1040), to: list(300, content: 1040), now: .now) == .userMoved)
         #expect(!scroll.follows)
         scroll.messagesChanged(from: history + [said(3)], to: [message(9, .notice("已重新开始"))])
@@ -147,7 +147,7 @@ struct ChatScrollFollowTests {
         #expect(scroll.follows)
         #expect(scroll.sentID == nil)
 
-        var restarted = scrolledAway()  // 重新开始先把列表清空
+        var restarted = scrolledAway() // 重新开始先把列表清空
         restarted.messagesChanged(from: [said(1), replied(2)], to: [])
         #expect(restarted.follows)
     }
@@ -210,8 +210,8 @@ struct ChatScrollFollowTests {
         var scroll = ChatScrollFollow()
         scroll.historyOpened("turn-1")
         #expect(!scroll.follows)
-        #expect(scroll.geometryChanged(from: atEnd, to: list(524, content: 1400), now: now) == .none)  // 展开:内容长了 400 点
-        #expect(scroll.geometryChanged(from: list(524, content: 1400), to: atEnd, now: now + .seconds(1)) == .none)  // 收起:落回最末
+        #expect(scroll.geometryChanged(from: atEnd, to: list(524, content: 1400), now: now) == .none) // 展开:内容长了 400 点
+        #expect(scroll.geometryChanged(from: list(524, content: 1400), to: atEnd, now: now + .seconds(1)) == .none) // 收起:落回最末
         scroll.historyClosed("turn-1")
         #expect(scroll.follows)
 
@@ -241,7 +241,7 @@ struct ChatScrollFollowTests {
         var running = ChatScrollFollow()
         running.historyOpened("group-5")
         #expect(!running.follows)
-        running.historyClosed("group-5")  // 跑完自动收起时视图替它报的
+        running.historyClosed("group-5") // 跑完自动收起时视图替它报的
         #expect(running.follows)
 
         // 翻着的时候点开过一个组、一直没收,后来翻回了底部,又点开一轮、收起:照样接着追
@@ -261,8 +261,8 @@ struct ChatScrollFollowTests {
         let now = ContinuousClock.now
         var scroll = ChatScrollFollow()
         scroll.historyOpened("turn-1")
-        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1400), now: now) == .none)  // 点开:长了 400 点
-        #expect(scroll.geometryChanged(from: list(524, content: 1400), to: list(524, content: 1600), now: now + .milliseconds(50)) == .none)  // 回复来了:又长 200 点
+        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1400), now: now) == .none) // 点开:长了 400 点
+        #expect(scroll.geometryChanged(from: list(524, content: 1400), to: list(524, content: 1600), now: now + .milliseconds(50)) == .none) // 回复来了:又长 200 点
         #expect(scroll.geometryChanged(from: list(524, content: 1600), to: list(522, content: 1600), now: now + .milliseconds(100)) == .userMoved)
         scroll.historyClosed("turn-1")
         #expect(scroll.follows)
@@ -364,7 +364,7 @@ struct ChatScrollFollowTests {
     func restingFingerLetsTheListCatchUp() {
         let now = ContinuousClock.now
         var scroll = ChatScrollFollow()
-        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(523, content: 1000), now: now) == .userMoved)  // 带出 1 点
+        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(523, content: 1000), now: now) == .userMoved) // 带出 1 点
         #expect(scroll.geometryChanged(from: list(523, content: 1000), to: list(523, content: 1060), now: now + .milliseconds(100)) == .none)
         #expect(scroll.isScrolling)
         #expect(scroll.geometryChanged(from: list(523, content: 1060), to: list(523, content: 1100), now: now + .milliseconds(450)) == .catchUp)
@@ -390,7 +390,7 @@ struct ChatScrollFollowTests {
         var scroll = ChatScrollFollow()
         let now = ContinuousClock.now
         let atEnd = list(524, content: 1000)
-        #expect(scroll.geometryChanged(from: atEnd, to: list(544, content: 1000), now: now) == .userMoved)  // 越过底 20 点
+        #expect(scroll.geometryChanged(from: atEnd, to: list(544, content: 1000), now: now) == .userMoved) // 越过底 20 点
         // 越过底之后的几拍是系统在弹:不算用户,但把这一回的起点挪回底部
         #expect(scroll.geometryChanged(from: list(544, content: 1000), to: list(564, content: 1000), now: now + .milliseconds(8)) == .none)
         #expect(scroll.geometryChanged(from: list(564, content: 1000), to: list(552, content: 1000), now: now + .milliseconds(16)) == .none)
@@ -412,7 +412,7 @@ struct ChatScrollFollowTests {
     func windowResizeIsTheSystemNotTheUser() {
         var scroll = ChatScrollFollow()
         let now = ContinuousClock.now
-        let flat = list(903, content: 1379)  // 停在底(1379 − 476)
+        let flat = list(903, content: 1379) // 停在底(1379 − 476)
         // 拉高 182 点:可视范围先变,内容后长(贴顶那一轮的留白跟着长),然后系统把越过底的列表拉回来
         #expect(scroll.geometryChanged(from: flat, to: list(903, content: 1379, container: 594), now: now) == .none)
         #expect(scroll.geometryChanged(from: list(903, content: 1379, container: 594), to: list(903, content: 1418, container: 594), now: now) == .none)
@@ -456,9 +456,9 @@ struct ChatScrollFollowTests {
     @Test("在不在底:内容的末尾(连底部那道空)落在可视范围里才算;差半个点到一个点容得下,差一整道空不算")
     func atBottomLeavesRoomForRounding() {
         func atEnd(content: CGFloat, offset: CGFloat) -> Bool { ChatScrollFollow.atBottom(list(offset, content: content)) }
-        #expect(atEnd(content: 482, offset: 6))      // 到底:6 + 64 + 412 = 482
-        #expect(atEnd(content: 482.5, offset: 6))    // 差半个点
-        #expect(!atEnd(content: 492, offset: 6))     // 差一整道空(10 点)
-        #expect(atEnd(content: 300, offset: -64))    // 内容不满一屏,停在顶上
+        #expect(atEnd(content: 482, offset: 6)) // 到底:6 + 64 + 412 = 482
+        #expect(atEnd(content: 482.5, offset: 6)) // 差半个点
+        #expect(!atEnd(content: 492, offset: 6)) // 差一整道空(10 点)
+        #expect(atEnd(content: 300, offset: -64)) // 内容不满一屏,停在顶上
     }
 }

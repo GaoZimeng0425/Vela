@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 主 Agent 给记忆留的两个口(ADR-0024 4.9 第 2、10 条):检查点入账报给组装根、请求尾部带记忆目录。

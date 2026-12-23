@@ -153,7 +153,7 @@ final class ScriptedCompactor: Compacting, @unchecked Sendable {
         do {
             switch reason {
             case .manual:
-                return false  // 循环不发手动压缩
+                return false // 循环不发手动压缩
             case .contextOverflow:
                 guard slimOnOverflow else { return false }
                 return try replaceFirstUserMessage(in: session, with: "〔短〕")
@@ -181,7 +181,7 @@ private func shortenFirstToolResult(in session: SessionLog) throws -> Bool {
                                        source: data.message.source, toolCallId: data.message.toolCallId,
                                        isError: data.message.isError),
             meta: data.meta)),
-                           surfaceOp: .replace(startSeq: node, endSeq: node), sourceEventSeqs: [node])
+        surfaceOp: .replace(startSeq: node, endSeq: node), sourceEventSeqs: [node])
         return true
     }
     return false
@@ -482,8 +482,8 @@ extension SessionLog {
                     effect = SessionRequestAssembly.effect(named: raw)
                 }
                 items.append(.toolResult(callID: id, name: names[id] ?? "",
-                                        result: ToolResult(ok: data.message.isError != true,
-                                                           detail: SessionRequestAssembly.text(of: data.message.content), effect: effect)))
+                                         result: ToolResult(ok: data.message.isError != true,
+                                                            detail: SessionRequestAssembly.text(of: data.message.content), effect: effect)))
             case .userMessage(let message):
                 if case .runtimeContext = message.source {
                     items.append(.observation(SessionRequestAssembly.selfObservation(

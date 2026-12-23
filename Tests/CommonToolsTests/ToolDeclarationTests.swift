@@ -1,6 +1,6 @@
-import Testing
 import AgentCore
 import ScreenContext
+import Testing
 @testable import CommonTools
 
 /// 四个只读工具的两个声明(ADR-0026 第 7 节「谁来声明」):look、read_image、list_apps 不必先看最新观察、

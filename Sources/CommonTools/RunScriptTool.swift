@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import ProcessRunner
 
 /// 在用户 shell 里跑一条命令的结果:退出码 + 合并后的输出(stdout / stderr 按写入顺序)。

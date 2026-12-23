@@ -1,10 +1,10 @@
 import Foundation
+import StatusSurface
 import Testing
 import TestWaits
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
-import StatusSurface
 @testable import TaskBoard
 @testable import Vela
 
@@ -146,7 +146,7 @@ struct AgentCommandsTests {
         worker.release(1)
         try await rig.until { mainModel.requests.count == 3 }
         await rig.main.settle()
-        #expect(rig.escape.log == [true, false])  // 转述那一轮没占
+        #expect(rig.escape.log == [true, false]) // 转述那一轮没占
         // 收音会话也占
         rig.coordinator.press(.dictation)
         rig.coordinator.release(.dictation)
@@ -163,7 +163,7 @@ struct AgentCommandsTests {
         #expect(rig.escape.log == [true])
         rig.commands.interruptAll()
         try await rig.until { rig.escape.log.last == false }
-        #expect(rig.main.isRunning)  // 确实还卡着
+        #expect(rig.main.isRunning) // 确实还卡着
         await stubborn.release()
         await rig.main.settle()
     }
@@ -301,7 +301,7 @@ struct AgentCommandsTests {
         var released = 0
         let pins = PointingPins(release: { released += 1 })
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
-        #expect(released == 0)  // 没钉着
+        #expect(released == 0) // 没钉着
         pins.hold(2)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: false)
         pins.releaseIfSettled(mainRunning: true, tasksInFlight: false, entriesDrained: true)
@@ -310,7 +310,7 @@ struct AgentCommandsTests {
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
         #expect(released == 1)
         pins.hold(1)
-        pins.replaceBeforeNewPointing()  // 下一句带指点:旧的先放
+        pins.replaceBeforeNewPointing() // 下一句带指点:旧的先放
         #expect(released == 2)
         pins.hold(0)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)

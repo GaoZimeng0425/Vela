@@ -1,6 +1,6 @@
-import Testing
 import AgentCore
 import ScreenContext
+import Testing
 
 /// PressOutcome → ActionEffect 映射(票 A-1)。
 @Suite("PressOutcome 效果映射", .timeLimit(.minutes(1)))

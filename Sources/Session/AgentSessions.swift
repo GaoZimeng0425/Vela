@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 import Transcriber
 
@@ -90,7 +90,7 @@ public final class AgentSessions: Sendable {
             _ = try registry.register(TaskStepsProjection())
             _ = try registry.register(UsageProjection())
         } catch {
-            fatalError("session projections could not be registered: \(error)")  // stateVersion 是常量,登记只可能因程序错误失败
+            fatalError("session projections could not be registered: \(error)") // stateVersion 是常量,登记只可能因程序错误失败
         }
     }
 

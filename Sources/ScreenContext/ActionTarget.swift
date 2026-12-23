@@ -1,6 +1,6 @@
+import AgentCore
 import AppKit
 import Foundation
-import AgentCore
 
 /// 动作目标(ADR-0021 第 4 条 2026-12-14 改正):这件任务要操作的应用,全进程唯一的解析处。
 /// 观察(`AXSnapshotter.capture`)、find_control、确认门控、前台守卫、状态块里的动作目标都调它,不各算各的。

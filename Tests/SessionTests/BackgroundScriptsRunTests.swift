@@ -1,9 +1,9 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import ScreenContext
-@testable import Session
+import Testing
 import TestWaits
+@testable import Session
 
 /// 后台命令按运行隔离(与 TaskTarget 同一个做法):WorkerAgentRunner 每次运行新建一份登记处,包进这次运行的任务树,
 /// 工具里读得到;运行结束——完成、失败、被停都一样——把它起的后台命令全部终止;装配没给工厂的运行不包,工具里读到 nil。
@@ -20,6 +20,7 @@ struct BackgroundScriptsRunTests {
             lock.withLock { started.append(command) }
             return "job-\(lock.withLock { started.count })"
         }
+
         func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome { .finished(exitCode: 0, output: "") }
         func terminateAll() async { lock.withLock { terminations += 1 } }
 
@@ -36,6 +37,7 @@ struct BackgroundScriptsRunTests {
             lock.withLock { made.append(ledger) }
             return ledger
         }
+
         var all: [Ledger] { lock.withLock { made } }
     }
 
@@ -46,12 +48,14 @@ struct BackgroundScriptsRunTests {
         var specs: [ToolSpec] {
             [ToolSpec(name: "wait_script", description: "", parameters: []), ToolSpec(name: "click", description: "", parameters: [])]
         }
+
         func execute(_ call: ToolCall) async throws -> ToolResult {
             let ledger = BackgroundScripts.current as? Ledger
             lock.withLock { seen.append(ledger) }
             if let ledger, call.name == "wait_script" { _ = await ledger.start("du") }
             return .success("\(call.name) 完成")
         }
+
         var all: [Ledger?] { lock.withLock { seen } }
     }
 
@@ -111,7 +115,7 @@ struct BackgroundScriptsRunTests {
         let model = ControlledModel([ControlledModel.call("wait_script"), ControlledModel.say("好了")], holding: [2])
         let worker = runner(probe: Probe(), model: model, factory: factory)
         let run = Task { await worker.run(Self.task) { _ in } }
-        await model.waitForRequests(2)  // 模型在回第二条时被按住
+        await model.waitForRequests(2) // 模型在回第二条时被按住
         run.cancel()
         guard let result = await TestWaits.value(run) else {
             Issue.record("运行没在上限内结束")
@@ -129,6 +133,6 @@ struct BackgroundScriptsRunTests {
         let probe = Probe()
         let model = ControlledModel([ControlledModel.call("wait_script"), ControlledModel.say("好了")])
         _ = await runner(probe: probe, model: model, factory: nil).run(Self.task) { _ in }
-        #expect(probe.all.count == 1 && probe.all[0] == nil)  // 这一次运行只有 wait_script 一个调用
+        #expect(probe.all.count == 1 && probe.all[0] == nil) // 这一次运行只有 wait_script 一个调用
     }
 }

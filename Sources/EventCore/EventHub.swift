@@ -139,7 +139,7 @@ public actor EventHub {
                           area: .storage))
             return .refused
         }
-        guard let stamped else { return .duplicate }  // 重复:来源重发直接丢弃
+        guard let stamped else { return .duplicate } // 重复:来源重发直接丢弃
         for node in targets { links[node]?.wake.yield() }
         return .recorded(stamped)
     }
@@ -178,7 +178,7 @@ public actor EventHub {
             await runner.run(start: start, wakes: stream, onReplayEnded: onReplayEnded)
         }
         links[node.id] = NodeLink(wake: wake, task: task)
-        wake.yield()  // 接上就先取一次:上次没取走的在等它
+        wake.yield() // 接上就先取一次:上次没取走的在等它
     }
 
     /// 断开:停取件循环;正在处理的那条若因此被取消,保持「待取」
@@ -252,7 +252,7 @@ struct NodeRunner: Sendable {
                 try await node.handle(event, emit: EmitHandle(nodeID: node.id, event: event, hub: hub))
                 outcome = .success(())
             } catch {
-                if Task.isCancelled { return false }  // 断开时被取消:不记,仍是待取
+                if Task.isCancelled { return false } // 断开时被取消:不记,仍是待取
                 onProblem(.warning("节点 \(node.id) 处理第 \(delivery.seq) 条(\(event.type))出错,已跳过:\(error)", area: .node))
                 outcome = .failure(error)
             }

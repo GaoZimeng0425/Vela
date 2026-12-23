@@ -16,7 +16,7 @@ struct MCPToolNameTests {
     func sanitizes() {
         #expect(MCPToolName.make(server: "fs", tool: "list.files/2024") == "mcp__fs__list_files_2024")
         #expect(MCPToolName.make(server: "fs", tool: "查询") == "mcp__fs____")
-        #expect(MCPToolName.make(server: "fs", tool: "///") == "mcp__fs_____")  // 两个分隔 + 三个换成的下划线
+        #expect(MCPToolName.make(server: "fs", tool: "///") == "mcp__fs_____") // 两个分隔 + 三个换成的下划线
         #expect(MCPToolName.make(server: "fs", tool: "") == "mcp__fs__tool")
         #expect(MCPToolName.make(server: "fs", tool: "a-b_c9") == "mcp__fs__a-b_c9")
     }
@@ -78,7 +78,7 @@ struct MCPToolNameTests {
         #expect(MCPToolName.split("mcp__") == nil)
         #expect(MCPToolName.split("mcp__server") == nil)
         #expect(MCPToolName.split("mcp__server__") == nil)
-        #expect(MCPToolName.split("mcp____tool") == nil)  // 分隔符前没有 server 名
+        #expect(MCPToolName.split("mcp____tool") == nil) // 分隔符前没有 server 名
         #expect(MCPToolName.isMCP("mcp__a__b"))
         #expect(!MCPToolName.isMCP("mcp_a__b"))
     }

@@ -50,7 +50,7 @@ enum SkillMentions {
             lines = ["\(MainAgentInput.skillHeader):用户在这条消息里用 $名字 点名了 skill。"]
         } else {
             lines = ["\(MainAgentInput.skillHeader):用户在这条消息里用 $名字 点名了下面的 skill,照它做"
-                        + "(正文已附上,不必再用 load_skill 取;派活时把要照做的部分写进任务说明,干活 Agent 看不到它)。"]
+                + "(正文已附上,不必再用 load_skill 取;派活时把要照做的部分写进任务说明,干活 Agent 看不到它)。"]
             for skill in found {
                 lines += ["## skill:\(skill.name)", skill.description, "", skill.body, ""]
             }
@@ -58,7 +58,7 @@ enum SkillMentions {
         if !missing.isEmpty {
             let reasons = missing.map { loaded.problem(for: $0) ?? "\($0):目录里没有" }.joined(separator: ";")
             lines.append("指定的 skill 没找到(\(reasons)):告诉用户没找到,不要假装照做了;"
-                         + "若用户写的 $… 本来就不是在点名 skill(比如金额),忽略这一句。")
+                + "若用户写的 $… 本来就不是在点名 skill(比如金额),忽略这一句。")
         }
         while lines.last?.isEmpty == true { lines.removeLast() }
         return lines.joined(separator: "\n")

@@ -40,7 +40,6 @@ struct MemoryArchiverTests {
         MemoryStore(directory: TestTempRoot.url.appendingPathComponent("vela-archiver-\(UUID().uuidString)"))
     }
 
-
     private func card(_ board: TaskLedger, _ taskID: String) throws -> TaskCard {
         try #require(board.card(taskID: taskID))
     }
@@ -81,11 +80,11 @@ struct MemoryArchiverTests {
         defer { follow.cancel() }
         try board.apply(event(1, "task.desktop", "t-run", source: "main", body: #"{"instruction":"还在跑"}"#))
         try runToCompletion(board, "t-done", from: 10)
-        await archiver.waitUntilDrained()  // 跟随看板同步排队:apply 返回时已排上
+        await archiver.waitUntilDrained() // 跟随看板同步排队:apply 返回时已排上
         #expect(store.taskArchive(taskID: "t-done") != nil)
         let done = try card(board, "t-done")
         let read = try #require(store.taskArchive(taskID: "t-done"))
-        #expect(done.endedAt.map { $0 != $0.rounded(.down) } == true)  // 卡上的时刻确实带小数
+        #expect(done.endedAt.map { $0 != $0.rounded(.down) } == true) // 卡上的时刻确实带小数
         #expect(read == bySecond(MemoryArchiver.taskArchive(done)))
         #expect(read.kind == "desktop" && read.instruction == done.instruction && read.outcome == .completed)
         #expect(read.conclusion == done.conclusion && read.journalID == done.journalID)
@@ -124,7 +123,7 @@ struct MemoryArchiverTests {
         let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
         // 补缺的那一批在 follow 返回前已排进队列:等队列写完即可断言
-        await archiver.waitUntilDrained()  // 等已排的写做完(串行队列)
+        await archiver.waitUntilDrained() // 等已排的写做完(串行队列)
         #expect(store.taskArchive(taskID: "t-crash")?.failure == "进程重启,没做完")
         #expect(store.entries().filter { $0.id == "t-old" }.count == 1)
         let after = try tasksText(store)
@@ -145,7 +144,7 @@ struct MemoryArchiverTests {
         let archiver = MemoryArchiver(store: store)
         let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
-        await archiver.waitUntilDrained()  // 等已排的写做完(串行队列)
+        await archiver.waitUntilDrained() // 等已排的写做完(串行队列)
         #expect(store.taskArchive(taskID: "t-recent") != nil)
         #expect(store.taskArchive(taskID: "t-old") == nil)
         // 实时结束的卡不按保留期挡(哪怕事件时刻很旧)
@@ -160,7 +159,7 @@ struct MemoryArchiverTests {
         let store = makeStore()
         let archiver = MemoryArchiver(store: store)
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 5, text: "检查点", recordedAt: Self.now))
-        await archiver.waitUntilDrained()  // 先等写完,再看等待接口在队列空闲时返回 true
+        await archiver.waitUntilDrained() // 先等写完,再看等待接口在队列空闲时返回 true
         #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 5))
         // 用闸门占住队列:等不完就按上限返回
@@ -214,6 +213,6 @@ struct MemoryArchiverTests {
         #expect(lines.first == "<vela:memory>" && lines.last == "</vela:memory>")
         #expect(lines.count == 3)
         #expect(lines[1].hasPrefix("t-1 ") && lines[1].contains("任务:扫下载文件夹"))
-        #expect(!rendered.contains("7 个安装包"))  // 结论在正文里,目录不带
+        #expect(!rendered.contains("7 个安装包")) // 结论在正文里,目录不带
     }
 }

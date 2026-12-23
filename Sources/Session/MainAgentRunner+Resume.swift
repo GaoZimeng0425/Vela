@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 切回旧对话(/resume,ADR-0032):把「重新开始」「切回」搁下的一场旧对话接回来,主 Agent 接着它记,当前这场照常搁下。

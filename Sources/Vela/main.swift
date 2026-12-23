@@ -1,13 +1,13 @@
-import SwiftUI
-import HotkeyCenter
-import Permissions
-import Transcriber
-import Session
-import StatusSurface
 import AgentCore
 import CommonTools
+import HotkeyCenter
+import Permissions
 import Provider
 import ScreenContext
+import Session
+import StatusSurface
+import SwiftUI
+import Transcriber
 
 @main
 struct VelaApp: App {
@@ -50,7 +50,7 @@ private struct MenuBarStatusIcon: View {
     var body: some View {
         Image(nsImage: MenuBarSail.image)
             .accessibilityLabel(env.menuTitle)
-            .registersSettingsOpener()  // 图标启动就在:菜单还没点开过,对话窗口的 /settings 也打得开
+            .registersSettingsOpener() // 图标启动就在:菜单还没点开过,对话窗口的 /settings 也打得开
     }
 }
 
@@ -133,14 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let transcript = environment["VELA_AGENT_TRANSCRIPT"] ?? "打开微信"
         let points = Self.parsePoints(environment["VELA_AGENT_POINTS"] ?? "")
         Task {
-            try? await Task.sleep(for: .seconds(1.5))  // 等面板/菜单装配稳
+            try? await Task.sleep(for: .seconds(1.5)) // 等面板/菜单装配稳
             let env = AppEnvironment.shared
             let snapshotter = env.snapshotter
             // 先放掉上一句钉住的,再认这一句的指点(钉到下一句带指点的话或这件事做完)
             env.agents.pins.replaceBeforeNewPointing()
             do {
                 let generation = snapshotter.currentPointingGeneration
-                let pointed = await Task.detached {  // AX hit-test 是同步 IPC:不上主线程
+                let pointed = await Task.detached { // AX hit-test 是同步 IPC:不上主线程
                     points.map { point in
                         PointingInput(tool: .pin, point: point,
                                       target: snapshotter.resolvePoint(point, generation: generation))
@@ -176,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .agentDown: coordinator.press(.agent)
                 case .agentUp: coordinator.release(.agent)
                 case .toggleHandsFree: coordinator.toggleHandsFree()
-                case .dictateTap, .agentTap: env?.interruptAll()  // 点按 = 停:只停主 Agent 与收音,不碰任务
+                case .dictateTap, .agentTap: env?.interruptAll() // 点按 = 停:只停主 Agent 与收音,不碰任务
                 }
             }
         }
@@ -229,7 +229,8 @@ extension AppDelegate {
                 candidates: ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx", "glm-5-turbo"],
                 effort: "low", reps: 3, tools: ToolRegistry().specs, key: key)
             rows.sort { (Double($0.correct) / Double(max($0.total, 1)), $0.medianMs ?? .infinity)
-                < (Double($1.correct) / Double(max($1.total, 1)), $1.medianMs ?? .infinity) }
+                < (Double($1.correct) / Double(max($1.total, 1)), $1.medianMs ?? .infinity)
+            }
             print("== 决策模型基准(正确率优先,延迟看中位;判据见工单 10)==")
             for row in rows {
                 let median = row.medianMs.map { String(format: "%.0fms", $0) } ?? "n/a"

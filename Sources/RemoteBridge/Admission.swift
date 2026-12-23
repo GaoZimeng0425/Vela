@@ -8,7 +8,6 @@ public protocol Admission: Sendable {
 }
 
 extension RemoteNetwork {
-
     /// 这种网的准入。加一种网 = 加一个实现 ``Admission`` 的类型,在这里登记一行;
     /// 每种网都有准入,没有「不按来源拦」的档
     public var admission: any Admission {

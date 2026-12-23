@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 对话窗口的消息列表(ADR-0021;ADR-0033 第 11.5 节):行从会话日志的 `chat`、`inbox` 两个投影折出来,

@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 // 旧格式(ADR-0020)的会话记录,只读:给首次启动的旧记录转换用(`SessionUpgrade`),把盘上的旧文件读成账。
 // 新的会话核心(ADR-0033)不再写这个格式,这里只搬了读法;写入、分段、清理、重启拼账都没搬。

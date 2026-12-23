@@ -60,7 +60,7 @@ struct TestWaitsTests {
     func boundedOnMainActor() async {
         var trace: [String] = []
         let count = await TestWaits.boundedOnMainVerdict(within: .seconds(1)) {
-            dispatchPrecondition(condition: .onQueue(.main))  // 不在主线程上就直接崩,测试红
+            dispatchPrecondition(condition: .onQueue(.main)) // 不在主线程上就直接崩,测试红
             trace.append("主线程")
             return trace.count
         }

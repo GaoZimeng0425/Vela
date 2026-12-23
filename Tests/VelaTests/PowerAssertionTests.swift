@@ -1,8 +1,8 @@
 import Foundation
-import Testing
-@testable import EventCore
 import Session
 import TaskBoard
+import Testing
+@testable import EventCore
 @testable import Vela
 
 /// 防睡保跑(ADR-0017 第 5 条前半句):主 Agent 在跑一轮或看板上有在途任务时持一个「阻止系统空闲睡眠」
@@ -143,13 +143,13 @@ struct PowerAssertionTests {
         let fake = FakeAssertion()
         let keeper = PowerAssertionKeeper(asserting: fake)
         keeper.setActive(true)
-        keeper.setActive(true)  // 已持:不再建
+        keeper.setActive(true) // 已持:不再建
         #expect(fake.created == 1)
         keeper.setActive(false)
-        keeper.setActive(true)  // 真放掉了才再建
+        keeper.setActive(true) // 真放掉了才再建
         #expect(fake.created == 2 && fake.released == 1)
         keeper.setActive(false)
-        keeper.setActive(false)  // 没持着:重复放不计
+        keeper.setActive(false) // 没持着:重复放不计
         #expect(fake.released == 2)
         keeper.releaseForExit()
         #expect(fake.released == 2)

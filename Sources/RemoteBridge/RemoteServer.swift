@@ -101,7 +101,7 @@ public struct RemoteServer: Sendable {
                 interceptors: [AuthServerInterceptor(config: auth)]
             )
             let serveTask = Task { try await server.serve() }
-            for _ in 0..<50 {  // 每次尝试 ~1s 等监听就绪
+            for _ in 0..<50 { // 每次尝试 ~1s 等监听就绪
                 if let address = try? await server.listeningAddress, let ipv4 = address.ipv4 {
                     return RemoteServer(
                         host: ipv4.host,

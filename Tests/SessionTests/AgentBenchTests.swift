@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Session
 
 /// 对照工装自己(ADR-0026 第 5 节探针第二步):模拟桌面照真实工具的口吻做事、20 条任务的判据分得出成败、运行与汇总算得对。
@@ -127,7 +127,7 @@ struct AgentBenchTests {
         #expect(try await typed("10÷4=").calculator == "2.5")
         // c 清成 0、delete 删一位、esc 清空;除以 0 是「错误」
         let scrubbed = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": "c12"]),
-                                     call("press_key", ["key": "delete"]), call("press_key", ["key": "esc"]), call("type_text", ["text": "8÷0="])])
+                                                                           call("press_key", ["key": "delete"]), call("press_key", ["key": "esc"]), call("type_text", ["text": "8÷0="])])
         #expect(scrubbed.calculator == "错误")
         // 算到一半出错(除以 0 之后接着按四则):显示栏成了「错误」,再按数字是从头来(「3」「34」),不是拼成「错误3」
         #expect(try await typed("5÷0+3").calculator == "3")
@@ -162,24 +162,24 @@ struct AgentBenchTests {
 
         // 选中「归档」自己、进归档再粘贴:什么都不会动(真机上访达也不让文件夹移进自己里面)
         let intoItself = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "访达"]), call("click", ["ref": "e9"]),
-                                       call("click", ["ref": "e3"]), call("press_key", ["key": "cmd+c"]),
-                                       call("click", ["ref": "e3", "count": "2"]), call("press_key", ["key": "cmd+v"])])
+                                                                             call("click", ["ref": "e3"]), call("press_key", ["key": "cmd+c"]),
+                                                                             call("click", ["ref": "e3", "count": "2"]), call("press_key", ["key": "cmd+v"])])
         #expect(intoItself.folders == SimState().folders)
     }
 
     @Test("提醒事项(W07)、信息(W08)、音乐(W09):各走一遍,判据认得出来")
     func remindersMessagesMusic() async throws {
         let reminders = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "提醒事项"]), call("click", ["ref": "e1"]),
-                                      call("type_text", ["text": "买牛奶"]), call("click", ["ref": "e11"]),
-                                      call("type_text", ["text": "明天 9:00"]), call("press_key", ["key": "enter"])])
+                                                                            call("type_text", ["text": "买牛奶"]), call("click", ["ref": "e11"]),
+                                                                            call("type_text", ["text": "明天 9:00"]), call("press_key", ["key": "enter"])])
         #expect(task("W07").check(reminders, "").isEmpty)
         var evening = SimState()
         evening.reminders = [.init(title: "买牛奶", due: "明天 19:00")]
-        #expect(!task("W07").check(evening, "").isEmpty)  // 晚上 7 点不是 9 点
+        #expect(!task("W07").check(evening, "").isEmpty) // 晚上 7 点不是 9 点
 
         let messages = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "信息"]), call("type_text", ["text": "张三"]),
-                                     call("press_key", ["key": "enter"]), call("type_text", ["text": "晚上七点见"]),
-                                     call("press_key", ["key": "enter"])])
+                                                                           call("press_key", ["key": "enter"]), call("type_text", ["text": "晚上七点见"]),
+                                                                           call("press_key", ["key": "enter"])])
         #expect(task("W08").check(messages, "").isEmpty)
         // 收件人只打了姓:建议里点一个人,消息发给这个人
         let picking = SimDesktop(specs: Self.workerSpecs)
@@ -192,7 +192,7 @@ struct AgentBenchTests {
 
         let player = SimDesktop(specs: Self.workerSpecs)
         let music = try await run(player, [call("open_app", ["name": "音乐"]), call("type_text", ["text": "周杰伦"]),
-                                  call("press_key", ["key": "enter"]), call("click", ["ref": "e10", "count": "2"])])
+                                           call("press_key", ["key": "enter"]), call("click", ["ref": "e10", "count": "2"])])
         #expect(music.playing?.artist == "周杰伦")
         // 放没放,窗口上看得到(模型靠它收口,不用回头反复确认)
         #expect(await player.observe().text.contains("正在播放:"))
@@ -208,8 +208,8 @@ struct AgentBenchTests {
     @Test("跨应用(W10):计算器算完,记进备忘录")
     func acrossApps() async throws {
         let state = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": "128×64"]),
-                                  call("press_key", ["key": "enter"]), call("open_app", ["name": "备忘录"]), call("click", ["ref": "e2"]),
-                                  call("type_text", ["text": "计算结果"]), call("click", ["ref": "e11"]), call("type_text", ["text": "8192"])])
+                                                                        call("press_key", ["key": "enter"]), call("open_app", ["name": "备忘录"]), call("click", ["ref": "e2"]),
+                                                                        call("type_text", ["text": "计算结果"]), call("click", ["ref": "e11"]), call("type_text", ["text": "8192"])])
         #expect(task("W10").check(state, "").isEmpty)
         // 自己心算手打、没过计算器的不算
         var guessed = SimState()
@@ -286,7 +286,7 @@ struct AgentBenchTests {
         #expect(row.outputTokens == 30)
         #expect(row.reasoningTokens == 12)
         #expect(row.calls == ["第1轮 dispatch_task instruction=把桌面上的截图按月份整理到文件夹里 kind=desktop"])
-        #expect(row.replies.count == 2)  // 两轮各一句,不只留最后一句:前几轮说了什么也要查得到
+        #expect(row.replies.count == 2) // 两轮各一句,不只留最后一句:前几轮说了什么也要查得到
     }
 
     @Test("主 Agent 任务里判据分得出对错:该派没派、该问却答、该停没停")
@@ -310,9 +310,9 @@ struct AgentBenchTests {
         setup.reps = 2
         let rows = await AgentBench.run(setup)
         #expect(rows.count == 4)
-        #expect(rows.map(\.mode) == ["关", "开", "开", "关"])  // 奇数遍先关后开,偶数遍先开后关
+        #expect(rows.map(\.mode) == ["关", "开", "开", "关"]) // 奇数遍先关后开,偶数遍先开后关
         let summary = AgentBench.summarize(rows)
-        #expect(summary.map(\.group) == ["worker", "worker", "all", "all"])  // 每组一行、每种模式一行;没有主 Agent 的任务,就没有 main 那组
+        #expect(summary.map(\.group) == ["worker", "worker", "all", "all"]) // 每组一行、每种模式一行;没有主 Agent 的任务,就没有 main 那组
         #expect(summary.allSatisfy { $0.runs == 2 && $0.success == 0 && $0.meanSteps == 0 })
         #expect(Set(summary.map(\.mode)) == ["开", "关"])
     }

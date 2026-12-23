@@ -87,7 +87,7 @@ enum PointingMessage {
                 guard let target = input.target else {
                     return "- 没认出元素 @(\(Int(input.point.x.rounded())),\(Int(input.point.y.rounded())))(\(input.tool.rawValue))"
                 }
-                let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role))  // 原生应用可自定义角色串
+                let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role)) // 原生应用可自定义角色串
                 return "- [\(target.ref)] \(role)「\(ScreenSensor.clean(target.label))」(\(input.tool.rawValue))"
             case .screenshot:
                 return Self.screenshotLine(input)

@@ -222,7 +222,7 @@ public struct AgentInboxNotifications: Sendable {
 public final class AgentInbox: Sendable {
     /// clear() 是否作废了最近一次 claim 读走的批(inbox.ts:140)。
     private let stateLock = NSLock()
-    nonisolated(unsafe) private var claimDiscarded = false
+    private nonisolated(unsafe) var claimDiscarded = false
 
     private let session: SessionLog
     private let readState: @Sendable () throws -> InboxProjectionState

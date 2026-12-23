@@ -259,7 +259,7 @@ public final class StatusPanelController: StatusPresenting {
         model.fit(maxWidth: ((frame?.width ?? 1280) * 0.6).rounded(.down))
         container?.anchorFrame = frame
         container?.needsLayout = true
-        container?.layoutSubtreeIfNeeded()  // 立即吸附到新屏:隐藏中的窗口 show 时不在旧屏闪一帧
+        container?.layoutSubtreeIfNeeded() // 立即吸附到新屏:隐藏中的窗口 show 时不在旧屏闪一帧
     }
 
     private func ensurePanel() -> SurfacePaneling {
@@ -324,7 +324,7 @@ public final class StatusPanelController: StatusPresenting {
         fadeGeneration += 1
         let generation = fadeGeneration
         panel.fadeOut(duration: timing.fadeAnimationDuration) { [weak self] in
-            guard let self, generation == self.fadeGeneration else { return }  // 已被新形态打断
+            guard let self, generation == self.fadeGeneration else { return } // 已被新形态打断
             self.panel?.orderOut()
             self.model.endSession()
         }

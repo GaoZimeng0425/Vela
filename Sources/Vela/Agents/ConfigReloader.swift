@@ -61,7 +61,7 @@ final class ConfigReloader {
     static func summary(mcp: MCPMounting.ReloadReport, hooks: HookMounting.Report, skills: SkillLibrary.Loaded,
                         agentProblems: [String], swap: AgentAssembly.WorkerSwap, routeProblem: String?, mainChanged: Bool) -> String {
         "已重新加载:" + [mcpPart(mcp), hookPart(hooks), skillPart(skills),
-                          agentPart(agentProblems, swap: swap, routeProblem: routeProblem, mainChanged: mainChanged)].joined(separator: ";")
+                    agentPart(agentProblems, swap: swap, routeProblem: routeProblem, mainChanged: mainChanged)].joined(separator: ";")
     }
 
     private static func hookPart(_ report: HookMounting.Report) -> String {

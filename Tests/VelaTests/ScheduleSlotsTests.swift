@@ -53,13 +53,13 @@ struct ScheduleSlotsTests {
         let cal = calendar("America/New_York")
         // 2026-03-08 02:00 EST 跳到 03:00 EDT
         let skipped = ScheduleSpec.daily(hour: 2, minute: 30, weekdays: [])
-        let spring = skipped.nextSlot(after: date("2026-03-08T05:00:00Z"), calendar: cal)!  // 当地 00:00
-        #expect(spring == date("2026-03-08T07:00:00Z"))  // 当地 03:00 EDT
+        let spring = skipped.nextSlot(after: date("2026-03-08T05:00:00Z"), calendar: cal)! // 当地 00:00
+        #expect(spring == date("2026-03-08T07:00:00Z")) // 当地 03:00 EDT
         // 2026-11-01 02:00 EDT 退回 01:00 EST:01:30 出现两次
         let repeated = ScheduleSpec.daily(hour: 1, minute: 30, weekdays: [])
-        let fall = repeated.nextSlot(after: date("2026-11-01T04:00:00Z"), calendar: cal)!  // 当地 00:00 EDT
-        #expect(fall == date("2026-11-01T05:30:00Z"))  // 第一次 01:30 EDT
-        #expect(repeated.nextSlot(after: fall, calendar: cal)! == date("2026-11-02T06:30:00Z"))  // 第二次不算,到次日
+        let fall = repeated.nextSlot(after: date("2026-11-01T04:00:00Z"), calendar: cal)! // 当地 00:00 EDT
+        #expect(fall == date("2026-11-01T05:30:00Z")) // 第一次 01:30 EDT
+        #expect(repeated.nextSlot(after: fall, calendar: cal)! == date("2026-11-02T06:30:00Z")) // 第二次不算,到次日
     }
 
     @Test("夏令时回拨日:往回找落在第二次 01:30 上也归一到第一次,不会算两个点")
@@ -69,7 +69,7 @@ struct ScheduleSlotsTests {
         for now in ["2026-11-01T06:15:00Z", "2026-11-01T06:45:00Z", "2026-11-01T09:00:00Z"] {
             #expect(repeated.latestSlot(atOrBefore: date(now), calendar: cal) == date("2026-11-01T05:30:00Z"), "\(now)")
         }
-        let weekday = ScheduleSpec.daily(hour: 1, minute: 30, weekdays: [7])  // 2026-11-01 是周日
+        let weekday = ScheduleSpec.daily(hour: 1, minute: 30, weekdays: [7]) // 2026-11-01 是周日
         #expect(weekday.latestSlot(atOrBefore: date("2026-11-01T06:45:00Z"), calendar: cal) == date("2026-11-01T05:30:00Z"))
     }
 

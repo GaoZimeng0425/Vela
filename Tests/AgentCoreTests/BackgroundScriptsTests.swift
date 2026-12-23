@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 后台命令在循环这一层的几处(2026-12-21):布尔参数取值、放行卡写明放后台、wait_script 不算同参数重复。
@@ -84,7 +84,7 @@ struct BackgroundScriptsTests {
     func otherToolsStillBlocked() async throws {
         let (outcome, results) = try await run("look", times: 8)
         #expect(outcome.stuck && outcome.stuckReason == .repeatedCall)
-        #expect(results == 6)  // 3 次执行 + 3 次被拦(被拦的也回喂)
+        #expect(results == 6) // 3 次执行 + 3 次被拦(被拦的也回喂)
     }
 
     @Test("wait_script 连着失败 3 次:照样按原地打转收口(豁免的只有同参数重复那一路)")

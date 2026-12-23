@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 两个运行器往事件实例上注册(ADR-0028 第 1 节第 6 条;ADR-0033 第 11.3 节:入账、读进输入、请求配置、
@@ -117,7 +117,7 @@ struct LoopEventRegistrationTests {
         #expect(events.hookNames(for: ToolFinished.self) == ["干活 Agent 运行器"])
         // 步边界:状态块(给了 context 才挂)与空转识别;这里没给 context
         #expect(events.hookNames(for: StepBoundary.self) == ["空转识别"])
-        #expect(events.hookNames(for: Appended.self).isEmpty)  // 入账播报退役(ADR-0033 第 11.3 节)
+        #expect(events.hookNames(for: Appended.self).isEmpty) // 入账播报退役(ADR-0033 第 11.3 节)
         // 报上来的进度与读到的条数
         try await events.emit(ToolFinished(call: ToolCall(id: "c1", name: "click"), result: .success("click 完成\n第二行不进进度")))
         try await events.emit(InputDidArrive(text: "捎话", id: "event:9", seq: 3, opening: false))
@@ -135,7 +135,7 @@ struct LoopEventRegistrationTests {
             event.opening ? AddedEntries(["跟着 \(event.id ?? "")"]) : .noOpinion
         }
         // 第一轮收尾的那一刻到了两句话:收件口还开着,进插队格;下一轮一起开头
-        main.events.on("赶在收尾") { [weak main] (_: RunDidEnd) -> Void in
+        main.events.on("赶在收尾") { [weak main] (_: RunDidEnd) in
             guard let main else { return }
             _ = await MainActor.run { () -> [Bool] in
                 [main.receive(.person(id: "event:2", source: .text, transcript: "第二句")),
@@ -165,7 +165,7 @@ struct LoopEventRegistrationTests {
             }
             #expect(SessionRequestAssembly.text(of: after.content) == "跟着 \(id)")
         }
-        #expect(third - second == 2)  // 一条话 + 它的挂钩条目
+        #expect(third - second == 2) // 一条话 + 它的挂钩条目
         // 这一轮用户的话(记笔记核出处用):两句各是自己的序号(循环报的「将要入账的序号」与实际落下的相同)
         #expect(main.turnUserInputs.map(\.inputID) == ["event:2", "event:3"])
         #expect(main.turnUserInputs.map(\.ledgerSeq) == [second, third])

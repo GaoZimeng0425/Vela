@@ -1,7 +1,7 @@
 import Foundation
+import SessionCore
 import Testing
 import TestWaits
-import SessionCore
 @testable import AgentCore
 
 /// 一步执行多个调用(ADR-0026 第 7 节)与出错兜底(4.2、4.3)在循环里的行为。
@@ -11,7 +11,6 @@ import SessionCore
 /// 不是挂死(反向验证时两处都是这么卡住的)
 @Suite("循环:一步多个调用与出错兜底", .timeLimit(.minutes(1)))
 struct LoopBatchTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -171,7 +170,7 @@ struct LoopBatchTests {
         let finished = Trail()
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events(finished: finished))
         let session = try makeSession()
-        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
+        async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b", "c"])
         #expect(started)
         // 放行一个、等它执行完、再放下一个:一起放行的话谁先跑完由调度定,机器忙时先后会翻
@@ -196,14 +195,14 @@ struct LoopBatchTests {
         let model = ScriptedLoopModel([beat(["look", "read_image", "look", "read_image", "look", "read_image"], ids: ids), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
-        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
+        async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
         let first = await tools.waitStarted(["a", "b", "c", "d"])
         #expect(first)
-        #expect(tools.started == ["a", "b", "c", "d"])  // 第 5 个还在排队
+        #expect(tools.started == ["a", "b", "c", "d"]) // 第 5 个还在排队
         tools.release("a")
         let fifth = await tools.waitStarted(["e"])
         #expect(fifth)
-        #expect(tools.started == ["b", "c", "d", "e"])  // 第 6 个还在排队
+        #expect(tools.started == ["b", "c", "d", "e"]) // 第 6 个还在排队
         tools.release("b")
         let sixth = await tools.waitStarted(["f"])
         #expect(sixth)
@@ -218,10 +217,10 @@ struct LoopBatchTests {
         let model = ScriptedLoopModel([beat(["look", "click", "look"], ids: ["a", "b", "c"]), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
-        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
+        async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
         let aStarted = await tools.waitStarted(["a"])
         #expect(aStarted)
-        #expect(tools.started == ["a"])  // 会改屏幕的 b 要等 a 那一批回来
+        #expect(tools.started == ["a"]) // 会改屏幕的 b 要等 a 那一批回来
         tools.release("a")
         let bStarted = await tools.waitStarted(["b"])
         #expect(bStarted)
@@ -241,13 +240,13 @@ struct LoopBatchTests {
         let model = ScriptedLoopModel([beat(["read_image", "look"], ids: ["a", "b"]), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
-        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
+        async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b"])
         #expect(started)
         tools.release("a", "b")
         let outcome = try await done
         #expect(results(session).map(\.result) == [.failure("a 没干成"), .success("b 完成")])
-        #expect(outcome.lastToolOK)  // 按顺序最后一个(look)成功了
+        #expect(outcome.lastToolOK) // 按顺序最后一个(look)成功了
         #expect(outcome.finalText == "好")
     }
 
@@ -259,11 +258,11 @@ struct LoopBatchTests {
         let model = ScriptedLoopModel([beat(["read_image", "look", "list_apps"], ids: ["a", "b", "c"])])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
-        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
+        async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b", "c"])
         #expect(started)
-        tools.release("c")  // c 先做完
-        tools.release("a")  // a 被拒 → b 还在跑,取消
+        tools.release("c") // c 先做完
+        tools.release("a") // a 被拒 → b 还在跑,取消
         do {
             _ = try await done
             Issue.record("应当出错")
@@ -284,10 +283,10 @@ struct LoopBatchTests {
         let model = ScriptedLoopModel([beat(["look", "look", "look", "read_image", "look", "look"], ids: ids)])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
-        async let done = loop.run(session, opening: Self.task)  // 子任务:测试到时限被取消时循环跟着取消
+        async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
         let started = await tools.waitStarted(["a", "b", "c", "d"])
         #expect(started)
-        tools.release("d")  // d 被拒:这一批收场;e、f 还在排队
+        tools.release("d") // d 被拒:这一批收场;e、f 还在排队
         do {
             _ = try await done
             Issue.record("应当出错")
@@ -315,9 +314,9 @@ struct LoopBatchTests {
         let plan = try await events.emit(PlanCalls(step: 1, calls: calls, declarations: [parallel, calm, .unknown, parallel, parallel]))
         #expect(plan.verdicts[0] == .runTogether)
         #expect(plan.verdicts[1] == .run)
-        #expect(plan.verdicts[2] == .run)  // 会改屏幕的动作:执行它
+        #expect(plan.verdicts[2] == .run) // 会改屏幕的动作:执行它
         let skipped = ToolResult(effect: .refused, detail: "未执行:一步只做一个会改屏幕的动作")
-        #expect(plan.verdicts[3] == .skip(skipped))  // 排在它后面的不执行
+        #expect(plan.verdicts[3] == .skip(skipped)) // 排在它后面的不执行
         #expect(plan.verdicts[4] == .skip(skipped))
         // 声明没带的按目录里查不到的算:要看最新屏幕、不能并行
         let bare = try await events.emit(PlanCalls(step: 1, calls: [calls[0], calls[4]]))
@@ -363,7 +362,7 @@ struct LoopBatchTests {
         #expect(!outcome.truncated)
         #expect(outcome.finalText == "做到一半就")
         #expect(model.requests.count == 2)
-        #expect(model.requests.last?.tools.isEmpty == true)  // 收尾那次不带工具
+        #expect(model.requests.last?.tools.isEmpty == true) // 收尾那次不带工具
     }
 
     @Test("被打断时已说出的文字入账:只含文字、带「被打断」标记;下一次请求带着它")
@@ -373,7 +372,7 @@ struct LoopBatchTests {
         loopEvents.on("记文字") { (event: TextDelta) in deltas.note(event.text) }
         let loop = AgentLoop(model: HaltingModel(), tools: HoldTools(), sensors: nil, system: "sys", events: loopEvents)
         let session = try makeSession()
-        let run = Task { try await loop.run(session, opening: Self.task) }  // 这一条要中途自己取消,用独立的任务
+        let run = Task { try await loop.run(session, opening: Self.task) } // 这一条要中途自己取消,用独立的任务
         let spoke = await until { !deltas.all.isEmpty }
         #expect(spoke)
         run.cancel()
@@ -450,9 +449,9 @@ struct LoopBatchTests {
         async let first = gate.execute(ToolCall(id: "a", name: "quit_app", args: ["name": "Safari"]))
         async let second = gate.execute(ToolCall(id: "b", name: "quit_app", args: ["name": "Safari"]))
         try await Task.sleep(for: .milliseconds(200))
-        #expect(approver.asked == 1)  // 同一条规则只弹一张卡
+        #expect(approver.asked == 1) // 同一条规则只弹一张卡
         approver.answer(.allowed)
-        let both = await tools.waitStarted(["a", "b"])  // 放行之后两个调用才走到工具
+        let both = await tools.waitStarted(["a", "b"]) // 放行之后两个调用才走到工具
         #expect(both)
         tools.release("a", "b")
         _ = try await (first, second)
@@ -480,7 +479,7 @@ struct LoopBatchTests {
             let decision = try await boundary([ran(again)])
             #expect(decision == .noOpinion)
         }
-        let blocked = try await planned([again])  // 第 4 次:拦下
+        let blocked = try await planned([again]) // 第 4 次:拦下
         #expect(blocked.count == 1)
         guard case .skip(let refusal)? = blocked[0] else {
             Issue.record("第 4 次应当拦下")

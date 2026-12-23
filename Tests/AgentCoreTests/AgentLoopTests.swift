@@ -1,16 +1,16 @@
 import Foundation
+import SessionCore
 import Testing
 import TestWaits
-import SessionCore
 @testable import AgentCore
 
 /// AgentLoop:全仓唯一的「观察 → 决策 → 执行 → 回喂」循环(假模型/假工具/假传感器)。
 @Suite("AgentLoop", .timeLimit(.minutes(1)))
 struct AgentLoopTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
+
     // MARK: - 替身
 
     /// 按剧本逐轮回复的假模型(剧本耗尽后一直重复最后一条);记录每轮看到的条目。
@@ -23,6 +23,7 @@ struct AgentLoopTests {
             self.replies = replies
             self.deltas = deltas
         }
+
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             let reply: AssistantMessage = lock.withLock {
                 seen.append(request.items)
@@ -35,6 +36,7 @@ struct AgentLoopTests {
                 continuation.finish()
             }
         }
+
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
@@ -55,6 +57,7 @@ struct AgentLoopTests {
             lock.withLock { calls.append(call) }
             return failing.contains(call.name) ? .failure("没干成") : .success("\(call.name) 完成")
         }
+
         var executed: [String] { lock.withLock { calls.map(\.name) } }
     }
 
@@ -65,6 +68,7 @@ struct AgentLoopTests {
             let i = lock.withLock { n += 1; return n }
             return Observation(text: "屏幕#\(i)")
         }
+
         var count: Int { lock.withLock { n } }
     }
 
@@ -264,7 +268,7 @@ struct AgentLoopTests {
         final class CancellingTools: ToolExecuting, @unchecked Sendable {
             let specs = [ToolSpec(name: "run_script", description: "跑命令", parameters: [])]
             func execute(_ call: ToolCall) async throws -> ToolResult {
-                withUnsafeCurrentTask { $0?.cancel() }  // 执行中用户打断
+                withUnsafeCurrentTask { $0?.cancel() } // 执行中用户打断
                 return .failure("已被打断,命令已终止")
             }
         }
@@ -278,7 +282,7 @@ struct AgentLoopTests {
         } catch let aborted as LoopAborted {
             #expect(aborted.underlying is CancellationError)
             let results = session.toolResults.filter { !$0.result.ok }.map { "\($0.id)|\($0.result.detail)" }
-            #expect(results == ["c|已被打断,命令已终止"])  // 真实结果配对,不重复、不缺
+            #expect(results == ["c|已被打断,命令已终止"]) // 真实结果配对,不重复、不缺
         } catch {
             Issue.record("unexpected: \(error)")
         }
@@ -319,8 +323,8 @@ struct AgentLoopTests {
     func duplicateCallIDsRewritten() {
         var used: Set<String> = ["call_click"]
         let reply = AssistantMessage(text: "", calls: [ToolCall(id: "call_click", name: "click", args: [:]),
-                                                      ToolCall(id: "call_click", name: "click", args: [:]),
-                                                      ToolCall(id: "fresh", name: "press_key", args: [:])])
+                                                       ToolCall(id: "call_click", name: "click", args: [:]),
+                                                       ToolCall(id: "fresh", name: "press_key", args: [:])])
         let unique = AgentLoop.uniquingCallIDs(reply, used: &used)
         #expect(unique.calls.map(\.id) == ["call_click_2", "call_click_3", "fresh"])
         #expect(unique.calls.map(\.name) == ["click", "click", "press_key"])

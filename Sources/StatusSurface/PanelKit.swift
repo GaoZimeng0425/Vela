@@ -5,7 +5,7 @@ import SwiftUI
 struct PanelRequest: Equatable, Sendable {
     /// nonactivating:键盘焦点只留给活跃 app(ADR 来源票 07 的核心红线)
     var styleMask: NSWindow.StyleMask = [.nonactivatingPanel, .borderless]
-    var level: NSWindow.Level = .floating  // spike 教训:screenSaver 不可取
+    var level: NSWindow.Level = .floating // spike 教训:screenSaver 不可取
     var collectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     var isOpaque: Bool = false
     var backgroundColorClear: Bool = true
@@ -63,7 +63,7 @@ final class NonActivatingPanel: NSPanel {
 
 @MainActor
 extension NonActivatingPanel: SurfacePaneling {
-    func orderOut() { orderOut(nil) }  // NSWindow 只有 orderOut(_:);协议收窄为无参
+    func orderOut() { orderOut(nil) } // NSWindow 只有 orderOut(_:);协议收窄为无参
 
     func show() {
         // 零时长动画包一层,强制终止可能仍在飞行中的淡出动画并复位
@@ -71,7 +71,7 @@ extension NonActivatingPanel: SurfacePaneling {
             ctx.duration = 0
             animator().alphaValue = 1
         }
-        orderFrontRegardless()  // 只置前,不 makeKey、不激活 app
+        orderFrontRegardless() // 只置前,不 makeKey、不激活 app
     }
 
     func setIgnoresMouseEvents(_ ignores: Bool) {
@@ -110,11 +110,11 @@ final class RealPanelFactory: PanelMaking {
         panel.collectionBehavior = request.collectionBehavior
         panel.isOpaque = request.isOpaque
         panel.backgroundColor = request.backgroundColorClear ? .clear : .windowBackgroundColor
-        panel.hasShadow = false  // 阴影由 SwiftUI 玻璃卡自带(卡外留 bleed 出血),避免透明窗口的矩形影子
+        panel.hasShadow = false // 阴影由 SwiftUI 玻璃卡自带(卡外留 bleed 出血),避免透明窗口的矩形影子
         panel.ignoresMouseEvents = request.ignoresMouseEvents
         panel.isReleasedWhenClosed = false
         panel.contentView = contentView
-        panel.orderOut(nil)  // 创建即隐藏;呈现时机由 phase 驱动
+        panel.orderOut(nil) // 创建即隐藏;呈现时机由 phase 驱动
         return panel
     }
 }
@@ -140,7 +140,7 @@ final class LivePointerPoller: PointerPolling {
         let timer = Timer(timeInterval: Self.interval, repeats: true) { _ in
             MainActor.assumeIsolated { tick() }
         }
-        timer.tolerance = Self.interval / 2  // 允许系统合并唤醒,省电;半拍误差看不出
+        timer.tolerance = Self.interval / 2 // 允许系统合并唤醒,省电;半拍误差看不出
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -246,9 +246,9 @@ final class PanelContentContainerView: NSView {
         var origin = window.frame.origin
         if let screen {
             origin.x = screen.midX - size.width / 2
-            origin.y = screen.minY + bottomMargin  // visibleFrame 底(Dock 之上)
+            origin.y = screen.minY + bottomMargin // visibleFrame 底(Dock 之上)
         } else {
-            origin.y += window.frame.height - size.height  // 无屏信息时只贴底,不横移
+            origin.y += window.frame.height - size.height // 无屏信息时只贴底,不横移
         }
         let frame = NSRect(origin: origin, size: size)
         guard window.frame != frame else { return }

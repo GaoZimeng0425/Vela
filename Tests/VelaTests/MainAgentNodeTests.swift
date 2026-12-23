@@ -1,10 +1,10 @@
 import Foundation
+import StatusSurface
 import Testing
 import TestTempRoot
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
-import StatusSurface
 @testable import TaskBoard
 @testable import Vela
 
@@ -104,7 +104,6 @@ struct MainAgentNodeTests {
         request.items.compactMap { item -> ToolResult? in if case .toolResult(_, _, let r) = item { r } else { nil } }
     }
 
-
     @Test("主 Agent 的工具清单里没有任何执行类工具;能派的活来自路由表")
     func noExecutionTools() async {
         let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
@@ -127,7 +126,7 @@ struct MainAgentNodeTests {
         #expect(text.contains("用户说:「$weekly ¥nope 写周报」\n" + MainAgentInput.skillHeader))
         #expect(text.contains("按三段写"))
         #expect(text.contains("nope:目录里没有"))
-        #expect(mainModel.requests[0].system.contains("- weekly:写周报的格式") == false)  // 目录由组装根接,这里没接
+        #expect(mainModel.requests[0].system.contains("- weekly:写周报的格式") == false) // 目录由组装根接,这里没接
         try await rig.until { rig.feed.messages.contains { $0.kind == .user("$weekly ¥nope 写周报", .text) } }
     }
 
@@ -263,7 +262,7 @@ struct MainAgentNodeTests {
         try await rig.until { rig.mainNode.handledTypes.count == 2 }
         #expect(rig.mainNode.failures.isEmpty)
         mainModel.release(1)
-        try await rig.until { rig.board.card(taskID: "t-1") != nil }  // 派活事件先进日志库、再投到看板
+        try await rig.until { rig.board.card(taskID: "t-1") != nil } // 派活事件先进日志库、再投到看板
         await rig.main.settle()
         let inputs = try rig.store.events(ofType: "input.typed").events
         let dispatched = try #require(try rig.store.events(ofType: "task.desktop").events.first)
@@ -323,7 +322,7 @@ struct MainAgentNodeTests {
         await rig.main.settle()
         #expect(userTexts(after.requests[0]).last == "〔任务结果 · 任务 t-9 完成〕\n结论:建好了")
         let followUp = try #require(try store.events(ofType: "task.desktop").events.first)
-        #expect(followUp.rootSeq == result.rootSeq)  // 用的是按原事件重新拿回的产出句柄
+        #expect(followUp.rootSeq == result.rootSeq) // 用的是按原事件重新拿回的产出句柄
         // t-9 只转述了一轮
         let last = try #require(after.requests.last)
         #expect(userTexts(last).filter { $0.hasPrefix("〔任务结果 · 任务 t-9") }.count == 1)

@@ -47,7 +47,7 @@ struct JSONValueTests {
         #expect(JSONValue.bool(true).stringValue == "true")
         #expect(JSONValue.string("abc").doubleValue == nil)
         #expect(JSONValue.null.stringValue == nil)
-        #expect(JSONValue.string("x")["k"] == nil)  // 非对象下标 → nil
+        #expect(JSONValue.string("x")["k"] == nil) // 非对象下标 → nil
     }
 
     @Test("ToolCall 便捷取参:string/number,缺参 nil")

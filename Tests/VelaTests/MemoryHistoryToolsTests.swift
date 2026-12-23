@@ -300,7 +300,7 @@ struct MemoryHistoryToolsTests {
         #expect(saved.ok)
         let note = try #require(store.entry(id: "n-abcdef"))
         #expect(note.line == "remember to update the weekly report")
-        #expect(!note.body.contains("Hunter22abc"))  // 不论出处取哪句,密钥都不进记忆
+        #expect(!note.body.contains("Hunter22abc")) // 不论出处取哪句,密钥都不进记忆
     }
 
     @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")
@@ -410,7 +410,6 @@ struct MemoryHistoryToolsTests {
         #expect(await main.startOver() == .done)
         #expect(store.entries().count == count)
     }
-
 }
 
 /// 依次发的编号后缀

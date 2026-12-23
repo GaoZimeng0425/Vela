@@ -19,7 +19,7 @@ public enum MixedTextMetric {
                 flush()
                 result.append(String(scalar))
             } else {
-                flush()  // 标点、空白、其它符号:分隔
+                flush() // 标点、空白、其它符号:分隔
             }
         }
         flush()

@@ -254,11 +254,11 @@ struct HookCommandTests {
         let kit = try make { _ in ScriptResult(exitCode: 0, output: "") }
         defer { clean(kit) }
         try write(#"""
-            {"hooks": {"tools/pre-execute": [
-                {"server": "ghost", "tool": "far"},
-                {"command": "vela-notify started"}
-            ]}}
-            """#, to: kit.url)
+        {"hooks": {"tools/pre-execute": [
+            {"server": "ghost", "tool": "far"},
+            {"command": "vela-notify started"}
+        ]}}
+        """#, to: kit.url)
         let events = LoopEvents()
         await kit.mounting.mount(events)
         #expect(events.hookNames(for: CallWillExecute.self) == ["命令:vela-notify started"])

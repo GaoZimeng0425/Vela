@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import ProcessRunner
+import Testing
 import TestWaits
 @testable import ShortcutsBridge
 
@@ -184,7 +184,7 @@ import TestWaits
         defer { fake.processes.forEach { $0.finish() } }
         let runner = makeRunner(fake, timeout: .seconds(30))
         let running = Task { try await runner.run(name: "长", input: nil) }
-        await fake.waitForLaunch()?.waitUntilWaiting()  // 子进程起来了、有界等待已经在等它退出,再打断(等不到已在上一步报红)
+        await fake.waitForLaunch()?.waitUntilWaiting() // 子进程起来了、有界等待已经在等它退出,再打断(等不到已在上一步报红)
         running.cancel()
         await #expect(throws: CancellationError.self) { try await TestWaits.result(running) }
         #expect(fake.processes.map(\.terminated) == [1])

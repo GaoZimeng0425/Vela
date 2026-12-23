@@ -1,5 +1,5 @@
-import Testing
 import AppKit
+import Testing
 @testable import StatusSurface
 
 /// 面板创建参数断言(工单 I6 验收:canBecomeKey == false、behavior 集合)。
@@ -31,6 +31,6 @@ struct RealPanelConfigurationTests {
         #expect(!nsPanel.isOpaque)
         #expect(nsPanel.backgroundColor == .clear)
         #expect(nsPanel.ignoresMouseEvents)
-        #expect(!nsPanel.isVisible)  // 创建即隐藏,呈现由 phase 驱动
+        #expect(!nsPanel.isVisible) // 创建即隐藏,呈现由 phase 驱动
     }
 }

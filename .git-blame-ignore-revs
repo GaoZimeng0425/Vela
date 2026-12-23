@@ -1,0 +1,3 @@
+# git blame 跳过只改排版的提交(install.sh 配 blame.ignoreRevsFile)。
+# 全仓 SwiftFormat 整理,2026-12-23
+f6f3eb3cdcb3ed798ab634dbe303dacca7e3c647

@@ -47,7 +47,7 @@ struct MCPToolProjectionTests {
         #expect(params["labels"]?.type == "string")
         #expect(params["labels"]?.description.hasPrefix("标签;JSON 文本,照这个结构:") == true)
         #expect(params["labels"]?.description.contains(#""items""#) == true)
-        #expect(params["meta"]?.type == "string")  // 没有 type 但有 properties:对象,收成 JSON 文本
+        #expect(params["meta"]?.type == "string") // 没有 type 但有 properties:对象,收成 JSON 文本
         #expect(projection.required == ["title", "count"])
         // 没有参数
         #expect(MCPToolProjection.make(server: "s", tool: try tool("ping", description: nil, schema: #"{"type": "object"}"#))
@@ -119,8 +119,8 @@ struct MCPToolProjectionTests {
             "note": {"type": "string"}}, "required": ["title"]}
         """#))
         #expect(try projection.arguments(for: ToolCall(id: "", name: projection.name,
-            arguments: .object(["title": .string("x"), "who": .null, "note": .null]))).get()
-            == ["title": .string("x"), "who": .null])
+                                                       arguments: .object(["title": .string("x"), "who": .null, "note": .null]))).get()
+                == ["title": .string("x"), "who": .null])
         #expect(projection.arguments(for: ToolCall(id: "", name: projection.name, arguments: .object(["title": .null])))
             == .failure(.invalidArguments("缺少必填的参数 title")))
     }

@@ -1,7 +1,7 @@
+import AgentCore
 import Foundation
 import Testing
 import TestTempRoot
-import AgentCore
 @testable import Session
 
 /// 转换器还在用的旧格式读法(`Sources/Session/Upgrade/Legacy/`):分本、整本读、找最新一段。
@@ -81,7 +81,7 @@ struct LegacyJournalReaderTests {
                                           .inboxNote(.init(id: "event:7", slot: .steer, text: "x"))])
         // 更新的一秒:干活 Agent 的记录,与一份新格式(首行是会话头)的文件
         try write(root, id(4, "000001"), [.sessionStart(.init(kind: .task))])
-        try Data(#"{"type":"session","id":"20261205-100000-000001","version":1,"createdAt":0}"# .utf8)
+        try Data(#"{"type":"session","id":"20261205-100000-000001","version":1,"createdAt":0}"#.utf8)
             .write(to: root.appendingPathComponent("\(id(5, "000001")).jsonl"))
         #expect(SessionJournal(directory: root).newestAgentSegment()?.id == id(3, "000001"))
     }

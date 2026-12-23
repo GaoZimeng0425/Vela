@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import CommonTools
 
 /// list_apps / quit_app:应用目录经协议注入,这里用假目录测工具层的匹配、输出与边界。
@@ -19,6 +19,7 @@ struct AppToolsTests {
             lock.withLock { quitCalls.append(app.name) }
             return quitResult
         }
+
         var quitted: [String] { lock.withLock { quitCalls } }
     }
 

@@ -11,7 +11,7 @@ import Speech
 enum SegmentTiming {
     static func segments(of text: AttributedString, in range: CMTimeRange) -> [TranscriptSegment] {
         var pieces: [TranscriptSegment] = []
-        var pending = ""  // 打头、还没有片段可并入的无时间文本
+        var pending = "" // 打头、还没有片段可并入的无时间文本
         for run in text.runs {
             let piece = String(text[run.range].characters)
             if let time = run.audioTimeRange {

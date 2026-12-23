@@ -1,11 +1,11 @@
-import Foundation
 import AgentCore
+import Foundation
 import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
 import Session
-import TestWaits
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 手机端命令的数据源(ADR-0036 第 6 节第 7 步):主 Agent 四个命令的结果枚举换算、旧对话的四个字段、
@@ -14,7 +14,6 @@ import Testing
 @MainActor
 @Suite("PhoneCommandSource", .timeLimit(.minutes(1)))
 struct PhoneCommandSourceTests {
-
     // MARK: - 造件
 
     /// 读的次数(@Sendable 闭包里加,锁保护)
@@ -41,6 +40,7 @@ struct PhoneCommandSourceTests {
             resumeIDs.append(id)
             return resumeOutcome
         }
+
         func compact() async -> MainAgentRunner.CompactOutcome { compactOutcome }
         func resumableConversations() async -> [ResumableConversation] { resumables }
         func reload() async -> String { summary }
@@ -71,7 +71,7 @@ struct PhoneCommandSourceTests {
                 permissions: permissions,
                 loadSkills: {
                     counted.increment()
-                    await gate.waitIgnoringCancellation()  // 让测试控制「还在读」
+                    await gate.waitIgnoringCancellation() // 让测试控制「还在读」
                     return result
                 },
                 setEffort: { fake.setEffort($0) })
@@ -135,13 +135,13 @@ struct PhoneCommandSourceTests {
         ]
 
         let list = await rig.source.listResumable()
-        #expect(list.map(\.id) == ["20261219-140300-aaaaaa", "20261201-090000-bbbbbb"])  // 最近用过的在前(运行器排好的,原样)
+        #expect(list.map(\.id) == ["20261219-140300-aaaaaa", "20261201-090000-bbbbbb"]) // 最近用过的在前(运行器排好的,原样)
         let first = list[0]
         #expect(first.lastAtMs == Int64((late.timeIntervalSince1970 * 1000).rounded()))
-        #expect(first.timeLabel == MainAgentRunner.resumeTime(late))  // 时刻文案用 Mac 写好的同一份
-        #expect(first.firstSaid == "第一句\n第二行")  // 原话原样给(可多行,显示取第一行是手机的事)
+        #expect(first.timeLabel == MainAgentRunner.resumeTime(late)) // 时刻文案用 Mac 写好的同一份
+        #expect(first.firstSaid == "第一句\n第二行") // 原话原样给(可多行,显示取第一行是手机的事)
         #expect(first.messageCount == 7)
-        #expect(list[1].firstSaid.isEmpty)  // 没有用户的话 = 空
+        #expect(list[1].firstSaid.isEmpty) // 没有用户的话 = 空
         #expect(list[1].messageCount == 2)
     }
 
@@ -159,7 +159,7 @@ struct PhoneCommandSourceTests {
     @Test("切权限档:契约的取值换算成 Mac 的再写,三档全对(换算与 Mac 下发共用一份)")
     func setPermissionMode() async throws {
         let rig = Rig()
-        #expect(rig.permissions.mode == .standard)  // 启动即「标准」
+        #expect(rig.permissions.mode == .standard) // 启动即「标准」
         for (proto, mac) in [(Vela_Remote_V1_PermissionMode.autoApprove, PermissionMode.autoApprove),
                              (.readOnly, PermissionMode.readOnly),
                              (.standard, PermissionMode.standard)] {
@@ -218,7 +218,7 @@ struct PhoneCommandSourceTests {
     func singleLoadWhilePending() async throws {
         let rig = Rig()
         _ = await rig.source.listSkills()
-        #expect(await waitReads(rig, atLeast: 1))  // 这一趟真的在读了
+        #expect(await waitReads(rig, atLeast: 1)) // 这一趟真的在读了
         _ = await rig.source.listSkills()
         _ = await rig.source.listSkills()
 
@@ -226,7 +226,7 @@ struct PhoneCommandSourceTests {
         #expect(await TestWaits.untilOnMain { rig.source.skillsLoaded })
         let listing = await rig.source.listSkills()
         #expect(!listing.loading)
-        #expect(rig.reads.value == 1)  // 全程只有最初那一趟:开着门之后若另起过一趟,这里就是 2
+        #expect(rig.reads.value == 1) // 全程只有最初那一趟:开着门之后若另起过一趟,这里就是 2
 
         // /reload 在 Mac 上连 skill 一起重扫:候选作废,下一次现读(答「还在读」,读完了换上新的)
         _ = await rig.source.reload()
@@ -256,7 +256,7 @@ struct PhoneCommandSourceTests {
         let second = wired.services()
         #expect(first.count == 1 && second.count == 1)
         #expect(try #require(first.first as? RemoteCommandService) === wired.service)
-        #expect(second.first as? RemoteCommandService === wired.service)  // 每次起服务端算一遍,拿到的都是同一份
+        #expect(second.first as? RemoteCommandService === wired.service) // 每次起服务端算一遍,拿到的都是同一份
         #expect(first.first is any RegistrableRPCService)
         #expect(first.first is Vela_Remote_V1_CommandService.SimpleServiceProtocol)
 
@@ -279,6 +279,6 @@ struct PhoneCommandSourceTests {
         let before = UserDefaults.standard.string(forKey: ModelPreferences.effortKey)
         await wired.source.setEffort(.high)
         #expect(UserDefaults.standard.string(forKey: ModelPreferences.effortKey) == "high")
-        UserDefaults.standard.set(before, forKey: ModelPreferences.effortKey)  // 还原
+        UserDefaults.standard.set(before, forKey: ModelPreferences.effortKey) // 还原
     }
 }

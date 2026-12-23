@@ -339,6 +339,7 @@ struct SessionReviewProjectionDriveTests {
         struct State: Sendable, Codable, Equatable {
             var seen = 0
         }
+
         static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> State { State() }
         func apply(_ state: State, event: SessionEvent) throws -> State {
             if event.type == "turn/end" { throw FlushFailure(id: 7) }

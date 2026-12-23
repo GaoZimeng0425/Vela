@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 循环只重排、行为不变的验收:改循环之前先用旧代码跑一遍这组固定剧本,把每一步发出的请求、账上的每一条、播报的先后
@@ -12,7 +12,6 @@ import SessionCore
 /// 重录的样本里没有旧账的条目(`entry` 行),换成给模型的历史(`view` 行)。
 @Suite("循环:改前改后的对照样本", .timeLimit(.minutes(1)))
 struct LoopGoldenTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -21,7 +20,7 @@ struct LoopGoldenTests {
 
     // MARK: - 样本文件
 
-    private static let directory = URL(fileURLWithPath: #filePath)  // Tests/AgentCoreTests/本文件
+    private static let directory = URL(fileURLWithPath: #filePath) // Tests/AgentCoreTests/本文件
         .deletingLastPathComponent().appendingPathComponent("Fixtures/LoopGolden")
     private static let recording = ProcessInfo.processInfo.environment["VELA_RECORD_LOOP_GOLDEN"] == "1"
 

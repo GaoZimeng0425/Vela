@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import ScreenContext
 
 /// 传感器实现:前台窗口 AX 快照 →(可选截图)→ 给模型读的观察(每轮重采,ADR-0010)。
@@ -22,7 +22,7 @@ public struct ScreenSensor: Sensing {
         let snap = await snapshot()
         // 目标为空时才记(ADR-0021 第 4 条 2026-12-14 改正):之后只有 open_app 改目标,用户切走不带偏
         if task?.app == nil, let pid = snap.pid { task?.note(pid: pid, name: snap.appName) }
-        Self.dbg("观察 应用=\(snap.appName) 元素=\(snap.elements.count)")  // 工单 22:日志可核观察目标
+        Self.dbg("观察 应用=\(snap.appName) 元素=\(snap.elements.count)") // 工单 22:日志可核观察目标
         let image = await screenshot?()
         return Observation(text: Self.render(snap), imageJPEG: image, capturedAt: Date().timeIntervalSince1970)
     }

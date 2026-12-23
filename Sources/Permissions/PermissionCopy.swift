@@ -3,7 +3,6 @@ import Foundation
 /// 权限引导文案(spec §4.14)。
 /// denied 必须显式说明「拒绝过不会再弹窗,需手动打开」——TCC 实测教训:拒绝过的项系统永不复弹。
 public enum PermissionCopy {
-
     public static func title(for item: PermissionItem) -> String {
         switch item {
         case .screenRecording: return "录屏与系统录音"
@@ -30,7 +29,6 @@ public enum PermissionCopy {
 /// 菜单栏联动汇总(工单:缺权限时菜单显示红点 + 缺失清单;红点与清单由 AppShell/StatusSurface 消费)。
 /// 🌐键恒 needsManualCheck:只进提示清单,不点红点——否则红点永不熄灭。
 public enum PermissionSummary {
-
     /// 需要处理的缺失项(红点依据):undetermined / denied。
     public static func actionableMissing(in reports: [PermissionReport]) -> [PermissionReport] {
         reports.filter { $0.state == .undetermined || $0.state == .denied }

@@ -1,5 +1,5 @@
-import Testing
 import AppKit
+import Testing
 @testable import StatusSurface
 
 /// 真面板 + 真 SwiftUI 的尺寸回归(放行面板看不全命令、看不到按钮):
@@ -69,7 +69,7 @@ struct GatePanelSizingTests {
         #expect(panel.frame.minY + CaptionSurfaceView.bleed.bottom == visible.minY + 48 + 24)
         // 命令换行而非单行省略:单行宽远超上限,至少比「标题 + 一行命令」多出一行
         // (钉死的宽度下这条长命令折成四行;若退回单行省略,两者一样高)
-        #expect(content.width <= 600)  // 钉死的 1000 宽的六成
+        #expect(content.width <= 600) // 钉死的 1000 宽的六成
         #expect(content.height > twoLines.height + 20)
 
         // 放行后切「执行中」(面板由大变小):窗口、容器、宿主三者尺寸一致,内容不错位裁切

@@ -210,8 +210,8 @@ struct LoopEventsTests {
         let original = AssistantMessage(text: "一二三四五", calls: calls)
         #expect(ReplyEdit(AssistantMessage(text: "一三五", calls: [calls[0], calls[2]])).validates(against: original))
         #expect(ReplyEdit(AssistantMessage(text: "", calls: [])).validates(against: original))
-        #expect(!ReplyEdit(AssistantMessage(text: "一二三四六", calls: [calls[0]])).validates(against: original))  // 多了一个字
-        #expect(!ReplyEdit(AssistantMessage(text: "一", calls: [calls[2], calls[0]])).validates(against: original))  // 顺序变了
+        #expect(!ReplyEdit(AssistantMessage(text: "一二三四六", calls: [calls[0]])).validates(against: original)) // 多了一个字
+        #expect(!ReplyEdit(AssistantMessage(text: "一", calls: [calls[2], calls[0]])).validates(against: original)) // 顺序变了
         #expect(!ReplyEdit(AssistantMessage(text: "一", calls: [ToolCall(id: "z", name: "x", args: [:])])).validates(against: original))
     }
 }

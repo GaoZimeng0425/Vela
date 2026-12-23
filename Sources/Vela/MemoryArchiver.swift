@@ -130,7 +130,7 @@ final class MemoryArchiver: Sendable {
             if written { wroteFor.insert(run.journalID) } else { unarchived.insert(run.journalID) }
         }
         for checkpoint in sources.checkpoints
-        where !saved.contains(.init(journalID: checkpoint.journalID, ledgerSeq: checkpoint.ledgerSeq)) {
+            where !saved.contains(.init(journalID: checkpoint.journalID, ledgerSeq: checkpoint.ledgerSeq)) {
             if checkpoint.journalID == nil {
                 warn("检查点 #\(checkpoint.ledgerSeq) 的出处没有会话记录段:补不进时没法留着它所在的记录")
             }
@@ -143,7 +143,7 @@ final class MemoryArchiver: Sendable {
         let unflushed = store.flushToDisk()
         if !unflushed.isEmpty {
             warn("记忆有 \(unflushed.count) 个文件或目录打不开、没刷到盘上(下次对账再刷,这次补过的会话记录留着不删):"
-                 + unflushed.joined(separator: "、"))
+                + unflushed.joined(separator: "、"))
             unarchived.formUnion(wroteFor)
         }
         return unarchived

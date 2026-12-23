@@ -97,7 +97,7 @@ public final class RemoteApprovalService: Vela_Remote_V1_ApprovalService.SimpleS
 
     /// 停机:让所有在途的流以 `UNAVAILABLE`(stream_cancelled)收尾,客户端重开。
     /// 非隔离、同步(RemoteServer.stop() 逐个收尾后立刻关监听);续体与错都在锁保护的收尾通道里。幂等
-    nonisolated public func shutdown() {
+    public nonisolated func shutdown() {
         closers.failAllAndFinish(remoteRejection(.streamCancelled, detail: "服务端停机,请重连"))
     }
 

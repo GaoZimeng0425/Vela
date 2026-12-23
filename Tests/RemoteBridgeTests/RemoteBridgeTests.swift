@@ -3,9 +3,8 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import RemoteBridgeProto
-import TestWaits
 import Testing
-
+import TestWaits
 @testable import RemoteBridge
 
 /// `RemoteBridge` 的行为:状态机(默认关、幂等、blocked)、真起回环服务端 + 真客户端的
@@ -13,7 +12,6 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 @MainActor
 struct RemoteBridgeTests {
-
     private let dir: URL
     private let tokenURL: URL
     private let version = AppVersion(version: "1.2.3", build: "99")
@@ -78,7 +76,7 @@ struct RemoteBridgeTests {
         defer { TestSupport.cleanup(dir) }
         let bridge = makeBridge()
         #expect(bridge.status == .off)
-        #expect(!FileManager.default.fileExists(atPath: tokenURL.path))  // 不开监听不落令牌文件
+        #expect(!FileManager.default.fileExists(atPath: tokenURL.path)) // 不开监听不落令牌文件
 
         var reported: [RemoteStatus] = []
         bridge.onStatusChange = { reported.append($0) }
@@ -86,9 +84,9 @@ struct RemoteBridgeTests {
         #expect(bridge.status.phase == .listening)
         #expect(bridge.status.listeners.count == 1)
         #expect(bridge.status.listeners.first?.address == "127.0.0.1")
-        #expect(bridge.status.listeners.first?.network == .loopback)  // 回环上听,记成「本机」而不是局域网
+        #expect(bridge.status.listeners.first?.network == .loopback) // 回环上听,记成「本机」而不是局域网
         #expect((bridge.status.listeners.first?.port ?? 0) > 0)
-        #expect(reported.last?.phase == .listening)  // 每次变化都报了一次,最后一报就是现在的样子
+        #expect(reported.last?.phase == .listening) // 每次变化都报了一次,最后一报就是现在的样子
 
         await bridge.setListening(false)
         #expect(bridge.status == .off)
@@ -124,7 +122,7 @@ struct RemoteBridgeTests {
         await bridge.setListening(false)
         await bridge.setListening(false)
         #expect(bridge.status == .off)
-        await bridge.setListening(true)  // 关了还能再开
+        await bridge.setListening(true) // 关了还能再开
         #expect(bridge.status.phase == .listening)
         await bridge.setListening(false)
     }
@@ -224,7 +222,7 @@ struct RemoteBridgeTests {
         }
         #expect(await TestWaits.untilOnMain { bridge.status.peers.count == 1 })
         await bridge.setListening(false)
-        #expect(bridge.status.peers.isEmpty)  // 停机清空
+        #expect(bridge.status.peers.isEmpty) // 停机清空
     }
 
     // MARK: - 配对码
@@ -266,7 +264,7 @@ struct RemoteBridgeTests {
             if case .listening = status.phase { return status.listeners.isEmpty }
             return false
         })
-        #expect(bridge.status.phase == .listening)  // 带新令牌重起完毕
+        #expect(bridge.status.phase == .listening) // 带新令牌重起完毕
         #expect(bridge.status.peers.isEmpty)
         let newToken = try readTokenFile(at: tokenURL)
         #expect(newToken != oldToken)
@@ -306,7 +304,7 @@ struct RemoteBridgeTests {
             try await meta.getVersion(request: self.versionRequest(token: token), options: self.options)
         }
         #expect(await TestWaits.untilOnMain { bridge.status.peers.count == 1 })
-        let calls = reported.count  // 记账那一报已经到了
+        let calls = reported.count // 记账那一报已经到了
 
         // 过了「连着」的窗口:还在清单里,但状态又报了一次
         clock.advance(by: RemotePeer.connectedWindow + 60)
@@ -349,14 +347,14 @@ struct RemoteBridgeTests {
     @Test func blockedWithoutAddressesThenListeningAfterFactsChange() async throws {
         defer { TestSupport.cleanup(dir) }
         let box = ProbeBox(Facts.empty())
-        let bridge = makeBridge(host: nil, probe: box.probe)  // 自动判定,事实手造
+        let bridge = makeBridge(host: nil, probe: box.probe) // 自动判定,事实手造
         await bridge.setListening(true)
         guard case .blocked = bridge.status.phase else {
             Issue.record("没有可连地址应是 .blocked,实际 \(bridge.status.phase)")
             return
         }
-        box.set(Facts.tailscaleOnLoopback())  // 网络回来了
-        await bridge.addressesChanged()  // 重判入口(测试直接调,不靠真改网络)
+        box.set(Facts.tailscaleOnLoopback()) // 网络回来了
+        await bridge.addressesChanged() // 重判入口(测试直接调,不靠真改网络)
         #expect(bridge.status.phase == .listening)
         #expect(bridge.status.listeners.map(\.address) == ["127.0.0.1"])
         await bridge.setListening(false)
@@ -381,7 +379,7 @@ struct RemoteBridgeTests {
         #expect(await TestWaits.untilOnMain(within: .seconds(5)) { box.probeReachedGate })
         await bridge.setListening(false)
         #expect(bridge.status == .off)
-        box.set(Facts.tailscaleOnLoopback())  // 放行后拿到的是「网络回来了」的新事实:实现若没代校验就会把服务端起回来
+        box.set(Facts.tailscaleOnLoopback()) // 放行后拿到的是「网络回来了」的新事实:实现若没代校验就会把服务端起回来
         await gate.open()
         await TestWaits.value(late, within: .seconds(5))
         #expect(bridge.status == .off)
@@ -480,7 +478,7 @@ enum PortOccupier {
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0  // 内核挑一个空闲的
+        addr.sin_port = 0 // 内核挑一个空闲的
         addr.sin_addr = in_addr(s_addr: INADDR_LOOPBACK.bigEndian)
         let bound = withUnsafePointer(to: &addr) { pointer in
             bind(fd, UnsafeRawPointer(pointer).assumingMemoryBound(to: sockaddr.self), socklen_t(MemoryLayout<sockaddr_in>.size))

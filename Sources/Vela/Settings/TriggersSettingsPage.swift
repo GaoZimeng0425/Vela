@@ -72,7 +72,7 @@ private struct TriggerSettingsForm: View {
                 Text("监听")
             } footer: {
                 Text("只监听本机;至少有一个 Webhook 才开始监听。外部服务要连,经隧道转到这个地址,"
-                     + "隧道域名要加进来才认。端口被占用时消息列表里会提示。")
+                    + "隧道域名要加进来才认。端口被占用时消息列表里会提示。")
             }
 
             Section {
@@ -96,7 +96,7 @@ private struct TriggerSettingsForm: View {
                 Text("Webhook")
             } footer: {
                 Text("发送方用密钥对正文做 HMAC-SHA256,写在请求头 X-Vela-Signature: sha256=<十六进制>;"
-                     + "每个 Webhook 一把密钥。")
+                    + "每个 Webhook 一把密钥。")
             }
 
             Section {

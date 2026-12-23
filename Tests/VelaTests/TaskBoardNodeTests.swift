@@ -1,7 +1,7 @@
 import Foundation
+import GRDB
 import Testing
 import TestTempRoot
-import GRDB
 @testable import EventCore
 @testable import TaskBoard
 @testable import Vela
@@ -140,7 +140,7 @@ struct TaskBoardNodeTests {
         let live = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
         signal.watch(live)
-        signal.watch(store)  // 套不上的那条不推卡,但随后记「出错」会推日志库的通知
+        signal.watch(store) // 套不上的那条不推卡,但随后记「出错」会推日志库的通知
         await TaskBoardStartup.run(hub: hub, board: live, onProblem: { _ in })
         await sendHalfDone(hub, "a")
         await hub.receive(event("b-d", "task.desktop", "b", ["instruction": .string("y")]), from: "main")

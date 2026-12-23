@@ -1,13 +1,13 @@
 import Foundation
 import MCPServer
+import StatusSurface
 import Testing
 import TestTempRoot
+import Transcriber
 @testable import AgentCore
 @testable import EventCore
 @testable import Memory
 @testable import Session
-import StatusSurface
-import Transcriber
 @testable import TaskBoard
 @testable import Vela
 
@@ -125,14 +125,14 @@ struct AgentAssemblyTests {
         mainModel.release(2)
         try await rig.until { mainModel.requests.count == 2 }
         #expect(userTexts(mainModel.requests[1]).last
-                == "〔系统 · MCP server「lab」〕\nMCP server「lab」没启动好(x),2秒后再试,挂载它的工具这次没挂上。")
+            == "〔系统 · MCP server「lab」〕\nMCP server「lab」没启动好(x),2秒后再试,挂载它的工具这次没挂上。")
         // 同一件事再来:半个钟内不重复;换一种事(进程退出)是另一件,照插
         rig.agents.noteMCPProblem(MCPProblem(server: "lab", kind: .failedToStart, message: "没启动好(x),4秒后再试"))
         rig.agents.noteMCPProblem(MCPProblem(server: "lab", kind: .crashed, message: "进程退出了"))
         await rig.main.settle()
         let third = userTexts(mainModel.requests[2])
         #expect(third.last
-                == "〔系统 · MCP server「lab」〕\nMCP server「lab」进程退出了,它的工具现在用不了,要等它重新连上。")
+            == "〔系统 · MCP server「lab」〕\nMCP server「lab」进程退出了,它的工具现在用不了,要等它重新连上。")
         // 同一件事只插过一次:这里只有第 2 步读到的那条,没有第二回插的
         #expect(third.filter { $0.contains("没启动好") }.count == 1)
     }
@@ -142,11 +142,11 @@ struct AgentAssemblyTests {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
         let rig = await makeRig(store: .inMemory(), main: mainModel, worker: Model([WorkerAgentPoolTests.say("x")]))
         let problem = MCPProblem(server: "lab", kind: .crashed, message: "进程退出了")
-        rig.agents.noteMCPProblem(problem)  // 空闲
+        rig.agents.noteMCPProblem(problem) // 空闲
         #expect(rig.main.pendingInputIDs.isEmpty)
         rig.main.receive(MainAgentInput.person(id: "event:1", source: .text, transcript: "你好"))
         try await rig.until { mainModel.requests.count == 1 }
-        rig.agents.noteMCPProblem(problem)  // 在跑,但内建的 main 不挂 lab
+        rig.agents.noteMCPProblem(problem) // 在跑,但内建的 main 不挂 lab
         #expect(rig.main.pendingInputIDs.isEmpty)
         mainModel.release(1)
         await rig.main.settle()
@@ -163,7 +163,7 @@ struct AgentAssemblyTests {
         // 插进去了:窗口内不再放,窗口外放
         #expect(!throttle.shouldSteer(key: "lab:failedToStart", now: now.addingTimeInterval(1_799)))
         #expect(throttle.shouldSteer(key: "lab:failedToStart", now: now.addingTimeInterval(1_801)))
-        #expect(throttle.shouldSteer(key: "lab:crashed", now: now))  // 另一件事不受影响
+        #expect(throttle.shouldSteer(key: "lab:crashed", now: now)) // 另一件事不受影响
     }
 
     @Test("接上记忆:看板重放完开始跟着写任务档案,主 Agent 的检查点入账交给记忆存一份")
@@ -177,11 +177,11 @@ struct AgentAssemblyTests {
                                            body: body(#"{"instruction":"建备忘录"}"#)))
         try rig.board.apply(TaskBoardEvent(seq: 2, type: "task.completed", subject: "t-1", source: "desktop",
                                            recordedAt: 1_765_500_009, body: body(#"{"conclusion":"建好了"}"#)))
-        await archiver.waitUntilDrained()  // 跟随看板是同步排队的:apply 返回时已排上,等队列做完即可
+        await archiver.waitUntilDrained() // 跟随看板是同步排队的:apply 返回时已排上,等队列做完即可
         #expect(memory.taskArchive(taskID: "t-1")?.conclusion == "建好了")
         let report = try #require(rig.main.onCheckpointRecorded)
         report(CheckpointRecord(journalID: "j-1", ledgerSeq: 7, text: "检查点", recordedAt: Date(timeIntervalSince1970: 1_765_500_000)))
-        await archiver.waitUntilDrained()  // 检查点回调当场排进队列
+        await archiver.waitUntilDrained() // 检查点回调当场排进队列
         #expect(memory.hasCheckpoint(journalID: "j-1", ledgerSeq: 7))
     }
 
@@ -272,7 +272,7 @@ struct AgentAssemblyTests {
         #expect(feed.messages.contains { if case .notice = $0.kind { true } else { false } })
         entries.open()
         entries.typed("二")
-        try await signal.until { entries.isDrained }  // 交完 = hub 已收下(写进日志库)
+        try await signal.until { entries.isDrained } // 交完 = hub 已收下(写进日志库)
         #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["二"])
     }
 
@@ -290,7 +290,7 @@ struct AgentAssemblyTests {
         #expect(try store.events(ofType: "input.typed").events.isEmpty)
         #expect(feed.messages.map(\.mark) == [.unsent, .unsent])
         entries.open()
-        try await signal.until { entries.isDrained && feed.messages.isEmpty }  // 交完(hub 已收下);「待发送」那两条撤下
+        try await signal.until { entries.isDrained && feed.messages.isEmpty } // 交完(hub 已收下);「待发送」那两条撤下
         #expect(try store.events(ofType: "input.typed").events.map(\.summary) == ["一", "二"])
     }
 
@@ -348,7 +348,7 @@ struct AgentAssemblyTests {
                                    feed: feed)
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
                                          approvals: TaskCardApprover(), sessions: sessions, releasePointing: {}))
-        agents.entries.typed("启动时说的")  // 看板还没启动,入口没开
+        agents.entries.typed("启动时说的") // 看板还没启动,入口没开
         await agents.recovered.value
         #expect(main.session != nil)
         #expect(feed.messages.map(\.kind) == [.user("以前的话", .text), .assistant("以前的回答"), .user("启动时说的", .text)])
@@ -363,10 +363,10 @@ struct AgentAssemblyTests {
     @Test("指点截图的槽在全部收尾时清空:这句话没引发任何观察,图不留给以后不相干的任务")
     func staleScreenshotClearedWhenSettled() async throws {
         let shots = PointingScreenshots()
-        shots.publish(Data([1]))  // 话交出去了,图停在槽里等观察
+        shots.publish(Data([1])) // 话交出去了,图停在槽里等观察
         let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好")]),
                                 worker: Model([WorkerAgentPoolTests.say("x")]), screenshots: shots)
-        rig.agents.settlePointing()  // 主 Agent 闲、看板没有在途任务、入口交完
+        rig.agents.settlePointing() // 主 Agent 闲、看板没有在途任务、入口交完
         #expect(shots.take() == nil)
     }
 }

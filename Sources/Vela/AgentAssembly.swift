@@ -53,20 +53,20 @@ final class AgentAssembly {
         let approvals: TaskCardApprover
         let sessions: AgentSessions
         /// MCP 这一路的接线(ADR-0018):任务收尾取这段时间的问题带进结果;nil = 不接(测试)
-        var mcp: MCPMounting? = nil
+        var mcp: MCPMounting?
         /// 首次启动把旧记录转成事件日志(ADR-0033 第 6 节):在主 Agent 接回上一场对话之前做完,交回要在对话窗口里
         /// 各占一行的报告(没有旧记录、或转过一次了就是空)。nil = 不转(测试)
         var upgrade: Task<[String], Never>?
         let releasePointing: @MainActor () -> Void
         /// 指点截图的槽(ADR-0019 P3):全部收尾时清一次——这句话没引发任何观察的话,图不留给以后不相干的任务。
         /// nil = 没接(测试)
-        var clearScreenshots: (@MainActor () -> Void)? = nil
+        var clearScreenshots: (@MainActor () -> Void)?
         /// 启动多久还没接好就把攒着的话标「未处理」
         var startupTimeout: Duration = .seconds(30)
         /// 程序写的记忆(ADR-0024 4.9 第 2 条):任务结束写档案、检查点入账留存档;nil = 不写
         var archiver: MemoryArchiver?
         /// 防睡保跑(ADR-0017 第 5 条前半句):有在跑的事持「阻止空闲睡眠」断言;nil = 不持(测试)
-        var power: PowerAssertionKeeper? = nil
+        var power: PowerAssertionKeeper?
     }
 
     init(_ parts: Parts) {
@@ -172,7 +172,7 @@ final class AgentAssembly {
     /// 一句话说明也从它取;默认只有内建的
     /// `skills`:skill 库(ADR-0030);给了才有 load_skill,主 Agent 的系统提示词与 `$名字` 点名也接它
     static func mainTools(routes: RouteTable, board: TaskLedger, skills: MainAgentSkills? = nil, memory: MemoryAccess? = nil,
-                           profiles: [AgentProfile] = AgentProfile.builtinWorkers) -> MainAgentTools {
+                          profiles: [AgentProfile] = AgentProfile.builtinWorkers) -> MainAgentTools {
         let kinds = BuiltinRoutes.routeRules(for: .empty, workers: profiles.map(\.id)).dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: profiles.first { $0.id == kind }?.summary ?? kind)
         }
@@ -217,7 +217,7 @@ final class AgentAssembly {
         settling = Task { @MainActor [weak self] in
             for await card in changes {
                 if card.column.isFinished { self?.settlePointing() }
-                self?.updatePowerAssertion()  // 防睡保跑:卡一走就重算(派下就持,收尾放)
+                self?.updatePowerAssertion() // 防睡保跑:卡一走就重算(派下就持,收尾放)
             }
         }
         entries.open()

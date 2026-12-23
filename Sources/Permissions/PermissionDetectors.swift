@@ -3,7 +3,6 @@ import Foundation
 /// 单项权限检测器:输入模式,输出该权限当前状态。
 /// 闭包可注入——单测用假实现(状态判定矩阵),生产用 `.system()`(真 CG/AX/AVCaptureDevice API)。
 public struct PermissionDetectors: Sendable {
-
     public enum Mode: Sendable, Equatable {
         /// 只读检测,绝不触发系统弹窗(巡检 / 菜单红点用)。
         case preflight

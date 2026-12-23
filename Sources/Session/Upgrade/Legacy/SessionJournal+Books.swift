@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 // 盘上的各本账(ADR-0032):当前这本,加上「重新开始」与切回旧对话归档的旧账。一本账由它最新一段(头)沿 continuation
 // 往前的若干段组成;归档关系记在新账第一段(`ledger-restart`)与切回后的第一段(`ledger-resume`)上。
