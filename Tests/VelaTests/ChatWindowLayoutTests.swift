@@ -144,7 +144,7 @@ struct ChatWindowLayoutTests {
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let pin = ChatPinModel(defaults: UserDefaults(suiteName: suite)!)
         let host = NSHostingView(rootView: ChatView(feed: feed, input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                                    onSend: { _ in }, onClose: {}).environment(\.colorScheme, .dark))
+                                                    onSend: { _ in }).environment(\.colorScheme, .dark))
         host.layoutSubtreeIfNeeded()
         return host.fittingSize.height
     }

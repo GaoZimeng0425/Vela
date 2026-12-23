@@ -1,4 +1,5 @@
 import AppKit
+import StatusSurface
 import Testing
 import TestWaits
 @testable import Session
@@ -109,6 +110,31 @@ struct TaskPanelWindowTests {
             defer { asking.cancel() }
             await settles(window, "放行按钮露着") { shows("放行") && shows("拒绝") }
             #expect(shows("进行中") && shows("停止任务 a"))
+        }
+    }
+
+    @Test("左上角是系统的关闭键:不压圆角,与标题排在一行、不重叠;自画的没有了。关小窗只是不再看它,任务照跑")
+    func systemCloseButton() async throws {
+        try await withPanel([task("甲", steps: 1)]) { feed, panel in
+            @MainActor func check(_ window: NSWindow, title: String, radius: CGFloat) async throws {
+                @MainActor func item(_ text: String) -> CGRect? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text }?.frame }
+                await settles(window, "\(title) 排好了") { item(title) != nil && item("置顶任务面板") != nil }
+                let key = try #require(ChatWindowFixture.closeButton(in: window), "\(title)")
+                #expect(ChatWindowFixture.cornerClearance(of: key, radius: radius) >= 8, "\(title) \(key)")
+                let name = try #require(item(title)), pin = try #require(item("置顶任务面板"))
+                #expect(name.minX - key.maxX >= 8 && abs(name.midY - key.midY) <= 1, "\(title) \(key) \(name)")
+                #expect(pin.maxX > window.frame.width - 30 && item("关闭") == nil, "\(title) \(pin)")
+                let root = try #require(window.contentView?.superview)
+                let hit = root.hitTest(NSPoint(x: pin.midX, y: window.frame.height - pin.midY))
+                #expect(hit?.isDescendant(of: try #require(window.contentView)) == true, "\(title):置顶点得到")
+                try #require(window.standardWindowButton(.closeButton)).performClick(nil)
+            }
+            try await check(try #require(panel.floatingWindow("a")), title: "甲", radius: DesignTokens.Radius.xl)
+            #expect(panel.openFloatingIDs.isEmpty && panel.settings.isOpen && feed.tasks["a"]?.stage == .running)
+
+            panel.settings.setStyle(.list)
+            try await check(try #require(panel.listWindow), title: "任务面板 · 列表", radius: DesignTokens.Radius.window)
+            #expect(!panel.settings.isOpen && feed.tasks["a"]?.stage == .running)
         }
     }
 

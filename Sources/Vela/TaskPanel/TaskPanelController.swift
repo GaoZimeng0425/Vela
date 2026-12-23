@@ -68,6 +68,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     var openFloatingIDs: Set<String> { Set(floating.keys) }
     var isMainVisible: Bool { mainWindow?.isVisible ?? false }
     var mainLevel: NSWindow.Level? { mainWindow?.level }
+    var listWindow: NSWindow? { mainWindow }
     func floatingWindow(_ taskID: String) -> NSWindow? { floating[taskID] }
     func floatingTitle(_ taskID: String) -> String? { floating[taskID]?.title }
     func closeMainByUser() { mainWindow?.performClose(nil) }
@@ -85,8 +86,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             size: style == .columns ? NSSize(width: 820, height: 420) : NSSize(width: 380, height: 520),
             autosave: "VelaTaskPanel.\(style.rawValue)")
         window.contentView = FirstClickHostingView(rootView: TaskPanelChrome(
-            title: "任务面板 · \(style.title)", settings: settings,
-            onClose: { [weak window] in window?.performClose(nil) }
+            title: "任务面板 · \(style.title)", settings: settings
         ) {
             if style == .columns {
                 TaskColumnsPanel(feed: feed, actions: actions)
@@ -119,7 +119,6 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             window.title = title // 标题栏藏着,给读屏与窗口列表认
             window.contentView = FirstClickHostingView(rootView: TaskFloatingWindow(
                 title: title, hint: entry?.instruction, settings: settings, feed: feed, taskID: taskID, actions: actions,
-                onClose: { [weak window] in window?.performClose(nil) },
                 // 正在排版,改窗口大小放到排完之后
                 onFit: { [weak self] height in DispatchQueue.main.async { self?.fitFloating(taskID, to: height) } }
             ))
@@ -171,9 +170,8 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             backing: .buffered, defer: false)
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(button)?.isHidden = true // 关闭键由外框右上角提供
-        }
+        CardWindowKeys.install(in: panel)
+        panel.standardWindowButton(.closeButton)?.toolTip = "关闭(任务照跑;要停任务点卡上的停止)"
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -243,5 +241,13 @@ final class TaskPanelWindow: NSPanel {
 
 /// 不成 key 的窗口第一下点击默认被吞(停止键要点两次):放行首击
 final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        safeAreaRegions = [] // 内容铺满整扇窗。不关的话标题栏那 52 也算进最小高度,步骤少的小窗底下空一截
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("不从 nib 建") }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

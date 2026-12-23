@@ -118,7 +118,7 @@ struct ChatWindowPinTests {
         try withDefaults { defaults in
             let pin = ChatPinModel(defaults: defaults)
             let view = ChatView(feed: ChatFeed(), input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                onSend: { _ in }, onClose: {})
+                                onSend: { _ in })
             let plain = size(view, width: 440).height
             pin.toggle()
             let pinned = size(view, width: 440).height

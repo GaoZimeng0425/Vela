@@ -16,7 +16,6 @@ struct ChatView: View {
     @ObservedObject var pin: ChatPinModel
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
-    let onClose: () -> Void
     /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
@@ -101,20 +100,10 @@ struct ChatView: View {
                 }
             }
             Spacer()
-            HStack(spacing: 2) {
-                pinButton
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(DesignTokens.Typography.iconSm)
-                        .frame(width: Self.iconButtonHit, height: Self.iconButtonHit)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(.secondary)
-                .help("关闭")
-                .accessibilityLabel("关闭对话窗口")
-            }
+            pinButton
         }
-        .padding(.horizontal, 20)
+        .padding(.leading, CardWindowKeys.contentLeading) // 左上角是系统的关闭键
+        .padding(.trailing, 20)
         .padding(.top, 18)
         .padding(.bottom, 8)
         // 整条顶栏连空白处一起接住点击与拖动:底下压着可选中文字的气泡,别让点击穿过去;空白处拖动照旧能挪窗口
@@ -311,7 +300,7 @@ struct ChatView: View {
     private static let avatarHeight: CGFloat = 28
     /// 顶栏状态点的直径(DESIGN.md「状态点」:7pt,没有令牌)
     private static let statusDotSize: CGFloat = 7
-    /// 图标按钮(置顶、关闭)的点击区(DESIGN.md「图标按钮」:28pt)
+    /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
     /// 列表里行与块的间距
