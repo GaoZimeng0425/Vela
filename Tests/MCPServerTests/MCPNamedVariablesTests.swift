@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import Testing
+import TestTempRoot
 @testable import MCPServer
 
 /// 点了名才给的变量(模型 key 走这条路,ADR-0040)从客户端的选项一路带到 server:本地进程的环境、远程的请求头各验一遍。
@@ -9,7 +10,7 @@ import Testing
 struct MCPNamedVariablesTests {
     private func echo(from transport: MCPServerConfig.Transport) async throws -> String {
         var options = MCPClient.Options()
-        options.environment = { ["HOME": NSTemporaryDirectory()] }
+        options.environment = { ["HOME": TestTempRoot.url.path] }
         options.namedVariables = ["LAB_KEY": "named-42"]
         options.resolveExecutable = { command, _ in command }
         options.searchPath = { _ in "/usr/bin:/bin" }
@@ -32,7 +33,7 @@ struct MCPNamedVariablesTests {
 
     @Test("远程 server 的请求头里写了 ${变量}:请求带得到")
     func reachesRemoteServer() async throws {
-        let pidFile = FileManager.default.temporaryDirectory.appending(path: "vela-mcp-named-" + UUID().uuidString)
+        let pidFile = TestTempRoot.url.appending(path: "vela-mcp-named-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: pidFile) }
         let server = try await LabHTTPServer.start(executable: LabFixture.locate(), pidFile: pidFile.path)
         let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/mcp"))
