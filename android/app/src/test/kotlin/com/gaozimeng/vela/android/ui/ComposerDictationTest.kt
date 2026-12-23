@@ -49,6 +49,7 @@ class ComposerDictationTest {
     private val sent = mutableListOf<String>()
     private val failures = mutableListOf<String>()
     private val engine = FakeDictationEngine()
+    private var turnStops = 0
 
     @Before
     fun grantTheMicrophone() {
@@ -56,14 +57,17 @@ class ComposerDictationTest {
     }
 
     /** 整屏的内容区上浮着输入条,点内容区退出编辑,与对话页一样 */
-    private fun setBar(initialText: String = "") {
+    private fun setBar(
+        initialText: String = "",
+        running: Boolean = false,
+    ) {
         compose.setContent {
             val focusManager = LocalFocusManager.current
             val dictation = remember { DictationController(engine) }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Box(Modifier.fillMaxSize().endEditingOnTap(focusManager, dictation).testTag("page"))
                 ComposerBar(
-                    running = false,
+                    running = running,
                     mode = PermissionMode.PERMISSION_MODE_STANDARD,
                     permissionOptions = emptyList(),
                     effort = Effort.EFFORT_HIGH,
@@ -72,7 +76,7 @@ class ComposerDictationTest {
                     dictation = dictation,
                     onDictationFailed = { failures += it },
                     onSend = { sent += it },
-                    onStop = {},
+                    onStop = { turnStops += 1 },
                     onOpenPicker = {},
                     initialText = initialText,
                 )
@@ -172,6 +176,84 @@ class ComposerDictationTest {
         assertEquals(emptyList<String>(), sent)
         assertEquals(1, engine.stops)
         compose.onNodeWithTag("composer-field").assertTextContains("把周报")
+    }
+
+    /** 说完一停顿识别自己就结束了,正好赶在想点一下停止的那一下之前 */
+    @Test
+    fun aTapMeantToStopDoesNotSendWhenListeningHasJustEnded() {
+        setBar()
+        val mic = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { click(mic) }
+        compose.runOnIdle { engine.listener?.onPartial("把周报") }
+        compose.runOnIdle { engine.listener?.onFinal("把周报写了") }
+
+        compose.onRoot().performTouchInput { click(mic) }
+        assertEquals(emptyList<String>(), sent)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithTag("composer-send").performClick()
+        assertEquals(listOf("把周报写了"), sent)
+    }
+
+    @Test
+    fun doubleTappingTheMicWhileListeningStopsOnceAndDoesNotSend() {
+        setBar()
+        val mic = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { click(mic) }
+        compose.runOnIdle { engine.listener?.onPartial("把周报") }
+
+        compose.onRoot().performTouchInput { click(mic) }
+        compose.onRoot().performTouchInput { click(mic) }
+
+        assertEquals(emptyList<String>(), sent)
+        compose.runOnIdle { engine.listener?.onFinal("把周报写了") }
+        compose.onNodeWithTag("composer-field").assertTextContains("把周报写了")
+    }
+
+    /** 已经有字时麦克风在发送左边;开听后声纹条得盖住它原来的位置,原地再点一下才是停 */
+    @Test
+    fun theMicStaysUnderTheFingerWhenThereIsAlreadyText() {
+        setBar(initialText = "周五前")
+        val mic = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot.center
+
+        compose.onRoot().performTouchInput { click(mic) }
+        compose.waitForIdle()
+        val where = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("composer-mic").performTouchInput { click(centerRight.copy(x = width - 12f)) }
+
+        assertEquals(true, mic.x in where.left..where.right)
+        assertEquals(emptyList<String>(), sent)
+        assertEquals(1, engine.stops)
+    }
+
+    /** 声纹条比麦克风宽,一个字都没听出来就停下时,左边的停止键补上来:想停听写的那一下不能停掉正在跑的一轮 */
+    @Test
+    fun aTapMeantToStopListeningDoesNotStopTheTurn() {
+        setBar(running = true)
+        compose.onNodeWithTag("composer-mic").performClick()
+        val bars = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { engine.listener?.onError("没听清") }
+        val stop = compose.onNodeWithTag("composer-stop").fetchSemanticsNode().boundsInRoot
+        val spot = bars.centerLeft.copy(x = bars.left + 12f)
+        assertEquals(true, stop.contains(spot))
+
+        compose.onRoot().performTouchInput { click(spot) }
+
+        assertEquals(0, turnStops)
+    }
+
+    @Test
+    fun hidingTheKeyboardStopsListening() {
+        setBar()
+        compose.onNodeWithTag("composer-field").performClick()
+        compose.runOnUiThread { compose.activity.dispatchKeyboard(visible = true) }
+        compose.onNodeWithTag("composer-mic").performClick()
+
+        compose.runOnUiThread { compose.activity.dispatchKeyboard(visible = false) }
+        compose.waitForIdle()
+
+        assertEquals(1, engine.stops)
+        assertEquals(px(56.dp), heightPx("composer-surface"))
     }
 
     @Test

@@ -215,6 +215,23 @@ class DictationTest {
         assertEquals("记一下 三点开会", fieldText)
     }
 
+    /** 识别偶尔报一段空的:不算写过字,也不能把已经写进去的清掉 */
+    @Test
+    fun blankPartialsAreIgnored() {
+        val engine = FakeEngine()
+        val controller = DictationController(engine)
+        val seen = mutableListOf<String>()
+        controller.onText = { seen += it }
+        controller.toggle("")
+
+        engine.emitPartial("")
+        controller.edited("记")
+        engine.emitPartial("一下")
+        engine.emitPartial(" ")
+
+        assertEquals(listOf("记 一下"), seen)
+    }
+
     /** 已经写进去半截之后又手动改了:这一次听写到此为止,不再拿听到的盖掉改过的 */
     @Test
     fun typingAfterSomethingWasHeardEndsDictation() {

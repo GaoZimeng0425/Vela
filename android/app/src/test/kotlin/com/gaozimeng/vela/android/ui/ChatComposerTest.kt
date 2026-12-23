@@ -72,17 +72,7 @@ class ChatComposerTest {
     }
 
     private fun keyboard(visible: Boolean) {
-        compose.runOnUiThread {
-            val height = if (visible) KEYBOARD_PX else 0
-            val insets =
-                WindowInsetsCompat
-                    .Builder()
-                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
-                    .setVisible(WindowInsetsCompat.Type.ime(), visible)
-                    .build()
-            val content = compose.activity.findViewById<ViewGroup>(android.R.id.content)
-            ViewCompat.dispatchApplyWindowInsets(content.getChildAt(0), insets)
-        }
+        compose.runOnUiThread { compose.activity.dispatchKeyboard(visible) }
         compose.waitForIdle()
     }
 
@@ -193,10 +183,6 @@ class ChatComposerTest {
         compose.onNodeWithText("权限档").assertDoesNotExist()
         compose.onNodeWithText("思考强度").assertDoesNotExist()
     }
-
-    private companion object {
-        const val KEYBOARD_PX = 600
-    }
 }
 
 /** 一条不连 Mac 的连接:页面照画,什么都不下发 */
@@ -208,3 +194,16 @@ private class IdleLink : RemoteLink {
 
     override fun stop() {}
 }
+
+/** 系统下发「键盘起来了 / 收了」的 insets。手机上收键盘的那一下返回被系统拿去,应用只看得见这个 */
+internal fun ComponentActivity.dispatchKeyboard(visible: Boolean) {
+    val insets =
+        WindowInsetsCompat
+            .Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, if (visible) KEYBOARD_PX else 0))
+            .setVisible(WindowInsetsCompat.Type.ime(), visible)
+            .build()
+    ViewCompat.dispatchApplyWindowInsets(findViewById<ViewGroup>(android.R.id.content).getChildAt(0), insets)
+}
+
+private const val KEYBOARD_PX = 600

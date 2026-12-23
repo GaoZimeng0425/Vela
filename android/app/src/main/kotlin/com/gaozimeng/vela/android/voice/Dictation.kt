@@ -87,7 +87,8 @@ class DictationController(private val engine: DictationEngine) {
             private set
 
         override fun onPartial(text: String) {
-            if (current === this) write(text)
+            // 还没听出字就报一段空的:不算写过字,也不拿它清掉已经写进去的
+            if (current === this && text.isNotBlank()) write(text)
         }
 
         override fun onFinal(text: String) {

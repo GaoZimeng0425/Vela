@@ -74,6 +74,7 @@ import com.gaozimeng.vela.android.ui.theme.motion
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationState
 import com.gaozimeng.vela.android.voice.MIC_DENIED_TEXT
+import kotlinx.coroutines.delay
 
 /**
  * 手机端的输入条(2026-12-23 用户要求照 Claude 手机应用的 Composer 复刻,在那台手机上按像素量过):
@@ -168,6 +169,7 @@ internal fun ComposerBar(
             if (visible) {
                 imeSeen = true
             } else if (imeSeen && !sheet) {
+                dictation.stop()
                 focusManager.clearFocus()
             }
         }
@@ -242,6 +244,19 @@ internal fun ComposerBar(
     val dictationState = dictation.state.collectAsStateWithLifecycle()
     val listening by remember(dictationState) { derivedStateOf { dictationState.value is DictationState.Listening } }
 
+    // 听写刚停下的那一小会儿:声纹条缩回圆、右边几粒挪位,发送与停止正好到了原来是麦克风的地方。
+    // 识别会自己结束,想点一下停止的那一下这时才落下来,不能算成发送或停掉这一轮
+    var heardJustNow by remember { mutableStateOf(false) }
+    LaunchedEffect(listening) {
+        if (listening) {
+            heardJustNow = true
+        } else {
+            delay(SETTLE_AFTER_LISTENING_MS)
+            heardJustNow = false
+        }
+    }
+    val settling = heardJustNow && !listening
+
     // 收起与展开之间连着变(动效用 state-change 那一档):高度、圆角、输入框从按钮那一行升到上面
     val tall = editing || listening
     // 没有弹窗时返回键退出编辑、停下听写
@@ -267,7 +282,8 @@ internal fun ComposerBar(
         ComposerCircleButton(
             icon = MaterialSymbols.ArrowUpward,
             contentDescription = "发送",
-            onClick = {
+            onClick = onClick@{
+                if (settling) return@onClick
                 // 末尾那个词正好是一条命令时,发送键照 Mac 的回车:执行那条命令,不把「/new」当一句话发出去
                 // ——点了别处、缩成药丸之后也一样;按返回收掉过弹窗的、对不上的照常发送,同 Mac 上按 Esc 之后回车照发
                 val matched =
@@ -385,7 +401,7 @@ internal fun ComposerBar(
                     ComposerCircleButton(
                         icon = MaterialSymbols.StopCircle,
                         contentDescription = "停止",
-                        onClick = onStop,
+                        onClick = { if (!settling) onStop() },
                         modifier = Modifier.testTag("composer-stop"),
                     )
                 }
@@ -465,6 +481,9 @@ internal val ComposerListeningWidth: Dp = ComposerButtonSize * 2
 
 /** 输入条展开后输入框最多长到这么多行 */
 private const val COMPOSER_MAX_LINES = 6
+
+/** 听写停下后多久之内,点发送与停止不算数。够盖住「看见它停了、手已经落下去」与连点两下,又短到不耽误接着发 */
+private const val SETTLE_AFTER_LISTENING_MS = 600L
 
 /** 命令弹窗的第几步:命令列表,或 /resume 选中之后原地换成的旧对话列表 */
 private enum class SheetStage {
