@@ -195,7 +195,9 @@ struct SecretUseTests {
 
     @Test("命令里的密钥不在了:不执行")
     func scriptMissing() async throws {
-        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _ in Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "") }
+        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _ in
+            Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "")
+        }
         await #expect(throws: SecretGone(refs: [SecretRef(id: 4)!])) {
             _ = try await scripts.run(command: "echo ⟦secret:4⟧", timeout: .seconds(1))
         }

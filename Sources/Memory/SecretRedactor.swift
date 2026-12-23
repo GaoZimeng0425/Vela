@@ -199,9 +199,15 @@ public enum SecretRedactor {
     static func rule(_ pattern: String, keep: Int? = nil, requires: [String]? = nil, alsoRequires: [String]? = nil,
                      confidence: Confidence = .high,
                      accept: (@Sendable (NSString, NSTextCheckingResult) -> Bool)? = nil) -> Rule {
-        // 规则是写死的常量,编不过是代码错误
-        // swiftlint:disable:next force_try
-        Rule(regex: try! NSRegularExpression(pattern: pattern), keep: keep, accept: accept, requires: requires, alsoRequires: alsoRequires, confidence: confidence)
+        Rule(
+            // 规则是写死的常量,编不过是代码错误
+            // swiftlint:disable:next force_try
+            regex: try! NSRegularExpression(pattern: pattern),
+            keep: keep,
+            accept: accept,
+            requires: requires,
+            alsoRequires: alsoRequires,
+            confidence: confidence)
     }
 
     static func hasAlphanumeric(_ text: String) -> Bool {

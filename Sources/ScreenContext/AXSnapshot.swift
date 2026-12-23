@@ -57,7 +57,17 @@ public struct AXSnapshot: Sendable, Equatable {
         /// 模型一眼知道能不能点(cua treeMarkdown 的 [actions=[press]] 同款广告)。
         public let pressable: Bool
 
-        public init(ref: String, role: String, label: String, value: String, frame: CGRect, focused: Bool, isTextInput: Bool, selected: Bool = false, pressable: Bool = false) {
+        public init(
+            ref: String,
+            role: String,
+            label: String,
+            value: String,
+            frame: CGRect,
+            focused: Bool,
+            isTextInput: Bool,
+            selected: Bool = false,
+            pressable: Bool = false
+        ) {
             self.ref = ref
             self.role = role
             self.label = label

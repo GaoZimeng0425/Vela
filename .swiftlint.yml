@@ -1,4 +1,4 @@
-# 只抓「可能是真错」的,不管风格。默认规则在本仓库报四千多条,九成是风格,所以
+# 只抓「可能是真错」的,外加一条行长上限;排版归 .swiftformat。默认规则在本仓库报四千多条,九成是风格,所以
 # 用 only_rules 列白名单:brew 升级 swiftlint 也不会悄悄带进新规则。
 # 钩子在仓库根用 `swiftlint lint` 跑,不传 --config(传了 Tests/.swiftlint.yml 就失效)。
 only_rules:
@@ -20,6 +20,18 @@ only_rules:
   - unused_enumerated
   - unused_setter_value
   - redundant_discardable_let
+  - custom_rules
+
+# 一行最多 160 字符(2026-12-23 用户定)。不用自带的 line_length:它不放过长字符串,
+# 而正则、JSON 样例、提示词硬拆开更难读。这里放过三种行:带 60 字以上字符串的、
+# 带 #"原始字符串"# 的、正则字面量的;多行字符串里的 JSON 同样靠第一条放过。
+custom_rules:
+  line_over_160:
+    name: 行太长
+    # SwiftLint 的 . 会跨行,所以写成 [^\n]
+    regex: '^(?![^\n]*"[^"\n]{60,})(?![^\n]*#")(?![^\n]*/[^ \n]{60,})(?![ \t]*[{"])[^\n]{161,}$'
+    message: 一行超过 160 字符,换行(拆参数或拆条件)
+    severity: error
 
 excluded:
   - .build

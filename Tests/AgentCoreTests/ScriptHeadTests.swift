@@ -224,7 +224,8 @@ struct ScriptHeadTests {
         ("git gc", "run-script:git gc"), ("git apply --check fix.patch", "run-script:git apply"),
         ("git branch -c copy topic", "run-script:git branch"),
         // 同一个字母在别的命令里是别的意思:检测重命名、看补丁、合并策略
-        ("git diff -M", "run-script:git diff"), ("git diff -R", "run-script:git diff"), ("git log -p", "run-script:git log"), ("git log -M", "run-script:git log"),
+        ("git diff -M", "run-script:git diff"), ("git diff -R", "run-script:git diff"),
+        ("git log -p", "run-script:git log"), ("git log -M", "run-script:git log"),
         ("git merge -sq topic", "run-script:git merge"),
     ])
     func gitOrdinaryWritesStillGetAHead(_ command: String, _ expected: String) {

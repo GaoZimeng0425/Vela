@@ -696,7 +696,7 @@ struct ProjectionCacheReviewFixTests {
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let record = "\"record\":{\"identity\":{\"formatVersion\":1,\"createdAt\":0,\"isSeeded\":false,\"inheritedEventCount\":0},\"rows\":{\"cache-test/marks\":{\"ver\":1,\"seq\":4,\"val\":[\"nope\"]}}}"
+        let record = #""record":{"identity":{"formatVersion":1,"createdAt":0,"isSeeded":false,"inheritedEventCount":0},"rows":{"cache-test/marks":{"ver":1,"seq":4,"val":["nope"]}}}"#
         try seedRaw(root, "huge-stamp", "{\"version\":1e19,\(record)}")
         try seedRaw(root, "infinite-stamp", "{\"version\":1e999,\(record)}")
         try seedRaw(root, "fraction-stamp", "{\"version\":1.5,\(record)}")

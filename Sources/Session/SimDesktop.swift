@@ -642,7 +642,8 @@ actor SimDesktop: ToolExecuting, Sensing {
                 let hits = Self.tracks(search: search)
                 title = "搜索「\(search)」"
                 controls += hits.enumerated().map {
-                    Control(ref: "e\($0.offset + 10)", role: "row", label: "\($0.element.title) - \($0.element.artist)", focused: v.selected == $0.element.title)
+                    Control(ref: "e\($0.offset + 10)", role: "row", label: "\($0.element.title) - \($0.element.artist)",
+                            focused: v.selected == $0.element.title)
                 }
                 texts = bar + ["共 \(hits.count) 首"] + hits.map { "· \($0.title)  \($0.artist)" }
             } else {
@@ -710,7 +711,8 @@ actor SimDesktop: ToolExecuting, Sensing {
     }
 
     private static func page(address: String) -> SimState.Page {
-        let host = address.lowercased().replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingCharacters(in: .whitespaces)
+        let host = address.lowercased().replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+            .trimmingCharacters(in: .whitespaces)
         if host.hasPrefix("example.com") {
             return .init(address: address, title: "示例日报", text: "示例日报:今天有 3 条更新,产品、设计、运营各一条。")
         }

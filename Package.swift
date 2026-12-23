@@ -129,13 +129,19 @@ let package = Package(
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface", "TestWaits"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
         // SessionTests 里多一个 Memory:切回旧对话的测试要接真正的密钥抹除器(ADR-0033 第 12 节)
-        .testTarget(name: "SessionTests", dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "TestTempRoot", "UsageStats", "Memory"]),
+        .testTarget(
+            name: "SessionTests",
+            dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "TestTempRoot", "UsageStats", "Memory"]
+        ),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats", "TestTempRoot"]),
         .testTarget(name: "ShortcutsBridgeTests", dependencies: ["ShortcutsBridge", "ProcessRunner", "TestWaits"]),
         .testTarget(name: "ProcessRunnerTests", dependencies: ["ProcessRunner", "TestWaits", "TestTempRoot"]),
         .testTarget(name: "ProviderTests", dependencies: ["Provider", "AgentCore", "TestTempRoot"]),
-        .testTarget(name: "CommonToolsTests", dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits", "TestTempRoot"]),
+        .testTarget(
+            name: "CommonToolsTests",
+            dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits", "TestTempRoot"]
+        ),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore", "TestWaits"]),
         .testTarget(name: "SessionCoreTests", dependencies: ["SessionCore", "TestWaits", "TestTempRoot"]),
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore", "SessionCore", "TestWaits", "TestTempRoot"], exclude: ["Fixtures"]),
