@@ -2,6 +2,8 @@ import Foundation
 
 // 抹密钥的正则规则表(ADR-0024 4.9 第 13 条)与对匹配的复核。规则按顺序套用:先带固定前缀的、再键值、最后是泛的长串。
 // 写法上都是有界或单向的(不嵌套可变长的重复),单遍扫描,耗时与长度成线性(见 SecretRedactorTimingTests)。
+// 置信(ADR-0040 第 3 节第 4 条):固定前缀、键值式、请求头、说出来的键名都是高置信(默认);
+// 最后两条裸串(恰好 40 位、32 位以上混合)只看长相、误伤多,是低置信——门 A 只对高置信做引用。
 //
 // 已知取舍(不抹或误抹,接受):
 // - 命令行参数 `--password Hunter22abc`、`-p Hunter22abc` 不抹:键与值之间只有空格,与普通句子分不开;
@@ -142,15 +144,15 @@ extension SecretRedactor {
         },
     ]
 
-    /// 没有键名、只看长相的串
+    /// 没有键名、只看长相的串(低置信:误伤多,门 A 不做引用,只在落盘抹除时用,ADR-0040 第 3 节第 4 条)
     private static let bareRules: [Rule] = [
         // AWS secret:恰好 40 位、可带 / +,大小写数字俱全;前后不接路径字符,不含 //、不以 / 开头
-        rule(#"(?<![A-Za-z0-9/+=._\-])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=._\-])"#) { text, match in
+        rule(#"(?<![A-Za-z0-9/+=._\-])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=._\-])"#, confidence: .low) { text, match in
             let token = text.substring(with: match.range)
             return isMixed(token) && !token.hasPrefix("/") && !token.contains("//")
         },
         // 32 位以上、大小写字母与数字都有的长串(含 +;不含 /,免得抹掉路径)
-        rule(#"(?<![A-Za-z0-9_\-+])[A-Za-z0-9_\-+]{32,}={0,2}"#) { text, match in isMixed(text.substring(with: match.range)) },
+        rule(#"(?<![A-Za-z0-9_\-+])[A-Za-z0-9_\-+]{32,}={0,2}"#, confidence: .low) { text, match in isMixed(text.substring(with: match.range)) },
     ]
 
     /// 键名末段是这些的不是密钥本身(password_length、token_type、api_key_name、secret_file……)
