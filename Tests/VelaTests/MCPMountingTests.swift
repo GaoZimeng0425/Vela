@@ -48,6 +48,31 @@ struct MCPMountingTests {
         }
     }
 
+    // MARK: - 模型 key 交给点了名的 server
+
+    @Test("mcp.json 里写了 ${变量} 的 server 拿得到点了名才给的变量,没写的拿不到")
+    func handsNamedVariablesToServersThatAsk() async throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // 不是真的 MCP server:把拿到的变量写进文件就退出,握手必然不成,这里只看写下了什么
+        func entry(_ name: String, env: String) -> String {
+            let file = directory.appendingPathComponent(name).path
+            return #"{"name":"\#(name)","command":"/bin/sh","args":["-c","printf %s \"[$MODEL_KEY]\" > '\#(file)'"],"env":{\#(env)}}"#
+        }
+        let url = directory.appendingPathComponent("mcp.json")
+        try write(#"{"servers":[\#(entry("asks", env: #""MODEL_KEY":"${MODEL_KEY}""#)),\#(entry("silent", env: ""))]}"#, to: url)
+        let mounting = MCPMounting(configURL: url, namedVariables: ["MODEL_KEY": "k0"], notice: { _ in })
+
+        await mounting.client.tools(servers: ["asks", "silent"], config: { mounting.loadConfig() }).prepare()
+        await mounting.client.shutdown()
+
+        func written(_ name: String) -> String? {
+            try? String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
+        }
+        #expect(written("asks") == "[k0]")
+        #expect(written("silent") == "[]")
+    }
+
     // MARK: - mcp.json 的读取
 
     @Test("mcp.json 不在:没有 server;写了合法的就采用;改了再读就是新的")

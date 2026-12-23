@@ -458,8 +458,11 @@ struct OpenAICompatibleClientTests {
         child.standardOutput = output
         try child.run()
         let listing = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(listing.contains("PATH="))
-        #expect(!listing.contains("sk-take-me"))
+        // 先算成真假再断言:断言失败时会把左边的值打出来,那是跑测试的人的整份环境,里面可能有别的密钥
+        let listed = listing.contains("PATH=")
+        let leaked = listing.contains("sk-take-me")
+        #expect(listed)
+        #expect(!leaked)
     }
 
     @Test("接口没给调用 id:兜底 id 带随机串,同名的两个调用也不撞")

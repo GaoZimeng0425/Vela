@@ -10,7 +10,8 @@ public enum APIKeys {
     public static let zai: String? = takeZAI()
 
     /// 取出 key 并把它从本进程的环境里删掉。Vela 起的子进程(模型跑的命令、挂钩、本地 MCP server)都继承这份环境,
-    /// 留着的话模型让跑一句 `env` 就读到了(ADR-0040 第 2 节)。从源头拿掉,不靠每个起进程的地方各自剔
+    /// 留着的话模型让跑一句 `env` 就读到了(ADR-0040 第 2 节)。从源头拿掉,不靠每个起进程的地方各自剔。
+    /// 挡的是继承:Vela 启动那一刻的环境系统另存着一份,删不掉,同一用户的进程用 `ps eww` 仍读得到
     static func takeZAI(
         zshrcPath: String = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zshrc").path
     ) -> String? {
