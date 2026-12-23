@@ -53,7 +53,7 @@ final class TaskFeedBridge {
     }
 
     /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份
-    static func step(_ step: TaskStep) -> ChatFeed.TaskEntry.Step {
+    nonisolated static func step(_ step: TaskStep) -> ChatFeed.TaskEntry.Step {
         let state: ChatFeed.TaskEntry.Step.State = switch step.state {
         case .running: .running
         case .ok: .ok

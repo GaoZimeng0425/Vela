@@ -3,7 +3,7 @@ import Session
 
 /// 折叠组里的工具调用再合组(照 ZCode 的 conversationAssistantWorkItems):连着的工具行不分类别并成一组,两行起;
 /// 中间的文字断组(任务卡与提示行在 `ChatTurns` 那一层就把过程隔成了两段)。只有一行的不成组。
-/// 组闭没闭合只看它后面还会不会接着长,不看里面的工具跑没跑完:两步之间模型在想的那一会儿不该闪成统计
+/// 后面还会接着长、或里面还有一步在跑的组没闭合;只看跑没跑完不够:两步之间模型在想的那一会儿不该闪成统计
 enum ChatToolGroups {
     enum Item: Equatable {
         case row(ChatFeed.Message)
@@ -16,7 +16,7 @@ enum ChatToolGroups {
         }
     }
 
-    /// `openEnd`:这一段在列表的末尾、还在跑(`ChatTurns.Turn.isOpenEnd`),末尾那一组还没闭合
+    /// `openEnd`:这一段末尾那一组还没闭合(`ChatTurns.Turn.isOpenEnd`)
     static func items(in messages: [ChatFeed.Message], openEnd: Bool = false) -> [Item] {
         var items: [Item] = []
         var pending: [ChatFeed.Message] = []

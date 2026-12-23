@@ -54,8 +54,17 @@ enum ChatTurns {
         /// 在跑、又是列表的最后一块:末尾那一段过程还会接着长,那一段末尾的工具组还没闭合
         var isOpenEnded = false
 
-        /// 第 `index` 段的末尾还会不会接着长
-        func isOpenEnd(at index: Int) -> Bool { isOpenEnded && index == items.count - 1 }
+        /// 第 `index` 段末尾的工具组是不是还没闭合:还会接着长,或组里有一步还在跑
+        /// (在跑时用户又插进一句,后面多了一块,可手上这一步没完,组头不能写成「已…」)
+        func isOpenEnd(at index: Int) -> Bool {
+            if isOpenEnded, index == items.count - 1 { return true }
+            guard isRunning, case .history(let messages) = items[index] else { return false }
+            for message in messages.reversed() {
+                guard case .tool(_, _, _, let status) = message.kind else { return false }
+                if case .running = status { return true }
+            }
+            return false
+        }
     }
 
     static func blocks(messages: [ChatFeed.Message], isRunning: Bool) -> [Block] {

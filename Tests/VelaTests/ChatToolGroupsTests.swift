@@ -48,6 +48,13 @@ struct ChatToolGroupsTests {
         #expect(closedFlags(isRunning: true, messages + [message(7, .task(taskID: "t"))]) == [true, true])
         #expect(closedFlags(isRunning: true, messages + [message(7, .user("插一句", .text))]) == [true, true])
         #expect(closedFlags(isRunning: false, messages) == [true, true])
+        // 插进来的话还在排队、末尾那一步还在跑:那一组没完,组头照旧写当前这一步;这一步走完才换成统计
+        let live = [message(1, .user("问", .text)), tool(2), tool(3, mcp, "周报", .running)]
+        let pending = ChatFeed.Message(id: 8, kind: .user("插一句", .text), mark: .pending)
+        #expect(closedFlags(isRunning: true, live + [pending]) == [false])
+        #expect(closedFlags(isRunning: true, [live[0], live[1], tool(3, mcp, "周报"), pending]) == [true])
+        // 已经不在跑的轮(中断后读回来的)里剩着「在跑」的行:照旧算闭合
+        #expect(closedFlags(isRunning: false, live) == [true])
     }
 
     @Test("没闭合的组头写最近一步的完整说明:在跑的那一步优先,没有在跑的就是末尾那一步;闭合后写统计")

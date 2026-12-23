@@ -73,6 +73,31 @@ struct MemoryHistoryToolsTests {
 
     // MARK: - 按任务号
 
+    @Test("按任务号查在跑的任务:每一步写动作名、说明、走到哪了;说明很长也看得到状态;没有说明的旧步骤照写那句结果")
+    func runningTaskListsSteps() async throws {
+        let board = TaskLedger()
+        try apply(board, 1, "task.desktop", "t-run", #"{"instruction":"做周报"}"#)
+        let bodies = [
+            #"{"phase":"start"}"#,
+            #"{"phase":"step","tool":"look","note":"看到了桌面"}"#,
+            #"{"phase":"step","tool":"run_script","note":"退出码 0","callID":"c1","detail":"列出桌面","ok":true}"#,
+            #"{"phase":"step","tool":"type_text","note":"已输入 4 个字","callID":"c2","detail":"本周完成","ok":true}"#,
+            #"{"phase":"step","tool":"run_script","note":"退出码 7:连不上","callID":"c3","detail":"看看官网通不通","ok":false}"#,
+            #"{"phase":"step","tool":"open_app","note":"失败:没有这个应用","callID":"c4","detail":"周报","ok":false}"#,
+            #"{"phase":"stepStart","tool":"run_script","callID":"c5","detail":"\#(String(repeating: "长", count: 199))"}"#,
+        ]
+        for (index, body) in bodies.enumerated() { try apply(board, index + 2, "task.progress", "t-run", body) }
+        let found = try await search(makeTools(board, store: MemoryStore(directory: temp("steps"))), ["task_id": "t-run"])
+        #expect(found.split(separator: "\n").dropFirst(2).map(String.init) == [
+            "- 看屏幕 看到了桌面:成功",
+            "- 终端 列出桌面:成功",
+            "- 打字 本周完成:成功:已输入 4 个字",
+            "- 终端 看看官网通不通:失败:退出码 7:连不上",
+            "- 打开应用 周报:失败:没有这个应用",
+            "- 终端 \(String(repeating: "长", count: 96))…:进行中",
+        ])
+    }
+
     @Test("按任务号:在跑的给看板状态;已结束、记录还在给原文;记录已清给记忆;都没有答查无")
     func byTaskID() async throws {
         let board = TaskLedger()
