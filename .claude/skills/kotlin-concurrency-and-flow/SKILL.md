@@ -8,7 +8,7 @@ description: Use when writing or reviewing Kotlin coroutine scope ownership, raw
 > **Vela 本地说明**(上游没有这一段,升级时保留)
 >
 > - 来源:[chrisbanes/skills](https://github.com/chrisbanes/skills),提交 `0403f21`(2026-12-23),Apache-2.0。
-> - 文中指向的 `gradle-run`、`compose-focus-navigation`、`compose-performance` 没装:gradle 照 `vela-workflow` 直接跑 `./gradlew`(只跑本功能的最小测试),性能看 `jetpack-compose-performance`。
+> - 文中指向的 `gradle-run`、`compose-focus-navigation`、`compose-performance` 没装:gradle 照 `vela-workflow` 直接跑 `./gradlew`(只跑本功能的最小测试),下文「never raw」那句不适用,性能看 `jetpack-compose-performance`。
 
 ## Core principle
 

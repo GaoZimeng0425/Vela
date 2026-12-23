@@ -17,7 +17,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 | 架构决策 | `docs/adr/` |
 | Git 钩子与逃生口 | `docs/agents/develop-flow.md`、`.githooks/` 各文件头 |
 
-技能没自动加载时,直接读对应的 `SKILL.md`。
+技能没自动加载时,直接读对应的 `SKILL.md`。第三方技能的说法与本文件冲突时,以本文件为准(比如它们叫你向用户提问、给选项,仍照「不问,做完汇报」)。
 
 ## 开发流程
 
