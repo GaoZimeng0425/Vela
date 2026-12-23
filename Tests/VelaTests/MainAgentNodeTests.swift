@@ -404,18 +404,24 @@ struct MainAgentNodeTests {
 
     @Test("手机发话(via=phone,ADR-0036 第 3.4 节):来源记「手机」、回应不念;不带 via 的打字照旧记「打字」")
     func phoneTypedInput() async throws {
-        let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
+        let model = Model([WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好")])
+        let rig = await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         await rig.hub.receive(
             SourceEvent(id: UUID().uuidString, type: "input.typed",
                         body: .object(["text": .string("看一眼日志"), "via": .string(InputEntries.phoneVia)])),
             from: BuiltinRoutes.keyboardEntry)
         try await rig.until { rig.feed.messages.contains { $0.kind == .user("看一眼日志", .phone) } }
+        // 手机的这句自己就得叫醒模型,不靠后面那句打字的捎带
+        try await rig.until { !model.requests.isEmpty }
         await rig.hub.receive(
             SourceEvent(id: UUID().uuidString, type: "input.typed", body: .object(["text": .string("再看一眼")])),
             from: BuiltinRoutes.keyboardEntry)
         try await rig.until { rig.feed.messages.contains { $0.kind == .user("再看一眼", .text) } }
         // 入账文本写「手机」标签(EventInputLabel),手机的那条不念(speaks 由来源定,Session 层钉过);两条都照常进了模型
         await rig.main.settle()
-        #expect(rig.main.turnUserInputs.map(\.said).contains("看一眼日志"))
+        // 看模型收到了什么,不看 `turnUserInputs`:那份只记当前这一轮,第一句的那轮先跑完时第二句另起一轮,它就只剩第二句
+        let heard = userTexts(try #require(model.requests.last))
+        #expect(heard.contains { $0.contains("看一眼日志") })
+        #expect(heard.contains { $0.contains("再看一眼") })
     }
 }

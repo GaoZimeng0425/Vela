@@ -121,3 +121,12 @@
    - **计数条目不在但条目还在**(有人在钥匙串里手动删了计数条目):现在按第一次用从 1 号发,1 号位空着时新密钥就拿到 1 号,旧对话里指向已删的 1 号条目的引用会指到新密钥。接线那一批之前定:按现存最大号接着发,或直接报错。
    - 门 A、门 B、接线与迁移(批次 2);收尾(批次 3)。
 8. **产品代码里还没有任何地方调用** `SecretVault` 与 `replacingSecrets`,这一批合并后用户看不到变化。
+
+### 批次 2 的第一步:子进程读不到模型 key(2026-12-23)
+
+由 Claude Code 实施,分支 `feature/model-key-env`。只做第 3 节第 8 条里「Vela 起子进程时从环境里剔掉 Vela 自己用的密钥变量」这一句;金库、门 A、门 B 都还没接。
+
+1. **从源头拿掉,不在每个起进程的地方各自剔**。起子进程的地方有好几处(跑命令、放后台的命令、挂钩、快捷指令、打开应用、本地 MCP server、问登录 shell 要 PATH、问 Tailscale、沙箱自检),都继承 Vela 进程的环境。`APIKeys.zai` 第一次被用到时取出 key,随即把 `ZAI_API_KEY` 从本进程的环境里删掉,之后起的子进程自然没有它。
+2. **整个进程只取一次**。`APIKeys.zai` 是静态常量,装配根与 `--selftest llm`、`--selftest thinking` 都用它。不做成每次现取:菜单栏图标一装配就建了装配根,自检再取时环境里已经没有了,会误报没配 key。
+3. **`mcp.json` 里写了 `${ZAI_API_KEY}` 的照常能用**:模型 key 作为「点了名才给」的变量(`namedVariables`)交给 MCP 客户端,写了这个引用的 server 拿得到,没写的 server 的进程环境里没有。**行为变化**:以前不写也能从继承的环境里读到它的本地 server,现在要在 `env` 里写一行 `"ZAI_API_KEY": "${ZAI_API_KEY}"`。反过来,只写在 `~/.zshrc` 里的 key 以前在 `mcp.json` 里算没定义,现在引用得到。
+4. **挡不住的**:登录 shell 的启动文件(`~/.zprofile`、`~/.zshenv`)里自己 `export` 了这个变量的,子 shell 会重新读到;`cat ~/.zshrc` 也仍读得到。Vela 启动时环境里就有 key 的(从带着它的终端里跑 `scripts/build-app.sh`,`open` 会把终端的环境带过去;或用 `launchctl setenv` 设过),系统另存着启动那一刻的环境,`unsetenv` 动不到它,同一用户的子进程用 `ps eww` 仍读得到(评审用假 key 实测;跑命令的沙箱里 `ps` 会被拦,但 `sysctl` 的 `KERN_PROCARGS2` 照样读得到,别拿 `ps` 被拦当成堵上了),`launchctl getenv` 也问得到。这几条要靠门 A 与把 key 搬进钥匙串;搬完还要删掉终端启动文件里那行 `export`、跑一次 `launchctl unsetenv ZAI_API_KEY`,不然下次从终端部署又带进启动环境,而门 A 只管进模型的文字,管不到本地 MCP server 自己读走。部署脚本没有改成启动前先剔掉这个变量:只在终端环境里配了 key 的,那样部署出来的 Vela 会没有 key。

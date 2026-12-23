@@ -203,7 +203,7 @@ final class AppEnvironment: ObservableObject {
         // 多模态关 → vision 传 nil,look 从工具目录摘除(纯文本决策)。
         let brainModel: any LanguageModel
         let visionModel: (any LanguageModel)?
-        if let key = APIKeys.resolveZAI() {
+        if let key = APIKeys.zai {
             brainModel = OpenAICompatibleClient(config: Self.brainConfig(apiKey: key))
             if ModelPreferences.multimodal {
                 var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
@@ -308,7 +308,8 @@ final class AppEnvironment: ObservableObject {
         }
         // MCP 客户端(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
         // 出了事记日志并用状态浮窗提示(同类 30 秒内只弹一次)
-        let mcp = MCPMounting(configURL: VelaHome.url("mcp.json")) { text in notice.announce(.error(text, area: .node)) }
+        let mcp = MCPMounting(configURL: VelaHome.url("mcp.json"),
+                              namedVariables: APIKeys.zai.map { [APIKeys.zaiVariable: $0] } ?? [:]) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp
         self.skills = skills
