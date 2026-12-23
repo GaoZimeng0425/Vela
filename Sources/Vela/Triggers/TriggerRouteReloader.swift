@@ -90,6 +90,20 @@ final class TriggerRouteReloader: @unchecked Sendable {
         }
     }
 
+    /// 要拿 triggers.json 此刻的内容改了写回去时用(存密钥):入口配置一定现读一遍,`triggers` 一定有,不看它的指纹——
+    /// 路由表没被采用的那次重载不读入口配置,指纹却已经记下,手改过的内容会一直当「没变」,手里的还是上一份。
+    /// routes.json 变了照旧先读它
+    func reloadForRewrite() -> Outcome {
+        queue.sync {
+            let before = seen
+            let now = markSeen()
+            let routesFirst = before?.routes != now.routes ? reloadRoutesOnQueue() : nil
+            if let routesFirst, routesFirst.triggers != nil { return routesFirst }
+            let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
+            return Outcome(routes: ruleLoad ?? routesFirst?.routes, triggers: triggerLoad)
+        }
+    }
+
     /// 在 queue 上调用:先记指纹再读,读的途中又改了,下一次动静照样看得出变了
     @discardableResult
     private func markSeen() -> (routes: ConfigFileFingerprint, triggers: ConfigFileFingerprint) {
