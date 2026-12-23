@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import AgentCore
 import Provider
+import SecretVault
 @testable import Vela
 
 @Suite("模型装配:用哪个地址、key、名字")
@@ -105,6 +106,10 @@ struct ModelPlanTests {
     private final class Wire: @unchecked Sendable {
         private let lock = NSLock()
         private var requests: [Sent] = []
+        private var sentBodies: [String] = []
+
+        /// 到目前为止发出的请求正文,原样
+        var bodies: [String] { lock.withLock { sentBodies } }
 
         /// 取走到目前为止发出的请求
         func drain() -> [Sent] {
@@ -118,6 +123,7 @@ struct ModelPlanTests {
             { request in
                 let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 self.lock.withLock {
+                    self.sentBodies.append(request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? "")
                     self.requests.append(Sent(url: request.url?.absoluteString ?? "",
                                               authorization: request.value(forHTTPHeaderField: "Authorization") ?? "",
                                               model: body?["model"] as? String ?? ""))
@@ -139,7 +145,7 @@ struct ModelPlanTests {
     /// 依次发:无图决策、带图决策、look;返回三次实际发出的东西(没装 look 时第三项缺)
     private func wireTraffic(_ plan: ModelPlan) async throws -> [Sent] {
         let wire = Wire()
-        let models = plan.models(transport: wire.transport)
+        let models = plan.models(transport: wire.transport, wrapping: { $0 })
         _ = try await models.brain.complete(textOnly)
         _ = try await models.brain.complete(withImage)
         if let vision = models.vision { _ = try await vision.complete(withImage) }
@@ -161,6 +167,30 @@ struct ModelPlanTests {
         let sent = try await wireTraffic(try plan(choices(brainURL: url, sees: true), keys: [url: "sk-t"]))
         let brain = Sent(url: url + "/chat/completions", authorization: "Bearer sk-t", model: "brain")
         #expect(sent == [brain, brain, brain])
+    }
+
+    @Test("自填地址的决策模型、带图决策与 look:发出去的正文里都没有明文密钥(ADR-0040)")
+    func everyClientMasksSecrets() async throws {
+        let brainURL = "https://api.example.com/v1", visionURL = "https://v.example.com/v1"
+        let plan = try plan(choices(brainURL: brainURL, visionURL: visionURL, sees: false),
+                            keys: [brainURL: "sk-t", visionURL: "sk-v"])
+        let wire = Wire()
+        let masker = SecretMasker(vault: InMemoryVault())
+        let models = plan.models(transport: wire.transport, wrapping: { MaskingModel(inner: $0, masker: masker) })
+        let secret = "hunter2Pass9word"
+        let text = ModelRequest(system: "s", items: [.user("password=\(secret)")])
+        let image = ModelRequest(system: "s", items: [
+            .observation(Observation(text: "password=\(secret)", imageJPEG: Data([1]))),
+        ])
+        _ = try await models.brain.complete(text)
+        _ = try await models.brain.complete(image)
+        _ = try await #require(models.vision).complete(image)
+        #expect(wire.drain().map(\.model) == ["brain", "eyes", "eyes"])
+        #expect(wire.bodies.count == 3)
+        for body in wire.bodies {
+            #expect(!body.contains(secret))
+            #expect(body.contains(SecretRef.openingMark))
+        }
     }
 
     @Test("没有视觉模型:带图决策也发决策模型,不装 look")

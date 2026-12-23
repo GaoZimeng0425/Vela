@@ -103,22 +103,24 @@ struct ModelPlan {
     }
 
     /// 决策模型与看图模型的客户端。思考强度等决策配置在带图请求换模型时照带,地址、key、名字换成视觉的。
-    /// `transport` 是单测用的注入点:核对实际发出的地址、key、模型名
-    func models(transport: @escaping OpenAICompatibleClient.Transporting = OpenAICompatibleClient.urlSessionTransport)
+    /// `transport` 是单测用的注入点:核对实际发出的地址、key、模型名。
+    /// `wrapping` 套在每个真会发请求的客户端外面(应用里是换掉密钥的 `MaskingModel`);不给默认值,免得哪处漏套
+    func models(transport: @escaping OpenAICompatibleClient.Transporting = OpenAICompatibleClient.urlSessionTransport,
+                wrapping: (any LanguageModel) -> any LanguageModel)
         -> (brain: any LanguageModel, vision: (any LanguageModel)?) {
         guard let brain else { return (UnconfiguredModel(), nil) }
-        let text = Self.decisionClient(brain, transport)
+        let text = wrapping(Self.decisionClient(brain, transport))
         let image: (any LanguageModel)?
         switch imageRoute {
         case .brain: image = text
-        case .vision(let target): image = Self.decisionClient(target, transport)
+        case .vision(let target): image = wrapping(Self.decisionClient(target, transport))
         case .none: image = nil
         }
         let vision: (any LanguageModel)?
         switch look {
         case .off: vision = nil
         case .unconfigured: vision = UnconfiguredModel()
-        case .target(let target): vision = Self.lookClient(target, transport)
+        case .target(let target): vision = wrapping(Self.lookClient(target, transport))
         }
         return (ImageRoutingModel(text: text, image: image), vision)
     }

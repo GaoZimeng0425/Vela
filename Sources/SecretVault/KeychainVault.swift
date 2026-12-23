@@ -4,6 +4,9 @@ import Foundation
 /// 两类条目在 account 上分开(`VaultAccounts`),序号是全库一支、只增不减的计数——
 /// 满库清空之后也接着往上发,旧对话里留着的引用绝不会指到后来存进来的另一条密钥。
 public actor KeychainVault: SecretVault {
+    /// 记序号的那条条目的 account:自己管序号存哪的存取层要认得它
+    public static let counterAccount = VaultAccounts.counter
+
     private let store: any KeychainStoring
 
     public init(store: any KeychainStoring) {

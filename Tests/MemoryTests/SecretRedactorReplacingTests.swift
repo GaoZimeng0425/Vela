@@ -102,6 +102,18 @@ struct SecretRedactorReplacingTests {
         #expect(SecretRedactor.redact(input) == expected)
     }
 
+    @Test("引用后面还紧贴着字母数字:是同一个值没换完的后半截,不放过")
+    func gluedRemainderIsTaken() {
+        var values: [String] = []
+        let out = SecretRedactor.replacingSecrets(in: "postgres://u:AKIAIOSFODNN7EXAMPLE!Zq9x@h/db", minimumConfidence: .high) {
+            values.append($0)
+            return "⟦secret:\(values.count)⟧"
+        }
+        #expect(out == "postgres://u:⟦secret:2⟧@h/db")
+        #expect(values == ["AKIAIOSFODNN7EXAMPLE", "⟦secret:1⟧!Zq9x"])
+        #expect(!SecretRedactor.redact("postgres://u:⟦secret:1⟧!Zq9x@h/db").contains("Zq9x"))
+    }
+
     @Test("引用受保护时后缀留着:门 B 把引用解回真值,拼起来就是原文")
     func refKeepsSuffix() {
         let out = SecretRedactor.replacingSecrets(in: "postgres://u:AKIAIOSFODNN7EXAMPLE!@h", minimumConfidence: .high) { _ in "⟦secret:1⟧" }

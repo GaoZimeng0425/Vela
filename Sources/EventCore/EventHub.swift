@@ -9,6 +9,8 @@ import Foundation
 public actor EventHub {
     /// 问题回调:错误(没能落盘等)与警告(声明外产出、节点处理出错等)都经它交给组装根
     public typealias ProblemHandler = @Sendable (EventCoreProblem) -> Void
+    /// 落库之前改写一条外部事件(只改文字,不改编号与类型)
+    public typealias Preparing = @Sendable (SourceEvent) async -> SourceEvent
 
     /// 每个节点一次读出的投递条数上限(取完再读下一批)
     static let batchSize = 64
@@ -26,8 +28,14 @@ public actor EventHub {
     public private(set) var routes: RouteTable
     private let onProblem: ProblemHandler
     private var links: [String: NodeLink] = [:]
+    /// 外部事件落库之前先过的一道(装配根给:把密钥换成引用,ADR-0040);节点产出的不过——那些字来自模型,本来就是引用
+    private let preparing: Preparing?
+    /// 排在最后的那条外部事件:后到的等它落了库再轮到,先后不会因为谁准备得快而颠倒
+    private var lastIntake: Task<IntakeOutcome, Never>?
 
-    public init(store: EventStore, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in }) {
+    public init(store: EventStore, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in },
+                preparing: Preparing? = nil) {
+        self.preparing = preparing
         self.store = store
         self.unavailableReason = nil
         self.routes = routes
@@ -37,6 +45,7 @@ public actor EventHub {
     /// 日志库打不开时的 hub:照常构造,但所有事件拒收并报错,节点接不上——
     /// 不拿内存库兜底,业务节点永远不会收到没落盘的事件。
     public init(unavailable reason: String, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in }) {
+        self.preparing = nil
         self.store = nil
         self.unavailableReason = reason
         self.routes = routes
@@ -54,13 +63,24 @@ public actor EventHub {
     /// 返回盖过章的事件;重复、被拒或没能落盘返回 nil(没落盘的不派发、不占序号,来源可重发)。
     /// 要分清重复与拒收的来源用 `submit`。
     @discardableResult
-    public func receive(_ event: SourceEvent, from source: String) -> SubscriberEvent? {
-        submit(event, from: source).recorded
+    public func receive(_ event: SourceEvent, from source: String) async -> SubscriberEvent? {
+        await submit(event, from: source).recorded
     }
 
     /// 外部入口,结果分三种:写进了、重复、拒收(行为与 receive 相同,只是不把后两种混成 nil)
     @discardableResult
-    public func submit(_ event: SourceEvent, from source: String) -> IntakeOutcome {
+    public func submit(_ event: SourceEvent, from source: String) async -> IntakeOutcome {
+        guard let preparing else { return take(event, from: source) }
+        let previous = lastIntake
+        let intake = Task {
+            _ = await previous?.value
+            return take(await preparing(event), from: source)
+        }
+        lastIntake = intake
+        return await intake.value
+    }
+
+    private func take(_ event: SourceEvent, from source: String) -> IntakeOutcome {
         guard admitsInput(event, from: source) else { return .refused }
         if routes.declares(node: source, produces: event.type) == false {
             report(.warning("入口 \(source) 交来的「\(event.type)」不在它声明的 produces 里,已拒收(id \(event.id))", area: .intake))
