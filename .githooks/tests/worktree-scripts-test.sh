@@ -1,8 +1,9 @@
 #!/bin/sh
-# 开工/收尾脚本(limits / worktree-setup / worktree-teardown / feat / feat-done)的自动化测试。
+# 开工/收尾脚本(limits / worktree-setup / worktree-teardown / feat / feat-done)与 lint 门禁
+# (lint.sh / pre-commit,用例在 lint-cases.sh)的自动化测试。
 #
 # 怎么跑:  sh .githooks/tests/worktree-scripts-test.sh
-# 要多久:  约 40 秒;总时限 VELA_TEST_LIMIT 秒(默认 90),到点杀掉、清理并返回 124。
+# 要多久:  约 45 秒;总时限 VELA_TEST_LIMIT 秒(默认 90),到点杀掉、清理并返回 124。
 # 依赖:    git、perl、cc、lsof(macOS,APFS)。
 # 隔离:    全部在 mktemp 的临时仓库里做(裸仓库当 origin + develop 主检出,假 swift、
 #          假 scripts/build-app.sh),HOME 与 git 全局配置也指到临时目录。
@@ -434,6 +435,9 @@ begin "推送: 从头到尾只推过 develop,origin/main 未动"
 check "origin/main 变了" [ "$(git -C "$ORIGIN" rev-parse main)" = "$origin_main" ]
 check "一次推送都没记到" [ -s "$PUSH_LOG" ]
 refute "推过别的引用" grep -v ' refs/heads/develop$' "$PUSH_LOG"
+
+# ── lint 门禁 ──
+. "$(dirname "$0")/lint-cases.sh"
 
 finish
 echo "── $cases 个用例,失败 $fails"

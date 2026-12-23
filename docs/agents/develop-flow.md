@@ -10,9 +10,10 @@
 ## 日常循环
 
 1. `git feat <name>` — 在 `.worktree/<name>` 建 `feature/<name>` 工作树(基于最新 develop),再跑 `worktree-setup.sh`:检查工具、克隆主检出的 SwiftPM 依赖缓存、`swift package resolve`。装依赖失败时 worktree 保留,按提示单独重跑
-2. `cd .worktree/<name>` — 在里面开发、提交(主检出直提会被 pre-commit 拦)
+2. `cd .worktree/<name>` — 在里面开发、提交(主检出直提会被 pre-commit 拦);pre-commit 还用 SwiftLint 查本次暂存的 `.swift`(查暂存内容,合并提交不查;规则见 `.swiftlint.yml`,只抓可能是真错的;没装只提示)
 3. 回主检出 `git feat-done <name>`:
    - 同一时刻只许一个收尾(锁在共享 git 目录);worktree 有未提交或未跟踪的改动时直接中止
+   - 先过 SwiftLint:查分支改过的 `.swift`(改了 lint 配置就查全部),不过或没装(`brew install swiftlint`)就中止;分支里还没有 `.swiftlint.yml` 时跳过,先合 develop
    - 测试门禁按改动路径分流(规则在 `.githooks/change-plan.sh` 文件头):只动了文档与开发配置(`docs/`、`*.md` 但不含 `DESIGN.md`、`.claude/`、`.githooks/` 等)跳过门禁;动了 `android/` 跑 `./gradlew :app:testDebugUnitTest`;动了 `proto/` 或 Android 的令牌文件 `DesignTokens.kt` 两项都跑;其余一切跑 `swift test`。先 Swift 后 gradle,任一项不过不合并。分支里没有 `android/gradlew` 而 develop 上已有时中止,先把 develop 合进分支;两边都没有才跳过 gradle
    - 自动 stash/恢复主检出脏改动 → `merge --no-ff` 进 develop → 结束残留进程、删依赖与构建产物 → 拆 worktree、删分支
    - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启);这次合并的改动全在 `android/` 下时不构建(Android 不自动装机,手动 `adb install -r`);只改了上面跳门禁的那类路径(文档与开发配置,不进安装包),合并时带 `VELA_HOOK_DEBUG=1`,不构建也不重启
@@ -26,6 +27,7 @@
 - `VELA_SKIP_TESTS=1` / `VELA_SKIP_FRESHNESS=1` — 跳过对应检查(`VELA_SKIP_TESTS` 同时跳过 Swift 与 gradle 两项)
 - `VELA_ALLOW_DIRTY=1` — worktree 有未提交改动也收尾(合并不带它们,worktree 保留)
 - `VELA_SKIP_PUSH=1` — 收尾不推送
+- `VELA_SKIP_LINT=1` — 提交与收尾都不跑 SwiftLint
 - `git commit --no-verify` / `git merge --no-verify`
 
 ## 维护

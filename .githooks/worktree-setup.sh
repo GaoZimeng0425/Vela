@@ -30,6 +30,7 @@ if ! command -v swift >/dev/null 2>&1; then
   echo "✋ 找不到 swift — 装 Xcode 或命令行工具后重跑。" >&2
   exit 1
 fi
+command -v swiftlint >/dev/null 2>&1 || echo "⚠️  没有 swiftlint — 收尾时要用,brew install swiftlint" >&2
 if [ -f "$wt/android/gradlew" ]; then
   java_home="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
   android_home="${ANDROID_HOME:-$HOME/Library/Android/sdk}"

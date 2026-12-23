@@ -8,7 +8,8 @@
 # checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
 # → 拆 worktree(拆不掉就降级为提示,不让收尾失败砸掉已完成的合并)→ 推送 develop。
 #
-# 逃生口:VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1。
+# 测试之前先过 SwiftLint(见 lint.sh)。
+# 逃生口:VELA_SKIP_LINT=1、VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1。
 set -e
 
 name="$1"
@@ -146,6 +147,20 @@ if [ -n "$wt" ]; then
       echo "   提交或清掉后重试;明知要漏掉:VELA_ALLOW_DIRTY=1 git feat-done $name" >&2
       exit 1
     fi
+  fi
+fi
+
+# ── lint 门禁:排在测试前面,几秒就能出结果(逃生口 VELA_SKIP_LINT,不随 VELA_SKIP_TESTS)──
+if [ -n "$wt" ]; then
+  if [ ! -f "$main_wt/.githooks/lint.sh" ]; then
+    echo "✋ 找不到 $main_wt/.githooks/lint.sh — 主检出的 .githooks 比已安装的钩子旧,中止。" >&2
+    exit 1
+  fi
+  . "$main_wt/.githooks/lint.sh"
+  if ! lint_base=$(git -C "$main_wt" merge-base develop "$branch") ||
+    ! vela_lint_branch "$wt" "$lint_base" 9>&-; then
+    echo "❌ lint 未过 — 中止合并,worktree 与分支原样保留。应急跳过:VELA_SKIP_LINT=1 git feat-done $name" >&2
+    exit 1
   fi
 fi
 

@@ -1,0 +1,29 @@
+# 只抓「可能是真错」的,不管风格。默认规则在本仓库报四千多条,九成是风格,所以
+# 用 only_rules 列白名单:brew 升级 swiftlint 也不会悄悄带进新规则。
+# 钩子在仓库根用 `swiftlint lint` 跑,不传 --config(传了 Tests/.swiftlint.yml 就失效)。
+only_rules:
+  - force_cast
+  - force_try
+  - unused_optional_binding
+  - class_delegate_protocol
+  - discarded_notification_center_observer
+  - notification_center_detachment
+  - duplicate_imports
+  - duplicate_conditions
+  - identical_operands
+  - unhandled_throwing_task
+  - invalid_swiftlint_command
+  - superfluous_disable_command
+  - no_fallthrough_only
+  - unused_closure_parameter
+  - unused_control_flow_label
+  - unused_enumerated
+  - unused_setter_value
+  - redundant_discardable_let
+
+excluded:
+  - .build
+  - .worktree
+  - Sources/RemoteBridgeProto # 生成代码
+  - spikes
+  - android
