@@ -27,7 +27,7 @@
 1. **一份配置**:`Session.AgentProfile.main`(id `main`,路由规则里的主节点 id 从它取,一个来源)。`AgentProfileStore.load` 读到 `main.json` 时走干活 Agent 同一条落地的路(`AgentProfileFile.parse` → `resolve`,内建换成主 Agent 那份),结果放在 `Loaded.main`,不进干活 Agent 的清单;保留名里去掉 `main`。
 2. **运行器按配置跑**:`MainAgentRunner` 多一个 `profile` 参数(默认内建那份),初始化时按 `toolNames` 套白名单(与干活 Agent 同一个 `AllowlistedTools`);每轮开头让工具就绪一次;系统提示词 = 配置里的那份 + 整篇引用的 skill + (挂了 MCP server)一段说明 + (工具清单里有 `load_skill`)skill 目录。手动压缩在日志里找不到系统提示词时的现拼走同一个函数。
 3. **执行器链**:只读规划档 → 目录核对 → 门控 → 工具。目录核对在门控外面(模型编出来的名字以失败回喂,不弹审批)——实施时先写反过,新测试「编出来的 MCP 工具名不弹放行」把整套测试挂住才抓到。`PlanningLimitedTools` 多了「留哪些、怎么说明」两个参数,干活 Agent 的默认值与文案不变。放行中心没接时用一律拒绝的 `DenyApproval`;门控裁决记进会话日志的那段提成 `GateRecording`,两类 Agent 共用。模型看到的目录每次现读(`LiveCatalog`),派活那几条定义在这一轮中途换了也跟得上。
-4. **界面**:对话窗口里这一轮末尾「进行中」的那一行,主 Agent 名下挂着放行时换成放行条(任务卡里那个 `ApprovalBar` 开出来复用,不缩进);状态浮窗在多件同时在等时的话从「N 件任务在等放行:在对话窗口的任务卡上处理」改成「N 件在等放行:在对话窗口里处理」。界面说明见 `docs/design/approval-card.md`、`chat-window.md`。
+4. **界面**:对话窗口里这一轮末尾「进行中」的那一行,主 Agent 名下挂着放行时换成放行条(任务卡里那个 `ApprovalBar` 开出来复用,不缩进);状态浮窗在多件同时在等时的话从「N 件任务在等放行:在对话窗口的任务卡上处理」改成「N 件在等放行:在对话窗口里处理」。(2026-12-23 起「进行中」那一行不再换成放行条,改由盖住输入卡片的审批卡出按钮,卡头写「主 Agent」,见第 1 节第 5 条、ADR-0021 第 13 条。)界面说明见 `docs/design/approval-card.md`、`chat-window.md`。
 5. **重新加载**:`ConfigReloader` 多一步换主 Agent 的配置;`/reload` 的摘要在它变了时多一句「主 Agent 的配置已换,下一轮生效」。
 6. **评审后补的一处**(2026-12-19):放行卡到点(超时)与按 Esc 停在同一瞬间时,超时的记号会留在放行中心,之后某一轮用户亲手拒绝会被说成「等了 30 分钟」;打断与出错两条收尾路径现在都把记号取走,与干活 Agent 同一个防护。这个先后只有一瞬间的窗口写不出稳定的测试,没补测试。
 7. **测试**:新增 `MainAgentProfileTests` 13 条(默认与以前逐字相同、配置里的提示词 / skill / MCP 说明、工具名单、每轮就绪、放行 / 拒绝 / 没接放行中心、只读规划档、权限档只管当面来的、编出来的名字、换配置(含换成带工具名单的)、目录跟着工具走);`AgentProfileStoreTests`、`WorkerReloadTests` 跟着改。旧的「系统提示词每轮现接 skill 目录」那条的假工具目录补上 `load_skill`。

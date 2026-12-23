@@ -84,7 +84,7 @@ public struct ShellScriptRunner: ScriptRunning {
 /// 半路停掉用 `StopScriptTool`;后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
 public struct RunScriptTool: AgentTool {
     public let name = "run_script"
-    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果。"
+    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
     public let parameters = [
         ToolParam(type: "string", name: ToolActivity.descriptionKey,
                   description: "一句话说清这条命令做什么(如「列出桌面上的截图」),给用户看;不复述命令,不写用不上的细节", required: false),
