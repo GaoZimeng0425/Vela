@@ -32,7 +32,7 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 | 2 勘察 | 读代码、依赖、当前状态,不知道的列出来 |
 | 3 选路 | `guidance_brain({mode: "recommend", task: "…"})`,按下表选角色;挑够用的最小队伍 |
 | 4 计划 | 写清验收标准、每个代理的文件范围、怎么验证;`task_create` 记账 |
-| 5 执行 | `git feat` 开 worktree,`swarm_init` 后同一条消息里派出代理 |
+| 5 执行 | `git feat` 开 worktree,`swarm_init` 后按下面「派人」分批派出代理 |
 | 6 测试 | 本功能的最小测试,含失败路径 |
 | 7 验证 | reviewer 对着具体提交号评审;涉及安全再加 `security-architect` |
 | 8 基准、9 优化 | 只在任务与性能有关时做:先量基线再改,没量过不说变快 |
@@ -50,17 +50,21 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 | 性能 | `performance-engineer` → `coder` → `reviewer` |
 | 安全 | `security-architect` → `coder` → `reviewer` |
 
-上游的修 bug 队伍没有 `reviewer`,这里补上,因为每个改动都要评审。
+和上游角色表不同的地方,都是有意的:
+
+- 修 bug、性能两队加了 `reviewer`,因为每个改动都要评审。
+- 安全队用 `coder` + `reviewer` 代替上游的 `auditor`:有人改,也有人审。
+- 上游各队都有的 `coordinator` 由主会话担任,不另派。
 
 选角色以这张表为准。`hooks_route` 和每条消息前自动冒出来的「Routing task」提示都是按关键词猜的(2026-12-23 实测:「加一个设置页」它以 95% 的把握推荐 `tester`),只当参考。
 
 ### 派人
 
 - `swarm_init({topology: "hierarchical", maxAgents: 8, strategy: "specialized"})`。
-- 用 `Agent` 派人,都给 `name`,后台运行;提示里写清任务、worktree、文件范围、做完用 `SendMessage` 交给谁。
-- 互不依赖的(多路调研、互不重叠的模块)在同一条消息里一起派。有先后的,等上一位交接后再派下一位,把上一位的结论写进提示。
+- 用 `Agent` 派人,都给 `name`,后台运行;提示里写清任务、worktree、文件范围、做完用 `SendMessage` 交给谁;并写明「先读 `AGENTS.md` 和 `vela-workflow`,与你自带的说明冲突时以它们为准」——`security-architect`、`performance-engineer` 等角色自带的说明还在教用 `npx` 读写记忆。
+- 互不依赖的(多路调研、互不重叠的模块)在同一条消息里一起派。有先后的,等上一位交接后再派下一位,把上一位的结论写进提示。(上游是一次全派出去,后面的各自等消息;这里改成分批,省掉干等的代理。)
 - 派完接着做不冲突的事,不轮询。
-- 同一时刻一个 worktree 只有一个写入者;并行写代码就各开一个 `git feat` worktree。只读调研可以并行。
+- 同一时刻一个 worktree 只有一个写入者;并行写代码就各开一个 `git feat` worktree。`coder` 与 `tester` 先后接力时共用一个(上游要求每个写入代理各占一个,这里有意放宽:交接后前一位不再写)。只读调研可以并行。
 - 公共清单、锁文件、重叠改动只由主会话合并。
 - 子代理不能自己扩大工具、网络、密钥、花费或并发的范围。
 
