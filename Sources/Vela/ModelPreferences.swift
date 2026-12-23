@@ -2,7 +2,7 @@ import Foundation
 import Provider
 
 /// 模型运行时配置(工单 10):UserDefaults 键 + 内置默认,设置页写、组装层读。
-/// 思考强度与思考回传每次请求现读,改了即时生效;其余改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
+/// 供应商与选了哪个模型在 `ModelConfigStore`;这里只剩跨模型的几项。下面带「旧键」的只在搬家时读(`ModelMigration`)。
 enum ModelPreferences {
     static let brainKey = "vela.model.brain"
     static let effortKey = "vela.model.reasoningEffort"
@@ -44,12 +44,6 @@ enum ModelPreferences {
     static let contextWindowRange = 8_000...4_000_000
     static let maxOutputTokensRange = 256...131_072
 
-    /// 决策模型名(空串回落默认)。
-    static var brainModel: String {
-        let value = UserDefaults.standard.string(forKey: brainKey) ?? defaultBrain
-        return value.isEmpty ? defaultBrain : value
-    }
-
     /// 思考强度的可选值(设置页与对话窗口的 /effort 共用)
     static let effortLevels = ["low", "high", "max"]
 
@@ -58,15 +52,6 @@ enum ModelPreferences {
         let value = UserDefaults.standard.string(forKey: effortKey) ?? defaultEffort
         return effortLevels.contains(value) ? value : defaultEffort
     }
-
-    /// 多模态开关:关 = 不装视觉模型,look 工具从目录摘除(纯文本决策)。
-    static var multimodal: Bool {
-        UserDefaults.standard.object(forKey: multimodalKey) == nil ? true : UserDefaults.standard.bool(forKey: multimodalKey)
-    }
-
-    static var endpointText: String { UserDefaults.standard.string(forKey: endpointKey) ?? "" }
-
-    static var visionEndpointText: String { UserDefaults.standard.string(forKey: visionEndpointKey) ?? "" }
 
     /// 没设置过时的默认:多模态开着且决策模型与视觉模型同名(与加这个开关之前的行为一致)
     static func defaultBrainSeesImages(multimodal: Bool, brain: String, vision: String?) -> Bool {
@@ -81,26 +66,6 @@ enum ModelPreferences {
         return target?.isGLM == false ? nil : defaultVision
     }
 
-    static var brainSeesImages: Bool {
-        if let chosen = UserDefaults.standard.object(forKey: brainSeesImagesKey) as? Bool { return chosen }
-        let brainEndpoint = try? ModelEndpoint.parse(endpointText.orDefaultEndpoint).get()
-        let vision = effectiveVisionModel(stored: storedVisionModel, visionEndpointText: visionEndpointText,
-                                          brainEndpoint: brainEndpoint)
-        return defaultBrainSeesImages(multimodal: multimodal, brain: brainModel, vision: vision)
-    }
-
-    /// 决策模型的上下文窗口(未设置或不是正数时回落默认)。
-    static var contextWindow: Int {
-        let value = UserDefaults.standard.integer(forKey: contextWindowKey)
-        return value > 0 ? value : defaultContextWindow
-    }
-
-    /// 单次输出上限(token;未设置或不是正数时回落默认)。决策、视觉与压缩写检查点的请求都用它
-    static var maxOutputTokens: Int {
-        let value = UserDefaults.standard.integer(forKey: maxOutputTokensKey)
-        return value > 0 ? value : defaultMaxOutputTokens
-    }
-
     /// 保留式思考开不开(未设置时是关)
     static var preservesThinking: Bool {
         UserDefaults.standard.object(forKey: preserveThinkingKey) == nil ? false : UserDefaults.standard.bool(forKey: preserveThinkingKey)
@@ -110,7 +75,4 @@ enum ModelPreferences {
     static var carriesReasoning: Bool {
         UserDefaults.standard.object(forKey: carryReasoningKey) == nil ? defaultCarryReasoning : UserDefaults.standard.bool(forKey: carryReasoningKey)
     }
-
-    /// 用户填的视觉模型名(没填过是空串;实际用哪个见 `effectiveVisionModel`)
-    static var storedVisionModel: String { UserDefaults.standard.string(forKey: visionKey) ?? "" }
 }

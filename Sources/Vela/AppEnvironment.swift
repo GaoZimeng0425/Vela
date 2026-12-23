@@ -121,6 +121,8 @@ final class AppEnvironment: ObservableObject {
     let configReloader: ConfigReloader
     /// 「Agent 配置」设置页的数据(ADR-0038):读四份配置、保存后重新加载
     let agentConfigSettings: AgentConfigSettingsModel
+    /// 设置「模型」页的数据(ADR-0041)
+    let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
@@ -203,18 +205,20 @@ final class AppEnvironment: ObservableObject {
         let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost, target: actionTarget)
         self.snapshotter = snapshotter
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
-        // 接口地址、名称、能不能看图来自设置(ModelPreferences),key 按地址来源取(ModelKeyResolver);
-        // 没有 key 装「一用就报错」占位;没有能看图的模型时 look 从工具目录摘除、带图请求去掉图。
-        // 解析器一建就取走 ZAI_API_KEY(ADR-0040),钥匙串里有 key 也照取
+        // 供应商与选了哪个来自设置(ModelConfigStore,ADR-0041),key 按地址来源取(ModelKeyResolver);
+        // 对外是两个固定的转发对象,设置里改了下一次请求就用新的。解析器一建就取走 ZAI_API_KEY(ADR-0040),钥匙串里有 key 也照取
         let modelKeys = ModelKeyResolver.live(keychain: modelKeychain)
-        let modelPlan = ModelPlan(choices: .current, keys: modelKeys)
         // 密钥不进模型(ADR-0040):每个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
         let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
         // Vela 自己用的密钥没在对话里出现过,认不出来:先盯着,哪天从命令输出里冒出来照样换掉
         let zaiKey = modelKeys.resolve(.default).key
-        (modelPlan.keys + [zaiKey].compactMap { $0 }).forEach { secrets.watch($0) }
+        zaiKey.map { secrets.watch($0) }
         let configSecrets = ConfigSecrets(store: configKeychain, onValue: { secrets.watch($0) })
-        let (brainModel, visionModel) = modelPlan.models { MaskingModel(inner: $0, masker: secrets) }
+        let modelStore = ModelConfigStore(defaults: .standard)
+        let launched = modelStore.loadAtLaunch(hasDefaultKey: zaiKey != nil)
+        let models = ModelRuntime(config: launched.config, keys: modelKeys, watch: { secrets.watch($0) },
+                                  wrapping: { MaskingModel(inner: $0, masker: secrets) })
+        let brainModel = models.brain
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
@@ -222,7 +226,8 @@ final class AppEnvironment: ObservableObject {
         let notice = EventProblemNotice { text in
             Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) } // 有人在说话就不盖,事后补显示
         }
-        modelPlan.problems.forEach { notice.announce(.error($0, area: .node)) } // 钥匙串读失败、地址非法
+        // 配置读坏了、钥匙串读失败、地址非法
+        ([launched.problem].compactMap { $0 } + models.problems).forEach { notice.announce(.error($0, area: .node)) }
         // 跑脚本的沙箱(ADR-0025 二期·甲)套不上时:记一行调试日志 + 状态浮窗报一次
         let scriptSandboxAnnounce: @Sendable (String) -> Void = { text in
             DebugLog.write("ScriptSandbox \(text)")
@@ -234,14 +239,16 @@ final class AppEnvironment: ObservableObject {
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
             scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)),
-            vision: visionModel, screenshot: { await screenCapturer.screenshot() },
+            vision: models.vision, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) }, // 票 D1:定向查询
             context: contextState,
             // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作之前,
             // 前台不是动作目标就先等用户停手、把它切过来
             foreground: .live(target: actionTarget))
         // 参数里的引用在门控里面、动手前一刻换成真值(挂上来的 MCP 工具由 MCPMounting 同样包一层)
-        let workerTools = SecretResolvingTools(inner: toolRegistry, masker: secrets)
+        // 没有能看图的模型时 look / read_image 从目录里拿掉;设置里配上了下一次开工就有
+        let workerTools = SecretResolvingTools(inner: VisionGatedTools(inner: toolRegistry) { models.hasVision },
+                                               masker: secrets)
         // 会话核心(ADR-0033):~/.vela/sessions 下一场会话一个 JSONL——主 Agent 的对话、干活任务、听写都在这里;
         // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
         let sessionsRoot = VelaHome.url("sessions")
@@ -374,7 +381,7 @@ final class AppEnvironment: ObservableObject {
         // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性、执行类工具在它们手里;主 Agent 是全机一份的长期会话,
         // 用什么工具由它那份配置定(ADR-0037)——默认只派活、转述,不挂 MCP。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
-        let chatFeed = ChatFeed(contextWindow: ModelPreferences.contextWindow) // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
+        let chatFeed = ChatFeed(contextWindow: models.contextWindow) // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
         // 各轮的计时(ADR-0036):订阅列表、合并到下一拍再 track,窗口没开也照常量;远程适配器读同一份
         let turnClocks = TurnClockMonitor()
@@ -416,12 +423,12 @@ final class AppEnvironment: ObservableObject {
                 // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
                 landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
-                gate: RuleTableGateKeeper(), sessions: sessions, modelName: ModelPreferences.brainModel,
+                gate: RuleTableGateKeeper(), sessions: sessions, modelName: models.decisionModelName,
                 frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName }, // 前台轨迹:系统真实前台(排除 Vela)
                 targetName: { actionTarget.name }, // 状态块另列动作目标
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
-                compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
+                compactor: LiveCompactor { ToolResultSlimming(budget: ContextBudget(windowTokens: models.contextWindow)) },
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
                 skillText: { names in await skills.prompt(named: names) },
                 // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
@@ -442,14 +449,16 @@ final class AppEnvironment: ObservableObject {
             model: brainModel, tools: mcp.tools(for: mainProfile, local: mainTools), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
-            modelName: ModelPreferences.brainModel, feed: chatFeed,
+            modelName: models.decisionModelName, feed: chatFeed,
             context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
                 base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
             memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
-            compactor: SummaryCompaction(
-                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
-                model: brainModel, modelName: ModelPreferences.brainModel),
+            compactor: LiveCompactor {
+                SummaryCompaction(
+                    slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: models.contextWindow)),
+                    model: brainModel, modelName: models.decisionModelName)
+            },
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
             skillText: { names in await skills.prompt(named: names) },
             // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档只管回应用户的话的那一轮
@@ -457,6 +466,11 @@ final class AppEnvironment: ObservableObject {
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) })
         self.main = main
+        // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
+        modelSettings = ModelSettingsModel(store: modelStore, keys: modelKeys, problem: launched.problem) { [weak chatFeed] config in
+            models.apply(config).forEach { notice.announce(.error($0, area: .node)) }
+            chatFeed?.setContextWindow(models.contextWindow)
+        }
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
@@ -617,14 +631,15 @@ final class AppEnvironment: ObservableObject {
         ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
     }
 
-    /// 决策模型的客户端配置:名称、思考强度、思考回传、单次输出上限、保留式思考都从设置读(工单 10,ADR-0026 第 3、5 节)。
-    /// 思考强度与思考回传每次请求现读,设置里切了立即生效;其余几项启动时读一次。单独成一个函数,测试从这里核对接线
+    /// 决策模型的客户端配置:名称与单次输出上限跟着所选模型走,思考强度、思考回传、保留式思考从偏好读(工单 10,ADR-0026 第 3、5 节)。
+    /// 思考强度与思考回传每次请求现读。单独成一个函数,测试从这里核对接线
     nonisolated static func brainConfig(apiKey: String, endpoint: ModelEndpoint = .default,
-                                        model: String = ModelPreferences.brainModel) -> OpenAICompatibleClient.Config {
+                                        model: String = ModelPreferences.defaultBrain,
+                                        maxOutputTokens: Int = ModelPreferences.defaultMaxOutputTokens) -> OpenAICompatibleClient.Config {
         var config = OpenAICompatibleClient.Config(apiKey: apiKey, baseURL: endpoint.requestURL)
         config.model = model
         config.reasoningEffortSource = { ModelPreferences.reasoningEffort }
-        config.maxTokens = ModelPreferences.maxOutputTokens
+        config.maxTokens = maxOutputTokens
         config.clearThinking = ModelPreferences.preservesThinking
         config.carryReasoningSource = { ModelPreferences.carriesReasoning }
         return config

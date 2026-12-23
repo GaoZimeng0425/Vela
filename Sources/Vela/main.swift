@@ -260,15 +260,12 @@ extension AppDelegate {
     fileprivate func runThinkingSelftest(scope: String?) {
         Task {
             print("== Vela thinking selftest(思考回传开 / 关对照;模拟桌面,只发合成数据)==")
-            guard case .success(let endpoint) = ModelEndpoint.parse(ModelChoices.current.brainEndpointText.orDefaultEndpoint) else {
-                print("thinking: 设置里的决策模型接口地址不对")
-                NSApp.terminate(nil)
-                return
-            }
-            let resolved = ModelKeyResolver.live().resolve(endpoint)
-            resolved.problem.map { print("thinking: \($0)") }
-            guard let key = resolved.key else {
-                print("thinking: 决策模型的接口地址没有可用的 key")
+            // 决策模型照设置页选的那个(地址、key、名字、输出上限)
+            let launched = ModelConfigStore(defaults: .standard).loadAtLaunch(hasDefaultKey: true)
+            let plan = ModelPlan(config: launched.config, keys: .live())
+            ([launched.problem].compactMap { $0 } + plan.problems).forEach { print("thinking: \($0)") }
+            guard let brain = plan.brain else {
+                print("thinking: 设置里没有配好的决策模型")
                 NSApp.terminate(nil)
                 return
             }
@@ -286,10 +283,10 @@ extension AppDelegate {
             var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: MainAgentTools.specs(kinds: kinds),
                                              dispatchKinds: kinds.map(\.id)) { mode in
                 // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
-                var config = OpenAICompatibleClient.Config(apiKey: key, baseURL: endpoint.requestURL)
-                config.model = ModelPreferences.brainModel
+                var config = OpenAICompatibleClient.Config(apiKey: brain.key, baseURL: brain.endpoint.requestURL)
+                config.model = brain.model
                 config.reasoningEffort = effort
-                config.maxTokens = ModelPreferences.maxOutputTokens
+                config.maxTokens = brain.maxOutputTokens
                 config.carryReasoning = mode.carry
                 config.clearThinking = mode.carry
                 return OpenAICompatibleClient(config: config)
@@ -317,7 +314,7 @@ extension AppDelegate {
                 (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             }
             struct Setup: Encodable { let model: String; let effort: String; let reps: Int; let tasks: Int }
-            print("thinking-bench-setup " + line(Setup(model: ModelPreferences.brainModel, effort: effort,
+            print("thinking-bench-setup " + line(Setup(model: brain.model, effort: effort,
                                                        reps: options.reps, tasks: picked)))
             let rows = await AgentBench.run(options)
             for row in rows { print("thinking-bench " + line(row)) }

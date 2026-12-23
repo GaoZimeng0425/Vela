@@ -1,0 +1,103 @@
+import AgentCore
+import Foundation
+import Provider
+import SessionCore
+
+/// 现在在用的模型(ADR-0041):对外是两个固定的转发对象,设置改了换掉里面的客户端,下一次请求就用新的
+final class ModelRuntime: @unchecked Sendable {
+    private struct State {
+        var brain: any LanguageModel
+        var vision: (any LanguageModel)?
+        var decisionModelName: String?
+        var contextWindow: Int
+        var problems: [String]
+    }
+
+    private let lock = NSLock()
+    private var state: State
+    private let keys: ModelKeyResolver
+    private let transport: OpenAICompatibleClient.Transporting
+    private let watch: @Sendable (String) -> Void
+    private let wrapping: @Sendable (any LanguageModel) -> any LanguageModel
+
+    /// `watch`:让换密钥那层盯着这条 key;`wrapping`:套在每个真会发请求的客户端外面
+    init(config: ModelConfig, keys: ModelKeyResolver,
+         transport: @escaping OpenAICompatibleClient.Transporting = OpenAICompatibleClient.urlSessionTransport,
+         watch: @escaping @Sendable (String) -> Void,
+         wrapping: @escaping @Sendable (any LanguageModel) -> any LanguageModel) {
+        self.keys = keys
+        self.transport = transport
+        self.watch = watch
+        self.wrapping = wrapping
+        state = Self.build(config, keys: keys, transport: transport, watch: watch, wrapping: wrapping)
+    }
+
+    /// 换上新配置,返回要告诉用户的事
+    @discardableResult
+    func apply(_ config: ModelConfig) -> [String] {
+        let next = Self.build(config, keys: keys, transport: transport, watch: watch, wrapping: wrapping)
+        lock.withLock { state = next }
+        return next.problems
+    }
+
+    var brain: any LanguageModel { SwitchingModel { [self] in current.brain } }
+    var vision: any LanguageModel { SwitchingModel { [self] in current.vision ?? UnconfiguredModel() } }
+    var hasVision: Bool { current.vision != nil }
+    var decisionModelName: String? { current.decisionModelName }
+    var contextWindow: Int { current.contextWindow }
+    var problems: [String] { current.problems }
+
+    private var current: State { lock.withLock { state } }
+
+    private static func build(_ config: ModelConfig, keys: ModelKeyResolver,
+                              transport: @escaping OpenAICompatibleClient.Transporting,
+                              watch: @Sendable (String) -> Void,
+                              wrapping: (any LanguageModel) -> any LanguageModel) -> State {
+        let plan = ModelPlan(config: config, keys: keys)
+        // 配过的供应商的 key 都盯上,不只在用的:先盯再换上
+        let stored = config.providers.compactMap { $0.endpoint.flatMap { keys.resolve($0).key } }
+        (stored + plan.keys).filter { !$0.isEmpty }.forEach(watch)
+        let models = plan.models(transport: transport, wrapping: wrapping)
+        let decision = config.decision.flatMap(config.entry)?.model
+        return State(brain: models.brain, vision: models.vision, decisionModelName: decision?.id,
+                     contextWindow: decision?.contextWindow ?? ModelPreferences.defaultContextWindow,
+                     problems: plan.problems)
+    }
+}
+
+/// 每次请求现取当时的模型;拿到流之后就与后来的切换无关
+private struct SwitchingModel: LanguageModel {
+    let current: @Sendable () -> any LanguageModel
+
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        current().stream(request)
+    }
+}
+
+/// 窗口跟着模型变:每次压缩按当时的配置现建压缩器(压缩器本身不带状态,退避从日志里算)
+struct LiveCompactor: Compacting {
+    let make: @Sendable () -> any Compacting
+
+    func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
+        await make().compact(session, turn: turn, envelope: envelope, reason: reason)
+    }
+}
+
+/// 没有能看图的模型时,目录里不出现看图的两个工具
+struct VisionGatedTools: ToolExecuting {
+    let inner: any ToolExecuting
+    let hasVision: @Sendable () -> Bool
+    /// 名字同 `LookTool` / `ReadImageTool`
+    private static let names: Set<String> = ["look", "read_image"]
+
+    var specs: [ToolSpec] { hasVision() ? inner.specs : inner.specs.filter { !Self.names.contains($0.name) } }
+
+    func prepare() async { await inner.prepare() }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        guard hasVision() || !Self.names.contains(call.name) else {
+            return .failure("现在没有能看图的模型,\(call.name) 用不了")
+        }
+        return try await inner.execute(call)
+    }
+}

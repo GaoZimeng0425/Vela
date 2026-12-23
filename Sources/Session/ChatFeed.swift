@@ -81,7 +81,7 @@ public final class ChatFeed: ObservableObject {
     @Published public private(set) var latestReplyUsage: AgentCore.TokenUsage?
 
     /// 模型的上下文窗口(分母):从设置读,组装根接进来(Session 不依赖 Vela 的设置)
-    public let contextWindow: Int
+    @Published public private(set) var contextWindow: Int
 
     /// 折出来的行,连同折它时留下的对照表
     private var board = ChatState()
@@ -127,6 +127,11 @@ public final class ChatFeed: ObservableObject {
     /// - Parameter contextWindow: 模型的上下文窗口(ADR-0026 第 3 节;设置项 `vela.model.contextWindow`,默认 1000000)
     public init(contextWindow: Int = 1_000_000) {
         self.contextWindow = max(1, contextWindow)
+    }
+
+    /// 换了决策模型:分母跟着换
+    public func setContextWindow(_ tokens: Int) {
+        contextWindow = max(1, tokens)
     }
 
     // MARK: - 拼显示的列表

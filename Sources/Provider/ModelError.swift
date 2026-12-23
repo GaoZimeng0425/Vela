@@ -19,7 +19,7 @@ public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, Loc
     public var description: String {
         switch self {
         case .noAPIKey:
-            return "还没有模型 API key:到设置的「模型」页填上,重启 Vela 后生效"
+            return "还没配好模型:到设置的「模型」页添加供应商并选决策模型"
         case .transportFailed(let why):
             return "连接模型失败:\(why)"
         case .timedOut:
