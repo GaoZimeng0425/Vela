@@ -35,6 +35,36 @@ struct SecretMaskerTests {
         #expect(await masker.value(of: try #require(SecretRef(id: 1))) == "Tr0ub4dor")
     }
 
+    @Test("普通的词当过一次密码:别处的同一个词不动,键名也不动,后面真的密码照样认得出")
+    func ordinaryWords() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask(#"{"password": "password"}"#)
+        _ = await masker.mask("POSTGRES_PASSWORD=postgres")
+        #expect(await masker.mask("帮我连一下 postgres,在 /opt/postgres") == "帮我连一下 postgres,在 /opt/postgres")
+        let masked = await masker.mask("password=Hunter22abc\ndb_password: Zx81-real-pw")
+        #expect(!masked.contains("Hunter22abc") && !masked.contains("Zx81-real-pw"))
+        #expect(masked.hasPrefix("password=⟦secret:") && masked.contains("\ndb_password: ⟦secret:"))
+    }
+
+    @Test("见过的值恰好出现在键名里:键名留着,值照样认")
+    func valueInsideKeyName() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("password=api2token")
+        let masked = await masker.mask("api2token_password=Zx81-real-pw")
+        #expect(masked == "api2token_password=⟦secret:2⟧")
+    }
+
+    @Test("已知密钥的一截(界面字段、回报截短了):换成占位符,不当成另一条密钥存起来")
+    func fragments() async throws {
+        let vault = InMemoryVault()
+        let masker = SecretMasker(vault: vault)
+        _ = await masker.mask("key \(Self.token)")
+        for piece in [String(Self.token.prefix(28)), String(Self.token.suffix(24))] {
+            #expect(await masker.mask("文本框=「\(piece)」") == "文本框=「\(SecretRedactor.placeholder)」")
+        }
+        #expect(try await vault.resolve(#require(SecretRef(id: 2))) == nil)
+    }
+
     @Test("已经是引用的原样留着:不再存一条,紧跟着字也不拆坏", arguments: [
         "把 ⟦secret:7⟧,下午三点前配好", "password=⟦secret:7⟧", "API Key: ⟦secret:12345678⟧", #"{"token":"⟦secret:7⟧"}"#,
         "Authorization: Bearer ⟦secret:7⟧",
@@ -166,5 +196,22 @@ struct MaskingModelTests {
             _ = try await MaskingModel(inner: Failing(), masker: SecretMasker(vault: InMemoryVault()))
                 .complete(ModelRequest(system: "", items: []))
         }
+    }
+}
+
+/// 屏幕上看得见的密钥:观察在入账之前就换掉,会话记录里没有真值
+@Suite("屏幕观察换掉密钥", .timeLimit(.minutes(1)))
+struct MaskingSensorTests {
+    private struct Screen: Sensing {
+        let text: String
+        func observe() async -> Observation { Observation(text: text, imageJPEG: Data([7]), capturedAt: 3) }
+    }
+
+    @Test("打进输入框的密码,下一步观察里是引用;图与时刻原样")
+    func observation() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("登录密码是 Tr0ub4dor-3x")
+        let seen = await MaskingSensor(inner: Screen(text: "[3] 文本框=「Tr0ub4dor-3x」"), masker: masker).observe()
+        #expect(seen == Observation(text: "[3] 文本框=「⟦secret:1⟧」", imageJPEG: Data([7]), capturedAt: 3))
     }
 }

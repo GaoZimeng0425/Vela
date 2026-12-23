@@ -11,7 +11,7 @@ struct MaskingModel: LanguageModel {
     /// 请求里有引用时接在尾部的说明。放尾部不放系统提示词:那里一变,整段前缀缓存都要重来
     static let note = """
     形如 ⟦secret:N⟧ 的是用户密钥的引用,你看不到真值。要用就把整个引用原样写进工具参数,执行时会换成真值;\
-    在带引号的 heredoc 和单独写的脚本文件里换不了,让脚本自己读环境变量 VELA_SECRET_N(同一条命令里提到这个名字就会给)。\
+    命令写得复杂(反引号、heredoc、单独的脚本文件)换不了时,改读环境变量 VELA_SECRET_N(同一条命令里提到这个名字就会给)。\
     不要猜它的内容,也不要让用户再发一遍。
     """
 
@@ -49,8 +49,7 @@ extension SecretMasker {
         case .user(let text):
             return .user(await mask(text))
         case .observation(let observation):
-            return .observation(Observation(text: await mask(observation.text), imageJPEG: observation.imageJPEG,
-                                            capturedAt: observation.capturedAt))
+            return .observation(await mask(observation))
         case .assistant(let message):
             var calls: [ToolCall] = []
             for call in message.calls {
@@ -62,6 +61,10 @@ extension SecretMasker {
         case .toolResult(let callID, let name, let result):
             return .toolResult(callID: callID, name: name, result: await mask(result))
         }
+    }
+
+    func mask(_ observation: Observation) async -> Observation {
+        Observation(text: await mask(observation.text), imageJPEG: observation.imageJPEG, capturedAt: observation.capturedAt)
     }
 
     func mask(_ result: ToolResult) async -> ToolResult {

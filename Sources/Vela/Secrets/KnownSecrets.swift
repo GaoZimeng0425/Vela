@@ -1,0 +1,92 @@
+import Foundation
+import Memory
+import SecretVault
+
+/// 这次启动见过的密钥,与它们的引用。规则靠键名和前缀认密钥;命令把它 `echo` 出来、输入框里显示着它时没有这些,
+/// 就靠这里按原样找。只找像密钥的值——`POSTGRES_PASSWORD=postgres` 之后,正文里的 postgres 还是那个词。
+struct KnownSecrets {
+    /// 短于这么多字的不全文找
+    private static let bareMinimum = 8
+    /// 这么长的不看左右挨着什么;短的挨着字母、数字、下划线就算是别的词的一部分(键名、标识符)
+    private static let standaloneBelow = 16
+    /// 截短的密钥至少剩这么多字才认
+    private static let fragmentMinimum = 20
+
+    private var refs: [String: SecretRef] = [:]
+    /// 要全文找的,长的在前(短的可能是长的一截)
+    private var bare: [String] = []
+
+    subscript(value: String) -> SecretRef? { refs[value] }
+
+    /// 记下一条,返回新的一份
+    func adding(_ value: String, _ ref: SecretRef) -> KnownSecrets {
+        var next = self
+        next.refs[value] = ref
+        if Self.standsOut(value) { next.bare = (bare + [value]).sorted { $0.count > $1.count } }
+        return next
+    }
+
+    /// 是不是某条已知密钥截短剩下的一截:不能当成另一条密钥存,拿去用必错
+    func isFragment(_ value: String) -> Bool {
+        value.count >= Self.fragmentMinimum && bare.contains { $0.count > value.count && Self.hasDistinctEnds($0) && ($0.hasPrefix(value) || $0.hasSuffix(value)) }
+    }
+
+    /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰
+    func replacingBare(in text: String) -> String {
+        guard !bare.isEmpty else { return text }
+        var result = ""
+        var rest = text[...]
+        while let mark = rest.firstRange(of: /⟦secret:[0-9]{1,18}⟧/) {
+            result += replaceBare(in: String(rest[..<mark.lowerBound])) + rest[mark]
+            rest = rest[mark.upperBound...]
+        }
+        return result + replaceBare(in: String(rest))
+    }
+
+    /// 值里字母数字都有才像密钥;路径与网址也常是这样,但它们是正常内容
+    private static func standsOut(_ value: String) -> Bool {
+        value.count >= bareMinimum && !value.hasPrefix("/") && !value.hasPrefix("~") && !value.contains("://")
+            && value.contains { $0.isASCII && $0.isLetter } && value.contains { $0.isASCII && $0.isNumber }
+    }
+
+    /// 私钥块的头尾是人人都一样的 BEGIN / END 行,拿来认截短的会误伤
+    private static func hasDistinctEnds(_ value: String) -> Bool { !value.hasPrefix("-----BEGIN") }
+
+    private func replaceBare(in text: String) -> String {
+        bare.reduce(text) { current, value in
+            guard let ref = refs[value] else { return current }
+            return Self.replaceFragments(of: value, in: Self.replaceWhole(value, with: ref.text, in: current))
+        }
+    }
+
+    private static func replaceWhole(_ value: String, with mark: String, in text: String) -> String {
+        var result = ""
+        var cursor = text.startIndex
+        while let found = text.range(of: value, options: .literal, range: cursor..<text.endIndex) {
+            let partOfWord = value.count < standaloneBelow
+                && (text[..<found.lowerBound].last.map(isWordCharacter) == true || text[found.upperBound...].first.map(isWordCharacter) == true)
+            result += text[cursor..<found.lowerBound] + (partOfWord ? value : mark)
+            cursor = found.upperBound
+        }
+        return result + text[cursor...]
+    }
+
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        character == "_" || (character.isASCII && (character.isLetter || character.isNumber))
+    }
+
+    private static func replaceFragments(of value: String, in text: String) -> String {
+        guard value.count > fragmentMinimum, hasDistinctEnds(value) else { return text }
+        var current = text
+        // 换进去的占位符不含密钥的字,每换一处就少一处,循环一定停
+        while let head = current.range(of: String(value.prefix(fragmentMinimum)), options: .literal) {
+            let length = zip(current[head.lowerBound...], value).prefix { $0 == $1 }.count
+            current.replaceSubrange(head.lowerBound..<current.index(head.lowerBound, offsetBy: length), with: SecretRedactor.placeholder)
+        }
+        while let tail = current.range(of: String(value.suffix(fragmentMinimum)), options: .literal) {
+            let length = zip(current[..<tail.upperBound].reversed(), value.reversed()).prefix { $0 == $1 }.count
+            current.replaceSubrange(current.index(tail.upperBound, offsetBy: -length)..<tail.upperBound, with: SecretRedactor.placeholder)
+        }
+        return current
+    }
+}

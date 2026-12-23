@@ -405,8 +405,10 @@ final class AppEnvironment: ObservableObject {
         // 文本优先:观察平时不带图;只有用户指点的截图(PointingScreenshots)在下一次观察带一次。
         // 快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
         let pointingScreenshots = PointingScreenshots()
-        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() },
-                                         screenshot: { [pointingScreenshots] in await pointingScreenshots.take() })
+        let workerSensors = MaskingSensor(
+            inner: ScreenSensor(snapshot: { await snapshotter.capture() },
+                                screenshot: { [pointingScreenshots] in await pointingScreenshots.take() }),
+            masker: secrets)  // 入账之前就换,会话记录里也没有真值
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)

@@ -110,6 +110,42 @@ struct SecretUseTests {
         #expect(result.detail.contains("VELA_SECRET_1"))
     }
 
+    /// 引号到哪为止说不准的写法:宁可不执行。换错了,命令拿到的是变量名本身,还不报错
+    private static let unsure: [String] = [
+        #""`printf %s '<S>'`""#, "`printf %s <S>`", "x=$((1<<4))\nprintf %s '<S>'", "((x=1<<4))\nprintf %s '<S>'",
+        "cat <<EOF\n$(printf %s '<S>')\nEOF", "cat <<EOF\n\\<S>\nEOF", #""$(case a in a) printf %s '<S>';; esac)""#,
+        #""a\<S>""#, #"printf %s \<S>"#, #""${x:-'<S>'}""#, #"printf %s ${x%\'} '<S>'"#, "cat <<'E F'\n<S>\nE F", "x=$[1<<4]\nprintf %s '<S>'",
+    ]
+
+    @Test("说不准的写法不执行,告诉模型改用环境变量", arguments: unsure)
+    func refusesUnsure(written: String) throws {
+        #expect(throws: (any Error).self) { try ShellSecretRewriter.rewrite(written.replacingOccurrences(of: "<S>", with: "⟦secret:1⟧")) }
+    }
+
+    @Test("说不准的写法里没有引用、或引用在它前面:照常")
+    func unsureWithoutReference() throws {
+        for written in Self.unsure {
+            let plain = written.replacingOccurrences(of: "<S>", with: "x")
+            #expect(try ShellSecretRewriter.rewrite(plain) == plain)
+        }
+        #expect(try ShellSecretRewriter.rewrite("printf %s ⟦secret:1⟧; echo `date` $((1<<4))") == #"printf %s "${VELA_SECRET_1}"; echo `date` $((1<<4))"#)
+    }
+
+    @Test("输出先换再截尾:私钥的 BEGIN 被截掉、令牌只剩尾巴,都不会原样露出来;后台命令同理")
+    func masksBeforeCutting() async throws {
+        let lines = (0..<50).map { "Mj\($0)" + String(repeating: "aB3dE5gH", count: 7) }
+        let pem = (["-----BEGIN OPENSSH PRIVATE KEY-----"] + lines + ["-----END OPENSSH PRIVATE KEY-----"]).joined(separator: "\n")
+        let token = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"
+        for output in [pem, token + String(repeating: "。", count: 1_976)] {
+            let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _ in ScriptResult(exitCode: 0, output: output) }
+            let detail = await RunScriptTool(runner: scripts).execute(ToolCall(name: "run_script", args: ["command": "cat x"])).detail
+            #expect(!detail.contains("aB3dE5gH") && !detail.contains("MnOpQrStUv"))
+            let jobs = ScriptJobs(runner: scripts)
+            guard case .finished(_, let background) = await jobs.wait(await jobs.start("cat x"), for: .seconds(5)) else { Issue.record("没跑完"); continue }
+            #expect(!background.contains("aB3dE5gH") && !background.contains("MnOpQrStUv"))
+        }
+    }
+
     @Test("命令里的密钥不在了:不执行")
     func scriptMissing() async throws {
         let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _ in Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "") }
