@@ -4,12 +4,13 @@
 
 ## 卡
 
-- 浮在桌面上的小卡:第 1 层玻璃面(`components.glass-panel`,圆角 24),固定深色;留白按 `DESIGN.md`「Layout」里浮在桌面上的小卡那一档。
+- 浮在桌面上的小卡:第 1 层玻璃面(`components.glass-panel`,圆角 24),跟随系统的深浅色;留白按 `DESIGN.md`「Layout」里浮在桌面上的小卡那一档。
 - 按内容决定大小,宽不超过主屏的 60%,底边离屏幕底 48pt。
 
 ## 内容
 
 - 主文案是浮窗里的一句话(`components.floating-line`):那一句回复或提示。
+- 执行中列最近三条工具:正在执行的那条是主色、字重一档,前面的都是说明文字的灰。
 - 等人放行时是放行的形态,见 `approval-card.md`。
 - 收 Agent 音时玻璃卡旁浮出指点工具栏,见 `pointing-toolbar.md`。
 
