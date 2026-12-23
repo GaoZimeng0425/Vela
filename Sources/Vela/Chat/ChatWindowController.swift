@@ -78,7 +78,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
             backing: .buffered, defer: false)
         window.title = "Vela 对话" // 标题栏隐藏,标题仍供窗口菜单与辅助功能使用
         window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        window.titlebarAppearsTransparent = true // 顶栏下沿没有线也靠它,见 ChatView 的 safeAreaBar
+        window.titlebarSeparatorStyle = .none
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(button)?.isHidden = true // 关闭按钮由卡片右上角提供
         }

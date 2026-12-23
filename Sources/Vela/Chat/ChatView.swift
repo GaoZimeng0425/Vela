@@ -7,7 +7,7 @@ import Transcriber
 
 /// 对话窗口内容(ADR-0021):墨玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
 /// 过程收在组头下,只留最终回复(第 8、9 条);顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:
-/// 顶栏底下是边缘模糊过渡;输入卡片是浮起来的卡片(RaisedGlassCard),消息滚近它时也由底边的过渡糊开。
+/// 顶栏底下渐渐糊开、没入(FadingBarGlass);输入卡片是浮起来的一张系统玻璃(RaisedGlassCard),压在底下的消息糊着透上来。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,玻璃底与圆角由 GlassCard 画,阴影系统跟着卡片轮廓画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
@@ -44,7 +44,7 @@ struct ChatView: View {
 
     var body: some View {
         messageList
-            .overlayPreferenceValue(PermissionMenuAnchorKey.self) { permissionMenuLayer($0) }
+            .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
             .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
             // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
@@ -172,12 +172,14 @@ struct ChatView: View {
                 }
             }
             .scrollIndicators(.automatic)
-            // 顶栏当「条」用:消息滚到它下面时,系统在它底下做背景模糊(输入卡片不是条,底边的过渡在下面单独开)
-            .safeAreaBar(edge: .top, spacing: 0) { header }
+            // 顶栏当「条」用,底下衬一层往下没入的玻璃:消息滚进去先糊开、再淡掉,没有线也没有边。
+            // 顶栏的内容要放在 GlassEffectContainer 里:系统据此按玻璃的画法做滚动边缘(内容渐隐),
+            // 不放就在条的下沿齐切并画一道线(macOS 27.3 实测,窗口的标题栏还得是透明的);玻璃得在容器外面,放进去会被抬到字的上面
+            .safeAreaBar(edge: .top, spacing: 0) { GlassEffectContainer { header }.background { FadingBarGlass() } }
             .scrollEdgeEffectStyle(.soft, for: .top) // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
-            // 输入卡片浮在列表上:消息照常滚到它下面,滚近时由底边的柔和过渡糊开;卡片自己带底(见 inputCard)
+            // 输入卡片浮在列表上:消息照常滚到它下面,隔着卡片的玻璃糊着透上来(见 inputCard)
             .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
-            .scrollEdgeEffectStyle(.soft, for: .bottom) // 与顶栏同一种过渡:消息滚近输入卡片时糊开
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in geometryChanged(from: old, to: new, proxy: proxy) }
             .onChange(of: feed.messages) { old, new in
                 if scrollScratch.follow.messagesChanged(from: old, to: new) {
@@ -285,22 +287,14 @@ struct ChatView: View {
         if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
     }
 
-    /// 权限档的下拉单(照 ZCode 的模式菜单):盖在整个窗口内容之上,锚在胶囊上方;底下垫一层透明的,接住「点别处」
+    /// 权限档的下拉单:盖在整个窗口内容之上,摆法同命令弹窗(ComposerPopupLayer);底下垫一层透明的,接住「点别处」
     @ViewBuilder
-    private func permissionMenuLayer(_ anchor: Anchor<CGRect>?) -> some View {
-        if permissionMenu.isOpen, let permissions, let anchor {
-            GeometryReader { proxy in
-                let frame = proxy[anchor]
-                ZStack(alignment: .bottomLeading) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { permissionMenu.isOpen = false }
-                    PermissionMenuList(options: permissions, highlighted: $permissionMenu.highlighted) { mode in
-                        permissions.select(mode)
-                        permissionMenu.isOpen = false
-                    }
-                    .frame(width: Self.permissionMenuWidth)
-                    // 左缘与胶囊对齐:胶囊左右各留 12,下拉单里图标的横位置(外留白 4 加行内留白 8)正好对上胶囊里的图标;贴到卡片边就不让了
-                    .padding(.leading, min(max(frame.minX, 8), max(proxy.size.width - Self.permissionMenuWidth - 8, 8)))
-                    .padding(.bottom, proxy.size.height - frame.minY + 4)
+    private func permissionMenuLayer(_ card: Anchor<CGRect>?) -> some View {
+        if permissionMenu.isOpen, let permissions, let card {
+            ComposerPopupLayer(card: card, maxWidth: Self.permissionMenuWidth, onTapOutside: { permissionMenu.isOpen = false }) { maxHeight in
+                PermissionMenuList(options: permissions, highlighted: $permissionMenu.highlighted, maxHeight: maxHeight) { mode in
+                    permissions.select(mode)
+                    permissionMenu.isOpen = false
                 }
             }
         }
@@ -384,12 +378,11 @@ struct ChatView: View {
             ChatInputField(
                 text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu)
                 .frame(height: inputHeight)
-                .anchorPreference(key: ComposerMenuAnchorKey.self, value: .bounds) { $0 } // 命令弹窗按它定位
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
                             .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary) // 玻璃浅了,三级色在亮的身后读不清
                             .padding(.leading, 5)
                             .padding(.top, 4)
                             .allowsHitTesting(false)
@@ -405,10 +398,11 @@ struct ChatView: View {
         .padding(.horizontal, ChatStyle.composerInset)
         .padding(.top, ChatStyle.composerTopInset)
         .padding(.bottom, 12)
-        // 第 2 层(浮在玻璃上的层):与玻璃面同一种薄材质、浅一档的叠色、一圈细边,底下压着滚过的消息
-        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.xl))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 12)
+        // 第 2 层(浮在玻璃上的层):系统玻璃,底下压着滚过的消息
+        .modifier(RaisedGlassCard())
+        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗与权限档下拉单按它定位
+        .padding(.horizontal, ChatStyle.composerMargin)
+        .padding(.bottom, ChatStyle.composerMargin)
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
         .contentShape(Rectangle())
     }
@@ -449,7 +443,9 @@ enum ChatStyle {
     static let bubbleVerticalInset: CGFloat = 8
     /// 气泡对面留的空当:用户的话靠右、助手回复靠左,短消息靠它看得出是哪一边说的
     static let sideGap: CGFloat = 44
-    /// 输入卡片的横向与上内边距(输入框上方的命令弹窗按它们对齐卡片,见 ComposerMenuLayer)
+    /// 输入卡片离窗口左、右、下三边的空;从它弹出的下拉单离窗口顶边也至少留这么多
+    static let composerMargin = DesignTokens.Spacing.md
+    /// 输入卡片的横向与上内边距(弹窗里的行按横向这一档与卡片里的控件左缘对齐,见 ComposerPopup)
     static let composerInset: CGFloat = 18
     static let composerTopInset: CGFloat = 14
 
