@@ -21,6 +21,14 @@ if [ -f "$main_wt/.githooks/freshness.sh" ]; then
   vela_check_fresh "$main_wt" || exit 1
 fi
 
+# 时限函数从主检出读(见 limits.sh)。缺了说明主检出的 .githooks 是旧版本:出声,照常开工。
+if [ -f "$main_wt/.githooks/limits.sh" ]; then
+  . "$main_wt/.githooks/limits.sh"
+else
+  echo "⚠️  找不到 $main_wt/.githooks/limits.sh(主检出基于旧版本)— 本次命令没有时限保护" >&2
+  vela_limit() { shift 2; "$@"; }
+fi
+
 wt="$main_wt/.worktree/$name"
 branch="feature/$name"
 
@@ -35,7 +43,12 @@ if ! git -C "$main_wt" show-ref --verify --quiet refs/heads/develop; then
 fi
 
 # ── 开工先拉最新:落后且未分叉 → 快进主检出的 develop,用最新代码建 worktree ──
-git -C "$main_wt" fetch origin develop --quiet 2>/dev/null || true
+# stderr 不整个丢掉:超时那句「停在哪」要看得见。没有远端是常态,所以先判一下。
+if git -C "$main_wt" remote get-url origin >/dev/null 2>&1; then
+  vela_limit "${VELA_FETCH_LIMIT:-60}" "git fetch origin develop" \
+    git -C "$main_wt" fetch origin develop --quiet ||
+    echo "⚠️  拉取 origin/develop 没成 — 按本地已知状态开工" >&2
+fi
 if git -C "$main_wt" show-ref --verify --quiet refs/remotes/origin/develop; then
   behind=$(git -C "$main_wt" rev-list --count develop..origin/develop 2>/dev/null || echo 0)
   ahead=$(git -C "$main_wt" rev-list --count origin/develop..develop 2>/dev/null || echo 0)
@@ -65,6 +78,15 @@ if git -C "$main_wt" show-ref --verify --quiet refs/remotes/origin/develop; then
 fi
 
 git -C "$main_wt" worktree add -b "$branch" "$wt" develop
+
+# ── 开工固定步骤(装依赖)。失败不算开工失败:worktree 留着,重跑即可 ──
+if [ ! -f "$main_wt/.githooks/worktree-setup.sh" ]; then
+  echo "⚠️  找不到 $main_wt/.githooks/worktree-setup.sh(主检出基于旧版本)— 依赖没装" >&2
+elif ! sh "$main_wt/.githooks/worktree-setup.sh" "$wt"; then
+  echo "" >&2
+  echo "⚠️⚠️  依赖没装好,worktree 已保留。重跑:" >&2
+  echo "      sh \"$main_wt/.githooks/worktree-setup.sh\" \"$wt\"" >&2
+fi
 echo ""
 echo "✅ $branch  @  $wt   (off develop $(git -C "$main_wt" rev-parse --short develop))"
 echo "   下一步:  cd \"$wt\""
