@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import StatusSurface
 
-/// 放行卡的零件(浮窗的放行卡与对话窗口任务卡的放行条共用):理由的拆法、按钮的文案与高度、第三个按钮出不出现。
+/// 放行卡的零件(浮窗的放行卡、对话窗口的审批卡、任务面板的放行条共用):理由的拆法、按钮的文案与高度、第三个按钮出不出现。
 /// 真 SwiftUI 布局一遍量尺寸,不比具体像素(字体与系统版本会变),只比「是不是整点」「谁比谁大」
 @MainActor
 @Suite("放行卡零件", .timeLimit(.minutes(1)))

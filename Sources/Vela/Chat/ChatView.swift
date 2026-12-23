@@ -37,8 +37,11 @@ struct ChatView: View {
     /// 列表可视范围的高:顶栏底下那段过渡的末尾到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
     @State private var listHeight: CGFloat = 0
     @State private var scrollScratch = ScrollScratch()
+    /// 审批卡比输入卡片高出多少(没有审批就是 0):列表末尾多留这么多空,最末一条才滚得到卡的上方。
+    /// 留在内容里、不算进底部的安全区:窗口最小时顶栏加上它比窗口还高,输入卡片会被挤下去,卡跟着错位
+    @State private var coverOverhang: CGFloat = 0
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
-    /// 点窗口里任何别处都要收起;胶囊在输入卡片里,只把自己的位置报上来
+    /// 点窗口里任何别处都要收起;它按输入卡片的位置摆,胶囊只管开合
     @State private var permissionMenu = PermissionMenuState()
     @State private var permissionMenuKeys = PermissionMenuKeys()
 
@@ -46,7 +49,7 @@ struct ChatView: View {
         messageList
             .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
             .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
-            .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks) {
+            .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
                 composerMenu?.close()
                 permissionMenu.isOpen = false
             })
@@ -170,7 +173,7 @@ struct ChatView: View {
                         if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, Self.listBottomInset) // 滚到底时,最后一条消息与输入卡片之间留一道空
+                    .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
                     // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
                     Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
                 }
@@ -318,10 +321,10 @@ struct ChatView: View {
     /// 列表最末那个看不见的记号的标识;与块的标识(「turn-」「loose-」开头)不会撞
     static let listEndID = "list-end"
 
-    /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空。别的块不留(nil)
+    /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空(连同审批卡高出来的)。别的块不留(nil)
     private func room(underSentTurn turn: ChatTurns.Turn, in blocks: [ChatTurns.Block]) -> CGFloat? {
         guard turn.firstID == sentTurnID, sentTurnIsLast(in: blocks) else { return nil }
-        return max(0, listHeight - Self.listBottomInset)
+        return max(0, listHeight - Self.listBottomInset - coverOverhang)
     }
 
     /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下
@@ -374,7 +377,8 @@ struct ChatView: View {
 
     // MARK: - 输入卡片
 
-    /// 有审批在等时审批卡盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——草稿、光标、录音都留着
+    /// 有审批在等时审批卡盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——
+    /// 草稿、光标、录音都留着(正在录音时审批卡上另出一粒录音胶囊)
     private var inputCard: some View {
         WaitingApprovals(approvals: taskActions.approvals) { waiting in
             inputCard(isCovered: !waiting.isEmpty)
