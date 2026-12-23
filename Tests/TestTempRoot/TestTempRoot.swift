@@ -25,17 +25,14 @@ public enum TestTempRoot {
         return root
     }()
 
-    /// 退出时还可能有后台线程在往里写,删到一半冒出新文件会失败:再试,最多三次。仍删不掉就说一声,不挡退出
+    /// 退出时还可能有后台线程在往里写:删到一半冒出新文件会失败,删成了也可能又被连目录一起建回来。
+    /// 所以删完再看一眼,还在就再删,最多三次。仍删不掉就说一声,不挡退出
     private static func removeAtExit() {
         var failure: (any Error)?
         for _ in 0..<3 {
-            do {
-                try FileManager.default.removeItem(at: url)
-                return
-            } catch {
-                failure = error
-            }
+            do { try FileManager.default.removeItem(at: url) } catch { failure = error }
+            if !FileManager.default.fileExists(atPath: url.path) { return }
         }
-        FileHandle.standardError.write(Data("测试的临时目录根没删干净(\(url.path)):\(failure.map { "\($0)" } ?? "")\n".utf8))
+        FileHandle.standardError.write(Data("测试的临时目录根没删干净(\(url.path)):\(failure.map { "\($0)" } ?? "又被建回来了")\n".utf8))
     }
 }

@@ -35,6 +35,10 @@ struct TestTempRootTests {
     /// 有意不进临时目录根的:相对 `Tests/` 的路径 → 处数。现在只有本机干跑写给人看的两份报告(要在进程退出后还在)
     private static let exempt = ["SessionTests/SessionUpgradeTestsLocalDryRun.swift": 2]
 
+    /// 拿系统临时目录的几种写法,不分大小写(第一个连 `NSTemporaryDirectory()` 一起)。
+    /// 不查 `/tmp` 字面量:测试里多是只拿来解析、不写盘的路径
+    private static let directUses = ["temporaryDirectory", "itemReplacementDirectory", "TMPDIR", "mktemp", "mkdtemp", "mkstemp"]
+
     @Test("测试代码不直接用系统的临时目录,一律经 TestTempRoot.url")
     func noDirectSystemTemporaryDirectory() throws {
         let tests = URL(fileURLWithPath: #filePath)  // Tests/TestTempRootTests/本文件 → Tests
@@ -47,7 +51,7 @@ struct TestTempRootTests {
         for file in files.sorted() {
             let text = try String(contentsOf: tests.appendingPathComponent(file), encoding: .utf8)
             let hits = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
-                .filter { $0.element.range(of: "temporaryDirectory", options: .caseInsensitive) != nil }  // 连 NSTemporaryDirectory() 一起
+                .filter { line in Self.directUses.contains { line.element.range(of: $0, options: .caseInsensitive) != nil } }
                 .map { $0.offset + 1 }
             if hits.count != Self.exempt[file, default: 0] { wrong.append("\(file) 第 \(hits.map(String.init).joined(separator: "、")) 行") }
         }
