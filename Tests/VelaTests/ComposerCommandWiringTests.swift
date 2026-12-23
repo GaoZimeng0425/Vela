@@ -10,6 +10,9 @@ import TestWaits
 @MainActor
 @Suite("输入框命令弹窗·组装接线", .timeLimit(.minutes(1)))
 struct ComposerCommandWiringTests {
+    /// 等一个结果最多多久。窗口布局的测试同时在跑、机器又忙时,主线程要排十来秒的队,默认的 5 秒会误红;条件一满足就往下走
+    private let patience: Duration = .seconds(20)
+
     private final class FakeTarget: ComposerCommandTarget {
         var calls: [String] = []
         var taskPanelOpen = false
@@ -90,7 +93,7 @@ struct ComposerCommandWiringTests {
         let model = model(for: target)
         let textView = NSTextView()
         // 实现退化、回调不来时,到上限报红、不再挂住
-        _ = await TestWaits.boundedOnMain {
+        _ = await TestWaits.boundedOnMain(within: patience) {
             await withCheckedContinuation { continuation in
                 target.onCompact = { continuation.resume() }
                 type("/compact", into: textView, model: model)
@@ -98,7 +101,7 @@ struct ComposerCommandWiringTests {
             }
         }
         #expect(target.calls == ["compact"])
-        let notice: String? = await TestWaits.boundedOnMain {
+        let notice: String? = await TestWaits.boundedOnMain(within: patience) {
             await withCheckedContinuation { continuation in
                 target.onNotice = { continuation.resume(returning: $0) }
                 type("/reload", into: textView, model: model)
@@ -108,7 +111,7 @@ struct ComposerCommandWiringTests {
         #expect(notice == "已重新加载")
     }
 
-    /// 等一个信号(`arm` 拿到「到了」的回调),最多等 5 秒:到了交回 true,超时交回 false——测试不会挂住
+    /// 等一个信号(`arm` 拿到「到了」的回调),最多等 `patience`:到了交回 true,超时交回 false——测试不会挂住
     private func signal(_ arm: (@escaping @MainActor () -> Void) -> Void) async -> Bool {
         final class Once { var done = false }
         let once = Once()
@@ -120,7 +123,7 @@ struct ComposerCommandWiringTests {
             }
             arm { finish(true) }
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: patience)
                 finish(false)
             }
         }
@@ -146,11 +149,11 @@ struct ComposerCommandWiringTests {
         let titles = model.state.candidates.map(\.title)
         #expect(titles.firstIndex(of: "/new").map { titles[$0 + 1] } == "/resume")
         #expect(titles.filter { $0.hasPrefix("/resume") } == ["/resume"])
-        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load, within: patience) }
         model.close()
 
         try pickResume(textView, model)
-        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load, within: patience) }
         let rows = model.state.candidates
         #expect(rows.map(\.title) == ["新一点的", "旧的事"])
         #expect(rows.map(\.detail) == ["\(MainAgentRunner.resumeTime(late)) · 4 条",
@@ -168,7 +171,7 @@ struct ComposerCommandWiringTests {
         target.resumables = []
         try pickResume(textView, model)
         #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint)
-        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load, within: patience) }
         #expect(model.state.candidates.isEmpty && model.state.sections.first?.hint == ComposerCommands.noResumesHint)
         #expect(target.calls == ["resume:20270101-060000-aaaaaa"])
     }
@@ -181,7 +184,7 @@ struct ComposerCommandWiringTests {
         let model = model(for: target)
         let textView = NSTextView()
         try pickResume(textView, model)
-        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load, within: patience) }
         let row = try #require(model.state.candidates.first)
 
         // 再弹出:后台那趟停在半路,这时用记下的表选中切回
@@ -201,10 +204,10 @@ struct ComposerCommandWiringTests {
         #expect(stale.isCancelled)
         target.holdList = false
         target.releaseList()
-        _ = await TestWaits.finished(stale)
+        _ = await TestWaits.finished(stale, within: patience)
         try pickResume(textView, model)
         #expect(model.state.sections.first?.hint == ComposerCommands.loadingResumesHint) // 旧表没写回
-        if let load = model.resumeLoad { _ = await TestWaits.finished(load) }
+        if let load = model.resumeLoad { _ = await TestWaits.finished(load, within: patience) }
 
         // 收起弹窗:正在读的那趟作废
         target.holdList = true
@@ -217,7 +220,7 @@ struct ComposerCommandWiringTests {
         model.close()
         #expect(pending.isCancelled)
         target.releaseList()
-        _ = await TestWaits.finished(pending)
+        _ = await TestWaits.finished(pending, within: patience)
     }
 
     @Test("其余接线:重新开始、停止、任务面板、设置")

@@ -65,18 +65,19 @@ struct PermissionMenuAnchorKey: PreferenceKey {
     }
 }
 
-/// 权限档的下拉单(照 ZCode 的模式菜单):底与输入卡片同一张玻璃,每档一行——图标、档名、一句说明,选中的那行右侧打勾。
-/// 上下键移动的高亮与指针悬停共用同一行
+/// 权限档的下拉单(照 ZCode 的模式菜单):外壳、位置与行的尺寸同命令弹窗(ComposerPopupShell),
+/// 每档一行——图标、档名、一句说明,选中的那行右侧打勾。上下键移动的高亮与指针悬停共用同一行
 struct PermissionMenuList: View {
     @ObservedObject var options: PermissionOptions
     @Binding var highlighted: Int
+    var maxHeight = ComposerPopup.maxHeight
     let pick: (PermissionMode) -> Void
 
     var body: some View {
-        VStack(spacing: 2) {
+        ComposerPopupShell(selection: highlighted, maxHeight: maxHeight) {
             ForEach(Array(PermissionMode.allCases.enumerated()), id: \.offset) { index, mode in
                 Button { pick(mode) } label: {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: ComposerPopup.rowSpacing) {
                         Image(systemName: PermissionOptionsMenu.symbol(for: mode))
                             .font(DesignTokens.Typography.iconMd)
                             .frame(width: 18, height: 18)
@@ -84,7 +85,7 @@ struct PermissionMenuList: View {
                             .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐
@@ -93,30 +94,14 @@ struct PermissionMenuList: View {
                             .foregroundStyle(.secondary)
                             .opacity(mode == options.mode ? 1 : 0)
                     }
-                    .padding(.top, 8)
-                    .padding(.bottom, 8)
-                    .padding(.leading, 8)
-                    .padding(.trailing, 10)
-                    .contentShape(Rectangle())
+                    .composerPopupRow()
                 }
                 .buttonStyle(.plain)
                 .background(MenuRowHighlight(isOn: highlighted == index))
                 .onHover { over in if over { highlighted = index } }
+                .id(index)
             }
         }
-        .padding(4)
-        // 底与输入卡片同一张玻璃(DESIGN.md「纵深」第 2 层):从输入卡片弹出,与它同一模块、颜色一致;圆角取下拉单的 md 档
-        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md))
-    }
-}
-
-/// 下拉单里一行的高亮底(悬停与上下键共用同一行)
-struct MenuRowHighlight: View {
-    let isOn: Bool
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: DesignTokens.Radius.sm, style: .continuous)
-            .fill(isOn ? DesignTokens.Colors.fillHover : .clear)
     }
 }
 

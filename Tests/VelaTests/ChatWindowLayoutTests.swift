@@ -6,8 +6,8 @@ import Testing
 @testable import Vela
 
 /// 对话窗口的层叠与折叠(ADR-0021 第 8、9 条):消息列表铺满整张卡片,顶栏与输入卡片浮在它上面;消息按轮排,过程收在组头下。
-/// 折叠量的是理想高度(内容不满一屏时就是内容的高度)。层叠看的是画面:SwiftUI 的滚动视图在宿主视图层级里找不到,
-/// 滚动位置也没法从外面读,所以离屏渲染出图、同一次运行里两两对比——不比具体颜色(字体与系统版本会变),只比「这一带与空列表时一不一样」。
+/// 折叠量的是理想高度(内容不满一屏时就是内容的高度)。层叠看的是画面:把消息列表那一块离屏渲染出图
+/// (不带顶栏与输入卡片,理由见 ChatWindowFixture.list)、同一次运行里两两对比——不比具体颜色(字体与系统版本会变),只比「这一带与空列表时一不一样」。
 /// 消息列表跟会话投影走(ADR-0033 第 11.5 节):用户的话与回复先写进一场会话,列表跟着投影折出行;
 /// 「正在跑」与提示行是列表自己的界面态,由 `turnBegan()` / `addNotice` 摆。
 @MainActor
@@ -103,7 +103,7 @@ struct ChatWindowLayoutTests {
     func listRunsUnderHeader() async throws {
         let scrolled = try await render(feed: try conversation(messageCount: 30), size: short)
         let atTop = try await render(feed: try conversation(messageCount: 2), size: tall)
-        // 顶栏高 66 点;只比上面 60 点,避开顶栏下沿系统画的那条线
+        // 顶栏高 66 点;比上面 60 点
         #expect(differingPixels(scrolled, atTop, rows: 0..<60) > 0)
     }
 
@@ -119,7 +119,7 @@ struct ChatWindowLayoutTests {
         let scrolled = try await render(feed: try conversation(messageCount: 30), size: short)
         let empty = try await render(feed: ChatFeed(), size: short)
         // 窗高 580。输入卡片下留 12 点、卡片本身约 92 点,占 476–568:最下面 60 点(520–580)是卡片的下半截加底下的留白,
-        // 背后只能是与空列表时一模一样的卡片;400–460 在卡片上方,滚到底时最后几条消息就在这一带
+        // 这一带的列表只能与空列表时一模一样;400–460 在卡片上方,滚到底时最后几条消息就在这一带
         #expect(differingPixels(scrolled, empty, rows: 520..<580) == 0)
         #expect(differingPixels(scrolled, empty, rows: 400..<460) > 0)
     }
@@ -270,7 +270,7 @@ struct ChatWindowLayoutTests {
             UserDefaults.standard.removeObject(forKey: "NSWindow Frame VelaChatWindow")
         }
         window.setContentSize(size)
-        let host = window.contentView!
+        let host = try ChatWindowFixture.list(in: window)
         var frame = try Frame(host)
         for _ in 0..<20 { // 最多再等 6 秒
             try await Task.sleep(for: .seconds(0.3))

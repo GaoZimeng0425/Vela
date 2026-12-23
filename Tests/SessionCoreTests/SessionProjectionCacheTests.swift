@@ -335,8 +335,9 @@ struct ProjectionCacheWriteTests {
         let session = try world.store.create("fail-soft")
         try appendMark(session, ["x"])
         try appendTurnEnd(session, turn: 1)
+        // 两次写各由自己的任务发警告,谁先到不保证:都等到了再清障碍
         #expect(await waitFor { world.warnings.contains("turn/end write for \"fail-soft\" failed") })
-        #expect(world.warnings.contains("create write for \"fail-soft\" failed"))
+        #expect(await waitFor { world.warnings.contains("create write for \"fail-soft\" failed") })
         #expect(storedRecord(world.root, "fail-soft") == nil)
         // 障碍清掉后,下一个强制点自愈。
         try FileManager.default.removeItem(at: blocker)

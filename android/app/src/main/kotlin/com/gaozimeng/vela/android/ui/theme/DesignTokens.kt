@@ -83,12 +83,6 @@ object DesignTokens {
             /** colors.glass.shade-bottom · rgba(0, 0, 0, 0.55) */
             const val shadeBottom: Long = 0x8C000000L
 
-            /** colors.glass.raised-top · rgba(0, 0, 0, 0.36) */
-            const val raisedTop: Long = 0x5C000000L
-
-            /** colors.glass.raised-bottom · rgba(0, 0, 0, 0.46) */
-            const val raisedBottom: Long = 0x75000000L
-
             /** colors.glass.highlight · rgba(255, 255, 255, 0.16) */
             const val highlight: Long = 0x29FFFFFFL
 
