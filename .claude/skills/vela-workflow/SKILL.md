@@ -17,7 +17,7 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 | 组队 | 新功能、改 3 个以上文件、跨模块重构、改模块公开接口、安全或性能相关;命中任一条即组队 | 架构 → 编码 → 测试 → 评审流水线;写代码的代理各占一个 `git feat` worktree、文件范围不重叠;最后由主会话经 `git feat-done` 合并 |
 | 小修 | 不命中组队条件:1–2 个文件的修改、文档、配置、问答 | 直接改,改完交一个评审代理(「每个改动都要评审」照旧) |
 
-- **记忆只经 MCP 工具读写**。Ruflo 的记忆分两个文件:MCP 只读写 `.swarm/agentdb-memory.db`;CLI 的 `ruflo memory search` 只读 `.swarm/memory.db`,看不到 MCP 写的条目。两者的 `.swarm/` 都按进程当前目录定位,所以 **Claude Code 和 ZCode 一律在主检出启动**(子代理共用主会话的 MCP 进程,不受影响);在 `.worktree/<name>` 里启动的 Claude Code 会话会写进 worktree 自己的库,拆 worktree 时随之丢失。ZCode 的工具服务在启动命令里先挪到主检出(见上),记忆不分叉;但钩子照会话所在目录写 `.claude-flow/`,所以照旧在主检出启动。CLI 只用来排查,且回主检出跑;读 MCP 写的条目要加 `--path .swarm/agentdb-memory.db`。
+- **记忆只经 MCP 工具读写**。Ruflo 的记忆分两个文件:MCP 只读写 `.swarm/agentdb-memory.db`;CLI 的 `ruflo memory search` 只读 `.swarm/memory.db`,看不到 MCP 写的条目。两者的 `.swarm/` 都按进程当前目录定位,所以 **Claude Code 和 ZCode 一律在主检出启动**(子代理共用主会话的 MCP 进程,不受影响);在 `.worktree/<name>` 里启动的 Claude Code 会话会写进 worktree 自己的库,拆 worktree 时随之丢失。ZCode 的工具服务在启动命令里先挪到主检出(见 `ruflo-setup` 技能),记忆不分叉;但钩子照会话所在目录写 `.claude-flow/`,所以照旧在主检出启动。CLI 只用来排查,且回主检出跑;读 MCP 写的条目要加 `--path .swarm/agentdb-memory.db`。
 - **构建与测试**:构建用 `swift build`、测试用 `swift test`(跑法见下「Git 流程」:编码期间只跑本功能的最小测试,全量只由门禁跑)(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
 
 组队时的约束(原 `CLAUDE.md`):
