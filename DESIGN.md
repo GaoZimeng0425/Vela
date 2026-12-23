@@ -437,7 +437,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **控件的状态**:凡是自绘的控件(胶囊按钮、权限档选择器、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可叠,悬停时字从说明文字的灰提到主色。
 - **胶囊按钮**:一粒胶囊里的一个动作。字都是主色,颜色给图标和淡底:放行({components.button-release})是绿图标淡绿底,拒绝({components.button-refuse})是主色图标加填充底,始终允许({components.button-always})是琥珀图标琥珀淡底;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。悬停见「控件的状态」。
 - **徽标**:一粒胶囊里的一个词,字是主色,颜色在淡底上。「待放行」(前面多一个琥珀色的举手图标)是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
-- **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。颜色只给图标:标准档不抢眼,图标是说明文字的灰({components.chip});自动放行档的图标是橙的({components.chip-auto}),只读规划档的是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
+- **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。颜色只给图标:标准档不抢眼,图标是说明文字的灰({components.chip});自动放行档的图标是橙的({components.chip-auto}),只读规划档的是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。「颜色只给图标」是 Mac 的规则;手机的胶囊没有图标,颜色给字(见「Mobile (Android)」的「状态的字色」)。
 - **语音按钮**:一粒胶囊,空闲时是填充底(手机的输入条里还没有字时,它是当前最主要的动作,实心白底、图标用页面底色;有了字让给发送,退回白阶底),录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动(压在录音色上,深浅两种外观都是白的);转写中是 {components.voice-button-transcribing},点不了。
 - **发送按钮({components.button-send})**:有字可发时底提到最实的一档;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰,点不了。
 - **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止)只有符号本身那么大,样子同它们。
@@ -484,7 +484,9 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开,半径 20dp。更早的系统没有模糊,退成半透明:叠色、边与光照旧,只是不糊;浮层底下另带一道从透明到页面底色({colors.mobile.backdrop})的短渐变,内容滚进去时渐渐没入——顶上一道,输入条下一道更深,高度都从间距刻度推。
 2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
-3. **固定深色**:不跟随系统的浅色模式,颜色用文件头 `colors` 的固定值,叠色是 {colors.glass.shade-top} 到 {colors.glass.shade-bottom}。底固定是深的,所以状态的字仍可以与图标同色(琥珀、绿、红、蓝),第三级文字也还在用;上面「字不染色」只管 Mac。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
+3. **固定深色**:不跟随系统的浅色模式,颜色用文件头 `colors` 的固定值,叠色是 {colors.glass.shade-top} 到 {colors.glass.shade-bottom}。第三级文字仍在用。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
+
+**状态的字色**:底固定是深的,状态的字照旧与图标同色。「Colors」的「字不染色」,连同「Components」里胶囊按钮、徽标、权限档选择器几条的「字是主色」「颜色只给图标」,都只管 Mac;那几个组件条目里的字色也是 Mac 的。手机上:放行的字是 {colors.green},始终允许与「待放行」是 {colors.amber},「已派」「进行中」是 {colors.blue},「完成」是 {colors.green},「失败」是 {colors.red},拒绝是 {colors.primary};权限档胶囊与面板里的档名,标准档是 {colors.primary},自动放行档是 {colors.orange},只读规划档是 {colors.blue}。
 
 **次级页的页头**:从对话页进去的页(连接状态、任务看板、卡详情、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
 
