@@ -22,7 +22,10 @@ interface DictationEngine {
     /** 开始听;权限没给或引擎起不来回假,[fail] 给一句人话 */
     fun start(listener: DictationListener): Boolean
 
-    /** 不等识别收尾,现在就停(结果作废) */
+    /** 说完了:停止收音,已经听到的照样识别完、报上来 */
+    fun stop()
+
+    /** 这一次不要了:立刻停,之后什么都不再报 */
     fun cancel()
 
     /** 这份引擎不要了(离开组合) */
@@ -70,72 +73,72 @@ class DictationController(private val engine: DictationEngine) {
     /** 一段没听成时给一句人话(对话页的末尾提示行) */
     var onFailed: ((String) -> Unit)? = null
 
-    /** 开听那一刻输入框里的字:半截与整句都接在它后面 */
-    private var base = ""
+    /** 还没收尾的那一次听写(在听,或停了收音、整句还没到);收尾、出错、作废之后是 null */
+    private var current: Session? = null
 
-    /** 在听 = true:cancel 与重复 start 才有意义 */
-    private var listening = false
-
-    /** 这一段的字已经发出去了:识别服务收尾慢一拍,迟到的半截与整句都不再写进输入框 */
-    private var discarded = false
-
-    private val engineListener =
-        object : DictationListener {
-            override fun onPartial(text: String) {
-                if (discarded) return
-                onText?.invoke(composeDictatedText(base, text))
-            }
-
-            override fun onFinal(text: String) {
-                listening = false
-                _state.value = DictationState.Idle
-                if (text.isNotBlank() && !discarded) onText?.invoke(composeDictatedText(base, text))
-            }
-
-            override fun onLevel(level: Float) {
-                // 收了之后迟到的音量不算:不然按钮又亮回「在听」
-                if (listening) _state.value = DictationState.Listening(level)
-            }
-
-            override fun onError(text: String) {
-                listening = false
-                _state.value = DictationState.Idle
-                onFailed?.invoke(text)
-            }
+    /**
+     * 一次听写,从开听到收尾。识别服务收尾慢一拍,上一次的整句与出错可能在下一次开听之后才到:
+     * 每次开听各用各的监听者,不是 [current] 的一律不理,不用记「上一次作没作废」。
+     * [base] 是开听那一刻输入框里的字,半截与整句都接在它后面。
+     */
+    private inner class Session(private val base: String) : DictationListener {
+        override fun onPartial(text: String) {
+            if (current === this) onText?.invoke(composeDictatedText(base, text))
         }
 
-    /** 点一下语音按钮:空闲开听(拿当前输入框的文字垫底),在听就停。开不起来给一句人话 */
-    fun toggle(currentText: String) {
-        if (listening) {
-            engine.cancel()
-            listening = false
+        override fun onFinal(text: String) {
+            if (!finish()) return
+            if (text.isNotBlank()) onText?.invoke(composeDictatedText(base, text))
+        }
+
+        override fun onLevel(level: Float) {
+            // 停了收音之后迟到的音量不算:不然按钮又亮回「在听」
+            if (current === this && _state.value is DictationState.Listening) _state.value = DictationState.Listening(level)
+        }
+
+        override fun onError(text: String) {
+            if (finish()) onFailed?.invoke(text)
+        }
+
+        /** 这一次到头了;早就不是当前这一次的回假 */
+        private fun finish(): Boolean {
+            if (current !== this) return false
+            current = null
             _state.value = DictationState.Idle
+            return true
+        }
+    }
+
+    /**
+     * 点一下语音按钮:空闲开听(拿当前输入框的文字垫底);在听就停止收音,已经听到的识别完照样接进输入框。
+     * 开不起来给一句人话
+     */
+    fun toggle(currentText: String) {
+        if (_state.value is DictationState.Listening) {
+            _state.value = DictationState.Idle
+            engine.stop()
             return
         }
-        base = currentText
-        discarded = false
-        if (engine.start(engineListener)) {
-            listening = true
-            _state.value = DictationState.Listening(level = 0f)
-        } else {
-            listening = false
+        val session = Session(currentText)
+        current = session
+        _state.value = DictationState.Listening(level = 0f)
+        if (!engine.start(session) && current === session) {
+            current = null
             _state.value = DictationState.Idle
         }
     }
 
-    /** 输入框的字发出去了:在听就停,后面到的结果作废(不然刚发的那句会被写回输入框) */
+    /** 输入框的字发出去了:这一次作废,后面到的结果与出错都不理(不然刚发的那句会被写回输入框) */
     fun discard() {
-        if (listening) toggle("")
-        discarded = true
+        if (current == null) return
+        current = null
+        _state.value = DictationState.Idle
+        engine.cancel()
     }
 
-    /** 离开组合:在听的一并停 */
+    /** 离开组合:没收尾的一并作废 */
     fun shutdown() {
-        if (listening) {
-            engine.cancel()
-            listening = false
-        }
-        _state.value = DictationState.Idle
+        discard()
         engine.shutdown()
     }
 }
@@ -163,31 +166,32 @@ fun composeDictatedText(
 class SystemDictationEngine(private val context: Context) : DictationEngine {
     private val handler = Handler(Looper.getMainLooper())
 
-    /** 主线程上才许建与用;懒建,第一次按语音按钮才碰 */
+    /**
+     * 正在用的那一份,主线程上才许建与用。每次开听新建一份、丢掉旧的:系统的识别器只有一个监听者的位子,
+     * 接着用同一份的话,上一次迟到的结果会报给新的监听者
+     */
     private var recognizer: SpeechRecognizer? = null
 
-    private var listener: DictationListener? = null
-
-    private val recognitionListener =
+    private fun recognitionListener(listener: DictationListener) =
         object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
 
             override fun onRmsChanged(rmsdB: Float) {
                 // 系统给的响度大约在 -2 到 12 dB 之间:归一到 0..1 给声纹条
-                listener?.onLevel(((rmsdB + 2f) / 10f).coerceIn(0f, 1f))
+                listener.onLevel(((rmsdB + 2f) / 10f).coerceIn(0f, 1f))
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
-                text(partialResults)?.let { listener?.onPartial(it) }
+                text(partialResults)?.let { listener.onPartial(it) }
             }
 
             override fun onResults(results: Bundle?) {
-                listener?.onFinal(text(results).orEmpty())
+                listener.onFinal(text(results).orEmpty())
             }
 
             override fun onError(error: Int) {
                 Log.w(TAG, "听写出错:$error")
-                listener?.onError(errorText(error))
+                listener.onError(errorText(error))
             }
 
             override fun onBeginningOfSpeech() = Unit
@@ -202,17 +206,16 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
             ) = Unit
         }
 
-    override fun start(newListener: DictationListener): Boolean {
+    override fun start(listener: DictationListener): Boolean {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            newListener.onError("这台手机没有可用的语音识别。")
+            listener.onError("这台手机没有可用的语音识别。")
             return false
         }
-        listener = newListener
         onMain {
-            val current =
-                recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also { recognizer = it }
-            current.setRecognitionListener(recognitionListener)
-            current.startListening(
+            recognizer?.destroy()
+            val fresh = SpeechRecognizer.createSpeechRecognizer(context).also { recognizer = it }
+            fresh.setRecognitionListener(recognitionListener(listener))
+            fresh.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     // 半截流式给,听写才有跟着写的感觉
@@ -223,16 +226,18 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
         return true
     }
 
-    override fun cancel() {
+    override fun stop() {
         onMain { recognizer?.stopListening() }
     }
 
-    override fun shutdown() {
+    override fun cancel() {
         onMain {
             recognizer?.destroy()
             recognizer = null
         }
     }
+
+    override fun shutdown() = cancel()
 
     /** SpeechRecognizer 只许在主线程建与用;调用方不确定在哪个线程,都挪过去(引擎的回调本来就在主线程) */
     private fun onMain(work: () -> Unit) {

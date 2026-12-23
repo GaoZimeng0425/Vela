@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,8 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -32,6 +35,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -44,6 +48,7 @@ import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationEngine
 import com.gaozimeng.vela.android.voice.DictationListener
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -90,57 +95,60 @@ class ComposerBarTest {
         running: Boolean = false,
         options: List<PermissionModeOption> = OPTIONS,
         pageHeight: Dp = 760.dp,
+        fontScale: Float = 1f,
         pageContent: @Composable () -> Unit = {},
     ) {
         compose.setContent {
             val focusManager = LocalFocusManager.current
             var pickerOpen by remember { mutableStateOf(false) }
             BackHandler(enabled = pickerOpen) { pickerOpen = false }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(pageHeight)
-                    .background(Color.Black),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                if (tapAway) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .endEditingOnTap(focusManager)
-                            .testTag("page"),
-                        contentAlignment = Alignment.TopStart,
-                    ) {
-                        pageContent()
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(pageHeight)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    if (tapAway) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .endEditingOnTap(focusManager)
+                                .testTag("page"),
+                            contentAlignment = Alignment.TopStart,
+                        ) {
+                            pageContent()
+                        }
                     }
-                }
-                ComposerBar(
-                    running = running,
-                    mode = PermissionMode.PERMISSION_MODE_STANDARD,
-                    permissionOptions = options,
-                    effort = Effort.EFFORT_HIGH,
-                    efforts = EFFORTS,
-                    commands = null,
-                    dictation = remember { DictationController(engine) },
-                    onDictationFailed = { failures += it },
-                    onSend = { sent += it },
-                    onStop = { stopped += 1 },
-                    onOpenPicker = {
-                        focusManager.clearFocus()
-                        pickerOpen = true
-                    },
-                    autofocus = autofocus,
-                )
-                if (pickerOpen) {
-                    ComposerPickerSheet(
+                    ComposerBar(
+                        running = running,
                         mode = PermissionMode.PERMISSION_MODE_STANDARD,
                         permissionOptions = options,
                         effort = Effort.EFFORT_HIGH,
                         efforts = EFFORTS,
-                        onPickPermission = { pickedModes += it },
-                        onPickEffort = { pickedEfforts += it },
-                        onClose = { pickerOpen = false },
+                        commands = null,
+                        dictation = remember { DictationController(engine) },
+                        onDictationFailed = { failures += it },
+                        onSend = { sent += it },
+                        onStop = { stopped += 1 },
+                        onOpenPicker = {
+                            focusManager.clearFocus()
+                            pickerOpen = true
+                        },
+                        autofocus = autofocus,
                     )
+                    if (pickerOpen) {
+                        ComposerPickerSheet(
+                            mode = PermissionMode.PERMISSION_MODE_STANDARD,
+                            permissionOptions = options,
+                            effort = Effort.EFFORT_HIGH,
+                            efforts = EFFORTS,
+                            onPickPermission = { pickedModes += it },
+                            onPickEffort = { pickedEfforts += it },
+                            onClose = { pickerOpen = false },
+                        )
+                    }
                 }
             }
         }
@@ -290,6 +298,59 @@ class ComposerBarTest {
     }
 
     @Test
+    fun dictatingFromThePillShowsAllThatWasHeard() {
+        setBar()
+        compose.onNodeWithTag("composer-mic").performClick()
+
+        // 没拿焦点(键盘不起来),但长开了:听到的字看得全
+        assertEquals(px(104.dp), heightPx("composer-surface"))
+        compose.onNodeWithTag("composer-field").assertIsNotFocused()
+        compose.runOnIdle { engine.listener?.onFinal("把周报写了吧") }
+        assertEquals(px(56.dp), heightPx("composer-surface"))
+    }
+
+    @Test
+    fun typingAfterDictationGoesOnFromItsEnd() {
+        setBar()
+        compose.onNodeWithTag("composer-mic").performClick()
+        compose.runOnIdle { engine.listener?.onFinal("把周报写了") }
+
+        compose.onNodeWithTag("composer-field").performTextInput("吧")
+
+        compose.onNodeWithTag("composer-field").assertTextContains("把周报写了吧")
+    }
+
+    @Test
+    fun theSendKeyKeepsItsTouchTargetAtLargeFontSizes() {
+        setBar(autofocus = true, running = true, options = listOf(OPTIONS[1].toBuilder().setMode(PermissionMode.PERMISSION_MODE_STANDARD).build()), fontScale = 1.6f)
+        compose.onNodeWithTag("composer-field").performTextInput("把周报写了吧")
+        compose.onNodeWithTag("composer-mic").performClick()
+
+        val send = compose.onNodeWithTag("composer-send").getBoundsInRoot()
+        assertEquals(48.dp, send.right - send.left)
+    }
+
+    @Test
+    fun longTextStaysClearOfTheButtons() {
+        setBar(autofocus = true)
+        compose.onNodeWithTag("composer-field").performTextInput("一\n二\n三\n四")
+
+        val field = compose.onNodeWithTag("composer-field").getUnclippedBoundsInRoot()
+        val send = compose.onNodeWithTag("composer-send").getUnclippedBoundsInRoot()
+        assertTrue("输入框压住了按钮:${field.bottom} > ${send.top}", field.bottom <= send.top)
+    }
+
+    @Test
+    fun theMicSaysWhatTappingItDoesWhileListening() {
+        setBar()
+        compose.onNodeWithTag("composer-mic").assertContentDescriptionEquals("听写")
+
+        compose.onNodeWithTag("composer-mic").performClick()
+
+        compose.onNodeWithTag("composer-mic").assertContentDescriptionEquals("停止听写")
+    }
+
+    @Test
     fun stopStaysAwayWhenNothingRuns() {
         setBar()
 
@@ -401,11 +462,13 @@ private class FakeDictationEngine : DictationEngine {
     var cancels = 0
     var listener: DictationListener? = null
 
-    override fun start(newListener: DictationListener): Boolean {
-        listener = newListener
+    override fun start(listener: DictationListener): Boolean {
+        this.listener = listener
         starts += 1
         return true
     }
+
+    override fun stop() {}
 
     override fun cancel() {
         cancels += 1

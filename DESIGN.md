@@ -409,7 +409,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **胶囊按钮**:一粒胶囊里的一个动作。放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。悬停见「控件的状态」。
 - **徽标**:一粒胶囊里的一个词。「待放行」是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
 - **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。标准档不抢眼(就是 {components.chip});自动放行档的字是橙的({components.chip-auto}),只读规划档的字是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
-- **语音按钮**:一粒胶囊,空闲时是白阶底,录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动;转写中是 {components.voice-button-transcribing},点不了。
+- **语音按钮**:一粒胶囊,空闲时是白阶底(手机的输入条里还没有字时,它是当前最主要的动作,实心白底、图标用页面底色;有了字让给发送,退回白阶底),录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动;转写中是 {components.voice-button-transcribing},点不了。
 - **发送按钮({components.button-send})**:有字可发时白阶提到最高;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰,点不了。
 - **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止)只有符号本身那么大,样子同它们。
 - **状态点**:一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。

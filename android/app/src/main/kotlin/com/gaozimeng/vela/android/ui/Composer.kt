@@ -1,7 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -9,15 +8,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,6 +50,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangedIgnoreConsumed
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,9 +85,10 @@ import com.gaozimeng.vela.android.voice.MIC_DENIED_TEXT
  *
  * - **收起**(输入框没有焦点):一粒药丸,高 [ComposerCollapsedHeight]。左边一粒「+」,中间是输入框(占位「说点什么…」),
  *   右边是圆按钮:麦克风(没字时它是实心的那一粒——点一下就开始听写),有字时多一粒实心的发送,有一轮在跑时多一粒停止。
- * - **展开**(输入框拿到焦点):长成两层,圆角收到 {rounded.xl},上层是输入框,下层是「+」、权限档胶囊与右边那几粒。
+ * - **展开**(输入框拿到焦点,或在听写——听到的字要看得全):长成两层,圆角收到 {rounded.xl},上层是输入框,下层是「+」、权限档胶囊与右边那几粒。
  *   输入框是同一个节点,只挪位置,焦点不丢。
- * - **退出编辑**:点消息列表就收起([endEditingOnTap]),键盘收起时也收(按了返回键那一类)。
+ * - **退出编辑**:点消息列表就收起([endEditingOnTap]),键盘收起时也收(按了返回键那一类);命令弹窗开着时
+ *   收键盘不算退出,把地方让给弹窗。
  * - **命令弹窗**:打「/」或「$」浮在输入条正上方;只在编辑时开。
  * - **「权限与强度」**:「+」与权限档胶囊都去开那张面板([ComposerPickerSheet]),面板由对话页画在最上层。
  *
@@ -117,7 +116,11 @@ internal fun ComposerBar(
     /** 预览与测试用:一出来就让输入框拿到焦点,画的是展开的样子 */
     autofocus: Boolean = false,
 ) {
-    var text by rememberSaveable { mutableStateOf(initialText) }
+    // 连光标一起记:听写、命令、skill 改了字之后光标放到末尾,接着打字才接在后面
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length)))
+    }
+    val text = field.text
 
     /** 输入框有没有焦点:有就是「在编辑」,输入条展开 */
     var editing by remember { mutableStateOf(false) }
@@ -128,13 +131,16 @@ internal fun ComposerBar(
     val trigger = sheetTrigger(text)
     val open = editing && trigger != null && !dismissed
 
-    fun setText(next: String) {
-        if (sheetTrigger(next) != trigger) {
+    // 触发词与现在的 field 比,不与上面那个 trigger 比:听写的回调只在开头接一次,手里的 trigger 是旧的
+    fun setField(next: TextFieldValue) {
+        if (sheetTrigger(next.text) != sheetTrigger(field.text)) {
             dismissed = false
             stage = SheetStage.Commands
         }
-        text = next
+        field = next
     }
+
+    fun setText(next: String) = setField(TextFieldValue(next, TextRange(next.length)))
 
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -155,15 +161,17 @@ internal fun ComposerBar(
     }
 
     // 键盘自己收起来的时候(按返回键)也退出编辑:不然输入条展开着、光标闪着,键盘却没了。
-    // 先见过键盘再算——刚拿到焦点那一刻键盘还没起来,不能当成「收起了」
+    // 先见过键盘再算——刚拿到焦点那一刻键盘还没起来,不能当成「收起了」。
+    // 命令弹窗开着时先不退:收键盘多半是要看弹窗里剩下的行,返回键也还要靠它一步步退;等弹窗收了再退
     val imeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+    val sheetOpen by rememberUpdatedState(open)
     LaunchedEffect(editing) {
         if (!editing) return@LaunchedEffect
         var seen = false
-        snapshotFlow { imeVisible }.collect { visible ->
+        snapshotFlow { imeVisible to sheetOpen }.collect { (visible, sheet) ->
             if (visible) {
                 seen = true
-            } else if (seen) {
+            } else if (seen && !sheet) {
                 focusManager.clearFocus()
             }
         }
@@ -202,8 +210,9 @@ internal fun ComposerBar(
     val runCommand: (CommandKind) -> Unit = { kind ->
         when (kind) {
             CommandKind.Resume -> {
-                // 两步选:输入框里的词留着,弹窗原地换成旧对话列表
+                // 两步选:输入框里的词留着,弹窗原地换成旧对话列表;收着的药丸上按的,先回到编辑,弹窗才开得出来
                 stage = SheetStage.Resumes
+                if (!editing) focusRequester.requestFocus()
             }
 
             is CommandKind.SetEffort -> {
@@ -236,17 +245,18 @@ internal fun ComposerBar(
     val listening by remember(dictationState) { derivedStateOf { dictationState.value is DictationState.Listening } }
 
     // 收起与展开之间连着变(动效用 state-change 那一档):高度、圆角、输入框从按钮那一行升到上面
-    val corner by animateDpAsState(if (editing) DesignTokens.Radius.xl.dp else ComposerCollapsedHeight / 2, motion(DesignTokens.Motion.stateChange), label = "corner")
-    val height by animateDpAsState(if (editing) ComposerExpandedHeight else ComposerCollapsedHeight, motion(DesignTokens.Motion.stateChange), label = "height")
-    val fieldStart by animateDpAsState(if (editing) DesignTokens.Spacing.md.dp else ComposerCollapsedFieldStart, motion(DesignTokens.Motion.stateChange), label = "fieldStart")
-    val fieldLift by animateDpAsState(if (editing) TouchTarget else DesignTokens.Spacing.xs.dp, motion(DesignTokens.Motion.stateChange), label = "fieldLift")
+    val tall = editing || listening
+    val corner by animateDpAsState(if (tall) DesignTokens.Radius.xl.dp else ComposerCollapsedHeight / 2, motion(DesignTokens.Motion.stateChange), label = "corner")
+    val height by animateDpAsState(if (tall) ComposerExpandedHeight else ComposerCollapsedHeight, motion(DesignTokens.Motion.stateChange), label = "height")
+    val fieldStart by animateDpAsState(if (tall) DesignTokens.Spacing.md.dp else ComposerCollapsedFieldStart, motion(DesignTokens.Motion.stateChange), label = "fieldStart")
+    // 展开时抬过整行按钮(连它底下那一档):几行字的时候也不压着按钮的触控区
+    val fieldLift by animateDpAsState(if (tall) TouchTarget + DesignTokens.Spacing.xs.dp else DesignTokens.Spacing.xs.dp, motion(DesignTokens.Motion.stateChange), label = "fieldLift")
     // 收起时输入框与按钮同一行,右边让开按钮;展开时输入框独占上面,只留一档边
     val fieldEnd =
-        if (editing) {
+        if (tall) {
             DesignTokens.Spacing.md.dp
         } else {
-            DesignTokens.Spacing.xs.dp + TouchTarget * (1 + (if (hasText) 1 else 0) + (if (running) 1 else 0)) +
-                (if (listening) ComposerListeningWidth - ComposerButtonSize else 0.dp)
+            DesignTokens.Spacing.xs.dp + TouchTarget * (1 + (if (hasText) 1 else 0) + (if (running) 1 else 0))
         }
     val shape = RoundedCornerShape(corner)
 
@@ -320,22 +330,25 @@ internal fun ComposerBar(
                     onClick = onOpenPicker,
                     modifier = Modifier.testTag("composer-add"),
                 )
-                AnimatedVisibility(
-                    visible = editing && current != null,
-                    enter = fadeIn(motion(DesignTokens.Motion.stateChange)) + expandHorizontally(),
-                    exit = fadeOut(motion(DesignTokens.Motion.stateChange)) + shrinkHorizontally(),
-                ) {
-                    ComposerChip(
-                        text = current?.label.orEmpty().ifBlank { "权限档" },
-                        tint = permissionTint(mode),
-                        onClick = onOpenPicker,
-                        modifier =
-                        Modifier
-                            .padding(start = DesignTokens.Spacing.sm.dp)
-                            .testTag("composer-chip"),
-                    )
+                // 胶囊只用几粒按钮剩下的宽度,放不下就截字:系统字体调大时不能把发送键挤窄
+                Box(Modifier.weight(1f)) {
+                    // 写全名:外面那层 Row 也带一个同名的,在 Box 里直接写会认到它
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = tall && current != null,
+                        enter = fadeIn(motion(DesignTokens.Motion.stateChange)) + expandHorizontally(motion(DesignTokens.Motion.stateChange)),
+                        exit = fadeOut(motion(DesignTokens.Motion.stateChange)) + shrinkHorizontally(motion(DesignTokens.Motion.stateChange)),
+                    ) {
+                        ComposerChip(
+                            text = current?.label.orEmpty().ifBlank { "权限档" },
+                            tint = permissionTint(mode),
+                            onClick = onOpenPicker,
+                            modifier =
+                            Modifier
+                                .padding(start = DesignTokens.Spacing.sm.dp)
+                                .testTag("composer-chip"),
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
                 if (running) {
                     ComposerCircleButton(
                         icon = MaterialSymbols.StopCircle,
@@ -357,11 +370,10 @@ internal fun ComposerBar(
                         icon = MaterialSymbols.ArrowUpward,
                         contentDescription = "发送",
                         onClick = {
-                            // 命令弹窗开着、末尾那个词正好是它列出的一条命令时,发送键照 Mac 的回车:执行那条命令,
-                            // 不把「/new」当一句话发出去;对上好几行(/effort 后面没写档位)就执行排在最前的那一行;
-                            // 弹窗收着(按过返回)或对不上的照常发送——同 Mac 上按 Esc 收掉弹窗之后回车照发
+                            // 末尾那个词正好是一条命令时,发送键照 Mac 的回车:执行那条命令,不把「/new」当一句话发出去
+                            // ——点了别处、缩成药丸之后也一样;按返回收掉过弹窗的、对不上的照常发送,同 Mac 上按 Esc 之后回车照发
                             val matched =
-                                if (open && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
+                                if (!dismissed && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
                             when {
                                 matched.isEmpty() -> {
                                     dictation.discard()
@@ -381,33 +393,33 @@ internal fun ComposerBar(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = fieldStart, end = fieldEnd, top = DesignTokens.Spacing.xs.dp, bottom = fieldLift)
-                    .heightIn(min = TouchTarget)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { focusRequester.requestFocus() },
-                contentAlignment = Alignment.CenterStart,
+                    .padding(start = fieldStart, end = fieldEnd, top = DesignTokens.Spacing.xs.dp, bottom = fieldLift),
             ) {
-                if (text.isEmpty()) {
-                    Text(
-                        text = "说点什么…",
-                        style = VelaType.body,
-                        color = VelaColors.textTertiary,
-                        maxLines = 1,
-                    )
-                }
                 BasicTextField(
-                    value = text,
-                    onValueChange = { setText(it) },
+                    value = field,
+                    onValueChange = { setField(it) },
                     textStyle = VelaType.body.copy(color = VelaColors.primary),
                     cursorBrush = SolidColor(VelaColors.primary),
                     // 收起时只露一行;展开后最多长到这么多行,再多的在里面滚
-                    maxLines = if (editing) COMPOSER_MAX_LINES else 1,
+                    maxLines = if (tall) COMPOSER_MAX_LINES else 1,
+                    // 占位画在输入框里面:读屏念到的是同一个东西,点到占位也就是点到输入框
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (text.isEmpty()) {
+                                Text(text = "说点什么…", style = VelaType.body, color = VelaColors.textTertiary, maxLines = 1)
+                            }
+                            inner()
+                        }
+                    },
                     modifier =
                     Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { editing = it.isFocused }
+                        .heightIn(min = TouchTarget)
+                        .onFocusChanged {
+                            editing = it.isFocused
+                            // 退出编辑就从头来:下次点回来先看到命令列表,不接着上次的旧对话列表
+                            if (!it.isFocused) stage = SheetStage.Commands
+                        }
                         .focusRequester(focusRequester)
                         .testTag("composer-field"),
                 )

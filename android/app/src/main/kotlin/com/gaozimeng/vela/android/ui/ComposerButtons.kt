@@ -30,6 +30,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,7 +116,7 @@ internal fun ComposerChip(
                 .padding(horizontal = DesignTokens.Spacing.md.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = text, style = VelaType.label, color = tint, maxLines = 1)
+            Text(text = text, style = VelaType.label, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -173,7 +176,7 @@ private val BAR_GAP = 1.5.dp
 @Composable
 private fun VoiceBars(level: Float) {
     Row(
-        Modifier.testTag("composer-voice-bars"),
+        Modifier.testTag("composer-voice-bars").semantics { contentDescription = "停止听写" },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BAR_GAP),
     ) {

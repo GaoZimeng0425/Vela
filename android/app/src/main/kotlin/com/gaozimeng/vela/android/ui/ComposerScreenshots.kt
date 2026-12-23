@@ -63,10 +63,12 @@ private val efforts =
 private class PreviewDictationEngine : DictationEngine {
     var listener: DictationListener? = null
 
-    override fun start(newListener: DictationListener): Boolean {
-        listener = newListener
+    override fun start(listener: DictationListener): Boolean {
+        this.listener = listener
         return true
     }
+
+    override fun stop() {}
 
     override fun cancel() {}
 

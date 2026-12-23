@@ -45,6 +45,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -132,6 +133,9 @@ fun ChatScreen(
     var pickerOpen by remember { mutableStateOf(false) }
     BackHandler(enabled = pickerOpen) { pickerOpen = false }
 
+    // 面板开着时身后的页对读屏不存在:它看得见的只有面板,滑不进底下的列表与输入条
+    val behindPicker = if (pickerOpen) Modifier.clearAndSetSemantics {} else Modifier
+
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
 
     // 浮层的身后:API 31+ 且列表有内容时才把内容记进层、真的糊开;更早的系统退成短渐变
@@ -180,6 +184,7 @@ fun ChatScreen(
             modifier =
             Modifier
                 .fillMaxSize()
+                .then(behindPicker)
                 .endEditingOnTap(focusManager)
                 .recordForScrim(layer, blurEnabled),
         )
@@ -192,6 +197,7 @@ fun ChatScreen(
             Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .then(behindPicker)
                 .heightIn(min = TopFadeHeight)
                 .onSizeChanged { topBarHeight = it.height },
         ) {
@@ -210,7 +216,7 @@ fun ChatScreen(
             blurEnabled = blurEnabled,
             bottomInset = keyboard,
             onHeight = { inputBarHeight = it },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(behindPicker),
             approvals = {
                 ApprovalStack(
                     state = approvals,

@@ -14,14 +14,19 @@ class DictationTest {
     private class FakeEngine : DictationEngine {
         var startResult = true
         var listener: DictationListener? = null
+        var stops = 0
         var cancels = 0
         var shutdowns = 0
 
-        override fun start(newListener: DictationListener): Boolean {
-            listener = newListener
+        override fun start(listener: DictationListener): Boolean {
+            this.listener = listener
             // 真引擎起不来时先给一句人话再回假;替身照这个次序
-            if (!startResult) newListener.onError("这台手机没有可用的语音识别。")
+            if (!startResult) listener.onError("这台手机没有可用的语音识别。")
             return startResult
+        }
+
+        override fun stop() {
+            stops += 1
         }
 
         override fun cancel() {
@@ -140,17 +145,59 @@ class DictationTest {
         assertEquals(DictationState.Idle, controller.state.value)
     }
 
-    /** 在听时再按一下:停(结果作废),回到空闲 */
+    /** 在听时再按一下:停止收音、回到空闲;已经听到的识别完照样接进输入框 */
     @Test
-    fun togglingAgainCancels() {
+    fun togglingAgainStopsAndKeepsWhatWasHeard() {
         val engine = FakeEngine()
         val controller = DictationController(engine)
-        controller.toggle("")
+        var fieldText: String? = null
+        controller.onText = { fieldText = it }
+        controller.toggle("记一下")
 
         controller.toggle("")
-
-        assertEquals(1, engine.cancels)
+        assertEquals(1, engine.stops)
         assertEquals(DictationState.Idle, controller.state.value)
+
+        engine.emitFinal("三点开会")
+        assertEquals("记一下 三点开会", fieldText)
+    }
+
+    /** 发出去之后马上再听:上一段迟到的整句与出错都不算数,新的一段照常听着 */
+    @Test
+    fun aLateResultFromTheSentOneDoesNotReachTheNext() {
+        val engine = FakeEngine()
+        val controller = DictationController(engine)
+        val seen = mutableListOf<String>()
+        val failures = mutableListOf<String>()
+        controller.onText = { seen += it }
+        controller.onFailed = { failures += it }
+        controller.toggle("")
+        val sent = engine.listener
+        controller.discard()
+
+        controller.toggle("")
+        sent?.onPartial("把周报")
+        sent?.onFinal("把周报写了吧")
+        sent?.onError("没听清,再试一次")
+
+        assertEquals(emptyList<String>(), seen)
+        assertEquals(emptyList<String>(), failures)
+        assertEquals(DictationState.Listening(0f), controller.state.value)
+    }
+
+    /** 开着听、改成打字发出去了:识别服务随后报的「没听清」不出来 */
+    @Test
+    fun anErrorAfterSendingStaysQuiet() {
+        val engine = FakeEngine()
+        val controller = DictationController(engine)
+        val failures = mutableListOf<String>()
+        controller.onFailed = { failures += it }
+        controller.toggle("")
+        controller.discard()
+
+        engine.emitError("没听清,再试一次")
+
+        assertEquals(emptyList<String>(), failures)
     }
 
     /** 引擎起不来:不进在听,一句人话出去 */
