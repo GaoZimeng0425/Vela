@@ -77,4 +77,97 @@ struct GateCardPartsTests {
         ).frame(width: 364)).height
         #expect(long > short + 40)
     }
+
+    // MARK: - 命令块封顶,长的在块里滚(命令上限 2000 字、40 行)
+
+    private func lines(_ count: Int) -> String {
+        (1...count).map { "echo 第 \($0) 行" }.joined(separator: "\n")
+    }
+
+    /// 视图里的滚动区(没有就是 nil)
+    private func scrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
+    }
+
+    /// 放进一扇不显示的窗口里布局:不在窗口里时滚动区的内容还没摆开,量不出全文多高。窗口要拿着,放掉就量不到了
+    private func windowed<V: View>(_ view: V) -> (host: NSHostingView<V>, window: NSWindow) {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (host, window)
+    }
+
+    /// 与命令块一样排的一段字,不套滚动:量全文该有多高
+    private func plainHeight(_ command: String, _ size: GateCardSize) -> CGFloat {
+        self.size(Text(command).font(DesignTokens.Typography.mono).lineSpacing(size.commandLineSpacing)
+            .padding(size.blockInset).frame(maxWidth: .infinity, alignment: .leading).frame(width: 364)).height
+    }
+
+    @Test("短命令:块多高全看命令,不套滚动", arguments: [GateCardSize.regular, .compact])
+    func shortCommandKeepsItsHeight(size: GateCardSize) {
+        for count in [1, 2, 12] {
+            let question = self.size(GateReasonText(GateReason("执行命令?"), size: size).frame(width: 364)).height
+            let view = GateReasonText(GateReason("执行命令?\n" + lines(count)), size: size).frame(width: 364)
+            #expect(self.size(view).height == question + size.rowSpacing + plainHeight(lines(count), size), "\(count) 行")
+            let (host, window) = windowed(view)
+            withExtendedLifetime(window) { #expect(scrollView(in: host) == nil, "\(count) 行") }
+        }
+    }
+
+    @Test("40 行的命令:块封顶、全文在块里滚得到,三个按钮都在卡内", arguments: [GateCardSize.regular, .compact])
+    func longCommandScrollsInsideBlock(size: GateCardSize) throws {
+        final class Frames { var buttons = CGRect.zero }
+        let frames = Frames()
+        func card(_ command: String) -> some View {
+            VStack(alignment: .leading, spacing: size.rowSpacing) {
+                GateReasonText(GateReason("执行命令?\n" + command), size: size)
+                GateScopeText("命令头「echo」")
+                GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: {}, approve: {})
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("card")) } action: { frames.buttons = $0 }
+            }
+            .frame(width: 364)
+            .coordinateSpace(.named("card"))
+        }
+        let row = self.size(GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: {}, approve: {}))
+
+        let (host, window) = windowed(card(lines(40)))
+        defer { window.close() }
+        // 再长也不再长高:40 行与 20 行的卡一样高,比全文矮得多
+        #expect(host.fittingSize.height == self.size(card(lines(20))).height)
+        #expect(host.fittingSize.height < plainHeight(lines(40), size) - 200)
+        // 按钮那一排整排在卡内,没被压扁
+        #expect(frames.buttons.minY > 0 && frames.buttons.maxY <= host.bounds.height)
+        #expect(frames.buttons.height == row.height)
+        #expect(frames.buttons.minX >= 0 && frames.buttons.maxX <= host.bounds.width && row.width <= host.bounds.width)
+        // 全文都在滚动区里:内容和不套滚动时一样高,露出来的只是一截
+        let scroll = try #require(scrollView(in: host))
+        let document = try #require(scroll.documentView)
+        #expect(abs(document.frame.height - plainHeight(lines(40), size)) <= 1)
+        #expect(scroll.contentSize.height < document.frame.height / 2)
+        // 露出来的末行是半截:看得出下面还有,不会把 40 行当成 13 行
+        let line = (document.frame.height - size.blockInset * 2 + size.commandLineSpacing) / 40
+        let shown = (scroll.contentSize.height - size.blockInset) / line
+        #expect((0.3...0.7).contains(shown - shown.rounded(.down)), "露出 \(shown) 行")
+    }
+
+    @Test("滚到底之后换了一条长命令:从头显示,不停在上一条的位置")
+    func newCommandStartsFromTop() throws {
+        func view(_ name: String) -> some View {
+            GateReasonText(GateReason("执行命令?\n" + (1...40).map { "\(name) \($0)" }.joined(separator: "\n"))).frame(width: 364)
+        }
+        let (host, window) = windowed(view("first"))
+        defer { window.close() }
+        let before = try #require(scrollView(in: host))
+        before.contentView.scroll(to: NSPoint(x: 0, y: 200))
+        #expect(before.contentView.bounds.minY == 200)
+
+        host.rootView = view("second")
+        host.layoutSubtreeIfNeeded()
+        #expect(try #require(scrollView(in: host)).contentView.bounds.minY == 0)
+    }
 }

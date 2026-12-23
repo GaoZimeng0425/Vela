@@ -29,9 +29,11 @@ enum TaskBoardStartup {
         var reissued: [String] = []
         if let store {
             do {
-                for taskID in try UnfinishedTasks.find(in: store, onProblem: onProblem)
-                    where await hub.receive(restartFailure(taskID), from: BuiltinRoutes.appSource) != nil {
-                    reissued.append(taskID)
+                // 接在原来那条派活后面(和干活 Agent 自己交回结果一样),不另起一条链:主 Agent 被它叫醒后重派的任务,
+                // 根事件还是原来那句话或那个定时,来源照旧认得(ADR-0025 第 5 节)
+                for task in try UnfinishedTasks.find(in: store, onProblem: onProblem)
+                    where await hub.receive(restartFailure(task.taskID), from: BuiltinRoutes.appSource, after: task.dispatch) != nil {
+                    reissued.append(task.taskID)
                 }
             } catch {
                 onProblem(.error("启动时查没跑完的任务失败,这次不补发失败事件:\(error)", area: .storage))
@@ -75,27 +77,33 @@ enum TaskBoardStartup {
     }
 }
 
-/// 「有 task.<kind>、没有结果事件」的任务号(ADR-0024 4.6 第 6 条):判断在组装根,EventCore 只给查询。
+/// 「有 task.<kind>、没有结果事件」的任务(ADR-0024 4.6 第 6 条):判断在组装根,EventCore 只给查询。
 enum UnfinishedTasks {
+    /// 一件没跑完的任务:任务号,与派出它的那条事件(补发的失败接在它后面)
+    struct Item: Sendable, Equatable {
+        let taskID: String
+        let dispatch: SubscriberEvent
+    }
+
     /// 只看上次进程留下的事件(序号不大于启动界线,ADR-0023 第 10 节第 5 条):本次启动新写的派活不算没跑完。
-    static func find(in store: EventStore, onProblem: EventHub.ProblemHandler = { _ in }) throws -> [String] {
+    static func find(in store: EventStore, onProblem: EventHub.ProblemHandler = { _ in }) throws -> [Item] {
         try find(in: store.events(in: 0...store.startupBoundary), onProblem: onProblem)
     }
 
     /// 按任务事件的先后返回;读不出的事件报错跳过(拿不到它的任务号)。
-    static func find(in result: EventQueryResult, onProblem: EventHub.ProblemHandler = { _ in }) -> [String] {
+    static func find(in result: EventQueryResult, onProblem: EventHub.ProblemHandler = { _ in }) -> [Item] {
         for unreadable in result.unreadable {
             onProblem(.error("查没跑完的任务时有一条事件读不出,已跳过(序号 \(unreadable.seq.map(String.init) ?? "未知")):\(unreadable.reason)",
                              area: .storage))
         }
-        var dispatched: [String] = []
+        var dispatched: [Item] = []
         var seen = Set<String>()
         var finished = Set<String>()
         for event in result.events {
             guard let taskID = event.subject, let type = TaskEventType(event.type) else { continue }
-            if case .dispatch = type, seen.insert(taskID).inserted { dispatched.append(taskID) }
+            if case .dispatch = type, seen.insert(taskID).inserted { dispatched.append(Item(taskID: taskID, dispatch: event)) }
             if type.isResult { finished.insert(taskID) }
         }
-        return dispatched.filter { !finished.contains($0) }
+        return dispatched.filter { !finished.contains($0.taskID) }
     }
 }
