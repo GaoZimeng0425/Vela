@@ -36,7 +36,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 - **放行**:`TaskCardApprover`(`Sources/Session/TaskCardApprover.swift`)挂 `pending`,同一任务一次只挂一张,30 分钟超时按拒绝,运行被停按拒绝;**全程按任务号认,没有每次请求自己的编号**;状态浮窗恰好一件在等时也出按钮,本机两处先到者生效,后到的被静默忽略。
 - **任务**:`TaskLedger`(`Sources/TaskBoard/`)有 `cardChanges()` 流,卡上有列、步进、经手记录、用量;对话窗口用的 `ChatFeed.TaskEntry` 是它的子集。停止任务走 `WorkerAgentPool.stopFromCard`。
 - **命令**(`Sources/Vela/Chat/ComposerCommands.swift`):`/new` `/resume` `/stop` `/compact` `/settings` `/permission` `/model` `/effort` `/mcp` `/skills` `/tasks` `/pin` `/reload`;`$名字` 点名 skill 在服务端解析原文,客户端只要发原文。`/new` `/resume` `/compact` 在主 Agent 运行中答「正在进行」。
-- **权限档** `PermissionState` 全机一份、只在内存、每次启动回「标准」,有 `onChange`。
+- **权限档** `PermissionState` 全机一份,有 `onChange`;2026-12-23 起存盘,重启后仍是上次选的(ADR-0025)。
 
 ## 3. 架构
 

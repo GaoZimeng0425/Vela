@@ -44,11 +44,11 @@ struct PermissionMenuTests {
     func confirmPicksHighlighted() {
         var state = PermissionMenuState()
         state.isOpen = true
-        #expect(state.apply(.confirm) == .standard)
+        #expect(state.apply(.confirm) == .readOnly)
         #expect(!state.isOpen)
         state.isOpen = true
         _ = state.apply(.up)
-        #expect(state.apply(.confirm) == .readOnly)
+        #expect(state.apply(.confirm) == .autoApprove)
     }
 
     @Test("别的键不接管,照常发给输入框:字母、退格、Tab、空格、前删、左右箭头")

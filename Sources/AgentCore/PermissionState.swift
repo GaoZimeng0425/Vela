@@ -1,14 +1,15 @@
 import Foundation
 
-/// 权限档(ADR-0025):干活 Agent 的调用按哪一档把关。用户在对话窗口上现选,每次启动回到「标准」;
+/// 权限档(ADR-0025):干活 Agent 的调用按哪一档把关。用户在对话窗口上现选,重启后仍是上次选的;
 /// 只管当面来的任务(语音、打字、手机),Webhook、定时起头的一律按「标准」。
+/// 声明的次序就是选单里的次序(Mac 与手机同一份):从紧到松,越往下越开放
 public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
+    /// 只读规划:只留只看不动的工具,其余不给——没有沙箱,保证不了一条命令只读,跑脚本整个不可用
+    case readOnly
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard
     /// 自动放行:规则表要确认的也不问(规则表直接拒的照旧拒)
     case autoApprove
-    /// 只读规划:只留只看不动的工具,其余不给——没有沙箱,保证不了一条命令只读,跑脚本整个不可用
-    case readOnly
 
     public var title: String {
         switch self {
@@ -29,8 +30,8 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
 }
 
 /// 全机一份的权限设置:当前权限档 + 「始终允许」清单。
-/// 干活 Agent 每次门控裁决现读(锁保护:actor 与主线程都能同步读);档位只在内存里(启动即「标准」),
-/// 清单由组装根启动时读盘灌进来,变了之后由组装根落盘(`onChange`)。
+/// 干活 Agent 每次门控裁决现读(锁保护:actor 与主线程都能同步读);档位与清单都由组装根启动时读盘灌进来,
+/// 变了之后由组装根落盘(`onChange`)。
 public final class PermissionState: @unchecked Sendable {
     public enum Change: Sendable, Equatable {
         case mode(PermissionMode)
@@ -39,11 +40,12 @@ public final class PermissionState: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var current: PermissionMode = .standard
+    private var current: PermissionMode
     private var rules: Set<String>
     private var listeners: [UUID: @Sendable (Change) -> Void] = [:]
 
-    public init(alwaysRules: Set<String> = []) {
+    public init(mode: PermissionMode = .standard, alwaysRules: Set<String> = []) {
+        current = mode
         rules = alwaysRules
     }
 

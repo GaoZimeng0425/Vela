@@ -159,7 +159,7 @@ struct PhoneCommandSourceTests {
     @Test("切权限档:契约的取值换算成 Mac 的再写,三档全对(换算与 Mac 下发共用一份)")
     func setPermissionMode() async throws {
         let rig = Rig()
-        #expect(rig.permissions.mode == .standard) // 启动即「标准」
+        #expect(rig.permissions.mode == .standard)
         for (proto, mac) in [(Vela_Remote_V1_PermissionMode.autoApprove, PermissionMode.autoApprove),
                              (.readOnly, PermissionMode.readOnly),
                              (.standard, PermissionMode.standard)] {
