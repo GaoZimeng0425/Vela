@@ -10,5 +10,6 @@ console/
 memory-package.json
 mods/install.json
 
-# swarm_init 的运行时状态(2026-12-23)
+# swarm_init、task_create 的运行时状态(2026-12-23)
 swarm/
+tasks/
