@@ -17,7 +17,7 @@ struct BarFadeSnapshotTests {
             ? try ChatWindowFixture.conversation(rounds: 1, answer: Array(repeating: "同样的一行字,量它剩几成", count: 60).joined(separator: "  \n"))
             : try ChatWindowFixture.conversation(rounds: 16)
         try await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
-            try await WindowSnapshot.shoot(window, behind: behind, as: "chat-\(scene.rawValue)") {
+            let picture = try await WindowSnapshot.shoot(window, behind: behind, as: "chat-\(scene.rawValue)") {
                 let list = try #require(ChatWindowFixture.scrollViews(in: window).max { $0.frame.height < $1.frame.height }?.view)
                 // 等它先停到底,往上滚同样的一段才落在同一处:标题后面正好压着字
                 #expect(await TestWaits.untilOnMain {
@@ -26,6 +26,22 @@ struct BarFadeSnapshotTests {
                 })
                 await WindowSnapshot.wheel(list, upTo: scene == .top ? -list.contentInsets.top : list.contentView.bounds.minY - 210)
             }
+            if scene == .lines { try expectNoSeam(in: picture) }
+        }
+    }
+
+    /// 过渡的末尾(顶栏下沿 66 到过渡末尾 90,上下各多看一点)没有横着的缝:每一行像素的锐度,与往下三行字的同一位置(完整的)比,
+    /// 相邻两行像素之间不许一下跳很多。有缝的时候是从 0.6 一步跳到 1
+    private func expectNoSeam(in picture: NSBitmapImageRep) throws {
+        let linePitch: CGFloat = 19
+        let left: [(row: CGFloat, ratio: Double)] = try stride(from: CGFloat(60), through: 100, by: 0.5).compactMap { row in
+            let whole = try WindowSnapshot.sharpness(of: picture, row: row + linePitch * 3, columns: 110..<172)
+            guard whole > 0.03 else { return nil } // 两行字之间的空当,没有东西可比
+            return try (row, WindowSnapshot.sharpness(of: picture, row: row, columns: 110..<172) / whole)
+        }
+        #expect(left.count > 40, "\(left)")
+        for (upper, lower) in zip(left, left.dropFirst()) where lower.row - upper.row == 0.5 {
+            #expect(abs(lower.ratio - upper.ratio) < 0.15, "\(upper) → \(lower)")
         }
     }
 

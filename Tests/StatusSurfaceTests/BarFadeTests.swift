@@ -57,6 +57,23 @@ struct BarFadeTests {
         #expect(await TestWaits.untilOnMain { blurs(in: window) == [CGRect(x: 0, y: 0, width: 520, height: 90)] }, "\(blurs(in: window))")
     }
 
+    /// 条里的字按 1 倍分辨率重画,比外面的虚:下沿要是硬边,压在那儿的一行字会上半截虚、下半截清楚。
+    /// 糊开离屏画不出来,给条涂上白看它自己从哪儿到哪儿、多实;真截图上有没有缝见 BarFadeSnapshotTests
+    @Test("糊开的那一条没有硬边:越往下越透,到下沿正好透明")
+    func blurHasNoHardEdge() async throws {
+        let window = makeWindow()
+        defer { window.close() }
+        #expect(await TestWaits.untilOnMain { !blurStrips(in: window).isEmpty })
+        let strip = try #require(blurStrips(in: window).first)
+        strip.backgroundFilters = []
+        strip.layer?.backgroundColor = .white
+        let solid = try opacity(of: strip)
+        #expect(solid.count == 90)
+        #expect(solid.prefix(40).allSatisfy { $0 > 0.98 }, "标题那一行要糊透:\(solid)")
+        #expect(solid.last! < 0.05, "\(solid)")
+        #expect(zip(solid, solid.dropFirst()).allSatisfy { $0 >= $1 - 0.01 && $0 - $1 < 0.06 }, "\(solid)")
+    }
+
     // MARK: - 道具
 
     private func makeWindow(card: some View = EmptyView()) -> NSWindow {
@@ -107,14 +124,27 @@ struct BarFadeTests {
         }
     }
 
+    /// 只画这一条自己(不带外层的变淡),自上而下每一点高的地方有多实,0 到 1
+    private func opacity(of strip: NSView) throws -> [Double] {
+        let image = try #require(strip.bitmapImageRepForCachingDisplay(in: strip.bounds))
+        strip.cacheDisplay(in: strip.bounds, to: image)
+        let scale = CGFloat(image.pixelsHigh) / strip.bounds.height
+        return try (0..<Int(strip.bounds.height)).map { row in
+            try Double(#require(image.colorAt(x: image.pixelsWide / 2, y: Int(CGFloat(row) * scale))).alphaComponent)
+        }
+    }
+
     /// 窗口里带背景滤镜的那几条在哪(原点在左上角)
     private func blurs(in window: NSWindow) -> [CGRect] {
         guard let root = window.contentView else { return [] }
-        func find(_ view: NSView) -> [CGRect] {
-            let frame = view.convert(view.bounds, to: nil)
-            let flipped = CGRect(x: frame.minX, y: root.bounds.height - frame.maxY, width: frame.width, height: frame.height)
-            return (view.backgroundFilters.isEmpty ? [] : [flipped]) + view.subviews.flatMap(find)
+        return blurStrips(in: window).map { strip in
+            let frame = strip.convert(strip.bounds, to: nil)
+            return CGRect(x: frame.minX, y: root.bounds.height - frame.maxY, width: frame.width, height: frame.height)
         }
-        return find(root)
+    }
+
+    private func blurStrips(in window: NSWindow) -> [NSView] {
+        func find(_ view: NSView) -> [NSView] { (view.backgroundFilters.isEmpty ? [] : [view]) + view.subviews.flatMap(find) }
+        return window.contentView.map(find) ?? []
     }
 }

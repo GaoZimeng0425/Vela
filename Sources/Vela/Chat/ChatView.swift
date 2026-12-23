@@ -34,7 +34,7 @@ struct ChatView: View {
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State private var sentTurnID: Int?
-    /// 列表可视范围的高:顶栏下沿到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
+    /// 列表可视范围的高:顶栏底下那段过渡的末尾到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
     @State private var listHeight: CGFloat = 0
     @State private var scrollScratch = ScrollScratch()
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
@@ -151,7 +151,7 @@ struct ChatView: View {
                             case .turn(let turn):
                                 if let room = room(underSentTurn: turn, in: blocks) {
                                     // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
-                                    // 所以回复没写满一屏时这一轮的顶正好在顶栏下沿、列表不动;写满了这一轮高出可视范围,就跟着底走。
+                                    // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
                                     // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
                                     VStack(alignment: .leading, spacing: 0) {
                                         turnBody(turn)

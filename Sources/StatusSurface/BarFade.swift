@@ -105,27 +105,45 @@ private final class BarBlurAnchor: NSView {
 /// - 背景滤镜只认父层里已经画好的内容,所以得贴在滚动视图里面,放在旁边不起作用
 /// - 不裁进自己的边界,滤镜会作用到整个滚动视图
 /// - 滤镜按 1 倍分辨率算,盖到的字会发虚:所以只贴这一条,不挂在整个滚动视图上
+/// - 糊开的程度到下沿已经归零,字照样是虚的:条自己也得往下沿渐渐透明,露出底下原来的字,不然下沿是一道横着的硬缝
 /// - 遮罩要有限大小,按点取、原点在左上角
 private final class BarBlurStrip: NSView {
     /// 最上面糊多开
     private static let radius: Float = 4
+    /// 条自己从哪儿起往下渐渐透明(占条高的几成)
+    private static let solid: CGFloat = 0.5
+
+    private let edge = CAGradientLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layerUsesCoreImageFilters = true
         clipsToBounds = true
+        edge.colors = [CGColor.black, CGColor.black, CGColor.clear]
+        edge.locations = [0, NSNumber(value: Self.solid), 1]
+        edge.startPoint = CGPoint(x: 0.5, y: 0)
+        edge.endPoint = CGPoint(x: 0.5, y: 1)
+        layer?.mask = edge
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("不从 nib 建") }
+
+    /// 与滚动视图同向:遮罩的原点也就在左上角
+    override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func setFrameSize(_ size: NSSize) {
         let changed = size != frame.size
         super.setFrameSize(size)
-        if changed { backgroundFilters = Self.blur(size: size) }
+        guard changed else { return }
+        backgroundFilters = Self.blur(size: size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true) // 窗口拖大小时跟着走,不补动画
+        edge.frame = CGRect(origin: .zero, size: size)
+        CATransaction.commit()
     }
 
     private static func blur(size: NSSize) -> [CIFilter] {

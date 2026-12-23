@@ -13,8 +13,9 @@ enum WindowSnapshot {
     /// 图里窗口四周露出多少底窗
     private static let margin: CGFloat = 30
 
-    /// 把 `window` 摆到右下角、背后垫一块纯色,摆好场景(`arrange`)之后截成 `name`
-    static func shoot(_ window: NSWindow, behind: String, as name: String, arrange: () async throws -> Void) async throws {
+    /// 把 `window` 摆到右下角、背后垫一块纯色,摆好场景(`arrange`)之后截成 `name`;截下来的图也交回去
+    @discardableResult
+    static func shoot(_ window: NSWindow, behind: String, as name: String, arrange: () async throws -> Void) async throws -> NSBitmapImageRep {
         let directory = try #require(directory)
         let screen = try #require(NSScreen.main)
         let size = window.frame.size
@@ -30,7 +31,7 @@ enum WindowSnapshot {
         try await arrange()
         try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
         let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
-        try await capture([back, window], area: area, on: screen, to: directory.appendingPathComponent("\(tag)-\(name)-\(behind).png"))
+        return try await capture([back, window], area: area, on: screen, to: directory.appendingPathComponent("\(tag)-\(name)-\(behind).png"))
     }
 
     /// 往上滚到离最上面 `offset` 点处。滚轮事件直接交给列表(不发给系统),按「用户自己滚的」算,列表不会又跟回底
@@ -49,7 +50,7 @@ enum WindowSnapshot {
         list.reflectScrolledClipView(list.contentView)
     }
 
-    private static func capture(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws {
+    private static func capture(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws -> NSBitmapImageRep {
         let content = try await SCShareableContent.currentProcess
         let ids = Set(windows.map { CGWindowID($0.windowNumber) })
         let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
@@ -62,8 +63,20 @@ enum WindowSnapshot {
         config.height = Int(area.height * 2)
         config.showsCursor = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-        try png.write(to: file)
+        let picture = NSBitmapImageRep(cgImage: image)
+        try #require(picture.representation(using: .png, properties: [:])).write(to: file)
         #expect(content.windows.filter { ids.contains($0.windowID) }.count == windows.count)
+        return picture
+    }
+
+    /// 离窗口顶 `row`(点,可以是半点)的那一行像素有多锐:`columns`(点)里左右相邻两个像素亮度差的平均。不和上下行取平均:
+    /// 差一行像素的硬边,一平均就看不见了
+    static func sharpness(of picture: NSBitmapImageRep, row: CGFloat, columns: Range<CGFloat>) throws -> Double {
+        let y = Int((margin + row) * 2)
+        let light = try (Int((margin + columns.lowerBound) * 2)..<Int((margin + columns.upperBound) * 2)).map { x in
+            let color = try #require(picture.colorAt(x: x, y: y))
+            return Double(color.redComponent + color.greenComponent + color.blueComponent) / 3
+        }
+        return zip(light, light.dropFirst()).map { abs($0 - $1) }.reduce(0, +) / Double(light.count - 1)
     }
 }

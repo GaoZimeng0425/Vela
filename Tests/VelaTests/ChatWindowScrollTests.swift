@@ -99,7 +99,7 @@ struct ChatWindowScrollTests {
 
     // MARK: - 测试
 
-    @Test("发出的话贴到可视范围顶部:长对话里发一句,它落在顶栏下沿,位置与对话的第一句一模一样;短回复来了也不动")
+    @Test("发出的话贴到可视范围顶部:长对话里发一句,它紧挨顶栏底下那段过渡,位置与对话的第一句一模一样;短回复来了也不动")
     func sentInputSitsBelowHeader() async throws {
         let script = try longConversation(turns: 6)
         let feed = try followed(script)
