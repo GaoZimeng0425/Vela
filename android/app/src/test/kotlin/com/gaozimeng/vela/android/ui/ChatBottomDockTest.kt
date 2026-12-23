@@ -40,8 +40,14 @@ class ChatBottomDockTest {
     @get:Rule
     val compose = createComposeRule()
 
-    /** 画上底部那一叠:底下是留白的页,输入条 [InputFadeHeight] 高(与真的输入条同高),上面是 [cards] 张放行卡 */
-    private fun setDock(keyboard: Dp, cards: Int): Int {
+    /**
+     * 画上底部那一叠:底下是留白的页,输入条 [inputHeight] 高(默认与真的输入条同高),上面是 [cards] 张放行卡
+     */
+    private fun setDock(
+        keyboard: Dp,
+        cards: Int,
+        inputHeight: Dp = InputFadeHeight,
+    ): Int {
         var reportedHeight = -1
         compose.setContent {
             Box(
@@ -72,7 +78,7 @@ class ChatBottomDockTest {
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(InputFadeHeight)
+                                .height(inputHeight)
                                 .testTag("input"),
                         )
                     },
@@ -152,11 +158,25 @@ class ChatBottomDockTest {
         assertEquals(px(CARD_HEIGHT) + px(InputFadeHeight), reported)
     }
 
+    @Test
+    fun inputShorterThanTheFadeStillHugsTheBottom() {
+        // 输入条比那一叠的最低高度矮:多出来的留在输入条上面,输入条照旧贴着键盘
+        val reported = setDock(keyboard = KEYBOARD, cards = 0, inputHeight = SHORT_INPUT)
+
+        assertEquals(px(KEYBOARD), gapBelowPx("input"))
+        assertEquals(px(SHORT_INPUT), heightPx("input"))
+        // 报给列表的是那一叠的高度(最低一道渐变那么高),不是输入条自己的
+        assertEquals(px(InputFadeHeight), reported)
+    }
+
     private companion object {
         /** 一块常见的键盘(带候选栏)让出的高度 */
         val KEYBOARD = 300.dp
 
         /** 一张放行卡大概的高度(徽标、问的话、三个按钮、剩余时间) */
         val CARD_HEIGHT = 220.dp
+
+        /** 比一道渐变还矮的输入条(只有一行字的时候) */
+        val SHORT_INPUT = 40.dp
     }
 }

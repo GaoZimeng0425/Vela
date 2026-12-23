@@ -43,10 +43,25 @@ fun Modifier.recordForScrim(
     }
 
 /**
+ * 取层时整条录制层要往上挪多少。顶上的那条贴着屏幕顶,取层最上面这块,不用挪;底上的那条取层最下面这块。
+ * 底上的那条不贴屏幕底时(对话页底部那一叠垫在键盘上,[bottomLift] 是它的底边离屏幕底多远),
+ * 取层要跟着抬同样的距离:糊出来的才是它身后真正的那一块,不然糊到的是键盘底下的内容。
+ * [boxHeight] 是画的时候量的,带小数;[layerHeight]、[bottomLift] 是整像素。
+ */
+internal fun scrimLayerOffsetY(
+    fromTop: Boolean,
+    layerHeight: Int,
+    boxHeight: Float,
+    bottomLift: Int,
+): Float = if (fromTop) 0f else -(layerHeight - boxHeight - bottomLift)
+
+/**
  * 一条浮层的身后:整条宽、贴着屏幕的一条。API 31+ 且 [blurEnabled](底下确实有内容)时,
  * 从 [layer] 里画出自己这块(整条在屏幕顶上取 `fromTop = true`,在底上取 `false`),糊开;
  * 否则画 [fromTop] 定向的短渐变。模糊只糊「身后」那一块:它是单独的一层,[content]
  * (浮层自己的叠色、边与光)画在它上面,不参与模糊。
+ *
+ * [bottomLift]:底上的那条离屏幕底多远(px),被键盘或别的东西垫起来时给;顶上的那条不用。
  */
 @Composable
 fun ScrimBack(
@@ -54,6 +69,7 @@ fun ScrimBack(
     blurEnabled: Boolean,
     fromTop: Boolean,
     modifier: Modifier = Modifier,
+    bottomLift: Int = 0,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val blur = blurEnabled && layer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -70,8 +86,9 @@ fun ScrimBack(
                                 .asComposeRenderEffect()
                     }
                     .drawBehind {
-                        // 这一条贴着屏幕边:顶上的取层最上面这块,底下的取最下面这块
-                        val dy = if (fromTop) 0f else -layer!!.size.height + size.height
+                        // 这一条贴着屏幕边:顶上的取层最上面这块,底下的取最下面这块;
+                        // 底下的那条被垫起来时(键盘),取层跟着抬,见 scrimLayerOffsetY
+                        val dy = scrimLayerOffsetY(fromTop, layer!!.size.height, size.height, bottomLift)
                         translate(0f, dy) { drawLayer(layer) }
                     },
             )

@@ -177,7 +177,8 @@ private fun RowView(
                     card = card,
                     now = now,
                     onOpen = { onOpenTask(card.taskId) },
-                    modifier = modifier,
+                    // 上下留一档,与它替掉的占位、列表里别的行一样;卡自己不带外边距,不留会跟相邻的行贴死
+                    modifier = modifier.padding(vertical = DesignTokens.Spacing.xs.dp),
                 )
             } else {
                 GlassCard(modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {

@@ -267,7 +267,8 @@ fun ChatScreen(
  *   垫在身后那一层的外面:没有模糊的系统上那一层是从透明到底色的短渐变,连键盘那一段一起量进去的话
  *   渐变会被拉长到看不见,输入条身后的字就透出来了。
  * - **高度不够时**(键盘开着、放行卡又多):输入条先拿够自己的高度,放行卡用剩下的,放不下就在那一叠里滚;
- *   没有卡时放行那一块不占高度。
+ *   没有卡时放行那一块不占高度。这靠的是 Compose 的 Column 先量不带 weight 的子项、再量带 weight 的:
+ *   输入条不带,所以先拿到完整的约束;放行那一块带 weight。给 [input] 也套 weight 会让这个次序失效。
  * - [onHeight]:量出来的高度,不含键盘让出的那一段;列表的底部留白跟着它走。
  */
 @Composable
@@ -280,17 +281,25 @@ internal fun ChatBottomDock(
     approvals: @Composable ColumnScope.() -> Unit = {},
     input: @Composable () -> Unit = {},
 ) {
+    // 这一条的底边离屏幕底多远:有模糊的系统上取层要跟着抬,糊出来的才是这一叠身后的那一块
+    val lift = bottomInset.getBottom(LocalDensity.current)
     ScrimBack(
         layer = layer,
         blurEnabled = blurEnabled,
         fromTop = false,
+        bottomLift = lift,
         modifier =
         modifier
             .windowInsetsPadding(bottomInset)
             .heightIn(min = InputFadeHeight)
             .onSizeChanged { onHeight(it.height) },
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        // 贴底放:最少一道渐变那么高,内容比它矮时多出来的留给上面,输入条始终贴着这一叠的底
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter),
+        ) {
             Column(
                 Modifier
                     .weight(1f, fill = false)
