@@ -47,6 +47,35 @@ struct ChatWindowStepsTests {
         }
     }
 
+    @Test("审批卡、顶栏过渡、步骤行同屏互不压住:滚到底,最末一步整行在审批卡上方,露着的步骤照样点得开;翻到最上面,第一行从过渡以下开始")
+    func stepsClearCoverAndTopFade() async throws {
+        let steps = (1...14).map { Step(tool: "run_script", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: $0 == 14 ? .running : .ok) }
+        let feed = feed([
+            .user("整理一下", .text),
+            .tool(callID: "a", name: MainAgentTools.searchToolName, summary: "上次怎么分的", status: .ok("3 条")),
+            .tool(callID: "b", name: "mcp__pulse__create_note", summary: "分类办法", status: .ok("好")),
+            .task(taskID: "t1"),
+        ], tasks: [.init(taskID: "t1", kind: "desktop", instruction: "整理下载目录", stage: .awaitingApproval, steps: steps, journalID: "j1")])
+        try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: { "$ \($0) \($1)" }) { probe in
+            try await probe.clickWhenReady("任务,整理下载目录,等放行,当前:终端 第 14 步,已收起")
+            await probe.ask("t1", "执行命令?\n" + (1...10).map { "echo 第 \($0) 行" }.joined(separator: "\n"))
+            await probe.settles { probe.cover != nil }
+            let list = try #require(probe.list), cover = try #require(probe.cover)
+            probe.scroll(list, to: .maxY)
+            await probe.settles { probe.item("终端,第 14 步,进行中,已收起") != nil }
+            let last = try #require(probe.item("终端,第 14 步,进行中,已收起")).frame
+            #expect(last.maxY <= cover.minY, "\(last) \(cover)")
+            try await probe.clickWhenReady("终端,第 13 步,成功,已收起")
+            await probe.settles { probe.item("$ j1 c13") != nil }
+
+            probe.scroll(list, to: .minY)
+            await probe.settles { probe.item("整理一下") != nil }
+            let first = try #require(probe.item("整理一下")).frame, group = try #require(probe.item("已查阅 1 项,已调用工具 1 次,已结束,已收起")).frame
+            #expect(first.minY >= list.contentInsets.top && group.minY > first.maxY, "\(first) \(group) \(list.contentInsets.top)")
+            #expect(probe.cover == cover)
+        }
+    }
+
     @Test("工具组:没闭合时组头写最近一步,闭合后写统计;点开逐条列出,MCP 工具也在里面")
     func toolGroupReadable() async throws {
         let calls: [ChatFeed.Kind] = [
