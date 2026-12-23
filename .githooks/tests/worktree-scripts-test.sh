@@ -393,6 +393,24 @@ check "改动没恢复" grep -qx mine "$MAIN/app.txt"
 check "stash 里还有残留" [ -z "$(git -C "$MAIN" stash list)" ]
 check "锁没释放" lock_free
 
+begin "feat-done: 部署途中连 git merge 一起被打断,不留合并残留,重跑能补完"
+git -C "$MAIN" checkout -q -- app.txt
+mkfeat s5stash
+echo mine >>"$MAIN/app.txt"
+# 不用 pgrep:macOS 的 pgrep 默认不列自己的上级进程,而 git merge 正是上级
+printf 'p=$(cat "%s"); kill -TERM $(ps -axo pid=,ppid= | awk -v p="$p" "\\$2==p{print \\$1}") "$p"\n' "$lock" >"$T/hook.sh"
+run env FAKE_BUILD_HOOK="$T/hook.sh" sh -c 'cd "$1" && git feat-done s5stash' x "$MAIN"
+check "应按信号退出,rc=$rc" [ "$rc" = 143 ]
+check "没走到残留清理" has "构建被打断"
+check "合并没完成" git -C "$MAIN" cat-file -e develop:s5stash.txt
+refute "MERGE_HEAD 还在" git -C "$MAIN" rev-parse -q --verify MERGE_HEAD
+check "改动没恢复" grep -qx mine "$MAIN/app.txt"
+check "stash 里还有残留" [ -z "$(git -C "$MAIN" stash list)" ]
+run feat_done s5stash
+check "重跑没成,rc=$rc" [ "$rc" = 0 ]
+refute "worktree 还在" [ -e "$MAIN/.worktree/s5stash" ]
+check "没推送" [ "$(head_of "$ORIGIN")" = "$(head_of "$MAIN")" ]
+
 begin "feat-done: 合并停在冲突时不叠改动,提示 stash SHA"
 git -C "$MAIN" checkout -q -- app.txt
 mkfeat s3stash

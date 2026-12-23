@@ -105,9 +105,21 @@ restore_stash() {
   fi
 }
 
+# 构建中按 Ctrl-C:合并提交已经落下,git 却没来得及删 MERGE_HEAD。它是本次的分支、
+# 又已在 HEAD 历史里,就只是残留,清掉(不动工作区);不清的话改动不会恢复,下次合并也被拒。
+clear_merge_leftover() {
+  cm_head=$(git -C "$main_wt" rev-parse -q --verify MERGE_HEAD) || return 0
+  [ "$cm_head" = "$(git -C "$main_wt" rev-parse -q --verify "refs/heads/$branch")" ] || return 0
+  git -C "$main_wt" merge-base --is-ancestor "$cm_head" HEAD || return 0
+  git -C "$main_wt" merge --quit
+  echo "⚠️  合并已完成,但构建被打断、收尾没做完。重跑 git feat-done $name 只会补清理和推送,不会重新构建;" >&2
+  echo "    要部署另跑: (cd \"$main_wt\" && ./scripts/build-app.sh)" >&2
+}
+
 on_exit() {
   set +e # 终端断开时 echo 会失败,不能因此跳过恢复和放锁
   trap '' INT TERM HUP
+  clear_merge_leftover
   restore_stash
   flock_fd9 unlock
 }
