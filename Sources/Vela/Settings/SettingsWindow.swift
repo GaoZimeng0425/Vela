@@ -66,6 +66,8 @@ enum SettingsWindow {
     static func raise() {
         let chat = NSApp.windows.first { $0.isVisible && $0.delegate is ChatWindowController }
         follow(chat?.level ?? .normal)
+        // 缩放键变灰。不用 SwiftUI 的 windowResizeBehavior:它连拖边改大小一起禁掉(macOS 27.3 实测)
+        window?.standardWindowButton(.zoomButton)?.isEnabled = false
         window?.orderFrontRegardless()
     }
 
@@ -114,6 +116,9 @@ struct SettingsView: View {
                 .navigationTitle(current.title)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        // 最小化键变灰、不进全屏(苹果规范 settings.md › macOS);缩放键在 SettingsWindow.raise 里变灰
+        .windowMinimizeBehavior(.disabled)
+        .windowFullScreenBehavior(.disabled)
         .onAppear { SettingsWindow.bringToFront() }
         .onDisappear { SettingsWindow.didClose() }
     }
