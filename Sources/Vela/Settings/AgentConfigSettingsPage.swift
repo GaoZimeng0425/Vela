@@ -124,7 +124,7 @@ struct AgentConfigForm: View {
                 Text("MCP server")
             } footer: {
                 Text("定义在 ~/.vela/mcp.json。本地的由 Vela 拉起进程,远程的是一个 HTTP 地址;"
-                     + "在这里填的 token 存进钥匙串,文件里只留记号。")
+                    + "在这里填的 token 存进钥匙串,文件里只留记号。")
             }
             problems(model.mcpProblems, titled: "mcp.json 没有采用",
                      note: "上面显示的是上一份有效的定义;在这里保存会覆盖这个文件。")

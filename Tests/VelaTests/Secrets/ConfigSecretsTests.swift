@@ -21,6 +21,7 @@ struct ConfigSecretsTests {
         func upsert(_ item: KeychainItem) throws {
             try inner.upsert(KeychainItem(account: item.account, label: item.label, data: Data("坏了".utf8)))
         }
+
         func fetchAccounts() throws -> [String] { try inner.fetchAccounts() }
         func data(forAccount account: String) throws -> Data? { try inner.data(forAccount: account) }
         func delete(account: String) throws { try inner.delete(account: account) }
