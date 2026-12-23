@@ -67,11 +67,15 @@ struct ZcodeRufloWiringTests {
         let args = try #require(zcode["args"] as? [String])
         #expect(args == [".zcode/ruflo-mcp.sh"])
         #expect(args.allSatisfy { !$0.contains(" ") })
+        // 2026-12-22 被改写的配置还给服务加了 `enabled: false`,整个服务不再启动;提交版里不能有这一项,有也只能是 true
+        #expect(zcode["enabled"] == nil || zcode["enabled"] as? Bool == true)
         // 脚本起的是 .mcp.json 那边同一条命令,并多做两件事:先挪到仓库主目录(ZCode 没有不自动启动的开关,
         // 会话开在工作树里也会起一份,而 Ruflo 的记忆库按进程当前目录找 .swarm/;「git 的公共目录」的上一层就是主检出);
         // PATH 上没有 node 时用 ZCode 自带的那个(`ruflo` 的第一行是 `#!/usr/bin/env node`)
         let script = try String(contentsOf: Self.root.appendingPathComponent(".zcode/ruflo-mcp.sh"), encoding: .utf8)
+        // 两支都起 .mcp.json 那条命令:PATH 上有 node 直接起,没有就用 ZCode 自带的 node 起
         #expect(script.contains("exec \"\(command)\" \(arguments.joined(separator: " "))"))
+        #expect(script.contains("\"$NODE\" \"\(command)\" \(arguments.joined(separator: " "))"))
         #expect(script.contains("git rev-parse --git-common-dir"))
         #expect(script.contains("/.zcode/server/releases/*/runtime/node"))
         #expect(zcode["env"] as? [String: String] == claude["env"] as? [String: String])

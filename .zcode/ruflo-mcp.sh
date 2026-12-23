@@ -13,12 +13,12 @@
 #    那一步、自己补上。ZCode 自带的 node 在 `~/.zcode/server/releases/<版本>/runtime/node`,这里取修改时间最新的一份;
 #    它换了目录这里要跟着改。
 #
-# 能活多久:脚本自己不等待、不重试,走到最后一行就换成 Ruflo 的服务进程;之后它的生死跟着 ZCode 的这条连接,
-# 不归这个脚本管。
+# 能活多久:脚本自己不等待、不重试,走到最后一行脚本就不在了,换成 Ruflo 的服务进程本身;它什么时候停由 ZCode 那头的
+# 连接决定(没验过 ZCode 在会话结束时怎么停它),不归这个脚本管。
 set -eu
 
 P="${ZCODE_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}"
-cd "$P" 2>/dev/null || true
+cd "$P" 2>/dev/null || echo "ruflo-mcp: 进不去项目目录 $P,按当前目录起" >&2
 G="$(git rev-parse --git-common-dir 2>/dev/null || true)"
 [ -n "$G" ] && cd "$G/.." 2>/dev/null || true
 
