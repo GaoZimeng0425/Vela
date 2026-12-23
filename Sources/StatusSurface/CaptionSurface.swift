@@ -253,7 +253,7 @@ private struct ToolRoll: View {
 
 /// 放行卡与其余形态同一张墨玻璃(ADR-0027):要你确认靠琥珀色的「待放行」徽标、举手的图标与那排按钮,不靠换底色;
 /// 命令放进白阶圆角块。问的话与命令、范围说明、一排按钮是两处共用的零件
-/// (GateCardParts.swift):对话窗口任务卡上的放行条用同一套,小一号
+/// (GateCardParts.swift):对话窗口里盖住输入卡片的审批卡、任务面板里的放行条用同一套,小一号
 private struct GateCard: View {
     let model: CaptionModel
 

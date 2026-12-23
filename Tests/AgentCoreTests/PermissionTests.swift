@@ -136,6 +136,21 @@ struct GatedPermissionsTests {
         #expect(log.all[0].ruleID == "run-script:rm -rf build")
     }
 
+    @Test("自动放行档:1376 字、12 行的命令直接执行;超出上限的、带零宽或双向控制字符的照旧拒")
+    func autoApproveLongCommand() async throws {
+        let inner = Inner()
+        let approver = Approver(.denied)
+        let gated = executor(inner, approver, PermissionState(mode: .autoApprove), log: DecisionLog())
+        let lines = Array(repeating: String(repeating: "x", count: 113), count: 11) + [String(repeating: "y", count: 122)]
+        #expect(try await gated.execute(script(lines.joined(separator: "\n"))).ok)
+        #expect(inner.count == 1)
+        let refused = [String(repeating: "x", count: 2_001), Array(repeating: "echo", count: 41).joined(separator: "\n"),
+                       "rm\u{200B} -rf ~", "echo ok\u{202E}fdm- mr"]
+        for command in refused { #expect(try await gated.execute(script(command)).ok == false) }
+        #expect(inner.count == 1)
+        #expect(approver.askedRules.isEmpty)
+    }
+
     @Test("对上「始终允许」清单的:不问就过,记下清单里那一条")
     func alwaysListPasses() async throws {
         let inner = Inner()

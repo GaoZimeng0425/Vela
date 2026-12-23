@@ -91,24 +91,23 @@ final class PhoneConversationSource: RemoteConversationSource {
                 rows += loose.map { row($0, placement: .loose) }
             case .turn(let turn):
                 blockStarts.insert(Int64(turn.firstID))
-                for item in turn.items {
+                for (index, item) in turn.items.enumerated() {
                     switch item {
                     case .shown(let message):
                         rows.append(row(message, placement: .shown, turnID: Int64(turn.firstID)))
                     case .history(let segment):
-                        // 一段过程:连着的、认得类别的工具行(≥2 行)合成一组,组里每行带 ToolGroup
+                        // 一段过程:连着的工具行(≥2 行)合成一组,组里每行带 ToolGroup
                         let segmentID = Int64(segment.first?.id ?? 0)
-                        for grouped in ChatToolGroups.items(in: segment) {
+                        for grouped in ChatToolGroups.items(in: segment, openEnd: turn.isOpenEnd(at: index)) {
                             switch grouped {
                             case .row(let message):
                                 rows.append(row(message, placement: .process, turnID: Int64(turn.firstID), segmentID: segmentID))
-                            case .group(let groupMessages, let categories):
+                            case .group(let groupMessages, let categories, let closed):
                                 let group = Vela_Remote_V1_ToolGroup.with {
                                     $0.groupID = Int64(groupMessages[0].id)
-                                    $0.summary = ChatToolCategory.summary(of: categories, done: !turn.isRunning)
-                                    if let category = ChatToolCategory.leadingCategory(for: categories) {
-                                        $0.icon = Self.proto(category)
-                                    }
+                                    $0.summary = ChatToolGroups.header(of: groupMessages, categories: categories, closed: closed)
+                                    $0.icon = Self.proto(ChatToolCategory.leadingCategory(for: categories))
+                                    $0.open = !closed
                                 }
                                 rows += groupMessages.map {
                                     row($0, placement: .process, turnID: Int64(turn.firstID), segmentID: segmentID, toolGroup: group)
@@ -228,6 +227,7 @@ final class PhoneConversationSource: RemoteConversationSource {
                 $0.tool.callID = callID
                 $0.tool.name = name
                 $0.tool.summary = summary
+                $0.tool.action = ToolActivity.action(of: name)
                 switch status {
                 case .running:
                     $0.tool.status = .running // RUNNING 的 result 为空
@@ -276,6 +276,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         case .lookUp: .lookUp
         case .task: .task
         case .note: .note
+        case .other: .other
         }
     }
 

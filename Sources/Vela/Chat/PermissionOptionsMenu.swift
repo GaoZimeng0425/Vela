@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
 /// 不用系统菜单:它会把后面卡片的颜色透上来;自绘的底与输入卡片同一张玻璃(RaisedGlassCard),样子照 ZCode 的模式菜单。
-/// 下拉单与「点别处收起」画在对话窗口内容那一层(见 ChatView.permissionMenuLayer),这里只管胶囊、把自己的位置报上去。
+/// 下拉单与「点别处收起」画在对话窗口内容那一层、按输入卡片的位置摆(见 ChatView.permissionMenuLayer),这里只管胶囊。
 /// 只管当面发起的任务;定时、Webhook 起头的任务始终按「标准」。选了就存下(PermissionModeStore),重启后仍是这一档。
 struct PermissionOptionsMenu: View {
     @ObservedObject var options: PermissionOptions
@@ -30,7 +30,6 @@ struct PermissionOptionsMenu: View {
         }
         // 下拉单开着时胶囊保持悬停的样子(isOn)
         .buttonStyle(CapsuleButtonStyle(fill: DesignTokens.Colors.fillHover, isOn: isOpen))
-        .anchorPreference(key: PermissionMenuAnchorKey.self, value: .bounds) { $0 }
         // 「定时与 Webhook 起头的任务始终按标准」原先写在系统菜单脚注里;下拉单照 ZCode 不带脚注,挪到这里
         .help("权限档:\(options.mode.title)——\(options.mode.detail)。定时与 Webhook 起头的任务始终按「标准」")
         .accessibilityLabel("权限档")
@@ -53,15 +52,6 @@ struct PermissionOptionsMenu: View {
         case .autoApprove: "checkmark.shield"
         case .readOnly: "eye"
         }
-    }
-}
-
-/// 胶囊在窗口里的位置:下拉单按它定位
-struct PermissionMenuAnchorKey: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
     }
 }
 

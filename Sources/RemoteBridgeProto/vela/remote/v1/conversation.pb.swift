@@ -229,6 +229,9 @@ public nonisolated enum Vela_Remote_V1_ToolCategory: SwiftProtobuf.Enum, Swift.C
 
   /// 记下来
   case note // = 3
+
+  /// 认不出类别的(MCP 等)
+  case other // = 4
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -241,6 +244,7 @@ public nonisolated enum Vela_Remote_V1_ToolCategory: SwiftProtobuf.Enum, Swift.C
     case 1: self = .lookUp
     case 2: self = .task
     case 3: self = .note
+    case 4: self = .other
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -251,6 +255,7 @@ public nonisolated enum Vela_Remote_V1_ToolCategory: SwiftProtobuf.Enum, Swift.C
     case .lookUp: return 1
     case .task: return 2
     case .note: return 3
+    case .other: return 4
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -261,6 +266,7 @@ public nonisolated enum Vela_Remote_V1_ToolCategory: SwiftProtobuf.Enum, Swift.C
     .lookUp,
     .task,
     .note,
+    .other,
   ]
 
 }
@@ -790,15 +796,19 @@ public nonisolated struct Vela_Remote_V1_ToolCall: Sendable {
 
   public var callID: String = String()
 
+  /// 工具的内部名;有 action 时不显示
   public var name: String = String()
 
-  /// 一句话说明
+  /// 这一步的说明:模型写的描述,或命令、查询词这类目标;可空
   public var summary: String = String()
 
   public var status: Vela_Remote_V1_ToolStatus = .unspecified
 
   /// OK / FAILED 时那一句结果(Mac 原样);RUNNING 为空
   public var result: String = String()
+
+  /// 动作名,人话,如「翻记录」;空 = 旧的 Mac 没发,显示 name
+  public var action: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -891,7 +901,7 @@ public nonisolated struct Vela_Remote_V1_RowGrouping: Sendable {
   fileprivate var _turn: Vela_Remote_V1_TurnHeader? = nil
 }
 
-/// 工具组:一段过程里连着的、认得类别的工具行(至少两行)并成一组,默认收起。
+/// 工具组:一段过程里连着的工具行(至少两行,不分类别)并成一组,默认收起;中间的文字、任务卡、提示行断组。
 public nonisolated struct Vela_Remote_V1_ToolGroup: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -900,11 +910,14 @@ public nonisolated struct Vela_Remote_V1_ToolGroup: Sendable {
   /// 组首行的行号
   public var groupID: Int64 = 0
 
-  /// 组头文字,如「已查阅 2 项,已操作任务 1 次」(轮还在跑时不带「已」)
+  /// 组头文字。还没闭合(open)时是最近一步的「动作名 说明」;闭合后是统计,如「已查阅 2 项,已操作任务 1 次」
   public var summary: String = String()
 
-  /// 组头图标取哪一类(一组有好几类时 Mac 按任务 > 记下 > 查阅 选好)
+  /// 组头图标取哪一类(一组有好几类时 Mac 按任务 > 记下 > 查阅 > 其他 选好)
   public var icon: Vela_Remote_V1_ToolCategory = .unspecified
+
+  /// 还没闭合:在跑的轮里、后面还没有别的内容,下一次调用还会并进来
+  public var `open`: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -955,7 +968,7 @@ nonisolated extension Vela_Remote_V1_RowPlacement: SwiftProtobuf._ProtoNameProvi
 }
 
 nonisolated extension Vela_Remote_V1_ToolCategory: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TOOL_CATEGORY_UNSPECIFIED\0\u{1}TOOL_CATEGORY_LOOK_UP\0\u{1}TOOL_CATEGORY_TASK\0\u{1}TOOL_CATEGORY_NOTE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TOOL_CATEGORY_UNSPECIFIED\0\u{1}TOOL_CATEGORY_LOOK_UP\0\u{1}TOOL_CATEGORY_TASK\0\u{1}TOOL_CATEGORY_NOTE\0\u{1}TOOL_CATEGORY_OTHER\0")
 }
 
 nonisolated extension Vela_Remote_V1_OpenConversationRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -1848,7 +1861,7 @@ nonisolated extension Vela_Remote_V1_AssistantReply: SwiftProtobuf.Message, Swif
 
 nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ToolCall"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}call_id\0\u{1}name\0\u{1}summary\0\u{1}status\0\u{1}result\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}call_id\0\u{1}name\0\u{1}summary\0\u{1}status\0\u{1}result\0\u{1}action\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1861,6 +1874,7 @@ nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProto
       case 3: try { try decoder.decodeSingularStringField(value: &self.summary) }()
       case 4: try { try decoder.decodeSingularEnumField(value: &self.status) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.result) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.action) }()
       default: break
       }
     }
@@ -1882,6 +1896,9 @@ nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProto
     if !self.result.isEmpty {
       try visitor.visitSingularStringField(value: self.result, fieldNumber: 5)
     }
+    if !self.action.isEmpty {
+      try visitor.visitSingularStringField(value: self.action, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1891,6 +1908,7 @@ nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProto
     if lhs.summary != rhs.summary {return false}
     if lhs.status != rhs.status {return false}
     if lhs.result != rhs.result {return false}
+    if lhs.action != rhs.action {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2052,7 +2070,7 @@ nonisolated extension Vela_Remote_V1_RowGrouping: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Vela_Remote_V1_ToolGroup: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ToolGroup"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}group_id\0\u{1}summary\0\u{1}icon\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}group_id\0\u{1}summary\0\u{1}icon\0\u{1}open\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2063,6 +2081,7 @@ nonisolated extension Vela_Remote_V1_ToolGroup: SwiftProtobuf.Message, SwiftProt
       case 1: try { try decoder.decodeSingularInt64Field(value: &self.groupID) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.summary) }()
       case 3: try { try decoder.decodeSingularEnumField(value: &self.icon) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.`open`) }()
       default: break
       }
     }
@@ -2078,6 +2097,9 @@ nonisolated extension Vela_Remote_V1_ToolGroup: SwiftProtobuf.Message, SwiftProt
     if self.icon != .unspecified {
       try visitor.visitSingularEnumField(value: self.icon, fieldNumber: 3)
     }
+    if self.`open` != false {
+      try visitor.visitSingularBoolField(value: self.`open`, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2085,6 +2107,7 @@ nonisolated extension Vela_Remote_V1_ToolGroup: SwiftProtobuf.Message, SwiftProt
     if lhs.groupID != rhs.groupID {return false}
     if lhs.summary != rhs.summary {return false}
     if lhs.icon != rhs.icon {return false}
+    if lhs.`open` != rhs.`open` {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

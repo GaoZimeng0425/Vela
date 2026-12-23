@@ -16,12 +16,15 @@ struct ConfigSecrets: Sendable {
         /// 按地址的来源存:换了主机就取不到,不会把令牌发给新主机
         case mcpHeader(server: String, origin: String, field: String)
         case mcpVariable(server: String, field: String)
+        /// 网页登录换来的令牌(ADR-0018),也按地址的来源存。配置文件里没有它的记号
+        case mcpLogin(server: String, origin: String)
 
         var account: String {
             switch self {
             case .webhook(let name): "webhook/\(name)"
             case .mcpHeader(let server, let origin, let field): "mcp/\(server)/header/\(origin)/\(field)"
             case .mcpVariable(let server, let field): "mcp/\(server)/env/\(field)"
+            case .mcpLogin(let server, let origin): "mcp/\(server)/login/\(origin)"
             }
         }
 
@@ -30,7 +33,15 @@ struct ConfigSecrets: Sendable {
             switch self {
             case .webhook(let name): "Vela Webhook 密钥(\(name))"
             case .mcpHeader(let server, _, let field), .mcpVariable(let server, let field): "Vela MCP 密钥(\(server) 的 \(field))"
+            case .mcpLogin(let server, _): "Vela MCP 登录(\(server))"
             }
+        }
+
+        /// 这一格的值里要盯着的:登录那一条是一份 JSON,盯里面的两个令牌
+        fileprivate func secrets(in value: String) -> [String] {
+            guard case .mcpLogin = self else { return [value] }
+            let record = try? JSONDecoder().decode(MCPLoginRecord.self, from: Data(value.utf8))
+            return [record?.accessToken, record?.refreshToken].compactMap(\.self)
         }
     }
 
@@ -43,7 +54,7 @@ struct ConfigSecrets: Sendable {
         do {
             guard let data = try store.data(forAccount: slot.account) else { return nil }
             let value = String(decoding: data, as: UTF8.self)
-            onValue(value)
+            slot.secrets(in: value).forEach(onValue)
             return value
         } catch {
             throw Unreadable(reason: ModelKeyError.describe(error))
@@ -64,7 +75,7 @@ struct ConfigSecrets: Sendable {
                 touched.append((slot, try store.data(forAccount: slot.account)))
                 try put(Data(value.utf8), in: slot)
                 guard try store.data(forAccount: slot.account) == Data(value.utf8) else { throw KeychainError(status: errSecDecode) }
-                onValue(value)
+                slot.secrets(in: value).forEach(onValue)
             }
         } catch {
             restore(touched)

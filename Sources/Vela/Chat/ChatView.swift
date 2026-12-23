@@ -17,7 +17,7 @@ struct ChatView: View {
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
     let onClose: () -> Void
-    /// 任务卡上的放行、停止与读步骤全文(组装根接线;默认不出按钮)
+    /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
     var permissions: PermissionOptions?
@@ -37,8 +37,11 @@ struct ChatView: View {
     /// 列表可视范围的高:顶栏底下那段过渡的末尾到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
     @State private var listHeight: CGFloat = 0
     @State private var scrollScratch = ScrollScratch()
+    /// 审批卡比输入卡片高出多少(没有审批就是 0):列表末尾多留这么多空,最末一条才滚得到卡的上方。
+    /// 留在内容里、不算进底部的安全区:窗口最小时顶栏加上它比窗口还高,输入卡片会被挤下去,卡跟着错位
+    @State private var coverOverhang: CGFloat = 0
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
-    /// 点窗口里任何别处都要收起;胶囊在输入卡片里,只把自己的位置报上来
+    /// 点窗口里任何别处都要收起;它按输入卡片的位置摆,胶囊只管开合
     @State private var permissionMenu = PermissionMenuState()
     @State private var permissionMenuKeys = PermissionMenuKeys()
 
@@ -46,6 +49,10 @@ struct ChatView: View {
         messageList
             .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
             .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
+            .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
+                composerMenu?.close()
+                permissionMenu.isOpen = false
+            })
             // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
             // GlassCard 只画底:滚过的消息内容自己裁进圆角
@@ -166,7 +173,7 @@ struct ChatView: View {
                         if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, Self.listBottomInset) // 滚到底时,最后一条消息与输入卡片之间留一道空
+                    .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
                     // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
                     Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
                 }
@@ -195,15 +202,14 @@ struct ChatView: View {
         }
     }
 
-    /// 跑着的时候这一轮末尾的那一行:主 Agent 在等放行就出放行条(与任务卡上同一套零件,ADR-0037 第 5 条),
-    /// 不然是「进行中」。放行条自己观察放行中心,挂出来、收回去都跟着变
-    private var runningIndicator: some View { MainApprovalIndicator(approvals: taskActions.approvals) }
+    /// 跑着的时候这一轮末尾的那一行「进行中」。主 Agent 在等放行时也是它:要答的在审批卡上(ApprovalCover)
+    private var runningIndicator: some View { TypingIndicator() }
 
     /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
     @ViewBuilder
     private func row(_ message: ChatFeed.Message) -> some View {
         if case .task(let taskID) = message.kind {
-            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions,
+            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions, offersApproval: false,
                         onExpansionChange: { open in toggleHistory("task-\(taskID)", open: open) })
                 .id(message.id)
         } else {
@@ -229,7 +235,7 @@ struct ChatView: View {
                             historyOverrides[turn.firstID] = !historyOpen(turn)
                         }
                     }
-                    if historyOpen(turn) { historyChunk(messages, done: !turn.isRunning) }
+                    if historyOpen(turn) { historyChunk(messages, openEnd: turn.isOpenEnd(at: index)) }
                 case .shown(let message):
                     row(message)
                 }
@@ -252,22 +258,22 @@ struct ChatView: View {
     private func historyClosed(of turn: ChatTurns.Turn) {
         toggleHistory("turn-\(turn.firstID)", open: false)
         for case .history(let messages) in turn.items {
-            for case .group(let group, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
+            for case .group(let group, _, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
                 toggleHistory("group-\(group[0].id)", open: false)
             }
         }
     }
 
-    /// 一段过程:连着的、认得类别的工具调用合成一组(组头报个数,点开才见每一行),其余各占一行
+    /// 一段过程:连着的工具调用合成一组(点开才见每一行),其余各占一行。`openEnd`:这一段还会接着长,末尾那组没闭合
     @ViewBuilder
-    private func historyChunk(_ messages: [ChatFeed.Message], done: Bool) -> some View {
+    private func historyChunk(_ messages: [ChatFeed.Message], openEnd: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(ChatToolGroups.items(in: messages), id: \.id) { item in
+            ForEach(ChatToolGroups.items(in: messages, openEnd: openEnd), id: \.id) { item in
                 switch item {
                 case .row(let message):
                     row(message)
-                case .group(let messages, let categories):
-                    ToolGroup(messages: messages, categories: categories, done: done,
+                case .group(let messages, let categories, let closed):
+                    ToolGroup(messages: messages, categories: categories, closed: closed,
                               open: openGroups.contains(messages[0].id)) { toggleGroup(messages[0].id) }
                 }
             }
@@ -315,10 +321,10 @@ struct ChatView: View {
     /// 列表最末那个看不见的记号的标识;与块的标识(「turn-」「loose-」开头)不会撞
     static let listEndID = "list-end"
 
-    /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空。别的块不留(nil)
+    /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空(连同审批卡高出来的)。别的块不留(nil)
     private func room(underSentTurn turn: ChatTurns.Turn, in blocks: [ChatTurns.Block]) -> CGFloat? {
         guard turn.firstID == sentTurnID, sentTurnIsLast(in: blocks) else { return nil }
-        return max(0, listHeight - Self.listBottomInset)
+        return max(0, listHeight - Self.listBottomInset - coverOverhang)
     }
 
     /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下
@@ -371,10 +377,18 @@ struct ChatView: View {
 
     // MARK: - 输入卡片
 
+    /// 有审批在等时审批卡盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——
+    /// 草稿、光标、录音都留着(正在录音时审批卡上另出一粒录音胶囊)
     private var inputCard: some View {
+        WaitingApprovals(approvals: taskActions.approvals) { waiting in
+            inputCard(isCovered: !waiting.isEmpty)
+        }
+    }
+
+    private func inputCard(isCovered: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ChatInputField(
-                text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu)
+            ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
+                           isCovered: isCovered)
                 .frame(height: inputHeight)
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
@@ -392,13 +406,17 @@ struct ChatView: View {
                 Spacer()
                 sendButton
             }
+            .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「放行」上连点的第二下别落到「发送」上
         }
         .padding(.horizontal, ChatStyle.composerInset)
         .padding(.top, ChatStyle.composerTopInset)
-        .padding(.bottom, 12)
+        .padding(.bottom, ChatStyle.composerBottomInset)
         // 第 2 层(浮在玻璃上的层):系统玻璃,底下压着滚过的消息
         .modifier(RaisedGlassCard())
-        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗与权限档下拉单按它定位
+        .opacity(isCovered ? 0 : 1)
+        .allowsHitTesting(!isCovered)
+        .accessibilityHidden(isCovered)
+        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗、权限档下拉单与审批卡按它定位
         .padding(.horizontal, ChatStyle.composerMargin)
         .padding(.bottom, ChatStyle.composerMargin)
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
@@ -416,6 +434,8 @@ struct ChatView: View {
     private func send() {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
+        guard taskActions.approvals?.pending.isEmpty != false else { return }
         input.draft = ""
         onSend(text)
     }
@@ -443,9 +463,10 @@ enum ChatStyle {
     static let sideGap: CGFloat = 44
     /// 输入卡片离窗口左、右、下三边的空;从它弹出的下拉单离窗口顶边也至少留这么多
     static let composerMargin = DesignTokens.Spacing.md
-    /// 输入卡片的横向与上内边距(弹窗里的行按横向这一档与卡片里的控件左缘对齐,见 ComposerPopup)
+    /// 输入卡片的内边距,盖在它上面的审批卡同它(弹窗里的行按横向这一档与卡片里的控件左缘对齐,见 ComposerPopup)
     static let composerInset: CGFloat = 18
     static let composerTopInset: CGFloat = 14
+    static let composerBottomInset: CGFloat = 12
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
     /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到深色玻璃卡片上不是一块黑就是发白。
@@ -637,87 +658,6 @@ private struct HistoryHeader: View {
     }
 }
 
-/// 过程里连着的一串工具调用(照 ZCode):组头是图标加个数,点开才见每一行,左边一条竖线串着。
-/// 箭头平时不露,指针移上去或展开时才出来
-private struct ToolGroup: View {
-    let messages: [ChatFeed.Message]
-    let categories: [ChatToolCategory]
-    /// 这一轮做完了:组头的个数带「已」
-    let done: Bool
-    let open: Bool
-    let toggle: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: toggle) {
-                // 组头只有内容那么宽(照 ZCode),箭头紧跟在文字后面
-                HStack(spacing: 8) {
-                    Image(systemName: ChatToolCategory.symbol(for: categories))
-                        .font(DesignTokens.Typography.iconSm)
-                        .frame(width: 16)
-                    Text(ChatToolCategory.summary(of: categories, done: done))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(DesignTokens.Typography.iconXs)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .opacity(open || hovering ? 1 : 0)
-                }
-                .font(DesignTokens.Typography.body)
-                // 悬停时字亮一档,与轮的组头(HoverBrightenedText)同一个视觉与时长;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
-                .foregroundStyle(hovering ? Color.primary : Color.secondary)
-                .microInteractionAnimation(value: hovering)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            if open {
-                HStack(alignment: .top, spacing: 0) {
-                    Rectangle().fill(DesignTokens.Colors.Glass.edge).frame(width: 1)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(messages) { message in
-                            if case .tool(_, let name, let summary, let status) = message.kind {
-                                ToolLine(name: name, summary: summary, status: status).id(message.id)
-                            }
-                        }
-                    }
-                    .padding(.leading, 12)
-                }
-                .padding(.leading, 7)
-                .padding(.top, 8)
-            }
-        }
-        .stateChangeAnimation(value: open)
-    }
-}
-
-/// 主 Agent 等放行时出放行条(挂在主 Agent 名下的那一张),不然是「进行中」的三个点。
-/// 没接放行中心(任务卡上不出按钮的装配)只有三个点
-private struct MainApprovalIndicator: View {
-    let approvals: TaskCardApprover?
-
-    var body: some View {
-        if let approvals {
-            MainApprovalBar(approvals: approvals)
-        } else {
-            TypingIndicator()
-        }
-    }
-}
-
-/// 观察放行中心:主 Agent 名下挂着放行就出放行条,挂出来、收回去都跟着变
-private struct MainApprovalBar: View {
-    @ObservedObject var approvals: TaskCardApprover
-
-    var body: some View {
-        if approvals.pending.contains(where: { $0.taskID == AgentProfile.mainID }) {
-            ApprovalBar(taskID: AgentProfile.mainID, indent: 0, approvals: approvals)
-        } else {
-            TypingIndicator()
-        }
-    }
-}
-
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
@@ -801,8 +741,8 @@ private struct ChatRow: View {
                     .markdownImageProvider(NoImageProvider())
                     .markdownInlineImageProvider(NoInlineImageProvider())
                     .textSelection(.enabled))
-        case .tool(_, let name, let summary, let status):
-            ToolLine(name: name, summary: summary, status: status)
+        case .tool:
+            ToolLine(kind: kind)
         case .task:
             EmptyView() // 任务卡在列表那一层直接画(见 messageList)
         case .eventLabel(let title, let source):
@@ -847,57 +787,6 @@ private struct ChatRow: View {
                 .padding(.vertical, ChatStyle.bubbleVerticalInset)
                 .background(ChatBubble(fill: DesignTokens.Colors.fill))
             Spacer(minLength: ChatStyle.sideGap)
-        }
-    }
-}
-
-/// 工具调用:一张紧凑的调用卡——状态、工具名、参数一句话;失败时附原因。
-private struct ToolLine: View {
-    let name: String
-    let summary: String
-    let status: ChatFeed.ToolStatus
-    // 系统开了「减少动态效果」:转圈换成静态的省略号(DESIGN.md「动效」)
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                icon.frame(width: 14)
-                Text(name)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                if !summary.isEmpty {
-                    Text(summary)
-                        .font(DesignTokens.Typography.monoCaption)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            if case .failed(let detail) = status {
-                Text(detail).foregroundStyle(DesignTokens.Colors.red).lineLimit(3)
-                    .padding(.leading, 20)
-            }
-        }
-        .font(DesignTokens.Typography.monoCaption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(DesignTokens.Colors.fill))
-        .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
-            .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        switch status {
-        case .running:
-            if reduceMotion {
-                Image(systemName: "ellipsis").font(DesignTokens.Typography.iconXs)
-            } else {
-                ProgressView().controlSize(.mini)
-            }
-        case .ok: Image(systemName: "checkmark").foregroundStyle(DesignTokens.Colors.green)
-        case .failed: Image(systemName: "xmark").foregroundStyle(DesignTokens.Colors.red)
         }
     }
 }

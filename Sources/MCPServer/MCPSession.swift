@@ -28,6 +28,8 @@ actor MCPSession {
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     /// 已被重新加载收掉:之后不再接调用
     private var retired = false
+    /// 要用户登录才用得了;连上了就清掉。登录与退出都换一条会话
+    private(set) var loginProblem: MCPLoginError?
     /// 正在进行的那一次连接(只起一个,别人等它;每次一个号)与等它的人数
     private var connecting: (id: Int, task: Task<[MCPToolProjection], Never>)?
     private var attempts = 0
@@ -127,6 +129,7 @@ actor MCPSession {
             projections = MCPToolProjection.all(server: server.name, tools: tools)
             failures = 0
             blockedUntil = nil
+            loginProblem = nil
             return projections
         } catch is CancellationError {
             // 这件任务开工时被停止(或会话被收掉):不算没启动好,不退避、不报;没建完的连接收掉
@@ -137,6 +140,8 @@ actor MCPSession {
             guard !retired else { return [] }
             failures += 1
             blockedUntil = clock.now + Self.backoff(after: failures)
+            // 等用户登录的照样退避(钩子每次都会来连),只是不说几秒后再试:登录之后换的是新会话,马上就能连
+            if await reportsLogin(error) { return [] }
             await onProblem(MCPProblem(server: server.name, kind: .failedToStart,
                                        message: "没启动好(\(Self.describe(error))),\(Self.backoff(after: failures).seconds)秒后再试",
                                        stderrTail: link?.stderrTail ?? []))
@@ -168,6 +173,9 @@ actor MCPSession {
 
     private func forward(toolName: String, arguments: [String: MCP.Value]) async -> ToolResult {
         guard let link = connection else {
+            if let loginProblem {
+                return .failure("MCP server「\(server.name)」\(loginProblem.agentText);这次调用没有发出")
+            }
             return .failure("MCP server「\(server.name)」没连上(上一次没启动好,或它已经退出),这件任务里用不了它的工具")
         }
         do {
@@ -189,6 +197,10 @@ actor MCPSession {
             // 前两种做没做不知道:调用这一路可能比退出的回调先回到会话层,所以除了会话层记下的,还看连接自己的标记
             let exited = connection == nil || link.isPeerGone
             let reason = Self.describe(error)
+            if let problem = error as? MCPLoginError {
+                _ = await reportsLogin(problem)
+                return .failure("MCP server「\(server.name)」\(problem.agentText);「\(toolName)」没有执行")
+            }
             if exited {
                 return ToolResult(ok: false, detail: "调用 MCP 工具「\(server.name) / \(toolName)」时 server 退出了(\(reason));"
                     + "它可能已经执行了,不要盲目重试", effect: .uncertain)
@@ -199,6 +211,15 @@ actor MCPSession {
             }
             return .failure("调用 MCP 工具「\(server.name) / \(toolName)」失败:\(reason)")
         }
+    }
+
+    /// 是「要用户登录」就报上去(同一条会话里调几次只报一次),返回 true
+    private func reportsLogin(_ error: any Error) async -> Bool {
+        guard let problem = error as? MCPLoginError, case .required = problem else { return false }
+        guard connection == nil || loginProblem == nil else { return true }
+        loginProblem = problem
+        await onProblem(MCPProblem(server: server.name, kind: .loginRequired, message: problem.localizedDescription))
+        return true
     }
 
     /// 这次失败是不是「不知道做没做」:请求没送出去、回包没收到、连接中途断了都算;server 明明白白回了错的
@@ -290,7 +311,7 @@ private final class WaiterClaim: @unchecked Sendable {
 }
 
 /// 只放行一次的结果:先 resolve 的算数,之后的忽略;value() 在 resolve 之前挂着
-private final class OneShot<T: Sendable>: @unchecked Sendable {
+final class OneShot<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var result: T?
     private var waiting: CheckedContinuation<T, Never>?

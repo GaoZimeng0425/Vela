@@ -47,8 +47,11 @@ public enum TaskOrigin: Sendable, Equatable {
 public enum WorkerTaskProgress: Sendable, Equatable {
     /// 开工;带这次运行的会话 id(运行中与崩溃后都能按它点开步骤)
     case started(journalID: String?)
-    /// 走了一步:工具名 + 一句话结果 + 调用 id(按它在会话记录里找这一步的工具结果全文)
-    case step(tool: String, note: String, callID: String)
+    /// 开始走一步:工具名、这一步的说明、调用 id(结束时按它对上同一行)
+    case stepStarted(tool: String, detail: String, callID: String)
+    /// 走完一步:工具名 + 一句话结果 + 调用 id(按它在会话记录里找这一步的工具结果全文)+ 说明 + 成没成。
+    /// 被循环拦下、没执行的调用只有这一条,没有开始那条
+    case step(tool: String, note: String, callID: String, detail: String, ok: Bool)
     /// 进入等放行
     case approvalPending
     /// 离开等放行(放行了,或被拒、超时、停止后接着收尾)
@@ -289,9 +292,7 @@ public final class WorkerAgentRunner {
             if event.id != nil { counter.noteRead() }
             return .noOpinion
         }
-        events.on("干活 Agent 运行器") { (event: ToolFinished) in
-            await progress(.step(tool: event.call.name, note: Self.oneLine(event.result), callID: event.call.id))
-        }
+        WorkerStepReport(redact: sessions.redacted).mount(on: events, hook: "干活 Agent 运行器", progress: progress)
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
         // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节),记端用这次运行的;排在空转识别与调用规则之前(注册的先后就是收到的先后)
         ModelRetryHook(policy: retryPolicy,
@@ -466,13 +467,6 @@ public final class WorkerAgentRunner {
         guard text[..<newline].hasSuffix(materialFlag + "〕"),
               let material = body.range(of: materialSeparator, options: .backwards) else { return String(body) }
         return String(body[..<material.lowerBound])
-    }
-
-    /// 一步的一句话结果:detail 的第一行,截到 80 字
-    nonisolated static func oneLine(_ result: ToolResult) -> String {
-        let first = result.detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        let line = first.count > 80 ? String(first.prefix(80)) + "…" : first
-        return result.ok ? line : "失败:\(line)"
     }
 
     static func runEnd(_ result: WorkerTaskResult, unread: [UserMessage]) -> TaskRunEnd {

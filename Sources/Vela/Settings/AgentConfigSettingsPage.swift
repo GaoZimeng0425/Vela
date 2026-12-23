@@ -106,7 +106,7 @@ struct AgentConfigForm: View {
 
             Section {
                 ForEach(model.mcp.config.servers, id: \.name) { server in
-                    MCPServerRow(server: server,
+                    MCPServerRow(server: server, logins: model.logins,
                                  edit: { editor = .server(server) },
                                  remove: { removal = .server(server.name) })
                         .disabled(model.saving)

@@ -27,6 +27,8 @@ public struct MCPProblem: Sendable, Equatable {
         case crashed = "crashed"
         /// 调用等到时限也没回话,已断开
         case timedOut = "timedOut"
+        /// 要用户在设置里登录(没登录过,或登录失效了)
+        case loginRequired = "loginRequired"
     }
 
     public let server: String
@@ -53,6 +55,8 @@ public struct MCPProblem: Sendable, Equatable {
             "MCP server「\(server)」\(message),挂载它的工具这次没挂上。"
         case .crashed, .timedOut:
             "MCP server「\(server)」\(message),它的工具现在用不了,要等它重新连上。"
+        case .loginRequired:
+            "MCP server「\(server)」\(message);它的工具在用户登录之前用不了。"
         }
     }
 }
@@ -162,6 +166,12 @@ public actor MCPClient {
         /// 本地 server 进程的 PATH(默认:登录 shell 的 PATH 接上 app 自己的——按名字找到的 npx 再去起别的命令也找得到)
         public var searchPath: @Sendable ([String: String]) async -> String = { await LoginShellPath.shared.path(inheriting: $0) }
         public var workingDirectory: URL? = FileManager.default.homeDirectoryForCurrentUser
+        /// 网页登录换来的令牌存在哪;nil = 不能登录,要登录的 server 照旧连不上
+        public var loginStore: (any MCPLoginStoring)?
+        /// 用户点了「登录」之后最多等多久(授权页开着、人还没点的时间都算)
+        public var loginTimeout: Duration = .seconds(300)
+        /// 交给 SDK 之前再改一道 OAuth 配置(测试放行本机的假授权服务)
+        var tuneOAuth: @Sendable (OAuthConfiguration) -> OAuthConfiguration = { $0 }
         /// 看时间用哪只钟(退避、空闲;测试给一只手拨的钟)
         public var clock: any SessionClock = ContinuousClock()
 
@@ -172,6 +182,10 @@ public actor MCPClient {
     static let reapInterval: Duration = .seconds(30)
 
     private let connector: any MCPConnecting
+    /// 登录用的连接器(平时的连接测试里会换成假的,登录总是走 SDK)
+    let remote: SDKConnector
+    let logins: MCPLogins
+    let loginTimeout: Duration
     /// 出事时报到这里(钩子的入口 `MCPClient+Hooks.swift` 也报;模块内可见)
     let onProblem: (@Sendable (MCPProblem) async -> Void)?
     private let callTimeout: Duration
@@ -186,7 +200,8 @@ public actor MCPClient {
 
     public init(options: Options = Options(), connector: (any MCPConnecting)? = nil,
                 onProblem: (@Sendable (MCPProblem) async -> Void)? = nil) {
-        let connector = connector ?? SDKConnector(
+        let logins = MCPLogins(store: options.loginStore, clientName: options.clientName, tune: options.tuneOAuth)
+        let remote = SDKConnector(
             clientName: options.clientName, clientVersion: options.clientVersion,
             environment: options.environment,
             namedVariables: options.namedVariables,
@@ -195,8 +210,12 @@ public actor MCPClient {
             searchPath: { await options.searchPath($0) },
             workingDirectory: options.workingDirectory,
             // 传输层的空闲超时比一次调用的时限长一点:调用卡住了由会话层按超时处理(那里的回喂才是「可能已执行」)
-            requestTimeout: TimeInterval(options.callTimeout.components.seconds) + 5)
-        self.connector = connector
+            requestTimeout: TimeInterval(options.callTimeout.components.seconds) + 5,
+            logins: logins, tuneOAuth: options.tuneOAuth)
+        self.connector = connector ?? remote
+        self.remote = remote
+        self.logins = logins
+        loginTimeout = options.loginTimeout
         self.onProblem = onProblem
         callTimeout = options.callTimeout
         idleTimeout = options.idleTimeout

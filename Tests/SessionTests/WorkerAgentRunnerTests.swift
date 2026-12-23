@@ -47,7 +47,8 @@ struct WorkerAgentRunnerTests {
         let result = await runner(model, tools: tools, sessions: sessions)
             .run(task) { log.all.append($0) }
         #expect(result.outcome == .completed(conclusion: "已新建一条备忘录"))
-        #expect(log.all == [.started(journalID: result.journalID), .step(tool: "click", note: "click 完成", callID: "c1")])
+        #expect(log.all == [.started(journalID: result.journalID), .stepStarted(tool: "click", detail: "", callID: "c1"),
+                            .step(tool: "click", note: "click 完成", callID: "c1", detail: "", ok: true)])
         let journalID = try #require(result.journalID)
         #expect(tools.executed == ["click"])
         guard case .user(let first)? = model.requests.first?.items.first else { Issue.record("第一条不是任务说明"); return }
@@ -163,8 +164,9 @@ struct WorkerAgentRunnerTests {
         answerApproval(approvals, taskID: "t-1", approved: true)
         let result = try #require(await TestWaits.value(run)) // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "列好了"))
-        #expect(log.all == [.started(journalID: result.journalID), .approvalPending, .approvalSettled,
-                            .step(tool: "run_script", note: "run_script 完成", callID: "c1")])
+        #expect(log.all == [.started(journalID: result.journalID), .stepStarted(tool: "run_script", detail: "ls", callID: "c1"),
+                            .approvalPending, .approvalSettled,
+                            .step(tool: "run_script", note: "run_script 完成", callID: "c1", detail: "ls", ok: true)])
     }
 
     @Test("放行被拒或等过时限:交「放行被拒」的失败")
@@ -301,9 +303,9 @@ struct WorkerAgentRunnerTests {
                                        modelName: "m", maxSteps: 30)
         let result = await worker.run(task, origin: .person) { log.all.append($0) }
         #expect(model.requests.allSatisfy { $0.tools.map(\.name) == ["look", "list_apps"] })
-        #expect(log.all.contains { if case .step(let tool, let note, _) = $0 { tool == "click" && note.contains("只读规划档") } else { false } })
-        #expect(log.all.contains { if case .step(let tool, let note, _) = $0 { tool == "run_script" && note.contains("只读规划档") } else { false } })
-        #expect(log.all.contains { if case .step(let tool, let note, _) = $0 { tool == "look" && note == "look 完成" } else { false } })
+        #expect(log.all.contains { if case .step(let tool, let note, _, _, false) = $0 { tool == "click" && note.contains("只读规划档") } else { false } })
+        #expect(log.all.contains { if case .step(let tool, let note, _, _, false) = $0 { tool == "run_script" && note.contains("只读规划档") } else { false } })
+        #expect(log.all.contains { if case .step(let tool, let note, _, _, true) = $0 { tool == "look" && note == "look 完成" } else { false } })
         #expect(!log.all.contains { if case .approvalPending = $0 { true } else { false } })
         #expect(result.outcome == .completed(conclusion: "只能看"))
     }

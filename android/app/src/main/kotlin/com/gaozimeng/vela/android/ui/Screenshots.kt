@@ -218,6 +218,7 @@ private fun toolRow(
     status: com.gaozimeng.vela.android.proto.ToolStatus,
     result: String = "",
     group: ToolGroup? = null,
+    action: String = "",
 ): Row {
     val grouping = RowGrouping.newBuilder().setPlacement(RowPlacement.ROW_PLACEMENT_PROCESS).setTurnId(turnId)
     group?.let { grouping.setToolGroup(it) }
@@ -227,6 +228,7 @@ private fun toolRow(
             .setCallId("call-$id")
             .setName(name)
             .setSummary(summary)
+            .setAction(action)
             .setStatus(status)
     if (result.isNotEmpty()) tool.setResult(result)
     return Row.newBuilder().setId(id).setTool(tool).setGrouping(grouping).build()
@@ -271,15 +273,15 @@ private fun finishedHeader(label: String) =
 private fun historyState(): ConversationState {
     // 工具组:合进同一组的每一行都带同一个 tool_group,group_id = 组首行(第 3 行)的行号
     val lookUp =
-        ToolGroup.newBuilder().setGroupId(3).setSummary("已查阅 2 项").setIcon(ToolCategory.TOOL_CATEGORY_LOOK_UP).build()
+        ToolGroup.newBuilder().setGroupId(3).setSummary("已查阅 1 项,已调用工具 1 次").setIcon(ToolCategory.TOOL_CATEGORY_LOOK_UP).build()
     return ConversationState(
         generation = previewGeneration,
         rows =
         listOf(
             noticeRow(1, "以上内容已压缩成摘要"),
             userRow(2, "看看今天的安排", turnId = 2, header = finishedHeader("已工作 12 秒")),
-            toolRow(3, turnId = 2, "翻记录", "查了今天的任务", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, result = "3 项", group = lookUp),
-            toolRow(4, turnId = 2, "翻记录", "查了下午的会", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, result = "2 项", group = lookUp),
+            toolRow(3, turnId = 2, "search_history", "今天的任务", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, result = "3 项", group = lookUp, action = "翻记录"),
+            toolRow(4, turnId = 2, "mcp__calendar__events", "下午的会", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_FAILED, result = "没有读日历的权限", group = lookUp, action = "调用工具"),
             replyRow(5, turnId = 2, "今天有 3 件安排:\n\n1. 上午写周报\n2. 下午两点评审\n3. 傍晚同步\n\n> 细节都在看板上"),
             eventLabelRow(6, "定时", "每晚的盘点"),
             userRow(7, "都推到明天", turnId = 7, header = finishedHeader("已处理")),
@@ -360,6 +362,9 @@ internal fun ChatToolGroupExpandedPreview() {
 @Preview(name = "Chat · Running with draft", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ChatRunningDraftPreview() {
+    // 还没闭合的工具组:组头是最近一步的说明
+    val live =
+        ToolGroup.newBuilder().setGroupId(21).setSummary("派活 起草这周的周报,数据用看板上的").setIcon(ToolCategory.TOOL_CATEGORY_TASK).setOpen(true).build()
     val rows =
         listOf(
             userRow(
@@ -368,7 +373,8 @@ internal fun ChatRunningDraftPreview() {
                 turnId = 20,
                 header = TurnHeader.newBuilder().setRunning(true).setHasFinalReply(false).build(),
             ),
-            toolRow(21, turnId = 20, "派活", "叫 rewrite 起草", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_RUNNING),
+            toolRow(21, turnId = 20, "search_history", "上周的周报", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_OK, group = live, action = "翻记录"),
+            toolRow(22, turnId = 20, "dispatch_task", "起草这周的周报,数据用看板上的", com.gaozimeng.vela.android.proto.ToolStatus.TOOL_STATUS_RUNNING, group = live, action = "派活"),
         )
     val state =
         ConversationState(

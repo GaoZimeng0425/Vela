@@ -326,8 +326,11 @@ final class WorkerAgentPool {
         progressCounts[taskID] = count
         let (phase, summary, extra): (String, String, [String: JSON]) = switch progress {
         case .started(let journalID): ("start", "开工", journalID.map { ["journalID": .string($0)] } ?? [:])
-        case .step(let tool, let note, let callID):
-            ("step", "\(tool):\(note)", ["tool": .string(tool), "note": .string(note), "callID": .string(callID)])
+        case .stepStarted(let tool, let detail, let callID):
+            ("stepStart", "\(tool):\(detail)", ["tool": .string(tool), "detail": .string(detail), "callID": .string(callID)])
+        case .step(let tool, let note, let callID, let detail, let ok):
+            ("step", "\(tool):\(note)", ["tool": .string(tool), "note": .string(note), "callID": .string(callID),
+                                         "detail": .string(detail), "ok": .bool(ok)])
         case .approvalPending: ("approvalPending", "等放行", [:])
         case .approvalSettled: ("approvalSettled", "放行已定", [:])
         }

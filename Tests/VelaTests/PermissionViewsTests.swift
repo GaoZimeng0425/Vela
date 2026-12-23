@@ -36,6 +36,28 @@ struct PermissionViewsTests {
         #expect(widths[.readOnly, default: 0] > widths[.standard, default: 0])
     }
 
+    @Test("任务面板里任务卡的放行条:40 行的命令封顶在块里滚,和 20 行一样高")
+    func approvalBarCapsLongCommand() async {
+        func height(lines: Int) async -> CGFloat {
+            let approvals = TaskCardApprover()
+            let command = (1...lines).map { "echo 第 \($0) 行" }.joined(separator: "\n")
+            let asking = Task { await approvals.approver(for: "t-1").approve(reason: "执行命令?\n\(command)", alwaysRule: nil) }
+            guard await TestWaits.untilOnMain({ !approvals.pending.isEmpty }) else { return 0 }
+            let feed = ChatFeed()
+            feed.updateTask(.init(taskID: "t-1", kind: "desktop", instruction: "整理下载目录", stage: .awaitingApproval))
+            let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
+            let height = size(TaskCardRow(taskID: "t-1", entry: feed.tasks["t-1"], actions: actions), width: 384).height
+            _ = approvals.answer(requestID: approvals.pending[0].requestID, decision: .denied, from: .mac)
+            _ = await asking.value
+            return height
+        }
+        let two = await height(lines: 2)
+        let twenty = await height(lines: 20)
+        let forty = await height(lines: 40)
+        #expect(twenty > two + 100)
+        #expect(forty == twenty)
+    }
+
     @Test("输入卡片那一排的三个控件等高:权限档选择器、语音按钮、发送按钮")
     func composerControlsShareHeight() {
         let options = PermissionOptions(state: PermissionState())

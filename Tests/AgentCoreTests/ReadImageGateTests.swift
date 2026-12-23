@@ -59,6 +59,24 @@ struct ReadImageGateTests {
         }
     }
 
+    @Test("路径上限是 400 字,不跟着命令的上限涨:刚好 400 的要放行,401 的直接拒")
+    func pathLimit() throws {
+        let dir = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = dir.appendingPathComponent(String(repeating: "d", count: 200))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func image(pathLength: Int) throws -> String {
+            let nameLength = pathLength - folder.path.count - 1
+            try #require((5...255).contains(nameLength), "临时目录太长或太短,凑不出这个长度")
+            let url = folder.appendingPathComponent(String(repeating: "a", count: nameLength - 4) + ".png")
+            #expect(FileManager.default.createFile(atPath: url.path, contents: Data([1])))
+            return url.path
+        }
+        guard case .confirm = try verdict(image(pathLength: 400)) else { Issue.record("400 字的路径应弹放行"); return }
+        guard case .reject(let reason) = try verdict(image(pathLength: 401)) else { Issue.record("401 字的路径应直接拒"); return }
+        #expect(reason.contains("401 字,上限 400"))
+    }
+
     @Test("~ 开头的路径展开到家目录")
     func tildeExpands() {
         guard case .invalid(let reason) = ImageFilePath.resolve("~/vela-不存在-\(UUID().uuidString).png") else {

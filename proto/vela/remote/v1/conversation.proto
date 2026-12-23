@@ -148,10 +148,11 @@ message AssistantReply {
 
 message ToolCall {
   string call_id = 1;
-  string name = 2;
-  string summary = 3;   // 一句话说明
+  string name = 2;      // 工具的内部名;有 action 时不显示
+  string summary = 3;   // 这一步的说明:模型写的描述,或命令、查询词这类目标;可空
   ToolStatus status = 4;
   string result = 5;    // OK / FAILED 时那一句结果(Mac 原样);RUNNING 为空
+  string action = 6;    // 动作名,人话,如「翻记录」;空 = 旧的 Mac 没发,显示 name
 }
 
 enum ToolStatus {
@@ -214,11 +215,13 @@ enum RowPlacement {
   ROW_PLACEMENT_PROCESS = 3;  // 过程:工具调用、最终回复之前的文字;跑完的轮收进组头,还在跑的轮摊开、不出组头
 }
 
-// 工具组:一段过程里连着的、认得类别的工具行(至少两行)并成一组,默认收起。
+// 工具组:一段过程里连着的工具行(至少两行,不分类别)并成一组,默认收起;中间的文字、任务卡、提示行断组。
 message ToolGroup {
   int64 group_id = 1;     // 组首行的行号
-  string summary = 2;     // 组头文字,如「已查阅 2 项,已操作任务 1 次」(轮还在跑时不带「已」)
-  ToolCategory icon = 3;  // 组头图标取哪一类(一组有好几类时 Mac 按任务 > 记下 > 查阅 选好)
+  // 组头文字。还没闭合(open)时是最近一步的「动作名 说明」;闭合后是统计,如「已查阅 2 项,已操作任务 1 次」
+  string summary = 2;
+  ToolCategory icon = 3;  // 组头图标取哪一类(一组有好几类时 Mac 按任务 > 记下 > 查阅 > 其他 选好)
+  bool open = 4;          // 还没闭合:在跑的轮里、后面还没有别的内容,下一次调用还会并进来
 }
 
 enum ToolCategory {
@@ -226,6 +229,7 @@ enum ToolCategory {
   TOOL_CATEGORY_LOOK_UP = 1;  // 翻记录
   TOOL_CATEGORY_TASK = 2;     // 派活、停止任务
   TOOL_CATEGORY_NOTE = 3;     // 记下来
+  TOOL_CATEGORY_OTHER = 4;    // 认不出类别的(MCP 等)
 }
 
 // 一轮的组头(挂在轮首行上)。组头只出一次,放在第一段过程前面;这一轮没有过程行就不出组头。

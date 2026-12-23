@@ -47,10 +47,24 @@ enum ChatTurns {
         let firstID: Int
         let items: [Item]
         /// 还在这次运行里:正在跑的那一轮,或它后面还没轮到的轮(开着头的输入标着「待处理」)。
-        /// 过程摊开、不出组头;里面的工具组照旧合组、默认收起,个数不带「已」
+        /// 过程摊开、不出组头;里面的工具组照旧合组、默认收起
         let isRunning: Bool
         /// 有没有最终回复。没有的轮(出错、被打断、只派了活)过程默认摊开,不然这一轮看着像什么都没发生
         let hasFinalReply: Bool
+        /// 在跑、又是列表的最后一块:末尾那一段过程还会接着长,那一段末尾的工具组还没闭合
+        var isOpenEnded = false
+
+        /// 第 `index` 段末尾的工具组是不是还没闭合:还会接着长,或组里有一步还在跑
+        /// (在跑时用户又插进一句,后面多了一块,可手上这一步没完,组头不能写成「已…」)
+        func isOpenEnd(at index: Int) -> Bool {
+            if isOpenEnded, index == items.count - 1 { return true }
+            guard isRunning, case .history(let messages) = items[index] else { return false }
+            for message in messages.reversed() {
+                guard case .tool(_, _, _, let status) = message.kind else { return false }
+                if case .running = status { return true }
+            }
+            return false
+        }
     }
 
     static func blocks(messages: [ChatFeed.Message], isRunning: Bool) -> [Block] {
@@ -73,7 +87,7 @@ enum ChatTurns {
                 turn.append(message)
             }
         }
-        if !turn.isEmpty { blocks.append(.turn(make(turn, running: live))) }
+        if !turn.isEmpty { blocks.append(.turn(make(turn, running: live, openEnded: live))) }
         if !loose.isEmpty { blocks.append(.loose(messages: loose)) }
         return blocks
     }
@@ -100,7 +114,7 @@ enum ChatTurns {
         return parts.filter { $0.0 > 0 }.prefix(2).map { "\($0.0) \($0.1)" }.joined(separator: " ")
     }
 
-    private static func make(_ messages: [ChatFeed.Message], running: Bool) -> Turn {
+    private static func make(_ messages: [ChatFeed.Message], running: Bool, openEnded: Bool = false) -> Turn {
         // 跑完的轮:最后一段助手文字是最终回复;还在跑时哪段是最终的没定,一律当过程
         let finalReply = running ? nil : messages.last { if case .assistant = $0.kind { true } else { false } }
         var items: [Turn.Item] = []
@@ -118,7 +132,7 @@ enum ChatTurns {
             }
         }
         flush()
-        return Turn(firstID: messages[0].id, items: items, isRunning: running, hasFinalReply: finalReply != nil)
+        return Turn(firstID: messages[0].id, items: items, isRunning: running, hasFinalReply: finalReply != nil, isOpenEnded: openEnded)
     }
 
     private static func startsTurn(_ message: ChatFeed.Message) -> Bool {
@@ -167,109 +181,5 @@ struct TurnClocks: Equatable {
         if let stored = workedFor[turnID] { return stored }
         if let clock = running, clock.firstID == turnID, !isLive { return now.timeIntervalSince(clock.startedAt) }
         return nil
-    }
-}
-
-/// 折叠组里的工具调用再按 ZCode 的做法合组:连着的、认得类别的工具行并成一组,组头报个数;一段过程里不足两行、
-/// 或者中间隔着文字,就各占一行。
-enum ChatToolGroups {
-    enum Item: Equatable {
-        case row(ChatFeed.Message)
-        case group(messages: [ChatFeed.Message], categories: [ChatToolCategory])
-        var id: String {
-            switch self {
-            case .row(let message): "row-\(message.id)"
-            case .group(let messages, _): "group-\(messages.first?.id ?? 0)"
-            }
-        }
-    }
-
-    static func items(in messages: [ChatFeed.Message]) -> [Item] {
-        var items: [Item] = []
-        var pending: [ChatFeed.Message] = []
-        var categories: [ChatToolCategory] = []
-        func flush() {
-            if pending.count >= 2 {
-                items.append(.group(messages: pending, categories: categories))
-            } else {
-                items.append(contentsOf: pending.map(Item.row))
-            }
-            pending = []
-            categories = []
-        }
-        for message in messages {
-            // 认不出类别的工具与文字是组的边界(ZCode 的做法):各占一行,前后的工具不并成一组
-            guard case .tool(_, let name, _, _) = message.kind, let category = ChatToolCategory.of(toolName: name) else {
-                flush()
-                items.append(.row(message))
-                continue
-            }
-            pending.append(message)
-            categories.append(category)
-        }
-        flush()
-        return items
-    }
-}
-
-/// 工具调用的归类(照 ZCode 的 explore / run / change / session 四类,换成 Vela 主 Agent 的工具名)
-enum ChatToolCategory: Equatable {
-    /// 翻记录
-    case lookUp
-    /// 派活、停止任务
-    case task
-    /// 记下来
-    case note
-
-    /// 认不出的工具返回 nil:不进组
-    static func of(toolName: String) -> ChatToolCategory? {
-        switch toolName {
-        case MainAgentTools.searchToolName: .lookUp
-        case TaskDispatchReceipt.toolName, MainAgentTools.stopToolName: .task
-        case MainAgentTools.saveToolName: .note
-        default: nil
-        }
-    }
-
-    /// 一组里排在前面的那一类(任务 > 记下 > 查阅):窗口组头的图标与手机端 `ToolGroup.icon` 同一取舍。
-    /// 一类都认不出返回 nil(组里全是不认识的工具,不成组,走不到这里)
-    static func leadingCategory<R: Sequence>(for categories: R) -> ChatToolCategory? where R.Element == ChatToolCategory {
-        for category in [ChatToolCategory.task, .note, .lookUp] where categories.contains(category) {
-            return category
-        }
-        return nil
-    }
-
-    /// 组头左边的图标;一组里有好几类时取排在前面的那类(任务 > 记下 > 查阅)
-    static func symbol<R: Sequence>(for categories: R) -> String where R.Element == ChatToolCategory {
-        leadingCategory(for: categories)?.symbol ?? ChatToolCategory.lookUp.symbol
-    }
-
-    var symbol: String {
-        switch self {
-        case .lookUp: "magnifyingglass"
-        case .task: "checklist"
-        case .note: "square.and.pencil"
-        }
-    }
-
-    /// 组头的个数:做完带「已」,还在跑不带
-    static func summary(of categories: [ChatToolCategory], done: Bool) -> String {
-        let prefix = done ? "已" : ""
-        let parts: [(ChatToolCategory, String)] = [(.lookUp, "查阅"), (.task, "操作任务"), (.note, "记下")]
-        let counts = parts.compactMap { category, verb -> String? in
-            let count = categories.filter { $0 == category }.count
-            return count > 0 ? "\(prefix)\(verb) \(count) \(category.unit)" : nil
-        }
-        return counts.joined(separator: ",")
-    }
-
-    /// 数量后面的量词
-    private var unit: String {
-        switch self {
-        case .lookUp: "项"
-        case .task: "次"
-        case .note: "条"
-        }
     }
 }

@@ -244,13 +244,32 @@ struct PhoneConversationSourceTests {
             #expect(tool.grouping.hasToolGroup)
             #expect(tool.grouping.toolGroup.groupID == toolRows[0].id)
             #expect(tool.grouping.toolGroup.summary == "已查阅 2 项")
-            #expect(tool.grouping.toolGroup.icon == .lookUp)
+            #expect(tool.grouping.toolGroup.icon == .lookUp && !tool.grouping.toolGroup.open)
+            #expect(tool.tool.action == "翻记录" && tool.tool.name == MainAgentTools.searchToolName)
         }
+        #expect(toolRows.map(\.tool.summary) == ["日志", "再看"])
         let replyRow = try #require(snapshot.rows.last { if case .assistant = $0.kind { return true } else { return false } })
         #expect(replyRow.grouping.placement == .shown && replyRow.grouping.turnID == userRowID)
         // 组头:量到了时长写「已工作 …」;注入的钟起跑与结账同一时刻 → 1 秒
         let header = try #require(snapshot.rows.first { $0.user.text == "查一下" }).grouping.turn
         #expect(header.hasFinalReply_p && header.label == "已工作 1 秒" && header.startedAtMs == 0)
+    }
+
+    @Test("还没闭合的工具组:组头是最近一步的说明、带 open;认不出类别的(MCP)也进组")
+    func openToolGroup() async throws {
+        let rig = try Rig()
+        try rig.splice(id: "e1", text: Rig.phoneSaid("e1", "记一笔"))
+        #expect(await TestWaits.untilOnMain { !rig.feed.messages.isEmpty })
+        try rig.record(id: "e1", text: Rig.phoneSaid("e1", "记一笔"))
+        rig.feed.turnBegan()
+        try rig.reply("", calls: [AgentCore.ToolCall(id: "c1", name: MainAgentTools.searchToolName, args: ["query": "日志"])])
+        try rig.result(callID: "c1", "找到了")
+        try rig.reply("", calls: [AgentCore.ToolCall(id: "c2", name: "mcp__pulse__create_note", args: ["title": "周报"])], step: 2)
+        func groups() -> [Vela_Remote_V1_ToolGroup] {
+            rig.source.snapshot().rows.filter(\.grouping.hasToolGroup).map(\.grouping.toolGroup)
+        }
+        #expect(await TestWaits.untilOnMain { groups().count == 2 })
+        #expect(groups().allSatisfy { $0.open && $0.summary == "调用工具 周报" && $0.icon == .lookUp })
     }
 
     @Test("正在跑的轮:组头 running、label 为空、起跑时刻交得出(共享计时同一份)")

@@ -38,12 +38,14 @@ enum ChatWindowFixture {
 
     /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置
     static func withWindow<Result>(feed: ChatFeed, size: NSSize, permissions: PermissionOptions? = nil,
+                                   voice: ChatVoiceInput? = nil, taskActions: ChatTaskActions = .inert,
+                                   onSend: @escaping (String) -> Void = { _ in },
                                    _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
         _ = NSApplication.shared
         let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let controller = ChatWindowController(feed: feed, voice: makeVoice(), permissions: permissions,
-                                              pinDefaults: UserDefaults(suiteName: suite)!) { _ in }
+        let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
+                                              pinDefaults: UserDefaults(suiteName: suite)!, onSend: onSend)
         let window = controller.makeWindow()
         defer {
             window.close()

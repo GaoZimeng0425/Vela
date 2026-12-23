@@ -116,15 +116,15 @@ struct ChatFeedTasksTests {
         var steps: [(tool: String, callID: String)] = []
         let result = await worker(model: model, sessions: sessions)
             .run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1)) {
-                if case .step(let tool, _, let callID) = $0 { steps.append((tool, callID)) }
+                if case .step(let tool, _, let callID, _, _) = $0 { steps.append((tool, callID)) }
             }
         let journalID = try #require(result.journalID)
-        #expect(steps.map(\.callID) == ["c1", "c3"])
-        for step in steps {
+        #expect(steps.map(\.callID) == ["c1", "c2", "c3"])
+        for step in steps where step.callID != "c2" {
             let detail = try #require(await sessions.taskStepResult(sessionID: journalID, callID: step.callID)).detail
             #expect(detail.hasPrefix("\(step.tool) 完成"))
         }
-        // 没执行的那个调用不算一步,但会话日志里有它的「未执行」结果
+        // 没执行的那个调用卡上也有一行(写着为什么),点开是会话日志里它的「未执行」结果
         #expect(await sessions.taskStepResult(sessionID: journalID, callID: "c2")?.ok == false)
         #expect(await sessions.taskStepResult(sessionID: journalID, callID: "c9") == nil)
     }
@@ -223,7 +223,7 @@ struct ChatFeedTasksTests {
         var steps: [(tool: String, callID: String)] = []
         let result = await worker(model: model, sessions: sessions)
             .run(WorkerTask(taskID: "t-1", kind: "desktop", instruction: "x", triggerSeq: 1, rootSeq: 1)) {
-                if case .step(let tool, _, let callID) = $0 { steps.append((tool, callID)) }
+                if case .step(let tool, _, let callID, _, _) = $0 { steps.append((tool, callID)) }
             }
         let journalID = try #require(result.journalID)
         #expect(steps.map(\.callID) == ["call_click", "call_click_2", "a/b"])

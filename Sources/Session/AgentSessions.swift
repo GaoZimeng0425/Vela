@@ -38,6 +38,7 @@ public final class AgentSessions: Sendable {
     public let cache: SessionProjectionCache?
     private let root: URL?
     private let warnings: @Sendable (String) -> Void
+    private let textRedactor: (@Sendable (String) -> String)?
 
     /// 落到盘上。`root` 是会话目录(新格式与 `pre-0033/` 下的旧文件同在)。首次启动的旧记录转换(`SessionUpgrade.run`)
     /// 与它并行起跑:建这一套只列目录、不动文件,接回对话与清理都排在转换之后。`warnings` 是装载告警、后台写失败的去处,必须给。
@@ -61,7 +62,7 @@ public final class AgentSessions: Sendable {
         let cache = try SessionProjectionCache(registry: registry, store: store, root: root, warningHandler: warnings,
                                                textRedactor: textRedactor)
         self.init(store: store, registry: registry, checkpointPolicy: SessionCheckpointPolicy(store: store), binding: binding,
-                  persistence: persistence, cache: cache, root: root, warnings: warnings)
+                  persistence: persistence, cache: cache, root: root, warnings: warnings, textRedactor: textRedactor)
     }
 
     /// 不落盘:只有登记处与投影
@@ -74,7 +75,7 @@ public final class AgentSessions: Sendable {
 
     private init(store: SessionStore, registry: SessionProjectionRegistry, checkpointPolicy: SessionCheckpointPolicy,
                  binding: SessionPersistenceBinding?, persistence: (any SessionPersistence)?, cache: SessionProjectionCache?, root: URL?,
-                 warnings: @escaping @Sendable (String) -> Void) {
+                 warnings: @escaping @Sendable (String) -> Void, textRedactor: (@Sendable (String) -> String)? = nil) {
         self.store = store
         self.registry = registry
         self.checkpointPolicy = checkpointPolicy
@@ -83,9 +84,10 @@ public final class AgentSessions: Sendable {
         self.cache = cache
         self.root = root
         self.warnings = warnings
+        self.textRedactor = textRedactor
         do {
             inboxHandle = try registry.register(InboxProjection())
-            chatHandle = try registry.register(ChatProjection())
+            chatHandle = try registry.register(ChatProjection(redact: textRedactor ?? { $0 }))
             _ = try registry.register(TurnBoundaryProjection())
             _ = try registry.register(TaskStepsProjection())
             _ = try registry.register(UsageProjection())
@@ -93,6 +95,9 @@ public final class AgentSessions: Sendable {
             fatalError("session projections could not be registered: \(error)") // stateVersion 是常量,登记只可能因程序错误失败
         }
     }
+
+    /// 抹掉密钥,与落盘同一份抹除器(没给的原样):内存里的日志是原文,要拿出去给人看、发事件的先过这里
+    @Sendable public func redacted(_ text: String) -> String { textRedactor?(text) ?? text }
 
     /// 会话 id:UTC「yyyyMMdd-HHmmss」+「-」+ 6 位小写十六进制。按文件名排序即时间序(夏令时回拨、改时区都不乱序)
     public static func makeID(_ date: Date = Date()) -> String {

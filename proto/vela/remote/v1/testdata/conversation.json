@@ -90,6 +90,7 @@
                 },
                 "id" : "3",
                 "tool" : {
+                  "action" : "翻记录",
                   "callId" : "c1",
                   "name" : "search_history",
                   "result" : "最近三笔都是手机遥控的改动",
@@ -110,6 +111,7 @@
                 },
                 "id" : "4",
                 "tool" : {
+                  "action" : "翻记录",
                   "callId" : "c2",
                   "name" : "search_history",
                   "result" : "都推送了",
@@ -158,7 +160,7 @@
         }
       ],
       "events_b64" : [
-        "CqQFCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYScwgDIlAKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqFIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESWwgEIjgKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hlIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESQwgFGjkKN+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqCzpg73lt7LmjqjpgIHjgIJSBAgCEAISKwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIYSGAgHGg4KDOS4jeWuouawlOOAglIECAIQBhgBMAE4AUJeCAMSDOWPquivu+inhOWIkhpM5Y+q55yL5bGP5bmV44CB6K+75Zu+44CB5p+l5o6n5Lu244CB5p+l5bqU55So44CB5omT5byA5bqU55SoLOWIq+eahOmDveS4jeWBmkI6CAESBuagh+WHhhou6KaB56Gu6K6k55qE5Yqo5L2c5by55a6h5om55Y2hLOWFtuS9meebtOaOpeWBmkI3CAISDOiHquWKqOaUvuihjBol6KaB56Gu6K6k55qE5Yqo5L2c5Lmf5LiN6ZeuLOebtOaOpeWBmkoHCAESA+S9jkoHCAISA+mrmEoKCAMSBuacgOWkpw=="
+        "CroFCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYSfggDIlsKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqDIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJmCAQiQwoCYzISDnNlYXJjaF9oaXN0b3J5GhLmsqHmjqjpgIHnmoTmj5DkuqQgAioM6YO95o6o6YCB5LqGMgnnv7vorrDlvZVSHQgDEAIYAyIVCAMSD+W3suafpemYhSAyIOmhuRgBEkMIBRo5CjfmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgs6YO95bey5o6o6YCB44CCUgQIAhACEisIBhISCgbosKLosKIQBhoG5omL5py6UhMIAhAGKg0QARoJ5bey5aSE55CGEhgIBxoOCgzkuI3lrqLmsJTjgIJSBAgCEAYYATABOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCNwgCEgzoh6rliqjmlL7ooYwaJeimgeehruiupOeahOWKqOS9nOS5n+S4jemXriznm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
       ],
       "note" : "开流:首条是整份,只带末尾一页,前面还有",
       "open" : {
@@ -424,6 +426,7 @@
               },
               "id" : "10",
               "tool" : {
+                "action" : "翻记录",
                 "callId" : "c3",
                 "name" : "search_history",
                 "status" : "TOOL_STATUS_RUNNING",
@@ -436,7 +439,7 @@
       "events_b64" : [
         "MgA=",
         "EisKJwgJGhsKGeWlveeahCzmiJHlhYjnnIvkuIDpgY3jgIJSBggDEAgYCRAI",
-        "EjoKNggKIioKAmMzEg5zZWFyY2hfaGlzdG9yeRoS6L+Z5LiA5q6155qE6KaB54K5IAFSBggDEAgYCRAJ"
+        "EkUKQQgKIjUKAmMzEg5zZWFyY2hfaGlzdG9yeRoS6L+Z5LiA5q6155qE6KaB54K5IAEyCee\/u+iusOW9lVIGCAMQCBgJEAk="
       ],
       "note" : "第一步入账:带工具调用的消息——草稿撤掉、文字成过程行、工具调用行在跑"
     },
@@ -470,6 +473,7 @@
             },
             "id" : "10",
             "tool" : {
+              "action" : "翻记录",
               "callId" : "c3",
               "name" : "search_history",
               "result" : "找到三段",
@@ -480,7 +484,7 @@
         }
       ],
       "events_b64" : [
-        "GkQICiI4CgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrVSBggDEAgYCQ=="
+        "Gk8ICiJDCgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrUyCee\/u+iusOW9lVIGCAMQCBgJ"
       ],
       "note" : "工具结果到:那一行改成已完成"
     },
@@ -514,12 +518,14 @@
               "toolGroup" : {
                 "groupId" : "10",
                 "icon" : "TOOL_CATEGORY_LOOK_UP",
-                "summary" : "查阅 2 项"
+                "open" : true,
+                "summary" : "翻记录 每一段的中心句"
               },
               "turnId" : "8"
             },
             "id" : "10",
             "tool" : {
+              "action" : "翻记录",
               "callId" : "c3",
               "name" : "search_history",
               "result" : "找到三段",
@@ -538,12 +544,14 @@
                 "toolGroup" : {
                   "groupId" : "10",
                   "icon" : "TOOL_CATEGORY_LOOK_UP",
-                  "summary" : "查阅 2 项"
+                  "open" : true,
+                  "summary" : "翻记录 每一段的中心句"
                 },
                 "turnId" : "8"
               },
               "id" : "11",
               "tool" : {
+                "action" : "翻记录",
                 "callId" : "c4",
                 "name" : "search_history",
                 "status" : "TOOL_STATUS_RUNNING",
@@ -554,8 +562,8 @@
         }
       ],
       "events_b64" : [
-        "GlgICiI4CgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrVSGggDEAgYCSISCAoSDOafpemYhSAyIOmhuRgB",
-        "ElEKTQgLIi0KAmM0Eg5zZWFyY2hfaGlzdG9yeRoV5q+P5LiA5q6155qE5Lit5b+D5Y+lIAFSGggDEAgYCSISCAoSDOafpemYhSAyIOmhuRgBEAo="
+        "GngICiJDCgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrUyCee\/u+iusOW9lVIvCAMQCBgJIicIChIf57+76K6w5b2VIOavj+S4gOauteeahOS4reW\/g+WPpRgBIAE=",
+        "EnEKbQgLIjgKAmM0Eg5zZWFyY2hfaGlzdG9yeRoV5q+P5LiA5q6155qE5Lit5b+D5Y+lIAEyCee\/u+iusOW9lVIvCAMQCBgJIicIChIf57+76K6w5b2VIOavj+S4gOauteeahOS4reW\/g+WPpRgBIAEQCg=="
       ],
       "note" : "第二步:又一次工具调用——两次调用连成一段、合成工具组"
     },
@@ -589,12 +597,14 @@
               "toolGroup" : {
                 "groupId" : "10",
                 "icon" : "TOOL_CATEGORY_LOOK_UP",
-                "summary" : "查阅 2 项"
+                "open" : true,
+                "summary" : "翻记录 每一段的中心句"
               },
               "turnId" : "8"
             },
             "id" : "11",
             "tool" : {
+              "action" : "翻记录",
               "callId" : "c4",
               "name" : "search_history",
               "result" : "都找到了",
@@ -605,7 +615,7 @@
         }
       ],
       "events_b64" : [
-        "GlsICyI7CgJjNBIOc2VhcmNoX2hpc3RvcnkaFeavj+S4gOauteeahOS4reW\/g+WPpSACKgzpg73mib7liLDkuoZSGggDEAgYCSISCAoSDOafpemYhSAyIOmhuRgB"
+        "GnsICyJGCgJjNBIOc2VhcmNoX2hpc3RvcnkaFeavj+S4gOauteeahOS4reW\/g+WPpSACKgzpg73mib7liLDkuoYyCee\/u+iusOW9lVIvCAMQCBgJIicIChIf57+76K6w5b2VIOavj+S4gOauteeahOS4reW\/g+WPpRgBIAE="
       ],
       "note" : "第二次的结果到"
     },
@@ -633,6 +643,52 @@
       },
       "events" : [
         {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "toolGroup" : {
+                "groupId" : "10",
+                "icon" : "TOOL_CATEGORY_LOOK_UP",
+                "summary" : "已查阅 2 项"
+              },
+              "turnId" : "8"
+            },
+            "id" : "10",
+            "tool" : {
+              "action" : "翻记录",
+              "callId" : "c3",
+              "name" : "search_history",
+              "result" : "找到三段",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "这一段的要点"
+            }
+          }
+        },
+        {
+          "updated" : {
+            "grouping" : {
+              "placement" : "ROW_PLACEMENT_PROCESS",
+              "segmentId" : "9",
+              "toolGroup" : {
+                "groupId" : "10",
+                "icon" : "TOOL_CATEGORY_LOOK_UP",
+                "summary" : "已查阅 2 项"
+              },
+              "turnId" : "8"
+            },
+            "id" : "11",
+            "tool" : {
+              "action" : "翻记录",
+              "callId" : "c4",
+              "name" : "search_history",
+              "result" : "都找到了",
+              "status" : "TOOL_STATUS_OK",
+              "summary" : "每一段的中心句"
+            }
+          }
+        },
+        {
           "added" : {
             "afterId" : "11",
             "row" : {
@@ -650,6 +706,8 @@
         }
       ],
       "events_b64" : [
+        "GmYICiJDCgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrUyCee\/u+iusOW9lVIdCAMQCBgJIhUIChIP5bey5p+l6ZiFIDIg6aG5GAE=",
+        "GmkICyJGCgJjNBIOc2VhcmNoX2hpc3RvcnkaFeavj+S4gOauteeahOS4reW\/g+WPpSACKgzpg73mib7liLDkuoYyCee\/u+iusOW9lVIdCAMQCBgJIhUIChIP5bey5p+l6ZiFIDIg6aG5GAE=",
         "EkMKPwgMGjMKMeaVtOeQhuaIkOS4ieeCuTropoHngrnjgIHkuK3lv4Plj6XjgIHkuIvkuIDmraXjgIJSBggDEAgYCRAL"
       ],
       "note" : "最终回复入账"
@@ -698,50 +756,6 @@
         },
         {
           "updated" : {
-            "grouping" : {
-              "placement" : "ROW_PLACEMENT_PROCESS",
-              "segmentId" : "9",
-              "toolGroup" : {
-                "groupId" : "10",
-                "icon" : "TOOL_CATEGORY_LOOK_UP",
-                "summary" : "已查阅 2 项"
-              },
-              "turnId" : "8"
-            },
-            "id" : "10",
-            "tool" : {
-              "callId" : "c3",
-              "name" : "search_history",
-              "result" : "找到三段",
-              "status" : "TOOL_STATUS_OK",
-              "summary" : "这一段的要点"
-            }
-          }
-        },
-        {
-          "updated" : {
-            "grouping" : {
-              "placement" : "ROW_PLACEMENT_PROCESS",
-              "segmentId" : "9",
-              "toolGroup" : {
-                "groupId" : "10",
-                "icon" : "TOOL_CATEGORY_LOOK_UP",
-                "summary" : "已查阅 2 项"
-              },
-              "turnId" : "8"
-            },
-            "id" : "11",
-            "tool" : {
-              "callId" : "c4",
-              "name" : "search_history",
-              "result" : "都找到了",
-              "status" : "TOOL_STATUS_OK",
-              "summary" : "每一段的中心句"
-            }
-          }
-        },
-        {
-          "updated" : {
             "assistant" : {
               "markdown" : "整理成三点:要点、中心句、下一步。"
             },
@@ -773,8 +787,6 @@
       ],
       "events_b64" : [
         "GkwICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UhkIAhAIKhMQARoP5bey5bel5L2cIDEg56eS",
-        "GlsICiI4CgJjMxIOc2VhcmNoX2hpc3RvcnkaEui\/meS4gOauteeahOimgeeCuSACKgzmib7liLDkuInmrrVSHQgDEAgYCSIVCAoSD+W3suafpemYhSAyIOmhuRgB",
-        "Gl4ICyI7CgJjNBIOc2VhcmNoX2hpc3RvcnkaFeavj+S4gOauteeahOS4reW\/g+WPpSACKgzpg73mib7liLDkuoZSHQgDEAgYCSIVCAoSD+W3suafpemYhSAyIOmhuRgB",
         "Gj0IDBozCjHmlbTnkIbmiJDkuInngrk66KaB54K544CB5Lit5b+D5Y+l44CB5LiL5LiA5q2l44CCUgQIAhAI",
         "EiwKKAj+\/\/\/\/\/\/\/\/\/\/8BKhUKE+WHuumUmTrmqKHlnovotoXml7ZSBAgCEAgQDA==",
         "OAA="

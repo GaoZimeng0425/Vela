@@ -1,6 +1,7 @@
 import AgentCore
 import MCPServer
 import Session
+import StatusSurface
 import SwiftUI
 
 /// 清单里一个 agent 那一行:名字、是哪一种(主 Agent / 干活 Agent,内建的 / 改过内建的 / 自定义)、说明与它挂了什么
@@ -61,14 +62,50 @@ struct SkillRow: View {
     }
 }
 
-/// 清单里一个 MCP server 那一行:名字、本地命令或远程地址、环境变量与请求头的名字(值不显示)
+/// 清单里一个 MCP server 那一行:名字、本地命令或远程地址、环境变量与请求头的名字(值不显示);要网页登录的,加登录状态与按钮
 struct MCPServerRow: View {
     let server: MCPServerConfig
+    @ObservedObject var logins: MCPLoginModel
     let edit: () -> Void
     let remove: () -> Void
 
     var body: some View {
-        SettingsRow(title: server.name, detail: Self.detail(server), note: Self.note(server), edit: edit, remove: remove)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            SettingsRow(title: server.name, detail: Self.detail(server), note: Self.note(server), edit: edit, remove: remove) { login }
+            if let failure = logins.failure, failure.server == server.name {
+                // 自己取消的、本来就不用登录的不算出错
+                Text(failure.error.localizedDescription)
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle([.cancelled, .notAsked].contains(failure.error) ? AnyShapeStyle(.secondary) : AnyShapeStyle(DesignTokens.Colors.red))
+            }
+        }
+    }
+
+    @ViewBuilder private var login: some View {
+        if logins.loggingIn == server.name {
+            status("在浏览器里授权…")
+            Button("取消") { logins.cancel() }.controlSize(.small)
+        } else {
+            switch logins.states[server.name] {
+            case .loggedIn:
+                status("已登录")
+                Button("退出登录") { Task { await logins.logOut(server.name) } }.controlSize(.small)
+            case .loggedOut:
+                status("未登录")
+                logInButton
+            // 还没连过,不知道要不要登录:按钮给着,不说「未登录」
+            case .unknown: logInButton
+            case .notNeeded, nil: EmptyView()
+            }
+        }
+    }
+
+    private var logInButton: some View {
+        Button("登录") { logins.logIn(server.name) }.controlSize(.small).disabled(logins.loggingIn != nil)
+    }
+
+    private func status(_ text: String) -> some View {
+        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(.secondary).fixedSize()
     }
 
     private static func detail(_ server: MCPServerConfig) -> String {

@@ -15,6 +15,8 @@ final class MCPMounting: @unchecked Sendable {
     private let wrapping: @Sendable (any ToolExecuting) -> any ToolExecuting
     /// 写成 `${keychain}` 的那几格去哪取、存(ADR-0040);nil = 没接钥匙串(测试)
     private let secrets: ConfigSecrets?
+    /// 用户点了「登录」时打开授权页;只有 `logIn` 会调
+    private let openLoginPage: @Sendable (URL) async -> Bool
     private let lock = NSLock()
     /// 上次报过的 mcp.json 问题(同一批不重复报)
     private var reportedConfigProblems: [String] = []
@@ -22,6 +24,8 @@ final class MCPMounting: @unchecked Sendable {
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
     /// stderr 的最后几行只记日志。`namedVariables`:mcp.json 里写了 `${变量}` 才给的(模型 key 走这里,不进 server 继承的环境)
     init(configURL: URL, namedVariables: [String: String] = [:], secrets: ConfigSecrets? = nil,
+         openLoginPage: @escaping @Sendable (URL) async -> Bool = { _ in false },
+         tuning: (inout MCPClient.Options) -> Void = { _ in },
          wrapping: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
          notice: @escaping @Sendable (String) -> Void) {
         let sink = ProblemSink()
@@ -30,13 +34,19 @@ final class MCPMounting: @unchecked Sendable {
         self.notice = notice
         self.wrapping = wrapping
         self.secrets = secrets
+        self.openLoginPage = openLoginPage
         var options = MCPClient.Options()
         options.namedVariables = namedVariables
         options.storedValue = { server, field in try secrets?.value(server.slot(field)) }
+        options.loginStore = secrets.map(MCPLoginVault.init)
+        tuning(&options)
         client = MCPClient(options: options, onProblem: { problem in
             DebugLog.write("MCP server「\(problem.server)」出问题(\(problem.kind.rawValue)):\(problem.message)")
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
-            notice("MCP server「\(problem.server)」\(problem.message)")
+            // 等着登录的只提示用户一次:每件任务开工都会再碰上一回。agent 那边照样每次都给
+            if problem.kind != .loginRequired || sink.isFirstLoginNotice(for: problem.server) {
+                notice("MCP server「\(problem.server)」\(problem.message)")
+            }
             // 给 agent 的事实也记下、送去(主 Agent 在跑的插队格、干活 Agent 池;ADR-0018,2026-12-21)
             sink.forward(problem)
         })
@@ -141,12 +151,12 @@ final class MCPMounting: @unchecked Sendable {
     /// 写成了回读进来的结果;没写成带回原因,文件没动。
     /// `storing`:这几个 server 里还是明文的密钥先存进钥匙串,文件里只写记号;别的 server 的不动,那要用户自己点
     func save(_ config: MCPConfig, storing names: Set<String> = []) async -> Result<MCPConfigLoad, ConfigFileSaveError> {
-        let dropped = loader.current.storedSlots.subtracting(config.storedSlots)
+        let dropped = loader.current.keptSlots.subtracting(config.keptSlots)
         if case .failure(let failure) = write(config, storing: names) { return .failure(failure) }
         _ = await reload()
         let load = load()
         // 配置里已经没有的那几格,钥匙串里也不留;按读回来的算
-        if load.origin != .previous { secrets?.forget(dropped.subtracting(load.config.storedSlots)) }
+        if load.origin != .previous { secrets?.forget(dropped.subtracting(load.config.keptSlots)) }
         return .success(load)
     }
 
@@ -157,6 +167,42 @@ final class MCPMounting: @unchecked Sendable {
             return .failure(.refused(["\(loader.fileName) 有错、没有采用,先改好再存:"] + load.problems))
         }
         return await save(load.config, storing: Set(load.config.servers.map(\.name)))
+    }
+
+    // MARK: - 网页登录(ADR-0018)
+
+    /// 现在生效的每个 server 登录了没有
+    func loginStates() async -> [String: MCPLoginState] {
+        var states: [String: MCPLoginState] = [:]
+        for server in loader.current.servers { states[server.name] = await client.loginState(of: server) }
+        return states
+    }
+
+    /// 用户在设置里点了「登录」:只有这里会开浏览器。取消就是取消调用它的那个任务
+    func logIn(_ name: String) async -> Result<Void, MCPLoginError> {
+        guard let server = loader.current.server(named: name) else { return .failure(.failed("mcp.json 里没有「\(name)」")) }
+        do { try await client.logIn(to: server, open: openLoginPage) } catch { return .failure(error) }
+        // 人在授权页上的这几分钟里,server 可能被删了、换了地址:刚存的那条没人用,不留
+        guard loadConfig().server(named: name)?.loginSlot == server.loginSlot else {
+            secrets?.forget(Set([server.loginSlot].compactMap(\.self)))
+            return .failure(.failed("登录期间 mcp.json 里「\(name)」的地址变了,没有采用"))
+        }
+        sink.resetLoginNotice(for: name)
+        return .success(())
+    }
+
+    /// 退出登录:钥匙串里那一条删掉,连着的断开
+    func logOut(_ name: String) async -> Result<Void, MCPLoginError> {
+        guard let server = loader.current.server(named: name) else { return .success(()) }
+        do { try await client.logOut(of: server) } catch { return .failure(error) }
+        sink.resetLoginNotice(for: name)
+        return .success(())
+    }
+
+    /// 有 server 等着登录了(设置页据此刷新)
+    var onLoginRequired: (@Sendable () -> Void)? {
+        get { sink.onLoginRequired }
+        set { sink.onLoginRequired = newValue }
     }
 
     private func write(_ config: MCPConfig, storing names: Set<String>) -> Result<Void, ConfigFileSaveError> {
@@ -185,6 +231,20 @@ final class ProblemSink: @unchecked Sendable {
         get { lock.withLock { agentProblemHandler } }
         set { lock.withLock { agentProblemHandler = newValue } }
     }
+
+    /// 提示过用户要登录的 server
+    private var loginNotices: Set<String> = []
+    private var loginHandler: (@Sendable () -> Void)?
+
+    var onLoginRequired: (@Sendable () -> Void)? {
+        get { lock.withLock { loginHandler } }
+        set { lock.withLock { loginHandler = newValue } }
+    }
+
+    func isFirstLoginNotice(for server: String) -> Bool { lock.withLock { loginNotices.insert(server).inserted } }
+
+    /// 用户登录或退出过了:下次再要登录是新的一回
+    func resetLoginNotice(for server: String) { lock.withLock { _ = loginNotices.remove(server) } }
 
     /// 问题记多久、最多记几条:任务结果只带这段时间里的,更早的当成以前的事
     static let memory: TimeInterval = 900
@@ -216,5 +276,6 @@ final class ProblemSink: @unchecked Sendable {
     func forward(_ problem: MCPProblem) {
         record(problem)
         lock.withLock { agentProblemHandler }?(problem)
+        if problem.kind == .loginRequired { onLoginRequired?() }
     }
 }

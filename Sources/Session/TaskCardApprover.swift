@@ -3,19 +3,21 @@ import Combine
 import Foundation
 import StatusSurface
 
-/// 干活 Agent 的放行挂在任务卡上(ADR-0024 4.2 第 6 条;修订 ADR-0008):多个任务可以同时各等各的,
-/// 按钮出在各自的卡上;等 30 分钟(取 ADR-0017 挂起队列的默认值)没人点按拒绝收尾,这个任务失败。
+/// 干活 Agent 的放行挂在各自的任务名下(ADR-0024 4.2 第 6 条;修订 ADR-0008):多个任务可以同时各等各的。
+/// 按钮在对话窗口里出在盖住输入卡片的审批卡上,一次一张、最早的在前(ADR-0021 第 13 条),任务面板里出在各自的任务卡上;
+/// 等 30 分钟(取 ADR-0017 挂起队列的默认值)没人点按拒绝收尾,这个任务失败。
 /// 同时只有一件在等时,状态浮窗也出按钮(语音用户不必开窗口),时限同卡片。
 /// 运行被停止(卡片停止按钮、停止任务)时,它在等的放行立即以拒绝返回,不白挂。
 /// 同一件任务里并发的多个放行请求(不同文件夹的图一起读,ADR-0026 第 7 节):按先后排队——一次只挂一张,
-/// 前一张处理完(放行 / 拒绝 / 超时 / 停止)再挂下一张,时限从挂出来的那一刻起算;排着的遇到运行停止立即以拒绝返回。
+/// 前一张处理完(放行 / 拒绝 / 超时 / 停止)再挂下一张,时限从挂出来的那一刻起算;
+/// 排着的也计入在等的件数(`waitingCount`),遇到运行停止立即以拒绝返回。
 /// 拆分之后执行类工具只在干活 Agent 手里,放行都走这里(原来主 Agent 浮窗上的 30 秒放行随之退役)。
 /// 主 Agent 自己调 MCP 工具的放行也走这里(ADR-0037 第 5 条):挂在主 Agent 名下(id 同它那份配置),
-/// 对话窗口里这一轮「进行中」的位置出放行条,恰好一件在等时浮窗照旧出按钮;等过时限按拒绝收尾,这一轮停。
+/// 同样出在审批卡上,恰好一件在等时浮窗照旧出按钮;等过时限按拒绝收尾,这一轮停。
 /// 「始终允许」(ADR-0025):规则说得清范围的,卡上与浮窗上多一个按钮;它也算放行,只是回答里带一句「始终」,
 /// 清单由执行器去写(它拿着权限设置)。这条规则说不清范围的(组合写法的命令等)不出这个按钮。
 /// 按请求编号寻址(ADR-0036 第 3.5 节):每挂一张卡发一个编号(UUID,小写),回答、推给手机都按编号,
-/// Mac 的任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停)带结局推一次。
+/// Mac 的审批卡与任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停)带结局推一次。
 @MainActor
 public final class TaskCardApprover: ObservableObject {
     /// 一件在等放行的请求(挂出去的那张卡;`id` 是请求编号)
@@ -37,7 +39,7 @@ public final class TaskCardApprover: ObservableObject {
 
     /// 在哪儿答的(先到者生效时记进结局)
     public enum AnswerOrigin: Sendable, Equatable {
-        /// Mac 的任务卡或状态浮窗
+        /// Mac 的审批卡、任务卡或状态浮窗
         case mac
         /// 手机(哪一台都算)
         case phone
@@ -68,25 +70,23 @@ public final class TaskCardApprover: ObservableObject {
         let id: String
         let reason: String
         let alwaysScope: String?
-        let createdAt: Date
-        let deadline: Date
         let continuation: CheckedContinuation<Approval, Never>
         /// 挂出来的那张才有;超时定时按它认
         var timer: Task<Void, Never>?
 
-        init(id: String, reason: String, alwaysScope: String?, createdAt: Date, deadline: Date,
-             continuation: CheckedContinuation<Approval, Never>) {
+        init(id: String, reason: String, alwaysScope: String?, continuation: CheckedContinuation<Approval, Never>) {
             self.id = id
             self.reason = reason
             self.alwaysScope = alwaysScope
-            self.createdAt = createdAt
-            self.deadline = deadline
             self.continuation = continuation
         }
     }
 
     /// 在等放行的请求,按挂出的先后(每件任务至多一张:同一件任务的并发请求在内部排队)
     @Published public private(set) var pending: [Pending] = []
+
+    /// 一共几件在等:挂出来的,加上同一件任务里排着、还没挂出来的
+    public var waitingCount: Int { pending.count + queues.values.reduce(0) { $0 + $1.count } }
 
     /// 组装根的回调(主线程):挂出一张卡 / 一张卡有了结局。没流要推就不设
     public var onPending: (@MainActor (Pending) -> Void)?
@@ -97,8 +97,8 @@ public final class TaskCardApprover: ObservableObject {
     private let makeRequestID: () -> String
     /// 挂出来的那张(卡上与浮窗上的),按任务
     private var shown: [String: Request] = [:]
-    /// 排着的(还没挂出来),按任务、按先后
-    private var queues: [String: [Request]] = [:]
+    /// 排着的(还没挂出来),按任务、按先后。变了也要通知界面:审批卡上写着还有几件在等
+    @Published private var queues: [String: [Request]] = [:]
     /// 等过时限按拒绝收尾的任务(运行器收尾时取走,写进失败说明)
     private var timedOut: Set<String> = []
     /// 浮窗上正显示着放行(按钮或「去卡上处理」的提示):归 0 时由这里收起
@@ -150,17 +150,12 @@ public final class TaskCardApprover: ObservableObject {
     fileprivate func ask(_ taskID: String, reason: String, alwaysScope: String?) async -> Approval {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Approval, Never>) in
-                let createdAt = Date.now
-                let request = Request(
-                    id: makeRequestID(), reason: reason, alwaysScope: alwaysScope,
-                    createdAt: createdAt,
-                    deadline: createdAt.addingTimeInterval(Double(timeout.components.seconds)
-                        + Double(timeout.components.attoseconds) / 1_000_000_000_000_000_000),
-                    continuation: continuation)
+                let request = Request(id: makeRequestID(), reason: reason, alwaysScope: alwaysScope, continuation: continuation)
                 if shown[taskID] == nil {
-                    present(request, for: taskID) // 这件任务没有挂出来的:立刻挂出来,时限从这一刻起算
+                    present(request, for: taskID) // 这件任务没有挂出来的:立刻挂出来
                 } else {
                     queues[taskID, default: []].append(request) // 前一张还在卡上:排队,等它处理完再挂
+                    if pending.count > 1 { panelChanged() } // 浮窗上正写着几件在等
                 }
                 if Task.isCancelled { flush(taskID) }
             }
@@ -170,11 +165,12 @@ public final class TaskCardApprover: ObservableObject {
         }
     }
 
-    /// 把一张挂出来:进卡上与浮窗,起超时定时(时限从挂出来的这一刻起算),交组装根一份挂出的卡
+    /// 把一张挂出来:进卡上与浮窗,起超时定时,交组装根一份挂出的卡。卡上的挂出、截止时刻与定时都从这一刻起算
     private func present(_ request: Request, for taskID: String) {
         shown[taskID] = request
-        let card = Pending(requestID: request.id, taskID: taskID, reason: request.reason,
-                           alwaysScope: request.alwaysScope, createdAt: request.createdAt, deadline: request.deadline)
+        let now = Date.now
+        let card = Pending(requestID: request.id, taskID: taskID, reason: request.reason, alwaysScope: request.alwaysScope,
+                           createdAt: now, deadline: now.addingTimeInterval(timeout / .seconds(1)))
         pending.append(card)
         request.timer = Task { [weak self, timeout] in
             try? await Task.sleep(for: timeout)
@@ -242,7 +238,7 @@ public final class TaskCardApprover: ObservableObject {
         default:
             status.onGateDecision = nil
             status.onGateAlways = nil
-            status.show(.executing(label: "\(pending.count) 件在等放行:在对话窗口里处理", awaitingApproval: false))
+            status.show(.executing(label: "\(waitingCount) 件在等放行:在对话窗口里处理", awaitingApproval: false))
             panelShowsApprovals = true
         }
     }

@@ -15,8 +15,9 @@ struct ChatTurnsTests {
         message(id, .tool(callID: "c\(id)", name: name, summary: "查一查", status: .ok("")))
     }
 
-    private func turn(_ firstID: Int, _ items: [ChatTurns.Turn.Item], running: Bool = false, finalReply: Bool = true) -> ChatTurns.Block {
-        .turn(ChatTurns.Turn(firstID: firstID, items: items, isRunning: running, hasFinalReply: finalReply))
+    private func turn(_ firstID: Int, _ items: [ChatTurns.Turn.Item], running: Bool = false, finalReply: Bool = true,
+                      openEnded: Bool = false) -> ChatTurns.Block {
+        .turn(ChatTurns.Turn(firstID: firstID, items: items, isRunning: running, hasFinalReply: finalReply, isOpenEnded: openEnded))
     }
 
     private func shown(_ id: Int, _ kind: ChatFeed.Kind) -> ChatTurns.Turn.Item { .shown(message(id, kind)) }
@@ -90,7 +91,7 @@ struct ChatTurnsTests {
         #expect(blocks == [
             turn(1, [shown(1, .user("问", .text)), shown(2, .assistant("回。"))]),
             turn(3, [shown(3, .user("再问", .text)), .history(messages: [tool(4), message(5, .assistant("先查查"))])],
-                 running: true, finalReply: false),
+                 running: true, finalReply: false, openEnded: true),
         ])
     }
 
@@ -130,19 +131,19 @@ struct ChatTurnsTests {
         #expect(ChatTurns.runningTurnID(messages: [opening, lookUp, queued], isRunning: true) == 1)
         #expect(ChatTurns.blocks(messages: [opening, lookUp, queued], isRunning: true) == [
             turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], running: true, finalReply: false),
-            turn(3, [.shown(queued)], running: true, finalReply: false),
+            turn(3, [.shown(queued)], running: true, finalReply: false, openEnded: true),
         ])
         // 前一轮后面的活落到它名下(真实序列:只往后追加):两块都还在跑,照样摊开,不出组头
         let later = message(4, .assistant("找到了。"))
         #expect(ChatTurns.blocks(messages: [opening, lookUp, queued, later], isRunning: true) == [
             turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], running: true, finalReply: false),
-            turn(3, [.shown(queued), .history(messages: [later])], running: true, finalReply: false),
+            turn(3, [.shown(queued), .history(messages: [later])], running: true, finalReply: false, openEnded: true),
         ])
         // 轮到它了:标记去掉,它成了正在跑的那一轮,前一轮收起
         let started = message(3, .user("再问", .text))
         #expect(ChatTurns.blocks(messages: [opening, lookUp, started], isRunning: true) == [
             turn(1, [shown(1, .user("问", .text)), .history(messages: [lookUp])], finalReply: false),
-            turn(3, [.shown(started)], running: true, finalReply: false),
+            turn(3, [.shown(started)], running: true, finalReply: false, openEnded: true),
         ])
         #expect(ChatTurns.runningTurnID(messages: [opening, started], isRunning: false) == nil)
     }
@@ -191,34 +192,6 @@ struct ChatTurnsTests {
         #expect(clocks.workedSeconds(of: 1, isLive: true, now: t0.addingTimeInterval(3)) == nil)
         #expect(clocks.workedSeconds(of: 1, isLive: false, now: t0.addingTimeInterval(12)) == 12)
         #expect(clocks.workedSeconds(of: 7, isLive: false, now: t0.addingTimeInterval(12)) == nil)
-    }
-
-    // MARK: - 工具组
-
-    @Test("过程里连着、认得类别的工具调用并成一组;只有一行、或中间隔着文字与认不出的工具,就各占一行")
-    func consecutiveToolsFormGroups() {
-        let lookUp = tool(1), note = tool(2, MainAgentTools.saveToolName), text = message(3, .assistant("想一下")), unknown = tool(4, "run_script")
-        #expect(ChatToolGroups.items(in: [lookUp, note, tool(5)]) == [
-            .group(messages: [lookUp, note, tool(5)], categories: [.lookUp, .note, .lookUp]),
-        ])
-        #expect(ChatToolGroups.items(in: [lookUp]) == [.row(lookUp)])
-        #expect(ChatToolGroups.items(in: [lookUp, note, text, tool(5), unknown, tool(6)]) == [
-            .group(messages: [lookUp, note], categories: [.lookUp, .note]),
-            .row(text),
-            .row(tool(5)),
-            .row(unknown),
-            .row(tool(6)),
-        ])
-    }
-
-    @Test("组头的个数:做完带「已」,还在跑不带;图标取组里排在前面的那一类(任务 > 记下 > 查阅)")
-    func groupHeaderText() {
-        #expect(ChatToolCategory.summary(of: [.lookUp, .lookUp, .lookUp], done: true) == "已查阅 3 项")
-        #expect(ChatToolCategory.summary(of: [.lookUp, .note], done: false) == "查阅 1 项,记下 1 条")
-        #expect(ChatToolCategory.summary(of: [.note, .task, .note], done: true) == "已操作任务 1 次,已记下 2 条")
-        #expect(ChatToolCategory.symbol(for: [.lookUp, .note]) == "square.and.pencil")
-        #expect(ChatToolCategory.symbol(for: [.lookUp, .task]) == "checklist")
-        #expect(ChatToolCategory.symbol(for: [.lookUp]) == "magnifyingglass")
     }
 
     // MARK: - 组头文案

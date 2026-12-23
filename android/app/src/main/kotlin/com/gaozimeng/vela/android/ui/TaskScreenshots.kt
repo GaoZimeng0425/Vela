@@ -19,6 +19,7 @@ import com.gaozimeng.vela.android.proto.TaskFailureReason
 import com.gaozimeng.vela.android.proto.TaskHandling
 import com.gaozimeng.vela.android.proto.TaskHandlingAction
 import com.gaozimeng.vela.android.proto.TaskStep
+import com.gaozimeng.vela.android.proto.TaskStepState
 import com.gaozimeng.vela.android.proto.TokenUsage
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskState
@@ -114,6 +115,26 @@ private fun card(
     return builder.build()
 }
 
+/** 一步:动作名、说明、状态;没成的带原因 */
+private fun step(
+    seq: Long,
+    tool: String,
+    action: String,
+    detail: String,
+    state: TaskStepState = TaskStepState.TASK_STEP_STATE_OK,
+    note: String = "",
+    atMs: Long = NOW - 300_000 + seq * 9_000,
+): TaskStep.Builder =
+    TaskStep
+        .newBuilder()
+        .setSeq(seq)
+        .setTool(tool)
+        .setAction(action)
+        .setDetail(detail)
+        .setState(state)
+        .setNote(note)
+        .setAtMs(atMs)
+
 /** 一笔经手 */
 private fun handling(
     seq: Long,
@@ -183,7 +204,9 @@ internal fun TaskBoardPreview() {
                     stepCount = 7,
                     usageInput = 28_000,
                     usageOutput = 3_000,
-                ),
+                ).toBuilder()
+                    .addSteps(step(7, "run_script", "终端", "从看板导出这周完成的事项", TaskStepState.TASK_STEP_STATE_RUNNING))
+                    .build(),
                 card(
                     "t-queued",
                     TaskColumn.TASK_COLUMN_DISPATCHED,
@@ -275,12 +298,12 @@ internal fun TaskDetailRunningPreview() {
         ).toBuilder()
     for (seq in 1L..26L) {
         val step =
-            TaskStep
-                .newBuilder()
-                .setSeq(seq)
-                .setTool(if (seq % 3 == 0L) "翻记录" else "写")
-                .setNote(if (seq % 3 == 0L) "查了第 $seq 项数据" else "写到第 $seq 段")
-                .setAtMs(NOW - 300_000 + seq * 9_000)
+            when {
+                seq == 26L -> step(seq, "type_text", "打字", "本周完成:三件事都上线了", TaskStepState.TASK_STEP_STATE_RUNNING)
+                seq % 5 == 0L -> step(seq, "run_script", "终端", "ls ~/Desktop/周报", TaskStepState.TASK_STEP_STATE_FAILED, note = "退出码 1:No such file or directory")
+                seq % 3 == 0L -> step(seq, "open_app", "打开应用", "备忘录")
+                else -> step(seq, "run_script", "终端", "从看板导出第 $seq 项数据")
+            }
         // 早先的进度没有调用号(点不开),最近的有
         if (seq >= 7) step.setCallId("call-$seq")
         builder.addSteps(step)
@@ -364,7 +387,7 @@ internal fun TaskStepDetailPreview() {
                 TaskStepDetail(
                     loading = false,
                     text =
-                    "已清点缓存目录:scratch 下有 3 项,共 412 MB。\n" +
+                    "$ du -sh ~/Library/Caches/Vela/scratch/*\n\n退出码 0\n已清点缓存目录:scratch 下有 3 项,共 412 MB。\n" +
                         "weekly-2026-12-14/\nweekly-2026-12-07/\nscan-leftovers/\n" +
                         "都可以删,等放行。",
                     usage = TokenUsage.newBuilder().setInput(2_400).setOutput(180).setTotal(2_580).build(),
@@ -400,8 +423,8 @@ internal fun TaskDetailFailedPreview() {
                 handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 7_100_000),
             ),
         ).toBuilder()
-            .addSteps(TaskStep.newBuilder().setSeq(11).setTool("翻记录").setNote("读了第三张表").setAtMs(NOW - 7_010_000).setCallId("call-11"))
-            .addSteps(TaskStep.newBuilder().setSeq(12).setTool("写入").setNote("表格对不齐").setAtMs(NOW - 7_005_000).setCallId("call-12"))
+            .addSteps(step(11, "look", "看屏幕", "第三张表的表头", atMs = NOW - 7_010_000).setCallId("call-11"))
+            .addSteps(step(12, "run_script", "终端", "把三张表按日期拼起来", TaskStepState.TASK_STEP_STATE_FAILED, "退出码 1:表格对不齐", NOW - 7_005_000).setCallId("call-12"))
             .build()
     VelaTheme {
         Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {

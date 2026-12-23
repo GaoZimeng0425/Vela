@@ -141,6 +141,7 @@ struct ConfigSecretsTests {
         let port: UInt16
         let problems: Problems
         var file: URL { dir.appendingPathComponent("triggers.json") }
+        var routes: URL { dir.appendingPathComponent("routes.json") }
     }
 
     private final class Problems: @unchecked Sendable {
@@ -153,7 +154,8 @@ struct ConfigSecretsTests {
     private func makeRig(_ config: TriggerConfig, keychain: MemoryKeychain) async throws -> Rig {
         let dir = try tempDirectory()
         try RegularFile.write(try TriggerConfig.fileData(config), to: dir.appendingPathComponent("triggers.json"))
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: nil, rules: BuiltinRoutes.taskRules.all)
+        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+                                      rules: BuiltinRoutes.taskRules.all)
         let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
         let startup = reloader.reloadRoutes()
         let hub = EventHub(store: .inMemory(), routes: routes.current)
@@ -295,6 +297,79 @@ struct ConfigSecretsTests {
         let load = try await rig.sources.storeSecrets().get()
         #expect(load.config.webhooks == [WebhookTrigger(name: "ci", title: nil, instruction: "手改过", key: .keychain)])
         #expect(try await status(rig, secret: "edited-by-hand-0123456") == "202")
+        await rig.sources.stop()
+        try? FileManager.default.removeItem(at: rig.dir)
+    }
+
+    /// routes.json 没被采用时入口配置不跟着重读,手改过的 triggers.json 却已经算「看过了」。
+    /// `seenBefore`:点「存进钥匙串」之前就有别的重载看过一遍(监视器、/reload);否则是点的那一下才看到
+    @Test("routes.json 坏着、triggers.json 刚被手改:搬的是手改后的内容,不拿上一份写回去", arguments: [false, true])
+    func storesHandEditWhileRoutesBroken(seenBefore: Bool) async throws {
+        let config = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: Self.secret)])
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(config, keychain: keychain)
+        let edited = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "手改过", secret: "edited-by-hand-0123456")])
+        try Data("{不是 JSON".utf8).write(to: rig.routes)
+        try RegularFile.write(try TriggerConfig.fileData(edited), to: rig.file)
+        if seenBefore { _ = await rig.sources.reloadWorkers(BuiltinRoutes.workerKinds) }
+
+        let load = try await rig.sources.storeSecrets().get()
+        let stored = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "手改过", key: .keychain)])
+        #expect(load.config == stored)
+        #expect(TriggerConfig.parse(try Data(contentsOf: rig.file)) == .success(stored))
+        #expect(try keychain.data(forAccount: "webhook/ci") == Data("edited-by-hand-0123456".utf8))
+        #expect(try await status(rig, secret: "edited-by-hand-0123456") == "202")
+        await rig.sources.stop()
+        try? FileManager.default.removeItem(at: rig.dir)
+    }
+
+    @Test("routes.json 坏着、triggers.json 也被改坏:拒绝并说清错在哪,文件逐字不动,钥匙串里什么也没有", arguments: [false, true])
+    func refusesBrokenTriggersWhileRoutesBroken(seenBefore: Bool) async throws {
+        let config = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: Self.secret)])
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(config, keychain: keychain)
+        let broken = Data(#"{"webhooks": [{"name": "ci", "instruction": "手改过"}]}"#.utf8)
+        try Data("{不是 JSON".utf8).write(to: rig.routes)
+        try RegularFile.write(broken, to: rig.file)
+        if seenBefore { _ = await rig.sources.reloadWorkers(BuiltinRoutes.workerKinds) }
+
+        let result = await rig.sources.storeSecrets()
+        #expect(try Data(contentsOf: rig.file) == broken && keychain.accounts.isEmpty)
+        if case .failure(let error) = result {
+            #expect(error.texts.first == "triggers.json 有错、没有采用,先改好再存:")
+            #expect(error.texts.dropFirst().contains { $0.contains("secret") })
+        } else {
+            Issue.record("写错的文件也被盖了")
+        }
+        await rig.sources.stop()
+        try? FileManager.default.removeItem(at: rig.dir)
+    }
+
+    @Test("两份一起手改:routes.json 接不住新加的 Webhook 就拒绝、说清缺哪条去处,文件不动;补上去处再点,按新的两份搬")
+    func storesAgainstEditedRoutes() async throws {
+        func routes(to names: [String]) throws -> Data {
+            var table = BuiltinRoutes.table
+            table.nodes[TriggerConfig.webhookEntry] = NodeDeclaration(produces: names.map { "webhook.\($0)" })
+            table.routes.removeAll { $0.from == "webhook.*" }
+            table.routes += names.map { Route(from: "webhook.\($0)", to: TaskRouteRules.mainNodeID) }
+            return try JSONEncoder().encode(table)
+        }
+        let ci = WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: Self.secret)
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(TriggerConfig(webhooks: [ci]), keychain: keychain)
+        let deploy = WebhookTrigger(name: "deploy", title: nil, instruction: "看部署", secret: Self.secret)
+        let edited = try TriggerConfig.fileData(TriggerConfig(webhooks: [ci, deploy]))
+        try routes(to: ["ci"]).write(to: rig.routes)
+        try RegularFile.write(edited, to: rig.file)
+
+        guard case .failure(let error) = await rig.sources.storeSecrets() else { Issue.record("接不住的也搬了"); return }
+        #expect(error.texts.contains { $0.contains("webhook.deploy") && $0.contains("routes.json") })
+        #expect(try Data(contentsOf: rig.file) == edited && keychain.accounts.isEmpty)
+
+        try routes(to: ["ci", "deploy"]).write(to: rig.routes)
+        let load = try await rig.sources.storeSecrets().get()
+        #expect(load.config.webhooks == [ci.with(key: .keychain), deploy.with(key: .keychain)])
+        #expect(keychain.accounts == ["webhook/ci", "webhook/deploy"])
         await rig.sources.stop()
         try? FileManager.default.removeItem(at: rig.dir)
     }

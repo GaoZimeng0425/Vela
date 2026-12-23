@@ -230,7 +230,7 @@ final class AppEnvironment: ObservableObject {
             DebugLog.write("ScriptSandbox \(text)")
             notice.announce(.error(text, area: .node))
         }
-        // 工具注册表(九个动作工具 + wait_script + look);打字走 TextInjector 三级回落
+        // 工具注册表(九个动作工具 + wait_script、stop_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
@@ -314,6 +314,7 @@ final class AppEnvironment: ObservableObject {
         let mcp = MCPMounting(configURL: VelaHome.url("mcp.json"),
                               namedVariables: zaiKey.map { [APIKeys.zaiVariable: $0] } ?? [:],
                               secrets: configSecrets,
+                              openLoginPage: { url in await MainActor.run { NSWorkspace.shared.open(url) } },
                               wrapping: { SecretResolvingTools(inner: $0, masker: secrets) }) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp

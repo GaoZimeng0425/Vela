@@ -26,15 +26,38 @@ extension ChatFeed {
         }
 
         public struct Step: Sendable, Equatable {
+            /// 走到哪了
+            public enum State: String, Sendable, Equatable { case running, ok, failed }
+
             public let tool: String
+            /// 一句话结果
             public let note: String
             /// 这一步的调用 id:点开时按它在会话记录里找工具结果全文(旧记录没有为 nil,不能点开)
             public let callID: String?
-            public init(tool: String, note: String, callID: String? = nil) {
+            /// 说明(模型写的描述,或命令、应用名这类目标);旧记录没有为 nil
+            public let detail: String?
+            public let state: State
+            public init(tool: String, note: String, callID: String? = nil, detail: String? = nil, state: State = .ok) {
                 self.tool = tool
                 self.note = note
                 self.callID = callID
+                self.detail = detail
+                self.state = state
             }
+
+            /// 动作名(人话)
+            public var action: String { ToolActivity.action(of: tool) }
+            /// 这一步在做什么。旧记录没有说明,拿那句结果当说明(「退出码 0」说明不了什么,不算);都没有才用工具名
+            public var explanation: String {
+                if let detail, !detail.isEmpty { return detail }
+                if state == .ok, !note.isEmpty, ScriptExit.code(in: note) == nil { return note }
+                return ToolActivity.fallback(toolName: tool)
+            }
+
+            /// 没成的原因;成了的、还在跑的不写
+            public var reason: String? { state == .failed && !note.isEmpty ? note : nil }
+            /// 「动作 说明」一句
+            public var line: String { explanation.isEmpty ? action : "\(action) \(explanation)" }
         }
 
         public let taskID: String
@@ -67,6 +90,11 @@ extension ChatFeed {
             self.journalID = journalID
             self.dispatchedAt = dispatchedAt
             self.endedAt = endedAt
+        }
+
+        /// 当前这一步:在跑的那一步,两步之间(模型在想)是刚走完的那一步;任务结束了就没有
+        public var currentStep: Step? {
+            stage.isFinished ? nil : steps.last { $0.state == .running } ?? steps.last
         }
     }
 

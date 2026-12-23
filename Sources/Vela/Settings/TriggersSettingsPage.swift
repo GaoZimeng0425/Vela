@@ -51,8 +51,6 @@ private struct TriggerSettingsForm: View {
 
     @State private var editor: Editor?
     @State private var removal: Removal?
-    /// 上一次删除没保存成的原因;入口配置换了一份就清掉
-    @State private var failures: [String] = []
 
     var body: some View {
         Form {
@@ -88,9 +86,7 @@ private struct TriggerSettingsForm: View {
                 }
                 Button("添加 Webhook…") { editor = .webhook(nil) }
                 PlaintextSecretsRow(file: "triggers.json", count: model.plaintextSecretCount, isSaving: model.saving) {
-                    Task {
-                        if case .failure(let error) = await model.storeSecrets() { failures = error.texts }
-                    }
+                    Task { await model.storeSecrets() }
                 }
             } header: {
                 Text("Webhook")
@@ -130,9 +126,9 @@ private struct TriggerSettingsForm: View {
                 }
             }
 
-            if !failures.isEmpty {
+            if !model.failures.isEmpty {
                 Section {
-                    ForEach(failures, id: \.self) { failure in
+                    ForEach(model.failures, id: \.self) { failure in
                         Text(failure)
                             .font(DesignTokens.Typography.caption)
                             .foregroundStyle(DesignTokens.Colors.red)
@@ -152,7 +148,6 @@ private struct TriggerSettingsForm: View {
         }
         .formStyle(.grouped)
         .onAppear { model.refresh() }
-        .onChange(of: model.load) { _, _ in failures = [] }
         .sheet(item: $editor) { editor in
             switch editor {
             case .listener: ListenerEditor(model: model)
@@ -173,10 +168,7 @@ private struct TriggerSettingsForm: View {
                 case .schedules: config.schedules.removeAll { $0.name == removal.name }
                 }
                 Task {
-                    switch await model.save(config) {
-                    case .success: break
-                    case .failure(let error): failures = error.texts
-                    }
+                    if case .failure(let error) = await model.save(config) { model.report(failure: error) }
                 }
             }
         }
@@ -187,7 +179,7 @@ extension TriggerSettingsForm {
     private func copySecret(of webhook: WebhookTrigger) {
         switch model.secret(of: webhook) {
         case .success(let secret): Clipboard.copy(secret)
-        case .failure(let error): failures = error.texts
+        case .failure(let error): model.report(failure: error)
         }
     }
 }

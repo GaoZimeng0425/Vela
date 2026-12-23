@@ -202,6 +202,6 @@ struct BackgroundScriptTests {
         let spec = WaitScriptTool().spec
         #expect(spec.name == "wait_script" && spec.parameters.map(\.name) == ["job", "timeout_seconds"])
         #expect(!spec.needsFreshObservation && spec.runsConcurrently && WaitScriptTool().interruptible)
-        #expect(RunScriptTool().parameters.map(\.name) == ["command", "timeout_seconds", "background"])
+        #expect(RunScriptTool().parameters.map(\.name) == ["description", "command", "timeout_seconds", "background"])
     }
 }
