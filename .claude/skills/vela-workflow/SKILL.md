@@ -1,0 +1,43 @@
+---
+name: vela-workflow
+description: Vela 的开发工作流:任务分级、组队、worktree 提交、测试、合并部署、推送、Android 构建。在本仓库改任何文件(代码、文档、配置)之前先加载。
+---
+
+# Vela 开发工作流
+
+从 `AGENTS.md` 原文搬来(2026-12-23)。钩子的实现细节见 `docs/agents/develop-flow.md`。
+
+## 任务分级
+
+按下表分级执行。
+
+| 级别 | 判定 | 做法 |
+|---|---|---|
+| 所有任务 | — | 开工前用 MCP `memory_search` 带任务关键词查记忆;完工后把非显而易见的结论用 MCP `memory_store` 写回(namespace `patterns`,key 用 `<领域>/<主题>`,`provenance_type: "agent_output"`)。纯问答且没有新结论的不写回 |
+| 组队 | 新功能、改 3 个以上文件、跨模块重构、改模块公开接口、安全或性能相关;命中任一条即组队 | 架构 → 编码 → 测试 → 评审流水线;写代码的代理各占一个 `git feat` worktree、文件范围不重叠;最后由主会话经 `git feat-done` 合并 |
+| 小修 | 不命中组队条件:1–2 个文件的修改、文档、配置、问答 | 直接改,改完交一个评审代理(「每个改动都要评审」照旧) |
+
+- **记忆只经 MCP 工具读写**。Ruflo 的记忆分两个文件:MCP 只读写 `.swarm/agentdb-memory.db`;CLI 的 `ruflo memory search` 只读 `.swarm/memory.db`,看不到 MCP 写的条目。两者的 `.swarm/` 都按进程当前目录定位,所以 **Claude Code 和 ZCode 一律在主检出启动**(子代理共用主会话的 MCP 进程,不受影响);在 `.worktree/<name>` 里启动的 Claude Code 会话会写进 worktree 自己的库,拆 worktree 时随之丢失。ZCode 的工具服务在启动命令里先挪到主检出(见 `ruflo-setup` 技能),记忆不分叉;但钩子照会话所在目录写 `.claude-flow/`,所以照旧在主检出启动。CLI 只用来排查,且回主检出跑;读 MCP 写的条目要加 `--path .swarm/agentdb-memory.db`。
+- **构建与测试**:构建用 `swift build`、测试用 `swift test`(跑法见下「Git 流程」:编码期间只跑本功能的最小测试,全量只由门禁跑)(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
+
+组队时的约束(原 `CLAUDE.md`):
+
+- 同一个 worktree 里不许有两个写入者;只读调研可以并行。
+- 公共清单、锁文件、重叠改动只由主会话合并。
+- 子代理不能自己扩大工具、网络、密钥、花费或并发的范围。
+- 派出去的代理起名字,用 `SendMessage` 联络,不轮询。
+
+## Git 流程
+
+搬自 NemoNotch(2026-10-22),细节与逃生口见 `.githooks/` 各文件头注释与 `docs/agents/develop-flow.md`。**Agent 改完代码不要在主检出直接 commit —— pre-commit 会拦。**
+
+- 主检出常驻 `develop`,只接收合并;所有提交发生在 feature worktree:`git feat <name>` 开工 → `cd .worktree/<name>` 开发提交 → 回主检出 `git feat-done <name>` 收尾(测试门禁 → 合并 → 拆 worktree)。
+- **做完推送**(2026-12-19 用户定,不用问):`git feat-done` 合并完就 `git push origin develop`,只推 develop、不动 `main`。推之前在同一句命令里重数一遍领先几笔(`git fetch origin develop && git rev-list --count origin/develop..develop`,数完再推)——别的会话会并行往 develop 合并,推的是当时 develop 上的全部;数字和先前汇报里的对不上,照实写明多出来的是谁的。
+- **测试怎么跑**(2026-12-16 用户定):编码期间只允许跑最小测试——正在写的这一条功能自己的测试,Swift 用 `swift test --filter` 定位到它,Android 在 `android/` 下用 `./gradlew :app:testDebugUnitTest --tests <类或方法>`;门禁测试(全量 `swift test`、全量 `:app:testDebugUnitTest`)只能由 git hook 触发,也就是 `git feat-done` 的测试门禁,不许自行跑。
+- 合并进 develop 触发 `post-merge` 钩子自动 `scripts/build-app.sh`(构建 + VelaDev 签名 + 装 /Applications + 重启)。干跑验证:`VELA_HOOK_DEBUG=1`;跳过测试门禁:`VELA_SKIP_TESTS=1`(Swift 与 gradle 两项都跳过)。
+- **门禁与部署按改动路径分流**(ADR-0036 第 5 节,判断在 `.githooks/change-plan.sh`):`git feat-done` 看分支相对 develop 改了哪些路径(改名按「删旧 + 加新」两条算)。`swift test` 反着判:只有确定无关的路径不跑——`docs/`、`.claude/`、`.claude-flow/`、`.githooks/`、`research/`、`spikes/`、`.mcp.json`、`CAPABILITIES.md`、除根目录 `DESIGN.md` 外各处的 `*.md`,以及 `android/` 下的改动;其余一切(含 `DESIGN.md`、`Package.resolved`、`Tests/`、`Resources/`、`scripts/`)都跑。动了 `android/` 在 worktree 的 `android/` 下跑 `./gradlew :app:testDebugUnitTest`;`proto/` 与 Android 的令牌文件 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(检查它的测试在 `swift test` 里)两项都跑。分支里没有 `android/gradlew` 时:develop 上已有就中止,提示先把 develop 合进分支;两边都没有才跳过 gradle 并说明。两项都要跑时先 Swift 后 gradle,任一失败即中止;一项都不用跑就跳过门禁。`post-merge` 看这次合并带进来的改动(合并提交相对第一父提交):全在 `android/` 下就不跑 `scripts/build-app.sh`,只打印一行提示,其余照旧构建部署。
+- **Android 端**:gradle 构建要 `JAVA_HOME=/opt/homebrew/opt/openjdk@17`、`ANDROID_HOME=$HOME/Library/Android/sdk`(门禁对已设的不覆盖,没设的补上)。Android 不自动装机:`./gradlew :app:assembleDebug` 后 `adb install -r app/build/outputs/apk/debug/app-debug.apk`。截图测试(roborazzi)在 `testDebugUnitTest` 里默认是校验模式,和基线 png 对不上就红;界面有意改了才重录——删掉对应的旧 png,跑 `./gradlew :app:recordRoborazziDebug`,新基线随改动一起提交。
+- `main` 是发布快照分支,只接收 develop 的合并(`git checkout main && git merge --no-ff develop`),不直提。
+- 改了 `.githooks/` 下任何文件后必须重跑 `sh .githooks/install.sh`(钩子自检会兜底,但会中止当次命令)。
+- `git feat-gc` 清理已合并的化石分支;`git feat-list` 列 worktree。
+- Ruflo swarm 的 worktree 隔离与此流程契合:子代理在各自 worktree 工作,最终仍经 `git feat-done` 合并进 develop。
