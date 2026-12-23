@@ -611,7 +611,7 @@ public final class MainAgentRunner {
             await self?.inputRecorded(event)
             return .noOpinion
         }
-        events.on("主 Agent 运行器") { [weak self] (event: Thinking) in await self?.thought() }
+        events.on("主 Agent 运行器") { [weak self] (_: Thinking) in await self?.thought() }
         events.on("主 Agent 运行器") { [weak self] (event: TextDelta) in await self?.streamed(event) }
         events.on("主 Agent 运行器") { [weak self] (event: Executing) in await self?.executing(event) }
     }

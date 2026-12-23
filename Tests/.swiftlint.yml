@@ -1,0 +1,4 @@
+# 测试里强转、强 try 崩了就是红,本来就是想要的结果。
+disabled_rules:
+  - force_cast
+  - force_try

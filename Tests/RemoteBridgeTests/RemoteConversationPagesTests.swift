@@ -1,5 +1,4 @@
 import Foundation
-import RemoteBridge
 import RemoteBridgeProto
 import Testing
 @testable import RemoteBridge

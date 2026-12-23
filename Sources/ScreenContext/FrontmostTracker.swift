@@ -82,15 +82,16 @@ final class ForeignFrontmostStore: @unchecked Sendable {
 }
 
 /// 有效前台应用跟踪:订阅 NSWorkspace 激活通知,排除 Vela 自身。
-/// 与 App 同生命周期(装在 AppEnvironment 上),观察者不注销。
+/// 与 App 同生命周期(装在 AppEnvironment 上),观察者不注销(令牌留着,要注销时有得用)。
 @MainActor
 public final class FrontmostTracker {
     private let store: ForeignFrontmostStore
+    private let activationObserver: any NSObjectProtocol
 
     public init() {
         // 种子只在他应用时生效;nil = 启动时无前台或前台就是自己
         store = ForeignFrontmostStore(seed: NSWorkspace.shared.frontmostApplication.map(FrontmostApp.init))
-        NSWorkspace.shared.notificationCenter.addObserver(
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [store] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication

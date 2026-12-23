@@ -254,7 +254,7 @@ struct SessionReviewStoreTests {
         let store = SessionStore()
         let disposed = Trail()
         _ = store.addDisposalHandler { disposed.note($0.id) }
-        _ = store.addCreationHandler { session in
+        _ = store.addCreationHandler { _ in
             throw FlushFailure(id: 1)
         }
         #expect(throws: FlushFailure.self) { try store.create("s") }

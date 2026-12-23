@@ -2,7 +2,6 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import GRPCProtobuf
-import RemoteBridge
 import RemoteBridgeProto
 import TestWaits
 import Testing
