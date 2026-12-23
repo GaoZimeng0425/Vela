@@ -75,6 +75,18 @@ struct EventHubTests {
         #expect(second.seq == 2 && second.rootSeq == 2)
     }
 
+    @Test("组装根接在某条后面补一条:根序号继承、深度 +1、来源仍是交来的那个;同 (来源, id) 照旧只收一次,声明外照旧拒收")
+    func receiveAfterParent() async throws {
+        let hub = EventHub(store: .inMemory(), routes: table([], nodes: ["app": NodeDeclaration(produces: ["task.failed"])]))
+        let root = try #require(await hub.receive(sourceEvent("k"), from: "timer"))
+        let step = try #require(await hub.receive(sourceEvent("d", "task.desktop"), from: "main", after: root))
+        await hub.receive(sourceEvent("other"), from: "timer")
+        let late = try #require(await hub.receive(sourceEvent("f", "task.failed"), from: "app", after: step))
+        #expect(late.seq == 4 && late.rootSeq == 1 && late.hops == 2 && late.source == "app")
+        #expect(await hub.submit(sourceEvent("f", "task.failed"), from: "app", after: root) == .duplicate)
+        #expect(await hub.submit(sourceEvent("g", "task.completed"), from: "app", after: step) == .refused)
+    }
+
     @Test("声明过的入口交来声明外的类型:拒收并警告")
     func declaredSourceMustProduce() async throws {
         let sink = ProblemSink()

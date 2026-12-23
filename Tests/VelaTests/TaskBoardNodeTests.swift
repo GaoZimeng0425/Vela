@@ -178,7 +178,7 @@ struct TaskBoardNodeTests {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let fresh = try #require(await hub.receive(event("new-d", "task.desktop", "new", ["instruction": .string("y")]), from: "main"))
         #expect(fresh.seq > store.startupBoundary)
-        #expect(try UnfinishedTasks.find(in: store) == ["old"])
+        #expect(try UnfinishedTasks.find(in: store).map(\.taskID) == ["old"])
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let outcome = await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         #expect(outcome.reissued == ["old"])
@@ -316,6 +316,6 @@ struct TaskBoardNodeTests {
         await hub.receive(event("4", "task.completed", "a"), from: "desktop")
         await hub.receive(event("5", "task.undelivered", "b"), from: "research")
         await hub.receive(event("6", "task.failed", "orphan", ["reason": .string("error")]), from: "desktop")
-        #expect(UnfinishedTasks.find(in: try store.events(ofType: "task.*")) == ["b", "c"])
+        #expect(UnfinishedTasks.find(in: try store.events(ofType: "task.*")).map(\.taskID) == ["b", "c"])
     }
 }
