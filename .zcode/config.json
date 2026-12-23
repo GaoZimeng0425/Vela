@@ -26,7 +26,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-.}\"; [ -f \"$D/.claude/helpers/hook-handler.cjs\" ] || D=\"${HOME}\"; exec node \"$D/.claude/helpers/hook-handler.cjs\" pre-bash'",
+              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/hook-handler.cjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/hook-handler.cjs\" pre-bash'",
               "timeoutMs": 5000,
               "onError": "allow"
             }
@@ -39,7 +39,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-.}\"; [ -f \"$D/.claude/helpers/hook-handler.cjs\" ] || D=\"${HOME}\"; exec node \"$D/.claude/helpers/hook-handler.cjs\" post-edit'",
+              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/hook-handler.cjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/hook-handler.cjs\" post-edit'",
               "timeoutMs": 10000,
               "onError": "allow"
             }
@@ -52,7 +52,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-.}\"; [ -f \"$D/.claude/helpers/hook-handler.cjs\" ] || D=\"${HOME}\"; exec node \"$D/.claude/helpers/hook-handler.cjs\" route'",
+              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/hook-handler.cjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/hook-handler.cjs\" route'",
               "timeoutMs": 10000,
               "onError": "allow"
             }
@@ -64,13 +64,13 @@
           "hooks": [
             {
               "type": "command",
-              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-.}\"; [ -f \"$D/.claude/helpers/hook-handler.cjs\" ] || D=\"${HOME}\"; exec node \"$D/.claude/helpers/hook-handler.cjs\" session-restore'",
+              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/hook-handler.cjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/hook-handler.cjs\" session-restore'",
               "timeoutMs": 15000,
               "onError": "allow"
             },
             {
               "type": "command",
-              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-.}\"; [ -f \"$D/.claude/helpers/auto-memory-hook.mjs\" ] || D=\"${HOME}\"; exec node \"$D/.claude/helpers/auto-memory-hook.mjs\" import'",
+              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/auto-memory-hook.mjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/auto-memory-hook.mjs\" import'",
               "timeoutMs": 30000,
               "onError": "allow"
             }
@@ -82,7 +82,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-.}\"; [ -f \"$D/.claude/helpers/auto-memory-hook.mjs\" ] || D=\"${HOME}\"; exec node \"$D/.claude/helpers/auto-memory-hook.mjs\" sync'",
+              "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/auto-memory-hook.mjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/auto-memory-hook.mjs\" sync'",
               "timeoutMs": 30000,
               "onError": "allow"
             }
