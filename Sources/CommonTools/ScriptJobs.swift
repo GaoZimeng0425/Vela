@@ -8,7 +8,7 @@ public actor ScriptJobs: BackgroundScripting {
     /// 后台命令交给 runner 的超时:等于「不限」——它活到这次运行结束
     public static let lifetime: Duration = .seconds(24 * 60 * 60)
 
-    /// 命令自己怎么收的场。取消只说「被取消了」,是谁取消的看 `Job.stoppedAfter`
+    /// 命令自己怎么收的场。取消只说「被取消了」,是谁取消的看 `stoppedAfter`
     private enum Ending: Sendable {
         case finished(exitCode: Int32, output: String)
         case failed(String)
@@ -19,14 +19,14 @@ public actor ScriptJobs: BackgroundScripting {
         let startedAt: ContinuousClock.Instant
         /// 结果一出来就定下;等它用 `value(within:)`,等到上限不取消它
         let ending: Task<Ending, Never>
-        /// 被 `stop(_:)` 取消的:那时已经跑了多久。nil = 没被它取消过
-        var stoppedAfter: Duration?
     }
 
     private static let endedWithRun = "已被终止:这次任务结束时它还没跑完"
 
     private let runner: any ScriptRunning
     private var jobs: [String: Job] = [:]
+    /// 被 `stop(_:)` 取消的那些:取消时已经跑了多久。单独一张表,等到结果之后现查,等的期间刚停掉的也查得到
+    private var stoppedAfter: [String: Duration] = [:]
     private var next = 1
 
     public init(runner: any ScriptRunning) {
@@ -60,9 +60,7 @@ public actor ScriptJobs: BackgroundScripting {
         case nil: return .stillRunning(elapsed: entry.startedAt.duration(to: .now))
         case .finished(let exitCode, let output): return .finished(exitCode: exitCode, output: output)
         case .failed(let reason): return .failed(reason)
-        case .cancelled:
-            // 等的这段时间里可能刚被停掉:重新读一遍,不用上面取的那一份
-            return jobs[job]?.stoppedAfter.map { .stopped(after: $0) } ?? .failed(Self.endedWithRun)
+        case .cancelled: return stoppedAfter[job].map { .stopped(after: $0) } ?? .failed(Self.endedWithRun)
         }
     }
 
@@ -71,7 +69,7 @@ public actor ScriptJobs: BackgroundScripting {
         // 谁先取消的算谁的:停过的、运行结束时终止的,这里不再记
         let first = !entry.ending.isCancelled
         if first {
-            jobs[job]?.stoppedAfter = entry.startedAt.duration(to: .now)
+            stoppedAfter[job] = entry.startedAt.duration(to: .now)
             entry.ending.cancel()
         }
         // 已经跑完的取消是空操作;同时跑完的,先定下的那个结果算数
@@ -79,7 +77,7 @@ public actor ScriptJobs: BackgroundScripting {
         case .finished(let exitCode, let output): return .finished(exitCode: exitCode, output: output)
         case .failed(let reason): return .failed(reason)
         case .cancelled:
-            guard let after = jobs[job]?.stoppedAfter else { return .failed(Self.endedWithRun) }
+            guard let after = stoppedAfter[job] else { return .failed(Self.endedWithRun) }
             return first ? .stopped(after: after) : .alreadyStopped(after: after)
         }
     }

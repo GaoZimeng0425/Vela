@@ -20,6 +20,14 @@ struct StopScriptTests {
         }
     }
 
+    /// 另一个任务走到了哪里的记号
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var up = false
+        func raise() { lock.withLock { up = true } }
+        var isUp: Bool { lock.withLock { up } }
+    }
+
     /// 停一条按预设回的假登记处(只为把时长写成定值)
     struct Preset: BackgroundScripting {
         let reply: BackgroundScriptStop
@@ -97,7 +105,12 @@ struct StopScriptTests {
     func stopWhileWaiting() async {
         let jobs = ScriptJobs(runner: Stage(hang: ["du"]))
         let job = await jobs.start("du")
-        let waiting = Task { await jobs.wait(job, for: .seconds(50)) }
+        let entered = Flag()
+        let waiting = Task {
+            entered.raise()
+            return await jobs.wait(job, for: .seconds(50))
+        }
+        #expect(await TestWaits.until { entered.isUp })
         guard case .stopped(let after) = await jobs.stop(job) else {
             Issue.record("还在跑的应当停成")
             return
