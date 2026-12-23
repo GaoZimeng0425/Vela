@@ -52,6 +52,8 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 
 上游的修 bug 队伍没有 `reviewer`,这里补上,因为每个改动都要评审。
 
+选角色以这张表为准。`hooks_route` 和每条消息前自动冒出来的「Routing task」提示都是按关键词猜的(2026-12-23 实测:「加一个设置页」它以 95% 的把握推荐 `tester`),只当参考。
+
 ### 派人
 
 - `swarm_init({topology: "hierarchical", maxAgents: 8, strategy: "specialized"})`。
