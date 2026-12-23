@@ -77,7 +77,7 @@
 2. **不漏**:起进程与登记在同一把锁里,收尾一开始就关门。之后再起的得到「启动 shell 失败:Vela 正在退出」;被收掉的按「被打断 / 被终止」回,不当成自己跑完的。
 3. **不误杀**:组里还有人时系统不会把组号再给别人,人都没了之后会。发信号前先认:组长已经收割、这个号却又有进程在用,就是换了主人,不发。`stop_script`、超时、运行结束时的终止走同一个口子(`ProcessGroup`),一起受益。换号的情形造不出来,靠结构保证,没有测试。
 4. **`nohup` 实测**(zsh、bash 各一次):非交互 shell 里 `nohup … &` 的子进程与 shell 同一个进程组,`nohup` 只挡 HUP 不挡 TERM。所以命令返回之后退出,它不受影响(已出册);命令还在跑的那一刻退出,它跟着一起被收。
-5. **接线**:`applicationWillTerminate` 的第一步。`scripts/build-app.sh` 请 Vela 退出后只等 1 秒就 `pkill`,排在记忆、触发器、MCP 后面可能轮不到。最坏多 1.5 秒(不理 TERM 的:等 1 秒,强杀后最多再等 0.5 秒);`--selftest` 在它前面就返回,不受影响。
+5. **接线**:`applicationWillTerminate` 的第一步。`scripts/build-app.sh` 请 Vela 退出后最多等 8 秒就 `pkill`(2026-12-23 起;原先只等 1 秒),排在记忆、触发器、MCP 后面可能轮不到。最坏多 1.5 秒(不理 TERM 的:等 1 秒,强杀后最多再等 0.5 秒);`--selftest` 在它前面就返回,不受影响。
 6. **收不到的**:命令自己另立进程组的子进程(`setsid`、`setpgrp`),实测整组 TERM 之后它还在;这次不追。`stop_script` 的工具说明改成照实说。崩溃、强制退出(含上面那一下 `pkill`)没有机会收尾,照旧成孤儿,不做。
 7. **顺带修的**:沙箱自检(ADR-0025 二期·甲)每个进程只做一次、结果共享;自检途中任务被取消,原先会记成「自检起不来」,之后这次启动里的命令都不套沙箱。现在取消不算数,下一条命令重新自检;真的起不来照旧退回不套、只报一次。
 8. **测试**:`ProcessRunnerTests/ProcessRosterTests`、`CommonToolsTests/ScriptExitTests`(真 shell)、`CommonToolsTests/ScriptSandboxTests` 里取消自检那条。

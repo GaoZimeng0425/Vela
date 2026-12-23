@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard !CommandLine.arguments.contains("--selftest") else { return }
         // 还在跑的脚本命令连同子进程一起终止,最多等 1 秒再强杀,没有就不等(ADR-0039)。
-        // 放最前:自动重启(scripts/build-app.sh)请它退出后只等 1 秒就 pkill,排在后面可能轮不到
+        // 放最前:自动重启(scripts/build-app.sh)最多等它 8 秒就 pkill,排在后面可能轮不到
         ShellScriptRunner.stopForExit()
         AppEnvironment.shared.agents.waitForMemoryWrites(timeout: .seconds(2))
         // 放掉防睡保跑的电源断言(ADR-0017 第 5 条前半句:绝不常驻)
