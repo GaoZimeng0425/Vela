@@ -85,13 +85,14 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         let window = makePanel(
             size: style == .columns ? NSSize(width: 820, height: 420) : NSSize(width: 380, height: 520),
             autosave: "VelaTaskPanel.\(style.rawValue)")
-        window.contentView = FirstClickHostingView(rootView: TaskPanelChrome(
-            title: "任务面板 · \(style.title)", settings: settings
-        ) {
-            if style == .columns {
-                TaskColumnsPanel(feed: feed, actions: actions)
-            } else {
-                TaskListPanel(feed: feed, actions: actions)
+        let minSize = style == .columns ? NSSize(width: 520, height: 326) : NSSize(width: 300, height: 286)
+        window.contentView = FirstClickHostingView(rootView: CardWindowRoot(in: window, minSize: minSize) {
+            TaskPanelChrome(title: "任务面板 · \(style.title)", settings: settings) {
+                if style == .columns {
+                    TaskColumnsPanel(feed: feed, actions: actions)
+                } else {
+                    TaskListPanel(feed: feed, actions: actions)
+                }
             }
         })
         mainWindow = window
@@ -117,11 +118,13 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             let entry = feed.tasks[taskID]
             let title = entry.map(TaskPanelLayout.title) ?? "任务"
             window.title = title // 标题栏藏着,给读屏与窗口列表认
-            window.contentView = FirstClickHostingView(rootView: TaskFloatingWindow(
-                title: title, hint: entry?.instruction, settings: settings, feed: feed, taskID: taskID, actions: actions,
-                // 正在排版,改窗口大小放到排完之后
-                onFit: { [weak self] height in DispatchQueue.main.async { self?.fitFloating(taskID, to: height) } }
-            ))
+            window.contentView = FirstClickHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 260, height: 106)) {
+                TaskFloatingWindow(
+                    title: title, hint: entry?.instruction, settings: settings, feed: feed, taskID: taskID, actions: actions,
+                    // 正在排版,改窗口大小放到排完之后
+                    onFit: { [weak self] height in DispatchQueue.main.async { self?.fitFloating(taskID, to: height) } }
+                )
+            })
             let slot = (0...).first { !Set(floatingSlots.values).contains($0) } ?? 0
             window.setFrameOrigin(Self.floatingOrigin(index: slot, size: Self.floatingSize))
             floating[taskID] = window
@@ -241,13 +244,5 @@ final class TaskPanelWindow: NSPanel {
 
 /// 不成 key 的窗口第一下点击默认被吞(停止键要点两次):放行首击
 final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
-    required init(rootView: Content) {
-        super.init(rootView: rootView)
-        safeAreaRegions = [] // 内容铺满整扇窗。不关的话标题栏那 52 也算进最小高度,步骤少的小窗底下空一截
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("不从 nib 建") }
-
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

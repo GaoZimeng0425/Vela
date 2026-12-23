@@ -4,11 +4,12 @@ import SwiftUI
 
 /// 面板的留白与点击区:这些数值 DESIGN.md 没配令牌,具名放在这里,不散在视图里。
 private enum TaskPanelMetrics {
-    /// 窗口级大卡的留白(DESIGN.md「Layout·卡的留白」):标题行右 20(左边让开系统的关闭键)、与列表之间 8;
-    /// 顶 12:只有一行标题,与关闭键同一条中线(离窗口顶 26)
+    /// 窗口级大卡的留白(DESIGN.md「Layout·卡的留白」):标题行右 20(左边让开系统的关闭键);
+    /// 顶 12:只有一行标题,与关闭键同一条中线(离窗口顶 26)。与列表之间 14:这一条总高 54,要比系统的标题栏(52)高,
+    /// 列表的顶边一碰到标题栏,它的滚动视图就会一直伸到窗口顶,盖住置顶键,点不到
     static let titleInset: CGFloat = 20
     static let titleTopInset: CGFloat = 12
-    static let titleToContent: CGFloat = 8
+    static let titleToContent: CGFloat = 14
     /// 列表左右 18;底部 12(底 10–12 的上限)
     static let listInset: CGFloat = 18
     static let bottomInset: CGFloat = 12

@@ -72,6 +72,14 @@ struct ChatWindowChromeTests {
         }
     }
 
+    @Test("窗口最小就是 360×392:标题栏的高不多算、也不少算")
+    func minimumSize() async {
+        await ChatWindowFixture.withWindow(feed: ChatFeed(), size: NSSize(width: 440, height: 580)) { _, window in
+            #expect(await ChatWindowFixture.squeezed(window) == NSSize(width: 360, height: 392))
+            #expect(window.contentMinSize == NSSize(width: 360, height: 392))
+        }
+    }
+
     /// 对照:同样配置的窗口,顶栏只用系统自带的 `safeAreaBar` 加柔和过渡
     private func systemEdgeWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 580),

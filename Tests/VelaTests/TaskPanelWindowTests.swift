@@ -19,7 +19,11 @@ struct TaskPanelWindowTests {
         _ = NSApplication.shared
         let suite = "vela.tests.floating.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            // 位置的自动保存名是写死的生产名:不清的话,这里改过的大小会带进后面的测试
+            for style in [TaskPanelStyle.list, .columns] { UserDefaults.standard.removeObject(forKey: "NSWindow Frame VelaTaskPanel.\(style.rawValue)") }
+        }
         let feed = ChatFeed()
         tasks.forEach(feed.updateTask)
         let actions = ChatTaskActions(approvals: approvals, stop: { _ in }, stepDetail: { _, _ in nil })
@@ -117,24 +121,48 @@ struct TaskPanelWindowTests {
     func systemCloseButton() async throws {
         try await withPanel([task("甲", steps: 1)]) { feed, panel in
             @MainActor func check(_ window: NSWindow, title: String, radius: CGFloat) async throws {
-                @MainActor func item(_ text: String) -> CGRect? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text }?.frame }
+                @MainActor func found(_ text: String) -> ChatWindowApprovalProbe.Item? {
+                    ChatWindowApprovalProbe.items(in: window).first { $0.text == text }
+                }
+                @MainActor func item(_ text: String) -> CGRect? { found(text)?.frame }
                 await settles(window, "\(title) 排好了") { item(title) != nil && item("置顶任务面板") != nil }
                 let key = try #require(ChatWindowFixture.closeButton(in: window), "\(title)")
                 #expect(ChatWindowFixture.cornerClearance(of: key, radius: radius) >= 8, "\(title) \(key)")
                 let name = try #require(item(title)), pin = try #require(item("置顶任务面板"))
                 #expect(name.minX - key.maxX >= 8 && abs(name.midY - key.midY) <= 1, "\(title) \(key) \(name)")
                 #expect(pin.maxX > window.frame.width - 30 && item("关闭") == nil, "\(title) \(pin)")
-                let root = try #require(window.contentView?.superview)
-                let hit = root.hitTest(NSPoint(x: pin.midX, y: window.frame.height - pin.midY))
-                #expect(hit?.isDescendant(of: try #require(window.contentView)) == true, "\(title):置顶点得到")
+                // 真的点一下看它变不变:列表的滚动视图伸进标题栏时会盖住它
+                ChatWindowApprovalProbe.click(try #require(found("置顶任务面板")), in: window)
+                #expect(panel.settings.isPinned, "\(title):置顶点得到")
+                panel.settings.togglePin()
                 try #require(window.standardWindowButton(.closeButton)).performClick(nil)
             }
             try await check(try #require(panel.floatingWindow("a")), title: "甲", radius: DesignTokens.Radius.xl)
             #expect(panel.openFloatingIDs.isEmpty && panel.settings.isOpen && feed.tasks["a"]?.stage == .running)
 
-            panel.settings.setStyle(.list)
-            try await check(try #require(panel.listWindow), title: "任务面板 · 列表", radius: DesignTokens.Radius.window)
-            #expect(!panel.settings.isOpen && feed.tasks["a"]?.stage == .running)
+            for style in [TaskPanelStyle.list, .columns] {
+                panel.settings.setStyle(style)
+                panel.settings.setOpen(true)
+                try await check(try #require(panel.listWindow), title: "任务面板 · \(style.title)", radius: DesignTokens.Radius.window)
+                #expect(!panel.settings.isOpen && feed.tasks["a"]?.stage == .running)
+            }
+        }
+    }
+
+    @Test("一步的小窗刚好装下,底下不空、步骤也不被切掉;三种窗口的最小尺寸里标题栏的高不多算、也不少算")
+    func minimumSize() async throws {
+        try await withPanel([task("甲", steps: 1)]) { _, panel in
+            let floating = try #require(panel.floatingWindow("a"))
+            let list = try #require(ChatWindowFixture.scrollViews(in: floating).first?.view)
+            await settles(floating, "收到刚好装下") {
+                floating.frame.height < 170 && abs(list.contentView.bounds.height - (list.documentView?.frame.height ?? 0)) < 1
+                    && abs(list.convert(list.bounds, to: nil).minY) < 1
+            }
+            #expect(await ChatWindowFixture.squeezed(floating) == NSSize(width: 260, height: 106))
+            for (style, size) in [(TaskPanelStyle.list, NSSize(width: 300, height: 286)), (.columns, NSSize(width: 520, height: 326))] {
+                panel.settings.setStyle(style)
+                #expect(await ChatWindowFixture.squeezed(try #require(panel.listWindow)) == size, "\(style)")
+            }
         }
     }
 

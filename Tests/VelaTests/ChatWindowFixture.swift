@@ -71,6 +71,19 @@ enum ChatWindowFixture {
         return min(edges, radius - hypot(radius - key.midX, radius - key.midY) - key.width / 2)
     }
 
+    /// 把窗口硬改到比最小还小,返回排完版之后被撑回多大。
+    /// 撑回的高与给定的最小高对不上,就是标题栏的高没算对:少算的那种(safeAreaRegions = []),在正常运行的应用里
+    /// 每排一遍版长一截,一直长到满屏。长高本身在测试进程里不出现(真的跑起 NSApp 也不出现),只能守这一条
+    static func squeezed(_ window: NSWindow) async -> NSSize {
+        window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 200, height: 60)), display: true)
+        for _ in 0..<5 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } // 排到后面才改窗口的也等到
+        }
+        return window.frame.size
+    }
+
     struct NoList: Error {}
 
     /// 消息列表看得见的那一块(铺满整扇窗口),给离屏出图用。不拿整扇窗口出图:玻璃离屏画不出来,
