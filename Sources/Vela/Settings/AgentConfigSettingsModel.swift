@@ -21,12 +21,16 @@ final class AgentConfigSettingsModel: ObservableObject {
     /// 删除没成的原因;文件没动
     @Published private(set) var failures: [String] = []
 
+    /// MCP server 那几行的网页登录
+    let logins: MCPLoginModel
+
     private let mcpSource: MCPMounting
     private let hookSource: HookMounting
     let store: AgentConfigStore
     private let reload: @MainActor () async -> String
 
     init(mcp: MCPMounting, hooks: HookMounting, store: AgentConfigStore, reload: @escaping @MainActor () async -> String) {
+        logins = MCPLoginModel(source: mcp)
         mcpSource = mcp
         hookSource = hooks
         self.store = store
@@ -78,6 +82,7 @@ final class AgentConfigSettingsModel: ObservableObject {
         self.agents = agents
         self.skills = skills
         self.agentFiles = agentFiles
+        await logins.refresh()
     }
 
     /// 在这个页面上重新加载一次(同对话窗口里的 /reload):文件手改了 agent 配置或 skill 之后点它
@@ -94,6 +99,7 @@ final class AgentConfigSettingsModel: ObservableObject {
             case .success(let load): self.mcp = load
             case .failure(let error): return .failure(error)
             }
+            await logins.refresh()
             return .success(())
         }
     }
