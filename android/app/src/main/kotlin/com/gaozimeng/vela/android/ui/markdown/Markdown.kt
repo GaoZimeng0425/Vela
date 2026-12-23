@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +20,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -83,8 +83,8 @@ private fun renderBlock(node: Node) {
     when (node) {
         is Heading -> Text(text = inlineText(node), style = VelaType.bodyStrong, color = VelaColors.primary)
         is Paragraph -> Text(text = inlineText(node), style = VelaType.body, color = VelaColors.primary)
-        is FencedCodeBlock -> codeBlock(code = node.literal.trimEnd('\n'))
-        is IndentedCodeBlock -> codeBlock(code = node.literal.trimEnd('\n'))
+        is FencedCodeBlock -> CodeBlock(text = node.literal.trimEnd('\n'))
+        is IndentedCodeBlock -> CodeBlock(text = node.literal.trimEnd('\n'))
         is BlockQuote -> quote(node)
         is BulletList -> list(node, ordered = false)
         is OrderedList -> list(node, ordered = true)
@@ -103,25 +103,6 @@ private fun renderBlock(node: Node) {
         is LinkReferenceDefinition -> Unit
         else -> if (node.firstChild != null) renderBlocks(node)
     }
-}
-
-/** 代码块:等宽、一层白阶、小圆角 */
-@Composable
-private fun codeBlock(code: String) {
-    val shape = RoundedCornerShape(DesignTokens.Radius.sm.dp)
-    Text(
-        text = code,
-        style = VelaType.mono,
-        color = VelaColors.primary,
-        modifier =
-        Modifier
-            .fillMaxWidth()
-            .background(VelaColors.fill, shape)
-            .padding(
-                horizontal = DesignTokens.Spacing.md.dp,
-                vertical = DesignTokens.Spacing.sm.dp,
-            ),
-    )
 }
 
 /** 引用:左边一道细线,里面的字弱一档 */

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,8 +43,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.gaozimeng.vela.android.ScanNotice
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
-import com.gaozimeng.vela.android.ui.components.CapsuleFill
-import com.gaozimeng.vela.android.ui.components.IconAction
+import com.gaozimeng.vela.android.ui.components.PageHeader
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.scan.PairCamera
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
@@ -152,65 +150,64 @@ internal fun ScanPairLayout(
     Column(
         modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(DesignTokens.Spacing.xl.dp),
+            .statusBarsPadding(),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconAction(icon = MaterialSymbols.ArrowBack, contentDescription = "返回", onClick = onBack)
-            Spacer(Modifier.width(DesignTokens.Spacing.sm.dp))
-            Text(text = "扫码配对", style = VelaType.title, color = VelaColors.primary)
-        }
+        PageHeader(title = "扫码配对", onBack = onBack)
 
-        Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(frameShape)
-                .background(VelaColors.fill)
-                .border(Hairline, VelaColors.glassEdge, frameShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (camera) {
-                PairCamera(onPairCode = onPairCode, modifier = Modifier.fillMaxSize())
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = MaterialSymbols.QrCodeScanner,
-                        contentDescription = null,
-                        tint = VelaColors.textTertiary,
-                        modifier = Modifier.size(iconSize(DesignTokens.Typography.iconLg)),
-                    )
-                    Spacer(Modifier.height(DesignTokens.Spacing.md.dp))
-                    Text(text = "需要相机权限才能扫码", style = VelaType.bodyStrong, color = VelaColors.primary)
-                    Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                    Text(
-                        text = "相机只用来认二维码。",
-                        style = VelaType.body,
-                        color = VelaColors.textSecondary,
-                        textAlign = TextAlign.Center,
-                    )
+        Column(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Spacing.lg.dp)) {
+            Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(frameShape)
+                    .background(VelaColors.fill)
+                    .border(Hairline, VelaColors.glassEdge, frameShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (camera) {
+                    PairCamera(onPairCode = onPairCode, modifier = Modifier.fillMaxSize())
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = MaterialSymbols.QrCodeScanner,
+                            contentDescription = null,
+                            tint = VelaColors.textTertiary,
+                            modifier = Modifier.size(iconSize(DesignTokens.Typography.iconLg)),
+                        )
+                        Spacer(Modifier.height(DesignTokens.Spacing.md.dp))
+                        Text(text = "需要相机权限才能扫码", style = VelaType.bodyStrong, color = VelaColors.primary)
+                        Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                        Text(
+                            text = "相机只用来认二维码。",
+                            style = VelaType.body,
+                            color = VelaColors.textSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
-        }
 
-        if (onRetry != null || onOpenSettings != null) {
-            Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                onRetry?.let { CapsuleButton(text = "再试一次", onClick = it) }
-                onOpenSettings?.let { CapsuleButton(text = "打开设置", onClick = it, fill = CapsuleFill.Quiet) }
+            if (onRetry != null || onOpenSettings != null) {
+                Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+                    onRetry?.let { CapsuleButton(text = "再试一次", onClick = it) }
+                    onOpenSettings?.let { CapsuleButton(text = "打开设置", onClick = it) }
+                }
             }
-        }
 
-        Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
-        Text(
-            text = "把 Mac 上 Vela 设置「手机」页里的二维码放进框里。",
-            style = VelaType.body,
-            color = VelaColors.textSecondary,
-        )
-        if (notice != null) {
-            Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-            Text(text = notice.text(), style = VelaType.body, color = VelaColors.amber)
+            Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
+            Text(
+                text = "把 Mac 上 Vela 设置「手机」页里的二维码放进框里。",
+                style = VelaType.body,
+                color = VelaColors.textSecondary,
+            )
+            if (notice != null) {
+                // 扫错了、版本太新、没存上,都是出错:红(DESIGN.md「Colors」,与对话列表里的提示行同色);
+                // 琥珀只属于声音与「需要你」
+                Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+                Text(text = notice.text(), style = VelaType.body, color = VelaColors.red)
+            }
         }
     }
 }

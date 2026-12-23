@@ -43,6 +43,8 @@ import com.gaozimeng.vela.android.tasks.instantText
 import com.gaozimeng.vela.android.tasks.stepUsageLine
 import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
+import com.gaozimeng.vela.android.ui.components.CapsuleButton
+import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.IconAction
 import com.gaozimeng.vela.android.ui.components.PressTarget
@@ -91,34 +93,9 @@ private fun TaskBadge(
     )
 }
 
-/** 有色的胶囊按钮:字与底同色(放行绿、始终允许琥珀);拒绝是白字白阶底,DESIGN.md「胶囊按钮」 */
-@Composable
-private fun TintCapsuleButton(
-    text: String,
-    tint: Color,
-    background: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    PressTarget(onClick = onClick, modifier = modifier) {
-        val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
-        Row(
-            Modifier
-                .clip(shape)
-                .background(background)
-                .border(Hairline, VelaColors.glassEdge, shape)
-                .padding(horizontal = DesignTokens.Spacing.lg.dp, vertical = DesignTokens.Spacing.sm.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Text(text = text, style = VelaType.label, color = tint)
-        }
-    }
-}
-
 /**
  * 放行条:问的话、命令块、范围说明、一排按钮(拒绝在最左、放行在最右、「始终允许」夹在中间,
- * 说不清范围的不出中间那个)。剩余时间从截止时刻与 [now] 算。
+ * 说不清范围的不出中间那个)。按钮是全应用共用的胶囊按钮,剩余时间从截止时刻与 [now] 算。
  */
 @Composable
 fun TaskApprovalBar(
@@ -133,34 +110,32 @@ fun TaskApprovalBar(
             Text(text = remainingText(request.deadlineMs, now), style = VelaType.caption, color = VelaColors.textSecondary)
         }
         Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
-        if (request.command.isNotEmpty()) CodeBlock(request.command)
+        if (request.command.isNotEmpty()) CodeBlock(text = request.command)
         if (request.hasAlwaysScope()) {
             Text(text = request.alwaysScope, style = VelaType.caption, color = VelaColors.textSecondary)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
             val weight = Modifier.weight(1f)
-            TintCapsuleButton(
+            CapsuleButton(
                 text = "拒绝",
-                tint = VelaColors.primary,
-                background = VelaColors.fillHover,
                 onClick = { onAnswer(ApprovalDecision.APPROVAL_DECISION_DENY) },
                 modifier = weight,
             )
             if (request.hasAlwaysScope()) {
-                TintCapsuleButton(
+                CapsuleButton(
                     text = "始终允许",
-                    tint = VelaColors.amber,
-                    background = VelaColors.amberTint,
                     onClick = { onAnswer(ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
                     modifier = weight,
+                    background = VelaColors.amberTint,
+                    tint = VelaColors.amber,
                 )
             }
-            TintCapsuleButton(
+            CapsuleButton(
                 text = "放行",
-                tint = VelaColors.green,
-                background = VelaColors.greenTint,
                 onClick = { onAnswer(ApprovalDecision.APPROVAL_DECISION_ALLOW) },
                 modifier = weight,
+                background = VelaColors.greenTint,
+                tint = VelaColors.green,
             )
         }
     }
@@ -179,25 +154,6 @@ private fun remainingText(
         minutes >= 1 -> "剩 $minutes 分"
         else -> "剩 ${remaining / 1_000} 秒"
     }
-}
-
-/** 命令块:等宽的一块,底是白阶(DESIGN.md 的 code-block) */
-@Composable
-private fun CodeBlock(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = text,
-        style = VelaType.mono,
-        color = VelaColors.primary,
-        modifier =
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(DesignTokens.Radius.md.dp))
-            .background(VelaColors.fillHover)
-            .padding(DesignTokens.Spacing.md.dp),
-    )
 }
 
 /** 看板上的一张卡:说明、类型、谁在做、步数、用时、结论或失败那句、用量;等放行时卡上出放行条 */
@@ -234,7 +190,7 @@ fun TaskCardView(
                 TaskBadge(column = card.column, label = card.columnLabel)
                 if (onStop != null) {
                     IconAction(
-                        icon = MaterialSymbols.Stop,
+                        icon = MaterialSymbols.StopCircle,
                         contentDescription = "停止这件任务",
                         onClick = onStop,
                         tint = VelaColors.textSecondary,

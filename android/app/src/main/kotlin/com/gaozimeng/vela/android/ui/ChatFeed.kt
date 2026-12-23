@@ -25,6 +25,7 @@ import com.gaozimeng.vela.android.chat.FeedItem
 import com.gaozimeng.vela.android.proto.InputMark
 import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.Source
+import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.ToolStatus
 import com.gaozimeng.vela.android.ui.components.GlassCard
@@ -52,7 +53,7 @@ fun noticeText(notice: ChatNotice): String =
         is ChatNotice.Text -> notice.text
     }
 
-/** 一条 [FeedItem] */
+/** 一条 [FeedItem]。[taskCard] 按任务号给出列表里那张任务卡的数据(任务流里的),[onOpenTask] 点卡进详情 */
 @Composable
 fun FeedItemView(
     item: FeedItem,
@@ -60,9 +61,12 @@ fun FeedItemView(
     onResumeFollow: () -> Unit,
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
+    now: Long = System.currentTimeMillis(),
+    taskCard: (String) -> TaskCard? = { null },
+    onOpenTask: (String) -> Unit = {},
 ) {
     when (item) {
-        is FeedItem.RowItem -> RowView(item.row, modifier)
+        is FeedItem.RowItem -> RowView(item.row, modifier, now, taskCard, onOpenTask)
 
         is FeedItem.TurnHeader -> TurnHeaderView(item, onToggle, modifier)
 
@@ -112,11 +116,14 @@ fun FeedItemView(
     }
 }
 
-/** 一行(气泡、工具行、提示行、来源标签、任务卡占位) */
+/** 一行(气泡、工具行、提示行、来源标签、任务卡) */
 @Composable
 private fun RowView(
     row: Row,
     modifier: Modifier = Modifier,
+    now: Long = System.currentTimeMillis(),
+    taskCard: (String) -> TaskCard? = { null },
+    onOpenTask: (String) -> Unit = {},
 ) {
     when (row.kindCase) {
         Row.KindCase.USER ->
@@ -161,19 +168,32 @@ private fun RowView(
                 modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp),
             )
 
-        // 任务卡占位:卡的数据与放行是第 6、5 步,现在不像能点的
-        Row.KindCase.TASK ->
-            GlassCard(modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "任务卡",
-                        style = VelaType.bodyStrong,
-                        color = VelaColors.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(text = row.task.taskId, style = VelaType.monoCaption, color = VelaColors.textTertiary)
+        // 任务卡(docs/design/chat-window.md「消息列表」:任务以任务卡出现在列表里,与看板上同一张):
+        // 数据按任务号从任务流取,点开进卡详情。任务流里还没有这件(更早的、翻出了更早的那一页)就只说出是哪一件,不像能点的
+        Row.KindCase.TASK -> {
+            val card = taskCard(row.task.taskId)
+            if (card != null) {
+                TaskCardView(
+                    card = card,
+                    now = now,
+                    onOpen = { onOpenTask(card.taskId) },
+                    // 上下留一档,与它替掉的占位、列表里别的行一样;卡自己不带外边距,不留会跟相邻的行贴死
+                    modifier = modifier.padding(vertical = DesignTokens.Spacing.xs.dp),
+                )
+            } else {
+                GlassCard(modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "任务卡",
+                            style = VelaType.bodyStrong,
+                            color = VelaColors.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(text = row.task.taskId, style = VelaType.monoCaption, color = VelaColors.textTertiary)
+                    }
                 }
             }
+        }
 
         else -> Unit
     }

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -26,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gaozimeng.vela.android.proto.ApprovalDecision
@@ -39,7 +37,7 @@ import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.GlassCard
-import com.gaozimeng.vela.android.ui.components.IconAction
+import com.gaozimeng.vela.android.ui.components.PageHeader
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -82,7 +80,7 @@ fun TaskBoardScreen(
 
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            TaskBoardTopBar(macName = macName, onBack = onBack)
+            PageHeader(title = "任务", subtitle = macName, onBack = onBack)
             if (state.cards.isEmpty() && state.olderFinished.isEmpty()) {
                 EmptyBoard(modifier = Modifier.weight(1f))
             } else {
@@ -129,37 +127,6 @@ fun TaskBoardScreen(
                         request?.let { req -> { decision: ApprovalDecision -> onAnswer(req, decision) } }
                     },
                     modifier = Modifier.fillMaxSize().background(VelaColors.backdrop),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskBoardTopBar(
-    macName: String?,
-    onBack: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = DesignTokens.Spacing.xl.dp, vertical = DesignTokens.Spacing.sm.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (onBack != null) {
-            IconAction(icon = MaterialSymbols.ArrowBack, contentDescription = "返回", onClick = onBack)
-            Spacer(Modifier.width(DesignTokens.Spacing.xs.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(text = "任务", style = VelaType.title, color = VelaColors.primary)
-            if (macName != null) {
-                Text(
-                    text = macName,
-                    style = VelaType.caption,
-                    color = VelaColors.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -269,25 +236,10 @@ fun TaskDetailScreen(
 
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DesignTokens.Spacing.xl.dp, vertical = DesignTokens.Spacing.sm.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onBack != null) {
-                    IconAction(icon = MaterialSymbols.ArrowBack, contentDescription = "回到看板", onClick = onBack)
-                    Spacer(Modifier.width(DesignTokens.Spacing.xs.dp))
-                }
-                Text(
-                    text = card?.instruction?.ifBlank { taskId } ?: taskId,
-                    style = VelaType.title,
-                    color = VelaColors.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            PageHeader(
+                title = card?.instruction?.ifBlank { taskId } ?: taskId,
+                onBack = onBack,
+            )
             if (card == null) {
                 Text(
                     text = if (loadFailed) "读不出这件任务的详情。" else "读取中…",
@@ -372,7 +324,7 @@ internal fun TaskDetailList(
                 if (isUnfinished(card.column) && onStop != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                        CapsuleButton(text = "停止这件任务", onClick = onStop, icon = MaterialSymbols.Stop)
+                        CapsuleButton(text = "停止这件任务", onClick = onStop, icon = MaterialSymbols.StopCircle)
                     }
                 }
                 if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
