@@ -84,6 +84,7 @@ struct SecretUseTests {
         ("cat <<EOF\nk='<S>'\nEOF", "k='<S>'\n"),
         ("cat <<-EOF\n\tk=<S>\n\tEOF\nprintf %s '<S>'", "k=<S>\n<S>"),
         ("(printf %s '<S>'); printf %s <S>", "<S><S>"),
+        ("printf '%s|' My\\ #1 '<S>'", "My #1|<S>|"),
         (#"cat <<'EOF' | sh"# + "\nprintf %s \"$VELA_SECRET_1\"\nEOF", "<S>"),
     ]
 
@@ -116,7 +117,7 @@ struct SecretUseTests {
         let scripts = SecretScripts(masker: masker) { _, _, _ in Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "") }
         let result = await RunScriptTool(runner: scripts).execute(ToolCall(name: "run_script", args: ["command": "python3 - <<'PY'\nk='\(ref.text)'\nPY"]))
         #expect(!result.ok)
-        #expect(result.detail.contains("VELA_SECRET_1"))
+        #expect(result.detail.contains("os.environ") && result.detail.contains("VELA_SECRET_1"))
     }
 
     /// 引号到哪为止说不准的写法:宁可不执行。换错了,命令拿到的是变量名本身,还不报错
@@ -124,6 +125,7 @@ struct SecretUseTests {
         #""`printf %s '<S>'`""#, "`printf %s <S>`", "x=$((1<<4))\nprintf %s '<S>'", "((x=1<<4))\nprintf %s '<S>'",
         "cat <<EOF\n$(printf %s '<S>')\nEOF", "cat <<EOF\n\\<S>\nEOF", #""$(case a in a) printf %s '<S>';; esac)""#,
         #""a\<S>""#, #"printf %s \<S>"#, #""${x:-'<S>'}""#, #"printf %s ${x%\'} '<S>'"#, "cat <<'E F'\n<S>\nE F", "x=$[1<<4]\nprintf %s '<S>'",
+        "echo a\\\n#bar '<S>'", "x=$(cat <<EOF\nhi\nEOF)\nprintf %s '<S>'", "echo x # <S>",
     ]
 
     @Test("说不准的写法不执行,告诉模型改用环境变量", arguments: unsure)
@@ -147,7 +149,7 @@ struct SecretUseTests {
         let plain = try await vault.store("Tr0ub4dor-3x", label: "测试")
         let scripts = SecretScripts(masker: SecretMasker(vault: vault), shell: ShellScriptRunner(shell: "/bin/zsh"))
         for command in ["sh -c 'echo login <S>'", "/bin/bash <<EOF\necho <S>\nEOF", "ssh host 'x <S>'", "eval \"echo <S>\""] {
-            await #expect(throws: ShellSecretRewriter.Unsure(ref: risky)) {
+            await #expect(throws: ShellSecretRewriter.Refused(ref: risky, reason: .parsedAgain)) {
                 _ = try await scripts.run(command: command.replacingOccurrences(of: "<S>", with: risky.text), timeout: .seconds(20))
             }
         }

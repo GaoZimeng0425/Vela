@@ -7,7 +7,8 @@ import SecretVault
 struct KnownSecrets {
     /// 短于这么多字的不全文找
     private static let bareMinimum = 8
-    /// 这么长的不看左右挨着什么;短的挨着字母、数字、下划线就算是别的词的一部分(键名、标识符)
+    /// 短于这么多字、又只有小写字母数字的(`api2token`),挨着字母、数字、下划线就算是别的词的一部分(键名、标识符)。
+    /// 有大写或符号的不看左右:`mysql -pTr0ub4dor-3x` 里它就紧贴着 `-p`
     private static let standaloneBelow = 16
     /// 截短的密钥至少剩这么多字才认
     private static let fragmentMinimum = 20
@@ -24,11 +25,6 @@ struct KnownSecrets {
         next.refs[value] = ref
         if Self.standsOut(value) { next.bare = (bare + [value]).sorted { $0.count > $1.count } }
         return next
-    }
-
-    /// 是不是某条已知密钥截短剩下的一截:不能当成另一条密钥存,拿去用必错
-    func isFragment(_ value: String) -> Bool {
-        value.count >= Self.fragmentMinimum && bare.contains { $0.count > value.count && Self.hasDistinctEnds($0) && ($0.hasPrefix(value) || $0.hasSuffix(value)) }
     }
 
     /// 文本里有没有这条密钥或它截短剩下的一截
@@ -59,22 +55,27 @@ struct KnownSecrets {
     private static func hasDistinctEnds(_ value: String) -> Bool { !value.hasPrefix("-----BEGIN") }
 
     private func replaceBare(in text: String) -> String {
-        bare.reduce(text) { current, value in
-            guard let ref = refs[value] else { return current }
-            return Self.replaceFragments(of: value, in: Self.replaceWhole(value, with: ref.text, in: current))
+        // 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半
+        let whole = bare.reduce(text) { current, value in
+            refs[value].map { Self.replaceWhole(value, with: $0.text, in: current) } ?? current
         }
+        return bare.reduce(whole) { Self.replaceFragments(of: $1, in: $0) }
     }
 
     private static func replaceWhole(_ value: String, with mark: String, in text: String) -> String {
         var result = ""
         var cursor = text.startIndex
         while let found = text.range(of: value, options: .literal, range: cursor..<text.endIndex) {
-            let partOfWord = value.count < standaloneBelow
+            let partOfWord = readsAsWord(value)
                 && (text[..<found.lowerBound].last.map(isWordCharacter) == true || text[found.upperBound...].first.map(isWordCharacter) == true)
             result += text[cursor..<found.lowerBound] + (partOfWord ? value : mark)
             cursor = found.upperBound
         }
         return result + text[cursor...]
+    }
+
+    private static func readsAsWord(_ value: String) -> Bool {
+        value.count < standaloneBelow && value.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) }
     }
 
     private static func isWordCharacter(_ character: Character) -> Bool {

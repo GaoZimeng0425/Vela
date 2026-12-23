@@ -55,15 +55,42 @@ struct SecretMaskerTests {
         #expect(masked == "api2token_password=⟦secret:2⟧")
     }
 
-    @Test("已知密钥的一截(界面字段、回报截短了):换成占位符,不当成另一条密钥存起来")
-    func fragments() async throws {
-        let vault = InMemoryVault()
-        let masker = SecretMasker(vault: vault)
+    @Test("短密钥紧贴着别的字也换:命令行参数、JSON 里的 \\n、带颜色的终端输出", arguments: [
+        "mysql -uroot -pTr0ub4dor-3x db", #"{"out":"line\nTr0ub4dor-3x"}"#, "\u{1B}[32mTr0ub4dor-3x\u{1B}[0m",
+    ])
+    func gluedValues(text: String) async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("password=Tr0ub4dor-3x")
+        #expect(await masker.mask(text) == text.replacingOccurrences(of: "Tr0ub4dor-3x", with: "⟦secret:1⟧"))
+    }
+
+    @Test("已知密钥截短剩下的尾巴:换成占位符")
+    func fragments() async {
+        let masker = SecretMasker(vault: InMemoryVault())
         _ = await masker.mask("key \(Self.token)")
-        for piece in [String(Self.token.prefix(28)), String(Self.token.suffix(24))] {
-            #expect(await masker.mask("文本框=「\(piece)」") == "文本框=「\(SecretRedactor.placeholder)」")
-        }
-        #expect(try await vault.resolve(#require(SecretRef(id: 2))) == nil)
+        #expect(await masker.mask("文本框=「\(Self.token.suffix(24))」") == "文本框=「\(SecretRedactor.placeholder)」")
+    }
+
+    @Test("两条密钥开头一大段相同:各是各的,不被当成对方的一截咬掉")
+    func sharedPrefix() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("password=acme-service-token-prod-01-aaaaaa")
+        _ = await masker.mask("password=acme-service-token-prod-02-9f8e7d")
+        #expect(await masker.mask("得到 acme-service-token-prod-02-9f8e7d") == "得到 ⟦secret:2⟧")
+        #expect(await masker.mask("得到 acme-service-token-prod-01-aaaaaa") == "得到 ⟦secret:1⟧")
+    }
+
+    @Test("先认出的那条把后文也算了进去:单说真的那条时照样存得下、用得上")
+    func shorterThanKnown() async throws {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("DEPLOY_TOKEN=Abcd1234Efgh5678Ijkl90 ./deploy.sh staging")
+        let ref = try #require(SecretRef.all(in: await masker.mask("DEPLOY_TOKEN=Abcd1234Efgh5678Ijkl90")).first)
+        #expect(await masker.value(of: ref) == "Abcd1234Efgh5678Ijkl90")
+    }
+
+    @Test("脚本里取环境变量的写法不是密钥", arguments: [#"token = "$VELA_SECRET_1""#, #"password="${VELA_SECRET_12}""#])
+    func variableIsNotSecret(text: String) async {
+        #expect(await SecretMasker(vault: InMemoryVault()).mask(text) == text)
     }
 
     @Test("已经是引用的原样留着:不再存一条,紧跟着字也不拆坏", arguments: [

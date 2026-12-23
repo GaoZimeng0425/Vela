@@ -45,7 +45,7 @@ actor SecretMasker {
             guard stored else { break }
         }
         return known.replacingBare(in: SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
-            known[value]?.text ?? SecretRedactor.placeholder
+            Self.readsVariable(value) ? nil : known[value]?.text ?? SecretRedactor.placeholder
         })
     }
 
@@ -55,12 +55,17 @@ actor SecretMasker {
         var unknown: [String] = []
         let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             if let ref = known[value] { return ref.text }
-            if known.isFragment(value) { return SecretRedactor.placeholder }
+            if Self.readsVariable(value) { return nil }
             // 夹着占位的:里面那条存好之后,下一遍再认外面这层
             if !value.contains(Self.standIn) { unknown.append(value) }
             return Self.standIn
         }
         return (known.replacingBare(in: result), unknown)
+    }
+
+    /// 脚本里写的 `token = "$VELA_SECRET_1"`:这是取密钥的写法,不是密钥
+    private static func readsVariable(_ value: String) -> Bool {
+        value.firstMatch(of: /\$\{?VELA_SECRET_[0-9]/) != nil
     }
 
     private func store(_ value: String) async -> Bool {

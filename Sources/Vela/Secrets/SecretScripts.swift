@@ -29,7 +29,7 @@ struct SecretScripts: ScriptRunning {
         case .missing(let gone): throw SecretGone(refs: gone)
         case .found(let values):
             if Self.parsesAgain(command), let risky = refs.first(where: { !Self.isInert(values[$0] ?? "") }) {
-                throw ShellSecretRewriter.Unsure(ref: risky)
+                throw ShellSecretRewriter.Refused(ref: risky, reason: .parsedAgain)
             }
             for (ref, value) in values { environment[ShellSecretRewriter.variable(for: ref)] = value }
             return await masked(try await run(rewritten, environment, timeout))
