@@ -46,10 +46,9 @@ struct ModelSettingsPage: View {
     }
 
     private var visionModelHint: String {
-        if effectiveVision == nil { return "填这个地址上能看图的模型名;不填 = 不看图" }
-        let usesGLM = visionEndpoint?.isGLM == true
-        return usesGLM ? "不填用 \(ModelPreferences.defaultVision)"
-            : "填这个地址上能看图的模型名;不填会用 \(ModelPreferences.defaultVision)"
+        visionEndpoint?.isGLM == false
+            ? "填这个地址上能看图的模型名;不填 = 不看图"
+            : "不填用 \(ModelPreferences.defaultVision)"
     }
 
     private var brainEndpoint: ModelEndpoint? { brainAddress.endpoint(whenEmpty: .default) }
@@ -121,8 +120,9 @@ struct ModelSettingsPage: View {
         .onAppear { showKeyTargets() }
         .onChange(of: brainEndpoint) { showKeyTargets() }
         .onChange(of: visionEndpoint) { showKeyTargets() }
-        // 在视觉块里填了地址,同样把「能看图」定下来(见 `pinned`)
-        .onChange(of: visionAddress.stored) { seesImagesChoice = false }
+        // 在视觉块里填了地址,同样把「能看图」定下来(见 `pinned`)。用户自己选过的不动:
+        // 打开「能看图」时视觉块消失、地址框才提交,这时再改回去开关就弹回来了
+        .onChange(of: visionAddress.stored) { if seesImagesChoice == nil { seesImagesChoice = false } }
     }
 
     private func showKeyTargets() {

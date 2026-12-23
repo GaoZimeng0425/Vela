@@ -74,12 +74,12 @@ enum ModelPreferences {
         multimodal && brain == vision
     }
 
-    /// 实际会用的视觉模型名;nil = 没有视觉模型。没填过时默认名只给智谱(或单独填了视觉地址的):
-    /// 决策换成第三方、视觉地址留空,不能把智谱的模型名发过去
+    /// 实际会用的视觉模型名;nil = 没有视觉模型。没填过时默认名只给智谱:视觉请求实际去的是别家时,不能把智谱的模型名发过去
     static func effectiveVisionModel(stored: String, visionEndpointText: String, brainEndpoint: ModelEndpoint?) -> String? {
         if !stored.isEmpty { return stored }
-        let sharesBrain = visionEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return sharesBrain && brainEndpoint?.isGLM == false ? nil : defaultVision
+        let own = visionEndpointText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = own.isEmpty ? brainEndpoint : try? ModelEndpoint.parse(own).get()
+        return target?.isGLM == false ? nil : defaultVision
     }
 
     static var brainSeesImages: Bool {

@@ -80,7 +80,7 @@ struct ModelPlanTests {
         #expect(ModelPreferences.defaultBrainSeesImages(multimodal: multimodal, brain: brain, vision: vision) == expected)
     }
 
-    @Test("生效的视觉模型名:填了照用;没填时智谱与单独的视觉地址用默认名,第三方同地址没有")
+    @Test("生效的视觉模型名:填了照用;没填时看视觉请求实际去哪:智谱用默认名,别家没有")
     func effectiveVisionName() throws {
         let other = try ModelEndpoint.parse("https://api.example.com/v1").get()
         func name(_ stored: String, _ address: String, _ brain: ModelEndpoint?) -> String? {
@@ -88,7 +88,8 @@ struct ModelPlanTests {
         }
         #expect(name("eyes", "", other) == "eyes")
         #expect(name("", "", .default) == ModelPreferences.defaultVision)
-        #expect(name("", "https://v.example.com/v1", other) == ModelPreferences.defaultVision)
+        #expect(name("", ModelEndpoint.defaultText, other) == ModelPreferences.defaultVision)
+        #expect(name("", "https://v.example.com/v1", .default) == nil)
         #expect(name("", " ", other) == nil)
         #expect(!ModelPreferences.defaultBrainSeesImages(multimodal: true, brain: ModelPreferences.defaultVision, vision: nil))
     }
