@@ -4,13 +4,14 @@ import Foundation
 import MCPServer
 import SessionCore
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 设置页保存 MCP server 的定义与钩子规则(ADR-0038):写出来的文件文本,与「校验、写文件、立刻重读」的保存路径
 @Suite("AgentConfigSave", .timeLimit(.minutes(1)))
 struct AgentConfigSaveTests {
     private func tempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-agent-config-save-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-agent-config-save-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

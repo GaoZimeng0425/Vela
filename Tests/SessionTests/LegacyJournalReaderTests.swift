@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import AgentCore
 @testable import Session
 
@@ -12,7 +13,7 @@ struct LegacyJournalReaderTests {
     }
 
     private func makeRoot() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vela-legacy-reader-\(UUID().uuidString)")
+        let url = TestTempRoot.url.appendingPathComponent("vela-legacy-reader-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

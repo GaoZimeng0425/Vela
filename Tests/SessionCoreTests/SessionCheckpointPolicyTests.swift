@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import SessionCore
 
 // 检查点策略:三个入口各接一次 store 的 flush;flush 抛错就抛错,调用方不得往下走(fail-closed)。
@@ -38,7 +39,7 @@ struct SessionCheckpointPolicyTests {
 
     @Test("入口接在真实后端上:追加的事件经检查点落盘")
     func entriesPersistThroughBackend() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-session-checkpoint-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let backend = try JSONLSessionPersistence(root: root)

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import EventCore
 @testable import Vela
 
@@ -9,7 +10,7 @@ struct TriggerRouteReloaderTests {
     private let brief = #"{"schedules": [{"name": "brief", "instruction": "整理日程", "at": "09:00"}]}"#
 
     private func setUp() throws -> (dir: URL, reloader: TriggerRouteReloader) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reload-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)

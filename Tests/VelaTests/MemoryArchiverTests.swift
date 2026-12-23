@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import Memory
 @testable import Session
 @testable import TaskBoard
@@ -36,7 +37,7 @@ struct MemoryArchiverTests {
     }
 
     private func makeStore() -> MemoryStore {
-        MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-archiver-\(UUID().uuidString)"))
+        MemoryStore(directory: TestTempRoot.url.appendingPathComponent("vela-archiver-\(UUID().uuidString)"))
     }
 
 
@@ -80,7 +81,7 @@ struct MemoryArchiverTests {
         defer { follow.cancel() }
         try board.apply(event(1, "task.desktop", "t-run", source: "main", body: #"{"instruction":"还在跑"}"#))
         try runToCompletion(board, "t-done", from: 10)
-        archiver.queue.sync {}  // 跟随看板同步排队:apply 返回时已排上
+        await archiver.waitUntilDrained()  // 跟随看板同步排队:apply 返回时已排上
         #expect(store.taskArchive(taskID: "t-done") != nil)
         let done = try card(board, "t-done")
         let read = try #require(store.taskArchive(taskID: "t-done"))
@@ -123,7 +124,7 @@ struct MemoryArchiverTests {
         let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
         // 补缺的那一批在 follow 返回前已排进队列:等队列写完即可断言
-        archiver.queue.sync {}  // 等已排的写做完(串行队列,不设时限)
+        await archiver.waitUntilDrained()  // 等已排的写做完(串行队列)
         #expect(store.taskArchive(taskID: "t-crash")?.failure == "进程重启,没做完")
         #expect(store.entries().filter { $0.id == "t-old" }.count == 1)
         let after = try tasksText(store)
@@ -144,22 +145,22 @@ struct MemoryArchiverTests {
         let archiver = MemoryArchiver(store: store)
         let follow = archiver.follow(board, now: Self.now)
         defer { follow.cancel() }
-        archiver.queue.sync {}  // 等已排的写做完(串行队列,不设时限)
+        await archiver.waitUntilDrained()  // 等已排的写做完(串行队列)
         #expect(store.taskArchive(taskID: "t-recent") != nil)
         #expect(store.taskArchive(taskID: "t-old") == nil)
         // 实时结束的卡不按保留期挡(哪怕事件时刻很旧)
         try board.apply(event(5, "task.desktop", "t-live", source: "main", body: #"{"instruction":"现在"}"#, at: old))
         try board.apply(event(6, "task.completed", "t-live", source: "desktop", body: #"{"conclusion":"好"}"#, at: old))
-        archiver.queue.sync {}
+        await archiver.waitUntilDrained()
         #expect(store.taskArchive(taskID: "t-live") != nil)
     }
 
     @Test("退出前等后台写:排进队列的检查点等得到;队列被占住时按上限返回 false,不卡住")
-    func waitsForPendingWritesWithTimeout() throws {
+    func waitsForPendingWritesWithTimeout() async throws {
         let store = makeStore()
         let archiver = MemoryArchiver(store: store)
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 5, text: "检查点", recordedAt: Self.now))
-        archiver.queue.sync {}  // 先等写完,再看等待接口在队列空闲时返回 true
+        await archiver.waitUntilDrained()  // 先等写完,再看等待接口在队列空闲时返回 true
         #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 5))
         // 用闸门占住队列:等不完就按上限返回
@@ -168,14 +169,14 @@ struct MemoryArchiverTests {
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 6, text: "检查点", recordedAt: Self.now))
         #expect(!archiver.waitForPendingWrites(timeout: .milliseconds(50)))
         gate.signal()
-        archiver.queue.sync {}
+        await archiver.waitUntilDrained()
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 6))
     }
 
     @Test("写不进记忆:记警告、返回 false,不抛不挡")
     func writeFailureWarns() throws {
         // 记忆目录的位置被一个普通文件占着:建不了目录,怎么重试都写不进
-        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("vela-archiver-blocked-\(UUID().uuidString)")
+        let blocker = TestTempRoot.url.appendingPathComponent("vela-archiver-blocked-\(UUID().uuidString)")
         try Data("x".utf8).write(to: blocker)
         let warnings = Warnings()
         let archiver = MemoryArchiver(store: MemoryStore(directory: blocker), warn: { warnings.add($0) })

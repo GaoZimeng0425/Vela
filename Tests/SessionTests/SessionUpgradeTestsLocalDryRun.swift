@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import TestTempRoot
 import SessionCore
 @testable import Session
 
@@ -18,7 +19,7 @@ final class SessionUpgradeTestsLocalDryRun: XCTestCase {
         guard FileManager.default.fileExists(atPath: journalRoot.path) else {
             throw XCTSkip("本机没有 \(journalRoot.path)")
         }
-        let staging = FileManager.default.temporaryDirectory
+        let staging = TestTempRoot.url
             .appendingPathComponent("vela-upgrade-dryrun-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: staging) }
@@ -70,7 +71,7 @@ final class SessionUpgradeTestsLocalDryRun: XCTestCase {
         }
         let source = URL(fileURLWithPath: NSString(string: "~/.vela/sessions").expandingTildeInPath, isDirectory: true)
         guard FileManager.default.fileExists(atPath: source.path) else { throw XCTSkip("本机没有 \(source.path)") }
-        let work = FileManager.default.temporaryDirectory.appendingPathComponent("vela-upgrade-e2e-\(UUID().uuidString)", isDirectory: true)
+        let work = TestTempRoot.url.appendingPathComponent("vela-upgrade-e2e-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
         let root = work.appendingPathComponent("sessions", isDirectory: true)

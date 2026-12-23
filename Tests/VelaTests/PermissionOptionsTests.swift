@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
@@ -12,7 +13,7 @@ import Testing
 struct AlwaysAllowStoreTests {
     private func sandbox() -> (dir: URL, url: URL, defaults: UserDefaults, suite: String) {
         let suite = "vela.test.always.\(UUID().uuidString)"
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-always-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-always-\(UUID().uuidString)")
         let defaults = UserDefaults(suiteName: suite)!
         return (dir, dir.appendingPathComponent("always-allow.json"), defaults, suite)
     }
@@ -154,7 +155,7 @@ struct AlwaysAllowStoreTests {
 struct PermissionOptionsTests {
     @Test("选档、审批后清单同步、撤销与全部撤销都落盘")
     func optionsSyncAndPersist() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-opt-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-opt-\(UUID().uuidString)")
         let suite = "vela.test.opt.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer {
@@ -196,7 +197,7 @@ struct PermissionOptionsTests {
 
     @Test("清单存不了盘:告诉用户(这次运行内照常生效)")
     func persistFailureIsReported() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-opt-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-opt-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         // 清单的位置上是一个目录:写不进去
         let url = dir.appendingPathComponent("always-allow.json")

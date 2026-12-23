@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import TestTempRoot
 import ScreenContext
 import ShortcutsBridge
 import AgentCore
@@ -315,7 +316,7 @@ struct CommonToolsTests {
 
     @Test("应用名解析:文件名/lproj 中文名,大小写不敏感")
     func resolvesLocalizedNames() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-apps-\(UUID().uuidString)")
+        let root = TestTempRoot.url.appendingPathComponent("vela-apps-\(UUID().uuidString)")
         let wechat = root.appendingPathComponent("WeChat.app")
         try FileManager.default.createDirectory(
             at: wechat.appendingPathComponent("Contents/Resources/zh_CN.lproj"), withIntermediateDirectories: true)

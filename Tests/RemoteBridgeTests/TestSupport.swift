@@ -1,11 +1,12 @@
 import Foundation
 import RemoteBridge
+import TestTempRoot
 
 /// 各套件共用的小工具。fake tailscale 不走仓库资源(测试 target 没有资源声明),当场写进临时目录。
 enum TestSupport {
     /// 每条测试一个独立的临时目录,测试完删
     static func makeTempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTempRoot.url
             .appendingPathComponent("remote-bridge-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir

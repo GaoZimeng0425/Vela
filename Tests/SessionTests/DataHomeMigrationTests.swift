@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import Session
 
 /// 旧数据目录 → ~/.vela 的一次性搬迁(ADR-0020)。
@@ -8,7 +9,7 @@ struct DataHomeMigrationTests {
     private let fm = FileManager.default
 
     private func dirs() -> (legacy: URL, root: URL) {
-        let base = fm.temporaryDirectory.appendingPathComponent("vela-migrate-\(UUID().uuidString)")
+        let base = TestTempRoot.url.appendingPathComponent("vela-migrate-\(UUID().uuidString)")
         return (base.appendingPathComponent("Application Support/Vela"), base.appendingPathComponent(".vela"))
     }
 

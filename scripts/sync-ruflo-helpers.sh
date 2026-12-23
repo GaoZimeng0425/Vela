@@ -2,7 +2,7 @@
 # 把仓库里的 .claude/helpers/ 同步到 bun 全局装的 ruflo 版本,并经 develop 流程合并。
 # 用法: scripts/sync-ruflo-helpers.sh        (在仓库任意位置跑均可;外部每日更新脚本在 bun 更新后调用)
 #
-# 背景:项目跟随最新版 ruflo(AGENTS.md「开发流程:Ruflo」)。bun 更新只换掉全局 CLI;
+# 背景:项目跟随最新版 ruflo(`ruflo-setup` 技能)。bun 更新只换掉全局 CLI;
 # 仓库里提交的 helpers 由 CLI 启动时的自刷新(@claude-flow/cli 的 helper-refresh)按签名清单
 # 改写成包内版本 —— 在主检出发生就弄脏 develop。本脚本把这次改写挪进 feature worktree 提交:
 #   1. 已提交的 .helpers-version 等于全局 CLI 版本 → 什么都不做

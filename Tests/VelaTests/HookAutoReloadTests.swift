@@ -1,6 +1,7 @@
 import Foundation
 import MCPServer
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -34,7 +35,7 @@ struct HookAutoReloadTests {
 
     /// initial:构造之前就放进目录的内容(HookMounting 启动时读一次的那份;不传就是文件不存在)
     private func make(initial: String? = nil) throws -> Kit {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-hook-reload-\(UUID().uuidString)")
+        let directory = TestTempRoot.url.appendingPathComponent("vela-hook-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("hooks.json")
         if let initial { try write(initial, to: url) }
