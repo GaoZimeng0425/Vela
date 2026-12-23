@@ -24,7 +24,9 @@ struct MCPRedirectTests {
             let config = MCPConfig(servers: [MCPServerConfig(
                 name: "lab", transport: .http(url: url, headers: ["Authorization": "Bearer \(token)", "X-Api-Key": token]), startupSeconds: 5
             )])
-            client = MCPClient(onProblem: { [log] in log.add($0) })
+            var options = MCPClient.Options()
+            options.callTimeout = .seconds(10)
+            client = MCPClient(options: options, onProblem: { [log] in log.add($0) })
             tools = client.tools(servers: ["lab"], config: { config })
         }
 
@@ -157,6 +159,39 @@ struct MCPRedirectTests {
         await run.client.shutdown()
         // 断开要真的断到 server 那头:代发请求的会话是共用的,不会随连接一起作废
         #expect(await TestWaits.until { server.openStreams == 0 })
+    }
+
+    private static let challenges = [
+        #"Basic realm="lab""#, #"Digest realm="lab", nonce="fake-nonce", qop="auth""#, #"Bearer resource_metadata="http://127.0.0.1/meta""#,
+    ]
+
+    @Test("server 回 401(Basic / Digest / Bearer 质询):握手立刻报要认证,不拖到时限", arguments: challenges)
+    func handshakeUnauthorized(scheme: String) async throws {
+        let server = try await LoopbackMCPServer.start(challenge: .init(step: .handshake, scheme: scheme))
+        defer { server.stop() }
+        let run = try Run(server)
+        await run.tools.prepare()
+
+        await run.log.wait(1)
+        let problem = try #require(run.log.all.first)
+        #expect(problem.kind == .failedToStart)
+        #expect(problem.message.contains("Authentication required"))
+        await run.client.shutdown()
+    }
+
+    @Test("server 回 401(Basic / Digest / Bearer 质询):调工具按确定失败回喂,不当成超时、也不说可能已经执行了", arguments: challenges)
+    func callUnauthorized(scheme: String) async throws {
+        let server = try await LoopbackMCPServer.start(challenge: .init(step: .call, scheme: scheme))
+        defer { server.stop() }
+        let run = try Run(server)
+        await run.tools.prepare()
+
+        let reply = try await run.echo()
+        #expect(!reply.ok)
+        #expect(reply.effect == nil)
+        #expect(reply.detail.contains("Authentication required"))
+        #expect(run.log.all.isEmpty)
+        await run.client.shutdown()
     }
 
     @Test("调用途中连接断了:照旧按「可能已经执行了」回喂,不当成确定没做")

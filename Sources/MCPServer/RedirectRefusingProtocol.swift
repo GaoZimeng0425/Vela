@@ -44,7 +44,15 @@ final class RedirectRefusingProtocol: URLProtocol, URLSessionDataDelegate, @unch
     override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let task = Self.session.dataTask(with: request)
+        var outgoing = request
+        do {
+            // 会话把正文换成流才交过来,读回整段再代发:流只能发一遍,碰上要重发的(server 回 401 要 Basic / Digest 认证)
+            // 系统拿不到新的流,请求就一直挂到时限,而不是立刻报 401(实测)
+            if let stream = request.httpBodyStream { outgoing.httpBody = try Self.readAll(stream) }
+        } catch {
+            return finish(error)
+        }
+        let task = Self.session.dataTask(with: outgoing)
         task.delegate = self
         lock.withLock { forwarding = task }
         task.resume()
@@ -53,6 +61,19 @@ final class RedirectRefusingProtocol: URLProtocol, URLSessionDataDelegate, @unch
     override func stopLoading() {
         _ = close()
         lock.withLock { forwarding }?.cancel()
+    }
+
+    private static func readAll(_ stream: InputStream) throws -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count < 0 { throw stream.streamError ?? URLError(.requestBodyStreamExhausted) }
+            if count == 0 { return data }
+            data.append(contentsOf: buffer[..<count])
+        }
     }
 
     // MARK: 转交回包

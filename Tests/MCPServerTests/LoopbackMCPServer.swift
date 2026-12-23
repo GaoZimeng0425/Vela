@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// 本机回环上的假 MCP server(Streamable HTTP):记下收到的每个请求,可以在指定的那一步回重定向。
+/// 本机回环上的假 MCP server(Streamable HTTP):记下收到的每个请求,可以在指定的那一步回重定向或 401。
 /// 一条连接只答一个请求;长连接流(GET)一直开着,到 `stop()` 才关
 final class LoopbackMCPServer: @unchecked Sendable {
     /// 客户端会发请求的三步
@@ -13,26 +13,35 @@ final class LoopbackMCPServer: @unchecked Sendable {
         let location: String
     }
 
+    /// 在这一步回 401;scheme 是 WWW-Authenticate 的内容
+    struct Challenge: Sendable {
+        let step: Step
+        let scheme: String
+    }
+
     /// 调工具的回包走哪条路:POST 的回包是 JSON、POST 的回包是事件流、从长连接流里推下来;cut 是不回话就断开
     enum CallRoute: Sendable { case json, postStream, getStream, cut }
 
     private let listener: NWListener
     private let redirect: Redirect?
+    private let challenge: Challenge?
     private let route: CallRoute
     private let lock = NSLock()
     private var log: [LoopbackRequest] = []
     private var streams: [NWConnection] = []
 
-    private init(listener: NWListener, redirect: Redirect?, route: CallRoute) {
+    private init(listener: NWListener, redirect: Redirect?, challenge: Challenge?, route: CallRoute) {
         self.listener = listener
         self.redirect = redirect
+        self.challenge = challenge
         self.route = route
     }
 
-    static func start(redirect: Redirect? = nil, route: CallRoute = .json) async throws -> LoopbackMCPServer {
+    static func start(redirect: Redirect? = nil, challenge: Challenge? = nil, route: CallRoute = .json) async throws -> LoopbackMCPServer {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
-        let server = LoopbackMCPServer(listener: try NWListener(using: parameters, on: .any), redirect: redirect, route: route)
+        let listener = try NWListener(using: parameters, on: .any)
+        let server = LoopbackMCPServer(listener: listener, redirect: redirect, challenge: challenge, route: route)
         server.listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
             server.receive(connection, buffer: Data())
@@ -82,6 +91,9 @@ final class LoopbackMCPServer: @unchecked Sendable {
         lock.withLock { log.append(request) }
         if let redirect, redirect.step == request.step {
             return finish(connection, "\(redirect.status) Moved", headers: ["Location: \(redirect.location)"])
+        }
+        if let challenge, challenge.step == request.step {
+            return finish(connection, "401 Unauthorized", headers: ["WWW-Authenticate: \(challenge.scheme)"])
         }
         let id = request.rpcID
         switch request.rpcMethod {
