@@ -24,7 +24,7 @@ struct AppMenu: View {
             Divider()
             ChatWindowMenuButton { env.chatWindow.show() }
             TaskPanelMenu(settings: env.taskPanel.settings)
-            StartOverMenuButton(feed: env.chatFeed, main: env.agents.main) { env.startOverAgent() }
+            StartOverMenuButton(feed: env.chatFeed) { env.startOverAgent() }
             SettingsMenuButton()
             quitButton
         }
@@ -104,7 +104,7 @@ struct MainMenuCommands: Commands {
         CommandMenu("对话") {
             ChatWindowMenuButton { env.chatWindow.show() }
             Divider()
-            StartOverMenuButton(feed: env.chatFeed, main: env.agents.main) { env.startOverAgent() }
+            StartOverMenuButton(feed: env.chatFeed) { env.startOverAgent() }
         }
         CommandGroup(after: .windowArrangement) { TaskPanelMenu(settings: env.taskPanel.settings) }
     }
@@ -135,31 +135,20 @@ struct ChatWindowMenuButton: View {
 }
 
 /// 「重新开始对话」:主 Agent 的长期会话跑偏了脱身用——当前这本账归档、另起一本(旧记录照常保留到期,记忆不动)。
-/// 主 Agent 忙时(有一轮在跑、手动压缩在进行)做不了,变灰
+/// 主 Agent 在跑时做不了,变灰。只跟消息列表的「在不在跑」:菜单打开那一刻再去问主 Agent 会晚一拍,系统已经照旧的画了
+/// (macOS 27.3 实测)。手动压缩那几秒没有信号可跟,不变灰,点了照旧提示先停下来
 struct StartOverMenuButton: View {
-    private let feed: ChatFeed
-    private let main: MainAgentRunner
-    private let startOver: @MainActor () -> Void
-    @State private var isBusy: Bool
-
-    init(feed: ChatFeed, main: MainAgentRunner, startOver: @escaping @MainActor () -> Void) {
-        self.feed = feed
-        self.main = main
-        self.startOver = startOver
-        _isBusy = State(initialValue: Self.isBusy(main))
-    }
+    let feed: ChatFeed
+    let startOver: @MainActor () -> Void
+    @State private var isRunning = false
 
     var body: some View {
         Button(action: startOver) {
             Label("重新开始对话", systemImage: "arrow.counterclockwise")
         }
-        .disabled(isBusy)
-        .onReceive(feed.$isRunning) { isBusy = $0 || Self.isBusy(main) }
-        // 主 Agent 自己不发变化:消息列表停下之后它还要收个尾,手动压缩也不经消息列表。菜单每次打开照当时的重看一遍
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in isBusy = Self.isBusy(main) }
+        .disabled(isRunning)
+        .onReceive(feed.$isRunning) { isRunning = $0 }
     }
-
-    private static func isBusy(_ main: MainAgentRunner) -> Bool { main.isRunning || main.isCompacting }
 }
 
 /// 「关闭」(Cmd+W):关正在用的那扇窗口。任务面板从不拿键盘,不会被它关掉

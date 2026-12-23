@@ -188,7 +188,7 @@ struct AgentCommandsTests {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
         let rig = await makeRig(main: mainModel)
         var chosen = 0
-        let menu = NSHostingMenu(rootView: StartOverMenuButton(feed: rig.feed, main: rig.main) { chosen += 1 })
+        let menu = NSHostingMenu(rootView: StartOverMenuButton(feed: rig.feed) { chosen += 1 })
         @MainActor func becomes(enabled: Bool) async -> Bool {
             await TestWaits.untilOnMain { menu.update(); return menu.items.first?.isEnabled == enabled }
         }
@@ -198,9 +198,7 @@ struct AgentCommandsTests {
         #expect(await becomes(enabled: false))
         mainModel.release(1)
         await rig.main.settle()
-        // 消息列表先停下、主 Agent 稍后才收尾:菜单再打开时照当时的忙闲重看
-        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
-        defer { NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu) }
+        // 不用等菜单打开就得变回来:打开那一刻才改,系统已经照旧的画了
         #expect(await becomes(enabled: true))
         menu.performActionForItem(at: 0)
         #expect(chosen == 1)
