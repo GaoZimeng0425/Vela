@@ -1,0 +1,16 @@
+# 只留排版类规则(--rules 是白名单:brew 升级 swiftformat 不会悄悄带进新规则)。
+# 钩子在仓库根只做 --lint 检查,不改文件;修法是 `swiftformat <文件…>` 后再 git add。
+#
+# 有意不开:
+#   wrapConditionalBodies      本仓惯用单行 guard(五千多处)
+#   swiftTestingTestCaseNames  会改测试名
+#   redundantSelf              会改出 `let memory = memory`
+#   hoistTry、numberFormatting、unusedArguments、wrapMultilineStatementBraces
+# DesignTokens.swift 是生成的,有测试比对;RemoteBridgeProto 是 proto 生成的。
+--swift-version 6.2
+--indent 4
+--ranges no-space
+--semicolons inline-only
+--import-grouping testable-last
+--exclude Sources/RemoteBridgeProto,Sources/StatusSurface/DesignTokens.swift,.build,.worktree,spikes,android
+--rules indent,consecutiveSpaces,consecutiveBlankLines,trailingSpace,linebreaks,linebreakAtEndOfFile,sortImports,duplicateImports,blankLinesAtStartOfScope,blankLinesAtEndOfScope,blankLinesBetweenImports,blankLinesBetweenScopes,blankLinesAroundMark,braces,elseOnSameLine,emptyBraces,leadingDelimiters,semicolons,modifierOrder,spaceAroundBraces,spaceAroundBrackets,spaceAroundComments,spaceAroundGenerics,spaceAroundOperators,spaceAroundParens,spaceInsideBraces,spaceInsideBrackets,spaceInsideComments,spaceInsideGenerics,spaceInsideParens,redundantNilInit,redundantVoidReturnType,redundantParens,void

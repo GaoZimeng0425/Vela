@@ -8,7 +8,7 @@
 # checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
 # → 拆 worktree(拆不掉就降级为提示,不让收尾失败砸掉已完成的合并)→ 推送 develop。
 #
-# 测试之前先过 SwiftLint(见 lint.sh)。
+# 测试之前先过 SwiftLint 与 SwiftFormat(见 lint.sh)。
 # 逃生口:VELA_SKIP_LINT=1、VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1。
 set -e
 
@@ -159,7 +159,7 @@ if [ -n "$wt" ]; then
   . "$main_wt/.githooks/lint.sh"
   if ! lint_base=$(git -C "$main_wt" merge-base develop "$branch") ||
     ! vela_lint_branch "$wt" "$lint_base" 9>&-; then
-    echo "❌ lint 未过 — 中止合并,worktree 与分支原样保留。应急跳过:VELA_SKIP_LINT=1 git feat-done $name" >&2
+    echo "❌ lint / 格式检查未过 — 中止合并,worktree 与分支原样保留。应急跳过:VELA_SKIP_LINT=1 git feat-done $name" >&2
     exit 1
   fi
 fi

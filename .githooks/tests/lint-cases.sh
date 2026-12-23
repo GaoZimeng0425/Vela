@@ -137,4 +137,53 @@ check "收尾应通过 rc=$rc" [ "$rc" = 0 ]
 check "收尾没提示" has "先把 develop 合进分支"
 refute "退回默认规则跑了 lint" [ -s "$LINT_LOG" ]
 
+# ── 格式检查(假的 swiftformat:含 BADFMT 的文件算没排版)──
+cat >"$T/lintbin/swiftformat" <<'FAKE'
+#!/bin/sh
+rc=0
+for f; do
+  case "$f" in *.swift) ;; *) continue ;; esac
+  echo "fmt=$f" >>"$LINT_LOG"
+  if grep -q BADFMT "$f"; then echo "$PWD/$f:1:1: error: (indent) bad"; rc=1; fi
+done
+exit $rc
+FAKE
+chmod +x "$T/lintbin/swiftformat"
+echo '--indent 4' >"$L/.swiftformat"
+git -C "$L" add -A && git -C "$L" commit -q --no-verify -m format-config || exit 2
+add_wt "$L" f1
+F="$L/.worktree/f1"
+
+begin "format: 违规拦提交,给出可复制的修复命令" "$L"
+mkdir -p "$F/Sources/a b"
+echo BADFMT >"$F/Sources/a b/c d.swift"
+git -C "$F" add -A
+commit_in "$F" bad
+check "应拦下" [ "$rc" != 0 ]
+check "没给修复命令" has "修复: swiftformat 'Sources/a b/c d.swift'"
+
+begin "format: 没装时提交放行、收尾中止;VELA_SKIP_LINT 跳过" "$L"
+run env PATH="$NO_LINT_PATH" git -C "$F" commit -qm nofmt
+check "提交应放行" [ "$rc" = 0 ]
+run env PATH="$NO_LINT_PATH" sh -c 'cd "$1" && git feat-done f1' x "$L"
+check "收尾应中止" [ "$rc" != 0 ]
+check "没给安装命令" has "brew install swiftformat"
+run lint_done f1
+check "收尾查出违规应中止" [ "$rc" != 0 ]
+: >"$LINT_LOG"
+run env VELA_SKIP_LINT=1 sh -c 'cd "$1" && VELA_SKIP_PUSH=1 git feat-done f1' x "$L"
+check "逃生口应通过 rc=$rc" [ "$rc" = 0 ]
+refute "仍跑了检查" [ -s "$LINT_LOG" ]
+
+begin "format: 没有 .swiftformat 的分支跳过" "$L"
+add_wt "$L" f2
+git -C "$L/.worktree/f2" rm -q .swiftformat
+echo BADFMT >"$L/.worktree/f2/Sources/o.swift"
+git -C "$L/.worktree/f2" add -A
+: >"$LINT_LOG"
+commit_in "$L/.worktree/f2" old-fmt
+check "提交应放行" [ "$rc" = 0 ]
+check "没说跳过" has "跳过 swiftformat"
+refute "仍跑了 swiftformat" grep -q '^fmt=' "$LINT_LOG"
+
 export PATH=$OLD_PATH
