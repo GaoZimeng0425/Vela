@@ -15,6 +15,8 @@ public protocol BackgroundScripting: Sendable {
     func start(_ command: String) async -> String
     /// 等一条后台命令出结果,最多 `timeout`;到点还没完就回来,命令照跑、不终止
     func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome
+    /// 停掉这次运行起的某一条(连同它起的子进程),别的照跑;已经不在跑的不动,照实说它是怎么收场的。幂等
+    func stop(_ job: String) async -> BackgroundScriptStop
     /// 终止这次运行起的、还在跑的后台命令(已结束的不动);幂等
     func terminateAll() async
 }
@@ -23,10 +25,26 @@ public protocol BackgroundScripting: Sendable {
 public enum BackgroundScriptOutcome: Sendable, Equatable {
     /// 跑完了:退出码 + 输出(stdout / stderr 按写入顺序合并;退出码不论成败都算跑完,交给模型判断)
     case finished(exitCode: Int32, output: String)
-    /// 没跑完就断了:被终止(运行结束、被停止)或 shell 起不来
+    /// 没跑完就断了:运行结束(完成、失败、被停止)时被终止,或 shell 起不来
     case failed(String)
+    /// 被 stop_script 停掉的;`after` 是停的时候已经跑了多久
+    case stopped(after: Duration)
     /// 等到上限还没完(已跑了多久一并给)
     case stillRunning(elapsed: Duration)
+    /// 没有这个任务号(不是这次运行起的,或写错了)
+    case unknown
+}
+
+/// 停一条后台命令的情形。只有 `stopped` 是这一次停掉的,其余都是「没有可停的」。
+public enum BackgroundScriptStop: Sendable, Equatable {
+    /// 这一次停掉了;`after` 是它已经跑了多久。做到哪一步说不准
+    case stopped(after: Duration)
+    /// 早先已经停过了,这次什么也没做;`after` 照第一次停的时候算
+    case alreadyStopped(after: Duration)
+    /// 停之前(或停的同时)它已经跑完了:以实际结果为准
+    case finished(exitCode: Int32, output: String)
+    /// 停之前它已经断了:shell 起不来,或运行结束时被终止
+    case failed(String)
     /// 没有这个任务号(不是这次运行起的,或写错了)
     case unknown
 }

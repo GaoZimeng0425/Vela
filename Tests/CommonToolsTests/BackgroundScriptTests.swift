@@ -40,6 +40,7 @@ struct BackgroundScriptTests {
             return reply
         }
 
+        func stop(_ job: String) async -> BackgroundScriptStop { .unknown }
         func terminateAll() async {}
 
         var asked: [(job: String, timeout: Duration)] { lock.withLock { asks } }

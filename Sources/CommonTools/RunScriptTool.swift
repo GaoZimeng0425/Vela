@@ -67,8 +67,8 @@ public struct ShellScriptRunner: ScriptRunning {
 /// (门控规则 5,放行记忆按命令);可打断:会话取消即终止子进程。
 /// 命令跑完就算成功,不论退出码(grep 没匹配退出 1 也是有效结论,由大脑读退出码判断);
 /// 失败只指没跑完:超时、shell 起不来、被打断。
-/// `background`:放后台跑到完为止(没有 120 秒上限),立刻返回任务号,取结果用 `WaitScriptTool`;
-/// 后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
+/// `background`:放后台跑到完为止(没有 120 秒上限),立刻返回任务号,取结果用 `WaitScriptTool`,
+/// 半路停掉用 `StopScriptTool`;后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
 public struct RunScriptTool: AgentTool {
     public let name = "run_script"
     public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果。"
@@ -76,7 +76,7 @@ public struct RunScriptTool: AgentTool {
         ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status"),
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),
         ToolParam(type: "boolean", name: "background",
-                  description: "true = 放后台:立刻返回任务号,命令接着跑(活到这次任务结束),之后用 wait_script 按任务号取结果。要留一个一直跑的服务(如开发服务器)不要用它,照旧 nohup … &",
+                  description: "true = 放后台:立刻返回任务号,命令接着跑(活到这次任务结束),之后用 wait_script 按任务号取结果,不用再跑了用 stop_script 停掉。要留一个一直跑的服务(如开发服务器)不要用它,照旧 nohup … &",
                   required: false),
     ]
     public let interruptible = true
@@ -107,8 +107,7 @@ public struct RunScriptTool: AgentTool {
         do {
             let result = try await runner.run(command: command, timeout: .seconds(seconds))
             // 退出码 + 输出即证据 → confirmed
-            let hint = Self.sandboxHintIfLikely(exitCode: result.exitCode, output: result.output)
-            return ToolResult(effect: .confirmed, detail: "退出码 \(result.exitCode)\n\(Self.tail(of: result.output))\(hint)")
+            return ToolResult(effect: .confirmed, detail: Self.report(exitCode: result.exitCode, output: result.output))
         } catch ProcessRunError.timedOut {
             // 命令跑了一段才被杀:可能已做事 → uncertain(照旧报失败);顺带告诉模型长命令的出路
             return ToolResult(ok: false, detail: "超时:\(Int(seconds))s 内没结束,已终止。要跑更久的命令用 background 放后台,再用 wait_script 取结果",
@@ -130,7 +129,8 @@ public struct RunScriptTool: AgentTool {
             return ToolResult(effect: .rejected, detail: "这次任务放不了后台命令:改用 timeout_seconds(最多 120 秒),或把命令拆小")
         }
         let job = await scripts.start(command)
-        return ToolResult(effect: .confirmed, detail: "已在后台开始:\(job)。用 wait_script 等它跑完(每次最多等 600 秒,没完再等);这次任务结束时它会被终止")
+        return ToolResult(effect: .confirmed, detail: "已在后台开始:\(job)。用 wait_script 等它跑完(每次最多等 600 秒,没完再等),"
+            + "不用再跑了用 stop_script 停掉;这次任务结束时它会被终止")
     }
 
     /// 会不会对前台界面动手:命令里以独立命令词出现 osascript(AppleScript / JXA)、automator(工作流),
@@ -145,6 +145,11 @@ public struct RunScriptTool: AgentTool {
             #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
         ]
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
+
+    /// 跑完了的命令回给模型的写法:退出码、输出末尾、可能是沙箱拦的提示。前台、wait_script、stop_script 都用它
+    static func report(exitCode: Int32, output: String) -> String {
+        "退出码 \(exitCode)\n\(tail(of: output))\(sandboxHintIfLikely(exitCode: exitCode, output: output))"
     }
 
     /// 只回读尾部(报错和结论通常在最后),注明前面省略了多少。
@@ -184,9 +189,7 @@ public struct WaitScriptTool: AgentTool {
     public init() {}
 
     public func execute(_ call: ToolCall) async -> ToolResult {
-        guard let job = call.string("job")?.trimmingCharacters(in: .whitespacesAndNewlines), !job.isEmpty else {
-            return .failure("wait_script 缺少任务号")
-        }
+        guard let job = BackgroundJobReply.job(in: call) else { return .failure("wait_script 缺少任务号") }
         guard let scripts = BackgroundScripts.current else {
             return ToolResult(effect: .rejected, detail: "这次任务没有放后台的命令:先用 run_script 带 background 放一条")
         }
@@ -194,17 +197,18 @@ public struct WaitScriptTool: AgentTool {
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
         switch await scripts.wait(job, for: .seconds(seconds)) {
         case .finished(let exitCode, let output):
-            let hint = RunScriptTool.sandboxHintIfLikely(exitCode: exitCode, output: output)
-            return ToolResult(effect: .confirmed, detail: "退出码 \(exitCode)\n\(RunScriptTool.tail(of: output))\(hint)")
+            return ToolResult(effect: .confirmed, detail: RunScriptTool.report(exitCode: exitCode, output: output))
         case .failed(let reason):
-            // 命令跑了一段才断:可能已做事 → uncertain(与前台超时同一个口径)
-            return ToolResult(ok: false, detail: reason, effect: .uncertain)
+            return BackgroundJobReply.broken(reason)
+        case .stopped(let after):
+            return BackgroundJobReply.broken("\(job) 是你用 stop_script 停掉的(当时跑了 \(BackgroundJobReply.spelled(after))):"
+                + "没有退出码和输出可取,它做到哪一步说不准")
         case .stillRunning:
             // 运行被停止时等待也提前回来:如实说被打断,不说「已等了多久」
             if Task.isCancelled { return .failure("等待被打断") }
             return .success("还没跑完(已等 \(Int(seconds)) 秒)。再等一次,或先做别的、之后再来取")
         case .unknown:
-            return ToolResult(effect: .rejected, detail: "没有 \(job) 这条后台命令:任务号照 run_script 放后台时返回的写")
+            return BackgroundJobReply.unknown(job)
         }
     }
 }

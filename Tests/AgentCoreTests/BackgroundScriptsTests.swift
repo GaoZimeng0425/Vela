@@ -32,6 +32,15 @@ struct BackgroundScriptsTests {
         #expect(plain == .confirm(ruleID: "run-script:du -sh ~", reason: "执行命令?\ndu -sh ~"))
     }
 
+    @Test("stop_script 不出放行卡:停的是自己这次运行起的命令;起命令的那一下照旧要放行")
+    func stopNeedsNoApproval() {
+        let keeper = RuleTableGateKeeper()
+        for app in [nil, "com.apple.Terminal"] {
+            #expect(keeper.verdict(for: ToolCall(name: "stop_script", args: ["job": "job-1"]), frontmostBundleID: app) == .pass)
+        }
+        #expect(keeper.verdict(for: ToolCall(name: "run_script", args: ["command": "kill 1"]), frontmostBundleID: nil) != .pass)
+    }
+
     // MARK: - 空转识别
 
     /// 每次都发同一条调用的假模型(发满 `times` 次后收口)

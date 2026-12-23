@@ -22,6 +22,7 @@ struct BackgroundScriptsRunTests {
         }
 
         func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome { .finished(exitCode: 0, output: "") }
+        func stop(_ job: String) async -> BackgroundScriptStop { .unknown }
         func terminateAll() async { lock.withLock { terminations += 1 } }
 
         var commands: [String] { lock.withLock { started } }
