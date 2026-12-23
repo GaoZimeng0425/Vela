@@ -1,10 +1,8 @@
 import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
-import RemoteBridge
 import RemoteBridgeProto
 import Testing
-
 @testable import RemoteBridge
 
 /// 让监听的地址跟上一组地址:先起缺的,再停多的;缺的有一个起不来,这一轮新起的都停掉、原来的不动。
@@ -12,7 +10,6 @@ import Testing
 /// 测试里用假地址名,`serve` 把它翻成回环上的一个真服务端(都绑 127.0.0.1,端口传 0 靠内核分)。
 @Suite(.timeLimit(.minutes(1)))
 struct RelistenTests {
-
     /// 这个端口上能不能拿到 GetVersion 的回应(起没起、还听不听)
     func serves(port: Int) async -> Bool {
         do {
@@ -23,7 +20,7 @@ struct RelistenTests {
                 options.timeout = .seconds(10)
                 let reply = try await Vela_Remote_V1_MetaService.Client(wrapping: client).getVersion(
                     request: GRPCCore.ClientRequest(
-            message: Vela_Remote_V1_GetVersionRequest(), metadata: tokenMetadata()), options: options
+                        message: Vela_Remote_V1_GetVersionRequest(), metadata: tokenMetadata()), options: options
                 )
                 return !reply.contract.isEmpty
             }
@@ -33,7 +30,7 @@ struct RelistenTests {
     }
 
     /// 服务端的鉴权是必带的:真令牌 + 回环那一档的准入,探活也带令牌
-  func startServer() async throws -> RemoteServer {
+    func startServer() async throws -> RemoteServer {
         try await RemoteServer.start(
             host: "127.0.0.1", port: 0,
             services: [RemoteMetaService(version: AppVersion(version: "test", build: "1"))],
@@ -143,7 +140,6 @@ actor PortsStarted {
 /// 合并成「处理完这件再处理一次」。自 herdr 的 CoalescerTests 原样搬来。
 @Suite(.timeLimit(.minutes(1)))
 struct CoalescerTests {
-
     /// 第一件还在处理时又来了五次:五次合并成一次补跑;任何时刻只有一件在处理。
     /// 不靠计时:第一件被闸门按住,等后五次都排完(都被合并了)才放行,机器多慢都一样
     @Test func overlappingCallsCollapseIntoOneFollowUpRun() async throws {
@@ -156,7 +152,7 @@ struct CoalescerTests {
             inFlight.exit()
         }
         async let first: Void = coalescer.run(work)
-        while inFlight.total == 0 { try? await Task.sleep(for: .milliseconds(1)) }  // 等第一件真的进了处理
+        while inFlight.total == 0 { try? await Task.sleep(for: .milliseconds(1)) } // 等第一件真的进了处理
         var later: [Task<Void, Never>] = []
         for _ in 0..<5 { later.append(Task { await coalescer.run(work) }) }
         for task in later { await task.value }
@@ -230,6 +226,7 @@ final class FireCount: @unchecked Sendable {
         defer { lock.unlock() }
         return count
     }
+
     func record() {
         lock.lock()
         defer { lock.unlock() }
@@ -243,15 +240,14 @@ final class FireCount: @unchecked Sendable {
 /// 这里钉的是生命周期:不过度释放、不漏。自 herdr 的 NetworkAddressWatcherTests 原样搬来。
 @Suite(.timeLimit(.minutes(1)))
 struct NetworkAddressWatcherTests {
-
     @Test func startStopAndStartAgainIsSafe() {
         let fires = FireCount()
         let watcher = NetworkAddressWatcher { fires.record() }
         watcher.start()
-        watcher.start()  // 重复 start 不叠着登记
+        watcher.start() // 重复 start 不叠着登记
         watcher.stop()
-        watcher.stop()  // 重复 stop 无事
-        watcher.start()  // 停了还能再起
+        watcher.stop() // 重复 stop 无事
+        watcher.start() // 停了还能再起
         watcher.stop()
         #expect(fires.n == 0)
     }

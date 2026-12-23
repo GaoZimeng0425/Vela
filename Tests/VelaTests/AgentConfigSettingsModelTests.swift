@@ -110,7 +110,7 @@ struct AgentConfigSettingsModelTests {
         let another = HookRule(event: HookWire.eventNames[1], action: .mcpTool(server: "files", tool: "check", input: nil),
                                timeout: HookWire.defaultTimeout, blockOnFailure: false)
         let others = await (rig.model.newRuleProblems(HookRule(event: event, action: .mcpTool(server: "files", tool: "format", input: nil),
-                                                                 timeout: HookWire.defaultTimeout, blockOnFailure: false)),
+                                                               timeout: HookWire.defaultTimeout, blockOnFailure: false)),
                             rig.model.newRuleProblems(another))
         #expect(others.0.isEmpty && others.1.isEmpty)
     }

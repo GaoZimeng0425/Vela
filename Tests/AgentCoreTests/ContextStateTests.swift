@@ -1,15 +1,15 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 状态块 v1:<vela:ctx> 的写入/渲染/前台轨迹/循环注入。
 @Suite("状态块", .timeLimit(.minutes(1)))
 struct ContextStateTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
+
     // MARK: - ContextState
 
     @Test("空状态渲染为空串(不拼块)")
@@ -34,10 +34,10 @@ struct ContextStateTests {
         await state.note(frontmost: "ZCode")
         await state.note(trace: .init(tool: "click", from: "ZCode", to: "Herdr"))
         await state.note(trace: .init(tool: "type_text", from: "Herdr", to: "ZCode"))
-        await state.note(frontmost: "ZCode")  // 不变:不新增轨迹
+        await state.note(frontmost: "ZCode") // 不变:不新增轨迹
         let rendered = await state.render()
         #expect(rendered.contains(#""frontmost":"ZCode""#))
-        #expect(rendered.contains(#""from":"ZCode","to":"Herdr","tool":"click""#))       // sortedKeys 字母序
+        #expect(rendered.contains(#""from":"ZCode","to":"Herdr","tool":"click""#)) // sortedKeys 字母序
         #expect(rendered.contains(#""from":"Herdr","to":"ZCode","tool":"type_text""#))
     }
 
@@ -45,12 +45,12 @@ struct ContextStateTests {
     func refsOverwrite() async {
         let state = ContextState()
         await state.note(refs: [.init(ref: "e280", label: "输入框", source: "输入框")])
-        await state.note(refs: [.init(ref: "e280", label: "搜索框", source: "搜索")])  // 同 ref 覆盖
+        await state.note(refs: [.init(ref: "e280", label: "搜索框", source: "搜索")]) // 同 ref 覆盖
         await state.note(refs: [.init(ref: "e237", label: "后退", source: "问点什么")])
         let rendered = await state.render()
-        #expect(rendered.contains(#""label":"搜索框","ref":"e280","source":"搜索""#))     // sortedKeys 字母序
+        #expect(rendered.contains(#""label":"搜索框","ref":"e280","source":"搜索""#)) // sortedKeys 字母序
         #expect(rendered.contains(#""label":"后退","ref":"e237","source":"问点什么""#))
-        #expect(!rendered.contains("输入框"))  // 旧标签被覆盖
+        #expect(!rendered.contains("输入框")) // 旧标签被覆盖
     }
 
     // MARK: - ContextTrackingExecutor
@@ -150,7 +150,7 @@ struct ContextStateTests {
         await state.note(frontmost: "A\nB")
         await state.note(refs: [.init(ref: "e1", label: "含\"引号\"的标签", source: "q")])
         let rendered = await state.render()
-        #expect(rendered.contains(#""frontmost":"A B""#))  // 换行→空格(省 token)
+        #expect(rendered.contains(#""frontmost":"A B""#)) // 换行→空格(省 token)
         // 抽出标签之间的 JSON 并解析回来——终局形态的往返保障
         let json = rendered
             .replacingOccurrences(of: "<vela:ctx>\n", with: "")
@@ -170,8 +170,8 @@ struct ContextStateTests {
         await state.note(apps: (1...30).map { "app\($0)" })
         let rendered = await state.render()
         #expect(rendered.contains("app30"))
-        #expect(rendered.contains("app7\""))    // 保留最近 24 个(app7-app30)
-        #expect(!rendered.contains("app5"))     // 最老的被丢(app5/app6 不是任何保留名的子串)
+        #expect(rendered.contains("app7\"")) // 保留最近 24 个(app7-app30)
+        #expect(!rendered.contains("app5")) // 最老的被丢(app5/app6 不是任何保留名的子串)
         #expect(!rendered.contains("app6\""))
     }
 
@@ -189,6 +189,7 @@ struct ContextStateTests {
                 continuation.finish()
             }
         }
+
         var captured: [Seen] { lock.withLock { requests } }
     }
 
@@ -204,13 +205,13 @@ struct ContextStateTests {
         _ = try await AgentLoop(model: withCtx, tools: OkInner(), sensors: StaticSensor(),
                                 system: "提示词", events: LoopEvents().tail(state)).run(try makeSession())
         #expect(withCtx.captured.count == 1)
-        #expect(withCtx.captured[0].system == "提示词")  // system 保持纯静态(前缀缓存友好)
+        #expect(withCtx.captured[0].system == "提示词") // system 保持纯静态(前缀缓存友好)
         #expect(withCtx.captured[0].runtimeContext?.contains("<vela:ctx>") == true)
         #expect(withCtx.captured[0].runtimeContext?.contains("ZCode") == true)
 
         let bare = RequestCapturingModel()
         _ = try await AgentLoop(model: bare, tools: OkInner(), sensors: StaticSensor(),
                                 system: "提示词").run(try makeSession())
-        #expect(bare.captured[0].runtimeContext == nil)  // 无状态块 = 不带
+        #expect(bare.captured[0].runtimeContext == nil) // 无状态块 = 不带
     }
 }

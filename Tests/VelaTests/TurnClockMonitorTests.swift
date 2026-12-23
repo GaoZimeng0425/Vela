@@ -1,7 +1,7 @@
 import Foundation
 import SessionCore
-import TestWaits
 import Testing
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -40,7 +40,7 @@ struct TurnClockMonitorTests {
         let monitor = TurnClockMonitor(now: { clock.read })
         monitor.observe(feed)
         feed.turnBegan()
-        #expect(monitor.startedAtMs(of: firstRow) == 0)  // 还没到下一拍:量不到
+        #expect(monitor.startedAtMs(of: firstRow) == 0) // 还没到下一拍:量不到
         #expect(await TestWaits.untilOnMain { monitor.startedAtMs(of: self.firstRow) != 0 })
         #expect(monitor.startedAtMs(of: firstRow) == Int64(t0.timeIntervalSince1970 * 1000))
     }
@@ -103,7 +103,7 @@ struct TurnClockMonitorTests {
         monitor.observe(feed)
         feed.turnBegan()
         #expect(await TestWaits.untilOnMain { monitor.startedAtMs(of: self.firstRow) != 0 })
-        feed.addUnsentInput(id: "e2", text: "再问", source: .text)  // 行到达,「正在跑」没翻转
+        feed.addUnsentInput(id: "e2", text: "再问", source: .text) // 行到达,「正在跑」没翻转
         clock.advance(by: 10)
         #expect(await TestWaits.untilOnMain { monitor.startedAtMs(of: self.secondRow) != 0 })
         #expect(monitor.workedSeconds(of: firstRow, isLive: false, now: clock.read) == 10)
@@ -117,18 +117,18 @@ struct TurnClockMonitorTests {
         let monitor = TurnClockMonitor(now: { clock.read })
         monitor.observe(feed)
         feed.turnBegan()
-        monitor.trackWithFeed()  // 适配器的读行路径先调它
+        monitor.trackWithFeed() // 适配器的读行路径先调它
         #expect(monitor.startedAtMs(of: firstRow) == Int64(t0.timeIntervalSince1970 * 1000))
     }
 
     @Test("半路才开始看(没看到开跑):不起表,量不到")
     func doesNotStartMidRun() async throws {
         let feed = try feedWithOpeningInput()
-        feed.turnBegan()  // 没人看着
+        feed.turnBegan() // 没人看着
         let monitor = TurnClockMonitor(now: { t0 })
-        monitor.observe(feed)  // 接手时已在跑:上一拍 isRunning = true,与这一拍相同,不起表
+        monitor.observe(feed) // 接手时已在跑:上一拍 isRunning = true,与这一拍相同,不起表
         feed.addUnsentInput(id: "e3", text: "第三句", source: .text)
-        try await Task.sleep(for: .milliseconds(30))  // 让那一拍跑完
+        try await Task.sleep(for: .milliseconds(30)) // 让那一拍跑完
         #expect(monitor.startedAtMs(of: secondRow) == 0)
         #expect(monitor.workedSeconds(of: secondRow, isLive: true, now: t0) == nil)
     }

@@ -6,7 +6,6 @@ import Testing
 /// 自 herdr 的 AdmissionTests 改来:网络档用接缝的 `RemoteNetwork`(tailscale 一档,飞连与局域网同一个档,回环只认本机)。
 @Suite(.timeLimit(.minutes(1)))
 struct AdmissionTests {
-
     @Test func eachNetworkRejectsInItsOwnWords() {
         #expect(RemoteNetwork.tailscale.admission.rejection == "只接受来自 Tailscale 网络的连接")
         #expect(RemoteNetwork.feilian.admission.rejection == "只接受来自飞连或局域网的连接")

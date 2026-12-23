@@ -5,7 +5,6 @@ import Testing
 /// replaceSinceCapture:删除区间计算(纯函数)+ 端到端替换语义。
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct ReplacementTests {
-
     // MARK: 删除区间计算(选中长度 / 末尾删除策略)
 
     @Test func planner_zeroLedger_insertOnly() {
@@ -56,8 +55,8 @@ struct ReplacementTests {
     @Test func replace_deletesInjectedTail_andWritesFinal() async {
         let (injector, element, _, pasteboard, poster) = makeInjector()
         injector.captureTarget()
-        _ = await injector.inject("部分")   // 值:部分
-        _ = await injector.inject("结果")   // 值:部分结果
+        _ = await injector.inject("部分") // 值:部分
+        _ = await injector.inject("结果") // 值:部分结果
 
         let outcome = await injector.replaceSinceCapture(with: "终稿")
 
@@ -121,7 +120,7 @@ struct ReplacementTests {
         let (injector, element, _, _, poster) = makeInjector()
         injector.captureTarget()
         _ = await injector.inject("abcdef") // 账目 6
-        element?.value = "ab"               // 用户手删了大部分
+        element?.value = "ab" // 用户手删了大部分
 
         let outcome = await injector.replaceSinceCapture(with: "Z")
 
@@ -198,9 +197,9 @@ struct ReplacementTests {
     // MARK: 写后读回校验(纯函数,NemoNoise axWriteChanged 同款)
 
     @Test func axWriteChangedSemantics() {
-        #expect(AXVerification.axWriteChanged(beforeValue: "a", afterValue: "b") == true)  // 落地
+        #expect(AXVerification.axWriteChanged(beforeValue: "a", afterValue: "b") == true) // 落地
         #expect(AXVerification.axWriteChanged(beforeValue: "a", afterValue: "a") == false) // 假成功
-        #expect(AXVerification.axWriteChanged(beforeValue: nil, afterValue: nil) == nil)   // 未知,信任
+        #expect(AXVerification.axWriteChanged(beforeValue: nil, afterValue: nil) == nil) // 未知,信任
         #expect(AXVerification.axWriteChanged(beforeValue: "a", afterValue: nil) == nil)
         #expect(AXVerification.axWriteChanged(beforeValue: nil, afterValue: "b") == nil)
         #expect(AXVerification.axWriteChanged(beforeValue: "", afterValue: "x") == true)

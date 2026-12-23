@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 收尾一问(ADR-0026 第 6 节),挂在「一轮收尾」:到墙(`.stepLimit`)与原地打转(`.stuck`)时,
 /// 往请求尾部加一句固定指令、再发一次不带工具的请求,让模型按固定四段写「已完成、进行到、还剩、卡在哪」。

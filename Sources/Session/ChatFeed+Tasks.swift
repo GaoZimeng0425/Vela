@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 消息列表里的任务卡与事件来源标签(ADR-0024 4.7 第 2 条)。
 /// 卡的数据跟着任务看板走,由组装根转交(`updateTask`);Session 不认识看板(ADR-0022 第 8 条),所以这里有一份自己的形状。

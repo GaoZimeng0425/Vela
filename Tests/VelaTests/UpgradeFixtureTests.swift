@@ -1,9 +1,9 @@
 import Foundation
+import StatusSurface
 import Testing
 import TestTempRoot
 @testable import AgentCore
 @testable import Session
-import StatusSurface
 @testable import TaskBoard
 @testable import Vela
 
@@ -43,9 +43,9 @@ struct UpgradeFixtureTests {
         try Self.writeSession(root, id: first, lines: firstLines)
         // 接续段:重启后开头补记上一段悬空调用的「已取消」结果(错位记在第一条 user 之前,属上一轮),接着做完
         var secondLines = [line(second, 0, .sessionStart(.init(kind: .agent))),
-                            line(second, 1, .continuation(.init(from: first, ledgerItems: 3))),
-                            item(second, 4, .toolResult(callID: "call_0", name: "click",
-                                                        result: .failure("已取消:会话中途退出")), model: "glm-4")]
+                           line(second, 1, .continuation(.init(from: first, ledgerItems: 3))),
+                           item(second, 4, .toolResult(callID: "call_0", name: "click",
+                                                       result: .failure("已取消:会话中途退出")), model: "glm-4")]
         for (ledgerSeq, entry): (Int, ConversationItem) in [
             (5, .observation(Observation(text: "前台:备忘录\n[AX] 文本区", capturedAt: 2))),
             (6, .assistant(AssistantMessage(text: "", calls: [ToolCall(id: "call_1", name: "type_text", args: ["text": "周会纪要"])]))),
@@ -96,7 +96,7 @@ struct UpgradeFixtureTests {
         #expect(model.requests.count == 2)
         let first = try #require(model.requests.first)
         #expect(Set(first.tools.map(\.name)) == [TaskDispatchReceipt.toolName, MainAgentTools.stopToolName,
-                                                  MainAgentTools.searchToolName, MainAgentTools.saveToolName])
+                                                 MainAgentTools.searchToolName, MainAgentTools.saveToolName])
         for request in model.requests { Self.expectPaired(request.items) }
         // 旧记录确实进了视图(不是空账)
         #expect(first.items.contains { if case .toolResult(_, "click", _) = $0 { true } else { false } })

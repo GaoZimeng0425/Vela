@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 切回旧对话(/resume,ADR-0032;ADR-0033 第 11.4 节)的次序与多场对话:占位后来的输入接在切回那场;
@@ -95,7 +95,7 @@ struct ResumeConversationFlowTests {
         #expect(list.map(\.firstSaid) == ["旧的事"])
         await abandonProcess(flow, sessions: sessions)
         let reborn = try await restarted(root)
-        #expect(reborn.session?.id == newer.id)  // 最后切回的是「新的事」那场
+        #expect(reborn.session?.id == newer.id) // 最后切回的是「新的事」那场
         #expect(reborn.session?.userTexts.first == Self.typedEntry("新的事"))
     }
 

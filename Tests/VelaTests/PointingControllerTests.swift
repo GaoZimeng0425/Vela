@@ -21,7 +21,7 @@ struct PointingControllerTests {
 
         func begin() { log.append("begin") }
         func end() { log.append("end") }
-        func setLoaded(_ tool: PointingTool?) { log.append("loaded=\(tool?.number ?? 0)") }  // 0 = 没装填
+        func setLoaded(_ tool: PointingTool?) { log.append("loaded=\(tool?.number ?? 0)") } // 0 = 没装填
         func show(marker: PointingMarker) { markers.append(marker) }
         func cancelGesture() { log.append("cancelGesture") }
 
@@ -110,7 +110,7 @@ struct PointingControllerTests {
             },
             discard: { probes.discarded += 1 },
             resolve: { gesture, _ in await resolve(gesture) }),
-            screenshots: screenshots)
+        screenshots: screenshots)
     }
 
     /// 图钉认出「删除」、落点就是那一点;圈选认不出、落点是环的重心
@@ -131,7 +131,7 @@ struct PointingControllerTests {
         #expect(surface.log == ["begin"] && keys.log == ["keys.on"])
         let inputs = await controller.finish()
         #expect(inputs.isEmpty)
-        #expect(surface.log == ["begin", "cancelGesture", "loaded=0", "end"])  // 先作废手势,再卸装填
+        #expect(surface.log == ["begin", "cancelGesture", "loaded=0", "end"]) // 先作废手势,再卸装填
         #expect(keys.log == ["keys.on", "keys.off"])
         // 没开的时候收、作废:什么都不做
         let idle = Surface()
@@ -152,7 +152,7 @@ struct PointingControllerTests {
         keys.onDown?(.pin)
         surface.onGestureBegan?()
         surface.onGesture?(.pin(at))
-        await TestWaits.untilOnMain { surface.markers.count == 2 }  // 第一处认出来了:记号换上带元素的
+        await TestWaits.untilOnMain { surface.markers.count == 2 } // 第一处认出来了:记号换上带元素的
         keys.onUp?(.pin)
         surface.onToolbarTap?(.lasso)
         surface.onGestureBegan?()
@@ -183,9 +183,9 @@ struct PointingControllerTests {
 
         await controller.begin()
         surface.log = []
-        surface.onGestureBegan?()  // 收音中,但没装填
+        surface.onGestureBegan?() // 收音中,但没装填
         #expect(surface.log == ["cancelGesture"])
-        surface.onGesture?(.pin(at))  // 没开始过的手势
+        surface.onGesture?(.pin(at)) // 没开始过的手势
         #expect(surface.markers.isEmpty)
         _ = await controller.finish()
     }
@@ -201,7 +201,7 @@ struct PointingControllerTests {
         #expect(surface.loadedLog == ["loaded=2", "loaded=0"])
         #expect(!controller.unloadIfLoaded())
         _ = await controller.finish()
-        #expect(!controller.unloadIfLoaded())  // 收音外
+        #expect(!controller.unloadIfLoaded()) // 收音外
     }
 
     @Test("按住工具键画圈、画到一半松了键:不作废这一笔,它照做完交上去;做完才卸")
@@ -212,7 +212,7 @@ struct PointingControllerTests {
         await controller.begin()
         keys.onDown?(.lasso)
         surface.onGestureBegan?()
-        keys.onUp?(.lasso)  // 画到一半
+        keys.onUp?(.lasso) // 画到一半
         #expect(surface.log == ["begin", "loaded=2", "loaded=0"])
         surface.onGesture?(.lasso(loop))
         #expect(await controller.finish() == [PointingInput(tool: .lasso, point: CGPoint(x: 20, y: 20), target: nil)])
@@ -253,7 +253,7 @@ struct PointingControllerTests {
         #expect(probes.discarded == 1 && surface.markers.count == 1)
         await gate.open()
         await TestWaits.untilOnMain { probes.resolved >= 1 }
-        for _ in 0..<20 { await Task.yield() }  // 查找回来之后控制器那一拍
+        for _ in 0..<20 { await Task.yield() } // 查找回来之后控制器那一拍
         #expect(surface.markers.count == 1)
     }
 
@@ -293,7 +293,7 @@ struct PointingControllerTests {
         let finishing = Task { await controller.finish() }
         await gate.waitUntilWaiting()
         await gate.open()
-        let inputs = await TestWaits.value(finishing)  // 不等在途的、或等不完:当场报红,不挂死
+        let inputs = await TestWaits.value(finishing) // 不等在途的、或等不完:当场报红,不挂死
         #expect(inputs == [PointingInput(tool: .pin, point: at, target: delete)])
         #expect(surface.log.last == "end")
     }
@@ -314,11 +314,11 @@ struct PointingControllerTests {
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
-        #expect(shots.take() == nil)  // 还没交出去:传感器取不到
+        #expect(shots.take() == nil) // 还没交出去:传感器取不到
         let inputs = await controller.finish()
         #expect(inputs == [PointingInput(tool: .screenshot, point: CGPoint(x: 400, y: 350),
                                          target: nil, region: region, imageJPEG: jpeg)])
-        #expect(shots.take() == nil)  // finish 不交,settle 才交
+        #expect(shots.take() == nil) // finish 不交,settle 才交
         await controller.settle(handedOver: true)
         #expect(shots.take() == jpeg)
         #expect(shots.take() == nil)
@@ -328,7 +328,7 @@ struct PointingControllerTests {
     func multipleScreenshotsHandOverLast() async {
         let surface = Surface()
         let shots = PointingScreenshots()
-        let counter = Counter()  // 假取图路:第几张给第几号图
+        let counter = Counter() // 假取图路:第几张给第几号图
         let controller = make(surface, screenshots: shots) { _ in
             ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: await counter.nextJPEG())
         }
@@ -336,7 +336,7 @@ struct PointingControllerTests {
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
-        surface.onToolbarTap?(.screenshot)  // 截一张自动卸:再截要再装填
+        surface.onToolbarTap?(.screenshot) // 截一张自动卸:再截要再装填
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(CGRect(x: 0, y: 0, width: 10, height: 10)))
         let inputs = await controller.finish()
@@ -344,7 +344,7 @@ struct PointingControllerTests {
         for input in inputs { if let jpeg = input.imageJPEG { images.append(jpeg) } }
         #expect(images == [Data([1]), Data([2])])
         await controller.settle(handedOver: true)
-        #expect(shots.take() == Data([2]))  // 只带得下一张:最后截的
+        #expect(shots.take() == Data([2])) // 只带得下一张:最后截的
         #expect(shots.take() == nil)
     }
 
@@ -361,10 +361,10 @@ struct PointingControllerTests {
         surface.onGesture?(.screenshot(region))
         _ = await controller.finish()
         await controller.settle(handedOver: true)
-        #expect(shots.take() != nil)  // 这一场正常交付
+        #expect(shots.take() != nil) // 这一场正常交付
         // 没人取(主 Agent 纯文本回复、没派活):图停在槽里
         shots.publish(jpeg)
-        await controller.begin()  // 下一场收音开始
+        await controller.begin() // 下一场收音开始
         #expect(shots.take() == nil)
     }
 
@@ -406,7 +406,7 @@ struct PointingControllerTests {
         #expect(inputs == [PointingInput(tool: .screenshot, point: CGPoint(x: 400, y: 350),
                                          target: nil, region: region, imageJPEG: nil)])
         await controller.settle(handedOver: true)
-        #expect(shots.take() == nil)  // 没截到:没有图可交
+        #expect(shots.take() == nil) // 没截到:没有图可交
     }
 
     /// 截图取图路(纯几何之外的分流逻辑):拖矩形、点窗口、点不到窗口回整屏、截不出来如实返回
@@ -430,7 +430,7 @@ struct PointingControllerTests {
             .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in windowFrame },
             displayFrame: { _ in wholeScreen }, capture: capture)
         #expect(tap.region == windowFrame && tap.imageJPEG == jpeg)
-        #expect(tap.point == CGPoint(x: 100, y: 100))  // 点窗口的锚点还是那一点
+        #expect(tap.point == CGPoint(x: 100, y: 100)) // 点窗口的锚点还是那一点
         #expect(await seen.last == windowFrame)
         // 点不到窗口:取整屏(显示器帧)
         let miss = await PointingResolving.resolveScreenshot(

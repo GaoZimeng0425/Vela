@@ -1,6 +1,6 @@
+import AgentCore
 import Combine
 import Foundation
-import AgentCore
 import StatusSurface
 
 /// 干活 Agent 的放行挂在任务卡上(ADR-0024 4.2 第 6 条;修订 ADR-0008):多个任务可以同时各等各的,
@@ -158,9 +158,9 @@ public final class TaskCardApprover: ObservableObject {
                         + Double(timeout.components.attoseconds) / 1_000_000_000_000_000_000),
                     continuation: continuation)
                 if shown[taskID] == nil {
-                    present(request, for: taskID)  // 这件任务没有挂出来的:立刻挂出来,时限从这一刻起算
+                    present(request, for: taskID) // 这件任务没有挂出来的:立刻挂出来,时限从这一刻起算
                 } else {
-                    queues[taskID, default: []].append(request)  // 前一张还在卡上:排队,等它处理完再挂
+                    queues[taskID, default: []].append(request) // 前一张还在卡上:排队,等它处理完再挂
                 }
                 if Task.isCancelled { flush(taskID) }
             }

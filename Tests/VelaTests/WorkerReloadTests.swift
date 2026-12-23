@@ -109,7 +109,7 @@ struct WorkerReloadTests {
     }
 
     private static let research = AgentProfile(id: "research", summary: "查资料", systemPrompt: "你来查资料。",
-                                                observesScreen: false, usesScreen: false)
+                                               observesScreen: false, usesScreen: false)
 
     @Test("改了 profile:在跑的任务用开工时那份跑完,之后的新任务用新的")
     func runningKeepsOldProfile() async throws {
@@ -257,7 +257,7 @@ struct ConfigReloaderTests {
         let text = await reloader.reload()
         #expect(received == ["desktop", "notes", "rewrite"])
         #expect(mainReceived == AgentProfile(id: "main", summary: AgentProfile.main.summary, systemPrompt: AgentProfile.main.systemPrompt,
-                                            observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
+                                             observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
         #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;钩子规则 0 条;skill 1 个;"
             + "Agent 配置 3 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }
@@ -310,7 +310,7 @@ struct ConfigReloaderTests {
                 log.append("开始 \(n)")
                 if n == 1 {
                     entered.open()
-                    await gate.waitIgnoringCancellation()  // 替身停在门上(被测那一方的任务),不是测试在等
+                    await gate.waitIgnoringCancellation() // 替身停在门上(被测那一方的任务),不是测试在等
                 }
                 log.append("换完 \(n)")
                 return (.init(kinds: runners.map(\.profile.id), added: [], removed: [], kept: []), nil)

@@ -31,7 +31,7 @@ final class ProjectionFollow {
 /// 把线程上来的「投影变了」并成主线程上的一次回调
 private final class RefreshGate: Sendable {
     private let lock = NSLock()
-    nonisolated(unsafe) private var scheduled = false
+    private nonisolated(unsafe) var scheduled = false
 
     func schedule(_ refresh: @escaping @MainActor @Sendable () -> Void) {
         let first = lock.withLock {

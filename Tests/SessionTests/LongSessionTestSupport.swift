@@ -1,11 +1,11 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
-@testable import Session
-import Transcriber
 import StatusSurface
 import Testing
 import TestTempRoot
+import Transcriber
+@testable import Session
 
 // 主 Agent 的长期会话、干活 Agent 的运行、读路径这些测试共用的替身与小工具(ADR-0033 之后:断言读会话日志里的事件)。
 // 移植测试时把新写的共用替身放这里之前先想一下:好几个测试文件各自私有的替身不要往这里搬。
@@ -29,6 +29,7 @@ final class LedgerScriptedModel: LanguageModel, @unchecked Sendable {
             }
         }
     }
+
     var requests: [ModelRequest] { lock.withLock { seen } }
 }
 

@@ -1,10 +1,10 @@
+import AgentCore
 import CoreGraphics
 import Foundation
-import Testing
-import AgentCore
 import ScreenContext
-@testable import ComputerUse
+import Testing
 @testable import CommonTools
+@testable import ComputerUse
 
 /// 按序返回预设读数的计数器(竞争检测测试用)。
 final class SeqCounter: @unchecked Sendable {
@@ -45,6 +45,7 @@ struct InputSafetyTests {
             lock.withLock { globalClicks.append((x, y, clickCount)) }
             return true
         }
+
         func moveMouse(x: Double, y: Double) async -> Bool { true }
         func scroll(dyLines: Double) async -> Bool { true }
         func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
@@ -135,7 +136,7 @@ struct InputSafetyTests {
         // 按序返回 [before, after]:after - before - 3(自报:move+down+up)= 7 次真人输入 → 警示
         let seq = SeqCounter([0, 10])
         let poster = RecordingPoster()
-        let warned = await clickTool(poster: poster, frontmost: nil, physical: { seq() }).execute(  // 走物理路径
+        let warned = await clickTool(poster: poster, frontmost: nil, physical: { seq() }).execute( // 走物理路径
             ToolCall(name: "click", args: Self.coordArgs))
         #expect(warned.detail.contains("检测到你的鼠标活动"))
 

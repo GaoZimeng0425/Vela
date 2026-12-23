@@ -318,7 +318,6 @@ struct SessionPersistenceBindingTests {
     }
 }
 
-
 extension SessionPersistenceBindingTests {
     // MARK: - 接续:接着写盘上已有的一场(DSH 的 resumeWith)
 
@@ -615,7 +614,6 @@ extension SessionPersistenceBindingTests {
     }
 }
 
-
 extension SessionPersistenceBindingTests {
     // MARK: - 交接次序(泵与直通、处置与 flush)
 
@@ -674,7 +672,7 @@ extension SessionPersistenceBindingTests {
 /// 接线测试里数后台失败报告的计数器。
 final class FailureCounter: @unchecked Sendable {
     private let lock = NSLock()
-    nonisolated(unsafe) private var count = 0
+    private nonisolated(unsafe) var count = 0
     var current: Int { lock.withLock { count } }
     func increment() { lock.withLock { count += 1 } }
 }

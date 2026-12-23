@@ -11,7 +11,6 @@ import GRPCCore
 ///   飞连与局域网下没有可查的,只认「令牌对 + 来源在私网网段」。
 /// - 响应不带版本头(herdr 的 x-bridge-version / x-hc-version 已删;Vela 的版本走 `GetVersion`)。
 public struct AuthServerInterceptor: ServerInterceptor {
-
     public struct Config: Sendable {
         public var token: String
         /// 来源准入:按来源地址所在的网段判放不放行(回环放行)。监听地址在哪种网上就配那种网的
@@ -51,10 +50,10 @@ public struct AuthServerInterceptor: ServerInterceptor {
         request: StreamingServerRequest<Input>,
         context: ServerContext,
         next:
-            @Sendable (
-                _ request: StreamingServerRequest<Input>,
-                _ context: ServerContext
-            ) async throws -> StreamingServerResponse<Output>
+        @Sendable (
+            _ request: StreamingServerRequest<Input>,
+            _ context: ServerContext
+        ) async throws -> StreamingServerResponse<Output>
     ) async throws -> StreamingServerResponse<Output> {
         guard let presented = request.metadata[stringValues: "authorization"].first(where: { _ in true }) else {
             throw remoteRejection(.unauthorized, detail: "令牌缺失或不对")
@@ -112,7 +111,7 @@ actor PeerGate {
             guard try await verify(ip) else {
                 throw remoteRejection(.notAdmitted, detail: "whois 没认出这台设备,拒绝连接")
             }
-            verified.insert(ip)  // 成功才缓存
+            verified.insert(ip) // 成功才缓存
         } catch let error as RPCError {
             throw error
         } catch {

@@ -14,7 +14,7 @@ struct PointingScreenshotsTests {
         let jpeg = Data([1, 2, 3])
         shots.publish(jpeg)
         #expect(shots.take() == jpeg)
-        #expect(shots.take() == nil)  // 用一次即清:下一次观察不再带
+        #expect(shots.take() == nil) // 用一次即清:下一次观察不再带
     }
 
     @Test("再放一张换掉旧的:观察只带得下一张,交最后截的")

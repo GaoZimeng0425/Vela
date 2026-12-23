@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
@@ -120,7 +120,7 @@ final class PhoneCommandSource: RemoteCommandSource {
     // MARK: - skill 候选
 
     private func triggerSkillLoad() {
-        guard skillLoad == nil else { return }  // 已经在读:不另起一趟
+        guard skillLoad == nil else { return } // 已经在读:不另起一趟
         let load = loadSkills
         skillLoad = Task { [weak self] in
             let loaded = await load()

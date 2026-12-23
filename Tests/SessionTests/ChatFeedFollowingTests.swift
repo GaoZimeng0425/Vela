@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
+import Testing
 @testable import Session
 
 /// 消息列表跟着投影走(ADR-0033 第 11.5 节):行、输入的标记、用量都从 `chat`、`inbox` 两个投影来,运行器不往里推;
@@ -23,7 +23,7 @@ struct ChatFeedFollowingTests {
 
     private func follow(_ feed: ChatFeed, _ script: ChatScript, limit: Int? = nil, dividers: Bool = true) throws {
         try feed.follow(script.session, chat: script.chatHandle, inbox: script.inboxHandle, registry: script.registry,
-                       limit: limit, dividers: dividers)
+                        limit: limit, dividers: dividers)
     }
 
     /// 等投影变更后排到主线程的那次刷新落地

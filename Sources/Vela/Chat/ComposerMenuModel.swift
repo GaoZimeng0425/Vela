@@ -10,17 +10,17 @@ struct ComposerCommandActions {
     /// /stop:停止这一轮(同 Esc)
     var stop: @MainActor () -> Void = {}
     /// /compact:压缩上下文。nil = 还没接线,弹窗里不列这条
-    var compact: (@MainActor () -> Void)? = nil
+    var compact: (@MainActor () -> Void)?
     /// /tasks:开关任务面板
     var toggleTaskPanel: @MainActor () -> Void = {}
     /// /reload:重新加载 skill、MCP、Agent 配置,返回给用户看的摘要。nil = 还没接线,弹窗里不列这条
-    var reload: (@MainActor () async -> String)? = nil
+    var reload: (@MainActor () async -> String)?
     /// 给用户看的一句提示(/reload 的摘要用它显示)
     var showNotice: @MainActor (String) -> Void = { _ in }
     /// /settings、/model:打开设置(nil = 回到上次的分页)。组装根经菜单栏场景的 openWindow 接
     var openSettings: @MainActor (SettingsPage?) -> Void = { _ in }
     /// 选中 /resume 后列出的旧对话(弹出时就在后台读)。nil = 还没接线,弹窗里不列 /resume
-    var listResumable: (@MainActor () async -> [ResumableConversation])? = nil
+    var listResumable: (@MainActor () async -> [ResumableConversation])?
     /// /resume 选中一条旧对话:切回它
     var resume: @MainActor (String) -> Void = { _ in }
 
@@ -196,7 +196,7 @@ final class ComposerMenuModel: ObservableObject {
         case .skills: openSkillsFolder()
         case .tasks: actions.toggleTaskPanel()
         case .pin: togglePin()
-        case .resume: openResumePicker()  // pick 已先接走,这里只为穷尽
+        case .resume: openResumePicker() // pick 已先接走,这里只为穷尽
         case .reload:
             guard let reload = actions.reload else { return }
             let show = actions.showNotice
@@ -226,7 +226,7 @@ final class ComposerMenuModel: ObservableObject {
     /// 在后台读 skill 库(读盘不占主线程),读完记下;弹窗还开着就换上新的候选
     private func refreshSkills() {
         let load = loadSkills
-        skillLoad?.cancel()  // 上一趟还没读完就作废,只认最新这一趟
+        skillLoad?.cancel() // 上一趟还没读完就作废,只认最新这一趟
         skillLoad = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { load() }.value
             guard let self, !Task.isCancelled else { return }
@@ -268,7 +268,7 @@ final class ComposerMenuModel: ObservableObject {
         guard let textView else { return }
         let text = textView.string as NSString
         let cursor = min(textView.selectedRange().location, text.length)
-        guard picker.anchor.hasSuffix(Self.resumeToken) else { return }  // 进列表时就该以 /resume 结尾;不是就不删字
+        guard picker.anchor.hasSuffix(Self.resumeToken) else { return } // 进列表时就该以 /resume 结尾;不是就不删字
         deleteText(from: picker.anchor.utf16.count - Self.resumeToken.utf16.count, in: textView)
     }
 
@@ -302,7 +302,7 @@ final class ComposerMenuModel: ObservableObject {
         let text = textView.string as NSString
         let cursor = min(textView.selectedRange().location, text.length)
         guard let result = ComposerTriggers.replacing(before: text.substring(to: cursor), after: text.substring(from: cursor),
-                                                       with: insert, candidate: candidate) else { return }
+                                                      with: insert, candidate: candidate) else { return }
         let whole = NSRange(location: 0, length: text.length)
         if textView.shouldChangeText(in: whole, replacementString: result.text) {
             textView.replaceCharacters(in: whole, with: result.text)

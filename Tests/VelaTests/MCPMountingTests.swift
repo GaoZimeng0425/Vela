@@ -130,7 +130,7 @@ struct MCPMountingTests {
 
         try write("{}", to: url, mode: 0o600)
         #expect(MCPConfigLoader(url: url, userID: getuid() + 1).reload().problems
-                == ["mcp.json 的属主不是当前用户,里面可能有密钥,不采用"])
+            == ["mcp.json 的属主不是当前用户,里面可能有密钥,不采用"])
 
         try write(String(repeating: " ", count: MCPConfigLoader.maxBytes + 1), to: url)
         #expect(loader.reload().problems == ["mcp.json 超过 \(MCPConfigLoader.maxBytes / 1024) KiB,不采用"])
@@ -207,7 +207,7 @@ struct MCPMountingTests {
         #expect(notes.all.count == 2)
         #expect(notes.all.last == "MCP server「lab」agent 挂载了它,mcp.json 里没有这个 server")
 
-        try write(#"{"tint":"blue"}"#, to: url)  // 换了一个不认识的字段:问题清单变了
+        try write(#"{"tint":"blue"}"#, to: url) // 换了一个不认识的字段:问题清单变了
         await tools.prepare()
         #expect(notes.all.count == 3, "换了一批问题要重新报;实际:\(notes.all)")
 
@@ -236,8 +236,8 @@ struct MCPMountingTests {
         let problems = mounting.problems(since: since, servers: ["lab", "other"])
         #expect(problems.map { "\($0.server):\($0.kind.rawValue)" } == ["other:crashed", "lab:crashed"])
         #expect(problems.last?.message == "进程退出了(第二回)")
-        #expect(mounting.problems(since: Date(), servers: ["lab", "other"]).isEmpty)  // 只取这之后的
-        #expect(mounting.problems(since: since, servers: ["ghost"]).isEmpty)  // 没挂的不带
+        #expect(mounting.problems(since: Date(), servers: ["lab", "other"]).isEmpty) // 只取这之后的
+        #expect(mounting.problems(since: since, servers: ["ghost"]).isEmpty) // 没挂的不带
     }
 
     // MARK: - 合成的工具目录
@@ -246,7 +246,7 @@ struct MCPMountingTests {
     func combinedTools() async throws {
         let first = LocalTools()
         let other = FixedTools(specs: [ToolSpec(name: "shared", description: "后面那份的同名工具", parameters: []),
-                                        ToolSpec(name: "extra", description: "多出来的", parameters: [])])
+                                       ToolSpec(name: "extra", description: "多出来的", parameters: [])])
         let combined = CombinedTools([first, other])
 
         #expect(combined.specs.map(\.name) == ["look", "shared", "extra"])
@@ -292,7 +292,7 @@ struct MCPMountingTests {
         let mount = SkillMount(directory: skills) { notes.add($0) }
 
         #expect(await mount.prompt(named: []) == "")
-        #expect(notes.all.isEmpty)  // 没引用就不读目录
+        #expect(notes.all.isEmpty) // 没引用就不读目录
 
         let prompt = await mount.prompt(named: ["commit-style"])
         #expect(prompt.contains("## skill:commit-style"))

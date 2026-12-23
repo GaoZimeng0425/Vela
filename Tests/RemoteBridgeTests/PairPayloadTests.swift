@@ -6,10 +6,9 @@ import Testing
 /// 改格式 = 两端测试同一个 commit 里一起红。自 herdr 的 PairPayloadTests 原样搬来。
 @Suite(.timeLimit(.minutes(1)))
 struct PairPayloadTests {
-
     static let golden = """
-        {"host":"100.119.43.15","name":"测试的 Mac","port":7791,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","v":1}
-        """
+    {"host":"100.119.43.15","name":"测试的 Mac","port":7791,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","v":1}
+    """
 
     @Test func encodesGoldenJson() throws {
         let payload = PairPayload(
@@ -23,8 +22,8 @@ struct PairPayloadTests {
 
     /// multi-network:带全部地址的配对码。`hosts` 按优先级排,第一个就是 `host:port`。Android 的测试持同一份字面量。
     static let goldenWithHosts = """
-        {"host":"192.168.56.114","hosts":["192.168.56.114:7791","172.28.96.235:7791"],"name":"测试的 Mac","port":7791,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","v":1}
-        """
+    {"host":"192.168.56.114","hosts":["192.168.56.114:7791","172.28.96.235:7791"],"name":"测试的 Mac","port":7791,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","v":1}
+    """
 
     @Test func encodesEveryAddressInPriorityOrder() throws {
         let payload = PairPayload(

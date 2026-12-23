@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 重试策略(ADR-0026 4.1):值不值得重试只认 `modelFailure(of:).isRetryable`(网络、5xx、429、超时、
 /// 吐字后断流、空响应;取消、其余 4xx、账户额度或套餐的问题不重试);最多 10 次;第 n 次重试前等 0.5 秒 × 2^(n-1),封顶 10 秒,
@@ -114,7 +114,7 @@ struct ModelRetryHook {
         events.on("重试策略") { [policy, report, clear] (event: RequestDidFail) -> RetryDecision in
             let plan = policy.plan(attempt: event.attempt, error: event.error)
             guard let wait = plan.wait else {
-                if showing.take() { await clear() }  // 放弃了:浮窗交回,别挂着「第 N 次重试」
+                if showing.take() { await clear() } // 放弃了:浮窗交回,别挂着「第 N 次重试」
                 return .giveUp
             }
             showing.mark()

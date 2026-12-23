@@ -8,6 +8,7 @@ public enum BaselineCorpus {
         let file: String
         public var errorDescription: String? { "参考文本读不出:\(file)" }
     }
+
     public static var defaultDir: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: ".vela/asr-corpus")
     }
@@ -44,7 +45,7 @@ public enum BaselineCorpus {
                 } catch {
                     throw ReferenceReadError(file: url.lastPathComponent)
                 }
-            default: break  // 无关文件(README 等)忽略
+            default: break // 无关文件(README 等)忽略
             }
         }
 

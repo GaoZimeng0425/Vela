@@ -130,7 +130,7 @@ struct AlwaysAllowStoreTests {
             chmod(box.url.path, 0o600)
             starts.append(Int(Date().timeIntervalSince1970 * 1000))
             #expect(store.load().rules.isEmpty)
-            try await Task.sleep(for: .milliseconds(3))  // 错开:每一份的时间戳都落在下一轮开始之前
+            try await Task.sleep(for: .milliseconds(3)) // 错开:每一份的时间戳都落在下一轮开始之前
         }
 
         let kept = rejectedCopies(in: box.dir).sorted()
@@ -212,11 +212,11 @@ struct PermissionOptionsTests {
         var problems: [String] = []
         options.onProblem = { problems.append($0) }
         state.allowAlways("cmd-q")
-        try await signal.until { options.rules.count == 1 }  // 变化送到界面时,落盘也已排上
+        try await signal.until { options.rules.count == 1 } // 变化送到界面时,落盘也已排上
         await options.flushWrites()
         #expect(problems.count == 1)
         #expect(problems.first?.contains("没能存盘") == true)
-        #expect(state.alwaysRules == ["cmd-q"])  // 内存里照常生效
+        #expect(state.alwaysRules == ["cmd-q"]) // 内存里照常生效
     }
 
     @Test("主 Agent 请求尾部:标准档什么都不多带;自动放行与只读规划带权限档说明")

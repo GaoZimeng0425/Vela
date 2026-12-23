@@ -1,6 +1,6 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
 @testable import Provider
 
 @Suite("智谱专有参数只发给智谱")

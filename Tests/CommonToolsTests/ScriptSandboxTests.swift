@@ -1,8 +1,8 @@
+import AgentCore
 import Foundation
+import ProcessRunner
 import Testing
 import TestTempRoot
-import AgentCore
-import ProcessRunner
 @testable import CommonTools
 
 /// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节二期·甲,2026-12-22):只封敏感路径的写,其余照旧
@@ -29,7 +29,7 @@ struct ScriptSandboxTests {
         }
         try "secret".write(to: home.appendingPathComponent(".ssh/id_ed25519"), atomically: true, encoding: .utf8)
         try "keep".write(to: home.appendingPathComponent(".ssh/doomed"), atomically: true, encoding: .utf8)
-        try "fine".write(to: home.appendingPathComponent("work/fine"), atomically: true, encoding: .utf8)  // 「挪进受保护目录」的源文件
+        try "fine".write(to: home.appendingPathComponent("work/fine"), atomically: true, encoding: .utf8) // 「挪进受保护目录」的源文件
         return (home, base)
     }
 
@@ -57,13 +57,13 @@ struct ScriptSandboxTests {
         let runner = sandboxedRunner(home: home)
         let h = home.path
         let blocked = [
-            "touch \(h)/.ssh/created",                       // 新建
-            "echo x >> \(h)/.ssh/doomed",                    // 追加
-            "mv \(h)/.ssh/id_ed25519 \(h)/.ssh/moved",       // 改名
-            "rm \(h)/.ssh/doomed",                           // 删除
-            "mv \(h)/work/fine \(h)/.ssh/moved-in",          // 从外面挪进来
-            "touch \(h)/.zshrc",                             // 启动文件:新建
-            "echo alias pwned=1 >> \(h)/.zshenv",            // 启动文件:追加
+            "touch \(h)/.ssh/created", // 新建
+            "echo x >> \(h)/.ssh/doomed", // 追加
+            "mv \(h)/.ssh/id_ed25519 \(h)/.ssh/moved", // 改名
+            "rm \(h)/.ssh/doomed", // 删除
+            "mv \(h)/work/fine \(h)/.ssh/moved-in", // 从外面挪进来
+            "touch \(h)/.zshrc", // 启动文件:新建
+            "echo alias pwned=1 >> \(h)/.zshenv", // 启动文件:追加
         ]
         for command in blocked {
             let result = try await run(command, on: runner)
@@ -156,7 +156,7 @@ struct ScriptSandboxTests {
         defer { try? FileManager.default.removeItem(at: base) }
         let runner = sandboxedRunner(home: home)
         let blocked = [
-            "mv \(home.path) \(base.path)/home-renamed",  // 整个主目录改名往返可绕过全部封写,必须拦
+            "mv \(home.path) \(base.path)/home-renamed", // 整个主目录改名往返可绕过全部封写,必须拦
             "rmdir \(home.path)",
             "chmod 700 \(home.path)",
         ]
@@ -189,8 +189,8 @@ struct ScriptSandboxTests {
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".ssh"), withDestinationURL: vault)
         let runner = sandboxedRunner(home: home)
         let blocked = [
-            "touch \(home.path)/.ssh/created-via-link",  // 经链接写进目标
-            "rm \(home.path)/.ssh",                      // 删掉链接本身
+            "touch \(home.path)/.ssh/created-via-link", // 经链接写进目标
+            "rm \(home.path)/.ssh", // 删掉链接本身
         ]
         for command in blocked {
             let result = try await run(command, on: runner)
@@ -252,8 +252,8 @@ struct ScriptSandboxTests {
         let off = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(environment: ["VELA_SCRIPT_SANDBOX": "0"], home: home))
         let blocked = try await run("echo x > \(home.path)/.ssh/blocked", on: on)
         #expect(blocked.exitCode != 0
-                && blocked.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
-                "没关的实例套上沙箱,受保护路径的写被拦,实际:\(blocked.output)")
+            && blocked.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+            "没关的实例套上沙箱,受保护路径的写被拦,实际:\(blocked.output)")
         let allowed = try await run("echo y > \(home.path)/.ssh/allowed", on: off)
         #expect(allowed.exitCode == 0 && FileManager.default.fileExists(atPath: "\(home.path)/.ssh/allowed"),
                 "显式关掉的实例不套,写得进,实际:\(allowed.output)")
@@ -320,7 +320,7 @@ struct ScriptSandboxTests {
         #expect(exitCode != 0 && output.contains("Operation not permitted"))
         let tool = RunScriptTool(runner: runner)
         let result = await tool.execute(ToolCall(name: "run_script", args: ["command": "touch \(home.path)/.ssh/fg-created"]))
-        #expect(result.ok)  // 退出码非零也算命令跑完
+        #expect(result.ok) // 退出码非零也算命令跑完
         #expect(result.detail.contains("Operation not permitted"))
         #expect(result.detail.contains("沙箱拦"), "应带可能是沙箱拦的提示,实际:\(result.detail)")
     }

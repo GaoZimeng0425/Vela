@@ -12,7 +12,6 @@ struct TaskFeedBridgeTests {
         TaskBoardEvent(seq: seq, type: type, subject: subject, source: source, recordedAt: Double(seq), body: Data(body.utf8))
     }
 
-
     @Test("开始时搬现有的卡(重放出来的),之后的变化跟着走:列、谁在做、步骤、结论、会话记录 id")
     func followsBoard() async throws {
         let board = TaskLedger()

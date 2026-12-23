@@ -1,7 +1,7 @@
+import AgentCore
 import ApplicationServices
 import Foundation
 import Testing
-import AgentCore
 @testable import ScreenContext
 
 /// 工单 22:有效前台应用——排除 Vela 自身,自身前台时回退到最近激活的他应用。
@@ -14,14 +14,14 @@ struct FrontmostTests {
         #expect(store.effective() == nil)
 
         store.noteActivation(FrontmostApp(pid: own, localizedName: "Vela", bundleID: "com.gaozimeng.vela"))
-        #expect(store.effective() == nil)  // 自身不算有效前台
+        #expect(store.effective() == nil) // 自身不算有效前台
 
         let safari = FrontmostApp(pid: own + 1, localizedName: "Safari", bundleID: "com.apple.Safari")
         store.noteActivation(safari)
         #expect(store.effective() == safari)
 
         store.noteActivation(FrontmostApp(pid: own, localizedName: "Vela", bundleID: "com.gaozimeng.vela"))
-        #expect(store.effective() == safari)  // 自身前台:回退到 Safari
+        #expect(store.effective() == safari) // 自身前台:回退到 Safari
     }
 
     @Test("种子:启动即前台为自身 → 无有效前台;种子为他应用 → 直接生效")
@@ -91,7 +91,7 @@ struct SelfProcessGuardTests {
     func captureTargetSelfSkipped() async {
         let reader = CountingReader()
         let snapshotter = AXSnapshotter(frontmost: { nil }, reader: reader.read,
-                                        target: Self.target(recent: nil, alive: [Self.own: "Vela"]))  // 自身 pid 查得到自身
+                                        target: Self.target(recent: nil, alive: [Self.own: "Vela"])) // 自身 pid 查得到自身
         let snap = await Self.withTask(Self.own, "Vela") { await snapshotter.capture() }
         #expect(snap.appName == "(无有效前台应用)")
         #expect(snap.pid == nil)
@@ -103,7 +103,7 @@ struct SelfProcessGuardTests {
     func captureFollowsTaskTarget() async {
         let slack = FrontmostApp(pid: 66, localizedName: "Slack")
         let snapshotter = AXSnapshotter(frontmost: { slack }, reader: CountingReader().read,
-                                        chromiumPrimer: { _ in false },  // 不对真进程设 AX 开关
+                                        chromiumPrimer: { _ in false }, // 不对真进程设 AX 开关
                                         target: Self.target(recent: slack, alive: [66: "Slack", 999_999: "备忘录"]))
         let snap = await Self.withTask(999_999, "备忘录") { await snapshotter.capture() }
         #expect(snap.appName == "备忘录")

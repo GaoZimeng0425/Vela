@@ -1,15 +1,16 @@
+import AgentCore
+import ComputerUse
 import Foundation
+import SessionCore
+import Speaker
+import StatusSurface
 import Testing
 import TestWaits
-import AgentCore
 import Transcriber
-import ComputerUse
-import SessionCore
-import StatusSurface
-import Speaker
 @testable import Session
 
 // MARK: - 测试假件
+
 // 注:NSLock 不能出现在 async 函数体内(availability 检查按词法),
 // 锁操作一律收进同步辅助方法,async 方法只调辅助。
 
@@ -92,6 +93,7 @@ final class RecordingInjector: TextInjecting, @unchecked Sendable {
     var calls: [String] {
         lock.lock(); defer { lock.unlock() }; return _calls
     }
+
     var captures: Int {
         lock.lock(); defer { lock.unlock() }; return _captures
     }
@@ -103,15 +105,19 @@ final class RecordingInjector: TextInjecting, @unchecked Sendable {
     func captureTarget() {
         lock.lock(); defer { lock.unlock() }; _captures += 1
     }
+
     func inject(_ text: String) async -> InjectionOutcome {
         record("inject(\(text))"); return injectOutcome
     }
+
     func replaceSinceCapture(with text: String) async -> InjectionOutcome {
         record("replace(\(text))"); return replaceOutcome
     }
+
     func injectLive(_ text: String) async -> Bool {
         record("live(\(text))\(liveAccepted ? "" : "✗")"); return liveAccepted
     }
+
     func replaceLiveSinceCapture(with text: String) async -> Bool {
         record("liveReplace(\(text))\(liveAccepted ? "" : "✗")"); return liveAccepted
     }
@@ -135,10 +141,12 @@ final class LiveOnceInjector: TextInjecting, @unchecked Sendable {
     func replaceSinceCapture(with text: String) async -> InjectionOutcome {
         await inner.replaceSinceCapture(with: text)
     }
+
     func injectLive(_ text: String) async -> Bool {
         inner.liveAccepted = nextLiveAccepted()
         return await inner.injectLive(text)
     }
+
     func replaceLiveSinceCapture(with text: String) async -> Bool {
         inner.liveAccepted = nextLiveAccepted()
         return await inner.replaceLiveSinceCapture(with: text)
@@ -380,12 +388,13 @@ struct DictationFlowTests {
         let task = Task { await flow.run(until: release) }
         await t.waitUntilBegun()
         task.cancel()
-        _ = await TestWaits.finished(task)  // 打断后收麦收尾;实现退化时不挂死,到点报红
+        _ = await TestWaits.finished(task) // 打断后收麦收尾;实现退化时不挂死,到点报红
         #expect(!injector.calls.contains { $0.contains("不该出现") })
         #expect(status.phases.last == .idle)
     }
 
     // MARK: - 会话记录(ADR-0033 第 11.3 节:一次听写一场会话,开场行没有了——分类在会话头;记录是事件流里的
+
     // vela/utterance、vela/injection 与收尾的 vela/dictation-end(第 9 节第 5 条,2026-12-19 用户定加回来),
     // 前两种的载荷形状仍是 JournalEntry 那两份)
 
@@ -438,7 +447,7 @@ struct DictationFlowTests {
         let task = Task { await flow.run(until: ReleaseSignal()) }
         await t.waitUntilBegun()
         task.cancel()
-        _ = await TestWaits.finished(task)  // 打断后收麦收尾;实现退化时不挂死,到点报红
+        _ = await TestWaits.finished(task) // 打断后收麦收尾;实现退化时不挂死,到点报红
 
         let (_, records) = try await dictationRecords(sessions)
         // 被打断也留下原话,但不输入;收尾记 interrupted
@@ -482,9 +491,9 @@ struct DictationFlowTests {
         let (_, records) = try await dictationRecords(sessions)
         let record = try #require(records.first { $0.type == VelaRecordType.injection.rawValue })
         let injection = try #require(decoded(record.data, as: JournalEntry.Injection.self))
-        #expect(!injection.ok && injection.route == "failed")  // 失败的原因进浮窗
+        #expect(!injection.ok && injection.route == "failed") // 失败的原因进浮窗
         let ended = try endRecord(records)
-        #expect(ended.outcome == .failed && ended.reason == "目标拒收")  // 也进收尾记录
+        #expect(ended.outcome == .failed && ended.reason == "目标拒收") // 也进收尾记录
     }
 
     // MARK: 收尾记录(vela/dictation-end):切换前旧格式收尾行的规矩照搬——默认做完,第一次出错留底

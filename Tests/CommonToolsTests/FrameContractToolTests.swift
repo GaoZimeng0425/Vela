@@ -1,10 +1,10 @@
+import AgentCore
 import CoreGraphics
 import Foundation
-import Testing
-import AgentCore
 import ScreenContext
-@testable import ComputerUse
+import Testing
 @testable import CommonTools
+@testable import ComputerUse
 
 /// 票 C(旧账批)Tools 侧:帧龄标注 / 显示器越界拒收 / 坐标属主定向。
 /// 显示器并集经工具参数注入,不碰进程级状态(并行安全)。
@@ -57,7 +57,7 @@ struct FrameContractToolTests {
         #expect(far.detail.contains("范围之外"))
         let nearMiss = await tool.execute(coordinateCall(x: 999.5, y: 800.5))
         #expect(nearMiss.effect == .rejected)
-        #expect(poster.targetedPIDs.isEmpty)  // 越界的连定向档都不进
+        #expect(poster.targetedPIDs.isEmpty) // 越界的连定向档都不进
 
         let scrollTool = ScrollTool(poster: poster, elements: EmptyElementTable(),
                                     screens: { CGRect(x: 0, y: 0, width: 1000, height: 800) })
@@ -77,7 +77,7 @@ struct FrameContractToolTests {
                              frontmostPID: { 4242 }, pointOwnerPID: { _ in nil },
                              screens: { .infinite })
         let result = await tool.execute(coordinateCall(x: 99_999, y: 99_999))
-        #expect(result.effect == .delivered)  // 拦不住不等于全拦死
+        #expect(result.effect == .delivered) // 拦不住不等于全拦死
     }
 
     // MARK: - C4 属主优先定向
@@ -92,9 +92,9 @@ struct FrameContractToolTests {
             screens: { .infinite })
 
         _ = await tool.execute(coordinateCall(x: 500, y: 100))
-        #expect(poster.targetedPIDs == [555])      // 属主在前
+        #expect(poster.targetedPIDs == [555]) // 属主在前
 
         _ = await tool.execute(coordinateCall(x: 50, y: 100))
-        #expect(poster.targetedPIDs == [555, 4242])  // 解析不出 → 前台回退
+        #expect(poster.targetedPIDs == [555, 4242]) // 解析不出 → 前台回退
     }
 }

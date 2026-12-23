@@ -1,5 +1,5 @@
-import Testing
 import AppKit
+import Testing
 @testable import StatusSurface
 
 /// 菜单栏常驻图标:模板图才会被系统按菜单栏明暗自动上色;要落在状态项的高度里;画出来是一块实心的帆。
@@ -17,7 +17,7 @@ struct MenuBarSailTests {
 
     @Test func drawsSolidSail() throws {
         let points: CGFloat = 18
-        let side = Int(points) * 2   // 2x
+        let side = Int(points) * 2 // 2x
         let rep = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))

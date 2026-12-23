@@ -39,6 +39,7 @@ struct PointingOverlayTests {
             self.overlayWindowID = Self.nextID
             Self.nextID += 1
         }
+
         func show() { shown = true; out = false }
         func orderOut() { out = true }
     }
@@ -147,10 +148,10 @@ struct PointingOverlayTests {
     func strokeSampling() {
         var stroke: [CGPoint] = []
         stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10, y: 10), to: stroke)
-        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10.5, y: 10), to: stroke)  // 0.5pt:丢
-        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10.8, y: 10.1), to: stroke)  // <1pt:丢
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10.5, y: 10), to: stroke) // 0.5pt:丢
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 10.8, y: 10.1), to: stroke) // <1pt:丢
         #expect(stroke == [CGPoint(x: 10, y: 10)])
-        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 11, y: 10), to: stroke)  // 整 1pt:加
+        stroke = PointingOverlayView.stroke(byAppending: CGPoint(x: 11, y: 10), to: stroke) // 整 1pt:加
         #expect(stroke == [CGPoint(x: 10, y: 10), CGPoint(x: 11, y: 10)])
     }
 
@@ -164,7 +165,7 @@ struct PointingOverlayTests {
 
         overlay.begin()
         #expect(overlay.layerStates.count == 2 && recorder.made.count == 2)
-        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents })  // 全穿透
+        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents }) // 全穿透
         #expect(recorder.made.allSatisfy { $0.shown })
 
         overlay.setLoaded(.pin)
@@ -202,11 +203,11 @@ struct PointingOverlayTests {
 
         overlay.gestureDidFinish(.pin(CGPoint(x: 100, y: 100)), in: view)
         #expect(reported == [.pin(CGPoint(x: 100, y: 100))])
-        #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })  // 还装填着:都恢复接管
+        #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents }) // 还装填着:都恢复接管
 
         overlay.pressDidBegin(in: view)
         overlay.cancelGesture()
-        #expect(began == 2 && reported.count == 1)  // 作废的不报
+        #expect(began == 2 && reported.count == 1) // 作废的不报
         #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
     }
 
@@ -222,12 +223,12 @@ struct PointingOverlayTests {
         overlay.setLoaded(.lasso)
         let view = try #require(overlay.layerStates.first { $0.frame == Self.primaryFrame }?.view)
         overlay.pressDidBegin(in: view)
-        overlay.setLoaded(nil)  // 画到一半松开工具键
-        #expect(overlay.layerStates.map(\.ignoresMouseEvents) == [false, true])  // 这一笔还在:主屏照旧接管,副屏穿透
+        overlay.setLoaded(nil) // 画到一半松开工具键
+        #expect(overlay.layerStates.map(\.ignoresMouseEvents) == [false, true]) // 这一笔还在:主屏照旧接管,副屏穿透
 
         overlay.gestureDidFinish(.lasso([CGPoint(x: 1, y: 1)]), in: view)
         #expect(reported == [.lasso([CGPoint(x: 1, y: 1)])])
-        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents })  // 做完了:没装填,全穿透
+        #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents }) // 做完了:没装填,全穿透
 
         overlay.end()
     }
@@ -245,12 +246,12 @@ struct PointingOverlayTests {
         #expect(overlay.layerStates.count == 1)
 
         screenList.current = [primary, secondary]
-        overlay.setLoaded(.pin)  // 装填顺带重取:副屏补一层
+        overlay.setLoaded(.pin) // 装填顺带重取:副屏补一层
         #expect(overlay.layerStates.count == 2)
         #expect(overlay.layerStates.allSatisfy { !$0.ignoresMouseEvents })
 
         screenList.current = [secondary]
-        overlay.setLoaded(.pin)  // 主屏拔了:它的层收掉
+        overlay.setLoaded(.pin) // 主屏拔了:它的层收掉
         #expect(overlay.layerStates.count == 1 && overlay.layerStates.first?.frame == Self.secondaryFrame)
         let primaryWindow = recorder.made.first { $0.frame == Self.primaryFrame }
         #expect(primaryWindow?.out == true)
@@ -286,7 +287,7 @@ struct PointingOverlayTests {
         #expect(recorder.made.count == 1 && recorder.made[0].out)
 
         overlay.setLoaded(.lasso)
-        #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)  // 没建新的
+        #expect(overlay.layerStates.isEmpty && recorder.made.count == 1) // 没建新的
         overlay.show(marker: PointingMarker(ordinal: 1, gesture: .pin(CGPoint(x: 5, y: 5)), target: nil))
         #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)
         overlay.cancelGesture()
@@ -294,7 +295,7 @@ struct PointingOverlayTests {
 
         overlay.begin()
         #expect(overlay.layerStates.count == 1 && recorder.made.count == 2)
-        #expect(overlay.markerOrdinals.isEmpty)  // 新的一场不带上一场的记号
+        #expect(overlay.markerOrdinals.isEmpty) // 新的一场不带上一场的记号
     }
 
     @Test("记号:同一序号再 show 是换掉,不是新增;end 清空")
@@ -303,14 +304,14 @@ struct PointingOverlayTests {
         let recorder = WindowRecorder()
         let overlay = makeOverlay(ScreenList([]), recorder)
         overlay.begin()
-        #expect(overlay.layerStates.isEmpty)  // 没有屏就没有层,记号照样记账
+        #expect(overlay.layerStates.isEmpty) // 没有屏就没有层,记号照样记账
 
         overlay.show(marker: PointingMarker(ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
         #expect(overlay.markerOrdinals == [1])
         overlay.show(marker: PointingMarker(
             ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)),
             target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "计算器")))
-        #expect(overlay.markerOrdinals == [1])  // 还是只有一处
+        #expect(overlay.markerOrdinals == [1]) // 还是只有一处
         overlay.show(marker: PointingMarker(ordinal: 2, gesture: .lasso([CGPoint(x: 1, y: 1)]), target: nil))
         #expect(overlay.markerOrdinals == [1, 2])
 
@@ -336,7 +337,7 @@ struct PointingOverlayTests {
         #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
         #expect(panel.collectionBehavior.contains(.ignoresCycle))
         #expect(panel.frame == Self.primaryFrame)
-        #expect(panel.isVisible == false)  // 从不 orderFront:测试不往用户屏上盖窗
+        #expect(panel.isVisible == false) // 从不 orderFront:测试不往用户屏上盖窗
     }
 
     @Test("鼠标事件的位置经真窗口换算(建窗不显示):窗口里的点 → AppKit 全局 → 屏幕点,报出去的图钉落在按下处")

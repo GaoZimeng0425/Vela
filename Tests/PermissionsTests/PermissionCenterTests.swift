@@ -14,9 +14,11 @@ final class Script: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return state }
         set { lock.lock(); state = newValue; lock.unlock() }
     }
+
     var recordedModes: [PermissionDetectors.Mode] {
         lock.lock(); defer { lock.unlock() }; return modes
     }
+
     var recordedURLs: [URL] {
         lock.lock(); defer { lock.unlock() }; return urls
     }
@@ -24,11 +26,13 @@ final class Script: @unchecked Sendable {
     func record(_ mode: PermissionDetectors.Mode) {
         lock.lock(); modes.append(mode); lock.unlock()
     }
+
     func open(_ url: URL) -> Bool {
         lock.lock(); defer { lock.unlock() }
         urls.append(url)
         return returns.isEmpty ? true : returns.removeFirst()
     }
+
     func scriptReturns(_ values: [Bool]) {
         lock.lock(); returns = values; lock.unlock()
     }
@@ -47,7 +51,6 @@ func scriptedDetectors(_ script: Script) -> PermissionDetectors {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct PermissionCenterTests {
-
     @Test func snapshotRunsPreflightOnlyForEachItem() async {
         let script = Script()
         let center = PermissionCenter(detectors: scriptedDetectors(script), opener: { _ in true })

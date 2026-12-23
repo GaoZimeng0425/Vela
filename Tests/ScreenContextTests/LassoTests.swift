@@ -58,7 +58,7 @@ struct LassoTests {
         var table: [CGPoint: Thing] = [:]
         a.forEach { table[$0] = .a }
         b.forEach { table[$0] = .b }
-        let miss = CGPoint(x: 99, y: 99)  // 什么都查不到的点
+        let miss = CGPoint(x: 99, y: 99) // 什么都查不到的点
 
         let won = LassoVoting.resolve(samples: a + b + [miss], fallback: .zero, shouldStop: { false }) { table[$0] }
         #expect(won.winner == .a && won.anchor == CGPoint(x: 1, y: 0))

@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// OpenAI 兼容 chat/completions 流式客户端(ADR-0004;GLM 等端点通用)。
 ///
@@ -26,10 +26,10 @@ public struct OpenAICompatibleClient: LanguageModel {
         public var toolStream: Bool = true
         /// 思考强度 "low" | "high" | "max"(nil = 不传,用端点默认)。
         /// glm-5.x 始终思考、不能关(实测 HTTP 400 code 1210),只能调强度;语音 Agent 单步 GUI 决策用 low
-        public var reasoningEffort: String? = nil
+        public var reasoningEffort: String?
         /// 思考强度的来源:给了就每次请求现问它(盖过 `reasoningEffort`;返回 nil = 不传)。
         /// 用户在设置或对话窗口里切档,下一次请求就用新档,不用重启
-        public var reasoningEffortSource: (@Sendable () -> String?)? = nil
+        public var reasoningEffortSource: (@Sendable () -> String?)?
         /// 保留式思考(ADR-0026 第 5 节):开了请求里带 `thinking.clear_thinking: false`。这个字段本身默认不开;
         /// 回传开着时它会跟着开(组请求时一起判断),不用另设——按智谱文档,不开它服务端按默认把早先的思考清掉,回传就白花输入 token。
         /// 线上形状 2026-12-18 实测过(ADR-0026 第 19 节):传了不报错,不改输入 token
@@ -40,7 +40,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 开关管两头:账上留着思考的记录(开着时记下的),到了关着开关的客户端这里也不发
         public var carryReasoning: Bool = false
         /// 思考回传的来源:给了就每次请求现问它(盖过 `carryReasoning`);设置里切了,下一次请求就用新值,不用重启
-        public var carryReasoningSource: (@Sendable () -> Bool)? = nil
+        public var carryReasoningSource: (@Sendable () -> Bool)?
 
         /// 这次请求回不回传思考
         var carriesReasoning: Bool { carryReasoningSource.map { $0() } ?? carryReasoning }

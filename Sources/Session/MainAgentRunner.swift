@@ -1,8 +1,8 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
-import StatusSurface
 import Speaker
+import StatusSurface
 
 /// 进主 Agent 的一条输入(ADR-0024 4.3 第 2–5 条):一条事件一条。由主 Agent 的节点适配器从事件转来。
 public struct MainAgentInput: Sendable, Equatable {
@@ -346,7 +346,7 @@ public final class MainAgentRunner {
             if !discarded.isEmpty { settleDiscarded(discarded.map(\.id)) }
         }
         active?.task?.cancel()
-        compactWork?.cancel()  // 在途的手动压缩一并取消(摘要请求随之取消,日志不动)
+        compactWork?.cancel() // 在途的手动压缩一并取消(摘要请求随之取消,日志不动)
     }
 
     /// 等运行链上的事全部做完(测试与退出前用)
@@ -611,7 +611,7 @@ public final class MainAgentRunner {
             await self?.inputRecorded(event)
             return .noOpinion
         }
-        events.on("主 Agent 运行器") { [weak self] (event: Thinking) in await self?.thought() }
+        events.on("主 Agent 运行器") { [weak self] (_: Thinking) in await self?.thought() }
         events.on("主 Agent 运行器") { [weak self] (event: TextDelta) in await self?.streamed(event) }
         events.on("主 Agent 运行器") { [weak self] (event: Executing) in await self?.executing(event) }
     }
@@ -633,7 +633,7 @@ public final class MainAgentRunner {
     }
 
     private func thought() {
-        feed?.handle(Thinking(step: 0))  // 消息列表只认「开新草稿位」,不看步数
+        feed?.handle(Thinking(step: 0)) // 消息列表只认「开新草稿位」,不看步数
         guard turnSpeaks else { return }
         streamedText = ""
         status.show(.thinking(detail: ""))

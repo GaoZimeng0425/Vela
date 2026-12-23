@@ -1,11 +1,11 @@
+import AgentCore
 import CoreGraphics
 import Foundation
-import Testing
-import AgentCore
 import ScreenContext
 import ShortcutsBridge
-@testable import ComputerUse
+import Testing
 @testable import CommonTools
+@testable import ComputerUse
 
 /// 前台守卫(ADR-0021 第 4 条 2026-12-14 改正):对话窗口发送后留在前面,
 /// 发往前台的动作与截屏之前,前台是 Vela 就先把目标应用切过来;切不过去这一步不执行。
@@ -29,6 +29,7 @@ struct ForegroundGuardTests {
         func click(x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
             log.add("click:\(Int(x)),\(Int(y))"); return true
         }
+
         func moveMouse(x: Double, y: Double) async -> Bool { log.add("move:\(Int(x)),\(Int(y))"); return true }
         func scroll(dyLines: Double) async -> Bool { log.add("scroll:\(Int(dyLines))"); return true }
         func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {

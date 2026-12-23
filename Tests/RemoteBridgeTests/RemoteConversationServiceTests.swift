@@ -2,11 +2,9 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import GRPCProtobuf
-import RemoteBridge
 import RemoteBridgeProto
-import TestWaits
 import Testing
-
+import TestWaits
 @testable import RemoteBridge
 
 /// 对话服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot、源变化按序到达、
@@ -15,7 +13,6 @@ import Testing
 @Suite(.timeLimit(.minutes(2)))
 @MainActor
 struct RemoteConversationServiceTests {
-
     // MARK: - 造件
 
     /// 数据源的假件:一份可改的整份,变化时叫订阅方
@@ -139,7 +136,7 @@ struct RemoteConversationServiceTests {
         ) { response in
             do {
                 for try await _ in response.messages {}
-                return nil  // OK 收尾
+                return nil // OK 收尾
             } catch let error as RPCError {
                 var reason = String(error.message.prefix(while: { $0 != ":" }))
                 if let status = try? error.unpackGoogleRPCStatus(),
@@ -189,7 +186,7 @@ struct RemoteConversationServiceTests {
         #expect(snapshot.permissionMode == .autoApprove)
         #expect(snapshot.permissionModes.map(\.label) == ["自动放行"])
         #expect(snapshot.effort == .high && snapshot.efforts.map(\.label) == ["高"])
-        #expect(!snapshot.hasDraft)  // 缺省 = 没有草稿
+        #expect(!snapshot.hasDraft) // 缺省 = 没有草稿
     }
 
     @Test("源变化后按序到达:落定的回复先 draft_reset 再 added")
@@ -261,7 +258,7 @@ struct RemoteConversationServiceTests {
         #expect(code == .unavailable)
         #expect(reason == "stream_cancelled")
         #expect(await TestWaits.untilOnMain { !service.hasOpenStreams })
-        service.shutdown()  // 幂等
+        service.shutdown() // 幂等
     }
 
     @Test("RemoteServer.stop() 先逐个收尾再关监听:在途的流以 UNAVAILABLE 收尾,服务端不再持有这条流")
@@ -275,7 +272,7 @@ struct RemoteConversationServiceTests {
         }
         #expect(await TestWaits.untilOnMain { service.hasOpenStreams })
         server.stop()
-        server.stop()  // 幂等
+        server.stop() // 幂等
         let ended = try await outcome
         let (code, reason) = try #require(ended, "停机后流应以错误收尾,不以 OK")
         #expect(code == .unavailable)
@@ -294,7 +291,7 @@ struct RemoteConversationServiceTests {
 
         let box = EventBox(wanted: 1)
         _ = try await withClient(port: port, token: token) { conversation in
-            try await self.collect(conversation, token: token, into: box)  // 收够就返回 = 客户端取消
+            try await self.collect(conversation, token: token, into: box) // 收够就返回 = 客户端取消
         }
         #expect(await TestWaits.untilOnMain { !service.hasOpenStreams })
         // 流清了,数据源也不再被订阅
@@ -391,7 +388,7 @@ struct RemoteConversationServiceTests {
         defer { server.stop() }
         let token = "test-token"
 
-        func send(_ text: String, id: String) async throws -> Void {
+        func send(_ text: String, id: String) async throws {
             _ = try await withGRPCClient(
                 transport: .http2NIOPosix(target: .ipv4(address: "127.0.0.1", port: port), transportSecurity: .plaintext)
             ) { client in
@@ -467,7 +464,7 @@ struct RemoteConversationServiceTests {
         let token = "test-token"
         // 没流打开:不订阅数据源
         #expect(source.onChange == nil)
-        service.shutdown()  // 幂等无害
+        service.shutdown() // 幂等无害
 
         let box = EventBox(wanted: 1)
         _ = try await withClient(port: port, token: token) { conversation in

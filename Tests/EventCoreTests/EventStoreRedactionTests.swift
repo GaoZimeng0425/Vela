@@ -54,7 +54,7 @@ struct EventStoreRedactionTests {
         let store = try store()
         let event = SourceEvent(id: "l1", type: "test.tick", body: .object([
             "token": .string("Hunter22abc"),
-            "Hunter22abc": .string("plain"),  // 键名本身是样例密钥:照样不动
+            "Hunter22abc": .string("plain"), // 键名本身是样例密钥:照样不动
             "count": .number(3),
             "fraction": .number(1.5),
             "on": .bool(true),
@@ -62,7 +62,7 @@ struct EventStoreRedactionTests {
             "list": .array([.string("a Hunter22abc b"), .number(2), .bool(false)]),
         ]))
         _ = try append(store, event)
-        let read = try #require(try store.events(in: 1...1).events.first)  // 库里那份,不是盖章返回值
+        let read = try #require(try store.events(in: 1...1).events.first) // 库里那份,不是盖章返回值
         guard case .object(let fields) = read.body else {
             Issue.record("body 不是对象:\(read.body)")
             return

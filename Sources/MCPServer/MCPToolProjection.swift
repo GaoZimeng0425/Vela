@@ -154,7 +154,7 @@ struct MCPToolProjection: Equatable, Sendable {
         switch kind {
         case .string:
             if let text = value.stringValue { return .success(.string(text)) }
-            return .success(.string(value.encoded()))  // 给了对象或数组:当 JSON 文本
+            return .success(.string(value.encoded())) // 给了对象或数组:当 JSON 文本
         case .integer, .number:
             guard let number = value.doubleValue else { return .failure(invalid("参数 \(name) 要是数字")) }
             guard number.isFinite, abs(number) < 9e15 else { return .failure(invalid("参数 \(name) 的数字超出范围")) }

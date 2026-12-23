@@ -283,7 +283,7 @@ public struct SnapshotBuilder: Sendable {
                         }
                     }
                 } else {
-                    truncated = true  // 元素满了:不再收元素,但继续收文字
+                    truncated = true // 元素满了:不再收元素,但继续收文字
                 }
             } else if let text = Self.text(from: info), texts.last != text, textSize < textBudget {
                 texts.append(text)
@@ -295,8 +295,8 @@ public struct SnapshotBuilder: Sendable {
                 break
             }
             if !Self.leafRoles.contains(info.role) {
-                if children.count > childCap { truncated = true }  // 票 B5:超子上限,诚实标注
-                stack.append(contentsOf: children.prefix(childCap).reversed().map { ($0, depth + 1) })  // 逆序压栈 = 正序访问
+                if children.count > childCap { truncated = true } // 票 B5:超子上限,诚实标注
+                stack.append(contentsOf: children.prefix(childCap).reversed().map { ($0, depth + 1) }) // 逆序压栈 = 正序访问
             }
         }
         let labels = Set(elements.map(\.label))
@@ -328,7 +328,7 @@ public struct SnapshotBuilder: Sendable {
 
         while let (node, depth) = stack.popLast() {
             if elements.count >= maxResults {
-                truncated = true  // 收满即停:可能还有,如实标注
+                truncated = true // 收满即停:可能还有,如实标注
                 break
             }
             if let id = identity?(node) {
@@ -368,7 +368,7 @@ public struct SnapshotBuilder: Sendable {
               info.enabled, info.frame.width >= 2, info.frame.height >= 2
         else { return nil }
         let label = String(([info.title, info.desc, info.placeholder].first { !$0.isEmpty }
-            ?? (isTextInput ? "" : String(info.value.prefix(40)))).prefix(80))  // 网页可点 div 的标签可能是整段消息
+                ?? (isTextInput ? "" : String(info.value.prefix(40)))).prefix(80)) // 网页可点 div 的标签可能是整段消息
         guard !label.isEmpty || isTextInput else { return nil }
         return AXSnapshot.Element(
             ref: ref, role: info.role, label: label, value: isTextInput ? String(info.value.prefix(200)) : "",

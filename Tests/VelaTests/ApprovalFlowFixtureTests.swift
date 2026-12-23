@@ -7,8 +7,8 @@ import RemoteBridge
 import RemoteBridgeProto
 import SwiftProtobuf
 import TaskBoard
-import TestWaits
 import Testing
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -30,9 +30,9 @@ struct ApprovalFlowFixtureTests {
     private typealias EventBox = RemoteFixtureRecording.EventBox<Vela_Remote_V1_ApprovalEvent>
 
     private static let fixturePath = "proto/vela/remote/v1/testdata/approvals.json"
-    nonisolated private static let token = "test-token"
+    private nonisolated static let token = "test-token"
     /// 放行时限(毫秒;测试拨小,写盘时按它定住 deadline − created)
-    nonisolated private static let timeoutMs: Int64 = 2_000
+    private nonisolated static let timeoutMs: Int64 = 2_000
 
     // MARK: - 场景
 
@@ -81,8 +81,8 @@ struct ApprovalFlowFixtureTests {
         var events: [Vela_Remote_V1_ApprovalEvent] = []
         var events2: [Vela_Remote_V1_ApprovalEvent] = []
         /// 这一步流收尾了(状态码与 ErrorInfo 的 reason)
-        var streamEnded: StreamEnd? = nil
-        var streamEnded2: StreamEnd? = nil
+        var streamEnded: StreamEnd?
+        var streamEnded2: StreamEnd?
         /// 这一步之后手机应有的放行状态
         var after: Phone
     }
@@ -131,7 +131,7 @@ struct ApprovalFlowFixtureTests {
         private(set) var steps: [Step] = []
         /// 每条流自己的位置(服务端的账:这条流已派到哪条事件,客户端拿首条整份当位置)
         private var position: UInt64 = 0
-        private var position2: UInt64? = nil
+        private var position2: UInt64?
         /// 手机此刻应有的放行状态(两条流各一份,开着第二条流之后两边要收敛到同一份)
         private var phone = Phone()
         private var phone2 = Phone()

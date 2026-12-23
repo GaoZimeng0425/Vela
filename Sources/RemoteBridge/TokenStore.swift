@@ -12,13 +12,11 @@ public struct TokenStoreError: Error, CustomStringConvertible, Sendable {
 /// 路径全部注入(Vela 没有写死的默认路径;令牌文件在 `~/.vela/`,由组装根给 URL)。
 /// 机制自 herdr 的 TokenStore.swift 搬来。
 public enum TokenStore {
-
     /// 读取(或首次生成)令牌;已有文件以文件内容为准(trim)。
     @discardableResult
     public static func ensureToken(at path: URL) throws -> String {
         if let existing = try? String(contentsOf: path, encoding: .utf8),
-            !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        {
+           !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // 文件在、权限却被改宽过:收回 0600(尽力而为,改不动不挡监听)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
             return existing.trimmingCharacters(in: .whitespacesAndNewlines)

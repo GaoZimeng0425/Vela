@@ -139,7 +139,7 @@ final class ScheduleSource {
         // 立即到点会空转;拨到一分钟后
         if let at = next, at <= time, !handedAny {
             DebugLog.write("定时算出的下一次(\(ISO8601DateFormatter().string(from: at)))不晚于现在、这一遍却没交出任何点:"
-                           + "正常不会发生,多半是下一个点算错了;一分钟后再看")
+                + "正常不会发生,多半是下一个点算错了;一分钟后再看")
             next = now().addingTimeInterval(Self.retryAfter)
         }
         timer.arm(at: next) { [weak self] in self?.refresh() }

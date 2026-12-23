@@ -1,11 +1,10 @@
-import Foundation
 import AgentCore
+import Foundation
 import RemoteBridge
 import RemoteBridgeProto
 import TaskBoard
-import TestWaits
 import Testing
-
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -14,7 +13,6 @@ import Testing
 @MainActor
 @Suite("PhoneApprovalSource", .timeLimit(.minutes(1)))
 struct PhoneApprovalSourceTests {
-
     /// 任务卡假表:任务卡怎么读是数据源构造时给的闭包,表单独放着,测试里直接改
     @MainActor
     private final class CardTable {
@@ -32,6 +30,7 @@ struct PhoneApprovalSourceTests {
             get { table.cards }
             set { table.cards = newValue }
         }
+
         /// onChange 叫过的次数
         private(set) var changes = 0
 
@@ -47,7 +46,7 @@ struct PhoneApprovalSourceTests {
         func show(_ taskID: String, reason: String, alwaysScope: String? = nil) async throws -> TaskCardApprover.Pending {
             let rule = alwaysScope.map { AlwaysRule(key: "k-\(taskID)", scope: $0) }
             let waiting = Task { await approvals.approver(for: taskID).approve(reason: reason, alwaysRule: rule) }
-            guard let _ = await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) else {
+            guard await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) != nil else {
                 waiting.cancel()
                 Issue.record("卡没挂出来")
                 throw CancellationError()
@@ -145,7 +144,7 @@ struct PhoneApprovalSourceTests {
         #expect(resolved.outcome == .answered)
         #expect(resolved.decision == .allow)
         #expect(resolved.text == "已在手机上放行")
-        #expect(rig.source.snapshot().pending.isEmpty)  // 结了的从「在等的」表里出去
+        #expect(rig.source.snapshot().pending.isEmpty) // 结了的从「在等的」表里出去
     }
 
     @Test("超时与运行被停:outcome 与文案各归各,decision 是 UNSPECIFIED")
@@ -190,7 +189,7 @@ struct PhoneApprovalSourceTests {
     @Test("事件日志:序号 1 起连续;增量按位置取,已追平回空;snapshot 带此刻序号")
     func eventLogAndIncrement() async throws {
         let rig = Rig()
-        #expect(rig.source.snapshot().sequence == 0)  // 一条都还没发过
+        #expect(rig.source.snapshot().sequence == 0) // 一条都还没发过
         let first = try await rig.show("t-1", reason: "执行命令?\nls")
         #expect(rig.source.snapshot().sequence == 1)
         #expect(rig.source.snapshot().pending.map(\.requestID) == [first.requestID])
@@ -202,7 +201,7 @@ struct PhoneApprovalSourceTests {
         // 增量按各自的位置:客户端在 1 号,拿到 2 号起的;追平了回空
         #expect(rig.source.events(after: 1)?.map(\.sequence) == [2, 3, 4])
         #expect(rig.source.events(after: 4) == [])
-        #expect(rig.changes == 4)  // 挂出与结束各叫一次
+        #expect(rig.changes == 4) // 挂出与结束各叫一次
     }
 
     @Test("日志翻出去了:给不出完整的增量回 nil(服务让流收尾,客户端重开拿整份)")
@@ -226,7 +225,7 @@ struct PhoneApprovalSourceTests {
         let approvals = TaskCardApprover()
         let ledger = TaskLedger(appSource: "test")
         let wired = PhoneApprovalSource.wired(approvals: approvals, ledger: ledger)
-        #expect(approvals.onPending != nil && approvals.onSettled != nil)  // 数据源订阅上了
+        #expect(approvals.onPending != nil && approvals.onSettled != nil) // 数据源订阅上了
         let services = wired.services()
         #expect(services.count == 1)
         #expect(services[0] as? RemoteApprovalService === wired.service)

@@ -63,7 +63,7 @@ public enum TaskEventType: Sendable, Equatable {
             case "completed": self = .completed
             case "failed": self = .failed
             case "undelivered": self = .undelivered
-            case let kind where Self.reservedSuffixes.contains(kind): return nil  // task.notice / task.stop
+            case let kind where Self.reservedSuffixes.contains(kind): return nil // task.notice / task.stop
             case let kind: self = .dispatch(kind: kind)
             }
         case 3 where !Self.reservedSuffixes.contains(parts[1]):

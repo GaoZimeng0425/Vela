@@ -1,12 +1,11 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 手动压缩(对话窗口 /compact):不看触发线、能压的都压;历史太短没东西可压时不调模型;不受摘要失败退避限制。
 @Suite("手动压缩", .timeLimit(.minutes(1)))
 struct ManualCompactionTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -45,7 +44,7 @@ struct ManualCompactionTests {
         #expect(end.error == nil)
         let view = session.modelItems
         #expect(view.first == .user(CheckpointTemplate.render(SummaryCompactionTests.goodDraft)))
-        #expect(view.count < 6)  // 检查点 + 保留尾部
+        #expect(view.count < 6) // 检查点 + 保留尾部
         #expect(view.last == .user(Self.text(6)))
     }
 
@@ -63,7 +62,7 @@ struct ManualCompactionTests {
     @Test("手动不受摘要失败退避限制:刚失败过、日志没长,用户要压就再试")
     func manualSkipsBackoff() async throws {
         let model = DraftModel([.success("")])
-        let compaction = compactor(model, window: 10_000)  // 十条超触发线,例行检查会试
+        let compaction = compactor(model, window: 10_000) // 十条超触发线,例行检查会试
         let session = try seededSession((1...10).map { .user(Self.text($0)) })
         _ = await compaction.compact(session, turn: 1, envelope: envelope, reason: .stepBoundary)
         #expect(model.requests.count == 2)

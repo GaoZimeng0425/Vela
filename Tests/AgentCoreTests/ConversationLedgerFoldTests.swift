@@ -236,7 +236,7 @@ struct ConversationLedgerFoldTests {
             let items = (0..<Int.random(in: 0...40, using: &rng)).map { randomItem($0, using: &rng) }
             let keep = Int.random(in: 0...3, using: &rng)
             #expect(Conversation(items: items).compactedForModel(keepingLatestObservations: keep)
-                    == legacyCompacted(items, keep: keep))
+                == legacyCompacted(items, keep: keep))
         }
     }
 

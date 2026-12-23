@@ -32,7 +32,7 @@ put feat-done.sh     "$bin/feat-done.sh"
 put feat-gc.sh       "$bin/feat-gc.sh"
 # freshness.sh 刻意不复制:副本在启动时 source 主检出源目录里的它,检查器自身永不过期。
 # change-plan.sh(按改动路径分流门禁与部署)、limits.sh(时限)、worktree-setup.sh、
-# worktree-teardown.sh 同样不复制,只从主检出读取。
+# worktree-teardown.sh、lint.sh 同样不复制,只从主检出读取。
 
 git config alias.feat      "!sh \"$bin/feat.sh\""
 git config alias.feat-done "!sh \"$bin/feat-done.sh\""
@@ -42,6 +42,10 @@ git config pull.ff only
 git config branch.develop.rebase true
 git config branch.develop.mergeoptions "--no-ff"
 git config branch.main.mergeoptions "--no-ff"
+# 用主检出里那份的绝对路径,比这次整理早的老分支也能用上。git 找不到这个文件时
+# blame 会直接报错(主检出切到旧提交就会),所以加 :(optional)。
+main_root=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
+git config blame.ignoreRevsFile ":(optional)$main_root/.git-blame-ignore-revs"
 
 echo "✅ Vela git guards installed"
 echo "   hooks   : $hooks/{pre-commit,pre-merge-commit,post-merge}"

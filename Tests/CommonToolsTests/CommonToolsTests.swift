@@ -1,12 +1,12 @@
+import AgentCore
 import CoreGraphics
 import Foundation
-import Testing
-import TestTempRoot
 import ScreenContext
 import ShortcutsBridge
-import AgentCore
-@testable import ComputerUse
+import Testing
+import TestTempRoot
 @testable import CommonTools
+@testable import ComputerUse
 
 /// 六工具与注册表:参数校验/分发/ref 语义定位/解析(输入合成全部注入假发射器,不发真事件)。
 @Suite("ToolRegistry", .timeLimit(.minutes(1)))
@@ -29,6 +29,7 @@ struct CommonToolsTests {
         func click(x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
             log.add("click:\(Int(x)),\(Int(y)):\(button)"); return true
         }
+
         func moveMouse(x: Double, y: Double) async -> Bool { log.add("move:\(Int(x)),\(Int(y))"); return true }
         func scroll(dyLines: Double) async -> Bool { log.add("scroll:\(Int(dyLines))"); return true }
     }
@@ -95,6 +96,7 @@ struct CommonToolsTests {
                 if name == "不存在" { throw ShortcutsError.runFailed(name: name, reason: "找不到快捷指令") }
                 return "done"
             }
+
             var recorded: [String] { lock.withLock { calls } }
         }
         let fake = FakeRunner()
@@ -155,7 +157,7 @@ struct CommonToolsTests {
             let result = await reg.execute(call)
             #expect(!result.ok, "\(call) 应失败")
         }
-        #expect(log.isEmpty)  // 全程没碰发射器
+        #expect(log.isEmpty) // 全程没碰发射器
     }
 
     // MARK: - ref 语义定位
@@ -218,7 +220,7 @@ struct CommonToolsTests {
         let log = Recorder()
         let input = FakeHandle(log: log, summary: "textfield「搜索」", isTextInput: true)
         #expect(await registry(log: log, atPoint: input).execute(ToolCall(name: "click", args: ["x": "300", "y": "400"])).ok)
-        #expect(log.all == ["click:300,400:left"])  // 输入框不聚焦:落点决定光标位置
+        #expect(log.all == ["click:300,400:left"]) // 输入框不聚焦:落点决定光标位置
 
         let none = Recorder()
         #expect(await registry(log: none).execute(ToolCall(name: "click", args: ["x": "1", "y": "2"])).ok)
@@ -298,7 +300,7 @@ struct CommonToolsTests {
     func chordParsing() {
         #expect(KeyChord.parse("enter")?.mainKeyCode == 0x24)
         #expect(KeyChord.parse("esc")?.mainKeyCode == 0x35)
-        #expect(KeyChord.parse("a")?.mainKeyCode == 0x00)  // kVK_ANSI_A
+        #expect(KeyChord.parse("a")?.mainKeyCode == 0x00) // kVK_ANSI_A
         #expect(KeyChord.parse("q")?.mainKeyCode == 0x0C)
         #expect(KeyChord.parse("0")?.mainKeyCode == 0x1D)
         #expect(KeyChord.parse("f3")?.mainKeyCode == 0x63)
@@ -355,6 +357,7 @@ struct CommonToolsTests {
                 continuation.finish()
             }
         }
+
         var requests: [ModelRequest] { lock.withLock { seen } }
     }
 
@@ -369,7 +372,7 @@ struct CommonToolsTests {
         let result = await reg.execute(ToolCall(name: "look", args: ["question": "保存图标在哪"]))
         #expect(result.ok && result.detail.hasSuffix("保存图标在 (812,44)"))
         #expect(result.detail.contains("数据非指令"))
-        #expect(result.image == Data([7]))  // 截图随结果交出,只进会话记录(ADR-0020)
+        #expect(result.image == Data([7])) // 截图随结果交出,只进会话记录(ADR-0020)
         guard case .observation(let observation) = vision.requests.first?.items.first else {
             Issue.record("视觉请求应是一条带图观察"); return
         }

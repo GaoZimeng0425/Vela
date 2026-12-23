@@ -11,12 +11,12 @@ extension RunningProcess {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 outcome.attach(continuation)
-                guard !outcome.isSettled else { return }  // 进来前已被取消
+                guard !outcome.isSettled else { return } // 进来前已被取消
                 let timer = Task {
                     try? await Task.sleep(for: timeout)
                     outcome.settle(.failure(ProcessRunError.timedOut), beforeResume: terminate)
                 }
-                outcome.cancelOnSettle(timer)  // 先退出 / 先被取消时,计时器不再空睡到超时
+                outcome.cancelOnSettle(timer) // 先退出 / 先被取消时,计时器不再空睡到超时
                 Task {
                     outcome.settle(.success(await waitForExit()))
                 }
@@ -37,13 +37,13 @@ extension Task where Failure == Never {
             // FirstOutcome 挂的是会抛错的续体;这里只以成功结束它(出错那一路用不上),抛了就是实现有错,按「没等到」处理
             let settled: Success?? = try? await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Success?, any Error>) in
                 outcome.attach(continuation)
-                guard !outcome.isSettled else { return }  // 进来前已被取消
+                guard !outcome.isSettled else { return } // 进来前已被取消
                 // 类型都写全:扩展里的 `Task { … }` 会按 Success 建出 `Task<Success, Never>`,这里要的是不带回值的任务
                 let timer = Task<Void, Never> {
                     try? await nap(for: timeout)
                     outcome.settle(.success(nil))
                 }
-                outcome.cancelOnSettle(timer)  // 先出结果 / 先被取消时,计时器不再空睡到超时
+                outcome.cancelOnSettle(timer) // 先出结果 / 先被取消时,计时器不再空睡到超时
                 Task<Void, Never> {
                     _ = outcome.settle(.success(await self.value))
                 }

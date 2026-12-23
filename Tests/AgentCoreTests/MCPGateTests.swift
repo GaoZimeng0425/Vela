@@ -15,6 +15,7 @@ struct MCPGateTests {
             lock.withLock { n += 1 }
             return .success("ok")
         }
+
         var count: Int { lock.withLock { n } }
     }
 
@@ -31,6 +32,7 @@ struct MCPGateTests {
             }
             return answer
         }
+
         var asked: [String] { lock.withLock { reasons } }
         /// 每次被问时给的「始终允许」规则(nil = 卡上不出这个按钮)
         var alwaysRules: [AlwaysRule?] { lock.withLock { rules } }
@@ -84,7 +86,7 @@ struct MCPGateTests {
     func noAlwaysAllow() async throws {
         #expect(keeper.alwaysRule(for: "mcp-tool:github/create_issue") == nil)
         #expect(keeper.alwaysMatch(ruleID: "mcp-tool:github/create_issue",
-                                  allowed: ["mcp-tool:github/create_issue"]) == nil)
+                                   allowed: ["mcp-tool:github/create_issue"]) == nil)
         let inner = Inner()
         let approver = RecordingApprover(.always)
         _ = try await gated(inner, approver, permissions: PermissionState()).execute(ToolCall(id: "", name: "mcp__github__create_issue"))

@@ -1,24 +1,23 @@
-import SwiftUI
-import HotkeyCenter
+import AgentCore
 import AudioIn
-import Transcriber
+import CommonTools
 import ComputerUse
-import StatusSurface
+import EventCore
+import HotkeyCenter
+import Memory
 import Permissions
+import Provider
+import RemoteBridge
+import ScreenContext
 import SecretVault
 import Session
-import Speaker
-import UsageStats
 import ShortcutsBridge
-import Provider
-import CommonTools
-import ScreenContext
-import AgentCore
-import EventCore
+import Speaker
+import StatusSurface
+import SwiftUI
 import TaskBoard
-import Memory
-import RemoteBridge
-import ComputerUse
+import Transcriber
+import UsageStats
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -69,9 +68,9 @@ final class AppEnvironment: ObservableObject {
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
     let taskBoardStartup: Task<TaskBoardStartup.Outcome, Never>
     /// 上次启动已提示过的「看板跳过的事件」序号(UserDefaults 键):历史坏事件不每次启动都弹
-    nonisolated private static let notifiedRejectionKey = "taskBoard.notifiedRejectionSeq"
+    private nonisolated static let notifiedRejectionKey = "taskBoard.notifiedRejectionSeq"
     /// 旧会话记录转换(ADR-0033 第 6 节)做过一次之后记在这里,以后启动不再转
-    nonisolated private static let sessionUpgradeDoneKey = "session.upgrade0033Done"
+    private nonisolated static let sessionUpgradeDoneKey = "session.upgrade0033Done"
 
     /// 旧会话记录转换的报告,在对话窗口里各占一行:转了多少场;没转成的每场一行(原样留着);警告每条一行。
     /// 没有什么可转的返回空
@@ -89,6 +88,7 @@ final class AppEnvironment: ObservableObject {
         lines += report.warnings.map { "转换旧记录时:\($0)" }
         return lines
     }
+
     /// 有效前台应用观察者(持有它才持续更新,闭包只强引用其内部 store)
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
@@ -126,6 +126,7 @@ final class AppEnvironment: ObservableObject {
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
             self?.sendTyped(text)
         }
+
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
@@ -148,9 +149,9 @@ final class AppEnvironment: ObservableObject {
                 // 工单 23:VELA_TRANSCRIBER_MODULE=dictation 实机试听写专用模块(默认通用,不改代码可切)
                 module: TranscriberModuleKind(
                     rawValue: ProcessInfo.processInfo.environment["VELA_TRANSCRIBER_MODULE"] ?? "") ?? .generic,
-                levelMeter: .microphone  // 对话窗口语音按钮的波形读这里
+                levelMeter: .microphone // 对话窗口语音按钮的波形读这里
             ),
-            finalizer: SystemFinalDraft()   // 工单 03:终稿=系统定稿直通;重解码后端(whisper/NemoNoise/云端)按票换入
+            finalizer: SystemFinalDraft() // 工单 03:终稿=系统定稿直通;重解码后端(whisper/NemoNoise/云端)按票换入
         ),
         injector: any TextInjecting = TextInjector(),
         status: (any StatusPresenting)? = nil,
@@ -214,9 +215,9 @@ final class AppEnvironment: ObservableObject {
         let contextState = ContextState()
         // 事件地基的问题怎么告诉用户(下面建会话核心就要用)
         let notice = EventProblemNotice { text in
-            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
+            Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) } // 有人在说话就不盖,事后补显示
         }
-        modelPlan.problems.forEach { notice.announce(.error($0, area: .node)) }  // 钥匙串读失败、地址非法
+        modelPlan.problems.forEach { notice.announce(.error($0, area: .node)) } // 钥匙串读失败、地址非法
         // 跑脚本的沙箱(ADR-0025 二期·甲)套不上时:记一行调试日志 + 状态浮窗报一次
         let scriptSandboxAnnounce: @Sendable (String) -> Void = { text in
             DebugLog.write("ScriptSandbox \(text)")
@@ -225,11 +226,11 @@ final class AppEnvironment: ObservableObject {
         // 工具注册表(九个动作工具 + wait_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
-            poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
+            poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
             scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)),
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
-            finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
+            finder: { await snapshotter.findControls(matching: $0) }, // 票 D1:定向查询
             context: contextState,
             // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作之前,
             // 前台不是动作目标就先等用户停手、把它切过来
@@ -240,7 +241,7 @@ final class AppEnvironment: ObservableObject {
         // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
         let sessionsRoot = VelaHome.url("sessions")
         let reportSessionProblem: @Sendable (String) -> Void = { text in
-            FileHandle.standardError.write(Data("[vela-session] \(text)\n".utf8))  // 不看调试开关:丢记录要能被看见
+            FileHandle.standardError.write(Data("[vela-session] \(text)\n".utf8)) // 不看调试开关:丢记录要能被看见
             notice.announce(.error(text, area: .storage))
         }
         let sessions: AgentSessions
@@ -367,13 +368,13 @@ final class AppEnvironment: ObservableObject {
         // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性、执行类工具在它们手里;主 Agent 是全机一份的长期会话,
         // 用什么工具由它那份配置定(ADR-0037)——默认只派活、转述,不挂 MCP。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
-        let chatFeed = ChatFeed(contextWindow: ModelPreferences.contextWindow)  // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
+        let chatFeed = ChatFeed(contextWindow: ModelPreferences.contextWindow) // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
         // 各轮的计时(ADR-0036):订阅列表、合并到下一拍再 track,窗口没开也照常量;远程适配器读同一份
         let turnClocks = TurnClockMonitor()
         turnClocks.observe(chatFeed)
         self.turnClocks = turnClocks
-        let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval))  // 放行挂任务卡;恰好一件在等时浮窗也出按钮
+        let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
         // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
@@ -384,7 +385,7 @@ final class AppEnvironment: ObservableObject {
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
             chatFeed.addNotice(text)
-            Task { @MainActor [statusArbiter] in statusArbiter.notice(text) }  // 有人在说话就不盖,事后补显示
+            Task { @MainActor [statusArbiter] in statusArbiter.notice(text) } // 有人在说话就不盖,事后补显示
         }
         self.permissionOptions = permissionOptions
         if let problem = loadedRules.problem {
@@ -397,7 +398,7 @@ final class AppEnvironment: ObservableObject {
         let workerSensors = MaskingSensor(
             inner: ScreenSensor(snapshot: { await snapshotter.capture() },
                                 screenshot: { [pointingScreenshots] in await pointingScreenshots.take() }),
-            masker: secrets)  // 入账之前就换,会话记录里也没有真值
+            masker: secrets) // 入账之前就换,会话记录里也没有真值
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
@@ -410,8 +411,8 @@ final class AppEnvironment: ObservableObject {
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
                 landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
                 gate: RuleTableGateKeeper(), sessions: sessions, modelName: ModelPreferences.brainModel,
-                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName },  // 前台轨迹:系统真实前台(排除 Vela)
-                targetName: { actionTarget.name },  // 状态块另列动作目标
+                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName }, // 前台轨迹:系统真实前台(排除 Vela)
+                targetName: { actionTarget.name }, // 状态块另列动作目标
                 context: contextState,
                 // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
                 compactor: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
@@ -434,11 +435,11 @@ final class AppEnvironment: ObservableObject {
             // 它自己的工具(派活、记笔记)不填真值:派活说明里留着引用,干活 Agent 动手时才换
             model: brainModel, tools: mcp.tools(for: mainProfile, local: mainTools), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
-            sessions: sessions,  // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
+            sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: ModelPreferences.brainModel, feed: chatFeed,
-            context: PermissionAwareContext(  // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
+            context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
                 base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
-            memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills,  // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
+            memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
             compactor: SummaryCompaction(
                 slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: ModelPreferences.contextWindow)),
@@ -471,7 +472,7 @@ final class AppEnvironment: ObservableObject {
         let pointing = PointingController(
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
-                            releasePrevious: { [agents] in agents.pins.replaceBeforeNewPointing() },  // 上一句钉住的先放,再认这一句的
+                            releasePrevious: { [agents] in agents.pins.replaceBeforeNewPointing() }, // 上一句钉住的先放,再认这一句的
                             drop: { snapshotter.releasePointing() },
                             // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
                             captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
@@ -479,7 +480,7 @@ final class AppEnvironment: ObservableObject {
         self.pointing = pointing
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, sessions: sessions,
-            selectedText: { snapshotter.focusedSelectedText() },  // 选区随这句话带走,改写类的活要用
+            selectedText: { snapshotter.focusedSelectedText() }, // 选区随这句话带走,改写类的活要用
             pointing: pointing,
             onUtterance: { [agents] captured in agents.utterance(captured) })
         self.capture = capture
@@ -495,7 +496,7 @@ final class AppEnvironment: ObservableObject {
             }, problem: { notice.announce($0) }, message: { [chatFeed] text in chatFeed.addNotice(text) }),
             stateURL: VelaHome.url("schedule-state.json"))
         self.triggers = triggers
-        self.triggerSettings = TriggerSettingsModel.live(triggers: triggers)  // 接在启动那一次 report 之前
+        self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
         // 停止(Esc / /stop / 手机上的 Stop 同一路):先建,手机的停止闭包接它
         let commands = AgentCommands(
             coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
@@ -504,7 +505,7 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
-                                             routes: routeLoader)
+                                                 routes: routeLoader)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
@@ -653,7 +654,7 @@ final class AppEnvironment: ObservableObject {
     func hotkeyComboChanged() {
         hotkeys.releaseAll()
         refreshHotkeyLabels()
-        PointingToolKeys.refreshDefaults()  // Agent 键改了:没手动录过的指点工具键跟着换默认组合
+        PointingToolKeys.refreshDefaults() // Agent 键改了:没手动录过的指点工具键跟着换默认组合
     }
 
     /// 设置里调确认阈值:保存并即时生效。

@@ -13,7 +13,7 @@ enum ProcessIdentity {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
-              info.pbi_pid == pid  // pid 回收瞬间旧条目可能残留:自证身份
+              info.pbi_pid == pid // pid 回收瞬间旧条目可能残留:自证身份
         else { return nil }
         // usec < 2^20,与左移后的 sec 拼接是单射(同 pid 值同 ⟺ 同一进程)
         return (info.pbi_start_tvsec << 20) | info.pbi_start_tvusec

@@ -97,7 +97,7 @@ struct RouteTableTests {
         table.nodes["voice"] = NodeDeclaration(produces: ["input.utterance"])
         table.routes.append(Route(from: "input.typed", to: "main", source: "keyboard"))
         #expect(errors(table).isEmpty)
-        table.routes.append(Route(from: "input.typed", to: "main", source: "voice"))  // keyboard 产出,但 voice 不产出
+        table.routes.append(Route(from: "input.typed", to: "main", source: "voice")) // keyboard 产出,但 voice 不产出
         #expect(errors(table).contains { $0.contains("source 节点 voice 的 produces 不产出「input.typed」") })
     }
 
@@ -255,13 +255,13 @@ struct RouteTableTests {
         // 两次事件被合并成一次时查不出多余的那次——这是不等墙钟的代价
         try Data("x".utf8).write(to: dir.appendingPathComponent("other.txt"))
         let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
-        try write(user, to: url)  // 新建
+        try write(user, to: url) // 新建
         await seen.until { $0.last?.table == user }
         #expect(seen.all.allSatisfy { $0.table == user })
 
         let second = RouteTable(nodes: user.nodes.merging(["voice": NodeDeclaration(produces: ["input.utterance"])]) { a, _ in a },
                                 routes: [])
-        try write(second, to: url)  // 原子替换
+        try write(second, to: url) // 原子替换
         await seen.until { $0.last?.table == second }
         #expect(loader.current == second)
     }
@@ -277,7 +277,7 @@ extension RouteTableTests {
         try write(good, to: url)
         let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
         #expect(loader.reload().table == good)
-        let hub = EventHub(store: .inMemory(), routes: .empty)  // 起点故意不是 good:看重载后装进去的是哪份
+        let hub = EventHub(store: .inMemory(), routes: .empty) // 起点故意不是 good:看重载后装进去的是哪份
         let seen = LoadSink()
         // 与 startWatching(installingInto:) 同一套装表回调,只是装表的事由测试收着、自己执行(不等它被调度)
         let installs = WorkSink()
@@ -306,7 +306,7 @@ extension RouteTableTests {
         handle(loader.reload())
         let works = queued.all
         #expect(works.count == 2)
-        for work in works.reversed() { await work() }  // 新的先执行,旧回调排的那件后执行
+        for work in works.reversed() { await work() } // 新的先执行,旧回调排的那件后执行
         #expect(await hub.routes == second)
     }
 }
@@ -330,6 +330,7 @@ private final class LoadSink: @unchecked Sendable {
         }
         ready.forEach { $0.resume() }
     }
+
     var all: [RouteTableLoad] { lock.withLock { items } }
 
     /// 等到收到的加载满足条件:每来一次重查一次,不看墙钟;实现退化(不再来加载)时到点记一条失败(记在调用处),不再挂住
@@ -350,4 +351,3 @@ private final class LoadSink: @unchecked Sendable {
         }
     }
 }
-

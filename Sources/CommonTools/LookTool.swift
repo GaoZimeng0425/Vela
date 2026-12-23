@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// look:看一眼屏幕截图,由视觉模型回答(ADR-0011 方案 B:决策用文本模型,视觉降为按需传感器)。
 /// AX 观察覆盖不到时才用:图标含义、屏幕上显示的图片、画布/游戏界面、没有 ref 的元素位置。

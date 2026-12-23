@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 无修饰的 Esc 先让出会话期打断键再发(组装层注入让出动作):Vela 在会话期把 Esc 注册成全局打断键,
 /// 合成的 Esc 与真键盘走同一条路,不让出就会被自己截走——目标应用收不到,本场还被打断。

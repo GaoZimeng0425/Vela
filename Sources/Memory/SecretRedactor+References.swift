@@ -10,7 +10,10 @@ extension SecretRedactor {
         static let opening = "\u{10FEF0}"
         static let closing = "\u{10FEF1}"
 
+        // 两条正则都是写死的常量,编不过是代码错误
+        // swiftlint:disable:next force_try
         private static let reference = try! NSRegularExpression(pattern: "⟦secret:([0-9]{1,18})⟧")
+        // swiftlint:disable:next force_try
         private static let shielded = try! NSRegularExpression(pattern: "\u{10FEF0}([0-9]{1,18})\u{10FEF1}")
 
         static func raise(_ text: String) -> String {

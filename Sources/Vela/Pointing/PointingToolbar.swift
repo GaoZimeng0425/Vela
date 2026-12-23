@@ -72,7 +72,7 @@ final class PointingToolbar {
     /// 摆到状态浮窗的玻璃卡旁边。没浮出时只记下位置,浮出时用它(收音开始时浮窗已经摆好了)
     func layout(beside card: NSRect, in visible: NSRect) {
         placement = (card, visible)
-        guard isBegun else { return }  // 没浮出:只记下位置
+        guard isBegun else { return } // 没浮出:只记下位置
         floatOut(ensurePanel())
     }
 
@@ -83,7 +83,7 @@ final class PointingToolbar {
             Self.frame(beside: placement.card, in: placement.visible, size: panel.contentSize),
             display: true)
         guard !panel.isVisible else { return }
-        panel.orderFrontRegardless()  // 只置前,不 makeKey、不激活 app
+        panel.orderFrontRegardless() // 只置前,不 makeKey、不激活 app
     }
 
     private func ensurePanel() -> any ToolbarPaneling {
@@ -138,7 +138,7 @@ final class PointingToolbar {
         panel.ignoresMouseEvents = false
         panel.isReleasedWhenClosed = false
         panel.contentView = contentView
-        panel.orderOut(nil)  // 创建即隐藏;浮出时机由会话驱动
+        panel.orderOut(nil) // 创建即隐藏;浮出时机由会话驱动
         return panel
     }
 }

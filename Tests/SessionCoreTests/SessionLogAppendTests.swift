@@ -52,7 +52,7 @@ struct SessionLogAppendTests {
             try log.append(.toolResult(ToolResultData(
                 turn: 0, step: 0, message: makeToolResult("c1", "结果"),
                 meta: .object(["ratio": .number(Double.infinity)]))),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // 拒绝之后日志长度不变。
         #expect(log.seq.value == 0)
@@ -90,14 +90,14 @@ struct SessionLogAppendTests {
             turn: 0, step: 0,
             message: makeToolResult("c1", "失败", isError: true),
             error: ToolResultError(name: "E", code: "X"))),
-            surfaceOp: .append)
+        surfaceOp: .append)
         // isError 缺省:拒绝。
         #expect(throws: SessionError.self) {
             try log.append(.toolResult(ToolResultData(
                 turn: 0, step: 0,
                 message: makeToolResult("c2", "结果"),
                 error: ToolResultError(name: "E", code: "X"))),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
     }
 
@@ -112,7 +112,7 @@ struct SessionLogAppendTests {
             try log.append(.developerMessage(DeveloperMessageData(
                 turn: 0, step: 0,
                 message: DeveloperMessage(id: "d1", content: [ContentBlock.toolAddition(ToolAdditionBlock(toolName: "search"))], source: .user))),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // 没新增、带 headerSeq:拒。
         #expect(throws: SessionError.self) {
@@ -120,7 +120,7 @@ struct SessionLogAppendTests {
                 turn: 0, step: 0,
                 message: DeveloperMessage(id: "d2", content: [ContentBlock.text(TextBlock(text: "指令"))], source: .user),
                 headerSeq: headerEvent.seq)),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // headerSeq 指向未来:拒。
         #expect(throws: SessionError.self) {
@@ -128,7 +128,7 @@ struct SessionLogAppendTests {
                 turn: 0, step: 0,
                 message: DeveloperMessage(id: "d3", content: [ContentBlock.toolAddition(ToolAdditionBlock(toolName: "search"))], source: .user),
                 headerSeq: try SessionSeq(log.seq.value + 3))),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // headerSeq 指向的头里没有这个工具:拒。
         #expect(throws: SessionError.self) {
@@ -136,7 +136,7 @@ struct SessionLogAppendTests {
                 turn: 0, step: 0,
                 message: DeveloperMessage(id: "d4", content: [ContentBlock.toolAddition(ToolAdditionBlock(toolName: "missing"))], source: .user),
                 headerSeq: headerEvent.seq)),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // 引用参数不是 JSON 对象的工具:拒。
         let broken = ToolSchema(name: "broken", description: "参数不是对象", parameters: .string("no"))
@@ -148,7 +148,7 @@ struct SessionLogAppendTests {
                 turn: 0, step: 0,
                 message: DeveloperMessage(id: "d5", content: [ContentBlock.toolAddition(ToolAdditionBlock(toolName: "broken"))], source: .user),
                 headerSeq: brokenHeader.seq)),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // 合法路径:唯一命中,通过。
         try log.append(.developerMessage(DeveloperMessageData(
@@ -158,7 +158,7 @@ struct SessionLogAppendTests {
                 ContentBlock.toolRemoval(ToolRemovalBlock(toolName: "search")),
             ], source: .user),
             headerSeq: headerEvent.seq)),
-            surfaceOp: .append)
+        surfaceOp: .append)
     }
 
     @Test("非 developer 消息不许带工具增删块;工具名不能为空")
@@ -170,13 +170,13 @@ struct SessionLogAppendTests {
                 id: "u1",
                 content: [ContentBlock.toolRemoval(ToolRemovalBlock(toolName: "search"))],
                 source: .user)),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         #expect(throws: SessionError.self) {
             try log.append(.developerMessage(DeveloperMessageData(
                 turn: 0, step: 0,
                 message: DeveloperMessage(id: "d1", content: [ContentBlock.toolAddition(ToolAdditionBlock(toolName: ""))], source: .user))),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
     }
 
@@ -209,7 +209,7 @@ struct SessionLogAppendTests {
             try log.append(.toolResult(ToolResultData(
                 turn: 0, step: 0,
                 message: ToolResultMessage(id: "t", content: [], source: ToolMessageSource(callId: "c1"), toolCallId: "其他"))),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
         // 助手消息缺 provider/model。
         #expect(throws: SessionError.self) {
@@ -217,7 +217,7 @@ struct SessionLogAppendTests {
                 turn: 0, step: 0,
                 message: AssistantMessage(id: "a", content: [], source: ModelMessageSource(provider: "", model: "")),
                 stream: [])),
-                surfaceOp: .append)
+            surfaceOp: .append)
         }
     }
 

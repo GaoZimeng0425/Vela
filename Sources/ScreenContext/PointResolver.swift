@@ -172,7 +172,7 @@ public enum LivePointHitTest {
     /// 纯函数(测试喂合成的窗口清单):清单前到后。`clickThrough`:对点击不存在的自家窗口号
     static func topmostForeignPID(at point: CGPoint, in windows: [[String: Any]], selfWindowBlocks: Bool,
                                   clickThrough: Set<CGWindowID>) -> pid_t? {
-        for window in windows {  // 前到后
+        for window in windows { // 前到后
             guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
@@ -211,13 +211,13 @@ public enum LivePointHitTest {
 
     /// 纯函数(测试喂合成的窗口清单):清单前到后
     static func topmostForeignWindowBounds(at point: CGPoint, in windows: [[String: Any]]) -> CGRect? {
-        for window in windows {  // 前到后
+        for window in windows { // 前到后
             guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
             else { continue }
-            if FrontmostApp.isSelf(pid) { continue }  // 自家的越过,看底下的
+            if FrontmostApp.isSelf(pid) { continue } // 自家的越过,看底下的
             return (window[kCGWindowLayer as String] as? Int) == 0 ? rect : nil
         }
         return nil

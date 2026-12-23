@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// 带图的请求该发给谁:包在决策模型外面。
 /// 请求里没图 → 决策模型;有图且配了能看图的模型 → 那个模型(它的客户端带着决策模型的其余配置);

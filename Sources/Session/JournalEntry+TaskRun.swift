@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 // 干活 Agent 一次运行的开场与收尾(ADR-0024 4.2 第 1、2 条;修订 ADR-0020 第 1 条):
 // 一次运行一个会话记录文件(会话种类 task),开场行记下这件任务从哪来,收尾行记下它交付的结果。

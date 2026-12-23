@@ -294,6 +294,7 @@ final class MockPasteboard: Pasteboarding, @unchecked Sendable {
     var currentText: String {
         lock.withLock { current.first { $0.type == "public.utf8-plain-text" }?.data.flatMap { String(data: $0, encoding: .utf8) } ?? "" }
     }
+
     var currentEntries: [PasteboardEntry] { lock.withLock { current } }
 }
 

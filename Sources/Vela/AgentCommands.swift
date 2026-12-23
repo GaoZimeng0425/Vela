@@ -58,7 +58,7 @@ final class AgentCommands {
     func startOver() async {
         switch await main.startOver() {
         case .done:
-            break  // 消息列表里已有「已重新开始」的提示,浮窗不再闪一下
+            break // 消息列表里已有「已重新开始」的提示,浮窗不再闪一下
         case .busy:
             status.show(.error("正在进行中:先按 Esc 停下来,再重新开始"))
         case .notSaved:

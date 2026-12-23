@@ -8,7 +8,6 @@ import Testing
 @MainActor
 @Suite("Phone settings wiring", .timeLimit(.minutes(1)))
 struct PhoneSettingsWiringTests {
-
     @Test("设置页:叫「手机」,排在 Webhook 与定时之后、界面预览之前")
     func page() {
         let pages = SettingsPage.allCases
@@ -79,7 +78,7 @@ struct PhoneSettingsWiringTests {
     }
 
     /// 64 位、每 16 位里有 10 个连续数字的令牌:系统出码器会把连续的数字单独成段
-    nonisolated private static let tokenWithDigitRuns = String(repeating: "0123456789abcdef", count: 4)
+    private nonisolated static let tokenWithDigitRuns = String(repeating: "0123456789abcdef", count: 4)
 
     /// 出码器给的图(每个模块 1 像素)读成模块图:自上而下,一行一个字符串
     private static func moduleRows(of code: CIImage) throws -> [String] {

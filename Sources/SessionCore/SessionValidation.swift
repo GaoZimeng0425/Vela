@@ -184,7 +184,7 @@ public func validateSessionEventData(_ event: SessionEvent, subject: String) thr
         if let defaults = data.header.adapterDefaults, defaults.isEmpty {
             throw SessionError.invalidPayload("\(subject) must omit empty adapterDefaults")
         }
-        // header.system 是退役字段(types.ts:268-271):EpochHeader 没有这个字段,类型已挡。
+    // header.system 是退役字段(types.ts:268-271):EpochHeader 没有这个字段,类型已挡。
     default:
         break
     }

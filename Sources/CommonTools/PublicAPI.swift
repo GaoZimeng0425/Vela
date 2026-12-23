@@ -1,8 +1,8 @@
-import Foundation
 import AgentCore
+import ComputerUse
+import Foundation
 import ScreenContext
 import ShortcutsBridge
-import ComputerUse
 
 // MARK: - 工具协议(值类型 ToolCall/ToolResult/ToolParam 定义在 AgentCore)
 
@@ -29,6 +29,7 @@ extension AgentTool {
         ToolSpec(name: name, description: description, parameters: parameters,
                  needsFreshObservation: needsFreshObservation, runsConcurrently: runsConcurrently)
     }
+
     public var interruptible: Bool { false }
     public var needsFreshObservation: Bool { true }
     public var runsConcurrently: Bool { false }
@@ -78,7 +79,7 @@ public struct ToolRegistry: ToolExecuting {
             RunScriptTool(runner: scripts, foreground: foreground),
             WaitScriptTool(),
         ]
-        if let finder { actions.append(FindControlTool(find: finder, context: context)) }  // 票 D1:定向查询
+        if let finder { actions.append(FindControlTool(find: finder, context: context)) } // 票 D1:定向查询
         let seeing: [any AgentTool] = vision.map { [LookTool(vision: $0, screenshot: screenshot), ReadImageTool(vision: $0)] } ?? []
         self.init(tools: actions + seeing)
     }

@@ -62,7 +62,7 @@ struct EntryEventTextTests {
             source: "schedule", seq: 3, recordedAt: 0, hops: 0, rootSeq: 3)
         #expect(EntryEventText.material(schedule) == nil)
         #expect(EntryEventText.mainAgentBody(schedule)
-                == "任务说明:整理早报\n来历:定时 morning,计划时刻 2026-12-14T09:00:00+08:00,补发(错过了准点)")
+            == "任务说明:整理早报\n来历:定时 morning,计划时刻 2026-12-14T09:00:00+08:00,补发(错过了准点)")
     }
 
     @Test("JSON 字符串里的 U+2028 / U+2029 写成 \\u2028 / \\u2029,不变成换行;来历里的名字换行变空格")
@@ -82,7 +82,7 @@ struct EntryEventTextTests {
 
     @Test("超过 32 KiB 截断:不切断字符,围栏外注明省略的字节数")
     func truncation() throws {
-        let text = String(repeating: "汉", count: 20_000)  // 每字 3 字节,共 60000
+        let text = String(repeating: "汉", count: 20_000) // 每字 3 字节,共 60000
         let (kept, omitted) = EntryEventText.truncated(text, limit: EntryEventText.materialLimit)
         #expect(kept.utf8.count == 32_766 && omitted == 60_000 - 32_766)
         let material = try #require(EntryEventText.material(webhook(.string(text))))

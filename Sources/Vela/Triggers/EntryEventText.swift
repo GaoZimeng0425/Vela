@@ -85,7 +85,7 @@ enum EntryEventText {
         for scalar in text.unicodeScalars {
             switch scalar.value {
             case 0x0A, 0x09: scalars.append(scalar)
-            case 0x0D: continue  // \r\n 留 \n,单个 \r 去掉
+            case 0x0D: continue // \r\n 留 \n,单个 \r 去掉
             case 0x2028, 0x2029: scalars.append("\n")
             case 0x00...0x1F, 0x7F...0x9F: continue
             case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: continue

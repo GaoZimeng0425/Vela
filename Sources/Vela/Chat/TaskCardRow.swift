@@ -95,7 +95,7 @@ struct TaskCardRow: View {
             }
             StageBadge(stage: entry?.stage)
         }
-        .modifier(HoverBrightenedText())  // 悬停时字亮一档(DESIGN.md「控件的状态」)
+        .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
         .contentShape(Rectangle())
     }
 

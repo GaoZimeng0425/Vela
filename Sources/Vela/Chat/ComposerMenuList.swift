@@ -36,15 +36,15 @@ struct ComposerMenuList: View {
             }
             .scrollIndicators(.automatic)
             .onChange(of: selectedID) { _, id in
-                if let id { proxy.scrollTo(id) }  // 不加锚点:已经看得见就不动,看不见才挪到最近的一边
+                if let id { proxy.scrollTo(id) } // 不加锚点:已经看得见就不动,看不见才挪到最近的一边
             }
         }
         .frame(maxHeight: Self.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
         // 内容先裁进圆角:滚动时高亮行贴着上下边也不露直角
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
-        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md))  // 同权限档下拉单:与输入卡片同一张玻璃
-        .onHover { model.setPointerInside($0) }  // 指针在弹窗上时输入框失焦不收(点击还在路上)
+        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md)) // 同权限档下拉单:与输入卡片同一张玻璃
+        .onHover { model.setPointerInside($0) } // 指针在弹窗上时输入框失焦不收(点击还在路上)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.active?.trigger == .skill ? "Skills" : "命令与 Skills")
     }
@@ -52,36 +52,36 @@ struct ComposerMenuList: View {
     private func row(_ item: ComposerSuggestion, highlighted: Bool) -> some View {
         // 不用 Button:点击手势不抢键盘焦点,输入框不失焦(失焦收起另有下一拍的缓冲,见 ComposerMenuModel.editingEnded)
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(item.title)
-                    .font(DesignTokens.Typography.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                Text(item.detail)
-                    .font(DesignTokens.Typography.caption)
+            Text(item.title)
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Text(item.detail)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if item.isCurrent {
+                Image(systemName: "checkmark")
+                    .font(DesignTokens.Typography.iconSm)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-                if item.isCurrent {
-                    Image(systemName: "checkmark")
-                        .font(DesignTokens.Typography.iconSm)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("当前")
-                }
+                    .accessibilityLabel("当前")
             }
-            // 行的内边距与权限档下拉单的行一致(上下 8、左 8、右 10)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
-            .padding(.leading, 8)
-            .padding(.trailing, 10)
-            .contentShape(Rectangle())
-            .onTapGesture { model.pick(item) }
-            .background(MenuRowHighlight(isOn: highlighted))
-            .onHover { over in if over { model.hover(item) } }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { model.pick(item) }
+        }
+        // 行的内边距与权限档下拉单的行一致(上下 8、左 8、右 10)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .contentShape(Rectangle())
+        .onTapGesture { model.pick(item) }
+        .background(MenuRowHighlight(isOn: highlighted))
+        .onHover { over in if over { model.hover(item) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.pick(item) }
     }
 
     /// 弹窗最高多高(约 8 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定

@@ -47,7 +47,7 @@ struct MCPHookCallTests {
 
     @Test("调一次:参数从 JSON 值转过去,回包的文字交回来")
     func callsTheTool() async throws {
-        let connection = FakeConnection(tools: []) { name in self.text("{\"block\": \"不许删\"}") }
+        let connection = FakeConnection(tools: []) { _ in self.text("{\"block\": \"不许删\"}") }
         let (client, _) = client(FakeConnector([.success(connection)]))
         let config = MCPConfig(servers: [server("lab")])
         let arguments = JSONValue.object(["tool": .string("click"), "step": .number(3), "nested": .object(["a": .bool(true)])])
@@ -123,7 +123,7 @@ struct MCPHookCallTests {
         let (client, _) = client(FakeConnector([.success(connection)]))
         let config = MCPConfig(servers: [server("lab")])
         let call = Task {
-            withUnsafeCurrentTask { $0?.cancel() }  // 一开工就已经被停止
+            withUnsafeCurrentTask { $0?.cancel() } // 一开工就已经被停止
             return try await client.callHook(server: "lab", tool: "check", arguments: .object([:]), within: .seconds(30),
                                              config: { config })
         }

@@ -29,7 +29,7 @@ struct PointingLoaderTests {
         #expect(loader.loaded == PointingLoader.Loaded(tool: .lasso, source: .key))
         loader.keyUp(.lasso)
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .toolbar))
-        loader.keyUp(.pin)  // 没按着的键松开:什么都不变
+        loader.keyUp(.pin) // 没按着的键松开:什么都不变
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .toolbar))
         loader.keyDown(.pin)
         loader.keyDown(.lasso)
@@ -134,7 +134,7 @@ struct PointingLoaderTests {
         #expect(beforeReset)
         loader.reset()
         #expect(loader == PointingLoader())
-        loader.keyUp(.lasso)  // 上一场按下的键这一场才松开
+        loader.keyUp(.lasso) // 上一场按下的键这一场才松开
         loader.keyDown(.pin)
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .key))
     }

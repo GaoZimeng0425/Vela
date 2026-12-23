@@ -2,11 +2,9 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import GRPCProtobuf
-import RemoteBridge
 import RemoteBridgeProto
-import TestWaits
 import Testing
-
+import TestWaits
 @testable import RemoteBridge
 
 /// 任务服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot 的组成、卡变推整份
@@ -15,7 +13,6 @@ import Testing
 @Suite(.timeLimit(.minutes(2)))
 @MainActor
 struct RemoteTaskServiceTests {
-
     // MARK: - 造件
 
     /// 数据源的假件:一份可改的卡,变化时叫订阅方;停止与一步全文照适配器的分寸回
@@ -150,7 +147,7 @@ struct RemoteTaskServiceTests {
         ) { response in
             do {
                 for try await _ in response.messages {}
-                return nil  // OK 收尾
+                return nil // OK 收尾
             } catch let error as RPCError {
                 var reason = String(error.message.prefix(while: { $0 != ":" }))
                 if let status = try? error.unpackGoogleRPCStatus(),
@@ -197,7 +194,7 @@ struct RemoteTaskServiceTests {
                 Issue.record("首条应是 snapshot")
                 return ""
             }
-            #expect(snapshot.cards.map(\.taskID) == ["u-1", "u-2", "f-3", "f-4"])  // 按建卡先后,已结束只带最近的 2 张
+            #expect(snapshot.cards.map(\.taskID) == ["u-1", "u-2", "f-3", "f-4"]) // 按建卡先后,已结束只带最近的 2 张
             #expect(snapshot.moreFinished)
             return snapshot.nextCursor
         }
@@ -310,7 +307,7 @@ struct RemoteTaskServiceTests {
         }
         #expect(await TestWaits.untilOnMain { service.hasOpenStreams })
         service.shutdown()
-        service.shutdown()  // 幂等
+        service.shutdown() // 幂等
         let ended = try await outcome
         let (code, reason) = try #require(ended, "停机后流应以错误收尾,不以 OK")
         #expect(code == .unavailable)
@@ -327,7 +324,7 @@ struct RemoteTaskServiceTests {
         let (server, port, service) = try await makeServer(source: source)
         defer { server.stop() }
         let token = "test-token"
-        let exhaustedCursor = service.cursor("f-1")  // 边界 = 最早一张:已翻到尽头
+        let exhaustedCursor = service.cursor("f-1") // 边界 = 最早一张:已翻到尽头
 
         try await withClient(port: port, token: token) { tasks in
             // 第一页(缺省 limit):最近的 2 张,旧 → 新
@@ -374,7 +371,7 @@ struct RemoteTaskServiceTests {
 
         // 重启的模拟:另一个服务实例带另一个启动标识,照真编法造一个游标;回到本服务用 → 标识对不上
         let staleCursor = RemoteTaskService(source: FakeSource(finished)).cursor("f-2")
-        let exhaustedCursor = service.cursor("f-1")  // 边界在本服务里认得出(同一次启动)
+        let exhaustedCursor = service.cursor("f-1") // 边界在本服务里认得出(同一次启动)
 
         try await withClient(port: port, token: token) { tasks in
             // 空页、more = false(翻到了尽头再翻)
@@ -417,7 +414,7 @@ struct RemoteTaskServiceTests {
                 request: GRPCCore.ClientRequest(message: .with { $0.taskID = "t-1" }, metadata: self.metadata(token)),
                 options: self.options)
             #expect(reply.card.taskID == "t-1")
-            #expect(reply.card.steps.count == 25)  // 整份:全部步进,不截尾部
+            #expect(reply.card.steps.count == 25) // 整份:全部步进,不截尾部
             #expect(reply.card.version == 3)
 
             for (taskID, code, reason) in [("t-x", RPCError.Code.notFound, "no_such_task"),
@@ -469,7 +466,7 @@ struct RemoteTaskServiceTests {
                 #expect(error.code == .internalError)
                 #expect(error.message.hasPrefix("internal: "))
             }
-            #expect(await TestWaits.untilOnMain { source.stopped == ["t-run"] })  // 没有多发一次
+            #expect(await TestWaits.untilOnMain { source.stopped == ["t-run"] }) // 没有多发一次
             // 已结束:发出之前就拒,不落到停止那一路
             do {
                 _ = try await tasks.stopTask(
@@ -498,7 +495,7 @@ struct RemoteTaskServiceTests {
             } catch let error as RPCError {
                 #expect(error.code == .invalidArgument)
             }
-            #expect(await TestWaits.untilOnMain { source.stopped == ["t-run"] })  // 已发出之外的两处都拒在闸外
+            #expect(await TestWaits.untilOnMain { source.stopped == ["t-run"] }) // 已发出之外的两处都拒在闸外
         }
     }
 

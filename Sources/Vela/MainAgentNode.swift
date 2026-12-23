@@ -1,5 +1,5 @@
-import Foundation
 import EventCore
+import Foundation
 import Session
 
 /// 主 Agent 的节点适配器(ADR-0024 4.3 第 4 条):事件一到就收下、立即返回,自己分流——

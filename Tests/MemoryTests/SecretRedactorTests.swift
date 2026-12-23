@@ -355,7 +355,7 @@ struct SecretRedactorTimingTests {
         let clock = ContinuousClock()
         let small = input.make(64 * 1024)
         let large = input.make(256 * 1024)
-        _ = SecretRedactor.redact(small)  // 预热(正则编译、缓存)
+        _ = SecretRedactor.redact(small) // 预热(正则编译、缓存)
         let smallTime = max(clock.measure { _ = SecretRedactor.redact(small) }, .milliseconds(5))
         let largeTime = clock.measure { _ = SecretRedactor.redact(large) }
         #expect(largeTime < smallTime * 8, "64KB \(smallTime),256KB \(largeTime)")

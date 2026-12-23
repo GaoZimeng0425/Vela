@@ -32,7 +32,7 @@ public struct WhoisVerifier: Sendable {
     public func verify(ip: String) async throws -> Bool {
         if isLoopbackIP(ip) { return true }
         let text = try await runProcess(command + [ip], timeout: timeout)
-        guard let user = Self.parseUser(text) else { return false }  // 解析不出用户:当未知对端
+        guard let user = Self.parseUser(text) else { return false } // 解析不出用户:当未知对端
         if let expected = expectedUser {
             return user == expected
         }
@@ -156,15 +156,15 @@ private final class Watchdog: @unchecked Sendable {
 
     func arm(pid: Int32, after timeout: Duration, onTimeout: @escaping @Sendable () -> Void) {
         let new = Task<Void, Never> {
-            if (try? await Task.sleep(for: timeout)) == nil { return }  // 睡到一半被取消:进程先退了
+            if (try? await Task.sleep(for: timeout)) == nil { return } // 睡到一半被取消:进程先退了
             onTimeout()
             kill(pid, SIGTERM)
-            if (try? await Task.sleep(for: Self.escalationGrace)) == nil { return }  // 这一会儿退了
+            if (try? await Task.sleep(for: Self.escalationGrace)) == nil { return } // 这一会儿退了
             kill(pid, SIGKILL)
         }
         lock.lock()
         if finished {
-            new.cancel()  // 退出回调已经先跑过:装上去就没人取消了
+            new.cancel() // 退出回调已经先跑过:装上去就没人取消了
         } else {
             task = new
         }

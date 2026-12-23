@@ -2,10 +2,8 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
 import GRPCProtobuf
-import RemoteBridge
 import RemoteBridgeProto
 import Testing
-
 @testable import RemoteBridge
 
 /// 命令服务(真服务端 + 真客户端,只绑回环、端口内核分配):八条调用每一种结果与契约的
@@ -14,7 +12,6 @@ import Testing
 @Suite(.timeLimit(.minutes(2)))
 @MainActor
 struct RemoteCommandServiceTests {
-
     // MARK: - 造件
 
     /// 数据源的假件:各结局可摆,调用记下(摆与读都走 @MainActor 的口,客户端闭包是 @Sendable)
@@ -154,7 +151,7 @@ struct RemoteCommandServiceTests {
         #expect(busyCode.0 == .failedPrecondition && busyCode.1 == "busy")
         let notSavedCode = try #require(notSaved, "notSaved 应被拒")
         #expect(notSavedCode.0 == .internalError && notSavedCode.1 == "not_saved")
-        #expect(startOverCount == 3)  // 三次都落到了数据源(做成也要做)
+        #expect(startOverCount == 3) // 三次都落到了数据源(做成也要做)
     }
 
     // MARK: - ListResumable

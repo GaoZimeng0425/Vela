@@ -68,7 +68,7 @@ extension PlanCalls {
     public var hookInput: JSONValue {
         .object(["step": .number(Double(step)), "calls": .array(calls.map(HookWire.json)),
                  "declarations": .array(declarations.map { .object(["needsFreshObservation": .bool($0.needsFreshObservation),
-                                                                     "runsConcurrently": .bool($0.runsConcurrently)]) })])
+                                                                    "runsConcurrently": .bool($0.runsConcurrently)]) })])
     }
 }
 
@@ -374,37 +374,37 @@ private enum HookWireMounts {
         InputDidArrive.name: { events, hook, caller in
             events.on(hook) { (event: InputDidArrive) -> AddedEntries in
                 try await HookWire.reply(caller, event: InputDidArrive.name, input: event.hookInput,
-                                     decode: { AddedEntries(hookJSON: $0) })
+                                         decode: { AddedEntries(hookJSON: $0) })
             }
         },
         StepBoundary.name: { events, hook, caller in
             events.on(hook) { (event: StepBoundary) -> StepDecision in
                 try await HookWire.reply(caller, event: StepBoundary.name, input: event.hookInput,
-                                     decode: { StepDecision(hookJSON: $0) })
+                                         decode: { StepDecision(hookJSON: $0) })
             }
         },
         CompactionWillRun.name: { events, hook, caller in
             events.on(hook) { (event: CompactionWillRun) -> CompactionDecision in
                 try await HookWire.reply(caller, event: CompactionWillRun.name, input: event.hookInput,
-                                     decode: { CompactionDecision(hookJSON: $0) })
+                                         decode: { CompactionDecision(hookJSON: $0) })
             }
         },
         ObservationWillRecord.name: { events, hook, caller in
             events.on(hook) { (event: ObservationWillRecord) -> ObservationEdit in
                 try await HookWire.reply(caller, event: ObservationWillRecord.name, input: event.hookInput,
-                                     decode: { ObservationEdit(hookJSON: $0) })
+                                         decode: { ObservationEdit(hookJSON: $0) })
             }
         },
         RequestWillSend.name: { events, hook, caller in
             events.on(hook) { (event: RequestWillSend) -> RequestControls in
                 try await HookWire.reply(caller, event: RequestWillSend.name, input: event.hookInput,
-                                     decode: { RequestControls(hookJSON: $0) })
+                                         decode: { RequestControls(hookJSON: $0) })
             }
         },
         RequestDidFail.name: { events, hook, caller in
             events.on(hook) { (event: RequestDidFail) -> RetryDecision in
                 try await HookWire.reply(caller, event: RequestDidFail.name, input: event.hookInput,
-                                     decode: { RetryDecision(hookJSON: $0) })
+                                         decode: { RetryDecision(hookJSON: $0) })
             }
         },
         ReplyWillRecord.name: { events, hook, caller in
@@ -419,25 +419,25 @@ private enum HookWireMounts {
         PlanCalls.name: { events, hook, caller in
             events.on(hook) { (event: PlanCalls) -> CallPlan in
                 try await HookWire.reply(caller, event: PlanCalls.name, input: event.hookInput,
-                                     decode: { CallPlan(hookJSON: $0, total: event.calls.count) })
+                                         decode: { CallPlan(hookJSON: $0, total: event.calls.count) })
             }
         },
         CallWillExecute.name: { events, hook, caller in
             events.on(hook) { (event: CallWillExecute) -> CallBlock in
                 try await HookWire.reply(caller, event: CallWillExecute.name, input: event.hookInput,
-                                     decode: { CallBlock(hookJSON: $0) })
+                                         decode: { CallBlock(hookJSON: $0) })
             }
         },
         ResultWillRecord.name: { events, hook, caller in
             events.on(hook) { (event: ResultWillRecord) -> ResultEdit in
                 try await HookWire.reply(caller, event: ResultWillRecord.name, input: event.hookInput,
-                                     decode: { ResultEdit(hookJSON: $0) })
+                                         decode: { ResultEdit(hookJSON: $0) })
             }
         },
         TurnWillEnd.name: { events, hook, caller in
             events.on(hook) { (event: TurnWillEnd) -> TurnEndDecision in
                 try await HookWire.reply(caller, event: TurnWillEnd.name, input: event.hookInput,
-                                     decode: { TurnEndDecision(hookJSON: $0) })
+                                         decode: { TurnEndDecision(hookJSON: $0) })
             }
         },
         TurnDidEnd.name: { events, hook, caller in

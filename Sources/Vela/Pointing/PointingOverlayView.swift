@@ -6,12 +6,12 @@ import StatusSurface
 /// 笔迹与记号画在任意桌面内容上,不是玻璃上的白阶(`DESIGN.md` 的白阶令牌只管玻璃卡上那几层,
 /// 换不到这一层),不透明度就地具名,便于评审对照。
 private enum InkAlpha {
-    static let inFlightStroke: CGFloat = 0.8   // 进行中的圈选笔画
-    static let finishedLoop: CGFloat = 0.35    // 画完的圈,留到会话结束
-    static let markerBackdrop: CGFloat = 0.65  // 记号胶囊的底(黑)
-    static let markerBorder: CGFloat = 0.2     // 记号胶囊一圈细边(白)
-    static let markerLabel: CGFloat = 0.7      // 记号里「角色「标签」」的白
-    static let strokeHalo: CGFloat = 0.7      // 笔迹下面那层黑边的浓度(按笔迹自己的浓度等比)
+    static let inFlightStroke: CGFloat = 0.8 // 进行中的圈选笔画
+    static let finishedLoop: CGFloat = 0.35 // 画完的圈,留到会话结束
+    static let markerBackdrop: CGFloat = 0.65 // 记号胶囊的底(黑)
+    static let markerBorder: CGFloat = 0.2 // 记号胶囊一圈细边(白)
+    static let markerLabel: CGFloat = 0.7 // 记号里「角色「标签」」的白
+    static let strokeHalo: CGFloat = 0.7 // 笔迹下面那层黑边的浓度(按笔迹自己的浓度等比)
 }
 
 /// 覆盖窗的内容视图(每块屏的层装一个):收鼠标手势(图钉 / 圈选)、画进行中的笔画、
@@ -36,7 +36,7 @@ final class PointingOverlayView: NSView {
 
     // 屏上留着的东西(overlay 推过来;进行中的笔画只有自己知道)
     private var finishedLoops: [[CGPoint]] = []
-    private var finishedFrames: [CGRect] = []  // 截图截过的框,留到会话结束
+    private var finishedFrames: [CGRect] = [] // 截图截过的框,留到会话结束
     private var markers: [Int: PointingMarker] = [:]
 
     /// 描边宽度:`DESIGN.md` 没有对应的令牌(它只管玻璃卡上的东西),这里照工单定死
@@ -56,7 +56,7 @@ final class PointingOverlayView: NSView {
     // MARK: - 手势
 
     override func mouseDown(with event: NSEvent) {
-        guard let tool = loadedTool?(), let height = primaryHeight?() else { return }  // 没装填到不了这里:穿透着
+        guard let tool = loadedTool?(), let height = primaryHeight?() else { return } // 没装填到不了这里:穿透着
         pressedAt = PointingOverlay.screenPoint(fromAppKit: appKitPoint(of: event), primaryHeight: height)
         pressTool = tool
         stroke = []
@@ -74,16 +74,16 @@ final class PointingOverlayView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         defer { discardInFlight() }
-        guard !cancelled, let tool = pressTool, let pressedAt else { return }  // 作废过的松开不算数
+        guard !cancelled, let tool = pressTool, let pressedAt else { return } // 作废过的松开不算数
         // 按下点与笔画在 mouseDown / dragged 时已换算成屏幕点,这里只做判定
         let gesture = PointingOverlay.gesture(tool: tool, pressedAt: pressedAt, stroke: stroke)
         switch gesture {
         case .lasso(let loop):
-            finishedLoops.append(loop)  // 圈的轮廓留到会话结束,用户看得到自己圈了什么
+            finishedLoops.append(loop) // 圈的轮廓留到会话结束,用户看得到自己圈了什么
         case .screenshot(let frame):
-            finishedFrames.append(frame)  // 截过的框留到会话结束,用户看得到自己截了哪块
+            finishedFrames.append(frame) // 截过的框留到会话结束,用户看得到自己截了哪块
         case .pin, .screenshotWindow:
-            break  // 没有轮廓可留;记号由记号那步放
+            break // 没有轮廓可留;记号由记号那步放
         }
         needsDisplay = true
         onGestureDone?(gesture)
@@ -188,7 +188,7 @@ final class PointingOverlayView: NSView {
         guard !markers.isEmpty, let window, let height = primaryHeight?() else { return }
         for marker in markers.values.sorted(by: { $0.ordinal < $1.ordinal }) {
             let appKit = PointingOverlay.appKitPoint(fromScreen: marker.gesture.anchor, primaryHeight: height)
-            guard window.frame.contains(appKit) else { continue }  // 别的屏的记号由那块屏的层画
+            guard window.frame.contains(appKit) else { continue } // 别的屏的记号由那块屏的层画
             let base = window.convertFromScreen(NSRect(origin: appKit, size: .zero)).origin
             drawMarker(marker, at: convert(base, from: nil))
         }
@@ -266,7 +266,7 @@ final class PointingOverlayView: NSView {
         let image = NSImage(size: symbol.size)
         image.lockFocus()
         let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)  // 影子的浓度不在令牌里,指针要可见
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.6) // 影子的浓度不在令牌里,指针要可见
         shadow.shadowOffset = NSSize(width: 0, height: -1)
         shadow.shadowBlurRadius = 1
         shadow.set()

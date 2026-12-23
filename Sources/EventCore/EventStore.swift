@@ -82,36 +82,36 @@ public final class EventStore: Sendable {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1-events-deliveries-cursors") { db in
             try db.execute(sql: """
-                CREATE TABLE event (
-                    seq INTEGER PRIMARY KEY,
-                    source TEXT NOT NULL,
-                    id TEXT NOT NULL,
-                    type TEXT NOT NULL,
-                    subject TEXT,
-                    summary TEXT NOT NULL,
-                    body TEXT NOT NULL,
-                    link TEXT,
-                    occurredAt DOUBLE NOT NULL,
-                    recordedAt DOUBLE NOT NULL,
-                    hops INTEGER NOT NULL,
-                    rootSeq INTEGER NOT NULL
-                );
-                CREATE UNIQUE INDEX event_source_id ON event(source, id);
-                CREATE INDEX event_type ON event(type);
-                CREATE INDEX event_rootSeq ON event(rootSeq);
-                CREATE TABLE delivery (
-                    node TEXT NOT NULL,
-                    seq INTEGER NOT NULL REFERENCES event(seq),
-                    state TEXT NOT NULL,
-                    reason TEXT,
-                    PRIMARY KEY (node, seq)
-                );
-                CREATE INDEX delivery_node_state ON delivery(node, state, seq);
-                CREATE TABLE cursor (
-                    node TEXT PRIMARY KEY,
-                    seq INTEGER NOT NULL
-                );
-                """)
+            CREATE TABLE event (
+                seq INTEGER PRIMARY KEY,
+                source TEXT NOT NULL,
+                id TEXT NOT NULL,
+                type TEXT NOT NULL,
+                subject TEXT,
+                summary TEXT NOT NULL,
+                body TEXT NOT NULL,
+                link TEXT,
+                occurredAt DOUBLE NOT NULL,
+                recordedAt DOUBLE NOT NULL,
+                hops INTEGER NOT NULL,
+                rootSeq INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX event_source_id ON event(source, id);
+            CREATE INDEX event_type ON event(type);
+            CREATE INDEX event_rootSeq ON event(rootSeq);
+            CREATE TABLE delivery (
+                node TEXT NOT NULL,
+                seq INTEGER NOT NULL REFERENCES event(seq),
+                state TEXT NOT NULL,
+                reason TEXT,
+                PRIMARY KEY (node, seq)
+            );
+            CREATE INDEX delivery_node_state ON delivery(node, state, seq);
+            CREATE TABLE cursor (
+                node TEXT PRIMARY KEY,
+                seq INTEGER NOT NULL
+            );
+            """)
         }
         return migrator
     }
@@ -150,12 +150,12 @@ public final class EventStore: Sendable {
                 let stamped = SubscriberEvent(event, source: source, seq: seq, recordedAt: recordedAt,
                                               hops: hops, rootSeq: rootSeq ?? seq)
                 try db.execute(sql: """
-                    INSERT INTO event (seq, source, id, type, subject, summary, body, link, occurredAt, recordedAt, hops, rootSeq)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, arguments: [
-                        seq, source, stamped.id, stamped.type, stamped.subject, summary, body,
-                        stamped.link?.absoluteString, stamped.occurredAt, recordedAt, hops, stamped.rootSeq,
-                    ])
+                INSERT INTO event (seq, source, id, type, subject, summary, body, link, occurredAt, recordedAt, hops, rootSeq)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [
+                    seq, source, stamped.id, stamped.type, stamped.subject, summary, body,
+                    stamped.link?.absoluteString, stamped.occurredAt, recordedAt, hops, stamped.rootSeq,
+                ])
                 for node in targets {
                     try db.execute(sql: "INSERT INTO delivery (node, seq, state) VALUES (?, ?, ?)",
                                    arguments: [node, seq, DeliveryState.pending.rawValue])
@@ -165,7 +165,7 @@ public final class EventStore: Sendable {
             if stamped != nil { writes.send(()) }
             return stamped
         } catch let error as DatabaseError where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE {
-            return nil  // 并发写入撞上唯一索引:同样算重复
+            return nil // 并发写入撞上唯一索引:同样算重复
         }
     }
 
@@ -195,9 +195,9 @@ public final class EventStore: Sendable {
             try db.execute(sql: "UPDATE delivery SET state = ?, reason = ? WHERE node = ? AND seq = ?",
                            arguments: [state.rawValue, reason, node, seq])
             try db.execute(sql: """
-                INSERT INTO cursor (node, seq) VALUES (?, ?)
-                ON CONFLICT(node) DO UPDATE SET seq = MAX(seq, excluded.seq)
-                """, arguments: [node, seq])
+            INSERT INTO cursor (node, seq) VALUES (?, ?)
+            ON CONFLICT(node) DO UPDATE SET seq = MAX(seq, excluded.seq)
+            """, arguments: [node, seq])
         }
         writes.send(())
     }
@@ -213,9 +213,9 @@ public final class EventStore: Sendable {
             try db.execute(sql: "UPDATE delivery SET state = ?, reason = ? WHERE node = ? AND state = ? AND seq <= ?",
                            arguments: [DeliveryState.failed.rawValue, reason, node, DeliveryState.pending.rawValue, boundary])
             try db.execute(sql: """
-                INSERT INTO cursor (node, seq) VALUES (?, ?)
-                ON CONFLICT(node) DO UPDATE SET seq = MAX(seq, excluded.seq)
-                """, arguments: [node, last])
+            INSERT INTO cursor (node, seq) VALUES (?, ?)
+            ON CONFLICT(node) DO UPDATE SET seq = MAX(seq, excluded.seq)
+            """, arguments: [node, last])
             return seqs.count
         }
         if changed > 0 { writes.send(()) }
@@ -245,9 +245,9 @@ public final class EventStore: Sendable {
         try db.read { db in
             let filter = onlyPending ? "AND d.state = '\(DeliveryState.pending.rawValue)'" : ""
             let rows = try Row.fetchAll(db, sql: """
-                SELECT d.node, d.state, d.reason, e.* FROM delivery d JOIN event e ON e.seq = d.seq
-                WHERE d.node = ? AND d.seq >= ? \(filter) ORDER BY d.seq LIMIT ?
-                """, arguments: [node, fromSeq, limit])
+            SELECT d.node, d.state, d.reason, e.* FROM delivery d JOIN event e ON e.seq = d.seq
+            WHERE d.node = ? AND d.seq >= ? \(filter) ORDER BY d.seq LIMIT ?
+            """, arguments: [node, fromSeq, limit])
             return rows.compactMap { row in
                 guard let delivery = Self.delivery(row) else { return nil }
                 return (delivery, Result { try Self.event(row) }.mapError { $0 as? UnreadableEventError ?? .init(reason: "\($0)") })

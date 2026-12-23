@@ -1,5 +1,5 @@
-import Testing
 import AppKit
+import Testing
 @testable import StatusSurface
 
 // MARK: - 假时钟
@@ -50,7 +50,7 @@ final class ManualScheduler: DelayScheduling {
 
 @MainActor
 final class FakePanel: SurfacePaneling {
-        var ignoredMouseEvents: [Bool] = []
+    var ignoredMouseEvents: [Bool] = []
     let configuration: PanelRequest
     var isVisible = false
     var alphaValue: CGFloat = 1
@@ -101,10 +101,12 @@ final class FakePointerPoller: PointerPolling {
         isRunning = true
         onTick = tick
     }
+
     func stop() {
         isRunning = false
         onTick = nil
     }
+
     func tick() { onTick?() }
 }
 
@@ -294,23 +296,23 @@ struct StatusPanelControllerTests {
                                         cardHit: { card.contains($0) })
         controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
         let panel = factory.panels[0]
-        #expect(panel.ignoredMouseEvents.last == false)  // 出按钮:先整块可点
+        #expect(panel.ignoredMouseEvents.last == false) // 出按钮:先整块可点
 
-        pointer.location = NSPoint(x: 10, y: 10)  // 卡外(出血区):穿透,点击落到底下的应用
+        pointer.location = NSPoint(x: 10, y: 10) // 卡外(出血区):穿透,点击落到底下的应用
         poller.tick()
         #expect(panel.ignoredMouseEvents.last == true)
         let afterOut = panel.ignoredMouseEvents.count
-        poller.tick()                               // 没变:不重复设
+        poller.tick() // 没变:不重复设
         #expect(panel.ignoredMouseEvents.count == afterOut)
 
-        pointer.location = NSPoint(x: 150, y: 120)  // 移进卡片:可点
+        pointer.location = NSPoint(x: 150, y: 120) // 移进卡片:可点
         poller.tick()
         #expect(panel.ignoredMouseEvents.last == false)
-        pointer.location = NSPoint(x: 400, y: 120)  // 再移出
+        pointer.location = NSPoint(x: 400, y: 120) // 再移出
         poller.tick()
         #expect(panel.ignoredMouseEvents.last == true)
 
-        controller.model.denyAction?()              // 离开放行形态:停拍、整块穿透
+        controller.model.denyAction?() // 离开放行形态:停拍、整块穿透
         #expect(!poller.isRunning)
         let afterDeny = panel.ignoredMouseEvents.count
         poller.tick()
@@ -323,9 +325,9 @@ struct StatusPanelControllerTests {
         let measured = CGRect(x: 1, y: 2, width: 3, height: 4)
         model.cardFrame = measured
         model.showGateButtons = true
-        #expect(model.cardFrame == .zero)  // 换形状:旧位置作废,量到前整块可点
+        #expect(model.cardFrame == .zero) // 换形状:旧位置作废,量到前整块可点
         model.cardFrame = measured
-        model.showGateButtons = true       // 值没变:不作废
+        model.showGateButtons = true // 值没变:不作废
         #expect(model.cardFrame == measured)
         model.showGateButtons = false
         #expect(model.cardFrame == .zero)
@@ -349,11 +351,11 @@ struct StatusPanelControllerTests {
 
         // 父视图左下原点:卡片占 y 36...76(= 100 - 24 - 40 ... 100 - 24)
         #expect(container.hitTest(NSPoint(x: 100, y: 56)) != nil)
-        #expect(container.hitTest(NSPoint(x: 5, y: 5)) == nil)      // 左下出血
-        #expect(container.hitTest(NSPoint(x: 100, y: 90)) == nil)   // 卡片上方出血
-        #expect(container.hitTest(NSPoint(x: 31, y: 37)) == nil)     // 圆角外的角落
+        #expect(container.hitTest(NSPoint(x: 5, y: 5)) == nil) // 左下出血
+        #expect(container.hitTest(NSPoint(x: 100, y: 90)) == nil) // 卡片上方出血
+        #expect(container.hitTest(NSPoint(x: 31, y: 37)) == nil) // 圆角外的角落
 
-        container.hitRegion = nil  // 没报卡片位置:整块都可点
+        container.hitRegion = nil // 没报卡片位置:整块都可点
         #expect(container.hitTest(NSPoint(x: 5, y: 5)) != nil)
     }
 
@@ -434,12 +436,12 @@ struct StatusPanelControllerTests {
         #expect(scheduler.pendingLabels == ["errorReset"])
         #expect(factory.panels[0].isVisible)
 
-        scheduler.advance(by: 10)  // 10s 自动回 idle → 排定淡出
+        scheduler.advance(by: 10) // 10s 自动回 idle → 排定淡出
         #expect(scheduler.pendingLabels == ["fade"])
         #expect(factory.panels[0].fadeOutCount == 0)
         #expect(factory.panels[0].isVisible)
 
-        scheduler.advance(by: 5)   // 5s 后开始淡出
+        scheduler.advance(by: 5) // 5s 后开始淡出
         factory.panels[0].completeFades()
         #expect(factory.panels[0].orderOutCount == 1)
         #expect(scheduler.pendingLabels.isEmpty)
@@ -466,8 +468,8 @@ struct StatusPanelControllerTests {
         let controller = makeController(scheduler: scheduler, factory: factory)
 
         controller.show(.dictating(partial: "一"))
-        controller.show(.idle)                    // 淡出挂起(5s 内)
-        controller.show(.dictating(partial: "二"))  // 热键重按,打断淡出
+        controller.show(.idle) // 淡出挂起(5s 内)
+        controller.show(.dictating(partial: "二")) // 热键重按,打断淡出
         scheduler.advance(by: 60)
 
         #expect(scheduler.pendingLabels.isEmpty)
@@ -484,11 +486,11 @@ struct StatusPanelControllerTests {
 
         controller.show(.dictating(partial: "一"))
         controller.show(.idle)
-        scheduler.advance(by: 5)                  // 淡出已启动、未完成
+        scheduler.advance(by: 5) // 淡出已启动、未完成
         #expect(factory.panels[0].fadeOutCount == 1)
 
         controller.show(.dictating(partial: "二"))
-        factory.panels[0].completeFades()         // 迟到的完成回调
+        factory.panels[0].completeFades() // 迟到的完成回调
 
         #expect(factory.panels[0].orderOutCount == 0)
         #expect(factory.panels[0].isVisible)
@@ -512,8 +514,8 @@ struct StatusPanelControllerTests {
         let controller = makeController(scheduler: scheduler, factory: factory)
 
         controller.show(.idle)
-        #expect(factory.requests.isEmpty)      // 面板未创建
-        #expect(scheduler.pendingLabels.isEmpty)  // 无定时器
+        #expect(factory.requests.isEmpty) // 面板未创建
+        #expect(scheduler.pendingLabels.isEmpty) // 无定时器
     }
 
     @Test func menuTitleSinkReceivesPhaseTitles() {
@@ -547,13 +549,13 @@ struct StatusPanelControllerTests {
         #expect(container.anchorFrame == a)
 
         target = b
-        controller.show(.thinking(detail: ""))  // 会话进行中:鼠标换屏也不跟着跳
+        controller.show(.thinking(detail: "")) // 会话进行中:鼠标换屏也不跟着跳
         #expect(container.anchorFrame == a)
 
         controller.show(.idle)
-        controller.show(.dictating(partial: ""))  // 新会话:到鼠标所在屏
+        controller.show(.dictating(partial: "")) // 新会话:到鼠标所在屏
         #expect(container.anchorFrame == b)
-        #expect(factory.panels.count == 1)  // 仍是同一个面板,只换锚点
+        #expect(factory.panels.count == 1) // 仍是同一个面板,只换锚点
     }
 
     @Test func errorThenNewSessionReanchorsAndClears() throws {
@@ -563,9 +565,9 @@ struct StatusPanelControllerTests {
         var target = a
         let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { target })
         controller.show(.dictating(partial: ""))
-        controller.show(.error("注入失败"))  // 听写失败只发 error,10s 后才自动回 idle
+        controller.show(.error("注入失败")) // 听写失败只发 error,10s 后才自动回 idle
         target = b
-        controller.show(.dictating(partial: ""))  // 10s 内在另一块屏重说:算新会话
+        controller.show(.dictating(partial: "")) // 10s 内在另一块屏重说:算新会话
         let container = try #require(factory.contentViews.first as? PanelContentContainerView)
         #expect(container.anchorFrame == b)
     }

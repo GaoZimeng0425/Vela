@@ -267,9 +267,10 @@ private final class Registration: @unchecked Sendable {
         weak var session: SessionLog?
         var cell: UnitCell
     }
+
     /// 每场会话一格,按会话对象存(DSH 用 WeakMap 按对象存,index.ts:252):同 id 的两份独立日志
     /// (活着的、回放用的、临时构造的)各折各的,一份日志的状态不会折进另一份。
-    nonisolated(unsafe) private var cells: [ObjectIdentifier: Entry] = [:]
+    private nonisolated(unsafe) var cells: [ObjectIdentifier: Entry] = [:]
     /// 活登记数;0 表示已释放的前身。
     nonisolated(unsafe) var refs: Int = 1
 
@@ -330,15 +331,15 @@ public final class SessionProjectionRegistry: Sendable {
     /// 登记手柄的读取与注销也走这把锁(同文件可达,故 fileprivate)。
     fileprivate let lock = NSRecursiveLock()
     /// 键 → 单元;DSH 的 Map 保插入序,这里另存一份键序驱动遍历与通知顺序。
-    nonisolated(unsafe) private var registrations: [String: Registration] = [:]
-    nonisolated(unsafe) private var registrationOrder: [String] = []
+    private nonisolated(unsafe) var registrations: [String: Registration] = [:]
+    private nonisolated(unsafe) var registrationOrder: [String] = []
     /// 稳定的摘要键集合;键表一变就作废(index.ts:285)。
-    nonisolated(unsafe) private var summaryKeySet: Set<String>?
-    nonisolated(unsafe) private var listeners: [(id: UInt64, handler: ProjectionChangeListener)] = []
-    nonisolated(unsafe) private var eventListeners: [(id: UInt64, handler: ProjectionEventChangeListener)] = []
-    nonisolated(unsafe) private var nextListenerID: UInt64 = 0
+    private nonisolated(unsafe) var summaryKeySet: Set<String>?
+    private nonisolated(unsafe) var listeners: [(id: UInt64, handler: ProjectionChangeListener)] = []
+    private nonisolated(unsafe) var eventListeners: [(id: UInt64, handler: ProjectionEventChangeListener)] = []
+    private nonisolated(unsafe) var nextListenerID: UInt64 = 0
     /// 热驱动出错时的去处;nil 表示只包含。
-    nonisolated(unsafe) private var driveErrorHandler: (@Sendable (SessionLog, SessionEvent, Error) -> Void)?
+    private nonisolated(unsafe) var driveErrorHandler: (@Sendable (SessionLog, SessionEvent, Error) -> Void)?
 
     /// 建登记处并接到一个 store 上:每场会话经 store 的事件观察者接上热驱动。登记处建得比某些会话
     /// 晚时,store 的观察者会把已经活着的会话也接上;万一没接上,读路径的懒构建补齐——语义与 DSH 一致。

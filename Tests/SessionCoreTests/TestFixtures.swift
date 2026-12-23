@@ -77,7 +77,7 @@ func appendUser(_ log: SessionLog, text: String) throws -> SessionEvent {
 func appendAssistant(_ log: SessionLog, turn: Int, step: Int, text: String, calls: [ToolCallBlock] = []) throws -> SessionEvent {
     try log.append(.assistantMessage(AssistantMessageData(
         turn: turn, step: step, message: makeAssistant(text, calls: calls), stream: [])),
-        surfaceOp: .append)
+    surfaceOp: .append)
 }
 
 @discardableResult

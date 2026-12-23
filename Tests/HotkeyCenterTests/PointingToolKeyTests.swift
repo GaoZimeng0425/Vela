@@ -50,14 +50,14 @@ struct PointingToolKeyTests {
         PointingToolKeys.refreshDefaults(defaults: flags)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin) == custom)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingLasso)
-                == KeyboardShortcuts.Shortcut(.two, modifiers: [.control, .shift]))
+            == KeyboardShortcuts.Shortcut(.two, modifiers: [.control, .shift]))
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingScreenshot)
-                == KeyboardShortcuts.Shortcut(.three, modifiers: [.control, .shift]))
+            == KeyboardShortcuts.Shortcut(.three, modifiers: [.control, .shift]))
 
         KeyboardShortcuts.setShortcut(nil, for: .velaPointingPin)
         PointingToolKeys.userRecorded(.pin, shortcut: nil, defaults: flags)
         #expect(KeyboardShortcuts.getShortcut(for: .velaPointingPin)
-                == KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .shift]))
+            == KeyboardShortcuts.Shortcut(.one, modifiers: [.control, .shift]))
     }
 
     @Test("默认组合让路:撞上主热键就换 ⌃⌥ + 数字,还撞就不给默认;主热键的录制只跟亲手录过的工具键计较")
@@ -98,7 +98,7 @@ struct PointingToolKeyTests {
         #expect(KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { !KeyboardShortcuts.isEnabled(for: $0) })
         keys.setActive(true)
         var enabled = false
-        for _ in 0..<50 where !enabled {  // 监听是异步装上的,让出几拍
+        for _ in 0..<50 where !enabled { // 监听是异步装上的,让出几拍
             await Task.yield()
             enabled = KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { KeyboardShortcuts.isEnabled(for: $0) }
         }
@@ -133,7 +133,7 @@ struct PointingToolKeyTests {
 
         let pin = KeyboardShortcuts.Shortcut(.two, modifiers: .option)
         KeyboardShortcuts.setShortcut(pin, for: .velaPointingPin)
-        #expect(PointingToolKeys.taken(by: pin, recording: .lasso, defaults: flags) == nil)  // 图钉只是默认:不算占着
+        #expect(PointingToolKeys.taken(by: pin, recording: .lasso, defaults: flags) == nil) // 图钉只是默认:不算占着
         PointingToolKeys.userRecorded(.pin, shortcut: pin, defaults: flags)
         #expect(PointingToolKeys.taken(by: pin, recording: .lasso, defaults: flags) == PointingToolKey.pin.displayName)
         #expect(PointingToolKeys.taken(by: pin, recording: .pin, defaults: flags) == nil)

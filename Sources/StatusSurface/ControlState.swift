@@ -19,7 +19,7 @@ enum ControlState {
 /// `isOn`:像下拉单开着这样「正选中着」的状态,样子与悬停相同
 struct ControlStateBody<Label: View>: View {
     let label: Label
-    var fill: Color? = nil
+    var fill: Color?
     var isOn = false
     let isPressed: Bool
     // 现在点没点得了从环境里读:按钮样式的配置里没有这一项
@@ -46,7 +46,7 @@ struct ControlStateBody<Label: View>: View {
 /// 方形的点击区里胶囊就是圆,置顶、关闭这类图标按钮也用它
 public struct CapsuleButtonStyle: ButtonStyle {
     /// 平时的底;nil 是没有底的图标按钮
-    public var fill: Color? = nil
+    public var fill: Color?
     public var isOn = false
 
     public init(fill: Color? = nil, isOn: Bool = false) {

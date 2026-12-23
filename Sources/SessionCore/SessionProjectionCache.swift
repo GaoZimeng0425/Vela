@@ -150,11 +150,11 @@ public final class SessionProjectionCache: Sendable {
     /// 主锁:保护内存表、脏簿记与警告口子。嵌套次序只有 日志锁 → 本锁 一条方向,本锁内绝不
     /// 去调日志、登记处或 store 的方法(要用的先在锁外取好),避免与热驱动互相等锁。
     private let lock = NSLock()
-    nonisolated(unsafe) private var records: [SessionId: ProjectionCacheRecord]
+    private nonisolated(unsafe) var records: [SessionId: ProjectionCacheRecord]
     /// 按会话对象存(DSH 的 `Map<Session, DirtyState>`,index.ts:111):同 id 移除后重建的新会话
     /// 与旧会话的收尾写各记各的,旧会话晚到的写不会清掉新会话的计数与计时器。
-    nonisolated(unsafe) private var dirty: [ObjectIdentifier: DirtyState] = [:]
-    nonisolated(unsafe) private var warningHandler: (@Sendable (String) -> Void)?
+    private nonisolated(unsafe) var dirty: [ObjectIdentifier: DirtyState] = [:]
+    private nonisolated(unsafe) var warningHandler: (@Sendable (String) -> Void)?
     /// 缓存行值自由文本的抹除器(构造参数);nil 原样
     private let textRedactor: (@Sendable (String) -> String)?
 
@@ -550,7 +550,7 @@ public final class SessionProjectionCache: Sendable {
         func posixError(_ what: String) -> Error {
             let code = errno
             return NSError(domain: NSPOSIXErrorDomain, code: Int(code),
-                    userInfo: [NSLocalizedDescriptionKey: "session projection cache: \(what) failed (errno \(code))"])
+                           userInfo: [NSLocalizedDescriptionKey: "session projection cache: \(what) failed (errno \(code))"])
         }
         let fd = Darwin.open(temporary, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         if fd < 0 { throw posixError("open temporary file") }

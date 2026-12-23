@@ -23,7 +23,7 @@ enum ScriptHead {
         var words: [String] = []
         var current = ""
         var quote: Character?
-        var open = false  // 当前词已经开始(空引号 "" 也算一个词)
+        var open = false // 当前词已经开始(空引号 "" 也算一个词)
 
         func close() {
             guard open else { return }
@@ -37,7 +37,7 @@ enum ScriptHead {
                 if character == mark {
                     quote = nil
                 } else if mark == "\"" && isLiveInDoubleQuotes(character) {
-                    return nil  // 双引号里 shell 还会再解释
+                    return nil // 双引号里 shell 还会再解释
                 } else if character.isNewline || isInvisible(character) {
                     return nil
                 }
@@ -51,7 +51,7 @@ enum ScriptHead {
             } else if character == " " || character == "\t" {
                 close()
             } else if character.isNewline {
-                return nil  // 换行 = 另一条命令
+                return nil // 换行 = 另一条命令
             } else if isPlain(character) {
                 current.append(character)
                 open = true
@@ -59,7 +59,7 @@ enum ScriptHead {
                 return nil
             }
         }
-        guard quote == nil else { return nil }  // 引号没闭合
+        guard quote == nil else { return nil } // 引号没闭合
         close()
         return words.isEmpty ? nil : words
     }

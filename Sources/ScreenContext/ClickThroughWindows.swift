@@ -8,7 +8,7 @@ import Foundation
 /// 覆盖窗建好、收走时各报一次;查询在后台线程,加锁
 public enum ClickThroughWindows {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var ids: Set<CGWindowID> = []
+    private nonisolated(unsafe) static var ids: Set<CGWindowID> = []
 
     /// 换成现在这一批
     public static func replace(with windowIDs: Set<CGWindowID>) {

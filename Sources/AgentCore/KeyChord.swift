@@ -11,7 +11,7 @@ public enum KeyChord {
 
     public struct Parsed: Sendable, Equatable {
         public let modifiers: [Modifier]
-        public let mainKeyCode: UInt8?  // nil = 纯修饰键序列(如裸 cmd)
+        public let mainKeyCode: UInt8? // nil = 纯修饰键序列(如裸 cmd)
         public let description: String
     }
 
@@ -58,7 +58,7 @@ public enum KeyChord {
                 modifiers.append(mod)
                 continue
             }
-            guard main == nil else { return nil }  // 只允许一个主键
+            guard main == nil else { return nil } // 只允许一个主键
             if let code = namedKeys[part] {
                 main = code
             } else if part.count == 1, let ch = part.first, let code = letterKeys[ch] {

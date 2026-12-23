@@ -87,7 +87,7 @@ public final class RouteTableLoader: @unchecked Sendable {
             defer { self.watcher = watcher }
             return self.watcher
         }
-        old?.stop()  // 锁外停
+        old?.stop() // 锁外停
         watcher.start()
     }
 
@@ -210,7 +210,7 @@ final class DirectoryWatcher: @unchecked Sendable {
         guard !lock.withLock({ stopped }) else { return }
         let directory = makeSource(path: file.deletingLastPathComponent().path, events: [.write, .rename, .delete])
         let rejected = lock.withLock { () -> DispatchSourceFileSystemObject? in
-            guard !stopped else { return directory }  // start 途中被停:新建的也不要
+            guard !stopped else { return directory } // start 途中被停:新建的也不要
             directorySource = directory
             return nil
         }
@@ -224,13 +224,13 @@ final class DirectoryWatcher: @unchecked Sendable {
             defer { directorySource = nil; fileSource = nil }
             return [directorySource, fileSource]
         }
-        sources.forEach { $0?.cancel() }  // 取消处理器里关 fd
+        sources.forEach { $0?.cancel() } // 取消处理器里关 fd
     }
 
     private func attachFileSource() {
         let fresh = makeSource(path: file.path, events: [.write, .extend, .rename, .delete])
         let old = lock.withLock { () -> DispatchSourceFileSystemObject? in
-            guard !stopped else { return fresh }  // 已停:新挂的这个也不要
+            guard !stopped else { return fresh } // 已停:新挂的这个也不要
             defer { fileSource = fresh }
             return fileSource
         }

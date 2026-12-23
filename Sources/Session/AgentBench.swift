@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 /// 固定任务集对照(ADR-0026 第 5 节探针第二步):思考回传开 / 关两种模式,跑同一个真实循环、同一份提示词与挂钩,

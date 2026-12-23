@@ -1,7 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import ScreenContext
+import Testing
 @testable import CommonTools
 
 /// 状态块回执(状态块 v1):list_apps / open_app 的回执写入 <vela:ctx>。
@@ -15,6 +15,7 @@ struct ContextNotingTests {
                 RunningApp(pid: 2, name: "微信", aliases: ["wechat"], isActive: false),
             ]
         }
+
         func quit(_ app: RunningApp) async -> QuitOutcome { .notSent }
     }
 
@@ -59,7 +60,7 @@ struct ContextNotingTests {
             .execute(ToolCall(id: "", name: "find_control", args: ["query": "标签"]))
         let rendered = await state.render()
         #expect(rendered.contains("e9"))
-        #expect(rendered.contains("多行 标签"))            // 回执处换行→空格
-        #expect(rendered.contains(#""source":"标签""#))   // 来源=搜索词
+        #expect(rendered.contains("多行 标签")) // 回执处换行→空格
+        #expect(rendered.contains(#""source":"标签""#)) // 来源=搜索词
     }
 }

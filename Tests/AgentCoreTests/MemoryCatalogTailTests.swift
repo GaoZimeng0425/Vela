@@ -1,13 +1,12 @@
 import Foundation
-import Testing
 import SessionCore
+import Testing
 @testable import AgentCore
 
 /// 记忆目录进请求尾部(ADR-0024 4.9 第 10 条、4.8 第 9 条):每步现画、接在状态块之后;原文记进每条请求的尾部记录,
 /// 按日志复原时拼回尾部,与当时发出的逐字相同。
 @Suite("循环:记忆目录进请求尾部", .timeLimit(.minutes(1)))
 struct MemoryCatalogTailTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
@@ -35,6 +34,7 @@ struct MemoryCatalogTailTests {
             }
             return "<vela:memory>\n第 \(i) 版\n</vela:memory>"
         }
+
         var renders: Int { lock.withLock { n } }
     }
 
@@ -53,6 +53,7 @@ struct MemoryCatalogTailTests {
                 $0.finish()
             }
         }
+
         var requests: [ModelRequest] { lock.withLock { seen } }
     }
 

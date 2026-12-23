@@ -99,7 +99,7 @@ struct ChatTurnsTests {
         let blocks = ChatTurns.blocks(messages: [message(1, .user("问", .text)), tool(2), message(3, .notice("出错:试了三次"))],
                                       isRunning: false)
         #expect(blocks == [turn(1, [shown(1, .user("问", .text)), .history(messages: [tool(2)]),
-                                   shown(3, .notice("出错:试了三次"))], finalReply: false)])
+                                    shown(3, .notice("出错:试了三次"))], finalReply: false)])
     }
 
     @Test("每句输入各开一轮:连着的几句(运行中插进来的话、启动时攒下的几条)都露在外面,前一轮只有一句话、没有回复")

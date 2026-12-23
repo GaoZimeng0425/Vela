@@ -15,6 +15,7 @@ struct PhoneSettingsModelTests {
         var status = RemoteStatus.off {
             didSet { onStatusChange?(status) }
         }
+
         var onStatusChange: (@MainActor (RemoteStatus) -> Void)?
         var listeningCalls: [Bool] = []
         var rotateError: Error?
@@ -26,6 +27,7 @@ struct PhoneSettingsModelTests {
             rotations += 1
             if let rotateError { throw rotateError }
         }
+
         func pairingCode() -> RemotePairingCode? { code }
     }
 

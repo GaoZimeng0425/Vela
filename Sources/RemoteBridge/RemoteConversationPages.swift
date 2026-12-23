@@ -8,7 +8,6 @@ import RemoteBridgeProto
 /// 每一行的分组字段一律是对完整可见列表算好的,截取只决定带哪些行、不改每行的分组——
 /// 首份快照与翻页拼起来与整表一致。
 public enum RemoteConversationPages {
-
     /// 一页的硬上限(契约:一轮本身就超过上限 500 时,按上限截断、截在更早的那一端)
     public static let cap = 500
 

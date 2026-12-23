@@ -1,5 +1,5 @@
-import AppKit
 import AgentCore
+import AppKit
 import SwiftUI
 import Testing
 import TestWaits
@@ -26,8 +26,8 @@ struct PermissionViewsTests {
         for mode in PermissionMode.allCases {
             let state = PermissionState()
             state.setMode(mode)
-            let options = PermissionOptions(state: state)  // 建的时候就读到这一档
-            let size = size(PermissionOptionsMenu(options: options, isOpen: .constant(false)))  // 自然尺寸:不套固定宽度的框
+            let options = PermissionOptions(state: state) // 建的时候就读到这一档
+            let size = size(PermissionOptionsMenu(options: options, isOpen: .constant(false))) // 自然尺寸:不套固定宽度的框
             #expect(size.height > 8, "\(mode.rawValue):\(size)")
             widths[mode] = size.width
         }

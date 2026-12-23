@@ -104,9 +104,9 @@ enum DesignTokensKotlinGenerator {
         for token in mobile {
             let followsFontScale = !token.name.hasPrefix("icon-")
             lines.append("        /** \(token.key) · \(token.family) \(shown(token.size))px \(token.weight)"
-                         + " (Mac 那档 \(shown(macSizes[token.name] ?? 0))px) */")
+                + " (Mac 那档 \(shown(macSizes[token.name] ?? 0))px) */")
             lines.append("        val \(kotlinName(token.name)) = FontSpec(size = \(float(token.size)), weight = \(token.weight),"
-                         + " monospace = \(token.monospaced), followsFontScale = \(followsFontScale))")
+                + " monospace = \(token.monospaced), followsFontScale = \(followsFontScale))")
         }
         lines.append("    }")
         lines.append("")
@@ -123,7 +123,7 @@ enum DesignTokensKotlinGenerator {
             let points = curves[token.timing]!.map(float)
             lines.append("        /** motion.\(token.name) · \(token.milliseconds)ms \(token.timing.rawValue) */")
             lines.append("        val \(kotlinName(token.name)) = MotionSpec(durationMillis = \(token.milliseconds),"
-                         + " x1 = \(points[0]), y1 = \(points[1]), x2 = \(points[2]), y2 = \(points[3]))")
+                + " x1 = \(points[0]), y1 = \(points[1]), x2 = \(points[2]), y2 = \(points[3]))")
         }
         lines.append("    }")
         return lines

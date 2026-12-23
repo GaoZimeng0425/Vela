@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 /// Brain 模块错误。description 面向用户可读(面板直接展示)。
 public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError, ModelFailureCarrying {

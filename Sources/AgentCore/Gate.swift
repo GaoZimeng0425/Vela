@@ -48,7 +48,7 @@ public struct RuleTableGateKeeper: GateKeeping {
         "co.zeit.hyper",
         "com.mitchellh.ghostty",
         "com.microsoft.VSCode",
-        "com.todesktop.230313mzl4w4u92",  // Cursor(集成终端)
+        "com.todesktop.230313mzl4w4u92", // Cursor(集成终端)
     ]
 
     /// 回车键位:Return / 小键盘 Enter
@@ -215,9 +215,9 @@ public struct RuleTableGateKeeper: GateKeeping {
                 .contains(scalars[position].properties.generalCategory)
         }
         switch scalar.value {
-        case 0x200D: return isEmoji(-1) && isEmoji(1)  // 零宽连接符:emoji 序列(家庭、亲吻、彩虹旗)
-        case 0x200C: return isLetter(-1) && isLetter(1)  // 零宽禁连:文字的正字法
-        case 0xE0020...0xE007F:  // tag 字符:旗帜的 emoji tag 序列(黑旗 + 一串 tag + 取消 tag)
+        case 0x200D: return isEmoji(-1) && isEmoji(1) // 零宽连接符:emoji 序列(家庭、亲吻、彩虹旗)
+        case 0x200C: return isLetter(-1) && isLetter(1) // 零宽禁连:文字的正字法
+        case 0xE0020...0xE007F: // tag 字符:旗帜的 emoji tag 序列(黑旗 + 一串 tag + 取消 tag)
             var start = index
             while start > 0, (0xE0020...0xE007F).contains(scalars[start - 1].value) { start -= 1 }
             var end = index + 1

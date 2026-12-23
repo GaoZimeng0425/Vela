@@ -1,5 +1,5 @@
-import Foundation
 import Darwin
+import Foundation
 
 // JSONL 持久化后端:对应 DSH session-persistence-jsonl/src/index.ts 的 JsonlSessionPersistence
 // 与 JsonlBackendTracker(storage.ts:381-584),compression 固定 'none',布局收成扁平的
@@ -324,7 +324,7 @@ enum Posix {
 final class SessionWriteLease: Sendable {
     private let fd: Int32
     private let stateLock = NSLock()
-    nonisolated(unsafe) private var released = false
+    private nonisolated(unsafe) var released = false
 
     static func lockPath(root: String, id: SessionId) -> String {
         "\(root)/\(id).jsonl.lock"
@@ -429,9 +429,9 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     private let root: String
     private let options: JSONLSessionPersistenceOptions
     private let stateLock = NSLock()
-    nonisolated(unsafe) private var writers: [SessionId: WriterSlot] = [:]
-    nonisolated(unsafe) private var pending: [SessionId: PendingSession] = [:]
-    nonisolated(unsafe) private var revisionCounter = 0
+    private nonisolated(unsafe) var writers: [SessionId: WriterSlot] = [:]
+    private nonisolated(unsafe) var pending: [SessionId: PendingSession] = [:]
+    private nonisolated(unsafe) var revisionCounter = 0
 
     /// - Parameters:
     ///   - root: 全部会话文件的根目录。必给、没有缺省:缺省 cwd 会随着进程的 cwd 变化把会话

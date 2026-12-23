@@ -254,7 +254,7 @@ struct SessionReviewStoreTests {
         let store = SessionStore()
         let disposed = Trail()
         _ = store.addDisposalHandler { disposed.note($0.id) }
-        _ = store.addCreationHandler { session in
+        _ = store.addCreationHandler { _ in
             throw FlushFailure(id: 1)
         }
         #expect(throws: FlushFailure.self) { try store.create("s") }
@@ -339,6 +339,7 @@ struct SessionReviewProjectionDriveTests {
         struct State: Sendable, Codable, Equatable {
             var seen = 0
         }
+
         static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> State { State() }
         func apply(_ state: State, event: SessionEvent) throws -> State {
             if event.type == "turn/end" { throw FlushFailure(id: 7) }

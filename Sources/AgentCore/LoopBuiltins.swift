@@ -19,7 +19,7 @@ public struct TailHook {
     @discardableResult
     public init(_ hook: String, keeping: Keeping, _ source: any RuntimeContextProviding, on events: LoopEvents) {
         events.on(hook) { (event: StepBoundary) -> StepDecision in
-            guard !event.last else { return .noOpinion }  // 最后一问不发请求,不用现画
+            guard !event.last else { return .noOpinion } // 最后一问不发请求,不用现画
             let text = await source.render()
             guard !text.isEmpty else { return .noOpinion }
             let tail = switch keeping {
@@ -86,7 +86,7 @@ public final class SpinDetection: Sendable {
     @discardableResult
     public init(_ events: LoopEvents) {
         events.on("空转识别") { [count] (_: RunDidStart) in count.reset() }
-        events.on("空转识别") { [count] (event: InputDidArrive) -> AddedEntries in
+        events.on("空转识别") { [count] (_: InputDidArrive) -> AddedEntries in
             count.reset()
             return .noOpinion
         }

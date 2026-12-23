@@ -41,7 +41,7 @@ struct StatusArbiterTests {
         let capture = arbiter.presenter(for: .capture)
         main.show(.thinking(detail: "想"))
         capture.show(.dictating(partial: "说"))
-        main.show(.thinking(detail: "还在想"))  // 排在后面:先记着,不显示
+        main.show(.thinking(detail: "还在想")) // 排在后面:先记着,不显示
         capture.show(.idle)
         #expect(panel.shown == [.thinking(detail: "想"), .dictating(partial: "说"), .thinking(detail: "还在想")])
         main.show(.idle)
@@ -90,7 +90,7 @@ struct StatusArbiterTests {
         let retry = arbiter.presenter(for: .workerRetry)
         #expect(StatusArbiter.Source.workerRetry < .mainAgent && .mainAgent < .capture && .capture < .approval)
         main.show(.thinking(detail: "想"))
-        retry.show(.thinking(detail: "模型连不上,第 1 次重试"))  // 排在最后:先记着,不上浮窗
+        retry.show(.thinking(detail: "模型连不上,第 1 次重试")) // 排在最后:先记着,不上浮窗
         #expect(panel.shown == [.thinking(detail: "想")])
         main.show(.idle)
         #expect(panel.shown.last == .thinking(detail: "模型连不上,第 1 次重试"))
@@ -112,7 +112,6 @@ struct StatusArbiterTests {
         main.show(.error("大脑出错"))
         #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
     }
-
 
     @Test("不属于任何一路的提示:有人在说话就不盖,那一路回空闲时补显示;都空闲时直接显示")
     func noticeDeferred() {
@@ -169,7 +168,7 @@ struct StatusArbiterTests {
         main.show(.thinking(detail: "还在想"))
         main.show(.executing(label: "派活", awaitingApproval: false))
         #expect(panel.shown == [.thinking(detail: "想"), .error("收音失败")])
-        main.show(.idle)  // 都空闲:不收起出错
+        main.show(.idle) // 都空闲:不收起出错
         #expect(panel.shown.last == .error("收音失败"))
         // 放行例外:等放行的那屏立即上
         arbiter.presenter(for: .approval).show(.executing(label: "等放行", awaitingApproval: true))
@@ -191,8 +190,8 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel, errorHold: .seconds(3600))
         let main = arbiter.presenter(for: .mainAgent)
         main.show(.thinking(detail: "想"))
-        arbiter.notice("路由表有错")  // 有人在说话:先记着
-        main.show(.error("大脑出错"))  // 主 Agent 出错:不占位,显示并开始 hold
+        arbiter.notice("路由表有错") // 有人在说话:先记着
+        main.show(.error("大脑出错")) // 主 Agent 出错:不占位,显示并开始 hold
         #expect(panel.shown.last == .error("大脑出错"))
         main.show(.thinking(detail: "再想"))
         #expect(panel.shown.last == .error("大脑出错"))

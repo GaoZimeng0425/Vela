@@ -160,7 +160,7 @@ struct ChatWindowLayoutTests {
         let plain = idealHeight(try followed(plainScript))
         let folded = idealHeight(try followed(foldedScript))
         #expect(folded > plain)
-        #expect(folded - plain < 50)  // 组头加间距约 37 点;两条工具调用要是摊开,再加六十点以上
+        #expect(folded - plain < 50) // 组头加间距约 37 点;两条工具调用要是摊开,再加六十点以上
     }
 
     /// 最后一轮正在跑,后面跟着 `toolCount` 条连着的翻记录调用
@@ -169,13 +169,13 @@ struct ChatWindowLayoutTests {
         try script.say("第三句")
         for index in 0..<toolCount { try script.lookedUp("c\(1006 + index)") }
         let feed = try followed(script)
-        feed.turnBegan()  // 「正在跑」是列表自己的界面态:投影不管开轮,由运行器报
+        feed.turnBegan() // 「正在跑」是列表自己的界面态:投影不管开轮,由运行器报
         return feed
     }
 
     @Test("正在跑的一轮:不出组头,一条工具调用照常占着位置(连着的会合组,见下一条)")
     func runningTurnShowsItsWork() throws {
-        #expect(idealHeight(try runningFeed(toolCount: 1)) - idealHeight(try runningFeed(toolCount: 0)) > 30)  // 一行工具调用加间距
+        #expect(idealHeight(try runningFeed(toolCount: 1)) - idealHeight(try runningFeed(toolCount: 0)) > 30) // 一行工具调用加间距
     }
 
     /// 最后一轮正在跑:中间过程(一段说明加一条工具调用,`work` 为假时没有)、最后一句回复,再后面是插进来、还没轮到的一句(标「待处理」)
@@ -221,7 +221,7 @@ struct ChatWindowLayoutTests {
         openFeed.addNotice("出错:试了几次都不行")
         let plain = idealHeight(plainFeed)
         let open = idealHeight(openFeed)
-        #expect(open - plain > 40)  // 一行工具调用加间距
+        #expect(open - plain > 40) // 一行工具调用加间距
     }
 
     // MARK: - 出图与比对
@@ -246,7 +246,7 @@ struct ChatWindowLayoutTests {
         func differs(from other: Frame, rows: Range<CGFloat>) -> Int {
             let scale = CGFloat(image.pixelsWide) / image.size.width
             let pixel = image.bitsPerPixel / 8
-            let inset = Int(16 * scale)  // 左右各去掉 16 点:避开滚动条
+            let inset = Int(16 * scale) // 左右各去掉 16 点:避开滚动条
             var count = 0
             for y in Int(rows.lowerBound * scale)..<Int(rows.upperBound * scale) {
                 for x in stride(from: inset, to: image.pixelsWide - inset, by: 2) {
@@ -272,13 +272,13 @@ struct ChatWindowLayoutTests {
         window.setContentSize(size)
         let host = window.contentView!
         var frame = try Frame(host)
-        for _ in 0..<20 {  // 最多再等 6 秒
+        for _ in 0..<20 { // 最多再等 6 秒
             try await Task.sleep(for: .seconds(0.3))
             let next = try Frame(host)
             if next.bytes == frame.bytes { return next }
             frame = next
         }
-        Issue.record("画面 6 秒还没停下来,拿到的是中间一帧")  // 没停下来就比,「一样」的断言会莫名其妙地失败,得让人看得出原因
+        Issue.record("画面 6 秒还没停下来,拿到的是中间一帧") // 没停下来就比,「一样」的断言会莫名其妙地失败,得让人看得出原因
         return frame
     }
 

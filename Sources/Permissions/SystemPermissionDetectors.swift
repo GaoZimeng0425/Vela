@@ -1,10 +1,9 @@
+@preconcurrency import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import Foundation
-@preconcurrency import ApplicationServices
 
 extension PermissionDetectors {
-
     /// 真系统检测(spec §4.14 / 工单 I1):
     /// - 录屏:CGPreflightScreenCaptureAccess / CGRequestScreenCaptureAccess;
     /// - 设备控制(旧「辅助功能」,ADR-0007 权限面):AXIsProcessTrusted(WithOptions);

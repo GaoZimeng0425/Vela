@@ -48,7 +48,7 @@ struct ComposerSection: Equatable, Sendable {
     let kind: Kind
     var items: [ComposerSuggestion]
     /// 空态提示(没有 skill 时给一句);不是候选,选不中
-    var hint: String? = nil
+    var hint: String?
 
     var title: String {
         switch kind {
@@ -64,7 +64,7 @@ struct ComposerCatalog: Equatable, Sendable {
     var commands: [ComposerSuggestion]
     var skills: [ComposerSuggestion]
     /// 一个 skill 都没有时 Skills 组里的提示
-    var skillsHint: String? = nil
+    var skillsHint: String?
 }
 
 /// 触发识别、模糊过滤、默认选中与改写文字(照 ZCode 的 promptInputTriggers.ts)。纯逻辑,单测在 ComposerTriggersTests
@@ -234,7 +234,7 @@ struct ComposerMenuState: Equatable {
                 showPicker(picker)
                 return
             }
-            self.picker = nil  // 删回 /resume 之前、光标挪到前面:退出列表,按光标前的文字重算
+            self.picker = nil // 删回 /resume 之前、光标挪到前面:退出列表,按光标前的文字重算
             active = nil
         }
         guard let next = ComposerTriggers.active(beforeCursor: text) else {
@@ -259,7 +259,7 @@ struct ComposerMenuState: Equatable {
         guard let active else { return }
         let previous = selected?.id
         self.catalog = catalog
-        guard picker == nil else { return }  // 在旧对话列表里:命令表换了也不动列表,退回时用新的
+        guard picker == nil else { return } // 在旧对话列表里:命令表换了也不动列表,退回时用新的
         sections = ComposerTriggers.sections(for: active, catalog: catalog)
         highlighted = candidates.firstIndex { $0.id == previous }
             ?? ComposerTriggers.bestIndex(in: candidates, query: active.query)

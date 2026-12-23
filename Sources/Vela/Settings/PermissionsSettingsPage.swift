@@ -1,6 +1,6 @@
+import Permissions
 import StatusSurface
 import SwiftUI
-import Permissions
 
 /// 权限页:逐项状态,缺失项整行可点(未决定 → 弹系统确认框;拒绝过 → 直达系统设置);巡检 5s,授权后自动刷新。
 struct PermissionsSettingsPage: View {

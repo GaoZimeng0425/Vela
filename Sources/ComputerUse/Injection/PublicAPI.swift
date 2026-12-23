@@ -19,14 +19,14 @@ extension InjectionOutcome {
     /// 通道全败可能已部分上屏 → uncertain(禁盲重试)。
     public var actionEffect: ActionEffect {
         switch self {
-        case .injectedAX: return .confirmed  // AX 直写带读回校验,假成功已降级
-        case .injectedAXUnverified: return .delivered  // 写 ack 但读不回值,信任成功
+        case .injectedAX: return .confirmed // AX 直写带读回校验,假成功已降级
+        case .injectedAXUnverified: return .delivered // 写 ack 但读不回值,信任成功
         case .injectedPaste, .injectedKeystroke: return .delivered
         case .skippedSecureField: return .rejected
         case .failed(let reason):
             switch reason {
             case "no_target", "input_access_denied", "not_frontmost_after_300ms":
-                return .rejected  // 激活失败在写剪贴板/发 ⌘V 之前返回,确定未投递
+                return .rejected // 激活失败在写剪贴板/发 ⌘V 之前返回,确定未投递
             case let r where r.hasPrefix("text_too_long"):
                 return .rejected
             default:

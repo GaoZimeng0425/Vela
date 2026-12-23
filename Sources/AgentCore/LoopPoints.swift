@@ -245,7 +245,7 @@ public struct ObservationWillRecord: LoopEvent, Equatable {
     public func amended(by reply: ObservationEdit) -> Self {
         guard let replacement = reply.replacement else { return self }
         return Self(step: step, observation: Observation(text: replacement.text, imageJPEG: replacement.imageJPEG,
-                                                          capturedAt: observation.capturedAt))
+                                                         capturedAt: observation.capturedAt))
     }
 
     public static let name = "agent/observation"

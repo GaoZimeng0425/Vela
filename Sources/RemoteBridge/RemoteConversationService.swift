@@ -11,10 +11,10 @@ import RemoteBridgeProto
 @MainActor
 public final class RemoteConversationService: Vela_Remote_V1_ConversationService.SimpleServiceProtocol, RemoteServiceLifecycle {
     /// limit 的缺省与上限(契约:0 = 默认 50,超过 500 按 500)
-    nonisolated public static let defaultLimit = 50
-    nonisolated public static let maxLimit = 500
+    public nonisolated static let defaultLimit = 50
+    public nonisolated static let maxLimit = 500
     /// 同一个 client_request_id 的去重窗口(契约:10 分钟)
-    nonisolated public static let dedupWindow: TimeInterval = 600
+    public nonisolated static let dedupWindow: TimeInterval = 600
 
     private let source: any RemoteConversationSource
     /// 「现在」的注入口(去重的 10 分钟窗口按它对;测试拨表)
@@ -97,7 +97,7 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
         let current = source.snapshot()
         guard current.generation == request.generation,
               let page = RemoteConversationPages.page(
-                before: request.beforeID, limit: limit, rows: current.rows, blockStarts: current.blockStarts) else {
+                  before: request.beforeID, limit: limit, rows: current.rows, blockStarts: current.blockStarts) else {
             throw remoteRejection(.cursorExpired, detail: "手里的列表过期了(代对不上或行号不在),请重开对话流")
         }
         // 翻出去的行记进在途流的账(History 是一元调用,分不清是哪条流的;多台手机各翻各的,都记上无害——
@@ -123,7 +123,7 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
             guard seen.text == text else {
                 throw remoteRejection(.badRequest, detail: "同一个编号配了不同的话,像是客户端的 bug,不执行")
             }
-            return Vela_Remote_V1_SendReply()  // 已收下过:不再执行,回同一个空回复
+            return Vela_Remote_V1_SendReply() // 已收下过:不再执行,回同一个空回复
         }
         sentRequests[request.clientRequestID] = (text, at)
         source.send(text: text)
@@ -136,7 +136,7 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
         request: Vela_Remote_V1_StopRequest,
         context: ServerContext
     ) async throws -> Vela_Remote_V1_StopReply {
-        source.stop()  // 等于 Mac 上按 Esc;没在跑也无妨(幂等)
+        source.stop() // 等于 Mac 上按 Esc;没在跑也无妨(幂等)
         return Vela_Remote_V1_StopReply()
     }
 
@@ -144,7 +144,7 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
 
     /// 停机:让所有在途的流以 `UNAVAILABLE`(stream_cancelled)收尾,客户端重开。
     /// 非隔离、同步(RemoteServer.stop() 逐个收尾后立刻关监听);续体与错都在锁保护的收尾通道里。幂等
-    nonisolated public func shutdown() {
+    public nonisolated func shutdown() {
         closers.failAllAndFinish(remoteRejection(.streamCancelled, detail: "服务端停机,请重连"))
     }
 

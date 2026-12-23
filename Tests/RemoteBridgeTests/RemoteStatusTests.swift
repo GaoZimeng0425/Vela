@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-
 @testable import RemoteBridge
 
 /// 对外的状态值:「连着」怎么判、地址怎么写给人看

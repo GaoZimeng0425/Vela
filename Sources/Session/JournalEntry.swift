@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import Transcriber
 
 /// 会话记录的一条(ADR-0020)。落盘时与公共字段平铺在同一个 JSON 对象里,`type` 区分种类。
@@ -504,7 +504,7 @@ extension JournalLine: Codable {
         try c.encode(Self.timeFormat.format(timestamp), forKey: .timestamp)
         try c.encode(entry.type, forKey: .type)
         try c.encodeIfPresent(timing, forKey: .timing)
-        switch entry {  // 条目字段写进同一个对象(平铺)
+        switch entry { // 条目字段写进同一个对象(平铺)
         case .sessionStart(let p): try p.encode(to: encoder)
         case .utterance(let p): try p.encode(to: encoder)
         case .continuation(let p): try p.encode(to: encoder)

@@ -11,7 +11,6 @@ import Testing
 /// 字面量构造 JSONValue 对象,给状态与视图的对照断言用(字典字面量直接定类型,推断不再跑偏)。
 private func jobj(_ pairs: [String: JSONValue]) -> JSONValue {
     .object(pairs)
-
 }
 
 /// 数已提交事件数的投影:状态是纯数字,关心所有事件。
@@ -32,6 +31,7 @@ private struct TurnStartsProjection: SessionProjectionDefinition {
     struct State: Sendable, Codable, Equatable {
         var started: [Int]
     }
+
     static let key = "turnStarts"
     static let stateVersion = 1
 
@@ -51,9 +51,11 @@ private struct TurnCounter: SessionProjectionWiring {
         var turns: Int
         var steps: Int
     }
+
     struct View: Sendable, Codable, Equatable {
         var turns: Int
     }
+
     static let key = "turnCount"
     static let stateVersion = 2
 
@@ -155,6 +157,7 @@ struct ProjectionRegistryTests {
             static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> State {
                 State(turns: 0, steps: 0)
             }
+
             func apply(_ state: State, event: SessionEvent) throws -> State { state }
             func view(_ state: State) -> View { View(turns: state.turns) }
         }
@@ -185,6 +188,7 @@ struct ProjectionRegistryTests {
             static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> State {
                 State(turns: 0, steps: 0)
             }
+
             func apply(_ state: State, event: SessionEvent) throws -> State { state }
             func view(_ state: State) -> View { View(turns: state.turns) }
         }
@@ -434,7 +438,7 @@ struct ProjectionRestoreTests {
         let registry = SessionProjectionRegistry(store: store)
         _ = try registry.register(TurnCounter())
         var events = try makeEvents()
-        events.remove(at: 3)   // 缺 seq 3,后面整体错位
+        events.remove(at: 3) // 缺 seq 3,后面整体错位
         do {
             _ = try registry.restore([:], events: events, baseSeq: SessionLogOffset(unvalidated: 0),
                                      header: SessionHeader(id: "cold", createdAt: 0),

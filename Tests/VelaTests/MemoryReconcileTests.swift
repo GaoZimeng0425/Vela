@@ -196,7 +196,7 @@ struct MemoryReconcileTests {
         }
         _ = try compact(latest, covering: latestCovered, checkpoint: "〔检查点〕\n## 6. 当前工作\n第 5 号")
         try latest.append(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "用户说:「14」"))], source: .user)),
-                         surfaceOp: .append)
+                          surfaceOp: .append)
         try await sessions.store.flush(latest)
         await sessions.retire(latest)
         try age(root, latestID)
@@ -223,8 +223,8 @@ struct MemoryReconcileTests {
             shadowedSeqs: covering, shadowedTokenCount: 900, provider: "p", model: "glm")))
         let checkpointEvent = try session.append(.userMessage(UserMessage(id: UUID().uuidString,
                                                                           content: [.text(TextBlock(text: checkpoint))], source: .user)),
-                                                surfaceOp: .replace(startSeq: covering[0], endSeq: covering[covering.count - 1]),
-                                                sourceEventSeqs: [start.seq, summary.seq] + covering)
+                                                 surfaceOp: .replace(startSeq: covering[0], endSeq: covering[covering.count - 1]),
+                                                 sourceEventSeqs: [start.seq, summary.seq] + covering)
         try session.append(.compactionEnd(CompactionEndData(compactionId: "c")))
         return checkpointEvent
     }

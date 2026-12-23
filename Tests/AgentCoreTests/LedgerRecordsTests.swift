@@ -11,7 +11,7 @@ struct LedgerRecordsTests {
         var log = Conversation(items: [.user("u1"), .observation(Observation(text: "o2"))])
         let request = log.appendUnchecked(.request(RequestConfig(system: "sys", tools: [spec], model: "glm")))
         log.appendUnchecked(.item(.assistant(AssistantMessage(text: "好")), .append),
-                         requestStamp: RequestStamp(requestSeq: request, sentSeqs: [1, 2], runtimeContext: "<vela:ctx>x</vela:ctx>"))
+                            requestStamp: RequestStamp(requestSeq: request, sentSeqs: [1, 2], runtimeContext: "<vela:ctx>x</vela:ctx>"))
         return log
     }
 
@@ -35,9 +35,9 @@ struct LedgerRecordsTests {
                                                    summary: SummaryProvenance(tokensBefore: 10, model: "m", draft: "稿"))
         log.appendUnchecked(.compactionEnd(CompactionEnd()))
         #expect(log.entry(at: start + 1)?.kind
-                == .compactionSummary(CompactionSummary(covered: [1, 2, 4], tokensBefore: 10, model: "m", draft: "稿")))
+            == .compactionSummary(CompactionSummary(covered: [1, 2, 4], tokensBefore: 10, model: "m", draft: "稿")))
         #expect(log.entry(at: checkpoint)?.kind
-                == .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 4, anchorSeq: 1, summarySeq: start + 1)))
+            == .item(.user("检查点"), .replace(firstSeq: 1, lastSeq: 4, anchorSeq: 1, summarySeq: start + 1)))
         #expect(log.compactedForModel() == [.user("检查点")])
         #expect(log.items == [.user("u1"), .observation(Observation(text: "o2")), .assistant(AssistantMessage(text: "好"))])
         #expect(log.foldIssues.isEmpty)

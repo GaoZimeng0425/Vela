@@ -7,7 +7,6 @@ import Testing
 /// 三项开关变了才发、代变了收尾、固定次序(落定回复先 draft_reset 再 added)
 @Suite("Remote conversation delta", .timeLimit(.minutes(1)))
 struct RemoteConversationDeltaTests {
-
     // MARK: - 造件
 
     /// 一行:给行号与种类(proto 值),分组缺省 LOOSE

@@ -1,8 +1,7 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
-import TaskBoard
+import Testing
 @testable import Session
 @testable import TaskBoard
 @testable import Vela
@@ -28,8 +27,8 @@ struct TaskUsageEndToEndTests {
             content: [ContentBlock.toolCall(ToolCallBlock(id: "c1", name: "look", arguments: "{}"))],
             source: ModelMessageSource(provider: "p", model: "m"))
         try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: 1, message: withCall, stream: [],
-                                                                 usage: SessionRequestAssembly.usage(
-                                                                    TokenUsage(input: 100, output: 20, cachedInput: 60, total: 120)))),
+                                                                  usage: SessionRequestAssembly.usage(
+                                                                      TokenUsage(input: 100, output: 20, cachedInput: 60, total: 120)))),
                            surfaceOp: .append)
         try session.append(.toolResult(ToolResultData(turn: 1, step: 1, message: ToolResultMessage(
             id: "r1", content: [.text(TextBlock(text: "看到了"))],
@@ -38,8 +37,8 @@ struct TaskUsageEndToEndTests {
             id: "m2", content: [ContentBlock.text(TextBlock(text: "整理好了"))],
             source: ModelMessageSource(provider: "p", model: "m"))
         try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: 2, message: closing, stream: [],
-                                                                 usage: SessionRequestAssembly.usage(
-                                                                    TokenUsage(input: 50, output: 10, cachedInput: 30, total: 60)))),
+                                                                  usage: SessionRequestAssembly.usage(
+                                                                      TokenUsage(input: 50, output: 10, cachedInput: 30, total: 60)))),
                            surfaceOp: .append)
         let sum = try #require(WorkerAgentRunner.usageSum(in: session))
         #expect(sum == TokenUsage(input: 150, output: 30, cachedInput: 90, total: 180))

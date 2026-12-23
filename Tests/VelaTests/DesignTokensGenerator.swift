@@ -303,7 +303,7 @@ enum DesignTokensGenerator {
             let color = token.color
             lines.append("\(indent)/// \(token.key) · \(token.raw)")
             lines.append("\(indent)public static let \(name) = Color(.sRGB, red: \(color.red) / 255, green: \(color.green) / 255,"
-                         + " blue: \(color.blue) / 255, opacity: \(color.opacity))")
+                + " blue: \(color.blue) / 255, opacity: \(color.opacity))")
             lines.append("")
         }
         closeGroup()

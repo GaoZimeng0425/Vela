@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 手动压缩(对话窗口 /compact):空闲时把当前这场对话压一次。与「重新开始」一样排进运行链,
@@ -43,7 +43,7 @@ extension MainAgentRunner {
     }
 
     private func compactDialogue() async -> CompactOutcome {
-        guard !Task.isCancelled else { return .cancelled }  // 排在运行链上还没轮到就被停了
+        guard !Task.isCancelled else { return .cancelled } // 排在运行链上还没轮到就被停了
         guard let session, session.seq.value > 0 else { return .nothingToCompact }
         let before = session.seq.value
         _ = await compactor.compact(session, turn: nil, envelope: await manualEnvelope(session), reason: .manual)

@@ -74,8 +74,8 @@ struct TriggerConfigTests {
         let expected = [
             "最外层 有认不得的字段「extra」",
             "port 要是 1024–65535",
-            "webhooks[0] 的 name",  // 不合法的名字不带进提示
-            "webhooks[0] 的 secret",  // 名字错了照样查密钥
+            "webhooks[0] 的 name", // 不合法的名字不带进提示
+            "webhooks[0] 的 secret", // 名字错了照样查密钥
             "webhooks[1](ok) 要有 instruction",
             "schedules[0](a) 的 at 要写成",
             "schedules 里名字「a」重复了",
@@ -250,7 +250,7 @@ struct TriggerConfigTests {
         #expect(TriggerConfigLoader(url: url).reload(admitting: admitAll).problems.first?.contains("不是普通文件") == true)
         try FileManager.default.removeItem(at: url)
         #expect(mkfifo(url.path, 0o600) == 0)
-        #expect(TriggerConfigLoader(url: url).reload(admitting: admitAll).problems.first?.contains("不是普通文件") == true)  // 不挂住
+        #expect(TriggerConfigLoader(url: url).reload(admitting: admitAll).problems.first?.contains("不是普通文件") == true) // 不挂住
         try FileManager.default.removeItem(at: url)
         try Data(valid.utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)

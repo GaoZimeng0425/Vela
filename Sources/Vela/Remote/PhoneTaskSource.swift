@@ -64,7 +64,7 @@ final class PhoneTaskSource: RemoteTaskSource {
         }
         async let text = readStepDetail(journalID, callID)
         async let usage = readStepUsage(journalID, callID)
-        guard let full = await text else { return .unavailable }  // 会话记录读不出
+        guard let full = await text else { return .unavailable } // 会话记录读不出
         return .found(text: full, usage: await usage.map(Self.usage))
     }
 
@@ -77,11 +77,11 @@ final class PhoneTaskSource: RemoteTaskSource {
         .with {
             $0.taskID = card.taskID
             $0.version = Int64(card.handlings.last?.seq ?? 0)
-            $0.kind = card.kind ?? ""  // 空 = 读不出(结果先到、没有任务事件)
+            $0.kind = card.kind ?? "" // 空 = 读不出(结果先到、没有任务事件)
             $0.instruction = card.instruction
             $0.column = column(card.column)
             $0.columnLabel = TaskFeedBridge.stage(card.column).title
-            $0.worker = card.worker ?? ""  // 空 = 还没人开工
+            $0.worker = card.worker ?? "" // 空 = 还没人开工
             $0.dispatchedAtMs = ms(card.dispatchedAt)
             $0.startedAtMs = ms(card.startedAt)
             $0.endedAtMs = ms(card.endedAt)
@@ -91,15 +91,15 @@ final class PhoneTaskSource: RemoteTaskSource {
                     $0.tool = step.tool
                     $0.note = step.note
                     $0.atMs = ms(step.at)
-                    $0.callID = step.callID ?? ""  // 空 = 不能点开
+                    $0.callID = step.callID ?? "" // 空 = 不能点开
                 }
             }
             $0.stepCount = Int32(card.steps.count)
             $0.conclusion = card.conclusion ?? ""
             if let reason = card.failureReason {
                 $0.failure = failure(reason, detail: card.failureDetail)
-            }  // 缺省 = 没有失败
-            if let usage = card.usage { $0.usage = Self.usage(usage) }  // 缺省 = 没报
+            } // 缺省 = 没有失败
+            if let usage = card.usage { $0.usage = Self.usage(usage) } // 缺省 = 没报
             if let read = card.noticesRead { $0.noticesRead = Int32(read) }
             if let unread = card.noticesUnread { $0.noticesUnread = Int32(unread) }
             $0.handlings = card.handlings.map { handling in
@@ -159,7 +159,7 @@ final class PhoneTaskSource: RemoteTaskSource {
             case .truncated: $0.reason = .truncated
             case .other(let raw):
                 $0.reason = .other
-                $0.raw = raw  // 认不得的原文
+                $0.raw = raw // 认不得的原文
             }
             $0.detail = detail ?? ""
             $0.text = TaskFeedBridge.failure(reason, detail: detail)

@@ -1,7 +1,7 @@
 import Foundation
+import SessionCore
 import Testing
 import TestWaits
-import SessionCore
 @testable import AgentCore
 
 /// 收件口(ADR-0024 4.4):插队格在步边界被循环一次全收;排队格一轮做完一条开一轮。
@@ -9,10 +9,10 @@ import SessionCore
 /// 读进的每句各入账一条 `user/message`。命令外壳自己的行为在 `SessionCoreTests` 里测;这里测循环在步边界上怎么用它。
 @Suite("AgentInbox", .timeLimit(.minutes(1)))
 struct AgentInboxTests {
-
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
     typealias TokenUsage = AgentCore.TokenUsage
+
     // MARK: - 替身
 
     /// 按剧本回复;每次请求发出时(记下所见之后、回复之前)跑一次钩子,模拟「模型回话中有人插话」。
@@ -25,6 +25,7 @@ struct AgentInboxTests {
             self.replies = replies
             self.onRequest = onRequest
         }
+
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             let (reply, n): (AssistantMessage, Int) = lock.withLock {
                 seen.append(request.items)
@@ -33,12 +34,13 @@ struct AgentInboxTests {
             let hook = onRequest
             return AsyncThrowingStream { continuation in
                 continuation.yield(.textDelta("半"))
-                hook(n)  // 回话说到一半时插话
+                hook(n) // 回话说到一半时插话
                 continuation.yield(.textDelta("截"))
                 continuation.yield(.done(reply))
                 continuation.finish()
             }
         }
+
         var requests: [[ConversationItem]] { lock.withLock { seen } }
     }
 
@@ -54,6 +56,7 @@ struct AgentInboxTests {
             onExecute(call.id)
             return .success("\(call.name) 完成")
         }
+
         var executed: [String] { lock.withLock { calls } }
     }
 
@@ -75,6 +78,7 @@ struct AgentInboxTests {
                                                          source: .user)), surfaceOp: .append)
             return true
         }
+
         var checks: [Int] { lock.withLock { counts } }
     }
 
@@ -196,7 +200,7 @@ struct AgentInboxTests {
         let outcome = try await loop.run(world.session, opening: Self.opening)
         #expect(outcome.hitStepLimit)
         #expect(model.requests.count == 2)
-        #expect(inbox.hasSteer)  // 最后一步执行中到的那句没读,交给运行器处置
+        #expect(inbox.hasSteer) // 最后一步执行中到的那句没读,交给运行器处置
     }
 
     @Test("压缩检查口在每个步边界被问一次;追加的条目入账;压缩期间到的插话在发请求前收走")
@@ -208,7 +212,7 @@ struct AgentInboxTests {
                              inbox: world.inbox, compactor: compactor)
         _ = try await loop.run(world.session, opening: Self.opening)
         #expect(compactor.checks.count == 2)
-        #expect(compactor.checks[1] > compactor.checks[0])  // 第二次拿到的是追加后的历史
+        #expect(compactor.checks[1] > compactor.checks[0]) // 第二次拿到的是追加后的历史
         let first = try #require(model.requests.first)
         #expect(Array(first.prefix(3)) == [.user("用户说:「记一条」"), .user("〔检查点占位〕"), Self.said("压缩时说的")])
     }
@@ -224,7 +228,7 @@ struct AgentInboxTests {
         #expect(!outcome.hitStepLimit)
         #expect(outcome.finalText == "做完了")
         let pending = try inbox.nextStep.map(\.id)
-        #expect(pending == ["e1"])  // 挪去排队格是运行器的事
+        #expect(pending == ["e1"]) // 挪去排队格是运行器的事
     }
 
     @Test("压缩检查期间被停止:不再收第二次插队格,以打断收尾")
@@ -263,13 +267,13 @@ struct AgentInboxTests {
         _ = try await AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s",
                                 compactor: ReplacingCompactor()).run(session, opening: Self.opening)
         #expect(model.requests.count == 1)
-        #expect(model.requests.first?.first == .user("〔短版〕"))  // 给模型的历史里顶替了开场那句
-        #expect(session.loggedItems.first == .user("用户说:「记一条」"))  // 原条目仍在日志里
+        #expect(model.requests.first?.first == .user("〔短版〕")) // 给模型的历史里顶替了开场那句
+        #expect(session.loggedItems.first == .user("用户说:「记一条」")) // 原条目仍在日志里
         let short = session.events(of: "user/message").first { event in
             if case .userMessage(let message) = event.data { return SessionRequestAssembly.text(of: message.content) == "〔短版〕" }
             return false
         }
-        let openingSeq = try SessionSeq(2)  // 第 0 条轮开始、第 1 条系统提示词、第 2 条开场那句
+        let openingSeq = try SessionSeq(2) // 第 0 条轮开始、第 1 条系统提示词、第 2 条开场那句
         #expect(short?.surfaceOp == .replace(startSeq: openingSeq, endSeq: openingSeq))
     }
 
@@ -278,6 +282,6 @@ struct AgentInboxTests {
         let model = HookedModel([AssistantMessage(text: "好")])
         let session = try makeSession()
         _ = try await AgentLoop(model: model, tools: HookedTools(), sensors: QuietSensor(), system: "s").run(session, opening: Self.opening)
-        #expect(session.loggedItems.count == 3)  // 开场那句 + 这一步的观察 + 回复
+        #expect(session.loggedItems.count == 3) // 开场那句 + 这一步的观察 + 回复
     }
 }

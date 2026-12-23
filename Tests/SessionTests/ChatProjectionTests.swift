@@ -1,8 +1,8 @@
+import AgentCore
 import Foundation
 import Testing
-import AgentCore
-@testable import SessionCore
 @testable import Session
+@testable import SessionCore
 
 /// 一场会话、收件口与 `chat` 投影的登记(投影测试与跟着投影走的列表测试共用)。事件都经 `put` 追加进日志,
 /// `state` 随手折一遍(与登记处的热驱动同一个次序)
@@ -50,23 +50,23 @@ struct ChatScript {
     mutating func say(_ text: String, source: MessageSource = .user, hook: String? = nil) throws {
         try put(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: text))],
                                          source: hook == nil ? source : SessionRequestAssembly.userSource(hook: hook))),
-               surfaceOp: .append)
+                surfaceOp: .append)
     }
 
     mutating func observe() throws {
         try put(.plugin(PluginRecord(type: VelaRecordType.observation.rawValue, data: .object(["text": .string("屏幕")]))))
         try put(.userMessage(UserMessage(id: UUID().uuidString, content: SessionRequestAssembly.observationContent(text: "屏幕", image: nil),
                                          source: .runtimeContext(RuntimeContextMessageSource()))),
-               surfaceOp: .append)
+                surfaceOp: .append)
     }
 
     mutating func reply(_ message: AgentCore.AssistantMessage, step: Int = 1, usage: AgentCore.TokenUsage? = nil) throws {
         try put(.assistantMessage(AssistantMessageData(
             turn: 1, step: step,
             message: SessionCore.AssistantMessage(id: UUID().uuidString, content: SessionRequestAssembly.content(of: message),
-                                      source: ModelMessageSource(provider: "p", model: "m")),
+                                                  source: ModelMessageSource(provider: "p", model: "m")),
             stream: [], usage: usage.map(SessionRequestAssembly.usage))),
-               surfaceOp: .append)
+        surfaceOp: .append)
     }
 
     /// 一次调用的结果;`replace` 是瘦身短版(盖住 `shortened` 那条原结果)
@@ -94,8 +94,8 @@ struct ChatScript {
             shadowedSeqs: seqs, shadowedTokenCount: 100, provider: "p", model: "m")))
         if let first = seqs.first, let last = seqs.last {
             try put(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "摘要"))], source: .user)),
-                   surfaceOp: .replace(startSeq: first, endSeq: last),
-                   sourceEventSeqs: [start.seq, summary.seq] + seqs)
+                    surfaceOp: .replace(startSeq: first, endSeq: last),
+                    sourceEventSeqs: [start.seq, summary.seq] + seqs)
         }
         try put(.compactionEnd(CompactionEndData(compactionId: "c", turn: 1)))
     }
@@ -161,10 +161,10 @@ struct ChatProjectionTests {
         #expect(script.state.rows.map(\.inputID) == ["e1"])
 
         try script.startTurn()
-        try script.inbox.claim(.nextTurn, turn: 1)  // 只移除的 splice:没有插入,不出行
+        try script.inbox.claim(.nextTurn, turn: 1) // 只移除的 splice:没有插入,不出行
         try script.record(id: "e1", text: "〔打字 · e1〕\n用户说:「打开微信」")
         #expect(script.state.recordedInputs == ["e1"])
-        #expect(script.rows == [.user("打开微信", .text)])  // 行在收下时已经出了,入账不重复上屏
+        #expect(script.rows == [.user("打开微信", .text)]) // 行在收下时已经出了,入账不重复上屏
 
         try script.reply(AssistantMessage(text: "好的,打开微信", calls: [Self.call]), usage: Self.usage(1000))
         try script.result("已打开 微信")
@@ -176,7 +176,7 @@ struct ChatProjectionTests {
             .tool(callID: "c1", name: "open_app", summary: "微信", status: .ok("已打开 微信")),
             .assistant("已打开微信"),
         ])
-        #expect(script.state.latestUsage == Self.usage(1000))  // 第二条回复没带用量,沿用前一条
+        #expect(script.state.latestUsage == Self.usage(1000)) // 第二条回复没带用量,沿用前一条
         #expect(script.state.rows.map(\.id) == [0, 1, 2, 3])
     }
 
@@ -189,7 +189,7 @@ struct ChatProjectionTests {
         try script.record(id: "e1", text: "〔语音 · e1〕\n用户说:「打开微信」")
         try script.observe()
         try script.observe()
-        try script.reply(AssistantMessage(text: "  \n", calls: [Self.call]))  // 只有空白的文字不算说话
+        try script.reply(AssistantMessage(text: "  \n", calls: [Self.call])) // 只有空白的文字不算说话
         #expect(script.rows == [
             .user("打开微信", .voice),
             .tool(callID: "c1", name: "open_app", summary: "微信", status: .running),
@@ -216,7 +216,7 @@ struct ChatProjectionTests {
     func otherUserMessages() throws {
         var script = try Script()
         try script.say("〔昨天的备忘〕记得回信", hook: "memory")
-        #expect(script.rows == [.notice("昨天的备忘〕记得回信")])  // 只去掉首尾的〔〕
+        #expect(script.rows == [.notice("昨天的备忘〕记得回信")]) // 只去掉首尾的〔〕
         let first = script.session.snapshotEvents().first!
         let seq = try SessionSeq(first.seq.value)
         try script.put(.userMessage(UserMessage(id: "cp", content: [.text(TextBlock(text: "摘要"))], source: .user)),
@@ -341,7 +341,7 @@ struct ChatProjectionTests {
         try script.put(.plugin(PluginRecord(type: "vela/gate", data: .object([:]))))
         try script.put(.compactionStart(CompactionStartData(compactionId: "c", turn: 1)))
         try script.endTurn()
-        #expect(script.state == before)  // 与消息列表无关:状态原样
+        #expect(script.state == before) // 与消息列表无关:状态原样
     }
 
     // MARK: - 视图与缓存

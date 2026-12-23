@@ -1,8 +1,8 @@
-import Foundation
-import Testing
 import AgentCore
+import Foundation
 import SessionCore
 import StatusSurface
+import Testing
 import TestWaits
 @testable import Session
 
@@ -154,7 +154,7 @@ struct MainAgentProfileTests {
         await settle(main)
         #expect(request(model, 0)?.tools.map(\.name) == ["type_text"])
         #expect(tools.executed.isEmpty)
-        #expect(toolResults(in: request(model, 1)) == ["这次运行里没有 click 这个工具:server 没连上,或它没有这个工具"])  // 目录核对先挡下
+        #expect(toolResults(in: request(model, 1)) == ["这次运行里没有 click 这个工具:server 没连上,或它没有这个工具"]) // 目录核对先挡下
     }
 
     @Test("每轮开工让工具就绪一次(挂了 MCP 的这时才拉起 server、取工具清单);一轮里工具调了几次也只一次")
@@ -180,8 +180,8 @@ struct MainAgentProfileTests {
         #expect(await waitMainApproval(approvals))
         #expect(tools.executed.isEmpty)
         #expect(approvals.pending.first?.reason.contains("pulse / why") == true)
-        #expect(approvals.pending.first?.reason.contains("Safari") == true)  // 参数原文上卡
-        #expect(approvals.pending.first?.alwaysScope == nil)  // MCP 工具不给「始终允许」
+        #expect(approvals.pending.first?.reason.contains("Safari") == true) // 参数原文上卡
+        #expect(approvals.pending.first?.alwaysScope == nil) // MCP 工具不给「始终允许」
         answerApproval(approvals, taskID: "main", approved: true)
         await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
@@ -287,9 +287,9 @@ struct MainAgentProfileTests {
         #expect(changed)
         model.release(1)
         await settle(main)
-        #expect(model.requests.count == 2)  // 第一轮:调用,加上读到工具结果之后的回复
+        #expect(model.requests.count == 2) // 第一轮:调用,加上读到工具结果之后的回复
         #expect(request(model, 0)?.system == MainAgentPrompt.text)
-        #expect(request(model, 1)?.system == MainAgentPrompt.text)  // 在跑的这一轮照旧用开工时那一刻的
+        #expect(request(model, 1)?.system == MainAgentPrompt.text) // 在跑的这一轮照旧用开工时那一刻的
         #expect(request(model, 1)?.tools.map(\.name) == ["click"])
 
         main.receive(typed(2))

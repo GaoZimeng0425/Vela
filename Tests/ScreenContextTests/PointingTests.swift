@@ -13,8 +13,8 @@ struct PointingTests {
         #expect(allocator.refs(for: ["a", "b"]) == ["e1", "e2"])
         #expect(allocator.pin("b") == "e2")
         #expect(allocator.pin("z") == "e3")
-        #expect(allocator.refs(for: ["a"]) == ["e1"])  // 本轮 b、z 都不在 DFS 里
-        #expect(allocator.refs(for: ["b", "z"]) == ["e2", "e3"])  // 没被淘汰
+        #expect(allocator.refs(for: ["a"]) == ["e1"]) // 本轮 b、z 都不在 DFS 里
+        #expect(allocator.refs(for: ["b", "z"]) == ["e2", "e3"]) // 没被淘汰
     }
 
     @Test("unpinAll:不在屏上的不再保号,也不复活旧号")
@@ -113,7 +113,7 @@ struct PointingTests {
         let hit = PointResolver.control(from: "draft", reader: tree)
         #expect(hit?.node == "editor")
         #expect(hit?.info.label == "消息")
-        #expect(!tree.reads.contains("draft"))  // 草稿节点的文字一次都没读
+        #expect(!tree.reads.contains("draft")) // 草稿节点的文字一次都没读
     }
 
     @Test("超预算:向上找的途中耗尽 → 无结果")

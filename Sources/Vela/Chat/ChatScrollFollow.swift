@@ -171,7 +171,7 @@ struct ChatScrollFollow {
             scrolled(to: new.contentOffset.y, distanceToEnd: Self.distanceToEnd(new))
         }
         if moved, !requested, !systemSettling {
-            if idle {  // 上一回收尾,另起一回
+            if idle { // 上一回收尾,另起一回
                 scrollEnded(at: old.contentOffset.y, atBottom: Self.atBottom(old))
                 scrollBegan(at: old.contentOffset.y)
             }

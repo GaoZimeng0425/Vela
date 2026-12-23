@@ -1,5 +1,5 @@
-import Foundation
 import EventCore
+import Foundation
 import TaskBoard
 
 /// 启动时把看板接上(ADR-0024 4.6 第 6 条):补发失败事件 → 看板从头重放 → 等重放完成。
@@ -30,7 +30,7 @@ enum TaskBoardStartup {
         if let store {
             do {
                 for taskID in try UnfinishedTasks.find(in: store, onProblem: onProblem)
-                where await hub.receive(restartFailure(taskID), from: BuiltinRoutes.appSource) != nil {
+                    where await hub.receive(restartFailure(taskID), from: BuiltinRoutes.appSource) != nil {
                     reissued.append(taskID)
                 }
             } catch {

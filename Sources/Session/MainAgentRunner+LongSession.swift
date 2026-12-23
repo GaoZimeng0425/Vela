@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 import SessionCore
 
 // 长期会话(ADR-0024 4.3):一场对话一条长住的会话日志,重启接回来;摘要连续失败提示;手动「重新开始」换一场。
@@ -142,7 +142,7 @@ extension MainAgentRunner {
         guard failures >= Self.summaryFailureNoticeThreshold else { return }
         noticedFailureEnd = end
         feed?.addNotice("对话太长,已连续 \(failures) 次没能整理成检查点;上下文快满时请求可能失败。"
-                            + "可以在菜单栏选「重新开始对话」另起一场(旧的归档,照常保留 30 天)")
+            + "可以在菜单栏选「重新开始对话」另起一场(旧的归档,照常保留 30 天)")
     }
 
     /// 日志末尾那段连续的摘要失败:最早的一条压缩结束的序号;末尾没有失败(或没压缩过)为 nil
@@ -212,7 +212,7 @@ extension MainAgentRunner {
             do {
                 try await sessions.store.flush(old)
             } catch {
-                sessions.store.remove(fresh.id)  // 新的一场还没写过,不落盘
+                sessions.store.remove(fresh.id) // 新的一场还没写过,不落盘
                 feed?.addNotice("没能写入会话记录,没有重新开始:对话照旧接着")
                 return .notSaved
             }

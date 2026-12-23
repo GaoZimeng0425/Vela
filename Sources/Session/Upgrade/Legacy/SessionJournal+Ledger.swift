@@ -1,5 +1,5 @@
-import Foundation
 import AgentCore
+import Foundation
 
 // 拼一本旧账(ADR-0024 4.8;修订 ADR-0020 第 3 条):沿 `continuation` 把一条链上的记录文件读全,
 
@@ -154,7 +154,7 @@ extension SessionJournal {
                 fillers += dangling.map { .toolResult(callID: $0.id, name: $0.name, result: .failure("已取消:会话中途退出")) }
             } else {
                 DebugLog.write("账面警告:回复 #\(slot.seq) 的调用 \(dangling.map(\.id)) 没有结果、后面已有别的条目;"
-                              + "不补结果,改由替换把它们从模型视图里拿掉")
+                    + "不补结果,改由替换把它们从模型视图里拿掉")
                 let kept = message.calls.filter { answered.contains($0.id) }
                 let text = message.text.isEmpty ? "〔这里的工具调用因会话中途退出而作废〕" : message.text
                 do {

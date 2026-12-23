@@ -108,7 +108,7 @@ struct TaskBoardTests {
     @Test("结果事件没有卡:照样建卡,任务说明写「读不出」,直接进完成或失败")
     func orphanResultCreatesCard() throws {
         var script = EventScript()
-        script.add("task.desktop", "t1", from: "main", body: "不是 JSON")  // 任务事件读不出,被跳过
+        script.add("task.desktop", "t1", from: "main", body: "不是 JSON") // 任务事件读不出,被跳过
         script.failed("t1", reason: "processRestart", from: "app")
         script.completed("t2")
         let (board, rejections) = board(script)
@@ -118,7 +118,7 @@ struct TaskBoardTests {
         #expect(failed.kind == nil)
         #expect(failed.column == .failed)
         #expect(failed.failureReason == .processRestart)
-        #expect(failed.worker == nil)  // 补发的失败不是干活 Agent 推的
+        #expect(failed.worker == nil) // 补发的失败不是干活 Agent 推的
         #expect(failed.handlings == [TaskHandling(seq: 2, actor: "app", at: 1002, action: .moved(to: .failed))])
         #expect(board.card(taskID: "t2")?.column == .completed)
     }
@@ -141,19 +141,19 @@ struct TaskBoardTests {
     @Test("套不上的事件带序号记错、跳过,其余照常处理")
     func mismatchesAreSkipped() throws {
         var script = EventScript()
-        script.add("webhook.github", "x", from: "github")                       // 1 不是任务事件
-        script.add("task.desktop", nil, from: "main", body: #"{"instruction":"x"}"#)  // 2 没有任务号
-        script.progress("ghost", "start")                                        // 3 没有卡
-        script.dispatch("t1")                                                    // 4
-        script.dispatch("t1")                                                    // 5 重复派活
-        script.progress("t1", "approvalPending")                                 // 6 还没开工
-        script.progress("t1", "start")                                           // 7
-        script.progress("t1", "step")                                            // 8 步骤没工具名
-        script.add("task.research.notice", "t1", from: "main", body: "{}")       // 9 类型对不上
-        script.completed("t1")                                                   // 10
-        script.progress("t1", "step", tool: "click")                             // 11 已经结束
-        script.completed("t1")                                                   // 12 已经结束
-        script.add("task.progress.x", "t1", from: "desktop")                     // 13 写法不对
+        script.add("webhook.github", "x", from: "github") // 1 不是任务事件
+        script.add("task.desktop", nil, from: "main", body: #"{"instruction":"x"}"#) // 2 没有任务号
+        script.progress("ghost", "start") // 3 没有卡
+        script.dispatch("t1") // 4
+        script.dispatch("t1") // 5 重复派活
+        script.progress("t1", "approvalPending") // 6 还没开工
+        script.progress("t1", "start") // 7
+        script.progress("t1", "step") // 8 步骤没工具名
+        script.add("task.research.notice", "t1", from: "main", body: "{}") // 9 类型对不上
+        script.completed("t1") // 10
+        script.progress("t1", "step", tool: "click") // 11 已经结束
+        script.completed("t1") // 12 已经结束
+        script.add("task.progress.x", "t1", from: "desktop") // 13 写法不对
         let (board, rejections) = board(script)
         #expect(rejections.map(\.seq) == [1, 2, 3, 5, 6, 8, 9, 11, 12, 13])
         #expect(board.rejections == rejections)
@@ -167,12 +167,12 @@ struct TaskBoardTests {
     func stepAndUndeliveredNeedRightColumn() throws {
         var script = EventScript()
         script.dispatch("t1")
-        script.progress("t1", "step", tool: "click")          // 2 还没开工
+        script.progress("t1", "step", tool: "click") // 2 还没开工
         script.add("task.undelivered", "t1", from: "desktop") // 3 还没结束
         script.progress("t1", "start")
         script.add("task.undelivered", "t1", from: "desktop") // 5 进行中
         script.progress("t1", "approvalPending")
-        script.progress("t1", "step", tool: "look")           // 7 等放行时可以走
+        script.progress("t1", "step", tool: "look") // 7 等放行时可以走
         script.progress("t1", "approvalSettled")
         script.completed("t1")
         script.add("task.undelivered", "t1", from: "desktop") // 10 已结束:收下

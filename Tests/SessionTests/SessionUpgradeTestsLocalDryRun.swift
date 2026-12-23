@@ -1,7 +1,7 @@
-import XCTest
 import Foundation
-import TestTempRoot
 import SessionCore
+import TestTempRoot
+import XCTest
 @testable import Session
 
 // 本机真实数据的只读干跑(设计报告第 5 节):读 ~/.vela/sessions(纯只读),写到临时目录,
@@ -115,7 +115,7 @@ final class SessionUpgradeTestsLocalDryRun: XCTestCase {
         await sessions.prune(ensureArchived: { collect in
             let sources = collect { _ in true }
             box.store(sources)
-            return Set(sources.taskRuns.map(\.journalID))  // 一份都不算补进:都留着,只数不补
+            return Set(sources.taskRuns.map(\.journalID)) // 一份都不算补进:都留着,只数不补
         })
         let sources = box.stored
         let after = files(root)

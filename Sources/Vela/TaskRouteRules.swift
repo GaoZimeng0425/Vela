@@ -77,7 +77,7 @@ struct TaskRouteRules: Sendable {
         let mentioned = Set(table.nodes.keys).union(table.routes.map(\.to))
         return mentioned.subtracting(known).sorted().map { id in
             .error("节点 \(id) app 不认得:只能是 \(Self.mainNodeID)、\(Self.boardNodeID)、入口(\(entries.keys.sorted().joined(separator: "、")))"
-                   + "或一种干活 Agent(\(workerKinds.sorted().joined(separator: "、"))),检查是不是拼错了")
+                + "或一种干活 Agent(\(workerKinds.sorted().joined(separator: "、"))),检查是不是拼错了")
         }
     }
 
@@ -195,7 +195,7 @@ struct TaskRouteRules: Sendable {
             workerKinds.contains(route.to) && ["webhook.", "schedule."].contains { route.from.hasPrefix($0) }
         }
         return Set(direct.map(\.to)).sorted().flatMap { kind -> [EventCoreProblem] in
-            guard let node = table.nodes[kind] else { return [] }  // 未声明的节点由通用校验报
+            guard let node = table.nodes[kind] else { return [] } // 未声明的节点由通用校验报
             let type = "task.\(kind)"
             let lead = "干活 Agent \(kind) 有 webhook / 定时直通给它"
             var problems: [EventCoreProblem] = []

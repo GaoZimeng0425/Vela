@@ -86,7 +86,7 @@ public enum MCPConfigProblem: Error, Equatable, Sendable {
 /// 一个 server 的定义。`env` 与 `headers` 的值里可以写 `${变量名}`,取自 Vela 进程的环境变量
 /// (从 Finder 启动的 app 拿不到登录 shell 里设的变量,要 `launchctl setenv`);别把密钥写进 `args`,这里不遮它
 public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible,
-CustomReflectable {
+    CustomReflectable {
     public enum Transport: Sendable, Equatable {
         case stdio(command: String, args: [String], env: [String: String])
         case http(url: URL, headers: [String: String])

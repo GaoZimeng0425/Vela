@@ -1,7 +1,7 @@
+import AgentCore
 import Foundation
 import Testing
 import TestTempRoot
-import AgentCore
 @testable import Provider
 
 /// OpenAI 兼容客户端:中立会话 → 线上消息(时序/回放/转义)、响应解析、重试与取消,
@@ -144,7 +144,7 @@ struct OpenAICompatibleClientTests {
             counter.next() == 1
                 ? (Self.lines(["data: x"]), HTTPURLResponse(url: URL(string: "https://x")!, statusCode: 503, httpVersion: nil, headerFields: nil)!)
                 : Self.ok(Self.sse([["content": "好"]], finish: "stop").dropLast()
-                          + [#"data: {"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#, "data: [DONE]"])
+                    + [#"data: {"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#, "data: [DONE]"])
         }
         let events = try await Self.collect(client)
         #expect(events == [.textDelta("好"), .finished(.stop), .usage(TokenUsage(input: 1, output: 2, total: 3)),
@@ -195,14 +195,14 @@ struct OpenAICompatibleClientTests {
         let client = Self.client { _ in
             Self.ok(Self.sse([["content": "先看一眼"],
                               Self.callDelta(index: 0, id: "a", name: "press_key", arguments: #"{"key":"#)], finish: "length")
-                .dropLast() + [#"data: {"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}"#, "data: [DONE]"])
+                    .dropLast() + [#"data: {"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}"#, "data: [DONE]"])
         }
         let events = try await Self.collect(client)
         #expect(events.contains(.finished(.length)))
         #expect(events.contains(.usage(TokenUsage(input: 10, output: 20, total: 30))))
         guard case .done(let message) = events.last else { Issue.record("缺 done"); return }
         #expect(message.text == "先看一眼")
-        #expect(message.calls.map(\.id) == ["a"])  // 写了一半的调用原样交给循环,由循环全部丢掉
+        #expect(message.calls.map(\.id) == ["a"]) // 写了一半的调用原样交给循环,由循环全部丢掉
     }
 
     @Test("输出被截断、又一个字都没有:算空响应,不交付")
@@ -286,7 +286,7 @@ struct OpenAICompatibleClientTests {
         #expect(body["model"] as? String == "glm-5.3")
         #expect(body["tools"] != nil)
         #expect(body["stream"] as? Bool == true)
-        #expect(body["tool_stream"] as? Bool == true)  // GLM:流式分片下发工具调用
+        #expect(body["tool_stream"] as? Bool == true) // GLM:流式分片下发工具调用
         let messages = try #require(body["messages"] as? [[String: Any]])
         #expect(messages.map { $0["role"] as? String } == ["system", "user", "user"])
         let parts = try #require(messages[2]["content"] as? [[String: Any]])
@@ -340,11 +340,11 @@ struct OpenAICompatibleClientTests {
         #expect(messages.map { $0["role"] as? String } == ["system", "user", "assistant", "tool", "user"])
 
         let assistant = messages[2]
-        #expect(assistant["content"] is NSNull)  // 空文本 → null(部分端点拒收空串)
+        #expect(assistant["content"] is NSNull) // 空文本 → null(部分端点拒收空串)
         let calls = try #require(assistant["tool_calls"] as? [[String: Any]])
         #expect(calls[0]["id"] as? String == "call_9")
         let arguments = try #require((calls[0]["function"] as? [String: Any])?["arguments"] as? String)
-        #expect(JSONValue.parse(arguments) == tricky.arguments)  // 旧 encodeArgs 在这里会产出非法 JSON
+        #expect(JSONValue.parse(arguments) == tricky.arguments) // 旧 encodeArgs 在这里会产出非法 JSON
 
         #expect(messages[3]["tool_call_id"] as? String == "call_9")
         #expect((messages[3]["content"] as? String)?.contains("已输入") == true)
