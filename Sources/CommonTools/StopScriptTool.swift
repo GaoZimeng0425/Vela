@@ -1,13 +1,13 @@
 import AgentCore
 import Foundation
 
-/// stop_script:停掉一条放后台的命令(run_script 的 `background`),连同它起的子进程;别的后台命令照跑。
+/// stop_script:停掉一条放后台的命令(run_script 的 `background`)和它起的子进程(同一个进程组的);别的后台命令照跑。
 /// 不过门控:登记处(`BackgroundScripts`)里只有这次运行自己起的命令,停它们与运行结束时一起终止是同一件事,没有多出权限。
 /// 已经跑完的不算停成,照 wait_script 的写法给结果。
 /// 不和别的调用同时跑(默认):同一步里写「先等一会儿、再停」的,停要排在等的后面
 public struct StopScriptTool: AgentTool {
     public let name = "stop_script"
-    public let description = "停掉一条放后台的命令(run_script 的 background),连同它起的子进程;别的后台命令照跑。用在它不用再跑了的时候:跑错了、太久、结果已经够用。已经跑完的不受影响,直接给出它的退出码与输出末尾。"
+    public let description = "停掉一条放后台的命令(run_script 的 background)和它起的子进程;别的后台命令照跑。子进程自己另立了进程组的(setsid、setpgrp 之类)停不到,会接着跑。用在它不用再跑了的时候:跑错了、太久、结果已经够用。已经跑完的不受影响,直接给出它的退出码与输出末尾。"
     public let parameters = [
         ToolParam(type: "string", name: "job", description: "要停的后台命令的任务号,照 run_script 放后台时返回的写(如 job-1)"),
     ]
