@@ -11,6 +11,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 | 改任何文件:分级、提交、测试、合并、推送、Android | 技能 `vela-workflow`(`.claude/skills/vela-workflow/SKILL.md`) |
 | 改界面 | 技能 `vela-ui`,以及 `DESIGN.md`、`docs/design/`;Mac 界面再加技能 `apple-hig`,与 `DESIGN.md` 冲突时以它为准 |
 | 写 Mac 端代码 | 窗口、菜单、权限、录屏、AppKit、签名公证看技能 `axiom-macos`;SwiftUI 看 `swiftui-specialist`、`swiftui-whats-new-27`;卡顿、占用高看 `xctrace` |
+| 写 Android 端代码 | Kotlin 看技能 `kotlin-concurrency-and-flow`(协程与 Flow)、`kotlin-control-flow`、`kotlin-api-design`;Compose 看 `compose-state-and-effects`、`compose-component-design`、`compose-animations`、`compose-ui-testing-patterns`、`jetpack-compose-performance`;长什么样仍照 `vela-ui` 与 `DESIGN.md` |
 | 换机器、升级 Ruflo、工具或钩子出问题 | 技能 `ruflo-setup` |
 | 领域词汇与上下文 | `CONTEXT.md` |
 | 架构决策 | `docs/adr/` |

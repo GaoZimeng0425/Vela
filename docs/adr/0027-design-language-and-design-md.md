@@ -170,6 +170,7 @@
 | `axiom-macos` | `CharlesWiltgen/Axiom` 27.12.0 提交 `03db103`;只搬这一个文件夹 | 同上 |
 | `swiftui-specialist`、`swiftui-whats-new-27`、`xctrace` | Xcode 27.3(27C47)自带,原样没改 | 升级 Xcode 后用 `xcrun agent skills export <临时目录>` 重导这三份 |
 
+- **同一天另装的 Kotlin 与 Compose 技能**(八份,清单见 AGENTS.md 的目录)只管代码怎么写,不管长什么样,与这一节的先后次序无关;来源与提交号写在各自 `SKILL.md` 的开头。
 - **改名**:上游叫 `apple-design`,与用户技能库里讲网页动效的那份同名,这里改叫 `apple-hig`。
 - **版权**:`apple-hig` 里的苹果原文不在 MIT 许可内,Xcode 导出的三份没有写许可。仓库现在是私有的;要公开之前先处理这两样。
 
