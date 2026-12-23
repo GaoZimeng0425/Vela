@@ -137,6 +137,27 @@ struct AlwaysAllowStore: @unchecked Sendable {
     }
 }
 
+/// 权限档的存取(ADR-0025):存在 UserDefaults,重启后接着用上次选的那一档。
+/// 没存过、存的认不出,都按「标准」
+struct PermissionModeStore: @unchecked Sendable {
+    static let key = "vela.permission.mode"
+
+    /// UserDefaults 本身线程安全,只是 SDK 没标
+    let defaults: UserDefaults
+
+    func load() -> PermissionMode {
+        defaults.string(forKey: Self.key).flatMap(PermissionMode.init) ?? .standard
+    }
+
+    /// 从此每次换档都存下,不管从哪换的(对话窗口、手机)。在改动的那条线程上同步写,选完马上退出也不丢
+    func follow(_ state: PermissionState) {
+        state.onChange { [self, weak state] change in
+            guard case .mode = change, let state else { return }
+            defaults.set(state.mode.rawValue, forKey: Self.key)
+        }
+    }
+}
+
 /// 对话窗口与设置页共用的权限选项(ADR-0025):当前权限档 + 「始终允许」清单。
 /// 真正生效的是 `state`(干活 Agent 每次门控裁决现读它);这里把它的变化发成界面刷新,并负责清单落盘。
 /// 改动都只经这里进:选档、撤销一条、全部撤销;加一条是审批卡上点「始终允许」之后由执行器直接写进 `state`。
@@ -149,7 +170,7 @@ final class PermissionOptions: ObservableObject {
         var id: String { key }
     }
 
-    /// 对话窗口上现选的权限档(每次启动是「标准」)
+    /// 对话窗口上现选的权限档
     @Published private(set) var mode: PermissionMode
     /// 「始终允许」清单,按键排序
     @Published private(set) var rules: [Rule]

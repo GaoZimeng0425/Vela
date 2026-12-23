@@ -45,6 +45,11 @@
             "permissionMode" : "PERMISSION_MODE_STANDARD",
             "permissionModes" : [
               {
+                "detail" : "只看屏幕、读图、查控件、查应用、打开应用,别的都不做",
+                "label" : "只读规划",
+                "mode" : "PERMISSION_MODE_READ_ONLY"
+              },
+              {
                 "detail" : "要确认的动作弹审批卡,其余直接做",
                 "label" : "标准",
                 "mode" : "PERMISSION_MODE_STANDARD"
@@ -53,11 +58,6 @@
                 "detail" : "要确认的动作也不问,直接做",
                 "label" : "自动放行",
                 "mode" : "PERMISSION_MODE_AUTO_APPROVE"
-              },
-              {
-                "detail" : "只看屏幕、读图、查控件、查应用、打开应用,别的都不做",
-                "label" : "只读规划",
-                "mode" : "PERMISSION_MODE_READ_ONLY"
               }
             ],
             "rows" : [
@@ -158,7 +158,7 @@
         }
       ],
       "events_b64" : [
-        "CqQFCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYScwgDIlAKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqFIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESWwgEIjgKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hlIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESQwgFGjkKN+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqCzpg73lt7LmjqjpgIHjgIJSBAgCEAISKwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIYSGAgHGg4KDOS4jeWuouawlOOAglIECAIQBhgBMAE4AUI6CAESBuagh+WHhhou6KaB56Gu6K6k55qE5Yqo5L2c5by55a6h5om55Y2hLOWFtuS9meebtOaOpeWBmkI3CAISDOiHquWKqOaUvuihjBol6KaB56Gu6K6k55qE5Yqo5L2c5Lmf5LiN6ZeuLOebtOaOpeWBmkJeCAMSDOWPquivu+inhOWIkhpM5Y+q55yL5bGP5bmV44CB6K+75Zu+44CB5p+l5o6n5Lu244CB5p+l5bqU55So44CB5omT5byA5bqU55SoLOWIq+eahOmDveS4jeWBmkoHCAESA+S9jkoHCAISA+mrmEoKCAMSBuacgOWkpw=="
+        "CqQFCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYScwgDIlAKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqFIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESWwgEIjgKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hlIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESQwgFGjkKN+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqCzpg73lt7LmjqjpgIHjgIJSBAgCEAISKwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIYSGAgHGg4KDOS4jeWuouawlOOAglIECAIQBhgBMAE4AUJeCAMSDOWPquivu+inhOWIkhpM5Y+q55yL5bGP5bmV44CB6K+75Zu+44CB5p+l5o6n5Lu244CB5p+l5bqU55So44CB5omT5byA5bqU55SoLOWIq+eahOmDveS4jeWBmkI6CAESBuagh+WHhhou6KaB56Gu6K6k55qE5Yqo5L2c5by55a6h5om55Y2hLOWFtuS9meebtOaOpeWBmkI3CAISDOiHquWKqOaUvuihjBol6KaB56Gu6K6k55qE5Yqo5L2c5Lmf5LiN6ZeuLOebtOaOpeWBmkoHCAESA+S9jkoHCAISA+mrmEoKCAMSBuacgOWkpw=="
       ],
       "note" : "开流:首条是整份,只带末尾一页,前面还有",
       "open" : {
@@ -1052,6 +1052,11 @@
             "permissionMode" : "PERMISSION_MODE_AUTO_APPROVE",
             "permissionModes" : [
               {
+                "detail" : "只看屏幕、读图、查控件、查应用、打开应用,别的都不做",
+                "label" : "只读规划",
+                "mode" : "PERMISSION_MODE_READ_ONLY"
+              },
+              {
                 "detail" : "要确认的动作弹审批卡,其余直接做",
                 "label" : "标准",
                 "mode" : "PERMISSION_MODE_STANDARD"
@@ -1060,11 +1065,6 @@
                 "detail" : "要确认的动作也不问,直接做",
                 "label" : "自动放行",
                 "mode" : "PERMISSION_MODE_AUTO_APPROVE"
-              },
-              {
-                "detail" : "只看屏幕、读图、查控件、查应用、打开应用,别的都不做",
-                "label" : "只读规划",
-                "mode" : "PERMISSION_MODE_READ_ONLY"
               }
             ],
             "rows" : [
@@ -1082,7 +1082,7 @@
         }
       ],
       "events_b64" : [
-        "CroCCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCNwgCEgzoh6rliqjmlL7ooYwaJeimgeehruiupOeahOWKqOS9nOS5n+S4jemXriznm7TmjqXlgZpCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
+        "CroCCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCNwgCEgzoh6rliqjmlL7ooYwaJeimgeehruiupOeahOWKqOS9nOS5n+S4jemXriznm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
       ],
       "note" : "重开:新的一场,整份换掉",
       "open" : {

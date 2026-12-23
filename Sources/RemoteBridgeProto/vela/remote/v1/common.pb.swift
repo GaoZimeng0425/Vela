@@ -69,7 +69,7 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
   typealias Version = _2
 }
 
-/// 权限档(ADR-0025):全机一份,只在内存,每次启动回「标准」;只管当面来的任务(语音、打字、手机)。
+/// 权限档(ADR-0025):全机一份,重启后仍是上次选的;只管当面来的任务(语音、打字、手机)。
 public nonisolated enum Vela_Remote_V1_PermissionMode: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0

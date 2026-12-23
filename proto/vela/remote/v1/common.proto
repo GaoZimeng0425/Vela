@@ -53,7 +53,7 @@ package vela.remote.v1;
 option java_multiple_files = true;
 option java_package = "com.gaozimeng.vela.android.proto";
 
-// 权限档(ADR-0025):全机一份,只在内存,每次启动回「标准」;只管当面来的任务(语音、打字、手机)。
+// 权限档(ADR-0025):全机一份,重启后仍是上次选的;只管当面来的任务(语音、打字、手机)。
 enum PermissionMode {
   PERMISSION_MODE_UNSPECIFIED = 0;
   PERMISSION_MODE_STANDARD = 1;      // 标准
