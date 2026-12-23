@@ -1,6 +1,7 @@
 import Foundation
 import MCPServer
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import EventCore
 @testable import Memory
@@ -108,7 +109,7 @@ struct AgentAssemblyTests {
 
     @Test("MCP 出了问题让主 Agent 知道:挂了这个 server、正在跑,下一步读到一句事实;同一件在窗口内不重复插;窗口内另一件照插")
     func mcpProblemReachesMain() async throws {
-        let url = FileManager.default.temporaryDirectory
+        let url = TestTempRoot.url
             .appendingPathComponent("vela-assembly-mcp-\(UUID().uuidString)").appendingPathComponent("mcp.json")
         let mounting = MCPMounting(configURL: url) { _ in }
         let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "你是测试", mcpServers: ["lab"])
@@ -167,7 +168,7 @@ struct AgentAssemblyTests {
 
     @Test("接上记忆:看板重放完开始跟着写任务档案,主 Agent 的检查点入账交给记忆存一份")
     func wiresMemoryArchiver() async throws {
-        let memory = MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-assembly-memory-\(UUID().uuidString)"))
+        let memory = MemoryStore(directory: TestTempRoot.url.appendingPathComponent("vela-assembly-memory-\(UUID().uuidString)"))
         let archiver = MemoryArchiver(store: memory)
         let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好")]),
                                 worker: Model([WorkerAgentPoolTests.say("x")]), archiver: archiver)
@@ -176,11 +177,11 @@ struct AgentAssemblyTests {
                                            body: body(#"{"instruction":"建备忘录"}"#)))
         try rig.board.apply(TaskBoardEvent(seq: 2, type: "task.completed", subject: "t-1", source: "desktop",
                                            recordedAt: 1_765_500_009, body: body(#"{"conclusion":"建好了"}"#)))
-        archiver.queue.sync {}  // 跟随看板是同步排队的:apply 返回时已排上,等队列做完即可
+        await archiver.waitUntilDrained()  // 跟随看板是同步排队的:apply 返回时已排上,等队列做完即可
         #expect(memory.taskArchive(taskID: "t-1")?.conclusion == "建好了")
         let report = try #require(rig.main.onCheckpointRecorded)
         report(CheckpointRecord(journalID: "j-1", ledgerSeq: 7, text: "检查点", recordedAt: Date(timeIntervalSince1970: 1_765_500_000)))
-        archiver.queue.sync {}  // 检查点回调当场排进队列
+        await archiver.waitUntilDrained()  // 检查点回调当场排进队列
         #expect(memory.hasCheckpoint(journalID: "j-1", ledgerSeq: 7))
     }
 
@@ -295,7 +296,7 @@ struct AgentAssemblyTests {
 
     @Test("重启:补发的失败事件叫醒主 Agent 如实转述;任务卡跟着重放出来的看板走,按任务号在账上对上派活的结果")
     func restartReissuesAndRestoresCards() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-assembly-\(UUID().uuidString)")
+        let directory = TestTempRoot.url.appendingPathComponent("vela-assembly-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("events.sqlite")
         let sessionsRoot = directory.appendingPathComponent("sessions")
@@ -328,7 +329,7 @@ struct AgentAssemblyTests {
 
     @Test("启动恢复不等看板启动:组装一建好就接回上一场对话、回填历史;启动期攒着的话标「待发送」排在历史之后")
     func restoreBeforeBoardStartup() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-early-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-early-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let root = dir.appendingPathComponent("sessions")
         let firstSessions = try AgentSessions(root: root) { _ in }

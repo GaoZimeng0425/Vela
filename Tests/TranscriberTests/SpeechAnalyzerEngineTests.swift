@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Transcriber
 
@@ -50,7 +51,7 @@ struct SpeechAnalyzerEngineEndTests {
 
     /// 系统 `say` 合成一句中文 → 16k 规范采样;本机合成失败返回 nil(调用方跳过)。
     static func sayChinese(_ text: String) async throws -> [Float]? {
-        let url = FileManager.default.temporaryDirectory
+        let url = TestTempRoot.url
             .appendingPathComponent("vela-say-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
         let say = Process()

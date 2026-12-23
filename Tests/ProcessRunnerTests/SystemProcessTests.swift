@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import ProcessRunner
 
@@ -84,7 +85,7 @@ struct SystemProcessTests {
     @Test("忽略 TERM 的子孙进程:宽限期后整组强杀,一个都不留")
     func killsWholeGroupAfterGrace() async throws {
         // 子孙进程号经命名管道交回:读到它时 TERM 已被忽略、sleep 已起来,再开始计超时
-        let fifo = FileManager.default.temporaryDirectory.appendingPathComponent("vela-fifo-\(UUID().uuidString)").path
+        let fifo = TestTempRoot.url.appendingPathComponent("vela-fifo-\(UUID().uuidString)").path
         #expect(mkfifo(fifo, 0o600) == 0)
         defer { unlink(fifo) }
         let process = try SystemProcess(

@@ -3,6 +3,7 @@ import Foundation
 import MCP
 import MCPServer
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -95,7 +96,7 @@ struct HookMountingTests {
     }
 
     private func make(reachable: Set<String>, reply: @escaping @Sendable (String) async throws -> Reply) throws -> Kit {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-hook-mount-\(UUID().uuidString)")
+        let directory = TestTempRoot.url.appendingPathComponent("vela-hook-mount-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let lab = Lab(reachable: reachable, reply: reply)
         let servers = ["lab", "ghost"].map {

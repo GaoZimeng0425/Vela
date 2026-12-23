@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import GRDB
 @testable import EventCore
 @testable import TaskBoard
@@ -18,7 +19,7 @@ final class ProblemBox: @unchecked Sendable {
 @Suite("TaskBoardNode", .timeLimit(.minutes(1)))
 struct TaskBoardNodeTests {
     private func tempURL(_ ext: String) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("vela-taskboard-\(UUID().uuidString).\(ext)")
+        TestTempRoot.url.appendingPathComponent("vela-taskboard-\(UUID().uuidString).\(ext)")
     }
 
     /// 哨兵:一条新派活(任务号 sentinel)。看板节点的投递按序号逐条交,它建了卡就说明它之前的都处理完了

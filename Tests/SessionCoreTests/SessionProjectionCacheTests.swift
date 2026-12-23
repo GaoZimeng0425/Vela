@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import SessionCore
 
@@ -163,7 +164,7 @@ private struct World {
 private func makeWorld(writeEveryEvents: Int = 200,
                        writeIntervalMilliseconds: Int64 = 3_600_000,
                        root: URL? = nil) throws -> World {
-    let dir = root ?? FileManager.default.temporaryDirectory
+    let dir = root ?? TestTempRoot.url
         .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let store = SessionStore()
@@ -367,7 +368,7 @@ struct ProjectionCacheWriteTests {
 struct ProjectionCacheListingTests {
     @Test("身份对上就整块服务,水位是被服务行的最低者")
     func servesBlockAtLowestServedWatermark() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -402,7 +403,7 @@ struct ProjectionCacheListingTests {
 
     @Test("列举只凭会话头对身份,读内存不碰盘")
     func listingUsesHeaderOnlyAndMemoryTable() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -423,7 +424,7 @@ struct ProjectionCacheListingTests {
 
     @Test("cwd 也绑身份:对上就服务,挪了地方不服务")
     func cwdBindsIdentity() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -440,7 +441,7 @@ struct ProjectionCacheListingTests {
 
     @Test("ver 不匹配的行读时丢弃,全不匹配就没有块")
     func versionMismatchedRowsAreDiscarded() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -457,7 +458,7 @@ struct ProjectionCacheListingTests {
 
     @Test("主机内单元的行不进视图,键选择生效")
     func hostOnlyRowsStayOutOfViews() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -477,7 +478,7 @@ struct ProjectionCacheListingTests {
 
     @Test("没有 formatVersion 的记录不可用")
     func recordWithoutFormatVersionIsUnusable() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -493,7 +494,7 @@ struct ProjectionCacheListingTests {
 
     @Test("坏 JSON 与未接受的版本戳都读作不存在,坏记录挪备份")
     func foreignDocumentsReadAsAbsent() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -530,7 +531,7 @@ struct ProjectionCacheColdReadTests {
 
     @Test("冷读从缓存垫底只折尾部,结果与从头折逐项相等,刷新行写回")
     func coldReadSeedsFromCacheAndEqualsFullFold() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -569,7 +570,7 @@ struct ProjectionCacheColdReadTests {
 
     @Test("没有缓存行时从初态折整段,第一次冷读造出行")
     func coldReadWithoutRowFoldsFromScratch() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -587,7 +588,7 @@ struct ProjectionCacheColdReadTests {
 
     @Test("身份不匹配的记录不给折叠垫底,同 id 不同切点重折整段")
     func identityMismatchRefusesToSeed() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -627,7 +628,7 @@ struct ProjectionCacheColdReadTests {
 
     @Test("冷读写回失败只发警告,冷读本身不抛")
     func coldWriteBackIsFailSoft() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -649,7 +650,7 @@ struct ProjectionCacheColdReadTests {
 struct ProjectionCacheHydrateTests {
     @Test("匹配行装格,坏行与缺行从精确日志重折,装格不写检查点")
     func hydrateSeedsFromMatchingRowAndFallsBack() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -691,7 +692,7 @@ struct ProjectionCacheHydrateTests {
 struct ProjectionCacheReviewFixTests {
     @Test("坏掉的版本戳(超出整数范围、无穷、小数)读作不存在,不让进程崩")
     func brokenVersionStampsReadAsAbsent() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -709,7 +710,7 @@ struct ProjectionCacheReviewFixTests {
 
     @Test("身份里的格式代或切点是负数:记录过不了模式,挪备份并告警")
     func negativeIdentityFieldsAreRejected() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -731,7 +732,7 @@ struct ProjectionCacheReviewFixTests {
 
     @Test("日志缩水到缓存水位之下:冷读从头整段重读、自愈,并把行写回到日志尾")
     func coldReadHealsWhenLogShrankBelowRows() async throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -767,7 +768,7 @@ struct ProjectionCacheReviewFixTests {
 
     @Test("缓存里只有一部分投影的行:冷读结果与从头折逐项相等")
     func coldReadWithPartialRowsEqualsFullFold() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -794,7 +795,7 @@ struct ProjectionCacheReviewFixTests {
 
     @Test("某个投影的版本号变了:它的行丢弃、从初态整段折,结果与从头折逐项相等")
     func coldReadWithVersionMismatchEqualsFullFold() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTempRoot.url
             .appendingPathComponent("vela-projcache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

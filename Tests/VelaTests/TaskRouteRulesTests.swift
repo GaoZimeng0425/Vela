@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import EventCore
 @testable import Vela
 
@@ -21,7 +22,7 @@ struct TaskRouteRulesTests {
     }
 
     private func tempDir() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")
+        let url = TestTempRoot.url.appendingPathComponent("vela-routes-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

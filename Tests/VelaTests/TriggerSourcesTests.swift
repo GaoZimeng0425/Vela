@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import EventCore
 @testable import Vela
@@ -48,7 +49,7 @@ struct TriggerSourcesTests {
 
     @MainActor
     private func makeRig(hosts: [String], routes table: RouteTable? = nil, port: @escaping @Sendable (TriggerConfig) -> UInt16 = { _ in 0 }) throws -> Rig {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-triggers-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-triggers-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try writeTriggers(config(hosts: hosts), in: dir)
         if let table { try writeRoutes(table, in: dir) }

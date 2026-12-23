@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import Testing
+import TestTempRoot
 import AgentCore
 @testable import CommonTools
 
@@ -18,7 +19,7 @@ struct ReadImageToolTests {
     }
 
     private func tempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-readimage-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-readimage-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

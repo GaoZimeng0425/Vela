@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import AgentCore
 @testable import EventCore
@@ -186,7 +187,7 @@ extension WorkerReloadTests {
 
     @Test("真实链路:TriggerSources 换默认表与规则并装进 hub,新加的 agent 主 Agent 能派、派过去做完")
     func liveRouteChain() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reload-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
@@ -218,7 +219,7 @@ extension WorkerReloadTests {
 @Suite("重新加载:入口与摘要", .timeLimit(.minutes(1)))
 struct ConfigReloaderTests {
     private func tempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reload-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

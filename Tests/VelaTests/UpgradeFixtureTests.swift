@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import Session
 import StatusSurface
@@ -75,7 +76,7 @@ struct UpgradeFixtureTests {
 
     @Test("旧格式主链转换后跑一轮:请求发得出、视图里调用都有结果、工具只有三个;调旧工具名当场得到失败结果")
     func legacyChainRunsOnNewMainAgent() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-upgrade-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-upgrade-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         try writeLegacyChain(dir)

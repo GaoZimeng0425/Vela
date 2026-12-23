@@ -1,12 +1,13 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// skill 库 ~/.vela/skills(ADR-0016 第 3 条):两种放法、front-matter、名字规则、注进系统提示词的那一段。
 @Suite("SkillLibrary", .timeLimit(.minutes(1)))
 struct SkillLibraryTests {
     private func tempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-skills-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-skills-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import AgentCore
 @testable import Provider
 
@@ -437,7 +438,7 @@ struct OpenAICompatibleClientTests {
         #expect(APIKeys.resolveZAI(environment: ["ZAI_API_KEY": "sk-env"], zshrcPath: "/nonexistent") == "sk-env")
         #expect(APIKeys.resolveZAI(environment: [:], zshrcPath: "/nonexistent") == nil)
 
-        let zshrc = FileManager.default.temporaryDirectory.appendingPathComponent("vela-test-\(UUID().uuidString).zshrc")
+        let zshrc = TestTempRoot.url.appendingPathComponent("vela-test-\(UUID().uuidString).zshrc")
         try "export ZAI_API_KEY=\"sk-from-zshrc\"\n".write(to: zshrc, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: zshrc) }
         #expect(APIKeys.resolveZAI(environment: [:], zshrcPath: zshrc.path) == "sk-from-zshrc")

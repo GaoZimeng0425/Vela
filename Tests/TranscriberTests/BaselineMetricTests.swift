@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import Transcriber
 
 /// 工单 04:中英混合字错率口径(中文按字、英文按词,忽略标点,大小写不敏感)。
@@ -44,7 +45,7 @@ struct MixedTextMetricTests {
 @Suite("基线语料目录", .timeLimit(.minutes(1)))
 struct BaselineCorpusTests {
     private func makeDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTempRoot.url
             .appending(path: "baseline-corpus-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir

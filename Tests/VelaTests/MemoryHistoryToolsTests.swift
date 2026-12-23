@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import SessionCore
 import Testing
+import TestTempRoot
 @testable import Memory
 @testable import Session
 @testable import TaskBoard
@@ -15,7 +16,7 @@ struct MemoryHistoryToolsTests {
     typealias Model = WorkerAgentPoolTests.Model
 
     private func temp(_ name: String) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("vela-history-\(name)-\(UUID().uuidString)")
+        TestTempRoot.url.appendingPathComponent("vela-history-\(name)-\(UUID().uuidString)")
     }
 
     private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, sessions: AgentSessions? = nil,

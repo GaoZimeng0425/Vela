@@ -5,6 +5,7 @@ import MCPServer
 import Session
 import SessionCore
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 「Agent 配置」页的页面数据(ADR-0038):保存后读回来的换上、agent 与 skill 的改动走一次重新加载、删除没成留在页面上。
@@ -66,7 +67,7 @@ struct AgentConfigSettingsModelTests {
 
     @MainActor
     private func makeRig() throws -> Rig {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-agent-config-model-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-agent-config-model-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let mcp = MCPMounting(configURL: dir.appendingPathComponent("mcp.json")) { _ in }
         let hooks = HookMounting(configURL: dir.appendingPathComponent("hooks.json"), client: mcp.client,
