@@ -4,7 +4,8 @@ import Testing
 
 /// 把视图离屏画一遍,量底是什么颜色、字对底有多清楚。
 /// 毛玻璃离屏画不出模糊,只画得出它自己的底色:桌面透上来以后的对比度要上屏量(AppearanceSnapshotTests)。
-/// 系统玻璃(RaisedGlassCard)上的字离屏画得不对,别拿它量
+/// 系统玻璃(RaisedGlassCard)上的主色与系统色也量不了:那里先画一块白的或黑的底模,颜色由图层上的滤镜(`vibrantColorMatrix`)
+/// 在上屏合成时才加,离屏出图不跑滤镜。所以离屏图里审批卡的 ✕ 与 ✓ 是白的,不是颜色写错
 @MainActor
 struct OffscreenInk {
     struct Pixel: Hashable {
@@ -28,6 +29,7 @@ struct OffscreenInk {
     /// 占得最多的颜色就是底
     let background: Pixel
     /// 对底最清楚的那个像素:字最粗的一笔正中,没被抗锯齿冲淡
+    let ink: Pixel
     let contrast: Double
 
     /// `region` 是要量的那一块(点,原点在左上角);不给就量整张
@@ -56,7 +58,8 @@ struct OffscreenInk {
         func pixel(_ packed: UInt32) -> Pixel { Pixel(red: Int(packed >> 16), green: Int(packed >> 8 & 255), blue: Int(packed & 255)) }
         let background = pixel(try #require(counts.max { $0.value < $1.value }?.key, "这一块里一个不透明的像素都没有"))
         self.background = background
-        contrast = counts.keys.map { pixel($0).contrast(to: background) }.max() ?? 1
+        ink = counts.keys.map(pixel).max { $0.contrast(to: background) < $1.contrast(to: background) } ?? background
+        contrast = ink.contrast(to: background)
     }
 
     /// 一张 SwiftUI 视图,按给的外观画

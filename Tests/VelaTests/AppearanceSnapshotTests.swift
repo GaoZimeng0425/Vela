@@ -18,11 +18,12 @@ struct AppearanceSnapshotTests {
     enum Surface: String, CaseIterable { case card, raised }
 
     private static let swatch = CGSize(width: 18, height: 18)
-    private static let sheet = NSSize(width: 260, height: 420)
+    private static let sheet = NSSize(width: 330, height: 420)
 
     /// 一行色块:主文字、说明文字、压在各种底上的主文字。用色块不用字:要的是颜色本身,字的边会被抗锯齿冲淡
     private struct Swatches: View {
-        static let names = ["主文字", "说明文字", "用户气泡里的主文字", "助手气泡里的主文字", "琥珀淡底上的主文字", "琥珀淡底上的琥珀图标"]
+        static let names = ["主文字", "说明文字", "用户气泡里的主文字", "助手气泡里的主文字", "琥珀淡底上的主文字", "琥珀淡底上的琥珀图标",
+                            "拒绝按钮的图标", "放行按钮的图标"]
 
         var body: some View {
             HStack(spacing: 0) {
@@ -32,6 +33,8 @@ struct AppearanceSnapshotTests {
                 cell(SurfaceColors.text, on: SurfaceColors.fill)
                 cell(SurfaceColors.text, on: SurfaceColors.amberTint)
                 cell(SurfaceColors.amber, on: SurfaceColors.amberTint)
+                cell(GateButton.Role.deny.tint, on: GateButton.Role.deny.fill)
+                cell(GateButton.Role.approve.tint, on: GateButton.Role.approve.fill)
             }
         }
 
@@ -41,7 +44,8 @@ struct AppearanceSnapshotTests {
         }
     }
 
-    /// 主文字在哪种外观、哪种桌面上都不低于 4.5;说明文字深色下不低于 4.5。浅色下的说明文字是系统的颜色,约 3 比 1,只记数
+    /// 主文字在哪种外观、哪种桌面上都不低于 4.5;说明文字深色下不低于 4.5。浅色下的说明文字与放行的绿图标是系统的颜色,
+    /// 约 3 比 1 与不到 2 比 1,只记数
     @Test("玻璃上的字:三种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
         _ = NSApplication.shared
@@ -64,7 +68,11 @@ struct AppearanceSnapshotTests {
                     let left = (Self.sheet.width - 36 * CGFloat(Swatches.names.count)) / 2 + 36 * CGFloat(index)
                     let ratio = try pixel(picture, left + 18, top + 18).contrast(to: pixel(picture, left + 4, top + 4))
                     print("CONTRAST|\(surface.rawValue)|\(dark ? "深" : "浅")|\(behind)|\(place)|\(name)|\(String(format: "%.1f", ratio))")
-                    let floor = name == "说明文字" ? (dark && surface == .card ? 4.5 : 0) : name.hasSuffix("图标") ? 3 : 4.5
+                    let floor: Double = switch name {
+                    case "说明文字": dark && surface == .card ? 4.5 : 0
+                    case "放行按钮的图标" where !dark: 0
+                    default: name.hasSuffix("图标") ? 3 : 4.5
+                    }
                     #expect(ratio >= floor, "\(surface) \(dark ? "深" : "浅")色,\(behind) 桌面,\(place),\(name):\(ratio)")
                 }
             }

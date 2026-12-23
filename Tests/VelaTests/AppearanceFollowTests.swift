@@ -86,18 +86,30 @@ struct AppearanceFollowTests {
 
     // MARK: - 颜色
 
-    @Test("琥珀与放行卡的淡底:图标在两种外观的淡底上都不低于 3 比 1,字不低于 4.5", arguments: [false, true])
-    func gateColorsReadable(dark: Bool) throws {
+    /// 真的按钮放在玻璃卡上,量左边那个图标对它自己的底。系统玻璃上的同一排按钮离屏量不了(见 OffscreenInk),在 AppearanceSnapshotTests 里上屏量
+    @Test("放行卡三个按钮的图标:两种外观下都从自己的底上看得出来", arguments: [false, true], [GateCardSize.regular, .compact])
+    func gateIconsStandOut(dark: Bool, size: GateCardSize) throws {
+        for role in GateButton.Role.allCases {
+            let button = GateButton(role: role, size: size) {}.frame(width: 140, height: 40, alignment: .leading)
+            let icon = try OffscreenInk.of(button.modifier(GlassCard(castsShadow: false)), size: CGSize(width: 140, height: 40), dark: dark,
+                                           in: CGRect(x: 10, y: 12, width: 17, height: 16))
+            if role == .approve, !dark {
+                // 系统的绿压在浅绿底上,亮度只差 1.5 比 1,过不了 3:靠颜色分辨,意思由旁边主色的「放行」两个字担着。这里守住它是绿的
+                #expect(icon.ink.green - max(icon.ink.red, icon.ink.blue) >= 80, "\(role.title) \(icon.ink)")
+            } else {
+                #expect(icon.contrast >= 3, "\(role.title) \(icon.ink) 在 \(icon.background) 上 \(icon.contrast)")
+            }
+        }
+    }
+
+    @Test("状态的淡底上,主色的字在两种外观下都不低于 4.5", arguments: [false, true])
+    func textOnTintsReadable(dark: Bool) throws {
         let size = CGSize(width: 60, height: 40)
         for tint in [SurfaceColors.amberTint, SurfaceColors.greenTint, SurfaceColors.blueTint, SurfaceColors.redTint] {
             let base = ZStack { SurfaceColors.Glass.opaque; tint }
             let text = try OffscreenInk.of(ZStack { base; Rectangle().fill(SurfaceColors.text).frame(width: 10, height: 10) }, size: size, dark: dark)
             #expect(text.contrast >= 4.5, "\(tint) \(text.contrast)")
         }
-        let amber = try OffscreenInk.of(
-            ZStack { SurfaceColors.Glass.opaque; SurfaceColors.amberTint; Rectangle().fill(SurfaceColors.amber).frame(width: 10, height: 10) },
-            size: size, dark: dark)
-        #expect(amber.contrast >= 3, "\(amber.contrast)")
     }
 
     /// 高对比的外观造不出来(按名字建会退回普通的两种),那两档只验挑得对,没有在开着「增强对比度」的真系统上看过
