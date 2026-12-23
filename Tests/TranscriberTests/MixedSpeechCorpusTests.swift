@@ -1,45 +1,5 @@
-import AVFoundation
-import Foundation
 import Testing
-import TestTempRoot
 @testable import Transcriber
-
-@Suite("英文词表", .timeLimit(.minutes(1)))
-struct EnglishVocabularyTests {
-    @Test("词表非空、不分大小写也没有重复、不超过系统上限 100 条")
-    func vocabularyIsCleanAndWithinLimit() {
-        let keys = EnglishVocabulary.all.map { $0.lowercased() }
-        #expect(!keys.isEmpty)
-        #expect(Set(keys).count == keys.count)
-        #expect(keys.count <= 100)
-    }
-
-    @Test("词表真的到了识别器手里:文件与流式两种输入", arguments: [true, false])
-    func vocabularyReachesRecognizer(fromFile: Bool) async throws {
-        let input: SpeechAnalyzerEngine.Input = if fromFile {
-            .wavFile(try Self.silentWav())
-        } else {
-            .synthesizedPCM(samples: [Float](repeating: 0.01, count: 8_000), sampleRate: 16_000)
-        }
-        let engine = SpeechAnalyzerEngine(input: input, contextualStrings: ["SwiftUI", "Docker"])
-        do {
-            _ = try await engine.beginSession()
-        } catch TranscriberError.localeUnsupported {
-            return // 本机没装 zh-CN 语音资产
-        }
-        #expect(await engine.activeContextualStrings == ["SwiftUI", "Docker"])
-        _ = await engine.endSession()
-    }
-
-    private static func silentWav() throws -> URL {
-        let url = TestTempRoot.url.appendingPathComponent("silent-\(UUID().uuidString).wav")
-        let format = PCM.canonicalFormat()
-        let file = try AVAudioFile(forWriting: url, settings: format.settings)
-        let buffer = try #require(PCM.buffer(from: [Float](repeating: 0, count: 8_000), format: format))
-        try file.write(from: buffer)
-        return url
-    }
-}
 
 @Suite("中英混说语料")
 struct MixedSpeechCorpusTests {
@@ -78,5 +38,27 @@ struct MixedSpeechCorpusTests {
         #expect(runs("这个方案 make sense 吗") == ["make sense"])
         #expect(runs("内存涨到 16 GB 了") == ["16 GB"])
         #expect(runs("今天天气不错") == [])
+    }
+
+    @Test("英文词认对没有:不计大小写和词内空格,不认半个词")
+    func hearsWord() {
+        #expect(MixedSpeechReport.hears("SwiftUI", in: "把 swift UI的页面"))
+        #expect(MixedSpeechReport.hears("API", in: "这个A P I 不对"))
+        #expect(MixedSpeechReport.hears("16 GB", in: "涨到16GB了"))
+        #expect(!MixedSpeechReport.hears("PR", in: "这个 product"))
+        #expect(!MixedSpeechReport.hears("commit", in: "先靠米再说"))
+    }
+
+    @Test("汇总:错误率按组内总字词数算,错词按类别数")
+    func reportCountsByGroupAndClass() {
+        let sentence = MixedSpeechCorpus.Sentence(
+            id: "x", text: "打开 Xcode 看一下", group: .mixedInVocabulary, wordClass: .product)
+        let report = MixedSpeechReport(heard: [
+            HeardSentence(sentence: sentence, text: "打开 Xcote看一下。"),
+            HeardSentence(sentence: sentence, text: "打开Xcode看一下")
+        ]).text
+        // 参考 6 个字词(打 开 xcode 看 一 下),两遍共 12,错 1 → 8.3%
+        #expect(report.contains("混合·词在表里:8.3%(逐句平均 8.3%,2 句)"))
+        #expect(report.contains("常见产品名:2 句 2 词,错 1"))
     }
 }

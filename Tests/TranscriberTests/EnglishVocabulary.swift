@@ -1,6 +1,5 @@
-/// 交给系统识别器的常用英文词(`AnalysisContext.contextualStrings`):中文句子里夹的产品名、编程术语、缩写。
-///
-/// SDK 的说明(Speech.swiftinterface 的文档注释):每条一两个词,总数不超过 100。
+/// 2026-12-23 试过交给系统识别器(`AnalysisContext.contextualStrings`)的常用英文词:产品名、编程术语、缩写。
+/// 没用,产品里不给(ADR-0005「中英混说」一节);留着给 `MixedSpeechCorpus` 的两组混合句对账。
 enum EnglishVocabulary {
     static let products = [
         "Vela", "SwiftUI", "Xcode", "GitHub", "Docker", "Kubernetes", "Figma", "Notion", "Slack", "Cursor",

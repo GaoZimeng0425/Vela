@@ -64,8 +64,6 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     public let moduleKind: TranscriberModuleKind
     /// 麦克风电平(界面画波形用;nil = 不测)
     private let levelMeter: AudioLevelMeter?
-    /// 希望识别器偏向的词(`AnalysisContext.contextualStrings`);空 = 不给
-    private let contextualStrings: [String]
 
     // MARK: 会话状态(beginSession 建立,endSession 清空)
 
@@ -88,19 +86,12 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         input: Input = .microphone,
         locale: Locale = Locale(identifier: "zh-CN"),
         module: TranscriberModuleKind = .generic,
-        levelMeter: AudioLevelMeter? = nil,
-        contextualStrings: [String] = []
+        levelMeter: AudioLevelMeter? = nil
     ) {
         self.input = input
         self.locale = locale
         self.moduleKind = module
         self.levelMeter = levelMeter
-        self.contextualStrings = contextualStrings
-    }
-
-    /// 正在用的识别器手里的词表,从系统对象上读回来(没有会话时为空)。
-    var activeContextualStrings: [String] {
-        get async { await analyzer?.context.contextualStrings[.general] ?? [] }
     }
 
     public func beginSession() async throws -> AsyncStream<PartialTranscript> {
@@ -206,7 +197,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
                 throw TranscriberError.speechEngineFailed(
                     underlying: "麦克风权限被拒绝(系统设置 → 隐私与安全性 → 麦克风 → Vela)")
             }
-            let analyzer = try await makeStreamAnalyzer(module)
+            let analyzer = SpeechAnalyzer(modules: [module.anyModule])
             let (pcmStream, pcmContinuation) = openPCMFeed()
             try startMicFeed(into: pcmContinuation)
             try await startResultsPipeline(analyzer: analyzer, module: module)
@@ -215,32 +206,18 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
         case .wavFile(let url):
             // 文件整段交给 analyzer(保持流式出部分结果,不 finishAfterFile);PCM 规范化后供终稿段
             let file = try AVAudioFile(forReading: url)
-            let analyzer = try await SpeechAnalyzer(
-                inputAudioFile: file, modules: [module.anyModule], analysisContext: makeContext(), finishAfterFile: false)
+            let analyzer = try await SpeechAnalyzer(inputAudioFile: file, modules: [module.anyModule], finishAfterFile: false)
             pcm = try PCM.readCanonicalPCM(url: url)
             try await startResultsPipeline(analyzer: analyzer, module: module)
 
         case .synthesizedPCM(let samples, let sampleRate):
             // 与 mic 同路进泵:收尾时序与真机一致(begin 一返回就收尾 = 冷启动短按)
-            let analyzer = try await makeStreamAnalyzer(module)
+            let analyzer = SpeechAnalyzer(modules: [module.anyModule])
             let (pcmStream, pcmContinuation) = openPCMFeed()
             Self.yieldChunked(PCM.resample(samples, from: sampleRate), into: pcmContinuation)
             try await startResultsPipeline(analyzer: analyzer, module: module)
             startPump(pcmStream)
         }
-    }
-
-    private func makeContext() -> AnalysisContext {
-        let context = AnalysisContext()
-        if !contextualStrings.isEmpty { context.contextualStrings[.general] = contextualStrings }
-        return context
-    }
-
-    /// 流式输入用的 analyzer:词表要在 `start` 之前设好。
-    private func makeStreamAnalyzer(_ module: ModuleHandle) async throws -> SpeechAnalyzer {
-        let analyzer = SpeechAnalyzer(modules: [module.anyModule])
-        if !contextualStrings.isEmpty { try await analyzer.setContext(makeContext()) }
-        return analyzer
     }
 
     /// 按模块种类构造转写模块(会话与预热共用;预热自动对应 moduleKind,工单 19/06)。
