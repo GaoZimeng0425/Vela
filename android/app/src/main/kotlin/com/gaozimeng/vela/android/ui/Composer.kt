@@ -1,0 +1,466 @@
+package com.gaozimeng.vela.android.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangedIgnoreConsumed
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.commands.CommandKind
+import com.gaozimeng.vela.android.commands.CommandModel
+import com.gaozimeng.vela.android.commands.ComposerTrigger
+import com.gaozimeng.vela.android.commands.ResumeList
+import com.gaozimeng.vela.android.commands.SkillList
+import com.gaozimeng.vela.android.commands.commandRows
+import com.gaozimeng.vela.android.commands.matchingCommands
+import com.gaozimeng.vela.android.commands.replaceTrailingToken
+import com.gaozimeng.vela.android.commands.sheetTrigger
+import com.gaozimeng.vela.android.proto.Effort
+import com.gaozimeng.vela.android.proto.EffortOption
+import com.gaozimeng.vela.android.proto.PermissionMode
+import com.gaozimeng.vela.android.proto.PermissionModeOption
+import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.Hairline
+import com.gaozimeng.vela.android.ui.theme.HighlightInset
+import com.gaozimeng.vela.android.ui.theme.TouchTarget
+import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.ui.theme.VelaType
+import com.gaozimeng.vela.android.ui.theme.motion
+import com.gaozimeng.vela.android.voice.DictationController
+import com.gaozimeng.vela.android.voice.DictationState
+import com.gaozimeng.vela.android.voice.MIC_DENIED_TEXT
+
+/**
+ * 手机端的输入条(2026-12-23 用户要求照 Claude 手机应用的 Composer 复刻,在那台手机上按像素量过):
+ *
+ * - **收起**(输入框没有焦点):一粒药丸,高 [ComposerCollapsedHeight]。左边一粒「+」,中间是输入框(占位「说点什么…」),
+ *   右边是圆按钮:麦克风(没字时它是实心的那一粒——点一下就开始听写),有字时多一粒实心的发送,有一轮在跑时多一粒停止。
+ * - **展开**(输入框拿到焦点):长成两层,圆角收到 {rounded.xl},上层是输入框,下层是「+」、权限档胶囊与右边那几粒。
+ *   输入框是同一个节点,只挪位置,焦点不丢。
+ * - **退出编辑**:点消息列表就收起([endEditingOnTap]),键盘收起时也收(按了返回键那一类)。
+ * - **命令弹窗**:打「/」或「$」浮在输入条正上方;只在编辑时开。
+ * - **「权限与强度」**:「+」与权限档胶囊都去开那张面板([ComposerPickerSheet]),面板由对话页画在最上层。
+ *
+ * 圆按钮画出来 [ComposerButtonSize] 大,点得到的范围照 [TouchTarget]。数都从刻度与触控区推,见各常量。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ComposerBar(
+    running: Boolean,
+    mode: PermissionMode,
+    permissionOptions: List<PermissionModeOption>,
+    effort: Effort,
+    efforts: List<EffortOption>,
+    /** 命令(/ 与 $ 的弹窗):null = 没接(预览与测试),弹窗开得动但命令不发 */
+    commands: CommandModel?,
+    dictation: DictationController,
+    /** 听写没听成(没权限、没听清、没有识别服务),给一句人话 */
+    onDictationFailed: (String) -> Unit,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit,
+    onOpenPicker: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** 预览与测试用:一出来输入框里就有的字 */
+    initialText: String = "",
+    /** 预览与测试用:一出来就让输入框拿到焦点,画的是展开的样子 */
+    autofocus: Boolean = false,
+) {
+    var text by rememberSaveable { mutableStateOf(initialText) }
+
+    /** 输入框有没有焦点:有就是「在编辑」,输入条展开 */
+    var editing by remember { mutableStateOf(false) }
+
+    // 弹窗的开合:末尾那个词以「/」或「$」开头就开;点过返回、或弹窗收了,记住这次不看它,再打新字才再看
+    var dismissed by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf(SheetStage.Commands) }
+    val trigger = sheetTrigger(text)
+    val open = editing && trigger != null && !dismissed
+
+    fun setText(next: String) {
+        if (sheetTrigger(next) != trigger) {
+            dismissed = false
+            stage = SheetStage.Commands
+        }
+        text = next
+    }
+
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+
+    // 弹窗开着时返回键先退回命令列表(/resume 的两步选照 Mac:Esc 先退回,再按才收起),再按才收弹窗;
+    // 没有弹窗、还在编辑时返回键退出编辑。键盘开着的那一下返回被系统拿去收键盘了,到不了这里,见下面盯着键盘那一段
+    BackHandler(enabled = open) {
+        if (stage == SheetStage.Resumes) {
+            stage = SheetStage.Commands
+        } else {
+            dismissed = true
+        }
+    }
+    BackHandler(enabled = editing && !open) { focusManager.clearFocus() }
+
+    LaunchedEffect(autofocus) {
+        if (autofocus) focusRequester.requestFocus()
+    }
+
+    // 键盘自己收起来的时候(按返回键)也退出编辑:不然输入条展开着、光标闪着,键盘却没了。
+    // 先见过键盘再算——刚拿到焦点那一刻键盘还没起来,不能当成「收起了」
+    val imeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
+    LaunchedEffect(editing) {
+        if (!editing) return@LaunchedEffect
+        var seen = false
+        snapshotFlow { imeVisible }.collect { visible ->
+            if (visible) {
+                seen = true
+            } else if (seen) {
+                focusManager.clearFocus()
+            }
+        }
+    }
+
+    // 弹窗弹出时读一遍候选(照 Mac:弹出时就在后台读;CommandModel 里留有上次的结果,先给旧的)
+    LaunchedEffect(open) {
+        if (open) commands?.refreshCandidates()
+    }
+    DisposableEffect(dictation) {
+        dictation.onText = { setText(it) }
+        dictation.onFailed = { onDictationFailed(it) }
+        onDispose {
+            dictation.onText = null
+            dictation.onFailed = null
+        }
+    }
+
+    val skills =
+        commands?.skills?.let { flow ->
+            val value by flow.collectAsStateWithLifecycle()
+            value
+        } ?: SkillList(loading = true, items = emptyList())
+    val resumes =
+        commands?.resumables?.let { flow ->
+            val value by flow.collectAsStateWithLifecycle()
+            value
+        } ?: ResumeList(loading = true, items = emptyList())
+    val working =
+        commands?.working?.let { flow ->
+            val value by flow.collectAsStateWithLifecycle()
+            value
+        } ?: false
+
+    // 选中一条命令之后做的事:弹窗里点一行、或弹窗开着时按发送键(照 Mac 的回车),都走这里
+    val runCommand: (CommandKind) -> Unit = { kind ->
+        when (kind) {
+            CommandKind.Resume -> {
+                // 两步选:输入框里的词留着,弹窗原地换成旧对话列表
+                stage = SheetStage.Resumes
+            }
+
+            is CommandKind.SetEffort -> {
+                commands?.setEffort(kind.effort)
+                setText(replaceTrailingToken(text, ""))
+            }
+
+            CommandKind.StartOver -> {
+                commands?.startOver()
+                setText(replaceTrailingToken(text, ""))
+            }
+
+            CommandKind.Compact -> {
+                commands?.compact()
+                setText(replaceTrailingToken(text, ""))
+            }
+
+            CommandKind.Reload -> {
+                commands?.reload()
+                setText(replaceTrailingToken(text, ""))
+            }
+        }
+    }
+
+    val hasText = text.isNotBlank()
+    val current = permissionOptions.firstOrNull { it.mode == mode }
+
+    // 只盯「在不在听」:音量一秒变好几十次,那个只让声纹条自己重画
+    val dictationState = dictation.state.collectAsStateWithLifecycle()
+    val listening by remember(dictationState) { derivedStateOf { dictationState.value is DictationState.Listening } }
+
+    // 收起与展开之间连着变(动效用 state-change 那一档):高度、圆角、输入框从按钮那一行升到上面
+    val corner by animateDpAsState(if (editing) DesignTokens.Radius.xl.dp else ComposerCollapsedHeight / 2, motion(DesignTokens.Motion.stateChange), label = "corner")
+    val height by animateDpAsState(if (editing) ComposerExpandedHeight else ComposerCollapsedHeight, motion(DesignTokens.Motion.stateChange), label = "height")
+    val fieldStart by animateDpAsState(if (editing) DesignTokens.Spacing.md.dp else ComposerCollapsedFieldStart, motion(DesignTokens.Motion.stateChange), label = "fieldStart")
+    val fieldLift by animateDpAsState(if (editing) TouchTarget else DesignTokens.Spacing.xs.dp, motion(DesignTokens.Motion.stateChange), label = "fieldLift")
+    // 收起时输入框与按钮同一行,右边让开按钮;展开时输入框独占上面,只留一档边
+    val fieldEnd =
+        if (editing) {
+            DesignTokens.Spacing.md.dp
+        } else {
+            DesignTokens.Spacing.xs.dp + TouchTarget * (1 + (if (hasText) 1 else 0) + (if (running) 1 else 0)) +
+                (if (listening) ComposerListeningWidth - ComposerButtonSize else 0.dp)
+        }
+    val shape = RoundedCornerShape(corner)
+
+    // 键盘让出的那一段不在这里垫:整叠(放行卡、命令弹窗、输入条)由 ChatBottomDock 一起垫在键盘之上。
+    // 底下留一档 lg,离键盘(或屏幕底)这么远
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(
+                start = DesignTokens.Spacing.lg.dp,
+                end = DesignTokens.Spacing.lg.dp,
+                // 上面叠着放行卡时隔开一档
+                top = DesignTokens.Spacing.sm.dp,
+                bottom = DesignTokens.Spacing.lg.dp,
+            ),
+    ) {
+        // 命令弹窗开在输入条上方:高度不够时输入条先拿够自己的,弹窗用剩下的、在里面滚
+        if (open) {
+            Box(Modifier.weight(1f, fill = false)) {
+                CommandSheet(
+                    trigger = trigger,
+                    showingResumes = stage == SheetStage.Resumes,
+                    commands = commandRows(effort, efforts),
+                    skills = skills,
+                    resumes = resumes,
+                    working = working,
+                    onPickCommand = runCommand,
+                    onPickSkill = { skill ->
+                        // skill 点名:把触发词换成「$名字 」(带空格),不发送,照 Mac
+                        setText(replaceTrailingToken(text, "$${skill.name} "))
+                    },
+                    onPickResume = { row ->
+                        commands?.resume(row.id)
+                        setText(replaceTrailingToken(text, ""))
+                    },
+                    modifier = Modifier.padding(bottom = DesignTokens.Spacing.xs.dp).testTag("composer-sheet"),
+                )
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = height)
+                .clip(shape)
+                .background(VelaColors.fill)
+                .border(Hairline, VelaColors.glassEdge, shape)
+                .drawBehind {
+                    // 卡顶受光那一条(GlassCard 同一张方子)
+                    val inset = HighlightInset.toPx()
+                    drawLine(
+                        color = VelaColors.glassHighlight,
+                        start = Offset(inset, Hairline.toPx() / 2),
+                        end = Offset(size.width - inset, Hairline.toPx() / 2),
+                        strokeWidth = Hairline.toPx(),
+                    )
+                }
+                .testTag("composer-surface"),
+        ) {
+            // 按钮那一行:收起、展开都在底下
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = DesignTokens.Spacing.xs.dp, vertical = DesignTokens.Spacing.xs.dp)
+                    .height(TouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ComposerCircleButton(
+                    icon = MaterialSymbols.Add,
+                    contentDescription = "权限与强度",
+                    onClick = onOpenPicker,
+                    modifier = Modifier.testTag("composer-add"),
+                )
+                AnimatedVisibility(
+                    visible = editing && current != null,
+                    enter = fadeIn(motion(DesignTokens.Motion.stateChange)) + expandHorizontally(),
+                    exit = fadeOut(motion(DesignTokens.Motion.stateChange)) + shrinkHorizontally(),
+                ) {
+                    ComposerChip(
+                        text = current?.label.orEmpty().ifBlank { "权限档" },
+                        tint = permissionTint(mode),
+                        onClick = onOpenPicker,
+                        modifier =
+                        Modifier
+                            .padding(start = DesignTokens.Spacing.sm.dp)
+                            .testTag("composer-chip"),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (running) {
+                    ComposerCircleButton(
+                        icon = MaterialSymbols.StopCircle,
+                        contentDescription = "停止",
+                        onClick = onStop,
+                        modifier = Modifier.testTag("composer-stop"),
+                    )
+                }
+                DictationCircle(
+                    dictation = dictation,
+                    // 没字时麦克风是实心的那一粒:收起着的输入条上,点它就能说
+                    filled = !hasText,
+                    onToggle = { dictation.toggle(text) },
+                    onPermissionDenied = { onDictationFailed(MIC_DENIED_TEXT) },
+                    modifier = Modifier.testTag("composer-mic"),
+                )
+                if (hasText) {
+                    ComposerCircleButton(
+                        icon = MaterialSymbols.ArrowUpward,
+                        contentDescription = "发送",
+                        onClick = {
+                            // 命令弹窗开着、末尾那个词正好是它列出的一条命令时,发送键照 Mac 的回车:执行那条命令,
+                            // 不把「/new」当一句话发出去;对上好几行(/effort 后面没写档位)就执行排在最前的那一行;
+                            // 弹窗收着(按过返回)或对不上的照常发送——同 Mac 上按 Esc 收掉弹窗之后回车照发
+                            val matched =
+                                if (open && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
+                            when {
+                                matched.isEmpty() -> {
+                                    dictation.discard()
+                                    onSend(text)
+                                    setText("")
+                                }
+                                // 对上好几行(/effort 后面没写档位)就执行排在最前的那一行,同 Mac 的回车挑高亮的那一行
+                                else -> runCommand(matched.first())
+                            }
+                        },
+                        filled = true,
+                        modifier = Modifier.testTag("composer-send"),
+                    )
+                }
+            }
+            // 输入框:收起时叠在按钮那一行里(字从「+」右边开始),展开时升到上面单独一层
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = fieldStart, end = fieldEnd, top = DesignTokens.Spacing.xs.dp, bottom = fieldLift)
+                    .heightIn(min = TouchTarget)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { focusRequester.requestFocus() },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (text.isEmpty()) {
+                    Text(
+                        text = "说点什么…",
+                        style = VelaType.body,
+                        color = VelaColors.textTertiary,
+                        maxLines = 1,
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { setText(it) },
+                    textStyle = VelaType.body.copy(color = VelaColors.primary),
+                    cursorBrush = SolidColor(VelaColors.primary),
+                    // 收起时只露一行;展开后最多长到这么多行,再多的在里面滚
+                    maxLines = if (editing) COMPOSER_MAX_LINES else 1,
+                    modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { editing = it.isFocused }
+                        .focusRequester(focusRequester)
+                        .testTag("composer-field"),
+                )
+            }
+        }
+    }
+}
+
+/** 收起时的输入条多高:一粒药丸,一行触控区加上下各一档 xs(48 + 4 × 2 = 56)。参照上量到的就是 56 */
+internal val ComposerCollapsedHeight: Dp = TouchTarget + DesignTokens.Spacing.xs.dp * 2
+
+/** 收起时字从哪儿开始:让开「+」的触控区再隔一档 sm(4 + 48 + 8 = 60)。参照上量到的就是 60 */
+internal val ComposerCollapsedFieldStart: Dp = DesignTokens.Spacing.xs.dp + TouchTarget + DesignTokens.Spacing.sm.dp
+
+/**
+ * 展开时的输入条多高:收起的高度再加一行输入框(那一行也按触控区算高)。
+ * 参照上量到 102,这里 104:四周留白只能取 4dp 一档,多出来的 2dp 看不出来,不为它往刻度里加新的一档
+ */
+internal val ComposerExpandedHeight: Dp = ComposerCollapsedHeight + TouchTarget
+
+/** 输入条里一粒圆按钮画出来多大:触控区让一圈 md(48 − 12 = 36)。参照上量到的就是 36 */
+internal val ComposerButtonSize: Dp = TouchTarget - DesignTokens.Spacing.md.dp
+
+/** 在听时麦克风那一粒从圆拉成长条(DESIGN.md「语音按钮」),宽两粒圆:十二根声纹条摊得开,不被圆边切掉 */
+internal val ComposerListeningWidth: Dp = ComposerButtonSize * 2
+
+/** 输入条展开后输入框最多长到这么多行 */
+private const val COMPOSER_MAX_LINES = 6
+
+/**
+ * 点这一块就退出编辑(键盘收起、输入框失焦):对话页把它给消息列表,照参照的做法——点内容区收起 Composer,
+ * 点顶栏不收。输入条与放行卡浮在列表前面,点它们轮不到这一条。
+ * 只有「点」算:手指挪出过触控死区、或被滚动拿走了,是在翻列表,不动。不吞事件:内容区里可点的行照常响应。
+ */
+internal fun Modifier.endEditingOnTap(focusManager: FocusManager): Modifier =
+    pointerInput(focusManager) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            while (true) {
+                // 主通道里子项先看过这个事件:滚动把位移拿走了,这里就看得见
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                val dragged = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                if (dragged || (change.isConsumed && change.positionChangedIgnoreConsumed())) return@awaitEachGesture
+                if (!change.pressed) break
+            }
+            focusManager.clearFocus()
+        }
+    }
+
+/** 命令弹窗的第几步:命令列表,或 /resume 选中之后原地换成的旧对话列表 */
+private enum class SheetStage {
+    Commands,
+
+    Resumes,
+}

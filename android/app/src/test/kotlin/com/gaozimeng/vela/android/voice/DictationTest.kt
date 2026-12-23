@@ -1,6 +1,5 @@
 package com.gaozimeng.vela.android.voice
 
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -13,7 +12,6 @@ import org.junit.Test
 class DictationTest {
     /** 什么都不做的引擎:测试驱动它发半截、整句与错 */
     private class FakeEngine : DictationEngine {
-        override val state = MutableStateFlow<DictationState>(DictationState.Idle)
         var startResult = true
         var listener: DictationListener? = null
         var cancels = 0
@@ -40,6 +38,10 @@ class DictationTest {
 
         fun emitFinal(text: String) {
             listener?.onFinal(text)
+        }
+
+        fun emitLevel(level: Float) {
+            listener?.onLevel(level)
         }
 
         fun emitError(text: String) {
@@ -105,6 +107,21 @@ class DictationTest {
         engine.emitFinal("   ")
 
         assertNull(fieldText)
+        assertEquals(DictationState.Idle, controller.state.value)
+    }
+
+    /** 在听时音量跟着引擎报的走(声纹条靠它跳);停了之后迟到的那一下不算,按钮不会又亮回去 */
+    @Test
+    fun theLevelFollowsTheEngineOnlyWhileListening() {
+        val engine = FakeEngine()
+        val controller = DictationController(engine)
+        controller.toggle("")
+
+        engine.emitLevel(0.7f)
+        assertEquals(DictationState.Listening(0.7f), controller.state.value)
+
+        controller.toggle("")
+        engine.emitLevel(0.4f)
         assertEquals(DictationState.Idle, controller.state.value)
     }
 

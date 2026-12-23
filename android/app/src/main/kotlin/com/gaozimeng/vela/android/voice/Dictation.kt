@@ -19,9 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
  * 测试与预览给替身。一段按下到识别收尾是一次听写;再按一次追加下一段。
  */
 interface DictationEngine {
-    /** 听写此刻的状态(声纹条的画法从这里来) */
-    val state: StateFlow<DictationState>
-
     /** 开始听;权限没给或引擎起不来回假,[fail] 给一句人话 */
     fun start(listener: DictationListener): Boolean
 
@@ -41,7 +38,7 @@ sealed interface DictationState {
     data class Listening(val level: Float) : DictationState
 }
 
-/** 引擎往上报的三件事:听到的半截、一段说完的整句、出错 */
+/** 引擎往上报的四件事:听到的半截、一段说完的整句、此刻的音量、出错 */
 interface DictationListener {
     /** 识别中的半截(还没落定,替换着显示) */
     fun onPartial(text: String)
@@ -49,12 +46,18 @@ interface DictationListener {
     /** 一段说完了 */
     fun onFinal(text: String)
 
+    /** 在听时此刻的音量(0..1),声纹条跟着它跳 */
+    fun onLevel(level: Float)
+
     /** 没听成,给一句人话 */
     fun onError(text: String)
 }
 
+/** 没有麦克风权限时给的那一句(按下时系统没给、识别服务报没权限,都是它) */
+const val MIC_DENIED_TEXT = "没有麦克风权限,听写用不了。"
+
 /**
- * 听写的控制器:把引擎的三件事翻成输入框的整段文字——半截拿「开听时的输入框文字 + 半截」替换着给,
+ * 听写的控制器:把引擎报的事翻成输入框的整段文字——半截拿「开听时的输入框文字 + 半截」替换着给,
  * 一段收尾把整句接上去。文字怎么拼([composeDictatedText])是纯函数,JVM 测试直接测。
  */
 class DictationController(private val engine: DictationEngine) {
@@ -73,16 +76,25 @@ class DictationController(private val engine: DictationEngine) {
     /** 在听 = true:cancel 与重复 start 才有意义 */
     private var listening = false
 
+    /** 这一段的字已经发出去了:识别服务收尾慢一拍,迟到的半截与整句都不再写进输入框 */
+    private var discarded = false
+
     private val engineListener =
         object : DictationListener {
             override fun onPartial(text: String) {
+                if (discarded) return
                 onText?.invoke(composeDictatedText(base, text))
             }
 
             override fun onFinal(text: String) {
                 listening = false
                 _state.value = DictationState.Idle
-                if (text.isNotBlank()) onText?.invoke(composeDictatedText(base, text))
+                if (text.isNotBlank() && !discarded) onText?.invoke(composeDictatedText(base, text))
+            }
+
+            override fun onLevel(level: Float) {
+                // 收了之后迟到的音量不算:不然按钮又亮回「在听」
+                if (listening) _state.value = DictationState.Listening(level)
             }
 
             override fun onError(text: String) {
@@ -101,6 +113,7 @@ class DictationController(private val engine: DictationEngine) {
             return
         }
         base = currentText
+        discarded = false
         if (engine.start(engineListener)) {
             listening = true
             _state.value = DictationState.Listening(level = 0f)
@@ -108,6 +121,12 @@ class DictationController(private val engine: DictationEngine) {
             listening = false
             _state.value = DictationState.Idle
         }
+    }
+
+    /** 输入框的字发出去了:在听就停,后面到的结果作废(不然刚发的那句会被写回输入框) */
+    fun discard() {
+        if (listening) toggle("")
+        discarded = true
     }
 
     /** 离开组合:在听的一并停 */
@@ -144,9 +163,6 @@ fun composeDictatedText(
 class SystemDictationEngine(private val context: Context) : DictationEngine {
     private val handler = Handler(Looper.getMainLooper())
 
-    private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
-    override val state: StateFlow<DictationState> = _state.asStateFlow()
-
     /** 主线程上才许建与用;懒建,第一次按语音按钮才碰 */
     private var recognizer: SpeechRecognizer? = null
 
@@ -154,15 +170,11 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
 
     private val recognitionListener =
         object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                _state.value = DictationState.Listening(level = 0f)
-            }
+            override fun onReadyForSpeech(params: Bundle?) = Unit
 
             override fun onRmsChanged(rmsdB: Float) {
                 // 系统给的响度大约在 -2 到 12 dB 之间:归一到 0..1 给声纹条
-                if (_state.value is DictationState.Listening) {
-                    _state.value = DictationState.Listening(level = ((rmsdB + 2f) / 10f).coerceIn(0f, 1f))
-                }
+                listener?.onLevel(((rmsdB + 2f) / 10f).coerceIn(0f, 1f))
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
@@ -171,13 +183,11 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
 
             override fun onResults(results: Bundle?) {
                 listener?.onFinal(text(results).orEmpty())
-                _state.value = DictationState.Idle
             }
 
             override fun onError(error: Int) {
                 Log.w(TAG, "听写出错:$error")
                 listener?.onError(errorText(error))
-                _state.value = DictationState.Idle
             }
 
             override fun onBeginningOfSpeech() = Unit
@@ -215,7 +225,6 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
 
     override fun cancel() {
         onMain { recognizer?.stopListening() }
-        _state.value = DictationState.Idle
     }
 
     override fun shutdown() {
@@ -223,7 +232,6 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
             recognizer?.destroy()
             recognizer = null
         }
-        _state.value = DictationState.Idle
     }
 
     /** SpeechRecognizer 只许在主线程建与用;调用方不确定在哪个线程,都挪过去(引擎的回调本来就在主线程) */
@@ -244,7 +252,7 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
 
             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "没听到说话,再试一次"
 
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "没有麦克风权限,听写用不了。"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> MIC_DENIED_TEXT
 
             else -> "听写出了错,再试一次"
         }

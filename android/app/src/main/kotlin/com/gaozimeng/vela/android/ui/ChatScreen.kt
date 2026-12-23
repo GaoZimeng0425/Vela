@@ -3,7 +3,6 @@ package com.gaozimeng.vela.android.ui
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -38,19 +35,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,22 +55,10 @@ import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.FeedItem
 import com.gaozimeng.vela.android.chat.buildFeed
-import com.gaozimeng.vela.android.commands.CommandKind
 import com.gaozimeng.vela.android.commands.CommandModel
-import com.gaozimeng.vela.android.commands.ComposerTrigger
-import com.gaozimeng.vela.android.commands.ResumeList
-import com.gaozimeng.vela.android.commands.SkillList
-import com.gaozimeng.vela.android.commands.commandRows
-import com.gaozimeng.vela.android.commands.matchingCommands
-import com.gaozimeng.vela.android.commands.replaceTrailingToken
-import com.gaozimeng.vela.android.commands.sheetTrigger
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
-import com.gaozimeng.vela.android.proto.Effort
-import com.gaozimeng.vela.android.proto.EffortOption
-import com.gaozimeng.vela.android.proto.PermissionMode
-import com.gaozimeng.vela.android.proto.PermissionModeOption
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.components.ScrimBack
@@ -85,8 +67,6 @@ import com.gaozimeng.vela.android.ui.components.recordForScrim
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.icons.SailMark
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
-import com.gaozimeng.vela.android.ui.theme.Hairline
-import com.gaozimeng.vela.android.ui.theme.HighlightInset
 import com.gaozimeng.vela.android.ui.theme.InputFadeHeight
 import com.gaozimeng.vela.android.ui.theme.TopFadeHeight
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -101,9 +81,9 @@ import kotlinx.coroutines.launch
  * 对话页:配对过之后的主页(第 4 步起)。消息列表按轮分组铺满整屏,顶栏与输入条浮在它上面
  * (照 Mac 对话窗口的拼法,docs/design/chat-window.md);连接状态页与任务看板从顶栏进。
  *
- * 输入卡片的上方出一叠放行卡([ApprovalStack],docs/design/chat-window.md「手机上的对话页」):
- * 状态由进程级的放行中心镜像前台服务那条流,这里只读。输入条打「/」或「$」浮出命令弹窗,
- * 左边是语音按钮与权限档选择器(第 7 步),听写只写进输入框、发送才发出。
+ * 输入条([ComposerBar])的上方出一叠放行卡([ApprovalStack],docs/design/chat-window.md「手机上的对话页」):
+ * 状态由进程级的放行中心镜像前台服务那条流,这里只读。输入条打「/」或「$」浮出命令弹窗;
+ * 听写只写进输入框、发送才发出;点消息列表退出编辑。
  * 底下这一整叠(放行卡与输入条)怎么浮在键盘上见 [ChatBottomDock]。
  *
  * 列表里的任务卡与看板上是同一张(docs/design/chat-window.md「消息列表」):数据按任务号从任务流取([taskCard]),
@@ -146,6 +126,11 @@ fun ChatScreen(
     DisposableEffect(dictation) {
         onDispose { dictation.shutdown() }
     }
+
+    // 「权限与强度」面板盖住整屏,画在这一页的最上层;退出编辑(点消息列表收起键盘)见 ComposerBar 的说明
+    val focusManager = LocalFocusManager.current
+    var pickerOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = pickerOpen) { pickerOpen = false }
 
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
 
@@ -195,6 +180,7 @@ fun ChatScreen(
             modifier =
             Modifier
                 .fillMaxSize()
+                .endEditingOnTap(focusManager)
                 .recordForScrim(layer, blurEnabled),
         )
 
@@ -238,7 +224,7 @@ fun ChatScreen(
                 )
             },
             input = {
-                ChatInputBar(
+                ComposerBar(
                     running = chatState.running,
                     mode = chatState.permissionMode,
                     permissionOptions = chatState.permissionModes,
@@ -246,12 +232,29 @@ fun ChatScreen(
                     efforts = chatState.efforts,
                     commands = commands,
                     dictation = dictation,
-                    onDictationDenied = { chat.announce("没有麦克风权限,听写用不了。") },
+                    onDictationFailed = chat::announce,
                     onSend = chat::send,
                     onStop = chat::stop,
+                    onOpenPicker = {
+                        // 开面板时先退出编辑:键盘收起、输入条缩回药丸(照参照)
+                        focusManager.clearFocus()
+                        pickerOpen = true
+                    },
                 )
             },
         )
+
+        if (pickerOpen) {
+            ComposerPickerSheet(
+                mode = chatState.permissionMode,
+                permissionOptions = chatState.permissionModes,
+                effort = chatState.effort,
+                efforts = chatState.efforts,
+                onPickPermission = { commands?.setPermissionMode(it) },
+                onPickEffort = { commands?.setEffort(it) },
+                onClose = { pickerOpen = false },
+            )
+        }
     }
 }
 
@@ -448,239 +451,6 @@ private fun ChatTopBar(
                     contentDescription = "连接状态",
                     tint = VelaColors.textTertiary,
                     modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
-                )
-            }
-        }
-    }
-}
-
-/** 命令弹窗的第几步:命令列表,或 /resume 选中之后原地换成的旧对话列表 */
-private enum class SheetStage {
-    Commands,
-
-    Resumes,
-}
-
-/**
- * 输入条(第 7 步):左边是语音按钮与权限档选择器,中间多行输入框,发送在最右,有一轮在跑时
- * 它左边多一个停止(照 Mac 的次序)。键盘回车换行、不发送。打「/」或「$」时输入卡片正上方
- * 浮出命令弹窗([CommandSheet]);听写把结果写进输入框,一段一段追加,不自动发送。
- */
-@Composable
-private fun ChatInputBar(
-    running: Boolean,
-    mode: PermissionMode,
-    permissionOptions: List<PermissionModeOption>,
-    effort: Effort,
-    efforts: List<EffortOption>,
-    commands: CommandModel?,
-    dictation: DictationController,
-    onDictationDenied: () -> Unit,
-    onSend: (String) -> Unit,
-    onStop: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var text by rememberSaveable { mutableStateOf("") }
-
-    // 弹窗的开合:末尾那个词以「/」或「$」开头就开;点过返回、或弹窗收了,记住这次不看它,再打新字才再看
-    var dismissed by remember { mutableStateOf(false) }
-    var stage by remember { mutableStateOf(SheetStage.Commands) }
-    val trigger = sheetTrigger(text)
-    val open = trigger != null && !dismissed
-
-    fun setText(next: String) {
-        if (sheetTrigger(next) != trigger) {
-            dismissed = false
-            stage = SheetStage.Commands
-        }
-        text = next
-    }
-
-    // 弹窗开着时返回键先退回命令列表(/resume 的两步选照 Mac:Esc 先退回,再按才收起),再按才收弹窗
-    BackHandler(enabled = open) {
-        if (stage == SheetStage.Resumes) {
-            stage = SheetStage.Commands
-        } else {
-            dismissed = true
-        }
-    }
-
-    // 弹窗弹出时读一遍候选(照 Mac:弹出时就在后台读;CommandModel 里留有上次的结果,先给旧的)
-    LaunchedEffect(open) {
-        if (open) commands?.refreshCandidates()
-    }
-    DisposableEffect(dictation) {
-        dictation.onText = { setText(it) }
-        dictation.onFailed = { onDictationDenied() }
-        onDispose {
-            dictation.onText = null
-            dictation.onFailed = null
-        }
-    }
-
-    val skills =
-        commands?.skills?.let { flow ->
-            val value by flow.collectAsStateWithLifecycle()
-            value
-        } ?: SkillList(loading = true, items = emptyList())
-    val resumes =
-        commands?.resumables?.let { flow ->
-            val value by flow.collectAsStateWithLifecycle()
-            value
-        } ?: ResumeList(loading = true, items = emptyList())
-    val working =
-        commands?.working?.let { flow ->
-            val value by flow.collectAsStateWithLifecycle()
-            value
-        } ?: false
-    val dictationState by dictation.state.collectAsStateWithLifecycle()
-
-    val shape = RoundedCornerShape(DesignTokens.Radius.xl.dp)
-    // 选中一条命令之后做的事:弹窗里点一行、或弹窗开着时按发送键(照 Mac 的回车),都走这里
-    val runCommand: (CommandKind) -> Unit = { kind ->
-        when (kind) {
-            CommandKind.Resume -> {
-                // 两步选:输入框里的词留着,弹窗原地换成旧对话列表
-                stage = SheetStage.Resumes
-            }
-
-            is CommandKind.SetEffort -> {
-                commands?.setEffort(kind.effort)
-                setText(replaceTrailingToken(text, ""))
-            }
-
-            CommandKind.StartOver -> {
-                commands?.startOver()
-                setText(replaceTrailingToken(text, ""))
-            }
-
-            CommandKind.Compact -> {
-                commands?.compact()
-                setText(replaceTrailingToken(text, ""))
-            }
-
-            CommandKind.Reload -> {
-                commands?.reload()
-                setText(replaceTrailingToken(text, ""))
-            }
-        }
-    }
-
-    // 键盘让出的那一段不在这里垫:整叠(放行卡、命令弹窗、输入卡片)由 ChatBottomDock 一起垫在键盘之上。
-    // 命令弹窗开在输入卡片上方:高度不够时输入卡片先拿够自己的,弹窗用剩下的、在里面滚
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = DesignTokens.Spacing.lg.dp,
-                vertical = DesignTokens.Spacing.sm.dp,
-            ),
-    ) {
-        if (open && trigger != null) {
-            Box(Modifier.weight(1f, fill = false)) {
-                CommandSheet(
-                    trigger = trigger,
-                    showingResumes = stage == SheetStage.Resumes,
-                    commands = commandRows(effort, efforts),
-                    skills = skills,
-                    resumes = resumes,
-                    working = working,
-                    onPickCommand = runCommand,
-                    onPickSkill = { skill ->
-                        // skill 点名:把触发词换成「$名字 」(带空格),不发送,照 Mac
-                        setText(replaceTrailingToken(text, "$${skill.name} "))
-                    },
-                    onPickResume = { row ->
-                        commands?.resume(row.id)
-                        setText(replaceTrailingToken(text, ""))
-                    },
-                )
-            }
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(VelaColors.fill, shape)
-                .border(Hairline, VelaColors.glassEdge, shape)
-                .drawBehind {
-                    // 卡顶受光那一条(GlassCard 同一张方子,圆角是输入卡的 xl)
-                    val inset = HighlightInset.toPx()
-                    drawLine(
-                        color = VelaColors.glassHighlight,
-                        start = Offset(inset, Hairline.toPx() / 2),
-                        end = Offset(size.width - inset, Hairline.toPx() / 2),
-                        strokeWidth = Hairline.toPx(),
-                    )
-                }
-                .padding(
-                    horizontal = DesignTokens.Spacing.md.dp,
-                    vertical = DesignTokens.Spacing.xs.dp,
-                ),
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            VoiceButton(
-                state = dictationState,
-                onToggle = { dictation.toggle(text) },
-                onPermissionDenied = onDictationDenied,
-            )
-            PermissionModeSelector(
-                mode = mode,
-                options = permissionOptions,
-                onPick = { picked -> commands?.setPermissionMode(picked) },
-            )
-            Box(Modifier.weight(1f)) {
-                if (text.isEmpty()) {
-                    Text(
-                        text = "说点什么…",
-                        style = VelaType.body,
-                        color = VelaColors.textTertiary,
-                        maxLines = 1,
-                    )
-                }
-                BasicTextField(
-                    value = text,
-                    onValueChange = { setText(it) },
-                    textStyle = VelaType.body.copy(color = VelaColors.primary),
-                    cursorBrush = SolidColor(VelaColors.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (running) {
-                PressTarget(onClick = onStop) {
-                    Icon(
-                        imageVector = MaterialSymbols.StopCircle,
-                        contentDescription = "停止",
-                        tint = VelaColors.textSecondary,
-                        modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
-                    )
-                }
-            }
-            PressTarget(
-                onClick = {
-                    if (text.isNotBlank()) {
-                        // 命令弹窗开着、末尾那个词正好是它列出的一条命令时,发送键照 Mac 的回车:执行那条命令,
-                        // 不把「/new」当一句话发出去;对上好几行(/effort 后面没写档位)就执行排在最前的那一行;
-                        // 弹窗收着(按过返回)或对不上的照常发送——同 Mac 上按 Esc 收掉弹窗之后回车照发
-                        val matched =
-                            if (open && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
-                        when {
-                            matched.isEmpty() -> {
-                                onSend(text)
-                                setText("")
-                            }
-                            // 对上好几行(/effort 后面没写档位)就执行排在最前的那一行,同 Mac 的回车挑高亮的那一行
-                            else -> runCommand(matched.first())
-                        }
-                    }
-                },
-                enabled = text.isNotBlank(),
-            ) {
-                Icon(
-                    imageVector = MaterialSymbols.Send,
-                    contentDescription = "发送",
-                    tint = if (text.isNotBlank()) VelaColors.primary else VelaColors.textTertiary,
-                    modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
                 )
             }
         }
