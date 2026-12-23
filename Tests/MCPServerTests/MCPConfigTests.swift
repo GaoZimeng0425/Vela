@@ -152,6 +152,16 @@ struct MCPConfigTests {
         #expect(try local.resolvedHeaders(in: environment).isEmpty)
     }
 
+    @Test("只给点了名的变量:写了 ${变量} 的拿得到,没写的 server 的环境里没有它")
+    func variablesGivenOnlyWhenNamed() throws {
+        let environment = ["HOME": "/Users/x"]
+        let named = ["MODEL_KEY": "k0"]
+        let asking = try server(#"{"servers": [{"name": "a", "command": "npx", "env": {"KEY": "${MODEL_KEY}"}}]}"#)
+        #expect(try asking.environment(inheriting: environment, named: named) == ["HOME": "/Users/x", "KEY": "k0"])
+        let silent = try server(#"{"servers": [{"name": "a", "command": "npx"}]}"#)
+        #expect(try silent.environment(inheriting: environment, named: named) == environment)
+    }
+
     @Test("引用了没定义的环境变量:整项不启动,报出是哪几个")
     func unresolvedVariables() throws {
         let environment = ["TOKEN": "t0"]

@@ -16,13 +16,15 @@ final class MCPMounting: @unchecked Sendable {
     private var reportedConfigProblems: [String] = []
 
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
-    /// stderr 的最后几行只记日志
-    init(configURL: URL, notice: @escaping @Sendable (String) -> Void) {
+    /// stderr 的最后几行只记日志。`namedVariables`:mcp.json 里写了 `${变量}` 才给的(模型 key 走这里,不进 server 继承的环境)
+    init(configURL: URL, namedVariables: [String: String] = [:], notice: @escaping @Sendable (String) -> Void) {
         let sink = ProblemSink()
         self.sink = sink
         loader = MCPConfigLoader(url: configURL)
         self.notice = notice
-        client = MCPClient(onProblem: { problem in
+        var options = MCPClient.Options()
+        options.namedVariables = namedVariables
+        client = MCPClient(options: options, onProblem: { problem in
             DebugLog.write("MCP server「\(problem.server)」出问题(\(problem.kind.rawValue)):\(problem.message)")
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
             notice("MCP server「\(problem.server)」\(problem.message)")

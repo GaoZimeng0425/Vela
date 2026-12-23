@@ -33,6 +33,8 @@ struct SDKConnector: MCPConnecting {
     var clientVersion: String
     /// 环境变量(配置里的 `${变量}` 从这里取)
     var environment: @Sendable () -> [String: String]
+    /// 只给点了名的变量(见 `MCPClient.Options.namedVariables`)
+    var namedVariables: [String: String] = [:]
     /// 把配置里的命令解析成可执行文件的完整路径
     var resolveExecutable: @Sendable (String) async throws -> String
     /// 给本地 server 进程用的 PATH(登录 shell 的 PATH 接上 app 自己的):按名字解析出来的 npx 再去起 git 之类的命令也找得到
@@ -56,7 +58,7 @@ struct SDKConnector: MCPConnecting {
             // 进程退出:让 SDK 立刻结束在途的请求(不然要等到调用超时),再告诉会话层对端没了
             let endpoints = try started.start(
                 command: executable, arguments: arguments,
-                environment: try server.environment(inheriting: inherited), currentDirectory: workingDirectory,
+                environment: try server.environment(inheriting: inherited, named: namedVariables), currentDirectory: workingDirectory,
                 onExit: { _ in
                     Task.detached { await client.disconnect() }
                     onClosed()
@@ -67,7 +69,7 @@ struct SDKConnector: MCPConnecting {
                                        output: FileDescriptor(rawValue: endpoints.input.fileDescriptor))
         case .http(let url, _):
             process = nil
-            let resolved = try server.resolvedHeaders(in: environment())
+            let resolved = try server.resolvedHeaders(in: environment().merging(namedVariables) { _, new in new })
             let configuration = URLSessionConfiguration.default
             configuration.timeoutIntervalForRequest = max(requestTimeout, TimeInterval(timeout.components.seconds) + 5)
             transport = HTTPClientTransport(endpoint: url, configuration: configuration, requestModifier: { request in

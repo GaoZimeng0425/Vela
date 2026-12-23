@@ -153,6 +153,8 @@ public actor MCPClient {
         public var clientVersion = "1.0"
         /// 环境变量(配置里的 `${变量}` 从这里取)
         public var environment: @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }
+        /// 只给点了名的变量:配置里写了 `${变量}` 的那个 server 拿得到,别的 server 的进程环境里没有
+        public var namedVariables: [String: String] = [:]
         /// 配置里的命令 → 可执行文件的完整路径(默认在登录 shell 的 PATH 里找)
         public var resolveExecutable: @Sendable (String, [String: String]) async throws -> String = LoginShellPath.shared.resolve
         /// 本地 server 进程的 PATH(默认:登录 shell 的 PATH 接上 app 自己的——按名字找到的 npx 再去起别的命令也找得到)
@@ -185,6 +187,7 @@ public actor MCPClient {
         let connector = connector ?? SDKConnector(
             clientName: options.clientName, clientVersion: options.clientVersion,
             environment: options.environment,
+            namedVariables: options.namedVariables,
             resolveExecutable: { try await options.resolveExecutable($0, options.environment()) },
             searchPath: { await options.searchPath($0) },
             workingDirectory: options.workingDirectory,

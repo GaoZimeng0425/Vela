@@ -218,7 +218,7 @@ extension AppDelegate {
     fileprivate func runLLMSelftest() {
         Task {
             print("== Vela LLM selftest(合成数据)==")
-            guard let key = APIKeys.resolveZAI() else {
+            guard let key = APIKeys.zai else {
                 print("llm: 未配置 ZAI_API_KEY")
                 NSApp.terminate(nil)
                 return
@@ -257,7 +257,7 @@ extension AppDelegate {
     fileprivate func runThinkingSelftest(scope: String?) {
         Task {
             print("== Vela thinking selftest(思考回传开 / 关对照;模拟桌面,只发合成数据)==")
-            guard let key = APIKeys.resolveZAI() else {
+            guard let key = APIKeys.zai else {
                 print("thinking: 未配置 ZAI_API_KEY")
                 NSApp.terminate(nil)
                 return

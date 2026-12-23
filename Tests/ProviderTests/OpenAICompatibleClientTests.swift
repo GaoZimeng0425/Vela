@@ -443,6 +443,25 @@ struct OpenAICompatibleClientTests {
         #expect(APIKeys.resolveZAI(environment: [:], zshrcPath: zshrc.path) == "sk-from-zshrc")
     }
 
+    @Test("取走 key 之后进程环境里就没有它了:Vela 起的子进程(模型跑的命令、挂钩、本地 MCP server)读不到")
+    func takingTheKeyKeepsItFromChildProcesses() throws {
+        let before = ProcessInfo.processInfo.environment["ZAI_API_KEY"]
+        defer { if let before { setenv("ZAI_API_KEY", before, 1) } else { unsetenv("ZAI_API_KEY") } }
+        setenv("ZAI_API_KEY", "sk-take-me", 1)
+
+        #expect(APIKeys.takeZAI(zshrcPath: "/nonexistent") == "sk-take-me")
+
+        #expect(ProcessInfo.processInfo.environment["ZAI_API_KEY"] == nil)
+        let child = Process()
+        let output = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        child.standardOutput = output
+        try child.run()
+        let listing = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(listing.contains("PATH="))
+        #expect(!listing.contains("sk-take-me"))
+    }
+
     @Test("接口没给调用 id:兜底 id 带随机串,同名的两个调用也不撞")
     func fallbackCallIDsDiffer() async throws {
         let events = try await Self.collect(Self.client { _ in

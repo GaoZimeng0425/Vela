@@ -223,10 +223,10 @@ CustomReflectable {
     // MARK: - 取值
 
     /// 本地 server 的环境变量:Vela 进程的环境,并上这一项写的 `env`(值里的 `${变量}` 换成环境变量)。
-    /// `PATH` 由调用方先放好再传进来
-    public func environment(inheriting base: [String: String]) throws -> [String: String] {
+    /// `PATH` 由调用方先放好再传进来。`named` 是只给点了名的变量:`env` 里写了 `${变量}` 才拿得到,不进继承的那一份
+    public func environment(inheriting base: [String: String], named: [String: String] = [:]) throws -> [String: String] {
         guard case .stdio(_, _, let env) = transport else { return base }
-        return try Self.expanding(env, in: base, merging: base)
+        return try Self.expanding(env, in: base.merging(named) { _, new in new }, merging: base)
     }
 
     /// 远程 server 的请求头(值里的 `${变量}` 换成环境变量);本地 server 给空
