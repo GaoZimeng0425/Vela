@@ -16,16 +16,23 @@ bin="$common/vela-bin"
 src="$root/.githooks"
 
 mkdir -p "$hooks" "$bin"
-cp "$src/pre-commit"       "$hooks/pre-commit"
-cp "$src/pre-merge-commit" "$hooks/pre-merge-commit"
-cp "$src/post-merge"       "$hooks/post-merge"
-cp "$src/commit-msg"       "$hooks/commit-msg"
-cp "$src/feat.sh"          "$bin/feat.sh"
-cp "$src/feat-done.sh"     "$bin/feat-done.sh"
-cp "$src/feat-gc.sh"       "$bin/feat-gc.sh"
-chmod +x "$hooks/pre-commit" "$hooks/pre-merge-commit" "$hooks/post-merge" "$hooks/commit-msg" "$bin/feat.sh" "$bin/feat-done.sh" "$bin/feat-gc.sh"
+# 先写临时文件再改名:feat-done 合并中途会触发重装,原地覆盖会让正在执行的 sh
+# 从旧偏移量读到新内容。改名换了 inode,旧进程继续读旧文件。
+put() {
+  cp "$src/$1" "$2.tmp.$$"
+  chmod +x "$2.tmp.$$"
+  mv -f "$2.tmp.$$" "$2"
+}
+put pre-commit       "$hooks/pre-commit"
+put pre-merge-commit "$hooks/pre-merge-commit"
+put post-merge       "$hooks/post-merge"
+put commit-msg       "$hooks/commit-msg"
+put feat.sh          "$bin/feat.sh"
+put feat-done.sh     "$bin/feat-done.sh"
+put feat-gc.sh       "$bin/feat-gc.sh"
 # freshness.sh 刻意不复制:副本在启动时 source 主检出源目录里的它,检查器自身永不过期。
-# change-plan.sh(按改动路径分流门禁与部署)同样不复制,只从主检出读取。
+# change-plan.sh(按改动路径分流门禁与部署)、limits.sh(时限)、worktree-setup.sh、
+# worktree-teardown.sh 同样不复制,只从主检出读取。
 
 git config alias.feat      "!sh \"$bin/feat.sh\""
 git config alias.feat-done "!sh \"$bin/feat-done.sh\""
