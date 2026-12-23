@@ -198,10 +198,17 @@ struct TaskFlowFixtureTests {
             }) {
                 try self.apply { $0.progress("t6", "step", tool: "look_up", note: "查好了", callID: "c6-1") }
             }
-            try await step("再走一步", until: {
-                self.ledger.card(taskID: "t6")?.steps.count == 2
+            try await step("又开始走一步:开始时就有这一行,标着进行中", until: {
+                self.ledger.card(taskID: "t6")?.steps.last?.state == .running
             }) {
-                try self.apply { $0.progress("t6", "step", tool: "act", note: "归档好了", callID: "c6-2") }
+                try self.apply { $0.progress("t6", "stepStart", tool: "run_script", callID: "c6-2", detail: "把截图移进归档目录") }
+            }
+            try await step("这一步没成:同一行(行号不变)改状态、写原因,步数不变", until: {
+                self.ledger.card(taskID: "t6")?.steps.last?.state == .failed
+            }) {
+                try self.apply {
+                    $0.progress("t6", "step", tool: "run_script", note: "退出码 1:没有权限", callID: "c6-2", detail: "把截图移进归档目录", ok: false)
+                }
             }
             try await step("结束:结论与用量随卡下发,卡进「完成」", until: {
                 self.ledger.card(taskID: "t6")?.column == .completed

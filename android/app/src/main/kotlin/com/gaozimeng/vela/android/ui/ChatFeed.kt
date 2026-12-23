@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.chat.ChatNotice
 import com.gaozimeng.vela.android.chat.FeedItem
@@ -250,42 +251,29 @@ private fun Bubble(
     }
 }
 
-/** 一行工具调用:等宽的名字加一句摘要,成功打绿勾、失败打红叉(DESIGN.md「工具行与工具组」) */
+/** 一行工具调用:状态图标、动作名、说明,没成的写原因(DESIGN.md「工具行与工具组」)。旧的 Mac 不发动作名,回落到工具名 */
 @Composable
 private fun ToolRowView(
     row: Row,
     modifier: Modifier = Modifier,
 ) {
     val tool = row.tool
-    val (icon, tint) = toolStatusIcon(tool.status)
     Row(
         modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp),
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
-        )
+        ActivityIcon(activityState(tool.status))
         Column {
-            Text(text = tool.name, style = VelaType.monoCaption, color = VelaColors.primary)
+            Text(text = tool.action.ifBlank { tool.name }, style = VelaType.monoCaption, color = VelaColors.primary)
             if (tool.summary.isNotBlank()) {
                 Text(text = tool.summary, style = VelaType.caption, color = VelaColors.textSecondary)
             }
-            if (tool.status != ToolStatus.TOOL_STATUS_RUNNING && tool.result.isNotBlank()) {
-                Text(text = tool.result, style = VelaType.caption, color = VelaColors.textSecondary)
+            if (tool.status == ToolStatus.TOOL_STATUS_FAILED && tool.result.isNotBlank()) {
+                Text(text = tool.result, style = VelaType.caption, color = VelaColors.primary)
             }
         }
     }
 }
-
-private fun toolStatusIcon(status: ToolStatus): Pair<ImageVector, Color> =
-    when (status) {
-        ToolStatus.TOOL_STATUS_OK -> MaterialSymbols.Check to VelaColors.green
-        ToolStatus.TOOL_STATUS_FAILED -> MaterialSymbols.Close to VelaColors.red
-        else -> MaterialSymbols.MoreHoriz to VelaColors.textTertiary
-    }
 
 /** 一轮的组头:一行说明文字加箭头,下面一道细线(照 Mac 的轮组头) */
 @Composable
@@ -320,7 +308,7 @@ private fun TurnHeaderView(
     }
 }
 
-/** 一个工具组:默认收起,组头是类别图标加组头文字(照 Mac 的工具组) */
+/** 一个工具组:默认收起,组头是图标加组头文字(照 Mac 的工具组)。还没闭合时文字是最近一步的说明、图标是进行中 */
 @Composable
 private fun ToolGroupView(
     item: FeedItem.ToolGroup,
@@ -333,16 +321,22 @@ private fun ToolGroupView(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = categoryIcon(item.icon),
-                contentDescription = null,
-                tint = VelaColors.textSecondary,
-                modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
-            )
+            if (item.open) {
+                ActivityIcon(ActivityState.Running)
+            } else {
+                Icon(
+                    imageVector = categoryIcon(item.icon),
+                    contentDescription = null,
+                    tint = VelaColors.textSecondary,
+                    modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
+                )
+            }
             Text(
                 text = item.summary,
                 style = VelaType.body,
                 color = VelaColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Icon(
@@ -355,10 +349,11 @@ private fun ToolGroupView(
     }
 }
 
-/** 工具组头按类别选图标:翻记录 / 派活与停任务 / 记下来(Mac 用放大镜 / 清单 / 铅笔) */
+/** 工具组头按类别选图标:翻记录 / 派活与停任务 / 记下来 / 别的工具(Mac 用放大镜 / 清单 / 铅笔 / 扳手) */
 private fun categoryIcon(category: ToolCategory): ImageVector =
     when (category) {
         ToolCategory.TOOL_CATEGORY_TASK -> MaterialSymbols.Checklist
         ToolCategory.TOOL_CATEGORY_NOTE -> MaterialSymbols.EditNote
+        ToolCategory.TOOL_CATEGORY_OTHER -> MaterialSymbols.Settings
         else -> MaterialSymbols.Search
     }

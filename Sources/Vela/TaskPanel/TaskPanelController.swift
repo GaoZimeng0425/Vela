@@ -66,6 +66,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     var openFloatingIDs: Set<String> { Set(floating.keys) }
     var isMainVisible: Bool { mainWindow?.isVisible ?? false }
     var mainLevel: NSWindow.Level? { mainWindow?.level }
+    func floatingTitle(_ taskID: String) -> String? { floating[taskID]?.title }
     func closeMainByUser() { mainWindow?.performClose(nil) }
     func closeFloatingByUser(_ taskID: String) { floating[taskID]?.performClose(nil) }
 
@@ -110,9 +111,11 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         closeFloating(Set(floating.keys).subtracting(want))
         for taskID in want.subtracting(floating.keys).sorted() {
             let window = makePanel(size: Self.floatingSize, autosave: nil)
-            let kind = feed.tasks[taskID]?.kind ?? "任务"
+            let entry = feed.tasks[taskID]
+            let title = entry.map(TaskPanelLayout.title) ?? "任务"
+            window.title = title // 标题栏藏着,给读屏与窗口列表认
             window.contentView = FirstClickHostingView(rootView: TaskPanelChrome(
-                title: "\(kind) · \(taskID)", settings: settings,
+                title: title, hint: entry?.instruction, settings: settings,
                 onClose: { [weak window] in window?.performClose(nil) },
                 radius: DesignTokens.Radius.xl
             ) {
@@ -165,6 +168,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false // Vela 平时不在前台,面板要一直看得见
         panel.becomesKeyOnlyIfNeeded = true
+        panel.allowsToolTipsWhenApplicationIsInactive = true // 截断的标题与说明靠悬停看全,Vela 平时不在前台
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false
         panel.delegate = self

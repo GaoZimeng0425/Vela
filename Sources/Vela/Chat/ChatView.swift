@@ -234,7 +234,7 @@ struct ChatView: View {
                             historyOverrides[turn.firstID] = !historyOpen(turn)
                         }
                     }
-                    if historyOpen(turn) { historyChunk(messages, done: !turn.isRunning) }
+                    if historyOpen(turn) { historyChunk(messages, openEnd: turn.isOpenEnd(at: index)) }
                 case .shown(let message):
                     row(message)
                 }
@@ -257,22 +257,22 @@ struct ChatView: View {
     private func historyClosed(of turn: ChatTurns.Turn) {
         toggleHistory("turn-\(turn.firstID)", open: false)
         for case .history(let messages) in turn.items {
-            for case .group(let group, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
+            for case .group(let group, _, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
                 toggleHistory("group-\(group[0].id)", open: false)
             }
         }
     }
 
-    /// 一段过程:连着的、认得类别的工具调用合成一组(组头报个数,点开才见每一行),其余各占一行
+    /// 一段过程:连着的工具调用合成一组(点开才见每一行),其余各占一行。`openEnd`:这一段还会接着长,末尾那组没闭合
     @ViewBuilder
-    private func historyChunk(_ messages: [ChatFeed.Message], done: Bool) -> some View {
+    private func historyChunk(_ messages: [ChatFeed.Message], openEnd: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(ChatToolGroups.items(in: messages), id: \.id) { item in
+            ForEach(ChatToolGroups.items(in: messages, openEnd: openEnd), id: \.id) { item in
                 switch item {
                 case .row(let message):
                     row(message)
-                case .group(let messages, let categories):
-                    ToolGroup(messages: messages, categories: categories, done: done,
+                case .group(let messages, let categories, let closed):
+                    ToolGroup(messages: messages, categories: categories, closed: closed,
                               open: openGroups.contains(messages[0].id)) { toggleGroup(messages[0].id) }
                 }
             }
@@ -656,60 +656,6 @@ private struct HistoryHeader: View {
     }
 }
 
-/// 过程里连着的一串工具调用(照 ZCode):组头是图标加个数,点开才见每一行,左边一条竖线串着。
-/// 箭头平时不露,指针移上去或展开时才出来
-private struct ToolGroup: View {
-    let messages: [ChatFeed.Message]
-    let categories: [ChatToolCategory]
-    /// 这一轮做完了:组头的个数带「已」
-    let done: Bool
-    let open: Bool
-    let toggle: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: toggle) {
-                // 组头只有内容那么宽(照 ZCode),箭头紧跟在文字后面
-                HStack(spacing: 8) {
-                    Image(systemName: ChatToolCategory.symbol(for: categories))
-                        .font(DesignTokens.Typography.iconSm)
-                        .frame(width: 16)
-                    Text(ChatToolCategory.summary(of: categories, done: done))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(DesignTokens.Typography.iconXs)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .opacity(open || hovering ? 1 : 0)
-                }
-                .font(DesignTokens.Typography.body)
-                // 悬停时字亮一档,与轮的组头(HoverBrightenedText)同一个视觉与时长;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
-                .foregroundStyle(hovering ? Color.primary : Color.secondary)
-                .microInteractionAnimation(value: hovering)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            if open {
-                HStack(alignment: .top, spacing: 0) {
-                    Rectangle().fill(DesignTokens.Colors.Glass.edge).frame(width: 1)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(messages) { message in
-                            if case .tool(_, let name, let summary, let status) = message.kind {
-                                ToolLine(name: name, summary: summary, status: status).id(message.id)
-                            }
-                        }
-                    }
-                    .padding(.leading, 12)
-                }
-                .padding(.leading, 7)
-                .padding(.top, 8)
-            }
-        }
-        .stateChangeAnimation(value: open)
-    }
-}
-
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
@@ -793,8 +739,8 @@ private struct ChatRow: View {
                     .markdownImageProvider(NoImageProvider())
                     .markdownInlineImageProvider(NoInlineImageProvider())
                     .textSelection(.enabled))
-        case .tool(_, let name, let summary, let status):
-            ToolLine(name: name, summary: summary, status: status)
+        case .tool:
+            ToolLine(kind: kind)
         case .task:
             EmptyView() // 任务卡在列表那一层直接画(见 messageList)
         case .eventLabel(let title, let source):
@@ -839,57 +785,6 @@ private struct ChatRow: View {
                 .padding(.vertical, ChatStyle.bubbleVerticalInset)
                 .background(ChatBubble(fill: DesignTokens.Colors.fill))
             Spacer(minLength: ChatStyle.sideGap)
-        }
-    }
-}
-
-/// 工具调用:一张紧凑的调用卡——状态、工具名、参数一句话;失败时附原因。
-private struct ToolLine: View {
-    let name: String
-    let summary: String
-    let status: ChatFeed.ToolStatus
-    // 系统开了「减少动态效果」:转圈换成静态的省略号(DESIGN.md「动效」)
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                icon.frame(width: 14)
-                Text(name)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                if !summary.isEmpty {
-                    Text(summary)
-                        .font(DesignTokens.Typography.monoCaption)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            if case .failed(let detail) = status {
-                Text(detail).foregroundStyle(DesignTokens.Colors.red).lineLimit(3)
-                    .padding(.leading, 20)
-            }
-        }
-        .font(DesignTokens.Typography.monoCaption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(DesignTokens.Colors.fill))
-        .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
-            .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        switch status {
-        case .running:
-            if reduceMotion {
-                Image(systemName: "ellipsis").font(DesignTokens.Typography.iconXs)
-            } else {
-                ProgressView().controlSize(.mini)
-            }
-        case .ok: Image(systemName: "checkmark").foregroundStyle(DesignTokens.Colors.green)
-        case .failed: Image(systemName: "xmark").foregroundStyle(DesignTokens.Colors.red)
         }
     }
 }

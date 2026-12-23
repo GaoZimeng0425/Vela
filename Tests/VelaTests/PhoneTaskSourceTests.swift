@@ -100,12 +100,15 @@ struct PhoneTaskSourceTests {
         }
 
         mutating func progress(_ id: String, _ phase: String, tool: String? = nil, note: String? = nil,
-                               callID: String? = nil, journalID: String? = nil, from source: String = "desktop") {
+                               callID: String? = nil, journalID: String? = nil, detail: String? = nil, ok: Bool? = nil,
+                               from source: String = "desktop") {
             var fields = [#""phase":"\#(phase)""#]
             if let tool { fields.append(#""tool":"\#(tool)""#) }
             if let note { fields.append(#""note":"\#(note)""#) }
             if let callID { fields.append(#""callID":"\#(callID)""#) }
             if let journalID { fields.append(#""journalID":"\#(journalID)""#) }
+            if let detail { fields.append(#""detail":"\#(detail)""#) }
+            if let ok { fields.append(#""ok":\#(ok)"#) }
             add("task.progress", id, from: source, body: "{\(fields.joined(separator: ","))}")
         }
 
@@ -178,6 +181,40 @@ struct PhoneTaskSourceTests {
         #expect(card.hasNoticesUnread && card.noticesUnread == 2)
         // version = 最后一笔经手的 seq
         #expect(card.version == 7 && card.handlings.count == 7)
+    }
+
+    @Test("折卡:一步开始就下发(进行中),走完同一行改状态、行号不变;卡的版本每次都变大,手机才不会当成旧的丢掉")
+    func foldStepProgress() throws {
+        let rig = Rig()
+        try rig.apply { script in
+            script.dispatch("t-1", instruction: "列桌面")
+            script.progress("t-1", "start", journalID: "j-1")
+            script.progress("t-1", "stepStart", tool: "run_script", callID: "c-1", detail: "列出桌面")
+        }
+        let begun = try rig.contract("t-1")
+        #expect(begun.steps.map(\.seq) == [3] && begun.steps[0].state == .running)
+        #expect(begun.steps[0].action == "终端" && begun.steps[0].detail == "列出桌面" && begun.steps[0].tool == "run_script")
+        var script = TaskScript()
+        for _ in 1...3 { script.add("占位", "t-1", from: "desktop") }
+        script.progress("t-1", "step", tool: "run_script", note: "退出码 2:没有", callID: "c-1", detail: "列出桌面", ok: false)
+        try rig.ledger.apply(try #require(script.events.last))
+        let done = try rig.contract("t-1")
+        #expect(done.steps.map(\.seq) == [3] && done.steps[0].state == .failed && done.steps[0].note == "退出码 2:没有")
+        #expect(begun.version == 3 && done.version == 4 && done.stepCount == 1)
+    }
+
+    @Test("折卡:旧事件(没有说明、没报成没成)也有动作名与状态,「退出码 0」不当说明")
+    func foldLegacySteps() throws {
+        let rig = Rig()
+        try rig.apply { script in
+            script.dispatch("t-1", instruction: "x")
+            script.progress("t-1", "start")
+            script.progress("t-1", "step", tool: "run_script", note: "退出码 0", callID: "c-1")
+            script.progress("t-1", "step", tool: "open_app", note: "已打开备忘录", callID: "c-2")
+        }
+        let steps = try rig.contract("t-1").steps
+        #expect(steps.map(\.action) == ["终端", "打开应用"] && steps.map(\.detail) == ["", "已打开备忘录"])
+        #expect(steps.allSatisfy { $0.state == .ok })
     }
 
     @Test("折卡:每种失败原因(认不得的原文进 raw)、text 用 Mac 拼好的那句;已停止进「已停止」列")

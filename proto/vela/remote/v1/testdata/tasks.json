@@ -347,123 +347,183 @@
                 "stepCount" : 23,
                 "steps" : [
                   {
+                    "action" : "调用工具",
                     "atMs" : "1017000",
+                    "detail" : "第 4 批",
                     "note" : "第 4 批",
                     "seq" : "17",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1018000",
+                    "detail" : "第 5 批",
                     "note" : "第 5 批",
                     "seq" : "18",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1019000",
+                    "detail" : "第 6 批",
                     "note" : "第 6 批",
                     "seq" : "19",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1020000",
+                    "detail" : "第 7 批",
                     "note" : "第 7 批",
                     "seq" : "20",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1021000",
+                    "detail" : "第 8 批",
                     "note" : "第 8 批",
                     "seq" : "21",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1022000",
+                    "detail" : "第 9 批",
                     "note" : "第 9 批",
                     "seq" : "22",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1023000",
+                    "detail" : "第 10 批",
                     "note" : "第 10 批",
                     "seq" : "23",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1024000",
+                    "detail" : "第 11 批",
                     "note" : "第 11 批",
                     "seq" : "24",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1025000",
+                    "detail" : "第 12 批",
                     "note" : "第 12 批",
                     "seq" : "25",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1026000",
+                    "detail" : "第 13 批",
                     "note" : "第 13 批",
                     "seq" : "26",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1027000",
+                    "detail" : "第 14 批",
                     "note" : "第 14 批",
                     "seq" : "27",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1028000",
+                    "detail" : "第 15 批",
                     "note" : "第 15 批",
                     "seq" : "28",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1029000",
+                    "detail" : "第 16 批",
                     "note" : "第 16 批",
                     "seq" : "29",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1030000",
+                    "detail" : "第 17 批",
                     "note" : "第 17 批",
                     "seq" : "30",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1031000",
+                    "detail" : "第 18 批",
                     "note" : "第 18 批",
                     "seq" : "31",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1032000",
+                    "detail" : "第 19 批",
                     "note" : "第 19 批",
                     "seq" : "32",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1033000",
+                    "detail" : "第 20 批",
                     "note" : "第 20 批",
                     "seq" : "33",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1034000",
+                    "detail" : "第 21 批",
                     "note" : "第 21 批",
                     "seq" : "34",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1035000",
+                    "detail" : "第 22 批",
                     "note" : "第 22 批",
                     "seq" : "35",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   },
                   {
+                    "action" : "调用工具",
                     "atMs" : "1036000",
+                    "detail" : "第 23 批",
                     "note" : "第 23 批",
                     "seq" : "36",
+                    "state" : "TASK_STEP_STATE_OK",
                     "tool" : "look_up"
                   }
                 ],
@@ -478,7 +538,7 @@
         }
       ],
       "events_b64" : [
-        "CsoQCpgBCgJ0MRACGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oAjIJ6L+b6KGM5LitOgdkZXNrdG9wQKiMPUiQlD2SASQIARIEbWFpbhiojD0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIAhIHZGVza3RvcBiQlD0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI0KxQEKAnQyEAUaB2Rlc2t0b3AiFeWFiOetieaUvuihjOWGjeWKqOaJiygDMgnnrYnmlL7ooYw6B2Rlc2t0b3BA+Js9SOCjPZIBJAgDEgRtYWluGPibPSABKAEyEuaOqOWIsOOAjOW3sua0vuOAjZIBKggEEgdkZXNrdG9wGOCjPSABKAIyFeaOqOWIsOOAjOi\/m+ihjOS4reOAjZIBKggFEgdkZXNrdG9wGMirPSABKAMyFeaOqOWIsOOAjOetieaUvuihjOOAjQq5AQoCdDQQCxoHZGVza3RvcCIP5pep5YWI55qE5aSx6LSlKAUyBuWksei0pToHZGVza3RvcEDQ0j1QuNo9cisIARoM6K+V5LqGIDMg5qyhIhnmraXmlbDnlKjlsL066K+V5LqGIDMg5qyhkgEkCAoSBG1haW4Y0NI9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEnCAsSB2Rlc2t0b3AYuNo9IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CNCpwMCgJ0NRAlGgdkZXNrdG9wIg\/ml6nlhYjnmoTmibnph48oBDIG5a6M5oiQOgdkZXNrdG9wQKDiPUiI6j1QyKU\/WhoIERIHbG9va191cBoJ56ysIDQg5om5IKiJPloaCBISB2xvb2tfdXAaCeesrCA1IOaJuSCQkT5aGggTEgdsb29rX3VwGgnnrKwgNiDmibkg+Jg+WhoIFBIHbG9va191cBoJ56ysIDcg5om5IOCgPloaCBUSB2xvb2tfdXAaCeesrCA4IOaJuSDIqD5aGggWEgdsb29rX3VwGgnnrKwgOSDmibkgsLA+WhsIFxIHbG9va191cBoK56ysIDEwIOaJuSCYuD5aGwgYEgdsb29rX3VwGgrnrKwgMTEg5om5IIDAPlobCBkSB2xvb2tfdXAaCuesrCAxMiDmibkg6Mc+WhsIGhIHbG9va191cBoK56ysIDEzIOaJuSDQzz5aGwgbEgdsb29rX3VwGgrnrKwgMTQg5om5ILjXPlobCBwSB2xvb2tfdXAaCuesrCAxNSDmibkgoN8+WhsIHRIHbG9va191cBoK56ysIDE2IOaJuSCI5z5aGwgeEgdsb29rX3VwGgrnrKwgMTcg5om5IPDuPlobCB8SB2xvb2tfdXAaCuesrCAxOCDmibkg2PY+WhsIIBIHbG9va191cBoK56ysIDE5IOaJuSDA\/j5aGwghEgdsb29rX3VwGgrnrKwgMjAg5om5IKiGP1obCCISB2xvb2tfdXAaCuesrCAyMSDmibkgkI4\/WhsIIxIHbG9va191cBoK56ysIDIyIOaJuSD4lT9aGwgkEgdsb29rX3VwGgrnrKwgMjMg5om5IOCdP2AXag\/mibnph4\/lgZrlrozkuoaSASQIDBIEbWFpbhig4j0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIDRIHZGVza3RvcBiI6j0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IDhIHZGVza3RvcBjw8T0gAjIM6LWw5LqG5LiA5q2lkgEfCA8SB2Rlc2t0b3AY2Pk9IAIyDOi1sOS6huS4gOatpZIBHwgQEgdkZXNrdG9wGMCBPiACMgzotbDkuobkuIDmraWSAR8IERIHZGVza3RvcBioiT4gAjIM6LWw5LqG5LiA5q2lkgEfCBISB2Rlc2t0b3AYkJE+IAIyDOi1sOS6huS4gOatpZIBHwgTEgdkZXNrdG9wGPiYPiACMgzotbDkuobkuIDmraWSAR8IFBIHZGVza3RvcBjgoD4gAjIM6LWw5LqG5LiA5q2lkgEfCBUSB2Rlc2t0b3AYyKg+IAIyDOi1sOS6huS4gOatpZIBHwgWEgdkZXNrdG9wGLCwPiACMgzotbDkuobkuIDmraWSAR8IFxIHZGVza3RvcBiYuD4gAjIM6LWw5LqG5LiA5q2lkgEfCBgSB2Rlc2t0b3AYgMA+IAIyDOi1sOS6huS4gOatpZIBHwgZEgdkZXNrdG9wGOjHPiACMgzotbDkuobkuIDmraWSAR8IGhIHZGVza3RvcBjQzz4gAjIM6LWw5LqG5LiA5q2lkgEfCBsSB2Rlc2t0b3AYuNc+IAIyDOi1sOS6huS4gOatpZIBHwgcEgdkZXNrdG9wGKDfPiACMgzotbDkuobkuIDmraWSAR8IHRIHZGVza3RvcBiI5z4gAjIM6LWw5LqG5LiA5q2lkgEfCB4SB2Rlc2t0b3AY8O4+IAIyDOi1sOS6huS4gOatpZIBHwgfEgdkZXNrdG9wGNj2PiACMgzotbDkuobkuIDmraWSAR8IIBIHZGVza3RvcBjA\/j4gAjIM6LWw5LqG5LiA5q2lkgEfCCESB2Rlc2t0b3AYqIY\/IAIyDOi1sOS6huS4gOatpZIBHwgiEgdkZXNrdG9wGJCOPyACMgzotbDkuobkuIDmraWSAR8IIxIHZGVza3RvcBj4lT8gAjIM6LWw5LqG5LiA5q2lkgEfCCQSB2Rlc2t0b3AY4J0\/IAIyDOi1sOS6huS4gOatpZIBJwglEgdkZXNrdG9wGMilPyABKAQyEuaOqOWIsOOAjOWujOaIkOOAjRABGghjdXJzb3ItMQ=="
+        "CvQUCpgBCgJ0MRACGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oAjIJ6L+b6KGM5LitOgdkZXNrdG9wQKiMPUiQlD2SASQIARIEbWFpbhiojD0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIAhIHZGVza3RvcBiQlD0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI0KxQEKAnQyEAUaB2Rlc2t0b3AiFeWFiOetieaUvuihjOWGjeWKqOaJiygDMgnnrYnmlL7ooYw6B2Rlc2t0b3BA+Js9SOCjPZIBJAgDEgRtYWluGPibPSABKAEyEuaOqOWIsOOAjOW3sua0vuOAjZIBKggEEgdkZXNrdG9wGOCjPSABKAIyFeaOqOWIsOOAjOi\/m+ihjOS4reOAjZIBKggFEgdkZXNrdG9wGMirPSABKAMyFeaOqOWIsOOAjOetieaUvuihjOOAjQq5AQoCdDQQCxoHZGVza3RvcCIP5pep5YWI55qE5aSx6LSlKAUyBuWksei0pToHZGVza3RvcEDQ0j1QuNo9cisIARoM6K+V5LqGIDMg5qyhIhnmraXmlbDnlKjlsL066K+V5LqGIDMg5qyhkgEkCAoSBG1haW4Y0NI9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEnCAsSB2Rlc2t0b3AYuNo9IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CNCsYQCgJ0NRAlGgdkZXNrdG9wIg\/ml6nlhYjnmoTmibnph48oBDIG5a6M5oiQOgdkZXNrdG9wQKDiPUiI6j1QyKU\/WjUIERIHbG9va191cBoJ56ysIDQg5om5IKiJPjIM6LCD55So5bel5YW3OgnnrKwgNCDmiblAAlo1CBISB2xvb2tfdXAaCeesrCA1IOaJuSCQkT4yDOiwg+eUqOW3peWFtzoJ56ysIDUg5om5QAJaNQgTEgdsb29rX3VwGgnnrKwgNiDmibkg+Jg+MgzosIPnlKjlt6Xlhbc6CeesrCA2IOaJuUACWjUIFBIHbG9va191cBoJ56ysIDcg5om5IOCgPjIM6LCD55So5bel5YW3OgnnrKwgNyDmiblAAlo1CBUSB2xvb2tfdXAaCeesrCA4IOaJuSDIqD4yDOiwg+eUqOW3peWFtzoJ56ysIDgg5om5QAJaNQgWEgdsb29rX3VwGgnnrKwgOSDmibkgsLA+MgzosIPnlKjlt6Xlhbc6CeesrCA5IOaJuUACWjcIFxIHbG9va191cBoK56ysIDEwIOaJuSCYuD4yDOiwg+eUqOW3peWFtzoK56ysIDEwIOaJuUACWjcIGBIHbG9va191cBoK56ysIDExIOaJuSCAwD4yDOiwg+eUqOW3peWFtzoK56ysIDExIOaJuUACWjcIGRIHbG9va191cBoK56ysIDEyIOaJuSDoxz4yDOiwg+eUqOW3peWFtzoK56ysIDEyIOaJuUACWjcIGhIHbG9va191cBoK56ysIDEzIOaJuSDQzz4yDOiwg+eUqOW3peWFtzoK56ysIDEzIOaJuUACWjcIGxIHbG9va191cBoK56ysIDE0IOaJuSC41z4yDOiwg+eUqOW3peWFtzoK56ysIDE0IOaJuUACWjcIHBIHbG9va191cBoK56ysIDE1IOaJuSCg3z4yDOiwg+eUqOW3peWFtzoK56ysIDE1IOaJuUACWjcIHRIHbG9va191cBoK56ysIDE2IOaJuSCI5z4yDOiwg+eUqOW3peWFtzoK56ysIDE2IOaJuUACWjcIHhIHbG9va191cBoK56ysIDE3IOaJuSDw7j4yDOiwg+eUqOW3peWFtzoK56ysIDE3IOaJuUACWjcIHxIHbG9va191cBoK56ysIDE4IOaJuSDY9j4yDOiwg+eUqOW3peWFtzoK56ysIDE4IOaJuUACWjcIIBIHbG9va191cBoK56ysIDE5IOaJuSDA\/j4yDOiwg+eUqOW3peWFtzoK56ysIDE5IOaJuUACWjcIIRIHbG9va191cBoK56ysIDIwIOaJuSCohj8yDOiwg+eUqOW3peWFtzoK56ysIDIwIOaJuUACWjcIIhIHbG9va191cBoK56ysIDIxIOaJuSCQjj8yDOiwg+eUqOW3peWFtzoK56ysIDIxIOaJuUACWjcIIxIHbG9va191cBoK56ysIDIyIOaJuSD4lT8yDOiwg+eUqOW3peWFtzoK56ysIDIyIOaJuUACWjcIJBIHbG9va191cBoK56ysIDIzIOaJuSDgnT8yDOiwg+eUqOW3peWFtzoK56ysIDIzIOaJuUACYBdqD+aJuemHj+WBmuWujOS6hpIBJAgMEgRtYWluGKDiPSABKAEyEuaOqOWIsOOAjOW3sua0vuOAjZIBKggNEgdkZXNrdG9wGIjqPSABKAIyFeaOqOWIsOOAjOi\/m+ihjOS4reOAjZIBHwgOEgdkZXNrdG9wGPDxPSACMgzotbDkuobkuIDmraWSAR8IDxIHZGVza3RvcBjY+T0gAjIM6LWw5LqG5LiA5q2lkgEfCBASB2Rlc2t0b3AYwIE+IAIyDOi1sOS6huS4gOatpZIBHwgREgdkZXNrdG9wGKiJPiACMgzotbDkuobkuIDmraWSAR8IEhIHZGVza3RvcBiQkT4gAjIM6LWw5LqG5LiA5q2lkgEfCBMSB2Rlc2t0b3AY+Jg+IAIyDOi1sOS6huS4gOatpZIBHwgUEgdkZXNrdG9wGOCgPiACMgzotbDkuobkuIDmraWSAR8IFRIHZGVza3RvcBjIqD4gAjIM6LWw5LqG5LiA5q2lkgEfCBYSB2Rlc2t0b3AYsLA+IAIyDOi1sOS6huS4gOatpZIBHwgXEgdkZXNrdG9wGJi4PiACMgzotbDkuobkuIDmraWSAR8IGBIHZGVza3RvcBiAwD4gAjIM6LWw5LqG5LiA5q2lkgEfCBkSB2Rlc2t0b3AY6Mc+IAIyDOi1sOS6huS4gOatpZIBHwgaEgdkZXNrdG9wGNDPPiACMgzotbDkuobkuIDmraWSAR8IGxIHZGVza3RvcBi41z4gAjIM6LWw5LqG5LiA5q2lkgEfCBwSB2Rlc2t0b3AYoN8+IAIyDOi1sOS6huS4gOatpZIBHwgdEgdkZXNrdG9wGIjnPiACMgzotbDkuobkuIDmraWSAR8IHhIHZGVza3RvcBjw7j4gAjIM6LWw5LqG5LiA5q2lkgEfCB8SB2Rlc2t0b3AY2PY+IAIyDOi1sOS6huS4gOatpZIBHwggEgdkZXNrdG9wGMD+PiACMgzotbDkuobkuIDmraWSAR8IIRIHZGVza3RvcBiohj8gAjIM6LWw5LqG5LiA5q2lkgEfCCISB2Rlc2t0b3AYkI4\/IAIyDOi1sOS6huS4gOatpZIBHwgjEgdkZXNrdG9wGPiVPyACMgzotbDkuobkuIDmraWSAR8IJBIHZGVza3RvcBjgnT8gAjIM6LWw5LqG5LiA5q2lkgEnCCUSB2Rlc2t0b3AYyKU\/IAEoBDIS5o6o5Yiw44CM5a6M5oiQ44CNEAEaCGN1cnNvci0x"
       ],
       "note" : "开流:首条是全部没结束的 + 最近的 2 张已结束,更早还有",
       "open" : {
@@ -741,10 +801,13 @@
             "stepCount" : 1,
             "steps" : [
               {
+                "action" : "调用工具",
                 "atMs" : "1040000",
                 "callId" : "c6-1",
+                "detail" : "查好了",
                 "note" : "查好了",
                 "seq" : "40",
+                "state" : "TASK_STEP_STATE_OK",
                 "tool" : "look_up"
               }
             ],
@@ -755,7 +818,7 @@
         }
       ],
       "events_b64" : [
-        "Et4BCgJ0NhAoGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aIAgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xYAGSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2l"
+        "EvkBCgJ0NhAoGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aOwgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xMgzosIPnlKjlt6Xlhbc6CeafpeWlveS6hkACYAGSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2l"
       ],
       "note" : "步进一步:一步的工具与一句话结果、这一步的调用号都随卡下发"
     },
@@ -839,13 +902,6 @@
                 "atMs" : "1040000",
                 "seq" : "40",
                 "text" : "走了一步"
-              },
-              {
-                "action" : "TASK_HANDLING_ACTION_STEPPED",
-                "actor" : "desktop",
-                "atMs" : "1041000",
-                "seq" : "41",
-                "text" : "走了一步"
               }
             ],
             "instruction" : "把下载目录归档",
@@ -854,18 +910,23 @@
             "stepCount" : 2,
             "steps" : [
               {
+                "action" : "调用工具",
                 "atMs" : "1040000",
                 "callId" : "c6-1",
+                "detail" : "查好了",
                 "note" : "查好了",
                 "seq" : "40",
+                "state" : "TASK_STEP_STATE_OK",
                 "tool" : "look_up"
               },
               {
+                "action" : "终端",
                 "atMs" : "1041000",
                 "callId" : "c6-2",
-                "note" : "归档好了",
+                "detail" : "把截图移进归档目录",
                 "seq" : "41",
-                "tool" : "act"
+                "state" : "TASK_STEP_STATE_RUNNING",
+                "tool" : "run_script"
               }
             ],
             "taskId" : "t6",
@@ -875,9 +936,135 @@
         }
       ],
       "events_b64" : [
-        "EqECCgJ0NhApGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aIAgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xWh8IKRIDYWN0GgzlvZLmoaPlpb3kuoYg6MQ\/KgRjNi0yYAKSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2lkgEfCCkSB2Rlc2t0b3AY6MQ\/IAIyDOi1sOS6huS4gOatpQ=="
+        "EroCCgJ0NhApGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aOwgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xMgzosIPnlKjlt6Xlhbc6CeafpeWlveS6hkACWj8IKRIKcnVuX3NjcmlwdCDoxD8qBGM2LTIyBue7iOerrzob5oqK5oiq5Zu+56e76L+b5b2S5qGj55uu5b2VQAFgApIBJAgmEgRtYWluGLCtPyABKAEyEuaOqOWIsOOAjOW3sua0vuOAjZIBKggnEgdkZXNrdG9wGJi1PyABKAIyFeaOqOWIsOOAjOi\/m+ihjOS4reOAjZIBHwgoEgdkZXNrdG9wGIC9PyACMgzotbDkuobkuIDmraU="
       ],
-      "note" : "再走一步"
+      "note" : "又开始走一步:开始时就有这一行,标着进行中"
+    },
+    {
+      "after" : {
+        "cards" : [
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t1",
+            "version" : 2
+          },
+          {
+            "column" : 3,
+            "column_label" : "等放行",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t2",
+            "version" : 5
+          },
+          {
+            "column" : 5,
+            "column_label" : "失败",
+            "step_count" : 0,
+            "steps_in_hand" : 0,
+            "task_id" : "t4",
+            "version" : 11
+          },
+          {
+            "column" : 4,
+            "column_label" : "完成",
+            "step_count" : 23,
+            "steps_in_hand" : 20,
+            "task_id" : "t5",
+            "version" : 37
+          },
+          {
+            "column" : 2,
+            "column_label" : "进行中",
+            "step_count" : 2,
+            "steps_in_hand" : 2,
+            "task_id" : "t6",
+            "version" : 42
+          }
+        ],
+        "has_cursor" : true,
+        "more_finished" : true,
+        "older_finished" : [
+
+        ],
+        "older_more" : false
+      },
+      "events" : [
+        {
+          "updated" : {
+            "column" : "TASK_COLUMN_RUNNING",
+            "columnLabel" : "进行中",
+            "dispatchedAtMs" : "1038000",
+            "handlings" : [
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "main",
+                "atMs" : "1038000",
+                "movedTo" : "TASK_COLUMN_DISPATCHED",
+                "seq" : "38",
+                "text" : "推到「已派」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_MOVED",
+                "actor" : "desktop",
+                "atMs" : "1039000",
+                "movedTo" : "TASK_COLUMN_RUNNING",
+                "seq" : "39",
+                "text" : "推到「进行中」"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1040000",
+                "seq" : "40",
+                "text" : "走了一步"
+              },
+              {
+                "action" : "TASK_HANDLING_ACTION_STEPPED",
+                "actor" : "desktop",
+                "atMs" : "1042000",
+                "seq" : "42",
+                "text" : "走了一步"
+              }
+            ],
+            "instruction" : "把下载目录归档",
+            "kind" : "desktop",
+            "startedAtMs" : "1039000",
+            "stepCount" : 2,
+            "steps" : [
+              {
+                "action" : "调用工具",
+                "atMs" : "1040000",
+                "callId" : "c6-1",
+                "detail" : "查好了",
+                "note" : "查好了",
+                "seq" : "40",
+                "state" : "TASK_STEP_STATE_OK",
+                "tool" : "look_up"
+              },
+              {
+                "action" : "终端",
+                "atMs" : "1041000",
+                "callId" : "c6-2",
+                "detail" : "把截图移进归档目录",
+                "note" : "退出码 1:没有权限",
+                "seq" : "41",
+                "state" : "TASK_STEP_STATE_FAILED",
+                "tool" : "run_script"
+              }
+            ],
+            "taskId" : "t6",
+            "version" : "42",
+            "worker" : "desktop"
+          }
+        }
+      ],
+      "events_b64" : [
+        "EvYCCgJ0NhAqGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoAjIJ6L+b6KGM5LitOgdkZXNrdG9wQLCtP0iYtT9aOwgoEgdsb29rX3VwGgnmn6Xlpb3kuoYggL0\/KgRjNi0xMgzosIPnlKjlt6Xlhbc6CeafpeWlveS6hkACWlkIKRIKcnVuX3NjcmlwdBoY6YCA5Ye656CBIDE65rKh5pyJ5p2D6ZmQIOjEPyoEYzYtMjIG57uI56uvOhvmiormiKrlm77np7vov5vlvZLmoaPnm67lvZVAA2ACkgEkCCYSBG1haW4YsK0\/IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCCcSB2Rlc2t0b3AYmLU\/IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEfCCgSB2Rlc2t0b3AYgL0\/IAIyDOi1sOS6huS4gOatpZIBHwgqEgdkZXNrdG9wGNDMPyACMgzotbDkuobkuIDmraU="
+      ],
+      "note" : "这一步没成:同一行(行号不变)改状态、写原因,步数不变"
     },
     {
       "after" : {
@@ -920,7 +1107,7 @@
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
-            "version" : 42
+            "version" : 43
           }
         ],
         "has_cursor" : true,
@@ -937,7 +1124,7 @@
             "columnLabel" : "完成",
             "conclusion" : "下载目录归档完成",
             "dispatchedAtMs" : "1038000",
-            "endedAtMs" : "1042000",
+            "endedAtMs" : "1043000",
             "handlings" : [
               {
                 "action" : "TASK_HANDLING_ACTION_MOVED",
@@ -965,16 +1152,16 @@
               {
                 "action" : "TASK_HANDLING_ACTION_STEPPED",
                 "actor" : "desktop",
-                "atMs" : "1041000",
-                "seq" : "41",
+                "atMs" : "1042000",
+                "seq" : "42",
                 "text" : "走了一步"
               },
               {
                 "action" : "TASK_HANDLING_ACTION_MOVED",
                 "actor" : "desktop",
-                "atMs" : "1042000",
+                "atMs" : "1043000",
                 "movedTo" : "TASK_COLUMN_COMPLETED",
-                "seq" : "42",
+                "seq" : "43",
                 "text" : "推到「完成」"
               }
             ],
@@ -986,18 +1173,24 @@
             "stepCount" : 2,
             "steps" : [
               {
+                "action" : "调用工具",
                 "atMs" : "1040000",
                 "callId" : "c6-1",
+                "detail" : "查好了",
                 "note" : "查好了",
                 "seq" : "40",
+                "state" : "TASK_STEP_STATE_OK",
                 "tool" : "look_up"
               },
               {
+                "action" : "终端",
                 "atMs" : "1041000",
                 "callId" : "c6-2",
-                "note" : "归档好了",
+                "detail" : "把截图移进归档目录",
+                "note" : "退出码 1:没有权限",
                 "seq" : "41",
-                "tool" : "act"
+                "state" : "TASK_STEP_STATE_FAILED",
+                "tool" : "run_script"
               }
             ],
             "taskId" : "t6",
@@ -1008,13 +1201,13 @@
               "reasoningOutput" : "5",
               "total" : "120"
             },
-            "version" : "42",
+            "version" : "43",
             "worker" : "desktop"
           }
         }
       ],
       "events_b64" : [
-        "EvgCCgJ0NhAqGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoBDIG5a6M5oiQOgdkZXNrdG9wQLCtP0iYtT9Q0Mw\/WiAIKBIHbG9va191cBoJ5p+l5aW95LqGIIC9PyoEYzYtMVofCCkSA2FjdBoM5b2S5qGj5aW95LqGIOjEPyoEYzYtMmACahjkuIvovb3nm67lvZXlvZLmoaPlrozmiJB6CghkEBQYUCAFKHiAAQKIAQGSASQIJhIEbWFpbhiwrT8gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIJxIHZGVza3RvcBiYtT8gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8IKBIHZGVza3RvcBiAvT8gAjIM6LWw5LqG5LiA5q2lkgEfCCkSB2Rlc2t0b3AY6MQ\/IAIyDOi1sOS6huS4gOatpZIBJwgqEgdkZXNrdG9wGNDMPyABKAQyEuaOqOWIsOOAjOWujOaIkOOAjQ=="
+        "Es0DCgJ0NhArGgdkZXNrdG9wIhXmiorkuIvovb3nm67lvZXlvZLmoaMoBDIG5a6M5oiQOgdkZXNrdG9wQLCtP0iYtT9QuNQ\/WjsIKBIHbG9va191cBoJ5p+l5aW95LqGIIC9PyoEYzYtMTIM6LCD55So5bel5YW3Ognmn6Xlpb3kuoZAAlpZCCkSCnJ1bl9zY3JpcHQaGOmAgOWHuueggSAxOuayoeacieadg+mZkCDoxD8qBGM2LTIyBue7iOerrzob5oqK5oiq5Zu+56e76L+b5b2S5qGj55uu5b2VQANgAmoY5LiL6L2955uu5b2V5b2S5qGj5a6M5oiQegoIZBAUGFAgBSh4gAECiAEBkgEkCCYSBG1haW4YsK0\/IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCCcSB2Rlc2t0b3AYmLU\/IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEfCCgSB2Rlc2t0b3AYgL0\/IAIyDOi1sOS6huS4gOatpZIBHwgqEgdkZXNrdG9wGNDMPyACMgzotbDkuobkuIDmraWSAScIKxIHZGVza3RvcBi41D8gASgEMhLmjqjliLDjgIzlrozmiJDjgI0="
       ],
       "note" : "结束:结论与用量随卡下发,卡进「完成」"
     },
@@ -1027,7 +1220,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t1",
-            "version" : 43
+            "version" : 44
           },
           {
             "column" : 3,
@@ -1059,7 +1252,7 @@
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
-            "version" : 42
+            "version" : 43
           }
         ],
         "has_cursor" : true,
@@ -1095,8 +1288,8 @@
               {
                 "action" : "TASK_HANDLING_ACTION_STOP",
                 "actor" : "main",
-                "atMs" : "1043000",
-                "seq" : "43",
+                "atMs" : "1044000",
+                "seq" : "44",
                 "text" : "要求停止"
               }
             ],
@@ -1104,13 +1297,13 @@
             "kind" : "desktop",
             "startedAtMs" : "1002000",
             "taskId" : "t1",
-            "version" : "43",
+            "version" : "44",
             "worker" : "desktop"
           }
         }
       ],
       "events_b64" : [
-        "ErcBCgJ0MRArGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oAjIJ6L+b6KGM5LitOgdkZXNrdG9wQKiMPUiQlD2SASQIARIEbWFpbhiojD0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIAhIHZGVza3RvcBiQlD0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SARwIKxIEbWFpbhi41D8gBDIM6KaB5rGC5YGc5q2i"
+        "ErcBCgJ0MRAsGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oAjIJ6L+b6KGM5LitOgdkZXNrdG9wQKiMPUiQlD2SASQIARIEbWFpbhiojD0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIAhIHZGVza3RvcBiQlD0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SARwILBIEbWFpbhig3D8gBDIM6KaB5rGC5YGc5q2i"
       ],
       "note" : "手机在在跑的卡上点停止(一元调用不进样例):卡先记一笔「要求停止」,还不换列"
     },
@@ -1123,7 +1316,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t1",
-            "version" : 44
+            "version" : 45
           },
           {
             "column" : 3,
@@ -1155,7 +1348,7 @@
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
-            "version" : 42
+            "version" : 43
           }
         ],
         "has_cursor" : true,
@@ -1171,7 +1364,7 @@
             "column" : "TASK_COLUMN_STOPPED",
             "columnLabel" : "已停止",
             "dispatchedAtMs" : "1001000",
-            "endedAtMs" : "1044000",
+            "endedAtMs" : "1045000",
             "failure" : {
               "detail" : "用户在手机上停的",
               "reason" : "TASK_FAILURE_REASON_STOPPED",
@@ -1197,16 +1390,16 @@
               {
                 "action" : "TASK_HANDLING_ACTION_STOP",
                 "actor" : "main",
-                "atMs" : "1043000",
-                "seq" : "43",
+                "atMs" : "1044000",
+                "seq" : "44",
                 "text" : "要求停止"
               },
               {
                 "action" : "TASK_HANDLING_ACTION_MOVED",
                 "actor" : "desktop",
-                "atMs" : "1044000",
+                "atMs" : "1045000",
                 "movedTo" : "TASK_COLUMN_STOPPED",
-                "seq" : "44",
+                "seq" : "45",
                 "text" : "推到「已停止」"
               }
             ],
@@ -1214,13 +1407,13 @@
             "kind" : "desktop",
             "startedAtMs" : "1002000",
             "taskId" : "t1",
-            "version" : "44",
+            "version" : "45",
             "worker" : "desktop"
           }
         }
       ],
       "events_b64" : [
-        "EqoCCgJ0MRAsGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oBjIJ5bey5YGc5q2iOgdkZXNrdG9wQKiMPUiQlD1QoNw\/ckAIBRoY55So5oi35Zyo5omL5py65LiK5YGc55qEIiLlt7LlgZzmraI655So5oi35Zyo5omL5py65LiK5YGc55qEkgEkCAESBG1haW4YqIw9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAISB2Rlc2t0b3AYkJQ9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEcCCsSBG1haW4YuNQ\/IAQyDOimgeaxguWBnOatopIBKggsEgdkZXNrdG9wGKDcPyABKAYyFeaOqOWIsOOAjOW3suWBnOatouOAjQ=="
+        "EqoCCgJ0MRAtGgdkZXNrdG9wIhXmiormoYzpnaLmlbTnkIbkuIDpgY0oBjIJ5bey5YGc5q2iOgdkZXNrdG9wQKiMPUiQlD1QiOQ\/ckAIBRoY55So5oi35Zyo5omL5py65LiK5YGc55qEIiLlt7LlgZzmraI655So5oi35Zyo5omL5py65LiK5YGc55qEkgEkCAESBG1haW4YqIw9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAISB2Rlc2t0b3AYkJQ9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEcCCwSBG1haW4YoNw\/IAQyDOimgeaxguWBnOatopIBKggtEgdkZXNrdG9wGIjkPyABKAYyFeaOqOWIsOOAjOW3suWBnOatouOAjQ=="
       ],
       "note" : "干活 Agent 收到停止:卡经流进「已停止」,原因写用户停的"
     },
@@ -1233,7 +1426,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t1",
-            "version" : 44
+            "version" : 45
           },
           {
             "column" : 5,
@@ -1241,7 +1434,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t2",
-            "version" : 45
+            "version" : 46
           },
           {
             "column" : 5,
@@ -1265,7 +1458,7 @@
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
-            "version" : 42
+            "version" : 43
           }
         ],
         "has_cursor" : true,
@@ -1281,7 +1474,7 @@
             "column" : "TASK_COLUMN_FAILED",
             "columnLabel" : "失败",
             "dispatchedAtMs" : "1003000",
-            "endedAtMs" : "1045000",
+            "endedAtMs" : "1046000",
             "failure" : {
               "detail" : "超时按拒绝",
               "reason" : "TASK_FAILURE_REASON_APPROVAL_DENIED",
@@ -1315,9 +1508,9 @@
               {
                 "action" : "TASK_HANDLING_ACTION_MOVED",
                 "actor" : "desktop",
-                "atMs" : "1045000",
+                "atMs" : "1046000",
                 "movedTo" : "TASK_COLUMN_FAILED",
-                "seq" : "45",
+                "seq" : "46",
                 "text" : "推到「失败」"
               }
             ],
@@ -1325,13 +1518,13 @@
             "kind" : "desktop",
             "startedAtMs" : "1004000",
             "taskId" : "t2",
-            "version" : "45",
+            "version" : "46",
             "worker" : "desktop"
           }
         }
       ],
       "events_b64" : [
-        "EqMCCgJ0MhAtGgdkZXNrdG9wIhXlhYjnrYnmlL7ooYzlho3liqjmiYsoBTIG5aSx6LSlOgdkZXNrdG9wQPibPUjgoz1QiOQ\/cjEIAxoP6LaF5pe25oyJ5ouS57udIhzmlL7ooYzooqvmi5I66LaF5pe25oyJ5ouS57udkgEkCAMSBG1haW4Y+Js9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAQSB2Rlc2t0b3AY4KM9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEqCAUSB2Rlc2t0b3AYyKs9IAEoAzIV5o6o5Yiw44CM562J5pS+6KGM44CNkgEnCC0SB2Rlc2t0b3AYiOQ\/IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CN"
+        "EqMCCgJ0MhAuGgdkZXNrdG9wIhXlhYjnrYnmlL7ooYzlho3liqjmiYsoBTIG5aSx6LSlOgdkZXNrdG9wQPibPUjgoz1Q8Os\/cjEIAxoP6LaF5pe25oyJ5ouS57udIhzmlL7ooYzooqvmi5I66LaF5pe25oyJ5ouS57udkgEkCAMSBG1haW4Y+Js9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAQSB2Rlc2t0b3AY4KM9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEqCAUSB2Rlc2t0b3AYyKs9IAEoAzIV5o6o5Yiw44CM562J5pS+6KGM44CNkgEnCC4SB2Rlc2t0b3AY8Os\/IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CN"
       ],
       "note" : "一件失败:等放行的那张超时被拒,原因与 Mac 拼好的那句随卡下发"
     },
@@ -1344,7 +1537,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t1",
-            "version" : 44
+            "version" : 45
           },
           {
             "column" : 5,
@@ -1352,7 +1545,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t2",
-            "version" : 45
+            "version" : 46
           },
           {
             "column" : 5,
@@ -1376,7 +1569,7 @@
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
-            "version" : 42
+            "version" : 43
           }
         ],
         "has_cursor" : true,
@@ -1400,7 +1593,7 @@
               "column" : "TASK_COLUMN_FAILED",
               "columnLabel" : "失败",
               "dispatchedAtMs" : "1003000",
-              "endedAtMs" : "1045000",
+              "endedAtMs" : "1046000",
               "failure" : {
                 "detail" : "超时按拒绝",
                 "reason" : "TASK_FAILURE_REASON_APPROVAL_DENIED",
@@ -1434,9 +1627,9 @@
                 {
                   "action" : "TASK_HANDLING_ACTION_MOVED",
                   "actor" : "desktop",
-                  "atMs" : "1045000",
+                  "atMs" : "1046000",
                   "movedTo" : "TASK_COLUMN_FAILED",
-                  "seq" : "45",
+                  "seq" : "46",
                   "text" : "推到「失败」"
                 }
               ],
@@ -1444,7 +1637,7 @@
               "kind" : "desktop",
               "startedAtMs" : "1004000",
               "taskId" : "t2",
-              "version" : "45",
+              "version" : "46",
               "worker" : "desktop"
             },
             {
@@ -1492,10 +1685,13 @@
               "stepCount" : 1,
               "steps" : [
                 {
+                  "action" : "调用工具",
                   "atMs" : "1008000",
                   "callId" : "c3-1",
+                  "detail" : "查好了",
                   "note" : "查好了",
                   "seq" : "8",
+                  "state" : "TASK_STEP_STATE_OK",
                   "tool" : "look_up"
                 }
               ],
@@ -1507,7 +1703,7 @@
           "more" : true,
           "nextCursor" : "cursor-2"
         },
-        "reply_b64" : "CqMCCgJ0MhAtGgdkZXNrdG9wIhXlhYjnrYnmlL7ooYzlho3liqjmiYsoBTIG5aSx6LSlOgdkZXNrdG9wQPibPUjgoz1QiOQ\/cjEIAxoP6LaF5pe25oyJ5ouS57udIhzmlL7ooYzooqvmi5I66LaF5pe25oyJ5ouS57udkgEkCAMSBG1haW4Y+Js9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAQSB2Rlc2t0b3AY4KM9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEqCAUSB2Rlc2t0b3AYyKs9IAEoAzIV5o6o5Yiw44CM562J5pS+6KGM44CNkgEnCC0SB2Rlc2t0b3AYiOQ\/IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CNCpECCgJ0MxAJGgdkZXNrdG9wIg\/ml6nlhYjnmoTlrozmiJAoBDIG5a6M5oiQOgdkZXNrdG9wQLCzPUiYuz1Q6Mo9WiAICBIHbG9va191cBoJ5p+l5aW95LqGIIDDPSoEYzMtMWABagzmlbTnkIblrozkuoaSASQIBhIEbWFpbhiwsz0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIBxIHZGVza3RvcBiYuz0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8ICBIHZGVza3RvcBiAwz0gAjIM6LWw5LqG5LiA5q2lkgEnCAkSB2Rlc2t0b3AY6Mo9IAEoBDIS5o6o5Yiw44CM5a6M5oiQ44CNEAEaCGN1cnNvci0y",
+        "reply_b64" : "CqMCCgJ0MhAuGgdkZXNrdG9wIhXlhYjnrYnmlL7ooYzlho3liqjmiYsoBTIG5aSx6LSlOgdkZXNrdG9wQPibPUjgoz1Q8Os\/cjEIAxoP6LaF5pe25oyJ5ouS57udIhzmlL7ooYzooqvmi5I66LaF5pe25oyJ5ouS57udkgEkCAMSBG1haW4Y+Js9IAEoATIS5o6o5Yiw44CM5bey5rS+44CNkgEqCAQSB2Rlc2t0b3AY4KM9IAEoAjIV5o6o5Yiw44CM6L+b6KGM5Lit44CNkgEqCAUSB2Rlc2t0b3AYyKs9IAEoAzIV5o6o5Yiw44CM562J5pS+6KGM44CNkgEnCC4SB2Rlc2t0b3AY8Os\/IAEoBTIS5o6o5Yiw44CM5aSx6LSl44CNCqwCCgJ0MxAJGgdkZXNrdG9wIg\/ml6nlhYjnmoTlrozmiJAoBDIG5a6M5oiQOgdkZXNrdG9wQLCzPUiYuz1Q6Mo9WjsICBIHbG9va191cBoJ5p+l5aW95LqGIIDDPSoEYzMtMTIM6LCD55So5bel5YW3Ognmn6Xlpb3kuoZAAmABagzmlbTnkIblrozkuoaSASQIBhIEbWFpbhiwsz0gASgBMhLmjqjliLDjgIzlt7LmtL7jgI2SASoIBxIHZGVza3RvcBiYuz0gASgCMhXmjqjliLDjgIzov5vooYzkuK3jgI2SAR8ICBIHZGVza3RvcBiAwz0gAjIM6LWw5LqG5LiA5q2lkgEnCAkSB2Rlc2t0b3AY6Mo9IAEoBDIS5o6o5Yiw44CM5a6M5oiQ44CNEAEaCGN1cnNvci0y",
         "request" : {
           "cursor" : "cursor-1",
           "limit" : 2
@@ -1525,7 +1721,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t1",
-            "version" : 44
+            "version" : 45
           },
           {
             "column" : 5,
@@ -1533,7 +1729,7 @@
             "step_count" : 0,
             "steps_in_hand" : 0,
             "task_id" : "t2",
-            "version" : 45
+            "version" : 46
           },
           {
             "column" : 5,
@@ -1557,7 +1753,7 @@
             "step_count" : 2,
             "steps_in_hand" : 2,
             "task_id" : "t6",
-            "version" : 42
+            "version" : 43
           }
         ],
         "has_cursor" : true,

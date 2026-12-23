@@ -123,12 +123,24 @@ enum TaskColumn {
   TASK_COLUMN_STOPPED = 6;
 }
 
+// 卡上的一步。开始时就有这一行(RUNNING),走完时同一行(seq 不变)改状态,不另加一行。
+// action、detail、state 是后加的:旧的 Mac 不发,都空着时照旧显示 tool 与 note
 message TaskStep {
   int64 seq = 1;
-  string tool = 2;
-  string note = 3;     // 一句话结果
+  string tool = 2;           // 工具的内部名;有 action 时不显示
+  string note = 3;           // 一句话结果;还在跑为空。FAILED 时是没成的原因,要显示;OK 时不显示(说明已在 detail)
   int64 at_ms = 4;
-  string call_id = 5;  // 调用号,点开取全文用;空 = 早先的进度没有,不能点开
+  string call_id = 5;        // 调用号,点开取全文用(先是真实命令,再是输出);空 = 早先的进度没有,不能点开
+  string action = 6;         // 动作名,人话,如「终端」「打开应用」
+  string detail = 7;         // 这一步的说明:模型写的描述,或命令、应用名这类目标;可空
+  TaskStepState state = 8;
+}
+
+enum TaskStepState {
+  TASK_STEP_STATE_UNSPECIFIED = 0;  // 旧的 Mac 没报
+  TASK_STEP_STATE_RUNNING = 1;
+  TASK_STEP_STATE_OK = 2;
+  TASK_STEP_STATE_FAILED = 3;       // 没成:失败、退出码不是 0、被拒、被停
 }
 
 message TaskFailure {

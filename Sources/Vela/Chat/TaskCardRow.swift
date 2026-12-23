@@ -30,8 +30,8 @@ struct ChatTaskActions {
                                                   stepUsage: { _, _ in nil })
 }
 
-/// 消息列表里的一张任务卡:默认收成一行(类型、一句话说明、在哪一列、谁在做);
-/// 点开是步骤列表,再点某一步读出它的工具结果全文。等放行时任务面板里的卡上出放行 / 拒绝;没结束时收起的那一行上就有停止。
+/// 消息列表里的一张任务卡:默认收成一行(类型、一句话说明、在哪一列、谁在做),在跑时底下多一行小字写当前这一步;
+/// 点开是步骤列表(一步一行,开始就出现),再点某一步读出它的真实命令与输出。等放行时任务面板里的卡上出放行 / 拒绝;没结束时收起的那一行上就有停止。
 /// 用量一行在展开区(ADR-0026 第 3 节):收起时卡只占一行(任务卡的界面说明 docs/design/task-card.md),浮窗样式一开始就摊开、随开随见
 struct TaskCardRow: View {
     let taskID: String
@@ -43,6 +43,8 @@ struct TaskCardRow: View {
     /// 展开的这一片会把列表拽到底(见 ChatScrollFollow.historyOpened);任务面板的浮窗不传。
     /// 只在点的时候报:一开始就摊开的卡(`startsExpanded`)不报它一开始是开着的,所以传了回调就别同时让它一开始摊开
     let onExpansionChange: ((Bool) -> Void)?
+    /// 点开、收起某一步的时候说一声(第几步、点开没有)。任务面板的浮窗借它停住,不把正在看的输出顶走
+    let onStepExpansionChange: ((Int, Bool) -> Void)?
     /// 卡上的用量一行从这里读(会话层的 `TaskEntry` 没有用量;桥转交看板的卡时另记一份)
     @ObservedObject var usageFeed: TaskUsageFeed
 
@@ -50,13 +52,15 @@ struct TaskCardRow: View {
 
     /// startsExpanded:一开始就展开步骤(任务面板的浮窗一个窗只放一件任务,直接摊开)
     init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, usageFeed: TaskUsageFeed = .shared,
-         offersApproval: Bool = true, startsExpanded: Bool = false, onExpansionChange: ((Bool) -> Void)? = nil) {
+         offersApproval: Bool = true, startsExpanded: Bool = false, onExpansionChange: ((Bool) -> Void)? = nil,
+         onStepExpansionChange: ((Int, Bool) -> Void)? = nil) {
         self.taskID = taskID
         self.entry = entry
         self.actions = actions
         self.usageFeed = usageFeed
         self.offersApproval = offersApproval
         self.onExpansionChange = onExpansionChange
+        self.onStepExpansionChange = onStepExpansionChange
         _expanded = State(initialValue: startsExpanded)
     }
 
@@ -68,7 +72,7 @@ struct TaskCardRow: View {
                     onExpansionChange?(expanded)
                 } label: { summaryLine }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("任务 \(taskID),\(entry?.stage.title ?? "状态未知")")
+                    .accessibilityLabel(spokenSummary)
                 stopButton
             }
             if offersApproval, let approvals = actions.approvals {
@@ -82,24 +86,48 @@ struct TaskCardRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// 收起行读屏念的一句:说明、状态、当前这一步、展开没有
+    var spokenSummary: String {
+        ["任务", entry?.instruction ?? taskID, entry?.stage.title ?? "状态未知",
+         entry?.currentStep.map { "当前:\($0.line)" } ?? "", expanded ? "已展开" : "已收起"]
+            .filter { !$0.isEmpty }.joined(separator: ",")
+    }
+
     private var summaryLine: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            titleLine
+            // 展开时步骤就在下面,不重复写
+            if !expanded, let step = entry?.currentStep {
+                Text(step.line)
+                    .font(DesignTokens.Typography.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, 20)
+                    .help(step.line)
+            }
+        }
+        .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
+        .frame(minHeight: ActivityMetrics.minHitHeight)
+        .contentShape(Rectangle())
+    }
+
+    private var titleLine: some View {
         HStack(spacing: 8) {
             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                 .font(DesignTokens.Typography.iconXs)
                 .frame(width: 12)
-            Text(entry?.kind ?? "任务").font(DesignTokens.Typography.monoCaption)
+            Text(entry?.kind ?? "任务").font(DesignTokens.Typography.monoCaption).lineLimit(1).fixedSize()
             Text(entry?.instruction ?? taskID)
                 .font(DesignTokens.Typography.body)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 6)
-            if let worker = entry?.worker, entry?.stage.isFinished == false {
-                Text(worker).font(DesignTokens.Typography.caption).foregroundStyle(.tertiary)
+            // 谁在做:多半与类型同名,同名的不重复写,位置留给说明
+            if let worker = entry?.worker, worker != entry?.kind, entry?.stage.isFinished == false {
+                Text(worker).font(DesignTokens.Typography.caption).lineLimit(1)
             }
-            StageBadge(stage: entry?.stage)
+            StageBadge(stage: entry?.stage).fixedSize() // 小窗窄,徽标不许折成两行
         }
-        .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
-        .contentShape(Rectangle())
     }
 
     /// 收起行上的停止按钮(任务没结束、接了停止时才有)
@@ -122,16 +150,24 @@ struct TaskCardRow: View {
                 Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let usage = usageFeed.usageByTask[taskID] {
-                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.tertiary)
+                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
             }
-            ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { _, step in
-                StepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail, loadUsage: actions.stepUsage)
+            // 步骤只往后加、不挪位置,拿第几步当身份
+            ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { index, step in
+                TaskStepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail, loadUsage: actions.stepUsage) {
+                    onStepExpansionChange?(index, $0)
+                }
             }
             if let conclusion = entry?.conclusion {
                 Text(conclusion).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
             }
             if let failure = entry?.failure {
-                Text(failure).font(DesignTokens.Typography.body).foregroundStyle(DesignTokens.Colors.red).textSelection(.enabled)
+                // 状态颜色只给图标,字不染色
+                HStack(alignment: .firstTextBaseline, spacing: ActivityMetrics.iconGap) {
+                    Image(systemName: "xmark.circle.fill").font(DesignTokens.Typography.iconSm).foregroundStyle(DesignTokens.Colors.red)
+                        .accessibilityLabel("没做成")
+                    Text(failure).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
+                }
             }
         }
         .padding(.leading, 20)
@@ -192,49 +228,5 @@ struct ApprovalBar: View {
             }
             .padding(.leading, 20)
         }
-    }
-}
-
-/// 一步:工具名 + 一句话;点开在后台读工具结果全文与那条回复的用量(按调用 id 找,ADR-0026 第 3 节)
-private struct StepLine: View {
-    let step: ChatFeed.TaskEntry.Step
-    let journalID: String?
-    let load: @Sendable (String, String) async -> String?
-    let loadUsage: @Sendable (String, String) async -> TaskTokenUsage?
-
-    @State private var detail: String?
-    @State private var usage: TaskTokenUsage?
-    @State private var loading = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Button {
-                if detail != nil { detail = nil; return }
-                guard let journalID, let callID = step.callID, !loading else { return }
-                loading = true
-                Task {
-                    detail = await load(journalID, callID) ?? "读不出这一步的记录"
-                    usage = await loadUsage(journalID, callID)
-                    loading = false
-                }
-            } label: {
-                Text("\(step.tool) \(step.note)").lineLimit(1).truncationMode(.middle)
-                    // 这一行平时是几乎隐去的灰,悬停时只亮到说明文字的灰
-                    .modifier(HoverBrightenedText(rest: .tertiary, hover: .secondary))
-            }
-            .buttonStyle(.plain)
-            .disabled(journalID == nil || step.callID == nil)
-            if let detail {
-                Text(detail).font(DesignTokens.Typography.monoCaption).textSelection(.enabled)
-                    .padding(.leading, 12)
-            }
-            // 这一步那条回复的用量:没回报(旧任务、接口没报)不显示
-            if let usage {
-                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.tertiary)
-                    .padding(.leading, 12)
-            }
-        }
-        .font(DesignTokens.Typography.monoCaption)
-        .foregroundStyle(.tertiary)
     }
 }

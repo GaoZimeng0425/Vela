@@ -20,6 +20,8 @@ private enum TaskPanelMetrics {
 /// 任务面板的外框:标题、置顶开关、关闭键;玻璃底是全应用同一张方子(DESIGN.md「玻璃怎么画」)。整块背景都能拖动窗口。
 struct TaskPanelChrome<Content: View>: View {
     let title: String
+    /// 标题放不下时悬停看的全文;没有就是标题自己
+    var hint: String?
     @ObservedObject var settings: TaskPanelSettings
     let onClose: () -> Void
     /// 卡的圆角:列表与分列是窗口级的大卡(30);浮窗是浮在桌面上的小卡,低一档(24,DESIGN.md「Shapes」)
@@ -30,7 +32,7 @@ struct TaskPanelChrome<Content: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "rectangle.stack").font(DesignTokens.Typography.iconSm).foregroundStyle(.secondary)
-                Text(title).font(DesignTokens.Typography.bodyStrong).lineLimit(1)
+                Text(title).font(DesignTokens.Typography.bodyStrong).lineLimit(1).truncationMode(.tail).help(hint ?? title)
                 Spacer(minLength: 8)
                 Button { settings.togglePin() } label: {
                     Image(systemName: settings.isPinned ? "pin.fill" : "pin").font(DesignTokens.Typography.iconSm)
@@ -77,7 +79,7 @@ struct TaskListPanel: View {
                 if groups.active.isEmpty && groups.finished.isEmpty { TaskPanelEmpty() }
                 ForEach(groups.active, id: \.taskID) { card($0) }
                 if !groups.finished.isEmpty {
-                    Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(.tertiary).padding(.top, 6)
+                    Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(.secondary).padding(.top, 6)
                     ForEach(groups.finished, id: \.taskID) { card($0) }
                 }
             }
@@ -123,26 +125,57 @@ struct TaskColumnsPanel: View {
     }
 }
 
-/// 浮窗:一扇只放一件任务,步骤直接摊开
+/// 浮窗:一扇只放一件任务,步骤直接摊开(与对话窗口的任务卡同一套行)。停在最新一步,
+/// 用户自己往上翻、点开某一步时不抢:谁动的由 ChatScrollFollow 认,与对话窗口的消息列表同一套规则
 struct TaskFloatingPanel: View {
     @ObservedObject var feed: ChatFeed
     let taskID: String
     let actions: ChatTaskActions
+    @State private var scratch = FollowScratch()
+
+    private static var endID: String { "end" }
 
     var body: some View {
-        ScrollView {
-            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: actions, startsExpanded: true)
-                .padding(.horizontal, TaskPanelMetrics.floatingInset)
-                .padding(.bottom, TaskPanelMetrics.bottomInset)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: actions, startsExpanded: true,
+                                onStepExpansionChange: stepToggled)
+                        .padding(.horizontal, TaskPanelMetrics.floatingInset)
+                    Color.clear.frame(height: TaskPanelMetrics.bottomInset).id(Self.endID)
+                }
+            }
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                switch scratch.follow.geometryChanged(from: old, to: new, now: .now) {
+                case .none, .userMoved: break
+                case .catchUp, .realign: scrollToEnd(proxy)
+                }
+            }
         }
         .frame(minWidth: 260, minHeight: 120)
     }
+
+    private func stepToggled(_ index: Int, open: Bool) {
+        if open { scratch.follow.historyOpened("step-\(index)") } else { scratch.follow.historyClosed("step-\(index)") }
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy) {
+        guard !scratch.follow.handIsOn(now: .now) else { return }
+        scratch.follow.noteScrollRequested() // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
+        proxy.scrollTo(Self.endID, anchor: .bottom)
+    }
+}
+
+/// 滚动的判定放引用类型里:用户滚动时每拍都在改,不该让视图跟着重算
+@MainActor
+private final class FollowScratch {
+    var follow = ChatScrollFollow()
 }
 
 private struct TaskPanelEmpty: View {
     var body: some View {
         Text("还没有任务。主 Agent 派出的活会出现在这里。")
-            .font(DesignTokens.Typography.body).foregroundStyle(.tertiary)
+            .font(DesignTokens.Typography.body).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity).padding(.top, 30)
     }
 }
