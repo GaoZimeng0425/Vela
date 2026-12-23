@@ -13,8 +13,8 @@ final class LoginWorld: @unchecked Sendable {
         case keepsRefreshToken
         /// 续期令牌不认了
         case rejected
-        /// 授权服务一时坏了
-        case down
+        /// 授权服务一时不行:坏了、限流
+        case down(status: Int)
         /// 把请求转到别的来源
         case redirected(String)
     }
@@ -33,8 +33,10 @@ final class LoginWorld: @unchecked Sendable {
         /// 令牌几秒过期
         var lifetime = 3600
         var renewal = Renewal.rotates
-        /// 答续期之前先做这个(测试借它把续期卡在半路)
-        var beforeRenewal: (@Sendable () -> Void)?
+        /// 只批 read;续期时多要别的就不给
+        var grantsLess = false
+        /// 答每个请求之前先做这个(测试借它把某一步卡在半路)
+        var before: (@Sendable (LoopbackHTTP.Request) -> Void)?
         /// 调工具报错,错误文字里抄着收到的令牌
         var echoesToken = false
         /// 元数据里写的授权服务;nil 是自己这一个
@@ -98,9 +100,11 @@ final class LoginWorld: @unchecked Sendable {
 
     private func serve(_ request: LoopbackHTTP.Request) -> LoopbackHTTP.Response {
         let quirks = quirks
+        quirks.before?(request)
         switch (request.method, request.path) {
         case ("GET", "/.well-known/oauth-protected-resource/mcp") where quirks.hasService:
-            return .json(["resource": url, "authorization_servers": [quirks.advertisedService ?? service.origin], "scopes_supported": ["read"]])
+            return .json(["resource": url, "authorization_servers": [quirks.advertisedService ?? service.origin],
+                          "scopes_supported": quirks.grantsLess ? ["admin", "read"] : ["read"]])
         case ("POST", "/mcp"):
             return reply(request, quirks)
         case ("GET", "/mcp"):
@@ -141,6 +145,7 @@ final class LoginWorld: @unchecked Sendable {
 
     private func authorize(_ request: LoopbackHTTP.Request) -> LoopbackHTTP.Response {
         let quirks = quirks
+        quirks.before?(request)
         switch (request.method, request.path) {
         case ("GET", "/.well-known/oauth-authorization-server"):
             var metadata: [String: Any] = [
@@ -182,10 +187,10 @@ final class LoginWorld: @unchecked Sendable {
     }
 
     private func renew(_ form: [String: String], _ quirks: Quirks) -> LoopbackHTTP.Response {
-        quirks.beforeRenewal?()
+        if quirks.grantsLess, form["scope"]?.contains("admin") == true { return .json(["error": "invalid_scope"], status: 400) }
         switch quirks.renewal {
         case .rejected: return Self.refusal
-        case .down: return .init(status: 503)
+        case .down(let status): return .init(status: status)
         case .redirected(let place): return .init(status: 307, headers: ["Location": place])
         case .keepsRefreshToken:
             guard lock.withLock({ refresh.contains(form["refresh_token"] ?? "") }) else { return Self.refusal }
@@ -200,6 +205,7 @@ final class LoginWorld: @unchecked Sendable {
     private func grant(_ quirks: Quirks, withRefresh: Bool) -> LoopbackHTTP.Response {
         let token = issue("access")
         var body: [String: Any] = ["access_token": token, "token_type": "Bearer", "expires_in": quirks.lifetime]
+        if quirks.grantsLess { body["scope"] = "read" }
         lock.withLock { _ = access.insert(token) }
         if withRefresh {
             let renewal = issue("refresh")

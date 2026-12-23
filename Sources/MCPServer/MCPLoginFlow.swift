@@ -17,7 +17,7 @@ extension SDKConnector {
             clientName: clientName, accessTokenProvider: { context, _ in try trip.discovered(context) }, authorizationDelegate: trip
         )
         let oauth = OAuthAuthorizer(configuration: tuneOAuth(configuration), tokenStorage: tokens)
-        let authorizer = MCPLoginAuthorizer(header: { tokens.load().map { "Bearer \($0.value)" } }, answer: {
+        let authorizer = MCPLoginAuthorizer(requestTimeout: requestTimeout, header: { tokens.load().map { "Bearer \($0.value)" } }, answer: {
             if $0.status == 401 { await keeper.asked($0) }
             return try await oauth.handleChallenge(statusCode: $0.status, headers: $0.headers, endpoint: $0.endpoint, session: $0.session)
         })
@@ -25,17 +25,16 @@ extension SDKConnector {
         // 不开长连接流:它会和授权同时去读上面那份没上锁的令牌
         let transport = try remoteTransport(for: server, at: url, timeout: .seconds(server.startupSeconds), streaming: false, authorizer: authorizer)
         let asked = await keeper.lastChallenge
-        let session = URLSession(configuration: Self.remoteConfiguration(requestTimeout: requestTimeout))
-        defer { session.invalidateAndCancel() }
         do {
             try await withTimeout({
                 _ = try await client.connect(transport: transport)
                 // 有的 server 握手不要令牌、调工具才要:照它上次要登录时说的走一遍
                 if tokens.load() == nil, let asked {
-                    _ = try await authorizer.handleChallenge(statusCode: 401, headers: asked, endpoint: url, operationKey: nil, session: session)
+                    _ = try await authorizer.settle(status: 401, headers: asked, endpoint: url)
                 }
             }, within: limit)
         } catch {
+            authorizer.close()
             await client.disconnect()
             throw MCPLoginError(authorizer.explain(error))
         }

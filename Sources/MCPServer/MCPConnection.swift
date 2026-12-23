@@ -54,7 +54,9 @@ struct SDKConnector: MCPConnecting {
         let transport: any Transport
         let process: StdioServerProcess?
         let keeper = logins?.keeper(for: server)
-        let authorizer = keeper.map { keeper in MCPLoginAuthorizer(header: { keeper.header() }, answer: { try await keeper.answer($0) }) }
+        let authorizer = keeper.map { keeper in
+            MCPLoginAuthorizer(requestTimeout: requestTimeout, header: { keeper.header() }, answer: { try await keeper.answer($0) })
+        }
         switch server.transport {
         case .stdio(let command, let arguments, _):
             let executable = try await resolveExecutable(command)
@@ -80,14 +82,17 @@ struct SDKConnector: MCPConnecting {
             transport = try remoteTransport(for: server, at: url, timeout: timeout, authorizer: authorizer)
         }
         do {
-            try await withTimeout({ _ = try await client.connect(transport: transport) }, within: timeout)
+            try await withTimeout({
+                _ = try await MCPLoginAuthorizer.sending(by: authorizer) { try await client.connect(transport: transport) }
+            }, within: timeout)
         } catch {
             // 没连上也要把 client 收拾掉(2026-12-17 实测):connect 先起消息循环再做握手,握手这一步失败或超时时没人叫停它——
             // stdio 下进程一退读循环就结束,消息循环拿着一条已经完结的流空转,烧满一个核;HTTP 下传输里等会话号的那个任务永远不收口。
             // disconnect 把在途请求以错误结束、停掉消息循环、断开传输
+            authorizer?.close()
             await client.disconnect()
             await process?.stop()
-            throw authorizer?.explain(error) ?? error
+            throw error
         }
         await keeper?.connected()
         return SDKConnection(client: client, transport: transport, process: process, authorizer: authorizer)
@@ -136,8 +141,7 @@ final class SDKConnection: MCPConnection, @unchecked Sendable {
         var tools: [MCP.Tool] = []
         var cursor: String?
         repeat {
-            let page: (tools: [MCP.Tool], nextCursor: String?)
-            do { page = try await client.listTools(cursor: cursor) } catch { throw authorizer?.explain(error) ?? error }
+            let page = try await MCPLoginAuthorizer.sending(by: authorizer) { try await client.listTools(cursor: cursor) }
             tools += page.tools
             cursor = page.nextCursor
         } while cursor != nil
@@ -145,7 +149,7 @@ final class SDKConnection: MCPConnection, @unchecked Sendable {
     }
 
     func callTool(name: String, arguments: [String: MCP.Value]) async throws -> (content: [MCP.Tool.Content], isError: Bool?) {
-        do { return try await client.callTool(name: name, arguments: arguments) } catch { throw authorizer?.explain(error) ?? error }
+        try await MCPLoginAuthorizer.sending(by: authorizer) { try await client.callTool(name: name, arguments: arguments) }
     }
 
     func disconnect() async {
@@ -154,6 +158,7 @@ final class SDKConnection: MCPConnection, @unchecked Sendable {
             return !disconnected
         }
         guard first else { return }
+        authorizer?.close()
         await client.disconnect()
         await transport.disconnect()
         await process?.stop()

@@ -91,6 +91,11 @@ final class RedirectRefusingProtocol: URLProtocol, URLSessionDataDelegate, @unch
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         guard !isClosed else { return completionHandler(.cancel) }
+        // 授权服务限流是一时的,当网络错误报:交回去的话,SDK 把 4xx 一律当成续期令牌不认了,又不说是几
+        if (response as? HTTPURLResponse)?.statusCode == 429, Self.property(forKey: Self.reportsKey, in: request) == nil {
+            finish(Self.rateLimited)
+            return completionHandler(.cancel)
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         completionHandler(.allow)
     }
@@ -125,6 +130,10 @@ final class RedirectRefusingProtocol: URLProtocol, URLSessionDataDelegate, @unch
     }
 
     // MARK: 说清楚
+
+    private static let rateLimited = NSError(domain: "Vela.MCPLoginRateLimited", code: 429, userInfo: [
+        NSLocalizedDescriptionKey: "授权服务说请求太频繁(HTTP 429)",
+    ])
 
     /// 错误要穿过系统的网络栈才到 SDK 手里,所以用 NSError,文字放在 userInfo 里跟着走。
     /// 只写到主机与端口:路径与查询参数里可能带着令牌

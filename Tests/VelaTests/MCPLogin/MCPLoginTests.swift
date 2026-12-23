@@ -1,8 +1,8 @@
 import AgentCore
 import Foundation
-import MCPServer
 import Testing
 import TestWaits
+@testable import MCPServer
 @testable import Vela
 
 /// 远程 MCP 的网页登录(ADR-0018「实施记录:远程 server 的网页登录」),从接线这一层走全程。
@@ -102,19 +102,75 @@ struct MCPLoginTests {
         await rig.close()
     }
 
-    @Test("几个调用同时撞上过期:不各续各的(续期令牌只能用一次),都调成,登录还在")
+    @Test("几个调用同时撞上过期,其中一个的 401 等别的都续完了才回来:一共只续一次,都调成,登录还在")
     func renewsOnceForMany() async throws {
-        let rig = try await rig()
+        let rig = try await rig(), gate = DispatchSemaphore(value: 0), turn = Turn()
         try await rig.mounting.logIn("lab").get()
         let tools = await rig.agentTools()
         rig.world.expireAccess()
-        let results = try await withThrowingTaskGroup(of: ToolResult.self) { group in
+        // 头一个到的带的一定是旧令牌
+        rig.world.quirks.before = { if $0.json["method"] as? String == "tools/call", turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
+        async let replies = withThrowingTaskGroup(of: ToolResult.self) { group in
             for _ in 0..<6 { group.addTask { try await rig.echo(tools) } }
             return try await group.reduce(into: []) { $0.append($1) }
         }
+        #expect(await TestWaits.until { rig.world.calls == 5 })
+        gate.signal()
+        let results = try await replies
         #expect(results.count == 6 && results.allSatisfy(\.ok))
         #expect(await rig.state() == .loggedIn)
-        #expect(rig.world.calls == 6)
+        #expect(rig.world.calls == 6 && rig.world.renewals == 1)
+        await rig.close()
+    }
+
+    /// 给并发到来的排个先后:头一个拿到 true
+    private final class Turn: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taken = false
+        func isFirst() -> Bool {
+            lock.withLock {
+                defer { taken = true }
+                return !taken
+            }
+        }
+    }
+
+    @Test("开工时正在续期,任务被停止:停得下来,断开的连接不再重发;登录不丢,下一件任务照常用,不用重新登录", arguments: [
+        "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/token",
+    ])
+    func stopsWhileRenewing(at step: String) async throws {
+        let rig = try await rig(), gate = DispatchSemaphore(value: 0), turn = Turn()
+        try await rig.mounting.logIn("lab").get()
+        rig.world.expireAccess()
+        rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
+        let before = rig.world.server.requests(step).count + rig.world.service.requests(step).count
+        let server = try #require(rig.mounting.loadConfig().server(named: "lab")), connector = await rig.mounting.client.remote
+        let start = Task { try await connector.connect(server, timeout: .seconds(30), onClosed: {}) }
+        #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count > before })
+        start.cancel()
+        // 等连接拆完再放行:续期回来时,那条连接的会话已经作废了
+        #expect(await TestWaits.value(Task { await start.result }, within: .seconds(5)) != nil)
+        let handshakes = { rig.world.server.requests("/mcp").count { $0.json["method"] as? String == "initialize" } }
+        let seen = handshakes(), stale = try rig.keychain.data(forAccount: account + rig.world.server.origin)
+        gate.signal()
+        #expect(await TestWaits.until { (try? rig.keychain.data(forAccount: account + rig.world.server.origin)) != stale })
+
+        #expect(try await rig.echo(await rig.agentTools()).ok)
+        #expect(handshakes() == seen + 1)
+        #expect(await rig.state() == .loggedIn)
+        #expect(rig.world.renewals == 1 && rig.browser.opened.count == 1 && rig.notices.all.isEmpty)
+        await rig.close()
+    }
+
+    @Test("授权服务批的权限比 server 列的少:续期不多要,过期了照样续得上")
+    func renewsNarrowGrant() async throws {
+        let rig = try await rig { $0.grantsLess = true }
+        try await rig.mounting.logIn("lab").get()
+        let tools = await rig.agentTools()
+        rig.world.expireAccess()
+        #expect(try await rig.echo(tools).ok)
+        #expect(await rig.state() == .loggedIn)
+        #expect(rig.world.renewals == 1 && rig.notices.all.isEmpty)
         await rig.close()
     }
 
@@ -159,15 +215,15 @@ struct MCPLoginTests {
         await rig.close()
     }
 
-    @Test("授权服务一时坏了:这次失败说清楚,登录还在;它好了不用重新登录")
-    func survivesOutage() async throws {
+    @Test("授权服务一时坏了或限流:这次失败说清楚,登录还在;它好了不用重新登录", arguments: [503, 429])
+    func survivesOutage(status: Int) async throws {
         let rig = try await rig()
         try await rig.mounting.logIn("lab").get()
         let tools = await rig.agentTools()
-        rig.world.quirks.renewal = .down
+        rig.world.quirks.renewal = .down(status: status)
         rig.world.expireAccess()
         let failed = try await rig.echo(tools)
-        #expect(!failed.ok && failed.effect == nil && failed.detail.contains("没续成(") && failed.detail.contains("HTTP 503"))
+        #expect(!failed.ok && failed.effect == nil && failed.detail.contains("没续成(") && failed.detail.contains("HTTP \(status)"))
         #expect(await rig.state() == .loggedIn)
         #expect(rig.keychain.accounts.count == 1 && rig.notices.all.isEmpty)
 
@@ -250,7 +306,7 @@ struct MCPLoginTests {
         let rig = try await rig(), gate = DispatchSemaphore(value: 0)
         try await rig.mounting.logIn("lab").get()
         let tools = await rig.agentTools()
-        rig.world.quirks.beforeRenewal = { _ = gate.wait(timeout: .now() + 10) }
+        rig.world.quirks.before = { if $0.path == "/token" { _ = gate.wait(timeout: .now() + 10) } }
         rig.world.expireAccess()
         let call = Task { try await rig.echo(tools) }
         #expect(await TestWaits.until { rig.world.renewals == 1 })
@@ -324,7 +380,7 @@ struct MCPLoginTests {
         let echoed = try await rig.echo(tools)
         #expect(!echoed.ok && echoed.detail.contains("没法用") && echoed.detail.contains("〔令牌〕"))
         said.append(echoed.detail)
-        rig.world.quirks.renewal = .down
+        rig.world.quirks.renewal = .down(status: 503)
         rig.world.expireAccess()
         said.append(try await rig.echo(tools).detail)
         rig.world.quirks.renewal = .rejected

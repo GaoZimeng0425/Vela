@@ -98,6 +98,7 @@ final class LoopbackHTTP: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var origin: String { "http://127.0.0.1:\(port)" }
     var requests: [Request] { lock.withLock { log } }
+    func requests(_ path: String) -> [Request] { requests.filter { $0.path == path } }
     func requests(_ method: String, _ path: String) -> [Request] { requests.filter { $0.method == method && $0.path == path } }
 
     private func receive(_ connection: NWConnection, buffer: Data) {

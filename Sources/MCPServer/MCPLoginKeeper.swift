@@ -62,6 +62,8 @@ actor MCPLoginKeeper {
             return false
         }
         if let renewing { return try await renewing.value }
+        // 晚到的 401:它带的那个令牌别的请求已经换掉了,拿新的重发就行
+        if let sent = challenge.sent, let current = header(), sent.header != current { return true }
         let task = Task { try await renew(challenge) }
         renewing = task
         defer { renewing = nil }
@@ -75,10 +77,12 @@ actor MCPLoginKeeper {
         let copy = InMemoryTokenStorage()
         if let before { copy.save(before.token) }
         // SDK 先试续期,不成再走这个口子、然后才是注册与开授权页:在这里停下
-        let authorizer = OAuthAuthorizer(configuration: tune(OAuthConfiguration(
+        let configuration = OAuthConfiguration(
             grantType: .authorizationCode, authentication: .none(clientID: before?.clientID ?? ""),
             endpointOverrides: .init(tokenEndpoint: before?.tokenEndpoint), clientName: clientName,
-            accessTokenProvider: { _, _ in throw MCPLoginError.required(lapsed: before != nil) })), tokenStorage: copy)
+            accessTokenProvider: { _, _ in throw MCPLoginError.required(lapsed: before != nil) }
+        )
+        let authorizer = OAuthAuthorizer(configuration: tune(configuration), tokenStorage: copy, scopeSelector: GrantedScopes())
         do {
             _ = try await authorizer.handleChallenge(statusCode: 401, headers: challenge.headers, endpoint: challenge.endpoint,
                                                      session: challenge.session)
@@ -97,6 +101,15 @@ actor MCPLoginKeeper {
     }
 
     private func isStill(_ record: MCPLoginRecord?) -> Bool { (try? store.load(for: server)) == record }
+}
+
+/// 续期时不写要哪些权限,就是照当初批准的续(RFC 6749 第 6 节)。SDK 默认按 server 列的全部去要,
+/// 当初批得少的,守规矩的授权服务会拒,看着就像登录失效了
+private struct GrantedScopes: OAuthScopeSelecting {
+    private let standard = DefaultOAuthScopeSelector()
+    func selectScopes(challengeScope _: String?, scopesSupported _: [String]?) -> Set<String>? { nil }
+    func parseScopeString(_ scope: String) -> Set<String> { standard.parseScopeString(scope) }
+    func serialize(_ scopes: Set<String>) -> String? { standard.serialize(scopes) }
 }
 
 /// 各 server 的登录,一个 server 一份:重新加载前后的两条连接用的是同一份,不会各续各的
@@ -145,15 +158,30 @@ final class MCPLoginAuthorizer: HTTPClientAuthorizer {
         let headers: [String: String]
         let endpoint: URL
         let session: URLSession
+        /// 回 401 的那个请求带了什么;nil = 不知道
+        let sent: Sent?
     }
+
+    /// 一次请求带出去的 Authorization。SDK 报 401 时不说是哪个请求的,靠任务带着它对上
+    final class Sent: Sendable {
+        private let value = Mutex<String?>(nil)
+        var header: String? { value.withLock { $0 } }
+        func note(_ header: String?) { value.withLock { $0 = header } }
+    }
+
+    @TaskLocal private static var sent: Sent?
 
     /// 换过一次令牌还是 401 就不再试
     let maxAuthorizationAttempts = 2
+    private let requestTimeout: TimeInterval
     private let header: @Sendable () -> String?
     private let answer: @Sendable (Challenge) async throws -> Bool
     private let failure = Mutex<MCPLoginError?>(nil)
+    private let closed = Mutex(false)
 
-    init(header: @escaping @Sendable () -> String?, answer: @escaping @Sendable (Challenge) async throws -> Bool) {
+    init(requestTimeout: TimeInterval, header: @escaping @Sendable () -> String?,
+         answer: @escaping @Sendable (Challenge) async throws -> Bool) {
+        self.requestTimeout = requestTimeout
         self.header = header
         self.answer = answer
     }
@@ -161,12 +189,35 @@ final class MCPLoginAuthorizer: HTTPClientAuthorizer {
     /// 读配置时查过了(https,或本机)。在这里抛错会让本来不用登录的 server 也连不上
     func validateEndpointSecurity(for _: URL) throws {}
 
-    func authorizationHeader(for _: URL) -> String? { header() }
+    func authorizationHeader(for _: URL) -> String? {
+        let header = header()
+        Self.sent?.note(header)
+        return header
+    }
+
+    /// 经带着 authorizer 的连接发一次请求:记住带了什么令牌,失败了认回来。没有登录的连接(nil)照原样发
+    static func sending<T>(by authorizer: MCPLoginAuthorizer?, _ request: () async throws -> T) async throws -> T {
+        guard let authorizer else { return try await request() }
+        do { return try await $sent.withValue(Sent()) { try await request() } } catch { throw authorizer.explain(error) }
+    }
 
     func handleChallenge(statusCode: Int, headers: [String: String], endpoint: URL, operationKey _: String?,
-                         session: URLSession) async throws -> Bool {
+                         session _: URLSession) async throws -> Bool {
+        try await settle(status: statusCode, headers: headers, endpoint: endpoint)
+    }
+
+    /// 连接要断开了。SDK 不看这个:续期要是还在路上,回来之后它照样重发,断开前没办完的请求会晚一步送到 server
+    func close() { closed.withLock { $0 = true } }
+
+    /// 续期与登录都不用传输自己的会话:连接一断 SDK 就把它作废,在途的回包跟着丢——授权服务那边旧的续期令牌已经用掉,
+    /// 新的没收到,登录就没了。这里另开一个,做完再关
+    func settle(status: Int, headers: [String: String], endpoint: URL) async throws -> Bool {
+        let session = URLSession(configuration: SDKConnector.remoteConfiguration(requestTimeout: requestTimeout))
+        defer { session.finishTasksAndInvalidate() }
         do {
-            return try await answer(Challenge(status: statusCode, headers: headers, endpoint: endpoint, session: session))
+            let isRenewed = try await answer(Challenge(status: status, headers: headers, endpoint: endpoint, session: session, sent: Self.sent))
+            if closed.withLock({ $0 }) { throw CancellationError() }
+            return isRenewed
         } catch {
             let known = MCPLoginError(error)
             failure.withLock { $0 = known }
