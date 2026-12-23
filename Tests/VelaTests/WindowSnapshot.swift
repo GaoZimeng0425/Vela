@@ -1,0 +1,69 @@
+import AppKit
+import ScreenCaptureKit
+import Testing
+import TestWaits
+
+/// 上屏留影:玻璃与渐变模糊离屏画不出来,得真的开窗。背后垫一扇自己的底窗(白 / 黑),只截本进程自己的窗口,
+/// 走系统给本进程自截的入口(`SCShareableContent.currentProcess`),不要录屏权限。
+/// 平时不跑:给了环境变量 VELA_CHAT_SHOTS(存图的目录)才开窗,窗口在屏幕右下角闪几秒。
+/// 用 `--filter WindowSnapshotTests` 单独跑:它真的开设置窗口、改层级,与比窗口次序的测试(ChatWindowPinTests)一起跑会互相干扰
+@MainActor
+enum WindowSnapshot {
+    nonisolated static let directory = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS"].map { URL(fileURLWithPath: $0) }
+    /// 图里窗口四周露出多少底窗
+    private static let margin: CGFloat = 30
+
+    /// 把 `window` 摆到右下角、背后垫一块纯色,摆好场景(`arrange`)之后截成 `name`
+    static func shoot(_ window: NSWindow, behind: String, as name: String, arrange: () async throws -> Void) async throws {
+        let directory = try #require(directory)
+        let screen = try #require(NSScreen.main)
+        let size = window.frame.size
+        let area = NSRect(x: screen.visibleFrame.maxX - size.width - margin * 2 - 20, y: screen.visibleFrame.minY + 10,
+                          width: size.width + margin * 2, height: size.height + margin * 2)
+        let back = NSWindow(contentRect: area, styleMask: [.borderless], backing: .buffered, defer: false)
+        back.isReleasedWhenClosed = false
+        back.backgroundColor = behind == "white" ? .white : .black
+        defer { back.close() }
+        window.setFrameOrigin(NSPoint(x: area.minX + margin, y: area.minY + margin))
+        back.orderFrontRegardless()
+        window.orderFrontRegardless()
+        try await arrange()
+        try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
+        let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
+        try await capture([back, window], area: area, on: screen, to: directory.appendingPathComponent("\(tag)-\(name)-\(behind).png"))
+    }
+
+    /// 往上滚到离最上面 `offset` 点处。滚轮事件直接交给列表(不发给系统),按「用户自己滚的」算,列表不会又跟回底
+    static func wheel(_ list: NSScrollView, upTo offset: CGFloat) async {
+        _ = await TestWaits.untilOnMain(every: .milliseconds(16)) {
+            let left = list.contentView.bounds.minY - offset
+            guard left > 0.5 else { return true }
+            if let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(min(30, left.rounded(.up))), wheel2: 0, wheel3: 0),
+               let event = NSEvent(cgEvent: wheel) {
+                list.scrollWheel(with: event)
+            }
+            return false
+        }
+        // 滚轮有余量,停的地方差十来点:最后摆准,每次截到同一处
+        list.contentView.scroll(to: NSPoint(x: 0, y: offset))
+        list.reflectScrolledClipView(list.contentView)
+    }
+
+    private static func capture(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws {
+        let content = try await SCShareableContent.currentProcess
+        let ids = Set(windows.map { CGWindowID($0.windowNumber) })
+        let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        let display = try #require(content.displays.first { $0.displayID == displayID })
+        let filter = SCContentFilter(display: display, including: content.windows.filter { ids.contains($0.windowID) })
+        let config = SCStreamConfiguration()
+        config.sourceRect = CGRect(x: area.minX - screen.frame.minX, y: screen.frame.maxY - area.maxY,
+                                   width: area.width, height: area.height)
+        config.width = Int(area.width * 2)
+        config.height = Int(area.height * 2)
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        try png.write(to: file)
+        #expect(content.windows.filter { ids.contains($0.windowID) }.count == windows.count)
+    }
+}

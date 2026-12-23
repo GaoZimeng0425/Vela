@@ -88,18 +88,6 @@ enum SettingsWindow {
     }
 }
 
-/// 标题栏底下的那层玻璃:盖住标题栏那一条的高(详情的顶部安全区),标题由系统画在它上面
-private struct TitlebarGlass: View {
-    var body: some View {
-        GeometryReader { proxy in
-            FadingBarGlass()
-                .frame(height: proxy.safeAreaInsets.top)
-                .offset(y: -proxy.safeAreaInsets.top)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 /// 设置窗口外壳:侧栏分页 + 详情(NemoNotch 同构的精简版)。
 struct SettingsView: View {
     @AppStorage(SettingsWindow.pageKey) private var pageRaw = SettingsPage.hotkeys.rawValue
@@ -120,10 +108,11 @@ struct SettingsView: View {
         } detail: {
             let current = page.wrappedValue ?? .hotkeys
             detail(for: current)
+                // 标题栏底下与对话窗口的顶栏同一种过渡;系统自带的会在下沿画一道线,藏掉
+                .modifier(BarFade())
+                .id(current) // 每一页的滚动视图是各自的,过渡跟着页重新贴
                 .navigationTitle(current.title)
-                // 标题栏底下与对话窗口的顶栏同一种过渡:系统自带的会在下沿画一道线,换成往下没入的玻璃(见 FadingBarGlass)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-                .overlay { TitlebarGlass() }
         }
         .onAppear { SettingsWindow.bringToFront() }
         .onDisappear { SettingsWindow.didClose() }

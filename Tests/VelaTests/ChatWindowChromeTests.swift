@@ -26,8 +26,24 @@ struct ChatWindowChromeTests {
             let control = systemEdgeWindow()
             defer { control.close() }
             #expect(await TestWaits.untilOnMain(every: .milliseconds(50)) { scrollToMiddle(in: control); return !hairlines(in: control).isEmpty },
-                    "系统自带的过渡不画线了:FadingBarGlass 那套绕法可以拆了")
+                    "系统自带的过渡不画线了:可以再看看它够不够用,够用就不必自己做(见 BarFade)")
             #expect(hairlines(in: window).isEmpty, "\(hairlines(in: window))")
+        }
+    }
+
+    @Test("消息压在顶栏底下:点在顶栏上(按钮、空白处)不会穿到消息上")
+    func headerTakesClicks() async throws {
+        let feed = try ChatWindowFixture.conversation(rounds: 12)
+        try await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
+            #expect(await TestWaits.untilOnMain { scrolledDown(in: window) })
+            let list = try ChatWindowFixture.list(in: window)
+            // 离窗口顶 `y` 点处点下去,接住的是不是消息列表
+            @MainActor func reachesList(x: CGFloat, y: CGFloat) -> Bool {
+                window.contentView?.superview?.hitTest(NSPoint(x: x, y: 580 - y))?.isDescendant(of: list) ?? false
+            }
+            #expect(!reachesList(x: 376, y: 37), "置顶按钮")
+            #expect(!reachesList(x: 250, y: 37), "中间的空白")
+            #expect(reachesList(x: 250, y: 300), "对照:列表中间")
         }
     }
 

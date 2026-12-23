@@ -67,31 +67,3 @@ public struct RaisedGlassCard: ViewModifier {
         content.glassEffect(.regular, in: Self.shape)
     }
 }
-
-/// 条(对话窗口的顶栏、设置窗口的标题栏)底下的一层:系统的 Liquid Glass,往下渐渐没入。内容滚到条底下时先糊开、再淡掉,没有边。
-/// macOS 27 自带的滚动边缘过渡不够用(27.3 实测):它在条的下沿齐齐切断,还画一道 0.5pt 的线,
-/// `scrollEdgeEffectStyle` 的几种样式、`scrollEdgeEffectHidden`、窗口的 `titlebarSeparatorStyle` 都去不掉
-public struct FadingBarGlass: View {
-    /// 从实到虚的那一段有多高
-    private static let fade = DesignTokens.Spacing.xl
-    /// 伸到条的下沿以下多少:够把边化开,又不罩住紧挨着条的第一行字
-    private static let overhang = DesignTokens.Spacing.sm
-    /// 玻璃的四边再往外伸一截:系统给玻璃画的亮边落在看得见的范围外面
-    private static let rim = DesignTokens.Spacing.xxl
-
-    public init() {}
-
-    public var body: some View {
-        Color.clear
-            .glassEffect(.regular, in: Rectangle().inset(by: -Self.rim))
-            .padding(.bottom, -Self.overhang)
-            .mask {
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
-                }
-                .padding(.bottom, -Self.overhang)
-            }
-            .allowsHitTesting(false)
-    }
-}
