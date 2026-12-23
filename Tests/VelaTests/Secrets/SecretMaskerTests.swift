@@ -100,6 +100,28 @@ struct SecretMaskerTests {
         #expect(masker.redactForDisk("password=N0tSeenYet!") == "password=\(SecretRedactor.placeholder)")
     }
 
+    @Test("写进 JSON 之后多了反斜杠的密钥也认得:走状态块、MCP 返回的都是这副样子", arguments: ["aB3/dE5fG7hI", #"Pa"ss9Word1"#, #"Pa\ss9Word1"#, "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"])
+    func jsonEscaped(secret: String) async throws {
+        let known = KnownSecrets().adding(secret, try #require(SecretRef(id: 1)))
+        let context = ContextState()
+        await context.note(refs: [ContextState.KnownRef(ref: "e3", label: "密码", source: secret)])
+        let block = known.replacingBare(in: await context.render())
+        // 状态块只留前 20 个字:整条的换成引用,截短的换成占位符
+        #expect(block.contains(#""source":"\#(secret.count > 20 ? SecretRedactor.placeholder : "⟦secret:1⟧")""#), "\(block)")
+        #expect(known.replacingBare(in: "原样 \(secret)") == "原样 ⟦secret:1⟧")
+    }
+
+    @Test("后来冒出再多令牌,用户自己的密码也不会被忘掉;用过的同理")
+    func bulkDoesNotEvict() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("password=Tr0ub4dor-3x")
+        for round in 0..<6 {
+            _ = await masker.mask((0..<50).map { "token=Tk\(round)x\($0)Zq9Wv" }.joined(separator: "\n"))
+        }
+        #expect(await masker.mask("echo 3: Tr0ub4dor-3x") == "echo 3: ⟦secret:1⟧")
+        #expect(masker.redactForDisk("typed Tr0ub4dor-3x") == "typed ⟦secret:1⟧")
+    }
+
     @Test("真值与变量写在一起:真值照样换掉", arguments: [
         #"PASSWORD="Real9secret-$VELA_SECRET_1""#, #"{"password": "Real9secret words $VELA_SECRET_1"}"#,
         "-----BEGIN OPENSSH PRIVATE KEY-----\nReal9secret\n$VELA_SECRET_1",

@@ -16,6 +16,8 @@ actor SecretMasker {
 
     /// 一段文本里最多新存这么多条,再多的换成占位符:请求日志里成千上万个令牌没有一条是用户要用的
     private static let newPerText = 50
+    /// 一段文本里一次冒出这么多条新的,就当是日志里的,不像是用户要用的
+    private static let bulkFrom = 6
 
     private let vault: any SecretVault
     /// 写盘那一道也要查它,在锁里而不在 actor 里:写盘是同步的,等不了
@@ -47,7 +49,7 @@ actor SecretMasker {
                 return result
             }
             for value in unknown {
-                guard await store(value) else { stored = false; break }
+                guard await store(value, bulk: unknown.count >= Self.bulkFrom) else { stored = false; break }
             }
             guard stored else { break }
             budget -= unknown.count
@@ -84,13 +86,13 @@ actor SecretMasker {
         value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
     }
 
-    private func store(_ value: String) async -> Bool {
+    private func store(_ value: String, bulk: Bool) async -> Bool {
         if known[value] != nil { return true }
         do {
             let ref = try await vault.store(value, label: "对话里认出来的")
             // 等金库的时候别的文本可能也认出了它:先存好的那个算数
             guard known[value] == nil else { return true }
-            shared.withLock { $0 = $0.adding(value, ref) }
+            shared.withLock { $0 = $0.adding(value, ref, bulk: bulk) }
             discoveries += 1
             // 只有含着它(或它的一截)的要重算
             cache = cache.filter { !KnownSecrets.mentions(value, in: $0.key) }
@@ -111,6 +113,7 @@ actor SecretMasker {
     /// 取一个引用的真值;真值里还夹着引用的一并解开。金库里没有(Vela 重启过)为 nil
     func value(of ref: SecretRef) async -> String? {
         guard var value = (try? await vault.resolve(ref)) ?? nil else { return nil }
+        shared.withLock { [value] in $0 = $0.using(value) }
         for _ in 0..<Self.nestingLimit {
             let inner = SecretRef.all(in: value)
             guard !inner.isEmpty else { return value }

@@ -12,32 +12,79 @@ struct KnownSecrets {
     private static let standaloneBelow = 16
     /// 截短的密钥至少剩这么多字才认
     private static let fragmentMinimum = 20
-    /// 最多记着这么多条去全文找,满了忘掉最早的:一份日志里可能有几千个令牌,条条都找会越来越慢
+    /// 最多记着这么多条去全文找:条条都找会越来越慢。满了先忘掉成批冒出来的(日志里的令牌),再忘最久没用的
     private static let bareLimit = 200
 
+    /// 一条要全文找的密钥
+    private struct Entry {
+        let value: String
+        /// 原样,与写进 JSON 之后的样子(`/`、引号、反斜杠前面多一个反斜杠)
+        let forms: [String]
+        let mark: String
+        let bulk: Bool
+    }
+
     private var refs: [String: SecretRef] = [:]
-    /// 要全文找的,按认出来的先后
-    private var recent: [String] = []
-    /// 同一批,长的在前(短的可能是长的一截)
-    private var bare: [String] = []
+    /// 按用到的先后,最近的在后
+    private var entries: [Entry] = []
+    /// 要找的写法,长的在前(短的可能是长的一截)
+    private var needles: [(text: String, mark: String)] = []
 
     subscript(value: String) -> SecretRef? { refs[value] }
 
-    /// 记下一条,返回新的一份
-    func adding(_ value: String, _ ref: SecretRef) -> KnownSecrets {
+    /// 记下一条,返回新的一份。`bulk`:与一大批别的一起冒出来的,不像是用户要用的
+    func adding(_ value: String, _ ref: SecretRef, bulk: Bool = false) -> KnownSecrets {
         var next = self
         next.refs[value] = ref
-        if Self.standsOut(value) {
-            next.recent = (recent + [value]).suffix(Self.bareLimit)
-            next.bare = next.recent.sorted { $0.count > $1.count }
+        guard Self.standsOut(value) else { return next }
+        next.entries.append(Entry(value: value, forms: Self.forms(of: value), mark: ref.text, bulk: bulk))
+        if next.entries.count > Self.bareLimit {
+            next.entries.remove(at: next.entries.firstIndex(where: \.bulk) ?? 0)
         }
+        next.rebuildNeedles()
         return next
+    }
+
+    /// 用过一次的挪到最近:忘也最后忘它。忘了的重新记上
+    func using(_ value: String) -> KnownSecrets {
+        guard let ref = refs[value], entries.last?.value != value || entries.last?.bulk == true else { return self }
+        var next = self
+        next.entries.removeAll { $0.value == value }
+        return next.adding(value, ref)
+    }
+
+    private mutating func rebuildNeedles() {
+        needles = entries.flatMap { entry in entry.forms.map { (text: $0, mark: entry.mark) } }.sorted { $0.text.count > $1.text.count }
     }
 
     /// 文本里有没有这条密钥或它截短剩下的一截
     static func mentions(_ value: String, in text: String) -> Bool {
-        guard value.count > fragmentMinimum else { return has(value, in: text) }
-        return has(String(value.prefix(fragmentMinimum)), in: text) || has(String(value.suffix(fragmentMinimum)), in: text)
+        forms(of: value).contains { has(form: $0, in: text) }
+    }
+
+    /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰
+    func replacingBare(in text: String) -> String {
+        let present = needles.filter { Self.has(form: $0.text, in: text) }
+        guard !present.isEmpty else { return text }
+        var result = ""
+        var rest = text[...]
+        while let mark = rest.firstRange(of: /⟦secret:[0-9]{1,18}⟧/) {
+            result += Self.replace(present, in: String(rest[..<mark.lowerBound])) + rest[mark]
+            rest = rest[mark.upperBound...]
+        }
+        return result + Self.replace(present, in: String(rest))
+    }
+
+    private static func forms(of value: String) -> [String] {
+        guard value.contains(where: { "/\"\\\n\r\t".contains($0) }), let data = try? JSONEncoder().encode(value) else { return [value] }
+        let escaped = String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
+        let slashesKept = escaped.replacingOccurrences(of: "\\/", with: "/")
+        return [value, escaped, slashesKept].reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    private static func has(form: String, in text: String) -> Bool {
+        guard form.count > fragmentMinimum else { return has(form, in: text) }
+        return has(String(form.prefix(fragmentMinimum)), in: text) || has(String(form.suffix(fragmentMinimum)), in: text)
     }
 
     /// 按字节找。绝大多数值都不在文本里,先用它筛掉,比逐字比快得多
@@ -48,16 +95,11 @@ struct KnownSecrets {
         }
     }
 
-    /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰
-    func replacingBare(in text: String) -> String {
-        guard !bare.isEmpty else { return text }
-        var result = ""
-        var rest = text[...]
-        while let mark = rest.firstRange(of: /⟦secret:[0-9]{1,18}⟧/) {
-            result += replaceBare(in: String(rest[..<mark.lowerBound])) + rest[mark]
-            rest = rest[mark.upperBound...]
-        }
-        return result + replaceBare(in: String(rest))
+    /// 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半
+    private static func replace(_ needles: [(text: String, mark: String)], in text: String) -> String {
+        guard !text.isEmpty else { return text }
+        let whole = needles.reduce(text) { replaceWhole($1.text, with: $1.mark, in: $0) }
+        return needles.reduce(whole) { replaceFragments(of: $1.text, in: $0) }
     }
 
     /// 值里字母数字都有才像密钥;只带一个数字又没有大写的(`us-east-1`、`parts[1]`)、路径与网址也常是这样,但它们是正常内容
@@ -69,16 +111,6 @@ struct KnownSecrets {
 
     /// 私钥块的头尾是人人都一样的 BEGIN / END 行,拿来认截短的会误伤
     private static func hasDistinctEnds(_ value: String) -> Bool { !value.hasPrefix("-----BEGIN") }
-
-    private func replaceBare(in text: String) -> String {
-        // 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半
-        let present = bare.filter { Self.mentions($0, in: text) }
-        guard !present.isEmpty else { return text }
-        let whole = present.reduce(text) { current, value in
-            refs[value].map { Self.replaceWhole(value, with: $0.text, in: current) } ?? current
-        }
-        return present.reduce(whole) { Self.replaceFragments(of: $1, in: $0) }
-    }
 
     private static func replaceWhole(_ value: String, with mark: String, in text: String) -> String {
         var result = ""

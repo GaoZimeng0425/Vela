@@ -135,7 +135,7 @@ struct ShellSecretRewriter {
         case "$" where follows("${"): copyParameter()
         case "(" where follows("(("): unsure = true; copy(1)
         case "(" where follows("(#"): unsure = true; copy(1)  // zsh 的匹配选项,不是注释
-        case "c" where startsWord && quoting == .group && (follows("case ") || follows("case\t")): unsure = true; copy(1)  // 模式后面的 ) 不成对
+        case "c" where startsWord && quoting == .group && followsWord("case"): unsure = true; copy(1)  // 模式后面的 ) 不成对
         case "'": stack.append(.single); copy(1)
         case "\"": stack.append(.double); copy(1)
         case "$" where follows("$'"): stack.append(.ansi); copy(2)
@@ -159,6 +159,13 @@ struct ShellSecretRewriter {
 
     private func follows(_ text: String) -> Bool {
         source[position...].starts(with: text)
+    }
+
+    /// 后面正好是这个词:再往后不接着字母、数字、下划线、点、横线(`casefile` 不是 `case`)
+    private func followsWord(_ word: String) -> Bool {
+        guard follows(word) else { return false }
+        guard let next = source[position...].dropFirst(word.count).first else { return true }
+        return !(next.isLetter || next.isNumber || "_-.".contains(next))
     }
 
     private mutating func copy(_ count: Int) {
@@ -218,7 +225,7 @@ struct ShellSecretRewriter {
             // 没有结束行,或 `$(…)` 里结束词后面还跟着字(`EOF)`,sh 当它结束):正文到哪为止是猜的
             let body = source[position...].split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
             let end = body.firstIndex(where: heredoc.ends(at:))
-            if end == nil || (stack.contains(.group) && body[..<(end ?? 0)].contains { $0.hasPrefix(heredoc.delimiter) }) { unsure = true }
+            if end == nil || (stack.contains(.group) && body[..<(end ?? 0)].contains { $0.drop { $0 == "\t" }.hasPrefix(heredoc.delimiter) }) { unsure = true }
             while position < source.count {
                 let end = source[position...].firstIndex(of: "\n") ?? source.count
                 let line = String(source[position..<end])

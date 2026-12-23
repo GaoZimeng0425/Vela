@@ -129,6 +129,7 @@ struct SecretUseTests {
         #""a\<S>""#, #"printf %s \<S>"#, #""${x:-'<S>'}""#, #"printf %s ${x%\'} '<S>'"#, "cat <<'E F'\n<S>\nE F", "x=$[1<<4]\nprintf %s '<S>'",
         "echo a\\\n#bar '<S>'", "x=$(cat <<EOF\nhi\nEOF)\nprintf %s '<S>'", "echo x # <S>",
         "x=$(cat <<EOF\nhi\nEOF)\nprintf %s '<S>'\ncat <<EOF\nx\nEOF",
+        "x=$(cat <<-EOF\n\thi\n\tEOF)\nprintf %s '<S>'\ncat <<EOF\nx\nEOF", "\"$(case\\\n a in a) printf %s '<S>';; esac)\"",
     ]
 
     @Test("说不准的写法不执行,告诉模型改用环境变量", arguments: unsure)
@@ -159,6 +160,12 @@ struct SecretUseTests {
         }
         #expect(try await scripts.run(command: "sh -c 'echo login \(plain.text)'", timeout: .seconds(20)).output.hasSuffix("login Tr0ub4dor-3x\n"))
         #expect(!SecretScripts.isInert("ab1@cd2x"))
+        for command in ["docker build . --build-arg TOKEN='x'", "find . -name a", "rsync -a . b", "git add . && git status", "curl --data source='x' u"] {
+            #expect(!SecretScripts.parsesAgain(command), "\(command)")
+        }
+        for command in ["a; . ./env", "source ./env", "if . ./env; then x; fi", "{ . ./env; }"] {
+            #expect(SecretScripts.parsesAgain(command), "\(command)")
+        }
         #expect(!SecretScripts.parsesAgain("curl -H 'x' https://a.sh.example/finish | tee push.sh_log"))
     }
 
