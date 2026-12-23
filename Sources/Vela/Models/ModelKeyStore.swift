@@ -29,10 +29,16 @@ struct ModelKeyStore: Sendable {
 
     static func account(for endpoint: ModelEndpoint) -> String { "model-key/\(endpoint.origin)" }
 
-    func save(_ input: String, for endpoint: ModelEndpoint) throws {
+    /// 去掉两端空白后能当 key 用的样子
+    static func validated(_ input: String) throws -> String {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw ModelKeyError.empty }
         guard key.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }) else { throw ModelKeyError.invalidCharacters }
+        return key
+    }
+
+    func save(_ input: String, for endpoint: ModelEndpoint) throws {
+        let key = try Self.validated(input)
         try store.upsert(KeychainItem(account: Self.account(for: endpoint),
                                       label: "Vela 模型 API key(\(endpoint.origin))", data: Data(key.utf8)))
     }

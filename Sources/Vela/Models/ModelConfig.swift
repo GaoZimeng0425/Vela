@@ -28,7 +28,7 @@ struct ModelRef: Codable, Hashable, Sendable {
 }
 
 /// 看图用谁
-enum VisionChoice: Codable, Equatable, Sendable {
+enum VisionChoice: Codable, Hashable, Sendable {
     /// 和决策模型一样(它看不了图就等于不看)
     case same
     case off

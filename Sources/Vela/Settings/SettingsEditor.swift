@@ -9,12 +9,14 @@ struct EditorFrame<Fields: View>: View {
     let problems: [String]
     let cancel: () -> Void
     let save: () -> Void
+    /// true = `fields` 自己分好了 Section,这里不再包一层
+    var sectioned = false
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
         NavigationStack {
             Form {
-                Section { fields() }
+                if sectioned { fields() } else { Section { fields() } }
                 if !problems.isEmpty {
                     Section {
                         ForEach(problems, id: \.self) { problem in
