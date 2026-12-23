@@ -242,6 +242,24 @@ class ComposerDictationTest {
         assertEquals(0, turnStops)
     }
 
+    /** 在声纹条左半边连点两下:第二下落在缩回去的麦克风上,重新开听的话上一次还没到的整句就丢了 */
+    @Test
+    fun doubleTappingTheBarsDoesNotStartAgainAndLoseTheRest() {
+        setBar()
+        compose.onNodeWithTag("composer-mic").performClick()
+        compose.runOnIdle { engine.listener?.onPartial("把周报") }
+        val first = engine.listener
+        val bars = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot
+        val spot = bars.centerLeft.copy(x = bars.left + 12f)
+
+        compose.onRoot().performTouchInput { click(spot) }
+        assertEquals(true, compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot.contains(spot))
+        compose.onRoot().performTouchInput { click(spot) }
+        compose.runOnIdle { first?.onFinal("把周报写了") }
+
+        compose.onNodeWithTag("composer-field").assertTextContains("把周报写了")
+    }
+
     @Test
     fun hidingTheKeyboardStopsListening() {
         setBar()

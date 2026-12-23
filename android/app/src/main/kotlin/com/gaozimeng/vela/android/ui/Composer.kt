@@ -244,8 +244,8 @@ internal fun ComposerBar(
     val dictationState = dictation.state.collectAsStateWithLifecycle()
     val listening by remember(dictationState) { derivedStateOf { dictationState.value is DictationState.Listening } }
 
-    // 听写刚停下的那一小会儿:声纹条缩回圆、右边几粒挪位,发送与停止正好到了原来是麦克风的地方。
-    // 识别会自己结束,想点一下停止的那一下这时才落下来,不能算成发送或停掉这一轮
+    // 听写刚停下的那一小会儿,右边几粒都不算数:声纹条缩回圆、几粒挪位,发送与停止正好到了原来是麦克风的地方。
+    // 识别会自己结束,想点一下停止的那一下这时才落下来,不能算成发送、停掉这一轮或重新开听
     var heardJustNow by remember { mutableStateOf(false) }
     LaunchedEffect(listening) {
         if (listening) {
@@ -412,7 +412,7 @@ internal fun ComposerBar(
                     dictation = dictation,
                     // 没字时麦克风是实心的那一粒:收起着的输入条上,点它就能说
                     filled = !hasText,
-                    onToggle = { dictation.toggle(text) },
+                    onToggle = { if (!settling) dictation.toggle(text) },
                     onPermissionDenied = { onDictationFailed(MIC_DENIED_TEXT) },
                     modifier = Modifier.testTag("composer-mic"),
                 )
@@ -482,7 +482,7 @@ internal val ComposerListeningWidth: Dp = ComposerButtonSize * 2
 /** 输入条展开后输入框最多长到这么多行 */
 private const val COMPOSER_MAX_LINES = 6
 
-/** 听写停下后多久之内,点发送与停止不算数。够盖住「看见它停了、手已经落下去」与连点两下,又短到不耽误接着发 */
+/** 听写停下后多久之内,点发送、停止与麦克风不算数。够盖住「看见它停了、手已经落下去」与连点两下,又短到不耽误接着发 */
 private const val SETTLE_AFTER_LISTENING_MS = 600L
 
 /** 命令弹窗的第几步:命令列表,或 /resume 选中之后原地换成的旧对话列表 */
