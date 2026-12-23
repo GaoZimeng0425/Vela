@@ -120,29 +120,44 @@ internal fun ComposerPickerSheet(
                 )
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                PickerGroup(title = "权限档") {
-                    permissionOptions.forEach { option ->
-                        PickerRow(
-                            title = option.label.ifBlank { "权限档" },
-                            detail = option.detail,
-                            tint = permissionTint(option.mode),
-                            selected = option.mode == mode,
-                            onClick = { onPickPermission(option.mode) },
-                            modifier = Modifier.testTag("picker-option-${option.mode}"),
-                        )
+                // 两组都从 Mac 来:还没连上时没有行可列,说明原因,不留两个空标题
+                if (permissionOptions.isEmpty() && efforts.isEmpty()) {
+                    Text(
+                        text = "连上 Mac 之后才能选。",
+                        style = VelaType.body,
+                        color = VelaColors.textSecondary,
+                        modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp, vertical = DesignTokens.Spacing.sm.dp).testTag("picker-empty"),
+                    )
+                }
+                if (permissionOptions.isNotEmpty()) {
+                    PickerGroup(title = "权限档") {
+                        permissionOptions.forEach { option ->
+                            PickerRow(
+                                title = option.label.ifBlank { "权限档" },
+                                detail = option.detail,
+                                tint = permissionTint(option.mode),
+                                selected = option.mode == mode,
+                                onClick = { onPickPermission(option.mode) },
+                                modifier = Modifier.testTag("picker-option-${option.mode}"),
+                            )
+                        }
                     }
                 }
-                HorizontalDivider(thickness = Hairline, color = VelaColors.glassEdge, modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp, vertical = DesignTokens.Spacing.sm.dp))
-                PickerGroup(title = "思考强度") {
-                    efforts.forEach { option ->
-                        PickerRow(
-                            title = effortLabel(option).ifBlank { "思考强度" },
-                            detail = "",
-                            tint = VelaColors.primary,
-                            selected = option.effort == effort,
-                            onClick = { onPickEffort(option.effort) },
-                            modifier = Modifier.testTag("picker-option-${option.effort}"),
-                        )
+                if (permissionOptions.isNotEmpty() && efforts.isNotEmpty()) {
+                    HorizontalDivider(thickness = Hairline, color = VelaColors.glassEdge, modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp, vertical = DesignTokens.Spacing.sm.dp))
+                }
+                if (efforts.isNotEmpty()) {
+                    PickerGroup(title = "思考强度") {
+                        efforts.forEach { option ->
+                            PickerRow(
+                                title = effortLabel(option).ifBlank { "思考强度" },
+                                detail = "",
+                                tint = VelaColors.primary,
+                                selected = option.effort == effort,
+                                onClick = { onPickEffort(option.effort) },
+                                modifier = Modifier.testTag("picker-option-${option.effort}"),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))

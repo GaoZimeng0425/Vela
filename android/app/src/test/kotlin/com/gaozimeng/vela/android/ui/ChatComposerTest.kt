@@ -184,6 +184,15 @@ class ChatComposerTest {
         compose.onNodeWithTag("composer-field").assertDoesNotExist()
     }
 
+    @Test
+    fun thePickerSaysWhyItIsEmptyBeforeTheMacIsReached() {
+        compose.onNodeWithTag("composer-add").performClick()
+
+        compose.onNodeWithTag("picker-empty").assertIsDisplayed()
+        compose.onNodeWithText("权限档").assertDoesNotExist()
+        compose.onNodeWithText("思考强度").assertDoesNotExist()
+    }
+
     private companion object {
         const val KEYBOARD_PX = 600
     }

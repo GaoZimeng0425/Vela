@@ -34,7 +34,7 @@ interface DictationEngine {
 
 /** 听写此刻的状态 */
 sealed interface DictationState {
-    /** 空闲:按钮是白阶底的一粒胶囊 */
+    /** 空闲:按钮是一粒话筒(输入条里没字时实心,有字时白阶底) */
     data object Idle : DictationState
 
     /** 在听:录音中的底色,声纹条随音量([level] 0..1)跳动 */
