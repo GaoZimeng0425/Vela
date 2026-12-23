@@ -54,7 +54,7 @@ public struct ShellScriptRunner: ScriptRunning {
 
     /// `environment`:只给这一条命令的环境变量(密钥走这里,不写进命令行)
     public func run(command: String, environment: [String: String], timeout: Duration) async throws -> ScriptResult {
-        let target = await sandbox.launch(of: shell, command: command)
+        let target = try await sandbox.launch(of: shell, command: command)
         let process = try SystemProcess(
             executable: target.executable, arguments: target.arguments, currentDirectory: home,
             environment: environment, mergeOutput: true)
