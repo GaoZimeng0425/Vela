@@ -81,6 +81,8 @@ trap '[ -z "$stage" ] || rm -rf "$stage"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
+# 标记:这份缓存是克隆来的、还没 resolve 成功过。重跑时据此决定能否清掉重装。
+cloned="$wt/.build/.vela-cloned"
 source_note="冷装"
 if [ -e "$wt/.build/repositories" ] || [ -e "$wt/.build/checkouts" ] || [ -e "$wt/.build/workspace-state.json" ]; then
   source_note="沿用已有缓存"
@@ -88,21 +90,41 @@ elif [ -d "$main_wt/.build/repositories" ] && [ -d "$main_wt/.build/checkouts" ]
   [ -f "$main_wt/.build/workspace-state.json" ] &&
   cmp -s "$main_wt/Package.resolved" "$wt/Package.resolved"; then
   echo "📦 克隆主检出的依赖缓存…"
+  mkdir -p "$wt/.build" && : >"$cloned"
   if clone_cache; then
     source_note="克隆主检出缓存"
   else
     echo "⚠️  克隆或路径改写失败 — 清掉克隆出来的部分,退回冷装" >&2
-    rm -rf "$stage" "$wt/.build/repositories" "$wt/.build/checkouts" "$wt/.build/workspace-state.json"
+    rm -rf "$stage" "$wt/.build/repositories" "$wt/.build/checkouts" "$wt/.build/workspace-state.json" "$cloned"
   fi
   stage=""
 fi
 
 before=$(cksum "$wt/Package.resolved" 2>/dev/null || echo none)
 echo "📦 swift package resolve…"
-if ! (cd "$wt" && vela_limit "${VELA_RESOLVE_LIMIT:-900}" "swift package resolve" swift package resolve); then
+resolve() {
+  (cd "$wt" && vela_limit "${VELA_RESOLVE_LIMIT:-900}" "swift package resolve" swift package resolve)
+}
+rc=0
+resolve || rc=$?
+# 主检出正在编译时可能克隆到半成品:清掉冷装,只重试这一次。超时和被打断不重试。
+case "$rc" in
+  0 | 124 | 129 | 130 | 143) ;;
+  *)
+    if [ -f "$cloned" ]; then
+      echo "⚠️  用克隆来的缓存装依赖失败 — 清掉,冷装一次" >&2
+      rm -rf "$wt/.build/repositories" "$wt/.build/checkouts" "$wt/.build/workspace-state.json" "$cloned"
+      source_note="克隆失败后冷装"
+      rc=0
+      resolve || rc=$?
+    fi
+    ;;
+esac
+if [ "$rc" != 0 ]; then
   echo "❌ 依赖没装好。重跑: sh \"$main_wt/.githooks/worktree-setup.sh\" \"$wt\"" >&2
   exit 1
 fi
+rm -f "$cloned"
 if [ "$(cksum "$wt/Package.resolved" 2>/dev/null || echo none)" != "$before" ]; then
   echo "❌ resolve 改动了 Package.resolved — 依赖版本和仓库记录的不一致。" >&2
   echo "   查看: git -C \"$wt\" diff Package.resolved" >&2

@@ -2,7 +2,7 @@
 # 开工/收尾脚本(limits / worktree-setup / worktree-teardown / feat / feat-done)的自动化测试。
 #
 # 怎么跑:  sh .githooks/tests/worktree-scripts-test.sh
-# 要多久:  约 30 秒;总时限 VELA_TEST_LIMIT 秒(默认 90),到点杀掉、清理并返回 124。
+# 要多久:  约 40 秒;总时限 VELA_TEST_LIMIT 秒(默认 90),到点杀掉、清理并返回 124。
 # 依赖:    git、perl、cc、lsof(macOS,APFS)。
 # 隔离:    全部在 mktemp 的临时仓库里做(裸仓库当 origin + develop 主检出,假 swift、
 #          假 scripts/build-app.sh),HOME 与 git 全局配置也指到临时目录。
@@ -49,7 +49,11 @@ cat >"$T/bin/swift" <<'FAKE'
 #!/bin/sh
 echo "$PWD: $*" >>"$SWIFT_LOG"
 case "$1 $2" in
-  "package resolve") [ "${FAKE_RESOLVE:-ok}" = ok ] || exit 1 ;;
+  "package resolve")
+    case "${FAKE_RESOLVE:-ok}" in
+      fail) exit 1 ;;
+      half) [ ! -e .build/workspace-state.json ] || exit 1 ;;
+    esac ;;
   "test "*)
     case "${FAKE_TEST:-ok}" in
       fail) exit 1 ;;
@@ -97,7 +101,7 @@ make_repo() {
   printf '.build/\n.worktree/\n' >"$1/.gitignore"
   echo '{"pins":[]}' >"$1/Package.resolved"
   echo base >"$1/app.txt"
-  printf '#!/bin/sh\necho built >>"$BUILD_LOG"\n' >"$1/scripts/build-app.sh"
+  printf '#!/bin/sh\necho built >>"$BUILD_LOG"\n[ -z "${FAKE_BUILD_HOOK:-}" ] || sh "$FAKE_BUILD_HOOK"\n' >"$1/scripts/build-app.sh"
   chmod +x "$1/scripts/build-app.sh"
   git -C "$1" add -A && git -C "$1" commit -qm init && git -C "$1" branch main &&
     git -C "$1" remote add origin "$2" && git -C "$1" push -q origin develop main || exit 2
@@ -206,6 +210,24 @@ fake_cache "$WEIRD"
 : >"$PUSH_LOG"
 setup_case "setup: 路径含空格和正则特殊字符" "$WEIRD"
 
+begin "setup: 克隆到半成品时清掉冷装一次"
+add_wt "$MAIN" s3
+w="$MAIN/.worktree/s3"
+: >"$SWIFT_LOG"
+run env FAKE_RESOLVE=half sh "$MAIN/.githooks/worktree-setup.sh" "$w"
+check "rc=$rc" [ "$rc" = 0 ]
+check "没冷装" has "克隆失败后冷装"
+check "应正好 resolve 两次" [ "$(grep -c 'package resolve' "$SWIFT_LOG")" = 2 ]
+refute "标记没删" [ -e "$w/.build/.vela-cloned" ]
+
+begin "setup: 上次克隆后没成功过,重跑按克隆处理"
+add_wt "$MAIN" s4
+w="$MAIN/.worktree/s4"
+mkdir -p "$w/.build/checkouts" && echo '{}' >"$w/.build/workspace-state.json" && : >"$w/.build/.vela-cloned"
+run env FAKE_RESOLVE=half sh "$MAIN/.githooks/worktree-setup.sh" "$w"
+check "rc=$rc" [ "$rc" = 0 ]
+check "没冷装" has "克隆失败后冷装"
+
 begin "git feat: resolve 失败时仍成功且 worktree 保留"
 run env FAKE_RESOLVE=fail git -C "$MAIN" feat noresolve
 check "rc=$rc" [ "$rc" = 0 ]
@@ -253,11 +275,14 @@ mkfeat() {
 feat_done() { (cd "$MAIN" && git feat-done "$@"); }
 lock="$MAIN/.git/vela-feat-done.lock"
 head_of() { git -C "$1" rev-parse develop; }
+lock_free() {
+  perl -e 'use Fcntl ":flock"; open(my $f, ">>", $ARGV[0]) or die; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' -- "$lock"
+}
 not_merged() {
   check "应中止,rc=$rc" [ "$rc" != 0 ]
   check "develop 变了(合并了)" [ "$(head_of "$MAIN")" = "$dev" ]
   check "worktree 没了" [ -d "$MAIN/.worktree/$1" ]
-  refute "锁没释放" [ -e "$lock" ]
+  check "锁没释放" lock_free
 }
 
 begin "feat-done: 已修改未提交时中止"
@@ -287,25 +312,38 @@ run env FAKE_TEST=hang VELA_SWIFT_TEST_LIMIT=1 sh -c 'cd "$1" && git feat-done d
 not_merged d1
 check "没说停在哪" has "停在:swift test"
 
-begin "feat-done: 锁被活进程占用时中止,锁还在"
-"$T/sleeper" & holder=$!
-mkdir "$lock" && echo "$holder" >"$lock/pid"
+begin "feat-done: 锁被占用时中止"
+perl -e 'use Fcntl ":flock"; open(my $f, ">", $ARGV[0]) or die; flock($f, LOCK_EX) or die; print {$f} "$$\n"; close STDOUT; open(my $r, ">", "$ARGV[0].ready"); sleep 30' -- "$lock" >/dev/null 2>&1 &
+holder=$!
+n=0
+while [ ! -e "$lock.ready" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 run feat_done d1
 check "应中止" [ "$rc" != 0 ]
+check "没说被占用" has "另一个收尾正在跑"
 check "develop 变了" [ "$(head_of "$MAIN")" = "$dev" ]
-check "锁被动了" [ "$(cat "$lock/pid" 2>/dev/null)" = "$holder" ]
 kill "$holder"
 wait "$holder" 2>/dev/null
 
-begin "feat-done: 接管死进程的锁;成功后合并、清理、放锁、推送、部署"
-mkdir -p "$lock" && echo "$holder" >"$lock/pid"
+begin "feat-done: 同时起 5 个,只有一个进得去"
+pids=""
+for i in 1 2 3 4 5; do
+  (cd "$MAIN" && FAKE_TEST=hang VELA_SWIFT_TEST_LIMIT=4 git feat-done d1) >"$T/race.$i" 2>&1 &
+  pids="$pids $!"
+done
+for p in $pids; do wait "$p" 2>/dev/null; done
+check "应有 4 个被挡下" [ "$(grep -l '另一个收尾正在跑' "$T"/race.[1-5] | wc -l | tr -d ' ')" = 4 ]
+check "应只有 1 个进了测试门禁" [ "$(grep -l '测试门禁' "$T"/race.[1-5] | wc -l | tr -d ' ')" = 1 ]
+check "锁没释放" lock_free
+
+begin "feat-done: 上个进程死后留下的锁文件不挡路;成功后合并、清理、放锁、推送、部署"
+echo 999999 >"$lock"
 : >"$BUILD_LOG"
 run feat_done d1
 check "rc=$rc" [ "$rc" = 0 ]
 check "没合并" git -C "$MAIN" cat-file -e develop:d1.txt
 refute "worktree 还在" [ -e "$MAIN/.worktree/d1" ]
 refute "分支还在" git -C "$MAIN" show-ref --verify refs/heads/feature/d1
-refute "锁没释放" [ -e "$lock" ]
+check "锁没释放" lock_free
 check "origin/develop 不等于本地" [ "$(head_of "$ORIGIN")" = "$(head_of "$MAIN")" ]
 check "没调用部署脚本" grep -q built "$BUILD_LOG"
 
@@ -329,6 +367,50 @@ check "rc=$rc" [ "$rc" = 0 ]
 check "没合并" git -C "$MAIN" cat-file -e develop:d3.txt
 check "远端被改了" [ "$(head_of "$ORIGIN")" = "$remote" ]
 check "没提示没推送" has "没推送"
+
+begin "feat-done: 只恢复自己的 stash,别的会话的条目不动"
+git -C "$MAIN" pull -q --no-rebase origin develop || fail "同步远端失败"
+mkfeat s1stash
+echo other >>"$MAIN/app.txt" && git -C "$MAIN" stash push -qm other-before
+echo mine >>"$MAIN/app.txt"
+# 合并途中别的会话又压了一条,自己的那条不再是 stash@{0}
+printf 'cd "%s" && echo other2 >>app.txt && git stash push -qm other-during\n' "$MAIN" >"$T/hook.sh"
+run env VELA_SKIP_PUSH=1 FAKE_BUILD_HOOK="$T/hook.sh" sh -c 'cd "$1" && git feat-done s1stash' x "$MAIN"
+check "rc=$rc" [ "$rc" = 0 ]
+check "自己的改动没恢复" grep -qx mine "$MAIN/app.txt"
+refute "别人的改动被恢复进来了" grep -q other "$MAIN/app.txt"
+check "别人的条目应还剩 2 条" [ "$(git -C "$MAIN" stash list | grep -c other-)" = 2 ]
+refute "自己的条目没删" sh -c 'git -C "$1" stash list | grep -q auto-stash' x "$MAIN"
+
+begin "feat-done: 部署途中收到 TERM,改动已恢复"
+git -C "$MAIN" checkout -q -- app.txt && git -C "$MAIN" stash clear
+mkfeat s2stash
+echo mine >>"$MAIN/app.txt"
+printf 'kill -TERM "$(cat "%s")"\n' "$lock" >"$T/hook.sh"
+run env FAKE_BUILD_HOOK="$T/hook.sh" sh -c 'cd "$1" && git feat-done s2stash' x "$MAIN"
+check "应按信号退出,rc=$rc" [ "$rc" = 143 ]
+check "改动没恢复" grep -qx mine "$MAIN/app.txt"
+check "stash 里还有残留" [ -z "$(git -C "$MAIN" stash list)" ]
+check "锁没释放" lock_free
+
+begin "feat-done: 合并停在冲突时不叠改动,提示 stash SHA"
+git -C "$MAIN" checkout -q -- app.txt
+mkfeat s3stash
+echo theirs >"$MAIN/.worktree/s3stash/app.txt"
+git -C "$MAIN/.worktree/s3stash" commit -qam theirs
+# 让 develop 也改同一个文件,制造冲突
+add_wt "$MAIN" s4stash
+echo ours >"$MAIN/.worktree/s4stash/app.txt"
+git -C "$MAIN/.worktree/s4stash" commit -qam ours
+git -C "$MAIN" merge -q --no-ff feature/s4stash -m "Merge feature/s4stash into develop" >/dev/null 2>&1 || fail "造冲突基底失败"
+echo dirty >>"$MAIN/s2stash.txt"
+run feat_done s3stash
+check "应失败" [ "$rc" != 0 ]
+sha=$(git -C "$MAIN" rev-parse stash@{0})
+check "没提示 SHA" has "stash apply $sha"
+refute "改动被叠到冲突上了" grep -qx dirty "$MAIN/s2stash.txt"
+git -C "$MAIN" merge --abort
+git -C "$MAIN" stash drop -q
 
 begin "推送: 从头到尾只推过 develop,origin/main 未动"
 check "origin/main 变了" [ "$(git -C "$ORIGIN" rev-parse main)" = "$origin_main" ]

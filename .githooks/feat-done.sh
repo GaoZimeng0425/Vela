@@ -48,47 +48,72 @@ fi
 . "$main_wt/.githooks/limits.sh"
 
 # ── 互斥:两个收尾同时跑会抢主检出的 stash / checkout / merge ──
-# 锁是共享 git 目录里的一个目录(mkdir 原子),里面记持有者 pid。
+# 锁是对共享 git 目录里一个文件的 flock,挂在本进程的 fd 9 上:原子、进程一死内核
+# 就放,没有「接管死锁」这一步,也就没有竞态。文件内容只是给人看的持有者 pid,不删。
 common=$(git -C "$main_wt" rev-parse --git-common-dir)
 case "$common" in /*) ;; *) common="$main_wt/$common" ;; esac
 lock="$common/vela-feat-done.lock"
 
-release_lock() {
-  if [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ]; then
-    rm -rf "$lock"
+flock_fd9() {
+  perl -e 'use Fcntl ":flock"; open(my $f, ">&=", 9) or die "fd 9: $!\n"; exit(flock($f, $ARGV[0] eq "lock" ? LOCK_EX | LOCK_NB : LOCK_UN) ? 0 : 1)' -- "$1"
+}
+
+exec 9>>"$lock"
+if ! flock_fd9 lock; then
+  holder=$(cat "$lock" 2>/dev/null || true)
+  echo "✋ 另一个收尾正在跑(pid ${holder:-未知})— 中止,等它结束再来。" >&2
+  echo "   查是谁占着: lsof \"$lock\"" >&2
+  exit 1
+fi
+echo "$$" >"$lock"
+
+# ── 主检出的 stash:栈与别的会话共享,按自己的唯一标记认条目,绝不裸 pop ──
+stash_mark=""
+
+stash_hint() {
+  echo "    你的改动完整保留在 stash $1 里。" >&2
+  echo "    处理完后手动恢复:git -C \"$main_wt\" stash apply $1" >&2
+  echo "    查看:git -C \"$main_wt\" stash show -p $1;恢复后在 git stash list 里找到它再 drop。" >&2
+}
+
+# 正常路径与退出处理都走这里;先清标记,最多恢复一次。
+restore_stash() {
+  [ -n "$stash_mark" ] || return 0
+  rs_mark=$stash_mark
+  stash_mark=""
+  rs_sha=$(git -C "$main_wt" stash list --format='%H %gs' | grep -F -- "$rs_mark" | awk '{print $1; exit}')
+  [ -n "$rs_sha" ] || return 0
+  echo "📦 恢复主检出 stash..."
+  # 合并停在一半、或工作区已有别的改动:不往上叠。后者也保证下面的 reset --hard
+  # 只会丢掉刚 apply 出来的内容。
+  if [ -f "$(git -C "$main_wt" rev-parse --absolute-git-dir)/MERGE_HEAD" ] ||
+    [ -n "$(git -C "$main_wt" ls-files -u)" ] ||
+    ! git -C "$main_wt" diff --quiet || ! git -C "$main_wt" diff --cached --quiet; then
+    echo "⚠️  主检出停在合并一半或还有别的改动 — 没有自动恢复。" >&2
+    stash_hint "$rs_sha"
+    return 0
+  fi
+  if git -C "$main_wt" stash apply -q "$rs_sha"; then
+    rs_ref=$(git -C "$main_wt" stash list --format='%H %gd' | awk -v h="$rs_sha" '$1==h{print $2; exit}')
+    [ -z "$rs_ref" ] || git -C "$main_wt" stash drop -q "$rs_ref"
+  else
+    # 冲突时工作区是半应用状态,比冲突本身更迷惑:退回干净树,条目还在。
+    git -C "$main_wt" reset --hard HEAD -q
+    echo "" >&2
+    echo "⚠️  恢复冲突,已还原为干净工作区。" >&2
+    stash_hint "$rs_sha"
   fi
 }
 
-lock_tries=0
-until mkdir "$lock" 2>/dev/null; do
-  lock_tries=$((lock_tries + 1))
-  if [ "$lock_tries" -gt 3 ]; then
-    echo "✋ 抢不到收尾锁 $lock — 中止。" >&2
-    exit 1
-  fi
-  holder=$(cat "$lock/pid" 2>/dev/null || true)
-  if [ -z "$holder" ]; then
-    sleep 1 # 对方可能刚建好目录还没写 pid
-    holder=$(cat "$lock/pid" 2>/dev/null || true)
-  fi
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-    echo "✋ 另一个收尾正在跑(pid $holder: $(ps -o command= -p "$holder"))— 中止,等它结束再来。" >&2
-    echo "   确认那个进程与收尾无关时: rm -rf \"$lock\"" >&2
-    exit 1
-  fi
-  # 持有者已死:先改名再删,避免删掉别人刚抢到的新锁。
-  if mv "$lock" "$lock.stale.$$" 2>/dev/null; then
-    if [ "$(cat "$lock.stale.$$/pid" 2>/dev/null || true)" = "$holder" ]; then
-      rm -rf "$lock.stale.$$"
-    else
-      mv "$lock.stale.$$" "$lock"
-    fi
-  fi
-done
-trap release_lock EXIT
+on_exit() {
+  set +e # 终端断开时 echo 会失败,不能因此跳过恢复和放锁
+  trap '' INT TERM HUP
+  restore_stash
+  flock_fd9 unlock
+}
+trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-echo "$$" >"$lock/pid"
 
 # Locate the worktree checked out on this branch (if any).
 wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
@@ -168,7 +193,7 @@ elif [ -n "$wt" ]; then
   case " $plan " in
     *" swift "*)
       echo "🧪 测试门禁:在 worktree 跑 swift test…"
-      if ! (cd "$wt" && vela_limit "${VELA_SWIFT_TEST_LIMIT:-2700}" "swift test" swift test --quiet); then
+      if ! (cd "$wt" && vela_limit "${VELA_SWIFT_TEST_LIMIT:-2700}" "swift test" swift test --quiet 9>&-); then
         echo "" >&2
         echo "❌ swift test 未过 — 中止合并,worktree 与分支原样保留。" >&2
         echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
@@ -183,7 +208,7 @@ elif [ -n "$wt" ]; then
           && ANDROID_HOME="$gate_android_home" \
           && export JAVA_HOME ANDROID_HOME \
           && vela_limit "${VELA_GRADLE_LIMIT:-1800}" "gradle 单元测试" \
-            sh ./gradlew :app:testDebugUnitTest --console=plain); then
+            sh ./gradlew :app:testDebugUnitTest --console=plain 9>&-); then
       echo "" >&2
       echo "❌ gradle 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
       echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
@@ -197,32 +222,22 @@ else
 fi
 
 # ── 自动 stash 舞步:主检出脏了不挡路,合并完原样恢复 ──
-stash_created=0
 if ! git -C "$main_wt" diff --quiet 2>/dev/null || ! git -C "$main_wt" diff --cached --quiet 2>/dev/null; then
   echo "📦 主检出有未提交改动 — 自动 stash,合并后恢复"
-  git -C "$main_wt" stash push -m "feat-done auto-stash ($branch)"
-  stash_created=1
+  # 标记先记下再 push:push 途中来信号,退出处理也认得出这一条。
+  stash_mark="feat-done auto-stash ($branch) $$-$(date +%s)"
+  git -C "$main_wt" stash push -m "$stash_mark"
 fi
 
 merge_ok=0
-if git -C "$main_wt" checkout develop && git -C "$main_wt" merge --no-ff "$branch" -m "Merge $branch into develop"; then
+# 9>&-:构建起的常驻进程不该继承锁。
+if git -C "$main_wt" checkout develop && git -C "$main_wt" merge --no-ff "$branch" -m "Merge $branch into develop" 9>&-; then
   merge_ok=1
   echo "✅ merged $branch → develop (--no-ff)"
 fi
 
 # stash 恢复无条件尝试 —— merge/构建失败也不能吞掉用户的暂存改动。
-if [ "$stash_created" = 1 ]; then
-  echo "📦 恢复主检出 stash..."
-  if ! git -C "$main_wt" stash pop; then
-    # pop 冲突时工作区是半应用状态(冲突标记 + 部分文件已暂存),留着比冲突本身更迷惑:
-    # 退回干净树;pop 失败时 stash 条目本就被保留,内容一点不丢。
-    git -C "$main_wt" reset --hard HEAD -q
-    echo "" >&2
-    echo "⚠️  stash pop 冲突,已还原为干净工作区 — 你的改动完整保留在 stash@{0} 里。" >&2
-    echo "    稍后手动恢复:git -C \"$main_wt\" stash pop  然后解冲突" >&2
-    echo "    查看:git -C \"$main_wt\" stash show -p" >&2
-  fi
-fi
+restore_stash
 
 if [ "$merge_ok" != 1 ]; then
   echo "❌ merge 失败(见上)— worktree 与分支保留,修复后重试 git feat-done $name" >&2
@@ -271,7 +286,7 @@ push_develop() {
     return 0
   fi
   echo "⬆️  develop 领先 origin/develop $ahead 个提交,落后 $behind 个"
-  git -C "$main_wt" log --oneline origin/develop..develop
+  git -C "$main_wt" --no-pager log --oneline origin/develop..develop
   if [ "$behind" -gt 0 ]; then
     echo "⚠️  远端有本地没有的提交 — 没推送。先同步 develop,再: $manual" >&2
     return 0
