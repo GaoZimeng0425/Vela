@@ -6,7 +6,7 @@ import SwiftUI
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
 /// 不用系统菜单:它会把后面卡片的颜色透上来;自绘的底与输入卡片同一张玻璃(RaisedGlassCard),样子照 ZCode 的模式菜单。
 /// 下拉单与「点别处收起」画在对话窗口内容那一层(见 ChatView.permissionMenuLayer),这里只管胶囊、把自己的位置报上去。
-/// 只管当面发起的任务;定时、Webhook 起头的任务始终按「标准」。每次启动回到「标准」,这里不存档。
+/// 只管当面发起的任务;定时、Webhook 起头的任务始终按「标准」。选了就存下(PermissionModeStore),重启后仍是这一档。
 struct PermissionOptionsMenu: View {
     @ObservedObject var options: PermissionOptions
     /// 下拉单开没开(对话窗口内容持有:点别处、切走窗口、按 Esc 都在那边收起)
@@ -31,8 +31,8 @@ struct PermissionOptionsMenu: View {
         // 下拉单开着时胶囊保持悬停的样子(isOn)
         .buttonStyle(CapsuleButtonStyle(fill: DesignTokens.Colors.fillHover, isOn: isOpen))
         .anchorPreference(key: PermissionMenuAnchorKey.self, value: .bounds) { $0 }
-        // 「定时与 Webhook 起头的任务始终按标准、每次启动回标准」原先写在系统菜单脚注里;下拉单照 ZCode 不带脚注,挪到这里
-        .help("权限档:\(options.mode.title)——\(options.mode.detail)。定时与 Webhook 起头的任务始终按「标准」;每次启动回到「标准」")
+        // 「定时与 Webhook 起头的任务始终按标准」原先写在系统菜单脚注里;下拉单照 ZCode 不带脚注,挪到这里
+        .help("权限档:\(options.mode.title)——\(options.mode.detail)。定时与 Webhook 起头的任务始终按「标准」")
         .accessibilityLabel("权限档")
         .accessibilityValue(options.mode.title)
     }
@@ -65,18 +65,19 @@ struct PermissionMenuAnchorKey: PreferenceKey {
     }
 }
 
-/// 权限档的下拉单(照 ZCode 的模式菜单):底与输入卡片同一张玻璃,每档一行——图标、档名、一句说明,选中的那行右侧打勾。
-/// 上下键移动的高亮与指针悬停共用同一行
+/// 权限档的下拉单(照 ZCode 的模式菜单):外壳、位置与行的尺寸同命令弹窗(ComposerPopupShell),
+/// 每档一行——图标、档名、一句说明,选中的那行右侧打勾。上下键移动的高亮与指针悬停共用同一行
 struct PermissionMenuList: View {
     @ObservedObject var options: PermissionOptions
     @Binding var highlighted: Int
+    var maxHeight = ComposerPopup.maxHeight
     let pick: (PermissionMode) -> Void
 
     var body: some View {
-        VStack(spacing: 2) {
+        ComposerPopupShell(selection: highlighted, maxHeight: maxHeight) {
             ForEach(Array(PermissionMode.allCases.enumerated()), id: \.offset) { index, mode in
                 Button { pick(mode) } label: {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: ComposerPopup.rowSpacing) {
                         Image(systemName: PermissionOptionsMenu.symbol(for: mode))
                             .font(DesignTokens.Typography.iconMd)
                             .frame(width: 18, height: 18)
@@ -84,7 +85,7 @@ struct PermissionMenuList: View {
                             .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐
@@ -93,30 +94,14 @@ struct PermissionMenuList: View {
                             .foregroundStyle(.secondary)
                             .opacity(mode == options.mode ? 1 : 0)
                     }
-                    .padding(.top, 8)
-                    .padding(.bottom, 8)
-                    .padding(.leading, 8)
-                    .padding(.trailing, 10)
-                    .contentShape(Rectangle())
+                    .composerPopupRow()
                 }
                 .buttonStyle(.plain)
                 .background(MenuRowHighlight(isOn: highlighted == index))
                 .onHover { over in if over { highlighted = index } }
+                .id(index)
             }
         }
-        .padding(4)
-        // 底与输入卡片同一张玻璃(DESIGN.md「纵深」第 2 层):从输入卡片弹出,与它同一模块、颜色一致;圆角取下拉单的 md 档
-        .modifier(RaisedGlassCard(radius: DesignTokens.Radius.md))
-    }
-}
-
-/// 下拉单里一行的高亮底(悬停与上下键共用同一行)
-struct MenuRowHighlight: View {
-    let isOn: Bool
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: DesignTokens.Radius.sm, style: .continuous)
-            .fill(isOn ? DesignTokens.Colors.fillHover : .clear)
     }
 }
 

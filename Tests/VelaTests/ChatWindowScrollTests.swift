@@ -7,14 +7,14 @@ import TestWaits
 @testable import Vela
 
 /// 对话窗口的消息列表往哪儿滚(判定的纯逻辑在 ChatScrollFollowTests):发出的话贴到可视范围顶部,该在的位置保持住。
-/// 滚动位置从外面读不到,比的是画面——同一台机器上离屏渲染是确定的,位置一样像素就一样。不断言具体颜色。
+/// 比的是消息列表那一块的画面(见 ChatWindowFixture.list)——同一台机器上离屏渲染是确定的,位置一样像素就一样。不断言具体颜色。
 /// 消息列表跟会话投影走(同 ChatWindowLayoutTests 的做法):行从会话折出来
 @MainActor
 @Suite("对话窗口滚动位置", .timeLimit(.minutes(3)))
 struct ChatWindowScrollTests {
     private let size = NSSize(width: 440, height: 580)
 
-    /// 顶栏占 0–64,下沿系统还画一条线。出图从 70 行起比,避开它
+    /// 顶栏占 0–64,出图从 70 行起比
     private let belowHeader: CGFloat = 70
     /// 窗高 580 时输入卡片占 476–568
     private let composerTop: CGFloat = 476
@@ -205,10 +205,10 @@ struct ChatWindowScrollTests {
         /// 等画面连着两帧一样再出图(最多 6 秒;还没停下来就用手上这一帧,并记一条,免得「一样」的断言莫名其妙地失败)。
         /// 带动画的件(「进行中」那三个点、转圈的工具调用)在跑时画面永远停不下来:这类出图别开着运行态
         func shot() async throws -> Shot {
-            var frame = try Shot(window.contentView!)
+            var frame = try Shot(ChatWindowFixture.list(in: window))
             for _ in 0..<20 {
                 try await Task.sleep(for: .seconds(0.3))
-                let next = try Shot(window.contentView!)
+                let next = try Shot(ChatWindowFixture.list(in: window))
                 if next.bytes == frame.bytes { return next }
                 frame = next
             }

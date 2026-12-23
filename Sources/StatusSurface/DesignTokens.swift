@@ -66,12 +66,6 @@ public enum DesignTokens {
             /// colors.glass.shade-bottom · rgba(0, 0, 0, 0.55)
             public static let shadeBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.55)
 
-            /// colors.glass.raised-top · rgba(0, 0, 0, 0.36)
-            public static let raisedTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.36)
-
-            /// colors.glass.raised-bottom · rgba(0, 0, 0, 0.46)
-            public static let raisedBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.46)
-
             /// colors.glass.highlight · rgba(255, 255, 255, 0.16)
             public static let highlight = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.16)
 

@@ -53,36 +53,45 @@ public struct GlassCard: ViewModifier {
     }
 }
 
-/// 浮在玻璃上的卡(DESIGN.md 的第 2 层):对话窗口的输入卡片用它。底下压着滚过的内容,
-/// 与玻璃面同一种薄材质(身后的桌面透过它看得见),叠色比它所在处的玻璃浅一档、亮一点,投影小一号。从输入卡片弹出的下拉单
-/// (权限档菜单、命令弹窗)也用它,圆角取 md 档。
-/// 这层材质只取窗口后面的内容,取不到同一扇窗口里压在它下面的消息(2026-12-17 实测;材质换薄、叠色调淡、
-/// 窗口底玻璃退回 AppKit 都试过),所以滚到它下面的内容一概透不出来,靠系统的滚动边缘过渡糊开。
-/// 下拉单压在消息上时也是这样:窗口里的消息透不上来,不会透字;身后的桌面会糊着透出一点,和输入卡片一样
+/// 浮在玻璃上的层(DESIGN.md 的第 2 层):对话窗口的输入卡片,和从它弹出的下拉单(权限档下拉单、命令弹窗)。
+/// 底是系统的 Liquid Glass:它取得到同一扇窗口里压在下面的内容(滚过的消息糊着透上来),`.ultraThinMaterial` 取不到,
+/// 只取窗口后面的桌面,再压一层黑就是独立的一块深灰。边、受光与投影都由系统画,这里不再叠颜色、不描边、不另画投影。
+/// 圆角只在这里定:输入卡片与下拉单是同一个模块,圆角一致
 public struct RaisedGlassCard: ViewModifier {
-    public static let shadowRadius: CGFloat = 10
-    public static let shadowOffsetY: CGFloat = 4
-    /// 投影的颜色:黑 18%
-    public static let shadowColor = Color.black.opacity(0.18)
+    public nonisolated static let radius = DesignTokens.Radius.xl
+    public nonisolated static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
-    public var radius: CGFloat
-
-    public init(radius: CGFloat = DesignTokens.Radius.xl) {
-        self.radius = radius
-    }
+    public init() {}
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content.background {
-            // 整叠裁进同一个圆角:哪一层都出不了卡的边
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                LinearGradient(colors: [DesignTokens.Colors.Glass.raisedTop, DesignTokens.Colors.Glass.raisedBottom],
-                               startPoint: .top, endPoint: .bottom)
-                shape.strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1)
+        content.glassEffect(.regular, in: Self.shape)
+    }
+}
+
+/// 条(对话窗口的顶栏、设置窗口的标题栏)底下的一层:系统的 Liquid Glass,往下渐渐没入。内容滚到条底下时先糊开、再淡掉,没有边。
+/// macOS 27 自带的滚动边缘过渡不够用(27.3 实测):它在条的下沿齐齐切断,还画一道 0.5pt 的线,
+/// `scrollEdgeEffectStyle` 的几种样式、`scrollEdgeEffectHidden`、窗口的 `titlebarSeparatorStyle` 都去不掉
+public struct FadingBarGlass: View {
+    /// 从实到虚的那一段有多高
+    private static let fade = DesignTokens.Spacing.xl
+    /// 伸到条的下沿以下多少:够把边化开,又不罩住紧挨着条的第一行字
+    private static let overhang = DesignTokens.Spacing.sm
+    /// 玻璃的四边再往外伸一截:系统给玻璃画的亮边落在看得见的范围外面
+    private static let rim = DesignTokens.Spacing.xxl
+
+    public init() {}
+
+    public var body: some View {
+        Color.clear
+            .glassEffect(.regular, in: Rectangle().inset(by: -Self.rim))
+            .padding(.bottom, -Self.overhang)
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+                }
+                .padding(.bottom, -Self.overhang)
             }
-            .clipShape(shape)
-            .shadow(color: Self.shadowColor, radius: Self.shadowRadius, y: Self.shadowOffsetY)
-        }
+            .allowsHitTesting(false)
     }
 }

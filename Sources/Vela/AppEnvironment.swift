@@ -386,11 +386,13 @@ final class AppEnvironment: ObservableObject {
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
-        // 权限档与「始终允许」清单(ADR-0025):档位只在内存里,启动即「标准」;清单启动时读一次(读盘在主线程上同步做,
+        // 权限档与「始终允许」清单(ADR-0025):都在启动时读一次,档位接着用上次选的(读盘在主线程上同步做,
         // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
         let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
         let loadedRules = permissionStore.load()
-        let permissionState = PermissionState(alwaysRules: Set(loadedRules.rules))
+        let permissionMode = PermissionModeStore(defaults: .standard)
+        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules))
+        permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
             chatFeed.addNotice(text)

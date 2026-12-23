@@ -293,7 +293,7 @@ struct PhoneConversationSourceTests {
         let rig = try Rig()
         let standard = rig.source.snapshot()
         #expect(standard.permissionMode == .standard)
-        #expect(standard.permissionOptions.map(\.label) == ["标准", "自动放行", "只读规划"])
+        #expect(standard.permissionOptions.map(\.label) == ["只读规划", "标准", "自动放行"])
         #expect(standard.permissionOptions.first { $0.mode == .readOnly }?.detail == PermissionMode.readOnly.detail)
 
         rig.permissions.setMode(.autoApprove)
