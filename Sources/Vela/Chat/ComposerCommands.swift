@@ -190,7 +190,7 @@ extension AppEnvironment: ComposerCommandTarget {
     }
 }
 
-/// 打开设置窗口的唯一一条路:对话窗口的 /settings、/model 与两处菜单的「设置…」都走它。
+/// 打开设置窗口:对话窗口的 /settings、/model 与两处菜单的「设置…」都走它。
 /// 设置是 SwiftUI 的 Window 场景,openWindow 只在场景里的视图拿得到,
 /// 菜单栏的图标与菜单一出现就把它登记到这里(`registersSettingsOpener()`)。还没登记时什么都不做
 @MainActor
