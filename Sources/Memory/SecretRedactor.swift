@@ -131,7 +131,9 @@ public enum SecretRedactor {
         var cursor = text.startIndex
         while let start = text.range(of: begin, range: cursor..<text.endIndex) {
             workload?.record(scanned: text.utf16.distance(from: cursor, to: start.upperBound))
-            let labelEnd = text.range(of: "-----", range: start.upperBound..<(text.index(start.upperBound, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex))
+            let labelEnd = text.range(
+                of: "-----",
+                range: start.upperBound..<(text.index(start.upperBound, offsetBy: 64, limitedBy: text.endIndex) ?? text.endIndex))
             guard let labelEnd, text[start.upperBound..<labelEnd.lowerBound].contains("PRIVATE KEY") else {
                 result += text[cursor..<start.upperBound]
                 cursor = start.upperBound

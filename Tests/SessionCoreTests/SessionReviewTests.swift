@@ -104,12 +104,14 @@ struct SessionReviewAppendTests {
         var wrongToolKind = ToolMessageSource(callId: "c1")
         wrongToolKind.kind = "model"
         #expect(throws: SessionError.self) {
-            try log.append(.toolResult(ToolResultData(turn: 0, step: 0, message: ToolResultMessage(id: "t", content: [], source: wrongToolKind))), surfaceOp: .append)
+            try log.append(.toolResult(ToolResultData(turn: 0, step: 0, message: ToolResultMessage(id: "t", content: [], source: wrongToolKind))),
+                           surfaceOp: .append)
         }
         var wrongSystemKind = SystemPromptMessageSource()
         wrongSystemKind.kind = "user"
         #expect(throws: SessionError.self) {
-            try log.append(.systemMessage(SystemMessageData(turn: 0, step: 0, message: SystemMessage(id: "s", content: [], source: wrongSystemKind))), surfaceOp: .append)
+            try log.append(.systemMessage(SystemMessageData(turn: 0, step: 0, message: SystemMessage(id: "s", content: [], source: wrongSystemKind))),
+                           surfaceOp: .append)
         }
         #expect(log.seq.value == 0)
     }

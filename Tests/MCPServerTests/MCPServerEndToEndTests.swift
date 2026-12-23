@@ -389,7 +389,10 @@ struct MCPServerEndToEndTests {
 
         // 另一份缓存:再问一次登录 shell
         let fresh = LoginShellPath()
-        await #expect(throws: MCPClientError.commandNotFound("no-such-lab-server", searched: URL(fileURLWithPath: fixture).deletingLastPathComponent().path + ":/usr/bin:/bin")) {
+        await #expect(throws: MCPClientError.commandNotFound(
+            "no-such-lab-server",
+            searched: URL(fileURLWithPath: fixture).deletingLastPathComponent().path + ":/usr/bin:/bin"
+        )) {
             _ = try await fresh.resolve("no-such-lab-server", environment: environment)
         }
         // 带路径的命令不问 shell:不是可执行文件就是找不到

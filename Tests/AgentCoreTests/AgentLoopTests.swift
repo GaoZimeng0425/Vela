@@ -210,7 +210,9 @@ struct AgentLoopTests {
             #expect(session.events(of: "vela/observation").count == 1)
             #expect(session.events(of: "assistant/attempt").count == 1)
             #expect(session.kinds.last == "turn/end")
-            if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data { #expect(end.reason == .error(LlmFailure(message: LoopAborted.modelErrorReason, code: "UNKNOWN"))) }
+            if case .turnEnd(let end)? = session.events(of: "turn/end").last?.data {
+                #expect(end.reason == .error(LlmFailure(message: LoopAborted.modelErrorReason, code: "UNKNOWN")))
+            }
         }
     }
 

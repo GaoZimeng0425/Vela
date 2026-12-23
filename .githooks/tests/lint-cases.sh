@@ -227,9 +227,11 @@ if [ -n "$real_lint" ]; then
   printf 'let s = "%s"\n' "$(pad 200)" >"$L/Sources/Text.swift"
   printf 'let %s = 1\n' "$(pad 153)" >"$L/Sources/Long.swift"
   cp "$L/Sources/Long.swift" "$L/Tests/LongTest.swift"
+  printf 'f("k", %s)\n' "$(pad 170)" >"$L/Sources/Quoted.swift"
   run env PATH="$(dirname "$real_lint"):/usr/bin:/bin" sh -c 'cd "$1" && swiftlint lint --strict --quiet' x "$L"
   check "超长行没被拦" has "Long.swift:1:1: error"
   check "测试目录里的超长行没被拦" has "LongTest.swift:1:1: error"
+  check "短字符串后面的长代码没被拦" has "Quoted.swift:1:1: error"
   check "刚好 160 被误拦" hasnt "Ok.swift"
   check "长字符串被误拦" hasnt "Text.swift"
 else

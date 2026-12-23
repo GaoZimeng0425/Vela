@@ -8,7 +8,8 @@ import Testing
 /// 屏幕观察渲染:给模型读的文本(ref 清单/焦点/选区/窗口文字/预算/注入防护)。
 @Suite("ScreenSensor", .timeLimit(.minutes(1)))
 struct ScreenSensorTests {
-    private func element(_ ref: String, _ role: String, _ label: String, value: String = "", focused: Bool = false, pressable: Bool = false) -> AXSnapshot.Element {
+    private func element(_ ref: String, _ role: String, _ label: String, value: String = "",
+                         focused: Bool = false, pressable: Bool = false) -> AXSnapshot.Element {
         AXSnapshot.Element(ref: ref, role: role, label: label, value: value,
                            frame: CGRect(x: 100, y: 200, width: 40, height: 20), focused: focused,
                            isTextInput: role == "AXTextField", pressable: pressable)

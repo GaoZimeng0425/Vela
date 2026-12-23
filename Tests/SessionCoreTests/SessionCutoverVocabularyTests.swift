@@ -197,7 +197,10 @@ struct TurnBoundaryProjectionTests {
         #expect(afterTurnEnd == TurnBoundaryState(openTurnStartSeq: nil, lastStepStartSeq: 6,
                                                   lastStepBoundary: StepBoundaryMark(kind: .end, seq: 9), lastTurn: 7))
         // 别的事件原样返回传入的状态(同引用规矩):消息、收件口、不认识的收尾原因都不动它。
-        for untouched in [event(11, .userMessage(makeUser("你好"))), event(12, .toolCall(ToolCallData(turn: 8, step: 0, callId: "c", name: "n", arguments: "{}")))] {
+        for untouched in [
+            event(11, .userMessage(makeUser("你好"))),
+            event(12, .toolCall(ToolCallData(turn: 8, step: 0, callId: "c", name: "n", arguments: "{}")))
+        ] {
             #expect(try projection.apply(afterTurnEnd, event: untouched) == afterTurnEnd)
         }
         let closedByUnknown = try projection.apply(

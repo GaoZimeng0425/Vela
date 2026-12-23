@@ -232,7 +232,9 @@ struct ShellSecretRewriter {
                 let refs = SecretRef.all(in: line)
                 let plain = line.replacing(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/, with: "")
                 nested = nested || ["$(", "`", "${", "$["].contains(where: plain.contains)
-                if heredoc.quoted || nested || unsure || line.contains("\\⟦"), let ref = refs.first { throw Refused(ref: ref, reason: heredoc.quoted ? .quotedHeredoc : .unclear) }
+                if heredoc.quoted || nested || unsure || line.contains("\\⟦"), let ref = refs.first {
+                    throw Refused(ref: ref, reason: heredoc.quoted ? .quotedHeredoc : .unclear)
+                }
                 output += SecretRef.replacing(in: line) { "${\(Self.variable(for: $0))}" }
                 position = end
                 if position < source.count { copy(1) }
