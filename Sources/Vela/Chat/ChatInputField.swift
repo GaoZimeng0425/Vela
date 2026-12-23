@@ -20,6 +20,8 @@ struct ChatInputField: NSViewRepresentable {
     @Binding var height: CGFloat
     /// 「/ 与 $ 命令弹窗」:上报光标前的文字与失焦,弹窗开着时把上下键、回车、Tab、Esc 交给它(nil = 不接)
     var menu: ComposerMenuModel?
+    /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)
+    var isCovered = false
 
     static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
     static let maxLines: CGFloat = 6
@@ -57,9 +59,12 @@ struct ChatInputField: NSViewRepresentable {
             if let menu, menu.state.isOpen { DispatchQueue.main.async { menu.close() } }
             DispatchQueue.main.async { coordinator.recalculateHeight() } // 不在视图更新中改高度状态
         }
+        if coordinator.isCovered != isCovered {
+            DispatchQueue.main.async { coordinator.setCovered(isCovered) } // 不在视图更新中改焦点
+        }
         if coordinator.lastFocusToken != focusToken {
             coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async { textView.window?.makeFirstResponder(textView) }
+            DispatchQueue.main.async { coordinator.takeFocus() }
         }
         textView.needsDisplay = true
     }
@@ -71,9 +76,38 @@ struct ChatInputField: NSViewRepresentable {
         var lastFocusToken = -1
         /// 正在由程序改字(updateNSView):这期间的文字、光标变化不上报给命令弹窗
         var isProgrammatic = false
+        private(set) var isCovered = false
+        /// 揭开后要不要把焦点还给输入框:盖上时它有焦点,或盖着时有人替它请过焦点(开窗、语音识别出字)
+        private var refocusWhenUncovered = false
 
         init(_ parent: ChatInputField) {
             self.parent = parent
+        }
+
+        /// 盖上:交出焦点,并改成不可选中——AppKit 不给不可选中的输入框焦点(点、Tab、切回窗口都一样),键盘到不了它
+        func setCovered(_ covered: Bool) {
+            guard let textView, covered != isCovered else { return }
+            isCovered = covered
+            if covered {
+                if textView.hasMarkedText() { // 输入法还在组字:照已经打出来的样子留下,别随焦点一起没了
+                    textView.unmarkText()
+                    textView.inputContext?.discardMarkedText()
+                    parent.text = textView.string
+                }
+                refocusWhenUncovered = textView.window?.firstResponder === textView
+                if refocusWhenUncovered { textView.window?.makeFirstResponder(nil) }
+                textView.isSelectable = false // 连同不可编辑
+            } else {
+                textView.isEditable = true // 连同可选中
+                if refocusWhenUncovered { takeFocus() }
+                refocusWhenUncovered = false
+            }
+        }
+
+        /// 焦点给输入框;被盖着时先记下,揭开再给
+        func takeFocus() {
+            guard let textView else { return }
+            if isCovered { refocusWhenUncovered = true } else { textView.window?.makeFirstResponder(textView) }
         }
 
         func textDidChange(_ notification: Notification) {

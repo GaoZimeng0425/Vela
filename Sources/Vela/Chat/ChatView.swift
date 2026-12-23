@@ -17,7 +17,7 @@ struct ChatView: View {
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
     let onClose: () -> Void
-    /// 任务卡上的放行、停止与读步骤全文(组装根接线;默认不出按钮)
+    /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
     var permissions: PermissionOptions?
@@ -46,6 +46,10 @@ struct ChatView: View {
         messageList
             .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
             .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
+            .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks) {
+                composerMenu?.close()
+                permissionMenu.isOpen = false
+            })
             // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
             // GlassCard 只画底:滚过的消息内容自己裁进圆角
@@ -195,15 +199,14 @@ struct ChatView: View {
         }
     }
 
-    /// 跑着的时候这一轮末尾的那一行:主 Agent 在等放行就出放行条(与任务卡上同一套零件,ADR-0037 第 5 条),
-    /// 不然是「进行中」。放行条自己观察放行中心,挂出来、收回去都跟着变
-    private var runningIndicator: some View { MainApprovalIndicator(approvals: taskActions.approvals) }
+    /// 跑着的时候这一轮末尾的那一行「进行中」。主 Agent 在等放行时也是它:要答的在审批卡上(ApprovalCover)
+    private var runningIndicator: some View { TypingIndicator() }
 
     /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
     @ViewBuilder
     private func row(_ message: ChatFeed.Message) -> some View {
         if case .task(let taskID) = message.kind {
-            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions,
+            TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions, offersApproval: false,
                         onExpansionChange: { open in toggleHistory("task-\(taskID)", open: open) })
                 .id(message.id)
         } else {
@@ -371,10 +374,17 @@ struct ChatView: View {
 
     // MARK: - 输入卡片
 
+    /// 有审批在等时审批卡盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——草稿、光标、录音都留着
     private var inputCard: some View {
+        WaitingApprovals(approvals: taskActions.approvals) { waiting in
+            inputCard(isCovered: !waiting.isEmpty)
+        }
+    }
+
+    private func inputCard(isCovered: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ChatInputField(
-                text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu)
+            ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
+                           isCovered: isCovered)
                 .frame(height: inputHeight)
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
@@ -392,13 +402,17 @@ struct ChatView: View {
                 Spacer()
                 sendButton
             }
+            .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「放行」上连点的第二下别落到「发送」上
         }
         .padding(.horizontal, ChatStyle.composerInset)
         .padding(.top, ChatStyle.composerTopInset)
-        .padding(.bottom, 12)
+        .padding(.bottom, ChatStyle.composerBottomInset)
         // 第 2 层(浮在玻璃上的层):系统玻璃,底下压着滚过的消息
         .modifier(RaisedGlassCard())
-        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗与权限档下拉单按它定位
+        .opacity(isCovered ? 0 : 1)
+        .allowsHitTesting(!isCovered)
+        .accessibilityHidden(isCovered)
+        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗、权限档下拉单与审批卡按它定位
         .padding(.horizontal, ChatStyle.composerMargin)
         .padding(.bottom, ChatStyle.composerMargin)
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
@@ -416,6 +430,8 @@ struct ChatView: View {
     private func send() {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
+        guard taskActions.approvals?.pending.isEmpty != false else { return }
         input.draft = ""
         onSend(text)
     }
@@ -443,9 +459,10 @@ enum ChatStyle {
     static let sideGap: CGFloat = 44
     /// 输入卡片离窗口左、右、下三边的空;从它弹出的下拉单离窗口顶边也至少留这么多
     static let composerMargin = DesignTokens.Spacing.md
-    /// 输入卡片的横向与上内边距(弹窗里的行按横向这一档与卡片里的控件左缘对齐,见 ComposerPopup)
+    /// 输入卡片的内边距,盖在它上面的审批卡同它(弹窗里的行按横向这一档与卡片里的控件左缘对齐,见 ComposerPopup)
     static let composerInset: CGFloat = 18
     static let composerTopInset: CGFloat = 14
+    static let composerBottomInset: CGFloat = 12
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
     /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到深色玻璃卡片上不是一块黑就是发白。
@@ -688,33 +705,6 @@ private struct ToolGroup: View {
             }
         }
         .stateChangeAnimation(value: open)
-    }
-}
-
-/// 主 Agent 等放行时出放行条(挂在主 Agent 名下的那一张),不然是「进行中」的三个点。
-/// 没接放行中心(任务卡上不出按钮的装配)只有三个点
-private struct MainApprovalIndicator: View {
-    let approvals: TaskCardApprover?
-
-    var body: some View {
-        if let approvals {
-            MainApprovalBar(approvals: approvals)
-        } else {
-            TypingIndicator()
-        }
-    }
-}
-
-/// 观察放行中心:主 Agent 名下挂着放行就出放行条,挂出来、收回去都跟着变
-private struct MainApprovalBar: View {
-    @ObservedObject var approvals: TaskCardApprover
-
-    var body: some View {
-        if approvals.pending.contains(where: { $0.taskID == AgentProfile.mainID }) {
-            ApprovalBar(taskID: AgentProfile.mainID, indent: 0, approvals: approvals)
-        } else {
-            TypingIndicator()
-        }
     }
 }
 
