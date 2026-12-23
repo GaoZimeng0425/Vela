@@ -9,14 +9,17 @@ enum TaskEventBody {
         let instruction: String
     }
 
-    /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "note": 一句话结果, "callID": 调用 id(step),
-    /// "journalID": 会话记录 id(start)}
+    /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "callID": 调用 id, "detail": 这一步的说明(stepStart、step),
+    /// "note": 一句话结果, "ok": 成没成(step), "journalID": 会话记录 id(start)}。
+    /// `detail`、`ok` 与 stepStart 是 2026-12-23 加的,早先的事件没有
     struct Progress: Decodable {
         let phase: ProgressPhase
         let tool: String?
         let note: String?
         let callID: String?
         let journalID: String?
+        let detail: String?
+        let ok: Bool?
     }
 
     enum ProgressPhase: String, Decodable {
@@ -26,7 +29,9 @@ enum TaskEventBody {
         case approvalPending
         /// 离开等放行(放行了,或被拒、超时后接着收尾):等放行 → 进行中
         case approvalSettled
-        /// 走了一步:卡上添一行,不换列
+        /// 开始走一步:卡上添一行(进行中),不换列
+        case stepStart
+        /// 走完一步:开始时添的那一行改状态;没有那一行(早先的事件、被循环拦下的调用)就添一行。不换列
         case step
     }
 

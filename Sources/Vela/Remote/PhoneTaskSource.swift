@@ -70,13 +70,32 @@ final class PhoneTaskSource: RemoteTaskSource {
 
     // MARK: - 折卡(TaskCard → 契约)
 
-    /// 看板上的一张卡 → 契约的卡(整份,全部步进;流上的截法归服务)。version = 最后一笔经手的 seq:
-    /// 看板每一处改动(换列、步进、结论、失败、用量、捎话计数、经手记录)都来自一笔事件、都记一笔经手,
-    /// 最后一笔经手的序号随之单调变大
+    /// 卡上的一步。动作名、说明与 Mac 的卡同一份算法(`TaskFeedBridge.step`)
+    private static func step(_ step: TaskStep) -> Vela_Remote_V1_TaskStep {
+        let shown = TaskFeedBridge.step(step)
+        return .with {
+            $0.seq = Int64(step.seq)
+            $0.tool = step.tool
+            $0.note = step.note
+            $0.atMs = ms(step.at)
+            $0.callID = step.callID ?? "" // 空 = 不能点开
+            $0.action = shown.action
+            $0.detail = shown.explanation
+            $0.state = switch step.state {
+            case .running: .running
+            case .ok: .ok
+            case .failed: .failed
+            }
+        }
+    }
+
+    /// 看板上的一张卡 → 契约的卡(整份,全部步进;流上的截法归服务)。version = 最后一条推动它的事件的 seq:
+    /// 看板每一处改动(换列、步进、结论、失败、用量、捎话计数、经手记录)都来自一条事件,序号随之单调变大。
+    /// 不用最后一笔经手的序号:一步开始只添一行、不记经手,版本不变的话手机会把它当成旧的丢掉
     static func contractCard(_ card: TaskCard) -> Vela_Remote_V1_TaskCard {
         .with {
             $0.taskID = card.taskID
-            $0.version = Int64(card.handlings.last?.seq ?? 0)
+            $0.version = Int64(card.lastEventSeq)
             $0.kind = card.kind ?? "" // 空 = 读不出(结果先到、没有任务事件)
             $0.instruction = card.instruction
             $0.column = column(card.column)
@@ -85,15 +104,7 @@ final class PhoneTaskSource: RemoteTaskSource {
             $0.dispatchedAtMs = ms(card.dispatchedAt)
             $0.startedAtMs = ms(card.startedAt)
             $0.endedAtMs = ms(card.endedAt)
-            $0.steps = card.steps.map { step in
-                .with {
-                    $0.seq = Int64(step.seq)
-                    $0.tool = step.tool
-                    $0.note = step.note
-                    $0.atMs = ms(step.at)
-                    $0.callID = step.callID ?? "" // 空 = 不能点开
-                }
-            }
+            $0.steps = card.steps.map(step)
             $0.stepCount = Int32(card.steps.count)
             $0.conclusion = card.conclusion ?? ""
             if let reason = card.failureReason {

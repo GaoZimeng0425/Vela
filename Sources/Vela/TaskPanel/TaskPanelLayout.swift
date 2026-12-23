@@ -48,6 +48,46 @@ enum TaskPanelLayout {
         return ids
     }
 
+    /// 小窗的标题:任务说明的第一句;说明是空的写类型。全文悬停看
+    static func title(_ entry: ChatFeed.TaskEntry) -> String {
+        let text = entry.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = Array(text.prefix { !$0.isNewline })
+        guard let end = line.indices.first(where: { endsSentence(line, at: $0) }) else {
+            return line.isEmpty ? entry.kind ?? "任务" : String(line)
+        }
+        // 问号、叹号留着,句号、分号去掉
+        return String(line[..<end]) + ("?!\u{FF1F}\u{FF01}".contains(line[end]) ? String(line[end]) : "")
+    }
+
+    /// 标题(放得下时)已经把说明写全了:除了末尾的标点,后面再没有别的话
+    static func titleSaysAll(_ entry: ChatFeed.TaskEntry) -> Bool {
+        let text = entry.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = title(entry)
+        guard text.hasPrefix(title) else { return text.isEmpty }
+        return text.dropFirst(title.count).allSatisfy { $0.isPunctuation || $0.isWhitespace }
+    }
+
+    /// 这个字是不是一句的末尾(前面得有字)。半角的点、问号、叹号还会出现在文件名、网址、序号里:后面是空白或中文才算,
+    /// 「1.」这样的序号不算
+    private static func endsSentence(_ line: [Character], at index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let next = index + 1 < line.count ? line[index + 1] : " "
+        switch line[index] {
+        case "。", "\u{FF01}", "\u{FF1F}", "\u{FF1B}": return true // 全角的叹号、问号、分号
+        case ".": return next.isWhitespace && !line[index - 1].isNumber
+        case "!", "?", ";": return next.isWhitespace || !next.isASCII
+        default: return false
+        }
+    }
+
+    /// 小窗改成这么高之后摆在哪:上沿不动,往下长;会伸到屏幕底下的往上挪——最新一步在底下,伸出去就看不见了。
+    /// 原本就有一截在屏幕外的是用户自己拖过去的,不管
+    static func fitted(_ frame: NSRect, height: CGFloat, visible: NSRect?) -> NSRect {
+        let bottom = frame.maxY - height
+        let floor = visible.flatMap { frame.minY >= $0.minY ? $0.minY : nil } ?? bottom
+        return NSRect(x: frame.minX, y: max(bottom, floor), width: frame.width, height: height)
+    }
+
     /// a 比 b 新(时刻大的在前;没有时刻的排后;一样时按任务号,排序稳定)
     private static func newer(_ a: TimeInterval?, _ b: TimeInterval?, _ x: ChatFeed.TaskEntry, _ y: ChatFeed.TaskEntry) -> Bool {
         switch (a, b) {

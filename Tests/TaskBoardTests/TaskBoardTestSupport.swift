@@ -26,6 +26,16 @@ struct EventScript {
         add("task.progress", taskID, from: source, body: "{\(fields.joined(separator: ","))}")
     }
 
+    /// 带新字段的一步(说明、调用 id、成没成)
+    mutating func step(_ taskID: String, _ phase: String, tool: String, callID: String, detail: String? = nil,
+                       note: String? = nil, ok: Bool? = nil) {
+        var fields = [#""phase":"\#(phase)""#, #""tool":"\#(tool)""#, #""callID":"\#(callID)""#]
+        if let detail { fields.append(#""detail":"\#(detail)""#) }
+        if let note { fields.append(#""note":"\#(note)""#) }
+        if let ok { fields.append(#""ok":\#(ok)"#) }
+        add("task.progress", taskID, from: "desktop", body: "{\(fields.joined(separator: ","))}")
+    }
+
     mutating func completed(_ taskID: String, conclusion: String = "做完了", from source: String = "desktop") {
         add("task.completed", taskID, from: source,
             body: #"{"conclusion":"\#(conclusion)","journalID":"j-\#(taskID)","noticesRead":1,"noticesUnread":0}"#)

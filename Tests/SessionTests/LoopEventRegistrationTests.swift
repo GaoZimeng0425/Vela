@@ -115,13 +115,14 @@ struct LoopEventRegistrationTests {
         // 捎话读进来与执行完,运行器自己接(报进度、数捂话),排最前
         #expect(events.hookNames(for: InputDidArrive.self) == ["干活 Agent 运行器", "空转识别"])
         #expect(events.hookNames(for: ToolFinished.self) == ["干活 Agent 运行器"])
-        // 步边界:状态块(给了 context 才挂)与空转识别;这里没给 context
-        #expect(events.hookNames(for: StepBoundary.self) == ["空转识别"])
+        #expect(events.hookNames(for: Executing.self) == ["干活 Agent 运行器"])
+        // 步边界:运行器补报上一步被循环拦下的调用,再是状态块(给了 context 才挂)与空转识别;这里没给 context
+        #expect(events.hookNames(for: StepBoundary.self) == ["干活 Agent 运行器", "空转识别"])
         #expect(events.hookNames(for: Appended.self).isEmpty) // 入账播报退役(ADR-0033 第 11.3 节)
         // 报上来的进度与读到的条数
         try await events.emit(ToolFinished(call: ToolCall(id: "c1", name: "click"), result: .success("click 完成\n第二行不进进度")))
         try await events.emit(InputDidArrive(text: "捎话", id: "event:9", seq: 3, opening: false))
-        #expect(progress.all == [.step(tool: "click", note: "click 完成", callID: "c1")])
+        #expect(progress.all == [.step(tool: "click", note: "click 完成", callID: "c1", detail: "", ok: true)])
         #expect(counter.read == 1)
     }
 

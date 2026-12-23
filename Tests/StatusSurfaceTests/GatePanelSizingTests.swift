@@ -82,6 +82,31 @@ struct GatePanelSizingTests {
         #expect(hosting.frame == container.bounds)
     }
 
+    @Test("40 行的命令:浮窗封顶、不出屏,窗口仍与内容一样大(按钮不被裁);再长不再长高")
+    func gatePanelCapsLongCommand() throws {
+        _ = NSApplication.shared
+        let factory = RecordingRealFactory()
+        let screen = NSRect(x: 0, y: 0, width: 1000, height: 640) // 小屏:再大的命令也要整张卡放得下
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { screen })
+        controller.onGateAlways = GateAlwaysOption(scope: "命令头「echo」") {}
+        func height(lines: Int) throws -> CGFloat {
+            let command = (1...lines).map { "echo 第 \($0) 行" }.joined(separator: "\n")
+            controller.show(.executing(label: "执行命令?\n\(command)", awaitingApproval: true))
+            settle(factory)
+            let panel = try #require(factory.panel)
+            let content = try #require(panel.contentView?.subviews.first).fittingSize
+            #expect(panel.frame.size == content, "\(lines) 行")
+            #expect(panel.frame.maxY <= screen.maxY, "\(lines) 行")
+            return content.height
+        }
+        defer { factory.panel?.orderOut(nil) }
+        let short = try height(lines: 2)
+        let twenty = try height(lines: 20)
+        let forty = try height(lines: 40)
+        #expect(twenty > short + 100)
+        #expect(forty == twenty)
+    }
+
     @Test func gatePanelWithAlwaysButtonFits() throws {
         _ = NSApplication.shared
         let factory = RecordingRealFactory()

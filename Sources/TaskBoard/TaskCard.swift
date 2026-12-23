@@ -91,14 +91,31 @@ public struct TaskTokenUsage: Sendable, Equatable, Codable {
     }
 }
 
-/// 卡上的一个步骤:工具名 + 一句话结果;全文以干活 Agent 的会话记录为准(4.6 第 8 条)
+/// 一步走到哪了
+public enum TaskStepState: String, Sendable, Equatable {
+    case running, ok, failed
+
+    /// 早先的进度没报成没成:按那句结果认——「失败:…」与不是 0 的「退出码 N」是没成
+    init(legacyNote note: String) {
+        let exitPrefix = "退出码 "
+        let badExit = note.hasPrefix(exitPrefix) && Int32(note.dropFirst(exitPrefix.count)).map { $0 != 0 } == true
+        self = badExit || note.hasPrefix("失败:") ? .failed : .ok
+    }
+}
+
+/// 卡上的一个步骤:工具名、这一步的说明、一句话结果、走到哪了;全文以干活 Agent 的会话记录为准(4.6 第 8 条)。
+/// 开始时就添一行(进行中),结束时原地改状态,不另加一行:`seq` 与 `at` 一直是开始那条事件的
 public struct TaskStep: Sendable, Equatable {
     public let seq: Int
     public let tool: String
-    public let note: String
+    /// 一句话结果;还在跑为空
+    public internal(set) var note: String
     public let at: TimeInterval
     /// 这一步的调用 id(按它在会话记录里找工具结果全文;早先的进度没有,为 nil)
     public var callID: String?
+    /// 这一步的说明(模型写的描述,或命令、应用名这类目标);早先的进度没有,为 nil
+    public internal(set) var detail: String?
+    public internal(set) var state: TaskStepState = .ok
 }
 
 /// 一笔经手做了什么
@@ -156,8 +173,10 @@ public struct TaskCard: Sendable, Equatable {
     public internal(set) var noticesUnread: Int?
     /// 这件任务花掉的 token(结果事件里报的;没报为 nil)。这一版只收不显示,卡上那一行等 ADR-0026 第 1 步
     public internal(set) var usage: TaskTokenUsage?
-    /// 经手记录,按 seq 升序
+    /// 经手记录,按 seq 升序。一步只记一笔(走完时);开始那条事件不记
     public internal(set) var handlings: [TaskHandling] = []
+    /// 最近一条推动这张卡的事件的序号:每变一次就变大(手机按它分新旧)
+    public internal(set) var lastEventSeq = 0
 
     init(taskID: String, kind: String?, instruction: String, column: TaskColumn, dispatchedAt: TimeInterval?) {
         self.taskID = taskID
@@ -165,5 +184,12 @@ public struct TaskCard: Sendable, Equatable {
         self.instruction = instruction
         self.column = column
         self.dispatchedAt = dispatchedAt
+    }
+
+    /// 记下推动它的那条事件的序号
+    func stamped(_ seq: Int) -> TaskCard {
+        var card = self
+        card.lastEventSeq = seq
+        return card
     }
 }

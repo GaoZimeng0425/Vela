@@ -78,6 +78,52 @@ public nonisolated enum Vela_Remote_V1_TaskColumn: SwiftProtobuf.Enum, Swift.Cas
 
 }
 
+public nonisolated enum Vela_Remote_V1_TaskStepState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+
+  /// 旧的 Mac 没报
+  case unspecified // = 0
+  case running // = 1
+  case ok // = 2
+
+  /// 没成:失败、退出码不是 0、被拒、被停
+  case failed // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .running
+    case 2: self = .ok
+    case 3: self = .failed
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .running: return 1
+    case .ok: return 2
+    case .failed: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Vela_Remote_V1_TaskStepState] = [
+    .unspecified,
+    .running,
+    .ok,
+    .failed,
+  ]
+
+}
+
 public nonisolated enum Vela_Remote_V1_TaskFailureReason: SwiftProtobuf.Enum, Swift.CaseIterable {
   public typealias RawValue = Int
   case unspecified // = 0
@@ -549,6 +595,8 @@ public nonisolated struct Vela_Remote_V1_TaskCard: @unchecked Sendable {
   fileprivate var _storage = _StorageClass.defaultInstance
 }
 
+/// 卡上的一步。开始时就有这一行(RUNNING),走完时同一行(seq 不变)改状态,不另加一行。
+/// action、detail、state 是后加的:旧的 Mac 不发,都空着时照旧显示 tool 与 note
 public nonisolated struct Vela_Remote_V1_TaskStep: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -556,15 +604,24 @@ public nonisolated struct Vela_Remote_V1_TaskStep: Sendable {
 
   public var seq: Int64 = 0
 
+  /// 工具的内部名;有 action 时不显示
   public var tool: String = String()
 
-  /// 一句话结果
+  /// 一句话结果;还在跑为空。FAILED 时是没成的原因,要显示;OK 时不显示(说明已在 detail)
   public var note: String = String()
 
   public var atMs: Int64 = 0
 
-  /// 调用号,点开取全文用;空 = 早先的进度没有,不能点开
+  /// 调用号,点开取全文用(先是真实命令,再是输出);空 = 早先的进度没有,不能点开
   public var callID: String = String()
+
+  /// 动作名,人话,如「终端」「打开应用」
+  public var action: String = String()
+
+  /// 这一步的说明:模型写的描述,或命令、应用名这类目标;可空
+  public var detail: String = String()
+
+  public var state: Vela_Remote_V1_TaskStepState = .unspecified
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -663,6 +720,10 @@ fileprivate nonisolated let _protobuf_package = "vela.remote.v1"
 
 nonisolated extension Vela_Remote_V1_TaskColumn: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TASK_COLUMN_UNSPECIFIED\0\u{1}TASK_COLUMN_DISPATCHED\0\u{1}TASK_COLUMN_RUNNING\0\u{1}TASK_COLUMN_AWAITING_APPROVAL\0\u{1}TASK_COLUMN_COMPLETED\0\u{1}TASK_COLUMN_FAILED\0\u{1}TASK_COLUMN_STOPPED\0")
+}
+
+nonisolated extension Vela_Remote_V1_TaskStepState: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TASK_STEP_STATE_UNSPECIFIED\0\u{1}TASK_STEP_STATE_RUNNING\0\u{1}TASK_STEP_STATE_OK\0\u{1}TASK_STEP_STATE_FAILED\0")
 }
 
 nonisolated extension Vela_Remote_V1_TaskFailureReason: SwiftProtobuf._ProtoNameProviding {
@@ -1263,7 +1324,7 @@ nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Vela_Remote_V1_TaskStep: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TaskStep"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}tool\0\u{1}note\0\u{3}at_ms\0\u{3}call_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}tool\0\u{1}note\0\u{3}at_ms\0\u{3}call_id\0\u{1}action\0\u{1}detail\0\u{1}state\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1276,6 +1337,9 @@ nonisolated extension Vela_Remote_V1_TaskStep: SwiftProtobuf.Message, SwiftProto
       case 3: try { try decoder.decodeSingularStringField(value: &self.note) }()
       case 4: try { try decoder.decodeSingularInt64Field(value: &self.atMs) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.callID) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.action) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.detail) }()
+      case 8: try { try decoder.decodeSingularEnumField(value: &self.state) }()
       default: break
       }
     }
@@ -1297,6 +1361,15 @@ nonisolated extension Vela_Remote_V1_TaskStep: SwiftProtobuf.Message, SwiftProto
     if !self.callID.isEmpty {
       try visitor.visitSingularStringField(value: self.callID, fieldNumber: 5)
     }
+    if !self.action.isEmpty {
+      try visitor.visitSingularStringField(value: self.action, fieldNumber: 6)
+    }
+    if !self.detail.isEmpty {
+      try visitor.visitSingularStringField(value: self.detail, fieldNumber: 7)
+    }
+    if self.state != .unspecified {
+      try visitor.visitSingularEnumField(value: self.state, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1306,6 +1379,9 @@ nonisolated extension Vela_Remote_V1_TaskStep: SwiftProtobuf.Message, SwiftProto
     if lhs.note != rhs.note {return false}
     if lhs.atMs != rhs.atMs {return false}
     if lhs.callID != rhs.callID {return false}
+    if lhs.action != rhs.action {return false}
+    if lhs.detail != rhs.detail {return false}
+    if lhs.state != rhs.state {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -10,7 +10,9 @@ import SessionCore
 // 每个调用一行(执行中);工具结果更新那一行,派活的回执换成任务卡;每次压缩成功处加一行分隔。替换进来的(瘦身短版、
 // 压缩的检查点)不出行,列表里照旧留着原话。取消、出错、打断那些提示行是运行器的界面态,不进日志,照旧由运行器给。
 //
-// 键名 "chat",stateVersion 1。带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
+// 工具行的一句话是「这一步的说明」(`ToolActivity.detail`:先抹密钥、再并成一行截短),不是参数值拼起来的一串。
+//
+// 键名 "chat",stateVersion 2(2026-12-23 工具行的一句话换了取法,旧缓存作废、从日志重折)。带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
 
 /// 消息列表里的一行
 public struct ChatRow: Sendable, Equatable, Codable {
@@ -78,13 +80,18 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 1
+    public static let stateVersion = 2
     /// 消息列表不进会话摘要
     public static let summary = false
     public typealias State = ChatState
     public typealias View = ChatView
 
-    public init() {}
+    /// 抹密钥:内存里的日志是原文,工具行上屏、发手机之前先抹
+    private let redact: @Sendable (String) -> String
+
+    public init(redact: @escaping @Sendable (String) -> String = { $0 }) {
+        self.redact = redact
+    }
 
     public static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> ChatState {
         ChatState()
@@ -135,7 +142,8 @@ public struct ChatProjection: SessionProjectionWiring {
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { next.append(.assistant(text), seq: event.seq.value) }
             for call in reply.calls {
-                next.append(.tool(callID: call.id, name: call.name, summary: call.argumentSummary, status: .running), seq: event.seq.value)
+                let detail = ToolActivity.line(redact(ToolActivity.detail(of: call)))
+                next.append(.tool(callID: call.id, name: call.name, summary: detail, status: .running), seq: event.seq.value)
                 next.toolRow[call.id] = next.rows[next.rows.count - 1].id
             }
             if let usage = data.usage { next.latestUsage = SessionRequestAssembly.usage(usage) }

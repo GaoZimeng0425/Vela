@@ -2,7 +2,9 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+import TestWaits
 @testable import Session
+@testable import TaskBoard
 @testable import Vela
 
 /// 任务面板:三种样式怎么排、开关记档、窗口开关(窗口建出来只查状态)。
@@ -53,13 +55,129 @@ struct TaskPanelTests {
     func settingsPersist() {
         withDefaults { defaults in
             let settings = TaskPanelSettings(defaults: defaults)
-            #expect(!settings.isOpen && settings.style == .list && !settings.isPinned)
             settings.setOpen(true)
             settings.setStyle(.columns)
             settings.togglePin()
             let again = TaskPanelSettings(defaults: defaults)
             #expect(again.isOpen && again.style == .columns && again.isPinned)
         }
+    }
+
+    @Test("没存过设置:默认开着、浮窗;关掉就记住,重启仍是关的,再打开还是浮窗")
+    func defaultsToOpenFloating() {
+        withDefaults { defaults in
+            let fresh = TaskPanelSettings(defaults: defaults)
+            #expect(fresh.isOpen && fresh.style == .floating && !fresh.isPinned)
+            fresh.setOpen(false)
+            let again = TaskPanelSettings(defaults: defaults)
+            #expect(!again.isOpen && again.style == .floating)
+        }
+    }
+
+    @Test("存过的照旧听用户的:存过关的不自己打开;以前只存过开关、没选过样式的仍是列表")
+    func savedChoicesWin() {
+        withDefaults { defaults in
+            defaults.set(true, forKey: TaskPanelSettings.openKey)
+            #expect(TaskPanelSettings(defaults: defaults).style == .list)
+            defaults.set(false, forKey: TaskPanelSettings.openKey)
+            #expect(!TaskPanelSettings(defaults: defaults).isOpen)
+        }
+        withDefaults { defaults in
+            defaults.set("columns", forKey: TaskPanelSettings.styleKey)
+            #expect(TaskPanelSettings(defaults: defaults).style == .columns)
+        }
+    }
+
+    @Test("没存过设置时派出两件:自动出两扇小窗,标题是各自说明的第一句;关掉一扇不影响另一扇,也不停任务;菜单里关掉后重启仍是关的")
+    func twoTasksOpenTwoWindows() {
+        _ = NSApplication.shared
+        withDefaults { defaults in
+            let feed = ChatFeed()
+            var stopped: [String] = []
+            let actions = ChatTaskActions(approvals: nil, stop: { stopped.append($0) }, stepDetail: { _, _ in nil })
+            let panel = TaskPanelController(feed: feed, actions: actions, defaults: defaults)
+            panel.apply()
+            #expect(panel.openFloatingIDs.isEmpty && !panel.isMainVisible) // 没有任务不出窗
+            var first = entry("a", .running, at: 1), second = entry("b", .dispatched, at: 2)
+            first.instruction = "把下载目录里的截图归档。重名的先别动"
+            second.instruction = "查网站通不通"
+            feed.updateTask(first)
+            feed.updateTask(second)
+            panel.apply()
+            #expect(panel.openFloatingIDs == ["a", "b"])
+            #expect(panel.floatingTitle("a") == "把下载目录里的截图归档" && panel.floatingTitle("b") == "查网站通不通")
+            panel.closeFloatingByUser("a")
+            #expect(panel.openFloatingIDs == ["b"] && stopped.isEmpty && panel.settings.isOpen)
+            panel.settings.setOpen(false)
+            let relaunched = TaskPanelController(feed: feed, actions: actions, defaults: defaults)
+            relaunched.apply()
+            #expect(relaunched.openFloatingIDs.isEmpty && !relaunched.settings.isOpen)
+        }
+    }
+
+    @Test("启动:早已结束的、上次没做完被补发失败的旧任务都不开窗;之后新派的才开")
+    func startupOpensNothingForOldTasks() async throws {
+        _ = NSApplication.shared
+        let suite = "vela.tests.taskPanel.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var script = PhoneTaskSourceTests.TaskScript()
+        script.dispatch("old", instruction: "早就做完了")
+        script.completed("old", conclusion: "好")
+        script.dispatch("crashed", instruction: "上次没做完")
+        script.progress("crashed", "start")
+        script.failed("crashed", reason: "processRestart", from: "app")
+        let board = TaskLedger(appSource: "app")
+        #expect(board.replay(script.events).isEmpty)
+        let feed = ChatFeed()
+        let panel = TaskPanelController(feed: feed, actions: .inert, defaults: defaults)
+        panel.apply()
+        let signal = ChangeSignal()
+        signal.watch(feed.objectWillChange)
+        let bridge = TaskFeedBridge(feed: feed)
+        bridge.start(board: board)
+        defer { bridge.stop(); panel.settings.setOpen(false) }
+        script.dispatch("new", instruction: "新派的")
+        try board.apply(try #require(script.events.last))
+        try await signal.until { feed.tasks["new"] != nil }
+        panel.apply()
+        #expect(panel.openFloatingIDs == ["new"])
+    }
+
+    @Test("浮窗停在最新一步:步骤多得一屏放不下时,新来的一步露在底下")
+    func floatingFollowsLatestStep() async throws {
+        _ = NSApplication.shared
+        let feed = ChatFeed()
+        func update(steps: Int) {
+            var task = entry("a", .running, at: 1)
+            task.steps = (1...steps).map { .init(tool: "look", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }
+            feed.updateTask(task)
+        }
+        update(steps: 3)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: TaskPanelController.floatingSize), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: TaskFloatingPanel(feed: feed, taskID: "a", actions: .inert))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let list = try #require(ChatWindowFixture.scrollViews(in: window).first?.view)
+        for steps in [20, 40] {
+            update(steps: steps)
+            #expect(await TestWaits.untilOnMain {
+                window.contentView?.layoutSubtreeIfNeeded()
+                let height = list.documentView?.frame.height ?? 0
+                return height > CGFloat(steps) * ActivityMetrics.minHitHeight && list.contentView.bounds.maxY >= height - 2
+            }, "\(steps) 步")
+        }
+    }
+
+    @Test("标题取任务说明的第一句;说明是空的用类型", arguments: [
+        ("查一下天气。然后告诉我", "查一下天气"), ("第一行\n第二行", "第一行"), ("Open Notes. Then type", "Open Notes"),
+        ("跑 a.sh 再看结果", "跑 a.sh 再看结果"), ("  要不要紧?看看 ", "要不要紧?"), ("快\u{FF01}再来", "快\u{FF01}"), ("", "desktop"),
+        ("打开 https://a.test/?q=1 看看", "打开 https://a.test/?q=1 看看"), ("1. 打开备忘录", "1. 打开备忘录"),
+    ])
+    func titles(instruction: String, title: String) {
+        #expect(TaskPanelLayout.title(.init(taskID: "t", kind: "desktop", instruction: instruction, stage: .running)) == title)
     }
 
     @Test("窗口:列表开一扇,用户关掉 = 面板关了;浮窗每件没结束的任务一扇,用户关掉的不再开;置顶改层级")
@@ -69,6 +187,8 @@ struct TaskPanelTests {
             let feed = ChatFeed()
             feed.updateTask(entry("a", .running, at: 1))
             feed.updateTask(entry("b", .completed, at: 1, ended: 2))
+            defaults.set(false, forKey: TaskPanelSettings.openKey)
+            defaults.set("list", forKey: TaskPanelSettings.styleKey)
             let panel = TaskPanelController(feed: feed, actions: .inert, defaults: defaults)
             panel.apply()
             #expect(!panel.isMainVisible)
@@ -98,10 +218,11 @@ struct TaskPanelTests {
             let feed = ChatFeed()
             feed.updateTask(entry("a", .running, at: 1))
             let panel = TaskPanelController(feed: feed, actions: .inert, defaults: defaults)
-            panel.settings.setOpen(true)
             panel.settings.setStyle(.columns)
+            panel.apply()
             #expect(panel.settings.isOpen && panel.isMainVisible)
-            #expect(NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible }.count == 1)
+            // 只数列表、分列那种没起标题的:并行的小窗测试也开着窗
+            #expect(NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible && $0.title.isEmpty }.count == 1)
 
             panel.settings.setStyle(.floating)
             #expect(!panel.isMainVisible && panel.openFloatingIDs == ["a"])
@@ -140,7 +261,7 @@ struct TaskPanelTests {
         _ = NSApplication.shared
         withDefaults { defaults in
             let panel = TaskPanelController(feed: ChatFeed(), actions: .inert, defaults: defaults)
-            panel.settings.setOpen(true)
+            panel.settings.setStyle(.list)
             #expect(panel.mainLevel == .normal)
             panel.settings.togglePin()
             #expect(panel.mainLevel == ChatWindowController.pinnedLevel)

@@ -77,6 +77,21 @@ struct MainAgentRunnerTests {
         #expect(!feed.messages.contains { $0.mark != nil })
     }
 
+    @Test("状态浮窗执行中那一行写动作名与说明,不露工具的内部名;有描述的写描述,多行的并成一行")
+    func executingLineIsReadable() async {
+        let model = ControlledModel([ControlledModel.call("click", ["target": "e12"]),
+                                     ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出\n桌面"]),
+                                     ControlledModel.say("好了")])
+        let panel = Panel()
+        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: panel, tts: Speech(), sessions: AgentSessions(),
+                                   modelName: "m", feed: ChatFeed())
+        main.receive(.person(id: "event:1", source: .voice, transcript: "看看桌面"))
+        await main.settle()
+        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
+        #expect(labels.map { $0.drop { $0 != " " } } == [" 点击", " 终端 列出 桌面"])
+        #expect(labels.first?.hasPrefix("[1/") == true)
+    }
+
     @Test("系统插话(MCP 出了问题这类事实):在跑的进插队格,下一步读到;空闲时收不进")
     func systemSteer() async {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])

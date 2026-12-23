@@ -38,12 +38,13 @@ sealed interface FeedItem {
         val expanded: Boolean,
     ) : FeedItem
 
-    /** 一组工具(一段过程里连着的同类行):默认收起;点开了的是逐行 `RowItem`,不产这条 */
+    /** 一组工具(一段过程里连着的工具行,不分类别):默认收起;点开了的是逐行 `RowItem`,不产这条。[open]:还没闭合,下一次调用还会并进来 */
     data class ToolGroup(
         val groupId: Long,
         val summary: String,
         val icon: ToolCategory,
         val rows: List<Row>,
+        val open: Boolean = false,
     ) : FeedItem
 
     /** 正在流式写的草稿:总在列表末尾 */
@@ -184,6 +185,7 @@ private fun flushGroup(
                 summary = info.summary,
                 icon = info.icon,
                 rows = group.toList(),
+                open = info.open,
             )
     }
 }

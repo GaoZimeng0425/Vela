@@ -650,8 +650,10 @@ public final class MainAgentRunner {
 
     private func executing(_ event: Executing) {
         guard turnSpeaks else { return }
-        status.show(.executing(label: "[\(event.step)/\(maxSteps)] \(event.call.name) \(event.call.argumentSummary)",
-                               awaitingApproval: false))
+        // 动作名与说明和消息列表、任务卡同一套
+        let doing = [ToolActivity.action(of: event.call.name), ToolActivity.line(ToolActivity.detail(of: event.call))]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        status.show(.executing(label: "[\(event.step)/\(maxSteps)] \(doing)", awaitingApproval: false))
     }
 
     /// 重试期间浮窗写明第几次重试(ADR-0026 4.1);只在要念的那一轮显示浮窗(照 `turnSpeaks` 的规矩)。

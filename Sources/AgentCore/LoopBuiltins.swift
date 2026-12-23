@@ -195,8 +195,13 @@ public final class SpinDetection: Sendable {
         }
 
         /// 一个调用的身份:工具名 + 排好键的参数
+        /// 命令的描述不算:只是模型的说法,换个说法再发同一条命令还是同一个调用
         private static func key(_ call: ToolCall) -> String {
-            call.name + "\u{1F}" + call.arguments.encoded()
+            var arguments = call.arguments
+            if call.name == "run_script", case .object(let fields) = arguments {
+                arguments = .object(fields.filter { $0.key != ToolActivity.descriptionKey })
+            }
+            return call.name + "\u{1F}" + arguments.encoded()
         }
     }
 

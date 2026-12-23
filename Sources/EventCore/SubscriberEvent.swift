@@ -19,9 +19,9 @@ public struct SubscriberEvent: Sendable, Equatable, Codable {
     public let seq: Int
     /// hub 收到的时刻(可信,用于超时与排查)
     public let recordedAt: TimeInterval
-    /// 事件链深度:入口事件为 0,经产出句柄派生的事件 = 被投递事件 + 1;只记录,不设上限(ADR-0023 第 5 条)
+    /// 事件链深度:入口事件为 0,经产出句柄派生的(与组装根接在某条后面补发的)= 前一条 + 1;只记录,不设上限(ADR-0023 第 5 条)
     public let hops: Int
-    /// 根事件序号:入口事件 = 自己的 seq,经产出句柄派生的事件继承触发事件的 rootSeq;
+    /// 根事件序号:入口事件 = 自己的 seq,派生与补发的继承前一条的 rootSeq;
     /// 按它一筛就是一次完整流转(ADR-0023 第 6 条)
     public let rootSeq: Int
 

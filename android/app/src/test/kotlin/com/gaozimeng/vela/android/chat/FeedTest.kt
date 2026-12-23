@@ -265,4 +265,22 @@ class FeedTest {
 
         assertEquals(listOf<FeedItem>(FeedItem.RowItem(input(1, turnId = 1))), items)
     }
+
+    /** 还没闭合的组:组头文字与「没闭合」都照 Mac 下发的 */
+    @Test
+    fun anOpenToolGroupCarriesTheLatestStepAsItsHeader() {
+        val live = toolGroup(2, summary = "调用工具 周报").toBuilder().setOpen(true).build()
+        val items =
+            feed(
+                input(1, turnId = 1, header = turnHeader(running = true, hasFinalReply = false)),
+                tool(2, turnId = 1, group = live),
+                tool(3, turnId = 1, group = live),
+                running = true,
+            )
+
+        val group = items.filterIsInstance<FeedItem.ToolGroup>().single()
+        assertEquals("调用工具 周报", group.summary)
+        assertEquals(true, group.open)
+        assertEquals(2, group.rows.size)
+    }
 }

@@ -183,9 +183,29 @@ extension MainAgentTools {
     nonisolated static func boardLines(_ card: TaskCard) -> [String] {
         ["原文 · 看板上的任务 \(card.taskID)(\(card.kind ?? "?"),\(card.column.rawValue)):",
          "说明:" + card.instruction]
-            + card.steps.suffix(10).map { "- \($0.tool):\($0.note)" }
+            + card.steps.suffix(10).map { boardStep(TaskFeedBridge.step($0)) }
             + (card.conclusion.map { ["结论:" + $0] } ?? []) + (card.failureDetail.map { ["失败:" + $0] } ?? [])
     }
+
+    /// 卡上的一步:动作名、说明(与界面同一份)、走到哪了。说明先收短:每行有截长(`searchLineLimit`),状态不能被截掉
+    private nonisolated static func boardStep(_ step: ChatFeed.TaskEntry.Step) -> String {
+        let doing = step.line.count > stepLineLimit ? step.line.prefix(stepLineLimit - 1) + "…" : step.line
+        let state: String
+        switch step.state {
+        case .running: state = "进行中"
+        case .ok:
+            // 结果已经当说明写了的(旧步骤)、只有退出码的,不再写一遍
+            let known = step.note.isEmpty || step.note == step.explanation || ScriptExit.code(in: step.note) != nil
+            state = known ? "成功" : "成功:" + step.note
+        case .failed:
+            let reason = step.reason ?? "失败"
+            state = reason.hasPrefix("失败") ? reason : "失败:" + reason
+        }
+        return "- \(doing):\(state)"
+    }
+
+    /// 一步的动作名与说明最多几个字
+    private nonisolated static let stepLineLimit = 100
 
     /// 干活 Agent 会话记录里的这次运行
     nonisolated static func journalLines(_ run: ArchiveSources.TaskRun) -> [String] {

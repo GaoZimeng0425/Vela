@@ -1,0 +1,125 @@
+import AppKit
+import Testing
+import TestWaits
+@testable import Session
+@testable import Vela
+
+/// 一件任务一扇的小窗:照读屏看得到的件核里面写着什么,量窗口多高
+@MainActor
+@Suite("任务小窗", .serialized, .timeLimit(.minutes(2)))
+struct TaskPanelWindowTests {
+    private func task(_ instruction: String, steps: Int, id: String = "a") -> ChatFeed.TaskEntry {
+        .init(taskID: id, kind: "desktop", instruction: instruction, stage: .running, worker: "desktop",
+              steps: (0..<steps).map { .init(tool: "look", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }, journalID: "j", dispatchedAt: 1)
+    }
+
+    private func withPanel(_ tasks: [ChatFeed.TaskEntry], approvals: TaskCardApprover? = nil,
+                           _ body: @MainActor (ChatFeed, TaskPanelController) async throws -> Void) async throws {
+        _ = NSApplication.shared
+        let suite = "vela.tests.floating.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feed = ChatFeed()
+        tasks.forEach(feed.updateTask)
+        let actions = ChatTaskActions(approvals: approvals, stop: { _ in }, stepDetail: { _, _ in nil })
+        let panel = TaskPanelController(feed: feed, actions: actions, defaults: defaults)
+        try await ChatWindowApprovalProbe.reading {
+            panel.apply()
+            defer { panel.settings.setOpen(false) }
+            try await body(feed, panel)
+        }
+    }
+
+    private func settles(_ window: NSWindow, _ what: Comment? = nil, _ condition: @MainActor () -> Bool) async {
+        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return condition()
+        }, what)
+    }
+
+    @Test("任务说明不重复写:标题写得下就只在标题里;标题写不全(后面还有话、一句太长)才多一行全文。类型名不出现,步骤直接铺着", arguments: [
+        ("看看官网通不通", false), ("看看官网通不通。", false), ("归档截图。重名的先别动", true),
+        ("把下载目录里上个月的截图全部按日期分进各自的文件夹再列一份清单给我看", true),
+    ])
+    func instructionOnce(instruction: String, spelledOut: Bool) async throws {
+        try await withPanel([task(instruction, steps: 1)]) { _, panel in
+            let window = try #require(panel.floatingWindow("a"))
+            @MainActor func texts() -> [String] { ChatWindowApprovalProbe.items(in: window).map(\.text) }
+            let title = try #require(panel.floatingTitle("a"))
+            await settles(window) {
+                texts().contains("看屏幕,第 0 步,成功,已收起") && texts().filter { $0.contains(title) }.count == (spelledOut ? 2 : 1)
+            }
+            #expect(!spelledOut || texts().last { $0.contains(title) } == instruction, "\(texts())") // 多出来的那一行是全文
+            #expect(texts().contains("进行中") && texts().contains("停止任务 a"))
+            #expect(!texts().contains { $0.contains("desktop") || $0.hasPrefix("任务,") }, "\(texts())")
+        }
+    }
+
+    @Test("高度跟内容走:步骤少就矮,多了长高,到上限为止在窗里滚;上沿不动,别的小窗不受影响;用户自己拉过大小的不再改")
+    func heightFollowsContent() async throws {
+        try await withPanel([task("甲", steps: 1), task("乙", steps: 1, id: "b")]) { feed, panel in
+            let window = try #require(panel.floatingWindow("a")), other = try #require(panel.floatingWindow("b"))
+            let top = window.frame.maxY, limit = TaskPanelController.floatingSize.height
+            await settles(window, "一步:矮") { window.frame.height < 170 }
+            await settles(other, "另一扇也矮") { other.frame.height < 170 }
+            let short = window.frame.height, untouched = other.frame
+            feed.updateTask(task("甲", steps: 3))
+            await settles(window, "三步:长高") { window.frame.height >= short + 2 * ActivityMetrics.minHitHeight && window.frame.height < limit }
+            feed.updateTask(task("甲", steps: 40))
+            await settles(window, "四十步:到上限") { window.frame.height == limit }
+            #expect(window.frame.maxY == top && other.frame == untouched)
+
+            window.setContentSize(NSSize(width: 400, height: 500))
+            panel.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: window))
+            feed.updateTask(task("甲", steps: 2))
+            let list = try #require(ChatWindowFixture.scrollViews(in: window).first?.view)
+            await settles(window, "内容变少了") { (list.documentView?.frame.height ?? .infinity) < 200 }
+            try? await Task.sleep(for: .milliseconds(100)) // 等的是「没有发生」:高度要是会改,这会儿已经改了
+            #expect(window.frame.height == 500)
+        }
+    }
+
+    @Test("打开时步骤已经多得放不下:一开窗就停在最新一步;再来一步接着跟")
+    func opensAtLatestStep() async throws {
+        try await withPanel([task("甲", steps: 40)]) { feed, panel in
+            let window = try #require(panel.floatingWindow("a"))
+            for steps in [40, 41] {
+                if steps > 40 { feed.updateTask(task("甲", steps: steps)) }
+                await settles(window, "\(steps) 步") {
+                    guard let list = ChatWindowFixture.scrollViews(in: window).first?.view else { return false } // 还没排出来
+                    let height = list.documentView?.frame.height ?? 0
+                    return height > CGFloat(steps) * ActivityMetrics.minHitHeight && list.contentView.bounds.maxY >= height - 2
+                }
+            }
+        }
+    }
+
+    @Test("步骤多得要滚:状态与停止一直露着;来问放行时,按钮也露在窗里,不用往上翻")
+    func controlsStayVisible() async throws {
+        let approvals = TaskCardApprover(timeout: .seconds(60))
+        try await withPanel([task("甲", steps: 40)], approvals: approvals) { _, panel in
+            let window = try #require(panel.floatingWindow("a"))
+            @MainActor func shows(_ text: String) -> Bool {
+                let bounds = CGRect(origin: .zero, size: window.frame.size)
+                return ChatWindowApprovalProbe.items(in: window).contains { $0.text == text && bounds.contains($0.frame) }
+            }
+            await settles(window, "跟到底了") { shows("看屏幕,第 39 步,成功,已收起") }
+            #expect(shows("进行中") && shows("停止任务 a"))
+            let asking = Task { await approvals.approver(for: "a").approve(reason: "执行命令?\ngit status -s", alwaysRule: nil) }
+            defer { asking.cancel() }
+            await settles(window, "放行按钮露着") { shows("放行") && shows("拒绝") }
+            #expect(shows("进行中") && shows("停止任务 a"))
+        }
+    }
+
+    @Test("长高时上沿不动;会伸到屏幕底下时往上挪,原本就有一截在屏幕外的不管")
+    func fittedFrame() {
+        let visible = NSRect(x: 0, y: 50, width: 1000, height: 900)
+        func fit(y: CGFloat, height: CGFloat, to new: CGFloat) -> NSRect {
+            TaskPanelLayout.fitted(NSRect(x: 10, y: y, width: 320, height: height), height: new, visible: visible)
+        }
+        #expect(fit(y: 500, height: 120, to: 200) == NSRect(x: 10, y: 420, width: 320, height: 200))
+        #expect(fit(y: 60, height: 120, to: 260) == NSRect(x: 10, y: 50, width: 320, height: 260))
+        #expect(fit(y: 20, height: 120, to: 260) == NSRect(x: 10, y: -120, width: 320, height: 260))
+    }
+}

@@ -39,7 +39,9 @@ import com.gaozimeng.vela.android.proto.TaskStep
 import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskNotice
 import com.gaozimeng.vela.android.tasks.TaskStepDetail
+import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.instantText
+import com.gaozimeng.vela.android.tasks.stepLine
 import com.gaozimeng.vela.android.tasks.stepUsageLine
 import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
@@ -156,7 +158,7 @@ private fun remainingText(
     }
 }
 
-/** 看板上的一张卡:说明、类型、谁在做、步数、用时、结论或失败那句、用量;等放行时卡上出放行条 */
+/** 看板上的一张卡:说明、类型、谁在做、步数、用时、在跑时的当前这一步、结论或失败那句、用量;等放行时卡上出放行条 */
 @Composable
 fun TaskCardView(
     card: TaskCard,
@@ -196,6 +198,17 @@ fun TaskCardView(
                         tint = VelaColors.textSecondary,
                     )
                 }
+            }
+            // 在跑:当前这一步在做什么
+            currentStepText(card)?.let {
+                Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                Text(
+                    text = it,
+                    style = VelaType.caption,
+                    color = VelaColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             val failureLine = if (card.hasFailure()) card.failure.text else ""
             when {
@@ -283,28 +296,39 @@ internal fun isUnfinished(column: TaskColumn): Boolean =
         column == TaskColumn.TASK_COLUMN_RUNNING ||
         column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL
 
-/** 一步:工具名与一句话;带 call_id 的可点开取全文(空的不响应点) */
+/** 一步:状态图标、动作名与说明,没成的写原因(见 [stepLine]);带 call_id 的可点开取真实命令与输出(空的不响应点) */
 @Composable
 fun TaskStepRow(
     step: TaskStep,
     onOpen: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val line = stepLine(step)
     PressTarget(onClick = { onOpen?.invoke() }, modifier = modifier.fillMaxWidth(), enabled = onOpen != null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+            activityState(line.state)?.let { ActivityIcon(it) }
             Column(Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                    Text(text = step.tool.ifBlank { "第 ${step.seq} 步" }, style = VelaType.monoCaption, color = VelaColors.textSecondary)
+                    Text(text = line.action, style = VelaType.monoCaption, color = VelaColors.primary)
                     if (step.atMs > 0) {
                         Text(text = instantText(step.atMs), style = VelaType.caption, color = VelaColors.textTertiary)
                     }
                 }
-                if (step.note.isNotEmpty()) {
+                if (line.detail.isNotEmpty()) {
                     Text(
-                        text = step.note,
+                        text = line.detail,
                         style = VelaType.caption,
-                        color = VelaColors.textTertiary,
+                        color = VelaColors.textSecondary,
                         maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (line.reason.isNotEmpty()) {
+                    Text(
+                        text = line.reason,
+                        style = VelaType.caption,
+                        color = VelaColors.primary,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
