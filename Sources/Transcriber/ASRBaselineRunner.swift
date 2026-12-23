@@ -94,7 +94,7 @@ public enum ASRBaselineRunner {
 
     /// 单条测量:begin → 首个部分结果(首字延迟)→ endAndFinalize(终稿延迟 + 文本)。
     /// endAndFinalize 抛错时 consumer 由 defer 兜底取消,不泄漏流消费任务。
-    private static func measure(
+    static func measure(
         _ item: BaselineCorpus.Item, module: Module, clock: ContinuousClock
     ) async throws -> (rate: Double?, firstMs: Double?, finalMs: Double, text: String) {
         let transcriber = module.make(item.wav)
