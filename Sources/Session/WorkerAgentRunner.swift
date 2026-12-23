@@ -241,9 +241,10 @@ public final class WorkerAgentRunner {
         let memory = ApprovalMemory() // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
+        let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         let loop = AgentLoop(
             model: model, tools: executorChain(task, memory: memory, origin: origin, session: session, progress: progress),
-            sensors: sensors, system: WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name)) + skills, maxSteps: maxSteps, inbox: inbox,
+            sensors: sensors, system: prompt + skills, maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events)
         let outcome = await withTaskTarget {
