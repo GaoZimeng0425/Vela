@@ -122,6 +122,8 @@ fun VelaApp(
     val approvalState by approvals.state.collectAsStateWithLifecycle()
     val answering by approvals.answering.collectAsStateWithLifecycle()
     val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
+    // 对话列表里的任务卡按任务号到这里取(与看板同一份数据):没结束的、最近结束的、翻出来的更早的
+    val taskState by tasks.tasks.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // 回到前台就连(顺带补一次放行服务),退到后台就不占连接。放在组合里而不是 Activity 里:以后接别的入口时这里不用动
@@ -176,6 +178,12 @@ fun VelaApp(
                     highlightId = highlight,
                     onAnswer = approvals::answer,
                     onDismissApprovalNotice = approvals::dismissNotice,
+                    taskCard = { taskId ->
+                        taskState.cards.firstOrNull { it.taskId == taskId }
+                            ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }
+                    },
+                    // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
+                    onOpenTask = model::openTask,
                 )
 
             is Page.Status ->

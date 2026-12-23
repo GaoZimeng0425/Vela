@@ -7,21 +7,27 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +77,7 @@ import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.EffortOption
 import com.gaozimeng.vela.android.proto.PermissionMode
 import com.gaozimeng.vela.android.proto.PermissionModeOption
+import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.components.ScrimBack
 import com.gaozimeng.vela.android.ui.components.StatusDot
@@ -96,6 +104,10 @@ import kotlinx.coroutines.launch
  * 输入卡片的上方出一叠放行卡([ApprovalStack],docs/design/chat-window.md「手机上的对话页」):
  * 状态由进程级的放行中心镜像前台服务那条流,这里只读。输入条打「/」或「$」浮出命令弹窗,
  * 左边是语音按钮与权限档选择器(第 7 步),听写只写进输入框、发送才发出。
+ * 底下这一整叠(放行卡与输入条)怎么浮在键盘上见 [ChatBottomDock]。
+ *
+ * 列表里的任务卡与看板上是同一张(docs/design/chat-window.md「消息列表」):数据按任务号从任务流取([taskCard]),
+ * 点开进卡详情([onOpenTask]);任务流里还没有的那件只写出是哪一件。
  *
  * 列表是反向的:最末一条钉在屏幕底,流式的新内容自己把它顶上去(Mac 的做法:自动滚动不加动画),
  * 用户往上翻就不动,翻回底接着跟;点「进行中」那行也是滚回底。翻页在接近最顶(反向列表的高号端)时触发。
@@ -117,6 +129,9 @@ fun ChatScreen(
     highlightId: String? = null,
     onAnswer: (String, ApprovalDecision) -> Unit = { _, _ -> },
     onDismissApprovalNotice: () -> Unit = {},
+    /** 列表里的任务卡按任务号从这里取数据(任务流手里的卡);没接(预览)就只写出是哪一件 */
+    taskCard: (String) -> TaskCard? = { null },
+    onOpenTask: (String) -> Unit = {},
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -138,14 +153,19 @@ fun ChatScreen(
     val layer = rememberGraphicsLayer()
     val blurEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && feed.isNotEmpty()
 
-    // 浮条自己的高度,列表的留白跟着它们走(最后一条与输入条之间留一道空,照 Mac)
+    // 浮条自己的高度,列表的留白跟着它们走(最后一条与输入条之间留一道空,照 Mac)。
+    // 底下那一条量的是键盘之上的可见高度;列表铺到键盘底下,所以底部的留白要连键盘让出的那一段一起算
     val density = LocalDensity.current
     var topBarHeight by remember { mutableIntStateOf(0) }
     var inputBarHeight by remember { mutableIntStateOf(0) }
     val topClear =
         remember(topBarHeight) { with(density) { (topBarHeight + DesignTokens.Spacing.sm.dp.toPx()).toDp() } }
+    val keyboard = WindowInsets.navigationBars.union(WindowInsets.ime)
+    val keyboardPx = keyboard.getBottom(density)
     val bottomClear =
-        remember(inputBarHeight) { with(density) { (inputBarHeight + DesignTokens.Spacing.md.dp.toPx()).toDp() } }
+        remember(inputBarHeight, keyboardPx) {
+            with(density) { (inputBarHeight + keyboardPx + DesignTokens.Spacing.md.dp.toPx()).toDp() }
+        }
 
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         if (chatState.rows.isEmpty() && pending.isEmpty()) {
@@ -169,6 +189,9 @@ fun ChatScreen(
             onLoadOlder = chat::loadOlder,
             onToggle = chat::toggle,
             onDismissNotice = chat::dismissNotice,
+            now = now,
+            taskCard = taskCard,
+            onOpenTask = onOpenTask,
             modifier =
             Modifier
                 .fillMaxSize()
@@ -196,18 +219,13 @@ fun ChatScreen(
             )
         }
 
-        ScrimBack(
+        ChatBottomDock(
             layer = layer,
             blurEnabled = blurEnabled,
-            fromTop = false,
-            modifier =
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .heightIn(min = InputFadeHeight)
-                .onSizeChanged { inputBarHeight = it.height },
-        ) {
-            Column {
+            bottomInset = keyboard,
+            onHeight = { inputBarHeight = it },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            approvals = {
                 ApprovalStack(
                     state = approvals,
                     answeringIds = answeringIds,
@@ -218,6 +236,8 @@ fun ChatScreen(
                     now = now,
                     modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp),
                 )
+            },
+            input = {
                 ChatInputBar(
                     running = chatState.running,
                     mode = chatState.permissionMode,
@@ -230,7 +250,54 @@ fun ChatScreen(
                     onSend = chat::send,
                     onStop = chat::stop,
                 )
-            }
+            },
+        )
+    }
+}
+
+/**
+ * 对话页底部那一叠,浮在列表上、贴着屏幕底(docs/design/chat-window.md「手机上的对话页」的「浮层的身后」):
+ * 放行卡([approvals])在上,输入条([input])在下,整条身后是 [ScrimBack]。
+ *
+ * - **键盘**:整叠垫在键盘之上,垫的高度取键盘([WindowInsets.ime])与导航栏([WindowInsets.navigationBars])
+ *   里较高的那个([bottomInset]),只在这里垫一次。窗口在清单里声明了 adjustResize(AndroidManifest.xml),
+ *   系统不动窗口、不整窗上推,键盘的高度只从这里进布局——不声明的话系统按默认多半会自己把窗口推上去一次
+ *   (Compose 的视图在系统眼里不是可滚动容器),这里再垫一次,输入条就被顶起两倍键盘高度
+ *   (2026-12-23 用户报的「键盘弹出时输入条上滑了很长一段距离」)。
+ *   垫在身后那一层的外面:没有模糊的系统上那一层是从透明到底色的短渐变,连键盘那一段一起量进去的话
+ *   渐变会被拉长到看不见,输入条身后的字就透出来了。
+ * - **高度不够时**(键盘开着、放行卡又多):输入条先拿够自己的高度,放行卡用剩下的,放不下就在那一叠里滚;
+ *   没有卡时放行那一块不占高度。
+ * - [onHeight]:量出来的高度,不含键盘让出的那一段;列表的底部留白跟着它走。
+ */
+@Composable
+internal fun ChatBottomDock(
+    onHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    layer: GraphicsLayer? = null,
+    blurEnabled: Boolean = false,
+    bottomInset: WindowInsets = WindowInsets.navigationBars.union(WindowInsets.ime),
+    approvals: @Composable ColumnScope.() -> Unit = {},
+    input: @Composable () -> Unit = {},
+) {
+    ScrimBack(
+        layer = layer,
+        blurEnabled = blurEnabled,
+        fromTop = false,
+        modifier =
+        modifier
+            .windowInsetsPadding(bottomInset)
+            .heightIn(min = InputFadeHeight)
+            .onSizeChanged { onHeight(it.height) },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                content = approvals,
+            )
+            input()
         }
     }
 }
@@ -248,6 +315,9 @@ private fun FeedList(
     onToggle: (Long) -> Unit,
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
+    now: Long = System.currentTimeMillis(),
+    taskCard: (String) -> TaskCard? = { null },
+    onOpenTask: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -281,6 +351,9 @@ private fun FeedList(
                 // 点「进行中」那行:滚回底(用户点头的,带动画)
                 onResumeFollow = { scope.launch { listState.animateScrollToItem(0) } },
                 onDismissNotice = onDismissNotice,
+                now = now,
+                taskCard = taskCard,
+                onOpenTask = onOpenTask,
             )
         }
     }
@@ -484,34 +557,36 @@ private fun ChatInputBar(
         }
     }
 
+    // 键盘让出的那一段不在这里垫:整叠(放行卡、命令弹窗、输入卡片)由 ChatBottomDock 一起垫在键盘之上。
+    // 命令弹窗开在输入卡片上方:高度不够时输入卡片先拿够自己的,弹窗用剩下的、在里面滚
     Column(
         modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
             .padding(
                 horizontal = DesignTokens.Spacing.lg.dp,
                 vertical = DesignTokens.Spacing.sm.dp,
             ),
     ) {
         if (open && trigger != null) {
-            CommandSheet(
-                trigger = trigger,
-                showingResumes = stage == SheetStage.Resumes,
-                commands = commandRows(effort, efforts),
-                skills = skills,
-                resumes = resumes,
-                working = working,
-                onPickCommand = runCommand,
-                onPickSkill = { skill ->
-                    // skill 点名:把触发词换成「$名字 」(带空格),不发送,照 Mac
-                    setText(replaceTrailingToken(text, "$${skill.name} "))
-                },
-                onPickResume = { row ->
-                    commands?.resume(row.id)
-                    setText(replaceTrailingToken(text, ""))
-                },
-            )
+            Box(Modifier.weight(1f, fill = false)) {
+                CommandSheet(
+                    trigger = trigger,
+                    showingResumes = stage == SheetStage.Resumes,
+                    commands = commandRows(effort, efforts),
+                    skills = skills,
+                    resumes = resumes,
+                    working = working,
+                    onPickCommand = runCommand,
+                    onPickSkill = { skill ->
+                        // skill 点名:把触发词换成「$名字 」(带空格),不发送,照 Mac
+                        setText(replaceTrailingToken(text, "$${skill.name} "))
+                    },
+                    onPickResume = { row ->
+                        commands?.resume(row.id)
+                        setText(replaceTrailingToken(text, ""))
+                    },
+                )
+            }
         }
         Row(
             Modifier
@@ -565,7 +640,7 @@ private fun ChatInputBar(
             if (running) {
                 PressTarget(onClick = onStop) {
                     Icon(
-                        imageVector = MaterialSymbols.Stop,
+                        imageVector = MaterialSymbols.StopCircle,
                         contentDescription = "停止",
                         tint = VelaColors.textSecondary,
                         modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),

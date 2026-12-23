@@ -25,18 +25,12 @@ import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
 
-/** 胶囊按钮的两种底 */
-enum class CapsuleFill {
-    /** 可点或次一级的一层 */
-    Quiet,
-
-    /** 只给当前最重要的那一个操作 */
-    Emphasis,
-}
-
 /**
- * 胶囊按钮:一粒胶囊里的一个动作(DESIGN.md「胶囊按钮」)。白字、白阶底、一圈细边;
- * 按下整颗变淡;点不了的字变灰、不响应按下。触控区由 [PressTarget] 保证。
+ * 胶囊按钮:一粒胶囊里的一个动作(DESIGN.md「胶囊按钮」),全应用的胶囊按钮只用这一种画法——
+ * 页面上的「扫码配对」「重试」,放行卡上的「拒绝」「始终允许」「放行」,都是它。
+ * 字与底同色:白字配白阶底(默认的 [VelaColors.fillHover]);有色的几粒配与字同色的淡底(放行绿、始终允许琥珀);
+ * 只给当前最重要的那一个操作,底提一档([VelaColors.fillEmphasis])。一圈细边;按下整颗变淡;
+ * 点不了的字退成说明文字的灰、底退回静止那一层,不响应按下。触控区由 [PressTarget] 保证。
  * 字写它做成的事(「扫码配对」「重试」),不写「好的」「确定」。
  */
 @Composable
@@ -44,25 +38,19 @@ fun CapsuleButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    fill: CapsuleFill = CapsuleFill.Quiet,
+    background: Color = VelaColors.fillHover,
+    tint: Color = VelaColors.primary,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    tint: Color = VelaColors.primary,
 ) {
     PressTarget(onClick = onClick, modifier = modifier, enabled = enabled) {
         val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
-        val background =
-            when {
-                !enabled -> VelaColors.fill
-                fill == CapsuleFill.Emphasis -> VelaColors.fillEmphasis
-                else -> VelaColors.fillHover
-            }
         val foreground = if (enabled) tint else VelaColors.textSecondary
         Row(
             modifier =
             Modifier
                 .clip(shape)
-                .background(background)
+                .background(if (enabled) background else VelaColors.fill)
                 .border(Hairline, VelaColors.glassEdge, shape)
                 .padding(
                     horizontal = DesignTokens.Spacing.lg.dp,

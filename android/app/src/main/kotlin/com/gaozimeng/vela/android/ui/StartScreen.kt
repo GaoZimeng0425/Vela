@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
-import com.gaozimeng.vela.android.ui.components.CapsuleFill
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.icons.SailMark
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
@@ -65,7 +64,7 @@ fun StartScreen(
         CapsuleButton(
             text = "扫码配对",
             onClick = onScan,
-            fill = CapsuleFill.Emphasis,
+            background = VelaColors.fillEmphasis,
             icon = MaterialSymbols.QrCodeScanner,
         )
     }

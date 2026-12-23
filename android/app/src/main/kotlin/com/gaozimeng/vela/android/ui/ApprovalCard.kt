@@ -1,7 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +15,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
@@ -28,10 +25,11 @@ import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.approvals.approvalRemainingText
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.ui.components.CapsuleButton
+import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
-import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import kotlinx.coroutines.delay
@@ -127,7 +125,7 @@ fun ApprovalCard(
                 )
             }
             Text(text = card.question, style = VelaType.body, color = VelaColors.primary)
-            if (card.command.isNotEmpty()) CommandBlock(card.command)
+            if (card.command.isNotEmpty()) CodeBlock(text = card.command)
             if (card.hasAlwaysScope()) {
                 Text(
                     text = card.alwaysScope,
@@ -135,32 +133,32 @@ fun ApprovalCard(
                     color = VelaColors.textSecondary,
                 )
             }
+            // 三个按钮各占一份宽、居中放着(胶囊按钮自己不拉宽);按下到回复回来之前一起变灰、不可点
             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                DecisionPill(
+                val weight = Modifier.weight(1f)
+                CapsuleButton(
                     text = "拒绝",
-                    fill = VelaColors.fillHover,
-                    tint = VelaColors.primary,
-                    enabled = !answering,
                     onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_DENY) },
-                    modifier = Modifier.weight(1f),
+                    modifier = weight,
+                    enabled = !answering,
                 )
                 if (card.hasAlwaysScope()) {
-                    DecisionPill(
+                    CapsuleButton(
                         text = "始终允许",
-                        fill = VelaColors.amberTint,
+                        onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
+                        modifier = weight,
+                        background = VelaColors.amberTint,
                         tint = VelaColors.amber,
                         enabled = !answering,
-                        onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
-                        modifier = Modifier.weight(1f),
                     )
                 }
-                DecisionPill(
+                CapsuleButton(
                     text = "放行",
-                    fill = VelaColors.greenTint,
+                    onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_ALLOW) },
+                    modifier = weight,
+                    background = VelaColors.greenTint,
                     tint = VelaColors.green,
                     enabled = !answering,
-                    onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_ALLOW) },
-                    modifier = Modifier.weight(1f),
                 )
             }
             Text(
@@ -202,53 +200,6 @@ private fun PendingBadge() {
             ),
     ) {
         Text(text = "待放行", style = VelaType.label, color = VelaColors.amber)
-    }
-}
-
-/** 命令块:等宽,一层白阶(components.code-block 的方子) */
-@Composable
-private fun CommandBlock(command: String) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(DesignTokens.Radius.md.dp))
-            .background(VelaColors.fillHover)
-            .padding(DesignTokens.Spacing.md.dp),
-    ) {
-        Text(text = command, style = VelaType.mono, color = VelaColors.primary)
-    }
-}
-
-/** 决定按钮:一粒胶囊(DESIGN.md「胶囊按钮」的放行三色);点不了的字退灰、不响应按下 */
-@Composable
-private fun DecisionPill(
-    text: String,
-    fill: Color,
-    tint: Color,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    PressTarget(onClick = onClick, modifier = modifier, enabled = enabled) {
-        val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
-        Box(
-            Modifier
-                .clip(shape)
-                .background(if (enabled) fill else VelaColors.fill)
-                .border(Hairline, VelaColors.glassEdge, shape)
-                .padding(
-                    horizontal = DesignTokens.Spacing.sm.dp,
-                    vertical = DesignTokens.Spacing.sm.dp,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = VelaType.label,
-                color = if (enabled) tint else VelaColors.textTertiary,
-                maxLines = 1,
-            )
-        }
     }
 }
 

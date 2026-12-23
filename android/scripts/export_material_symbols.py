@@ -24,7 +24,9 @@ ICONS = [
     ("settings", 500, "icon-md"),
     # 第 4 步(对话)用的
     ("send", 500, "icon-md"),
-    ("stop", 500, "icon-md"),
+    # 停止用「圈里一个方块」的那一个:与 Mac 的 stop.circle 同一个样子。「stop」(单一个方块)在字重 500 下
+    # 导出来是空心的,看着像复选框(2026-12-23 看截图基线发现的)
+    ("stop_circle", 500, "icon-md"),
     ("expand_more", 500, "icon-sm"),
     ("chevron_right", 500, "icon-sm"),
     ("search", 500, "icon-sm"),

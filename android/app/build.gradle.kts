@@ -157,6 +157,8 @@ dependencies {
     implementation(libs.javax.annotation)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // Compose 的界面测试要一个承载它的空 Activity:这个包里带着(声明在它自己的清单里,只进测试用的那份),版本跟 BOM
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

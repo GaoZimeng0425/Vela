@@ -18,14 +18,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
-import com.gaozimeng.vela.android.ui.components.CapsuleFill
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.IconAction
+import com.gaozimeng.vela.android.ui.components.PageHeader
 import com.gaozimeng.vela.android.ui.components.StatusDot
 import com.gaozimeng.vela.android.ui.components.Tone
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
@@ -34,8 +35,9 @@ import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 
 /**
- * 连接状态页:从对话页顶栏进的次级页(第 4 步起)。机器名、状态点与一句话说明、连到的是哪个地址、
- * Mac 上 Vela 的版本;按状态给「重试」或「重新配对」。解除配对在右上角,先在原处问一句,不用弹窗。
+ * 连接状态页:从对话页顶栏进的次级页(第 4 步起),页头与其他次级页同一副([PageHeader]):标题「连接状态」,
+ * 下面一行是 Mac 的名字。正文是状态点与一句话说明、连到的是哪个地址、Mac 上 Vela 的版本;
+ * 按状态给「重试」或「重新配对」。解除配对在页头右上角,先在原处问一句,不用弹窗。
  * [onBack] 给了就在左上角出返回(从对话页进来时),没给是老的主页样子。
  */
 @Composable
@@ -61,72 +63,63 @@ fun StatusScreen(
     Column(
         modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(DesignTokens.Spacing.xl.dp),
+            .statusBarsPadding(),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) {
+        PageHeader(
+            title = "连接状态",
+            subtitle = macName,
+            onBack = onBack,
+            action = {
                 IconAction(
-                    icon = MaterialSymbols.ArrowBack,
-                    contentDescription = "回到对话",
-                    onClick = onBack,
+                    icon = MaterialSymbols.LinkOff,
+                    contentDescription = "解除配对",
+                    onClick = { confirmingUnpair = true },
                 )
-                Spacer(Modifier.width(DesignTokens.Spacing.xs.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(text = "Mac", style = VelaType.caption, color = VelaColors.textTertiary)
-                Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                Text(text = macName ?: "Mac", style = VelaType.title, color = VelaColors.primary)
-            }
-            Spacer(Modifier.width(DesignTokens.Spacing.sm.dp))
-            IconAction(
-                icon = MaterialSymbols.LinkOff,
-                contentDescription = "解除配对",
-                onClick = { confirmingUnpair = true },
-            )
-        }
-
-        if (confirmingUnpair) {
-            Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
-            Text(
-                text = "解除配对后,这台手机要重新扫码才能连上 Mac。",
-                style = VelaType.body,
-                color = VelaColors.textSecondary,
-            )
-            Spacer(Modifier.height(DesignTokens.Spacing.md.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                CapsuleButton(text = "取消", onClick = { confirmingUnpair = false })
-                CapsuleButton(text = "解除配对", onClick = onUnpair, tint = VelaColors.red)
-            }
-        }
-
-        Spacer(Modifier.height(DesignTokens.Spacing.xl.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(tone = label.tone)
-            Spacer(Modifier.width(DesignTokens.Spacing.sm.dp))
-            Text(text = label.title, style = VelaType.lead, color = VelaColors.primary)
-        }
-        Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-        Text(text = label.detail, style = VelaType.body, color = VelaColors.textSecondary)
-
-        when (state) {
-            is LinkState.TokenRejected -> {
-                ActionRow("重新配对", MaterialSymbols.QrCodeScanner, onScanAgain, CapsuleFill.Emphasis)
+            },
+        )
+        Column(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Spacing.lg.dp)) {
+            if (confirmingUnpair) {
+                Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+                Text(
+                    text = "解除配对后,这台手机要重新扫码才能连上 Mac。",
+                    style = VelaType.body,
+                    color = VelaColors.textSecondary,
+                )
+                Spacer(Modifier.height(DesignTokens.Spacing.md.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+                    CapsuleButton(text = "取消", onClick = { confirmingUnpair = false })
+                    CapsuleButton(text = "解除配对", onClick = onUnpair, tint = VelaColors.red)
+                }
             }
 
-            is LinkState.Unreachable, is LinkState.Refused -> {
-                ActionRow("重试", MaterialSymbols.Refresh, onRetry, CapsuleFill.Quiet)
-            }
-
-            else -> Unit
-        }
-
-        if (state is LinkState.Connected) {
             Spacer(Modifier.height(DesignTokens.Spacing.xl.dp))
-            GlassCard(Modifier.fillMaxWidth()) {
-                InfoRow("地址", state.address)
-                InfoRow("Vela 版本", "${state.version.appVersion}(构建 ${state.version.build})")
-                InfoRow("契约", "${state.version.contract} · 第 ${state.version.contractRevision} 版")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(tone = label.tone)
+                Spacer(Modifier.width(DesignTokens.Spacing.sm.dp))
+                Text(text = label.title, style = VelaType.lead, color = VelaColors.primary)
+            }
+            Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+            Text(text = label.detail, style = VelaType.body, color = VelaColors.textSecondary)
+
+            when (state) {
+                is LinkState.TokenRejected -> {
+                    ActionRow("重新配对", MaterialSymbols.QrCodeScanner, onScanAgain, VelaColors.fillEmphasis)
+                }
+
+                is LinkState.Unreachable, is LinkState.Refused -> {
+                    ActionRow("重试", MaterialSymbols.Refresh, onRetry, VelaColors.fillHover)
+                }
+
+                else -> Unit
+            }
+
+            if (state is LinkState.Connected) {
+                Spacer(Modifier.height(DesignTokens.Spacing.xl.dp))
+                GlassCard(Modifier.fillMaxWidth()) {
+                    InfoRow("地址", state.address)
+                    InfoRow("Vela 版本", "${state.version.appVersion}(构建 ${state.version.build})")
+                    InfoRow("契约", "${state.version.contract} · 第 ${state.version.contractRevision} 版")
+                }
             }
         }
     }
@@ -137,14 +130,17 @@ private fun ActionRow(
     text: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    fill: CapsuleFill,
+    background: Color,
 ) {
     Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
-    CapsuleButton(text = text, onClick = onClick, icon = icon, fill = fill)
+    CapsuleButton(text = text, onClick = onClick, icon = icon, background = background)
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+private fun InfoRow(
+    label: String,
+    value: String,
+) {
     Row(Modifier.padding(vertical = DesignTokens.Spacing.sm.dp)) {
         Text(
             text = label,
