@@ -55,8 +55,10 @@ struct ModelSettingsPage: View {
     private var visionEndpoint: ModelEndpoint? { visionAddress.endpoint(whenEmpty: brainEndpoint) }
 
     /// 在视觉块里动过东西就把「能看图」定下来:免得模型名改到与决策模型相同时,这一块自己收起来
-    private func pinned<Value>(_ binding: Binding<Value>) -> Binding<Value> {
+    private func pinned<Value: Equatable>(_ binding: Binding<Value>) -> Binding<Value> {
         Binding(get: { binding.wrappedValue }, set: {
+            // 值没变不算动过:输入框随视觉块消失时可能原样回写一次
+            guard $0 != binding.wrappedValue else { return }
             seesImagesChoice = false
             binding.wrappedValue = $0
         })
@@ -68,7 +70,7 @@ struct ModelSettingsPage: View {
                 TextField("决策模型", text: $brain)
                 ModelAddressRow(title: "接口地址", hint: "OpenAI 兼容接口的基址或完整地址;留空用智谱",
                                 placeholder: ModelEndpoint.defaultText, model: brainAddress)
-                ModelKeyRow(title: "API key", model: brainKeyField)
+                ModelKeyRow(title: "API key", addressPending: brainAddress.isPending, model: brainKeyField)
                 Toggle("能看图", isOn: Binding(get: { seesImages }, set: { seesImagesChoice = $0 }))
                 Picker("思考强度", selection: $effort) {
                     Text("低(low)").tag("low")
@@ -145,7 +147,7 @@ struct ModelSettingsPage: View {
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    ModelKeyRow(title: "视觉 API key", model: visionKeyField)
+                    ModelKeyRow(title: "视觉 API key", addressPending: visionAddress.isPending, model: visionKeyField)
                 }
             }
         } header: {

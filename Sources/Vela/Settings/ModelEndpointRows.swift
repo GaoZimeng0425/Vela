@@ -32,14 +32,16 @@ struct ModelAddressRow: View {
 /// API key 一行:输入、保存、删除、现状。存着的 key 永远不回显
 struct ModelKeyRow: View {
     let title: String
+    /// 上面的地址改了还没提交:这时存会存给旧地址,先不让存
+    let addressPending: Bool
     @Bindable var model: ModelKeyFieldModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 SecureField(title, text: $model.draft, prompt: Text("在这里粘贴"))
-                    .onSubmit { model.save() }
-                Button("保存") { model.save() }.disabled(model.draft.isEmpty)
+                    .onSubmit { if !addressPending { model.save() } }
+                Button("保存") { model.save() }.disabled(model.draft.isEmpty || addressPending)
                 if model.status == .keychain || model.status == .unreadable {
                     Button("删除", role: .destructive) { model.remove() }
                 }
@@ -68,6 +70,7 @@ struct ModelKeyRow: View {
     }
 
     private var caption: String {
+        if addressPending { return "地址改了还没确认:在地址框里按回车,再存 key" }
         guard let endpoint = model.endpoint else { return "先把接口地址改对" }
         let state: String
         switch model.status {

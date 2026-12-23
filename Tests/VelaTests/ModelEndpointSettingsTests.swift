@@ -37,6 +37,19 @@ struct ModelEndpointSettingsTests {
         #expect(field.endpoint(whenEmpty: nil) == nil)
     }
 
+    @Test("地址改了还没提交、或提交了但非法时算「没确认」:这时不让存 key,免得存给旧地址")
+    func pendingAddress() {
+        let field = address("https://api.example.com/v1", Saved())
+        #expect(!field.isPending)
+        field.text = "https://other.example.com/v1"
+        #expect(field.isPending)
+        field.commit()
+        #expect(!field.isPending)
+        field.text = "http://other.example.com"
+        field.commit()
+        #expect(field.isPending)
+    }
+
     @Test("地址非法:不落盘,写明现在存着、仍在用的是哪个")
     func invalidAddress() throws {
         let saved = Saved()

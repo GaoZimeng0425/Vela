@@ -33,6 +33,9 @@ final class ModelAddressFieldModel {
         stored.isEmpty ? fallback : try? ModelEndpoint.parse(stored).get()
     }
 
+    /// 框里的字和存着的不一样:还没提交,或提交了但地址非法
+    var isPending: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines) != stored }
+
     func commit() {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard typed != stored else {
