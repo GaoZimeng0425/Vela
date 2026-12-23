@@ -1,6 +1,6 @@
 #!/bin/sh
 # 开工/收尾脚本(limits / worktree-setup / worktree-teardown / feat / feat-done)与 lint 门禁
-# (lint.sh / pre-commit,用例在 lint-cases.sh)的自动化测试。
+# (lint.sh / pre-commit,用例在 lint-cases.sh、kotlin-lint-cases.sh)的自动化测试。
 #
 # 怎么跑:  sh .githooks/tests/worktree-scripts-test.sh
 # 要多久:  约 45 秒;总时限 VELA_TEST_LIMIT 秒(默认 90),到点杀掉、清理并返回 124。
@@ -438,6 +438,7 @@ refute "推过别的引用" grep -v ' refs/heads/develop$' "$PUSH_LOG"
 
 # ── lint 门禁 ──
 . "$(dirname "$0")/lint-cases.sh"
+. "$(dirname "$0")/kotlin-lint-cases.sh"
 
 finish
 echo "── $cases 个用例,失败 $fails"
