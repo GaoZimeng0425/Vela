@@ -308,3 +308,38 @@ private func answerApproval(_ approvals: TaskCardApprover, taskID: String, appro
     guard let card = approvals.pending.first(where: { $0.taskID == taskID }) else { return }
     approvals.answer(requestID: card.requestID, decision: approved ? .allowed : .denied, from: .mac)
 }
+
+/// 权限档的存取(ADR-0025,2026-12-23 改定):每次换档都记住,重启后接着用
+@Suite("PermissionModeStore")
+struct PermissionModeStoreTests {
+    private let defaults = UserDefaults(suiteName: TestTempRoot.url.appendingPathComponent("vela-mode-\(UUID().uuidString)").path)!
+
+    /// 模拟一次启动:读上次的档,接上存盘
+    private func launch() -> PermissionState {
+        let store = PermissionModeStore(defaults: defaults)
+        let state = PermissionState(mode: store.load())
+        store.follow(state)
+        return state
+    }
+
+    @Test("第一次启动是「标准」;换到哪一档,下次启动就是哪一档", arguments: PermissionMode.allCases)
+    func remembers(mode: PermissionMode) {
+        let first = launch()
+        #expect(first.mode == .standard)
+        first.setMode(.readOnly)
+        first.setMode(mode)
+        #expect(launch().mode == mode)
+    }
+
+    @Test("存的认不出:按「标准」")
+    func unknownValue() {
+        defaults.set("everything", forKey: PermissionModeStore.key)
+        #expect(launch().mode == .standard)
+    }
+
+    @Test("清单变了不动存着的档")
+    func rulesDoNotTouchMode() {
+        launch().allowAlways("cmd-q")
+        #expect(defaults.object(forKey: PermissionModeStore.key) == nil)
+    }
+}

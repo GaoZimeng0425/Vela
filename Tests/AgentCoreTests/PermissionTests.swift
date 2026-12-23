@@ -14,7 +14,7 @@ struct PermissionStateTests {
         var all: [PermissionState.Change] { lock.withLock { items } }
     }
 
-    @Test("启动即标准档;选档立刻读得到,选同一档不通知")
+    @Test("不给就是标准档;选档立刻读得到,选同一档不通知")
     func mode() {
         let state = PermissionState()
         let recorder = Recorder()
@@ -26,6 +26,11 @@ struct PermissionStateTests {
         state.setMode(.autoApprove)
         #expect(state.mode == .autoApprove)
         #expect(recorder.all == [.mode(.readOnly), .mode(.autoApprove)])
+    }
+
+    @Test("选单的次序从紧到松,越往下越开放")
+    func order() {
+        #expect(PermissionMode.allCases == [.readOnly, .standard, .autoApprove])
     }
 
     @Test("清单:启动灌入、加一条去重、撤销、清空;变了才通知,通知里带整份")
