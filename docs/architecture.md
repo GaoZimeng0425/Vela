@@ -164,7 +164,7 @@ sequenceDiagram
     MAIN->>HUB: task.<kind>（经产出句柄，深度与根序号随输入）
     HUB->>W: 投递（一件任务一次运行）
     W->>W: AgentLoop（每步重采 AX 快照，执行类工具经门控）
-    W-->>SP: 等放行：任务卡与浮窗出按钮
+    W-->>SP: 等放行：对话窗口出审批卡，任务面板与小窗的卡上出按钮，只有一件在等时状态浮窗也出
     W->>HUB: task.completed / task.failed
     HUB->>MAIN: 投递结果（排队格，一条开一轮转述）
     MAIN->>SP: show(.speaking) + TTS（根事件是语音才念）
