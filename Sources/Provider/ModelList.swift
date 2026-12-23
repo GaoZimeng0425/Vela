@@ -114,10 +114,11 @@ public enum ModelList {
         return (data, http.statusCode)
     }
 
-    /// 模型名是接口给的:太长的、带控制或格式字符的、把这次的 key 回显进来的不要
+    /// 模型名是接口给的:太长的、带控制或格式字符的、把这次的 key 回显进来的不要。
+    /// 不到 8 个字符的 key 不查:那是给本机服务随便填的,查了会误伤正常名字
     private static func usable(_ id: String, apiKey: String) -> Bool {
         !id.isEmpty && id.unicodeScalars.count <= 200 && !id.unicodeScalars.contains { $0.isHidden }
-            && (apiKey.isEmpty || !id.contains(apiKey))
+            && (apiKey.count < OpenAICompatibleClient.shortestSecretKey || !id.contains(apiKey))
     }
 
     private static func parse(_ data: Data, apiKey: String) throws -> [ListedModel] {

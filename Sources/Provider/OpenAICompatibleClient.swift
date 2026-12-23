@@ -163,7 +163,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             .reduce(text) { $0.replacingOccurrences(of: $1, with: "〔API key〕") }
     }
 
-    private static let shortestSecretKey = 8
+    static let shortestSecretKey = 8
 
     /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil。
     /// 秒数最多按一天算:再大没有意义,原样换算成时长会溢出崩溃

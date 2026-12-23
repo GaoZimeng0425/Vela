@@ -37,9 +37,7 @@ final class ModelSettingsModel {
     /// 另存读坏的原文,重新开始配置
     func discardBroken() {
         store.discardBroken()
-        problem = nil
-        config = ModelConfig()
-        refreshKeys()
+        adopt(ModelConfig(), notice: nil)
     }
 
     func setDecision(_ ref: ModelRef) {
@@ -62,6 +60,11 @@ final class ModelSettingsModel {
         // 换了来源就不再沿用旧条目
         if let old, old.endpoint?.origin != provider.endpoint?.origin { provider.usesOriginKey = nil }
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 旧条目还有别的供应商在用:新 key 存成自己的一条,不连带换掉别人的
+        if !key.isEmpty, provider.usesOriginKey == true,
+           config.providers.contains(where: { $0.id != provider.id && $0.keyAccount == provider.keyAccount }) {
+            provider.usesOriginKey = nil
+        }
         if !key.isEmpty, let endpoint = provider.endpoint {
             try keys.keys.save(key, for: endpoint, provider: provider.keyID)
         }

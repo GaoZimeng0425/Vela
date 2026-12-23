@@ -107,4 +107,11 @@ struct ModelListTests {
         let body = #"{"data":["# + ids.map { #"{"id":""# + $0 + #""}"# }.joined(separator: ",") + "]}"
         #expect(try await list(body: body, endpoint: try endpoint()).map(\.id) == ["ok"])
     }
+
+    @Test("本机服务随便填的短 key 不拿来筛模型名")
+    func shortKey() async throws {
+        let body = #"{"data":[{"id":"qwen3:1.7b"},{"id":"phi"}]}"#
+        let listed = try await ModelList.fetch(endpoint: try endpoint(), apiKey: "1") { _ in (Data(body.utf8), 200) }
+        #expect(listed.map(\.id) == ["qwen3:1.7b", "phi"])
+    }
 }

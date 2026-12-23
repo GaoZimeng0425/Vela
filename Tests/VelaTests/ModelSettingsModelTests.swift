@@ -86,6 +86,19 @@ struct ModelSettingsModelTests {
         #expect(keychain.accounts.isEmpty)
     }
 
+    @Test("旧条目还有别人在用:填的新 key 存成自己的一条,别人的不变")
+    func legacySharedRekey() throws {
+        try ModelKeyStore(store: keychain).save("sk-old", for: .default)
+        let settings = model()
+        var second = coding
+        second.usesOriginKey = true
+        try settings.save(Fixtures.zhipu, key: "")
+        try settings.save(second, key: "sk-new")
+        #expect(settings.keys.resolve(.default, provider: nil).key == "sk-old")
+        #expect(settings.keys.resolve(.default, provider: "c").key == "sk-new")
+        #expect(settings.config.providers.map(\.usesOriginKey) == [true, nil])
+    }
+
     @Test("地址换了来源:旧来源那条没人用就删,不再沿用旧条目")
     func movedAddress() throws {
         try ModelKeyStore(store: keychain).save("sk-old", for: .default)
@@ -112,6 +125,7 @@ struct ModelSettingsModelTests {
         temp.defaults.set("glm-old", forKey: ModelPreferences.brainKey)
         temp.defaults.set("{坏的", forKey: ModelConfigStore.key)
         model().discardBroken()
+        #expect(applied.configs == [ModelConfig()])
         let store = ModelConfigStore(defaults: temp.defaults)
         #expect(store.load() == .loaded(ModelConfig()))
         #expect(temp.defaults.string(forKey: ModelConfigStore.brokenKey) == "{坏的")
