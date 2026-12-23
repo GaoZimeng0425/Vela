@@ -1,0 +1,174 @@
+import AgentCore
+import AppKit
+import Testing
+import TestWaits
+@testable import Session
+@testable import Vela
+
+/// 审批卡几套测试共用的道具:一扇接着放行中心的对话窗口,照用户的样子看(读屏看得到的件与位置)、点、按键。
+/// 看一眼要布局整扇窗、走一遍无障碍树,都占着主线程:用它的几套测试各自逐条跑(.serialized),
+/// 不然十几扇窗一起看,同一个进程里别的测试排不上主线程,它们 5 秒的等待会等满
+@MainActor
+final class ChatWindowApprovalProbe {
+    /// 窗口里读屏看得到的一件东西;位置的原点在窗口左上角
+    struct Item {
+        let text: String
+        let frame: CGRect
+        let isEnabled: Bool
+    }
+
+    /// 等一件事最多多久:别的窗口测试同时在跑、机器又忙时,主线程要排十来秒的队(同 ComposerCommandWiringTests)
+    static let patience: Duration = .seconds(20)
+
+    let approvals: TaskCardApprover
+    let controller: ChatWindowController
+    let window: NSWindow
+    private var asking: [Task<Approval, Never>] = []
+
+    init(approvals: TaskCardApprover, controller: ChatWindowController, window: NSWindow) {
+        self.approvals = approvals
+        self.controller = controller
+        self.window = window
+    }
+
+    /// 开着几扇。SwiftUI 要应用说「有读屏在用」才建无障碍树,量位置、找按钮都靠它;都关了就收回这句话
+    private static var openCount = 0 {
+        didSet { NSApplication.shared.setValue(openCount > 0, forKey: "accessibilityEnhancedUserInterface") }
+    }
+
+    /// 开一扇窗,用完把还挂着的放行都停掉
+    static func run(feed: ChatFeed = ChatFeed(), size: NSSize = NSSize(width: 440, height: 580), timeout: Duration = .seconds(1_800),
+                    voice: ChatVoiceInput? = nil, onSend: @escaping (String) -> Void = { _ in },
+                    _ body: @MainActor (ChatWindowApprovalProbe) async throws -> Void) async throws {
+        openCount += 1
+        defer { openCount -= 1 }
+        let approvals = TaskCardApprover(timeout: timeout)
+        let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
+        try await ChatWindowFixture.withWindow(feed: feed, size: size, permissions: PermissionOptions(state: PermissionState()), voice: voice,
+                                               taskActions: actions, onSend: onSend) { controller, window in
+            // 没排进屏幕的窗口不把鼠标事件交给 SwiftUI 的按钮:全透明地排在最后面,用户看不见、也点不到
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            // 设置窗口按「看得见的那扇对话窗口」定层级(SettingsWindow.raise),认的是窗口的代理:摘掉,别让并行跑的置顶测试认到这扇
+            window.delegate = nil
+            window.orderBack(nil)
+            let probe = ChatWindowApprovalProbe(approvals: approvals, controller: controller, window: window)
+            defer { probe.asking.forEach { $0.cancel() } }
+            try await body(probe)
+        }
+    }
+
+    /// 一件任务来问放行,等它挂出来
+    @discardableResult
+    func ask(_ taskID: String, _ reason: String = "执行命令?\ngit status -s", scope: String? = "命令头「git status」") async -> Task<Approval, Never> {
+        let count = approvals.pending.count
+        let rule = scope.map { AlwaysRule(key: "run-script:k", scope: $0) }
+        let task = Task { await approvals.approver(for: taskID).approve(reason: reason, alwaysRule: rule) }
+        asking.append(task)
+        _ = await TestWaits.untilOnMain(within: Self.patience) { approvals.pending.count > count }
+        return task
+    }
+
+    /// 这次放行问到的答案
+    func answer(_ task: Task<Approval, Never>, sourceLocation: SourceLocation = #_sourceLocation) async -> Approval? {
+        await TestWaits.value(task, within: Self.patience, sourceLocation: sourceLocation)
+    }
+
+    // MARK: - 看
+
+    /// 把刚变的状态当场画出来,不让出主线程:这中间没有时间流逝
+    func refresh() { window.contentView?.layoutSubtreeIfNeeded() }
+
+    /// 布局一遍再看条件,直到成立
+    @discardableResult
+    func settles(sourceLocation: SourceLocation = #_sourceLocation, _ condition: @MainActor () -> Bool) async -> Bool {
+        await TestWaits.untilOnMain(within: Self.patience, every: .milliseconds(50), sourceLocation: sourceLocation) {
+            refresh()
+            return condition()
+        }
+    }
+
+    var items: [Item] {
+        guard let root = window.contentView else { return [] }
+        var found: [Item] = []
+        func walk(_ element: Any, depth: Int) {
+            guard depth < 60, let element = element as? NSObject else { return }
+            // SwiftUI 的件不声明 NSAccessibilityProtocol,只是答得上这几个方法
+            func read(_ key: String) -> Any? { element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil }
+            let screen = (read("accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+            let inWindow = window.convertFromScreen(screen)
+            let frame = CGRect(x: inWindow.minX, y: root.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
+            let texts = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"].map { read($0) as? String }
+            if let text = texts.compactMap(\.self).first(where: { !$0.isEmpty }) {
+                let enabled = element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) ? element.value(forKey: "accessibilityEnabled") : nil
+                found.append(Item(text: text, frame: frame, isEnabled: enabled as? Bool ?? false))
+            }
+            (read("accessibilityChildren") as? [Any])?.forEach { walk($0, depth: depth + 1) }
+        }
+        walk(root, depth: 0)
+        return found
+    }
+
+    func item(_ text: String) -> Item? { items.first { $0.text == text } }
+
+    /// 审批卡在窗口里的位置(没出就是 nil)
+    var cover: CGRect? { item("审批卡")?.frame }
+
+    var inputView: NSTextView? {
+        ChatWindowFixture.scrollViews(in: window).lazy.compactMap { $0.view.documentView as? NSTextView }.first
+    }
+
+    /// 输入卡片画出来有多实(1 = 照常,0 = 看不见):输入框连同外面各层的不透明度乘起来
+    var composerOpacity: CGFloat {
+        guard let inputView else { return 0 }
+        var opacity: CGFloat = 1
+        var layer: CALayer? = inputView.layer ?? inputView.enclosingScrollView?.layer
+        while let current = layer {
+            opacity *= current.isHidden ? 0 : CGFloat(current.opacity)
+            layer = current.superlayer
+        }
+        return opacity
+    }
+
+    // MARK: - 动手
+
+    /// 鼠标在按钮正中点一下(按下、抬起),不等结果
+    func click(_ item: Item) {
+        guard let root = window.contentView else { return }
+        let point = NSPoint(x: item.frame.midX, y: root.bounds.height - item.frame.midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                 pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+            window.sendEvent(event)
+        }
+    }
+
+    /// 等按钮接点击了再点
+    func clickWhenReady(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        await settles(sourceLocation: sourceLocation) { item(text)?.isEnabled == true }
+        click(try #require(item(text), sourceLocation: sourceLocation))
+    }
+
+    enum Key: UInt16 {
+        case enter = 36, tab = 48, space = 49, keypadEnter = 76
+
+        var characters: String {
+            switch self {
+            case .enter: "\r"
+            case .tab: "\t"
+            case .space: " "
+            case .keypadEnter: "\u{3}"
+            }
+        }
+    }
+
+    func press(_ key: Key) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: key.characters,
+                                               charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.rawValue) else { continue }
+            window.sendEvent(event)
+        }
+    }
+}

@@ -1,0 +1,176 @@
+import AgentCore
+import Session
+import StatusSurface
+import SwiftUI
+
+/// 审批卡挂到对话窗口内容上的全部接线(ADR-0021 第 13 条):有审批在等时盖住输入卡片,答完收走。
+/// 位置复用输入卡片报上来的那一份(ComposerCardAnchorKey),同两种下拉单;它盖在下拉单之上。
+/// ChatView 只留一行 `.modifier(ApprovalCoverHookup(...))`,另把输入卡片自己藏起来(见 ChatView.inputCard)
+struct ApprovalCoverHookup: ViewModifier {
+    let approvals: TaskCardApprover?
+    /// 各件任务的卡:卡上写清是哪一件在问
+    let tasks: [String: ChatFeed.TaskEntry]
+    /// 审批来了:从输入卡片弹出的下拉单先收起
+    let closePopups: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlayPreferenceValue(ComposerCardAnchorKey.self) { card in
+            WaitingApprovals(approvals: approvals) { waiting in
+                if let approvals, let card, let current = waiting.first {
+                    ApprovalCoverLayer(card: card) {
+                        ApprovalCover(current: current, othersWaiting: waiting.count - 1, asker: asker(of: current), approvals: approvals)
+                            .id(current.requestID) // 换了一张就是一张新卡:滚动位置、「先不接点击」都从头来
+                    }
+                    .onAppear(perform: closePopups)
+                }
+            }
+        }
+    }
+
+    /// 是谁在问:任务说明;主 Agent 自己调工具要放行的写「主 Agent」;看板上没有这件的写任务号(同任务卡)
+    private func asker(of pending: TaskCardApprover.Pending) -> String {
+        pending.taskID == AgentProfile.mainID ? "主 Agent" : tasks[pending.taskID]?.instruction ?? pending.taskID
+    }
+}
+
+/// 观察放行中心,把在等的那几件(最早的在前)交给内容;没接放行中心的装配就是一件都没有
+struct WaitingApprovals<Content: View>: View {
+    let approvals: TaskCardApprover?
+    @ViewBuilder let content: ([TaskCardApprover.Pending]) -> Content
+
+    var body: some View {
+        if let approvals {
+            Observed(approvals: approvals, content: content)
+        } else {
+            content([])
+        }
+    }
+
+    private struct Observed: View {
+        @ObservedObject var approvals: TaskCardApprover
+        let content: ([TaskCardApprover.Pending]) -> Content
+
+        var body: some View { content(approvals.pending) }
+    }
+}
+
+/// 审批卡摆在哪:左右边、底边与输入卡片对齐,至少和它一样高,内容多就往上长;离窗口顶边留的空同下拉单(ComposerPopup.room)
+private struct ApprovalCoverLayer<Cover: View>: View {
+    let card: Anchor<CGRect>
+    @ViewBuilder let cover: Cover
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = proxy[card]
+            cover
+                .frame(minHeight: frame.height, maxHeight: max(frame.height, frame.maxY - ChatStyle.composerMargin))
+                .fixedSize(horizontal: false, vertical: true)
+                .modifier(RaisedGlassCard())
+                .contentShape(RaisedGlassCard.shape) // 整张卡接住点击:空白处点下去不落到底下的消息上
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("审批卡")
+                .frame(width: frame.width)
+                .padding(.leading, frame.minX)
+                .padding(.bottom, proxy.size.height - frame.maxY)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+    }
+}
+
+/// 一张审批卡:谁在问、还有几件在等,往下是与状态浮窗、任务面板同一套零件(GateCardParts,小一号)。
+/// 卡高到顶时只有问的话与命令那一块缩短、在里面滚;谁在问、范围说明与按钮总看得全
+private struct ApprovalCover: View {
+    let current: TaskCardApprover.Pending
+    let othersWaiting: Int
+    let asker: String
+    let approvals: TaskCardApprover
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
+            header.fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                GateReasonText(GateReason(current.reason), size: .compact)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicatorsFlash(onAppear: true) // 放不下时滚动条先亮一下:看得出下面还有
+            if let scope = current.alwaysScope {
+                GateScopeText(scope)
+                    // 零件里写的是二级色,在这张玻璃上读不清:把二级换成一级的白。两级不能给同一个值,给了系统当成只有一级,二级照旧变淡
+                    .foregroundStyle(.primary, ComposerPopup.detailColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ApprovalButtons(pending: current, approvals: approvals)
+                .fixedSize(horizontal: false, vertical: true)
+                .modifier(ClickGrace(id: current.requestID))
+        }
+        .padding(.horizontal, ChatStyle.composerInset)
+        .padding(.top, ChatStyle.composerTopInset)
+        .padding(.bottom, ChatStyle.composerBottomInset)
+    }
+
+    /// 比问的话小一号、同为一级色:主次靠字号分(见 ComposerPopup.detailColor)
+    private var header: some View {
+        HStack(spacing: DesignTokens.Spacing.sm) {
+            StageBadge(stage: .awaitingApproval).fixedSize()
+            Text(asker)
+                .font(DesignTokens.Typography.label)
+                .foregroundStyle(ComposerPopup.detailColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            if othersWaiting > 0 {
+                Text("还有 \(othersWaiting) 件在等")
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(ComposerPopup.detailColor)
+                    .fixedSize()
+            }
+        }
+    }
+}
+
+/// 一张审批卡的一排按钮,接到放行中心:按请求编号答(ADR-0036 第 3.5 节),编号换了的旧卡答了也不生效。
+/// 不挂快捷键(见 GateButtons)。对话窗口的审批卡与任务面板的放行条共用
+struct ApprovalButtons: View {
+    let pending: TaskCardApprover.Pending
+    let approvals: TaskCardApprover
+
+    var body: some View {
+        GateButtons(size: .compact, shortcuts: false,
+                    deny: { answer(.denied) },
+                    alwaysAllow: pending.alwaysScope.map { _ in { answer(.always) } },
+                    approve: { answer(.allowed) })
+    }
+
+    private func answer(_ decision: Approval) {
+        approvals.answer(requestID: pending.requestID, decision: decision, from: .mac)
+    }
+}
+
+/// 刚换上来的控件先不接点击:上一张卡上连点的第二下、本来要点输入卡片的那一下,不会落到它上面。
+/// `id` 一变就重新算
+struct ClickGrace<ID: Equatable>: ViewModifier {
+    let id: ID
+    @State private var settled: Bool
+
+    /// settled:一开始就接点击(没有东西刚被换下去)
+    init(id: ID, settled: Bool = false) {
+        self.id = id
+        _settled = State(initialValue: settled)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(!settled)
+            .onChange(of: id) { settled = false }
+            .task(id: id) {
+                do { try await Task.sleep(for: ApprovalCoverTiming.clickGrace) } catch { return } // 又换了一张,或收走了
+                settled = true
+            }
+    }
+}
+
+enum ApprovalCoverTiming {
+    /// 新换上来的卡(与揭开后的输入卡片)多久之后才接点击:比系统默认的双击间隔(500 毫秒)长一点
+    static let clickGrace: Duration = .milliseconds(600)
+}
