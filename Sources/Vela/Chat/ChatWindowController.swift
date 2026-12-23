@@ -56,10 +56,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         // 系统可能不批准激活(协作式激活):窗口本身也提到最上层,用户一点就拿到键盘(同设置窗口)
-        window.orderFrontRegardless()
+        raise()
         // 透明窗口的阴影按已画出的像素算:等 SwiftUI 画完卡片再重算,否则首开可能是方的或没有
         DispatchQueue.main.async { window.invalidateShadow() }
         input.focusToken += 1
+    }
+
+    /// 提到最前(不管激活)。设置窗口开着就跟到同一层级:点一下它就能换到前面,不会被置顶的对话窗口一直压着
+    func raise() {
+        let window = makeWindow()
+        SettingsWindow.follow(window.level)
+        window.orderFrontRegardless()
     }
 
     /// 语音输入识别出的文字:接在草稿末尾,输入框拿回焦点(不自动发送,用户确认后再发)。
@@ -111,7 +118,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private func applyPin(_ pinned: Bool) {
         guard let window else { return } // 还没建窗:建窗时按当前开关设一次
-        window.level = pinned ? Self.pinnedLevel : .normal
+        let level = pinned ? Self.pinnedLevel : .normal
+        // 设置窗口先跟过去、自己后改:后改的在前,刚点了置顶按钮的对话窗口不会被它盖住
+        if window.isVisible { SettingsWindow.follow(level) }
+        window.level = level
         window.collectionBehavior = pinned ? Self.pinnedBehavior : []
     }
 
@@ -119,6 +129,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
+        SettingsWindow.follow(.normal) // 置顶的走了,设置窗口不再浮在别的应用上面
         AppWindows.restoreAccessoryIfNoWindows()
     }
 }

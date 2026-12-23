@@ -126,4 +126,99 @@ struct ChatWindowPinTests {
             #expect(abs(pinned - plain) < 0.5)
         }
     }
+
+    // MARK: - 与设置窗口的前后
+
+    /// 对话窗口与一扇替身的设置窗口(标识同真的那扇),都全透明地上屏:前后次序只有上了屏才有,全透明用户看不见。
+    /// 只调「提到最前」那一步,不激活应用,免得抢走用户的焦点
+    private func withSettings(pinned: Bool, _ body: (_ chat: ChatWindowController, _ window: NSWindow, _ settings: NSWindow) throws -> Void) rethrows {
+        _ = NSApplication.shared
+        try withDefaults { defaults in
+            defaults.set(pinned, forKey: ChatPinModel.key)
+            let (chat, window) = makeWindow(defaults: defaults)
+            let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled, .closable],
+                                    backing: .buffered, defer: false)
+            settings.identifier = NSUserInterfaceItemIdentifier(SettingsWindow.id)
+            settings.isReleasedWhenClosed = false
+            for each in [window, settings] {
+                each.alphaValue = 0
+                each.ignoresMouseEvents = true
+            }
+            defer {
+                settings.close()
+                window.close()
+                UserDefaults.standard.removeObject(forKey: "NSWindow Frame VelaChatWindow") // 位置的自动保存名是写死的生产名
+            }
+            try body(chat, window, settings)
+        }
+    }
+
+    /// 两扇里靠前的那扇
+    private func front(of windows: NSWindow...) -> NSWindow? {
+        NSApp.orderedWindows.first { windows.contains($0) }
+    }
+
+    @Test("置顶的对话窗口开着时打开设置:设置在前,又在状态浮窗的层级之下;被对话窗口盖住了再打开,也提到前面")
+    func settingsOpensAbovePinnedChat() {
+        withSettings(pinned: true) { chat, window, settings in
+            chat.raise()
+            SettingsWindow.raise()
+            #expect(front(of: window, settings) === settings)
+            #expect(settings.level < .floating)
+            chat.raise() // 点回对话窗口
+            #expect(front(of: window, settings) === window)
+            SettingsWindow.raise()
+            #expect(front(of: window, settings) === settings)
+        }
+    }
+
+    @Test("设置先开着、再叫出置顶的对话窗口:对话窗口在前,点一下设置就能换过来(同一层级)")
+    func pinnedChatShownOverSettings() {
+        withSettings(pinned: true) { chat, window, settings in
+            SettingsWindow.raise()
+            #expect(settings.level == .normal) // 对话窗口没开着:设置是普通窗口
+            chat.raise()
+            #expect(front(of: window, settings) === window)
+            settings.orderFrontRegardless()
+            #expect(front(of: window, settings) === settings)
+        }
+    }
+
+    @Test("设置开着时取消置顶:两扇都回普通层级,刚点过的对话窗口在前;再打开设置,设置在前")
+    func unpinningReturnsSettingsToNormal() {
+        withSettings(pinned: true) { chat, window, settings in
+            chat.raise()
+            SettingsWindow.raise()
+            chat.pin.toggle()
+            #expect(window.level == .normal)
+            #expect(settings.level == .normal)
+            #expect(front(of: window, settings) === window)
+            SettingsWindow.raise()
+            #expect(front(of: window, settings) === settings)
+        }
+    }
+
+    @Test("设置开着时重新置顶:设置跟着换层级,刚点过的对话窗口在前;再打开设置,设置在前")
+    func repinningTakesSettingsAlong() {
+        withSettings(pinned: false) { chat, window, settings in
+            chat.raise()
+            SettingsWindow.raise()
+            chat.pin.toggle()
+            #expect(settings.level == ChatWindowController.pinnedLevel)
+            #expect(front(of: window, settings) === window)
+            SettingsWindow.raise()
+            #expect(front(of: window, settings) === settings)
+        }
+    }
+
+    @Test("关掉置顶的对话窗口:设置回普通层级,不再盖着别的应用")
+    func closingPinnedChatReleasesSettings() {
+        withSettings(pinned: true) { chat, window, settings in
+            chat.raise()
+            SettingsWindow.raise()
+            window.close()
+            #expect(settings.level == .normal)
+            #expect(settings.isVisible)
+        }
+    }
 }

@@ -57,9 +57,28 @@ enum SettingsWindow {
     static func bringToFront() {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async {
-            NSApp.windows.first { $0.identifier?.rawValue.contains(id) == true }?.orderFrontRegardless()
-        }
+        DispatchQueue.main.async { raise() }
+    }
+
+    /// 提到最前。对话窗口置顶时层级比普通窗口高,设置窗口先跟到同一层级,同层级里后提的在前(ADR-0021 第 7 条)。
+    /// 层级不另记,每次现看对话窗口的:SwiftUI 关掉重开还是同一扇窗,上回的层级会留着
+    @MainActor
+    static func raise() {
+        let chat = NSApp.windows.first { $0.isVisible && $0.delegate is ChatWindowController }
+        follow(chat?.level ?? .normal)
+        window?.orderFrontRegardless()
+    }
+
+    /// 跟到对话窗口的层级。系统会把改了层级的窗口放到新层级的最前:之后要让对话窗口在前的,自己再提一次
+    @MainActor
+    static func follow(_ level: NSWindow.Level) {
+        guard let window, window.level != level else { return }
+        window.level = level
+    }
+
+    @MainActor
+    private static var window: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.contains(id) == true }
     }
 
     /// 对话窗口还开着就保持普通应用(`AppWindows`,ADR-0021)。
