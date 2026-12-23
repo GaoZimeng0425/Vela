@@ -42,6 +42,12 @@ git config pull.ff only
 git config branch.develop.rebase true
 git config branch.develop.mergeoptions "--no-ff"
 git config branch.main.mergeoptions "--no-ff"
+# 用主检出里那份的绝对路径:git 找不到这个文件时 blame 直接报错,而相对路径按各
+# worktree 根解析,比这次整理早的老分支里没有它。主检出里还没有时不配。
+main_root=$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
+if [ -f "$main_root/.git-blame-ignore-revs" ]; then
+  git config blame.ignoreRevsFile "$main_root/.git-blame-ignore-revs"
+fi
 
 echo "✅ Vela git guards installed"
 echo "   hooks   : $hooks/{pre-commit,pre-merge-commit,post-merge}"
