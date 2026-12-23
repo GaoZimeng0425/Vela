@@ -1,4 +1,5 @@
 import Foundation
+import Provider
 
 /// 模型运行时配置(工单 10):UserDefaults 键 + 内置默认,设置页写、组装层读。
 /// 思考强度与思考回传每次请求现读,改了即时生效;其余改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
@@ -8,6 +9,12 @@ enum ModelPreferences {
     static let effortKey = "vela.model.reasoningEffort"
     static let multimodalKey = "vela.model.multimodal"
     static let visionKey = "vela.model.vision"
+    /// 决策模型的接口地址(用户输入的原文;空 = 默认智谱地址)。key 不在这里,按来源存钥匙串
+    static let endpointKey = "vela.model.endpoint"
+    /// 视觉模型的接口地址(空 = 与决策模型相同)
+    static let visionEndpointKey = "vela.model.visionEndpoint"
+    /// 决策模型能看图:开了带图的请求、look、read_image 都用决策模型
+    static let brainSeesImagesKey = "vela.model.brainSeesImages"
     /// 决策模型的上下文窗口(token);模型页可改(ADR-0026 第 3 节)。
     /// 只在启动时读一次(压缩器随 AppEnvironment 常驻;干活 Agent 随 /reload 重建时也会重读):改了要重启 Vela 才生效
     static let contextWindowKey = "vela.model.contextWindow"
@@ -58,6 +65,31 @@ enum ModelPreferences {
         UserDefaults.standard.object(forKey: multimodalKey) == nil ? true : UserDefaults.standard.bool(forKey: multimodalKey)
     }
 
+    static var endpointText: String { UserDefaults.standard.string(forKey: endpointKey) ?? "" }
+
+    static var visionEndpointText: String { UserDefaults.standard.string(forKey: visionEndpointKey) ?? "" }
+
+    /// 没设置过时的默认:多模态开着且决策模型与视觉模型同名(与加这个开关之前的行为一致)
+    static func defaultBrainSeesImages(multimodal: Bool, brain: String, vision: String?) -> Bool {
+        multimodal && brain == vision
+    }
+
+    /// 实际会用的视觉模型名;nil = 没有视觉模型。没填过时默认名只给智谱:视觉请求实际去的是别家时,不能把智谱的模型名发过去
+    static func effectiveVisionModel(stored: String, visionEndpointText: String, brainEndpoint: ModelEndpoint?) -> String? {
+        if !stored.isEmpty { return stored }
+        let own = visionEndpointText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = own.isEmpty ? brainEndpoint : try? ModelEndpoint.parse(own).get()
+        return target?.isGLM == false ? nil : defaultVision
+    }
+
+    static var brainSeesImages: Bool {
+        if let chosen = UserDefaults.standard.object(forKey: brainSeesImagesKey) as? Bool { return chosen }
+        let brainEndpoint = try? ModelEndpoint.parse(endpointText.orDefaultEndpoint).get()
+        let vision = effectiveVisionModel(stored: storedVisionModel, visionEndpointText: visionEndpointText,
+                                          brainEndpoint: brainEndpoint)
+        return defaultBrainSeesImages(multimodal: multimodal, brain: brainModel, vision: vision)
+    }
+
     /// 决策模型的上下文窗口(未设置或不是正数时回落默认)。
     static var contextWindow: Int {
         let value = UserDefaults.standard.integer(forKey: contextWindowKey)
@@ -80,9 +112,6 @@ enum ModelPreferences {
         UserDefaults.standard.object(forKey: carryReasoningKey) == nil ? defaultCarryReasoning : UserDefaults.standard.bool(forKey: carryReasoningKey)
     }
 
-    /// 视觉模型名(多模态开时用;空串回落默认)。
-    static var visionModel: String {
-        let value = UserDefaults.standard.string(forKey: visionKey) ?? defaultVision
-        return value.isEmpty ? defaultVision : value
-    }
+    /// 用户填的视觉模型名(没填过是空串;实际用哪个见 `effectiveVisionModel`)
+    static var storedVisionModel: String { UserDefaults.standard.string(forKey: visionKey) ?? "" }
 }

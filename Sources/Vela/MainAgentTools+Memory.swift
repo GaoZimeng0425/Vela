@@ -3,6 +3,7 @@ import Foundation
 import Memory
 import Session
 import TaskBoard
+import SecretVault
 
 /// 主 Agent 翻记录、记笔记要用的记忆与会话记录(ADR-0024 4.9 第 2、3 条)
 struct MemoryAccess: Sendable {
@@ -234,6 +235,9 @@ extension MainAgentTools {
         case (let text?, nil):
             let said = userInputs()
             guard !said.isEmpty else { return .failure("这一轮没有读到用户的话,笔记只记用户说过的原话") }
+            guard SecretRef.all(in: text).isEmpty else {
+                return .failure("这段话里有密钥,记不了;摘不带密钥的那部分,或请用户单独说一遍")
+            }
             let needle = Self.normalized(text)
             guard needle.count >= Self.noteMinimumLength else {
                 return .failure("摘得太短:笔记至少摘 \(Self.noteMinimumLength) 个字(空白不算),摘能独立看懂的一段原话")
@@ -255,7 +259,7 @@ extension MainAgentTools {
             }
             let whole = Self.normalized(redacted) == needle
             do {
-                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : redacted,
+                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : SecretRef.replacing(in: redacted) { _ in SecretRedactor.placeholder },
                                                               ledgerSeq: source.ledgerSeq, inputID: source.inputID, savedAt: memory.now()))
                 return .success("已记下:笔记 \(id)(出处:会话记录 #\(source.ledgerSeq))")
             } catch {

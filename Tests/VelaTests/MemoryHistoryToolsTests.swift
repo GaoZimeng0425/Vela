@@ -255,6 +255,19 @@ struct MemoryHistoryToolsTests {
         #expect(!note.body.contains("Hunter22abc") && note.body.contains("原话:password: "))
     }
 
+    @Test("摘录里有密钥引用的拒:笔记长期留着,引用重启后就解不开了;同一句里不带引用的那段照记")
+    func saveNoteRefusesReferences() async throws {
+        let store = MemoryStore(directory: temp("note-ref"), makeSuffix: { "abcdef" })
+        let tools = makeTools(store: store)
+        tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "部署用的 key 是 ⟦secret:4⟧,每周五发版")] }
+        let refused = try await run(tools, MainAgentTools.saveToolName, ["text": "部署用的 key 是 ⟦secret:4⟧"])
+        #expect(!refused.ok && refused.detail.contains("密钥"))
+        #expect(store.entries().isEmpty)
+        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "每周五发版"]).ok)
+        let note = try #require(store.entry(id: "n-abcdef"))
+        #expect(!note.body.contains("⟦secret:") && note.body.contains("部署用的 key 是 \(SecretRedactor.placeholder)"))
+    }
+
     @Test("对得上的几句里,取最后一句抹过密钥后仍对得上的;都对不上才拒")
     func saveNotePicksLastRedactableSource() async throws {
         let store = MemoryStore(directory: temp("note-pick"), makeSuffix: { "abcdef" })

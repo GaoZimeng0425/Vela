@@ -142,6 +142,20 @@ struct MCPMountingTests {
 
     // MARK: - 每件 agent 的工具目录
 
+    private struct Marked: ToolExecuting {
+        let inner: any ToolExecuting
+        var specs: [ToolSpec] { inner.specs + [ToolSpec(name: "marked", description: "", parameters: [])] }
+        func execute(_ call: ToolCall) async throws -> ToolResult { try await inner.execute(call) }
+    }
+
+    @Test("装配根要套在 MCP 工具外面的那层(引用换真值)真的套上了,只套 MCP 那一份")
+    func wrapsMountedTools() throws {
+        let mounting = MCPMounting(configURL: try tempDirectory().appendingPathComponent("mcp.json"),
+                                   wrapping: { Marked(inner: $0) }, notice: { _ in })
+        #expect(mounting.tools(for: profile(servers: ["ghost"]), local: LocalTools()).specs.map(\.name) == ["look", "shared", "marked"])
+        #expect(mounting.tools(for: profile(), local: LocalTools()).specs.map(\.name) == ["look", "shared"])
+    }
+
     @Test("没挂 server 的 agent:工具目录就是内建的那份;挂了的在后面接上 MCP 工具")
     func toolsPerProfile() async throws {
         let directory = try tempDirectory()

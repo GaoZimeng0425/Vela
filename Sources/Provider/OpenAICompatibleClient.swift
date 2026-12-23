@@ -8,7 +8,8 @@ import AgentCore
 /// - `.assistant` → role:assistant + tool_calls(arguments 由 JSONEncoder 编码,转义正确);带思考的回复把 `reasoning_content` 原样带回
 /// - `.toolResult` → role:tool(带 tool_call_id)
 /// 流式:SSE `data:` 行 → 文本增量即时上报;tool_calls 分片按 index 拼接,结束时一次给出。
-/// 模型路由:请求里有图 → `visionModel`,否则 `model`。
+/// 模型名恒为 `model`;带图请求发给哪个模型由外层的 `ImageRoutingModel` 定。
+/// 智谱专有的参数(`tool_stream`、`thinking`、`reasoning_effort`)只发给智谱的主机(按 `baseURL` 判),别家会拒未知字段。
 public struct OpenAICompatibleClient: LanguageModel {
     /// 一次流式 HTTP 往返:返回响应行流 + 响应头(注入点:真实现 URLSession.bytes,单测喂固定行)。
     public typealias Transporting = @Sendable (_ request: URLRequest) async throws
@@ -17,13 +18,11 @@ public struct OpenAICompatibleClient: LanguageModel {
     public struct Config: Sendable {
         public let apiKey: String
         public var model: String = "glm-5.3"
-        /// 有图时改用的模型(nil = 始终用 `model`)
-        public var visionModel: String? = "glm-5.3-flash"
         public var baseURL: URL
         public var timeout: TimeInterval = 60
         public var temperature: Double = 0.2
         public var maxTokens: Int = 2048
-        /// GLM 特有:不开则流式下工具调用整段缓冲后一次下发;非 GLM 端点须关(未知字段会被拒)
+        /// GLM 特有:不开则流式下工具调用整段缓冲后一次下发;非 GLM 端点一律不发
         public var toolStream: Bool = true
         /// 思考强度 "low" | "high" | "max"(nil = 不传,用端点默认)。
         /// glm-5.x 始终思考、不能关(实测 HTTP 400 code 1210),只能调强度;语音 Agent 单步 GUI 决策用 low
@@ -46,7 +45,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 这次请求回不回传思考
         var carriesReasoning: Bool { carryReasoningSource.map { $0() } ?? carryReasoning }
 
-        public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
+        public init(apiKey: String, baseURL: URL = ModelEndpoint.default.requestURL) {
             self.apiKey = apiKey
             self.baseURL = baseURL
         }
@@ -109,8 +108,10 @@ public struct OpenAICompatibleClient: LanguageModel {
             var body = ""
             for try await line in lines.prefix(50) { body += line }
             // 上下文超长单独报:循环据此强制压缩后重发(ADR-0024 4.8 第 3 条)
-            if ContextOverflowMatcher.matches(status: response.statusCode, body: body) { throw ContextWindowExceeded(detail: body) }
-            throw ModelError.http(response.statusCode, body, retryAfter: Self.retryAfter(response))
+            if ContextOverflowMatcher.matches(status: response.statusCode, body: body) {
+                throw ContextWindowExceeded(detail: scrubbed(body))
+            }
+            throw ModelError.http(response.statusCode, scrubbed(body), retryAfter: Self.retryAfter(response))
         }
 
         var accumulator = StreamAccumulator()
@@ -128,8 +129,8 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
         if let endpointError = accumulator.endpointError {
             // 只在还没推出任何文字增量时才认作超长:已经推出去的话,循环强制压缩后重发会让流式文字在面板上重复一遍
-            if !emittedText, ContextOverflowMatcher.matches(body: endpointError) { throw ContextWindowExceeded(detail: endpointError) }
-            throw ModelError.badResponse("端点报错:\(endpointError)")
+            if !emittedText, ContextOverflowMatcher.matches(body: endpointError) { throw ContextWindowExceeded(detail: scrubbed(endpointError)) }
+            throw ModelError.badResponse("端点报错:\(scrubbed(endpointError))")
         }
         // 结束原因异常的回复:被安全策略拦截的一律不用,这类回复里的调用绝不能拿去执行。
         // 输出被截断的照常交付,带上结束原因 `.length`(ADR-0026 4.2)——调用留不留由循环定(全部不留),已写完的文字是产出
@@ -152,6 +153,17 @@ public struct OpenAICompatibleClient: LanguageModel {
         return ModelReply(message: message, usage: accumulator.usage,
                           finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
     }
+
+    /// 服务器回的文字进错误之前先把自己的 key 换掉:错误会上面板,也会作为工具结果进模型。
+    /// 不到 8 个字符的不换:那是给不校验 key 的本机服务随便填的,换了反而把错误码这些打碎
+    private func scrubbed(_ text: String) -> String {
+        guard config.apiKey.count >= Self.shortestSecretKey else { return text }
+        // JSON 里斜杠可能转义成 \/
+        return [config.apiKey, config.apiKey.replacingOccurrences(of: "/", with: "\\/")]
+            .reduce(text) { $0.replacingOccurrences(of: $1, with: "〔API key〕") }
+    }
+
+    private static let shortestSecretKey = 8
 
     /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil。
     /// 秒数最多按一天算:再大没有意义,原样换算成时长会溢出崩溃
@@ -194,30 +206,25 @@ public struct OpenAICompatibleClient: LanguageModel {
         // 一个请求里回传开关只读一次:发出去的思考与 thinking 参数要么配对、要么都不带,不因为设置恰好在这中间被改而不配对
         let carries = config.carriesReasoning
         var body: [String: Any] = [
-            "model": model(for: request),
+            "model": config.model,
             "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext,
                                       carryReasoning: carries),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
             "stream": true,
         ]
+        let isGLM = ModelEndpoint.isGLM(host: config.baseURL.host)
         if !request.tools.isEmpty {
             body["tools"] = Self.toolsArray(request.tools)
-            if config.toolStream { body["tool_stream"] = true }
+            if isGLM && config.toolStream { body["tool_stream"] = true }
         }
-        let effort = config.reasoningEffortSource.map { $0() } ?? config.reasoningEffort
-        if let effort { body["reasoning_effort"] = effort }
-        if config.clearThinking || carries { body["thinking"] = ["clear_thinking": false] }
+        if isGLM {
+            let effort = config.reasoningEffortSource.map { $0() } ?? config.reasoningEffort
+            if let effort { body["reasoning_effort"] = effort }
+            if config.clearThinking || carries { body["thinking"] = ["clear_thinking": false] }
+        }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest
-    }
-
-    private func model(for request: ModelRequest) -> String {
-        let hasImage = request.items.contains {
-            if case .observation(let o) = $0 { return o.imageJPEG != nil }
-            return false
-        }
-        return hasImage ? (config.visionModel ?? config.model) : config.model
     }
 
     /// `carryReasoning`:开了才把回复里的思考带回(ADR-0026 第 5 节)。开关管两头——账上留着思考的记录,到了关着开关的客户端这里也不发
@@ -302,10 +309,11 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
     }
 
-    /// URLSession 真传输(逐行)。
+    /// URLSession 真传输(逐行)。重定向一律不跟:307 / 308 会把整段对话原样发给对方指定的主机,3xx 按 HTTP 错误报
     @Sendable public static func urlSessionTransport(_ request: URLRequest) async throws
         -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse) {
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let session = request.url.map(session(for:)) ?? .shared
+        let (bytes, response) = try await session.bytes(for: request, delegate: RedirectRefuser())
         guard let http = response as? HTTPURLResponse else {
             throw ModelError.transportFailed("非 HTTP 响应")
         }
@@ -321,6 +329,27 @@ public struct OpenAICompatibleClient: LanguageModel {
             continuation.onTermination = { _ in task.cancel() }
         }
         return (lines, http)
+    }
+}
+
+extension OpenAICompatibleClient {
+    /// 本机回环的请求不经系统代理(代理到不了本机的服务,还会看到请求内容),别的主机走共享会话
+    static func session(for url: URL) -> URLSession {
+        ModelEndpoint.isLoopback(host: url.host) ? loopbackSession : .shared
+    }
+
+    private static let loopbackSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.connectionProxyDictionary = [:]
+        return URLSession(configuration: configuration)
+    }()
+}
+
+/// 任务级代理:任何重定向都不跟
+private final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 

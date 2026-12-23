@@ -55,8 +55,14 @@ public enum SecretRedactor {
         }
 
         /// 这个将要被换的值是否以某个插进去的串起头(是就跳过,原样留着)
+        /// 文本里本来就有的引用也算(见 `ReferenceShield`)。引用后面还紧贴着字母数字的不算:那是同一个值没换完的
+        /// 后半截(网址密码恰好以某家令牌的样子开头),放过去就漏了
         func protects(_ value: String) -> Bool {
-            marks.contains { value.hasPrefix($0) }
+            let mark = marks.first(where: value.hasPrefix)
+                ?? (value.hasPrefix(ReferenceShield.opening) ? value.prefix { String($0) != ReferenceShield.closing } + ReferenceShield.closing : nil)
+            guard let mark else { return false }
+            let glued = value.dropFirst(mark.count).prefix { $0.isASCII && !$0.isWhitespace && !",;\"'&|".contains($0) }
+            return !hasAlphanumeric(String(glued))
         }
     }
 
@@ -80,16 +86,20 @@ public enum SecretRedactor {
         using replacement: (_ secret: String) -> String?
     ) -> String {
         let inserted = Insertions()
-        let withoutKeys = redactPrivateKeyBlocks(text, using: replacement, tracking: inserted)
+        // 引用先换成规则认不出的样子再套规则,给闭包看的值、它给回来的串各换一次,最后整段换回来
+        func shielded(_ value: String) -> String? {
+            replacement(ReferenceShield.lower(value)).map(ReferenceShield.raise)
+        }
+        let withoutKeys = redactPrivateKeyBlocks(ReferenceShield.raise(text), using: shielded, tracking: inserted)
         let applicable = rules.filter { $0.confidence >= minimumConfidence }
-        return chunks(withoutKeys).map { chunk in
+        return ReferenceShield.lower(chunks(withoutKeys).map { chunk in
             // 预筛查在原块上做:规则按原块的文字决定套不套,换进去的占位符或引用不会让哪条规则因为多出字样而被套上
             let present = presentWords(in: chunk)
             return applicable.reduce(chunk) { current, rule in
                 guard rule.applies(present: present) else { return current }
-                return apply(rule, to: current, using: replacement, tracking: inserted)
+                return apply(rule, to: current, using: shielded, tracking: inserted)
             }
-        }.joined()
+        }.joined())
     }
 
     /// 各规则预筛用到的全部字样:小写的按小写块查,原样的按原块查
