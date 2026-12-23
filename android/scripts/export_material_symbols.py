@@ -38,6 +38,9 @@ ICONS = [
     ("sailing", 500, "icon-md"),
     # 第 7 步(命令与输入辅助)用的
     ("mic", 500, "icon-md"),
+    # 输入条(2026-12-23 照 Claude 手机应用的 Composer 重画):左边一粒「+」,有字时最右是「向上箭头」的发送键
+    ("add", 500, "icon-md"),
+    ("arrow_upward", 500, "icon-md"),
 ]
 
 OUT = (

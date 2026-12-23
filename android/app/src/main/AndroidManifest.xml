@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Android 11 起应用默认看不见别的应用:不声明这一条,系统会说这台手机没有语音识别服务,听写开不起来 -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <!-- 扫码配对用相机;没有摄像头的设备也装得上 -->
     <uses-feature
         android:name="android.hardware.camera.any"
