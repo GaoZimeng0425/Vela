@@ -44,8 +44,10 @@ struct AppearanceSnapshotTests {
         }
     }
 
-    /// 主文字在哪种外观、哪种桌面上都不低于 4.5;说明文字深色下不低于 4.5。浅色下的说明文字与放行的绿图标是系统的颜色,
-    /// 约 3 比 1 与不到 2 比 1,只记数
+    /// 主文字在哪种外观、哪种桌面上都不低于 4.5;说明文字深色下不低于 4.5,浮起的那一层也算(输入框的占位字就在那里)。
+    /// 那一层不够就把占位字提亮(ADR-0027 第 13 节),不放宽这里。
+    /// 只记数的两样都在浅色下:说明文字是系统的二级色,约 3 比 1,换掉就得放弃系统色(ADR-0027 第 12 节的冲突表);
+    /// 放行的绿图标是系统的绿,不到 2 比 1,意思由旁边主色的字担着
     @Test("玻璃上的字:三种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
         _ = NSApplication.shared
@@ -69,7 +71,7 @@ struct AppearanceSnapshotTests {
                     let ratio = try pixel(picture, left + 18, top + 18).contrast(to: pixel(picture, left + 4, top + 4))
                     print("CONTRAST|\(surface.rawValue)|\(dark ? "深" : "浅")|\(behind)|\(place)|\(name)|\(String(format: "%.1f", ratio))")
                     let floor: Double = switch name {
-                    case "说明文字": dark && surface == .card ? 4.5 : 0
+                    case "说明文字" where !dark: 0
                     case "放行按钮的图标" where !dark: 0
                     default: name.hasSuffix("图标") ? 3 : 4.5
                     }
