@@ -5,7 +5,7 @@ import Testing
 @testable import Provider
 
 /// 本机回环上的一次性 HTTP 服务:收到请求就记一笔、回固定的响应。测试结束即停
-private final class LoopbackServer: @unchecked Sendable {
+final class LoopbackServer: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var received = 0

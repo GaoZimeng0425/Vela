@@ -163,7 +163,7 @@
 
 ### 模型接口地址与 key 进设置页(2026-12-23)
 
-由 Claude Code 实施,分支 `feature/model-endpoint`。落实第 3 节第 8 条「模型 key:设置里填,存钥匙串」,接口地址同时可改。
+由 Claude Code 实施,分支 `feature/model-endpoint`。落实第 3 节第 8 条「模型 key:设置里填,存钥匙串」,接口地址同时可改。页面与「启动时读、重启生效」后来换成供应商清单、保存即生效(ADR-0041);本节的存钥匙串与发请求约束仍然有效;第 2 条「按来源存」改成按「来源 + 供应商」(搬来的继续用按来源的旧条目),第 2、4 条以 ADR-0041 为准。
 
 1. **钥匙串实测**:data protection 钥匙串(`kSecUseDataProtectionKeychain`)在 VelaDev 自签证书下 `SecItemAdd` 返回 -34018,用不了。`SecItemKeychainStore` 去掉这个标志,走普通钥匙串:同一证书重新构建重签后能读能改、不弹窗,换身份的程序读不到(-25293)。以上在临时钥匙串上量的。
 2. **按来源存**:service `com.gaozimeng.vela.model-key`,account 是 `model-key/<scheme://host[:port]>`。换了地址拿不到旧地址的 key;决策与视觉同来源时共用。不经 `KeychainVault`、不领序号。

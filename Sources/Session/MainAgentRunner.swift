@@ -102,7 +102,9 @@ public final class MainAgentRunner {
     private let tts: any SpeechSynthesizing
     /// 会话核心:建会话、落盘、投影
     let sessions: AgentSessions
-    let modelName: String?
+    /// 会话记录里的模型名;设置里换了模型,下一轮就是新名字
+    var modelName: String? { modelNameSource() }
+    private let modelNameSource: @Sendable () -> String?
     let feed: ChatFeed?
     /// 请求尾部现画的状态(在途任务;ADR-0024 4.3 第 6 条)
     private let context: (any RuntimeContextProviding)?
@@ -219,7 +221,7 @@ public final class MainAgentRunner {
         sound: any FeedbackSounding = NoopSoundFeedback(),
         tts: any SpeechSynthesizing = NoopSpeechSynthesizer(),
         sessions: AgentSessions = AgentSessions(),
-        modelName: String? = nil,
+        modelName: @autoclosure @escaping @Sendable () -> String? = nil,
         feed: ChatFeed? = nil,
         context: (any RuntimeContextProviding)? = nil,
         memoryCatalog: (any RuntimeContextProviding)? = nil,
@@ -240,7 +242,7 @@ public final class MainAgentRunner {
         self.sound = sound
         self.tts = tts
         self.sessions = sessions
-        self.modelName = modelName
+        self.modelNameSource = modelName
         self.feed = feed
         self.context = context
         self.memoryCatalog = memoryCatalog

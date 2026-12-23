@@ -2,39 +2,16 @@ import AgentCore
 import Foundation
 import Provider
 
-extension String {
-    /// 接口地址留空 = 默认智谱地址
-    var orDefaultEndpoint: String {
-        trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ModelEndpoint.defaultText : self
-    }
-}
-
-/// 设置里关于模型的选择(启动时读一次)
-struct ModelChoices {
-    let brainEndpointText: String
-    let visionEndpointText: String
-    let brainModel: String
-    /// 用户填的原文,可以为空
-    let visionModel: String
-    let brainSeesImages: Bool
-    let multimodal: Bool
-
-    static var current: ModelChoices {
-        ModelChoices(brainEndpointText: ModelPreferences.endpointText,
-                     visionEndpointText: ModelPreferences.visionEndpointText,
-                     brainModel: ModelPreferences.brainModel, visionModel: ModelPreferences.storedVisionModel,
-                     brainSeesImages: ModelPreferences.brainSeesImages, multimodal: ModelPreferences.multimodal)
-    }
-}
-
-/// 发请求要的三样:地址、key、模型名
+/// 发请求要的:地址、key、模型名、单次输出上限
 struct ModelTarget: Equatable {
     let endpoint: ModelEndpoint
+    /// 本机服务没存 key 时是空串
     let key: String
     let model: String
+    var maxOutputTokens = ModelPreferences.defaultMaxOutputTokens
 }
 
-/// 按设置与 key 定下每类请求发给谁;`models()` 据此建客户端
+/// 按配置与 key 定下每类请求发给谁;`models()` 据此建客户端。全应用只有这里建模型客户端
 struct ModelPlan {
     /// 带图的决策请求发给谁
     enum ImageRoute: Equatable {
@@ -53,7 +30,7 @@ struct ModelPlan {
         case target(ModelTarget)
     }
 
-    /// nil = 决策模型没配好(地址非法或没有 key)
+    /// nil = 决策模型没配好(没选、地址非法或没有 key)
     private(set) var brain: ModelTarget?
     private(set) var imageRoute: ImageRoute = .none
     private(set) var look: Look = .off
@@ -65,49 +42,45 @@ struct ModelPlan {
         var targets = [brain].compactMap { $0 }
         if case .vision(let target) = imageRoute { targets.append(target) }
         if case .target(let target) = look { targets.append(target) }
-        return targets.map(\.key)
+        return targets.map(\.key).filter { !$0.isEmpty }
     }
 
-    init(choices: ModelChoices, keys: ModelKeyResolver) {
-        guard let brainEndpoint = endpoint(choices.brainEndpointText.orDefaultEndpoint, "决策模型") else { return }
-        guard let brainKey = key(for: brainEndpoint, keys) else { return }
-        let brain = ModelTarget(endpoint: brainEndpoint, key: brainKey, model: choices.brainModel)
+    init(config: ModelConfig, keys: ModelKeyResolver) {
+        guard let decision = config.decision, let chosen = config.entry(decision),
+              let brain = target(chosen.provider, chosen.model, keys) else { return }
         self.brain = brain
-        if choices.brainSeesImages {
+        switch config.vision {
+        case .off: break
+        case .same:
+            guard chosen.model.seesImages else { return }
             imageRoute = .brain
             look = .target(brain)
-        } else if choices.multimodal {
-            planVision(choices, brain: brain, keys: keys)
+        case .model(let ref):
+            guard let eyes = config.entry(ref), eyes.model.seesImages else { return }
+            look = .unconfigured
+            guard let target = target(eyes.provider, eyes.model, keys) else { return }
+            imageRoute = ref == decision ? .brain : .vision(target)
+            look = .target(target)
         }
     }
 
-    private mutating func planVision(_ choices: ModelChoices, brain: ModelTarget, keys: ModelKeyResolver) {
-        guard let model = ModelPreferences.effectiveVisionModel(
-            stored: choices.visionModel, visionEndpointText: choices.visionEndpointText,
-            brainEndpoint: brain.endpoint) else { return }
-        look = .unconfigured
-        let text = choices.visionEndpointText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let visionEndpoint = text.isEmpty ? brain.endpoint : endpoint(text, "视觉模型") else { return }
-        let found = visionEndpoint.origin == brain.endpoint.origin ? brain.key : key(for: visionEndpoint, keys)
-        guard let visionKey = found else { return }
-        let target = ModelTarget(endpoint: visionEndpoint, key: visionKey, model: model)
-        imageRoute = .vision(target)
-        look = .target(target)
-    }
-
-    private mutating func endpoint(_ text: String, _ role: String) -> ModelEndpoint? {
-        switch ModelEndpoint.parse(text) {
-        case .success(let endpoint): return endpoint
+    private mutating func target(_ provider: ModelProvider, _ model: ModelEntry, _ keys: ModelKeyResolver) -> ModelTarget? {
+        let endpoint: ModelEndpoint
+        switch ModelEndpoint.parse(provider.address) {
+        case .success(let parsed): endpoint = parsed
         case .failure(let problem):
-            problems.append("\(role)的接口地址没法用:\(problem.description)")
+            report("供应商「\(provider.name)」的地址没法用:\(problem.description)")
             return nil
         }
+        let resolved = keys.resolve(endpoint, provider: provider.keyID)
+        if let problem = resolved.problem { report(problem) }
+        // 本机服务一般不校验 key,没有也照发
+        guard let key = resolved.key ?? (endpoint.isLoopback ? "" : nil) else { return nil }
+        return ModelTarget(endpoint: endpoint, key: key, model: model.id, maxOutputTokens: model.maxOutputTokens)
     }
 
-    private mutating func key(for endpoint: ModelEndpoint, _ keys: ModelKeyResolver) -> String? {
-        let resolved = keys.resolve(endpoint)
-        if let problem = resolved.problem { problems.append(problem) }
-        return resolved.key
+    private mutating func report(_ problem: String) {
+        if !problems.contains(problem) { problems.append(problem) }
     }
 
     /// 决策模型与看图模型的客户端。思考强度等决策配置在带图请求换模型时照带,地址、key、名字换成视觉的。
@@ -135,7 +108,8 @@ struct ModelPlan {
 
     private static func decisionClient(_ target: ModelTarget,
                                        _ transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
-        let config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model)
+        let config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model,
+                                                maxOutputTokens: target.maxOutputTokens)
         return OpenAICompatibleClient(config: config, transport: transport)
     }
 
@@ -144,7 +118,19 @@ struct ModelPlan {
                                    _ transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
         var config = OpenAICompatibleClient.Config(apiKey: target.key, baseURL: target.endpoint.requestURL)
         config.model = target.model
-        config.maxTokens = ModelPreferences.maxOutputTokens
+        config.maxTokens = target.maxOutputTokens
+        return OpenAICompatibleClient(config: config, transport: transport)
+    }
+
+    /// 设置页「测试」用的客户端:发的是固定的一句话与一张空白小图,没有用户的文字,不用套换密钥那层。
+    /// 输出给得很小;思考强度给最低(只有智谱收),不让思考拖时间
+    static func probeClient(_ target: ModelTarget,
+                            transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
+        var config = OpenAICompatibleClient.Config(apiKey: target.key, baseURL: target.endpoint.requestURL)
+        config.model = target.model
+        config.maxTokens = 64
+        config.reasoningEffort = "low"
+        config.timeout = 30
         return OpenAICompatibleClient(config: config, transport: transport)
     }
 }

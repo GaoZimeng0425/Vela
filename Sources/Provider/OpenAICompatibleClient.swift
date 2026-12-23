@@ -163,7 +163,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             .reduce(text) { $0.replacingOccurrences(of: $1, with: "〔API key〕") }
     }
 
-    private static let shortestSecretKey = 8
+    static let shortestSecretKey = 8
 
     /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil。
     /// 秒数最多按一天算:再大没有意义,原样换算成时长会溢出崩溃
@@ -200,7 +200,8 @@ public struct OpenAICompatibleClient: LanguageModel {
         var urlRequest = URLRequest(url: config.baseURL)
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = config.timeout
-        urlRequest.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+        // 本机服务可以没有 key:不发空的 Authorization
+        if !config.apiKey.isEmpty { urlRequest.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization") }
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         // 一个请求里回传开关只读一次:发出去的思考与 thinking 参数要么配对、要么都不带,不因为设置恰好在这中间被改而不配对
@@ -346,7 +347,7 @@ extension OpenAICompatibleClient {
 }
 
 /// 任务级代理:任何重定向都不跟
-private final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)

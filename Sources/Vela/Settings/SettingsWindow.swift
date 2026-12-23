@@ -101,7 +101,7 @@ struct SettingsView: View {
         case .hotkeys: HotkeySettingsPage()
         case .permissions: PermissionsSettingsPage()
         case .alwaysAllow: AlwaysAllowSettingsPage()
-        case .models: ModelSettingsPage()
+        case .models: ModelSettingsPage(model: AppEnvironment.shared.modelSettings)
         case .agentConfig: AgentConfigSettingsPage()
         case .triggers: TriggersSettingsPage()
         case .phone: PhoneSettingsPage()

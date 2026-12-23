@@ -109,7 +109,9 @@ public final class WorkerAgentRunner {
     private let permissions: PermissionState
     /// 会话核心:一次运行一场会话,收件口与投影登记处都从这里来
     private let sessions: AgentSessions
-    private let modelName: String?
+    /// 会话记录里的模型名;设置里换了模型,下一件任务就是新名字
+    private var modelName: String? { modelNameSource() }
+    private let modelNameSource: @Sendable () -> String?
     private let frontmostBundleID: @Sendable () async -> String?
     /// Vela 以外的系统真实前台(状态块的前台轨迹;前台被抢走的线索)
     private let frontmostName: @Sendable () -> String?
@@ -147,7 +149,7 @@ public final class WorkerAgentRunner {
         landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting,
         gate: any GateKeeping = RuleTableGateKeeper(),
         sessions: AgentSessions = AgentSessions(),
-        modelName: String? = nil,
+        modelName: @autoclosure @escaping @Sendable () -> String? = nil,
         frontmostName: @escaping @Sendable () -> String? = { nil },
         targetName: @escaping @Sendable () -> String? = { nil },
         context: ContextState? = nil,
@@ -167,7 +169,7 @@ public final class WorkerAgentRunner {
         self.approvals = approvals
         self.permissions = permissions
         self.sessions = sessions
-        self.modelName = modelName
+        self.modelNameSource = modelName
         self.frontmostBundleID = frontmostBundleID
         self.frontmostName = frontmostName
         self.targetName = targetName
@@ -239,9 +241,10 @@ public final class WorkerAgentRunner {
         let memory = ApprovalMemory() // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
+        let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         let loop = AgentLoop(
             model: model, tools: executorChain(task, memory: memory, origin: origin, session: session, progress: progress),
-            sensors: sensors, system: profile.systemPrompt + skills, maxSteps: maxSteps, inbox: inbox,
+            sensors: sensors, system: prompt + skills, maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events)
         let outcome = await withTaskTarget {

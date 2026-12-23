@@ -129,7 +129,9 @@ struct WorkerReloadTests {
         try await rig.until { rig.column("t1") == .completed }
         await rig.dispatch("t2", kind: "desktop")
         try await rig.until { rig.column("t2") == .completed }
-        #expect(model.requests[0].system.hasPrefix(AgentProfile.desktop.systemPrompt))
+        // 只比第一行:这套工具里没有看图的,提示词里提到它们的两处会拿掉
+        let firstLine = try #require(AgentProfile.desktop.systemPrompt.split(separator: "\n").first)
+        #expect(model.requests[0].system.hasPrefix(firstLine))
         #expect(model.requests[1].system.hasPrefix("新的桌面提示词"))
     }
 

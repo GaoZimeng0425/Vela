@@ -9,12 +9,21 @@ struct EditorFrame<Fields: View>: View {
     let problems: [String]
     let cancel: () -> Void
     let save: () -> Void
+    /// true = `fields` 自己分好了 Section,这里不再包一层
+    var sectioned = false
+    /// 还没走完的下一步(不是错误):灰字写在底部,「保存」置灰
+    var nextStep: String?
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
         NavigationStack {
             Form {
-                Section { fields() }
+                if sectioned { fields() } else { Section { fields() } }
+                if let nextStep {
+                    Section {
+                        Text(nextStep).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if !problems.isEmpty {
                     Section {
                         ForEach(problems, id: \.self) { problem in
@@ -32,7 +41,7 @@ struct EditorFrame<Fields: View>: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: save).disabled(!problems.isEmpty || isSaving)
+                    Button("保存", action: save).disabled(!problems.isEmpty || nextStep != nil || isSaving)
                 }
             }
         }
