@@ -314,6 +314,7 @@ final class AppEnvironment: ObservableObject {
         let mcp = MCPMounting(configURL: VelaHome.url("mcp.json"),
                               namedVariables: zaiKey.map { [APIKeys.zaiVariable: $0] } ?? [:],
                               secrets: configSecrets,
+                              openLoginPage: { url in await MainActor.run { NSWorkspace.shared.open(url) } },
                               wrapping: { SecretResolvingTools(inner: $0, masker: secrets) }) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp

@@ -13,6 +13,9 @@ extension MCPConfig {
     /// 写着记号的那几格
     var storedSlots: Set<ConfigSecrets.Slot> { servers.reduce(into: []) { $0.formUnion($1.storedSlots) } }
 
+    /// 这份配置在钥匙串里用得着的全部:写着记号的,加能网页登录的 server 的登录
+    var keptSlots: Set<ConfigSecrets.Slot> { storedSlots.union(servers.compactMap(\.loginSlot)) }
+
     /// 把这几格的值换成记号
     func marking(_ slots: some Collection<ConfigSecrets.Slot>) -> MCPConfig {
         let slots = Set(slots)
@@ -52,6 +55,9 @@ extension MCPServerConfig {
 
     var storedSlots: Set<ConfigSecrets.Slot> { Set(fields.filter { $0.value == ConfigSecrets.mark }.map(\.slot)) }
 
+    /// 网页登录的令牌存在哪一条;不能网页登录的(本地的、自己写了 Authorization 的)为 nil
+    var loginSlot: ConfigSecrets.Slot? { loginOrigin.map { .mcpLogin(server: name, origin: $0) } }
+
     /// 这个 server 的这一格存在钥匙串的哪一条
     func slot(_ field: String) -> ConfigSecrets.Slot {
         switch transport {
@@ -69,10 +75,5 @@ extension MCPServerConfig {
         case .http(let url, let headers): .http(url: url, headers: marked(headers))
         }
         return MCPServerConfig(name: name, transport: transport, startupSeconds: startupSeconds)
-    }
-
-    private static func origin(of url: URL) -> String {
-        let scheme = (url.scheme ?? "").lowercased()
-        return "\(scheme)://\((url.host ?? "").lowercased()):\(url.port ?? (scheme == "https" ? 443 : 80))"
     }
 }

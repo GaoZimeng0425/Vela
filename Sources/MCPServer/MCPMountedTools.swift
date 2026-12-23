@@ -30,7 +30,8 @@ public final class MCPMountedTools: ToolExecuting, @unchecked Sendable {
 
     public func execute(_ call: ToolCall) async -> ToolResult {
         guard let projection = lock.withLock({ byName[call.name] }) else {
-            return .failure("MCP 工具 \(call.name) 这次运行里不可用:server 没连上,或它没有这个工具")
+            let waiting = await client.loginNotice(forTool: call.name)
+            return .failure(waiting ?? "MCP 工具 \(call.name) 这次运行里不可用:server 没连上,或它没有这个工具")
         }
         switch projection.arguments(for: call) {
         case .failure(.invalidArguments(let reason)):

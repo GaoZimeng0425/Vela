@@ -22,6 +22,8 @@ struct CombinedTools: ToolExecuting {
         for part in parts where part.specs.contains(where: { $0.name == call.name }) {
             return try await part.execute(call)
         }
+        // MCP 工具可能是这次没挂上(server 等着登录):MCP 那一份排在最后,由它说原因
+        if MCPToolName.isMCP(call.name), let mounted = parts.last { return try await mounted.execute(call) }
         return .failure("未知工具:\(call.name)")
     }
 }

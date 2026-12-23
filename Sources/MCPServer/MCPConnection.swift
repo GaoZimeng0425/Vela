@@ -44,12 +44,17 @@ struct SDKConnector: MCPConnecting {
     var workingDirectory: URL?
     /// 远程一次请求最多多久没有数据(比一次调用的时限长一点:调用卡住了要由会话层按超时处理,那里的回喂才对)
     var requestTimeout: TimeInterval = 65
+    /// 各 server 的网页登录;nil = 都不能登录
+    var logins: MCPLogins?
+    var tuneOAuth: @Sendable (OAuthConfiguration) -> OAuthConfiguration = { $0 }
 
     func connect(_ server: MCPServerConfig, timeout: Duration,
                  onClosed: @escaping @Sendable () -> Void) async throws -> any MCPConnection {
         let client = Client(name: clientName, version: clientVersion)
         let transport: any Transport
         let process: StdioServerProcess?
+        let keeper = logins?.keeper(for: server)
+        let authorizer = keeper.map { keeper in MCPLoginAuthorizer(header: { keeper.header() }, answer: { try await keeper.answer($0) }) }
         switch server.transport {
         case .stdio(let command, let arguments, _):
             let executable = try await resolveExecutable(command)
@@ -72,16 +77,7 @@ struct SDKConnector: MCPConnecting {
                                        output: FileDescriptor(rawValue: endpoints.input.fileDescriptor))
         case .http(let url, _):
             process = nil
-            let resolved = try server.resolvedHeaders(in: environment().merging(namedVariables) { _, new in new },
-                                                      stored: { try storedValue(server, $0) })
-            let configuration = URLSessionConfiguration.default
-            configuration.timeoutIntervalForRequest = max(requestTimeout, TimeInterval(timeout.components.seconds) + 5)
-            RedirectRefusingProtocol.install(in: configuration)
-            transport = HTTPClientTransport(endpoint: url, configuration: configuration, requestModifier: { request in
-                var request = request
-                for (field, value) in resolved { request.setValue(value, forHTTPHeaderField: field) }
-                return RedirectRefusingProtocol.reportingRedirects(request)
-            })
+            transport = try remoteTransport(for: server, at: url, timeout: timeout, authorizer: authorizer)
         }
         do {
             try await withTimeout({ _ = try await client.connect(transport: transport) }, within: timeout)
@@ -91,9 +87,31 @@ struct SDKConnector: MCPConnecting {
             // disconnect 把在途请求以错误结束、停掉消息循环、断开传输
             await client.disconnect()
             await process?.stop()
-            throw error
+            throw authorizer?.explain(error) ?? error
         }
-        return SDKConnection(client: client, transport: transport, process: process)
+        await keeper?.connected()
+        return SDKConnection(client: client, transport: transport, process: process, authorizer: authorizer)
+    }
+
+    /// 远程 server 的传输。平时用与登录用的是同一套:请求头照配置写的带,重定向一律不跟——
+    /// SDK 找授权服务、换令牌、续期也借这份配置发请求,同样不跟
+    func remoteTransport(for server: MCPServerConfig, at url: URL, timeout: Duration, streaming: Bool = true,
+                         authorizer: MCPLoginAuthorizer?) throws -> HTTPClientTransport {
+        let resolved = try server.resolvedHeaders(in: environment().merging(namedVariables) { _, new in new },
+                                                  stored: { try storedValue(server, $0) })
+        let configuration = Self.remoteConfiguration(requestTimeout: max(requestTimeout, TimeInterval(timeout.components.seconds) + 5))
+        return HTTPClientTransport(endpoint: url, configuration: configuration, streaming: streaming, authorizer: authorizer, requestModifier: { request in
+            var request = request
+            for (field, value) in resolved { request.setValue(value, forHTTPHeaderField: field) }
+            return RedirectRefusingProtocol.reportingRedirects(request)
+        })
+    }
+
+    static func remoteConfiguration(requestTimeout: TimeInterval) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = requestTimeout
+        RedirectRefusingProtocol.install(in: configuration)
+        return configuration
     }
 }
 
@@ -102,20 +120,24 @@ final class SDKConnection: MCPConnection, @unchecked Sendable {
     private let client: Client
     private let transport: any Transport
     private let process: StdioServerProcess?
+    /// 能网页登录的远程 server 才有:把 SDK 包过一层的登录失败认回来
+    private let authorizer: MCPLoginAuthorizer?
     private let lock = NSLock()
     private var disconnected = false
 
-    init(client: Client, transport: any Transport, process: StdioServerProcess?) {
+    init(client: Client, transport: any Transport, process: StdioServerProcess?, authorizer: MCPLoginAuthorizer? = nil) {
         self.client = client
         self.transport = transport
         self.process = process
+        self.authorizer = authorizer
     }
 
     func listTools() async throws -> [MCP.Tool] {
         var tools: [MCP.Tool] = []
         var cursor: String?
         repeat {
-            let page = try await client.listTools(cursor: cursor)
+            let page: (tools: [MCP.Tool], nextCursor: String?)
+            do { page = try await client.listTools(cursor: cursor) } catch { throw authorizer?.explain(error) ?? error }
             tools += page.tools
             cursor = page.nextCursor
         } while cursor != nil
@@ -123,7 +145,7 @@ final class SDKConnection: MCPConnection, @unchecked Sendable {
     }
 
     func callTool(name: String, arguments: [String: MCP.Value]) async throws -> (content: [MCP.Tool.Content], isError: Bool?) {
-        try await client.callTool(name: name, arguments: arguments)
+        do { return try await client.callTool(name: name, arguments: arguments) } catch { throw authorizer?.explain(error) ?? error }
     }
 
     func disconnect() async {

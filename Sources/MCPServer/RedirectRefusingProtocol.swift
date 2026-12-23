@@ -15,6 +15,8 @@ final class RedirectRefusingProtocol: URLProtocol, URLSessionDataDelegate, @unch
         let configuration = URLSessionConfiguration.default
         configuration.httpMaximumConnectionsPerHost = 64
         configuration.timeoutIntervalForRequest = configuration.timeoutIntervalForResource
+        // 系统的缓存落在磁盘上,连请求头一起存:令牌不进去
+        configuration.urlCache = nil
         return URLSession(configuration: configuration)
     }()
 
