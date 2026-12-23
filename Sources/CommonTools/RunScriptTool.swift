@@ -30,6 +30,10 @@ public struct ShellScriptRunner: ScriptRunning {
     private let shell: String
     private let home: URL
     private let sandbox: ScriptSandbox
+    private let roster: ProcessRoster
+
+    /// 各处装配(run_script、放后台的命令、跑命令的挂钩)各建各的 runner,名册共用这一份:退出时一次收完
+    private static let sharedRoster = ProcessRoster()
 
     public init(
         shell: String = ProcessInfo.processInfo.environment["SHELL"] ?? ShellScriptRunner.fallbackShell,
@@ -39,13 +43,21 @@ public struct ShellScriptRunner: ScriptRunning {
         self.shell = shell
         self.home = home
         self.sandbox = ScriptSandbox(home: home, announce: announce)
+        self.roster = Self.sharedRoster
     }
 
-    /// 测试与装配用:注入一份现成的沙箱(环境变量、自检命令、回报都可换)
-    init(shell: String, home: URL, sandbox: ScriptSandbox) {
+    /// 测试用:注入一份现成的沙箱(环境变量、自检命令、回报都可换)与名册(收尾是一次性的,不能拿共用的那份试)
+    init(shell: String, home: URL, sandbox: ScriptSandbox, roster: ProcessRoster = ShellScriptRunner.sharedRoster) {
         self.shell = shell
         self.home = home
         self.sandbox = sandbox
+        self.roster = roster
+    }
+
+    /// 应用退出前调:还在跑的命令连同子进程一起终止(先 SIGTERM,`grace` 后还在的强杀),走干净才返回;
+    /// 没有在跑的立刻返回。之后再起的命令起不来。跑完了的命令留下的 `nohup … &` 服务不碰(ADR-0039)
+    public static func stopForExit(grace: Duration = .seconds(1)) {
+        sharedRoster.terminateAll(grace: grace)
     }
 
     public func run(command: String, timeout: Duration) async throws -> ScriptResult {
@@ -55,10 +67,11 @@ public struct ShellScriptRunner: ScriptRunning {
     /// `environment`:只给这一条命令的环境变量(密钥走这里,不写进命令行)
     public func run(command: String, environment: [String: String], timeout: Duration) async throws -> ScriptResult {
         let target = try await sandbox.launch(of: shell, command: command)
-        let process = try SystemProcess(
-            executable: target.executable, arguments: target.arguments, currentDirectory: home,
-            environment: environment, mergeOutput: true)
-        let output = try await process.output(within: timeout)
+        let output = try await roster.output(within: timeout) {
+            try SystemProcess(
+                executable: target.executable, arguments: target.arguments, currentDirectory: home,
+                environment: environment, mergeOutput: true)
+        }
         return ScriptResult(exitCode: output.exitCode, output: output.stdout)
     }
 }
