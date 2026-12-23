@@ -2,6 +2,8 @@ package com.gaozimeng.vela.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,14 +13,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangedIgnoreConsumed
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.proto.PermissionMode
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.HighlightInset
 import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.voice.DictationController
 
 /**
  * 浮在输入条上方的那几张玻璃(命令弹窗用的底),画法照 DESIGN.md「下拉单」,数值只从 DesignTokens 取。
@@ -62,3 +69,28 @@ internal fun SheetPanel(
         }
     }
 }
+
+/**
+ * 点这一块就退出编辑(键盘收起、输入框失焦,在听写就停下、听到的留着):对话页把它给消息列表,照参照的做法——点内容区收起 Composer,
+ * 点顶栏不收。输入条与放行卡浮在列表前面,点它们轮不到这一条。
+ * 只有「点」算:手指挪出过触控死区、或被滚动拿走了,是在翻列表,不动。不吞事件:内容区里可点的行照常响应。
+ */
+internal fun Modifier.endEditingOnTap(
+    focusManager: FocusManager,
+    dictation: DictationController,
+): Modifier =
+    pointerInput(focusManager, dictation) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            while (true) {
+                // 主通道里子项先看过这个事件:滚动把位移拿走了,这里就看得见
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                val dragged = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                if (dragged || (change.isConsumed && change.positionChangedIgnoreConsumed())) return@awaitEachGesture
+                if (!change.pressed) break
+            }
+            dictation.stop()
+            focusManager.clearFocus()
+        }
+    }

@@ -81,14 +81,23 @@ class DictationController(private val engine: DictationEngine) {
      * 每次开听各用各的监听者,不是 [current] 的一律不理,不用记「上一次作没作废」。
      * [base] 是开听那一刻输入框里的字,半截与整句都接在它后面。
      */
-    private inner class Session(private val base: String) : DictationListener {
+    private inner class Session(var base: String) : DictationListener {
+        /** 往输入框里写过字没有 */
+        var wrote = false
+            private set
+
         override fun onPartial(text: String) {
-            if (current === this) onText?.invoke(composeDictatedText(base, text))
+            if (current === this) write(text)
         }
 
         override fun onFinal(text: String) {
             if (!finish()) return
-            if (text.isNotBlank()) onText?.invoke(composeDictatedText(base, text))
+            if (text.isNotBlank()) write(text)
+        }
+
+        private fun write(text: String) {
+            wrote = true
+            onText?.invoke(composeDictatedText(base, text))
         }
 
         override fun onLevel(level: Float) {
@@ -115,8 +124,7 @@ class DictationController(private val engine: DictationEngine) {
      */
     fun toggle(currentText: String) {
         if (_state.value is DictationState.Listening) {
-            _state.value = DictationState.Idle
-            engine.stop()
+            stop()
             return
         }
         val session = Session(currentText)
@@ -128,7 +136,23 @@ class DictationController(private val engine: DictationEngine) {
         }
     }
 
-    /** 输入框的字发出去了:这一次作废,后面到的结果与出错都不理(不然刚发的那句会被写回输入框) */
+    /** 说完了:停止收音,已经听到的识别完照样接进输入框。没在听就什么都不做 */
+    fun stop() {
+        if (_state.value !is DictationState.Listening) return
+        _state.value = DictationState.Idle
+        engine.stop()
+    }
+
+    /**
+     * 用户自己改了输入框的字,改完是 [text]。还没写进去过东西的,把垫底的换成改过的,听到的接在后面;
+     * 写进去过的,这一次到此为止——识别每次给的都是整段,再写一遍就把刚改的盖掉了
+     */
+    fun edited(text: String) {
+        val session = current ?: return
+        if (session.wrote) discard() else session.base = text
+    }
+
+    /** 输入框的字发出去了、或被一条命令换掉了:这一次作废,后面到的结果与出错都不理(不然刚发的那句会被写回输入框) */
     fun discard() {
         if (current == null) return
         current = null

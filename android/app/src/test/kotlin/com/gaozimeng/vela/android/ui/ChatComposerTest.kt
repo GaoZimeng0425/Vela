@@ -182,6 +182,7 @@ class ChatComposerTest {
 
         compose.onNodeWithTag("picker-title").assertIsDisplayed()
         compose.onNodeWithTag("composer-field").assertDoesNotExist()
+        compose.onNodeWithText("还没有消息", substring = true).assertDoesNotExist()
     }
 
     @Test

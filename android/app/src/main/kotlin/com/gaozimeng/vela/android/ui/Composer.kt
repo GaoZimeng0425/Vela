@@ -8,8 +8,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -39,16 +37,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChangedIgnoreConsumed
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -144,6 +139,7 @@ internal fun ComposerBar(
 
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
     // 弹窗开着时返回键先退回命令列表(/resume 的两步选照 Mac:Esc 先退回,再按才收起),再按才收弹窗;
     // 没有弹窗、还在编辑时返回键退出编辑。键盘开着的那一下返回被系统拿去收键盘了,到不了这里,见下面盯着键盘那一段
@@ -154,24 +150,24 @@ internal fun ComposerBar(
             dismissed = true
         }
     }
-    BackHandler(enabled = editing && !open) { focusManager.clearFocus() }
 
     LaunchedEffect(autofocus) {
         if (autofocus) focusRequester.requestFocus()
     }
 
     // 键盘自己收起来的时候(按返回键)也退出编辑:不然输入条展开着、光标闪着,键盘却没了。
-    // 先见过键盘再算——刚拿到焦点那一刻键盘还没起来,不能当成「收起了」。
+    // 先见过键盘([imeSeen])再算——刚拿到焦点那一刻键盘还没起来,不能当成「收起了」。
     // 命令弹窗开着时先不退:收键盘多半是要看弹窗里剩下的行,返回键也还要靠它一步步退;等弹窗收了再退
     val imeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
     val sheetOpen by rememberUpdatedState(open)
+    var imeSeen by remember { mutableStateOf(false) }
     LaunchedEffect(editing) {
         if (!editing) return@LaunchedEffect
-        var seen = false
+        imeSeen = false
         snapshotFlow { imeVisible to sheetOpen }.collect { (visible, sheet) ->
             if (visible) {
-                seen = true
-            } else if (seen && !sheet) {
+                imeSeen = true
+            } else if (imeSeen && !sheet) {
                 focusManager.clearFocus()
             }
         }
@@ -208,6 +204,8 @@ internal fun ComposerBar(
 
     // 选中一条命令之后做的事:弹窗里点一行、或弹窗开着时按发送键(照 Mac 的回车),都走这里
     val runCommand: (CommandKind) -> Unit = { kind ->
+        // 输入框里的命令词要换掉了,还在听的那一次不能再把它写回来
+        dictation.discard()
         when (kind) {
             CommandKind.Resume -> {
                 // 两步选:输入框里的词留着,弹窗原地换成旧对话列表;收着的药丸上按的,先回到编辑,弹窗才开得出来
@@ -246,6 +244,11 @@ internal fun ComposerBar(
 
     // 收起与展开之间连着变(动效用 state-change 那一档):高度、圆角、输入框从按钮那一行升到上面
     val tall = editing || listening
+    // 没有弹窗时返回键退出编辑、停下听写
+    BackHandler(enabled = tall && !open) {
+        dictation.stop()
+        focusManager.clearFocus()
+    }
     val corner by animateDpAsState(if (tall) DesignTokens.Radius.xl.dp else ComposerCollapsedHeight / 2, motion(DesignTokens.Motion.stateChange), label = "corner")
     val height by animateDpAsState(if (tall) ComposerExpandedHeight else ComposerCollapsedHeight, motion(DesignTokens.Motion.stateChange), label = "height")
     val fieldStart by animateDpAsState(if (tall) DesignTokens.Spacing.md.dp else ComposerCollapsedFieldStart, motion(DesignTokens.Motion.stateChange), label = "fieldStart")
@@ -259,6 +262,30 @@ internal fun ComposerBar(
             DesignTokens.Spacing.xs.dp + TouchTarget * (1 + (if (hasText) 1 else 0) + (if (running) 1 else 0))
         }
     val shape = RoundedCornerShape(corner)
+
+    val sendButton: @Composable () -> Unit = {
+        ComposerCircleButton(
+            icon = MaterialSymbols.ArrowUpward,
+            contentDescription = "发送",
+            onClick = {
+                // 末尾那个词正好是一条命令时,发送键照 Mac 的回车:执行那条命令,不把「/new」当一句话发出去
+                // ——点了别处、缩成药丸之后也一样;按返回收掉过弹窗的、对不上的照常发送,同 Mac 上按 Esc 之后回车照发
+                val matched =
+                    if (!dismissed && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
+                when {
+                    matched.isEmpty() -> {
+                        dictation.discard()
+                        onSend(text)
+                        setText("")
+                    }
+                    // 对上好几行(/effort 后面没写档位)就执行排在最前的那一行,同 Mac 的回车挑高亮的那一行
+                    else -> runCommand(matched.first())
+                }
+            },
+            filled = true,
+            modifier = Modifier.testTag("composer-send"),
+        )
+    }
 
     // 键盘让出的那一段不在这里垫:整叠(放行卡、命令弹窗、输入条)由 ChatBottomDock 一起垫在键盘之上。
     // 底下留一档 lg,离键盘(或屏幕底)这么远
@@ -286,9 +313,14 @@ internal fun ComposerBar(
                     onPickCommand = runCommand,
                     onPickSkill = { skill ->
                         // skill 点名:把触发词换成「$名字 」(带空格),不发送,照 Mac
+                        dictation.discard()
                         setText(replaceTrailingToken(text, "$${skill.name} "))
+                        // 接着要打字:键盘收过的把它叫回来,别因为弹窗收了就退出编辑
+                        imeSeen = false
+                        keyboard?.show()
                     },
                     onPickResume = { row ->
+                        dictation.discard()
                         commands?.resume(row.id)
                         setText(replaceTrailingToken(text, ""))
                     },
@@ -357,6 +389,9 @@ internal fun ComposerBar(
                         modifier = Modifier.testTag("composer-stop"),
                     )
                 }
+                // 在听时麦克风留在最右、发送在它左边:第一个字一出来发送键就有了,放在麦克风原来的位置上,
+                // 想点一下停止的那一下会把听到一半的话发出去
+                if (hasText && listening) sendButton()
                 DictationCircle(
                     dictation = dictation,
                     // 没字时麦克风是实心的那一粒:收起着的输入条上,点它就能说
@@ -365,29 +400,7 @@ internal fun ComposerBar(
                     onPermissionDenied = { onDictationFailed(MIC_DENIED_TEXT) },
                     modifier = Modifier.testTag("composer-mic"),
                 )
-                if (hasText) {
-                    ComposerCircleButton(
-                        icon = MaterialSymbols.ArrowUpward,
-                        contentDescription = "发送",
-                        onClick = {
-                            // 末尾那个词正好是一条命令时,发送键照 Mac 的回车:执行那条命令,不把「/new」当一句话发出去
-                            // ——点了别处、缩成药丸之后也一样;按返回收掉过弹窗的、对不上的照常发送,同 Mac 上按 Esc 之后回车照发
-                            val matched =
-                                if (!dismissed && trigger == ComposerTrigger.Commands) matchingCommands(text, commandRows(effort, efforts)) else emptyList()
-                            when {
-                                matched.isEmpty() -> {
-                                    dictation.discard()
-                                    onSend(text)
-                                    setText("")
-                                }
-                                // 对上好几行(/effort 后面没写档位)就执行排在最前的那一行,同 Mac 的回车挑高亮的那一行
-                                else -> runCommand(matched.first())
-                            }
-                        },
-                        filled = true,
-                        modifier = Modifier.testTag("composer-send"),
-                    )
-                }
+                if (hasText && !listening) sendButton()
             }
             // 输入框:收起时叠在按钮那一行里(字从「+」右边开始),展开时升到上面单独一层
             Box(
@@ -397,7 +410,11 @@ internal fun ComposerBar(
             ) {
                 BasicTextField(
                     value = field,
-                    onValueChange = { setField(it) },
+                    onValueChange = {
+                        // 光标动、候选词换不算改字
+                        if (it.text != text) dictation.edited(it.text)
+                        setField(it)
+                    },
                     textStyle = VelaType.body.copy(color = VelaColors.primary),
                     cursorBrush = SolidColor(VelaColors.primary),
                     // 收起时只露一行;展开后最多长到这么多行,再多的在里面滚
@@ -448,27 +465,6 @@ internal val ComposerListeningWidth: Dp = ComposerButtonSize * 2
 
 /** 输入条展开后输入框最多长到这么多行 */
 private const val COMPOSER_MAX_LINES = 6
-
-/**
- * 点这一块就退出编辑(键盘收起、输入框失焦):对话页把它给消息列表,照参照的做法——点内容区收起 Composer,
- * 点顶栏不收。输入条与放行卡浮在列表前面,点它们轮不到这一条。
- * 只有「点」算:手指挪出过触控死区、或被滚动拿走了,是在翻列表,不动。不吞事件:内容区里可点的行照常响应。
- */
-internal fun Modifier.endEditingOnTap(focusManager: FocusManager): Modifier =
-    pointerInput(focusManager) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            while (true) {
-                // 主通道里子项先看过这个事件:滚动把位移拿走了,这里就看得见
-                val event = awaitPointerEvent(PointerEventPass.Main)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-                val dragged = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                if (dragged || (change.isConsumed && change.positionChangedIgnoreConsumed())) return@awaitEachGesture
-                if (!change.pressed) break
-            }
-            focusManager.clearFocus()
-        }
-    }
 
 /** 命令弹窗的第几步:命令列表,或 /resume 选中之后原地换成的旧对话列表 */
 private enum class SheetStage {

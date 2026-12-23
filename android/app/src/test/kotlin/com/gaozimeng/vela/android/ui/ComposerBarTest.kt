@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -100,6 +99,7 @@ class ComposerBarTest {
     ) {
         compose.setContent {
             val focusManager = LocalFocusManager.current
+            val dictation = remember { DictationController(engine) }
             var pickerOpen by remember { mutableStateOf(false) }
             BackHandler(enabled = pickerOpen) { pickerOpen = false }
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
@@ -114,7 +114,7 @@ class ComposerBarTest {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .endEditingOnTap(focusManager)
+                                .endEditingOnTap(focusManager, dictation)
                                 .testTag("page"),
                             contentAlignment = Alignment.TopStart,
                         ) {
@@ -128,7 +128,7 @@ class ComposerBarTest {
                         effort = Effort.EFFORT_HIGH,
                         efforts = EFFORTS,
                         commands = null,
-                        dictation = remember { DictationController(engine) },
+                        dictation = dictation,
                         onDictationFailed = { failures += it },
                         onSend = { sent += it },
                         onStop = { stopped += 1 },
@@ -264,63 +264,6 @@ class ComposerBarTest {
     }
 
     @Test
-    fun theMicInTheCollapsedPillStartsDictation() {
-        setBar()
-
-        compose.onNodeWithTag("composer-mic").performClick()
-
-        assertEquals(1, engine.starts)
-    }
-
-    @Test
-    fun whatWentWrongWithDictationIsSaidAsItIs() {
-        setBar()
-        compose.onNodeWithTag("composer-mic").performClick()
-
-        compose.runOnIdle { engine.listener?.onError("没听清,再试一次") }
-
-        assertEquals(listOf("没听清,再试一次"), failures)
-    }
-
-    @Test
-    fun sendingWhileListeningDoesNotBringTheSentTextBack() {
-        setBar()
-        compose.onNodeWithTag("composer-mic").performClick()
-        compose.runOnIdle { engine.listener?.onPartial("把周报写了吧") }
-        compose.onNodeWithTag("composer-send").performClick()
-
-        // 识别服务收尾慢一拍,整句这时才到
-        compose.runOnIdle { engine.listener?.onFinal("把周报写了吧") }
-
-        assertEquals(listOf("把周报写了吧"), sent)
-        compose.onNodeWithTag("composer-send").assertDoesNotExist()
-        assertEquals(1, engine.cancels)
-    }
-
-    @Test
-    fun dictatingFromThePillShowsAllThatWasHeard() {
-        setBar()
-        compose.onNodeWithTag("composer-mic").performClick()
-
-        // 没拿焦点(键盘不起来),但长开了:听到的字看得全
-        assertEquals(px(104.dp), heightPx("composer-surface"))
-        compose.onNodeWithTag("composer-field").assertIsNotFocused()
-        compose.runOnIdle { engine.listener?.onFinal("把周报写了吧") }
-        assertEquals(px(56.dp), heightPx("composer-surface"))
-    }
-
-    @Test
-    fun typingAfterDictationGoesOnFromItsEnd() {
-        setBar()
-        compose.onNodeWithTag("composer-mic").performClick()
-        compose.runOnIdle { engine.listener?.onFinal("把周报写了") }
-
-        compose.onNodeWithTag("composer-field").performTextInput("吧")
-
-        compose.onNodeWithTag("composer-field").assertTextContains("把周报写了吧")
-    }
-
-    @Test
     fun theSendKeyKeepsItsTouchTargetAtLargeFontSizes() {
         setBar(autofocus = true, running = true, options = listOf(OPTIONS[1].toBuilder().setMode(PermissionMode.PERMISSION_MODE_STANDARD).build()), fontScale = 1.6f)
         compose.onNodeWithTag("composer-field").performTextInput("把周报写了吧")
@@ -338,16 +281,6 @@ class ComposerBarTest {
         val field = compose.onNodeWithTag("composer-field").getUnclippedBoundsInRoot()
         val send = compose.onNodeWithTag("composer-send").getUnclippedBoundsInRoot()
         assertTrue("输入框压住了按钮:${field.bottom} > ${send.top}", field.bottom <= send.top)
-    }
-
-    @Test
-    fun theMicSaysWhatTappingItDoesWhileListening() {
-        setBar()
-        compose.onNodeWithTag("composer-mic").assertContentDescriptionEquals("听写")
-
-        compose.onNodeWithTag("composer-mic").performClick()
-
-        compose.onNodeWithTag("composer-mic").assertContentDescriptionEquals("停止听写")
     }
 
     @Test
@@ -376,15 +309,6 @@ class ComposerBarTest {
 
         compose.onNodeWithTag("composer-sheet").assertIsDisplayed()
         assertEquals(px(104.dp), heightPx("composer-surface"))
-    }
-
-    @Test
-    fun theVoiceBarsAreNotCutOffWhileListening() {
-        setBar()
-        compose.onNodeWithTag("composer-mic").performClick()
-
-        val bars = compose.onNodeWithTag("composer-voice-bars", useUnmergedTree = true)
-        assertEquals(bars.getUnclippedBoundsInRoot(), bars.getBoundsInRoot())
     }
 
     @Test
@@ -456,9 +380,10 @@ class ComposerBarTest {
     }
 }
 
-/** 听写引擎的替身:只数开听过几次 */
-private class FakeDictationEngine : DictationEngine {
+/** 听写引擎的替身:数开听、停止、作废各几次,识别结果由测试经 [listener] 报 */
+internal class FakeDictationEngine : DictationEngine {
     var starts = 0
+    var stops = 0
     var cancels = 0
     var listener: DictationListener? = null
 
@@ -468,7 +393,9 @@ private class FakeDictationEngine : DictationEngine {
         return true
     }
 
-    override fun stop() {}
+    override fun stop() {
+        stops += 1
+    }
 
     override fun cancel() {
         cancels += 1

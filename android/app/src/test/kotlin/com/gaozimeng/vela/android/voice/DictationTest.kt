@@ -200,6 +200,39 @@ class DictationTest {
         assertEquals(emptyList<String>(), failures)
     }
 
+    /** 一个字都还没写进去时手动打了字:听到的接在打的字后面,两边都不丢 */
+    @Test
+    fun typingBeforeAnythingIsHeardMovesTheBase() {
+        val engine = FakeEngine()
+        val controller = DictationController(engine)
+        var fieldText: String? = null
+        controller.onText = { fieldText = it }
+        controller.toggle("")
+
+        controller.edited("记一下")
+        engine.emitPartial("三点开会")
+
+        assertEquals("记一下 三点开会", fieldText)
+    }
+
+    /** 已经写进去半截之后又手动改了:这一次听写到此为止,不再拿听到的盖掉改过的 */
+    @Test
+    fun typingAfterSomethingWasHeardEndsDictation() {
+        val engine = FakeEngine()
+        val controller = DictationController(engine)
+        val seen = mutableListOf<String>()
+        controller.onText = { seen += it }
+        controller.toggle("")
+        engine.emitPartial("三点")
+
+        controller.edited("三点半")
+        engine.emitPartial("三点开会")
+
+        assertEquals(listOf("三点"), seen)
+        assertEquals(DictationState.Idle, controller.state.value)
+        assertEquals(1, engine.cancels)
+    }
+
     /** 引擎起不来:不进在听,一句人话出去 */
     @Test
     fun aFailedStartReportsWithoutListening() {

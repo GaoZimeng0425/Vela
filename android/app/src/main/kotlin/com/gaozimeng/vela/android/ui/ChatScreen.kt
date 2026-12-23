@@ -160,7 +160,7 @@ fun ChatScreen(
         if (chatState.rows.isEmpty() && pending.isEmpty()) {
             // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
             // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
-            Box(Modifier.fillMaxSize().padding(bottom = bottomClear)) {
+            Box(Modifier.fillMaxSize().then(behindPicker).padding(bottom = bottomClear)) {
                 Text(
                     text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
                     style = VelaType.body,
@@ -185,7 +185,7 @@ fun ChatScreen(
             Modifier
                 .fillMaxSize()
                 .then(behindPicker)
-                .endEditingOnTap(focusManager)
+                .endEditingOnTap(focusManager, dictation)
                 .recordForScrim(layer, blurEnabled),
         )
 
@@ -242,7 +242,8 @@ fun ChatScreen(
                     onSend = chat::send,
                     onStop = chat::stop,
                     onOpenPicker = {
-                        // 开面板时先退出编辑:键盘收起、输入条缩回药丸(照参照)
+                        // 开面板时先退出编辑:听写停下、键盘收起、输入条缩回药丸(照参照)
+                        dictation.stop()
                         focusManager.clearFocus()
                         pickerOpen = true
                     },
