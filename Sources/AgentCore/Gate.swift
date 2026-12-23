@@ -118,10 +118,6 @@ public struct RuleTableGateKeeper: GateKeeping {
         return .pass
     }
 
-    /// MCP 工具的参数上放行卡的上限。命令那一条是 400 字,这里放宽:工具的参数常是一段正文;
-    /// 卡上照旧完整显示、不截断
-    static let mcpArgumentsMaxCharacters = 2_000
-
     /// MCP 工具那条规则的 id 前缀;后面是 `<server>/<tool>`
     static let mcpToolRulePrefix = "mcp-tool:"
 
@@ -130,8 +126,8 @@ public struct RuleTableGateKeeper: GateKeeping {
             return .reject(reason: "MCP 工具名不合规范:\(call.name)")
         }
         let arguments = call.arguments.prettyEncoded()
-        if arguments.count > mcpArgumentsMaxCharacters {
-            return .reject(reason: "MCP 工具的参数太长(\(arguments.count) 字,上限 \(mcpArgumentsMaxCharacters)),"
+        if arguments.count > ScriptCommand.maxCharacters {
+            return .reject(reason: "MCP 工具的参数太长(\(arguments.count) 字,上限 \(ScriptCommand.maxCharacters)),"
                 + "放行卡无法完整展示;请拆成几次调用")
         }
         // 换行都是缩进排出来的(字符串里的换行按 JSON 写成 \n 两个字符),查不可见字符时先去掉;
@@ -152,8 +148,8 @@ public struct RuleTableGateKeeper: GateKeeping {
     /// 名字长度上限(应用名、快捷指令名):面板一行放得下
     static let maxNameLength = 80
 
-    /// 图片路径长度上限(放行卡完整展示得下;与命令同一上限)
-    static let maxPathLength = ScriptCommand.maxCharacters
+    /// 图片路径长度上限:一条路径用不着更长,不跟着命令的上限走
+    static let maxPathLength = 400
 
     /// read_image 那条规则的 id 前缀;后面是图片所在文件夹的真实路径
     static let readImageRulePrefix = "read-image:"

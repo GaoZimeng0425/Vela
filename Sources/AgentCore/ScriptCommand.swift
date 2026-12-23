@@ -2,9 +2,10 @@ import Foundation
 
 /// run_script 的命令:门控与工具共用一套解析(去首尾空白),并保证放行面板能完整、如实地展示它。
 public enum ScriptCommand {
-    /// 面板能完整展示的上限(更长的拆成几条,或写进脚本文件再跑)
-    public static let maxCharacters = 400
-    public static let maxLines = 10
+    /// 放行卡上放得下的字数上限(更长的拆成几条,或写进脚本文件再跑);MCP 工具的参数用的也是这一个数。
+    /// 卡上完整显示、不截断:命令块高过一定高度就在块里滚(StatusSurface 的 GateCardParts)
+    public static let maxCharacters = 2_000
+    public static let maxLines = 40
 
     /// 调用里的命令(去首尾空白;缺省 / 全空白 = nil)。
     public static func text(of call: ToolCall) -> String? {

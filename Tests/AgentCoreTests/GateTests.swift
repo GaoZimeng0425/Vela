@@ -75,7 +75,7 @@ struct RuleTableGateKeeperTests {
     }
 
     @Test("规则 5:放行面板没法完整如实展示的命令直接拒绝(空 / 超长 / 含不可见或双向控制字符),不弹放行",
-          arguments: ["   ", String(repeating: "x", count: 401), Array(repeating: "echo", count: 11).joined(separator: "\n"),
+          arguments: ["   ", String(repeating: "x", count: 2_001), Array(repeating: "echo", count: 41).joined(separator: "\n"),
                       "echo ok\u{202E}fdm- mr", "rm\u{200B} -rf ~"])
     func runScriptRejectsUndisplayable(_ command: String) {
         guard case .reject(let reason) = verdict("run_script", ["command": command], nil) else {
@@ -83,6 +83,24 @@ struct RuleTableGateKeeperTests {
             return
         }
         #expect(!reason.isEmpty)
+    }
+
+    @Test("规则 5:2000 字、40 行以内的命令弹放行,卡上是全文;超出的直接拒,说明里是现在的上限")
+    func runScriptLimits() {
+        let everyday = Array(repeating: String(repeating: "x", count: 113), count: 11) + [String(repeating: "y", count: 122)]
+        let fits = [everyday.joined(separator: "\n"), String(repeating: "x", count: 2_000), Array(repeating: "echo", count: 40).joined(separator: "\n")]
+        #expect(fits[0].count == 1_376)
+        for command in fits {
+            guard case .confirm(_, let reason) = verdict("run_script", ["command": command], nil) else {
+                Issue.record("\(command.count) 字的命令应弹放行"); continue
+            }
+            #expect(reason == "执行命令?\n\(command)")
+        }
+        guard case .reject(let tooLong) = verdict("run_script", ["command": String(repeating: "x", count: 2_001)], nil),
+              case .reject(let tooManyLines) = verdict("run_script", ["command": Array(repeating: "echo", count: 41).joined(separator: "\n")], nil)
+        else { Issue.record("超出上限应直接拒"); return }
+        #expect(tooLong.contains("2001 字,上限 2000"))
+        #expect(tooManyLines.contains("超过 40 行"))
     }
 
     @Test("规则 5:命令去首尾空白后再比对与展示(门控与工具同一套解析)")

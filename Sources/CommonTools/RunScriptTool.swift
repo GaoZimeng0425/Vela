@@ -86,7 +86,8 @@ public struct RunScriptTool: AgentTool {
     public let name = "run_script"
     public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果。"
     public let parameters = [
-        ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status"),
+        ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status;"
+            + "最长 \(ScriptCommand.maxCharacters) 字、\(ScriptCommand.maxLines) 行,更长的写进脚本文件再跑"),
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),
         ToolParam(type: "boolean", name: "background",
                   description: "true = 放后台:立刻返回任务号,命令接着跑(活到这次任务结束),之后用 wait_script 按任务号取结果,不用再跑了用 stop_script 停掉。要留一个一直跑的服务(如开发服务器)不要用它,照旧 nohup … &",
