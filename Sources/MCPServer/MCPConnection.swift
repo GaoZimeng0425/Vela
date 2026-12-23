@@ -76,10 +76,11 @@ struct SDKConnector: MCPConnecting {
                                                       stored: { try storedValue(server, $0) })
             let configuration = URLSessionConfiguration.default
             configuration.timeoutIntervalForRequest = max(requestTimeout, TimeInterval(timeout.components.seconds) + 5)
+            RedirectRefusingProtocol.install(in: configuration)
             transport = HTTPClientTransport(endpoint: url, configuration: configuration, requestModifier: { request in
                 var request = request
                 for (field, value) in resolved { request.setValue(value, forHTTPHeaderField: field) }
-                return request
+                return RedirectRefusingProtocol.reportingRedirects(request)
             })
         }
         do {
