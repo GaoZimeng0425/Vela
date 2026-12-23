@@ -1,5 +1,8 @@
+import AppKit
 import HotkeyCenter
+import KeyboardShortcuts
 import Permissions
+import Session
 import SwiftUI
 import UsageStats
 
@@ -19,9 +22,9 @@ struct AppMenu: View {
             Divider()
             shortcutsMenu
             Divider()
-            chatButton
+            ChatWindowMenuButton { env.chatWindow.show() }
             TaskPanelMenu(settings: env.taskPanel.settings)
-            startOverButton
+            StartOverMenuButton(feed: env.chatFeed, main: env.agents.main) { env.startOverAgent() }
             SettingsMenuButton()
             quitButton
         }
@@ -65,25 +68,6 @@ struct AppMenu: View {
         }
     }
 
-    /// 对话窗口(ADR-0021);录了热键就在标题里标出。
-    private var chatButton: some View {
-        Button {
-            env.chatWindow.show()
-        } label: {
-            let combo = ChatWindowHotkey.comboLabel.map { "  \($0)" } ?? ""
-            Label("对话窗口" + combo, systemImage: "bubble.left.and.text.bubble.right")
-        }
-    }
-
-    /// 主 Agent 的长期会话跑偏了脱身用:当前这本账归档、另起一本(旧记录照常保留到期,记忆不动)。
-    private var startOverButton: some View {
-        Button {
-            env.startOverAgent()
-        } label: {
-            Label("重新开始对话", systemImage: "arrow.counterclockwise")
-        }
-    }
-
     private var statsText: Label<Text, Image>? {
         guard totalStats.sessions > 0 else { return nil }
         let saved = env.stats.estimatedMinutesSaved(totalStats)
@@ -108,11 +92,21 @@ struct AppMenu: View {
     }
 }
 
-/// 应用主菜单里的「设置…」:对话窗口或设置窗口在前台时(应用切成了普通应用),Cmd+逗号 由它接。
-/// 菜单栏图标的下拉菜单没展开时,那里面的快捷键没人接
-struct SettingsCommands: Commands {
+/// 应用主菜单:对话窗口或设置窗口在前台时(应用切成了普通应用)屏幕顶上那一条。设置、对话窗口、重新开始对话、任务面板
+/// 与菜单栏图标的下拉菜单用同一个件(苹果规范 the-menu-bar.md › App-specific menus);那边没展开时,快捷键由这里接
+struct MainMenuCommands: Commands {
+    let env: AppEnvironment
+
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { SettingsMenuButton() }
+        // 只有单扇窗口的场景,系统不给「文件」菜单,Cmd+W 就没人接(macOS 27.3 实测):自己补「关闭」
+        CommandGroup(replacing: .saveItem) { CloseWindowMenuButton() }
+        CommandMenu("对话") {
+            ChatWindowMenuButton { env.chatWindow.show() }
+            Divider()
+            StartOverMenuButton(feed: env.chatFeed, main: env.agents.main) { env.startOverAgent() }
+        }
+        CommandGroup(after: .windowArrangement) { TaskPanelMenu(settings: env.taskPanel.settings) }
     }
 }
 
@@ -128,8 +122,63 @@ struct SettingsMenuButton: View {
     }
 }
 
+/// 「对话窗口」(ADR-0021)。录了热键就显示在系统的键位列;只是显示,按下仍由全局热键自己接(开着时按是收起)
+struct ChatWindowMenuButton: View {
+    let open: @MainActor () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            Label("对话窗口", systemImage: "bubble.left.and.text.bubble.right")
+        }
+        .globalKeyboardShortcut(.velaChatWindow)
+    }
+}
+
+/// 「重新开始对话」:主 Agent 的长期会话跑偏了脱身用——当前这本账归档、另起一本(旧记录照常保留到期,记忆不动)。
+/// 主 Agent 忙时(有一轮在跑、手动压缩在进行)做不了,变灰
+struct StartOverMenuButton: View {
+    private let feed: ChatFeed
+    private let main: MainAgentRunner
+    private let startOver: @MainActor () -> Void
+    @State private var isBusy: Bool
+
+    init(feed: ChatFeed, main: MainAgentRunner, startOver: @escaping @MainActor () -> Void) {
+        self.feed = feed
+        self.main = main
+        self.startOver = startOver
+        _isBusy = State(initialValue: Self.isBusy(main))
+    }
+
+    var body: some View {
+        Button(action: startOver) {
+            Label("重新开始对话", systemImage: "arrow.counterclockwise")
+        }
+        .disabled(isBusy)
+        .onReceive(feed.$isRunning) { isBusy = $0 || Self.isBusy(main) }
+        // 主 Agent 自己不发变化:消息列表停下之后它还要收个尾,手动压缩也不经消息列表。菜单每次打开照当时的重看一遍
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in isBusy = Self.isBusy(main) }
+    }
+
+    private static func isBusy(_ main: MainAgentRunner) -> Bool { main.isRunning || main.isCompacting }
+}
+
+/// 「关闭」(Cmd+W):关正在用的那扇窗口。任务面板从不拿键盘,不会被它关掉
+struct CloseWindowMenuButton: View {
+    /// 正在用的是哪一扇(测试进程不在前台,由测试给)
+    var front: @MainActor () -> NSWindow? = { NSApp.keyWindow }
+
+    var body: some View {
+        Button {
+            front()?.performClose(nil)
+        } label: {
+            Label("关闭", systemImage: "xmark")
+        }
+        .keyboardShortcut("w")
+    }
+}
+
 /// 任务面板子菜单:开关 + 三种显示样式(记住上次选的)
-private struct TaskPanelMenu: View {
+struct TaskPanelMenu: View {
     @ObservedObject var settings: TaskPanelSettings
 
     var body: some View {

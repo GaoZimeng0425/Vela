@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import StatusSurface
+import SwiftUI
 import Testing
 import TestWaits
 @testable import AgentCore
@@ -179,6 +180,30 @@ struct AgentCommandsTests {
         #expect(rig.panel.shown.last == .error("正在进行中:先按 Esc 停下来,再重新开始"))
         mainModel.release(1)
         await rig.main.settle()
+    }
+
+    @Test("菜单里的「重新开始对话」:主 Agent 在跑时是灰的,闲下来又能点,点了就重新开始")
+    func startOverMenuItem() async throws {
+        _ = NSApplication.shared
+        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        let rig = await makeRig(main: mainModel)
+        var chosen = 0
+        let menu = NSHostingMenu(rootView: StartOverMenuButton(feed: rig.feed, main: rig.main) { chosen += 1 })
+        @MainActor func becomes(enabled: Bool) async -> Bool {
+            await TestWaits.untilOnMain { menu.update(); return menu.items.first?.isEnabled == enabled }
+        }
+        #expect(await becomes(enabled: true))
+        rig.entries.sendTyped("做着")
+        try await rig.until { mainModel.requests.count == 1 }
+        #expect(await becomes(enabled: false))
+        mainModel.release(1)
+        await rig.main.settle()
+        // 消息列表先停下、主 Agent 稍后才收尾:菜单再打开时照当时的忙闲重看
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        defer { NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu) }
+        #expect(await becomes(enabled: true))
+        menu.performActionForItem(at: 0)
+        #expect(chosen == 1)
     }
 
     @Test("/resume:在跑时提示先停;找不到那段旧对话时提示")
