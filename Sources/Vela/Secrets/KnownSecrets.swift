@@ -12,9 +12,13 @@ struct KnownSecrets {
     private static let standaloneBelow = 16
     /// 截短的密钥至少剩这么多字才认
     private static let fragmentMinimum = 20
+    /// 最多记着这么多条去全文找,满了忘掉最早的:一份日志里可能有几千个令牌,条条都找会越来越慢
+    private static let bareLimit = 200
 
     private var refs: [String: SecretRef] = [:]
-    /// 要全文找的,长的在前(短的可能是长的一截)
+    /// 要全文找的,按认出来的先后
+    private var recent: [String] = []
+    /// 同一批,长的在前(短的可能是长的一截)
     private var bare: [String] = []
 
     subscript(value: String) -> SecretRef? { refs[value] }
@@ -23,14 +27,25 @@ struct KnownSecrets {
     func adding(_ value: String, _ ref: SecretRef) -> KnownSecrets {
         var next = self
         next.refs[value] = ref
-        if Self.standsOut(value) { next.bare = (bare + [value]).sorted { $0.count > $1.count } }
+        if Self.standsOut(value) {
+            next.recent = (recent + [value]).suffix(Self.bareLimit)
+            next.bare = next.recent.sorted { $0.count > $1.count }
+        }
         return next
     }
 
     /// 文本里有没有这条密钥或它截短剩下的一截
     static func mentions(_ value: String, in text: String) -> Bool {
-        guard value.count > fragmentMinimum else { return text.contains(value) }
-        return text.contains(value.prefix(fragmentMinimum)) || text.contains(value.suffix(fragmentMinimum))
+        guard value.count > fragmentMinimum else { return has(value, in: text) }
+        return has(String(value.prefix(fragmentMinimum)), in: text) || has(String(value.suffix(fragmentMinimum)), in: text)
+    }
+
+    /// 按字节找。绝大多数值都不在文本里,先用它筛掉,比逐字比快得多
+    private static func has(_ needle: String, in text: String) -> Bool {
+        var needle = needle, text = text
+        return text.withUTF8 { hay in
+            needle.withUTF8 { memmem(hay.baseAddress, hay.count, $0.baseAddress, $0.count) != nil }
+        }
     }
 
     /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰
@@ -56,10 +71,12 @@ struct KnownSecrets {
 
     private func replaceBare(in text: String) -> String {
         // 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半
-        let whole = bare.reduce(text) { current, value in
+        let present = bare.filter { Self.mentions($0, in: text) }
+        guard !present.isEmpty else { return text }
+        let whole = present.reduce(text) { current, value in
             refs[value].map { Self.replaceWhole(value, with: $0.text, in: current) } ?? current
         }
-        return bare.reduce(whole) { Self.replaceFragments(of: $1, in: $0) }
+        return present.reduce(whole) { Self.replaceFragments(of: $1, in: $0) }
     }
 
     private static func replaceWhole(_ value: String, with mark: String, in text: String) -> String {

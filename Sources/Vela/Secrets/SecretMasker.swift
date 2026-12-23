@@ -1,6 +1,7 @@
 import Foundation
 import Memory
 import SecretVault
+import Synchronization
 
 /// 密钥与引用的对换处(ADR-0040):进模型的文本在这里把密钥换成 `⟦secret:N⟧`,执行工具时在这里取回真值。
 /// 所有 agent 共用一个:主 Agent 看到的引用写进派活说明,干活 Agent 照样解得开。
@@ -13,8 +14,13 @@ actor SecretMasker {
     /// 更长的不留(命令的整份输出):只会来一次
     private static let cachedLengthLimit = 32 * 1024
 
+    /// 一段文本里最多新存这么多条,再多的换成占位符:请求日志里成千上万个令牌没有一条是用户要用的
+    private static let newPerText = 50
+
     private let vault: any SecretVault
-    private var known = KnownSecrets()
+    /// 写盘那一道也要查它,在锁里而不在 actor 里:写盘是同步的,等不了
+    private nonisolated let shared = Mutex(KnownSecrets())
+    private var known: KnownSecrets { shared.withLock { $0 } }
     /// 换过的文本:历史每次请求都整份重发,不重算。认出新密钥时,旧文本里含着它的那几条作废
     private var cache: [String: String] = [:]
     /// 认出过几条新密钥:一份请求换到一半认出了新的,前面换过的部分要再来一遍
@@ -33,8 +39,9 @@ actor SecretMasker {
         guard !text.isEmpty else { return text }
         if let known = cache[text] { return known }
         var stored = true
+        var budget = Self.newPerText
         for _ in 0..<Self.passLimit {
-            let (result, unknown) = scan(text)
+            let (result, unknown) = scan(text, taking: budget)
             if unknown.isEmpty {
                 remember(result, for: text)
                 return result
@@ -43,6 +50,7 @@ actor SecretMasker {
                 guard await store(value) else { stored = false; break }
             }
             guard stored else { break }
+            budget -= unknown.count
         }
         return known.replacingBare(in: SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             Self.readsVariable(value) ? nil : known[value]?.text ?? SecretRedactor.placeholder
@@ -51,21 +59,29 @@ actor SecretMasker {
 
     /// 认一遍:先按规则认(键名、前缀都还在原处),再在剩下的地方找见过的。认识的换成引用,没见过的记下来
     /// (先拿一个引用的样子占位,规则接着往下走的路子与真换时一样)
-    private func scan(_ text: String) -> (result: String, unknown: [String]) {
+    private func scan(_ text: String, taking budget: Int) -> (result: String, unknown: [String]) {
         var unknown: [String] = []
         let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             if let ref = known[value] { return ref.text }
             if Self.readsVariable(value) { return nil }
             // 夹着占位的:里面那条存好之后,下一遍再认外面这层
-            if !value.contains(Self.standIn) { unknown.append(value) }
+            if value.contains(Self.standIn) || unknown.contains(value) { return Self.standIn }
+            guard unknown.count < budget else { return SecretRedactor.placeholder }
+            unknown.append(value)
             return Self.standIn
         }
         return (known.replacingBare(in: result), unknown)
     }
 
-    /// 脚本里写的 `token = "$VELA_SECRET_1"`:这是取密钥的写法,不是密钥
+    /// 写盘前的最后一道:见过的密钥换成引用,再按规则抹。不管从哪条路混进来的(界面元素的名字、状态块),
+    /// 见过的都不会明文落盘;规则只认得有键名、有前缀的
+    nonisolated func redactForDisk(_ text: String) -> String {
+        SecretRedactor.redact(shared.withLock { $0 }.replacingBare(in: text))
+    }
+
+    /// 整个值就是 `$VELA_SECRET_1`:这是取密钥的写法,不是密钥。值里还有别的字就不算
     private static func readsVariable(_ value: String) -> Bool {
-        value.firstMatch(of: /\$\{?VELA_SECRET_[0-9]/) != nil
+        value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
     }
 
     private func store(_ value: String) async -> Bool {
@@ -74,7 +90,7 @@ actor SecretMasker {
             let ref = try await vault.store(value, label: "对话里认出来的")
             // 等金库的时候别的文本可能也认出了它:先存好的那个算数
             guard known[value] == nil else { return true }
-            known = known.adding(value, ref)
+            shared.withLock { $0 = $0.adding(value, ref) }
             discoveries += 1
             // 只有含着它(或它的一截)的要重算
             cache = cache.filter { !KnownSecrets.mentions(value, in: $0.key) }

@@ -82,6 +82,8 @@ struct SecretUseTests {
         (#"printf %s \'<S>"#, "'<S>"),
         ("# don't stop\nprintf %s <S>", "<S>"),
         ("cat <<EOF\nk='<S>'\nEOF", "k='<S>'\n"),
+        ("U=me; cat <<EOF\nuser=${U}\nt=<S>\nEOF", "user=me\nt=<S>\n"),
+        ("(printf '' casefile; printf %s <S>)", "<S>"),
         ("cat <<-EOF\n\tk=<S>\n\tEOF\nprintf %s '<S>'", "k=<S>\n<S>"),
         ("(printf %s '<S>'); printf %s <S>", "<S><S>"),
         ("printf '%s|' My\\ #1 '<S>'", "My #1|<S>|"),
@@ -126,6 +128,7 @@ struct SecretUseTests {
         "cat <<EOF\n$(printf %s '<S>')\nEOF", "cat <<EOF\n\\<S>\nEOF", #""$(case a in a) printf %s '<S>';; esac)""#,
         #""a\<S>""#, #"printf %s \<S>"#, #""${x:-'<S>'}""#, #"printf %s ${x%\'} '<S>'"#, "cat <<'E F'\n<S>\nE F", "x=$[1<<4]\nprintf %s '<S>'",
         "echo a\\\n#bar '<S>'", "x=$(cat <<EOF\nhi\nEOF)\nprintf %s '<S>'", "echo x # <S>",
+        "x=$(cat <<EOF\nhi\nEOF)\nprintf %s '<S>'\ncat <<EOF\nx\nEOF",
     ]
 
     @Test("说不准的写法不执行,告诉模型改用环境变量", arguments: unsure)
@@ -148,12 +151,14 @@ struct SecretUseTests {
         let risky = try await vault.store("$(echo${IFS}INJECTED)", label: "测试")
         let plain = try await vault.store("Tr0ub4dor-3x", label: "测试")
         let scripts = SecretScripts(masker: SecretMasker(vault: vault), shell: ShellScriptRunner(shell: "/bin/zsh"))
-        for command in ["sh -c 'echo login <S>'", "/bin/bash <<EOF\necho <S>\nEOF", "ssh host 'x <S>'", "eval \"echo <S>\""] {
+        for command in ["sh -c 'echo login <S>'", "/bin/bash <<EOF\necho <S>\nEOF", "ssh host 'x <S>'", "eval \"echo <S>\"",
+                        "trap 'echo <S>' EXIT", "$SHELL -c 'echo <S>'", ". <(echo '<S>')"] {
             await #expect(throws: ShellSecretRewriter.Refused(ref: risky, reason: .parsedAgain)) {
                 _ = try await scripts.run(command: command.replacingOccurrences(of: "<S>", with: risky.text), timeout: .seconds(20))
             }
         }
         #expect(try await scripts.run(command: "sh -c 'echo login \(plain.text)'", timeout: .seconds(20)).output.hasSuffix("login Tr0ub4dor-3x\n"))
+        #expect(!SecretScripts.isInert("ab1@cd2x"))
         #expect(!SecretScripts.parsesAgain("curl -H 'x' https://a.sh.example/finish | tee push.sh_log"))
     }
 

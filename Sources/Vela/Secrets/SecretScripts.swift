@@ -50,14 +50,15 @@ struct SecretScripts: ScriptRunning {
         return found
     }
 
-    /// 命令里有没有会把参数当代码再解析一遍的(`sh -c`、`ssh`、`eval`、`python3 -c`…):密钥展开之后再过一遍解析,
+    /// 命令里有没有会把参数当代码再解析一遍的(`sh -c`、`ssh`、`eval`、`trap`、`$SHELL`、`python3 -c`…):密钥展开之后再过一遍解析,
     /// 里面的 `$`、引号会变样,`$(…)` 会真的执行
     static func parsesAgain(_ command: String) -> Bool {
-        command.firstMatch(of: /(^|[^A-Za-z0-9_.\-])((ba|z|da|k|c|tc|fi)?sh|ssh|eval|su|osascript|python[0-9.]*|perl|ruby|node|php|awk|xargs|watch|parallel)($|[^A-Za-z0-9_\-])/) != nil
+        command.firstMatch(of: /(^|[^A-Za-z0-9_.\-])((ba|z|da|k|c|tc|fi)?sh|ssh|eval|trap|source|\$\{?SHELL\}?|su|osascript|python[0-9.]*|perl|ruby|node|php|awk|xargs|watch|parallel)($|[^A-Za-z0-9_\-])/) != nil
+            || command.firstMatch(of: /(^|[\s;&|(])\.\s/) != nil  // `. 文件` 就是 source
     }
 
-    /// 只有这些字的密钥,再解析几遍都还是它自己
+    /// 只有这些字的密钥,再解析几遍都还是它自己(没有 @ 与 %:Perl、printf 会展开)
     static func isInert(_ value: String) -> Bool {
-        value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_-.+=/:@%,".contains($0)) }
+        value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_-.+=/:,".contains($0)) }
     }
 }

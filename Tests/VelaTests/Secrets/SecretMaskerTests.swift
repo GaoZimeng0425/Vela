@@ -88,6 +88,35 @@ struct SecretMaskerTests {
         #expect(await masker.value(of: ref) == "Abcd1234Efgh5678Ijkl90")
     }
 
+    @Test("写盘那一道认得见过的密钥:没有键名、规则认不出的也换掉")
+    func diskKnowsSecrets() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        let state = #"{"label":"密码","ref":"e3","source":"Tr0ub4dor-3x"}"#
+        #expect(masker.redactForDisk(state) == state)
+        _ = await masker.mask("password=Tr0ub4dor-3x")
+        #expect(masker.redactForDisk(state) == #"{"label":"密码","ref":"e3","source":"⟦secret:1⟧"}"#)
+        #expect(masker.redactForDisk("password=N0tSeenYet!") == "password=\(SecretRedactor.placeholder)")
+    }
+
+    @Test("真值与变量写在一起:真值照样换掉", arguments: [
+        #"PASSWORD="Real9secret-$VELA_SECRET_1""#, #"{"password": "Real9secret words $VELA_SECRET_1"}"#,
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nReal9secret\n$VELA_SECRET_1",
+    ])
+    func variableBesideSecret(text: String) async {
+        #expect(!(await SecretMasker(vault: InMemoryVault()).mask(text)).contains("Real9secret"))
+    }
+
+    @Test("一份输出里几千个令牌:只存前面几十条,其余换占位符,没有一条漏出去,也不拖住别人", .timeLimit(.minutes(1)))
+    func manyTokens() async throws {
+        let vault = InMemoryVault()
+        let masker = SecretMasker(vault: vault)
+        let tokens = (0..<3_000).map { "Tk\($0)x\(String($0 &* 7_919, radix: 36))Zq9" }
+        let masked = await masker.mask(tokens.map { "GET /a token=\($0) status=200" }.joined(separator: "\n"))
+        #expect(!masked.contains("Zq9"))
+        #expect(try await vault.resolve(#require(SecretRef(id: 50))) != nil)
+        #expect(try await vault.resolve(#require(SecretRef(id: 51))) == nil)
+    }
+
     @Test("脚本里取环境变量的写法不是密钥", arguments: [#"token = "$VELA_SECRET_1""#, #"password="${VELA_SECRET_12}""#])
     func variableIsNotSecret(text: String) async {
         #expect(await SecretMasker(vault: InMemoryVault()).mask(text) == text)

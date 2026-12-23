@@ -27,7 +27,7 @@ struct ShellSecretRewriter {
                 "带引号的 heredoc 里什么都不展开,写 $\(name) 也一样。让里面的程序自己读环境变量,如 Python 的 os.environ[\"\(name)\"]"
             case .parsedAgain:
                 "这个密钥带特殊字符,里层 shell 会把它再解析一遍。里层命令整个放在单引号里,在里面读环境变量:sh -c 'printf %s \"$\(name)\"';"
-                    + "不要用双引号包里层命令。远端(ssh)读不到这个变量,从标准输入传过去"
+                    + "不要用双引号包里层命令。解释器与密钥各管各的(如 curl … | awk …),就在双引号里直接写 \"$\(name)\"。远端(ssh)读不到这个变量,从标准输入传过去"
             }
             return "\(ref.text) 没有换,命令没有执行。\(advice)"
         }
@@ -135,7 +135,7 @@ struct ShellSecretRewriter {
         case "$" where follows("${"): copyParameter()
         case "(" where follows("(("): unsure = true; copy(1)
         case "(" where follows("(#"): unsure = true; copy(1)  // zsh 的匹配选项,不是注释
-        case "c" where startsWord && quoting == .group && follows("case"): unsure = true; copy(1)  // 模式后面的 ) 不成对
+        case "c" where startsWord && quoting == .group && (follows("case ") || follows("case\t")): unsure = true; copy(1)  // 模式后面的 ) 不成对
         case "'": stack.append(.single); copy(1)
         case "\"": stack.append(.double); copy(1)
         case "$" where follows("$'"): stack.append(.ansi); copy(2)
@@ -215,15 +215,16 @@ struct ShellSecretRewriter {
     private mutating func copyHeredocs() throws {
         for heredoc in pending {
             var nested = false
-            // 没有结束行:正文到哪为止是猜的
-            if !source[position...].split(separator: "\n", omittingEmptySubsequences: false).contains(where: { heredoc.ends(at: String($0)) }) {
-                unsure = true
-            }
+            // 没有结束行,或 `$(…)` 里结束词后面还跟着字(`EOF)`,sh 当它结束):正文到哪为止是猜的
+            let body = source[position...].split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
+            let end = body.firstIndex(where: heredoc.ends(at:))
+            if end == nil || (stack.contains(.group) && body[..<(end ?? 0)].contains { $0.hasPrefix(heredoc.delimiter) }) { unsure = true }
             while position < source.count {
                 let end = source[position...].firstIndex(of: "\n") ?? source.count
                 let line = String(source[position..<end])
                 let refs = SecretRef.all(in: line)
-                nested = nested || line.contains("$(") || line.contains("`") || line.contains("${") || line.contains("$[")
+                let plain = line.replacing(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/, with: "")
+                nested = nested || ["$(", "`", "${", "$["].contains(where: plain.contains)
                 if heredoc.quoted || nested || unsure || line.contains("\\⟦"), let ref = refs.first { throw Refused(ref: ref, reason: heredoc.quoted ? .quotedHeredoc : .unclear) }
                 output += SecretRef.replacing(in: line) { "${\(Self.variable(for: $0))}" }
                 position = end
