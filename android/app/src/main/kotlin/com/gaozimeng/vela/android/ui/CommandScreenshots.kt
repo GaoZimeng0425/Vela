@@ -3,7 +3,6 @@ package com.gaozimeng.vela.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -17,14 +16,11 @@ import com.gaozimeng.vela.android.commands.SkillList
 import com.gaozimeng.vela.android.commands.commandRows
 import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.EffortOption
-import com.gaozimeng.vela.android.proto.PermissionMode
-import com.gaozimeng.vela.android.proto.PermissionModeOption
 import com.gaozimeng.vela.android.proto.ResumableConversation
 import com.gaozimeng.vela.android.proto.SkillCandidate
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
-import com.gaozimeng.vela.android.voice.DictationState
 
 /**
  * 第 7 步的几块浮层与控件(命令弹窗、权限档下拉单、语音按钮),给截图回归用:
@@ -60,28 +56,6 @@ private fun resumable(
         .setFirstSaid(firstSaid)
         .setMessageCount(count)
         .build()
-
-private val modes =
-    listOf(
-        PermissionModeOption
-            .newBuilder()
-            .setMode(PermissionMode.PERMISSION_MODE_STANDARD)
-            .setLabel("标准")
-            .setDetail("要确认的动作弹审批卡,其余直接做")
-            .build(),
-        PermissionModeOption
-            .newBuilder()
-            .setMode(PermissionMode.PERMISSION_MODE_AUTO_APPROVE)
-            .setLabel("自动放行")
-            .setDetail("不用逐个确认,做完汇报")
-            .build(),
-        PermissionModeOption
-            .newBuilder()
-            .setMode(PermissionMode.PERMISSION_MODE_READ_ONLY)
-            .setLabel("只读规划")
-            .setDetail("只给办法,不动手")
-            .build(),
-    )
 
 /** 命令弹窗浮在页面底(与对话页输入条同样的水平留白) */
 @Composable
@@ -163,41 +137,5 @@ internal fun SkillsLoadingPreview() {
 internal fun SkillsEmptyPreview() {
     SheetAtBottom {
         CommandSheet(trigger = ComposerTrigger.Skills, skills = SkillList(loading = false, items = emptyList()))
-    }
-}
-
-/** 权限档的下拉单开着(当前自动放行,离开标准档的字是橙的),底下是收着的胶囊 */
-@Preview(name = "Composer · Permission menu", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
-@Composable
-internal fun PermissionMenuPreview() {
-    VelaTheme {
-        Box(Modifier.fillMaxSize().background(VelaColors.backdrop), contentAlignment = Alignment.BottomCenter) {
-            Column(Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp)) {
-                PermissionModeMenu(
-                    mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE,
-                    options = modes,
-                    onPick = {},
-                )
-                PermissionModeSelector(
-                    mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE,
-                    options = modes,
-                    onPick = {},
-                )
-            }
-        }
-    }
-}
-
-/** 语音按钮:空闲与在听(声纹条抬到七成) */
-@Preview(name = "Composer · Voice button", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
-@Composable
-internal fun VoiceButtonPreview() {
-    VelaTheme {
-        Box(Modifier.fillMaxSize().background(VelaColors.backdrop), contentAlignment = Alignment.Center) {
-            Row {
-                VoiceButton(state = DictationState.Idle, onToggle = {})
-                VoiceButton(state = DictationState.Listening(level = 0.7f), onToggle = {}, modifier = Modifier.padding(start = DesignTokens.Spacing.lg.dp))
-            }
-        }
     }
 }
