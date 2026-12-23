@@ -73,6 +73,24 @@ public enum DesignTokens {
             public static let edge = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.1)
 
         }
+
+        public enum Mac {
+            /// colors.mac.glass-shade-top · rgba(0, 0, 0, 0.35)
+            public static let glassShadeTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.35)
+
+            /// colors.mac.glass-shade-bottom · rgba(0, 0, 0, 0.45)
+            public static let glassShadeBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.45)
+
+            /// colors.mac.amber-light · #7D5000
+            public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-light-contrast · #5C3A00
+            public static let amberLightContrast = Color(.sRGB, red: 92 / 255, green: 58 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-dark-contrast · #FFC870
+            public static let amberDarkContrast = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
+
+        }
     }
 
     public enum Radius {

@@ -27,6 +27,13 @@ colors:
     edge: "rgba(255, 255, 255, 0.10)"
   mobile:
     backdrop: "#000000"
+  # 只给 Mac 的颜色(见「Colors」):系统语义色里没有的才写在这里,别的直接用系统的
+  mac:
+    glass-shade-top: "rgba(0, 0, 0, 0.35)"
+    glass-shade-bottom: "rgba(0, 0, 0, 0.45)"
+    amber-light: "#7D5000"
+    amber-light-contrast: "#5C3A00"
+    amber-dark-contrast: "#FFC870"
 typography:
   caption:
     fontFamily: -apple-system
