@@ -1,4 +1,5 @@
 import AgentCore
+import EventCore
 import Foundation
 import Memory
 import SecretVault
@@ -80,6 +81,7 @@ struct SecretMaskerTests {
     @Test("值里夹着另一个密钥:里外都换掉,解回来是完整原文")
     func nested() async throws {
         let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("password=An0therOne!")  // 占掉 1 号:里外两个号不能靠凑巧对上
         let masked = await masker.mask(#"PASSPHRASE="correct \#(Self.token) staple""#)
         #expect(!masked.contains("sk-ant"))
         let ref = try #require(SecretRef.all(in: masked).first)
@@ -180,6 +182,18 @@ struct MaskingModelTests {
         #expect(sent.items[3] == .toolResult(callID: "c1", name: "type_text", result: ToolResult(ok: false, detail: "key=⟦secret:1⟧", image: image, effect: .uncertain)))
         #expect(sent.tools.map(\.name) == ["look"])
         #expect(sent.runtimeContext == "状态 key=⟦secret:1⟧\n" + MaskingModel.note)
+    }
+
+    @Test("后面才认出来的密钥,前面单独出现的那处也换掉;事件的摘要与正文同理")
+    func discoveredLater() async throws {
+        let recorder = Recorder()
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = try await MaskingModel(inner: recorder, masker: masker).complete(ModelRequest(
+            system: "", items: [.user("用 Zx81-real-pw 登录"), .user("password: Zx81-real-pw")]))
+        #expect(!"\(try #require(recorder.requests.first).items)".contains("Zx81-real-pw"))
+        let event = await SecretMasker(vault: InMemoryVault()).mask(SourceEvent(
+            id: "a", type: "input.typed", summary: "用 Zx81-real-pw 登录", body: .object(["text": .string("password: Zx81-real-pw")])))
+        #expect(event.summary == "用 ⟦secret:1⟧ 登录")
     }
 
     @Test("没有密钥的请求一个字都不动,也不多加说明")

@@ -264,6 +264,8 @@ struct MemoryHistoryToolsTests {
         #expect(!refused.ok && refused.detail.contains("密钥"))
         #expect(store.entries().isEmpty)
         #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "每周五发版"]).ok)
+        let note = try #require(store.entry(id: "n-abcdef"))
+        #expect(!note.body.contains("⟦secret:") && note.body.contains("部署用的 key 是 \(SecretRedactor.placeholder)"))
     }
 
     @Test("对得上的几句里,取最后一句抹过密钥后仍对得上的;都对不上才拒")

@@ -55,9 +55,14 @@ public enum SecretRedactor {
         }
 
         /// 这个将要被换的值是否以某个插进去的串起头(是就跳过,原样留着)
-        /// 文本里本来就有的引用也算(见 `ReferenceShield`)
+        /// 文本里本来就有的引用也算(见 `ReferenceShield`)。引用后面还紧贴着字母数字的不算:那是同一个值没换完的
+        /// 后半截(网址密码恰好以某家令牌的样子开头),放过去就漏了
         func protects(_ value: String) -> Bool {
-            value.hasPrefix(ReferenceShield.opening) || marks.contains { value.hasPrefix($0) }
+            let mark = marks.first(where: value.hasPrefix)
+                ?? (value.hasPrefix(ReferenceShield.opening) ? value.prefix { String($0) != ReferenceShield.closing } + ReferenceShield.closing : nil)
+            guard let mark else { return false }
+            let glued = value.dropFirst(mark.count).prefix { $0.isASCII && !$0.isWhitespace && !",;\"'&|".contains($0) }
+            return !hasAlphanumeric(String(glued))
         }
     }
 

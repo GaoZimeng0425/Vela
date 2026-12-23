@@ -259,7 +259,7 @@ extension MainAgentTools {
             }
             let whole = Self.normalized(redacted) == needle
             do {
-                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : redacted,
+                let id = try memory.store.saveNote(MemoryNote(text: excerpt, context: whole ? nil : SecretRef.replacing(in: redacted) { _ in SecretRedactor.placeholder },
                                                               ledgerSeq: source.ledgerSeq, inputID: source.inputID, savedAt: memory.now()))
                 return .success("已记下:笔记 \(id)(出处:会话记录 #\(source.ledgerSeq))")
             } catch {

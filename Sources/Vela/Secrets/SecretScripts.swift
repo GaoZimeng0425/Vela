@@ -21,13 +21,17 @@ struct SecretScripts: ScriptRunning {
     }
 
     func run(command: String, timeout: Duration) async throws -> ScriptResult {
-        let refs = Self.refs(in: command)
-        guard !refs.isEmpty else { return await masked(try await run(command, [:], timeout)) }
+        let refs = SecretRef.all(in: command)
+        var environment = await namedVariables(in: command)
+        guard !refs.isEmpty else { return await masked(try await run(command, environment, timeout)) }
         let rewritten = try ShellSecretRewriter.rewrite(command)
         switch await masker.values(of: refs) {
         case .missing(let gone): throw SecretGone(refs: gone)
         case .found(let values):
-            let environment = Dictionary(uniqueKeysWithValues: values.map { (ShellSecretRewriter.variable(for: $0), $1) })
+            if Self.parsesAgain(command), let risky = refs.first(where: { !Self.isInert(values[$0] ?? "") }) {
+                throw ShellSecretRewriter.Unsure(ref: risky)
+            }
+            for (ref, value) in values { environment[ShellSecretRewriter.variable(for: ref)] = value }
             return await masked(try await run(rewritten, environment, timeout))
         }
     }
@@ -36,10 +40,24 @@ struct SecretScripts: ScriptRunning {
         ScriptResult(exitCode: result.exitCode, output: await masker.mask(result.output))
     }
 
-    /// 命令里要用到的:写成引用的,与直接写环境变量名的(heredoc 里的脚本自己读)
-    static func refs(in command: String) -> [SecretRef] {
-        let named = command.matches(of: /VELA_SECRET_([0-9]{1,18})/).compactMap { Int($0.1).flatMap(SecretRef.init(id:)) }
-        var seen = Set<SecretRef>()
-        return (SecretRef.all(in: command) + named).filter { seen.insert($0).inserted }
+    /// 命令里直接写了变量名的(脚本自己读)。只是提到、金库里没有的不管:搜代码时也会写到这个名字
+    private func namedVariables(in command: String) async -> [String: String] {
+        var found: [String: String] = [:]
+        for match in command.matches(of: /VELA_SECRET_([0-9]{1,18})/) {
+            guard let ref = Int(match.1).flatMap(SecretRef.init(id:)), let value = await masker.value(of: ref) else { continue }
+            found[ShellSecretRewriter.variable(for: ref)] = value
+        }
+        return found
+    }
+
+    /// 命令里有没有会把参数当代码再解析一遍的(`sh -c`、`ssh`、`eval`、`python3 -c`…):密钥展开之后再过一遍解析,
+    /// 里面的 `$`、引号会变样,`$(…)` 会真的执行
+    static func parsesAgain(_ command: String) -> Bool {
+        command.firstMatch(of: /(^|[^A-Za-z0-9_.\-])((ba|z|da|k|c|tc|fi)?sh|ssh|eval|su|osascript|python[0-9.]*|perl|ruby|node|php|awk|xargs|watch|parallel)($|[^A-Za-z0-9_\-])/) != nil
+    }
+
+    /// 只有这些字的密钥,再解析几遍都还是它自己
+    static func isInert(_ value: String) -> Bool {
+        value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_-.+=/:@%,".contains($0)) }
     }
 }

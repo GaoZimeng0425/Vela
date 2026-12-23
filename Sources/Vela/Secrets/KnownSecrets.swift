@@ -31,6 +31,12 @@ struct KnownSecrets {
         value.count >= Self.fragmentMinimum && bare.contains { $0.count > value.count && Self.hasDistinctEnds($0) && ($0.hasPrefix(value) || $0.hasSuffix(value)) }
     }
 
+    /// 文本里有没有这条密钥或它截短剩下的一截
+    static func mentions(_ value: String, in text: String) -> Bool {
+        guard value.count > fragmentMinimum else { return text.contains(value) }
+        return text.contains(value.prefix(fragmentMinimum)) || text.contains(value.suffix(fragmentMinimum))
+    }
+
     /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰
     func replacingBare(in text: String) -> String {
         guard !bare.isEmpty else { return text }

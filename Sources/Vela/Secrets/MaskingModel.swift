@@ -33,6 +33,20 @@ struct MaskingModel: LanguageModel {
 extension SecretMasker {
     /// 一次请求里的全部文字。工具声明不动:名字与参数表不是自由文本
     func mask(_ request: ModelRequest) async -> ModelRequest {
+        await settled { await self.maskOnce(request) }
+    }
+
+    /// 后面的文字里才认出来的密钥,前面可能已经原样放过去了:换到没有新发现为止,至多三遍
+    func settled<Value: Sendable>(_ pass: @Sendable () async -> Value) async -> Value {
+        for _ in 0..<2 {
+            let before = discoveries
+            let result = await pass()
+            if discoveries == before { return result }
+        }
+        return await pass()
+    }
+
+    private func maskOnce(_ request: ModelRequest) async -> ModelRequest {
         let system = await mask(request.system)
         var items: [ConversationItem] = []
         for item in request.items { items.append(await mask(item)) }
@@ -102,22 +116,22 @@ private extension ConversationItem {
 }
 
 extension JSONValue {
-    /// 里面的全部字符串(不含键名)
+    /// 里面的全部字符串,键名也算
     var strings: [String] {
         switch self {
         case .string(let text): [text]
         case .array(let values): values.flatMap(\.strings)
-        case .object(let fields): fields.values.flatMap(\.strings)
+        case .object(let fields): fields.keys + fields.values.flatMap(\.strings)
         case .null, .bool, .number: []
         }
     }
 
-    /// 每个字符串过一遍 `transform`,结构不变
+    /// 每个字符串(键名也算)过一遍 `transform`,结构不变
     func mappingStrings(_ transform: (String) -> String) -> JSONValue {
         switch self {
         case .string(let text): .string(transform(text))
         case .array(let values): .array(values.map { $0.mappingStrings(transform) })
-        case .object(let fields): .object(fields.mapValues { $0.mappingStrings(transform) })
+        case .object(let fields): .object(Dictionary(fields.map { (transform($0), $1.mappingStrings(transform)) }, uniquingKeysWith: { _, last in last }))
         case .null, .bool, .number: self
         }
     }

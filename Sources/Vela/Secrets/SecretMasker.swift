@@ -15,8 +15,12 @@ actor SecretMasker {
 
     private let vault: any SecretVault
     private var known = KnownSecrets()
-    /// 换过的文本:历史每次请求都整份重发,不重算。认出新密钥时清空——旧文本里可能有它的裸值
+    /// 换过的文本:历史每次请求都整份重发,不重算。认出新密钥时,旧文本里含着它的那几条作废
     private var cache: [String: String] = [:]
+    /// 认出过几条新密钥:一份请求换到一半认出了新的,前面换过的部分要再来一遍
+    private(set) var discoveries = 0
+    /// 还没存、不知道几号的密钥先拿它占位;金库发不到这么大的号
+    private static let standIn = SecretRef.openingMark + String(repeating: "9", count: 18) + SecretRef.closingMark
 
     init(vault: any SecretVault) {
         self.vault = vault
@@ -52,8 +56,9 @@ actor SecretMasker {
         let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             if let ref = known[value] { return ref.text }
             if known.isFragment(value) { return SecretRedactor.placeholder }
-            unknown.append(value)
-            return SecretRef.openingMark + "1" + SecretRef.closingMark
+            // 夹着占位的:里面那条存好之后,下一遍再认外面这层
+            if !value.contains(Self.standIn) { unknown.append(value) }
+            return Self.standIn
         }
         return (known.replacingBare(in: result), unknown)
     }
@@ -65,7 +70,9 @@ actor SecretMasker {
             // 等金库的时候别的文本可能也认出了它:先存好的那个算数
             guard known[value] == nil else { return true }
             known = known.adding(value, ref)
-            cache = [:]
+            discoveries += 1
+            // 只有含着它(或它的一截)的要重算
+            cache = cache.filter { !KnownSecrets.mentions(value, in: $0.key) }
             return true
         } catch {
             return false

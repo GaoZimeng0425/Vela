@@ -41,6 +41,15 @@ struct SecretUseTests {
         #expect(result.detail == "已输入:⟦secret:1⟧")
     }
 
+    @Test("引用写在参数的键名里也填")
+    func fillsKeys() async throws {
+        let (masker, ref) = try await masker()
+        let hands = Hands()
+        _ = try await SecretResolvingTools(inner: hands, masker: masker)
+            .execute(ToolCall(id: "c", name: "type_text", arguments: .object(["headers": .object([ref.text: .string("x")])])))
+        #expect(hands.received.first?.arguments == .object(["headers": .object([Self.secret: .string("x")])]))
+    }
+
     @Test("密钥不在了:不动手,说清楚是哪个")
     func missing() async throws {
         let hands = Hands()
@@ -129,6 +138,30 @@ struct SecretUseTests {
             #expect(try ShellSecretRewriter.rewrite(plain) == plain)
         }
         #expect(try ShellSecretRewriter.rewrite("printf %s ⟦secret:1⟧; echo `date` $((1<<4))") == #"printf %s "${VELA_SECRET_1}"; echo `date` $((1<<4))"#)
+    }
+
+    @Test("里层还要再解析一遍的命令:密钥带特殊字符的不执行,全是普通字的照常")
+    func parsedTwice() async throws {
+        let vault = InMemoryVault()
+        let risky = try await vault.store("$(echo${IFS}INJECTED)", label: "测试")
+        let plain = try await vault.store("Tr0ub4dor-3x", label: "测试")
+        let scripts = SecretScripts(masker: SecretMasker(vault: vault), shell: ShellScriptRunner(shell: "/bin/zsh"))
+        for command in ["sh -c 'echo login <S>'", "/bin/bash <<EOF\necho <S>\nEOF", "ssh host 'x <S>'", "eval \"echo <S>\""] {
+            await #expect(throws: ShellSecretRewriter.Unsure(ref: risky)) {
+                _ = try await scripts.run(command: command.replacingOccurrences(of: "<S>", with: risky.text), timeout: .seconds(20))
+            }
+        }
+        #expect(try await scripts.run(command: "sh -c 'echo login \(plain.text)'", timeout: .seconds(20)).output.hasSuffix("login Tr0ub4dor-3x\n"))
+        #expect(!SecretScripts.parsesAgain("curl -H 'x' https://a.sh.example/finish | tee push.sh_log"))
+    }
+
+    @Test("只是提到变量名、金库里没有:照常跑")
+    func mentionsVariable() async throws {
+        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { command, environment, _ in
+            #expect(environment.isEmpty)
+            return ScriptResult(exitCode: 0, output: command)
+        }
+        #expect(try await scripts.run(command: "grep -rn VELA_SECRET_7 docs", timeout: .seconds(1)).output == "grep -rn VELA_SECRET_7 docs")
     }
 
     @Test("输出先换再截尾:私钥的 BEGIN 被截掉、令牌只剩尾巴,都不会原样露出来;后台命令同理")
