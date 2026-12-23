@@ -42,6 +42,8 @@ struct SecretMaskerTests {
         _ = await masker.mask(#"{"password": "password"}"#)
         _ = await masker.mask("POSTGRES_PASSWORD=postgres")
         #expect(await masker.mask("帮我连一下 postgres,在 /opt/postgres") == "帮我连一下 postgres,在 /opt/postgres")
+        _ = await masker.mask("credentials: us-east-1\ntoken = parts[1]")
+        #expect(await masker.mask("部署到 us-east-1,取 parts[1]") == "部署到 us-east-1,取 parts[1]")
         let masked = await masker.mask("password=Hunter22abc\ndb_password: Zx81-real-pw")
         #expect(!masked.contains("Hunter22abc") && !masked.contains("Zx81-real-pw"))
         #expect(masked.hasPrefix("password=⟦secret:") && masked.contains("\ndb_password: ⟦secret:"))

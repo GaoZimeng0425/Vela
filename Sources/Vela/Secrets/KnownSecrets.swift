@@ -60,10 +60,11 @@ struct KnownSecrets {
         return result + replaceBare(in: String(rest))
     }
 
-    /// 值里字母数字都有才像密钥;路径与网址也常是这样,但它们是正常内容
+    /// 值里字母数字都有才像密钥;只带一个数字又没有大写的(`us-east-1`、`parts[1]`)、路径与网址也常是这样,但它们是正常内容
     private static func standsOut(_ value: String) -> Bool {
         value.count >= bareMinimum && !value.hasPrefix("/") && !value.hasPrefix("~") && !value.contains("://")
             && value.contains { $0.isASCII && $0.isLetter } && value.contains { $0.isASCII && $0.isNumber }
+            && (value.count { $0.isASCII && $0.isNumber } > 1 || value.contains { $0.isASCII && $0.isUppercase })
     }
 
     /// 私钥块的头尾是人人都一样的 BEGIN / END 行,拿来认截短的会误伤
