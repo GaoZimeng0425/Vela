@@ -1,0 +1,116 @@
+#!/bin/sh
+# 流程脚本的公共小函数 — 被 feat.sh、feat-done.sh、post-merge、worktree-setup.sh、
+# worktree-teardown.sh source。同 change-plan.sh:本文件不被 install.sh 复制,
+# 从主检出的源目录读取,所以永远跟着 develop 走。
+#
+# vela_limit <秒> <说明> 命令…
+#   给一条外部命令(不能是 shell 函数)套总时限。macOS 不带 timeout,用 perl。
+#   子进程放进自己的进程组,stdin 接 /dev/null(没人值守,问话就该立刻失败)。
+#   到点先 TERM 整组,宽限几秒(VELA_LIMIT_GRACE,默认 5)后 KILL,返回 124,
+#   并在 stderr 说停在哪一步。平时原样返回子进程退出码。
+#   收到 INT/TERM/HUP 转给子进程,然后自己也按同一信号退出,外层 sh 才会跟着停。
+#   SwiftPM 起的子进程另立进程组,只发给组会漏,所以连后代一起发;
+#   Gradle 守护进程除外(别的 worktree 可能在用)。
+#
+# vela_worktree_path <仓库内任一目录> <路径>
+#   路径是本仓库 git worktree list 里的、且不是主检出时输出它的真实路径,否则返回 1。
+
+vela_limit() {
+  perl -e '
+    use strict;
+    use warnings;
+    use POSIX qw(:sys_wait_h);
+    use Time::HiRes qw(time sleep);
+
+    my ($secs, $desc, @cmd) = @ARGV;
+    unless (@cmd && $secs =~ /\A[1-9][0-9]*\z/) {
+      print STDERR "✋ vela_limit: 用法 <正整数秒> <说明> 命令…\n";
+      exit 2;
+    }
+    my $grace = $ENV{VELA_LIMIT_GRACE};
+    $grace = 5 unless defined $grace && $grace =~ /\A[0-9]+\z/;
+
+    my $got;
+    $SIG{$_} = sub { $got //= $_[0] } for qw(INT TERM HUP);
+
+    my $pid = fork() // die "fork: $!\n";
+    if (!$pid) {
+      setpgrp(0, 0);
+      $SIG{$_} = "DEFAULT" for qw(INT TERM HUP);
+      $SIG{$_} = "IGNORE" for qw(TTIN TTOU);
+      open(STDIN, "<", "/dev/null") or die "stdin: $!\n";
+      { exec { $cmd[0] } @cmd; }
+      print STDERR "✋ 起不来 $cmd[0]: $!\n";
+      POSIX::_exit(127);
+    }
+    setpgrp($pid, $pid);
+
+    my $status;
+    my $reap = sub { $status = $? if !defined $status && waitpid($pid, WNOHANG) == $pid };
+
+    sub descendants {
+      my ($root) = @_;
+      my %kids;
+      for (`ps -axo pid=,ppid=,command=`) {
+        my ($p, $pp, $c) = /\A\s*(\d+)\s+(\d+)\s+(.*)/ or next;
+        push @{ $kids{$pp} }, $p unless $c =~ /GradleDaemon/;
+      }
+      my @todo = ($root);
+      my @all;
+      while (@todo) {
+        my @next = @{ $kids{ shift @todo } // [] };
+        push @all, @next;
+        push @todo, @next;
+      }
+      return @all;
+    }
+
+    my $stop = sub {
+      my ($sig) = @_;
+      my @tree = descendants($pid);
+      kill $sig, -$pid, @tree;
+      kill "CONT", -$pid, @tree;
+      my $end = time + $grace;
+      while (time < $end) {
+        $reap->();
+        last unless kill(0, -$pid) || grep { kill 0, $_ } @tree;
+        sleep 0.1;
+      }
+      kill "KILL", -$pid, @tree;
+      waitpid($pid, 0) unless defined $status;
+    };
+
+    my $deadline = time + $secs;
+    while (1) {
+      $reap->();
+      last if defined $status && !$got;
+      if ($got) {
+        $stop->($got);
+        # INT 要让自己也死于信号,外层 sh 才会跟着停;TERM/HUP 直接退出码,免得 sh 把整段脚本打出来。
+        if ($got eq "INT") { $SIG{INT} = "DEFAULT"; kill "INT", $$; }
+        exit($got eq "INT" ? 130 : $got eq "HUP" ? 129 : 143);
+      }
+      if (time >= $deadline) {
+        print STDERR "⏱  等到上限了(${secs} 秒),停在:$desc\n";
+        $stop->("TERM");
+        exit 124;
+      }
+      sleep 0.1;
+    }
+    exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
+  ' -- "$@"
+}
+
+vela_worktree_path() {
+  vw_real=$(cd "$2" 2>/dev/null && pwd -P) || return 1
+  vw_list=$(git -C "$1" worktree list --porcelain | sed -n 's/^worktree //p') || return 1
+  vw_main=$(printf '%s\n' "$vw_list" | head -n 1)
+  vw_main=$(cd "$vw_main" 2>/dev/null && pwd -P) || return 1
+  [ "$vw_real" != "$vw_main" ] || return 1
+  printf '%s\n' "$vw_list" | while IFS= read -r vw_item; do
+    if [ "$(cd "$vw_item" 2>/dev/null && pwd -P)" = "$vw_real" ]; then
+      printf '%s\n' "$vw_real"
+      break
+    fi
+  done | grep .
+}

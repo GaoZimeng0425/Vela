@@ -2,10 +2,13 @@
 # git feat-done <name> — merge feature/<name> back into develop (--no-ff) and
 # tear down its worktree. Run it from anywhere in the repo (只许从主检出跑).
 #
-# 流程:测试门禁(worktree 内按改动路径跑 swift test 和/或 gradle 单元测试,
-# 不过就中止;分支没有 worktree 也中止,不静默放行)→ 自动 stash/恢复主检出的未提交改动 → checkout develop → merge
-# (触发 post-merge 自动构建)→ stash pop → 拆 worktree(拆不掉就降级为提示,
-# 不让收尾失败砸掉已完成的合并)。
+# 流程:加锁(同一时刻只许一个收尾)→ worktree 有未提交改动就中止 → 测试门禁
+# (worktree 内按改动路径跑 swift test 和/或 gradle 单元测试,不过或超时就中止;
+# 分支没有 worktree 也中止,不静默放行)→ 自动 stash/恢复主检出的未提交改动 →
+# checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
+# → 拆 worktree(拆不掉就降级为提示,不让收尾失败砸掉已完成的合并)→ 推送 develop。
+#
+# 逃生口:VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1。
 set -e
 
 name="$1"
@@ -37,9 +40,77 @@ if ! git -C "$main_wt" show-ref --verify --quiet "refs/heads/$branch"; then
   exit 1
 fi
 
+if [ ! -f "$main_wt/.githooks/limits.sh" ]; then
+  echo "✋ 找不到 $main_wt/.githooks/limits.sh — 主检出的 .githooks 比已安装的钩子旧,中止。" >&2
+  echo "   去掉 VELA_SKIP_FRESHNESS 重跑 git feat-done $name" >&2
+  exit 1
+fi
+. "$main_wt/.githooks/limits.sh"
+
+# ── 互斥:两个收尾同时跑会抢主检出的 stash / checkout / merge ──
+# 锁是共享 git 目录里的一个目录(mkdir 原子),里面记持有者 pid。
+common=$(git -C "$main_wt" rev-parse --git-common-dir)
+case "$common" in /*) ;; *) common="$main_wt/$common" ;; esac
+lock="$common/vela-feat-done.lock"
+
+release_lock() {
+  if [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ]; then
+    rm -rf "$lock"
+  fi
+}
+
+lock_tries=0
+until mkdir "$lock" 2>/dev/null; do
+  lock_tries=$((lock_tries + 1))
+  if [ "$lock_tries" -gt 3 ]; then
+    echo "✋ 抢不到收尾锁 $lock — 中止。" >&2
+    exit 1
+  fi
+  holder=$(cat "$lock/pid" 2>/dev/null || true)
+  if [ -z "$holder" ]; then
+    sleep 1 # 对方可能刚建好目录还没写 pid
+    holder=$(cat "$lock/pid" 2>/dev/null || true)
+  fi
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "✋ 另一个收尾正在跑(pid $holder: $(ps -o command= -p "$holder"))— 中止,等它结束再来。" >&2
+    echo "   确认那个进程与收尾无关时: rm -rf \"$lock\"" >&2
+    exit 1
+  fi
+  # 持有者已死:先改名再删,避免删掉别人刚抢到的新锁。
+  if mv "$lock" "$lock.stale.$$" 2>/dev/null; then
+    if [ "$(cat "$lock.stale.$$/pid" 2>/dev/null || true)" = "$holder" ]; then
+      rm -rf "$lock.stale.$$"
+    else
+      mv "$lock.stale.$$" "$lock"
+    fi
+  fi
+done
+trap release_lock EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+echo "$$" >"$lock/pid"
+
 # Locate the worktree checked out on this branch (if any).
 wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
   /^worktree /{p=$2} /^branch /{ if ($2==b) print p }')
+
+# ── 未提交 / 未跟踪的改动不会进合并,测试之前就拦下 ──
+if [ -n "$wt" ]; then
+  if ! dirty=$(git -C "$wt" status --porcelain --untracked-files=normal); then
+    echo "✋ 读不出 worktree 状态 — 中止。" >&2
+    exit 1
+  fi
+  if [ -n "$dirty" ]; then
+    if [ "${VELA_ALLOW_DIRTY:-0}" = "1" ]; then
+      echo "⚠️  worktree 有未提交改动 — 门禁测的是「已提交+未提交」混合态,合并只带走已提交部分" >&2
+    else
+      echo "✋ worktree 有未提交或未跟踪的改动,合并会漏掉它们 — 中止。" >&2
+      printf '%s\n' "$dirty" >&2
+      echo "   提交或清掉后重试;明知要漏掉:VELA_ALLOW_DIRTY=1 git feat-done $name" >&2
+      exit 1
+    fi
+  fi
+fi
 
 # ── 测试门禁:merge 前在 feature worktree 里跑单元测试 ──
 # 合并=自动部署到 /Applications,测试必须在部署之前。按分支相对 develop 改动的
@@ -68,16 +139,9 @@ elif [ -n "$wt" ]; then
     echo "✋ 读不出本 feature 的改动路径 — 中止。" >&2
     exit 1
   fi
-  case "$plan" in
-    none)
-      echo "📄 本 feature 只动了文档与开发配置 — 跳过测试门禁" >&2
-      ;;
-    *)
-      if [ -n "$(git -C "$wt" status --porcelain)" ]; then
-        echo "⚠️  worktree 有未提交改动 — 门禁测的是「已提交+未提交」混合态,合并只带走已提交部分" >&2
-      fi
-      ;;
-  esac
+  if [ "$plan" = "none" ]; then
+    echo "📄 本 feature 只动了文档与开发配置 — 跳过测试门禁" >&2
+  fi
   # gradle 的前置检查不用跑测试就能判断,放在 swift test 之前:免得先跑几分钟 swift 再中止。
   run_gradle=0
   case " $plan " in
@@ -104,7 +168,7 @@ elif [ -n "$wt" ]; then
   case " $plan " in
     *" swift "*)
       echo "🧪 测试门禁:在 worktree 跑 swift test…"
-      if ! (cd "$wt" && swift test --quiet); then
+      if ! (cd "$wt" && vela_limit "${VELA_SWIFT_TEST_LIMIT:-2700}" "swift test" swift test --quiet); then
         echo "" >&2
         echo "❌ swift test 未过 — 中止合并,worktree 与分支原样保留。" >&2
         echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
@@ -118,7 +182,8 @@ elif [ -n "$wt" ]; then
           && JAVA_HOME="$gate_java_home" \
           && ANDROID_HOME="$gate_android_home" \
           && export JAVA_HOME ANDROID_HOME \
-          && sh ./gradlew :app:testDebugUnitTest --console=plain); then
+          && vela_limit "${VELA_GRADLE_LIMIT:-1800}" "gradle 单元测试" \
+            sh ./gradlew :app:testDebugUnitTest --console=plain); then
       echo "" >&2
       echo "❌ gradle 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
       echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
@@ -164,13 +229,21 @@ if [ "$merge_ok" != 1 ]; then
   exit 1
 fi
 
-# ── 拆 worktree:拆不掉(通常是未提交残留)就降级为提示,不让收尾失败砸掉已完成的合并 ──
+# ── 清理并拆 worktree:拆不掉(通常是未提交残留)就降级为提示,不让收尾失败砸掉已完成的合并 ──
 if [ -n "$wt" ]; then
+  # 有残留就什么都不删,原样留给人看。
+  if residue=$(git -C "$wt" status --porcelain --untracked-files=normal) && [ -z "$residue" ]; then
+    if [ ! -f "$main_wt/.githooks/worktree-teardown.sh" ]; then
+      echo "⚠️  找不到 $main_wt/.githooks/worktree-teardown.sh — 残留进程与构建产物没清理" >&2
+    elif ! sh "$main_wt/.githooks/worktree-teardown.sh" "$wt"; then
+      echo "⚠️  清理没做完(见上)— 继续拆 worktree" >&2
+    fi
+  fi
   if git worktree remove "$wt" 2>/dev/null; then
-    git -C "$main_wt" branch -d "$branch"
+    git -C "$main_wt" branch -d "$branch" || echo "⚠️  分支 $branch 没删掉,手动处理" >&2
     # The last feature leaves an empty .worktree/ behind; don't let it linger.
     rmdir "$main_wt/.worktree" 2>/dev/null || true
-    echo "🧹 worktree 已移除,分支已删除"
+    echo "🧹 worktree 已移除"
   else
     echo "" >&2
     echo "⚠️  worktree 拆不掉(通常是有未提交残留)— 合并已完成,残留原样保留:" >&2
@@ -179,6 +252,36 @@ if [ -n "$wt" ]; then
   fi
 fi
 
-if git -C "$main_wt" remote get-url origin >/dev/null 2>&1; then
-  echo "   记得推送:  git -C \"$main_wt\" push origin develop"
-fi
+# ── 推送 develop(做完推送是既定规则)。任何一步不成只提示,合并已经完成 ──
+push_develop() {
+  git -C "$main_wt" remote get-url origin >/dev/null 2>&1 || return 0
+  manual="git -C \"$main_wt\" push origin develop"
+  if [ "${VELA_SKIP_PUSH:-0}" = "1" ]; then
+    echo "⏭  VELA_SKIP_PUSH=1 — 没推送。手动: $manual"
+    return 0
+  fi
+  if ! vela_limit "${VELA_FETCH_LIMIT:-60}" "git fetch origin develop" \
+    git -C "$main_wt" fetch origin develop --quiet; then
+    echo "⚠️  拉不到 origin/develop — 没推送。稍后手动: $manual" >&2
+    return 0
+  fi
+  if ! ahead=$(git -C "$main_wt" rev-list --count origin/develop..develop) ||
+    ! behind=$(git -C "$main_wt" rev-list --count develop..origin/develop); then
+    echo "⚠️  数不出与 origin/develop 的差距 — 没推送。手动: $manual" >&2
+    return 0
+  fi
+  echo "⬆️  develop 领先 origin/develop $ahead 个提交,落后 $behind 个"
+  git -C "$main_wt" log --oneline origin/develop..develop
+  if [ "$behind" -gt 0 ]; then
+    echo "⚠️  远端有本地没有的提交 — 没推送。先同步 develop,再: $manual" >&2
+    return 0
+  fi
+  [ "$ahead" -gt 0 ] || return 0
+  if vela_limit "${VELA_PUSH_LIMIT:-120}" "git push origin develop" \
+    git -C "$main_wt" push origin develop; then
+    echo "✅ 已推送 origin/develop($ahead 个提交)"
+  else
+    echo "⚠️  推送没成(合并不受影响)。手动: $manual" >&2
+  fi
+}
+push_develop
