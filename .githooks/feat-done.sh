@@ -8,7 +8,7 @@
 # checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
 # → 拆 worktree(拆不掉就降级为提示,不让收尾失败砸掉已完成的合并)→ 推送 develop。
 #
-# 测试之前先过 SwiftLint 与 SwiftFormat(见 lint.sh)。
+# 测试之前先过 lint 与格式检查,Swift 与 Kotlin 都查(见 lint.sh)。
 # 逃生口:VELA_SKIP_LINT=1、VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1。
 set -e
 
@@ -150,7 +150,7 @@ if [ -n "$wt" ]; then
   fi
 fi
 
-# ── lint 门禁:排在测试前面,几秒就能出结果(逃生口 VELA_SKIP_LINT,不随 VELA_SKIP_TESTS)──
+# ── lint 门禁:排在测试前面;Swift 几秒,动了 android/ 要编译一次(逃生口 VELA_SKIP_LINT,不随 VELA_SKIP_TESTS)──
 if [ -n "$wt" ]; then
   if [ ! -f "$main_wt/.githooks/lint.sh" ]; then
     echo "✋ 找不到 $main_wt/.githooks/lint.sh — 主检出的 .githooks 比已安装的钩子旧,中止。" >&2

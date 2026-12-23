@@ -86,7 +86,7 @@ if [ "$merging" = 1 ]; then
   esac
 fi
 
-# ── SwiftLint 与 SwiftFormat:只查本次暂存的 .swift;合并提交不查(逻辑见 .githooks/lint.sh)──
+# ── lint 与格式:只查本次暂存的 Swift、Kotlin;合并提交不查(逻辑见 .githooks/lint.sh)──
 if [ "$merging" != 1 ]; then
   if [ -f "$primary/.githooks/lint.sh" ] && [ -f "$primary/.githooks/limits.sh" ]; then
     . "$primary/.githooks/limits.sh"
