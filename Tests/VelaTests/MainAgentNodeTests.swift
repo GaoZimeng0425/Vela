@@ -411,6 +411,8 @@ struct MainAgentNodeTests {
                         body: .object(["text": .string("看一眼日志"), "via": .string(InputEntries.phoneVia)])),
             from: BuiltinRoutes.keyboardEntry)
         try await rig.until { rig.feed.messages.contains { $0.kind == .user("看一眼日志", .phone) } }
+        // 手机的这句自己就得叫醒模型,不靠后面那句打字的捎带
+        try await rig.until { !model.requests.isEmpty }
         await rig.hub.receive(
             SourceEvent(id: UUID().uuidString, type: "input.typed", body: .object(["text": .string("再看一眼")])),
             from: BuiltinRoutes.keyboardEntry)
