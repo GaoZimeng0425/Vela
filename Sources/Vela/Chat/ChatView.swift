@@ -7,7 +7,7 @@ import Transcriber
 
 /// 对话窗口内容(ADR-0021):墨玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
 /// 过程收在组头下,只留最终回复(第 8、9 条);顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:
-/// 顶栏底下渐渐糊开、没入(FadingBarGlass);输入卡片是浮起来的一张系统玻璃(RaisedGlassCard),压在底下的消息糊着透上来。
+/// 滚到顶栏底下的一路变淡、糊开(BarFade);输入卡片是浮起来的一张系统玻璃(RaisedGlassCard),压在底下的消息糊着透上来。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,玻璃底与圆角由 GlassCard 画,阴影系统跟着卡片轮廓画。
 struct ChatView: View {
     @ObservedObject var feed: ChatFeed
@@ -34,7 +34,7 @@ struct ChatView: View {
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State private var sentTurnID: Int?
-    /// 列表可视范围的高:顶栏下沿到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
+    /// 列表可视范围的高:顶栏底下那段过渡的末尾到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
     @State private var listHeight: CGFloat = 0
     @State private var scrollScratch = ScrollScratch()
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
@@ -151,7 +151,7 @@ struct ChatView: View {
                             case .turn(let turn):
                                 if let room = room(underSentTurn: turn, in: blocks) {
                                     // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
-                                    // 所以回复没写满一屏时这一轮的顶正好在顶栏下沿、列表不动;写满了这一轮高出可视范围,就跟着底走。
+                                    // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
                                     // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
                                     VStack(alignment: .leading, spacing: 0) {
                                         turnBody(turn)
@@ -172,11 +172,9 @@ struct ChatView: View {
                 }
             }
             .scrollIndicators(.automatic)
-            // 顶栏当「条」用,底下衬一层往下没入的玻璃:消息滚进去先糊开、再淡掉,没有线也没有边。
-            // 顶栏的内容要放在 GlassEffectContainer 里:系统据此按玻璃的画法做滚动边缘(内容渐隐),
-            // 不放就在条的下沿齐切并画一道线(macOS 27.3 实测,窗口的标题栏还得是透明的);玻璃得在容器外面,放进去会被抬到字的上面
-            .safeAreaBar(edge: .top, spacing: 0) { GlassEffectContainer { header }.background { FadingBarGlass() } }
-            .scrollEdgeEffectStyle(.soft, for: .top) // 柔和过渡;系统默认由它按平台与场景挑,这里定下来
+            // 顶栏没有自己的底:消息滚到它下面时自己一路变淡、糊开。顶栏放在过渡的外面,不跟着变淡
+            .modifier(BarFade())
+            .safeAreaInset(edge: .top, spacing: 0) { header }
             // 输入卡片浮在列表上:消息照常滚到它下面,隔着卡片的玻璃糊着透上来(见 inputCard)
             .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
