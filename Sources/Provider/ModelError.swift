@@ -3,7 +3,7 @@ import AgentCore
 
 /// Brain 模块错误。description 面向用户可读(面板直接展示)。
 public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError, ModelFailureCarrying {
-    /// 没配 API key(env ZAI_API_KEY 或 ~/.zshrc 里的 export 都没有)
+    /// 这个接口地址没有可用的 API key(钥匙串里没存;默认智谱地址的环境变量与 ~/.zshrc 退路也没有)
     case noAPIKey
     /// 网络/传输层失败
     case transportFailed(String)
@@ -19,7 +19,7 @@ public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, Loc
     public var description: String {
         switch self {
         case .noAPIKey:
-            return "未配置 GLM API Key(需要环境变量 ZAI_API_KEY,或在 ~/.zshrc 里 export)"
+            return "还没有模型 API key:到设置的「模型」页填上,重启 Vela 后生效"
         case .transportFailed(let why):
             return "连接模型失败:\(why)"
         case .timedOut:

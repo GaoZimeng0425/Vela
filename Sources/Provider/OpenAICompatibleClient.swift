@@ -8,7 +8,8 @@ import AgentCore
 /// - `.assistant` → role:assistant + tool_calls(arguments 由 JSONEncoder 编码,转义正确);带思考的回复把 `reasoning_content` 原样带回
 /// - `.toolResult` → role:tool(带 tool_call_id)
 /// 流式:SSE `data:` 行 → 文本增量即时上报;tool_calls 分片按 index 拼接,结束时一次给出。
-/// 模型路由:请求里有图 → `visionModel`,否则 `model`。
+/// 模型名恒为 `model`;带图请求发给哪个模型由外层的 `ImageRoutingModel` 定。
+/// 智谱专有的参数(`tool_stream`、`thinking`、`reasoning_effort`)只发给智谱的主机(按 `baseURL` 判),别家会拒未知字段。
 public struct OpenAICompatibleClient: LanguageModel {
     /// 一次流式 HTTP 往返:返回响应行流 + 响应头(注入点:真实现 URLSession.bytes,单测喂固定行)。
     public typealias Transporting = @Sendable (_ request: URLRequest) async throws
@@ -17,13 +18,11 @@ public struct OpenAICompatibleClient: LanguageModel {
     public struct Config: Sendable {
         public let apiKey: String
         public var model: String = "glm-5.3"
-        /// 有图时改用的模型(nil = 始终用 `model`)
-        public var visionModel: String? = "glm-5.3-flash"
         public var baseURL: URL
         public var timeout: TimeInterval = 60
         public var temperature: Double = 0.2
         public var maxTokens: Int = 2048
-        /// GLM 特有:不开则流式下工具调用整段缓冲后一次下发;非 GLM 端点须关(未知字段会被拒)
+        /// GLM 特有:不开则流式下工具调用整段缓冲后一次下发;非 GLM 端点一律不发
         public var toolStream: Bool = true
         /// 思考强度 "low" | "high" | "max"(nil = 不传,用端点默认)。
         /// glm-5.x 始终思考、不能关(实测 HTTP 400 code 1210),只能调强度;语音 Agent 单步 GUI 决策用 low
@@ -46,7 +45,7 @@ public struct OpenAICompatibleClient: LanguageModel {
         /// 这次请求回不回传思考
         var carriesReasoning: Bool { carryReasoningSource.map { $0() } ?? carryReasoning }
 
-        public init(apiKey: String, baseURL: URL = URL(string: "https://open.bigmodel.cn/api/paas/v4/chat/completions")!) {
+        public init(apiKey: String, baseURL: URL = ModelEndpoint.default.requestURL) {
             self.apiKey = apiKey
             self.baseURL = baseURL
         }
@@ -194,30 +193,25 @@ public struct OpenAICompatibleClient: LanguageModel {
         // 一个请求里回传开关只读一次:发出去的思考与 thinking 参数要么配对、要么都不带,不因为设置恰好在这中间被改而不配对
         let carries = config.carriesReasoning
         var body: [String: Any] = [
-            "model": model(for: request),
+            "model": config.model,
             "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext,
                                       carryReasoning: carries),
             "temperature": config.temperature,
             "max_tokens": config.maxTokens,
             "stream": true,
         ]
+        let isGLM = ModelEndpoint.isGLM(host: config.baseURL.host)
         if !request.tools.isEmpty {
             body["tools"] = Self.toolsArray(request.tools)
-            if config.toolStream { body["tool_stream"] = true }
+            if isGLM && config.toolStream { body["tool_stream"] = true }
         }
-        let effort = config.reasoningEffortSource.map { $0() } ?? config.reasoningEffort
-        if let effort { body["reasoning_effort"] = effort }
-        if config.clearThinking || carries { body["thinking"] = ["clear_thinking": false] }
+        if isGLM {
+            let effort = config.reasoningEffortSource.map { $0() } ?? config.reasoningEffort
+            if let effort { body["reasoning_effort"] = effort }
+            if config.clearThinking || carries { body["thinking"] = ["clear_thinking": false] }
+        }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
         return urlRequest
-    }
-
-    private func model(for request: ModelRequest) -> String {
-        let hasImage = request.items.contains {
-            if case .observation(let o) = $0 { return o.imageJPEG != nil }
-            return false
-        }
-        return hasImage ? (config.visionModel ?? config.model) : config.model
     }
 
     /// `carryReasoning`:开了才把回复里的思考带回(ADR-0026 第 5 节)。开关管两头——账上留着思考的记录,到了关着开关的客户端这里也不发

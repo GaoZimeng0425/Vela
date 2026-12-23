@@ -130,3 +130,13 @@
 2. **整个进程只取一次**。`APIKeys.zai` 是静态常量,装配根与 `--selftest llm`、`--selftest thinking` 都用它。不做成每次现取:菜单栏图标一装配就建了装配根,自检再取时环境里已经没有了,会误报没配 key。
 3. **`mcp.json` 里写了 `${ZAI_API_KEY}` 的照常能用**:模型 key 作为「点了名才给」的变量(`namedVariables`)交给 MCP 客户端,写了这个引用的 server 拿得到,没写的 server 的进程环境里没有。**行为变化**:以前不写也能从继承的环境里读到它的本地 server,现在要在 `env` 里写一行 `"ZAI_API_KEY": "${ZAI_API_KEY}"`。反过来,只写在 `~/.zshrc` 里的 key 以前在 `mcp.json` 里算没定义,现在引用得到。
 4. **挡不住的**:登录 shell 的启动文件(`~/.zprofile`、`~/.zshenv`)里自己 `export` 了这个变量的,子 shell 会重新读到;`cat ~/.zshrc` 也仍读得到。Vela 启动时环境里就有 key 的(从带着它的终端里跑 `scripts/build-app.sh`,`open` 会把终端的环境带过去;或用 `launchctl setenv` 设过),系统另存着启动那一刻的环境,`unsetenv` 动不到它,同一用户的子进程用 `ps eww` 仍读得到(评审用假 key 实测;跑命令的沙箱里 `ps` 会被拦,但 `sysctl` 的 `KERN_PROCARGS2` 照样读得到,别拿 `ps` 被拦当成堵上了),`launchctl getenv` 也问得到。这几条要靠门 A 与把 key 搬进钥匙串;搬完还要删掉终端启动文件里那行 `export`、跑一次 `launchctl unsetenv ZAI_API_KEY`,不然下次从终端部署又带进启动环境,而门 A 只管进模型的文字,管不到本地 MCP server 自己读走。部署脚本没有改成启动前先剔掉这个变量:只在终端环境里配了 key 的,那样部署出来的 Vela 会没有 key。
+
+### 模型接口地址与 key 进设置页(2026-12-23)
+
+由 Claude Code 实施,分支 `feature/model-endpoint`。落实第 3 节第 8 条「模型 key:设置里填,存钥匙串」,接口地址同时可改。
+
+1. **钥匙串实测**:data protection 钥匙串(`kSecUseDataProtectionKeychain`)在 VelaDev 自签证书下 `SecItemAdd` 返回 -34018,用不了。`SecItemKeychainStore` 去掉这个标志,走普通钥匙串:同一证书重新构建重签后能读能改、不弹窗,换身份的程序读不到(-25293)。以上在临时钥匙串上量的。
+2. **按来源存**:service `com.gaozimeng.vela.model-key`,account 是 `model-key/<scheme://host[:port]>`。换了地址拿不到旧地址的 key;决策与视觉同来源时共用。不经 `KeychainVault`、不领序号。
+3. **退路**:钥匙串优先;环境变量与 `~/.zshrc` 里的 `ZAI_API_KEY` 只给默认智谱来源。变量仍在每次启动时取走一次(批次 2 第一步),钥匙串里有 key 也照取。`mcp.json` 的 `${ZAI_API_KEY}` 拿到的是默认智谱来源解析出的 key。钥匙串读失败会提示,不当成没配。
+4. **没验的**:登录钥匙串上未实测(单测只用内存替身)。
+

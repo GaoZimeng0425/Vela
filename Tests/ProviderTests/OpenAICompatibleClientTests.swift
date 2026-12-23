@@ -275,7 +275,7 @@ struct OpenAICompatibleClientTests {
         #expect((click["required"] as? [String]) == ["x", "y"])
     }
 
-    @Test("首轮:system + user(指令) + user(观察,带图) ;tools 进请求体;有图走视觉模型")
+    @Test("首轮:system + user(指令) + user(观察,带图) ;tools 进请求体;带图不换模型名(去处由 ImageRoutingModel 定)")
     func firstRoundRequest() throws {
         let client = OpenAICompatibleClient(config: .init(apiKey: "k"))
         let request = ModelRequest(system: "sys", items: [
@@ -283,7 +283,7 @@ struct OpenAICompatibleClientTests {
             .observation(Observation(text: "前台:Safari", imageJPEG: Data([1]))),
         ], tools: specs)
         let body = try body(of: try client.buildRequest(request))
-        #expect(body["model"] as? String == "glm-5.3-flash")
+        #expect(body["model"] as? String == "glm-5.3")
         #expect(body["tools"] != nil)
         #expect(body["stream"] as? Bool == true)
         #expect(body["tool_stream"] as? Bool == true)  // GLM:流式分片下发工具调用

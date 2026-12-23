@@ -57,7 +57,7 @@ let package = Package(
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory",
-            "MCPServer", "RemoteBridge", "ProcessRunner",
+            "MCPServer", "RemoteBridge", "ProcessRunner", "SecretVault",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
@@ -158,6 +158,7 @@ let package = Package(
         // 设计令牌的生成与源码扫描在这里(DesignTokensTests、DesignLiteralScanTests),所以只有它带 swift-syntax
         .testTarget(name: "VelaTests", dependencies: [
             "Vela", "EventCore", "TaskBoard", "Memory", "MCPServer", "TestWaits", "TestTempRoot", "CommonTools",
+            "Provider", "SecretVault",
             .product(name: "GRDB", package: "GRDB.swift"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),

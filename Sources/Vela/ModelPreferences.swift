@@ -8,6 +8,12 @@ enum ModelPreferences {
     static let effortKey = "vela.model.reasoningEffort"
     static let multimodalKey = "vela.model.multimodal"
     static let visionKey = "vela.model.vision"
+    /// 决策模型的接口地址(用户输入的原文;空 = 默认智谱地址)。key 不在这里,按来源存钥匙串
+    static let endpointKey = "vela.model.endpoint"
+    /// 视觉模型的接口地址(空 = 与决策模型相同)
+    static let visionEndpointKey = "vela.model.visionEndpoint"
+    /// 决策模型能看图:开了带图的请求、look、read_image 都用决策模型
+    static let brainSeesImagesKey = "vela.model.brainSeesImages"
     /// 决策模型的上下文窗口(token);模型页可改(ADR-0026 第 3 节)。
     /// 只在启动时读一次(压缩器随 AppEnvironment 常驻;干活 Agent 随 /reload 重建时也会重读):改了要重启 Vela 才生效
     static let contextWindowKey = "vela.model.contextWindow"
@@ -56,6 +62,20 @@ enum ModelPreferences {
     /// 多模态开关:关 = 不装视觉模型,look 工具从目录摘除(纯文本决策)。
     static var multimodal: Bool {
         UserDefaults.standard.object(forKey: multimodalKey) == nil ? true : UserDefaults.standard.bool(forKey: multimodalKey)
+    }
+
+    static var endpointText: String { UserDefaults.standard.string(forKey: endpointKey) ?? "" }
+
+    static var visionEndpointText: String { UserDefaults.standard.string(forKey: visionEndpointKey) ?? "" }
+
+    /// 没设置过时的默认:多模态开着且决策模型与视觉模型同名(与加这个开关之前的行为一致)
+    static func defaultBrainSeesImages(multimodal: Bool, brain: String, vision: String) -> Bool {
+        multimodal && brain == vision
+    }
+
+    static var brainSeesImages: Bool {
+        (UserDefaults.standard.object(forKey: brainSeesImagesKey) as? Bool)
+            ?? defaultBrainSeesImages(multimodal: multimodal, brain: brainModel, vision: visionModel)
     }
 
     /// 决策模型的上下文窗口(未设置或不是正数时回落默认)。
