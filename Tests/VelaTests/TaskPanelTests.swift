@@ -221,7 +221,8 @@ struct TaskPanelTests {
             panel.settings.setStyle(.columns)
             panel.apply()
             #expect(panel.settings.isOpen && panel.isMainVisible)
-            #expect(NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible }.count == 1)
+            // 只数列表、分列那种没起标题的:并行的小窗测试也开着窗
+            #expect(NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible && $0.title.isEmpty }.count == 1)
 
             panel.settings.setStyle(.floating)
             #expect(!panel.isMainVisible && panel.openFloatingIDs == ["a"])

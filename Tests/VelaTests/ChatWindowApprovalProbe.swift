@@ -89,7 +89,16 @@ final class ChatWindowApprovalProbe {
         }
     }
 
-    var items: [Item] {
+    var items: [Item] { Self.items(in: window) }
+
+    /// 不是对话窗口的窗(任务小窗)也照读屏的样子看
+    static func reading<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        openCount += 1
+        defer { openCount -= 1 }
+        return try await body()
+    }
+
+    static func items(in window: NSWindow) -> [Item] {
         guard let root = window.contentView else { return [] }
         var found: [Item] = []
         func walk(_ element: Any, depth: Int) {
