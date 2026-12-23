@@ -125,7 +125,9 @@ struct MCPServerEditor: View {
     }
 
     private var problems: [String] {
-        draft.localProblems + draft.markProblems(storedBefore: storedBefore) + (isExisting ? [] : model.newServerProblems(name: draft.server.name)) + MCPConfig.fileProblems(candidate)
+        draft.localProblems + draft.markProblems(storedBefore: storedBefore)
+            + (isExisting ? [] : model.newServerProblems(name: draft.server.name))
+            + MCPConfig.fileProblems(candidate)
             + failure
     }
 

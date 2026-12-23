@@ -798,7 +798,8 @@ public final class SessionProjectionRegistry: Sendable {
                                events: [SessionEvent],
                                baseSeq: SessionLogOffset,
                                header: SessionHeader,
-                               inheritedEventCount: SessionLogOffset) throws -> (snapshot: ProjectionSnapshot, refreshed: [(key: String, ver: Int, seq: Int, state: Any)]) {
+                               inheritedEventCount: SessionLogOffset) throws
+        -> (snapshot: ProjectionSnapshot, refreshed: [(key: String, ver: Int, seq: Int, state: Any)]) {
         let endSeq = events.last?.seq.value ?? Self.cursorBefore(baseSeq.value)
         let beforeBase = Self.cursorBefore(baseSeq.value)
         var values: [String: JSONValue] = [:]

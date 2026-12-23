@@ -193,3 +193,47 @@ check "没说跳过" has "跳过 swiftformat"
 refute "仍跑了 swiftformat" grep -q '^fmt=' "$LINT_LOG"
 
 export PATH=$OLD_PATH
+
+# ── 真工具:假的 swiftformat 不读配置,测不出「配置把 worktree 整批排除」──
+real_format=$(PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin command -v swiftformat || true)
+if [ -n "$real_format" ]; then
+  W="$T/realfmt"
+  git init -q -b develop "$W" && cp "$SRC/../.swiftformat" "$W/" || exit 2
+  printf '.worktree/\n' >"$W/.gitignore"
+  git -C "$W" add -A && git -C "$W" commit -qm init || exit 2
+  add_wt "$W" r1
+  begin "format(真工具): 仓库的 .swiftformat 在 worktree 里真的查得出违规" "$W"
+  mkdir -p "$W/.worktree/r1/Sources"
+  printf 'let x  =  1\n' >"$W/.worktree/r1/Sources/B.swift"
+  git -C "$W/.worktree/r1" add -A && git -C "$W/.worktree/r1" commit -qm bad || exit 2
+  run env PATH="$(dirname "$real_format"):/usr/bin:/bin" sh -c '. "$1/limits.sh"; . "$1/lint.sh"
+    printf "Sources/B.swift\0" >"$3"; vela_format "$2" "$3"' x "$SRC" "$W/.worktree/r1" "$T/fmtlist"
+  check "没查出来" [ "$rc" != 0 ]
+  check "没给修复命令" has "修复: swiftformat 'Sources/B.swift'"
+else
+  echo "skip format(真工具): 没装 swiftformat"
+fi
+
+real_lint=$(PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin command -v swiftlint || true)
+if [ -n "$real_lint" ]; then
+  L="$T/reallint"
+  mkdir -p "$L/Sources" "$L/Tests" && cp "$SRC/../.swiftlint.yml" "$L/" && cp "$SRC/../Tests/.swiftlint.yml" "$L/Tests/" || exit 2
+  git init -q -b develop "$L" || exit 2
+  begin "lint(真工具): 超过 160 字符的代码行被拦,刚好 160 和长字符串放行" "$L"
+  hasnt() { ! has "$1"; }
+  pad() { printf "%0${1}d" 0 | tr 0 x; }
+  # "let " + 名字 + " = 1":名字 152 → 整行 160
+  printf 'let %s = 1\n' "$(pad 152)" >"$L/Sources/Ok.swift"
+  printf 'let s = "%s"\n' "$(pad 200)" >"$L/Sources/Text.swift"
+  printf 'let %s = 1\n' "$(pad 153)" >"$L/Sources/Long.swift"
+  cp "$L/Sources/Long.swift" "$L/Tests/LongTest.swift"
+  printf 'f("k", %s)\n' "$(pad 170)" >"$L/Sources/Quoted.swift"
+  run env PATH="$(dirname "$real_lint"):/usr/bin:/bin" sh -c 'cd "$1" && swiftlint lint --strict --quiet' x "$L"
+  check "超长行没被拦" has "Long.swift:1:1: error"
+  check "测试目录里的超长行没被拦" has "LongTest.swift:1:1: error"
+  check "短字符串后面的长代码没被拦" has "Quoted.swift:1:1: error"
+  check "刚好 160 被误拦" hasnt "Ok.swift"
+  check "长字符串被误拦" hasnt "Text.swift"
+else
+  echo "skip lint(真工具): 没装 swiftlint"
+fi

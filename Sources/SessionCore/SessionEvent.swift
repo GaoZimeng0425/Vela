@@ -899,7 +899,8 @@ extension SessionEventData {
                 throw SessionError.invalidPayload("\(subject) plugin record requires a nonempty type")
             }
             if SessionEventData.knownEventTypes.contains(record.type) || !Self.hasNamespace(record.type) {
-                throw SessionError.invalidPayload("\(subject) plugin record type \"\(record.type)\" must be \"<namespace>/<name>\" and must not reuse a known event type")
+                throw SessionError.invalidPayload(
+                    "\(subject) plugin record type \"\(record.type)\" must be \"<namespace>/<name>\" and must not reuse a known event type")
             }
             try requireLossless(record.data)
         default:

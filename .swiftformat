@@ -12,5 +12,7 @@
 --ranges no-space
 --semicolons inline-only
 --import-grouping testable-last
---exclude Sources/RemoteBridgeProto,Sources/StatusSurface/DesignTokens.swift,.build,.worktree,spikes,android
+# 不要排除 .worktree:swiftformat 会叠加上级目录的配置,主检出里排除了它,所有 worktree 里的
+# 检查都会整批跳过还算通过。在主检出根跑也扫不进去(隐藏目录默认不扫)。
+--exclude Sources/RemoteBridgeProto,Sources/StatusSurface/DesignTokens.swift,.build,spikes,android
 --rules indent,consecutiveSpaces,consecutiveBlankLines,trailingSpace,linebreaks,linebreakAtEndOfFile,sortImports,duplicateImports,blankLinesAtStartOfScope,blankLinesAtEndOfScope,blankLinesBetweenImports,blankLinesBetweenScopes,blankLinesAroundMark,braces,elseOnSameLine,emptyBraces,leadingDelimiters,semicolons,modifierOrder,spaceAroundBraces,spaceAroundBrackets,spaceAroundComments,spaceAroundGenerics,spaceAroundOperators,spaceAroundParens,spaceInsideBraces,spaceInsideBrackets,spaceInsideComments,spaceInsideGenerics,spaceInsideParens,redundantNilInit,redundantVoidReturnType,redundantParens,void

@@ -158,7 +158,8 @@ extension SessionJournal {
                 let kept = message.calls.filter { answered.contains($0.id) }
                 let text = message.text.isEmpty ? "〔这里的工具调用因会话中途退出而作废〕" : message.text
                 do {
-                    try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: kept, reasoning: message.reasoning)), covering: [slot.seq])
+                    try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: kept, reasoning: message.reasoning)),
+                                                       covering: [slot.seq])
                 } catch {
                     DebugLog.write("账面警告:作废调用的替换入账被拒:\(error)")
                 }
@@ -218,7 +219,8 @@ extension SessionJournal {
         for (seq, message) in trimmed {
             let text = message.text.isEmpty && message.calls.isEmpty ? "〔这里的工具调用因记录损坏而作废〕" : message.text
             do {
-                try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: message.calls, reasoning: message.reasoning)), covering: [seq])
+                try conversation.appendReplacement(.assistant(AssistantMessage(text: text, calls: message.calls, reasoning: message.reasoning)),
+                                                   covering: [seq])
             } catch {
                 DebugLog.write("账面警告:拿掉接不上结果的调用的替换入账被拒:\(error)")
             }

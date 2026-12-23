@@ -97,18 +97,21 @@ struct SessionReviewAppendTests {
         var wrongKind = ModelMessageSource(provider: "p", model: "m")
         wrongKind.kind = "event"
         #expect(throws: SessionError.self) {
-            try log.append(.assistantMessage(AssistantMessageData(turn: 0, step: 0, message: AssistantMessage(id: "a", content: [], source: wrongKind), stream: [])),
-                           surfaceOp: .append)
+            try log.append(
+                .assistantMessage(AssistantMessageData(turn: 0, step: 0, message: AssistantMessage(id: "a", content: [], source: wrongKind), stream: [])),
+                surfaceOp: .append)
         }
         var wrongToolKind = ToolMessageSource(callId: "c1")
         wrongToolKind.kind = "model"
         #expect(throws: SessionError.self) {
-            try log.append(.toolResult(ToolResultData(turn: 0, step: 0, message: ToolResultMessage(id: "t", content: [], source: wrongToolKind))), surfaceOp: .append)
+            try log.append(.toolResult(ToolResultData(turn: 0, step: 0, message: ToolResultMessage(id: "t", content: [], source: wrongToolKind))),
+                           surfaceOp: .append)
         }
         var wrongSystemKind = SystemPromptMessageSource()
         wrongSystemKind.kind = "user"
         #expect(throws: SessionError.self) {
-            try log.append(.systemMessage(SystemMessageData(turn: 0, step: 0, message: SystemMessage(id: "s", content: [], source: wrongSystemKind))), surfaceOp: .append)
+            try log.append(.systemMessage(SystemMessageData(turn: 0, step: 0, message: SystemMessage(id: "s", content: [], source: wrongSystemKind))),
+                           surfaceOp: .append)
         }
         #expect(log.seq.value == 0)
     }
@@ -148,16 +151,26 @@ struct SessionReviewAppendTests {
         let log = try SessionLog(id: "s")
         let outOfRange = SystemPromptMessageSource(sections: [SystemPromptSection(name: "a", state: .active(order: 0, contentIndex: 3))])
         #expect(throws: SessionError.self) {
-            try log.append(.systemMessage(SystemMessageData(turn: 0, step: 0, message: SystemMessage(id: "s", content: [ContentBlock.text(TextBlock(text: "指令"))], source: outOfRange))),
-                           surfaceOp: .append)
+            try log.append(
+                .systemMessage(SystemMessageData(
+                    turn: 0,
+                    step: 0,
+                    message: SystemMessage(id: "s", content: [ContentBlock.text(TextBlock(text: "指令"))], source: outOfRange)
+                )),
+                surfaceOp: .append)
         }
         let duplicated = SystemPromptMessageSource(sections: [
             SystemPromptSection(name: "a", state: .active(order: 0, contentIndex: 0)),
             SystemPromptSection(name: "a", state: .retired),
         ])
         #expect(throws: SessionError.self) {
-            try log.append(.systemMessage(SystemMessageData(turn: 0, step: 0, message: SystemMessage(id: "s", content: [ContentBlock.text(TextBlock(text: "指令"))], source: duplicated))),
-                           surfaceOp: .append)
+            try log.append(
+                .systemMessage(SystemMessageData(
+                    turn: 0,
+                    step: 0,
+                    message: SystemMessage(id: "s", content: [ContentBlock.text(TextBlock(text: "指令"))], source: duplicated)
+                )),
+                surfaceOp: .append)
         }
     }
 }
@@ -231,7 +244,16 @@ struct SessionReviewRepairTests {
         let events = [
             event(0, .turnStart(TurnStartData(turn: 0))),
             event(1, .stepStart(StepStartData(turn: 0, step: 0))),
-            event(2, .assistantMessage(AssistantMessageData(turn: 0, step: 0, message: makeAssistant("", calls: [ToolCallBlock(id: "c1", name: "read", arguments: "{}")]), stream: [])), surfaceOp: .append),
+            event(
+                2,
+                .assistantMessage(AssistantMessageData(
+                    turn: 0,
+                    step: 0,
+                    message: makeAssistant("", calls: [ToolCallBlock(id: "c1", name: "read", arguments: "{}")]),
+                    stream: []
+                )),
+                surfaceOp: .append
+            ),
             event(3, .toolCall(ToolCallData(turn: 0, step: 0, callId: "c1", name: "read", arguments: "{}"))),
             // 一条替换出身的结果(repair.ts:139-142 只认 append 出身的)。
             event(4, .toolResult(ToolResultData(turn: 0, step: 0, message: makeToolResult("c1", "结果"))),

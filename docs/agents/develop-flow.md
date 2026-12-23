@@ -10,7 +10,7 @@
 ## 日常循环
 
 1. `git feat <name>` — 在 `.worktree/<name>` 建 `feature/<name>` 工作树(基于最新 develop),再跑 `worktree-setup.sh`:检查工具、克隆主检出的 SwiftPM 依赖缓存、`swift package resolve`。装依赖失败时 worktree 保留,按提示单独重跑
-2. `cd .worktree/<name>` — 在里面开发、提交(主检出直提会被 pre-commit 拦);pre-commit 还用 SwiftLint 查本次暂存的 `.swift`(查暂存内容,合并提交不查;规则见 `.swiftlint.yml`,只抓可能是真错的;没装只提示)。同时用 SwiftFormat 查排版(`.swiftformat`,只查不改,按提示的命令修)
+2. `cd .worktree/<name>` — 在里面开发、提交(主检出直提会被 pre-commit 拦);pre-commit 还用 SwiftLint 查本次暂存的 `.swift`(查暂存内容,合并提交不查;规则见 `.swiftlint.yml`,只抓可能是真错的,外加一行最多 160 字符(长字符串、长正则放行);没装只提示)。同时用 SwiftFormat 查排版(`.swiftformat`,只查不改,按提示的命令修)
 3. 回主检出 `git feat-done <name>`:
    - 同一时刻只许一个收尾(锁在共享 git 目录);worktree 有未提交或未跟踪的改动时直接中止
    - 先过 SwiftLint 与 SwiftFormat:查分支改过的 `.swift`(改了某个工具的配置,它就查全部),不过或没装(`brew install swiftlint swiftformat`)就中止;分支里还没有对应配置文件时跳过那个工具,先合 develop

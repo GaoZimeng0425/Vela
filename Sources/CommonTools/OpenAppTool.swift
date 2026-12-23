@@ -154,7 +154,8 @@ public struct OpenAppTool: AgentTool {
     /// 三处子进程等待都有上限(output(within:)):open 平时亚秒返回,上限只在机器满载把它挂住这类
     /// 异常时兜底,防它占死一个并发线程、不响应取消(SystemProcess 到点整组 SIGTERM,1 秒后 SIGKILL)。
     /// await 进不了 ?? 的自动闭包:目录扫描未中才走 mdfind(保持短路)。
-    @Sendable static func open(_ name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> Launch {
+    @Sendable static func open(_ name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn,
+                               timeout: Duration = OpenAppTool.subprocessTimeout) async -> Launch {
         do {
             let out = try await spawn("/usr/bin/open", ["-a", name]).output(within: timeout)
             if out.exitCode == 0 { return .opened(appPath: nil) } // open -a 自己认的名字:路径交给 knownBundleID
@@ -172,7 +173,8 @@ public struct OpenAppTool: AgentTool {
     }
 
     /// `open <路径>`:把解析出的 .app 路径交给 LaunchServices。
-    @Sendable static func openPath(_ path: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> Bool {
+    @Sendable static func openPath(_ path: String, spawn: SpawnProcess = OpenAppTool.systemSpawn,
+                                   timeout: Duration = OpenAppTool.subprocessTimeout) async -> Bool {
         do {
             return try await spawn("/usr/bin/open", [path]).output(within: timeout).exitCode == 0
         } catch ProcessRunError.timedOut, is CancellationError {
@@ -236,7 +238,11 @@ public struct OpenAppTool: AgentTool {
     /// 旧写法 waitUntilExit 之后才 readDataToEndOfFile,输出写满 64KB 管道就互相等死(本机 427KB
     /// 输出实测挂死);上限防慢查询挂住。超时 / 被打断 / 退出码非 0 / 起不来 → nil:
     /// 查询失败只是少一条解析路径,目录扫描兜底。
-    @Sendable static func spotlightAppPath(named name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn, timeout: Duration = OpenAppTool.subprocessTimeout) async -> String? {
+    @Sendable static func spotlightAppPath(
+        named name: String,
+        spawn: SpawnProcess = OpenAppTool.systemSpawn,
+        timeout: Duration = OpenAppTool.subprocessTimeout
+    ) async -> String? {
         let escaped = name.replacingOccurrences(of: "'", with: "\\'")
         let query = "kMDItemDisplayName == '\(escaped)' && kMDItemContentType == 'com.apple.application-bundle'"
         guard let out = try? await spawn("/usr/bin/mdfind", [query]).output(within: timeout),

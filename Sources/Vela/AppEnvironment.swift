@@ -125,7 +125,8 @@ final class AppEnvironment: ObservableObject {
     let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions, commands: composerCommands) { [weak self] text in
+        feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
+        commands: composerCommands) { [weak self] text in
             self?.sendTyped(text)
         }
 
