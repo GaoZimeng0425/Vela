@@ -65,7 +65,15 @@ if [ "${VELA_HOOK_DEBUG:-0}" = "1" ]; then
   exit 0
 fi
 
-if (cd "$primary" && ./scripts/build-app.sh); then
+# 构建套总时限(见 limits.sh)。缺了说明主检出的 .githooks 是旧版本:出声,照常构建。
+if [ -f "$primary/.githooks/limits.sh" ]; then
+  . "$primary/.githooks/limits.sh"
+else
+  echo "⚠️  找不到 $primary/.githooks/limits.sh — 本次构建没有时限保护" >&2
+  vela_limit() { shift 2; "$@"; }
+fi
+
+if (cd "$primary" && vela_limit "${VELA_BUILD_LIMIT:-1800}" "scripts/build-app.sh" ./scripts/build-app.sh); then
   echo "✅ 新 build 已部署到 /Applications 并重启"
 else
   echo "" >&2
