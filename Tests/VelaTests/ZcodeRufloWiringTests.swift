@@ -54,19 +54,30 @@ struct ZcodeRufloWiringTests {
                 "timeoutMs": timeout >= 1000 ? timeout : timeout * 1000, "onError": "allow"]
     }
 
-    @Test("工具服务:ZCode 起的是和 Claude Code 同一个 Ruflo 服务(同一条命令、同一套环境变量、落在仓库主目录)")
+    @Test("工具服务:ZCode 起的是和 Claude Code 同一个 Ruflo 服务(同一个启动脚本、同一套环境变量、落在仓库主目录)")
     func mcpServerMatchesClaudeCode() throws {
         let claude = try Self.table("claude-flow", in: Self.table("mcpServers", in: Self.load(".mcp.json")))
         let zcode = try Self.table("ruflo", in: Self.table("servers", in: Self.table("mcp", in: Self.load(".zcode/config.json"))))
         #expect(zcode["type"] as? String == "stdio")
-        // ZCode 那边经一层 shell 起:${HOME} 由 shell 展开,不靠 ZCode 认不认这个写法。先挪到仓库主目录再起——
-        // ZCode 没有不自动启动的开关,会话开在工作树里也会起一份,而 Ruflo 的记忆库按进程当前目录找(.swarm/);
-        // 「git 的公共目录」的上一层就是主检出,仓库之外 git 找不到时原地不动
         let command = try #require(claude["command"] as? String)
         let arguments = try #require(claude["args"] as? [String])
-        let project = #"P="${ZCODE_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-.}}"; cd "$P" 2>/dev/null; G="$(git rev-parse --git-common-dir 2>/dev/null)"; [ -n "$G" ] && cd "$G/.." 2>/dev/null; "#
+        // 配置里只写启动脚本的相对路径(ZCode 起服务时的工作目录就是这个工作区),参数不含空格:ZCode 存回这个文件时
+        // 会把含空格的参数按空格拆成多段,拆开后 `sh -c` 只执行第一段(2026-12-22 实测)
         #expect(zcode["command"] as? String == "/bin/sh")
-        #expect(zcode["args"] as? [String] == ["-c", "\(project)exec \"\(command)\" \(arguments.joined(separator: " "))"])
+        let args = try #require(zcode["args"] as? [String])
+        #expect(args == [".zcode/ruflo-mcp.sh"])
+        #expect(args.allSatisfy { !$0.contains(" ") })
+        // 2026-12-22 被改写的配置还给服务加了 `enabled: false`,整个服务不再启动;提交版里不能有这一项,有也只能是 true
+        #expect(zcode["enabled"] == nil || zcode["enabled"] as? Bool == true)
+        // 脚本起的是 .mcp.json 那边同一条命令,并多做两件事:先挪到仓库主目录(ZCode 没有不自动启动的开关,
+        // 会话开在工作树里也会起一份,而 Ruflo 的记忆库按进程当前目录找 .swarm/;「git 的公共目录」的上一层就是主检出);
+        // PATH 上没有 node 时用 ZCode 自带的那个(`ruflo` 的第一行是 `#!/usr/bin/env node`)
+        let script = try String(contentsOf: Self.root.appendingPathComponent(".zcode/ruflo-mcp.sh"), encoding: .utf8)
+        // 两支都起 .mcp.json 那条命令:PATH 上有 node 直接起,没有就用 ZCode 自带的 node 起
+        #expect(script.contains("exec \"\(command)\" \(arguments.joined(separator: " "))"))
+        #expect(script.contains("\"$NODE\" \"\(command)\" \(arguments.joined(separator: " "))"))
+        #expect(script.contains("git rev-parse --git-common-dir"))
+        #expect(script.contains("/.zcode/server/releases/*/runtime/node"))
         #expect(zcode["env"] as? [String: String] == claude["env"] as? [String: String])
     }
 
