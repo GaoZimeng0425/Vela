@@ -12,7 +12,7 @@ import TestWaits
 struct ChatWindowApprovalTests {
     /// 输入卡片离窗口左、右、下三边的空
     private let margin: CGFloat = 12
-    private let longCommand = "执行命令?\n" + (1...40).map { "echo 第 \($0) 行" }.joined(separator: "\n")
+    private nonisolated static let longCommand = "执行命令?\n" + (1...40).map { "echo 第 \($0) 行" }.joined(separator: "\n")
 
     private func feed(_ tasks: [(id: String, instruction: String)]) -> ChatFeed {
         let feed = ChatFeed()
@@ -116,19 +116,112 @@ struct ChatWindowApprovalTests {
         }
     }
 
-    @Test("40 行的命令:卡长到离窗口顶边 12 为止,三个按钮与范围说明都在卡里看得见;窗口缩到最小(360 见方)也一样",
+    @Test("40 行的命令:卡不越过离窗口顶边 12 的地方,三个按钮与范围说明都在卡里看得见;窗口缩到最小(360 见方)也一样",
           arguments: [NSSize(width: 360, height: 360), NSSize(width: 440, height: 580)])
     func longCommandKeepsButtonsVisible(size: NSSize) async throws {
         try await ChatWindowApprovalProbe.run(size: size) { probe in
-            await probe.ask("t1", longCommand)
+            await probe.ask("t1", Self.longCommand)
             await probe.settles { probe.cover != nil && probe.item("放行") != nil }
             let cover = try #require(probe.cover)
             let height = try #require(probe.window.contentView).bounds.height // 系统给隐藏的标题栏另加了一截,比给的高
-            #expect(abs(cover.minY - margin) < 0.5 && abs(cover.maxY - (height - margin)) < 0.5, "\(cover)")
+            #expect(cover.minY >= margin - 0.5 && abs(cover.maxY - (height - margin)) < 0.5, "\(cover)")
             for text in ["拒绝", "始终允许", "放行", "「始终允许」会记住:命令头「git status」"] {
                 let frame = try #require(probe.item(text), "\(text)").frame
                 #expect(frame.height > 8 && cover.contains(frame), "\(text) \(frame) \(cover)")
             }
+        }
+    }
+
+    @Test("卡里只有命令那一块在滚:最小的窗口里,命令滚到底看得到最后一行,三个按钮一直在卡里",
+          arguments: [longCommand, "调用 MCP 工具「company-knowledge-base / create_or_update_page」?同一件任务里这个工具只问一次\n参数:" + longCommand])
+    func commandIsTheOnlyScroller(reason: String) async throws {
+        try await ChatWindowApprovalProbe.run(size: NSSize(width: 360, height: 360)) { probe in
+            await probe.ask("t1", reason)
+            await probe.settles { probe.cover != nil && !probe.coverScrollViews.isEmpty }
+            let cover = try #require(probe.cover)
+            #expect(probe.coverScrollViews.count == 1) // 套两层的话,里面滚到头外面才接着滚,两边抢滚轮
+            let block = try #require(probe.coverScrollViews.last)
+            let text = try #require(block.view.documentView)
+            if reason != Self.longCommand { #expect(abs(cover.minY - margin) < 0.5) } // 问的话占三行的这一张长到了顶
+            #expect(block.frame.height > 60 && text.frame.height > block.frame.height * 2)
+            #expect(abs(probe.edges(of: text).top - block.frame.minY) < 1) // 从第一行看起
+            probe.scroll(block.view, to: .maxY)
+            #expect(probe.edges(of: text).bottom <= block.frame.maxY + 1, "\(probe.edges(of: text)) \(block.frame)")
+            for text in ["拒绝", "始终允许", "放行"] {
+                let frame = try #require(probe.item(text), "\(text)").frame
+                #expect(cover.contains(frame) && frame.minY >= block.frame.maxY, "\(text) \(frame) \(block.frame)")
+            }
+        }
+    }
+
+    // MARK: - 卡比输入卡片高
+
+    private let lastAnswer = "第 15 版放在桌面"
+
+    @Test("卡比输入卡片高出一截:停在底的列表把最后一条让到卡的上方,答完回到原处")
+    func listMakesRoomForTallCover() async throws {
+        try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 16)) { probe in
+            let composer = try composer(probe)
+            await probe.settles { (probe.frame(containing: lastAnswer)?.maxY ?? .infinity) < composer.minY }
+            let before = try #require(probe.frame(containing: lastAnswer))
+            await probe.ask("t1", Self.longCommand)
+            await probe.settles { probe.cover != nil }
+            let cover = try #require(probe.cover)
+            #expect(cover.minY < before.minY) // 不让的话,最后一条整条压在卡底下
+            await probe.settles { (probe.frame(containing: lastAnswer)?.maxY ?? .infinity) < cover.minY }
+            let raised = try #require(probe.frame(containing: lastAnswer))
+            #expect(abs((cover.minY - raised.maxY) - (composer.minY - before.maxY)) < 1) // 与卡之间留的空,同与输入卡片之间
+            // 盖着时输入卡片自己长高了(语音识别的字接进草稿):卡没动,最后一条也不动
+            probe.controller.input.draft = Array(repeating: "字", count: 5).joined(separator: "\n")
+            await probe.settles { (probe.inputView?.enclosingScrollView?.frame.height ?? 0) > 70 }
+            #expect(probe.cover == cover)
+            await probe.settles { abs((probe.frame(containing: lastAnswer)?.maxY ?? 0) - raised.maxY) < 1 }
+            probe.controller.input.draft = ""
+            await probe.settles { (probe.inputView?.enclosingScrollView?.frame.height ?? 100) < 40 }
+            try await probe.clickWhenReady("拒绝")
+            // 比与输入卡片之间的空,不比绝对位置:输入框打过字再清空,卡片会比从没打过字时矮两点
+            await probe.settles {
+                guard probe.cover == nil, let last = probe.frame(containing: lastAnswer), let now = try? self.composer(probe) else { return false }
+                return abs((now.minY - last.maxY) - (composer.minY - before.maxY)) < 1
+            }
+        }
+    }
+
+    @Test("正往上翻着看时来审批:列表不动;自己滚到底,最后一条整条看得见")
+    func scrolledUpListStaysPut() async throws {
+        try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 16)) { probe in
+            let composer = try composer(probe)
+            await probe.settles { (probe.frame(containing: lastAnswer)?.maxY ?? .infinity) < composer.minY }
+            let list = try #require(probe.list)
+            // 窗口刚摆好的这一会儿里列表动了算系统的收尾,不算用户翻的:过了再翻
+            let quiet = ContinuousClock.now + ChatScrollFollow.settlingAfter * 2
+            await probe.settles { ContinuousClock.now > quiet }
+            probe.scroll(list, to: .minY) // 一路翻到最上面
+            let offset = list.contentView.bounds.minY
+            #expect(offset < 0) // 真的翻到了:顶上的内衬露出来
+            await probe.ask("t1", Self.longCommand)
+            await probe.settles { probe.cover != nil && probe.item("放行")?.isEnabled == true }
+            #expect(list.contentView.bounds.minY == offset)
+            probe.scroll(list, to: .maxY)
+            await probe.settles { probe.frame(containing: lastAnswer) != nil }
+            let cover = try #require(probe.cover)
+            let last = try #require(probe.frame(containing: lastAnswer))
+            #expect(last.maxY < cover.minY, "\(last) \(cover)")
+        }
+    }
+
+    @Test("同一件任务排着两个审批:卡上写还有 1 件在等;答完第一个换第二个,不再写")
+    func countsQueueOfSameTask() async throws {
+        try await ChatWindowApprovalProbe.run(feed: feed([("t1", "整理下载目录")])) { probe in
+            let first = await probe.ask("t1", "把第一张图发给视觉模型识别?", scope: nil)
+            let second = Task { await probe.approvals.approver(for: "t1").approve(reason: "把第二张图发给视觉模型识别?", alwaysRule: nil) }
+            await probe.settles { probe.item("还有 1 件在等") != nil }
+            #expect(probe.item("把第一张图发给视觉模型识别?") != nil && probe.item("把第二张图发给视觉模型识别?") == nil)
+            try await probe.clickWhenReady("放行")
+            #expect(await probe.answer(first) == .allowed)
+            await probe.settles { probe.item("把第二张图发给视觉模型识别?") != nil && probe.item("还有 1 件在等") == nil }
+            try await probe.clickWhenReady("拒绝")
+            #expect(await probe.answer(second) == .denied)
         }
     }
 

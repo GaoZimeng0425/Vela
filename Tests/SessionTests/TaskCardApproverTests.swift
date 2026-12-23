@@ -268,6 +268,47 @@ struct TaskCardApproverTests {
         #expect(center.takeTimedOut(taskID: "a"))
     }
 
+    @Test("在等的件数算上同一件任务里排着的:卡上只挂一张也数得出,浮窗上写的是同一个数;答一张少一张")
+    func waitingCountIncludesQueued() async {
+        let panel = Panel()
+        let center = TaskCardApprover(status: panel)
+        let first = Task { await center.approver(for: "a").approve(reason: "a1", alwaysRule: nil) }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        let other = Task { await center.approver(for: "b").approve(reason: "b1", alwaysRule: nil) }
+        await TestWaits.first(of: center.$pending) { $0.count == 2 }
+        let queued = Task { await center.approver(for: "a").approve(reason: "a2", alwaysRule: nil) }
+        _ = await TestWaits.untilOnMain { center.waitingCount == 3 }
+        #expect(center.pending.map(\.reason) == ["a1", "b1"])
+        #expect(panel.shown.last == .executing(label: "3 件在等放行:在对话窗口里处理", awaitingApproval: false))
+        decide(center, taskID: "b", approved: true)
+        #expect(await TestWaits.value(other) == .allowed)
+        #expect(center.waitingCount == 2)
+        queued.cancel() // 运行停止:挂着的与排着的一起收
+        #expect(await TestWaits.value(first) == .denied)
+        #expect(await TestWaits.value(queued) == .denied)
+        #expect(center.waitingCount == 0)
+    }
+
+    @Test("排着的请求,卡上的挂出时刻与截止时刻也从挂出来算:手机照它显示还剩多久")
+    func queuedCardTimesStartWhenPresented() async throws {
+        final class Asked { var count = 0 }
+        let asked = Asked()
+        let center = TaskCardApprover(makeRequestID: { asked.count += 1; return "r\(asked.count)" })
+        let first = Task { await center.approver(for: "a").approve(reason: "第一张", alwaysRule: nil) }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        let second = Task { await center.approver(for: "a").approve(reason: "第二张", alwaysRule: nil) }
+        _ = await TestWaits.untilOnMain { asked.count == 2 } // 已经问过、排上了
+        let answered = Date.now
+        decide(center, taskID: "a", approved: true)
+        #expect(await TestWaits.value(first) == .allowed)
+        await TestWaits.first(of: center.$pending) { $0.first?.reason == "第二张" }
+        let card = try #require(center.pending.first)
+        #expect(card.createdAt >= answered)
+        #expect(abs(card.deadline.timeIntervalSince(card.createdAt) - 1_800) < 0.001)
+        decide(center, taskID: "a", approved: false)
+        #expect(await TestWaits.value(second) == .denied)
+    }
+
     @Test("排着的请求遇到运行停止:挂出来的与排着的一起立即以拒绝返回")
     func cancelFlushesQueuedOnes() async {
         let center = TaskCardApprover()
@@ -390,10 +431,13 @@ struct TaskCardApproverTests {
         let first = Task { await center.approver(for: "a").approve(reason: "r1", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         let id1 = try #require(center.pending.first?.requestID)
+        // 等第二张排上了再问第三张:两个 Task 谁先跑没有保证,同时起的话次序说不准
         let second = Task { await center.approver(for: "a").approve(reason: "r2", alwaysRule: nil) }
+        _ = await TestWaits.untilOnMain { center.waitingCount == 2 }
         let third = Task { await center.approver(for: "a").approve(reason: "r3", alwaysRule: nil) }
+        _ = await TestWaits.untilOnMain { center.waitingCount == 3 }
 
-        // 逐张处理:每一张都等到它挂出来再动手(排上的与没排上的,挂出来的次序一样)
+        // 逐张处理:每一张都等到它挂出来再动手
         decide(center, taskID: "a", approved: true) // 第一张:放行
         #expect(await TestWaits.value(first) == .allowed)
         await TestWaits.first(of: center.$pending) { $0.first?.reason == "r2" }

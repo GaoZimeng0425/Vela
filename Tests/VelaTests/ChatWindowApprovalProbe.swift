@@ -124,6 +124,25 @@ final class ChatWindowApprovalProbe {
     /// 审批卡在窗口里的位置(没出就是 nil)
     var cover: CGRect? { item("审批卡")?.frame }
 
+    /// 文字里带着这一段的那一件在窗口里的位置(没排出来就是 nil)
+    func frame(containing text: String) -> CGRect? { items.first { $0.text.contains(text) }?.frame }
+
+    /// 消息列表:窗口里最高的那个滚动视图
+    var list: NSScrollView? { ChatWindowFixture.scrollViews(in: window).max { $0.frame.height < $1.frame.height }?.view }
+
+    /// 审批卡里的滚动视图与它们看得见的范围
+    var coverScrollViews: [(view: NSScrollView, frame: CGRect)] {
+        guard let cover else { return [] }
+        return ChatWindowFixture.scrollViews(in: window).filter { $0.view !== list && !($0.view.documentView is NSTextView) && cover.intersects($0.frame) }
+    }
+
+    /// 视图整个的上沿、下沿在窗口里的位置(原点在左上角),不管有没有被裁掉
+    func edges(of view: NSView) -> (top: CGFloat, bottom: CGFloat) {
+        let frame = view.convert(view.bounds, to: nil)
+        let height = window.contentView?.bounds.height ?? 0
+        return (height - frame.maxY, height - frame.minY)
+    }
+
     var inputView: NSTextView? {
         ChatWindowFixture.scrollViews(in: window).lazy.compactMap { $0.view.documentView as? NSTextView }.first
     }
@@ -152,6 +171,15 @@ final class ChatWindowApprovalProbe {
                                                  pressure: type == .leftMouseDown ? 1 : 0) else { continue }
             window.sendEvent(event)
         }
+    }
+
+    /// 一下滚到头,停在用户自己滚得到的最远处。滚轮事件在这扇全透明的窗口里不推进(系统按屏幕刷新一拍拍滚,它不上屏)
+    func scroll(_ scroll: NSScrollView, to end: NSRectEdge) {
+        let clip = scroll.contentView
+        let far = NSRect(origin: NSPoint(x: clip.bounds.minX, y: end == .minY ? -100_000 : 100_000), size: clip.bounds.size)
+        clip.scroll(to: clip.constrainBoundsRect(far).origin)
+        scroll.reflectScrolledClipView(clip)
+        refresh()
     }
 
     /// 等按钮接点击了再点

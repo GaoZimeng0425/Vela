@@ -72,11 +72,16 @@ enum WindowSnapshot {
     /// 离窗口顶 `row`(点,可以是半点)的那一行像素有多锐:`columns`(点)里左右相邻两个像素亮度差的平均。不和上下行取平均:
     /// 差一行像素的硬边,一平均就看不见了
     static func sharpness(of picture: NSBitmapImageRep, row: CGFloat, columns: Range<CGFloat>) throws -> Double {
+        let light = try light(of: picture, row: row, columns: columns)
+        return zip(light, light.dropFirst()).map { abs($0 - $1) }.reduce(0, +) / Double(light.count - 1)
+    }
+
+    /// 离窗口顶 `row`(点,可以是半点)的那一行像素,`columns`(点)里从左到右各有多亮(0–1)
+    static func light(of picture: NSBitmapImageRep, row: CGFloat, columns: Range<CGFloat>) throws -> [Double] {
         let y = Int((margin + row) * 2)
-        let light = try (Int((margin + columns.lowerBound) * 2)..<Int((margin + columns.upperBound) * 2)).map { x in
+        return try (Int((margin + columns.lowerBound) * 2)..<Int((margin + columns.upperBound) * 2)).map { x in
             let color = try #require(picture.colorAt(x: x, y: y))
             return Double(color.redComponent + color.greenComponent + color.blueComponent) / 3
         }
-        return zip(light, light.dropFirst()).map { abs($0 - $1) }.reduce(0, +) / Double(light.count - 1)
     }
 }

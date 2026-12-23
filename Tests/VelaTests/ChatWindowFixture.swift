@@ -13,8 +13,8 @@ enum ChatWindowFixture {
                               onText: { _ in }, onError: { _ in })
     }
 
-    /// `rounds` 个来回,每句都占两三行:滚动之后顶栏与输入卡片底下都压着字
-    static func conversation(rounds: Int) throws -> ChatFeed {
+    /// `rounds` 个来回,每句都占两三行:滚动之后顶栏与输入卡片底下都压着字。回复要特定的字就给 `answer`
+    static func conversation(rounds: Int, answer: String? = nil) throws -> ChatFeed {
         let store = SessionStore()
         let registry = SessionProjectionRegistry(store: store)
         let inboxHandle = try registry.register(InboxProjection())
@@ -25,7 +25,7 @@ enum ChatWindowFixture {
             let body = EventInputLabel.render(source: .text, title: "u\(index)", body: said)
             try session.append(.userMessage(UserMessage(id: "u\(index)", content: [.text(TextBlock(text: body))], source: .user)),
                                surfaceOp: .append)
-            let answer = "整理好了,一共三条:进度、风险、下周安排。第 \(index) 版放在桌面的「周报」文件夹里,看过之后说一声再发。"
+            let answer = answer ?? "整理好了,一共三条:进度、风险、下周安排。第 \(index) 版放在桌面的「周报」文件夹里,看过之后说一声再发。"
             let reply = SessionCore.AssistantMessage(id: "r\(index)", content: [.text(TextBlock(text: answer))],
                                                      source: ModelMessageSource(provider: "p", model: "m"))
             try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: 1, message: reply, stream: [])),
@@ -58,8 +58,8 @@ enum ChatWindowFixture {
 
     struct NoList: Error {}
 
-    /// 消息列表看得见的那一块(铺满整扇窗口),给离屏出图用。不拿整扇窗口出图:顶栏的过渡由系统渐隐,
-    /// 离屏渲染画不出来,顶栏以下会整片空白;直接画列表自己,滚到哪儿照样看得出
+    /// 消息列表看得见的那一块(铺满整扇窗口),给离屏出图用。不拿整扇窗口出图:玻璃离屏画不出来,
+    /// 顶栏底下的字还会变淡;直接画列表自己,滚到哪儿照样看得出
     static func list(in window: NSWindow) throws -> NSView {
         window.contentView?.layoutSubtreeIfNeeded()
         let lists = scrollViews(in: window).filter { !($0.view.documentView is NSTextView) }

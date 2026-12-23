@@ -5,11 +5,15 @@ import SwiftUI
 
 /// 审批卡挂到对话窗口内容上的全部接线(ADR-0021 第 13 条):有审批在等时盖住输入卡片,答完收走。
 /// 位置复用输入卡片报上来的那一份(ComposerCardAnchorKey),同两种下拉单;它盖在下拉单之上。
-/// ChatView 只留一行 `.modifier(ApprovalCoverHookup(...))`,另把输入卡片自己藏起来(见 ChatView.inputCard)
+/// ChatView 只留一处 `.modifier(ApprovalCoverHookup(...))`,另把输入卡片自己藏起来、给列表末尾留出卡高出来的那一截(见 ChatView.inputCard、coverOverhang)
 struct ApprovalCoverHookup: ViewModifier {
     let approvals: TaskCardApprover?
     /// 各件任务的卡:卡上写清是哪一件在问
     let tasks: [String: ChatFeed.TaskEntry]
+    /// 正在录音时来审批,录音胶囊跟着输入卡片隐去了:卡上接着出一粒
+    let voice: ChatVoiceInput
+    /// 卡比输入卡片高出多少,收走就是 0:列表末尾照它留空
+    @Binding var overhang: CGFloat
     /// 审批来了:从输入卡片弹出的下拉单先收起
     let closePopups: () -> Void
 
@@ -17,11 +21,13 @@ struct ApprovalCoverHookup: ViewModifier {
         content.overlayPreferenceValue(ComposerCardAnchorKey.self) { card in
             WaitingApprovals(approvals: approvals) { waiting in
                 if let approvals, let card, let current = waiting.first {
-                    ApprovalCoverLayer(card: card) {
-                        ApprovalCover(current: current, othersWaiting: waiting.count - 1, asker: asker(of: current), approvals: approvals)
+                    ApprovalCoverLayer(card: card, overhang: $overhang) {
+                        ApprovalCover(current: current, othersWaiting: approvals.waitingCount - 1, asker: asker(of: current),
+                                      voice: voice, approvals: approvals)
                             .id(current.requestID) // 换了一张就是一张新卡:滚动位置、「先不接点击」都从头来
                     }
                     .onAppear(perform: closePopups)
+                    .onDisappear { overhang = 0 }
                 }
             }
         }
@@ -57,6 +63,7 @@ struct WaitingApprovals<Content: View>: View {
 /// 审批卡摆在哪:左右边、底边与输入卡片对齐,至少和它一样高,内容多就往上长;离窗口顶边留的空同下拉单(ComposerPopup.room)
 private struct ApprovalCoverLayer<Cover: View>: View {
     let card: Anchor<CGRect>
+    @Binding var overhang: CGFloat
     @ViewBuilder let cover: Cover
 
     var body: some View {
@@ -65,6 +72,7 @@ private struct ApprovalCoverLayer<Cover: View>: View {
             cover
                 .frame(minHeight: frame.height, maxHeight: max(frame.height, frame.maxY - ChatStyle.composerMargin))
                 .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height - frame.height } action: { overhang = max(0, $0) }
                 .modifier(RaisedGlassCard())
                 .contentShape(RaisedGlassCard.shape) // 整张卡接住点击:空白处点下去不落到底下的消息上
                 .accessibilityElement(children: .contain)
@@ -78,22 +86,20 @@ private struct ApprovalCoverLayer<Cover: View>: View {
 }
 
 /// 一张审批卡:谁在问、还有几件在等,往下是与状态浮窗、任务面板同一套零件(GateCardParts,小一号)。
-/// 卡高到顶时只有问的话与命令那一块缩短、在里面滚;谁在问、范围说明与按钮总看得全
+/// 卡高到顶时只有命令块缩短、在块里滚(见 GateReasonText);谁在问、范围说明与按钮总看得全
 private struct ApprovalCover: View {
     let current: TaskCardApprover.Pending
     let othersWaiting: Int
     let asker: String
+    @ObservedObject var voice: ChatVoiceInput
     let approvals: TaskCardApprover
 
     var body: some View {
         VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
             header.fixedSize(horizontal: false, vertical: true)
-            ScrollView {
-                GateReasonText(GateReason(current.reason), size: .compact)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicatorsFlash(onAppear: true) // 放不下时滚动条先亮一下:看得出下面还有
+            GateReasonText(GateReason(current.reason), size: .compact)
+                // 卡比内容高时(输入卡片里草稿有好几行)空的一截落在这儿,按钮照旧贴着卡底
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let scope = current.alwaysScope {
                 GateScopeText(scope)
                     // 零件里写的是二级色,在这张玻璃上读不清:把二级换成一级的白。两级不能给同一个值,给了系统当成只有一级,二级照旧变淡
@@ -125,6 +131,8 @@ private struct ApprovalCover: View {
                     .foregroundStyle(ComposerPopup.detailColor)
                     .fixedSize()
             }
+            // 放卡头不放按钮那一排:最窄的窗口里那一排放不下它;录完撤掉时卡从上面变矮,按钮不挪位
+            if voice.phase != .idle { VoiceInputButton(voice: voice, meter: .microphone) }
         }
     }
 }

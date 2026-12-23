@@ -149,15 +149,14 @@ struct ChatWindowApprovalInputTests {
             }
             await probe.settles { ChatWindowFixture.scrollViews(in: probe.window).count == before + 1 }
             await probe.ask("t1")
-            // 弹窗收了、审批卡自己有一块可滚的
-            await probe.settles { probe.cover != nil && ChatWindowFixture.scrollViews(in: probe.window).count == before + 1 }
+            await probe.settles { probe.cover != nil && ChatWindowFixture.scrollViews(in: probe.window).count == before }
             try await probe.clickWhenReady("拒绝")
             await probe.settles { probe.cover == nil && ChatWindowFixture.scrollViews(in: probe.window).count == before }
         }
     }
 
-    @Test("正在录音时来审批:录音不断,识别的字照旧接进草稿,答完焦点回到输入框")
-    func recordingGoesOn() async throws {
+    /// 开一扇窗,语音输入接上:念完识别成「打开日历」,接进草稿
+    private func runWithVoice(_ body: @MainActor (ChatWindowApprovalProbe, ChatVoiceInput) async throws -> Void) async throws {
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(), agent: AgentAssemblyTests.HoldingDictation())
         final class Holder { var controller: ChatWindowController? }
         let holder = Holder()
@@ -165,6 +164,34 @@ struct ChatWindowApprovalInputTests {
                                    onText: { holder.controller?.insertDictation($0) }, onError: { _ in })
         try await ChatWindowApprovalProbe.run(voice: voice) { probe in
             holder.controller = probe.controller
+            try await body(probe, voice)
+        }
+    }
+
+    @Test("正在录音时来审批:卡上看得到同一粒录音胶囊,点一下停下来识别,审批照旧等着;没在录音时卡上没有")
+    func recordingStopsFromTheCover() async throws {
+        try await runWithVoice { probe, voice in
+            await probe.ask("t1")
+            await probe.settles { probe.cover != nil }
+            #expect(probe.item("停止录音并识别") == nil && probe.item("语音输入") == nil)
+            try await probe.clickWhenReady("拒绝")
+            await probe.settles { probe.cover == nil }
+            voice.toggle()
+            #expect(voice.phase == .recording)
+            await probe.ask("t2")
+            await probe.settles { probe.cover != nil && probe.item("停止录音并识别") != nil }
+            let stop = try #require(probe.item("停止录音并识别"))
+            #expect(try #require(probe.cover).contains(stop.frame) && stop.frame.width == VoiceInputButton.recordingWidth)
+            probe.click(stop)
+            await probe.settles { probe.controller.input.draft == "打开日历" && voice.phase == .idle }
+            #expect(probe.approvals.pending.map(\.taskID) == ["t2"] && probe.cover != nil)
+            await probe.settles { probe.item("停止录音并识别") == nil && probe.item("语音输入") == nil }
+        }
+    }
+
+    @Test("正在录音时来审批:录音不断,识别的字照旧接进草稿,答完焦点回到输入框")
+    func recordingGoesOn() async throws {
+        try await runWithVoice { probe, voice in
             probe.controller.input.draft = "帮我"
             await probe.settles { probe.inputView?.string == "帮我" }
             voice.toggle()
