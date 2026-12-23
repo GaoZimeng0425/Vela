@@ -85,7 +85,7 @@ struct PermissionMenuList: View {
                             .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐

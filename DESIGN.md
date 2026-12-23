@@ -172,7 +172,7 @@ components:
   menu-item-highlighted:
     backgroundColor: "{colors.fill-hover}"
   menu-item-description:
-    textColor: "{colors.text-secondary}"
+    textColor: "{colors.primary}"
     typography: "{typography.caption}"
   bubble-user:
     backgroundColor: "{colors.fill-active}"
@@ -400,7 +400,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
 - **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡,底是系统的 Liquid Glass(见「Elevation & Depth」第 2 层)。
-- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description});选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
+- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description},与名称同为一级色,主次靠字号分:10 号的二级色在 Liquid Glass 上读不清);选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:一行等宽字体——工具名加一句摘要,成功打绿勾、失败打红叉。连着几条同类工具合成一组,组头报个数(「已查阅 3 项」),默认收起。
 - **控件的状态**:凡是自绘的控件(胶囊按钮、权限档选择器、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可亮,悬停时字亮一档(说明文字的灰 → 正文白;平时几乎隐去的行只亮到说明文字的灰)。
@@ -466,6 +466,6 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 **手机上不适用的**:
 
 - **悬停与悬停提示**:图标按钮按了会怎样,写进它的无障碍说明里,读屏念得出来。
-- **窗口级的大卡**:手机的页面铺满全屏,没有卡边,{rounded.window} 与窗口的投影不用;浮层、下拉单、气泡这些卡照各自的圆角与投影。手机的命令弹窗圆角仍是 {rounded.md},没有跟着 Mac 的下拉单改(2026-12-23)。
+- **窗口级的大卡**:手机的页面铺满全屏,没有卡边,{rounded.window} 与窗口的投影不用;浮层、下拉单、气泡这些卡照各自的圆角与投影。手机的命令弹窗圆角仍是 {rounded.md}、说明仍是 {colors.text-secondary},没有跟着 Mac 的下拉单改(2026-12-23)。
 - **置顶、菜单栏、全局热键、状态浮窗**:都是 Mac 桌面上的东西。
 - **`.ultraThinMaterial`、Liquid Glass 与连续曲率圆角(`.continuous`)**:SwiftUI 的零件;手机上用系统的模糊与 Compose 的普通圆角兑现,不为它们引库。

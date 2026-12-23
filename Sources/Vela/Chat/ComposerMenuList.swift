@@ -45,7 +45,7 @@ struct ComposerMenuList: View {
                 .layoutPriority(1)
             Text(item.detail)
                 .font(DesignTokens.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ComposerPopup.detailColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)

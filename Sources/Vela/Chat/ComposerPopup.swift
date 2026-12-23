@@ -15,6 +15,8 @@ enum ComposerPopup {
     static let rowVerticalInset = DesignTokens.Spacing.sm
     /// 行里图标与文字、名称与说明之间的空
     static let rowSpacing = DesignTokens.Spacing.md
+    /// 行里说明小字的颜色:与名称同为一级色,主次靠字号分(10 对 13)。二级色在 Liquid Glass 上读不清,白底、黑底都是
+    static let detailColor = DesignTokens.Colors.primary
     /// 弹窗最高多高(约 7 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定
     static let maxHeight: CGFloat = 280
 

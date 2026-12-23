@@ -6,7 +6,8 @@ import TestWaits
 @testable import Vela
 
 /// 「设置…」的快捷键(2026-12-23 用户报:对话窗口在前台时按 Cmd+逗号 没反应)。应用主菜单与菜单栏图标的下拉菜单用同一个
-/// `SettingsMenuButton`,点它或按快捷键都走对话窗口 /settings 用的那个打开器
+/// `SettingsMenuButton`,点它或按快捷键都走对话窗口 /settings 用的那个打开器。
+/// 主菜单是测试自己拼的:应用里由 main.swift 的 `.commands { SettingsCommands() }` 装上,那一行在单元测试里装不起来,靠评审看
 @MainActor
 @Suite("设置的快捷键", .serialized, .timeLimit(.minutes(1)))
 struct SettingsShortcutTests {
@@ -34,7 +35,7 @@ struct SettingsShortcutTests {
         try await body { pages }
     }
 
-    @Test("主菜单里有「设置…」,Cmd+逗号 触发它,打开器收到「回到上次的分页」")
+    @Test("「设置…」装进主菜单后:Cmd+逗号 触发它,打开器收到「回到上次的分页」")
     func shortcutOpensSettings() async throws {
         try await withMainMenu { opened in
             let item = try #require(NSApp.mainMenu?.items.first?.submenu?.items.first)
