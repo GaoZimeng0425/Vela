@@ -6,3 +6,6 @@ neural/
 console/
 *.log
 *.tmp
+# 记本机绝对路径的文件,换机器就失效,不入库
+memory-package.json
+mods/install.json
