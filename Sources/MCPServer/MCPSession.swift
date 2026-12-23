@@ -260,6 +260,8 @@ actor MCPSession {
             "找不到命令「\(command)」(找过:\(searched))"
         case MCPConfigProblem.unresolvedVariables(let names):
             "环境变量没定义:\(names.joined(separator: "、"))(从 Finder 启动的 app 拿不到登录 shell 里设的变量,可用 launchctl setenv)"
+        case MCPConfigProblem.missingStoredValues(let names):
+            "钥匙串里没有 \(names.joined(separator: "、")) 的值:在设置的「Agent 配置」里编辑这个 server,重新填一次"
         default:
             (error as? MCPError).map { "\($0)" } ?? error.localizedDescription
         }

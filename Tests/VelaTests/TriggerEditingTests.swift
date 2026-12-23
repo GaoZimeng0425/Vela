@@ -48,7 +48,7 @@ struct TriggerEditingTests {
         #expect(config.webhooks[0] == base.webhooks[0])
         #expect(config.webhooks[1].instruction == " 新说明 ")
         #expect(config.webhooks[1].title == nil)
-        #expect(config.webhooks[1].secret == secret)
+        #expect(config.webhooks[1].key == .plain(secret))
         #expect(TriggerConfig.fileProblems(config).isEmpty)
         // 密钥太短:由解析报出来
         draft.secret = "short"

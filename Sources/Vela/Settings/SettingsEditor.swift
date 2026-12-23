@@ -145,6 +145,29 @@ struct SettingsRow<Extra: View>: View {
     }
 }
 
+/// 配置文件里还有明文密钥时的一行:几处、一个按钮搬进钥匙串(ADR-0040)。没有明文就不出现
+struct PlaintextSecretsRow: View {
+    let file: String
+    let count: Int
+    let isSaving: Bool
+    let store: () -> Void
+
+    var body: some View {
+        if count > 0 {
+            LabeledContent {
+                Button("存进钥匙串", action: store).disabled(isSaving)
+            } label: {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                    Text("\(file) 里有 \(count) 处密钥是明文")
+                    Text("存进去之后,文件里只留记号 \(ConfigSecrets.mark)。")
+                        .font(DesignTokens.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
 /// 设置页里打开一个配置文件、在 Finder 里显示它
 enum Reveal {
     @MainActor

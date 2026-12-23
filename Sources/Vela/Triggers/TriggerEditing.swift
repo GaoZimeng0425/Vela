@@ -52,13 +52,17 @@ struct WebhookDraft: Equatable {
     var instruction: String
     var secret: String
 
-    /// 新加的密钥先给一个生成好的;想用自己编的,改掉就是
-    init(existing: WebhookTrigger? = nil) {
+    /// 新加的密钥先给一个生成好的;想用自己编的,改掉就是。`stored`:密钥在钥匙串里时的真值,读不出来就空着等人重填
+    init(existing: WebhookTrigger? = nil, stored: String? = nil) {
         original = existing?.name
         name = existing?.name ?? ""
         title = existing?.title ?? ""
         instruction = existing?.instruction ?? ""
-        secret = existing?.secret ?? WebhookSecret.generate()
+        secret = switch existing?.key {
+        case nil: WebhookSecret.generate()
+        case .plain(let secret): secret
+        case .keychain: stored ?? ""
+        }
     }
 
     var trimmedTitle: String? {

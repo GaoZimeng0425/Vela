@@ -155,6 +155,8 @@ public actor MCPClient {
         public var environment: @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }
         /// 只给点了名的变量:配置里写了 `${变量}` 的那个 server 拿得到,别的 server 的进程环境里没有
         public var namedVariables: [String: String] = [:]
+        /// 值写成 `${keychain}` 的那一格(环境变量或请求头的名字)的真值;没有为 nil
+        public var storedValue: @Sendable (_ server: MCPServerConfig, _ field: String) throws -> String? = { _, _ in nil }
         /// 配置里的命令 → 可执行文件的完整路径(默认在登录 shell 的 PATH 里找)
         public var resolveExecutable: @Sendable (String, [String: String]) async throws -> String = LoginShellPath.shared.resolve
         /// 本地 server 进程的 PATH(默认:登录 shell 的 PATH 接上 app 自己的——按名字找到的 npx 再去起别的命令也找得到)
@@ -188,6 +190,7 @@ public actor MCPClient {
             clientName: options.clientName, clientVersion: options.clientVersion,
             environment: options.environment,
             namedVariables: options.namedVariables,
+            storedValue: options.storedValue,
             resolveExecutable: { try await options.resolveExecutable($0, options.environment()) },
             searchPath: { await options.searchPath($0) },
             workingDirectory: options.workingDirectory,

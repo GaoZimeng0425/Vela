@@ -72,6 +72,12 @@ struct MCPServerDraft: Equatable {
         return problems
     }
 
+    /// 写着记号、钥匙串里却没有这一格:新加的、改了名字的、地址换了主机的(令牌按主机存,不发给新主机)
+    func markProblems(storedBefore: Set<ConfigSecrets.Slot>) -> [String] {
+        let names = server.fields.filter { $0.value == ConfigSecrets.mark && !storedBefore.contains($0.slot) }.map(\.name).sorted()
+        return names.isEmpty ? [] : ["\(names.joined(separator: "、")) 要直接填值:钥匙串里没有它的(地址换了主机也要重新填)"]
+    }
+
     /// 一行一条,按先出现的那个分隔符切开;名字与值两边的空白去掉
     private static func pairs(_ text: String, separators: [String]) -> [String: String] {
         var pairs: [String: String] = [:]
@@ -99,11 +105,14 @@ struct MCPServerEditor: View {
     @Environment(\.dismiss) private var dismiss
     /// 改已有的那一个时名字不能改
     private let isExisting: Bool
+    /// 打开时就在钥匙串里的那几格
+    private let storedBefore: Set<ConfigSecrets.Slot>
 
     init(model: AgentConfigSettingsModel, existing: MCPServerConfig?) {
         self.model = model
         _draft = State(initialValue: MCPServerDraft(existing: existing))
         isExisting = existing != nil
+        storedBefore = existing?.storedSlots ?? []
     }
 
     /// 换上(或加上)这一个之后的整份定义:校验查的是整份。「添加」时顶掉了现有的一个不算数——那由 `newServerProblems` 另报
@@ -116,7 +125,7 @@ struct MCPServerEditor: View {
     }
 
     private var problems: [String] {
-        draft.localProblems + (isExisting ? [] : model.newServerProblems(name: draft.server.name)) + MCPConfig.fileProblems(candidate)
+        draft.localProblems + draft.markProblems(storedBefore: storedBefore) + (isExisting ? [] : model.newServerProblems(name: draft.server.name)) + MCPConfig.fileProblems(candidate)
             + failure
     }
 
@@ -139,13 +148,13 @@ struct MCPServerEditor: View {
                 }
                 LongField(name: "参数", text: $draft.args, lines: 1...6, monospaced: true, hint: "一行一个,两边的空白去掉。")
                 LongField(name: "环境变量", text: $draft.env, lines: 1...6, monospaced: true,
-                          hint: "一行一个,KEY=值,两边的空白去掉。值里可以写 ${变量名},取 Vela 进程的环境变量。")
+                          hint: "一行一个,KEY=值,两边的空白去掉。值里可以写 ${变量名},取 Vela 进程的环境变量。认得出是密钥的,保存时存进钥匙串,之后只显示记号 ${keychain}。")
             } else {
                 Hinted(hint: "http(s) 地址。只有本机地址允许 http,别的要求 https。") {
                     TextField("https://example.com/mcp", text: $draft.url)
                 }
                 LongField(name: "请求头", text: $draft.headers, lines: 1...6, monospaced: true,
-                          hint: "一行一个,名字: 值。token 写在这里,如 Authorization: Bearer ${TOKEN}。")
+                          hint: "一行一个,名字: 值。token 写在这里,如 Authorization: Bearer …,保存时存进钥匙串,之后只显示记号 ${keychain};记号代表整个值,要换就连 Bearer 一起重填。")
             }
             Hinted(hint: "拉起或连上、到工具清单到手最多等几秒,5–300。第一次用 npx 拉 server 要现下载,给得宽些。") {
                 ShortField(name: "启动等待(秒,留空是 \(MCPServerConfig.defaultStartupSeconds))", text: $draft.startup)
@@ -155,7 +164,7 @@ struct MCPServerEditor: View {
     }
 
     private func save() async {
-        switch await model.save(mcp: candidate) {
+        switch await model.save(mcp: candidate, storing: [draft.server.name]) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }

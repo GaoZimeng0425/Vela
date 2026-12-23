@@ -13,13 +13,15 @@ final class MCPMounting: @unchecked Sendable {
     private let notice: @Sendable (String) -> Void
     /// 挂上来的 MCP 工具外面再套什么(装配根给:引用换真值)。放在这里:开工、/reload 重建工具目录都经 `tools(for:local:)`
     private let wrapping: @Sendable (any ToolExecuting) -> any ToolExecuting
+    /// 写成 `${keychain}` 的那几格去哪取、存(ADR-0040);nil = 没接钥匙串(测试)
+    private let secrets: ConfigSecrets?
     private let lock = NSLock()
     /// 上次报过的 mcp.json 问题(同一批不重复报)
     private var reportedConfigProblems: [String] = []
 
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
     /// stderr 的最后几行只记日志。`namedVariables`:mcp.json 里写了 `${变量}` 才给的(模型 key 走这里,不进 server 继承的环境)
-    init(configURL: URL, namedVariables: [String: String] = [:],
+    init(configURL: URL, namedVariables: [String: String] = [:], secrets: ConfigSecrets? = nil,
          wrapping: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
          notice: @escaping @Sendable (String) -> Void) {
         let sink = ProblemSink()
@@ -27,8 +29,10 @@ final class MCPMounting: @unchecked Sendable {
         loader = MCPConfigLoader(url: configURL)
         self.notice = notice
         self.wrapping = wrapping
+        self.secrets = secrets
         var options = MCPClient.Options()
         options.namedVariables = namedVariables
+        options.storedValue = { server, field in try secrets?.value(server.slot(field)) }
         client = MCPClient(options: options, onProblem: { problem in
             DebugLog.write("MCP server「\(problem.server)」出问题(\(problem.kind.rawValue)):\(problem.message)")
             for line in problem.stderrTail { DebugLog.write("  stderr| \(line)") }
@@ -134,15 +138,34 @@ final class MCPMounting: @unchecked Sendable {
     }
 
     /// 设置页保存(ADR-0038):写文件,再按 /reload 的做法重读、断开已开的 server(之后用到按新配置重新拉起)。
-    /// 写成了回读进来的结果;没写成带回原因,文件没动
-    func save(_ config: MCPConfig) async -> Result<MCPConfigLoad, ConfigFileSaveError> {
-        do {
-            try loader.save(config)
-        } catch let failure {
-            return .failure(failure)
-        }
+    /// 写成了回读进来的结果;没写成带回原因,文件没动。
+    /// `storing`:这几个 server 里还是明文的密钥先存进钥匙串,文件里只写记号;别的 server 的不动,那要用户自己点
+    func save(_ config: MCPConfig, storing names: Set<String> = []) async -> Result<MCPConfigLoad, ConfigFileSaveError> {
+        let dropped = loader.current.storedSlots.subtracting(config.storedSlots)
+        if case .failure(let failure) = write(config, storing: names) { return .failure(failure) }
         _ = await reload()
-        return .success(load())
+        let load = load()
+        // 配置里已经没有的那几格,钥匙串里也不留;按读回来的算
+        if load.origin != .previous { secrets?.forget(dropped.subtracting(load.config.storedSlots)) }
+        return .success(load)
+    }
+
+    /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。文件没采用就不搬——那时手里是上一份,写回去会盖掉用户手改的
+    func storeSecrets() async -> Result<MCPConfigLoad, ConfigFileSaveError> {
+        let load = load()
+        guard load.origin == .file else {
+            return .failure(.refused(["\(loader.fileName) 有错、没有采用,先改好再存:"] + load.problems))
+        }
+        return await save(load.config, storing: Set(load.config.servers.map(\.name)))
+    }
+
+    private func write(_ config: MCPConfig, storing names: Set<String>) -> Result<Void, ConfigFileSaveError> {
+        func put(_ config: MCPConfig) -> Result<Void, ConfigFileSaveError> {
+            do { return .success(try loader.save(config)) } catch let failure { return .failure(failure) }
+        }
+        let values = config.plaintextSecrets(of: names)
+        guard let secrets, !values.isEmpty else { return put(config) }
+        return secrets.storing(values) { put(config.marking(values.keys)) }
     }
 }
 

@@ -81,6 +81,8 @@ public struct MCPConfigErrors: Error, Equatable, Sendable {
 public enum MCPConfigProblem: Error, Equatable, Sendable {
     /// 值里引用的环境变量没有定义(列出变量名)
     case unresolvedVariables([String])
+    /// 值写的是 `${keychain}`,钥匙串里却没有这一格(列出环境变量或请求头的名字)
+    case missingStoredValues([String])
 }
 
 /// 一个 server 的定义。`env` 与 `headers` 的值里可以写 `${变量名}`,取自 Vela 进程的环境变量
@@ -98,6 +100,8 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
     public let startupSeconds: Int
 
     public static let defaultStartupSeconds = 30
+    /// 整个值写成它:真值在钥匙串里,由调用方按这一格去取(ADR-0040)。不能与别的字拼在一起写
+    public static let keychainMark = "${keychain}"
     static let startupRange = 5...300
 
     public init(name: String, transport: Transport, startupSeconds: Int = MCPServerConfig.defaultStartupSeconds) {
@@ -197,7 +201,11 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
             problems.append("\(at) 的 \(key) 要是对象 {…},值都是字符串")
             return nil
         }
-        return map.mapValues { $0.stringValue ?? "" }
+        let values = map.mapValues { $0.stringValue ?? "" }
+        for name in values.keys.sorted() where values[name] != keychainMark && values[name]?.contains(keychainMark) == true {
+            problems.append("\(at) 的 \(key) 里「\(name)」:\(keychainMark) 代表整个值,不能和别的字写在一起;要换就整个重填(令牌前面的 Bearer 也要写)")
+        }
+        return values
     }
 
     /// 远程地址的要求:带主机名;只有本机地址允许明文 http;不收 # 片段与写在地址里的账号密码
@@ -224,24 +232,32 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
 
     /// 本地 server 的环境变量:Vela 进程的环境,并上这一项写的 `env`(值里的 `${变量}` 换成环境变量)。
     /// `PATH` 由调用方先放好再传进来。`named` 是只给点了名的变量:`env` 里写了 `${变量}` 才拿得到,不进继承的那一份
-    public func environment(inheriting base: [String: String], named: [String: String] = [:]) throws -> [String: String] {
+    public func environment(inheriting base: [String: String], named: [String: String] = [:],
+                            stored: (String) throws -> String? = { _ in nil }) throws -> [String: String] {
         guard case .stdio(_, _, let env) = transport else { return base }
-        return try Self.expanding(env, in: base.merging(named) { _, new in new }, merging: base)
+        return try Self.expanding(env, in: base.merging(named) { _, new in new }, stored: stored, merging: base)
     }
 
     /// 远程 server 的请求头(值里的 `${变量}` 换成环境变量);本地 server 给空
-    public func resolvedHeaders(in environment: [String: String]) throws -> [String: String] {
+    public func resolvedHeaders(in environment: [String: String],
+                                stored: (String) throws -> String? = { _ in nil }) throws -> [String: String] {
         guard case .http(_, let headers) = transport else { return [:] }
-        return try Self.expanding(headers, in: environment, merging: [:])
+        return try Self.expanding(headers, in: environment, stored: stored, merging: [:])
     }
 
     private static func expanding(_ values: [String: String], in environment: [String: String],
-                                  merging base: [String: String]) throws -> [String: String] {
+                                  stored: (String) throws -> String?, merging base: [String: String]) throws -> [String: String] {
         var result = base
         var unresolved = Set<String>()
+        var missing = Set<String>()
         for (key, value) in values {
+            guard value != keychainMark else {
+                if let found = try stored(key) { result[key] = found } else { missing.insert(key) }
+                continue
+            }
             result[key] = expand(value, in: environment, unresolved: &unresolved)
         }
+        if !missing.isEmpty { throw MCPConfigProblem.missingStoredValues(missing.sorted()) }
         if !unresolved.isEmpty { throw MCPConfigProblem.unresolvedVariables(unresolved.sorted()) }
         return result
     }

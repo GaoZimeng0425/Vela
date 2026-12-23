@@ -88,14 +88,29 @@ final class AgentConfigSettingsModel: ObservableObject {
     }
 
     /// 保存 MCP server 的定义:写进 mcp.json,重读,断开已开的 server(之后用到按新配置重新拉起)
-    func save(mcp config: MCPConfig) async -> Result<Void, ConfigFileSaveError> {
+    func save(mcp config: MCPConfig, storing names: Set<String> = []) async -> Result<Void, ConfigFileSaveError> {
         await performing { [mcpSource] in
-            switch await mcpSource.save(config) {
+            switch await mcpSource.save(config, storing: names) {
             case .success(let load): self.mcp = load
             case .failure(let error): return .failure(error)
             }
             return .success(())
         }
+    }
+
+    /// mcp.json 里还有几处密钥是明文
+    var plaintextSecretCount: Int { mcp.origin == .file ? mcp.config.plaintextSecrets().count : 0 }
+
+    /// 用户点了「存进钥匙串」:把明文的都搬进去;没搬成的原因留在页面上
+    func storeSecrets() async {
+        let result = await performing { [mcpSource] in
+            switch await mcpSource.storeSecrets() {
+            case .success(let load): self.mcp = load
+            case .failure(let error): return .failure(error)
+            }
+            return .success(())
+        }
+        if case .failure(let error) = result { report(failure: error) }
     }
 
     /// 保存钩子规则:写进 hooks.json,重读;挂着的钩子在下一轮开头按新表换

@@ -175,7 +175,11 @@ enum WebhookRequest {
 
     /// 读满正文后:验签,过了产生事件。正文是 JSON 就原样放进 payload,不是就当字符串;不放密钥与签名
     static func event(_ prepared: Prepared, body: Data, now: Date) -> Result<SourceEvent, WebhookResponse> {
-        guard WebhookSignature.isValid(prepared.signature, body: body, secret: prepared.trigger.secret) else {
+        // 入口源拿到的都换成了真值(TriggerSources);没换成的是钥匙串读不出来,不验也不放行
+        guard case .plain(let secret) = prepared.trigger.key else {
+            return .failure(WebhookResponse(status: 503, message: "这个 webhook 的密钥读不出来"))
+        }
+        guard WebhookSignature.isValid(prepared.signature, body: body, secret: secret) else {
             return .failure(WebhookResponse(status: 401, message: "签名不对"))
         }
         let trigger = prepared.trigger

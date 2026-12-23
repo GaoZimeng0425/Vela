@@ -117,11 +117,14 @@ struct AgentConfigForm: View {
                 }
                 Button("添加 MCP server…") { editor = .server(nil) }
                     .disabled(model.saving)
+                PlaintextSecretsRow(file: "mcp.json", count: model.plaintextSecretCount, isSaving: model.saving) {
+                    Task { await model.storeSecrets() }
+                }
             } header: {
                 Text("MCP server")
             } footer: {
                 Text("定义在 ~/.vela/mcp.json。本地的由 Vela 拉起进程,远程的是一个 HTTP 地址;"
-                    + "文件里可能写着 token,存成只有自己能读写的。")
+                    + "在这里填的、认得出是密钥的存进钥匙串,文件里只留记号;认不出的仍写在文件里。")
             }
             problems(model.mcpProblems, titled: "mcp.json 没有采用",
                      note: "上面显示的是上一份有效的定义;在这里保存会覆盖这个文件。")
