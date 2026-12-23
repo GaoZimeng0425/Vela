@@ -69,7 +69,6 @@ struct ProviderEditor: View {
     private var modelSection: some View {
         let visible = draft.visibleModels
         return Section("模型") {
-            if draft.models.isEmpty { Caption("还没有模型清单。点上面的「获取模型」从接口拿。") }
             if draft.models.count > 8 {
                 TextField("搜索", text: $draft.search, prompt: Text("按名字筛"))
             }

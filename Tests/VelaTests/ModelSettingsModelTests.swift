@@ -45,7 +45,7 @@ struct ModelSettingsModelTests {
         settings.setVision(.model(ModelRef(provider: "o", model: "eyes")))
         settings.delete("o")
         #expect(settings.config.decision == nil && settings.config.vision == .same)
-        #expect(settings.notice != nil)
+        #expect(settings.notice == "原来在用的决策模型没有了,重新选一个。原来看图用的模型没有了,现在不看图。")
         #expect(keychain.accounts.isEmpty)
     }
 

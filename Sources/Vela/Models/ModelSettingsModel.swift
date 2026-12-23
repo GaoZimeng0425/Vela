@@ -113,7 +113,7 @@ final class ModelSettingsModel {
         var lines: [String] = []
         if new.decision == nil, !new.providers.isEmpty { lines.append("原来在用的决策模型没有了,重新选一个。") }
         if case .model = old.vision, new.vision == .same {
-            let sees = new.decision.flatMap(new.entry)?.model.seesImages != false
+            let sees = new.decision.flatMap(new.entry)?.model.seesImages == true
             lines.append("原来看图用的模型没有了," + (sees ? "现在和决策模型一样。" : "现在不看图。"))
         }
         return lines.isEmpty ? nil : lines.joined(separator: "")
