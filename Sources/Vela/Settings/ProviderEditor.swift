@@ -7,32 +7,44 @@ struct ProviderEditor: View {
     @Bindable var draft: ProviderDraft
     @Environment(\.dismiss) private var dismiss
     @State private var saveProblem: String?
+    @State private var showsManual = false
+    @FocusState private var addressFocused: Bool
 
     /// 清单很长时只画前面这些,其余靠搜索
     private static let shownLimit = 100
 
     var body: some View {
-        EditorFrame(title: draft.isNew ? "添加供应商" : "编辑供应商", isSaving: false, problems: draft.problems,
-                    cancel: { dismiss() }, save: save, sectioned: true) {
+        EditorFrame(title: draft.isNew ? "添加供应商" : "编辑供应商", isSaving: false, problems: [],
+                    cancel: { dismiss() }, save: save, sectioned: true, nextStep: draft.nextStep) {
             connectionSection
             modelSection
         }
         .frame(width: 540, height: 640)
+        .onChange(of: addressFocused) { _, focused in
+            if !focused { draft.commitAddress() }
+        }
+        .onChange(of: draft.fetchFailure) { _, failure in
+            if failure != nil { showsManual = true }
+        }
+        .onAppear { showsManual = draft.fetchFailure != nil }
+        .onDisappear { draft.cancel() }
     }
 
     private var connectionSection: some View {
         Section {
             TextField("名称", text: $draft.name, prompt: Text("怎么称呼它"))
             TextField("接口地址", text: $draft.address, prompt: Text("https://…/v1"))
+                .focused($addressFocused)
+                .onSubmit { draft.commitAddress() }
             if let problem = draft.addressProblem { Warning(problem) }
             HStack(spacing: DesignTokens.Spacing.sm) {
                 SecureField("API key", text: $draft.key,
                             prompt: Text(draft.hasStoredKey ? "已保存,留空就不改" : draft.needsKey ? "在这里粘贴" : "本机服务可以不填"))
                 if let page = draft.keyPage { Link("获取 key", destination: page) }
             }
+            if let notice = draft.notice { Warning(notice) }
             HStack(spacing: DesignTokens.Spacing.sm) {
-                Button("获取模型") { Task { await draft.fetch() } }
-                    .disabled(draft.fetchState == .loading)
+                fetchButton
                 switch draft.fetchState {
                 case .idle: EmptyView()
                 case .loading: ProgressView().controlSize(.small)
@@ -44,9 +56,20 @@ struct ProviderEditor: View {
         }
     }
 
+    /// 有 key 还没清单时它就是下一步,用突出样式
+    @ViewBuilder private var fetchButton: some View {
+        let button = Button("获取模型") { draft.startFetch() }.disabled(draft.fetchState == .loading)
+        if draft.isReadyToFetch && draft.models.isEmpty {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button
+        }
+    }
+
     private var modelSection: some View {
         let visible = draft.visibleModels
         return Section("模型") {
+            if draft.models.isEmpty { Caption("还没有模型清单。点上面的「获取模型」从接口拿。") }
             if draft.models.count > 8 {
                 TextField("搜索", text: $draft.search, prompt: Text("按名字筛"))
             }
@@ -56,22 +79,25 @@ struct ProviderEditor: View {
             if visible.count > Self.shownLimit {
                 Caption("还有 \(visible.count - Self.shownLimit) 个,用搜索缩小范围")
             }
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                TextField("手动添加", text: $draft.manualName, prompt: Text("模型名"))
-                    .onSubmit { draft.addManual() }
-                Button("添加") { draft.addManual() }
-                    .disabled(draft.manualName.trimmingCharacters(in: .whitespaces).isEmpty)
+            DisclosureGroup("手动添加模型名", isExpanded: $showsManual) {
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    TextField("模型名", text: $draft.manualName, prompt: Text("照接口文档写"))
+                        .onSubmit { draft.addManual() }
+                    Button("添加") { draft.addManual() }
+                        .disabled(draft.manualName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }
+            .foregroundStyle(.secondary)
         }
     }
 
     private func save() {
+        guard let (provider, key) = draft.prepareSave() else { return }
         do {
-            try settings.save(draft.result, key: draft.key)
+            try settings.save(provider, key: key)
             dismiss()
         } catch {
-            saveProblem = ModelKeyError.describe(error)
-            if let error = error as? ModelConfigError { saveProblem = error.errorDescription }
+            saveProblem = (error as? ModelConfigError)?.errorDescription ?? ModelKeyError.describe(error)
         }
     }
 }
@@ -91,7 +117,7 @@ private struct ModelChoiceRow: View {
                 Spacer(minLength: DesignTokens.Spacing.sm)
                 if checked {
                     Toggle("能看图", isOn: binding(\.seesImages)).toggleStyle(.checkbox)
-                    Button("测试") { Task { await draft.test(entry.id) } }
+                    Button("测试") { draft.startTest(entry.id) }
                         .disabled(draft.tests[entry.id] == .running)
                     Button { showsLimits.toggle() } label: {
                         Image(systemName: showsLimits ? "chevron.down" : "chevron.right")

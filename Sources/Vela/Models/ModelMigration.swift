@@ -44,7 +44,7 @@ enum ModelMigration {
     private static func provider(address: String) -> ModelProvider {
         let endpoint = try? ModelEndpoint.parse(address).get()
         let name = endpoint.map { ProviderTemplate.matching($0)?.name ?? URL(string: $0.origin)?.host() ?? $0.origin }
-        return ModelProvider(id: UUID().uuidString, name: name ?? ProviderTemplate.custom.name, address: address, models: [])
+        return ModelProvider(id: UUID().uuidString, name: name ?? ProviderTemplate.custom.name, address: address, models: [], usesOriginKey: true)
     }
 
     /// 旧设置按旧代码的口径读出来的样子

@@ -72,7 +72,7 @@ struct ModelPlan {
             report("供应商「\(provider.name)」的地址没法用:\(problem.description)")
             return nil
         }
-        let resolved = keys.resolve(endpoint)
+        let resolved = keys.resolve(endpoint, provider: provider.keyID)
         if let problem = resolved.problem { report(problem) }
         // 本机服务一般不校验 key,没有也照发
         guard let key = resolved.key ?? (endpoint.isLoopback ? "" : nil) else { return nil }

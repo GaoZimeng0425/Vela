@@ -99,4 +99,12 @@ struct ModelListTests {
         let request = try OpenAICompatibleClient(config: .init(apiKey: "")).buildRequest(.init(system: "s", items: [.user("hi")]))
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
     }
+
+    @Test("接口回的模型名不可信:太长、带控制或格式字符、带着这次的 key 的丢掉")
+    func hostileNames() async throws {
+        let long = String(repeating: "a", count: 201)
+        let ids = ["ok", long, "bad\\u001bname", "bidi\\u202ename", "echo-sk-list-0123456789"]
+        let body = #"{"data":["# + ids.map { #"{"id":""# + $0 + #""}"# }.joined(separator: ",") + "]}"
+        #expect(try await list(body: body, endpoint: try endpoint()).map(\.id) == ["ok"])
+    }
 }

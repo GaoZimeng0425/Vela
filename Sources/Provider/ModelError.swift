@@ -25,16 +25,29 @@ public enum ModelError: Error, Sendable, Equatable, CustomStringConvertible, Loc
         case .timedOut:
             return "模型响应超时"
         case .http(let code, let body, _):
-            let brief = String(body.prefix(120)).replacingOccurrences(of: "\n", with: " ")
-            return "模型返回 HTTP \(code):\(brief)"
+            return "模型返回 HTTP \(code):\(Self.excerpt(body))"
         case .emptyReply:
             return "模型响应无法解析:既无文本也无工具调用"
         case .badResponse(let why):
-            return "模型响应无法解析:\(why)"
+            return "模型响应无法解析:\(Self.excerpt(why, limit: 200))"
         }
     }
 
     public var errorDescription: String? { description }
+
+    /// 服务器原话给人看的样子:按 unicode 标量截断,换行与制表换成空格,其余控制与格式字符去掉
+    public static func excerpt(_ text: String, limit: Int = 120) -> String {
+        var kept = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            guard kept.count < limit else { break }
+            if scalar == "\n" || scalar == "\t" {
+                kept.append(" ")
+            } else if !scalar.isHidden {
+                kept.append(scalar)
+            }
+        }
+        return String(kept)
+    }
 
     /// 中立分类(ADR-0026 4.1):重试挂钩只认它。这里只翻译,不改变抛出的错本身
     public var modelFailure: ModelFailure {
@@ -70,5 +83,15 @@ public struct UnconfiguredModel: LanguageModel {
 
     public func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         AsyncThrowingStream { $0.finish(throwing: ModelError.noAPIKey) }
+    }
+}
+
+extension Unicode.Scalar {
+    /// 控制字符、格式字符(含改变书写方向的那些)与行段分隔符
+    var isHidden: Bool {
+        switch properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: true
+        default: false
+        }
     }
 }

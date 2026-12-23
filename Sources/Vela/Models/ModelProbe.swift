@@ -10,8 +10,23 @@ enum ModelProbe {
         case failed(String)
     }
 
-    static func run(_ target: ModelTarget, seesImages: Bool,
+    static func run(_ target: ModelTarget, seesImages: Bool, limit: Duration = .seconds(30),
                     transport: @escaping OpenAICompatibleClient.Transporting) async -> Outcome {
+        await withTaskGroup(of: Outcome.self) { group in
+            group.addTask { await send(target, seesImages: seesImages, transport: transport) }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return .failed(timedOut)
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? .failed(timedOut)
+        }
+    }
+
+    private static let timedOut = "等了 30 秒没有回应"
+
+    private static func send(_ target: ModelTarget, seesImages: Bool,
+                             transport: @escaping OpenAICompatibleClient.Transporting) async -> Outcome {
         let image = seesImages ? blankImage : nil
         let item: ConversationItem = image.map { .observation(Observation(text: "回一个字:好", imageJPEG: $0)) }
             ?? .user("回一个字:好")
@@ -34,17 +49,12 @@ enum ModelProbe {
         case .emptyReply: return .passed(seconds: seconds)
         case .http(401, _, _), .http(403, _, _): return .failed("key 不对,或没有权限")
         case .http(400, let body, _) where sentImage:
-            return .failed("接口不收这张图,把「能看图」关掉再试。接口原话:\(brief(body))")
-        case .http(let code, let body, _): return .failed("接口返回 HTTP \(code):\(brief(body))")
-        case .timedOut: return .failed("等了 30 秒没有回应")
-        case .transportFailed(let why): return .failed("连不上:\(why)")
+            return .failed("接口返回 HTTP 400:\(ModelError.excerpt(body))。也可能是不收图,可以关掉「能看图」再试")
+        case .http(let code, let body, _): return .failed("接口返回 HTTP \(code):\(ModelError.excerpt(body))")
+        case .timedOut: return .failed(timedOut)
+        case .transportFailed(let why): return .failed("连不上:\(ModelError.excerpt(why))")
         case .noAPIKey, .badResponse: return .failed(error.description)
         }
-    }
-
-    /// 正文里的 key 客户端已经抹过
-    private static func brief(_ body: String) -> String {
-        String(body.prefix(120)).replacingOccurrences(of: "\n", with: " ")
     }
 
     /// 64×64 的白图

@@ -33,7 +33,8 @@ struct ProviderDraftTests {
         let draft = try draft(seen: seen)
         #expect(draft.name == "智谱" && draft.address == ModelEndpoint.defaultText)
         #expect(!draft.hasStoredKey && draft.visibleModels.isEmpty && seen.all.isEmpty)
-        #expect(draft.problems == ["至少勾一个模型"])
+        #expect(!draft.canSave)
+        #expect(draft.nextStep == "填好 key,点「获取模型」")
     }
 
     @Test("没存的 key 直接拿去获取,不落盘;已知模型带上模板里的参数")
@@ -53,7 +54,7 @@ struct ProviderDraftTests {
     func fetchKeepsChecked() async throws {
         let existing = ModelProvider(id: "p", name: "智谱", address: ModelEndpoint.defaultText, models: [
             ModelEntry(id: "mine", seesImages: true, contextWindow: 9_000, maxOutputTokens: 300),
-        ])
+        ], usesOriginKey: true)
         try ModelKeyStore(store: keychain).save("sk-stored", for: .default)
         let seen = Seen()
         let draft = try draft(provider: existing, seen: seen)
@@ -91,7 +92,7 @@ struct ProviderDraftTests {
         #expect(draft.manualName.isEmpty)
         #expect(draft.result.models.map(\.id) == ["glm-5.3"])
         #expect(draft.result.models.first?.contextWindow == 1_000_000)
-        #expect(draft.problems.isEmpty)
+        #expect(draft.canSave)
     }
 
     @Test("搜索只筛显示;勾选与取消决定保存哪些")
@@ -127,7 +128,8 @@ struct ProviderDraftTests {
     @Test("测试结果归类", arguments: [
         (ModelError.http(401, "x"), false, "key 不对,或没有权限"),
         (.http(403, "x"), true, "key 不对,或没有权限"),
-        (.http(400, "no image"), true, "接口不收这张图,把「能看图」关掉再试。接口原话:no image"),
+        (.http(400, "no image"), true, "接口返回 HTTP 400:no image。也可能是不收图,可以关掉「能看图」再试"),
+        (.http(500, "a\u{1B}[0m\u{202E}b\nc"), false, "接口返回 HTTP 500:a[0mb c"),
         (.http(404, "x"), false, "接口返回 HTTP 404:x"),
         (.timedOut, false, "等了 30 秒没有回应"),
         (.transportFailed("断了"), false, "连不上:断了"),
@@ -136,8 +138,106 @@ struct ProviderDraftTests {
         #expect(ModelProbe.outcome(of: error, sentImage: image, seconds: 1) == .failed(message))
     }
 
+    @Test("测试有总时限")
+    func probeDeadline() async throws {
+        let target = ModelTarget(endpoint: .default, key: "k", model: "m")
+        let outcome = await ModelProbe.run(target, seesImages: false, limit: .milliseconds(50)) { _ in
+            try await Task.sleep(for: .seconds(20))
+            throw URLError(.badServerResponse)
+        }
+        #expect(outcome == .failed("等了 30 秒没有回应"))
+    }
+
     @Test("思考把输出用光也算通")
     func emptyReplyPasses() {
         #expect(ModelProbe.outcome(of: ModelError.emptyReply, sentImage: false, seconds: 2) == .passed(seconds: 2))
+    }
+
+    @Test("填了 key 之后地址换了来源:不发不存,清掉 key 并说一声", arguments: [0, 1, 2])
+    func keyBoundToOrigin(action: Int) async throws {
+        let seen = Seen(), wire = Wire()
+        let draft = try draft(seen: seen, wire: wire)
+        draft.key = "sk-for-zhipu"
+        draft.manualName = "m"
+        draft.addManual()
+        draft.address = "https://api.example.com/v1"
+        switch action {
+        case 0: await draft.fetch()
+        case 1: await draft.test("m")
+        default: #expect(draft.prepareSave() == nil)
+        }
+        #expect(seen.all.isEmpty && wire.drain().isEmpty && keychain.accounts.isEmpty)
+        #expect(draft.key.isEmpty)
+        #expect(draft.notice == "地址换了,重新填 key")
+    }
+
+    @Test("先填 key 后填地址:以地址第一次确认时为准")
+    func keyBeforeAddress() throws {
+        let draft = try draft("custom")
+        draft.key = "sk-early"
+        draft.address = "https://a"
+        draft.address = "https://api.example.com/v1"
+        draft.commitAddress()
+        #expect(draft.key == "sk-early")
+        draft.address = "https://other.example.com/v1"
+        draft.commitAddress()
+        #expect(draft.key.isEmpty)
+    }
+
+    @Test("地址或 key 一变:计数、通过和没勾上的候选清掉;路上的结果丢掉")
+    func staleResults() async throws {
+        let draft = try draft()
+        draft.key = "sk-ok"
+        await draft.fetch()
+        draft.setChecked("new-model", true)
+        await draft.test("new-model")
+        draft.key = "sk-other"
+        #expect(draft.fetchState == .idle && draft.tests.isEmpty)
+        #expect(draft.visibleModels.map(\.id) == ["new-model"])
+
+        let resolver = ModelKeyResolver(keys: ModelKeyStore(store: keychain), takeEnvironmentKey: { nil })
+        let gate = Gate()
+        let slow = ProviderDraft(template: ProviderTemplate.all[0], keys: resolver, fetching: { _ in
+            await gate.wait()
+            return (Data(#"{"data":[{"id":"late"}]}"#.utf8), 200)
+        })
+        slow.key = "sk-ok"
+        let task = Task { await slow.fetch() }
+        await gate.entered()
+        slow.address = "https://api.example.com/v1"
+        await gate.open()
+        await task.value
+        #expect(slow.visibleModels.isEmpty && slow.fetchState == .idle)
+    }
+
+    @Test("存着的 key 只在打开与确认地址时读")
+    func cachedStoredKey() throws {
+        try ModelKeyStore(store: keychain).save("sk-s", for: .default, provider: "p")
+        let existing = ModelProvider(id: "p", name: "n", address: ModelEndpoint.defaultText, models: Fixtures.zhipu.models)
+        let draft = try draft(provider: existing)
+        #expect(draft.hasStoredKey && draft.canSave)
+        keychain.readFailure = errSecAuthFailed
+        #expect(draft.hasStoredKey)
+        draft.address = "https://api.example.com/v1"
+        #expect(!draft.hasStoredKey && !draft.canSave)
+    }
+
+    private actor Gate {
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var arrival: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            await withCheckedContinuation {
+                waiter = $0
+                arrival?.resume()
+                arrival = nil
+            }
+        }
+
+        func entered() async {
+            if waiter == nil { await withCheckedContinuation { arrival = $0 } }
+        }
+
+        func open() { waiter?.resume() }
     }
 }

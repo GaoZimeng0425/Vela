@@ -210,15 +210,11 @@ final class AppEnvironment: ObservableObject {
         let modelKeys = ModelKeyResolver.live(keychain: modelKeychain)
         // 密钥不进模型(ADR-0040):每个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
         let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
-        // Vela 自己用的密钥没在对话里出现过,认不出来:先盯着,哪天从命令输出里冒出来照样换掉
-        let zaiKey = modelKeys.resolve(.default).key
-        zaiKey.map { secrets.watch($0) }
         let configSecrets = ConfigSecrets(store: configKeychain, onValue: { secrets.watch($0) })
-        let modelStore = ModelConfigStore(defaults: .standard)
-        let launched = modelStore.loadAtLaunch(hasDefaultKey: zaiKey != nil)
-        let models = ModelRuntime(config: launched.config, keys: modelKeys, watch: { secrets.watch($0) },
-                                  wrapping: { MaskingModel(inner: $0, masker: secrets) })
+        let models = ModelAssembly(defaults: .standard, keys: modelKeys, watch: { secrets.watch($0) },
+                                   wrapping: { MaskingModel(inner: $0, masker: secrets) })
         let brainModel = models.brain
+        let zaiKey = models.zaiKey
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
         let contextState = ContextState()
@@ -227,7 +223,7 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor in AppEnvironment.shared.statusArbiter.notice(text) } // 有人在说话就不盖,事后补显示
         }
         // 配置读坏了、钥匙串读失败、地址非法
-        ([launched.problem].compactMap { $0 } + models.problems).forEach { notice.announce(.error($0, area: .node)) }
+        models.problems.forEach { notice.announce(.error($0, area: .node)) }
         // 跑脚本的沙箱(ADR-0025 二期·甲)套不上时:记一行调试日志 + 状态浮窗报一次
         let scriptSandboxAnnounce: @Sendable (String) -> Void = { text in
             DebugLog.write("ScriptSandbox \(text)")
@@ -247,8 +243,7 @@ final class AppEnvironment: ObservableObject {
             foreground: .live(target: actionTarget))
         // 参数里的引用在门控里面、动手前一刻换成真值(挂上来的 MCP 工具由 MCPMounting 同样包一层)
         // 没有能看图的模型时 look / read_image 从目录里拿掉;设置里配上了下一次开工就有
-        let workerTools = SecretResolvingTools(inner: VisionGatedTools(inner: toolRegistry) { models.hasVision },
-                                               masker: secrets)
+        let workerTools = SecretResolvingTools(inner: models.gated(toolRegistry), masker: secrets)
         // 会话核心(ADR-0033):~/.vela/sessions 下一场会话一个 JSONL——主 Agent 的对话、干活任务、听写都在这里;
         // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
         let sessionsRoot = VelaHome.url("sessions")
@@ -467,10 +462,8 @@ final class AppEnvironment: ObservableObject {
             mountHooks: { events in await hooks.mount(events) })
         self.main = main
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
-        modelSettings = ModelSettingsModel(store: modelStore, keys: modelKeys, problem: launched.problem) { [weak chatFeed] config in
-            models.apply(config).forEach { notice.announce(.error($0, area: .node)) }
-            chatFeed?.setContextWindow(models.contextWindow)
-        }
+        modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
+                                        windowChanged: { [weak chatFeed] in chatFeed?.setContextWindow($0) })
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,

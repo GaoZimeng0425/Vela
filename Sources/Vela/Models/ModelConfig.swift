@@ -10,13 +10,19 @@ struct ModelEntry: Codable, Equatable, Identifiable, Sendable {
     var maxOutputTokens: Int
 }
 
-/// 一个供应商:接口地址与要用的模型。key 不在这里,按地址来源存钥匙串
+/// 一个供应商:接口地址与要用的模型。key 不在这里,按「地址来源 + 供应商」存钥匙串
 struct ModelProvider: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var name: String
     /// 用户填的地址原文
     var address: String
     var models: [ModelEntry]
+    /// true = 搬家来的,继续用按来源存的旧条目;没存过这一项就是 false
+    var usesOriginKey: Bool?
+
+    /// key 条目里带的供应商 id(nil = 旧条目)
+    var keyID: String? { usesOriginKey == true ? nil : id }
+    var keyAccount: String? { endpoint.map { ModelKeyStore.account(for: $0, provider: keyID) } }
 
     var endpoint: ModelEndpoint? { try? ModelEndpoint.parse(address).get() }
 }
@@ -40,6 +46,8 @@ struct ModelConfig: Codable, Equatable, Sendable {
     var providers: [ModelProvider] = []
     var decision: ModelRef?
     var vision: VisionChoice = .same
+
+    var keyAccounts: Set<String> { Set(providers.compactMap(\.keyAccount)) }
 
     func entry(_ ref: ModelRef) -> (provider: ModelProvider, model: ModelEntry)? {
         guard let provider = providers.first(where: { $0.id == ref.provider }),

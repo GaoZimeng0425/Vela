@@ -18,6 +18,18 @@ struct ModelConfigStoreTests {
         #expect(store.load() == .loaded(Fixtures.config(vision: Fixtures.eyes)))
     }
 
+    @Test("存下的 JSON 里没有标记:当作不带")
+    func markerDefaultsOff() throws {
+        temp.defaults.set(#"{"providers":[{"id":"a","name":"a","address":"https://a.example.com/v1","models":[]}],"vision":{"same":{}}}"#,
+                          forKey: ModelConfigStore.key)
+        guard case .loaded(let config) = store.load() else {
+            Issue.record("应当读得出")
+            return
+        }
+        #expect(config.providers.first?.usesOriginKey == nil)
+        #expect(config.providers.first?.keyID == "a")
+    }
+
     @Test("读坏了:报给用户、不覆盖原文;明确丢弃时先另存")
     func broken() throws {
         temp.defaults.set("{坏的", forKey: ModelConfigStore.key)
@@ -29,7 +41,7 @@ struct ModelConfigStoreTests {
         #expect(temp.defaults.string(forKey: ModelConfigStore.key) == "{坏的")
         store.discardBroken()
         #expect(temp.defaults.string(forKey: ModelConfigStore.brokenKey) == "{坏的")
-        #expect(store.load() == .absent)
+        #expect(store.load() == .loaded(ModelConfig()))
     }
 
     @Test("现有用户的配置原样搬过来,旧键保留")
@@ -40,6 +52,7 @@ struct ModelConfigStoreTests {
         let config = store.loadAtLaunch(hasDefaultKey: true).config
         let provider = try #require(config.providers.first)
         #expect(config.providers.count == 1)
+        #expect(provider.usesOriginKey == true)
         #expect(provider.name == "智谱 Coding Plan")
         #expect(provider.address == "https://open.bigmodel.cn/api/coding/paas/v4")
         #expect(provider.models == [ModelEntry(id: "glm-5.3-flash", seesImages: true,

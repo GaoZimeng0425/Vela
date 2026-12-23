@@ -243,7 +243,7 @@ public final class WorkerAgentRunner {
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let loop = AgentLoop(
             model: model, tools: executorChain(task, memory: memory, origin: origin, session: session, progress: progress),
-            sensors: sensors, system: profile.systemPrompt + skills, maxSteps: maxSteps, inbox: inbox,
+            sensors: sensors, system: WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name)) + skills, maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events)
         let outcome = await withTaskTarget {

@@ -23,7 +23,7 @@ struct ModelSettingsPage: View {
             if config.providers.isEmpty {
                 Section {
                     Text("还没有模型。添加一个供应商,贴上 key,勾上要用的模型。")
-                    addMenu.menuStyle(.button).buttonStyle(.borderedProminent).controlSize(.large)
+                    addMenu
                 }
             } else {
                 activeSection
@@ -37,6 +37,7 @@ struct ModelSettingsPage: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { model.refreshKeys() }
         .sheet(item: $draft) { ProviderEditor(settings: model, draft: $0) }
         .confirmationDialog("删除供应商「\(removal?.name ?? "")」?",
                             isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
@@ -62,8 +63,8 @@ struct ModelSettingsPage: View {
                 }
                 .help("越高想得越久")
             }
-            Picker("看图", selection: Binding(get: { config.vision }, set: { model.setVision($0) })) {
-                Text(decisionSees ? "和决策模型一样" : "和决策模型一样(它不能看图)").tag(VisionChoice.same)
+            Picker("看图", selection: Binding(get: { model.visionSelection }, set: { model.setVision($0) })) {
+                if model.offersSameVision { Text("和决策模型一样").tag(VisionChoice.same) }
                 Text("不看图").tag(VisionChoice.off)
                 modelChoices(where: \.seesImages) { VisionChoice.model($0) }
             }
@@ -107,14 +108,26 @@ struct ModelSettingsPage: View {
         }
     }
 
+    /// 左对齐、带加号的强调色文字:和同一块的行对齐,一眼看得出能点
+    /// (表单里的菜单不画按钮底色,`.bordered` 看着像停用了,离屏出图看过)
     private var addMenu: some View {
-        Menu("添加供应商…") {
-            ForEach(ProviderTemplate.all) { template in
-                Button(template.name) { draft = ProviderDraft(template: template, keys: model.keys) }
+        HStack {
+            Menu {
+                ForEach(ProviderTemplate.all) { template in
+                    Button(template.name) { draft = ProviderDraft(template: template, keys: model.keys) }
+                }
+            } label: {
+                Label("添加供应商…", systemImage: "plus")
+                    .font(DesignTokens.Typography.bodyStrong)
+                    .foregroundStyle(.tint)
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(model.isBroken)
+            Spacer(minLength: 0)
         }
-        .fixedSize()
-        .disabled(model.isBroken)
     }
 
     private func edit(_ provider: ModelProvider) {
@@ -128,7 +141,6 @@ struct ModelSettingsPage: View {
 
     private var chosen: (provider: ModelProvider, model: ModelEntry)? { config.decision.flatMap(config.entry) }
     private var usesZhipu: Bool { chosen?.provider.endpoint?.isGLM == true }
-    private var decisionSees: Bool { chosen?.model.seesImages != false }
 
     private static func host(_ provider: ModelProvider) -> String {
         provider.endpoint.flatMap { URL(string: $0.origin)?.host() } ?? provider.address

@@ -4,7 +4,7 @@ enum ModelConfigError: LocalizedError, Equatable {
     case broken
 
     var errorDescription: String? {
-        "存着的模型设置读不出来,没有覆盖它(偏好键 \(ModelConfigStore.key));要重新配置,先在模型页另存旧内容"
+        "存着的模型设置读不出来,没有覆盖它;到设置的「模型」页点「另存旧内容,重新配置」"
     }
 }
 
@@ -37,11 +37,12 @@ struct ModelConfigStore: @unchecked Sendable {
         defaults.set(String(decoding: try encoder.encode(config), as: UTF8.self), forKey: Self.key)
     }
 
-    /// 用户点了「另存旧内容」:原文挪到 `brokenKey`,之后按没有设置算
+    /// 用户点了「另存旧内容」:原文挪到 `brokenKey`,换上一份空配置(不留空缺,免得下次启动又从旧键搬)
     func discardBroken() {
         guard load() == .broken else { return }
         defaults.set(defaults.object(forKey: Self.key), forKey: Self.brokenKey)
         defaults.removeObject(forKey: Self.key)
+        try? save(ModelConfig())
     }
 
     /// 启动时读一次:没有新键就从旧键搬一次并存下。`hasDefaultKey`:默认智谱来源有没有 key(老用户可能一项设置都没改过)

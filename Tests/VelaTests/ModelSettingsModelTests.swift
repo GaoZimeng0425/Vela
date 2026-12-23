@@ -21,7 +21,7 @@ struct ModelSettingsModelTests {
     func firstSave() throws {
         let settings = model()
         try settings.save(Fixtures.other, key: " sk-first ")
-        #expect(keychain.accounts == ["model-key/https://api.example.com"])
+        #expect(keychain.accounts == ["model-key/https://api.example.com#o"])
         #expect(settings.config.decision == ModelRef(provider: "o", model: "eyes"))
         #expect(ModelConfigStore(defaults: temp.defaults).load() == .loaded(settings.config))
         #expect(applied.configs == [settings.config])
@@ -49,18 +49,87 @@ struct ModelSettingsModelTests {
         #expect(keychain.accounts.isEmpty)
     }
 
-    @Test("同来源还有别的供应商在用,key 不删")
-    func sharedKey() throws {
+    private var coding: ModelProvider {
+        ModelProvider(id: "c", name: "智谱 Coding Plan", address: "https://open.bigmodel.cn/api/coding/paas/v4",
+                      models: Fixtures.zhipu.models)
+    }
+
+    private func fresh(_ id: String) -> ModelProvider {
+        ModelProvider(id: id, name: id, address: ModelEndpoint.defaultText, models: Fixtures.zhipu.models)
+    }
+
+    @Test("同来源的两个供应商各存各的 key,后存的不盖前一条;换个主机拿不到")
+    func perProviderKeys() throws {
         let settings = model()
-        var coding = Fixtures.zhipu
-        coding.id = "c"
-        coding.address = "https://open.bigmodel.cn/api/coding/paas/v4"
-        try settings.save(Fixtures.zhipu, key: "sk-shared")
-        try settings.save(coding, key: "")
+        try settings.save(fresh("z"), key: "sk-one")
+        try settings.save(coding, key: "sk-two")
+        let origin = "model-key/https://open.bigmodel.cn"
+        #expect(keychain.accounts == [origin + "#c", origin + "#z"])
+        #expect(settings.keys.resolve(.default, provider: "z").key == "sk-one")
+        #expect(settings.keys.resolve(.default, provider: "c").key == "sk-two")
         settings.delete("z")
-        #expect(keychain.accounts.count == 1)
+        #expect(keychain.accounts == [origin + "#c"])
+    }
+
+    @Test("搬来的供应商继续用旧条目,两个同来源的共用,最后一个不用了才删")
+    func legacyShared() throws {
+        try ModelKeyStore(store: keychain).save("sk-old", for: .default)
+        let settings = model()
+        var second = coding
+        second.usesOriginKey = true
+        try settings.save(Fixtures.zhipu, key: "")
+        try settings.save(second, key: "")
+        #expect(settings.hasKey(for: Fixtures.zhipu) && settings.hasKey(for: second))
+        settings.delete("z")
+        #expect(keychain.accounts == ["model-key/https://open.bigmodel.cn"])
         settings.delete("c")
         #expect(keychain.accounts.isEmpty)
+    }
+
+    @Test("地址换了来源:旧来源那条没人用就删,不再沿用旧条目")
+    func movedAddress() throws {
+        try ModelKeyStore(store: keychain).save("sk-old", for: .default)
+        let settings = model()
+        try settings.save(Fixtures.zhipu, key: "")
+        var moved = Fixtures.zhipu
+        moved.address = "https://api.example.com/v1"
+        try settings.save(moved, key: "sk-new")
+        #expect(settings.config.providers.first?.usesOriginKey == nil)
+        #expect(keychain.accounts == ["model-key/https://api.example.com#z"])
+    }
+
+    @Test("配置存不下:旧 key 不删")
+    func keepsKeyWhenStoreFails() throws {
+        let settings = model()
+        try settings.save(Fixtures.other, key: "sk-o")
+        temp.defaults.set("{坏的", forKey: ModelConfigStore.key)
+        settings.delete("o")
+        #expect(keychain.accounts.count == 1)
+    }
+
+    @Test("另存读坏的内容时同时存一份空配置,下次启动不再从旧键搬")
+    func discardBroken() {
+        temp.defaults.set("glm-old", forKey: ModelPreferences.brainKey)
+        temp.defaults.set("{坏的", forKey: ModelConfigStore.key)
+        model().discardBroken()
+        let store = ModelConfigStore(defaults: temp.defaults)
+        #expect(store.load() == .loaded(ModelConfig()))
+        #expect(temp.defaults.string(forKey: ModelConfigStore.brokenKey) == "{坏的")
+        #expect(ModelConfigError.broken.errorDescription?.contains(ModelConfigStore.key) == false)
+    }
+
+    @Test("看图菜单:决策模型看不了图就不列「一样」,选中值落在「不看图」上;看图模型没了要说一声")
+    func visionMenu() throws {
+        let settings = model()
+        try settings.save(Fixtures.zhipu, key: "")
+        try settings.save(Fixtures.other, key: "sk-o")
+        #expect(settings.offersSameVision && settings.visionSelection == .same)
+        settings.setDecision(ModelRef(provider: "z", model: "text"))
+        #expect(!settings.offersSameVision && settings.visionSelection == .off)
+        settings.setVision(.model(ModelRef(provider: "o", model: "eyes")))
+        #expect(settings.visionSelection == .model(ModelRef(provider: "o", model: "eyes")))
+        settings.delete("o")
+        #expect(settings.notice?.contains("看图") == true)
     }
 
     @Test("去掉正在用的模型、关掉看图模型的能看图:引用跟着清")
@@ -82,10 +151,12 @@ struct ModelSettingsModelTests {
     @Test("缺不缺 key:存过的、默认智谱有环境变量的、本机的都算不缺")
     func keyStatus() throws {
         let settings = model(environment: "sk-env")
+        var local = Fixtures.other
+        local.id = "l"
+        local.address = "http://localhost:11434/v1"
+        for provider in [Fixtures.zhipu, Fixtures.other, local] { try settings.save(provider, key: "") }
         #expect(settings.hasKey(for: Fixtures.zhipu))
         #expect(!settings.hasKey(for: Fixtures.other))
-        var local = Fixtures.other
-        local.address = "http://localhost:11434/v1"
         #expect(settings.hasKey(for: local))
     }
 }

@@ -55,7 +55,9 @@ final class ModelRuntime: @unchecked Sendable {
                               wrapping: (any LanguageModel) -> any LanguageModel) -> State {
         let plan = ModelPlan(config: config, keys: keys)
         // 配过的供应商的 key 都盯上,不只在用的:先盯再换上
-        let stored = config.providers.compactMap { $0.endpoint.flatMap { keys.resolve($0).key } }
+        let stored = config.providers.compactMap { provider in
+            provider.endpoint.flatMap { keys.resolve($0, provider: provider.keyID).key }
+        }
         (stored + plan.keys).filter { !$0.isEmpty }.forEach(watch)
         let models = plan.models(transport: transport, wrapping: wrapping)
         let decision = config.decision.flatMap(config.entry)?.model

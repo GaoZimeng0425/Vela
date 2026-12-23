@@ -80,7 +80,7 @@ public enum ModelList {
             throw ModelListError.unreachable
         }
         switch status {
-        case 200..<300: return try parse(data)
+        case 200..<300: return try parse(data, apiKey: apiKey)
         case 401, 403: throw ModelListError.unauthorized
         case 404, 405: throw ModelListError.unsupported
         default: throw ModelListError.http(status)
@@ -114,12 +114,18 @@ public enum ModelList {
         return (data, http.statusCode)
     }
 
-    private static func parse(_ data: Data) throws -> [ListedModel] {
+    /// 模型名是接口给的:太长的、带控制或格式字符的、把这次的 key 回显进来的不要
+    private static func usable(_ id: String, apiKey: String) -> Bool {
+        !id.isEmpty && id.unicodeScalars.count <= 200 && !id.unicodeScalars.contains { $0.isHidden }
+            && (apiKey.isEmpty || !id.contains(apiKey))
+    }
+
+    private static func parse(_ data: Data, apiKey: String) throws -> [ListedModel] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = object["data"] as? [[String: Any]] else { throw ModelListError.unreadable }
         var seen: Set<String> = []
         return entries.compactMap { entry -> ListedModel? in
-            guard let id = entry["id"] as? String, !id.isEmpty, seen.insert(id).inserted else { return nil }
+            guard let id = entry["id"] as? String, usable(id, apiKey: apiKey), seen.insert(id).inserted else { return nil }
             let architecture = entry["architecture"] as? [String: Any]
             let provider = entry["top_provider"] as? [String: Any]
             let inputs = (architecture?["input_modalities"] ?? entry["input_modalities"]) as? [String]

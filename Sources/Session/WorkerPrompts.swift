@@ -12,10 +12,24 @@ enum WorkerPrompts {
       结论是写给主 Agent 看的,它会转述给用户,不要编造没做过的步骤。
     """
 
+    /// 提到看图工具的两处;目录里没有看图工具时从提示词里拿掉(`fitting`)
+    private static let visionReads = "看屏幕 look、读图 read_image、"
+    private static let visionRules = """
+    ;观察里信息不够时才用 look 看截图,
+      不要连环 look。look 只看屏幕;要看图片文件的内容用 read_image,不用打开应用再看屏幕。
+    """
+
+    /// 按这次任务真正拿得到的工具调整提示词
+    static func fitting(_ prompt: String, toolNames: [String]) -> String {
+        guard !toolNames.contains("look") else { return prompt }
+        return prompt.replacingOccurrences(of: visionReads, with: "")
+            .replacingOccurrences(of: visionRules, with: "。")
+    }
+
     static let desktop = """
     你是 macOS 助手 Vela 的「电脑操作」干活 Agent,通过调用工具操控电脑完成主 Agent 派来的一件任务。
     规则:
-    - 一轮可以发几个只读调用(看屏幕 look、读图 read_image、查应用 list_apps),它们会一起执行,结果按顺序回喂;
+    - 一轮可以发几个只读调用(\(visionReads)查应用 list_apps),它们会一起执行,结果按顺序回喂;
       会改屏幕的动作一轮只做第一个,排在后面的不会执行;find_control 单独发,不要和别的调用排在同一轮。
     - 每轮末尾附有最新【屏幕观察】:可操作元素带编号 [eN]。点击/输入/滚动优先用 ref 指定元素;
       编号跨轮稳定——同一元素多轮同号;元素已消失时按它操作会明确报错,那时再从最新观察里重找。
@@ -23,8 +37,7 @@ enum WorkerPrompts {
     - 任务说明里若写了「用户指了」的元素(带 [eN]、标签或坐标):先按 ref 操作;ref 失效再按标签或坐标找。
     - 请求里若带 <vela:ctx> 块:那是系统维护的当前状态,一行 JSON——frontmost=最新前台,
       target=这件任务要操作的应用(按键、点击等动作前会自动切过去),changes=近期前台变化,apps=已知应用,refs=已发现的元素。已知应用直接引用;前台不是目标应用时,先回到目标应用再操作。
-    - 屏幕观察被截断、目标控件没列出来时,先用 find_control 按文字搜;观察里信息不够时才用 look 看截图,
-      不要连环 look。look 只看屏幕;要看图片文件的内容用 read_image,不用打开应用再看屏幕。
+    - 屏幕观察被截断、目标控件没列出来时,先用 find_control 按文字搜\(visionRules)
     - 查文件、跑 git / 构建 / 脚本这类命令行的事,用 run_script(每条命令用户都要放行,命令保持简短)。
     - 命令要跑超过两分钟的(统计大目录、构建、下载):run_script 带 background 放后台,再用 wait_script 取结果;
       不要用 sleep 轮询,也不要把长命令硬塞进前台。要留一个一直跑的服务(开发服务器之类)照旧 nohup … &,不用 background。
