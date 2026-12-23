@@ -10,6 +10,7 @@ public enum ModelEndpointProblem: Error, Sendable, Equatable, CustomStringConver
     case fragment
     case port
     case plainHTTP
+    case secretQuery
 
     public var description: String {
         switch self {
@@ -20,6 +21,7 @@ public enum ModelEndpointProblem: Error, Sendable, Equatable, CustomStringConver
         case .credentials: return "地址里不能带用户名或密码,key 在下面单独填"
         case .fragment: return "地址里不能带 #"
         case .port: return "端口要在 1 – 65535 之间"
+        case .secretQuery: return "地址的查询参数里像是带了 key;从地址里去掉,key 在下面单独填"
         case .plainHTTP: return "http 只许本机(localhost、127.0.0.1、::1),别的主机要用 https"
         }
     }
@@ -34,6 +36,8 @@ public struct ModelEndpoint: Sendable, Equatable {
     public let origin: String
     /// 智谱的主机:只有它收得下智谱专有的请求参数
     public let isGLM: Bool
+    /// 本机回环:可以走 http,不经系统代理
+    public let isLoopback: Bool
 
     /// 默认接口地址(智谱)的基址写法
     public static let defaultText = "https://open.bigmodel.cn/api/paas/v4"
@@ -46,6 +50,7 @@ public struct ModelEndpoint: Sendable, Equatable {
     private static let completionsPath = "/chat/completions"
     private static let defaultPorts = ["http": 80, "https": 443]
     private static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1"]
+    private static let secretQueryNames: Set<String> = ["key", "api_key", "api-key", "apikey", "token", "access_token", "secret"]
     private static let glmDomains = ["bigmodel.cn", "z.ai"]
     private static let hostCharacters = Set("abcdefghijklmnopqrstuvwxyz0123456789-._:")
 
@@ -64,8 +69,11 @@ public struct ModelEndpoint: Sendable, Equatable {
         guard host.allSatisfy(hostCharacters.contains), components.encodedHost?.contains("%") != true else {
             return .failure(.host)
         }
-        if let port = components.port, !(1...65_535).contains(port) { return .failure(.port) }
-        guard scheme == "https" || loopbackHosts.contains(host) else { return .failure(.plainHTTP) }
+        // 端口大到装不下时 `port` 是 nil,但原文里写了:按端口不对拒收,不能当没写
+        if components.port.map({ !(1...65_535).contains($0) }) ?? Self.writesPort(text) { return .failure(.port) }
+        guard scheme == "https" || isLoopback(host: host) else { return .failure(.plainHTTP) }
+        let names = (components.queryItems ?? []).map { $0.name.lowercased() }
+        guard !names.contains(where: secretQueryNames.contains) else { return .failure(.secretQuery) }
 
         var path = components.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
@@ -74,7 +82,22 @@ public struct ModelEndpoint: Sendable, Equatable {
 
         let bracketed = host.contains(":") ? "[\(host)]" : host
         let port = components.port.flatMap { $0 == defaultPorts[scheme] ? nil : ":\($0)" } ?? ""
-        return .success(ModelEndpoint(requestURL: url, origin: "\(scheme)://\(bracketed)\(port)", isGLM: isGLM(host: host)))
+        return .success(ModelEndpoint(requestURL: url, origin: "\(scheme)://\(bracketed)\(port)",
+                                      isGLM: isGLM(host: host), isLoopback: isLoopback(host: host)))
+    }
+
+    /// 原文的主机后面有没有写端口号
+    private static func writesPort(_ text: String) -> Bool {
+        guard let start = text.range(of: "://")?.upperBound else { return false }
+        var authority = text[start...].prefix { !"/?#".contains($0) }
+        if let bracket = authority.lastIndex(of: "]") { authority = authority[authority.index(after: bracket)...] }
+        guard let colon = authority.lastIndex(of: ":") else { return false }
+        return colon < authority.index(before: authority.endIndex)
+    }
+
+    static func isLoopback(host: String?) -> Bool {
+        guard let host else { return false }
+        return loopbackHosts.contains(host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
     }
 
     /// 主机本身或它的子域是智谱的域名。按整段域名比,不用包含判断(防 evil-bigmodel.cn、bigmodel.cn.evil.com)

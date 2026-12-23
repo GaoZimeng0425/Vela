@@ -1,4 +1,5 @@
 import Foundation
+import Provider
 
 /// 模型运行时配置(工单 10):UserDefaults 键 + 内置默认,设置页写、组装层读。
 /// 思考强度与思考回传每次请求现读,改了即时生效;其余改动重启 Vela 生效(模型实例随 AppEnvironment 常驻)。
@@ -69,13 +70,24 @@ enum ModelPreferences {
     static var visionEndpointText: String { UserDefaults.standard.string(forKey: visionEndpointKey) ?? "" }
 
     /// 没设置过时的默认:多模态开着且决策模型与视觉模型同名(与加这个开关之前的行为一致)
-    static func defaultBrainSeesImages(multimodal: Bool, brain: String, vision: String) -> Bool {
+    static func defaultBrainSeesImages(multimodal: Bool, brain: String, vision: String?) -> Bool {
         multimodal && brain == vision
     }
 
+    /// 实际会用的视觉模型名;nil = 没有视觉模型。没填过时默认名只给智谱(或单独填了视觉地址的):
+    /// 决策换成第三方、视觉地址留空,不能把智谱的模型名发过去
+    static func effectiveVisionModel(stored: String, visionEndpointText: String, brainEndpoint: ModelEndpoint?) -> String? {
+        if !stored.isEmpty { return stored }
+        let sharesBrain = visionEndpointText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return sharesBrain && brainEndpoint?.isGLM == false ? nil : defaultVision
+    }
+
     static var brainSeesImages: Bool {
-        (UserDefaults.standard.object(forKey: brainSeesImagesKey) as? Bool)
-            ?? defaultBrainSeesImages(multimodal: multimodal, brain: brainModel, vision: visionModel)
+        if let chosen = UserDefaults.standard.object(forKey: brainSeesImagesKey) as? Bool { return chosen }
+        let brainEndpoint = try? ModelEndpoint.parse(endpointText.orDefaultEndpoint).get()
+        let vision = effectiveVisionModel(stored: storedVisionModel, visionEndpointText: visionEndpointText,
+                                          brainEndpoint: brainEndpoint)
+        return defaultBrainSeesImages(multimodal: multimodal, brain: brainModel, vision: vision)
     }
 
     /// 决策模型的上下文窗口(未设置或不是正数时回落默认)。
@@ -100,9 +112,6 @@ enum ModelPreferences {
         UserDefaults.standard.object(forKey: carryReasoningKey) == nil ? defaultCarryReasoning : UserDefaults.standard.bool(forKey: carryReasoningKey)
     }
 
-    /// 视觉模型名(多模态开时用;空串回落默认)。
-    static var visionModel: String {
-        let value = UserDefaults.standard.string(forKey: visionKey) ?? defaultVision
-        return value.isEmpty ? defaultVision : value
-    }
+    /// 用户填的视觉模型名(没填过是空串;实际用哪个见 `effectiveVisionModel`)
+    static var storedVisionModel: String { UserDefaults.standard.string(forKey: visionKey) ?? "" }
 }

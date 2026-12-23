@@ -1,13 +1,15 @@
 import Foundation
 import Testing
+import AgentCore
 import Provider
 @testable import Vela
 
 @Suite("模型装配:用哪个地址、key、名字")
 struct ModelPlanTests {
-    private func choices(brainURL: String = "", visionURL: String = "", sees: Bool, multimodal: Bool = true) -> ModelChoices {
+    private func choices(brainURL: String = "", visionURL: String = "", sees: Bool, multimodal: Bool = true,
+                         vision: String = "eyes") -> ModelChoices {
         ModelChoices(brainEndpointText: brainURL, visionEndpointText: visionURL, brainModel: "brain",
-                     visionModel: "eyes", brainSeesImages: sees, multimodal: multimodal)
+                     visionModel: vision, brainSeesImages: sees, multimodal: multimodal)
     }
 
     private func plan(_ choices: ModelChoices, keys: [String: String] = [:], environment: String? = "sk-z") throws -> ModelPlan {
@@ -69,7 +71,7 @@ struct ModelPlanTests {
         #expect(!vision.problems.isEmpty)
     }
 
-    @Test("能看图的默认值 = 多模态开着且两个模型名相同", arguments: [
+    @Test("能看图的默认值 = 多模态开着且两个模型名相同;没有视觉模型算不同", arguments: [
         (true, "glm-5.3-flash", "glm-5.3-flash", true),
         (true, "glm-5.3", "glm-5.3-flash", false),
         (false, "glm-5.3-flash", "glm-5.3-flash", false),
@@ -78,13 +80,92 @@ struct ModelPlanTests {
         #expect(ModelPreferences.defaultBrainSeesImages(multimodal: multimodal, brain: brain, vision: vision) == expected)
     }
 
-    @Test("决策模型配置带上地址与名字;装出来的视觉模型只在要 look 时给")
-    func assembly() throws {
-        let endpoint = try ModelEndpoint.parse("https://api.example.com/v1").get()
-        let config = AppEnvironment.brainConfig(apiKey: "k", endpoint: endpoint, model: "m")
-        #expect(config.baseURL == endpoint.requestURL)
-        #expect(config.model == "m")
-        #expect(try plan(choices(sees: false, multimodal: false)).models().vision == nil)
-        #expect(try plan(choices(sees: true)).models().vision != nil)
+    @Test("生效的视觉模型名:填了照用;没填时智谱与单独的视觉地址用默认名,第三方同地址没有")
+    func effectiveVisionName() throws {
+        let other = try ModelEndpoint.parse("https://api.example.com/v1").get()
+        func name(_ stored: String, _ address: String, _ brain: ModelEndpoint?) -> String? {
+            ModelPreferences.effectiveVisionModel(stored: stored, visionEndpointText: address, brainEndpoint: brain)
+        }
+        #expect(name("eyes", "", other) == "eyes")
+        #expect(name("", "", .default) == ModelPreferences.defaultVision)
+        #expect(name("", "https://v.example.com/v1", other) == ModelPreferences.defaultVision)
+        #expect(name("", " ", other) == nil)
+        #expect(!ModelPreferences.defaultBrainSeesImages(multimodal: true, brain: ModelPreferences.defaultVision, vision: nil))
+    }
+
+    // MARK: - 装出来的客户端实际发出什么
+
+    private struct Sent: Equatable {
+        let url: String
+        let authorization: String
+        let model: String
+    }
+
+    private final class Wire: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests: [Sent] = []
+
+        /// 取走到目前为止发出的请求
+        func drain() -> [Sent] {
+            lock.withLock {
+                defer { requests = [] }
+                return requests
+            }
+        }
+
+        var transport: OpenAICompatibleClient.Transporting {
+            { request in
+                let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                self.lock.withLock {
+                    self.requests.append(Sent(url: request.url?.absoluteString ?? "",
+                                              authorization: request.value(forHTTPHeaderField: "Authorization") ?? "",
+                                              model: body?["model"] as? String ?? ""))
+                }
+                let lines = AsyncThrowingStream<String, Error> { continuation in
+                    continuation.yield(#"data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"#)
+                    continuation.yield("data: [DONE]")
+                    continuation.finish()
+                }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (lines, response)
+            }
+        }
+    }
+
+    private let textOnly = ModelRequest(system: "s", items: [.user("hi")])
+    private let withImage = ModelRequest(system: "s", items: [.observation(Observation(text: "屏幕", imageJPEG: Data([1])))])
+
+    /// 依次发:无图决策、带图决策、look;返回三次实际发出的东西(没装 look 时第三项缺)
+    private func wireTraffic(_ plan: ModelPlan) async throws -> [Sent] {
+        let wire = Wire()
+        let models = plan.models(transport: wire.transport)
+        _ = try await models.brain.complete(textOnly)
+        _ = try await models.brain.complete(withImage)
+        if let vision = models.vision { _ = try await vision.complete(withImage) }
+        return wire.drain()
+    }
+
+    @Test("单独的视觉模型:无图发决策地址,带图与 look 发视觉地址、视觉 key、视觉名字")
+    func wireSeparateVision() async throws {
+        let url = "https://v.example.com/v1"
+        let sent = try await wireTraffic(try plan(choices(visionURL: url, sees: false), keys: [url: "sk-v"]))
+        let brain = Sent(url: ModelEndpoint.default.requestURL.absoluteString, authorization: "Bearer sk-z", model: "brain")
+        let eyes = Sent(url: url + "/chat/completions", authorization: "Bearer sk-v", model: "eyes")
+        #expect(sent == [brain, eyes, eyes])
+    }
+
+    @Test("能看图:三类请求都发决策模型")
+    func wireBrainSees() async throws {
+        let url = "https://api.example.com/v1"
+        let sent = try await wireTraffic(try plan(choices(brainURL: url, sees: true), keys: [url: "sk-t"]))
+        let brain = Sent(url: url + "/chat/completions", authorization: "Bearer sk-t", model: "brain")
+        #expect(sent == [brain, brain, brain])
+    }
+
+    @Test("没有视觉模型:带图决策也发决策模型,不装 look")
+    func wireNoVision() async throws {
+        let sent = try await wireTraffic(try plan(choices(sees: false, multimodal: false)))
+        let brain = Sent(url: ModelEndpoint.default.requestURL.absoluteString, authorization: "Bearer sk-z", model: "brain")
+        #expect(sent == [brain, brain])
     }
 }

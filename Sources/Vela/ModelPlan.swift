@@ -14,6 +14,7 @@ struct ModelChoices {
     let brainEndpointText: String
     let visionEndpointText: String
     let brainModel: String
+    /// 用户填的原文,可以为空
     let visionModel: String
     let brainSeesImages: Bool
     let multimodal: Bool
@@ -21,7 +22,7 @@ struct ModelChoices {
     static var current: ModelChoices {
         ModelChoices(brainEndpointText: ModelPreferences.endpointText,
                      visionEndpointText: ModelPreferences.visionEndpointText,
-                     brainModel: ModelPreferences.brainModel, visionModel: ModelPreferences.visionModel,
+                     brainModel: ModelPreferences.brainModel, visionModel: ModelPreferences.storedVisionModel,
                      brainSeesImages: ModelPreferences.brainSeesImages, multimodal: ModelPreferences.multimodal)
     }
 }
@@ -73,12 +74,15 @@ struct ModelPlan {
     }
 
     private mutating func planVision(_ choices: ModelChoices, brain: ModelTarget, keys: ModelKeyResolver) {
+        guard let model = ModelPreferences.effectiveVisionModel(
+            stored: choices.visionModel, visionEndpointText: choices.visionEndpointText,
+            brainEndpoint: brain.endpoint) else { return }
         look = .unconfigured
         let text = choices.visionEndpointText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let visionEndpoint = text.isEmpty ? brain.endpoint : endpoint(text, "视觉模型") else { return }
         let found = visionEndpoint.origin == brain.endpoint.origin ? brain.key : key(for: visionEndpoint, keys)
         guard let visionKey = found else { return }
-        let target = ModelTarget(endpoint: visionEndpoint, key: visionKey, model: choices.visionModel)
+        let target = ModelTarget(endpoint: visionEndpoint, key: visionKey, model: model)
         imageRoute = .vision(target)
         look = .target(target)
     }
@@ -98,35 +102,39 @@ struct ModelPlan {
         return resolved.key
     }
 
-    /// 决策模型与看图模型的客户端。思考强度等决策配置在带图请求换模型时照带,地址、key、名字换成视觉的
-    func models() -> (brain: any LanguageModel, vision: (any LanguageModel)?) {
+    /// 决策模型与看图模型的客户端。思考强度等决策配置在带图请求换模型时照带,地址、key、名字换成视觉的。
+    /// `transport` 是单测用的注入点:核对实际发出的地址、key、模型名
+    func models(transport: @escaping OpenAICompatibleClient.Transporting = OpenAICompatibleClient.urlSessionTransport)
+        -> (brain: any LanguageModel, vision: (any LanguageModel)?) {
         guard let brain else { return (UnconfiguredModel(), nil) }
-        let text = Self.decisionClient(brain)
+        let text = Self.decisionClient(brain, transport)
         let image: (any LanguageModel)?
         switch imageRoute {
         case .brain: image = text
-        case .vision(let target): image = Self.decisionClient(target)
+        case .vision(let target): image = Self.decisionClient(target, transport)
         case .none: image = nil
         }
         let vision: (any LanguageModel)?
         switch look {
         case .off: vision = nil
         case .unconfigured: vision = UnconfiguredModel()
-        case .target(let target): vision = Self.lookClient(target)
+        case .target(let target): vision = Self.lookClient(target, transport)
         }
         return (ImageRoutingModel(text: text, image: image), vision)
     }
 
-    private static func decisionClient(_ target: ModelTarget) -> OpenAICompatibleClient {
-        OpenAICompatibleClient(config: AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint,
-                                                                  model: target.model))
+    private static func decisionClient(_ target: ModelTarget,
+                                       _ transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
+        let config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model)
+        return OpenAICompatibleClient(config: config, transport: transport)
     }
 
     /// look / read_image 是一问一答:不带思考强度与思考回传
-    private static func lookClient(_ target: ModelTarget) -> OpenAICompatibleClient {
+    private static func lookClient(_ target: ModelTarget,
+                                   _ transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
         var config = OpenAICompatibleClient.Config(apiKey: target.key, baseURL: target.endpoint.requestURL)
         config.model = target.model
         config.maxTokens = ModelPreferences.maxOutputTokens
-        return OpenAICompatibleClient(config: config)
+        return OpenAICompatibleClient(config: config, transport: transport)
     }
 }

@@ -42,6 +42,10 @@ struct ModelEndpointTests {
         "https://api.example.com/v1#frag", "https://api.example.com/v1#", "http://api.example.com/v1",
         "http://192.168.1.3:8000/v1", "http://localhost.evil.com/v1", "https://api.exa mple.com/v1",
         "https://open.bigmodel%2ecn/v1", "https://api.example.com:0/v1", "https://api.example.com:70000/v1",
+        "https://a.com:99999999999999999999/v1", "https://[::1]:99999999999999999999/v1",
+        "https://api.example.com/v1?key=abc", "https://api.example.com/v1?API_KEY=abc", "https://api.example.com/v1?api-key=abc",
+        "https://api.example.com/v1?apikey=abc", "https://api.example.com/v1?x=1&Token=abc",
+        "https://api.example.com/v1?access_token=abc", "https://api.example.com/v1?secret=abc",
     ])
     func rejected(input: String) {
         guard case .failure(let problem) = ModelEndpoint.parse(input) else {
@@ -65,6 +69,13 @@ struct ModelEndpointTests {
     ])
     func glm(input: String, expected: Bool) throws {
         #expect(try parsed(input).isGLM == expected)
+    }
+
+    @Test("回环主机认得出")
+    func loopback() throws {
+        #expect(try parsed("http://[::1]:1/v1").isLoopback)
+        #expect(try parsed("https://localhost/v1").isLoopback)
+        #expect(try !parsed("https://api.example.com/v1").isLoopback)
     }
 
     @Test("默认是智谱地址")

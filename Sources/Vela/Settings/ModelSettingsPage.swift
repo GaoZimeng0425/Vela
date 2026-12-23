@@ -9,25 +9,47 @@ struct ModelSettingsPage: View {
     @AppStorage(ModelPreferences.effortKey) private var effort = ModelPreferences.defaultEffort
     @AppStorage(ModelPreferences.carryReasoningKey) private var carryReasoning = ModelPreferences.defaultCarryReasoning
     @AppStorage(ModelPreferences.multimodalKey) private var multimodal = true
-    @AppStorage(ModelPreferences.visionKey) private var vision = ModelPreferences.defaultVision
+    /// 空串 = 没填过(实际用哪个见 `ModelPreferences.effectiveVisionModel`)
+    @AppStorage(ModelPreferences.visionKey) private var vision = ""
     @AppStorage(ModelPreferences.contextWindowKey) private var contextWindow = ModelPreferences.defaultContextWindow
     @AppStorage(ModelPreferences.maxOutputTokensKey) private var maxOutputTokens = ModelPreferences.defaultMaxOutputTokens
     /// 没设置过是 nil,按模型名与多模态开关推默认值(见 `ModelPreferences.defaultBrainSeesImages`)
     @AppStorage(ModelPreferences.brainSeesImagesKey) private var seesImagesChoice: Bool?
 
-    @State private var brainAddress = ModelAddressFieldModel(stored: ModelPreferences.endpointText) {
-        UserDefaults.standard.set($0, forKey: ModelPreferences.endpointKey)
+    @State private var brainAddress: ModelAddressFieldModel
+    @State private var visionAddress: ModelAddressFieldModel
+    @State private var brainKeyField: ModelKeyFieldModel
+    @State private var visionKeyField: ModelKeyFieldModel
+
+    /// `resolver` 可注入:离屏出图与预览用内存替身,不碰真钥匙串
+    init(resolver: ModelKeyResolver = .live(), defaults: UserDefaults = .standard) {
+        func address(_ key: String, _ emptyMeaning: String) -> ModelAddressFieldModel {
+            ModelAddressFieldModel(stored: defaults.string(forKey: key) ?? "", emptyMeaning: emptyMeaning) {
+                defaults.set($0, forKey: key)
+            }
+        }
+        _brainAddress = State(initialValue: address(ModelPreferences.endpointKey, "默认的智谱地址"))
+        _visionAddress = State(initialValue: address(ModelPreferences.visionEndpointKey, "与决策模型相同"))
+        _brainKeyField = State(initialValue: ModelKeyFieldModel(resolver: resolver))
+        _visionKeyField = State(initialValue: ModelKeyFieldModel(resolver: resolver))
     }
-    @State private var visionAddress = ModelAddressFieldModel(stored: ModelPreferences.visionEndpointText) {
-        UserDefaults.standard.set($0, forKey: ModelPreferences.visionEndpointKey)
-    }
-    @State private var brainKeyField = ModelKeyFieldModel(resolver: .live())
-    @State private var visionKeyField = ModelKeyFieldModel(resolver: .live())
 
     private var seesImages: Bool {
         seesImagesChoice ?? ModelPreferences.defaultBrainSeesImages(
             multimodal: multimodal, brain: brain.isEmpty ? ModelPreferences.defaultBrain : brain,
-            vision: vision.isEmpty ? ModelPreferences.defaultVision : vision)
+            vision: effectiveVision)
+    }
+
+    private var effectiveVision: String? {
+        ModelPreferences.effectiveVisionModel(stored: vision, visionEndpointText: visionAddress.stored,
+                                              brainEndpoint: brainEndpoint)
+    }
+
+    private var visionModelHint: String {
+        if effectiveVision == nil { return "填这个地址上能看图的模型名;不填 = 不看图" }
+        let usesGLM = visionEndpoint?.isGLM == true
+        return usesGLM ? "不填用 \(ModelPreferences.defaultVision)"
+            : "填这个地址上能看图的模型名;不填会用 \(ModelPreferences.defaultVision)"
     }
 
     private var brainEndpoint: ModelEndpoint? { brainAddress.endpoint(whenEmpty: .default) }
@@ -45,7 +67,8 @@ struct ModelSettingsPage: View {
         Form {
             Section {
                 TextField("决策模型", text: $brain)
-                ModelAddressRow(title: "接口地址", hint: "OpenAI 兼容接口的基址或完整地址;留空用智谱", model: brainAddress)
+                ModelAddressRow(title: "接口地址", hint: "OpenAI 兼容接口的基址或完整地址;留空用智谱",
+                                placeholder: ModelEndpoint.defaultText, model: brainAddress)
                 ModelKeyRow(title: "API key", model: brainKeyField)
                 Toggle("能看图", isOn: Binding(get: { seesImages }, set: { seesImagesChoice = $0 }))
                 Picker("思考强度", selection: $effort) {
@@ -58,7 +81,10 @@ struct ModelSettingsPage: View {
                 Text("决策(文本轮)")
             } footer: {
                 Text("听到指令后做决策的模型,如 glm-5.3、glm-5.3-flashx、glm-5-turbo;思考强度影响速度与深谋。"
-                     + (brainEndpoint?.isGLM == false ? "这个地址不是智谱:思考强度与思考参数不发。" : "")
+                     + (brainEndpoint?.isGLM == false
+                        ? "这个地址不是智谱:思考强度不发;对方返回过的思考在「思考回传」开着时仍会带回,接口不认就关掉它;"
+                          + "单次输出上限要不超过那个模型的上限。"
+                        : "")
                      + (seesImages ? "能看图:look、read_image 和带截图的请求都用它。" : "")
                      + (carryReasoning
                         ? "思考回传:每次请求把模型之前想过的内容原样带回,让它接着上一步想;多带的思考占不到输入的 1%。"
@@ -95,6 +121,8 @@ struct ModelSettingsPage: View {
         .onAppear { showKeyTargets() }
         .onChange(of: brainEndpoint) { showKeyTargets() }
         .onChange(of: visionEndpoint) { showKeyTargets() }
+        // 在视觉块里填了地址,同样把「能看图」定下来(见 `pinned`)
+        .onChange(of: visionAddress.stored) { seesImagesChoice = false }
     }
 
     private func showKeyTargets() {
@@ -106,8 +134,12 @@ struct ModelSettingsPage: View {
         Section {
             Toggle("启用多模态(视觉)", isOn: pinned($multimodal))
             if multimodal {
-                TextField("视觉模型", text: pinned($vision))
-                ModelAddressRow(title: "视觉接口地址", hint: "留空 = 与决策模型相同", model: visionAddress)
+                Hinted(hint: visionModelHint) {
+                    TextField("视觉模型", text: pinned($vision),
+                              prompt: Text(effectiveVision == nil ? "不填 = 不看图" : ModelPreferences.defaultVision))
+                }
+                ModelAddressRow(title: "视觉接口地址", hint: "留空 = 与决策模型相同",
+                                placeholder: "与决策模型相同", model: visionAddress)
                 if let visionEndpoint, visionEndpoint.origin == brainEndpoint?.origin {
                     Text("与决策模型同一来源,共用上面的 key。")
                         .font(DesignTokens.Typography.caption)
@@ -120,7 +152,7 @@ struct ModelSettingsPage: View {
             Text("视觉")
         } footer: {
             Text(multimodal
-                 ? "look 工具看截图用的多模态模型,如 glm-5.3-flash。"
+                 ? (effectiveVision == nil ? "还没有视觉模型:look 工具不装,指点截的图也不发。" : "look 工具看截图用的多模态模型。")
                  : "已关闭:look 工具从目录摘除,大脑纯文本决策(靠屏幕观察的文字版),指点截的图也不发。")
         }
     }

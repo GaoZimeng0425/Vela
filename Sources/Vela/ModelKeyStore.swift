@@ -10,7 +10,7 @@ enum ModelKeyError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .empty: return "还没填 key"
-        case .invalidCharacters: return "key 里有空格、换行或看不见的字符,检查一下是不是多粘了东西"
+        case .invalidCharacters: return "key 只能是英文字母、数字和半角符号;检查一下是不是多粘了空格、换行或别的字"
         }
     }
 
@@ -32,8 +32,7 @@ struct ModelKeyStore: Sendable {
     func save(_ input: String, for endpoint: ModelEndpoint) throws {
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw ModelKeyError.empty }
-        let banned = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
-        guard !key.unicodeScalars.contains(where: banned.contains) else { throw ModelKeyError.invalidCharacters }
+        guard key.unicodeScalars.allSatisfy({ (0x21...0x7E).contains($0.value) }) else { throw ModelKeyError.invalidCharacters }
         try store.upsert(KeychainItem(account: Self.account(for: endpoint),
                                       label: "Vela 模型 API key(\(endpoint.origin))", data: Data(key.utf8)))
     }
@@ -76,6 +75,11 @@ struct ModelKeyResolver: Sendable {
         ModelKeyResolver(keys: ModelKeyStore(store: keychain), takeEnvironmentKey: { APIKeys.zai })
     }
 
+    /// 这个来源有没有环境变量 / ~/.zshrc 的退路 key(钥匙串里存了之后,那一行就用不上了)
+    func hasEnvironmentKey(for endpoint: ModelEndpoint) -> Bool {
+        endpoint.origin == ModelEndpoint.default.origin && environmentKey != nil
+    }
+
     func resolve(_ endpoint: ModelEndpoint) -> ModelKeyResolution {
         var problem: String?
         do {
@@ -85,7 +89,7 @@ struct ModelKeyResolver: Sendable {
         } catch {
             problem = "读不到 \(endpoint.origin) 的模型 key:\(ModelKeyError.describe(error))"
         }
-        let fallback = endpoint.origin == ModelEndpoint.default.origin ? environmentKey : nil
+        let fallback = hasEnvironmentKey(for: endpoint) ? environmentKey : nil
         return ModelKeyResolution(key: fallback, source: fallback == nil ? nil : .environment, problem: problem)
     }
 }

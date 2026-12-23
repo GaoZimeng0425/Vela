@@ -37,9 +37,6 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <!-- 纯菜单栏 app:无 Dock 图标、不抢焦点(与代码里的 accessory 策略双保险) -->
     <key>LSUIElement</key><true/>
-    <!-- 本机的模型服务走 http(设置里只许本机回环用 http),ATS 要放行本地网络 -->
-    <key>NSAppTransportSecurity</key>
-    <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <!-- TCC 用法声明:缺任一项,首次启麦克风/语音识别直接崩溃 -->
     <key>NSMicrophoneUsageDescription</key>
     <string>Vela 需要使用麦克风来听写你的语音。</string>

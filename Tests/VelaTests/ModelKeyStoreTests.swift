@@ -62,7 +62,7 @@ struct ModelKeyStoreTests {
         #expect(try keys.storedKey(for: try endpoint("https://a.example.com/v1")) == "sk-a")
     }
 
-    @Test("空的、中间带空白或控制字符的拒绝,什么也不存", arguments: ["", "   ", "sk a", "sk\nb", "sk\u{0007}b", "sk\u{200B}b"])
+    @Test("空的、中间带空白或控制字符的拒绝,什么也不存", arguments: ["", "   ", "sk a", "sk\nb", "sk\u{0007}b", "sk\u{200B}b", "sk-中文", "sk-é", "ｓk", "sk\u{7F}"])
     func invalid(key: String) {
         let keychain = MemoryKeychain()
         #expect(throws: ModelKeyError.self) { try ModelKeyStore(store: keychain).save(key, for: zhipu) }

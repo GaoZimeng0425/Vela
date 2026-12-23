@@ -108,8 +108,10 @@ public struct OpenAICompatibleClient: LanguageModel {
             var body = ""
             for try await line in lines.prefix(50) { body += line }
             // 上下文超长单独报:循环据此强制压缩后重发(ADR-0024 4.8 第 3 条)
-            if ContextOverflowMatcher.matches(status: response.statusCode, body: body) { throw ContextWindowExceeded(detail: body) }
-            throw ModelError.http(response.statusCode, body, retryAfter: Self.retryAfter(response))
+            if ContextOverflowMatcher.matches(status: response.statusCode, body: body) {
+                throw ContextWindowExceeded(detail: scrubbed(body))
+            }
+            throw ModelError.http(response.statusCode, scrubbed(body), retryAfter: Self.retryAfter(response))
         }
 
         var accumulator = StreamAccumulator()
@@ -127,8 +129,8 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
         if let endpointError = accumulator.endpointError {
             // 只在还没推出任何文字增量时才认作超长:已经推出去的话,循环强制压缩后重发会让流式文字在面板上重复一遍
-            if !emittedText, ContextOverflowMatcher.matches(body: endpointError) { throw ContextWindowExceeded(detail: endpointError) }
-            throw ModelError.badResponse("端点报错:\(endpointError)")
+            if !emittedText, ContextOverflowMatcher.matches(body: endpointError) { throw ContextWindowExceeded(detail: scrubbed(endpointError)) }
+            throw ModelError.badResponse("端点报错:\(scrubbed(endpointError))")
         }
         // 结束原因异常的回复:被安全策略拦截的一律不用,这类回复里的调用绝不能拿去执行。
         // 输出被截断的照常交付,带上结束原因 `.length`(ADR-0026 4.2)——调用留不留由循环定(全部不留),已写完的文字是产出
@@ -151,6 +153,17 @@ public struct OpenAICompatibleClient: LanguageModel {
         return ModelReply(message: message, usage: accumulator.usage,
                           finish: accumulator.finishReason.map(ModelFinishReason.init(wire:)))
     }
+
+    /// 服务器回的文字进错误之前先把自己的 key 换掉:错误会上面板,也会作为工具结果进模型。
+    /// 不到 8 个字符的不换:那是给不校验 key 的本机服务随便填的,换了反而把错误码这些打碎
+    private func scrubbed(_ text: String) -> String {
+        guard config.apiKey.count >= Self.shortestSecretKey else { return text }
+        // JSON 里斜杠可能转义成 \/
+        return [config.apiKey, config.apiKey.replacingOccurrences(of: "/", with: "\\/")]
+            .reduce(text) { $0.replacingOccurrences(of: $1, with: "〔API key〕") }
+    }
+
+    private static let shortestSecretKey = 8
 
     /// 服务器要求等多久再试(`Retry-After` 响应头:秒数,或一个时间点):没给、认不得为 nil。
     /// 秒数最多按一天算:再大没有意义,原样换算成时长会溢出崩溃
@@ -296,10 +309,11 @@ public struct OpenAICompatibleClient: LanguageModel {
         }
     }
 
-    /// URLSession 真传输(逐行)。
+    /// URLSession 真传输(逐行)。重定向一律不跟:307 / 308 会把整段对话原样发给对方指定的主机,3xx 按 HTTP 错误报
     @Sendable public static func urlSessionTransport(_ request: URLRequest) async throws
         -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse) {
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let session = request.url.map(session(for:)) ?? .shared
+        let (bytes, response) = try await session.bytes(for: request, delegate: RedirectRefuser())
         guard let http = response as? HTTPURLResponse else {
             throw ModelError.transportFailed("非 HTTP 响应")
         }
@@ -315,6 +329,27 @@ public struct OpenAICompatibleClient: LanguageModel {
             continuation.onTermination = { _ in task.cancel() }
         }
         return (lines, http)
+    }
+}
+
+extension OpenAICompatibleClient {
+    /// 本机回环的请求不经系统代理(代理到不了本机的服务,还会看到请求内容),别的主机走共享会话
+    static func session(for url: URL) -> URLSession {
+        ModelEndpoint.isLoopback(host: url.host) ? loopbackSession : .shared
+    }
+
+    private static let loopbackSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.connectionProxyDictionary = [:]
+        return URLSession(configuration: configuration)
+    }()
+}
+
+/// 任务级代理:任何重定向都不跟
+private final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 
