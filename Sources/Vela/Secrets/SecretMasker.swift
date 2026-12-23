@@ -1,0 +1,153 @@
+import Foundation
+import Memory
+import SecretVault
+import Synchronization
+
+/// 密钥与引用的对换处(ADR-0040):进模型的文本在这里把密钥换成 `⟦secret:N⟧`,执行工具时在这里取回真值。
+/// 所有 agent 共用一个:主 Agent 看到的引用写进派活说明,干活 Agent 照样解得开。
+actor SecretMasker {
+    /// 一段文本最多认几遍:值里夹着别的密钥时,先换掉里面的,外面那层要再认一遍
+    private static let passLimit = 4
+    /// 真值里还夹着引用时最多往里解几层
+    private static let nestingLimit = 4
+    private static let cacheLimit = 4_000
+    /// 更长的不留(命令的整份输出):只会来一次
+    private static let cachedLengthLimit = 32 * 1024
+
+    /// 一段文本里最多新存这么多条,再多的换成占位符:请求日志里成千上万个令牌没有一条是用户要用的
+    private static let newPerText = 50
+    /// 一段文本里一次冒出这么多条新的,就当是日志里的,不像是用户要用的
+    private static let bulkFrom = 6
+
+    private let vault: any SecretVault
+    /// 写盘那一道也要查它,在锁里而不在 actor 里:写盘是同步的,等不了
+    private nonisolated let shared = Mutex(KnownSecrets())
+    private var known: KnownSecrets { shared.withLock { $0 } }
+    /// 换过的文本:历史每次请求都整份重发,不重算。认出新密钥时,旧文本里含着它的那几条作废
+    private var cache: [String: String] = [:]
+    /// 认出过几条新密钥:一份请求换到一半认出了新的,前面换过的部分要再来一遍
+    private(set) var discoveries = 0
+    /// 还没存、不知道几号的密钥先拿它占位;金库发不到这么大的号
+    private static let standIn = SecretRef.openingMark + String(repeating: "9", count: 18) + SecretRef.closingMark
+
+    init(vault: any SecretVault) {
+        self.vault = vault
+    }
+
+    // MARK: - 真值 → 引用
+
+    /// 把认得出的密钥换成引用;存不进金库的换成占位符——宁可模型用不了,也不把真值发出去
+    func mask(_ text: String) async -> String {
+        guard !text.isEmpty else { return text }
+        if let known = cache[text] { return known }
+        var stored = true
+        var budget = Self.newPerText
+        for _ in 0..<Self.passLimit {
+            let (result, unknown) = scan(text, taking: budget)
+            if unknown.isEmpty {
+                remember(result, for: text)
+                return result
+            }
+            for value in unknown {
+                guard await store(value, bulk: unknown.count >= Self.bulkFrom) else { stored = false; break }
+            }
+            guard stored else { break }
+            budget -= unknown.count
+        }
+        return known.replacingBare(in: SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
+            Self.readsVariable(value) ? nil : known[value]?.text ?? SecretRedactor.placeholder
+        })
+    }
+
+    /// 认一遍:先按规则认(键名、前缀都还在原处),再在剩下的地方找见过的。认识的换成引用,没见过的记下来
+    /// (先拿一个引用的样子占位,规则接着往下走的路子与真换时一样)
+    private func scan(_ text: String, taking budget: Int) -> (result: String, unknown: [String]) {
+        var unknown: [String] = []
+        let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
+            if let ref = known[value] { return ref.text }
+            if Self.readsVariable(value) { return nil }
+            // 夹着占位的:里面那条存好之后,下一遍再认外面这层
+            if value.contains(Self.standIn) || unknown.contains(value) { return Self.standIn }
+            guard unknown.count < budget else { return SecretRedactor.placeholder }
+            unknown.append(value)
+            return Self.standIn
+        }
+        return (known.replacingBare(in: result), unknown)
+    }
+
+    /// 写盘前的最后一道:见过的密钥换成引用,再按规则抹。不管从哪条路混进来的(界面元素的名字、状态块),
+    /// 见过的都不会明文落盘;规则只认得有键名、有前缀的
+    nonisolated func redactForDisk(_ text: String) -> String {
+        SecretRedactor.redact(shared.withLock { $0 }.replacingBare(in: text))
+    }
+
+    /// 整个值就是 `$VELA_SECRET_1`:这是取密钥的写法,不是密钥。值里还有别的字就不算
+    private static func readsVariable(_ value: String) -> Bool {
+        value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
+    }
+
+    private func store(_ value: String, bulk: Bool) async -> Bool {
+        if known[value] != nil { return true }
+        do {
+            let ref = try await vault.store(value, label: "对话里认出来的")
+            // 等金库的时候别的文本可能也认出了它:先存好的那个算数
+            guard known[value] == nil else { return true }
+            shared.withLock { $0 = $0.adding(value, ref, bulk: bulk) }
+            discoveries += 1
+            // 只有含着它(或它的一截)的要重算
+            cache = cache.filter { !KnownSecrets.mentions(value, in: $0.key) }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func remember(_ result: String, for text: String) {
+        guard text.utf8.count <= Self.cachedLengthLimit else { return }
+        if cache.count >= Self.cacheLimit { cache = [:] }
+        cache[text] = result
+    }
+
+    // MARK: - 引用 → 真值
+
+    /// 取一个引用的真值;真值里还夹着引用的一并解开。金库里没有(Vela 重启过)为 nil
+    func value(of ref: SecretRef) async -> String? {
+        guard var value = (try? await vault.resolve(ref)) ?? nil else { return nil }
+        shared.withLock { [value] in $0 = $0.using(value) }
+        for _ in 0..<Self.nestingLimit {
+            let inner = SecretRef.all(in: value)
+            guard !inner.isEmpty else { return value }
+            guard case .found(let values) = await values(of: inner, nested: false) else { return nil }
+            value = SecretRef.replacing(in: value) { values[$0] }
+        }
+        return SecretRef.all(in: value).isEmpty ? value : nil
+    }
+
+    enum Lookup {
+        case found([SecretRef: String])
+        case missing([SecretRef])
+    }
+
+    /// 取一批引用的真值;缺一个就报缺了哪些,不给一半
+    func values(of refs: [SecretRef]) async -> Lookup {
+        await values(of: refs, nested: true)
+    }
+
+    private func values(of refs: [SecretRef], nested: Bool) async -> Lookup {
+        var found: [SecretRef: String] = [:]
+        for ref in refs {
+            found[ref] = nested ? await value(of: ref) : (try? await vault.resolve(ref)) ?? nil
+        }
+        let missing = refs.filter { found[$0] == nil }
+        return missing.isEmpty ? .found(found) : .missing(missing)
+    }
+}
+
+/// 引用对应的密钥不在了:金库里会话类的条目只活到 Vela 退出
+struct SecretGone: Error, LocalizedError, Equatable {
+    let refs: [SecretRef]
+
+    var errorDescription: String? {
+        "\(refs.map(\.text).joined(separator: "、")) 对应的密钥已经不在了(Vela 重启过就会这样),这一步没有执行。请用户把密钥再说一遍"
+    }
+}

@@ -5,6 +5,7 @@ import Transcriber
 import ComputerUse
 import StatusSurface
 import Permissions
+import SecretVault
 import Session
 import Speaker
 import UsageStats
@@ -201,16 +202,18 @@ final class AppEnvironment: ObservableObject {
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
         // 名称/强度/多模态开关来自设置(工单 10,ModelPreferences);无 key 装「一用就报错」占位;
         // 多模态关 → vision 传 nil,look 从工具目录摘除(纯文本决策)。
+        // 密钥不进模型(ADR-0040):两个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
+        let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
         let brainModel: any LanguageModel
         let visionModel: (any LanguageModel)?
         if let key = APIKeys.zai {
-            brainModel = OpenAICompatibleClient(config: Self.brainConfig(apiKey: key))
+            brainModel = MaskingModel(inner: OpenAICompatibleClient(config: Self.brainConfig(apiKey: key)), masker: secrets)
             if ModelPreferences.multimodal {
                 var visionConfig = OpenAICompatibleClient.Config(apiKey: key)
                 visionConfig.model = ModelPreferences.visionModel
                 visionConfig.visionModel = nil
                 visionConfig.maxTokens = ModelPreferences.maxOutputTokens
-                visionModel = OpenAICompatibleClient(config: visionConfig)
+                visionModel = MaskingModel(inner: OpenAICompatibleClient(config: visionConfig), masker: secrets)
             } else {
                 visionModel = nil
             }
@@ -235,13 +238,15 @@ final class AppEnvironment: ObservableObject {
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) },  // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
-            scripts: ShellScriptRunner(announce: scriptSandboxAnnounce),
+            scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)),
             vision: visionModel, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) },  // 票 D1:定向查询
             context: contextState,
             // 对话窗口发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正):发往前台的动作之前,
             // 前台不是动作目标就先等用户停手、把它切过来
             foreground: .live(target: actionTarget))
+        // 参数里的引用在门控里面、动手前一刻换成真值(挂上来的 MCP 工具由 MCPMounting 同样包一层)
+        let workerTools = SecretResolvingTools(inner: toolRegistry, masker: secrets)
         // 会话核心(ADR-0033):~/.vela/sessions 下一场会话一个 JSONL——主 Agent 的对话、干活任务、听写都在这里;
         // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
         let sessionsRoot = VelaHome.url("sessions")
@@ -252,7 +257,7 @@ final class AppEnvironment: ObservableObject {
         let sessions: AgentSessions
         do {
             // 会话记录落盘前抹密钥(ADR-0024 4.9 第 13 条同一套规则,ADR-0033 第 12 节):只在写盘这一处
-            sessions = try AgentSessions(root: sessionsRoot, warnings: reportSessionProblem, textRedactor: SecretRedactor.redact)
+            sessions = try AgentSessions(root: sessionsRoot, warnings: reportSessionProblem, textRedactor: { secrets.redactForDisk($0) })
         } catch {
             reportSessionProblem("会话目录建不出来,这次启动的对话不会保存:\(error)")
             sessions = AgentSessions()
@@ -309,7 +314,8 @@ final class AppEnvironment: ObservableObject {
         // MCP 客户端(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
         // 出了事记日志并用状态浮窗提示(同类 30 秒内只弹一次)
         let mcp = MCPMounting(configURL: VelaHome.url("mcp.json"),
-                              namedVariables: APIKeys.zai.map { [APIKeys.zaiVariable: $0] } ?? [:]) { text in notice.announce(.error(text, area: .node)) }
+                              namedVariables: APIKeys.zai.map { [APIKeys.zaiVariable: $0] } ?? [:],
+                              wrapping: { SecretResolvingTools(inner: $0, masker: secrets) }) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp
         self.skills = skills
@@ -332,10 +338,11 @@ final class AppEnvironment: ObservableObject {
         let startupLoad = triggerReloader.reloadRoutes()
         let initialTable = routeLoader.current
         do {
-            // 落库前抹密钥(ADR-0023 第 11 节):与记忆、会话记录同一套规则(SecretRedactor);hub 内存里的流转仍是原值,
-            // 节点取件与查询读回的是占位符。旧数据不回溯。
-            let eventStore = try EventStore(url: VelaHome.url("events.sqlite"), textRedactor: SecretRedactor.redact)
-            self.eventHub = EventHub(store: eventStore, routes: initialTable, onProblem: reportEventProblem)
+            // 外来的事件先把认出来的密钥换成引用(ADR-0040),节点读回的就是引用;落库时再抹一遍兜底(ADR-0023 第 11 节):
+            // 只看长相的裸长串、金库存不进去的,盘上是占位符。旧数据不回溯。
+            let eventStore = try EventStore(url: VelaHome.url("events.sqlite"), textRedactor: { secrets.redactForDisk($0) })
+            self.eventHub = EventHub(store: eventStore, routes: initialTable, onProblem: reportEventProblem,
+                                     preparing: { await secrets.mask($0) })
         } catch {
             // 不拿内存库兜底:没落盘就不投递。hub 照常构造,但所有事件拒收并报错
             reportEventProblem(.error("事件日志打不开,事件不会被处理:\(error)", area: .storage))
@@ -398,14 +405,17 @@ final class AppEnvironment: ObservableObject {
         // 文本优先:观察平时不带图;只有用户指点的截图(PointingScreenshots)在下一次观察带一次。
         // 快照器经动作目标看(任务有目标就看目标),与动作对同一个应用
         let pointingScreenshots = PointingScreenshots()
-        let workerSensors = ScreenSensor(snapshot: { await snapshotter.capture() },
-                                         screenshot: { [pointingScreenshots] in await pointingScreenshots.take() })
+        let workerSensors = MaskingSensor(
+            inner: ScreenSensor(snapshot: { await snapshotter.capture() },
+                                screenshot: { [pointingScreenshots] in await pointingScreenshots.take() }),
+            masker: secrets)  // 入账之前就换,会话记录里也没有真值
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
         let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner = { profile in
             WorkerAgentRunner(
-                profile: profile, model: brainModel, tools: mcp.tools(for: profile, local: toolRegistry),
+                profile: profile, model: brainModel,
+                tools: mcp.tools(for: profile, local: workerTools),
                 sensors: workerSensors, approvals: approvals, permissions: permissionState,
                 // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
                 frontmostBundleID: { actionTarget.bundleID ?? "" },
@@ -423,7 +433,7 @@ final class AppEnvironment: ObservableObject {
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
                 // 后台命令(ADR-0039):每件任务一份登记处,run_script 放后台的命令记在这里,任务结束全部终止
-                backgroundScripts: { ScriptJobs(runner: ShellScriptRunner(announce: scriptSandboxAnnounce)) })
+                backgroundScripts: { ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce))) })
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
@@ -432,6 +442,7 @@ final class AppEnvironment: ObservableObject {
         let main = MainAgentRunner(
             profile: mainProfile,
             // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
+            // 它自己的工具(派活、记笔记)不填真值:派活说明里留着引用,干活 Agent 动手时才换
             model: brainModel, tools: mcp.tools(for: mainProfile, local: mainTools), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions,  // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)

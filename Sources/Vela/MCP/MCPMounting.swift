@@ -11,17 +11,22 @@ final class MCPMounting: @unchecked Sendable {
     private let sink: ProblemSink
     private let loader: MCPConfigLoader
     private let notice: @Sendable (String) -> Void
+    /// 挂上来的 MCP 工具外面再套什么(装配根给:引用换真值)。放在这里:开工、/reload 重建工具目录都经 `tools(for:local:)`
+    private let wrapping: @Sendable (any ToolExecuting) -> any ToolExecuting
     private let lock = NSLock()
     /// 上次报过的 mcp.json 问题(同一批不重复报)
     private var reportedConfigProblems: [String] = []
 
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
     /// stderr 的最后几行只记日志。`namedVariables`:mcp.json 里写了 `${变量}` 才给的(模型 key 走这里,不进 server 继承的环境)
-    init(configURL: URL, namedVariables: [String: String] = [:], notice: @escaping @Sendable (String) -> Void) {
+    init(configURL: URL, namedVariables: [String: String] = [:],
+         wrapping: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
+         notice: @escaping @Sendable (String) -> Void) {
         let sink = ProblemSink()
         self.sink = sink
         loader = MCPConfigLoader(url: configURL)
         self.notice = notice
+        self.wrapping = wrapping
         var options = MCPClient.Options()
         options.namedVariables = namedVariables
         client = MCPClient(options: options, onProblem: { problem in
@@ -66,7 +71,7 @@ final class MCPMounting: @unchecked Sendable {
     func tools(for profile: AgentProfile, local: any ToolExecuting) -> any ToolExecuting {
         guard !profile.mcpServers.isEmpty else { return local }
         let mounted = client.tools(servers: profile.mcpServers, config: { [self] in loadConfig() })
-        return CombinedTools([local, mounted])
+        return CombinedTools([local, wrapping(mounted)])
     }
 
     /// 重新加载的结果(/reload 的摘要用)

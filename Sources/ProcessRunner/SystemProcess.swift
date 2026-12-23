@@ -27,6 +27,7 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         executable: String,
         arguments: [String],
         currentDirectory: URL? = nil,
+        environment: [String: String] = [:],
         mergeOutput: Bool = false,
         killGrace: Duration = SystemProcess.defaultKillGrace,
         outputLimitBytes: Int = SystemProcess.defaultOutputLimitBytes
@@ -38,6 +39,10 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectory
+        // 额外给的并进继承来的那一份;没有额外的就不设,照系统默认继承
+        if !environment.isEmpty {
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe ?? stdoutPipe
