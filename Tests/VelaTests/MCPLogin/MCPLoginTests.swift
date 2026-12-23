@@ -280,6 +280,27 @@ struct MCPLoginTests {
         await rig.close()
     }
 
+    @Test("授权页打开之前取消,或到了时限:不再往下走,之后浏览器也不会冒出来;再点一次能走完", arguments: [
+        "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/register",
+    ], [MCPLoginError.cancelled, .timedOut])
+    func stopsBeforeBrowser(at step: String, ending: MCPLoginError) async throws {
+        let rig = try await rig(loginTimeout: ending == .timedOut ? .seconds(1) : .seconds(30)), gate = DispatchSemaphore(value: 0), turn = Turn()
+        rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
+        let login = Task { await rig.mounting.logIn("lab") }
+        #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count == 1 })
+        if ending == .cancelled { login.cancel() }
+        guard case .failure(let error)? = await TestWaits.value(login, within: .seconds(10)) else { Issue.record("没有停下来"); return }
+        #expect(error == ending)
+        let registered = rig.world.service.requests("/register").count
+        gate.signal()
+
+        // 没停住的话,它比从头再来的这一次先走到打开浏览器
+        try await rig.mounting.logIn("lab").get()
+        #expect(rig.browser.opened.count == 1)
+        #expect(rig.world.service.requests("/register").count == registered + 1)
+        await rig.close()
+    }
+
     // MARK: 退出、换地址、自己写了请求头的
 
     @Test("退出登录:钥匙串里那一条没了;跑着的 agent 再调,得到要登录的说明,不开浏览器")
