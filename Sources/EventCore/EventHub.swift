@@ -62,31 +62,33 @@ public actor EventHub {
     /// 外部入口:只给事件源与组装根用(节点只有产出句柄)。
     /// 返回盖过章的事件;重复、被拒或没能落盘返回 nil(没落盘的不派发、不占序号,来源可重发)。
     /// 要分清重复与拒收的来源用 `submit`。
+    /// `parent`:接在哪条事件后面。只给组装根用——替没收尾的一步补一条结果(重启后补发的失败,ADR-0024 4.6 第 6 条),
+    /// 根序号继承它、深度 +1,和当时经产出句柄交回的一样;不给 = 入口事件,自成一条链
     @discardableResult
-    public func receive(_ event: SourceEvent, from source: String) async -> SubscriberEvent? {
-        await submit(event, from: source).recorded
+    public func receive(_ event: SourceEvent, from source: String, after parent: SubscriberEvent? = nil) async -> SubscriberEvent? {
+        await submit(event, from: source, after: parent).recorded
     }
 
     /// 外部入口,结果分三种:写进了、重复、拒收(行为与 receive 相同,只是不把后两种混成 nil)
     @discardableResult
-    public func submit(_ event: SourceEvent, from source: String) async -> IntakeOutcome {
-        guard let preparing else { return take(event, from: source) }
+    public func submit(_ event: SourceEvent, from source: String, after parent: SubscriberEvent? = nil) async -> IntakeOutcome {
+        guard let preparing else { return take(event, from: source, after: parent) }
         let previous = lastIntake
         let intake = Task {
             _ = await previous?.value
-            return take(await preparing(event), from: source)
+            return take(await preparing(event), from: source, after: parent)
         }
         lastIntake = intake
         return await intake.value
     }
 
-    private func take(_ event: SourceEvent, from source: String) -> IntakeOutcome {
+    private func take(_ event: SourceEvent, from source: String, after parent: SubscriberEvent?) -> IntakeOutcome {
         guard admitsInput(event, from: source) else { return .refused }
         if routes.declares(node: source, produces: event.type) == false {
             report(.warning("入口 \(source) 交来的「\(event.type)」不在它声明的 produces 里,已拒收(id \(event.id))", area: .intake))
             return .refused
         }
-        return record(event, source: source, hops: 0, rootSeq: nil)
+        return record(event, source: source, after: parent)
     }
 
     /// 重新拿回一次投递的产出句柄:重启后接着处理上次进程收下、还没读的输入时用(句柄随上一个进程没了,
@@ -109,7 +111,7 @@ public actor EventHub {
             report(.warning("节点 \(node) 产出的「\(event.type)」没有收下:\(reason)(id \(event.id),触发事件 #\(parent.seq))", area: .intake))
             return .refused
         }
-        return record(event, source: node, hops: parent.hops + 1, rootSeq: parent.rootSeq)
+        return record(event, source: node, after: parent)
     }
 
     /// 信任边界(ADR-0023 第 7 条):input.* 只收 voice、keyboard 交来的;入口与产出句柄两条路都查,
@@ -123,7 +125,8 @@ public actor EventHub {
         return true
     }
 
-    private func record(_ event: SourceEvent, source: String, hops: Int, rootSeq: Int?) -> IntakeOutcome {
+    /// 深度与根序号只在这里推算:接在 `parent` 后面的深度 +1、根序号继承,没有 `parent` 的自己是根
+    private func record(_ event: SourceEvent, source: String, after parent: SubscriberEvent?) -> IntakeOutcome {
         guard let store else {
             report(.error("事件日志打不开,事件不会被处理(来源 \(source),类型 \(event.type)):\(unavailableReason ?? "")",
                           area: .storage))
@@ -132,7 +135,7 @@ public actor EventHub {
         let targets = routes.targets(forType: event.type, source: source)
         let stamped: SubscriberEvent?
         do {
-            stamped = try store.append(event, source: source, hops: hops, rootSeq: rootSeq,
+            stamped = try store.append(event, source: source, hops: parent.map { $0.hops + 1 } ?? 0, rootSeq: parent?.rootSeq,
                                        recordedAt: Date().timeIntervalSince1970, targets: targets)
         } catch {
             report(.error("事件没能写进日志库,没有投递(来源 \(source),类型 \(event.type),id \(event.id)):\(error)",
