@@ -45,8 +45,9 @@ vela_format() {
   fi
   # 不能用 --quiet(连违规位置一起吞掉),这里只留带行号的行;一条都没有(超时、
   # 工具本身报错)就原样打出来。
-  printf '%s\n' "$vf_out" | VELA_PREFIX="$vf_dir/" perl -ne '
-    s/\Q$ENV{VELA_PREFIX}\E//g;
+  # macOS 的 /var 是 /private/var 的链接,swiftformat 报的是不带 /private 的那种,两种都剥。
+  printf '%s\n' "$vf_out" | VELA_PREFIX="${vf_dir#/private}/" perl -ne '
+    s/(?:\/private)?\Q$ENV{VELA_PREFIX}\E//g;
     push @all, $_;
     if (/^(.+?\.swift):\d+:\d+: /) { (my $q = $1) =~ s/\x27/\x27\\\x27\x27/g; $files{"\x27$q\x27"} = 1; print }
     END {
