@@ -22,7 +22,7 @@ struct AppMenu: View {
             chatButton
             TaskPanelMenu(settings: env.taskPanel.settings)
             startOverButton
-            settingsButton
+            SettingsMenuButton()
             quitButton
         }
         .registersSettingsOpener() // 对话窗口的 /settings、/model 经它打开设置
@@ -84,15 +84,6 @@ struct AppMenu: View {
         }
     }
 
-    private var settingsButton: some View {
-        Button {
-            SettingsWindow.open(openWindow)
-        } label: {
-            Label("设置…", systemImage: "gearshape")
-        }
-        .keyboardShortcut(",")
-    }
-
     private var statsText: Label<Text, Image>? {
         guard totalStats.sessions > 0 else { return nil }
         let saved = env.stats.estimatedMinutesSaved(totalStats)
@@ -114,6 +105,26 @@ struct AppMenu: View {
     private var quitButton: some View {
         Button("退出 Vela") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+}
+
+/// 应用主菜单里的「设置…」:对话窗口或设置窗口在前台时(应用切成了普通应用),Cmd+逗号 由它接。
+/// 菜单栏图标的下拉菜单没展开时,那里面的快捷键没人接
+struct SettingsCommands: Commands {
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) { SettingsMenuButton() }
+    }
+}
+
+/// 「设置…」:菜单栏图标的下拉菜单与应用主菜单共用。走对话窗口 /settings 用的那个打开器,设置窗口开着就提到前面
+struct SettingsMenuButton: View {
+    var body: some View {
+        Button {
+            AppEnvironment.settingsOpener.open(at: nil)
+        } label: {
+            Label("设置…", systemImage: "gearshape")
+        }
+        .keyboardShortcut(",")
     }
 }
 

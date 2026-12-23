@@ -1,0 +1,83 @@
+import AppKit
+import SessionCore
+@testable import Session
+@testable import Vela
+
+/// 对话窗口的样子与摆法几套测试共用的道具:一段你来我往的对话,和一扇真的(默认不上屏的)对话窗口
+@MainActor
+enum ChatWindowFixture {
+    static func makeVoice() -> ChatVoiceInput {
+        let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
+                                             agent: AgentAssemblyTests.HoldingDictation())
+        return ChatVoiceInput(transcriber: AgentAssemblyTests.Transcriber(""), coordinator: coordinator,
+                              onText: { _ in }, onError: { _ in })
+    }
+
+    /// `rounds` 个来回,每句都占两三行:滚动之后顶栏与输入卡片底下都压着字
+    static func conversation(rounds: Int) throws -> ChatFeed {
+        let store = SessionStore()
+        let registry = SessionProjectionRegistry(store: store)
+        let inboxHandle = try registry.register(InboxProjection())
+        let chatHandle = try registry.register(ChatProjection())
+        let session = try store.create("chat-look-\(UUID().uuidString.prefix(8))")
+        for index in 0..<rounds {
+            let said = PointingMessage.render(transcript: "第 \(index) 句:把昨天那份周报的要点整理出来,发到群里之前先给我看一眼", pointed: [])
+            let body = EventInputLabel.render(source: .text, title: "u\(index)", body: said)
+            try session.append(.userMessage(UserMessage(id: "u\(index)", content: [.text(TextBlock(text: body))], source: .user)),
+                               surfaceOp: .append)
+            let answer = "整理好了,一共三条:进度、风险、下周安排。第 \(index) 版放在桌面的「周报」文件夹里,看过之后说一声再发。"
+            let reply = SessionCore.AssistantMessage(id: "r\(index)", content: [.text(TextBlock(text: answer))],
+                                                     source: ModelMessageSource(provider: "p", model: "m"))
+            try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: 1, message: reply, stream: [])),
+                               surfaceOp: .append)
+        }
+        let feed = ChatFeed()
+        try feed.follow(session, chat: chatHandle, inbox: inboxHandle, registry: registry)
+        return feed
+    }
+
+    /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置
+    static func withWindow<Result>(feed: ChatFeed, size: NSSize, permissions: PermissionOptions? = nil,
+                                   _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
+        _ = NSApplication.shared
+        let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let controller = ChatWindowController(feed: feed, voice: makeVoice(), permissions: permissions,
+                                              pinDefaults: UserDefaults(suiteName: suite)!) { _ in }
+        let window = controller.makeWindow()
+        defer {
+            window.close()
+            UserDefaults.standard.removeObject(forKey: "NSWindow Frame VelaChatWindow") // 位置的自动保存名是写死的生产名
+        }
+        window.setContentSize(size)
+        window.contentView?.layoutSubtreeIfNeeded()
+        return try await body(controller, window)
+    }
+
+    struct NoList: Error {}
+
+    /// 消息列表看得见的那一块(铺满整扇窗口),给离屏出图用。不拿整扇窗口出图:顶栏的过渡由系统渐隐,
+    /// 离屏渲染画不出来,顶栏以下会整片空白;直接画列表自己,滚到哪儿照样看得出
+    static func list(in window: NSWindow) throws -> NSView {
+        window.contentView?.layoutSubtreeIfNeeded()
+        let lists = scrollViews(in: window).filter { !($0.view.documentView is NSTextView) }
+        guard let list = lists.max(by: { $0.frame.height < $1.frame.height }) else { throw NoList() }
+        return list.view.contentView
+    }
+
+    /// 窗口里所有的滚动视图与它们看得见的范围(原点在窗口左上角)。
+    /// 取看得见的:挨着标题栏的滚动视图会自己往标题栏底下多伸一截,那一截被外壳裁掉,内容也没跟着挪
+    static func scrollViews(in window: NSWindow) -> [(view: NSScrollView, frame: CGRect)] {
+        guard let root = window.contentView else { return [] }
+        var found: [(NSScrollView, CGRect)] = []
+        func walk(_ view: NSView) {
+            if let scroll = view as? NSScrollView {
+                let frame = scroll.convert(scroll.visibleRect.intersection(scroll.bounds), to: nil)
+                found.append((scroll, CGRect(x: frame.minX, y: root.bounds.height - frame.maxY, width: frame.width, height: frame.height)))
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(root)
+        return found
+    }
+}

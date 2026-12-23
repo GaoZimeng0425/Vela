@@ -190,22 +190,23 @@ extension AppEnvironment: ComposerCommandTarget {
     }
 }
 
-/// 从 AppKit 那侧(对话窗口)打开设置窗口:设置是 SwiftUI 的 Window 场景,openWindow 只在场景里的视图拿得到,
+/// 打开设置窗口的唯一一条路:对话窗口的 /settings、/model 与两处菜单的「设置…」都走它。
+/// 设置是 SwiftUI 的 Window 场景,openWindow 只在场景里的视图拿得到,
 /// 菜单栏的图标与菜单一出现就把它登记到这里(`registersSettingsOpener()`)。还没登记时什么都不做
 @MainActor
 final class SettingsOpener {
-    private var openWindow: OpenWindowAction?
+    private var openWindow: (@MainActor (SettingsPage?) -> Void)?
 
-    func register(_ openWindow: OpenWindowAction) {
+    func register(_ openWindow: @escaping @MainActor (SettingsPage?) -> Void) {
         self.openWindow = openWindow
     }
 
     func open(at page: SettingsPage?) {
         guard let openWindow else {
-            DebugLog.write("对话窗口要打开设置,但菜单栏场景还没登记 openWindow:这次没打开")
+            DebugLog.write("要打开设置,但菜单栏场景还没登记 openWindow:这次没打开")
             return
         }
-        SettingsWindow.open(openWindow, at: page)
+        openWindow(page)
     }
 }
 
@@ -219,7 +220,7 @@ private struct SettingsOpenerRegistration: ViewModifier {
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
-        content.onAppear { AppEnvironment.settingsOpener.register(openWindow) }
+        content.onAppear { AppEnvironment.settingsOpener.register { SettingsWindow.open(openWindow, at: $0) } }
     }
 }
 
