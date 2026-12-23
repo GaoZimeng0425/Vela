@@ -86,7 +86,7 @@ public final class SpinDetection: Sendable {
     @discardableResult
     public init(_ events: LoopEvents) {
         events.on("空转识别") { [count] (_: RunDidStart) in count.reset() }
-        events.on("空转识别") { [count] (event: InputDidArrive) -> AddedEntries in
+        events.on("空转识别") { [count] (_: InputDidArrive) -> AddedEntries in
             count.reset()
             return .noOpinion
         }

@@ -65,7 +65,8 @@ internal final class RealAXSystem: AXSystemProviding {
         AXUIElementSetMessagingTimeout(systemWide, 1.0)
         var focused: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focused)
-        guard status == .success, let ref = focused else { return nil }
+        guard status == .success, let ref = focused, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        // swiftlint:disable:next force_cast - 上面的 guard 核过 CFGetTypeID
         let axElement = ref as! AXUIElement
         AXUIElementSetMessagingTimeout(axElement, 1.0)
         return AXElementBox(RealAXElement(element: axElement))

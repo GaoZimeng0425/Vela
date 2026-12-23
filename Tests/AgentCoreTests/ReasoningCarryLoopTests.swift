@@ -56,7 +56,7 @@ struct ReasoningCarryLoopTests {
         var beat = ScriptedBeat(reply: reply)
         beat.deltas = []
         let events = LoopEvents()
-        events.on("精简") { (event: ReplyWillRecord) -> ReplyEdit in
+        events.on("精简") { (_: ReplyWillRecord) -> ReplyEdit in
             ReplyEdit(AssistantMessage(text: "看一下", calls: [], reasoning: "挂钩自己编的"))
         }
         let model = ScriptedLoopModel([beat, .say("好")])

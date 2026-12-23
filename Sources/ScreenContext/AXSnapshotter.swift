@@ -465,6 +465,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
+        // swiftlint:disable:next force_cast - 上面的 guard 核过 CFGetTypeID
         return (value as! AXUIElement)
     }
 
@@ -593,6 +594,7 @@ struct LiveAXReader: AXTreeReading {
             children = Self.mergedChildren(
                 children: values[9], visibleChildren: values[12], rows: values[13], contents: values[14]
             ).compactMap { child -> AXUIElement? in
+                // swiftlint:disable:next force_cast - 同一行先核 CFGetTypeID
                 CFGetTypeID(child) == AXUIElementGetTypeID() ? (child as! AXUIElement) : nil
             }
         }
@@ -652,7 +654,9 @@ struct LiveAXReader: AXTreeReading {
         var point = CGPoint.zero
         var extent = CGSize.zero
         guard let position, let size, isAXValue(position), isAXValue(size),
+              // swiftlint:disable:next force_cast - isAXValue 核过 CFGetTypeID
               AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              // swiftlint:disable:next force_cast - isAXValue 核过 CFGetTypeID
               AXValueGetValue(size as! AXValue, .cgSize, &extent)
         else { return .zero }
         return CGRect(origin: point, size: extent)

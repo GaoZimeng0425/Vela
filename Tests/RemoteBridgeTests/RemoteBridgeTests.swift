@@ -2,7 +2,6 @@ import Darwin
 import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
-import RemoteBridge
 import RemoteBridgeProto
 import TestWaits
 import Testing

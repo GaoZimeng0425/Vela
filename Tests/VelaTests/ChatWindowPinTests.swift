@@ -94,7 +94,9 @@ struct ChatWindowPinTests {
         try withDefaults { defaults in
             let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
                                                   pinDefaults: defaults) { _ in }
-            #expect(controller.makeWindow() === controller.makeWindow())
+            let first = controller.makeWindow()
+            let second = controller.makeWindow()
+            #expect(first === second)
         }
     }
 

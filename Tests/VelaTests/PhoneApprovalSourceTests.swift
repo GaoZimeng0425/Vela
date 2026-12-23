@@ -47,7 +47,7 @@ struct PhoneApprovalSourceTests {
         func show(_ taskID: String, reason: String, alwaysScope: String? = nil) async throws -> TaskCardApprover.Pending {
             let rule = alwaysScope.map { AlwaysRule(key: "k-\(taskID)", scope: $0) }
             let waiting = Task { await approvals.approver(for: taskID).approve(reason: reason, alwaysRule: rule) }
-            guard let _ = await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) else {
+            guard await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) != nil else {
                 waiting.cancel()
                 Issue.record("卡没挂出来")
                 throw CancellationError()

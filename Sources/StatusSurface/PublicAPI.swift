@@ -44,7 +44,7 @@ extension StatusPresenting {
     /// 不关心它的实现(测试替身):没有这个按钮
     public var onGateAlways: GateAlwaysOption? {
         get { nil }
-        set {}
+        set { _ = newValue }
     }
 }
 
