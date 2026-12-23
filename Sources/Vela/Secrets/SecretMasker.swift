@@ -25,6 +25,8 @@ actor SecretMasker {
     private var known: KnownSecrets { shared.withLock { $0 } }
     /// 换过的文本:历史每次请求都整份重发,不重算。认出新密钥时,旧文本里含着它的那几条作废
     private var cache: [String: String] = [:]
+    /// 上面那份是盯着几条的时候算的
+    private var cacheRevision = 0
     /// 认出过几条新密钥:一份请求换到一半认出了新的,前面换过的部分要再来一遍
     private(set) var discoveries = 0
     /// 还没存、不知道几号的密钥先拿它占位;金库发不到这么大的号
@@ -34,11 +36,21 @@ actor SecretMasker {
         self.vault = vault
     }
 
+    /// 盯着 Vela 自己用的一条密钥:哪天它从命令输出里冒出来,没有键名、没有前缀也认得出。请求头的值只盯令牌那一截
+    nonisolated func watch(_ value: String) {
+        guard let token = value.split(separator: " ").last else { return }
+        shared.withLock { $0 = $0.watching(String(token)) }
+    }
+
     // MARK: - 真值 → 引用
 
     /// 把认得出的密钥换成引用;存不进金库的换成占位符——宁可模型用不了,也不把真值发出去
     func mask(_ text: String) async -> String {
         guard !text.isEmpty else { return text }
+        if known.watchRevision != cacheRevision {
+            cache = [:]
+            cacheRevision = known.watchRevision
+        }
         if let known = cache[text] { return known }
         var stored = true
         var budget = Self.newPerText
@@ -56,7 +68,7 @@ actor SecretMasker {
         }
         return known.replacingBare(in: SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             Self.readsVariable(value) ? nil : known[value]?.text ?? SecretRedactor.placeholder
-        })
+        }, hidingWatched: true)
     }
 
     /// 认一遍:先按规则认(键名、前缀都还在原处),再在剩下的地方找见过的。认识的换成引用,没见过的记下来
@@ -72,13 +84,15 @@ actor SecretMasker {
             unknown.append(value)
             return Self.standIn
         }
-        return (known.replacingBare(in: result), unknown)
+        // 盯着的露面了:也去领一个引用
+        let surfaced = known.surfacing(in: result).filter { !unknown.contains($0) }
+        return (known.replacingBare(in: result), unknown + surfaced)
     }
 
     /// 写盘前的最后一道:见过的密钥换成引用,再按规则抹。不管从哪条路混进来的(界面元素的名字、状态块),
     /// 见过的都不会明文落盘;规则只认得有键名、有前缀的
     nonisolated func redactForDisk(_ text: String) -> String {
-        SecretRedactor.redact(shared.withLock { $0 }.replacingBare(in: text))
+        SecretRedactor.redact(shared.withLock { $0 }.replacingBare(in: text, hidingWatched: true))
     }
 
     /// 整个值就是 `$VELA_SECRET_1`:这是取密钥的写法,不是密钥。值里还有别的字就不算

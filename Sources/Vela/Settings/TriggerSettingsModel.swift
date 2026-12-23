@@ -34,6 +34,26 @@ final class TriggerSettingsModel: ObservableObject {
         load.origin == .previous ? load.problems : []
     }
 
+    /// triggers.json 里还有几处密钥是明文
+    var plaintextSecretCount: Int { config.plaintextSecrets().count }
+
+    /// 用户点了「存进钥匙串」:把明文的都搬进去
+    func storeSecrets() async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await save(config, storing: Set(config.webhooks.map(\.name)))
+    }
+
+    /// 一个 Webhook 的密钥真值;读不出来带回原因
+    func secret(of webhook: WebhookTrigger) -> Result<String, ConfigFileSaveError> {
+        do {
+            guard let secret = try triggers.secret(of: webhook) else {
+                return .failure(.unwritable("钥匙串里没有「\(webhook.title ?? webhook.name)」的密钥,点「编辑」重新填一次"))
+            }
+            return .success(secret)
+        } catch {
+            return .failure(.unwritable(error.localizedDescription))
+        }
+    }
+
     /// 重载后换上(观察点转回主线程后调)
     func apply(_ load: TriggerConfigLoad) {
         self.load = load
@@ -46,10 +66,10 @@ final class TriggerSettingsModel: ObservableObject {
 
     /// 保存:写进了文件并换给了入口源才回 `.saved`,读回来的结果原样带出(写了却没采用的也在这里,页面照列问题);
     /// 没写成回 `.failure`,文件没动
-    func save(_ config: TriggerConfig) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+    func save(_ config: TriggerConfig, storing names: Set<String> = []) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
         saving = true
         defer { saving = false }
-        let result = await triggers.save(config)
+        let result = await triggers.save(config, storing: names)
         if case .success(let load) = result { self.load = load }
         return result
     }

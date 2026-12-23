@@ -78,6 +78,7 @@ private struct TriggerSettingsForm: View {
             Section {
                 ForEach(model.config.webhooks, id: \.name) { webhook in
                     WebhookRow(webhook: webhook, port: model.config.port,
+                               copySecret: { copySecret(of: webhook) },
                                edit: { editor = .webhook(webhook) },
                                remove: { removal = Removal(list: .webhooks, name: webhook.name, title: webhook.title ?? webhook.name) })
                 }
@@ -86,6 +87,11 @@ private struct TriggerSettingsForm: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("添加 Webhook…") { editor = .webhook(nil) }
+                PlaintextSecretsRow(file: "triggers.json", count: model.plaintextSecretCount, isSaving: model.saving) {
+                    Task {
+                        if case .failure(let error) = await model.storeSecrets() { failures = error.texts }
+                    }
+                }
             } header: {
                 Text("Webhook")
             } footer: {
@@ -132,7 +138,7 @@ private struct TriggerSettingsForm: View {
                             .foregroundStyle(DesignTokens.Colors.red)
                     }
                 } header: {
-                    Text("没有保存")
+                    Text("没有做成")
                 } footer: {
                     Text("文件没有动。")
                 }
@@ -177,10 +183,20 @@ private struct TriggerSettingsForm: View {
     }
 }
 
+extension TriggerSettingsForm {
+    private func copySecret(of webhook: WebhookTrigger) {
+        switch model.secret(of: webhook) {
+        case .success(let secret): Clipboard.copy(secret)
+        case .failure(let error): failures = error.texts
+        }
+    }
+}
+
 /// 清单里的一条:标题(没配就是名字)、一行等宽的细节、任务说明;右边是这一条自己的按钮,再是编辑与删除(`SettingsRow`)
 private struct WebhookRow: View {
     let webhook: WebhookTrigger
     let port: UInt16
+    let copySecret: () -> Void
     let edit: () -> Void
     let remove: () -> Void
 
@@ -190,7 +206,7 @@ private struct WebhookRow: View {
                     note: webhook.instruction, edit: edit, remove: remove) {
             Button("拷贝地址") { Clipboard.copy(webhook.url(port: port)) }
                 .controlSize(.small)
-            Button("拷贝密钥") { Clipboard.copy(webhook.secret) }
+            Button("拷贝密钥") { copySecret() }
                 .controlSize(.small)
                 .help("密钥放进剪贴板,贴到发送方的签名设置里")
         }

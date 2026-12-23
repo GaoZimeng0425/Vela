@@ -10,7 +10,7 @@ import Foundation
 ///   "port": 47800,                       // 可省;Webhook 只监听 127.0.0.1 的这个端口
 ///   "hosts": ["xxx.ngrok.app"],          // 可省;隧道转来的请求 Host 是这些域名时也认(默认只认 127.0.0.1、localhost)
 ///   "webhooks": [
-///     { "name": "github", "title": "GitHub", "instruction": "看看这次推送要不要处理", "secret": "至少 16 个字符" }
+///     { "name": "github", "title": "GitHub", "instruction": "看看这次推送要不要处理", "secret": "至少 16 个字符,或 ${keychain}" }
 ///   ],
 ///   "schedules": [
 ///     { "name": "brief", "title": "早报", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5] },
@@ -48,7 +48,7 @@ struct WebhookTrigger: Sendable, Equatable, CustomStringConvertible, CustomDebug
     let name: String
     let title: String?
     let instruction: String
-    let secret: String
+    let key: WebhookKey
 
     var eventType: String { "webhook.\(name)" }
 
@@ -104,9 +104,9 @@ extension TriggerConfig {
         config.hosts = reader.hosts(object["hosts"])
         config.webhooks = reader.items(object["webhooks"], key: "webhooks", allowed: ["name", "title", "instruction", "secret"]) { item, at, reader in
             let common = reader.common(item, at: at)
-            let secret = reader.secret(item["secret"], at: at)
-            guard let common, let secret else { return nil }
-            return WebhookTrigger(name: common.name, title: common.title, instruction: common.instruction, secret: secret)
+            let key = reader.key(item["secret"], at: at)
+            guard let common, let key else { return nil }
+            return WebhookTrigger(name: common.name, title: common.title, instruction: common.instruction, key: key)
         }
         config.schedules = reader.items(object["schedules"], key: "schedules",
                                         allowed: ["name", "title", "instruction", "at", "weekdays", "every"]) { item, at, reader in
@@ -236,11 +236,12 @@ private struct FieldReader {
         return (name, title, instruction)
     }
 
-    /// 密钥:去掉首尾空白后至少 16 个字符(原样保存,验签用原文)
-    mutating func secret(_ value: JSON?, at: String) -> String? {
+    /// 密钥:记号 `${keychain}`(真值在钥匙串里),或去掉首尾空白后至少 16 个字符(原样保存,验签用原文)
+    mutating func key(_ value: JSON?, at: String) -> WebhookKey? {
+        if value == .string(ConfigSecrets.mark) { return .keychain }
         if case .string(let text)? = value,
            text.trimmingCharacters(in: .whitespacesAndNewlines).count >= TriggerConfig.minimumSecretLength {
-            return text
+            return .plain(text)
         }
         problems.append("\(at) 的 secret 要是字符串,去掉首尾空白后至少 \(TriggerConfig.minimumSecretLength) 个字符")
         return nil

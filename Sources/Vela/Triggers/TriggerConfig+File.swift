@@ -45,7 +45,10 @@ private struct FileWebhook: Encodable {
         name = trigger.name
         title = trigger.title
         instruction = trigger.instruction
-        secret = trigger.secret
+        secret = switch trigger.key {
+        case .plain(let secret): secret
+        case .keychain: ConfigSecrets.mark
+        }
     }
 }
 

@@ -159,7 +159,8 @@ final class AppEnvironment: ObservableObject {
         sound: any FeedbackSounding = NSSoundFeedback(),
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner(),
-        modelKeychain: any KeychainStoring = SecItemKeychainStore(service: ModelKeyStore.service)
+        modelKeychain: any KeychainStoring = SecItemKeychainStore(service: ModelKeyStore.service),
+        configKeychain: any KeychainStoring = SecItemKeychainStore(service: ConfigSecrets.service)
     ) {
         // 全局热键:KeyboardShortcuts 注册用户在设置里录的组合(无需权限,ADR-0012)
         let hotkeyPrefs = HotkeyPreferences()
@@ -208,6 +209,10 @@ final class AppEnvironment: ObservableObject {
         let modelPlan = ModelPlan(choices: .current, keys: modelKeys)
         // 密钥不进模型(ADR-0040):每个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
         let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
+        // Vela 自己用的密钥没在对话里出现过,认不出来:先盯着,哪天从命令输出里冒出来照样换掉
+        let zaiKey = modelKeys.resolve(.default).key
+        (modelPlan.keys + [zaiKey].compactMap { $0 }).forEach { secrets.watch($0) }
+        let configSecrets = ConfigSecrets(store: configKeychain, onValue: { secrets.watch($0) })
         let (brainModel, visionModel) = modelPlan.models { MaskingModel(inner: $0, masker: secrets) }
         // 状态块(2026-11-10):会话级已知事实(已知应用/前台轨迹/已发现元素),
         // 工具回执写入、每轮现画 <vela:ctx> 经 runtimeContext 沉到请求尾部——电脑操作的干活 Agent 与工具注册表共用同一份
@@ -303,7 +308,8 @@ final class AppEnvironment: ObservableObject {
         // MCP 客户端(ADR-0018)与 skill 注入(ADR-0016 第 3 条):每件任务开工时现读 mcp.json 与 ~/.vela/skills。
         // 出了事记日志并用状态浮窗提示(同类 30 秒内只弹一次)
         let mcp = MCPMounting(configURL: VelaHome.url("mcp.json"),
-                              namedVariables: modelKeys.resolve(.default).key.map { [APIKeys.zaiVariable: $0] } ?? [:],
+                              namedVariables: zaiKey.map { [APIKeys.zaiVariable: $0] } ?? [:],
+                              secrets: configSecrets,
                               wrapping: { SecretResolvingTools(inner: $0, masker: secrets) }) { text in notice.announce(.error(text, area: .node)) }
         let skills = SkillMount(directory: VelaHome.url("skills")) { text in notice.announce(.error(text, area: .node)) }
         self.mcp = mcp
@@ -493,7 +499,7 @@ final class AppEnvironment: ObservableObject {
                 notice.reportLoad(load, tableName: routeTableName)
                 DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
             }, problem: { notice.announce($0) }, message: { [chatFeed] text in chatFeed.addNotice(text) }),
-            stateURL: VelaHome.url("schedule-state.json"))
+            stateURL: VelaHome.url("schedule-state.json"), secrets: configSecrets)
         self.triggers = triggers
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers)  // 接在启动那一次 report 之前
         // 停止(Esc / /stop / 手机上的 Stop 同一路):先建,手机的停止闭包接它

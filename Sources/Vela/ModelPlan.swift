@@ -60,6 +60,14 @@ struct ModelPlan {
     /// 要告诉用户的事:地址非法、钥匙串读失败
     private(set) var problems: [String] = []
 
+    /// 用到的 key(让换密钥那一层盯着)
+    var keys: [String] {
+        var targets = [brain].compactMap { $0 }
+        if case .vision(let target) = imageRoute { targets.append(target) }
+        if case .target(let target) = look { targets.append(target) }
+        return targets.map(\.key)
+    }
+
     init(choices: ModelChoices, keys: ModelKeyResolver) {
         guard let brainEndpoint = endpoint(choices.brainEndpointText.orDefaultEndpoint, "决策模型") else { return }
         guard let brainKey = key(for: brainEndpoint, keys) else { return }

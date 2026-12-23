@@ -65,7 +65,7 @@ struct WebhookEditor: View {
 
     init(model: TriggerSettingsModel, existing: WebhookTrigger?) {
         self.model = model
-        _draft = State(initialValue: WebhookDraft(existing: existing))
+        _draft = State(initialValue: WebhookDraft(existing: existing, stored: existing.flatMap { try? model.secret(of: $0).get() }))
         isExisting = existing != nil
     }
 
@@ -85,7 +85,7 @@ struct WebhookEditor: View {
                 TextField("任务说明", text: $draft.instruction, axis: .vertical)
                     .lineLimit(3...8)
             }
-            Hinted(hint: "至少 16 个字符。发送方用它给请求签名;换了密钥,发送方那边也要跟着换。") {
+            Hinted(hint: "至少 16 个字符,保存时存进钥匙串。发送方用它给请求签名;换了密钥,发送方那边也要跟着换。") {
                 HStack(spacing: DesignTokens.Spacing.sm) {
                     if showsSecret {
                         TextField("密钥", text: $draft.secret)
@@ -112,7 +112,7 @@ struct WebhookEditor: View {
     }
 
     private func save() async {
-        switch await model.save(candidate) {
+        switch await model.save(candidate, storing: [trimmedName]) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }

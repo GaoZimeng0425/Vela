@@ -29,17 +29,40 @@ struct KnownSecrets {
     private var entries: [Entry] = []
     /// 要找的写法,长的在前(短的可能是长的一截)
     private var needles: [(text: String, mark: String)] = []
+    /// 盯着的:Vela 自己用的密钥(模型 key、配置里的令牌),对话里还没出现过,所以没有引用。
+    /// 不先给引用:引用能换回真值,没露过面的号不该解得开
+    private(set) var watched: [String] = []
+    /// 盯过的不会被忘掉
+    private var pinned: Set<String> = []
+    /// 又盯上了几条:换过的文本要重算
+    var watchRevision: Int { pinned.count }
 
     subscript(value: String) -> SecretRef? { refs[value] }
+
+    /// 盯上一条。不像密钥的(本机服务随便填的 `ollama`)不盯:那是个会在正文里出现的词
+    func watching(_ value: String) -> KnownSecrets {
+        guard Self.standsOut(value), !pinned.contains(value) else { return self }
+        var next = self
+        next.pinned.insert(value)
+        if refs[value] == nil { next.watched.append(value) }
+        return next
+    }
+
+    /// 盯着的里面,这段文本里露面了的
+    func surfacing(in text: String) -> [String] {
+        watched.filter { Self.mentions($0, in: text) }
+    }
 
     /// 记下一条,返回新的一份。`bulk`:与一大批别的一起冒出来的,不像是用户要用的
     func adding(_ value: String, _ ref: SecretRef, bulk: Bool = false) -> KnownSecrets {
         var next = self
         next.refs[value] = ref
+        next.watched.removeAll { $0 == value }
         guard Self.standsOut(value) else { return next }
         next.entries.append(Entry(value: value, forms: Self.forms(of: value), mark: ref.text, bulk: bulk))
         if next.entries.count > Self.bareLimit {
-            next.entries.remove(at: next.entries.firstIndex(where: \.bulk) ?? 0)
+            let forgettable = next.entries.indices.filter { !next.pinned.contains(next.entries[$0].value) }
+            if let index = forgettable.first(where: { next.entries[$0].bulk }) ?? forgettable.first { next.entries.remove(at: index) }
         }
         next.rebuildNeedles()
         return next
@@ -62,9 +85,11 @@ struct KnownSecrets {
         forms(of: value).contains { has(form: $0, in: text) }
     }
 
-    /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰
-    func replacingBare(in text: String) -> String {
-        let present = needles.filter { Self.has(form: $0.text, in: text) }
+    /// 规则没认出来的地方再找一遍:整条的换成引用,截短的换成占位符。已经是引用的那几段不碰。
+    /// `hidingWatched`:盯着的、还没有引用的换成占位符(写盘、存不进金库时用:那两处给不了引用)
+    func replacingBare(in text: String, hidingWatched: Bool = false) -> String {
+        let hidden = hidingWatched ? watched.flatMap { value in Self.forms(of: value).map { (text: $0, mark: SecretRedactor.placeholder) } } : []
+        let present = (needles + hidden).filter { Self.has(form: $0.text, in: text) }
         guard !present.isEmpty else { return text }
         var result = ""
         var rest = text[...]
