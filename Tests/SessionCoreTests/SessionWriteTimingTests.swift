@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import SessionCore
 
 // 写得慢的报告(ADR-0024 4.7 第 8 条的「计时」在新落盘路径上):一批事件从进缓冲(直接追加的:排进变更链)
@@ -32,7 +33,7 @@ struct SessionWriteTimingTests {
     // MARK: 测试台
 
     private func makeRoot() -> URL {
-        FileManager.default.temporaryDirectory
+        TestTempRoot.url
             .appendingPathComponent("vela-write-timing-\(UUID().uuidString)", isDirectory: true)
     }
 

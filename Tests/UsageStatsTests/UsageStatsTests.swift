@@ -1,10 +1,11 @@
 import Foundation
 import Testing
+import TestTempRoot
 import UsageStats
 
 @Suite(.timeLimit(.minutes(1))) struct UsageStatsTests {
     private func tempURL() -> URL {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTempRoot.url
             .appendingPathComponent("vela-stats-\(UUID().uuidString)", isDirectory: true)
         return dir.appendingPathComponent("stats.json")
     }

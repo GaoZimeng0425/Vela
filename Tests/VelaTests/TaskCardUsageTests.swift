@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import AgentCore
 import SessionCore
 @testable import Session
@@ -111,7 +112,7 @@ struct TaskCardUsageTests {
     }
 
     private func tempSessions(_ name: String) throws -> (sessions: AgentSessions, root: URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-step-usage-\(name)-\(UUID().uuidString)")
+        let root = TestTempRoot.url.appendingPathComponent("vela-step-usage-\(name)-\(UUID().uuidString)")
         return (try AgentSessions(root: root) { _ in }, root)
     }
 

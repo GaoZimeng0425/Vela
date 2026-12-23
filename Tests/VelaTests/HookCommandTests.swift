@@ -4,6 +4,7 @@ import Foundation
 import MCPServer
 import ProcessRunner
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 跑命令那种钩子(ADR-0028 第 15 节):按事件名挂上、不连 server;事件载荷的 JSON 写在命令的标准输入上,
@@ -53,7 +54,7 @@ struct HookCommandTests {
     }
 
     private func make(_ reply: @escaping @Sendable (String) async throws -> ScriptResult) throws -> Kit {
-        let directory = FileManager.default.temporaryDirectory
+        let directory = TestTempRoot.url
             .appendingPathComponent("vela-hook-cmd-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let lab = Lab(reply: reply)
@@ -269,7 +270,7 @@ struct HookCommandTests {
 
     @Test("真 shell 冒烟:载荷经标准输入进命令,命令回的 skip 生效")
     func realShellSmoke() async throws {
-        let directory = FileManager.default.temporaryDirectory
+        let directory = TestTempRoot.url
             .appendingPathComponent("vela-hook-smoke-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }

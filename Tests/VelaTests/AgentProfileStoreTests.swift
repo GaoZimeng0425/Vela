@@ -3,13 +3,14 @@ import Foundation
 import Session
 import TaskBoard
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 用户定义的干活 Agent ~/.vela/agents/<id>.json(ADR-0016 第 1 条):解析、校验、同名覆盖内建、路由表认它。
 @Suite("AgentProfileStore", .timeLimit(.minutes(1)))
 struct AgentProfileStoreTests {
     private func tempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-agents-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-agents-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -186,7 +187,7 @@ struct AgentProfileStoreTests {
         let startup = BuiltinRoutes.startup(workers: kinds)
         let loader = RouteTableLoader(
             defaultTable: startup.table,
-            userTableURL: FileManager.default.temporaryDirectory.appendingPathComponent("vela-none-\(UUID().uuidString)/routes.json"),
+            userTableURL: TestTempRoot.url.appendingPathComponent("vela-none-\(UUID().uuidString)/routes.json"),
             rules: startup.rules)
         let load = loader.reload()
         #expect(load.problems.filter { $0.severity == .error }.isEmpty)  // 「路由成环」的警告照旧有,不算错

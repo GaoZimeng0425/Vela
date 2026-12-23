@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import Session
 @testable import TaskBoard
@@ -9,7 +10,7 @@ import Testing
 @Suite("SkillMentions", .timeLimit(.minutes(1)))
 struct SkillMentionsTests {
     private func tempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-main-skills-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-main-skills-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -118,7 +119,7 @@ struct SkillMentionsTests {
 
     @Test("一个 skill 都没有(目录不存在、只有坏文件):不加这段")
     func emptyCatalog() throws {
-        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("vela-none-\(UUID().uuidString)")
+        let missing = TestTempRoot.url.appendingPathComponent("vela-none-\(UUID().uuidString)")
         #expect(MainAgentSkills.catalog(SkillLibrary.load(from: missing)).isEmpty)
         let dir = try tempDirectory()
         try write("---\nname: broken\n---\n正文\n", to: dir.appendingPathComponent("broken.md"))

@@ -5,6 +5,7 @@ import SessionCore
 import Transcriber
 import StatusSurface
 import Testing
+import TestTempRoot
 
 // 主 Agent 的长期会话、干活 Agent 的运行、读路径这些测试共用的替身与小工具(ADR-0033 之后:断言读会话日志里的事件)。
 // 移植测试时把新写的共用替身放这里之前先想一下:好几个测试文件各自私有的替身不要往这里搬。
@@ -57,7 +58,7 @@ struct LedgerSilentTranscriber: Transcribing {
 /// 落到临时目录的一套会话核心(测试用)。交回这套与它的根目录;根目录名带随机后缀,几个测试互不相干。
 /// `textRedactor`:落盘抹密钥的抹除器(ADR-0033 第 12 节),不传原样
 func tempSessions(_ name: String = "sessions", textRedactor: (@Sendable (String) -> String)? = nil) throws -> (sessions: AgentSessions, root: URL) {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-\(name)-\(UUID().uuidString)")
+    let root = TestTempRoot.url.appendingPathComponent("vela-\(name)-\(UUID().uuidString)")
     return (try AgentSessions(root: root, warnings: { _ in }, textRedactor: textRedactor), root)
 }
 

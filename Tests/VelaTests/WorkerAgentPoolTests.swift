@@ -1,6 +1,7 @@
 import Foundation
 import MCPServer
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
@@ -214,7 +215,7 @@ struct WorkerAgentPoolTests {
     // MARK: - MCP 出了问题让该知道的知道(2026-12-21,ADR-0018)
 
     private func mcpMounting() -> MCPMounting {
-        let url = FileManager.default.temporaryDirectory
+        let url = TestTempRoot.url
             .appendingPathComponent("vela-pool-mcp-\(UUID().uuidString)").appendingPathComponent("mcp.json")
         return MCPMounting(configURL: url) { _ in }
     }

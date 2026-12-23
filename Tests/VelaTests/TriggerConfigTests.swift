@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 入口配置 ~/.vela/triggers.json(ADR-0024 4.10 第 3 条):解析、校验、文件权限、沿用上一份有效的。
@@ -162,7 +163,7 @@ struct TriggerConfigTests {
     // MARK: - 读文件
 
     private func tempFile(_ text: String?, mode: Int = 0o600) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-triggers-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-triggers-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("triggers.json")
         if let text {

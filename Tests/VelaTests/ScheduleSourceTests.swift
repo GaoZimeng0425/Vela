@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import EventCore
 @testable import Vela
@@ -352,7 +353,7 @@ struct ScheduleSourceTests {
     func statePersists() async throws {
         // 状态文件放进自己的子目录:打开时会枚举它所在的目录清残留,直接放在系统临时目录的根上时,
         // 那里攒了几万个条目(2026-12-18 本机 4.2 万个),一次枚举约 1 秒、占着主线程,整套里排在后面的等待全被拖住
-        let home = FileManager.default.temporaryDirectory
+        let home = TestTempRoot.url
             .appendingPathComponent("vela-schedule-home-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -386,7 +387,7 @@ struct ScheduleSourceTests {
     @Test("状态文件的位置上是目录或坏文件:当没有记录(各项从现在起算),不崩")
     func unreadableState() async throws {
         // 多套一层目录:打开时会枚举 url 所在的目录,dir 的上一级不能是系统临时目录的根(理由见 statePersists)
-        let home = FileManager.default.temporaryDirectory
+        let home = TestTempRoot.url
             .appendingPathComponent("vela-schedule-home-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -400,7 +401,7 @@ struct ScheduleSourceTests {
 
     @Test("写失败(改名的目标是个非空目录):报 unwritable,不留临时文件;父目录不在就建成 700")
     func regularFileWrite() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-rf-\(UUID().uuidString)")
+        let root = TestTempRoot.url.appendingPathComponent("vela-rf-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let nested = root.appendingPathComponent("home/state.json")
         try RegularFile.write(Data("{}".utf8), to: nested)

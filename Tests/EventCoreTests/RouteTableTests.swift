@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import EventCore
 
@@ -241,7 +242,7 @@ struct RouteTableTests {
 
     @Test("目录监视:用户表被新建、替换都会触发重载;无关文件不触发")
     func watcherTriggersReload() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-routes-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("routes.json")
         let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
@@ -269,7 +270,7 @@ struct RouteTableTests {
 extension RouteTableTests {
     @Test("运行中热重载读到坏表:hub 装的是改坏之前那份用户表,不是默认表、也不是坏表")
     func hotReloadBadTableKeepsPreviousInHub() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-routes-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-routes-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("routes.json")
         let good = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])

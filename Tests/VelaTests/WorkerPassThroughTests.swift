@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
@@ -71,7 +72,7 @@ struct WorkerPassThroughTests {
 
     @Test("一条入口直通两种干活 Agent,进程在跑时退出:重启后两件各补一条「进程重启」的失败")
     func twoWorkersRestart() async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vela-pass-\(UUID().uuidString).sqlite")
+        let url = TestTempRoot.url.appendingPathComponent("vela-pass-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
         let routes = Self.table(to: ["desktop", "rewrite"])
         let model = Model([WorkerAgentPoolTests.say("不会到")], holding: [1, 2])
@@ -119,7 +120,7 @@ struct WorkerPassThroughTests {
 
     @Test("任务档案与翻记录只取说明:会话记录读回的说明、翻记录的行里都没有外来正文")
     func archiveExcludesMaterial() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vela-pass-j-\(UUID().uuidString)")
+        let directory = TestTempRoot.url.appendingPathComponent("vela-pass-j-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let sessions = try AgentSessions(root: directory) { _ in }
         let model = Model([WorkerAgentPoolTests.say("好")])

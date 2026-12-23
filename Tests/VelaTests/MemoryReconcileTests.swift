@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import SessionCore
 import Testing
+import TestTempRoot
 @testable import Memory
 @testable import Session
 @testable import TaskBoard
@@ -14,12 +15,12 @@ import Testing
 @Suite("记忆·清理前对账", .timeLimit(.minutes(1)))
 struct MemoryReconcileTests {
     private func makeStore() -> MemoryStore {
-        MemoryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-\(UUID().uuidString)"))
+        MemoryStore(directory: TestTempRoot.url.appendingPathComponent("vela-reconcile-\(UUID().uuidString)"))
     }
 
     /// 一套落盘的会话核心(临时目录)
     private func makeSessions() throws -> (sessions: AgentSessions, root: URL) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-j-\(UUID().uuidString)")
+        let root = TestTempRoot.url.appendingPathComponent("vela-reconcile-j-\(UUID().uuidString)")
         return (try AgentSessions(root: root) { _ in }, root)
     }
 
@@ -155,7 +156,7 @@ struct MemoryReconcileTests {
         #expect(exists(root, id))
 
         // 记忆目录的位置被文件占着:补不进,不删
-        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("vela-reconcile-blocked-\(UUID().uuidString)")
+        let blocker = TestTempRoot.url.appendingPathComponent("vela-reconcile-blocked-\(UUID().uuidString)")
         try Data("x".utf8).write(to: blocker)
         let blocked = MemoryArchiver(store: MemoryStore(directory: blocker), warn: { _ in })
         let (sessions2, root2) = try makeSessions()
