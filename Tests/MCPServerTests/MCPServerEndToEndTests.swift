@@ -4,6 +4,7 @@ import Foundation
 import MCP
 import Network
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import MCPServer
 
@@ -112,7 +113,7 @@ final class LabRun: Sendable {
 
     init(settings: Settings = Settings()) throws {
         let executable = try settings.command ?? LabFixture.locate()
-        let directory = FileManager.default.temporaryDirectory.appending(path: "vela-mcp-e2e-" + UUID().uuidString)
+        let directory = TestTempRoot.url.appending(path: "vela-mcp-e2e-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let pidFile = directory.appending(path: "lab.pid").path
         let clock = ManualClock()
@@ -368,7 +369,7 @@ struct MCPServerEndToEndTests {
     @Test("本地命令按名字找:问登录 shell 要 PATH,只问一次;找不到报找不到命令")
     func resolvesCommandOnPath() async throws {
         let fixture = try LabFixture.locate()
-        let directory = FileManager.default.temporaryDirectory.appending(path: "vela-mcp-path-" + UUID().uuidString)
+        let directory = TestTempRoot.url.appending(path: "vela-mcp-path-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         // 假的登录 shell:每被问一次记一笔,然后报一个只含夹具所在目录的 PATH(app 自己的 PATH 里没有它)
@@ -433,7 +434,7 @@ struct MCPServerEndToEndTests {
     @Test("远程 server:Streamable HTTP 连上、取清单、调用;配置里的请求头(含 ${变量})带到 server")
     func httpRoundTrip() async throws {
         let server = try await LabHTTPServer.start(executable: LabFixture.locate(),
-                                                   pidFile: FileManager.default.temporaryDirectory.appending(path: "vela-mcp-http-" + UUID().uuidString).path)
+                                                   pidFile: TestTempRoot.url.appending(path: "vela-mcp-http-" + UUID().uuidString).path)
         try await finishing { await server.stop() } body: {
         let log = ProblemLog()
         var options = MCPClient.Options()
@@ -479,7 +480,7 @@ struct MCPServerEndToEndTests {
 
     @Test("登录脚本卡住:最多等 5 秒就按 app 自己的 PATH 找,并把那个 shell 连它起的命令一起杀掉")
     func stuckLoginShell() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "vela-mcp-stuck-" + UUID().uuidString)
+        let directory = TestTempRoot.url.appending(path: "vela-mcp-stuck-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let pidFile = directory.appending(path: "shell.pid")

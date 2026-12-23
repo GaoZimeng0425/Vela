@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import AgentCore
 @testable import EventCore
 @testable import Session
@@ -114,7 +115,7 @@ struct MainAgentNodeTests {
 
     @Test("打字里 $名字 点名 skill:正文附进这条输入的账,消息列表只显示原话;没找到的写明")
     func typedSkillMention() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-node-skills-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-node-skills-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("---\nname: weekly\ndescription: 写周报的格式\n---\n按三段写\n".utf8).write(to: dir.appendingPathComponent("weekly.md"))
         let mainModel = Model([WorkerAgentPoolTests.say("好")])
@@ -296,7 +297,7 @@ struct MainAgentNodeTests {
 
     @Test("重启:上次收下没读的任务结果接着转述,产出句柄按原事件重新拿回(能接着派活);同一条只转述一轮")
     func restartResumesUnreadResult() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-node-restart-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-node-restart-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let firstSessions = try AgentSessions(root: dir) { _ in }
         let store = EventStore.inMemory()
@@ -351,7 +352,7 @@ struct MainAgentNodeTests {
 
     @Test("适配器回 hub 之前输入已落盘:空闲时开场那条、运行中插队那条都是")
     func inputWrittenBeforeReturn() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-port-note-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-port-note-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let sessions = try AgentSessions(root: dir) { _ in }
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),

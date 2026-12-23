@@ -1,9 +1,10 @@
 import Foundation
+import TestTempRoot
 @testable import Memory
 
 /// 每个测试一个临时记忆目录;编号按给定的串依次发
 func makeStore(suffixes: [String] = []) -> MemoryStore {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("memory-tests-\(UUID().uuidString)")
+    let directory = TestTempRoot.url.appendingPathComponent("memory-tests-\(UUID().uuidString)")
     let counter = SuffixCounter(suffixes)
     return MemoryStore(directory: directory, makeSuffix: { counter.next() })
 }

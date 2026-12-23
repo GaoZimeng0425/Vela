@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import SessionCore
 
@@ -19,7 +20,7 @@ struct SessionPersistenceRedactionTests {
     // MARK: 测试台
 
     private func makeRoot() -> URL {
-        FileManager.default.temporaryDirectory
+        TestTempRoot.url
             .appendingPathComponent("vela-session-redaction-\(UUID().uuidString)", isDirectory: true)
     }
 

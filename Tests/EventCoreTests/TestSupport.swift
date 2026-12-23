@@ -1,11 +1,12 @@
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import EventCore
 
 /// 每个用例独占一个临时文件(并行安全)
 func tempURL(_ ext: String = "sqlite") -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent("vela-eventcore-\(UUID().uuidString).\(ext)")
+    TestTempRoot.url.appendingPathComponent("vela-eventcore-\(UUID().uuidString).\(ext)")
 }
 
 func sourceEvent(_ id: String = UUID().uuidString, _ type: String = "test.tick", body: JSON = .object(["note": .string("hi")])) -> SourceEvent {

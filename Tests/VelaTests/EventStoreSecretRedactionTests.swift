@@ -2,6 +2,7 @@ import Foundation
 import Memory
 import TaskBoard
 import Testing
+import TestTempRoot
 @testable import EventCore
 @testable import Vela
 
@@ -11,7 +12,7 @@ import Testing
 @Suite("EventStoreSecretRedaction", .timeLimit(.minutes(2)))
 struct EventStoreSecretRedactionTests {
     private func tempStore(redacted: Bool) throws -> EventStore {
-        let url = FileManager.default.temporaryDirectory
+        let url = TestTempRoot.url
             .appendingPathComponent("vela-event-redaction-\(UUID().uuidString).sqlite")
         return try EventStore(url: url, textRedactor: redacted ? SecretRedactor.redact : nil)
     }

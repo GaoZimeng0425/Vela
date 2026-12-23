@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import EventCore
 @testable import Vela
@@ -13,7 +14,7 @@ struct TriggerSaveTests {
     private func admitAll(_: TriggerConfig) -> [String] { [] }
 
     private func tempDir() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-trigger-save-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-trigger-save-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestTempRoot
 import AgentCore
 import ProcessRunner
 @testable import CommonTools
@@ -20,7 +21,7 @@ struct ScriptSandboxTests {
 
     /// 临时主目录:受保护的目录与文件先建好(删除那条要删沙箱外就存在的文件),测试结束整个清掉
     private func makeTempHome() throws -> (home: URL, base: URL) {
-        let base = FileManager.default.temporaryDirectory
+        let base = TestTempRoot.url
             .appendingPathComponent("vela-sandbox-\(UUID().uuidString)", isDirectory: true)
         let home = base.appendingPathComponent("home", isDirectory: true)
         for directory in [".ssh", ".vela", "work"] {
@@ -84,7 +85,7 @@ struct ScriptSandboxTests {
     func otherWritesWork() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        let scratch = FileManager.default.temporaryDirectory
+        let scratch = TestTempRoot.url
             .appendingPathComponent("vela-sandbox-scratch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         let runner = sandboxedRunner(home: home)
@@ -177,7 +178,7 @@ struct ScriptSandboxTests {
 
     @Test("受保护条目是指向别处的符号链接:经链接往目标写被拦、换链接与删链接被拦、目标处的兄弟路径照常写、经链接读照常")
     func symlinkedEntryIsProtected() async throws {
-        let base = FileManager.default.temporaryDirectory
+        let base = TestTempRoot.url
             .appendingPathComponent("vela-sandbox-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: base) }
         let home = base.appendingPathComponent("home", isDirectory: true)
@@ -276,7 +277,7 @@ struct ScriptSandboxTests {
 
     @Test("profile 封的是内核看到的真实路径(/var/… 要写成 /private/var/…),目录用 subpath、启动文件用 literal")
     func profileUsesCanonicalPaths() {
-        let raw = FileManager.default.temporaryDirectory
+        let raw = TestTempRoot.url
             .appendingPathComponent("vela-profile-\(UUID().uuidString)")
         let profile = ScriptSandbox.profile(home: raw)
         let root = ScriptSandbox.canonicalPath(of: raw.path)
@@ -295,7 +296,7 @@ struct ScriptSandboxTests {
 
     @Test("profile 里的路径做 SBPL 字面量转义(反斜杠与双引号都是转义字符,不转义会把路径读歪)")
     func escapesQuotesAndBackslashes() {
-        let raw = FileManager.default.temporaryDirectory
+        let raw = TestTempRoot.url
             .appendingPathComponent("vela-q\"uote")
             .appendingPathComponent("bs\\dir")
         let profile = ScriptSandbox.profile(home: raw)

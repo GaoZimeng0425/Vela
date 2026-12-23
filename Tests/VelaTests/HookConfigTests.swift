@@ -1,13 +1,14 @@
 import AgentCore
 import Foundation
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// `~/.vela/hooks.json`:规则怎么解析(认不得的都算错)、文件怎么读(有错沿用上一份)、参数里的 `${路径}` 怎么代入(ADR-0028 第 12 节)
 @Suite("钩子规则:hooks.json", .timeLimit(.minutes(1)))
 struct HookConfigTests {
     private func tempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-hooks-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-hooks-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

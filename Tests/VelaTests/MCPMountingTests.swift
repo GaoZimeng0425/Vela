@@ -4,13 +4,14 @@ import Foundation
 import MCPServer
 import Session
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 组装根里 MCP 与 skill 这两路的接线:mcp.json 的读取、每件 agent 的工具目录、问题怎么报(ADR-0016 第 3 条、ADR-0018)
 @Suite("MCPMounting", .timeLimit(.minutes(1)))
 struct MCPMountingTests {
     private func tempDirectory() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vela-mcp-\(UUID().uuidString)")
+        let dir = TestTempRoot.url.appendingPathComponent("vela-mcp-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
