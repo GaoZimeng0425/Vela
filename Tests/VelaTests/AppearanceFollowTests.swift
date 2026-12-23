@@ -102,6 +102,21 @@ struct AppearanceFollowTests {
         }
     }
 
+    @Test("界面预览的底板:渐变铺到上下边,不留空带", arguments: [ColorScheme.light, .dark])
+    func deskReachesEdges(scheme: ColorScheme) throws {
+        let size = CGSize(width: 400, height: 242)
+        let desk = DeskBackdrop(scheme: scheme) { Color.clear.frame(width: 100, height: 40) }
+        // 中间偏右的一条:避开圆角与两团柔光,只剩渐变
+        func color(at y: CGFloat) throws -> OffscreenInk.Pixel {
+            try OffscreenInk.of(desk, size: size, dark: scheme == .dark, in: CGRect(x: 190, y: y, width: 20, height: 8)).background
+        }
+        let (inside, edges) = try (color(at: 32), [color(at: 6), color(at: 228)])
+        for edge in edges {
+            let gap = max(abs(edge.red - inside.red), abs(edge.green - inside.green), abs(edge.blue - inside.blue))
+            #expect(gap <= 12, "边上 \(edge),里面 \(inside)")
+        }
+    }
+
     @Test("状态的淡底上,主色的字在两种外观下都不低于 4.5", arguments: [false, true])
     func textOnTintsReadable(dark: Bool) throws {
         let size = CGSize(width: 60, height: 40)

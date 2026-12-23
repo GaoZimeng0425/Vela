@@ -135,18 +135,12 @@ public struct CaptionStateGallery: View {
 }
 
 /// 预览底板:桌面壁纸质感的渐变 + 两团柔光,让玻璃的「透」看得出来。浅色、深色外观各配一张桌面。
-private struct DeskBackdrop<Content: View>: View {
+struct DeskBackdrop<Content: View>: View {
     let scheme: ColorScheme
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: scheme == .dark
-                    ? [Color(red: 0.08, green: 0.12, blue: 0.17), Color(red: 0.09, green: 0.16, blue: 0.18)]
-                    : [Color(red: 0.80, green: 0.87, blue: 0.93), Color(red: 0.84, green: 0.92, blue: 0.93)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
             Circle()
                 .fill(SurfaceColors.amberTint)
                 .frame(width: 170, height: 170)
@@ -161,6 +155,12 @@ private struct DeskBackdrop<Content: View>: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
+        .background(LinearGradient(
+            colors: scheme == .dark
+                ? [Color(red: 0.08, green: 0.12, blue: 0.17), Color(red: 0.09, green: 0.16, blue: 0.18)]
+                : [Color(red: 0.80, green: 0.87, blue: 0.93), Color(red: 0.84, green: 0.92, blue: 0.93)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        ))
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
