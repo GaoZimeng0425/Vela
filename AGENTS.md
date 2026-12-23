@@ -22,6 +22,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 开工先加载 `vela-workflow`;在 ZCode 里写代码还要先加载 `ub-mode`。任何时候都要守的几条:
 
 - 需求进入方式:用户只说人话提事,agent 负责路由与落地,用户不碰 git。
+- 新功能、改 3 个以上文件、跨模块重构、改公开接口、涉及安全或性能:按 `vela-workflow` 里的 Ruflo 官方流程组队,不一个人闷头做。
 - 不在主检出提交:`git feat <name>` 开工,在 `.worktree/<name>` 里改,回主检出 `git feat-done <name>` 合并。
 - 合并进 develop 会自动构建并重启 Vela。合并后直接 `git push origin develop`,推之前重数领先几笔;不动 `main`。
 - 编码期间只跑正在写的这条功能的最小测试;全量测试只由 `git feat-done` 的门禁触发。

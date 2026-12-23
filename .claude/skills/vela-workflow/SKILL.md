@@ -14,18 +14,53 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 | 级别 | 判定 | 做法 |
 |---|---|---|
 | 所有任务 | — | 开工前用 MCP `memory_search` 带任务关键词查记忆;完工后把非显而易见的结论用 MCP `memory_store` 写回(namespace `patterns`,key 用 `<领域>/<主题>`,`provenance_type: "agent_output"`)。纯问答且没有新结论的不写回 |
-| 组队 | 新功能、改 3 个以上文件、跨模块重构、改模块公开接口、安全或性能相关;命中任一条即组队 | 架构 → 编码 → 测试 → 评审流水线;写代码的代理各占一个 `git feat` worktree、文件范围不重叠;最后由主会话经 `git feat-done` 合并 |
+| 组队 | 新功能、改 3 个以上文件、跨模块重构、改模块公开接口、安全或性能相关;命中任一条即组队 | 照下面「组队:Ruflo 官方流程」走 |
 | 小修 | 不命中组队条件:1–2 个文件的修改、文档、配置、问答 | 直接改,改完交一个评审代理(「每个改动都要评审」照旧) |
 
 - **记忆只经 MCP 工具读写**。Ruflo 的记忆分两个文件:MCP 只读写 `.swarm/agentdb-memory.db`;CLI 的 `ruflo memory search` 只读 `.swarm/memory.db`,看不到 MCP 写的条目。两者的 `.swarm/` 都按进程当前目录定位,所以 **Claude Code 和 ZCode 一律在主检出启动**(子代理共用主会话的 MCP 进程,不受影响);在 `.worktree/<name>` 里启动的 Claude Code 会话会写进 worktree 自己的库,拆 worktree 时随之丢失。ZCode 的工具服务在启动命令里先挪到主检出(见 `ruflo-setup` 技能),记忆不分叉;但钩子照会话所在目录写 `.claude-flow/`,所以照旧在主检出启动。CLI 只用来排查,且回主检出跑;读 MCP 写的条目要加 `--path .swarm/agentdb-memory.db`。
 - **构建与测试**:构建用 `swift build`、测试用 `swift test`(跑法见下「Git 流程」:编码期间只跑本功能的最小测试,全量只由门禁跑)(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
 
-组队时的约束(原 `CLAUDE.md`):
+## 组队:Ruflo 官方流程
 
-- 同一个 worktree 里不许有两个写入者;只读调研可以并行。
+来自上游 `ruvnet/ruflo` 3.88.1 的项目模板与向导(2026-12-23 核对)。**Ruflo 只记账、给建议、把关,活由 Claude Code 的代理干**:`swarm_init`、`agent_spawn`、`task_create` 只留记录,调用完立刻接着做事,不等它产出代码。
+
+### 十二步
+
+| 步 | 在 Vela 里怎么做 |
+|---|---|
+| 1 召回 | `memory_search` 查任务关键词,看相关 ADR;没查到就明说 |
+| 2 勘察 | 读代码、依赖、当前状态,不知道的列出来 |
+| 3 选路 | `guidance_brain({mode: "recommend", task: "…"})`,按下表选角色;挑够用的最小队伍 |
+| 4 计划 | 写清验收标准、每个代理的文件范围、怎么验证;`task_create` 记账 |
+| 5 执行 | `git feat` 开 worktree,`swarm_init` 后同一条消息里派出代理 |
+| 6 测试 | 本功能的最小测试,含失败路径 |
+| 7 验证 | reviewer 对着具体提交号评审;涉及安全再加 `security-architect` |
+| 8 基准、9 优化 | 只在任务与性能有关时做:先量基线再改,没量过不说变快 |
+| 10 凭据 | 汇报里写提交号、测试命令和结果;`memory_store` 存结论 |
+| 11 交接 | 主会话收拢各代理的结果,写明没解决的;`hooks_post-task` 记结果,`swarm_shutdown` 收队 |
+| 12 发布 | `git feat-done` 的门禁通过才合并,再推 develop;不动 `main` |
+
+### 角色
+
+| 任务 | 代理(按交接顺序) |
+|---|---|
+| 修 bug | `researcher` → `coder` → `tester` → `reviewer` |
+| 新功能 | `researcher` → `system-architect` → `coder` → `tester` → `reviewer` |
+| 重构 | `system-architect` → `coder` → `reviewer` |
+| 性能 | `performance-engineer` → `coder` → `reviewer` |
+| 安全 | `security-architect` → `coder` → `reviewer` |
+
+上游的修 bug 队伍没有 `reviewer`,这里补上,因为每个改动都要评审。
+
+### 派人
+
+- `swarm_init({topology: "hierarchical", maxAgents: 8, strategy: "specialized"})`。
+- 用 `Agent` 派人,都给 `name`,后台运行;提示里写清任务、worktree、文件范围、做完用 `SendMessage` 交给谁。
+- 互不依赖的(多路调研、互不重叠的模块)在同一条消息里一起派。有先后的,等上一位交接后再派下一位,把上一位的结论写进提示。
+- 派完接着做不冲突的事,不轮询。
+- 同一时刻一个 worktree 只有一个写入者;并行写代码就各开一个 `git feat` worktree。只读调研可以并行。
 - 公共清单、锁文件、重叠改动只由主会话合并。
 - 子代理不能自己扩大工具、网络、密钥、花费或并发的范围。
-- 派出去的代理起名字,用 `SendMessage` 联络,不轮询。
 
 ## Git 流程
 
