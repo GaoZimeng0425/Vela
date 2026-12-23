@@ -47,9 +47,19 @@ final class TaskFeedBridge {
     static func entry(_ card: TaskCard) -> ChatFeed.TaskEntry {
         ChatFeed.TaskEntry(
             taskID: card.taskID, kind: card.kind, instruction: card.instruction, stage: stage(card.column),
-            worker: card.worker, steps: card.steps.map { .init(tool: $0.tool, note: $0.note, callID: $0.callID) },
+            worker: card.worker, steps: card.steps.map(step),
             conclusion: card.conclusion, failure: failure(card), journalID: card.journalID,
             dispatchedAt: card.dispatchedAt, endedAt: card.endedAt)
+    }
+
+    /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份
+    static func step(_ step: TaskStep) -> ChatFeed.TaskEntry.Step {
+        let state: ChatFeed.TaskEntry.Step.State = switch step.state {
+        case .running: .running
+        case .ok: .ok
+        case .failed: .failed
+        }
+        return .init(tool: step.tool, note: step.note, callID: step.callID, detail: step.detail, state: state)
     }
 
     static func stage(_ column: TaskColumn) -> ChatFeed.TaskEntry.Stage {

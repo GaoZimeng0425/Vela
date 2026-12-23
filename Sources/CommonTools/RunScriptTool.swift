@@ -86,6 +86,8 @@ public struct RunScriptTool: AgentTool {
     public let name = "run_script"
     public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果。"
     public let parameters = [
+        ToolParam(type: "string", name: ToolActivity.descriptionKey,
+                  description: "一句话说清这条命令做什么(如「列出桌面上的截图」),给用户看;不复述命令,不写用不上的细节", required: false),
         ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status;"
             + "最长 \(ScriptCommand.maxCharacters) 字、\(ScriptCommand.maxLines) 行,更长的写进脚本文件再跑"),
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),
@@ -163,7 +165,7 @@ public struct RunScriptTool: AgentTool {
 
     /// 跑完了的命令回给模型的写法:退出码、输出末尾、可能是沙箱拦的提示。前台、wait_script、stop_script 都用它
     static func report(exitCode: Int32, output: String) -> String {
-        "退出码 \(exitCode)\n\(tail(of: output))\(sandboxHintIfLikely(exitCode: exitCode, output: output))"
+        "\(ScriptExit.line(exitCode))\n\(tail(of: output))\(sandboxHintIfLikely(exitCode: exitCode, output: output))"
     }
 
     /// 只回读尾部(报错和结论通常在最后),注明前面省略了多少。

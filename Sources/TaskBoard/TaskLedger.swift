@@ -88,7 +88,7 @@ public final class TaskLedger: @unchecked Sendable {
     public func apply(_ event: TaskBoardEvent) throws -> TaskCard {
         let outcome: Result<TaskCard, TaskBoardRejection> = lock.withLock {
             let existing = event.subject.flatMap { cardsByID[$0] }
-            let result = Result { try TaskCardTransition.next(existing, for: event, appSource: appSource) }
+            let result = Result { try TaskCardTransition.next(existing, for: event, appSource: appSource).stamped(event.seq) }
                 .mapError { TaskBoardRejection(seq: event.seq, reason: "\($0)") }
             switch result {
             case .success(let card):
@@ -224,17 +224,53 @@ enum TaskCardTransition {
         case .approvalSettled:
             try require(current, in: .awaitingApproval, event)
             return moved(current, .running, event)
+        case .stepStart:
+            current.steps.append(TaskStep(seq: event.seq, tool: try steppingTool(card, body), note: "", at: event.recordedAt,
+                                          callID: body.callID, detail: body.detail, state: .running))
+            return current
         case .step:
-            guard current.column == .running || current.column == .awaitingApproval else {
-                throw TaskCardMismatch("任务 \(card.taskID) 在 \(card.column.rawValue),步骤要在进行中或等放行时才走")
+            let tool = try steppingTool(card, body)
+            let note = body.note ?? ""
+            // 只有报了成没成的(新写法)才按调用 id 找开始那一行:早先的事件各占一行,照旧
+            if let ok = body.ok, let begun = card.steps.lastIndex(where: { $0.callID != nil && $0.callID == body.callID }) {
+                current.steps[begun].state = ok ? .ok : .failed
+                current.steps[begun].note = note
+                current.steps[begun].detail = body.detail ?? card.steps[begun].detail
+            } else {
+                let state = body.ok.map { $0 ? TaskStepState.ok : .failed } ?? TaskStepState(legacyNote: note)
+                current.steps.append(TaskStep(seq: event.seq, tool: tool, note: note, at: event.recordedAt,
+                                              callID: body.callID, detail: body.detail, state: state))
             }
-            guard let tool = body.tool, !tool.isEmpty else {
-                throw TaskCardMismatch("任务 \(card.taskID) 的步骤没有工具名")
-            }
-            current.steps.append(TaskStep(seq: event.seq, tool: tool, note: body.note ?? "", at: event.recordedAt,
-                                          callID: body.callID))
             current.handlings.append(handling(event, .stepped))
             return current
+        }
+    }
+
+    /// 走一步的工具名;不在进行中或等放行、没有工具名的套不上
+    private static func steppingTool(_ card: TaskCard, _ body: TaskEventBody.Progress) throws -> String {
+        guard card.column == .running || card.column == .awaitingApproval else {
+            throw TaskCardMismatch("任务 \(card.taskID) 在 \(card.column.rawValue),步骤要在进行中或等放行时才走")
+        }
+        guard let tool = body.tool, !tool.isEmpty else {
+            throw TaskCardMismatch("任务 \(card.taskID) 的步骤没有工具名")
+        }
+        return tool
+    }
+
+    /// 任务收尾时还在跑的一步:再没有谁来报它的结果,改成没成并写明为什么,不留一行永远在转
+    private static func settled(_ steps: [TaskStep], reason: TaskFailureReason?) -> [TaskStep] {
+        let why = switch reason {
+        case .approvalDenied: "放行被拒"
+        case .stopped: "已停止"
+        case .processRestart: "进程重启,没做完"
+        default: "没做完"
+        }
+        return steps.map { step in
+            guard step.state == .running else { return step }
+            var ended = step
+            ended.state = .failed
+            ended.note = why
+            return ended
         }
     }
 
@@ -248,6 +284,7 @@ enum TaskCardTransition {
         var current = card
         current.endedAt = event.recordedAt
         current.worker = worker
+        current.steps = settled(card.steps, reason: card.failureReason)
         return moved(current, column, event)
     }
 
