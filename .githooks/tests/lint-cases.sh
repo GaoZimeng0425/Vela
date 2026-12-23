@@ -193,3 +193,23 @@ check "没说跳过" has "跳过 swiftformat"
 refute "仍跑了 swiftformat" grep -q '^fmt=' "$LINT_LOG"
 
 export PATH=$OLD_PATH
+
+# ── 真工具:假的 swiftformat 不读配置,测不出「配置把 worktree 整批排除」──
+real_format=$(PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin command -v swiftformat || true)
+if [ -n "$real_format" ]; then
+  W="$T/realfmt"
+  git init -q -b develop "$W" && cp "$SRC/../.swiftformat" "$W/" || exit 2
+  printf '.worktree/\n' >"$W/.gitignore"
+  git -C "$W" add -A && git -C "$W" commit -qm init || exit 2
+  add_wt "$W" r1
+  begin "format(真工具): 仓库的 .swiftformat 在 worktree 里真的查得出违规" "$W"
+  mkdir -p "$W/.worktree/r1/Sources"
+  printf 'let x  =  1\n' >"$W/.worktree/r1/Sources/B.swift"
+  git -C "$W/.worktree/r1" add -A && git -C "$W/.worktree/r1" commit -qm bad || exit 2
+  run env PATH="$(dirname "$real_format"):/usr/bin:/bin" sh -c '. "$1/limits.sh"; . "$1/lint.sh"
+    printf "Sources/B.swift\0" >"$3"; vela_format "$2" "$3"' x "$SRC" "$W/.worktree/r1" "$T/fmtlist"
+  check "没查出来" [ "$rc" != 0 ]
+  check "没给修复命令" has "修复: swiftformat 'Sources/B.swift'"
+else
+  echo "skip format(真工具): 没装 swiftformat"
+fi
