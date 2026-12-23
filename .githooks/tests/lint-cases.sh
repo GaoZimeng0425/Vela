@@ -213,3 +213,27 @@ if [ -n "$real_format" ]; then
 else
   echo "skip format(真工具): 没装 swiftformat"
 fi
+
+real_lint=$(PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin command -v swiftlint || true)
+if [ -n "$real_lint" ]; then
+  L="$T/reallint"
+  mkdir -p "$L/Sources" "$L/Tests" && cp "$SRC/../.swiftlint.yml" "$L/" && cp "$SRC/../Tests/.swiftlint.yml" "$L/Tests/" || exit 2
+  git init -q -b develop "$L" || exit 2
+  begin "lint(真工具): 超过 160 字符的代码行被拦,刚好 160 和长字符串放行" "$L"
+  hasnt() { ! has "$1"; }
+  pad() { printf "%0${1}d" 0 | tr 0 x; }
+  # "let " + 名字 + " = 1":名字 152 → 整行 160
+  printf 'let %s = 1\n' "$(pad 152)" >"$L/Sources/Ok.swift"
+  printf 'let s = "%s"\n' "$(pad 200)" >"$L/Sources/Text.swift"
+  printf 'let %s = 1\n' "$(pad 153)" >"$L/Sources/Long.swift"
+  cp "$L/Sources/Long.swift" "$L/Tests/LongTest.swift"
+  printf 'f("k", %s)\n' "$(pad 170)" >"$L/Sources/Quoted.swift"
+  run env PATH="$(dirname "$real_lint"):/usr/bin:/bin" sh -c 'cd "$1" && swiftlint lint --strict --quiet' x "$L"
+  check "超长行没被拦" has "Long.swift:1:1: error"
+  check "测试目录里的超长行没被拦" has "LongTest.swift:1:1: error"
+  check "短字符串后面的长代码没被拦" has "Quoted.swift:1:1: error"
+  check "刚好 160 被误拦" hasnt "Ok.swift"
+  check "长字符串被误拦" hasnt "Text.swift"
+else
+  echo "skip lint(真工具): 没装 swiftlint"
+fi

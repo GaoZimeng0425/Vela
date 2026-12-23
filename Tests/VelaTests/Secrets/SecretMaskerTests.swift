@@ -241,7 +241,11 @@ struct MaskingModelTests {
         let secret = "key=\(Self.token)"
         let recorder = Recorder()
         let model = MaskingModel(inner: recorder, masker: SecretMasker(vault: InMemoryVault()))
-        let call = ToolCall(id: "c1", name: "type_text", arguments: .object(["text": .string(secret), "deep": .array([.object(["a": .string(secret)])]), "n": .number(3)]))
+        let call = ToolCall(
+            id: "c1",
+            name: "type_text",
+            arguments: .object(["text": .string(secret), "deep": .array([.object(["a": .string(secret)])]), "n": .number(3)])
+        )
         let image = Data([1, 2])
         let reply = try await model.complete(ModelRequest(
             system: "系统 \(secret)",
@@ -257,9 +261,17 @@ struct MaskingModelTests {
         #expect(sent.items[0] == .user("key=⟦secret:1⟧"))
         #expect(sent.items[1] == .observation(Observation(text: "key=⟦secret:1⟧", imageJPEG: image, capturedAt: 9)))
         guard case .assistant(let message) = sent.items[2] else { Issue.record("不是回复"); return }
-        #expect(message.calls.first?.arguments == .object(["text": .string("key=⟦secret:1⟧"), "deep": .array([.object(["a": .string("key=⟦secret:1⟧")])]), "n": .number(3)]))
+        #expect(message.calls.first?.arguments == .object([
+            "text": .string("key=⟦secret:1⟧"),
+            "deep": .array([.object(["a": .string("key=⟦secret:1⟧")])]),
+            "n": .number(3)
+        ]))
         #expect(message.reasoning == "key=⟦secret:1⟧")
-        #expect(sent.items[3] == .toolResult(callID: "c1", name: "type_text", result: ToolResult(ok: false, detail: "key=⟦secret:1⟧", image: image, effect: .uncertain)))
+        #expect(sent.items[3] == .toolResult(
+            callID: "c1",
+            name: "type_text",
+            result: ToolResult(ok: false, detail: "key=⟦secret:1⟧", image: image, effect: .uncertain)
+        ))
         #expect(sent.tools.map(\.name) == ["look"])
         #expect(sent.runtimeContext == "状态 key=⟦secret:1⟧\n" + MaskingModel.note)
     }

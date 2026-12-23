@@ -197,10 +197,16 @@ struct TurnBoundaryProjectionTests {
         #expect(afterTurnEnd == TurnBoundaryState(openTurnStartSeq: nil, lastStepStartSeq: 6,
                                                   lastStepBoundary: StepBoundaryMark(kind: .end, seq: 9), lastTurn: 7))
         // 别的事件原样返回传入的状态(同引用规矩):消息、收件口、不认识的收尾原因都不动它。
-        for untouched in [event(11, .userMessage(makeUser("你好"))), event(12, .toolCall(ToolCallData(turn: 8, step: 0, callId: "c", name: "n", arguments: "{}")))] {
+        for untouched in [
+            event(11, .userMessage(makeUser("你好"))),
+            event(12, .toolCall(ToolCallData(turn: 8, step: 0, callId: "c", name: "n", arguments: "{}")))
+        ] {
             #expect(try projection.apply(afterTurnEnd, event: untouched) == afterTurnEnd)
         }
-        let closedByUnknown = try projection.apply(afterStepEnd, event: event(10, .turnEnd(TurnEndData(turn: 7, reason: .unknown(kind: "future", fields: .object(["kind": .string("future")]))))))
+        let closedByUnknown = try projection.apply(
+            afterStepEnd,
+            event: event(10, .turnEnd(TurnEndData(turn: 7, reason: .unknown(kind: "future", fields: .object(["kind": .string("future")])))))
+        )
         #expect(closedByUnknown.openTurnStartSeq == nil)
         // 崩溃恢复补的关轮、步数墙、原地打转同样清掉开着的轮。
         for reason in [TurnEndReason.interrupted, .stepLimit, .stuck, .aborted(reason: .user)] {
@@ -392,8 +398,14 @@ struct UsageProjectionTests {
     func latestAndRunningTotal() throws {
         var state = UsageProjection.initialState(header: header, inheritedEventCount: SessionLogOffset(unvalidated: 0))
         #expect(projection.view(state) == UsageView(latest: nil, total: TokenUsage(inputTokens: 0, outputTokens: 0)))
-        state = try projection.apply(state, event: reply(0, TokenUsage(inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 4, reasoningTokens: 1)))
-        state = try projection.apply(state, event: reply(1, TokenUsage(inputTokens: 20, outputTokens: 3, totalTokens: 23, cacheReadTokens: 6, reasoningTokens: 2)))
+        state = try projection.apply(
+            state,
+            event: reply(0, TokenUsage(inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 4, reasoningTokens: 1))
+        )
+        state = try projection.apply(
+            state,
+            event: reply(1, TokenUsage(inputTokens: 20, outputTokens: 3, totalTokens: 23, cacheReadTokens: 6, reasoningTokens: 2))
+        )
         #expect(projection.view(state) == UsageView(
             latest: TokenUsage(inputTokens: 20, outputTokens: 3, totalTokens: 23, cacheReadTokens: 6, reasoningTokens: 2),
             total: TokenUsage(inputTokens: 30, outputTokens: 5, totalTokens: 35, cacheReadTokens: 10, cacheWriteTokens: nil, reasoningTokens: 3)))

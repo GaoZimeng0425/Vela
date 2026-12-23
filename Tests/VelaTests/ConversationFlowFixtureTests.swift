@@ -267,7 +267,11 @@ struct ConversationFlowFixtureTests {
             let before = box.count
             let box = self.box
             stream = Task {
-                try await ConversationFlowFixtureTests.readStream(conversation, token: ConversationFlowFixtureTests.token, limit: ConversationFlowFixtureTests.limit, into: box)
+                try await ConversationFlowFixtureTests.readStream(
+                    conversation,
+                    token: ConversationFlowFixtureTests.token,
+                    limit: ConversationFlowFixtureTests.limit,
+                    into: box)
             }
             #expect(await TestWaits.untilOnMain { self.box.count >= before + 1 }, "等不到首条整份")
             let first = try #require(box.events.dropFirst(before).first)

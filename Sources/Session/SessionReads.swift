@@ -211,7 +211,8 @@ extension AgentSessions {
             state = (try? projection.apply(state, event: event)) ?? state
             switch event.data {
             case .userMessage(let message):
-                if instruction == nil, case .user = message.source { instruction = WorkerAgentRunner.instruction(fromOpening: SessionRequestAssembly.text(of: message.content)) }
+                if instruction == nil,
+                   case .user = message.source { instruction = WorkerAgentRunner.instruction(fromOpening: SessionRequestAssembly.text(of: message.content)) }
             case .plugin(let record) where record.type == VelaRecordType.taskRunEnd.rawValue:
                 let data = Data(record.data.encoded().utf8)
                 if let payload = try? JSONDecoder().decode(TaskRunEnd.self, from: data) {

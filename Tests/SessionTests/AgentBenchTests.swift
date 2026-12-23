@@ -127,7 +127,8 @@ struct AgentBenchTests {
         #expect(try await typed("10÷4=").calculator == "2.5")
         // c 清成 0、delete 删一位、esc 清空;除以 0 是「错误」
         let scrubbed = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": "c12"]),
-                                                                           call("press_key", ["key": "delete"]), call("press_key", ["key": "esc"]), call("type_text", ["text": "8÷0="])])
+                                                                           call("press_key", ["key": "delete"]), call("press_key", ["key": "esc"]),
+                                                                           call("type_text", ["text": "8÷0="])])
         #expect(scrubbed.calculator == "错误")
         // 算到一半出错(除以 0 之后接着按四则):显示栏成了「错误」,再按数字是从头来(「3」「34」),不是拼成「错误3」
         #expect(try await typed("5÷0+3").calculator == "3")
@@ -208,8 +209,9 @@ struct AgentBenchTests {
     @Test("跨应用(W10):计算器算完,记进备忘录")
     func acrossApps() async throws {
         let state = try await run(SimDesktop(specs: Self.workerSpecs), [call("open_app", ["name": "计算器"]), call("type_text", ["text": "128×64"]),
-                                                                        call("press_key", ["key": "enter"]), call("open_app", ["name": "备忘录"]), call("click", ["ref": "e2"]),
-                                                                        call("type_text", ["text": "计算结果"]), call("click", ["ref": "e11"]), call("type_text", ["text": "8192"])])
+                                                                        call("press_key", ["key": "enter"]), call("open_app", ["name": "备忘录"]),
+                                                                        call("click", ["ref": "e2"]), call("type_text", ["text": "计算结果"]),
+                                                                        call("click", ["ref": "e11"]), call("type_text", ["text": "8192"])])
         #expect(task("W10").check(state, "").isEmpty)
         // 自己心算手打、没过计算器的不算
         var guessed = SimState()

