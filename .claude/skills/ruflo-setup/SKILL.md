@@ -10,7 +10,7 @@ description: Ruflo 在本仓库的安装、升级与接线。换新机器、升�
 2026-12-23 起与下文记录不同的地方,以这里为准:
 
 - 仓库只留 `AGENTS.md`,没有 `CLAUDE.md`。Claude Code 只在没有 `CLAUDE.md` 时才读 `AGENTS.md`,所以 `ruflo init` / `ruflo init upgrade` 若又生成 `CLAUDE.md`,必须删掉。下文提到「`CLAUDE.md` 顶部的 `@AGENTS.md`」「先读 `CLAUDE.md`」的,改看 `AGENTS.md` 与 `vela-workflow` 技能。
-- Ruflo 自带的命令文件全删,子代理留 11 个(其中 `core/` 的 coder、researcher、reviewer、tester 取自官方插件 ruflo-core 与 ruflo-testgen,按 Vela 改过,升级不覆盖),自带技能全删;升级把它们补回来时照样删掉。
+- Ruflo 自带的命令文件全删,子代理留 11 个(其中 `core/` 的 coder、researcher、reviewer、tester 取自官方插件 ruflo-core 与 ruflo-testgen,按 Vela 改过;升级后用 git diff 看一眼,被覆盖就还原),自带技能全删;升级把它们补回来时照样删掉。
 - 12 个插件里只开 `ruflo-mods`、`ruflo-swarm`、`ruflo-console`、`ruflo-protector`,其余 8 个在 `.claude/settings.json` 里是 `false`,要用时改回 `true`。
 - 工具服务只列出 `CLAUDE_FLOW_MCP_TOOLS` 里写的几类(`.mcp.json` 与 `.zcode/config.json` 两处必须相同,对账测试会比)。要用别的工具,先往这里加;设成 `all` 就是全开。
 
