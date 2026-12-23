@@ -201,11 +201,13 @@ struct StatusCaption: View {
     let text: String
     let symbol: String
     let tint: Color
+    let font: Font
 
-    init(_ text: String, symbol: String, tint: Color) {
+    init(_ text: String, symbol: String, tint: Color, font: Font = DesignTokens.Typography.caption) {
         self.text = text
         self.symbol = symbol
         self.tint = tint
+        self.font = font
     }
 
     var body: some View {
@@ -214,7 +216,7 @@ struct StatusCaption: View {
         } icon: {
             Image(systemName: symbol).foregroundStyle(tint)
         }
-        .font(DesignTokens.Typography.caption)
+        .font(font)
     }
 }
 

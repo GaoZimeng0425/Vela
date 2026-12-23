@@ -23,7 +23,7 @@ private struct PhoneSettingsForm: View {
                 Toggle("允许手机连接", isOn: Binding(get: { model.listening }, set: { model.setListening($0) }))
                 if let reason = model.blockedReason {
                     LabeledContent("没听成") {
-                        Text(reason).foregroundStyle(DesignTokens.Colors.orange)
+                        StatusCaption(reason, symbol: "exclamationmark.triangle.fill", tint: SurfaceColors.orange, font: DesignTokens.Typography.body)
                     }
                 }
             } footer: {
@@ -71,7 +71,7 @@ private struct PhoneSettingsForm: View {
         Section("连着的手机") {
             if model.peerRows.isEmpty {
                 Text("还没有手机连过。配对后调过用的手机会出现在这里。")
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .foregroundStyle(.secondary)
             }
             ForEach(model.peerRows) { row in
                 LabeledContent(row.address) { Text(row.detail) }
@@ -83,7 +83,7 @@ private struct PhoneSettingsForm: View {
         Section {
             Button("换令牌") { confirmingRotation = true }
             if let failure = model.tokenFailure {
-                Text(failure).foregroundStyle(DesignTokens.Colors.red)
+                StatusCaption(failure, symbol: "exclamationmark.triangle.fill", tint: SurfaceColors.red, font: DesignTokens.Typography.body)
             }
         } footer: {
             Text("换令牌后,配过对的手机全部作废,要重新扫码。")

@@ -22,7 +22,6 @@ struct DesignLiteralScanTests {
         ("Sources/StatusSurface/SurfaceColors.swift", "固定色", "令牌在这里对到两种外观,别处都从它取"),
         ("Sources/Vela/Chat/VoiceInputButton.swift", "固定色", "声纹条压在录音色上,两种外观都是白的"),
         ("Sources/StatusSurface/StateGallery.swift", "固定外观", "界面预览页把深、浅两份并排给人看"),
-        ("Sources/Vela/Remote/PhoneSettingsPage.swift", "固定色", "暂时的:设置里「手机」那一页还没换(橙、红两处字与一处说明文字),换完就删掉这一行"),
     ]
 
     struct Hit: CustomStringConvertible {
