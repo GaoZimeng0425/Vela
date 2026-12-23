@@ -99,11 +99,17 @@ final class AgentConfigSettingsModel: ObservableObject {
     }
 
     /// mcp.json 里还有几处密钥是明文
-    var plaintextSecretCount: Int { mcp.config.plaintextSecrets().count }
+    var plaintextSecretCount: Int { mcp.origin == .file ? mcp.config.plaintextSecrets().count : 0 }
 
     /// 用户点了「存进钥匙串」:把明文的都搬进去;没搬成的原因留在页面上
     func storeSecrets() async {
-        let result = await save(mcp: mcp.config, storing: Set(mcp.config.servers.map(\.name)))
+        let result = await performing { [mcpSource] in
+            switch await mcpSource.storeSecrets() {
+            case .success(let load): self.mcp = load
+            case .failure(let error): return .failure(error)
+            }
+            return .success(())
+        }
         if case .failure(let error) = result { report(failure: error) }
     }
 

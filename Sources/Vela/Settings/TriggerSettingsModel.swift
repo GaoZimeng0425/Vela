@@ -35,11 +35,11 @@ final class TriggerSettingsModel: ObservableObject {
     }
 
     /// triggers.json 里还有几处密钥是明文
-    var plaintextSecretCount: Int { config.plaintextSecrets().count }
+    var plaintextSecretCount: Int { load.origin == .file ? config.plaintextSecrets().count : 0 }
 
     /// 用户点了「存进钥匙串」:把明文的都搬进去
     func storeSecrets() async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
-        await save(config, storing: Set(config.webhooks.map(\.name)))
+        await saving { [triggers] in await triggers.storeSecrets() }
     }
 
     /// 一个 Webhook 的密钥真值;读不出来带回原因
@@ -67,9 +67,14 @@ final class TriggerSettingsModel: ObservableObject {
     /// 保存:写进了文件并换给了入口源才回 `.saved`,读回来的结果原样带出(写了却没采用的也在这里,页面照列问题);
     /// 没写成回 `.failure`,文件没动
     func save(_ config: TriggerConfig, storing names: Set<String> = []) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await saving { [triggers] in await triggers.save(config, storing: names) }
+    }
+
+    private func saving(_ work: () async -> Result<TriggerConfigLoad, TriggerConfigSaveError>)
+        async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
         saving = true
         defer { saving = false }
-        let result = await triggers.save(config, storing: names)
+        let result = await work()
         if case .success(let load) = result { self.load = load }
         return result
     }

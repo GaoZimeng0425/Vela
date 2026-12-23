@@ -201,7 +201,11 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
             problems.append("\(at) 的 \(key) 要是对象 {…},值都是字符串")
             return nil
         }
-        return map.mapValues { $0.stringValue ?? "" }
+        let values = map.mapValues { $0.stringValue ?? "" }
+        for name in values.keys.sorted() where values[name] != keychainMark && values[name]?.contains(keychainMark) == true {
+            problems.append("\(at) 的 \(key) 里「\(name)」:\(keychainMark) 代表整个值,不能和别的字写在一起;要换就整个重填(令牌前面的 Bearer 也要写)")
+        }
+        return values
     }
 
     /// 远程地址的要求:带主机名;只有本机地址允许明文 http;不收 # 片段与写在地址里的账号密码

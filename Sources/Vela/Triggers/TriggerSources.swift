@@ -191,10 +191,28 @@ final class TriggerSources: @unchecked Sendable {
     /// (排在在途的装表之后),等换完再返回。没写成(路由表接不住、写不进)原样带回,文件没动。
     /// `storing`:这几个 Webhook 的明文密钥先存进钥匙串,文件里只写记号;别的不动,那要用户自己点
     func save(_ config: TriggerConfig, storing names: Set<String> = []) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await saving { [self] in write(config, storing: names) }
+    }
+
+    /// 用户点了「存进钥匙串」:先按文件此刻的内容对一遍,把明文的都搬进去。
+    /// 文件没采用就不搬——那时手里是上一份,写回去会盖掉用户手改的
+    func storeSecrets() async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await saving { [self] in
+            reloadIfChanged()
+            guard let load = latestLoad(), load.origin == .file else {
+                return .failure(.refused(["\(reloader.triggers.fileName) 有错、没有采用,先改好再存:"] + (latestLoad()?.problems ?? [])))
+            }
+            return write(load.config, storing: Set(load.config.webhooks.map(\.name)))
+        }
+    }
+
+    /// 在 queue 上写文件(`write`),再把读回来的换给入口源,等换完返回
+    private func saving(_ write: @escaping @Sendable () -> Result<TriggerRouteReloader.Outcome, TriggerConfigSaveError>)
+        async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
         let (result, installed): (Result<TriggerConfigLoad, TriggerConfigSaveError>, Task<Void, Never>?) =
             await withCheckedContinuation { continuation in
                 queue.async { [self] in
-                    switch write(config, storing: names) {
+                    switch write() {
                     case .failure(let error):
                         continuation.resume(returning: (.failure(error), nil))
                     case .success(let outcome):
@@ -280,11 +298,15 @@ final class TriggerSources: @unchecked Sendable {
 
     /// 在 queue 上调用:把入口配置换给两个入口源
     private func apply(_ config: TriggerConfig) {
-        let webhooks = config.webhooks.map(withSecret)
+        let resolved = config.webhooks.map(withSecret)
+        let webhooks = resolved.map(\.webhook)
         guard config != applied || webhooks != appliedWebhooks else { return }
         applied = config
         appliedWebhooks = webhooks
         webhook.update(webhooks, hosts: config.hosts)
+        for case (let webhook, let problem?) in resolved {
+            notices.problem(.error("Webhook「\(webhook.title ?? webhook.name)」收不了请求:\(problem)。在设置的「Webhook 与定时」里编辑它,重新填一次密钥", area: .intake))
+        }
         let schedule = schedule
         DispatchQueue.main.async { MainActor.assumeIsolated { _ = schedule.update(config.schedules) } }
         let wanted: UInt16? = config.webhooks.isEmpty ? nil : port(config)
@@ -295,18 +317,16 @@ final class TriggerSources: @unchecked Sendable {
         onApplied?(config)
     }
 
-    /// 在 queue 上调用:密钥在钥匙串里的换成真值;读不出来的留着记号(请求会被回绝,不会放行),并说一声
-    private func withSecret(_ webhook: WebhookTrigger) -> WebhookTrigger {
-        guard webhook.key == .keychain else { return webhook }
-        let reason: String
+    /// 在 queue 上调用:密钥在钥匙串里的换成真值;取不到能用的就留着记号(请求会被回绝,不会放行),带回原因
+    private func withSecret(_ webhook: WebhookTrigger) -> (webhook: WebhookTrigger, problem: String?) {
+        guard webhook.key == .keychain else { return (webhook, nil) }
         do {
-            if let secret = try secret(of: webhook) { return webhook.with(key: .plain(secret)) }
-            reason = "钥匙串里没有它的密钥"
+            guard let secret = try secret(of: webhook) else { return (webhook, "钥匙串里没有它的密钥") }
+            guard WebhookKey.isUsable(secret) else { return (webhook, "钥匙串里存的密钥不能用") }
+            return (webhook.with(key: .plain(secret)), nil)
         } catch {
-            reason = error.localizedDescription
+            return (webhook, error.localizedDescription)
         }
-        notices.problem(.error("Webhook「\(webhook.title ?? webhook.name)」收不了请求:\(reason)。在设置的「Webhook 与定时」里编辑它,重新填一次密钥", area: .intake))
-        return webhook
     }
 
     /// 在 queue 上调用:按顺序停掉旧的监听、开新的

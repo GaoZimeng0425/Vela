@@ -65,7 +65,9 @@ struct WebhookEditor: View {
 
     init(model: TriggerSettingsModel, existing: WebhookTrigger?) {
         self.model = model
-        _draft = State(initialValue: WebhookDraft(existing: existing, stored: existing.flatMap { try? model.secret(of: $0).get() }))
+        let stored = existing.map(model.secret(of:))
+        _draft = State(initialValue: WebhookDraft(existing: existing, stored: try? stored?.get()))
+        if case .failure(let error) = stored { _failure = State(initialValue: error.texts) } // 钥匙串读不出来:说原因,不只说「太短」
         isExisting = existing != nil
     }
 

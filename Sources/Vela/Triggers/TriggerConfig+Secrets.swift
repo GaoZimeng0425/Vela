@@ -5,6 +5,13 @@ import Foundation
 enum WebhookKey: Sendable, Equatable {
     case plain(String)
     case keychain
+
+    /// 能不能拿来验签:去掉首尾空白够长,又没夹着记号。文件里读的、表单里填的、钥匙串里取的都过这一关——
+    /// 空的或人人知道的密钥等于没有密钥
+    static func isUsable(_ secret: String) -> Bool {
+        secret.trimmingCharacters(in: .whitespacesAndNewlines).count >= TriggerConfig.minimumSecretLength
+            && !secret.contains(ConfigSecrets.mark)
+    }
 }
 
 extension WebhookTrigger {

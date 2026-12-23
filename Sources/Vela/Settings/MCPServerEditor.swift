@@ -148,13 +148,13 @@ struct MCPServerEditor: View {
                 }
                 LongField(name: "参数", text: $draft.args, lines: 1...6, monospaced: true, hint: "一行一个,两边的空白去掉。")
                 LongField(name: "环境变量", text: $draft.env, lines: 1...6, monospaced: true,
-                          hint: "一行一个,KEY=值,两边的空白去掉。值里可以写 ${变量名},取 Vela 进程的环境变量。密钥保存时存进钥匙串,这里只显示记号 ${keychain}。")
+                          hint: "一行一个,KEY=值,两边的空白去掉。值里可以写 ${变量名},取 Vela 进程的环境变量。认得出是密钥的,保存时存进钥匙串,之后只显示记号 ${keychain}。")
             } else {
                 Hinted(hint: "http(s) 地址。只有本机地址允许 http,别的要求 https。") {
                     TextField("https://example.com/mcp", text: $draft.url)
                 }
                 LongField(name: "请求头", text: $draft.headers, lines: 1...6, monospaced: true,
-                          hint: "一行一个,名字: 值。token 写在这里,如 Authorization: Bearer …,保存时存进钥匙串,之后只显示记号 ${keychain};要换就把记号改成新的值。")
+                          hint: "一行一个,名字: 值。token 写在这里,如 Authorization: Bearer …,保存时存进钥匙串,之后只显示记号 ${keychain};记号代表整个值,要换就连 Bearer 一起重填。")
             }
             Hinted(hint: "拉起或连上、到工具清单到手最多等几秒,5–300。第一次用 npx 拉 server 要现下载,给得宽些。") {
                 ShortField(name: "启动等待(秒,留空是 \(MCPServerConfig.defaultStartupSeconds))", text: $draft.startup)

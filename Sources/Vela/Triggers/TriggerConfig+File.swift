@@ -14,6 +14,11 @@ extension TriggerConfig {
     /// 表单里边填边查用的就是它;当前路由表接不接得住要到保存时才查(那一层要读路由表)。
     /// 问题原文照读的那一套(「webhooks[0](ci) 的 secret 要是…」),下标是它在清单里的位置。
     static func fileProblems(_ config: TriggerConfig) -> [String] {
+        // 明文恰好等于记号的,写成文件再读回来就成了「在钥匙串里」,下面那一遍看不出来
+        let marked = config.webhooks.filter { if case .plain(ConfigSecrets.mark) = $0.key { true } else { false } }
+        guard marked.isEmpty else {
+            return marked.map { "\($0.name) 的密钥不能填 \(ConfigSecrets.mark):那是「在钥匙串里」的记号,要填密钥本身" }
+        }
         guard let data = try? fileData(config) else { return ["配置写不成文件"] }
         if case .failure(let errors) = parse(data) { return errors.problems }
         return []

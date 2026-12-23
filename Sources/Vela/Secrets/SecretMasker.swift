@@ -36,10 +36,11 @@ actor SecretMasker {
         self.vault = vault
     }
 
-    /// 盯着 Vela 自己用的一条密钥:哪天它从命令输出里冒出来,没有键名、没有前缀也认得出。请求头的值只盯令牌那一截
+    /// 盯着 Vela 自己用的一条密钥:哪天它从命令输出里冒出来,没有键名、没有前缀也认得出。请求头的值按空格拆开盯,`Bearer` 不像密钥,自己会落选
     nonisolated func watch(_ value: String) {
-        guard let token = value.split(separator: " ").last else { return }
-        shared.withLock { $0 = $0.watching(String(token)) }
+        shared.withLock { known in
+            known = value.split(separator: " ").reduce(known) { $0.watching(String($1)) }
+        }
     }
 
     // MARK: - 真值 → 引用

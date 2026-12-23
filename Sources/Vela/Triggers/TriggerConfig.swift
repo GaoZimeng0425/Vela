@@ -239,8 +239,11 @@ private struct FieldReader {
     /// 密钥:记号 `${keychain}`(真值在钥匙串里),或去掉首尾空白后至少 16 个字符(原样保存,验签用原文)
     mutating func key(_ value: JSON?, at: String) -> WebhookKey? {
         if value == .string(ConfigSecrets.mark) { return .keychain }
-        if case .string(let text)? = value,
-           text.trimmingCharacters(in: .whitespacesAndNewlines).count >= TriggerConfig.minimumSecretLength {
+        if case .string(let text)? = value, text.contains(ConfigSecrets.mark) {
+            problems.append("\(at) 的 secret 不能把 \(ConfigSecrets.mark) 和别的字写在一起:它代表整个密钥")
+            return nil
+        }
+        if case .string(let text)? = value, WebhookKey.isUsable(text) {
             return .plain(text)
         }
         problems.append("\(at) 的 secret 要是字符串,去掉首尾空白后至少 \(TriggerConfig.minimumSecretLength) 个字符")

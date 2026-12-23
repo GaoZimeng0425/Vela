@@ -23,15 +23,20 @@ extension MCPConfig {
 extension MCPServerConfig {
     /// 环境变量或请求头里的一格
     struct Field {
+        /// 这几个请求头装的总是凭证,不论前缀
+        private static let credentialHeaders: Set<String> = ["authorization", "proxy-authorization", "cookie"]
+
         let slot: ConfigSecrets.Slot
         let name: String
         let value: String
+        let isHeader: Bool
         /// 写成一行的样子,给认密钥的规则看
-        let line: String
+        private var line: String { isHeader ? "\(name): \(value)" : "\(name)=\(value)" }
 
         /// 名字或值认得出是密钥(规则与进模型前认密钥的同一套)
         var isPlaintextSecret: Bool {
             guard !value.contains("${"), !value.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+            if isHeader, Self.credentialHeaders.contains(name.lowercased()) { return true }
             return SecretRedactor.replacingSecrets(in: line, minimumConfidence: .high) { _ in "" } != line
         }
     }
@@ -39,9 +44,9 @@ extension MCPServerConfig {
     var fields: [Field] {
         switch transport {
         case .stdio(_, _, let env):
-            env.map { Field(slot: slot($0.key), name: $0.key, value: $0.value, line: "\($0.key)=\($0.value)") }
+            env.map { Field(slot: slot($0.key), name: $0.key, value: $0.value, isHeader: false) }
         case .http(_, let headers):
-            headers.map { Field(slot: slot($0.key), name: $0.key, value: $0.value, line: "\($0.key): \($0.value)") }
+            headers.map { Field(slot: slot($0.key), name: $0.key, value: $0.value, isHeader: true) }
         }
     }
 

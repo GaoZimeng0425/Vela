@@ -150,6 +150,15 @@ final class MCPMounting: @unchecked Sendable {
         return .success(load)
     }
 
+    /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。文件没采用就不搬——那时手里是上一份,写回去会盖掉用户手改的
+    func storeSecrets() async -> Result<MCPConfigLoad, ConfigFileSaveError> {
+        let load = load()
+        guard load.origin == .file else {
+            return .failure(.refused(["\(loader.fileName) 有错、没有采用,先改好再存:"] + load.problems))
+        }
+        return await save(load.config, storing: Set(load.config.servers.map(\.name)))
+    }
+
     private func write(_ config: MCPConfig, storing names: Set<String>) -> Result<Void, ConfigFileSaveError> {
         func put(_ config: MCPConfig) -> Result<Void, ConfigFileSaveError> {
             do { return .success(try loader.save(config)) } catch let failure { return .failure(failure) }

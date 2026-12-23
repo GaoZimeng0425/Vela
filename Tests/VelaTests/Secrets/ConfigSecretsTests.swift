@@ -155,13 +155,14 @@ struct ConfigSecretsTests {
         try RegularFile.write(try TriggerConfig.fileData(config), to: dir.appendingPathComponent("triggers.json"))
         let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: nil, rules: BuiltinRoutes.taskRules.all)
         let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
-        _ = reloader.reloadRoutes()
+        let startup = reloader.reloadRoutes()
         let hub = EventHub(store: .inMemory(), routes: routes.current)
         let (listening, sink) = AsyncStream.makeStream(of: UInt16.self)
         let problems = Problems()
         let sources = await TriggerSources(
             reloader: reloader, hub: hub, notices: .init(routeLoad: { _ in }, problem: { problems.add($0) }, message: { _ in }),
             stateURL: nil, secrets: ConfigSecrets(store: keychain), port: { _ in 0 }, onListening: { sink.yield($0) })
+        sources.report(startup)
         sources.start()
         var ports = listening.makeAsyncIterator()
         let port = try #require(await TestWaits.bounded { await ports.next() } ?? nil)
@@ -219,6 +220,89 @@ struct ConfigSecretsTests {
         #expect(rig.problems.all.contains { $0.contains("收不了请求") && $0.contains("\(errSecAuthFailed)") })
         await rig.sources.stop()
         try? FileManager.default.removeItem(at: rig.dir)
+    }
+
+    // MARK: - 评审找出来的几条
+
+    @Test("密钥框里填了记号:不存,也不拿它当密钥;钥匙串里混进来的记号、空值、太短的一样不认", arguments: ["${keychain}", "", "short"])
+    func markNeverBecomesKey(planted: String) async throws {
+        let config = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: Self.secret)])
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(config, keychain: keychain)
+        let moved = try await rig.sources.save(config, storing: ["ci"]).get().config
+        var draft = WebhookDraft(existing: moved.webhooks[0], stored: Self.secret)
+        draft.secret = ConfigSecrets.mark
+        #expect(!TriggerConfig.fileProblems(draft.applying(to: moved)).isEmpty)
+        guard case .failure = await rig.sources.save(draft.applying(to: moved), storing: ["ci"]) else { Issue.record("记号当密钥存上了"); return }
+        #expect(try await status(rig, secret: Self.secret) == "202")
+
+        try keychain.upsert(KeychainItem(account: ConfigSecrets.Slot.webhook("ci").account, label: "", data: Data(planted.utf8)))
+        var touched = moved
+        touched.hosts = ["hook.example.com"]
+        _ = try await rig.sources.save(touched).get()
+        #expect(try await status(rig, secret: planted) == "503")
+        await rig.sources.stop()
+        try? FileManager.default.removeItem(at: rig.dir)
+    }
+
+    @Test("记号和别的字写在一起:存不上并说明白,钥匙串里那条还在", arguments: ["Bearer ${keychain}", "${keychain}x"])
+    func markStandsAlone(value: String) async throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keychain = MemoryKeychain()
+        let mounting = MCPMounting(configURL: dir.appendingPathComponent("mcp.json"), secrets: ConfigSecrets(store: keychain)) { _ in }
+        _ = try await mounting.save(MCPConfig(servers: [try remote(headers: ["Authorization": "Bearer \(Self.token)"])]), storing: ["hub"]).get()
+        let before = keychain.accounts
+        guard case .failure(let error) = await mounting.save(MCPConfig(servers: [try remote(headers: ["Authorization": value])]), storing: ["hub"]) else {
+            Issue.record("拼在一起的也存上了")
+            return
+        }
+        #expect(error.texts.contains { $0.contains("${keychain}") && $0.contains("整个") })
+        #expect(before.count == 1 && keychain.accounts == before)
+    }
+
+    @Test("一次搬完:按文件此刻的内容搬,手改过的不会被盖回去;文件写错了就不搬、不动文件")
+    func storesAllFromFile() async throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("mcp.json")
+        let keychain = MemoryKeychain()
+        let mounting = MCPMounting(configURL: url, secrets: ConfigSecrets(store: keychain)) { _ in }
+        _ = try await mounting.save(MCPConfig(servers: [local(env: ["GITHUB_TOKEN": "ghp_old00123456789AbCdEfGhIjKlMnOpQrSt"])])).get()
+        // 手改:换了新令牌,但写错了
+        let broken = Data(#"{"servers":[{"name":"lab","command":"/bin/sh","env":{"GITHUB_TOKEN":"\#(Self.token)"}},]"#.utf8)
+        try RegularFile.write(broken, to: url)
+        guard case .failure = await mounting.storeSecrets() else { Issue.record("写错的文件也被盖了"); return }
+        #expect(try Data(contentsOf: url) == broken && keychain.accounts.isEmpty)
+        // 改对了:搬的是新的那个
+        try RegularFile.write(Data(#"{"servers":[{"name":"lab","command":"/bin/sh","env":{"GITHUB_TOKEN":"\#(Self.token)"}}]}"#.utf8), to: url)
+        _ = try await mounting.storeSecrets().get()
+        #expect(try keychain.data(forAccount: "mcp/lab/env/GITHUB_TOKEN") == Data(Self.token.utf8))
+        #expect(!(try String(contentsOf: url, encoding: .utf8)).contains(Self.token))
+    }
+
+    @Test("Webhook 一次搬完:同样按文件此刻的内容,写错了不动文件")
+    func storesAllWebhooksFromFile() async throws {
+        let config = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: Self.secret)])
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(config, keychain: keychain)
+        let edited = TriggerConfig(webhooks: [WebhookTrigger(name: "ci", title: nil, instruction: "手改过", secret: "edited-by-hand-0123456")])
+        let good = try TriggerConfig.fileData(edited)
+        try RegularFile.write(good.dropLast(), to: rig.file)
+        guard case .failure = await rig.sources.storeSecrets() else { Issue.record("写错的文件也被盖了"); return }
+        #expect(try Data(contentsOf: rig.file) == good.dropLast() && keychain.accounts.isEmpty)
+        try RegularFile.write(good, to: rig.file)
+        let load = try await rig.sources.storeSecrets().get()
+        #expect(load.config.webhooks == [WebhookTrigger(name: "ci", title: nil, instruction: "手改过", key: .keychain)])
+        #expect(try await status(rig, secret: "edited-by-hand-0123456") == "202")
+        await rig.sources.stop()
+        try? FileManager.default.removeItem(at: rig.dir)
+    }
+
+    @Test("认证头不论前缀都算密钥")
+    func authorizationHeaders() throws {
+        let headers = ["Authorization": "ApiKey 7f3kd", "Cookie": "auth=zz91", "Accept": "text/plain"]
+        #expect(MCPConfig(servers: [try remote(headers: headers)]).plaintextSecrets().count == 2)
     }
 
     // MARK: - 盯着 Vela 自己用的密钥
