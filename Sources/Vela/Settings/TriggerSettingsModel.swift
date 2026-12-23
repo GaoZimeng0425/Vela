@@ -6,9 +6,14 @@ import Foundation
 @MainActor
 final class TriggerSettingsModel: ObservableObject {
     /// 最近一次读入口配置的结果;启动后还没读过就是「没有文件」
-    @Published private(set) var load: TriggerConfigLoad
+    @Published private(set) var load: TriggerConfigLoad {
+        didSet { if load != oldValue { failures = [] } }
+    }
+
     /// 保存进行中(写文件、换给入口源)
     @Published private(set) var saving = false
+    /// 上一次删除、存进钥匙串、拷贝密钥没做成的原因;入口配置换了一份就清掉
+    @Published private(set) var failures: [String] = []
 
     private let triggers: TriggerSources
 
@@ -37,9 +42,18 @@ final class TriggerSettingsModel: ObservableObject {
     /// triggers.json 里还有几处密钥是明文
     var plaintextSecretCount: Int { load.origin == .file ? config.plaintextSecrets().count : 0 }
 
-    /// 用户点了「存进钥匙串」:把明文的都搬进去
-    func storeSecrets() async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
-        await saving { [triggers] in await triggers.storeSecrets() }
+    /// 用户点了「存进钥匙串」:把明文的都搬进去;没搬成的原因留在页面上
+    func storeSecrets() async {
+        let result = await saving { [triggers] in await triggers.storeSecrets() }
+        guard case .failure(let error) = result else { return }
+        // 动手前现读过文件,读到的可能已经不是页面上那一份:先换上,再写原因(对一遍会清掉原因)
+        refresh()
+        report(failure: error)
+    }
+
+    /// 没做成:原因留在页面上(这几件没有弹窗可放),文件没动
+    func report(failure error: ConfigFileSaveError) {
+        failures = error.texts
     }
 
     /// 一个 Webhook 的密钥真值;读不出来带回原因
@@ -59,8 +73,10 @@ final class TriggerSettingsModel: ObservableObject {
         self.load = load
     }
 
-    /// 打开页面时对一遍,兜底:观察点接上之前发出去的那几次结果(测试、别的装法会这样)从这里补上
+    /// 打开页面时对一遍,兜底:观察点接上之前发出去的那几次结果(测试、别的装法会这样)从这里补上;
+    /// 上一次打开时留下的原因不带过来
     func refresh() {
+        failures = []
         if let latest = triggers.latestLoad() { load = latest }
     }
 

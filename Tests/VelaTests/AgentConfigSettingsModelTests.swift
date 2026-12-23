@@ -2,6 +2,7 @@ import AgentCore
 import Darwin
 import Foundation
 import MCPServer
+import SecretVault
 import Session
 import SessionCore
 import Testing
@@ -55,6 +56,7 @@ struct AgentConfigSettingsModelTests {
         let reloadSummary: String?
         let failures: [String]
         let reloads: Int
+        let plaintextSecrets: Int
     }
 
     /// 页面此刻显示的各项,一次读齐
@@ -62,14 +64,15 @@ struct AgentConfigSettingsModelTests {
     private func shown(_ rig: Rig) -> Shown {
         Shown(mcp: rig.model.mcp, hooks: rig.model.hooks, skills: rig.model.skills.skills.map(\.name), agentFiles: rig.model.agentFiles,
               agentIDs: rig.model.agents.profiles.map(\.id), mcpProblems: rig.model.mcpProblems, hookProblems: rig.model.hookProblems,
-              reloadSummary: rig.model.reloadSummary, failures: rig.model.failures, reloads: rig.reloader.count)
+              reloadSummary: rig.model.reloadSummary, failures: rig.model.failures, reloads: rig.reloader.count,
+              plaintextSecrets: rig.model.plaintextSecretCount)
     }
 
     @MainActor
-    private func makeRig() throws -> Rig {
+    private func makeRig(keychain: (any KeychainStoring)? = nil) throws -> Rig {
         let dir = TestTempRoot.url.appendingPathComponent("vela-agent-config-model-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let mcp = MCPMounting(configURL: dir.appendingPathComponent("mcp.json")) { _ in }
+        let mcp = MCPMounting(configURL: dir.appendingPathComponent("mcp.json"), secrets: keychain.map { ConfigSecrets(store: $0) }) { _ in }
         let hooks = HookMounting(configURL: dir.appendingPathComponent("hooks.json"), client: mcp.client,
                                  mcpConfig: { mcp.loadConfig() }, announce: { _ in })
         let trash = Trash()
@@ -222,6 +225,70 @@ struct AgentConfigSettingsModelTests {
         guard case .success = await rig.model.save(hooks: rules) else { Issue.record("合格的没存上"); return }
         state = await shown(rig)
         #expect(state.hookProblems.isEmpty && state.hooks.origin == .file)
+    }
+
+    // MARK: - 存进钥匙串
+
+    /// 一份 mcp.json:一个本地 server,环境变量照给的写(值都是编出来的)
+    private func writeMCP(_ env: [String: String], in rig: Rig) throws -> Data {
+        let data = try JSONSerialization.data(withJSONObject: ["servers": [["name": "lab", "command": "/bin/sh", "env": env]]], options: .sortedKeys)
+        try RegularFile.write(data, to: rig.dir.appendingPathComponent("mcp.json"))
+        return data
+    }
+
+    private let oldSecrets = ["GITHUB_TOKEN": "ghp_old00123456789AbCdEfGhIjKlMnOpQrSt"]
+    private let editedSecrets = ["DB_PASSWORD": "fake-password-0123456789", "GITHUB_TOKEN": "ghp_new00123456789AbCdEfGhIjKlMnOpQrSt"]
+
+    @Test("存进钥匙串:成了明文条数归零,页面上是读回来的那一份")
+    func storesSecrets() async throws {
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(keychain: keychain)
+        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        _ = try writeMCP(editedSecrets, in: rig)
+        await rig.model.refresh()
+        var state = await shown(rig)
+        #expect(state.plaintextSecrets == 2)
+
+        await rig.model.storeSecrets()
+        state = await shown(rig)
+        #expect(state.plaintextSecrets == 0 && state.mcp.origin == .file && state.failures.isEmpty)
+        #expect(state.mcp.config.storedSlots.map(\.account).sorted() == ["mcp/lab/env/DB_PASSWORD", "mcp/lab/env/GITHUB_TOKEN"])
+        #expect(keychain.accounts == ["mcp/lab/env/DB_PASSWORD", "mcp/lab/env/GITHUB_TOKEN"])
+    }
+
+    @Test("页面打开之后 mcp.json 被改坏,再点「存进钥匙串」:没存成,页面换成文件此刻的样子——列出问题、不再报明文条数")
+    func storeSecretsFollowsBrokenFile() async throws {
+        let keychain = MemoryKeychain()
+        let rig = try await makeRig(keychain: keychain)
+        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        _ = try writeMCP(oldSecrets, in: rig)
+        await rig.model.refresh()
+        let file = rig.dir.appendingPathComponent("mcp.json"), broken = Data("{不是 JSON".utf8)
+        try RegularFile.write(broken, to: file)
+
+        await rig.model.storeSecrets()
+        let state = await shown(rig)
+        #expect(state.mcp.origin == .previous && state.plaintextSecrets == 0 && state.mcpProblems.count == 1)
+        #expect(state.failures == ["mcp.json 有错、没有采用,先改好再存:"] + state.mcpProblems)
+        #expect(try Data(contentsOf: file) == broken && keychain.accounts.isEmpty)
+    }
+
+    @Test("页面打开之后 mcp.json 换了一份,钥匙串只存进一条就不行了:文件逐字不变、钥匙串不留半截,页面上是换过的那一份")
+    func storeSecretsFailsHalfway() async throws {
+        let keychain = HalfwayKeychain()
+        let rig = try await makeRig(keychain: keychain)
+        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        _ = try writeMCP(oldSecrets, in: rig)
+        await rig.model.refresh()
+        let edited = try writeMCP(editedSecrets, in: rig)
+
+        await rig.model.storeSecrets()
+        let state = await shown(rig)
+        #expect(state.mcp.config == MCPConfig(servers: [MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/sh", args: [], env: editedSecrets))]))
+        #expect(state.mcp.origin == .file && state.plaintextSecrets == 2 && state.mcpProblems.isEmpty)
+        #expect(state.failures.count == 1 && state.failures.first?.hasPrefix("密钥没存进钥匙串") == true)
+        #expect(try Data(contentsOf: rig.dir.appendingPathComponent("mcp.json")) == edited)
+        #expect(keychain.written == ["mcp/lab/env/DB_PASSWORD"] && keychain.inner.accounts.isEmpty)
     }
 
     @Test("页面上的「重新加载」走同一条路:摘要换上")

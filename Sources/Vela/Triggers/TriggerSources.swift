@@ -137,6 +137,11 @@ final class TriggerSources: @unchecked Sendable {
     /// 在 queue 上调用:监视器有动静
     private func reloadIfChanged() {
         guard let outcome = reloader.reloadIfChanged() else { return }
+        take(outcome)
+    }
+
+    /// 在 queue 上调用:报这次重载的结果,装表、换入口
+    private func take(_ outcome: TriggerRouteReloader.Outcome) {
         report(outcome)
         // 路由表与入口配置成对拍快照:重载只经本队列发起(启动加载在监视器开之前),此刻两边是同一次重载后的组合;
         // 串链里只用快照——连着两次重载时,前一次装表后不会换上后一次的入口配置(它依赖的表还没装)
@@ -194,13 +199,14 @@ final class TriggerSources: @unchecked Sendable {
         await saving { [self] in write(config, storing: names) }
     }
 
-    /// 用户点了「存进钥匙串」:先按文件此刻的内容对一遍,把明文的都搬进去。
-    /// 文件没采用就不搬——那时手里是上一份,写回去会盖掉用户手改的
+    /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。不拿最近一次的结果(`latestLoad`)当文件此刻的内容:
+    /// routes.json 坏着时它可能还是手改之前那份。文件没采用就不搬——那时手里是上一份,写回去会盖掉用户手改的
     func storeSecrets() async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
         await saving { [self] in
-            reloadIfChanged()
-            guard let load = latestLoad(), load.origin == .file else {
-                return .failure(.refused(["\(reloader.triggers.fileName) 有错、没有采用,先改好再存:"] + (latestLoad()?.problems ?? [])))
+            let outcome = reloader.reloadForRewrite()
+            take(outcome)
+            guard let load = outcome.triggers, load.origin == .file else {
+                return .failure(.refused(["\(reloader.triggers.fileName) 有错、没有采用,先改好再存:"] + (outcome.triggers?.problems ?? [])))
             }
             return write(load.config, storing: Set(load.config.webhooks.map(\.name)))
         }
