@@ -4,52 +4,52 @@ import TestTempRoot
 import TestWaits
 @testable import Transcriber
 
-/// 中英混说:给不给识别器英文词表的对照实验(ADR-0005)。默认关,一次跑一个模块、一种语音(约 10 分钟):
+/// 中英混说:给不给识别器英文词表的对照实验(ADR-0005)。默认关;一个模块一种语音约 15 分钟,几组并行:
 ///
-///     VELA_ASR_EXPERIMENT=generic VELA_ASR_VOICE=Tingting VELA_ASR_OUT=<表格.tsv> swift test --filter MixedSpeechExperiment
+///     VELA_ASR_EXPERIMENT=generic,dictation VELA_ASR_OUT=<放表格的目录> swift test --filter MixedSpeechExperiment
 ///
-/// 每句两边挨着跑、先后轮换(机器忙的时候两边一样慢);开头各热身两句不计。结果按「模块、语音、句子、哪一边」
-/// 写进表格,重跑只覆盖同一格;每次跑完按表格里这个模块的全部语音出汇总。
+/// 每句两边挨着跑、先后轮换(机器忙的时候两边一样慢);开头各热身两句不计。一个模块一种语音写一份表格,
+/// 每量完一句就存,中途被停掉再跑一次就从没量过的那句接着来(要重量就删掉表格)。
+/// 每组跑完按这个模块已有的全部表格出汇总。
 ///
 /// 错误率 = 组内总编辑数 ÷ 组内总参考字词数(`MixedTextMetric` 口径),决定规则用这个数;
 /// 另报逐句错误率的平均,和旧跑分可比。规则见 `VocabularyVerdict`,都在第一次跑分前定好。
 @Suite(
     "中英混说对照实验",
-    .enabled(if: ProcessInfo.processInfo.environment["VELA_ASR_EXPERIMENT"] != nil),
+    .enabled(if: !ExperimentSetup.modules.isEmpty),
     .timeLimit(.minutes(24))
 )
 struct MixedSpeechExperiment {
-    @Test("不给词表 与 给词表")
-    func compare() async throws {
-        let env = ProcessInfo.processInfo.environment
-        let kind = try #require(TranscriberModuleKind(rawValue: env["VELA_ASR_EXPERIMENT"] ?? ""))
-        let voice = env["VELA_ASR_VOICE"] ?? "Tingting"
-        let table = env["VELA_ASR_OUT"].map { URL(fileURLWithPath: $0) }
-            ?? TestTempRoot.url.appendingPathComponent("mixed-speech.tsv")
+    @Test("不给词表 与 给词表", arguments: ExperimentSetup.modules, ExperimentSetup.voices)
+    func compare(kind: TranscriberModuleKind, voice: String) async throws {
+        let table = ExperimentSetup.folder.appendingPathComponent("\(kind.rawValue)-\(voice).tsv")
 
-        var items: [(sentence: MixedSpeechCorpus.Sentence, item: BaselineCorpus.Item)] = []
-        for sentence in MixedSpeechCorpus.sentences {
-            let wav = try await SpokenSample.synthesize(sentence.text, voice: voice)
-            items.append((sentence, BaselineCorpus.Item(id: sentence.id, wav: wav, reference: sentence.text)))
-        }
-        for (_, item) in items.prefix(2) {
+        for sentence in MixedSpeechCorpus.sentences.prefix(2) {
+            let item = try await spoken(sentence, voice)
             for variant in Variant.allCases { _ = try await measure(item, kind, variant) }
         }
 
         var rows = try ExperimentRow.load(table)
-        for (index, (sentence, item)) in items.enumerated() {
-            let order = index.isMultiple(of: 2) ? Variant.allCases : Variant.allCases.reversed()
-            for variant in order {
+        let done = Set(rows.map(\.id))
+        for (index, sentence) in MixedSpeechCorpus.sentences.enumerated() where !done.contains(sentence.id) {
+            let item = try await spoken(sentence, voice)
+            for variant in index.isMultiple(of: 2) ? Variant.allCases : Variant.allCases.reversed() {
                 let result = try await measure(item, kind, variant)
-                let row = ExperimentRow(
+                rows.append(ExperimentRow(
                     module: kind.rawValue, voice: voice, id: sentence.id, variant: variant,
-                    firstMs: result.firstMs, finalMs: result.finalMs, text: result.text)
-                rows.removeAll { $0.key == row.key }
-                rows.append(row)
+                    firstMs: result.firstMs, finalMs: result.finalMs, text: result.text))
             }
+            try ExperimentRow.save(rows, to: table)
         }
-        try ExperimentRow.save(rows, to: table)
-        print(ExperimentReport(rows: rows.filter { $0.module == kind.rawValue }).text)
+        let finished = try ExperimentSetup.voices.flatMap {
+            try ExperimentRow.load(ExperimentSetup.folder.appendingPathComponent("\(kind.rawValue)-\($0).tsv"))
+        }
+        print("== 模块 \(kind.rawValue) ==\n\(ExperimentReport(rows: finished).text)")
+    }
+
+    private func spoken(_ sentence: MixedSpeechCorpus.Sentence, _ voice: String) async throws -> BaselineCorpus.Item {
+        BaselineCorpus.Item(
+            id: sentence.id, wav: try await SpokenSample.synthesize(sentence.text, voice: voice), reference: sentence.text)
     }
 
     private func measure(
@@ -64,6 +64,14 @@ struct MixedSpeechExperiment {
         let result = try await ASRBaselineRunner.measure(item, module: module, clock: ContinuousClock())
         return (result.firstMs, result.finalMs, result.text)
     }
+}
+
+/// 跑哪几组、表格放哪,从环境变量读。
+enum ExperimentSetup {
+    private static let env = ProcessInfo.processInfo.environment
+    static let modules = (env["VELA_ASR_EXPERIMENT"] ?? "").split(separator: ",").compactMap { TranscriberModuleKind(rawValue: String($0)) }
+    static let voices = (env["VELA_ASR_VOICE"] ?? "Tingting,Meijia").split(separator: ",").map(String.init)
+    static let folder = env["VELA_ASR_OUT"].map { URL(fileURLWithPath: $0) } ?? TestTempRoot.url
 }
 
 enum Variant: String, CaseIterable, Sendable {

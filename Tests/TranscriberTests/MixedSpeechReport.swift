@@ -37,8 +37,6 @@ struct ExperimentRow {
     let finalMs: Double
     let text: String
 
-    var key: String { [module, voice, id, variant.rawValue].joined(separator: "\t") }
-
     static func load(_ url: URL) throws -> [ExperimentRow] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").compactMap { line in
