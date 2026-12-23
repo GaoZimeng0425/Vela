@@ -153,9 +153,7 @@ struct AgentConfigForm: View {
             if !model.failures.isEmpty {
                 Section {
                     ForEach(Array(model.failures.enumerated()), id: \.offset) { _, failure in
-                        Text(failure)
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(DesignTokens.Colors.red)
+                        Warning(failure)
                     }
                 } header: {
                     Text("没有改成")
@@ -207,9 +205,7 @@ struct AgentConfigForm: View {
         if !list.isEmpty {
             Section {
                 ForEach(Array(list.enumerated()), id: \.offset) { _, problem in
-                    Text(problem)
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(DesignTokens.Colors.red)
+                    Warning(problem)
                 }
                 extra()
             } header: {

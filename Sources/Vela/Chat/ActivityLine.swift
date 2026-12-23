@@ -95,8 +95,8 @@ struct ActivityIcon: View {
             } else {
                 ProgressView().controlSize(.mini)
             }
-        case .ok: Image(systemName: "checkmark").foregroundStyle(DesignTokens.Colors.green)
-        case .failed: Image(systemName: "xmark").foregroundStyle(DesignTokens.Colors.red)
+        case .ok: Image(systemName: "checkmark").foregroundStyle(SurfaceColors.green)
+        case .failed: Image(systemName: "xmark").foregroundStyle(SurfaceColors.red)
         }
     }
 }

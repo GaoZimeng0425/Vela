@@ -90,7 +90,7 @@ final class CaptionModel {
 
 // MARK: - 浮窗视图
 
-/// 墨玻璃气泡:状态图标 + 文案(执行中为工具滚动列表),放行按钮收进同一张卡。
+/// 玻璃气泡:状态图标 + 文案(执行中为工具滚动列表),放行按钮收进同一张卡。
 struct CaptionSurfaceView: View {
     let model: CaptionModel
 
@@ -147,7 +147,7 @@ struct CaptionSurfaceView: View {
         case .dictation:
             HStack(spacing: 10) {
                 StateIcon(form: model.form, gatePending: model.showGateButtons)
-                model.text.isEmpty ? caption("正在听…", color: DesignTokens.Colors.textTertiary) : caption(model.text)
+                model.text.isEmpty ? caption("正在听…", color: SurfaceColors.secondaryText) : caption(model.text)
             }
             .multilineTextAlignment(.center)
         case .thinking:
@@ -171,8 +171,8 @@ struct CaptionSurfaceView: View {
         }
     }
 
-    /// 主文案排版(lead,16 中等;浮窗只作一句话提示,完整内容看对话窗口——ADR-0021;状态语义由图标与颜色承担,文案恒白)
-    private func caption(_ text: String, color: Color = DesignTokens.Colors.primary) -> some View {
+    /// 主文案排版(lead,16 中等;浮窗只作一句话提示,完整内容看对话窗口——ADR-0021;状态语义由图标与颜色承担,文案恒是主色)
+    private func caption(_ text: String, color: Color = SurfaceColors.text) -> some View {
         Text(text)
             .font(DesignTokens.Typography.lead)
             .lineSpacing(5)
@@ -195,34 +195,34 @@ private struct StateIcon: View {
             Image(systemName: "waveform")
                 .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26) // 定宽:换形态时文字不横跳
-                .foregroundStyle(DesignTokens.Colors.amber)
+                .foregroundStyle(SurfaceColors.amber)
                 .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: !reduceMotion)
         case .thinking:
             Image(systemName: "sparkles")
                 .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26)
-                .foregroundStyle(DesignTokens.Colors.amber)
+                .foregroundStyle(SurfaceColors.amber)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         case .executing:
             Image(systemName: gatePending ? "hand.raised.fill" : "gearshape.fill")
                 .font(DesignTokens.Typography.iconMd)
-                .foregroundStyle(gatePending ? DesignTokens.Colors.amber : DesignTokens.Colors.primary)
+                .foregroundStyle(gatePending ? SurfaceColors.amber : SurfaceColors.text)
                 .symbolEffect(.breathe, options: .repeating, isActive: !gatePending && !reduceMotion)
         case .speaking:
             Image(systemName: "speaker.wave.2.fill")
                 .font(DesignTokens.Typography.iconMd)
                 .frame(width: 26)
-                .foregroundStyle(DesignTokens.Colors.primary)
+                .foregroundStyle(SurfaceColors.text)
         case .error:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(DesignTokens.Typography.iconMd)
                 .frame(width: 26)
-                .foregroundStyle(DesignTokens.Colors.red)
+                .foregroundStyle(SurfaceColors.red)
         }
     }
 }
 
-// MARK: - 执行中:工具滚动列表(最近 3 条,越新越亮)
+// MARK: - 执行中:工具滚动列表(最近 3 条,正在执行的那条最显眼)
 
 private struct ToolRoll: View {
     let lines: [String]
@@ -236,9 +236,7 @@ private struct ToolRoll: View {
                     Text(line)
                         // 正在执行的那一条靠字重区分(bodyStrong),旧的两条退到说明文字的灰
                         .font(isCurrent ? DesignTokens.Typography.bodyStrong : DesignTokens.Typography.body)
-                        .foregroundStyle(isCurrent ? DesignTokens.Colors.primary
-                            : index == lines.count - 2 ? DesignTokens.Colors.textSecondary
-                            : DesignTokens.Colors.textTertiary)
+                        .foregroundStyle(isCurrent ? SurfaceColors.text : SurfaceColors.secondaryText)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .transition(.opacity)
@@ -251,8 +249,8 @@ private struct ToolRoll: View {
 
 // MARK: - 门控放行卡(与字幕同一张卡:待放行徽标 + 问的话与命令 + 按钮)
 
-/// 放行卡与其余形态同一张墨玻璃(ADR-0027):要你确认靠琥珀色的「待放行」徽标、举手的图标与那排按钮,不靠换底色;
-/// 命令放进白阶圆角块。问的话与命令、范围说明、一排按钮是两处共用的零件
+/// 放行卡与其余形态同一张玻璃(ADR-0027):要你确认靠琥珀色的「待放行」徽标、举手的图标与那排按钮,不靠换底色;
+/// 命令放进带填充的圆角块。问的话与命令、范围说明、一排按钮是两处共用的零件
 /// (GateCardParts.swift):对话窗口里盖住输入卡片的审批卡、任务面板里的放行条用同一套,小一号
 private struct GateCard: View {
     let model: CaptionModel
@@ -262,7 +260,7 @@ private struct GateCard: View {
             pendingBadge
             GateReasonText(GateReason(model.text))
             Rectangle()
-                .fill(DesignTokens.Colors.Glass.edge)
+                .fill(SurfaceColors.edge)
                 .frame(height: 1)
             // 点之前说清「始终允许」管多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
             if let option = model.alwaysOption {
@@ -278,13 +276,16 @@ private struct GateCard: View {
     }
 
     private var pendingBadge: some View {
-        Label("待放行", systemImage: "hand.raised.fill")
-            .font(DesignTokens.Typography.label)
-            .frame(height: 15) // 定高,理由同按钮
-            .foregroundStyle(DesignTokens.Colors.amber)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(DesignTokens.Colors.amberTint))
+        Label {
+            Text("待放行").foregroundStyle(SurfaceColors.text)
+        } icon: {
+            Image(systemName: "hand.raised.fill").foregroundStyle(SurfaceColors.amber)
+        }
+        .font(DesignTokens.Typography.label)
+        .frame(height: 15) // 定高,理由同按钮
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(SurfaceColors.amberTint))
     }
 }
 

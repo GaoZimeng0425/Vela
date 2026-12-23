@@ -96,7 +96,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.isMovableByWindowBackground = true
-        window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
                                onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions,

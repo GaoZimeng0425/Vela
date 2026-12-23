@@ -282,8 +282,6 @@ public final class StatusPanelController: StatusPresenting {
 
         let hosting = SelfSizingHostingView(
             rootView: CaptionSurfaceView(model: model)
-                // 墨玻璃口径:固定深色 scheme,材质不随系统外观漂
-                .environment(\.colorScheme, .dark)
         )
         hosting.sizingOptions = [.intrinsicContentSize]
         container.embed(hosting)

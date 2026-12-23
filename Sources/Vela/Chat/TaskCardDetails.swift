@@ -33,7 +33,7 @@ struct TaskCardDetails: View {
             if let failure = entry?.failure {
                 // 状态颜色只给图标,字不染色
                 HStack(alignment: .firstTextBaseline, spacing: ActivityMetrics.iconGap) {
-                    Image(systemName: "xmark.circle.fill").font(DesignTokens.Typography.iconSm).foregroundStyle(DesignTokens.Colors.red)
+                    Image(systemName: "xmark.circle.fill").font(DesignTokens.Typography.iconSm).foregroundStyle(SurfaceColors.red)
                         .accessibilityLabel("没做成")
                     Text(failure).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
                 }

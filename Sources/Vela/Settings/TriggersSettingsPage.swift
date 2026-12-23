@@ -115,9 +115,7 @@ private struct TriggerSettingsForm: View {
             if !model.problems.isEmpty {
                 Section {
                     ForEach(model.problems, id: \.self) { problem in
-                        Text(problem)
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(DesignTokens.Colors.red)
+                        Warning(problem)
                     }
                 } header: {
                     Text("triggers.json 没有采用")
@@ -129,9 +127,7 @@ private struct TriggerSettingsForm: View {
             if !model.failures.isEmpty {
                 Section {
                     ForEach(model.failures, id: \.self) { failure in
-                        Text(failure)
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(DesignTokens.Colors.red)
+                        Warning(failure)
                     }
                 } header: {
                     Text("没有做成")

@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Testing
 import TestWaits
 
-/// 上屏留影:玻璃与渐变模糊离屏画不出来,得真的开窗。背后垫一扇自己的底窗(白 / 黑),只截本进程自己的窗口,
+/// 上屏留影:玻璃与渐变模糊离屏画不出来,得真的开窗。背后垫一扇自己的底窗(白 / 灰 / 黑),只截本进程自己的窗口,
 /// 走系统给本进程自截的入口(`SCShareableContent.currentProcess`),不要录屏权限。
 /// 平时不跑:给了环境变量 VELA_CHAT_SHOTS(存图的目录)才开窗,窗口在屏幕右下角闪几秒。
 /// 用 `--filter SnapshotTests` 单独跑:它真的开设置窗口、改层级,与比窗口次序的测试(ChatWindowPinTests)一起跑会互相干扰
@@ -11,11 +11,13 @@ import TestWaits
 enum WindowSnapshot {
     nonisolated static let directory = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS"].map { URL(fileURLWithPath: $0) }
     /// 图里窗口四周露出多少底窗
-    private static let margin: CGFloat = 30
+    static let margin: CGFloat = 30
 
-    /// 把 `window` 摆到右下角、背后垫一块纯色,摆好场景(`arrange`)之后截成 `name`;截下来的图也交回去
+    /// 把 `window` 摆到右下角、背后垫一块纯色,摆好场景(`arrange`)之后截成 `name`;截下来的图也交回去。
+    /// 外观写死在这扇窗上(默认深色),截出来的不随跑的那台机器的系统设置变
     @discardableResult
-    static func shoot(_ window: NSWindow, behind: String, as name: String, arrange: () async throws -> Void) async throws -> NSBitmapImageRep {
+    static func shoot(_ window: NSWindow, behind: String, as name: String, dark: Bool = true,
+                      arrange: () async throws -> Void) async throws -> NSBitmapImageRep {
         let directory = try #require(directory)
         let screen = try #require(NSScreen.main)
         let size = window.frame.size
@@ -23,15 +25,17 @@ enum WindowSnapshot {
                           width: size.width + margin * 2, height: size.height + margin * 2)
         let back = NSWindow(contentRect: area, styleMask: [.borderless], backing: .buffered, defer: false)
         back.isReleasedWhenClosed = false
-        back.backgroundColor = behind == "white" ? .white : .black
+        back.backgroundColor = ["white": .white, "grey": NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)][behind] ?? .black
         defer { back.close() }
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setFrameOrigin(NSPoint(x: area.minX + margin, y: area.minY + margin))
         back.orderFrontRegardless()
         window.orderFrontRegardless()
         try await arrange()
         try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
         let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
-        return try await capture([back, window], area: area, on: screen, to: directory.appendingPathComponent("\(tag)-\(name)-\(behind).png"))
+        let file = directory.appendingPathComponent("\(tag)-\(name)-\(behind)\(dark ? "" : "-light").png")
+        return try await capture([back, window], area: area, on: screen, to: file)
     }
 
     /// 往上滚到离最上面 `offset` 点处。滚轮事件直接交给列表(不发给系统),按「用户自己滚的」算,列表不会又跟回底

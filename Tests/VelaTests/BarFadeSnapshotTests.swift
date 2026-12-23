@@ -48,9 +48,21 @@ struct BarFadeSnapshotTests {
     /// 截「界面预览」那一页:内容最长,不读用户的配置
     @Test("设置窗口留影", arguments: ["white", "black"], [false, true])
     func shootSettings(behind: String, scrolled: Bool) async throws {
-        _ = NSApplication.shared
-        let policy = NSApp.activationPolicy()
+        let policy = NSApplication.shared.activationPolicy()
         defer { NSApp.setActivationPolicy(policy) } // 设置窗口一出来就把应用切成普通应用
+        let window = Self.settingsWindow()
+        defer { window.close() }
+        try await WindowSnapshot.shoot(window, behind: behind, as: scrolled ? "settings" : "settings-top") {
+            #expect(await TestWaits.untilOnMain { (Self.page(in: window)?.documentView?.frame.height ?? 0) > 1000 })
+            // 「思考中」那一段的说明正好压在标题后面
+            guard scrolled, let page = Self.page(in: window) else { return }
+            page.contentView.scroll(to: NSPoint(x: 0, y: 380))
+            page.reflectScrolledClipView(page.contentView)
+        }
+    }
+
+    /// 停在「界面预览」那一页的设置窗口
+    static func settingsWindow() -> NSWindow {
         // 只登记默认值,不落盘,也就不用删:截完再删的话,还活着的设置页会跟着跳到热键页,那一页要读应用的环境
         UserDefaults.standard.register(defaults: [SettingsWindow.pageKey: SettingsPage.preview.rawValue])
         let host = NSHostingController(rootView: SettingsView())
@@ -63,18 +75,11 @@ struct BarFadeSnapshotTests {
         window.toolbar = NSToolbar()
         window.titlebarAppearsTransparent = true
         window.setContentSize(NSSize(width: 720, height: 520))
-        defer { window.close() }
-        try await WindowSnapshot.shoot(window, behind: behind, as: scrolled ? "settings" : "settings-top") {
-            #expect(await TestWaits.untilOnMain { (page(in: window)?.documentView?.frame.height ?? 0) > 1000 })
-            // 「思考中」那一段的说明正好压在标题后面
-            guard scrolled, let page = page(in: window) else { return }
-            page.contentView.scroll(to: NSPoint(x: 0, y: 380))
-            page.reflectScrolledClipView(page.contentView)
-        }
+        return window
     }
 
     /// 右边那一页的滚动视图(左边还有侧栏的)
-    private func page(in window: NSWindow) -> NSScrollView? {
+    static func page(in window: NSWindow) -> NSScrollView? {
         ChatWindowFixture.scrollViews(in: window).max { $0.frame.width < $1.frame.width }?.view
     }
 }

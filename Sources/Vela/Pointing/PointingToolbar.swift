@@ -197,8 +197,8 @@ final class PointingToolbarModel {
     var onTap: (@MainActor (PointingTool) -> Void)?
 }
 
-/// 工具栏的样子(DESIGN.md):两个胶囊按钮横排在一小块墨玻璃上——数字用 lead 档,
-/// 图标用 iconSm 档;装填着的底是 fill-active、字是主白,没装填的底是 fill、
+/// 工具栏的样子(DESIGN.md):两个胶囊按钮横排在一小块玻璃上——数字用 lead 档,
+/// 图标用 iconSm 档;装填着的底是 fillActive、字是主色,没装填的底是 fill、
 /// 字与图标退到说明文字的灰。不用琥珀——琥珀只属于声音与放行
 struct PointingToolbarView: View {
     let model: PointingToolbarModel
@@ -212,8 +212,6 @@ struct PointingToolbarView: View {
         .padding(DesignTokens.Spacing.xs)
         // 浮在桌面上的小卡:第 1 层玻璃面,圆角 xl;投影由窗口的系统投影画,卡自己不画
         .modifier(GlassCard(radius: DesignTokens.Radius.xl, castsShadow: false))
-        // 墨玻璃口径:固定深色 scheme,材质不随系统外观漂
-        .environment(\.colorScheme, .dark)
     }
 
     private func button(for tool: PointingTool) -> some View {
@@ -227,13 +225,13 @@ struct PointingToolbarView: View {
                 Image(systemName: Self.icon(for: tool))
                     .font(DesignTokens.Typography.iconSm)
             }
-            .foregroundStyle(loaded ? DesignTokens.Colors.primary : DesignTokens.Colors.textSecondary)
+            .foregroundStyle(loaded ? SurfaceColors.text : SurfaceColors.secondaryText)
             .padding(.horizontal, DesignTokens.Spacing.md)
             .padding(.vertical, DesignTokens.Spacing.sm)
         }
         // 装填态 = 「正选中着」(isOn):悬停高亮常亮,像下拉单开着那样
         .buttonStyle(CapsuleButtonStyle(
-            fill: loaded ? DesignTokens.Colors.fillActive : DesignTokens.Colors.fill,
+            fill: loaded ? SurfaceColors.fillActive : SurfaceColors.fill,
             isOn: loaded))
         .help(help(for: tool))
     }

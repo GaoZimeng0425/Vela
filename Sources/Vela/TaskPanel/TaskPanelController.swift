@@ -181,7 +181,6 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false // Vela 平时不在前台,面板要一直看得见
         panel.becomesKeyOnlyIfNeeded = true
         panel.allowsToolTipsWhenApplicationIsInactive = true // 截断的标题与说明靠悬停看全,Vela 平时不在前台
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         if let autosave {

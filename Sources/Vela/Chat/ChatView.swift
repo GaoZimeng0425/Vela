@@ -5,7 +5,7 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 对话窗口内容(ADR-0021):墨玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
+/// 对话窗口内容(ADR-0021):玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
 /// 过程收在组头下,只留最终回复(第 8、9 条);顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:
 /// 滚到顶栏底下的一路变淡、糊开(BarFade);输入卡片是浮起来的一张系统玻璃(RaisedGlassCard),压在底下的消息糊着透上来。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,玻璃底与圆角由 GlassCard 画,阴影系统跟着卡片轮廓画。
@@ -57,7 +57,6 @@ struct ChatView: View {
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
             // GlassCard 只画底:滚过的消息内容自己裁进圆角
             .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.window, style: .continuous))
-            .environment(\.colorScheme, .dark)
             .frame(minWidth: 360, minHeight: 360)
             .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
             // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
@@ -82,18 +81,18 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            // 头像:帆形 logo 染白(应用自己的标记,DESIGN.md「对话窗口顶栏」)
+            // 头像:帆形 logo 染成正文的颜色(应用自己的标记,docs/design/chat-window.md「顶栏」)
             Image(nsImage: MenuBarSail.image)
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(height: Self.avatarHeight)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Vela").font(DesignTokens.Typography.title).foregroundStyle(.primary)
                 HStack(spacing: 6) {
-                    Circle().fill(feed.isRunning ? DesignTokens.Colors.orange : DesignTokens.Colors.green)
+                    Circle().fill(feed.isRunning ? SurfaceColors.orange : SurfaceColors.green)
                         .frame(width: Self.statusDotSize, height: Self.statusDotSize)
                     Text(feed.isRunning ? "正在处理…" : "在线")
                         .font(DesignTokens.Typography.body)
@@ -146,7 +145,7 @@ struct ChatView: View {
                             Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
                                 .font(DesignTokens.Typography.body)
                                 .multilineTextAlignment(.center)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 40)
                         }
@@ -394,7 +393,7 @@ struct ChatView: View {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
                             .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
-                            .foregroundStyle(.secondary) // 玻璃浅了,三级色在亮的身后读不清
+                            .foregroundStyle(.secondary)
                             .padding(.leading, 5)
                             .padding(.top, 4)
                             .allowsHitTesting(false)
@@ -452,7 +451,7 @@ private final class ScrollScratch {
     var settleCheckPending = false
 }
 
-/// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号、白阶、细线都从 `DesignTokens` 取
+/// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号从 `DesignTokens` 取,颜色从 `SurfaceColors` 取
 enum ChatStyle {
     /// 输入卡片那一排控件的高:语音按钮、权限档选择器、发送按钮等高(DESIGN.md「浮层」)
     static let controlHeight: CGFloat = 30
@@ -469,7 +468,7 @@ enum ChatStyle {
     static let composerBottomInset: CGFloat = 12
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
-    /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到深色玻璃卡片上不是一块黑就是发白。
+    /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到玻璃卡片上不是一块黑就是发白。
     /// 正文样式直接长在主题上。别改回 `markdownTextStyle(\.text)` 覆盖:`Markdown` 读的是环境里的 `theme.text`,
     /// 写在 `markdownTheme` 外层的覆盖会被它整份盖掉(2026-12-14 之前就这样静默失效,回复一直是黑底 16pt)。
     /// 每种块样式各写成一个视图(下面的 Reply 开头几个),不在这个初始化表达式里直接调库的辅助修饰符
@@ -483,7 +482,7 @@ enum ChatStyle {
         .code {
             FontFamilyVariant(.monospaced)
             FontSize(DesignTokens.Typography.monoSize)
-            BackgroundColor(DesignTokens.Colors.fillHover)
+            BackgroundColor(SurfaceColors.fillHover)
         }
         .heading1 { ReplyHeading(label: $0.label, size: .em(2)) }
         .heading2 { ReplyHeading(label: $0.label, size: .em(1.5)) }
@@ -515,7 +514,7 @@ private struct ReplyHeading: View {
                     FontSize(size)
                     ForegroundColor(tint)
                 }
-            if ruled { Divider().overlay(DesignTokens.Colors.Glass.edge) }
+            if ruled { Divider().overlay(SurfaceColors.edge) }
         }
     }
 }
@@ -540,7 +539,7 @@ private struct ReplyQuote: View {
     var body: some View {
         HStack(spacing: 0) {
             Capsule()
-                .fill(DesignTokens.Colors.fillEmphasis)
+                .fill(SurfaceColors.fillEmphasis)
                 .relativeFrame(width: .em(0.2))
             label
                 .markdownTextStyle { ForegroundColor(.secondary) }
@@ -565,7 +564,7 @@ private struct ReplyCodeBlock: View {
                 }
                 .padding(12)
         }
-        .background(DesignTokens.Colors.fillHover) // 比气泡底(fill,6%)再亮一档,才看得出是独立的一块
+        .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)
     }
@@ -578,9 +577,9 @@ private struct ReplyTable: View {
     var body: some View {
         label
             .fixedSize(horizontal: false, vertical: true)
-            .markdownTableBorderStyle(.init(color: DesignTokens.Colors.Glass.edge))
-            // 隔行同色:隔行的两档收成一档(6%),行与行靠边框分;这个接口只有「隔行」一种写法
-            .markdownTableBackgroundStyle(.alternatingRows(DesignTokens.Colors.fill, DesignTokens.Colors.fill))
+            .markdownTableBorderStyle(.init(color: SurfaceColors.edge))
+            // 隔行同色:隔行的两档收成一档,行与行靠边框分;这个接口只有「隔行」一种写法
+            .markdownTableBackgroundStyle(.alternatingRows(SurfaceColors.fill, SurfaceColors.fill))
             .markdownMargin(top: 0, bottom: 16)
     }
 }
@@ -589,12 +588,12 @@ private struct ReplyTable: View {
 private struct ReplyRule: View {
     var body: some View {
         Divider()
-            .overlay(DesignTokens.Colors.Glass.edge)
+            .overlay(SurfaceColors.edge)
             .markdownMargin(top: 24, bottom: 24)
     }
 }
 
-/// 消息气泡的底:白阶填充的圆角块加一圈玻璃细边(叠在玻璃卡片上,像又叠了一层玻璃)。
+/// 消息气泡的底:填充的圆角块加一圈细边(叠在玻璃卡片上,像又叠了一层玻璃)。
 private struct ChatBubble: View {
     let fill: Color
 
@@ -602,12 +601,12 @@ private struct ChatBubble: View {
         RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
             .fill(fill)
             .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
+                .strokeBorder(SurfaceColors.edge, lineWidth: 1))
     }
 }
 
 /// 发送按钮(DESIGN.md「发送按钮」):与同一排的语音按钮、权限档选择器等高。
-/// 有字可发时白阶提到最高;没字时底退回一档、字变灰、点不了
+/// 有字可发时底提到最实的一档;没字时退回、字变灰、点不了
 struct ChatSendButton: View {
     let enabled: Bool
     /// 悬停提示
@@ -622,9 +621,9 @@ struct ChatSendButton: View {
             }
             .padding(.horizontal, 14)
             .frame(height: ChatStyle.controlHeight)
-            .foregroundStyle(enabled ? Color.primary : DesignTokens.Colors.textSecondary)
+            .foregroundStyle(enabled ? Color.primary : SurfaceColors.secondaryText)
         }
-        .buttonStyle(CapsuleButtonStyle(fill: enabled ? DesignTokens.Colors.fillEmphasis : DesignTokens.Colors.fillHover))
+        .buttonStyle(CapsuleButtonStyle(fill: enabled ? SurfaceColors.fillEmphasis : SurfaceColors.fillHover))
         .disabled(!enabled)
         .help(hint)
         .accessibilityLabel("发送")
@@ -646,13 +645,13 @@ private struct HistoryHeader: View {
                     .rotationEffect(.degrees(open ? 90 : 0))
             }
             .font(DesignTokens.Typography.body)
-            .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
+            .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.bottom, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(DesignTokens.Colors.Glass.edge).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(SurfaceColors.edge).frame(height: 1) }
         .stateChangeAnimation(value: open)
         .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")
     }
@@ -683,15 +682,15 @@ private struct TypingIndicator: View {
     private func dots(lit: [Int]) -> some View {
         HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { index in
-                // 三个点的两档明暗:动画的相位,静态时三个都取亮的那档;不在白阶刻度里(DESIGN.md 没给这处令牌)
+                // 三个点的两档明暗:动画的相位,静态时三个都取实的那档;不在填充的刻度里(DESIGN.md 没给这处令牌)
                 Circle()
-                    .fill(Color.white.opacity(lit.contains(index) ? 0.75 : 0.30))
+                    .fill(SurfaceColors.text.opacity(lit.contains(index) ? 0.75 : 0.30))
                     .frame(width: 6, height: 6)
             }
         }
         .padding(.horizontal, ChatStyle.bubbleInset)
         .padding(.vertical, 11)
-        .background(ChatBubble(fill: DesignTokens.Colors.fill))
+        .background(ChatBubble(fill: SurfaceColors.fill))
     }
 }
 
@@ -715,16 +714,16 @@ private struct ChatRow: View {
                         .textSelection(.enabled)
                         .padding(.horizontal, ChatStyle.bubbleInset)
                         .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                        .background(ChatBubble(fill: DesignTokens.Colors.fillActive))
+                        .background(ChatBubble(fill: SurfaceColors.fillActive))
                     if source == .voice {
                         Label("语音", systemImage: "mic.fill")
                             .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
                     if let mark {
                         Label(mark.labelName, systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
                             .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -754,7 +753,7 @@ private struct ChatRow: View {
                 if let mark, mark == .unprocessed {
                     Label(mark.labelName, systemImage: "exclamationmark.circle")
                         .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -762,7 +761,7 @@ private struct ChatRow: View {
         case .notice(let text):
             Text(text)
                 .font(DesignTokens.Typography.bodyStrong)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
         }
@@ -785,7 +784,7 @@ private struct ChatRow: View {
             content
                 .padding(.horizontal, ChatStyle.bubbleInset)
                 .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                .background(ChatBubble(fill: DesignTokens.Colors.fill))
+                .background(ChatBubble(fill: SurfaceColors.fill))
             Spacer(minLength: ChatStyle.sideGap)
         }
     }

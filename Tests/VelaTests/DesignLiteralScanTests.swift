@@ -11,8 +11,20 @@ import Testing
 /// - 圆角:`cornerRadius:` 这个参数名,与 AppKit 那侧的赋值 `layer?.cornerRadius = 8`
 /// - 白阶:`Color.white.opacity(…)` 与 `Color(white: …)`
 /// 只认直接写出的数字,三元表达式里的(如按下时的 `0.65 : 1`、打点动画的相位)先不管。
-/// 间距与留白、控件的宽高、描边宽度、投影不扫:`DESIGN.md` 里没有对应的令牌,或者只作参照
+/// 间距与留白、控件的宽高、描边宽度、投影不扫:`DESIGN.md` 里没有对应的令牌,或者只作参照。
+///
+/// 另扫「只在深色底上成立」的颜色(ADR-0027 第 13 节):界面跟随系统深浅色,颜色只从 `SurfaceColors` 取——
+/// - 固定色:`DesignTokens.Colors.…`(手机与 Mac 共用的固定值)、`Color.white`、`.foregroundStyle(.white)` 这类
+/// - 固定外观:`.environment(\.colorScheme, …)`、`preferredColorScheme(…)`、`NSAppearance(named: …)`
 struct DesignLiteralScanTests {
+    /// 固定色与固定外观的例外:哪个文件、哪条规则、为什么
+    private static let exemptions: [(file: String, rule: String, why: String)] = [
+        ("Sources/StatusSurface/SurfaceColors.swift", "固定色", "令牌在这里对到两种外观,别处都从它取"),
+        ("Sources/Vela/Chat/VoiceInputButton.swift", "固定色", "声纹条压在录音色上,两种外观都是白的"),
+        ("Sources/StatusSurface/StateGallery.swift", "固定外观", "界面预览页把深、浅两份并排给人看"),
+        ("Sources/Vela/Remote/PhoneSettingsPage.swift", "固定色", "暂时的:设置里「手机」那一页还没换(橙、红两处字与一处说明文字),换完就删掉这一行"),
+    ]
+
     struct Hit: CustomStringConvertible {
         let rule: String
         let value: String
@@ -50,6 +62,25 @@ struct DesignLiteralScanTests {
                 if callee.hasSuffix("white.opacity") { record("白阶", "white.opacity(\(value))", node) }
                 if callee.hasSuffix("Color"), label == "white" { record("白阶", "Color(white: \(value))", node) }
             }
+            recordFixedAppearance(node)
+            return .visitChildren
+        }
+
+        /// 拿颜色当参数的修饰符:省了类型名的 `.white` 在这几个里就是 `Color.white`
+        private static let paints: Set<String> = ["foregroundStyle", "foregroundColor", "fill", "background", "stroke", "strokeBorder", "overlay", "tint"]
+
+        private func recordFixedAppearance(_ node: FunctionCallExprSyntax) {
+            let name = node.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text ?? node.calledExpression.trimmedDescription
+            let arguments = node.arguments.map { ($0.label?.text, $0.expression.trimmedDescription) }
+            if Self.paints.contains(name), arguments.contains(where: { $0.1 == ".white" }) { record("固定色", "\(name)(.white)", node) }
+            if name == "environment", arguments.first?.1 == "\\.colorScheme" { record("固定外观", "environment(\\.colorScheme)", node) }
+            if name == "preferredColorScheme" { record("固定外观", name, node) }
+            if name == "NSAppearance", arguments.first?.0 == "named" { record("固定外观", "NSAppearance(named:)", node) }
+        }
+
+        override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+            let written = node.trimmedDescription
+            if written == "DesignTokens.Colors" || written == "Color.white" { record("固定色", written, node) }
             return .visitChildren
         }
 
@@ -87,11 +118,54 @@ struct DesignLiteralScanTests {
         let tree = Parser.parse(source: source)
         let scanner = Scanner(file: "探针.swift", tree: tree)
         scanner.walk(tree)
-        #expect(scanner.hits.map(\.value) == ["systemFont(ofSize: 13)", "FontSize(12)", "Color(white: 0.17)", ".cornerRadius = 8"])
+        #expect(scanner.hits.filter { $0.rule != "固定色" }.map(\.value)
+            == ["systemFont(ofSize: 13)", "FontSize(12)", "Color(white: 0.17)", ".cornerRadius = 8"])
+    }
+
+    @Test("固定色与固定外观认得出;画在任意桌面上的 NSColor.white、跟着外观走的写法不误报", .timeLimit(.minutes(1)))
+    func scannerKnowsFixedColors() {
+        let source = """
+        let a = Text("甲").foregroundStyle(DesignTokens.Colors.Glass.edge)
+        let b = Circle().fill(Color.white.opacity(lit ? 0.75 : 0.30))
+        let c = Image(nsImage: logo).foregroundStyle(.white)
+        let d = view.environment(\\.colorScheme, .dark)
+        window.appearance = NSAppearance(named: .darkAqua)
+        NSColor.white.withAlphaComponent(alpha).setStroke()
+        let e = tinted(symbol, .white)
+        let f = Text("乙").foregroundStyle(SurfaceColors.amber).font(DesignTokens.Typography.body)
+        let g = view.environment(\\.openURL, action)
+        """
+        let tree = Parser.parse(source: source)
+        let scanner = Scanner(file: "探针.swift", tree: tree)
+        scanner.walk(tree)
+        #expect(scanner.hits.map(\.value) == ["DesignTokens.Colors", "Color.white", "foregroundStyle(.white)", "environment(\\.colorScheme)",
+                                              "NSAppearance(named:)"])
+    }
+
+    @Test("界面代码不写死颜色与外观:颜色只从 SurfaceColors 取,深浅跟着系统走", .timeLimit(.minutes(1)))
+    func noFixedColorsOutsideSurfaceColors() throws {
+        let hits = try Self.sourceHits.get().filter { $0.rule == "固定色" || $0.rule == "固定外观" }
+        let stray = hits.filter { hit in !Self.exemptions.contains { $0.file == hit.file && $0.rule == hit.rule } }
+        #expect(stray.isEmpty, Comment(rawValue: "只在一种外观下成立的颜色 \(stray.count) 处,换成 SurfaceColors 里对应的:\n"
+                + stray.map(\.description).joined(separator: "\n")))
+        // 例外用不上了就删掉,别留着放行以后写进来的
+        let unused = Self.exemptions.filter { exemption in !hits.contains { $0.file == exemption.file && $0.rule == exemption.rule } }
+        #expect(unused.isEmpty, "\(unused)")
     }
 
     @Test("源码里不写死字号、圆角、白阶:这三类数值只从 DesignTokens.swift 来", .timeLimit(.minutes(1)))
     func noStyleLiteralsOutsideTokens() throws {
+        let hits = try Self.sourceHits.get().filter { $0.rule != "固定色" && $0.rule != "固定外观" }
+        let report = Comment(rawValue: "写死的样式数值 \(hits.count) 处,换成 DesignTokens 里对应的令牌:\n"
+            + hits.map(\.description).joined(separator: "\n"))
+        #expect(hits.isEmpty, report)
+    }
+
+    /// 扫一遍要十几秒,两条测试共用同一份结果
+    private static let sourceHits = Result { try scanSources() }
+
+    /// 扫 `Sources/` 里除生成文件以外的每个源码文件
+    private static func scanSources() throws -> [Hit] {
         let root = URL(fileURLWithPath: #filePath) // Tests/VelaTests/本文件 → 仓库根
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let sources = root.appendingPathComponent("Sources")
@@ -119,8 +193,6 @@ struct DesignLiteralScanTests {
         }
         #expect(!files.isEmpty, "一个源码文件都没扫到,路径算错了")
         #expect(unparsable.isEmpty, "这些文件解析不了,扫描结果不可信:\(unparsable.joined(separator: "、"))")
-        let report = Comment(rawValue: "写死的样式数值 \(hits.count) 处,换成 DesignTokens 里对应的令牌:\n"
-            + hits.map(\.description).joined(separator: "\n"))
-        #expect(hits.isEmpty, report)
+        return hits
     }
 }

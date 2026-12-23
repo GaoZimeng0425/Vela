@@ -74,9 +74,11 @@ struct MCPServerRow: View {
             SettingsRow(title: server.name, detail: Self.detail(server), note: Self.note(server), edit: edit, remove: remove) { login }
             if let failure = logins.failure, failure.server == server.name {
                 // 自己取消的、本来就不用登录的不算出错
-                Text(failure.error.localizedDescription)
-                    .font(DesignTokens.Typography.caption)
-                    .foregroundStyle([.cancelled, .notAsked].contains(failure.error) ? AnyShapeStyle(.secondary) : AnyShapeStyle(DesignTokens.Colors.red))
+                if [.cancelled, .notAsked].contains(failure.error) {
+                    Caption(failure.error.localizedDescription)
+                } else {
+                    Warning(failure.error.localizedDescription)
+                }
             }
         }
     }

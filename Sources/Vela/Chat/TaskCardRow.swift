@@ -76,7 +76,7 @@ struct TaskCardRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(DesignTokens.Colors.fill))
+        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(SurfaceColors.fill))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -100,7 +100,7 @@ struct TaskCardRow: View {
                     .help(step.line)
             }
         }
-        .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
+        .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
         .frame(minHeight: ActivityMetrics.minHitHeight)
         .contentShape(Rectangle())
     }
@@ -125,7 +125,7 @@ struct TaskCardRow: View {
     }
 }
 
-/// 状态徽标:一粒胶囊里的一个词;前五种状态用色,底是与字同色的淡色(DESIGN.md「任务卡的六种状态徽标」),「已停止」不用色
+/// 状态徽标:一粒胶囊里的一个词。字是主色,状态的颜色只在淡底上(DESIGN.md「任务卡的六种状态徽标」);「已停止」没有底,字用说明文字的灰
 struct StageBadge: View {
     let stage: ChatFeed.TaskEntry.Stage?
 
@@ -134,29 +134,18 @@ struct StageBadge: View {
             .font(DesignTokens.Typography.label)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Capsule().fill(tint))
-            .foregroundStyle(color ?? Color.secondary)
+            .background(Capsule().fill(tint ?? .clear))
+            .foregroundStyle(tint == nil ? SurfaceColors.secondaryText : SurfaceColors.text)
     }
 
-    /// 字色:「已停止」与状态未知没有色,用说明文字的灰
-    private var color: Color? {
+    /// 状态的淡底;「已停止」与状态未知没有色,不铺底
+    private var tint: Color? {
         switch stage {
-        case .awaitingApproval: DesignTokens.Colors.amber
-        case .running, .dispatched: DesignTokens.Colors.blue
-        case .completed: DesignTokens.Colors.green
-        case .failed: DesignTokens.Colors.red
+        case .awaitingApproval: SurfaceColors.amberTint
+        case .running, .dispatched: SurfaceColors.blueTint
+        case .completed: SurfaceColors.greenTint
+        case .failed: SurfaceColors.redTint
         case .stopped, nil: nil
-        }
-    }
-
-    /// 底色:与字同色的淡色;没有色时不铺底
-    private var tint: Color {
-        switch stage {
-        case .awaitingApproval: DesignTokens.Colors.amberTint
-        case .running, .dispatched: DesignTokens.Colors.blueTint
-        case .completed: DesignTokens.Colors.greenTint
-        case .failed: DesignTokens.Colors.redTint
-        case .stopped, nil: .clear
         }
     }
 }

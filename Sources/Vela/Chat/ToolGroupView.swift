@@ -36,7 +36,7 @@ struct ToolGroup: View {
                         .opacity(open || hovering ? 1 : 0)
                 }
                 .font(DesignTokens.Typography.body)
-                // 悬停时字亮一档,与轮的组头(HoverBrightenedText)同一个视觉与时长;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
+                // 悬停时字提到主色,与轮的组头(HoverBrightenedText)同一个视觉与时长;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
                 .foregroundStyle(hovering ? Color.primary : Color.secondary)
                 .microInteractionAnimation(value: hovering)
                 .frame(minHeight: ActivityMetrics.minHitHeight)
@@ -47,7 +47,7 @@ struct ToolGroup: View {
             .accessibilityLabel(Self.spoken(header, closed: closed, open: open))
             if open {
                 HStack(alignment: .top, spacing: 0) {
-                    Rectangle().fill(DesignTokens.Colors.Glass.edge).frame(width: 1)
+                    Rectangle().fill(SurfaceColors.edge).frame(width: 1)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(messages) { message in
                             ToolLine(kind: message.kind).id(message.id)
@@ -77,9 +77,9 @@ struct ToolLine: View {
             ActivityLine(text: text)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(DesignTokens.Colors.fill))
+                .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(SurfaceColors.fill))
                 .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
+                    .strokeBorder(SurfaceColors.edge, lineWidth: 1))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(text.spoken(expanded: nil))
         }

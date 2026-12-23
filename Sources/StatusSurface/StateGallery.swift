@@ -4,6 +4,7 @@ import SwiftUI
 
 /// 状态浮窗活体画廊:样例数据驱动真视图渲染,按会话状态逐个展示。
 /// 不是静态截图——浮窗样式一改这里自动同步,图标动画(声纹跳动/星芒呼吸)也是真在动。
+/// 每个状态上下两份,浅色、深色各一:真的浮窗跟着系统走,平时只看得到其中一种。
 @MainActor
 public struct CaptionStateGallery: View {
     public init() {}
@@ -11,7 +12,7 @@ public struct CaptionStateGallery: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                Text("每个会话状态的浮窗样子。真实渲染、实时动画,与日常弹出的是同一套视图。")
+                Text("每个会话状态的浮窗样子,上面是浅色外观、下面是深色外观。真实渲染、实时动画,与日常弹出的是同一套视图。")
                     .font(DesignTokens.Typography.body)
                     .foregroundStyle(.secondary)
 
@@ -23,7 +24,7 @@ public struct CaptionStateGallery: View {
                     model(.thinking, text: "…需要先定位搜索框,再输入关键词")
                 }
 
-                section("执行中", "工具调用滚动:最近 3 条,最新一条最亮", minHeight: 132) {
+                section("执行中", "工具调用滚动:最近 3 条,最新一条最显眼", minHeight: 132) {
                     let m = model(.executing, text: "")
                     m.pushToolLine("[1/3] look 搜索框在屏幕什么位置")
                     m.pushToolLine("[2/3] click [e12] 「前往」按钮")
@@ -54,7 +55,7 @@ public struct CaptionStateGallery: View {
 
     // MARK: - 状态卡
 
-    /// 一张预览卡:标题 + 说明 + 桌面质感底板上活体渲染浮窗
+    /// 一张预览卡:标题 + 说明 + 桌面质感底板上活体渲染浮窗,浅色、深色各一份
     private func section(
         _ title: String,
         _ caption: String,
@@ -65,12 +66,11 @@ public struct CaptionStateGallery: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(title).font(DesignTokens.Typography.bodyStrong)
             Text(caption).font(DesignTokens.Typography.body).foregroundStyle(.secondary)
-            DeskBackdrop {
-                CaptionSurfaceView(model: m)
-                    // 墨玻璃口径:与真浮窗一致,不随系统外观漂
-                    .environment(\.colorScheme, .dark)
+            ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
+                DeskBackdrop(scheme: scheme) { CaptionSurfaceView(model: m) }
+                    .environment(\.colorScheme, scheme)
+                    .frame(minHeight: minHeight)
             }
-            .frame(minHeight: minHeight)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -134,18 +134,21 @@ public struct CaptionStateGallery: View {
     }
 }
 
-/// 预览底板:桌面壁纸质感的深色渐变 + 两团柔光,让玻璃的「透」看得出来。
+/// 预览底板:桌面壁纸质感的渐变 + 两团柔光,让玻璃的「透」看得出来。浅色、深色外观各配一张桌面。
 private struct DeskBackdrop<Content: View>: View {
+    let scheme: ColorScheme
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(red: 0.08, green: 0.12, blue: 0.17), Color(red: 0.09, green: 0.16, blue: 0.18)],
+                colors: scheme == .dark
+                    ? [Color(red: 0.08, green: 0.12, blue: 0.17), Color(red: 0.09, green: 0.16, blue: 0.18)]
+                    : [Color(red: 0.80, green: 0.87, blue: 0.93), Color(red: 0.84, green: 0.92, blue: 0.93)],
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
             Circle()
-                .fill(DesignTokens.Colors.amberTint)
+                .fill(SurfaceColors.amberTint)
                 .frame(width: 170, height: 170)
                 .blur(radius: 44)
                 .offset(x: -100, y: -28)

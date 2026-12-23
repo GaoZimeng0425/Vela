@@ -16,32 +16,32 @@ struct PermissionOptionsMenu: View {
         // 与同一排的语音按钮、发送按钮等高(DESIGN.md「浮层」):它是个下拉选择器,不是徽标
         Button { isOpen.toggle() } label: {
             HStack(spacing: DesignTokens.Spacing.xs) {
-                Image(systemName: Self.symbol(for: options.mode))
+                Image(systemName: Self.symbol(for: options.mode)).foregroundStyle(Self.tint(for: options.mode))
                 Text(options.mode.title)
                 // 箭头前多让一档,与档名分开
                 Image(systemName: "chevron.down").font(DesignTokens.Typography.iconXs)
                     .padding(.leading, DesignTokens.Spacing.xs)
             }
             .font(DesignTokens.Typography.label)
-            .foregroundStyle(Self.tint(for: options.mode))
+            .foregroundStyle(SurfaceColors.text)
             .padding(.horizontal, DesignTokens.Spacing.md)
             .frame(height: ChatStyle.controlHeight)
             // 点击区就是这 30pt 高的整条,不收成胶囊:选择器点四个角也该开
         }
         // 下拉单开着时胶囊保持悬停的样子(isOn)
-        .buttonStyle(CapsuleButtonStyle(fill: DesignTokens.Colors.fillHover, isOn: isOpen))
+        .buttonStyle(CapsuleButtonStyle(fill: SurfaceColors.fillHover, isOn: isOpen))
         // 「定时与 Webhook 起头的任务始终按标准」原先写在系统菜单脚注里;下拉单照 ZCode 不带脚注,挪到这里
         .help("权限档:\(options.mode.title)——\(options.mode.detail)。定时与 Webhook 起头的任务始终按「标准」")
         .accessibilityLabel("权限档")
         .accessibilityValue(options.mode.title)
     }
 
-    /// 标准档不抢眼(说明文字的灰);放宽与收紧都用颜色提醒现在不是标准档
+    /// 图标的颜色:标准档不抢眼(说明文字的灰),放宽与收紧都用颜色提醒现在不是标准档。字三档都是主色:二级色在这层玻璃上读不清
     private static func tint(for mode: PermissionMode) -> Color {
         switch mode {
-        case .standard: DesignTokens.Colors.textSecondary
-        case .autoApprove: DesignTokens.Colors.orange
-        case .readOnly: DesignTokens.Colors.blue
+        case .standard: SurfaceColors.secondaryText
+        case .autoApprove: SurfaceColors.orange
+        case .readOnly: SurfaceColors.blue
         }
     }
 

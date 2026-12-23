@@ -84,7 +84,7 @@ private struct CommandBlock: View {
             // 换了一条命令就从头显示:不然滚动位置留在上一条那儿,一眼看到的是新命令的中段
             ScrollWhenTall { text }.id(command)
         }
-        .background(shape.fill(DesignTokens.Colors.fillHover))
+        .background(shape.fill(SurfaceColors.fillHover))
         .clipShape(shape)
     }
 
@@ -132,7 +132,7 @@ private struct HeightLimit: Layout {
 }
 
 /// 「始终允许」管多大范围,点之前看得到(ADR-0025)。整句显示、不截断:范围看不全就不该点「始终」。
-/// 字号几处同吃 caption 一档:范围说明是「点之前看得到」的说明,不随卡的大小变
+/// 字号几处同吃 caption 一档,不随卡的大小变;点之前必须看清,所以用主色,主次靠字号分
 public struct GateScopeText: View {
     public let scope: String
 
@@ -143,7 +143,7 @@ public struct GateScopeText: View {
     public var body: some View {
         Text("「始终允许」会记住:\(scope)")
             .font(DesignTokens.Typography.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -181,8 +181,8 @@ public struct GateButtons: View {
     }
 }
 
-/// 放行卡上的一个按钮:图标 + 文字 + 同色的字淡同色底的胶囊(对话窗口里状态徽标的画法),不用实心块也不用描边,
-/// 按下时整颗变淡,悬停时底亮一档。文案、图标、颜色按角色在这里定一次,几处不会走样
+/// 放行卡上的一个按钮:带色的图标 + 主色的字 + 与图标同色的淡底(对话窗口里状态徽标的画法),不用实心块也不用描边,
+/// 按下时整颗变淡,悬停时底再实一档。文案、图标、颜色按角色在这里定一次,几处不会走样
 public struct GateButton: View {
     /// 三个按钮;卡上从左到右的次序在 `GateButtons` 里排
     public enum Role: CaseIterable {
@@ -206,19 +206,20 @@ public struct GateButton: View {
             }
         }
 
-        var text: Color {
+        /// 图标的颜色;字一律是主色,染了色在浅色底上读不清
+        var tint: Color {
             switch self {
-            case .deny: DesignTokens.Colors.primary
-            case .alwaysAllow: DesignTokens.Colors.amber
-            case .approve: DesignTokens.Colors.green
+            case .deny: SurfaceColors.text
+            case .alwaysAllow: SurfaceColors.amber
+            case .approve: SurfaceColors.green
             }
         }
 
         var fill: Color {
             switch self {
-            case .deny: DesignTokens.Colors.fillHover
-            case .alwaysAllow: DesignTokens.Colors.amberTint
-            case .approve: DesignTokens.Colors.greenTint
+            case .deny: SurfaceColors.fillHover
+            case .alwaysAllow: SurfaceColors.amberTint
+            case .approve: SurfaceColors.greenTint
             }
         }
     }
@@ -252,9 +253,13 @@ public struct GateButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Label(role.title, systemImage: role.symbol)
+            Label {
+                Text(role.title)
+            } icon: {
+                Image(systemName: role.symbol).foregroundStyle(role.tint)
+            }
         }
-        .buttonStyle(GateCapsuleButton(text: role.text, fill: role.fill, size: size))
+        .buttonStyle(GateCapsuleButton(fill: role.fill, size: size))
         .keyboardShortcut(shortcut?.key)
         .modifier(GateHelp(text: role == .alwaysAllow ? "以后同一条规则不再问;可以在设置的「始终允许」里撤销" : nil))
     }
@@ -273,9 +278,8 @@ private struct GateHelp: ViewModifier {
     }
 }
 
-/// 胶囊按钮的画法:同色的字 + 淡淡一层同色底;悬停与按下见 ControlStateBody(DESIGN.md「胶囊按钮」「控件的状态」)
+/// 胶囊按钮的画法:主色的字 + 淡淡一层底;悬停与按下见 ControlStateBody(DESIGN.md「胶囊按钮」「控件的状态」)
 struct GateCapsuleButton: ButtonStyle {
-    let text: Color
     let fill: Color
     var size: GateCardSize = .regular
 
@@ -284,7 +288,7 @@ struct GateCapsuleButton: ButtonStyle {
             label: configuration.label
                 .font(DesignTokens.Typography.label)
                 .frame(height: size.buttonLabelHeight)
-                .foregroundStyle(text)
+                .foregroundStyle(SurfaceColors.text)
                 .padding(.horizontal, size.buttonHorizontalInset)
                 .padding(.vertical, size.buttonVerticalInset),
             fill: fill, isPressed: configuration.isPressed)

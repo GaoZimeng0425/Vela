@@ -55,9 +55,9 @@ struct VoiceInputButton: View {
 
     private var background: Color {
         switch voice.phase {
-        case .idle: DesignTokens.Colors.fillHover
-        case .recording: DesignTokens.Colors.recording
-        case .transcribing: DesignTokens.Colors.fillActive
+        case .idle: SurfaceColors.fillHover
+        case .recording: SurfaceColors.recording
+        case .transcribing: SurfaceColors.fillActive
         }
     }
 

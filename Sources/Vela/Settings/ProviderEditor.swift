@@ -143,9 +143,7 @@ private struct ModelChoiceRow: View {
         case nil: EmptyView()
         case .running: Caption("正在测…")
         case .passed(let seconds):
-            Text(String(format: "通了,%.1f 秒", seconds))
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.green)
+            StatusCaption(String(format: "通了,%.1f 秒", seconds), symbol: "checkmark.circle.fill", tint: SurfaceColors.green)
         case .failed(let why): Warning(why)
         }
     }
@@ -198,15 +196,34 @@ struct Caption: View {
     }
 }
 
-/// 一行红色小字
+/// 一行小字,前面一个带状态色的图标:颜色只给图标,字用主色(染了色的字在浅色底上读不清)
+struct StatusCaption: View {
+    let text: String
+    let symbol: String
+    let tint: Color
+
+    init(_ text: String, symbol: String, tint: Color) {
+        self.text = text
+        self.symbol = symbol
+        self.tint = tint
+    }
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(.primary).textSelection(.enabled)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(tint)
+        }
+        .font(DesignTokens.Typography.caption)
+    }
+}
+
+/// 一行出错说明:红色图标加主色的字
 struct Warning: View {
     let text: String
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text)
-            .font(DesignTokens.Typography.caption)
-            .foregroundStyle(DesignTokens.Colors.red)
-            .textSelection(.enabled)
+        StatusCaption(text, symbol: "exclamationmark.triangle.fill", tint: SurfaceColors.red)
     }
 }

@@ -27,9 +27,7 @@ struct EditorFrame<Fields: View>: View {
                 if !problems.isEmpty {
                     Section {
                         ForEach(problems, id: \.self) { problem in
-                            Text(problem)
-                                .font(DesignTokens.Typography.caption)
-                                .foregroundStyle(DesignTokens.Colors.red)
+                            Warning(problem)
                         }
                     } header: {
                         Text("还不能保存")
