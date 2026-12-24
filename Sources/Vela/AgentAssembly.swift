@@ -223,6 +223,7 @@ final class AgentAssembly {
         let port = await MainAgentPort.prepare(runner: main, hub: hub, boundary: outcome.logBoundary, skills: tools.skills)
         self.port = port
         tools.attach(port)
+        port.onUserInput = { [weak pool] in pool?.resetPeerStreaks() }
         await hub.connect(MainAgentNode(port: port))
         bridge.start(board: board)
         let changes = board.cardChanges()

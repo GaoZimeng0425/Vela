@@ -131,10 +131,14 @@ final class MainAgentTools: ToolExecuting {
 
     private func notice(_ taskID: String, text: String?) async -> ToolResult {
         guard let text else { return .failure("捎话要带 notice(要带的话)") }
-        return await send(taskID, suffix: "notice", body: ["text": .string(text)], done: "已捎话给任务 \(taskID)")
+        guard taskID != AgentProfile.mainID else { return .failure("不能给自己捎话") }
+        guard let kind = dispatchedKinds[taskID] ?? board.card(taskID: taskID)?.kind else { return .failure("没有任务 \(taskID)") }
+        guard let handle = port?.currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
+        return await AgentNotice.send(by: AgentProfile.mainID, to: taskID, kind: kind, text: text, handle: handle,
+                                      done: "已捎话给任务 \(taskID)(任务已经结束的话会带着原来的对话再开一轮,接不上才回「没送到」)")
     }
 
-    /// 捎话 / 停止:按任务号在看板上查到类型,发 task.<kind>.<suffix>
+    /// 停止:按任务号在看板上查到类型,发 task.<kind>.<suffix>
     private func send(_ taskID: String, suffix: String, body: [String: JSON], done: String) async -> ToolResult {
         guard let kind = dispatchedKinds[taskID] ?? board.card(taskID: taskID)?.kind else {
             return .failure("没有任务 \(taskID)")
@@ -143,8 +147,7 @@ final class MainAgentTools: ToolExecuting {
         let event = SourceEvent(id: "\(taskID):\(suffix):\(UUID().uuidString.prefix(8))", type: "task.\(kind).\(suffix)",
                                 subject: taskID, summary: done, body: .object(body))
         guard await handle.emit(event) != nil else { return .failure("没有发出去(路由表不收 task.\(kind).\(suffix))") }
-        let ended = suffix == "notice" ? "任务已经结束的话会带着原来的对话再开一轮,接不上才回「没送到」" : "任务已经结束的话会回「没送到」"
-        return .success(done + "(\(ended))")
+        return .success(done + "(任务已经结束的话会回「没送到」)")
     }
 
     /// 翻记录每行最多几个字、整份最多几个字

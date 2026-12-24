@@ -1,5 +1,6 @@
 import EventCore
 import Session
+import TaskBoard
 
 /// app 内建的默认路由表(ADR-0023 第 8 条):~/.vela/routes.json 不存在或校验不过时用它。
 /// 形状照 ADR-0024 4.5 第 6 条:语音、打字两个入口 → 主 Agent;主 Agent 派活 / 捎话 / 停止 → 各干活 Agent;
@@ -39,13 +40,16 @@ enum BuiltinRoutes {
 
     /// 没有用户表时的默认表:按 `workers`(全部干活 Agent 类型)建,每种一个节点、三条路由
     static func defaultTable(workers: [String] = workerKinds) -> RouteTable {
+        let mainNotice = "task.\(TaskEventType.mainKind).notice"
+        // 干活 Agent 之间、干活 Agent 给主 Agent 的捎话
+        let peerNotices = workers.map { "task.\($0).notice" } + [mainNotice]
         var nodes: [String: NodeDeclaration] = [
             voiceEntry: NodeDeclaration(produces: ["input.utterance"]),
             keyboardEntry: NodeDeclaration(produces: ["input.typed"]),
             TriggerConfig.webhookEntry: NodeDeclaration(produces: ["webhook.*"]),
             TriggerConfig.scheduleEntry: NodeDeclaration(produces: ["schedule.*"]),
             TaskRouteRules.mainNodeID: NodeDeclaration(
-                consumes: TaskRouteRules.mainConsumes,
+                consumes: TaskRouteRules.mainConsumes + [mainNotice],
                 produces: workers.flatMap(TaskRouteRules.taskTypes(of:))),
             TaskBoardNode.nodeID: NodeDeclaration(consumes: ["task.*"]),
             appSource: NodeDeclaration(produces: ["task.failed"]),
@@ -54,10 +58,12 @@ enum BuiltinRoutes {
             Route(from: "input.*", to: TaskRouteRules.mainNodeID),
             Route(from: "webhook.*", to: TaskRouteRules.mainNodeID),
             Route(from: "schedule.*", to: TaskRouteRules.mainNodeID),
+            // 干活 Agent 给主 Agent 捎话(ADR-0043);不进 mainConsumes:用户的表没写也照样有效
+            Route(from: mainNotice, to: TaskRouteRules.mainNodeID),
         ]
         for kind in workers {
             nodes[kind] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: kind),
-                                          produces: TaskRouteRules.workerProduces)
+                                          produces: TaskRouteRules.workerProduces + peerNotices)
             // 干活 Agent 接活、捎话、停止
             routes += TaskRouteRules.taskTypes(of: kind).map { Route(from: $0, to: kind) }
         }

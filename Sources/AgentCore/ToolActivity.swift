@@ -39,7 +39,7 @@ public enum ToolActivity {
         "press_key": ("按键", ["key"]),
         "scroll": ("滚动", []),
         "run_shortcut": ("快捷指令", ["name"]),
-        "dispatch_task": ("派活", ["instruction"]),
+        "dispatch_task": ("派活", ["instruction", "notice"]),
         "stop_task": ("停止任务", ["task_id"]),
         "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),

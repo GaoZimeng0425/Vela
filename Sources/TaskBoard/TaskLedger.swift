@@ -164,6 +164,9 @@ enum TaskCardTransition {
                                    column: .dispatched, dispatchedAt: event.recordedAt)
             created.handlings.append(handling(event, .moved(to: .dispatched)))
             return created
+        case .notice(TaskEventType.mainKind):
+            // 给主 Agent 的捎话不是一件任务的事:不建卡、不添经手(subject 是发它的任务号)
+            return try existing(card, taskID, event)
         case .notice(let kind), .stop(let kind):
             var current = try existing(card, taskID, event)
             if let cardKind = current.kind, cardKind != kind {

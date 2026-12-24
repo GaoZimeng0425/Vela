@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import Session
+import TaskBoard
 
 /// 主 Agent 的节点适配器(ADR-0024 4.3 第 4 条):事件一到就收下、立即返回,自己分流——
 /// 用户的话(`input.*`)进插队格,任务结果、Webhook、定时进排队格;原因是「已停止」的失败不进(4.4 第 6 条)。
@@ -34,6 +35,8 @@ final class MainAgentPort {
     private var handles: [String: EmitHandle] = [:]
     /// 最近收下的一条输入的句柄:只有系统插话的那一轮没有带句柄的输入,派活、捎话用它发(不为插话新造来源)
     private var lastHandle: EmitHandle?
+    /// 用户说话了(语音、打字、手机):任务池的「被别的任务叫醒几次」从头数(ADR-0043)
+    var onUserInput: (@MainActor () -> Void)?
     /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
     private let skills: MainAgentSkills?
 
@@ -94,6 +97,7 @@ final class MainAgentPort {
         // 放进收件口(或开新运行)是同步的;等这条落了盘才回 hub(ADR-0033 第 11.4 节)——hub 一记「已取」,日志里已有它,
         // 这之后进程退出,重启接得回它。同一条已在收件口里(上次进程收下、没回执就退出的):只回执,不重复登记句柄
         guard runner.receive(input) else { return }
+        if event.type.hasPrefix("input.") { onUserInput?() }
         handles[input.id] = emit
         lastHandle = emit
         await runner.flush()
@@ -119,6 +123,11 @@ final class MainAgentPort {
             guard let (title, text) = Self.result(event, body) else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
             return .event(id: id, source: .task, title: title, body: text, speaks: speaks)
+        case "task.\(TaskEventType.mainKind).notice":
+            // 别的 agent 捎来的是资料:标出处,正文随账上的标签一起转义(ADR-0017 第 6 条)
+            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
+            return .event(id: id, source: .task, title: "来自任务 \(AgentNotice.sender(of: event)) 的资料",
+                          body: body["text"] ?? event.summary, speaks: speaks)
         case let type where EntryEventText.source(of: type) != nil:
             // 任务说明在围栏外,Webhook 正文按资料夹进围栏(EntryEventText)
             return .event(id: id, source: EntryEventText.source(of: type) ?? .webhook, title: EntryEventText.title(event),
@@ -158,7 +167,9 @@ final class MainAgentPort {
             return ("\(task) 失败", lines.joined(separator: "\n"))
         default:
             let what = body["of"] == "stop" ? "停止" : "捎话"
-            return ("\(task) \(what)没送到", body["reason"].map { "\(what)接不上:\($0)" } ?? "\(what)到的时候任务已经结束")
+            // 别的任务发的那句没送到:写明是谁发的
+            let from = body["by"].map { "任务 \($0) 给它的" } ?? ""
+            return ("\(task) \(from)\(what)没送到", body["reason"].map { "\(what)接不上:\($0)" } ?? "\(what)到的时候任务已经结束")
         }
     }
 

@@ -100,6 +100,8 @@ final class WorkerAgentPool {
     /// 本进程里结束的任务;重启前结束的问 `history`(看板)
     private var ended: [String: Ended] = [:]
     private var reviving: [String: Revival] = [:]
+    /// 每件任务连续被别的任务的捎话叫起来几次(ADR-0043)
+    var peerStreaks: [String: Int] = [:]
     private let history: @MainActor (String) -> Ended?
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
     private var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
@@ -128,6 +130,7 @@ final class WorkerAgentPool {
         self.screen = screen
         self.mcp = mcp
         self.afterRunReturned = afterRunReturned
+        runners.forEach { equip($0) }
         screen.onRelease { [weak self] in self?.pump() }
     }
 
@@ -143,6 +146,7 @@ final class WorkerAgentPool {
     /// 排队的与之后来的按新的起;新配置放宽了并发的,排队的当场看一遍能不能起
     func replaceRunners(_ newRunners: [WorkerAgentRunner]) {
         runners = Dictionary(uniqueKeysWithValues: newRunners.map { ($0.profile.id, $0) })
+        newRunners.forEach { equip($0) }
         pump()
     }
 
@@ -175,7 +179,8 @@ final class WorkerAgentPool {
         case .notice(let kind) where kind == node:
             let text: String
             if case .object(let body) = event.body, case .string(let said)? = body["text"] { text = said } else { text = event.summary }
-            notice(taskID, WorkerAgentRunner.noticeMessage(id: "event:\(event.seq)", text: text), handle: emit)
+            notice(taskID, WorkerAgentRunner.noticeMessage(id: "event:\(event.seq)", text: text, from: AgentNotice.sender(of: event)),
+                   handle: emit)
         case .stop(let kind) where kind == node:
             stop(taskID, handle: emit)
         default:
@@ -201,11 +206,30 @@ final class WorkerAgentPool {
 
     // MARK: - 捎话与停止
 
+    /// 在跑的任务派活那条的句柄(它捎话用它发)
+    func dispatchHandle(of taskID: String) -> EmitHandle? { running[taskID]?.dispatch }
+
+    /// 任务号对应哪种活;没这件任务为 nil
+    func kind(of taskID: String) -> String? {
+        running[taskID]?.task.kind ?? waiting.first { $0.task.taskID == taskID }?.task.kind
+            ?? ended[taskID]?.kind ?? history(taskID)?.kind
+    }
+
+    /// 在排队、在跑、或正在接上
+    func isActive(_ taskID: String) -> Bool {
+        running[taskID] != nil || reviving[taskID] != nil || waiting.contains { $0.task.taskID == taskID }
+    }
+
     private func notice(_ taskID: String, _ message: UserMessage, handle: EmitHandle) {
+        let fromPeer = AgentNotice.sender(of: handle.event) != AgentProfile.mainID
+        if !fromPeer { peerStreaks[taskID] = nil }
         if deliver(taskID, message, handle: handle) { return }
         if reviving[taskID] != nil {
             reviving[taskID]?.notices.append((handle, message))
             return
+        }
+        if fromPeer, let reason = peerRevivalRefusal(taskID) {
+            return emitUndelivered(taskID, handle: handle, of: .notice, reason: reason)
         }
         guard let past = ended[taskID] ?? history(taskID) else {
             return emitUndelivered(taskID, handle: handle, of: .notice, reason: "没有这件任务的记录")
@@ -246,6 +270,8 @@ final class WorkerAgentPool {
         let task = WorkerTask(taskID: taskID, kind: past.kind, instruction: past.instruction, triggerSeq: first.handle.event.seq,
                               rootSeq: first.handle.event.rootSeq, round: past.round + 1, resumes: sessionID)
         waiting.append(Waiting(task: task, dispatch: first.handle, notices: notices.map(\.message)))
+        let peersOnly = notices.allSatisfy { AgentNotice.sender(of: $0.handle.event) != AgentProfile.mainID }
+        peerStreaks[taskID] = peersOnly ? peerStreaks[taskID, default: 0] + 1 : nil
         emitRestart(task, handle: first.handle)
         pump()
     }
@@ -443,10 +469,13 @@ final class WorkerAgentPool {
     }
 
     /// reason:捎话接不上的原因;不给就是「任务已经结束」
-    private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered, reason: String? = nil) {
+    /// by:没送到的那句是谁发的;不给就看句柄上那条事件
+    func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered, reason: String? = nil, by: String? = nil) {
         let summary = (what == .stop ? "停止没送到:" : "捎话没送到:") + (reason ?? "任务已经结束")
         var body: [String: JSON] = ["of": .string(what.rawValue), "triggerSeq": .number(Double(handle.event.seq))]
         if let reason { body["reason"] = .string(reason) }
+        let sender = by ?? AgentNotice.sender(of: handle.event)
+        if sender != AgentProfile.mainID { body["by"] = .string(sender) }
         emitInOrder(taskID, handle: handle, SourceEvent(
             id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,
             summary: summary, body: .object(body)))
