@@ -202,12 +202,8 @@ struct ChatWindowApprovalTests {
             await probe.ask("t1", Self.longCommand)
             await probe.settles { probe.cover != nil && probe.item("放行")?.isEnabled == true }
             #expect(list.contentView.bounds.minY == offset)
-            // 从最顶上一步跳到底,没排过的行高是估的,排出来后列表会再长一点:滚到真的到底为止
-            await probe.settles {
-                probe.scroll(list, to: .maxY)
-                let end = (list.documentView?.frame.height ?? 0) + list.contentInsets.bottom
-                return probe.frame(containing: lastAnswer) != nil && list.contentView.bounds.maxY >= end - 1
-            }
+            probe.scroll(list, to: .maxY)
+            await probe.settles { probe.frame(containing: lastAnswer) != nil }
             let cover = try #require(probe.cover)
             let last = try #require(probe.frame(containing: lastAnswer))
             #expect(last.maxY < cover.minY, "\(last) \(cover)")

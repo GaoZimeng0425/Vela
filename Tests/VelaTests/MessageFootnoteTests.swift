@@ -151,6 +151,31 @@ struct MessageFootnoteTests {
         }
     }
 
+    @Test("带时间的长对话:从最顶上一步跳到底,当场就正好到底;列表的高不多算也不少算", arguments: [3, 16, 40], [false, true])
+    func jumpToTheEndLandsAtTheEnd(rounds: Int, covered: Bool) async throws {
+        try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: rounds)) { probe in
+            let last = "第 \(rounds - 1) 版"
+            await probe.settles { probe.frame(containing: last) != nil }
+            let list = try #require(probe.list), page = try #require(list.documentView)
+            if covered {
+                await probe.ask("t1", "执行命令?\necho 1\necho 2\necho 3")
+                await probe.settles { probe.cover != nil }
+            }
+            probe.scroll(list, to: .minY)
+            await probe.settles { probe.frame(containing: "第 0 句") != nil }
+            let said = try #require(probe.frame(containing: "第 0 句")), next = try #require(probe.frame(containing: "第 1 句"))
+            probe.scroll(list, to: .maxY)
+            func gap() -> CGFloat { page.frame.height + list.contentInsets.bottom - list.contentView.bounds.maxY }
+            #expect(abs(gap()) <= 0.5, "跳完离底 \(gap())")
+            await probe.settles { probe.frame(containing: last) != nil }
+            #expect(abs(gap()) <= 0.5, "停稳离底 \(gap())")
+            // 每轮一样高:最后一条的底 = 第一句的顶 + 轮数 × 一轮 - 轮与轮之间那一档
+            let bottom = try #require(probe.frame(containing: last)).maxY + list.contentView.bounds.minY
+            let top = said.minY - list.contentInsets.top
+            #expect(abs(bottom - top - (CGFloat(rounds) * (next.minY - said.minY) - 12)) <= 0.5, "最后一条的底在 \(bottom)")
+        }
+    }
+
     @Test("开着窗口跨过零点:不用重开,「14:32」自己变成「昨天 14:32」")
     func midnightPasses() async throws {
         var now = Self.evening

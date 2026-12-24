@@ -129,20 +129,22 @@ struct ChatView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: Self.listSpacing) {
+                    // 间距长在每一块自己的顶上,不交给 LazyVStack:一步跳过一大段没排过的行时,它会多算一份 spacing,
+                    // 列表凭空高出一截、底下的行跟着错位(2026-12-24 量过:16 轮的对话真高 2510,算成 2522)
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if feed.messages.isEmpty {
                             Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
                                 .font(DesignTokens.Typography.body)
                                 .multilineTextAlignment(.center)
                                 .foregroundStyle(SurfaceColors.secondaryText)
                                 .frame(maxWidth: .infinity)
-                                .padding(.top, 40)
+                                .padding(.top, 40 + Self.listSpacing)
                         }
                         // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
                         ForEach(blocks, id: \.id) { block in
                             switch block {
                             case .loose(let messages):
-                                ForEach(messages) { message in row(message) }
+                                ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
                             case .turn(let turn):
                                 if let room = room(underSentTurn: turn, in: blocks) {
                                     // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
@@ -153,13 +155,15 @@ struct ChatView: View {
                                         if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
                                     }
                                     .frame(minHeight: room, alignment: .top)
+                                    .padding(.top, Self.listSpacing)
                                 } else {
-                                    turnBody(turn)
+                                    turnBody(turn).padding(.top, Self.listSpacing)
                                 }
                             }
                         }
-                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
+                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.listSpacing) }
                     }
+                    .padding(.top, -Self.listSpacing) // 第一块顶上不留
                     .padding(.horizontal, 18)
                     .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
                     // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
