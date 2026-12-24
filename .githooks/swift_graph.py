@@ -40,6 +40,7 @@ class Graph:
                     self.define(path, line, usr, name, kind, roles, relations)
         for path, (_, _, items) in files.items():
             self.add_references(path, items)
+        self.extended = set(self.extension_of.values())
         self.named = {usr: set(users) for usr, users in self.users.items()}  # 源码里点了名的;后面补的不算
         self.by_name = collections.defaultdict(set)
         for usr, name in self.name.items():
@@ -218,18 +219,30 @@ class Graph:
         走到那个方法、又用到 owners(这份文件里的类型)的,记成一对。owners 里有不是这里定义的:只看走没走到"""
         found, module, above = set(), self.module_of(path), self.ancestors(owners)
         maybe_protocol = any(self.kind.get(owner, PROTOCOL) == PROTOCOL for owner in owners)
+        # 说得清是哪几个类型的成员:别的类型里同名的顶不上来。运算符不按类型找,都算
+        certain = all(self.kind.get(owner) in TYPES or owner in self.extended for owner in owners)
+        related = certain and (name[:1].isalpha() or name[:1] == "_")
         for usr in self.by_name.get(name, ()):
             owner = self.owner(usr)
-            if owner in self.defined_in and owner not in above and not owners & self.ancestors({owner}):
-                continue  # 别的类型的成员,顶不上来
+            if related and owner in self.defined_in and owner not in above and not owners & self.ancestors({owner}):
+                continue
             # 点名用协议里那条要求的,本来就不是冲着具体类型去的,不会换人;给协议加的方法没了才可能换到它
             required = self.kind.get(self.parent.get(usr)) == PROTOCOL and owners and not maybe_protocol
             for user in () if required else self.named.get(usr, ()):
                 if any(each == path if hidden else module in self.sees[self.module[each]] for each in self.defined_in.get(user, ())):
                     found.add(user)
             if usr in self.bases:
-                known = owners & self.defined_in.keys()
-                found |= {(usr, owner) for owner in known} if known and known == owners else {usr}
+                paired = certain and owners and owners <= self.defined_in.keys()
+                found |= {(usr, owner) for owner in owners} if paired else {usr}
+        return found
+
+    def types_named(self, name):
+        """叫这个名字的类型;是别名的,换成它指的那些。有说不清的(系统的类型),连名字本身一起给出"""
+        found = set()
+        for usr in self.by_name.get(name) or {name}:
+            types = {usr} if self.kind.get(usr) in TYPES or usr in self.extended else {
+                used for used, users in self.named.items() if usr in users and self.kind.get(used) in TYPES}
+            found |= types or {name}
         return found
 
     def module_of(self, path):

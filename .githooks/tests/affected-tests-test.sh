@@ -294,6 +294,108 @@ public func spareCrate() -> Crate {
     Crate(size: 1, spare: true)
 }
 EOF
+cat >Sources/Lib/Outer.swift <<'EOF'
+public enum Outer {
+    public struct Inner {
+        public init() {}
+        public func score(_ value: Any) -> Int {
+            2
+        }
+    }
+
+    public struct Slot {
+        public init() {}
+    }
+}
+
+public struct Disc {
+    public init() {}
+    public func spin(_ turns: Any) -> Int {
+        2
+    }
+}
+
+public typealias Record = Disc
+
+public struct Money {
+    public init() {}
+    public static func + (left: Money, right: Any) -> Int {
+        2
+    }
+}
+
+public enum Privacy {
+    case `private`
+}
+
+public func grade(_ value: Any) -> Int {
+    2
+}
+
+extension Int {
+    public func rate(_ by: Any) -> Int {
+        2
+    }
+}
+
+public func pack(_ item: Any) -> Int {
+    2
+}
+
+public func run(_ value: Any) -> Int {
+    2
+}
+EOF
+cat >Sources/Lib/InnerScore.swift <<'EOF'
+extension Outer.Inner {
+    public func score(_ value: Int) -> Int {
+        1
+    }
+}
+EOF
+cat >Sources/Lib/SlotText.swift <<'EOF'
+extension Outer.Slot: CustomStringConvertible {
+    public var description: String {
+        "slot"
+    }
+}
+EOF
+cat >Sources/Lib/RecordSpin.swift <<'EOF'
+extension Record {
+    public func spin(_ turns: Int) -> Int {
+        1
+    }
+}
+EOF
+cat >Sources/Lib/Overloads.swift <<'EOF'
+public func + (left: Money, right: Int) -> Int {
+    1
+}
+
+public func grade(_ value: Int, privacy: Privacy = .private) -> Int {
+    1
+}
+
+public func pack(
+    _ item: Int,
+    extra: Int = 0
+) -> Int {
+    1
+}
+
+public func run(_ value: Int, then: () -> Void = {}, extra: Int = 0) -> Int {
+    1
+}
+EOF
+cat >Sources/Lib/Rates.swift <<'EOF'
+public func origin() -> Int { 0 }
+
+extension Int {
+    public func rate(_ by: Int) -> Int {
+        1
+    }
+}
+EOF
 echo 'print("tool")' >Tests/Tool/main.swift
 cat >Tests/BaseTests/BaseTests.swift <<'EOF'
 import Base
@@ -400,6 +502,17 @@ enum Prepared {
     @Test func crate() { _ = Crate(size: 3) }
     @Test func spare() { _ = spareCrate() }
     @Test func empty() { _ = Crate() }
+}
+
+@Suite struct OverloadTests {
+    @Test func nested() { #expect(Outer.Inner().score(3) == 1) }
+    @Test func slots() { #expect("\(Outer.Slot())" == "slot") }
+    @Test func records() { #expect(Disc().spin(3) == 1) }
+    @Test func sums() { #expect(Money() + 3 == 1) }
+    @Test func grades() { #expect(grade(3) == 1) }
+    @Test func packs() { #expect(pack(3) == 1) }
+    @Test func runs() { #expect(run(3) == 1) }
+    @Test func rates() { #expect(3.rate(2) == 1) }
 }
 
 @Test func reads() { _ = URL(fileURLWithPath: #filePath) }
@@ -534,6 +647,31 @@ change Sources/Lib/Formal.swift '    public func greet() -> String {' '    publi
 expect "改签名后不再满足协议,默认实现顶上来:经协议用到这个类型的要跑,别的类型不跑" "NameTests/formal NameTests/shouts"
 change Sources/Lib/Crate.swift 'spare: Bool = false' 'spare: Bool'
 expect "改 init 的签名:原来的调用会换到这个类型的另一个 init" "NameTests/crate NameTests/empty NameTests/spare"
+
+rm Sources/Lib/InnerScore.swift
+expect "删掉整份文件,里面是嵌套类型的扩展" "OverloadTests/nested"
+rm Sources/Lib/SlotText.swift
+expect "删掉的扩展实现的是系统协议:换回系统默认的" "OverloadTests/slots"
+rm Sources/Lib/RecordSpin.swift
+expect "扩展写的是别名:算到它指的类型" "OverloadTests/records"
+change Sources/Lib/Overloads.swift 'right: Int)' 'right: Int8)'
+expect "顶层的运算符改了签名:会换到类型里面那个" "OverloadTests/sums"
+change Sources/Lib/Overloads.swift 'privacy: Privacy = .private' 'privacy: Privacy'
+expect "签名里带 private 字样的不是私有" "OverloadTests/grades"
+change Sources/Lib/Overloads.swift '    extra: Int = 0
+' '    extra: Int
+'
+expect "签名写成好几行,改的不是头一行" "OverloadTests/packs"
+change Sources/Lib/Overloads.swift '= {}, extra: Int = 0' '= {}, extra: Int'
+expect "默认值是闭包,改的在它后面" "OverloadTests/runs"
+change Sources/Lib/Rates.swift '
+extension Int {
+    public func rate(_ by: Int) -> Int {
+        1
+    }
+}
+' ''
+expect "整段删掉的扩展前面是单行的函数" "OverloadTests/rates"
 
 # whole <说明> <原因>:该全部跑
 whole() {

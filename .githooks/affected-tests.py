@@ -23,6 +23,7 @@
 - 删掉的、改了签名的:原来的调用会换到同名的另一个上(重载、协议的默认实现)。点名用着同名的那些地方算改了,
   只看得见这份文件的才算(private 的只有这份文件里的);经协议调用的,走到那个方法、又用到这个类型才算;写在声明上面的标注、多行的 @Test 参数表,算到下面那个声明;
 - 给系统类型加的实现:看不出谁用了这个系统类型,走到协议那个方法的都算;没有任何地方直接用到的,全部跑;
+- 自己写的全局函数与系统的同名(比如 min),删掉后调用会悄悄换到系统的:看不出来,不会因此挑中;
 - 影响全局的文件(Package.swift 等)、索引缺失或比源码旧:全部跑。
 """
 import collections
@@ -43,7 +44,9 @@ DECLARATION = re.compile(
     r"|(init|deinit|subscript)\b)")
 # 语句里带出来的 let / var(guard let、if let、case let…)是局部的,外面用不到
 STATEMENT = re.compile(r"\s*(?:\}\s*)?(?:else\s+)?(?:guard|if|while|for|switch|case|catch|return)\b")
-HIDDEN = re.compile(r"\b(?:file)?private\b(?!\()")  # private(set) 不算
+HIDDEN = re.compile(r"\b(?:file)?private\s+(?:@?\w+(?:\([^)]*\))?\s+)*$")  # 紧挨着声明关键字的修饰词里有;private(set) 不算
+STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+CONTINUED = ("->", "where ", "{", "async", "throws", "rethrows")  # 签名换行接着写的开头
 IMPORT = re.compile(r"\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|private|fileprivate)\s+)?"
                     r"import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)")
 XCTEST_CLASS = re.compile(r"class\s+(\w+)\s*:\s*XCTestCase")
@@ -119,23 +122,41 @@ def indent(row):
     return len(row) - len(row.lstrip())
 
 
+Declared = collections.namedtuple("Declared", "name keyword row hidden")
+
+
 def declarations(rows):
-    """连着的几行里声明了哪些:[(名字, 关键字, 那一行)]。比函数、属性缩进得深的,是写在它里面的局部,外面用不到,不算"""
+    """连着的几行里声明了哪些。比函数、属性缩进得深的,是写在它里面的局部,外面用不到,不算"""
     found, body = [], None
     for row in rows:
         if is_quiet(row) or body is not None and indent(row) > body:
             continue
-        body, here = None, DECLARATION.findall(row)
-        for keyword, name, nameless in here:
+        body, here = None, list(DECLARATION.finditer(row))
+        for each in here:
+            keyword, name, nameless = each.group(1) or "", each.group(2), each.group(3)
+            if keyword == "extension":  # Outer.Inner 只看最后一段
+                name = name.split(".")[-1]
             if keyword not in ("let", "var") or not STATEMENT.match(row):
-                found.append((nameless or name, keyword, row))
-        if here and here[0][0] in ("func", "let", "var", ""):
+                found.append(Declared(nameless or name, keyword, row, bool(HIDDEN.search(row[:each.start()]))))
+        if here and here[0].group(1) in ("func", "let", "var", None):
             body = indent(row)
     return found
 
 
-def signature(row):
-    return row.split("{")[0].strip()
+def signature(rows):
+    """从声明那一行起、到函数体的 { 为止(括号里、字符串里的不算):(签名的字面, 占几行)"""
+    depth, text, count = 0, [], 0
+    for count, row in enumerate(rows[:80], 1):
+        bare = STRING.sub(lambda found: "_" * len(found.group()), row).split("//")[0]
+        for column, character in enumerate(bare):
+            depth += (character in "([") - (character in ")]")
+            if character == "{" and depth <= 0:
+                return " ".join(text + [row[:column].strip()]), count
+        text.append(row[:len(bare)].strip())
+        following = rows[count].strip() if count < len(rows) else ""
+        if depth <= 0 and not following.startswith(CONTINUED) and not text[-1].endswith((",", "<", "=", ":", "&")):
+            break
+    return " ".join(text), count
 
 
 def is_conditional(row):
@@ -182,9 +203,9 @@ def seeds_of(graph, root, path, change):
     in_string, whole_file = string_lines(rows), {graph.whole(usr) for _, usr in graph.definitions[path]}
     owners = {graph.whole(usr) for _, usr in graph.definitions[path] if graph.kind[usr] in TYPES}
     for _, removed, _ in change.hunks:  # 整段删掉的扩展:它扩展的类型不一定还在这份文件里
-        for name, keyword, _ in declarations(removed):
-            if keyword == "extension":
-                owners |= graph.by_name.get(name) or {name}
+        for gone in declarations(removed):
+            if gone.keyword == "extension":
+                owners |= graph.types_named(gone.name)
     for lines, removed, only_removed in change.hunks:
         fresh = [(line, rows[line - 1].strip()) for line in lines if 0 < line <= len(rows)]
         if all(map(is_quiet, removed)) and not in_string.intersection(lines):  # 空行、注释改了不影响行为
@@ -203,26 +224,30 @@ def seeds_of(graph, root, path, change):
             seeds |= whole_file
         if only_removed and any(row.strip().startswith("@") for row in removed):  # 删掉了声明上面的标注
             seeds |= graph.after(path, lines[0])
-        # 删掉的声明。比前一个定义缩进得深、中间也没有退回来过的,是函数里的局部变量,不算
-        previous = graph.before(path, lines[0]) if lines else 0
-        inside = previous and graph.innermost_is_type(path, previous)
-        depth = indent(rows[previous - 1]) if previous and not inside else None
-        if depth is not None and any(row.strip() and indent(row) <= depth for row in rows[previous:lines[0]]):
-            depth = None
+        # 签名写成好几行、改的不是头一行:头一行没变,也一样会换人
+        first = graph.before(path, lines[0]) if lines else 0
+        if first and first <= lines[0] < first + signature(rows[first - 1:])[1] - only_removed and (fresh or not all(map(is_quiet, removed))):
+            for each in declarations([rows[first - 1]]):
+                if first < lines[0] + only_removed and each.keyword in ("func", ""):
+                    seeds |= graph.replaced(each.name, path, each.hidden, owners)
+        # 删掉的声明。比前一个定义缩进得深的,是那个函数里的局部变量,不算,直到退回来为止
+        inside = first and graph.innermost_is_type(path, first)
+        depth = indent(rows[first - 1]) if first and not inside else None
+        if depth is not None and not any(row.strip() and indent(row) <= depth for row in rows[first:lines[0]]):
+            back = [number for number, row in enumerate(removed) if row.strip() and indent(row) <= depth]
+            removed = removed[back[0]:] if back else []
         kept = [] if only_removed else declarations(rows[line - 1] for line in lines if 0 < line <= len(rows))
-        for name, keyword, row in declarations(removed):
-            if depth is not None and indent(row) > depth:
-                continue
-            same = [each for each in kept if each[0] == name]
-            exact = [each for each in same if signature(each[2]) == signature(row)]
+        for gone in declarations(removed):
+            same = [each for each in kept if each.name == gone.name and indent(each.row) == indent(gone.row)]
+            exact = [each for each in same if signature([each.row]) == signature([gone.row])]
             if same:
                 kept.remove((exact or same)[0])
             else:
                 seeds |= whole_file
-            if keyword == "extension" and not exact:
-                seeds |= graph.by_name.get(name, set())
-            elif not exact and (keyword not in ("let", "var") or "{" in row):  # 删了、签名改了,同名的会顶上来
-                seeds |= graph.replaced(name, path, bool(HIDDEN.search(row)), owners)
+            if gone.keyword == "extension" and not exact:
+                seeds |= graph.types_named(gone.name)
+            elif not exact and (gone.keyword not in ("let", "var") or "{" in gone.row):  # 删了、签名改了,同名的会顶上来
+                seeds |= graph.replaced(gone.name, path, gone.hidden, owners)
     return seeds
 
 
