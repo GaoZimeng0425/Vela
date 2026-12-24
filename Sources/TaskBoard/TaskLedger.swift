@@ -43,9 +43,13 @@ public final class TaskLedger: @unchecked Sendable {
         lock.withLock { order.compactMap { cardsByID[$0] } }
     }
 
-    /// 这件派出的直接下级(派活事件里的 `by`),按建卡先后
-    public func spawned(by taskID: String) -> [String] {
-        lock.withLock { order.filter { cardsByID[$0]?.dispatchedBy == taskID } }
+    /// 谁派出了哪几件(派活事件里的 `by`):上级 → 直接下级,按建卡先后;整份看板只扫一遍
+    public func spawnedByParent() -> [String: [String]] {
+        lock.withLock {
+            order.reduce(into: [:]) { children, taskID in
+                if let parent = cardsByID[taskID]?.dispatchedBy { children[parent, default: []].append(taskID) }
+            }
+        }
     }
 
     /// 套不上而被跳过的事件(按处理先后)

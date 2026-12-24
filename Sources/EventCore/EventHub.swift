@@ -103,6 +103,12 @@ public actor EventHub {
         submitProduced(event, from: node, parent: parent).recorded
     }
 
+    /// 读不出投递记录时当投了:宁可多等一条,不把发出去的说成没发
+    func wasRouted(seq: Int, to node: String) -> Bool {
+        guard let deliveries = try? store?.deliveries(for: node, fromSeq: seq) else { return true }
+        return deliveries.first?.seq == seq
+    }
+
     /// 同 emit,结果分三种(EmitHandle.submit 用)
     func submitProduced(_ event: SourceEvent, from node: String, parent: SubscriberEvent) -> IntakeOutcome {
         guard admitsInput(event, from: node) else { return .refused }

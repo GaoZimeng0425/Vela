@@ -116,8 +116,10 @@ final class WorkerAgentPool {
     /// 每件任务连续被别的任务的捎话叫起来几次(ADR-0043)
     var peerStreaks: [String: Int] = [:]
     let history: @MainActor (String) -> Ended?
-    /// 看板重放认得的直接下级:重启以后池子自己的家谱是空的,停止时靠它找到下级
-    let recordedChildren: @MainActor (String) -> [String]
+    /// 看板重放认得的家谱(上级 → 直接下级):重启以后池子自己的是空的,停止时靠它找到下级。停一次问一次
+    var recordedChildren: @MainActor () -> [String: [String]]
+    /// 测试用:捎话查过路由、事件还没交出
+    var beforeNoticeEmit: (@MainActor () async -> Void)?
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
     var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
@@ -137,7 +139,7 @@ final class WorkerAgentPool {
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
          screen: ScreenOccupancy, mcp: MCPMounting? = nil,
          history: @escaping @MainActor (String) -> Ended? = { _ in nil },
-         recordedChildren: @escaping @MainActor (String) -> [String] = { _ in [] },
+         recordedChildren: @escaping @MainActor () -> [String: [String]] = { [:] },
          afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
         self.history = history
         self.recordedChildren = recordedChildren
@@ -236,7 +238,7 @@ final class WorkerAgentPool {
     }
 
     /// 停这一件本身(整棵怎么停见 `stop`)。handle:那条停止事件的句柄(卡上点的为 nil);cascaded:上级被停、连带停它
-    func stopOne(_ taskID: String, handle: EmitHandle?, cascaded: Bool) {
+    func stopOne(_ taskID: String, handle: EmitHandle?, cascaded: Bool, stoppedBelow: Int = 0) {
         let byUser = handle == nil && !cascaded
         if cascaded {
             delegations.marks[taskID, default: RoundMarks()].cascadeStopped = true
@@ -275,7 +277,7 @@ final class WorkerAgentPool {
         } else if delegations.unarrived.contains(taskID) {
             delegations.marks[taskID, default: RoundMarks()].stoppedBeforeArrival = byUser
         } else if let handle {
-            emitUndelivered(taskID, handle: handle, of: .stop)
+            emitUndelivered(taskID, handle: handle, of: .stop, stoppedBelow: stoppedBelow)
         }
     }
 

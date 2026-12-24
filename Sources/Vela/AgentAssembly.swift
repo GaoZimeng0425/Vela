@@ -207,7 +207,7 @@ final class AgentAssembly {
         }, screen: main.screenOccupancy, mcp: mcp, history: { [board] taskID in
             // 重启前结束的任务接着做:从看板上认它的种类、会话与轮次
             board.card(taskID: taskID).flatMap(WorkerAgentPool.Ended.init)
-        }, recordedChildren: { [board] in board.spawned(by: $0) })
+        }, recordedChildren: { [board] in board.spawnedByParent() })
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,

@@ -30,8 +30,8 @@ struct TaskLeftoverLine: View {
         if let leftover = kinship.leftover {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: ActivityMetrics.iconGap) {
-                    // 这一版要的最小宽度是件数那半句:名字放得下多少写多少
-                    Text(leftover.count).lineLimit(1).fixedSize().hidden()
+                    // 这一版要的最小宽度是件数那半句加「:…」:名字放得下多少写多少
+                    Text(leftover.count + ":…").lineLimit(1).fixedSize().hidden()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .overlay(alignment: .leading) { sentence(leftover.line) }
                     button

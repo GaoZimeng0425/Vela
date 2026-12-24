@@ -169,6 +169,9 @@ final class MainAgentPort {
             let lines = ["原因:\(reasonText(reason))", body["detail"].map { "说明:\($0)" }, notices].compactMap { $0 }
             return ("\(task) 失败", lines.joined(separator: "\n"))
         default:
+            if let count = body["stoppedBelow"] {
+                return ("\(task) 早已结束,它派出的已停", "停止到的时候它自己已经结束;停掉了它派出的还没做完的 \(count) 件")
+            }
             let what = body["of"] == "stop" ? "停止" : "捎话"
             // 别的任务发的那句没送到:写明是谁发的
             let from = body["by"].map { TaskDispatchReceipt.isWellFormedTaskID($0) ? "任务 \($0) 给它的" : "一件任务给它的" } ?? ""

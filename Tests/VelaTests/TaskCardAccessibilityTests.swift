@@ -1,4 +1,5 @@
 import AppKit
+import StatusSurface
 import SwiftUI
 import Testing
 import TestWaits
@@ -96,6 +97,27 @@ struct TaskCardAccessibilityTests {
                 }
         }
         #expect(try #require(left[true]) - #require(left[false]) == ActivityMetrics.childInset, "\(left)")
+    }
+
+    @Test("「停掉这 N 件」和那句话并排时,件数那半句写得全、后面还看得出有名字")
+    func leftoverSentenceWhole() async throws {
+        let mine = ChatFeed.TaskEntry(taskID: "t", kind: "desktop", instruction: "清理桌面", stage: .completed)
+        let child = ChatFeed.TaskEntry(taskID: "c", kind: "desktop", instruction: "导出今年全部的报销明细表", stage: .running,
+                                       dispatchedBy: "t")
+        let kinship = TaskKinship("t", in: TaskLineage(["t": mine, "c": child]))
+        let head = try #require(kinship.leftover).count + ":…"
+        let need = NSHostingView(rootView: Text(head).font(DesignTokens.Typography.body).fixedSize()).fittingSize.width
+        for width in stride(from: CGFloat(216), through: 248, by: 4) {
+            let view = TaskLeftoverLine(kinship: kinship, stop: {}, onCard: false).frame(maxWidth: .infinity, alignment: .leading)
+            try await Self.withWindow(view, width: width) { window in
+                let button = try await Self.item(window) { $0 == "停掉这 1 件" }
+                let sentence = try await Self.item(window) { $0.hasPrefix("它派出的还有") }
+                if abs(button.frame.midY - sentence.frame.midY) < button.frame.height / 2 {
+                    // 量出来的宽取过整,留 2pt
+                    #expect(sentence.frame.width >= need - 2, "宽 \(width):\(sentence.frame.width) < \(need)")
+                }
+            }
+        }
     }
 
     @Test("轮的组头、工具组头、步骤行:点得到的高度不小于 20pt")

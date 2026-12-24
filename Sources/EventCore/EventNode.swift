@@ -54,6 +54,11 @@ public struct EmitHandle: Sendable {
         await hub.routes.targets(forType: type, source: source).contains(target)
     }
 
+    /// 交出去的这条记下的投递里有没有 `target`(投给谁在落库那一刻按路由定;`canDeliver` 之后路由表换了就可能没有)
+    public func wasRouted(_ sent: SubscriberEvent, to target: String) async -> Bool {
+        await hub.wasRouted(seq: sent.seq, to: target)
+    }
+
     /// 交回一条产出事件;被拒(声明外类型)、重复或没能落盘返回 nil
     @discardableResult
     public func emit(_ produced: SourceEvent) async -> SubscriberEvent? {

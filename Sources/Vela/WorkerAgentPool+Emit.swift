@@ -46,10 +46,14 @@ extension WorkerAgentPool {
 
     /// reason:捎话接不上的原因;不给就是「任务已经结束」
     /// by:没送到的那句是谁发的;不给就看句柄上那条事件
-    func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered, reason: String? = nil, by: String? = nil) {
-        let summary = (what == .stop ? "停止没送到:" : "捎话没送到:") + (reason ?? "任务已经结束")
+    /// stoppedBelow:停止到的时候这件自己结束了、但停掉了它下面的几件——照实说,不写成没送到
+    func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered, reason: String? = nil, by: String? = nil,
+                         stoppedBelow: Int = 0) {
+        let summary = stoppedBelow > 0 ? "任务早已结束,停掉了它派出的 \(stoppedBelow) 件"
+            : (what == .stop ? "停止没送到:" : "捎话没送到:") + (reason ?? "任务已经结束")
         var body: [String: JSON] = ["of": .string(what.rawValue), "triggerSeq": .number(Double(handle.event.seq))]
         if let reason { body["reason"] = .string(reason) }
+        if stoppedBelow > 0 { body["stoppedBelow"] = .number(Double(stoppedBelow)) }
         let sender = by ?? AgentNotice.sender(of: handle.event)
         if sender != AgentProfile.mainID { body["by"] = .string(sender) }
         let event = SourceEvent(id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,

@@ -249,7 +249,7 @@ struct AgentDispatchCardStopTests {
         await rig.rig.hub.receive(SourceEvent(id: "d", type: "task.rewrite", subject: "t1",
                                               body: .object(["instruction": .string("甲"), "by": .string("t1")])), from: "main")
         try await rig.until { model.requests("t1").count == 1 }
-        #expect(rig.rig.board.spawned(by: "t1") == ["t1"])
+        #expect(rig.rig.board.spawnedByParent() == ["t1": ["t1"]])
         rig.rig.pool.stopFromCard(taskID: "t1")
         try await rig.until { rig.column("t1") == .stopped }
     }

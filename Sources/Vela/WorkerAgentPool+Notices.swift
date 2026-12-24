@@ -64,7 +64,8 @@ extension WorkerAgentPool {
             delegations.peerNoticesInTransit[target, default: 0] += 1
         }
         let result = await AgentNotice.send(by: sender, to: target, kind: kind, text: text, handle: handle,
-                                            done: "已捎话给任务 \(target)(接不上的话会告诉主 Agent)")
+                                            done: "已捎话给任务 \(target)(接不上的话会告诉主 Agent)",
+                                            beforeEmit: beforeNoticeEmit)
         if !result.ok { noticeArrived(target, from: sender) }
         return result
     }

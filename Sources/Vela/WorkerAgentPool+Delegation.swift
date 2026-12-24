@@ -45,7 +45,7 @@ extension WorkerAgentPool {
 
     /// 只停得了自己派出的及其下级
     func stopTask(from parent: String, target: String) async -> ToolResult {
-        guard delegations.isDescendant(target, of: parent), let kind = kind(of: target) ?? delegations.unarrivedKinds[target] else {
+        guard descendants(of: parent).contains(target), let kind = kind(of: target) ?? delegations.unarrivedKinds[target] else {
             return .failure("只能停自己派出的任务及其下级;\(target) 不是")
         }
         guard let handle = dispatchHandle(of: parent) else { return .failure("现在发不了事件(这一次运行已经结束)") }
@@ -302,8 +302,10 @@ extension WorkerAgentPool {
         let live = tree.contains(where: isUnsettled)
         // 在停下级之前记:停完下级它名下就没有没回来的了
         for id in tree where outstanding(id) > 0 { running[id]?.stoppedWhileWaiting = true }
+        // 停之前数:它自己早结束了的话,回给发停止的一方的是「下面停了几件」
+        let stoppedBelow = below.filter(isUnsettled).count
         if live { below.forEach { stopOne($0, handle: nil, cascaded: true) } }
-        stopOne(taskID, handle: handle, cascaded: false)
+        stopOne(taskID, handle: handle, cascaded: false, stoppedBelow: stoppedBelow)
         // 被停的这件自己早结束了、下面还有没结束的:它也记成停过,下级的话叫不起它
         if live { haltIfFinished(taskID) }
     }
@@ -318,8 +320,9 @@ extension WorkerAgentPool {
     private func descendants(of taskID: String) -> [String] {
         var seen: Set<String> = [taskID]
         var found: [String] = []
+        let recorded = recordedChildren()
         func visit(_ id: String) {
-            for child in delegations.children[id, default: []] + recordedChildren(id) where seen.insert(child).inserted {
+            for child in delegations.children[id, default: []] + recorded[id, default: []] where seen.insert(child).inserted {
                 visit(child)
                 found.append(child)
             }
