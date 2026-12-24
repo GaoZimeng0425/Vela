@@ -358,7 +358,7 @@ struct LoopWiringTests {
         #expect(detail == "已完成:擦了桌面 进行到:一半 还剩:排序 卡在:有张图打不开")
         let last = try #require(model.requests.last)
         #expect(last.tools.isEmpty) // 收尾那一问不带工具
-        #expect(last.runtimeContext == WrapUpPrompt.instruction) // 记成 perStep,进请求戳
+        #expect(last.runtimeContext == WrapUpPrompt.atStepLimit) // 记成 perStep,进请求戳
     }
 
     @Test("原地打转:同样收尾,详情照信号写并接收尾")
@@ -374,7 +374,11 @@ struct LoopWiringTests {
         #expect(model.requests.count == 6) // 5 步空转 + 1 次收尾
         guard case .failed(.stuck, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(detail == "连着 3 步调用都被拦下、没有执行,先停下了:卡在:找不到那张图")
-        #expect(try #require(model.requests.last).tools.isEmpty)
+        let last = try #require(model.requests.last)
+        #expect(last.tools.isEmpty)
+        // 如实说为什么停:原地打转不说成到了步数上限(默认就没有上限)
+        #expect(last.runtimeContext?.contains("原地打转") == true)
+        #expect(last.runtimeContext?.contains("步数上限") == false)
     }
 
     @Test("模型自己收口与挂钩收口不发收尾;固定指令的四段不变")
@@ -384,7 +388,9 @@ struct LoopWiringTests {
         #expect(result.outcome == .completed(conclusion: "做完了"))
         #expect(model.requests.count == 2)
         #expect(try #require(model.requests.last).runtimeContext == nil)
-        #expect(WrapUpPrompt.instruction.contains("已完成、进行到、还剩、卡在哪"))
+        for instruction in [WrapUpPrompt.atStepLimit, WrapUpPrompt.whenStuck] {
+            #expect(instruction.contains("已完成、进行到、还剩、卡在哪"))
+        }
     }
 
     @Test("收尾请求自己出错:结局不变,退回原来的详情")

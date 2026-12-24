@@ -7,15 +7,21 @@ import Foundation
 /// 结局不变(到墙仍是失败);收尾请求自己出错时循环退回原来的行为。指令记成 perStep,进请求戳,可复原;
 /// 一轮里循环只答应一次,这个挂钩不用自己记
 public struct WrapUpPrompt: Sendable {
-    /// 收尾那一句固定指令(ADR-0026 第 6 节里用户拍板的四段)
-    public static let instruction = "已到步数上限,或连着几步的调用都没有执行。不要再调用工具,请按四段写明现在的进展:已完成、进行到、还剩、卡在哪。"
+    /// 两种停法共用的后半句(ADR-0026 第 6 节里用户拍板的四段)
+    static let report = "不要再调用工具,请按四段写明现在的进展:已完成、进行到、还剩、卡在哪。"
+    /// 到墙时的固定指令(只有显式传了步数上限的运行才会走到)
+    static let atStepLimit = "已到步数上限。" + report
+    /// 原地打转时的固定指令
+    static let whenStuck = "你在原地打转:连着几步的调用都没有执行,或同一个工具一直失败。" + report
 
     @discardableResult
     public init(on events: LoopEvents) {
         events.on("收尾一问") { (event: TurnWillEnd) -> TurnEndDecision in
             switch event.reason {
-            case .stepLimit, .stuck:
-                return .onceMore(tail: TailAddition(perStep: [Self.instruction]))
+            case .stepLimit:
+                return .onceMore(tail: TailAddition(perStep: [Self.atStepLimit]))
+            case .stuck:
+                return .onceMore(tail: TailAddition(perStep: [Self.whenStuck]))
             case .truncated, .modelDone, .hook:
                 return .noOpinion
             }

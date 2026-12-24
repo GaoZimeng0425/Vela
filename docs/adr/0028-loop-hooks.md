@@ -294,9 +294,9 @@ await events.emit(RunDidEnd(…))                                               
 
 | 事件名 | 循环走到哪 | 载荷 | 回包(本点的形状) | 通用写法(12.4) | 失败时写了 `block` |
 |---|---|---|---|---|---|
-| `agent/run-start` | 运行开始 | `stepLimit` | 不看 | — | — |
+| `agent/run-start` | 运行开始 | `stepLimit`(设了上限才给;2026-12-24 起默认不设) | 不看 | — | — |
 | `agent/inbox/claimed` | 用户的话进来时 | `text`、`seq`、`opening`、`id`(有才给) | `added`:字符串数组,紧跟这条话追加 | `additionalContext` | — |
-| `agent/pre-step` | 步边界 | `step`、`stepLimit`、`hasSteer`、`last`、`previous`(第一步没有;每项是调用、结果、`delivered`) | `ending`:对象,`reason` 必给、`stuck` 可选,这一轮到此为止;`added`;`tail`:对象,`perStep`、`steady` 各是字符串数组。可以同时给 | `decision: "block"`、`continue: false` 收口;`additionalContext` | 收口,原因写钩子为什么失败 |
+| `agent/pre-step` | 步边界 | `step`、`stepLimit`(设了上限才给)、`hasSteer`、`last`、`previous`(第一步没有;每项是调用、结果、`delivered`) | `ending`:对象,`reason` 必给、`stuck` 可选,这一轮到此为止;`added`;`tail`:对象,`perStep`、`steady` 各是字符串数组。可以同时给 | `decision: "block"`、`continue: false` 收口;`additionalContext` | 收口,原因写钩子为什么失败 |
 | `agent/pre-compaction` | 压缩之前 | `step`、`envelope`:对象(`system`、`tools`、`observes`、`runtimeContext`、`runFirstSeq`) | `skip`:这次压不压;`false` 算没意见 | — | 这次不压 |
 | `agent/observation` | 取观察之后 | `step`、`observation`:对象(`text`、`capturedAt`、`image`) | `observation`:对象,`text` 必给、`image` 可选,换成的这份 | — | — |
 | `agent/request` | 请求发出前 | `step`、`request`:对象(`system`、`items`、`tools`、`runtimeContext`)、`controls` | `controls`:对象(`maxOutputTokens`、`thinking`、`thinkingEffort`),没写的项不动 | — | — |

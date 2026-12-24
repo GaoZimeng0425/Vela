@@ -84,7 +84,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     private var lastCapturedRefs: Set<String> = []
     /// 票 D1:搜索命中的句柄——换表保活(评审 P0-1:每步工具调用前都 observe→整表替换,
     /// 搜索句柄活不过下一步 click 就是必败死循环);会话结束随 releasePointing 清空。
-    /// 上界:每次搜索 ≤10 条 × 步数上限。
+    /// 每次搜索 ≤10 条,同一个元素只占一格;运行没有步数上限,只随搜到过的不同元素增长。
     private var searched: [String: AXElementHandle] = [:]
     /// 票 C5:pid → 启动代;同 pid 不同代 = 回收,视为没 prime 过(值是 Optional:记录时
     /// 进程已死存 nil,读不到代的死 pid 保持旧语义「每 pid 一次」)
