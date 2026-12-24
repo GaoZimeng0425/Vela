@@ -23,7 +23,7 @@ struct DesignLiteralScanTests {
     private static let exemptions: [(file: String, rule: String, why: String)] = [
         ("Sources/StatusSurface/SurfaceColors.swift", "固定色", "令牌在这里对到两种外观,别处都从它取"),
         ("Sources/Vela/Chat/VoiceInputButton.swift", "固定色", "声纹条压在录音色上,两种外观都是白的"),
-        ("Sources/StatusSurface/StateGallery.swift", "固定外观", "界面预览页把深、浅两份并排给人看"),
+        ("Sources/Vela/Settings/PreviewSettingsPage.swift", "固定外观", "界面预览页首可以把样例换成浅色或深色看"),
     ]
 
     struct Hit: CustomStringConvertible {

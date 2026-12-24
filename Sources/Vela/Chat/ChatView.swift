@@ -25,7 +25,6 @@ struct ChatView: View {
     /// 各轮计时的共享对象(组装根接线):窗口与远程适配器读同一份,组头才对得上(ADR-0036)
     var clocks: TurnClockMonitor = TurnClockMonitor()
 
-    @State private var inputHeight: CGFloat = 26
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State private var historyOverrides: [Int: Bool] = [:]
     /// 展开着的工具组(按组里第一条消息的号)
@@ -374,6 +373,28 @@ struct ChatView: View {
     }
 
     private func inputCard(isCovered: Bool) -> some View {
+        ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu,
+                     permissionMenuOpen: $permissionMenu.isOpen, approvals: taskActions.approvals,
+                     isRunning: feed.isRunning, isCovered: isCovered, onSend: onSend)
+    }
+}
+
+/// 输入卡片:输入框,底下一排语音输入、权限档、发送。对话窗口与设置里的「界面预览」画的是同一张
+struct ComposerCard: View {
+    @ObservedObject var input: ChatInputModel
+    let voice: ChatVoiceInput
+    let permissions: PermissionOptions?
+    var composerMenu: ComposerMenuModel?
+    @Binding var permissionMenuOpen: Bool
+    var approvals: TaskCardApprover?
+    /// 这一轮还在跑(发送按钮的悬停提示不一样)
+    let isRunning: Bool
+    /// 审批卡盖着
+    let isCovered: Bool
+    let onSend: (String) -> Void
+    @State private var inputHeight: CGFloat = 26
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
                            isCovered: isCovered)
@@ -390,7 +411,7 @@ struct ChatView: View {
                 }
             HStack(spacing: 14) {
                 VoiceInputButton(voice: voice, meter: .microphone)
-                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenu.isOpen) }
+                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
                 Spacer()
                 sendButton
             }
@@ -412,7 +433,7 @@ struct ChatView: View {
     }
 
     private var sendButton: some View {
-        ChatSendButton(enabled: canSend, hint: feed.isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送", action: send)
+        ChatSendButton(enabled: canSend, hint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送", action: send)
     }
 
     private var canSend: Bool {
@@ -423,7 +444,7 @@ struct ChatView: View {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
-        guard taskActions.approvals?.pending.isEmpty != false else { return }
+        guard approvals?.pending.isEmpty != false else { return }
         input.draft = ""
         onSend(text)
     }
@@ -684,7 +705,7 @@ private struct TypingIndicator: View {
 }
 
 /// 一条消息的排版:两边都是气泡——用户的话靠右(气泡里的字逐行靠左),助手回复靠左;工具调用是卡片,提示弱化。
-private struct ChatRow: View {
+struct ChatRow: View {
     let kind: ChatFeed.Kind
     /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
     var mark: ChatFeed.InputMark?

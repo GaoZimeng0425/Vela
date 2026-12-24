@@ -20,7 +20,8 @@ struct ChatInputField: NSViewRepresentable {
     @Binding var height: CGFloat
     /// 「/ 与 $ 命令弹窗」:上报光标前的文字与失焦,弹窗开着时把上下键、回车、Tab、Esc 交给它(nil = 不接)
     var menu: ComposerMenuModel?
-    /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)
+    /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)。
+    /// 整张卡停用(界面预览里的样例)时也一样不收键盘、不抢焦点
     var isCovered = false
 
     static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
@@ -59,6 +60,7 @@ struct ChatInputField: NSViewRepresentable {
             if let menu, menu.state.isOpen { DispatchQueue.main.async { menu.close() } }
             DispatchQueue.main.async { coordinator.recalculateHeight() } // 不在视图更新中改高度状态
         }
+        let isCovered = isCovered || !context.environment.isEnabled
         if coordinator.isCovered != isCovered {
             DispatchQueue.main.async { coordinator.setCovered(isCovered) } // 不在视图更新中改焦点
         }

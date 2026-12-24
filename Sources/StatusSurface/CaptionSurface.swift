@@ -98,6 +98,8 @@ final class CaptionModel {
 /// 玻璃气泡:状态图标 + 文案;一件在等放行时是放行卡,按钮收进同一张卡。
 struct CaptionSurfaceView: View {
     let model: CaptionModel
+    /// 放行按钮挂不挂快捷键(界面预览的样例不挂)
+    var shortcuts = true
 
     /// 卡内左右留白(沿用旧版口径)
     private static let innerPad: CGFloat = 22
@@ -120,7 +122,7 @@ struct CaptionSurfaceView: View {
                     .multilineTextAlignment(.center)
             }
             if model.form == .approvalCard {
-                GateCard(model: model)
+                GateCard(model: model, shortcuts: shortcuts)
             } else {
                 bubbleContent
             }
@@ -218,6 +220,7 @@ private struct StateIcon: View {
 /// (GateCardParts.swift):对话窗口里盖住输入卡片的审批卡、任务面板里的放行条用同一套,小一号
 private struct GateCard: View {
     let model: CaptionModel
+    let shortcuts: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: GateCardSize.regular.rowSpacing) {
@@ -231,7 +234,7 @@ private struct GateCard: View {
                 GateScopeText(option.scope)
             }
             GateButtons(
-                size: .regular, shortcuts: true,
+                size: .regular, shortcuts: shortcuts,
                 deny: { model.denyAction?() },
                 alwaysAllow: model.alwaysOption.map { option in { option.choose() } },
                 approve: { model.approveAction?() })

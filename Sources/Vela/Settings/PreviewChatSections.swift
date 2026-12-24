@@ -1,0 +1,112 @@
+import Session
+import StatusSurface
+import SwiftUI
+
+/// 界面预览:对话窗口里的各种组件
+struct PreviewChatSections: View {
+    let samples: PreviewSamples
+
+    var body: some View {
+        PreviewGroupTitle("对话窗口")
+        PreviewSection(title: "消息气泡", caption: "你说的靠右,回复靠左;语音说的在底下标出来", ground: .window) {
+            VStack(spacing: DesignTokens.Spacing.md) {
+                ForEach(samples.conversation.filter { !Self.isTool($0) }) { ChatRow(kind: $0.kind) }
+            }
+        }
+        PreviewSection(title: "工具步骤", caption: "主 Agent 每调一次工具一行:成功、失败、还在做", ground: .window) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(steps) { ToolLine(kind: $0.kind) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        PreviewSection(title: "工具组", caption: "连着的几步并成一组:还在做时写最近一步,做完换成统计,点开看每一步", ground: .window) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+                group(steps, closed: false)
+                group(Array(steps.prefix(2)), closed: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true) // 底板有最小高度,多出来的别让组里那根竖线撑长
+        }
+        PreviewSection(title: "任务卡", caption: "派出去的活一件一张:在跑、等放行、完成、失败", ground: .window) {
+            VStack(spacing: DesignTokens.Spacing.sm) {
+                ForEach(PreviewSamples.taskEntries, id: \.taskID) { task in
+                    TaskCardRow(taskID: task.taskID, entry: task, actions: samples.taskActions, offersApproval: false)
+                }
+            }
+        }
+        PreviewSection(title: "审批卡", caption: "有事要你点头时盖住输入框,一次一张,答完收走", ground: .window) {
+            PreviewApprovalCover(samples: samples)
+        }
+        PreviewSection(title: "输入框", caption: "回车发送;左边是语音输入与权限档", ground: .window) {
+            composer(isCovered: false)
+        }
+        PreviewSection(title: "命令弹窗", caption: "在输入框里打 / 或 $ 时弹出,边打边筛", ground: .window) {
+            ComposerMenuList(model: samples.commandMenu)
+        }
+        PreviewSection(title: "权限档下拉单", caption: "点输入框下方的权限档弹出,三档从紧到松", ground: .window) {
+            PermissionMenuList(options: samples.permissions, highlighted: .constant(1)) { _ in }
+        }
+    }
+
+    private var steps: [ChatFeed.Message] { samples.conversation.filter(Self.isTool) }
+
+    private static func isTool(_ message: ChatFeed.Message) -> Bool {
+        if case .tool = message.kind { true } else { false }
+    }
+
+    private func group(_ messages: [ChatFeed.Message], closed: Bool) -> some View {
+        let categories = messages.compactMap { message -> ChatToolCategory? in
+            guard case .tool(_, let name, _, _) = message.kind else { return nil }
+            return ChatToolCategory.of(toolName: name)
+        }
+        return ToolGroup(messages: messages, categories: categories, closed: closed, open: closed) {}
+    }
+
+    private func composer(isCovered: Bool) -> some View { PreviewComposer(samples: samples, isCovered: isCovered) }
+}
+
+/// 输入卡片:整张停用,输入框不拿焦点、收不到字
+private struct PreviewComposer: View {
+    let samples: PreviewSamples
+    let isCovered: Bool
+
+    var body: some View {
+        ComposerCard(input: samples.input, voice: samples.voice, permissions: samples.permissions, permissionMenuOpen: .constant(false),
+                     isRunning: false, isCovered: isCovered) { _ in }
+            .disabled(true)
+    }
+}
+
+/// 审批卡:盖在输入卡片上,位置与高矮都由对话窗口那一套接线定
+private struct PreviewApprovalCover: View {
+    let samples: PreviewSamples
+    @State private var overhang: CGFloat = 0
+
+    var body: some View {
+        WaitingApprovals(approvals: samples.approvals) { waiting in
+            PreviewComposer(samples: samples, isCovered: !waiting.isEmpty)
+        }
+        .frame(height: 220, alignment: .bottom) // 卡比输入卡片高,往上长的那一截要有地方
+        .modifier(ApprovalCoverHookup(approvals: samples.approvals, tasks: samples.tasks.tasks, voice: samples.voice, overhang: $overhang) {})
+        .task { await samples.askForApproval() }
+    }
+}
+
+/// 界面预览:浮在桌面上的小窗
+struct PreviewFloatingSections: View {
+    let samples: PreviewSamples
+    @State private var taskWindowHeight: CGFloat = 200
+
+    var body: some View {
+        PreviewGroupTitle("桌面上的小窗")
+        PreviewSection(title: "任务小窗", caption: "一件任务一扇,停在最新一步;左上角空着的地方是系统的关闭键") {
+            TaskFloatingWindow(title: TaskPanelLayout.title(PreviewSamples.runningTask), hint: PreviewSamples.runningTask.instruction,
+                               settings: samples.taskPanel, feed: samples.tasks, taskID: PreviewSamples.runningTask.taskID,
+                               actions: samples.taskActions) { taskWindowHeight = $0 }
+                .frame(width: 340, height: taskWindowHeight)
+        }
+        PreviewSection(title: "指点工具栏", caption: "按住 Agent 键说话时浮在状态浮窗旁;亮着的是正装填的工具") {
+            PointingToolbarView(model: samples.pointing)
+        }
+    }
+}
