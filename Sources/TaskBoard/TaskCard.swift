@@ -153,6 +153,8 @@ public struct TaskCard: Sendable, Equatable {
     public internal(set) var column: TaskColumn
     /// 谁在做:最近一次推这张卡的干活 Agent(进度或结果的来源);还没人开工为 nil
     public internal(set) var worker: String?
+    /// 派它的任务号;主 Agent 派的、旧事件里没记的为 nil
+    public internal(set) var dispatchedBy: String?
     /// 派出的时刻(任务事件的收到时刻);没有任务事件时为 nil
     public internal(set) var dispatchedAt: TimeInterval?
     /// 开工的时刻

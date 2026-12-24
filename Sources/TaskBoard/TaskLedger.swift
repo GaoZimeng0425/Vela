@@ -168,6 +168,7 @@ enum TaskCardTransition {
             let body = try decode(TaskEventBody.Dispatch.self, event)
             var created = TaskCard(taskID: taskID, kind: kind, instruction: body.instruction,
                                    column: .dispatched, dispatchedAt: event.recordedAt)
+            created.dispatchedBy = body.by
             created.handlings.append(handling(event, .moved(to: .dispatched)))
             return created
         case .notice(TaskEventType.mainKind):

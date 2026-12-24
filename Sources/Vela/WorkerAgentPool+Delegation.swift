@@ -121,7 +121,8 @@ extension WorkerAgentPool {
         } else {
             screen.release(id: taskID)
             let note = "在等 \(pending) 件"
-            emitProgress(run.task, .step(tool: TaskDispatchReceipt.toolName, note: note, callID: "wait-\(UUID().uuidString.prefix(8))",
+            let callID = ToolActivity.waitCallPrefix + String(UUID().uuidString.prefix(8))
+            emitProgress(run.task, .step(tool: TaskDispatchReceipt.toolName, note: note, callID: callID,
                                          detail: note, ok: true), handle: run.dispatch)
         }
         pump()

@@ -4,9 +4,10 @@ import Foundation
 /// 看板只读自己用得到的字段;写事件的一方(主 Agent、干活 Agent、组装根)照这些名字写。
 /// 必填的缺了就算读不出——套不上,记错跳过(4.6 第 9 条)。
 enum TaskEventBody {
-    /// task.<kind>:{"instruction": 任务说明}
+    /// task.<kind>:{"instruction": 任务说明, "by": 派活的任务号}。`by` 是程序写的,没有就是主 Agent 派的(ADR-0044)
     struct Dispatch: Decodable {
         let instruction: String
+        let by: String?
     }
 
     /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "callID": 调用 id, "detail": 这一步的说明(stepStart、step),

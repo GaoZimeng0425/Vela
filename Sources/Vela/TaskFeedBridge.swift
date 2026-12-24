@@ -57,7 +57,7 @@ final class TaskFeedBridge {
             worker: card.worker, steps: card.steps.map { step($0, fills: fills) },
             conclusion: card.conclusion, failure: failure(card), journalID: card.journalID,
             dispatchedAt: card.dispatchedAt, endedAt: card.endedAt, round: card.round,
-            roundStepStart: card.steps.count - card.roundSteps.count)
+            roundStepStart: card.steps.count - card.roundSteps.count, dispatchedBy: card.dispatchedBy)
     }
 
     /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份。
@@ -67,6 +67,12 @@ final class TaskFeedBridge {
         case .running: .running
         case .ok: .ok
         case .failed: .failed
+        }
+        // 等待记录:写「在等 N 件」,没有可点开的内容
+        if step.tool == TaskDispatchReceipt.toolName, step.callID?.hasPrefix(ToolActivity.waitCallPrefix) == true {
+            let count = step.note.hasPrefix(ToolActivity.action(of: ToolActivity.waitStep))
+                ? step.note.dropFirst(2).trimmingCharacters(in: .whitespaces) : step.note
+            return .init(tool: ToolActivity.waitStep, note: step.note, callID: nil, detail: count, state: state)
         }
         guard TaskStepBackfill.lacksDetail(step), let fill = step.callID.flatMap({ fills[$0] }) else {
             return .init(tool: step.tool, note: step.note, callID: step.callID, detail: step.detail, state: state)

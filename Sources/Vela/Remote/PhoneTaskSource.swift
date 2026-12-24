@@ -86,7 +86,7 @@ final class PhoneTaskSource: RemoteTaskSource {
             $0.tool = step.tool
             $0.note = shown.note
             $0.atMs = ms(step.at)
-            $0.callID = step.callID ?? "" // 空 = 不能点开
+            $0.callID = shown.callID ?? "" // 空 = 不能点开
             $0.action = shown.action
             $0.detail = shown.explanation
             $0.state = switch shown.state {

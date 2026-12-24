@@ -66,7 +66,9 @@ struct ActivityStats: Equatable {
     let symbol: String
 
     /// `running`:还会接着长,不写「已」
-    init(_ steps: [ActivityText], running: Bool) {
+    init(_ all: [ActivityText], running: Bool) {
+        // 等待记录不是一次操作,不进统计
+        let steps = all.filter { $0.tool != ToolActivity.waitStep }
         let blocked = steps.filter { $0.phase == .refused }.count
         let counted = ChatToolCategory.summary(of: steps.filter { $0.phase != .refused }.map(\.category), running: running)
         text = [counted, blocked > 0 ? "\(blocked) 条\(ToolActivity.refused)" : ""].filter { !$0.isEmpty }.joined(separator: ",")
