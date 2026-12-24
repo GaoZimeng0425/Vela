@@ -107,7 +107,7 @@ public struct AgentLoop: Sendable {
     /// 产品里两类 Agent 都不传;只有基准(`AgentBench`)与测试传值,到了按 `hitStepLimit` 收口
     private let maxSteps: Int?
     /// 一步里最多几个调用同时跑(ADR-0026 第 7 节):工具声明了能同时跑的、与同组的一起跑,超出排队
-    public static let concurrentCallLimit = 4
+    public static let concurrentCallLimit = 10
     /// 这次运行的收件口(命令外壳,归会话长住;ADR-0033 第 11.2 节):运行中从它的 next-step 格读插队。
     /// nil = 不收运行中的新输入
     private let inbox: SessionCore.AgentInbox?
