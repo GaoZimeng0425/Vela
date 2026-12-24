@@ -39,9 +39,7 @@ enum WindowSnapshot {
         try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
         let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
         let file = directory.appendingPathComponent("\(tag)-\(name)-\(behind)\(dark ? "" : "-light").png")
-        let taken = Taken()
-        try await withinLimit { taken.picture = try await capture([back, window], area: area, on: screen, to: file) }
-        let picture = try #require(taken.picture)
+        let picture = try await capture([back, window], area: area, on: screen, to: file)
         #expect(try !isBlank(picture), "\(file.lastPathComponent):拍到的只有底窗,窗口停在 \(window.frame),截的是 \(area)")
         return picture
     }
@@ -89,6 +87,12 @@ enum WindowSnapshot {
     }
 
     private static func capture(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws -> NSBitmapImageRep {
+        let taken = Taken()
+        try await withinLimit { taken.picture = try await grab(windows, area: area, on: screen, to: file) }
+        return try #require(taken.picture)
+    }
+
+    private static func grab(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws -> NSBitmapImageRep {
         let content = try await SCShareableContent.currentProcess
         let ids = Set(windows.map { CGWindowID($0.windowNumber) })
         let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
