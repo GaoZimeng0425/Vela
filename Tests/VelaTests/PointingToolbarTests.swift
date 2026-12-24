@@ -209,7 +209,7 @@ struct PointingToolbarTests {
 
 // MARK: - 真面板的配置(建出来断言,不上屏)
 
-@Suite("PointingToolbarPanel", .timeLimit(.minutes(1)))
+@Suite("PointingToolbarPanel", .windowTurn, .timeLimit(.minutes(3)))
 @MainActor
 struct PointingToolbarPanelTests {
     @Test("绝不夺焦;透明、系统投影、整条可点;创建即隐藏")
