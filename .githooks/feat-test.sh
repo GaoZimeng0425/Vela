@@ -58,7 +58,7 @@ vela_limit "$limit" "swift build(含测试)" swift build --build-tests --quiet |
 }
 [ "$mode" != all ] || run_all "指定了全部跑"
 
-vela_limit 120 "找牵连到的测试" /usr/bin/python3 -I "$dir/affected-tests.py" "$wt" "$base" "$tmp/chosen" 2>"$tmp/why" ||
+vela_limit 120 "找牵连到的测试" /usr/bin/python3 -I "$dir/affected-tests.py" "$wt" "$base" "$tmp/chosen" "$tmp/changed" 2>"$tmp/why" ||
   run_all "$(tail -n 1 "$tmp/why")"
 
 developer=$(xcode-select -p)
@@ -71,13 +71,14 @@ done
 [ -x "$helper" ] && [ -n "$products" ] || run_all "找不到启动测试模块要用的零件"
 
 # 变量放在 env 里给:经过 perl、sh 这些系统程序时,DYLD_ 开头的会被系统抹掉。
+# VELA_CHANGED_FILES:改了哪些文件(一行一个),逐个文件查规矩的测试据此只查改过的。
 # launch <时限> <模块> <给测试模块的参数…>
 launch() {
   la_limit=$1
   la_module=$2
   shift 2
   la_binary="$products/$la_module.xctest/Contents/MacOS/$la_module"
-  vela_limit "$la_limit" "$la_module" env NO_COLOR=1 \
+  vela_limit "$la_limit" "$la_module" env NO_COLOR=1 VELA_CHANGED_FILES="$(cat "$tmp/changed")" \
     DYLD_FRAMEWORK_PATH="$platform/Library/Frameworks:$platform/Library/PrivateFrameworks" \
     DYLD_LIBRARY_PATH="$platform/usr/lib" \
     "$helper" --test-bundle-path "$la_binary" "$@" "$la_binary" --testing-library swift-testing

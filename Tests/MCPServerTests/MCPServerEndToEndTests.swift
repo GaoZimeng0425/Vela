@@ -15,7 +15,7 @@ enum LabFixture {
     static let name = "MCPLabServer"
 
     static func locate(fileManager: FileManager = .default) throws -> String {
-        let root = URL(fileURLWithPath: #filePath) // <仓库>/Tests/MCPServerTests/<本文件>
+        let root = URL(fileURLWithPath: #filePath) // <仓库>/Tests/MCPServerTests/<本文件>;feat-test 读:Tests/Fixtures/
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let candidates = [
             Bundle.main.bundleURL.appendingPathComponent(name),

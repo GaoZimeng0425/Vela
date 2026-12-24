@@ -4,7 +4,7 @@
 编译器每次编译都会留下一份索引(谁在哪一行定义、哪个函数用到了谁)。这里读它:
 改动的行 → 所在的函数 / 类型 → 沿「谁用到它」一路往外找 → 哪几条测试。
 
-    affected-tests.py <worktree> <起点提交> <输出文件>
+    affected-tests.py <worktree> <起点提交> <输出文件> <改动清单文件>
 
 输出一行一批,制表符分开三列:
   testing  模块名  过滤用的正则(对着「模块.套件/测试()」匹配)
@@ -16,7 +16,8 @@
 - 经协议、父类调用的:测试既走到了协议那个方法、又用到了这个实现所在的类型,才算;
 - 实现系统协议的(界面的 body 之类)、没有任何地方直接用到的成员:用到这个类型就算;
 - 能编解码、能列举全部、带原始值的类型:改一个属性或枚举项就算改了整个类型(编译器自动生成的代码不进索引);
-- 直接读仓库里文件的测试(源码里用 #filePath 定位仓库的):每次都跑;
+- 直接读仓库里文件的测试(源码里用 #filePath 定位仓库的):每次都跑。同一行末尾写了「feat-test 读:目录 目录…」的,
+  只在改动落在这些路径下时才因此跑(用到的代码改了,照常按调用关系挑中);
 - 删掉的声明:同名的都算改了(重载、协议的默认实现会顶上来);
 - 影响全局的文件(Package.swift 等)、索引缺失或比源码旧:全部跑。
 """
@@ -38,7 +39,7 @@ GLOBAL_FILES = {"Package.swift", "Package.resolved"}
 REMOVED_DECL = re.compile(
     r"\b(?:func|class|struct|enum|actor|protocol|extension|typealias|case)\s+`?([A-Za-z_]\w*)|\bvar\s+`?([A-Za-z_]\w*).*\{")
 XCTEST_CLASS = re.compile(r"class\s+(\w+)\s*:\s*XCTestCase")
-READS_REPO = re.compile(r"URL\(fileURLWithPath:\s*#filePath")
+READS_REPO = re.compile(r"URL\(fileURLWithPath:\s*#filePath(?:.*feat-test 读:(.*))?")
 
 
 # ── 谁用到了谁 ──
@@ -303,9 +304,8 @@ def seeds_of(graph, root, path, change, by_name):
 
 # ── 挑测试 ──
 
-def select(root, base):
+def select(root, changed):
     """[(testing 或 xctest, 模块, 过滤)]"""
-    changed = changes(root, base)
     for path in sorted(changed):
         if path in GLOBAL_FILES:
             raise RunAll("动了 %s" % path)
@@ -331,7 +331,8 @@ def select(root, base):
             with open(os.path.join(root, path), errors="replace") as handle:
                 for number, row in enumerate(handle, 1):
                     old_style.update(XCTEST_CLASS.findall(row))
-                    if READS_REPO.search(row):
+                    reads = READS_REPO.search(row)
+                    if reads and (not reads.group(1) or any(each.startswith(tuple(reads.group(1).split())) for each in changed)):
                         seeds |= graph.at(path, number)
 
     tests = graph.tests(files)
@@ -363,11 +364,15 @@ def pattern(module, suites):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         print(__doc__, file=sys.stderr)
         return 2
+    root = os.path.realpath(sys.argv[1])
     try:
-        chosen = select(os.path.realpath(sys.argv[1]), sys.argv[2])
+        changed = changes(root, sys.argv[2])
+        with open(sys.argv[4], "w") as handle:
+            handle.write("\n".join(sorted(changed)))
+        chosen = select(root, changed)
     except RunAll as reason:
         print(reason, file=sys.stderr)
         return 3
