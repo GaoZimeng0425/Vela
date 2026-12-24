@@ -1,0 +1,87 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>工具步骤怎么显示(原型)</title>
+<!-- 原型,留在仓库里作参照,不是产品代码。它回答:工具步骤怎么显示(?variant=0–5)。用户 2026-12-24 选了第 5 种(ZCode 样式),做法以 docs/design/task-card.md 为准。示例照一件真实任务改写,项目名与路径是假的;第 5 种里的说明文字是手写的示例。 -->
+<style>
+:root{--bg:#5d6470;--win:#1f2022ee;--line:#ffffff1f;--tx:#f2f2f2;--sub:#b4b4b8;--fill:#ffffff14;--code:#00000047;--g:#4fd16b;--r:#ff6b60;--b:#5fb0ff;--k:#ffb84d}
+.light{--bg:#b9c2cc;--win:#f7f7f8ee;--line:#0000001c;--tx:#1c1c1e;--sub:#5c5c62;--fill:#0000000d;--code:#0000000d;--g:#1c7c34;--r:#c42b20;--b:#0a5fc0;--k:#8f5600}
+*{box-sizing:border-box;margin:0}button{font:inherit;color:inherit;background:none;border:0;text-align:left;cursor:pointer;padding:0}
+body{font:13px/1.5 -apple-system,"PingFang SC",sans-serif;background:var(--bg);color:var(--tx);height:100vh;overflow:hidden;display:flex;flex-direction:column}
+header,footer{display:flex;gap:10px;align-items:center;justify-content:center;padding:12px;flex:none;flex-wrap:wrap}
+.seg{display:flex;background:#111c;color:#ddd;border-radius:99px;padding:3px}.seg button{padding:6px 14px;border-radius:99px;white-space:nowrap}.seg .on{background:#fff;color:#111}
+main{flex:1;min-height:0;display:flex;gap:18px;justify-content:center;padding:0 18px}
+.col{display:flex;flex-direction:column;min-height:0;width:440px;gap:8px}.col h2{font-size:14px;color:#fff;text-shadow:0 1px 3px #0009;flex:none}
+.win{flex:1;min-height:0;background:var(--win);border:1px solid var(--line);border-radius:26px;box-shadow:0 18px 50px #0006;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.me{align-self:flex-end;background:var(--fill);border:1px solid var(--line);border-radius:18px;padding:8px 13px;max-width:82%}.it{border:1px solid var(--line);border-radius:18px;padding:9px 13px;max-width:92%;align-self:flex-start}
+.card{background:var(--fill);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.head{display:flex;gap:8px;align-items:center;width:100%}.head b{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.badge{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--fill)}
+.sub{color:var(--sub);font-size:12px}.mono{font:12px/1.5 ui-monospace,Menlo,monospace}.no{color:var(--r)}.ok{color:var(--g)}
+.dot{width:14px;flex:none;text-align:center;font-size:12px}.spin{display:inline-block;width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--b);border-radius:50%;animation:s .8s linear infinite}@keyframes s{to{transform:rotate(1turn)}}
+.row{display:flex;gap:8px;width:100%;align-items:baseline;border-radius:7px;padding:3px 4px;margin:0 -4px}.row:hover{background:var(--fill)}.row>.w{flex:1;min-width:0}.one{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.two{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.code{background:var(--code);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;margin:2px 0 6px 22px}.code i{font-style:normal;color:var(--sub)}
+.now{animation:in .25s ease-out}@keyframes in{from{opacity:0;transform:translateY(5px)}}.steps{display:flex;flex-direction:column;gap:2px}
+aside{width:300px;background:#111d;color:#eee;border-radius:18px;padding:16px;align-self:flex-start;max-height:100%;overflow:auto}aside h3{font-size:15px;margin-bottom:6px}aside dt{color:#aaa;margin-top:10px;font-size:12px}aside dd{margin:0}.rec{background:#ffb84d;color:#111;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:600}
+.all{overflow-x:auto;justify-content:flex-start}.all .col{width:360px;flex:none}@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+.chev{width:16px;height:16px;flex:none;color:var(--sub)}.head{min-height:22px}.card{position:relative;overflow:hidden}.win{scrollbar-width:none}.ghost{position:absolute;pointer-events:none}.ti{width:16px;height:16px;flex:none;align-self:center;color:var(--sub);vertical-align:-3px}.zk{color:var(--sub)}.zs{color:color-mix(in srgb,var(--sub) 78%,transparent)}.rail{margin-left:7px;padding-left:16px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:4px;margin-top:4px}.row.z:hover .zs,.row.z:hover .zk{color:var(--tx)}.sweep{background:linear-gradient(90deg,var(--sub) 35%,var(--tx) 50%,var(--sub) 65%) 0/220% 100%;-webkit-background-clip:text;color:transparent;animation:sw 1.6s linear infinite}@keyframes sw{from{background-position:120%}to{background-position:-100%}}
+</style>
+<header><div class="seg" id="st"><button data-st="run">正在做</button><button data-st="done">做完了</button></div><div class="seg"><button id="ex">展开</button></div><div class="seg"><button data-all="1" id="all">五种并排看</button></div><div class="seg"><button data-old="0">新任务(有说明)</button><button data-old="1">旧任务(只有脚本)</button></div><div class="seg"><button id="th">换浅色</button></div></header>
+<main id="m"></main>
+<footer><div class="seg" id="v"></div></footer>
+<script>
+const H='~/Projects/DemoApp'
+// say=它当时写的话(旧任务也有) cmd/out=真实命令与输出 what=模型给命令写的说明(昨晚之后的新任务才有,这里照命令补写) res=能从输出直接算出来的结果
+const S=[
+{p:0,say:'先在本机资料里检索「DSH」的线索,再联网确认指代',what:'找提到 DSH 的文件',res:'40 行',t:'0.1 秒',cmd:'rg -il -m 1 "DSH" ~/Documents ~/Projects ~/Downloads ~/Desktop | head -40',out:'输出太长,开头被截掉'},
+{p:0,say:'命中很多但多是噪声,换成整词匹配再看上下文',what:'按整词 DSH 再找一遍',res:'输出太长',t:'2.4 秒',cmd:'ls -d ~/Documents/*/ ~/Projects/*/ | grep -i dsh; rg -in --no-heading "\\bDSH\\b" ~/Documents',out:'…(前略)'},
+{p:0,say:'输出太大、开头被截断,改成只取片段',what:'找名字里带 dsh 的文件和目录',res:'命令太长,没执行',t:'',bad:1,cmd:'find ~/Documents ~/Projects ~/Downloads ~/Desktop -iname "*dsh*" …',out:'命令太长(437 字,上限 400),放行面板无法完整展示;请拆成几条'},
+{p:0,say:'命令超长被拒,拆成几条短的。先查文件名',what:'只按文件名找 dsh',res:'25 行',t:'14 秒',cmd:'find ~/Documents ~/Projects ~/Downloads ~/Desktop -iname "*dsh*" -not -path "*/node_modules/*" | head -25',out:'OtherApp/Services/DSHHarnessBridge.swift\nDemoApp/src/harness/__fixtures__/dsh-session-tool-turn.jsonl'},
+{p:0,say:'有两条高价值线索,深入 DemoApp 仓库看用法',what:'在 DemoApp 仓库里找 DSH',res:'退出码 1',t:'0.1 秒',bad:1,cmd:`echo ==DEMO==; rg -in "\\bDSH\\b" ${H} | head -20`,out:'zsh:1: =DEMO== not found'},
+{p:0,say:'zsh 把没加引号的 == 当成了展开符,加引号重试',what:'在 DemoApp 仓库里找 DSH(重试)',res:'20 行',t:'6 秒',cmd:`echo "==DEMO=="; rg -in "\\bDSH\\b" ${H} | head -20`,out:"src/harness/deepseek-harness-definition.ts"},
+{p:0,say:'本地实锤:DSH 就是 DeepSeek Harness',what:'读它的定义文件',res:'100 行',t:'0.1 秒',cmd:`cat ${H}/src/harness/deepseek-harness-definition.ts | head -100`,out:"command: 'dsh'\nnpm install -g @deepseek-ai/dsh@next"},
+{p:1,say:'本地证据够了,联网调研,先查 npm 官方信息',what:'查 npm 上的 dsh',res:'3 行',t:'3 秒',cmd:'curl -s https://registry.npmjs.org/@deepseek-ai/dsh | python3 -c "…"',out:'DESC: dsh CLI: profile launch, plugin m…'},
+{p:1,say:'文档在 GitHub,拉 README 看定位与功能',what:'读 GitHub 上的说明',res:'404: Not Found',t:'1 秒',cmd:'curl -sL https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/main/README.md | head -140',out:'404: Not Found'},
+{p:1,say:'main 分支没有,先查仓库的默认分支',what:'查仓库信息',res:'5 行',t:'1 秒',cmd:'curl -s https://api.github.com/repos/deepseek-ai/deepseek-harness | python3 -c "…"',out:'DeepSeek Harness: Everything is a Plugin.\nbranch: master stars: 299087'},
+{p:1,say:'默认分支是 master,重新拉 README',what:'读 GitHub 上的说明(master)',res:'150 行',t:'1 秒',cmd:'curl -s https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/README.md | head -150',out:'…(前略)'}]
+const V=[
+{n:'一 它自己说',see:'它每一步当时的想法:为什么做、发现了什么。',good:'最像人在汇报,走弯路也看得懂。旧任务立刻能用:查了 9 件,90 步里 84 步写了话。不多花钱,这些话本来就写了。',bad:'一步占一到两行,比较长。没写话的步骤退回用命令的说明。',old:'能用'},
+{n:'二 一步一行',see:'左边做了什么,右边得到什么。',good:'最紧凑,一眼扫完十几步。',bad:'看不出为什么这么做。右边多半只有「25 行」「退出码 1」,算不出更有用的。',old:'左边只能写命令'},
+{n:'三 命令原样',see:'真实命令和输出前几行,和终端里一样。',good:'最准,一个字没改;懂命令行的人信得过。',bad:'长命令很难读,最占地方。',old:'能用'},
+{n:'四 分成几段',see:'先看到「在这台 Mac 上找」「上网查」,每段一句最后的发现。',good:'步骤再多也只有两三行。',bad:'分段是按命令种类猜的,命令一杂就分错。正在做的时候看不到细节。',old:'能用'},
+{n:'五 ZCode 那样',rec:1,see:'一行「已执行」加这条命令的说明;没有说明就直接写脚本。连着的收成一组「已执行 11 命令」。',good:'规则和 ZCode 一样。说明是模型发命令时顺手带的一个字段,不用再问一次 AI。',bad:'大多数行都写「已执行」,字面有点重复。脚本长的时候一行放不下,要点开看全。',old:'能用,写脚本'}]
+const Q=new URLSearchParams(location.search);let v=Math.min(5,Math.max(0,+(Q.get('variant')??5))),st=Q.get('state')||'run',all=0,n=3,open={},exp=Q.get('exp')!=='0',old=Q.get('old')==='1',tick
+const e=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),mk=(s,i)=>`<span class="dot">${st==='run'&&i===n?'<i class="spin"></i>':s.bad?'<span class="no">✕</span>':'<span class="ok">✓</span>'}</span>`
+const code=s=>`<div class="code mono">$ ${e(s.cmd)}\n<i>${e(s.out)}</i></div>`,row=(k,i,h,s)=>`<button class="row ${st==='run'&&i===n?'now':''}" data-o="${k}-${i}">${h}</button>${open[k+'-'+i]?code(s):''}`
+const say=(s,i)=>row(1,i,mk(s,i)+`<span class="w two" ${i===n&&st==='run'?'':'style="color:var(--sub)"'}>${e(s.say)}</span>`,s)
+const TI='<svg class="ti" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.6" y="1.6" width="12.8" height="12.8" rx="2"/><path d="m4.4 5 2.3 2-2.3 2M8 9.6h3.2"/></svg>'
+const zrow=(s,i)=>{const live=st==='run'&&i===n;return`<button class="row z ${live?'now':''}" data-o="5-${i}">${TI}<span class="one w"><span class="${live?'sweep':'zk'}">${live?'正在执行':!s.bad?'已执行':s.t?'执行失败':'未执行'}</span>&ensp;<span class="${live?'':'zs'}">${e(old?s.cmd:s.what)}</span></span>${s.bad&&!live?'<span class="no">✕</span>':''}</button>${open['5-'+i]?`<div class="code" style="margin-left:24px">${e(s.say)}\n\n<span class="mono">$ ${e(s.cmd)}\n<i>${e(s.out)}</i></span></div>`:''}`}
+const cnt=L=>{const x=L.filter(([s,i])=>s.bad&&!s.t&&!(st==='run'&&i===n)).length;return`${st==='run'?'执行':'已执行'} ${L.length-x} 命令${x?`,${x} 条未执行`:''}`}
+const list=[
+ L=>L.map(([s,i])=>row(0,i,mk(s,i)+'<b class="w mono sub">终端</b>',s)).join(''),
+ L=>L.map(([s,i])=>say(s,i)).join(''),
+ L=>L.map(([s,i])=>row(2,i,mk(s,i)+`<span class="w one">${e(old?s.cmd:s.what)}</span><span class="sub ${s.bad?'no':''}">${st==='run'&&i===n?'…':e(s.res)}</span>`,s)).join(''),
+ L=>L.map(([s,i])=>`<div class="${st==='run'&&i===n?'now':''}" style="margin-bottom:6px"><div class="row mono">${mk(s,i)}<span class="w two">${e(s.cmd)}</span></div>${st==='run'&&i===n?'':`<div class="sub mono two" style="margin-left:22px">${e(s.out)}</div>`}</div>`).join(''),
+ L=>['在这台 Mac 上找','上网查'].map((t,p)=>{const G=L.filter(x=>x[0].p===p);if(!G.length)return'';const[l,li]=G.at(-1),live=st==='run'&&li===n;return`<button class="row" data-o="4-p${p}">${live?'<span class="dot"><i class="spin"></i></span>':'<span class="dot ok">✓</span>'}<span class="w"><b>${t}</b> <span class="sub">${G.length} 步</span><br><span class="sub two">${e(l.say)}</span></span><span class="sub">${open['4-p'+p]?'⌄':'›'}</span></button>${open['4-p'+p]?`<div style="margin-left:18px">${G.map(([s,i])=>say(s,i)).join('')}</div>`:''}`}).join(''),
+ L=>`<div class="row z">${TI}<span class="w zk">${cnt(L)}</span></div><div class="rail">${L.map(([s,i])=>zrow(s,i)).join('')}</div>`]
+function body(k){const L=S.map((s,i)=>[s,i]).slice(0,st==='run'?n+1:S.length),c=S[n]
+ if(!exp){const run=['终端',c.say,old?c.cmd:c.what,'$ '+c.cmd,['在这台 Mac 上找','上网查'][c.p]].map(e),done=['11 步','最后一步:'+S[10].say,'11 步 · 1 步失败,1 步未执行','$ '+S[10].cmd,'在这台 Mac 上找 7 步,上网查 4 步'].map(e)
+  const five=st==='run'?`<span class="sweep">正在执行</span>&ensp;${e(old?c.cmd:c.what)}`:cnt(L)
+  return`<div class="row ${k===5?'z zk':'sub'}">${k===5?TI:st==='run'?'<span class="dot"><i class="spin"></i></span>':''}<span class="w one">${k===5?five:(st==='run'?run:done)[k]}</span></div>`}
+ return`${st==='run'&&n>4&&k<4?`<div class="sub" style="margin-left:22px">前面还有 ${n-4} 步</div>`:''}<div class="steps">${list[k](st==='run'&&k<4?L.slice(-5):L)}</div>`}
+const win=k=>`<div class="win"><div class="me">查一下 DSH 是什么,对我们有没有用</div><div class="it">好,派人去查了。</div><div class="card"><button class="head" data-exp="1" aria-expanded="${exp}"><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(${exp?90:0}deg)"><path d="M6.2 3.8 10.4 8l-4.2 4.2"/></svg><b>调研 DSH 是什么</b><span class="badge">${st==='run'?'进行中':'已完成'}</span></button><div class="body">${body(k)}</div></div>${st==='run'?'':'<div class="it">DSH 是 DeepSeek 开源的 agent 运行框架,所有功能都是插件。要不要我把它和 Vela 的做法列个对照?</div>'}</div>`
+const names=['你现在看到的',...V.map(x=>x.n)]
+function draw(){document.querySelectorAll('#st button').forEach(b=>b.classList.toggle('on',b.dataset.st===st));document.querySelectorAll('[data-old]').forEach(b=>b.classList.toggle('on',(b.dataset.old==='1')===old));document.getElementById('ex').textContent=exp?'收起卡片':'展开卡片';document.getElementById('all').classList.toggle('on',!!all)
+ const m=document.getElementById('m'),keep=[...m.querySelectorAll('.win')].map(w=>w.scrollTop);m.className=all?'all':''
+ document.getElementById('v').innerHTML=names.map((x,i)=>`<button data-v="${i}" class="${!all&&i===v?'on':''}">${x}</button>`).join('')
+ if(all)m.innerHTML=[5,1,2,3,4].map(k=>`<div class="col"><h2>${names[k]}${V[k-1].rec?' <span class="rec">推荐</span>':''}</h2>${win(k)}</div>`).join('')
+ else{const d=V[v-1];m.innerHTML=`<div class="col">${win(v)}</div><aside>${d?`<h3>${d.n} ${d.rec?'<span class="rec">推荐</span>':''}</h3><dl><dt>你会看到</dt><dd>${d.see}</dd><dt>好处</dt><dd>${d.good}</dd><dt>代价</dt><dd>${d.bad}</dd><dt>昨晚以前的旧任务</dt><dd>${d.old}</dd></dl>`:'<h3>你现在看到的</h3><p>旧任务只存了「终端」和「退出码 0」。昨晚的改动去掉了退出码,于是只剩「终端」。</p>'}<p style="color:#aaa;margin-top:12px;font-size:12px">点任意一步,能看到真实命令和输出。内容取自昨晚那件真实任务,原话偏长的我缩短了;第二种左边的说明是照命令补写的。</p></aside>`}
+ m.querySelectorAll('.win').forEach((w,i)=>w.scrollTop=keep[i]||0);history.replaceState(null,'',`?variant=${v}&state=${st}&exp=${+exp}`)}
+// 展开收起:卡的高度、箭头的角度、里面的行一起走 260 毫秒;走到一半再点,从当下的位置接着走
+let busy=0;const EASE='cubic-bezier(.22,.9,.3,1)',still=()=>matchMedia('(prefers-reduced-motion:reduce)').matches
+function fold(){const q=c=>[...document.querySelectorAll('#m '+c)],old=q('.card').map(c=>({h:c.getBoundingClientRect().height,t:c.querySelector('.body').offsetTop,b:c.querySelector('.body').cloneNode(true),r:getComputedStyle(c.querySelector('.chev')).transform}))
+ exp=!exp;draw();if(still())return;busy=performance.now()+280
+ q('.card').forEach((c,i)=>{const o=old[i],T={duration:260,easing:EASE},b=c.querySelector('.body');c.animate([{height:o.h+'px'},{height:c.getBoundingClientRect().height+'px'}],T);c.querySelector('.chev').animate([{transform:o.r},{transform:`rotate(${exp?90:0}deg)`}],T)
+  b.animate([{opacity:0},{opacity:1}],{duration:180});if(!exp){o.b.className='body ghost';o.b.style.cssText=`top:${o.t}px;left:12px;right:12px`;c.append(o.b);o.b.animate([{opacity:1},{opacity:0}],{duration:160,fill:'forwards'}).onfinish=()=>o.b.remove()}})}
+function play(){clearInterval(tick);n=0;tick=setInterval(()=>{if(st!=='run')return clearInterval(tick);if(performance.now()<busy)return;if(n>=S.length-1){clearInterval(tick);st='done'}else n++;draw()},1700)}
+addEventListener('click',x=>{const b=x.target.closest('[data-st],[data-o],[data-v],[data-old],[data-exp],#ex,#all,#th');if(!b)return
+ if(b.dataset.exp||b.id==='ex')return fold();else if(b.dataset.st){st=b.dataset.st;if(st==='run')play()}else if(b.dataset.old)old=b.dataset.old==='1';else if(b.dataset.o)open[b.dataset.o]=!open[b.dataset.o];else if(b.dataset.v){v=+b.dataset.v;all=0}else if(b.id==='all')all=all?0:1;else{document.body.classList.toggle('light');b.textContent=document.body.classList.contains('light')?'换深色':'换浅色'}draw()})
+addEventListener('keydown',x=>{const d={ArrowRight:1,ArrowLeft:-1}[x.key];if(d){all=0;v=(v+d+6)%6;draw()}})
+if(st==='run')play();draw()
+</script></html>
