@@ -131,8 +131,9 @@ struct WorkerAgentPoolTests {
         let approvals = TaskCardApprover(timeout: approvalTimeout)
         signal.watch(approvals.$pending)
         let runners = (profiles ?? AgentProfile.builtinWorkers).map { profile in
-            WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: Screen(), approvals: approvals, permissions: PermissionState(),
-                              frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions, occupancy: screen)
+            WorkerAgentRunner(profile: profile, occupancy: screen, model: model, tools: tools,
+                              sensors: Screen(), approvals: approvals, permissions: PermissionState(),
+                              frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, eventsUnderRoot: { root in
             (try? store.events(rootSeq: root).events) ?? []

@@ -37,12 +37,46 @@ extension MainAgentRunner {
         return try result.get()
     }
 
-    /// 放行挂在主 Agent 名下,裁决记进这场对话。只有回应用户的话的那一轮才按对话窗口上的权限档、才套「始终允许」清单
-    /// (ADR-0025):任务结果、Webhook、定时开的轮是后台的事,面板上的档位管不到
+    /// 放行挂在主 Agent 名下,裁决记进这场对话。对话窗口上的权限档(ADR-0025、ADR-0037 第 6 条):只读规划是收紧,
+    /// 哪种来源开的轮都算;自动放行与「始终允许」是放宽,只给开头全是用户的话的轮。一句用户的话都没有的轮
+    /// (任务结果、Webhook、定时)不弹卡:等放行最长半小时,这期间用户说的话读不到、屏幕也占着,要放行的当场拒掉
     func executorChain(for profile: AgentProfile, tools: any ToolExecuting, screen: ScreenSession, session: SessionLog,
-                       person: Bool) -> any ToolExecuting {
+                       authority: TurnAuthority) -> any ToolExecuting {
         agentExecutorChain(tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
-                           gate: gate, approver: approvals?.approver(for: profile.id) ?? DenyApproval(),
-                           permissions: person ? permissions : nil, session: session)
+                           gate: authority == .background ? NoApprovalWaitGate(inner: gate) : gate,
+                           approver: approvals?.approver(for: profile.id) ?? DenyApproval(),
+                           planning: permissions, permissions: authority == .person ? permissions : nil, session: session)
+    }
+}
+
+/// 这一轮开头的输入是谁的:决定权限档放不放宽、要放行的动作等不等人
+enum TurnAuthority: Equatable {
+    /// 全是用户的话
+    case person
+    /// 用户的话与事件掺在一起:照样弹卡问,但事件借不到放宽的档
+    case mixed
+    /// 一句用户的话都没有
+    case background
+
+    /// 认不出有哪些输入的按最严的算
+    init(_ sources: [ChatFeed.Source]) {
+        if !sources.isEmpty, sources.allSatisfy(\.isPerson) {
+            self = .person
+        } else {
+            self = sources.contains(where: \.isPerson) ? .mixed : .background
+        }
+    }
+}
+
+/// 没有用户的话的轮用的规则表:要放行的改成当场拒掉,以失败结果回喂(不弹卡、这一轮照常往下走)
+struct NoApprovalWaitGate: GateKeeping {
+    let inner: any GateKeeping
+
+    static let refusal = "这一轮不是用户当面要的,没有执行;要放行的动作派给干活 Agent 做。"
+
+    func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
+        let verdict = inner.verdict(for: call, frontmostBundleID: frontmostBundleID)
+        if case .confirm = verdict { return .reject(reason: Self.refusal) }
+        return verdict
     }
 }

@@ -15,7 +15,7 @@ struct WorkerAgentRunnerTests {
     private func runner(_ model: ControlledModel, tools: FakeWorkerTools = FakeWorkerTools(), profile: AgentProfile = .desktop,
                         approvals: TaskCardApprover = TaskCardApprover(), sessions: AgentSessions = AgentSessions(),
                         permissions: PermissionState = PermissionState(), maxSteps: Int = 30) -> WorkerAgentRunner {
-        WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: BlankScreenSensor(), approvals: approvals,
+        WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(), approvals: approvals,
                           permissions: permissions, frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions,
                           modelName: "m", maxSteps: maxSteps)
     }
@@ -129,7 +129,7 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
         let tools = FakeWorkerTools()
         // 不传 maxSteps:量的就是真机用的那个默认值
-        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+        let worker = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
                                        approvals: TaskCardApprover(), permissions: PermissionState(),
                                        frontmostBundleID: { nil }, landing: { $0 })
         let result = await worker.run(task) { _ in }
@@ -148,7 +148,7 @@ struct WorkerAgentRunnerTests {
         let tools = FakeWorkerTools()
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
                                            model: ControlledModel([ControlledModel.say(draft)]), modelName: "cheap", openingKept: 1)
-        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+        let worker = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
                                        approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
                                        landing: { $0 }, sessions: sessions, modelName: "m", compactor: compaction)
         let result = try #require(await TestWaits.value(Task { await worker.run(task) { _ in } }))
@@ -340,7 +340,7 @@ struct WorkerAgentRunnerTests {
                                      ControlledModel.call("run_script", ["command": "ls"], id: "c2"),
                                      ControlledModel.call("look", id: "c3"), ControlledModel.say("只能看")])
         let log = ProgressLog()
-        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: Mixed(), sensors: BlankScreenSensor(),
+        let worker = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: Mixed(), sensors: BlankScreenSensor(),
                                        approvals: approvals, permissions: permissions, frontmostBundleID: { nil }, landing: { $0 },
                                        modelName: "m", maxSteps: 30)
         let result = await worker.run(task, origin: .person) { log.all.append($0) }

@@ -263,13 +263,13 @@ struct PermissionOptionsTests {
         permissions.setMode(.autoApprove)
 
         let runners = AgentProfile.builtinWorkers.map { profile in
-            WorkerAgentRunner(profile: profile, model: model, tools: WorkerAgentPoolTests.Tools(),
+            WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: permissions,
                               frontmostBundleID: { nil }, landing: { $0 })
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: 0, eventsUnderRoot: { root in
             (try? store.events(rootSeq: root).events) ?? []
-        })
+        }, screen: ScreenOccupancy())
         let node = SignallingNode(WorkerAgentNode(id: "desktop", pool: pool), signal: signal)
         await hub.connect(node)
 

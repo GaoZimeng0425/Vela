@@ -107,7 +107,7 @@ struct LoopEventRegistrationTests {
 
     @Test("干活 Agent:运行器自己接的两种排最前,再是尾部与空转识别;进度与读到的条数经实例报上来")
     func workerRegistration() async throws {
-        let runner = WorkerAgentRunner(profile: .desktop, model: ControlledModel([]), tools: FakeWorkerTools(),
+        let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: ControlledModel([]), tools: FakeWorkerTools(),
                                        sensors: BlankScreenSensor(), approvals: TaskCardApprover(), permissions: PermissionState(),
                                        frontmostBundleID: { nil }, landing: { $0 })
         let progress = ProgressNotes()
@@ -221,7 +221,7 @@ struct LoopEventRegistrationTests {
     @Test("干活 Agent:每件任务开工时调一次,调的时候内建的都已注册;实例随任务销毁")
     func mountHooksOnWorker() async {
         let seen = Notes()
-        let runner = WorkerAgentRunner(profile: .rewrite, model: ControlledModel([ControlledModel.say("好了")]),
+        let runner = WorkerAgentRunner(profile: .rewrite, occupancy: ScreenOccupancy(), model: ControlledModel([ControlledModel.say("好了")]),
                                        tools: FakeWorkerTools(), sensors: nil, approvals: TaskCardApprover(),
                                        permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 },
                                        mountHooks: { events in

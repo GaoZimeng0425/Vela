@@ -61,7 +61,7 @@ struct WorkerMountTests {
     private func runner(_ model: ControlledModel, tools: any ToolExecuting, profile: AgentProfile,
                         skills: SkillCounter, permissions: PermissionState = PermissionState(),
                         gate: any GateKeeping = PassThroughGate()) -> WorkerAgentRunner {
-        WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: BlankScreenSensor(),
+        WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
                           approvals: TaskCardApprover(), permissions: permissions, frontmostBundleID: { nil },
                           landing: { $0 }, gate: gate, modelName: "m",
                           skillText: { await skills.render($0) })

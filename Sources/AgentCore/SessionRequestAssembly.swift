@@ -126,7 +126,8 @@ public enum SessionRequestAssembly {
         var items: [ConversationItem] = []
         var seqs: [SessionSeq] = []
         var names: [String: String] = [:]
-        let retained = retainedObservation(nodes: nodes) { session.eventAt(seq: $0) }
+        let thisTurn = currentTurnNodes(nodes, events: events[...])
+        let retained = retainedObservation(nodes: thisTurn) { session.eventAt(seq: $0) }
         let latestObservation = latestObservationMessage(in: events).map { Observation(text: text(of: $0.content)) }
         // 工具结果的工具名取自发出它的那条回复里的调用块(结果自己只带调用 id),所以按事件顺序先过一遍回复。
         for event in events {
@@ -174,7 +175,8 @@ public enum SessionRequestAssembly {
             nodes.replaceSubrange(index...index, with: shadowed)
         }
         let visible = nodes.filter { $0 < replySeq }
-        let retained = retainedObservation(nodes: visible) { events[$0.value] }
+        let thisTurn = currentTurnNodes(visible, events: events[..<replySeq.value])
+        let retained = retainedObservation(nodes: thisTurn) { events[$0.value] }
         var names: [String: String] = [:]
         for event in events {
             if event.seq >= replySeq { break }
@@ -254,6 +256,14 @@ public enum SessionRequestAssembly {
         guard seq.value > 0, case .plugin(let record) = events[seq.value - 1].data,
               record.type == VelaRecordType.observation.rawValue, case .object(let fields) = record.data else { return nil }
         return fields
+    }
+
+    /// 属于当前这一轮(`events` 里最后一条 `turn/start` 之后)的节点;日志里没有轮界的(旧记录)全算。
+    /// 观察只在它那一轮里有效:之后没看屏幕的轮不能再带着上一轮的屏幕(指点时还带着截图)。
+    private static func currentTurnNodes(_ nodes: [SessionSeq], events: ArraySlice<SessionEvent>) -> [SessionSeq] {
+        let start = events.last { if case .turnStart = $0.data { true } else { false } }?.seq
+        guard let start else { return nodes }
+        return nodes.filter { start < $0 }
     }
 
     /// 这些节点(按先后)里最后一条观察的事件序号;一条都没有为 nil。

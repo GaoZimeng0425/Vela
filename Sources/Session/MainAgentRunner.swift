@@ -165,6 +165,8 @@ public final class MainAgentRunner {
     private var waitingPersonInputIDs: Set<String> = []
     /// 当前这一轮在回应用户的话
     private var turnAnswersPerson = false
+    /// 这一轮开头的输入是谁的(定执行器链的权限,轮中插话不改)
+    private var turnAuthority = TurnAuthority.background
     /// 本进程见过的输入 id(收下的与重启前留下的):同一条事件只转述一轮
     var receivedIDs: Set<String> = []
     /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
@@ -493,6 +495,7 @@ public final class MainAgentRunner {
         for input in inputs { waitingPersonInputIDs.remove(input.id) }
         turnAnswersPerson = inputs.contains { $0.source.isPerson }
         refreshAnsweringPerson()
+        turnAuthority = TurnAuthority(inputs.map(\.source))
         turnInputIDs = inputs.map(\.id)
         turnUserInputs = []
         turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -510,7 +513,7 @@ public final class MainAgentRunner {
         let screen = await beginScreen(for: profile)
         defer { endScreen(screen) }
         let loop = AgentLoop(model: model,
-                             tools: executorChain(for: profile, tools: tools, screen: screen, session: session, person: turnAnswersPerson),
+                             tools: executorChain(for: profile, tools: tools, screen: screen, session: session, authority: turnAuthority),
                              sensors: sensors(for: profile, screen: screen), system: system, maxSteps: maxSteps, inbox: inbox,
                              compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
                              images: sessions.images, events: events)

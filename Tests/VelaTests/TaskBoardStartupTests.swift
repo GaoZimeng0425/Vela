@@ -54,7 +54,7 @@ struct TaskBoardStartupTests {
         signal.watch(approvals.$pending)
         let permissions = PermissionState(mode: .autoApprove)
         let workers = AgentProfile.builtinWorkers.map {
-            WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
+            WorkerAgentRunner(profile: $0, occupancy: ScreenOccupancy(), model: workerModel, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: permissions,
                               frontmostBundleID: { nil }, landing: { $0 })
         }

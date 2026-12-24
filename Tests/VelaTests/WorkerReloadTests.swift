@@ -65,7 +65,7 @@ struct WorkerReloadTests {
         }
 
         func runner(_ profile: AgentProfile, _ model: Model) -> WorkerAgentRunner {
-            WorkerAgentRunner(profile: profile, model: model, tools: WorkerAgentPoolTests.Tools(),
+            WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 })
         }
@@ -244,7 +244,7 @@ struct ConfigReloaderTests {
             reloadMCP: { .init(configured: 2, disconnected: 1, problems: []) },
             reloadHooks: { .init(rules: 0, problems: []) },
             makeWorker: { profile in
-                WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
                                   sensors: nil, approvals: approvals, permissions: PermissionState(),
                                   frontmostBundleID: { nil }, landing: { $0 })
             },
@@ -302,7 +302,7 @@ struct ConfigReloaderTests {
             reloadMCP: { .init(configured: 0, disconnected: 0, problems: []) },
             reloadHooks: { .init(rules: 0, problems: []) },
             makeWorker: { profile in
-                WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
                                   sensors: nil, approvals: approvals, permissions: PermissionState(),
                                   frontmostBundleID: { nil }, landing: { $0 })
             },

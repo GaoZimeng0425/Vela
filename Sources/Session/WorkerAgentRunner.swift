@@ -133,8 +133,10 @@ public final class WorkerAgentRunner {
     /// 不给 = 这次运行的 run_script 放不了后台
     private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
 
+    /// occupancy 没有默认值:漏传的装配会各占各的屏幕,编译器得拦住
     public init(
         profile: AgentProfile,
+        occupancy: ScreenOccupancy,
         model: any LanguageModel,
         tools: any ToolExecuting,
         sensors: (any Sensing)?,
@@ -155,8 +157,7 @@ public final class WorkerAgentRunner {
         status: (any StatusPresenting)? = nil,
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil,
-        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
-        occupancy: ScreenOccupancy = ScreenOccupancy()
+        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false }
     ) {
         self.profile = profile
         self.model = model
@@ -246,7 +247,8 @@ public final class WorkerAgentRunner {
         // Webhook、定时起头的任务一律按「标准」、不套「始终允许」清单(ADR-0025):面板上的档位是用户当面选的,管不到后台
         let chain = agentExecutorChain(
             tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
-            gate: gate, approver: approver, permissions: origin == .person ? permissions : nil, session: session)
+            gate: gate, approver: approver, planning: origin == .person ? permissions : nil,
+            permissions: origin == .person ? permissions : nil, session: session)
         let watching = profile.observesScreen == .never ? nil : desktop.sensors.map { OnDemandSensor(inner: $0, screen: screen) }
         let loop = AgentLoop(
             model: model, tools: chain,

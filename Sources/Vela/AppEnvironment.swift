@@ -429,7 +429,7 @@ final class AppEnvironment: ObservableObject {
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
         let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner = { profile in
             WorkerAgentRunner(
-                profile: profile, model: brainModel,
+                profile: profile, occupancy: desktop.occupancy, model: brainModel,
                 tools: mcp.tools(for: profile, local: workerTools),
                 sensors: desktop.sensors, approvals: approvals, permissions: permissionState,
                 frontmostBundleID: desktop.frontmostBundleID, landing: desktop.landing,
@@ -444,7 +444,7 @@ final class AppEnvironment: ObservableObject {
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
                 backgroundScripts: makeScripts,
-                drivesScreen: desktop.drivesScreen, occupancy: desktop.occupancy)
+                drivesScreen: desktop.drivesScreen)
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)

@@ -67,7 +67,8 @@ struct MainAgentDesktopTests {
         let approvals: TaskCardApprover
     }
 
-    private func rig(_ model: any LanguageModel, permissions: PermissionState? = nil) -> Rig {
+    private func rig(_ model: any LanguageModel, permissions: PermissionState? = nil,
+                     profile: AgentProfile = .main, context: ContextState? = nil) -> Rig {
         let tools = Tools()
         let sensor = CountingSensor()
         let occupancy = ScreenOccupancy()
@@ -75,9 +76,9 @@ struct MainAgentDesktopTests {
         let scripts = Scripts()
         let approvals = TaskCardApprover()
         let main = MainAgentRunner(
-            model: model, tools: tools, status: Panel(), sessions: AgentSessions(), modelName: "m", feed: ChatFeed(),
+            profile: profile, model: model, tools: tools, status: Panel(), sessions: AgentSessions(), modelName: "m", feed: ChatFeed(),
             approvals: approvals, permissions: permissions,
-            desktop: DesktopAccess(sensors: sensor, drivesScreen: { $0.name == "click" }, occupancy: occupancy),
+            desktop: DesktopAccess(sensors: sensor, context: context, drivesScreen: { $0.name == "click" }, occupancy: occupancy),
             backgroundScripts: { scripts })
         return Rig(main: main, tools: tools, sensor: sensor, occupancy: occupancy, scripts: scripts, approvals: approvals)
     }
@@ -133,6 +134,25 @@ struct MainAgentDesktopTests {
         #expect(r.sensor.observed == 1)
     }
 
+    @Test("看过屏幕的下一轮闲聊:请求里没有上一轮的观察,按日志复原的历史请求也一样")
+    func staleObservationDropped() async throws {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("点了"), ControlledModel.say("好")])
+        let r = rig(model)
+        r.main.receive(typed(1))
+        await settle(r.main)
+        r.main.receive(typed(2))
+        await settle(r.main)
+        #expect(observations(model.requests[2]) == 0)
+        let session = try #require(r.main.session)
+        let events = session.snapshotEvents()
+        let replies = events.filter { if case .assistantMessage = $0.data { true } else { false } }
+        let restored = try replies.map { reply in
+            try SessionRequestAssembly.items(before: reply.seq, in: session, events: events)
+                .filter(\.isObservation).count
+        }
+        #expect(restored == [0, 1, 0])
+    }
+
     @Test("别的任务占着屏幕:这次调用当场失败、说清是谁和能怎么办,工具没执行、也不采屏;不动屏幕的照做")
     func busyScreenFailsFast() async {
         let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.call("list_apps", id: "c2"),
@@ -180,12 +200,15 @@ struct MainAgentDesktopTests {
         #expect(r.occupancy.holder == nil)
     }
 
-    @Test("执行类调用走门控:等放行,拒了这一轮停、工具没执行;任务结果开的轮不套面板上放宽的档", arguments: [false, true])
-    func executionIsGated(fromEvent: Bool) async {
+    private func event(_ n: Int, _ source: ChatFeed.Source = .task) -> MainAgentInput {
+        .event(id: "event:\(n)", source: source, title: "事件", body: "好了", speaks: false)
+    }
+
+    @Test("用户的话开的轮:执行类调用等放行,拒了这一轮停、工具没执行")
+    func executionIsGated() async {
         let model = ControlledModel([ControlledModel.call("run_script", ["command": "rm -rf x"]), ControlledModel.say("不该再问")])
-        // 事件开的轮:面板上是「自动放行」也照样要问;打字的轮按标准档
-        let r = rig(model, permissions: PermissionState(mode: fromEvent ? .autoApprove : .standard))
-        r.main.receive(fromEvent ? .event(id: "event:1", source: .task, title: "任务完成", body: "好了", speaks: false) : typed(1))
+        let r = rig(model, permissions: PermissionState(mode: .standard))
+        r.main.receive(typed(1))
         let pending = await TestWaits.untilOnMain { r.approvals.pending.map(\.taskID) == ["main"] }
         #expect(pending)
         answerApproval(r.approvals, taskID: "main", approved: false)
@@ -194,11 +217,60 @@ struct MainAgentDesktopTests {
         #expect(model.requests.count == 1)
     }
 
-    @Test("只读规划档:点击与跑命令做不了,屏幕也不占;派活这类自己的工具照旧给")
-    func readOnlyBlocksExecution() async {
+    @Test("没有用户的话的轮:要放行的动作当场拒掉,不弹卡、不停这一轮,回喂说清派给干活 Agent",
+          arguments: [ChatFeed.Source.task, .webhook, .schedule])
+    func eventTurnNeverWaits(source: ChatFeed.Source) async {
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "rm -rf x"]), ControlledModel.say("好")])
+        let r = rig(model, permissions: PermissionState(mode: .autoApprove))
+        r.main.receive(event(1, source))
+        await settle(r.main)
+        #expect(r.approvals.pending.isEmpty)
+        #expect(r.tools.executed.isEmpty)
+        #expect(model.requests.count == 2)
+        let refusal = model.requests.count > 1 ? results(model.requests[1]).first ?? "" : ""
+        #expect(refusal.contains("这一轮不是用户当面要的") && refusal.contains("干活 Agent"))
+    }
+
+    @Test("用户的话与 Webhook 一起开的轮:照样弹卡,Webhook 借不到自动放行")
+    func mixedTurnAsks() async {
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "rm -rf x"]), ControlledModel.say("好")])
+        let r = rig(model, permissions: PermissionState(mode: .autoApprove))
+        r.main.receive(event(1, .webhook))
+        r.main.receive(typed(2))
+        let pending = await TestWaits.untilOnMain { r.approvals.pending.map(\.taskID) == ["main"] }
+        #expect(pending)
+        answerApproval(r.approvals, taskID: "main", approved: false)
+        await settle(r.main)
+        #expect(r.tools.executed.isEmpty)
+    }
+
+    @Test("每步都看屏幕的配置:别人占着屏幕时不采屏,也不清共用的状态块")
+    func everyStepYieldsToHolder() async {
+        let context = ContextState()
+        await context.note(target: "别人的应用")
+        let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "p", observesScreen: .everyStep,
+                                   usesScreen: false)
+        let r = rig(ControlledModel([ControlledModel.say("好")]), profile: profile, context: context)
+        _ = r.occupancy.claim(.init(id: "t-1", label: "任务 t-1"))
+        r.main.receive(typed(1))
+        await settle(r.main)
+        #expect(r.sensor.observed == 0)
+        #expect(await context.render().contains("别人的应用"))
+    }
+
+    @Test("占屏被拒的话:派不了活的 Agent 不说等结果,让它收口写明屏幕归谁")
+    func busyWithoutDispatch() {
+        let text = ScreenClaimingExecutor.busy("click", by: .init(id: "t-1", label: "任务 t-1"), names: ["click"])
+        #expect(!text.contains("等它的结果") && !text.contains("dispatch_task"))
+        #expect(text.contains("收口") && text.contains("任务 t-1"))
+    }
+
+    @Test("只读规划档:点击与跑命令做不了,屏幕也不占;派活这类自己的工具照旧给——哪种来源开的轮都算",
+          arguments: [false, true])
+    func readOnlyBlocksExecution(fromEvent: Bool) async {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")])
         let r = rig(model, permissions: PermissionState(mode: .readOnly))
-        r.main.receive(typed(1))
+        r.main.receive(fromEvent ? event(1) : typed(1))
         await settle(r.main)
         #expect(r.tools.executed.isEmpty)
         #expect(r.sensor.observed == 0)
@@ -208,6 +280,10 @@ struct MainAgentDesktopTests {
 
     @Test("操作电脑的规矩与电脑操作干活 Agent 是同一段;主 Agent 按需看屏、开工不占")
     func sharedRules() {
+        // 算用户的话的来源,提示词里一个不落
+        for source in [ChatFeed.Source.voice, .text, .phone] {
+            #expect(source.isPerson && AgentProfile.main.systemPrompt.contains("「\(source.labelName)」"))
+        }
         #expect(AgentProfile.main.systemPrompt.contains(WorkerPrompts.operating))
         #expect(AgentProfile.desktop.systemPrompt.contains(WorkerPrompts.operating))
         #expect(AgentProfile.main.observesScreen == .onDemand && !AgentProfile.main.usesScreen)

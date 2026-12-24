@@ -135,7 +135,7 @@ struct LoopWiringTests {
     private func worker(_ model: ScriptedModel, approvals: TaskCardApprover = TaskCardApprover(),
                         sessions: AgentSessions = AgentSessions(), panel: Panel? = nil, maxSteps: Int = 30,
                         policy: RetryPolicy = RetryPolicy()) -> WorkerAgentRunner {
-        WorkerAgentRunner(profile: .desktop, model: model, tools: FakeWorkerTools(), sensors: BlankScreenSensor(),
+        WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: FakeWorkerTools(), sensors: BlankScreenSensor(),
                           approvals: approvals, permissions: PermissionState(), frontmostBundleID: { nil },
                           landing: { $0 }, sessions: sessions, modelName: "m", maxSteps: maxSteps,
                           retryPolicy: policy, status: panel)
@@ -367,7 +367,7 @@ struct LoopWiringTests {
                                    .call("look", ["question": "图里是什么"]), .call("look", ["question": "图里是什么"]),
                                    .call("look", ["question": "图里是什么"]), .say("卡在:找不到那张图")])
         let tools = FakeWorkerTools(names: ["click", "look"])
-        let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+        let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
                                        approvals: TaskCardApprover(), permissions: PermissionState(),
                                        frontmostBundleID: { nil }, landing: { $0 }, maxSteps: 30)
         let result = await runner.run(task) { _ in }

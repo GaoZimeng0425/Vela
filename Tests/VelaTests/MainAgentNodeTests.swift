@@ -54,11 +54,11 @@ struct MainAgentNodeTests {
         await before(hub)
         let approvals = TaskCardApprover()
         let runners = AgentProfile.builtinWorkers.map {
-            WorkerAgentRunner(profile: $0, model: workerModel, tools: WorkerAgentPoolTests.Tools(),
+            WorkerAgentRunner(profile: $0, occupancy: ScreenOccupancy(), model: workerModel, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 })
         }
-        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary, eventsUnderRoot: { _ in [] })
+        let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary, eventsUnderRoot: { _ in [] }, screen: ScreenOccupancy())
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
         var counter = 0
         let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in
