@@ -309,6 +309,8 @@ struct PermissionOptionsTests {
             if case .toolResult(_, _, let result) = item { return result.detail } else { return nil }
         }
         #expect((fed?.last?.contains("只读规划档") == true) == (setting == .readOnly))
+        // 其余三档:命令真的跑了,喂回模型的是工具自己的结果
+        #expect((fed?.last?.contains("run_script 完成") == true) == (setting != .readOnly))
     }
 }
 
