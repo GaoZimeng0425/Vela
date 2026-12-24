@@ -50,9 +50,10 @@ public enum SurfaceColors {
 
     // MARK: 淡底:同一个颜色降不透明度
 
-    /// 淡底两种外观都用亮的那个:拿深的铺底会发脏。深色下琥珀的底淡一点:22% 时图标在 Liquid Glass 上不到 3 比 1
+    /// 淡底两种外观都用亮的那个:拿深的铺底会发脏。深色下琥珀与绿的底淡一点:琥珀 22% 时图标在 Liquid Glass 上不到 3 比 1,
+    /// 绿 26% 时窗口在前台、白桌面,审批卡上「放行」两个字只有 4.3
     public static let amberTint = adaptive(light: DesignTokens.Colors.amberTint, dark: DesignTokens.Colors.Mac.amberTintDark)
-    public static let greenTint = Color.green.opacity(0.26)
+    public static let greenTint = adaptive(light: Color.green.opacity(0.26), dark: DesignTokens.Colors.Mac.greenTintDark)
     public static let blueTint = Color.blue.opacity(0.22)
     public static let redTint = Color.red.opacity(0.22)
 

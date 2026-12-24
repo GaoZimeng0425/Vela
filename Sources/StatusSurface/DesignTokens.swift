@@ -99,6 +99,9 @@ public enum DesignTokens {
             /// colors.mac.amber-tint-dark · rgba(255, 179, 64, 0.18)
             public static let amberTintDark = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 0.18)
 
+            /// colors.mac.green-tint-dark · rgba(48, 209, 89, 0.20)
+            public static let greenTintDark = Color(.sRGB, red: 48 / 255, green: 209 / 255, blue: 89 / 255, opacity: 0.2)
+
             /// colors.mac.green-light · #136429
             public static let greenLight = Color(.sRGB, red: 19 / 255, green: 100 / 255, blue: 41 / 255, opacity: 1.0)
 

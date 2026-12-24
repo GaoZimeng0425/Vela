@@ -17,47 +17,114 @@ struct AppearanceSnapshotTests {
     /// 玻璃面:窗口级的玻璃卡,与浮在它上面的那一层
     enum Surface: String, CaseIterable { case card, raised }
 
-    private static let cell: CGFloat = 28
+    /// 十二格正好 324pt,左右各空 18:输入卡片与下拉单里的字离边也是这么多。再靠边就压到玻璃自己那圈光上了
+    private static let cell: CGFloat = 27
+    private static let perLine = 12
     private static let sheet = NSSize(width: 360, height: 420)
 
-    /// 一行样品,样样都是真的:字是实心的「█」,图标是符号,字号同界面上的。不用色块(Shape):Liquid Glass 上系统会把色块的主色压淡,
-    /// 量出 1.5–2.0,同一层上真的字是 7 以上
-    private struct Samples: View {
-        let surface: Surface
+    /// 一格样品:字或图标压在哪几层底上(从下往上叠)。名字以「图标」结尾的画成符号,不低于 3;别的是字,不低于 4.5。
+    /// `over` 是盖在字上面的那一层:悬停时、按钮「正选中着」时叠的(见 ControlStateBody)。
+    /// 「悬停」开头的只量不设下限:悬停是一瞬间,指针就在那个按钮上
+    private struct Sample {
+        let name: String, ink: AnyShapeStyle
+        var fills: [Color] = []
+        var over = Color.clear
 
-        var body: some View {
-            HStack(spacing: 0) {
-                ForEach(Array(Self.all(on: surface).enumerated()), id: \.offset) { _, sample in
-                    Group {
-                        if sample.name.hasSuffix("图标") { Image(systemName: "square.fill") } else { Text("█") }
-                    }
-                    .font(DesignTokens.Typography.body).foregroundStyle(sample.ink)
-                    .frame(width: AppearanceSnapshotTests.cell, height: AppearanceSnapshotTests.cell).background(sample.fill)
-                }
-            }
+        init(_ name: String, _ ink: some ShapeStyle, _ fills: Color..., over: Color = .clear) {
+            (self.name, self.ink, self.fills, self.over) = (name, AnyShapeStyle(ink), fills, over)
         }
 
-        static func all(on surface: Surface) -> [(name: String, ink: AnyShapeStyle, fill: Color)] {
-            let text = AnyShapeStyle(SurfaceColors.text)
-            let faint = surface == .card ? AnyShapeStyle(SurfaceColors.secondaryText) : AnyShapeStyle(SurfaceColors.secondaryTextOnGlass)
-            // 前四样次序固定:直接压在玻璃上、叠了一层填充,各量主文字与说明文字(输入框的占位字就是说明文字的颜色)
-            let texts = [("主文字", text, Color.clear), ("说明文字", faint, .clear), ("填充上的主文字", text, SurfaceColors.fill),
-                         ("填充上的说明文字", faint, SurfaceColors.fill), ("琥珀淡底上的主文字", text, SurfaceColors.amberTint)]
-            let buttons = GateButton.Role.allCases.map { ("\($0.title)按钮的图标", $0.tint, $0.fill) }
-            let own: [(String, AnyShapeStyle, Color)] = switch surface {
-            case .card: [("用户气泡里的主文字", text, SurfaceColors.fillActive), ("步骤行打勾的图标", AnyShapeStyle(SurfaceColors.green), SurfaceColors.fill),
-                         ("步骤行红叉的图标", AnyShapeStyle(SurfaceColors.red), SurfaceColors.fill), ("正在处理的图标", AnyShapeStyle(SurfaceColors.orange), .clear)]
-            case .raised: [("麦克风与标准档的图标", faint, SurfaceColors.fillHover), ("自动放行档的图标", AnyShapeStyle(SurfaceColors.orangeOnGlass), SurfaceColors.fillHover),
-                           ("只读规划档的图标", AnyShapeStyle(SurfaceColors.blueOnGlass), SurfaceColors.fillHover)]
-            }
-            return texts + buttons + own
+        var isIcon: Bool { name.hasSuffix("图标") }
+        var floor: Double? { name.hasPrefix("悬停") ? nil : isIcon ? 3 : 4.5 }
+
+        /// 界面上有的「什么压在哪种底上」都在这里:加一种淡底、填充底的用法就来加一格(ADR-0027 第 14 节的表照它出)。
+        /// 前四样次序固定:直接压在玻璃上、叠了一层填充,各量主文字与说明文字(输入框的占位字就是说明文字的颜色)
+        static func all(on surface: Surface) -> [Sample] {
+            typealias Paint = SurfaceColors
+            let text = Paint.text, hover = ControlState.hoverFill
+            let faint = surface == .card ? AnyShapeStyle(Paint.secondaryText) : AnyShapeStyle(Paint.secondaryTextOnGlass)
+            let shared: [Sample] = [
+                .init("主文字", text), .init("说明文字", faint), .init("填充上的主文字", text, Paint.fill), .init("填充上的说明文字", faint, Paint.fill),
+                .init("琥珀淡底上的主文字", text, Paint.amberTint), .init("绿淡底上的主文字", text, Paint.greenTint),
+                .init("可点的填充上的主文字", text, Paint.fillHover)
+            ] + GateButton.Role.allCases.map { .init("\($0.title)按钮的图标", $0.tint, $0.fill) }
+            return shared + (surface == .card ? onCard(faint, hover) : onRaised(faint, hover))
+        }
+
+        /// 只在窗口的底上有的。任务卡、气泡、表格自己先铺一层填充,里面的徽标、按钮、代码再叠一层
+        private static func onCard(_ faint: AnyShapeStyle, _ hover: Color) -> [Sample] {
+            typealias Paint = SurfaceColors
+            let text = Paint.text, always = GateButton.Role.alwaysAllow, approve = GateButton.Role.approve
+            return [
+                .init("用户气泡里的主文字", text, Paint.fillActive), .init("代码块里的主文字", text, Paint.fill, Paint.fillHover),
+                .init("引用里行内代码的说明文字", faint, Paint.fill, Paint.fillHover), .init("表格里的主文字", text, Paint.fill, Paint.fill),
+                .init("表格里行内代码的主文字", text, Paint.fill, Paint.fill, Paint.fillHover),
+                .init("任务卡上琥珀淡底的主文字", text, Paint.fill, Paint.amberTint), .init("任务卡上绿淡底的主文字", text, Paint.fill, Paint.greenTint),
+                .init("任务卡上蓝淡底的主文字", text, Paint.fill, Paint.blueTint), .init("任务卡上红淡底的主文字", text, Paint.fill, Paint.redTint),
+                .init("工具栏装填着的主文字", text, Paint.fillActive, over: hover),
+                .init("步骤行打勾的图标", Paint.green, Paint.fill), .init("步骤行红叉的图标", Paint.red, Paint.fill),
+                .init("正在处理的图标", Paint.orange), .init("在线的图标", Paint.green), .init("出错的图标", Paint.red),
+                .init("声纹与星芒的图标", Paint.amber), .init("待放行徽标上举手的图标", Paint.amber, Paint.amberTint),
+                .init("任务卡上始终允许按钮的图标", always.tint, Paint.fill, always.fill), .init("任务卡上放行按钮的图标", approve.tint, Paint.fill, approve.fill),
+                .init("悬停:任务卡上拒绝的主文字", text, Paint.fill, Paint.fillHover, over: hover),
+                .init("悬停:任务卡上始终允许的主文字", text, Paint.fill, always.fill, over: hover),
+                .init("悬停:任务卡上始终允许的图标", always.tint, Paint.fill, always.fill, over: hover),
+                .init("悬停:任务卡上放行的主文字", text, Paint.fill, approve.fill, over: hover),
+                .init("悬停:任务卡上放行的图标", approve.tint, Paint.fill, approve.fill, over: hover),
+                .init("悬停:置顶的图标", faint, over: hover), .init("悬停:工具栏的说明文字", faint, Paint.fill, over: hover)
+            ]
+        }
+
+        /// 只在浮起的一层上有的。下拉单开着时,权限档的胶囊一直是「正选中着」的样子
+        private static func onRaised(_ faint: AnyShapeStyle, _ hover: Color) -> [Sample] {
+            typealias Paint = SurfaceColors
+            let text = Paint.text, always = GateButton.Role.alwaysAllow, approve = GateButton.Role.approve
+            return [
+                .init("麦克风与标准档的图标", faint, Paint.fillHover), .init("自动放行档的图标", Paint.orangeOnGlass, Paint.fillHover),
+                .init("只读规划档的图标", Paint.blueOnGlass, Paint.fillHover), .init("识别中的图标", faint, Paint.fillActive),
+                .init("发送按钮的主文字", text, Paint.fillEmphasis),
+                .init("下拉单开着,档名的主文字", text, Paint.fillHover, over: hover), .init("下拉单开着,标准档的图标", faint, Paint.fillHover, over: hover),
+                .init("下拉单开着,自动放行档的图标", Paint.orangeOnGlass, Paint.fillHover, over: hover),
+                .init("下拉单开着,只读规划档的图标", Paint.blueOnGlass, Paint.fillHover, over: hover),
+                .init("悬停:拒绝的主文字", text, Paint.fillHover, over: hover),
+                .init("悬停:始终允许的主文字", text, always.fill, over: hover), .init("悬停:始终允许的图标", always.tint, always.fill, over: hover),
+                .init("悬停:放行的主文字", text, approve.fill, over: hover), .init("悬停:放行的图标", approve.tint, approve.fill, over: hover),
+                .init("悬停:发送的主文字", text, Paint.fillEmphasis, over: hover)
+            ]
         }
     }
 
-    /// 一张满是样品的窗:上中下三行。花的桌面上每一处的底都不一样,三行压着红圆、白块、黑块与绿圆
-    private func swatch(_ surface: Surface, behind: String, dark: Bool, frontmost: Bool) async throws -> NSBitmapImageRep {
+    /// 一片样品,十二格一行。样样都是真的:字是实心的「█」,图标是符号,字号同界面上的。不用色块(Shape):Liquid Glass 上系统会把色块的主色压淡,
+    /// 量出 1.5–2.0,同一层上真的字是 7 以上
+    private struct Samples: View {
+        let samples: [Sample]
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(stride(from: 0, to: samples.count, by: perLine)), id: \.self) { start in
+                    HStack(spacing: 0) {
+                        ForEach(start..<min(start + perLine, samples.count), id: \.self) { cellView(samples[$0]) }
+                    }
+                }
+            }
+            .frame(width: cell * CGFloat(perLine), alignment: .leading)
+        }
+
+        private func cellView(_ sample: Sample) -> some View {
+            Group {
+                if sample.isIcon { Image(systemName: "square.fill") } else { Text("█") }
+            }
+            .font(DesignTokens.Typography.body).foregroundStyle(sample.ink)
+            .frame(width: cell, height: cell)
+            .background { ZStack { ForEach(sample.fills.indices, id: \.self) { sample.fills[$0] } } }
+            .overlay(sample.over)
+        }
+    }
+
+    /// 一张满是样品的窗:上中下三片。花的桌面上每一处的底都不一样,三片压着红圆、白块、黑块与绿圆
+    private func swatch(_ surface: Surface, showing samples: [Sample], behind: String, dark: Bool, frontmost: Bool) async throws -> NSBitmapImageRep {
         _ = NSApplication.shared
-        let rows = VStack { Samples(surface: surface); Spacer(); Samples(surface: surface); Spacer(); Samples(surface: surface) }.padding(.vertical, 24)
+        let rows = VStack { Samples(samples: samples); Spacer(); Samples(samples: samples); Spacer(); Samples(samples: samples) }.padding(.vertical, 24)
             .frame(width: Self.sheet.width, height: Self.sheet.height)
         let content: AnyView = switch surface {
         case .card: AnyView(rows.modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
@@ -69,30 +136,34 @@ struct AppearanceSnapshotTests {
         window.backgroundColor = .clear
         window.contentView = NSHostingView(rootView: content)
         defer { window.close() }
-        return try await WindowSnapshot.shoot(window, behind: behind, as: "swatch-\(surface.rawValue)", dark: dark, frontmost: frontmost) {}
+        let name = (samples.count == 1 ? "lift-" : "swatch-") + surface.rawValue
+        return try await WindowSnapshot.shoot(window, behind: behind, as: name, dark: dark, frontmost: frontmost) {}
     }
 
     private static let desktops = ["white", "grey", "black", "mixed"]
 
-    /// 字不低于 4.5,图标不低于 3,没有例外;没激活与在前台两种样子都量。说明文字(输入框的占位字也是它)另要比同一种底上的主文字淡,一眼分得出主次
+    /// 字不低于 4.5,图标不低于 3,只有悬停不设下限;没激活与在前台两种样子都量。说明文字(输入框的占位字也是它)另要比同一种底上的主文字淡,一眼分得出主次
     @Test("玻璃上的字与图标:四种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
-        let samples = Samples.all(on: surface)
+        let samples = Sample.all(on: surface)
+        let height = Self.cell * CGFloat((samples.count + Self.perLine - 1) / Self.perLine)
         for (behind, frontmost) in Self.desktops.flatMap({ [($0, false), ($0, true)] }) {
-            let picture = try await swatch(surface, behind: behind, dark: dark, frontmost: frontmost)
+            let picture = try await swatch(surface, showing: samples, behind: behind, dark: dark, frontmost: frontmost)
             let look = "\(surface.rawValue)\(frontmost ? "-active" : "")|\(dark ? "深" : "浅")|\(behind)"
-            for (place, top) in [("上", CGFloat(24)), ("中", (Self.sheet.height - Self.cell) / 2), ("下", Self.sheet.height - 24 - Self.cell)] {
-                let ratios = try samples.indices.map { index in
-                    let left = (Self.sheet.width - Self.cell * CGFloat(samples.count)) / 2 + Self.cell * CGFloat(index)
-                    return try pixel(picture, left + Self.cell / 2, top + Self.cell / 2).contrast(to: pixel(picture, left + 3, top + 3))
+            for (place, top) in [("上", CGFloat(24)), ("中", (Self.sheet.height - height) / 2), ("下", Self.sheet.height - 24 - height)] {
+                let spots = try samples.indices.map { index in
+                    let left = (Self.sheet.width - Self.cell * CGFloat(Self.perLine)) / 2 + Self.cell * CGFloat(index % Self.perLine)
+                    let y = top + Self.cell * CGFloat(index / Self.perLine)
+                    return try (ink: pixel(picture, left + Self.cell / 2, y + Self.cell / 2), base: pixel(picture, left + 3, y + 3))
                 }
-                for (name, ratio) in zip(samples.map(\.name), ratios) {
-                    print("CONTRAST|\(look)|\(place)|\(name)|\(String(format: "%.2f", ratio))")
-                    let floor: Double = name.hasSuffix("图标") ? 3 : 4.5
-                    #expect(ratio >= floor, "\(look),\(place),\(name):\(ratio)")
+                for (sample, spot) in zip(samples, spots) {
+                    let ratio = spot.ink.contrast(to: spot.base)
+                    print("CONTRAST|\(look)|\(place)|\(sample.name)|\(String(format: "%.2f", ratio))")
+                    if let floor = sample.floor { #expect(ratio >= floor, "\(look),\(place),\(sample.name):\(ratio)") }
                 }
-                for (main, faint) in [(0, 1), (2, 3)] where behind != "mixed" { // 花的桌面上相邻两格的底不一样,比不了主次
-                    #expect(ratios[faint] <= ratios[main] * 0.8, "\(look) \(samples[faint].name) \(ratios[faint]),\(samples[main].name) \(ratios[main])")
+                for (main, faint) in [(0, 1), (2, 3)] { // 两样的墨色都对着说明文字那一格的底比:挨着的两格,底也不一样亮
+                    let (faded, full) = (spots[faint].ink.contrast(to: spots[faint].base), spots[main].ink.contrast(to: spots[faint].base))
+                    #expect(faded <= full * 0.8, "\(look),\(place),\(samples[faint].name) \(faded),\(samples[main].name) \(full)")
                 }
             }
         }
@@ -101,9 +172,10 @@ struct AppearanceSnapshotTests {
     /// 输入卡片不能成为单独的一块深灰(2026-12-23 用户定):深色下它的底要比窗口的底亮一档
     @Test("深色下浮起的一层比窗口的底亮一档", arguments: [false, true])
     func raisedIsLighter(frontmost: Bool) async throws {
+        let mark = [Sample("主文字", SurfaceColors.text)] // 一个字都没有,会当成窗口没拍进来
         for behind in Self.desktops {
-            let card = try await swatch(.card, behind: behind, dark: true, frontmost: frontmost)
-            let raised = try await swatch(.raised, behind: behind, dark: true, frontmost: frontmost)
+            let card = try await swatch(.card, showing: mark, behind: behind, dark: true, frontmost: frontmost)
+            let raised = try await swatch(.raised, showing: mark, behind: behind, dark: true, frontmost: frontmost)
             for y in [CGFloat(120), 250, 330] { // 三处都没有样品
                 let (base, lifted) = try (pixel(card, 180, y), pixel(raised, 180, y))
                 print("LIFT|\(frontmost ? "在前台" : "没激活")|\(behind)|\(Int(y))|\(String(format: "%.2f", lifted.contrast(to: base)))")
