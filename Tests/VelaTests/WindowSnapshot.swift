@@ -14,11 +14,12 @@ enum WindowSnapshot {
     static let margin: CGFloat = 30
 
     /// 把 `window` 摆到右下角、背后垫一块纯色,摆好场景(`arrange`)之后截成 `name`;截下来的图也交回去。
-    /// 外观写死在这扇窗上(默认深色),截出来的不随跑的那台机器的系统设置变
+    /// 外观写死在这扇窗上(默认深色),截出来的不随跑的那台机器的系统设置变。`frontmost`:按在前台的样子画(见 FrontmostLook)
     @discardableResult
-    static func shoot(_ window: NSWindow, behind: String, as name: String, dark: Bool = true,
+    static func shoot(_ window: NSWindow, behind: String, as name: String, dark: Bool = true, frontmost: Bool = false,
                       arrange: () async throws -> Void) async throws -> NSBitmapImageRep {
         let directory = try #require(directory)
+        if frontmost { try FrontmostLook.apply(to: window) }
         let screen = try #require(NSScreen.main)
         let size = window.frame.size
         var area = NSRect(x: screen.visibleFrame.maxX - size.width - margin * 2 - 20, y: screen.visibleFrame.minY + 10,
@@ -39,7 +40,7 @@ enum WindowSnapshot {
         back.setFrame(area, display: true)
         try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
         let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
-        let file = directory.appendingPathComponent("\(tag)-\(name)-\(behind)\(dark ? "" : "-light").png")
+        let file = directory.appendingPathComponent("\(tag)-\(name)\(frontmost ? "-active" : "")-\(behind)\(dark ? "" : "-light").png")
         let picture = try await capture([back, window], area: area, on: screen, to: file)
         #expect(try !isBlank(picture), "\(file.lastPathComponent):拍到的只有底窗,窗口停在 \(window.frame),截的是 \(area)")
         return picture
@@ -114,6 +115,33 @@ enum WindowSnapshot {
             let color = try #require(picture.colorAt(x: x, y: y))
             return Double(color.redComponent + color.greenComponent + color.blueComponent) / 3
         }
+    }
+}
+
+/// 让一扇窗按「在前台」的样子画。窗口在前台时系统把 Liquid Glass 画得更亮,深色下字更难读,用户打字、点审批时看到的正是它。
+/// 只是画法:不激活应用、不抢用户的焦点。AppKit 画之前问窗口自己的几句话(私有的,只在测试里拦),点过名的窗口都答「是」,
+/// 别的窗口照旧。不换窗口的类:正被系统观察着的窗口换了类,关的时候会崩
+@MainActor
+private enum FrontmostLook {
+    private static let questions = ["_hasActiveAppearance", "_hasKeyAppearance", "_hasMainAppearance", "_hasActiveControls"]
+    private nonisolated(unsafe) static let windows = NSHashTable<AnyObject>.weakObjects()
+
+    private static let hooked: Bool = {
+        typealias Answer = @convention(c) (AnyObject, Selector) -> Bool
+        for selector in questions.map(NSSelectorFromString) {
+            guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return false }
+            let original = unsafeBitCast(method_getImplementation(method), to: Answer.self)
+            let answer: @convention(block) (AnyObject) -> Bool = { windows.contains($0) || original($0, selector) }
+            class_replaceMethod(NSWindow.self, selector, imp_implementationWithBlock(answer), method_getTypeEncoding(method))
+        }
+        return true
+    }()
+
+    static func apply(to window: NSWindow) throws {
+        try #require(hooked, "这一版系统里没有这几个判断,在前台的样子模拟不了")
+        windows.add(window)
+        // 已经排进过屏幕的窗口,玻璃按没激活画好了,要等这一声才重新问。只在本进程里说,窗口并没有真的拿到键盘
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
     }
 }
 

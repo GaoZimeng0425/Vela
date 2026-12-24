@@ -89,8 +89,9 @@ private struct WindowClearer: NSViewRepresentable {
 }
 
 /// 浮在玻璃上的层(DESIGN.md 的第 2 层):对话窗口的输入卡片,和从它弹出的下拉单(权限档下拉单、命令弹窗)。
-/// 底也是系统的 Liquid Glass,比窗口的底少压那一层,所以亮一截、艳一截:它取得到同一扇窗口里压在下面的内容(滚过的消息糊着透上来),
-/// 材质取不到,只取窗口后面的桌面。边、受光与投影都由系统画,这里不再叠颜色、不描边、不另画投影。
+/// 底也是系统的 Liquid Glass,比窗口的底压得淡得多(浅色不压,深色压一点黑),所以亮一截、艳一截:它取得到同一扇窗口里压在下面的内容
+/// (滚过的消息糊着透上来),材质取不到,只取窗口后面的桌面。边、受光与投影都由系统画,这里不描边、不另画投影。
+/// 深色下那一点黑是给在前台的窗口的:这时系统把玻璃画得更亮,不压就读不清字。
 /// 玻璃要换成不透明的时候(见 `glassIsOpaque`)它也换:撤掉系统玻璃,底与边同 GlassCard,两层靠加重的边分开。
 /// 圆角只在这里定:输入卡片与下拉单是同一个模块,圆角一致
 public struct RaisedGlassCard: ViewModifier {
@@ -107,6 +108,8 @@ public struct RaisedGlassCard: ViewModifier {
                 if isOpaque {
                     Self.shape.fill(SurfaceColors.Glass.opaque)
                     Self.shape.strokeBorder(SurfaceColors.Glass.opaqueEdge, lineWidth: 1)
+                } else {
+                    Self.shape.inset(by: 1).fill(SurfaceColors.Glass.raisedVeil) // 让出边上系统画的那圈光
                 }
             }
             // 换样式而不是换一棵视图:开着窗口切换这个设置时,卡里的输入框不重建

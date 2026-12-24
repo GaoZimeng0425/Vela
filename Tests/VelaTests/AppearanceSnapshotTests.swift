@@ -38,7 +38,8 @@ struct AppearanceSnapshotTests {
         }
 
         static func all(on surface: Surface) -> [(name: String, ink: AnyShapeStyle, fill: Color)] {
-            let text = AnyShapeStyle(SurfaceColors.text), faint = AnyShapeStyle(SurfaceColors.secondaryText)
+            let text = AnyShapeStyle(SurfaceColors.text)
+            let faint = surface == .card ? AnyShapeStyle(SurfaceColors.secondaryText) : AnyShapeStyle(SurfaceColors.secondaryTextOnGlass)
             // 前四样次序固定:直接压在玻璃上、叠了一层填充,各量主文字与说明文字(输入框的占位字就是说明文字的颜色)
             let texts = [("主文字", text, Color.clear), ("说明文字", faint, .clear), ("填充上的主文字", text, SurfaceColors.fill),
                          ("填充上的说明文字", faint, SurfaceColors.fill), ("琥珀淡底上的主文字", text, SurfaceColors.amberTint)]
@@ -53,39 +54,60 @@ struct AppearanceSnapshotTests {
         }
     }
 
-    /// 字不低于 4.5,图标不低于 3,没有例外。说明文字(输入框的占位字也是它)另要比同一种底上的主文字淡,一眼分得出主次
+    /// 一张满是样品的窗:上中下三行。花的桌面上每一处的底都不一样,三行压着红圆、白块、黑块与绿圆
+    private func swatch(_ surface: Surface, behind: String, dark: Bool, frontmost: Bool) async throws -> NSBitmapImageRep {
+        _ = NSApplication.shared
+        let rows = VStack { Samples(surface: surface); Spacer(); Samples(surface: surface); Spacer(); Samples(surface: surface) }.padding(.vertical, 24)
+            .frame(width: Self.sheet.width, height: Self.sheet.height)
+        let content: AnyView = switch surface {
+        case .card: AnyView(rows.modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
+        case .raised: AnyView(rows.modifier(RaisedGlassCard()).modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
+        }
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.sheet), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = NSHostingView(rootView: content)
+        defer { window.close() }
+        return try await WindowSnapshot.shoot(window, behind: behind, as: "swatch-\(surface.rawValue)", dark: dark, frontmost: frontmost) {}
+    }
+
+    private static let desktops = ["white", "grey", "black", "mixed"]
+
+    /// 字不低于 4.5,图标不低于 3,没有例外;没激活与在前台两种样子都量。说明文字(输入框的占位字也是它)另要比同一种底上的主文字淡,一眼分得出主次
     @Test("玻璃上的字与图标:四种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
-        _ = NSApplication.shared
         let samples = Samples.all(on: surface)
-        for behind in ["white", "grey", "black", "mixed"] {
-            // 花的桌面上每一处的底都不一样:上中下三行,压着红圆、白块、黑块与绿圆
-            let rows = VStack { Samples(surface: surface); Spacer(); Samples(surface: surface); Spacer(); Samples(surface: surface) }.padding(.vertical, 24)
-                .frame(width: Self.sheet.width, height: Self.sheet.height)
-            let content: AnyView = switch surface {
-            case .card: AnyView(rows.modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
-            case .raised: AnyView(rows.modifier(RaisedGlassCard()).modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
-            }
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.sheet), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.contentView = NSHostingView(rootView: content)
-            defer { window.close() }
-            let picture = try await WindowSnapshot.shoot(window, behind: behind, as: "swatch-\(surface.rawValue)", dark: dark) {}
+        for (behind, frontmost) in Self.desktops.flatMap({ [($0, false), ($0, true)] }) {
+            let picture = try await swatch(surface, behind: behind, dark: dark, frontmost: frontmost)
+            let look = "\(surface.rawValue)\(frontmost ? "-active" : "")|\(dark ? "深" : "浅")|\(behind)"
             for (place, top) in [("上", CGFloat(24)), ("中", (Self.sheet.height - Self.cell) / 2), ("下", Self.sheet.height - 24 - Self.cell)] {
                 let ratios = try samples.indices.map { index in
                     let left = (Self.sheet.width - Self.cell * CGFloat(samples.count)) / 2 + Self.cell * CGFloat(index)
                     return try pixel(picture, left + Self.cell / 2, top + Self.cell / 2).contrast(to: pixel(picture, left + 3, top + 3))
                 }
                 for (name, ratio) in zip(samples.map(\.name), ratios) {
-                    print("CONTRAST|\(surface.rawValue)|\(dark ? "深" : "浅")|\(behind)|\(place)|\(name)|\(String(format: "%.2f", ratio))")
+                    print("CONTRAST|\(look)|\(place)|\(name)|\(String(format: "%.2f", ratio))")
                     let floor: Double = name.hasSuffix("图标") ? 3 : 4.5
-                    #expect(ratio >= floor, "\(surface) \(dark ? "深" : "浅")色,\(behind) 桌面,\(place),\(name):\(ratio)")
+                    #expect(ratio >= floor, "\(look),\(place),\(name):\(ratio)")
                 }
                 for (main, faint) in [(0, 1), (2, 3)] where behind != "mixed" { // 花的桌面上相邻两格的底不一样,比不了主次
-                    #expect(ratios[faint] <= ratios[main] * 0.8, "\(samples[faint].name) \(ratios[faint]),\(samples[main].name) \(ratios[main])")
+                    #expect(ratios[faint] <= ratios[main] * 0.8, "\(look) \(samples[faint].name) \(ratios[faint]),\(samples[main].name) \(ratios[main])")
                 }
+            }
+        }
+    }
+
+    /// 输入卡片不能成为单独的一块深灰(2026-12-23 用户定):深色下它的底要比窗口的底亮一档
+    @Test("深色下浮起的一层比窗口的底亮一档", arguments: [false, true])
+    func raisedIsLighter(frontmost: Bool) async throws {
+        for behind in Self.desktops {
+            let card = try await swatch(.card, behind: behind, dark: true, frontmost: frontmost)
+            let raised = try await swatch(.raised, behind: behind, dark: true, frontmost: frontmost)
+            for y in [CGFloat(120), 250, 330] { // 三处都没有样品
+                let (base, lifted) = try (pixel(card, 180, y), pixel(raised, 180, y))
+                print("LIFT|\(frontmost ? "在前台" : "没激活")|\(behind)|\(Int(y))|\(String(format: "%.2f", lifted.contrast(to: base)))")
+                #expect(lifted.luminance > base.luminance && lifted.contrast(to: base) >= 1.15, "\(behind) \(y):\(lifted) 对 \(base)")
             }
         }
     }
@@ -118,6 +140,23 @@ struct AppearanceSnapshotTests {
                 try await TaskStepSnapshotTests.arrange(.cardExpanded, probe)
                 if asking { await probe.ask("t1") }
             })
+        }
+    }
+
+    enum Floating: String, CaseIterable { case input, approval, menu }
+
+    @Test("对话窗口在前台的样子:输入卡片、审批卡、权限档下拉单", arguments: ["mixed", "white"], Floating.allCases)
+    func frontmostChat(behind: String, floating: Floating) async throws {
+        try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 6)) { probe in
+            probe.window.alphaValue = 1
+            defer { probe.controller.composerMenu.close() }
+            try await WindowSnapshot.shoot(probe.window, behind: behind, as: "chat-\(floating.rawValue)", frontmost: true) {
+                switch floating {
+                case .input: break
+                case .approval: await probe.ask("t1")
+                case .menu: probe.controller.composerMenu.openPermissionMenu?()
+                }
+            }
         }
     }
 

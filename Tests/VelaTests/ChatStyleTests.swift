@@ -21,9 +21,9 @@ struct ChatStyleTests {
 
     @Test("压在玻璃上的那一层没有颜色:深色下是黑,浅色下是白;压得够读字,又压不满,桌面还透得上来")
     func glassVeilIsNeutral() throws {
-        func resolved(_ name: NSAppearance.Name) throws -> NSColor {
+        func resolved(_ name: NSAppearance.Name, _ veil: Color = SurfaceColors.Glass.veil) throws -> NSColor {
             var found: NSColor?
-            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance { found = NSColor(SurfaceColors.Glass.veil).usingColorSpace(.sRGB) }
+            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance { found = NSColor(veil).usingColorSpace(.sRGB) }
             return try #require(found)
         }
         let dark = try resolved(.darkAqua), light = try resolved(.aqua)
@@ -31,6 +31,10 @@ struct ChatStyleTests {
         #expect([light.redComponent, light.greenComponent, light.blueComponent] == [1, 1, 1])
         // 下限是上屏量的:再轻,深色白桌面上「放行」的 ✓、浅色黑桌面上几个状态图标就不到 3 比 1(ADR-0027 第 14 节)
         #expect(0.55...0.65 ~= dark.alphaComponent && 0.45...0.55 ~= light.alphaComponent, "\(dark) \(light)")
+        // 浮起的一层:浅色不压;深色只压一点,重了就成了单独的一块深灰
+        let raised = try resolved(.darkAqua, SurfaceColors.Glass.raisedVeil)
+        #expect([raised.redComponent, raised.greenComponent, raised.blueComponent] == [0, 0, 0] && 0.08...0.12 ~= raised.alphaComponent, "\(raised)")
+        #expect(try resolved(.aqua, SurfaceColors.Glass.raisedVeil).alphaComponent == 0)
     }
 
     @Test("系统窗口套上 WindowGlass 就是透明的,透得出桌面;开了「降低透明度」,底换成不透明的窗口底色")

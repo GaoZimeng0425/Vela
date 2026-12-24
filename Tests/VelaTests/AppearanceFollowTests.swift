@@ -197,6 +197,8 @@ struct AppearanceFollowTests {
         }
         #expect(try resolved(SurfaceColors.amber, .aqua) == [125, 80, 0])
         #expect(try resolved(SurfaceColors.amber, .darkAqua) == [255, 179, 64])
+        #expect(try resolved(SurfaceColors.amberOnGlass, .aqua) == [125, 80, 0])
+        #expect(try resolved(SurfaceColors.amberOnGlass, .darkAqua) == [255, 200, 112]) // 在前台时,原来那盏在自己的淡底上不到 3 比 1
         #expect(try resolved(SurfaceColors.green, .aqua) == [19, 100, 41])
         #expect(try resolved(SurfaceColors.red, .aqua) == [179, 19, 27])
         #expect(try resolved(SurfaceColors.orange, .aqua) == [154, 61, 0])

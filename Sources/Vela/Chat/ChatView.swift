@@ -382,7 +382,7 @@ struct ChatView: View {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
                             .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
-                            .foregroundStyle(SurfaceColors.secondaryText)
+                            .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
                             .padding(.leading, 5)
                             .padding(.top, 4)
                             .allowsHitTesting(false)

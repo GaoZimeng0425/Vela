@@ -81,6 +81,9 @@ public enum DesignTokens {
             /// colors.mac.glass-veil-dark · rgba(0, 0, 0, 0.60)
             public static let glassVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
 
+            /// colors.mac.glass-raised-veil-dark · rgba(0, 0, 0, 0.10)
+            public static let glassRaisedVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.1)
+
             /// colors.mac.amber-light · #7D5000
             public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)
 
@@ -89,6 +92,9 @@ public enum DesignTokens {
 
             /// colors.mac.amber-dark-contrast · #FFC870
             public static let amberDarkContrast = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-raised-dark · #FFC870
+            public static let amberRaisedDark = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
 
             /// colors.mac.amber-tint-dark · rgba(255, 179, 64, 0.18)
             public static let amberTintDark = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 0.18)
