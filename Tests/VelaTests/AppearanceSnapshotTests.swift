@@ -11,7 +11,7 @@ import TestWaits
 /// 五类窗口深浅各一张的上屏留影(垫一张花的桌面,量它透上来多少),和玻璃上的字在四种桌面上的实测对比度(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑)。
 /// 屏幕锁着时截不到窗口,要解锁了再跑
 @MainActor
-@Suite("深浅外观上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .timeLimit(.minutes(5)))
+@Suite("深浅外观上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct AppearanceSnapshotTests {
     // MARK: - 量对比度
 

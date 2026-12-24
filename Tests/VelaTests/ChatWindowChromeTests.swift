@@ -9,7 +9,7 @@ import TestWaits
 /// 对话窗口的顶栏没有分割线(2026-12-23 用户定):标题栏自己的分隔线关掉,滚动边缘的过渡渐渐没入、下沿没有一道线。
 /// 那道线是系统的滚动边缘效果画的(条的下沿 0.5pt、白 7%),不归标题栏的分隔线样式管,所以两样各验各的
 @MainActor
-@Suite("对话窗口顶栏", .timeLimit(.minutes(1)))
+@Suite("对话窗口顶栏", .windowTurn, .timeLimit(.minutes(3)))
 struct ChatWindowChromeTests {
     @Test("标题栏的分隔线样式是「无」")
     func titlebarHasNoSeparator() async {

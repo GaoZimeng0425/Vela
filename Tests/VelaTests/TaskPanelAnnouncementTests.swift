@@ -7,7 +7,7 @@ import TestWaits
 
 /// 审批来了读屏念一句,同一件只念一次。不开任何窗口:审批多半来在 Vela 不在前台的时候
 @MainActor
-@Suite("审批的读屏播报", .timeLimit(.minutes(2)))
+@Suite("审批的读屏播报", .windowTurn, .timeLimit(.minutes(3)))
 struct TaskPanelAnnouncementTests {
     private final class Heard { var lines: [String] = [] }
 

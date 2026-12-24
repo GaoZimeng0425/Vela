@@ -11,7 +11,7 @@ import TestWaits
 /// 消息列表跟会话投影走(同 ChatWindowLayoutTests 的做法):行从会话折出来。
 /// 每条消息下面写着它的时刻:拿来比的两幅画面要出自同一场会话,或者同一刻记下的话,不然跨过整分就不一样
 @MainActor
-@Suite("对话窗口滚动位置", .timeLimit(.minutes(3)))
+@Suite("对话窗口滚动位置", .windowTurn, .timeLimit(.minutes(3)))
 struct ChatWindowScrollTests {
     private let size = NSSize(width: 440, height: 580)
 

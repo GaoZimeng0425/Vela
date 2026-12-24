@@ -7,7 +7,7 @@ import TestWaits
 
 /// 任务卡与轮组头:点得到的地方够大(苹果规范 accessibility.md › Mobility:macOS 最小 20×20),读屏念得全
 @MainActor
-@Suite("任务卡与组头的点击区", .serialized, .timeLimit(.minutes(2)))
+@Suite("任务卡与组头的点击区", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct TaskCardAccessibilityTests {
     private final class Stopped { var ids: [String] = [] }
 

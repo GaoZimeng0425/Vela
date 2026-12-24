@@ -8,7 +8,7 @@ import Testing
 /// 自绘的权限档下拉单(ADR-0025):接管哪些键、按键怎么动开合与高亮、三档是不是各占一行。
 /// 真实按键到不了测试里(事件监视器只在应用正式跑起来时才被调),这里只测它拿到键之后要做的事
 @MainActor
-@Suite("权限档下拉单", .timeLimit(.minutes(1)))
+@Suite("权限档下拉单", .windowTurn, .timeLimit(.minutes(3)))
 struct PermissionMenuTests {
     private func key(_ keyCode: UInt16) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,

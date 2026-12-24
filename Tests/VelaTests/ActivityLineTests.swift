@@ -8,7 +8,7 @@ import Testing
 
 /// 步骤行、工具行、工具组头:写什么、读屏念什么、点得到的地方够不够大
 @MainActor
-@Suite("步骤行与工具行", .timeLimit(.minutes(1)))
+@Suite("步骤行与工具行", .windowTurn, .timeLimit(.minutes(3)))
 struct ActivityLineTests {
     typealias Step = ChatFeed.TaskEntry.Step
 

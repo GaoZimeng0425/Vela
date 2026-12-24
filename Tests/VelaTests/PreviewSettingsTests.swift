@@ -10,7 +10,7 @@ import TestWaits
 /// 设置「界面预览」页:在用的组件都在、点了没有真实效果、页首能换外观、看不见时停下动画。
 /// 看与点都照读屏和鼠标的样子来(ChatWindowApprovalProbe 里的那几个道具),窗口全透明地排在最后面
 @MainActor
-@Suite("Preview 界面预览页", .serialized, .timeLimit(.minutes(3)))
+@Suite("Preview 界面预览页", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct PreviewSettingsTests {
     static let sections = ["听写中", "思考中", "待放行", "几件一起等放行", "播报中", "出错",
                            "消息气泡", "工具步骤", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单",

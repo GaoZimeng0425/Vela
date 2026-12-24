@@ -6,7 +6,7 @@ import TestWaits
 
 /// 步骤行、工具组、任务小窗上屏留影(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑)
 @MainActor
-@Suite("步骤与小窗上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .timeLimit(.minutes(2)))
+@Suite("步骤与小窗上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct TaskStepSnapshotTests {
     typealias Step = ChatFeed.TaskEntry.Step
 

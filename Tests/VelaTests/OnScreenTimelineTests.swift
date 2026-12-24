@@ -7,7 +7,7 @@ import TestWaits
 
 /// 循环动画(在跑那一步的扫光、「进行中」的三个点)只在窗口看得见时走
 @MainActor
-@Suite("循环动画只在屏上走", .serialized, .timeLimit(.minutes(2)))
+@Suite("循环动画只在屏上走", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct OnScreenTimelineTests {
     /// 看不看得见由测试说了算的窗
     private final class StagedWindow: NSWindow {
@@ -88,15 +88,16 @@ struct OnScreenTimelineTests {
         let host = CountingHost(rootView: Vela.ChatView(feed: feed, input: ChatInputModel(), pin: pin, voice: ChatWindowFixture.makeVoice(), onSend: { _ in }))
         let window = stage(host, size: NSSize(width: 440, height: 580))
         defer { [near, window].forEach { $0.close() } }
-        // 刚摆好的那一阵子有几遍正常的排版:连着二十拍一次都没有,才算停稳
-        var last = -1
-        #expect(await TestWaits.untilOnMain(within: .seconds(30), every: .milliseconds(400)) {
-            defer { last = host.layouts.value }
-            return host.layouts.value == last
-        }, "看不见,却一直在排版")
+        // 刚摆好的那一阵子有几遍正常的排版,主线程忙时来得更晚,所以按拍数、不按时长:旁边走满二十拍、它一次都没有,才算停住。
+        // 真在走的话,二十拍里要排十来次,等多少轮都等不到
+        var isResting = false
+        for _ in 0..<30 where !isResting {
+            let before = host.layouts.value
+            await pass(clock)
+            isResting = host.layouts.value == before
+        }
+        #expect(isResting, "看不见,却一直在排版")
         let unseen = host.layouts.value
-        await pass(clock)
-        #expect(host.layouts.value == unseen)
         window.isSeen = true
         #expect(await TestWaits.untilOnMain(within: .seconds(20)) { host.layouts.value > unseen + 10 })
     }

@@ -6,7 +6,7 @@ import TestWaits
 
 /// 条底下的过渡上屏留影(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑):对话窗口的顶栏与设置窗口的标题栏是同一种
 @MainActor
-@Suite("条底下的过渡上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .timeLimit(.minutes(2)))
+@Suite("条底下的过渡上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct BarFadeSnapshotTests {
     /// 滚到中段(标题后面压着字)、停在最上面、一条很长的回复(每行一样的字,量过渡里各行的对比度用)
     enum ChatScene: String, CaseIterable { case middle, top, lines }

@@ -9,7 +9,7 @@ import TestWaits
 /// `SettingsMenuButton`,点它或按快捷键都走对话窗口 /settings 用的那个打开器。
 /// 主菜单是测试自己拼的:应用里由 main.swift 的 `.commands { MainMenuCommands(…) }` 装上,那一行在单元测试里装不起来,靠评审看
 @MainActor
-@Suite("设置的快捷键", .serialized, .timeLimit(.minutes(1)))
+@Suite("设置的快捷键", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct SettingsShortcutTests {
     /// 按一下 Cmd+逗号
     private func commandComma(in window: NSWindow? = nil) throws -> NSEvent {

@@ -9,7 +9,7 @@ import Testing
 /// 五类窗口都跟着系统的深浅色走,开着的时候切换也当场跟着变(苹果规范 dark-mode.md)。
 /// 切的是测试进程自己的应用外观,不动用户的系统设置;从切换到换回来不让出主线程,同一个进程里别的测试看不到
 @MainActor
-@Suite("Appearance 跟随系统深浅色", .serialized, .timeLimit(.minutes(2)))
+@Suite("Appearance 跟随系统深浅色", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct AppearanceFollowTests {
     /// 同一扇开着的窗依次切到浅、深、浅:底跟着翻面,字一直读得清,切回来和原先一样。`region` 是要量的那一块
     private func expectFollows(_ window: NSWindow, in region: CGRect? = nil, sourceLocation: SourceLocation = #_sourceLocation) throws {

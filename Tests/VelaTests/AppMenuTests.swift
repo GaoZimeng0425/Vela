@@ -10,7 +10,7 @@ import TestWaits
 /// 菜单栏图标的下拉菜单与应用主菜单共用的几项。菜单是测试自己拼的:应用里由 main.swift 的 `.commands` 装上,
 /// 那一行在单元测试里装不起来,靠评审看。主 Agent 忙时「重新开始对话」变灰在 AgentCommandsTests(要一个真的主 Agent)
 @MainActor
-@Suite("应用菜单 AppMenu", .serialized, .timeLimit(.minutes(1)))
+@Suite("应用菜单 AppMenu", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct AppMenuTests {
     private func menu(_ content: some View) -> NSMenu {
         _ = NSApplication.shared

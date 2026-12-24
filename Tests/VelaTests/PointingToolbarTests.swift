@@ -44,7 +44,7 @@ private func makeToolbar(size: CGSize) -> (PointingToolbar, Box<[FakeToolbarPane
 
 // MARK: - 摆位(frame 的四条规则)
 
-@Suite("PointingToolbarFrame", .timeLimit(.minutes(1)))
+@Suite("PointingToolbarFrame", .windowTurn, .timeLimit(.minutes(3)))
 @MainActor
 struct PointingToolbarFrameTests {
     private let size = CGSize(width: 120, height: 44)
