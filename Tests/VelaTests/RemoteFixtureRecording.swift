@@ -7,7 +7,7 @@ import Testing
 /// 契约消息的两种写法、写盘与逐步比对。只管录:场景怎么摆、手机怎么算各测试自带(照各自的契约注释)。
 enum RemoteFixtureRecording {
     /// Tests/VelaTests/本文件 → 仓库根
-    static let repoRoot = URL(fileURLWithPath: #filePath)
+    static let repoRoot = URL(fileURLWithPath: #filePath) // feat-test 读:proto/
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     // MARK: - 流的收尾

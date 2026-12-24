@@ -18,7 +18,7 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 | 小修 | 不命中组队条件:1–2 个文件的修改、文档、配置、问答 | 直接改,改完交一个评审代理(「每个改动都要评审」照旧) |
 
 - **记忆只经 MCP 工具读写**。Ruflo 的记忆分两个文件:MCP 只读写 `.swarm/agentdb-memory.db`;CLI 的 `ruflo memory search` 只读 `.swarm/memory.db`,看不到 MCP 写的条目。两者的 `.swarm/` 都按进程当前目录定位,所以 **Claude Code 和 ZCode 一律在主检出启动**(子代理共用主会话的 MCP 进程,不受影响);在 `.worktree/<name>` 里启动的 Claude Code 会话会写进 worktree 自己的库,拆 worktree 时随之丢失。ZCode 的工具服务在启动命令里先挪到主检出(见 `ruflo-setup` 技能),记忆不分叉;但钩子照会话所在目录写 `.claude-flow/`,所以照旧在主检出启动。CLI 只用来排查,且回主检出跑;读 MCP 写的条目要加 `--path .swarm/agentdb-memory.db`。
-- **构建与测试**:构建用 `swift build`、测试用 `swift test`(跑法见下「Git 流程」:编码期间只跑本功能的最小测试,全量只由门禁跑)(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
+- **构建与测试**:构建用 `swift build`、测试用 `swift test`(跑法见下「Git 流程」:只跑改动牵连到的,用 `git feat-test`)(不是 `npm run build && npm test`);代码与测试在 `Sources/` / `Tests/`(不是 `/src`、`/tests`);CLI 用 `ruflo …`(不是 `npx @claude-flow/cli@latest …`)。
 
 ## 组队:Ruflo 官方流程
 
@@ -33,7 +33,7 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 | 3 选路 | `guidance_brain({mode: "recommend", task: "…"})`,按下表选角色;挑够用的最小队伍 |
 | 4 计划 | 写清验收标准、每个代理的文件范围、怎么验证;`task_create` 记账 |
 | 5 执行 | `git feat` 开 worktree,`swarm_init` 后按下面「派人」分批派出代理 |
-| 6 测试 | 本功能的最小测试,含失败路径 |
+| 6 测试 | `git feat-test`(改动牵连到的测试),含失败路径 |
 | 7 验证 | reviewer 对着具体提交号评审;涉及安全再加 `security-architect` |
 | 8 基准、9 优化 | 只在任务与性能有关时做:先量基线再改,没量过不说变快 |
 | 10 凭据 | 汇报里写提交号、测试命令和结果;`memory_store` 存结论 |
@@ -74,9 +74,10 @@ description: Vela 的开发工作流:任务分级、组队、worktree 提交、�
 
 - 主检出常驻 `develop`,只接收合并;所有提交发生在 feature worktree:`git feat <name>` 开工(自动装依赖;失败按提示重跑 `worktree-setup.sh`)→ `cd .worktree/<name>` 开发提交 → 回主检出 `git feat-done <name>` 收尾(要求 worktree 干净 → lint 与格式检查(Swift、Kotlin)→ 测试门禁 → 合并 → 清理依赖与产物、拆 worktree → 推送)。
 - **做完推送**(2026-12-19 用户定,不用问):`git feat-done` 合并完自动 `git push origin develop`,只推 develop、不动 `main`;它会先列出要推的提交——别的会话会并行往 develop 合并,推的是当时 develop 上的全部,数字和先前汇报对不上就照实写明多出来的是谁的。没推成(落后、超时、被拒)按输出的提示处理。
-- **测试怎么跑**(2026-12-16 用户定):编码期间只允许跑最小测试——正在写的这一条功能自己的测试,Swift 用 `swift test --filter` 定位到它,Android 在 `android/` 下用 `./gradlew :app:testDebugUnitTest --tests <类或方法>`;门禁测试(全量 `swift test`、全量 `:app:testDebugUnitTest`)只能由 git hook 触发,也就是 `git feat-done` 的测试门禁,不许自行跑。
+- **测试怎么跑**(2026-12-24 用户定:「每次改动都只测试这条链路上的」):写代码时和合并时都只跑改动牵连到的。Swift 在 worktree 里跑 `git feat-test`:先编译,再按编译器的索引从改动的函数沿「谁用到它」一路找到测试,只跑这些;`--list` 只看会跑哪些,`--all` 全部跑。只想盯一条测试时照旧 `swift test --filter`。Android 在 `android/` 下用 `./gradlew :app:testDebugUnitTest --tests <类或方法>`,门禁里动了 `android/` 仍跑全部。
+- **`git feat-test` 什么时候会自己改成全部跑**:动了 `Package.swift`、`Package.resolved`,编译索引缺失或比源码旧,找不到 Xcode 里要用的零件;它会说明原因。规则、看不出来的几种怎么处理,见 `.githooks/affected-tests.py` 文件头。新写「直接读仓库里文件」的测试时(用 `#filePath` 定位仓库),在那一行末尾写 `// feat-test 读:目录/`,否则它每次都跑。要全量把关时 `VELA_FULL_TESTS=1 git feat-done <name>`。
 - 合并进 develop 触发 `post-merge` 钩子自动 `scripts/build-app.sh`(构建 + 苹果开发证书签名 + 装 /Applications + 重启)。干跑验证:`VELA_HOOK_DEBUG=1`;跳过测试门禁:`VELA_SKIP_TESTS=1`(Swift 与 gradle 两项都跳过);带未提交改动收尾:`VELA_ALLOW_DIRTY=1`;不推送:`VELA_SKIP_PUSH=1`;跳过 lint 与格式检查:`VELA_SKIP_LINT=1`(pre-commit 也查暂存的 `.swift`,规则见 `.swiftlint.yml`、`.swiftformat`;暂存的 Kotlin 用 Spotless 查;格式不过时跑提示的修复命令再 `git add`)。
-- **门禁与部署按改动路径分流**(ADR-0036 第 5 节,判断在 `.githooks/change-plan.sh`):`git feat-done` 看分支相对 develop 改了哪些路径(改名按「删旧 + 加新」两条算)。`swift test` 反着判:只有确定无关的路径不跑——`docs/`、`.claude/`、`.claude-flow/`、`.githooks/`、`research/`、`spikes/`、`.mcp.json`、`CAPABILITIES.md`、除根目录 `DESIGN.md` 外各处的 `*.md`,以及 `android/` 下的改动;其余一切(含 `DESIGN.md`、`Package.resolved`、`Tests/`、`Resources/`、`scripts/`)都跑。动了 `android/` 在 worktree 的 `android/` 下跑 `./gradlew :app:testDebugUnitTest`;`proto/` 与 Android 的令牌文件 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(检查它的测试在 `swift test` 里)两项都跑。分支里没有 `android/gradlew` 时:develop 上已有就中止,提示先把 develop 合进分支;两边都没有才跳过 gradle 并说明。两项都要跑时先 Swift 后 gradle,任一失败即中止;一项都不用跑就跳过门禁。`post-merge` 看这次合并带进来的改动(合并提交相对第一父提交):全在 `android/` 下就不跑 `scripts/build-app.sh`,只打印一行提示,其余照旧构建部署。
+- **门禁与部署按改动路径分流**(ADR-0036 第 5 节,判断在 `.githooks/change-plan.sh`):`git feat-done` 看分支相对 develop 改了哪些路径(改名按「删旧 + 加新」两条算)。Swift 测试反着判:只有确定无关的路径不跑——`docs/`、`.claude/`、`.claude-flow/`、`.githooks/`、`research/`、`spikes/`、`.mcp.json`、`CAPABILITIES.md`、除根目录 `DESIGN.md` 外各处的 `*.md`,以及 `android/` 下的改动;其余一切(含 `DESIGN.md`、`Package.resolved`、`Tests/`、`Resources/`、`scripts/`)都跑。动了 `android/` 在 worktree 的 `android/` 下跑 `./gradlew :app:testDebugUnitTest`;`proto/` 与 Android 的令牌文件 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(检查它的测试在 `swift test` 里)两项都跑。分支里没有 `android/gradlew` 时:develop 上已有就中止,提示先把 develop 合进分支;两边都没有才跳过 gradle 并说明。两项都要跑时先 Swift 后 gradle,任一失败即中止;一项都不用跑就跳过门禁。`post-merge` 看这次合并带进来的改动(合并提交相对第一父提交):全在 `android/` 下就不跑 `scripts/build-app.sh`,只打印一行提示,其余照旧构建部署。
 - **Android 端**:gradle 构建要 `JAVA_HOME=/opt/homebrew/opt/openjdk@17`、`ANDROID_HOME=$HOME/Library/Android/sdk`(门禁对已设的不覆盖,没设的补上)。Android 不自动装机:`./gradlew :app:assembleDebug` 后 `adb install -r app/build/outputs/apk/debug/app-debug.apk`。截图测试(roborazzi)在 `testDebugUnitTest` 里默认是校验模式,和基线 png 对不上就红;界面有意改了才重录——删掉对应的旧 png,跑 `./gradlew :app:recordRoborazziDebug`,新基线随改动一起提交。
 - `main` 是发布快照分支,只接收 develop 的合并(`git checkout main && git merge --no-ff develop`),不直提。
 - 改了 `.githooks/` 下任何文件后必须重跑 `sh .githooks/install.sh`(钩子自检会兜底,但会中止当次命令)。

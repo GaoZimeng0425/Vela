@@ -115,7 +115,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 - 钩子按改动的路径分流,判断写在 `.githooks/change-plan.sh`(改 `.githooks/` 后重跑 `sh .githooks/install.sh`):
   - `git feat-done` 的测试门禁:按分支相对 develop 改了哪些路径定跑什么——动了 `android/` 跑 gradle 的单元与截图测试;动了 `proto/` 两项都跑(先 `swift test`,后 gradle);只有确定无关的路径(`docs/`、除 `DESIGN.md` 外的 Markdown、`.claude/`、`.githooks/` 等)不跑;其余路径一律跑 `swift test`;一项都没命中就跳过门禁。
   - `post-merge` 的自动构建部署:这次合并的改动全在 `android/` 下才不跑 `scripts/build-app.sh`,其余照旧构建部署。Android 不自动装机。
-- 编码期间只跑本功能的最小测试(Swift 用 `swift test --filter`,Android 用 gradle 的 `--tests`),全量只由门禁跑(同 `AGENTS.md`)。
+- 编码期间只跑本功能的最小测试(Swift 用 `git feat-test`,Android 用 gradle 的 `--tests`);门禁里 Swift 也只跑改动牵连到的(2026-12-24 改,同 `AGENTS.md`),Android 跑全部。
 - proto 生成:`scripts/gen-proto.sh` 生成 Swift(`protoc` 加 `protoc-gen-swift`、`protoc-gen-grpc-swift-2`,brew 装),Android 构建时由 gradle 插件生成。
 
 ## 6. 实施步骤

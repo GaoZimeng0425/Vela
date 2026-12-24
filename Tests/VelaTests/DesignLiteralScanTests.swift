@@ -193,9 +193,17 @@ struct DesignLiteralScanTests {
     /// 扫一遍要十几秒,两条测试共用同一份结果
     private static let sourceHits = Result { try scanSources() }
 
-    /// 扫 `Sources/` 里除生成文件以外的每个源码文件
+    /// 只查改过的(例外名单里的照查,名单过时了要报):`git feat-test` 会给出改了哪些文件(一行一个)。
+    /// 没给,或规矩本身(本文件)改了,就全查
+    private static let changedFiles: Set<String>? = {
+        guard let given = ProcessInfo.processInfo.environment["VELA_CHANGED_FILES"] else { return nil }
+        let files = Set(given.split(separator: "\n").map(String.init))
+        return files.contains("Tests/VelaTests/DesignLiteralScanTests.swift") ? nil : files.union(exemptions.map(\.file))
+    }()
+
+    /// 扫 `Sources/` 里除生成文件以外的源码文件
     private static func scanSources() throws -> [Hit] {
-        let root = URL(fileURLWithPath: #filePath) // Tests/VelaTests/本文件 → 仓库根
+        let root = URL(fileURLWithPath: #filePath) // Tests/VelaTests/本文件 → 仓库根;feat-test 读:Sources/
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let sources = root.appendingPathComponent("Sources")
         let generated = sources.appendingPathComponent("StatusSurface/DesignTokens.swift").standardizedFileURL
@@ -211,6 +219,7 @@ struct DesignLiteralScanTests {
         var unparsable: [String] = []
         for file in files {
             let name = file.path.replacingOccurrences(of: root.path + "/", with: "")
+            if let changedFiles, !changedFiles.contains(name) { continue }
             let tree = Parser.parse(source: try String(contentsOf: file, encoding: .utf8))
             if ParseDiagnosticsGenerator.diagnostics(for: tree).contains(where: { $0.diagMessage.severity == .error }) {
                 unparsable.append(name)

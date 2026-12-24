@@ -41,7 +41,7 @@ struct TestTempRootTests {
 
     @Test("测试代码不直接用系统的临时目录,一律经 TestTempRoot.url")
     func noDirectSystemTemporaryDirectory() throws {
-        let tests = URL(fileURLWithPath: #filePath) // Tests/TestTempRootTests/本文件 → Tests
+        let tests = URL(fileURLWithPath: #filePath) // Tests/TestTempRootTests/本文件 → Tests;feat-test 读:Tests/
             .deletingLastPathComponent().deletingLastPathComponent()
         let skipped = ["TestTempRoot/", "TestTempRootTests/"]
         let files = try #require(FileManager.default.enumerator(atPath: tests.path)).compactMap { $0 as? String }

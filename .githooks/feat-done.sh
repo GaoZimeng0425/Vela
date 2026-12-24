@@ -3,13 +3,14 @@
 # tear down its worktree. Run it from anywhere in the repo (只许从主检出跑).
 #
 # 流程:加锁(同一时刻只许一个收尾)→ worktree 有未提交改动就中止 → 测试门禁
-# (worktree 内按改动路径跑 swift test 和/或 gradle 单元测试,不过或超时就中止;
+# (worktree 内按改动路径跑牵连到的 Swift 测试和/或 gradle 单元测试,不过或超时就中止;
 # 分支没有 worktree 也中止,不静默放行)→ 自动 stash/恢复主检出的未提交改动 →
 # checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
 # → 拆 worktree(拆不掉就降级为提示,不让收尾失败砸掉已完成的合并)→ 推送 develop。
 #
 # 测试之前先过 lint 与格式检查,Swift 与 Kotlin 都查(见 lint.sh)。
-# 逃生口:VELA_SKIP_LINT=1、VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1。
+# 逃生口:VELA_SKIP_LINT=1、VELA_SKIP_TESTS=1、VELA_ALLOW_DIRTY=1、VELA_SKIP_PUSH=1;
+# 反过来,VELA_FULL_TESTS=1 让 Swift 测试全部跑。
 set -e
 
 name="$1"
@@ -169,11 +170,12 @@ fi
 # 路径分流(规则见 change-plan.sh 文件头,ADR-0036 第 5 节),粗看:
 #   只动了文档与开发配置 → 跳过门禁
 #   android/ → android/ 下 ./gradlew :app:testDebugUnitTest
-#   proto/、Android 的 DesignTokens.kt → swift test + gradle
-#   其余一切 → swift test
+#   proto/、Android 的 DesignTokens.kt → Swift 测试 + gradle
+#   其余一切 → Swift 测试
+# Swift 测试只跑改动牵连到的那些(feat-test.sh;找不准时它自己改成全部跑)。
 # 分支里没有 android/gradlew:develop 上已有就中止(分支落后,先合 develop),
 # 两边都没有(Android 工程还没合进来)才跳过 gradle 并说明。这项与 JAVA_HOME 检查
-# 在跑 swift test 之前做,不用先跑完 swift 才发现 gradle 跑不了。
+# 在跑 Swift 测试之前做,不用先跑完 swift 才发现 gradle 跑不了。
 # 两项都要跑时先 swift 后 gradle,任一失败即中止。分支没有 worktree 时没有地方
 # 跑测试 → 中止(fail-closed),应急走 VELA_SKIP_TESTS(两项都跳过)。
 if [ "${VELA_SKIP_TESTS:-0}" = "1" ]; then
@@ -194,7 +196,7 @@ elif [ -n "$wt" ]; then
   if [ "$plan" = "none" ]; then
     echo "📄 本 feature 只动了文档与开发配置 — 跳过测试门禁" >&2
   fi
-  # gradle 的前置检查不用跑测试就能判断,放在 swift test 之前:免得先跑几分钟 swift 再中止。
+  # gradle 的前置检查不用跑测试就能判断,放在 Swift 测试之前:免得先跑一阵 swift 再中止。
   run_gradle=0
   case " $plan " in
     *" gradle "*)
@@ -219,11 +221,15 @@ elif [ -n "$wt" ]; then
   esac
   case " $plan " in
     *" swift "*)
-      echo "🧪 测试门禁:在 worktree 跑 swift test…"
-      if ! (cd "$wt" && vela_limit "${VELA_SWIFT_TEST_LIMIT:-2700}" "swift test" swift test --quiet 9>&-); then
+      if [ ! -f "$main_wt/.githooks/feat-test.sh" ]; then
+        echo "✋ 找不到 $main_wt/.githooks/feat-test.sh — 主检出的 .githooks 比已安装的钩子旧,中止。" >&2
+        exit 1
+      fi
+      echo "🧪 测试门禁:在 worktree 跑改动牵连到的 Swift 测试…"
+      if ! sh "$main_wt/.githooks/feat-test.sh" --worktree "$wt" --base "$base" 9>&-; then
         echo "" >&2
-        echo "❌ swift test 未过 — 中止合并,worktree 与分支原样保留。" >&2
-        echo "   修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
+        echo "❌ Swift 测试未过 — 中止合并,worktree 与分支原样保留。" >&2
+        echo "   在 worktree 里 git feat-test 能单独重跑;修复后重试 git feat-done $name;应急跳过:VELA_SKIP_TESTS=1 git feat-done $name" >&2
         exit 1
       fi
       ;;

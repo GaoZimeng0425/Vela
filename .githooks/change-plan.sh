@@ -12,14 +12,15 @@
 #   plan=$(vela_test_plan "$wt" "$base...HEAD") || exit 1
 #   deploy=$(vela_deploy_plan "$primary" HEAD^1 HEAD)
 
-# Android 的令牌文件由 DESIGN.md 生成,检查它的测试(DesignTokensTests)在 swift test 里。
+# Android 的令牌文件由 DESIGN.md 生成,检查它的测试(DesignTokensTests)在 Swift 测试里。
 # 检查它的测试随 Android 令牌生成一起落地;路径与 DesignTokensKotlinGenerator 的
 # relativePath 一致,改一处要改两处。
 VELA_ANDROID_TOKENS=android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt
 
 # 读一串改动路径(每行一个),输出要跑的测试:swift / gradle / "swift gradle" / none。
 # Swift 侧反着判:只有确定与 Mac 端构建和测试无关的路径不触发,其余一律触发
-# (测试金样、资源、Package.resolved、DESIGN.md 都会影响 swift test,漏判就是放行)。
+# (测试金样、资源、Package.resolved、DESIGN.md 都会影响 Swift 测试,漏判就是放行)。
+# 触发之后具体跑哪几条,由 feat-test.sh 按调用关系再挑。
 #   Android 的 DesignTokens.kt → swift + gradle(写在 android/** 前面)
 #   android/**                 → gradle
 #   proto/**                   → swift + gradle
