@@ -127,7 +127,8 @@ public final class WorkerAgentRunner {
     private let context: ContextState?
     /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
     private let compactor: any Compacting
-    /// 一次运行最多走多少步。只作保险丝:真卡住由空转识别先收口(`SpinDetection`),要停由人按停止。
+    /// 一次运行最多走多少步。只作保险丝:常见的卡法由空转识别先收口(`SpinDetection`),
+    /// 它认不出的(两个调用来回交替、换着工具失败)才会走到这里。
     /// 2026-12-24 由 30 调大(ADR-0024 4.4 第 8 条):写一个小项目这样的活 30 步放不下,同一件事被切成好几段,
     /// 每段都要重新摸一遍现状。主 Agent 一轮只派活、转述,仍是 30
     public static let defaultMaxSteps = 200
