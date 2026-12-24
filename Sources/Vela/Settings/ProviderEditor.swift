@@ -102,7 +102,7 @@ struct ProviderEditor: View {
 }
 
 /// 清单里的一个模型;勾上后露出能看图、测试和两个数
-private struct ModelChoiceRow: View {
+struct ModelChoiceRow: View {
     let draft: ProviderDraft
     let entry: ModelEntry
     @State private var showsLimits = false
@@ -120,9 +120,12 @@ private struct ModelChoiceRow: View {
                         .disabled(draft.tests[entry.id] == .running)
                     Button { showsLimits.toggle() } label: {
                         Image(systemName: showsLimits ? "chevron.down" : "chevron.right")
+                            .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight) // 光箭头太小,点不准
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .help("上下文窗口与单次输出上限")
+                    .accessibilityLabel("上下文窗口与单次输出上限,\(showsLimits ? "已展开" : "已收起")")
                 }
             }
             .controlSize(.small)

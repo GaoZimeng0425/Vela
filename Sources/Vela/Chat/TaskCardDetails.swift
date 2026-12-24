@@ -50,12 +50,16 @@ struct TaskStopButton: View {
 
     var body: some View {
         if let stop, let entry, !entry.stage.isFinished {
-            // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);圆底贴着符号画,不给 28pt 的点击区——会把收起行撑高
-            Button { stop(taskID) } label: { Image(systemName: "stop.circle") }
-                .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(SurfaceColors.secondaryText)
-                .help("停止这件任务")
-                .accessibilityLabel("停止任务 \(taskID)")
+            // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);点击区 20×20,正好是收起行的高,给 28pt 会把它撑高
+            Button { stop(taskID) } label: {
+                Image(systemName: "stop.circle")
+                    .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CapsuleButtonStyle())
+            .foregroundStyle(SurfaceColors.secondaryText)
+            .help("停止这件任务")
+            .accessibilityLabel("停止任务 \(taskID)")
         }
     }
 }

@@ -636,10 +636,10 @@ private struct HistoryHeader: View {
             .font(DesignTokens.Typography.body)
             .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 8) // 字到细线的空档也点得到:光一行字不到 20pt(DESIGN.md「控件的状态」)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.bottom, 8)
         .overlay(alignment: .bottom) { Rectangle().fill(SurfaceColors.edge).frame(height: 1) }
         .stateChangeAnimation(value: open)
         .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")

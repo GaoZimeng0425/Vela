@@ -1,0 +1,86 @@
+import AppKit
+import SwiftUI
+import Testing
+import TestWaits
+@testable import Session
+@testable import Vela
+
+/// 任务卡与轮组头:点得到的地方够大(苹果规范 accessibility.md › Mobility:macOS 最小 20×20),读屏念得全
+@MainActor
+@Suite("任务卡与组头的点击区", .serialized, .timeLimit(.minutes(2)))
+struct TaskCardAccessibilityTests {
+    private final class Stopped { var ids: [String] = [] }
+
+    /// 放进一扇全透明的窗口:没排进屏幕的窗口不把点击交给 SwiftUI 的按钮
+    static func withWindow(_ view: some View, width: CGFloat = 360, _ body: @MainActor (NSWindow) async throws -> Void) async throws {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view.frame(width: width))
+        host.layoutSubtreeIfNeeded()
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        defer { window.close() }
+        try await ChatWindowApprovalProbe.reading { try await body(window) }
+    }
+
+    /// 等读屏看得到这一件
+    static func item(_ window: NSWindow, _ matches: @escaping (String) -> Bool) async throws -> ChatWindowApprovalProbe.Item {
+        var found: ChatWindowApprovalProbe.Item?
+        _ = await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            found = ChatWindowApprovalProbe.items(in: window).first { matches($0.text) }
+            return found != nil
+        }
+        return try #require(found, "\(ChatWindowApprovalProbe.items(in: window).map(\.text))")
+    }
+
+    private func card(stop: (@MainActor (String) -> Void)?) -> TaskCardRow {
+        TaskCardRow(taskID: "t", entry: .init(taskID: "t", kind: "desktop", instruction: "清理桌面", stage: .running),
+                    actions: ChatTaskActions(approvals: nil, stop: stop, stepDetail: { _, _ in nil }))
+    }
+
+    @Test("停止键点得到的范围不小于 20×20,四个角都点得动;卡片没有因此变高")
+    func stopButton() async throws {
+        let stopped = Stopped()
+        try await Self.withWindow(card { stopped.ids.append($0) }) { window in
+            let stop = try await Self.item(window) { $0 == "停止任务 t" }
+            #expect(stop.frame.width >= 20 && stop.frame.height >= 20, "\(stop.frame)")
+            let corners = [(-9.0, -9.0), (9.0, -9.0), (-9.0, 9.0), (9.0, 9.0)]
+            for (x, y) in corners {
+                let spot = CGRect(x: stop.frame.midX + x, y: stop.frame.midY + y, width: 0, height: 0)
+                ChatWindowApprovalProbe.click(.init(text: "", frame: spot, isEnabled: true), in: window)
+            }
+            #expect(stopped.ids == ["t", "t", "t", "t"])
+            let bare = NSHostingView(rootView: card(stop: nil).frame(width: 360))
+            bare.layoutSubtreeIfNeeded()
+            #expect(window.contentView?.fittingSize.height == bare.fittingSize.height)
+        }
+    }
+
+    @Test("轮的组头、工具组头、步骤行:点得到的高度不小于 20pt")
+    func headers() async throws {
+        let feed = ChatFeed()
+        let kinds: [ChatFeed.Kind] = [
+            .user("看看桌面", .text),
+            .tool(callID: "a", name: "look", summary: "一", status: .ok("")), .tool(callID: "b", name: "look", summary: "二", status: .ok("")),
+            .assistant("看完了"),
+        ]
+        feed.messages = kinds.enumerated().map { .init(id: $0.offset + 1, kind: $0.element, mark: nil) }
+        try await ChatWindowApprovalProbe.run(feed: feed) { probe in
+            let turn = try await Self.item(probe.window) { $0.hasSuffix("展开这一轮的过程") }
+            // 点字下面那条空档(离细线 3pt):光看读屏报的框分不出来,框里原本就算进了点不动的空档
+            #expect(turn.frame.height >= 20, "轮的组头 \(turn.frame)")
+            probe.click(.init(text: "", frame: CGRect(x: turn.frame.midX, y: turn.frame.maxY - 3, width: 0, height: 0), isEnabled: true))
+            let group = try await Self.item(probe.window) { $0.hasSuffix("已结束,已收起") }
+            #expect(group.frame.height >= 20, "工具组头 \(group.frame)")
+        }
+        let step = ChatFeed.TaskEntry.Step(tool: "look", note: "", callID: "c", detail: "标题", state: .ok)
+        try await Self.withWindow(TaskStepLine(step: step, journalID: "j", load: { _, _ in nil }, loadUsage: { _, _ in nil }) { _ in }) { window in
+            let line = try await Self.item(window) { $0 == "看屏幕,标题,成功,已收起" }
+            #expect(line.frame.height >= 20, "步骤行 \(line.frame)")
+        }
+    }
+}
