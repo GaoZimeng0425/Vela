@@ -25,6 +25,15 @@ struct WorkerStepProgressTests {
         func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict { .pass }
     }
 
+    /// 命令太长这类规则照拦,要问用户的一律放过
+    struct SkipAsking: GateKeeping {
+        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
+            let verdict = RuleTableGateKeeper().verdict(for: call, frontmostBundleID: frontmostBundleID)
+            if case .reject = verdict { return verdict }
+            return .pass
+        }
+    }
+
     private func run(_ replies: [AssistantMessage], tools: Answers = Answers(), gate: any GateKeeping = OpenGate(),
                      sessions: AgentSessions = AgentSessions()) async -> (progress: [WorkerTaskProgress], result: WorkerTaskResult) {
         let runner = WorkerAgentRunner(profile: .desktop, model: ControlledModel(replies), tools: tools, sensors: BlankScreenSensor(),
@@ -61,8 +70,40 @@ struct WorkerStepProgressTests {
         let rejected = await run([ControlledModel.call("run_script", ["command": long], id: "c1"), ControlledModel.say("拆开")],
                                  gate: RuleTableGateKeeper())
         guard case .step(_, let note, _, let detail, let ok)? = rejected.progress.last else { Issue.record("\(rejected.progress)"); return }
-        #expect(!ok && note.contains("命令太长"))
+        #expect(!ok && note.hasPrefix("未执行:") && note.contains("命令太长")) // 没跑过,不是执行失败
         #expect(detail.count == ToolActivity.detailLimit)
+    }
+
+    @Test("只读的查找命令什么都没找到(退出 1、没有输出):不算没成,写「无结果」")
+    func nothingFound() async {
+        let tools = Answers(results: ["run_script": .success("退出码 1\n(无输出)")])
+        let progress = await run([ControlledModel.call("run_script", ["command": "rg 没有这个词 ~/Notes"], id: "c1"), ControlledModel.say("没有")],
+                                 tools: tools).progress
+        #expect(progress.last == .step(tool: "run_script", note: "无结果", callID: "c1", detail: "rg 没有这个词 ~/Notes", ok: true))
+    }
+
+    @Test("旧任务补内容:从会话记录里读出每次调用的说明与结果,与当时报进度是同一份取值;读不出就是空的,不崩")
+    func fillsComeFromTheJournal() async throws {
+        let secret = "FAKE-SECRET-0123456789"
+        let (sessions, root) = try tempSessions("step-fills", textRedactor: { $0.replacingOccurrences(of: secret, with: "[已抹]") })
+        defer { try? FileManager.default.removeItem(at: root) }
+        let straddling = "echo " + String(repeating: "x", count: 185) + " " + secret + " tail" // 密钥正好跨在第 200 字上
+        let long = String(repeating: "x", count: ScriptCommand.maxCharacters + 1)
+        let tools = Answers(results: ["run_script": .success("退出码 0\n好")])
+        let (progress, result) = await run([
+            ControlledModel.call("run_script", ["command": straddling], id: "c1"),
+            ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出桌面"], id: "c2"),
+            ControlledModel.call("run_script", ["command": long], id: "c3"), ControlledModel.say("好了"),
+        ], tools: tools, gate: SkipAsking(), sessions: sessions)
+        let fills = await sessions.taskStepFills(sessionID: try #require(result.journalID))
+        var reported: [String: TaskStepFill] = [:]
+        for case .step(_, let note, let callID, let detail, let ok) in progress {
+            reported[callID] = TaskStepFill(detail: detail, ok: ok, note: note)
+        }
+        #expect(reported.count == 3 && fills == reported)
+        #expect(fills["c1"]?.detail.hasPrefix("echo x") == true && !"\(fills)".contains("FAKE") && !"\(fills)".contains("0123"))
+        #expect(fills["c2"]?.detail == "列出桌面" && fills["c3"]?.note.hasPrefix("未执行:") == true)
+        for missing in ["没有这一场", "../../etc/passwd", ""] { #expect(await sessions.taskStepFills(sessionID: missing).isEmpty) }
     }
 
     @Test("一步给了两个会改屏幕的动作:第二个没执行,也报一步,写「未执行」与原因;只报一次")
@@ -72,7 +113,7 @@ struct WorkerStepProgressTests {
         let progress = await run([two, ControlledModel.say("好了")]).progress
         let refused = progress.filter { if case .step(_, _, "c2", _, _) = $0 { true } else { false } }
         guard refused.count == 1, case .step("click", let note, _, _, false) = refused[0] else { Issue.record("\(progress)"); return }
-        #expect(note.contains("未执行"))
+        #expect(note.hasPrefix("未执行"))
         #expect(!progress.contains { if case .stepStarted(_, _, "c2") = $0 { true } else { false } })
     }
 
@@ -95,7 +136,7 @@ struct WorkerStepProgressTests {
         #expect(detail.hasPrefix("$ echo x") && detail.contains("退出码 1") && !detail.contains(secret))
     }
 
-    @Test("点开一步:先是真实命令,再是输出;还没有结果的也看得到命令")
+    @Test("点开一步:先是它当时说的那句话(有才写),再是真实命令,再是输出;还没有结果的也看得到命令")
     func detailShowsCommandFirst() async throws {
         let (sessions, root) = try tempSessions("step-detail")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -104,6 +145,13 @@ struct WorkerStepProgressTests {
                                 ControlledModel.say("好了")], tools: tools, sessions: sessions).result
         let journalID = try #require(result.journalID)
         #expect(await sessions.taskStepResult(sessionID: journalID, callID: "c1")?.detail == "$ ls ~/Desktop\n\n退出码 0\na.txt")
+
+        let call = ToolCall(id: "c1", name: "run_script", args: ["command": "ls ~/Desktop"])
+        let spoken = await run([AssistantMessage(text: "先看看桌面上有什么\n", calls: [call]), ControlledModel.say("好了")],
+                               tools: tools, sessions: sessions).result
+        let record = await sessions.taskStepResult(sessionID: try #require(spoken.journalID), callID: "c1")
+        #expect(record == TaskStepRecord(said: "先看看桌面上有什么", input: "$ ls ~/Desktop", output: "退出码 0\na.txt"))
+        #expect(record?.detail == "先看看桌面上有什么\n\n$ ls ~/Desktop\n\n退出码 0\na.txt")
 
         var script = try ChatScript()
         try script.say("用户说:「做」")

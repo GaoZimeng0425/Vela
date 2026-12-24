@@ -225,6 +225,33 @@ struct ChatScrollFollowTests {
         #expect(late.geometryChanged(from: list(524, content: 1440), to: list(524, content: 1040), now: now + .seconds(2)) == .realign(againLater: false))
     }
 
+    @Test("收起有动画时内容一路在缩:走完之前不补,免得把点的那一处顶走;走完还没到底的照常回到最末")
+    func foldingDoesNotJump() {
+        let now = ContinuousClock.now
+        var scroll = ChatScrollFollow()
+        scroll.historyOpened("task-1")
+        scroll.historyClosed("task-1", foldingUntil: now + .milliseconds(200))
+        #expect(scroll.follows && scroll.isFolding(now: now))
+        #expect(scroll.geometryChanged(from: list(524, content: 1400), to: list(524, content: 1300), now: now + .milliseconds(50)) == .afterFold)
+        #expect(scroll.geometryChanged(from: list(524, content: 1300), to: list(524, content: 1000), now: now + .milliseconds(190)) == .none) // 收完正好在最末
+        #expect(!scroll.isFolding(now: now + .milliseconds(200)))
+        let later = scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1040), now: now + .milliseconds(300))
+        #expect(later == .realign(againLater: false))
+    }
+
+    @Test("收起一张任务卡:里面点开着的步骤跟着看不见了,一起算收起,接着追;别的卡里点开的不算")
+    func closingACardClosesWhatIsInside() {
+        var scroll = ChatScrollFollow()
+        scroll.historyOpened("task-1")
+        scroll.historyOpened("task-1/step-3")
+        scroll.historyClosed("task-1")
+        #expect(scroll.follows)
+        scroll.historyOpened("task-1")
+        scroll.historyOpened("task-10/step-3")
+        scroll.historyClosed("task-1")
+        #expect(!scroll.follows)
+    }
+
     @Test("点开的过程还没全收起来(一轮里还开着一个工具组):不追;全收起来才追")
     func historyCountsEverythingTheUserOpened() {
         var scroll = ChatScrollFollow()

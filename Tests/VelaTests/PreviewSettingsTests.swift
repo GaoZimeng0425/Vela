@@ -122,10 +122,10 @@ struct PreviewSettingsTests {
         #expect(kinds.count == 5)
         guard case .user(_, .voice)? = kinds.first, case .assistant? = kinds.last else { return #expect(Bool(false), "\(kinds)") }
         let steps = kinds.compactMap(ActivityText.init(tool:))
-        #expect(steps.map(\.state) == [.ok, .failed, .running])
-        #expect(steps.map(\.action) == ["翻记录", "停止任务", "记下"])
+        #expect(steps.map(\.phase) == [.done, .failed, .running])
+        #expect(steps.map(\.action) == ["已翻记录", "停止任务失败", "正在记下"])
         #expect(steps.allSatisfy { !$0.spoken(expanded: nil).contains("_") })
-        #expect(PreviewSamples.runningTask.steps.allSatisfy { $0.action != ToolActivity.otherAction })
+        #expect(PreviewSamples.runningTask.steps.allSatisfy { ToolActivity.action(of: $0.tool) != ToolActivity.otherAction })
     }
 
     @Test("任务小窗的样例与真的一样:每一步都点得开,不是停用的灰字(真任务一开工就有会话记录)")

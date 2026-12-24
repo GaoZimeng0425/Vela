@@ -39,7 +39,7 @@ struct TaskPanelChrome<Content: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "rectangle.stack").font(DesignTokens.Typography.iconSm).foregroundStyle(SurfaceColors.secondaryText)
-                TaskPanelTitle(text: title, onCut: onTitleCut).help(hint ?? title)
+                CutText(text: title, font: DesignTokens.Typography.bodyStrong, onCut: onTitleCut).help(hint ?? title)
                 Spacer(minLength: 8)
                 Button { settings.togglePin() } label: {
                     Image(systemName: settings.isPinned ? "pin.fill" : "pin").font(DesignTokens.Typography.iconSm)
@@ -63,25 +63,6 @@ struct TaskPanelChrome<Content: View>: View {
         // GlassCard 只画底:滚过的任务卡自己裁进圆角
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .ignoresSafeArea()
-    }
-}
-
-/// 标题:一行,放不下就截断。排版不会说自己截没截断,拿不受宽度限制的同一行字量一遍来比
-private struct TaskPanelTitle: View {
-    let text: String
-    let onCut: (Bool) -> Void
-    @State private var shown: CGFloat = 0
-    @State private var full: CGFloat = 0
-
-    var body: some View {
-        Text(text).font(DesignTokens.Typography.bodyStrong).lineLimit(1).truncationMode(.tail)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shown = $0 }
-            .background(alignment: .leading) {
-                Text(text).font(DesignTokens.Typography.bodyStrong).lineLimit(1).fixedSize()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { full = $0 }
-                    .hidden()
-            }
-            .onChange(of: shown > 0 && full > shown + 0.5) { onCut($1) }
     }
 }
 
@@ -191,6 +172,7 @@ struct TaskFloatingPanel: View {
             steps(entry)
         }
         .frame(minWidth: 260, minHeight: ActivityMetrics.minHitHeight)
+        .task(id: entry?.journalID) { actions.backfill(taskID) }
     }
 
     private func steps(_ entry: ChatFeed.TaskEntry?) -> some View {
@@ -199,8 +181,8 @@ struct TaskFloatingPanel: View {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: TaskPanelMetrics.floatingSpacing) {
                         TaskCardDetails(taskID: taskID, entry: entry, actions: actions,
-                                        showsInstruction: titleIsCut || entry.map(TaskPanelLayout.titleSaysAll) == false,
-                                        onStepExpansionChange: stepToggled)
+                                        showsInstruction: titleIsCut || entry.map(TaskPanelLayout.titleSaysAll) == false, stepsLast: true,
+                                        onExpansionChange: stepToggled)
                         // 排在最新一步之下:窗口停在底,放在上面会滚出去看不见
                         if let approvals = actions.approvals {
                             ApprovalBar(taskID: taskID, approvals: approvals, indent: 0)
@@ -217,13 +199,25 @@ struct TaskFloatingPanel: View {
                 switch scratch.follow.geometryChanged(from: old, to: new, now: .now) {
                 case .none, .userMoved: break
                 case .catchUp, .realign: scrollToEnd(proxy)
+                case .afterFold: correctAfterFold(proxy)
                 }
             }
         }
     }
 
-    private func stepToggled(_ index: Int, open: Bool) {
-        if open { scratch.follow.historyOpened("step-\(index)") } else { scratch.follow.historyClosed("step-\(index)") }
+    private func stepToggled(_ key: String, open: Bool) {
+        if open { scratch.follow.historyOpened(key) } else { scratch.follow.historyClosed(key, foldingUntil: Disclosure.end) }
+    }
+
+    /// 点开的一步收完之后:还该停在最新一步、又没到底的,补一下。只排一个
+    private func correctAfterFold(_ proxy: ScrollViewProxy) {
+        guard !scratch.foldCheckPending else { return }
+        scratch.foldCheckPending = true
+        Task { @MainActor in
+            repeat { try? await Task.sleep(for: .milliseconds(50)) } while scratch.follow.isFolding(now: .now) && !Task.isCancelled
+            scratch.foldCheckPending = false
+            if scratch.follow.follows { scrollToEnd(proxy) }
+        }
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
@@ -237,6 +231,7 @@ struct TaskFloatingPanel: View {
 @MainActor
 private final class FollowScratch {
     var follow = ChatScrollFollow()
+    var foldCheckPending = false
 }
 
 private struct TaskPanelEmpty: View {

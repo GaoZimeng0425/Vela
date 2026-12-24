@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Testing
 @testable import Session
@@ -25,6 +26,14 @@ struct TaskStepTextTests {
         #expect(Step(tool: "mcp__pulse__list", note: "", detail: "", state: .running).line == "调用工具 pulse / list")
         let failed = Step(tool: "click", note: "失败:找不到", state: .failed)
         #expect(failed.line == "点击" && failed.reason == "失败:找不到")
+    }
+
+    @Test("走到哪了:没跑就被拦下的、没找到东西的,与失败、成了分得开;「无结果」不当说明写")
+    func phases() {
+        func phase(_ note: String, _ state: Step.State) -> ToolPhase { Step(tool: "run_script", note: note, state: state).phase }
+        #expect(phase("", .running) == .running && phase("退出码 0", .ok) == .done && phase("无结果", .ok) == .noMatch)
+        #expect(phase("退出码 1:没有权限", .failed) == .failed && phase("未执行:命令太长", .failed) == .refused)
+        #expect(Step(tool: "run_script", note: "无结果").line == "终端")
     }
 
     @Test("当前这一步:在跑的那一步;两步之间是刚走完的那一步;任务结束就没有")

@@ -21,8 +21,8 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     private var floatingSlots: [String: Int] = [:]
     /// 上一次摆好时是不是「开着的浮窗样式」:从别的状态切进来算一次显式重开,清掉关过的记录
     private var wasFloatingOpen = false
-    /// 用户自己拉过大小的浮窗:照他的,不再跟内容改高度
-    private var handSized: Set<String> = []
+    /// 浮窗的高度跟内容走:步骤少不留大片空白,到上限(floatingSize 的高,也是排位置时一格的高,所以不会叠到下一扇)为止在窗里滚
+    private var floatingFits: [String: FloatingWindowFit] = [:]
     /// 浮窗样式下用户关掉的任务(不再为它开窗)
     private var dismissed: Set<String> = []
     private var watching: AnyCancellable?
@@ -123,37 +123,31 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             let window = makePanel(size: Self.floatingSize, autosave: nil)
             let entry = feed.tasks[taskID]
             let title = entry.map(TaskPanelLayout.title) ?? "任务"
+            let fit = FloatingWindowFit(window: window, limit: Self.floatingSize.height)
             window.title = title // 标题栏藏着,给读屏与窗口列表认
             window.contentView = FirstClickHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 260, height: 106)) {
                 TaskFloatingWindow(
                     title: title, hint: entry?.instruction, settings: settings, feed: feed, taskID: taskID, actions: actions,
                     // 正在排版,改窗口大小放到排完之后
-                    onFit: { [weak self] height in DispatchQueue.main.async { self?.fitFloating(taskID, to: height) } }
+                    onFit: { [weak fit] height in DispatchQueue.main.async { fit?.fit(to: height) } }
                 )
+                .environment(\.disclosureMotion, fit.folding)
             })
             let slot = (0...).first { !Set(floatingSlots.values).contains($0) } ?? 0
             window.setFrameOrigin(Self.floatingOrigin(index: slot, size: Self.floatingSize))
             floating[taskID] = window
             floatingSlots[taskID] = slot
+            floatingFits[taskID] = fit
             show(window)
         }
         applyLevel()
-    }
-
-    /// 浮窗的高度跟内容走:步骤少不留大片空白,到上限(floatingSize 的高,也是排位置时一格的高,所以不会叠到下一扇)为止在窗里滚
-    private func fitFloating(_ taskID: String, to height: CGFloat) {
-        guard let window = floating[taskID], !handSized.contains(taskID), !window.inLiveResize else { return }
-        let fitted = min(height.rounded(.up), Self.floatingSize.height)
-        guard fitted != window.frame.height else { return }
-        window.setFrame(TaskPanelLayout.fitted(window.frame, height: fitted, visible: window.screen?.visibleFrame), display: true)
-        window.invalidateShadow() // 透明窗口的阴影照画出来的轮廓算,大小变了要重算
     }
 
     private func closeFloating(_ ids: Set<String>) {
         for id in ids {
             guard let window = floating.removeValue(forKey: id) else { continue }
             floatingSlots[id] = nil
-            handSized.remove(id)
+            floatingFits[id] = nil
             closeInternally(window)
         }
     }
@@ -217,10 +211,13 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 用户拉过大小的浮窗,往后照他的
-    func windowDidEndLiveResize(_ notification: Notification) {
+    /// 用户拉大小的浮窗,往后照他的;从他按住那一刻起就算
+    func windowWillStartLiveResize(_ notification: Notification) { userResized(notification) }
+    func windowDidEndLiveResize(_ notification: Notification) { userResized(notification) }
+
+    private func userResized(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, let id = floating.first(where: { $0.value === window })?.key else { return }
-        handSized.insert(id)
+        floatingFits[id]?.userResized()
     }
 
     /// 用户关的:主窗口 = 任务面板关了;浮窗 = 不再为这件任务开
@@ -233,7 +230,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         } else if let id = floating.first(where: { $0.value === window })?.key {
             floating[id] = nil
             floatingSlots[id] = nil
-            handSized.remove(id)
+            floatingFits[id] = nil
             dismissed.insert(id)
         }
     }

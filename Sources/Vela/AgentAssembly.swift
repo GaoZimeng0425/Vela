@@ -14,6 +14,8 @@ final class AgentAssembly {
     /// 放行挂任务卡(干活 Agent 共用一个)
     let approvals: TaskCardApprover
     let bridge: TaskFeedBridge
+    /// 旧任务的步骤从会话记录里补内容:Mac 的卡与手机的卡共用这一份
+    let backfill: TaskStepBackfill
     let entries: InputEntries
     /// 干活 Agent(/reload 会换,见 AgentAssembly+Reload)
     var workers: [WorkerAgentRunner]
@@ -82,7 +84,8 @@ final class AgentAssembly {
         archiver = parts.archiver
         clearScreenshots = parts.clearScreenshots
         power = parts.power
-        bridge = TaskFeedBridge(feed: parts.feed)
+        backfill = TaskStepBackfill { [sessions = parts.sessions] in await sessions.taskStepFills(sessionID: $0) }
+        bridge = TaskFeedBridge(feed: parts.feed, backfill: backfill)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
@@ -236,10 +239,14 @@ final class AgentAssembly {
         ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in self?.pool?.stopFromCard(taskID: taskID) },
                         stepDetail: { [sessions] journalID, callID in
                             // 读文件放到后台,不卡界面
-                            await sessions.taskStepResult(sessionID: journalID, callID: callID)?.detail
+                            await sessions.taskStepResult(sessionID: journalID, callID: callID)
                         },
                         stepUsage: { [sessions] journalID, callID in
                             await sessions.stepUsage(sessionID: journalID, callID: callID).map(TaskTokenUsage.init)
+                        },
+                        backfill: { [weak self] taskID in
+                            guard let self, let card = board.card(taskID: taskID) else { return }
+                            backfill.request(card)
                         })
     }
 }

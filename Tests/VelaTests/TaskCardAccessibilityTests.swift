@@ -78,8 +78,8 @@ struct TaskCardAccessibilityTests {
             #expect(group.frame.height >= 20, "工具组头 \(group.frame)")
         }
         let step = ChatFeed.TaskEntry.Step(tool: "look", note: "", callID: "c", detail: "标题", state: .ok)
-        try await Self.withWindow(TaskStepLine(step: step, journalID: "j", load: { _, _ in nil }, loadUsage: { _, _ in nil }) { _ in }) { window in
-            let line = try await Self.item(window) { $0 == "看屏幕,标题,成功,已收起" }
+        try await Self.withWindow(TaskStepLine(text: ActivityText(step: step), journalID: "j", callID: "c", actions: .inert, open: false) {}) { window in
+            let line = try await Self.item(window) { $0 == "已看屏幕,标题,已收起" }
             #expect(line.frame.height >= 20, "步骤行 \(line.frame)")
         }
     }

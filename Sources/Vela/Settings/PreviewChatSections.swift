@@ -14,8 +14,8 @@ struct PreviewChatSections: View {
             }
         }
         PreviewSection(title: "工具步骤", caption: "主 Agent 每调一次工具一行:成功、失败、还在做", ground: .window) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(steps) { ToolLine(kind: $0.kind) }
+            VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
+                ForEach(steps) { step($0) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -55,11 +55,15 @@ struct PreviewChatSections: View {
     }
 
     private func group(_ messages: [ChatFeed.Message], closed: Bool) -> some View {
-        let categories = messages.compactMap { message -> ChatToolCategory? in
-            guard case .tool(_, let name, _, _) = message.kind else { return nil }
-            return ChatToolCategory.of(toolName: name)
+        ToolGroup(messages: messages, closed: closed, open: closed, toggle: {}, row: step)
+    }
+
+    /// 与对话窗口里的工具行同一个视图,收着
+    @ViewBuilder
+    private func step(_ message: ChatFeed.Message) -> some View {
+        if let text = ActivityText(tool: message.kind) {
+            TaskStepLine(text: text, journalID: "preview", callID: message.toolCallID, actions: samples.taskActions, open: false) {}
         }
-        return ToolGroup(messages: messages, categories: categories, closed: closed, open: closed) {}
     }
 
     private func composer(isCovered: Bool) -> some View { PreviewComposer(samples: samples, isCovered: isCovered) }

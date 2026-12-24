@@ -10,28 +10,35 @@ final class TaskFeedBridge {
     private let feed: ChatFeed
     /// 用量另记一份(卡的那一行读它;`TaskEntry` 没有这个字段)
     private let usage: TaskUsageFeed
+    /// 旧任务的步骤补内容;不给就不补
+    private let backfill: TaskStepBackfill?
     private var watching: Task<Void, Never>?
 
-    init(feed: ChatFeed, usage: TaskUsageFeed = .shared) {
+    init(feed: ChatFeed, usage: TaskUsageFeed = .shared, backfill: TaskStepBackfill? = nil) {
         self.feed = feed
         self.usage = usage
+        self.backfill = backfill
     }
 
     /// 开始跟看板走:先订阅、再把现有的卡全搬一遍(两步之间的变化会在流里再推一次,以新为准,不会漏)。
     func start(board: TaskLedger) {
         watching?.cancel()
         let changes = board.cardChanges()
-        for card in board.allCards {
-            usage.track(card)
-            feed.updateTask(Self.entry(card))
-        }
+        for card in board.allCards { show(card) }
         watching = Task { @MainActor [weak self] in
             for await card in changes {
                 guard let self else { break }
-                self.usage.track(card)
-                self.feed.updateTask(Self.entry(card))
+                self.show(card)
             }
         }
+        backfill?.onFilled = { [weak self, weak board] journalID in
+            for card in board?.allCards ?? [] where card.journalID == journalID { self?.show(card) }
+        }
+    }
+
+    private func show(_ card: TaskCard) {
+        usage.track(card)
+        feed.updateTask(Self.entry(card, fills: backfill?.fills(for: card) ?? [:]))
     }
 
     isolated deinit {
@@ -43,23 +50,30 @@ final class TaskFeedBridge {
         watching = nil
     }
 
-    /// 看板上的一张卡 → 消息列表里的任务卡
-    static func entry(_ card: TaskCard) -> ChatFeed.TaskEntry {
+    /// 看板上的一张卡 → 消息列表里的任务卡。`fills`:旧步骤从会话记录里补的(`TaskStepBackfill`)
+    static func entry(_ card: TaskCard, fills: TaskStepBackfill.Fills = [:]) -> ChatFeed.TaskEntry {
         ChatFeed.TaskEntry(
             taskID: card.taskID, kind: card.kind, instruction: card.instruction, stage: stage(card.column),
-            worker: card.worker, steps: card.steps.map(step),
+            worker: card.worker, steps: card.steps.map { step($0, fills: fills) },
             conclusion: card.conclusion, failure: failure(card), journalID: card.journalID,
             dispatchedAt: card.dispatchedAt, endedAt: card.endedAt)
     }
 
-    /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份
-    nonisolated static func step(_ step: TaskStep) -> ChatFeed.TaskEntry.Step {
+    /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份。
+    /// 没有说明的旧步骤:说明用补来的;走完了的,结果也按现在的规矩重认(分得出「未执行」与「无结果」)
+    nonisolated static func step(_ step: TaskStep, fills: TaskStepBackfill.Fills = [:]) -> ChatFeed.TaskEntry.Step {
         let state: ChatFeed.TaskEntry.Step.State = switch step.state {
         case .running: .running
         case .ok: .ok
         case .failed: .failed
         }
-        return .init(tool: step.tool, note: step.note, callID: step.callID, detail: step.detail, state: state)
+        guard TaskStepBackfill.lacksDetail(step), let fill = step.callID.flatMap({ fills[$0] }) else {
+            return .init(tool: step.tool, note: step.note, callID: step.callID, detail: step.detail, state: state)
+        }
+        guard state != .running, let ok = fill.ok else {
+            return .init(tool: step.tool, note: step.note, callID: step.callID, detail: fill.detail, state: state)
+        }
+        return .init(tool: step.tool, note: fill.note, callID: step.callID, detail: fill.detail, state: ok ? .ok : .failed)
     }
 
     static func stage(_ column: TaskColumn) -> ChatFeed.TaskEntry.Stage {
