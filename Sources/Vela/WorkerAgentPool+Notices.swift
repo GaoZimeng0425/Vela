@@ -44,6 +44,7 @@ extension WorkerAgentPool {
         guard let handle = dispatchHandle(of: sender) else { return .failure("现在发不了事件(这一次运行已经结束)") }
         guard target != sender else { return .failure("不能给自己捎话") }
         if target == AgentProfile.mainID {
+            if let refusal = repeatRefusal(sender, "话:\(target)\n\(text)") { return .failure(refusal) }
             return await AgentNotice.send(by: sender, to: target, kind: target, text: text, handle: handle, done: "已捎话给主 Agent")
         }
         guard let kind = kind(of: target) ?? delegations.unarrivedKinds[target] else { return .failure("没有任务 \(target)") }

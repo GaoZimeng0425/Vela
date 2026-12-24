@@ -237,8 +237,11 @@ final class WorkerAgentPool {
         if outstanding(taskID) > 0 { running[taskID]?.stoppedWhileWaiting = true }
         stopDescendants(of: taskID)
         if cascaded {
-            delegations.cascadeStopped.insert(taskID)
-            if isActive(taskID) || delegations.unarrived.contains(taskID) { delegations.cascaded.insert(taskID) }
+            delegations.marks[taskID, default: RoundMarks()].cascadeStopped = true
+            if isActive(taskID) || delegations.unarrived.contains(taskID) {
+                delegations.marks[taskID, default: RoundMarks()].cascaded = true
+            }
+            haltBeforeNoticeArrives(taskID)
         }
         // 正在核对旧会话:取消这次重开
         if reviving[taskID] != nil {
@@ -268,7 +271,7 @@ final class WorkerAgentPool {
             if cascaded { running[taskID]?.cascaded = true }
             running[taskID]?.run?.cancel()
         } else if delegations.unarrived.contains(taskID) {
-            delegations.stoppedBeforeArrival[taskID] = byUser
+            delegations.marks[taskID, default: RoundMarks()].stoppedBeforeArrival = byUser
         } else if let handle {
             emitUndelivered(taskID, handle: handle, of: .stop)
         }

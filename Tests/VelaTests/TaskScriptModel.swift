@@ -125,17 +125,21 @@ struct DispatchRig {
     let model: TaskScriptModel
 
     /// helper 不占屏幕、可以并发,用来排出「派活方还在跑,子任务同时跑」
-    static let helper = AgentProfile(id: "rewrite", summary: "帮手", systemPrompt: "帮手", observesScreen: false, usesScreen: false,
-                                     maxConcurrent: 30)
+    static func helper(concurrent: Int) -> AgentProfile {
+        AgentProfile(id: "rewrite", summary: "帮手", systemPrompt: "帮手", observesScreen: false, usesScreen: false,
+                     maxConcurrent: concurrent)
+    }
 
     static func make(_ model: TaskScriptModel, routes: RouteTable = BuiltinRoutes.table, store: EventStore? = nil,
                      boundary: Int? = nil, sessions: AgentSessions? = nil,
                      masker: SecretMasker? = nil,
+                     helperConcurrent: Int = 30,
                      afterRunReturned: (@MainActor (String) async -> Void)? = nil,
                      gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil) async throws -> DispatchRig {
         let rig = await WorkerAgentPoolTests().makeRig(
             WorkerAgentPoolTests.Model([]), routes: routes, store: store, boundary: boundary,
-            profiles: [AgentProfile.desktop, helper], sessions: try sessions ?? freshSessions(), afterRunReturned: afterRunReturned,
+            profiles: [AgentProfile.desktop, helper(concurrent: helperConcurrent)], sessions: try sessions ?? freshSessions(),
+            afterRunReturned: afterRunReturned,
             gate: gate, wrap: { _ -> any LanguageModel in
                 if let masker { return MaskingModel(inner: model, masker: masker) }
                 return model

@@ -54,6 +54,8 @@ extension WorkerAgentPool {
         }
         // 读会话要等:放到节点外面做,这当口主 Agent 的停止照样收得到(事件一到就收下、立即返回)
         reviving[taskID] = Revival()
+        // 新的一轮从这里起算:上一轮的停止记号作废
+        delegations.marks[taskID] = nil
         Task { @MainActor [weak self] in
             let readable = await runner.canResume(sessionID, taskID: taskID)
             self?.revive(taskID, first: (handle, message), readable: readable)
@@ -87,8 +89,6 @@ extension WorkerAgentPool {
         let task = WorkerTask(taskID: taskID, kind: past.kind, instruction: past.instruction, triggerSeq: first.handle.event.seq,
                               rootSeq: first.handle.event.rootSeq, round: past.round + 1, resumes: sessionID)
         waiting.append(Waiting(task: task, dispatch: first.handle, notices: notices.map(\.message)))
-        // 接上了就重新算活着的:早先随整棵停过的记号作废
-        delegations.cascadeStopped.remove(taskID)
         let peersOnly = notices.allSatisfy { AgentNotice.sender(of: $0.handle.event) != AgentProfile.mainID }
         peerStreaks[taskID] = peersOnly ? peerStreaks[taskID, default: 0] + 1 : nil
         emitRestart(task, handle: first.handle)

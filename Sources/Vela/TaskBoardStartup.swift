@@ -109,9 +109,14 @@ enum UnfinishedTasks {
             if type == .progress, known.contains(taskID), let round = restartedRound(event.body) {
                 open[taskID] = Item(taskID: taskID, dispatch: event, round: round)
             }
-            if type.isResult { open[taskID] = nil }
+            // 往上转交的副本说的是早先那一轮,这件任务此刻可能正在新的一轮里(ADR-0044)
+            if type.isResult, !isForwarded(event.body) { open[taskID] = nil }
         }
         return order.compactMap { open[$0] }
+    }
+
+    private static func isForwarded(_ body: JSON) -> Bool {
+        if case .object(let fields) = body { fields["forwarded"] == .bool(true) } else { false }
     }
 
     /// 进度正文是「重新开始」时开的是第几轮;别的进度为 nil

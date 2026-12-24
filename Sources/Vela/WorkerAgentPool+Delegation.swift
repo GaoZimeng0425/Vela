@@ -28,6 +28,9 @@ extension WorkerAgentPool {
             return .failure("没有派出去:路由表里没有这条(\(type) → \(kind),以及结果回到 \(handle.nodeID))")
         }
         guard let child = freshTaskID() else { return .failure("发不出不重复的任务号,稍后再试") }
+        // 查路由那两下是等过的,这当口派活方可能被停了或已经收场。从这里到记下级之间不能再有 await:
+        // 记下之后来的停止,连带停会找到这件下级
+        guard dispatchHandle(of: parent) != nil, !isStopping(parent) else { return .failure("现在派不了(这一次运行正在收场)") }
         delegations.adopt(child, kind: kind, by: parent)
         let event = SourceEvent(id: "\(child):dispatch", type: type, subject: child, summary: String(instruction.prefix(80)),
                                 body: .object(["instruction": .string(instruction), "by": .string(parent)]))
@@ -50,9 +53,10 @@ extension WorkerAgentPool {
         guard await handle.canDeliver(type: type, to: kind) else { return .failure("没有发出去:路由表里没有这条(\(type) → \(kind))") }
         let event = SourceEvent(id: "\(target):stop:\(UUID().uuidString.prefix(8))", type: type, subject: target,
                                 summary: "已发出停止:任务 \(target)", body: .object(["by": .string(parent)]))
-        delegations.stoppedByParent.insert(target)
+        // 只记自己直接派的:停的是孙子时,等着它的那件中间任务并不知道,得告诉它
+        if delegations.parents[target] == parent { delegations.marks[target, default: RoundMarks()].stoppedByParent = true }
         guard await handle.emit(event) != nil else {
-            delegations.stoppedByParent.remove(target)
+            delegations.marks[target]?.stoppedByParent = false
             return .failure("没有发出去(事件没记下)")
         }
         return .success("已发出停止:任务 \(target)")
@@ -162,7 +166,7 @@ extension WorkerAgentPool {
 
     /// 结果事件的收件人:连带停下的谁也不叫醒
     func resultRecipient(of taskID: String) -> String? {
-        delegations.cascaded.remove(taskID) != nil ? nil : openAncestor(of: taskID)
+        delegations.marks[taskID]?.cascaded == true ? nil : openAncestor(of: taskID)
     }
 
     /// 「没送到」:发话的就是派活方时回给它,否则照旧给主 Agent
@@ -198,7 +202,7 @@ extension WorkerAgentPool {
 
     /// 派活方自己停的那件收场了:不用告诉它;它在等而且没别的可等,就交它最后那份结果
     private func silenced(_ event: SourceEvent, for recipient: String) -> Bool {
-        guard let taskID = event.subject, delegations.stoppedByParent.remove(taskID) != nil else { return false }
+        guard let taskID = event.subject, delegations.marks[taskID]?.stoppedByParent == true else { return false }
         let fields = MainAgentPort.fields(event.body)
         guard event.type == "task.failed", fields["reason"] == "stopped", fields["stoppedBy"] == nil else { return false }
         settle(recipient)
@@ -252,7 +256,7 @@ extension WorkerAgentPool {
 
     /// 收件的任务收场了:沿派活链往上再交一次(看板不认带 `forwarded` 的,不重复记账);整棵一起停掉的到此为止
     private func forward(_ event: SourceEvent, emit: EmitHandle, past recipient: String) {
-        guard !delegations.cascadeStopped.contains(recipient), case .object(var body) = event.body else { return }
+        guard delegations.marks[recipient]?.cascadeStopped != true, case .object(var body) = event.body else { return }
         body["to"] = nil
         body["toKind"] = nil
         body["forwarded"] = .bool(true)
@@ -278,7 +282,14 @@ extension WorkerAgentPool {
         delegations.unarrivedKinds[taskID] = nil
         delegations.chains[rootSeq, default: 0] += 1
         if delegations.chains[rootSeq] == Self.chainReminderCount { onLongChain?(Self.chainReminderCount) }
-        return delegations.stoppedBeforeArrival.removeValue(forKey: taskID)
+        return delegations.marks[taskID]?.stoppedBeforeArrival
+    }
+
+    /// 做完了、但派活方捎的话还在路上:记成停过,话到了不再开一轮
+    func haltBeforeNoticeArrives(_ taskID: String) {
+        guard !isActive(taskID), delegations.noticesInTransit[taskID, default: 0] > 0, var past = lastEnd(of: taskID) else { return }
+        past.halt = .stopped
+        ended[taskID] = past
     }
 
     func stopDescendants(of taskID: String) {
