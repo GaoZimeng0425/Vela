@@ -489,11 +489,14 @@ public struct CallWillExecute: LoopEvent, Equatable {
     /// 这是这一步的第几个调用(按模型给的顺序)
     public let index: Int
     public let call: ToolCall
+    /// 插队格里有没有还没读的话(下一个步边界才读)。同时跑的那一批不看,一律 false
+    public let hasSteer: Bool
 
-    public init(step: Int, index: Int, call: ToolCall) {
+    public init(step: Int, index: Int, call: ToolCall, hasSteer: Bool = false) {
         self.step = step
         self.index = index
         self.call = call
+        self.hasSteer = hasSteer
     }
 
     public static let name = "tools/pre-execute"

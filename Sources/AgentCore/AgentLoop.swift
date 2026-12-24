@@ -113,7 +113,7 @@ public struct AgentLoop: Sendable {
     /// 产品里两类 Agent 都不传;只有基准(`AgentBench`)与测试传值,到了按 `hitStepLimit` 收口
     private let maxSteps: Int?
     /// 一步里最多几个调用同时跑(ADR-0026 第 7 节):工具声明了能同时跑的、与同组的一起跑,超出排队
-    public static let concurrentCallLimit = 4
+    public static let concurrentCallLimit = 10
     /// 这次运行的收件口(命令外壳,归会话长住;ADR-0033 第 11.2 节):运行中从它的 next-step 格读插队。
     /// nil = 不收运行中的新输入
     private let inbox: SessionCore.AgentInbox?
@@ -828,7 +828,7 @@ public struct AgentLoop: Sendable {
                         var executed = false
                         var milliseconds: Int64?
                         do {
-                            let result = try await perform(call, step: number, at: index, executed: &executed,
+                            let result = try await perform(call, step: number, at: index, hasSteer: hasSteer, executed: &executed,
                                                            session: session, turn: turn, milliseconds: &milliseconds)
                             try await take(call, result: result, delivered: executed, step: number, milliseconds: milliseconds)
                             if executed { lastToolOK = result.ok }
@@ -1040,9 +1040,9 @@ extension AgentLoop {
     /// 挂钩拦下的交回拦下的结果(没有送进执行器,日志里也没有这次调用)。其余的错原样抛,由调用处补配对。
     /// 送进执行器之前记一条 `tool/call`、过一个检查点(排不出去就不执行)。
     /// 同一步里同时跑的几个调用各调各的(ADR-0026 第 7 节):不碰历史,只往日志追加与播报
-    func perform(_ call: ToolCall, step number: Int, at index: Int, executed: inout Bool,
+    func perform(_ call: ToolCall, step number: Int, at index: Int, hasSteer: Bool = false, executed: inout Bool,
                  session: SessionLog, turn: Int, milliseconds: inout Int64?) async throws -> ToolResult {
-        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
+        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call, hasSteer: hasSteer))
         if let refused = verdict.result { return refused }
         try Task.checkCancellation() // 执行前打断:本调用与同批余下都要配对(工单 13)
         try await events.emit(Executing(step: number, call: call))

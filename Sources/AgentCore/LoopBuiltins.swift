@@ -35,29 +35,44 @@ public struct TailHook {
 /// 执行它,后面的不执行,回「未执行:一步只做一个会改屏幕的动作」;排在它前面的照常执行。
 /// 不用看最新屏幕的调用里,声明了能同时跑的与同组的一起跑(`runTogether`,循环最多让 `AgentLoop.concurrentCallLimit` 个同时),
 /// 其余的挨个执行。一个失败不拦其余的。
+/// 普通命令(`run_script`,认不出会动界面的)的声明虽是要看最新屏幕,这里不算会改屏幕的动作,几条按顺序挨个执行(2026-12-24)。
+/// 但命令可能改了屏幕(如 `open -a`),所以排了命令之后,这一步不再做会改屏幕的动作:它与它后面的都不执行。
+/// 排着的命令还没轮到时收到插话,剩下的命令不执行(挂在「调用执行前」):让模型先读到那句话再决定
 /// 工具的声明取自事件带来的目录声明,目录里没有的按默认(要看、不能并行)。
 /// 注册要排在空转识别后面:空转识别先拦下同参数重复的调用,前面定下的这里不再改
 public struct CallRule {
     /// 排在会改屏幕的动作后面的调用回喂的话
     static let afterScreenAction = "未执行:一步只做一个会改屏幕的动作"
+    /// 前面排了命令、轮到会改屏幕的动作时回喂的话
+    static let afterCommand = "未执行:同一步里前面排了命令,屏幕可能变了——看过最新屏幕再做这个动作"
+    /// 排着的命令轮到之前收到插话时回喂的话
+    static let afterSteer = "未执行:刚收到新的话,先看过再决定要不要跑这条命令"
 
     @discardableResult
     public init(_ events: LoopEvents) {
         events.on("调用规则") { (event: PlanCalls) -> CallPlan in
             var verdicts: [Int: CallVerdict] = [:]
             var screenAction = false
+            var ranCommand = false
             for index in event.calls.indices {
                 let declaration = event.declaration(at: index)
                 if screenAction {
                     verdicts[index] = .skip(ToolResult(effect: .refused, detail: Self.afterScreenAction))
+                } else if ScriptCommand.isPlain(event.calls[index]) {
+                    ranCommand = true
+                    verdicts[index] = .run
                 } else if declaration.needsFreshObservation {
                     screenAction = true
-                    verdicts[index] = .run
+                    verdicts[index] = ranCommand ? .skip(ToolResult(effect: .refused, detail: Self.afterCommand)) : .run
                 } else {
                     verdicts[index] = declaration.runsConcurrently ? .runTogether : .run
                 }
             }
             return CallPlan(of: event.calls.count, verdicts: verdicts)
+        }
+        events.on("调用规则") { (event: CallWillExecute) -> CallBlock in
+            guard event.index > 0, event.hasSteer, ScriptCommand.isPlain(event.call) else { return .noOpinion }
+            return .block(detail: Self.afterSteer)
         }
     }
 }
@@ -67,7 +82,8 @@ public struct CallRule {
 ///   (ADR-0024 4.4 第 8 条;2026-12-17 从循环里挪进来,行为不变);
 /// - **同参数重复**:工具名 + 参数(排好键)与上一次执行的调用相同,执行到 `repeatLimit` 次为止,再发在调用编排上拦下;
 ///   被拦的归「连着被拦」,之后走那一路收口;
-/// - **连续失败**:同一个工具连着失败 `repeatLimit` 次,中间没执行别的工具,收口。
+/// - **连续失败**:同一个工具连着失败 `repeatLimit` 次,中间没执行别的工具,收口。同一步里的几次失败算一次:
+///   几个调用一起发出去时模型还没看到第一个的报错,没有机会换做法。
 ///
 /// 只数真执行了的调用;中间执行了别的工具、或读进用户的话,都从零重数——纠正了方向,给新做法机会。
 /// 收口之后照 ADR-0026 第 6 节收尾一问(由挂在「一轮收尾」上的挂钩发)。最多空转 6 步(同参数执行 3 步 + 被拦 3 步)。
@@ -157,6 +173,8 @@ public final class SpinDetection: Sendable {
                 let blockedByRepeat = repeatBlocked
                 repeatBlocked = false
                 if let step, !step.isEmpty {
+                    /// 这一步里已经记过一次失败的工具
+                    var failed: Set<String> = []
                     for outcome in step where outcome.delivered && outcome.result.effect != .refused {
                         // 轮询类工具不算同参数重复,它还隔开了前后两个相同的调用;连续失败照数
                         if SpinDetection.pollingTools.contains(outcome.call.name) {
@@ -169,11 +187,15 @@ public final class SpinDetection: Sendable {
                         if outcome.result.ok {
                             failing = nil
                             failures = 0
-                        } else if failing == outcome.call.name {
-                            failures += 1
                         } else {
-                            failing = outcome.call.name
-                            failures = 1
+                            let tool = outcome.call.name
+                            if failing != tool {
+                                failing = tool
+                                failures = 1
+                            } else if !failed.contains(tool) {
+                                failures += 1
+                            }
+                            failed.insert(tool)
                         }
                     }
                     // 只有真的送进了执行器、效果又不是被拦的才算执行过
