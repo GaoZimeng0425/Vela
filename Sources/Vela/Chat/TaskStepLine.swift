@@ -16,6 +16,7 @@ struct TaskStepLine: View {
     let toggle: () -> Void
 
     @State private var read: Read?
+    @Environment(\.disclosureMotion) private var motion
 
     /// 点开着的时候,这一步走到哪了一变就重读
     private struct Reading: Equatable {
@@ -53,7 +54,7 @@ struct TaskStepLine: View {
             let usage = await actions.stepUsage(journalID, callID)
             guard !Task.isCancelled else { return }
             // 读到了才有的那几行,也照开合的样子长出来
-            Disclosure.animate { read = Read(record: record, usage: usage) }
+            Disclosure.animate(in: motion) { read = Read(record: record, usage: usage) }
         }
     }
 

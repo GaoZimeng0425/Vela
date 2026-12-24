@@ -14,15 +14,23 @@ enum Disclosure {
     /// 此刻开始的开合走完的时刻;没有动画为 nil
     static var end: ContinuousClock.Instant? { ReducedMotion.isOn() ? nil : .now + .seconds(DesignTokens.Motion.stateChangeDuration) }
 
-    /// 最近一次开合走完的时刻
-    private static var movingUntil: ContinuousClock.Instant?
-    /// 有开合正在走。任务小窗靠它决定高度是跟着内容一起变,还是照新来的步骤直接到位
-    static var isMoving: Bool { movingUntil.map { .now < $0 } ?? false }
-
-    static func animate(_ change: () -> Void) {
-        movingUntil = end
+    /// `motion`:这扇窗口记着自己的开合的,替它记一笔
+    static func animate(in motion: DisclosureMotion?, _ change: () -> Void) {
+        motion?.movingUntil = end
         withAnimation(animation, change)
     }
+}
+
+/// 一扇窗口自己的开合正不正在走。任务小窗的高度要跟着内容一起变,才放一个(FloatingWindowFit);不放的窗口照样开合
+@MainActor
+final class DisclosureMotion {
+    fileprivate var movingUntil: ContinuousClock.Instant?
+    var isMoving: Bool { movingUntil.map { .now < $0 } ?? false }
+}
+
+extension EnvironmentValues {
+    /// 这扇窗口记自己开合的地方;没放为 nil
+    @Entry var disclosureMotion: DisclosureMotion?
 }
 
 /// 开合用的箭头:收着朝右,展开原地转 90 度
@@ -42,9 +50,10 @@ struct DisclosureChevron: View {
 struct DisclosureButton<Label: View>: View {
     let toggle: () -> Void
     @ViewBuilder let label: Label
+    @Environment(\.disclosureMotion) private var motion
 
     var body: some View {
-        Button { Disclosure.animate(toggle) } label: { label }
+        Button { Disclosure.animate(in: motion, toggle) } label: { label }
             .buttonStyle(.plain)
     }
 }

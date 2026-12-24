@@ -186,10 +186,10 @@ final class ChatWindowApprovalProbe {
 
     /// 等按钮接点击、位置也不再动了(前一处开合走完)再点
     func clickWhenReady(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        // 主线程排着队时动画会晚走:连着几眼按钮的位置与列表的内容高都没变,才算停稳
+        // 连着几眼按钮的位置与列表的内容高都没变,才算停稳
         var looks: [CGRect] = []
         await settles(sourceLocation: sourceLocation) {
-            guard let now = item(text), now.isEnabled, !Disclosure.isMoving else { return false }
+            guard let now = item(text), now.isEnabled else { return false }
             looks.append(CGRect(origin: now.frame.origin, size: CGSize(width: now.frame.width, height: list?.documentView?.frame.height ?? 0)))
             return looks.count >= 4 && Set(looks.suffix(4).map(\.debugDescription)).count == 1
         }

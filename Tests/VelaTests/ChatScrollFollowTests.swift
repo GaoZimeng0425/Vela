@@ -239,6 +239,19 @@ struct ChatScrollFollowTests {
         #expect(later == .realign(againLater: false))
     }
 
+    @Test("收起一张任务卡:里面点开着的步骤跟着看不见了,一起算收起,接着追;别的卡里点开的不算")
+    func closingACardClosesWhatIsInside() {
+        var scroll = ChatScrollFollow()
+        scroll.historyOpened("task-1")
+        scroll.historyOpened("task-1/step-3")
+        scroll.historyClosed("task-1")
+        #expect(scroll.follows)
+        scroll.historyOpened("task-1")
+        scroll.historyOpened("task-10/step-3")
+        scroll.historyClosed("task-1")
+        #expect(!scroll.follows)
+    }
+
     @Test("点开的过程还没全收起来(一轮里还开着一个工具组):不追;全收起来才追")
     func historyCountsEverythingTheUserOpened() {
         var scroll = ChatScrollFollow()

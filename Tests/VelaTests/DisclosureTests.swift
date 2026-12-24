@@ -97,6 +97,49 @@ struct DisclosureTests {
         }
     }
 
+    @Test("在任务卡里点开一步:列表停在最末也不挪,点的那一行留在原处,输出从它下面长出来", arguments: [false, true])
+    func openedStepStaysPut(reduced: Bool) async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        ReducedMotion.isOn = { reduced }
+        let steps = (1...14).map { Step(tool: "run_script", note: "退出码 0", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }
+        let feed = ChatFeed()
+        feed.updateTask(.init(taskID: "t1", kind: "desktop", instruction: "整理截图", stage: .completed, steps: steps, journalID: "j1"))
+        let kinds = (0..<40).map { ChatFeed.Kind.notice("前文第 \($0) 行") } + [.user("整理一下", .text), .task(taskID: "t1")]
+        feed.messages = kinds.enumerated().map { .init(id: $0.offset + 1, kind: $0.element, mark: nil) }
+        let output = (1...40).map { "输出第 \($0) 行" }.joined(separator: "\n")
+        try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: { _, _ in .init(input: "$ ls", output: output) }) { probe in
+            try await probe.clickWhenReady(Self.title + ",已收起")
+            let closed = "已执行,第 12 步,已收起", opened = "已执行,第 12 步,已展开"
+            let list = try #require(probe.list)
+            var before: [CGFloat] = []
+            await probe.settles { // 展开走完了再滚
+                before.append(list.documentView?.frame.height ?? 0)
+                return probe.item(closed) != nil && before.count > 6 && Set(before.suffix(6)).count == 1
+            }
+            probe.scroll(list, to: .maxY) // 翻到最末看最新几步:列表这时又跟着底了
+            let end = list.contentView.bounds.minY
+            let rested = ContinuousClock.now + ChatScrollFollow.idleAfter + .milliseconds(100) // 手离开列表了:刚滚完那一会儿它本来就不补位
+            await probe.settles { .now > rested }
+            var rows: [CGFloat] = [], offsets: [CGFloat] = [], contents: [CGFloat] = []
+            @MainActor func look() -> Bool {
+                guard let row = probe.item(opened) ?? probe.item(closed) else { return false }
+                rows.append(row.frame.minY)
+                offsets.append(list.contentView.bounds.minY)
+                contents.append(list.documentView?.frame.height ?? 0)
+                return true
+            }
+            #expect(look() && offsets == [end]) // 点之前先量一眼:列表要是会挪,第一拍就挪了
+            probe.click(try #require(probe.item(closed)))
+            await probe.settles {
+                look() && probe.item(opened) != nil && contents.count > 12 && Set(contents.suffix(8)).count == 1 && contents.last != contents.first
+            }
+            print("DISCLOSURE|卡里一步|减弱 \(reduced)|行 \(rows)|偏移 \(offsets)|内容高 \(contents)")
+            let moved = (rows.max() ?? 0) - (rows.min() ?? 0), scrolled = (offsets.max() ?? 0) - (offsets.min() ?? 0)
+            #expect(moved == 0 && scrolled == 0, "行挪了 \(moved),列表滚了 \(scrolled)")
+        }
+    }
+
     @Test("系统开了「减弱动态效果」:没有动画,点一下当场到位;没开就用 state-change 那一条")
     func reduceMotionJumps() async throws {
         let system = ReducedMotion.isOn

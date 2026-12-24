@@ -191,7 +191,7 @@ extension DisclosureTests {
             let window = try #require(panel.floatingWindow("a"))
             let closed = "已看屏幕,第 1 步,已收起", opened = "已看屏幕,第 1 步,已展开"
             @MainActor func item(_ text: String) -> ChatWindowApprovalProbe.Item? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text } }
-            // 停稳了才算收着的高:别的窗口此刻也在开合的话,刚打开时的定高同样走动画(200 毫秒)
+            // 停稳了才算收着的高
             var looks: [CGFloat] = []
             await panels.settles(window) {
                 looks.append(window.frame.height)
@@ -221,6 +221,91 @@ extension DisclosureTests {
                 }
                 #expect(reduced ? midway == 0 : midway > 0)
             }
+        }
+    }
+
+    /// 用户拉大小:系统先说开始,拉到多大是多大,再说结束
+    private func drag(_ window: NSWindow, to height: CGFloat) {
+        NotificationCenter.default.post(name: NSWindow.willStartLiveResizeNotification, object: window)
+        window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - height, width: window.frame.width, height: height), display: true)
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+    }
+
+    /// 接下来 400 毫秒(开合的两倍长)里窗口有过哪几种高
+    private func heights(of window: NSWindow) async -> Set<CGFloat> {
+        var seen: Set<CGFloat> = []
+        let start = ContinuousClock.now
+        _ = await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(8)) {
+            seen.insert(window.frame.height)
+            return .now - start > .milliseconds(400)
+        }
+        return seen
+    }
+
+    @Test("别的窗口正在开合时,这扇小窗换高度照旧一步到位;用户紧接着拉大小,往后照他的")
+    func othersFoldingIsNotOurs() async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        ReducedMotion.isOn = { false }
+        let panels = TaskPanelWindowTests()
+        try await panels.withPanel([panels.task("甲", steps: 3), panels.task("乙", steps: 3, id: "b")]) { feed, panel in
+            let window = try #require(panel.floatingWindow("a")), other = try #require(panel.floatingWindow("b"))
+            let row = "已看屏幕,第 1 步,已收起"
+            @MainActor func item(_ window: NSWindow) -> ChatWindowApprovalProbe.Item? { ChatWindowApprovalProbe.items(in: window).first { $0.text == row } }
+            for one in [window, other] { await panels.settles(one) { item(one)?.isEnabled == true && one.frame.height < 200 } }
+            #expect(await heights(of: window).count == 1)
+            let short = window.frame.height
+
+            ChatWindowApprovalProbe.click(try #require(item(other)), in: other)
+            feed.updateTask(panels.task("甲", steps: 5))
+            var seen: [CGFloat] = []
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(1)) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                seen.append(window.frame.height)
+                return window.frame.height != short
+            })
+            #expect(window.frame.height >= short + 2 * ActivityMetrics.minHitHeight, "\(seen)") // 头一次变就到了,没有途中
+            drag(window, to: 500)
+            #expect(await heights(of: window) == [500])
+            feed.updateTask(panels.task("甲", steps: 1))
+            #expect(await heights(of: window) == [500])
+        }
+    }
+
+    @Test("这扇小窗自己开合到一半,用户拉大小:停在他拉到的高,不再改回去,往后照他的")
+    func draggingWinsOverTheFold() async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        ReducedMotion.isOn = { false }
+        let panels = TaskPanelWindowTests()
+        try await panels.withPanel([panels.task("甲", steps: 3)]) { feed, panel in
+            let window = try #require(panel.floatingWindow("a"))
+            let closed = "已看屏幕,第 1 步,已收起", opened = "已看屏幕,第 1 步,已展开"
+            @MainActor func item(_ text: String) -> ChatWindowApprovalProbe.Item? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text } }
+            await panels.settles(window) { item(closed)?.isEnabled == true && window.frame.height < 200 }
+            var ends: Set<CGFloat> = []
+            // 先开合一个来回,记下两头的高;再点开,一离开收着的高就拉。机器忙时一拍都没赶上的,收起来重来
+            for text in [closed, opened] {
+                ChatWindowApprovalProbe.click(try #require(item(text)), in: window)
+                await panels.settles(window) { item(text) == nil }
+                _ = await heights(of: window)
+                ends.insert(window.frame.height)
+            }
+            #expect(ends.count == 2)
+            var midway = false
+            for _ in 1...6 where !midway {
+                ChatWindowApprovalProbe.click(try #require(item(closed)), in: window)
+                _ = await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(1)) { window.frame.height != ends.min() }
+                midway = !ends.contains(window.frame.height)
+                guard !midway else { break }
+                ChatWindowApprovalProbe.click(try #require(item(opened)), in: window)
+                await panels.settles(window) { window.frame.height == ends.min() }
+            }
+            #expect(midway, "一次都没赶上途中")
+            drag(window, to: 500)
+            #expect(await heights(of: window) == [500])
+            feed.updateTask(panels.task("甲", steps: 1))
+            #expect(await heights(of: window) == [500])
         }
     }
 }

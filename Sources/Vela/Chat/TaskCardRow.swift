@@ -45,9 +45,9 @@ struct TaskCardRow: View {
     let actions: ChatTaskActions
     /// 等放行时卡上出不出按钮。对话窗口的列表里不出:要答的都在盖住输入卡片的审批卡上(ApprovalCover),卡上只留徽标
     let offersApproval: Bool
-    /// 点开、收起这张卡的时候说一声(参数是点开没有)。对话窗口借它让列表停住——点开是看历史,列表要是接着跟,
-    /// 展开的这一片会把列表拽到底(见 ChatScrollFollow.historyOpened);任务面板的列表与分列不传
-    let onExpansionChange: ((Bool) -> Void)?
+    /// 点开、收起这张卡或卡里某一步的时候说一声(这一处的记号、点开没有;卡里的记号在卡的后面加「/」)。对话窗口借它让列表停住——
+    /// 点开是看历史,列表要是接着跟,展开的这一片会把列表拽到底(见 ChatScrollFollow.historyOpened);任务面板的列表与分列不传
+    let onExpansionChange: ((String, Bool) -> Void)?
     /// 卡上的用量一行从这里读(会话层的 `TaskEntry` 没有用量;桥转交看板的卡时另记一份)
     @ObservedObject var usageFeed: TaskUsageFeed
 
@@ -56,7 +56,7 @@ struct TaskCardRow: View {
     @State private var titleIsCut = false
 
     init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, usageFeed: TaskUsageFeed = .shared,
-         offersApproval: Bool = true, onExpansionChange: ((Bool) -> Void)? = nil) {
+         offersApproval: Bool = true, onExpansionChange: ((String, Bool) -> Void)? = nil) {
         self.taskID = taskID
         self.entry = entry
         self.actions = actions
@@ -71,7 +71,7 @@ struct TaskCardRow: View {
                 DisclosureButton {
                     let opens = !expanded
                     expanded = opens
-                    onExpansionChange?(opens)
+                    onExpansionChange?(historyKey, opens)
                 } label: { titleLine }
                     .accessibilityLabel(spokenSummary)
                 TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop)
@@ -81,8 +81,10 @@ struct TaskCardRow: View {
                 ApprovalBar(taskID: taskID, approvals: approvals)
             }
             if expanded {
-                TaskCardDetails(taskID: taskID, entry: entry, actions: actions, usageFeed: usageFeed, showsInstruction: titleIsCut)
-                    .transition(.opacity)
+                TaskCardDetails(taskID: taskID, entry: entry, actions: actions, usageFeed: usageFeed, showsInstruction: titleIsCut) { key, open in
+                    onExpansionChange?("\(historyKey)/\(key)", open)
+                }
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 10)
@@ -93,6 +95,8 @@ struct TaskCardRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: entry?.journalID) { actions.backfill(taskID) }
     }
+
+    private var historyKey: String { "task-\(taskID)" }
 
     /// 标题那一行读屏念的一句:说明、状态、当前这一步、展开没有
     var spokenSummary: String {

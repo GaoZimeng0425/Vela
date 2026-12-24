@@ -42,7 +42,7 @@ struct ChatScrollFollow {
     private(set) var sentID: Int?
     /// 列表是不是该停在最末(该在的位置)
     private(set) var follows = true
-    /// 用户点开、还没收起的过程(一轮的过程、一个工具组、一张任务卡),按传入的记号记
+    /// 用户点开、还没收起的过程(一轮的过程、一个工具组、一张任务卡、一步),按传入的记号记
     private var openedHistory: Set<String> = []
     /// 有没有哪一处是在列表停在最末的时候点开的:有的话,全收起来之后接着追。之后用户自己往上翻走了就不追了
     private var followsWhenHistoryOpened = false
@@ -118,9 +118,9 @@ struct ChatScrollFollow {
     }
 
     /// 用户收起了点开的一处。全收起来、而且点开之前是停在最末的,接着追——收起之后内容缩短,离最末还差一截
-    /// (看的过程里回复来了)也回到最末。点开之后往上翻走了的不追。`foldingUntil`:收起的动画走到什么时候,走完之前不补
+    /// (看的过程里回复来了)也回到最末。点开之后往上翻走了的不追。它里面点开着的(记号是它的后面加「/」)跟着看不见了,一起算收起。`foldingUntil`:收起的动画走到什么时候,走完之前不补
     mutating func historyClosed(_ key: String, foldingUntil end: ContinuousClock.Instant? = nil) {
-        openedHistory.remove(key)
+        openedHistory = openedHistory.filter { $0 != key && !$0.hasPrefix(key + "/") }
         foldingUntil = end
         if openedHistory.isEmpty, followsWhenHistoryOpened {
             follows = true
