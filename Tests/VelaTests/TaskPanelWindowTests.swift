@@ -9,13 +9,13 @@ import TestWaits
 @MainActor
 @Suite("任务小窗", .serialized, .timeLimit(.minutes(2)))
 struct TaskPanelWindowTests {
-    private func task(_ instruction: String, steps: Int, id: String = "a") -> ChatFeed.TaskEntry {
+    fileprivate func task(_ instruction: String, steps: Int, id: String = "a") -> ChatFeed.TaskEntry {
         .init(taskID: id, kind: "desktop", instruction: instruction, stage: .running, worker: "desktop",
               steps: (0..<steps).map { .init(tool: "look", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }, journalID: "j", dispatchedAt: 1)
     }
 
-    private func withPanel(_ tasks: [ChatFeed.TaskEntry], approvals: TaskCardApprover? = nil,
-                           _ body: @MainActor (ChatFeed, TaskPanelController) async throws -> Void) async throws {
+    fileprivate func withPanel(_ tasks: [ChatFeed.TaskEntry], approvals: TaskCardApprover? = nil,
+                               _ body: @MainActor (ChatFeed, TaskPanelController) async throws -> Void) async throws {
         _ = NSApplication.shared
         let suite = "vela.tests.floating.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -35,7 +35,7 @@ struct TaskPanelWindowTests {
         }
     }
 
-    private func settles(_ window: NSWindow, _ what: Comment? = nil, _ condition: @MainActor () -> Bool) async {
+    fileprivate func settles(_ window: NSWindow, _ what: Comment? = nil, _ condition: @MainActor () -> Bool) async {
         #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) {
             window.contentView?.layoutSubtreeIfNeeded()
             return condition()
@@ -81,42 +81,6 @@ struct TaskPanelWindowTests {
             await settles(window, "内容变少了") { (list.documentView?.frame.height ?? .infinity) < 200 }
             try? await Task.sleep(for: .milliseconds(100)) // 等的是「没有发生」:高度要是会改,这会儿已经改了
             #expect(window.frame.height == 500)
-        }
-    }
-
-    @Test("点开、收起一步:窗口的高度与内容一起变,上沿一点不动,没有别的抖动;系统开了「减弱动态效果」就一步到位")
-    func heightMovesWithTheFold() async throws {
-        let system = ReducedMotion.isOn
-        defer { ReducedMotion.isOn = system }
-        try await withPanel([task("甲", steps: 3)]) { _, panel in
-            let window = try #require(panel.floatingWindow("a"))
-            let closed = "已看屏幕,第 1 步,已收起", opened = "已看屏幕,第 1 步,已展开"
-            @MainActor func item(_ text: String) -> ChatWindowApprovalProbe.Item? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text } }
-            await settles(window) { item(closed)?.isEnabled == true && window.frame.height < 200 }
-            let top = window.frame.maxY, short = window.frame.height
-            for reduced in [false, true] {
-                ReducedMotion.isOn = { reduced }
-                var midway = 0
-                for _ in 1...3 where midway == 0 {
-                    for (from, to) in [(closed, opened), (opened, closed)] {
-                        var frames = [window.frame]
-                        ChatWindowApprovalProbe.click(try #require(item(from)), in: window)
-                        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(8)) {
-                            frames.append(window.frame)
-                            let still = frames.suffix(30)
-                            guard item(to) != nil, still.count == 30, Set(still.map(\.height)).count == 1 else { return false }
-                            return (window.frame.height == short) == (to == closed)
-                        })
-                        let heights = frames.map(\.height)
-                        #expect(frames.allSatisfy { $0.maxY == top && $0.minX == frames[0].minX }, "\(frames.map(\.maxY))")
-                        #expect(to == opened ? heights == heights.sorted() : heights == heights.sorted(by: >), "\(heights)") // 只朝一个方向变
-                        midway += Set(heights).subtracting([heights[0], heights[heights.count - 1]]).count
-                        print("DISCLOSURE|小窗|减弱 \(reduced)|\(to)|\(heights.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
-                    }
-                    if reduced { break }
-                }
-                #expect(reduced ? midway == 0 : midway > 0)
-            }
         }
     }
 
@@ -213,5 +177,50 @@ struct TaskPanelWindowTests {
         #expect(fit(y: 500, height: 120, to: 200) == NSRect(x: 10, y: 420, width: 320, height: 200))
         #expect(fit(y: 60, height: 120, to: 260) == NSRect(x: 10, y: 50, width: 320, height: 260))
         #expect(fit(y: 20, height: 120, to: 260) == NSRect(x: 10, y: -120, width: 320, height: 260))
+    }
+}
+
+/// 放在「开合」这一套里:它与那一套都要临时换掉「减弱动态效果」这个全局开关,同一套里逐条跑才不会互相踩
+extension DisclosureTests {
+    @Test("小窗里点开、收起一步:窗口的高度与内容一起变,上沿一点不动,没有别的抖动;系统开了「减弱动态效果」就一步到位")
+    func heightMovesWithTheFold() async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        let panels = TaskPanelWindowTests()
+        try await panels.withPanel([panels.task("甲", steps: 3)]) { _, panel in
+            let window = try #require(panel.floatingWindow("a"))
+            let closed = "已看屏幕,第 1 步,已收起", opened = "已看屏幕,第 1 步,已展开"
+            @MainActor func item(_ text: String) -> ChatWindowApprovalProbe.Item? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text } }
+            // 停稳了才算收着的高:别的窗口此刻也在开合的话,刚打开时的定高同样走动画(200 毫秒)
+            var looks: [CGFloat] = []
+            await panels.settles(window) {
+                looks.append(window.frame.height)
+                return item(closed)?.isEnabled == true && window.frame.height < 200 && looks.count > 6 && Set(looks.suffix(6)).count == 1
+            }
+            let top = window.frame.maxY, short = window.frame.height
+            for reduced in [false, true] {
+                ReducedMotion.isOn = { reduced }
+                var midway = 0
+                for _ in 1...6 where midway == 0 {
+                    for (from, to) in [(closed, opened), (opened, closed)] {
+                        var frames = [window.frame]
+                        ChatWindowApprovalProbe.click(try #require(item(from)), in: window)
+                        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(8)) {
+                            frames.append(window.frame)
+                            let still = frames.suffix(30)
+                            guard item(to) != nil, still.count == 30, Set(still.map(\.height)).count == 1 else { return false }
+                            return (window.frame.height == short) == (to == closed)
+                        })
+                        let heights = frames.map(\.height)
+                        #expect(frames.allSatisfy { $0.maxY == top && $0.minX == frames[0].minX }, "\(frames.map(\.maxY))")
+                        #expect(to == opened ? heights == heights.sorted() : heights == heights.sorted(by: >), "\(heights)") // 只朝一个方向变
+                        midway += Set(heights).subtracting([heights[0], heights[heights.count - 1]]).count
+                        print("DISCLOSURE|小窗|减弱 \(reduced)|\(to)|\(heights.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
+                    }
+                    if reduced { break }
+                }
+                #expect(reduced ? midway == 0 : midway > 0)
+            }
+        }
     }
 }

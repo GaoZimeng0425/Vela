@@ -15,6 +15,8 @@ struct DisclosureTests {
     /// 途中的一拍:标题那一行(箭头那一格除外)与统计那一行画成什么样、下一张卡在哪
     private struct Beat {
         let title: [UInt8]
+        /// 标题写着点开之后的那句话时,它在哪;还没变过来是空的
+        let toggled: CGRect?
         let summary: CGRect
         let next: CGFloat
         /// 消息列表滚到哪儿、内容多高
@@ -35,32 +37,35 @@ struct DisclosureTests {
         return feed
     }
 
-    private func beat(_ probe: ChatWindowApprovalProbe, title: CGRect) throws -> Beat {
+    /// 每一拍都占着主线程,读屏的树只走一遍
+    private func beat(_ probe: ChatWindowApprovalProbe, title: CGRect, to: String) throws -> Beat {
         probe.refresh()
+        let items = probe.items
+        func frame(_ text: String) -> CGRect? { items.first { $0.text == text }?.frame }
         let view = try #require(probe.window.contentView)
-        let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: picture)
-        // 箭头那一格在转,从它右边起比;宽到卡的右边(徽标在里面)
-        let row = CGRect(x: title.minX + Disclosure.slot, y: title.minY, width: title.width - Disclosure.slot, height: title.height)
-        let scale = CGFloat(picture.pixelsWide) / view.bounds.width
-        let data = try #require(picture.bitmapData), step = picture.bitsPerPixel / 8
-        let pixels = (Int(row.minY * scale)..<Int(row.maxY * scale)).flatMap { y in
-            UnsafeBufferPointer(start: data + y * picture.bytesPerRow + Int(row.minX * scale) * step, count: Int(row.width * scale) * step)
+        // 箭头那一格在转,从它右边起比;宽到卡的右边(徽标在里面)。只画这一行
+        let row = CGRect(x: title.minX + Disclosure.slot, y: view.isFlipped ? title.minY : view.bounds.height - title.maxY,
+                         width: title.width - Disclosure.slot, height: title.height)
+        let picture = try #require(view.bitmapImageRepForCachingDisplay(in: row))
+        view.cacheDisplay(in: row, to: picture)
+        let data = try #require(picture.bitmapData)
+        let pixels = (0..<picture.pixelsHigh).flatMap { y in
+            UnsafeBufferPointer(start: data + y * picture.bytesPerRow, count: picture.pixelsWide * picture.bitsPerPixel / 8)
         }
         let list = try #require(probe.list)
-        return Beat(title: pixels, summary: try #require(probe.item(Self.stats)?.frame), next: try #require(probe.item(Self.next)?.frame.minY),
+        return Beat(title: pixels, toggled: frame(to), summary: try #require(frame(Self.stats)), next: try #require(frame(Self.next)?.minY),
                     offset: list.contentView.bounds.minY, content: list.documentView?.frame.height ?? 0)
     }
 
     /// 点一下标题,一拍一拍量到不再动为止
     private func toggle(_ probe: ChatWindowApprovalProbe, from: String, to: String) async throws -> [Beat] {
         let title = try #require(probe.item(from)?.frame)
-        var beats = [try beat(probe, title: title)]
+        var beats = [try beat(probe, title: title, to: to)]
         probe.click(try #require(probe.item(from)))
         var still = 0
         await probe.settles {
-            guard let now = try? beat(probe, title: title), probe.item(to)?.frame == title else { return false }
-            still = now.next == beats.last?.next && now.next != beats[0].next ? still + 1 : 0
+            guard let now = try? beat(probe, title: title, to: to), now.toggled == title else { return false }
+            still = now.next == beats.last?.next && now.content == beats.last?.content && now.next != beats[0].next ? still + 1 : 0
             beats.append(now)
             return still >= 5
         }
@@ -73,11 +78,12 @@ struct DisclosureTests {
         try await ChatWindowApprovalProbe.run(feed: feed(filler: filler)) { probe in
             await probe.settles { probe.item(Self.next) != nil && probe.item(Self.title + ",已收起")?.isEnabled == true }
             var midway = 0
-            // 机器忙的时候一拍要很久,一趟可能一拍都没赶上:最多走三个来回,赶上了就停;不动的那几样,每一拍都得成立
-            for _ in 1...3 where midway == 0 {
+            // 机器忙的时候一拍要很久,一趟可能一拍都没赶上:最多走六个来回,赶上了就停;不动的那几样,每一拍都得成立
+            for _ in 1...6 where midway == 0 {
                 for (from, to) in [(",已收起", ",已展开"), (",已展开", ",已收起")] {
                     let beats = try await toggle(probe, from: Self.title + from, to: Self.title + to)
                     let first = beats[0], last = try #require(beats.last)
+                    #expect(Set(first.title).count > 10) // 真画出了字,不是一片空的在比
                     #expect(beats.allSatisfy { $0.title == first.title }, "标题那一行变了 \(beats.filter { $0.title != first.title }.count) 拍")
                     #expect(beats.allSatisfy { $0.summary == first.summary }, "\(beats.map(\.summary))")
                     #expect(beats.allSatisfy { $0.offset == first.offset }, "列表滚了 \(beats.map(\.offset))")
