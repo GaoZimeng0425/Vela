@@ -33,12 +33,13 @@ struct SettingsWindowTests {
         #expect(window.styleMask.contains(.resizable))
     }
 
-    @Test("窗口缩到最小:边栏里每一页的名字都是全的,与拉宽后画出来一样长;内容区还有 460")
-    func sidebarFitsEveryTitle() async throws {
+    /// 右边装最宽的那一页「界面预览」:内容区比它要的窄,多出来的就从左右两边裁掉,字贴住边栏的分隔线
+    @Test("窗口缩到最小:边栏里每一页的名字都是全的,与拉宽后画出来一样长;「界面预览」页左右各空 24,一点没被裁")
+    func fitsEverythingAtItsNarrowest() async throws {
         let window = makeWindow()
         defer { window.close() }
         window.appearance = NSAppearance(named: .aqua) // 离屏画出来是深色的字、透明的底
-        let host = NSHostingController(rootView: SettingsColumns(page: .constant(.triggers)) { _ in Form { Text("内容") }.formStyle(.grouped) })
+        let host = NSHostingController(rootView: SettingsColumns(page: .constant(.preview)) { _ in PreviewSettingsPage() })
         host.sceneBridgingOptions = .toolbars
         window.contentViewController = host
         window.setContentSize(NSSize(width: 100, height: 460))
@@ -49,7 +50,15 @@ struct SettingsWindowTests {
         })
         let (split, list) = (try #require(splitView(in: window.contentView)), try #require(sidebar(in: window)))
         let narrow = split.arrangedSubviews[0].frame.width
-        #expect(window.frame.width - narrow >= 460, "窗口 \(window.frame.width),边栏 \(narrow)")
+        await ChatWindowApprovalProbe.reading {
+            @MainActor func samples() -> [CGRect] { ChatWindowApprovalProbe.items(in: window).filter { $0.text.hasSuffix("的样例") }.map(\.frame) }
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return samples().count == PreviewSettingsTests.sections.count
+            })
+            let cut = samples().filter { abs($0.minX - narrow - 24) > 1 || abs(window.frame.width - $0.maxX - 24) > 1 }
+            #expect(cut.isEmpty, "窗口 \(window.frame.width),边栏 \(narrow),样例的底板 \(cut)")
+        }
         let shown = try titleWidths(in: list)
         // 对照:窗口与边栏都拉宽,名字一定放得下
         window.setContentSize(NSSize(width: 1000, height: 460))

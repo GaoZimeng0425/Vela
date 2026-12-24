@@ -40,7 +40,7 @@ struct VelaApp: App {
                 .onAppear { SettingsWindow.bringToFront() }
                 .onDisappear { SettingsWindow.didClose() }
         }
-        .defaultSize(width: 640, height: 460)
+        .defaultSize(width: 688, height: 460)
         .defaultLaunchBehavior(.suppressed)
         .commands { MainMenuCommands(env: AppEnvironment.shared) }
     }

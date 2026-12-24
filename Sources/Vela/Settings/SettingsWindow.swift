@@ -103,8 +103,8 @@ struct SettingsColumns<Detail: View>: View {
             // 最窄也放得下最长的名字「Webhook 与定时」:系统的边栏图标大小选小、中、大时各要 144、162、178(macOS 27.3 实测)
             .navigationSplitViewColumnWidth(min: 180, ideal: 180, max: 240)
         } detail: {
-            // 边栏加宽不从内容区里挤:最窄 460,连边栏正好是窗口默认的 640
-            detail(page ?? .hotkeys).frame(minWidth: 460)
+            // 边栏加宽不从内容区里挤。最窄 508,是最宽的那一页「界面预览」自己要的,再窄左右的留白就被裁掉;连边栏正好是窗口默认的 688
+            detail(page ?? .hotkeys).frame(minWidth: 508)
         }
     }
 }
