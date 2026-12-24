@@ -100,7 +100,7 @@ struct TaskCardRow: View {
 
     /// 标题那一行读屏念的一句:说明、状态、当前这一步、展开没有
     var spokenSummary: String {
-        ["任务", entry?.instruction ?? taskID, entry?.stage.title ?? "状态未知",
+        ["任务", entry?.instruction ?? taskID, entry?.roundLabel ?? "", entry?.stage.title ?? "状态未知",
          entry?.currentStep.map { "当前:\(ActivityText(step: $0).line)" } ?? "", expanded ? "已展开" : "已收起"]
             .filter { !$0.isEmpty }.joined(separator: ",")
     }
@@ -115,6 +115,7 @@ struct TaskCardRow: View {
             if let worker = entry?.worker, worker != entry?.kind, entry?.stage.isFinished == false {
                 Text(worker).font(DesignTokens.Typography.caption).lineLimit(1)
             }
+            RoundMark(label: entry?.roundLabel)
             StageBadge(stage: entry?.stage).fixedSize() // 卡窄的时候徽标不许折成两行
         }
         .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
@@ -156,6 +157,21 @@ private struct TaskCardSummaryLine: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(stats.text)
                 .transition(.opacity)
+        }
+    }
+}
+
+/// 接着做过的任务标「第 N 轮」,写在状态徽标旁边;第一轮什么都不出
+struct RoundMark: View {
+    let label: String?
+
+    var body: some View {
+        if let label {
+            Text(label)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(SurfaceColors.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
         }
     }
 }

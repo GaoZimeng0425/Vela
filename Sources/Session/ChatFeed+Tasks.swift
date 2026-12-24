@@ -77,10 +77,13 @@ extension ChatFeed {
         /// 派出与结束的时刻(看板上卡的时刻,取自事件;任务面板按它排先后)
         public var dispatchedAt: TimeInterval?
         public var endedAt: TimeInterval?
+        /// 第几轮(结束后接着做一次加一)
+        public var round: Int
 
         public init(taskID: String, kind: String?, instruction: String, stage: Stage, worker: String? = nil,
                     steps: [Step] = [], conclusion: String? = nil, failure: String? = nil, journalID: String? = nil,
-                    dispatchedAt: TimeInterval? = nil, endedAt: TimeInterval? = nil) {
+                    dispatchedAt: TimeInterval? = nil, endedAt: TimeInterval? = nil, round: Int = 1) {
+            self.round = round
             self.taskID = taskID
             self.kind = kind
             self.instruction = instruction
@@ -93,6 +96,9 @@ extension ChatFeed {
             self.dispatchedAt = dispatchedAt
             self.endedAt = endedAt
         }
+
+        /// 卡上标的轮次;第一轮不标
+        public var roundLabel: String? { round > 1 ? "第 \(round) 轮" : nil }
 
         /// 当前这一步:在跑的那一步,两步之间(模型在想)是刚走完的那一步;任务结束了就没有
         public var currentStep: Step? {
