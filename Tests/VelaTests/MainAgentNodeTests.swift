@@ -42,7 +42,7 @@ struct MainAgentNodeTests {
 
     func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
                  store: EventStore = EventStore.inMemory(), sessions: AgentSessions = AgentSessions(),
-                 skills: MainAgentSkills? = nil, mainApprovals: TaskCardApprover? = nil,
+                 skills: MainAgentSkills? = nil, mainApprovals: TaskCardApprover? = nil, maxSteps: Int? = nil,
                  before: (EventHub) async -> Void = { _ in }) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -72,7 +72,7 @@ struct MainAgentNodeTests {
         // 给了放行中心的:主 Agent 另有一个要放行的执行工具
         let mainTools: any ToolExecuting = mainApprovals == nil ? tools : WithShell(base: tools)
         let main = MainAgentRunner(model: mainModel, tools: mainTools, status: Panel(), sessions: sessions, feed: feed,
-                                   context: InFlightTasksContext(board: board), approvals: mainApprovals,
+                                   context: InFlightTasksContext(board: board), maxSteps: maxSteps, approvals: mainApprovals,
                                    permissions: mainApprovals == nil ? nil : PermissionState(mode: .standard))
         main.onRunningChanged = { _ in signal.fire() }
         // 与组装根的次序一样(AgentAssembly.start):先接回上一场对话,再建口、接上,收件口里有排着的就开始处理
@@ -114,6 +114,21 @@ struct MainAgentNodeTests {
         #expect(rig.tools.specs.map(\.name) == ["dispatch_task", "stop_task", "search_history", "save_note"])
         #expect(rig.tools.specs[0].description.contains("desktop"))
         #expect(rig.tools.specs[0].description.contains("rewrite"))
+    }
+
+    @Test("系统插话到得太晚、自己单开一轮:那一轮照样派得出活(用最近一条输入的句柄)")
+    func dispatchInNoticeOnlyTurn() async throws {
+        // 步数上限 1:第一轮到墙时没读的插话挪进排队格,自己开一轮
+        let mainModel = Model([Self.call("search_history", ["query": "x"]), WorkerAgentPoolTests.say("到上限了"),
+                               Self.dispatch("desktop", "修好 MCP"), WorkerAgentPoolTests.say("派了")], holding: [1])
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("好了")]), maxSteps: 1)
+        await type(rig.hub, "查一下")
+        try await rig.until { mainModel.requests.count == 1 }
+        #expect(rig.main.steer(title: "MCP", text: "某个 server 掉线了"))
+        mainModel.release(1)
+        try await rig.until { mainModel.requests.count >= 4 }
+        let receipt = toolResults(mainModel.requests[3]).last?.detail ?? ""
+        #expect(TaskDispatchReceipt.taskID(in: receipt) == "t-1", "\(receipt)")
     }
 
     @Test("轮中插进一条系统插话(MCP 出错这类)之后,这一轮照样派得出活")

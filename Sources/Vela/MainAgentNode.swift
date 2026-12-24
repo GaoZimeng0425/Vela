@@ -32,6 +32,8 @@ final class MainAgentPort {
     /// 按序号查事件类型(判断根事件是不是语音,定播报)
     private let typeOfEvent: @Sendable (Int) async -> String?
     private var handles: [String: EmitHandle] = [:]
+    /// 最近收下的一条输入的句柄:只有系统插话的那一轮没有带句柄的输入,派活、捎话用它发(不为插话新造来源)
+    private var lastHandle: EmitHandle?
     /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
     private let skills: MainAgentSkills?
 
@@ -65,15 +67,18 @@ final class MainAgentPort {
         for id in runner.pendingInputIDs {
             guard let seq = MainAgentRunner.seq(of: id), let handle = await hub.deliveryHandle(node: TaskRouteRules.mainNodeID, eventSeq: seq) else { continue }
             handles[id] = handle
+            lastHandle = handle
         }
     }
 
     /// 还留着的句柄数(测试用)
     var heldHandleCount: Int { handles.count }
 
-    /// 当前这一轮的产出句柄(工具发事件用);还没有输入时为 nil
+    /// 当前这一轮的产出句柄(工具发事件用):这一轮最近读进账的那条输入的;这一轮只有系统插话的,用最近收下的一条的。
+    /// 进程起来之后还没收过输入为 nil
     var currentHandle: EmitHandle? {
-        runner.currentInputID.flatMap { handles[$0] }
+        guard let id = runner.currentInputID else { return lastHandle }
+        return handles[id]
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
@@ -90,6 +95,7 @@ final class MainAgentPort {
         // 这之后进程退出,重启接得回它。同一条已在收件口里(上次进程收下、没回执就退出的):只回执,不重复登记句柄
         guard runner.receive(input) else { return }
         handles[input.id] = emit
+        lastHandle = emit
         await runner.flush()
     }
 
