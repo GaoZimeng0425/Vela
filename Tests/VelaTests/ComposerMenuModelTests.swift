@@ -48,9 +48,16 @@ struct ComposerMenuModelTests {
     }
 
     /// 打字并等 skill 库在后台读完(弹出时先显示上次的结果,读完刷新)
-    private func typeLoaded(_ text: String, into textView: NSTextView, model: ComposerMenuModel) async {
+    private func typeLoaded(_ text: String, into textView: NSTextView, model: ComposerMenuModel) async throws {
         type(text, into: textView, model: model)
-        if let load = model.skillLoad { _ = await TestWaits.finished(load) }
+        try await loaded(model)
+    }
+
+    /// 等读库的那一趟做完。读盘是假的、不花时间,花时间的是读完要回主线程:一大批窗口测试同时起跑时,
+    /// 主线程轮到一次就要排十来秒的队。没等到就停在这里,不往下用没读到的候选
+    private func loaded(_ model: ComposerMenuModel, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let load = try #require(model.skillLoad, sourceLocation: sourceLocation)
+        try #require(await TestWaits.finished(load, within: ChatWindowApprovalProbe.patience, sourceLocation: sourceLocation), sourceLocation: sourceLocation)
     }
 
     private func freshDefaults() -> UserDefaults {
@@ -74,11 +81,11 @@ struct ComposerMenuModelTests {
     }
 
     @Test("Tab 选中 skill:token 换成 $name 加一个空格,不执行任何命令")
-    func tabInsertsSkill() async {
+    func tabInsertsSkill() async throws {
         let log = Log()
         let model = makeModel(log, defaults: freshDefaults())
         let textView = NSTextView()
-        await typeLoaded("帮我 $no", into: textView, model: model)
+        try await typeLoaded("帮我 $no", into: textView, model: model)
         #expect(model.handle(#selector(NSResponder.insertTab(_:))))
         #expect(textView.string == "帮我 $notes ")
         #expect(textView.selectedRange().location == ("帮我 $notes " as NSString).length)
@@ -86,22 +93,22 @@ struct ComposerMenuModelTests {
     }
 
     @Test("¥ 触发的也换成 $name")
-    func yenBecomesDollar() async {
+    func yenBecomesDollar() async throws {
         let model = makeModel(Log(), defaults: freshDefaults())
         let textView = NSTextView()
-        await typeLoaded("¥", into: textView, model: model)
+        try await typeLoaded("¥", into: textView, model: model)
         #expect(model.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(textView.string == "$notes ")
     }
 
     @Test("没候选时回车不接管(照常发送);上下键也不接管")
-    func noCandidatesPassesThrough() async {
+    func noCandidatesPassesThrough() async throws {
         let model = makeModel(Log(), defaults: freshDefaults(), skills: [])
         let textView = NSTextView()
-        await typeLoaded("/zzz", into: textView, model: model)
+        try await typeLoaded("/zzz", into: textView, model: model)
         #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
         #expect(!model.handle(#selector(NSResponder.moveDown(_:))))
-        await typeLoaded("$", into: textView, model: model) // 没有 skill:只有提示,不是候选
+        try await typeLoaded("$", into: textView, model: model) // 没有 skill:只有提示,不是候选
         #expect(model.state.sections.first?.hint == ComposerCommands.noSkillsHint)
         #expect(model.state.isOpen)
         #expect(!model.handle(#selector(NSResponder.insertNewline(_:))))
@@ -123,7 +130,7 @@ struct ComposerMenuModelTests {
     }
 
     @Test("/effort 几档:当前档标出来,选中写进思考强度")
-    func effortWritesPreference() {
+    func effortWritesPreference() throws {
         let defaults = freshDefaults()
         defaults.set("high", forKey: ModelPreferences.effortKey)
         let model = makeModel(Log(), defaults: defaults)
@@ -132,7 +139,7 @@ struct ComposerMenuModelTests {
         let efforts = model.state.candidates.filter { $0.title.hasPrefix("/effort") }
         #expect(Set(efforts.map(\.title)) == ["/effort low", "/effort high", "/effort max"]) // 按分数排,短的在前
         #expect(efforts.filter(\.isCurrent).map(\.title) == ["/effort high"])
-        model.pick(efforts.first { $0.title == "/effort max" }!)
+        model.pick(try #require(efforts.first { $0.title == "/effort max" }))
         #expect(defaults.string(forKey: ModelPreferences.effortKey) == "max")
         #expect(textView.string.isEmpty)
     }
@@ -159,8 +166,8 @@ struct ComposerMenuModelTests {
         #expect(!bare.state.candidates.contains { $0.title == "/reload" })
 
         let wired = makeModel(Log(), defaults: freshDefaults())
-        // 等提示显示摘要:实现退化、回调不来时到上限(默认 5 秒)报红、不再挂住
-        let shown: String? = await TestWaits.boundedOnMain {
+        // 等提示显示摘要:实现退化、回调不来时到上限报红、不再挂住
+        let shown: String? = await TestWaits.boundedOnMain(within: ChatWindowApprovalProbe.patience) {
             await withCheckedContinuation { continuation in
                 wired.actions.reload = { "已重新加载:2 个 skill" }
                 wired.actions.showNotice = { continuation.resume(returning: $0) }
@@ -190,14 +197,14 @@ struct ComposerMenuModelTests {
     }
 
     @Test("输入框失焦:推迟到下一拍才收起;这一拍里到达的点击照常选中")
-    func blurIsDeferredSoClicksLand() async {
+    func blurIsDeferredSoClicksLand() async throws {
         let log = Log()
         let model = makeModel(log, defaults: freshDefaults())
         let textView = NSTextView()
-        await typeLoaded("先 $no", into: textView, model: model)
+        try await typeLoaded("先 $no", into: textView, model: model)
         model.editingEnded()
         #expect(model.state.isOpen) // 还没收:点击在路上
-        model.pick(model.state.selected!)
+        model.pick(try #require(model.state.selected))
         #expect(textView.string == "先 $notes ")
         log.ticks.forEach { $0() }
         #expect(!model.state.isOpen)
@@ -232,13 +239,13 @@ struct ComposerMenuModelTests {
     }
 
     @Test("选中后指针记号清掉:选完不再发离开,之后失焦到了下一拍照常收起")
-    func pickClearsPointerInside() async {
+    func pickClearsPointerInside() async throws {
         let log = Log()
         let model = makeModel(log, defaults: freshDefaults())
         let textView = NSTextView()
-        await typeLoaded("$", into: textView, model: model)
+        try await typeLoaded("$", into: textView, model: model)
         model.setPointerInside(true)
-        model.pick(model.state.selected!) // 弹窗随之消失,不会再有 hover(false)
+        model.pick(try #require(model.state.selected)) // 弹窗随之消失,不会再有 hover(false)
         type("/", into: textView, model: model)
         model.editingEnded()
         log.ticks.forEach { $0() }
@@ -283,17 +290,17 @@ struct ComposerMenuModelTests {
     }
 
     @Test("skill 库在后台读:第一次弹出先给「读取中」,读完刷新;再弹出先用上次的结果")
-    func skillsLoadInBackground() async {
+    func skillsLoadInBackground() async throws {
         let model = makeModel(Log(), defaults: freshDefaults())
         let textView = NSTextView()
         type("$", into: textView, model: model)
         #expect(model.state.sections.first?.hint == ComposerCommands.loadingSkillsHint)
-        if let load = model.skillLoad { _ = await TestWaits.finished(load) }
+        try await loaded(model)
         #expect(model.state.candidates.map(\.title) == ["$notes"])
         type("", into: textView, model: model)
         type("$", into: textView, model: model)
         #expect(model.state.candidates.map(\.title) == ["$notes"]) // 不等读盘
-        if let load = model.skillLoad { _ = await TestWaits.finished(load) }
+        try await loaded(model)
     }
 
     @Test("/permission 没接线(没有权限档菜单)不列")
@@ -305,7 +312,7 @@ struct ComposerMenuModelTests {
     }
 
     @Test("高亮变了让读屏念出来:弹出时念最佳项,上下键移动念新的那条")
-    func announcesHighlight() {
+    func announcesHighlight() throws {
         let log = Log()
         let model = makeModel(log, defaults: freshDefaults())
         let textView = NSTextView()
@@ -313,7 +320,7 @@ struct ComposerMenuModelTests {
         #expect(log.announced.last?.hasPrefix("/stop") == true)
         _ = model.handle(#selector(NSResponder.moveDown(_:)))
         #expect(log.announced.count == 2)
-        #expect(log.announced.last?.hasPrefix(model.state.selected!.title) == true)
+        #expect(log.announced.last?.hasPrefix(try #require(model.state.selected).title) == true)
     }
 
     @Test("失焦收起")
