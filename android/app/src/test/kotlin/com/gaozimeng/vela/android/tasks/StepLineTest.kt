@@ -57,6 +57,8 @@ class StepLineTest {
         assertEquals("打字 周报", currentStepText(card(TaskColumn.TASK_COLUMN_RUNNING, done, live)))
         assertEquals("打开应用 备忘录", currentStepText(card(TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, done)))
         assertNull(currentStepText(card(TaskColumn.TASK_COLUMN_RUNNING)))
+        // 接着做的一轮还在排队:卡上的步都是上一轮的
+        assertNull(currentStepText(card(TaskColumn.TASK_COLUMN_DISPATCHED, done).toBuilder().setRound(2).build()))
         assertNull(currentStepText(card(TaskColumn.TASK_COLUMN_COMPLETED, done, live)))
     }
 }

@@ -57,6 +57,18 @@ struct TaskRoundTests {
         #expect(card.roundSteps.map(\.tool) == ["click"])
     }
 
+    @Test("排队中就停掉的那一轮没有用量:卡上原来的留着")
+    func usageSurvivesStoppedRound() throws {
+        var script = EventScript()
+        script.dispatch("t1")
+        script.add("task.completed", "t1", from: "desktop", body: #"{"usage":{"input":10,"output":2,"total":12}}"#)
+        restart(&script, round: 2)
+        script.failed("t1", reason: "stopped")
+        let (card, rejections) = try card(script)
+        #expect(rejections.isEmpty)
+        #expect(card.usage?.total == 12)
+    }
+
     @Test("失败、已停止的也能重新开始;还没结束的套不上")
     func restartFromOtherColumns() throws {
         for reason in ["error", "stopped"] {

@@ -57,7 +57,7 @@ enum TaskBoardStartup {
     static func restartFailure(_ taskID: String, round: Int = 1) -> SourceEvent {
         SourceEvent(id: "restart-failed:\(taskID)" + (round > 1 ? ":r\(round)" : ""), type: "task.failed", subject: taskID,
                     summary: "进程重启,任务没跑完",
-                    body: .object(["reason": .string(restartReason), "detail": .string("进程重启时任务还没跑完")]))
+                    body: .object(["reason": .string(restartReason), "detail": .string("Vela 退出时没做完")]))
     }
 
     /// 重放时被跳过的事件怎么提示:每条在重放时已由 hub 记了警告日志;这里只把「上次提示过的序号」之后新出现的

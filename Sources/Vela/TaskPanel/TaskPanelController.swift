@@ -23,8 +23,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     private var wasFloatingOpen = false
     /// 浮窗的高度跟内容走:步骤少不留大片空白,到上限(floatingSize 的高,也是排位置时一格的高,所以不会叠到下一扇)为止在窗里滚
     private var floatingFits: [String: FloatingWindowFit] = [:]
-    /// 浮窗样式下用户关掉的任务(不再为它开窗)
-    /// 用户关掉的浮窗:任务号 → 关时是第几轮(接着做了新的一轮,再弹出来)
+    /// 浮窗样式下用户关掉的任务:任务号 → 关时是第几轮(这一轮不再开窗,接着做了新的一轮再弹出来)
     private var dismissed: [String: Int] = [:]
     private var watching: AnyCancellable?
     /// 审批来了念给读屏听。放在这里:这个控制器启动时就建好,哪扇窗都没开也听得到

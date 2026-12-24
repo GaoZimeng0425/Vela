@@ -17,6 +17,16 @@ struct TaskRoundUITests {
         #expect(entry(round: 2).roundLabel == "第 2 轮")
     }
 
+    @Test("新一轮还没走第一步:当前这一步不写上一轮的最后一步")
+    func currentStepOfThisRound() {
+        let old = ChatFeed.TaskEntry.Step(tool: "look", note: "看了")
+        var queued = ChatFeed.TaskEntry(taskID: "t-1", kind: "desktop", instruction: "x", stage: .dispatched, steps: [old],
+                                        round: 2, roundStepStart: 1)
+        #expect(queued.currentStep == nil)
+        queued.steps.append(ChatFeed.TaskEntry.Step(tool: "click", note: "点了"))
+        #expect(queued.currentStep?.tool == "click")
+    }
+
     @Test("看板的轮次传到卡上")
     func bridged() throws {
         let board = TaskLedger()

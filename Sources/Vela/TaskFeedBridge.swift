@@ -56,7 +56,8 @@ final class TaskFeedBridge {
             taskID: card.taskID, kind: card.kind, instruction: card.instruction, stage: stage(card.column),
             worker: card.worker, steps: card.steps.map { step($0, fills: fills) },
             conclusion: card.conclusion, failure: failure(card), journalID: card.journalID,
-            dispatchedAt: card.dispatchedAt, endedAt: card.endedAt, round: card.round)
+            dispatchedAt: card.dispatchedAt, endedAt: card.endedAt, round: card.round,
+            roundStepStart: card.steps.count - card.roundSteps.count)
     }
 
     /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份。

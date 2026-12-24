@@ -217,6 +217,8 @@ final class MainAgentTools: ToolExecuting {
 /// 请求尾部现画的「在途任务」(ADR-0024 4.3 第 6 条):不进历史、不占压缩预算,数据取自看板。
 struct InFlightTasksContext: RuntimeContextProviding {
     let board: TaskLedger
+    /// 判「过没过保留期」用的现在
+    var now: @Sendable () -> Date = { Date() }
     /// 最多列几件(其余只报件数)
     static let listLimit = 20
     /// 最近结束的最多列几件:主 Agent 要拿得到任务号,才能让原任务接着做
@@ -226,8 +228,9 @@ struct InFlightTasksContext: RuntimeContextProviding {
         // 在跑的(进行中、等放行)排前面,其次是还没开工的;各自最新派的在前。超过上限时截掉的是最旧、没开工的
         let open = board.allCards.filter { !$0.column.isFinished }.reversed()
         let cards = open.filter { $0.column != .dispatched } + open.filter { $0.column == .dispatched }
-        // 没开工过的没有可接的对话,不列
-        let ended = board.allCards.filter { $0.column.isFinished && $0.journalID != nil }
+        // 没开工过的没有可接的对话、过了保留期的会话记录清掉了,都不列(按结束时间判,不读盘)
+        let oldest = now().timeIntervalSince1970 - Double(AgentSessions.retentionDays) * 86_400
+        let ended = board.allCards.filter { $0.column.isFinished && $0.journalID != nil && ($0.endedAt ?? 0) >= oldest }
             .sorted { ($0.endedAt ?? 0) > ($1.endedAt ?? 0) }.prefix(Self.endedLimit)
         guard !cards.isEmpty || !ended.isEmpty else { return "" }
         let more = cards.count > Self.listLimit ? ["另有 \(cards.count - Self.listLimit) 件"] : []

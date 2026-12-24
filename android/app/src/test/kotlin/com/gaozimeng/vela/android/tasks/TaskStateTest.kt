@@ -100,6 +100,23 @@ class TaskStateTest {
         assertEquals(emptyList<TaskCard>(), next.olderFinished)
     }
 
+    /** 翻页回来的一页里有看板上已经有的卡(接着做过、又做完的):不再进「更早的已结束」 */
+    @Test
+    fun aPagedReplySkipsCardsAlreadyOnTheBoard() {
+        val base = TaskState().reduce(snapshotEvent(taskCard("t1")))
+        val page =
+            ListFinishedTasksReply
+                .newBuilder()
+                .addCards(taskCard("t0", column = TaskColumn.TASK_COLUMN_COMPLETED, label = "完成"))
+                .addCards(taskCard("t1", column = TaskColumn.TASK_COLUMN_COMPLETED, label = "完成"))
+                .setMore(false)
+                .build()
+
+        val next = base.applyFinishedPage(page)
+
+        assertEquals(listOf("t0"), next.olderFinished.map { it.taskId })
+    }
+
     /** 翻出去的更早已结束卡有变:替换在那里,不混进手里那批 */
     @Test
     fun anUpdateForAPagedCardStaysPaged() {

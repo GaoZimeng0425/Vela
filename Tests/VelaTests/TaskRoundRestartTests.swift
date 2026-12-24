@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import Testing
+@testable import Session
 @testable import Vela
 
 /// 「没跑完」按轮判断:第二轮中途进程没了也要补失败(ADR-0024 4.6 第 6 条)
@@ -29,6 +30,16 @@ struct TaskRoundRestartTests {
         #expect(items.first?.round == 2)
         let whole = try await store([dispatch, done, restart, done])
         #expect(UnfinishedTasks.find(in: try whole.events(ofType: "task.*")).isEmpty)
+    }
+
+    @Test("补发的说明写得出是 Vela 退出时没做完;主 Agent 提示词要它先问用户、不自己叫醒")
+    func restartWording() {
+        guard case .object(let body) = TaskBoardStartup.restartFailure("t1", round: 2).body else {
+            return #expect(Bool(false))
+        }
+        #expect(body["detail"] == .string("Vela 退出时没做完"))
+        let prompt = MainAgentPrompt.text
+        #expect(prompt.contains("Vela 退出时没做完") && prompt.contains("等他说继续再捎话"))
     }
 
     @Test("补发的失败事件:第一轮的编号与原来逐字相同,第二轮起带轮次")
