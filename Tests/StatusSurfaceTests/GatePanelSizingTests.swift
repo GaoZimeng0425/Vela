@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import StatusSurface
 
@@ -80,6 +81,22 @@ struct GatePanelSizingTests {
         #expect(panel.frame.size == hosting.fittingSize)
         #expect(container.bounds.size == panel.contentLayoutRect.size)
         #expect(hosting.frame == container.bounds)
+    }
+
+    /// 卡外留的空不够,投影会被窗口边切出一条直边。画一张同样留空的卡,看最外面一圈像素还剩多少影子
+    @Test("投影到窗口边上已经淡没:四条边上剩下的不透明度都不到 1%")
+    func shadowFadesOutBeforeWindowEdge() throws {
+        let card = Color.clear.frame(width: 300, height: 60).modifier(GlassCard(radius: DesignTokens.Radius.xl)).padding(CaptionSurfaceView.bleed)
+        let image = try #require(ImageRenderer(content: card.environment(\.colorScheme, .dark)).cgImage)
+        let width = image.width, height = image.height
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = try #require(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
+        func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[(y * width + x) * 4 + 3] }
+        let sides = [("上", (0..<width).map { alpha($0, 0) }), ("下", (0..<width).map { alpha($0, height - 1) }),
+                     ("左", (0..<height).map { alpha(0, $0) }), ("右", (0..<height).map { alpha(width - 1, $0) })]
+        for (side, edge) in sides { #expect(edge.max() ?? 255 <= 2, "\(side)边还剩 \(edge.max() ?? 255)/255") }
     }
 
     @Test("40 行的命令:浮窗封顶、不出屏,窗口仍与内容一样大(按钮不被裁);再长不再长高")

@@ -96,9 +96,10 @@ struct CaptionSurfaceView: View {
 
     /// 卡内左右留白(沿用旧版口径)
     private static let innerPad: CGFloat = 22
-    /// 卡外阴影画布(窗口按内容理想尺寸建,投影需要自己的出血)。投影向下偏移,四边不对称:
-    /// 下 ≥ 半径 + 下移量,左右 ≥ 半径,上沿用原口径(半径 - 下移量即够)——四边 24 时底部投影被切
-    static let bleed = EdgeInsets(top: 24, leading: 30, bottom: 36, trailing: 30)
+    /// 卡外阴影画布(窗口按内容理想尺寸建,投影需要自己的出血)。影子伸到两倍半径才淡没,又整个下移了一截,四边不对称;
+    /// 只留一倍半径的话,窗口边上还剩一成多,被切成一条直边
+    static let bleed = EdgeInsets(top: GlassCard.shadowRadius * 2 - GlassCard.shadowOffsetY, leading: GlassCard.shadowRadius * 2,
+                                  bottom: GlassCard.shadowRadius * 2 + GlassCard.shadowOffsetY, trailing: GlassCard.shadowRadius * 2)
     /// 底部出血比原四边对称口径(24)多出的部分:窗口相应下移,卡片在屏上的位置不变
     static let bottomBleedGrowth: CGFloat = bleed.bottom - 24
     /// 卡内文案的换行上限(总宽 - 两侧出血 - 两侧内边距)
@@ -109,7 +110,7 @@ struct CaptionSurfaceView: View {
             if let heard = model.heard, !heard.isEmpty, model.form != .dictation {
                 Text("你说:「\(heard)」")
                     .font(DesignTokens.Typography.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
