@@ -121,6 +121,10 @@ struct HookWireTests {
                          "previous": .array([json(["call": HookWire.json(look), "result": HookWire.json(ok), "delivered": .bool(true)])]),
                          "hasSteer": .bool(true), "last": .bool(true)]))
         #expect(StepBoundary(step: 1, stepLimit: 30, previous: nil, hasSteer: false).hookInput["previous"] == nil)
+        // 没设步数上限:两处载荷都没有 stepLimit 这个键
+        #expect(RunDidStart(stepLimit: nil).hookInput == json([:]))
+        #expect(StepBoundary(step: 1, stepLimit: nil, previous: nil, hasSteer: false).hookInput
+            == json(["step": .number(1), "hasSteer": .bool(false), "last": .bool(false)]))
         #expect(CompactionWillRun(step: 4, envelope: RequestEnvelope(system: "系统", runtimeContext: "状态", runFirstSeq: 7)).hookInput
             == json(["step": .number(4), "envelope": json(["system": .string("系统"), "tools": .array([]), "observes": .bool(true),
                                                            "runtimeContext": .string("状态"), "runFirstSeq": .number(7)])]))

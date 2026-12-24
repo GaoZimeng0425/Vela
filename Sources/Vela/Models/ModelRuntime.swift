@@ -67,6 +67,23 @@ final class ModelRuntime: @unchecked Sendable {
     }
 }
 
+extension ModelRuntime {
+    /// 压缩器给哪一类 Agent 用
+    enum CompactionRole: Sendable {
+        case main, worker
+    }
+
+    /// 步边界记账 + 压缩(ADR-0024 4.8),两类 Agent 同一个做法:估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要。
+    /// 干活 Agent 多一条:开头那条任务说明原样留着
+    func compactor(for role: CompactionRole) -> LiveCompactor {
+        LiveCompactor { [self] in
+            SummaryCompaction(
+                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: contextWindow)),
+                model: brain, modelName: decisionModelName, openingKept: role == .worker ? 1 : 0)
+        }
+    }
+}
+
 /// 每次请求现取当时的模型;拿到流之后就与后来的切换无关
 private struct SwitchingModel: LanguageModel {
     let current: @Sendable () -> any LanguageModel

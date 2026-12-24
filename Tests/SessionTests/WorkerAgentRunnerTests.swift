@@ -123,6 +123,48 @@ struct WorkerAgentRunnerTests {
         #expect(!worker.steer(taskID: "t-1", WorkerAgentRunner.noticeMessage(id: "x", text: "晚了")))
     }
 
+    @Test("不设步数上限:300 步各不相同的调用做完,照常交结论")
+    func noStepLimit() async {
+        let calls = (1...300).map { ControlledModel.call("click", ["ref": "e\($0)"], id: "c\($0)") }
+        let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
+        let tools = FakeWorkerTools()
+        // 不传 maxSteps:量的就是真机用的那个默认值
+        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+                                       approvals: TaskCardApprover(), permissions: PermissionState(),
+                                       frontmostBundleID: { nil }, landing: { $0 })
+        let result = await worker.run(task) { _ in }
+        #expect(result.outcome == .completed(conclusion: "都点完了"))
+        #expect(tools.executed.count == 300)
+    }
+
+    @Test("长任务中途做摘要后接着跑:窗口很小时压过一次,照常交结论")
+    func compactsAndContinues() async throws {
+        let (sessions, root) = try tempSessions("worker-compact")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let draft = CheckpointTemplate.sections.enumerated().map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
+        let long = String(repeating: "话", count: 1_200)
+        let calls = (1...8).map { AssistantMessage(text: long, calls: [ToolCall(id: "c\($0)", name: "click", args: ["ref": "e\($0)"])]) }
+        let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
+        let tools = FakeWorkerTools()
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
+                                           model: ControlledModel([ControlledModel.say(draft)]), modelName: "cheap", openingKept: 1)
+        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+                                       approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
+                                       landing: { $0 }, sessions: sessions, modelName: "m", compactor: compaction)
+        let result = try #require(await TestWaits.value(Task { await worker.run(task) { _ in } }))
+        #expect(result.outcome == .completed(conclusion: "都点完了"))
+        #expect(tools.executed.count == 8)
+        let events = try await sessions.events(of: try #require(result.journalID))
+        #expect(events.contains { $0.type == "compaction/summary" })
+        // 压缩之后发给模型的:任务说明逐字还在第一条、有检查点、留下的每个调用都有结果
+        let sent = try #require(model.requests.last?.items)
+        #expect(sent.first == .user(WorkerAgentRunner.render(task)))
+        #expect(sent.contains(.user(CheckpointTemplate.render(draft))))
+        let called = sent.flatMap { if case .assistant(let reply) = $0 { reply.calls.map(\.id) } else { [String]() } }
+        let answered = sent.compactMap { if case .toolResult(let id, _, _) = $0 { id } else { nil } }
+        #expect(!called.isEmpty && called == answered)
+    }
+
     @Test("步数用尽:交「步数用尽」的失败")
     func stepsExhausted() async {
         let model = ControlledModel([ControlledModel.call("click")])

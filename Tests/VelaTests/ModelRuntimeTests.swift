@@ -84,6 +84,20 @@ struct ModelRuntimeTests {
         #expect(try await tools.execute(ToolCall(name: "look", args: [:])).ok)
     }
 
+    @Test("两类 Agent 的压缩器:窗口与模型名跟着当前配置,只有干活 Agent 留开场")
+    func compactorFactory() throws {
+        let runtime = try runtime(Fixtures.config(), Wire())
+        let compactors = [runtime.compactor(for: .main), runtime.compactor(for: .worker)]
+        func built() throws -> [SummaryCompaction] {
+            try compactors.map { try #require($0.make() as? SummaryCompaction) }
+        }
+        #expect(try built().map(\.openingKept) == [0, 1])
+        #expect(try built().map(\.slimming.budget.windowTokens) == [1_000_000, 1_000_000])
+        runtime.apply(Fixtures.config(decision: "text"))
+        #expect(try built().map(\.slimming.budget.windowTokens) == [200_000, 200_000])
+        #expect(try built().map(\.modelName) == ["text", "text"])
+    }
+
     @Test("压缩器每次按当时的配置现建")
     func liveCompactor() async throws {
         let built = Watched()

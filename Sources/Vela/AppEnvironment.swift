@@ -426,8 +426,8 @@ final class AppEnvironment: ObservableObject {
                 frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName }, // 前台轨迹:系统真实前台(排除 Vela)
                 targetName: { actionTarget.name }, // 状态块另列动作目标
                 context: contextState,
-                // 一次性的运行通常到不了摘要,只做工具结果瘦身(4.8 第 11 条)
-                compactor: LiveCompactor { ToolResultSlimming(budget: ContextBudget(windowTokens: models.contextWindow)) },
+                // 干活 Agent 也做摘要(运行不设步数上限,长任务会到那一步),开头的任务说明原样留着
+                compactor: models.runtime.compactor(for: .worker),
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
                 skillText: { names in await skills.prompt(named: names) },
                 // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
@@ -452,12 +452,7 @@ final class AppEnvironment: ObservableObject {
             context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
                 base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
             memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
-            // 步边界记账 + 压缩(ADR-0024 4.8):估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要
-            compactor: LiveCompactor {
-                SummaryCompaction(
-                    slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: models.contextWindow)),
-                    model: brainModel, modelName: models.decisionModelName)
-            },
+            compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
             skillText: { names in await skills.prompt(named: names) },
             // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档只管回应用户的话的那一轮

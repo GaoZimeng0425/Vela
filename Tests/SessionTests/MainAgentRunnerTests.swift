@@ -89,7 +89,36 @@ struct MainAgentRunnerTests {
         await main.settle()
         let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
         #expect(labels.map { $0.drop { $0 != " " } } == [" 点击", " 终端 列出 桌面"])
-        #expect(labels.first?.hasPrefix("[1/") == true)
+        #expect(labels.first?.hasPrefix("[1] ") == true)
+    }
+
+    @Test("默认不设步数上限:60 步各不相同的调用走完,正常收尾,浮窗只写第几步")
+    func noStepLimit() async throws {
+        let calls = (1...60).map { ControlledModel.call("click", ["ref": "e\($0)"], id: "c\($0)") }
+        let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
+        let panel = Panel()
+        let speech = Speech()
+        let tools = FakeWorkerTools()
+        let main = MainAgentRunner(model: model, tools: tools, status: panel, tts: speech, sessions: AgentSessions(),
+                                   modelName: "m", feed: ChatFeed())
+        main.receive(.person(id: "event:1", source: .voice, transcript: "点一遍"))
+        await main.settle()
+        #expect(tools.executed.count == 60)
+        #expect(speech.spoken == ["都点完了"])
+        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
+        #expect(labels.last?.hasPrefix("[60] ") == true)
+    }
+
+    @Test("传了步数上限:浮窗写第几步与上限")
+    func limitedStepLabel() async {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好了")])
+        let panel = Panel()
+        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: panel, tts: Speech(), sessions: AgentSessions(),
+                                   modelName: "m", feed: ChatFeed(), maxSteps: 3)
+        main.receive(.person(id: "event:1", source: .voice, transcript: "点一下"))
+        await main.settle()
+        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
+        #expect(labels.first?.hasPrefix("[1/3] ") == true)
     }
 
     @Test("系统插话(MCP 出了问题这类事实):在跑的进插队格,下一步读到;空闲时收不进")
