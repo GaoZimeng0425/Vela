@@ -101,6 +101,9 @@ struct MainMenuCommands: Commands {
         CommandGroup(replacing: .appSettings) { SettingsMenuButton() }
         // 只有单扇窗口的场景,系统不给「文件」菜单,Cmd+W 就没人接(macOS 27.3 实测):自己补「关闭」
         CommandGroup(replacing: .saveItem) { CloseWindowMenuButton() }
+        // 「显示」菜单系统总会给,不填就是空的。设置窗口有边栏:放系统的「显示 / 隐藏边栏」,别的窗口在前台时自己变灰
+        // (苹果规范 the-menu-bar.md › View menu、sidebars.md › Best practices)
+        SidebarCommands()
         CommandMenu("对话") {
             ChatWindowMenuButton { env.chatWindow.show() }
             Divider()
