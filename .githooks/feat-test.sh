@@ -119,7 +119,7 @@ while IFS="$(printf '\t')" read -r kind module filter; do
   else
     failed=1
     echo "❌ $module 没过(退出码 $rc)" >&2
-    grep -vE '(passed after|started\.$|^$)' "$tmp/log" | tail -n 80 >&2
+    grep -vE '(passed after|started\.$|skipped\.$|Testing Library Version|Target Platform|^$)' "$tmp/log" | tail -n 80 >&2
   fi
 done <"$tmp/plan"
 exit "$failed"

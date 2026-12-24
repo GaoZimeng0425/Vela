@@ -193,11 +193,12 @@ struct DesignLiteralScanTests {
     /// 扫一遍要十几秒,两条测试共用同一份结果
     private static let sourceHits = Result { try scanSources() }
 
-    /// 只查改过的:`git feat-test` 会给出改了哪些文件(一行一个)。没给,或规矩本身(本文件)改了,就全查
+    /// 只查改过的(例外名单里的照查,名单过时了要报):`git feat-test` 会给出改了哪些文件(一行一个)。
+    /// 没给,或规矩本身(本文件)改了,就全查
     private static let changedFiles: Set<String>? = {
         guard let given = ProcessInfo.processInfo.environment["VELA_CHANGED_FILES"] else { return nil }
         let files = Set(given.split(separator: "\n").map(String.init))
-        return files.contains("Tests/VelaTests/DesignLiteralScanTests.swift") ? nil : files
+        return files.contains("Tests/VelaTests/DesignLiteralScanTests.swift") ? nil : files.union(exemptions.map(\.file))
     }()
 
     /// 扫 `Sources/` 里除生成文件以外的源码文件
