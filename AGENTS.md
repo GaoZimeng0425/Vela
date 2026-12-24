@@ -1,6 +1,6 @@
 # Vela
 
-macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + VelaDev 签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,界面风格见仓库根的 `DESIGN.md`,调研笔记在 `docs/research/`。Android 端「Vela」在 `android/`(Kotlin + Compose,包名 `com.gaozimeng.vela.android`),两端共用的契约在 `proto/`:改 `proto/` 要在同一个提交里把两端一起改(ADR-0036)。Mac 端的生成代码在 `Sources/RemoteBridgeProto/`,不手改:改完 `proto/` 跑 `scripts/gen-proto.sh` 重新生成,漏了的话契约对账测试会红。
+macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22 个库 + 1 个可执行)与 `Tests/`;构建部署脚本在 `scripts/`(`scripts/build-app.sh` = 构建 + 苹果开发证书签名 + 装 /Applications + 重启);领域上下文见 `CONTEXT.md`,架构决策见 `docs/adr/`,界面风格见仓库根的 `DESIGN.md`,调研笔记在 `docs/research/`。Android 端「Vela」在 `android/`(Kotlin + Compose,包名 `com.gaozimeng.vela.android`),两端共用的契约在 `proto/`:改 `proto/` 要在同一个提交里把两端一起改(ADR-0036)。Mac 端的生成代码在 `Sources/RemoteBridgeProto/`,不手改:改完 `proto/` 跑 `scripts/gen-proto.sh` 重新生成,漏了的话契约对账测试会红。
 
 本文件是 Claude Code 和 ZCode 共用的唯一一份协作规则,只放每次都要守的规矩和目录;细节在下面的技能里,用到再读。不要新建 `CLAUDE.md`:有了它,Claude Code 就不读本文件。
 
