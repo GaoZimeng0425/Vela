@@ -133,6 +133,7 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 - 正面:重复性的审批不再打断;放宽是用户当场选的、看得见范围、随时能撤;后台任务与清单文件各有一道校验。
 - 负面:多一份要维护的表(多词命令、不给的子命令、危险选项、git 的破坏性写法);清单文件是新的信任面(第 4 节的局限);主 Agent 请求尾部在非标准档多一段。
 - 实现落点:`AgentCore`——`Gate.swift`(`Approval` 三态、`GateDecision` 新结局、`GatedExecutor` 的档位与清单、`RuleTableGateKeeper` 的规则 id 与 `alwaysRule` / `alwaysMatch`)、`ScriptHead.swift`(命令头)、`PermissionState.swift`(档位与清单)、`AlwaysRule.swift`;`Session`——`TaskCardApprover`(三态、卡上的范围说明)、`WorkerAgentRunner`(`TaskOrigin`、`PlanningLimitedTools`、执行器链接线)、`AgentProfile.planningTools`;`StatusSurface`——`GateAlwaysOption`(`onGateAlways`:范围说明与回调)、放行卡上的范围说明与第三个按钮;`Vela`——`PermissionOptions.swift`(`AlwaysAllowStore` 落盘与指纹、对话窗口与设置页共用的模型)、`Chat/PermissionOptionsMenu.swift`、`Settings/AlwaysAllowSettingsPage.swift`、`WorkerAgentPool` 认来源、`PermissionAwareContext`、`AppEnvironment` 接线。
+  - 修订(2026-12-24,**用户定**):上面的 `TaskOrigin` 与「`WorkerAgentPool` 认来源」已删,权限档与清单不看任务是谁起的(第 5 节)。
 
 ## 8. 二期·甲实施记录(2026-12-22)
 
