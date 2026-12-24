@@ -122,7 +122,8 @@ public final class MainAgentRunner {
     private let permissions: PermissionState?
     private let gate: any GateKeeping
     let compactor: any Compacting
-    let maxSteps: Int
+    /// 一轮最多走多少步;nil = 不设(默认)
+    let maxSteps: Int?
     /// 重试策略(ADR-0026 4.1):挂在「请求出错后」的挂钩问它
     let retryPolicy: RetryPolicy
     /// 事件实例(ADR-0028):主 Agent 一个,跨轮不重建;留状态的挂钩靠「运行开始」归零
@@ -229,7 +230,7 @@ public final class MainAgentRunner {
         memoryCatalog: (any RuntimeContextProviding)? = nil,
         skillCatalog: (any RuntimeContextProviding)? = nil,
         compactor: any Compacting = NoCompaction(),
-        maxSteps: Int = 30,
+        maxSteps: Int? = nil,
         retryPolicy: RetryPolicy = RetryPolicy(),
         skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
         approvals: TaskCardApprover? = nil,
@@ -671,7 +672,7 @@ public final class MainAgentRunner {
 
     private func conclude(_ outcome: LoopOutcome) async {
         guard turnSpeaks else { return }
-        let say = Self.spokenText(for: outcome, maxSteps: maxSteps)
+        let say = Self.spokenText(for: outcome)
         if outcome.lastToolOK { sound.playSuccess() } else { sound.playError() }
         status.show(.speaking(text: say))
         await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
@@ -680,10 +681,10 @@ public final class MainAgentRunner {
 
     /// 念出来 / 显示出来的那句话(ADR-0026 第 6 节):到墙与原地打转收了尾的(finalText 非空)就念收尾,
     /// 为空退回原来的文字;输出被截断的念已写的文字,没写出什么就说明被截断
-    static func spokenText(for outcome: LoopOutcome, maxSteps: Int) -> String {
+    static func spokenText(for outcome: LoopOutcome) -> String {
         if outcome.finalText.isEmpty {
             if outcome.truncated { return "输出被截断,先停下了" }
-            if outcome.hitStepLimit { return "已执行 \(maxSteps) 步,还没做完" }
+            if outcome.hitStepLimit { return "已执行 \(outcome.lastStep) 步,还没做完" }
             if outcome.stuck { return "原地打转,先停下了" }
             return "完成"
         }

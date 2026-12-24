@@ -75,7 +75,7 @@ class TaskBoardModel(
 
     private val _details = MutableStateFlow<Map<String, TaskCard>>(emptyMap())
 
-    /** 取过的整份卡,按任务号;详情页先拿它,没有就先用流上的卡(只带最近 20 步)垫着 */
+    /** 取过的整份卡,按任务号;详情页先拿它,没有就先用流上的卡(步进与「走了一步」只带最近 20 个)垫着 */
     val details: StateFlow<Map<String, TaskCard>> = _details.asStateFlow()
 
     private val _stepDetail = MutableStateFlow<TaskStepDetail?>(null)
@@ -91,7 +91,7 @@ class TaskBoardModel(
 
     init {
         // 流上的卡比手里整份新的话,把详情页那份也跟上:其余字段以流上的为准,
-        // 步进两边并起来(流上只带最近 20 步,详情页要保全的)
+        // 步进与经手两边并起来(流上只带最近的一截,详情页要保全的)
         scope.launch {
             stream.tasks.collect { state -> refreshDetails(state) }
         }
@@ -201,7 +201,7 @@ class TaskBoardModel(
         _notice.value = null
     }
 
-    /** 流上的卡有比详情新的:并进去(步进取两份的并集,其余字段以流上的为准) */
+    /** 流上的卡有比详情新的:并进去(步进与经手取两份的并集,其余字段以流上的为准) */
     private fun refreshDetails(state: TaskState) {
         synchronized(detailsLock) {
             var details = _details.value
@@ -219,19 +219,29 @@ class TaskBoardModel(
 }
 
 /**
- * 流上的一份(updated,步进只带最近 20 步)并到详情那份上:其余字段以流上的为准,
- * 步进取两份按 seq 的并集(旧 → 新)——详情里更早的步留着,流上新增的步接上。
+ * 流上的一份(updated,步进与「走了一步」的经手只带最近 20 个)并到详情那份上:其余字段以流上的为准,
+ * 步进与经手各取两份按 seq 的并集(旧 → 新)——详情里更早的留着,流上新增的接上。
  */
 fun mergeTask(
     detail: TaskCard,
     update: TaskCard,
-): TaskCard {
-    val have = update.stepsList.map { it.seq }.toHashSet()
-    val merged = detail.stepsList.filterNot { it.seq in have } + update.stepsList
-    return update.toBuilder()
+): TaskCard =
+    update
+        .toBuilder()
         .clearSteps()
-        .addAllSteps(merged.sortedBy { it.seq })
+        .addAllSteps(unionBySeq(detail.stepsList, update.stepsList) { it.seq })
+        .clearHandlings()
+        .addAllHandlings(unionBySeq(detail.handlingsList, update.handlingsList) { it.seq })
         .build()
+
+/** 两份按 seq 的并集,按 seq 升序;同一个 seq 以 [newer] 的为准 */
+private fun <T> unionBySeq(
+    older: List<T>,
+    newer: List<T>,
+    seq: (T) -> Long,
+): List<T> {
+    val have = newer.map(seq).toHashSet()
+    return (older.filterNot { seq(it) in have } + newer).sortedBy(seq)
 }
 
 // ── 卡上的几处显示,与 Mac 同一口径(TaskFeedBridge 的 TaskUsageLine、TokenCount) ──

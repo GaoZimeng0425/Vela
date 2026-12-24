@@ -358,7 +358,7 @@ struct LoopWiringTests {
         #expect(detail == "已完成:擦了桌面 进行到:一半 还剩:排序 卡在:有张图打不开")
         let last = try #require(model.requests.last)
         #expect(last.tools.isEmpty) // 收尾那一问不带工具
-        #expect(last.runtimeContext == WrapUpPrompt.instruction) // 记成 perStep,进请求戳
+        #expect(last.runtimeContext == WrapUpPrompt.atStepLimit) // 记成 perStep,进请求戳
     }
 
     @Test("原地打转:同样收尾,详情照信号写并接收尾")
@@ -374,7 +374,11 @@ struct LoopWiringTests {
         #expect(model.requests.count == 6) // 5 步空转 + 1 次收尾
         guard case .failed(.stuck, let detail) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(detail == "连着 3 步调用都被拦下、没有执行,先停下了:卡在:找不到那张图")
-        #expect(try #require(model.requests.last).tools.isEmpty)
+        let last = try #require(model.requests.last)
+        #expect(last.tools.isEmpty)
+        // 如实说为什么停:原地打转不说成到了步数上限(默认就没有上限)
+        #expect(last.runtimeContext?.contains("原地打转") == true)
+        #expect(last.runtimeContext?.contains("步数上限") == false)
     }
 
     @Test("模型自己收口与挂钩收口不发收尾;固定指令的四段不变")
@@ -384,7 +388,9 @@ struct LoopWiringTests {
         #expect(result.outcome == .completed(conclusion: "做完了"))
         #expect(model.requests.count == 2)
         #expect(try #require(model.requests.last).runtimeContext == nil)
-        #expect(WrapUpPrompt.instruction.contains("已完成、进行到、还剩、卡在哪"))
+        for instruction in [WrapUpPrompt.atStepLimit, WrapUpPrompt.whenStuck] {
+            #expect(instruction.contains("已完成、进行到、还剩、卡在哪"))
+        }
     }
 
     @Test("收尾请求自己出错:结局不变,退回原来的详情")
@@ -477,18 +483,18 @@ struct LoopWiringTests {
 
     @Test("念出来的话:到墙与原地打转收了尾就念收尾,为空退回原文字;截断念已写的,没写就说被截断")
     func spokenTexts() {
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: false),
-                                           maxSteps: 30) == "完成")
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: true, stuck: false),
-                                           maxSteps: 30) == "已执行 30 步,还没做完")
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "还剩一半", lastToolOK: true, hitStepLimit: true, stuck: false),
-                                           maxSteps: 30) == "还剩一半")
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: true),
-                                           maxSteps: 30) == "原地打转,先停下了")
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: false)) == "完成")
+        // 到墙时念的步数是实际走到的那一步
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: true, stuck: false,
+                                                            lastStep: 7)) == "已执行 7 步,还没做完")
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "还剩一半", lastToolOK: true, hitStepLimit: true,
+                                                            stuck: false)) == "还剩一半")
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false,
+                                                            stuck: true)) == "原地打转,先停下了")
         #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: false,
-                                                            truncated: true), maxSteps: 30) == "输出被截断,先停下了")
+                                                            truncated: true)) == "输出被截断,先停下了")
         #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "说到一半", lastToolOK: true, hitStepLimit: false, stuck: false,
-                                                            truncated: true), maxSteps: 30) == "说到一半")
+                                                            truncated: true)) == "说到一半")
     }
 
     @Test("一轮没回上:按出错收尾的那一轮,读进账的用户的话标「未处理」;手动停止不在此列")

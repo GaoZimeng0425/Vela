@@ -103,9 +103,9 @@ public struct AgentLoop: Sendable {
     /// 这里只防「永远说重试」的挂钩把循环卡死——到了就不再问,按模型出错收尾
     public static let attemptCeiling = 100
 
-    /// 循环步数上限(默认 30,2026-11-05 由 5 调大:每步只放一个动作,5 步不够真实任务;
-    /// 收口以打断+门控为主,墙只作保险丝)
-    private let maxSteps: Int
+    /// 循环步数上限;nil = 不设(默认):模型不再调工具才结束,上下文长了靠压缩接着跑,卡住的由空转识别、打断与门控收口。
+    /// 产品里两类 Agent 都不传;只有基准(`AgentBench`)与测试传值,到了按 `hitStepLimit` 收口
+    private let maxSteps: Int?
     /// 一步里最多几个调用同时跑(ADR-0026 第 7 节):工具声明了能同时跑的、与同组的一起跑,超出排队
     public static let concurrentCallLimit = 4
     /// 这次运行的收件口(命令外壳,归会话长住;ADR-0033 第 11.2 节):运行中从它的 next-step 格读插队。
@@ -133,7 +133,7 @@ public struct AgentLoop: Sendable {
     ///     传了就由传的人按顺序注册好:然后是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
-        maxSteps: Int = 30, inbox: SessionCore.AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
+        maxSteps: Int? = nil, inbox: SessionCore.AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
         modelName: String? = nil, providerName: String = "vela", checkpointPolicy: SessionCheckpointPolicy? = nil,
         images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil
     ) {
@@ -141,7 +141,7 @@ public struct AgentLoop: Sendable {
         self.tools = tools
         self.sensors = sensors
         self.system = system
-        self.maxSteps = max(1, maxSteps)
+        self.maxSteps = maxSteps.map { max(1, $0) }
         self.inbox = inbox
         self.compactor = compactor
         self.modelName = modelName
@@ -162,7 +162,7 @@ public struct AgentLoop: Sendable {
     /// 新循环不读旧收件口(运行中的插话要等运行器改接新收件口),也不认识账的序号。
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
-        maxSteps: Int = 30, inbox: AgentInbox?, compactor: any Compacting = NoCompaction(),
+        maxSteps: Int? = nil, inbox: AgentInbox?, compactor: any Compacting = NoCompaction(),
         modelName: String? = nil, runFirstSeq: Int? = nil, events: LoopEvents? = nil
     ) {
         self.init(model: model, tools: tools, sensors: sensors, system: system, maxSteps: maxSteps, inbox: nil as SessionCore.AgentInbox?,
@@ -212,7 +212,7 @@ public struct AgentLoop: Sendable {
     /// 连着 `stuckStepLimit` 步调用都被拦下(或空转识别的另两路信号到了数),空转识别在步边界上提前收口(读进插话后重数),收件口不动。
     /// 一步可以执行多个调用(ADR-0026 第 7 节):按模型给的顺序,遇到第一个要看最新屏幕的调用为止,后面的不执行;
     /// 声明了能同时跑的只读调用与同组的一起跑,一个失败不拦其余的,结果按模型给的顺序入账。
-    /// 步数按这一轮计:插队接着当前这件事数,到上限照常以 `hitStepLimit` 收口,收件口不动;
+    /// 步数按这一轮计,插队接着当前这件事数。`maxSteps` 为 nil 时不设上限;给了值时到上限以 `hitStepLimit` 收口,收件口不动,
     /// 最后一步模型已收口、只是插队格里还有话时不算到上限(那批话由运行器另开一轮)。
     /// - Parameters:
     ///   - session: 这一轮写进的那场会话;轮号接着日志里最后的轮。
@@ -797,7 +797,7 @@ public struct AgentLoop: Sendable {
                 if message.calls.isEmpty {
                     // 不再调工具,但插队格里还有话:这一轮没完,下一个步边界读它(步数接着数);
                     // 已是最后一步就照常收口,那批话由运行器另开一轮
-                    if !wrapping, number < maxSteps, hasSteer { return .next }
+                    if !wrapping, allowsStep(after: number), hasSteer { return .next }
                     return .turn(LoopOutcome(finalText: message.text, lastToolOK: lastToolOK, hitStepLimit: false, stuck: false,
                                              usage: usage, turn: turn, lastStep: number))
                 }
@@ -881,15 +881,16 @@ public struct AgentLoop: Sendable {
 
             var ended: LoopOutcome?
             var lastStep = 0
-            steps: for number in 1...maxSteps {
+            steps: while allowsStep(after: lastStep) {
                 try checkCancellation()
-                lastStep = number
-                if case .turn(let outcome) = try await step(number, wrapUp: nil) {
+                lastStep += 1
+                if case .turn(let outcome) = try await step(lastStep, wrapUp: nil) {
                     ended = outcome
                     break steps
                 }
             }
-            if ended == nil {
+            // 没有结局地走出循环,只可能是给了上限又走满了
+            if ended == nil, let maxSteps {
                 // 步数用尽:步边界上的收口仍算数(挪进挂钩之前,连着被拦的数在最后一步的末尾就数完了,先于到墙的结论)。
                 // 只问这一次,不收插队格、不发请求——格里的留给运行器挪去排队
                 let closing = try await events.emit(StepBoundary(step: maxSteps, stepLimit: maxSteps, previous: lastOutcomes,
@@ -924,7 +925,7 @@ public struct AgentLoop: Sendable {
                     // 上一个步边界之后没有执行过调用:收尾那一步的步边界拿到的是空的(空转识别不重数上一批)
                     lastOutcomes = []
                     // 收场的原因照原来的(到墙、原地打转、挂钩收的口):收尾那一问只换收口的文字
-                    if case .turn(let closed) = try await step(maxSteps + 1, wrapUp: again) {
+                    if case .turn(let closed) = try await step((maxSteps ?? lastStep) + 1, wrapUp: again) {
                         outcome = LoopOutcome(finalText: closed.finalText, lastToolOK: done.lastToolOK, hitStepLimit: done.hitStepLimit,
                                               stuck: done.stuck, boundaryEnding: done.boundaryEnding, usage: usage, turn: turn,
                                               lastStep: lastStep)
@@ -943,6 +944,11 @@ public struct AgentLoop: Sendable {
             try? await events.emit(RunDidEnd(outcome: nil, failure: LoopRunFailure(reason: aborted.reason, error: aborted.underlying)))
             throw aborted
         }
+    }
+
+    /// 走完第 `step` 步之后,上限还容得下下一步(没设上限恒成立)
+    private func allowsStep(after step: Int) -> Bool {
+        maxSteps.map { step < $0 } ?? true
     }
 
     /// 切换期间保留(ADR-0033 第 11.8 节):还没改写的调用方按旧签名调循环,带一本旧账。新循环不维护账——这里给这一轮

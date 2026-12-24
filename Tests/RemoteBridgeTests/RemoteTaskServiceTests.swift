@@ -234,6 +234,24 @@ struct RemoteTaskServiceTests {
         #expect(await TestWaits.untilOnMain { !service.hasOpenStreams && source.onChange == nil })
     }
 
+    @Test("流上的经手:「走了一步」只带最近 20 笔,换列、捎话、停止、没送到全带,仍按 seq 升序")
+    func streamCardTrimsSteppedHandlings() {
+        let others: [Int64: Vela_Remote_V1_TaskHandlingAction] = [
+            1: .moved, 2: .moved, 5: .notice, 8: .stop, 9: .undelivered, 36: .moved,
+        ]
+        let full = Vela_Remote_V1_TaskCard.with {
+            $0.handlings = (Int64(1)...36).map { seq in
+                .with { $0.seq = seq; $0.action = others[seq] ?? .stepped }
+            }
+        }
+        let trimmed = RemoteTaskService.streamCard(full).handlings
+        let stepped = full.handlings.filter { $0.action == .stepped }.map(\.seq)
+        #expect(stepped.count == 30)
+        #expect(trimmed.filter { $0.action == .stepped }.map(\.seq) == Array(stepped.suffix(20)))
+        #expect(trimmed.filter { $0.action != .stepped }.map(\.seq) == others.keys.sorted())
+        #expect(trimmed.map(\.seq) == trimmed.map(\.seq).sorted())
+    }
+
     // MARK: - Watch 的推送
 
     @Test("卡变了推那张卡的整份(updated):尾部 20 步、step_count、version;不以 OK 收尾")

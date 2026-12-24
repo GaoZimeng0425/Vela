@@ -5,7 +5,7 @@ import SessionCore
 /// 例行检查瘦完仍达到触发线才做;接口报上下文超长、用户手动要压时瘦完一律再做(超长只重发一次,宁可多压)。
 ///
 /// 做法:给模型的历史从尾往前留够窗口 `tailRatio`(默认 16%)的最近条目原样不动,切点往前挪到不以工具结果开头
-/// (调用与结果不拆到两侧);切点之前的全部条目交给模型整理成八段检查点,日志里追加四步——
+/// (调用与结果不拆到两侧);切点之前的条目(开头 `openingKept` 条除外,它们原样留着)交给模型整理成八段检查点,日志里追加四步——
 /// `compaction/start` → 摘要请求 → `compaction/summary` → 检查点(一条 user 消息,surface 替换盖住被压的那一段)→ `compaction/end`
 /// (DSH region.ts 的同一段)。被压的条目仍在日志里,只是不再在给模型的历史里。
 /// 摘要请求 = 系统提示词 + 工具定义 + 被压那段(与上一次请求同一份历史的前缀)+ 整理指令:前面逐字相同,命中前缀缓存。
@@ -26,15 +26,18 @@ public struct SummaryCompaction: Compacting {
     public let providerName: String
     /// 折历史时取观察的图用
     public let images: any SessionImageStoring
+    /// 历史开头原样留着、永远不盖的条数:干活 Agent 留 1(第一条是任务说明,转述一次就走样一次);主 Agent 不留
+    public let openingKept: Int
 
     public init(slimming: ToolResultSlimming, model: any LanguageModel, modelName: String? = nil, tailRatio: Double = 0.16,
-                providerName: String = "vela", images: any SessionImageStoring = NoSessionImages()) {
+                providerName: String = "vela", images: any SessionImageStoring = NoSessionImages(), openingKept: Int = 0) {
         self.slimming = slimming
         self.model = model
         self.modelName = modelName
         self.tailRatio = tailRatio > 0 && tailRatio < 1 ? tailRatio : 0.16
         self.providerName = providerName
         self.images = images
+        self.openingKept = max(0, openingKept)
     }
 
     public func compact(_ session: SessionLog, turn: Int?, envelope: RequestEnvelope, reason: CompactionReason) async -> Bool {
@@ -44,18 +47,21 @@ public struct SummaryCompaction: Compacting {
         return summarized || !report.slimmedSeqs.isEmpty
     }
 
-    /// 切点之前的被压段:历史条目与各自的事件序号(按给模型看的顺序)。面上夹在这些条目之间、不进模型历史的节点
-    /// (被换下的旧观察)也在被盖的那一段里,由 `shadowed(_:in:)` 按面上的位置算全。
+    /// 切点之前的被压段:`covered` 是要盖住的条目的事件序号,`sent` 是摘要请求带的历史(按给模型看的顺序,开头含留着的开场,
+    /// 模型得看到任务、前缀缓存也保得住)。面上夹在这些条目之间、不进模型历史的节点(被换下的旧观察)也在被盖的那一段里,
+    /// 由 `shadowed(_:in:)` 按面上的位置算全。
     struct Region: Equatable {
         let covered: [SessionSeq]
         let sent: [ConversationItem]
+        /// 被检查点换掉的那部分原文(`sent` 去掉开场):比大小、记 token 数只算它
+        var replaced: ArraySlice<ConversationItem> { sent.suffix(covered.count) }
     }
 
     func history(of session: SessionLog) -> SessionHistory? {
         try? SessionRequestAssembly.history(of: session, images: images)
     }
 
-    /// 按保留尾部切出被压段;`limit` 限定只在历史前多少条里切(摘要请求超长时缩成前一半)。没东西可压返回 nil。
+    /// 按保留尾部切出被压段;`limit` 限定开场之后至多盖多少条(摘要请求超长时缩成前一半)。没东西可压返回 nil。
     func region(of history: SessionHistory, limit: Int? = nil) -> Region? {
         let estimator = slimming.estimator
         let keep = Int(Double(slimming.budget.windowTokens) * tailRatio)
@@ -65,10 +71,10 @@ public struct SummaryCompaction: Compacting {
             cut -= 1
             tail += estimator.tokens(of: history.items[cut])
         }
-        if let limit { cut = min(cut, limit) }
+        if let limit { cut = min(cut, openingKept + limit) }
         cut = Self.pairBoundary(cut, items: history.items)
-        guard cut > 0 else { return nil }
-        return Region(covered: Array(history.seqs[..<cut]), sent: Array(history.items[..<cut]))
+        guard cut > openingKept else { return nil }
+        return Region(covered: Array(history.seqs[openingKept..<cut]), sent: Array(history.items[..<cut]))
     }
 
     /// 切点往前挪到不以工具结果开头:工具调用与它的结果不拆到两侧。
@@ -165,7 +171,7 @@ public struct SummaryCompaction: Compacting {
 
     /// 摘要成功:摘要记录、检查点(盖住被压的那一段)、结束记录。
     private func succeeded(_ session: SessionLog, turn: Int?, start: SessionEvent, region: Region, draft: String) -> Bool {
-        let tokens = region.sent.reduce(0) { $0 + slimming.estimator.tokens(of: $1) }
+        let tokens = region.replaced.reduce(0) { $0 + slimming.estimator.tokens(of: $1) }
         let checkpoint = CheckpointTemplate.render(draft)
         guard let first = region.covered.first, let last = region.covered.last, let compactionId = start.compactionId else {
             return false
@@ -225,7 +231,7 @@ public struct SummaryCompaction: Compacting {
         guard !draft.isEmpty else { return .failed("输出为空") }
         guard CheckpointTemplate.hasAllSections(draft) else { return .failed("八段不全(可能被截断)") }
         let estimator = slimming.estimator
-        let original = region.sent.reduce(0) { $0 + estimator.tokens(of: $1) }
+        let original = region.replaced.reduce(0) { $0 + estimator.tokens(of: $1) }
         guard estimator.tokens(of: .user(CheckpointTemplate.render(draft))) < original else {
             return .failed("检查点不比被压的原文小")
         }

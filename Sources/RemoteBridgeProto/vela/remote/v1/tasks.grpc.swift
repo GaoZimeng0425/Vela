@@ -130,7 +130,8 @@ extension Vela_Remote_V1_TaskService {
         /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
         /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
         /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+        /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
         /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
         ///
         /// - Parameters:
@@ -240,7 +241,8 @@ extension Vela_Remote_V1_TaskService {
         /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
         /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
         /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+        /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
         /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
         ///
         /// - Parameters:
@@ -348,7 +350,8 @@ extension Vela_Remote_V1_TaskService {
         /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
         /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
         /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+        /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
         /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
         ///
         /// - Parameters:
@@ -655,7 +658,8 @@ extension Vela_Remote_V1_TaskService {
         /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
         /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
         /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+        /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
         /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
         ///
         /// - Parameters:
@@ -798,7 +802,8 @@ extension Vela_Remote_V1_TaskService {
         /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
         /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
         /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+        /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+        /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
         /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
         ///
         /// - Parameters:
@@ -982,7 +987,8 @@ extension Vela_Remote_V1_TaskService.ClientProtocol {
     /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
     /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
     /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-    /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+    /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+    /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
     /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
     ///
     /// - Parameters:
@@ -1140,7 +1146,8 @@ extension Vela_Remote_V1_TaskService.ClientProtocol {
     /// > 重连后的首条 snapshot 整份替换手里的,不与旧的合并(卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)。
     /// > 之后任一张卡有变就推那张卡的整份(updated),客户端按 task_id 覆盖、没见过的就加上,
     /// > 但只收 version 比手里那份大的(重复或过时的丢掉)。
-    /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);要全部步进按需调 GetTask。
+    /// > 流上的卡只带最近 20 步(steps 是尾部,step_count 是总数);handlings 里「走了一步」(STEPPED)也只带最近 20 笔,
+    /// > 换列、捎话、停止、没送到全带,仍按 seq 升序。要全部步进与经手按需调 GetTask;客户端把流上的一份并进整份时两样都按 seq 取并集。
     /// > 放行不在这条流上(见 ApprovalService)。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
     ///
     /// - Parameters:

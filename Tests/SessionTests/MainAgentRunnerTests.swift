@@ -93,6 +93,20 @@ struct MainAgentRunnerTests {
                           .thinking(detail: "终端 列出 桌面"), .idle])
     }
 
+    @Test("默认不设步数上限:60 步各不相同的调用走完,正常收尾")
+    func noStepLimit() async throws {
+        let calls = (1...60).map { ControlledModel.call("click", ["ref": "e\($0)"], id: "c\($0)") }
+        let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
+        let speech = Speech()
+        let tools = FakeWorkerTools()
+        let main = MainAgentRunner(model: model, tools: tools, status: Panel(), tts: speech, sessions: AgentSessions(),
+                                   modelName: "m", feed: ChatFeed())
+        main.receive(.person(id: "event:1", source: .voice, transcript: "点一遍"))
+        await main.settle()
+        #expect(tools.executed.count == 60)
+        #expect(speech.spoken == ["都点完了"])
+    }
+
     @Test("系统插话(MCP 出了问题这类事实):在跑的进插队格,下一步读到;空闲时收不进")
     func systemSteer() async {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])

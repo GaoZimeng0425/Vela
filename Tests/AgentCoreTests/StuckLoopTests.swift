@@ -89,6 +89,28 @@ struct StuckLoopTests {
         #expect(outcome.stuck && !outcome.hitStepLimit)
     }
 
+    @Test("没设步数上限:原地打转收口后,收尾一问的步号是最后一步加一,步号不重复")
+    func wrapUpStepNumberWithoutLimit() async throws {
+        let events = LoopEvents()
+        SpinDetection(events)
+        CallRule(events)
+        events.on("收尾一问") { (event: TurnWillEnd) -> TurnEndDecision in
+            event.reason == .stuck ? .onceMore(tail: TailAddition(perStep: ["请写明进展"])) : .noOpinion
+        }
+        let model = Script(Array(repeating: "click", count: 3))
+        let loop = AgentLoop(model: model, tools: Tools(refusing: ["click"]), sensors: nil, system: "sys", maxSteps: nil,
+                             events: events)
+        let session = try makeSession()
+        let outcome = try await loop.run(session, opening: Self.task)
+        #expect(outcome.stuck && !outcome.hitStepLimit)
+        #expect(outcome.lastStep == 4) // 三步被拦,第 4 步的步边界收口
+        let numbers = session.events(of: "step/start").map { event -> Int? in
+            if case .stepStart(let data) = event.data { return data.step }
+            return nil
+        }
+        #expect(numbers == [1, 2, 3, 4, 5])
+    }
+
     @Test("读进用户插话:被拦的步数从零重数")
     func steerResets() async throws {
         let world = try makeWorld()

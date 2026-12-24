@@ -62,8 +62,9 @@ struct SummaryCompactionTests {
 
     private func users(_ n: ClosedRange<Int>) -> [ConversationItem] { n.map { .user(Self.text($0)) } }
 
-    private func compactor(_ model: DraftModel, window: Int = 10_000) -> SummaryCompaction {
-        SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: window)), model: model, modelName: "cheap")
+    private func compactor(_ model: DraftModel, window: Int = 10_000, openingKept: Int = 0) -> SummaryCompaction {
+        SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: window)), model: model, modelName: "cheap",
+                          openingKept: openingKept)
     }
 
     private func compact(_ compaction: SummaryCompaction, _ session: SessionLog, reason: CompactionReason = .stepBoundary,
@@ -190,6 +191,47 @@ struct SummaryCompactionTests {
         #expect(CheckpointTemplate.instruction.contains("并进新的检查点"))
         #expect(session.modelItems.first == .user(checkpoint()))
         #expect(session.modelItems.count == 3)
+    }
+
+    @Test("留开场:盖住的不含第一条、摘要请求里带着它;第二次压缩后仍是开场加一条检查点")
+    func keepsOpening() async throws {
+        let model = DraftModel([.success(Self.goodDraft)])
+        let compaction = compactor(model, openingKept: 1)
+        let session = try tenLongUsers()
+        #expect(await compact(compaction, session))
+        let summary = try #require(session.events(of: "compaction/summary").first)
+        guard case .compactionSummary(let data) = summary.data else { return }
+        #expect(data.shadowedSeqs == (try (1..<8).map { try SessionSeq($0) }))
+        #expect(data.shadowedTokenCount == users(2...8).reduce(0) { $0 + compaction.slimming.estimator.tokens(of: $1) })
+        #expect(model.requests.first?.items == users(1...8) + [.user(CheckpointTemplate.instruction)])
+        #expect(session.modelItems == users(1...1) + [.user(checkpoint())] + users(9...10))
+        try session.seed(users(11...20))
+        #expect(await compact(compaction, session))
+        #expect(Array(model.requests.last?.items.prefix(2) ?? []) == users(1...1) + [.user(checkpoint())])
+        #expect(session.modelItems == users(1...1) + [.user(checkpoint())] + users(19...20))
+    }
+
+    @Test("留开场:检查点只和被盖住的部分比大小,开场再长也不算进去")
+    func openingNotCountedAsOriginal() async throws {
+        let model = DraftModel([.success(Self.goodDraft)])
+        let session = try seededSession([.user(Self.text(1, 9_000)), .user("短"), .user(Self.text(3, 2_000))])
+        _ = await compact(compactor(model, openingKept: 1), session)
+        #expect(session.events(of: "compaction/summary").isEmpty)
+        guard case .compactionEnd(let end)? = session.events(of: "compaction/end").last?.data else { Issue.record("没有失败警告"); return }
+        #expect(end.error?.contains("不比被压的原文小") == true)
+    }
+
+    @Test("留开场时超长对半:对半的是被盖住的部分,退到开场以内就停,开场始终不被盖")
+    func overflowKeepsOpening() async throws {
+        let overflow = Result<String, Error>.failure(ContextWindowExceeded(detail: "too long"))
+        let always = DraftModel([overflow])
+        _ = await compact(compactor(always, openingKept: 1), try tenLongUsers())
+        #expect(always.requests.map(\.items.count) == [9, 5, 3])
+        let model = DraftModel([overflow, .success(Self.goodDraft)])
+        let session = try tenLongUsers()
+        _ = await compact(compactor(model, openingKept: 1), session)
+        #expect(model.requests.map(\.items.count) == [9, 5])
+        #expect(session.modelItems == users(1...1) + [.user(checkpoint())] + users(5...10))
     }
 
     @Test("第一次失败、重试成功:只记一次成功的四条")

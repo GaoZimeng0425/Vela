@@ -64,10 +64,10 @@ public struct TailAddition: LoopReply {
 /// 运行开始:每次运行的头上(一次 `run` 调用算一次运行)。留状态的挂钩在这里归零;不返回结论
 public struct RunDidStart: LoopEvent, Equatable {
     public typealias Reply = Void
-    /// 这一轮最多几步
-    public let stepLimit: Int
+    /// 这一轮最多几步;nil = 不设上限
+    public let stepLimit: Int?
 
-    public init(stepLimit: Int) { self.stepLimit = stepLimit }
+    public init(stepLimit: Int?) { self.stepLimit = stepLimit }
     public static let name = "agent/run-start"
 }
 
@@ -125,16 +125,17 @@ public struct CallOutcome: Sendable, Equatable {
 public struct StepBoundary: LoopEvent, Equatable {
     public typealias Reply = StepDecision
     public let step: Int
-    public let stepLimit: Int
+    /// 这一轮最多几步;nil = 不设上限
+    public let stepLimit: Int?
     /// 上一步的调用与入账的结果,按模型给的顺序;这一轮的第一步为 nil,上一步没有调用为空
     public let previous: [CallOutcome]?
     /// 插队格里还有没读的话,收了口之外就要在这一步读进来
     public let hasSteer: Bool
-    /// 这一轮的最后一问:步数已用尽,不发请求,只认收口。`step` 是刚跑完的最后一步:同号的步边界问了两次(一次在它之前、一次在它之后),靠 `last` 分;
-    /// 收尾那一步(不算进步数)的步号是 `stepLimit + 1`,不与它撞号
+    /// 这一轮的最后一问:步数已用尽(只有设了上限才有这一问),不发请求,只认收口。`step` 是刚跑完的最后一步:同号的步边界问了两次(一次在它之前、一次在它之后),靠 `last` 分;
+    /// 收尾那一步(不算进步数)的步号:设了上限是 `stepLimit + 1`,没设是最后一步加一,不与它撞号
     public let last: Bool
 
-    public init(step: Int, stepLimit: Int, previous: [CallOutcome]?, hasSteer: Bool, last: Bool = false) {
+    public init(step: Int, stepLimit: Int?, previous: [CallOutcome]?, hasSteer: Bool, last: Bool = false) {
         self.step = step
         self.stepLimit = stepLimit
         self.previous = previous
