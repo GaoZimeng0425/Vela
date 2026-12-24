@@ -127,6 +127,10 @@ public final class WorkerAgentRunner {
     private let context: ContextState?
     /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
     private let compactor: any Compacting
+    /// 一次运行最多走多少步。只作保险丝:真卡住由空转识别先收口(`SpinDetection`),要停由人按停止。
+    /// 2026-12-24 由 30 调大(ADR-0024 4.4 第 8 条):写一个小项目这样的活 30 步放不下,同一件事被切成好几段,
+    /// 每段都要重新摸一遍现状。主 Agent 一轮只派活、转述,仍是 30
+    public static let defaultMaxSteps = 200
     private let maxSteps: Int
     /// 把 profile 引用的 skill 渲染成接在系统提示词后面的一段(ADR-0016 第 3 条;组装根给,每次开工现读 skill 目录)。
     /// 引用了名字却渲染不出内容的,由它在那段里写明——模型才知道这条约定没法照做
@@ -157,7 +161,7 @@ public final class WorkerAgentRunner {
         targetName: @escaping @Sendable () -> String? = { nil },
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
-        maxSteps: Int = 30,
+        maxSteps: Int = WorkerAgentRunner.defaultMaxSteps,
         skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
         retryPolicy: RetryPolicy = RetryPolicy(),
         status: (any StatusPresenting)? = nil,

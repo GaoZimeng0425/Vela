@@ -123,6 +123,20 @@ struct WorkerAgentRunnerTests {
         #expect(!worker.steer(taskID: "t-1", WorkerAgentRunner.noticeMessage(id: "x", text: "晚了")))
     }
 
+    @Test("默认的步数上限放得下长任务:40 步各不相同的调用做完,照常交结论")
+    func longTaskFitsDefaultLimit() async {
+        let calls = (1...40).map { ControlledModel.call("click", ["ref": "e\($0)"], id: "c\($0)") }
+        let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
+        let tools = FakeWorkerTools()
+        // 不传 maxSteps:量的就是真机用的那个默认值
+        let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+                                       approvals: TaskCardApprover(), permissions: PermissionState(),
+                                       frontmostBundleID: { nil }, landing: { $0 })
+        let result = await worker.run(task) { _ in }
+        #expect(result.outcome == .completed(conclusion: "都点完了"))
+        #expect(tools.executed.count == 40)
+    }
+
     @Test("步数用尽:交「步数用尽」的失败")
     func stepsExhausted() async {
         let model = ControlledModel([ControlledModel.call("click")])
