@@ -86,7 +86,7 @@ struct ProviderEditor: View {
                         .disabled(draft.manualName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SurfaceColors.secondaryText)
         }
     }
 
@@ -192,7 +192,7 @@ struct Caption: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
+        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
     }
 }
 

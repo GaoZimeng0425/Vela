@@ -158,7 +158,7 @@ struct AgentProfileEditor: View {
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
             if catalog.isEmpty && missing.isEmpty {
                 Text("还没有")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
             }
             ForEach(catalog, id: \.self) { name in
                 Toggle(name, isOn: toggle(name))
@@ -207,7 +207,7 @@ struct NewSkillEditor: View {
             }
             Text("建出来的是 ~/.vela/skills/<名字>.md,开头两行说明什么时候用它,正文写要照做的做法。")
                 .font(DesignTokens.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
         }
         .onChange(of: name) { _, _ in failure = [] }
     }

@@ -99,6 +99,30 @@ public enum DesignTokens {
             /// colors.mac.green-light-contrast · #0B4A1C
             public static let greenLightContrast = Color(.sRGB, red: 11 / 255, green: 74 / 255, blue: 28 / 255, opacity: 1.0)
 
+            /// colors.mac.red-light · #B3131B
+            public static let redLight = Color(.sRGB, red: 179 / 255, green: 19 / 255, blue: 27 / 255, opacity: 1.0)
+
+            /// colors.mac.red-light-contrast · #8A0E14
+            public static let redLightContrast = Color(.sRGB, red: 138 / 255, green: 14 / 255, blue: 20 / 255, opacity: 1.0)
+
+            /// colors.mac.red-dark · #FF5C5C
+            public static let redDark = Color(.sRGB, red: 255 / 255, green: 92 / 255, blue: 92 / 255, opacity: 1.0)
+
+            /// colors.mac.red-dark-contrast · #FF8A8A
+            public static let redDarkContrast = Color(.sRGB, red: 255 / 255, green: 138 / 255, blue: 138 / 255, opacity: 1.0)
+
+            /// colors.mac.orange-light · #9A3D00
+            public static let orangeLight = Color(.sRGB, red: 154 / 255, green: 61 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.orange-light-contrast · #6E2B00
+            public static let orangeLightContrast = Color(.sRGB, red: 110 / 255, green: 43 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.blue-light · #0A54B8
+            public static let blueLight = Color(.sRGB, red: 10 / 255, green: 84 / 255, blue: 184 / 255, opacity: 1.0)
+
+            /// colors.mac.blue-light-contrast · #063A82
+            public static let blueLightContrast = Color(.sRGB, red: 6 / 255, green: 58 / 255, blue: 130 / 255, opacity: 1.0)
+
         }
     }
 

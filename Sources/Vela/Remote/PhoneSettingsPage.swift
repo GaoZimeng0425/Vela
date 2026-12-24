@@ -27,7 +27,7 @@ private struct PhoneSettingsForm: View {
                     }
                 }
             } footer: {
-                Text("打开后 Vela 在本机的网络上监听,配过对的手机能连上来。默认不开;关掉后不再接受新连接,已经连着的手机在连接空闲下来后一分钟内断开。"
+                SectionFooter("打开后 Vela 在本机的网络上监听,配过对的手机能连上来。默认不开;关掉后不再接受新连接,已经连着的手机在连接空闲下来后一分钟内断开。"
                     + "手机端发话、放行、看任务的界面还没做,现在只能对上版本。")
             }
 
@@ -59,11 +59,12 @@ private struct PhoneSettingsForm: View {
                 VStack(alignment: .trailing, spacing: DesignTokens.Spacing.xs) {
                     ForEach(model.listenerTexts, id: \.self) { Text($0) }
                 }
+                .foregroundStyle(SurfaceColors.secondaryText)
             }
         } header: {
             Text("配对")
         } footer: {
-            Text("用手机上的 Vela 扫这个二维码。")
+            SectionFooter("用手机上的 Vela 扫这个二维码。")
         }
     }
 
@@ -71,10 +72,10 @@ private struct PhoneSettingsForm: View {
         Section("连着的手机") {
             if model.peerRows.isEmpty {
                 Text("还没有手机连过。配对后调过用的手机会出现在这里。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
             }
             ForEach(model.peerRows) { row in
-                LabeledContent(row.address) { Text(row.detail) }
+                LabeledContent(row.address) { Text(row.detail).foregroundStyle(SurfaceColors.secondaryText) }
             }
         }
     }
@@ -86,10 +87,10 @@ private struct PhoneSettingsForm: View {
                 StatusCaption(failure, symbol: "exclamationmark.triangle.fill", tint: SurfaceColors.red, font: DesignTokens.Typography.body)
             }
         } footer: {
-            Text("换令牌后,配过对的手机全部作废,要重新扫码。")
-            Text("手机与 Mac 之间不加密:局域网、飞连两路上,同一网络里的人看得到对话内容与任务里的屏幕文字;"
+            SectionFooter("换令牌后,配过对的手机全部作废,要重新扫码。")
+            SectionFooter("手机与 Mac 之间不加密:局域网、飞连两路上,同一网络里的人看得到对话内容与任务里的屏幕文字;"
                 + "拿到配对码的设备能像你本人一样驱动 Vela,权限档选「自动放行」时连放行都不问。")
-            Text("令牌文件在 ~/.vela/remote-token,只有本机本人的账户读得到。")
+            SectionFooter("令牌文件在 ~/.vela/remote-token,只有本机本人的账户读得到。")
         }
     }
 }

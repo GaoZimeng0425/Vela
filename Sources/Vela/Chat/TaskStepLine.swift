@@ -41,7 +41,7 @@ struct TaskStepLine: View {
                     // 没回报用量(旧任务、接口没报)不显示
                     if let usage { Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption) }
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
                 .padding(.leading, ActivityMetrics.iconWidth + ActivityMetrics.iconGap)
             }
         }

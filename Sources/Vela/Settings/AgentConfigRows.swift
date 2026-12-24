@@ -107,7 +107,7 @@ struct MCPServerRow: View {
     }
 
     private func status(_ text: String) -> some View {
-        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(.secondary).fixedSize()
+        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText).fixedSize()
     }
 
     private static func detail(_ server: MCPServerConfig) -> String {

@@ -37,7 +37,7 @@ struct ToolGroup: View {
                 }
                 .font(DesignTokens.Typography.body)
                 // 悬停时字提到主色,与轮的组头(HoverBrightenedText)同一个视觉与时长;箭头也要跟着 hovering 走,所以这里自己留状态、没用那个修饰符
-                .foregroundStyle(hovering ? Color.primary : Color.secondary)
+                .foregroundStyle(hovering ? Color.primary : SurfaceColors.secondaryText)
                 .microInteractionAnimation(value: hovering)
                 .frame(minHeight: ActivityMetrics.minHitHeight)
                 .contentShape(Rectangle())

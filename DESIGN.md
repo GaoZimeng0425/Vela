@@ -37,6 +37,14 @@ colors:
     amber-tint-dark: "rgba(255, 179, 64, 0.18)"
     green-light: "#136429"
     green-light-contrast: "#0B4A1C"
+    red-light: "#B3131B"
+    red-light-contrast: "#8A0E14"
+    red-dark: "#FF5C5C"
+    red-dark-contrast: "#FF8A8A"
+    orange-light: "#9A3D00"
+    orange-light-contrast: "#6E2B00"
+    blue-light: "#0A54B8"
+    blue-light-contrast: "#063A82"
 typography:
   caption:
     fontFamily: -apple-system
@@ -318,17 +326,18 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 | 名字 | Mac 上是什么 |
 |---|---|
-| {colors.primary}、{colors.text-secondary} | `.primary`、`.secondary` |
-| {colors.red}、{colors.orange}、{colors.blue} | 系统的红、橙、蓝 |
+| {colors.primary}、{colors.text-secondary} | `.primary`、`.primary` 的八成。系统的 `.secondary` 在浅色的玻璃上不到 3 比 1,只给点不了的控件 |
+| {colors.red} | 深色下 {colors.mac.red-dark},浅色下 {colors.mac.red-light};系统开了「增强对比度」时是 {colors.mac.red-dark-contrast} 与 {colors.mac.red-light-contrast} |
+| {colors.orange}、{colors.blue} | 深色下系统的橙、蓝,浅色下 {colors.mac.orange-light}、{colors.mac.blue-light};系统开了「增强对比度」时浅色下是 {colors.mac.orange-light-contrast}、{colors.mac.blue-light-contrast} |
 | {colors.green} | 深色下系统的绿,浅色下 {colors.mac.green-light}(系统的绿在浅绿底上只有 1.2–1.4 比 1);系统开了「增强对比度」时浅色下是 {colors.mac.green-light-contrast} |
 | {colors.amber} | 深色下同名令牌,浅色下 {colors.mac.amber-light};系统开了「增强对比度」时是 {colors.mac.amber-dark-contrast} 与 {colors.mac.amber-light-contrast} |
 | {colors.fill}、{colors.fill-hover}、{colors.fill-active}、{colors.fill-emphasis} | 系统的四档填充色,从第四档到第一档 |
 | {colors.glass.edge} | 系统的分隔线颜色 |
-| {colors.amber-tint}、{colors.green-tint} | 两种外观都用亮的那个琥珀与绿,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}) |
+| {colors.amber-tint}、{colors.green-tint}、{colors.blue-tint}、{colors.red-tint} | 两种外观都用亮的那个颜色,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}) |
 
 **字不染色。** 状态的颜色只给图标、圆点和淡底,字用主色:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1。要读的字最低用到 {colors.text-secondary};第三级({colors.text-tertiary})在哪种底上都不到 3 比 1,Mac 上不用。
 
-- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary}。Mac 上输入框的占位字是主色的八成:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1。
+- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary};Mac 上输入框的占位字也是它:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1。
 - **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%(Mac 深色下琥珀是 18%;{colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
 - **琥珀(amber)**:听写时的声纹、思考时的星芒、「待放行」徽标、「始终允许」按钮、任务卡上的「等放行」。别的一律不用。
 - **绿(green)**:放行,以及做成了——工具调用成功、任务完成、状态点空闲。
@@ -373,7 +382,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 2. **纵深**:只在深色下叠一层中性黑的渐变,{colors.mac.glass-shade-top} 在上、{colors.mac.glass-shade-bottom} 在下。上浅下深,像一块有厚度的玻璃;最浅处的字也要读得清。浅色的材质本身就够亮,不叠。
 3. **边与光**:四周一圈 1pt 的 {colors.glass.edge};深色下卡顶内缩处另有一道 1pt 的 {colors.glass.highlight},是玻璃的受光感。
 
-**系统开了「降低透明度」或「增强对比度」**:第 1、2 层的玻璃都换成不透明的窗口底色,不叠纵深与高光,边加重成说明文字的那档灰。
+**系统开了「降低透明度」或「增强对比度」**:第 1、2 层的玻璃都换成不透明的窗口底色,不叠纵深与高光,边加重成系统二级文字的那档灰。
 
 手机上的零件见「Mobile (Android)」。
 
@@ -429,7 +438,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
 - **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡,底是系统的 Liquid Glass(见「Elevation & Depth」第 2 层)。
-- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description},与名称同为一级色,主次靠字号分:10 号的二级色在 Liquid Glass 上读不清);选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
+- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description},与名称同为一级色,主次靠字号分:说明文字的颜色压在高亮的行上,深色下不到 4.5 比 1);选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
 - **工具行与工具组({components.tool-row})**:对话里主 Agent 的工具行与任务卡上的步骤行是同一套,一行等宽字体,让人一眼看出这一步在做什么。
   - **写什么**:状态图标 + 动作名 + 这一步的说明。动作名用人话(「终端」「打开应用」「看屏幕」),不露工具的内部名;说明依次取模型写的描述、命令或目标(应用名、文件名、要打的字),都没有才用工具名,放不下截断、悬停看全。
@@ -443,7 +452,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **徽标**:一粒胶囊里的一个词,字是主色,颜色在淡底上。「待放行」(前面多一个琥珀色的举手图标)是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
 - **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。颜色只给图标:标准档不抢眼,图标是说明文字的灰({components.chip});自动放行档的图标是橙的({components.chip-auto}),只读规划档的是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。「颜色只给图标」是 Mac 的规则;手机的胶囊没有图标,颜色给字(见「Mobile (Android)」的「状态的字色」)。
 - **语音按钮**:一粒胶囊,空闲时是填充底(手机的输入条里还没有字时,它是当前最主要的动作,实心白底、图标用页面底色;有了字让给发送,退回白阶底),录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动(压在录音色上,深浅两种外观都是白的);转写中是 {components.voice-button-transcribing},点不了。
-- **发送按钮({components.button-send})**:有字可发时底提到最实的一档;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰,点不了。
+- **发送按钮({components.button-send})**:有字可发时底提到最实的一档;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰(Mac 上比说明文字更淡),点不了。
 - **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止)只有符号本身那么大,样子同它们。
 - **状态点**:一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
 - **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 {typography.icon-xs}、{typography.icon-sm}、{typography.icon-md}、{typography.icon-lg} 里选。

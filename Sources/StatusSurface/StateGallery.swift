@@ -14,7 +14,7 @@ public struct CaptionStateGallery: View {
             VStack(alignment: .leading, spacing: 26) {
                 Text("每个会话状态的浮窗样子,上面是浅色外观、下面是深色外观。真实渲染、实时动画,与日常弹出的是同一套视图。")
                     .font(DesignTokens.Typography.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
 
                 section("听写中", "按住说话:琥珀声纹逐条跳动,流式字幕实时回显", minHeight: 104) {
                     model(.dictation, text: "帮我把这段话改写得更正式一点")
@@ -65,7 +65,7 @@ public struct CaptionStateGallery: View {
         let m = makeModel()
         return VStack(alignment: .leading, spacing: 10) {
             Text(title).font(DesignTokens.Typography.bodyStrong)
-            Text(caption).font(DesignTokens.Typography.body).foregroundStyle(.secondary)
+            Text(caption).font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.secondaryText)
             ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
                 DeskBackdrop(scheme: scheme) { CaptionSurfaceView(model: m) }
                     .environment(\.colorScheme, scheme)
@@ -92,7 +92,7 @@ public struct CaptionStateGallery: View {
             Text("菜单栏图标").font(DesignTokens.Typography.bodyStrong)
             Text("第一格是常驻菜单栏的帆形 logo,不随状态变;后面几格是点开菜单后第一行的状态图标,与菜单里同步。")
                 .font(DesignTokens.Typography.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
 
             let samples: [(phase: SessionPhase, label: String)] = [
                 (.idle, "空闲"),
@@ -123,7 +123,7 @@ public struct CaptionStateGallery: View {
             icon().frame(height: 20)
             Text(label)
                 .font(DesignTokens.Typography.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)

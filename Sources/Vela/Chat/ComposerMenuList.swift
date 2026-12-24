@@ -52,7 +52,7 @@ struct ComposerMenuList: View {
             if item.isCurrent {
                 Image(systemName: "checkmark")
                     .font(DesignTokens.Typography.iconSm)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
                     .accessibilityLabel("当前")
             }
         }

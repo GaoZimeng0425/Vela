@@ -37,7 +37,7 @@ struct TaskPanelChrome<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "rectangle.stack").font(DesignTokens.Typography.iconSm).foregroundStyle(.secondary)
+                Image(systemName: "rectangle.stack").font(DesignTokens.Typography.iconSm).foregroundStyle(SurfaceColors.secondaryText)
                 TaskPanelTitle(text: title, onCut: onTitleCut).help(hint ?? title)
                 Spacer(minLength: 8)
                 Button { settings.togglePin() } label: {
@@ -46,7 +46,7 @@ struct TaskPanelChrome<Content: View>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(settings.isPinned ? Color.primary : Color.secondary)
+                .foregroundStyle(settings.isPinned ? Color.primary : SurfaceColors.secondaryText)
                 .help(settings.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
                 .accessibilityLabel(settings.isPinned ? "取消置顶" : "置顶任务面板")
                 Button(action: onClose) {
@@ -104,7 +104,7 @@ struct TaskListPanel: View {
                 if groups.active.isEmpty && groups.finished.isEmpty { TaskPanelEmpty() }
                 ForEach(groups.active, id: \.taskID) { card($0) }
                 if !groups.finished.isEmpty {
-                    Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(.secondary).padding(.top, 6)
+                    Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText).padding(.top, 6)
                     ForEach(groups.finished, id: \.taskID) { card($0) }
                 }
             }
@@ -131,7 +131,7 @@ struct TaskColumnsPanel: View {
                 ForEach(columns, id: \.stage) { column in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(column.stage.title) \(column.tasks.count)")
-                            .font(DesignTokens.Typography.label).foregroundStyle(.secondary)
+                            .font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText)
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(column.tasks, id: \.taskID) { entry in
@@ -250,7 +250,7 @@ private final class FollowScratch {
 private struct TaskPanelEmpty: View {
     var body: some View {
         Text("还没有任务。主 Agent 派出的活会出现在这里。")
-            .font(DesignTokens.Typography.body).foregroundStyle(.secondary)
+            .font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.secondaryText)
             .frame(maxWidth: .infinity).padding(.top, 30)
     }
 }

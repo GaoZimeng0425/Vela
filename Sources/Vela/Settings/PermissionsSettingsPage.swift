@@ -21,7 +21,7 @@ struct PermissionsSettingsPage: View {
                     }
                 }
             } footer: {
-                Text("在系统设置里开启后,这里的图标几秒内自动变绿,无需重启。")
+                SectionFooter("在系统设置里开启后,这里的图标几秒内自动变绿,无需重启。")
             }
         }
         .formStyle(.grouped)

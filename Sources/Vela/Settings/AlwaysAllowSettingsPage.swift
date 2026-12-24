@@ -33,14 +33,14 @@ private struct RulesSection: View {
         Section {
             if options.rules.isEmpty {
                 Text("还没有始终允许的规则。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
             }
             ForEach(options.rules) { rule in
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.shield")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(rule.label.kind).font(DesignTokens.Typography.label).foregroundStyle(.secondary)
+                        Text(rule.label.kind).font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText)
                         Text(rule.label.target)
                             .font(DesignTokens.Typography.mono)
                             .lineLimit(3)
@@ -58,7 +58,7 @@ private struct RulesSection: View {
         } header: {
             Text("始终允许的规则")
         } footer: {
-            Text("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后对得上的动作不再问。"
+            SectionFooter("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后对得上的动作不再问。"
                 + "撤销后这类动作下一次照旧弹审批卡。清单存在 ~/.vela/always-allow.json;"
                 + "在 Vela 之外改过的不加载。")
         }

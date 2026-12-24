@@ -97,24 +97,40 @@ struct AppearanceFollowTests {
         }
     }
 
-    @Test("步骤行的勾:两种外观下都从工具行的底上看得出来", arguments: [false, true])
-    func stepCheckStandsOut(dark: Bool) throws {
-        let size = CGSize(width: 40, height: 40)
-        let row = ActivityIcon(state: .ok).font(DesignTokens.Typography.iconSm).frame(width: 40, height: 40).background(SurfaceColors.fill)
-        let icon = try OffscreenInk.of(row.modifier(GlassCard(castsShadow: false)), size: size, dark: dark, in: CGRect(x: 10, y: 10, width: 20, height: 20))
-        #expect(icon.contrast >= 3, "\(icon.ink) 在 \(icon.background) 上 \(icon.contrast)")
+    /// 浅色下系统的红、橙、蓝、绿在这几种底上只有 1.2–2.5 比 1,所以各有深一档的
+    @Test("状态图标:两种外观下都从自己的底上看得出来", arguments: [false, true])
+    func stateIconsStandOut(dark: Bool) throws {
+        let icons: [(name: String, icon: AnyView, base: Color)] = [
+            ("步骤行的勾", AnyView(ActivityIcon(state: .ok)), SurfaceColors.fill), ("步骤行的叉", AnyView(ActivityIcon(state: .failed)), SurfaceColors.fill),
+            ("正在处理的圆点", AnyView(Circle().fill(SurfaceColors.orange).frame(width: 12, height: 12)), .clear),
+            ("自动放行档的盾牌", AnyView(Image(systemName: "shield.fill").foregroundStyle(SurfaceColors.orangeOnGlass)), SurfaceColors.fillHover),
+            ("只读规划档的眼睛", AnyView(Image(systemName: "eye.fill").foregroundStyle(SurfaceColors.blueOnGlass)), SurfaceColors.fillHover),
+        ]
+        for (name, icon, base) in icons {
+            let cell = icon.font(DesignTokens.Typography.iconSm).frame(width: 40, height: 40).background(base).modifier(GlassCard(castsShadow: false))
+            let look = try OffscreenInk.of(cell, size: CGSize(width: 40, height: 40), dark: dark, in: CGRect(x: 10, y: 10, width: 20, height: 20))
+            #expect(look.contrast >= 3, "\(name) \(look.ink) 在 \(look.background) 上 \(look.contrast)")
+        }
     }
 
-    /// 真的底是系统玻璃,离屏量不了,在 AppearanceSnapshotTests 里上屏量;这里守住它够读,又比打进去的字淡
-    @Test("输入框的占位字:读得清,又一眼分得出不是打进去的字", arguments: [false, true])
-    func placeholderBetween(dark: Bool) throws {
+    /// 桌面透上来以后、和系统玻璃上的,离屏量不了,在 AppearanceSnapshotTests 里上屏量;这里守住它够读,又比主文字淡
+    @Test("说明文字与输入框的占位字:直接压在卡面上、叠了一层填充都读得清,又一眼分得出主次", arguments: [false, true], [false, true])
+    func secondaryTextBetween(dark: Bool, filled: Bool) throws {
         func contrast(_ color: Color) throws -> Double {
             let block = Text("█").font(DesignTokens.Typography.body).foregroundStyle(color).frame(width: 40, height: 40)
+                .background(filled ? SurfaceColors.fill : .clear)
             return try OffscreenInk.of(block.modifier(GlassCard(castsShadow: false)), size: CGSize(width: 40, height: 40), dark: dark,
                                        in: CGRect(x: 10, y: 10, width: 20, height: 20)).contrast
         }
-        let (placeholder, typed) = try (contrast(SurfaceColors.placeholder), contrast(SurfaceColors.text))
-        #expect(placeholder >= 4.5 && placeholder <= typed * 0.8, "占位字 \(placeholder),打进去的字 \(typed)")
+        let (faint, main) = try (contrast(SurfaceColors.secondaryText), contrast(SurfaceColors.text))
+        #expect(faint >= 4.5 && faint <= main * 0.8, "说明文字 \(faint),主文字 \(main)")
+    }
+
+    @Test("设置页一节下面的说明:系统给脚注上的颜色太淡,换成说明文字的", arguments: [false, true])
+    func settingsFooter(dark: Bool) throws {
+        let form = Form { Section { Text("一项") } footer: { SectionFooter("████████") } }.formStyle(.grouped)
+        let look = try OffscreenInk.of(form, size: CGSize(width: 300, height: 160), dark: dark, in: CGRect(x: 26, y: 66, width: 100, height: 40))
+        #expect(look.contrast >= 4.5, "\(look.ink) 在 \(look.background) 上 \(look.contrast)")
     }
 
     @Test("上屏留影认得出没拍到窗口的空图:只有底窗、只剩影子都算空")
@@ -168,7 +184,7 @@ struct AppearanceFollowTests {
     }
 
     /// 高对比的外观造不出来(按名字建会退回普通的两种),那两档只验挑得对,没有在开着「增强对比度」的真系统上看过
-    @Test("琥珀与绿按外观挑值,「增强对比度」有自己的一档")
+    @Test("琥珀、绿、红、橙、蓝按外观挑值,「增强对比度」有自己的一档")
     func pickedByAppearance() throws {
         func resolved(_ color: Color, _ name: NSAppearance.Name) throws -> [Int] {
             var parts: [Int] = []
@@ -181,7 +197,13 @@ struct AppearanceFollowTests {
         #expect(try resolved(SurfaceColors.amber, .aqua) == [125, 80, 0])
         #expect(try resolved(SurfaceColors.amber, .darkAqua) == [255, 179, 64])
         #expect(try resolved(SurfaceColors.green, .aqua) == [19, 100, 41])
-        #expect(try resolved(SurfaceColors.green, .darkAqua) == resolved(.green, .darkAqua))
+        #expect(try resolved(SurfaceColors.red, .aqua) == [179, 19, 27])
+        #expect(try resolved(SurfaceColors.orange, .aqua) == [154, 61, 0])
+        #expect(try resolved(SurfaceColors.blue, .aqua) == [10, 84, 184])
+        #expect(try resolved(SurfaceColors.red, .darkAqua) == [255, 92, 92]) // 系统的红在工具行的底上不到 3 比 1
+        for (ours, system) in [(SurfaceColors.green, Color.green), (SurfaceColors.orange, .orange), (SurfaceColors.blue, .blue)] {
+            #expect(try resolved(ours, .darkAqua) == resolved(system, .darkAqua))
+        }
         let names = SurfaceColors.Variants(light: "浅", dark: "深", lightContrast: "浅,高对比", darkContrast: "深,高对比")
         #expect([.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua, nil].map(names.pick)
             == ["浅", "深", "浅,高对比", "深,高对比", "浅"])

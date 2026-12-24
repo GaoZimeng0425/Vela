@@ -74,12 +74,12 @@ struct ActivityLine: View {
             }
         }
         .font(DesignTokens.Typography.monoCaption)
-        .modifier(HoverBrightenedText(rest: rest, hover: isActive ? .primary : rest))
+        .modifier(HoverBrightenedText(rest: rest, hover: isActive ? SurfaceColors.text : rest))
         .frame(maxWidth: .infinity, minHeight: ActivityMetrics.minHitHeight, alignment: .leading)
         .contentShape(Rectangle())
     }
 
-    private var rest: HierarchicalShapeStyle { text.state == .failed ? .primary : .secondary }
+    private var rest: Color { text.state == .failed ? SurfaceColors.text : SurfaceColors.secondaryText }
 }
 
 /// 状态图标:在跑转圈(系统开了「减少动态效果」换成静态的省略号),成了绿勾,没成红叉

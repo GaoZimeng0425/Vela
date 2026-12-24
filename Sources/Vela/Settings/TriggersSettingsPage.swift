@@ -62,14 +62,14 @@ private struct TriggerSettingsForm: View {
                         Text("127.0.0.1:\(model.config.port)")
                         Text(model.config.hosts.isEmpty ? "没有放行的隧道域名" : model.config.hosts.joined(separator: "、"))
                             .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SurfaceColors.secondaryText)
                             .lineLimit(2)
                     }
                 }
             } header: {
                 Text("监听")
             } footer: {
-                Text("只监听本机;至少有一个 Webhook 才开始监听。外部服务要连,经隧道转到这个地址,"
+                SectionFooter("只监听本机;至少有一个 Webhook 才开始监听。外部服务要连,经隧道转到这个地址,"
                     + "隧道域名要加进来才认。端口被占用时消息列表里会提示。")
             }
 
@@ -82,7 +82,7 @@ private struct TriggerSettingsForm: View {
                 }
                 if model.config.webhooks.isEmpty {
                     Text("还没有 Webhook。添加后,发送方就能把事件送到 Vela。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
                 Button("添加 Webhook…") { editor = .webhook(nil) }
                 PlaintextSecretsRow(file: "triggers.json", count: model.plaintextSecretCount, isSaving: model.saving) {
@@ -91,7 +91,7 @@ private struct TriggerSettingsForm: View {
             } header: {
                 Text("Webhook")
             } footer: {
-                Text("发送方用密钥对正文做 HMAC-SHA256,写在请求头 X-Vela-Signature: sha256=<十六进制>;"
+                SectionFooter("发送方用密钥对正文做 HMAC-SHA256,写在请求头 X-Vela-Signature: sha256=<十六进制>;"
                     + "每个 Webhook 一把密钥。")
             }
 
@@ -103,13 +103,13 @@ private struct TriggerSettingsForm: View {
                 }
                 if model.config.schedules.isEmpty {
                     Text("还没有定时项。添加后,到点就发一件事给主 Agent。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
                 Button("添加定时…") { editor = .schedule(nil) }
             } header: {
                 Text("定时")
             } footer: {
-                Text("时刻按本机时区;到点的事件默认先交给主 Agent。错过了 6 小时之内只补最近的一次,超过的不补。")
+                SectionFooter("时刻按本机时区;到点的事件默认先交给主 Agent。错过了 6 小时之内只补最近的一次,超过的不补。")
             }
 
             if !model.problems.isEmpty {
@@ -120,7 +120,7 @@ private struct TriggerSettingsForm: View {
                 } header: {
                     Text("triggers.json 没有采用")
                 } footer: {
-                    Text("上面显示的是上一份有效的配置;在这里保存会覆盖这个文件。")
+                    SectionFooter("上面显示的是上一份有效的配置;在这里保存会覆盖这个文件。")
                 }
             }
 
@@ -132,14 +132,14 @@ private struct TriggerSettingsForm: View {
                 } header: {
                     Text("没有做成")
                 } footer: {
-                    Text("文件没有动。")
+                    SectionFooter("文件没有动。")
                 }
             }
 
             Section {
                 Text("配置存在 ~/.vela/triggers.json,也可以手改,改了自动重载。")
                     .font(DesignTokens.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
             }
         }
         .formStyle(.grouped)

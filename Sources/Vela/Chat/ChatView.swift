@@ -96,7 +96,7 @@ struct ChatView: View {
                         .frame(width: Self.statusDotSize, height: Self.statusDotSize)
                     Text(feed.isRunning ? "正在处理…" : "在线")
                         .font(DesignTokens.Typography.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
             }
             Spacer()
@@ -128,7 +128,7 @@ struct ChatView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(CapsuleButtonStyle())
-        .foregroundStyle(pin.isPinned ? Color.primary : Color.secondary)
+        .foregroundStyle(pin.isPinned ? Color.primary : SurfaceColors.secondaryText)
         .help(pin.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
         .accessibilityLabel(pin.isPinned ? "取消置顶" : "置顶对话窗口")
     }
@@ -145,7 +145,7 @@ struct ChatView: View {
                             Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
                                 .font(DesignTokens.Typography.body)
                                 .multilineTextAlignment(.center)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(SurfaceColors.secondaryText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 40)
                         }
@@ -393,7 +393,7 @@ struct ChatView: View {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
                             .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
-                            .foregroundStyle(SurfaceColors.placeholder)
+                            .foregroundStyle(SurfaceColors.secondaryText)
                             .padding(.leading, 5)
                             .padding(.top, 4)
                             .allowsHitTesting(false)
@@ -486,7 +486,7 @@ enum ChatStyle {
         }
         .heading1 { ReplyHeading(label: $0.label, size: .em(2)) }
         .heading2 { ReplyHeading(label: $0.label, size: .em(1.5)) }
-        .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: .secondary, ruled: false) }
+        .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: SurfaceColors.secondaryText, ruled: false) }
         .blockquote { ReplyQuote(label: $0.label) }
         .codeBlock { ReplyCodeBlock(label: $0.label) }
         .table { ReplyTable(label: $0.label) }
@@ -526,7 +526,7 @@ private struct ReplyTaskMarker: View {
     var body: some View {
         Image(systemName: isCompleted ? "checkmark.square.fill" : "square")
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SurfaceColors.secondaryText)
             .imageScale(.small)
             .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
     }
@@ -542,7 +542,7 @@ private struct ReplyQuote: View {
                 .fill(SurfaceColors.fillEmphasis)
                 .relativeFrame(width: .em(0.2))
             label
-                .markdownTextStyle { ForegroundColor(.secondary) }
+                .markdownTextStyle { ForegroundColor(SurfaceColors.secondaryText) }
                 .relativePadding(.horizontal, length: .em(1))
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -621,7 +621,7 @@ struct ChatSendButton: View {
             }
             .padding(.horizontal, 14)
             .frame(height: ChatStyle.controlHeight)
-            .foregroundStyle(enabled ? Color.primary : SurfaceColors.secondaryText)
+            .foregroundStyle(enabled ? SurfaceColors.text : SurfaceColors.disabledText)
         }
         .buttonStyle(CapsuleButtonStyle(fill: enabled ? SurfaceColors.fillEmphasis : SurfaceColors.fillHover))
         .disabled(!enabled)
@@ -718,12 +718,12 @@ private struct ChatRow: View {
                     if source == .voice {
                         Label("语音", systemImage: "mic.fill")
                             .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SurfaceColors.secondaryText)
                     }
                     if let mark {
                         Label(mark.labelName, systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
                             .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SurfaceColors.secondaryText)
                     }
                 }
             }
@@ -731,7 +731,7 @@ private struct ChatRow: View {
             assistantBubble(
                 Text(text)
                     .font(DesignTokens.Typography.body)
-                    .foregroundStyle(.secondary))
+                    .foregroundStyle(SurfaceColors.secondaryText))
         case .assistant(let text):
             assistantBubble(
                 Markdown(text)
@@ -748,12 +748,12 @@ private struct ChatRow: View {
             HStack(spacing: 8) {
                 Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
                     .font(DesignTokens.Typography.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
                     .lineLimit(2)
                 if let mark, mark == .unprocessed {
                     Label(mark.labelName, systemImage: "exclamationmark.circle")
                         .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -761,7 +761,7 @@ private struct ChatRow: View {
         case .notice(let text):
             Text(text)
                 .font(DesignTokens.Typography.bodyStrong)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
         }

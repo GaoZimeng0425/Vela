@@ -14,14 +14,14 @@ struct HotkeySettingsPage: View {
             } header: {
                 Text("按住说话")
             } footer: {
-                Text("按住组合键说话,松开结束;按一下就松开 = 打断当前会话。")
+                SectionFooter("按住组合键说话,松开结束;按一下就松开 = 打断当前会话。")
             }
             Section {
                 recorder(for: .handsFree)
             } header: {
                 Text("免提")
             } footer: {
-                Text("按一下开始 Agent 免提收音,再按一下结束。")
+                SectionFooter("按一下开始 Agent 免提收音,再按一下结束。")
             }
             Section {
                 ForEach(PointingToolKey.allCases, id: \.rawValue) { key in
@@ -30,7 +30,7 @@ struct HotkeySettingsPage: View {
             } header: {
                 Text("指点工具键")
             } footer: {
-                Text("按住 Agent 键说话时按住它,就装填那个指点工具;松手卸下。只在说话期间生效,平时不占键。"
+                SectionFooter("按住 Agent 键说话时按住它,就装填那个指点工具;松手卸下。只在说话期间生效,平时不占键。"
                     + "默认是 Agent 键的修饰键加数字;清掉就恢复默认。")
             }
             Section {
@@ -38,14 +38,14 @@ struct HotkeySettingsPage: View {
             } header: {
                 Text("对话窗口")
             } footer: {
-                Text("按一下打开文字对话窗口,再按一下收起。")
+                SectionFooter("按一下打开文字对话窗口,再按一下收起。")
             }
             Section {
                 thresholdSlider
             } header: {
                 Text("按住多久才算")
             } footer: {
-                Text("短于这个时长就松开算点按,只用来打断;0 = 一按下就开始。")
+                SectionFooter("短于这个时长就松开算点按,只用来打断;0 = 一按下就开始。")
             }
         }
         .formStyle(.grouped)

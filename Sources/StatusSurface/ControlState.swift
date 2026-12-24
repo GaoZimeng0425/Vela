@@ -64,12 +64,12 @@ public struct CapsuleButtonStyle: ButtonStyle {
 /// 工具组的组头自己留悬停状态,画同一个视觉(见 ChatView 的 ToolGroup)
 public struct HoverBrightenedText: ViewModifier {
     /// 平时的字色与悬停时的字色
-    public var rest: HierarchicalShapeStyle = .secondary
-    public var hover: HierarchicalShapeStyle = .primary
+    public var rest: Color = SurfaceColors.secondaryText
+    public var hover: Color = SurfaceColors.text
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
-    public init(rest: HierarchicalShapeStyle = .secondary, hover: HierarchicalShapeStyle = .primary) {
+    public init(rest: Color = SurfaceColors.secondaryText, hover: Color = SurfaceColors.text) {
         self.rest = rest
         self.hover = hover
     }

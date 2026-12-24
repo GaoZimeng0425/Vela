@@ -16,6 +16,8 @@ import Testing
 /// 另扫「只在深色底上成立」的颜色(ADR-0027 第 13 节):界面跟随系统深浅色,颜色只从 `SurfaceColors` 取——
 /// - 固定色:`DesignTokens.Colors.…`(手机与 Mac 共用的固定值)、`Color.white`、`.foregroundStyle(.white)` 这类
 /// - 固定外观:`.environment(\.colorScheme, …)`、`preferredColorScheme(…)`、`NSAppearance(named: …)`
+///
+/// 还扫系统的二级色(`.secondary`):它在浅色的玻璃上只有约 3 比 1,说明文字一律用 `SurfaceColors.secondaryText`
 struct DesignLiteralScanTests {
     /// 固定色与固定外观的例外:哪个文件、哪条规则、为什么
     private static let exemptions: [(file: String, rule: String, why: String)] = [
@@ -74,12 +76,16 @@ struct DesignLiteralScanTests {
             if Self.paints.contains(name), arguments.contains(where: { $0.1 == ".white" }) { record("固定色", "\(name)(.white)", node) }
             if name == "environment", arguments.first?.1 == "\\.colorScheme" { record("固定外观", "environment(\\.colorScheme)", node) }
             if name == "preferredColorScheme" { record("固定外观", name, node) }
+            if Self.paints.contains(name) || name == "ForegroundColor", arguments.contains(where: { $0.1 == ".secondary" }) {
+                record("二级色", "\(name)(.secondary)", node)
+            }
             if name == "NSAppearance", arguments.first?.0 == "named" { record("固定外观", "NSAppearance(named:)", node) }
         }
 
         override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
             let written = node.trimmedDescription
             if written == "DesignTokens.Colors" || written == "Color.white" { record("固定色", written, node) }
+            if written == "Color.secondary" || written == "HierarchicalShapeStyle.secondary" { record("二级色", written, node) }
             return .visitChildren
         }
 
@@ -133,12 +139,14 @@ struct DesignLiteralScanTests {
         let e = tinted(symbol, .white)
         let f = Text("乙").foregroundStyle(SurfaceColors.amber).font(DesignTokens.Typography.body)
         let g = view.environment(\\.openURL, action)
+        let h = Text("丙").foregroundStyle(on ? Color.primary : Color.secondary)
+        let i = Text("丁").foregroundStyle(.secondary)
         """
         let tree = Parser.parse(source: source)
         let scanner = Scanner(file: "探针.swift", tree: tree)
         scanner.walk(tree)
         #expect(scanner.hits.map(\.value) == ["DesignTokens.Colors", "Color.white", "foregroundStyle(.white)", "environment(\\.colorScheme)",
-                                              "NSAppearance(named:)"])
+                                              "NSAppearance(named:)", "Color.secondary", "foregroundStyle(.secondary)"])
     }
 
     @Test("界面代码不写死颜色与外观:颜色只从 SurfaceColors 取,深浅跟着系统走", .timeLimit(.minutes(1)))
@@ -152,9 +160,20 @@ struct DesignLiteralScanTests {
         #expect(unused.isEmpty, "\(unused)")
     }
 
+    /// 右上角的关闭键是例外,每个文件最多一处:feature/hig-windows 正把它换成系统的关闭键,合进来这一行就没了,到时删掉这张表
+    private static let closeKeys = ["Sources/Vela/Chat/ChatView.swift": 1, "Sources/Vela/TaskPanel/TaskPanelViews.swift": 1]
+
+    @Test("界面代码不用系统的二级色:说明文字都从 SurfaceColors.secondaryText 取", .timeLimit(.minutes(1)))
+    func noSystemSecondary() throws {
+        let hits = try Self.sourceHits.get().filter { $0.rule == "二级色" && $0.file != "Sources/StatusSurface/SurfaceColors.swift" }
+        let stray = Dictionary(grouping: hits, by: \.file).filter { $0.value.count > Self.closeKeys[$0.key, default: 0] }.values.joined()
+        #expect(stray.isEmpty, Comment(rawValue: "系统的二级色 \(stray.count) 处,换成 SurfaceColors.secondaryText:\n"
+                + stray.map(\.description).sorted().joined(separator: "\n")))
+    }
+
     @Test("源码里不写死字号、圆角、白阶:这三类数值只从 DesignTokens.swift 来", .timeLimit(.minutes(1)))
     func noStyleLiteralsOutsideTokens() throws {
-        let hits = try Self.sourceHits.get().filter { $0.rule != "固定色" && $0.rule != "固定外观" }
+        let hits = try Self.sourceHits.get().filter { !["固定色", "固定外观", "二级色"].contains($0.rule) }
         let report = Comment(rawValue: "写死的样式数值 \(hits.count) 处,换成 DesignTokens 里对应的令牌:\n"
             + hits.map(\.description).joined(separator: "\n"))
         #expect(hits.isEmpty, report)

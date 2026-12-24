@@ -34,7 +34,7 @@ struct ChatStyleTests {
         }
         #expect(bottom.alphaComponent > top.alphaComponent) // 纵深:上浅下深
         #expect(bottom.alphaComponent <= 0.6) // 压不满:桌面透得进来才是玻璃
-        // 叠色不许调得太轻:白桌面上说明文字刚过 4.5 比 1 就是靠这 35%(上屏量的,见 ADR-0027 第 13 节)
+        // 叠色不许调得太轻:白桌面上放行的 ✓ 刚过 3 比 1 就是靠这 35%(上屏量的,见 ADR-0027 第 13 节)
         #expect(top.alphaComponent > 0.34)
         #expect(try resolved(SurfaceColors.Glass.shadeTop, .aqua).alphaComponent == 0)
         #expect(try resolved(SurfaceColors.Glass.shadeBottom, .aqua).alphaComponent == 0)

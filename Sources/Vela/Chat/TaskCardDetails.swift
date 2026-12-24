@@ -16,10 +16,10 @@ struct TaskCardDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if showsInstruction, let instruction = entry?.instruction {
-                Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.secondaryText).textSelection(.enabled)
             }
             if let usage = usageFeed.usageByTask[taskID] {
-                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
+                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
             }
             // 步骤只往后加、不挪位置,拿第几步当身份
             ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { index, step in
@@ -53,7 +53,7 @@ struct TaskStopButton: View {
             // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);圆底贴着符号画,不给 28pt 的点击区——会把收起行撑高
             Button { stop(taskID) } label: { Image(systemName: "stop.circle") }
                 .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
                 .help("停止这件任务")
                 .accessibilityLabel("停止任务 \(taskID)")
         }

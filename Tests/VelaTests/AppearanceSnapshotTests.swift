@@ -17,7 +17,7 @@ struct AppearanceSnapshotTests {
     /// 玻璃面:窗口级的玻璃卡,与浮在它上面的那一层
     enum Surface: String, CaseIterable { case card, raised }
 
-    private static let cell: CGFloat = 36
+    private static let cell: CGFloat = 28
     private static let sheet = NSSize(width: 360, height: 420)
 
     /// 一行样品,样样都是真的:字是实心的「█」,图标是符号,字号同界面上的。不用色块(Shape):Liquid Glass 上系统会把色块的主色压淡,
@@ -38,19 +38,22 @@ struct AppearanceSnapshotTests {
         }
 
         static func all(on surface: Surface) -> [(name: String, ink: AnyShapeStyle, fill: Color)] {
-            let text = AnyShapeStyle(SurfaceColors.text)
-            // 浮起的那一层上,比主色淡的字只有输入框的占位字
-            let faint = surface == .card ? ("说明文字", AnyShapeStyle(SurfaceColors.secondaryText), Color.clear)
-                : ("占位字", AnyShapeStyle(SurfaceColors.placeholder), Color.clear)
+            let text = AnyShapeStyle(SurfaceColors.text), faint = AnyShapeStyle(SurfaceColors.secondaryText)
+            // 前四样次序固定:直接压在玻璃上、叠了一层填充,各量主文字与说明文字(输入框的占位字就是说明文字的颜色)
+            let texts = [("主文字", text, Color.clear), ("说明文字", faint, .clear), ("填充上的主文字", text, SurfaceColors.fill),
+                         ("填充上的说明文字", faint, SurfaceColors.fill), ("琥珀淡底上的主文字", text, SurfaceColors.amberTint)]
             let buttons = GateButton.Role.allCases.map { ("\($0.title)按钮的图标", $0.tint, $0.fill) }
-            return [("主文字", text, .clear), faint, ("用户气泡里的主文字", text, SurfaceColors.fillActive), ("助手气泡里的主文字", text, SurfaceColors.fill),
-                    ("琥珀淡底上的主文字", text, SurfaceColors.amberTint)] + buttons
-                + [("步骤行打勾的图标", AnyShapeStyle(SurfaceColors.green), SurfaceColors.fill)]
+            let own: [(String, AnyShapeStyle, Color)] = switch surface {
+            case .card: [("用户气泡里的主文字", text, SurfaceColors.fillActive), ("步骤行打勾的图标", AnyShapeStyle(SurfaceColors.green), SurfaceColors.fill),
+                         ("步骤行红叉的图标", AnyShapeStyle(SurfaceColors.red), SurfaceColors.fill), ("正在处理的图标", AnyShapeStyle(SurfaceColors.orange), .clear)]
+            case .raised: [("麦克风与标准档的图标", faint, SurfaceColors.fillHover), ("自动放行档的图标", AnyShapeStyle(SurfaceColors.orangeOnGlass), SurfaceColors.fillHover),
+                           ("只读规划档的图标", AnyShapeStyle(SurfaceColors.blueOnGlass), SurfaceColors.fillHover)]
+            }
+            return texts + buttons + own
         }
     }
 
-    /// 字不低于 4.5,图标不低于 3。只记数的只有一样:浅色下窗口卡面上的说明文字,是系统的二级色,约 3 比 1,换掉就得放弃系统色
-    /// (ADR-0027 第 12 节的冲突表)。占位字另要比打进去的字淡,一眼分得出是占位
+    /// 字不低于 4.5,图标不低于 3,没有例外。说明文字(输入框的占位字也是它)另要比同一种底上的主文字淡,一眼分得出主次
     @Test("玻璃上的字与图标:三种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
         _ = NSApplication.shared
@@ -72,14 +75,16 @@ struct AppearanceSnapshotTests {
             for (place, top) in [("上", CGFloat(24)), ("下", Self.sheet.height - 24 - Self.cell)] {
                 let ratios = try samples.indices.map { index in
                     let left = (Self.sheet.width - Self.cell * CGFloat(samples.count)) / 2 + Self.cell * CGFloat(index)
-                    return try pixel(picture, left + 18, top + 18).contrast(to: pixel(picture, left + 4, top + 4))
+                    return try pixel(picture, left + Self.cell / 2, top + Self.cell / 2).contrast(to: pixel(picture, left + 3, top + 3))
                 }
                 for (name, ratio) in zip(samples.map(\.name), ratios) {
                     print("CONTRAST|\(surface.rawValue)|\(dark ? "深" : "浅")|\(behind)|\(place)|\(name)|\(String(format: "%.2f", ratio))")
-                    let floor: Double = name == "说明文字" && !dark ? 0 : name.hasSuffix("图标") ? 3 : 4.5
+                    let floor: Double = name.hasSuffix("图标") ? 3 : 4.5
                     #expect(ratio >= floor, "\(surface) \(dark ? "深" : "浅")色,\(behind) 桌面,\(place),\(name):\(ratio)")
                 }
-                if surface == .raised { #expect(ratios[1] <= ratios[0] * 0.8, "占位字 \(ratios[1]),打进去的字 \(ratios[0])") }
+                for (main, faint) in [(0, 1), (2, 3)] {
+                    #expect(ratios[faint] <= ratios[main] * 0.8, "\(samples[faint].name) \(ratios[faint]),\(samples[main].name) \(ratios[main])")
+                }
             }
         }
     }
@@ -136,7 +141,7 @@ struct AppearanceSnapshotTests {
         // 浮窗每次排版都把自己吸到锚定屏的底部中央。锚到屏幕右下角的一块,和别的留影在同一处闪;停在哪由 shoot 跟过去
         let screen = try #require(NSScreen.main).visibleFrame
         let container = try #require(window.contentView as? PanelContentContainerView)
-        container.anchorFrame = NSRect(x: screen.maxX - 480, y: screen.minY, width: 460, height: screen.height)
+        container.anchorFrame = NSRect(x: screen.maxX - 480, y: screen.minY + 40, width: 460, height: screen.height - 40)
         container.needsLayout = true
         try await WindowSnapshot.shoot(window, behind: "grey", as: gate ? "status-gate" : "status-dictating", dark: dark) {}
     }
