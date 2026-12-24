@@ -80,7 +80,8 @@ struct ActivityText: Equatable {
         "open_app": "macwindow", "quit_app": "xmark.square", "run_shortcut": "square.stack.3d.up",
         "find_control": "magnifyingglass", "search_history": "magnifyingglass",
         "click": "cursorarrow.click", "type_text": "keyboard", "press_key": "keyboard", "scroll": "arrow.up.and.down",
-        "dispatch_task": "checklist", "stop_task": "stop.circle", "save_note": "square.and.pencil", "load_skill": "book",
+        "dispatch_task": "checklist", ToolActivity.noticeStep: "bubble.left",
+        "stop_task": "stop.circle", "save_note": "square.and.pencil", "load_skill": "book",
     ]
 }
 

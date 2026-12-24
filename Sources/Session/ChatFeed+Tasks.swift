@@ -138,13 +138,16 @@ public enum TaskDispatchReceipt {
         return isWellFormedTaskID(id) ? id : nil
     }
 
-    /// 任务号的字符集(全系统只在这里定):ASCII 字母、数字、连字符;最长 64
+    /// 名字里认的两个符号:agent 的 id(文件名)与任务号用同一份——直通的任务号是 ev-<序号>-<agent id>
+    public static let idPunctuation: Set<Character> = ["-", "_"]
+
+    /// 任务号的字符集(全系统只在这里定):ASCII 字母、数字、连字符、下划线;最长 64
     public static func isWellFormedTaskID(_ id: String) -> Bool {
         !id.isEmpty && id.count <= 64 && id.allSatisfy(isTaskIDCharacter)
     }
 
     static func isTaskIDCharacter(_ c: Character) -> Bool {
-        c == "-" || (c.isASCII && (c.isLetter || c.isNumber))
+        idPunctuation.contains(c) || (c.isASCII && (c.isLetter || c.isNumber))
     }
 }
 

@@ -39,7 +39,8 @@ public enum ToolActivity {
         "press_key": ("按键", ["key"]),
         "scroll": ("滚动", []),
         "run_shortcut": ("快捷指令", ["name"]),
-        "dispatch_task": ("派活", ["instruction", "notice"]),
+        "dispatch_task": ("派活", ["instruction"]),
+        noticeStep: ("捎话", ["notice"]),
         "stop_task": ("停止任务", ["task_id"]),
         "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),
@@ -52,6 +53,14 @@ public enum ToolActivity {
     /// 认不出的工具按这个次序找目标(DSH 的 LIVE_TOOL_DETAIL_KEYS,去掉说不清在做什么的 action、status)
     private static let otherTargets = ["title", "objective", "task", "task_name", "name", "question", "prompt", "message", "command", "cmd",
                                        "query", "pattern", "url", "uri", "file_path", "file", "path", "text", "target"]
+
+    /// 捎话与派活是同一个工具,给人看时分开叫;这个名字只用于展示,模型与会话记录里仍是工具原名
+    public static let noticeStep = "dispatch_task.notice"
+
+    /// 展示用的工具名:带着要捎的话的那种调用换成 `noticeStep`
+    public static func name(of call: ToolCall) -> String {
+        call.name == "dispatch_task" && text(call, ["notice"]) != nil ? noticeStep : call.name
+    }
 
     /// 动作名
     public static func action(of toolName: String) -> String { known[toolName]?.action ?? otherAction }
@@ -89,7 +98,7 @@ public enum ToolActivity {
 
     /// 这一步的说明,原文(没并行、没截短):模型写的描述 → 命令或目标 → 工具名
     public static func detail(of call: ToolCall) -> String {
-        text(call, [descriptionKey]) ?? target(of: call) ?? fallback(toolName: call.name)
+        text(call, [descriptionKey]) ?? target(of: call) ?? fallback(toolName: name(of: call))
     }
 
     /// 没有说明时写的工具名:认得的工具动作名已经说清了,不露内部名;认不出的写「server / 工具」或工具名
@@ -107,7 +116,7 @@ public enum ToolActivity {
     /// 点开一步先看到的:真实命令;MCP 是参数原文;别的工具是它的目标。没有可写的为 nil
     public static func input(of call: ToolCall) -> String? {
         if call.name == "run_script" { return ScriptCommand.text(of: call).map { "$ \($0)" } }
-        if known[call.name] != nil { return target(of: call, wholePath: true) }
+        if known[name(of: call)] != nil { return target(of: call, wholePath: true) }
         guard case .object(let arguments) = call.arguments, !arguments.isEmpty else { return nil }
         return call.arguments.prettyEncoded()
     }
@@ -135,7 +144,7 @@ public enum ToolActivity {
 
     /// 命令或目标。图片只写文件名(`wholePath` 时写全)
     private static func target(of call: ToolCall, wholePath: Bool = false) -> String? {
-        let found = text(call, known[call.name]?.targets ?? otherTargets)
+        let found = text(call, known[name(of: call)]?.targets ?? otherTargets)
         guard call.name == "read_image", !wholePath else { return found }
         return found.map { ($0 as NSString).lastPathComponent }
     }

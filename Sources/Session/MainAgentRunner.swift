@@ -680,7 +680,7 @@ public final class MainAgentRunner {
     private func executing(_ event: Executing) {
         guard turnSpeaks else { return }
         // 还是思考中的样子,只换那一行:动作名与说明,和消息列表、任务卡同一套
-        let doing = [ToolActivity.action(of: event.call.name), ToolActivity.line(ToolActivity.detail(of: event.call))]
+        let doing = [ToolActivity.action(of: ToolActivity.name(of: event.call)), ToolActivity.line(ToolActivity.detail(of: event.call))]
             .filter { !$0.isEmpty }.joined(separator: " ")
         status.show(.thinking(detail: doing.count > 80 ? doing.prefix(79) + "…" : doing))
     }

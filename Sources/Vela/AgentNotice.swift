@@ -8,11 +8,11 @@ import TaskBoard
 enum AgentNotice {
     static let toolName = TaskDispatchReceipt.toolName
 
-    /// 事件是谁发的;旧事件没有 by,按主 Agent
+    /// 事件是谁发的。只有没写 by 的旧事件按主 Agent;写了又不是 main 的一律当别的任务,写得怪也不抬成主 Agent
     static func sender(of event: SubscriberEvent) -> String {
-        guard case .object(let body) = event.body, case .string(let by)? = body["by"],
-              TaskDispatchReceipt.isWellFormedTaskID(by) else { return AgentProfile.mainID }
-        return by
+        guard case .object(let body) = event.body, let by = body["by"] else { return AgentProfile.mainID }
+        guard case .string(let name) = by else { return "?" }
+        return name
     }
 
     /// 发一条 task.<kind>.notice。`target` 是任务号或 main;`sender` 同样。路由表里没有这条的不发,回执说清

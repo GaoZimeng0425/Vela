@@ -5,6 +5,11 @@ import TaskBoard
 
 /// 干活 Agent 交回的事件怎么写(纯函数,不碰任务池的状态)
 extension WorkerAgentPool {
+    /// 一轮不是自己走完的是怎么断的
+    enum Halt: Sendable, Equatable {
+        case stopped, restart
+    }
+
     /// 事件编号的前缀:第一轮就是任务号(与旧日志逐字相同),第二轮起带轮次——编号重了会被 hub 当重复丢掉
     static func eventIDPrefix(_ taskID: String, round: Int) -> String {
         round > 1 ? "\(taskID):r\(round)" : taskID
@@ -71,6 +76,8 @@ extension WorkerAgentPool.Ended {
     /// 看板上一张已结束的卡;没结束、读不出种类的为 nil
     init?(_ card: TaskCard) {
         guard card.column.isFinished, let kind = card.kind else { return nil }
-        self.init(kind: kind, sessionID: card.journalID, round: card.round, instruction: card.instruction)
+        let halt: WorkerAgentPool.Halt? = card.column == .stopped ? .stopped
+            : card.failureReason == .processRestart ? .restart : nil
+        self.init(kind: kind, sessionID: card.journalID, round: card.round, instruction: card.instruction, halt: halt)
     }
 }

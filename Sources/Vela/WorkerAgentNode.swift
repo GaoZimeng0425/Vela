@@ -83,6 +83,8 @@ final class WorkerAgentPool {
         let sessionID: String?
         let round: Int
         let instruction: String
+        /// 是被停掉或重启时断掉的:别的任务的捎话不叫它(ADR-0043)
+        var halt: Halt?
     }
 
     /// 没送到的是什么
@@ -228,7 +230,7 @@ final class WorkerAgentPool {
             reviving[taskID]?.notices.append((handle, message))
             return
         }
-        if fromPeer, let reason = peerRevivalRefusal(taskID) {
+        if fromPeer, let reason = peerHaltRefusal(taskID) ?? peerRevivalRefusal(taskID) {
             return emitUndelivered(taskID, handle: handle, of: .notice, reason: reason)
         }
         guard let past = ended[taskID] ?? history(taskID) else {
@@ -315,7 +317,7 @@ final class WorkerAgentPool {
             }
         } else if let index = waiting.firstIndex(where: { $0.task.taskID == taskID }) {
             let removed = waiting.remove(at: index)
-            remember(removed.task, sessionID: removed.task.resumes)
+            remember(removed.task, sessionID: removed.task.resumes, halt: .stopped)
             emitResult(removed.task, handle: removed.dispatch,
                        result: WorkerTaskResult(outcome: .failed(.stopped, detail: "还没开工就被停止"), journalID: removed.task.resumes,
                                                 noticesRead: 0, noticesUnread: removed.notices.count),
@@ -342,14 +344,6 @@ final class WorkerAgentPool {
                 running[taskID]?.steeredProblems.insert(key)
             }
         }
-    }
-
-    /// 系统插话的写法与主 Agent 同一个格式(`MainAgentInput.systemNotice`);干活 Agent 的账上,插队格里的都是插话
-    private static func systemProblemMessage(_ problem: MCPProblem) -> UserMessage {
-        UserMessage(id: "system-\(UUID().uuidString.prefix(8))",
-                    content: [.text(TextBlock(text: MainAgentInput.systemNotice(
-                        title: "MCP server「\(problem.server)」", text: problem.agentNotice)))],
-                    source: .user)
     }
 
     // MARK: - 运行
@@ -400,7 +394,7 @@ final class WorkerAgentPool {
         let settled = Self.withMCPFacts(result, facts: facts)
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
         let stopped = if case .failed(.stopped, _) = settled.outcome { true } else { false }
-        remember(run.task, sessionID: settled.journalID ?? run.task.resumes)
+        remember(run.task, sessionID: settled.journalID ?? run.task.resumes, halt: stopped ? .stopped : nil)
         emitResult(run.task, handle: run.dispatch, result: settled, stoppedByUser: stopped && run.stoppedByUser)
         screen.release(id: taskID)
         // 会话没打开就收了场:开工前攒下的话没人读
@@ -425,9 +419,12 @@ final class WorkerAgentPool {
         for (handle, message) in messages { notice(taskID, message, handle: handle) }
     }
 
-    private func remember(_ task: WorkerTask, sessionID: String?) {
-        ended[task.taskID] = Ended(kind: task.kind, sessionID: sessionID, round: task.round, instruction: task.instruction)
+    private func remember(_ task: WorkerTask, sessionID: String?, halt: Halt?) {
+        ended[task.taskID] = Ended(kind: task.kind, sessionID: sessionID, round: task.round, instruction: task.instruction, halt: halt)
     }
+
+    /// 上一轮是怎么结束的:本进程记的,没有就问看板;没结束过为 nil
+    func lastEnd(of taskID: String) -> Ended? { ended[taskID] ?? history(taskID) }
 
     // MARK: - 交事件
 
