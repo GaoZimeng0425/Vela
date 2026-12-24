@@ -161,6 +161,8 @@ public final class MainAgentRunner {
     private var turnInputIDs: [String] = []
     /// 这一轮里读进账的输入有没有要念的
     private var turnSpeaks = false
+    /// 这一轮读进了对话窗口里打的字(出错时让读屏念;手机发来的不算,人不在这台 Mac 前)
+    private var turnTyped = false
     private var streamedText = ""
 
     /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
@@ -467,6 +469,7 @@ public final class MainAgentRunner {
         let inputs = messages.map { queued.removeValue(forKey: $0.id) ?? Self.fallbackInput($0) }
         feed?.turnBegan()
         turnSpeaks = inputs.contains { $0.speaks }
+        turnTyped = inputs.contains { $0.source == .text }
         for input in inputs { waitingPersonInputIDs.remove(input.id) }
         turnAnswersPerson = inputs.contains { $0.source.isPerson }
         refreshAnsweringPerson()
@@ -533,6 +536,8 @@ public final class MainAgentRunner {
             reason = error.localizedDescription
             ending = .failed
         }
+        // 打字的那一轮出错写在对话窗口里、不上浮窗:只让读屏念一次。语音的那一轮上面已经上了浮窗,由浮窗念
+        if ending == .failed, turnTyped, !turnSpeaks, let reason { status.announceError(reason) }
         // 到步数上限、原地打转提前收口:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
         if ending == .stepLimit || ending == .stuck { moveSteersToQueue(inbox) }
         feed?.endTurn(ending, reason: reason)
@@ -628,6 +633,7 @@ public final class MainAgentRunner {
             turnUserInputs.append(TurnUserInput(ledgerSeq: event.seq, inputID: id, said: input.display))
         }
         if input?.speaks == true { turnSpeaks = true }
+        if input?.source == .text { turnTyped = true }
         if input?.source.isPerson == true { turnAnswersPerson = true }
         currentInputID = id
         waitingPersonInputIDs.remove(id)

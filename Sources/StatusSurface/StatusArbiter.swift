@@ -115,6 +115,9 @@ public final class StatusArbiter {
 
     fileprivate func showHeard(_ text: String?) { panel.showHeard(text) }
 
+    /// 只念、不上浮窗:不占位,也不管现在是谁在说话
+    fileprivate func announceError(_ message: String) { panel.announceError(message) }
+
     fileprivate var gateAlways: GateAlwaysOption? {
         get { panel.onGateAlways }
         set { panel.onGateAlways = newValue }
@@ -140,6 +143,8 @@ private final class SourcePresenter: StatusPresenting {
     }
 
     func showHeard(_ text: String?) { arbiter?.showHeard(text) }
+
+    func announceError(_ message: String) { arbiter?.announceError(message) }
 
     var onGateAlways: GateAlwaysOption? {
         get { arbiter?.gateAlways }

@@ -44,10 +44,14 @@ public protocol StatusPresenting: AnyObject {
     /// Agent 会话里用户这句话的识别结果:松手后常驻浮窗顶部,便于核对说得对不对(nil = 不显示)。
     /// 新会话开场与淡出收尾时自动清掉。
     func showHeard(_ text: String?)
+    /// 出错了但不上浮窗(对话窗口里打字的那一轮,出错写在窗口里):只让读屏念一次。
+    /// 上浮窗的出错由 `show(.error)` 念,同一次出错两个别都调
+    func announceError(_ message: String)
 }
 
 extension StatusPresenting {
     public func showHeard(_ text: String?) {}
+    public func announceError(_ message: String) {}
     /// 不关心它的实现(测试替身):没有这个按钮
     public var onGateAlways: GateAlwaysOption? {
         get { nil }
