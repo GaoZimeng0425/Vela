@@ -23,12 +23,15 @@ struct TaskCardDetails: View {
                 outcome
             } else {
                 // 卡上:步骤是统计那一行的子行,左边有线;其余的与步骤的左缘对齐
-                if entry?.steps.isEmpty == false { steps.modifier(ActivityRail()) }
-                Group {
-                    about
-                    outcome
+                let hasSteps = entry?.steps.isEmpty == false
+                if hasSteps { steps.modifier(ActivityRail()) }
+                Group(subviews: Group { about; outcome }) { rest in
+                    if !rest.isEmpty {
+                        VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) { rest }
+                            .padding(.leading, ActivityMetrics.childInset)
+                            .padding(.top, hasSteps ? DesignTokens.Spacing.sm : 0) // 与最后一步隔开一档,看着不像又一步
+                    }
                 }
-                .padding(.leading, ActivityMetrics.childInset)
             }
         }
     }

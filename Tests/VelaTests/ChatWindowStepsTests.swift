@@ -57,6 +57,22 @@ struct ChatWindowStepsTests {
         }
     }
 
+    @Test("卡展开后,步骤下面的任务说明与最后一步隔开一档,看着不像又一步")
+    func instructionStandsApartFromSteps() async throws {
+        let steps = (1...2).map { Step(tool: "look", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }
+        let instruction = "把下载目录里上个月的截图按日期分进文件夹,重名的先别动,分完把每个文件夹里有几张告诉我"
+        let feed = feed([.user("整理截图", .text), .task(taskID: "t1")], tasks: [
+            .init(taskID: "t1", kind: "desktop", instruction: instruction, stage: .completed, steps: steps, journalID: "j1"),
+        ], running: false)
+        try await ChatWindowApprovalProbe.run(feed: feed) { probe in
+            try await probe.clickWhenReady("任务,\(instruction),完成,已收起")
+            await probe.settles { probe.item("已看屏幕,第 2 步,已收起") != nil && probe.item(instruction) != nil }
+            let first = try #require(probe.item("已看屏幕,第 1 步,已收起")).frame, last = try #require(probe.item("已看屏幕,第 2 步,已收起")).frame
+            let about = try #require(probe.item(instruction)).frame
+            #expect(about.minY - last.maxY >= last.minY - first.maxY + 8, "步与步 \(last.minY - first.maxY),说明 \(about.minY - last.maxY)")
+        }
+    }
+
     @Test("超过 16 步:先露最近 16 步,上面一行「前面还有 4 步」,点了全展开")
     func earlierStepsFold() async throws {
         let steps = (1...20).map { Step(tool: "look", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }
