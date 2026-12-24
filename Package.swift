@@ -167,6 +167,7 @@ let package = Package(
         .testTarget(name: "VelaTests", dependencies: [
             "Vela", "EventCore", "TaskBoard", "Memory", "SecretVault", "Provider", "MCPServer", "TestWaits", "TestTempRoot", "CommonTools",
             .product(name: "GRDB", package: "GRDB.swift"),
+            .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),
