@@ -52,8 +52,30 @@ public struct Dog: Speaker {
     }
 }
 
+public struct Bird: Speaker {
+    public init() {}
+}
+
+extension Bird {
+    public func line() -> String {
+        "tweet"
+    }
+}
+
 public func announce(_ speaker: any Speaker) -> String {
     speaker.line()
+}
+
+public final class Cage {
+    private let lock = Lock()
+    public init() {}
+}
+
+struct Lock {
+    let turns: Int
+    init() {
+        turns = 3
+    }
 }
 EOF
 cat >Sources/Lib/Values.swift <<'EOF'
@@ -86,6 +108,8 @@ import Testing
 @Suite struct AnimalTests {
     @Test func cat() { #expect(!announce(Cat()).isEmpty) }
     @Test func dog() { #expect(!announce(Dog()).isEmpty) }
+    @Test func bird() { #expect(!announce(Bird()).isEmpty) }
+    @Test func cage() { _ = Cage() }
 }
 
 @Suite("值") struct ValueTests {
@@ -104,6 +128,20 @@ enum Prepared {
     static func start() -> Int {
         1
     }
+
+    static func stock() -> Int {
+        7
+    }
+}
+
+@Suite struct SetUpTests {
+    let stock: Int
+    init() {
+        stock = Prepared.stock()
+    }
+
+    @Test func left() {}
+    @Test func right() {}
 }
 
 @Test func reads() { _ = URL(fileURLWithPath: #filePath) }
@@ -137,7 +175,11 @@ expect "什么都没改:只有直接读仓库文件的" ""
 change Sources/Lib/Animals.swift '"meow"' '"mew"'
 expect "改一个实现:经协议走到它的跑,用别的实现的不跑" "AnimalTests/cat"
 change Sources/Lib/Animals.swift 'speaker.line()' 'speaker.line() + "!"'
-expect "改公用的函数:两边都跑" "AnimalTests/cat AnimalTests/dog"
+expect "改公用的函数:走到它的都跑" "AnimalTests/bird AnimalTests/cat AnimalTests/dog"
+change Sources/Lib/Animals.swift '"tweet"' '"chirp"'
+expect "实现写在扩展里,经协议走到" "AnimalTests/bird"
+change Sources/Lib/Animals.swift 'turns = 3' 'turns = 4'
+expect "属性初始值里新建的:没人读这个属性也算" "AnimalTests/cage"
 change Sources/Lib/Values.swift 'note = "x"' 'note = "y"'
 expect "改存储属性:没点名、只解码的也跑" "ValueTests/decodes"
 change Sources/Lib/Values.swift 'case second' 'case third'
@@ -156,12 +198,14 @@ change Tests/LibTests/LibTests.swift '    static func start() -> Int {
         1' '    static func start() -> Int {
         2'
 expect "套件的存储属性用到的:整个套件都跑" "PreparedTests/one PreparedTests/two"
+change Tests/LibTests/LibTests.swift '        7' '        8'
+expect "套件的 init 用到的:整个套件都跑" "SetUpTests/left SetUpTests/right"
 change Sources/Lib/Animals.swift '    public func line() -> String {
         "woof"
     }
 ' ''
 printf 'extension Speaker {\n    public func line() -> String {\n        "..."\n    }\n}\n' >Sources/Lib/Fallback.swift
-expect "删掉实现、换成新文件里的默认实现" "AnimalTests/cat AnimalTests/dog"
+expect "删掉实现、换成新文件里的默认实现:同名的都跑" "AnimalTests/bird AnimalTests/cat AnimalTests/dog"
 
 # whole <说明> <原因>:该全部跑
 whole() {

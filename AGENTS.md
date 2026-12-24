@@ -27,7 +27,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 - 新功能、改 3 个以上文件、跨模块重构、改公开接口、涉及安全或性能:按 `vela-workflow` 里的 Ruflo 官方流程组队,不一个人闷头做。
 - 不在主检出提交:`git feat <name>` 开工,在 `.worktree/<name>` 里改,回主检出 `git feat-done <name>` 合并。
 - 合并进 develop 会自动构建并重启 Vela。`git feat-done` 合并后会自动推送 develop,汇报时照它列出的提交写;不动 `main`。
-- 编码期间只跑正在写的这条功能的最小测试;全量测试只由 `git feat-done` 的门禁触发。
+- 只跑改动牵连到的测试(2026-12-24 用户定):Swift 在 worktree 里用 `git feat-test`,它按调用关系挑出这次改动走得到的测试;`git feat-done` 的门禁用的是同一套,不再每次全量。
 - 开工前用 Ruflo 的 `memory_search` 查记忆,有非显而易见的结论用 `memory_store` 写回(namespace `patterns`)。
 - Claude Code 和 ZCode 都在主检出启动。
 - 只做被要求的事;不主动新建文档;单个文件尽量不超过 500 行;不提交密钥和 `.env`;提交信息不加 `Co-Authored-By`。

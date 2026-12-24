@@ -15,6 +15,7 @@
 调用关系里看不出来的几种:
 - 经协议、父类调用的:测试既走到了协议那个方法、又用到了这个实现所在的类型,才算;
 - 实现系统协议的(界面的 body 之类)、没有任何地方直接用到的成员:用到这个类型就算;
+- 属性:读它的、新建这个类型的都算(初始值在新建时算出来);
 - 能编解码、能列举全部、带原始值的类型:改一个属性或枚举项就算改了整个类型(编译器自动生成的代码不进索引);
 - 直接读仓库里文件的测试(源码里用 #filePath 定位仓库的):每次都跑。同一行末尾写了「feat-test 读:目录 目录…」的,
   只在改动落在这些路径下时才因此跑(用到的代码改了,照常按调用关系挑中);
@@ -33,7 +34,7 @@ from swift_index import (ACCESSOR_OF, BASE_OF, CALLED_BY, CHILD_OF, CONTAINED_BY
                          IMPLICIT, OVERRIDE_OF, REF, SYNTHESIZED, RunAll, read_index)
 
 TYPES = {5, 6, 7, 8, 9}  # 枚举、结构体、类、协议、扩展
-FUNCTION, ENUM_CASE, METHOD, PROPERTY = 12, 15, 16, 19
+FUNCTION, ENUM_CASE, METHOD, PROPERTY, INITIALIZER, DEINITIALIZER = 12, 15, 16, 19, 22, 23
 # 改了就全部跑:依赖、模块划分变了,逐个函数的关系说明不了问题
 GLOBAL_FILES = {"Package.swift", "Package.resolved"}
 REMOVED_DECL = re.compile(
@@ -60,11 +61,15 @@ class Graph:
                         self.extension_of[other] = usr
                     if role & BASE_OF and usr in SYNTHESIZED:
                         self.synthesized.add(other)
+                    if role & OVERRIDE_OF:  # 实现写在扩展里、协议声明在别处的,记在引用上而不是定义上
+                        overrides.append((usr, other))
                 if roles & DEF:
-                    self.define(path, line, usr, name, kind, roles, relations, overrides)
+                    self.define(path, line, usr, name, kind, roles, relations)
         for path, (_, _, items) in files.items():
             self.add_references(path, items)
         for usr, base in overrides:
+            if usr not in self.defined_in:
+                continue
             owner = self.owner(usr)
             if base in self.defined_in:
                 self.dispatch[self.whole(usr)].add((self.whole(base), owner))
@@ -73,7 +78,7 @@ class Graph:
         self.synthesized = {self.whole(usr) for usr in self.synthesized}
         self.add_unnamed_uses()
 
-    def define(self, path, line, usr, name, kind, roles, relations, overrides):
+    def define(self, path, line, usr, name, kind, roles, relations):
         self.defined_in[usr].add(path)
         self.name[usr], self.kind[usr] = name, kind
         if roles & IMPLICIT:
@@ -83,11 +88,13 @@ class Graph:
         for role, other in relations:
             if role & (CHILD_OF | ACCESSOR_OF):
                 self.parent[usr] = other
-            if role & OVERRIDE_OF:
-                overrides.append((usr, other))
 
     def add_unnamed_uses(self):
         """没有点名、却用到了的"""
+        initializers = collections.defaultdict(list)
+        for usr, kind in self.kind.items():
+            if kind == INITIALIZER:
+                initializers[self.owner(usr)].append(usr)
         for usr in list(self.defined_in):
             owner = self.owner(usr)
             if not owner:
@@ -96,11 +103,14 @@ class Graph:
                 self.uses(owner, usr)
                 self.uses(usr, owner)
                 continue
+            if self.kind[usr] == PROPERTY:  # 属性的初始值在新建时算出来,没人读它也会执行
+                for user in initializers.get(owner) or [owner]:
+                    self.uses(user, usr)
             if owner in self.synthesized and self.kind[usr] in (PROPERTY, ENUM_CASE):
                 self.uses(owner, usr)
             elif self.in_tests(usr):
-                # 套件的存储属性每条测试开始前都会算一遍;测试函数自己没人点名用到,不能因此算到整个套件头上
-                if self.kind[usr] == PROPERTY or self.kind[usr] != METHOD and not self.users.get(usr):
+                # 套件的存储属性、init、deinit 每条测试都会跑一遍;测试函数自己没人点名用到,不能因此算到整个套件头上
+                if self.kind[usr] in (PROPERTY, INITIALIZER, DEINITIALIZER) or self.kind[usr] != METHOD and not self.users.get(usr):
                     self.uses(owner, usr)
             elif not self.users.get(usr):
                 self.uses(owner, usr)
