@@ -89,7 +89,7 @@ launch() {
 total=0
 while IFS="$(printf '\t')" read -r kind module filter; do
   if [ "$kind" = xctest ]; then
-    printf '%s\t%s\t%s\n' "$kind" "$module" "$filter" >>"$tmp/plan"
+    printf '%s\t%s\t%s\t%s\n' "$kind" "$module" "$filter" - >>"$tmp/plan"
     [ "$mode" != list ] || printf '%s\n' "$filter" | tr ',' '\n' | sed "s/^/$module./"
     total=$((total + 1))
     continue
@@ -98,15 +98,16 @@ while IFS="$(printf '\t')" read -r kind module filter; do
   printf '%s\n' "$filter" >"$tmp/filter"
   grep -E -f "$tmp/filter" "$tmp/all" >"$tmp/hit" || continue
   [ "$mode" != list ] || cat "$tmp/hit"
-  total=$((total + $(wc -l <"$tmp/hit")))
-  printf '%s\t%s\t%s\n' "$kind" "$module" "$filter" >>"$tmp/plan"
+  count=$(($(wc -l <"$tmp/hit")))
+  total=$((total + count))
+  printf '%s\t%s\t%s\t%s\n' "$kind" "$module" "$filter" "$count" >>"$tmp/plan"
 done <"$tmp/chosen"
 [ "$total" -gt 0 ] || run_all "挑出来的一条都对不上"
 echo "🧪 改动牵连到 $total 条测试,在 $(cut -f 2 "$tmp/plan" | sort -u | wc -l | tr -d ' ') 个模块里"
 [ "$mode" != list ] || exit 0
 
 failed=0
-while IFS="$(printf '\t')" read -r kind module filter; do
+while IFS="$(printf '\t')" read -r kind module filter count; do
   if [ "$kind" = xctest ]; then
     vela_limit 900 "$module" xcrun xctest -XCTest "$filter" "$products/$module.xctest" >"$tmp/log" 2>&1
   else
@@ -114,8 +115,12 @@ while IFS="$(printf '\t')" read -r kind module filter; do
   fi
   rc=$?
   result=$(grep -E 'Test run with|Executed [0-9]+ test' "$tmp/log" | tail -n 1 | sed 's/^[^A-Za-z]*//')
-  if [ "$rc" = 0 ] && [ -n "$result" ]; then
+  ran=$(printf '%s\n' "$result" | sed -nE 's/^(Test run with|Executed) ([0-9]+).*/\2/p')
+  if [ "$rc" = 0 ] && [ "${ran:-0}" -gt 0 ] && { [ "$count" = - ] || [ "$ran" = "$count" ]; }; then
     echo "   $module:$result"
+  elif [ "$rc" = 0 ]; then
+    failed=1
+    echo "❌ $module 该跑 $count 条,实际跑了 ${ran:-0} 条 — 挑的和跑的对不上,改用 git feat-test --all" >&2
   else
     failed=1
     echo "❌ $module 没过(退出码 $rc)" >&2

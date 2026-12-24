@@ -66,6 +66,12 @@ public func announce(_ speaker: any Speaker) -> String {
     speaker.line()
 }
 
+extension Int: Speaker {
+    public func line() -> String {
+        "\(self)"
+    }
+}
+
 public final class Cage {
     private let lock = Lock()
     public init() {}
@@ -100,6 +106,48 @@ public func lonely() -> Int {
     1
 }
 EOF
+cat >Sources/Lib/Extras.swift <<'EOF'
+public func weigh(_ value: Int) -> Int {
+    1
+}
+
+public func weigh(_ value: Any) -> Int {
+    2
+}
+
+@inline(never)
+public func tagged() -> Int {
+    3
+}
+
+#if DEBUG
+public func gated() -> Int {
+    4
+}
+#endif
+
+public func last() -> Int {
+    5
+}
+EOF
+cat >Sources/Lib/Point.swift <<'EOF'
+public struct Point: Equatable {
+    public var x: Int
+    public var y: Int
+    public init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+
+    public func moved() -> Point {
+        Point(x: x + 1, y: y)
+    }
+
+    public static func == (left: Point, right: Point) -> Bool {
+        left.x == right.x
+    }
+}
+EOF
 cat >Tests/LibTests/LibTests.swift <<'EOF'
 import Foundation
 @testable import Lib
@@ -109,6 +157,8 @@ import Testing
     @Test func cat() { #expect(!announce(Cat()).isEmpty) }
     @Test func dog() { #expect(!announce(Dog()).isEmpty) }
     @Test func bird() { #expect(!announce(Bird()).isEmpty) }
+    @Test func directBird() { #expect(!Bird().line().isEmpty) }
+    @Test func number() { #expect(!announce(5).isEmpty) }
     @Test func cage() { _ = Cage() }
 }
 
@@ -116,6 +166,30 @@ import Testing
     @Test func decodes() throws { _ = try? JSONDecoder().decode(Box.self, from: Data("{}".utf8)) }
     @Test func lists() { #expect(!Kind.allCases.isEmpty) }
     @Test(arguments: [1, 2]) func doubles(value: Int) { #expect(value.doubled == value + value) }
+    @Test func moves() { _ = Point(x: 1, y: 1).moved() }
+    @Test func same() { #expect(Point(x: 1, y: 1) == Point(x: 1, y: 2)) }
+}
+
+@Suite struct ExtraTests {
+    @Test func weighs() { #expect(weigh(3) > 0) }
+    @Test func tags() { #expect(tagged() == 3) }
+    @Test func gates() { #expect(gated() == 4) }
+    @Test func ends() { #expect(last() == 5) }
+    @Test(.disabled("平时跳过")) func skipped() { #expect(last() == 0) }
+}
+
+@Suite struct TableTests {
+    @Test func before() {}
+
+    @Test("表", arguments: [
+        ("a", 1),
+        ("b", 1),
+    ])
+    func table(name: String, count: Int) { #expect(name.count == count) }
+
+    @Test static func fixed() {
+        #expect(Bool(true))
+    }
 }
 
 @Suite struct PreparedTests {
@@ -166,7 +240,7 @@ expect() {
   fi
   git checkout -q -- . && git clean -qfd Sources Tests
 }
-# change <文件> <原文> <新文>:原文要正好出现一次
+# change <文件> <原文> <新文>:只换第一处,找不到就停
 change() {
   FROM=$2 TO=$3 perl -0pi -e 'my $n = s/\Q$ENV{FROM}\E/$ENV{TO}/; $n or die "没找到要改的: $ENV{FROM}\n"' "$1" || exit 1
 }
@@ -175,15 +249,18 @@ expect "什么都没改:只有直接读仓库文件的" ""
 change Sources/Lib/Animals.swift '"meow"' '"mew"'
 expect "改一个实现:经协议走到它的跑,用别的实现的不跑" "AnimalTests/cat"
 change Sources/Lib/Animals.swift 'speaker.line()' 'speaker.line() + "!"'
-expect "改公用的函数:走到它的都跑" "AnimalTests/bird AnimalTests/cat AnimalTests/dog"
+expect "改公用的函数:走到它的都跑" "AnimalTests/bird AnimalTests/cat AnimalTests/dog AnimalTests/number"
 change Sources/Lib/Animals.swift '"tweet"' '"chirp"'
-expect "实现写在扩展里,经协议走到" "AnimalTests/bird"
+expect "实现写在扩展里:直接调的、经协议走到的都跑" "AnimalTests/bird AnimalTests/directBird"
+change Sources/Lib/Animals.swift '"\(self)"' '"\(self)."'
+expect "给系统类型加的实现:看不出谁用了这个类型,经协议走到的都跑" "AnimalTests/bird AnimalTests/cat AnimalTests/dog AnimalTests/number"
 change Sources/Lib/Animals.swift 'turns = 3' 'turns = 4'
 expect "属性初始值里新建的:没人读这个属性也算" "AnimalTests/cage"
 change Sources/Lib/Values.swift 'note = "x"' 'note = "y"'
 expect "改存储属性:没点名、只解码的也跑" "ValueTests/decodes"
-change Sources/Lib/Values.swift 'case second' 'case third'
-expect "改枚举项:列举全部的也跑" "ValueTests/lists"
+change Sources/Lib/Values.swift '    case second' '    case second
+    case third'
+expect "加枚举项:列举全部的也跑" "ValueTests/lists"
 change Sources/Lib/Values.swift 'self * 2' 'self + self'
 expect "改系统类型的扩展:带参数的测试也认得" "ValueTests/doubles"
 change Sources/Lib/Values.swift '    1
@@ -194,6 +271,31 @@ change Sources/Lib/Values.swift '// 没有测试走到' '// 只改了注释'
 expect "只改注释" ""
 change Tests/LibTests/LibTests.swift '@Test func two() {}' '@Test func two() { #expect(Bool(true)) }'
 expect "改测试自己:只跑这一条" "PreparedTests/two"
+change Sources/Lib/Extras.swift 'weigh(_ value: Int)' 'weigh(_ value: Double)'
+expect "改签名:原来的调用换到了同名的另一个" "ExtraTests/weighs"
+change Sources/Lib/Extras.swift '@inline(never)
+' ''
+expect "只删声明上面的标注:算到下面那个声明" "ExtraTests/tags"
+change Sources/Lib/Extras.swift '#if DEBUG
+public func gated() -> Int {
+    4
+}
+#endif
+' 'public func gated() -> Int {
+    4
+}
+'
+expect "只删条件编译:整份文件" "ExtraTests/ends ExtraTests/gates ExtraTests/skipped ExtraTests/tags ExtraTests/weighs"
+change Tests/LibTests/LibTests.swift '("b", 1)' '("bb", 2)'
+expect "改多行参数表中间的一行:这条自己要跑(顺带前一条)" "TableTests/before TableTests/table"
+change Tests/LibTests/LibTests.swift '        #expect(Bool(true))' '        #expect(!Bool(false))'
+expect "静态的测试函数" "TableTests/fixed"
+change Sources/Lib/Point.swift '
+    public static func == (left: Point, right: Point) -> Bool {
+        left.x == right.x
+    }
+' ''
+expect "删掉自定义的相等比较:这份文件里的都算,比较过的也跑" "ValueTests/moves ValueTests/same"
 change Tests/LibTests/LibTests.swift '    static func start() -> Int {
         1' '    static func start() -> Int {
         2'
@@ -205,7 +307,8 @@ change Sources/Lib/Animals.swift '    public func line() -> String {
     }
 ' ''
 printf 'extension Speaker {\n    public func line() -> String {\n        "..."\n    }\n}\n' >Sources/Lib/Fallback.swift
-expect "删掉实现、换成新文件里的默认实现:同名的都跑" "AnimalTests/bird AnimalTests/cat AnimalTests/dog"
+expect "删掉实现、换成新文件里的默认实现:同名的、同一份文件的都跑" \
+  "AnimalTests/bird AnimalTests/cage AnimalTests/cat AnimalTests/directBird AnimalTests/dog AnimalTests/number"
 
 # whole <说明> <原因>:该全部跑
 whole() {
@@ -224,6 +327,15 @@ if sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" >out 
   echo "FAIL 测试没过时应返回失败"; fails=$((fails + 1))
 elif grep -q 'LibTests 没过' out && grep -q 'announce(Dog())' out; then echo "ok   测试没过:返回失败,说出是哪条"
 else echo "FAIL 测试没过时没说清"; tail -n 8 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
+git checkout -q -- .
+
+cases=$((cases + 1))
+change Sources/Lib/Extras.swift '    5
+}' '    2 + 3
+}'
+if sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" >out 2>&1 && grep -q 'LibTests:Test run with 3 tests' out; then
+  echo "ok   测试都过(含跳过的):返回成功,条数对得上"
+else echo "FAIL 测试都过时应返回成功"; tail -n 8 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
 git checkout -q -- .
 
 cases=$((cases + 1))

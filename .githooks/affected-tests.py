@@ -19,7 +19,9 @@
 - 能编解码、能列举全部、带原始值的类型:改一个属性或枚举项就算改了整个类型(编译器自动生成的代码不进索引);
 - 直接读仓库里文件的测试(源码里用 #filePath 定位仓库的):每次都跑。同一行末尾写了「feat-test 读:目录 目录…」的,
   只在改动落在这些路径下时才因此跑(用到的代码改了,照常按调用关系挑中);
-- 删掉的声明:同名的都算改了(重载、协议的默认实现会顶上来);
+- 删掉的声明:这份文件里的、同名的都算改了(重载、协议的默认实现、编译器自动生成的会顶上来);
+- 改了签名的函数:同名的都算改了(原来的调用可能换到另一个上);写在声明上面的标注、多行的 @Test 参数表,算到下面那个声明;
+- 给系统类型加的实现:看不出谁用了这个系统类型,走到协议那个方法的都算;没有任何地方直接用到的,全部跑;
 - 影响全局的文件(Package.swift 等)、索引缺失或比源码旧:全部跑。
 """
 import collections
@@ -34,13 +36,15 @@ from swift_index import (ACCESSOR_OF, BASE_OF, CALLED_BY, CHILD_OF, CONTAINED_BY
                          IMPLICIT, OVERRIDE_OF, REF, SYNTHESIZED, RunAll, read_index)
 
 TYPES = {5, 6, 7, 8, 9}  # 枚举、结构体、类、协议、扩展
-FUNCTION, ENUM_CASE, METHOD, PROPERTY, INITIALIZER, DEINITIALIZER = 12, 15, 16, 19, 22, 23
+FUNCTION, ENUM_CASE, PROPERTY, INITIALIZER, DEINITIALIZER, PARAMETER = 12, 15, 19, 22, 23, 25
+METHODS = {16, 17, 18}  # 实例的、class 的、static 的
 # 改了就全部跑:依赖、模块划分变了,逐个函数的关系说明不了问题
 GLOBAL_FILES = {"Package.swift", "Package.resolved"}
-REMOVED_DECL = re.compile(
-    r"\b(?:func|class|struct|enum|actor|protocol|extension|typealias|case)\s+`?([A-Za-z_]\w*)|\bvar\s+`?([A-Za-z_]\w*).*\{")
+DECLARATION = re.compile(
+    r"(?<![.\w])(?:(?:(?:static|class)\s+)?(func|class|struct|enum|actor|protocol|extension|typealias|associatedtype|case|let|var)\s+`?([-+*/%=<>!&|^~?]+|[^\s(<:={`]+)"
+    r"|(init|deinit|subscript)\b)")
 XCTEST_CLASS = re.compile(r"class\s+(\w+)\s*:\s*XCTestCase")
-READS_REPO = re.compile(r"URL\(fileURLWithPath:\s*#filePath(?:.*feat-test 读:(.*))?")
+READS_REPO = re.compile(r"URL\((?:fileURLWithPath|filePath):\s*#filePath(?:.*feat-test 读:(.*))?")
 
 
 # ── 谁用到了谁 ──
@@ -71,8 +75,10 @@ class Graph:
             if usr not in self.defined_in:
                 continue
             owner = self.owner(usr)
-            if base in self.defined_in:
+            if base in self.defined_in and owner in self.defined_in:
                 self.dispatch[self.whole(usr)].add((self.whole(base), owner))
+            elif base in self.defined_in:
+                self.uses(base, usr)
             else:
                 self.uses(owner, usr)
         self.synthesized = {self.whole(usr) for usr in self.synthesized}
@@ -110,7 +116,7 @@ class Graph:
                 self.uses(owner, usr)
             elif self.in_tests(usr):
                 # 套件的存储属性、init、deinit 每条测试都会跑一遍;测试函数自己没人点名用到,不能因此算到整个套件头上
-                if self.kind[usr] in (PROPERTY, INITIALIZER, DEINITIALIZER) or self.kind[usr] != METHOD and not self.users.get(usr):
+                if self.kind[usr] in (PROPERTY, INITIALIZER, DEINITIALIZER) or self.kind[usr] not in METHODS and not self.users.get(usr):
                     self.uses(owner, usr)
             elif not self.users.get(usr):
                 self.uses(owner, usr)
@@ -148,7 +154,7 @@ class Graph:
         for usr, paths in self.defined_in.items():
             path = next(iter(paths))
             name = self.name[usr]
-            if not path.startswith("Tests/") or usr in self.implicit or self.kind[usr] not in (FUNCTION, METHOD):
+            if not path.startswith("Tests/") or usr in self.implicit or self.kind[usr] not in METHODS | {FUNCTION}:
                 continue
             if name.endswith(")") and not name.startswith(("$", "getter:", "setter:")):
                 found.append((usr, files[path][1], self.enclosing_types(usr)))
@@ -211,13 +217,23 @@ class Graph:
                     found.add(usr)
         return found
 
-    def defines(self, path, line):
-        return any(defined == line for defined, _ in self.definitions[path])
+    def before(self, path, line):
+        """这一行或它前面最近的一个定义在哪一行(参数不算);没有就是 0"""
+        lines = [defined for defined, usr in self.definitions[path] if defined <= line and self.kind[usr] != PARAMETER]
+        return max(lines, default=0)
 
     def after(self, path, line):
-        """这一行之后的第一个定义:改的是写在声明上面的标注(@MainActor 之类)"""
+        """这一行之后的第一个定义"""
         following = [(defined, usr) for defined, usr in self.definitions[path] if defined > line]
         return {self.whole(usr) for defined, usr in following if defined == following[0][0]}
+
+    def innermost_is_type(self, path, line):
+        return any(defined == line and self.kind[usr] in TYPES for defined, usr in self.definitions[path])
+
+    def unseen(self, usr):
+        """给系统类型加的、没有任何地方直接用到的:说不清谁会走到它"""
+        owner = self.owner(usr)
+        return owner and owner not in self.defined_in and not self.users[usr] & self.defined_in.keys()
 
 
 # ── 改了哪些 ──
@@ -285,6 +301,24 @@ def string_lines(rows):
     return found
 
 
+def indent(row):
+    return len(row) - len(row.lstrip())
+
+
+def declarations(rows):
+    """这几行里声明了哪些:[(名字, 关键字, 那一行)]"""
+    return [(nameless or name, keyword, row) for row in rows if not is_quiet(row)
+            for keyword, name, nameless in DECLARATION.findall(row)]
+
+
+def signature(row):
+    return row.split("{")[0].strip()
+
+
+def is_conditional(row):
+    return row.strip().startswith(("#if", "#else", "#endif"))
+
+
 def seeds_of(graph, root, path, change, by_name):
     """这个文件的改动落在哪些符号上"""
     rows, seeds = [], set()
@@ -300,15 +334,31 @@ def seeds_of(graph, root, path, change, by_name):
             if row.startswith("import ") and line not in in_string:
                 continue
             found = graph.at(path, line)
-            if row.startswith("@") and not graph.defines(path, line):
+            previous = graph.before(path, line)
+            # 写在声明上面的标注(@MainActor、多行的 @Test 参数表):从 @ 开头那一行起,都算到下一个声明上
+            if any(each.strip().startswith("@") for each in rows[previous:line]):
                 found = found | graph.after(path, line)
-            conditional = row.startswith(("#if", "#else", "#endif"))  # 条件编译、说不清在哪:整份文件
-            seeds |= whole_file if conditional or not found else found
-        declared = {first or second for _, row in fresh for first, second in REMOVED_DECL.findall(row)}
-        for row in removed:
-            for first, second in [] if is_quiet(row) else REMOVED_DECL.findall(row):
-                if (first or second) not in declared:
-                    seeds |= by_name.get(first or second, set())
+            seeds |= whole_file if is_conditional(row) or not found else found  # 条件编译、说不清在哪:整份文件
+        if any(map(is_conditional, removed)):
+            seeds |= whole_file
+        if only_removed and any(row.strip().startswith("@") for row in removed):  # 删掉了声明上面的标注
+            seeds |= graph.after(path, lines[0])
+        # 删掉的声明。缩进比前一个定义深的是函数里的局部变量,不算
+        previous = graph.before(path, lines[0]) if lines else 0
+        inside = previous and graph.innermost_is_type(path, previous)
+        depth = indent(rows[previous - 1]) if previous and not inside else None
+        kept = [] if only_removed else declarations(rows[line - 1] for line in lines if 0 < line <= len(rows))
+        for name, keyword, row in declarations(removed):
+            if depth is not None and indent(row) > depth:
+                continue
+            same = [each for each in kept if each[0] == name]
+            exact = [each for each in same if signature(each[2]) == signature(row)]
+            if same:
+                kept.remove((exact or same)[0])
+            else:
+                seeds |= whole_file
+            if not exact and keyword and (keyword not in ("let", "var") or "{" in row):  # 签名改了,同名的也会顶上来
+                seeds |= by_name.get(name, set())
     return seeds
 
 
@@ -335,6 +385,8 @@ def select(root, changed):
             if files[path][0] < os.stat(os.path.join(root, path)).st_mtime:
                 raise RunAll("%s 的索引比源码旧" % path)
         seeds |= seeds_of(graph, root, path, change, by_name)
+    if any(map(graph.unseen, seeds)):
+        raise RunAll("改了给系统类型加的、没有地方直接用到的代码")
     old_style = set()
     for path in files:
         if path.startswith("Tests/"):

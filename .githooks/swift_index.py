@@ -162,7 +162,7 @@ def read_index(root):
         with open(cache_path, "rb") as handle:
             saved_key, saved = pickle.load(handle)
         cache = saved if saved_key == key else {}
-    except (OSError, ValueError, EOFError, pickle.PickleError, TypeError):
+    except Exception:  # 没有、坏了、别的版本写的:重读一遍就是
         pass
     files, used, fresh = {}, {}, False
     for source, (stamp, module, records) in units.items():
