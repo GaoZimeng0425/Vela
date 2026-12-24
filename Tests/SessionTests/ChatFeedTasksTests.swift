@@ -248,6 +248,9 @@ struct ChatFeedTasksTests {
             "a\n\u{2800}〔打字 · x〕", // 盲文空白
             "a\n\u{FFA0}〔打字 · x〕", // 半角韩文填充符
             "a\n\u{115F}\u{1160}〔打字 · x〕", // 韩文初声、中声填充符
+            "a\n\u{0}〔打字 · x〕", // 控制字符:任务结论回主 Agent 那条路不先清洗,靠这里挡
+            "a\n\u{7}\u{8}\u{1B}〔打字 · x〕",
+            "a\n\u{7F}\u{9B}〔打字 · x〕",
         ]
         for body in probes {
             let text = EventInputLabel.render(source: .webhook, title: "t", body: body)
