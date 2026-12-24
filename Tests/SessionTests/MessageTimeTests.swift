@@ -129,12 +129,14 @@ struct MessageTimeTests {
         #expect(feed.messages.last?.time == (try time(of: script.session.snapshotEvents().last)))
     }
 
-    @Test("没进主 Agent 就被丢下的输入(上次进程留下的):不知道是什么时候说的,不写")
-    func discardedInputHasNoTime() throws {
+    @Test("没进主 Agent 就被丢下的输入(上次进程留下的):写那条事件的时刻,不是现在;读不到的不写")
+    func discardedInputKeepsItsTime() throws {
         let feed = ChatFeed()
-        feed.addUnprocessedInput(text: "每天 9 点", source: .schedule)
-        feed.addUnsentInput(id: "u1", text: "在吗", source: .text)
-        #expect(feed.messages.map { $0.time != nil } == [false, true])
+        let said = try at("2026-12-23T01:00:00Z")
+        feed.addUnprocessedInput(text: "每天 9 点", source: .schedule, recordedAt: said.timeIntervalSince1970)
+        feed.addUnprocessedInput(text: "在吗", source: .text, recordedAt: said.timeIntervalSince1970)
+        feed.addUnprocessedInput(text: "更早的", source: .webhook, recordedAt: 0)
+        #expect(feed.messages.map(\.time) == [said, said, nil])
     }
 
     // MARK: - 旧缓存

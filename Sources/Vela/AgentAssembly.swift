@@ -202,7 +202,8 @@ final class AgentAssembly {
         }, mcp: mcp)
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
-            feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook)
+            feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,
+                                     recordedAt: event.recordedAt)
         }
         self.pool = pool
         // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来

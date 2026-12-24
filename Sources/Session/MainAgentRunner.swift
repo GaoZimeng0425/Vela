@@ -326,8 +326,8 @@ public final class MainAgentRunner {
     }
 
     /// 上次进程留下的、却从没进过收件口的事件(用户的话、Webhook、定时):不自动处理,消息列表上补一行「未处理」
-    public func showUnprocessed(_ input: MainAgentInput) {
-        feed?.addUnprocessedInput(text: input.display, source: input.source)
+    public func showUnprocessed(_ input: MainAgentInput, recordedAt: TimeInterval) {
+        feed?.addUnprocessedInput(text: input.display, source: input.source, recordedAt: recordedAt)
     }
 
     /// 输入 id(`event:<序号>`)里的序号(主 Agent 的节点适配器算重放起点也用它)

@@ -344,9 +344,9 @@ struct MainAgentNodeTests {
         })
     }
 
-    private func subscriberEvent(seq: Int, type: String, body: JSON, summary: String = "") -> SubscriberEvent {
+    private func subscriberEvent(seq: Int, type: String, body: JSON, summary: String = "", recordedAt: TimeInterval = 0) -> SubscriberEvent {
         SubscriberEvent(SourceEvent(id: "e\(seq)", type: type, summary: summary, body: body), source: "test", seq: seq,
-                        recordedAt: 0, hops: 0, rootSeq: seq)
+                        recordedAt: recordedAt, hops: 0, rootSeq: seq)
     }
 
     @Test("适配器回 hub 之前输入已落盘:空闲时开场那条、运行中插队那条都是")
@@ -374,7 +374,7 @@ struct MainAgentNodeTests {
                                    status: Panel(), feed: feed)
         let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
         let port = MainAgentPort(runner: main, startupBoundary: 10, pendingAtStartup: [5, 6]) { _ in nil }
-        let webhook = subscriberEvent(seq: 5, type: "webhook.github", body: .object([:]), summary: "新 issue")
+        let webhook = subscriberEvent(seq: 5, type: "webhook.github", body: .object([:]), summary: "新 issue", recordedAt: 1_798_093_920)
         await #expect(throws: WorkerDeliveryRejected.self) {
             try await port.receive(webhook, emit: EmitHandle(nodeID: "main", event: webhook, hub: hub))
         }
@@ -385,6 +385,7 @@ struct MainAgentNodeTests {
         #expect(model.requests.isEmpty)
         #expect(feed.messages.map(\.kind) == [.eventLabel("新 issue", .webhook)])
         #expect(feed.messages.first?.mark == .unprocessed)
+        #expect(feed.messages.first?.time == Date(timeIntervalSince1970: 1_798_093_920)) // hub 收到它的时刻,不是这次启动
     }
 
     @Test("同一条事件重投:第二次不登记句柄,这一轮结束后句柄全放掉")

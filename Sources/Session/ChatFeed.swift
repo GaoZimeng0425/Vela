@@ -105,7 +105,7 @@ public final class ChatFeed: ObservableObject {
         var anchor: Int?
         /// 「待发送」那条的记号(入口自己的编号)
         var key: String?
-        /// 放上来的时刻;不知道的(上次进程留下的输入)、还没写完的草稿为 nil
+        /// 放上来的时刻,上次进程留下的输入是它那条事件的;读不到的、还没写完的草稿为 nil
         var time: Date?
     }
 
@@ -338,9 +338,10 @@ public final class ChatFeed: ObservableObject {
     }
 
     /// 没进主 Agent 就被丢弃的输入(如上次进程留下、没来得及跑的事件):人说的原话上屏、事件出来源标签,都标「未处理」。
-    /// 是什么时候说的这里不知道,不写时间
-    public func addUnprocessedInput(text: String, source: Source) {
-        addLocal(source.isPerson ? .user(text, source) : .eventLabel(text, source), mark: .unprocessed)
+    /// - Parameter recordedAt: 那条事件的时刻(Unix 秒);不是正数的当读不到,不写时间
+    public func addUnprocessedInput(text: String, source: Source, recordedAt: TimeInterval) {
+        addLocal(source.isPerson ? .user(text, source) : .eventLabel(text, source), mark: .unprocessed,
+                 time: recordedAt > 0 ? Date(timeIntervalSince1970: recordedAt) : nil)
     }
 
     /// 这一轮读进账的用户的话没得到回应(ADR-0026 4.4):标「未处理」,不自动重跑,由用户重说

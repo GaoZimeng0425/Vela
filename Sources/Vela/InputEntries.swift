@@ -124,7 +124,7 @@ final class InputEntries {
         } else {
             // 没收下:主 Agent 不会知道这句话。攒过的那条改标「未处理」,没攒过的补一条,再提示
             if feed?.markUnsentUnprocessed(id: outgoing.event.id) != true {
-                feed?.addUnprocessedInput(text: outgoing.display, source: outgoing.inputSource)
+                feed?.addUnprocessedInput(text: outgoing.display, source: outgoing.inputSource, recordedAt: outgoing.event.occurredAt)
             }
             feed?.addNotice("「\(Self.excerpt(outgoing.display))」没发出去(事件日志没收下),请再说一次")
         }
