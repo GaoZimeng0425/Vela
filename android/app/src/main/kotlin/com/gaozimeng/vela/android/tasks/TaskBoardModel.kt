@@ -306,12 +306,13 @@ fun cardTimeLine(card: TaskCard, now: Long): String =
         else -> ""
     }
 
-/** 卡的元信息一行:类型 · 谁在做 · 步数 · 用时(空的字段略去) */
+/** 卡的元信息一行:第几轮(接着做过的)· 类型 · 谁在做 · 步数 · 用时(空的字段略去) */
 fun taskMetaLine(
     card: TaskCard,
     now: Long,
 ): String =
     listOf(
+        if (card.round > 1) "第 ${card.round} 轮" else "",
         card.kind,
         card.worker,
         if (card.stepCount > 0) "${card.stepCount} 步" else "",

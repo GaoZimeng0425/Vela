@@ -181,7 +181,9 @@ enum TaskCardTransition {
             current.handlings.append(handling(event, .undelivered))
             return current
         case .progress:
-            return try progress(try unfinished(card, taskID, event), event)
+            let body = try decode(TaskEventBody.Progress.self, event)
+            if body.phase == .restart { return try restarted(try existing(card, taskID, event), body, event) }
+            return try progress(try unfinished(card, taskID, event), body, event)
         case .completed:
             let body = try decode(TaskEventBody.Completed.self, event)
             var current = try card.map { try unfinished($0, taskID, event) } ?? orphan(taskID)
@@ -189,7 +191,7 @@ enum TaskCardTransition {
             current.journalID = body.journalID ?? current.journalID
             current.noticesRead = body.noticesRead
             current.noticesUnread = body.noticesUnread
-            current.usage = body.usage
+            current.usage = body.usage ?? current.usage // 排队中就停掉的轮没有用量,原来的留着
             return finish(current, .completed, event, worker: event.source)
         case .failed:
             let body = try decode(TaskEventBody.Failed.self, event)
@@ -200,7 +202,7 @@ enum TaskCardTransition {
             current.journalID = body.journalID ?? current.journalID
             current.noticesRead = body.noticesRead
             current.noticesUnread = body.noticesUnread
-            current.usage = body.usage
+            current.usage = body.usage ?? current.usage // 排队中就停掉的轮没有用量,原来的留着
             // 组装根补发的「进程重启」失败(来源是组装根、原因是进程重启)不是干活 Agent 推的,不改「谁在做」
             let reissued = event.source == appSource && reason == .processRestart
             let worker = reissued ? current.worker : event.source
@@ -208,8 +210,26 @@ enum TaskCardTransition {
         }
     }
 
-    private static func progress(_ card: TaskCard, _ event: TaskBoardEvent) throws -> TaskCard {
-        let body = try decode(TaskEventBody.Progress.self, event)
+    /// 结束的卡接着做:回到「已派」,上一轮的结局清掉;步骤、经手记录、会话记录 id、用量接着用
+    private static func restarted(_ card: TaskCard, _ body: TaskEventBody.Progress, _ event: TaskBoardEvent) throws -> TaskCard {
+        guard card.column.isFinished else {
+            throw TaskCardMismatch("任务 \(card.taskID) 还没结束(\(card.column.rawValue)),不能重新开始")
+        }
+        var current = card
+        current.round = max(body.round ?? 0, card.round + 1)
+        current.roundStepStart = card.steps.count
+        current.worker = nil
+        current.startedAt = nil
+        current.endedAt = nil
+        current.conclusion = nil
+        current.failureReason = nil
+        current.failureDetail = nil
+        current.noticesRead = nil
+        current.noticesUnread = nil
+        return moved(current, .dispatched, event)
+    }
+
+    private static func progress(_ card: TaskCard, _ body: TaskEventBody.Progress, _ event: TaskBoardEvent) throws -> TaskCard {
         var current = card
         current.worker = event.source
         switch body.phase {
@@ -232,7 +252,10 @@ enum TaskCardTransition {
             let tool = try steppingTool(card, body)
             let note = body.note ?? ""
             // 开始那一行按调用 id 找,只找还在跑的;特别长的 id 入库时会被抹成同一个占位符,撞上了再看说明对不对得上
-            let waiting = card.steps.indices.filter { card.steps[$0].state == .running && card.steps[$0].callID != nil && card.steps[$0].callID == body.callID }
+            // 只在本轮里找:接着做的轮,调用 id 可能又从头编
+            let waiting = card.steps.indices.dropFirst(card.roundStepStart).filter {
+                card.steps[$0].state == .running && card.steps[$0].callID != nil && card.steps[$0].callID == body.callID
+            }
             // 只有报了成没成的(新写法)才找:早先的事件各占一行,照旧
             if let ok = body.ok, let begun = waiting.last(where: { card.steps[$0].detail == body.detail }) ?? waiting.last {
                 current.steps[begun].state = ok ? .ok : .failed
@@ -245,6 +268,8 @@ enum TaskCardTransition {
             }
             current.handlings.append(handling(event, .stepped))
             return current
+        case .restart:
+            return current // 在 `next` 里走另一支
         }
     }
 

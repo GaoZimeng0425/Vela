@@ -1554,7 +1554,6 @@
         "has_cursor" : true,
         "more_finished" : true,
         "older_finished" : [
-          "t2",
           "t3"
         ],
         "older_more" : true
@@ -1738,7 +1737,6 @@
         "has_cursor" : true,
         "more_finished" : true,
         "older_finished" : [
-          "t2",
           "t3"
         ],
         "older_more" : true

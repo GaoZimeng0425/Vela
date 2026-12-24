@@ -143,7 +143,8 @@ final class MainAgentTools: ToolExecuting {
         let event = SourceEvent(id: "\(taskID):\(suffix):\(UUID().uuidString.prefix(8))", type: "task.\(kind).\(suffix)",
                                 subject: taskID, summary: done, body: .object(body))
         guard await handle.emit(event) != nil else { return .failure("没有发出去(路由表不收 task.\(kind).\(suffix))") }
-        return .success(done + "(任务已经结束的话会回「没送到」)")
+        let ended = suffix == "notice" ? "任务已经结束的话会带着原来的对话再开一轮,接不上才回「没送到」" : "任务已经结束的话会回「没送到」"
+        return .success(done + "(\(ended))")
     }
 
     /// 翻记录每行最多几个字、整份最多几个字
@@ -175,7 +176,8 @@ final class MainAgentTools: ToolExecuting {
             ToolSpec(name: TaskDispatchReceipt.toolName, description: """
             派活:把一件重活(步数多、要跑很久)、能同时进行的活、或有对口专门 agent 的活交给干活 Agent(几步能做完的小事自己做),\
             返回任务号;结果回来会叫醒你。能派的活(kind):\(list)。\
-            给正在做的任务捎话(补充或纠正):只填 task_id 与 notice,不填 kind / instruction。
+            给派出去的任务捎话:只填 task_id 与 notice,不填 kind / instruction。在做的是补充或纠正;\
+            已经做完、失败、被停的,带着原来的对话接着做(同一件事不要另派)。
             """, parameters: [
                 ToolParam(type: "string", name: "kind", description: "活的类型:\(kinds.map(\.id).joined(separator: " / "))", required: false),
                 ToolParam(type: "string", name: "instruction", description: "任务说明,必须自足(干活 Agent 看不到这段对话)", required: false),
@@ -215,20 +217,31 @@ final class MainAgentTools: ToolExecuting {
 /// 请求尾部现画的「在途任务」(ADR-0024 4.3 第 6 条):不进历史、不占压缩预算,数据取自看板。
 struct InFlightTasksContext: RuntimeContextProviding {
     let board: TaskLedger
+    /// 判「过没过保留期」用的现在
+    var now: @Sendable () -> Date = { Date() }
     /// 最多列几件(其余只报件数)
     static let listLimit = 20
+    /// 最近结束的最多列几件:主 Agent 要拿得到任务号,才能让原任务接着做
+    static let endedLimit = 5
 
     func render() async -> String {
         // 在跑的(进行中、等放行)排前面,其次是还没开工的;各自最新派的在前。超过上限时截掉的是最旧、没开工的
         let open = board.allCards.filter { !$0.column.isFinished }.reversed()
         let cards = open.filter { $0.column != .dispatched } + open.filter { $0.column == .dispatched }
-        guard !cards.isEmpty else { return "" }
-        let lines = cards.prefix(Self.listLimit).map { card in
-            "\(card.taskID) \(card.kind ?? "?") \(card.column.rawValue)" + (card.worker.map { " \($0)" } ?? "")
-                + " " + Self.clean(card.instruction)
-        }
+        // 没开工过的没有可接的对话、过了保留期的会话记录清掉了,都不列(按结束时间判,不读盘)
+        let oldest = now().timeIntervalSince1970 - Double(AgentSessions.retentionDays) * 86_400
+        let ended = board.allCards.filter { $0.column.isFinished && $0.journalID != nil && ($0.endedAt ?? 0) >= oldest }
+            .sorted { ($0.endedAt ?? 0) > ($1.endedAt ?? 0) }.prefix(Self.endedLimit)
+        guard !cards.isEmpty || !ended.isEmpty else { return "" }
         let more = cards.count > Self.listLimit ? ["另有 \(cards.count - Self.listLimit) 件"] : []
-        return (["<vela:tasks>"] + lines + more + ["</vela:tasks>"]).joined(separator: "\n")
+        let past = ended.isEmpty ? [] : ["最近结束(捎话可接着做):"] + ended.map(Self.line)
+        return (["<vela:tasks>"] + cards.prefix(Self.listLimit).map(Self.line) + more + past + ["</vela:tasks>"])
+            .joined(separator: "\n")
+    }
+
+    private static func line(_ card: TaskCard) -> String {
+        "\(card.taskID) \(card.kind ?? "?") \(card.column.rawValue)" + (card.worker.map { " \($0)" } ?? "")
+            + " " + clean(card.instruction)
     }
 
     /// 任务说明进状态块:换行压成空格、去掉尖括号(不让说明里的文字冒充块的边界),截到 60 字

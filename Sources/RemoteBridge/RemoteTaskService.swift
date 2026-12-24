@@ -214,16 +214,15 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
     nonisolated static func finishedPage(
         _ cards: [Vela_Remote_V1_TaskCard], afterBoundary boundary: String?, limit: Int
     ) -> (cards: [Vela_Remote_V1_TaskCard], more: Bool, oldestIncludedID: String?)? {
-        let finished = cards.filter { isFinished($0.column) }
-        let upper: Int
+        // 游标指着的那件可能已经接着做、不在已结束里了:按它在全部卡里的位置截
+        var older = cards[...]
         if let boundary {
-            guard let index = finished.firstIndex(where: { $0.taskID == boundary }) else { return nil }
-            upper = index
-        } else {
-            upper = finished.count
+            guard let index = cards.firstIndex(where: { $0.taskID == boundary }) else { return nil }
+            older = cards[..<index]
         }
-        let window = finished[..<upper].suffix(limit)
-        return (Array(window), upper - window.count > 0, window.first?.taskID)
+        let finished = older.filter { isFinished($0.column) }
+        let window = finished.suffix(limit)
+        return (Array(window), finished.count - window.count > 0, window.first?.taskID)
     }
 
     /// 流上的卡:步进只带最近 20 步(尾部),step_count 仍是总数;经手里「走了一步」也只带最近 20 笔,其余全带;整份(GetTask)不截。

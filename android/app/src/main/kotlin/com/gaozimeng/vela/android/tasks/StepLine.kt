@@ -49,6 +49,8 @@ fun currentStepText(card: TaskCard): String? {
             else -> false
         }
     if (!unfinished) return null
+    // 接着做的一轮还在排队:卡上的步都是上一轮的(开工后到第一步之前的那一小段认不出,照旧写上一步)
+    if (card.column == TaskColumn.TASK_COLUMN_DISPATCHED && card.round > 1) return null
     val running = card.stepsList.lastOrNull { it.state == TaskStepState.TASK_STEP_STATE_RUNNING }
     return (running ?: card.stepsList.lastOrNull())?.let { stepLine(it).text }
 }

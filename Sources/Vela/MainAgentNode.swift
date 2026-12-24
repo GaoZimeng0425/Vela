@@ -32,6 +32,8 @@ final class MainAgentPort {
     /// 按序号查事件类型(判断根事件是不是语音,定播报)
     private let typeOfEvent: @Sendable (Int) async -> String?
     private var handles: [String: EmitHandle] = [:]
+    /// 最近收下的一条输入的句柄:只有系统插话的那一轮没有带句柄的输入,派活、捎话用它发(不为插话新造来源)
+    private var lastHandle: EmitHandle?
     /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
     private let skills: MainAgentSkills?
 
@@ -65,15 +67,18 @@ final class MainAgentPort {
         for id in runner.pendingInputIDs {
             guard let seq = MainAgentRunner.seq(of: id), let handle = await hub.deliveryHandle(node: TaskRouteRules.mainNodeID, eventSeq: seq) else { continue }
             handles[id] = handle
+            lastHandle = handle
         }
     }
 
     /// 还留着的句柄数(测试用)
     var heldHandleCount: Int { handles.count }
 
-    /// 当前这一轮的产出句柄(工具发事件用);还没有输入时为 nil
+    /// 当前这一轮的产出句柄(工具发事件用):这一轮最近读进账的那条输入的;这一轮只有系统插话的,用最近收下的一条的。
+    /// 进程起来之后还没收过输入为 nil
     var currentHandle: EmitHandle? {
-        runner.currentInputID.flatMap { handles[$0] }
+        guard let id = runner.currentInputID else { return lastHandle }
+        return handles[id]
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
@@ -90,6 +95,7 @@ final class MainAgentPort {
         // 这之后进程退出,重启接得回它。同一条已在收件口里(上次进程收下、没回执就退出的):只回执,不重复登记句柄
         guard runner.receive(input) else { return }
         handles[input.id] = emit
+        lastHandle = emit
         await runner.flush()
     }
 
@@ -131,7 +137,9 @@ final class MainAgentPort {
     /// 结果三类的标签标题与正文。原因是「已停止」的:主 Agent 自己用停止任务停的返回 nil(它已经知道);
     /// 用户在任务卡 / 任务面板上点停止的(带 `stoppedBy: user`)照常转述——那是主 Agent 不知道的事(4.4 第 6 条)
     static func result(_ event: SubscriberEvent, _ body: [String: String]) -> (String, String)? {
-        let task = "任务 \(event.subject ?? "?")"
+        // 第二轮起写明是第几轮
+        let round = body["round"].map { " 第 \($0) 轮" } ?? ""
+        let task = "任务 \(event.subject ?? "?")" + round
         let notices = body["noticesUnread"].flatMap(Double.init).map { unread in
             "捎话:读到 \(body["noticesRead"] ?? "0") 条,没读 \(Int(unread)) 条"
         }
@@ -150,7 +158,7 @@ final class MainAgentPort {
             return ("\(task) 失败", lines.joined(separator: "\n"))
         default:
             let what = body["of"] == "stop" ? "停止" : "捎话"
-            return ("\(task) \(what)没送到", "\(what)到的时候任务已经结束")
+            return ("\(task) \(what)没送到", body["reason"].map { "\(what)接不上:\($0)" } ?? "\(what)到的时候任务已经结束")
         }
     }
 
