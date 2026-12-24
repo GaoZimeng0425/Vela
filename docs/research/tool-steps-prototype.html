@@ -71,7 +71,7 @@ function draw(){document.querySelectorAll('#st button').forEach(b=>b.classList.t
  const m=document.getElementById('m'),keep=[...m.querySelectorAll('.win')].map(w=>w.scrollTop);m.className=all?'all':''
  document.getElementById('v').innerHTML=names.map((x,i)=>`<button data-v="${i}" class="${!all&&i===v?'on':''}">${x}</button>`).join('')
  if(all)m.innerHTML=[5,1,2,3,4].map(k=>`<div class="col"><h2>${names[k]}${V[k-1].rec?' <span class="rec">推荐</span>':''}</h2>${win(k)}</div>`).join('')
- else{const d=V[v-1];m.innerHTML=`<div class="col">${win(v)}</div><aside>${d?`<h3>${d.n} ${d.rec?'<span class="rec">推荐</span>':''}</h3><dl><dt>你会看到</dt><dd>${d.see}</dd><dt>好处</dt><dd>${d.good}</dd><dt>代价</dt><dd>${d.bad}</dd><dt>昨晚以前的旧任务</dt><dd>${d.old}</dd></dl>`:'<h3>你现在看到的</h3><p>旧任务只存了「终端」和「退出码 0」。昨晚的改动去掉了退出码,于是只剩「终端」。</p>'}<p style="color:#aaa;margin-top:12px;font-size:12px">点任意一步,能看到真实命令和输出。内容照 12 月 23 日晚上一件真实任务改写,项目名与路径是假的,原话偏长的缩短了;第二种左边的说明是照命令补写的。</p></aside>`}
+ else{const d=V[v-1];m.innerHTML=`<div class="col">${win(v)}</div><aside>${d?`<h3>${d.n} ${d.rec?'<span class="rec">推荐</span>':''}</h3><dl><dt>你会看到</dt><dd>${d.see}</dd><dt>好处</dt><dd>${d.good}</dd><dt>代价</dt><dd>${d.bad}</dd><dt>昨晚以前的旧任务</dt><dd>${d.old}</dd></dl>`:'<h3>你现在看到的</h3><p>旧任务只存了「终端」和「退出码 0」。昨晚的改动去掉了退出码,于是只剩「终端」。</p>'}<p style="color:#aaa;margin-top:12px;font-size:12px">点任意一步,能看到命令和输出。内容照 12 月 23 日晚上一件真实任务改写,项目名与路径是假的,原话偏长的缩短了;第二种左边的说明是照命令补写的。</p></aside>`}
  m.querySelectorAll('.win').forEach((w,i)=>w.scrollTop=keep[i]||0);history.replaceState(null,'',`?variant=${v}&state=${st}&exp=${+exp}`)}
 // 展开收起:卡的高度、箭头的角度、里面的行一起走 260 毫秒;走到一半再点,从当下的位置接着走
 let busy=0;const EASE='cubic-bezier(.22,.9,.3,1)',still=()=>matchMedia('(prefers-reduced-motion:reduce)').matches
