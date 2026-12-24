@@ -16,6 +16,8 @@ struct WorkerDelegations {
     var resultsInTransit: [String: Int] = [:]
     /// 交给派活方、它可能还没读到的结果(消息 id → 原事件):它收场了就把没读的往上交
     var delivered: [String: [String: (event: SourceEvent, emit: EmitHandle)]] = [:]
+    /// 派活方自己停掉的:那份「已停止」不用再告诉它
+    var stoppedByParent: Set<String> = []
     /// 正在连带停下、结果还没交出的:它的结果不叫醒任何人
     var cascaded: Set<String> = []
     /// 随整棵一起停掉过的:发给它的结果不再往上交

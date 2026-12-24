@@ -50,7 +50,11 @@ extension WorkerAgentPool {
         guard await handle.canDeliver(type: type, to: kind) else { return .failure("没有发出去:路由表里没有这条(\(type) → \(kind))") }
         let event = SourceEvent(id: "\(target):stop:\(UUID().uuidString.prefix(8))", type: type, subject: target,
                                 summary: "已发出停止:任务 \(target)", body: .object(["by": .string(parent)]))
-        guard await handle.emit(event) != nil else { return .failure("没有发出去(事件没记下)") }
+        delegations.stoppedByParent.insert(target)
+        guard await handle.emit(event) != nil else {
+            delegations.stoppedByParent.remove(target)
+            return .failure("没有发出去(事件没记下)")
+        }
         return .success("已发出停止:任务 \(target)")
     }
 
@@ -166,12 +170,48 @@ extension WorkerAgentPool {
         delegations.parents[taskID] == sender && isOpen(sender) ? sender : nil
     }
 
-    /// 交出去的结果到不了收件任务的节点(没记下,或重载后路由没了):不靠事件,直接交给它
+    /// 交出去之后核一遍到不到得了收件任务的节点(按此刻的路由;重载后路由或那种 agent 可能没了):
+    /// 到不了的往上走(最后到主 Agent),收件任务读到一句「送不回来」接着做;路由通、只是这条没记下的,直接交给它
     func checkTransit(_ event: SourceEvent, sent: Bool, handle: EmitHandle) async {
         guard let address = ResultAddress(event.body) else { return }
-        if sent, await handle.canDeliver(type: event.type, to: address.kind) { return }
+        let reachable = await handle.canDeliver(type: event.type, to: address.kind) && runners[address.kind] != nil
+        if sent, reachable { return }
         arrived(address.taskID)
-        hand(event, emit: handle, to: address.taskID)
+        guard !reachable else { return hand(event, emit: handle, to: address.taskID) }
+        forward(event, emit: handle, past: address.taskID)
+        let title = "任务 \(event.subject ?? "?") 的结果送不回来"
+        let text = EventInputLabel.render(source: .task, title: title, body: "已交给上一级,接着做手上的事")
+        push(UserMessage(id: "\(Self.resultMessagePrefix)lost-\(event.id)", content: [.text(TextBlock(text: text))], source: .user),
+             to: address.taskID, emit: handle)
+    }
+
+    /// 交给还开着的任务;在等的叫起来。收场了、正在被停的返回 false
+    @discardableResult
+    private func push(_ message: UserMessage, to recipient: String, emit: EmitHandle) -> Bool {
+        guard isOpen(recipient), !isStopping(recipient) else { return false }
+        if suspended[recipient] != nil {
+            wake(recipient, [message])
+            return true
+        }
+        return deliver(recipient, message, handle: emit)
+    }
+
+    /// 派活方自己停的那件收场了:不用告诉它;它在等而且没别的可等,就交它最后那份结果
+    private func silenced(_ event: SourceEvent, for recipient: String) -> Bool {
+        guard let taskID = event.subject, delegations.stoppedByParent.remove(taskID) != nil else { return false }
+        let fields = MainAgentPort.fields(event.body)
+        guard event.type == "task.failed", fields["reason"] == "stopped", fields["stoppedBy"] == nil else { return false }
+        settle(recipient)
+        return true
+    }
+
+    private func settle(_ taskID: String) {
+        guard let held = suspended[taskID], outstanding(taskID) == 0 else { return }
+        suspended[taskID] = nil
+        delegations.delivered[taskID] = nil
+        remember(held.task, sessionID: held.result.journalID, halt: nil)
+        emitResult(held.task, handle: held.dispatch, result: held.result)
+        pump()
     }
 
     private func arrived(_ recipient: String) {
@@ -192,13 +232,10 @@ extension WorkerAgentPool {
     /// 交给收件的任务;它收场了、正在被停的不叫它,往上交
     private func hand(_ event: SourceEvent, emit: EmitHandle, to recipient: String) {
         guard isOpen(recipient), !isStopping(recipient) else { return forward(event, emit: emit, past: recipient) }
+        guard !silenced(event, for: recipient) else { return }
         let message = resultMessage(event)
         delegations.delivered[recipient, default: [:]][message.id] = (event, emit)
-        if suspended[recipient] != nil {
-            wake(recipient, [message])
-        } else if !deliver(recipient, message, handle: emit) {
-            forward(event, emit: emit, past: recipient)
-        }
+        if !push(message, to: recipient, emit: emit) { forward(event, emit: emit, past: recipient) }
     }
 
     /// 和主 Agent 读结果同一个写法(标成资料、行首〔转义)

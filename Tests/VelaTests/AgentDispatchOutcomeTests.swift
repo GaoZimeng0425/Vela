@@ -12,7 +12,7 @@ import TestTempRoot
 @MainActor
 @Suite("干活 Agent 派活:子任务的结局", .timeLimit(.minutes(1)))
 struct AgentDispatchOutcomeTests {
-    enum Stopper: CaseIterable { case card, main, parent }
+    enum Stopper: CaseIterable { case card, main }
 
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
@@ -26,34 +26,68 @@ struct AgentDispatchOutcomeTests {
         ])), from: "rewrite")
     }
 
-    @Test("下级失败:派活方被叫醒读到原因,接着做完")
-    func childFails() async throws {
-        let model = TaskScriptModel()
-        model.script("t1", [send(), say("等它"), say("知道它失败了")])
-        model.script("c1", [nil], holding: [1])
-        let rig = try await DispatchRig.make(model)
-        await rig.dispatch("t1")
-        try await rig.until { rig.rig.pool.suspended["t1"] != nil }
-        model.release("c1", 1)
-        try await rig.done("t1")
-        #expect(heardAll(model, "t1").contains("任务 c1 失败") && rig.upstream("t1").count == 1)
-    }
+    enum Ending: CaseIterable { case failed, card, main, parent, queued, beforeArrival, waiting }
 
-    @Test("单独停掉一件下级(卡上、主 Agent、派活方自己):派活方读到它被停了,还等着另一件", arguments: Stopper.allCases)
-    func childStopped(by stopper: Stopper) async throws {
+    private func script(_ ending: Ending) -> TaskScriptModel {
         let model = TaskScriptModel()
         let stop = DispatchRig.call("stop_task", ["task_id": "c1"])
-        let opening = stopper == .parent ? [send("甲"), send("乙"), stop] : [send("甲"), send("乙")]
-        model.script("t1", opening + [say("等着")])
+        let opening = DispatchRig.send(ending == .queued ? "desktop" : "rewrite", "子任务")
+        model.script("t9", [say("好")], holding: [1])
+        model.script("t1", ending == .parent ? [opening, stop, say("停了")] : [opening, say("等它"), say("总结")])
+        model.script("c1", ending == .waiting ? [send("孙任务"), say("等它")] : [ending == .failed ? nil : say("不该到")],
+                     holding: ending == .waiting ? [] : [1])
+        model.script("c2", [say("不该到")], holding: [1])
+        return model
+    }
+
+    @Test("下级不管怎么收场,派活方都接着往下走", arguments: Ending.allCases)
+    func everyEnding(_ ending: Ending) async throws {
+        let model = script(ending)
+        let rig = try await DispatchRig.make(model)
+        let pool = rig.rig.pool
+        if ending == .beforeArrival { pool.afterDispatch = { pool.stopFromCard(taskID: $0) } }
+        if ending == .queued { await rig.dispatch("t9") }
+        await rig.dispatch("t1", kind: "rewrite")
+        if ending != .parent, ending != .beforeArrival {
+            try await rig.until { pool.suspended["t1"] != nil && (ending != .waiting || pool.suspended["c1"] != nil) }
+        }
+        switch ending {
+        case .failed: model.release("c1", 1)
+        case .card, .queued, .waiting: pool.stopFromCard(taskID: "c1")
+        case .main: await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.rewrite.stop", subject: "c1"), from: "main")
+        case .parent, .beforeArrival: break
+        }
+        try await rig.done("t1")
+        try await rig.done("c1")
+        let heard = heardAll(model, "t1")
+        let expected = switch ending {
+        case .failed: "任务 c1 失败"
+        case .main: "这件被停掉了"
+        case .parent: ""
+        default: "点了停止"
+        }
+        if ending == .parent {
+            #expect(!heard.contains("任务结果"), "\(heard)")
+        } else {
+            #expect(heard.contains(expected), "\(heard)")
+        }
+        #expect(rig.column("t1") == .completed && rig.upstream("t1").count == 1 && pool.suspended.isEmpty)
+        #expect(rig.rig.board.rejections.isEmpty, "\(rig.rig.board.rejections)")
+        model.release("t9", 1)
+    }
+
+    @Test("单独停掉一件下级(卡上、主 Agent):派活方读到它被停了,还等着另一件", arguments: Stopper.allCases)
+    func childStopped(by stopper: Stopper) async throws {
+        let model = TaskScriptModel()
+        model.script("t1", [send("甲"), send("乙"), say("等着")])
         model.script("c1", [say("不该到")], holding: [1])
         model.script("c2", [say("乙好了")], holding: [1])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
-        try await rig.until { model.requests("c2").count == 1 && !model.requests("c1").isEmpty || stopper == .parent }
+        try await rig.until { model.requests("c2").count == 1 && !model.requests("c1").isEmpty }
         switch stopper {
         case .card: rig.rig.pool.stopFromCard(taskID: "c1")
         case .main: await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.rewrite.stop", subject: "c1"), from: "main")
-        case .parent: break
         }
         try await rig.done("c1")
         try await rig.until { heardAll(model, "t1").contains("任务 c1") && rig.rig.pool.suspended["t1"] != nil }
@@ -174,23 +208,70 @@ struct AgentDispatchOutcomeTests {
         #expect(rig.upstream("c9").isEmpty)
     }
 
-    @Test("任务号被当成密钥:收件人照样读得出,结果回到派活方")
-    func maskedRecipient() async throws {
+    enum Masked: CaseIterable { case parent, child, kind }
+
+    private static func redactor(_ masked: Masked, secret: String, masker: SecretMasker) -> @Sendable (String) -> String {
+        if masked == .kind { return { $0.replacingOccurrences(of: secret, with: "⟦secret:9⟧") } }
+        return { masker.redactForDisk($0) }
+    }
+
+    @Test("编号被记成密钥(落库走真的脱敏):by / to / toKind 照样读得出,结果回到派活方", arguments: Masked.allCases)
+    func maskedRecipient(_ masked: Masked) async throws {
         let masker = SecretMasker(vault: InMemoryVault())
-        let parent = "ev-16-desktop"
+        let parent = masked == .parent ? "ev-16-desktop" : "t1"
+        let child = masked == .child ? "ev-17-rewrite" : "c1"
+        let secret = switch masked {
+        case .parent: parent
+        case .child: child
+        case .kind: "desktop"
+        }
         let model = TaskScriptModel()
-        model.script(parent, [DispatchRig.call("type_text", ["text": "password: \(parent)"])])
-        // 记成密钥以后,发给模型的开场里任务号是占位符,脚本按占位符另排
-        model.script("⟦secret:1⟧", [send(), say("等它"), say("收到了")])
-        model.script("c1", [say("帮手好了")], holding: [1])
-        let store = EventStore.inMemory(textRedactor: { masker.redactForDisk($0) }, programFields: TaskRouteRules.programFields)
+        let type = DispatchRig.call("type_text", ["text": "password: \(secret)"])
+        // 记成密钥以后,发给模型的开场里那个编号是占位符,脚本按占位符另排
+        if masked == .parent {
+            model.script(parent, [type])
+            model.script("⟦secret:1⟧", [send(), say("等它"), say("收到了")])
+        } else {
+            model.script(parent, [type, send(), say("等它"), say("收到了")])
+        }
+        let childKey = masked == .child ? "⟦secret:1⟧" : child
+        model.script(childKey, [say("帮手好了")], holding: [1])
+        // 种类名这么短、没数字,对换处不会自己记成密钥:这一例让脱敏直接把它抹掉,接线(programFields)还是真的
+        let redact = Self.redactor(masked, secret: secret, masker: masker)
+        let store = EventStore.inMemory(textRedactor: redact, programFields: TaskRouteRules.programFields)
         let rig = try await DispatchRig.make(model, store: store, masker: masker)
+        rig.rig.pool.makeTaskID = { child }
         await rig.dispatch(parent)
         try await rig.until { rig.rig.pool.suspended[parent] != nil }
-        #expect(masker.redactForDisk("编号 \(parent)") != "编号 \(parent)", "前提:任务号已经被记成密钥")
-        model.release("c1", 1)
+        #expect(redact("编号 \(secret)") != "编号 \(secret)", "前提:它已经被记成密钥")
+        model.release(childKey, 1)
         try await rig.done(parent)
-        #expect(rig.events("task.completed").first { $0.subject == "c1" }.flatMap { ResultAddress($0.body) }?.taskID == parent)
+        let dispatched = rig.events("task.rewrite").first
+        #expect(MainAgentPort.fields(dispatched?.body ?? .null)["by"] == parent)
+        let returned = rig.events("task.completed").first { $0.subject == child }.flatMap { ResultAddress($0.body) }
+        #expect(returned?.taskID == parent && returned?.kind == "desktop")
+        #expect(rig.upstream(parent).count == 1 && rig.upstream(child).isEmpty)
+    }
+
+    @Test("派出以后路由表重载、结果回不到派活方:往上交给主 Agent,派活方读到送不回来、接着做")
+    func routeRemovedWhileWaiting() async throws {
+        let model = TaskScriptModel()
+        model.script("t1", [send(), say("等它"), say("知道了")])
+        model.script("c1", [say("帮手好了")], holding: [1])
+        let rig = try await DispatchRig.make(model)
+        await rig.dispatch("t1")
+        try await rig.until { rig.rig.pool.suspended["t1"] != nil }
+        // 挂起着的那种 agent 还算有活:重载配置时不会被摘掉
+        #expect(rig.rig.pool.hasWork(kind: "desktop"))
+        var table = BuiltinRoutes.table
+        table.routes.removeAll { $0.from == "task.completed" && $0.to == "desktop" }
+        await rig.rig.hub.install(table)
+        model.release("c1", 1)
+        try await rig.done("t1")
+        try await rig.until { !rig.upstream("c1").isEmpty }
+        #expect(heardAll(model, "t1").contains("任务 c1 的结果送不回来"), "\(heardAll(model, "t1"))")
+        #expect(rig.upstream("c1").count == 1 && rig.upstream("t1").count == 1 && rig.rig.pool.suspended.isEmpty)
+        #expect(rig.rig.board.rejections.isEmpty, "\(rig.rig.board.rejections)")
     }
 
     @Test("收件人读不出:当没写,归主 Agent", arguments: ["⟦secret:1⟧", "", "a b"])
