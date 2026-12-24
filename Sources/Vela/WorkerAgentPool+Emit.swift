@@ -40,8 +40,8 @@ extension WorkerAgentPool {
 
     func emitResult(_ task: WorkerTask, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
         progressCounts[task.taskID] = nil
-        emitInOrder(task.taskID, handle: handle,
-                    Self.resultEvent(task.taskID, result: result, stoppedByUser: stoppedByUser, round: task.round))
+        let event = Self.resultEvent(task.taskID, result: result, stoppedByUser: stoppedByUser, round: task.round)
+        emitInOrder(task.taskID, handle: handle, addressed(event, to: resultRecipient(of: task.taskID)))
     }
 
     /// reason:捎话接不上的原因;不给就是「任务已经结束」
@@ -52,9 +52,9 @@ extension WorkerAgentPool {
         if let reason { body["reason"] = .string(reason) }
         let sender = by ?? AgentNotice.sender(of: handle.event)
         if sender != AgentProfile.mainID { body["by"] = .string(sender) }
-        emitInOrder(taskID, handle: handle, SourceEvent(
-            id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,
-            summary: summary, body: .object(body)))
+        let event = SourceEvent(id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,
+                                summary: summary, body: .object(body))
+        emitInOrder(taskID, handle: handle, addressed(event, to: undeliveredRecipient(of: taskID, sender: sender)))
     }
 
     /// 同一件任务的事件排在上一条之后交回(交回是异步的,不排队就可能乱序,看板会套不上)
@@ -63,7 +63,7 @@ extension WorkerAgentPool {
         let token = UUID()
         let tail = Task { @MainActor [weak self] in
             await previous?.value
-            await handle.emit(event)
+            if await handle.emit(event) == nil { self?.transitFailed(event) }
             // 自己是这件任务最后排的一条才清掉队尾:后面又排了新的就留着
             if self?.emitTails[taskID]?.token == token { self?.emitTails[taskID] = nil }
         }

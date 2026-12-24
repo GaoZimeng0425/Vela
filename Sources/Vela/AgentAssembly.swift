@@ -213,6 +213,11 @@ final class AgentAssembly {
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,
                                      recordedAt: event.recordedAt)
         }
+        // 干活 Agent 能派的种类与主 Agent 是同一份(/reload 换了也跟着换)
+        pool.dispatchKinds = { [tools] in tools.dispatchableKinds }
+        pool.onLongChain = { [feed] count in
+            feed.addNotice("这件事已经接连派出了 \(count) 件任务,还在继续;不想让它再派,在任务卡上点停止")
+        }
         self.pool = pool
         // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来
         for id in workers.map(\.profile.id) where workers.contains(where: { $0.profile.id == id }) {

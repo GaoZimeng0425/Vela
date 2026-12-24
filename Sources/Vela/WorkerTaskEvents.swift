@@ -46,7 +46,8 @@ extension WorkerAgentPool {
         switch result.outcome {
         case .completed(let conclusion):
             return WorkerTaskResult(outcome: .completed(conclusion: conclusion + "\n" + facts), journalID: result.journalID,
-                                    noticesRead: result.noticesRead, noticesUnread: result.noticesUnread, usage: result.usage)
+                                    noticesRead: result.noticesRead, noticesUnread: result.noticesUnread, usage: result.usage,
+                                    unread: result.unread)
         case .failed(.stopped, _):
             return result
         case .failed(let failure, let detail):

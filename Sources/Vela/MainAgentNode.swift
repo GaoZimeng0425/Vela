@@ -120,7 +120,8 @@ final class MainAgentPort {
             let source: ChatFeed.Source = body["via"] == InputEntries.phoneVia ? .phone : .text
             return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text))
         case "task.completed", "task.failed", "task.undelivered":
-            guard let (title, text) = Self.result(event, body) else { return nil }
+            // 写了收件任务的(`to`)是干活 Agent 派的活,不归主 Agent(ADR-0044)
+            guard body["to"] == nil, let (title, text) = Self.result(event, body) else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
             return .event(id: id, source: .task, title: title, body: text, speaks: speaks)
         case "task.\(TaskEventType.mainKind).notice":

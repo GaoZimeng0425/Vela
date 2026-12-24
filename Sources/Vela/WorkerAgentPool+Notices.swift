@@ -11,14 +11,32 @@ extension WorkerAgentPool {
     /// 认的是两个 agent 来回叫醒的空转,不是步数上限
     static let peerRevivalLimit = 10
 
-    /// 给运行器挂上捎话工具;配置里写了工具名单又没写它的不给(ADR-0037)
+    /// 给运行器挂上派活、捎话与停止;配置里写了工具名单又没写的不给(ADR-0037)
     func equip(_ runner: WorkerAgentRunner) {
-        guard runner.profile.toolNames?.contains(AgentNotice.toolName) != false else { return }
+        let allowed = runner.profile.toolNames
         runner.extraTools = { [weak self] taskID, base in
-            CombinedTools([base, PeerNoticeTool { [weak self] target, text in
-                await self?.notify(from: taskID, to: target, text: text) ?? .failure("现在发不了事件")
-            }])
+            let tool = WorkerDispatchTool(kinds: self?.dispatchKinds() ?? [], allowed: allowed) { [weak self] call in
+                await self?.perform(call, by: taskID) ?? .failure("现在发不了事件")
+            }
+            return tool.specs.isEmpty ? base : CombinedTools([base, tool])
         }
+    }
+
+    /// 一次派活 / 捎话 / 停止的工具调用,参数读法同主 Agent
+    func perform(_ call: ToolCall, by sender: String) async -> ToolResult {
+        let text = { (key: String) in MainAgentTools.text(call.arguments, key) }
+        let target = text("task_id")
+        if let target, !TaskDispatchReceipt.isWellFormedTaskID(target) { return .failure("任务号「\(target)」写法不对") }
+        if call.name == MainAgentTools.stopToolName {
+            guard let target else { return .failure("缺 task_id") }
+            return await stopTask(from: sender, target: target)
+        }
+        guard let target else { return await dispatch(from: sender, kind: text("kind"), instruction: text("instruction")) }
+        guard text("kind") == nil, text("instruction") == nil else {
+            return .failure("参数冲突:捎话只填 task_id 与 notice;派新活只填 kind 与 instruction")
+        }
+        guard let notice = text("notice") else { return .failure("捎话要带 notice(要带的话)") }
+        return await notify(from: sender, to: target, text: notice)
     }
 
     /// 正在跑的任务 `sender` 给 `target`(任务号或 main)捎话
@@ -28,15 +46,27 @@ extension WorkerAgentPool {
         if target == AgentProfile.mainID {
             return await AgentNotice.send(by: sender, to: target, kind: target, text: text, handle: handle, done: "已捎话给主 Agent")
         }
-        guard let kind = kind(of: target) else { return .failure("没有任务 \(target)") }
+        guard let kind = kind(of: target) ?? delegations.unarrivedKinds[target] else { return .failure("没有任务 \(target)") }
         // 停掉的只回给发的一方;空转的还要告诉主 Agent
         if let reason = peerHaltRefusal(target) { return .failure("没有发出去:\(reason)") }
         if let reason = peerRevivalRefusal(target) {
             emitUndelivered(target, handle: handle, of: .notice, reason: reason, by: sender)
             return .failure("没有发出去:\(reason)")
         }
-        return await AgentNotice.send(by: sender, to: target, kind: kind, text: text, handle: handle,
-                                      done: "已捎话给任务 \(target)(接不上的话会告诉主 Agent)")
+        if let refusal = repeatRefusal(sender, "话:\(target)\n\(text)") { return .failure(refusal) }
+        // 捎给下级的:送到之前也算「还没回来」(它做完了的,送到了才开下一轮)
+        let toChild = delegations.parents[target] == sender
+        if toChild { delegations.noticesInTransit[target, default: 0] += 1 }
+        let result = await AgentNotice.send(by: sender, to: target, kind: kind, text: text, handle: handle,
+                                            done: "已捎话给任务 \(target)(接不上的话会告诉主 Agent)")
+        if toChild, !result.ok { noticeArrived(target) }
+        return result
+    }
+
+    /// 捎给下级的那句到了(或没发成)
+    func noticeArrived(_ taskID: String) {
+        let left = delegations.noticesInTransit[taskID, default: 0] - 1
+        delegations.noticesInTransit[taskID] = left > 0 ? left : nil
     }
 
     /// 用户说话了:各任务从头数

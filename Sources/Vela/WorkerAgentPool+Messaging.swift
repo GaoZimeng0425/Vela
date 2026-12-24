@@ -13,17 +13,28 @@ extension WorkerAgentPool {
     /// 任务号对应哪种活;没这件任务为 nil
     func kind(of taskID: String) -> String? {
         running[taskID]?.task.kind ?? waiting.first { $0.task.taskID == taskID }?.task.kind
-            ?? ended[taskID]?.kind ?? history(taskID)?.kind
+            ?? suspended[taskID]?.task.kind ?? ended[taskID]?.kind ?? history(taskID)?.kind
     }
 
     /// 在排队、在跑、或正在接上
     func isActive(_ taskID: String) -> Bool {
-        running[taskID] != nil || reviving[taskID] != nil || waiting.contains { $0.task.taskID == taskID }
+        running[taskID] != nil || reviving[taskID] != nil || suspended[taskID] != nil
+            || waiting.contains { $0.task.taskID == taskID }
     }
 
     func notice(_ taskID: String, _ message: UserMessage, handle: EmitHandle) {
         let fromPeer = AgentNotice.sender(of: handle.event) != AgentProfile.mainID
         if !fromPeer { peerStreaks[taskID] = nil }
+        // 在等结果的:这句话叫醒它接着做;别的任务叫的,照样数连续几次(两件都在等的任务能无限互叫)
+        if suspended[taskID] != nil {
+            if fromPeer {
+                guard peerStreaks[taskID, default: 0] < Self.peerRevivalLimit else {
+                    return emitUndelivered(taskID, handle: handle, of: .notice, reason: "被别的任务连续叫醒太多次")
+                }
+                peerStreaks[taskID, default: 0] += 1
+            }
+            return wake(taskID, [message])
+        }
         if deliver(taskID, message, handle: handle) { return }
         if reviving[taskID] != nil {
             reviving[taskID]?.notices.append((handle, message))

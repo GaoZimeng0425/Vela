@@ -1,0 +1,67 @@
+import EventCore
+import Session
+import SessionCore
+
+/// 谁派了谁、还在路上的是什么(ADR-0044)。只在内存里:重启后在途的任务一律补失败,家谱不用接回来
+struct WorkerDelegations {
+    /// 子任务 → 派活方;主 Agent 派的不记
+    var parents: [String: String] = [:]
+    var children: [String: [String]] = [:]
+    /// 派活事件发出了、还没送到干活 Agent 节点的
+    var unarrived: Set<String> = []
+    var unarrivedKinds: [String: String] = [:]
+    /// 派活方捎给下级、还没送到的话(下级做完了的,送到了才会再开一轮)
+    var noticesInTransit: [String: Int] = [:]
+    /// 发给某个派活方、还没送到的结果与「没送到」
+    var resultsInTransit: [String: Int] = [:]
+    /// 交给派活方、它可能还没读到的结果(消息 id → 原事件):它收场了就把没读的往上交
+    var delivered: [String: [String: (event: SubscriberEvent, emit: EmitHandle)]] = [:]
+    /// 派活方自己停掉的:那份「已停止」不用再告诉它
+    var stoppedByParent: Set<String> = []
+    /// 上级被停、连带停下的:结果不叫醒任何人
+    var cascaded: Set<String> = []
+    /// 派活事件还没送到就被停了:值 = 是不是用户在卡上点的
+    var stoppedBeforeArrival: [String: Bool] = [:]
+    /// 每件任务发过几次一模一样的派活、捎话(按整件任务累计)
+    var repeats: [String: [String: Int]] = [:]
+    /// 每条链(根事件序号)派了几件
+    var chains: [Int: Int] = [:]
+
+    mutating func adopt(_ child: String, kind: String, by parent: String) {
+        parents[child] = parent
+        children[parent, default: []].append(child)
+        unarrived.insert(child)
+        unarrivedKinds[child] = kind
+    }
+
+    mutating func disown(_ child: String) {
+        unarrived.remove(child)
+        unarrivedKinds[child] = nil
+        if let parent = parents.removeValue(forKey: child) { children[parent]?.removeAll { $0 == child } }
+    }
+
+    func isDescendant(_ taskID: String, of ancestor: String) -> Bool {
+        var current = parents[taskID]
+        while let next = current {
+            if next == ancestor { return true }
+            current = parents[next]
+        }
+        return false
+    }
+}
+
+/// 说完了、派出去的还没回来:让出并发位和屏幕,会话留着,结果到了接着这一轮
+struct SuspendedTask {
+    let task: WorkerTask
+    let dispatch: EmitHandle
+    /// 它最后一次交回的结果:下级全都无声收场时就交这一份
+    let result: WorkerTaskResult
+}
+
+extension WorkerTask {
+    /// 同一轮接着做:任务号、轮次不变,打开原来那场会话
+    func continuing(in sessionID: String?) -> WorkerTask {
+        WorkerTask(taskID: taskID, kind: kind, instruction: instruction, material: material,
+                   triggerSeq: triggerSeq, rootSeq: rootSeq, round: round, resumes: sessionID)
+    }
+}

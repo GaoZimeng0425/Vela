@@ -117,9 +117,9 @@ struct AgentNoticeTests {
         #expect(rig.board.card(taskID: "t1")?.round == 1)
     }
 
-    @Test("给自己、给没有的任务号:当场失败;干活 Agent 派不了活")
+    @Test("给自己、给没有的任务号:当场失败;派没有的种类也失败")
     func badTargets() async throws {
-        let model = Model([tell("t1", "x"), tell("nope", "x"), call("dispatch_task", ["kind": "desktop", "instruction": "x"]),
+        let model = Model([tell("t1", "x"), tell("nope", "x"), call("dispatch_task", ["kind": "nothing", "instruction": "x"]),
                            say("好了")])
         let rig = await base.makeRig(model, sessions: try sessions())
         await dispatch(rig, "t1")
