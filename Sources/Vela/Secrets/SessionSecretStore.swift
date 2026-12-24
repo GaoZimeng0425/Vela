@@ -3,7 +3,7 @@ import SecretVault
 
 /// 对话里认出来的密钥存哪(ADR-0040):真值只在内存里,Vela 一退就没了;发到几号写进文件,重启后接着往上发。
 /// 号要是从头再来,旧对话里留着的 `⟦secret:3⟧` 就会指到新存的另一条密钥。
-/// 钥匙串在 VelaDev 这个签名下存取通不通还没验过,验过之后把它换成 `SecItemKeychainStore`,别处不用动
+/// 钥匙串换成苹果开发证书签名后存取通了(2026-12-24,ADR-0013),这里还没换;要换时把它换成 `SecItemKeychainStore`,别处不用动
 final class SessionSecretStore: KeychainStoring, @unchecked Sendable {
     private let counterFile: URL
     private let counterAccount: String
