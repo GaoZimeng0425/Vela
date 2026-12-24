@@ -50,7 +50,7 @@ const TPL = `<div class="ph">
   <div class="pop modes"><h4>权限档</h4>
     <button><div>只读规划<small>只给办法,不动手</small></div></button><button class="on"><div>标准<small>要确认的动作先等你点头</small></div><i>✓</i></button><button data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
     <h4>思考强度</h4><div class="lv"><span class="on">低</span><span>高</span><span>最大</span></div></div>
-  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button><div>重新开始对话</div></button></div>
+  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button data-ring><div>铃声<small>提醒、任务有结果时响一声</small></div><span class="sw on"><i></i></span></button><button><div>重新开始对话</div></button></div>
   <div class="lay page"><div class="hdr"><button class="ic" data-back aria-label="返回">←</button><b style="flex:1"></b></div><div class="bd"></div></div>
   <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
     <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>

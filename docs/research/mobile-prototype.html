@@ -158,6 +158,7 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
 .pop small { display: block; color: var(--mid); font-size: 12px; } .pop hr { border: 0; border-top: 1px solid var(--fill2); margin: 6px 10px; }
 .modes { left: 12px; bottom: 82px; transform-origin: 40px 100%; }
 .menu { right: 12px; top: 90px; transform-origin: calc(100% - 26px) 0; }
+.sw { width: 44px; height: 26px; border-radius: 99px; background: var(--fill2); flex: none; } .sw i { display: block; width: 20px; height: 20px; margin: 3px; border-radius: 99px; background: #fff; transition: transform .2s; } .sw.on { background: var(--ink); } .sw.on i { transform: translateX(18px); }
 .lv { display: flex; gap: 4px; padding: 2px 8px 6px; } .lv span { flex: 1; text-align: center; padding: 6px 0; border-radius: 12px; font-size: 14px; } .lv .on { background: var(--fill); font-weight: 600; }
 .page { z-index: 18; display: none; } .page .bd { position: absolute; top: 96px; left: 16px; right: 16px; } .page h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
 .pair { z-index: 30; display: none; text-align: center; }
@@ -293,7 +294,7 @@ const TPL = `<div class="ph">
   <div class="pop modes"><h4>权限档</h4>
     <button><div>只读规划<small>只给办法,不动手</small></div></button><button class="on"><div>标准<small>要确认的动作先等你点头</small></div><i>✓</i></button><button data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
     <h4>思考强度</h4><div class="lv"><span class="on">低</span><span>高</span><span>最大</span></div></div>
-  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button><div>重新开始对话</div></button></div>
+  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button data-ring><div>铃声<small>提醒、任务有结果时响一声</small></div><span class="sw on"><i></i></span></button><button><div>重新开始对话</div></button></div>
   <div class="lay page"><div class="hdr"><button class="ic" data-back aria-label="返回">←</button><b style="flex:1"></b></div><div class="bd"></div></div>
   <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
     <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>
@@ -478,7 +479,7 @@ const FLOWS = [
     { t: '打字时也在', d: '点进输入框,长成两层:上面是字,下面左边是档位,右边是麦克风和发送。档位始终在左边。', now: '展开后才出现档位胶囊。', next: '收起和展开都看得到,位置不跳。', mo: [['输入框长高', 'spatial'], ['发送键长出来', 'fast']], q: [], run: p => { const c = p.$('.comp'), d = p.$('.dock'); p.$('.kb').style.display = 'block'; p.mv(p.$('.kb'), { transform: 'translateY(280px)' }, { transform: 'none' }); c.classList.add('open'); p.$('.ph-t').textContent = '周报写完先别发,'; p.mv(c, { height: '56px' }, { height: '112px' }); p.mv(d, { bottom: '18px' }, { bottom: '288px' }); p.$('.list').style.paddingBottom = '490px'; p.mv(p.$('.go'), { transform: 'scale(.4)', opacity: 0 }, { transform: 'none', opacity: 1 }, 'fast') } },
   ] },
   { id: 'menu', name: '右上角菜单 / 会话', steps: [
-    { t: '点右上角,往下拉出几项', d: '会话、连接设备,各进各的一页;重新开始对话直接就做。菜单从按钮那儿长出来。', now: '右上角是任务看板;旧对话要手打「/resume」,连接状态要点标题才进得去。', next: '都看得见、有字。任务归输入框上面那条「现在」管,不占这里。', mo: [['菜单长出来', 'spatial']], q: [], run: p => { p.pop('.menu') } },
+    { t: '点右上角,往下拉出几项', d: '会话、连接设备,各进各的一页;铃声就地开关;重新开始对话直接就做。菜单从按钮那儿长出来。', now: '右上角是任务看板;旧对话要手打「/resume」,连接状态要点标题才进得去。', next: '都看得见、有字。任务归输入框上面那条「现在」管,不占这里。', mo: [['菜单长出来', 'spatial']], q: [], run: p => { p.pop('.menu') } },
     { t: '会话', d: '整页列出来,按日子排,每段写最后说到哪。现在这段在最上面。', now: '列在命令弹窗里,一屏四条,只有第一句话和条数。', next: '看得到、找得到。打「/resume」照样能用。', mo: [['从右边推进来', 'slow'], ['返回手势跟手', 'slow']], q: [], run: p => p.page('会话', [['现在', [['写周报,数据用看板上的', '最后说到:开始写了,写完给你过目', 1]]], ['昨天', [['手机端的审批卡', '最后说到:改成一次一张']]], ['周一', [['整理发票', '最后说到:还差三张没找到']]], ['12 月 18 日', [['会议室与周报', '最后说到:以后周四都订小间']]]].map(([d, l]) => `<h4>${d}</h4>` + l.map(([t, s, on]) => `<button class="row"${on ? ' style="border-color:var(--ink)"' : ' data-go="menu:2"'}><div>${t}<small>${s}</small></div>${on ? '✓' : '›'}</button>`).join('')).join('')) },
     { t: '点一段,切过去', d: '页面退回去,对话已经换成那一段,停在最后一句。原来那段还在列表里。', now: '切过去后整表替换,停在哪不一定。', next: '知道自己切到了哪段。', mo: [['退回对话', 'slow'], ['内容浮现', 'fade']], hap: '「选中」触感', q: [], run: async p => { buzz(8); p.say([MSG.me('这几张发票按月份归一下'), MSG.task('整理发票', '归好 23 张,还差三张没找到'), MSG.it('还差 9 月的两张和 11 月的一张,找到了发我。')]); p.$('.cap').style.display = 'none'; await p.pageOff(); p.toast('切到了「整理发票」') } },
   ] },
@@ -553,9 +554,10 @@ function drawAsk() {
   $('#ask').innerHTML = '<div class="in">' + ASK.map(q => `<div class="q" id="${q.id}"><h3>${q.id} ${q.t}</h3><p>${q.d}</p>${q.o.map(([t, d, r], i) => `<label><input type="radio" name="${q.id}" value="${i}" ${(pick[q.id] ?? q.o.findIndex(o => o[2])) === i ? 'checked' : ''}><span>${t}${r ? '<span class="rec">推荐</span>' : ''}<small>${d}</small></span></label>`).join('')}</div>`).join('') + '<button id="copy">复制我的选择</button></div>'
 }
 addEventListener('click', e => {
-  const b = e.target.closest('[data-back],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
+  const b = e.target.closest('[data-back],[data-ring],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
   if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
   if (b.closest('.ph') && !b.closest('#phone')) return
+  if ('ring' in b.dataset) { buzz(8); return b.querySelector('.sw').classList.toggle('on') }
   if ('back' in b.dataset) return phone.pageOff()
   if (b.dataset.go) { $('#flows').classList.remove('open'); return go(b.dataset.go) }
   if (b.dataset.mode) return mode(b.dataset.mode)

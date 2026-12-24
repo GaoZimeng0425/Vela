@@ -59,9 +59,10 @@ function drawAsk() {
   $('#ask').innerHTML = '<div class="in">' + ASK.map(q => `<div class="q" id="${q.id}"><h3>${q.id} ${q.t}</h3><p>${q.d}</p>${q.o.map(([t, d, r], i) => `<label><input type="radio" name="${q.id}" value="${i}" ${(pick[q.id] ?? q.o.findIndex(o => o[2])) === i ? 'checked' : ''}><span>${t}${r ? '<span class="rec">推荐</span>' : ''}<small>${d}</small></span></label>`).join('')}</div>`).join('') + '<button id="copy">复制我的选择</button></div>'
 }
 addEventListener('click', e => {
-  const b = e.target.closest('[data-back],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
+  const b = e.target.closest('[data-back],[data-ring],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
   if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
   if (b.closest('.ph') && !b.closest('#phone')) return
+  if ('ring' in b.dataset) { buzz(8); return b.querySelector('.sw').classList.toggle('on') }
   if ('back' in b.dataset) return phone.pageOff()
   if (b.dataset.go) { $('#flows').classList.remove('open'); return go(b.dataset.go) }
   if (b.dataset.mode) return mode(b.dataset.mode)

@@ -146,6 +146,7 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
 .pop small { display: block; color: var(--mid); font-size: 12px; } .pop hr { border: 0; border-top: 1px solid var(--fill2); margin: 6px 10px; }
 .modes { left: 12px; bottom: 82px; transform-origin: 40px 100%; }
 .menu { right: 12px; top: 90px; transform-origin: calc(100% - 26px) 0; }
+.sw { width: 44px; height: 26px; border-radius: 99px; background: var(--fill2); flex: none; } .sw i { display: block; width: 20px; height: 20px; margin: 3px; border-radius: 99px; background: #fff; transition: transform .2s; } .sw.on { background: var(--ink); } .sw.on i { transform: translateX(18px); }
 .lv { display: flex; gap: 4px; padding: 2px 8px 6px; } .lv span { flex: 1; text-align: center; padding: 6px 0; border-radius: 12px; font-size: 14px; } .lv .on { background: var(--fill); font-weight: 600; }
 .page { z-index: 18; display: none; } .page .bd { position: absolute; top: 96px; left: 16px; right: 16px; } .page h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
 .pair { z-index: 30; display: none; text-align: center; }
