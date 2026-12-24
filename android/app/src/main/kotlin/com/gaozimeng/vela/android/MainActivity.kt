@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -32,6 +33,7 @@ import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
+import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.ui.ChatScreen
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
@@ -182,6 +184,7 @@ fun VelaApp(
                         taskState.cards.firstOrNull { it.taskId == taskId }
                             ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }
                     },
+                    taskKinship = remember(taskState.cards, taskState.olderFinished) { TaskLineage(taskState) }::kinship,
                     // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
                     onOpenTask = model::openTask,
                 )
@@ -214,6 +217,7 @@ fun VelaApp(
                     model = tasks,
                     taskId = current.taskId,
                     onBack = model::closeTask,
+                    onOpenTask = model::openTask,
                     pendingApproval = pending,
                     onAnswerApproval =
                     pending?.let { request ->

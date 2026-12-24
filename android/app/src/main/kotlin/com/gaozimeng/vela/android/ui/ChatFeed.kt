@@ -29,6 +29,7 @@ import com.gaozimeng.vela.android.proto.Source
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.ToolStatus
+import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
@@ -65,9 +66,10 @@ fun FeedItemView(
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
+    taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
 ) {
     when (item) {
-        is FeedItem.RowItem -> RowView(item.row, modifier, now, taskCard, onOpenTask)
+        is FeedItem.RowItem -> RowView(item.row, modifier, now, taskCard, onOpenTask, taskKinship)
 
         is FeedItem.TurnHeader -> TurnHeaderView(item, onToggle, modifier)
 
@@ -125,6 +127,7 @@ private fun RowView(
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
+    taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
 ) {
     when (row.kindCase) {
         Row.KindCase.USER ->
@@ -178,6 +181,8 @@ private fun RowView(
                     card = card,
                     now = now,
                     onOpen = { onOpenTask(card.taskId) },
+                    // 对话里的卡只出字、不出按钮(与这里没有停止键一致)
+                    kinship = taskKinship(card),
                     // 上下留一档,与它替掉的占位、列表里别的行一样;卡自己不带外边距,不留会跟相邻的行贴死
                     modifier = modifier.padding(vertical = DesignTokens.Spacing.xs.dp),
                 )

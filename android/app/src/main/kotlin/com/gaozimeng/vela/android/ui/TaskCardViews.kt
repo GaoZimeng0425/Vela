@@ -37,6 +37,8 @@ import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.proto.TaskHandling
 import com.gaozimeng.vela.android.proto.TaskStep
 import com.gaozimeng.vela.android.tasks.TaskColumnGroup
+import com.gaozimeng.vela.android.tasks.TaskKinship
+import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskNotice
 import com.gaozimeng.vela.android.tasks.TaskStepDetail
 import com.gaozimeng.vela.android.tasks.currentStepText
@@ -168,6 +170,8 @@ fun TaskCardView(
     onStop: (() -> Unit)? = null,
     pendingApproval: ApprovalRequest? = null,
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
+    kinship: TaskKinship = TaskKinship.None,
+    onStopLeftover: (() -> Unit)? = null,
 ) {
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
         GlassCard(Modifier.fillMaxWidth()) {
@@ -199,8 +203,12 @@ fun TaskCardView(
                     )
                 }
             }
-            // 在跑:当前这一步在做什么
-            currentStepText(card)?.let {
+            kinship.dispatcherLine?.let {
+                Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                TaskKinshipLine(it)
+            }
+            // 在跑:当前这一步在做什么;在等下级时写在等哪几件
+            (kinship.waitingLine ?: currentStepText(card))?.let {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                 Text(
                     text = it,
@@ -217,6 +225,10 @@ fun TaskCardView(
                 card.conclusion.isNotEmpty() -> CardLine(card.conclusion, VelaColors.primary)
 
                 else -> Unit
+            }
+            if (kinship.leftoverLine != null) {
+                Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                TaskLeftover(kinship, onStopLeftover)
             }
             if (card.hasUsage()) {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
@@ -261,6 +273,7 @@ fun TaskColumnSection(
     modifier: Modifier = Modifier,
     pendings: List<ApprovalRequest> = emptyList(),
     onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
+    lineage: TaskLineage = TaskLineage(group.cards),
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
@@ -278,6 +291,8 @@ fun TaskColumnSection(
                 } else {
                     null
                 },
+                kinship = lineage.kinship(card),
+                onStopLeftover = { onStopTask(card.taskId) },
                 pendingApproval = pending,
                 onAnswerApproval = if (pending != null && onAnswer != null) {
                     val request = pending

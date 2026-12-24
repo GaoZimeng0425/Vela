@@ -54,13 +54,13 @@ private class IdleTasksLink : RemoteLink {
 }
 
 /** 种一份看板状态的模型(流不开,状态不被覆盖) */
-private fun seededTasks(state: TaskState): TaskBoardModel {
+internal fun seededTasks(state: TaskState): TaskBoardModel {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     return TaskBoardModel(scope, TaskStream(scope, IdleTasksLink(), initialState = state))
 }
 
 /** 一张卡:时间、用量、失败那句、经手记录都按需给 */
-private fun card(
+internal fun card(
     id: String,
     column: TaskColumn,
     label: String,
@@ -116,7 +116,7 @@ private fun card(
 }
 
 /** 一步:动作名、说明、状态;没成的带原因 */
-private fun step(
+internal fun step(
     seq: Long,
     tool: String,
     action: String,

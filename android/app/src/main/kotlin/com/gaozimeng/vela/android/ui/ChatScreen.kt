@@ -61,6 +61,7 @@ import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.TaskCard
+import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.components.ScrimBack
 import com.gaozimeng.vela.android.ui.components.StatusDot
@@ -113,6 +114,7 @@ fun ChatScreen(
     /** 列表里的任务卡按任务号从这里取数据(任务流手里的卡);没接(预览)就只写出是哪一件 */
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
+    taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -181,6 +183,7 @@ fun ChatScreen(
             now = now,
             taskCard = taskCard,
             onOpenTask = onOpenTask,
+            taskKinship = taskKinship,
             modifier =
             Modifier
                 .fillMaxSize()
@@ -337,6 +340,7 @@ private fun FeedList(
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
+    taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -373,6 +377,7 @@ private fun FeedList(
                 now = now,
                 taskCard = taskCard,
                 onOpenTask = onOpenTask,
+                taskKinship = taskKinship,
             )
         }
     }
