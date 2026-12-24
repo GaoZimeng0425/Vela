@@ -110,12 +110,14 @@ struct SettingsView: View {
         } detail: {
             let current = page.wrappedValue ?? .hotkeys
             detail(for: current)
+                .scrollContentBackground(.hidden) // 表单自己的不透明底:撤掉才看得见窗口的玻璃
                 // 标题栏底下与对话窗口的顶栏同一种过渡;系统自带的会在下沿画一道线,藏掉
                 .modifier(BarFade())
                 .id(current) // 每一页的滚动视图是各自的,过渡跟着页重新贴
                 .navigationTitle(current.title)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        .modifier(WindowGlass())
         // 最小化键变灰、不进全屏(苹果规范 settings.md › macOS);缩放键在 SettingsWindow.raise 里变灰
         .windowMinimizeBehavior(.disabled)
         .windowFullScreenBehavior(.disabled)

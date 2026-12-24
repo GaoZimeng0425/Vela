@@ -20,7 +20,8 @@ struct AppearanceFollowTests {
             NSApp.appearance = NSAppearance(named: name)
             return try OffscreenInk(try #require(window.contentView), in: region)
         }
-        #expect(looks[0].background.luminance > 0.6 && looks[1].background.luminance < 0.05, "\(looks.map(\.background))", sourceLocation: sourceLocation)
+        // 浅色的玻璃垫的是黑桌面那一档(见 OffscreenInk),所以底只到 0.5 上下
+        #expect(looks[0].background.luminance > 0.45 && looks[1].background.luminance < 0.05, "\(looks.map(\.background))", sourceLocation: sourceLocation)
         #expect(looks.allSatisfy { $0.contrast >= 4.5 }, "\(looks.map(\.contrast))", sourceLocation: sourceLocation)
         #expect(looks[2].background == looks[0].background && looks[2].contrast == looks[0].contrast, sourceLocation: sourceLocation)
     }

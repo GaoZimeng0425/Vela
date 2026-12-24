@@ -75,11 +75,11 @@ public enum DesignTokens {
         }
 
         public enum Mac {
-            /// colors.mac.glass-shade-top · rgba(0, 0, 0, 0.35)
-            public static let glassShadeTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.35)
+            /// colors.mac.glass-veil-light · rgba(255, 255, 255, 0.50)
+            public static let glassVeilLight = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.5)
 
-            /// colors.mac.glass-shade-bottom · rgba(0, 0, 0, 0.45)
-            public static let glassShadeBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.45)
+            /// colors.mac.glass-veil-dark · rgba(0, 0, 0, 0.60)
+            public static let glassVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
 
             /// colors.mac.amber-light · #7D5000
             public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)

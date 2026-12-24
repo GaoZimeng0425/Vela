@@ -4,7 +4,7 @@
 
 ## 卡
 
-- 窗口级的大卡:第 1 层玻璃面(`components.glass-card`,圆角 30),跟随系统的深浅色。
+- 窗口级的大卡:第 1 层玻璃面(`components.glass-card`,圆角 30):系统的 Liquid Glass,透得出桌面;跟随系统的深浅色。
 - 留白按 `DESIGN.md`「Layout」里窗口级大卡那一档。
 - 消息列表铺满整张卡,顶栏和输入卡片浮在它上面。
 

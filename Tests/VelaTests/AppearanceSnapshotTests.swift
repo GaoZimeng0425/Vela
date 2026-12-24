@@ -7,7 +7,7 @@ import TestWaits
 @testable import StatusSurface
 @testable import Vela
 
-/// 五类窗口深浅各一张的上屏留影,和玻璃上的字在三种桌面上的实测对比度(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑)。
+/// 五类窗口深浅各一张的上屏留影(垫一张花的桌面,量它透上来多少),和玻璃上的字在四种桌面上的实测对比度(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑)。
 /// 屏幕锁着时截不到窗口,要解锁了再跑
 @MainActor
 @Suite("深浅外观上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .timeLimit(.minutes(5)))
@@ -54,12 +54,13 @@ struct AppearanceSnapshotTests {
     }
 
     /// 字不低于 4.5,图标不低于 3,没有例外。说明文字(输入框的占位字也是它)另要比同一种底上的主文字淡,一眼分得出主次
-    @Test("玻璃上的字与图标:三种桌面上的对比度", arguments: Surface.allCases, [false, true])
+    @Test("玻璃上的字与图标:四种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
         _ = NSApplication.shared
         let samples = Samples.all(on: surface)
-        for behind in ["white", "grey", "black"] {
-            let rows = VStack { Samples(surface: surface); Spacer(); Samples(surface: surface) }.padding(.vertical, 24)
+        for behind in ["white", "grey", "black", "mixed"] {
+            // 花的桌面上每一处的底都不一样:上中下三行,压着红圆、白块、黑块与绿圆
+            let rows = VStack { Samples(surface: surface); Spacer(); Samples(surface: surface); Spacer(); Samples(surface: surface) }.padding(.vertical, 24)
                 .frame(width: Self.sheet.width, height: Self.sheet.height)
             let content: AnyView = switch surface {
             case .card: AnyView(rows.modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
@@ -72,7 +73,7 @@ struct AppearanceSnapshotTests {
             window.contentView = NSHostingView(rootView: content)
             defer { window.close() }
             let picture = try await WindowSnapshot.shoot(window, behind: behind, as: "swatch-\(surface.rawValue)", dark: dark) {}
-            for (place, top) in [("上", CGFloat(24)), ("下", Self.sheet.height - 24 - Self.cell)] {
+            for (place, top) in [("上", CGFloat(24)), ("中", (Self.sheet.height - Self.cell) / 2), ("下", Self.sheet.height - 24 - Self.cell)] {
                 let ratios = try samples.indices.map { index in
                     let left = (Self.sheet.width - Self.cell * CGFloat(samples.count)) / 2 + Self.cell * CGFloat(index)
                     return try pixel(picture, left + Self.cell / 2, top + Self.cell / 2).contrast(to: pixel(picture, left + 3, top + 3))
@@ -82,7 +83,7 @@ struct AppearanceSnapshotTests {
                     let floor: Double = name.hasSuffix("图标") ? 3 : 4.5
                     #expect(ratio >= floor, "\(surface) \(dark ? "深" : "浅")色,\(behind) 桌面,\(place),\(name):\(ratio)")
                 }
-                for (main, faint) in [(0, 1), (2, 3)] {
+                for (main, faint) in [(0, 1), (2, 3)] where behind != "mixed" { // 花的桌面上相邻两格的底不一样,比不了主次
                     #expect(ratios[faint] <= ratios[main] * 0.8, "\(samples[faint].name) \(ratios[faint]),\(samples[main].name) \(ratios[main])")
                 }
             }
@@ -98,6 +99,13 @@ struct AppearanceSnapshotTests {
 
     // MARK: - 五类窗口
 
+    /// 桌面的颜色透得上来:花的桌面上,窗口里排在四分之三处的那个点起码有这么艳(0–255)。厚材质是浅色 11–16、深色 15–25,不透明的底是 0
+    private func expectDesktopShows(_ picture: NSBitmapImageRep, inset: CGFloat = 12, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let vivid = try WindowSnapshot.vividness(of: picture, inset: inset)
+        print("VIVID|\(vivid)")
+        #expect(vivid >= 28, "透上来的颜色只有 \(vivid)", sourceLocation: sourceLocation)
+    }
+
     @Test("对话窗口:消息滚到顶栏底下,任务卡展开;审批卡盖着输入卡片", arguments: [false, true], [false, true])
     func chat(dark: Bool, asking: Bool) async throws {
         let feed = try ChatWindowFixture.conversation(rounds: 6)
@@ -106,10 +114,10 @@ struct AppearanceSnapshotTests {
         try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: TaskStepSnapshotTests.detail) { probe in
             probe.window.alphaValue = 1
             probe.controller.input.draft = "周报先别发,等我看完第二条"
-            try await WindowSnapshot.shoot(probe.window, behind: "grey", as: asking ? "chat-approval" : "chat", dark: dark) {
+            try expectDesktopShows(await WindowSnapshot.shoot(probe.window, behind: "mixed", as: asking ? "chat-approval" : "chat", dark: dark) {
                 try await TaskStepSnapshotTests.arrange(.cardExpanded, probe)
                 if asking { await probe.ask("t1") }
-            }
+            })
         }
     }
 
@@ -126,7 +134,7 @@ struct AppearanceSnapshotTests {
         panel.apply()
         defer { panel.settings.setOpen(false) }
         let window = try #require(style == .floating ? panel.floatingWindow("t1") : NSApp.windows.first { $0 is TaskPanelWindow && $0.isVisible })
-        try await WindowSnapshot.shoot(window, behind: "grey", as: style == .floating ? "task-floating" : "task-list", dark: dark) {}
+        try expectDesktopShows(await WindowSnapshot.shoot(window, behind: "mixed", as: style == .floating ? "task-floating" : "task-list", dark: dark) {})
     }
 
     @Test("状态浮窗:放行卡、听写", arguments: [false, true], [false, true])
@@ -143,7 +151,9 @@ struct AppearanceSnapshotTests {
         let container = try #require(window.contentView as? PanelContentContainerView)
         container.anchorFrame = NSRect(x: screen.maxX - 480, y: screen.minY + 40, width: 460, height: screen.height - 40)
         container.needsLayout = true
-        try await WindowSnapshot.shoot(window, behind: "grey", as: gate ? "status-gate" : "status-dictating", dark: dark) {}
+        // 浮窗的窗口比卡大一圈(投影的出血),只量卡上那一块
+        try expectDesktopShows(await WindowSnapshot.shoot(window, behind: "mixed", as: gate ? "status-gate" : "status-dictating", dark: dark) {},
+                               inset: CaptionSurfaceView.bleed.bottom + 4)
     }
 
     @Test("指点工具栏", arguments: [false, true])
@@ -153,17 +163,29 @@ struct AppearanceSnapshotTests {
         model.loaded = .lasso
         let panel = PointingToolbar.makeRealPanel(contentView: PointingToolbarHostingView(rootView: PointingToolbarView(model: model)))
         defer { panel.close() }
-        try await WindowSnapshot.shoot(panel, behind: "grey", as: "toolbar", dark: dark) {}
+        try expectDesktopShows(await WindowSnapshot.shoot(panel, behind: "mixed", as: "toolbar", dark: dark) {}, inset: 4)
     }
 
-    @Test("设置窗口", arguments: [false, true])
-    func settings(dark: Bool) async throws {
+    @Test("设置窗口:「界面预览」页,与有表单分组的「通用」页", arguments: [false, true], [SettingsPage.preview, .general])
+    func settings(dark: Bool, page: SettingsPage) async throws {
         let policy = NSApplication.shared.activationPolicy()
         defer { NSApp.setActivationPolicy(policy) }
-        let window = BarFadeSnapshotTests.settingsWindow()
-        defer { window.close() }
-        try await WindowSnapshot.shoot(window, behind: "grey", as: "settings", dark: dark) {
-            #expect(await TestWaits.untilOnMain { (BarFadeSnapshotTests.page(in: window)?.documentView?.frame.height ?? 0) > 1000 })
+        for behind in page == .general ? ["white", "grey", "black", "mixed"] : ["mixed"] {
+            let window = BarFadeSnapshotTests.settingsWindow(at: page)
+            defer { window.close() }
+            let name = page == .preview ? "settings" : "settings-\(page.rawValue)"
+            let picture = try await WindowSnapshot.shoot(window, behind: behind, as: name, dark: dark) {
+                guard page == .preview else { return }
+                #expect(await TestWaits.untilOnMain { (BarFadeSnapshotTests.page(in: window)?.documentView?.frame.height ?? 0) > 1000 })
+            }
+            guard page == .general else { continue } // 「界面预览」页大半盖着它自己的假桌面
+            if behind == "mixed" { try expectDesktopShows(picture) }
+            // 分组里的一行字、分组下面的说明,各量它自己那一块的底
+            for (name, row) in [("分组里的主文字", CGRect(x: 188, y: 118, width: 56, height: 20)), ("分组下的说明文字", CGRect(x: 188, y: 156, width: 184, height: 16))] {
+                let ink = try OffscreenInk(picture, scale: 2, in: row.offsetBy(dx: WindowSnapshot.margin, dy: WindowSnapshot.margin))
+                print("CONTRAST|settings|\(dark ? "深" : "浅")|\(behind)|\(name)|\(name)|\(String(format: "%.2f", ink.contrast))")
+                #expect(ink.contrast >= 4.5, "\(name),\(behind) 桌面:\(ink.contrast)")
+            }
         }
     }
 }

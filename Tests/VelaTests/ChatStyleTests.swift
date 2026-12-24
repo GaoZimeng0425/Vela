@@ -6,7 +6,7 @@ import Testing
 @testable import Vela
 
 /// 对话窗口的样式:助手回复用的 markdown 主题、卡片的玻璃底。卡底是 StatusSurface 的 `GlassCard`(全应用同一张方子),
-/// 这里验它叠的那层纵深(`DESIGN.md` 的 `mac.glass-shade-*` 令牌:改文档时把玻璃染回暖色、压满或调得太轻都会红),
+/// 这里验它压在系统玻璃上的那一层(`DESIGN.md` 的 `mac.glass-veil-*` 令牌:改文档时把玻璃染上颜色、压满或压得太轻都会红),
 /// 和系统开了辅助功能的两个开关时玻璃换成不透明的
 @MainActor
 @Suite("对话窗口样式", .timeLimit(.minutes(1)))
@@ -19,25 +19,32 @@ struct ChatStyleTests {
 
     private static let card = CGSize(width: 100, height: 100)
 
-    @Test("深色下叠的纵深是中性的黑、上浅下深,不带一点暖色;浅色下一点不叠")
-    func glassShadeIsNeutralAndDeepens() throws {
-        func resolved(_ color: Color, _ name: NSAppearance.Name) throws -> NSColor {
+    @Test("压在玻璃上的那一层没有颜色:深色下是黑,浅色下是白;压得够读字,又压不满,桌面还透得上来")
+    func glassVeilIsNeutral() throws {
+        func resolved(_ name: NSAppearance.Name) throws -> NSColor {
             var found: NSColor?
-            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance { found = NSColor(color).usingColorSpace(.sRGB) }
+            try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance { found = NSColor(SurfaceColors.Glass.veil).usingColorSpace(.sRGB) }
             return try #require(found)
         }
-        let top = try resolved(SurfaceColors.Glass.shadeTop, .darkAqua), bottom = try resolved(SurfaceColors.Glass.shadeBottom, .darkAqua)
-        for color in [top, bottom] {
-            // 分量相等(留 1/255 的换算余量)就是中性:黑没有色相
-            #expect(abs(color.redComponent - color.greenComponent) <= 0.004
-                && abs(color.greenComponent - color.blueComponent) <= 0.004)
-        }
-        #expect(bottom.alphaComponent > top.alphaComponent) // 纵深:上浅下深
-        #expect(bottom.alphaComponent <= 0.6) // 压不满:桌面透得进来才是玻璃
-        // 叠色不许调得太轻:白桌面上放行的 ✓ 刚过 3 比 1 就是靠这 35%(上屏量的,见 ADR-0027 第 13 节)
-        #expect(top.alphaComponent > 0.34)
-        #expect(try resolved(SurfaceColors.Glass.shadeTop, .aqua).alphaComponent == 0)
-        #expect(try resolved(SurfaceColors.Glass.shadeBottom, .aqua).alphaComponent == 0)
+        let dark = try resolved(.darkAqua), light = try resolved(.aqua)
+        #expect([dark.redComponent, dark.greenComponent, dark.blueComponent] == [0, 0, 0])
+        #expect([light.redComponent, light.greenComponent, light.blueComponent] == [1, 1, 1])
+        // 下限是上屏量的:再轻,深色白桌面上「放行」的 ✓、浅色黑桌面上几个状态图标就不到 3 比 1(ADR-0027 第 14 节)
+        #expect(0.55...0.65 ~= dark.alphaComponent && 0.45...0.55 ~= light.alphaComponent, "\(dark) \(light)")
+    }
+
+    @Test("系统窗口套上 WindowGlass 就是透明的,透得出桌面;开了「降低透明度」,底换成不透明的窗口底色")
+    func windowGlassClearsTheWindow() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.card), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Color.clear.modifier(WindowGlass()))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(!window.isOpaque && window.backgroundColor == .clear)
+        let opaque = Color.clear.modifier(WindowGlass()).environment(\._accessibilityReduceTransparency, true)
+        #expect(try OffscreenInk.of(opaque, size: Self.card, dark: false).background
+            == OffscreenInk.of(Color(nsColor: .windowBackgroundColor), size: Self.card, dark: false).background)
     }
 
     /// 系统的两个开关不能替用户拨,拿环境里可写的那一份注入;真开着开关的样子没有在真系统上看过

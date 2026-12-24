@@ -61,17 +61,17 @@ struct BarFadeSnapshotTests {
         }
     }
 
-    /// 停在「界面预览」那一页的设置窗口
-    static func settingsWindow() -> NSWindow {
+    /// 停在 `page` 那一页的设置窗口
+    static func settingsWindow(at page: SettingsPage = .preview) -> NSWindow {
         // 只登记默认值,不落盘,也就不用删:截完再删的话,还活着的设置页会跟着跳到热键页,那一页要读应用的环境
-        UserDefaults.standard.register(defaults: [SettingsWindow.pageKey: SettingsPage.preview.rawValue])
+        UserDefaults.standard.register(defaults: [SettingsWindow.pageKey: page.rawValue])
         let host = NSHostingController(rootView: SettingsView())
         host.sceneBridgingOptions = .toolbars
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         // 真的窗口场景里系统自己做的三样,手工建的窗口不做或时有时无:标题;带工具栏;藏掉工具栏的底,标题栏就是透明的
-        window.title = SettingsPage.preview.title
+        window.title = page.title
         window.toolbar = NSToolbar()
         window.titlebarAppearsTransparent = true
         window.setContentSize(NSSize(width: 720, height: 520))

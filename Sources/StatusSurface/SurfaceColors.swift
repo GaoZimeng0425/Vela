@@ -59,14 +59,11 @@ public enum SurfaceColors {
     /// 细边与分隔线
     public static let edge = Color(nsColor: .separatorColor)
 
-    // MARK: 玻璃面(画法见 GlassCard)
+    // MARK: 玻璃面(画法见 GlassBase)
 
     public enum Glass {
-        /// 叠在毛玻璃上的那层纵深。只有深色叠:浅色的材质本身就够亮,黑字压得住
-        public static let shadeTop = adaptive(light: .clear, dark: DesignTokens.Colors.Mac.glassShadeTop)
-        public static let shadeBottom = adaptive(light: .clear, dark: DesignTokens.Colors.Mac.glassShadeBottom)
-        /// 卡顶那道受光。只有深色画:白光落在浅色玻璃上看不见
-        public static let highlight = adaptive(light: .clear, dark: DesignTokens.Colors.Glass.highlight)
+        /// 压在系统玻璃上的一层中性色,字与图标靠它读得清。浓淡是上屏量的(ADR-0027 第 14 节)
+        public static let veil = adaptive(light: DesignTokens.Colors.Mac.glassVeilLight, dark: DesignTokens.Colors.Mac.glassVeilDark)
         /// 投影,只用来把玻璃和身后分开。浅色下减半:同样的黑落在亮的桌面上重得多
         public static let shadow = adaptive(light: .black.opacity(0.25), dark: .black.opacity(0.5))
         /// 系统开了「降低透明度」或「增强对比度」时,玻璃换成的不透明底与加重的边

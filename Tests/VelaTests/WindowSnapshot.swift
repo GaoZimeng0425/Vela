@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Testing
 import TestWaits
 
-/// 上屏留影:玻璃与渐变模糊离屏画不出来,得真的开窗。背后垫一扇自己的底窗(白 / 灰 / 黑),只截本进程自己的窗口,
+/// 上屏留影:玻璃与渐变模糊离屏画不出来,得真的开窗。背后垫一扇自己的底窗(白 / 灰 / 黑 / 花),只截本进程自己的窗口,
 /// 走系统给本进程自截的入口(`SCShareableContent.currentProcess`),不要录屏权限。
 /// 平时不跑:给了环境变量 VELA_CHAT_SHOTS(存图的目录)才开窗,窗口在屏幕右下角闪几秒。
 /// 用 `--filter SnapshotTests` 单独跑:它真的开设置窗口、改层级,与比窗口次序的测试(ChatWindowPinTests)一起跑会互相干扰
@@ -26,6 +26,7 @@ enum WindowSnapshot {
         let back = NSWindow(contentRect: area, styleMask: [.borderless], backing: .buffered, defer: false)
         back.isReleasedWhenClosed = false
         back.backgroundColor = ["white": .white, "grey": NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)][behind] ?? .black
+        if behind == "mixed" { back.contentView = MixedDesktop(frame: NSRect(origin: .zero, size: area.size)) }
         defer { back.close() }
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setFrameOrigin(NSPoint(x: area.minX + margin, y: area.minY + margin))
@@ -85,6 +86,20 @@ enum WindowSnapshot {
         return picture
     }
 
+    /// 窗口里透上来的颜色有多艳:逐点取红绿蓝里最大减最小,排在四分之三处的那个数(0 是纯灰)。`inset` 是从窗口边往里让多少
+    static func vividness(of picture: NSBitmapImageRep, inset: CGFloat) throws -> Int {
+        let edge = Int((margin + inset) * 2)
+        var found: [Int] = []
+        for y in stride(from: edge, to: picture.pixelsHigh - edge, by: 6) {
+            for x in stride(from: edge, to: picture.pixelsWide - edge, by: 6) {
+                let color = try #require(picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                let parts = [color.redComponent, color.greenComponent, color.blueComponent]
+                found.append(Int(((parts.max() ?? 0) - (parts.min() ?? 0)) * 255))
+            }
+        }
+        return try #require(found.sorted().dropFirst(found.count * 3 / 4).first)
+    }
+
     /// 离窗口顶 `row`(点,可以是半点)的那一行像素有多锐:`columns`(点)里左右相邻两个像素亮度差的平均。不和上下行取平均:
     /// 差一行像素的硬边,一平均就看不见了
     static func sharpness(of picture: NSBitmapImageRep, row: CGFloat, columns: Range<CGFloat>) throws -> Double {
@@ -99,5 +114,23 @@ enum WindowSnapshot {
             let color = try #require(picture.colorAt(x: x, y: y))
             return Double(color.redComponent + color.greenComponent + color.blueComponent) / 3
         }
+    }
+}
+
+/// 一张花的桌面:有颜色、有明暗的渐变,上面几块几何图形。自己画的,不用用户的壁纸
+private final class MixedDesktop: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSGradient(colors: [.init(srgbRed: 0.05, green: 0.12, blue: 0.45, alpha: 1), .init(srgbRed: 0.10, green: 0.62, blue: 0.70, alpha: 1),
+                            .init(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1)])?.draw(in: bounds, angle: 60)
+        let unit = min(bounds.width, bounds.height)
+        func fill(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ path: NSBezierPath) {
+            NSColor(srgbRed: red, green: green, blue: blue, alpha: 1).setFill()
+            path.fill()
+        }
+        fill(0.90, 0.16, 0.30, NSBezierPath(ovalIn: NSRect(x: bounds.minX + unit * 0.08, y: bounds.maxY - unit * 0.62, width: unit * 0.5, height: unit * 0.5)))
+        fill(1, 1, 1, NSBezierPath(rect: NSRect(x: bounds.midX, y: bounds.midY - unit * 0.1, width: unit * 0.42, height: unit * 0.3)))
+        fill(0.04, 0.04, 0.06, NSBezierPath(rect: NSRect(x: bounds.minX + unit * 0.12, y: bounds.minY + unit * 0.1, width: unit * 0.34, height: unit * 0.34)))
+        fill(0.20, 0.75, 0.30, NSBezierPath(ovalIn: NSRect(x: bounds.maxX - unit * 0.42, y: bounds.minY + unit * 0.06,
+                                                           width: unit * 0.34, height: unit * 0.34)))
     }
 }

@@ -17,7 +17,8 @@ import Testing
 /// - 固定色:`DesignTokens.Colors.…`(手机与 Mac 共用的固定值)、`Color.white`、`.foregroundStyle(.white)` 这类
 /// - 固定外观:`.environment(\.colorScheme, …)`、`preferredColorScheme(…)`、`NSAppearance(named: …)`
 ///
-/// 还扫系统的二级色(`.secondary`):它在浅色的玻璃上只有约 3 比 1,说明文字一律用 `SurfaceColors.secondaryText`
+/// 还扫系统的二级色(`.secondary`):它在浅色的玻璃上只有约 3 比 1,说明文字一律用 `SurfaceColors.secondaryText`;
+/// 与系统的材质(`.ultraThickMaterial` 这类):窗口与卡的底只有 Liquid Glass 一种(ADR-0027 第 14 节)
 struct DesignLiteralScanTests {
     /// 固定色与固定外观的例外:哪个文件、哪条规则、为什么
     private static let exemptions: [(file: String, rule: String, why: String)] = [
@@ -70,6 +71,8 @@ struct DesignLiteralScanTests {
         /// 拿颜色当参数的修饰符:省了类型名的 `.white` 在这几个里就是 `Color.white`
         private static let paints: Set<String> = ["foregroundStyle", "foregroundColor", "fill", "background", "stroke", "strokeBorder", "overlay", "tint"]
 
+        private static let materials: Set<String> = ["ultraThinMaterial", "thinMaterial", "regularMaterial", "thickMaterial", "ultraThickMaterial"]
+
         private func recordFixedAppearance(_ node: FunctionCallExprSyntax) {
             let name = node.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text ?? node.calledExpression.trimmedDescription
             let arguments = node.arguments.map { ($0.label?.text, $0.expression.trimmedDescription) }
@@ -85,6 +88,7 @@ struct DesignLiteralScanTests {
         override func visit(_ node: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
             let written = node.trimmedDescription
             if written == "DesignTokens.Colors" || written == "Color.white" { record("固定色", written, node) }
+            if Self.materials.contains(node.declName.baseName.text) { record("材质", node.declName.baseName.text, node) }
             if written == "Color.secondary" || written == "HierarchicalShapeStyle.secondary" { record("二级色", written, node) }
             return .visitChildren
         }
@@ -141,12 +145,13 @@ struct DesignLiteralScanTests {
         let g = view.environment(\\.openURL, action)
         let h = Text("丙").foregroundStyle(on ? Color.primary : Color.secondary)
         let i = Text("丁").foregroundStyle(.secondary)
+        let j = shape.fill(.ultraThickMaterial)
         """
         let tree = Parser.parse(source: source)
         let scanner = Scanner(file: "探针.swift", tree: tree)
         scanner.walk(tree)
         #expect(scanner.hits.map(\.value) == ["DesignTokens.Colors", "Color.white", "foregroundStyle(.white)", "environment(\\.colorScheme)",
-                                              "NSAppearance(named:)", "Color.secondary", "foregroundStyle(.secondary)"])
+                                              "NSAppearance(named:)", "Color.secondary", "foregroundStyle(.secondary)", "ultraThickMaterial"])
     }
 
     @Test("界面代码不写死颜色与外观:颜色只从 SurfaceColors 取,深浅跟着系统走", .timeLimit(.minutes(1)))
@@ -171,9 +176,15 @@ struct DesignLiteralScanTests {
                 + stray.map(\.description).sorted().joined(separator: "\n")))
     }
 
+    @Test("界面代码不拿系统材质当底:窗口与卡只有 Liquid Glass 一种", .timeLimit(.minutes(1)))
+    func noMaterials() throws {
+        let hits = try Self.sourceHits.get().filter { $0.rule == "材质" }
+        #expect(hits.isEmpty, "\(hits)")
+    }
+
     @Test("源码里不写死字号、圆角、白阶:这三类数值只从 DesignTokens.swift 来", .timeLimit(.minutes(1)))
     func noStyleLiteralsOutsideTokens() throws {
-        let hits = try Self.sourceHits.get().filter { !["固定色", "固定外观", "二级色"].contains($0.rule) }
+        let hits = try Self.sourceHits.get().filter { !["固定色", "固定外观", "二级色", "材质"].contains($0.rule) }
         let report = Comment(rawValue: "写死的样式数值 \(hits.count) 处,换成 DesignTokens 里对应的令牌:\n"
             + hits.map(\.description).joined(separator: "\n"))
         #expect(hits.isEmpty, report)
