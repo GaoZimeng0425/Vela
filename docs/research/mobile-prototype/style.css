@@ -119,6 +119,19 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
 .act { position: absolute; left: 16px; right: 16px; bottom: 26px; display: flex; gap: 8px; }
 .act .b { flex: 1; } .act .stop { flex: 0 0 96px; overflow: hidden; white-space: nowrap; }
 
+.hello { z-index: 30; display: none; padding: 110px 28px 0; }
+.hello .sail { width: 44px; height: 44px; display: block; }
+.hello h1 { font-size: 28px; margin-top: 18px; }
+.hello p { color: var(--mid); margin-top: 4px; }
+.hello ol { margin: 34px 0 0; padding: 0; list-style: none; counter-reset: n; }
+.hello li { counter-increment: n; position: relative; padding: 0 0 22px 42px; color: var(--mid); }
+.hello li b { color: var(--ink); font-weight: 600; }
+.hello li::before { content: counter(n); position: absolute; left: 0; top: -2px; width: 28px; height: 28px; border: 1.5px solid var(--ink); border-radius: 99px; display: grid; place-items: center; font-size: 13px; color: var(--ink); }
+.hello .b { position: absolute; left: 20px; right: 20px; bottom: 62px; }
+.hello small { position: absolute; left: 0; right: 0; bottom: 30px; text-align: center; font-size: 12px; color: var(--mid); }
+.cut { position: absolute; left: 12px; right: 12px; bottom: 18px; z-index: 11; display: none; align-items: center; gap: 12px; border: 1.5px dashed var(--mid); border-radius: 28px; background: var(--paper); padding: 6px 6px 6px 18px; }
+.cut span { flex: 1; } .cut small { display: block; font-size: 12px; color: var(--mid); } .cut .b { height: 48px; padding: 0 24px; }
+.back0 { position: absolute; left: 8px; top: 40px; }
 .pair { z-index: 30; display: none; text-align: center; }
 .pair h1 { font-size: 24px; margin-top: 96px; }
 .pair p { color: var(--mid); padding: 0 44px; margin-top: 6px; }

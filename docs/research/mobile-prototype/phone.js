@@ -37,6 +37,7 @@ const TPL = `<div class="ph">
       <div class="comp"><button class="ic" data-go="mode:0" aria-label="加">+</button><span class="ph-t">说点什么…</span><button class="mic" data-mic aria-label="按住说"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         <div class="vo"><div class="txt"></div><div class="wave">${'<i></i>'.repeat(24)}</div><div class="hint"><span>松开发出</span><span>上滑取消</span></div></div></div>
     </div>
+    <div class="cut"><span>已断开<small>不收审批,也不收结果</small></span><button class="b k" data-go="cut:2">连上</button></div>
     <div class="vc"><div class="tabs"><button class="on" data-tab="0">对话</button><button data-tab="1">任务 · 1 件等你</button></div></div>
   </div>
   <div class="scrim"></div>
@@ -47,14 +48,18 @@ const TPL = `<div class="ph">
     <h4>刚做完</h4><button class="row"><span>✓</span><div>订周四的会议室<small>订到了 14:00,3 楼小间</small></div></button></div>
   <div class="panel more"><div class="grab"></div><h2>这台 Mac 上的 Vela</h2>
     <h4>权限档</h4><button class="row m0"><div>只读规划<small>只给办法,不动手</small></div></button><button class="row m1" style="border-color:var(--ink)"><div>标准<small>要确认的动作先等你点头</small></div>✓</button><button class="row m2" data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
-    <h4>对话</h4><button class="row"><div>重新开始对话</div></button><button class="row" data-go="mode:2"><div>切回一段旧对话</div>›</button></div>
+    <h4>对话</h4><button class="row"><div>重新开始对话</div></button><button class="row" data-go="mode:2"><div>切回一段旧对话</div>›</button>
+    <h4>连接</h4><button class="row" data-go="cut:0"><i class="dot"></i><div>书房的 Mac<small>在线 · 断开、解除配对、诊断</small></div>›</button></div>
   <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
     <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>
     <div class="nowbox"><div class="did">现在</div><b>终端</b><div>导出这周完成的事项</div><div class="segs"><i></i><i></i><i class="f"></i><i></i><i></i><i></i><i class="c"></i></div></div>
     <div class="gstep"><span>跑了 4 条命令<br><small>1 条没成,换了办法</small></span>›</div><div class="gstep"><span>翻了 2 次记录</span>›</div><div class="gstep"><span>派下来的原话</span>›</div>
     <div class="act"><button class="b stop" data-go="look:3">停下</button><button class="b k">给它捎句话…</button></div></div>
-  <div class="lay pair"><h1>对准 Mac 上的二维码</h1><p>在 Mac 上打开 Vela 设置里的「手机」</p><div class="view" data-go="pair:1"><i></i><i></i><i></i><i></i><div class="qr"></div></div>
-    <div class="pcard"><h3>有事要你点头时,叫你一声?</h3><p>只在 Vela 等你拿主意、或事情做完时响。</p><div class="btns"><button class="b" data-go="pair:3">以后再说</button><button class="b k" data-go="pair:3">好</button></div></div></div>
+  <div class="lay pair"><button class="ic back0" data-go="pair:0" aria-label="返回">←</button><h1>对准 Mac 上的二维码</h1><p>在 Mac 上打开 Vela 设置里的「手机」</p><div class="view" data-go="pair:2"><i></i><i></i><i></i><i></i><div class="qr"></div></div>
+    <div class="pcard"><h3>有事要你点头时,叫你一声?</h3><p>只在 Vela 等你拿主意、或事情做完时响。</p><div class="btns"><button class="b" data-go="pair:4">以后再说</button><button class="b k" data-go="pair:4">好</button></div></div></div>
+  <div class="lay hello"><i class="sail"></i><h1>连上你的 Mac</h1><p>配对一次就行,换网络不用重来</p>
+    <ol><li><b>在 Mac 上打开 Vela 设置里的「手机」</b></li><li><b>打开「允许手机连接」</b>,会出现一个二维码</li><li><b>点下面的按钮</b>,用这台手机扫它</li></ol>
+    <button class="b k" data-go="pair:1">扫码配对</button><small>点了才会打开相机,只用来认二维码</small></div>
   <div class="lay lock"><div class="clk">10:42</div><div class="did">12 月 24 日 星期四</div><div class="ns"></div><div class="fp"><i></i>解一次锁就放行</div></div>
   <div class="toast"></div>
 </div>`
