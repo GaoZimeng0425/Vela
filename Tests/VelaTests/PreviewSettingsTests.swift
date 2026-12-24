@@ -128,6 +128,29 @@ struct PreviewSettingsTests {
         #expect(PreviewSamples.runningTask.steps.allSatisfy { $0.action != ToolActivity.otherAction })
     }
 
+    @Test("任务小窗的样例与真的一样:每一步都点得开,不是停用的灰字(真任务一开工就有会话记录)")
+    func taskWindowStepsLookLive() async throws {
+        _ = NSApplication.shared
+        let (samples, task) = (PreviewSamples(), PreviewSamples.runningTask)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: TaskFloatingWindow(title: "样例", hint: nil, settings: samples.taskPanel, feed: samples.tasks,
+                                                                        taskID: task.taskID, actions: samples.taskActions) { _ in })
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        defer { window.close() }
+        await ChatWindowApprovalProbe.reading {
+            for step in task.steps {
+                let line = ActivityText(step: step)
+                #expect(await TestWaits.untilOnMain(within: .seconds(10)) {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return ChatWindowApprovalProbe.items(in: window).contains { $0.text == line.spoken(expanded: false) && $0.isEnabled }
+                }, "\(line.action) \(line.detail)")
+            }
+        }
+    }
+
     @Test("页首能换外观:默认跟随系统,选深色、浅色时样例跟着变,窗口本身不变")
     func switchesAppearance() async throws {
         try await withPage(height: 700) { window, _ in

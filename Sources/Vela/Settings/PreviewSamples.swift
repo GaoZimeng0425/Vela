@@ -57,7 +57,7 @@ final class PreviewSamples: ObservableObject {
             .init(tool: "run_script", note: "退出码 1:mv: 截图-3.png: Permission denied", callID: "s2", detail: "把截图移进归档文件夹", state: .failed),
             .init(tool: "open_app", note: "", callID: "s3", detail: "访达", state: .ok),
             .init(tool: "type_text", note: "", callID: "s4", detail: "2026-11 截图", state: .running),
-        ])
+        ], journalID: "preview") // 真任务一开工就有会话记录;没有的话步骤画成点不开的灰字
     static let awaitingTask = ChatFeed.TaskEntry(
         taskID: "preview-awaiting", kind: "desktop", instruction: "把会议纪要提交到仓库", stage: .awaitingApproval, worker: "desktop")
     static let taskEntries: [ChatFeed.TaskEntry] = [
