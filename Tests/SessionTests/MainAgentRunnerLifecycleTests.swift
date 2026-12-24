@@ -280,13 +280,14 @@ struct MainAgentRunnerLifecycleTests {
         #expect(main.startedRunCount == 2)
     }
 
-    @Test("没进主 Agent 就被丢弃的用户的话:原话上屏标「未处理」")
+    @Test("没进主 Agent 就被丢弃的用户的话:原话上屏标「未处理」,写着当时的时刻")
     func discardedShown() {
         let feed = ChatFeed()
         let main = runner(ControlledModel([]), feed: feed)
-        main.showUnprocessed(.person(id: "event:1", source: .voice, transcript: "上次说的"))
+        main.showUnprocessed(.person(id: "event:1", source: .voice, transcript: "上次说的"), recordedAt: 1_798_093_920)
         #expect(feed.messages.map(\.kind) == [.user("上次说的", .voice)])
         #expect(feed.messages.first?.mark == .unprocessed)
+        #expect(feed.messages.first?.time == Date(timeIntervalSince1970: 1_798_093_920))
     }
 
     @Test("开轮之前就被停止:收下时已上屏的那句留着、标「未处理」(它没被处理),不再问模型")

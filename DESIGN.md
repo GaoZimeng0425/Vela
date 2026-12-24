@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: 墨玻璃
-description: Vela 的界面——深色玻璃浮在桌面上,琥珀色只留给声音与「需要你」的时刻。
+description: Vela 的界面——一块玻璃浮在桌面上,琥珀色只留给声音与「需要你」的时刻。
 colors:
   primary: "#FFFFFF"
   text-secondary: "rgba(255, 255, 255, 0.60)"
@@ -27,6 +27,27 @@ colors:
     edge: "rgba(255, 255, 255, 0.10)"
   mobile:
     backdrop: "#000000"
+  # 只给 Mac 的颜色(见「Colors」):系统语义色里没有的才写在这里,别的直接用系统的
+  mac:
+    glass-veil-light: "rgba(255, 255, 255, 0.50)"
+    glass-veil-dark: "rgba(0, 0, 0, 0.60)"
+    glass-raised-veil-dark: "rgba(0, 0, 0, 0.10)"
+    amber-light: "#7D5000"
+    amber-light-contrast: "#5C3A00"
+    amber-dark-contrast: "#FFC870"
+    amber-raised-dark: "#FFC870"
+    amber-tint-dark: "rgba(255, 179, 64, 0.18)"
+    green-tint-dark: "rgba(48, 209, 89, 0.20)"
+    green-light: "#136429"
+    green-light-contrast: "#0B4A1C"
+    red-light: "#B3131B"
+    red-light-contrast: "#8A0E14"
+    red-dark: "#FF5C5C"
+    red-dark-contrast: "#FF8A8A"
+    orange-light: "#9A3D00"
+    orange-light-contrast: "#6E2B00"
+    blue-light: "#0A54B8"
+    blue-light-contrast: "#063A82"
 typography:
   caption:
     fontFamily: -apple-system
@@ -185,13 +206,16 @@ components:
     typography: "{typography.body}"
     rounded: "{rounded.lg}"
   input-mark:
-    textColor: "{colors.text-tertiary}"
+    textColor: "{colors.text-secondary}"
     typography: "{typography.caption}"
   tool-row:
+    textColor: "{colors.text-secondary}"
+    typography: "{typography.body}"
+  tool-step-detail:
     backgroundColor: "{colors.fill}"
     textColor: "{colors.primary}"
     typography: "{typography.mono-caption}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
   code-block:
     backgroundColor: "{colors.fill-hover}"
     textColor: "{colors.primary}"
@@ -199,30 +223,30 @@ components:
     rounded: "{rounded.md}"
   chip:
     backgroundColor: "{colors.fill-hover}"
-    textColor: "{colors.text-secondary}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   badge-pending:
     backgroundColor: "{colors.amber-tint}"
-    textColor: "{colors.amber}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   badge-running:
     backgroundColor: "{colors.blue-tint}"
-    textColor: "{colors.blue}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   badge-failed:
     backgroundColor: "{colors.red-tint}"
-    textColor: "{colors.red}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   chip-auto:
-    textColor: "{colors.orange}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   chip-readonly:
-    textColor: "{colors.blue}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   voice-button-recording:
@@ -233,12 +257,12 @@ components:
     rounded: "{rounded.full}"
   button-release:
     backgroundColor: "{colors.green-tint}"
-    textColor: "{colors.green}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   button-release-pressed:
     backgroundColor: "rgba(48, 209, 89, 0.17)"
-    textColor: "rgba(48, 209, 89, 0.65)"
+    textColor: "rgba(255, 255, 255, 0.65)"
   button-refuse:
     backgroundColor: "{colors.fill-hover}"
     textColor: "{colors.primary}"
@@ -249,12 +273,12 @@ components:
     textColor: "rgba(255, 255, 255, 0.65)"
   button-always:
     backgroundColor: "{colors.amber-tint}"
-    textColor: "{colors.amber}"
+    textColor: "{colors.primary}"
     typography: "{typography.label}"
     rounded: "{rounded.full}"
   button-always-pressed:
     backgroundColor: "rgba(255, 179, 64, 0.14)"
-    textColor: "rgba(255, 179, 64, 0.65)"
+    textColor: "rgba(255, 255, 255, 0.65)"
   button-send:
     backgroundColor: "{colors.fill-emphasis}"
     textColor: "{colors.primary}"
@@ -288,30 +312,46 @@ components:
 
 ## Overview
 
-**参照物:烟玻璃仪表。** 一块深色的烟玻璃浮在桌面上,白色的字与刻线像蚀刻在玻璃里,整块面板只有一盏琥珀色的指示灯——它在录音、在等你放行的时候才亮。像录音棚里的一台设备,不像网页,也不像手机 App。
+**参照物:玻璃仪表。** 一块玻璃浮在桌面上——系统是深色时像烟玻璃,是浅色时像磨砂的白玻璃——字与刻线像蚀刻在玻璃里,整块面板只有一盏琥珀色的指示灯——它在录音、在等你放行的时候才亮。像录音棚里的一台设备,不像网页,也不像手机 App。
 
 用它的人是在这台 Mac 上干活的你:正在写东西、写代码、查资料的中途,按住热键说一句就能听写,或者把要动手的活派出去,人不用离开手头的应用。
 
 Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,所以必须安静:不抢前台应用的戏,不靠颜色喊人,靠明暗分层让人一眼看出哪里能点。只有两件事允许它亮起来——正在听你说话,正在等你放行。做完就退场。人离开 Mac 时,手机上是同一块仪表的遥控面板,照同一份规矩画(见「Mobile (Android)」)。
 
-- **玻璃**:所有的卡是同一种深色玻璃——毛玻璃、一层中性深色、一圈细边;浮在卡上面的那一层是系统的 Liquid Glass,透得出压在它下面的内容。都不染色。
-- **白阶**:主次靠白色的不透明度,不靠色相。越重要的元素越白、越实。
+- **跟随系统**:Mac 上的界面跟着系统的深浅色走,开着的时候切换也当场变;不另做应用内的开关。
+- **玻璃**:Mac 的窗口、卡片和浮在卡上面的那一层都是系统的 Liquid Glass,深色浅色都透得出桌面;上面再压一层均匀的中性色(窗口与卡片浅色压白、深色压黑;浮在上面的那一层只在深色下压一点黑),字才读得清。都不染色。
+- **浓淡**:主次靠同一种颜色的浓淡(深色下是白,浅色下是黑),不靠色相。越重要的元素越实。
 - **一点琥珀**:琥珀是录音能量的隐喻,只属于声音与「需要你」。
 - **克制**:没有渐变色块,没有彩色底,没有装饰性的光。动效短,只交代状态变化。
 
 ## Colors
 
-玻璃的底色是中性黑,文字与图形是白,颜色只用来表示状态。用色越少,那一盏琥珀越显眼。
+颜色只用来表示状态。用色越少,那一盏琥珀越显眼。
 
-- **白(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary},几乎要隐去的标记用 {colors.text-tertiary};在 SwiftUI 里就是 `.primary` / `.secondary` / `.tertiary`。
-- **白阶填充**:玻璃上再叠玻璃,按白色的不透明度分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠白,底是与字同色的 22%({colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
+**同一个名字,两端各取各的值。** 文件头 `colors` 里的固定值是手机的(手机固定深色)。Mac 跟随系统,用系统的语义色;系统没有的才在 `colors.mac.*` 里开令牌。Mac 的界面代码只从 `Sources/StatusSurface/SurfaceColors.swift` 取色,不写死色值(有扫描测试守着),对应关系是:
+
+| 名字 | Mac 上是什么 |
+|---|---|
+| {colors.primary}、{colors.text-secondary} | `.primary`、`.primary` 的八成;深色下放在浮起的一层上时是 86%(`secondaryTextOnGlass`)。系统的 `.secondary` 在浅色的玻璃上不到 3 比 1,只给点不了的控件 |
+| {colors.red} | 深色下 {colors.mac.red-dark},浅色下 {colors.mac.red-light};系统开了「增强对比度」时是 {colors.mac.red-dark-contrast} 与 {colors.mac.red-light-contrast} |
+| {colors.orange}、{colors.blue} | 深色下系统的橙、蓝,浅色下 {colors.mac.orange-light}、{colors.mac.blue-light};系统开了「增强对比度」时浅色下是 {colors.mac.orange-light-contrast}、{colors.mac.blue-light-contrast} |
+| {colors.green} | 深色下系统的绿,浅色下 {colors.mac.green-light}(系统的绿在浅绿底上只有 1.2–1.4 比 1);系统开了「增强对比度」时浅色下是 {colors.mac.green-light-contrast} |
+| {colors.amber} | 深色下同名令牌,浅色下 {colors.mac.amber-light};「始终允许」的图标可能落在浮起的一层上,深色下用亮一档的 {colors.mac.amber-raised-dark}(`amberOnGlass`);系统开了「增强对比度」时是 {colors.mac.amber-dark-contrast} 与 {colors.mac.amber-light-contrast} |
+| {colors.fill}、{colors.fill-hover}、{colors.fill-active}、{colors.fill-emphasis} | 系统的四档填充色,从第四档到第一档 |
+| {colors.glass.edge} | 系统的分隔线颜色 |
+| {colors.amber-tint}、{colors.green-tint}、{colors.blue-tint}、{colors.red-tint} | 两种外观都用亮的那个颜色,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}),绿减到 20%({colors.mac.green-tint-dark}) |
+
+**字不染色。** 状态的颜色只给图标、圆点和淡底,字用主色:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1。回复里的链接也是主色,靠下划线认。要读的字最低用到 {colors.text-secondary};第三级({colors.text-tertiary})在哪种底上都不到 3 比 1,Mac 上不用。
+
+- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary};Mac 上输入框的占位字也是它:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1,窗口在前台、玻璃变亮时也够。
+- **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、任务卡、点开一步的那一小块、手机上的工具行);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%(Mac 深色下琥珀是 18%;{colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,Mac 深色下 20%;{colors.green-tint})。
 - **琥珀(amber)**:听写时的声纹、思考时的星芒、「待放行」徽标、「始终允许」按钮、任务卡上的「等放行」。别的一律不用。
 - **绿(green)**:放行,以及做成了——工具调用成功、任务完成、状态点空闲。
 - **红(red)**:拒绝与出错。录音中的语音按钮用更亮一些的 {colors.recording}。
 - **橙(orange)**:正在进行(对话窗口顶栏的状态点)与自动放行档。
 - **蓝(blue)**:只读规划档、任务卡上的「进行中」。用得越少越好。
 
-任务卡的六种状态徽标——已派、进行中、等放行、完成、失败、已停止——前五种才用色(琥珀、蓝、绿、红),「已停止」不用色,用说明文字的灰;徽标的底都是与字同色的 22%。
+任务卡的六种状态徽标——已派、进行中、等放行、完成、失败、已停止——前五种才用色(琥珀、蓝、绿、红),颜色在淡底上,字是主色;「已停止」没有底,用说明文字的灰。
 
 不要出现:紫色;暖棕或偏粉的底;渐变色块(设置里「界面预览」页的底板除外,那是用来衬托玻璃的假桌面)。
 
@@ -319,9 +359,9 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 只用系统字体:文字用 SF Pro,代码、命令、工具名用等宽的 SF Mono。全应用只有六个字号,每一档配固定的字重;设置窗口各页与「界面预览」画廊也用这六档,不用系统的语义字体(`.callout`、`.footnote` 这些)。
 
-- **caption(10)**:来源标记(语音)、「待处理 / 未处理」这类标记、箭头。它不该被读成正文。
+- **caption(10)**:消息的时间、来源标记(语音)、「待处理 / 未处理」这类标记、箭头。它不该被读成正文。
 - **label(11,中等字重)**:徽标、胶囊、看板与任务卡的列名、按钮上的字。
-- **mono-caption(11,等宽)**:工具调用那一行、任务卡的类型、步骤的全文。等宽是为了让工具名和参数一眼分得开。
+- **mono-caption(11,等宽)**:任务卡的类型、点开一步看到的命令与输出、手机上工具调用那一行。Mac 上工具调用那一行是一句人话,用 {typography.body}。
 - **mono(12,等宽)**:命令块、代码块。
 - **body(13)**:消息正文、组头、说明、问话、输入框、空列表的提示——整个应用读得最多的字号。
 - **body-strong(13,中等字重)**:面板标题、浮窗里正在执行的那一条工具。
@@ -334,29 +374,34 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 不是网格,是留白。Vela 的每个面都是一张圆角玻璃卡,内容离卡边留一圈固定宽度的空白,让人看得出「这是浮在上面的东西」。
 
-- **卡的留白**:窗口级的大卡(对话窗口、任务面板)标题行左右 20、顶 18,列表左右 18,底 10–12;浮在桌面上的小卡(状态浮窗)左右 22。
+- **卡的留白**:窗口级的大卡(对话窗口、任务面板)标题行右 20、左 45(让开左上角系统的关闭键)、顶 18(只有一行标题的顶 12,与关闭键同一条中线),列表左右 18,底 10–12;浮在桌面上的小卡(状态浮窗)左右 22。
 - **间距刻度**:4、8、12、16、20、24,即 {spacing.xs} 到 {spacing.xxl}。相关的元素挨着放(4–8),一组元素之间 12,区块之间 16–24。
 - **界面的排布**:各个界面里哪块浮在哪块上面、对面留多少空,写在它的界面说明里(见「Components」末尾);这里只定通用的刻度和各类卡的留白。
+- **不在前台也看得见的面板**:状态浮窗、指点工具栏与覆盖窗、任务面板(连同每件任务的小窗)在 Vela 不在前台时照样显示。这是苹果规范「应用不在前台就收起所有面板」(`panels.md › Best practices`)的例外:那一条说的是与活动窗口或当前选区相关的补充控件,而 Vela 平时就不在前台,这几样是跨应用的状态显示,收起来就看不见听写反馈、放行与任务进度了。例外只有这几样;新加的面板照苹果的收起。
 
 ## Elevation & Depth
 
-三层纵深,一层只有一种画法:玻璃面照下面这张方子;浮在玻璃面上的层用系统的 Liquid Glass;再往上是白阶。三层之间不靠颜色区分。
+三层纵深,一层只有一种画法:玻璃面照下面这张方子;浮在玻璃面上的层也是 Liquid Glass,压得淡得多;再往上是填充。三层之间不靠颜色区分。
 
 **玻璃面怎么画——全应用同一张方子**:
 
-1. **毛玻璃**:玻璃面只用系统的薄材质(SwiftUI 的 `.ultraThinMaterial`),把身后的桌面糊开。固定深色外观,不跟随系统的浅色。
-2. **纵深**:叠一层中性黑的渐变,{colors.glass.shade-top} 在上、{colors.glass.shade-bottom} 在下。上浅下深,像一块有厚度的玻璃;最浅处也要保证白字读得清。
-3. **边与光**:四周一圈 1pt 的 {colors.glass.edge};卡顶内缩处一道 1pt 的 {colors.glass.highlight},是玻璃的受光感。
+1. **Liquid Glass**:底是系统的 Liquid Glass(SwiftUI 的 `glassEffect`,常规样式),画在内容背后的一块空底上,不套在内容上——套上去系统会改字的颜色。不用厚材质:它在浅色下是一整片白,桌面透不出来(2026-12-24 用户定,ADR-0027 第 14 节)。
+2. **压一层中性色**:浅色是 {colors.mac.glass-veil-light},深色是 {colors.mac.glass-veil-dark},整面一样浓,没有渐变。只为让字在任何桌面上读得清:深色不压,白桌面上的正文只有 3.2 比 1。改浓淡之前先上屏量白、中灰、黑、花四种桌面,没激活与在前台两种样子都量:窗口在前台时系统把玻璃画得更亮,深色下字更难读。
+3. **边与光**:由系统的玻璃自己画。压的那一层比卡片四周各缩进 1pt,露出这圈光;不另描边,不画高光。
+
+**系统开了「降低透明度」或「增强对比度」**:第 1、2 层的玻璃都换成不透明的窗口底色,不压中性色,描一圈系统二级文字那档灰的边。
+
+手机上的零件见「Mobile (Android)」。
 
 **三层**:
 
-- **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
-- **第 2 层·浮在玻璃上的层**({components.raised-panel}):浮在玻璃面上的第二张卡,如对话窗口的输入卡片,以及从它弹出的下拉单。底是系统的 Liquid Glass(SwiftUI 的 `glassEffect`,常规样式):滚到它下面的内容糊着透上来,颜色跟着底下走,不会成为单独的一块深色。不叠颜色、不染色,边、受光与投影都由系统画,不再另画一份(2026-12-23 用户定)。下拉单与输入卡片是同一个模块:同一种玻璃、同一个圆角({rounded.xl})。
-- **第 3 层·玻璃上的白阶**:气泡、工具行、代码块、任务卡。它们不是另起的一层,是玻璃上的一层白({components.bubble-assistant}、{components.tool-row}、{components.code-block})加一圈同样的细边。
+- **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗、指点工具栏、设置窗口。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
+- **第 2 层·浮在玻璃上的层**({components.raised-panel}):浮在玻璃面上的第二张卡,如对话窗口的输入卡片,以及从它弹出的下拉单。底是系统的 Liquid Glass(SwiftUI 的 `glassEffect`,常规样式):滚到它下面的内容糊着透上来,颜色跟着底下走,不会成为单独的一块深色。和第 1 层的差别是压得淡得多:浅色不压,深色只压 {colors.mac.glass-raised-veil-dark},四边同样缩进 1pt,所以比窗口的底亮一档,边上有自己的一圈光。深色的那一点是给在前台的窗口的,不压就读不清说明文字;再重就成了单独的一块深灰。不染色,边、受光与投影都由系统画,不再另画一份(2026-12-23 用户定)。下拉单与输入卡片是同一个模块:同一种玻璃、同一个圆角({rounded.xl})。
+- **第 3 层·玻璃上的填充**:气泡、代码块、任务卡。它们不是另起的一层,是玻璃上的一层填充({components.bubble-assistant}、{components.code-block})加一圈同样的细边。Mac 的工具行没有底,直接写在玻璃上。
 
 **条底下的过渡**:顶栏、标题栏这类固定在滚动内容上面的条没有自己的底,也没有分割线:没有内容的地方就是窗口原来的玻璃,颜色一样。变的是内容自己——滚进条底下时一路变淡、同时糊开,越靠上越淡越糊:条的下沿处剩一半多,标题那一行的高度上隐约认得出有字,到窗口顶没了。过渡从窗口顶一直铺到条的下沿以下 {spacing.xxl};内容停在最上面时从过渡的末尾开始,第一行是完整的。对话窗口的顶栏与设置窗口的标题栏是同一种(2026-12-23 用户定)。
 
-**投影**只用来把玻璃和身后分开,不用来表达重要性:窗口级的卡是黑 50%、模糊 24、下移 10;浮在玻璃上的层的投影由系统的 Liquid Glass 自己画。
+**投影**只用来把玻璃和身后分开,不用来表达重要性:窗口级的卡是黑 50%(浅色下 25%)、模糊 24、下移 10;浮在玻璃上的层的投影由系统的 Liquid Glass 自己画。
 
 **要人确认的卡**(放行卡)也是这同一种玻璃,靠徽标、图标和一排按钮提醒人,不靠换底色。
 
@@ -364,8 +409,8 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 圆角只有五档,全部用连续曲率(SwiftUI 的 `.continuous`),大卡尤其要柔和。
 
-- {rounded.sm}(8):只有手机在用(小控件的默认圆角)。
-- {rounded.md}(12):任务卡、代码块、命令块、工具行。
+- {rounded.sm}(8):手机上小控件的默认圆角,Mac 上点开一步的那块浅底。
+- {rounded.md}(12):任务卡、代码块、命令块。
 - {rounded.lg}(16):消息气泡;下拉单里高亮的行(外壳的 24 减去内缩 8,与外壳同心)。
 - {rounded.xl}(24):浮在桌面上的小卡(状态浮窗、任务浮窗)、浮在玻璃上的输入卡片,以及从它弹出的下拉单——外壳与输入卡片一致。
 - {rounded.window}(30):窗口级的大卡(对话窗口、任务面板)。
@@ -375,13 +420,16 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 动效只用来交代状态变化:快,不弹跳,不循环(持续状态除外)。
 
-- **状态切换**({motion.state-change},200ms,缓入缓出):展开与收起一轮的过程、一个工具组,以及浮窗里工具列表增减一行时的过渡。
+- **状态切换**({motion.state-change},200ms,缓入缓出):展开与收起(一轮的过程、一个工具组、一张任务卡、一步),以及浮窗里工具列表增减一行时的过渡。
+- **开合只有一种做法**:箭头是同一个 `chevron.right`,展开时原地转 90 度,不换符号;它占一个 16pt 见方的固定格子。箭头、子行的淡入淡出、高度同一条曲线一起走,走到一半再点就从当下的位置接着走。同一排的字、徽标、按钮与它下面那一行,开合前、途中、之后横竖都不动;展开出来的内容只把下面的东西往下让,列表不跟着滚。小窗的高度与内容同步变。
 - **退场**({motion.surface-fade},350ms,缓入):状态浮窗空闲后淡出。缓动的意图:留在屏上的状态变化用对称曲线,离开屏上的元素加速。
 - **语音按钮**:从圆变成长条用弹簧(response 0.3,damping 0.8),这是唯一允许有一点弹性的地方。
-- **持续状态用符号动画,不用布局动画**:听写时声纹的跳动、思考时星芒的脉动、执行时齿轮的呼吸——都是 SF Symbols 自己的效果,不改变任何尺寸。状态浮窗里有测试盯着尺寸,加布局动画会让它失效。
+- **持续状态用符号动画,不用布局动画**:听写时声纹的跳动、思考时星芒的脉动——都是 SF Symbols 自己的效果,不改变任何尺寸。状态浮窗里有测试盯着尺寸,加布局动画会让它失效。
+- **扫光**:正在跑的那一步,动作的字上有一道亮从左扫到右,1.6 秒一遍(照 ZCode)。它是持续状态,可以循环;图标不动、不换成转圈,尺寸也不变。
+- **循环的只在屏上走**:扫光、「进行中」的三个点,窗口关掉、收起、被别的窗口完全盖住就停,一次都不重画;露出来接着走。
 - **控件的状态**({motion.micro-interaction},100ms,缓入缓出):控件悬停时叠上的那一层、按下的变淡、文字行字色的变化,都做个短淡入。小而局部的变化,比展开收起快一倍。
-- **不动的**:置顶、关闭这类开关没有过渡;各界面里还有不动的地方(自动滚动、浮窗出现),写在它们的界面说明里。
-- **尊重系统的「减少动态效果」**:开着的时候,状态切换与退场不加动画(时长归零),悬停与按下的小反馈也不加,声纹、星芒、齿轮这类表示持续状态的符号动画也停,只留静态的图标,「进行中」的三个点也不跳,工具行里正在跑的与语音按钮转写中的转圈换成静态的省略号;语音按钮的形变改成直接切换。语音按钮里随音量跳动的声纹条是音量表,不算在内,照旧。
+- **不动的**:置顶这类开关没有过渡;各界面里还有不动的地方(自动滚动、浮窗出现),写在它们的界面说明里。
+- **尊重系统的「减少动态效果」**:开着的时候,状态切换与退场不加动画(时长归零),悬停与按下的小反馈也不加,声纹、星芒这类表示持续状态的符号动画也停,只留静态的图标,「进行中」的三个点也不跳,工具行里正在跑的那一步不扫光、就是普通的字,语音按钮转写中的转圈换成静态的省略号;语音按钮的形变改成直接切换。语音按钮里随音量跳动的声纹条是音量表,不算在内,照旧。
 
 ## Voice & Content Strategy
 
@@ -399,23 +447,27 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 这一节只放能复用的原子组件:通用的,加上语音按钮、权限档选择器这类本领域特有的。某个界面由哪些组件拼成、各块怎么摆,不写在这里,按界面另有一份说明(见本节末尾)。
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
-- **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡,底是系统的 Liquid Glass(见「Elevation & Depth」第 2 层)。
-- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description},与名称同为一级色,主次靠字号分:10 号的二级色在 Liquid Glass 上读不清);选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
-- **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像;用户气泡下面挂来源标记({components.input-mark})。
-- **工具行与工具组({components.tool-row})**:对话里主 Agent 的工具行与任务卡上的步骤行是同一套,一行等宽字体,让人一眼看出这一步在做什么。
-  - **写什么**:状态图标 + 动作名 + 这一步的说明。动作名用人话(「终端」「打开应用」「看屏幕」),不露工具的内部名;说明依次取模型写的描述、命令或目标(应用名、文件名、要打的字),都没有才用工具名,放不下截断、悬停看全。
-  - **状态**:一步开始就有这一行(转圈),走完在原地变成绿勾或红叉,不另加一行。没成的(失败、退出码不是 0、被拒)在下面写原因;成了的不写结果。颜色只给图标,字不染色:没成的一行是红叉加正文白,别的是说明文字的灰。成败另写进读屏文字,不只靠图标与颜色。
-  - **点开**:先是真实命令,再是输出。描述只是模型的说法,审批卡上问的始终是真实命令。
-  - **工具组**:连着的工具不分类别并成一组(两行起),中间的文字、任务卡、提示行断组;默认收起,展开是逐条的行。还会接着长的组,组头写最近一步的动作名与说明;不再长了才换成统计(「已查阅 3 项,已调用工具 1 次」)。
-  - 点得到的高度不小于 20pt;点得开的行悬停时字亮到正文白。
-  - 做法参照两份文档:ZCode 的 `docs/ui/tool-display-rendering.md`(描述当标题、连续工具合组、组头随闭合换写法)与 DSH 的 `conversation-nodes/README.md`(说明从哪个参数取)。
-- **控件的状态**:凡是自绘的控件(胶囊按钮、权限档选择器、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可亮,悬停时字亮一档(说明文字的灰 → 正文白;平时几乎隐去的行只亮到说明文字的灰)。
-- **胶囊按钮**:一粒胶囊里的一个动作。放行({components.button-release})是绿字淡绿底,拒绝({components.button-refuse})是白字白阶底,始终允许({components.button-always})是琥珀字琥珀底;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。悬停见「控件的状态」。
-- **徽标**:一粒胶囊里的一个词。「待放行」是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
-- **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。标准档不抢眼(就是 {components.chip});自动放行档的字是橙的({components.chip-auto}),只读规划档的字是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。
-- **语音按钮**:一粒胶囊,空闲时是白阶底(手机的输入条里还没有字时,它是当前最主要的动作,实心白底、图标用页面底色;有了字让给发送,退回白阶底),录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动;转写中是 {components.voice-button-transcribing},点不了。
-- **发送按钮({components.button-send})**:有字可发时白阶提到最高;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰,点不了。
-- **图标按钮({components.icon-button})**:置顶、关闭、停止。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止)只有符号本身那么大,样子同它们。
+- **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡,底是系统的 Liquid Glass,比窗口的底亮一档(见「Elevation & Depth」第 2 层)。
+- **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description},与名称同为一级色,主次靠字号分:说明文字的颜色压在高亮的行上,深色下不到 4.5 比 1);选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
+- **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像。气泡下面有一行小字({components.input-mark}):用户的靠右,从左到右是「待处理」这类标记、「语音」、时间,用「·」隔开、不另起一行;回复的靠左,只有时间。来源标签行(定时、Webhook、任务结果)的时间接在标题后面;工具行、任务卡、提示行不写时间。正在写的回复先空着这一行,写完时间出来,不另占地方。
+- **消息的时间**:今天「14:32」,昨天「昨天 14:32」,今年更早「12月22日 14:32」,往年「2025年12月22日 14:32」;24 小时制,过了零点自己改。用户的话是收下的时刻,回复是写完的时刻;读不到就不写。
+- **工具行与工具组({components.tool-row})**:对话里主 Agent 的工具行、任务卡与任务小窗里的步骤行是同一套,一步一行,照 ZCode(2026-12-24 用户定)。
+  - **写什么**:工具图标 + 动作 + 这一步的说明。说明依次取模型写的描述、真实命令或目标(应用名、文件名、要打的字),都没有才用工具名;放不下截断、悬停看全。有命令可写的,不许只剩动作。
+  - **结果由行首的动作自己说**:在跑「正在执行」,成了「已执行」,出错「执行失败」,没跑就被拦下「未执行」。别的工具同一规律:「正在打开应用」「已打开应用」「打开应用失败」「未执行 打开应用」;认不出的工具(MCP)是「已调用 server / 工具」。失败 = 工具报错、超时、命令的退出码不是 0;未执行 = 命令太长、用户拒绝、挂钩拦下、同样的调用重复这些没跑就被拦的。只读的查找命令(rg、grep 这类)退出 1 又没有任何输出是「已执行」,行尾写「无结果」;判不准的一律算失败。
+  - **颜色与图标**:动作是说明文字的灰、中等字重,说明再淡一档(仍过 4.5 比 1)。图标是工具自己的 SF Symbol,在跑时不换;在跑的那一步动作扫光(见「Motion & Micro-interaction」)。行尾只给执行失败与未执行留一个红叉;成了的不打勾,字不染色,结果不重复写。读屏念的也是这一句。
+  - **点开**:一小块浅底({components.tool-step-detail}),依次是它当时说的那句话(有才写)、真实命令、输出;失败的原因也在这里看。描述只是模型的说法,审批卡上问的始终是真实命令。
+  - **工具组**:连着的工具不分类别并成一组(两行起),中间的文字、任务卡、提示行断组;默认收起,展开是逐条的行,左边一条 1pt 的细线对着组头图标的中线。还会接着长的组,组头写最近一步;不再长了才换成统计。
+  - **统计**:「已查阅 3 项,已执行 2 命令」,还在跑的不写「已」。跑命令与操作电脑算「执行」,看屏幕、读图、查应用、找控件、翻记录、读技能算「查阅」。没跑就被拦下的不算进去,另写「1 条未执行」。
+  - 超过 16 步先显示最近 16 步,上面一行「前面还有 N 步」,点了全展开。
+  - 点得到的高度不小于 20pt;点得开的行悬停时字提到主色。
+  - 做法参照 ZCode 的 `docs/ui/tool-display-rendering.md`(描述当标题、连续工具合组、组头随闭合换写法)与 DSH 的 `conversation-nodes/README.md`(说明从哪个参数取)。手机上的工具行与步骤行还是「动作名 + 说明」的旧写法。
+- **控件的状态**:凡是自绘的控件(胶囊按钮、权限档选择器、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可叠,悬停时字从说明文字的灰提到主色;点得到的高度不小于 20pt。「正选中着」的(指点工具栏里装填的工具、置顶)不只靠明暗:图标换成实心的,读屏也念得出。
+- **胶囊按钮**:一粒胶囊里的一个动作。字都是主色,颜色给图标和淡底:放行({components.button-release})是绿图标淡绿底,拒绝({components.button-refuse})是主色图标加填充底,始终允许({components.button-always})是琥珀图标琥珀淡底;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。悬停见「控件的状态」。
+- **徽标**:一粒胶囊里的一个词,字是主色,颜色在淡底上。「待放行」(前面多一个琥珀色的举手图标)是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。
+- **权限档选择器**:一个标准的下拉选择器(select),不是徽标——与同一排的语音按钮、发送按钮等高(30pt),里面是当前档的图标、名字与箭头;点开是下拉单,开着时保持悬停的样子。颜色只给图标:标准档不抢眼,图标是说明文字的灰({components.chip});自动放行档的图标是橙的({components.chip-auto}),只读规划档的是蓝的({components.chip-readonly})——离开了标准档就用颜色提醒。「颜色只给图标」是 Mac 的规则;手机的胶囊没有图标,颜色给字(见「Mobile (Android)」的「状态的字色」)。
+- **语音按钮**:一粒胶囊,空闲时是填充底(手机的输入条里还没有字时,它是当前最主要的动作,实心白底、图标用页面底色;有了字让给发送,退回白阶底),录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动(压在录音色上,深浅两种外观都是白的);转写中是 {components.voice-button-transcribing},点不了。
+- **发送按钮({components.button-send})**:有字可发时底提到最实的一档;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰(Mac 上比说明文字更淡),点不了。
+- **图标按钮({components.icon-button})**:置顶、停止。关窗口不用它:窗口左上角是系统的关闭键,不自己画(苹果规范 `windows.md › Best practices`)。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止、模型限额的小箭头)点击区 20×20,正好是一行的高,不把那一行撑高;苹果规范给 macOS 的下限就是 20×20(`accessibility.md › Mobility`)。
 - **状态点**:一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
 - **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 {typography.icon-xs}、{typography.icon-sm}、{typography.icon-md}、{typography.icon-lg} 里选。
 
@@ -432,9 +484,11 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 ## Do's and Don'ts
 
 - **要**保证玻璃最浅处(卡顶)的字在亮色的桌面上也读得清——它浮在用户的桌面上,桌面是不受控的。
-- **要**用白色的不透明度分主次:越重要越白、越实。
+- **要**用同一种颜色的浓淡分主次:越重要越实。
+- **要**在深浅两种外观下都看过再算完;颜色从系统语义色取,不写死。
+- **不要**给字染状态色:颜色给图标、圆点、淡底。
 - **不要**给玻璃染色:不要暖色、粉色、紫色的卡底。
-- **不要**在系统的 Liquid Glass 上再叠颜色、描边或投影,也不要在玻璃面与 Liquid Glass 之外添第三种玻璃。
+- **不要**在 Liquid Glass 上再叠颜色或描边;唯一的例外是压的那层中性色(`GlassCard`、`WindowGlass` 与 `RaisedGlassCard` 里画好了)。界面代码里不写系统材质(`.ultraThickMaterial` 这一族),有测试守着。
 - **不要**在条的下沿画分割线,也不要给条衬玻璃、材质或底色(会亮出一条灰带):条与内容之间靠内容自己变淡、糊开。
 - **不要**把琥珀用在声音与「需要你」以外的地方。琥珀越多,它亮起时越没人看。
 - **不要**在刻度之外新造圆角、字号、描边;不要用实心色块当按钮的底。
@@ -443,9 +497,9 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 ## Mobile (Android)
 
-人不在 Mac 前时,手机上的 Vela 看着它干活、替它放行(ADR-0036)。手机照这份文件画,不另起一套风格:同一种墨玻璃、同一盏琥珀、同一套用词。这一节只写上面的原则在手机上怎么兑现、哪些不适用;手机上各个界面怎么拼,写在各自的界面说明里。
+人不在 Mac 前时,手机上的 Vela 看着它干活、替它放行(ADR-0036)。手机照这份文件画,不另起一套风格:同一种玻璃(固定深色的那一面)、同一盏琥珀、同一套用词。这一节只写上面的原则在手机上怎么兑现、哪些不适用;手机上各个界面怎么拼,写在各自的界面说明里。
 
-**令牌两端共用**:文件头的令牌是两端唯一的出处。同一次生成产出 Mac 的 `Sources/StatusSurface/DesignTokens.swift` 与手机的 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(纯 Kotlin 常量,Compose 主题在它上面包一层),都不要手改。只给手机的令牌带 `mobile` 记号,只进手机那份,现在有两样:字号档(`typography.mobile-*`,手机读的距离和习惯与 Mac 不同)和玻璃面身后的底色({colors.mobile.backdrop},Mac 身后是用户的桌面,用不着它)。再要一档只在手机上用的,同样先加进文件头并写明理由。界面代码只引用令牌,不写死数值。
+**令牌两端共用**:文件头的令牌是两端唯一的出处。同一次生成产出 Mac 的 `Sources/StatusSurface/DesignTokens.swift` 与手机的 `android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt`(纯 Kotlin 常量,Compose 主题在它上面包一层),都不要手改。只给手机的令牌带 `mobile` 记号,只进手机那份,现在有两样(反过来,`colors.mac.*` 只给 Mac,不进手机那份):字号档(`typography.mobile-*`,手机读的距离和习惯与 Mac 不同)和玻璃面身后的底色({colors.mobile.backdrop},Mac 身后是用户的桌面,用不着它)。再要一档只在手机上用的,同样先加进文件头并写明理由。界面代码只引用令牌,不写死数值。
 
 **单位**:文件头的 px 就是 Mac 上的 pt;圆角、间距、描边、点击区,连同正文里写的 pt,在手机上都是 1pt 读作 1dp。字号例外,见下一条。
 
@@ -453,11 +507,13 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **玻璃面身后:纯黑**。Mac 上玻璃浮在用户的桌面上;手机的页面铺满全屏,玻璃面身后是纯黑({colors.mobile.backdrop},页面的底就是 {components.mobile-page})。黑上再叠压暗的渐变看不出来,所以手机上的层次不靠压暗,靠白阶与细边:浮层、气泡、工具行照样叠 {colors.fill} 到 {colors.fill-emphasis} 的白阶,带 {colors.glass.edge} 的细边。身后固定是黑,不用在亮、暗两种桌面上分别看。
 
-**墨玻璃**:还是「Elevation & Depth」那一张方子、那三层,换成手机上的零件——
+**墨玻璃**:还是「Elevation & Depth」那三层。Mac 的玻璃面是系统的 Liquid Glass,手机上没有,用自己的零件——
 
 1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开,半径 20dp。更早的系统没有模糊,退成半透明:叠色、边与光照旧,只是不糊;浮层底下另带一道从透明到页面底色({colors.mobile.backdrop})的短渐变,内容滚进去时渐渐没入——顶上一道,输入条下一道更深,高度都从间距刻度推。
 2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
-3. **固定深色**:不跟随系统的浅色模式。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
+3. **固定深色**:不跟随系统的浅色模式,颜色用文件头 `colors` 的固定值,叠色是 {colors.glass.shade-top} 到 {colors.glass.shade-bottom}。第三级文字仍在用。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
+
+**状态的字色**:底固定是深的,状态的字照旧与图标同色。「Colors」的「字不染色」,连同「Components」里胶囊按钮、徽标、权限档选择器几条的「字是主色」「颜色只给图标」,都只管 Mac;那几个组件条目里的字色也是 Mac 的。手机上:放行的字是 {colors.green},始终允许与「待放行」是 {colors.amber},「已派」「进行中」是 {colors.blue},「完成」是 {colors.green},「失败」是 {colors.red},拒绝是 {colors.primary};权限档胶囊与面板里的档名,标准档是 {colors.primary},自动放行档是 {colors.orange},只读规划档是 {colors.blue}。
 
 **次级页的页头**:从对话页进去的页(连接状态、任务看板、卡详情、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
 
@@ -474,4 +530,4 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **悬停与悬停提示**:图标按钮按了会怎样,写进它的无障碍说明里,读屏念得出来。
 - **窗口级的大卡**:手机的页面铺满全屏,没有卡边,{rounded.window} 与窗口的投影不用;浮层、下拉单、气泡这些卡照各自的圆角与投影。手机的命令弹窗圆角仍是 {rounded.md}、说明仍是 {colors.text-secondary},没有跟着 Mac 的下拉单改(2026-12-23)。
 - **置顶、菜单栏、全局热键、状态浮窗**:都是 Mac 桌面上的东西。
-- **`.ultraThinMaterial`、Liquid Glass 与连续曲率圆角(`.continuous`)**:SwiftUI 的零件;手机上用系统的模糊与 Compose 的普通圆角兑现,不为它们引库。
+- **Liquid Glass 与连续曲率圆角(`.continuous`)**:SwiftUI 的零件;手机上用系统的模糊与 Compose 的普通圆角兑现,不为它们引库。

@@ -87,21 +87,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true // 顶栏下沿没有线也靠它(ADR-0027 第 11 节)
         window.titlebarSeparatorStyle = .none
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(button)?.isHidden = true // 关闭按钮由卡片右上角提供
-        }
+        CardWindowKeys.install(in: window)
         window.standardWindowButton(.zoomButton)?.isEnabled = false // 隐藏的标题栏区域双击不再铺满屏幕
         // 透明窗口:圆角卡片与底色由 SwiftUI 画,阴影跟着卡片轮廓
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
         window.isMovableByWindowBackground = true
-        window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
-                               onClose: { [weak window] in window?.performClose(nil) }, taskActions: taskActions,
-                               permissions: permissions, composerMenu: composerMenu, clocks: clocks)
-        window.contentView = NSHostingView(rootView: content)
+                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks)
+        window.contentView = NSHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)
@@ -155,6 +151,46 @@ final class ChatPinModel: ObservableObject {
         isPinned.toggle()
         defaults.set(isPinned, forKey: Self.key)
         onChange?(isPinned)
+    }
+}
+
+/// 玻璃卡窗口(对话窗口、任务面板、任务小窗)左上角的系统关闭键。
+/// 系统默认把它摆在离左、上各 9 的地方,贴着卡片的大圆角。挂一条空的工具栏,标题栏就是工具栏窗口那种高的,
+/// 键离左、上各 19,与设置窗口同一个位置;由系统自己摆,改大小、换标题都不用管(自己挪的话,一改大小就被系统摆回去)
+@MainActor
+enum CardWindowKeys {
+    /// 标题行的内容从这里往右排:关闭键的右沿(19 + 14)再空 12
+    static let contentLeading: CGFloat = 45
+
+    static func install(in window: NSWindow) {
+        let bar = NSToolbar()
+        bar.displayMode = .iconOnly // 默认带文字的样式把标题栏撑得更高,盖住底下的置顶键(macOS 27.3 实测)
+        bar.allowsDisplayModeCustomization = false // 也不让右键切回那种样式
+        window.toolbar = bar
+        window.toolbarStyle = .unified
+        // 这几扇都不能最小化(见 makeWindow),铺满屏幕也没有意义:另两个键不出
+        for button in [NSWindow.ButtonType.miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
+    }
+}
+
+/// 玻璃卡窗口里最外面的一层:内容从左上角摆起,铺满整扇窗;窗口最小能到多大只听 `minSize`(连标题栏的高在内)。
+/// 承载视图会照「内容的最小高 + 标题栏的高」去撑窗口。挂上工具栏、标题栏变高之后,步骤少的小窗底下就空一截;
+/// 套上这一层,里面的内容撑不动它,这一层自己报的先减掉标题栏的高,加回去正好是 `minSize`。
+/// 不要改用 safeAreaRegions = []:在正常运行的应用里,窗口每排一遍版长一截标题栏的高,一直长到满屏,
+/// 单元测试照不出来(macOS 27.3 实测)
+struct CardWindowRoot<Content: View>: View {
+    private let minSize: CGSize
+    private let content: Content
+
+    /// 要在 `CardWindowKeys.install` 之后建:那时标题栏才是最后的高
+    init(in window: NSWindow, minSize: NSSize, @ViewBuilder content: () -> Content) {
+        let bar = window.frame.height - window.contentLayoutRect.height
+        self.minSize = CGSize(width: minSize.width, height: minSize.height - bar)
+        self.content = content()
+    }
+
+    var body: some View {
+        GeometryReader { _ in content }.frame(minWidth: minSize.width, minHeight: minSize.height)
     }
 }
 

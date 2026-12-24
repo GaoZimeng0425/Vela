@@ -196,7 +196,7 @@ struct StatusPanelControllerTests {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
 
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
 
         // 工厂按 request 建窗(默认穿透),建好后必须立即改成可点
         #expect(factory.requests[0].ignoresMouseEvents)
@@ -209,7 +209,7 @@ struct StatusPanelControllerTests {
         var decisions: [Bool] = []
         controller.onGateDecision = { decisions.append($0) }
 
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         controller.model.approveAction?()
 
         #expect(decisions == [true])
@@ -223,7 +223,7 @@ struct StatusPanelControllerTests {
         controller.onGateDecision = { decisions.append($0) }
 
         controller.show(.thinking(detail: ""))
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         #expect(factory.panels[0].ignoredMouseEvents.last == false)
         controller.model.denyAction?()
 
@@ -236,32 +236,74 @@ struct StatusPanelControllerTests {
         let controller = makeController(factory: factory)
         var alwaysCount = 0
         controller.onGateAlways = GateAlwaysOption(scope: "命令头「git status」") { alwaysCount += 1 }
-        controller.show(.executing(label: "执行命令?\ngit status -s", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\ngit status -s")))
         // 范围说明跟着按钮到了浮窗上:显示的是整条命令,记住的只是命令头
         #expect(controller.model.alwaysOption?.scope == "命令头「git status」")
         controller.model.alwaysOption?.choose()
         #expect(alwaysCount == 1)
-        // 点过先收起按钮(范围说明不再显示);这一项本身等放行中心回话时才清,与放行/取消按钮一个节奏
-        #expect(!controller.model.showGateButtons)
+        // 点过按钮就失效:连点第二下不再作数
+        #expect(!controller.model.gateOpen)
+        controller.model.alwaysOption?.choose()
+        #expect(alwaysCount == 1)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
         // 没有这一项时按钮与范围说明都不出
         controller.onGateAlways = nil
-        controller.show(.executing(label: "执行命令?\ngit status; rm -rf ~", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\ngit status; rm -rf ~")))
         #expect(controller.model.alwaysOption == nil)
     }
 
-    @Test func idleWithdrawsGateButtons() {
+    @Test("交回空闲(超时、别处答了):按钮马上失效、鼠标穿透;卡的样子留到淡没,不闪成另一种")
+    func idleClosesGateAndKeepsLook() {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
-        controller.onGateAlways = GateAlwaysOption(scope: "快捷指令「倒计时」") {}
+        var answers = 0
+        controller.onGateDecision = { _ in answers += 1 }
+        controller.onGateAlways = GateAlwaysOption(scope: "快捷指令「倒计时」") { answers += 1 }
 
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         controller.show(.idle)
 
-        #expect(!controller.model.showGateButtons)
-        #expect(controller.model.approveAction == nil)
-        #expect(controller.model.denyAction == nil)
-        #expect(controller.model.alwaysOption == nil)
+        #expect(!controller.model.gateOpen)
+        controller.model.approveAction?()
+        controller.model.denyAction?()
+        controller.model.alwaysOption?.choose()
+        #expect(answers == 0)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
+        #expect(controller.model.form == .approvalCard)
+        #expect(controller.model.alwaysOption?.scope == "快捷指令「倒计时」")
+    }
+
+    @Test("放行、始终允许之后浮窗直接收起:不等 5 秒;淡没了再清场")
+    func answeredGateFadesAtOnce() {
+        for always in [false, true] {
+            let scheduler = ManualScheduler()
+            let factory = FakePanelFactory()
+            let controller = makeController(scheduler: scheduler, factory: factory)
+            // 放行中心收到回答就交回空闲
+            controller.onGateDecision = { [weak controller] _ in controller?.show(.idle) }
+            controller.onGateAlways = GateAlwaysOption(scope: "命令头「ls」") { [weak controller] in controller?.show(.idle) }
+            controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
+            if always { controller.model.alwaysOption?.choose() } else { controller.model.approveAction?() }
+            scheduler.advance(by: 0)
+            #expect(factory.panels[0].fadeOutCount == 1)
+            #expect(controller.model.text == "执行命令?\nls")
+            factory.panels[0].completeFades()
+            #expect(!factory.panels[0].isVisible)
+            #expect(controller.model.text == "")
+        }
+    }
+
+    @Test("几件一起等放行:写件数,没有按钮,点击落到底下的应用")
+    func severalApprovalsHaveNoButtons() {
+        let factory = FakePanelFactory()
+        let poller = FakePointerPoller()
+        let controller = makeController(factory: factory, poller: poller)
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
+        controller.show(.awaitingApproval(.several(count: 2)))
+        #expect(controller.model.form == .approvalCount)
+        #expect(controller.model.text == "2 件在等放行:在对话窗口里处理")
+        #expect(!controller.model.gateOpen)
+        #expect(!poller.isRunning)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 
@@ -272,7 +314,7 @@ struct StatusPanelControllerTests {
 
         controller.show(.thinking(detail: ""))
         #expect(!poller.isRunning)
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         #expect(poller.isRunning)
         // 卡片位置不知道(假面板没上窗口):按可点处理
         poller.tick()
@@ -281,7 +323,7 @@ struct StatusPanelControllerTests {
         #expect(!poller.isRunning)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
 
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         #expect(poller.isRunning)
         controller.show(.idle)
         #expect(!poller.isRunning)
@@ -294,7 +336,7 @@ struct StatusPanelControllerTests {
         let card = NSRect(x: 100, y: 100, width: 200, height: 80)
         let controller = makeController(factory: factory, poller: poller, pointer: pointer,
                                         cardHit: { card.contains($0) })
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         let panel = factory.panels[0]
         #expect(panel.ignoredMouseEvents.last == false) // 出按钮:先整块可点
 
@@ -324,12 +366,12 @@ struct StatusPanelControllerTests {
         let model = CaptionModel()
         let measured = CGRect(x: 1, y: 2, width: 3, height: 4)
         model.cardFrame = measured
-        model.showGateButtons = true
+        model.gateOpen = true
         #expect(model.cardFrame == .zero) // 换形状:旧位置作废,量到前整块可点
         model.cardFrame = measured
-        model.showGateButtons = true // 值没变:不作废
+        model.gateOpen = true // 值没变:不作废
         #expect(model.cardFrame == measured)
-        model.showGateButtons = false
+        model.gateOpen = false
         #expect(model.cardFrame == .zero)
     }
 
@@ -576,7 +618,7 @@ struct StatusPanelControllerTests {
         #expect(StatusPanelController.startsSession(.idle, .speaking(text: "x")))
         #expect(StatusPanelController.startsSession(.error("e"), .thinking(detail: "")))
         #expect(!StatusPanelController.startsSession(.error("e"), .error("f")))
-        #expect(!StatusPanelController.startsSession(.thinking(detail: ""), .executing(label: "x", awaitingApproval: true)))
+        #expect(!StatusPanelController.startsSession(.thinking(detail: ""), .awaitingApproval(.one(reason: "x"))))
     }
 
     @Test func narrowerScreenRestartsWidthFloor() {

@@ -73,7 +73,7 @@ struct AgentConfigForm: View {
             } header: {
                 Text("Agent")
             } footer: {
-                Text("一个 agent 一个文件,放在 ~/.vela/agents。与内建的同名就覆盖它:文件里只写在这里改过的项,其余沿用内建。")
+                SectionFooter("一个 agent 一个文件,放在 ~/.vela/agents。与内建的同名就覆盖它:文件里只写在这里改过的项,其余沿用内建。")
             }
             problems(model.agents.problems, titled: "agents 目录里有文件没采用",
                      note: "这些文件没采用:覆盖内建的用回内建的,新定义的不出现。改好文件后点下面的「重新加载」。") {
@@ -92,14 +92,14 @@ struct AgentConfigForm: View {
                     Text(model.skills.directoryExists
                         ? "还没有 skill。添加后,agent 就能在自己的配置里引用它。"
                         : "还没有 skill:~/.vela/skills 目录还不存在,添加第一个时会建。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
                 Button("添加 skill…") { editor = .skill }
                     .disabled(model.saving)
             } header: {
                 Text("skill")
             } footer: {
-                Text("一份 markdown 指令文档,放在 ~/.vela/skills:开头写名字与一句说明,正文是要照做的做法。"
+                SectionFooter("一份 markdown 指令文档,放在 ~/.vela/skills:开头写名字与一句说明,正文是要照做的做法。"
                     + "正文在自己的编辑器里改,改完点「重新加载」。")
             }
             problems(model.skillProblems, titled: "有 skill 没加载成", note: "改好文件后点下面的「重新加载」。")
@@ -113,7 +113,7 @@ struct AgentConfigForm: View {
                 }
                 if model.mcp.config.servers.isEmpty {
                     Text("还没有 MCP server。添加后,agent 能挂上它的工具,钩子规则也能调它。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
                 Button("添加 MCP server…") { editor = .server(nil) }
                     .disabled(model.saving)
@@ -123,7 +123,7 @@ struct AgentConfigForm: View {
             } header: {
                 Text("MCP server")
             } footer: {
-                Text("定义在 ~/.vela/mcp.json。本地的由 Vela 拉起进程,远程的是一个 HTTP 地址;"
+                SectionFooter("定义在 ~/.vela/mcp.json。本地的由 Vela 拉起进程,远程的是一个 HTTP 地址;"
                     + "在这里填的、认得出是密钥的存进钥匙串,文件里只留记号;认不出的仍写在文件里。")
             }
             problems(model.mcpProblems, titled: "mcp.json 没有采用",
@@ -138,14 +138,14 @@ struct AgentConfigForm: View {
                 }
                 if model.hooks.config.rules.isEmpty {
                     Text("还没有钩子规则。添加后,循环走到那个时刻时,调一个 MCP 工具或跑一条命令。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
                 Button("添加钩子规则…") { editor = .rule(nil) }
                     .disabled(model.saving)
             } header: {
                 Text("钩子规则")
             } footer: {
-                Text("定义在 ~/.vela/hooks.json。主 Agent 下一轮开头、干活 Agent 下一件任务开工时按新表挂上。")
+                SectionFooter("定义在 ~/.vela/hooks.json。主 Agent 下一轮开头、干活 Agent 下一件任务开工时按新表挂上。")
             }
             problems(model.hookProblems, titled: "hooks.json 没有采用",
                      note: "上面显示的是上一份有效的规则;在这里保存会覆盖这个文件。")
@@ -153,14 +153,12 @@ struct AgentConfigForm: View {
             if !model.failures.isEmpty {
                 Section {
                     ForEach(Array(model.failures.enumerated()), id: \.offset) { _, failure in
-                        Text(failure)
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(DesignTokens.Colors.red)
+                        Warning(failure)
                     }
                 } header: {
                     Text("没有改成")
                 } footer: {
-                    Text("文件没有动。")
+                    SectionFooter("文件没有动。")
                 }
             }
 
@@ -171,13 +169,13 @@ struct AgentConfigForm: View {
                     if let summary = model.reloadSummary {
                         Text(summary)
                             .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SurfaceColors.secondaryText)
                             .lineLimit(4)
                             .textSelection(.enabled)
                     }
                 }
             } footer: {
-                Text("在界面上保存后立刻生效。文件也都可以手改:改了 agent 的配置或 skill 之后点「重新加载」,"
+                SectionFooter("在界面上保存后立刻生效。文件也都可以手改:改了 agent 的配置或 skill 之后点「重新加载」,"
                     + "与对话窗口里的 /reload 相同。")
             }
         }
@@ -207,15 +205,13 @@ struct AgentConfigForm: View {
         if !list.isEmpty {
             Section {
                 ForEach(Array(list.enumerated()), id: \.offset) { _, problem in
-                    Text(problem)
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(DesignTokens.Colors.red)
+                    Warning(problem)
                 }
                 extra()
             } header: {
                 Text(title)
             } footer: {
-                Text(note)
+                SectionFooter(note)
             }
         }
     }

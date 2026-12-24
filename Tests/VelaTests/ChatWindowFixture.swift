@@ -56,6 +56,34 @@ enum ChatWindowFixture {
         return try await body(controller, window)
     }
 
+    /// 系统的关闭键在窗口里的位置(原点在窗口左上角);没有、藏着或点不了就是 nil
+    static func closeButton(in window: NSWindow) -> CGRect? {
+        window.contentView?.layoutSubtreeIfNeeded()
+        guard let button = window.standardWindowButton(.closeButton), !button.isHidden, button.isEnabled else { return nil }
+        let frame = button.convert(button.bounds, to: nil)
+        return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    /// 左上角的一粒圆键离卡片的圆角(与两条边)最近还有多远;负的就是被切到了
+    static func cornerClearance(of key: CGRect, radius: CGFloat) -> CGFloat {
+        let edges = min(key.minX, key.minY)
+        guard key.midX < radius, key.midY < radius else { return edges }
+        return min(edges, radius - hypot(radius - key.midX, radius - key.midY) - key.width / 2)
+    }
+
+    /// 把窗口硬改到比最小还小,返回排完版之后被撑回多大。
+    /// 撑回的高与给定的最小高对不上,就是标题栏的高没算对:少算的那种(safeAreaRegions = []),在正常运行的应用里
+    /// 每排一遍版长一截,一直长到满屏。长高本身在测试进程里不出现(真的跑起 NSApp 也不出现),只能守这一条
+    static func squeezed(_ window: NSWindow) async -> NSSize {
+        window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 200, height: 60)), display: true)
+        for _ in 0..<5 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.layoutIfNeeded()
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } // 排到后面才改窗口的也等到
+        }
+        return window.frame.size
+    }
+
     struct NoList: Error {}
 
     /// 消息列表看得见的那一块(铺满整扇窗口),给离屏出图用。不拿整扇窗口出图:玻璃离屏画不出来,

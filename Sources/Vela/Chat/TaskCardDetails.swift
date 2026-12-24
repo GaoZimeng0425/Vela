@@ -2,43 +2,94 @@ import Session
 import StatusSurface
 import SwiftUI
 
-/// 一件任务摊开的那一片:任务说明、用量、一步一行、结论或失败原因。任务卡与任务小窗共用这一套行
+/// 一件任务摊开的那一片:一步一行、任务说明(标题写不全时)、用量、结论或失败原因。任务卡与任务小窗共用这一套行
 struct TaskCardDetails: View {
     let taskID: String
     let entry: ChatFeed.TaskEntry?
     let actions: ChatTaskActions
     @ObservedObject var usageFeed: TaskUsageFeed = .shared
-    /// 任务小窗的标题写得全时不再写一遍
+    /// 标题写得全时不再写一遍
     var showsInstruction = true
-    /// 点开、收起某一步的时候说一声(第几步、点开没有)。任务小窗借它停住,不把正在看的输出顶走
-    var onStepExpansionChange: ((Int, Bool) -> Void)?
+    /// 任务小窗停在最新一步,说明与用量写在步骤上面;卡上步骤紧接在统计下面,说明与用量写在步骤下面
+    var stepsLast = false
+    /// 点开、收起某一处的时候说一声(见 TaskStepList)
+    var onExpansionChange: (String, Bool) -> Void = { _, _ in }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if showsInstruction, let instruction = entry?.instruction {
-                Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            if let usage = usageFeed.usageByTask[taskID] {
-                Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
-            }
-            // 步骤只往后加、不挪位置,拿第几步当身份
-            ForEach(Array((entry?.steps ?? []).enumerated()), id: \.offset) { index, step in
-                TaskStepLine(step: step, journalID: entry?.journalID, load: actions.stepDetail, loadUsage: actions.stepUsage) {
-                    onStepExpansionChange?(index, $0)
+        VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
+            if stepsLast {
+                about
+                steps
+                outcome
+            } else {
+                // 卡上:步骤是统计那一行的子行,左边有线;其余的与步骤的左缘对齐
+                let hasSteps = entry?.steps.isEmpty == false
+                if hasSteps { steps.modifier(ActivityRail()) }
+                Group(subviews: Group { about; outcome }) { rest in
+                    if !rest.isEmpty {
+                        VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) { rest }
+                            .padding(.leading, ActivityMetrics.childInset)
+                            .padding(.top, hasSteps ? DesignTokens.Spacing.sm : 0) // 与最后一步隔开一档,看着不像又一步
+                    }
                 }
             }
+        }
+    }
+
+    private var steps: some View {
+        TaskStepList(steps: entry?.steps ?? [], journalID: entry?.journalID, actions: actions, onExpansionChange: onExpansionChange)
+    }
+
+    /// 结论、失败原因
+    @ViewBuilder
+    private var outcome: some View {
+        Group {
             if let conclusion = entry?.conclusion {
                 Text(conclusion).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
             }
             if let failure = entry?.failure {
                 // 状态颜色只给图标,字不染色
                 HStack(alignment: .firstTextBaseline, spacing: ActivityMetrics.iconGap) {
-                    Image(systemName: "xmark.circle.fill").font(DesignTokens.Typography.iconSm).foregroundStyle(DesignTokens.Colors.red)
-                        .accessibilityLabel("没做成")
+                    Image(systemName: "xmark.circle.fill").font(DesignTokens.Typography.iconSm).foregroundStyle(SurfaceColors.red)
+                        .accessibilityLabel(entry?.stage.title ?? "失败")
                     Text(failure).font(DesignTokens.Typography.body).foregroundStyle(.primary).textSelection(.enabled)
                 }
             }
+            // 刚派出去的:点开也要看得出点开了
+            if entry?.steps.isEmpty != false, entry?.conclusion == nil, entry?.failure == nil {
+                Text("还没有步骤").font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.secondaryText)
+            }
         }
+    }
+
+    @ViewBuilder
+    private var about: some View {
+        if showsInstruction, let instruction = entry?.instruction {
+            Text(instruction).font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.secondaryText).textSelection(.enabled)
+        }
+        if let usage = usageFeed.usageByTask[taskID] {
+            Text(TaskUsageLine.text(usage)).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
+        }
+    }
+}
+
+/// 一行字,放不下就截断,并说一声截没截断。排版不会说自己截没截断,拿不受宽度限制的同一行字量一遍来比
+struct CutText: View {
+    let text: String
+    let font: Font
+    let onCut: (Bool) -> Void
+    @State private var shown: CGFloat = 0
+    @State private var full: CGFloat = 0
+
+    var body: some View {
+        Text(text).font(font).lineLimit(1).truncationMode(.tail)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shown = $0 }
+            .background(alignment: .leading) {
+                Text(text).font(font).lineLimit(1).fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { full = $0 }
+                    .hidden()
+            }
+            .onChange(of: shown > 0 && full > shown + 0.5) { onCut($1) }
     }
 }
 
@@ -50,12 +101,16 @@ struct TaskStopButton: View {
 
     var body: some View {
         if let stop, let entry, !entry.stage.isFinished {
-            // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);圆底贴着符号画,不给 28pt 的点击区——会把收起行撑高
-            Button { stop(taskID) } label: { Image(systemName: "stop.circle") }
-                .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(.secondary)
-                .help("停止这件任务")
-                .accessibilityLabel("停止任务 \(taskID)")
+            // 与置顶、关闭同一副悬停样子(DESIGN.md「图标按钮」);点击区 20×20,正好是收起行的高,给 28pt 会把它撑高
+            Button { stop(taskID) } label: {
+                Image(systemName: "stop.circle")
+                    .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CapsuleButtonStyle())
+            .foregroundStyle(SurfaceColors.secondaryText)
+            .help("停止这件任务")
+            .accessibilityLabel("停止任务 \(taskID)")
         }
     }
 }

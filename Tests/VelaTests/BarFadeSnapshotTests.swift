@@ -49,32 +49,36 @@ struct BarFadeSnapshotTests {
     @Test("设置窗口留影", arguments: ["white", "black"], [false, true])
     func shootSettings(behind: String, scrolled: Bool) async throws {
         _ = NSApplication.shared
-        let policy = NSApp.activationPolicy()
-        defer { NSApp.setActivationPolicy(policy) } // 设置窗口一出来就把应用切成普通应用
+        let window = Self.settingsWindow()
+        defer { window.close() }
+        try await WindowSnapshot.shoot(window, behind: behind, as: scrolled ? "settings" : "settings-top") {
+            #expect(await TestWaits.untilOnMain { (Self.page(in: window)?.documentView?.frame.height ?? 0) > 1000 })
+            // 「思考中」那一段的说明正好压在标题后面
+            guard scrolled, let page = Self.page(in: window) else { return }
+            page.contentView.scroll(to: NSPoint(x: 0, y: 380))
+            page.reflectScrolledClipView(page.contentView)
+        }
+    }
+
+    /// 停在 `page` 那一页的设置窗口
+    static func settingsWindow(at page: SettingsPage = .preview) -> NSWindow {
         // 只登记默认值,不落盘,也就不用删:截完再删的话,还活着的设置页会跟着跳到热键页,那一页要读应用的环境
-        UserDefaults.standard.register(defaults: [SettingsWindow.pageKey: SettingsPage.preview.rawValue])
+        UserDefaults.standard.register(defaults: [SettingsWindow.pageKey: page.rawValue])
         let host = NSHostingController(rootView: SettingsView())
         host.sceneBridgingOptions = .toolbars
         let window = NSWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         // 真的窗口场景里系统自己做的三样,手工建的窗口不做或时有时无:标题;带工具栏;藏掉工具栏的底,标题栏就是透明的
-        window.title = SettingsPage.preview.title
+        window.title = page.title
         window.toolbar = NSToolbar()
         window.titlebarAppearsTransparent = true
         window.setContentSize(NSSize(width: 720, height: 520))
-        defer { window.close() }
-        try await WindowSnapshot.shoot(window, behind: behind, as: scrolled ? "settings" : "settings-top") {
-            #expect(await TestWaits.untilOnMain { (page(in: window)?.documentView?.frame.height ?? 0) > 1000 })
-            // 「思考中」那一段的说明正好压在标题后面
-            guard scrolled, let page = page(in: window) else { return }
-            page.contentView.scroll(to: NSPoint(x: 0, y: 380))
-            page.reflectScrolledClipView(page.contentView)
-        }
+        return window
     }
 
     /// 右边那一页的滚动视图(左边还有侧栏的)
-    private func page(in window: NSWindow) -> NSScrollView? {
+    static func page(in window: NSWindow) -> NSScrollView? {
         ChatWindowFixture.scrollViews(in: window).max { $0.frame.width < $1.frame.width }?.view
     }
 }

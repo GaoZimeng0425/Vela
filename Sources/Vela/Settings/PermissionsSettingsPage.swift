@@ -14,23 +14,30 @@ struct PermissionsSettingsPage: View {
                         Button {
                             perform(action, for: row.item)
                         } label: {
-                            Label(row.title, systemImage: Self.stateIcon(for: action))
-                                .foregroundStyle(Self.stateTint(for: action))
+                            stateLabel(row.title, symbol: Self.stateIcon(for: action), tint: Self.stateTint(for: action))
                         }
                     } else {
-                        Label(row.title, systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(DesignTokens.Colors.green)
+                        stateLabel(row.title, symbol: "checkmark.circle.fill", tint: SurfaceColors.green)
                     }
                 }
             } footer: {
-                Text("在系统设置里开启后,这里几秒内自动变绿,无需重启。")
+                SectionFooter("在系统设置里开启后,这里的图标几秒内自动变绿,无需重启。")
             }
         }
         .formStyle(.grouped)
         .task { await env.permissions.refresh() }
     }
 
-    /// 状态由图标 + 颜色承担(标题文案不再携带 emoji)
+    /// 一项权限:颜色只给图标,名称用主色
+    private func stateLabel(_ title: String, symbol: String, tint: Color) -> some View {
+        Label {
+            Text(title).foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(tint)
+        }
+    }
+
+    /// 状态由图标的形状与颜色承担(标题文案不再携带 emoji)
     private static func stateIcon(for action: PermissionRow.Action) -> String {
         switch action {
         case .requestAuthorization: "exclamationmark.triangle.fill"
@@ -40,8 +47,8 @@ struct PermissionsSettingsPage: View {
 
     private static func stateTint(for action: PermissionRow.Action) -> Color {
         switch action {
-        case .requestAuthorization: DesignTokens.Colors.orange
-        case .openSettings: DesignTokens.Colors.red
+        case .requestAuthorization: SurfaceColors.orange
+        case .openSettings: SurfaceColors.red
         }
     }
 

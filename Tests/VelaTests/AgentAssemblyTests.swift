@@ -243,6 +243,7 @@ struct AgentAssemblyTests {
 
     @Test("事件日志没收下:「待发送」改标「未处理」并提示;开着时没收下的也补一条「未处理」")
     func rejectedByHubMarkedUnprocessed() async throws {
+        let began = Date()
         let hub = EventHub(unavailable: "测试", routes: BuiltinRoutes.table)
         let feed = ChatFeed()
         let entries = InputEntries(hub: hub, feed: feed)
@@ -253,6 +254,7 @@ struct AgentAssemblyTests {
         entries.typed("开着时的")
         try await signal.until { entries.isDrained && feed.messages.count == 4 }
         #expect(feed.messages.map(\.mark) == [.unprocessed, nil, .unprocessed, nil])
+        #expect(feed.messages.map { $0.time.map { (began.addingTimeInterval(-1)...Date()).contains($0) } } == [true, nil, true, nil]) // 说的那一刻
         #expect(feed.messages.first?.kind == .user("攒着的", .text))
         #expect(feed.messages.dropFirst(2).first?.kind == .user("开着时的", .text))
         #expect(feed.messages.contains { if case .notice(let n) = $0.kind { n.contains("攒着的") } else { false } })

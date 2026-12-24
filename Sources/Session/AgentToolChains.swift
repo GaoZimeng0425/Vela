@@ -15,6 +15,17 @@ enum GateRecording {
             DebugLog.write("门控裁决没记进会话:\(error)")
         }
     }
+
+    /// 放行规则当场拒掉的那些调用(没问用户,也没有执行):工具结果里只有原因,拦没拦下要看这一笔
+    static func rejectedCalls(in events: [SessionEvent]) -> Set<String> {
+        Set(events.compactMap { rejectedCall(in: $0.data) })
+    }
+
+    static func rejectedCall(in data: SessionEventData) -> String? {
+        guard case .plugin(let record) = data, record.type == VelaRecordType.gate.rawValue,
+              record.data["outcome"]?.stringValue == GateDecision.Outcome.rejected.rawValue else { return nil }
+        return record.data["callID"]?.stringValue
+    }
 }
 
 /// 目录每次现读、调用走另一条链:模型看到的工具清单跟着 `catalog` 变(主 Agent 派活那几条定义会随重新加载换),

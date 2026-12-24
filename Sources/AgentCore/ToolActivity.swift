@@ -1,7 +1,18 @@
 import Foundation
 import SessionCore
 
-/// 一次工具调用给人看的说法:动作名、这一步的说明、成没成。对话窗口的工具行、任务卡的步骤行、手机上的两处都从这里取,
+/// 一步走到哪了。行首的动作照它写(正在执行、已执行、执行失败、未执行);行尾只在没做成时留红叉、没找到时写「无结果」
+public enum ToolPhase: Sendable, Equatable {
+    case running
+    case done
+    /// 只读的查找命令没找到东西(grep、rg 这时也退出 1):不是出错
+    case noMatch
+    case failed
+    /// 执行前就被拦下,没有真的跑过
+    case refused
+}
+
+/// 一次工具调用给人看的说法:动作、这一步的说明、走到哪了。对话窗口的工具行、任务卡的步骤行、手机上的两处都从这里取,
 /// 不各写一份。取法照 DSH 的 process-activity(先模型写的描述,再看做什么的那个参数,都没有才用工具名)与
 /// ZCode 的 tool-display-rendering(描述代替命令当标题,真实命令点开看)
 public enum ToolActivity {
@@ -35,12 +46,46 @@ public enum ToolActivity {
         "load_skill": ("读技能", ["name"]),
     ]
 
+    /// 动作按走到哪了变形时用的动词,只列与动作名不同的
+    private static let verbs = ["run_script": "执行", "run_shortcut": "运行快捷指令"]
+
     /// 认不出的工具按这个次序找目标(DSH 的 LIVE_TOOL_DETAIL_KEYS,去掉说不清在做什么的 action、status)
     private static let otherTargets = ["title", "objective", "task", "task_name", "name", "question", "prompt", "message", "command", "cmd",
                                        "query", "pattern", "url", "uri", "file_path", "file", "path", "text", "target"]
 
     /// 动作名
     public static func action(of toolName: String) -> String { known[toolName]?.action ?? otherAction }
+
+    /// 行首的动作:「正在执行」「已执行」「执行失败」「未执行」,别的工具同一规律。认不出的(多半是 MCP)是「已调用 server / 工具」。
+    /// 被拦下的一律「未执行」加动作,只有跑命令不必再说一遍「执行」
+    public static func phrase(of toolName: String, _ phase: ToolPhase) -> String {
+        let verb = known[toolName].map { verbs[toolName] ?? $0.action } ?? "调用"
+        let label = fallback(toolName: toolName)
+        let target = label.isEmpty ? "" : " \(label)"
+        switch phase {
+        case .running: return "正在\(verb)\(target)"
+        case .done, .noMatch: return "已\(verb)\(target)"
+        case .failed: return "\(verb)失败\(target)"
+        case .refused: return toolName == scriptTool ? refused : "\(refused) \(verb)\(target)"
+        }
+    }
+
+    /// 只读的查找命令没找到东西时的一句话结果,也是行尾写的字
+    public static let noMatch = "无结果"
+    /// 执行前就被拦下的,一句话结果都以它开头
+    public static let refused = "未执行"
+    private static let scriptTool = "run_script"
+
+    /// 走完的一步,按记下的成没成与一句话结果认出走到哪了(事件库与看板只记这两样)
+    public static func phase(ok: Bool, note: String) -> ToolPhase {
+        if ok { return note == noMatch ? .noMatch : .done }
+        return isRefusal(note) ? .refused : .failed
+    }
+
+    /// 自己写着没执行的:循环与挂钩拦下的、用户拒绝放行的(循环补的那句与任务收尾时看板写的那句)
+    private static func isRefusal(_ text: String) -> Bool {
+        [refused, LoopAborted.deniedReason, "已取消:\(LoopAborted.deniedReason)"].contains { text.hasPrefix($0) }
+    }
 
     /// 这一步的说明,原文(没并行、没截短):模型写的描述 → 命令或目标 → 工具名
     public static func detail(of call: ToolCall) -> String {
@@ -67,16 +112,21 @@ public enum ToolActivity {
         return call.arguments.prettyEncoded()
     }
 
-    /// 成没成,与一句话结果。命令跑完了、退出码却不是 0 的也算没成(工具自己报的是「跑完了」,退出码留给模型判断)
-    public static func outcome(of toolName: String, _ result: ToolResult) -> (ok: Bool, note: String) {
-        let first = result.detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    /// 成没成,与一句话结果(`phase` 照这两样认)。命令跑完了、退出码却不是 0 的也算没成(工具自己报的是「跑完了」,退出码留给模型判断);
+    /// 只有只读的查找命令退出 1 又没有任何输出是「无结果」。`rejected`:放行规则当场拒的,命令没有跑过
+    public static func outcome(of call: ToolCall, _ result: ToolResult, rejected: Bool = false) -> (ok: Bool, note: String) {
+        let lines = result.detail.split(whereSeparator: \.isNewline)
+        let first = lines.first.map(String.init) ?? ""
         guard result.ok else {
-            // 执行前拦下的,结果自己以「未执行」开头,不再叠一个「失败」
-            return (false, line(first.hasPrefix("未执行") ? first : "失败:" + first))
+            guard rejected || result.effect == .refused || isRefusal(first) else { return (false, line("失败:" + first)) }
+            return (false, line(first.hasPrefix(refused) ? first : "\(refused):\(first)"))
         }
-        guard exitingTools.contains(toolName), let code = ScriptExit.code(in: result.detail), code != 0 else { return (true, line(first)) }
-        let output = result.detail.split(whereSeparator: \.isNewline).dropFirst()
-            .last { !$0.allSatisfy(\.isWhitespace) && !$0.hasPrefix("(") }
+        guard exitingTools.contains(call.name), let code = ScriptExit.code(in: result.detail), code != 0 else { return (true, line(first)) }
+        if code == 1, lines.dropFirst().elementsEqual([Substring(ScriptExit.noOutput)]),
+           let command = ScriptCommand.text(of: call), SearchCommand.matches(command) {
+            return (true, noMatch)
+        }
+        let output = lines.dropFirst().last { !$0.allSatisfy(\.isWhitespace) && !$0.hasPrefix("(") }
         return (false, line([ScriptExit.line(code), output.map(String.init)].compactMap { $0 }.joined(separator: ":")))
     }
 
@@ -99,6 +149,9 @@ public enum ToolActivity {
 public enum ScriptExit {
     private static let prefix = "退出码 "
 
+    /// 命令什么都没输出时,退出码下面写的那一行
+    public static let noOutput = "(无输出)"
+
     public static func line(_ code: Int32) -> String { "\(prefix)\(code)" }
 
     /// 第一行正好是「退出码 N」时的 N
@@ -106,5 +159,78 @@ public enum ScriptExit {
         let first = detail.prefix { !$0.isNewline }
         guard first.hasPrefix(prefix) else { return nil }
         return Int32(first.dropFirst(prefix.count))
+    }
+}
+
+/// 一条命令是不是只读的查找(rg、grep 这类):没找到时它们也退出 1。判不准的一律不算,照失败写。
+/// 认一条命令,或几条用管道接起来、最后一条是查找的;前面几条也得只读,报错还不能藏起来。别的拼接、写文件、命令替换都不认
+enum SearchCommand {
+    private struct Stage {
+        var words: [String] = []
+        /// 带着 `2>/dev/null`:报错看不见
+        var hidesErrors = false
+    }
+
+    private static let searchers: Set<String> = ["rg", "grep", "egrep", "fgrep", "zgrep", "ag", "ack"]
+    private static let readers: Set<String> = ["ls", "cat", "find", "head", "tail", "cut", "tr", "echo", "printf", "ps", "mdfind"]
+
+    static func matches(_ command: String) -> Bool {
+        guard let stages = stages(of: command), let last = stages.last, searches(last) else { return false }
+        return stages.dropLast().allSatisfy { !$0.hidesErrors && (searches($0) || onlyReads($0)) }
+    }
+
+    private static func program(_ stage: Stage) -> String { stage.words.first.map { ($0 as NSString).lastPathComponent } ?? "" }
+
+    private static func searches(_ stage: Stage) -> Bool {
+        if program(stage) == "git" { return stage.words.count > 2 && stage.words[1] == "grep" }
+        return stage.words.count > 1 && searchers.contains(program(stage))
+    }
+
+    /// find 带上 `-delete`、`-exec`、`-fprint` 这些就不是只读的了
+    private static func onlyReads(_ stage: Stage) -> Bool {
+        readers.contains(program(stage)) && !stage.words.contains { ScriptHead.dangerousOptions.contains($0) || $0.hasPrefix("-fprint") || $0 == "-fls" }
+    }
+
+    /// 按管道切成几段、每段切成词;带别的 shell 写法的(`;` `&` 换行、括号、重定向、命令替换)返回 nil。
+    /// 重定向里只放过 `2>/dev/null` 与 `2>&1`:查找时常带,不写文件
+    private static func stages(of command: String) -> [Stage]? {
+        var stages = [Stage()]
+        var word: String?
+        var quote: Character?
+        var rest = Substring(command)
+        func close() {
+            if let word { stages[stages.count - 1].words.append(word) }
+            word = nil
+        }
+        while let character = rest.popFirst() {
+            if character == "`" && quote != "'" || character == "$" && quote != "'" && rest.first == "(" { return nil }
+            if character == "\\", quote != "'" {
+                guard let next = rest.popFirst(), !next.isNewline else { return nil }
+                word = (word ?? "") + String(next)
+            } else if let open = quote {
+                if character == open { quote = nil } else { word?.append(character) }
+            } else if character == "'" || character == "\"" {
+                quote = character
+                word = word ?? ""
+            } else if character == " " || character == "\t" {
+                close()
+            } else if character == "|" {
+                guard rest.first != "|", rest.first != "&" else { return nil }
+                close()
+                stages.append(Stage())
+            } else if character == ">", word == "2", let harmless = ["/dev/null", "&1"].first(where: { rest.hasPrefix($0) }) {
+                rest = rest.dropFirst(harmless.count)
+                guard rest.first.map({ $0 == " " || $0 == "|" }) ?? true else { return nil }
+                word = nil
+                if harmless != "&1" { stages[stages.count - 1].hidesErrors = true }
+            } else if character.isNewline || ";&()<>".contains(character) {
+                return nil
+            } else {
+                word = (word ?? "") + String(character)
+            }
+        }
+        guard quote == nil else { return nil }
+        close()
+        return stages
     }
 }

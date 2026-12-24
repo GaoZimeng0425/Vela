@@ -326,6 +326,7 @@ struct PointingOverlayTests {
         _ = NSApplication.shared
         let panel = try #require(PointingOverlay.makeWindow(frame: Self.primaryFrame) as? NSPanel)
         #expect(panel.styleMask == [.borderless, .nonactivatingPanel])
+        #expect(panel.accessibilityTitle() == "Vela 指点") // 没有标题栏,名字只给读屏与窗口列表
         #expect(panel.canBecomeKey == false && panel.canBecomeMain == false)
         #expect(panel.level.rawValue == NSWindow.Level.floating.rawValue - 1)
         #expect(panel.isOpaque == false && panel.backgroundColor == .clear)

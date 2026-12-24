@@ -15,8 +15,8 @@ enum ComposerPopup {
     static let rowVerticalInset = DesignTokens.Spacing.sm
     /// 行里图标与文字、名称与说明之间的空
     static let rowSpacing = DesignTokens.Spacing.md
-    /// 行里说明小字的颜色:与名称同为一级色,主次靠字号分(10 对 13)。二级色在 Liquid Glass 上读不清,白底、黑底都是
-    static let detailColor = DesignTokens.Colors.primary
+    /// 行里说明小字的颜色:与名称同为一级色,主次靠字号分(10 对 13)。说明文字的颜色压在高亮的那一行上,深色下不到 4.5 比 1
+    static let detailColor = SurfaceColors.text
     /// 弹窗最高多高(约 7 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定
     static let maxHeight: CGFloat = 280
 
@@ -58,7 +58,7 @@ struct MenuRowHighlight: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: ComposerPopup.rowRadius, style: .continuous)
-            .fill(isOn ? DesignTokens.Colors.fillHover : .clear)
+            .fill(isOn ? SurfaceColors.fillHover : .clear)
     }
 }
 

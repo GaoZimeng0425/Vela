@@ -77,19 +77,20 @@ struct MainAgentRunnerTests {
         #expect(!feed.messages.contains { $0.mark != nil })
     }
 
-    @Test("状态浮窗执行中那一行写动作名与说明,不露工具的内部名;有描述的写描述,多行的并成一行")
-    func executingLineIsReadable() async {
+    @Test("语音那一轮调工具:浮窗还是思考中,那一行写动作名与说明,没有步数、不露工具的内部名;有描述的写描述,多行的并成一行,太长的截断")
+    func toolLineStaysInThinking() async {
         let model = ControlledModel([ControlledModel.call("click", ["target": "e12"]),
-                                     ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出\n桌面"]),
-                                     ControlledModel.say("好了")])
+                                     ControlledModel.call("type_text", ["text": String(repeating: "长", count: 300)]),
+                                     ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出\n桌面"])])
         let panel = Panel()
         let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: panel, tts: Speech(), sessions: AgentSessions(),
                                    modelName: "m", feed: ChatFeed())
         main.receive(.person(id: "event:1", source: .voice, transcript: "看看桌面"))
         await main.settle()
-        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
-        #expect(labels.map { $0.drop { $0 != " " } } == [" 点击", " 终端 列出 桌面"])
-        #expect(labels.first?.hasPrefix("[1/") == true)
+        // 整轮只有思考中这一种样子;跑脚本没人放行,这一轮停在那一步,浮窗收起
+        let shown = panel.shown.filter { $0 != .thinking(detail: "") }
+        #expect(shown == [.thinking(detail: "点击"), .thinking(detail: "打字 " + String(repeating: "长", count: 76) + "…"),
+                          .thinking(detail: "终端 列出 桌面"), .idle])
     }
 
     @Test("系统插话(MCP 出了问题这类事实):在跑的进插队格,下一步读到;空闲时收不进")

@@ -22,6 +22,8 @@ struct ChatScrollFollow {
         case realign(againLater: Bool)
         /// 用户在挪列表:不补
         case userMoved
+        /// 点开的一处正在收,内容一路在缩:这时候补会把点的那一处顶走,等它收完再看还差不差
+        case afterFold
     }
 
     /// 判「到底」的容差:滚到底会差半个点到一个点
@@ -40,10 +42,13 @@ struct ChatScrollFollow {
     private(set) var sentID: Int?
     /// 列表是不是该停在最末(该在的位置)
     private(set) var follows = true
-    /// 用户点开、还没收起的过程(一轮的过程、一个工具组、一张任务卡),按传入的记号记
+    /// 用户点开、还没收起的过程(一轮的过程、一个工具组、一张任务卡、一步),按传入的记号记
     private var openedHistory: Set<String> = []
     /// 有没有哪一处是在列表停在最末的时候点开的:有的话,全收起来之后接着追。之后用户自己往上翻走了就不追了
     private var followsWhenHistoryOpened = false
+
+    /// 收起的动画走到什么时候(没有在收为 nil)
+    private var foldingUntil: ContinuousClock.Instant?
 
     /// 用户这一回还没收尾(手指还在动,或者刚停下来、还没有后来的变化替它收尾)
     var isScrolling: Bool { gesture != nil }
@@ -113,9 +118,10 @@ struct ChatScrollFollow {
     }
 
     /// 用户收起了点开的一处。全收起来、而且点开之前是停在最末的,接着追——收起之后内容缩短,离最末还差一截
-    /// (看的过程里回复来了)也回到最末。点开之后往上翻走了的不追
-    mutating func historyClosed(_ key: String) {
-        openedHistory.remove(key)
+    /// (看的过程里回复来了)也回到最末。点开之后往上翻走了的不追。它里面点开着的(记号是它的后面加「/」)跟着看不见了,一起算收起。`foldingUntil`:收起的动画走到什么时候,走完之前不补
+    mutating func historyClosed(_ key: String, foldingUntil end: ContinuousClock.Instant? = nil) {
+        openedHistory = openedHistory.filter { $0 != key && !$0.hasPrefix(key + "/") }
+        foldingUntil = end
         if openedHistory.isEmpty, followsWhenHistoryOpened {
             follows = true
             followsWhenHistoryOpened = false
@@ -190,7 +196,13 @@ struct ChatScrollFollow {
         }
         if catchUp { return .catchUp }
         guard follows, !Self.atBottom(new) else { return .none }
+        if isFolding(now: now) { return .afterFold }
         return old.contentSize != new.contentSize || viewportChanged ? .realign(againLater: viewportChanged) : .none
+    }
+
+    /// 点开的一处还在收
+    func isFolding(now: ContinuousClock.Instant) -> Bool {
+        foldingUntil.map { now < $0 } ?? false
     }
 
     // MARK: - 用户的手

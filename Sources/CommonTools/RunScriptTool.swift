@@ -86,8 +86,10 @@ public struct RunScriptTool: AgentTool {
     public let name = "run_script"
     public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
     public let parameters = [
+        // 标成必填,模型才每次都写;真漏写了也照常执行(execute 不看它),界面改写命令本身
         ToolParam(type: "string", name: ToolActivity.descriptionKey,
-                  description: "一句话说清这条命令做什么(如「列出桌面上的截图」),给用户看;不复述命令,不写用不上的细节", required: false),
+                  description: "必填。给用户看的一句话:这条命令在做什么、为了什么。说人话,用中文,十来个字;"
+                      + "不复述命令、参数、路径。好:「列出桌面上的截图」「看看有没有没提交的改动」;不好:「运行 git status -s」「执行命令」"),
         ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status;"
             + "最长 \(ScriptCommand.maxCharacters) 字、\(ScriptCommand.maxLines) 行,更长的写进脚本文件再跑"),
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),

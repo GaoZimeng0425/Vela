@@ -2,7 +2,7 @@ import Foundation
 
 /// 把 `DESIGN.md` 文件头的令牌渲染成手机端的 Kotlin 令牌文件(ADR-0036 第 1 节第 7 条、第 3.8 节),
 /// 与 Mac 那份 `DesignTokensGenerator` 读同一份 `DesignTokenSet`,组名与常量名两端一样(`DesignTokens.Colors.Glass.shadeTop`)。
-/// 只出纯 Kotlin 常量,不 import 任何 Android 与 Compose 的类:离开 Android 工程也能编译,Compose 主题在它上面包一层
+/// 只给 Mac 的颜色(`colors.mac.*`)不进这一份。只出纯 Kotlin 常量,不 import 任何 Android 与 Compose 的类:离开 Android 工程也能编译,Compose 主题在它上面包一层
 enum DesignTokensKotlinGenerator {
     /// 生成文件在仓库里的位置(相对仓库根)
     static let relativePath = "android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/theme/DesignTokens.kt"

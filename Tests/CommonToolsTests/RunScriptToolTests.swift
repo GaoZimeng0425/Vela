@@ -41,6 +41,22 @@ struct RunScriptToolTests {
         #expect(fake.timeouts == [.seconds(30)])
     }
 
+    @Test("说明标成必填;模型漏写时命令照常执行,不算参数错误")
+    func missingDescriptionStillRuns() async throws {
+        let fake = FakeScripts { _ in ScriptResult(exitCode: 0, output: "main\n") }
+        let tool = RunScriptTool(runner: fake)
+        #expect(try #require(tool.parameters.first { $0.name == "description" }).required)
+        let result = await tool.execute(call(["command": "git branch --show-current"]))
+        #expect(result.ok && fake.commands == ["git branch --show-current"])
+    }
+
+    @Test("什么都没输出时写的那一行,与界面认「无结果」的是同一个写法")
+    func emptyOutputLine() async {
+        let fake = FakeScripts { _ in ScriptResult(exitCode: 1, output: "") }
+        let result = await RunScriptTool(runner: fake).execute(call(["command": "rg 没有这个词"]))
+        #expect(result.detail == ScriptExit.line(1) + "\n" + ScriptExit.noOutput)
+    }
+
     @Test("非零退出码:命令跑完了就算成功(退出码交给大脑判断),带退出码与输出")
     func nonZeroExit() async {
         let fake = FakeScripts { _ in ScriptResult(exitCode: 2, output: "ls: nope: No such file") }

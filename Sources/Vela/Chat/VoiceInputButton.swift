@@ -32,7 +32,7 @@ struct VoiceInputButton: View {
         case .idle:
             Image(systemName: "mic.fill")
                 .font(DesignTokens.Typography.iconMd)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
         case .recording:
             LiveWaveform(meter: meter)
                 .padding(.horizontal, 12)
@@ -42,7 +42,7 @@ struct VoiceInputButton: View {
                 // 系统开了「减少动态效果」:转圈换成静态的省略号
                 Image(systemName: "ellipsis")
                     .font(DesignTokens.Typography.iconMd)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -55,9 +55,9 @@ struct VoiceInputButton: View {
 
     private var background: Color {
         switch voice.phase {
-        case .idle: DesignTokens.Colors.fillHover
-        case .recording: DesignTokens.Colors.recording
-        case .transcribing: DesignTokens.Colors.fillActive
+        case .idle: SurfaceColors.fillHover
+        case .recording: SurfaceColors.recording
+        case .transcribing: SurfaceColors.fillActive
         }
     }
 

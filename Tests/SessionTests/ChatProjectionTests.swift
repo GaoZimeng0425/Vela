@@ -151,6 +151,30 @@ struct ChatProjectionTests {
         #expect(try redacted(.task(taskID: "t-1")) == .object(["task": .object(["taskID": .string("t-1")])]))
     }
 
+    // MARK: - 没跑就被拦下的
+
+    @Test("没跑就被拦下的调用:挂钩拦的(结果带 refused)、放行规则当场拒的(账上有一笔裁决)都以「未执行」开头;真失败的照原样")
+    func blockedCallsReadAsNotRun() throws {
+        var script = try ChatScript()
+        let calls = ["hook", "rule", "loop", "real"].map { ToolCall(id: $0, name: "open_app", args: ["name": "微信"]) }
+        try script.reply(AssistantMessage(text: "", calls: calls))
+        func result(_ id: String, _ detail: String) -> ToolResultData {
+            ToolResultData(turn: 1, step: 1, message: ToolResultMessage(id: UUID().uuidString, content: [.text(TextBlock(text: detail))],
+                                                                        source: ToolMessageSource(callId: id), toolCallId: id, isError: true))
+        }
+        var refused = result("hook", "挂钩不让打开")
+        refused.meta = .object(["effect": .string(SessionRequestAssembly.effectName(.refused))])
+        try script.put(.toolResult(refused), surfaceOp: .append)
+        try script.put(.plugin(PluginRecord(type: VelaRecordType.gate.rawValue, data: .object([
+            "callID": .string("rule"), "tool": .string("open_app"), "outcome": .string("rejected"),
+        ]))))
+        try script.put(.toolResult(result("rule", "规则不让打开")), surfaceOp: .append)
+        try script.put(.toolResult(result("loop", "未执行:同样的调用刚失败过")), surfaceOp: .append)
+        try script.put(.toolResult(result("real", "找不到应用")), surfaceOp: .append)
+        let statuses = script.rows.compactMap { kind -> ChatFeed.ToolStatus? in if case .tool(_, _, _, let status) = kind { status } else { nil } }
+        #expect(statuses == [.failed("未执行:挂钩不让打开"), .failed("未执行:规则不让打开"), .failed("未执行:同样的调用刚失败过"), .failed("找不到应用")])
+    }
+
     // MARK: - 一轮
 
     @Test("一轮:收下出行 → 读走入账 → 回复行与调用行(执行中 → 成功)→ 最终回复;用量取最近一条带用量的回复")

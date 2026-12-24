@@ -81,7 +81,8 @@ struct DesignDoc {
 
 /// 文件头的令牌按组解析、校验好的样子(ADR-0029 第 3 节的映射,ADR-0036 第 3.8 节加了 Kotlin 一份)。
 /// Swift 与 Kotlin 两份生成文件都从这里取:写法认不认得、名字合不合规、有没有重名,只在这里判一次,两份不会一份收一份拒。
-/// 手机专用的令牌带 `mobile` 记号(`colors.mobile.*`、`typography.mobile-*`),单独放,只有 Kotlin 那份用。
+/// 手机专用的令牌带 `mobile` 记号(`colors.mobile.*`、`typography.mobile-*`),单独放,只有 Kotlin 那份用;
+/// Mac 专用的颜色在 `colors.mac.*`,同样单独放,只有 Swift 那份用。
 /// `components` 不解析——它是文档里的组合说明,没有独立的数值
 struct DesignTokenSet {
     struct ColorToken {
@@ -128,6 +129,8 @@ struct DesignTokenSet {
     let colors: [ColorToken]
     /// `colors.mobile.*`:只给手机的颜色
     let mobileColors: [ColorToken]
+    /// `colors.mac.*`:只给 Mac 的颜色
+    let macColors: [ColorToken]
     let radius: [LengthToken]
     let spacing: [LengthToken]
     /// Mac 的字号档
@@ -138,11 +141,18 @@ struct DesignTokenSet {
 
     static let mobileGroup = "mobile"
     static let mobilePrefix = "mobile-"
+    static let macGroup = "mac"
+
+    /// 名字带着「只给一端」的记号。颜色按组认(`colors.mobile.*`、`colors.mac.*`),手机的字号档按前缀认,别处都不许出现
+    private static func isPlatformMarked(_ name: String) -> Bool {
+        name.hasPrefix(mobileGroup) || name == macGroup || name.hasPrefix("\(macGroup)-")
+    }
 
     init(_ doc: DesignDoc) throws {
         let allColors = try Self.colors(doc)
-        colors = allColors.filter { $0.group != Self.mobileGroup }
+        colors = allColors.filter { $0.group != Self.mobileGroup && $0.group != Self.macGroup }
         mobileColors = allColors.filter { $0.group == Self.mobileGroup }
+        macColors = allColors.filter { $0.group == Self.macGroup }
         radius = try Self.lengths(doc, group: "rounded")
         spacing = try Self.lengths(doc, group: "spacing")
         let fonts = try Self.fonts(doc)
@@ -196,8 +206,8 @@ struct DesignTokenSet {
         try doc.entries.filter { $0.key.hasPrefix("colors.") }.map { entry in
             let path = entry.key.split(separator: ".").dropFirst().map(String.init)
             for part in path { try checkName(part, key: entry.key) }
-            // `mobile` 只认作组名;顶层的 `mobile-…` 颜色读不出是不是只给手机,不收
-            guard (1...2).contains(path.count), path.count == 2 || !path[0].hasPrefix(mobileGroup),
+            // `mobile` 与 `mac` 只认作组名;顶层的 `mobile-…`、`mac-…` 颜色读不出是不是只给一端,不收
+            guard (1...2).contains(path.count), path.count == 2 || !isPlatformMarked(path[0]),
                   let color = doc.color(entry.key),
                   [color.red, color.green, color.blue].allSatisfy((0...255).contains), (0...1).contains(color.opacity)
             else { throw Unsupported(key: entry.key) }
@@ -211,8 +221,8 @@ struct DesignTokenSet {
             guard parts.count == 2, let value = doc.number(entry.key) else { throw Unsupported(key: entry.key) }
             try checkName(parts[1], key: entry.key)
             try checkNumber(value, key: entry.key)
-            // 圆角与间距两端同值,还没有只给手机的档
-            guard !parts[1].hasPrefix(mobileGroup) else { throw Unsupported(key: entry.key) }
+            // 圆角与间距两端同值,还没有只给一端的档
+            guard !isPlatformMarked(parts[1]) else { throw Unsupported(key: entry.key) }
             return LengthToken(key: entry.key, raw: entry.value, name: parts[1], value: value)
         }
     }
@@ -237,7 +247,7 @@ struct DesignTokenSet {
             let parts = entry.key.split(separator: ".").map(String.init)
             guard parts.count == 3 else { throw Unsupported(key: entry.key) }
             try checkName(parts[1], key: entry.key)
-            if group != "typography", parts[1].hasPrefix(mobileGroup) { throw Unsupported(key: entry.key) }
+            if group != "typography", isPlatformMarked(parts[1]) { throw Unsupported(key: entry.key) }
             if fields[parts[1]] == nil { names.append(parts[1]) }
             fields[parts[1], default: [:]][parts[2]] = entry.value
         }
@@ -268,7 +278,7 @@ enum DesignTokensGenerator {
             "/// 单位按 Web 的写法,在 Vela 里 1px 就是 1pt",
             "public enum DesignTokens {",
         ]
-        lines += colors(tokens.colors)
+        lines += colors(tokens.colors + tokens.macColors)
         lines += lengths(tokens.radius, enumName: "Radius")
         lines += lengths(tokens.spacing, enumName: "Spacing")
         lines += typography(tokens.typography)

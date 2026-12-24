@@ -83,7 +83,7 @@ final class MainAgentPort {
         // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
         if event.seq <= startupBoundary, input.source != .task, !runner.hasReceived(input.id) {
             guard pendingAtStartup.contains(event.seq) else { return }
-            runner.showUnprocessed(input)
+            runner.showUnprocessed(input, recordedAt: event.recordedAt)
             throw WorkerDeliveryRejected.discardedOnRestart
         }
         // 放进收件口(或开新运行)是同步的;等这条落了盘才回 hub(ADR-0033 第 11.4 节)——hub 一记「已取」,日志里已有它,

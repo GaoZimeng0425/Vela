@@ -1,4 +1,5 @@
 import AppKit
+import StatusSurface
 import SwiftUI
 import Testing
 import TestWaits
@@ -21,12 +22,14 @@ struct ChatWindowChromeTests {
     func headerEdgeHasNoLine() async throws {
         let feed = try ChatWindowFixture.conversation(rounds: 12)
         await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
-            #expect(await TestWaits.untilOnMain { scrolledDown(in: window) })
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) { scrolledDown(in: window) })
             // 过渡要过几拍才画好:等对照窗口(系统自带的过渡)里的线画出来了,这边要有也早该有了
             let control = systemEdgeWindow()
             defer { control.close() }
-            #expect(await TestWaits.untilOnMain(every: .milliseconds(50)) { scrollToMiddle(in: control); return !hairlines(in: control).isEmpty },
-                    "系统自带的过渡不画线了:可以再看看它够不够用,够用就不必自己做(见 BarFade)")
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) {
+                scrollToMiddle(in: control)
+                return !hairlines(in: control).isEmpty
+            }, "系统自带的过渡不画线了:可以再看看它够不够用,够用就不必自己做(见 BarFade)")
             #expect(hairlines(in: window).isEmpty, "\(hairlines(in: window))")
         }
     }
@@ -35,15 +38,47 @@ struct ChatWindowChromeTests {
     func headerTakesClicks() async throws {
         let feed = try ChatWindowFixture.conversation(rounds: 12)
         try await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
-            #expect(await TestWaits.untilOnMain { scrolledDown(in: window) })
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) { scrolledDown(in: window) })
             let list = try ChatWindowFixture.list(in: window)
             // 离窗口顶 `y` 点处点下去,接住的是不是消息列表
             @MainActor func reachesList(x: CGFloat, y: CGFloat) -> Bool {
                 window.contentView?.superview?.hitTest(NSPoint(x: x, y: 580 - y))?.isDescendant(of: list) ?? false
             }
-            #expect(!reachesList(x: 376, y: 37), "置顶按钮")
+            #expect(!reachesList(x: 406, y: 37), "置顶按钮")
             #expect(!reachesList(x: 250, y: 37), "中间的空白")
             #expect(reachesList(x: 250, y: 300), "对照:列表中间")
+        }
+    }
+
+    @Test("左上角是系统的关闭键:不压卡片的圆角、不与头像和名字重叠;右上角只剩置顶,照样点得到")
+    func systemCloseButton() async throws {
+        try await ChatWindowApprovalProbe.run { probe in
+            let window = probe.window
+            #expect(await probe.settles { probe.item("Vela") != nil && probe.item("置顶对话窗口") != nil })
+            let key = try #require(ChatWindowFixture.closeButton(in: window))
+            #expect(ChatWindowFixture.cornerClearance(of: key, radius: DesignTokens.Radius.window) >= 8, "\(key)")
+            let name = try #require(probe.item("Vela")).frame
+            #expect(name.minX - key.maxX >= 12 + 28, "头像排在两者之间:\(key) \(name)")
+            #expect(probe.items.filter { $0.text.hasPrefix("关闭") }.isEmpty, "自画的关闭键没有了")
+
+            // 标题栏盖在顶栏上面:点置顶要落到我们自己的内容上,点关闭键落到系统的键上
+            let root = try #require(window.contentView?.superview)
+            @MainActor func hit(_ frame: CGRect) -> NSView? { root.hitTest(NSPoint(x: frame.midX, y: window.frame.height - frame.midY)) }
+            let pin = try #require(probe.item("置顶对话窗口")).frame
+            #expect(hit(pin)?.isDescendant(of: try #require(window.contentView)) == true)
+            #expect(pin.maxX > window.frame.width - 30, "置顶在右上角:\(pin)")
+            let close = try #require(window.standardWindowButton(.closeButton))
+            #expect(hit(key) === close)
+            close.performClick(nil)
+            #expect(!window.isVisible)
+        }
+    }
+
+    @Test("窗口最小就是 360×392:标题栏的高不多算、也不少算")
+    func minimumSize() async {
+        await ChatWindowFixture.withWindow(feed: ChatFeed(), size: NSSize(width: 440, height: 580)) { _, window in
+            #expect(await ChatWindowFixture.squeezed(window) == NSSize(width: 360, height: 392))
+            #expect(window.contentMinSize == NSSize(width: 360, height: 392))
         }
     }
 

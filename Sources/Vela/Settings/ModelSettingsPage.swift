@@ -95,10 +95,13 @@ struct ModelSettingsPage: View {
                 SettingsRow(title: provider.name, detail: Self.host(provider), note: "\(provider.models.count) 个模型",
                             edit: { edit(provider) }, remove: { removal = provider }) {
                     if !model.hasKey(for: provider) {
-                        Label("缺 key", systemImage: "exclamationmark.triangle.fill")
-                            .font(DesignTokens.Typography.label)
-                            .foregroundStyle(DesignTokens.Colors.orange)
-                            .help("点「编辑」填上 key,否则它的模型用不了")
+                        Label {
+                            Text("缺 key").foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(SurfaceColors.orange)
+                        }
+                        .font(DesignTokens.Typography.label)
+                        .help("点「编辑」填上 key,否则它的模型用不了")
                     }
                 }
             }

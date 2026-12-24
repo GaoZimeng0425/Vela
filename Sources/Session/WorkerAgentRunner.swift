@@ -235,7 +235,7 @@ public final class WorkerAgentRunner {
         await tools.prepare()
         await context?.beginNewConversation() // 任务态从零开始,已知应用保留(机器事实)
 
-        let (events, counter) = makeEvents(progress: progress)
+        let (events, counter) = makeEvents(session: session, progress: progress)
         // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
         await mountHooks?(events)
 
@@ -284,7 +284,9 @@ public final class WorkerAgentRunner {
     /// 这件任务的事件实例:每个任务新建一个(ADR-0028),任务之间互不串。
     /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序:先是运行器自己关心的两种播报;
     /// 再是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
-    func makeEvents(progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
+    /// `session`:这次运行的会话,步骤进度从里面认哪些调用是放行规则当场拒的
+    func makeEvents(session: SessionLog? = nil,
+                    progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
         let events = LoopEvents()
         let counter = NoticeCounter()
         // 捎话读进入账(任务说明不是从收件口来的,不计)
@@ -292,7 +294,9 @@ public final class WorkerAgentRunner {
             if event.id != nil { counter.noteRead() }
             return .noOpinion
         }
-        WorkerStepReport(redact: sessions.redacted).mount(on: events, hook: "干活 Agent 运行器", progress: progress)
+        WorkerStepReport(redact: sessions.redacted, isRejected: { [weak session] callID in
+            session.map { GateRecording.rejectedCalls(in: $0.snapshotEvents()).contains(callID) } ?? false
+        }).mount(on: events, hook: "干活 Agent 运行器", progress: progress)
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
         // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节),记端用这次运行的;排在空转识别与调用规则之前(注册的先后就是收到的先后)
         ModelRetryHook(policy: retryPolicy,
