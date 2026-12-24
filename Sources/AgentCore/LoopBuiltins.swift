@@ -35,24 +35,32 @@ public struct TailHook {
 /// 执行它,后面的不执行,回「未执行:一步只做一个会改屏幕的动作」;排在它前面的照常执行。
 /// 不用看最新屏幕的调用里,声明了能同时跑的与同组的一起跑(`runTogether`,循环最多让 `AgentLoop.concurrentCallLimit` 个同时),
 /// 其余的挨个执行。一个失败不拦其余的。
+/// 普通命令(`run_script`,认不出会动界面的)的声明虽是要看最新屏幕,这里不算会改屏幕的动作,几条按顺序挨个执行(2026-12-24)。
+/// 但命令可能改了屏幕(如 `open -a`),所以跑过命令之后,这一步不再做会改屏幕的动作:它与它后面的都不执行
 /// 工具的声明取自事件带来的目录声明,目录里没有的按默认(要看、不能并行)。
 /// 注册要排在空转识别后面:空转识别先拦下同参数重复的调用,前面定下的这里不再改
 public struct CallRule {
     /// 排在会改屏幕的动作后面的调用回喂的话
     static let afterScreenAction = "未执行:一步只做一个会改屏幕的动作"
+    /// 前面跑过命令、轮到会改屏幕的动作时回喂的话
+    static let afterCommand = "未执行:同一步里前面跑过命令,屏幕可能变了——看过最新屏幕再做这个动作"
 
     @discardableResult
     public init(_ events: LoopEvents) {
         events.on("调用规则") { (event: PlanCalls) -> CallPlan in
             var verdicts: [Int: CallVerdict] = [:]
             var screenAction = false
+            var ranCommand = false
             for index in event.calls.indices {
                 let declaration = event.declaration(at: index)
                 if screenAction {
                     verdicts[index] = .skip(ToolResult(effect: .refused, detail: Self.afterScreenAction))
+                } else if ScriptCommand.isPlain(event.calls[index]) {
+                    ranCommand = true
+                    verdicts[index] = .run
                 } else if declaration.needsFreshObservation {
                     screenAction = true
-                    verdicts[index] = .run
+                    verdicts[index] = ranCommand ? .skip(ToolResult(effect: .refused, detail: Self.afterCommand)) : .run
                 } else {
                     verdicts[index] = declaration.runsConcurrently ? .runTogether : .run
                 }
