@@ -40,9 +40,10 @@ struct MainAgentNodeTests {
         }
     }
 
-    private func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
-                         store: EventStore = EventStore.inMemory(), sessions: AgentSessions = AgentSessions(),
-                         skills: MainAgentSkills? = nil, before: (EventHub) async -> Void = { _ in }) async -> Rig {
+    func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
+                 store: EventStore = EventStore.inMemory(), sessions: AgentSessions = AgentSessions(),
+                 skills: MainAgentSkills? = nil, mainApprovals: TaskCardApprover? = nil,
+                 before: (EventHub) async -> Void = { _ in }) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
@@ -68,8 +69,11 @@ struct MainAgentNodeTests {
                                    makeTaskID: { counter += 1; return "t-\(counter)" })
         let feed = ChatFeed()
         signal.watch(feed.objectWillChange)
-        let main = MainAgentRunner(model: mainModel, tools: tools, status: Panel(), sessions: sessions, feed: feed,
-                                   context: InFlightTasksContext(board: board))
+        // 给了放行中心的:主 Agent 另有一个要放行的执行工具
+        let mainTools: any ToolExecuting = mainApprovals == nil ? tools : WithShell(base: tools)
+        let main = MainAgentRunner(model: mainModel, tools: mainTools, status: Panel(), sessions: sessions, feed: feed,
+                                   context: InFlightTasksContext(board: board), approvals: mainApprovals,
+                                   permissions: mainApprovals == nil ? nil : PermissionState(mode: .standard))
         main.onRunningChanged = { _ in signal.fire() }
         // 与组装根的次序一样(AgentAssembly.start):先接回上一场对话,再建口、接上,收件口里有排着的就开始处理
         await main.recover()
@@ -82,7 +86,7 @@ struct MainAgentNodeTests {
                    signal: signal, mainNode: mainNode)
     }
 
-    private func type(_ hub: EventHub, _ text: String) async {
+    func type(_ hub: EventHub, _ text: String) async {
         await hub.receive(SourceEvent(id: UUID().uuidString, type: "input.typed", body: .object(["text": .string(text)])),
                           from: BuiltinRoutes.keyboardEntry)
     }

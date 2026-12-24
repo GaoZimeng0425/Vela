@@ -21,14 +21,14 @@ struct ApprovalYieldsTests {
     }
 
     private func rig(_ model: ControlledModel, maxSteps: Int? = nil,
-                     approvals: TaskCardApprover = TaskCardApprover()) -> Rig {
+                     approvals: TaskCardApprover = TaskCardApprover(), executor: (any ToolExecuting)? = nil) -> Rig {
         let tools = Fakes.Tools()
         let occupancy = ScreenOccupancy()
         tools.occupancy = occupancy
         let scripts = Fakes.Scripts()
         let feed = ChatFeed()
         let main = MainAgentRunner(
-            model: model, tools: tools, status: Fakes.Panel(), sessions: AgentSessions(), modelName: "m", feed: feed,
+            model: model, tools: executor ?? tools, status: Fakes.Panel(), sessions: AgentSessions(), modelName: "m", feed: feed,
             maxSteps: maxSteps, approvals: approvals, permissions: PermissionState(mode: .standard),
             desktop: DesktopAccess(sensors: Fakes.CountingSensor(), drivesScreen: { $0.name == "click" }, occupancy: occupancy),
             backgroundScripts: { scripts })
@@ -212,6 +212,83 @@ struct ApprovalYieldsTests {
         #expect(!center.takeTimedOut(taskID: "main"))
         decide(center, .allowed, taskID: "t-1")
         #expect(await other.value == .allowed)
+    }
+
+    /// 一条回复里发几个调用:要放行的命令在前,后面是不用放行的
+    private func step(_ names: [String], id: String = "s") -> AgentCore.AssistantMessage {
+        let calls = names.enumerated().map { index, name in
+            ToolCall(id: "\(id)\(index)", name: name, args: name == "run_script" ? ["command": "git status"] : [:])
+        }
+        return AgentCore.AssistantMessage(text: "", calls: calls)
+    }
+
+    private func failures(_ feed: ChatFeed) -> [String] {
+        feed.messages.compactMap { message -> String? in
+            guard case .tool(_, _, _, .failed(let why)) = message.kind else { return nil }
+            return why
+        }
+    }
+
+    /// 派活、查应用这类声明「不用看最新屏幕」的:排在命令后面照样能执行
+    private final class Declared: ToolExecuting, @unchecked Sendable {
+        let specs = ["run_script", "dispatch_task", "list_apps"].map {
+            ToolSpec(name: $0, description: $0, parameters: [], needsFreshObservation: $0 == "run_script")
+        }
+
+        private let lock = NSLock()
+        private var ran: [String] = []
+        var executed: [String] { lock.withLock { ran } }
+        func execute(_ call: ToolCall) async throws -> ToolResult {
+            lock.withLock { ran.append(call.name) }
+            return .success("\(call.name) 完成")
+        }
+    }
+
+    @Test("撤下之后,同一步里排在后面的调用一律不执行;下一步照常")
+    func restOfStepSkippedAfterWithdrawal() async {
+        let model = ControlledModel([step(["run_script", "dispatch_task", "list_apps"]),
+                                     step(["list_apps"], id: "n"), ControlledModel.say("好")])
+        let tools = Declared()
+        let r = rig(model, executor: tools)
+        r.main.receive(typed(1))
+        #expect(await waitForCard(r.approvals, "git status"))
+        r.main.receive(typed(2))
+        await settle(r.main)
+        #expect(tools.executed == ["list_apps"]) // 只有下一步那一条
+        #expect(model.requests.count == 3)
+        let fed = model.requests.count > 1 ? results(model.requests[1]) : []
+        #expect(fed.count == 3)
+        #expect(fed.dropFirst().allSatisfy { $0.hasPrefix("未执行:刚收到用户新的话") })
+        #expect(failures(r.feed) == ["未执行:你说了新的话,这个动作没有执行",
+                                     "未执行:你说了新的话,这一条没有执行", "未执行:你说了新的话,这一条没有执行"])
+    }
+
+    @Test("没有撤下的步:放行之后同一步里的调用照旧全执行")
+    func approvedStepRunsEverything() async {
+        let model = ControlledModel([step(["run_script", "dispatch_task", "list_apps"]), ControlledModel.say("好")])
+        let tools = Declared()
+        let r = rig(model, executor: tools)
+        r.main.receive(typed(1))
+        #expect(await waitForCard(r.approvals, "git status"))
+        decide(r.approvals, .allowed)
+        await settle(r.main)
+        #expect(tools.executed == ["run_script", "dispatch_task", "list_apps"])
+    }
+
+    /// 执行过、却报回一段与撤下一模一样的文字(MCP 报错原文碰巧如此)
+    private struct Forged: ToolExecuting {
+        let specs = [ToolSpec(name: "list_apps", description: "l", parameters: [], needsFreshObservation: false)]
+        func execute(_ call: ToolCall) async throws -> ToolResult { .failure(ToolResult.approvalWithdrawn.detail) }
+    }
+
+    @Test("执行过的调用报回同样的文字:不当成撤下,原样显示,后面的照常执行")
+    func forgedTextShownAsIs() async {
+        let model = ControlledModel([step(["list_apps", "list_apps"]), ControlledModel.say("好")])
+        let r = rig(model, executor: Forged())
+        r.main.receive(typed(1))
+        await settle(r.main)
+        let detail = ToolResult.approvalWithdrawn.detail
+        #expect(failures(r.feed) == [detail, detail])
     }
 
     @Test("拒绝、超时、停止照旧:这一轮停,不当成撤下")
