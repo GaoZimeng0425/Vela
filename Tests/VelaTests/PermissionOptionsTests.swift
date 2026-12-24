@@ -243,9 +243,22 @@ struct PermissionOptionsTests {
         #expect(await emptyBase.render().contains("自动放行"))
     }
 
-    @Test("干活 Agent 池按根事件认来源:打字起头的任务套自动放行与清单,定时与 Webhook 起头的照旧弹审批")
-    func poolChecksRootEventOrigin() async throws {
-        // 路由表:按内建表,加两条测试用节点(测试直发 task.desktop 的模拟入口)
+    /// 一件任务在池里怎么过:档位与清单
+    enum Setting: CaseIterable {
+        case autoApprove, standard, listed, readOnly
+
+        @MainActor func permissions() -> PermissionState {
+            switch self {
+            case .autoApprove: PermissionState(mode: .autoApprove)
+            case .standard: PermissionState()
+            case .listed: PermissionState(alwaysRules: ["run-script:git status"])
+            case .readOnly: PermissionState(mode: .readOnly)
+            }
+        }
+    }
+
+    @Test("Webhook 起头的任务与别的任务一样按权限档与「始终允许」(2026-12-24 用户定)", arguments: Setting.allCases)
+    func webhookTaskFollowsPermissions(setting: Setting) async throws {
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -254,13 +267,11 @@ struct PermissionOptionsTests {
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
 
         let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git status"])])
-        let model = WorkerAgentPoolTests.Model([script, WorkerAgentPoolTests.say("好了"),
-                                                script, WorkerAgentPoolTests.say("好了")])
+        let model = WorkerAgentPoolTests.Model([script, WorkerAgentPoolTests.say("好了")])
         model.notify(signal)
         let approvals = TaskCardApprover()
         signal.watch(approvals.$pending)
-        let permissions = PermissionState(alwaysRules: ["run-script:git status"])
-        permissions.setMode(.autoApprove)
+        let permissions = setting.permissions()
 
         let runners = AgentProfile.builtinWorkers.map { profile in
             WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: WorkerAgentPoolTests.Tools(),
@@ -273,32 +284,31 @@ struct PermissionOptionsTests {
         let node = SignallingNode(WorkerAgentNode(id: "desktop", pool: pool), signal: signal)
         await hub.connect(node)
 
-        // 假主 Agent:收到输入事件(打字 / 定时)就原样派一件 task.desktop(经产出句柄保留 rootSeq)
+        // 假主 Agent:收到 Webhook 事件就原样派一件 task.desktop(经产出句柄保留 rootSeq)
         struct ForwardingMain: EventNode {
             let id = TaskRouteRules.mainNodeID
             func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws {
-                guard event.type == "input.typed" || event.type.hasPrefix("schedule.") else { return }
-                let taskID = event.type == "input.typed" ? "t-person" : "t-cron"
-                await emit.emit(SourceEvent(id: "d-\(taskID)", type: "task.desktop", subject: taskID,
+                guard event.type.hasPrefix("webhook.") else { return }
+                await emit.emit(SourceEvent(id: "d-t-hook", type: "task.desktop", subject: "t-hook",
                                             body: .object(["instruction": .string("查状态")])))
             }
         }
         await hub.connect(ForwardingMain())
+        await hub.receive(SourceEvent(id: "w1", type: "webhook.ci", summary: "ci",
+                                      body: .object(["name": .string("ci"), "instruction": .string("查状态")])),
+                          from: TriggerConfig.webhookEntry)
 
-        // 1. 打字起头:自动放行生效,不弹审批直接完成
-        await hub.receive(SourceEvent(id: "k1", type: "input.typed", summary: "查", body: .object(["text": .string("查")])),
-                          from: BuiltinRoutes.keyboardEntry)
-        try await signal.until { board.card(taskID: "t-person")?.column == .completed }
-        #expect(approvals.pending.isEmpty)
-
-        // 2. 定时起头:尽管档位是自动放行、清单里也有 git status,照旧弹审批且不给「始终允许」
-        await hub.receive(SourceEvent(id: "s1", type: "schedule.daily", summary: "定时",
-                                      body: .object(["name": .string("daily"), "instruction": .string("查状态")])),
-                          from: TriggerConfig.scheduleEntry)
-        try await signal.until { approvals.pending.map(\.taskID) == ["t-cron"] }
-        #expect(approvals.pending.first?.alwaysScope == nil)
-        answerApproval(approvals, taskID: "t-cron", approved: true)
-        try await signal.until { board.card(taskID: "t-cron")?.column == .completed }
+        try await signal.until { [.completed, .awaitingApproval].contains(board.card(taskID: "t-hook")?.column) }
+        #expect(approvals.pending.map(\.taskID) == (setting == .standard ? ["t-hook"] : []))
+        if setting == .standard {
+            #expect(approvals.pending.first?.alwaysScope != nil)
+            answerApproval(approvals, taskID: "t-hook", approved: true)
+        }
+        try await signal.until { board.card(taskID: "t-hook")?.column == .completed }
+        let fed = model.requests.last?.items.compactMap { item -> String? in
+            if case .toolResult(_, _, let result) = item { return result.detail } else { return nil }
+        }
+        #expect((fed?.last?.contains("只读规划档") == true) == (setting == .readOnly))
     }
 }
 

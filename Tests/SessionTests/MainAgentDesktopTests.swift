@@ -204,44 +204,49 @@ struct MainAgentDesktopTests {
         .event(id: "event:\(n)", source: source, title: "事件", body: "好了", speaks: false)
     }
 
-    @Test("用户的话开的轮:执行类调用等放行,拒了这一轮停、工具没执行")
-    func executionIsGated() async {
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "rm -rf x"]), ControlledModel.say("不该再问")])
+    /// 一轮的开头是谁的:权限档与清单不看它(2026-12-24 用户定)
+    enum Opener: CaseIterable {
+        case typed, task, webhook, schedule, mixed
+    }
+
+    private func open(_ main: MainAgentRunner, _ opener: Opener) {
+        switch opener {
+        case .typed: main.receive(typed(1))
+        case .task: main.receive(event(1, .task))
+        case .webhook: main.receive(event(1, .webhook))
+        case .schedule: main.receive(event(1, .schedule))
+        case .mixed:
+            main.receive(event(1, .webhook))
+            main.receive(typed(2))
+        }
+    }
+
+    private func gitStatus() -> ControlledModel {
+        ControlledModel([ControlledModel.call("run_script", ["command": "git status"]), ControlledModel.say("好")])
+    }
+
+    @Test("标准档:要放行的弹卡、给「始终允许」,拒了这一轮停、工具没执行——哪种来源开的轮都一样", arguments: Opener.allCases)
+    func standardAsks(opener: Opener) async {
+        let model = gitStatus()
         let r = rig(model, permissions: PermissionState(mode: .standard))
-        r.main.receive(typed(1))
+        open(r.main, opener)
         let pending = await TestWaits.untilOnMain { r.approvals.pending.map(\.taskID) == ["main"] }
         #expect(pending)
+        #expect(r.approvals.pending.first?.alwaysScope != nil)
         answerApproval(r.approvals, taskID: "main", approved: false)
         await settle(r.main)
         #expect(r.tools.executed.isEmpty)
         #expect(model.requests.count == 1)
     }
 
-    @Test("没有用户的话的轮:要放行的动作当场拒掉,不弹卡、不停这一轮,回喂说清派给干活 Agent",
-          arguments: [ChatFeed.Source.task, .webhook, .schedule])
-    func eventTurnNeverWaits(source: ChatFeed.Source) async {
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "rm -rf x"]), ControlledModel.say("好")])
-        let r = rig(model, permissions: PermissionState(mode: .autoApprove))
-        r.main.receive(event(1, source))
+    @Test("自动放行档、清单对得上的:不问就做——哪种来源开的轮都一样", arguments: Opener.allCases, [true, false])
+    func allowedWithoutAsking(opener: Opener, auto: Bool) async {
+        let permissions = auto ? PermissionState(mode: .autoApprove) : PermissionState(alwaysRules: ["run-script:git status"])
+        let r = rig(gitStatus(), permissions: permissions)
+        open(r.main, opener)
         await settle(r.main)
         #expect(r.approvals.pending.isEmpty)
-        #expect(r.tools.executed.isEmpty)
-        #expect(model.requests.count == 2)
-        let refusal = model.requests.count > 1 ? results(model.requests[1]).first ?? "" : ""
-        #expect(refusal.contains("这一轮不是用户当面要的") && refusal.contains("干活 Agent"))
-    }
-
-    @Test("用户的话与 Webhook 一起开的轮:照样弹卡,Webhook 借不到自动放行")
-    func mixedTurnAsks() async {
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "rm -rf x"]), ControlledModel.say("好")])
-        let r = rig(model, permissions: PermissionState(mode: .autoApprove))
-        r.main.receive(event(1, .webhook))
-        r.main.receive(typed(2))
-        let pending = await TestWaits.untilOnMain { r.approvals.pending.map(\.taskID) == ["main"] }
-        #expect(pending)
-        answerApproval(r.approvals, taskID: "main", approved: false)
-        await settle(r.main)
-        #expect(r.tools.executed.isEmpty)
+        #expect(r.tools.executed == ["run_script"])
     }
 
     @Test("每步都看屏幕的配置:别人占着屏幕时不采屏,也不清共用的状态块")
@@ -265,17 +270,31 @@ struct MainAgentDesktopTests {
         #expect(text.contains("收口") && text.contains("任务 t-1"))
     }
 
-    @Test("只读规划档:点击与跑命令做不了,屏幕也不占;派活这类自己的工具照旧给——哪种来源开的轮都算",
-          arguments: [false, true])
-    func readOnlyBlocksExecution(fromEvent: Bool) async {
+    @Test("只读规划档:点击与跑命令做不了,屏幕也不占;派活这类自己的工具照旧给——哪种来源开的轮都一样", arguments: Opener.allCases)
+    func readOnlyBlocksExecution(opener: Opener) async {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")])
         let r = rig(model, permissions: PermissionState(mode: .readOnly))
-        r.main.receive(fromEvent ? event(1) : typed(1))
+        open(r.main, opener)
         await settle(r.main)
         #expect(r.tools.executed.isEmpty)
         #expect(r.sensor.observed == 0)
         #expect(model.requests[0].tools.map(\.name) == ["list_apps", "dispatch_task"])
         #expect(results(model.requests[1]).first?.contains("只读规划档") == true)
+    }
+
+    @Test("开工时屏幕被占、状态块没清的每步看屏 Agent:之后自己第一次占上时补清")
+    func everyStepClearsWhenItClaims() async {
+        let context = ContextState()
+        await context.note(target: "别人的应用")
+        let occupancy = ScreenOccupancy()
+        _ = occupancy.claim(.init(id: "t-1", label: "任务 t-1"))
+        let screen = ScreenSession(holder: .init(id: "main", label: "主 Agent"), occupancy: occupancy,
+                                   observation: .everyStep, context: context)
+        await screen.begin(claiming: false)
+        #expect(await context.render().contains("别人的应用"))
+        occupancy.release(id: "t-1")
+        _ = await screen.use()
+        #expect(await !context.render().contains("别人的应用"))
     }
 
     @Test("操作电脑的规矩与电脑操作干活 Agent 是同一段;主 Agent 按需看屏、开工不占")

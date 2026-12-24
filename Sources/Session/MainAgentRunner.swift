@@ -127,7 +127,7 @@ public final class MainAgentRunner {
     private let skillText: @Sendable ([String]) async -> String
     /// 放行中心(ADR-0037 第 5 条):主 Agent 调 MCP 工具要放行时挂到它名下;nil = 没接,要放行的调用按拒绝收尾
     let approvals: TaskCardApprover?
-    /// 权限档与「始终允许」清单(ADR-0025):只套在回应用户的话的那一轮;nil = 不按档位、不套清单
+    /// 权限档与「始终允许」清单(ADR-0025):每一轮都套,不看输入从哪来;nil = 不按档位、不套清单
     let permissions: PermissionState?
     let gate: any GateKeeping
     let compactor: any Compacting
@@ -165,8 +165,6 @@ public final class MainAgentRunner {
     private var waitingPersonInputIDs: Set<String> = []
     /// 当前这一轮在回应用户的话
     private var turnAnswersPerson = false
-    /// 这一轮开头的输入是谁的(定执行器链的权限,轮中插话不改)
-    private var turnAuthority = TurnAuthority.background
     /// 本进程见过的输入 id(收下的与重启前留下的):同一条事件只转述一轮
     var receivedIDs: Set<String> = []
     /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
@@ -226,7 +224,7 @@ public final class MainAgentRunner {
     ///   - feed: 对话窗口的消息列表;接上哪场对话由运行器告诉它。
     ///   - skillText: 每轮开头现读 profile 引用的 skill,接在系统提示词后面。
     ///   - approvals: 放行中心;调 MCP 工具的放行挂在主 Agent 名下。不给就按拒绝收尾。
-    ///   - permissions: 权限档与「始终允许」清单,只管回应用户的话的那一轮。
+    ///   - permissions: 权限档与「始终允许」清单,每一轮都套。
     ///   - desktop: 用电脑的那一套(观察、状态块、落点、屏幕占用);不给就不看屏幕、不占屏幕。
     ///   - backgroundScripts: 每一轮的后台命令登记处。
     public init(
@@ -495,7 +493,6 @@ public final class MainAgentRunner {
         for input in inputs { waitingPersonInputIDs.remove(input.id) }
         turnAnswersPerson = inputs.contains { $0.source.isPerson }
         refreshAnsweringPerson()
-        turnAuthority = TurnAuthority(inputs.map(\.source))
         turnInputIDs = inputs.map(\.id)
         turnUserInputs = []
         turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -513,7 +510,7 @@ public final class MainAgentRunner {
         let screen = await beginScreen(for: profile)
         defer { endScreen(screen) }
         let loop = AgentLoop(model: model,
-                             tools: executorChain(for: profile, tools: tools, screen: screen, session: session, authority: turnAuthority),
+                             tools: executorChain(for: profile, tools: tools, screen: screen, session: session),
                              sensors: sensors(for: profile, screen: screen), system: system, maxSteps: maxSteps, inbox: inbox,
                              compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
                              images: sessions.images, events: events)

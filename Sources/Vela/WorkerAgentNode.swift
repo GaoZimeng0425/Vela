@@ -294,22 +294,13 @@ final class WorkerAgentPool {
             _ = screen.claim(.init(id: taskID, label: WorkerAgentRunner.screenLabel(item.task)))
         }
         running[taskID]?.run = Task { @MainActor [weak self] in
-            // 先认这件任务是谁起的(要查日志,异步):当面来的才按对话窗口上的权限档、才套「始终允许」清单
-            let origin = await self?.origin(of: item.task.rootSeq) ?? .unattended
             // 排队时附上的话由运行器在开工时放进这次运行的插队格:开工后第一个步边界读到
-            let result = await runner.run(item.task, notices: item.notices, origin: origin) { progress in
+            let result = await runner.run(item.task, notices: item.notices) { progress in
                 self?.emitProgress(taskID, progress, handle: item.dispatch)
             }
             await self?.afterRunReturned?(taskID)
             self?.finish(taskID, result)
         }
-    }
-
-    /// 这件任务是谁起的(ADR-0025):看事件链根事件的类型(打字、语音 = 当面;Webhook、定时 = 无人值守)。
-    /// 根事件查不到(日志库出错)按无人值守:从严,不替用户放宽
-    private func origin(of rootSeq: Int) async -> TaskOrigin {
-        let root = await eventsUnderRoot(rootSeq).first { $0.seq == rootSeq }
-        return TaskOrigin(rootEventType: root?.type)
     }
 
     private func finish(_ taskID: String, _ result: WorkerTaskResult) {

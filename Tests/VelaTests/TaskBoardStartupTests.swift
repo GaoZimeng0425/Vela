@@ -109,16 +109,19 @@ struct TaskBoardStartupTests {
         SourceEvent(id: "k1", type: "input.typed", body: .object(["text": .string("查一下状态")]))
     }
 
-    /// 无人值守的两种入口
-    private nonisolated static let unattended: [(type: String, source: String)] = [
+    /// 四种入口:打字、语音、定时、Webhook
+    private nonisolated static let entries: [(type: String, source: String)] = [
+        ("input.typed", BuiltinRoutes.keyboardEntry), ("input.utterance", BuiltinRoutes.voiceEntry),
         ("schedule.daily", TriggerConfig.scheduleEntry), ("webhook.ci", TriggerConfig.webhookEntry),
     ]
 
-    @Test("打字、语音发起的任务没跑完就重启:补发的失败接回原来那条链,重派的任务仍是当面,「自动放行」档下不问用户",
-          arguments: [("input.typed", BuiltinRoutes.keyboardEntry), ("input.utterance", BuiltinRoutes.voiceEntry)])
-    func redispatchedTaskKeepsPerson(type: String, source: String) async throws {
+    @Test("任务没跑完就重启:补发的失败接回原来那条链,重派的任务照常按档位,「自动放行」档下哪种来源起头的都不问",
+          arguments: entries)
+    func redispatchedTaskFollowsPermissions(type: String, source: String) async throws {
         let url = tempURL()
-        let entry = SourceEvent(id: "k1", type: type, body: .object(["text": .string("查一下状态"), "transcript": .string("查一下状态")]))
+        let entry = SourceEvent(id: "k1", type: type, summary: "巡检",
+                                body: .object(["text": .string("查一下状态"), "transcript": .string("查一下状态"),
+                                               "name": .string("巡检"), "instruction": .string("查状态")]))
         let before = try await crashMidTask(url, entry: entry, from: source)
 
         let after = try await restartAndRedispatch(url)
@@ -130,28 +133,15 @@ struct TaskBoardStartupTests {
         #expect(failed.source == BuiltinRoutes.appSource)
         #expect(failed.rootSeq == before.entry.seq && failed.hops == before.dispatch.hops + 1)
         #expect(try after.store.events(ofType: "task.desktop").events.map(\.rootSeq) == [before.entry.seq, before.entry.seq])
-        // 主 Agent 转述这条失败时念不念,照旧按根事件:语音起头的念,打字起头的不念
-        #expect(after.panel.spoken.contains("重派了") == (type == "input.utterance"))
-    }
-
-    @Test("定时、Webhook 发起的任务没跑完就重启:重派的任务仍是无人值守,「自动放行」档下照旧弹审批、不给「始终允许」",
-          arguments: unattended)
-    func redispatchedTaskStaysUnattended(type: String, source: String) async throws {
-        let url = tempURL()
-        let entry = SourceEvent(id: "u1", type: type, summary: "巡检",
-                                body: .object(["name": .string("巡检"), "instruction": .string("查状态")]))
-        let before = try await crashMidTask(url, entry: entry, from: source)
-
-        let after = try await restartAndRedispatch(url)
-        #expect(after.board.allCards.map(\.column) == [.failed, .awaitingApproval])
-        #expect(after.approvals.pending.map(\.taskID) == [after.board.allCards[1].taskID])
-        #expect(after.approvals.pending.first?.alwaysScope == nil)
-        #expect(try after.store.events(ofType: "task.desktop").events.map(\.rootSeq) == [before.entry.seq, before.entry.seq])
+        // 主 Agent 转述这条失败时念不念,照旧按根事件:语音起头的念,别的不念
+        if source == BuiltinRoutes.keyboardEntry || source == BuiltinRoutes.voiceEntry {
+            #expect(after.panel.spoken.contains("重派了") == (type == "input.utterance"))
+        }
         denyPending(after)
     }
 
-    @Test("原来那句话在日志库里查不到了:失败照样补发,重派的任务从严按无人值守")
-    func missingRootIsUnattended() async throws {
+    @Test("原来那句话在日志库里查不到了:失败照样补发,重派的任务照常按档位")
+    func missingRootStillRedispatches() async throws {
         let url = tempURL()
         let before = try await crashMidTask(url, entry: typed(), from: BuiltinRoutes.keyboardEntry)
         let raw = try DatabaseQueue(path: url.path)
@@ -162,8 +152,8 @@ struct TaskBoardStartupTests {
 
         let after = try await restartAndRedispatch(url)
         #expect(after.outcome.reissued == [before.dispatch.subject])
-        #expect(after.board.allCards.map(\.column) == [.failed, .awaitingApproval])
-        #expect(after.approvals.pending.count == 1)
+        #expect(after.board.allCards.map(\.column) == [.failed, .completed])
+        #expect(after.approvals.pending.isEmpty)
         denyPending(after)
     }
 

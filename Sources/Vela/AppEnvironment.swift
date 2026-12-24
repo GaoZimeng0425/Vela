@@ -466,7 +466,7 @@ final class AppEnvironment: ObservableObject {
             compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
             skillText: { names in await skills.prompt(named: names) },
-            // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档只管回应用户的话的那一轮
+            // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档每一轮都套
             approvals: approvals, permissions: permissionState,
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) },

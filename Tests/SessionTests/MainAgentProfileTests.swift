@@ -242,8 +242,8 @@ struct MainAgentProfileTests {
         #expect(toolResults(in: request(model, 1)).first?.contains("mcp__pulse__why") == true)
     }
 
-    @Test("权限档的放宽只对用户的话:回应用户的话那一轮,自动放行档不问就过;任务结果开的那一轮要放行的当场拒掉")
-    func permissionModeOnlyForPerson() async {
+    @Test("权限档跟着 Agent 走:自动放行档下,用户的话开的轮与任务结果开的轮都不问就过")
+    func permissionModeAppliesToEveryTurn() async {
         let permissions = PermissionState()
         permissions.setMode(.autoApprove)
         let model = ControlledModel([ControlledModel.call("mcp__pulse__why", id: "c1"), ControlledModel.say("好"),
@@ -260,8 +260,8 @@ struct MainAgentProfileTests {
         main.receive(taskResult(2))
         await settle(main)
         #expect(approvals.pending.isEmpty)
-        #expect(tools.executed == ["mcp__pulse__why"])
-        #expect(recordedGateDecisions(main.session) == ["autoApproved", "rejected"])
+        #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
+        #expect(recordedGateDecisions(main.session) == ["autoApproved", "autoApproved"])
     }
 
     @Test("编出来的 MCP 工具名:以失败回喂,不弹放行")

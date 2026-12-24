@@ -29,20 +29,6 @@ public struct WorkerTask: Sendable, Equatable {
     }
 }
 
-/// 这件任务是谁起的(ADR-0025):决定对话窗口上的权限档与「始终允许」清单管不管它。
-/// 按事件链根事件的类型认:打字、语音 → 当面;其余(Webhook、定时,以及认不出的)→ 无人值守。
-/// 认不出的从严:查不到根事件就按无人值守,宁可多问,不替用户放宽。
-public enum TaskOrigin: Sendable, Equatable {
-    /// 当面:用户说的话、打的字
-    case person
-    /// 无人值守:Webhook、定时
-    case unattended
-
-    public init(rootEventType: String?) {
-        self = ["input.typed", "input.utterance"].contains(rootEventType ?? "") ? .person : .unattended
-    }
-}
-
 /// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
 public enum WorkerTaskProgress: Sendable, Equatable {
     /// 开工;带这次运行的会话 id(运行中与崩溃后都能按它点开步骤)
@@ -109,7 +95,7 @@ public final class WorkerAgentRunner {
     private let desktop: DesktopAccess
     private let gate: any GateKeeping
     private let approvals: TaskCardApprover
-    /// 权限档与「始终允许」清单(ADR-0025):只套在当面来的任务上
+    /// 权限档与「始终允许」清单(ADR-0025):每件任务都套,不看谁起的头
     private let permissions: PermissionState
     /// 会话核心:一次运行一场会话,收件口与投影登记处都从这里来
     private let sessions: AgentSessions
@@ -201,9 +187,8 @@ public final class WorkerAgentRunner {
     }
 
     /// 跑一次。排队时附上的捎话(`notices`)开工前放进这次运行的插队格;返回前读出没读的条数、作废剩下的,
-    /// 记进收尾记录。origin:这件任务是谁起的(ADR-0025)——只有当面来的才按对话窗口上的权限档、才套「始终允许」清单;
-    /// 默认按无人值守(从严):调用方不说来源的,不替用户放宽。
-    public func run(_ task: WorkerTask, notices: [UserMessage] = [], origin: TaskOrigin = .unattended,
+    /// 记进收尾记录。
+    public func run(_ task: WorkerTask, notices: [UserMessage] = [],
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
         let frontApp = await desktop.frontmostBundleID()
         guard let session = try? sessions.create(
@@ -244,11 +229,9 @@ public final class WorkerAgentRunner {
         let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
                                           onSettled: { _ in progress(.approvalSettled) })
-        // Webhook、定时起头的任务一律按「标准」、不套「始终允许」清单(ADR-0025):面板上的档位是用户当面选的,管不到后台
         let chain = agentExecutorChain(
             tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
-            gate: gate, approver: approver, planning: origin == .person ? permissions : nil,
-            permissions: origin == .person ? permissions : nil, session: session)
+            gate: gate, approver: approver, permissions: permissions, session: session)
         let watching = profile.observesScreen == .never ? nil : desktop.sensors.map { OnDemandSensor(inner: $0, screen: screen) }
         let loop = AgentLoop(
             model: model, tools: chain,

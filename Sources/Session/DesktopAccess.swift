@@ -54,6 +54,8 @@ final class ScreenSession {
     private(set) var used = false
     /// 占用是这次运行占上的(任务池替它占的不算,由任务池放)
     private var acquired = false
+    /// 开工时别人占着屏幕、任务态没清成:自己第一次占上时补清
+    private var owesFreshState = false
 
     init(holder: ScreenOccupancy.Holder, occupancy: ScreenOccupancy, observation: ScreenObservation,
          context: ContextState?) {
@@ -77,7 +79,8 @@ final class ScreenSession {
     func begin(claiming: Bool) async {
         if claiming, occupancy.claim(holder) == .acquired { acquired = true }
         // 别人占着时不清:状态块是全机一份的,正归它用
-        if observation == .everyStep, observing { await context?.beginNewConversation() }
+        guard observation == .everyStep else { return }
+        if observing { await context?.beginNewConversation() } else { owesFreshState = true }
     }
 
     /// 要动屏幕了:占上(或本来就是自己的)返回 nil,别人在用返回那一方
@@ -90,7 +93,7 @@ final class ScreenSession {
         guard !used else { return nil }
         used = true
         // 按需看屏幕的:任务态从第一次用到屏幕起算(这之后才轮到它,不会清掉别人正在用的)
-        if observation == .onDemand { await context?.beginNewConversation() }
+        if observation == .onDemand || owesFreshState { await context?.beginNewConversation() }
         return nil
     }
 
@@ -163,12 +166,11 @@ struct WhileObservingExecutor: ToolExecuting {
 
 /// 两类 Agent 的执行器链(ADR-0037 第 5、6 条),只有这一处:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 占屏幕 →
 /// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具。
-/// `planning` 只管收紧(只读规划档),`permissions` 管放宽(自动放行、「始终允许」),两件事分开给(ADR-0037 第 6 条)。
 /// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走整条链
 @MainActor
 func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen: ScreenSession, observesScreen: Bool,
-                        gate: any GateKeeping, approver: any Approving, planning: PermissionState?,
-                        permissions: PermissionState?, session: SessionLog) -> any ToolExecuting {
+                        gate: any GateKeeping, approver: any Approving, permissions: PermissionState?,
+                        session: SessionLog) -> any ToolExecuting {
     // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
     let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: desktop.frontmostBundleID,
                               memory: ApprovalMemory(), permissions: permissions,
@@ -181,9 +183,9 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
         inner: WhileObservingExecutor(watched: tracked, plain: landed, screen: screen),
         screen: screen, drivesScreen: desktop.drivesScreen, names: Set(tools.specs.map(\.name)))
     return LiveCatalog(
-        catalog: PlanningLimitedTools(inner: KnownTools(inner: tools), permissions: planning),
+        catalog: PlanningLimitedTools(inner: KnownTools(inner: tools), permissions: permissions),
         chain: PlanningLimitedTools(inner: StreakBudgetExecutor(inner: claiming, budgets: ["look": 2]),
-                                    permissions: planning))
+                                    permissions: permissions))
 }
 
 /// 一次运行的任务局部值(两类 Agent 共用)。看屏幕的记自己的动作目标(目标为空时的那次观察、open_app 成功时更新;
