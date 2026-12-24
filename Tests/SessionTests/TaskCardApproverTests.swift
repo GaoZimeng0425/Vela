@@ -30,6 +30,21 @@ struct TaskCardApproverTests {
         func clear() { pending = []; settled = []; flow = [] }
     }
 
+    /// 放行的时限由测试说了算:每挂出一张卡就来等一次,`expire` 说到点才到点,不看墙钟
+    @MainActor
+    final class ManualTimeouts: ObservableObject {
+        /// 来等过的时限,按先后
+        @Published private(set) var asked: [Duration] = []
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func wait(_ limit: Duration) async {
+            await withCheckedContinuation { waiting.append($0); asked.append(limit) }
+        }
+
+        /// 最早来等的那张到点
+        func expire() { waiting.removeFirst().resume() }
+    }
+
     /// 说得清范围的一条规则
     private static let always = AlwaysRule(key: "run-script:git status", scope: "命令头「git status」")
 
@@ -342,13 +357,20 @@ struct TaskCardApproverTests {
 
     @Test("超时只收挂出来的那张,排着的等它自己的时限")
     func timeoutOnlySettlesShownOne() async {
-        let center = TaskCardApprover(timeout: .milliseconds(40))
+        let timeouts = ManualTimeouts()
+        let center = TaskCardApprover(timeout: .seconds(60), sleep: { await timeouts.wait($0) })
         let first = Task { await center.approver(for: "a").approve(reason: "r1", alwaysRule: nil) }
-        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        await TestWaits.first(of: timeouts.$asked) { $0.count == 1 }
         let second = Task { await center.approver(for: "a").approve(reason: "r2", alwaysRule: nil) }
+        _ = await TestWaits.untilOnMain { center.waitingCount == 2 } // 第二张排上了再让第一张到点
+        #expect(timeouts.asked == [.seconds(60)]) // 排着的还没开始算
+        timeouts.expire()
         #expect(await TestWaits.value(first) == .denied) // 第一张超时
-        await TestWaits.first(of: center.$pending) { $0.first?.reason == "r2" } // 第二张这时才挂出来
-        #expect(await TestWaits.value(second) == .denied) // 它自己的 40ms 到点也超时
+        await TestWaits.first(of: timeouts.$asked) { $0.count == 2 } // 第二张挂出来,从头等它自己的时限
+        #expect(center.pending.map(\.reason) == ["r2"])
+        #expect(timeouts.asked == [.seconds(60), .seconds(60)])
+        timeouts.expire()
+        #expect(await TestWaits.value(second) == .denied)
         #expect(center.pending.isEmpty)
     }
 
