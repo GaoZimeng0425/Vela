@@ -123,8 +123,11 @@ while IFS="$(printf '\t')" read -r kind module filter count; do
     echo "❌ $module 该跑 $count 条,实际跑了 ${ran:-0} 条 — 挑的和跑的对不上,改用 git feat-test --all" >&2
   else
     failed=1
-    echo "❌ $module 没过(退出码 $rc)" >&2
-    grep -vE '(passed after|started\.$|skipped\.$|Testing Library Version|Target Platform|^$)' "$tmp/log" | tail -n 80 >&2
+    # 先说是哪几条、错在哪;一条都没有的是崩溃或超时,给日志的结尾
+    echo "❌ $module 没过(退出码 $rc),完整输出在 $wt/.build/feat-test-$module.log" >&2
+    cp "$tmp/log" ".build/feat-test-$module.log"
+    grep -E -A 5 'recorded an issue|: error: ' "$tmp/log" >"$tmp/issues" || tail -n 40 "$tmp/log" >"$tmp/issues"
+    head -n 80 "$tmp/issues" | cut -c 1-400 >&2
   fi
 done <"$tmp/plan"
 exit "$failed"
