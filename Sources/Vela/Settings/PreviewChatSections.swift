@@ -8,9 +8,9 @@ struct PreviewChatSections: View {
 
     var body: some View {
         PreviewGroupTitle("对话窗口")
-        PreviewSection(title: "消息气泡", caption: "你说的靠右,回复靠左;语音说的在底下标出来", ground: .window) {
+        PreviewSection(title: "消息气泡", caption: "你说的靠右,回复靠左;底下写着时间,语音说的也标出来", ground: .window) {
             VStack(spacing: DesignTokens.Spacing.md) {
-                ForEach(samples.conversation.filter { !Self.isTool($0) }) { ChatRow(kind: $0.kind) }
+                ForEach(samples.conversation.filter { !Self.isTool($0) }) { ChatRow(kind: $0.kind, time: $0.time) }
             }
         }
         PreviewSection(title: "工具步骤", caption: "主 Agent 每调一次工具一行:成功、失败、还在做", ground: .window) {

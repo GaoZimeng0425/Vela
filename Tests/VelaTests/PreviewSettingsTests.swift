@@ -116,9 +116,11 @@ struct PreviewSettingsTests {
         #expect(UserDefaults.standard.object(forKey: TaskPanelSettings.pinnedKey) as? Bool == before)
     }
 
-    @Test("样例对话里工具步骤的三种结局都有,写的是动作名,不是工具的内部名")
+    @Test("样例对话里消息带时间;工具步骤的三种结局都有,写的是动作名,不是工具的内部名")
     func conversationCoversToolOutcomes() {
-        let kinds = PreviewSamples().conversation.map(\.kind)
+        let conversation = PreviewSamples().conversation
+        #expect(conversation.map { $0.time != nil } == [true, false, false, false, true])
+        let kinds = conversation.map(\.kind)
         #expect(kinds.count == 5)
         guard case .user(_, .voice)? = kinds.first, case .assistant? = kinds.last else { return #expect(Bool(false), "\(kinds)") }
         let steps = kinds.compactMap(ActivityText.init(tool:))

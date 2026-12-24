@@ -33,6 +33,14 @@ public final class ChatFeed: ObservableObject {
         case eventLabel(String, Source)
         /// 任务卡:数据在 `tasks` 里按任务号取,跟任务看板走
         case task(taskID: String)
+
+        /// 下面写不写时间:人说的话、回复、来源标签写;过程里的行、任务卡、提示不写
+        var showsTime: Bool {
+            switch self {
+            case .user, .assistant, .eventLabel: true
+            case .tool, .task, .notice: false
+            }
+        }
     }
 
     /// 插队标记(ADR-0024 4.7 第 2 条、第 8 条):用户的话主 Agent 一收下就上屏标「待处理」(运行中插队的、
@@ -49,16 +57,19 @@ public final class ChatFeed: ObservableObject {
         public var kind: Kind
         /// 只有进了收件口的用户话才有
         public var mark: InputMark?
+        /// 写在这条下面的时刻:用户的话、事件是收下的那一刻,回复是写完的那一刻。不写时间的行、读不到时刻的为 nil
+        public let time: Date?
 
-        init(id: Int, kind: Kind, mark: InputMark?) {
+        init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil) {
             self.id = id
             self.kind = kind
             self.mark = mark
+            self.time = kind.showsTime ? time : nil
         }
 
         /// 界面自己的行
         fileprivate init(_ local: LocalRow) {
-            self.init(id: local.id, kind: local.kind, mark: local.mark)
+            self.init(id: local.id, kind: local.kind, mark: local.mark, time: local.time)
         }
     }
 
@@ -94,6 +105,8 @@ public final class ChatFeed: ObservableObject {
         var anchor: Int?
         /// 「待发送」那条的记号(入口自己的编号)
         var key: String?
+        /// 放上来的时刻;不知道的(上次进程留下的输入)、还没写完的草稿为 nil
+        var time: Date?
     }
 
     private var local: [LocalRow] = []
@@ -123,10 +136,14 @@ public final class ChatFeed: ObservableObject {
     /// 启动回填不显示的更早的行
     private var hidden: Set<Int> = []
     private var showsDividers = true
+    private let now: @MainActor () -> Date
 
-    /// - Parameter contextWindow: 模型的上下文窗口(ADR-0026 第 3 节;设置项 `vela.model.contextWindow`,默认 1000000)
-    public init(contextWindow: Int = 1_000_000) {
+    /// - Parameters:
+    ///   - contextWindow: 模型的上下文窗口(ADR-0026 第 3 节;设置项 `vela.model.contextWindow`,默认 1000000)
+    ///   - now: 此刻(界面自己放上去的行用它当时刻;测试换掉)
+    public init(contextWindow: Int = 1_000_000, now: @escaping @MainActor () -> Date = { Date() }) {
         self.contextWindow = max(1, contextWindow)
+        self.now = now
     }
 
     /// 换了决策模型:分母跟着换
@@ -143,7 +160,7 @@ public final class ChatFeed: ObservableObject {
         next += (after.removeValue(forKey: nil) ?? []).map { Message($0) }
         for row in board.rows {
             if !hidden.contains(row.id), showsDividers || row.kind != .notice(Self.compactedDivider) {
-                next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row)))
+                next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row), time: row.time.map(Self.date)))
             }
             if let anchored = after.removeValue(forKey: row.id) { next += anchored.map { Message($0) } }
         }
@@ -163,8 +180,11 @@ public final class ChatFeed: ObservableObject {
         return waiting.contains(id) ? .pending : .unprocessed
     }
 
-    private func addLocal(_ kind: Kind, mark: InputMark? = nil, key: String? = nil) {
-        local.append(LocalRow(id: nextLocalID, kind: kind, mark: mark, anchor: board.rows.last?.id, key: key))
+    /// 事件的时刻(Unix 毫秒)
+    private static func date(_ milliseconds: Int64) -> Date { Date(timeIntervalSince1970: Double(milliseconds) / 1000) }
+
+    private func addLocal(_ kind: Kind, mark: InputMark? = nil, key: String? = nil, time: Date? = nil) {
+        local.append(LocalRow(id: nextLocalID, kind: kind, mark: mark, anchor: board.rows.last?.id, key: key, time: time))
         nextLocalID -= 1
         render()
     }
@@ -317,7 +337,8 @@ public final class ChatFeed: ObservableObject {
         addLocal(.notice(text))
     }
 
-    /// 没进主 Agent 就被丢弃的输入(如上次进程留下、没来得及跑的事件):人说的原话上屏、事件出来源标签,都标「未处理」
+    /// 没进主 Agent 就被丢弃的输入(如上次进程留下、没来得及跑的事件):人说的原话上屏、事件出来源标签,都标「未处理」。
+    /// 是什么时候说的这里不知道,不写时间
     public func addUnprocessedInput(text: String, source: Source) {
         addLocal(source.isPerson ? .user(text, source) : .eventLabel(text, source), mark: .unprocessed)
     }
@@ -330,7 +351,7 @@ public final class ChatFeed: ObservableObject {
 
     /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号
     public func addUnsentInput(id: String, text: String, source: Source) {
-        addLocal(.user(text, source), mark: .unsent, key: id)
+        addLocal(.user(text, source), mark: .unsent, key: id, time: now())
     }
 
     /// 攒着的话没发出去(启动超时、事件日志没收下):「待发送」改标「未处理」;没有这条返回 false
@@ -367,5 +388,36 @@ public final class ChatFeed: ObservableObject {
         let prefix = "用户说:「", suffix = "」"
         guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
         return String(body.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+}
+
+/// 时刻写给人看的样子,整个应用只在这里写。24 小时制,日子按公历与给的时区算
+public enum MessageTime {
+    /// 消息下面的:今天「14:32」,昨天「昨天 14:32」,今年更早「12月22日 14:32」,往年「2025年12月22日 14:32」
+    public static func label(_ time: Date, now: Date, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        let calendar = calendar(timeZone)
+        let today = calendar.startOfDay(for: now)
+        if time >= today { return clock(time, calendar) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), time >= yesterday { return "昨天 " + clock(time, calendar) }
+        let year = calendar.component(.year, from: time)
+        return (year == calendar.component(.year, from: now) ? "" : "\(year)年") + stamp(time, timeZone: timeZone)
+    }
+
+    /// 写下以后不再改的地方用的(「已切回 12月15日 14:30 的对话」):不说「昨天」,过了零点也不会错
+    public static func stamp(_ time: Date, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        let calendar = calendar(timeZone)
+        let day = calendar.dateComponents([.month, .day], from: time)
+        return "\(day.month ?? 1)月\(day.day ?? 1)日 " + clock(time, calendar)
+    }
+
+    private static func calendar(_ timeZone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }
+
+    private static func clock(_ time: Date, _ calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.hour, .minute], from: time)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 }

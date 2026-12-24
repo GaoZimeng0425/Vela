@@ -204,7 +204,7 @@ struct ChatView: View {
         } else if let text = ActivityText(tool: message.kind) {
             toolRow(message, text).id(message.id)
         } else {
-            ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+            ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID).id(message.id)
         }
     }
 
@@ -486,6 +486,8 @@ private final class ScrollScratch {
 enum ChatStyle {
     /// 输入卡片那一排控件的高:语音按钮、权限档选择器、发送按钮等高(DESIGN.md「浮层」)
     static let controlHeight: CGFloat = 30
+    /// 回复正文的行距,同 GitHub 主题的段落(0.25 倍字号,库里取整):正在写的纯文本照它排
+    static let replyLineSpacing = (DesignTokens.Typography.bodySize * 0.25).rounded()
     /// 消息气泡的内边距
     static let bubbleInset: CGFloat = 12
     static let bubbleVerticalInset: CGFloat = 8
@@ -706,8 +708,11 @@ struct ChatRow: View {
     let kind: ChatFeed.Kind
     /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
     var mark: ChatFeed.InputMark?
+    /// 写在下面的时刻;不写的为 nil
+    var time: Date?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
+    var days: DayClock = .shared
 
     var body: some View {
         switch kind {
@@ -722,22 +727,17 @@ struct ChatRow: View {
                         .padding(.horizontal, ChatStyle.bubbleInset)
                         .padding(.vertical, ChatStyle.bubbleVerticalInset)
                         .background(ChatBubble(fill: SurfaceColors.fillActive))
-                    if source == .voice {
-                        Label("语音", systemImage: "mic.fill")
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(SurfaceColors.secondaryText)
-                    }
-                    if let mark {
-                        Label(mark.labelName, systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(SurfaceColors.secondaryText)
+                    if source == .voice || mark != nil || time != nil {
+                        MessageFootnote(mark: mark, isVoice: source == .voice, time: time, days: days)
                     }
                 }
             }
+            .accessibilityElement(children: .combine) // 话与下面那一行念成一项
         case .assistant(let text) where isDraft:
             assistantBubble(
                 Text(text)
                     .font(DesignTokens.Typography.body)
+                    .lineSpacing(ChatStyle.replyLineSpacing) // 与写完后的 markdown 一样高,换过去时下面的不动
                     .foregroundStyle(SurfaceColors.secondaryText))
         case .assistant(let text):
             assistantBubble(
@@ -750,19 +750,24 @@ struct ChatRow: View {
         case .tool, .task:
             EmptyView() // 工具行与任务卡在列表那一层直接画(见 row(_:))
         case .eventLabel(let title, let source):
-            HStack(spacing: 8) {
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
                 Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
                     .font(DesignTokens.Typography.label)
                     .foregroundStyle(SurfaceColors.secondaryText)
                     .lineLimit(2)
+                // 时间接在标题后面,「未处理」再接在时间后面:它出现时前面的不挪
+                if let time {
+                    FootnoteDot().footnoteStyle()
+                    Text(days.label(time)).footnoteStyle()
+                }
                 if let mark, mark == .unprocessed {
-                    Label(mark.labelName, systemImage: "exclamationmark.circle")
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(SurfaceColors.secondaryText)
+                    FootnoteDot().footnoteStyle()
+                    MessageMark(mark: mark).footnoteStyle()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
         case .notice(let text):
             Text(text)
                 .font(DesignTokens.Typography.bodyStrong)
@@ -783,15 +788,23 @@ struct ChatRow: View {
         }
     }
 
-    /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止
+    /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止;时间在下面靠左,没写完先占着位置
     private func assistantBubble(_ content: some View) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            content
-                .padding(.horizontal, ChatStyle.bubbleInset)
-                .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                .background(ChatBubble(fill: SurfaceColors.fill))
+            VStack(alignment: .leading, spacing: 4) {
+                content
+                    .padding(.horizontal, ChatStyle.bubbleInset)
+                    .padding(.vertical, ChatStyle.bubbleVerticalInset)
+                    .background(ChatBubble(fill: SurfaceColors.fill))
+                if isDraft {
+                    MessageFootnote.placeholder
+                } else if time != nil {
+                    MessageFootnote(time: time, days: days)
+                }
+            }
             Spacer(minLength: ChatStyle.sideGap)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
