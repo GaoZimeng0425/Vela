@@ -63,6 +63,9 @@ public struct MainAgentInput: Sendable, Equatable {
     public static func systemNotice(title: String, text: String) -> String {
         "〔系统 · \(EventInputLabel.cleanTitle(title))〕\n\(EventInputLabel.escape(text))"
     }
+
+    /// 系统插话的消息 id 前缀。它背后没有事件、没有产出句柄,所以不当「当前输入」
+    static let systemNoticeIDPrefix = "system-"
 }
 
 /// 一轮里读进账的一条用户的话(语音、打字或手机):事件序号、输入 id、原话(不带指点、选区)
@@ -386,7 +389,7 @@ public final class MainAgentRunner {
         guard active != nil, let inbox else { return false }
         do {
             try inbox.append(.nextStep, UserMessage(
-                id: "system-\(UUID().uuidString.prefix(8))",
+                id: "\(MainAgentInput.systemNoticeIDPrefix)\(UUID().uuidString.prefix(8))",
                 content: [.text(TextBlock(text: MainAgentInput.systemNotice(title: title, text: text)))], source: .user))
             return true
         } catch {
@@ -496,7 +499,7 @@ public final class MainAgentRunner {
         turnInputIDs = inputs.map(\.id)
         turnUserInputs = []
         turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        currentInputID = inputs.last?.id
+        currentInputID = inputs.last { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }?.id
         streamedText = ""
     }
 
@@ -643,7 +646,8 @@ public final class MainAgentRunner {
         if input?.speaks == true { turnSpeaks = true }
         if input?.source == .text { turnTyped = true }
         if input?.source.isPerson == true { turnAnswersPerson = true }
-        currentInputID = id
+        // 派活、捎话用当前输入的产出句柄:系统插话没有句柄,沿用这一轮原来的
+        if !id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) { currentInputID = id }
         waitingPersonInputIDs.remove(id)
         refreshAnsweringPerson()
     }

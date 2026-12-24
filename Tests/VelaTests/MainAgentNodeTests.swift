@@ -112,6 +112,21 @@ struct MainAgentNodeTests {
         #expect(rig.tools.specs[0].description.contains("rewrite"))
     }
 
+    @Test("轮中插进一条系统插话(MCP 出错这类)之后,这一轮照样派得出活")
+    func dispatchAfterSystemNotice() async throws {
+        let mainModel = Model([Self.call("search_history", ["query": "x"]), Self.dispatch("desktop", "建备忘录"),
+                               WorkerAgentPoolTests.say("派了")], holding: [1])
+        let rig = await makeRig(main: mainModel, worker: Model([WorkerAgentPoolTests.say("好了")]))
+        await type(rig.hub, "建个备忘录")
+        try await rig.until { mainModel.requests.count == 1 }
+        #expect(rig.main.steer(title: "MCP server「lab」", text: "没启动好,它的工具这次没挂上。"))
+        mainModel.release(1)
+        try await rig.until { mainModel.requests.count >= 3 }
+        #expect(userTexts(mainModel.requests[1]).last?.hasPrefix("〔系统 · ") == true)
+        #expect(toolResults(mainModel.requests[2]).last?.ok == true)
+        try await rig.until { rig.board.card(taskID: "t-1") != nil }
+    }
+
     @Test("打字里 $名字 点名 skill:正文附进这条输入的账,消息列表只显示原话;没找到的写明")
     func typedSkillMention() async throws {
         let dir = TestTempRoot.url.appendingPathComponent("vela-node-skills-\(UUID().uuidString)")
