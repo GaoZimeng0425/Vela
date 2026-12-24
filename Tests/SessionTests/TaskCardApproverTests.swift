@@ -77,7 +77,7 @@ struct TaskCardApproverTests {
         #expect(TaskCardApprover().timeoutDescription == "30 分钟")
     }
 
-    @Test("两件在等,放行 A 后浮窗显示 B 并带按钮(不被「已放行」盖掉)")
+    @Test("两件在等,放行 A 后浮窗显示 B 并带按钮;B 也放行了直接交回空闲,不过一下别的样子")
     func approvingOneKeepsOther() async {
         let panel = Panel()
         let center = TaskCardApprover(status: panel)
@@ -87,11 +87,10 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
         decide(center, taskID: "a", approved: true)
         #expect(await TestWaits.value(a) == .allowed)
-        #expect(panel.shown.last == .executing(label: "rb", awaitingApproval: true))
+        #expect(panel.shown.last == .awaitingApproval(.one(reason: "rb")))
         panel.onGateDecision?(true)
         #expect(await TestWaits.value(b) == .allowed)
-        // 先显示「已放行」,再交回空闲(浮窗淡出,不会一直挂着这句)
-        #expect(panel.shown.suffix(2) == [.executing(label: "已放行,执行中…", awaitingApproval: false), .idle])
+        #expect(panel.shown.suffix(2) == [.awaitingApproval(.one(reason: "rb")), .idle])
     }
 
     @Test("在等的归 0(拒绝 / 超时 / 停止):收起浮窗上的放行按钮")
@@ -130,10 +129,11 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover(status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?ls", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        #expect(panel.shown.last == .executing(label: "执行命令?ls", awaitingApproval: true))
+        #expect(panel.shown.last == .awaitingApproval(.one(reason: "执行命令?ls")))
         let b = Task { await center.approver(for: "b").approve(reason: "r2", alwaysRule: Self.always) }
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
         #expect(panel.onGateDecision == nil)
+        #expect(panel.shown.last == .awaitingApproval(.several(count: 2)))
         decide(center, taskID: "b", approved: false)
         #expect(await TestWaits.value(b) == .denied)
         panel.onGateDecision?(true) // 只剩 a:浮窗按钮放的是 a
@@ -143,7 +143,7 @@ struct TaskCardApproverTests {
 
     // MARK: - 始终允许(ADR-0025)
 
-    @Test("浮窗上点「始终允许»:按放行处理、回答带「始终」;卡上与浮窗上都带着范围说明;浮窗先显示「已始终允许」")
+    @Test("浮窗上点「始终允许»:按放行处理、回答带「始终」;卡上与浮窗上都带着范围说明;浮窗直接交回空闲")
     func alwaysFromPanel() async {
         let panel = Panel()
         let center = TaskCardApprover(status: panel)
@@ -156,7 +156,20 @@ struct TaskCardApproverTests {
         #expect(await TestWaits.value(a) == .always)
         #expect(center.pending.isEmpty)
         #expect(panel.onGateAlways == nil)
-        #expect(panel.shown.suffix(2) == [.executing(label: "已始终允许,执行中…", awaitingApproval: false), .idle])
+        #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?\ngit status -s")), .idle])
+    }
+
+    @Test("放行之后还有别的来源在说话:浮窗接着显示它的,中间不过一下别的样子")
+    func answeredGateFallsBackToOtherSource() async {
+        let panel = Panel()
+        let arbiter = StatusArbiter(panel: panel)
+        let center = TaskCardApprover(status: arbiter.presenter(for: .approval))
+        arbiter.presenter(for: .mainAgent).show(.thinking(detail: "想"))
+        let a = Task { await center.approver(for: "a").approve(reason: "ra", alwaysRule: nil) }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        panel.onGateDecision?(true)
+        #expect(await TestWaits.value(a) == .allowed)
+        #expect(panel.shown == [.thinking(detail: "想"), .awaitingApproval(.one(reason: "ra")), .thinking(detail: "想")])
     }
 
     @Test("任务卡上点「始终允许」")
@@ -279,7 +292,7 @@ struct TaskCardApproverTests {
         let queued = Task { await center.approver(for: "a").approve(reason: "a2", alwaysRule: nil) }
         _ = await TestWaits.untilOnMain { center.waitingCount == 3 }
         #expect(center.pending.map(\.reason) == ["a1", "b1"])
-        #expect(panel.shown.last == .executing(label: "3 件在等放行:在对话窗口里处理", awaitingApproval: false))
+        #expect(panel.shown.last == .awaitingApproval(.several(count: 3)))
         decide(center, taskID: "b", approved: true)
         #expect(await TestWaits.value(other) == .allowed)
         #expect(center.waitingCount == 2)

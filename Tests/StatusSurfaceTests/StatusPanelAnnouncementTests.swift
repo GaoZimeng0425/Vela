@@ -28,12 +28,12 @@ struct StatusPanelAnnouncementTests {
         #expect(heard.lines == ["出错:连不上模型", "出错:麦克风未授权", "出错:麦克风未授权"])
     }
 
-    @Test("听写、执行、播报、待放行、收起:浮窗都不念")
+    @Test("听写、思考、播报、待放行、收起:浮窗都不念")
     func quietOtherwise() {
         let heard = Heard()
         let controller = makeController(heard)
-        for phase in [SessionPhase.dictating(partial: "你好"), .executing(label: "点击", awaitingApproval: false),
-                      .executing(label: "执行命令?\nls", awaitingApproval: true), .speaking(text: "好了"), .idle] { controller.show(phase) }
+        for phase in [SessionPhase.dictating(partial: "你好"), .thinking(detail: "点击"),
+                      .awaitingApproval(.one(reason: "执行命令?\nls")), .speaking(text: "好了"), .idle] { controller.show(phase) }
         #expect(heard.lines.isEmpty)
         controller.show(.error("断了"))
         #expect(heard.lines == ["出错:断了"])

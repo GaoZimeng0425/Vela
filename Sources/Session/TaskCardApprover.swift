@@ -195,7 +195,7 @@ public final class TaskCardApprover: ObservableObject {
             present(next, for: taskID)
         } else {
             queues[taskID] = nil
-            panelChanged(settled: decision == .denied ? nil : decision)
+            panelChanged()
         }
     }
 
@@ -207,11 +207,10 @@ public final class TaskCardApprover: ObservableObject {
         settle(taskID: taskID, decision: .denied, outcome: .runStopped)
     }
 
-    /// 浮窗:恰好一件在等就出那一件的按钮;多件只提示去卡上处理;归 0 时收起——
-    /// 刚放行的先显示「已放行」再交回空闲(淡出时还看得到这句;别的来源在说话就接着显示它的),拒绝、超时、停止的直接交回空闲。
-    /// 还有别的在等时显示剩下的那件,不被「已放行」盖掉。浮窗上谁先显示由 `StatusArbiter` 按来源排(放行排最前)。
-    /// 同一件任务的下一张挂出来时不走「已放行」的过场,直接换它(前一张的结论已经交回去了)
-    private func panelChanged(settled approved: Approval? = nil) {
+    /// 浮窗:恰好一件在等就出那一件的按钮;多件只写件数,去卡上处理;归 0 时直接交回空闲,放行、拒绝、超时、停止都一样
+    /// (按钮消失、任务小窗接着跑就是反馈,用户 2026-12-24 定)。别的来源在说话就接着显示它的:
+    /// 浮窗上谁先显示由 `StatusArbiter` 按来源排(放行排最前)
+    private func panelChanged() {
         guard let status else { return }
         switch pending.count {
         case 0:
@@ -219,8 +218,6 @@ public final class TaskCardApprover: ObservableObject {
             status.onGateAlways = nil
             guard panelShowsApprovals else { return }
             panelShowsApprovals = false
-            if approved == .allowed { status.show(.executing(label: "已放行,执行中…", awaitingApproval: false)) }
-            if approved == .always { status.show(.executing(label: "已始终允许,执行中…", awaitingApproval: false)) }
             status.show(.idle)
         case 1:
             let only = pending[0]
@@ -233,12 +230,12 @@ public final class TaskCardApprover: ObservableObject {
                     _ = self?.answer(requestID: only.requestID, decision: .always, from: .mac)
                 }
             }
-            status.show(.executing(label: only.reason, awaitingApproval: true))
+            status.show(.awaitingApproval(.one(reason: only.reason)))
             panelShowsApprovals = true
         default:
             status.onGateDecision = nil
             status.onGateAlways = nil
-            status.show(.executing(label: "\(waitingCount) 件在等放行:在对话窗口里处理", awaitingApproval: false))
+            status.show(.awaitingApproval(.several(count: waitingCount)))
             panelShowsApprovals = true
         }
     }
