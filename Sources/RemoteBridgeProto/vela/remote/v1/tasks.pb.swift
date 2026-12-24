@@ -384,7 +384,7 @@ public nonisolated struct Vela_Remote_V1_GetTaskReply: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// 整份;steps 是全部(流上只带最近 20 步)
+  /// 整份;steps 与 handlings 是全部(流上只带最近的一截,见 Watch)
   public var card: Vela_Remote_V1_TaskCard {
     get {_card ?? Vela_Remote_V1_TaskCard()}
     set {_card = newValue}
@@ -582,7 +582,7 @@ public nonisolated struct Vela_Remote_V1_TaskCard: @unchecked Sendable {
   /// Clears the value of `noticesUnread`. Subsequent reads from it will return its default value.
   public mutating func clearNoticesUnread() {_uniqueStorage()._noticesUnread = nil}
 
-  /// 经手记录,按 seq 升序
+  /// 经手记录,按 seq 升序;流上「走了一步」只带最近 20 笔,GetTask 带全部
   public var handlings: [Vela_Remote_V1_TaskHandling] {
     get {_storage._handlings}
     set {_uniqueStorage()._handlings = newValue}

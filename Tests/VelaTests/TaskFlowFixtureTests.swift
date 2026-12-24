@@ -2,12 +2,12 @@ import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2Posix
 import GRPCProtobuf
-import RemoteBridge
 import RemoteBridgeProto
 import SwiftProtobuf
 import TaskBoard
 import Testing
 import TestWaits
+@testable import RemoteBridge
 @testable import Vela
 
 /// 跨端对账的夹具(ADR-0036 第 6 步):Mac 端用真的任务看板(`TaskLedger`)、真的适配器、真的服务端与
@@ -160,7 +160,7 @@ struct TaskFlowFixtureTests {
         }
 
         /// 开流之前账本里已有的:1 张在跑、1 张等放行、3 张已结束(完成、失败、完成;
-        /// 最后一张带 23 步,验流上的卡只带尾部 20 步)
+        /// 最后一张带 23 步,验流上的卡只带尾部 20 步、20 笔「走了一步」)
         func seed() throws {
             try apply { script in
                 script.dispatch("t1", instruction: "把桌面整理一遍")
@@ -286,7 +286,7 @@ struct TaskFlowFixtureTests {
             var received: [Vela_Remote_V1_TaskEvent] = []
             for _ in 0..<10 {
                 let expected: [Vela_Remote_V1_TaskEvent] = source.cards().filter { known[$0.taskID] != $0.version }
-                    .map { card in .with { $0.updated = TaskFlowFixtureTests.streamCard(card) } }
+                    .map { card in .with { $0.updated = RemoteTaskService.streamCard(card) } }
                 if expected.isEmpty { break }
                 let wanted = before + received.count + expected.count
                 #expect(await TestWaits.untilOnMain { self.box.count >= wanted }, "等不到这一步的事件到手机:\(note)")
@@ -337,15 +337,6 @@ struct TaskFlowFixtureTests {
     }
 
     // MARK: - 客户端
-
-    /// 流上的卡只带尾部 20 步(契约;与 RemoteTaskService 的截法同一份,那份在本模块外取不到)
-    private nonisolated static func streamCard(_ card: Vela_Remote_V1_TaskCard) -> Vela_Remote_V1_TaskCard {
-        var trimmed = card
-        if trimmed.steps.count > RemoteTaskService.streamStepTail {
-            trimmed.steps = Array(trimmed.steps.suffix(RemoteTaskService.streamStepTail))
-        }
-        return trimmed
-    }
 
     /// 一条流读到收尾为止:收到的事件放进箱子,返回收尾的状态;以 OK 收尾返回 nil(不该发生)
     private nonisolated static func readStream(

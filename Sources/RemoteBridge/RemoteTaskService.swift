@@ -5,7 +5,7 @@ import RemoteBridgeProto
 
 /// 契约的任务服务(ADR-0036 第 3.3 节):任务流(Watch)、已结束卡翻页(ListFinished)、整份(GetTask)、
 /// 停止(StopTask)与一步全文(GetStepDetail)。数据源由组装根适配(``RemoteTaskSource``);
-/// 首份与翻页的组成、流上卡的截法(尾部 20 步)都在这里,游标由本服务编解(本次启动的标识编进游标,
+/// 首份与翻页的组成、流上卡的截法(步进与「走了一步」的经手各取尾部 20)都在这里,游标由本服务编解(本次启动的标识编进游标,
 /// Vela 重启后认不得 → cursor_expired)。
 /// 全机一份:每个监听地址各起一个服务端,注册的是同一个实例——流注册表不分会。
 /// 停机经 ``RemoteServiceLifecycle``:先让在途的流以 `UNAVAILABLE`(stream_cancelled)收尾,再关监听。
@@ -14,7 +14,7 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
     /// limit 的缺省与上限(契约:0 = 默认 50,超过 500 按 500)
     public nonisolated static let defaultLimit = 50
     public nonisolated static let maxLimit = 500
-    /// 流上的卡只带最近几步(契约:20;GetTask 带全部)
+    /// 流上的卡只带最近几步、几笔「走了一步」的经手(契约:20;GetTask 带全部)
     public nonisolated static let streamStepTail = 20
 
     private let source: any RemoteTaskSource
@@ -226,13 +226,26 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
         return (Array(window), upper - window.count > 0, window.first?.taskID)
     }
 
-    /// 流上的卡:只带最近 20 步(尾部),step_count 仍是总数;整份(GetTask)不截
+    /// 流上的卡:步进只带最近 20 步(尾部),step_count 仍是总数;经手里「走了一步」也只带最近 20 笔,其余全带;整份(GetTask)不截。
+    /// 步数没有上限:每变一次都重发全部经手的话,总推送量按步数平方涨
     nonisolated static func streamCard(_ card: Vela_Remote_V1_TaskCard) -> Vela_Remote_V1_TaskCard {
         var trimmed = card
         if card.steps.count > streamStepTail {
             trimmed.steps = Array(card.steps.suffix(streamStepTail))
         }
+        trimmed.handlings = trimmedHandlings(card.handlings)
         return trimmed
+    }
+
+    /// 去掉最早的那些「走了一步」,留最近 `streamStepTail` 笔;原有次序(seq 升序)不动
+    private nonisolated static func trimmedHandlings(_ handlings: [Vela_Remote_V1_TaskHandling]) -> [Vela_Remote_V1_TaskHandling] {
+        var excess = handlings.count { $0.action == .stepped } - streamStepTail
+        guard excess > 0 else { return handlings }
+        return handlings.filter { handling in
+            guard handling.action == .stepped, excess > 0 else { return true }
+            excess -= 1
+            return false
+        }
     }
 
     // MARK: - 游标(不透明:客户端只原样交回)

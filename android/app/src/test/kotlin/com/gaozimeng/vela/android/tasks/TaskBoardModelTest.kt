@@ -13,6 +13,7 @@ import com.gaozimeng.vela.android.proto.GetTaskReply
 import com.gaozimeng.vela.android.proto.ListFinishedTasksReply
 import com.gaozimeng.vela.android.proto.StepDetailReply
 import com.gaozimeng.vela.android.proto.TaskColumn
+import com.gaozimeng.vela.android.proto.TaskHandling
 import com.gaozimeng.vela.android.proto.TaskStep
 import io.grpc.Server
 import io.grpc.inprocess.InProcessChannelBuilder
@@ -362,6 +363,23 @@ class TaskBoardModelTest {
             assertEquals("worker-a", model.details.value.getValue("t1").worker)
             assertEquals(3L, model.details.value.getValue("t1").version)
         }
+
+    /** 流上的一份只带最近的「走了一步」:详情里更早的经手留着,不重复,按 seq 排 */
+    @Test
+    fun mergingAStreamCardKeepsEarlierHandlings() {
+        fun card(
+            version: Long,
+            vararg seqs: Long,
+        ) = taskCard("t1", version = version)
+            .toBuilder()
+            .addAllHandlings(seqs.map { TaskHandling.newBuilder().setSeq(it).build() })
+            .build()
+
+        val merged = mergeTask(card(1, 1, 2, 3, 4), card(2, 1, 3, 4, 5))
+
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), merged.handlingsList.map { it.seq })
+        assertEquals(2L, merged.version)
+    }
 
     private suspend fun awaitUntil(timeoutMs: Long = 5_000, predicate: () -> Boolean) {
         withTimeout(timeoutMs) {
