@@ -54,8 +54,8 @@ extension AgentAssembly {
     /// 装新表前刚记下、投给去掉那种的派活,节点可能还没取:断开前让它取完(取到会回「没有这种 Agent」),
     /// 不然那张卡停在「已派」。最多等 2 秒,到点照样断开(剩下的下次启动按没跑完补失败)
     private func takeRemaining(_ kind: String, store: EventStore?) async {
-        for _ in 0..<200 {
-            guard let pending = try? store?.deliveries(for: kind, states: [.pending]), !pending.isEmpty else { return }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline, (try? store?.hasPendingDelivery(for: kind)) == true {
             try? await Task.sleep(for: .milliseconds(10))
         }
     }

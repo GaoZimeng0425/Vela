@@ -263,6 +263,14 @@ public final class EventStore: Sendable {
         }
     }
 
+    /// 某节点还有没有待取的投递:只问有没有,不把旧投递读出来
+    public func hasPendingDelivery(for node: String) throws -> Bool {
+        try db.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM delivery WHERE node = ? AND state = ?)",
+                              arguments: [node, DeliveryState.pending.rawValue]) ?? false
+        }
+    }
+
     /// 某节点的处理位置(还没处理过 = nil,接着取时视为 0)
     public func cursor(for node: String) throws -> Int? {
         try db.read { try Int.fetchOne($0, sql: "SELECT seq FROM cursor WHERE node = ?", arguments: [node]) }

@@ -29,6 +29,8 @@ final class MainAgentTools: ToolExecuting {
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
     var userInputs: @MainActor () -> [TurnUserInput] = { [] }
+    /// 主 Agent 的产出里没有结果类,补失败由组装根代发(`AgentAssembly.appFailureReissue`);没接时不补
+    var reissueFailure: AppFailureReissue?
     /// skill 库(ADR-0030);nil = 不接,也没有 load_skill 这个工具
     let skills: MainAgentSkills?
     private let makeTaskID: @MainActor () -> String
@@ -131,7 +133,7 @@ final class MainAgentTools: ToolExecuting {
         guard await handle.wasRouted(sent, to: kind) else {
             // 主 Agent 的产出里没有结果类:以 app 的名义给那张卡补一条「已停止」,不留在「已派」
             let stopped = WorkerAgentPool.resultEvent(taskID, result: WorkerAgentPool.unroutedResult)
-            await handle.receive(stopped, from: BuiltinRoutes.appSource, after: sent)
+            _ = await reissueFailure?(stopped, sent)
             return .failure("没有派出去:路由表里现在没有这条(task.\(kind) → \(kind))")
         }
         dispatchedKinds[taskID] = kind

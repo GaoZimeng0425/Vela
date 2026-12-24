@@ -118,6 +118,8 @@ final class WorkerAgentPool {
     let history: @MainActor (String) -> Ended?
     /// 看板重放认得的家谱(上级 → 直接下级):重启以后池子自己的是空的,停止时靠它找到下级。停一次问一次
     var recordedChildren: @MainActor () -> [String: [String]]
+    /// 本节点交不出去的失败由组装根代发(`AgentAssembly.appFailureReissue`);没接时不补
+    var reissueFailure: AppFailureReissue?
     /// 测试用:捎话查过路由、事件还没交出
     var beforeNoticeEmit: (@MainActor () async -> Void)?
     /// 测试用闸门:任务池派活、停任务、交结果时,事件交给 hub 之前与之后各调一次(换路由表用)

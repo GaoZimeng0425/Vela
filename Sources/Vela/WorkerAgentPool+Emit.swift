@@ -74,7 +74,7 @@ extension WorkerAgentPool {
             await self?.routeProbe?(event.type, false)
             let outcome = await handle.submit(event)
             var sent = outcome.recorded
-            if asAppIfRefused, case .refused = outcome { sent = await handle.receive(event, from: BuiltinRoutes.appSource) }
+            if asAppIfRefused, case .refused = outcome { sent = await self?.reissueFailure?(event, handle.event) }
             await self?.routeProbe?(event.type, true)
             await self?.checkTransit(event, sent: sent, handle: handle)
             // 自己是这件任务最后排的一条才清掉队尾:后面又排了新的就留着

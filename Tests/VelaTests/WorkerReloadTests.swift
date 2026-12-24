@@ -46,6 +46,16 @@ final class Latch: @unchecked Sendable {
     }
 }
 
+/// 取到就不放手的节点
+private struct StuckNode: EventNode {
+    let id: String
+    let release: Latch
+
+    func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws {
+        await release.waitIgnoringCancellation()
+    }
+}
+
 /// 运行中重新加载干活 Agent(/reload,ADR-0031):换 profile、节点与路由,在跑的任务不受影响
 @MainActor
 @Suite("重新加载:干活 Agent", .timeLimit(.minutes(1)))
@@ -87,8 +97,8 @@ struct WorkerReloadTests {
         func column(_ taskID: String) -> TaskColumn? { board.card(taskID: taskID)?.column }
     }
 
-    private func makeRig(worker: Model, routes: RouteTable = BuiltinRoutes.table) async -> Rig {
-        let store = EventStore.inMemory()
+    fileprivate func makeRig(worker: Model, routes: RouteTable = BuiltinRoutes.table,
+                             store: EventStore = EventStore.inMemory()) async -> Rig {
         let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
@@ -175,6 +185,33 @@ struct WorkerReloadTests {
 }
 
 extension WorkerReloadTests {
+    @Test("节点卡着、旧投递又多:等到 2 秒就断开")
+    func stuckNodeDisconnectsOnTime() async throws {
+        let model = Model([WorkerAgentPoolTests.say("好")])
+        let store = EventStore.inMemory()
+        for index in 0..<20_000 {
+            let event = SourceEvent(id: "old-\(index)", type: "task.rewrite", subject: "o\(index)", body: .object([:]))
+            let sent = try #require(try store.append(event, source: "main", hops: 0, rootSeq: nil, recordedAt: 0, targets: ["rewrite"]))
+            try store.markTaken(node: "rewrite", seq: sent.seq)
+        }
+        let rig = await makeRig(worker: model, store: store)
+        let release = Latch()
+        await rig.hub.connect(StuckNode(id: "rewrite", release: release))
+        let clock = ContinuousClock()
+        var installed = clock.now
+        _ = await rig.agents.replaceWorkers([rig.runner(.desktop, model)]) { kinds in
+            await rig.dispatch("t1", kind: "rewrite")
+            let table = BuiltinRoutes.defaultTable(workers: kinds)
+            await rig.hub.install(table)
+            installed = clock.now
+            return table
+        }
+        let waited = clock.now - installed
+        release.open()
+        #expect(waited >= .seconds(2) && waited < .seconds(4), "\(waited)")
+        #expect(await !rig.hub.connectedNodes.contains("rewrite"))
+    }
+
     @Test("重新加载正好去掉派过去的那种:不管节点取没取到,卡都不停在「已派」")
     func dispatchDuringRemoval() async throws {
         for _ in 0..<40 {

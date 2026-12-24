@@ -59,12 +59,6 @@ public struct EmitHandle: Sendable {
         await hub.wasRouted(seq: sent.seq, to: target)
     }
 
-    /// 本节点交不了这一条(声明刚被换掉、或本来就发不了这类)时,以 `source` 的名义接在 `parent`(不给 = 本次投递的事件)后面补上
-    @discardableResult
-    public func receive(_ event: SourceEvent, from source: String, after parent: SubscriberEvent? = nil) async -> SubscriberEvent? {
-        await hub.receive(event, from: source, after: parent ?? self.event)
-    }
-
     /// 交回一条产出事件;被拒(声明外类型)、重复或没能落盘返回 nil
     @discardableResult
     public func emit(_ produced: SourceEvent) async -> SubscriberEvent? {
