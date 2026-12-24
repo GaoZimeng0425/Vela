@@ -285,9 +285,10 @@ extension WorkerAgentPool {
         return delegations.marks[taskID]?.stoppedBeforeArrival
     }
 
-    /// 做完了、但派活方捎的话还在路上:记成停过,话到了不再开一轮
-    func haltBeforeNoticeArrives(_ taskID: String) {
-        guard !isActive(taskID), delegations.noticesInTransit[taskID, default: 0] > 0, var past = lastEnd(of: taskID) else { return }
+    /// 整棵停到的下级早就做完了的,也记成停过:棵里别的任务(同级、隔代、派活方晚到的那句)再捎话叫不起来,
+    /// 只有用户或主 Agent 能叫
+    func haltIfFinished(_ taskID: String) {
+        guard !isActive(taskID), var past = lastEnd(of: taskID) else { return }
         past.halt = .stopped
         ended[taskID] = past
     }

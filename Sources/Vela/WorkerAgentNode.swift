@@ -241,7 +241,7 @@ final class WorkerAgentPool {
             if isActive(taskID) || delegations.unarrived.contains(taskID) {
                 delegations.marks[taskID, default: RoundMarks()].cascaded = true
             }
-            haltBeforeNoticeArrives(taskID)
+            haltIfFinished(taskID)
         }
         // 正在核对旧会话:取消这次重开
         if reviving[taskID] != nil {
@@ -369,7 +369,7 @@ final class WorkerAgentPool {
             emitUndelivered(taskID, handle: item.handle, of: .notice, reason: "这一轮的会话打不开")
         }
         handleLate(taskID, run.late.filter { $0.message?.id.hasPrefix(Self.resultMessagePrefix) != true },
-                   stopped: stopped, stoppedByUser: run.stoppedByUser)
+                   stopped: stopped, stoppedFromOutside: run.stoppedByUser || run.cascaded)
         pump()
     }
 
@@ -378,11 +378,11 @@ final class WorkerAgentPool {
                          noticesUnread: result.noticesUnread, usage: result.usage)
     }
 
-    /// 收尾时才到的:捎话接着开下一轮;停止要赢——这次是被停下的、用户在卡上点过停止、或后面还跟着停止的,不再叫起来。
+    /// 收尾时才到的:捎话接着开下一轮;停止要赢——这次是被停下的、用户在卡上点过停止、随上级连带停的、或后面还跟着停止的,不再叫起来。
     /// 停止没赶上的回「没送到」
     func handleLate(_ taskID: String, _ late: [(handle: EmitHandle, of: Undelivered, message: UserMessage?)],
-                    stopped: Bool, stoppedByUser: Bool) {
-        let revives = !stopped && !stoppedByUser && !late.contains { $0.of == .stop }
+                    stopped: Bool, stoppedFromOutside: Bool) {
+        let revives = !stopped && !stoppedFromOutside && !late.contains { $0.of == .stop }
         var messages: [(EmitHandle, UserMessage)] = []
         for item in late where !(item.of == .stop && stopped) {
             if revives, let message = item.message {
