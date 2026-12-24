@@ -129,7 +129,9 @@ final class MainAgentTools: ToolExecuting {
                                 summary: String(instruction.prefix(80)), body: .object(["instruction": .string(instruction)]))
         guard let sent = await handle.emit(event) else { return .failure("任务没有发出去(路由表不收 task.\(kind))") }
         guard await handle.wasRouted(sent, to: kind) else {
-            await port?.closeUndispatched(taskID, after: sent)
+            // 主 Agent 的产出里没有结果类:以 app 的名义给那张卡补一条「已停止」,不留在「已派」
+            let stopped = WorkerAgentPool.resultEvent(taskID, result: WorkerAgentPool.unroutedResult)
+            await handle.receive(stopped, from: BuiltinRoutes.appSource, after: sent)
             return .failure("没有派出去:路由表里现在没有这条(task.\(kind) → \(kind))")
         }
         dispatchedKinds[taskID] = kind

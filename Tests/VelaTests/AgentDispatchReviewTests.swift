@@ -179,9 +179,8 @@ struct AgentDispatchReviewTests {
         await rig.hub.receive(SourceEvent(id: "d", type: "task.rewrite", subject: "t1",
                                           body: .object(["instruction": .string("L0")])), from: "main")
         try await rig.until { rig.board.card(taskID: "t1")?.column.isFinished == true }
-        try await Task.sleep(for: .milliseconds(200))
-        await pool.drainEmits()
         let label = "并发 \(concurrent)、第 \(atID) 个号、deferred \(deferred)"
+        try await quiesce(pool, rig.store, requests: { (try? rig.store.events(in: 0...Int.max).events.count) ?? 0 }, label)
         #expect(pool.running.isEmpty && pool.waiting.isEmpty && pool.suspended.isEmpty && pool.reviving.isEmpty, "\(label)")
         #expect(rig.board.allCards.allSatisfy { $0.column.isFinished }, "\(label)")
     }

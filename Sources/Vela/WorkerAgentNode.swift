@@ -190,7 +190,7 @@ final class WorkerAgentPool {
             }
             // 套不上的派活:任务号已知,交一条失败,卡不会停在「已派」
             guard runners[kind] != nil else {
-                return try refuse(taskID, handle: emit, detail: "任务说明读不出:没有 \(kind) 这种干活 Agent")
+                return try refuse(taskID, handle: emit, detail: "任务说明读不出:没有 \(kind) 这种干活 Agent", agentGone: true)
             }
             guard case .object(let body) = event.body, case .string(let instruction)? = body["instruction"] else {
                 return try refuse(taskID, handle: emit, detail: "任务说明读不出:正文没有 instruction")
@@ -222,12 +222,14 @@ final class WorkerAgentPool {
         }
     }
 
-    /// 套不上的派活:交「出错」的失败,再把这条投递记「出错」
-    private func refuse(_ taskID: String, handle: EmitHandle, detail: String) throws {
+    /// 套不上的派活:交「出错」的失败,再把这条投递记「出错」。
+    /// agentGone:重新加载刚去掉这种 Agent,新表里没有本节点的声明,失败交不出去时以 app 名义补
+    private func refuse(_ taskID: String, handle: EmitHandle, detail: String, agentGone: Bool = false) throws {
         progressCounts[taskID] = nil
         let result = WorkerTaskResult(outcome: .failed(.error, detail: detail), journalID: nil, noticesRead: 0, noticesUnread: 0)
         _ = noteArrival(taskID, rootSeq: handle.event.rootSeq)
-        emitInOrder(taskID, handle: handle, addressed(Self.resultEvent(taskID, result: result), to: resultRecipient(of: taskID)))
+        emitInOrder(taskID, handle: handle, addressed(Self.resultEvent(taskID, result: result), to: resultRecipient(of: taskID)),
+                    asAppIfRefused: agentGone)
         throw WorkerDeliveryRejected(description: detail)
     }
 
@@ -390,7 +392,12 @@ final class WorkerAgentPool {
                     stopped: Bool, stoppedFromOutside: Bool) {
         let revives = !stopped && !stoppedFromOutside && !late.contains { $0.of == .stop }
         var messages: [(EmitHandle, UserMessage)] = []
-        for item in late where !(item.of == .stop && stopped) {
+        for item in late {
+            // 停下了:那条停止不用回话,记的件数不留
+            if item.of == .stop, stopped {
+                delegations.stoppedBelow[item.handle.event.seq] = nil
+                continue
+            }
             if revives, let message = item.message {
                 messages.append((item.handle, message))
             } else {

@@ -320,6 +320,8 @@ extension WorkerAgentPool {
         if let handle, halting > 0 { delegations.stoppedBelow[handle.event.seq] = halting }
         if live { below.forEach { stopOne($0, handle: nil, cascaded: true) } }
         stopOne(taskID, handle: handle, cascaded: false)
+        // 只有在跑(收尾时可能没赶上)、在重开的还会回「没送到」;别的这条停止到此为止,记的件数不留
+        if let handle, running[taskID] == nil, reviving[taskID] == nil { delegations.stoppedBelow[handle.event.seq] = nil }
         // 被停的这件自己早结束了、下面还有没结束的:它也记成停过,下级的话叫不起它
         if live { haltIfFinished(taskID) }
     }

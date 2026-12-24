@@ -175,6 +175,21 @@ struct WorkerReloadTests {
 }
 
 extension WorkerReloadTests {
+    @Test("重新加载正好去掉派过去的那种:不管节点取没取到,卡都不停在「已派」")
+    func dispatchDuringRemoval() async throws {
+        for _ in 0..<40 {
+            let model = Model([WorkerAgentPoolTests.say("好")])
+            let rig = await makeRig(worker: model)
+            _ = await rig.agents.replaceWorkers([rig.runner(.desktop, model)]) { kinds in
+                await rig.dispatch("t1", kind: "rewrite")
+                let table = BuiltinRoutes.defaultTable(workers: kinds)
+                await rig.hub.install(table)
+                return table
+            }
+            try #require(await TestWaits.untilOnMain(within: .seconds(3)) { rig.column("t1")?.isFinished == true })
+        }
+    }
+
     @Test("去掉的类型还有投给它、没人取走的任务事件(派出后池子与看板都还没收到):先留着")
     func keepsKindWithPendingDelivery() async throws {
         let model = Model([WorkerAgentPoolTests.say("好")])

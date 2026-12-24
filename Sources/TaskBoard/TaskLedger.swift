@@ -224,9 +224,8 @@ enum TaskCardTransition {
             current.noticesRead = body.noticesRead
             current.noticesUnread = body.noticesUnread
             current.usage = body.usage ?? current.usage // 排队中就停掉的轮没有用量,原来的留着
-            // 组装根补发的「进程重启」失败(来源是组装根、原因是进程重启)不是干活 Agent 推的,不改「谁在做」
-            let reissued = event.source == appSource && reason == .processRestart
-            let worker = reissued ? current.worker : event.source
+            // 组装根补发的失败(进程重启、派活没到干活 Agent)不是干活 Agent 推的,不改「谁在做」
+            let worker = event.source == appSource ? current.worker : event.source
             return finish(current, reason == .stopped ? .stopped : .failed, event, worker: worker)
         }
     }

@@ -137,6 +137,21 @@ struct AgentDispatchTransitTests {
         #expect(rig.events("task.undelivered").first?.summary == "任务早已结束,停掉了它派出的 1 件")
     }
 
+    @Test("停止不用回「没送到」时,停了几件的记录不留", arguments: [true, false])
+    func stoppedCountDropped(running: Bool) async throws {
+        let model = TaskScriptModel()
+        model.script("t1", [send("甲"), say("等它")], holding: running ? [2] : [])
+        model.script("c1", [say("不该到")], holding: [1])
+        let rig = try await DispatchRig.make(model)
+        await rig.dispatch("t1")
+        try await rig.until { model.requests("t1").count == 2 && model.requests("c1").count == 1 }
+        if !running { try await rig.until { rig.rig.pool.suspended["t1"] != nil } }
+        await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.desktop.stop", subject: "t1"), from: "main")
+        try await rig.done("t1")
+        try await rig.done("c1")
+        #expect(rig.rig.pool.delegations.stoppedBelow.isEmpty)
+    }
+
     @Test("停了几件只数真的停下的:早做完、只是有话在路上的不数")
     func countsOnlyHalted() async throws {
         let model = TaskScriptModel()

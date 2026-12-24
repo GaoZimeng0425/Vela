@@ -83,7 +83,10 @@ extension WorkerAgentPool {
             }
             for item in notices { emitUndelivered(taskID, handle: item.handle, of: .notice, reason: failure ?? "已被停止") }
             // 本来就接不上:那条停止什么都没停下
-            if failure != nil { revival.stops.forEach { emitUndelivered(taskID, handle: $0, of: .stop) } }
+            for stop in revival.stops {
+                if failure != nil { emitUndelivered(taskID, handle: stop, of: .stop) }
+                delegations.stoppedBelow[stop.event.seq] = nil
+            }
             return resumeStranded()
         }
         let task = WorkerTask(taskID: taskID, kind: past.kind, instruction: past.instruction, triggerSeq: first.handle.event.seq,

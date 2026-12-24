@@ -66,13 +66,15 @@ extension WorkerAgentPool {
     }
 
     /// 同一件任务的事件排在上一条之后交回(交回是异步的,不排队就可能乱序,看板会套不上)
-    func emitInOrder(_ taskID: String, handle: EmitHandle, _ event: SourceEvent) {
+    func emitInOrder(_ taskID: String, handle: EmitHandle, _ event: SourceEvent, asAppIfRefused: Bool = false) {
         let previous = emitTails[taskID]?.task
         let token = UUID()
         let tail = Task { @MainActor [weak self] in
             await previous?.value
             await self?.routeProbe?(event.type, false)
-            let sent = await handle.emit(event)
+            let outcome = await handle.submit(event)
+            var sent = outcome.recorded
+            if asAppIfRefused, case .refused = outcome { sent = await handle.receive(event, from: BuiltinRoutes.appSource) }
             await self?.routeProbe?(event.type, true)
             await self?.checkTransit(event, sent: sent, handle: handle)
             // 自己是这件任务最后排的一条才清掉队尾:后面又排了新的就留着
