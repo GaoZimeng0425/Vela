@@ -1,6 +1,7 @@
 import AppKit
 import HotkeyCenter
 import Session
+import StatusSurface
 import SwiftUI
 
 /// 命令弹窗里要接到应用别处的动作(组装根接线;不给就什么都不做)
@@ -75,7 +76,7 @@ final class ComposerMenuModel: ObservableObject {
              DispatchQueue.main.async { MainActor.assumeIsolated(work) }
          },
          isShiftDown: @escaping @MainActor () -> Bool = { NSApp.currentEvent?.modifierFlags.contains(.shift) == true },
-         announce: @escaping @MainActor (String) -> Void = ComposerMenuModel.postAnnouncement) {
+         announce: @escaping @MainActor (String) -> Void = { ScreenReader.announce($0, priority: .medium) }) {
         self.actions = actions
         self.isShiftDown = isShiftDown
         self.announce = announce
@@ -328,11 +329,5 @@ final class ComposerMenuModel: ObservableObject {
             yielding = state.isOpen
             yieldEscape(yielding)
         }
-    }
-
-    /// 读屏朗读(VoiceOver 没开时系统不念)
-    static func postAnnouncement(_ text: String) {
-        NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 }

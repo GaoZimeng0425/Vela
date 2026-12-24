@@ -195,6 +195,8 @@ struct TaskPanelTests {
 
             panel.settings.setOpen(true)
             #expect(panel.isMainVisible)
+            // 标题栏藏着,名字给读屏:念得出是哪一扇
+            #expect(panel.listWindow?.accessibilityTitle() == "任务面板 · 列表" && panel.listWindow?.titleVisibility == .hidden)
             panel.closeMainByUser()
             #expect(!panel.settings.isOpen && !panel.isMainVisible)
 
@@ -217,12 +219,13 @@ struct TaskPanelTests {
         withDefaults { defaults in
             let feed = ChatFeed()
             feed.updateTask(entry("a", .running, at: 1))
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init)) // 并行的测试也开着窗,只数这里新开的
             let panel = TaskPanelController(feed: feed, actions: .inert, defaults: defaults)
             panel.settings.setStyle(.columns)
             panel.apply()
             #expect(panel.settings.isOpen && panel.isMainVisible)
-            // 只数列表、分列那种没起标题的:并行的小窗测试也开着窗
-            #expect(NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible && $0.title.isEmpty }.count == 1)
+            let opened = NSApp.windows.filter { $0 is TaskPanelWindow && $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+            #expect(opened.map(\.title) == ["任务面板 · 分列"])
 
             panel.settings.setStyle(.floating)
             #expect(!panel.isMainVisible && panel.openFloatingIDs == ["a"])

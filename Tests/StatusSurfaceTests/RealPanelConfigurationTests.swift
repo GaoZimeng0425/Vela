@@ -33,4 +33,12 @@ struct RealPanelConfigurationTests {
         #expect(nsPanel.ignoresMouseEvents)
         #expect(!nsPanel.isVisible) // 创建即隐藏,呈现由 phase 驱动
     }
+
+    @Test("读屏念得出是哪扇窗,屏上不因此多出标题栏")
+    func realPanelIsNamedWithoutTitleBar() throws {
+        let made = RealPanelFactory().makePanel(request: PanelRequest(), contentView: NSView(frame: .zero))
+        let panel = try #require(made as? NSPanel)
+        #expect(panel.accessibilityTitle() == "Vela 状态")
+        #expect(!panel.styleMask.contains(.titled) && panel.contentLayoutRect.size == panel.frame.size)
+    }
 }

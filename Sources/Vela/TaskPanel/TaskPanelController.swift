@@ -26,12 +26,16 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     /// 浮窗样式下用户关掉的任务(不再为它开窗)
     private var dismissed: Set<String> = []
     private var watching: AnyCancellable?
+    /// 审批来了念给读屏听。放在这里:这个控制器启动时就建好,哪扇窗都没开也听得到
+    private let approvalAnnouncer: ApprovalAnnouncer?
     /// 自己关窗时不当成用户关的
     private var closingInternally = false
 
-    init(feed: ChatFeed, actions: ChatTaskActions, defaults: UserDefaults = .standard) {
+    init(feed: ChatFeed, actions: ChatTaskActions, defaults: UserDefaults = .standard,
+         announce: @escaping @MainActor (String) -> Void = { ScreenReader.announce($0) }) {
         self.feed = feed
         self.actions = actions
+        self.approvalAnnouncer = actions.approvals.map { ApprovalAnnouncer(approvals: $0, announce: announce) }
         self.settings = TaskPanelSettings(defaults: defaults)
         super.init()
         settings.onChange = { [weak self] in self?.apply() }
@@ -86,8 +90,10 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             size: style == .columns ? NSSize(width: 820, height: 420) : NSSize(width: 380, height: 520),
             autosave: "VelaTaskPanel.\(style.rawValue)")
         let minSize = style == .columns ? NSSize(width: 520, height: 326) : NSSize(width: 300, height: 286)
+        let title = "任务面板 · \(style.title)"
+        window.title = title // 标题栏藏着,给读屏与窗口列表认
         window.contentView = FirstClickHostingView(rootView: CardWindowRoot(in: window, minSize: minSize) {
-            TaskPanelChrome(title: "任务面板 · \(style.title)", settings: settings) {
+            TaskPanelChrome(title: title, settings: settings) {
                 if style == .columns {
                     TaskColumnsPanel(feed: feed, actions: actions)
                 } else {

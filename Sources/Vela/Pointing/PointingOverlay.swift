@@ -226,6 +226,7 @@ final class PointingOverlay {
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
+        panel.title = "Vela 指点" // 没有标题栏,名字只给读屏与窗口列表
         panel.hidesOnDeactivate = false // Vela 平时不在前台,会话期间要一直盖着
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false

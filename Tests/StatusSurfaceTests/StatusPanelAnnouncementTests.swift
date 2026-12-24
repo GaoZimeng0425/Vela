@@ -1,0 +1,41 @@
+import Testing
+@testable import StatusSurface
+
+/// 出错时读屏念一次。待放行由放行中心那边按请求编号念(ApprovalAnnouncer),浮窗不念,免得一件念两遍
+@MainActor
+@Suite("浮窗的读屏播报", .timeLimit(.minutes(1)))
+struct StatusPanelAnnouncementTests {
+    private final class Heard { var lines: [String] = [] }
+
+    private func makeController(_ heard: Heard) -> StatusPanelController {
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: FakePanelFactory(), targetFrame: { nil })
+        controller.announce = { heard.lines.append($0) }
+        return controller
+    }
+
+    @Test("进入出错念一次,同一条再显示不重念;换了一条、或者中间做过别的又出错,各念一次")
+    func announcesEachErrorOnce() {
+        let heard = Heard()
+        let controller = makeController(heard)
+        controller.show(.thinking(detail: ""))
+        controller.show(.error("连不上模型"))
+        controller.show(.error("连不上模型"))
+        #expect(heard.lines == ["出错:连不上模型"])
+        controller.show(.error("麦克风未授权"))
+        #expect(heard.lines == ["出错:连不上模型", "出错:麦克风未授权"])
+        controller.show(.thinking(detail: ""))
+        controller.show(.error("麦克风未授权"))
+        #expect(heard.lines == ["出错:连不上模型", "出错:麦克风未授权", "出错:麦克风未授权"])
+    }
+
+    @Test("听写、执行、播报、待放行、收起:浮窗都不念")
+    func quietOtherwise() {
+        let heard = Heard()
+        let controller = makeController(heard)
+        for phase in [SessionPhase.dictating(partial: "你好"), .executing(label: "点击", awaitingApproval: false),
+                      .executing(label: "执行命令?\nls", awaitingApproval: true), .speaking(text: "好了"), .idle] { controller.show(phase) }
+        #expect(heard.lines.isEmpty)
+        controller.show(.error("断了"))
+        #expect(heard.lines == ["出错:断了"])
+    }
+}

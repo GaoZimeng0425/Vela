@@ -106,6 +106,7 @@ final class RealPanelFactory: PanelMaking {
             backing: .buffered,
             defer: false
         )
+        panel.title = "Vela 状态" // 没有标题栏,名字只给读屏与窗口列表
         panel.level = request.level
         panel.collectionBehavior = request.collectionBehavior
         panel.isOpaque = request.isOpaque

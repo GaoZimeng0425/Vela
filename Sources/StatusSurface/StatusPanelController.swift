@@ -25,6 +25,9 @@ public final class StatusPanelController: StatusPresenting {
     /// 与锚定屏的可用区域。浮窗隐藏时不报。指点工具栏靠它把自己摆在卡旁(ADR-0019 决策 2)
     public var onCardLayout: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
 
+    /// 让读屏念一句(测试换掉)
+    var announce: @MainActor (String) -> Void = { ScreenReader.announce($0) }
+
     /// 浮窗内容模型(模块内可见:测试经它触发放行/拒绝按钮回调)
     let model = CaptionModel()
     private var panel: SurfacePaneling?
@@ -102,6 +105,7 @@ public final class StatusPanelController: StatusPresenting {
 
         // 内容先行(同形态 partial 更新也要刷新字幕)
         apply(phase, previous: previous)
+        announceError(phase, after: previous)
 
         if plan.presentPanel {
             presentPanel(newSession: Self.startsSession(previous, phase))
@@ -112,6 +116,12 @@ public final class StatusPanelController: StatusPresenting {
         if let fadeAfter = plan.fadeAfter {
             scheduleFade(after: fadeAfter)
         }
+    }
+
+    /// 进入出错时让读屏念一次;同一条重放不重念。待放行不在这里念,由放行中心那边按请求编号念(ApprovalAnnouncer)
+    private func announceError(_ phase: SessionPhase, after previous: SessionPhase) {
+        guard case .error(let message) = phase, phase != previous else { return }
+        announce("出错:\(message)")
     }
 
     public func showHeard(_ text: String?) {
