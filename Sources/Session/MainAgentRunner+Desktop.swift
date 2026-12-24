@@ -41,8 +41,8 @@ extension MainAgentRunner {
     /// (ADR-0025、ADR-0037 第 6 条;2026-12-24 用户定)
     func executorChain(for profile: AgentProfile, tools: any ToolExecuting, screen: ScreenSession,
                        session: SessionLog) -> any ToolExecuting {
-        agentExecutorChain(tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
-                           gate: gate, approver: approvals?.approver(for: profile.id) ?? DenyApproval(),
-                           permissions: permissions, session: session)
+        let approver = approvals?.approver(for: profile.id, yields: { [weak self] in self?.hasUnreadUserWords ?? false })
+        return agentExecutorChain(tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
+                                  gate: gate, approver: approver ?? DenyApproval(), permissions: permissions, session: session)
     }
 }

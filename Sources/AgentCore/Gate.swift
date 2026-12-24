@@ -280,6 +280,8 @@ public enum Approval: Sendable, Equatable {
     case allowed
     /// 始终允许:写进清单,以后对得上的调用都不再问
     case always
+    /// 撤下:没人答,等的时候用户说了新的话(或话早已在等着读)。这个调用没有执行,这一轮不停
+    case withdrawn
 }
 
 /// 向用户请求放行(面板按钮实现)。
@@ -343,6 +345,8 @@ public struct GateDecision: Sendable, Equatable, Codable {
         case autoApproved
         /// 对上了「始终允许」清单:没问就过(ADR-0025)
         case alwaysAllowed
+        /// 等放行时用户说了新的话,卡撤下,没有执行(2026-12-24)
+        case withdrawn
     }
 
     public let callID: String
@@ -438,6 +442,10 @@ public actor GatedExecutor: ToolExecuting {
                     await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason, outcome: .cancelled))
                     throw CancellationError()
                 }
+                if answer == .withdrawn {
+                    await report(call, ruleID: ruleID, reason: reason, outcome: .withdrawn)
+                    return .approvalWithdrawn
+                }
                 guard answer != .denied else { throw GateDenied(reason: reason) }
                 await report(call, ruleID: ruleID, reason: reason, outcome: .remembered)
                 break
@@ -459,6 +467,12 @@ public actor GatedExecutor: ToolExecuting {
                 await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
                                               outcome: .cancelled, waitMs: waitMs))
                 throw CancellationError()
+            }
+            if answer == .withdrawn {
+                await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,
+                                              outcome: .withdrawn, waitMs: waitMs))
+                settled = .withdrawn
+                return .approvalWithdrawn
             }
             guard answer != .denied else {
                 await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ruleID, reason: reason,

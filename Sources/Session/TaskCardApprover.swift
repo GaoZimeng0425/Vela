@@ -17,7 +17,7 @@ import StatusSurface
 /// 「始终允许」(ADR-0025):规则说得清范围的,卡上与浮窗上多一个按钮;它也算放行,只是回答里带一句「始终」,
 /// 清单由执行器去写(它拿着权限设置)。这条规则说不清范围的(组合写法的命令等)不出这个按钮。
 /// 按请求编号寻址(ADR-0036 第 3.5 节):每挂一张卡发一个编号(UUID,小写),回答、推给手机都按编号,
-/// Mac 的审批卡与任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停)带结局推一次。
+/// Mac 的审批卡与任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停、撤下)带结局推一次。
 @MainActor
 public final class TaskCardApprover: ObservableObject {
     /// 一件在等放行的请求(挂出去的那张卡;`id` 是请求编号)
@@ -53,6 +53,8 @@ public final class TaskCardApprover: ObservableObject {
         case timedOut
         /// 运行被停止或结束而请求还挂着,按拒绝
         case runStopped
+        /// 等的时候用户说了新的话,撤下,没有执行
+        case withdrawn
     }
 
     /// 按编号答一次的结果
@@ -119,12 +121,14 @@ public final class TaskCardApprover: ObservableObject {
 
     /// 一次运行用的放行实现:onPending 在开始等时、onSettled 在等完时(放行了 true / 拒绝·超时·停止 false)回调,
     /// 运行器据此发「进入 / 离开等放行」的进度事件。
+    /// yields:挂卡之前问一句此刻该不该让开(用户有话在等着读);该让就按撤下返回、不挂卡。只有主 Agent 给
     public func approver(
         for taskID: String,
+        yields: @escaping @MainActor () -> Bool = { false },
         onPending: @escaping @MainActor () -> Void = {},
         onSettled: @escaping @MainActor (Bool) -> Void = { _ in }
     ) -> any Approving {
-        TaskApproval(center: self, taskID: taskID, onPending: onPending, onSettled: onSettled)
+        TaskApproval(center: self, taskID: taskID, yields: yields, onPending: onPending, onSettled: onSettled)
     }
 
     /// 按请求编号答一次(Mac 的卡、浮窗与各台手机都走这一个口,先到者生效):
@@ -136,6 +140,11 @@ public final class TaskCardApprover: ObservableObject {
         if decision == .always && card.alwaysScope == nil { return .alwaysNotOffered }
         settle(taskID: card.taskID, decision: decision, outcome: .answered(decision, from: origin))
         return .answered
+    }
+
+    /// 撤下这件任务挂出来的与排着的放行请求:用户有话要先读,那些动作不执行、这一轮不停。不记超时
+    public func withdraw(taskID: String) {
+        close(taskID, decision: .withdrawn, outcome: .withdrawn)
     }
 
     /// 这件任务上一次放行是不是等过时限、按拒绝收尾的(取走即清)
@@ -151,8 +160,11 @@ public final class TaskCardApprover: ObservableObject {
 
     // MARK: - 私有
 
-    fileprivate func ask(_ taskID: String, reason: String, alwaysScope: String?) async -> Approval {
-        await withTaskCancellationHandler {
+    fileprivate func ask(_ taskID: String, reason: String, alwaysScope: String?,
+                         yields: @MainActor () -> Bool) async -> Approval {
+        // 问与挂卡之间没有 await:用户的话先到、模型的调用后到,也不会弹卡
+        if yields() { return .withdrawn }
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Approval, Never>) in
                 let request = Request(id: makeRequestID(), reason: reason, alwaysScope: alwaysScope, continuation: continuation)
                 if shown[taskID] == nil {
@@ -205,10 +217,14 @@ public final class TaskCardApprover: ObservableObject {
 
     /// 运行停止 / 取消:这一件任务的挂出来的与排着的一起以拒绝返回;挂出的那张带 `.runStopped` 的结局
     private func flush(_ taskID: String) {
+        close(taskID, decision: .denied, outcome: .runStopped)
+    }
+
+    /// 这件任务的挂出来的与排着的一起收掉:先清排着的,免得摘卡时又挂出下一张
+    private func close(_ taskID: String, decision: Approval, outcome: Outcome) {
         let queued = queues.removeValue(forKey: taskID) ?? []
-        for request in queued { request.continuation.resume(returning: .denied) }
-        guard shown[taskID] != nil else { return }
-        settle(taskID: taskID, decision: .denied, outcome: .runStopped)
+        for request in queued { request.continuation.resume(returning: decision) }
+        settle(taskID: taskID, decision: decision, outcome: outcome)
     }
 
     /// 浮窗:恰好一件在等就出那一件的按钮;多件只写件数,去卡上处理;归 0 时直接交回空闲,放行、拒绝、超时、停止都一样
@@ -249,13 +265,14 @@ public final class TaskCardApprover: ObservableObject {
 private struct TaskApproval: Approving {
     let center: TaskCardApprover
     let taskID: String
+    let yields: @MainActor () -> Bool
     let onPending: @MainActor () -> Void
     let onSettled: @MainActor (Bool) -> Void
 
     func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
         await onPending()
-        let decision = await center.ask(taskID, reason: reason, alwaysScope: alwaysRule?.scope)
-        await onSettled(decision != .denied)
+        let decision = await center.ask(taskID, reason: reason, alwaysScope: alwaysRule?.scope, yields: yields)
+        await onSettled(decision == .allowed || decision == .always)
         return decision
     }
 }

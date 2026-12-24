@@ -312,9 +312,20 @@ public final class MainAgentRunner {
         }
         _ = remember(input.id)
         queued[input.id] = input
-        if input.source.isPerson { waitingPersonInputIDs.insert(input.id); refreshAnsweringPerson() }
+        if input.source.isPerson {
+            waitingPersonInputIDs.insert(input.id)
+            refreshAnsweringPerson()
+            // 停在放行卡上的这一轮读不到新话:撤下卡让它往下走。不是按来源分权限,是有没有插话要先读
+            approvals?.withdraw(taskID: profile.id)
+        }
         startRun(session: session, inbox: inbox)
         return true
+    }
+
+    /// 插队格里有没有还没读的用户的话(系统插话不算):有就不弹放行卡。不能看 `waitingPersonInputIDs`——
+    /// 没读就挪进排队格的话还在那个集合里,这一轮读不到它,会一问就撤、反复打转
+    var hasUnreadUserWords: Bool {
+        ((try? inbox?.nextStep) ?? []).contains { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }
     }
 
     /// 收下的都落盘了。事件输入回 hub 之前等它(ADR-0033 第 11.4 节:落了盘才算收下,不做重投)

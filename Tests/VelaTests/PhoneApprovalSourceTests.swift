@@ -172,6 +172,19 @@ struct PhoneApprovalSourceTests {
         #expect(stop.text == "任务被停止,按拒绝")
     }
 
+    @Test("因用户说了新话撤下:outcome 是 WITHDRAWN,decision 是 UNSPECIFIED,文案写明没有执行")
+    func withdrawnText() async throws {
+        let rig = Rig()
+        _ = try await rig.show("main", reason: "执行命令?\nls")
+        rig.approvals.withdraw(taskID: "main")
+        guard case .resolved(let resolved) = rig.events[1].kind else {
+            Issue.record("第二笔应是 resolved"); return
+        }
+        #expect(resolved.outcome == .withdrawn && resolved.decision == .unspecified)
+        #expect(resolved.text == "你说了新的话,已撤下,没有执行")
+        #expect(rig.source.snapshot().pending.isEmpty)
+    }
+
     @Test("Mac 上答的:结局 outcome 是 ANSWERED_ON_MAC,文案写清 Mac")
     func answeredOnMac() async throws {
         let rig = Rig()

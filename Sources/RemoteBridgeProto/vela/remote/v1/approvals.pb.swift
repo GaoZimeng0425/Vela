@@ -38,6 +38,9 @@ public nonisolated enum Vela_Remote_V1_ApprovalOutcome: SwiftProtobuf.Enum, Swif
 
   /// 任务被停止,按拒绝
   case runStopped // = 4
+
+  /// 等的时候用户说了新的话,撤下,没有执行
+  case withdrawn // = 5
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -51,6 +54,7 @@ public nonisolated enum Vela_Remote_V1_ApprovalOutcome: SwiftProtobuf.Enum, Swif
     case 2: self = .answeredOnMac
     case 3: self = .timedOut
     case 4: self = .runStopped
+    case 5: self = .withdrawn
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -62,6 +66,7 @@ public nonisolated enum Vela_Remote_V1_ApprovalOutcome: SwiftProtobuf.Enum, Swif
     case .answeredOnMac: return 2
     case .timedOut: return 3
     case .runStopped: return 4
+    case .withdrawn: return 5
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -73,6 +78,7 @@ public nonisolated enum Vela_Remote_V1_ApprovalOutcome: SwiftProtobuf.Enum, Swif
     .answeredOnMac,
     .timedOut,
     .runStopped,
+    .withdrawn,
   ]
 
 }
@@ -258,7 +264,7 @@ public nonisolated struct Vela_Remote_V1_ApprovalResolved: Sendable {
 
   public var outcome: Vela_Remote_V1_ApprovalOutcome = .unspecified
 
-  /// 答了的(ANSWERED、ANSWERED_ON_MAC)是哪一个;超时与运行被停为 UNSPECIFIED(都按拒绝)
+  /// 答了的(ANSWERED、ANSWERED_ON_MAC)是哪一个;超时、运行被停与撤下为 UNSPECIFIED(都没有执行)
   public var decision: Vela_Remote_V1_ApprovalDecision = .unspecified
 
   /// Mac 写好的一句结局,如「已在 Mac 上放行」「超时按拒绝」;卡上直接显示
@@ -298,7 +304,7 @@ public nonisolated struct Vela_Remote_V1_AnswerApprovalReply: Sendable {
 fileprivate nonisolated let _protobuf_package = "vela.remote.v1"
 
 nonisolated extension Vela_Remote_V1_ApprovalOutcome: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0APPROVAL_OUTCOME_UNSPECIFIED\0\u{1}APPROVAL_OUTCOME_ANSWERED\0\u{1}APPROVAL_OUTCOME_ANSWERED_ON_MAC\0\u{1}APPROVAL_OUTCOME_TIMED_OUT\0\u{1}APPROVAL_OUTCOME_RUN_STOPPED\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0APPROVAL_OUTCOME_UNSPECIFIED\0\u{1}APPROVAL_OUTCOME_ANSWERED\0\u{1}APPROVAL_OUTCOME_ANSWERED_ON_MAC\0\u{1}APPROVAL_OUTCOME_TIMED_OUT\0\u{1}APPROVAL_OUTCOME_RUN_STOPPED\0\u{1}APPROVAL_OUTCOME_WITHDRAWN\0")
 }
 
 nonisolated extension Vela_Remote_V1_ApprovalDecision: SwiftProtobuf._ProtoNameProviding {

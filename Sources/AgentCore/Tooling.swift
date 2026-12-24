@@ -211,3 +211,11 @@ extension ToolExecuting {
     /// 默认什么都不做:内建工具的目录是现成的
     public func prepare() async {}
 }
+
+extension ToolResult {
+    /// 放行卡撤下时回喂给模型的结果。空转识别按它认,不算「连着被拦」;对话窗口认出它,换成说给用户的话
+    public static let approvalWithdrawn = ToolResult(effect: .refused, detail: """
+    未执行:等放行时用户说了新的话,这个动作没有执行。
+    先看他说了什么;还要做就重新调用,会再问一次
+    """)
+}
