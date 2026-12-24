@@ -229,4 +229,4 @@ sequenceDiagram
 
 ## 六、构建与部署
 
-`swift build` / `swift test` 即可。发布走 `scripts/build-app.sh`：release 构建 → 组装 `Vela.app` → VelaDev 稳定签名 → 装 `/Applications` → 重启。合并进 `develop` 会自动触发这一步（合并即部署），细节见 `docs/agents/develop-flow.md`。
+`swift build` / `swift test` 即可。发布走 `scripts/build-app.sh`：release 构建 → 组装 `Vela.app` → 苹果开发证书签名 → 装 `/Applications` → 重启。合并进 `develop` 会自动触发这一步（合并即部署），细节见 `docs/agents/develop-flow.md`。

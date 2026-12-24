@@ -1,14 +1,28 @@
 #!/bin/zsh
 # 打包 Vela.app、用稳定身份签名(解决重编译丢 TCC 授权),装到 /Applications 并重启
 # 用法: scripts/build-app.sh [配置]   配置=release(默认)|debug
-# 签名身份:默认 VelaDev(登录钥匙串里的本机自签 codesigning 证书,非 Apple 签发);可用 VELA_IDENTITY 覆盖
+# 签名身份:默认用登录钥匙串里有效的「Apple Development」证书(Xcode → Settings → Accounts → 点进 Team →
+# Manage Certificates 里建,免费账号也行,约一年到期);可用 VELA_IDENTITY 覆盖。
+# 不用自签证书:签名里没有开发者团队编号,钥匙串只认得某一次构建,每次重装后读密钥都要用户重新输密码(ADR-0013)
 set -euo pipefail
 
 CONFIG="${1:-release}"
-IDENTITY="${VELA_IDENTITY:-VelaDev}"
+IDENTITY="${VELA_IDENTITY:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/Vela.app"
 INSTALL_PATH="/Applications/Vela.app"
+
+# 按指纹取,不按名字:过期的、被吊销的旧证书与新的同名,按名字签会报有歧义。
+# 没有有效的就停,不悄悄换别的身份签:身份一变,辅助功能、录屏这些系统授权全部作废
+if [ -z "$IDENTITY" ]; then
+  IDENTITY="$(security find-identity -v -p codesigning | awk '/"Apple Development: / && !/CSSMERR_/ && !found { print $2; found = 1 }')"
+  if [ -z "$IDENTITY" ]; then
+    echo "✋ 登录钥匙串里没有有效的 Apple Development 证书(没建过,或已过期、被吊销)。" >&2
+    echo "   在 Xcode → Settings → Accounts → 点进 Team → Manage Certificates 里新建一张,再重跑本脚本;" >&2
+    echo "   要用别的身份签:VELA_IDENTITY=<证书名或指纹> scripts/build-app.sh" >&2
+    exit 1
+  fi
+fi
 
 cd "$ROOT"
 echo "==> swift build -c $CONFIG"
@@ -102,4 +116,4 @@ cp -R "$APP" "$INSTALL_PATH"
 
 echo "==> 启动"
 open "$INSTALL_PATH"
-echo "完成: $INSTALL_PATH(换签名身份后首次启动会重新走一遍 TCC 授权,此后重编译不再丢)"
+echo "完成: $INSTALL_PATH(换签名身份后首次启动要重新授权一遍,钥匙串也会再问一次;此后重新构建不再丢)"

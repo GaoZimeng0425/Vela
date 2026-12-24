@@ -4,7 +4,7 @@
 # installed copy; edit this file and re-run install.sh.
 #
 # 合并进 develop = 集成完成 → 自动构建并部署(scripts/build-app.sh 全链:
-# swift build release → 组装 Vela.app → VelaDev 稳定签名 → 装 /Applications →
+# swift build release → 组装 Vela.app → 苹果开发证书签名 → 装 /Applications →
 # 重启)。gate 是昂贵的,所以触发面从严:
 #   1. 当前分支必须是 develop —— 在 feature worktree 里 merge develop 是同步,不是集成
 #   2. HEAD subject 必须是来自 feature/hotfix 的集成合并;从 subject 解析来源,
