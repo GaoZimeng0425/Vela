@@ -2,6 +2,7 @@ import AppKit
 import Session
 import StatusSurface
 import Testing
+import TestWaits
 @testable import Vela
 
 // MARK: - 假件
@@ -228,6 +229,45 @@ struct PointingToolbarPanelTests {
         #expect(!panel.isReleasedWhenClosed)
         #expect(!panel.isVisible)
         #expect(hosting.acceptsFirstMouse(for: nil)) // 不成 key 的窗口第一下点击不被吞
+    }
+
+    @Test("读屏:窗口有名字;装填着的那个报「选中」,别的不报")
+    func readsSelection() async throws {
+        let model = PointingToolbarModel()
+        model.loaded = .lasso
+        let hosting = PointingToolbarHostingView(rootView: PointingToolbarView(model: model))
+        let panel = PointingToolbar.makeRealPanel(contentView: hosting)
+        #expect(panel.accessibilityTitle() == "指点工具栏")
+        /// 三个键现在各报没报「选中」
+        func selected() -> [Bool] {
+            hosting.layoutSubtreeIfNeeded()
+            var found: [Bool] = []
+            func walk(_ element: Any) {
+                guard let element = element as? NSObject else { return }
+                func read(_ key: String, _ getter: String) -> Any? { element.responds(to: NSSelectorFromString(getter)) ? element.value(forKey: key) : nil }
+                if read("accessibilityRole", "accessibilityRole") as? String == NSAccessibility.Role.button.rawValue {
+                    found.append(read("accessibilitySelected", "isAccessibilitySelected") as? Bool ?? false)
+                }
+                (read("accessibilityChildren", "accessibilityChildren") as? [Any])?.forEach(walk)
+            }
+            walk(hosting)
+            return found
+        }
+        func settles(_ expected: [Bool]) async -> Bool {
+            await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) { selected() == expected }
+        }
+        await ChatWindowApprovalProbe.reading {
+            #expect(await settles([false, true, false]), "\(selected())")
+            model.loaded = nil
+            #expect(await settles([false, false, false]), "\(selected())")
+            // 装填着的换成实心图标,这一条不能因此变宽:窗口大小只在浮出时定
+            let idle = hosting.fittingSize
+            for tool in PointingTool.allCases {
+                model.loaded = tool
+                hosting.layoutSubtreeIfNeeded()
+                #expect(hosting.fittingSize == idle, "\(tool)")
+            }
+        }
     }
 
     @Test("内容尺寸取自 SwiftUI 内容的理想尺寸")

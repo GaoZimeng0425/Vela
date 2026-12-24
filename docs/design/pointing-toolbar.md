@@ -7,7 +7,7 @@
 - 按住 Agent 键说话时浮在状态浮窗的玻璃卡旁的小卡:第 1 层玻璃面(`components.glass-panel`,圆角 {radius.xl}),跟随系统的深浅色;投影由窗口的系统投影画,卡自己不画(同状态浮窗)。
 - 三粒胶囊按钮横排——图钉、圈选、截图:数字用 {typography.lead},图标用 {typography.icon-sm},数字与图标之间留 {spacing.sm};按钮内边距横向 {spacing.md}、纵向 {spacing.sm},卡内留白 {spacing.xs}。数字就是工具键,按钮身兼图例、鼠标入口与状态灯。截图的图标是取景框(`camera.viewfinder`)。
 - 摆位:竖直方向与玻璃卡居中,夹进那块屏的可用区域;卡的右边放得下就放右边(隔 {spacing.md}),否则放左边;两边都放不下就贴那块屏的右缘、挪到卡的上方。
-- 没装填:底 {colors.fill},数字、图标 {colors.text-secondary}。装填着的那个是「正选中着」:底 {colors.fill-active},数字、图标 {colors.primary}。不用琥珀——琥珀只属于声音与放行。
+- 没装填:底 {colors.fill},数字、图标 {colors.text-secondary}。装填着的那个是「正选中着」:底 {colors.fill-active},数字、图标 {colors.primary},图标换成实心的(图钉 `pin.fill`、圈选 `circle.dashed.inset.filled`、截图 `camera.circle.fill`),读屏报「选中」——不只靠明暗区分。两种图标占一样宽,换的时候工具栏不变宽。不用琥珀——琥珀只属于声音与放行。
 - 悬停提示写清工具名、工具键与按了会怎样(图钉可以连点几个,圈选画完自动卸下,截图截一张自动卸下)。
 - 出现与收起不加动画,直接出现、直接收起;收音结束收起。绝不夺键盘焦点。
 

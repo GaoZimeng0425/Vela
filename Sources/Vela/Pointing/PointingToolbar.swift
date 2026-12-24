@@ -128,6 +128,7 @@ final class PointingToolbar {
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false)
+        panel.title = "指点工具栏" // 没有标题栏,名字只给读屏与窗口列表
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
@@ -199,7 +200,7 @@ final class PointingToolbarModel {
 
 /// 工具栏的样子(DESIGN.md):两个胶囊按钮横排在一小块玻璃上——数字用 lead 档,
 /// 图标用 iconSm 档;装填着的底是 fillActive、字是主色,没装填的底是 fill、
-/// 字与图标退到说明文字的灰。不用琥珀——琥珀只属于声音与放行
+/// 字与图标退到说明文字的灰;装填着的图标换成实心的,不只靠明暗区分。不用琥珀——琥珀只属于声音与放行
 struct PointingToolbarView: View {
     let model: PointingToolbarModel
 
@@ -222,8 +223,12 @@ struct PointingToolbarView: View {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 Text("\(tool.number)")
                     .font(DesignTokens.Typography.lead)
-                Image(systemName: Self.icon(for: tool))
-                    .font(DesignTokens.Typography.iconSm)
+                // 两种图标叠着占位:窗口大小只在浮出时定,换图标不能让这一条变宽
+                ZStack {
+                    Image(systemName: Self.icon(for: tool)).opacity(loaded ? 0 : 1)
+                    Image(systemName: Self.loadedIcon(for: tool)).opacity(loaded ? 1 : 0)
+                }
+                .font(DesignTokens.Typography.iconSm)
             }
             .foregroundStyle(loaded ? SurfaceColors.text : SurfaceColors.secondaryText)
             .padding(.horizontal, DesignTokens.Spacing.md)
@@ -234,6 +239,16 @@ struct PointingToolbarView: View {
             fill: loaded ? SurfaceColors.fillActive : SurfaceColors.fill,
             isOn: loaded))
         .help(help(for: tool))
+        .accessibilityLabel(Self.name(of: tool))
+        .accessibilityAddTraits(loaded ? .isSelected : [])
+    }
+
+    private static func name(of tool: PointingTool) -> String {
+        switch tool {
+        case .pin: "图钉"
+        case .lasso: "圈选"
+        case .screenshot: "截图"
+        }
     }
 
     /// 圈选用虚线圆圈,不用 `lasso`:那个符号带个小尾巴,像个聊天气泡(2026-12-20 定)
@@ -245,13 +260,22 @@ struct PointingToolbarView: View {
         }
     }
 
+    /// 装填着的样子:实心的那一款(截图那个符号没有实心款,用一样宽、还认得出相机的圆形实心款)
+    private static func loadedIcon(for tool: PointingTool) -> String {
+        switch tool {
+        case .pin: "pin.fill"
+        case .lasso: "circle.dashed.inset.filled"
+        case .screenshot: "camera.circle.fill"
+        }
+    }
+
     /// 悬停提示写清按了会怎样,带上工具键(DESIGN.md「Voice & Content Strategy」:动词短语、半角标点)
     private func help(for tool: PointingTool) -> String {
-        let key = model.keyLabels[tool].map { "(\($0))" } ?? ""
+        let title = Self.name(of: tool) + (model.keyLabels[tool].map { "(\($0))" } ?? "")
         switch tool {
-        case .pin: return "图钉\(key):点一个元素,可以连点几个;再点一下卸下"
-        case .lasso: return "圈选\(key):围着它画一圈,画完自动卸下"
-        case .screenshot: return "截图\(key):拖一个框截那一块,点一下截整个窗口;截一张自动卸下"
+        case .pin: return "\(title):点一个元素,可以连点几个;再点一下卸下"
+        case .lasso: return "\(title):围着它画一圈,画完自动卸下"
+        case .screenshot: return "\(title):拖一个框截那一块,点一下截整个窗口;截一张自动卸下"
         }
     }
 }
