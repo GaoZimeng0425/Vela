@@ -89,6 +89,10 @@ public final class WorkerAgentRunner {
         self.backgroundScripts = backgroundScripts
     }
 
+    /// 测试用闸门:停在一次运行的某个时机上(任务号随着给)
+    enum GatePoint { case beforeSession, beforeResumeCheck, beforeRetire }
+    var testGate: (@MainActor (GatePoint, String) async -> Void)?
+
     /// 开着的那几次运行(同一时间可能并发几件),按任务号
     private var open: [String: SessionCore.AgentInbox] = [:]
 
@@ -110,8 +114,10 @@ public final class WorkerAgentRunner {
     }
 
     /// 这场会话读得出来、接得上(捎话到了已结束的任务时先问)
-    public func canResume(_ sessionID: String) async -> Bool {
-        await sessions.segmentState(id: sessionID) == .readable
+    public func canResume(_ sessionID: String, taskID: String) async -> Bool {
+        await testGate?(.beforeResumeCheck, taskID)
+        guard await sessions.taskID(ofSession: sessionID) == taskID else { return false }
+        return await sessions.segmentState(id: sessionID) == .readable
     }
 
     /// 这一轮的会话:第一轮新建,接着做的打开原来那场(只认同一件任务的)
@@ -121,12 +127,11 @@ public final class WorkerAgentRunner {
             let header = TaskRunHeader(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq)
             return try sessions.create(kind: AgentSessions.taskKind, model: modelName, frontApp: frontApp, taskRun: header)
         }
-        let session = try await sessions.open(previous)
-        guard session.header.vela?.taskRun?.taskID == task.taskID else {
-            await sessions.retire(session)
+        // 先认会话头再打开:别的会话(主 Agent 开着的那场)碰都不碰
+        guard await sessions.taskID(ofSession: previous) == task.taskID else {
             throw SessionError.invalidPayload("会话 \(previous) 不是任务 \(task.taskID) 的")
         }
-        return session
+        return try await sessions.open(previous)
     }
 
     /// 跑一轮。排队时附上的捎话(`notices`)第一轮开工前放进插队格,接着做的轮直接当这一轮的输入;返回前读出没读的条数、作废剩下的,
@@ -134,6 +139,7 @@ public final class WorkerAgentRunner {
     public func run(_ task: WorkerTask, notices: [UserMessage] = [],
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
         let session: SessionLog
+        await testGate?(.beforeSession, task.taskID)
         do {
             session = try await self.session(for: task)
         } catch {
@@ -190,6 +196,8 @@ public final class WorkerAgentRunner {
         let outcome = await withRunScope(observesScreen: profile.observesScreen != .never, backgroundScripts: backgroundScripts) {
             await drive(loop, session, opening: opening, taskID: task.taskID)
         }
+        // 插队格就此关上:再到的话进不来,由任务池接着开下一轮(下面数完未读还要等会话收起)
+        open[task.taskID] = nil
         // 没读的捎话:先读出条数,再作废剩下的(ADR-0033 第 11.4 节)
         let unread = (try? inbox.nextStep) ?? []
         do {
@@ -200,6 +208,7 @@ public final class WorkerAgentRunner {
         let result = WorkerTaskResult(outcome: outcome.result, journalID: session.id,
                                       noticesRead: counter.read, noticesUnread: unread.count, usage: outcome.usage)
         note(.taskRunEnd, Self.runEnd(result, unread: unread), in: session)
+        await testGate?(.beforeRetire, task.taskID)
         await sessions.retire(session)
         return result
     }

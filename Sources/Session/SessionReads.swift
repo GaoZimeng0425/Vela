@@ -170,6 +170,12 @@ extension AgentSessions {
         return nil
     }
 
+    /// 这场会话是哪件任务的(看会话头,不打开);不在、不是任务的会话为 nil
+    func taskID(ofSession id: String) async -> String? {
+        if let live = store.get(id) { return live.header.vela?.taskRun?.taskID }
+        return await listed().first { $0.header.id == id }?.header.vela?.taskRun?.taskID
+    }
+
     public func segmentState(id: String) async -> SegmentState {
         guard Self.isWellFormedID(id), persistence != nil else { return .missing }
         guard let snapshot = await listed().first(where: { $0.header.id == id }) else { return .missing }
