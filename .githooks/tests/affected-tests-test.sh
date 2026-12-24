@@ -21,12 +21,16 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX VELA_FULL_T
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 cd "$VELA_TEST_INNER" || exit 1
-mkdir -p Sources/Lib Tests/LibTests
+mkdir -p Sources/Base Sources/Lib Tests/BaseTests Tests/LibTests Tests/Helpers Tests/Tool
 
 cat >Package.swift <<'EOF'
 // swift-tools-version: 6.0
 import PackageDescription
-let package = Package(name: "Lab", targets: [.target(name: "Lib"), .testTarget(name: "LibTests", dependencies: ["Lib"])])
+let package = Package(name: "Lab", targets: [
+    .target(name: "Base"), .target(name: "Lib", dependencies: ["Base"]), .target(name: "Helpers", path: "Tests/Helpers"),
+    .executableTarget(name: "Tool", path: "Tests/Tool"), .testTarget(name: "BaseTests", dependencies: ["Base"]),
+    .testTarget(name: "LibTests", dependencies: ["Lib", "Base", "Helpers"]),
+])
 EOF
 printf '.build/\n' >.gitignore
 cat >Sources/Lib/Animals.swift <<'EOF'
@@ -193,8 +197,243 @@ public struct Point: Equatable {
     }
 }
 EOF
+cat >Sources/Base/Root.swift <<'EOF'
+public struct Root {
+    public init() {}
+}
+EOF
+cat >Sources/Lib/Labels.swift <<'EOF'
+import Base
+
+public struct Ticket {
+    public init() {}
+    public func label() -> String {
+        "ticket"
+    }
+
+    public func price() -> Int {
+        1
+    }
+}
+
+extension Root {
+    // 没人直接用
+    public func twig() -> Int {
+        1
+    }
+}
+EOF
+cat >Sources/Lib/Coupon.swift <<'EOF'
+public struct Coupon {
+    public init() {}
+    public func label() -> String {
+        "coupon"
+    }
+}
+
+public func parse(_ text: String?) -> Int {
+    guard let label = text else {
+        return 0
+    }
+    return label.count
+}
+EOF
+cat >Sources/Lib/Stamps.swift <<'EOF'
+public func stamp(_ count: Int = 0) -> Int {
+    count
+}
+EOF
+cat >Sources/Lib/Seal.swift <<'EOF'
+public func seal() -> Int {
+    1
+}
+
+private func stamp(_ name: String) -> Int {
+    2
+}
+EOF
+cat >Sources/Lib/Greeter.swift <<'EOF'
+public protocol Greeter {
+    func greet() -> String
+}
+
+extension Greeter {
+    public func greet() -> String {
+        "hi"
+    }
+}
+
+public struct Casual: Greeter {
+    public init() {}
+}
+
+public func welcome(_ greeter: any Greeter) -> String {
+    greeter.greet()
+}
+EOF
+cat >Sources/Lib/Formal.swift <<'EOF'
+public struct Formal: Greeter {
+    public init() {}
+    public func greet() -> String {
+        "good day"
+    }
+
+    public func shout() -> String {
+        greet()
+    }
+}
+EOF
+cat >Sources/Lib/Crate.swift <<'EOF'
+public struct Crate {
+    public init(size: Int, spare: Bool = false) {}
+    public init(size: Double) {}
+    public init() {}
+}
+
+public func spareCrate() -> Crate {
+    Crate(size: 1, spare: true)
+}
+EOF
+cat >Sources/Lib/Outer.swift <<'EOF'
+public enum Outer {
+    public struct Inner {
+        public init() {}
+        public func score(_ value: Any) -> Int {
+            2
+        }
+    }
+
+    public struct Slot {
+        public init() {}
+    }
+}
+
+public struct Disc {
+    public init() {}
+    public func spin(_ turns: Any) -> Int {
+        2
+    }
+}
+
+public typealias Record = Disc
+
+public struct Money {
+    public init() {}
+    public static func + (left: Money, right: Any) -> Int {
+        2
+    }
+}
+
+public enum Privacy {
+    case `private`
+}
+
+public func grade(_ value: Any) -> Int {
+    2
+}
+
+extension Int {
+    public func rate(_ by: Any) -> Int {
+        2
+    }
+}
+
+public func pack(_ item: Any) -> Int {
+    2
+}
+
+public func run(_ value: Any) -> Int {
+    2
+}
+
+public func cram(_ item: Any) -> Int {
+    2
+}
+
+public func quote(_ item: Any) -> Int {
+    2
+}
+EOF
+cat >Sources/Lib/InnerScore.swift <<'EOF'
+extension Outer.Inner {
+    public func score(_ value: Int) -> Int {
+        1
+    }
+}
+EOF
+cat >Sources/Lib/SlotText.swift <<'EOF'
+extension Outer.Slot: CustomStringConvertible {
+    public var description: String {
+        "slot"
+    }
+}
+EOF
+cat >Sources/Lib/RecordSpin.swift <<'EOF'
+extension Record {
+    public func spin(_ turns: Int) -> Int {
+        1
+    }
+}
+EOF
+cat >Sources/Lib/Overloads.swift <<'EOF'
+public func + (left: Money, right: Int) -> Int {
+    1
+}
+
+public func grade(_ value: Int, privacy: Privacy = .private) -> Int {
+    1
+}
+
+public func pack(
+    _ item: Int,
+    extra: Int = 0
+) -> Int {
+    1
+}
+
+public func run(_ value: Int, then: () -> Void = {}, extra: Int = 0) -> Int {
+    1
+}
+
+public func cram(_ item: Int,
+                 extra: Int = 0) -> Int
+{
+    1
+}
+
+public func quote(_ item: Int, text: String = """
+) {
+""",
+    // 约束
+    spare: Int = 0) -> Int {
+    1
+}
+EOF
+cat >Sources/Lib/Rates.swift <<'EOF'
+public func origin() -> Int { 0 }
+
+extension Int {
+    public func rate(_ by: Int) -> Int {
+        1
+    }
+}
+EOF
+echo 'print("tool")' >Tests/Tool/main.swift
+cat >Tests/BaseTests/BaseTests.swift <<'EOF'
+import Base
+import Testing
+
+@Test func root() { _ = Root() }
+EOF
+cat >Tests/Helpers/Helpers.swift <<'EOF'
+public func patience() -> Int {
+    10
+}
+EOF
 cat >Tests/LibTests/LibTests.swift <<'EOF'
+import Base
 import Foundation
+import Helpers
 @testable import Lib
 import Testing
 
@@ -220,6 +459,7 @@ import Testing
     @Test func tags() { #expect(tagged() == 3) }
     @Test func gates() { #expect(gated() == 4) }
     @Test func ends() { #expect(last() == 5) }
+    @Test func waits() { #expect(patience() > 0) }
     @Test(.disabled("平时跳过")) func skipped() { #expect(last() == 0) }
 }
 
@@ -271,6 +511,34 @@ enum Prepared {
     @Test func right() {}
 }
 
+@Suite struct NameTests {
+    @Test func ticket() { #expect(Ticket().price() == 1) }
+    @Test func coupon() { #expect(!Coupon().label().isEmpty) }
+    @Test func parses() { #expect(parse(nil) == 0) }
+    @Test func stamps() { #expect(stamp() == 0) }
+    @Test func seals() { #expect(seal() == 1) }
+    @Test func roots() { _ = Root() }
+    @Test func casual() { #expect(!welcome(Casual()).isEmpty) }
+    @Test func formal() { #expect(!welcome(Formal()).isEmpty) }
+    @Test func shouts() { #expect(!Formal().shout().isEmpty) }
+    @Test func crate() { _ = Crate(size: 3) }
+    @Test func spare() { _ = spareCrate() }
+    @Test func empty() { _ = Crate() }
+}
+
+@Suite struct OverloadTests {
+    @Test func nested() { #expect(Outer.Inner().score(3) == 1) }
+    @Test func slots() { #expect("\(Outer.Slot())" == "slot") }
+    @Test func records() { #expect(Disc().spin(3) == 1) }
+    @Test func sums() { #expect(Money() + 3 == 1) }
+    @Test func grades() { #expect(grade(3) == 1) }
+    @Test func packs() { #expect(pack(3) == 1) }
+    @Test func runs() { #expect(run(3) == 1) }
+    @Test func crams() { #expect(cram(3) == 1) }
+    @Test func quotes() { #expect(quote(3) == 1) }
+    @Test func rates() { #expect(3.rate(2) == 1) }
+}
+
 @Test func reads() { _ = URL(fileURLWithPath: #filePath) }
 EOF
 git init -q -b develop . && git add -A && git commit -qm init || exit 1
@@ -281,7 +549,7 @@ cases=0
 expect() {
   cases=$((cases + 1))
   sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" --list >out 2>&1
-  got=$(grep '^LibTests\.' out | sed 's/^LibTests\.//; s/(.*//' | grep -v '^reads$' | sort | tr '\n' ' ')
+  got=$(grep -E '^[A-Za-z]+Tests\.' out | sed 's/^LibTests\.//; s/(.*//' | grep -v '^reads$' | sort | tr '\n' ' ')
   want=$(printf '%s\n' $2 | sort | tr '\n' ' ')
   [ -n "$2" ] || want=""
   if [ "$got" = "$want" ] && grep -q '^LibTests\.reads' out; then echo "ok   $1"; else
@@ -355,6 +623,8 @@ change Tests/LibTests/LibTests.swift '("b", 1)' '("bb", 2)'
 expect "改多行参数表中间的一行:这条自己要跑(顺带前一条)" "TableTests/before TableTests/table"
 change Tests/LibTests/LibTests.swift '        #expect(Bool(true))' '        #expect(!Bool(false))'
 expect "静态的测试函数" "TableTests/fixed"
+change Tests/Helpers/Helpers.swift '    10' '    20'
+expect "改共用的测试辅助代码:它自己不是测试模块,只跑用到它的" "ExtraTests/waits"
 change Sources/Lib/Point.swift '
     public static func == (left: Point, right: Point) -> Bool {
         left.x == right.x
@@ -375,6 +645,66 @@ printf 'extension Speaker {\n    public func line() -> String {\n        "..."\n
 expect "删掉实现、换成新文件里的默认实现:同名的、同一份文件的都跑" \
   "AnimalTests/bird AnimalTests/cage AnimalTests/cat AnimalTests/directBird AnimalTests/dog AnimalTests/number"
 
+change Sources/Lib/Labels.swift '    public func label() -> String {
+        "ticket"
+    }
+
+' ''
+expect "删一个成员:别的类型里同名的不算" "NameTests/roots NameTests/ticket"
+change Sources/Lib/Coupon.swift '    guard let label = text else {
+        return 0
+    }
+    return label.count' '    text?.count ?? 0'
+expect "删掉函数里的局部变量:外面同名的不算" "NameTests/parses"
+change Sources/Lib/Seal.swift '
+private func stamp(_ name: String) -> Int {
+    2
+}
+' ''
+expect "删 private 的:只有这份文件里的会换" "NameTests/seals"
+change Sources/Lib/Labels.swift '    // 没人直接用
+    public func twig() -> Int {
+        1' '    public func twig() -> Int {
+        2'
+expect "给底层类型加的、没人直接用:看不见它的测试模块不算" "NameTests/roots"
+change Sources/Lib/Formal.swift '    public func greet() -> String {' '    public func greet(_ loud: Bool = false) -> String {'
+expect "改签名后不再满足协议,默认实现顶上来:经协议用到这个类型的要跑,别的类型不跑" "NameTests/formal NameTests/shouts"
+change Sources/Lib/Crate.swift 'spare: Bool = false' 'spare: Bool'
+expect "改 init 的签名:原来的调用会换到这个类型的另一个 init" "NameTests/crate NameTests/empty NameTests/spare"
+
+rm Sources/Lib/InnerScore.swift
+expect "删掉整份文件,里面是嵌套类型的扩展" "OverloadTests/nested"
+rm Sources/Lib/SlotText.swift
+expect "删掉的扩展实现的是系统协议:换回系统默认的" "OverloadTests/slots"
+rm Sources/Lib/RecordSpin.swift
+expect "扩展写的是别名:算到它指的类型" "OverloadTests/records"
+change Sources/Lib/Overloads.swift 'right: Int)' 'right: Int8)'
+expect "顶层的运算符改了签名:会换到类型里面那个" "OverloadTests/sums"
+change Sources/Lib/Overloads.swift 'privacy: Privacy = .private' 'privacy: Privacy'
+expect "签名里带 private 字样的不是私有" "OverloadTests/grades"
+change Sources/Lib/Overloads.swift '    extra: Int = 0
+' '    extra: Int
+'
+expect "签名写成好几行,改的不是头一行" "OverloadTests/packs"
+change Sources/Lib/Overloads.swift '= {}, extra: Int = 0' '= {}, extra: Int'
+expect "默认值是闭包,改的在它后面" "OverloadTests/runs"
+change Sources/Lib/Overloads.swift 'cram(_ item: Int,
+                 extra: Int = 0)' 'cram(_ item: Int, // 说明
+                 extra: Int)'
+expect "头一行只加了注释,下一行改了参数" "OverloadTests/crams"
+printf '\npublic func cram(_ item: String) -> Int {\n    3\n}\n' >>Sources/Lib/Overloads.swift
+expect "只新增一个函数:没人换过去,同名的老函数不算" ""
+change Sources/Lib/Overloads.swift 'spare: Int = 0' 'spare: Int'
+expect "默认值是多行字符串,改的在它后面" "OverloadTests/quotes"
+change Sources/Lib/Rates.swift '
+extension Int {
+    public func rate(_ by: Int) -> Int {
+        1
+    }
+}
+' ''
+expect "整段删掉的扩展前面是单行的函数" "OverloadTests/rates"
+
 # whole <说明> <原因>:该全部跑
 whole() {
   cases=$((cases + 1))
@@ -385,6 +715,8 @@ whole() {
 }
 echo '// 改了' >>Package.swift
 whole "动了 Package.swift:全部跑" "动了 Package.swift"
+echo 'print("again")' >>Tests/Tool/main.swift
+whole "测试当子进程启动的小程序:看不出谁在用,全部跑" "没有测试模块 import Tool"
 
 cases=$((cases + 1))
 change Sources/Lib/Animals.swift '"woof"' '""'
