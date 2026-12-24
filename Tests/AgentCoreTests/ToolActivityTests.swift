@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import AgentCore
 
-/// 一步工具给人看的说法:动作名、说明、成没成(对话窗口、任务卡、手机共用这一份取值)
+/// 一步工具给人看的说法:动作名、说明、走到哪了(对话窗口、任务卡、手机共用这一份取值)
 @Suite("ToolActivity", .timeLimit(.minutes(1)))
 struct ToolActivityTests {
     private func call(_ name: String, _ args: [String: String]) -> ToolCall { ToolCall(id: "c", name: name, args: args) }
@@ -43,20 +43,68 @@ struct ToolActivityTests {
         #expect(ToolActivity.line(String(repeating: "字", count: 200)).count == 200)
     }
 
-    @Test("成没成:命令退出码非 0 也算没成,写退出码与输出最后一行;成了的照旧是结果第一行")
+    @Test("动作两态加两种没做成:在跑「正在…」,走完「已…」,出错「…失败」,没跑就被拦下「未执行」;认不出的写「server / 工具」", arguments: [
+        ("run_script", ["正在执行", "已执行", "执行失败", "未执行"]),
+        ("open_app", ["正在打开应用", "已打开应用", "打开应用失败", "未执行 打开应用"]),
+        ("look", ["正在看屏幕", "已看屏幕", "看屏幕失败", "未执行 看屏幕"]),
+        ("click", ["正在点击", "已点击", "点击失败", "未执行 点击"]),
+        ("search_history", ["正在翻记录", "已翻记录", "翻记录失败", "未执行 翻记录"]),
+        ("run_shortcut", ["正在运行快捷指令", "已运行快捷指令", "运行快捷指令失败", "未执行 运行快捷指令"]),
+        ("mcp__pulse__create_note", ["正在调用 pulse / create_note", "已调用 pulse / create_note", "调用失败 pulse / create_note",
+                                     "未执行 调用 pulse / create_note"]),
+        ("没见过的", ["正在调用 没见过的", "已调用 没见过的", "调用失败 没见过的", "未执行 调用 没见过的"]),
+    ])
+    func phrases(tool: String, expected: [String]) {
+        #expect([ToolPhase.running, .done, .failed, .refused].map { ToolActivity.phrase(of: tool, $0) } == expected)
+        #expect(ToolActivity.phrase(of: tool, .noMatch) == expected[1]) // 「无结果」写在行尾,行首照旧是「已…」
+    }
+
+    private func outcome(_ tool: String, _ result: ToolResult, command: String = "", rejected: Bool = false) -> [String] {
+        let outcome = ToolActivity.outcome(of: call(tool, ["command": command]), result, rejected: rejected)
+        return ["\(ToolActivity.phase(ok: outcome.ok, note: outcome.note))", outcome.note]
+    }
+
+    @Test("走到哪了:命令退出码非 0 算失败,写退出码与输出最后一行;成了的照旧是结果第一行")
     func outcomes() {
-        func outcome(_ tool: String, _ result: ToolResult) -> [String] {
-            let outcome = ToolActivity.outcome(of: tool, result)
-            return [outcome.ok ? "成" : "没成", outcome.note]
-        }
-        #expect(outcome("run_script", .success("退出码 0\na.txt")) == ["成", "退出码 0"])
+        #expect(outcome("run_script", .success("退出码 0\na.txt")) == ["done", "退出码 0"])
         #expect(outcome("run_script", .success("退出码 2\nls: 开头\nls: /nope: No such file or directory\n"))
-            == ["没成", "退出码 2:ls: /nope: No such file or directory"])
-        #expect(outcome("wait_script", .success("退出码 1\n(无输出)")) == ["没成", "退出码 1"])
-        #expect(outcome("run_script", .success("退出码 1\n写不进\n(注:输出里有 operation not permitted,可能是沙箱拦的)")) == ["没成", "退出码 1:写不进"])
-        #expect(outcome("look", .success("退出码 1 的窗口")) == ["成", "退出码 1 的窗口"])
-        #expect(outcome("click", .failure("找不到这个控件\n再看一眼")) == ["没成", "失败:找不到这个控件"])
-        #expect(outcome("click", ToolResult(effect: .refused, detail: "未执行:一步只做一个动作")) == ["没成", "未执行:一步只做一个动作"])
+            == ["failed", "退出码 2:ls: /nope: No such file or directory"])
+        #expect(outcome("wait_script", .success("退出码 1\n(无输出)")) == ["failed", "退出码 1"])
+        #expect(outcome("run_script", .success("退出码 1\n写不进\n(注:输出里有 operation not permitted,可能是沙箱拦的)")) == ["failed", "退出码 1:写不进"])
+        #expect(outcome("look", .success("退出码 1 的窗口")) == ["done", "退出码 1 的窗口"])
+        #expect(outcome("click", .failure("找不到这个控件\n再看一眼")) == ["failed", "失败:找不到这个控件"])
+        #expect(outcome("run_script", ToolResult(ok: false, detail: "超时:30s 内没结束", effect: .uncertain)) == ["failed", "失败:超时:30s 内没结束"])
+    }
+
+    @Test("没跑就被拦下的都算「未执行」,原因写清:循环拦的、挂钩拦的、前台守卫拦的、门控规则拒的、用户拒绝的")
+    func refusals() {
+        #expect(outcome("click", ToolResult(effect: .refused, detail: "未执行:一步只做一个动作")) == ["refused", "未执行:一步只做一个动作"])
+        #expect(outcome("run_script", ToolResult(effect: .refused, detail: "挂钩不让跑")) == ["refused", "未执行:挂钩不让跑"])
+        #expect(outcome("click", ToolResult(effect: .refused, detail: "你还在操作,这一步没有执行——停手后再试"))
+            == ["refused", "未执行:你还在操作,这一步没有执行——停手后再试"])
+        #expect(outcome("run_script", .failure("命令太长(437 字,上限 400)"), rejected: true) == ["refused", "未执行:命令太长(437 字,上限 400)"])
+        #expect(outcome("run_script", .failure("已取消:放行被拒——执行命令?")) == ["refused", "未执行:已取消:放行被拒——执行命令?"])
+        #expect(ToolActivity.phase(ok: false, note: "放行被拒") == .refused) // 任务收尾时看板给在等放行的那一步写的
+        #expect(ToolActivity.phase(ok: false, note: "已停止") == .failed && ToolActivity.phase(ok: false, note: "") == .failed)
+    }
+
+    @Test("只读的查找命令没找到(退出码 1、没有输出)是「无结果」,不是失败", arguments: [
+        "rg -il DSH ~/Documents ~/Learn", "grep -r 'a|b' .", "git grep TODO", "rg foo ~/x 2>/dev/null", "ls -d ~/Documents/*/ | grep -i dsh",
+        "find ~ -iname \"*dsh*\" | grep -v node_modules", "/usr/bin/grep x a.txt",
+    ])
+    func nothingFound(command: String) {
+        #expect(outcome("run_script", .success("退出码 1\n(无输出)"), command: command) == ["noMatch", "无结果"])
+        // 有输出(报错)、别的退出码:照旧算失败
+        #expect(outcome("run_script", .success("退出码 2\n(无输出)"), command: command) == ["failed", "退出码 2"])
+        #expect(outcome("run_script", .success("退出码 1\nrg: 没有这个目录"), command: command) == ["failed", "退出码 1:rg: 没有这个目录"])
+    }
+
+    @Test("判不准的一律按失败:不是查找命令、接了别的命令、前面几段会改东西、藏了前面几段的报错", arguments: [
+        "test -f a.txt", "rg foo; false", "rg foo && make", "make | grep error", "find . -name x -delete | grep y", "cat a 2>/dev/null | grep x",
+        "echo $(rm a) | grep b", "grep x a > b", "grep x \"$(rm a)\"", "rg", "rg foo | sort", "xargs grep x",
+    ])
+    func unsureIsFailure(command: String) {
+        #expect(outcome("run_script", .success("退出码 1\n(无输出)"), command: command) == ["failed", "退出码 1"])
     }
 
     @Test("退出码那一行的写法与认法是一对")

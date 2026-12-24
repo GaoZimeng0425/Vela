@@ -52,7 +52,7 @@ struct TaskPanelWindowTests {
             @MainActor func texts() -> [String] { ChatWindowApprovalProbe.items(in: window).map(\.text) }
             let title = try #require(panel.floatingTitle("a"))
             await settles(window) {
-                texts().contains("看屏幕,第 0 步,成功,已收起") && texts().filter { $0.contains(title) }.count == (spelledOut ? 2 : 1)
+                texts().contains("已看屏幕,第 0 步,已收起") && texts().filter { $0.contains(title) }.count == (spelledOut ? 2 : 1)
             }
             #expect(!spelledOut || texts().last { $0.contains(title) } == instruction, "\(texts())") // 多出来的那一行是全文
             #expect(texts().contains("进行中") && texts().contains("停止任务 a"))
@@ -84,6 +84,42 @@ struct TaskPanelWindowTests {
         }
     }
 
+    @Test("点开、收起一步:窗口的高度与内容一起变,上沿一点不动,没有别的抖动;系统开了「减弱动态效果」就一步到位")
+    func heightMovesWithTheFold() async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        try await withPanel([task("甲", steps: 3)]) { _, panel in
+            let window = try #require(panel.floatingWindow("a"))
+            let closed = "已看屏幕,第 1 步,已收起", opened = "已看屏幕,第 1 步,已展开"
+            @MainActor func item(_ text: String) -> ChatWindowApprovalProbe.Item? { ChatWindowApprovalProbe.items(in: window).first { $0.text == text } }
+            await settles(window) { item(closed)?.isEnabled == true && window.frame.height < 200 }
+            let top = window.frame.maxY, short = window.frame.height
+            for reduced in [false, true] {
+                ReducedMotion.isOn = { reduced }
+                var midway = 0
+                for _ in 1...3 where midway == 0 {
+                    for (from, to) in [(closed, opened), (opened, closed)] {
+                        var frames = [window.frame]
+                        ChatWindowApprovalProbe.click(try #require(item(from)), in: window)
+                        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(8)) {
+                            frames.append(window.frame)
+                            let still = frames.suffix(30)
+                            guard item(to) != nil, still.count == 30, Set(still.map(\.height)).count == 1 else { return false }
+                            return (window.frame.height == short) == (to == closed)
+                        })
+                        let heights = frames.map(\.height)
+                        #expect(frames.allSatisfy { $0.maxY == top && $0.minX == frames[0].minX }, "\(frames.map(\.maxY))")
+                        #expect(to == opened ? heights == heights.sorted() : heights == heights.sorted(by: >), "\(heights)") // 只朝一个方向变
+                        midway += Set(heights).subtracting([heights[0], heights[heights.count - 1]]).count
+                        print("DISCLOSURE|小窗|减弱 \(reduced)|\(to)|\(heights.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
+                    }
+                    if reduced { break }
+                }
+                #expect(reduced ? midway == 0 : midway > 0)
+            }
+        }
+    }
+
     @Test("打开时步骤已经多得放不下:一开窗就停在最新一步;再来一步接着跟")
     func opensAtLatestStep() async throws {
         try await withPanel([task("甲", steps: 40)]) { feed, panel in
@@ -93,7 +129,9 @@ struct TaskPanelWindowTests {
                 await settles(window, "\(steps) 步") {
                     guard let list = ChatWindowFixture.scrollViews(in: window).first?.view else { return false } // 还没排出来
                     let height = list.documentView?.frame.height ?? 0
-                    return height > CGFloat(steps) * ActivityMetrics.minHitHeight && list.contentView.bounds.maxY >= height - 2
+                    // 步骤多了只露最近的 16 步,照样高过窗口
+                    return height > CGFloat(TaskStepFold.limit) * ActivityMetrics.minHitHeight && list.contentView.bounds.maxY >= height - 2
+                        && ChatWindowApprovalProbe.items(in: window).contains { $0.text == "已看屏幕,第 \(steps - 1) 步,已收起" }
                 }
             }
         }
@@ -108,7 +146,7 @@ struct TaskPanelWindowTests {
                 let bounds = CGRect(origin: .zero, size: window.frame.size)
                 return ChatWindowApprovalProbe.items(in: window).contains { $0.text == text && bounds.contains($0.frame) }
             }
-            await settles(window, "跟到底了") { shows("看屏幕,第 39 步,成功,已收起") }
+            await settles(window, "跟到底了") { shows("已看屏幕,第 39 步,已收起") }
             #expect(shows("进行中") && shows("停止任务 a"))
             let asking = Task { await approvals.approver(for: "a").approve(reason: "执行命令?\ngit status -s", alwaysRule: nil) }
             defer { asking.cancel() }

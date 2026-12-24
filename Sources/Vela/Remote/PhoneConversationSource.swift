@@ -275,6 +275,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         switch category {
         case .lookUp: .lookUp
         case .task: .task
+        case .run: .other // 契约里没有「执行」这一类;主 Agent 也没有这类工具
         case .note: .note
         case .other: .other
         }

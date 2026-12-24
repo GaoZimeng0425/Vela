@@ -21,6 +21,10 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     private var floatingSlots: [String: Int] = [:]
     /// 上一次摆好时是不是「开着的浮窗样式」:从别的状态切进来算一次显式重开,清掉关过的记录
     private var wasFloatingOpen = false
+    /// 给浮窗定的大小(开合的途中,窗口此刻还没到)
+    private var floatingSizes: [String: NSSize] = [:]
+    /// 浮窗的高度正在变的动画有几条
+    private var fitting: [String: Int] = [:]
     /// 用户自己拉过大小的浮窗:照他的,不再跟内容改高度
     private var handSized: Set<String> = []
     /// 浮窗样式下用户关掉的任务(不再为它开窗)
@@ -134,19 +138,38 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         applyLevel()
     }
 
-    /// 浮窗的高度跟内容走:步骤少不留大片空白,到上限(floatingSize 的高,也是排位置时一格的高,所以不会叠到下一扇)为止在窗里滚
+    /// 浮窗的高度跟内容走:步骤少不留大片空白,到上限(floatingSize 的高,也是排位置时一格的高,所以不会叠到下一扇)为止在窗里滚。
+    /// 点开、收起一步引起的,与内容同一条曲线、同样长短地变(内容一开始就报来最后的高度);新来的步骤直接到位
     private func fitFloating(_ taskID: String, to height: CGFloat) {
-        guard let window = floating[taskID], !handSized.contains(taskID), !window.inLiveResize else { return }
+        // 系统把带动画的改大小也算成拉伸:自己在变的不算用户在拉
+        guard let window = floating[taskID], !handSized.contains(taskID), !window.inLiveResize || fitting[taskID] != nil else { return }
         let fitted = min(height.rounded(.up), Self.floatingSize.height)
-        guard fitted != window.frame.height else { return }
-        window.setFrame(TaskPanelLayout.fitted(window.frame, height: fitted, visible: window.screen?.visibleFrame), display: true)
-        window.invalidateShadow() // 透明窗口的阴影照画出来的轮廓算,大小变了要重算
+        guard fitted != floatingSizes[taskID]?.height ?? window.frame.height else { return }
+        let frame = TaskPanelLayout.fitted(window.frame, height: fitted, visible: window.screen?.visibleFrame)
+        floatingSizes[taskID] = frame.size
+        guard Disclosure.isMoving else {
+            window.setFrame(frame, display: true)
+            window.invalidateShadow() // 透明窗口的阴影照画出来的轮廓算,大小变了要重算
+            return
+        }
+        fitting[taskID, default: 0] += 1
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = DesignTokens.Motion.stateChangeDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self, weak window] in
+            MainActor.assumeIsolated {
+                window?.invalidateShadow()
+                self?.fitting[taskID] = self?.fitting[taskID].flatMap { $0 > 1 ? $0 - 1 : nil }
+            }
+        }
     }
 
     private func closeFloating(_ ids: Set<String>) {
         for id in ids {
             guard let window = floating.removeValue(forKey: id) else { continue }
             floatingSlots[id] = nil
+            floatingSizes[id] = nil
             handSized.remove(id)
             closeInternally(window)
         }
@@ -211,9 +234,10 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 用户拉过大小的浮窗,往后照他的
+    /// 用户拉过大小的浮窗,往后照他的。高度跟着内容动画地变,系统也发这个通知:正在变、或停在自己定的大小上的,不是用户拉的
     func windowDidEndLiveResize(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, let id = floating.first(where: { $0.value === window })?.key else { return }
+        guard let window = notification.object as? NSWindow, let id = floating.first(where: { $0.value === window })?.key,
+              fitting[id] == nil, window.frame.size != floatingSizes[id] else { return }
         handSized.insert(id)
     }
 
@@ -227,6 +251,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
         } else if let id = floating.first(where: { $0.value === window })?.key {
             floating[id] = nil
             floatingSlots[id] = nil
+            floatingSizes[id] = nil
             handSized.remove(id)
             dismissed.insert(id)
         }

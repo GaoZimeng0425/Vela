@@ -166,7 +166,7 @@ struct TaskPanelTests {
             #expect(await TestWaits.untilOnMain {
                 window.contentView?.layoutSubtreeIfNeeded()
                 let height = list.documentView?.frame.height ?? 0
-                return height > CGFloat(steps) * ActivityMetrics.minHitHeight && list.contentView.bounds.maxY >= height - 2
+                return height > CGFloat(TaskStepFold.limit) * ActivityMetrics.minHitHeight && list.contentView.bounds.maxY >= height - 2
             }, "\(steps) 步")
         }
     }

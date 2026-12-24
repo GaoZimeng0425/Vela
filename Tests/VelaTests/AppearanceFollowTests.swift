@@ -101,7 +101,7 @@ struct AppearanceFollowTests {
     @Test("状态图标:两种外观下都从自己的底上看得出来", arguments: [false, true])
     func stateIconsStandOut(dark: Bool) throws {
         let icons: [(name: String, icon: AnyView, base: Color)] = [
-            ("步骤行的勾", AnyView(ActivityIcon(state: .ok)), SurfaceColors.fill), ("步骤行的叉", AnyView(ActivityIcon(state: .failed)), SurfaceColors.fill),
+            ("步骤行尾的红叉", AnyView(ActivityFailureMark()), SurfaceColors.fill),
             ("正在处理的圆点", AnyView(Circle().fill(SurfaceColors.orange).frame(width: 12, height: 12)), .clear),
             ("自动放行档的盾牌", AnyView(Image(systemName: "shield.fill").foregroundStyle(SurfaceColors.orangeOnGlass)), SurfaceColors.fillHover),
             ("只读规划档的眼睛", AnyView(Image(systemName: "eye.fill").foregroundStyle(SurfaceColors.blueOnGlass)), SurfaceColors.fillHover),

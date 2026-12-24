@@ -22,28 +22,55 @@ struct ChatWindowStepsTests {
         try #require(probe.item(text), "\(text)").frame.height
     }
 
-    @Test("收起的卡写着当前这一步;点开逐步列出,成败写得出;点开一步先是真实命令再是输出")
+    @Test("标题是唯一的开关:收着时下面一行写当前这一步(点不动),点开标题一次就看到统计与全部步骤;点开一步依次是那句话、命令、输出")
     func cardStepsReadable() async throws {
-        let steps = [Step(tool: "run_script", note: "", callID: "c1", detail: "列出桌面", state: .ok),
+        let steps = [Step(tool: "run_script", note: "退出码 0", callID: "c1", detail: "列出桌面", state: .ok),
                      Step(tool: "open_app", note: "失败:找不到这个应用", callID: "c2", detail: "备忘", state: .failed),
                      Step(tool: "type_text", note: "", callID: "c3", detail: "本周完成", state: .running)]
         let feed = feed([.user("看看桌面", .text), .task(taskID: "t1"), .task(taskID: "t2")], tasks: [
             .init(taskID: "t1", kind: "desktop", instruction: "清理桌面", stage: .running, steps: steps, journalID: "j1"),
-            .init(taskID: "t2", kind: "desktop", instruction: "查网站", stage: .running, steps: [steps[0]], journalID: "j2"),
+            .init(taskID: "t2", kind: "desktop", instruction: "查网站", stage: .completed, steps: [steps[0]], journalID: "j2"),
         ])
-        try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: { "$ \($0) \($1)\n\n退出码 0" }) { probe in
-            let collapsed = "任务,清理桌面,进行中,当前:打字 本周完成,已收起"
-            await probe.settles { probe.item(collapsed) != nil }
-            #expect(probe.item("任务,查网站,进行中,当前:终端 列出桌面,已收起") != nil) // 多件各写各的
-            #expect(try height(probe, collapsed) >= 20)
-            try await probe.clickWhenReady(collapsed)
-            await probe.settles { probe.item("终端,列出桌面,成功,已收起") != nil }
-            #expect(probe.item("打开应用,备忘,失败,失败:找不到这个应用,已收起") != nil)
-            #expect(probe.item("打字,本周完成,进行中,已收起") != nil)
-            #expect(try height(probe, "终端,列出桌面,成功,已收起") >= 20)
-            try await probe.clickWhenReady("终端,列出桌面,成功,已收起")
-            await probe.settles { probe.item("$ j1 c1\n\n退出码 0") != nil }
-            #expect(probe.item("终端,列出桌面,成功,已展开") != nil)
+        let detail: @Sendable (String, String) async -> TaskStepRecord? = { .init(said: "先看看桌面", input: "$ \($0) \($1)", output: "退出码 0") }
+        try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: detail) { probe in
+            let title = "任务,清理桌面,进行中,当前:正在打字 本周完成"
+            await probe.settles { probe.item(title + ",已收起") != nil }
+            #expect(probe.item("正在打字,本周完成") != nil && probe.item("执行 3 命令") == nil)
+            #expect(probe.item("任务,查网站,完成,已收起") != nil && probe.item("已执行 1 命令") != nil) // 多件各写各的;结束的写统计
+            #expect(try height(probe, title + ",已收起") >= 20)
+            try await probe.clickWhenReady(title + ",已收起")
+            await probe.settles { probe.item("已执行,列出桌面,已收起") != nil }
+            #expect(probe.item(title + ",已展开") != nil && probe.item("执行 3 命令") != nil)
+            #expect(probe.item("打开应用失败,备忘,找不到这个应用,已收起") != nil)
+            #expect(probe.item("正在打字,本周完成,已收起") != nil)
+            #expect(try height(probe, "已执行,列出桌面,已收起") >= 20)
+            // 统计那一行不是按钮:点它没有反应
+            probe.click(try #require(probe.item("执行 3 命令")))
+            probe.refresh()
+            #expect(probe.item(title + ",已展开") != nil)
+            try await probe.clickWhenReady("已执行,列出桌面,已收起")
+            await probe.settles { probe.item("先看看桌面\n\n$ j1 c1\n退出码 0") != nil }
+            #expect(probe.item("已执行,列出桌面,已展开") != nil)
+            // 结束了的那件:点标题也看得出变化
+            try await probe.clickWhenReady("任务,查网站,完成,已收起")
+            await probe.settles { probe.items.filter { $0.text == "已执行,列出桌面,已收起" }.count == 1 }
+        }
+    }
+
+    @Test("超过 16 步:先露最近 16 步,上面一行「前面还有 4 步」,点了全展开")
+    func earlierStepsFold() async throws {
+        let steps = (1...20).map { Step(tool: "look", note: "", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }
+        let feed = feed([.user("看看", .text), .task(taskID: "t1")], tasks: [
+            .init(taskID: "t1", kind: "desktop", instruction: "看一遍", stage: .completed, steps: steps, journalID: "j1"),
+        ], running: false)
+        try await ChatWindowApprovalProbe.run(feed: feed) { probe in
+            try await probe.clickWhenReady("任务,看一遍,完成,已收起")
+            let more = "前面还有 4 步,全部展开"
+            await probe.settles { probe.item(more) != nil }
+            #expect(probe.item("已看屏幕,第 4 步,已收起") == nil && probe.item("已看屏幕,第 5 步,已收起") != nil)
+            try await probe.clickWhenReady(more)
+            await probe.settles { probe.item("已看屏幕,第 1 步,已收起") != nil }
+            #expect(probe.item(more) == nil && probe.item("已看屏幕,第 20 步,已收起") != nil)
         }
     }
 
@@ -56,17 +83,20 @@ struct ChatWindowStepsTests {
             .tool(callID: "b", name: "mcp__pulse__create_note", summary: "分类办法", status: .ok("好")),
             .task(taskID: "t1"),
         ], tasks: [.init(taskID: "t1", kind: "desktop", instruction: "整理下载目录", stage: .awaitingApproval, steps: steps, journalID: "j1")])
-        try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: { "$ \($0) \($1)" }) { probe in
-            try await probe.clickWhenReady("任务,整理下载目录,等放行,当前:终端 第 14 步,已收起")
+        try await ChatWindowApprovalProbe.run(feed: feed, stepDetail: { .init(input: "$ \($0) \($1)", output: "好") }) { probe in
+            try await probe.clickWhenReady("任务,整理下载目录,等放行,当前:正在执行 第 14 步,已收起")
             await probe.ask("t1", "执行命令?\n" + (1...10).map { "echo 第 \($0) 行" }.joined(separator: "\n"))
             await probe.settles { probe.cover != nil }
             let list = try #require(probe.list), cover = try #require(probe.cover)
-            probe.scroll(list, to: .maxY)
-            await probe.settles { probe.item("终端,第 14 步,进行中,已收起") != nil }
-            let last = try #require(probe.item("终端,第 14 步,进行中,已收起")).frame
+            // 展开有动画:走完了再滚得到底
+            await probe.settles {
+                probe.scroll(list, to: .maxY)
+                return probe.item("正在执行,第 14 步,已收起").map { $0.frame.maxY <= cover.minY } ?? false
+            }
+            let last = try #require(probe.item("正在执行,第 14 步,已收起")).frame
             #expect(last.maxY <= cover.minY, "\(last) \(cover)")
-            try await probe.clickWhenReady("终端,第 13 步,成功,已收起")
-            await probe.settles { probe.item("$ j1 c13") != nil }
+            try await probe.clickWhenReady("已执行,第 13 步,已收起")
+            await probe.settles { probe.item("$ j1 c13\n好") != nil }
 
             probe.scroll(list, to: .minY)
             await probe.settles { probe.item("整理一下") != nil }
@@ -84,12 +114,12 @@ struct ChatWindowStepsTests {
             .tool(callID: "c2", name: "mcp__pulse__create_note", summary: "周报", status: .failed("没有写权限")),
         ]
         try await ChatWindowApprovalProbe.run(feed: feed(calls)) { probe in
-            let live = "调用工具 周报,进行中,已收起"
+            let live = "调用失败 pulse / create_note 周报,进行中,已收起"
             await probe.settles { probe.item(live) != nil }
             #expect(try height(probe, live) >= 20)
             try await probe.clickWhenReady(live)
-            await probe.settles { probe.item("翻记录,上周的会,成功") != nil }
-            #expect(probe.item("调用工具,周报,失败,没有写权限") != nil)
+            await probe.settles { probe.item("已翻记录,上周的会") != nil }
+            #expect(probe.item("调用失败 pulse / create_note,周报,没有写权限") != nil)
         }
         try await ChatWindowApprovalProbe.run(feed: feed(calls + [.assistant("没记成")])) { probe in
             await probe.settles { probe.item("已查阅 1 项,已调用工具 1 次,已结束,已收起") != nil }

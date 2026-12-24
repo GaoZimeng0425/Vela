@@ -1,0 +1,124 @@
+import AppKit
+import StatusSurface
+import SwiftUI
+import Testing
+import TestWaits
+@testable import Session
+@testable import Vela
+
+/// 开合:箭头原地转、子行淡入淡出、下面的东西跟着让位;同排的标题、徽标、统计那一行一点不动
+@MainActor
+@Suite("开合", .serialized, .timeLimit(.minutes(2)))
+struct DisclosureTests {
+    typealias Step = ChatFeed.TaskEntry.Step
+
+    /// 途中的一拍:标题那一行(箭头那一格除外)与统计那一行画成什么样、下一张卡在哪
+    private struct Beat {
+        let title: [UInt8]
+        let summary: CGRect
+        let next: CGFloat
+        /// 消息列表滚到哪儿、内容多高
+        let offset: CGFloat
+        let content: CGFloat
+    }
+
+    private static let title = "任务,整理截图,完成", next = "任务,查网站,完成,已收起", stats = "已执行 3 命令"
+
+    /// `filler`:前面垫几句话。垫得多,列表要滚,停在最末
+    private func feed(filler: Int = 0) -> ChatFeed {
+        let steps = (1...3).map { Step(tool: "run_script", note: "退出码 0", callID: "c\($0)", detail: "第 \($0) 步", state: .ok) }
+        let feed = ChatFeed()
+        feed.updateTask(.init(taskID: "t1", kind: "desktop", instruction: "整理截图", stage: .completed, steps: steps, journalID: "j1"))
+        feed.updateTask(.init(taskID: "t2", kind: "desktop", instruction: "查网站", stage: .completed, steps: [steps[0]], journalID: "j2"))
+        let kinds = (0..<filler).map { ChatFeed.Kind.notice("前文第 \($0) 行") } + [.user("整理一下", .text), .task(taskID: "t1"), .task(taskID: "t2")]
+        feed.messages = kinds.enumerated().map { .init(id: $0.offset + 1, kind: $0.element, mark: nil) }
+        return feed
+    }
+
+    private func beat(_ probe: ChatWindowApprovalProbe, title: CGRect) throws -> Beat {
+        probe.refresh()
+        let view = try #require(probe.window.contentView)
+        let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: picture)
+        // 箭头那一格在转,从它右边起比;宽到卡的右边(徽标在里面)
+        let row = CGRect(x: title.minX + Disclosure.slot, y: title.minY, width: title.width - Disclosure.slot, height: title.height)
+        let scale = CGFloat(picture.pixelsWide) / view.bounds.width
+        let data = try #require(picture.bitmapData), step = picture.bitsPerPixel / 8
+        let pixels = (Int(row.minY * scale)..<Int(row.maxY * scale)).flatMap { y in
+            UnsafeBufferPointer(start: data + y * picture.bytesPerRow + Int(row.minX * scale) * step, count: Int(row.width * scale) * step)
+        }
+        let list = try #require(probe.list)
+        return Beat(title: pixels, summary: try #require(probe.item(Self.stats)?.frame), next: try #require(probe.item(Self.next)?.frame.minY),
+                    offset: list.contentView.bounds.minY, content: list.documentView?.frame.height ?? 0)
+    }
+
+    /// 点一下标题,一拍一拍量到不再动为止
+    private func toggle(_ probe: ChatWindowApprovalProbe, from: String, to: String) async throws -> [Beat] {
+        let title = try #require(probe.item(from)?.frame)
+        var beats = [try beat(probe, title: title)]
+        probe.click(try #require(probe.item(from)))
+        var still = 0
+        await probe.settles {
+            guard let now = try? beat(probe, title: title), probe.item(to)?.frame == title else { return false }
+            still = now.next == beats.last?.next && now.next != beats[0].next ? still + 1 : 0
+            beats.append(now)
+            return still >= 5
+        }
+        return beats
+    }
+
+    @Test("点开、收起任务卡的全程:标题与徽标每一拍画得一模一样,统计那一行位置不变,列表不滚;下面那张卡一路让过去,不是跳过去的",
+          arguments: [0, 40])
+    func nothingInTheTitleRowMoves(filler: Int) async throws {
+        try await ChatWindowApprovalProbe.run(feed: feed(filler: filler)) { probe in
+            await probe.settles { probe.item(Self.next) != nil && probe.item(Self.title + ",已收起")?.isEnabled == true }
+            var midway = 0
+            // 机器忙的时候一拍要很久,一趟可能一拍都没赶上:最多走三个来回,赶上了就停;不动的那几样,每一拍都得成立
+            for _ in 1...3 where midway == 0 {
+                for (from, to) in [(",已收起", ",已展开"), (",已展开", ",已收起")] {
+                    let beats = try await toggle(probe, from: Self.title + from, to: Self.title + to)
+                    let first = beats[0], last = try #require(beats.last)
+                    #expect(beats.allSatisfy { $0.title == first.title }, "标题那一行变了 \(beats.filter { $0.title != first.title }.count) 拍")
+                    #expect(beats.allSatisfy { $0.summary == first.summary }, "\(beats.map(\.summary))")
+                    #expect(beats.allSatisfy { $0.offset == first.offset }, "列表滚了 \(beats.map(\.offset))")
+                    #expect(abs(first.next - last.next) > 40 && first.content != last.content)
+                    let between = beats.filter { $0.content != first.content && $0.content != last.content }
+                    midway += between.count
+                    print("DISCLOSURE|\(from)→\(to)|拍数 \(beats.count)|途中 \(between.count)|下一张卡 \(first.next)→\(last.next)|内容高 \(beats.map(\.content))")
+                }
+            }
+            #expect(midway > 0, "没有动画,一步就到了")
+        }
+    }
+
+    @Test("系统开了「减弱动态效果」:没有动画,点一下当场到位;没开就用 state-change 那一条")
+    func reduceMotionJumps() async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        ReducedMotion.isOn = { false }
+        #expect(Disclosure.animation == DesignTokens.Motion.stateChange)
+        ReducedMotion.isOn = { true }
+        #expect(Disclosure.animation == nil)
+        try await ChatWindowApprovalProbe.run(feed: feed()) { probe in
+            await probe.settles { probe.item(Self.next) != nil && probe.item(Self.title + ",已收起")?.isEnabled == true }
+            let beats = try await toggle(probe, from: Self.title + ",已收起", to: Self.title + ",已展开")
+            let ends = Set([beats[0].next, try #require(beats.last).next])
+            #expect(ends.count == 2 && beats.allSatisfy { ends.contains($0.next) }, "\(beats.map(\.next))")
+        }
+    }
+
+    @Test("开合的箭头是同一个符号转出来的:对话与任务卡的代码里没有 chevron.down")
+    func oneChevron() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Vela/Chat").standardized
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        #expect(files.count > 5)
+        var right: [String] = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            // 权限档那粒是下拉单的标记,不是开合
+            if file.lastPathComponent != "PermissionOptionsMenu.swift" { #expect(!text.contains("chevron.down"), "\(file.lastPathComponent)") }
+            if text.contains("chevron.right") { right.append(file.lastPathComponent) }
+        }
+        #expect(right == ["Disclosure.swift"])
+    }
+}

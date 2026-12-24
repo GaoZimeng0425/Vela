@@ -39,7 +39,7 @@ final class ChatWindowApprovalProbe {
     /// 开一扇窗,用完把还挂着的放行都停掉
     static func run(feed: ChatFeed = ChatFeed(), size: NSSize = NSSize(width: 440, height: 580), timeout: Duration = .seconds(1_800),
                     voice: ChatVoiceInput? = nil, onSend: @escaping (String) -> Void = { _ in },
-                    stepDetail: @escaping @Sendable (String, String) async -> String? = { _, _ in nil },
+                    stepDetail: @escaping @Sendable (String, String) async -> TaskStepRecord? = { _, _ in nil },
                     _ body: @MainActor (ChatWindowApprovalProbe) async throws -> Void) async throws {
         openCount += 1
         defer { openCount -= 1 }
@@ -184,9 +184,15 @@ final class ChatWindowApprovalProbe {
         refresh()
     }
 
-    /// 等按钮接点击了再点
+    /// 等按钮接点击、位置也不再动了(前一处开合走完)再点
     func clickWhenReady(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        await settles(sourceLocation: sourceLocation) { item(text)?.isEnabled == true }
+        // 主线程排着队时动画会晚走:连着几眼按钮的位置与列表的内容高都没变,才算停稳
+        var looks: [CGRect] = []
+        await settles(sourceLocation: sourceLocation) {
+            guard let now = item(text), now.isEnabled, !Disclosure.isMoving else { return false }
+            looks.append(CGRect(origin: now.frame.origin, size: CGSize(width: now.frame.width, height: list?.documentView?.frame.height ?? 0)))
+            return looks.count >= 4 && Set(looks.suffix(4).map(\.debugDescription)).count == 1
+        }
         click(try #require(item(text), sourceLocation: sourceLocation))
     }
 

@@ -28,8 +28,9 @@ struct ChatView: View {
     @State private var inputHeight: CGFloat = 26
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State private var historyOverrides: [Int: Bool] = [:]
-    /// 展开着的工具组(按组里第一条消息的号)
+    /// 展开着的工具组(按组里第一条消息的号)、点开着的工具行(按那条消息的号)
     @State private var openGroups: Set<Int> = []
+    @State private var openTools: Set<Int> = []
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State private var sentTurnID: Int?
@@ -178,6 +179,7 @@ struct ChatView: View {
                 if scrollScratch.follow.messagesChanged(from: old, to: new) {
                     historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
                     openGroups = []
+                    openTools = []
                 }
                 syncSentTurn()
                 scrollToTarget(proxy)
@@ -200,9 +202,17 @@ struct ChatView: View {
             TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions, offersApproval: false,
                         onExpansionChange: { open in toggleHistory("task-\(taskID)", open: open) })
                 .id(message.id)
+        } else if let text = ActivityText(tool: message.kind) {
+            toolRow(message, text).id(message.id)
         } else {
             ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
         }
+    }
+
+    /// 主 Agent 自己的一次工具调用:与任务卡的步骤同一套行,点开从这场对话的记录里读
+    private func toolRow(_ message: ChatFeed.Message, _ text: ActivityText) -> some View {
+        TaskStepLine(text: text, journalID: feed.conversationID, callID: message.toolCallID, actions: taskActions,
+                     open: openTools.contains(message.id)) { toggleTool(message.id) }
     }
 
     /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
@@ -242,13 +252,14 @@ struct ChatView: View {
 
     /// 一轮的过程从摊开变成收起(跑完自动收起,或用户点的):里面点开的工具组跟着看不见了,替它们报收起。
     /// 不报的话它们的记号一直在,「全收起来」永远等不到,列表就一直不跟着走(见 ChatScrollFollow.historyClosed)。
-    /// 工具组自己的开合记号(openGroups)不动:再点开这一轮时它们照旧是开着的
+    /// 工具组与工具行自己的开合记号(openGroups、openTools)不动:再点开这一轮时它们照旧是开着的
     private func historyClosed(of turn: ChatTurns.Turn) {
         toggleHistory("turn-\(turn.firstID)", open: false)
         for case .history(let messages) in turn.items {
             for case .group(let group, _, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
                 toggleHistory("group-\(group[0].id)", open: false)
             }
+            for message in messages where openTools.contains(message.id) { toggleHistory("tool-\(message.id)", open: false) }
         }
     }
 
@@ -260,9 +271,10 @@ struct ChatView: View {
                 switch item {
                 case .row(let message):
                     row(message)
-                case .group(let messages, let categories, let closed):
-                    ToolGroup(messages: messages, categories: categories, closed: closed,
-                              open: openGroups.contains(messages[0].id)) { toggleGroup(messages[0].id) }
+                case .group(let messages, _, let closed):
+                    ToolGroup(messages: messages, closed: closed, open: openGroups.contains(messages[0].id)) {
+                        toggleGroup(messages[0].id)
+                    } row: { message in row(message) }
                 }
             }
         }
@@ -271,12 +283,17 @@ struct ChatView: View {
     /// 点开一轮的过程、一个工具组、一张任务卡是用户在看历史:列表停住,展开出来的内容才出现在组头的下面;
     /// 全收起来之后接着追(见 ChatScrollFollow.historyOpened)。`key` 是这一处的记号
     private func toggleHistory(_ key: String, open: Bool) {
-        if open { scrollScratch.follow.historyOpened(key) } else { scrollScratch.follow.historyClosed(key) }
+        if open { scrollScratch.follow.historyOpened(key) } else { scrollScratch.follow.historyClosed(key, foldingUntil: Disclosure.end) }
     }
 
     private func toggleGroup(_ firstID: Int) {
         toggleHistory("group-\(firstID)", open: !openGroups.contains(firstID))
-        if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
+        openGroups = openGroups.symmetricDifference([firstID])
+    }
+
+    private func toggleTool(_ id: Int) {
+        toggleHistory("tool-\(id)", open: !openTools.contains(id))
+        openTools = openTools.symmetricDifference([id])
     }
 
     /// 权限档的下拉单:盖在整个窗口内容之上,摆法同命令弹窗(ComposerPopupLayer);底下垫一层透明的,接住「点别处」
@@ -329,6 +346,7 @@ struct ChatView: View {
     /// 不追时、用户的手还搭在列表上时什么都不做(见 ChatScrollFollow.handIsOn)。不加动画:流式每个增量都滚,动画会抖
     private func scrollToTarget(_ proxy: ScrollViewProxy) {
         guard scrollScratch.follow.follows, !scrollScratch.follow.handIsOn(now: .now) else { return }
+        guard !scrollScratch.follow.isFolding(now: .now) else { return correctWhenSettled(proxy) }
         scrollScratch.follow.noteScrollRequested() // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
         proxy.scrollTo(Self.listEndID, anchor: .bottom)
     }
@@ -345,6 +363,8 @@ struct ChatView: View {
         case .realign(againLater: true):
             scrollToTarget(proxy)
             correctWhenSettled(proxy)
+        case .afterFold:
+            correctWhenSettled(proxy)
         }
     }
 
@@ -355,7 +375,8 @@ struct ChatView: View {
         guard !scrollScratch.settleCheckPending else { return }
         scrollScratch.settleCheckPending = true
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
+            // 点开的一处还在收的,等到它收完
+            repeat { try? await Task.sleep(for: .milliseconds(150)) } while scrollScratch.follow.isFolding(now: .now) && !Task.isCancelled
             scrollScratch.settleCheckPending = false
             let follow = scrollScratch.follow
             guard follow.follows, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }
@@ -619,33 +640,6 @@ struct ChatSendButton: View {
     }
 }
 
-/// 轮的组头(照 ZCode):一行字加一个箭头,下面一道细线;点一下展开或收起这一轮的过程
-private struct HistoryHeader: View {
-    let label: String
-    let open: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                Text(label)
-                Image(systemName: "chevron.right")
-                    .font(DesignTokens.Typography.iconXs)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-            }
-            .font(DesignTokens.Typography.body)
-            .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.bottom, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(SurfaceColors.edge).frame(height: 1) }
-        .stateChangeAnimation(value: open)
-        .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")
-    }
-}
-
 /// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
@@ -729,10 +723,8 @@ private struct ChatRow: View {
                     .markdownImageProvider(NoImageProvider())
                     .markdownInlineImageProvider(NoInlineImageProvider())
                     .textSelection(.enabled))
-        case .tool:
-            ToolLine(kind: kind)
-        case .task:
-            EmptyView() // 任务卡在列表那一层直接画(见 messageList)
+        case .tool, .task:
+            EmptyView() // 工具行与任务卡在列表那一层直接画(见 row(_:))
         case .eventLabel(let title, let source):
             HStack(spacing: 8) {
                 Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))

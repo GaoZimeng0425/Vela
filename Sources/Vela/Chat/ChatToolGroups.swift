@@ -43,18 +43,55 @@ enum ChatToolGroups {
         return items
     }
 
-    /// 组头写什么:没闭合时是最近一步的「动作 说明」(在跑的那一步,没有在跑的就是末尾那一步),闭合后是统计
+    /// 最近一步:在跑的那一步,没有在跑的就是末尾那一步。没闭合的组头写它
+    static func latest(in messages: [ChatFeed.Message]) -> ChatFeed.Message? {
+        messages.last { if case .tool(_, _, _, .running) = $0.kind { true } else { false } } ?? messages.last
+    }
+
+    /// 读屏念的组头:写着什么、还在不在做、展开没有
+    static func spoken(_ header: String, closed: Bool, open: Bool) -> String {
+        "\(header),\(closed ? "已结束" : "进行中"),\(open ? "已展开" : "已收起")"
+    }
+
+    /// 手机的组头写什么:没闭合时是最近一步的「动作 说明」,闭合后是统计。Mac 的组头另有写法(`ToolGroup`)
     static func header(of messages: [ChatFeed.Message], categories: [ChatToolCategory], closed: Bool) -> String {
-        let latest = messages.last { if case .tool(_, _, _, .running) = $0.kind { true } else { false } } ?? messages.last
-        guard !closed, case .tool(_, let name, let summary, _)? = latest?.kind else { return ChatToolCategory.summary(of: categories) }
+        guard !closed, case .tool(_, let name, let summary, _)? = latest(in: messages)?.kind else { return ChatToolCategory.summary(of: categories) }
         return summary.isEmpty ? ToolActivity.action(of: name) : "\(ToolActivity.action(of: name)) \(summary)"
     }
 }
 
-/// 工具调用的归类(照 ZCode 的 explore / run / change / session 四类,换成 Vela 主 Agent 的工具名)
+/// 一串步骤的统计:「已执行 10 命令,1 条未执行」。没跑就被拦下的不算进「已执行」。对话里的组头与任务卡标题下那一行共用
+struct ActivityStats: Equatable {
+    let text: String
+    let symbol: String
+
+    /// `running`:还会接着长,不写「已」
+    init(_ steps: [ActivityText], running: Bool) {
+        let blocked = steps.filter { $0.phase == .refused }.count
+        let counted = ChatToolCategory.summary(of: steps.filter { $0.phase != .refused }.map(\.category), running: running)
+        text = [counted, blocked > 0 ? "\(blocked) 条\(ToolActivity.refused)" : ""].filter { !$0.isEmpty }.joined(separator: ",")
+        symbol = ChatToolCategory.symbol(for: steps.map(\.category))
+    }
+}
+
+extension ChatFeed.Message {
+    /// 工具调用那一行的调用 id:点开时按它在会话记录里找
+    var toolCallID: String? {
+        if case .tool(let callID, _, _, _) = kind { return callID }
+        return nil
+    }
+}
+
+extension ActivityText {
+    var category: ChatToolCategory { ChatToolCategory.of(toolName: tool) }
+}
+
+/// 工具调用的归类(照 ZCode 的 explore / run / change / session 四类,换成 Vela 的工具名)
 enum ChatToolCategory: Equatable {
-    /// 翻记录
+    /// 只看不动:看屏幕、读图、查应用、找控件、翻记录、读技能
     case lookUp
+    /// 跑命令与操作电脑
+    case run
     /// 派活、停止任务
     case task
     /// 记下来
@@ -64,16 +101,17 @@ enum ChatToolCategory: Equatable {
 
     static func of(toolName: String) -> ChatToolCategory {
         switch toolName {
-        case MainAgentTools.searchToolName: .lookUp
+        case MainAgentTools.searchToolName, "look", "read_image", "list_apps", "find_control", "load_skill": .lookUp
+        case "run_script", "wait_script", "stop_script", "run_shortcut", "open_app", "quit_app", "click", "type_text", "press_key", "scroll": .run
         case TaskDispatchReceipt.toolName, MainAgentTools.stopToolName: .task
         case MainAgentTools.saveToolName: .note
         default: .other
         }
     }
 
-    /// 一组里排在前面的那一类(任务 > 记下 > 查阅 > 其他):窗口组头的图标与手机端 `ToolGroup.icon` 同一取舍
+    /// 一组里排在前面的那一类(任务 > 记下 > 执行 > 查阅 > 其他):窗口组头的图标与手机端 `ToolGroup.icon` 同一取舍
     static func leadingCategory(for categories: some Sequence<ChatToolCategory>) -> ChatToolCategory {
-        [ChatToolCategory.task, .note, .lookUp].first { categories.contains($0) } ?? .other
+        [ChatToolCategory.task, .note, .run, .lookUp].first { categories.contains($0) } ?? .other
     }
 
     /// 组头左边的图标
@@ -82,23 +120,25 @@ enum ChatToolCategory: Equatable {
     var symbol: String {
         switch self {
         case .lookUp: "magnifyingglass"
+        case .run: "terminal"
         case .task: "checklist"
         case .note: "square.and.pencil"
         case .other: "wrench.and.screwdriver"
         }
     }
 
-    /// 闭合的组的统计:「已查阅 3 项,已调用工具 1 次」
-    static func summary(of categories: [ChatToolCategory]) -> String {
-        [ChatToolCategory.lookUp, .task, .note, .other].compactMap { category -> String? in
+    /// 一组的统计:「已查阅 3 项,已执行 2 命令」;还在跑的不写「已」
+    static func summary(of categories: [ChatToolCategory], running: Bool = false) -> String {
+        [ChatToolCategory.lookUp, .run, .task, .note, .other].compactMap { category -> String? in
             let count = categories.filter { $0 == category }.count
-            return count > 0 ? "已\(category.verb) \(count) \(category.unit)" : nil
+            return count > 0 ? "\(running ? "" : "已")\(category.verb) \(count) \(category.unit)" : nil
         }.joined(separator: ",")
     }
 
     private var verb: String {
         switch self {
         case .lookUp: "查阅"
+        case .run: "执行"
         case .task: "操作任务"
         case .note: "记下"
         case .other: "调用工具"
@@ -109,6 +149,7 @@ enum ChatToolCategory: Equatable {
     private var unit: String {
         switch self {
         case .lookUp: "项"
+        case .run: "命令"
         case .task, .other: "次"
         case .note: "条"
         }

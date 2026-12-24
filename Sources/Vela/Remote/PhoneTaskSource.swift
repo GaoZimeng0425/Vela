@@ -21,6 +21,8 @@ final class PhoneTaskSource: RemoteTaskSource {
     private let readStepDetail: @Sendable (String, String) async -> String?
     /// 一步那条回复的用量(同上两个号;读不出为 nil)
     private let readStepUsage: @Sendable (String, String) async -> TaskTokenUsage?
+    /// 旧任务的步骤补内容,与 Mac 的卡同一份;不给就不补
+    private let backfill: TaskStepBackfill?
     var onChange: (@MainActor () -> Void)?
     /// 跟看板的卡变化;deinit 摘掉(组装根整份换掉适配器时不再看旧账本)
     private var watching: Task<Void, Never>?
@@ -28,24 +30,30 @@ final class PhoneTaskSource: RemoteTaskSource {
     init(ledger: TaskLedger,
          stop: @escaping @MainActor (String) -> Bool,
          stepDetail: @escaping @Sendable (String, String) async -> String?,
-         stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?) {
+         stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?,
+         backfill: TaskStepBackfill? = nil) {
         self.ledger = ledger
         self.stopTask = stop
         self.readStepDetail = stepDetail
         self.readStepUsage = stepUsage
+        self.backfill = backfill
         let changes = ledger.cardChanges()
         watching = Task { @MainActor [weak self] in
             for await _ in changes { self?.onChange?() }
         }
+        backfill?.onDrained = { [weak self] in self?.onChange?() }
     }
 
     isolated deinit { watching?.cancel() }
 
     // MARK: - RemoteTaskSource
 
-    /// 此刻全部的卡(看板按建卡先后给),折成契约的整份
+    /// 此刻全部的卡(看板按建卡先后给),折成契约的整份。旧任务的步骤没有说明的顺手去补,补好了再推一次
     func cards() -> [Vela_Remote_V1_TaskCard] {
-        ledger.allCards.map(Self.contractCard)
+        ledger.allCards.map { card in
+            backfill?.request(card)
+            return Self.contractCard(card, fills: backfill?.fills(for: card) ?? [:])
+        }
     }
 
     /// 停止:卡不在 → 没有这个任务号;已结束(完成、失败、已停止)→ 停不了;
@@ -71,17 +79,17 @@ final class PhoneTaskSource: RemoteTaskSource {
     // MARK: - 折卡(TaskCard → 契约)
 
     /// 卡上的一步。动作名、说明与 Mac 的卡同一份算法(`TaskFeedBridge.step`)
-    private static func step(_ step: TaskStep) -> Vela_Remote_V1_TaskStep {
-        let shown = TaskFeedBridge.step(step)
+    private static func step(_ step: TaskStep, fills: TaskStepBackfill.Fills) -> Vela_Remote_V1_TaskStep {
+        let shown = TaskFeedBridge.step(step, fills: fills)
         return .with {
             $0.seq = Int64(step.seq)
             $0.tool = step.tool
-            $0.note = step.note
+            $0.note = shown.note
             $0.atMs = ms(step.at)
             $0.callID = step.callID ?? "" // 空 = 不能点开
             $0.action = shown.action
             $0.detail = shown.explanation
-            $0.state = switch step.state {
+            $0.state = switch shown.state {
             case .running: .running
             case .ok: .ok
             case .failed: .failed
@@ -91,11 +99,12 @@ final class PhoneTaskSource: RemoteTaskSource {
 
     /// 看板上的一张卡 → 契约的卡(整份,全部步进;流上的截法归服务)。version = 最后一条推动它的事件的 seq:
     /// 看板每一处改动(换列、步进、结论、失败、用量、捎话计数、经手记录)都来自一条事件,序号随之单调变大。
-    /// 不用最后一笔经手的序号:一步开始只添一行、不记经手,版本不变的话手机会把它当成旧的丢掉
-    static func contractCard(_ card: TaskCard) -> Vela_Remote_V1_TaskCard {
+    /// 不用最后一笔经手的序号:一步开始只添一行、不记经手,版本不变的话手机会把它当成旧的丢掉。
+    /// 旧步骤补了内容不是事件,序号不动,所以补过的卡固定多加一:比补之前新,之后来的事件序号更大、照样往上走
+    static func contractCard(_ card: TaskCard, fills: TaskStepBackfill.Fills = [:]) -> Vela_Remote_V1_TaskCard {
         .with {
             $0.taskID = card.taskID
-            $0.version = Int64(card.lastEventSeq)
+            $0.version = Int64(card.lastEventSeq) + (fills.isEmpty ? 0 : 1)
             $0.kind = card.kind ?? "" // 空 = 读不出(结果先到、没有任务事件)
             $0.instruction = card.instruction
             $0.column = column(card.column)
@@ -104,7 +113,7 @@ final class PhoneTaskSource: RemoteTaskSource {
             $0.dispatchedAtMs = ms(card.dispatchedAt)
             $0.startedAtMs = ms(card.startedAt)
             $0.endedAtMs = ms(card.endedAt)
-            $0.steps = card.steps.map(step)
+            $0.steps = card.steps.map { step($0, fills: fills) }
             $0.stepCount = Int32(card.steps.count)
             $0.conclusion = card.conclusion ?? ""
             if let reason = card.failureReason {
@@ -199,10 +208,11 @@ final class PhoneTaskSource: RemoteTaskSource {
     static func wired(ledger: TaskLedger,
                       stop: @escaping @MainActor (String) -> Bool,
                       stepDetail: @escaping @Sendable (String, String) async -> String?,
-                      stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?
+                      stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage?,
+                      backfill: TaskStepBackfill? = nil
     ) -> (source: PhoneTaskSource, service: RemoteTaskService,
           services: @Sendable () -> [any RegistrableRPCService]) {
-        let source = PhoneTaskSource(ledger: ledger, stop: stop, stepDetail: stepDetail, stepUsage: stepUsage)
+        let source = PhoneTaskSource(ledger: ledger, stop: stop, stepDetail: stepDetail, stepUsage: stepUsage, backfill: backfill)
         let service = RemoteTaskService(source: source)
         return (source, service, { [service] in [service] })
     }

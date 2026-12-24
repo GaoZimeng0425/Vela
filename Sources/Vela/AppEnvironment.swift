@@ -549,7 +549,7 @@ final class AppEnvironment: ObservableObject {
                 taskActions.stop?(taskID)
                 return true
             },
-            stepDetail: taskActions.stepDetail, stepUsage: taskActions.stepUsage)
+            stepDetail: { await taskActions.stepDetail($0, $1)?.detail }, stepUsage: taskActions.stepUsage, backfill: agents.backfill)
         // 服务实例全机一份,每次起服务端时算一遍清单:每个监听地址各起一个服务端,注册的是同一份
         let conversationServices = phoneConversation.services
         let commandServices = phoneCommands.services
