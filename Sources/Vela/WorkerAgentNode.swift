@@ -181,7 +181,8 @@ final class WorkerAgentPool {
         case .notice(let kind) where kind == node:
             let text: String
             if case .object(let body) = event.body, case .string(let said)? = body["text"] { text = said } else { text = event.summary }
-            notice(taskID, WorkerAgentRunner.noticeMessage(id: "event:\(event.seq)", text: text, from: AgentNotice.sender(of: event)),
+            notice(taskID, WorkerAgentRunner.noticeMessage(id: "event:\(event.seq)", text: EntryEventText.sanitized(text),
+                                                           from: AgentNotice.sender(of: event)),
                    handle: emit)
         case .stop(let kind) where kind == node:
             stop(taskID, handle: emit)

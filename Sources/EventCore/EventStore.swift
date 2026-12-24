@@ -139,7 +139,8 @@ public final class EventStore: Sendable {
         recordedAt: TimeInterval, targets: [String]
     ) throws -> SubscriberEvent? {
         let summary = textRedactor.map { $0(event.summary) } ?? event.summary
-        let bodyValue = textRedactor.map { Self.redactLeaves(event.body, with: $0) } ?? event.body
+        let redacted = textRedactor.map { Self.redactLeaves(event.body, with: $0) } ?? event.body
+        let bodyValue = Self.keepingSender(of: event, in: redacted)
         let body = try String(decoding: JSONEncoder().encode(bodyValue), as: UTF8.self)
         do {
             let stamped = try db.write { db -> SubscriberEvent? in
@@ -167,6 +168,15 @@ public final class EventStore: Sendable {
         } catch let error as DatabaseError where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE {
             return nil // 并发写入撞上唯一索引:同样算重复
         }
+    }
+
+    /// 任务事件正文的 `by` 是程序写的发送方任务号,不是密钥:抹掉了对方就认不出是谁(ADR-0043)。
+    /// 只认 `task.` 开头的类型——这类事件只有本应用的节点发得出,外来正文进不来
+    private static func keepingSender(of event: SourceEvent, in redacted: JSON) -> JSON {
+        guard event.type.hasPrefix("task."), case .object(let original) = event.body, let sender = original["by"],
+              case .object(var fields) = redacted else { return redacted }
+        fields["by"] = sender
+        return .object(fields)
     }
 
     /// 对 body 的所有字符串叶子过一遍抹除器(ADR-0023 第 11 节):解码后再逐叶子改写、最后整体编码——

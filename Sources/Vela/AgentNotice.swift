@@ -8,16 +8,25 @@ import TaskBoard
 enum AgentNotice {
     static let toolName = TaskDispatchReceipt.toolName
 
-    /// 事件是谁发的。只有没写 by 的旧事件按主 Agent;写了又不是 main 的一律当别的任务,写得怪也不抬成主 Agent
+    /// 别的任务发的、编号读不出
+    static let unreadableSender = "?"
+
+    /// 事件是谁发的。是不是主 Agent 只看 hub 盖的来源:正文落库时过密钥脱敏,`by` 只用来认是哪件任务
     static func sender(of event: SubscriberEvent) -> String {
-        guard case .object(let body) = event.body, let by = body["by"] else { return AgentProfile.mainID }
-        guard case .string(let name) = by else { return "?" }
-        return name
+        guard event.source != TaskRouteRules.mainNodeID else { return AgentProfile.mainID }
+        guard case .object(let body) = event.body, case .string(let by)? = body["by"], by != AgentProfile.mainID,
+              TaskDispatchReceipt.isWellFormedTaskID(by) else { return unreadableSender }
+        return by
     }
 
     /// 发一条 task.<kind>.notice。`target` 是任务号或 main;`sender` 同样。路由表里没有这条的不发,回执说清
     static func send(by sender: String, to target: String, kind: String, text: String, handle: EmitHandle,
                      done: String) async -> ToolResult {
+        // 与 Webhook 正文同一个上限;超了不截断,让发的一方改走文件
+        let size = text.utf8.count
+        guard size <= EntryEventText.materialLimit else {
+            return .failure("没有发出去:太长(\(size) 字节,上限 \(EntryEventText.materialLimit / 1024) KiB),写进文件再把路径捎过去")
+        }
         let type = "task.\(kind).notice"
         let receiver = kind == TaskEventType.mainKind ? TaskRouteRules.mainNodeID : kind
         guard await handle.canDeliver(type: type, to: receiver) else {

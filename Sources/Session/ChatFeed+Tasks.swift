@@ -164,13 +164,18 @@ public enum EventInputLabel {
         "〔\(source.labelName) · \(cleanTitle(title))〕" + (body.isEmpty ? "" : "\n\(escape(body))")
     }
 
+    /// 别的任务捎来的话在标签里的叫法;编号读不出的照实写
+    public static func peerTitle(_ sender: String) -> String {
+        TaskDispatchReceipt.isWellFormedTaskID(sender) ? "来自任务 \(sender) 的资料" : "来自一件任务的资料(编号读不出)"
+    }
+
     /// 标题:换行换成空格,去掉〔〕
     static func cleanTitle(_ title: String) -> String {
         String(title.map { $0.isNewline ? " " : $0 }.filter { $0 != "〔" && $0 != "〕" })
     }
 
-    /// 显示为空白的字母 / 符号类码点:韩文初声、中声填充符,韩文填充符(全角、半角),盲文空白
-    static let blankLetters: Set<UInt32> = [0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800]
+    /// 显示为空白的字母 / 符号类码点:韩文初声、中声填充符,韩文填充符(全角、半角),盲文空白,对象占位符 U+FFFC
+    static let blankLetters: Set<UInt32> = [0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0xFFFC]
 
     /// 正文逐行:跳过行首不占位置的码点(空白、格式字符 Cf、附加符号 Mn / Me、变体选择符)后,首个码点是〔或反斜杠的行,
     /// 行前补一个反斜杠(别处把外来文字交给模型时也用它,如翻记录的结果)。按码点判:〔后面跟附加符号时,
@@ -195,7 +200,7 @@ public enum EventInputLabel {
         if scalar.properties.isWhitespace || scalar.properties.isVariationSelector { return true }
         if blankLetters.contains(scalar.value) { return true }
         switch scalar.properties.generalCategory {
-        case .format, .nonspacingMark, .enclosingMark: return true
+        case .format, .nonspacingMark, .enclosingMark, .privateUse: return true
         default: return false
         }
     }

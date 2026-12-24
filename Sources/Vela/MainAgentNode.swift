@@ -126,8 +126,8 @@ final class MainAgentPort {
         case "task.\(TaskEventType.mainKind).notice":
             // 别的 agent 捎来的是资料:标出处,正文随账上的标签一起转义(ADR-0017 第 6 条)
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
-            return .event(id: id, source: .task, title: "来自任务 \(AgentNotice.sender(of: event)) 的资料",
-                          body: body["text"] ?? event.summary, speaks: speaks)
+            return .event(id: id, source: .task, title: EventInputLabel.peerTitle(AgentNotice.sender(of: event)),
+                          body: EntryEventText.sanitized(body["text"] ?? event.summary), speaks: speaks)
         case let type where EntryEventText.source(of: type) != nil:
             // 任务说明在围栏外,Webhook 正文按资料夹进围栏(EntryEventText)
             return .event(id: id, source: EntryEventText.source(of: type) ?? .webhook, title: EntryEventText.title(event),
@@ -168,7 +168,7 @@ final class MainAgentPort {
         default:
             let what = body["of"] == "stop" ? "停止" : "捎话"
             // 别的任务发的那句没送到:写明是谁发的
-            let from = body["by"].map { "任务 \($0) 给它的" } ?? ""
+            let from = body["by"].map { TaskDispatchReceipt.isWellFormedTaskID($0) ? "任务 \($0) 给它的" : "一件任务给它的" } ?? ""
             return ("\(task) \(from)\(what)没送到", body["reason"].map { "\(what)接不上:\($0)" } ?? "\(what)到的时候任务已经结束")
         }
     }
