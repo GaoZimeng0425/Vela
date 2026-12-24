@@ -692,6 +692,8 @@ change Sources/Lib/Overloads.swift 'cram(_ item: Int,
                  extra: Int = 0)' 'cram(_ item: Int, // 说明
                  extra: Int)'
 expect "头一行只加了注释,下一行改了参数" "OverloadTests/crams"
+printf '\npublic func cram(_ item: String) -> Int {\n    3\n}\n' >>Sources/Lib/Overloads.swift
+expect "只新增一个函数:没人换过去,同名的老函数不算" ""
 change Sources/Lib/Overloads.swift 'spare: Int = 0' 'spare: Int'
 expect "默认值是多行字符串,改的在它后面" "OverloadTests/quotes"
 change Sources/Lib/Rates.swift '

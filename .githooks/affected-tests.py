@@ -232,7 +232,7 @@ def seeds_of(graph, root, path, change):
         first = graph.before(path, lines[0]) if lines else 0
         if first and first <= lines[0] < first + signature(rows[first - 1:])[1] - only_removed and (fresh or not all(map(is_quiet, removed))):
             for each in declarations([rows[first - 1]]):
-                if (first < lines[0] + only_removed or len(lines) > 1) and each.keyword in ("func", ""):
+                if (first < lines[0] + only_removed or removed and len(lines) > 1) and each.keyword in ("func", ""):
                     seeds |= graph.replaced(each.name, path, each.hidden, owners)
         # 删掉的声明。比前一个定义缩进得深的,是那个函数里的局部变量,不算,直到退回来为止
         inside = first and graph.innermost_is_type(path, first)
