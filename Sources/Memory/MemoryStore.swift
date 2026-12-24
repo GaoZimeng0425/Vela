@@ -79,8 +79,10 @@ public final class MemoryStore: @unchecked Sendable {
             throw MemoryWriteFailed(path: tasksDirectory.path, reason: "任务号「\(MemoryMarkdown.flat(archive.taskID))」写法不对")
         }
         return try locked {
-            // 只有写全的才算已有:写到一半的那节(崩溃、写失败没截干净)可以重写,读回取最后一条写全的
-            guard !loadParsed().contains(where: { $0.entry.kind == .taskArchive && $0.entry.id == archive.taskID && $0.isComplete }) else {
+            // 一轮一节:这一轮(或更后的轮)已经写全了就不再写,旧节不动。只有写全的才算已有:
+            // 写到一半的那节(崩溃、写失败没截干净)可以重写,读回取最后一条写全的
+            let written = loadParsed().first { $0.entry.kind == .taskArchive && $0.entry.id == archive.taskID && $0.isComplete }
+            if let round = written?.entry.taskArchive?.round, round >= archive.round {
                 return .alreadyArchived(id: archive.taskID)
             }
             let archivedAt = now()
@@ -168,7 +170,15 @@ public final class MemoryStore: @unchecked Sendable {
 
     /// 有写全档案的全部任务号(清理前对账开始时取一次,之后逐条集合查)
     public func completeTaskIDs() -> Set<String> {
-        locked { Set(loadParsed().filter { $0.entry.kind == .taskArchive && $0.isComplete }.map(\.entry.id)) }
+        Set(completeTaskRounds().keys)
+    }
+
+    /// 写全的任务档案记到了第几轮
+    public func completeTaskRounds() -> [String: Int] {
+        locked {
+            let written = loadParsed().filter { $0.entry.kind == .taskArchive && $0.isComplete }
+            return Dictionary(written.map { ($0.entry.id, $0.entry.taskArchive?.round ?? 1) }, uniquingKeysWith: max)
+        }
     }
 
     /// 检查点存档的出处:会话记录段 + 账序号

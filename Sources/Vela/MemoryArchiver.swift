@@ -114,7 +114,9 @@ final class MemoryArchiver: Sendable {
     /// 返回这次不删的会话记录 id。
     /// 在调用方的线程上同步做完(清理本来就在后台);与串行队列上的写并发也没关系——`MemoryStore` 自己加锁、按任务号与出处查重
     func ensureArchived(_ collect: ArchiveCollector, board: TaskLedger) -> Set<String> {
-        let archived = store.completeTaskIDs()
+        // 按轮认:卡已经到了更后的轮、那一轮还没写的,也算缺
+        let written = store.completeTaskRounds()
+        let archived = Set(written.filter { $0.value >= board.card(taskID: $0.key)?.round ?? 1 }.keys)
         let saved = store.checkpointOrigins()
         let sources = collect { !archived.contains($0) }
         var unarchived = Set<String>()
@@ -196,9 +198,9 @@ final class MemoryArchiver: Sendable {
             failure: TaskFeedBridge.failure(card), dispatchedAt: card.dispatchedAt.map(Date.init(timeIntervalSince1970:)),
             startedAt: card.startedAt.map(Date.init(timeIntervalSince1970:)),
             endedAt: card.endedAt.map(Date.init(timeIntervalSince1970:)),
-            steps: card.steps.map { TaskArchive.Step(tool: $0.tool, note: $0.note) }, journalID: card.journalID,
+            steps: card.roundSteps.map { TaskArchive.Step(tool: $0.tool, note: $0.note) }, journalID: card.journalID,
             noticesRead: card.noticesRead, noticesUnread: card.noticesUnread,
-            usage: card.usage.map(TaskUsageLine.text))
+            usage: card.usage.map(TaskUsageLine.text), round: card.round)
     }
 }
 

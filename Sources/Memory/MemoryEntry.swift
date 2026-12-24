@@ -84,11 +84,14 @@ public struct TaskArchive: Sendable, Equatable {
     /// Memory 是叶子模块,存的是渲染好的展示串(应用侧 `TaskUsageLine` 的产出):数目的刻度与占比口径全应用只有一处,
     /// 这里不自己排版。产出只有数字与单位,抹密钥时原样带过
     public let usage: String?
+    /// 第几轮(结束后接着做的,一轮写一节);第一轮是 1,记忆里不另写
+    public let round: Int
 
     public init(taskID: String, kind: String?, instruction: String, outcome: Outcome, conclusion: String? = nil,
                 failure: String? = nil, dispatchedAt: Date? = nil, startedAt: Date? = nil, endedAt: Date? = nil,
                 steps: [Step] = [], journalID: String? = nil, noticesRead: Int? = nil, noticesUnread: Int? = nil,
-                usage: String? = nil) {
+                usage: String? = nil, round: Int = 1) {
+        self.round = round
         self.taskID = taskID
         self.kind = kind
         self.instruction = instruction
@@ -120,7 +123,7 @@ public struct TaskArchive: Sendable, Equatable {
                     outcome: outcome, conclusion: conclusion.map(SecretRedactor.redact), failure: failure.map(SecretRedactor.redact),
                     dispatchedAt: dispatchedAt, startedAt: startedAt, endedAt: endedAt,
                     steps: steps.map { Step(tool: SecretRedactor.redact($0.tool), note: SecretRedactor.redact($0.note)) },
-                    journalID: journalID, noticesRead: noticesRead, noticesUnread: noticesUnread, usage: usage)
+                    journalID: journalID, noticesRead: noticesRead, noticesUnread: noticesUnread, usage: usage, round: round)
     }
 }
 

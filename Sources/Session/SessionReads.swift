@@ -200,6 +200,8 @@ extension AgentSessions {
             state = (try? projection.apply(state, event: event)) ?? state
             switch event.data {
             case .userMessage(let message):
+                // 收尾之后又有输入 = 接着做了一轮:上一轮的收尾不算这一轮的
+                ending = nil
                 if instruction == nil,
                    case .user = message.source { instruction = WorkerAgentRunner.instruction(fromOpening: SessionRequestAssembly.text(of: message.content)) }
             case .plugin(let record) where record.type == VelaRecordType.taskRunEnd.rawValue:

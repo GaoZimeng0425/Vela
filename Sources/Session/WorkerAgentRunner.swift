@@ -3,86 +3,9 @@ import Foundation
 import SessionCore
 import StatusSurface
 
-/// 派给干活 Agent 的一件任务(ADR-0024 4.2):一条 task.<kind> 事件就是一次运行。
-public struct WorkerTask: Sendable, Equatable {
-    /// 任务号(事件的 subject)
-    public let taskID: String
-    /// 任务类型(= profile id)
-    public let kind: String
-    /// 任务说明(主 Agent 写的,必须自足,4.2 第 4 条;直通时是入口配置里的固定说明)
-    public let instruction: String
-    /// 资料段(直通时的来历与夹好的外来正文;主 Agent 派的为空):拼进模型看到的开场,
-    /// 但任务说明的读回(档案、翻记录、看板)只取 instruction
-    public let material: String
-    /// 触发这次运行的事件序号
-    public let triggerSeq: Int
-    /// 根事件序号
-    public let rootSeq: Int
-
-    public init(taskID: String, kind: String, instruction: String, material: String = "", triggerSeq: Int, rootSeq: Int) {
-        self.taskID = taskID
-        self.kind = kind
-        self.instruction = instruction
-        self.material = material
-        self.triggerSeq = triggerSeq
-        self.rootSeq = rootSeq
-    }
-}
-
-/// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
-public enum WorkerTaskProgress: Sendable, Equatable {
-    /// 开工;带这次运行的会话 id(运行中与崩溃后都能按它点开步骤)
-    case started(journalID: String?)
-    /// 开始走一步:工具名、这一步的说明、调用 id(结束时按它对上同一行)
-    case stepStarted(tool: String, detail: String, callID: String)
-    /// 走完一步:工具名 + 一句话结果 + 调用 id(按它在会话记录里找这一步的工具结果全文)+ 说明 + 成没成。
-    /// 被循环拦下、没执行的调用只有这一条,没有开始那条
-    case step(tool: String, note: String, callID: String, detail: String, ok: Bool)
-    /// 进入等放行
-    case approvalPending
-    /// 离开等放行(放行了,或被拒、超时、停止后接着收尾)
-    case approvalSettled
-}
-
-/// 失败的原因(写法与看板的 TaskFailureReason 一致)
-public enum WorkerTaskFailure: String, Sendable, Equatable {
-    case stepsExhausted
-    /// 原地打转:连着几步调用都在执行前被拦下,提前收口(AgentLoop 的 stuck)
-    case stuck
-    case approvalDenied
-    case error
-    case stopped
-    /// 输出被截断(ADR-0026 4.2):被截断的回复原本带工具调用,任务做不下去(ADR-0026 第 15 节)
-    case truncated
-}
-
-/// 一次运行交付的结果(节点适配器把它发成 task.completed / task.failed)
-public struct WorkerTaskResult: Sendable, Equatable {
-    public enum Outcome: Sendable, Equatable {
-        case completed(conclusion: String)
-        case failed(WorkerTaskFailure, detail: String?)
-    }
-
-    public let outcome: Outcome
-    /// 这次运行的会话 id(没有落盘的会话时为 nil)
-    public let journalID: String?
-    /// 捎话:读到几条、没读几条
-    public let noticesRead: Int
-    public let noticesUnread: Int
-    /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节,任务卡上那一行用它);没数据为 nil
-    public let usage: AgentCore.TokenUsage?
-
-    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: AgentCore.TokenUsage? = nil) {
-        self.outcome = outcome
-        self.journalID = journalID
-        self.noticesRead = noticesRead
-        self.noticesUnread = noticesUnread
-        self.usage = usage
-    }
-}
-
-/// 干活 Agent 的运行器(ADR-0024 4.2):一次性的——每次 run 新建一场会话(日志第一条是任务说明)、
-/// 新建执行器链与放行记忆,跑 AgentLoop,交一条结果就结束;不跨任务记忆。
+/// 干活 Agent 的运行器(ADR-0024 4.2、ADR-0042):一次 run 跑一轮——第一轮新建一场会话(日志第一条是任务说明),
+/// 接着做的轮打开原来那场、捎话当这一轮的输入;每轮新建执行器链与放行记忆,跑 AgentLoop,交一条结果就结束。
+/// 不常驻、不跨任务记忆。
 /// 捎话由任务池放进这次运行的收件口插队格(4.4 第 5 条),循环在下一个步边界读到;只交一条结果。
 /// 停止 = 取消跑 run 的那个任务(卡片停止按钮直接取消;停止任务事件由适配器转成取消),交「已停止」的失败。
 /// 与 `MainAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
@@ -186,19 +109,43 @@ public final class WorkerAgentRunner {
         }
     }
 
-    /// 跑一次。排队时附上的捎话(`notices`)开工前放进这次运行的插队格;返回前读出没读的条数、作废剩下的,
+    /// 这场会话读得出来、接得上(捎话到了已结束的任务时先问)
+    public func canResume(_ sessionID: String) async -> Bool {
+        await sessions.segmentState(id: sessionID) == .readable
+    }
+
+    /// 这一轮的会话:第一轮新建,接着做的打开原来那场(只认同一件任务的)
+    private func session(for task: WorkerTask) async throws -> SessionLog {
+        guard let previous = task.resumes else {
+            let frontApp = await desktop.frontmostBundleID()
+            let header = TaskRunHeader(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq)
+            return try sessions.create(kind: AgentSessions.taskKind, model: modelName, frontApp: frontApp, taskRun: header)
+        }
+        let session = try await sessions.open(previous)
+        guard session.header.vela?.taskRun?.taskID == task.taskID else {
+            await sessions.retire(session)
+            throw SessionError.invalidPayload("会话 \(previous) 不是任务 \(task.taskID) 的")
+        }
+        return session
+    }
+
+    /// 跑一轮。排队时附上的捎话(`notices`)第一轮开工前放进插队格,接着做的轮直接当这一轮的输入;返回前读出没读的条数、作废剩下的,
     /// 记进收尾记录。
     public func run(_ task: WorkerTask, notices: [UserMessage] = [],
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
-        let frontApp = await desktop.frontmostBundleID()
-        guard let session = try? sessions.create(
-            kind: AgentSessions.taskKind, model: modelName, frontApp: frontApp,
-            taskRun: TaskRunHeader(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq)) else {
-            return WorkerTaskResult(outcome: .failed(.error, detail: "没能新建这次运行的会话"), journalID: nil,
+        let session: SessionLog
+        do {
+            session = try await self.session(for: task)
+        } catch {
+            DebugLog.write("任务 \(task.taskID) 第 \(task.round) 轮的会话开不了:\(error)")
+            let detail = task.resumes == nil ? "没能新建这次运行的会话" : "原来的会话打不开:\(error)"
+            return WorkerTaskResult(outcome: .failed(.error, detail: detail), journalID: task.resumes,
                                     noticesRead: 0, noticesUnread: notices.count)
         }
         let inbox = SessionCore.AgentInbox(session: session, handle: sessions.inboxHandle)
-        for message in notices {
+        // 上一轮进程没了时插队格里可能还留着没读的:那是上一轮的话,不带进这一轮
+        if task.resumes != nil { try? inbox.clear() }
+        for message in task.resumes == nil ? notices : [] {
             do {
                 try inbox.append(.nextStep, message)
             } catch {
@@ -222,8 +169,10 @@ public final class WorkerAgentRunner {
         // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
         await mountHooks?(events)
 
-        // 日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条)
-        let instruction = Self.render(task)
+        // 第一轮:日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条);接着做的轮,入账的是捎来的话
+        let opening = task.resumes == nil
+            ? [OpeningInput(id: nil, text: Self.render(task))]
+            : notices.map { OpeningInput(id: $0.id, text: SessionRequestAssembly.text(of: $0.content)) }
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
@@ -239,7 +188,7 @@ public final class WorkerAgentRunner {
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events)
         let outcome = await withRunScope(observesScreen: profile.observesScreen != .never, backgroundScripts: backgroundScripts) {
-            await drive(loop, session, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
+            await drive(loop, session, opening: opening, taskID: task.taskID)
         }
         // 没读的捎话:先读出条数,再作废剩下的(ADR-0033 第 11.4 节)
         let unread = (try? inbox.nextStep) ?? []

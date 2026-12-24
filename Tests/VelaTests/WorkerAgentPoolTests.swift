@@ -137,7 +137,8 @@ struct WorkerAgentPoolTests {
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, eventsUnderRoot: { root in
             (try? store.events(rootSeq: root).events) ?? []
-        }, screen: screen, mcp: mcp, afterRunReturned: afterRunReturned)
+        }, screen: screen, mcp: mcp, history: { board.card(taskID: $0).flatMap(WorkerAgentPool.Ended.init) },
+        afterRunReturned: afterRunReturned)
         var nodes: [String: SignallingNode] = [:]
         for kind in BuiltinRoutes.workerKinds {
             let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)

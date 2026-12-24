@@ -98,6 +98,7 @@ enum MemoryMarkdown {
         var lines = ["## \(archive.taskID) · \(minute(date)) · \(headerKind(archive.kind))"]
         lines.append(field("说明", archive.instruction))
         lines.append(field("结果", result(archive)))
+        if archive.round > 1 { lines.append(field("轮次", String(archive.round))) }
         if let at = archive.dispatchedAt { lines.append(field("派出", timestamp(at))) }
         if let at = archive.startedAt { lines.append(field("开工", timestamp(at))) }
         if let at = archive.endedAt { lines.append(field("结束", timestamp(at))) }
@@ -190,7 +191,7 @@ enum MemoryMarkdown {
             outcome: outcome, conclusion: conclusion, failure: failure,
             dispatchedAt: values["派出"].flatMap(parseTimestamp), startedAt: values["开工"].flatMap(parseTimestamp),
             endedAt: values["结束"].flatMap(parseTimestamp), steps: steps, journalID: values["原文"].flatMap(parseJournal),
-            noticesRead: notices?.0, noticesUnread: notices?.1, usage: values["用量"])
+            noticesRead: notices?.0, noticesUnread: notices?.1, usage: values["用量"], round: values["轮次"].flatMap { Int($0) } ?? 1)
         return ParsedTask(archive: archive, date: archive.date ?? values["记入"].flatMap(parseTimestamp),
                           isComplete: values["原文"] != nil)
     }

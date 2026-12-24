@@ -137,7 +137,9 @@ final class MainAgentPort {
     /// 结果三类的标签标题与正文。原因是「已停止」的:主 Agent 自己用停止任务停的返回 nil(它已经知道);
     /// 用户在任务卡 / 任务面板上点停止的(带 `stoppedBy: user`)照常转述——那是主 Agent 不知道的事(4.4 第 6 条)
     static func result(_ event: SubscriberEvent, _ body: [String: String]) -> (String, String)? {
-        let task = "任务 \(event.subject ?? "?")"
+        // 第二轮起写明是第几轮
+        let round = body["round"].map { " 第 \($0) 轮" } ?? ""
+        let task = "任务 \(event.subject ?? "?")" + round
         let notices = body["noticesUnread"].flatMap(Double.init).map { unread in
             "捎话:读到 \(body["noticesRead"] ?? "0") 条,没读 \(Int(unread)) 条"
         }
@@ -156,7 +158,7 @@ final class MainAgentPort {
             return ("\(task) 失败", lines.joined(separator: "\n"))
         default:
             let what = body["of"] == "stop" ? "停止" : "捎话"
-            return ("\(task) \(what)没送到", "\(what)到的时候任务已经结束")
+            return ("\(task) \(what)没送到", body["reason"].map { "\(what)接不上:\($0)" } ?? "\(what)到的时候任务已经结束")
         }
     }
 

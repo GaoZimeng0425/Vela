@@ -252,7 +252,10 @@ enum TaskCardTransition {
             let tool = try steppingTool(card, body)
             let note = body.note ?? ""
             // 开始那一行按调用 id 找,只找还在跑的;特别长的 id 入库时会被抹成同一个占位符,撞上了再看说明对不对得上
-            let waiting = card.steps.indices.filter { card.steps[$0].state == .running && card.steps[$0].callID != nil && card.steps[$0].callID == body.callID }
+            // 只在本轮里找:接着做的轮,调用 id 可能又从头编
+            let waiting = card.steps.indices.dropFirst(card.roundStepStart).filter {
+                card.steps[$0].state == .running && card.steps[$0].callID != nil && card.steps[$0].callID == body.callID
+            }
             // 只有报了成没成的(新写法)才找:早先的事件各占一行,照旧
             if let ok = body.ok, let begun = waiting.last(where: { card.steps[$0].detail == body.detail }) ?? waiting.last {
                 current.steps[begun].state = ok ? .ok : .failed

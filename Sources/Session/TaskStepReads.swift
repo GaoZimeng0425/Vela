@@ -50,19 +50,23 @@ extension AgentSessions {
 
     static func stepDetail(in events: [SessionEvent], callID: String) -> TaskStepRecord? {
         var called: (said: String?, input: String?)?
+        var finished: TaskStepRecord?
+        // 接着做的几轮记在同一场会话里,有的模型每轮的调用 id 从头编:取最后一次
         for event in events where event.surfaceOp == .append {
             switch event.data {
             case .assistantMessage(let data):
                 let reply = SessionRequestAssembly.reply(from: data.message.content)
                 guard let call = reply.calls.first(where: { $0.id == callID }) else { continue }
+                finished = nil
                 let said = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 called = (said.isEmpty ? nil : said, ToolActivity.input(of: call))
             case .toolResult(let data) where data.message.toolCallId == callID:
-                return TaskStepRecord(ok: data.message.isError != true, said: called?.said, input: called?.input,
-                                      output: SessionRequestAssembly.text(of: data.message.content))
+                finished = TaskStepRecord(ok: data.message.isError != true, said: called?.said, input: called?.input,
+                                          output: SessionRequestAssembly.text(of: data.message.content))
             default: continue
             }
         }
+        if let finished { return finished }
         // 还在跑、或没跑完就停了:看得到要跑的是什么
         return called.map { TaskStepRecord(said: $0.said, input: $0.input) }
     }
