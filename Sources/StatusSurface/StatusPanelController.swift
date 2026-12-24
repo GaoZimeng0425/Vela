@@ -192,6 +192,7 @@ public final class StatusPanelController: StatusPresenting {
         let panel = ensurePanel()
         // 新会话开场才换屏:会话进行中鼠标移到别的屏也不跟着跳(放行按钮不挪位)
         if newSession { anchor(to: targetFrame()) }
+        model.isOnScreen = true
         panel.show()
         // 换屏的立即布局发生在隐藏中(防旧屏闪一帧),走不到「可见才报」的转发:
         // show 之后直接补报一次,这一场的卡位置现在就在手上
@@ -281,6 +282,7 @@ public final class StatusPanelController: StatusPresenting {
         panel.fadeOut(duration: timing.fadeAnimationDuration) { [weak self] in
             guard let self, generation == self.fadeGeneration else { return } // 已被新形态打断
             self.panel?.orderOut()
+            self.model.isOnScreen = false
             self.model.endSession()
         }
     }

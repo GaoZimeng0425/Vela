@@ -73,6 +73,7 @@ public struct CaptionStateGallery: View {
     private func model(_ phase: SessionPhase) -> CaptionModel {
         let m = CaptionModel()
         m.show(phase)
+        m.isOnScreen = true
         m.fit(maxWidth: 460)
         return m
     }

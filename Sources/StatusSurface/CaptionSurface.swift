@@ -34,6 +34,10 @@ final class CaptionModel {
         didSet { if oldValue?.scope != alwaysOption?.scope { cardFrame = .zero } }
     }
 
+    /// 浮窗此刻在不在屏上(呈现时置真、淡没藏起后置假):藏起来的窗口里循环动画照样每帧重排,
+    /// 不停下来 Vela 闲着也占一成多 CPU
+    var isOnScreen = false
+
     /// 换行宽度上限(主屏 visibleFrame 宽的 60%,控制器注入)
     var maxWidth: CGFloat = 800
     /// 历史最大文本宽度(防 partial→终稿收缩跳跳闪;会话边界重置)
@@ -143,7 +147,7 @@ struct CaptionSurfaceView: View {
 
     private var bubbleContent: some View {
         HStack(spacing: 10) {
-            StateIcon(form: model.form)
+            StateIcon(form: model.form, isOnScreen: model.isOnScreen)
             if model.form == .dictation, model.text.isEmpty {
                 caption("正在听…", color: SurfaceColors.secondaryText)
             } else {
@@ -166,8 +170,11 @@ struct CaptionSurfaceView: View {
 
 private struct StateIcon: View {
     let form: CaptionModel.Form
+    let isOnScreen: Bool
     // 系统开了「减少动态效果」:符号动画停,只留静态的图标(DESIGN.md「动效」)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var animates: Bool { isOnScreen && !reduceMotion }
 
     var body: some View {
         switch form {
@@ -177,13 +184,13 @@ private struct StateIcon: View {
                 .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26) // 定宽:换形态时文字不横跳
                 .foregroundStyle(SurfaceColors.amber)
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: !reduceMotion)
+                .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: animates)
         case .thinking:
             Image(systemName: "sparkles")
                 .font(DesignTokens.Typography.iconLg)
                 .frame(width: 26)
                 .foregroundStyle(SurfaceColors.amber)
-                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .symbolEffect(.pulse, options: .repeating, isActive: animates)
         case .approvalCard, .approvalCount:
             // 高也定住:这个符号比一行字高半点,行高带上小数,取整的窗口就和内容对不上
             Image(systemName: "hand.raised.fill")
