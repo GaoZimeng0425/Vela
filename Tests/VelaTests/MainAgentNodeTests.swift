@@ -43,6 +43,7 @@ struct MainAgentNodeTests {
     func makeRig(main mainModel: Model, worker workerModel: Model, boundary: Int = 0,
                  store: EventStore = EventStore.inMemory(), sessions: AgentSessions = AgentSessions(),
                  skills: MainAgentSkills? = nil, mainApprovals: TaskCardApprover? = nil, maxSteps: Int? = nil,
+                 workerSessions: AgentSessions = AgentSessions(),
                  before: (EventHub) async -> Void = { _ in }) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -57,7 +58,7 @@ struct MainAgentNodeTests {
         let runners = AgentProfile.builtinWorkers.map {
             WorkerAgentRunner(profile: $0, occupancy: ScreenOccupancy(), model: workerModel, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
-                              frontmostBundleID: { nil }, landing: { $0 })
+                              frontmostBundleID: { nil }, landing: { $0 }, sessions: workerSessions)
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary, eventsUnderRoot: { _ in [] }, screen: ScreenOccupancy())
         for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }

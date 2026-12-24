@@ -69,6 +69,21 @@ struct MainAgentToolsTests {
         #expect(text.components(separatedBy: "</vela:tasks>").count == 2)
     }
 
+    @Test("状态块带最近结束的几件:有任务号可捎话;没开工过的不列")
+    func recentlyEnded() async throws {
+        let board = TaskLedger()
+        for n in 1...7 { try card(board, n, "t-\(n)", instruction: "第 \(n) 件") }
+        for n in 1...7 {
+            let body = n == 7 ? ["reason": "stopped"] : ["conclusion": "好了", "journalID": "j-\(n)"]
+            try board.apply(TaskBoardEvent(seq: 10 + n, type: n == 7 ? "task.failed" : "task.completed", subject: "t-\(n)",
+                                           source: "desktop", recordedAt: Double(10 + n), body: try JSONEncoder().encode(body)))
+        }
+        let lines = await InFlightTasksContext(board: board).render().split(separator: "\n").map(String.init)
+        #expect(lines.contains("最近结束(捎话可接着做):"))
+        let ids = lines.dropFirst(2).dropLast().map { String($0.split(separator: " ")[0]) }
+        #expect(ids == ["t-6", "t-5", "t-4", "t-3", "t-2"])
+    }
+
     @Test("在途任务块:在跑的排前面,其次没开工的;各自最新派的在前")
     func inFlightOrder() async throws {
         let board = TaskLedger()
