@@ -144,7 +144,8 @@ struct AgentDispatchStopTests {
         first.script("c1", [say("不该到")], holding: [1])
         let before = try await DispatchRig.make(first, store: try EventStore(url: database))
         await before.dispatch("t1")
-        try await before.until { first.requests("t1").count == 2 && first.requests("c1").count == 1 }
+        // 等它真挂起了再「重启」:不然旧实例晚到的进度会写进同一个库
+        try await before.until { before.rig.pool.suspended["t1"] != nil && first.requests("c1").count == 1 }
         await before.rig.pool.drainEmits()
 
         let store = try EventStore(url: database)
@@ -153,7 +154,8 @@ struct AgentDispatchStopTests {
         try await after.done("t1")
         try await after.done("c1")
         #expect(after.column("t1") == .failed && after.column("c1") == .failed)
-        #expect(second.requests("t1").isEmpty && second.requests("c1").isEmpty && after.rig.board.rejections.isEmpty)
+        #expect(second.requests("t1").isEmpty && second.requests("c1").isEmpty)
+        #expect(after.rig.board.rejections.isEmpty, "\(after.rig.board.rejections)")
         before.rig.pool.stopFromCard(taskID: "t1")
     }
 }

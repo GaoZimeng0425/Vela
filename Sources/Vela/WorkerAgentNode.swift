@@ -69,6 +69,8 @@ final class WorkerAgentPool {
         /// 上级被停、连带停的
         var cascaded = false
         var continuation = false
+        /// 停止到的那一刻还有下级没回来(连带停会当场把它们停掉,结账时就数不出来了)
+        var stoppedWhileWaiting = false
     }
 
     /// 正在核对旧会话、还没排进队的那件:这当口又到的捎话与停止记在这里
@@ -232,6 +234,7 @@ final class WorkerAgentPool {
     /// handle:那条停止事件的句柄(卡上点的为 nil);cascaded:上级被停、连带停它。停一件连它派出的整棵一起停
     func stop(_ taskID: String, handle: EmitHandle?, cascaded: Bool = false) {
         let byUser = handle == nil && !cascaded
+        if outstanding(taskID) > 0 { running[taskID]?.stoppedWhileWaiting = true }
         stopDescendants(of: taskID)
         if cascaded, isActive(taskID) || delegations.unarrived.contains(taskID) { delegations.cascaded.insert(taskID) }
         // 正在核对旧会话:取消这次重开
@@ -344,7 +347,7 @@ final class WorkerAgentPool {
         // 派过活的任务做完了还有没读的、没回来的:不交结果,接着做或等着;要它停的就当停下了
         if case .completed = settled.outcome, delegations.children[taskID] != nil {
             if !stopAsked, holdBack(run, result: settled, mail: unread) { return }
-            if stopAsked, outstanding(taskID) > 0 || !unread.isEmpty { settled = Self.stopped(settled) }
+            if stopAsked, run.stoppedWhileWaiting || outstanding(taskID) > 0 || !unread.isEmpty { settled = Self.stopped(settled) }
         }
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
         let stopped = if case .failed(.stopped, _) = settled.outcome { true } else { false }
