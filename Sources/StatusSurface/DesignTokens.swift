@@ -90,6 +90,15 @@ public enum DesignTokens {
             /// colors.mac.amber-dark-contrast · #FFC870
             public static let amberDarkContrast = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
 
+            /// colors.mac.amber-tint-dark · rgba(255, 179, 64, 0.18)
+            public static let amberTintDark = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 0.18)
+
+            /// colors.mac.green-light · #136429
+            public static let greenLight = Color(.sRGB, red: 19 / 255, green: 100 / 255, blue: 41 / 255, opacity: 1.0)
+
+            /// colors.mac.green-light-contrast · #0B4A1C
+            public static let greenLightContrast = Color(.sRGB, red: 11 / 255, green: 74 / 255, blue: 28 / 255, opacity: 1.0)
+
         }
     }
 

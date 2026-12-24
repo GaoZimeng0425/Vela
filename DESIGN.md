@@ -34,6 +34,9 @@ colors:
     amber-light: "#7D5000"
     amber-light-contrast: "#5C3A00"
     amber-dark-contrast: "#FFC870"
+    amber-tint-dark: "rgba(255, 179, 64, 0.18)"
+    green-light: "#136429"
+    green-light-contrast: "#0B4A1C"
 typography:
   caption:
     fontFamily: -apple-system
@@ -316,23 +319,24 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 | 名字 | Mac 上是什么 |
 |---|---|
 | {colors.primary}、{colors.text-secondary} | `.primary`、`.secondary` |
-| {colors.green}、{colors.red}、{colors.orange}、{colors.blue} | 系统的绿、红、橙、蓝 |
+| {colors.red}、{colors.orange}、{colors.blue} | 系统的红、橙、蓝 |
+| {colors.green} | 深色下系统的绿,浅色下 {colors.mac.green-light}(系统的绿在浅绿底上只有 1.2–1.4 比 1);系统开了「增强对比度」时浅色下是 {colors.mac.green-light-contrast} |
 | {colors.amber} | 深色下同名令牌,浅色下 {colors.mac.amber-light};系统开了「增强对比度」时是 {colors.mac.amber-dark-contrast} 与 {colors.mac.amber-light-contrast} |
 | {colors.fill}、{colors.fill-hover}、{colors.fill-active}、{colors.fill-emphasis} | 系统的四档填充色,从第四档到第一档 |
 | {colors.glass.edge} | 系统的分隔线颜色 |
-| {colors.amber-tint} | 两种外观都用这个亮琥珀;拿深褐铺底会发脏 |
+| {colors.amber-tint}、{colors.green-tint} | 两种外观都用亮的那个琥珀与绿,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}) |
 
 **字不染色。** 状态的颜色只给图标、圆点和淡底,字用主色:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1。要读的字最低用到 {colors.text-secondary};第三级({colors.text-tertiary})在哪种底上都不到 3 比 1,Mac 上不用。
 
-- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary}。
-- **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%({colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
+- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary}。Mac 上输入框的占位字是主色的八成:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1。
+- **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、工具行、任务卡);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%(Mac 深色下琥珀是 18%;{colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
 - **琥珀(amber)**:听写时的声纹、思考时的星芒、「待放行」徽标、「始终允许」按钮、任务卡上的「等放行」。别的一律不用。
 - **绿(green)**:放行,以及做成了——工具调用成功、任务完成、状态点空闲。
 - **红(red)**:拒绝与出错。录音中的语音按钮用更亮一些的 {colors.recording}。
 - **橙(orange)**:正在进行(对话窗口顶栏的状态点)与自动放行档。
 - **蓝(blue)**:只读规划档、任务卡上的「进行中」。用得越少越好。
 
-任务卡的六种状态徽标——已派、进行中、等放行、完成、失败、已停止——前五种才用色(琥珀、蓝、绿、红),颜色在 22% 的淡底上,字是主色;「已停止」没有底,用说明文字的灰。
+任务卡的六种状态徽标——已派、进行中、等放行、完成、失败、已停止——前五种才用色(琥珀、蓝、绿、红),颜色在淡底上,字是主色;「已停止」没有底,用说明文字的灰。
 
 不要出现:紫色;暖棕或偏粉的底;渐变色块(设置里「界面预览」页的底板除外,那是用来衬托玻璃的假桌面)。
 

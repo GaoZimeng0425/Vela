@@ -207,11 +207,11 @@ public struct GateButton: View {
         }
 
         /// 图标的颜色;字一律是主色,染了色在浅色底上读不清
-        var tint: Color {
+        var tint: AnyShapeStyle {
             switch self {
-            case .deny: SurfaceColors.text
-            case .alwaysAllow: SurfaceColors.amber
-            case .approve: SurfaceColors.green
+            case .deny: AnyShapeStyle(SurfaceColors.text)
+            case .alwaysAllow: AnyShapeStyle(SurfaceColors.amber)
+            case .approve: AnyShapeStyle(SurfaceColors.greenOnGlass)
             }
         }
 

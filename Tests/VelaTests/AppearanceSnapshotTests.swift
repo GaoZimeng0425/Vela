@@ -17,42 +17,46 @@ struct AppearanceSnapshotTests {
     /// 玻璃面:窗口级的玻璃卡,与浮在它上面的那一层
     enum Surface: String, CaseIterable { case card, raised }
 
-    private static let swatch = CGSize(width: 18, height: 18)
-    private static let sheet = NSSize(width: 330, height: 420)
+    private static let cell: CGFloat = 36
+    private static let sheet = NSSize(width: 360, height: 420)
 
-    /// 一行色块:主文字、说明文字、压在各种底上的主文字。用色块不用字:要的是颜色本身,字的边会被抗锯齿冲淡
-    private struct Swatches: View {
-        static let names = ["主文字", "说明文字", "用户气泡里的主文字", "助手气泡里的主文字", "琥珀淡底上的主文字", "琥珀淡底上的琥珀图标",
-                            "拒绝按钮的图标", "放行按钮的图标"]
+    /// 一行样品,样样都是真的:字是实心的「█」,图标是符号,字号同界面上的。不用色块(Shape):Liquid Glass 上系统会把色块的主色压淡,
+    /// 量出 1.5–2.0,同一层上真的字是 7 以上
+    private struct Samples: View {
+        let surface: Surface
 
         var body: some View {
             HStack(spacing: 0) {
-                cell(SurfaceColors.text, on: .clear)
-                cell(SurfaceColors.secondaryText, on: .clear)
-                cell(SurfaceColors.text, on: SurfaceColors.fillActive)
-                cell(SurfaceColors.text, on: SurfaceColors.fill)
-                cell(SurfaceColors.text, on: SurfaceColors.amberTint)
-                cell(SurfaceColors.amber, on: SurfaceColors.amberTint)
-                cell(GateButton.Role.deny.tint, on: GateButton.Role.deny.fill)
-                cell(GateButton.Role.approve.tint, on: GateButton.Role.approve.fill)
+                ForEach(Array(Self.all(on: surface).enumerated()), id: \.offset) { _, sample in
+                    Group {
+                        if sample.name.hasSuffix("图标") { Image(systemName: "square.fill") } else { Text("█") }
+                    }
+                    .font(DesignTokens.Typography.body).foregroundStyle(sample.ink)
+                    .frame(width: AppearanceSnapshotTests.cell, height: AppearanceSnapshotTests.cell).background(sample.fill)
+                }
             }
         }
 
-        private func cell(_ color: Color, on fill: Color) -> some View {
-            Rectangle().fill(color).frame(width: swatch.width, height: swatch.height)
-                .frame(width: 36, height: 36).background(fill)
+        static func all(on surface: Surface) -> [(name: String, ink: AnyShapeStyle, fill: Color)] {
+            let text = AnyShapeStyle(SurfaceColors.text)
+            // 浮起的那一层上,比主色淡的字只有输入框的占位字
+            let faint = surface == .card ? ("说明文字", AnyShapeStyle(SurfaceColors.secondaryText), Color.clear)
+                : ("占位字", AnyShapeStyle(SurfaceColors.placeholder), Color.clear)
+            let buttons = GateButton.Role.allCases.map { ("\($0.title)按钮的图标", $0.tint, $0.fill) }
+            return [("主文字", text, .clear), faint, ("用户气泡里的主文字", text, SurfaceColors.fillActive), ("助手气泡里的主文字", text, SurfaceColors.fill),
+                    ("琥珀淡底上的主文字", text, SurfaceColors.amberTint)] + buttons
+                + [("步骤行打勾的图标", AnyShapeStyle(SurfaceColors.green), SurfaceColors.fill)]
         }
     }
 
-    /// 主文字在哪种外观、哪种桌面上都不低于 4.5;说明文字深色下不低于 4.5,浮起的那一层也算(输入框的占位字就在那里)。
-    /// 那一层不够就把占位字提亮(ADR-0027 第 13 节),不放宽这里。
-    /// 只记数的两样都在浅色下:说明文字是系统的二级色,约 3 比 1,换掉就得放弃系统色(ADR-0027 第 12 节的冲突表);
-    /// 放行的绿图标是系统的绿,不到 2 比 1,意思由旁边主色的字担着
-    @Test("玻璃上的字:三种桌面上的对比度", arguments: Surface.allCases, [false, true])
+    /// 字不低于 4.5,图标不低于 3。只记数的只有一样:浅色下窗口卡面上的说明文字,是系统的二级色,约 3 比 1,换掉就得放弃系统色
+    /// (ADR-0027 第 12 节的冲突表)。占位字另要比打进去的字淡,一眼分得出是占位
+    @Test("玻璃上的字与图标:三种桌面上的对比度", arguments: Surface.allCases, [false, true])
     func contrastOnGlass(surface: Surface, dark: Bool) async throws {
         _ = NSApplication.shared
+        let samples = Samples.all(on: surface)
         for behind in ["white", "grey", "black"] {
-            let rows = VStack { Swatches(); Spacer(); Swatches() }.padding(.vertical, 24)
+            let rows = VStack { Samples(surface: surface); Spacer(); Samples(surface: surface) }.padding(.vertical, 24)
                 .frame(width: Self.sheet.width, height: Self.sheet.height)
             let content: AnyView = switch surface {
             case .card: AnyView(rows.modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false)))
@@ -65,18 +69,17 @@ struct AppearanceSnapshotTests {
             window.contentView = NSHostingView(rootView: content)
             defer { window.close() }
             let picture = try await WindowSnapshot.shoot(window, behind: behind, as: "swatch-\(surface.rawValue)", dark: dark) {}
-            for (place, top) in [("上", CGFloat(24)), ("下", Self.sheet.height - 24 - 36)] {
-                for (index, name) in Swatches.names.enumerated() {
-                    let left = (Self.sheet.width - 36 * CGFloat(Swatches.names.count)) / 2 + 36 * CGFloat(index)
-                    let ratio = try pixel(picture, left + 18, top + 18).contrast(to: pixel(picture, left + 4, top + 4))
-                    print("CONTRAST|\(surface.rawValue)|\(dark ? "深" : "浅")|\(behind)|\(place)|\(name)|\(String(format: "%.1f", ratio))")
-                    let floor: Double = switch name {
-                    case "说明文字" where !dark: 0
-                    case "放行按钮的图标" where !dark: 0
-                    default: name.hasSuffix("图标") ? 3 : 4.5
-                    }
+            for (place, top) in [("上", CGFloat(24)), ("下", Self.sheet.height - 24 - Self.cell)] {
+                let ratios = try samples.indices.map { index in
+                    let left = (Self.sheet.width - Self.cell * CGFloat(samples.count)) / 2 + Self.cell * CGFloat(index)
+                    return try pixel(picture, left + 18, top + 18).contrast(to: pixel(picture, left + 4, top + 4))
+                }
+                for (name, ratio) in zip(samples.map(\.name), ratios) {
+                    print("CONTRAST|\(surface.rawValue)|\(dark ? "深" : "浅")|\(behind)|\(place)|\(name)|\(String(format: "%.2f", ratio))")
+                    let floor: Double = name == "说明文字" && !dark ? 0 : name.hasSuffix("图标") ? 3 : 4.5
                     #expect(ratio >= floor, "\(surface) \(dark ? "深" : "浅")色,\(behind) 桌面,\(place),\(name):\(ratio)")
                 }
+                if surface == .raised { #expect(ratios[1] <= ratios[0] * 0.8, "占位字 \(ratios[1]),打进去的字 \(ratios[0])") }
             }
         }
     }
@@ -130,6 +133,11 @@ struct AppearanceSnapshotTests {
         controller.show(gate ? .executing(label: "执行命令?\ngit status -s", awaitingApproval: true) : .dictating(partial: "把昨天的周报发到群里"))
         let window = try #require(factory.window)
         defer { window.close() }
+        // 浮窗每次排版都把自己吸到锚定屏的底部中央。锚到屏幕右下角的一块,和别的留影在同一处闪;停在哪由 shoot 跟过去
+        let screen = try #require(NSScreen.main).visibleFrame
+        let container = try #require(window.contentView as? PanelContentContainerView)
+        container.anchorFrame = NSRect(x: screen.maxX - 480, y: screen.minY, width: 460, height: screen.height)
+        container.needsLayout = true
         try await WindowSnapshot.shoot(window, behind: "grey", as: gate ? "status-gate" : "status-dictating", dark: dark) {}
     }
 

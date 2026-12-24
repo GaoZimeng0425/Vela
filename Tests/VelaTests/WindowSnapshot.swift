@@ -21,7 +21,7 @@ enum WindowSnapshot {
         let directory = try #require(directory)
         let screen = try #require(NSScreen.main)
         let size = window.frame.size
-        let area = NSRect(x: screen.visibleFrame.maxX - size.width - margin * 2 - 20, y: screen.visibleFrame.minY + 10,
+        var area = NSRect(x: screen.visibleFrame.maxX - size.width - margin * 2 - 20, y: screen.visibleFrame.minY + 10,
                           width: size.width + margin * 2, height: size.height + margin * 2)
         let back = NSWindow(contentRect: area, styleMask: [.borderless], backing: .buffered, defer: false)
         back.isReleasedWhenClosed = false
@@ -32,10 +32,22 @@ enum WindowSnapshot {
         back.orderFrontRegardless()
         window.orderFrontRegardless()
         try await arrange()
+        window.contentView?.layoutSubtreeIfNeeded()
+        // 有的窗口自己定位置(状态浮窗一排版就吸到屏幕底部):底窗跟过去,按它停下的地方截
+        area = window.frame.insetBy(dx: -margin, dy: -margin)
+        back.setFrame(area, display: true)
         try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
         let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
         let file = directory.appendingPathComponent("\(tag)-\(name)-\(behind)\(dark ? "" : "-light").png")
-        return try await capture([back, window], area: area, on: screen, to: file)
+        let picture = try await capture([back, window], area: area, on: screen, to: file)
+        #expect(try !isBlank(picture), "\(file.lastPathComponent):拍到的只有底窗,窗口停在 \(window.frame),截的是 \(area)")
+        return picture
+    }
+
+    /// 窗口该在的那一块里只有底窗的颜色(顶多带一点影子):窗口没拍进来。有字就一定有对比
+    static func isBlank(_ picture: NSBitmapImageRep) throws -> Bool {
+        let size = CGSize(width: CGFloat(picture.pixelsWide) / 2, height: CGFloat(picture.pixelsHigh) / 2)
+        return try OffscreenInk(picture, scale: 2, in: CGRect(origin: .zero, size: size).insetBy(dx: margin, dy: margin)).contrast < 2
     }
 
     /// 往上滚到离最上面 `offset` 点处。滚轮事件直接交给列表(不发给系统),按「用户自己滚的」算,列表不会又跟回底

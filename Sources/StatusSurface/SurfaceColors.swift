@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Mac 界面的颜色都从这里取,跟着系统的深浅色与「增强对比度」走(DESIGN.md「Colors」、ADR-0027 第 13 节)。
-/// 系统有语义色的用系统的;系统没有的(琥珀、玻璃的叠色)从 `DesignTokens` 取,在这里对到两种外观。
+/// 系统有语义色的用系统的;系统没有的(琥珀、浅色下的绿、玻璃的叠色)从 `DesignTokens` 取,在这里对到两种外观。
 /// 界面代码不直接写 `DesignTokens.Colors` 与 `Color.white`:它们是固定值,只在深色底上成立(有扫描测试守着)。
 ///
 /// 状态色只给图标、圆点和淡底,字一律用 `text`:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1
@@ -13,10 +13,16 @@ public enum SurfaceColors {
     public static let text = Color.primary
     /// 说明文字,同 `.secondary`。再低一级的系统色在哪种底上都不到 3 比 1,要读的字不用它
     public static let secondaryText = Color.secondary
+    /// 输入框里的占位字:比打进去的字淡,又读得清。二级色在 Liquid Glass 上只有 2.6–3.4 比 1(上屏量的),取主色的八成
+    public static let placeholder = Color.primary.opacity(0.8)
 
     // MARK: 状态色
 
-    public static let green = Color.green
+    /// 绿:系统的绿压在浅色的淡绿底上只有 1.2–1.4 比 1(上屏量的),浅色下另给深一档的;深色下就是系统的绿
+    public static let green = adaptive(light: DesignTokens.Colors.Mac.greenLight, dark: .green,
+                                       lightContrast: DesignTokens.Colors.Mac.greenLightContrast)
+    /// 可能落在 Liquid Glass 上的绿图标用这个,颜色同 `green`
+    public static let greenOnGlass = GreenOnGlass()
     public static let red = Color.red
     public static let orange = Color.orange
     public static let blue = Color.blue
@@ -29,9 +35,9 @@ public enum SurfaceColors {
 
     // MARK: 淡底:同一个颜色降不透明度
 
-    /// 琥珀的淡底两种外观都用亮的那个琥珀:拿深褐铺底会发脏
-    public static let amberTint = DesignTokens.Colors.amberTint
-    public static let greenTint = green.opacity(0.26)
+    /// 琥珀与绿的淡底两种外观都用亮的那个:拿深的铺底会发脏。深色下琥珀的底淡一点:22% 时图标在 Liquid Glass 上不到 3 比 1
+    public static let amberTint = adaptive(light: DesignTokens.Colors.amberTint, dark: DesignTokens.Colors.Mac.amberTintDark)
+    public static let greenTint = Color.green.opacity(0.26)
     public static let blueTint = blue.opacity(0.22)
     public static let redTint = red.opacity(0.22)
 
@@ -58,6 +64,14 @@ public enum SurfaceColors {
         /// 系统开了「降低透明度」或「增强对比度」时,玻璃换成的不透明底与加重的边
         public static let opaque = Color(nsColor: .windowBackgroundColor)
         public static let opaqueEdge = Color(nsColor: .secondaryLabelColor)
+    }
+
+    /// 深色下原样交出系统的绿:系统会把自己的颜色在 Liquid Glass 上提亮,合成出来的动态色没有这一手,
+    /// 同一个绿从 3.7 掉到 2.8 比 1(上屏量的)。所以不能只用 `green`
+    public struct GreenOnGlass: ShapeStyle {
+        public func resolve(in environment: EnvironmentValues) -> Color {
+            environment.colorScheme == .dark ? .green : SurfaceColors.green
+        }
     }
 
     // MARK: 合成

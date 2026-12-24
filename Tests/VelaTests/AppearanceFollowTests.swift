@@ -93,13 +93,53 @@ struct AppearanceFollowTests {
             let button = GateButton(role: role, size: size) {}.frame(width: 140, height: 40, alignment: .leading)
             let icon = try OffscreenInk.of(button.modifier(GlassCard(castsShadow: false)), size: CGSize(width: 140, height: 40), dark: dark,
                                            in: CGRect(x: 10, y: 12, width: 17, height: 16))
-            if role == .approve, !dark {
-                // 系统的绿压在浅绿底上,亮度只差 1.5 比 1,过不了 3:靠颜色分辨,意思由旁边主色的「放行」两个字担着。这里守住它是绿的
-                #expect(icon.ink.green - max(icon.ink.red, icon.ink.blue) >= 80, "\(role.title) \(icon.ink)")
-            } else {
-                #expect(icon.contrast >= 3, "\(role.title) \(icon.ink) 在 \(icon.background) 上 \(icon.contrast)")
-            }
+            #expect(icon.contrast >= 3, "\(role.title) \(icon.ink) 在 \(icon.background) 上 \(icon.contrast)")
         }
+    }
+
+    @Test("步骤行的勾:两种外观下都从工具行的底上看得出来", arguments: [false, true])
+    func stepCheckStandsOut(dark: Bool) throws {
+        let size = CGSize(width: 40, height: 40)
+        let row = ActivityIcon(state: .ok).font(DesignTokens.Typography.iconSm).frame(width: 40, height: 40).background(SurfaceColors.fill)
+        let icon = try OffscreenInk.of(row.modifier(GlassCard(castsShadow: false)), size: size, dark: dark, in: CGRect(x: 10, y: 10, width: 20, height: 20))
+        #expect(icon.contrast >= 3, "\(icon.ink) 在 \(icon.background) 上 \(icon.contrast)")
+    }
+
+    /// 真的底是系统玻璃,离屏量不了,在 AppearanceSnapshotTests 里上屏量;这里守住它够读,又比打进去的字淡
+    @Test("输入框的占位字:读得清,又一眼分得出不是打进去的字", arguments: [false, true])
+    func placeholderBetween(dark: Bool) throws {
+        func contrast(_ color: Color) throws -> Double {
+            let block = Text("█").font(DesignTokens.Typography.body).foregroundStyle(color).frame(width: 40, height: 40)
+            return try OffscreenInk.of(block.modifier(GlassCard(castsShadow: false)), size: CGSize(width: 40, height: 40), dark: dark,
+                                       in: CGRect(x: 10, y: 10, width: 20, height: 20)).contrast
+        }
+        let (placeholder, typed) = try (contrast(SurfaceColors.placeholder), contrast(SurfaceColors.text))
+        #expect(placeholder >= 4.5 && placeholder <= typed * 0.8, "占位字 \(placeholder),打进去的字 \(typed)")
+    }
+
+    @Test("上屏留影认得出没拍到窗口的空图:只有底窗、只剩影子都算空")
+    func snapshotSpotsBlank() throws {
+        func picture(_ draw: () -> Void) throws -> NSBitmapImageRep {
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 300, bitsPerSample: 8, samplesPerPixel: 4,
+                                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 400, height: 300).fill()
+            draw()
+            return bitmap
+        }
+        func fill(_ white: CGFloat, _ rect: NSRect) {
+            NSColor(srgbRed: white, green: white, blue: white, alpha: 1).setFill()
+            rect.fill()
+        }
+        #expect(try WindowSnapshot.isBlank(picture {}))
+        #expect(try WindowSnapshot.isBlank(picture { fill(0.42, NSRect(x: 100, y: 100, width: 200, height: 100)) }))
+        #expect(try !WindowSnapshot.isBlank(picture {
+            fill(0.88, NSRect(x: 100, y: 100, width: 200, height: 100))
+            fill(0.1, NSRect(x: 140, y: 140, width: 80, height: 12))
+        }))
     }
 
     @Test("界面预览的底板:渐变铺到上下边,不留空带", arguments: [ColorScheme.light, .dark])
@@ -128,18 +168,20 @@ struct AppearanceFollowTests {
     }
 
     /// 高对比的外观造不出来(按名字建会退回普通的两种),那两档只验挑得对,没有在开着「增强对比度」的真系统上看过
-    @Test("琥珀按外观挑值,「增强对比度」有自己的一档")
-    func amberPicksByAppearance() throws {
-        func resolved(_ name: NSAppearance.Name) throws -> [Int] {
+    @Test("琥珀与绿按外观挑值,「增强对比度」有自己的一档")
+    func pickedByAppearance() throws {
+        func resolved(_ color: Color, _ name: NSAppearance.Name) throws -> [Int] {
             var parts: [Int] = []
             try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
-                guard let color = NSColor(SurfaceColors.amber).usingColorSpace(.sRGB) else { return }
+                guard let color = NSColor(color).usingColorSpace(.sRGB) else { return }
                 parts = [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
             }
             return parts
         }
-        #expect(try resolved(.aqua) == [125, 80, 0])
-        #expect(try resolved(.darkAqua) == [255, 179, 64])
+        #expect(try resolved(SurfaceColors.amber, .aqua) == [125, 80, 0])
+        #expect(try resolved(SurfaceColors.amber, .darkAqua) == [255, 179, 64])
+        #expect(try resolved(SurfaceColors.green, .aqua) == [19, 100, 41])
+        #expect(try resolved(SurfaceColors.green, .darkAqua) == resolved(.green, .darkAqua))
         let names = SurfaceColors.Variants(light: "浅", dark: "深", lightContrast: "浅,高对比", darkContrast: "深,高对比")
         #expect([.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua, nil].map(names.pick)
             == ["浅", "深", "浅,高对比", "深,高对比", "浅"])
