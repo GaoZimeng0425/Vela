@@ -8,7 +8,9 @@ struct StatusPanelMotionTests {
     private let factory = FakePanelFactory()
 
     private func makeController() -> StatusPanelController {
-        StatusPanelController(scheduler: scheduler, factory: factory, pointerPoller: FakePointerPoller())
+        let controller = StatusPanelController(scheduler: scheduler, factory: factory, pointerPoller: FakePointerPoller())
+        controller.announce = { _ in } // 出错会叫读屏念,测试里不真念
+        return controller
     }
 
     @Test("淡没、藏起来之后停;再出现照常", arguments: [

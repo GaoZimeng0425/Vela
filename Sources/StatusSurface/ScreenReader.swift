@@ -5,7 +5,7 @@ import AppKit
 public enum ScreenReader {
     /// 交给系统念的那一下。测试换成记录器:跟着任务走,同时在跑的别的测试不受影响
     @TaskLocal static var post: @MainActor @Sendable (String, NSAccessibilityPriorityLevel) -> Void = { text, priority in
-        NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
+        NSAccessibility.post(element: NSApplication.shared.keyWindow ?? NSApplication.shared as Any, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 

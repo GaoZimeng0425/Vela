@@ -168,7 +168,7 @@ struct MessageFootnoteTests {
             await probe.settles { probe.frame(containing: "第 0 句") != nil }
             let said = try #require(probe.frame(containing: "第 0 句")), next = try #require(probe.frame(containing: "第 1 句"))
             probe.scroll(list, to: .maxY)
-            func gap() -> CGFloat { page.frame.height + list.contentInsets.bottom - list.contentView.bounds.maxY }
+            @MainActor func gap() -> CGFloat { page.frame.height + list.contentInsets.bottom - list.contentView.bounds.maxY }
             #expect(abs(gap()) <= 0.5, "跳完离底 \(gap())")
             await probe.settles { probe.frame(containing: last) != nil }
             #expect(abs(gap()) <= 0.5, "停稳离底 \(gap())")

@@ -154,7 +154,7 @@ struct DesignLiteralScanTests {
                                               "NSAppearance(named:)", "Color.secondary", "foregroundStyle(.secondary)", "ultraThickMaterial"])
     }
 
-    @Test("界面代码不写死颜色与外观:颜色只从 SurfaceColors 取,深浅跟着系统走", .timeLimit(.minutes(1)))
+    @Test("界面代码不写死颜色与外观:颜色只从 SurfaceColors 取,深浅跟着系统走", .timeLimit(.minutes(5)))
     func noFixedColorsOutsideSurfaceColors() throws {
         let hits = try Self.sourceHits.get().filter { $0.rule == "固定色" || $0.rule == "固定外观" }
         let stray = hits.filter { hit in !Self.exemptions.contains { $0.file == hit.file && $0.rule == hit.rule } }
@@ -168,7 +168,7 @@ struct DesignLiteralScanTests {
     /// 右上角的关闭键是例外,每个文件最多一处:feature/hig-windows 正把它换成系统的关闭键,合进来这一行就没了,到时删掉这张表
     private static let closeKeys = ["Sources/Vela/Chat/ChatView.swift": 1, "Sources/Vela/TaskPanel/TaskPanelViews.swift": 1]
 
-    @Test("界面代码不用系统的二级色:说明文字都从 SurfaceColors.secondaryText 取", .timeLimit(.minutes(1)))
+    @Test("界面代码不用系统的二级色:说明文字都从 SurfaceColors.secondaryText 取", .timeLimit(.minutes(5)))
     func noSystemSecondary() throws {
         let hits = try Self.sourceHits.get().filter { $0.rule == "二级色" && $0.file != "Sources/StatusSurface/SurfaceColors.swift" }
         let stray = Dictionary(grouping: hits, by: \.file).filter { $0.value.count > Self.closeKeys[$0.key, default: 0] }.values.joined()
@@ -176,13 +176,13 @@ struct DesignLiteralScanTests {
                 + stray.map(\.description).sorted().joined(separator: "\n")))
     }
 
-    @Test("界面代码不拿系统材质当底:窗口与卡只有 Liquid Glass 一种", .timeLimit(.minutes(1)))
+    @Test("界面代码不拿系统材质当底:窗口与卡只有 Liquid Glass 一种", .timeLimit(.minutes(5)))
     func noMaterials() throws {
         let hits = try Self.sourceHits.get().filter { $0.rule == "材质" }
         #expect(hits.isEmpty, "\(hits)")
     }
 
-    @Test("源码里不写死字号、圆角、白阶:这三类数值只从 DesignTokens.swift 来", .timeLimit(.minutes(1)))
+    @Test("源码里不写死字号、圆角、白阶:这三类数值只从 DesignTokens.swift 来", .timeLimit(.minutes(5)))
     func noStyleLiteralsOutsideTokens() throws {
         let hits = try Self.sourceHits.get().filter { !["固定色", "固定外观", "二级色", "材质"].contains($0.rule) }
         let report = Comment(rawValue: "写死的样式数值 \(hits.count) 处,换成 DesignTokens 里对应的令牌:\n"

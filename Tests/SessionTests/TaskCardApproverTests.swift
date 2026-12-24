@@ -181,7 +181,7 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover(status: arbiter.presenter(for: .approval))
         arbiter.presenter(for: .mainAgent).show(.thinking(detail: "想"))
         let a = Task { await center.approver(for: "a").approve(reason: "ra", alwaysRule: nil) }
-        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        _ = await TestWaits.first(of: center.$pending) { $0.count == 1 }
         panel.onGateDecision?(true)
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown == [.thinking(detail: "想"), .awaitingApproval(.one(reason: "ra")), .thinking(detail: "想")])
@@ -360,13 +360,13 @@ struct TaskCardApproverTests {
         let timeouts = ManualTimeouts()
         let center = TaskCardApprover(timeout: .seconds(60), sleep: { await timeouts.wait($0) })
         let first = Task { await center.approver(for: "a").approve(reason: "r1", alwaysRule: nil) }
-        await TestWaits.first(of: timeouts.$asked) { $0.count == 1 }
+        _ = await TestWaits.first(of: timeouts.$asked) { $0.count == 1 }
         let second = Task { await center.approver(for: "a").approve(reason: "r2", alwaysRule: nil) }
         _ = await TestWaits.untilOnMain { center.waitingCount == 2 } // 第二张排上了再让第一张到点
         #expect(timeouts.asked == [.seconds(60)]) // 排着的还没开始算
         timeouts.expire()
         #expect(await TestWaits.value(first) == .denied) // 第一张超时
-        await TestWaits.first(of: timeouts.$asked) { $0.count == 2 } // 第二张挂出来,从头等它自己的时限
+        _ = await TestWaits.first(of: timeouts.$asked) { $0.count == 2 } // 第二张挂出来,从头等它自己的时限
         #expect(center.pending.map(\.reason) == ["r2"])
         #expect(timeouts.asked == [.seconds(60), .seconds(60)])
         timeouts.expire()
